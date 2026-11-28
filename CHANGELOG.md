@@ -29,7 +29,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   measures, on which vhosts and how often, the entry that would put a farm
   that passes ChallengeV2 (2026-11-28: a German residential pool on a Greek
   forum, 89 % outside GR/CY) in front of the confirm step, while a Greek
-  audience never qualifies. Read with `cfm_log_tail which=abuse_shadow`.
+  audience never qualifies under the default audience. Read with
+  `cfm_log_tail which=abuse_shadow`.
 
 ## 2026.11.28
 

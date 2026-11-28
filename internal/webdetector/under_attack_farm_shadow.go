@@ -25,7 +25,7 @@ import (
 // One line per finding with a humanity summary, qualifying or not, so a read
 // can try another threshold on the same lines:
 //
-//	[abuse-shadow] signal=would_enter_under_attack host=mathematica.gr reason=solver_farm would_enter=1 out_aud=89 out=264 n=297 truncated=0 aud=CY,GR cluster=cross_host fp=c28caa00 under_attack=manual
+//	[abuse-shadow] signal=would_enter_under_attack host=mathematica.gr reason=solver_farm would_enter=1 out_aud=89 out=267 n=300 truncated=0 aud=CY,GR cluster=cross_host fp=c28caa00 under_attack=manual
 //
 // Limits, all of which make out_aud a FLOOR of what the confirm would see:
 //   - a datacenter ASN inside the audience is outside it for the confirm

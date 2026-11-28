@@ -188,7 +188,9 @@ fallback), triggered by the under-attack state rather than only by a reject.
 
      It must never fire on the Greek-audience findings (www.mathematica.gr,
      gokids.gr: GR ×30–37 at hs 0). The audience test is exactly what
-     excludes them.
+     excludes them. The test is per finding, not per vhost: on 2026-11-28 a
+     German residential pool farmed www.mathematica.gr (~89 % outside GR/CY),
+     and that finding qualifies while the vhost's Greek ones still read 0.
 
      S3 logs `would_enter_under_attack host= reason=solver_farm out_aud=<pct>`
      and changes nothing.
@@ -307,7 +309,7 @@ fallback), triggered by the under-attack state rather than only by a reject.
 | — | Read 8: the audience estimate per vhost and its stability; would-enter from the history DB's `solver_farm` humanity | none | read 8 |
 | S1 | `aud=in\|out\|dc` on automatic-challenge lines | none | that the in-code classifier agrees with the offline count (the solve lines already carry `cc=` and `asn_name=`, so the sizing itself needs no code) |
 | S2 | the audience floor live (kill switch, pins) | GR/CY audience skips the automatic challenge | spared solves, let-through rejects |
-| S3 | `would_enter_under_attack` from `solver_farm` | none | how often, on which vhosts, never a Greek audience |
+| S3 | `would_enter_under_attack` from `solver_farm` (**built** 2026-11-28) | none | how often, on which vhosts, never a Greek audience |
 | S4 (**built** 2026-11-17) | the confirm page under manual `attack on` | the confirm is shown, the click passes | `v2_confirm` lines vs `v2_confirm=clicked` solves, the click corpus |
 | S5 | the automatic entry | the confirm under automatic UNDER_ATTACK | as S4 |
 
