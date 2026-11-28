@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.11.28
+
 ### Added
 - **Four consistency readings on the ChallengeV2 solve and reject lines,
   log-only.** The farms passing v2 with real browsers (2026-11-28:
@@ -41,8 +45,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   exist so the reads can measure them before any tell is written from them.
   The verify body cap is now 2 KB (from 1 KB), so the page's worst-case
   report still fits.
-
-## 2026.11.28
 
 ### Added
 - **A shadow mark for the confirm step's key-only gap.** Within an hour of
