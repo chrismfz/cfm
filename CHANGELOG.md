@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.11.28
+
 ### Added
 - **A shadow line for an automatic under-attack entry from a solver farm.**
   With `ABUSE_SHADOW = 1`, every `solver_farm` finding that carries a humanity
@@ -51,8 +55,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   ChallengeV2 with real browsers fetches one page with no referer and leaves
   in seconds, wherever it connects from; this measures that shape against real
   visitors without tying it to a country.
-
-## 2026.11.28
 
 ### Changed
 - **The php-src 2026-11-19 WAF rules now block (403), with no ban.** After a
