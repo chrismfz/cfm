@@ -416,6 +416,29 @@ watch them accumulate from the gateway. Contract:
   master) and `ABUSE_SHADOW_ORIGIN403_PER_MIN` (30). Silent on a node without
   the edge (the Apache log has no upstream time). Promotion target, after the
   burn-in: a soft-TTL ban through the autoblock sink.
+- [x] **Signal P** (2026-11-28) — `post_solve`: one line per solved
+  challenge with what the client did on the vhost in the 5 minutes after it
+  (`reqs`, `pages`, `distinct` paths, `assets`, `ref_same`/`ref_other`/
+  `ref_none`, `s4xx`/`s5xx`, `rechallenged`, `first_s`/`last_s`, and the
+  solve's `fp`, `cc`, `v2`, `hs`, `ua_lag`, `dev_nets`), written at the first
+  shadow tick after the access log's own request times have passed the
+  window's end, so a lagging tailer never writes a short, farm-shaped count
+  (one still waiting after 15 minutes is written with `partial=1`, which on a
+  quiet node can also mean no later log line arrived at all). Web solves only (a
+  panel port's traffic is not in the web access log); CFM's own paths, the
+  verify POST that made the solve among them, are not counted; `rechallenged`
+  needs the edge's upstream column (0 on the Apache log). Case: the farm that passed ChallengeV2 on
+  www.mathematica.gr that day (one page fetched twice, its static, no
+  referer, gone in seconds; the targets profile / member-list / search
+  pages) against readers (several pages, each with a same-host referer).
+  Country does not separate them, so the reads measure the visit shape
+  first. Bounded: 20 000 open solves (past it, counted on a `note=dropped` line),
+  64 distinct paths kept as hashes
+  per solve; an Engine's open entries go with a config reload. Knob
+  `ABUSE_SHADOW_POST_SOLVE` (default on under the master). Not counted by the
+  `abuse_shadow` aggregate (no `verdict=`): read it raw with `cfm_log_tail
+  which=abuse_shadow grep="signal=post_solve"`. Code:
+  `abuse_shadow_post_solve.go`.
 - [ ] **I6** — promote whatever the data justifies to per-IP/subnet challenge.
   *(Frozen with the Track-1 shadow signals until the next Class-2 flood.)*
 - [ ] **I7** — smarter vhost-wide arm on concentration signals. *(Superseded

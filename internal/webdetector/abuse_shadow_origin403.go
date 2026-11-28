@@ -86,11 +86,19 @@ func isOrigin403POST(rec LogRec, p string) bool {
 	if rec.UpstreamName != "" && !strings.HasPrefix(rec.UpstreamName, "cfm_apache") {
 		return false
 	}
-	if strings.HasPrefix(p, "/__cfm") || strings.HasPrefix(p, "/cfm-admin") ||
-		strings.HasPrefix(p, "/cpanelwebcall") || strings.HasPrefix(p, "/cpsess") {
+	if isCFMOwnPath(p) {
 		return false
 	}
 	return !isWPAjaxDenial(p, rec.Bytes)
+}
+
+// isCFMOwnPath reports whether a request path is CFM's own (the challenge
+// page and verify, cfm-admin) or cPanel's (its webcall and session paths on
+// the panel listeners), whose upstream is not the site: Signal O never counts
+// them as the origin's 403s, and Signal P never as part of a visit.
+func isCFMOwnPath(p string) bool {
+	return strings.HasPrefix(p, "/__cfm") || strings.HasPrefix(p, "/cfm-admin") ||
+		strings.HasPrefix(p, "/cpanelwebcall") || strings.HasPrefix(p, "/cpsess")
 }
 
 // isWPAjaxDenial is WordPress's own "-1"/"0" refusal on its AJAX endpoints.

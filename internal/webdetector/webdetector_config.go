@@ -284,6 +284,11 @@ type Config struct {
 	AbuseShadowOrigin403       bool // ABUSE_SHADOW_ORIGIN403 (default on under ABUSE_SHADOW)
 	AbuseShadowOrigin403PerMin int  // ABUSE_SHADOW_ORIGIN403_PER_MIN (origin-403 POSTs per minute; default 30)
 
+	// Signal P (post_solve, abuse_shadow_post_solve.go): one LOG-ONLY line per
+	// solve with what the client did on the vhost in the 5 minutes after it.
+	// Default on under the AbuseShadow master.
+	AbuseShadowPostSolve bool // ABUSE_SHADOW_POST_SOLVE
+
 	// Optional: volume-based (uniqIP) auto under-attack mode with hysteresis.
 	// Useful for sophisticated crawlers that avoid errors but spray many unique IPs.
 	ChallengeSuspiciousUniqIP    bool // CHALLENGE_SUSPICIOUS_VHOST_UNIQIP (1/0)

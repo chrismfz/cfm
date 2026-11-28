@@ -534,6 +534,9 @@ type Engine struct {
 	// WAF false-positive triage — the raw request context around a hit.
 	accessRing *accessRing
 
+	// postSolve holds Signal P's open solves (abuse_shadow_post_solve.go).
+	postSolve *postSolveTracker
+
 	// authCorpus groups the edge's login-outcome lines by shape (auth_corpus.go;
 	// docs/webdetector-signals-v2.md §2) for the per-CMS outcome rules.
 	authCorpus *authCorpus
@@ -723,6 +726,7 @@ func NewEngine(cfg Config) *Engine {
 		//chris//
 		adapter:    NewAutoDetectAdapter(),
 		accessRing: newAccessRing(accessRingCap),
+		postSolve:  newPostSolveTracker(),
 		authCorpus: newAuthCorpus(authCorpusCap),
 
 		ipLong: &ipLongMem{
@@ -1669,6 +1673,10 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 			at = time.Now()
 		}
 		trafficMix.observe(rec, host, NormalizeUA(rec.UA), at)
+		// Signal P: a request from a client that just solved here (own lock).
+		if e.cfg.AbuseShadow && e.cfg.AbuseShadowPostSolve {
+			e.postSolve.observe(rec, normalizeHost(host), at)
+		}
 	}
 
 	// /.well-known/ (ACME HTTP-01, CA DCV, RFC 8615 metadata) is fully excluded

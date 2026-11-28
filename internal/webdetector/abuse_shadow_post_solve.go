@@ -1,0 +1,304 @@
+package webdetector
+
+import (
+	"fmt"
+	"hash/fnv"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"cfm/internal/logging"
+)
+
+// Signal P (post_solve), LOG-ONLY: what a client does on the vhost in the
+// postSolveWindow after it solved a challenge there. It decides nothing.
+//
+// Why: on 2026-11-28 the farm that passed ChallengeV2 on www.mathematica.gr
+// did the same thing on every address after its solve: one page (fetched
+// twice about a second apart), all of its static at once, no referer, gone in
+// seconds, the targets profile / member-list / search enumeration. Visitors
+// read several pages, each with a referer from the last. Country does not
+// separate the two (a farm runs from residential proxies at home, a person
+// can read from abroad), so the shape of the visit is what the reads must
+// measure before any tell is written from it.
+//
+// One line per web solve (a panel port's traffic is not in the web access
+// log), written at the first shadow tick after the access log itself has
+// reached the end of its window (so a lagging tailer never writes a short,
+// farm-shaped count); one still waiting at postSolveHardLimit is written
+// anyway with partial=1 (which also means no later log line arrived at all,
+// on a quiet node):
+//
+//	[abuse-shadow] signal=post_solve host=www.mathematica.gr ip=79.196.35.46 fp=c28caa00 cc=DE v2=vhost hs=0 window=5m0s reqs=14 pages=2 distinct=1 assets=12 ref_same=1 ref_other=0 ref_none=1 s4xx=0 s5xx=0 rechallenged=0 first_s=0 last_s=4 ua_lag=19 dev_nets=31
+//
+//   - reqs: requests to the host after the solve; pages: those not a static
+//     asset (isStaticAssetPath) and not the challenge's own pages; distinct:
+//     distinct page paths (query dropped), capped at postSolveMaxPaths;
+//     assets: static requests.
+//   - ref_same / ref_other / ref_none: pages whose Referer named this host,
+//     another host (the apex of a www. host counts as another), or none.
+//     Behind a CDN the static is the CDN's, so assets reads near 0 for
+//     everyone.
+//   - s4xx / s5xx: pages answered with that class; rechallenged: requests the
+//     edge sent to the challenge again (the clearance did not hold; always 0
+//     on a log without the edge's upstream column, the Apache log).
+//   - CFM's own paths (isCFMOwnPath: the challenge page and the verify POST
+//     that made the solve, cfm-admin, cPanel's) are not counted at all.
+//   - first_s / last_s: seconds from the solve to the first and the last
+//     request ("-" when none came).
+//   - ua_lag= / dev_nets=: the solve line's corpus readings, when known.
+//
+// Bounds: postSolveMaxEntries open solves (a new one past the cap is not
+// tracked and counted on a "signal=post_solve note=dropped" line of its own
+// at the next tick; distinct paths are kept as up to 64 hashes in a fixed
+// array, so an entry is under 1 KB whatever the URIs); a later solve
+// by the same client on the same host replaces its open entry. The tracker
+// belongs to the Engine, so a config reload drops the open entries. The
+// entry is keyed on the solving address and the host: a client behind a
+// trusted proxy (Cloudflare) solves and requests under the proxy-resolved
+// address the access log carries, the same one the solve records.
+
+const (
+	postSolveWindow     = 5 * time.Minute
+	postSolveMaxEntries = 20000
+	postSolveMaxPaths   = 64
+	// A line is written once the access log itself has reached the end of
+	// the window (the tracker's high-water mark of request times), so a
+	// tailer that lags never writes a short, farm-shaped count. Past
+	// postSolveHardLimit it is written anyway, marked partial=1.
+	postSolveHardLimit = 15 * time.Minute
+	postSolveSlack     = time.Second
+)
+
+type postSolveEntry struct {
+	at                         time.Time
+	fp, cc, grain              string
+	hs                         int
+	hsKnown                    bool
+	uaLag, devNets             int
+	uaLagKnown, devNetsKnown   bool
+	devNetsCapped              bool
+	reqs, pages, assets        int
+	refSame, refOther, refNone int
+	s4xx, s5xx, rechallenged   int
+	// paths holds the FNV-64 of each distinct page path, npaths of them: a
+	// hash, never the path (a URI can be tens of KB), in a fixed array.
+	paths       [postSolveMaxPaths]uint64
+	npaths      int
+	first, last time.Time
+}
+
+type postSolveKeyT struct{ ip, host string }
+
+type postSolveTracker struct {
+	mu      sync.Mutex
+	open    map[postSolveKeyT]*postSolveEntry
+	dropped int
+	// hw is the latest request time observe has seen, tracked or not.
+	hw time.Time
+}
+
+func newPostSolveTracker() *postSolveTracker {
+	return &postSolveTracker{open: make(map[postSolveKeyT]*postSolveEntry)}
+}
+
+func postSolveKey(ip, host string) postSolveKeyT { return postSolveKeyT{ip, host} }
+
+// start opens (or replaces) the entry for a solve.
+func (t *postSolveTracker) start(s ChallengeSolve, now time.Time) {
+	host := normalizeHost(s.Host)
+	// Web solves only: a panel port's traffic is not in the web access log,
+	// so its line would read reqs=0, the farm's shape.
+	if t == nil || s.IP == "" || host == "" || (s.Scope != "" && s.Scope != "web") {
+		return
+	}
+	e := &postSolveEntry{
+		at: now, fp: s.TLSFP, cc: s.CountryISO, grain: s.V2Grain,
+		uaLag: s.UALag, uaLagKnown: s.UALagKnown,
+		devNets: s.DevNets, devNetsKnown: s.DevNetsKnown, devNetsCapped: s.DevNetsCapped,
+	}
+	if s.HumanityScored && !s.HumanityNoPayload {
+		e.hs, e.hsKnown = s.HumanityScore, true
+	}
+	k := postSolveKey(s.IP, host)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if _, ok := t.open[k]; !ok && len(t.open) >= postSolveMaxEntries {
+		t.dropped++
+		return
+	}
+	t.open[k] = e
+}
+
+// observe folds one access-log request into its client's open entry, if any.
+func (t *postSolveTracker) observe(rec LogRec, host string, at time.Time) {
+	if t == nil || rec.IP == "" {
+		return
+	}
+	k := postSolveKey(rec.IP, host)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	// Never past the wall clock: a request time ahead of it (a clock that
+	// stepped back) must not complete entries early with a short count.
+	if at.After(t.hw) && !at.After(time.Now().Add(postSolveSlack)) {
+		t.hw = at
+	}
+	e := t.open[k]
+	// postSolveSlack: a second-resolution log (the combined-format file
+	// fallback) stamps a request in the solve's own second before it.
+	if e == nil || at.Before(e.at.Add(-postSolveSlack)) || at.Sub(e.at) > postSolveWindow {
+		return
+	}
+	path := rec.URI
+	if i := strings.IndexByte(path, '?'); i >= 0 {
+		path = path[:i]
+	}
+	rechallenged := strings.HasPrefix(rec.UpstreamName, "cfm_challenge")
+	if rechallenged && at.Before(e.at) {
+		return // the challenged request this solve answered, within the slack
+	}
+	if !rechallenged && isCFMOwnPath(path) {
+		// CFM's own pages (the challenge page, the verify POST that made
+		// this solve, cfm-admin) and cPanel's say nothing about the visit:
+		// not counted at all.
+		return
+	}
+	e.reqs++
+	if e.first.IsZero() {
+		e.first = at
+	}
+	e.last = at
+	if rechallenged {
+		e.rechallenged++
+		return
+	}
+	if isStaticAssetPath(path) {
+		e.assets++
+		return
+	}
+	e.pages++
+	if e.npaths < postSolveMaxPaths {
+		h := fnv.New64a()
+		h.Write([]byte(path))
+		sum, seen := h.Sum64(), false
+		for _, p := range e.paths[:e.npaths] {
+			if p == sum {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			e.paths[e.npaths] = sum
+			e.npaths++
+		}
+	}
+	switch refHost(rec.Ref) {
+	case "":
+		e.refNone++
+	case host:
+		e.refSame++
+	default:
+		e.refOther++
+	}
+	switch {
+	case rec.Status >= 500:
+		e.s5xx++
+	case rec.Status >= 400:
+		e.s4xx++
+	}
+}
+
+// refHost is the lower-cased host a Referer names ("" for none or "-").
+func refHost(ref string) string {
+	if ref == "" || ref == "-" {
+		return ""
+	}
+	u, err := url.Parse(ref)
+	if err != nil || u.Host == "" {
+		return "?"
+	}
+	return normalizeHost(u.Host)
+}
+
+// due removes and returns the lines of every entry the access log has
+// carried past its window (complete), or that reached postSolveHardLimit
+// without that (partial=1), plus the dropped count since the last call.
+func (t *postSolveTracker) due(now time.Time) (lines []string, dropped int) {
+	if t == nil {
+		return nil, 0
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for k, e := range t.open {
+		end := e.at.Add(postSolveWindow)
+		complete := !t.hw.Before(end)
+		if !complete && now.Sub(e.at) < postSolveHardLimit {
+			continue
+		}
+		delete(t.open, k)
+		l := postSolveLine(k.host, k.ip, e)
+		if !complete {
+			l += " partial=1"
+		}
+		lines = append(lines, l)
+	}
+	dropped, t.dropped = t.dropped, 0
+	return lines, dropped
+}
+
+func postSolveLine(host, ip string, e *postSolveEntry) string {
+	hs := "-"
+	if e.hsKnown {
+		hs = strconv.Itoa(e.hs)
+	}
+	firstS, lastS := "-", "-"
+	if !e.first.IsZero() {
+		firstS = strconv.Itoa(int(e.first.Sub(e.at).Seconds()))
+		lastS = strconv.Itoa(int(e.last.Sub(e.at).Seconds()))
+	}
+	line := fmt.Sprintf("[abuse-shadow] signal=post_solve host=%s ip=%s fp=%s cc=%s v2=%s hs=%s window=%s reqs=%d pages=%d distinct=%d assets=%d ref_same=%d ref_other=%d ref_none=%d s4xx=%d s5xx=%d rechallenged=%d first_s=%s last_s=%s",
+		host, ip, orDash(e.fp), orDash(e.cc), orDash(e.grain), hs, postSolveWindow,
+		e.reqs, e.pages, e.npaths, e.assets, e.refSame, e.refOther, e.refNone, e.s4xx, e.s5xx, e.rechallenged, firstS, lastS)
+	if e.uaLagKnown {
+		line += " ua_lag=" + strconv.Itoa(e.uaLag)
+	}
+	if e.devNetsKnown {
+		if e.devNetsCapped {
+			line += " dev_nets=" + strconv.Itoa(devRepeatMaxNets) + "+"
+		} else {
+			line += " dev_nets=" + strconv.Itoa(e.devNets)
+		}
+	}
+	return line
+}
+
+// RecordPostSolve opens a solve's post_solve entry (a SubscribeChallengeSolveEvents
+// callback: cheap, one map insert). Gated by ABUSE_SHADOW and
+// ABUSE_SHADOW_POST_SOLVE.
+func (e *Engine) RecordPostSolve(s ChallengeSolve) {
+	if e == nil || !e.cfg.AbuseShadow || !e.cfg.AbuseShadowPostSolve {
+		return
+	}
+	e.postSolve.start(s, time.Now())
+}
+
+// abuseShadowPostSolveLogf writes Signal P's lines (a var so a test can read
+// them).
+var abuseShadowPostSolveLogf = logging.LogfABUSESHADOW
+
+// emitAbuseShadowPostSolve writes the lines of the entries whose window has
+// passed. Called from the per-tick shadow block.
+func (e *Engine) emitAbuseShadowPostSolve(now time.Time) {
+	if !e.cfg.AbuseShadow || !e.cfg.AbuseShadowPostSolve {
+		return
+	}
+	lines, dropped := e.postSolve.due(now)
+	for _, l := range lines {
+		abuseShadowPostSolveLogf("%s", l)
+	}
+	if dropped > 0 {
+		abuseShadowPostSolveLogf("[abuse-shadow] signal=post_solve note=dropped dropped=%d max=%d", dropped, postSolveMaxEntries)
+	}
+}

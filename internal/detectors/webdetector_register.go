@@ -764,6 +764,7 @@ func init() {
 
 			AbuseShadowOrigin403:       kvBool(kv, "ABUSE_SHADOW_ORIGIN403", true),
 			AbuseShadowOrigin403PerMin: kvInt(kv, "ABUSE_SHADOW_ORIGIN403_PER_MIN", 0),
+			AbuseShadowPostSolve:         kvBool(kv, "ABUSE_SHADOW_POST_SOLVE", true),
 
 			// Optional uniqIP-based vhost auto mode
 			ChallengeSuspiciousUniqIP:    kvBool(kv, "CHALLENGE_SUSPICIOUS_VHOST_UNIQIP", false),
@@ -1094,6 +1095,9 @@ func init() {
 			// vhost), and it is evidence only — a withheld solve cleared
 			// nothing, but it was still solved by that client.
 			webdet.SubscribeChallengeWithheldEvents(engine.RecordChallengeScoreSolve)
+			// Signal P (post_solve): what each solving client does next. Solved
+			// events only: a withheld solve got no clearance to use.
+			webdet.SubscribeChallengeSolveEvents(engine.RecordPostSolve)
 		}
 
 		// Persist ClamAV scan events (infections) into the webdetector history
