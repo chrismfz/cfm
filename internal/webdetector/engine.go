@@ -517,8 +517,6 @@ type ipLongMem struct {
 // Engine is the main web detector instance.
 type Engine struct {
 	cfg      Config
-	// postSolve is Signal P's open solves (abuse_shadow_post_solve.go).
-	postSolve *postSolveTracker
 	src      core.LineSource
 	state    *core.State
 	stateKey string
@@ -535,6 +533,9 @@ type Engine struct {
 	// accessRing retains the last N parsed access lines (edge_access_tail) for
 	// WAF false-positive triage — the raw request context around a hit.
 	accessRing *accessRing
+
+	// postSolve holds Signal P's open solves (abuse_shadow_post_solve.go).
+	postSolve *postSolveTracker
 
 	// authCorpus groups the edge's login-outcome lines by shape (auth_corpus.go;
 	// docs/webdetector-signals-v2.md §2) for the per-CMS outcome rules.

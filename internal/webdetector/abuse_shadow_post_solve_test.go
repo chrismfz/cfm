@@ -34,6 +34,8 @@ func TestPostSolveFarmVersusReader(t *testing.T) {
 		HumanityScored: true, HumanityScore: 0}, t0)
 
 	farm := []LogRec{
+		// The verify POST that made the solve is logged after it: not counted.
+		psRec(t0, "79.196.35.46", host, "/__cfm_verify?next=%2Fforum", "", "cfm_apache", 303),
 		psRec(t0.Add(1*time.Second), "79.196.35.46", host, "/favicon.ico", "", "cfm_apache_static", 200),
 		psRec(t0.Add(1*time.Second), "79.196.35.46", host, "/forum/memberlist.php?mode=viewprofile&u=20376", "", "cfm_apache", 403),
 		psRec(t0.Add(2*time.Second), "79.196.35.46", host, "/forum/memberlist.php?mode=viewprofile&u=20376", "", "cfm_apache", 403),
@@ -47,6 +49,7 @@ func TestPostSolveFarmVersusReader(t *testing.T) {
 		psRec(t0.Add(91*time.Second), "89.210.68.173", host, "/forum/img.png", "https://www.mathematica.gr/forum/viewtopic.php?t=2", "cfm_apache_static", 200),
 		psRec(t0.Add(100*time.Second), "89.210.68.173", host, "/__cfm_challenge?next=%2F", "", "cfm_apache", 200),
 		psRec(t0.Add(120*time.Second), "89.210.68.173", host, "/forum/search.php", "https://www.google.com/", "cfm_challenge", 302),
+		psRec(t0.Add(130*time.Second), "89.210.68.173", host, "/forum/ucp.php", "https://www.google.com/", "cfm_apache", 502),
 		// Past the window: not counted.
 		psRec(t0.Add(postSolveWindow+time.Second), "89.210.68.173", host, "/forum/viewtopic.php?t=3", "", "cfm_apache", 200),
 		// Another host: not this entry.
@@ -56,10 +59,10 @@ func TestPostSolveFarmVersusReader(t *testing.T) {
 		e.ingest(r, "raw")
 	}
 
-	if lines, _ := e.postSolve.due(t0.Add(postSolveWindow - time.Second)); len(lines) != 0 {
-		t.Fatalf("lines before the window passed: %v", lines)
+	if lines, _ := e.postSolve.due(t0.Add(postSolveWindow + postSolveGrace - time.Second)); len(lines) != 0 {
+		t.Fatalf("lines before the window and its grace passed: %v", lines)
 	}
-	lines, dropped := e.postSolve.due(t0.Add(postSolveWindow))
+	lines, dropped := e.postSolve.due(t0.Add(postSolveWindow + postSolveGrace))
 	if len(lines) != 2 || dropped != 0 {
 		t.Fatalf("lines=%d dropped=%d, want 2 0: %v", len(lines), dropped, lines)
 	}
@@ -75,7 +78,7 @@ func TestPostSolveFarmVersusReader(t *testing.T) {
 	if got["farm"] != wantFarm {
 		t.Errorf("farm line:\n got  %s\n want %s", got["farm"], wantFarm)
 	}
-	for _, sub := range []string{" fp=1f24b650 cc=GR v2=- hs=0 ", " reqs=6 pages=3 distinct=2 assets=1 ", " ref_same=2 ref_other=0 ref_none=1 ", " s4xx=0 ", " rechallenged=1 ", " first_s=2 last_s=120"} {
+	for _, sub := range []string{" fp=1f24b650 cc=GR v2=- hs=0 ", " reqs=6 pages=4 distinct=3 assets=1 ", " ref_same=2 ref_other=1 ref_none=1 ", " s4xx=0 s5xx=1 ", " rechallenged=1 ", " first_s=2 last_s=130"} {
 		if !strings.Contains(got["reader"], sub) {
 			t.Errorf("reader line %q lacks %q", got["reader"], sub)
 		}
@@ -95,17 +98,18 @@ func TestPostSolveNoRequestsAndReplace(t *testing.T) {
 	tr.start(ChallengeSolve{IP: "1.2.3.4", Host: "A.gr"}, t0)
 	// A later solve by the same client on the same host replaces the entry.
 	tr.start(ChallengeSolve{IP: "1.2.3.4", Host: "a.gr", TLSFP: "x"}, t0.Add(time.Minute))
-	if lines, _ := tr.due(t0.Add(postSolveWindow)); len(lines) != 0 {
+	if lines, _ := tr.due(t0.Add(postSolveWindow + postSolveGrace)); len(lines) != 0 {
 		t.Fatalf("the replaced entry kept the old start: %v", lines)
 	}
-	lines, _ := tr.due(t0.Add(time.Minute + postSolveWindow))
+	lines, _ := tr.due(t0.Add(time.Minute + postSolveWindow + postSolveGrace))
 	if len(lines) != 1 || !strings.Contains(lines[0], " fp=x ") || !strings.Contains(lines[0], " reqs=0 ") ||
 		!strings.Contains(lines[0], " first_s=- last_s=-") || !strings.Contains(lines[0], " hs=- ") {
 		t.Fatalf("no-request line = %v", lines)
 	}
-	// No IP or host: nothing tracked.
+	// No IP or host, or a panel port's solve: nothing tracked.
 	tr.start(ChallengeSolve{Host: "a.gr"}, t0)
 	tr.start(ChallengeSolve{IP: "1.2.3.4"}, t0)
+	tr.start(ChallengeSolve{IP: "1.2.3.4", Host: "a.gr", Scope: "panel:2083"}, t0)
 	if len(tr.open) != 0 {
 		t.Fatalf("tracked a solve without ip/host")
 	}
@@ -129,7 +133,7 @@ func TestPostSolveCapAndDistinct(t *testing.T) {
 	if e := tr.open[k]; e.pages != postSolveMaxPaths+10 || len(e.paths) != postSolveMaxPaths {
 		t.Fatalf("pages=%d distinct=%d", e.pages, len(e.paths))
 	}
-	lines, dropped := tr.due(t0.Add(postSolveWindow))
+	lines, dropped := tr.due(t0.Add(postSolveWindow + postSolveGrace))
 	if len(lines) != postSolveMaxEntries || dropped != 1 {
 		t.Fatalf("lines=%d dropped=%d", len(lines), dropped)
 	}
@@ -170,5 +174,38 @@ func TestPostSolveGates(t *testing.T) {
 	on.RecordPostSolve(ChallengeSolve{IP: "1.2.3.4", Host: "a.gr"})
 	if _, ok := on.postSolve.open[postSolveKey("1.2.3.4", "a.gr")]; !ok {
 		t.Errorf("RecordPostSolve did not track while on")
+	}
+}
+
+// The rendered readings: hs from a no-payload solve is unknown, a capped
+// dev_nets is a floor, and the emit appends dropped= to its first line (or
+// writes a note of its own).
+func TestPostSolveLineAndEmit(t *testing.T) {
+	e := newPostSolveEngine(true)
+	t0 := time.Now().Add(-postSolveWindow - postSolveGrace - time.Second)
+	e.postSolve.start(ChallengeSolve{IP: "1.2.3.4", Host: "a.gr", HumanityScored: true, HumanityNoPayload: true,
+		DevNets: devRepeatMaxNets + 1, DevNetsCapped: true, DevNetsKnown: true, Scope: "web"}, t0)
+	e.postSolve.dropped = 2
+	var got []string
+	old := abuseShadowPostSolveLogf
+	abuseShadowPostSolveLogf = func(f string, a ...interface{}) { got = append(got, fmt.Sprintf(f, a...)) }
+	t.Cleanup(func() { abuseShadowPostSolveLogf = old })
+	e.emitAbuseShadowPostSolve(time.Now())
+	if len(got) != 1 || !strings.Contains(got[0], " hs=- ") || !strings.Contains(got[0], " dev_nets=64+") || !strings.HasSuffix(got[0], " dropped=2") {
+		t.Fatalf("emit = %v", got)
+	}
+	got = nil
+	e.postSolve.dropped = 3
+	e.emitAbuseShadowPostSolve(time.Now())
+	if len(got) != 1 || got[0] != "[abuse-shadow] signal=post_solve note=dropped dropped=3 max=20000" {
+		t.Fatalf("note = %v", got)
+	}
+	// Off, the emit writes nothing.
+	got = nil
+	off := newPostSolveEngine(false)
+	off.postSolve.dropped = 1
+	off.emitAbuseShadowPostSolve(time.Now())
+	if len(got) != 0 {
+		t.Fatalf("emit while off = %v", got)
 	}
 }

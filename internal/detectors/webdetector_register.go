@@ -747,7 +747,6 @@ func init() {
 			AbuseShadowFacetMinURLs:      kvInt(kv, "ABUSE_SHADOW_FACET_MIN_URLS", 0),
 			AbuseShadowFacetMinExpansion: kvFlt(kv, "ABUSE_SHADOW_FACET_MIN_EXPANSION", 0),
 			AbuseShadowFacetCap:          kvInt(kv, "ABUSE_SHADOW_FACET_CAP", 0),
-			AbuseShadowPostSolve:         kvBool(kv, "ABUSE_SHADOW_POST_SOLVE", true),
 
 			// Signal G (origin cost pressure). Default-on under the master; thresholds
 			// resolve to safe defaults in costShadowCfg() when 0.
@@ -765,6 +764,7 @@ func init() {
 
 			AbuseShadowOrigin403:       kvBool(kv, "ABUSE_SHADOW_ORIGIN403", true),
 			AbuseShadowOrigin403PerMin: kvInt(kv, "ABUSE_SHADOW_ORIGIN403_PER_MIN", 0),
+			AbuseShadowPostSolve:         kvBool(kv, "ABUSE_SHADOW_POST_SOLVE", true),
 
 			// Optional uniqIP-based vhost auto mode
 			ChallengeSuspiciousUniqIP:    kvBool(kv, "CHALLENGE_SUSPICIOUS_VHOST_UNIQIP", false),

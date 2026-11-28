@@ -421,12 +421,16 @@ watch them accumulate from the gateway. Contract:
   (`reqs`, `pages`, `distinct` paths, `assets`, `ref_same`/`ref_other`/
   `ref_none`, `s4xx`/`s5xx`, `rechallenged`, `first_s`/`last_s`, and the
   solve's `fp`, `cc`, `v2`, `hs`, `ua_lag`, `dev_nets`), written at the first
-  shadow tick after the window. Case: the farm that passed ChallengeV2 on
+  shadow tick 30 s after the window (the tailer's queue). Web solves only (a
+  panel port's traffic is not in the web access log); CFM's own paths, the
+  verify POST that made the solve among them, are not counted; `rechallenged`
+  needs the edge's upstream column (0 on the Apache log). Case: the farm that passed ChallengeV2 on
   www.mathematica.gr that day (one page fetched twice, its static, no
   referer, gone in seconds; the targets profile / member-list / search
   pages) against readers (several pages, each with a same-host referer).
   Country does not separate them, so the reads measure the visit shape
-  first. Bounded: 20 000 open solves (`dropped=` past it), 64 distinct paths
+  first. Bounded: 20 000 open solves (`dropped=` past it, on the next line or a
+  `note=dropped` line of its own), 64 distinct paths
   per solve; an Engine's open entries go with a config reload. Knob
   `ABUSE_SHADOW_POST_SOLVE` (default on under the master). Not counted by the
   `abuse_shadow` aggregate (no `verdict=`): read it raw with `cfm_log_tail
