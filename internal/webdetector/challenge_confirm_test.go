@@ -318,7 +318,7 @@ func TestVerify_ConfirmStepThenClickPasses(t *testing.T) {
 	}
 
 	// The click re-posts the same solve, now with the approach to the button.
-	resp = post(`{"v":1,"wd":false,"ptr":9,"tch":0,"key":0,"mv":240,"hc":8,"ow":1440,"oh":900}`, map[string]string{confirmHeader: tok})
+	resp = post(`{"v":1,"wd":false,"ptr":9,"tch":0,"key":0,"mv":240,"hc":8,"ow":1440,"oh":900}`, map[string]string{confirmHeader: tok, clickHeader: "1"})
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("confirmed re-post: status=%d, want 303", resp.StatusCode)
 	}
@@ -329,6 +329,9 @@ func TestVerify_ConfirmStepThenClickPasses(t *testing.T) {
 	s := capt.solved[0]
 	if s.V2Confirm != confirmClicked || s.V2ConfirmMS < 0 {
 		t.Errorf("solve not marked: confirm=%q ms=%d", s.V2Confirm, s.V2ConfirmMS)
+	}
+	if s.V2ConfirmShadow != "" {
+		t.Errorf("the page's clicked re-post got a shadow mark %q", s.V2ConfirmShadow)
 	}
 	if !strings.Contains(s.HumanitySuffix(), " v2_confirm=clicked v2_confirm_ms=") {
 		t.Errorf("solve line lacks the confirm fields: %q", s.HumanitySuffix())
@@ -430,14 +433,15 @@ func TestRecordChallengeSolved_PersistsConfirmAndScopedStripsIt(t *testing.T) {
 	e.RecordChallengeSolved(ChallengeSolve{
 		IP: "203.0.113.50", Host: "shop.example.com", URI: "/", HumanityScored: true,
 		V2Grain: v2GrainVhost, V2Via: "auto:under_attack", V2Confirm: confirmClicked, V2ConfirmMS: 1834,
+		V2ConfirmShadow: confirmShadowKeyOnly,
 	})
 	ev := latestSolveEvent(t, e)
-	if ev.Payload["v2_confirm"] != confirmClicked || toF(ev.Payload["v2_confirm_ms"]) != 1834 {
+	if ev.Payload["v2_confirm"] != confirmClicked || toF(ev.Payload["v2_confirm_ms"]) != 1834 || ev.Payload["v2_confirm_shadow"] != confirmShadowKeyOnly {
 		t.Fatalf("payload lacks the confirm: %v", ev.Payload)
 	}
 	rows := []HistoryEvent{ev}
 	redactScopedHistoryRows(httptest.NewRequest(http.MethodGet, "/x", nil).WithContext(scopedCtx("shop.example.com")), rows)
-	for _, k := range []string{"v2_confirm", "v2_confirm_ms"} {
+	for _, k := range []string{"v2_confirm", "v2_confirm_ms", "v2_confirm_shadow"} {
 		if _, present := rows[0].Payload[k]; present {
 			t.Errorf("%s crossed the scoped boundary", k)
 		}
@@ -536,4 +540,103 @@ func tamperConfirmToken(t *testing.T, tok string) string {
 	}
 	raw[len(raw)-1] ^= 0x01
 	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func TestConfirmKeyOnly(t *testing.T) {
+	for _, c := range []struct {
+		sig  *humanitySignals
+		want bool
+	}{
+		{nil, false},
+		{&humanitySignals{KEY: iptr(1), PTR: iptr(0), TCH: iptr(0)}, true},
+		{&humanitySignals{KEY: iptr(3)}, true},
+		{&humanitySignals{KEY: iptr(1), PTR: iptr(4)}, false},
+		{&humanitySignals{KEY: iptr(1), TCH: iptr(1)}, false},
+		{&humanitySignals{KEY: iptr(0), PTR: iptr(0)}, false},
+	} {
+		if got := confirmKeyOnly(c.sig); got != c.want {
+			t.Errorf("confirmKeyOnly(%+v) = %v, want %v", c.sig, got, c.want)
+		}
+	}
+}
+
+// The vagoneto.gr farm of 2026-11-28: one key event, no pointer, no touch.
+// Today the confirm step lets it through (any trusted input counts); the
+// shadow marks the solve v2_confirm_shadow=key_only on the line and the
+// history row. Real input, the audience and a calm vhost stay unmarked.
+func TestVerify_KeyOnlyShadowOnTheSkippedConfirm(t *testing.T) {
+	base, capt := startVerifyServer(t)
+	setSolveEnricher(t, func(ip string) enrich.Result {
+		return enrich.Result{Country: "United States", CountryISO: "US", ASN: 6079, ASNName: "RCN"}
+	})
+	const host = "vagoneto.example"
+	withConfirm(t, "manual", "GR,CY", manualOn(host))
+	keyOnly := `{"v":1,"wd":false,"ptr":0,"tch":0,"key":1,"mv":0,"hc":8,"ow":1440,"oh":900}`
+	if resp := verifyPoster(t, base, "198.51.100.30", host, confirmUA, time.Now().UTC())(keyOnly, nil); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("key-only solve: status=%d, want 303 (shadow only, nothing asked)", resp.StatusCode)
+	}
+	pointer := `{"v":1,"wd":false,"ptr":9,"tch":0,"key":1,"mv":240,"hc":8,"ow":1440,"oh":900}`
+	if resp := verifyPoster(t, base, "198.51.100.31", host, confirmUA, time.Now().UTC())(pointer, nil); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("pointer solve: status=%d", resp.StatusCode)
+	}
+	withConfirm(t, "manual", "GR,CY", manualOn("elsewhere.example"))
+	if resp := verifyPoster(t, base, "198.51.100.32", host, confirmUA, time.Now().UTC())(keyOnly, nil); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("calm vhost: status=%d", resp.StatusCode)
+	}
+	if solved, _ := capt.counts(); solved != 3 {
+		t.Fatalf("solved=%d, want 3", solved)
+	}
+	if s := capt.solved[0]; s.V2ConfirmShadow != confirmShadowKeyOnly || !strings.Contains(s.HumanitySuffix(), " v2_confirm_shadow=key_only") {
+		t.Errorf("key-only solve: shadow=%q line=%q", s.V2ConfirmShadow, s.HumanitySuffix())
+	}
+	for i, s := range capt.solved[1:] {
+		if s.V2ConfirmShadow != "" {
+			t.Errorf("solve %d marked %q, want none", i+1, s.V2ConfirmShadow)
+		}
+	}
+}
+
+// A confirm re-post that passes on a key event alone, without the button's
+// click, is marked too; one that carries the click is not.
+func TestVerify_KeyOnlyShadowOnTheRepost(t *testing.T) {
+	base, capt := startVerifyServer(t)
+	setSolveEnricher(t, func(ip string) enrich.Result {
+		return enrich.Result{Country: "Germany", CountryISO: "DE", ASN: 3320, ASNName: "Deutsche Telekom AG"}
+	})
+	const host = "www.forum.example"
+	withConfirm(t, "manual", "GR,CY", manualOn(host))
+	noInput := `{"v":1,"wd":false,"ptr":0,"tch":0,"key":0,"mv":0,"hc":4,"ow":1440,"oh":900}`
+	keyOnly := `{"v":1,"wd":false,"ptr":0,"tch":0,"key":1,"mv":0,"hc":4,"ow":1440,"oh":900}`
+	for i, clicked := range []bool{false, true} {
+		post := verifyPoster(t, base, fmt.Sprintf("198.51.100.%d", 40+i), host, confirmUA, time.Now().UTC())
+		tok := post(noInput, nil).Header.Get(confirmHeader)
+		if tok == "" {
+			t.Fatalf("no confirm asked")
+		}
+		hdr := map[string]string{confirmHeader: tok}
+		if clicked {
+			hdr[clickHeader] = "1"
+		}
+		if resp := post(keyOnly, hdr); resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("re-post %d: status=%d", i, resp.StatusCode)
+		}
+	}
+	if solved, _ := capt.counts(); solved != 2 {
+		t.Fatalf("solved=%d, want 2", solved)
+	}
+	if s := capt.solved[0]; s.V2Confirm != confirmClicked || s.V2ConfirmShadow != confirmShadowKeyOnly {
+		t.Errorf("key-only re-post: confirm=%q shadow=%q", s.V2Confirm, s.V2ConfirmShadow)
+	}
+	if s := capt.solved[1]; s.V2ConfirmShadow != "" {
+		t.Errorf("clicked re-post marked %q", s.V2ConfirmShadow)
+	}
+	// Pointer input without the click: not the page, marked no_click.
+	post := verifyPoster(t, base, "198.51.100.45", host, confirmUA, time.Now().UTC())
+	tok := post(noInput, nil).Header.Get(confirmHeader)
+	if resp := post(`{"v":1,"wd":false,"ptr":9,"tch":0,"key":0,"mv":240,"hc":4,"ow":1440,"oh":900}`, map[string]string{confirmHeader: tok}); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("pointer re-post: status=%d", resp.StatusCode)
+	}
+	if s := capt.solved[2]; s.V2ConfirmShadow != confirmShadowNoClick {
+		t.Errorf("pointer re-post without the click: shadow=%q, want no_click", s.V2ConfirmShadow)
+	}
 }

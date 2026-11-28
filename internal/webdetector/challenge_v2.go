@@ -1522,8 +1522,9 @@ func (s ChallengeSolve) signalMap() map[string]any {
 // signals (SignalSuffix), " v2=<grain>" (+ " v2_via=") when the solve was
 // covered by an operator-armed challenge_v2, and — for a failing armed solve
 // let through — " v2_waived=<bot>" or " v2_rescued=input", then
-// " v2_confirm=" / " v2_confirm_ms=" for a confirmed solve and last the
-// corpus readings " ua_lag=" / " dev_nets=" (CorpusSuffix). Empty unless the scorer actually ran
+// " v2_confirm=" / " v2_confirm_ms=" for a confirmed solve, then
+// " v2_confirm_shadow=" (a shadow confirm decision) and last the corpus
+// readings " ua_lag=" / " dev_nets=" (CorpusSuffix). Empty unless the scorer actually ran
 // (HumanityScored), so a disabled rung leaves pre-Rung-1 log tooling an
 // unchanged line and an UNSCORED solve can never claim a score; " hs=-" when NO
 // payload arrived and nothing fired, so "scored clean" (hs=0) and "reported
@@ -1571,6 +1572,9 @@ func (s ChallengeSolve) HumanitySuffix() string {
 	// move, as they did for every member added here).
 	if s.V2Confirm != "" {
 		out += fmt.Sprintf(" v2_confirm=%s v2_confirm_ms=%d", s.V2Confirm, s.V2ConfirmMS)
+	}
+	if s.V2ConfirmShadow != "" {
+		out += " v2_confirm_shadow=" + s.V2ConfirmShadow
 	}
 	// The corpus readings ua_lag= / dev_nets= (challenge_v2_corpus.go),
 	// after every older member.

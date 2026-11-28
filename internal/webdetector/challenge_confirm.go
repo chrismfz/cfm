@@ -207,10 +207,15 @@ func hasTrustedInput(sig *humanitySignals) bool {
 // confirm. Fail-open everywhere: unwired, mode off, a panel scope, an
 // unresolved country, a waived good bot or any trusted input all say no.
 func confirmRequired(s ChallengeSolve, sig *humanitySignals) bool {
+	return !hasTrustedInput(sig) && confirmApplies(s)
+}
+
+// confirmApplies is confirmRequired without its input test: whether the
+// step covers this solve at all (web scope, not waived, a resolved country
+// outside the audience or a datacenter ASN, the vhost UNDER_ATTACK under the
+// mode). The key-only shadow reads it for a solve the input test let through.
+func confirmApplies(s ChallengeSolve) bool {
 	if s.Scope != "web" || s.V2Waived != "" || s.CountryISO == "" {
-		return false
-	}
-	if hasTrustedInput(sig) {
 		return false
 	}
 	challengeConfirm.mu.RLock()
@@ -224,6 +229,28 @@ func confirmRequired(s ChallengeSolve, sig *humanitySignals) bool {
 	}
 	manual, auto := attack(normalizeHost(s.Host))
 	return manual || (auto && mode == confirmModeAuto)
+}
+
+// confirmShadowKeyOnly marks a solve the key-only shadow would have asked to
+// confirm (or not let through on a re-post): rendered v2_confirm_shadow=key_only.
+const confirmShadowKeyOnly = "key_only"
+
+// confirmShadowNoClick marks a confirm re-post that passed on pointer or
+// touch input without X-CFM-Click: the page re-posts only from the button's
+// trusted click, which always sets it, so such a re-post is not the page.
+const confirmShadowNoClick = "no_click"
+
+// confirmKeyOnly reports whether the report's trusted input is key events
+// only: no pointer and no touch event. SHADOW: the confirm step counts any
+// trusted input today (hasTrustedInput), and on 2026-11-28 a farm on
+// vagoneto.gr (tls_fp c28caa00, Linux Chrome on a software renderer) passed
+// it within the hour by sending one key event and nothing else
+// (sig=ptr:0,tch:0,key:1,mv:0) from every address. A keyboard-only visitor
+// presses Enter or Space on the Continue button, which is a click
+// (X-CFM-Click), so a rule that stops counting keys alone would still let
+// them through; the shadow measures who else it would catch first.
+func confirmKeyOnly(sig *humanitySignals) bool {
+	return sig != nil && intVal(sig.KEY) > 0 && intVal(sig.PTR) == 0 && intVal(sig.TCH) == 0
 }
 
 func intVal(p *int) int {

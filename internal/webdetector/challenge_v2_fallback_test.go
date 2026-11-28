@@ -13,6 +13,10 @@ import (
 // no_input = 110): it fails Rung 1 at every retry, like a VDI desk would.
 const fallbackFailing = `{"v":1,"wd":false,"glr":"ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)","ow":1920,"oh":1080,"ptr":0,"tch":0,"key":0,"mv":0,"hc":8}`
 
+// fallbackFailingKey still fails Rung 1 with one key event: a zero window
+// size (outer_zero) replaces the no_input the key removes.
+const fallbackFailingKey = `{"v":1,"wd":false,"glr":"ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)","ow":0,"oh":0,"ptr":0,"tch":0,"key":1,"mv":0,"hc":8}`
+
 func withFallback(t *testing.T, mode string) {
 	t.Helper()
 	ConfigureChallengeV2Fallback(mode)
@@ -168,6 +172,50 @@ func TestFallbackScope(t *testing.T) {
 	for scope, want := range map[string]bool{"web": true, "panel:2083": true, "panel:2096": true, "panel:": false, "panel:20x3": false, "": false, "other": false} {
 		if got := fallbackScope(scope); got != want {
 			t.Errorf("%q -> %v, want %v", scope, got, want)
+		}
+	}
+}
+
+// The fallback's re-post goes through the confirm step's re-post case, which
+// marks the shadow: key events only without the click is key_only, pointer
+// input without the click is no_click (the page always sends the click), and
+// the page's own clicked re-post is unmarked. The key and pointer bodies
+// lose no_input and score 80, so they pass Rung 1 and reach that case
+// directly; the last case is a re-post that still fails Rung 1 (hs 110 with
+// a webdriver-free software renderer and one key event is not rescued:
+// fallbackFailingKey), so it is let through by the fallback's own branch.
+func TestVerify_FallbackRepostShadow(t *testing.T) {
+	base, capt := startVerifyServer(t)
+	fallbackGeo(t, "GR", 6799, "OTE SA (Hellenic Telecommunications Organisation)")
+	keyOnly := strings.Replace(fallbackFailing, `"key":0`, `"key":1`, 1)
+	pointer := strings.Replace(strings.Replace(fallbackFailing, `"ptr":0`, `"ptr":9`, 1), `"mv":0`, `"mv":240`, 1)
+	for i, c := range []struct {
+		body    string
+		clicked bool
+		want    string
+	}{
+		{keyOnly, false, confirmShadowKeyOnly},
+		{pointer, false, confirmShadowNoClick},
+		{fallbackFailing, true, ""},
+		{fallbackFailingKey, false, confirmShadowKeyOnly},
+	} {
+		post := verifyPoster(t, base, []string{"198.51.100.50", "198.51.100.51", "198.51.100.52", "198.51.100.53"}[i], "shop.example.gr", linuxChromeUA, time.Now().UTC())
+		tok := post(fallbackFailing, nil).Header.Get(confirmHeader)
+		if tok == "" {
+			t.Fatalf("case %d: no fallback confirm asked", i)
+		}
+		hdr := map[string]string{confirmHeader: tok}
+		if c.clicked {
+			hdr[clickHeader] = "1"
+		}
+		if resp := post(c.body, hdr); resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("case %d: re-post status=%d", i, resp.StatusCode)
+		}
+		if solved, _ := capt.counts(); solved != i+1 {
+			t.Fatalf("case %d: solved=%d", i, solved)
+		}
+		if got := capt.solved[i].V2ConfirmShadow; got != c.want {
+			t.Errorf("case %d: shadow=%q, want %q", i, got, c.want)
 		}
 	}
 }

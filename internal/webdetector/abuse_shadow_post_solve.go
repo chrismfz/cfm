@@ -48,7 +48,8 @@ import (
 //     that made the solve, cfm-admin, cPanel's) are not counted at all.
 //   - first_s / last_s: seconds from the solve to the first and the last
 //     request ("-" when none came).
-//   - ua_lag= / dev_nets=: the solve line's corpus readings, when known.
+//   - ua_lag= / dev_nets=: the solve line's corpus readings, when known;
+//     v2_confirm_shadow=: the solve's confirm shadow, when set.
 //
 // Bounds: postSolveMaxEntries open solves (a new one past the cap is not
 // tracked and counted on a "signal=post_solve note=dropped" line of its own
@@ -80,6 +81,7 @@ type postSolveEntry struct {
 	uaLag, devNets             int
 	uaLagKnown, devNetsKnown   bool
 	devNetsCapped              bool
+	confirmShadow              string
 	reqs, pages, assets        int
 	refSame, refOther, refNone int
 	s4xx, s5xx, rechallenged   int
@@ -118,6 +120,7 @@ func (t *postSolveTracker) start(s ChallengeSolve, now time.Time) {
 		at: now, fp: s.TLSFP, cc: s.CountryISO, grain: s.V2Grain,
 		uaLag: s.UALag, uaLagKnown: s.UALagKnown,
 		devNets: s.DevNets, devNetsKnown: s.DevNetsKnown, devNetsCapped: s.DevNetsCapped,
+		confirmShadow: s.V2ConfirmShadow,
 	}
 	if s.HumanityScored && !s.HumanityNoPayload {
 		e.hs, e.hsKnown = s.HumanityScore, true
@@ -270,6 +273,9 @@ func postSolveLine(host, ip string, e *postSolveEntry) string {
 		} else {
 			line += " dev_nets=" + strconv.Itoa(e.devNets)
 		}
+	}
+	if e.confirmShadow != "" {
+		line += " v2_confirm_shadow=" + e.confirmShadow
 	}
 	return line
 }
