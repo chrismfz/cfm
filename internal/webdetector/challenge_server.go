@@ -660,6 +660,16 @@ type ChallengeSolve struct {
 	ASN        uint
 	ASNName    string
 	PTR        string
+	// UALag / Dev24 are corpus readings scored by nothing
+	// (challenge_v2_corpus.go): the UA's Chrome major behind the node's
+	// current one, and how many /24 (/48) networks sent the same device
+	// reading in the last 10 minutes. Filled at verify for a scored solve;
+	// the *Known flags say a reading exists (rendered by CorpusSuffix,
+	// absent otherwise). Log lines only.
+	UALag      int
+	UALagKnown bool
+	Dev24      int
+	Dev24Known bool
 }
 
 // TLSFingerprintOrDash renders TLSFP for a log line. Empty means "not
@@ -1037,6 +1047,11 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// carries it too. Never blocks verify: country/ASN are a live mmdb
 		// read, only the PTR is cached-or-async.
 		solve.resolveGeo()
+		// Corpus readings (ua_lag, dev24), scored by nothing; observed for
+		// every scored verify, a rejected one included.
+		if v2On {
+			solve.observeCorpus(time.Now())
+		}
 		// Provenance, once, BEFORE the gate and before releaseSolvedIP clears
 		// the per-IP entry it reads — so a reject carries it too.
 		if s.bridge != nil {

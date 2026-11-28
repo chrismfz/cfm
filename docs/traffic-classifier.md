@@ -1521,6 +1521,27 @@ burn-in and FP triage with no new plumbing and no logrotate change:
   corpus has to show, so none of these is a tell yet. The path mixes every
   pointer (no `pointerId` split), so a pinch or a pen lands in one path.
   `result=v2_reject` lines carry `sig=` too.
+  Since 2026-11-28 the solve and reject lines end with two readings the
+  NODE measures, scored by nothing (`challenge_v2_corpus.go`), written for
+  the farm that passed v2 on www.mathematica.gr that day (its UA's Chrome
+  major spread over 133-156 against the Greek visitors' 157-158, one device
+  profile from thousands of addresses):
+  - `ua_lag=N`: the UA's Chrome (or CriOS) major behind the node's current
+    one, the median major of the last 2000 solves that carried trusted
+    input (`ptr`/`tch`/`key` above 0), so it follows what people run and a
+    no-input farm does not move it. Absent for a UA with no Chrome major and
+    until 50 input solves were seen since the daemon started; negative when
+    the UA is ahead of the median.
+  - `dev24=N`: distinct /24 (IPv4) or /48 (IPv6) networks that sent the same
+    device reading (`tls_fp` with `hc`, `dm`, `dpr`, `raf` as reported) in
+    the last 10 minutes, this solve included. A common hardware profile is
+    shared by many people, so it is a population size, not a verdict.
+    Absent without readings, or when its table (8192 readings) is full and
+    this one is new.
+
+  Both ride last (on the solve line inside the humanity suffix, after
+  `v2_confirm=`; on the reject line after `scope=`), only on a scored solve,
+  and are not in the history payload.
   A rejected solve is never published as a solved event (it cleared nothing);
   since 2026-09-22 it writes its own `challenge_v2_reject` history row instead,
   built by the same payload builder as `challenge_solved`, so the two
