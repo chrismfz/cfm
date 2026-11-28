@@ -627,4 +627,13 @@ func TestVerify_KeyOnlyShadowOnTheRepost(t *testing.T) {
 	if s := capt.solved[1]; s.V2ConfirmShadow != "" {
 		t.Errorf("clicked re-post marked %q", s.V2ConfirmShadow)
 	}
+	// Pointer input without the click: not the page, marked no_click.
+	post := verifyPoster(t, base, "198.51.100.45", host, confirmUA, time.Now().UTC())
+	tok := post(noInput, nil).Header.Get(confirmHeader)
+	if resp := post(`{"v":1,"wd":false,"ptr":9,"tch":0,"key":0,"mv":240,"hc":4,"ow":1440,"oh":900}`, map[string]string{confirmHeader: tok}); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("pointer re-post: status=%d", resp.StatusCode)
+	}
+	if s := capt.solved[2]; s.V2ConfirmShadow != confirmShadowNoClick {
+		t.Errorf("pointer re-post without the click: shadow=%q, want no_click", s.V2ConfirmShadow)
+	}
 }

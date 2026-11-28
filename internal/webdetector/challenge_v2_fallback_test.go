@@ -171,3 +171,42 @@ func TestFallbackScope(t *testing.T) {
 		}
 	}
 }
+
+// The fallback's re-post goes through the confirm step's re-post case, which
+// marks the shadow: key events only without the click is key_only, pointer
+// input without the click is no_click (the page always sends the click), and
+// the page's own clicked re-post is unmarked.
+func TestVerify_FallbackRepostShadow(t *testing.T) {
+	base, capt := startVerifyServer(t)
+	fallbackGeo(t, "GR", 6799, "OTE SA (Hellenic Telecommunications Organisation)")
+	keyOnly := strings.Replace(fallbackFailing, `"key":0`, `"key":1`, 1)
+	pointer := strings.Replace(strings.Replace(fallbackFailing, `"ptr":0`, `"ptr":9`, 1), `"mv":0`, `"mv":240`, 1)
+	for i, c := range []struct {
+		body    string
+		clicked bool
+		want    string
+	}{
+		{keyOnly, false, confirmShadowKeyOnly},
+		{pointer, false, confirmShadowNoClick},
+		{fallbackFailing, true, ""},
+	} {
+		post := verifyPoster(t, base, []string{"198.51.100.50", "198.51.100.51", "198.51.100.52"}[i], "shop.example.gr", linuxChromeUA, time.Now().UTC())
+		tok := post(fallbackFailing, nil).Header.Get(confirmHeader)
+		if tok == "" {
+			t.Fatalf("case %d: no fallback confirm asked", i)
+		}
+		hdr := map[string]string{confirmHeader: tok}
+		if c.clicked {
+			hdr[clickHeader] = "1"
+		}
+		if resp := post(c.body, hdr); resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("case %d: re-post status=%d", i, resp.StatusCode)
+		}
+		if solved, _ := capt.counts(); solved != i+1 {
+			t.Fatalf("case %d: solved=%d", i, solved)
+		}
+		if got := capt.solved[i].V2ConfirmShadow; got != c.want {
+			t.Errorf("case %d: shadow=%q, want %q", i, got, c.want)
+		}
+	}
+}

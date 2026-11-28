@@ -235,6 +235,11 @@ func confirmApplies(s ChallengeSolve) bool {
 // confirm (or not let through on a re-post): rendered v2_confirm_shadow=key_only.
 const confirmShadowKeyOnly = "key_only"
 
+// confirmShadowNoClick marks a confirm re-post that passed on pointer or
+// touch input without X-CFM-Click: the page re-posts only from the button's
+// trusted click, which always sets it, so such a re-post is not the page.
+const confirmShadowNoClick = "no_click"
+
 // confirmKeyOnly reports whether the report's trusted input is key events
 // only: no pointer and no touch event. SHADOW: the confirm step counts any
 // trusted input today (hasTrustedInput), and on 2026-11-28 a farm on

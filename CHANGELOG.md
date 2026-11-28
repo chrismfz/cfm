@@ -28,7 +28,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   and a confirm re-post that passed on key events without the button's click,
   are now marked `v2_confirm_shadow=key_only` on the solve line, the
   `challenge_solved` history row (withheld from scoped callers like every
-  `v2_*` key) and the `post_solve` line. Nothing is asked or refused yet.
+  `v2_*` key) and the `post_solve` line; a re-post that passed on pointer or
+  touch input without the click (never the page's own) is marked
+  `v2_confirm_shadow=no_click`. Nothing is asked or refused yet.
 
 ## 2026.11.28
 

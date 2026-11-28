@@ -1159,7 +1159,10 @@ A shown button is a
 It is for the person who scores like a farm and cannot retry their way out
 (a VDI desk, an old PC, keyboard or touch only). The click is client-authored:
 its approach (the clicked line's `sig=` trajectory readings and
-`v2_confirm_ms`) is corpus, scored by nothing until the numbers are in.
+`v2_confirm_ms`) is corpus, scored by nothing until the numbers are in. A
+solve whose only trusted input is key events is marked
+`v2_confirm_shadow=key_only` where the step let it through (shadow only:
+`docs/targeted-challenge-design.md` §4 "Key-only shadow").
 `CHALLENGE_V2_FALLBACK` = `audience` (default) | `all` | `off`. The
 under-attack confirm step had never been shown on the fleet (0 asks on the
 4 busiest nodes, 12-25 Nov): there is no corpus yet of how a farm meets a
@@ -1552,7 +1555,8 @@ burn-in and FP triage with no new plumbing and no logrotate change:
   the confirm step's asks; a PoW reused within its TTL is observed on each
   verify), on a scored solve only, and are not in the
   history payload. They ride last on the reject line (after `scope=`) and
-  last in the solve line's humanity suffix (after `v2_confirm=`), so on the
+  last in the solve line's humanity suffix (after `v2_confirm=` and
+  `v2_confirm_shadow=`), so on the
   hook-written solved line the geo, `src=`, `scope=` fields and the legacy
   tail still follow them; parse by key.
   A rejected solve is never published as a solved event (it cleared nothing);

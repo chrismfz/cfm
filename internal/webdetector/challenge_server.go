@@ -648,8 +648,10 @@ type ChallengeSolve struct {
 	// V2ConfirmShadow names a confirm decision a shadow rule would have made
 	// differently ("" = none): "key_only" when the solve's only trusted input
 	// was key events and the step either did not ask (the input test let it
-	// through) or let a re-post through without a click (confirmKeyOnly).
-	// Log-only: rendered v2_confirm_shadow= after v2_confirm=.
+	// through) or let a re-post through without the button's click
+	// (confirmKeyOnly); "no_click" for a re-post that passed on pointer or
+	// touch input without the click, which the page never sends. Log-only:
+	// rendered v2_confirm_shadow= after v2_confirm=.
 	V2ConfirmShadow string
 	// ConfirmFallback marks a confirm asked by the Rung-1 reject fallback
 	// (challenge_v2_fallback.go) rather than the under-attack step: rendered
@@ -1184,12 +1186,11 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					// the solve takes the normal solved path, marked.
 					solve.V2Rescued = v2RescuedConfirm
 					solve.V2Confirm = confirmClicked
-					if r.Header.Get(clickHeader) != "1" && confirmKeyOnly(hsSig) {
-						solve.V2ConfirmShadow = confirmShadowKeyOnly
-					}
 					if ms := verifyAt.Sub(confirmAt).Milliseconds(); ms > 0 {
 						solve.V2ConfirmMS = ms
 					}
+					// Its v2_confirm_shadow is set by the confirm step's
+					// re-post case below, which this re-post reaches too.
 				case fallback:
 					// Not refused yet: ask for one click. A re-post that
 					// carries the token but no input is asked again with the
@@ -1260,8 +1261,15 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			switch {
 			case confirmOK && confirmInput(hsSig, r.Header.Get(clickHeader) == "1"):
 				solve.V2Confirm = confirmClicked
-				if r.Header.Get(clickHeader) != "1" && confirmKeyOnly(hsSig) {
-					solve.V2ConfirmShadow = confirmShadowKeyOnly
+				// Shadow: the page re-posts only from the button's trusted
+				// click (Enter / Space on it included), always with
+				// X-CFM-Click, so a re-post without it is not the page.
+				if r.Header.Get(clickHeader) != "1" {
+					if confirmKeyOnly(hsSig) {
+						solve.V2ConfirmShadow = confirmShadowKeyOnly
+					} else {
+						solve.V2ConfirmShadow = confirmShadowNoClick
+					}
 				}
 				if ms := verifyAt.Sub(confirmAt).Milliseconds(); ms > 0 {
 					solve.V2ConfirmMS = ms
@@ -1280,7 +1288,9 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				return
 			case confirmKeyOnly(hsSig) && confirmApplies(solve):
 				// Shadow: the input test let this solve through on key
-				// events alone; a key-only rule would have asked.
+				// events alone; a key-only rule would have asked (the
+				// good-bot waiver is not consulted here: a verified crawler
+				// sending key events is not expected).
 				solve.V2ConfirmShadow = confirmShadowKeyOnly
 			}
 		}

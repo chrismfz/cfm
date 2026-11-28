@@ -262,7 +262,12 @@ fallback), triggered by the under-attack state rather than only by a reject.
   counts today. A solve whose only trusted input is key events, which the
   step therefore did not ask, and a re-post that passed on key events
   without the button's click, are marked `v2_confirm_shadow=key_only` (solve
-  line, `challenge_solved` row, `post_solve` line). Nothing changes yet: a
+  line, `challenge_solved` row, `post_solve` line). A re-post that passed
+  on pointer or touch input without the click is marked
+  `v2_confirm_shadow=no_click`: the page re-posts only from the button's
+  trusted click, which always sets `X-CFM-Click`, so it is not the page. The
+  count of asks it would add is an upper bound: the good-bot waiver is not
+  consulted for it. Nothing changes yet: a
   keyboard-only visitor presses Enter or Space on the button, which is a
   click, so the rule would spare them; the shadow measures who else it would
   catch before keys stop counting.
