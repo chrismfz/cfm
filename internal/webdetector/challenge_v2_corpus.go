@@ -281,6 +281,7 @@ func chromeMajorOf(family string, major int) int {
 // solve with real pointer input then joins the median's sample (after its
 // own lag was read, so it never measures itself).
 func (s *ChallengeSolve) observeCorpus(sig *humanitySignals, passed bool, now time.Time) {
+	s.observeConsistency(sig)
 	s.UALag, s.UALagKnown = chromeCurrent.lag(s.UAMajor)
 	if k := deviceKey(s.TLSFP, s.sig); k != "" {
 		s.DevNets, s.DevNetsCapped, s.DevNetsKnown = devRepeat.observe(k, s.IP, now)
@@ -293,8 +294,8 @@ func (s *ChallengeSolve) observeCorpus(sig *humanitySignals, passed bool, now ti
 }
 
 // CorpusSuffix renders " ua_lag=N dev_nets=N" (dev_nets "64+" at its cap),
-// each only when known; "" for an unscored solve (HumanityScored false), like
-// every humanity field.
+// each only when known, then the consistency readings (ConsistencySuffix);
+// "" for an unscored solve (HumanityScored false), like every humanity field.
 func (s ChallengeSolve) CorpusSuffix() string {
 	if !s.HumanityScored {
 		return ""
@@ -310,5 +311,5 @@ func (s ChallengeSolve) CorpusSuffix() string {
 			out += " dev_nets=" + strconv.Itoa(s.DevNets)
 		}
 	}
-	return out
+	return out + s.ConsistencySuffix()
 }

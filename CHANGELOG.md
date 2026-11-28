@@ -20,7 +20,27 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **Four consistency readings on the ChallengeV2 solve and reject lines,
+  log-only.** The farms passing v2 with real browsers (2026-11-28:
+  www.mathematica.gr, vagoneto.gr, imeldebags.gr) are found by what their
+  claims contradict, not by country. Each reading sets one thing the client
+  says against another thing it says, or against where its address is:
+  - `ua_ch=match|mismatch:N|split|none`: the UA's Chrome major against the
+    Chromium major in the browser's Client Hints (the `Sec-CH-UA` header,
+    else `navigator.userAgentData`). A farm that spreads its UA over many
+    Chrome versions still sends one real engine version.
+  - `tz=` and `tz_cc=match|mismatch|utc|unknown`: the browser's time zone,
+    and whether the tz database places it in the address's country.
+  - `lang=` and `lang_hdr=match|mismatch`: the first `navigator.languages`
+    tag against the `Accept-Language` header.
+  - `scr=`: the screen, available screen and window size, as reported.
+
+  They decide nothing (a VPN user or a traveller reads `tz_cc=mismatch`
+  too). They are on the log lines only, not in the history payload, and
+  exist so the reads can measure them before any tell is written from them.
+  The verify body cap is now 2 KB (from 1 KB), so the page's worst-case
+  report still fits.
 
 ## 2026.11.28
 

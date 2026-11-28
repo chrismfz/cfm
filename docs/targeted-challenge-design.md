@@ -124,7 +124,7 @@ fallback), triggered by the under-attack state rather than only by a reject.
 >      HMAC token bound to (ip, host, PoW token), and logs `result=v2_confirm`.
 >   2. The page shows a native Continue button, once the tab is visible.
 >   3. A trusted click re-posts the same solve with the token and
->      `X-CFM-Click: 1` (a header, so the humanity body and its 1 KB bound
+>      `X-CFM-Click: 1` (a header, so the humanity body and its 2 KB bound
 >      are unchanged). A re-post with the token and still no trusted input
 >      (no click, pointer, touch or key) is asked
 >      again with the same token (a re-post never mints a new one, so one PoW
