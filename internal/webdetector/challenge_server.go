@@ -1270,7 +1270,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		}
 
 		// Corpus readings at the outcome (challenge_v2_corpus.go): once per
-		// solve, never on a confirm ask a client can repeat on one PoW.
+		// verify outcome, never on a confirm ask a client can repeat.
 		if v2On {
 			solve.observeCorpus(hsSig, true, verifyAt)
 		}

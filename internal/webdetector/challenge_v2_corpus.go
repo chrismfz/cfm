@@ -26,8 +26,9 @@ import (
 //     solves from enough networks can move the median, so a read must not
 //     take it as ground truth. uaplausible's Chrome family is every Blink
 //     UA (Edge, Opera, Samsung Internet, WebViews), and the older Chromium
-//     of Samsung Internet or an in-app WebView reads as a large lag too. Absent when the UA names no Chrome/CriOS major (the
-//     uaplausible parse, which leaves HeadlessChrome out) or fewer than
+//     of Samsung Internet or an in-app WebView reads as a large lag too.
+//     Absent when the UA names no Chrome/CriOS major (the uaplausible
+//     parse, which leaves HeadlessChrome out) or fewer than
 //     chromeCurrentMin such solves were seen since the daemon started.
 //     Negative when the UA is ahead of the median.
 //   - dev_nets=N: how many distinct networks (an IPv4 /24, an IPv6 /48,
@@ -45,8 +46,8 @@ import (
 //
 // Observed once per verify outcome (the solved path and the reject path,
 // not the confirm step's asks or re-asks; a PoW reused within its TTL is
-// observed again on each verify), web and panel scopes alike; only a passing web solve feeds the
-// median. Log lines only: not in the history payload.
+// observed again on each verify), web and panel scopes alike; only a passing
+// web solve feeds the median. Log lines only: not in the history payload.
 
 const (
 	chromeCurrentRing = 2000
@@ -62,8 +63,9 @@ const (
 // chromeCurrentTracker keeps the Chrome majors of recent passing solves with
 // real pointer input: a ring for eviction and a count per major, so the
 // median is a walk over the counts, never a sort. One network adds at most
-// one sample per devRepeatWindow, so moving the median takes networks, not
-// replayed requests.
+// one sample per devRepeatWindow, so moving the median quickly takes
+// networks, not replayed requests (on a slow node, where the ring spans
+// days, one network still adds a sample each window).
 type chromeCurrentTracker struct {
 	mu     sync.Mutex
 	ring   []int
