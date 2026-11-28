@@ -454,7 +454,10 @@ func maybeListenV6LoopbackFromV4Loopback(addr string) (string, bool) {
 }
 
 const (
-	maxVerifyBodyBytes = 1 << 10 // 1KB
+	// 2 KB since 2026-11-29: the page's worst-case report (every reading at
+	// its longest, TestHumanityPayloadWorstCaseFitsTheCap) passed 1 KB with
+	// the consistency readings; a real one is ~450 bytes.
+	maxVerifyBodyBytes = 2 << 10 // 2KB
 	// 1024: in-app browsers append their own token block to the WebView's UA,
 	// and Facebook's (iOS) and Instagram's (Android) run 280-290 bytes; 256
 	// answered every ad click from them "bad ua" (vol2.gr, 2026-10-28).
@@ -681,6 +684,14 @@ type ChallengeSolve struct {
 	DevNets       int
 	DevNetsCapped bool
 	DevNetsKnown  bool
+	// The consistency readings (challenge_v2_consistency.go), scored by
+	// nothing and rendered by ConsistencySuffix ("" = absent): ua_ch, tz,
+	// tz_cc, lang, lang_hdr and scr. chHdrMajor / acceptLang are what they
+	// need from the verify request's headers (setRequestHints), never
+	// rendered themselves. Log lines only.
+	UACH, TZ, TZCC, Lang, LangHdr, Scr string
+	chHdrMajor                         int
+	acceptLang                         string
 }
 
 // TLSFingerprintOrDash renders TLSFP for a log line. Empty means "not
@@ -1055,6 +1066,9 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			V2Via:             v2Via,
 			Scope:             scope,
 		}
+		// The Client Hints / Accept-Language the consistency readings compare
+		// (challenge_v2_consistency.go), read once from this request.
+		solve.setRequestHints(r.Header)
 		// Network identity, once, before the gate below — so a rejected solve
 		// carries it too. Never blocks verify: country/ASN are a live mmdb
 		// read, only the PTR is cached-or-async.
@@ -2726,6 +2740,44 @@ func challengeHTML() string {
   try { if (typeof navigator.deviceMemory === 'number') HS.dm = navigator.deviceMemory; } catch (e) {}
   // ow/oh (the outer window size) are read when the solve is POSTed, in hsBody.
   try { if (typeof window.devicePixelRatio === 'number') HS.dpr = window.devicePixelRatio; } catch (e) {}
+  // Consistency readings (2026-11-29, challenge_v2_consistency.go): CORPUS
+  // ONLY, scored by nothing. The daemon holds each against something else
+  // the client says (the UA string, the Accept-Language header) or against
+  // the address's country: tz = the Intl time zone, lng = the first
+  // navigator.languages tag, uab = the Chromium major userAgentData reports,
+  // sw/sh/saw/sah = the screen and available screen size.
+  try {
+    var tzn = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (typeof tzn === 'string' && tzn) HS.tz = tzn.slice(0, 64);
+  } catch (e) {}
+  try {
+    var lngs = navigator.languages;
+    var lng0 = (lngs && lngs.length) ? lngs[0] : navigator.language;
+    if (typeof lng0 === 'string' && lng0) HS.lng = lng0.slice(0, 35);
+  } catch (e) {}
+  try {
+    var uad = navigator.userAgentData;
+    if (uad && uad.brands && uad.brands.length) {
+      var uabC = 0, uabG = 0;
+      for (var bi = 0; bi < uad.brands.length; bi++) {
+        var br = uad.brands[bi] || {};
+        var bv = parseInt(br.version, 10);
+        if (!(bv > 0)) continue;
+        if (br.brand === 'Chromium') uabC = bv;
+        else if (br.brand === 'Google Chrome') uabG = bv;
+      }
+      if (uabC || uabG) HS.uab = uabC || uabG;
+    }
+  } catch (e) {}
+  try {
+    var scrn = window.screen;
+    if (scrn && typeof scrn.width === 'number' && typeof scrn.height === 'number') {
+      HS.sw = Math.round(scrn.width); HS.sh = Math.round(scrn.height);
+      if (typeof scrn.availWidth === 'number' && typeof scrn.availHeight === 'number') {
+        HS.saw = Math.round(scrn.availWidth); HS.sah = Math.round(scrn.availHeight);
+      }
+    }
+  } catch (e) {}
   try {
     var cv = document.createElement('canvas');
     var gl = cv.getContext('webgl') || cv.getContext('experimental-webgl');

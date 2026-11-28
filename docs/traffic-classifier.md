@@ -1553,7 +1553,44 @@ burn-in and FP triage with no new plumbing and no logrotate change:
     reading; absent without readings, or when the table (65536 networks over
     every reading) is full and this network is not held for the reading.
 
-  Both are observed once per verify outcome (solved or rejected, never on
+  Since 2026-11-29 they are followed by four consistency readings, scored
+  by nothing either (`challenge_v2_consistency.go`). Each holds one thing
+  the client says against another thing it says, or against where its
+  address is: a single device claim is cheap to spoof, but a farm's claims
+  rarely all agree.
+  - `ua_ch=match|mismatch:N|split|none`: the UA's Chrome major against the
+    Chromium major in the User-Agent Client Hints, from the verify POST's
+    `Sec-CH-UA` header, else the page's `navigator.userAgentData` (`uab`).
+    Only the `Chromium` brand is read, else `Google Chrome`.
+    - `mismatch:N` names the hint's major.
+    - `split` means the header and the page disagree.
+    - `none` means a Chrome UA brought neither (CriOS is WebKit and has
+      none, so it reads nothing; a browser older than Chrome 90 reads `none`).
+  - `tz=<IANA name>` and `tz_cc=match|mismatch|utc|unknown`: the page's Intl
+    time zone, and whether the tz database (embedded `tzdata/zone.tab`,
+    `zone1970.tab`, links resolved through `links.tab`, tzdata 2026e) places
+    it in the address's country.
+    - `utc` is UTC and its links.
+    - `unknown` is a zone the tables do not place.
+    - A VPN user or a traveller reads `mismatch` too.
+    - `tz_cc` is absent without a country.
+  - `lang=<tag>` and `lang_hdr=match|mismatch`: the first
+    `navigator.languages` tag (else `navigator.language`), and whether the
+    `Accept-Language` header starts with the same tag. A browser builds the
+    header from that list, so they differ only when one was set by hand.
+  - `scr=WxH,WxH,WxH`: screen, available screen and outer window size as
+    reported (`-` for a missing part), logged raw so the read derives the
+    shapes.
+
+  The page strings are re-bounded and charset-checked at the parse choke
+  point. The verify body cap is 2 KB since then: the worst-case report with
+  every reading at its longest passed 1 KB
+  (`TestHumanityPayloadWorstCaseFitsTheCap`).
+  Canvas, audio and font readings stay out until the operator decides
+  otherwise (master plan §5, dropped 2026-09-29; to be revisited at the
+  2026-12-01 read).
+
+  All of them are observed once per verify outcome (solved or rejected, never on
   the confirm step's asks; a PoW reused within its TTL is observed on each
   verify), on a scored solve only, and are not in the
   history payload. They ride last on the reject line (after `scope=`) and

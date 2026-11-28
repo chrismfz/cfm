@@ -108,7 +108,7 @@ func TestVerify_SolveAndRejectCarryTheVerifyScope(t *testing.T) {
 	capt.mu.Lock()
 	defer capt.mu.Unlock()
 	if len(capt.rejects) != r0+1 || capt.rejects[r0].Scope != "panel:2083" ||
-		!strings.HasSuffix(capt.rejects[r0].RejectLine(), " scope=panel:2083") {
+		!strings.HasSuffix(strings.TrimSuffix(capt.rejects[r0].RejectLine(), capt.rejects[r0].CorpusSuffix()), " scope=panel:2083") {
 		t.Fatalf("reject: %+v", capt.rejects[r0:])
 	}
 }

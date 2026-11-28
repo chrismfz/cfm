@@ -230,6 +230,18 @@ type humanitySignals struct {
 	// and scored by NOTHING. A client claiming hidden only withholds its
 	// window size, which it can already do by omitting it: the D5b residual.
 	HID *int `json:"hid"`
+	// The consistency readings' page side (2026-11-29,
+	// challenge_v2_consistency.go), scored by NOTHING: the Intl time zone,
+	// the first navigator.languages tag, the userAgentData Chromium major and
+	// the screen / available screen size. Re-bounded and charset-checked by
+	// sanitizeConsistency; an absent one is simply not reported.
+	TZ  string `json:"tz"`
+	LNG string `json:"lng"`
+	UAB *int   `json:"uab"`
+	SW  *int   `json:"sw"`
+	SH  *int   `json:"sh"`
+	SAW *int   `json:"saw"`
+	SAH *int   `json:"sah"`
 }
 
 // Bounds for the retained readings. These exist for DIGIT SANITY only — a
@@ -256,9 +268,9 @@ const (
 	sigMVDecimals  = 1         // mv's display precision — also what the rescue compares
 )
 
-// The verify body bound is maxVerifyBodyBytes (challenge_server.go, 1 KB) —
+// The verify body bound is maxVerifyBodyBytes (challenge_server.go, 2 KB) —
 // ONE bound, applied where the body is read (readVerifyBody). The page's
-// payload is ~300 bytes; an over-cap read degrades to "no payload".
+// payload is ~450 bytes; an over-cap read degrades to "no payload".
 
 // Tell weights. Openers are POSITIVE evidence only (D5b); the threshold is
 // deliberately sat so that any single medium-confidence opener PASSES:
@@ -1114,6 +1126,7 @@ func parseHumanityBody(b []byte) *humanitySignals {
 		sig.GLR = sig.GLR[:128]
 	}
 	sig.sanitize()
+	sig.sanitizeConsistency()
 	return &sig
 }
 
@@ -1576,7 +1589,8 @@ func (s ChallengeSolve) HumanitySuffix() string {
 	if s.V2ConfirmShadow != "" {
 		out += " v2_confirm_shadow=" + s.V2ConfirmShadow
 	}
-	// The corpus readings ua_lag= / dev_nets= (challenge_v2_corpus.go),
+	// The corpus readings ua_lag= / dev_nets= (challenge_v2_corpus.go)
+	// and the consistency readings after them (CorpusSuffix renders both),
 	// after every older member.
 	out += s.CorpusSuffix()
 	return out

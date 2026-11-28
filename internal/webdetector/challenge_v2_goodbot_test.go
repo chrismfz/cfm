@@ -193,7 +193,8 @@ func TestVerify_V2RejectSaysWhyACrawlerWasNotWaived(t *testing.T) {
 			wantTail += " v2_waiver_miss=" + want
 		}
 		wantTail += " scope=web"
-		if line := r.RejectLine(); r.V2WaiverMiss != want || !strings.HasSuffix(line, wantTail) {
+		// The corpus / consistency readings ride after scope= (CorpusSuffix).
+		if line := strings.TrimSuffix(r.RejectLine(), r.CorpusSuffix()); r.V2WaiverMiss != want || !strings.HasSuffix(line, wantTail) {
 			t.Fatalf("%s on %s: v2_waiver_miss=%q, line %q; want %q ending %q", ip, host, r.V2WaiverMiss, line, want, wantTail)
 		}
 	}

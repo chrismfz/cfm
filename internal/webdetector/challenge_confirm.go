@@ -189,7 +189,7 @@ func confirmGoodBot(ctx context.Context, s ChallengeSolve) bool {
 
 // confirmInput reports whether a confirm re-post carries trusted input: the
 // click on the button (the X-CFM-Click header the page sets on a trusted
-// click; a header, so the humanity body and its 1 KB bound are unchanged),
+// click; a header, so the humanity body and its 2 KB bound are unchanged),
 // or pointer, touch or key events.
 func confirmInput(sig *humanitySignals, clicked bool) bool {
 	return clicked || hasTrustedInput(sig)

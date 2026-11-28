@@ -82,9 +82,11 @@ func TestTrajectoryReadingsDecideNothing(t *testing.T) {
 func TestHumanityPayloadWorstCaseFitsTheCap(t *testing.T) {
 	num := "-0.0000012345678901234567"
 	keys := []string{"v", "mv", "ptr", "tch", "key", "mtp", "hc", "dm", "ow", "oh", "dpr", "raf",
-		"ut", "co", "st", "dj", "mj", "pd", "hid"}
+		"ut", "co", "st", "dj", "mj", "pd", "hid", "uab", "sw", "sh", "saw", "sah"}
 	var b strings.Builder
 	b.WriteString(`{"wd":false,"glr":"` + strings.Repeat("€", 128) + `"`)
+	// The consistency readings' strings, at the page's slice bounds.
+	b.WriteString(`,"tz":"` + strings.Repeat("€", 64) + `","lng":"` + strings.Repeat("€", 35) + `"`)
 	for _, k := range keys {
 		b.WriteString(`,"` + k + `":` + num)
 	}
@@ -95,7 +97,7 @@ func TestHumanityPayloadWorstCaseFitsTheCap(t *testing.T) {
 	// The key list must be the page's: a key the page writes that is not
 	// listed here would make this bound a guess.
 	page := challengeHTML()
-	listed := map[string]bool{"wd": true, "glr": true}
+	listed := map[string]bool{"wd": true, "glr": true, "tz": true, "lng": true}
 	for _, k := range keys {
 		listed[k] = true
 	}
