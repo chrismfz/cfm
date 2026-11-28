@@ -423,7 +423,8 @@ watch them accumulate from the gateway. Contract:
   solve's `fp`, `cc`, `v2`, `hs`, `ua_lag`, `dev_nets`), written at the first
   shadow tick after the access log's own request times have passed the
   window's end, so a lagging tailer never writes a short, farm-shaped count
-  (one still waiting after 15 minutes is written with `partial=1`). Web solves only (a
+  (one still waiting after 15 minutes is written with `partial=1`, which on a
+  quiet node can also mean no later log line arrived at all). Web solves only (a
   panel port's traffic is not in the web access log); CFM's own paths, the
   verify POST that made the solve among them, are not counted; `rechallenged`
   needs the edge's upstream column (0 on the Apache log). Case: the farm that passed ChallengeV2 on

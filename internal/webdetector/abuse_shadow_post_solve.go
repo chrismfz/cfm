@@ -28,7 +28,8 @@ import (
 // log), written at the first shadow tick after the access log itself has
 // reached the end of its window (so a lagging tailer never writes a short,
 // farm-shaped count); one still waiting at postSolveHardLimit is written
-// anyway with partial=1:
+// anyway with partial=1 (which also means no later log line arrived at all,
+// on a quiet node):
 //
 //	[abuse-shadow] signal=post_solve host=www.mathematica.gr ip=79.196.35.46 fp=c28caa00 cc=DE v2=vhost hs=0 window=5m0s reqs=14 pages=2 distinct=1 assets=12 ref_same=1 ref_other=0 ref_none=1 s4xx=0 s5xx=0 rechallenged=0 first_s=0 last_s=4 ua_lag=19 dev_nets=31
 //
@@ -139,7 +140,9 @@ func (t *postSolveTracker) observe(rec LogRec, host string, at time.Time) {
 	k := postSolveKey(rec.IP, host)
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if at.After(t.hw) {
+	// Never past the wall clock: a request time ahead of it (a clock that
+	// stepped back) must not complete entries early with a short count.
+	if at.After(t.hw) && !at.After(time.Now().Add(postSolveSlack)) {
 		t.hw = at
 	}
 	e := t.open[k]

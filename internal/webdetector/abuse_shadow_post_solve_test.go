@@ -271,3 +271,19 @@ func TestPostSolveWaitsForTheLog(t *testing.T) {
 		t.Fatalf("hard-limit line = %v", lines)
 	}
 }
+
+// A request time ahead of the wall clock (a clock that stepped back) never
+// raises the high-water mark, so it cannot complete entries early.
+func TestPostSolveHighWaterIgnoresTheFuture(t *testing.T) {
+	tr := newPostSolveTracker()
+	now := time.Now()
+	tr.start(ChallengeSolve{IP: "1.2.3.4", Host: "a.gr"}, now)
+	future := now.Add(time.Hour)
+	tr.observe(psRec(future, "8.8.8.8", "a.gr", "/", "", "cfm_apache", 200), "a.gr", future)
+	if !tr.hw.IsZero() {
+		t.Fatalf("hw moved to a future time: %v", tr.hw)
+	}
+	if lines, _ := tr.due(now.Add(time.Minute)); len(lines) != 0 {
+		t.Fatalf("completed early: %v", lines)
+	}
+}
