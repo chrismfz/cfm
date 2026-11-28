@@ -747,6 +747,7 @@ func init() {
 			AbuseShadowFacetMinURLs:      kvInt(kv, "ABUSE_SHADOW_FACET_MIN_URLS", 0),
 			AbuseShadowFacetMinExpansion: kvFlt(kv, "ABUSE_SHADOW_FACET_MIN_EXPANSION", 0),
 			AbuseShadowFacetCap:          kvInt(kv, "ABUSE_SHADOW_FACET_CAP", 0),
+			AbuseShadowPostSolve:         kvBool(kv, "ABUSE_SHADOW_POST_SOLVE", true),
 
 			// Signal G (origin cost pressure). Default-on under the master; thresholds
 			// resolve to safe defaults in costShadowCfg() when 0.
@@ -1094,6 +1095,9 @@ func init() {
 			// vhost), and it is evidence only — a withheld solve cleared
 			// nothing, but it was still solved by that client.
 			webdet.SubscribeChallengeWithheldEvents(engine.RecordChallengeScoreSolve)
+			// Signal P (post_solve): what each solving client does next. Solved
+			// events only: a withheld solve got no clearance to use.
+			webdet.SubscribeChallengeSolveEvents(engine.RecordPostSolve)
 		}
 
 		// Persist ClamAV scan events (infections) into the webdetector history

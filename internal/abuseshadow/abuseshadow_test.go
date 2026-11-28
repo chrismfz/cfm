@@ -508,3 +508,11 @@ func TestSummarizeSkipsFarmEntryShadow(t *testing.T) {
 		t.Fatalf("S3 line counted: total=%d by_signal=%+v", s.Total, s.BySignal)
 	}
 }
+
+// Signal P's post_solve line carries no verdict= key either: read raw.
+func TestSummarizeSkipsPostSolve(t *testing.T) {
+	line := "2026-11-28 22:30:00 [abuse-shadow] signal=post_solve host=www.mathematica.gr ip=79.196.35.46 fp=c28caa00 cc=DE v2=vhost hs=0 window=5m0s reqs=5 pages=2 distinct=1 assets=3 ref_same=0 ref_other=0 ref_none=2 s4xx=2 s5xx=0 rechallenged=0 first_s=1 last_s=4"
+	if s := Summarize([]string{line}); s.Total != 0 || len(s.BySignal) != 0 {
+		t.Fatalf("post_solve line counted: total=%d by_signal=%+v", s.Total, s.BySignal)
+	}
+}

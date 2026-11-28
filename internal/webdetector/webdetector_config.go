@@ -252,6 +252,11 @@ type Config struct {
 	AbuseShadowFacetMinExpansion float64 // ABUSE_SHADOW_FACET_MIN_EXPANSION (distinct URLs / distinct paths)
 	AbuseShadowFacetCap          int     // ABUSE_SHADOW_FACET_CAP (per-bucket distinct-URL set cap)
 
+	// Signal P (post_solve, abuse_shadow_post_solve.go): one LOG-ONLY line per
+	// solve with what the client did on the vhost in the 5 minutes after it.
+	// Default on under the AbuseShadow master.
+	AbuseShadowPostSolve bool // ABUSE_SHADOW_POST_SOLVE
+
 	// Abuse-shadow Signal G (origin cost pressure): a vhost-level LOG-ONLY signal
 	// that flags a vhost whose origin is returning a high fraction of 5xx under real
 	// load — the SYMPTOM of the malicious flood (the 256k×500 origin collapse), as
