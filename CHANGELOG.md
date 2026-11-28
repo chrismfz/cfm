@@ -20,7 +20,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **A shadow mark for the confirm step's key-only gap.** Within an hour of
+  the first `attack on` trial a farm passed the confirm step by sending one key
+  event and nothing else (no pointer, no touch), because any trusted input
+  counts. A solve whose only input is key events, which the step did not ask,
+  and a confirm re-post that passed on key events without the button's click,
+  are now marked `v2_confirm_shadow=key_only` on the solve line, the
+  `challenge_solved` history row (withheld from scoped callers like every
+  `v2_*` key) and the `post_solve` line. Nothing is asked or refused yet.
 
 ## 2026.11.28
 

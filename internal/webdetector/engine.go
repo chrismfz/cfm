@@ -1198,6 +1198,9 @@ func (s ChallengeSolve) historyPayload() map[string]interface{} {
 			payload["v2_confirm"] = s.V2Confirm
 			payload["v2_confirm_ms"] = s.V2ConfirmMS
 		}
+		if s.V2ConfirmShadow != "" {
+			payload["v2_confirm_shadow"] = s.V2ConfirmShadow // v2_*: withheld from scoped callers
+		}
 		if sig := s.signalMap(); sig != nil {
 			payload["sig"] = sig
 		}

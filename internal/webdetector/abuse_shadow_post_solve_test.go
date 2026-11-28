@@ -189,14 +189,14 @@ func TestPostSolveLineAndEmit(t *testing.T) {
 	// partial=1.
 	t0 := time.Now().Add(-postSolveHardLimit - time.Second)
 	e.postSolve.start(ChallengeSolve{IP: "1.2.3.4", Host: "a.gr", HumanityScored: true, HumanityNoPayload: true,
-		DevNets: devRepeatMaxNets + 1, DevNetsCapped: true, DevNetsKnown: true, Scope: "web"}, t0)
+		DevNets: devRepeatMaxNets + 1, DevNetsCapped: true, DevNetsKnown: true, Scope: "web", V2ConfirmShadow: confirmShadowKeyOnly}, t0)
 	e.postSolve.dropped = 2
 	var got []string
 	old := abuseShadowPostSolveLogf
 	abuseShadowPostSolveLogf = func(f string, a ...interface{}) { got = append(got, fmt.Sprintf(f, a...)) }
 	t.Cleanup(func() { abuseShadowPostSolveLogf = old })
 	e.emitAbuseShadowPostSolve(time.Now())
-	if len(got) != 2 || !strings.Contains(got[0], " hs=- ") || !strings.HasSuffix(got[0], " dev_nets=64+ partial=1") ||
+	if len(got) != 2 || !strings.Contains(got[0], " hs=- ") || !strings.HasSuffix(got[0], " dev_nets=64+ v2_confirm_shadow=key_only partial=1") ||
 		got[1] != "[abuse-shadow] signal=post_solve note=dropped dropped=2 max=20000" {
 		t.Fatalf("emit = %v", got)
 	}

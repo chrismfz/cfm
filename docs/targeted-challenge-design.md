@@ -255,6 +255,17 @@ fallback), triggered by the under-attack state rather than only by a reject.
 
   `abandoned` is the human cost. Read it per country / ASN before the
   automatic entry goes live (S5).
+- **Key-only shadow** (2026-11-28, `confirmKeyOnly`): within an hour of the
+  first `attack on` trial, a farm on vagoneto.gr (`c28caa00`, Linux Chrome on
+  `angle-swiftshader`, hs 80) passed the step by sending one key event and
+  nothing else (`sig=ptr:0,tch:0,key:1,mv:0`, 88 solves): any trusted input
+  counts today. A solve whose only trusted input is key events, which the
+  step therefore did not ask, and a re-post that passed on key events
+  without the button's click, are marked `v2_confirm_shadow=key_only` (solve
+  line, `challenge_solved` row, `post_solve` line). Nothing changes yet: a
+  keyboard-only visitor presses Enter or Space on the button, which is a
+  click, so the rule would spare them; the shadow measures who else it would
+  catch before keys stop counting.
 - **Kill switches:** `[webdetector] CHALLENGE_V2_CONFIRM = off`, and `attack off`
   per vhost.
 

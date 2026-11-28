@@ -1572,6 +1572,9 @@ func (s ChallengeSolve) HumanitySuffix() string {
 	if s.V2Confirm != "" {
 		out += fmt.Sprintf(" v2_confirm=%s v2_confirm_ms=%d", s.V2Confirm, s.V2ConfirmMS)
 	}
+	if s.V2ConfirmShadow != "" {
+		out += " v2_confirm_shadow=" + s.V2ConfirmShadow
+	}
 	// The corpus readings ua_lag= / dev_nets= (challenge_v2_corpus.go),
 	// after every older member.
 	out += s.CorpusSuffix()

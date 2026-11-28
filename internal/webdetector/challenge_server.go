@@ -645,6 +645,12 @@ type ChallengeSolve struct {
 	// withheld from scoped callers by prefix.
 	V2Confirm   string
 	V2ConfirmMS int64
+	// V2ConfirmShadow names a confirm decision a shadow rule would have made
+	// differently ("" = none): "key_only" when the solve's only trusted input
+	// was key events and the step either did not ask (the input test let it
+	// through) or let a re-post through without a click (confirmKeyOnly).
+	// Log-only: rendered v2_confirm_shadow= after v2_confirm=.
+	V2ConfirmShadow string
 	// ConfirmFallback marks a confirm asked by the Rung-1 reject fallback
 	// (challenge_v2_fallback.go) rather than the under-attack step: rendered
 	// confirm=fallback on the result=v2_confirm line.
@@ -1178,6 +1184,9 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					// the solve takes the normal solved path, marked.
 					solve.V2Rescued = v2RescuedConfirm
 					solve.V2Confirm = confirmClicked
+					if r.Header.Get(clickHeader) != "1" && confirmKeyOnly(hsSig) {
+						solve.V2ConfirmShadow = confirmShadowKeyOnly
+					}
 					if ms := verifyAt.Sub(confirmAt).Milliseconds(); ms > 0 {
 						solve.V2ConfirmMS = ms
 					}
@@ -1251,6 +1260,9 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			switch {
 			case confirmOK && confirmInput(hsSig, r.Header.Get(clickHeader) == "1"):
 				solve.V2Confirm = confirmClicked
+				if r.Header.Get(clickHeader) != "1" && confirmKeyOnly(hsSig) {
+					solve.V2ConfirmShadow = confirmShadowKeyOnly
+				}
 				if ms := verifyAt.Sub(confirmAt).Milliseconds(); ms > 0 {
 					solve.V2ConfirmMS = ms
 				}
@@ -1266,6 +1278,10 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				w.Header().Set(confirmHeader, issueConfirmToken(ipStr, host, scope, powTok, verifyAt))
 				http.Error(w, "confirm", http.StatusForbidden)
 				return
+			case confirmKeyOnly(hsSig) && confirmApplies(solve):
+				// Shadow: the input test let this solve through on key
+				// events alone; a key-only rule would have asked.
+				solve.V2ConfirmShadow = confirmShadowKeyOnly
 			}
 		}
 
