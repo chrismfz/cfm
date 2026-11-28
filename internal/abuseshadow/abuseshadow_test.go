@@ -497,3 +497,14 @@ func TestSummarizeRateOutlierCostTier(t *testing.T) {
 		t.Errorf("top cost entity = %+v", top)
 	}
 }
+
+// The S3 under-attack entry shadow line (webdetector
+// under_attack_farm_shadow.go) carries no verdict= key: the aggregate does not
+// count it, as the abuse_shadow tool description says. It is read raw.
+func TestSummarizeSkipsFarmEntryShadow(t *testing.T) {
+	line := "2026-11-28 21:30:00 [abuse-shadow] signal=would_enter_under_attack host=mathematica.gr reason=solver_farm would_enter=1 out_aud=89 out=267 n=300 truncated=0 aud=CY,GR cluster=cross_host fp=c28caa00 under_attack=manual"
+	s := Summarize([]string{line})
+	if s.Total != 0 || len(s.BySignal) != 0 {
+		t.Fatalf("S3 line counted: total=%d by_signal=%+v", s.Total, s.BySignal)
+	}
+}

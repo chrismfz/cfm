@@ -188,10 +188,38 @@ fallback), triggered by the under-attack state rather than only by a reject.
 
      It must never fire on the Greek-audience findings (www.mathematica.gr,
      gokids.gr: GR ×30–37 at hs 0). The audience test is exactly what
-     excludes them.
+     excludes them. The test is per finding, not per vhost: on 2026-11-28 a
+     German residential pool farmed www.mathematica.gr (~89 % outside GR/CY),
+     and that finding qualifies while the vhost's Greek ones still read 0.
 
      S3 logs `would_enter_under_attack host= reason=solver_farm out_aud=<pct>`
      and changes nothing.
+
+     > **As built (S3, `internal/webdetector/under_attack_farm_shadow.go`):**
+     > one `cfm.abuse_shadow.log` line per `solver_farm` finding that has a
+     > humanity summary, qualifying or not, gated by `ABUSE_SHADOW`:
+     >
+     > ```
+     > [abuse-shadow] signal=would_enter_under_attack host=www.mathematica.gr reason=solver_farm would_enter=1 out_aud=89 out=267 n=300 truncated=0 aud=CY,GR cluster=cross_host fp=c28caa00 under_attack=manual
+     > ```
+     >
+     > - `out` = the cluster's passed solves at hs 0 or 60-99 from a country
+     >   outside `CHALLENGE_V2_CONFIRM_AUDIENCE`, over every country (the
+     >   summary's `QualByCountry`, not its top 5); `out_aud` = `out` / `n` in
+     >   percent, rounded down; `would_enter=1` at 80 or more.
+     > - `out_aud` is a floor of what the confirm would see: a datacenter
+     >   ASN inside the audience is outside it for the confirm, but the
+     >   finding's evidence carries no ASN; a solve with no country is in `n`
+     >   only; `truncated=1` means the counts are of a sample.
+     > - `under_attack=` is the vhost's state when the line was written
+     >   (`manual` override, the detector's `auto`, or `none`), so a read can
+     >   set apart the findings an entry would have changed.
+     > - `would_enter=1` describes the entry, not the confirm: until
+     >   `CHALLENGE_V2_CONFIRM = auto`, an automatic entry would still show no
+     >   confirm (`manual` asks only under an operator override).
+     > - Read the raw lines with the MCP `cfm_log_tail`
+     >   (`which=abuse_shadow`, `grep="signal=would_enter_under_attack"`); the
+     >   `abuse_shadow` aggregate does not count them.
   - Today's entry legs (≥ 50 % origin errors) stay. They have never fired.
 - **Who sees the confirm:** inside UNDER_ATTACK, a client outside the
   audience (or `dc`) whose solve passed Rung 1 with `ptr`, `tch` and `key`
@@ -284,7 +312,7 @@ fallback), triggered by the under-attack state rather than only by a reject.
 | — | Read 8: the audience estimate per vhost and its stability; would-enter from the history DB's `solver_farm` humanity | none | read 8 |
 | S1 | `aud=in\|out\|dc` on automatic-challenge lines | none | that the in-code classifier agrees with the offline count (the solve lines already carry `cc=` and `asn_name=`, so the sizing itself needs no code) |
 | S2 | the audience floor live (kill switch, pins) | GR/CY audience skips the automatic challenge | spared solves, let-through rejects |
-| S3 | `would_enter_under_attack` from `solver_farm` | none | how often, on which vhosts, never a Greek audience |
+| S3 | `would_enter_under_attack` from `solver_farm` (**built** 2026-11-28) | none | how often, on which vhosts, never a Greek audience |
 | S4 (**built** 2026-11-17) | the confirm page under manual `attack on` | the confirm is shown, the click passes | `v2_confirm` lines vs `v2_confirm=clicked` solves, the click corpus |
 | S5 | the automatic entry | the confirm under automatic UNDER_ATTACK | as S4 |
 

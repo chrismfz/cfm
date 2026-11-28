@@ -160,6 +160,11 @@ type HumanitySummary struct {
 	// Countries is the top ISO-2 countries by count then key; solves with no
 	// country are counted in N only.
 	Countries []KeyCount
+	// QualByCountry counts, per ISO-2 country and over EVERY country (not the
+	// top N), the solves at hs 0 or 60-99: the readings the under-attack
+	// automatic-entry shadow weighs (docs/targeted-challenge-design.md §4, S3).
+	// Solves with no country are in N only. Not part of the history payload.
+	QualByCountry map[string]int
 }
 
 // humanityAcc folds evidence records into a summary.
@@ -168,10 +173,11 @@ type humanityAcc struct {
 	buckets   [hsBucketCount]int
 	tells     map[string]int
 	countries map[string]int
+	qual      map[string]int
 }
 
 func newHumanityAcc() *humanityAcc {
-	return &humanityAcc{tells: map[string]int{}, countries: map[string]int{}}
+	return &humanityAcc{tells: map[string]int{}, countries: map[string]int{}, qual: map[string]int{}}
 }
 
 func (a *humanityAcc) add(b hsBucket, tells, cc string) {
@@ -182,6 +188,9 @@ func (a *humanityAcc) add(b hsBucket, tells, cc string) {
 	}
 	if cc != "" {
 		a.countries[cc]++
+		if b == hs0 || b == hs60to99 {
+			a.qual[cc]++
+		}
 	}
 }
 
@@ -198,8 +207,9 @@ func (a *humanityAcc) summary(cluster, fp string, window time.Duration, truncate
 	return &HumanitySummary{
 		Cluster: cluster, Fingerprint: fp, Window: window,
 		N: a.n, Truncated: truncated, Buckets: b,
-		Tells:     topKeys(a.tells, humanityTopN),
-		Countries: topKeys(a.countries, humanityTopN),
+		Tells:         topKeys(a.tells, humanityTopN),
+		Countries:     topKeys(a.countries, humanityTopN),
+		QualByCountry: a.qual, // the accumulator is not reused after summary
 	}
 }
 
