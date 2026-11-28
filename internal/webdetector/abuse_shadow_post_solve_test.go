@@ -60,12 +60,10 @@ func TestPostSolveFarmVersusReader(t *testing.T) {
 		e.ingest(r, "raw")
 	}
 
-	if lines, _ := e.postSolve.due(t0.Add(postSolveWindow + postSolveGrace - time.Second)); len(lines) != 0 {
-		t.Fatalf("lines before the window and its grace passed: %v", lines)
-	}
-	lines, dropped := e.postSolve.due(t0.Add(postSolveWindow + postSolveGrace))
-	if len(lines) != 2 || dropped != 0 {
-		t.Fatalf("lines=%d dropped=%d, want 2 0: %v", len(lines), dropped, lines)
+	// The log has passed the window's end (the reader's t0+window+1s line).
+	lines, dropped := e.postSolve.due(t0.Add(time.Second))
+	if len(lines) != 2 || dropped != 0 || strings.Contains(strings.Join(lines, " "), "partial") {
+		t.Fatalf("lines=%d dropped=%d, want 2 complete, 0: %v", len(lines), dropped, lines)
 	}
 	got := map[string]string{}
 	for _, l := range lines {
@@ -99,10 +97,13 @@ func TestPostSolveNoRequestsAndReplace(t *testing.T) {
 	tr.start(ChallengeSolve{IP: "1.2.3.4", Host: "A.gr"}, t0)
 	// A later solve by the same client on the same host replaces the entry.
 	tr.start(ChallengeSolve{IP: "1.2.3.4", Host: "a.gr", TLSFP: "x"}, t0.Add(time.Minute))
-	if lines, _ := tr.due(t0.Add(postSolveWindow + postSolveGrace)); len(lines) != 0 {
+	// The log reaches the first solve's window end: the replaced entry waits.
+	tr.observe(psRec(t0.Add(postSolveWindow), "9.9.9.9", "a.gr", "/", "", "cfm_apache", 200), "a.gr", t0.Add(postSolveWindow))
+	if lines, _ := tr.due(t0.Add(postSolveWindow)); len(lines) != 0 {
 		t.Fatalf("the replaced entry kept the old start: %v", lines)
 	}
-	lines, _ := tr.due(t0.Add(time.Minute + postSolveWindow + postSolveGrace))
+	tr.observe(psRec(t0.Add(time.Minute+postSolveWindow), "9.9.9.9", "a.gr", "/", "", "cfm_apache", 200), "a.gr", t0.Add(time.Minute+postSolveWindow))
+	lines, _ := tr.due(t0.Add(time.Minute + postSolveWindow))
 	if len(lines) != 1 || !strings.Contains(lines[0], " fp=x ") || !strings.Contains(lines[0], " reqs=0 ") ||
 		!strings.Contains(lines[0], " first_s=- last_s=-") || !strings.Contains(lines[0], " hs=- ") {
 		t.Fatalf("no-request line = %v", lines)
@@ -131,10 +132,11 @@ func TestPostSolveCapAndDistinct(t *testing.T) {
 	for i := 0; i < postSolveMaxPaths+10; i++ {
 		tr.observe(psRec(t0.Add(time.Second), "10.0.0.1", "a.gr", fmt.Sprintf("/p%d?x=1", i), "", "cfm_apache", 200), "a.gr", t0.Add(time.Second))
 	}
-	if e := tr.open[k]; e.pages != postSolveMaxPaths+10 || len(e.paths) != postSolveMaxPaths {
-		t.Fatalf("pages=%d distinct=%d", e.pages, len(e.paths))
+	if e := tr.open[k]; e.pages != postSolveMaxPaths+10 || e.npaths != postSolveMaxPaths {
+		t.Fatalf("pages=%d distinct=%d", e.pages, e.npaths)
 	}
-	lines, dropped := tr.due(t0.Add(postSolveWindow + postSolveGrace))
+	tr.observe(psRec(t0.Add(postSolveWindow), "9.9.9.9", "a.gr", "/", "", "cfm_apache", 200), "a.gr", t0.Add(postSolveWindow))
+	lines, dropped := tr.due(t0.Add(postSolveWindow))
 	if len(lines) != postSolveMaxEntries || dropped != 1 {
 		t.Fatalf("lines=%d dropped=%d", len(lines), dropped)
 	}
@@ -179,11 +181,13 @@ func TestPostSolveGates(t *testing.T) {
 }
 
 // The rendered readings: hs from a no-payload solve is unknown, a capped
-// dev_nets is a floor, and the emit appends dropped= to its first line (or
-// writes a note of its own).
+// dev_nets is a floor, a line the log never completed is partial=1, and a
+// dropped count is a note line of its own.
 func TestPostSolveLineAndEmit(t *testing.T) {
 	e := newPostSolveEngine(true)
-	t0 := time.Now().Add(-postSolveWindow - postSolveGrace - time.Second)
+	// No log line has reached the window's end: written at the hard limit,
+	// partial=1.
+	t0 := time.Now().Add(-postSolveHardLimit - time.Second)
 	e.postSolve.start(ChallengeSolve{IP: "1.2.3.4", Host: "a.gr", HumanityScored: true, HumanityNoPayload: true,
 		DevNets: devRepeatMaxNets + 1, DevNetsCapped: true, DevNetsKnown: true, Scope: "web"}, t0)
 	e.postSolve.dropped = 2
@@ -192,7 +196,7 @@ func TestPostSolveLineAndEmit(t *testing.T) {
 	abuseShadowPostSolveLogf = func(f string, a ...interface{}) { got = append(got, fmt.Sprintf(f, a...)) }
 	t.Cleanup(func() { abuseShadowPostSolveLogf = old })
 	e.emitAbuseShadowPostSolve(time.Now())
-	if len(got) != 2 || !strings.Contains(got[0], " hs=- ") || !strings.HasSuffix(got[0], " dev_nets=64+") ||
+	if len(got) != 2 || !strings.Contains(got[0], " hs=- ") || !strings.HasSuffix(got[0], " dev_nets=64+ partial=1") ||
 		got[1] != "[abuse-shadow] signal=post_solve note=dropped dropped=2 max=20000" {
 		t.Fatalf("emit = %v", got)
 	}
@@ -231,7 +235,39 @@ func TestPostSolveSlackAndOrder(t *testing.T) {
 	long := "/" + strings.Repeat("x", 60000)
 	tr.observe(psRec(t0.Add(2*time.Second), "1.2.3.4", "a.gr", long, "", "cfm_apache", 200), "a.gr", t0.Add(2*time.Second))
 	tr.observe(psRec(t0.Add(3*time.Second), "1.2.3.4", "a.gr", long+"?q=1", "", "cfm_apache", 200), "a.gr", t0.Add(3*time.Second))
-	if len(e.paths) != 2 {
-		t.Fatalf("distinct = %d, want 2 (/page and the long path once)", len(e.paths))
+	if e.npaths != 2 {
+		t.Fatalf("distinct = %d, want 2 (/page and the long path once)", e.npaths)
+	}
+}
+
+// A line waits for the access log, not the wall clock: a lagging tailer
+// holds it until its request times reach the window's end, and only the hard
+// limit writes it short (partial=1). The challenged request a solve answered,
+// logged within the slack before it, is not a re-challenge.
+func TestPostSolveWaitsForTheLog(t *testing.T) {
+	if postSolveHardLimit != 15*time.Minute || postSolveWindow != 5*time.Minute {
+		t.Fatalf("window/hard limit changed: %v / %v", postSolveWindow, postSolveHardLimit)
+	}
+	tr := newPostSolveTracker()
+	t0 := time.Unix(1795893000, 0)
+	tr.start(ChallengeSolve{IP: "1.2.3.4", Host: "a.gr"}, t0)
+	tr.observe(psRec(t0.Add(-300*time.Millisecond), "1.2.3.4", "a.gr", "/page", "", "cfm_challenge", 302), "a.gr", t0.Add(-300*time.Millisecond))
+	tr.observe(psRec(t0.Add(time.Minute), "8.8.8.8", "a.gr", "/", "", "cfm_apache", 200), "a.gr", t0.Add(time.Minute))
+	// Wall clock far past the window, the log only at +1m: not written.
+	if lines, _ := tr.due(t0.Add(10 * time.Minute)); len(lines) != 0 {
+		t.Fatalf("written before the log reached the window's end: %v", lines)
+	}
+	tr.observe(psRec(t0.Add(postSolveWindow), "8.8.8.8", "a.gr", "/", "", "cfm_apache", 200), "a.gr", t0.Add(postSolveWindow))
+	lines, _ := tr.due(t0.Add(10 * time.Minute))
+	if len(lines) != 1 || strings.Contains(lines[0], "partial") || !strings.Contains(lines[0], " reqs=0 ") || !strings.Contains(lines[0], " rechallenged=0 ") {
+		t.Fatalf("complete line = %v", lines)
+	}
+	// With no log progress, the hard limit writes it, partial.
+	tr.start(ChallengeSolve{IP: "1.2.3.4", Host: "b.gr"}, t0.Add(10*time.Minute))
+	if lines, _ := tr.due(t0.Add(10*time.Minute + postSolveHardLimit - time.Second)); len(lines) != 0 {
+		t.Fatalf("written before the hard limit: %v", lines)
+	}
+	if lines, _ := tr.due(t0.Add(10*time.Minute + postSolveHardLimit)); len(lines) != 1 || !strings.HasSuffix(lines[0], " partial=1") {
+		t.Fatalf("hard-limit line = %v", lines)
 	}
 }

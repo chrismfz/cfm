@@ -43,14 +43,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `cfm.challenges.log`, with a bounded table (65536 networks).
 - **A shadow line for what a client does after it solves a challenge.** With
   `ABUSE_SHADOW = 1` (and `ABUSE_SHADOW_POST_SOLVE`, default on), every solved
-  challenge writes `signal=post_solve` to `cfm.abuse_shadow.log` five minutes
-  later: pages and distinct paths, static assets, same-host / other / no
-  referer, 4xx/5xx, re-challenges and the first and last request, with the
-  solve's fingerprint, country, humanity score, `ua_lag` and `dev_nets`. It
-  changes nothing. A farm that passes ChallengeV2 with real browsers fetches
-  one page with no referer and leaves in seconds, wherever it connects from;
-  this measures that shape against real visitors without tying it to a
-  country.
+  web challenge writes `signal=post_solve` to `cfm.abuse_shadow.log` once the
+  access log has passed the five minutes after it: pages and distinct paths,
+  static assets, same-host / other / no referer, 4xx/5xx, re-challenges and
+  the first and last request, with the solve's fingerprint, country, humanity
+  score, `ua_lag` and `dev_nets`. It changes nothing. A farm that passes
+  ChallengeV2 with real browsers fetches one page with no referer and leaves
+  in seconds, wherever it connects from; this measures that shape against real
+  visitors without tying it to a country.
 
 ## 2026.11.28
 
