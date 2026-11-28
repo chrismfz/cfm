@@ -192,7 +192,15 @@ func confirmGoodBot(ctx context.Context, s ChallengeSolve) bool {
 // click; a header, so the humanity body and its 1 KB bound are unchanged),
 // or pointer, touch or key events.
 func confirmInput(sig *humanitySignals, clicked bool) bool {
-	return clicked || (sig != nil && intVal(sig.PTR)+intVal(sig.TCH)+intVal(sig.KEY) > 0)
+	return clicked || hasTrustedInput(sig)
+}
+
+// hasTrustedInput reports whether the report counts any trusted pointer,
+// touch or key event (the page counts trusted events only; ut= holds the
+// untrusted ones). The one predicate for "did the client do anything": the
+// confirm step and the corpus readings read it.
+func hasTrustedInput(sig *humanitySignals) bool {
+	return sig != nil && (intVal(sig.PTR) > 0 || intVal(sig.TCH) > 0 || intVal(sig.KEY) > 0)
 }
 
 // confirmRequired reports whether a solve that passed Rung 1 must still
@@ -202,7 +210,7 @@ func confirmRequired(s ChallengeSolve, sig *humanitySignals) bool {
 	if s.Scope != "web" || s.V2Waived != "" || s.CountryISO == "" {
 		return false
 	}
-	if sig != nil && (intVal(sig.PTR) > 0 || intVal(sig.TCH) > 0 || intVal(sig.KEY) > 0) {
+	if hasTrustedInput(sig) {
 		return false
 	}
 	challengeConfirm.mu.RLock()

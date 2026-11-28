@@ -660,6 +660,19 @@ type ChallengeSolve struct {
 	ASN        uint
 	ASNName    string
 	PTR        string
+	// UAMajor is the UA's Chrome/CriOS major from the uaplausible parse (0
+	// otherwise). UALag / DevNets are corpus readings scored by nothing
+	// (challenge_v2_corpus.go): the major behind the node's current one, and
+	// how many /24 (/48) networks sent the same device reading in the last 10
+	// minutes (DevNetsCapped: a floor at the cap). Filled at the solve's
+	// outcome for a scored solve; the *Known flags say a reading exists
+	// (rendered by CorpusSuffix, absent otherwise). Log lines only.
+	UAMajor       int
+	UALag         int
+	UALagKnown    bool
+	DevNets       int
+	DevNetsCapped bool
+	DevNetsKnown  bool
 }
 
 // TLSFingerprintOrDash renders TLSFP for a log line. Empty means "not
@@ -1022,6 +1035,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			UAImpossible:      uaVerdict.Impossible,
 			UAReason:          uaVerdict.Reason(),
 			UAFamily:          uaVerdict.Family,
+			UAMajor:           chromeMajorOf(uaVerdict.Family, uaVerdict.Major),
 			TLSFP:             fp.ID,
 			TLSRaw:            fp.Raw,
 			HumanityScored:    v2On,
@@ -1192,6 +1206,8 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					if looksLikeGoodBotPTR(solve.PTR) {
 						solve.V2WaiverMiss = miss
 					}
+					// Corpus readings at the outcome (challenge_v2_corpus.go).
+					solve.observeCorpus(hsSig, false, verifyAt)
 					logging.LogfCHALLENGES("%s", solve.RejectLine())
 					if challengeV2RejectHook != nil {
 						challengeV2RejectHook(solve)
@@ -1253,6 +1269,11 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			}
 		}
 
+		// Corpus readings at the outcome (challenge_v2_corpus.go): once per
+		// verify outcome, never on a confirm ask a client can repeat.
+		if v2On {
+			solve.observeCorpus(hsSig, true, verifyAt)
+		}
 		publishChallengeSolveEvent(solve)
 
 		if challengeSolvedHook != nil {

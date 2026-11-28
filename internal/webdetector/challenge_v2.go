@@ -971,7 +971,15 @@ func challengeV2InputRescue(sig *humanitySignals, tells string, hs int) bool {
 			return false
 		}
 	}
-	return *sig.PTR >= rescueMinPointerEvents && sigRound(*sig.MV, sigMVDecimals) >= rescueMinMovePx
+	return hasRealPointerInput(sig)
+}
+
+// hasRealPointerInput is the real-input rescue's input bar: at least
+// rescueMinPointerEvents trusted pointer events and rescueMinMovePx of
+// movement. The corpus median (challenge_v2_corpus.go) samples the same bar.
+func hasRealPointerInput(sig *humanitySignals) bool {
+	return sig != nil && sig.PTR != nil && sig.MV != nil &&
+		*sig.PTR >= rescueMinPointerEvents && sigRound(*sig.MV, sigMVDecimals) >= rescueMinMovePx
 }
 
 // deviceClaimWeights are the device-claim group's members and weights, as the
@@ -1513,7 +1521,9 @@ func (s ChallengeSolve) signalMap() map[string]any {
 // " hs=N", " tells=a,b" when any fired, " sig=..." with the raw reported
 // signals (SignalSuffix), " v2=<grain>" (+ " v2_via=") when the solve was
 // covered by an operator-armed challenge_v2, and — for a failing armed solve
-// let through — " v2_waived=<bot>" or " v2_rescued=input". Empty unless the scorer actually ran
+// let through — " v2_waived=<bot>" or " v2_rescued=input", then
+// " v2_confirm=" / " v2_confirm_ms=" for a confirmed solve and last the
+// corpus readings " ua_lag=" / " dev_nets=" (CorpusSuffix). Empty unless the scorer actually ran
 // (HumanityScored), so a disabled rung leaves pre-Rung-1 log tooling an
 // unchanged line and an UNSCORED solve can never claim a score; " hs=-" when NO
 // payload arrived and nothing fired, so "scored clean" (hs=0) and "reported
@@ -1562,6 +1572,9 @@ func (s ChallengeSolve) HumanitySuffix() string {
 	if s.V2Confirm != "" {
 		out += fmt.Sprintf(" v2_confirm=%s v2_confirm_ms=%d", s.V2Confirm, s.V2ConfirmMS)
 	}
+	// The corpus readings ua_lag= / dev_nets= (challenge_v2_corpus.go),
+	// after every older member.
+	out += s.CorpusSuffix()
 	return out
 }
 
@@ -1582,13 +1595,14 @@ func (s ChallengeSolve) WaiverMissSuffix() string {
 // cleared nothing), so this line and the challenge_v2_reject history row are
 // its only records — without sig= every armed-and-rejected client would be
 // missing from the very data used to tune the tells. The geo fields, then
-// v2_waiver_miss, then src=, then v2_via, then scope= ride at the END, so no
-// field a parser already reads moves.
+// v2_waiver_miss, then src=, then v2_via, then scope=, then the corpus
+// readings (ua_lag=, dev_nets=) ride at the END, so no field a parser already
+// reads moves.
 func (s ChallengeSolve) RejectLine() string {
 	via := ""
 	if s.V2Via != "" {
 		via = " v2_via=" + s.V2Via
 	}
-	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=v2_reject hs=%d tells=%s%s v2=%s tls_fp=%s ua=%q%s%s%s%s%s",
-		s.IP, s.Host, s.URI, s.HumanityScore, s.HumanityTells, s.SignalSuffix(), s.V2Grain, s.TLSFingerprintOrDash(), s.UA, s.GeoSuffix(), s.WaiverMissSuffix(), s.SrcSuffix(), via, s.ScopeSuffix())
+	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=v2_reject hs=%d tells=%s%s v2=%s tls_fp=%s ua=%q%s%s%s%s%s%s",
+		s.IP, s.Host, s.URI, s.HumanityScore, s.HumanityTells, s.SignalSuffix(), s.V2Grain, s.TLSFingerprintOrDash(), s.UA, s.GeoSuffix(), s.WaiverMissSuffix(), s.SrcSuffix(), via, s.ScopeSuffix(), s.CorpusSuffix())
 }
