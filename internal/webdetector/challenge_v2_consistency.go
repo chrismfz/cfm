@@ -140,7 +140,7 @@ func tzCountryClass(zone, cc string) string {
 	cc = strings.ToUpper(cc)
 	// Every hop's own row counts: zone.tab gives some links a country of
 	// their own (America/Marigot MF, a link to Port_of_Spain whose row is
-	// TT). A link can point at another link in principle; four hops is
+	// TT), so a link matches its own country and its target's. A link can point at another link in principle; four hops is
 	// plenty.
 	placed := false
 	for i := 0; i < 4; i++ {

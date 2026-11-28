@@ -180,15 +180,18 @@ func TestConsistencySuffix(t *testing.T) {
 		}
 	}
 	s.sig = sig.sigFields()
-	if sm, _ := s.historyPayload()["sig"].(map[string]any); sm != nil {
-		for _, k := range []string{"tz", "lng", "uab", "sw", "sh", "saw", "sah"} {
-			if _, ok := sm[k]; ok {
-				t.Fatalf("payload sig carries %s: %v", k, sm)
-			}
-		}
+	sm, _ := s.historyPayload()["sig"].(map[string]any)
+	if sm == nil {
+		t.Fatalf("payload sig missing: %v", s.historyPayload())
 	}
-	if strings.Contains(s.SignalSuffix(), "uab") || strings.Contains(s.SignalSuffix(), "sw:") {
-		t.Fatalf("sig= carries a consistency reading: %q", s.SignalSuffix())
+	line := s.SignalSuffix()
+	for _, k := range []string{"tz", "lng", "uab", "sw", "sh", "saw", "sah"} {
+		if _, ok := sm[k]; ok {
+			t.Fatalf("payload sig carries %s: %v", k, sm)
+		}
+		if strings.Contains(line, "="+k+":") || strings.Contains(line, ","+k+":") {
+			t.Fatalf("sig= carries %s: %q", k, line)
+		}
 	}
 
 	// Unscored: nothing. No payload, a Chrome UA without hints: only ua_ch.
@@ -262,6 +265,13 @@ window.screen = { width: 1e21, height: 1080, availWidth: 1920, availHeight: -1 }
 			if _, ok := m[k]; ok {
 				t.Fatalf("%s sent out of bound: %v", k, m)
 			}
+		}
+	})
+	t.Run("the page's bounds are the daemon's", func(t *testing.T) {
+		page := challengeHTML()
+		if !strings.Contains(page, fmt.Sprintf("bv < %d", chromeMaxMajor)) ||
+			!strings.Contains(page, fmt.Sprintf("v <= %d", scrMax)) {
+			t.Fatal("the page's uab / screen bounds drifted from chromeMaxMajor / scrMax")
 		}
 	})
 	t.Run("navigator.language is the fallback; a GREASE-only brand list is no reading", func(t *testing.T) {
