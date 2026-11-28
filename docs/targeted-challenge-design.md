@@ -192,6 +192,29 @@ fallback), triggered by the under-attack state rather than only by a reject.
 
      S3 logs `would_enter_under_attack host= reason=solver_farm out_aud=<pct>`
      and changes nothing.
+
+     > **As built (S3, `internal/webdetector/under_attack_farm_shadow.go`):**
+     > one `cfm.abuse_shadow.log` line per `solver_farm` finding that has a
+     > humanity summary, qualifying or not, gated by `ABUSE_SHADOW`:
+     >
+     > ```
+     > [abuse-shadow] signal=would_enter_under_attack host=mathematica.gr reason=solver_farm would_enter=1 out_aud=89 out=267 n=300 truncated=0 aud=CY,GR cluster=cross_host fp=c28caa00 under_attack=manual
+     > ```
+     >
+     > - `out` = the cluster's passed solves at hs 0 or 60-99 from a country
+     >   outside `CHALLENGE_V2_CONFIRM_AUDIENCE`, over every country (the
+     >   summary's `QualByCountry`, not its top 5); `out_aud` = `out` / `n` in
+     >   percent, rounded down; `would_enter=1` at 80 or more.
+     > - `out_aud` is a floor of what the confirm would see: a datacenter
+     >   ASN inside the audience is outside it for the confirm, but the
+     >   finding's evidence carries no ASN; a solve with no country is in `n`
+     >   only; `truncated=1` means the counts are of a sample.
+     > - `under_attack=` is the vhost's state when the line was written
+     >   (`manual` override, the detector's `auto`, or `none`), so a read can
+     >   set apart the findings an entry would have changed.
+     > - Read the raw lines with the MCP `cfm_log_tail`
+     >   (`which=abuse_shadow`, `grep="signal=would_enter_under_attack"`); the
+     >   `abuse_shadow` aggregate does not count them.
   - Today's entry legs (≥ 50 % origin errors) stay. They have never fired.
 - **Who sees the confirm:** inside UNDER_ATTACK, a client outside the
   audience (or `dc`) whose solve passed Rung 1 with `ptr`, `tch` and `key`

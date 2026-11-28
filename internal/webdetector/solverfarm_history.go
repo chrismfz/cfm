@@ -41,7 +41,13 @@ func newSolverFarmGoodBot() *bridgeGoodBotState {
 // of those addresses that are FCrDNS-verified crawlers (a per-IP block exemption).
 // `humanity` is the flagged cluster's Rung-1 humanity distribution (evidence).
 func (e *Engine) RecordSolverFarmFinding(f solverfarm.Finding) {
-	if e == nil || e.history == nil {
+	if e == nil {
+		return
+	}
+	// The under-attack automatic-entry shadow (S3) reads the same finding;
+	// it logs only, and does not depend on the history store.
+	e.logFarmEntryShadow(f)
+	if e.history == nil {
 		return
 	}
 	ts := f.When

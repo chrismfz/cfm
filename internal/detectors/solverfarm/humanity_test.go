@@ -490,3 +490,32 @@ func TestHumanityChangesNoDecision(t *testing.T) {
 		})
 	}
 }
+
+// QualByCountry (the under-attack entry shadow's input) counts every country,
+// not the top N, and only the solves at hs 0 or 60-99 that have a country.
+func TestHumanityQualByCountry(t *testing.T) {
+	a := newHumanityAcc()
+	for i := 0; i < 8; i++ { // more countries than humanityTopN
+		a.add(hs0, "", fmt.Sprintf("C%d", i))
+	}
+	a.add(hs60to99, "", "DE")
+	a.add(hs0, "", "DE")
+	a.add(hs1to59, "", "DE")
+	a.add(hs100up, "x", "DE")
+	a.add(hsNone, "", "DE")
+	a.add(hsUnscored, "", "DE")
+	a.add(hs0, "", "") // no country: in N only
+	s := a.summary("subnet_spread", "", time.Minute, false)
+	if s.N != 15 {
+		t.Fatalf("N = %d, want 15", s.N)
+	}
+	if len(s.Countries) != humanityTopN {
+		t.Fatalf("Countries = %d entries, want the top %d", len(s.Countries), humanityTopN)
+	}
+	if len(s.QualByCountry) != 9 || s.QualByCountry["DE"] != 2 || s.QualByCountry["C7"] != 1 {
+		t.Fatalf("QualByCountry = %v, want 9 countries, DE=2 (hs 0 + 60-99 only)", s.QualByCountry)
+	}
+	if _, ok := s.QualByCountry[""]; ok {
+		t.Errorf("a solve with no country was counted under \"\"")
+	}
+}

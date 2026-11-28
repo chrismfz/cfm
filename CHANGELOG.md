@@ -20,7 +20,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **A shadow line for an automatic under-attack entry from a solver farm.**
+  Every `solver_farm` finding now writes `signal=would_enter_under_attack` to
+  `cfm.abuse_shadow.log`, with the share of the farm's passed solves (hs 0 or
+  60-99) from outside the confirm audience (`CHALLENGE_V2_CONFIRM_AUDIENCE`,
+  default GR,CY) and `would_enter=1` at 80 % or more. It changes nothing: it
+  measures, on which vhosts and how often, the entry that would put a farm
+  that passes ChallengeV2 (2026-11-28: a German residential pool on a Greek
+  forum, 89 % outside GR/CY) in front of the confirm step, while a Greek
+  audience never qualifies. Read with `cfm_log_tail which=abuse_shadow`.
 
 ## 2026.11.28
 
