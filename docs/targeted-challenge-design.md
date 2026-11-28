@@ -200,7 +200,7 @@ fallback), triggered by the under-attack state rather than only by a reject.
      > humanity summary, qualifying or not, gated by `ABUSE_SHADOW`:
      >
      > ```
-     > [abuse-shadow] signal=would_enter_under_attack host=mathematica.gr reason=solver_farm would_enter=1 out_aud=89 out=267 n=300 truncated=0 aud=CY,GR cluster=cross_host fp=c28caa00 under_attack=manual
+     > [abuse-shadow] signal=would_enter_under_attack host=www.mathematica.gr reason=solver_farm would_enter=1 out_aud=89 out=267 n=300 truncated=0 aud=CY,GR cluster=cross_host fp=c28caa00 under_attack=manual
      > ```
      >
      > - `out` = the cluster's passed solves at hs 0 or 60-99 from a country
@@ -214,6 +214,9 @@ fallback), triggered by the under-attack state rather than only by a reject.
      > - `under_attack=` is the vhost's state when the line was written
      >   (`manual` override, the detector's `auto`, or `none`), so a read can
      >   set apart the findings an entry would have changed.
+     > - `would_enter=1` describes the entry, not the confirm: until
+     >   `CHALLENGE_V2_CONFIRM = auto`, an automatic entry would still show no
+     >   confirm (`manual` asks only under an operator override).
      > - Read the raw lines with the MCP `cfm_log_tail`
      >   (`which=abuse_shadow`, `grep="signal=would_enter_under_attack"`); the
      >   `abuse_shadow` aggregate does not count them.
