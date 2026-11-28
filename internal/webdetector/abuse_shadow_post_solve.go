@@ -2,6 +2,7 @@ package webdetector
 
 import (
 	"fmt"
+	"hash/fnv"
 	"net/url"
 	"strconv"
 	"strings"
@@ -27,14 +28,16 @@ import (
 // log), written at the first shadow tick postSolveGrace after its window, so
 // the window's last requests still in the tailer's queue are counted:
 //
-//	[abuse-shadow] signal=post_solve host=www.mathematica.gr ip=79.196.35.46 fp=c28caa00 cc=DE v2=vhost hs=0 window=5m reqs=14 pages=2 distinct=1 assets=12 ref_same=1 ref_other=0 ref_none=1 s4xx=0 s5xx=0 rechallenged=0 first_s=0 last_s=4 ua_lag=19 dev_nets=31
+//	[abuse-shadow] signal=post_solve host=www.mathematica.gr ip=79.196.35.46 fp=c28caa00 cc=DE v2=vhost hs=0 window=5m0s reqs=14 pages=2 distinct=1 assets=12 ref_same=1 ref_other=0 ref_none=1 s4xx=0 s5xx=0 rechallenged=0 first_s=0 last_s=4 ua_lag=19 dev_nets=31
 //
 //   - reqs: requests to the host after the solve; pages: those not a static
 //     asset (isStaticAssetPath) and not the challenge's own pages; distinct:
 //     distinct page paths (query dropped), capped at postSolveMaxPaths;
 //     assets: static requests.
 //   - ref_same / ref_other / ref_none: pages whose Referer named this host,
-//     another host, or none.
+//     another host (the apex of a www. host counts as another), or none.
+//     Behind a CDN the static is the CDN's, so assets reads near 0 for
+//     everyone.
 //   - s4xx / s5xx: pages answered with that class; rechallenged: requests the
 //     edge sent to the challenge again (the clearance did not hold; always 0
 //     on a log without the edge's upstream column, the Apache log).
@@ -45,8 +48,9 @@ import (
 //   - ua_lag= / dev_nets=: the solve line's corpus readings, when known.
 //
 // Bounds: postSolveMaxEntries open solves (a new one past the cap is not
-// tracked and counted in dropped= on the next line written, or on its own
-// "signal=post_solve note=dropped" line when none is due); a later solve
+// tracked and counted on a "signal=post_solve note=dropped" line of its own
+// at the next tick; distinct paths are counted as hashes, so an entry stays
+// small whatever the URIs); a later solve
 // by the same client on the same host replaces its open entry. The tracker
 // belongs to the Engine, so a config reload drops the open entries. The
 // entry is keyed on the solving address and the host: a client behind a
@@ -60,6 +64,7 @@ const (
 	// postSolveGrace is how long after the window a line waits, so the
 	// window's last requests still in the tailer's queue are counted.
 	postSolveGrace = 30 * time.Second
+	postSolveSlack = time.Second
 )
 
 type postSolveEntry struct {
@@ -73,7 +78,7 @@ type postSolveEntry struct {
 	reqs, pages, assets        int
 	refSame, refOther, refNone int
 	s4xx, s5xx, rechallenged   int
-	paths                      map[string]struct{}
+	paths                      map[uint64]struct{} // FNV-64 of each page path
 	first, last                time.Time
 }
 
@@ -124,7 +129,9 @@ func (t *postSolveTracker) observe(rec LogRec, host string, at time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	e := t.open[k]
-	if e == nil || at.Before(e.at) || at.Sub(e.at) > postSolveWindow {
+	// postSolveSlack: a second-resolution log (the combined-format file
+	// fallback) stamps a request in the solve's own second before it.
+	if e == nil || at.Before(e.at.Add(-postSolveSlack)) || at.Sub(e.at) > postSolveWindow {
 		return
 	}
 	path := rec.URI
@@ -153,10 +160,14 @@ func (t *postSolveTracker) observe(rec LogRec, host string, at time.Time) {
 	}
 	e.pages++
 	if e.paths == nil {
-		e.paths = make(map[string]struct{})
+		e.paths = make(map[uint64]struct{})
 	}
 	if len(e.paths) < postSolveMaxPaths {
-		e.paths[path] = struct{}{}
+		// A hash, never the path: a URI can be tens of KB, and the entry
+		// must stay small whatever a client sends.
+		h := fnv.New64a()
+		h.Write([]byte(path))
+		e.paths[h.Sum64()] = struct{}{}
 	}
 	switch refHost(rec.Ref) {
 	case "":
@@ -253,13 +264,10 @@ func (e *Engine) emitAbuseShadowPostSolve(now time.Time) {
 		return
 	}
 	lines, dropped := e.postSolve.due(now)
-	for i, l := range lines {
-		if i == 0 && dropped > 0 {
-			l += " dropped=" + strconv.Itoa(dropped)
-		}
+	for _, l := range lines {
 		abuseShadowPostSolveLogf("%s", l)
 	}
-	if len(lines) == 0 && dropped > 0 {
+	if dropped > 0 {
 		abuseShadowPostSolveLogf("[abuse-shadow] signal=post_solve note=dropped dropped=%d max=%d", dropped, postSolveMaxEntries)
 	}
 }

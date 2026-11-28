@@ -35,7 +35,7 @@ func TestPostSolveFarmVersusReader(t *testing.T) {
 
 	farm := []LogRec{
 		// The verify POST that made the solve is logged after it: not counted.
-		psRec(t0, "79.196.35.46", host, "/__cfm_verify?next=%2Fforum", "", "cfm_apache", 303),
+		psRec(t0.Add(50*time.Millisecond), "79.196.35.46", host, "/__cfm_verify?next=%2Fforum", "", "cfm_apache", 303),
 		psRec(t0.Add(1*time.Second), "79.196.35.46", host, "/favicon.ico", "", "cfm_apache_static", 200),
 		psRec(t0.Add(1*time.Second), "79.196.35.46", host, "/forum/memberlist.php?mode=viewprofile&u=20376", "", "cfm_apache", 403),
 		psRec(t0.Add(2*time.Second), "79.196.35.46", host, "/forum/memberlist.php?mode=viewprofile&u=20376", "", "cfm_apache", 403),
@@ -50,7 +50,8 @@ func TestPostSolveFarmVersusReader(t *testing.T) {
 		psRec(t0.Add(100*time.Second), "89.210.68.173", host, "/__cfm_challenge?next=%2F", "", "cfm_apache", 200),
 		psRec(t0.Add(120*time.Second), "89.210.68.173", host, "/forum/search.php", "https://www.google.com/", "cfm_challenge", 302),
 		psRec(t0.Add(130*time.Second), "89.210.68.173", host, "/forum/ucp.php", "https://www.google.com/", "cfm_apache", 502),
-		// Past the window: not counted.
+		// At the window's end: counted; past it: not.
+		psRec(t0.Add(postSolveWindow), "89.210.68.173", host, "/forum/faq.php", "", "cfm_apache", 200),
 		psRec(t0.Add(postSolveWindow+time.Second), "89.210.68.173", host, "/forum/viewtopic.php?t=3", "", "cfm_apache", 200),
 		// Another host: not this entry.
 		psRec(t0.Add(3*time.Second), "89.210.68.173", "other.gr", "/", "", "cfm_apache", 200),
@@ -78,7 +79,7 @@ func TestPostSolveFarmVersusReader(t *testing.T) {
 	if got["farm"] != wantFarm {
 		t.Errorf("farm line:\n got  %s\n want %s", got["farm"], wantFarm)
 	}
-	for _, sub := range []string{" fp=1f24b650 cc=GR v2=- hs=0 ", " reqs=6 pages=4 distinct=3 assets=1 ", " ref_same=2 ref_other=1 ref_none=1 ", " s4xx=0 s5xx=1 ", " rechallenged=1 ", " first_s=2 last_s=130"} {
+	for _, sub := range []string{" fp=1f24b650 cc=GR v2=- hs=0 ", " reqs=7 pages=5 distinct=4 assets=1 ", " ref_same=2 ref_other=1 ref_none=2 ", " s4xx=0 s5xx=1 ", " rechallenged=1 ", " first_s=2 last_s=300"} {
 		if !strings.Contains(got["reader"], sub) {
 			t.Errorf("reader line %q lacks %q", got["reader"], sub)
 		}
@@ -191,7 +192,8 @@ func TestPostSolveLineAndEmit(t *testing.T) {
 	abuseShadowPostSolveLogf = func(f string, a ...interface{}) { got = append(got, fmt.Sprintf(f, a...)) }
 	t.Cleanup(func() { abuseShadowPostSolveLogf = old })
 	e.emitAbuseShadowPostSolve(time.Now())
-	if len(got) != 1 || !strings.Contains(got[0], " hs=- ") || !strings.Contains(got[0], " dev_nets=64+") || !strings.HasSuffix(got[0], " dropped=2") {
+	if len(got) != 2 || !strings.Contains(got[0], " hs=- ") || !strings.HasSuffix(got[0], " dev_nets=64+") ||
+		got[1] != "[abuse-shadow] signal=post_solve note=dropped dropped=2 max=20000" {
 		t.Fatalf("emit = %v", got)
 	}
 	got = nil
@@ -207,5 +209,29 @@ func TestPostSolveLineAndEmit(t *testing.T) {
 	off.emitAbuseShadowPostSolve(time.Now())
 	if len(got) != 0 {
 		t.Fatalf("emit while off = %v", got)
+	}
+}
+
+// A second-resolution log stamps a request in the solve's own second before
+// it: within postSolveSlack it counts, earlier it does not. A re-challenge is
+// counted even on a CFM path (the check order).
+func TestPostSolveSlackAndOrder(t *testing.T) {
+	tr := newPostSolveTracker()
+	t0 := time.Unix(1795893000, 0).Add(700 * time.Millisecond)
+	tr.start(ChallengeSolve{IP: "1.2.3.4", Host: "a.gr"}, t0)
+	sec := time.Unix(1795893000, 0)
+	tr.observe(psRec(sec, "1.2.3.4", "a.gr", "/page", "", "cfm_apache", 200), "a.gr", sec)
+	tr.observe(psRec(t0.Add(-2*time.Second), "1.2.3.4", "a.gr", "/early", "", "cfm_apache", 200), "a.gr", t0.Add(-2*time.Second))
+	tr.observe(psRec(t0.Add(time.Second), "1.2.3.4", "a.gr", "/__cfm_challenge", "", "cfm_challenge", 302), "a.gr", t0.Add(time.Second))
+	e := tr.open[postSolveKey("1.2.3.4", "a.gr")]
+	if e.pages != 1 || e.reqs != 2 || e.rechallenged != 1 {
+		t.Fatalf("pages=%d reqs=%d rechallenged=%d, want 1 2 1", e.pages, e.reqs, e.rechallenged)
+	}
+	// Paths are held as hashes: a long URI costs eight bytes.
+	long := "/" + strings.Repeat("x", 60000)
+	tr.observe(psRec(t0.Add(2*time.Second), "1.2.3.4", "a.gr", long, "", "cfm_apache", 200), "a.gr", t0.Add(2*time.Second))
+	tr.observe(psRec(t0.Add(3*time.Second), "1.2.3.4", "a.gr", long+"?q=1", "", "cfm_apache", 200), "a.gr", t0.Add(3*time.Second))
+	if len(e.paths) != 2 {
+		t.Fatalf("distinct = %d, want 2 (/page and the long path once)", len(e.paths))
 	}
 }
