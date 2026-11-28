@@ -1,5 +1,8 @@
 # tzdb links (alias -> zone), the "L target alias" lines of tzdata.zi
-# (tzdata 2026e). Public domain, like the rest of the tz database.
+# (tzdata 2026e as Debian/Ubuntu build it, with backzone; an upstream default
+# build links more names). Regenerate with:
+#   grep '^L ' /usr/share/zoneinfo/tzdata.zi | awk '{print $2"\t"$3}'
+# Public domain, like the rest of the tz database.
 # Format: target<TAB>alias
 Etc/GMT	GMT
 Australia/Sydney	Australia/ACT

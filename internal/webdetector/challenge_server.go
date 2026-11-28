@@ -454,7 +454,7 @@ func maybeListenV6LoopbackFromV4Loopback(addr string) (string, bool) {
 }
 
 const (
-	// 2 KB since 2026-11-29: the page's worst-case report (every reading at
+	// 2 KB since 2026-11-28: the page's worst-case report (every reading at
 	// its longest, TestHumanityPayloadWorstCaseFitsTheCap) passed 1 KB with
 	// the consistency readings; a real one is ~450 bytes.
 	maxVerifyBodyBytes = 2 << 10 // 2KB
@@ -2740,12 +2740,14 @@ func challengeHTML() string {
   try { if (typeof navigator.deviceMemory === 'number') HS.dm = navigator.deviceMemory; } catch (e) {}
   // ow/oh (the outer window size) are read when the solve is POSTed, in hsBody.
   try { if (typeof window.devicePixelRatio === 'number') HS.dpr = window.devicePixelRatio; } catch (e) {}
-  // Consistency readings (2026-11-29, challenge_v2_consistency.go): CORPUS
+  // Consistency readings (2026-11-28, challenge_v2_consistency.go): CORPUS
   // ONLY, scored by nothing. The daemon holds each against something else
   // the client says (the UA string, the Accept-Language header) or against
   // the address's country: tz = the Intl time zone, lng = the first
-  // navigator.languages tag, uab = the Chromium major userAgentData reports,
-  // sw/sh/saw/sah = the screen and available screen size.
+  // navigator.languages tag, uab = the Chromium major userAgentData reports
+  // (else its Google Chrome major), sw/sh/saw/sah = the screen and
+  // available screen size. Numbers are bounded here: one the daemon cannot
+  // decode as an integer would lose the whole report.
   try {
     var tzn = Intl.DateTimeFormat().resolvedOptions().timeZone;
     if (typeof tzn === 'string' && tzn) HS.tz = tzn.slice(0, 64);
@@ -2762,7 +2764,7 @@ func challengeHTML() string {
       for (var bi = 0; bi < uad.brands.length; bi++) {
         var br = uad.brands[bi] || {};
         var bv = parseInt(br.version, 10);
-        if (!(bv > 0)) continue;
+        if (!(bv > 0 && bv < 512)) continue;
         if (br.brand === 'Chromium') uabC = bv;
         else if (br.brand === 'Google Chrome') uabG = bv;
       }
@@ -2771,10 +2773,11 @@ func challengeHTML() string {
   } catch (e) {}
   try {
     var scrn = window.screen;
-    if (scrn && typeof scrn.width === 'number' && typeof scrn.height === 'number') {
-      HS.sw = Math.round(scrn.width); HS.sh = Math.round(scrn.height);
-      if (typeof scrn.availWidth === 'number' && typeof scrn.availHeight === 'number') {
-        HS.saw = Math.round(scrn.availWidth); HS.sah = Math.round(scrn.availHeight);
+    var px = function (v) { return (typeof v === 'number' && v >= 0 && v <= 100000) ? Math.round(v) : -1; };
+    if (scrn && px(scrn.width) >= 0 && px(scrn.height) >= 0) {
+      HS.sw = px(scrn.width); HS.sh = px(scrn.height);
+      if (px(scrn.availWidth) >= 0 && px(scrn.availHeight) >= 0) {
+        HS.saw = px(scrn.availWidth); HS.sah = px(scrn.availHeight);
       }
     }
   } catch (e) {}

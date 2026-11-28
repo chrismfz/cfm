@@ -230,7 +230,7 @@ type humanitySignals struct {
 	// and scored by NOTHING. A client claiming hidden only withholds its
 	// window size, which it can already do by omitting it: the D5b residual.
 	HID *int `json:"hid"`
-	// The consistency readings' page side (2026-11-29,
+	// The consistency readings' page side (2026-11-28,
 	// challenge_v2_consistency.go), scored by NOTHING: the Intl time zone,
 	// the first navigator.languages tag, the userAgentData Chromium major and
 	// the screen / available screen size. Re-bounded and charset-checked by
@@ -1537,7 +1537,8 @@ func (s ChallengeSolve) signalMap() map[string]any {
 // let through — " v2_waived=<bot>" or " v2_rescued=input", then
 // " v2_confirm=" / " v2_confirm_ms=" for a confirmed solve, then
 // " v2_confirm_shadow=" (a shadow confirm decision) and last the corpus
-// readings " ua_lag=" / " dev_nets=" (CorpusSuffix). Empty unless the scorer actually ran
+// readings " ua_lag=" / " dev_nets=" and the consistency readings
+// " ua_ch= tz= tz_cc= lang= lang_hdr= scr=" (CorpusSuffix). Empty unless the scorer actually ran
 // (HumanityScored), so a disabled rung leaves pre-Rung-1 log tooling an
 // unchanged line and an UNSCORED solve can never claim a score; " hs=-" when NO
 // payload arrived and nothing fired, so "scored clean" (hs=0) and "reported
@@ -1614,8 +1615,9 @@ func (s ChallengeSolve) WaiverMissSuffix() string {
 // its only records — without sig= every armed-and-rejected client would be
 // missing from the very data used to tune the tells. The geo fields, then
 // v2_waiver_miss, then src=, then v2_via, then scope=, then the corpus
-// readings (ua_lag=, dev_nets=) ride at the END, so no field a parser already
-// reads moves.
+// readings (ua_lag=, dev_nets=) and the consistency readings (ua_ch= …
+// scr=, CorpusSuffix) ride at the END, so no field a parser already reads
+// moves.
 func (s ChallengeSolve) RejectLine() string {
 	via := ""
 	if s.V2Via != "" {

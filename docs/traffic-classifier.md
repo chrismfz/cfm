@@ -1553,7 +1553,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
     reading; absent without readings, or when the table (65536 networks over
     every reading) is full and this network is not held for the reading.
 
-  Since 2026-11-29 they are followed by four consistency readings, scored
+  Since 2026-11-28 they are followed by four consistency readings, scored
   by nothing either (`challenge_v2_consistency.go`). Each holds one thing
   the client says against another thing it says, or against where its
   address is: a single device claim is cheap to spoof, but a farm's claims
@@ -1565,19 +1565,30 @@ burn-in and FP triage with no new plumbing and no logrotate change:
     - `mismatch:N` names the hint's major.
     - `split` means the header and the page disagree.
     - `none` means a Chrome UA brought neither (CriOS is WebKit and has
-      none, so it reads nothing; a browser older than Chrome 90 reads `none`).
+      none, so it reads nothing). The page solves only in a secure context,
+      where Chrome 89+ always has the hints, but real browsers read `none`
+      too: Chrome before 89, old-Chromium browsers (UC Browser and the
+      like), an Android WebView or in-app browser whose app replaces the UA,
+      a fork or managed Chrome with UA-CH off. With no payload it means
+      only "no header". Measure its share among solves with real input
+      before reading it as a farm. A UA-switcher extension reads `mismatch`.
   - `tz=<IANA name>` and `tz_cc=match|mismatch|utc|unknown`: the page's Intl
     time zone, and whether the tz database (embedded `tzdata/zone.tab`,
     `zone1970.tab`, links resolved through `links.tab`, tzdata 2026e) places
     it in the address's country.
     - `utc` is UTC and its links.
-    - `unknown` is a zone the tables do not place.
+    - `unknown` is a zone the tables do not place, or a country they never
+      list (GeoIP's `XK` for Kosovo, `EU`, `A1`).
+    - Every hop of a link counts: zone.tab gives some links a country of
+      their own (`America/Marigot` is MF, its target's row is TT).
     - A VPN user or a traveller reads `mismatch` too.
     - `tz_cc` is absent without a country.
   - `lang=<tag>` and `lang_hdr=match|mismatch`: the first
     `navigator.languages` tag (else `navigator.language`), and whether the
     `Accept-Language` header starts with the same tag. A browser builds the
     header from that list, so they differ only when one was set by hand.
+    `lang_hdr` is absent without the header or when its first tag is not a
+    plain tag (`*`, `el_GR`).
   - `scr=WxH,WxH,WxH`: screen, available screen and outer window size as
     reported (`-` for a missing part), logged raw so the read derives the
     shapes.

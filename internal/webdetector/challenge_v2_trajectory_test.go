@@ -73,12 +73,14 @@ func TestTrajectoryReadingsDecideNothing(t *testing.T) {
 	}
 }
 
-// The worst-case report the page can build must fit the verify body cap: an
-// over-cap body reads as NO payload (hs=-), which would silently drop every
-// reading, the rescue's included. Every key the page writes is here at its
-// longest plausible JSON form (25-character numbers such as
-// -0.0000012345678901234567, since the page sends readings raw; the 128-char
-// renderer string all 3-byte UTF-8).
+// The worst plausible report the page can build must fit the verify body
+// cap: an over-cap body reads as NO payload (hs=-), which would silently drop
+// every reading, the rescue's included. Every key the page writes is here at
+// its longest plausible JSON form (25-character numbers such as
+// -0.0000012345678901234567, since the page sends readings raw; the strings
+// at their page-side bounds, all 3-byte UTF-8). A spoofed string of control
+// characters JSON-escapes to 6 bytes each and can pass the cap: that client
+// only loses its own report.
 func TestHumanityPayloadWorstCaseFitsTheCap(t *testing.T) {
 	num := "-0.0000012345678901234567"
 	keys := []string{"v", "mv", "ptr", "tch", "key", "mtp", "hc", "dm", "ow", "oh", "dpr", "raf",
@@ -132,55 +134,9 @@ func TestChallengePageTrajectoryCollector(t *testing.T) {
 		}
 		t.Skip("node not installed")
 	}
-	// Render it as served (fmt, like the handler), so an unescaped % in the
-	// collector fails here rather than mangling the page in production.
-	page := fmt.Sprintf(challengeHTML(), "h.example", `"t"`, `"p"`, `"/"`, 1)
-	if strings.Contains(page, "%!") {
-		t.Fatal("the page does not render cleanly through fmt")
-	}
-	start := strings.Index(page, "  var HS = {")
-	end := strings.Index(page, "  function b64urlToBytes")
-	if start < 0 || end < start {
-		t.Fatal("collector markers not found in the page")
-	}
-	collector := page[start:end]
-
 	run := func(t *testing.T, events string) map[string]any {
 		t.Helper()
-		js := `
-var listeners = {};
-var window = { addEventListener: function (t, fn) { listeners[t] = fn; }, outerWidth: 1366, outerHeight: 728, devicePixelRatio: 1 };
-var navigator = { webdriver: false, maxTouchPoints: 0, hardwareConcurrency: 4 };
-var document = { createElement: function () { return { getContext: function () { return null; } }; } };
-function requestAnimationFrame() {}
-function mv(x, y, t, dx, dy, extra) {
-  var ev = { clientX: x, clientY: y, timeStamp: t, movementX: dx, movementY: dy, isTrusted: true,
-             getCoalescedEvents: function () { return [0, 0]; } };
-  for (var k in (extra || {})) ev[k] = extra[k];
-  listeners.pointermove(ev);
-}
-` + collector + events + "\nprocess.stdout.write(hsBody());\n"
-		f := filepath.Join(t.TempDir(), "collector.js")
-		if err := os.WriteFile(f, []byte(js), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		out, err := exec.Command(node, f).Output()
-		if err != nil {
-			var stderr []byte
-			if ee, ok := err.(*exec.ExitError); ok {
-				stderr = ee.Stderr
-			}
-			t.Fatalf("node: %v\n%s", err, stderr)
-		}
-		var m map[string]any
-		if err := json.Unmarshal(out, &m); err != nil {
-			t.Fatalf("hsBody is not JSON: %q", out)
-		}
-		// Whatever the page posts must parse server-side.
-		if parseHumanityBody(out) == nil {
-			t.Fatalf("the daemon cannot parse the page's body: %q", out)
-		}
-		return m
+		return runChallengeCollector(t, node, "", events)
 	}
 	hasAny := func(m map[string]any, keys ...string) bool {
 		for _, k := range keys {
@@ -300,4 +256,58 @@ mv(0, 0, 0, 3, 4, { getCoalescedEvents: boom }); mv(30, 40, 16, 30, 40, { getCoa
 			t.Fatalf("no coalescing API: %v", m)
 		}
 	})
+}
+
+// runChallengeCollector runs the challenge page's collector under node with a
+// stub browser, as served (through fmt, like the handler, so an unescaped %
+// fails here rather than mangling the page in production): prelude runs
+// before the collector (to stub a browser API its probes read at load),
+// after it (to dispatch events), then hsBody()'s report is returned, which
+// the daemon must parse.
+func runChallengeCollector(t *testing.T, node, prelude, after string) map[string]any {
+	t.Helper()
+	page := fmt.Sprintf(challengeHTML(), "h.example", `"t"`, `"p"`, `"/"`, 1)
+	if strings.Contains(page, "%!") {
+		t.Fatal("the page does not render cleanly through fmt")
+	}
+	start := strings.Index(page, "  var HS = {")
+	end := strings.Index(page, "  function b64urlToBytes")
+	if start < 0 || end < start {
+		t.Fatal("collector markers not found in the page")
+	}
+	collector := page[start:end]
+	js := `
+var listeners = {};
+var window = { addEventListener: function (t, fn) { listeners[t] = fn; }, outerWidth: 1366, outerHeight: 728, devicePixelRatio: 1 };
+var navigator = { webdriver: false, maxTouchPoints: 0, hardwareConcurrency: 4 };
+var document = { createElement: function () { return { getContext: function () { return null; } }; } };
+function requestAnimationFrame() {}
+function mv(x, y, t, dx, dy, extra) {
+  var ev = { clientX: x, clientY: y, timeStamp: t, movementX: dx, movementY: dy, isTrusted: true,
+             getCoalescedEvents: function () { return [0, 0]; } };
+  for (var k in (extra || {})) ev[k] = extra[k];
+  listeners.pointermove(ev);
+}
+` + prelude + "\n" + collector + after + "\nprocess.stdout.write(hsBody());\n"
+	f := filepath.Join(t.TempDir(), "collector.js")
+	if err := os.WriteFile(f, []byte(js), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(node, f).Output()
+	if err != nil {
+		var stderr []byte
+		if ee, ok := err.(*exec.ExitError); ok {
+			stderr = ee.Stderr
+		}
+		t.Fatalf("node: %v\n%s", err, stderr)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(out, &m); err != nil {
+		t.Fatalf("hsBody is not JSON: %q", out)
+	}
+	// Whatever the page posts must parse server-side.
+	if parseHumanityBody(out) == nil {
+		t.Fatalf("the daemon cannot parse the page's body: %q", out)
+	}
+	return m
 }

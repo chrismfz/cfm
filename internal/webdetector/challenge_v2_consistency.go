@@ -31,20 +31,28 @@ import (
 //     Only the "Chromium" brand is read, else "Google Chrome" (Edge, Opera,
 //     Brave and Samsung Internet carry "Chromium" beside their own); a
 //     GREASE or vendor brand is never guessed from. Absent for a UA with no
-//     Chrome major. A browser older than Chrome 90 sends no hints and reads
-//     none.
+//     Chrome major. The page solves only in a secure context, where Chrome
+//     89+ always has the hints, so none is a UA claiming Chrome over an
+//     engine without them, but real browsers read it too: Chrome before 89,
+//     old-Chromium browsers (UC Browser and the like), an Android WebView or
+//     in-app browser whose app replaces the UA, a fork or a managed Chrome
+//     with UA-CH off. A UA-switcher extension reads mismatch. With no
+//     payload, none means only "no header". Measure the none share among
+//     solves with real input before reading it as a farm.
 //   - tz=<IANA name> and tz_cc=match|mismatch|utc|unknown: the page's
 //     Intl time zone, and whether the tz database places that zone in the
 //     country of the solving address (tzdata zone.tab and zone1970.tab, a
-//     link resolved through links.tab). utc for UTC and its aliases (a
-//     server's or a VM's default), unknown for a zone the tables do not
-//     place. A VPN or a traveller reads mismatch too: a population, never a
+//     link resolved through links.tab, every hop's own row counting). utc
+//     for UTC and its aliases (a server's or a VM's default), unknown for a
+//     zone the tables do not place or a country they never list (GeoIP's
+//     XK for Kosovo, EU, A1). A VPN or a traveller reads mismatch too: a population, never a
 //     verdict. tz_cc is absent when the address has no country.
 //   - lang=<tag> and lang_hdr=match|mismatch: the page's first
 //     navigator.languages tag, and whether the verify POST's Accept-Language
 //     header starts with the same tag (case-insensitive). A browser builds
 //     the header from that list, so they differ only when one of them was
-//     set by hand. lang_hdr is absent without the header.
+//     set by hand. lang_hdr is absent without the header or when its first
+//     tag is not a plain tag ("*", "el_GR").
 //   - scr=WxH,WxH,WxH: screen, available screen and outer window size as
 //     reported ("-" for a part not reported), absent without a screen size.
 //     Logged raw: the read derives the shapes (a window exactly the screen,
@@ -75,6 +83,7 @@ var (
 	tzOnce      sync.Once
 	tzCountries map[string][]string // zone -> ISO 3166 codes
 	tzLinks     map[string]string   // alias -> target
+	tzListed    map[string]bool     // every country code the tables name
 )
 
 // tzUTC are the names of UTC itself (Etc/UTC's links resolve here too).
@@ -87,7 +96,9 @@ var tzUTC = map[string]bool{
 func loadTZ() {
 	tzCountries = make(map[string][]string, 512)
 	tzLinks = make(map[string]string, 256)
+	tzListed = make(map[string]bool, 256)
 	add := func(zone, cc string) {
+		tzListed[cc] = true
 		for _, have := range tzCountries[zone] {
 			if have == cc {
 				return
@@ -126,10 +137,21 @@ func loadTZ() {
 // tzCountryClass is tz_cc's value for zone and the address's country cc.
 func tzCountryClass(zone, cc string) string {
 	tzOnce.Do(loadTZ)
-	// A link can point at another link in principle; four hops is plenty.
+	cc = strings.ToUpper(cc)
+	// Every hop's own row counts: zone.tab gives some links a country of
+	// their own (America/Marigot MF, a link to Port_of_Spain whose row is
+	// TT). A link can point at another link in principle; four hops is
+	// plenty.
+	placed := false
 	for i := 0; i < 4; i++ {
 		if tzUTC[zone] {
 			return "utc"
+		}
+		for _, c := range tzCountries[zone] {
+			placed = true
+			if c == cc {
+				return "match"
+			}
 		}
 		t, ok := tzLinks[zone]
 		if !ok {
@@ -137,17 +159,10 @@ func tzCountryClass(zone, cc string) string {
 		}
 		zone = t
 	}
-	if tzUTC[zone] {
-		return "utc"
-	}
-	ccs := tzCountries[zone]
-	if len(ccs) == 0 {
+	if !placed || !tzListed[cc] {
+		// No row for the zone, or a country the tables never name (GeoIP's
+		// XK, EU, A1): there is nothing to hold it against.
 		return "unknown"
-	}
-	for _, c := range ccs {
-		if strings.EqualFold(c, cc) {
-			return "match"
-		}
 	}
 	return "mismatch"
 }

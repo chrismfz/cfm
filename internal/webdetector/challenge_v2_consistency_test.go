@@ -1,12 +1,10 @@
 package webdetector
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -66,11 +64,34 @@ func TestTZCountryClass(t *testing.T) {
 		{"Etc/UTC", "GR", "utc"},
 		{"Etc/Universal", "GR", "utc"}, // a link to Etc/UTC
 		{"Etc/GMT+3", "BR", "unknown"},
+		{"America/Marigot", "MF", "match"},   // a link with its own zone.tab row
+		{"Europe/Belgrade", "XK", "unknown"}, // a country the tables never list
+		{"Europe/Belgrade", "RS", "match"},
 		{"Mars/Olympus", "GR", "unknown"},
 	}
 	for _, c := range cases {
 		if got := tzCountryClass(c.zone, c.cc); got != c.want {
 			t.Errorf("tzCountryClass(%q, %q) = %q, want %q", c.zone, c.cc, got, c.want)
+		}
+	}
+}
+
+// Every row of both tables reads match for each of its own countries.
+func TestTZCountryClass_EveryRowMatchesItsOwnCountries(t *testing.T) {
+	for _, tab := range [][]byte{tzZoneTab, tzZone1970Tab} {
+		for _, l := range strings.Split(string(tab), "\n") {
+			if l == "" || l[0] == '#' {
+				continue
+			}
+			f := strings.Split(l, "\t")
+			if len(f) < 3 {
+				continue
+			}
+			for _, cc := range strings.Split(f[0], ",") {
+				if got := tzCountryClass(f[2], cc); got != "match" {
+					t.Errorf("%s in %s: %q", f[2], cc, got)
+				}
+			}
 		}
 	}
 }
@@ -114,6 +135,12 @@ func TestSanitizeConsistency(t *testing.T) {
 	if sig.SAW == nil || *sig.SAW != 1920 {
 		t.Fatalf("a valid size was dropped: %+v", sig)
 	}
+	if hi := parseHumanityBody([]byte(fmt.Sprintf(`{"v":1,"uab":%d}`, chromeMaxMajor))); hi.UAB != nil {
+		t.Fatal("uab at chromeMaxMajor kept")
+	}
+	if top := parseHumanityBody([]byte(fmt.Sprintf(`{"v":1,"uab":%d}`, chromeMaxMajor-1))); top.UAB == nil {
+		t.Fatal("uab below chromeMaxMajor dropped")
+	}
 	ok := parseHumanityBody([]byte(`{"v":1,"tz":"America/Argentina/Buenos_Aires","lng":"pt-BR","uab":140}`))
 	if ok.TZ != "America/Argentina/Buenos_Aires" || ok.LNG != "pt-BR" || ok.UAB == nil {
 		t.Fatalf("valid readings dropped: %+v", ok)
@@ -142,6 +169,26 @@ func TestConsistencySuffix(t *testing.T) {
 	}
 	if !strings.HasSuffix(s.RejectLine(), want) {
 		t.Fatalf("reject line does not carry them last: %q", s.RejectLine())
+	}
+
+	// Log lines only: never in the history row (which scoped callers read)
+	// or in sig=.
+	p := s.historyPayload()
+	for _, k := range []string{"ua_ch", "tz", "tz_cc", "lang", "lang_hdr", "scr"} {
+		if _, ok := p[k]; ok {
+			t.Fatalf("history payload carries %s: %v", k, p)
+		}
+	}
+	s.sig = sig.sigFields()
+	if sm, _ := s.historyPayload()["sig"].(map[string]any); sm != nil {
+		for _, k := range []string{"tz", "lng", "uab", "sw", "sh", "saw", "sah"} {
+			if _, ok := sm[k]; ok {
+				t.Fatalf("payload sig carries %s: %v", k, sm)
+			}
+		}
+	}
+	if strings.Contains(s.SignalSuffix(), "uab") || strings.Contains(s.SignalSuffix(), "sw:") {
+		t.Fatalf("sig= carries a consistency reading: %q", s.SignalSuffix())
 	}
 
 	// Unscored: nothing. No payload, a Chrome UA without hints: only ua_ch.
@@ -182,43 +229,15 @@ func TestChallengePageConsistencyProbes(t *testing.T) {
 		}
 		t.Skip("node not installed")
 	}
-	page := fmt.Sprintf(challengeHTML(), "h.example", `"t"`, `"p"`, `"/"`, 1)
-	start := strings.Index(page, "  var HS = {")
-	end := strings.Index(page, "  function b64urlToBytes")
-	if start < 0 || end < start {
-		t.Fatal("collector markers not found in the page")
-	}
-	collector := page[start:end]
 	run := func(t *testing.T, prelude string) map[string]any {
 		t.Helper()
-		js := `
-var window = { addEventListener: function () {}, outerWidth: 1366, outerHeight: 728, devicePixelRatio: 1 };
-var navigator = { webdriver: false, maxTouchPoints: 0, hardwareConcurrency: 4 };
-var document = { createElement: function () { return { getContext: function () { return null; } }; } };
-function requestAnimationFrame() {}
-` + prelude + "\n" + collector + "\nprocess.stdout.write(hsBody());\n"
-		f := filepath.Join(t.TempDir(), "probes.js")
-		if err := os.WriteFile(f, []byte(js), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		out, err := exec.Command(node, f).Output()
-		if err != nil {
-			t.Fatalf("node: %v", err)
-		}
-		var m map[string]any
-		if err := json.Unmarshal(out, &m); err != nil {
-			t.Fatalf("hsBody is not JSON: %q", out)
-		}
-		if parseHumanityBody(out) == nil {
-			t.Fatalf("the daemon cannot parse the page's body: %q", out)
-		}
-		return m
+		return runChallengeCollector(t, node, prelude, "")
 	}
 	t.Run("a Chrome-like browser reports every reading", func(t *testing.T) {
 		m := run(t, `
 navigator.languages = ['el-GR', 'el', 'en'];
-navigator.userAgentData = { brands: [{ brand: 'Not=A?Brand', version: '24' }, { brand: 'Google Chrome', version: '140' }, { brand: 'Chromium', version: '140' }] };
-window.screen = { width: 1920, height: 1080, availWidth: 1920, availHeight: 1040 };
+navigator.userAgentData = { brands: [{ brand: 'Not=A?Brand', version: '24' }, { brand: 'Google Chrome', version: '140' }, { brand: 'Chromium', version: '140.0.1' }] };
+window.screen = { width: 1920.4, height: 1080, availWidth: 1920, availHeight: 1039.6 };
 Intl.DateTimeFormat = function () { return { resolvedOptions: function () { return { timeZone: 'Europe/Athens' }; } }; };
 `)
 		if m["tz"] != "Europe/Athens" || m["lng"] != "el-GR" || m["uab"] != float64(140) ||
@@ -231,6 +250,17 @@ Intl.DateTimeFormat = function () { return { resolvedOptions: function () { retu
 		for _, k := range []string{"tz", "lng", "uab", "sw", "sh", "saw", "sah"} {
 			if _, ok := m[k]; ok {
 				t.Fatalf("%s reported without a source: %v", k, m)
+			}
+		}
+	})
+	t.Run("out-of-bound numbers are not sent (one would lose the whole report)", func(t *testing.T) {
+		m := run(t, `
+navigator.userAgentData = { brands: [{ brand: 'Chromium', version: '99999' }] };
+window.screen = { width: 1e21, height: 1080, availWidth: 1920, availHeight: -1 };
+`)
+		for _, k := range []string{"uab", "sw", "sh", "saw", "sah"} {
+			if _, ok := m[k]; ok {
+				t.Fatalf("%s sent out of bound: %v", k, m)
 			}
 		}
 	})
