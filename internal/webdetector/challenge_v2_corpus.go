@@ -2,8 +2,6 @@ package webdetector
 
 import (
 	"net/netip"
-	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,119 +18,130 @@ import (
 //
 //   - ua_lag=N: how many Chrome majors the solve's UA is behind the node's
 //     current one. "Current" is the median Chrome major of the last
-//     chromeCurrentRing solves that carried trusted input (pointer, touch or
-//     key events), so it follows the browsers people actually run and is
-//     never a hardcoded version; a farm with no input does not move it.
-//     Absent when the UA names no Chrome major or fewer than
-//     chromeCurrentMin input solves have been seen since the daemon started.
-//     A negative lag (a UA ahead of the median) is logged as is.
-//   - dev24=N: how many distinct /24 (IPv4) or /48 (IPv6) networks sent a
-//     solve with the same device reading — tls_fp, hc, dm, dpr and raf, as
-//     reported — in the last devRepeatWindow, this solve included. One
-//     person's device sits on one network; a farm replays one profile from a
-//     proxy pool. A common hardware profile is shared by many people too, so
-//     the count is a population size, not a verdict. Absent when the solve
-//     carried no readings, or when the table was full and this reading was
-//     new to it.
+//     chromeCurrentRing web solves that PASSED with real pointer input (the
+//     real-input rescue's bar, hasRealPointerInput), so it follows the
+//     browsers people run and is never a hardcoded version. The input is
+//     client-reported: a farm that scripts pointer events through enough
+//     passing solves can move the median, so a read must not take the median
+//     as ground truth. Absent when the UA names no Chrome/CriOS major (the
+//     uaplausible parse, which leaves HeadlessChrome out) or fewer than
+//     chromeCurrentMin such solves were seen since the daemon started.
+//     Negative when the UA is ahead of the median.
+//   - dev_nets=N: how many distinct networks (an IPv4 /24, an IPv6 /48,
+//     networkPrefix) sent a solve with the same device reading — tls_fp,
+//     hc, dm and dpr as reported — in the last devRepeatWindow, this solve
+//     included. raf is left out: a real screen's frame delta drifts between
+//     solves (16.5-17.2 ms at 60 Hz) while a replayed profile does not, so
+//     keying on it would split real devices and inflate the contrast the
+//     reading measures. One person's device sits on one network; a farm
+//     replays one profile from a proxy pool. A common hardware profile is
+//     shared by many people too, so the count is a population size, not a
+//     verdict. It saturates: "64+" once devRepeatMaxNets networks are held
+//     for the reading. Absent when the solve carried no readings, or when the
+//     table is at its budget and this reading is new to it.
 //
-// Both are observed on every scored verify, rejected solves included (they
-// are the population the corpus exists to characterise). Log lines only: not
-// in the history payload.
+// Observed once per solve, at its outcome (the solved path and the reject
+// path, not the confirm step's asks or re-asks, which a client can repeat on
+// one PoW), web and panel scopes alike; only a passing web solve feeds the
+// median. Log lines only: not in the history payload.
 
 const (
 	chromeCurrentRing = 2000
 	chromeCurrentMin  = 50
+	chromeMaxMajor    = 512
 
-	devRepeatWindow  = 10 * time.Minute
-	devRepeatMaxKeys = 8192
-	devRepeatMaxNets = 512
+	devRepeatWindow     = 10 * time.Minute
+	devRepeatMaxNets    = 64    // per reading; rendered "64+" at the cap
+	devRepeatMaxEntries = 65536 // networks held over every reading
+	devRepeatSweepGap   = 10 * time.Second
 )
 
-var chromeMajorRe = regexp.MustCompile(`(?:Chrome|CriOS)/(\d{2,3})\.`)
-
-// chromeMajor returns the Chrome major a UA names, or 0.
-func chromeMajor(ua string) int {
-	m := chromeMajorRe.FindStringSubmatch(ua)
-	if m == nil {
-		return 0
-	}
-	n, err := strconv.Atoi(m[1])
-	if err != nil {
-		return 0
-	}
-	return n
-}
-
-// chromeCurrentTracker keeps the Chrome majors of recent input-bearing solves.
+// chromeCurrentTracker keeps the Chrome majors of recent passing solves with
+// real pointer input: a ring for eviction and a count per major, so the
+// median is a walk over the counts, never a sort.
 type chromeCurrentTracker struct {
-	mu   sync.Mutex
-	ring []int
-	next int
-	full bool
+	mu     sync.Mutex
+	ring   []int
+	next   int
+	n      int
+	counts [chromeMaxMajor]int
 }
 
-// observe returns the solve's lag against the current median (known=false
-// when the UA names no major or the sample is too small), then, if the solve
-// carried trusted input, adds its major to the sample. The lag is read
-// before the solve is added, so a solve never measures itself.
-func (t *chromeCurrentTracker) observe(major int, input bool) (lag int, known bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if major > 0 {
-		if cur, ok := t.medianLocked(); ok {
-			lag, known = cur-major, true
-		}
-	}
-	if major > 0 && input {
-		if t.ring == nil {
-			t.ring = make([]int, chromeCurrentRing)
-		}
-		t.ring[t.next] = major
-		t.next = (t.next + 1) % chromeCurrentRing
-		if t.next == 0 {
-			t.full = true
-		}
-	}
-	return lag, known
-}
-
-func (t *chromeCurrentTracker) medianLocked() (int, bool) {
-	n := t.next
-	if t.full {
-		n = chromeCurrentRing
-	}
-	if n < chromeCurrentMin {
+// lag returns major's distance below the current median (known=false when
+// major is unknown or the sample is too small).
+func (t *chromeCurrentTracker) lag(major int) (int, bool) {
+	if major <= 0 || major >= chromeMaxMajor {
 		return 0, false
 	}
-	s := make([]int, n)
-	copy(s, t.ring[:n])
-	sort.Ints(s)
-	return s[n/2], true
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.n < chromeCurrentMin {
+		return 0, false
+	}
+	// The upper median: the major holding the (n/2)-th entry, 0-based.
+	want, seen := t.n/2, 0
+	for m := 1; m < chromeMaxMajor; m++ {
+		seen += t.counts[m]
+		if seen > want {
+			return m - major, true
+		}
+	}
+	return 0, false
 }
 
-// devRepeatTracker counts distinct networks per device reading.
+// add puts major into the sample, evicting the oldest entry once full.
+func (t *chromeCurrentTracker) add(major int) {
+	if major <= 0 || major >= chromeMaxMajor {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.ring == nil {
+		t.ring = make([]int, chromeCurrentRing)
+	}
+	if t.n == chromeCurrentRing {
+		t.counts[t.ring[t.next]]--
+	} else {
+		t.n++
+	}
+	t.ring[t.next] = major
+	t.counts[major]++
+	t.next = (t.next + 1) % chromeCurrentRing
+}
+
+// networkPrefix is the network a client address is counted in for a
+// population count: its IPv4 /24 or IPv6 /48 (an IPv4-mapped address is its
+// IPv4 /24). Not ipkey.Client: that is a per-client key (an IPv6 /64), this
+// groups clients by network.
+func networkPrefix(a netip.Addr) netip.Prefix {
+	a = a.Unmap()
+	bits := 48
+	if a.Is4() {
+		bits = 24
+	}
+	p, _ := a.Prefix(bits)
+	return p
+}
+
+// devRepeatTracker counts distinct networks per device reading, under one
+// budget of networks held across every reading.
 type devRepeatTracker struct {
-	mu   sync.Mutex
-	keys map[string]map[netip.Prefix]time.Time
+	mu        sync.Mutex
+	keys      map[string]map[netip.Prefix]time.Time
+	entries   int
+	lastSweep time.Time
 }
 
 // observe records (key, ip) at now and returns how many distinct networks
-// sent key within devRepeatWindow, this one included; known=false when the
-// table is full and key is new, or ip does not parse.
-func (t *devRepeatTracker) observe(key, ip string, now time.Time) (n int, known bool) {
+// sent key within devRepeatWindow, this one included, and whether that count
+// reached devRepeatMaxNets (a floor then). known=false when ip does not
+// parse, or the table is at its budget and key is new.
+func (t *devRepeatTracker) observe(key, ip string, now time.Time) (n int, capped, known bool) {
 	addr, err := netip.ParseAddr(ip)
 	if err != nil {
-		return 0, false
+		return 0, false, false
 	}
-	addr = addr.Unmap()
-	bits := 24
-	if addr.Is6() {
-		bits = 48
-	}
-	net, err := addr.Prefix(bits)
-	if err != nil {
-		return 0, false
-	}
+	net := networkPrefix(addr)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.keys == nil {
@@ -140,43 +149,50 @@ func (t *devRepeatTracker) observe(key, ip string, now time.Time) (n int, known 
 	}
 	cutoff := now.Add(-devRepeatWindow)
 	nets, ok := t.keys[key]
-	if !ok {
-		if len(t.keys) >= devRepeatMaxKeys {
+	if !ok && t.entries >= devRepeatMaxEntries {
+		// At the budget: sweep the expired networks, at most once per
+		// devRepeatSweepGap so a stream of new readings cannot make every
+		// verify walk the table.
+		if now.Sub(t.lastSweep) >= devRepeatSweepGap {
 			t.sweepLocked(cutoff)
-			if len(t.keys) >= devRepeatMaxKeys {
-				return 0, false
-			}
+			t.lastSweep = now
 		}
+		if t.entries >= devRepeatMaxEntries {
+			return 0, false, false
+		}
+	}
+	if !ok {
 		nets = make(map[netip.Prefix]time.Time)
 		t.keys[key] = nets
 	}
 	for p, seen := range nets {
 		if !seen.After(cutoff) {
 			delete(nets, p)
+			t.entries--
 		}
 	}
-	if _, seen := nets[net]; seen || len(nets) < devRepeatMaxNets {
+	if _, seen := nets[net]; seen {
 		nets[net] = now
+	} else if len(nets) < devRepeatMaxNets && t.entries < devRepeatMaxEntries {
+		nets[net] = now
+		t.entries++
+	} else {
+		// Not held (the reading's cap or the budget): the count is a floor.
+		return len(nets) + 1, true, true
 	}
-	if _, seen := nets[net]; !seen {
-		// The per-key cap was reached: this network is not tracked, but it
-		// still counts for this solve.
-		return len(nets) + 1, true
-	}
-	return len(nets), true
+	return len(nets), len(nets) >= devRepeatMaxNets, true
 }
 
-// sweepLocked drops every key with no network inside the window.
+// sweepLocked drops every expired network, and every reading left with none.
 func (t *devRepeatTracker) sweepLocked(cutoff time.Time) {
 	for k, nets := range t.keys {
-		live := false
-		for _, seen := range nets {
-			if seen.After(cutoff) {
-				live = true
-				break
+		for p, seen := range nets {
+			if !seen.After(cutoff) {
+				delete(nets, p)
+				t.entries--
 			}
 		}
-		if !live {
+		if len(nets) == 0 {
 			delete(t.keys, k)
 		}
 	}
@@ -187,11 +203,22 @@ var (
 	devRepeat     devRepeatTracker
 )
 
-// deviceKey is the device reading dev24 groups by: tls_fp and the hc, dm, dpr
-// and raf readings as rendered on the line ("-" for one not reported). ""
-// when no reading was reported at all, so a no-payload solve is not pooled.
+// resetCorpusTrackersForTest empties the package-level trackers.
+func resetCorpusTrackersForTest() {
+	chromeCurrent.mu.Lock()
+	chromeCurrent.ring, chromeCurrent.next, chromeCurrent.n = nil, 0, 0
+	chromeCurrent.counts = [chromeMaxMajor]int{}
+	chromeCurrent.mu.Unlock()
+	devRepeat.mu.Lock()
+	devRepeat.keys, devRepeat.entries, devRepeat.lastSweep = nil, 0, time.Time{}
+	devRepeat.mu.Unlock()
+}
+
+// deviceKey is the device reading dev_nets groups by: tls_fp and the hc, dm
+// and dpr readings as rendered on the line ("-" for one not reported). ""
+// when none of the three was reported, so a no-payload solve is not pooled.
 func deviceKey(tlsFP string, sig []sigField) string {
-	vals := map[string]string{"hc": "-", "dm": "-", "dpr": "-", "raf": "-"}
+	vals := map[string]string{"hc": "-", "dm": "-", "dpr": "-"}
 	reported := false
 	for _, f := range sig {
 		if _, want := vals[f.key]; want {
@@ -206,33 +233,35 @@ func deviceKey(tlsFP string, sig []sigField) string {
 	if fp == "" {
 		fp = "-"
 	}
-	return strings.Join([]string{fp, vals["hc"], vals["dm"], vals["dpr"], vals["raf"]}, "|")
+	return strings.Join([]string{fp, vals["hc"], vals["dm"], vals["dpr"]}, "|")
 }
 
-// sigInput reports whether the readings carry trusted input (ptr, tch or key
-// above 0), the same events the confirm step and the no_input amplifier read.
-func sigInput(sig []sigField) bool {
-	for _, f := range sig {
-		switch f.key {
-		case "ptr", "tch", "key":
-			if f.val > 0 {
-				return true
-			}
-		}
+// chromeMajorOf is the Chrome major the uaplausible parse found ("Chrome" or
+// "CriOS" family), else 0.
+func chromeMajorOf(family string, major int) int {
+	if family == "Chrome" || family == "CriOS" {
+		return major
 	}
-	return false
+	return 0
 }
 
-// observeCorpus fills the solve's ua_lag and dev24 readings at verify.
-func (s *ChallengeSolve) observeCorpus(now time.Time) {
-	s.UALag, s.UALagKnown = chromeCurrent.observe(chromeMajor(s.UA), sigInput(s.sig))
+// observeCorpus fills the solve's ua_lag and dev_nets readings at its
+// outcome; passed says the solve earned its clearance, and a passing web
+// solve with real pointer input then joins the median's sample (after its
+// own lag was read, so it never measures itself).
+func (s *ChallengeSolve) observeCorpus(sig *humanitySignals, passed bool, now time.Time) {
+	s.UALag, s.UALagKnown = chromeCurrent.lag(s.UAMajor)
 	if k := deviceKey(s.TLSFP, s.sig); k != "" {
-		s.Dev24, s.Dev24Known = devRepeat.observe(k, s.IP, now)
+		s.DevNets, s.DevNetsCapped, s.DevNetsKnown = devRepeat.observe(k, s.IP, now)
+	}
+	if passed && s.Scope == "web" && hasRealPointerInput(sig) {
+		chromeCurrent.add(s.UAMajor)
 	}
 }
 
-// CorpusSuffix renders " ua_lag=N dev24=N", each only when known; "" for an
-// unscored solve (HumanityScored false), like every humanity field.
+// CorpusSuffix renders " ua_lag=N dev_nets=N" (dev_nets "64+" at its cap),
+// each only when known; "" for an unscored solve (HumanityScored false), like
+// every humanity field.
 func (s ChallengeSolve) CorpusSuffix() string {
 	if !s.HumanityScored {
 		return ""
@@ -241,8 +270,12 @@ func (s ChallengeSolve) CorpusSuffix() string {
 	if s.UALagKnown {
 		out += " ua_lag=" + strconv.Itoa(s.UALag)
 	}
-	if s.Dev24Known {
-		out += " dev24=" + strconv.Itoa(s.Dev24)
+	if s.DevNetsKnown {
+		if s.DevNetsCapped {
+			out += " dev_nets=" + strconv.Itoa(devRepeatMaxNets) + "+"
+		} else {
+			out += " dev_nets=" + strconv.Itoa(s.DevNets)
+		}
 	}
 	return out
 }

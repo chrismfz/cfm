@@ -269,11 +269,10 @@ func loginKeys(ip string) (client, network string) {
 		return strings.Clone(ip), strings.Clone(ip)
 	}
 	a = a.Unmap()
+	n := networkPrefix(a)
 	if a.Is4() {
-		n, _ := a.Prefix(24)
 		return a.String(), n.String()
 	}
-	n, _ := a.Prefix(48)
 	return ipkey.Client(a.String()), n.String() // the client: its /64 (ipkey)
 }
 

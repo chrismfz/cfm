@@ -1526,22 +1526,30 @@ burn-in and FP triage with no new plumbing and no logrotate change:
   the farm that passed v2 on www.mathematica.gr that day (its UA's Chrome
   major spread over 133-156 against the Greek visitors' 157-158, one device
   profile from thousands of addresses):
-  - `ua_lag=N`: the UA's Chrome (or CriOS) major behind the node's current
-    one, the median major of the last 2000 solves that carried trusted
-    input (`ptr`/`tch`/`key` above 0), so it follows what people run and a
-    no-input farm does not move it. Absent for a UA with no Chrome major and
-    until 50 input solves were seen since the daemon started; negative when
-    the UA is ahead of the median.
-  - `dev24=N`: distinct /24 (IPv4) or /48 (IPv6) networks that sent the same
-    device reading (`tls_fp` with `hc`, `dm`, `dpr`, `raf` as reported) in
-    the last 10 minutes, this solve included. A common hardware profile is
-    shared by many people, so it is a population size, not a verdict.
-    Absent without readings, or when its table (8192 readings) is full and
-    this one is new.
+  - `ua_lag=N`: the UA's Chrome (or CriOS) major, as uaplausible parses it
+    (HeadlessChrome is not Chrome), behind the node's current one: the
+    median major of the last 2000 web solves that PASSED with real pointer
+    input (the real-input rescue's bar). The input is client-reported, so a
+    farm scripting pointer events through enough passing solves could move
+    the median; read it as the node's estimate, not ground truth. Absent for
+    a UA with no Chrome major and until 50 such solves were seen since the
+    daemon started; negative when the UA is ahead of the median.
+  - `dev_nets=N`: distinct networks (an IPv4 /24, an IPv6 /48) that sent the
+    same device reading (`tls_fp` with `hc`, `dm` and `dpr` as reported) in
+    the last 10 minutes, this solve included. `raf` is not part of it: a
+    real screen's frame delta drifts between solves while a replayed one
+    does not, so it would split real devices and inflate the contrast. A
+    common hardware profile is shared by many people, so it is a population
+    size, not a verdict. `dev_nets=64+` at the cap of 64 networks per
+    reading; absent without readings, or when the table (65536 networks over
+    every reading) is full and this reading is new.
 
-  Both ride last (on the solve line inside the humanity suffix, after
-  `v2_confirm=`; on the reject line after `scope=`), only on a scored solve,
-  and are not in the history payload.
+  Both are observed once per solve at its outcome (solved or rejected, never
+  on the confirm step's asks), on a scored solve only, and are not in the
+  history payload. They ride last on the reject line (after `scope=`) and
+  last in the solve line's humanity suffix (after `v2_confirm=`), so on the
+  hook-written solved line the geo, `src=`, `scope=` fields and the legacy
+  tail still follow them; parse by key.
   A rejected solve is never published as a solved event (it cleared nothing);
   since 2026-09-22 it writes its own `challenge_v2_reject` history row instead,
   built by the same payload builder as `challenge_solved`, so the two

@@ -24,21 +24,23 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **A shadow line for an automatic under-attack entry from a solver farm.**
   With `ABUSE_SHADOW = 1`, every `solver_farm` finding that carries a humanity
   summary writes `signal=would_enter_under_attack` to `cfm.abuse_shadow.log`,
-  with the share of the farm's passed solves (hs 0 or 60-99) from outside the confirm audience (`CHALLENGE_V2_CONFIRM_AUDIENCE`,
-  default GR,CY) and `would_enter=1` at 80 % or more. It changes nothing: it
-  measures, on which vhosts and how often, the entry that would put a farm
-  that passes ChallengeV2 (2026-11-28: a German residential pool on a Greek
-  forum, 89 % outside GR/CY) in front of the confirm step, while a Greek
-  audience never qualifies under the default audience. Read with
-  `cfm_log_tail which=abuse_shadow`.
+  with the share of the farm's passed solves (hs 0 or 60-99) from outside the
+  confirm audience (`CHALLENGE_V2_CONFIRM_AUDIENCE`, default GR,CY) and
+  `would_enter=1` at 80 % or more. It changes nothing: it measures, on which
+  vhosts and how often, the entry that would put a farm that passes
+  ChallengeV2 (2026-11-28: a German residential pool on a Greek forum, 89 %
+  outside GR/CY) in front of the confirm step, while a Greek audience never
+  qualifies under the default audience. Read with `cfm_log_tail
+  which=abuse_shadow`.
 - **Two corpus readings on the ChallengeV2 solve and reject lines**, scored by
   nothing: `ua_lag=` (how many Chrome majors the UA is behind the node's
-  current one, measured from solves with real input) and `dev24=` (how many
-  /24 networks sent the same device reading in the last 10 minutes). They
-  let the reads measure a farm that passes v2 with real browsers (one device
-  profile from thousands of addresses, old Chrome versions in rotation)
-  against real visitors before any tell is written. Log lines only, in
-  `cfm.challenges.log`.
+  current one, the median of recent passing solves with real pointer input)
+  and `dev_nets=` (how many networks, an IPv4 /24 or IPv6 /48, sent the same
+  device reading in the last 10 minutes; `64+` at its cap). They let the
+  reads measure a farm that passes v2 with real browsers (one device profile
+  from thousands of addresses, old Chrome versions in rotation) against real
+  visitors before any tell is written. Log lines only, in
+  `cfm.challenges.log`, with a bounded table (65536 networks).
 
 ## 2026.11.28
 
