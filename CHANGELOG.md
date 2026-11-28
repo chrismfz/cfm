@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.11.28
+
 ### Added
 - **A shadow mark for the confirm step's key-only gap.** Within an hour of
   the first `attack on` trial a farm passed the confirm step by sending one key
@@ -31,8 +35,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `v2_*` key) and the `post_solve` line; a re-post that passed on pointer or
   touch input without the click (never the page's own) is marked
   `v2_confirm_shadow=no_click`. Nothing is asked or refused yet.
-
-## 2026.11.28
 
 ### Added
 - **A shadow line for an automatic under-attack entry from a solver farm.**
