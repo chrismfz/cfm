@@ -318,7 +318,7 @@ func TestVerify_ConfirmStepThenClickPasses(t *testing.T) {
 	}
 
 	// The click re-posts the same solve, now with the approach to the button.
-	resp = post(`{"v":1,"wd":false,"ptr":9,"tch":0,"key":0,"mv":240,"hc":8,"ow":1440,"oh":900}`, map[string]string{confirmHeader: tok})
+	resp = post(`{"v":1,"wd":false,"ptr":9,"tch":0,"key":0,"mv":240,"hc":8,"ow":1440,"oh":900}`, map[string]string{confirmHeader: tok, clickHeader: "1"})
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("confirmed re-post: status=%d, want 303", resp.StatusCode)
 	}
@@ -329,6 +329,9 @@ func TestVerify_ConfirmStepThenClickPasses(t *testing.T) {
 	s := capt.solved[0]
 	if s.V2Confirm != confirmClicked || s.V2ConfirmMS < 0 {
 		t.Errorf("solve not marked: confirm=%q ms=%d", s.V2Confirm, s.V2ConfirmMS)
+	}
+	if s.V2ConfirmShadow != "" {
+		t.Errorf("the page's clicked re-post got a shadow mark %q", s.V2ConfirmShadow)
 	}
 	if !strings.Contains(s.HumanitySuffix(), " v2_confirm=clicked v2_confirm_ms=") {
 		t.Errorf("solve line lacks the confirm fields: %q", s.HumanitySuffix())

@@ -1161,8 +1161,10 @@ It is for the person who scores like a farm and cannot retry their way out
 its approach (the clicked line's `sig=` trajectory readings and
 `v2_confirm_ms`) is corpus, scored by nothing until the numbers are in. A
 solve whose only trusted input is key events is marked
-`v2_confirm_shadow=key_only` where the step let it through (shadow only:
-`docs/targeted-challenge-design.md` §4 "Key-only shadow").
+`v2_confirm_shadow=key_only` where the step let it through, and a re-post
+that passed on pointer or touch input without the button's click
+`v2_confirm_shadow=no_click` (shadow only: `docs/targeted-challenge-design.md`
+§4 "Key-only shadow").
 `CHALLENGE_V2_FALLBACK` = `audience` (default) | `all` | `off`. The
 under-attack confirm step had never been shown on the fleet (0 asks on the
 4 busiest nodes, 12-25 Nov): there is no corpus yet of how a farm meets a

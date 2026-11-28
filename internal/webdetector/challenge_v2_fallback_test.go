@@ -13,6 +13,10 @@ import (
 // no_input = 110): it fails Rung 1 at every retry, like a VDI desk would.
 const fallbackFailing = `{"v":1,"wd":false,"glr":"ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)","ow":1920,"oh":1080,"ptr":0,"tch":0,"key":0,"mv":0,"hc":8}`
 
+// fallbackFailingKey still fails Rung 1 with one key event: a zero window
+// size (outer_zero) replaces the no_input the key removes.
+const fallbackFailingKey = `{"v":1,"wd":false,"glr":"ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)","ow":0,"oh":0,"ptr":0,"tch":0,"key":1,"mv":0,"hc":8}`
+
 func withFallback(t *testing.T, mode string) {
 	t.Helper()
 	ConfigureChallengeV2Fallback(mode)
@@ -175,7 +179,11 @@ func TestFallbackScope(t *testing.T) {
 // The fallback's re-post goes through the confirm step's re-post case, which
 // marks the shadow: key events only without the click is key_only, pointer
 // input without the click is no_click (the page always sends the click), and
-// the page's own clicked re-post is unmarked.
+// the page's own clicked re-post is unmarked. The key and pointer bodies
+// lose no_input and score 80, so they pass Rung 1 and reach that case
+// directly; the last case is a re-post that still fails Rung 1 (hs 110 with
+// a webdriver-free software renderer and one key event is not rescued:
+// fallbackFailingKey), so it is let through by the fallback's own branch.
 func TestVerify_FallbackRepostShadow(t *testing.T) {
 	base, capt := startVerifyServer(t)
 	fallbackGeo(t, "GR", 6799, "OTE SA (Hellenic Telecommunications Organisation)")
@@ -189,8 +197,9 @@ func TestVerify_FallbackRepostShadow(t *testing.T) {
 		{keyOnly, false, confirmShadowKeyOnly},
 		{pointer, false, confirmShadowNoClick},
 		{fallbackFailing, true, ""},
+		{fallbackFailingKey, false, confirmShadowKeyOnly},
 	} {
-		post := verifyPoster(t, base, []string{"198.51.100.50", "198.51.100.51", "198.51.100.52"}[i], "shop.example.gr", linuxChromeUA, time.Now().UTC())
+		post := verifyPoster(t, base, []string{"198.51.100.50", "198.51.100.51", "198.51.100.52", "198.51.100.53"}[i], "shop.example.gr", linuxChromeUA, time.Now().UTC())
 		tok := post(fallbackFailing, nil).Header.Get(confirmHeader)
 		if tok == "" {
 			t.Fatalf("case %d: no fallback confirm asked", i)
