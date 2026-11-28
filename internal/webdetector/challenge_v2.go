@@ -1596,7 +1596,7 @@ func (s ChallengeSolve) WaiverMissSuffix() string {
 // its only records — without sig= every armed-and-rejected client would be
 // missing from the very data used to tune the tells. The geo fields, then
 // v2_waiver_miss, then src=, then v2_via, then scope=, then the corpus
-// readings (ua_lag=, dev24=) ride at the END, so no field a parser already
+// readings (ua_lag=, dev_nets=) ride at the END, so no field a parser already
 // reads moves.
 func (s ChallengeSolve) RejectLine() string {
 	via := ""

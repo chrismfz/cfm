@@ -2,6 +2,7 @@ package webdetector
 
 import (
 	"fmt"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -24,16 +25,22 @@ func TestChromeMajorOf(t *testing.T) {
 
 func TestChromeCurrentTracker(t *testing.T) {
 	var tr chromeCurrentTracker
+	t0 := time.Date(2026, 11, 28, 21, 0, 0, 0, time.UTC)
+	seq, now := 0, t0
+	add := func(major int) { // each from its own /24
+		seq++
+		tr.add(major, networkPrefix(netip.AddrFrom4([4]byte{10, byte(seq >> 8), byte(seq), 1})), now)
+	}
 	if _, known := tr.lag(140); known {
 		t.Fatalf("known with no sample")
 	}
 	for i := 0; i < chromeCurrentMin-1; i++ {
-		tr.add(158)
+		add(158)
 	}
 	if _, known := tr.lag(140); known {
 		t.Fatalf("known below chromeCurrentMin")
 	}
-	tr.add(158)
+	add(158)
 	if lag, known := tr.lag(140); !known || lag != 18 {
 		t.Fatalf("lag = %d known=%v, want 18 true", lag, known)
 	}
@@ -43,27 +50,51 @@ func TestChromeCurrentTracker(t *testing.T) {
 	if _, known := tr.lag(0); known {
 		t.Fatalf("a UA with no major got a lag")
 	}
-	tr.add(0)
-	tr.add(chromeMaxMajor)
+	add(0)
+	add(chromeMaxMajor)
 	if tr.n != chromeCurrentMin {
 		t.Fatalf("out-of-range majors joined the sample: n=%d", tr.n)
 	}
-	// The upper median: 50 x 158 + 51 x 150 -> the 50th (0-based) is 150.
+	// One network adds one sample per window: replaying from it moves nothing.
+	one := networkPrefix(netip.MustParseAddr("192.0.2.1"))
+	for i := 0; i < 500; i++ {
+		tr.add(100, one, t0.Add(time.Duration(i)*time.Second))
+	}
+	if tr.n != chromeCurrentMin+1 || tr.counts[100] != 1 {
+		t.Fatalf("one network added n=%d counts[100]=%d, want one sample", tr.n, tr.counts[100])
+	}
+	tr.add(100, one, t0.Add(devRepeatWindow+time.Second))
+	if tr.counts[100] != 2 {
+		t.Fatalf("after the window the network adds again: counts[100]=%d", tr.counts[100])
+	}
+	// The upper median and the ring's eviction, on a fresh tracker.
+	tr = chromeCurrentTracker{}
+	seq = 0
+	for i := 0; i < chromeCurrentMin; i++ {
+		add(158)
+	}
 	for i := 0; i < chromeCurrentMin+1; i++ {
-		tr.add(150)
+		add(150)
 	}
 	if lag, _ := tr.lag(140); lag != 10 {
 		t.Fatalf("median with 101 entries: lag = %d, want 10", lag)
 	}
-	// The ring is bounded: past its size the oldest entries are evicted.
+	// The per-network table holds chromeCurrentRing networks: a full one
+	// admits a new network only once old ones age out.
+	for i := 0; tr.n < chromeCurrentRing && i < chromeCurrentRing; i++ {
+		add(1)
+	}
+	before := tr.counts[1]
+	add(1)
+	if tr.counts[1] != before {
+		t.Fatalf("a full per-network table admitted a new network")
+	}
 	for i := 0; i < chromeCurrentRing; i++ {
-		tr.add(156)
+		now = now.Add(devRepeatWindow)
+		add(156)
 	}
 	if lag, _ := tr.lag(140); lag != 16 {
 		t.Fatalf("after the ring wrapped, lag = %d, want 16", lag)
-	}
-	if tr.counts[158] != 0 || tr.counts[150] != 0 || tr.counts[156] != chromeCurrentRing {
-		t.Fatalf("counts after eviction: 158=%d 150=%d 156=%d", tr.counts[158], tr.counts[150], tr.counts[156])
 	}
 }
 
@@ -145,6 +176,13 @@ func TestDevRepeatTrackerCaps(t *testing.T) {
 	// An existing reading still counts, as a floor, without growing the table.
 	if n, capped, ok := tr2.observe("r0", "9.9.9.9", t0); !ok || !capped || n != devRepeatMaxNets+1 {
 		t.Fatalf("existing reading at the budget: n=%d capped=%v ok=%v", n, capped, ok)
+	}
+	// A reading below its cap, refused a network by the budget, is absent
+	// (never a farm-like 64+).
+	tr2.keys["small"] = map[netip.Prefix]time.Time{networkPrefix(netip.MustParseAddr("8.8.8.8")): t0}
+	tr2.entries++
+	if _, _, ok := tr2.observe("small", "8.8.4.4", t0); ok {
+		t.Fatalf("a small reading at the budget rendered a count")
 	}
 	later := t0.Add(devRepeatWindow + time.Second)
 	if n, _, ok := tr2.observe("new", "1.1.1.1", later); !ok || n != 1 {

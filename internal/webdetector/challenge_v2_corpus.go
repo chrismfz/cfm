@@ -20,10 +20,13 @@ import (
 //     current one. "Current" is the median Chrome major of the last
 //     chromeCurrentRing web solves that PASSED with real pointer input (the
 //     real-input rescue's bar, hasRealPointerInput), so it follows the
-//     browsers people run and is never a hardcoded version. The input is
-//     client-reported: a farm that scripts pointer events through enough
-//     passing solves can move the median, so a read must not take the median
-//     as ground truth. Absent when the UA names no Chrome/CriOS major (the
+//     browsers people run and is never a hardcoded version. One network
+//     adds at most one sample per devRepeatWindow. The input is
+//     client-reported: a farm that scripts pointer events through passing
+//     solves from enough networks can move the median, so a read must not
+//     take it as ground truth. uaplausible's Chrome family is every Blink
+//     UA (Edge, Opera, Samsung Internet, WebViews), and the older Chromium
+//     of Samsung Internet or an in-app WebView reads as a large lag too. Absent when the UA names no Chrome/CriOS major (the
 //     uaplausible parse, which leaves HeadlessChrome out) or fewer than
 //     chromeCurrentMin such solves were seen since the daemon started.
 //     Negative when the UA is ahead of the median.
@@ -38,11 +41,11 @@ import (
 //     shared by many people too, so the count is a population size, not a
 //     verdict. It saturates: "64+" once devRepeatMaxNets networks are held
 //     for the reading. Absent when the solve carried no readings, or when the
-//     table is at its budget and this reading is new to it.
+//     table is at its budget and this network is not held for the reading.
 //
-// Observed once per solve, at its outcome (the solved path and the reject
-// path, not the confirm step's asks or re-asks, which a client can repeat on
-// one PoW), web and panel scopes alike; only a passing web solve feeds the
+// Observed once per verify outcome (the solved path and the reject path,
+// not the confirm step's asks or re-asks; a PoW reused within its TTL is
+// observed again on each verify), web and panel scopes alike; only a passing web solve feeds the
 // median. Log lines only: not in the history payload.
 
 const (
@@ -58,13 +61,16 @@ const (
 
 // chromeCurrentTracker keeps the Chrome majors of recent passing solves with
 // real pointer input: a ring for eviction and a count per major, so the
-// median is a walk over the counts, never a sort.
+// median is a walk over the counts, never a sort. One network adds at most
+// one sample per devRepeatWindow, so moving the median takes networks, not
+// replayed requests.
 type chromeCurrentTracker struct {
 	mu     sync.Mutex
 	ring   []int
 	next   int
 	n      int
 	counts [chromeMaxMajor]int
+	added  map[netip.Prefix]time.Time
 }
 
 // lag returns major's distance below the current median (known=false when
@@ -89,13 +95,31 @@ func (t *chromeCurrentTracker) lag(major int) (int, bool) {
 	return 0, false
 }
 
-// add puts major into the sample, evicting the oldest entry once full.
-func (t *chromeCurrentTracker) add(major int) {
+// add puts major into the sample, evicting the oldest entry once full; a
+// network that added a sample within devRepeatWindow adds none.
+func (t *chromeCurrentTracker) add(major int, net netip.Prefix, now time.Time) {
 	if major <= 0 || major >= chromeMaxMajor {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.added == nil {
+		t.added = make(map[netip.Prefix]time.Time)
+	}
+	if at, ok := t.added[net]; ok && now.Sub(at) < devRepeatWindow {
+		return
+	}
+	if len(t.added) >= chromeCurrentRing {
+		for p, at := range t.added {
+			if now.Sub(at) >= devRepeatWindow {
+				delete(t.added, p)
+			}
+		}
+		if len(t.added) >= chromeCurrentRing {
+			return
+		}
+	}
+	t.added[net] = now
 	if t.ring == nil {
 		t.ring = make([]int, chromeCurrentRing)
 	}
@@ -135,7 +159,7 @@ type devRepeatTracker struct {
 // observe records (key, ip) at now and returns how many distinct networks
 // sent key within devRepeatWindow, this one included, and whether that count
 // reached devRepeatMaxNets (a floor then). known=false when ip does not
-// parse, or the table is at its budget and key is new.
+// parse, or the table is at its budget and this network is not held.
 func (t *devRepeatTracker) observe(key, ip string, now time.Time) (n int, capped, known bool) {
 	addr, err := netip.ParseAddr(ip)
 	if err != nil {
@@ -173,12 +197,16 @@ func (t *devRepeatTracker) observe(key, ip string, now time.Time) (n int, capped
 	}
 	if _, seen := nets[net]; seen {
 		nets[net] = now
-	} else if len(nets) < devRepeatMaxNets && t.entries < devRepeatMaxEntries {
+	} else if len(nets) >= devRepeatMaxNets {
+		// The reading's cap: not held, and the count is a floor.
+		return len(nets) + 1, true, true
+	} else if t.entries >= devRepeatMaxEntries {
+		// The table's budget, below the reading's cap: the count would
+		// understate, so the reading is absent, as for a new one.
+		return 0, false, false
+	} else {
 		nets[net] = now
 		t.entries++
-	} else {
-		// Not held (the reading's cap or the budget): the count is a floor.
-		return len(nets) + 1, true, true
 	}
 	return len(nets), len(nets) >= devRepeatMaxNets, true
 }
@@ -208,6 +236,7 @@ func resetCorpusTrackersForTest() {
 	chromeCurrent.mu.Lock()
 	chromeCurrent.ring, chromeCurrent.next, chromeCurrent.n = nil, 0, 0
 	chromeCurrent.counts = [chromeMaxMajor]int{}
+	chromeCurrent.added = nil
 	chromeCurrent.mu.Unlock()
 	devRepeat.mu.Lock()
 	devRepeat.keys, devRepeat.entries, devRepeat.lastSweep = nil, 0, time.Time{}
@@ -255,7 +284,9 @@ func (s *ChallengeSolve) observeCorpus(sig *humanitySignals, passed bool, now ti
 		s.DevNets, s.DevNetsCapped, s.DevNetsKnown = devRepeat.observe(k, s.IP, now)
 	}
 	if passed && s.Scope == "web" && hasRealPointerInput(sig) {
-		chromeCurrent.add(s.UAMajor)
+		if a, err := netip.ParseAddr(s.IP); err == nil {
+			chromeCurrent.add(s.UAMajor, networkPrefix(a), now)
+		}
 	}
 }
 
