@@ -353,13 +353,14 @@ var wafRuleIDs = []WAFRule{
 	// the page beacon. 10034 = POST admin-ajax.php action=rocket_beacon whose results
 	// JSON carries a preconnect_external_domain entry that is not a bare
 	// origin (the browser sends url.origin only), or a preload_fonts entry
-	// naming googleapis.com (PRELOAD_FONTS). Armed since 2026-11-29 after a
-	// 34 h watch with the ban held (18 blocks, one datacenter IP, no false
-	// positive); a cut beacon body that is not the browser's shape is 10034
-	// too (OVERSIZE). 10035 =
+	// naming fonts.googleapis.com as PHP stores it (PRELOAD_FONTS). Edge
+	// 403 with the ban held for good (RULE_10034 = 1 arms it on a node): the
+	// 403 alone stops the write, and a false positive on a page every visitor
+	// loads would otherwise ban them all; a cut beacon body that is not the
+	// browser's shape is 10034 too (OVERSIZE). 10035 =
 	// beacon JSON the edge could not decode (UNPARSED), or a body cut inside
 	// results, the large legitimate beacon's shape (OVERSIZE_RESULTS); logonly.
-	{ID: 10034, Name: "rule_cve_wp_rocket_beacon", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
+	{ID: 10034, Name: "rule_cve_wp_rocket_beacon", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
 	{ID: 10035, Name: "rule_cve_wp_rocket_beacon_unseen", ReasonFamily: "WAF_CVE", DefaultMode: "logonly"},
 }
 

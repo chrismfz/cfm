@@ -6430,12 +6430,21 @@ do
   -- scheme://host[:port], the host a DNS name, an IPv4 address or a bracketed
   -- IPv6 one, the port digits. A trailing "/" is tolerated (the fix does
   -- too). Any scheme: an extension's element is chrome-extension://<id>.
+  -- The host part is taken as wide as a browser serializes it (an unrendered
+  -- `https://{{cdn}}/x.js` gives origin `https://{{cdn}}`, a comma-joined
+  -- href `https://a.com,https`): with 10034 armed a refused origin is a
+  -- ban of every visitor of that page (review 5). What the exploit needs is
+  -- a path, query or fragment, so the authority may hold anything but
+  -- `/ ? # @ \ %`, whitespace and control characters, and a `:` only as a
+  -- port or inside a bracketed IPv6 address. A host-only value cannot name a
+  -- cache file (generate_path takes the name from the path).
   local function rocket_is_origin(v)
     if v == "" or v == "null" then return true end
-    local auth = v:match("^[%a][%w+.-]*://([^/]*)/?$")
-    if not auth then return false end
+    local auth = v:match("^[%a][%w+.-]*://([^/?#@\\%%%s%c]*)/?$")
+    if not auth or auth == "" then return false end
     auth = auth:gsub(":%d+$", "", 1)
-    return auth:find("^[%w_-][%w._-]*$") ~= nil or auth:find("^%[[%x:.]+%]$") ~= nil
+    if auth:find("^%[[%x:.]+%]$") then return true end
+    return auth:find("[:%[%]]") == nil
   end
 
   -- A JSON reader for the beacon's `results`, as PHP's json_decode reads it
@@ -6585,12 +6594,27 @@ do
   -- ANYWHERE (3.24.1's unanchored is_google_font_url) and fetched it from the
   -- attacker's host. Seen in the wild with the preconnect payload
   -- (`https://<ip>.nip.io//fonts.googleapis.com/css2/u.woff2`, mars,
-  -- 2026-11-28). The browser reports font FILES (fonts.gstatic.com or the
-  -- site's own), never a googleapis.com URL, so any entry naming
-  -- googleapis.com is refused (wider than the old matcher's `/css`, on
-  -- purpose: no legitimate entry names that host at all).
+  -- 2026-11-28). The browser reports font FILES (fonts.gstatic.com, the
+  -- site's own, or a bucket: storage.googleapis.com and
+  -- firebasestorage.googleapis.com are legitimate), never the Google Fonts
+  -- CSS host, so an entry naming fonts.googleapis.com is refused (wider than
+  -- 3.24.1's `//fonts\.googleapis\.com\/css`, flags Umsi). It is matched as
+  -- PHP will store it (review 5): wp_unslash drops the backslashes,
+  -- esc_url turns a space into %20, deletes every character outside its
+  -- set (`<>"{}^`, backtick, tab, NUL, …) and deep-removes %0a / %0d, so
+  -- `fonts.googleapis.c<om` is stored as `fonts.googleapis.com`.
+  local function rocket_as_stored(v)
+    local s = v:gsub("\\", "")
+    s = s:gsub(" ", "%%20")
+    s = s:gsub("[^%w%-~+_%.%?#=!&;,/:%%@%$|%*'%(%)%[%]\128-\255]", "")
+    repeat
+      local n
+      s, n = s:gsub("%%0[aAdD]", "")
+    until n == 0
+    return lower(s)
+  end
   local function rocket_bad_font(v)
-    return lower(v):find("googleapis.com", 1, true) ~= nil
+    return rocket_as_stored(v):find("fonts.googleapis.com", 1, true) ~= nil
   end
 
   -- The first bad entry of one `results` text and its tag (NON_ORIGIN for

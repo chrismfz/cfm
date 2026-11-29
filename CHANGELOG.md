@@ -21,16 +21,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Security
-- **WAF rule 10034 (WP Rocket beacon, CVE-2026-125812) now bans, and covers
-  the font path too.** After a 34-hour watch with the ban held (18 attack
-  requests from one datacenter IP, no false positive across the fleet), a
-  hit now bans the IP for 6 h like the other armed CVE rules
-  (`RULE_10034 = 0` in `[waf_security]` holds it again on a node). The rule
-  also refuses a beacon whose `preload_fonts` list names googleapis.com:
-  WP Rocket stores that list the same unchecked way, and Host Fonts Locally
-  could be made to fetch the attacker's file through it. Attackers were
-  already sending the payload in both lists. Sites still on WP Rocket
-  < 3.24.2 should update all the same.
+- **WAF rule 10034 (WP Rocket beacon, CVE-2026-125812) also covers the
+  font path.** WP Rocket stores the beacon's `preload_fonts` list as
+  unchecked as the preconnect one, and Host Fonts Locally could be made to
+  fetch the attacker's file through it; attackers were already sending the
+  payload in both lists. A `preload_fonts` entry that names
+  fonts.googleapis.com is now refused with a 403, read the way WordPress
+  will store it (so stray characters it would drop do not hide it). Fonts
+  hosted in a Google Cloud Storage or Firebase bucket are not affected. The
+  rule also no longer refuses odd-looking hosts a browser can report from
+  broken page markup (an unrendered `{{cdn}}` placeholder). The IP is still
+  not banned (`RULE_10034 = 0`): the 403 alone stops the attack, and that
+  stays the default. Sites still on WP Rocket < 3.24.2 should update all
+  the same.
 
 ## 2026.11.29
 

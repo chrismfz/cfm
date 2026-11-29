@@ -4,6 +4,8 @@
 --   rule 10034  rule_cve_wp_rocket_beacon         (WAF_CVE, block, autoblock held)
 --     POST admin-ajax.php action=rocket_beacon whose `results` JSON carries a
 --     preconnect_external_domain entry that is not a bare origin (NON_ORIGIN),
+--     a preload_fonts entry naming fonts.googleapis.com as PHP will store it
+--     (PRELOAD_FONTS),
 --     or a cut body that is not a legitimate beacon's shape (OVERSIZE).
 --
 --   rule 10035  rule_cve_wp_rocket_beacon_unseen  (WAF_CVE, logonly)
@@ -183,6 +185,26 @@ fires(beacon('{"preload_fonts":[],"preload_fonts":["//fonts.googleapis.com/css?f
 fires(beacon('{"preload_fonts":["https://152.89.170.194.nip.io//fonts.googleapis.com/css2/u.woff2"],"preconnect_external_domain":["https://152.89.170.194.nip.io//fonts.googleapis.com/css2/u.woff2"]}'),
       "both lists (the mars request), first bad list in document order wins", PF, 10034)
 
+-- review 5: the forms PHP stores as fonts.googleapis.com (wp_unslash +
+-- esc_url), each a bypass of a plain find
+for _, form in ipairs({
+  'googleapis\\\\.com', 'googleapis.c<om', 'google\\"apis.com', 'googleapis.%0Acom',
+  'googleapis.co\\tm', 'googleapis.c\\u0000om', 'googleapis.c{}om', 'googleapis.%0%0aAcom',
+}) do
+  fires(beacon('{"preload_fonts":["https://e.example//fonts.' .. form .. '/css2/u.woff2"]}'),
+        "preload_fonts stored as fonts.googleapis.com from `" .. form .. "`", PF, 10034)
+end
+-- font files in a Google bucket are legitimate (review 5): never refused
+clean(beacon('{"preload_fonts":["https://storage.googleapis.com/acme-assets/fonts/brand.woff2","https://firebasestorage.googleapis.com/v0/b/app.appspot.com/o/fonts%2Fx.woff2?alt=media"]}'),
+      "fonts in Cloud Storage / Firebase buckets")
+-- origins a browser serializes from odd markup (review 5): host-only, never refused
+clean(beacon('{"preconnect_external_domain":["https://{{cdn}}","https://a.com,https","https://ex~a.com","https://xn--mxail5aa.gr:8443"]}'),
+      "browser origins from an unrendered template, a comma-joined href, a tilde host")
+fires(beacon('{"preconnect_external_domain":["https://{{cdn}}/x.php"]}'), "odd host with a path", NON, 10034)
+fires(beacon('{"preconnect_external_domain":["https://a.com:x"]}'), "a colon that is no port", NON, 10034)
+fires(beacon('{"preconnect_external_domain":["https://a.com%2fx.php"]}'), "a percent-encoded slash in the host", NON, 10034)
+fires(beacon('{"preconnect_external_domain":["https://a.com x.php"]}'), "a space in the host", NON, 10034)
+
 -- ═══ Cut bodies (10034 OVERSIZE / 10035 OVERSIZE_RESULTS) and UNPARSED ═══════
 fires(beacon('{"preconnect_external_domain":["http://e.example/x.php"]'),
       "truncated JSON naming preconnect", UNPARSED, 10035, "logonly")
@@ -309,7 +331,9 @@ clean(beacon('{"preconnect_external_domain":["chrome-extension://abcdefghijklmno
 fires(beacon('{"preconnect_external_domain":["http://e.example:80:x"]}'), "two ports", NON, 10034)
 fires(beacon('{"preconnect_external_domain":["http://e.example:x"]}'), "a non-numeric port", NON, 10034)
 fires(beacon('{"preconnect_external_domain":["http://a]b.php"]}'), "a bracket in a DNS host", NON, 10034)
-fires(beacon('{"preconnect_external_domain":["http://.evil"]}'), "a host starting with a dot", NON, 10034)
+-- host-only, however odd: no path, so no cache file name (review 5 widened
+-- the host so a browser's odd origin is never refused)
+clean(beacon('{"preconnect_external_domain":["http://.evil"]}'), "a host starting with a dot, no path")
 
 -- ═══ The JSON reader ═════════════════════════════════════════════════════════
 local J = det._rocket_json

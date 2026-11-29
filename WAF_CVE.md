@@ -84,7 +84,7 @@ get the reason format right.
   (`wafSecurityRuleOverrides`), which reaches configs that predate the rule;
   an operator's `RULE_<id>` in `detectors.conf` still wins. Mention the hold
   in the `[waf_security]` comment block of `configs/detectors.conf`. Held
-  today: **10020, 10022, 10026, 10028**.
+  today: **10020, 10022, 10026, 10028, 10034**.
 - **A held block rule runs late in `check()`.** The first block hit owns the
   headline `record()` and `goto done` ends evaluation, so a held rule placed
   early would take the ban from an armed rule on the same request. Held CVE
@@ -150,7 +150,7 @@ Every rule below ships at edge default **`block`** (Lua `CFG` and Go
 | 10031 | `rule_cve_php_fpm_smuggle` | CVE-2026-129289 | PHP core (FPM / LSAPI) | a FastCGI BEGIN_REQUEST + PARAMS record (`FCGI_BEGIN_REQUEST`) or a length-prefixed SCRIPT_FILENAME / PATH_TRANSLATED / PHP_ADMIN_VALUE / REMOTE_ADDR (`FCGI_PARAMS`) in a POST body | held (block since 2026-11-28) |
 | 10032 | `rule_cve_php_oversized_auth` | CVE-2026-129496 | PHP core (ext/date) | an Authorization header line over nginx's default 8 KB buffer (`BASIC_OVERSIZE` blocks; `OVERSIZE`, any other scheme, stays logonly; `:len=N`) | held (block since 2026-11-28) |
 | 10033 | `rule_cve_php_multipart_desync` | CVE-2026-129289 (first leg) | PHP core | a multipart POST that leaves bytes PHP never reads (`GARBLED_STOP` / `BOUNDARY_TOO_LARGE` block; `GARBLED_STOP_SMALL` / `NO_BOUNDARY` stay logonly) | held (block since 2026-11-28) |
-| 10034 | `rule_cve_wp_rocket_beacon` | CVE-2026-125812 | WP Rocket < 3.24.2 | `POST` `action=rocket_beacon` (admin-ajax.php, any path) whose `results` JSON has a `preconnect_external_domain` entry that is not a bare origin (`NON_ORIGIN`), a `preload_fonts` entry naming googleapis.com (`PRELOAD_FONTS`), or a cut body that is not a real beacon's shape (`OVERSIZE`) | armed (since 2026-11-29) |
+| 10034 | `rule_cve_wp_rocket_beacon` | CVE-2026-125812 | WP Rocket < 3.24.2 | `POST` `action=rocket_beacon` (admin-ajax.php, any path) whose `results` JSON has a `preconnect_external_domain` entry that is not a bare origin (`NON_ORIGIN`), a `preload_fonts` entry naming fonts.googleapis.com as PHP stores it (`PRELOAD_FONTS`), or a cut body that is not a real beacon's shape (`OVERSIZE`) | **held** (for good) |
 | 10035 | `rule_cve_wp_rocket_beacon_unseen` | CVE-2026-125812 | WP Rocket | beacon JSON the edge could not decode (`UNPARSED`), or a body cut inside `results` (`OVERSIZE_RESULTS`) | **logonly** |
 
 Lua tests: `scripts/tests/cfm_waf_cve_<slug>_test.lua` per product (plus
@@ -424,11 +424,20 @@ tested in the `php_upload_progress` files, 10029 in
   a Google Fonts stylesheet when it held `//fonts.googleapis.com/css`
   anywhere (3.24.1's unanchored `is_google_font_url`). Seen in the wild on
   mars 2026-11-28 with the preconnect payload in both lists. The browser
-  reports font files (fonts.gstatic.com or the site's own), so an entry
-  naming googleapis.com is refused. Held for a 34 h watch (2026-11-28 to
-  -29: 18 blocks, all from one datacenter IP, no false positive; 10035 saw
-  only Meta's and Baidu's renderers on a gallery page), then armed (6 h
-  ban); it runs after the armed block families and before the held rules. Keyed on the
+  reports font files (fonts.gstatic.com, the site's own, or a bucket:
+  storage.googleapis.com / firebasestorage.googleapis.com are legitimate),
+  so an entry naming fonts.googleapis.com is refused, read as PHP will
+  store it (`wp_unslash` + `esc_url`: backslashes, `<>"{}`, tabs, NUL and
+  `%0a` / `%0d` are dropped, so `fonts.googleapis.c<om` counts). A 3000-case
+  differential against WordPress's real `esc_url` and 3.24.1's
+  `is_google_font_url`: every one PHP would fetch is refused. NON_ORIGIN
+  takes the host as wide as a browser serializes it (`https://{{cdn}}`,
+  `https://a.com,https`); what it refuses is a path, query, fragment,
+  userinfo, `\`, `%`, whitespace or a non-port colon. The ban stays held for
+  good: a 34 h watch (2026-11-28 to -29) saw 18 blocks, all from one
+  datacenter IP, and no false positive, but the 403 alone stops the write,
+  and a false positive on a page every visitor loads would ban them all.
+  `RULE_10034 = 1` arms it on a node. Keyed on the
   fields, not the path (a security plugin can rename admin-ajax.php), like
   10018; a renamed path off cfm.lua's body read list gets its body in the
   burn-in pass, so 10034 is in `BURNIN_ENFORCE_IDS` and runs early there. admin-ajax.php bodies are read (up to `waf_body_max_len`) by Step 2,
