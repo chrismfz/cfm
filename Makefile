@@ -256,6 +256,7 @@ deb: build cfm-edge-conf
 	@install -m0644 LICENSE "$(PKGROOT)/usr/share/doc/cfm/LICENSE"
 	@install -m0644 NOTICE "$(PKGROOT)/usr/share/doc/cfm/NOTICE"
 	@install -m0644 LICENSES/GPL-2.0-only.txt "$(PKGROOT)/usr/share/doc/cfm/GPL-2.0-only.txt"
+	@install -m0644 LICENSES/Unicode-3.0.txt "$(PKGROOT)/usr/share/doc/cfm/Unicode-3.0.txt"
 	@install -m0640 "$(CONFIG_DIR)/cfm.service"   "$(PKGROOT)/lib/systemd/system/cfm.service"
 	# /etc/cfm is seeded by postinst from /usr/share/cfm/configs/ (the list:
 	# packaging/etc-cfm-files.list), never shipped there: a dpkg conffile stops

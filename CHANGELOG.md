@@ -25,9 +25,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   country no longer reads as a mismatch.** Windows has one zone for
   "Athens, Bucharest", which a Greek or Cypriot visitor's browser can report
   as `Europe/Bucharest`; it now reads `near`, as does `Europe/Berlin` for an
-  Italian or Dutch Windows (Unicode CLDR's Windows zone table, embedded).
-  Any other zone stays `mismatch`, even at the same offset (`Africa/Cairo`
-  from a Greek address). Log-only, as before; a `tz_cc=mismatch` share from
+  Italian or Dutch Windows (the default zone of a Windows time zone the
+  country is in, from Unicode CLDR's table, embedded; its Unicode License
+  v3 now ships with the packages). Any other zone stays `mismatch`, even
+  at the same offset (`Africa/Cairo` from a Greek address). Log-only, as before; a `tz_cc=mismatch` share from
   before this release includes what now reads `near`.
 
 ## 2026.11.29

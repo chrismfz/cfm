@@ -560,7 +560,6 @@ func TestTZCountryClass_NearIsTheWindowsZone(t *testing.T) {
 	for _, c := range []struct{ zone, cc, want string }{
 		{"Europe/Bucharest", "GR", "near"}, // GTB Standard Time: Athens, Bucharest
 		{"Europe/Bucharest", "CY", "near"},
-		{"Europe/Athens", "RO", "near"},
 		{"Europe/Berlin", "IT", "near"}, // W. Europe Standard Time
 		{"Europe/Berlin", "NL", "near"},
 		{"Europe/London", "PT", "near"}, // GMT Standard Time: Dublin, Lisbon, London
@@ -578,10 +577,18 @@ func TestTZCountryClass_NearIsTheWindowsZone(t *testing.T) {
 		{"Europe/Paris", "NL", "mismatch"},
 		{"Europe/Rome", "DK", "mismatch"}, // DK is Romance in CLDR, not W. Europe
 		// CLDR's older names, reached through links.tab both ways.
-		{"Europe/Kyiv", "FI", "near"},      // CLDR lists Europe/Kiev
-		{"Europe/Helsinki", "UA", "near"},  // UA's FLE row names Europe/Kiev
-		{"Asia/Ho_Chi_Minh", "TH", "near"}, // CLDR lists Asia/Saigon
-		{"Europe/Moscow", "UA", "near"},    // CLDR lists UA (Simferopol) under Russian Standard Time
+		{"Europe/Kyiv", "FI", "near"},   // CLDR lists Europe/Kiev
+		{"Europe/Moscow", "UA", "near"}, // CLDR lists UA (Simferopol) under Russian Standard Time
+		// Only a Windows zone's default reaches another country: a
+		// browser's own region row reads match.
+		{"Europe/Athens", "RO", "mismatch"},   // GTB's GR row, not its default
+		{"Europe/Helsinki", "UA", "mismatch"}, // FLE's default is Europe/Kiev
+		{"Asia/Ho_Chi_Minh", "TH", "mismatch"},
+		{"America/Barbados", "BR", "mismatch"}, // SA Western's BB row
+		{"Europe/Vienna", "IT", "mismatch"},    // W. Europe's AT row
+		{"Poland", "HR", "near"},               // a links.tab alias of Central Europe's default
+		{"Europe/Bucharest", "XK", "unknown"},  // a country the tables never list
+		{"Etc/GMT", "GR", "utc"},
 	} {
 		if got := tzCountryClass(c.zone, c.cc); got != c.want {
 			t.Errorf("tzCountryClass(%q, %q) = %q, want %q", c.zone, c.cc, got, c.want)
@@ -589,10 +596,10 @@ func TestTZCountryClass_NearIsTheWindowsZone(t *testing.T) {
 	}
 	// The table loaded: a broken embed must not pass as "never near".
 	tzOnce.Do(loadTZ)
-	if len(tzWin) < 300 {
-		t.Fatalf("CLDR windowsZones loaded %d zones", len(tzWin))
+	if len(tzWin) < 100 || len(tzWinTerr) < 100 {
+		t.Fatalf("CLDR windowsZones loaded %d defaults, %d Windows zones", len(tzWin), len(tzWinTerr))
 	}
-	if w := tzWin["Europe/Athens"]; len(w) != 1 || w[0] != "GTB Standard Time" || !tzWinTerr["GTB Standard Time"]["CY"] {
-		t.Fatalf("the XML fields are not mapped: Athens %v, GTB %v", w, tzWinTerr["GTB Standard Time"])
+	if w := tzWin["Europe/Bucharest"]; len(w) != 1 || w[0] != "GTB Standard Time" || !tzWinTerr["GTB Standard Time"]["CY"] || tzWin["Europe/Athens"] != nil {
+		t.Fatalf("the XML fields are not mapped: Bucharest %v, Athens %v, GTB %v", w, tzWin["Europe/Athens"], tzWinTerr["GTB Standard Time"])
 	}
 }

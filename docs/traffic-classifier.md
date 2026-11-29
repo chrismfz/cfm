@@ -1613,21 +1613,27 @@ burn-in and FP triage with no new plumbing and no logrotate change:
     time zone, and whether the tz database (embedded `tzdata/zone.tab`,
     `zone1970.tab`, links resolved through `links.tab`, tzdata 2026e) places
     it in the address's country.
-    - `near` (2026-11-29) is a zone of another country in a Windows time
-      zone that Unicode CLDR's `windowsZones.xml` lists for the address's
-      country (its territory column, never tzdata's shared rows, which
-      would let `Europe/Paris` from a Dutch address read `near`): Windows'
-      "(UTC+02:00) Athens, Bucharest" (GTB Standard Time) reaches a Greek
-      browser as `Europe/Bucharest`, its W. Europe Standard Time an Italian
-      or Dutch one as `Europe/Berlin`. The 18:05 read that day found the
-      human `mismatch` rows to be such zones (`GR Europe/Bucharest`). A
-      zone Windows names apart stays `mismatch` even at the same offset
-      (`Africa/Cairo` or `Asia/Jerusalem` from a Greek address,
-      `Asia/Shanghai` from a Russian one), so a country with many zones does
-      not absorb every zone at one of its offsets (a plain offset
-      comparison was tried in review and did). One case to read with care:
-      CLDR lists UA (Simferopol) under Russian Standard Time, so
-      `Europe/Moscow` from a Ukrainian address reads `near`.
+    - `near` (2026-11-29) is the default zone of a Windows time zone that
+      Unicode CLDR's `windowsZones.xml` lists for the address's country.
+      ICU on Windows (Chrome, Firefox) gives a browser its own Windows
+      region's row of the zone, which reads `match`, or else that zone's
+      default (its `001` row): Windows' "(UTC+02:00) Athens, Bucharest"
+      (GTB Standard Time) reaches a Greek browser whose region is not GR as
+      `Europe/Bucharest`, its W. Europe Standard Time an Italian or Dutch
+      one as `Europe/Berlin`. Only the default can reach another country,
+      so only the default reads `near`: `Europe/Vienna` from an Italian
+      address or `America/Barbados` from a Brazilian one stay `mismatch`.
+      The countries come from CLDR's territory column, never tzdata's shared
+      rows (which would let `Europe/Paris` from a Dutch address read
+      `near`). The 18:05 read that day found the human `mismatch` rows to be
+      such zones (`GR Europe/Bucharest`). A zone Windows names apart stays
+      `mismatch` even at the same offset (`Africa/Cairo` or `Asia/Jerusalem`
+      from a Greek address, `Asia/Shanghai` from a Russian one), so a
+      country with many zones does not absorb every zone at one of its
+      offsets (a plain offset comparison was tried in review and did). One
+      case to read with care: CLDR lists UA (Simferopol) under Russian
+      Standard Time, whose default is `Europe/Moscow`, so `Europe/Moscow`
+      from a Ukrainian address reads `near`.
     - The CLDR file is embedded as `internal/webdetector/tzdata/
       windowsZones.xml` (Unicode License v3, `NOTICE`), fetched 2026-11-29
       from `unicode-org/cldr` `main`
