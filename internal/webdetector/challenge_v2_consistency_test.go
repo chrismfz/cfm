@@ -573,6 +573,15 @@ func TestTZCountryClass_NearIsTheWindowsZone(t *testing.T) {
 		{"America/Sao_Paulo", "AR", "mismatch"},
 		{"Asia/Calcutta", "LK", "mismatch"}, // India vs Sri Lanka Standard Time
 		{"America/New_York", "GR", "mismatch"},
+		// CLDR's territory column, never the tables' shared rows:
+		// zone1970.tab lists Europe/Brussels for NL, CLDR puts NL in W. Europe.
+		{"Europe/Paris", "NL", "mismatch"},
+		{"Europe/Rome", "DK", "mismatch"}, // DK is Romance in CLDR, not W. Europe
+		// CLDR's older names, reached through links.tab both ways.
+		{"Europe/Kyiv", "FI", "near"},      // CLDR lists Europe/Kiev
+		{"Europe/Helsinki", "UA", "near"},  // UA's FLE row names Europe/Kiev
+		{"Asia/Ho_Chi_Minh", "TH", "near"}, // CLDR lists Asia/Saigon
+		{"Europe/Moscow", "UA", "near"},    // CLDR lists UA (Simferopol) under Russian Standard Time
 	} {
 		if got := tzCountryClass(c.zone, c.cc); got != c.want {
 			t.Errorf("tzCountryClass(%q, %q) = %q, want %q", c.zone, c.cc, got, c.want)
@@ -582,5 +591,8 @@ func TestTZCountryClass_NearIsTheWindowsZone(t *testing.T) {
 	tzOnce.Do(loadTZ)
 	if len(tzWin) < 300 {
 		t.Fatalf("CLDR windowsZones loaded %d zones", len(tzWin))
+	}
+	if w := tzWin["Europe/Athens"]; len(w) != 1 || w[0] != "GTB Standard Time" || !tzWinTerr["GTB Standard Time"]["CY"] {
+		t.Fatalf("the XML fields are not mapped: Athens %v, GTB %v", w, tzWinTerr["GTB Standard Time"])
 	}
 }

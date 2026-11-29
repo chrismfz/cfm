@@ -61,8 +61,9 @@ import (
 //     at one of its offsets. utc
 //     for UTC and its aliases (a server's or a VM's default), unknown for a
 //     zone the tables do not place or a country they never list (GeoIP's
-//     XK for Kosovo, EU, A1). A VPN or a traveller reads mismatch too (near
-//     from a same-offset neighbour): a population, never a verdict. tz_cc is absent when the address has no
+//     XK for Kosovo, EU, A1). A VPN or a traveller reads mismatch too, or
+//     near from a neighbour in the same Windows zone: a population, never
+//     a verdict. tz_cc is absent when the address has no
 //     country.
 //   - lang=<tag> and lang_hdr=match|mismatch: the page's first
 //     navigator.languages tag, and whether the verify POST's Accept-Language
@@ -103,17 +104,30 @@ const (
 var (
 	tzOnce      sync.Once
 	tzCountries map[string][]string // zone -> ISO 3166 codes
-	tzZonesOf   map[string][]string // ISO 3166 code -> its zones
 	tzLinks     map[string]string   // alias -> target
 	tzListed    map[string]bool     // every country code the tables name
 )
 
+// tzWindowsZonesXML is Unicode CLDR's windowsZones.xml (Unicode License v3,
+// see NOTICE), fetched 2026-11-29 from
+// https://raw.githubusercontent.com/unicode-org/cldr/main/common/supplemental/windowsZones.xml
+// (the source Go's time/genzabbrs.go reads). Refresh: fetch it again, then
+// go test -run TZCountryClass ./internal/webdetector/, ideally with a tzdata
+// bump. CLDR keeps older zone names than tzdata (Europe/Kiev, Asia/Saigon),
+// so each name is also indexed under its links.tab target.
+//
 //go:embed tzdata/windowsZones.xml
 var tzWindowsZonesXML []byte
 
-// tzWin maps a zone (as CLDR names it, and its links.tab target) to the
-// Windows time zones that cover it; built by loadTZ.
-var tzWin map[string][]string
+var (
+	// tzWin maps a zone (as CLDR names it, and its links.tab target) to the
+	// Windows time zones that cover it; built by loadTZ.
+	tzWin map[string][]string
+	// tzWinTerr is each Windows zone's countries: CLDR's territory column
+	// (never the tables' shared rows, which would widen near: zone1970.tab
+	// lists Europe/Brussels for NL too).
+	tzWinTerr map[string]map[string]bool
+)
 
 // tzUTC are the names of UTC itself (Etc/UTC's links resolve here too).
 var tzUTC = map[string]bool{
@@ -124,7 +138,6 @@ var tzUTC = map[string]bool{
 
 func loadTZ() {
 	tzCountries = make(map[string][]string, 512)
-	tzZonesOf = make(map[string][]string, 256)
 	tzLinks = make(map[string]string, 256)
 	tzListed = make(map[string]bool, 256)
 	add := func(zone, cc string) {
@@ -135,7 +148,6 @@ func loadTZ() {
 			}
 		}
 		tzCountries[zone] = append(tzCountries[zone], cc)
-		tzZonesOf[cc] = append(tzZonesOf[cc], zone)
 	}
 	for _, tab := range [][]byte{tzZoneTab, tzZone1970Tab} {
 		sc := bufio.NewScanner(bytes.NewReader(tab))
@@ -154,7 +166,6 @@ func loadTZ() {
 		}
 	}
 	sc := bufio.NewScanner(bytes.NewReader(tzLinksTab))
-	defer loadWindowsZones()
 	for sc.Scan() {
 		l := sc.Text()
 		if l == "" || l[0] == '#' {
@@ -164,12 +175,14 @@ func loadTZ() {
 			tzLinks[f[1]] = f[0]
 		}
 	}
+	loadWindowsZones() // after the links: it indexes each name under its target
 }
 
 // loadWindowsZones reads CLDR's windowsZones.xml (mapZone rows: a Windows
 // zone, a territory, space-separated IANA names) into tzWin, each name also
-// under its links.tab target so the tables' canonical names find it. The
-// ZZ rows (Etc/GMT±N) are left out: no country's zone.
+// under its links.tab target so a browser's current name finds an older
+// CLDR one, and into tzWinTerr. The 001 (default) and ZZ (Etc/GMT±N) rows
+// are no country, so they never enter tzWinTerr.
 func loadWindowsZones() {
 	var doc struct {
 		Zones []struct {
@@ -179,8 +192,9 @@ func loadWindowsZones() {
 		} `xml:"windowsZones>mapTimezones>mapZone"`
 	}
 	tzWin = make(map[string][]string, 512)
+	tzWinTerr = make(map[string]map[string]bool, 160)
 	if err := xml.Unmarshal(tzWindowsZonesXML, &doc); err != nil {
-		return // no table: near is never read, mismatch as before
+		return // no table: near is never read, mismatch as before (a test pins the load)
 	}
 	add := func(zone, win string) {
 		for _, w := range tzWin[zone] {
@@ -191,8 +205,14 @@ func loadWindowsZones() {
 		tzWin[zone] = append(tzWin[zone], win)
 	}
 	for _, z := range doc.Zones {
-		if z.Territory == "ZZ" || z.Other == "" {
+		if z.Other == "" {
 			continue
+		}
+		if t := z.Territory; t != "ZZ" && t != "001" {
+			if tzWinTerr[z.Other] == nil {
+				tzWinTerr[z.Other] = map[string]bool{}
+			}
+			tzWinTerr[z.Other][t] = true
 		}
 		for _, name := range strings.Fields(z.Type) {
 			add(name, z.Other)
@@ -211,7 +231,7 @@ func loadWindowsZones() {
 // tzCountryClass is tz_cc's value for zone and the address's country cc.
 func tzCountryClass(zone, cc string) string {
 	tzOnce.Do(loadTZ)
-	hops := make([]string, 0, 4) // the zone and its links.tab targets: near's names
+	asked := zone
 	cc = strings.ToUpper(cc)
 	// Every hop's own row counts: zone.tab gives some links a country of
 	// their own (America/Marigot MF, a link to Port_of_Spain whose row is
@@ -222,7 +242,6 @@ func tzCountryClass(zone, cc string) string {
 		if tzUTC[zone] {
 			return "utc"
 		}
-		hops = append(hops, zone)
 		for _, c := range tzCountries[zone] {
 			placed = true
 			if c == cc {
@@ -240,26 +259,27 @@ func tzCountryClass(zone, cc string) string {
 		// XK, EU, A1): there is nothing to hold it against.
 		return "unknown"
 	}
-	if tzNear(hops, cc) {
+	if tzNear(asked, cc) {
 		return "near"
 	}
 	return "mismatch"
 }
 
-// tzNear reports whether any of names (the zone and its links) shares a
-// Windows time zone with one of cc's zones in CLDR's windowsZones: the zones
-// a Windows clock cannot tell apart.
-func tzNear(names []string, cc string) bool {
-	for _, n := range names {
-		for _, w := range tzWin[n] {
-			for _, z := range tzZonesOf[cc] {
-				for _, w2 := range tzWin[z] {
-					if w == w2 {
-						return true
-					}
-				}
+// tzNear reports whether zone, or a links.tab target of it, is in a Windows
+// time zone CLDR lists for country cc: the zones a Windows clock in cc
+// cannot tell apart.
+func tzNear(zone, cc string) bool {
+	for i := 0; i < 4; i++ {
+		for _, w := range tzWin[zone] {
+			if tzWinTerr[w][cc] {
+				return true
 			}
 		}
+		t, ok := tzLinks[zone]
+		if !ok {
+			return false
+		}
+		zone = t
 	}
 	return false
 }
