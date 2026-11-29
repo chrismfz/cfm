@@ -67,6 +67,11 @@ type LogRec struct {
 	// every other line, and on any line from an older module or a file
 	// tailer. Read with parseAuthField.
 	Auth string
+	// Pixel is true on the daemon's own answer to the challenge page's pixel
+	// (isPixelLine, decided from the line's raw fields before they are
+	// lower-cased): a log-only reading the engine does not count (the
+	// traffic mix counts it as another edge answer, tmOutcome). Only the edge's socket line sets it (parseSocketTSV).
+	Pixel bool
 }
 
 // parseTSV reads the 12-column TSV of the file tailers (access_cfm_tsv.log,
@@ -134,6 +139,7 @@ func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 		UpstreamName: upName,
 		Bypass:       bypass,
 		Auth:         auth,
+		Pixel:        upstreamCol && isPixelLine(f[3], f[4], st, by),
 	}, true
 }
 
@@ -1698,6 +1704,14 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	// Own mutex, off the engine lock; bounded + truncated in newAccessEntry.
 	if e.accessRing != nil {
 		e.accessRing.add(newAccessEntry(rec))
+	}
+	// The challenge page's own pixel (GET /__cfm_verify?m=1,
+	// challenge_v2_pixel.go): one per challenge page a browser runs, a
+	// log-only reading. It must not feed the per-host / per-IP counts the
+	// vhost and IP decisions read (a challenge storm would add one request
+	// per page). It stays in the access ring above for triage.
+	if rec.Pixel {
+		return
 	}
 	if rec.Auth != "" {
 		if af, ok := parseAuthField(rec.Auth); ok {

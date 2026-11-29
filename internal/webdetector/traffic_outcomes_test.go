@@ -5,13 +5,18 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
 
 // edgeRec builds a request the edge answered with upstream / status.
 func edgeRec(host, uri, upstream string, status int, toUpstream bool) LogRec {
-	return LogRec{IP: "203.0.113.7", Host: host, Method: "GET", URI: uri, UA: tmChrome152, Status: status, Bytes: 500, Upstream: toUpstream, UpstreamName: upstream}
+	m := "get"
+	if strings.HasPrefix(uri, "/__cfm_verify") {
+		m = "post" // a verify is a POST; any other method there is not one
+	}
+	return LogRec{IP: "203.0.113.7", Host: host, Method: m, URI: uri, UA: tmChrome152, Status: status, Bytes: 500, Upstream: toUpstream, UpstreamName: upstream}
 }
 
 func feedOutcomes(s *trafficMixStore, at time.Time) {

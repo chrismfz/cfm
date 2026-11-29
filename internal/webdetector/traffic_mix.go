@@ -171,12 +171,12 @@ func (a tmSmall) out() tmOut {
 // challenge's answers, and the page they answer).
 const (
 	tmOutCached      = iota // a cfm_apache* location answered without its upstream: a static / micro cache hit
-	tmOutChallenge          // the challenge: cfm.lua sent the client to it, or the client loaded /__cfm_challenge or posted /__cfm_verify
+	tmOutChallenge          // the challenge: cfm.lua sent the client to it, or the client loaded /__cfm_challenge or posted /__cfm_verify (the page's pixel GET is tmOutOtherEdge)
 	tmOutBlocked            // cfm_block: a WAF block, an IP / edge ban, a fingerprint or geo deny, a UA emergency rule
 	tmOutRuleBlocked        // cfm_block_rule: a traffic rule's block
 	tmOutRateLimited        // a 429 the edge answered itself (no upstream)
 	tmOutRedirect           // cfm_redirect
-	tmOutOtherEdge          // any other edge answer (the panel proxies)
+	tmOutOtherEdge          // any other edge answer (the panel proxies, the challenge page's pixel GET)
 	tmOutVerifyPass         // a /__cfm_verify answered 303: sent on (solved; or an unsolicited v2 reject sent on without clearance)
 	tmOutVerifyFail         // a /__cfm_verify answered 403: refused (wrong, expired, a v2 reject) or asked to confirm
 	// tmOutChallengePage: a /__cfm_challenge load answered 200, the page itself (also a
@@ -210,6 +210,13 @@ func (o *tmOut) add(x tmOut) {
 // (titan, 2026-11-25: 15,299 challenge pages in ~45 minutes).
 func tmOutcome(rec LogRec) int {
 	if strings.HasPrefix(rec.URI, "/__cfm_") {
+		// The challenge page's pixel (GET /__cfm_verify?m=1,
+		// challenge_v2_pixel.go) is the edge's own answer, not a challenge.
+		// Any non-POST on the verify URL: the pixel (answered, or refused
+		// 429) or the daemon's 405, never a challenge.
+		if rec.Pixel || (isVerifyURI(rec.URI) && rec.Method != "" && !strings.EqualFold(rec.Method, "post")) {
+			return tmOutOtherEdge
+		}
 		if strings.HasPrefix(rec.URI, "/__cfm_challenge") || strings.HasPrefix(rec.URI, "/__cfm_verify") {
 			return tmOutChallenge
 		}
@@ -258,8 +265,8 @@ func tmOutcome(rec LogRec) int {
 // a solve), 403 refuses it or asks it to confirm, which a person then clicks
 // through (a second verify, 303). Read them as answers, not exact verdicts.
 func tmVerifyOutcome(rec LogRec) int {
-	if !strings.HasPrefix(rec.URI, "/__cfm_verify") {
-		return -1
+	if !isVerifyURI(rec.URI) || rec.Pixel || (rec.Method != "" && !strings.EqualFold(rec.Method, "post")) {
+		return -1 // only a POST is a verify (the pixel's GET, whatever answered it, is not)
 	}
 	switch rec.Status {
 	case 303:
@@ -1368,4 +1375,10 @@ func (e *Engine) handleTrafficMix(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, trafficMix.SnapshotSorted(time.Now(), window, q.Get("host"), mergeWWW, atoi("hosts"), atoi("clients"), sortBy))
+}
+
+// isVerifyURI reports the verify's own URL (exact path, any query), as the
+// edge's `location = /__cfm_verify` routes it; a /__cfm_verifyX is not it.
+func isVerifyURI(uri string) bool {
+	return uri == verifyPath || strings.HasPrefix(uri, verifyPath+"?")
 }

@@ -339,7 +339,9 @@ func (s *ChallengeServer) wrapAccessLog(next http.Handler) http.Handler {
 		if path == "" {
 			path = "/"
 		}
-		if sw.status >= 400 || path == verifyPath {
+		// The challenge page's pixel (one GET per page) is not a verify:
+		// left out, so this log still holds verify POSTs and errors only.
+		if sw.status >= 400 || (path == verifyPath && !isPixelRequest(r)) {
 			ip := strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))
 			if ip == "" {
 				ip = strings.TrimSpace(r.Header.Get("X-Real-IP"))
@@ -696,8 +698,16 @@ type ChallengeSolve struct {
 	ScrShape, CVH, CVW, Fnt, FntOS string
 	CVNets                         int
 	CVNetsCapped, CVNetsKnown      bool
-	chHdrMajor                     int
-	acceptLang                     string
+	// PX, PXEnd, Voices, VoicesOS and PowKHS are the pixel / voices /
+	// PoW-rate readings (challenge_v2_pixel.go), rendered after the
+	// consistency readings; pxKey / pxClient are the verify request's
+	// pixelRequestKey, never rendered.
+	PX, PXEnd, Voices, VoicesOS, PowKHS string
+	pxKey                               [16]byte
+	pxClient                            string
+	pxKeyOK                             bool
+	chHdrMajor                          int
+	acceptLang                          string
 }
 
 // TLSFingerprintOrDash renders TLSFP for a log line. Empty means "not
@@ -880,8 +890,18 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 
 	// basic endpoints
 	// --- VERIFY endpoint ---
-	// JS will POST here with ?next=... and cookie set.
+	// JS will POST here with ?next=... and cookie set; the page's pixel is a
+	// GET here too (challenge_v2_pixel.go).
 	verifyHandler := func(w http.ResponseWriter, r *http.Request) {
+		// The challenge page's pixel (challenge_v2_pixel.go): a GET carrying
+		// the pixel's query key (m), answered with a 1x1 GIF before anything
+		// else. Under its own limit (pixelRate), not the verify's (one per
+		// page view, it would halve a client's verify budget): it reads no
+		// body and writes only to a tracker bounded overall and per client.
+		if isPixelRequest(r) {
+			servePixel(w, r)
+			return
+		}
 		if r.Method != http.MethodPost {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
@@ -1073,8 +1093,10 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			Scope:             scope,
 		}
 		// The Client Hints / Accept-Language the consistency readings compare
-		// (challenge_v2_consistency.go), read once from this request.
+		// (challenge_v2_consistency.go), read once from this request, and
+		// the key the pixel reading looks up (challenge_v2_pixel.go).
 		solve.setRequestHints(r.Header)
+		solve.pxKey, solve.pxClient, solve.pxKeyOK = pixelRequestKey(r)
 		// Network identity, once, before the gate below — so a rejected solve
 		// carries it too. Never blocks verify: country/ASN are a live mmdb
 		// read, only the PTR is cached-or-async.
@@ -2788,6 +2810,27 @@ func challengeHTML() string {
       }
     }
   } catch (e) {}
+  // Pixel and voices (2026-11-29, challenge_v2_pixel.go): CORPUS ONLY. A 1x1
+  // image (pxv = the page carries it; the daemon keys the fetch on this
+  // page's cookie, UA and client and reads whether it came), and a first
+  // getVoices() call so the list has loaded by the POST (vc, read in hsBody).
+  try {
+    if (typeof Image === 'function') {
+      // Kept on window so no engine drops an unreferenced image's request.
+      window.cfmPx = new Image(1, 1);
+      window.cfmPx.onload = function () { HS.pxs = 1; };
+      window.cfmPx.onerror = function () { HS.pxs = 2; };
+      window.cfmPx.src = '/__cfm_verify?m=1';
+      HS.pxv = 1;
+    }
+  } catch (e) {}
+  try {
+    var ss = window.speechSynthesis;
+    if (ss && typeof ss.getVoices === 'function') {
+      if (ss.getVoices().length) HS.vl = 1;
+      if (typeof ss.addEventListener === 'function') ss.addEventListener('voiceschanged', function () { HS.vl = 1; });
+    }
+  } catch (e) {}
   // Canvas / font readings (2026-11-29, challenge_v2_consistency.go): CORPUS
   // ONLY, scored by nothing, and never in the history payload. cvh = an
   // 8-hex FNV-1a hash of a fixed 2D render (the daemon counts the networks
@@ -2930,6 +2973,20 @@ func challengeHTML() string {
         HS.dj = Math.sqrt(vr > 0 ? vr : 0) / mean;
       }
     } catch (e) {}
+    try {
+      if (window.speechSynthesis && typeof window.speechSynthesis.getVoices === 'function') {
+        var vs = window.speechSynthesis.getVoices();
+        if (vs && typeof vs.length === 'number') {
+          HS.vc = Math.min(vs.length, 1000);
+          if (vs.length) HS.vl = 1;
+        }
+      }
+    } catch (e) {}
+    // The pixel, still pending at this POST (neither load nor error yet):
+    // pxs=3, and the daemon reads a missing fetch as unknown. No wait: one
+    // here would land in solve_ms and move the score's fast tell. A later
+    // load or error (a confirm re-post) overwrites it.
+    try { if (window.cfmPx && !HS.pxs) HS.pxs = 3; } catch (e) {}
     try { return JSON.stringify(HS); } catch (e) { return ""; }
   }
 

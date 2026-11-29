@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestMain points every store and log default at a temp dir for the whole
@@ -23,6 +24,9 @@ func TestMain(m *testing.M) {
 	// A poll's rebuild of the edge ban list runs in the poll in the tests
 	// (TestEdgeBanRebuildBesideThePoll covers the production path).
 	edgeBanRebuildAsync = false
+	// The pixel's restart gate (pixelSince) would read every test's missing
+	// fetch as unknown; TestPixel_RestartGate covers it.
+	pixelSince = time.Time{}
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)

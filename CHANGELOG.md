@@ -20,20 +20,35 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-### Security
-- **WAF rule 10034 (WP Rocket beacon, CVE-2026-125812) also covers the
-  font path.** WP Rocket stores the beacon's `preload_fonts` list as
-  unchecked as the preconnect one, and Host Fonts Locally could be made to
-  fetch the attacker's file through it; attackers were already sending the
-  payload in both lists. A `preload_fonts` entry that names
-  fonts.googleapis.com is now refused with a 403, read the way WordPress
-  will store it (so stray characters it would drop do not hide it). Fonts
-  hosted in a Google Cloud Storage or Firebase bucket are not affected. The
-  rule also no longer refuses odd-looking hosts a browser can report from
-  broken page markup (an unrendered `{{cdn}}` placeholder). The IP is still
-  not banned (`RULE_10034 = 0`): the 403 alone stops the attack, and that
-  stays the default. Sites still on WP Rocket < 3.24.2 should update all
-  the same.
+### Added
+- **Three more log-only readings on the ChallengeV2 solve and reject
+  lines.** None of them decides anything.
+  - `px=1|0` and `px_end=load|error|pending`: whether the challenge
+    page's 1x1 image was fetched, and how the page saw it when it posted
+    its solve (the page does not wait for it, so `solve_ms` and the
+    challenge score are unchanged). Farms that pay their proxies by the
+    byte block images. A `0` is never guessed: when the fetch is unknown
+    (a page from before this release, a flooded tracker, an image still
+    pending or seen loading without the daemon recording it, the first 7
+    minutes after a daemon restart, an over-long cookie) `px` is left out.
+    The daemon's own answer to the pixel is not counted by the decision
+    engine either; the pixel has its own per-client limit (60 per 15 s),
+    and a refused one (429) is counted like any request.
+  - `voices=` / `voices_os=`: how many speech voices the browser has, and
+    whether a Windows or desktop-Mac UA has any (`match` / `mismatch`, or
+    `unknown` while the list never loaded). A Windows VM or an RDP session
+    still has them; a headless Linux has none.
+  - `pow_khs=`: the proof-of-work's apparent rate (page delivery
+    included), to spot more browsers than cores on one machine.
+
+### Changed
+- **The challenge page now fetches one 1x1 image, `GET /__cfm_verify?m=1`.**
+  `challenge.access.log` leaves it out, so it still holds verify POSTs and
+  errors only. The edge's `access.cfm.log` carries one such GET per
+  challenge page, so a count of verifies by URI there must filter on POST.
+  The traffic outcomes (cfm-admin) count any non-POST on `/__cfm_verify`
+  (the pixel, the daemon's 405 to a stray GET) as another edge answer,
+  no longer as a challenge or a verify answer.
 
 ## 2026.11.29
 

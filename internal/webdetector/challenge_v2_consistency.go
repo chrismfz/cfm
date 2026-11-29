@@ -236,6 +236,18 @@ func (s *humanitySignals) sanitizeConsistency() {
 	if s.FNT != nil && (*s.FNT < 0 || *s.FNT > fntMax) {
 		s.FNT = nil
 	}
+	if s.PXV != nil && *s.PXV != 1 {
+		s.PXV = nil
+	}
+	if s.PXS != nil && (*s.PXS < 1 || *s.PXS > 3) {
+		s.PXS = nil
+	}
+	if s.VC != nil && (*s.VC < 0 || *s.VC > voicesMax) {
+		s.VC = nil
+	}
+	if s.VL != nil && *s.VL != 1 {
+		s.VL = nil
+	}
 }
 
 // validCVH reports the page's canvas hash: exactly 8 lower-case hex digits.

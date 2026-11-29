@@ -336,7 +336,12 @@ func postVerifyHdr(t *testing.T, base, clientIP, host, ua, body string, hdr map[
 // path is NOT a verify route.
 func postVerifyAt(t *testing.T, base, path, clientIP, host, ua, body string, hdr map[string]string) *http.Response {
 	t.Helper()
-	cookie := randomCookieValue()
+	return postVerifyCookie(t, base, path, clientIP, host, ua, body, randomCookieValue(), hdr)
+}
+
+// postVerifyCookie is postVerifyAt with the page's cfm_chal cookie given.
+func postVerifyCookie(t *testing.T, base, path, clientIP, host, ua, body, cookie string, hdr map[string]string) *http.Response {
+	t.Helper()
 	nonce := make([]byte, 16)
 	if _, err := rand.Read(nonce); err != nil {
 		t.Fatal(err)

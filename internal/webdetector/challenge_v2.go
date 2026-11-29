@@ -250,6 +250,12 @@ type humanitySignals struct {
 	CVH string   `json:"cvh"`
 	CVW *float64 `json:"cvw"`
 	FNT *int     `json:"fnt"`
+	// PXV is 1 when the page carries the pixel (challenge_v2_pixel.go); VC
+	// is speechSynthesis.getVoices()'s count at POST time. Scored by NOTHING.
+	PXV *int `json:"pxv"`
+	PXS *int `json:"pxs"` // the image as the page saw it at the POST: 1 loaded, 2 error, 3 still pending
+	VC  *int `json:"vc"`
+	VL  *int `json:"vl"` // 1 once the voices list finished loading (voiceschanged, or a non-empty list)
 }
 
 // Bounds for the retained readings. These exist for DIGIT SANITY only — a

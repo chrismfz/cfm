@@ -329,6 +329,59 @@ document.createElement = function () { return { getContext: function (k) { retur
 			t.Fatalf("the rest of the report was lost: %v", m)
 		}
 	})
+	t.Run("the pixel and the voices", func(t *testing.T) {
+		// The pixel's URL is the constant one the daemon answers (node fails
+		// the run otherwise).
+		pxURL := "\nif (window.cfmPx.src !== '/__cfm_verify?m=1') throw new Error('pixel src ' + window.cfmPx.src);\nwindow.cfmPx.onerror();\n"
+		m := runChallengeCollector(t, node, `
+function Image(w, h) {}
+window.speechSynthesis = { getVoices: function () { return [1, 2, 3]; } };
+`, pxURL)
+		if m["pxv"] != float64(1) || m["pxs"] != float64(2) || m["vc"] != float64(3) || m["vl"] != float64(1) {
+			t.Fatalf("readings: %v", m)
+		}
+		// The image still pending at the POST: pxs=3; one that loads by a
+		// confirm re-post: pxs=1.
+		m = runChallengeCollector(t, node, `function Image(w, h) {}`, "")
+		if m["pxs"] != float64(3) {
+			t.Fatalf("a pending pixel: %v", m)
+		}
+		m = runChallengeCollector(t, node, `function Image(w, h) {}`, "\nhsBody(); window.cfmPx.onload();\n")
+		if m["pxs"] != float64(1) {
+			t.Fatalf("a pixel that loaded after a first POST: %v", m)
+		}
+		m = runChallengeCollector(t, node, `function Image(w, h) {}`, "\nhsBody(); window.cfmPx.onerror();\n")
+		if m["pxs"] != float64(2) {
+			t.Fatalf("a pixel that failed after a first POST: %v", m)
+		}
+		// An empty list that then loads (voiceschanged): vl, with the count
+		// read at POST time.
+		voices := `
+function Image(w, h) {}
+var vlist = [], vfire = null;
+window.speechSynthesis = { getVoices: function () { return vlist; }, addEventListener: function (t, fn) { if (t === 'voiceschanged') vfire = fn; } };
+`
+		m = runChallengeCollector(t, node, voices, "\nvlist = [1, 2]; vfire();\n")
+		if m["vc"] != float64(2) || m["vl"] != float64(1) {
+			t.Fatalf("after voiceschanged: %v", m)
+		}
+		// An empty list that never loads: vc=0 and no vl (the daemon then
+		// reads voices_os unknown, never mismatch).
+		m = runChallengeCollector(t, node, voices, "")
+		if _, ok := m["vl"]; ok || m["vc"] != float64(0) {
+			t.Fatalf("an empty list that never loaded: %v", m)
+		}
+		m = run(t, ``)
+		if _, ok := m["pxs"]; ok {
+			t.Fatalf("pxs without an Image: %v", m)
+		}
+		if _, ok := m["pxv"]; ok {
+			t.Fatalf("pxv without an Image: %v", m)
+		}
+		if _, ok := m["vc"]; ok {
+			t.Fatalf("vc without speechSynthesis: %v", m)
+		}
+	})
 	t.Run("navigator.language is the fallback; a GREASE-only brand list is no reading", func(t *testing.T) {
 		m := run(t, `
 navigator.language = 'de-DE';

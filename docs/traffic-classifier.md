@@ -1654,6 +1654,85 @@ burn-in and FP triage with no new plumbing and no logrotate change:
     history payload, not stored or exported centrally; an operator reaches
     them only through the node's own log tail.
 
+  - The pixel, the voices and the PoW rate (2026-11-29,
+    `challenge_v2_pixel.go`):
+    - `px=1|0`: whether the page's 1x1 image (`GET /__cfm_verify?m=1`,
+      the same URL on every page, answered by the challenge server before
+      any verify logic, no-store) was fetched before the verify. The fetch
+      is keyed on the page's `cfm_chal` cookie, the UA and the client (an
+      IPv6 client is its /64, `ipkey.Client`: pure, so the pixel and the
+      verify a minute later agree; `firewall.CountKey` follows the guard
+      view and no ban follows from this key), and one client holds at most
+      16 marks, so a flood cannot crowd other clients' out. The query key is
+      a neutral `m`, not `px`, which ad blockers' tracking-pixel filters
+      key on. The page does not wait for the image (a wait would land in
+      `solve_ms` and move the challenge score's fast tell); it reports the
+      image as it saw it at the POST (`px_end=load|error|pending`, a later
+      load or error overwriting it on a confirm re-post). The traffic mix
+      counts the GET as the edge's own answer, not a challenge, and the
+      decision engine does not count the daemon's own 200 answer (no
+      per-host / per-IP count, no vhost score input; it stays in the access
+      ring), decided from the edge socket line's raw, case-sensitive
+      fields, so a `/__CFM_VERIFY?M=1` the edge sends to the origin stays an
+      ordinary request for the engine (the traffic mix, which reads the
+      lower-cased line, labels any non-POST on the verify URL another edge
+      answer). The pixel has its own per-client limit (60 per 15 s, the
+      page's budget, apart from the verify's; a new client past 65536
+      tracked is refused): over it a 429, which the engine counts like
+      any request (so during a flood that fills the limiter, a real
+      visitor's refused pixel adds one 4xx to its IP and vhost). Only the
+      edge's socket line, a GET answered 200 with the
+      GIF's 43 bytes, is marked: a file tailer may be an origin's log. A farm that
+      pays its residential proxies by the byte blocks images. Present only
+      when the page reports it carries the pixel (`pxv`). `px` is ABSENT
+      (never 0) whenever the fetch is unknown:
+      - the tracker dropped a mark for that client (its cap) or anyone (its
+        budget) within the mark's 5 minutes: a client passing many solves
+        through one address or /64 in 5 minutes (a proxy IP, a NAT'd
+        office, a mobile CGNAT pool) reads absent once capped;
+      - nothing was recorded although the page saw the image pending (the
+        GET may still be on its way) or loaded (a daemon restart in
+        between: the tracker is memory only; a CDN answering the image;
+        another address family);
+      - within 7 minutes of the daemon's start (the PoW token's life plus the confirm step's: the last verify that can read the gap; a refused client's cap and a full budget last as long);
+      - no key (an over-long cookie).
+
+      `px=0` is written only with `px_end=error` (a blocker, or the
+      pixel's request failing; a pixel the daemon refused with its 429
+      marks the client capped, so it reads absent) or without the page's
+      report; a recorded fetch reads `px=1` even under the cap, the budget
+      or the restart gate. The cookie is the browser's, shared by its tabs
+      and later pages: `px=1` means this browser fetched the pixel within 5
+      minutes, not that this very page did. Read `px` with `px_end`: most of
+      the farm reading is there (an image block that leaves the request
+      pending reads `px_end=pending`, `px` absent). Honest limits: a farm
+      that learns it can fetch one 43-byte image on purpose; a CDN rule that
+      caches despite `no-store` answers the image itself, and every proxied
+      visitor of that vhost then reads absent with `px_end=load` (a
+      vhost-wide pattern); the cookie is not server-signed, so a few
+      thousand /64s can fill the budget and blind the reading node-wide
+      (every `px` absent, never 0; a client already recorded keeps its
+      `px=1`). Before reading `px=0` or a `px_end` share as a farm, check
+      it among GR/CY solves with real input.
+    - `voices=N` and `voices_os=match|mismatch|unknown`: the
+      `speechSynthesis.getVoices()` count at POST time, and for a Windows
+      or desktop-Mac UA whether it is non-zero: `mismatch` only when the
+      page saw the list finish loading (`vl`) and it was empty, `unknown`
+      when it never saw it load (Chrome fills it asynchronously). The voices are part of the
+      OS, so a Windows VM or an RDP session has them; a headless Linux or a
+      container has none. A list that is empty and was never seen loading
+      is no count (`voices` absent; `voices_os=unknown` for a Windows or
+      desktop-Mac UA). Firefox's `resistFingerprinting` sends a Windows UA on every OS
+      and may list no voices: a population that reads `mismatch` without a
+      farm. Media-device counts were considered and left out: an RDP / VDI /
+      VirtualBox desktop reports none, exactly like a farm.
+    - `pow_khs=N`: `2^diff / solve_ms`, the PoW's apparent rate in kH/s.
+      One solve's attempts are random, so it is a population reading. The
+      page's PoW is one thread, so the rate does not scale with `hc`:
+      contention shows only once a box runs more browser instances than it
+      has cores. The time includes the page's delivery, and a hidden tab
+      (`hid:1`) is throttled: read it with both.
+
   The page strings are re-bounded and charset-checked at the parse choke
   point. The verify body cap is 2 KB since then: the worst-case report with
   every reading at its longest passed 1 KB
