@@ -700,11 +700,11 @@ type ChallengeSolve struct {
 	CVNetsCapped, CVNetsKnown      bool
 	// PX, PXEnd, Voices, VoicesOS and PowKHS are the pixel / voices /
 	// PoW-rate readings (challenge_v2_pixel.go), rendered after the
-	// consistency readings; pxKey / pxIP are the verify request's
+	// consistency readings; pxKey / pxClient are the verify request's
 	// pixelRequestKey, never rendered.
 	PX, PXEnd, Voices, VoicesOS, PowKHS string
 	pxKey                               [16]byte
-	pxIP                                string
+	pxClient                            string
 	pxKeyOK                             bool
 	chHdrMajor                          int
 	acceptLang                          string
@@ -1096,7 +1096,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// (challenge_v2_consistency.go), read once from this request, and
 		// the key the pixel reading looks up (challenge_v2_pixel.go).
 		solve.setRequestHints(r.Header)
-		solve.pxKey, solve.pxIP, solve.pxKeyOK = pixelRequestKey(r)
+		solve.pxKey, solve.pxClient, solve.pxKeyOK = pixelRequestKey(r)
 		// Network identity, once, before the gate below — so a rejected solve
 		// carries it too. Never blocks verify: country/ASN are a live mmdb
 		// read, only the PTR is cached-or-async.

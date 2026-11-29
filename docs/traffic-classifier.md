@@ -1675,8 +1675,10 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       ring), decided from the log line's raw, case-sensitive fields, so a
       `/__CFM_VERIFY?M=1` the edge sends to the origin stays an ordinary
       request. The pixel has its own per-client limit (60 per 15 s, the
-      page's budget, apart from the verify's): over it a 429, which the
-      engine counts like any request. A farm that
+      page's budget, apart from the verify's; a new client past 65536
+      tracked is refused): over it a 429, which the engine counts like
+      any request. Only the edge's socket line, a GET answered 200 with the
+      GIF's 43 bytes, is marked: a file tailer may be an origin's log. A farm that
       pays its residential proxies by the byte blocks images. Present only
       when the page reports it carries the pixel (`pxv`). `px` is ABSENT
       (never 0) whenever the fetch is unknown:
@@ -1691,11 +1693,12 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       - within 5 minutes of the daemon's start;
       - no key (an over-long cookie).
 
-      `px=0` is written only with `px_end=error` (a blocker, or the edge
-      refusing the image) or without the page's report; `px=1` is written in
-      a recorded fetch reads `px=1` even under the cap, the budget or the
-      restart gate. The cookie is the browser's, shared by its tabs and
-      later pages: `px=1` means this browser fetched the pixel within 5
+      `px=0` is written only with `px_end=error` (a blocker, or the
+      pixel's request failing; a pixel the daemon refused with its 429
+      marks the client capped, so it reads absent) or without the page's
+      report; a recorded fetch reads `px=1` even under the cap, the budget
+      or the restart gate. The cookie is the browser's, shared by its tabs
+      and later pages: `px=1` means this browser fetched the pixel within 5
       minutes, not that this very page did. Read `px` with `px_end`: most of
       the farm reading is there (an image block that leaves the request
       pending reads `px_end=pending`, `px` absent). Honest limits: a farm

@@ -303,7 +303,8 @@ Kept here so a later session finds them; strike one when it is done or decided.
     verdict=would_v2`), not in the challenges log.
   - `challenge.access.log` records only `/__cfm_verify` POSTs (and
     errors); the page's pixel (`GET /__cfm_verify?m=1`, 2026-11-29) is
-    left out. The edge's `access.cfm.log` does carry the pixel GETs (its
+    left out (a pixel refused with 429 is logged, as every status
+    >= 400). The edge's `access.cfm.log` does carry the pixel GETs (its
     `$log_cfm` map matches the `/__cfm_verify` path): count verifies there
     by `POST`.
   - `access.cfm.log` records challenged and blocked requests, not passes.

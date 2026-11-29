@@ -70,7 +70,7 @@ type LogRec struct {
 	// Pixel is true on the daemon's own answer to the challenge page's pixel
 	// (isPixelLine, decided from the line's raw fields before they are
 	// lower-cased): a log-only reading the engine and the traffic mix do
-	// not count. Only the edge's TSV / socket lines set it.
+	// not count. Only the edge's socket line sets it (parseSocketTSV).
 	Pixel bool
 }
 
@@ -139,7 +139,7 @@ func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 		UpstreamName: upName,
 		Bypass:       bypass,
 		Auth:         auth,
-		Pixel:        isPixelLine(f[3], f[4], st, by),
+		Pixel:        upstreamCol && isPixelLine(f[3], f[4], st, by),
 	}, true
 }
 

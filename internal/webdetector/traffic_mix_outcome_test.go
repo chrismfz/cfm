@@ -2,6 +2,7 @@ package webdetector
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -65,7 +66,11 @@ func TestTrafficMix_Outcomes(t *testing.T) {
 	s := newTrafficMixStore()
 	now := tmBase()
 	edge := func(ip, uri, up string, upstream bool, status int, urt float64) LogRec {
-		r := tmOrigin(ip, "shop.gr", "GET", uri, tmMacChrome136, status, urt)
+		m := "GET"
+		if strings.HasPrefix(uri, "/__cfm_verify") {
+			m = "POST" // a verify is a POST; any other method there is not one
+		}
+		r := tmOrigin(ip, "shop.gr", m, uri, tmMacChrome136, status, urt)
 		r.UpstreamName, r.Upstream = up, upstream
 		return r
 	}

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"cfm/internal/firewall"
 	"cfm/internal/ipkey"
 )
 
@@ -36,7 +37,8 @@ import (
 //       - within pixelTTL of this process's start (pixelSince);
 //       - no key (a cookie past pixelMaxCookieLen).
 //     px=0 is written only with px_end=error (the page's own view of a
-//     failed image: a blocker, or the edge refusing it) or without the
+//     failed image: a blocker, or its request failing; the daemon's own
+//     429 marks the client capped, so that reads absent) or without the
 //     page's report; a recorded fetch reads px=1 even under the cap, the
 //     budget or the restart gate. The key is the
 //     browser's cookie, shared by its tabs and later pages: px=1 means this
@@ -54,8 +56,9 @@ import (
 //     finish loading (vl) and it was empty, unknown when it never saw it
 //     load. The voices are part of the OS (SAPI on Windows, the
 //     system voices on macOS), so a Windows VM or an RDP session has them
-//     too; a headless Linux or a container has none. A browser that has not
-//     finished loading its list reads 0: a population, never a verdict.
+//     too; a headless Linux or a container has none. An empty list never
+//     seen loading is no count (voices absent): a population, never a
+//     verdict.
 //     Firefox's resistFingerprinting sends a Windows UA on every OS and may
 //     list no voices: a population that reads mismatch without a farm.
 //   - pow_khs=N: 2^diff / solve_ms, the PoW's apparent rate in kH/s (the
@@ -198,6 +201,22 @@ func (t *pixelTracker) mark(k [16]byte, ip string, now time.Time, ttl time.Durat
 	t.perIP[ip]++
 }
 
+// capClient marks client as capped for ttl: a mark of theirs was refused
+// before the tracker saw it (the pixel's rate limit), so their verify reads
+// px unknown.
+func (t *pixelTracker) capClient(client string, now time.Time, ttl time.Duration) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.cappedUntil == nil {
+		t.cappedUntil = make(map[string]time.Time)
+	}
+	if len(t.cappedUntil) >= pixelMaxEntries {
+		t.fullUntil = now.Add(ttl) // too many to name: every miss reads unknown
+		return
+	}
+	t.cappedUntil[client] = now.Add(ttl)
+}
+
 func (t *pixelTracker) drop(k [16]byte, e pixelEntry) {
 	delete(t.seen, k)
 	if t.perIP[e.ip]--; t.perIP[e.ip] <= 0 {
@@ -235,9 +254,13 @@ func (t *pixelTracker) reset() {
 // the verify's rlAllow (one shared count per IP: the pixel would halve the
 // verify budget). Over it the pixel answers 429, which the edge log carries
 // as an ordinary request (isPixelLine), so a pixel flood is counted by the
-// engine like any other. Keyed on the tracker's client key; at
-// pixelRateMaxClients a new client goes untracked (the tracker's own caps
-// still bound it).
+// engine like any other. Keyed like rlAllow (firewall.CountKey: a counter,
+// per CLAUDE.md; the tracker's own key stays ipkey.Client, which must match
+// between the pixel and the verify); at
+// pixelRateMaxClients a new client is refused (fail closed: a flood across
+// many /64s must not turn into unlimited, uncounted 200s). A refused client
+// is marked capped in the tracker, so its verify reads px absent, never the
+// 0 its failed image would otherwise read as.
 type pixelRate struct {
 	mu     sync.Mutex
 	win    map[string]pixelWin
@@ -250,8 +273,8 @@ type pixelWin struct {
 }
 
 const (
-	pixelRateWindow     = 15 * time.Second
-	pixelRateBurst      = 60
+	pixelRateWindow     = rlPageWindow // one pixel per page: the page's budget
+	pixelRateBurst      = rlPageBurst
 	pixelRateMaxClients = 65536
 )
 
@@ -273,7 +296,7 @@ func (p *pixelRate) allow(client string, now time.Time) bool {
 	}
 	w, ok := p.win[client]
 	if !ok && len(p.win) >= pixelRateMaxClients {
-		return true
+		return false
 	}
 	if !ok || now.Sub(w.start) >= pixelRateWindow {
 		w = pixelWin{start: now}
@@ -298,7 +321,8 @@ func (p *pixelRate) reset() {
 // log.
 func servePixel(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
-	if addr := clientIP(r); addr != nil && !pixelRates.allow(ipkey.Client(addr.String()), now) {
+	if addr := clientIP(r); addr != nil && !pixelRates.allow(firewall.CountKey(addr.String()), now) {
+		challengePixels.capClient(ipkey.Client(addr.String()), now, pixelTTL())
 		w.Header().Set("Retry-After", strconv.Itoa(int(pixelRateWindow.Seconds())))
 		setNoStore(w.Header())
 		http.Error(w, "rate limited", http.StatusTooManyRequests)
@@ -339,23 +363,21 @@ func isPixelURI(method, uri string) bool {
 	return v.Has(pixelQueryKey)
 }
 
-// isPixelLine reports an edge log line of the daemon's own pixel answer, from
-// the line's raw fields (before the parser lower-cases them): isPixelURI,
-// answered 200 with the GIF's body (body_bytes_sent: 43 for a GET, 0 for a
-// HEAD). Anything else on that URL (an origin answer when nothing at the edge
-// routed it, a refusal) is an ordinary request and is counted as one.
+// isPixelLine reports the edge's socket line of the daemon's own pixel
+// answer, from the line's raw fields (before the parser lower-cases them): a
+// GET (the page's image; a HEAD's 0 bytes would match any origin's HEAD)
+// of isPixelURI, answered 200 with the GIF's 43 bytes (body_bytes_sent).
+// Only the edge's socket module reaches it (parseSocketTSV): a file tailer
+// may be an origin's log (Apache, a plain nginx), where that URL is an
+// ordinary request. Anything else on it (an origin answer, a refusal) is
+// counted as one.
 func isPixelLine(method, uri string, status int, bytes int64) bool {
-	if status != http.StatusOK || !isPixelURI(method, uri) {
-		return false
-	}
-	if method == http.MethodHead {
-		return bytes == 0
-	}
-	return bytes == int64(len(pixelGIF))
+	return method == http.MethodGet && status == http.StatusOK &&
+		bytes == int64(len(pixelGIF)) && isPixelURI(method, uri)
 }
 
 // observePixelVoicesPow fills px, voices / voices_os and pow_khs at the verify
-// outcome (s.pxKey / s.pxIP: the verify request's pixelRequestKey).
+// outcome (s.pxKey / s.pxClient: the verify request's pixelRequestKey).
 func (s *ChallengeSolve) observePixelVoicesPow(sig *humanitySignals, now time.Time) {
 	if sig != nil && sig.PXV != nil && *sig.PXV == 1 {
 		// No key (a cookie past pixelMaxCookieLen: the verify itself
@@ -368,7 +390,7 @@ func (s *ChallengeSolve) observePixelVoicesPow(sig *humanitySignals, now time.Ti
 		restartUnsure := now.Before(pixelSince.Add(pixelTTL()))
 		unsure := pageUnsure || restartUnsure
 		if s.pxKeyOK {
-			switch got, known := challengePixels.fetched(s.pxKey, s.pxIP, now); {
+			switch got, known := challengePixels.fetched(s.pxKey, s.pxClient, now); {
 			case got:
 				s.PX = "1"
 			case known && !unsure:
