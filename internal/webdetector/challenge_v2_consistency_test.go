@@ -330,16 +330,34 @@ document.createElement = function () { return { getContext: function (k) { retur
 		}
 	})
 	t.Run("the pixel and the voices", func(t *testing.T) {
-		m := run(t, `
-var powTok = 'abc_DEF-1';
-var lastImg = null;
-function Image(w, h) { lastImg = this; }
+		// The pixel's URL is the constant one the daemon answers (node fails
+		// the run otherwise).
+		pxURL := "\nif (window.cfmPx.src !== '/__cfm_verify?px=1') throw new Error('pixel src ' + window.cfmPx.src);\n"
+		m := runChallengeCollector(t, node, `
+function Image(w, h) {}
 window.speechSynthesis = { getVoices: function () { return [1, 2, 3]; } };
-`)
+`, pxURL)
 		if m["pxv"] != float64(1) || m["vc"] != float64(3) || m["vl"] != float64(1) {
 			t.Fatalf("readings: %v", m)
 		}
-		m = run(t, `var powTok = 'x';`)
+		// An empty list that then loads (voiceschanged): vl, with the count
+		// read at POST time.
+		voices := `
+function Image(w, h) {}
+var vlist = [], vfire = null;
+window.speechSynthesis = { getVoices: function () { return vlist; }, addEventListener: function (t, fn) { if (t === 'voiceschanged') vfire = fn; } };
+`
+		m = runChallengeCollector(t, node, voices, "\nvlist = [1, 2]; vfire();\n")
+		if m["vc"] != float64(2) || m["vl"] != float64(1) {
+			t.Fatalf("after voiceschanged: %v", m)
+		}
+		// An empty list that never loads: vc=0 and no vl (the daemon then
+		// reads voices_os unknown, never mismatch).
+		m = runChallengeCollector(t, node, voices, "")
+		if _, ok := m["vl"]; ok || m["vc"] != float64(0) {
+			t.Fatalf("an empty list that never loaded: %v", m)
+		}
+		m = run(t, ``)
 		if _, ok := m["pxv"]; ok {
 			t.Fatalf("pxv without an Image: %v", m)
 		}

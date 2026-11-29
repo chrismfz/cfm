@@ -704,6 +704,7 @@ type ChallengeSolve struct {
 	// rendered.
 	PX, Voices, VoicesOS, PowKHS string
 	pxKey                        [16]byte
+	pxIP                         string
 	pxKeyOK                      bool
 	chHdrMajor                   int
 	acceptLang                   string
@@ -1095,7 +1096,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// (challenge_v2_consistency.go), read once from this request, and
 		// the key the pixel reading looks up (challenge_v2_pixel.go).
 		solve.setRequestHints(r.Header)
-		solve.pxKey, _, solve.pxKeyOK = pixelRequestKey(r)
+		solve.pxKey, solve.pxIP, solve.pxKeyOK = pixelRequestKey(r)
 		// Network identity, once, before the gate below — so a rejected solve
 		// carries it too. Never blocks verify: country/ASN are a live mmdb
 		// read, only the PTR is cached-or-async.
@@ -2810,9 +2811,9 @@ func challengeHTML() string {
     }
   } catch (e) {}
   // Pixel and voices (2026-11-29, challenge_v2_pixel.go): CORPUS ONLY. A 1x1
-  // image keyed by this page's PoW token (pxv = the page carries it; the
-  // daemon reads whether it was fetched), and a first getVoices() call so
-  // the list has loaded by the POST (vc, read in hsBody).
+  // image (pxv = the page carries it; the daemon keys the fetch on this
+  // page's cookie, UA and client and reads whether it came), and a first
+  // getVoices() call so the list has loaded by the POST (vc, read in hsBody).
   try {
     if (typeof Image === 'function') {
       // Kept on window so no engine drops an unreferenced image's request.
@@ -3159,9 +3160,23 @@ func challengeHTML() string {
     });
   }
 
+  // cfmPxSettled waits for the pixel (at most 300 ms) so the POST never
+  // overtakes the image's GET on another connection.
+  function cfmPxSettled() {
+    return new Promise(function (done) {
+      try {
+        var im = window.cfmPx;
+        if (!im || im.complete) { done(); return; }
+        im.onload = im.onerror = function () { done(); };
+        setTimeout(done, 300);
+      } catch (e) { done(); }
+    });
+  }
+
   (async function(){
     try {
       var sol = await solvePow();
+      await cfmPxSettled();
       send(sol, '', false);
     } catch(e) {
       setTimeout(function(){ location.reload(); }, 1200);

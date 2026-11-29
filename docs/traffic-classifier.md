@@ -1659,13 +1659,20 @@ burn-in and FP triage with no new plumbing and no logrotate change:
     - `px=1|0`: whether the page's 1x1 image (`GET /__cfm_verify?px=1`,
       the same URL on every page, answered by the challenge server before
       any verify logic, no-store) was fetched before the verify. The fetch
-      is keyed on the page's `cfm_chal` cookie, the UA and the address, and
-      one address holds at most 16 marks, so a flood cannot crowd other
-      clients' out. The traffic mix counts it as the edge's own answer,
-      not a challenge. A farm that
-      pays its residential proxies by the byte blocks images. Present only
-      when the page reports it carries the pixel (`pxv`). A farm that
-      learns it can fetch one 43-byte image on purpose.
+      is keyed on the page's `cfm_chal` cookie, the UA and the client (an
+      IPv6 client is its /64, `firewall.CountKey`), and one client holds at
+      most 16 marks, so a flood cannot crowd other clients' out. The page
+      waits for the image (at most 300 ms) before the POST, so the verify
+      does not overtake it. The traffic mix counts it as the edge's own
+      answer, not a challenge. A farm that pays its residential proxies by
+      the byte blocks images. Present only when the page reports it carries
+      the pixel (`pxv`), and ABSENT (not 0) when the tracker dropped a mark
+      for that client (its cap) or anyone (its budget) within the mark's
+      lifetime: a dropped mark is not reported. Honest limits: a farm that
+      learns it can fetch one 43-byte image on purpose; a CDN rule that
+      caches despite `no-store` answers the image itself, and every proxied
+      visitor of that vhost then reads 0 (a vhost-wide pattern, never read
+      as one client's).
     - `voices=N` and `voices_os=match|mismatch|unknown`: the
       `speechSynthesis.getVoices()` count at POST time, and for a Windows
       or desktop-Mac UA whether it is non-zero: `mismatch` only when the
@@ -1673,7 +1680,9 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       when it never saw it load (Chrome fills it asynchronously). The voices are part of the
       OS, so a Windows VM or an RDP session has them; a headless Linux or a
       container has none. A browser that has not loaded its list yet reads
-      0. Media-device counts were considered and left out: an RDP / VDI /
+      0. Firefox's `resistFingerprinting` sends a Windows UA on every OS
+      and may list no voices: a population that reads `mismatch` without a
+      farm. Media-device counts were considered and left out: an RDP / VDI /
       VirtualBox desktop reports none, exactly like a farm.
     - `pow_khs=N`: `2^diff / solve_ms`, the PoW's apparent rate in kH/s.
       One solve's attempts are random, so it is a population reading. The

@@ -212,7 +212,7 @@ func tmOutcome(rec LogRec) int {
 	if strings.HasPrefix(rec.URI, "/__cfm_") {
 		// The challenge page's pixel (GET /__cfm_verify?px=1,
 		// challenge_v2_pixel.go) is the edge's own answer, not a challenge.
-		if strings.HasPrefix(rec.URI, "/__cfm_verify?px=") {
+		if isPixelURI(rec.Method, rec.URI) {
 			return tmOutOtherEdge
 		}
 		if strings.HasPrefix(rec.URI, "/__cfm_challenge") || strings.HasPrefix(rec.URI, "/__cfm_verify") {

@@ -2,9 +2,14 @@ package webdetector
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -52,9 +57,16 @@ func TestPixelTracker(t *testing.T) {
 	var p pixelTracker
 	now := time.Now()
 	k := func(b byte) (x [16]byte) { x[0] = b; return }
+	got := func(p *pixelTracker, x [16]byte, ip string, at time.Time) bool {
+		g, _ := p.fetched(x, ip, at)
+		return g
+	}
 	p.mark(k(1), "a", now, time.Minute)
-	if !p.fetched(k(1), now.Add(30*time.Second)) || p.fetched(k(1), now.Add(2*time.Minute)) || p.fetched(k(2), now) {
+	if !got(&p, k(1), "a", now.Add(30*time.Second)) || got(&p, k(1), "a", now.Add(2*time.Minute)) || got(&p, k(2), "a", now) {
 		t.Fatal("mark / expiry")
+	}
+	if _, known := p.fetched(k(2), "a", now); !known {
+		t.Fatal("a mark nobody dropped reads unknown")
 	}
 	// The per-address cap: one address holds at most pixelPerIPMax marks.
 	var q pixelTracker
@@ -66,9 +78,17 @@ func TestPixelTracker(t *testing.T) {
 	if len(q.seen) != pixelPerIPMax || q.perIP["flood"] != pixelPerIPMax {
 		t.Fatalf("per-address cap: %d entries, %d counted", len(q.seen), q.perIP["flood"])
 	}
+	// The capped client's other pages read unknown (a mark of theirs may
+	// have been dropped), never a fabricated 0; another client is unaffected.
+	if g, known := q.fetched(k(77), "flood", now.Add(time.Second)); g || known {
+		t.Fatalf("a capped client's miss: got=%v known=%v, want unknown", g, known)
+	}
 	q.mark(k(9), "someone-else", now, time.Minute)
-	if !q.fetched(k(9), now) {
+	if !got(&q, k(9), "someone-else", now) {
 		t.Fatal("a flood crowded another address out")
+	}
+	if _, known := q.fetched(k(78), "someone-else", now); !known {
+		t.Fatal("another client's miss reads unknown")
 	}
 	// Re-marking refreshes, never double-counts.
 	q.mark(k(9), "someone-else", now.Add(time.Second), time.Minute)
@@ -80,8 +100,73 @@ func TestPixelTracker(t *testing.T) {
 	var x [16]byte
 	x[0], x[1] = 200, 7
 	q.mark(x, "flood", later, time.Minute)
-	if !q.fetched(x, later) || q.perIP["flood"] != 1 {
-		t.Fatalf("sweep: fetched=%v count=%d", q.fetched(x, later), q.perIP["flood"])
+	if !got(&q, x, "flood", later) || q.perIP["flood"] != 1 {
+		t.Fatalf("sweep: fetched=%v count=%d", got(&q, x, "flood", later), q.perIP["flood"])
+	}
+	// The cap's mark has expired too: a miss is known again.
+	if _, known := q.fetched(k(79), "flood", later); !known || len(q.cappedUntil) != 0 {
+		t.Fatalf("an expired cap still reads unknown (known=%v, %d capped)", known, len(q.cappedUntil))
+	}
+}
+
+// A full budget: every miss reads unknown until the dropped mark's lifetime
+// has passed.
+func TestPixelTracker_FullBudgetIsUnknown(t *testing.T) {
+	var p pixelTracker
+	now := time.Now()
+	for i := 0; i < pixelMaxEntries; i++ {
+		var x [16]byte
+		x[0], x[1], x[2] = byte(i), byte(i>>8), 1
+		p.mark(x, strconv.Itoa(i/pixelPerIPMax), now, time.Minute)
+	}
+	if len(p.seen) != pixelMaxEntries {
+		t.Fatalf("filled %d", len(p.seen))
+	}
+	var late [16]byte
+	late[3] = 9
+	p.mark(late, "late-client", now, time.Minute) // dropped: the budget is full
+	if g, known := p.fetched(late, "late-client", now); g || known {
+		t.Fatalf("a dropped mark: got=%v known=%v, want unknown", g, known)
+	}
+	var other [16]byte
+	other[3] = 10
+	if _, known := p.fetched(other, "anyone", now.Add(30*time.Second)); known {
+		t.Fatal("a miss during a full budget reads known")
+	}
+	if _, known := p.fetched(other, "anyone", now.Add(2*time.Minute)); !known {
+		t.Fatal("a miss after the dropped mark's lifetime reads unknown")
+	}
+	// The verify side: no px at all, never px=0.
+	challengePixels.reset()
+	t.Cleanup(challengePixels.reset)
+	challengePixels.mark(late, "c", now, time.Minute)
+	challengePixels.mu.Lock()
+	challengePixels.fullUntil = now.Add(time.Minute)
+	challengePixels.mu.Unlock()
+	var miss [16]byte
+	miss[3] = 11
+	s := ChallengeSolve{HumanityScored: true, UA: pixelTestUA, pxKey: miss, pxIP: "c", pxKeyOK: true}
+	s.observePixelVoicesPow(parseHumanityBody([]byte(`{"v":1,"pxv":1}`)), now)
+	if s.PX != "" {
+		t.Fatalf("px=%q under a full tracker, want absent", s.PX)
+	}
+	s = ChallengeSolve{HumanityScored: true, UA: pixelTestUA, pxKey: late, pxIP: "c", pxKeyOK: true}
+	s.observePixelVoicesPow(parseHumanityBody([]byte(`{"v":1,"pxv":1}`)), now)
+	if s.PX != "1" {
+		t.Fatalf("a recorded fetch under a full tracker: px=%q", s.PX)
+	}
+}
+
+// An IPv6 client is its /64: a privacy-address change between the page and
+// the verify keeps the key, and the cap counts the /64.
+func TestPixelRequestKey_IPv6Client(t *testing.T) {
+	k1, ip1, ok1 := pixelRequestKey(pixelReq(http.MethodGet, "/__cfm_verify?px=1", "2001:db8:1:2::10", "c1"))
+	k2, ip2, ok2 := pixelRequestKey(pixelReq(http.MethodPost, "/__cfm_verify?next=/", "2001:db8:1:2:aaaa::20", "c1"))
+	if !ok1 || !ok2 || k1 != k2 || ip1 != ip2 || !strings.Contains(ip1, "/64") {
+		t.Fatalf("one /64: %q %q same key %v", ip1, ip2, k1 == k2)
+	}
+	if k3, _, _ := pixelRequestKey(pixelReq(http.MethodGet, "/__cfm_verify?px=1", "2001:db8:1:3::10", "c1")); k3 == k1 {
+		t.Fatal("another /64 shares the key")
 	}
 }
 
@@ -96,8 +181,8 @@ func TestServePixel(t *testing.T) {
 		!strings.Contains(rec.Header().Get("Cache-Control"), "no-store") {
 		t.Fatalf("status %d type %q %d bytes cache %q", rec.Code, rec.Header().Get("Content-Type"), len(body), rec.Header().Get("Cache-Control"))
 	}
-	k, _, _ := pixelRequestKey(r)
-	if !challengePixels.fetched(k, time.Now()) {
+	k, ip, _ := pixelRequestKey(r)
+	if g, _ := challengePixels.fetched(k, ip, time.Now()); !g {
 		t.Fatal("not recorded")
 	}
 	// HEAD: the same answer, no body.
@@ -110,6 +195,23 @@ func TestServePixel(t *testing.T) {
 		isPixelRequest(pixelReq(http.MethodPost, "/__cfm_verify?px=1", "x", "")) ||
 		isPixelRequest(pixelReq(http.MethodGet, "/__cfm_verify?next=/", "x", "")) {
 		t.Fatal("isPixelRequest")
+	}
+	for _, c := range []struct {
+		method, uri string
+		want        bool
+	}{
+		{"GET", "/__cfm_verify?px=1", true},
+		{"HEAD", "/__cfm_verify?px=1", true},
+		{"", "/__cfm_verify?px=1", true},
+		{"GET", "/__cfm_verify?a=1&px=1", true},
+		{"POST", "/__cfm_verify?px=1", false},
+		{"GET", "/__cfm_verify?next=/px=1", false},
+		{"GET", "/__cfm_verify", false},
+		{"GET", "/__cfm_challenge?px=1", false},
+	} {
+		if got := isPixelURI(c.method, c.uri); got != c.want {
+			t.Errorf("isPixelURI(%q, %q) = %v, want %v", c.method, c.uri, got, c.want)
+		}
 	}
 }
 
@@ -133,7 +235,8 @@ func TestPixelVoicesPowReadings(t *testing.T) {
 	if got := s.PixelSuffix(); got != " px=0 voices=7 voices_os=match" {
 		t.Fatalf("suffix: %q", got)
 	}
-	// An empty list the page never saw load: unknown, not mismatch.
+	// An empty list the page never saw load: unknown, not mismatch. A
+	// verify without the cookie: px=0 (the page's pixel had no key either).
 	s = ChallengeSolve{HumanityScored: true, UA: pixelTestUA}
 	s.observePixelVoicesPow(parseHumanityBody([]byte(`{"v":1,"pxv":1,"vc":0}`)), now)
 	if got := s.PixelSuffix(); got != " px=0 voices=0 voices_os=unknown" {
@@ -204,7 +307,7 @@ func TestVerify_PixelEndToEnd(t *testing.T) {
 	if resp := get("?px=1"); resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/gif" {
 		t.Fatalf("pixel: status %d type %q", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
-	if k, _, _ := pixelRequestKey(pixelReq(http.MethodPost, "/", "203.0.113.44", "pagecookie")); !challengePixels.fetched(k, time.Now()) {
+	if k, ip, _ := pixelRequestKey(pixelReq(http.MethodPost, "/", "203.0.113.44", "pagecookie")); func() bool { g, _ := challengePixels.fetched(k, ip, time.Now()); return g }() == false {
 		t.Fatal("the server did not record the pixel under the page's key")
 	}
 	if resp := get("?next=/"); resp.StatusCode != http.StatusMethodNotAllowed {
@@ -224,6 +327,43 @@ func TestVerify_PixelEndToEnd(t *testing.T) {
 	if !s.pxKeyOK || s.PX != "0" || s.Voices != "3" || s.VoicesOS != "match" {
 		t.Fatalf("readings: keyOK=%v px=%q voices=%q voices_os=%q", s.pxKeyOK, s.PX, s.Voices, s.VoicesOS)
 	}
+	capt.mu.Unlock()
+	// The same browser (address, cookie, UA) as the pixel GET: px=1, through
+	// the server's own key on both requests.
+	vr = postVerifyCookie(t, base, verifyPath, "203.0.113.44", "shop.example.com", pixelTestUA, `{"v":1,"pxv":1}`, "pagecookie", nil)
+	if vr.StatusCode != http.StatusSeeOther {
+		t.Fatalf("verify (same browser): status %d", vr.StatusCode)
+	}
+	capt.mu.Lock()
+	if len(capt.solved) != n+2 || capt.solved[n+1].PX != "1" {
+		t.Fatalf("same browser: %d solves, px=%q", len(capt.solved), func() string {
+			if len(capt.solved) > n+1 {
+				return capt.solved[n+1].PX
+			}
+			return "-"
+		}())
+	}
+}
+
+// The challenge access log holds verify POSTs and errors only: a pixel GET is
+// not logged, a verify POST is.
+func TestWrapAccessLog_SkipsThePixel(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "challenge.access.log")
+	s := &ChallengeServer{accessLog: newChallengeAccessLogger(path)}
+	h := s.wrapAccessLog(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isPixelRequest(r) {
+			servePixel(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusSeeOther)
+	}))
+	h.ServeHTTP(httptest.NewRecorder(), pixelReq(http.MethodGet, "/__cfm_verify?px=1", "203.0.113.5", "c1"))
+	h.ServeHTTP(httptest.NewRecorder(), pixelReq(http.MethodPost, "/__cfm_verify?next=/", "203.0.113.5", "c1"))
+	s.accessLog.close()
+	b, _ := os.ReadFile(path)
+	if strings.Contains(string(b), "px=1") || !strings.Contains(string(b), "method=POST") {
+		t.Fatalf("access log:\n%s", b)
+	}
 }
 
 func TestTrafficMix_PixelIsNotAChallenge(t *testing.T) {
@@ -232,6 +372,9 @@ func TestTrafficMix_PixelIsNotAChallenge(t *testing.T) {
 	}
 	if got := tmOutcome(LogRec{URI: "/__cfm_verify?next=/", Status: 303}); got != tmOutChallenge {
 		t.Fatalf("verify outcome %d, want tmOutChallenge", got)
+	}
+	if got := tmOutcome(LogRec{Method: "GET", URI: "/__cfm_verify?a=1&px=1", Status: 200}); got != tmOutOtherEdge {
+		t.Fatalf("reordered pixel outcome %d, want tmOutOtherEdge", got)
 	}
 }
 
@@ -253,5 +396,50 @@ func TestPixelReadings_WiringAndBounds(t *testing.T) {
 	}
 	if pixelTTL() < confirmTokenTTL || pixelTTL() < defaultPowConfig().TTL {
 		t.Fatalf("pixelTTL %v shorter than the PoW or the confirm token", pixelTTL())
+	}
+}
+
+// The page waits for the pixel (at most 300 ms) before the POST: run the
+// page's cfmPxSettled in node for an image that loads, one that never does,
+// one already complete and no image.
+func TestChallengePage_PixelSettled(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	page := fmt.Sprintf(challengeHTML(), "h.example", `"t"`, `"p"`, `"/"`, 1)
+	start := strings.Index(page, "  function cfmPxSettled")
+	end := strings.Index(page, "  (async function(){")
+	if start < 0 || end < start {
+		t.Fatal("cfmPxSettled not found before the solve")
+	}
+	if !strings.Contains(page[end:], "await cfmPxSettled();\n      send(sol") {
+		t.Fatal("the solve does not wait for the pixel before the POST")
+	}
+	js := "var window = {};\n" + page[start:end] + `
+(async function () {
+  var out = [];
+  var t0 = Date.now();
+  window.cfmPx = { complete: false };
+  setTimeout(function () { window.cfmPx.onload(); }, 20);
+  await cfmPxSettled(); out.push(Date.now() - t0 < 200 ? 'load' : 'slow');
+  t0 = Date.now();
+  window.cfmPx = { complete: false };
+  await cfmPxSettled(); var d = Date.now() - t0; out.push(d >= 280 && d < 1000 ? 'cap' : 'nocap:' + d);
+  t0 = Date.now();
+  window.cfmPx = { complete: true };
+  await cfmPxSettled(); out.push(Date.now() - t0 < 50 ? 'done' : 'slow');
+  window.cfmPx = undefined;
+  await cfmPxSettled(); out.push('none');
+  process.stdout.write(out.join(','));
+})();
+`
+	f := filepath.Join(t.TempDir(), "settled.js")
+	if err := os.WriteFile(f, []byte(js), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(node, f).CombinedOutput()
+	if err != nil || string(out) != "load,cap,done,none" {
+		t.Fatalf("node: %v %q", err, out)
 	}
 }
