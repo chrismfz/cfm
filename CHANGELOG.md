@@ -31,9 +31,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
     (a page from before this release, a flooded tracker, an image still
     pending or seen loading without the daemon recording it, the first 5
     minutes after a daemon restart, an over-long cookie) `px` is left out.
-    The pixel's GET is not counted by the decision engine either.
+    The daemon's own answer to the pixel is not counted by the decision
+    engine either; the pixel has its own per-client limit (60 per 15 s),
+    and a refused one (429) is counted like any request.
   - `voices=` / `voices_os=`: how many speech voices the browser has, and
-    whether a Windows or Mac UA has any. A Windows VM or an RDP session
+    whether a Windows or desktop-Mac UA has any (`match` / `mismatch`, or
+    `unknown` while the list never loaded). A Windows VM or an RDP session
     still has them; a headless Linux has none.
   - `pow_khs=`: the proof-of-work's apparent rate (page delivery
     included), to spot more browsers than cores on one machine.

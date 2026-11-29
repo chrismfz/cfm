@@ -895,10 +895,9 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 	verifyHandler := func(w http.ResponseWriter, r *http.Request) {
 		// The challenge page's pixel (challenge_v2_pixel.go): a GET carrying
 		// the pixel's query key (m), answered with a 1x1 GIF before anything
-		// else. Not under the
-		// verify rate limit (one per page view, it would halve a client's
-		// verify budget): it reads no body and writes only to a tracker
-		// bounded overall and per client.
+		// else. Under its own limit (pixelRate), not the verify's (one per
+		// page view, it would halve a client's verify budget): it reads no
+		// body and writes only to a tracker bounded overall and per client.
 		if isPixelRequest(r) {
 			servePixel(w, r)
 			return

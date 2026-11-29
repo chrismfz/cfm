@@ -1670,8 +1670,13 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       image as it saw it at the POST (`px_end=load|error|pending`, a later
       load or error overwriting it on a confirm re-post). The traffic mix
       counts the GET as the edge's own answer, not a challenge, and the
-      decision engine does not count it at all (no per-host / per-IP
-      count, no vhost score input; it stays in the access ring). A farm that
+      decision engine does not count the daemon's own 200 answer (no
+      per-host / per-IP count, no vhost score input; it stays in the access
+      ring), decided from the log line's raw, case-sensitive fields, so a
+      `/__CFM_VERIFY?M=1` the edge sends to the origin stays an ordinary
+      request. The pixel has its own per-client limit (60 per 15 s, the
+      page's budget, apart from the verify's): over it a 429, which the
+      engine counts like any request. A farm that
       pays its residential proxies by the byte blocks images. Present only
       when the page reports it carries the pixel (`pxv`). `px` is ABSENT
       (never 0) whenever the fetch is unknown:
@@ -1688,7 +1693,8 @@ burn-in and FP triage with no new plumbing and no logrotate change:
 
       `px=0` is written only with `px_end=error` (a blocker, or the edge
       refusing the image) or without the page's report; `px=1` is written in
-      every case above but the last (without a key nothing is recorded). The cookie is the browser's, shared by its tabs and
+      a recorded fetch reads `px=1` even under the cap, the budget or the
+      restart gate. The cookie is the browser's, shared by its tabs and
       later pages: `px=1` means this browser fetched the pixel within 5
       minutes, not that this very page did. Read `px` with `px_end`: most of
       the farm reading is there (an image block that leaves the request
@@ -1707,8 +1713,9 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       page saw the list finish loading (`vl`) and it was empty, `unknown`
       when it never saw it load (Chrome fills it asynchronously). The voices are part of the
       OS, so a Windows VM or an RDP session has them; a headless Linux or a
-      container has none. A browser that has not loaded its list yet reads
-      0. Firefox's `resistFingerprinting` sends a Windows UA on every OS
+      container has none. A list that is empty and was never seen loading
+      is no count (`voices` absent; `voices_os=unknown` for a Windows or
+      desktop-Mac UA). Firefox's `resistFingerprinting` sends a Windows UA on every OS
       and may list no voices: a population that reads `mismatch` without a
       farm. Media-device counts were considered and left out: an RDP / VDI /
       VirtualBox desktop reports none, exactly like a farm.

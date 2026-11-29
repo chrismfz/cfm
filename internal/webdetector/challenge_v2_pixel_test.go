@@ -209,7 +209,10 @@ func TestServePixel(t *testing.T) {
 	}{
 		{"GET", "/__cfm_verify?m=1", true},
 		{"HEAD", "/__cfm_verify?m=1", true},
-		{"", "/__cfm_verify?m=1", true},
+		{"", "/__cfm_verify?m=1", false},
+		{"get", "/__cfm_verify?m=1", false}, // raw fields only: the parsers lower-case
+		{"GET", "/__CFM_VERIFY?M=1", false}, // the edge routes this to the origin
+		{"GET", "/__cfm_verify?M=1", false},
 		{"GET", "/__cfm_verify?a=1&m=1", true},
 		{"POST", "/__cfm_verify?m=1", false},
 		{"GET", "/__cfm_verify?next=/m=1", false},
@@ -246,7 +249,7 @@ func TestPixelVoicesPowReadings(t *testing.T) {
 	// verify without a key (an over-long cookie): px absent, never 0.
 	s = ChallengeSolve{HumanityScored: true, UA: pixelTestUA}
 	s.observePixelVoicesPow(parseHumanityBody([]byte(`{"v":1,"pxv":1,"vc":0}`)), now)
-	if got := s.PixelSuffix(); got != " voices=0 voices_os=unknown" {
+	if got := s.PixelSuffix(); got != " voices_os=unknown" { // a 0 never seen loading: no count
 		t.Fatalf("suffix: %q", got)
 	}
 	// How the page saw the image at the POST: a fetch not recorded while it
@@ -364,6 +367,13 @@ func TestVerify_PixelEndToEnd(t *testing.T) {
 	if !s.pxKeyOK || s.PX != "0" || s.Voices != "3" || s.VoicesOS != "match" {
 		t.Fatalf("readings: keyOK=%v px=%q voices=%q voices_os=%q", s.pxKeyOK, s.PX, s.Voices, s.VoicesOS)
 	}
+	// Pixels never spend the verify's rate budget (rlVerifyBurst 30): 40 more
+	// fetches, then the verify still passes.
+	for i := 0; i < 40; i++ {
+		if resp := get("?m=1"); resp.StatusCode != http.StatusOK {
+			t.Fatalf("pixel %d: status %d", i, resp.StatusCode)
+		}
+	}
 	// The same browser (address, cookie, UA) as the pixel GET: px=1, through
 	// the server's own key on both requests.
 	vr = postVerifyCookie(t, base, verifyPath, "203.0.113.44", "shop.example.com", pixelTestUA, `{"v":1,"pxv":1}`, "pagecookie", nil)
@@ -397,35 +407,62 @@ func TestWrapAccessLog_SkipsThePixel(t *testing.T) {
 	}
 }
 
-func TestTrafficMix_PixelIsNotAChallenge(t *testing.T) {
-	if got := tmOutcome(LogRec{URI: "/__cfm_verify?m=1", Status: 200}); got != tmOutOtherEdge {
-		t.Fatalf("pixel outcome %d, want tmOutOtherEdge", got)
-	}
-	if got := tmOutcome(LogRec{URI: "/__cfm_verify?next=/", Status: 303}); got != tmOutChallenge {
-		t.Fatalf("verify outcome %d, want tmOutChallenge", got)
-	}
-	if got := tmVerifyOutcome(LogRec{Method: "get", URI: "/__cfm_verify?m=1", Status: 403}); got != -1 {
-		t.Fatalf("a refused pixel read as a verify outcome %d", got)
-	}
-	if got := tmOutcome(LogRec{Method: "GET", URI: "/__cfm_verify?a=1&m=1", Status: 200}); got != tmOutOtherEdge {
-		t.Fatalf("reordered pixel outcome %d, want tmOutOtherEdge", got)
-	}
-	// Through the real edge-log parser, which lower-cases the method.
+// pixelLine is an edge TSV line (as the socket and the file tailer carry it).
+func pixelLine(method, uri, status, bytes string) string {
+	return "1791466170.6\t198.51.100.7\tshop.example.com\t" + method + "\t" + uri + "\tHTTP/1.1\t" + status + "\t" + bytes + "\t0.001\t-\t-\tMozilla/5.0"
+}
+
+// The parser marks the daemon's own pixel answer from the line's RAW fields:
+// a case variant goes to the origin at the edge (location = is
+// case-sensitive) and must stay an ordinary request, as must a pixel URL
+// answered anything but the GIF.
+func TestParse_PixelLine(t *testing.T) {
 	for _, c := range []struct {
-		method, uri string
-		status      string
-		want        int
+		method, uri, status, bytes string
+		want                       bool
 	}{
-		{"GET", "/__cfm_verify?m=1", "200", tmOutOtherEdge},
-		{"HEAD", "/__cfm_verify?m=1", "200", tmOutOtherEdge},
-		{"POST", "/__cfm_verify?next=/", "303", tmOutChallenge},
+		{"GET", "/__cfm_verify?m=1", "200", "43", true},
+		{"HEAD", "/__cfm_verify?m=1", "200", "0", true},
+		{"GET", "/__cfm_verify?a=1&m=1", "200", "43", true},
+		{"GET", "/__CFM_VERIFY?M=1", "200", "43", false},
+		{"GET", "/__cfm_verify?M=1&x=1", "404", "5120", false},
+		{"GET", "/__cfm_verify?m=1", "502", "157", false},
+		{"GET", "/__cfm_verify?m=1", "200", "5120", false}, // not the GIF
+		{"POST", "/__cfm_verify?next=/", "303", "0", false},
 	} {
-		rec, ok := parseTSV("1791466170.6\t198.51.100.7\tshop.example.com\t" + c.method + "\t" + c.uri + "\tHTTP/1.1\t" + c.status + "\t43\t0.001\t-\t-\tMozilla/5.0")
+		rec, ok := parseTSV(pixelLine(c.method, c.uri, c.status, c.bytes))
+		if !ok {
+			t.Fatalf("%s %s: not parsed", c.method, c.uri)
+		}
+		if rec.Pixel != c.want {
+			t.Errorf("%s %s %s/%s: Pixel=%v, want %v", c.method, c.uri, c.status, c.bytes, rec.Pixel, c.want)
+		}
+	}
+	if rec, _ := parseSocketTSV(pixelLine("GET", "/__cfm_verify?m=1", "200", "43") + "\tcfm_apache\t-\t-"); !rec.Pixel {
+		t.Fatal("the socket line of a pixel is not marked")
+	}
+}
+
+func TestTrafficMix_PixelIsNotAChallenge(t *testing.T) {
+	for _, c := range []struct {
+		method, uri, status, bytes string
+		want, verify               int
+	}{
+		{"GET", "/__cfm_verify?m=1", "200", "43", tmOutOtherEdge, -1},
+		{"HEAD", "/__cfm_verify?m=1", "200", "0", tmOutOtherEdge, -1},
+		{"GET", "/__cfm_verify?a=1&m=1", "200", "43", tmOutOtherEdge, -1},
+		{"POST", "/__cfm_verify?next=/", "303", "0", tmOutChallenge, tmOutVerifyPass},
+		{"POST", "/__cfm_verify?next=/", "403", "20", tmOutChallenge, tmOutVerifyFail},
+	} {
+		rec, ok := parseTSV(pixelLine(c.method, c.uri, c.status, c.bytes))
 		if !ok {
 			t.Fatalf("%s %s: line not parsed", c.method, c.uri)
 		}
 		if got := tmOutcome(rec); got != c.want {
-			t.Errorf("%s %s (method %q): outcome %d, want %d", c.method, c.uri, rec.Method, got, c.want)
+			t.Errorf("%s %s: outcome %d, want %d", c.method, c.uri, got, c.want)
+		}
+		if got := tmVerifyOutcome(rec); got != c.verify {
+			t.Errorf("%s %s: verify outcome %d, want %d", c.method, c.uri, got, c.verify)
 		}
 	}
 }
@@ -516,14 +553,71 @@ func TestIngest_PixelIsNotCounted(t *testing.T) {
 		}
 		return n
 	}
-	for _, m := range []string{"get", "head"} {
-		e.ingest(LogRec{TS: ts, IP: "192.0.2.9", Host: "site.gr", Method: m, URI: "/__cfm_verify?m=1", Status: 200, UA: "ua"}, "raw")
+	_ = ts
+	feed := func(line string) {
+		rec, ok := parseTSV(line)
+		if !ok {
+			t.Fatalf("not parsed: %q", line)
+		}
+		rec.TS = float64(time.Now().Unix())
+		rec.Host = "site.gr"
+		e.ingest(rec, line)
 	}
+	feed(pixelLine("GET", "/__cfm_verify?m=1", "200", "43"))
+	feed(pixelLine("HEAD", "/__cfm_verify?m=1", "200", "0"))
 	if n := count(); n != 0 {
 		t.Fatalf("the pixel was counted: %d", n)
 	}
-	e.ingest(LogRec{TS: ts, IP: "192.0.2.9", Host: "site.gr", Method: "post", URI: "/__cfm_verify?next=/", Status: 303, UA: "ua"}, "raw")
+	// It stays in the access ring for triage.
+	if got := e.RecentAccess(AccessFilter{}); len(got) != 2 {
+		t.Fatalf("access ring holds %d entries, want the 2 pixels", len(got))
+	}
+	feed(pixelLine("POST", "/__cfm_verify?next=/", "303", "0"))
 	if n := count(); n != 1 {
 		t.Fatalf("the verify POST: %d counted, want 1", n)
+	}
+	// A case variant goes to the origin at the edge: counted, never hidden.
+	feed(pixelLine("GET", "/__CFM_VERIFY?M=1&x=7", "404", "5120"))
+	feed(pixelLine("GET", "/__cfm_verify?m=1", "502", "157"))
+	if n := count(); n != 3 {
+		t.Fatalf("origin / refused requests on the pixel URL: %d counted, want 3", n)
+	}
+}
+
+// The pixel's own limit: past pixelRateBurst per window a client gets 429
+// and nothing is recorded; another client and the next window are free.
+func TestServePixel_OwnRateLimit(t *testing.T) {
+	challengePixels.reset()
+	pixelRates.reset()
+	t.Cleanup(func() { challengePixels.reset(); pixelRates.reset() })
+	for i := 0; i < pixelRateBurst; i++ {
+		rec := httptest.NewRecorder()
+		servePixel(rec, pixelReq(http.MethodGet, "/__cfm_verify?m=1", "203.0.113.5", "c"+strconv.Itoa(i)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("fetch %d: %d", i, rec.Code)
+		}
+	}
+	r := pixelReq(http.MethodGet, "/__cfm_verify?m=1", "203.0.113.5", "over")
+	rec := httptest.NewRecorder()
+	servePixel(rec, r)
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("over the limit: %d retry=%q", rec.Code, rec.Header().Get("Retry-After"))
+	}
+	k, ip, _ := pixelRequestKey(r)
+	if g, _ := challengePixels.fetched(k, ip, time.Now()); g {
+		t.Fatal("a refused pixel was recorded")
+	}
+	rec = httptest.NewRecorder()
+	servePixel(rec, pixelReq(http.MethodGet, "/__cfm_verify?m=1", "203.0.113.6", "c"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("another client: %d", rec.Code)
+	}
+	var p pixelRate
+	now := time.Now()
+	for i := 0; i <= pixelRateBurst; i++ {
+		p.allow("x", now)
+	}
+	if p.allow("x", now) || !p.allow("x", now.Add(pixelRateWindow)) {
+		t.Fatal("the window does not reset")
 	}
 }

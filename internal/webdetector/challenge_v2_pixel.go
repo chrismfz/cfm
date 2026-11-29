@@ -37,7 +37,8 @@ import (
 //       - no key (a cookie past pixelMaxCookieLen).
 //     px=0 is written only with px_end=error (the page's own view of a
 //     failed image: a blocker, or the edge refusing it) or without the
-//     page's report; px=1 still is in every case above but the last. The key is the
+//     page's report; a recorded fetch reads px=1 even under the cap, the
+//     budget or the restart gate. The key is the
 //     browser's cookie, shared by its tabs and later pages: px=1 means this
 //     browser fetched the pixel within pixelTTL, not that this very page
 //     did. Read px with px_end: most of the farm reading is there. Honest
@@ -229,15 +230,82 @@ func (t *pixelTracker) reset() {
 	t.mu.Unlock()
 }
 
+// pixelRate is the pixel's own per-client limit (one fetch per challenge
+// page, so the page's budget: pixelRateBurst per pixelRateWindow), apart from
+// the verify's rlAllow (one shared count per IP: the pixel would halve the
+// verify budget). Over it the pixel answers 429, which the edge log carries
+// as an ordinary request (isPixelLine), so a pixel flood is counted by the
+// engine like any other. Keyed on the tracker's client key; at
+// pixelRateMaxClients a new client goes untracked (the tracker's own caps
+// still bound it).
+type pixelRate struct {
+	mu     sync.Mutex
+	win    map[string]pixelWin
+	lastGC time.Time
+}
+
+type pixelWin struct {
+	start time.Time
+	n     int
+}
+
+const (
+	pixelRateWindow     = 15 * time.Second
+	pixelRateBurst      = 60
+	pixelRateMaxClients = 65536
+)
+
+var pixelRates pixelRate
+
+func (p *pixelRate) allow(client string, now time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.win == nil {
+		p.win = make(map[string]pixelWin)
+	}
+	if now.Sub(p.lastGC) >= pixelRateWindow {
+		for c, w := range p.win {
+			if now.Sub(w.start) >= pixelRateWindow {
+				delete(p.win, c)
+			}
+		}
+		p.lastGC = now
+	}
+	w, ok := p.win[client]
+	if !ok && len(p.win) >= pixelRateMaxClients {
+		return true
+	}
+	if !ok || now.Sub(w.start) >= pixelRateWindow {
+		w = pixelWin{start: now}
+	}
+	w.n++
+	p.win[client] = w
+	return w.n <= pixelRateBurst
+}
+
+func (p *pixelRate) reset() {
+	p.mu.Lock()
+	p.win, p.lastGC = nil, time.Time{}
+	p.mu.Unlock()
+}
+
 // servePixel answers GET /__cfm_verify?m=1: records the fetch under the
-// request's key and returns the GIF, never cached. A request without a key
+// request's key and returns the GIF, never cached; over the pixel's own
+// limit (pixelRate) a 429, recorded nowhere. A request without a key
 // is answered the same and recorded nowhere, so the response says nothing.
 // The URL is the same on every page (no token in it), so it adds one path to
 // the vhost's facet accounting, never one per page, and no secret reaches a
 // log.
 func servePixel(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	if addr := clientIP(r); addr != nil && !pixelRates.allow(ipkey.Client(addr.String()), now) {
+		w.Header().Set("Retry-After", strconv.Itoa(int(pixelRateWindow.Seconds())))
+		setNoStore(w.Header())
+		http.Error(w, "rate limited", http.StatusTooManyRequests)
+		return
+	}
 	if k, ip, ok := pixelRequestKey(r); ok {
-		challengePixels.mark(k, ip, time.Now(), pixelTTL())
+		challengePixels.mark(k, ip, now, pixelTTL())
 	}
 	w.Header().Set("Content-Type", "image/gif")
 	setNoStore(w.Header())
@@ -254,21 +322,36 @@ func isPixelRequest(r *http.Request) bool {
 	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Query().Has(pixelQueryKey)
 }
 
-// isPixelURI is isPixelRequest for a logged request (method + request URI):
-// a GET or HEAD of /__cfm_verify whose query carries the pixel's key, in any
-// position.
-// An empty method (a log without one) reads by the URI alone. The method
-// is matched in any case: every LogRec producer lower-cases it.
+// isPixelURI is isPixelRequest for a logged request's RAW method and request
+// URI, case-sensitive like the edge's `location = /__cfm_verify` and the
+// daemon: a GET or HEAD of /__cfm_verify whose query carries the pixel's
+// key, in any position. Never call it on a LogRec's lower-cased fields: a
+// /__CFM_VERIFY?M=1 goes to the origin, and must not read as the pixel.
 func isPixelURI(method, uri string) bool {
+	if method != http.MethodGet && method != http.MethodHead {
+		return false
+	}
 	path, q, ok := strings.Cut(uri, "?")
 	if !ok || path != verifyPath {
 		return false
 	}
-	if method != "" && !strings.EqualFold(method, http.MethodGet) && !strings.EqualFold(method, http.MethodHead) {
-		return false
-	}
 	v, _ := url.ParseQuery(q) // as r.URL.Query(): a bad pair is skipped
 	return v.Has(pixelQueryKey)
+}
+
+// isPixelLine reports an edge log line of the daemon's own pixel answer, from
+// the line's raw fields (before the parser lower-cases them): isPixelURI,
+// answered 200 with the GIF's body (body_bytes_sent: 43 for a GET, 0 for a
+// HEAD). Anything else on that URL (an origin answer when nothing at the edge
+// routed it, a refusal) is an ordinary request and is counted as one.
+func isPixelLine(method, uri string, status int, bytes int64) bool {
+	if status != http.StatusOK || !isPixelURI(method, uri) {
+		return false
+	}
+	if method == http.MethodHead {
+		return bytes == 0
+	}
+	return bytes == int64(len(pixelGIF))
 }
 
 // observePixelVoicesPow fills px, voices / voices_os and pow_khs at the verify
@@ -297,7 +380,11 @@ func (s *ChallengeSolve) observePixelVoicesPow(sig *humanitySignals, now time.Ti
 		}
 	}
 	if sig != nil && sig.VC != nil {
-		s.Voices = strconv.Itoa(*sig.VC)
+		// A 0 the page never saw load is no count: voices only when the
+		// list holds voices or finished loading (vl).
+		if *sig.VC > 0 || (sig.VL != nil && *sig.VL == 1) {
+			s.Voices = strconv.Itoa(*sig.VC)
+		}
 		if uaClaimsWindows(s.UA) || uaClaimsDesktopMac(s.UA) {
 			switch {
 			case *sig.VC > 0:

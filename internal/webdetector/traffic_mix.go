@@ -212,7 +212,7 @@ func tmOutcome(rec LogRec) int {
 	if strings.HasPrefix(rec.URI, "/__cfm_") {
 		// The challenge page's pixel (GET /__cfm_verify?m=1,
 		// challenge_v2_pixel.go) is the edge's own answer, not a challenge.
-		if isPixelURI(rec.Method, rec.URI) {
+		if rec.Pixel {
 			return tmOutOtherEdge
 		}
 		if strings.HasPrefix(rec.URI, "/__cfm_challenge") || strings.HasPrefix(rec.URI, "/__cfm_verify") {
@@ -263,7 +263,7 @@ func tmOutcome(rec LogRec) int {
 // a solve), 403 refuses it or asks it to confirm, which a person then clicks
 // through (a second verify, 303). Read them as answers, not exact verdicts.
 func tmVerifyOutcome(rec LogRec) int {
-	if !strings.HasPrefix(rec.URI, "/__cfm_verify") || isPixelURI(rec.Method, rec.URI) {
+	if !strings.HasPrefix(rec.URI, "/__cfm_verify") || rec.Pixel {
 		return -1 // the pixel's GET is no verify (whatever answered it)
 	}
 	switch rec.Status {
