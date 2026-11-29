@@ -46,6 +46,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `challenge.access.log` leaves it out, so it still holds verify POSTs and
   errors only. The edge's `access.cfm.log` carries one such GET per
   challenge page, so a count of verifies by URI there must filter on POST.
+  The traffic outcomes (cfm-admin) count any non-POST on `/__cfm_verify`
+  (the pixel, the daemon's 405 to a stray GET) as another edge answer,
+  no longer as a challenge or a verify answer.
 
 ## 2026.11.29
 

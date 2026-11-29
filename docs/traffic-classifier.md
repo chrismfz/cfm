@@ -1672,12 +1672,16 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       counts the GET as the edge's own answer, not a challenge, and the
       decision engine does not count the daemon's own 200 answer (no
       per-host / per-IP count, no vhost score input; it stays in the access
-      ring), decided from the log line's raw, case-sensitive fields, so a
-      `/__CFM_VERIFY?M=1` the edge sends to the origin stays an ordinary
-      request. The pixel has its own per-client limit (60 per 15 s, the
+      ring), decided from the edge socket line's raw, case-sensitive
+      fields, so a `/__CFM_VERIFY?M=1` the edge sends to the origin stays an
+      ordinary request for the engine (the traffic mix, which reads the
+      lower-cased line, labels any non-POST on the verify URL another edge
+      answer). The pixel has its own per-client limit (60 per 15 s, the
       page's budget, apart from the verify's; a new client past 65536
       tracked is refused): over it a 429, which the engine counts like
-      any request. Only the edge's socket line, a GET answered 200 with the
+      any request (so during a flood that fills the limiter, a real
+      visitor's refused pixel adds one 4xx to its IP and vhost). Only the
+      edge's socket line, a GET answered 200 with the
       GIF's 43 bytes, is marked: a file tailer may be an origin's log. A farm that
       pays its residential proxies by the byte blocks images. Present only
       when the page reports it carries the pixel (`pxv`). `px` is ABSENT

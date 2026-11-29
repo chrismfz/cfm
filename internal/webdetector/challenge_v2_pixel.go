@@ -160,11 +160,7 @@ func pixelRequestKey(r *http.Request) (k [16]byte, ip string, ok bool) {
 func (t *pixelTracker) mark(k [16]byte, ip string, now time.Time, ttl time.Duration) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.seen == nil {
-		t.seen = make(map[[16]byte]pixelEntry)
-		t.perIP = make(map[string]int)
-		t.cappedUntil = make(map[string]time.Time)
-	}
+	t.init()
 	if e, ok := t.seen[k]; ok {
 		e.exp = now.Add(ttl)
 		t.seen[k] = e
@@ -172,17 +168,7 @@ func (t *pixelTracker) mark(k [16]byte, ip string, now time.Time, ttl time.Durat
 	}
 	if len(t.seen) >= pixelMaxEntries || t.perIP[ip] >= pixelPerIPMax {
 		if now.Sub(t.lastSweep) >= pixelSweepGap {
-			for key, e := range t.seen {
-				if now.After(e.exp) {
-					t.drop(key, e)
-				}
-			}
-			for c, until := range t.cappedUntil {
-				if now.After(until) {
-					delete(t.cappedUntil, c)
-				}
-			}
-			t.lastSweep = now
+			t.sweep(now)
 		}
 		if len(t.seen) >= pixelMaxEntries {
 			t.fullUntil = now.Add(ttl)
@@ -197,8 +183,39 @@ func (t *pixelTracker) mark(k [16]byte, ip string, now time.Time, ttl time.Durat
 			return
 		}
 	}
+	// The cap counts the match key (ipkey.Client), not firewall.CountKey: a
+	// guarded /64's neighbours then read absent, never 0.
 	t.seen[k] = pixelEntry{exp: now.Add(ttl), ip: ip}
 	t.perIP[ip]++
+}
+
+// init makes each map on its own (t.mu held): capClient can run before the
+// first mark, and its caps must survive it.
+func (t *pixelTracker) init() {
+	if t.seen == nil {
+		t.seen = make(map[[16]byte]pixelEntry)
+	}
+	if t.perIP == nil {
+		t.perIP = make(map[string]int)
+	}
+	if t.cappedUntil == nil {
+		t.cappedUntil = make(map[string]time.Time)
+	}
+}
+
+// sweep drops expired marks and caps (t.mu held).
+func (t *pixelTracker) sweep(now time.Time) {
+	for key, e := range t.seen {
+		if now.After(e.exp) {
+			t.drop(key, e)
+		}
+	}
+	for c, until := range t.cappedUntil {
+		if now.After(until) {
+			delete(t.cappedUntil, c)
+		}
+	}
+	t.lastSweep = now
 }
 
 // capClient marks client as capped for ttl: a mark of theirs was refused
@@ -207,8 +224,13 @@ func (t *pixelTracker) mark(k [16]byte, ip string, now time.Time, ttl time.Durat
 func (t *pixelTracker) capClient(client string, now time.Time, ttl time.Duration) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.cappedUntil == nil {
-		t.cappedUntil = make(map[string]time.Time)
+	t.init()
+	if _, held := t.cappedUntil[client]; held {
+		t.cappedUntil[client] = now.Add(ttl) // a refresh: no growth
+		return
+	}
+	if len(t.cappedUntil) >= pixelMaxEntries && now.Sub(t.lastSweep) >= pixelSweepGap {
+		t.sweep(now) // a past refusal flood's stale caps must not blind px long after it
 	}
 	if len(t.cappedUntil) >= pixelMaxEntries {
 		t.fullUntil = now.Add(ttl) // too many to name: every miss reads unknown
@@ -273,7 +295,7 @@ type pixelWin struct {
 }
 
 const (
-	pixelRateWindow     = rlPageWindow // one pixel per page: the page's budget
+	pixelRateWindow     = rlPageWindow // the page's budget (its own window: not aligned with the page's)
 	pixelRateBurst      = rlPageBurst
 	pixelRateMaxClients = 65536
 )
@@ -314,7 +336,8 @@ func (p *pixelRate) reset() {
 
 // servePixel answers GET /__cfm_verify?m=1: records the fetch under the
 // request's key and returns the GIF, never cached; over the pixel's own
-// limit (pixelRate) a 429, recorded nowhere. A request without a key
+// limit (pixelRate) a 429, and the client is marked capped (its verify reads
+// px absent). A request without a key
 // is answered the same and recorded nowhere, so the response says nothing.
 // The URL is the same on every page (no token in it), so it adds one path to
 // the vhost's facet accounting, never one per page, and no secret reaches a

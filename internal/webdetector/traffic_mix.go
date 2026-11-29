@@ -214,7 +214,7 @@ func tmOutcome(rec LogRec) int {
 		// challenge_v2_pixel.go) is the edge's own answer, not a challenge.
 		// Any non-POST on the verify URL: the pixel (answered, or refused
 		// 429) or the daemon's 405, never a challenge.
-		if rec.Pixel || (strings.HasPrefix(rec.URI, "/__cfm_verify") && rec.Method != "" && !strings.EqualFold(rec.Method, "post")) {
+		if rec.Pixel || (isVerifyURI(rec.URI) && rec.Method != "" && !strings.EqualFold(rec.Method, "post")) {
 			return tmOutOtherEdge
 		}
 		if strings.HasPrefix(rec.URI, "/__cfm_challenge") || strings.HasPrefix(rec.URI, "/__cfm_verify") {
@@ -1375,4 +1375,10 @@ func (e *Engine) handleTrafficMix(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, trafficMix.SnapshotSorted(time.Now(), window, q.Get("host"), mergeWWW, atoi("hosts"), atoi("clients"), sortBy))
+}
+
+// isVerifyURI reports the verify's own URL (exact path, any query), as the
+// edge's `location = /__cfm_verify` routes it; a /__cfm_verifyX is not it.
+func isVerifyURI(uri string) bool {
+	return uri == verifyPath || strings.HasPrefix(uri, verifyPath+"?")
 }

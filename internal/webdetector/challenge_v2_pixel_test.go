@@ -234,7 +234,7 @@ func TestPixelVoicesPowReadings(t *testing.T) {
 	key[0] = 42
 	challengePixels.mark(key, "203.0.113.5", now, time.Minute)
 
-	s := ChallengeSolve{HumanityScored: true, UA: pixelTestUA, Diff: 16, SolveMS: 2048, pxKey: key, pxKeyOK: true}
+	s := ChallengeSolve{HumanityScored: true, UA: pixelTestUA, Diff: 16, SolveMS: 2048, pxKey: key, pxClient: "203.0.113.5", pxKeyOK: true}
 	s.observePixelVoicesPow(parseHumanityBody([]byte(`{"v":1,"pxv":1,"vc":0,"vl":1}`)), now)
 	if got := s.PixelSuffix(); got != " px=1 voices=0 voices_os=mismatch pow_khs=32" {
 		t.Fatalf("suffix: %q", got)
@@ -645,5 +645,62 @@ func TestServePixel_OwnRateLimit(t *testing.T) {
 	}
 	if !q.allow("new", now.Add(pixelRateWindow+time.Second)) || len(q.win) != 1 {
 		t.Fatalf("the GC did not free the expired windows: %d left", len(q.win))
+	}
+}
+
+// A refusal flood's stale caps are swept on the next refusal, so they do not
+// blind px node-wide long after it.
+func TestPixelTracker_CapClientSweeps(t *testing.T) {
+	var p pixelTracker
+	now := time.Now()
+	for i := 0; i < pixelMaxEntries; i++ {
+		p.capClient(strconv.Itoa(i), now, time.Minute)
+	}
+	later := now.Add(2 * time.Minute)
+	p.capClient("late", later, time.Minute)
+	if later.Before(p.fullUntil) || len(p.cappedUntil) != 1 {
+		t.Fatalf("stale caps kept: %d, fullUntil set=%v", len(p.cappedUntil), later.Before(p.fullUntil))
+	}
+}
+
+// A cap set before the first mark survives it (a fresh process whose first
+// pixel was refused); a refresh of a held cap works at capacity; a full cap
+// map falls back to unknown for everyone.
+func TestPixelTracker_CapBeforeFirstMarkAndCapacity(t *testing.T) {
+	var p pixelTracker
+	now := time.Now()
+	var x, y [16]byte
+	x[0], y[0] = 1, 2
+	p.capClient("x", now, time.Minute)
+	p.mark(y, "y", now, time.Minute)
+	if _, known := p.fetched(x, "x", now); known {
+		t.Fatal("the first mark wiped an earlier cap")
+	}
+	var q pixelTracker
+	for i := 0; i < pixelMaxEntries; i++ {
+		q.capClient(strconv.Itoa(i), now, time.Minute)
+	}
+	q.capClient("0", now.Add(time.Second), time.Hour) // a refresh at capacity
+	if !q.cappedUntil["0"].Equal(now.Add(time.Second).Add(time.Hour)) || !q.fullUntil.IsZero() {
+		t.Fatal("a held cap's refresh at capacity")
+	}
+	q.capClient("new", now.Add(time.Second), time.Minute) // within the sweep gap: full
+	if _, known := q.fetched(y, "anyone", now.Add(2*time.Second)); known {
+		t.Fatal("a full cap map does not read unknown")
+	}
+}
+
+// The 429's cap covers the verify's client key: an IPv6 /64 refused from one
+// address reads absent from another address of it.
+func TestServePixel_RefusalCapsTheV6Client(t *testing.T) {
+	challengePixels.reset()
+	pixelRates.reset()
+	t.Cleanup(func() { challengePixels.reset(); pixelRates.reset() })
+	for i := 0; i <= pixelRateBurst; i++ {
+		servePixel(httptest.NewRecorder(), pixelReq(http.MethodGet, "/__cfm_verify?m=1", "2001:db8:7:7::1", "c"))
+	}
+	k, client, _ := pixelRequestKey(pixelReq(http.MethodPost, "/__cfm_verify?next=/", "2001:db8:7:7::99", "other"))
+	if g, known := challengePixels.fetched(k, client, time.Now()); g || known {
+		t.Fatalf("a refused /64's other address: got=%v known=%v (client %q)", g, known, client)
 	}
 }
