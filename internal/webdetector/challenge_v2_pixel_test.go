@@ -339,7 +339,8 @@ func TestVerify_PixelEndToEnd(t *testing.T) {
 	if resp := get("?m=1"); resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/gif" {
 		t.Fatalf("pixel: status %d type %q", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
-	if k, ip, _ := pixelRequestKey(pixelReq(http.MethodPost, "/", "203.0.113.44", "pagecookie")); func() bool { g, _ := challengePixels.fetched(k, ip, time.Now()); return g }() == false {
+	pk, pip, _ := pixelRequestKey(pixelReq(http.MethodPost, "/", "203.0.113.44", "pagecookie"))
+	if g, _ := challengePixels.fetched(pk, pip, time.Now()); !g {
 		t.Fatal("the server did not record the pixel under the page's key")
 	}
 	if resp := get("?next=/"); resp.StatusCode != http.StatusMethodNotAllowed {
@@ -451,7 +452,9 @@ func TestPixelReadings_WiringAndBounds(t *testing.T) {
 }
 
 // The page posts its solve without waiting for the pixel: a wait would land
-// in solve_ms and move the score's fast tell (challenge_score.go).
+// in solve_ms and move the score's fast tell (challenge_score.go). It
+// matches the page's source text on purpose: a reformat of those two lines
+// must re-check that nothing runs between the solve and the POST.
 func TestChallengePage_NoPixelWaitBeforeThePost(t *testing.T) {
 	page := fmt.Sprintf(challengeHTML(), "h.example", `"t"`, `"p"`, `"/"`, 1)
 	if !strings.Contains(page, "var sol = await solvePow();\n      send(sol, '', false);") {

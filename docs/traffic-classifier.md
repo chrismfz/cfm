@@ -1669,7 +1669,9 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       `solve_ms` and move the challenge score's fast tell); it reports the
       image as it saw it at the POST (`px_end=load|error|pending`, a later
       load or error overwriting it on a confirm re-post). The traffic mix
-      counts the GET as the edge's own answer, not a challenge. A farm that
+      counts the GET as the edge's own answer, not a challenge, and the
+      decision engine does not count it at all (no per-host / per-IP
+      count, no vhost score input; it stays in the access ring). A farm that
       pays its residential proxies by the byte blocks images. Present only
       when the page reports it carries the pixel (`pxv`). `px` is ABSENT
       (never 0) whenever the fetch is unknown:

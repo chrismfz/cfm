@@ -187,7 +187,7 @@ func (t *pixelTracker) mark(k [16]byte, ip string, now time.Time, ttl time.Durat
 		if t.perIP[ip] >= pixelPerIPMax {
 			// A client is capped only while it holds pixelPerIPMax entries
 			// (live, or expired and not yet swept: absent a little longer,
-			// never 0), so at most pixelMaxEntries/pixelPerIPMax are capped
+			// never 0), so about pixelMaxEntries/pixelPerIPMax are capped
 			// per ttl; the sweep drops the expired ones.
 			t.cappedUntil[ip] = now.Add(ttl)
 			return
