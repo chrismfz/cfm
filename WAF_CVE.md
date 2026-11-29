@@ -36,7 +36,7 @@ keeps the rest.)
 - **Grouping:** `Group = id / 100`, and `wafRuleGroupNames[100] = "cve"`.
   `TestWAFRuleIDs_GroupingDigits` accepts ids in `10000–99999` **but also
   requires the group to be in `wafRuleGroupNames`, which only has `100`** — so
-  as the code stands only `10000–10099` pass. The next free id is `10034`; an
+  as the code stands only `10000–10099` pass. The next free id is `10036`; an
   id `>= 10100` needs a `wafRuleGroupNames` change first.
 - **`rule_log4shell` (id `328`)** predates the band, keeps its legacy id and
   also reports the `WAF_CVE` family (default `challenge_v2`, so its hits never
@@ -84,7 +84,7 @@ get the reason format right.
   (`wafSecurityRuleOverrides`), which reaches configs that predate the rule;
   an operator's `RULE_<id>` in `detectors.conf` still wins. Mention the hold
   in the `[waf_security]` comment block of `configs/detectors.conf`. Held
-  today: **10020, 10022, 10026, 10028, 10034**.
+  today: **10020, 10022, 10026, 10028**.
 - **A held block rule runs late in `check()`.** The first block hit owns the
   headline `record()` and `goto done` ends evaluation, so a held rule placed
   early would take the ban from an armed rule on the same request. Held CVE
@@ -150,7 +150,7 @@ Every rule below ships at edge default **`block`** (Lua `CFG` and Go
 | 10031 | `rule_cve_php_fpm_smuggle` | CVE-2026-129289 | PHP core (FPM / LSAPI) | a FastCGI BEGIN_REQUEST + PARAMS record (`FCGI_BEGIN_REQUEST`) or a length-prefixed SCRIPT_FILENAME / PATH_TRANSLATED / PHP_ADMIN_VALUE / REMOTE_ADDR (`FCGI_PARAMS`) in a POST body | held (block since 2026-11-28) |
 | 10032 | `rule_cve_php_oversized_auth` | CVE-2026-129496 | PHP core (ext/date) | an Authorization header line over nginx's default 8 KB buffer (`BASIC_OVERSIZE` blocks; `OVERSIZE`, any other scheme, stays logonly; `:len=N`) | held (block since 2026-11-28) |
 | 10033 | `rule_cve_php_multipart_desync` | CVE-2026-129289 (first leg) | PHP core | a multipart POST that leaves bytes PHP never reads (`GARBLED_STOP` / `BOUNDARY_TOO_LARGE` block; `GARBLED_STOP_SMALL` / `NO_BOUNDARY` stay logonly) | held (block since 2026-11-28) |
-| 10034 | `rule_cve_wp_rocket_beacon` | CVE-2026-125812 | WP Rocket < 3.24.2 | `POST` `action=rocket_beacon` (admin-ajax.php, any path) whose `results` JSON has a `preconnect_external_domain` entry that is not a bare origin (`NON_ORIGIN`), or a cut body that is not a real beacon's shape (`OVERSIZE`) | **held** (watch from 2026-11-28) |
+| 10034 | `rule_cve_wp_rocket_beacon` | CVE-2026-125812 | WP Rocket < 3.24.2 | `POST` `action=rocket_beacon` (admin-ajax.php, any path) whose `results` JSON has a `preconnect_external_domain` entry that is not a bare origin (`NON_ORIGIN`), a `preload_fonts` entry naming googleapis.com (`PRELOAD_FONTS`), or a cut body that is not a real beacon's shape (`OVERSIZE`) | armed (since 2026-11-29) |
 | 10035 | `rule_cve_wp_rocket_beacon_unseen` | CVE-2026-125812 | WP Rocket | beacon JSON the edge could not decode (`UNPARSED`), or a body cut inside `results` (`OVERSIZE_RESULTS`) | **logonly** |
 
 Lua tests: `scripts/tests/cfm_waf_cve_<slug>_test.lua` per product (plus
@@ -417,10 +417,18 @@ tested in the `php_upload_progress` files, 10029 in
   the last), a field the beacon never sends, a short field over 4 KB, or no
   body at all. Residuals, both seen in review:
   padding sent BEFORE `action` hides the action (nothing to key on), and
-  padding inside `results` looks like the real large beacon. Edge 403, autoblock held
-  per rule (`RULE_10034 = 0`) for a 2–3 day watch; `RULE_10034 = 1` in a
-  node's `[waf_security]` arms it there, and dropping `HoldAutoblock` (Go)
-  makes that the default once the hits read as attacks only. Keyed on the
+  padding inside `results` looks like the real large beacon.
+  `PRELOAD_FONTS`: `preload_fonts` is stored the same way (`sanitize_url()`
+  only, unchanged in 3.24.2) and printed as a font preload head item, which
+  Host Fonts Locally (`rewrite_fonts_in_head`, over every head item) took for
+  a Google Fonts stylesheet when it held `//fonts.googleapis.com/css`
+  anywhere (3.24.1's unanchored `is_google_font_url`). Seen in the wild on
+  mars 2026-11-28 with the preconnect payload in both lists. The browser
+  reports font files (fonts.gstatic.com or the site's own), so an entry
+  naming googleapis.com is refused. Held for a 34 h watch (2026-11-28 to
+  -29: 18 blocks, all from one datacenter IP, no false positive; 10035 saw
+  only Meta's and Baidu's renderers on a gallery page), then armed (6 h
+  ban); it runs after the armed block families and before the held rules. Keyed on the
   fields, not the path (a security plugin can rename admin-ajax.php), like
   10018; a renamed path off cfm.lua's body read list gets its body in the
   burn-in pass, so 10034 is in `BURNIN_ENFORCE_IDS` and runs early there. admin-ajax.php bodies are read (up to `waf_body_max_len`) by Step 2,

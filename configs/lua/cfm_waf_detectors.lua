@@ -6577,27 +6577,48 @@ do
   end
   _M._rocket_json = rocket_json  -- tests
 
-  -- The first non-origin preconnect entry of one `results` text, false when
+  -- preload_fonts (rule 10034 PRELOAD_FONTS): PreloadFonts\AJAX\Controller
+  -- stores each entry through sanitize_url() only (unchanged in 3.24.2) and
+  -- the page prints it as a <link rel="preload" as="font"> head item, which
+  -- Host Fonts Locally (rewrite_fonts_in_head, over every head item) took for
+  -- a Google Fonts stylesheet whenever it held `//fonts.googleapis.com/css`
+  -- ANYWHERE (3.24.1's unanchored is_google_font_url) and fetched it from the
+  -- attacker's host. Seen in the wild with the preconnect payload
+  -- (`https://<ip>.nip.io//fonts.googleapis.com/css2/u.woff2`, mars,
+  -- 2026-11-28). The browser reports font FILES (fonts.gstatic.com or the
+  -- site's own), never a googleapis.com URL, so any entry naming
+  -- googleapis.com is refused (wider than the old matcher's `/css`, on
+  -- purpose: no legitimate entry names that host at all).
+  local function rocket_bad_font(v)
+    return lower(v):find("googleapis.com", 1, true) ~= nil
+  end
+
+  -- The first bad entry of one `results` text and its tag (NON_ORIGIN for
+  -- preconnect_external_domain, PRELOAD_FONTS for preload_fonts), false when
   -- there is none, nil when the text is not JSON PHP would decode into an
-  -- object. add_data() iterates `(array) $results->preconnect_external_domain`:
-  -- a string is one entry, an array or an object its values; a non-string
-  -- entry is no URL (a number casts to digits, an array is a TypeError).
+  -- object. add_data() iterates `(array) $results-><key>`: a string is one
+  -- entry, an array or an object its values; a non-string entry is no URL (a
+  -- number casts to digits, an array is a TypeError).
+  local ROCKET_LISTS = {
+    preconnect_external_domain = { tag = "NON_ORIGIN",
+                                   bad = function(v) return not rocket_is_origin(v) end },
+    preload_fonts              = { tag = "PRELOAD_FONTS", bad = rocket_bad_font },
+  }
   local function rocket_bad_preconnect(text)
     local doc = rocket_json(text)
     if type(doc) ~= "table" then return nil end
     if not doc.obj then return false end  -- `$results->…` on a non-object is null
-    local function bad(v)
-      return type(v) == "string" and not rocket_is_origin(v)
-    end
     for _, kv in ipairs(doc) do
-      if kv[1] == "preconnect_external_domain" then
+      local list = ROCKET_LISTS[kv[1]]
+      if list then
+        local function bad(v) return type(v) == "string" and list.bad(v) end
         local v = kv[2]
         if type(v) == "string" then
-          if bad(v) then return v end
+          if bad(v) then return v, list.tag end
         elseif type(v) == "table" and v.lit == nil and v.num == nil then
           for _, e in ipairs(v) do
             local ev = v.obj and e[2] or e
-            if bad(ev) then return ev end
+            if bad(ev) then return ev, list.tag end
           end
         end
       end
@@ -6700,9 +6721,9 @@ do
     local t = f.results
     for _, v in ipairs(t or {}) do
       v = v:gsub("\r", "")
-      local r = rocket_bad_preconnect(v)
-      if r then return "NON_ORIGIN", "exploit" end
-      if r == nil and lower(v):find("preconnect", 1, true) then unparsed = true end
+      local r, rtag = rocket_bad_preconnect(v)
+      if r then return rtag, "exploit" end
+      if r == nil and (lower(v):find("preconnect", 1, true) or lower(v):find("preload", 1, true)) then unparsed = true end
       if r == nil and v:find("\\u", 1, true) then unparsed = true end
     end
     if body_was_cut(body or "", headers) then return rocket_cut_tag(method, body or "", headers) end

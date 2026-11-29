@@ -168,6 +168,21 @@ fires(post(AJAX, "", "action%00x=rocket_beacon&results=" .. urlenc('{"preconnect
 fires(post(AJAX, "", "action=rocket_beacon&results=" .. urlenc(' \n{ "preconnect_external_domain" : [ "http://e.example/x.php" ] } ')),
       "JSON whitespace around the document", NON, 10034)
 
+-- ═══ Rule 10034 — PRELOAD_FONTS ═════════════════════════════════════════════
+local PF = "WAF_CVE:CVE_2026_125812:WP_ROCKET:PRELOAD_FONTS"
+clean(beacon('{"preload_fonts":["https://fonts.gstatic.com/s/inter/v13/UcC73FwrK3iLTeHuS_fvQtMwCp50KnMa1ZL7.woff2","/wp-content/themes/t/fonts/x.woff2","https://shop.example.gr/wp-content/uploads/fonts/a.ttf"],"preconnect_external_domain":["https://fonts.gstatic.com"]}'),
+      "legitimate preload_fonts (gstatic, theme and uploads font files)")
+fires(beacon('{"preload_fonts":["https://152.89.170.194.nip.io//fonts.googleapis.com/css2/u.woff2"]}'),
+      "the in-the-wild preload_fonts payload, alone (no preconnect list)", PF, 10034)
+fires(beacon('{"preload_fonts":"https://x.trycloudflare.com/?//FONTS.GOOGLEAPIS.COM/css?family=a"}', "ue"),
+      "a single string, upper case, urlencoded", PF, 10034)
+fires(beacon('{"preload_fonts":{"a":"https:\\/\\/e.example\\/\\/fonts.googleapis\\u002ecom\\/css2\\/x.woff2"}}'),
+      "an object of entries written with JSON escapes", PF, 10034)
+fires(beacon('{"preload_fonts":[],"preload_fonts":["//fonts.googleapis.com/css?family=x"]}'),
+      "duplicate key, the last one carries it", PF, 10034)
+fires(beacon('{"preload_fonts":["https://152.89.170.194.nip.io//fonts.googleapis.com/css2/u.woff2"],"preconnect_external_domain":["https://152.89.170.194.nip.io//fonts.googleapis.com/css2/u.woff2"]}'),
+      "both lists (the mars request), first bad list in document order wins", PF, 10034)
+
 -- ═══ Cut bodies (10034 OVERSIZE / 10035 OVERSIZE_RESULTS) and UNPARSED ═══════
 fires(beacon('{"preconnect_external_domain":["http://e.example/x.php"]'),
       "truncated JSON naming preconnect", UNPARSED, 10035, "logonly")
