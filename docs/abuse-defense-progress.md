@@ -24,10 +24,15 @@
 
 ## 2. Current picture (update on every read)
 
-*As of 2026-11-24 (read 8).*
+*As of 2026-11-29 (read 8 of 2026-11-24, plus the interim reads of
+2026-11-28/29: entry 2026-11-29).*
 
-- **Fleet version:** the 8 web nodes run `2026.11.23`, all of them on the
-  cfm-edge engine (nginx 1.31.9). The 5 nodes without an edge serve no
+- **Fleet version:** the 7 web nodes read on 2026-11-29 run `2026.11.29`
+  (#1857 deployed that day), all of them on the cfm-edge engine (nginx
+  1.31.9). The 5 nodes without an edge were not re-read; as of read 8 they
+  serve no challenge.
+- **Read 8's version line** (2026-11-24): the 8 web nodes ran `2026.11.23`,
+  all of them on the cfm-edge engine (nginx 1.31.9). The 5 nodes without an edge serve no
   challenge: saf runs `2026.10.21`, watchdog `2026.11.16`, avglb
   `2026.11.17`, 3deers `2026.11.18`, mymail `2026.11.22`.
 - **Live since release 2026.09.29** (deployed 2026-09-29/30):
@@ -91,6 +96,17 @@
     and the `vhost_config` list read by the tier resolver itself
     (2026.11.18);
   - IPv6 clients counted by their /64 (2026.11.20).
+
+  Releases 2026.11.24 to 2026.11.29 added, in this area:
+  - `CHALLENGE_V2_ALL` on by default (2026-11-25, "v2 everywhere");
+  - S3, `signal=would_enter_under_attack` (#1852);
+  - the corpus readings `ua_lag` / `dev_nets` (#1853);
+  - Signal P, `signal=post_solve` (#1854);
+  - the key-only confirm shadow, `v2_confirm_shadow` (#1855);
+  - the consistency readings `ua_ch` / `tz_cc` / `lang_hdr` / `scr`, and the
+    verify body cap at 2 KB (#1856);
+  - the `mac_sw` tell (+20), `engine_lie`, `scr_shape` and the canvas / font
+    readings (#1857, deployed 2026-11-29 ~13:40 Athens).
 - **What bites today:** operator-armed fingerprint / country-ASN policies
   from cfm-web (still no `v2=geo` line in read 3's week), the WAF challenge
   tier at `challenge_v2`, manual vhost v2 tiers, the automatic vhost
@@ -229,12 +245,18 @@ week missed is a week lost on virgo and speedhost.
 | Confirm fallback clicks | `result=v2_confirm … confirm=fallback` (asks) vs solves with `v2_rescued=confirm` (clicks), web and `scope=panel:*` | #1809, #1811 | Day one: 3 asks, 0 clicks. Widen `CHALLENGE_V2_FALLBACK` from `audience` to `all` only when the clicks' trajectory readings say a farm does not script them |
 | Fingerprints that are populations | per fingerprint: GR/CY residential solves with real input vs farm-shaped solves | 2026-11-26 | `9e4a75d5` is on dozens of ordinary GR Chrome/Edge-on-Windows panel logins; `c28caa00` on GR residential webmail users solving 3-4 times. Neither is a farm by fingerprint alone: measure both before any cfm-web `deny` |
 | Farm passes with real browsers (2026-11-28, www.mathematica.gr: a DE residential pool, `c28caa00`, hs 0, no input) | `abuse_shadow` raw lines `signal=would_enter_under_attack` (S3) and `signal=post_solve` (Signal P: pages / distinct / assets / referer / lifetime after each solve); `ua_lag=` / `dev_nets=` on solve and reject lines; the confirm step's `v2_confirm` asks vs `v2_confirm=clicked` solves under `attack on` | #1852, #1853, Signal P PR | A visit shape (post_solve) plus `ua_lag` / `dev_nets` that separates farm solves from readers on several vhosts and reads → a pattern-based confirm trigger instead of the GR/CY audience. First `attack on` trial (5 vhosts, 3h): 497 asked, 3 clicked, no GR/CY asked |
+| Consistency readings (2026-11-28/29) | solve / reject lines: `ua_ch` (`none`, `engine_lie`), `tz_cc`, `lang_hdr`, `scr` / `scr_shape`, `cvh` / `cv_nets`, `cvw`, `fnt` / `fnt_os`; humans = GR/CY with real input | #1856, #1857 | A reading with ~0 human hits and a wide farm share, stable across reads → a tell candidate (still under D5b: never alone). Read 2026-11-29: `ua_ch=none` 0/110 humans, `lang_hdr=mismatch` 1/110 |
+| `mac_sw` (+20) | `tells=` containing `mac_sw` by result; GR/CY with real input among its rejects | #1857 | Any GR/CY human rejected with it and no other opener → retune or the kill switch (`CHALLENGE_V2_HW_TELLS`) |
 
 ### Open items (waiting on time or data)
 
 Kept here so a later session finds them; strike one when it is done or decided.
 
-- **Audience floor S1** (`docs/targeted-challenge-design.md` §3): the shadow tag `aud=in|out|dc` and a per-vhost estimate; S2 decided on its read.
+- **Audience floor S1** (`docs/targeted-challenge-design.md` §3): the shadow tag `aud=in|out|dc` and a per-vhost estimate; S2 decided on its read. Since 2026-11-29 also S3's prerequisite: a per-vhost audience, so `CONFIRM=auto` never treats `gastronom.hk` or `webmail.*` visitors as foreign.
+- **`CHALLENGE_V2_CONFIRM=auto` from S3**: after the 2026-12-01 read (master plan, "Decisions 2026-11-28/29").
+- **Key-only as input**: shadow until a normal-traffic read shows `v2_confirm_shadow=key_only` farm-only.
+- **v1 retirement**: its own PR, after `CHALLENGE_V2_ALL`'s week of data.
+- **Cluster ledger shadow**: design after the 2026-12-01 read; a doctrine decision on the fingerprint invariant before any enforcement.
 - **PR C**: remove the grain / mark / note / tier-pin machinery `v2=all` made redundant, after ~a week of `v2=all` data and the fleet check of CLAUDE.md §9.
 - **`verify_fcrdns` on a vhost-wide challenge**: a `ptr=… verify_fcrdns=1` exclude rule never lifts one at the edge (`MatchNoDNS` skips it). The goodbot registry covers Google / Bing / Meta; ahrefs, semrush and googlezip.net are covered only on per-IP challenges. Decide when a vhost challenge first hits one.
 - **Inline PTR in the per-IP emits' `isExcluded`** (closed draft chrismfz/cfm#1818): bounded-budget design ready; reopen only if `webdetector run timeout` returns with that stack (0 since #1813).
@@ -294,6 +316,63 @@ Kept here so a later session finds them; strike one when it is done or decided.
   `hc` before calling a reject human.
 
 ## 6. Entries
+
+### 2026-11-29 — interim reads (the `attack on` confirm trials and the consistency readings)
+
+Not a weekly read. These are the 2026-11-28/29 reads that led to the master
+plan's "Decisions 2026-11-28/29".
+
+- **The confirm trials** (`attack on` for 3h on 5 vhosts, read before
+  19:00 and after the overrides expired at 00:23-00:28):
+
+  | vhost | foreign solves/h during | after expiry |
+  |---|---|---|
+  | www.mathematica.gr | 0.3 (62 asks/h) | 460 |
+  | vitolighting.com | 0.3 | 7 |
+  | kialasiatrika.gr | 0 | 21 |
+  | somabed.gr | 0 | 65 |
+  | vagoneto.gr | 15, all of them `key_only` | 74 |
+
+  - Of 899 asks on mathematica, 897 never clicked.
+  - No GR/CY visitor was asked; GR/CY solves went on through the trial.
+  - The vagoneto farm adapted within an hour by sending one key event: 44
+    of 44 passes were `ptr:0 tch:0 key:1 mv:0`, with `dev_nets` 57+ and a
+    visit of 2 pages with no referer and 4xx answers (post_solve).
+- **S3:** in the same window it fired on the trial vhosts (mathematica,
+  vitolighting) and on others with the same shape (imeldebags.gr,
+  naturehealth.gr, somabed.gr). It also fired on `gastronom.hk` and on
+  `webmail.*` hosts. That is the reason for the per-vhost audience
+  prerequisite.
+- **imeldebags.gr** (WooCommerce, orion):
+  - two farm waves: `95070673` 2026-11-06..16, ~740 IPs; then `c28caa00`
+    from 11-21;
+  - its requests crawl cart links (`?remove_item=`, `/cart/page/N`);
+  - a traffic-rule candidate, which is the operator's decision.
+- **Consistency readings** (#1856), read 2026-11-29 13:00:
+  - **The populations:**
+    - "humans" were ~110 GR/CY solves with real input (a night, so a small
+      sample);
+    - "farm-shaped" were `c28caa00` / `95070673` solves with no input. That
+      population includes some real GR Android visitors, so it is mixed.
+
+  | Reading | Humans | Farm-shaped |
+  |---|---|---|
+  | `ua_ch=none` | 0 / 110 | hundreds per node (mars 589, titan 428) |
+  | `lang_hdr=mismatch` | 1 / 110 | 54 % on orion, ~0 elsewhere |
+  | `tz_cc=mismatch` | 5 / 110 | 34-98 % per node |
+  | `ua_ch=mismatch` | 0 | rare (~30 fleet-wide): the farm spoofs the hints with the UA |
+
+  - rigel: 8 053 of 8 103 farm-shaped solves were `1920x1080` with
+    nothing reserved for a taskbar.
+  - mars / earth / titan: an "iPhone" `375x812` whose screen, available
+    screen and window are equal, mostly with another country's time zone.
+  - `hs=-`: 0.1 %.
+  - The gap found: a CriOS farm read `ua_ch=match`, which led to
+    `engine_lie` (#1857).
+- **`mac_sw` sizing** (from the operator's other session, re-counted on
+  rigel, orion and mars): 1 724 + 482 + 57 passes at hs 90, no input, Mac UA
+  + software renderer, none from GR/CY. The 38 passes with real input score
+  80 with the tell and still pass.
 
 ### 2026-11-24 — read 8 (window: 2026-11-17 09:05 to 2026-11-24 09:05 Athens, 7 days)
 
