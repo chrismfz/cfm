@@ -300,7 +300,9 @@ Kept here so a later session finds them; strike one when it is done or decided.
   - Pool trajectory percentiles from per-node 5 % quantiles.
   - `would_v2` lives in the abuse_shadow log (`signal=humanity
     verdict=would_v2`), not in the challenges log.
-  - `challenge.access.log` records only `/__cfm_verify` POSTs.
+  - `challenge.access.log` records `/__cfm_verify` POSTs and, since
+    2026-11-29, one `GET /__cfm_verify?px=1` per challenge page (the
+    pixel): count verifies by `POST`.
   - `access.cfm.log` records challenged and blocked requests, not passes.
   - `post_resume_applied` is logged at INFO, below the edge's error_log
     level, so a replay is not countable.

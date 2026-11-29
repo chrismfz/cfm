@@ -1656,15 +1656,21 @@ burn-in and FP triage with no new plumbing and no logrotate change:
 
   - The pixel, the voices and the PoW rate (2026-11-29,
     `challenge_v2_pixel.go`):
-    - `px=1|0`: whether the page's 1x1 image (`GET /__cfm_verify?px=<the
-      page's PoW token>`, answered by the challenge server before any
-      verify logic, no-store) was fetched before the verify. A farm that
+    - `px=1|0`: whether the page's 1x1 image (`GET /__cfm_verify?px=1`,
+      the same URL on every page, answered by the challenge server before
+      any verify logic, no-store) was fetched before the verify. The fetch
+      is keyed on the page's `cfm_chal` cookie, the UA and the address, and
+      one address holds at most 16 marks, so a flood cannot crowd other
+      clients' out. The traffic mix counts it as the edge's own answer,
+      not a challenge. A farm that
       pays its residential proxies by the byte blocks images. Present only
       when the page reports it carries the pixel (`pxv`). A farm that
       learns it can fetch one 43-byte image on purpose.
-    - `voices=N` and `voices_os=match|mismatch`: the
+    - `voices=N` and `voices_os=match|mismatch|unknown`: the
       `speechSynthesis.getVoices()` count at POST time, and for a Windows
-      or desktop-Mac UA whether it is non-zero. The voices are part of the
+      or desktop-Mac UA whether it is non-zero: `mismatch` only when the
+      page saw the list finish loading (`vl`) and it was empty, `unknown`
+      when it never saw it load (Chrome fills it asynchronously). The voices are part of the
       OS, so a Windows VM or an RDP session has them; a headless Linux or a
       container has none. A browser that has not loaded its list yet reads
       0. Media-device counts were considered and left out: an RDP / VDI /
@@ -1672,7 +1678,8 @@ burn-in and FP triage with no new plumbing and no logrotate change:
     - `pow_khs=N`: `2^diff / solve_ms`, the PoW's apparent rate in kH/s.
       One solve's attempts are random, so it is a population reading: many
       browser instances on one box solve slower than the cores (`hc`) they
-      claim explain.
+      claim explain. The time includes the page load, and a hidden tab
+      (`hid:1`) is throttled: read it with both.
 
   The page strings are re-bounded and charset-checked at the parse choke
   point. The verify body cap is 2 KB since then: the worst-case report with

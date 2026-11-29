@@ -210,6 +210,11 @@ func (o *tmOut) add(x tmOut) {
 // (titan, 2026-11-25: 15,299 challenge pages in ~45 minutes).
 func tmOutcome(rec LogRec) int {
 	if strings.HasPrefix(rec.URI, "/__cfm_") {
+		// The challenge page's pixel (GET /__cfm_verify?px=1,
+		// challenge_v2_pixel.go) is the edge's own answer, not a challenge.
+		if strings.HasPrefix(rec.URI, "/__cfm_verify?px=") {
+			return tmOutOtherEdge
+		}
 		if strings.HasPrefix(rec.URI, "/__cfm_challenge") || strings.HasPrefix(rec.URI, "/__cfm_verify") {
 			return tmOutChallenge
 		}

@@ -254,6 +254,7 @@ type humanitySignals struct {
 	// is speechSynthesis.getVoices()'s count at POST time. Scored by NOTHING.
 	PXV *int `json:"pxv"`
 	VC  *int `json:"vc"`
+	VL  *int `json:"vl"` // 1 once the voices list finished loading (voiceschanged, or a non-empty list)
 }
 
 // Bounds for the retained readings. These exist for DIGIT SANITY only — a

@@ -19,9 +19,11 @@ import (
 //     them. Present only when the page reports it carries the pixel (pxv),
 //     so a page served before the release never reads as px=0. Honest
 //     limit: a farm that learns it fetches one 43-byte image on purpose.
-//   - voices=N and voices_os=match|mismatch: speechSynthesis.getVoices()'s
-//     count at POST time, and, for a Windows or desktop-Mac UA, whether it
-//     is non-zero. The voices are part of the OS (SAPI on Windows, the
+//   - voices=N and voices_os=match|mismatch|unknown: speechSynthesis.
+//     getVoices()'s count at POST time, and, for a Windows or desktop-Mac
+//     UA, whether it is non-zero: mismatch only when the page saw the list
+//     finish loading (vl) and it was empty, unknown when it never saw it
+//     load. The voices are part of the OS (SAPI on Windows, the
 //     system voices on macOS), so a Windows VM or an RDP session has them
 //     too; a headless Linux or a container has none. A browser that has not
 //     finished loading its list reads 0: a population, never a verdict.
@@ -29,7 +31,9 @@ import (
 //     expected attempts over the time from the page's token to the
 //     verify). One solve's attempts are random, so it is a population
 //     reading: many browser instances on one box solve slower than the
-//     cores they claim (hc) explain. Absent without a solve time.
+//     cores they claim (hc) explain. The time includes the page load, and
+//     a hidden tab (hid:1 in sig=) is throttled, so read it with both.
+//     Absent without a solve time.
 //
 // Log lines only: not in the history payload, not in sig=.
 
@@ -47,84 +51,113 @@ var pixelGIF = []byte{
 	0x01, 0x00, 0x01, 0x00, 0x00, 0x02, 0x02, 0x44, 0x01, 0x00, 0x3b,
 }
 
-// pixelTracker remembers which PoW tokens' pixels were fetched, by a hash of
-// the token, for the token's lifetime, under one budget.
+// pixelTracker remembers whose pixel was fetched: a hash of the page's
+// cfm_chal cookie, the UA and the client address (pixelRequestKey; the
+// verify asks with the same three), kept for pixelTTL, under one budget and
+// a per-address cap, so one client flooding the endpoint holds at most
+// pixelPerIPMax entries and cannot crowd everyone else's out.
 type pixelTracker struct {
 	mu        sync.Mutex
-	seen      map[[16]byte]time.Time
+	seen      map[[16]byte]pixelEntry
+	perIP     map[string]int
 	lastSweep time.Time
 }
 
+type pixelEntry struct {
+	exp time.Time
+	ip  string
+}
+
+const pixelPerIPMax = 16
+
 var challengePixels pixelTracker
 
-func pixelKey(tok string) [16]byte {
-	sum := sha256.Sum256([]byte(tok))
-	var k [16]byte
+// pixelTTL is how long a fetch is remembered: the PoW token's life, or the
+// confirm step's if longer (a confirm re-post reads px too).
+func pixelTTL() time.Duration {
+	return max(defaultPowConfig().TTL, confirmTokenTTL)
+}
+
+// pixelRequestKey is the key of a request's pixel: its cfm_chal cookie, UA
+// and client address; ok=false without the cookie or an address.
+func pixelRequestKey(r *http.Request) (k [16]byte, ip string, ok bool) {
+	c, err := r.Cookie("cfm_chal")
+	if err != nil || c.Value == "" || len(c.Value) > pixelMaxTokenLen {
+		return k, "", false
+	}
+	addr := clientIP(r)
+	if addr == nil {
+		return k, "", false
+	}
+	ip = addr.String()
+	sum := sha256.Sum256([]byte(c.Value + "\x00" + r.UserAgent() + "\x00" + ip))
 	copy(k[:], sum[:16])
-	return k
+	return k, ip, true
 }
 
-// validPixelToken reports a plausible PoW token: base64url, bounded.
-func validPixelToken(s string) bool {
-	if s == "" || len(s) > pixelMaxTokenLen {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '=') {
-			return false
-		}
-	}
-	return true
-}
-
-// mark records a fetch of tok's pixel at now (ttl: how long it is kept).
-// At the budget, expired entries are swept at most once per pixelSweepGap; a
-// mark that still finds no room is dropped (its verify then reads px=0).
-func (t *pixelTracker) mark(tok string, now time.Time, ttl time.Duration) {
-	k := pixelKey(tok)
+// mark records a fetch for k from ip at now. At the budget, expired entries
+// are swept at most once per pixelSweepGap; a mark that still finds no room,
+// or whose address already holds pixelPerIPMax entries, is dropped (its
+// verify then reads px=0).
+func (t *pixelTracker) mark(k [16]byte, ip string, now time.Time, ttl time.Duration) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.seen == nil {
-		t.seen = make(map[[16]byte]time.Time)
+		t.seen = make(map[[16]byte]pixelEntry)
+		t.perIP = make(map[string]int)
 	}
-	if _, ok := t.seen[k]; !ok && len(t.seen) >= pixelMaxEntries {
+	if e, ok := t.seen[k]; ok {
+		e.exp = now.Add(ttl)
+		t.seen[k] = e
+		return
+	}
+	if len(t.seen) >= pixelMaxEntries || t.perIP[ip] >= pixelPerIPMax {
 		if now.Sub(t.lastSweep) >= pixelSweepGap {
-			for key, exp := range t.seen {
-				if now.After(exp) {
-					delete(t.seen, key)
+			for key, e := range t.seen {
+				if now.After(e.exp) {
+					t.drop(key, e)
 				}
 			}
 			t.lastSweep = now
 		}
-		if len(t.seen) >= pixelMaxEntries {
+		if len(t.seen) >= pixelMaxEntries || t.perIP[ip] >= pixelPerIPMax {
 			return
 		}
 	}
-	t.seen[k] = now.Add(ttl)
+	t.seen[k] = pixelEntry{exp: now.Add(ttl), ip: ip}
+	t.perIP[ip]++
 }
 
-// fetched reports whether tok's pixel was fetched and has not expired.
-func (t *pixelTracker) fetched(tok string, now time.Time) bool {
-	k := pixelKey(tok)
+func (t *pixelTracker) drop(k [16]byte, e pixelEntry) {
+	delete(t.seen, k)
+	if t.perIP[e.ip]--; t.perIP[e.ip] <= 0 {
+		delete(t.perIP, e.ip)
+	}
+}
+
+// fetched reports whether k's pixel was fetched and has not expired.
+func (t *pixelTracker) fetched(k [16]byte, now time.Time) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	exp, ok := t.seen[k]
-	return ok && !now.After(exp)
+	e, ok := t.seen[k]
+	return ok && !now.After(e.exp)
 }
 
 func (t *pixelTracker) reset() {
 	t.mu.Lock()
-	t.seen, t.lastSweep = nil, time.Time{}
+	t.seen, t.perIP, t.lastSweep = nil, nil, time.Time{}
 	t.mu.Unlock()
 }
 
-// servePixel answers GET /__cfm_verify?px=<token>: records the fetch and
-// returns the GIF, never cached. A malformed token is answered the same and
-// recorded nowhere, so the response says nothing.
+// servePixel answers GET /__cfm_verify?px=1: records the fetch under the
+// request's key and returns the GIF, never cached. A request without a key
+// is answered the same and recorded nowhere, so the response says nothing.
+// The URL is the same on every page (no token in it), so it adds one path to
+// the vhost's facet accounting, never one per page, and no secret reaches a
+// log.
 func servePixel(w http.ResponseWriter, r *http.Request) {
-	if tok := r.URL.Query().Get("px"); validPixelToken(tok) {
-		challengePixels.mark(tok, time.Now(), defaultPowConfig().TTL)
+	if k, ip, ok := pixelRequestKey(r); ok {
+		challengePixels.mark(k, ip, time.Now(), pixelTTL())
 	}
 	w.Header().Set("Content-Type", "image/gif")
 	setNoStore(w.Header())
@@ -141,10 +174,10 @@ func isPixelRequest(r *http.Request) bool {
 }
 
 // observePixelEtc fills px, voices / voices_os and pow_khs at the verify
-// outcome. powTok is the verify's PoW token.
-func (s *ChallengeSolve) observePixelEtc(sig *humanitySignals, powTok string, now time.Time) {
+// outcome (s.pxKey: the verify request's pixelRequestKey).
+func (s *ChallengeSolve) observePixelEtc(sig *humanitySignals, now time.Time) {
 	if sig != nil && sig.PXV != nil && *sig.PXV == 1 {
-		if challengePixels.fetched(powTok, now) {
+		if s.pxKeyOK && challengePixels.fetched(s.pxKey, now) {
 			s.PX = "1"
 		} else {
 			s.PX = "0"
@@ -153,10 +186,17 @@ func (s *ChallengeSolve) observePixelEtc(sig *humanitySignals, powTok string, no
 	if sig != nil && sig.VC != nil {
 		s.Voices = strconv.Itoa(*sig.VC)
 		if uaClaimsWindows(s.UA) || uaClaimsDesktopMac(s.UA) {
-			if *sig.VC > 0 {
+			switch {
+			case *sig.VC > 0:
 				s.VoicesOS = "match"
-			} else {
+			case sig.VL != nil && *sig.VL == 1:
+				// The list finished loading (voiceschanged fired) and is
+				// empty: a Windows / Mac browser always has OS voices.
 				s.VoicesOS = "mismatch"
+			default:
+				// Empty, and the page never saw the list load: Chrome
+				// fills it asynchronously, so a fast POST reads 0 too.
+				s.VoicesOS = "unknown"
 			}
 		}
 	}

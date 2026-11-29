@@ -336,7 +336,7 @@ var lastImg = null;
 function Image(w, h) { lastImg = this; }
 window.speechSynthesis = { getVoices: function () { return [1, 2, 3]; } };
 `)
-		if m["pxv"] != float64(1) || m["vc"] != float64(3) {
+		if m["pxv"] != float64(1) || m["vc"] != float64(3) || m["vl"] != float64(1) {
 			t.Fatalf("readings: %v", m)
 		}
 		m = run(t, `var powTok = 'x';`)
