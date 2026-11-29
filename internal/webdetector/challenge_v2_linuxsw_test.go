@@ -115,8 +115,9 @@ func TestLinuxSW_ScoreTable(t *testing.T) {
 		// human's profile (D5b).
 		{"windows + swiftshader + no input", "sw_renderer,no_input",
 			noInput(&humanitySignals{V: 1, HC: intp(8), GLR: swiftShader}), winChromeUA, tellSWRenderer + ampNoInput},
-		{"mac + swiftshader + no input", "sw_renderer,no_input",
-			noInput(&humanitySignals{V: 1, HC: intp(8), GLR: swiftShader}), macUA, tellSWRenderer + ampNoInput},
+		// A Mac is mac_sw's (challenge_v2_macsw_test.go): the same prior.
+		{"mac + swiftshader + no input", "sw_renderer,mac_sw,no_input",
+			noInput(&humanitySignals{V: 1, HC: intp(8), GLR: swiftShader}), macUA, tellSWRenderer + tellMacSW + ampNoInput},
 		// Never Android, ChromeOS or a mobile UA.
 		{"android + swiftshader + no input", "sw_renderer,no_input",
 			noInput(&humanitySignals{V: 1, GLR: swiftShader}), androidTabUA, tellSWRenderer + ampNoInput},
@@ -201,8 +202,8 @@ func TestLinuxSW_Rescue(t *testing.T) {
 		"sw_renderer,touch_lie,mobile_hw_lie": 0,
 		"":                                    0,
 	} {
-		if got := linuxSWShare(tells); got != want {
-			t.Errorf("linuxSWShare(%q) = %d, want %d", tells, got, want)
+		if got := osSWShare(tells); got != want {
+			t.Errorf("osSWShare(%q) = %d, want %d", tells, got, want)
 		}
 	}
 }
@@ -371,7 +372,7 @@ func TestRendererFamily_Surfaces(t *testing.T) {
 	}
 }
 
-// deviceClaimWeights is the one weight table claim() and linuxSWShare read: a
+// deviceClaimWeights is the one weight table claim() and osSWShare read: a
 // member the scorer claims but the table lacks would score 0 silently. Every
 // entry must weigh something, and the claim(...) calls in the scorer and the
 // table's keys must be the same set (read from the source, so a new member

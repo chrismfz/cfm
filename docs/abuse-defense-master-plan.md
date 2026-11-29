@@ -179,7 +179,7 @@ D3/D4 are the process fix.
   pointer; a keyboard-only or touch user on such a machine is still walled
   until the confirm fallback. The trajectory readings that could tighten the
   rescue are measured first. *Capped 2026-10-20:* a failing score above 100
-  is never rescued (§5, E4); since 2026-11-10 that is a score of at most 100, not counting linux_sw's share (so at most 120 for a desktop Linux solve).
+  is never rescued (§5, E4); since 2026-11-10 that is a score of at most 100, not counting linux_sw's / mac_sw's share (so at most 120 for a desktop Linux or Mac solve).
   *Amendment (operator, 2026-11-25): v2 everywhere — (a) is superseded.*
   Every scored solve has teeth: a failing one no named grain covers is
   armed by the `all` grain (`v2=all`, `CHALLENGE_V2_ALL`, default on; `0`
@@ -783,7 +783,7 @@ already opened.
 
           **Decided (operator, 2026-10-20, after E4 read 3):** cap the
           rescue at 100: a failing score above it is never rescued
-          (since 2026-11-10: a score of at most 100, not counting linux_sw's share (so at most 120 for a desktop Linux solve);
+          (since 2026-11-10: a score of at most 100, not counting linux_sw's / mac_sw's share (so at most 120 for a desktop Linux or Mac solve);
           `rescueMaxScore`, the Chrome/109 class's `sw_renderer` +
           `outer_zero`; fixed, not `CHALLENGE_V2_FAIL_SCORE`, which only
           gates when the rescue is asked). Measured cost 0
@@ -1123,6 +1123,16 @@ thresholds, 16/20 against the then-shipped 40/40); the orphan
   (fingerprinting the tenants' visitors, a consent question under ePrivacy)
   and deviceorientation/motion (a permission prompt on iOS). Only timezone ↔
   Accept-Language stays a candidate reading, after E4.
+  **REVISED (operator, 2026-11-29) for canvas and fonts:** they are read for
+  security only (bot swarms, floods, farms; never marketing, analytics or a
+  profile of a visitor), as one line in the node's own log that the binary
+  decides on: never in the history payload, not stored or exported
+  centrally (an operator reaches it only through the node's log tail).
+  Shipped log-only as `cvh` / `cv_nets` / `cvw` / `fnt` / `fnt_os`
+  (`docs/traffic-classifier.md`, the consistency readings). Audio and
+  deviceorientation stay dropped. The same day `ua_ch` (2026-11-28) gained
+  the value `engine_lie`, the new key `scr_shape` joined `scr`, and
+  `mac_sw` (+20, the `linux_sw` prior for a Mac UA) was adopted.
 - **Rules on single TLS fingerprints** (the `c2e09593` conjunction, DHE +
   X448, AES-order splits). The fingerprint policy is the lever, and DHE is
   already undermined by middleboxes (`docs/traffic-classifier.md`).

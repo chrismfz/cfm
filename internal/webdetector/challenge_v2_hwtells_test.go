@@ -146,7 +146,7 @@ func TestHWTells_CorroboratedFarmShapesFail(t *testing.T) {
 		{"iphone on a server + swiftshader", "sw_renderer,mobile_hw_lie,no_input",
 			noInput(&humanitySignals{V: 1, HC: intp(96), DM: fptr(32), DPR: fptr(1), GLR: swiftShader}), iphoneUA},
 		// vitolighting.com: a "Mac" with 96 threads and a software renderer.
-		{"mac 96 threads + swiftshader", "sw_renderer,mac_hw_lie",
+		{"mac 96 threads + swiftshader", "sw_renderer,mac_sw,mac_hw_lie",
 			&humanitySignals{V: 1, HC: intp(96), DM: fptr(32), GLR: swiftShader}, macUA},
 	}
 	for _, c := range cases {
@@ -189,7 +189,8 @@ func TestHWTells_ThroughParseHumanityBody(t *testing.T) {
 // evaluated at all; touch_lie is unaffected. The knob rides the same settings
 // snapshot as the other v2 knobs.
 func TestHWTells_KillSwitch(t *testing.T) {
-	if hs, tells := tellsOf(t, &humanitySignals{V: 1, HC: intp(96), GLR: swiftShader}, macUA); tells != "sw_renderer,mac_hw_lie" || hs != tellSWRenderer+tellMacHWLie {
+	// mac_sw is listed too; the group still adds its strongest member once.
+	if hs, tells := tellsOf(t, &humanitySignals{V: 1, HC: intp(96), GLR: swiftShader}, macUA); tells != "sw_renderer,mac_sw,mac_hw_lie" || hs != tellSWRenderer+tellMacHWLie {
 		t.Fatalf("on: hs=%d tells=%s", hs, tells)
 	}
 	hs, tells := scoreHumanityOpts(&humanitySignals{V: 1, HC: intp(96), GLR: swiftShader}, macUA, false)

@@ -5,8 +5,10 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSecCHUAMajor(t *testing.T) {
@@ -112,7 +114,12 @@ func TestUACHClass(t *testing.T) {
 		{"header and page disagree", "Chrome", 140, 140, i(139), "split"},
 		{"a Chrome UA with no hints", "Chrome", 140, 0, nil, "none"},
 		{"CriOS has no hints", "CriOS", 140, 0, nil, ""},
-		{"no Chrome major", "Firefox", 0, 140, nil, ""},
+		{"Firefox: no hints", "Firefox", 0, 0, nil, ""},
+		// A WebKit / Gecko UA cannot send Client Hints: an engine lie.
+		{"CriOS with the header", "CriOS", 144, 144, nil, "engine_lie"},
+		{"Safari with the page reading", "Safari", 0, 0, i(140), "engine_lie"},
+		{"Firefox with the header", "Firefox", 0, 140, nil, "engine_lie"},
+		{"an unclassified UA with hints: not judged", "", 0, 140, nil, ""},
 	}
 	for _, c := range cases {
 		sig := &humanitySignals{UAB: c.uab}
@@ -150,7 +157,9 @@ func TestSanitizeConsistency(t *testing.T) {
 // The readings render in their fixed order, each only when known, after the
 // corpus readings, and decide nothing.
 func TestConsistencySuffix(t *testing.T) {
-	sig := parseHumanityBody([]byte(`{"v":1,"wd":false,"ptr":0,"tch":0,"key":0,"ow":1936,"oh":1056,"tz":"America/New_York","lng":"en-US","uab":140,"sw":1920,"sh":1080,"saw":1920,"sah":1040}`))
+	sig := parseHumanityBody([]byte(`{"v":1,"wd":false,"ptr":0,"tch":0,"key":0,"ow":1936,"oh":1056,"tz":"America/New_York","lng":"en-US","uab":140,"sw":1920,"sh":1080,"saw":1920,"sah":1040,"cvh":"0a1b2c3d","cvw":213.5,"fnt":48}`))
+	resetCorpusTrackersForTest()
+	t.Cleanup(resetCorpusTrackersForTest)
 	s := ChallengeSolve{
 		UA:       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
 		UAFamily: "Chrome", UAMajor: 133, HumanityScored: true, CountryISO: "CO", IP: "198.51.100.7",
@@ -159,8 +168,8 @@ func TestConsistencySuffix(t *testing.T) {
 	h.Set("Sec-CH-UA", `"Chromium";v="140", "Not=A?Brand";v="24", "Google Chrome";v="140"`)
 	h.Set("Accept-Language", "es-CO,es;q=0.9")
 	s.setRequestHints(h)
-	s.observeConsistency(sig)
-	want := " ua_ch=mismatch:140 tz=America/New_York tz_cc=mismatch lang=en-US lang_hdr=mismatch scr=1920x1080,1920x1040,1936x1056"
+	s.observeConsistency(sig, time.Now())
+	want := " ua_ch=mismatch:140 tz=America/New_York tz_cc=mismatch lang=en-US lang_hdr=mismatch scr=1920x1080,1920x1040,1936x1056 scr_shape=normal cvh=0a1b2c3d cv_nets=1 cvw=213.5 fnt=dejavu+roboto fnt_os=mismatch"
 	if got := s.ConsistencySuffix(); got != want {
 		t.Fatalf("suffix:\n got %q\nwant %q", got, want)
 	}
@@ -174,7 +183,7 @@ func TestConsistencySuffix(t *testing.T) {
 	// Log lines only: never in the history row (which scoped callers read)
 	// or in sig=.
 	p := s.historyPayload()
-	for _, k := range []string{"ua_ch", "tz", "tz_cc", "lang", "lang_hdr", "scr"} {
+	for _, k := range []string{"ua_ch", "tz", "tz_cc", "lang", "lang_hdr", "scr", "scr_shape", "cvh", "cv_nets", "cvw", "fnt", "fnt_os"} {
 		if _, ok := p[k]; ok {
 			t.Fatalf("history payload carries %s: %v", k, p)
 		}
@@ -185,7 +194,7 @@ func TestConsistencySuffix(t *testing.T) {
 		t.Fatalf("payload sig missing: %v", s.historyPayload())
 	}
 	line := s.SignalSuffix()
-	for _, k := range []string{"tz", "lng", "uab", "sw", "sh", "saw", "sah"} {
+	for _, k := range []string{"tz", "lng", "uab", "sw", "sh", "saw", "sah", "cvh", "cvw", "fnt"} {
 		if _, ok := sm[k]; ok {
 			t.Fatalf("payload sig carries %s: %v", k, sm)
 		}
@@ -199,14 +208,14 @@ func TestConsistencySuffix(t *testing.T) {
 		t.Fatal("an unscored solve rendered readings")
 	}
 	bare := ChallengeSolve{UAFamily: "Chrome", UAMajor: 140, HumanityScored: true}
-	bare.observeConsistency(nil)
+	bare.observeConsistency(nil, time.Now())
 	if got := bare.ConsistencySuffix(); got != " ua_ch=none" {
 		t.Fatalf("no payload: %q", got)
 	}
 	// No country: tz without tz_cc; no header: lang without lang_hdr; no
 	// screen: no scr.
 	part := ChallengeSolve{HumanityScored: true}
-	part.observeConsistency(parseHumanityBody([]byte(`{"v":1,"tz":"Europe/Athens","lng":"el"}`)))
+	part.observeConsistency(parseHumanityBody([]byte(`{"v":1,"tz":"Europe/Athens","lng":"el"}`)), time.Now())
 	if got := part.ConsistencySuffix(); got != " tz=Europe/Athens lang=el" {
 		t.Fatalf("partial: %q", got)
 	}
@@ -216,7 +225,7 @@ func TestConsistencySuffix(t *testing.T) {
 	ua := s.UA
 	base := `"v":1,"wd":false,"ow":0,"oh":0,"ptr":0,"tch":0,"key":0`
 	hs1, t1 := scoreHumanity(parseHumanityBody([]byte(`{`+base+`}`)), ua)
-	hs2, t2 := scoreHumanity(parseHumanityBody([]byte(`{`+base+`,"tz":"UTC","lng":"en-US","uab":99,"sw":800,"sh":600,"saw":800,"sah":600}`)), ua)
+	hs2, t2 := scoreHumanity(parseHumanityBody([]byte(`{`+base+`,"tz":"UTC","lng":"en-US","uab":99,"sw":800,"sh":600,"saw":800,"sah":600,"cvh":"0a1b2c3d","cvw":1,"fnt":0}`)), ua)
 	if hs1 != hs2 || strings.Join(t1, ",") != strings.Join(t2, ",") {
 		t.Fatalf("the readings moved the score: %d %v vs %d %v", hs1, t1, hs2, t2)
 	}
@@ -250,7 +259,7 @@ Intl.DateTimeFormat = function () { return { resolvedOptions: function () { retu
 	})
 	t.Run("a browser without them omits them", func(t *testing.T) {
 		m := run(t, `Intl.DateTimeFormat = function () { throw new Error('no Intl'); };`)
-		for _, k := range []string{"tz", "lng", "uab", "sw", "sh", "saw", "sah"} {
+		for _, k := range []string{"tz", "lng", "uab", "sw", "sh", "saw", "sah", "cvh", "cvw", "fnt"} {
 			if _, ok := m[k]; ok {
 				t.Fatalf("%s reported without a source: %v", k, m)
 			}
@@ -270,8 +279,54 @@ window.screen = { width: 1e21, height: 1080, availWidth: 1920, availHeight: -1 }
 	t.Run("the page's bounds are the daemon's", func(t *testing.T) {
 		page := challengeHTML()
 		if !strings.Contains(page, fmt.Sprintf("bv < %d", chromeMaxMajor)) ||
-			!strings.Contains(page, fmt.Sprintf("v <= %d", scrMax)) {
+			!strings.Contains(page, fmt.Sprintf("v <= %d", scrMax)) ||
+			!strings.Contains(page, fmt.Sprintf("cvw <= %d", scrMax)) {
 			t.Fatal("the page's uab / screen bounds drifted from chromeMaxMajor / scrMax")
+		}
+	})
+	t.Run("the canvas and font probes", func(t *testing.T) {
+		m := run(t, `
+var ctx2d = { font: '', fillStyle: '', textBaseline: '', fillRect: function () {}, fillText: function () {},
+  measureText: function (s) {
+    // Segoe UI and DejaVu Sans are "installed": their stacks measure differently.
+    if (this.font.indexOf('Segoe UI') >= 0 || this.font.indexOf('DejaVu Sans') >= 0) return { width: 555.5 };
+    if (this.font.indexOf('16px') >= 0) return { width: 213.47265625 };
+    return { width: this.font.indexOf('monospace') >= 0 ? 500 : 600 };
+  } };
+document.createElement = function () {
+  return { getContext: function (k) { return k === '2d' ? ctx2d : null; }, toDataURL: function () { return 'data:image/png;base64,AAAA'; } };
+};
+`)
+		if m["cvw"] != 213.47265625 || m["fnt"] != float64(1<<0|1<<4) {
+			t.Fatalf("readings: %v", m)
+		}
+		h, _ := m["cvh"].(string)
+		if !validCVH(h) {
+			t.Fatalf("cvh %q is not 8 hex", h)
+		}
+		// The same render hashes the same.
+		m2 := run(t, `document.createElement = function () { return { getContext: function (k) { return k === '2d' ? { measureText: function () { return { width: 1 }; }, fillRect: function () {}, fillText: function () {} } : null; }, toDataURL: function () { return 'data:image/png;base64,AAAA'; } }; };`)
+		if m2["cvh"] != h {
+			t.Fatalf("one render, two hashes: %v vs %v", m2["cvh"], h)
+		}
+	})
+	t.Run("a canvas that throws keeps the rest of the report", func(t *testing.T) {
+		m := run(t, `
+navigator.languages = ['el-GR'];
+var ctx2d = { fillRect: function () {}, fillText: function () {}, measureText: function () { return { width: 200 }; } };
+document.createElement = function () { return { getContext: function (k) { return k === '2d' ? ctx2d : null; }, toDataURL: function () { throw new Error('tainted'); } }; };
+`)
+		// cvw is read before toDataURL, so it is kept; cvh and fnt are lost.
+		if m["cvw"] != float64(200) {
+			t.Fatalf("cvw: %v", m)
+		}
+		for _, k := range []string{"cvh", "fnt"} {
+			if _, ok := m[k]; ok {
+				t.Fatalf("%s sent: %v", k, m)
+			}
+		}
+		if m["lng"] != "el-GR" || m["hc"] != float64(4) {
+			t.Fatalf("the rest of the report was lost: %v", m)
 		}
 	})
 	t.Run("navigator.language is the fallback; a GREASE-only brand list is no reading", func(t *testing.T) {
@@ -314,5 +369,131 @@ func TestVerify_ConsistencyReadingsFromTheRequest(t *testing.T) {
 	}
 	if !strings.Contains(s.HumanitySuffix(), " ua_ch=mismatch:140 tz=UTC") {
 		t.Fatalf("suffix: %q", s.HumanitySuffix())
+	}
+}
+
+func TestScrShape(t *testing.T) {
+	i := func(n int) *int { return &n }
+	desk := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+	phone := "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36"
+	cases := []struct {
+		name, ua string
+		sig      *humanitySignals
+		want     string
+	}{
+		{"a taskbar, a maximized window", desk, &humanitySignals{SW: i(1920), SH: i(1080), SAW: i(1920), SAH: i(1040), OW: i(1936), OH: i(1056)}, "normal"},
+		{"no taskbar", desk, &humanitySignals{SW: i(1920), SH: i(1080), SAW: i(1920), SAH: i(1080), OW: i(1280), OH: i(800)}, "avail_eq"},
+		{"window is the screen", desk, &humanitySignals{SW: i(1920), SH: i(1080), SAW: i(1920), SAH: i(1040), OW: i(1920), OH: i(1080)}, "win_eq"},
+		{"both (headless)", desk, &humanitySignals{SW: i(800), SH: i(600), SAW: i(800), SAH: i(600), OW: i(800), OH: i(600)}, "avail_eq,win_eq"},
+		{"a phone: no shape", phone, &humanitySignals{SW: i(360), SH: i(800), SAW: i(360), SAH: i(800)}, ""},
+		{"no screen size", desk, &humanitySignals{OW: i(800), OH: i(600)}, ""},
+		{"no avail or window: normal", desk, &humanitySignals{SW: i(1920), SH: i(1080)}, "normal"},
+	}
+	for _, c := range cases {
+		if got := scrShape(c.ua, c.sig); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestFontReadings(t *testing.T) {
+	win := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+	mac := "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+	linux := "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+	if got := fntReading(0); got != "none" {
+		t.Fatalf("fnt 0: %q", got)
+	}
+	if got := fntReading(1<<0 | 1<<1 | 1<<5); got != "segoe+consolas+roboto" {
+		t.Fatalf("fnt: %q", got)
+	}
+	cases := []struct {
+		ua   string
+		bits int
+		want string
+	}{
+		{win, 1 << 0, "match"},
+		{win, 1 << 4, "mismatch"}, // a "Windows" with only DejaVu: a Linux box
+		{mac, 1 << 2, "match"},
+		{mac, 1<<4 | 1<<5, "mismatch"}, // the mac_sw farm's shape
+		{linux, 1 << 4, ""},            // no font is certain on Linux
+		{iphoneUA, 1 << 3, ""},         // a phone is never judged
+	}
+	for _, c := range cases {
+		if got := fntOS(c.ua, c.bits); got != c.want {
+			t.Errorf("fntOS(%q, %d) = %q, want %q", c.ua, c.bits, got, c.want)
+		}
+	}
+}
+
+func TestCanvasReadingsSanitizeAndRender(t *testing.T) {
+	bad := parseHumanityBody([]byte(`{"v":1,"cvh":"ABCDEF12","cvw":-3,"fnt":64}`))
+	if bad.CVH != "" || bad.CVW != nil || bad.FNT != nil {
+		t.Fatalf("not dropped: %+v", bad)
+	}
+	if b := parseHumanityBody([]byte(`{"v":1,"cvh":"abc"}`)); b.CVH != "" {
+		t.Fatal("a short cvh kept")
+	}
+	resetCorpusTrackersForTest()
+	t.Cleanup(resetCorpusTrackersForTest)
+	sig := parseHumanityBody([]byte(`{"v":1,"cvh":"0a1b2c3d","cvw":213.47265625,"fnt":48}`))
+	now := time.Now()
+	var last ChallengeSolve
+	for n, ip := range []string{"198.51.100.7", "203.0.113.9", "192.0.2.44"} {
+		s := ChallengeSolve{HumanityScored: true, IP: ip, UA: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"}
+		s.observeConsistency(sig, now)
+		if s.CVNets != n+1 {
+			t.Fatalf("cv_nets after %d networks: %d", n+1, s.CVNets)
+		}
+		last = s
+	}
+	want := " cvh=0a1b2c3d cv_nets=3 cvw=213.47 fnt=dejavu+roboto fnt_os=mismatch"
+	if got := last.ConsistencySuffix(); got != want {
+		t.Fatalf("suffix:\n got %q\nwant %q", got, want)
+	}
+}
+
+// The page's font list is the daemon's, entry by entry and in order: the
+// fnt bits mean fontNames[i] only while the page measures fontPageNames[i].
+func TestFontNames_PageParity(t *testing.T) {
+	m := regexp.MustCompile(`var FN = \[([^\]]*)\]`).FindStringSubmatch(challengeHTML())
+	if m == nil {
+		t.Fatal("the page's FN list was not found")
+	}
+	var page []string
+	for _, q := range regexp.MustCompile(`'([^']*)'`).FindAllStringSubmatch(m[1], -1) {
+		page = append(page, q[1])
+	}
+	if len(page) != len(fontPageNames) {
+		t.Fatalf("page FN %v, daemon %v", page, fontPageNames)
+	}
+	for i := range page {
+		if page[i] != fontPageNames[i] {
+			t.Fatalf("FN[%d] = %q, daemon %q", i, page[i], fontPageNames[i])
+		}
+	}
+}
+
+func TestUAClaimsDesktopMac(t *testing.T) {
+	for _, c := range []struct {
+		ua   string
+		want bool
+	}{
+		{macUA, true},
+		{macSafariUA, true},
+		// An iPad in-app WKWebView in desktop mode: "Macintosh" with a Mobile token.
+		{"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148", false},
+		{"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.114 Safari/537.36 Puffin/9.7.2.51367AP", false},
+		{"Mozilla/5.0 (iPad; CPU OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1", false},
+		{iphoneUA, false},
+		{winChromeUA, false},
+	} {
+		if got := uaClaimsDesktopMac(c.ua); got != c.want {
+			t.Errorf("uaClaimsDesktopMac(%q) = %v, want %v", c.ua, got, c.want)
+		}
+	}
+	// And the scorer uses it: no mac_sw on the Mobile one.
+	_, tells := tellsOf(t, noInput(&humanitySignals{V: 1, GLR: swiftShader}), "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148")
+	if strings.Contains(tells, "mac_sw") {
+		t.Fatalf("mac_sw on a Mobile Macintosh UA: %s", tells)
 	}
 }

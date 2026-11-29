@@ -723,14 +723,14 @@ counts only where it is IMPOSSIBLE for the claimed device:
 
 **The device-claim group.** `touch_lie`, `mobile_hw_lie`, `mac_hw_lie`,
 since 2026-09-29 the UA-borne `ua_lie` (see "ua_lie" below) and, since
-2026-11-10, `linux_sw` (see "linux_sw" below) are scored as one group. The
+2026-11-10, `linux_sw` (see "linux_sw" below) and since 2026-11-29 `mac_sw` (see "mac_sw") are scored as one group. The
 first four are a contradiction with the claimed device ("this is not the
-device the UA claims"); `linux_sw` is an OS prior on the renderer. All of
+device the UA claims"); `linux_sw` and `mac_sw` are OS priors on the renderer. All of
 them are claims about the device, and one spoof trips several at once: DevTools phone emulation or a UA switcher on a 16-thread desktop fires
 both `touch_lie` and `mobile_hw_lie`. Summed, ONE exotic setup would reject,
 which D5b forbids. So each member that fires is LISTED in `tells=`, but the
 group adds only its strongest weight to `hs`, once. All of them but
-`linux_sw` (20) weigh 50, so Google-Read-Aloud still scores exactly 140. A rejection needs independent
+`linux_sw` and `mac_sw` (20 each) weigh 50, so Google-Read-Aloud still scores exactly 140. A rejection needs independent
 evidence from outside the group; in the corpus every farm solve caught
 through it also carried `sw_renderer`.
 
@@ -753,7 +753,7 @@ all 13 299 rows):
 
 **Kill switch:** `[webdetector] CHALLENGE_V2_HW_TELLS` (default 1), read in the
 same settings snapshot as the other v2 knobs. It gates `mobile_hw_lie`,
-`mac_hw_lie` and, since 2026-11-10, `linux_sw`.
+`mac_hw_lie`, since 2026-11-10 `linux_sw` and since 2026-11-29 `mac_sw`.
 
 **Measured, not adopted: `webkit_lie`** (an iPhone/iPad UA reporting
 `deviceMemory`, a Blink-only API). It fired on 0 of 321 human iOS solves and
@@ -840,7 +840,7 @@ deliberate: D5b forbids rejecting on one fact, and a UA switcher set to this
 string is one fact. That variant is a documented residual. The bound is
 Chrome/80, not 71: margin over the last real pairing, at no cost. It is not
 under `CHALLENGE_V2_HW_TELLS` (that switch gates the hardware tells:
-`mobile_hw_lie`, `mac_hw_lie` and `linux_sw`), and it has no switch of its
+`mobile_hw_lie`, `mac_hw_lie`, `linux_sw` and `mac_sw`), and it has no switch of its
 own: it cannot fail a solve alone, and in ~590 000
 challenge-log lines it fired on nothing but that scanner. The weight is set so
 that `ua_lie` + `outer_zero` alone (90) still passes; `ua_lie` +
@@ -848,6 +848,35 @@ that `ua_lie` + `outer_zero` alone (90) still passes; `ua_lie` +
 `sw_renderer` already makes. Tests:
 `internal/uaplausible` (`TestLegacyEdgeOnModernChrome`) and
 `challenge_v2_ualie_test.go` (the three logged variants).
+
+#### `mac_sw` — a desktop Mac UA on a software renderer (2026-11-29) — adopted
+
+The same OS prior as `linux_sw` (below) for a desktop Mac UA (the
+`Macintosh` token, never a mobile UA): 20 in the device-claim group, under
+`CHALLENGE_V2_HW_TELLS` (`uaClaimsDesktopMac`: also never a `Mobile` token,
+such as an iPad in-app WebView's, nor a TV / cloud browser such as Puffin).
+A Mac always has a GPU; SwiftShader is what a
+headless Chrome on a GPU-less server reports.
+
+**Why** (operator decision 2026-11-29). The move `linux_sw`'s honest limit
+predicted: the farm claimed another OS. 5.2.69.86 sent a macOS Chrome UA,
+`angle-swiftshader`, no input, `ua_ch=mismatch` and `tz=Europe/Moscow` on an
+NL address, and passed at `sw_renderer,no_input` = 90. On the fleet's
+challenges.log from ~2026-11-07, Mac UA + a software renderer counted ~2 600
+passes and ~15 900 rejects from abroad (rigel's passes all exactly hs 90,
+from datacenter ASNs: M247, Datacamp, HostRoyale, code200, trafficforce),
+against 1 GR/CY consumer solve: a Cosmote mobile client of unknown profile;
+under a geo / vhost / all grain the confirm fallback gives such a solve the
+Continue button. Re-counted the same day on
+rigel, orion and mars: 1 724 + 482 + 57 passes at hs 90 with no input, none
+from GR/CY; the 38 passes with real input (hs 60) score 80 with the tell and
+still pass.
+
+Scores: Mac + `sw_renderer` 80 (passes), + `no_input` **110 (rejects)**,
++ `outer_zero` + real input 120, rescued: the real-input rescue takes its
+share off (`osSWShare`) exactly as `linux_sw`'s. Windows + a software
+renderer is NOT a candidate: it is the RDP human's profile (22 GR solves on
+mars alone).
 
 #### `linux_sw` — a desktop Linux UA on a software renderer (2026-11-10) — adopted
 
@@ -900,7 +929,7 @@ at 80 and puts the farm profile 10 points over the bar.
 
 **Interactions.**
 - **Real-input rescue:** `linux_sw`'s share does not count against the cap
-  of 100 (`linuxSWShare`: the group's max with it minus without it, read
+  of 100 (`osSWShare`: the group's max with it minus without it, read
   from the solve's tells). A Linux solve with real input is rescued exactly
   as its Windows twin, so `linux_sw` never decides a reject alone. It costs
   no catch: a farm that fakes input to reach the rescue loses `no_input` and
@@ -1430,13 +1459,13 @@ score with those readings (≥ 5 events, ≥ 100 px) and no certain tell
 (webdriver, headless UA) takes the solved path under every grain, marked
 `v2_rescued=input` (`challengeV2InputRescue`; kill switch
 `CHALLENGE_V2_INPUT_RESCUE`). Since 2026-10-20 (E4 read 3) it is **capped at
-100** (`rescueMaxScore`; a score of at most 100, not counting linux_sw's share (so at most 120 for a desktop Linux solve)): a failing score above it is never rescued, whatever
+100** (`rescueMaxScore`; a score of at most 100, not counting linux_sw's / mac_sw's share (so at most 120 for a desktop Linux or Mac solve)): a failing score above it is never rescued, whatever
 `CHALLENGE_V2_FAIL_SCORE` is set to (the gate asks the rescue only at or over
 the fail score, so a cap that followed it would rescue one score alone).
 The class it exists for scores exactly 100; the device-claim family above it
 (`sw_renderer` + `mobile_hw_lie` / `mac_hw_lie` / `touch_lie`, 110-150) is
 farm-only in the corpus, carries `no_input` on nearly every reject, and
-would otherwise pass by faking input. `linux_sw`'s share is not counted
+would otherwise pass by faking input. `linux_sw`'s (and `mac_sw`'s) share is not counted
 against the cap (since 2026-11-10): Linux + `sw_renderer` + `outer_zero`
 with real input scores 120 and is rescued like its Windows twin at 100. In three weekly reads the rescue fired
 0 times at any score. Trajectory readings followed, log-only (and the
@@ -1480,7 +1509,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
   either — the PTR wasn't known at verify — and that is NOT evidence the
   client isn't a crawler. `grep v2_rescued=` (since 2026-09-29) is "which
   failing solves did real pointer input let through": under ANY grain, a
-  failing score with no certain tell, a score of at most 100, not counting linux_sw's share (so at most 120 for a desktop Linux solve), and `sig=` reporting ≥ 5
+  failing score with no certain tell, a score of at most 100, not counting linux_sw's / mac_sw's share (so at most 120 for a desktop Linux or Mac solve), and `sig=` reporting ≥ 5
   pointer events covering ≥ 100 px (`mv` as `sig=` shows it; "Who the deterministic-FP
   residual is" above). It rides only an armed solve's line, after `v2=` /
   `v2_waived=`, with the failing `hs=`/`tells=` intact, and the history row
@@ -1553,17 +1582,25 @@ burn-in and FP triage with no new plumbing and no logrotate change:
     reading; absent without readings, or when the table (65536 networks over
     every reading) is full and this network is not held for the reading.
 
-  Since 2026-11-28 they are followed by four consistency readings, scored
+  Since 2026-11-28 they are followed by the consistency readings, scored
   by nothing either (`challenge_v2_consistency.go`). Each holds one thing
   the client says against another thing it says, or against where its
   address is: a single device claim is cheap to spoof, but a farm's claims
   rarely all agree.
-  - `ua_ch=match|mismatch:N|split|none`: the UA's Chrome major against the
+  - `ua_ch=match|mismatch:N|split|none|engine_lie`: the UA's Chrome major against the
     Chromium major in the User-Agent Client Hints, from the verify POST's
     `Sec-CH-UA` header, else the page's `navigator.userAgentData` (`uab`).
     Only the `Chromium` brand is read, else `Google Chrome`.
     - `mismatch:N` names the hint's major.
     - `split` means the header and the page disagree.
+    - `engine_lie` (2026-11-29) means a UA that is not Chromium (Safari,
+      Firefox, CriOS, which is WebKit on iOS) sent hints anyway. Only a
+      Chromium engine has them, so the browser lies about its engine. A UA
+      switcher or DevTools device emulation on desktop Chrome reads it too,
+      and once the EU DMA brings Blink to iOS a real iOS browser may: a
+      population, not a verdict. The
+      13:00 read of 2026-11-29 found a farm on virgo with an iPhone `CriOS`
+      UA reading `match` before this value existed.
     - `none` means a Chrome UA brought neither (CriOS is WebKit and has
       none, so it reads nothing). The page solves only in a secure context,
       where Chrome 89+ always has the hints, but real browsers read `none`
@@ -1593,13 +1630,37 @@ burn-in and FP triage with no new plumbing and no logrotate change:
     reported (`-` for a missing part), logged raw so the read derives the
     shapes.
 
+  - `scr_shape=normal|avail_eq|win_eq|avail_eq,win_eq` (2026-11-29), for a
+    desktop UA only: `avail_eq` when the available screen is the whole
+    screen (nothing reserved for a taskbar, dock or menu bar), `win_eq`
+    when the outer window is exactly the screen. A full-screen desktop, an
+    auto-hiding taskbar and an iPad in desktop mode (a Mac UA) read them
+    too. The 13:00 read of 2026-11-29: 8 053 of rigel's 8 103 farm-shaped
+    solves were `1920x1080` with `avail_eq`.
+  - Canvas and fonts (2026-11-29, operator decision: security-only use, see
+    the master plan §5): `cvh=` an 8-hex FNV-1a hash of a fixed 2D-canvas
+    render and `cv_nets=N` the networks that sent the same one in 10
+    minutes (`cvRepeat`, the `dev_nets` tracker type with its own budget,
+    so distinct client-chosen hashes cannot crowd `dev_nets` out); `cvw=` the width in px
+    of a fixed string in 16px sans-serif; `fnt=` which of six OS fonts text
+    measurement finds (`segoe`, `consolas`, `menlo`, `hneue`, `dejavu`,
+    `roboto`, or `none`) and `fnt_os=match|mismatch`, whether a font of
+    the OS the UA claims is there (Windows: Segoe UI or Consolas; a desktop
+    Mac: Menlo or Helvetica Neue; absent for any other claim). A privacy
+    browser can add noise to the canvas (Brave's is stable per session and
+    site; Firefox with resistFingerprinting and Tor Browser return a
+    placeholder, and Tor Browser may show its canvas notice on the page)
+    and can hide fonts. Log lines only, like the rest: never in the
+    history payload, not stored or exported centrally; an operator reaches
+    them only through the node's own log tail.
+
   The page strings are re-bounded and charset-checked at the parse choke
   point. The verify body cap is 2 KB since then: the worst-case report with
   every reading at its longest passed 1 KB
   (`TestHumanityPayloadWorstCaseFitsTheCap`).
-  Canvas, audio and font readings stay out until the operator decides
-  otherwise (master plan §5, dropped 2026-09-29; to be revisited at the
-  2026-12-01 read).
+  Audio and deviceorientation readings stay out (master plan §5, dropped
+  2026-09-29); canvas and fonts were adopted log-only on 2026-11-29
+  (above).
 
   All of them are observed once per verify outcome (solved or rejected, never on
   the confirm step's asks; a PoW reused within its TTL is observed on each
@@ -1649,7 +1710,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
   `by_fp`, `by_provider`, `by_ptr_domain`, `by_scope`, …). Since 2026-09-29
   `scope=` rides last (see below), and `v2_rescued=input` (before `src=`)
   marks a line an arm would have let through after all — real pointer input,
-  no certain tell, a score of at most 100, not counting linux_sw's share (so at most 120 for a desktop Linux solve) — counted as `humanity.rescued`. Lines minus rescued is an
+  no certain tell, a score of at most 100, not counting linux_sw's / mac_sw's share (so at most 120 for a desktop Linux or Mac solve) — counted as `humanity.rescued`. Lines minus rescued is an
   upper bound on what an arm would reject (the geo/vhost good-bot waiver
   clears verified crawlers too).
 - **`src=` — challenge provenance** (`challenge_src.go`, 2026-09-23): a
