@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.11.29
+
 ### Added
 - **More log-only readings on the ChallengeV2 solve and reject lines.**
   None of them decides anything.
