@@ -1091,6 +1091,44 @@ caught the AS398781 swarm only once widened to 120s with lowered
 thresholds, 16/20 against the then-shipped 40/40); the orphan
 `HUMANITY_*` keys (§3 row 12).
 
+**Decisions 2026-11-28/29 (operator), after the `attack on` confirm trials
+and the consistency reads** (numbers: `docs/abuse-defense-progress.md`,
+entry 2026-11-29):
+- **No GR/CY as a criterion.** A farm runs from residential proxies at home
+  and a person can read from abroad, so country decides nothing about a
+  farm. Farms are found by pattern and by contradiction: the corpus readings
+  (`ua_lag`, `dev_nets`), Signal P (`post_solve`), the consistency readings
+  (`ua_ch`, `tz_cc`, `lang_hdr`, `scr` / `scr_shape`, `cvh` / `cv_nets`,
+  `cvw`, `fnt` / `fnt_os`) and S3 (`would_enter_under_attack`). The
+  confirm step's GR/CY audience stays only as the S4 default, until a
+  pattern trigger replaces it.
+- **ChallengeV2 everywhere; v1 to be retired.** `CHALLENGE_V2_ALL` has been
+  on since 2026-11-25. Removing v1 (the manual v1 arm, the v1 vhost tier
+  and their code paths) is its own later PR. It is not started yet.
+- **`CHALLENGE_V2_CONFIRM=auto`, armed from S3, after the 2026-12-01 read.**
+  It enters automatically on a `solver_farm` finding with out_aud ≥ 80 %,
+  not on origin errors (UNDER_ATTACK's leg 3 has never entered fleet-wide;
+  the farms that pass v2 break no site). The confirm is one click, never
+  a block, so its bar may be lower than a ban's. Prerequisite: S3's
+  audience per vhost. The 2026-11-29 read had S3 firing on `gastronom.hk`
+  and on `webmail.*` hosts, whose foreign visitors are their normal
+  audience.
+- **Key-only input stays a shadow** (`v2_confirm_shadow=key_only`). The
+  vagoneto.gr farm passed the confirm step with one key event, 44 of 44,
+  with `dev_nets` 57+. Key-only stops counting as input only after a
+  normal-traffic read shows it farm-only.
+- **`mac_sw` +20 adopted** (#1857, the `linux_sw` prior for a Mac UA): ~2 600
+  farm passes at hs 90 against 1 GR/CY solve.
+- **Canvas and fonts adopted log-only, for security only** (§5 "Dropped",
+  revised); audio and deviceorientation stay dropped.
+- **No score change otherwise.** The farm's next move is a Windows UA,
+  where hs 90 is also the RDP human's profile (D5b). Closing it is the
+  consistency readings' and the confirm step's job, not heavier weights.
+- **Next: a cluster ledger shadow** (per (device reading, network spread,
+  visit shape) rather than per fingerprint). Its design comes after the
+  2026-12-01 read, and it needs a doctrine decision on the fingerprint
+  invariant before anything enforces from it.
+
 **Frozen, with a condition (not next, do not start):**
 - Track-1 surface-throttle + gate-before-origin, and the frozen shadow
   signals (§3 row 6): the next real Class-2 flood.
