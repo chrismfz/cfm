@@ -1629,8 +1629,10 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       `Asia/Jerusalem` from a Greek address, `Asia/Shanghai` from a Russian
       one), so a country with many zones does not absorb every zone at one
       of its offsets (a plain offset comparison was tried in review and
-      did). The post-deploy read of 2026-11-29 (progress journal) found the
-      human `mismatch` rows to be such zones. One case to read with care:
+      did, and was rejected). The 18:05 post-deploy read of 2026-11-29
+      (progress journal) found its 2 human `mismatch` rows to be
+      `GR Europe/Bucharest` (Windows' GTB zone), now `near`; the day's other
+      human mismatches were not broken down by zone. One case to read with care:
       CLDR lists UA (Simferopol) under Russian Standard Time, so
       `Europe/Moscow` from a Ukrainian address reads `near`.
       A `links.tab` alias counts as its target (`Europe/Uzhgorod` as
@@ -1642,7 +1644,8 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       than tzdata (`Europe/Kiev`, `Asia/Saigon`), so each name is also read
       under its `links.tab` target. Refresh it by fetching it again and
       running `go test -run TZCountryClass ./internal/webdetector/`,
-      ideally with a tzdata bump.
+      ideally with a tzdata bump. `links.tab` must stay the backzone build
+      (its header says why): `near` reads CLDR's names through it.
     - `utc` is UTC and its links.
     - `unknown` is a zone the tables do not place, or a country they never
       list (GeoIP's `XK` for Kosovo, `EU`, `A1`).

@@ -409,7 +409,7 @@ plan's "Decisions 2026-11-28/29".
   | `voices_os=mismatch` (from 17:01) | 0 / 28 | ~38 |
   | `scr_shape=avail_eq` | 4 / 75 | ~5 180 |
   | `lang_hdr=mismatch` | 2 / 250 | ~4 200 (nearly all orion) |
-  | `tz_cc=mismatch` | 8 / 244 | ~8 600 |
+  | `tz_cc=mismatch` | 8 / 244 (the 2 since 17:01 were `GR Europe/Bucharest`; the rest not broken down) | ~8 600 |
   | `pow_khs` median | 23–74 | 27–77 |
 
   No human carried any tell. The farm `tz_cc=mismatch` share has to be

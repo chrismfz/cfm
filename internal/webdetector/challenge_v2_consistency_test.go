@@ -57,7 +57,6 @@ func TestTZCountryClass(t *testing.T) {
 		{"Europe/Athens", "gr", "match"},
 		{"Asia/Nicosia", "CY", "match"},
 		{"Europe/Athens", "DE", "mismatch"}, // another Windows zone
-		{"Europe/Bucharest", "GR", "near"},  // Windows' "Athens, Bucharest" zone
 		{"Europe/Istanbul", "GR", "mismatch"},
 		{"America/New_York", "CO", "mismatch"},
 		{"Asia/Calcutta", "IN", "match"},     // an ICU link name, resolved through links.tab
@@ -575,7 +574,8 @@ func TestTZCountryClass_NearIsTheWindowsZone(t *testing.T) {
 		// CLDR's territory column, never the tables' shared rows:
 		// zone1970.tab lists Europe/Brussels for NL, CLDR puts NL in W. Europe.
 		{"Europe/Paris", "NL", "mismatch"},
-		{"Europe/Rome", "DK", "mismatch"}, // DK is Romance in CLDR, not W. Europe
+		{"Europe/Brussels", "DE", "mismatch"}, // Romance vs W. Europe: a default-build links.tab would merge them
+		{"Europe/Rome", "DK", "mismatch"},     // DK is Romance in CLDR, not W. Europe
 		// CLDR's older names, reached through links.tab both ways.
 		{"Europe/Kyiv", "FI", "near"},   // CLDR lists Europe/Kiev
 		{"Europe/Moscow", "UA", "near"}, // CLDR lists UA (Simferopol) under Russian Standard Time
@@ -601,9 +601,18 @@ func TestTZCountryClass_NearIsTheWindowsZone(t *testing.T) {
 	// The table loaded: a broken embed must not pass as "never near".
 	tzOnce.Do(loadTZ)
 	if len(tzWin) < 300 || len(tzWinTerr) < 100 {
-		t.Fatalf("CLDR windowsZones loaded %d defaults, %d Windows zones", len(tzWin), len(tzWinTerr))
+		t.Fatalf("CLDR windowsZones loaded %d IANA names, %d Windows zones with territories", len(tzWin), len(tzWinTerr))
 	}
 	if w := tzWin["Europe/Athens"]; len(w) != 1 || w[0] != "GTB Standard Time" || !tzWinTerr["GTB Standard Time"]["CY"] {
 		t.Fatalf("the XML fields are not mapped: Athens %v, GTB %v", w, tzWinTerr["GTB Standard Time"])
+	}
+}
+
+// The solve line carries near: observeConsistency to ConsistencySuffix.
+func TestConsistencySuffix_TZNear(t *testing.T) {
+	s := ChallengeSolve{HumanityScored: true, CountryISO: "GR"}
+	s.observeConsistency(parseHumanityBody([]byte(`{"v":1,"tz":"Europe/Bucharest"}`)), time.Now())
+	if !strings.Contains(s.ConsistencySuffix(), " tz=Europe/Bucharest tz_cc=near") {
+		t.Fatalf("suffix: %q", s.ConsistencySuffix())
 	}
 }
