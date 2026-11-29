@@ -50,14 +50,15 @@ import (
 //     Intl time zone, and whether the tz database places that zone in the
 //     country of the solving address (tzdata zone.tab and zone1970.tab, a
 //     link resolved through links.tab, every hop's own row counting). near
-//     (2026-11-29) for the default zone of a Windows time zone that CLDR's
+//     (2026-11-29) for a zone of a Windows time zone that CLDR's
 //     windowsZones.xml lists for the address's country: ICU on Windows
-//     gives a browser its region's row (match) or else that default, so
+//     reports the row of the PC's home location, or the zone's default, so
 //     Windows' "(UTC+02:00) Athens, Bucharest" (GTB Standard Time) reaches
-//     a Greek browser as Europe/Bucharest, its W. Europe Standard Time an
-//     Italian or Dutch one as Europe/Berlin. Any other zone stays mismatch,
-//     even at the same offset (Africa/Cairo, Europe/Vienna for IT), so a
-//     multi-zone country does not absorb every zone at one of its offsets.
+//     a Greek browser as Europe/Bucharest and a Cypriot one on a Greek
+//     install as Europe/Athens, its W. Europe Standard Time an Italian or
+//     Dutch one as Europe/Berlin. Any other zone stays mismatch, even at the
+//     same offset (Africa/Cairo for GR), so a multi-zone country does not
+//     absorb every zone at one of its offsets.
 //     utc for UTC and its aliases (a server's or a VM's default), unknown
 //     for a zone the tables do not place or a country they never list
 //     (GeoIP's XK for Kosovo, EU, A1). A VPN or a traveller reads mismatch
@@ -119,11 +120,11 @@ var (
 var tzWindowsZonesXML []byte
 
 var (
-	// tzWin maps a Windows zone's default IANA zone (its 001 row, and that
-	// name's links.tab target) to the Windows zone; built by
-	// loadWindowsZones. Only the default: ICU on Windows gives a browser its
-	// own region's row (which reads match) or else the zone's default, so a
-	// default is the only name that can reach another country.
+	// tzWin maps every IANA zone of a Windows zone (its 001 default and its
+	// country rows, each also under its links.tab target) to the Windows
+	// zone; built by loadWindowsZones. Every row, not only the default: ICU
+	// on Windows picks the row of the PC's home location, not of the
+	// address, so a Cypriot on a Greek install reports Europe/Athens.
 	tzWin map[string][]string
 	// tzWinTerr is each Windows zone's countries: CLDR's territory column
 	// (never the tables' shared rows, which would widen near: zone1970.tab
@@ -181,11 +182,12 @@ func loadTZ() {
 }
 
 // loadWindowsZones reads CLDR's windowsZones.xml (mapZone rows: a Windows
-// zone, a territory, space-separated IANA names): each 001 (default) row's
-// zone into tzWin, also under its links.tab target so a browser's current
-// name finds an older CLDR one (Europe/Kiev); each country row's territory
-// into tzWinTerr. The ZZ rows (Etc/GMT±N) are neither: no default a
-// browser reports from a country, and no country.
+// zone, a territory, space-separated IANA names): every zone into tzWin,
+// also under its links.tab target so a browser's current name finds an
+// older CLDR one (Europe/Kiev); each country row's territory into
+// tzWinTerr. The ZZ rows are skipped; the Etc/GMT±N names some 001 rows
+// carry are indexed but never reach near (no table places them, so
+// tzCountryClass answers unknown first).
 func loadWindowsZones() {
 	var doc struct {
 		Zones []struct {
@@ -220,7 +222,6 @@ func loadWindowsZones() {
 				tzWinTerr[z.Other] = map[string]bool{}
 			}
 			tzWinTerr[z.Other][z.Territory] = true
-			continue
 		}
 		for _, name := range strings.Fields(z.Type) {
 			add(name, z.Other)
@@ -273,9 +274,11 @@ func tzCountryClass(zone, cc string) string {
 	return "mismatch"
 }
 
-// tzNear reports whether zone, or a links.tab target of it, is the default
-// zone of a Windows time zone CLDR lists for country cc: what a browser in
-// cc reports when its Windows region has no row of its own in that zone.
+// tzNear reports whether zone, or a links.tab target of it, is a zone of a
+// Windows time zone CLDR lists for country cc: what a browser in cc reports
+// on a Windows set to that zone, with its home location elsewhere (the
+// zone's region row) or none (the zone's default). zone is the browser's
+// own name: the walk below reaches CLDR's names through links.tab.
 func tzNear(zone, cc string) bool {
 	for i := 0; i < 4; i++ {
 		for _, w := range tzWin[zone] {

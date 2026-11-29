@@ -385,6 +385,35 @@ plan's "Decisions 2026-11-28/29".
   rigel, orion and mars): 1 724 + 482 + 57 passes at hs 90, no input, Mac UA
   + software renderer, none from GR/CY. The 38 passes with real input score
   80 with the tell and still pass.
+- **Post-deploy read of #1860** (18:05 Athens, ~1 h after the 17:01
+  restart, all 7 nodes, read-only):
+  - **Breakage:** none. No panic; the pixel answered `200/43` 2 565 times,
+    no 429 or 5xx; the verify 303/403 mix followed the farm waves.
+  - **Humans** (GR/CY with real input, 33 since the restart): all
+    `px=1 px_end=load`; `voices_os` 24 match, 0 mismatch.
+  - **Farms:** `px=1 px_end=pending` ~915 (rigel 482, titan 278, orion
+    142), `px=0 px_end=error` ~150.
+  - **`tz_cc=mismatch` among humans:** 2, both `GR Europe/Bucharest`
+    (earth, virgo), Windows' Athens/Bucharest zone. The farms' were other
+    offsets (`Asia/Shanghai`, `America/New_York`). That led to
+    `tz_cc=near`.
+- **All signals, 00:00–18:30 Athens, all 7 nodes** (252 human solves):
+
+  | Reading | Humans | Farms / rest |
+  |---|---|---|
+  | `ua_ch=none` | 0 | ~2 340 |
+  | `cv_nets` 21+ | 0 | ~4 290 |
+  | `fnt_os=mismatch` | 0 / 72 | ~575 |
+  | `px_end=pending` (from 17:01) | 0 / 38 | ~1 140 |
+  | `mac_sw` tell | 0 | 36 rejects |
+  | `voices_os=mismatch` (from 17:01) | 0 / 28 | ~38 |
+  | `scr_shape=avail_eq` | 4 / 75 | ~5 180 |
+  | `lang_hdr=mismatch` | 2 / 250 | ~4 200 (nearly all orion) |
+  | `tz_cc=mismatch` | 8 / 244 | ~8 600 |
+  | `pow_khs` median | 23–74 | 27–77 |
+
+  No human carried any tell. The farm `tz_cc=mismatch` share has to be
+  re-read under `near` too, not only the human row.
 
 ### 2026-11-24 — read 8 (window: 2026-11-17 09:05 to 2026-11-24 09:05 Athens, 7 days)
 
