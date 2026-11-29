@@ -253,6 +253,7 @@ type humanitySignals struct {
 	// PXV is 1 when the page carries the pixel (challenge_v2_pixel.go); VC
 	// is speechSynthesis.getVoices()'s count at POST time. Scored by NOTHING.
 	PXV *int `json:"pxv"`
+	PXS *int `json:"pxs"` // how the page saw the image end: 1 load, 2 error, 3 the 300 ms wait ran out
 	VC  *int `json:"vc"`
 	VL  *int `json:"vl"` // 1 once the voices list finished loading (voiceschanged, or a non-empty list)
 }

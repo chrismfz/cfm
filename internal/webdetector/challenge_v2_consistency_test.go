@@ -332,12 +332,12 @@ document.createElement = function () { return { getContext: function (k) { retur
 	t.Run("the pixel and the voices", func(t *testing.T) {
 		// The pixel's URL is the constant one the daemon answers (node fails
 		// the run otherwise).
-		pxURL := "\nif (window.cfmPx.src !== '/__cfm_verify?px=1') throw new Error('pixel src ' + window.cfmPx.src);\n"
+		pxURL := "\nif (window.cfmPx.src !== '/__cfm_verify?m=1') throw new Error('pixel src ' + window.cfmPx.src);\nwindow.cfmPx.onerror();\n"
 		m := runChallengeCollector(t, node, `
 function Image(w, h) {}
 window.speechSynthesis = { getVoices: function () { return [1, 2, 3]; } };
 `, pxURL)
-		if m["pxv"] != float64(1) || m["vc"] != float64(3) || m["vl"] != float64(1) {
+		if m["pxv"] != float64(1) || m["pxs"] != float64(2) || m["vc"] != float64(3) || m["vl"] != float64(1) {
 			t.Fatalf("readings: %v", m)
 		}
 		// An empty list that then loads (voiceschanged): vl, with the count

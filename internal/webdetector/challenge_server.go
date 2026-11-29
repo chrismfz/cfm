@@ -698,16 +698,16 @@ type ChallengeSolve struct {
 	ScrShape, CVH, CVW, Fnt, FntOS string
 	CVNets                         int
 	CVNetsCapped, CVNetsKnown      bool
-	// PX, Voices, VoicesOS and PowKHS are the pixel / voices / PoW-rate
-	// readings (challenge_v2_pixel.go), rendered after the consistency
-	// readings; pxKey is the verify request's pixelRequestKey, never
-	// rendered.
-	PX, Voices, VoicesOS, PowKHS string
-	pxKey                        [16]byte
-	pxIP                         string
-	pxKeyOK                      bool
-	chHdrMajor                   int
-	acceptLang                   string
+	// PX, PXEnd, Voices, VoicesOS and PowKHS are the pixel / voices /
+	// PoW-rate readings (challenge_v2_pixel.go), rendered after the
+	// consistency readings; pxKey / pxIP are the verify request's
+	// pixelRequestKey, never rendered.
+	PX, PXEnd, Voices, VoicesOS, PowKHS string
+	pxKey                               [16]byte
+	pxIP                                string
+	pxKeyOK                             bool
+	chHdrMajor                          int
+	acceptLang                          string
 }
 
 // TLSFingerprintOrDash renders TLSFP for a log line. Empty means "not
@@ -2818,7 +2818,9 @@ func challengeHTML() string {
     if (typeof Image === 'function') {
       // Kept on window so no engine drops an unreferenced image's request.
       window.cfmPx = new Image(1, 1);
-      window.cfmPx.src = '/__cfm_verify?px=1';
+      window.cfmPx.onload = function () { HS.pxs = 1; };
+      window.cfmPx.onerror = function () { HS.pxs = 2; };
+      window.cfmPx.src = '/__cfm_verify?m=1';
       HS.pxv = 1;
     }
   } catch (e) {}
@@ -3160,15 +3162,18 @@ func challengeHTML() string {
     });
   }
 
-  // cfmPxSettled waits for the pixel (at most 300 ms) so the POST never
-  // overtakes the image's GET on another connection.
+  // cfmPxSettled waits for the pixel (at most 300 ms) so the POST does not
+  // overtake the image's GET on another connection; a wait that runs out is
+  // reported (pxs=3), and the daemon then reads a missing fetch as unknown.
   function cfmPxSettled() {
     return new Promise(function (done) {
       try {
         var im = window.cfmPx;
-        if (!im || im.complete) { done(); return; }
-        im.onload = im.onerror = function () { done(); };
-        setTimeout(done, 300);
+        if (!im || HS.pxs) { done(); return; }
+        var ol = im.onload, oe = im.onerror;
+        im.onload = function () { try { if (ol) ol(); } catch (e) {} done(); };
+        im.onerror = function () { try { if (oe) oe(); } catch (e) {} done(); };
+        setTimeout(function () { if (!HS.pxs) HS.pxs = 3; done(); }, 300);
       } catch (e) { done(); }
     });
   }

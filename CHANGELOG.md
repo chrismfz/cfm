@@ -33,6 +33,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   - `pow_khs=`: the proof-of-work's apparent rate (page delivery
     included), to spot more browsers than cores on one machine.
 
+### Changed
+- **The challenge page now fetches one 1x1 image, `GET /__cfm_verify?m=1`.**
+  `challenge.access.log` leaves it out, so it still holds verify POSTs and
+  errors only. The edge's `access.cfm.log` carries one such GET per
+  challenge page, so a count of verifies by URI there must filter on POST.
+
 ## 2026.11.29
 
 ### Added

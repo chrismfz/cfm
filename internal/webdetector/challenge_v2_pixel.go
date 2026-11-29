@@ -9,26 +9,37 @@ import (
 	"sync"
 	"time"
 
-	"cfm/internal/firewall"
+	"cfm/internal/ipkey"
 )
 
 // The challenge page's pixel, the voices count and the PoW rate (2026-11-29):
 // three more readings on the ChallengeV2 solve and reject lines, SCORED BY
 // NOTHING, like the consistency readings (challenge_v2_consistency.go).
 //
-//   - px=1|0: whether the page's 1x1 image (GET /__cfm_verify?px=1, keyed
+//   - px=1|0: whether the page's 1x1 image (GET /__cfm_verify?m=1, keyed
 //     on the cfm_chal cookie, the UA and the client) was fetched before the
 //     verify. A farm that pays its residential proxies by the byte blocks
 //     images; a browser fetches them. Present only when the page reports it
 //     carries the pixel (pxv), so a page served before the release never
 //     reads as px=0, and absent when the tracker dropped a mark for the
 //     verify's client (its cap) or for anyone (the budget) within pixelTTL:
-//     a dropped mark is not reported, never a fabricated 0. The page waits
-//     for the image (at most 300 ms) before the POST. Honest limits: a farm
-//     that learns it fetches one 43-byte image on purpose; a CDN rule that
-//     caches despite no-store answers the image itself (every proxied
+//     a dropped mark is not reported, never a fabricated 0 (so a client
+//     that passes many solves through one address or /64 in 5 minutes, a
+//     proxy IP or a NAT'd office, reads absent once capped; absent too for
+//     a cookie past pixelMaxCookieLen). The key is the browser's cookie,
+//     shared by its tabs and later pages: px=1 means this browser fetched
+//     the pixel within pixelTTL, not that this very page did. The page waits
+//     for the image (at most 300 ms) before the POST and reports how it
+//     ended (pxs: px_end=load|error|timeout); a fetch not recorded while
+//     the wait ran out reads absent (the GET may still be on its way), and
+//     error is the page's own view of a blocked image. Honest limits: a
+//     farm that learns it fetches one 43-byte image on purpose; a CDN rule
+//     that caches despite no-store answers the image itself (every proxied
 //     visitor of that vhost then reads 0: a vhost-wide pattern, not one
-//     client's).
+//     client's); the cookie is not server-signed, so anyone with a few
+//     thousand /64s can fill the budget and blind the reading node-wide
+//     (every px then absent, never 0; a client already recorded keeps its
+//     px=1).
 //   - voices=N and voices_os=match|mismatch|unknown: speechSynthesis.
 //     getVoices()'s count at POST time, and, for a Windows or desktop-Mac
 //     UA, whether it is non-zero: mismatch only when the page saw the list
@@ -44,13 +55,18 @@ import (
 //     verify, the page's delivery included). One solve's attempts are
 //     random, so it is a population reading. The page's PoW is one thread,
 //     so the rate does not scale with hc: contention shows only once a
-//     box runs more browser instances than it has cores. The time includes the page load, and
-//     a hidden tab (hid:1 in sig=) is throttled, so read it with both.
+//     box runs more browser instances than it has cores. The time
+//     includes the page load, and a hidden tab (hid:1 in sig=) is
+//     throttled, so read it with both.
 //     Absent without a solve time.
 //
 // Log lines only: not in the history payload, not in sig=.
 
 const (
+	// pixelQueryKey marks the pixel's GET (/__cfm_verify?m=1): a neutral
+	// name, not "px", which generic tracking-pixel filters of ad blockers
+	// key on (a human with a blocker would read like a farm).
+	pixelQueryKey     = "m"
 	pixelMaxCookieLen = 512
 	pixelMaxEntries   = 65536
 	pixelSweepGap     = 10 * time.Second
@@ -67,7 +83,7 @@ var pixelGIF = []byte{
 // pixelTracker remembers whose pixel was fetched: a hash of the page's
 // cfm_chal cookie, the UA and the client (pixelRequestKey; the verify asks
 // with the same three), kept for pixelTTL, under one budget and a
-// per-client cap (an IPv6 client is its /64, firewall.CountKey), so one
+// per-client cap (an IPv6 client is its /64, ipkey.Client), so one
 // client flooding the endpoint holds at most pixelPerIPMax entries and
 // cannot crowd everyone else's out. A mark it drops is remembered
 // (cappedUntil for the client, fullUntil for the budget) so the verify
@@ -91,15 +107,21 @@ const pixelPerIPMax = 16
 var challengePixels pixelTracker
 
 // pixelTTL is how long a fetch is remembered: the PoW token's life, or the
-// confirm step's if longer (a confirm re-post reads px too).
+// confirm step's if longer (a confirm re-post reads px too). The default PoW
+// TTL, not a configured one: the 300 s cfm_chal cookie bounds the re-post
+// anyway, and 5 minutes covers it.
 func pixelTTL() time.Duration {
 	return max(defaultPowConfig().TTL, confirmTokenTTL)
 }
 
 // pixelRequestKey is the key of a request's pixel: its cfm_chal cookie, UA
-// and client (firewall.CountKey of the address: an IPv6 client is its /64,
-// so a privacy-address change between the page and the verify keeps the
-// key); ok=false without the cookie or an address. ip is that client key.
+// and client (ipkey.Client of the address: an IPv6 client is its /64, so a
+// privacy-address change between the page and the verify keeps the key);
+// ok=false without the cookie or an address. ip is that client key. Not
+// firewall.CountKey: no ban follows from it, and the key must be the same
+// on the pixel and on the verify a minute later, while CountKey's answer
+// for a /64 follows the guard view (an allow landing in it, a guard-read
+// error), which would turn a fetched pixel into a 0.
 func pixelRequestKey(r *http.Request) (k [16]byte, ip string, ok bool) {
 	c, err := r.Cookie("cfm_chal")
 	if err != nil || c.Value == "" || len(c.Value) > pixelMaxCookieLen {
@@ -109,7 +131,7 @@ func pixelRequestKey(r *http.Request) (k [16]byte, ip string, ok bool) {
 	if addr == nil {
 		return k, "", false
 	}
-	ip = firewall.CountKey(addr.String())
+	ip = ipkey.Client(addr.String())
 	sum := sha256.Sum256([]byte(c.Value + "\x00" + r.UserAgent() + "\x00" + ip))
 	copy(k[:], sum[:16])
 	return k, ip, true
@@ -194,7 +216,7 @@ func (t *pixelTracker) reset() {
 	t.mu.Unlock()
 }
 
-// servePixel answers GET /__cfm_verify?px=1: records the fetch under the
+// servePixel answers GET /__cfm_verify?m=1: records the fetch under the
 // request's key and returns the GIF, never cached. A request without a key
 // is answered the same and recorded nowhere, so the response says nothing.
 // The URL is the same on every page (no token in it), so it adds one path to
@@ -213,13 +235,15 @@ func servePixel(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(pixelGIF)
 }
 
-// isPixelRequest reports a pixel fetch: a GET or HEAD carrying px.
+// isPixelRequest reports a pixel fetch: a GET or HEAD carrying the pixel's
+// query key (any value).
 func isPixelRequest(r *http.Request) bool {
-	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Query().Has("px")
+	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Query().Has(pixelQueryKey)
 }
 
 // isPixelURI is isPixelRequest for a logged request (method + request URI):
-// a GET or HEAD of /__cfm_verify whose query carries px, in any position.
+// a GET or HEAD of /__cfm_verify whose query carries the pixel's key, in any
+// position.
 // An empty method (a log without one) reads by the URI alone.
 func isPixelURI(method, uri string) bool {
 	path, q, ok := strings.Cut(uri, "?")
@@ -230,21 +254,28 @@ func isPixelURI(method, uri string) bool {
 		return false
 	}
 	v, _ := url.ParseQuery(q) // as r.URL.Query(): a bad pair is skipped
-	return v.Has("px")
+	return v.Has(pixelQueryKey)
 }
 
 // observePixelVoicesPow fills px, voices / voices_os and pow_khs at the verify
 // outcome (s.pxKey / s.pxIP: the verify request's pixelRequestKey).
 func (s *ChallengeSolve) observePixelVoicesPow(sig *humanitySignals, now time.Time) {
 	if sig != nil && sig.PXV != nil && *sig.PXV == 1 {
-		got, known := challengePixels.fetched(s.pxKey, s.pxIP, now)
-		switch {
-		case !s.pxKeyOK:
-			s.PX = "0" // no cookie: the page's pixel could not be recorded either
-		case got:
-			s.PX = "1"
-		case known:
-			s.PX = "0"
+		// No key (a cookie past pixelMaxCookieLen: the verify itself
+		// requires one): the fetch is unknown, so px stays absent. Not
+		// recorded while the page's wait ran out (pxs=3): the GET may still
+		// be on its way, so absent too.
+		timedOut := sig.PXS != nil && *sig.PXS == 3
+		if s.pxKeyOK {
+			switch got, known := challengePixels.fetched(s.pxKey, s.pxIP, now); {
+			case got:
+				s.PX = "1"
+			case known && !timedOut:
+				s.PX = "0"
+			}
+		}
+		if sig.PXS != nil {
+			s.PXEnd = [...]string{"", "load", "error", "timeout"}[*sig.PXS]
 		}
 	}
 	if sig != nil && sig.VC != nil {
@@ -270,14 +301,14 @@ func (s *ChallengeSolve) observePixelVoicesPow(sig *humanitySignals, now time.Ti
 	}
 }
 
-// PixelSuffix renders " px= voices= voices_os= pow_khs=", each when known; ""
-// for an unscored solve.
+// PixelSuffix renders " px= px_end= voices= voices_os= pow_khs=", each when
+// known; "" for an unscored solve.
 func (s ChallengeSolve) PixelSuffix() string {
 	if !s.HumanityScored {
 		return ""
 	}
 	var b strings.Builder
-	for _, kv := range [][2]string{{"px", s.PX}, {"voices", s.Voices}, {"voices_os", s.VoicesOS}, {"pow_khs", s.PowKHS}} {
+	for _, kv := range [][2]string{{"px", s.PX}, {"px_end", s.PXEnd}, {"voices", s.Voices}, {"voices_os", s.VoicesOS}, {"pow_khs", s.PowKHS}} {
 		if kv[1] != "" {
 			b.WriteString(" " + kv[0] + "=" + kv[1])
 		}

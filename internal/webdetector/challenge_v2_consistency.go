@@ -239,6 +239,9 @@ func (s *humanitySignals) sanitizeConsistency() {
 	if s.PXV != nil && *s.PXV != 1 {
 		s.PXV = nil
 	}
+	if s.PXS != nil && (*s.PXS < 1 || *s.PXS > 3) {
+		s.PXS = nil
+	}
 	if s.VC != nil && (*s.VC < 0 || *s.VC > voicesMax) {
 		s.VC = nil
 	}
