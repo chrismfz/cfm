@@ -21,31 +21,32 @@ import (
 //     verify. A farm that pays its residential proxies by the byte blocks
 //     images; a browser fetches them. Present only when the page reports it
 //     carries the pixel (pxv), so a page served before the release never
-//     reads as px=0, and absent when the tracker dropped a mark for the
-//     verify's client (its cap) or for anyone (the budget) within pixelTTL:
-//     a dropped mark is not reported, never a fabricated 0 (so a client
-//     that passes many solves through one address or /64 in 5 minutes, a
-//     proxy IP or a NAT'd office, reads absent once capped; absent too for
-//     a cookie past pixelMaxCookieLen). The key is the browser's cookie,
-//     shared by its tabs and later pages: px=1 means this browser fetched
-//     the pixel within pixelTTL, not that this very page did. The page waits
-//     for the image (at most 300 ms) before the POST and reports how it
-//     ended (pxs: px_end=load|error|timeout); a fetch not recorded while
-//     the wait ran out reads absent (the GET may still be on its way), as
-//     does one not recorded although the page saw the image load (a daemon
-//     restart in between, the tracker being memory only; a CDN answering
-//     the image; another address family), and one within pixelTTL of this
-//     process's start (pixelSince: the fetch may be the old process's):
-//     px=0 is written only with
-//     px_end=error (the page's own view of a failed image: a blocker, or
-//     the edge refusing it) or without a report. Honest limits: a
-//     farm that learns it fetches one 43-byte image on purpose; a CDN rule
-//     that caches despite no-store answers the image itself (every proxied
-//     visitor of that vhost then reads 0: a vhost-wide pattern, not one
-//     client's, and px_end=load there leaves px absent); the cookie is not server-signed, so anyone with a few
+//     reads as px=0. The page reports the image as it saw it at the POST
+//     (pxs: px_end=load|error|pending; no wait, which would land in
+//     solve_ms and move the score's fast tell). px is absent whenever the
+//     fetch is unknown:
+//       - the tracker dropped a mark for the verify's client (its cap) or
+//         for anyone (the budget) within pixelTTL (so a client passing many
+//         solves through one address or /64 in 5 minutes, a proxy IP or a
+//         NAT'd office, reads absent once capped);
+//       - the page saw it pending (the GET may still be on its way) or
+//         loaded although nothing was recorded (a daemon restart in
+//         between, the tracker being memory only; a CDN answering the
+//         image; another address family);
+//       - within pixelTTL of this process's start (pixelSince);
+//       - no key (a cookie past pixelMaxCookieLen).
+//     px=0 is written only with px_end=error (the page's own view of a
+//     failed image: a blocker, or the edge refusing it) or without the
+//     page's report; px=1 still is in every case above. The key is the
+//     browser's cookie, shared by its tabs and later pages: px=1 means this
+//     browser fetched the pixel within pixelTTL, not that this very page
+//     did. Read px with px_end: most of the farm reading is there. Honest
+//     limits: a farm that learns it fetches one 43-byte image on purpose;
+//     a CDN rule that caches despite no-store answers the image itself
+//     (every proxied visitor of that vhost reads absent with px_end=load:
+//     a vhost-wide pattern); the cookie is not server-signed, so a few
 //     thousand /64s can fill the budget and blind the reading node-wide
-//     (every px then absent, never 0; a client already recorded keeps its
-//     px=1).
+//     (every px absent, never 0; a client already recorded keeps px=1).
 //   - voices=N and voices_os=match|mismatch|unknown: speechSynthesis.
 //     getVoices()'s count at POST time, and, for a Windows or desktop-Mac
 //     UA, whether it is non-zero: mismatch only when the page saw the list
@@ -63,8 +64,7 @@ import (
 //     so the rate does not scale with hc: contention shows only once a
 //     box runs more browser instances than it has cores. The time
 //     includes the page load, and a hidden tab (hid:1 in sig=) is
-//     throttled, so read it with both. solve_ms (and so this rate)
-//     includes the page's wait for the pixel, at most 300 ms.
+//     throttled, so read it with both.
 //     Absent without a solve time.
 //
 // Log lines only: not in the history payload, not in sig=.
@@ -120,9 +120,8 @@ var challengePixels pixelTracker
 var pixelSince = time.Now()
 
 // pixelTTL is how long a fetch is remembered: the PoW token's life, or the
-// confirm step's if longer (a confirm re-post reads px too). The default PoW
-// TTL, not a configured one: the 300 s cfm_chal cookie bounds the re-post
-// anyway, and 5 minutes covers it.
+// confirm step's if longer (a confirm re-post reads px too; the 300 s
+// cfm_chal cookie bounds it, and 5 minutes covers it).
 func pixelTTL() time.Duration {
 	return max(defaultPowConfig().TTL, confirmTokenTTL)
 }
@@ -258,13 +257,14 @@ func isPixelRequest(r *http.Request) bool {
 // isPixelURI is isPixelRequest for a logged request (method + request URI):
 // a GET or HEAD of /__cfm_verify whose query carries the pixel's key, in any
 // position.
-// An empty method (a log without one) reads by the URI alone.
+// An empty method (a log without one) reads by the URI alone. The method
+// is matched in any case: every LogRec producer lower-cases it.
 func isPixelURI(method, uri string) bool {
 	path, q, ok := strings.Cut(uri, "?")
 	if !ok || path != verifyPath {
 		return false
 	}
-	if method != "" && method != http.MethodGet && method != http.MethodHead {
+	if method != "" && !strings.EqualFold(method, http.MethodGet) && !strings.EqualFold(method, http.MethodHead) {
 		return false
 	}
 	v, _ := url.ParseQuery(q) // as r.URL.Query(): a bad pair is skipped
@@ -277,13 +277,13 @@ func (s *ChallengeSolve) observePixelVoicesPow(sig *humanitySignals, now time.Ti
 	if sig != nil && sig.PXV != nil && *sig.PXV == 1 {
 		// No key (a cookie past pixelMaxCookieLen: the verify itself
 		// requires one): the fetch is unknown, so px stays absent. Not
-		// recorded while the page's wait ran out (pxs=3): the GET may still
-		// be on its way. Not recorded although the page saw the image load
-		// (pxs=1): the daemon restarted in between (the tracker is memory
-		// only), a CDN answered the image, or the GET came from another
-		// client key (another address family). Absent in all three.
-		unsure := sig.PXS != nil && (*sig.PXS == 3 || *sig.PXS == 1) ||
-			now.Before(pixelSince.Add(pixelTTL()))
+		// recorded while the page saw the image pending (pxs=3: the GET may
+		// still be on its way) or loaded (pxs=1: the daemon restarted in
+		// between, a CDN answered the image, or the GET came from another
+		// client key), or within pixelTTL of this process's start: absent.
+		pageUnsure := sig.PXS != nil && (*sig.PXS == 1 || *sig.PXS == 3)
+		restartUnsure := now.Before(pixelSince.Add(pixelTTL()))
+		unsure := pageUnsure || restartUnsure
 		if s.pxKeyOK {
 			switch got, known := challengePixels.fetched(s.pxKey, s.pxIP, now); {
 			case got:
@@ -292,8 +292,8 @@ func (s *ChallengeSolve) observePixelVoicesPow(sig *humanitySignals, now time.Ti
 				s.PX = "0"
 			}
 		}
-		if sig.PXS != nil {
-			s.PXEnd = [...]string{"", "load", "error", "timeout"}[*sig.PXS]
+		if sig.PXS != nil && *sig.PXS >= 1 && *sig.PXS <= 3 {
+			s.PXEnd = [...]string{"", "load", "error", "pending"}[*sig.PXS]
 		}
 	}
 	if sig != nil && sig.VC != nil {
@@ -313,8 +313,8 @@ func (s *ChallengeSolve) observePixelVoicesPow(sig *humanitySignals, now time.Ti
 			}
 		}
 	}
-	if s.SolveMS > 0 && s.Diff > 0 && s.Diff < 40 {
-		khs := float64(uint64(1)<<uint(s.Diff)) / float64(s.SolveMS)
+	if ms, ok := s.SolveLatencyMS(); ok && ms > 0 && s.Diff > 0 && s.Diff < 40 {
+		khs := float64(uint64(1)<<uint(s.Diff)) / float64(ms)
 		s.PowKHS = sigString(sigRound(khs, 1))
 	}
 }

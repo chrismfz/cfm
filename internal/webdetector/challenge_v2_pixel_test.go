@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -250,11 +249,11 @@ func TestPixelVoicesPowReadings(t *testing.T) {
 	if got := s.PixelSuffix(); got != " voices=0 voices_os=unknown" {
 		t.Fatalf("suffix: %q", got)
 	}
-	// How the page saw the image end: a fetch not recorded while the page's
-	// wait ran out reads absent (the GET may still come); an error is the
-	// page's view of a blocked image, and the daemon's 0 stands.
+	// How the page saw the image at the POST: a fetch not recorded while it
+	// was pending (the GET may still come) or loaded reads absent; an error
+	// is the page's view of a failed image, and the daemon's 0 stands.
 	for _, c := range []struct{ body, want string }{
-		{`{"v":1,"pxv":1,"pxs":3}`, " px_end=timeout"},
+		{`{"v":1,"pxv":1,"pxs":3}`, " px_end=pending"},
 		{`{"v":1,"pxv":1,"pxs":2}`, " px=0 px_end=error"},
 		{`{"v":1,"pxv":1,"pxs":1}`, " px_end=load"}, // a restart / a CDN / another family: absent
 		{`{"v":1,"pxv":1}`, " px=0"},
@@ -267,8 +266,8 @@ func TestPixelVoicesPowReadings(t *testing.T) {
 	}
 	s = ChallengeSolve{HumanityScored: true, UA: linux, pxKey: key, pxKeyOK: true}
 	s.observePixelVoicesPow(parseHumanityBody([]byte(`{"v":1,"pxv":1,"pxs":3}`)), now)
-	if got := s.PixelSuffix(); got != " px=1 px_end=timeout" {
-		t.Fatalf("a recorded fetch after a timed-out wait: %q", got)
+	if got := s.PixelSuffix(); got != " px=1 px_end=pending" {
+		t.Fatalf("a recorded fetch the page still saw pending: %q", got)
 	}
 	for _, b := range []string{`{"v":1,"pxs":0}`, `{"v":1,"pxs":4}`} {
 		if parseHumanityBody([]byte(b)).PXS != nil {
@@ -407,6 +406,24 @@ func TestTrafficMix_PixelIsNotAChallenge(t *testing.T) {
 	if got := tmOutcome(LogRec{Method: "GET", URI: "/__cfm_verify?a=1&m=1", Status: 200}); got != tmOutOtherEdge {
 		t.Fatalf("reordered pixel outcome %d, want tmOutOtherEdge", got)
 	}
+	// Through the real edge-log parser, which lower-cases the method.
+	for _, c := range []struct {
+		method, uri string
+		status      string
+		want        int
+	}{
+		{"GET", "/__cfm_verify?m=1", "200", tmOutOtherEdge},
+		{"HEAD", "/__cfm_verify?m=1", "200", tmOutOtherEdge},
+		{"POST", "/__cfm_verify?next=/", "303", tmOutChallenge},
+	} {
+		rec, ok := parseTSV("1791466170.6\t198.51.100.7\tshop.example.com\t" + c.method + "\t" + c.uri + "\tHTTP/1.1\t" + c.status + "\t43\t0.001\t-\t-\tMozilla/5.0")
+		if !ok {
+			t.Fatalf("%s %s: line not parsed", c.method, c.uri)
+		}
+		if got := tmOutcome(rec); got != c.want {
+			t.Errorf("%s %s (method %q): outcome %d, want %d", c.method, c.uri, rec.Method, got, c.want)
+		}
+	}
 }
 
 // The readings ride the solve and reject lines (CorpusSuffix), after the
@@ -430,53 +447,12 @@ func TestPixelReadings_WiringAndBounds(t *testing.T) {
 	}
 }
 
-// The page waits for the pixel (at most 300 ms) before the POST: run the
-// page's cfmPxSettled in node for an image that loads, one that never does,
-// one that already ended (pxs set) and no image.
-func TestChallengePage_PixelSettled(t *testing.T) {
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node not installed")
-	}
+// The page posts its solve without waiting for the pixel: a wait would land
+// in solve_ms and move the score's fast tell (challenge_score.go).
+func TestChallengePage_NoPixelWaitBeforeThePost(t *testing.T) {
 	page := fmt.Sprintf(challengeHTML(), "h.example", `"t"`, `"p"`, `"/"`, 1)
-	start := strings.Index(page, "  function cfmPxSettled")
-	end := strings.Index(page, "  (async function(){")
-	if start < 0 || end < start {
-		t.Fatal("cfmPxSettled not found before the solve")
-	}
-	if !strings.Contains(page[end:], "await cfmPxSettled();\n      send(sol") {
-		t.Fatal("the solve does not wait for the pixel before the POST")
-	}
-	js := "var window = {}, HS = {};\n" + page[start:end] + `
-(async function () {
-  var out = [];
-  // An image still loading: the page's own handler (pxs) still runs.
-  var t0 = Date.now();
-  window.cfmPx = { onload: function () { HS.pxs = 1; } };
-  setTimeout(function () { window.cfmPx.onload(); }, 20);
-  await cfmPxSettled(); out.push(Date.now() - t0 < 200 && HS.pxs === 1 ? 'load' : 'slow:' + HS.pxs);
-  // Its own timer must not overwrite the load once it fires.
-  await new Promise(function (r) { setTimeout(r, 350); });
-  if (HS.pxs !== 1) out.push('timer-overwrote:' + HS.pxs);
-  // One that never ends: the wait runs out and says so.
-  HS = {}; t0 = Date.now();
-  window.cfmPx = {};
-  await cfmPxSettled(); var d = Date.now() - t0; out.push(d >= 280 && d < 1000 && HS.pxs === 3 ? 'cap' : 'nocap:' + d + ':' + HS.pxs);
-  // One that already ended (error): no wait, pxs kept.
-  HS = { pxs: 2 }; t0 = Date.now();
-  await cfmPxSettled(); out.push(Date.now() - t0 < 50 && HS.pxs === 2 ? 'done' : 'slow');
-  HS = {}; window.cfmPx = undefined;
-  await cfmPxSettled(); out.push(HS.pxs === undefined ? 'none' : 'pxs');
-  process.stdout.write(out.join(','));
-})();
-`
-	f := filepath.Join(t.TempDir(), "settled.js")
-	if err := os.WriteFile(f, []byte(js), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	out, err := exec.Command(node, f).CombinedOutput()
-	if err != nil || string(out) != "load,cap,done,none" {
-		t.Fatalf("node: %v %q", err, out)
+	if !strings.Contains(page, "var sol = await solvePow();\n      send(sol, '', false);") {
+		t.Fatal("something now runs between the solve and the POST")
 	}
 }
 
@@ -497,15 +473,19 @@ func TestPixel_RestartGate(t *testing.T) {
 		k    [16]byte
 		at   time.Time
 		want string
+		body string
 	}{
-		{miss, now, ""},
-		{key, now, "1"},
-		{miss, pixelSince.Add(pixelTTL() + time.Second), "0"},
+		{miss, now, "", `{"v":1,"pxv":1}`},
+		{miss, now, "", `{"v":1,"pxv":1,"pxs":2}`}, // the page's error does not lift the gate
+		{key, now, "1", `{"v":1,"pxv":1}`},
+		{miss, pixelSince.Add(pixelTTL() - time.Second), "", `{"v":1,"pxv":1}`},
+		{miss, pixelSince.Add(pixelTTL() + time.Second), "0", `{"v":1,"pxv":1}`},
+		{miss, pixelSince.Add(pixelTTL() + time.Second), "0", `{"v":1,"pxv":1,"pxs":2}`},
 	} {
 		s := ChallengeSolve{HumanityScored: true, UA: pixelTestUA, pxKey: c.k, pxIP: "c", pxKeyOK: true}
-		s.observePixelVoicesPow(parseHumanityBody([]byte(`{"v":1,"pxv":1}`)), c.at)
+		s.observePixelVoicesPow(parseHumanityBody([]byte(c.body)), c.at)
 		if s.PX != c.want {
-			t.Fatalf("at %v: px=%q, want %q", c.at.Sub(pixelSince), s.PX, c.want)
+			t.Fatalf("at %v %s: px=%q, want %q", c.at.Sub(pixelSince), c.body, s.PX, c.want)
 		}
 	}
 	var s ChallengeSolve

@@ -1665,32 +1665,40 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       view and no ban follows from this key), and one client holds at most
       16 marks, so a flood cannot crowd other clients' out. The query key is
       a neutral `m`, not `px`, which ad blockers' tracking-pixel filters
-      key on. The page waits for the image (at most 300 ms) before the POST
-      and reports how it ended (`px_end=load|error|timeout`). The traffic
-      mix counts it as the edge's own answer, not a challenge. A farm that
+      key on. The page does not wait for the image (a wait would land in
+      `solve_ms` and move the challenge score's fast tell); it reports the
+      image as it saw it at the POST (`px_end=load|error|pending`, a later
+      load or error overwriting it on a confirm re-post). The traffic mix
+      counts the GET as the edge's own answer, not a challenge. A farm that
       pays its residential proxies by the byte blocks images. Present only
-      when the page reports it carries the pixel (`pxv`), and ABSENT (not
-      0) when the tracker dropped a mark for that client (its cap) or anyone
-      (its budget) within the mark's lifetime, when no fetch was recorded
-      although the page's wait ran out (the GET may still be on its way) or
-      the page saw the image load (a daemon restart in between: the tracker
-      is memory only; a CDN answering the image; another address family),
-      within 5 minutes of the daemon's start, or without a key (an
-      over-long cookie). `px=0` is written only with `px_end=error` (a
-      blocker, or the edge refusing the image) or without the page's
-      report. So a client passing many solves
-      through one address or /64 in 5 minutes (a proxy IP, a NAT'd office,
-      a mobile CGNAT pool) reads absent once capped. The cookie is the
-      browser's, shared by its tabs and later pages: `px=1` means this
-      browser fetched the pixel within 5 minutes, not that this very page
-      did. Honest limits: a farm that learns it can fetch one 43-byte image
-      on purpose; a CDN rule that caches despite `no-store` answers the
-      image itself, and every proxied visitor of that vhost then reads 0
-      (a vhost-wide pattern, never read as one client's); the cookie is not
-      server-signed, so a few thousand /64s can fill the budget and blind
-      the reading node-wide (every `px` absent, never 0; a client already
-      recorded keeps its `px=1`). Before reading `px=0` as a farm, check its
-      share among GR/CY solves with real input.
+      when the page reports it carries the pixel (`pxv`). `px` is ABSENT
+      (never 0) whenever the fetch is unknown:
+      - the tracker dropped a mark for that client (its cap) or anyone (its
+        budget) within the mark's 5 minutes: a client passing many solves
+        through one address or /64 in 5 minutes (a proxy IP, a NAT'd
+        office, a mobile CGNAT pool) reads absent once capped;
+      - nothing was recorded although the page saw the image pending (the
+        GET may still be on its way) or loaded (a daemon restart in
+        between: the tracker is memory only; a CDN answering the image;
+        another address family);
+      - within 5 minutes of the daemon's start;
+      - no key (an over-long cookie).
+
+      `px=0` is written only with `px_end=error` (a blocker, or the edge
+      refusing the image) or without the page's report; `px=1` is written in
+      every case above. The cookie is the browser's, shared by its tabs and
+      later pages: `px=1` means this browser fetched the pixel within 5
+      minutes, not that this very page did. Read `px` with `px_end`: most of
+      the farm reading is there (an image block that leaves the request
+      pending reads `px_end=pending`, `px` absent). Honest limits: a farm
+      that learns it can fetch one 43-byte image on purpose; a CDN rule that
+      caches despite `no-store` answers the image itself, and every proxied
+      visitor of that vhost then reads absent with `px_end=load` (a
+      vhost-wide pattern); the cookie is not server-signed, so a few
+      thousand /64s can fill the budget and blind the reading node-wide
+      (every `px` absent, never 0; a client already recorded keeps its
+      `px=1`). Before reading `px=0` or a `px_end` share as a farm, check
+      it among GR/CY solves with real input.
     - `voices=N` and `voices_os=match|mismatch|unknown`: the
       `speechSynthesis.getVoices()` count at POST time, and for a Windows
       or desktop-Mac UA whether it is non-zero: `mismatch` only when the
@@ -1707,8 +1715,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       page's PoW is one thread, so the rate does not scale with `hc`:
       contention shows only once a box runs more browser instances than it
       has cores. The time includes the page's delivery, and a hidden tab
-      (`hid:1`) is throttled: read it with both. `solve_ms`, and so this
-      rate, includes the page's wait for the pixel (at most 300 ms).
+      (`hid:1`) is throttled: read it with both.
 
   The page strings are re-bounded and charset-checked at the parse choke
   point. The verify body cap is 2 KB since then: the worst-case report with

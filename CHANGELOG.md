@@ -23,13 +23,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Added
 - **Three more log-only readings on the ChallengeV2 solve and reject
   lines.** None of them decides anything.
-  - `px=1|0` and `px_end=load|error|timeout`: whether the challenge
-    page's 1x1 image was fetched, and how the page saw it end. Farms that
-    pay their proxies by the byte block images. `px` is left out, never
-    written 0, whenever the fetch is unknown: a page from before this
-    release, a flooded tracker, the page's 300 ms wait running out, a page
-    that saw the image load without the daemon recording it, or the first
-    5 minutes after a daemon restart.
+  - `px=1|0` and `px_end=load|error|pending`: whether the challenge
+    page's 1x1 image was fetched, and how the page saw it when it posted
+    its solve (the page does not wait for it, so `solve_ms` and the
+    challenge score are unchanged). Farms that pay their proxies by the
+    byte block images. A `0` is never guessed: when the fetch is unknown
+    (a page from before this release, a flooded tracker, an image still
+    pending or seen loading without the daemon recording it, the first 5
+    minutes after a daemon restart, an over-long cookie) `px` is left out;
+    a recorded fetch still reads `px=1`.
   - `voices=` / `voices_os=`: how many speech voices the browser has, and
     whether a Windows or Mac UA has any. A Windows VM or an RDP session
     still has them; a headless Linux has none.
@@ -41,8 +43,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `challenge.access.log` leaves it out, so it still holds verify POSTs and
   errors only. The edge's `access.cfm.log` carries one such GET per
   challenge page, so a count of verifies by URI there must filter on POST.
-  The page waits for that image (at most 300 ms) before posting its solve,
-  so `solve_ms` on the challenge lines can read up to 300 ms longer.
 
 ## 2026.11.29
 

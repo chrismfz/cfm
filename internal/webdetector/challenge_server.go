@@ -2983,6 +2983,11 @@ func challengeHTML() string {
         }
       }
     } catch (e) {}
+    // The pixel, still pending at this POST (neither load nor error yet):
+    // pxs=3, and the daemon reads a missing fetch as unknown. No wait: one
+    // here would land in solve_ms and move the score's fast tell. A later
+    // load or error (a confirm re-post) overwrites it.
+    try { if (window.cfmPx && !HS.pxs) HS.pxs = 3; } catch (e) {}
     try { return JSON.stringify(HS); } catch (e) { return ""; }
   }
 
@@ -3163,26 +3168,9 @@ func challengeHTML() string {
     });
   }
 
-  // cfmPxSettled waits for the pixel (at most 300 ms) so the POST does not
-  // overtake the image's GET on another connection; a wait that runs out is
-  // reported (pxs=3), and the daemon then reads a missing fetch as unknown.
-  function cfmPxSettled() {
-    return new Promise(function (done) {
-      try {
-        var im = window.cfmPx;
-        if (!im || HS.pxs) { done(); return; }
-        var ol = im.onload, oe = im.onerror;
-        im.onload = function () { try { if (ol) ol(); } catch (e) {} done(); };
-        im.onerror = function () { try { if (oe) oe(); } catch (e) {} done(); };
-        setTimeout(function () { if (!HS.pxs) HS.pxs = 3; done(); }, 300);
-      } catch (e) { done(); }
-    });
-  }
-
   (async function(){
     try {
       var sol = await solvePow();
-      await cfmPxSettled();
       send(sol, '', false);
     } catch(e) {
       setTimeout(function(){ location.reload(); }, 1200);

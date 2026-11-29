@@ -340,6 +340,16 @@ window.speechSynthesis = { getVoices: function () { return [1, 2, 3]; } };
 		if m["pxv"] != float64(1) || m["pxs"] != float64(2) || m["vc"] != float64(3) || m["vl"] != float64(1) {
 			t.Fatalf("readings: %v", m)
 		}
+		// The image still pending at the POST: pxs=3; one that loads by a
+		// confirm re-post: pxs=1.
+		m = runChallengeCollector(t, node, `function Image(w, h) {}`, "")
+		if m["pxs"] != float64(3) {
+			t.Fatalf("a pending pixel: %v", m)
+		}
+		m = runChallengeCollector(t, node, `function Image(w, h) {}`, "\nhsBody(); window.cfmPx.onload();\n")
+		if m["pxs"] != float64(1) {
+			t.Fatalf("a pixel that loaded after a first POST: %v", m)
+		}
 		// An empty list that then loads (voiceschanged): vl, with the count
 		// read at POST time.
 		voices := `
