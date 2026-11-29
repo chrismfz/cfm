@@ -428,9 +428,12 @@ tested in the `php_upload_progress` files, 10029 in
   storage.googleapis.com / firebasestorage.googleapis.com are legitimate),
   so an entry naming fonts.googleapis.com is refused, read as PHP will
   store it (`wp_unslash` + `esc_url`: backslashes, `<>"{}`, tabs, NUL and
-  `%0a` / `%0d` are dropped, so `fonts.googleapis.c<om` counts). A 3000-case
-  differential against WordPress's real `esc_url` and 3.24.1's
-  `is_google_font_url`: every one PHP would fetch is refused. NON_ORIGIN
+  `%0a` / `%0d` are dropped, and `stripslashes` turns `\0` into a NUL, so
+  `fonts.googleapis.c<om` and `fonts.googleapis.c\0om` count). Differentials
+  against WordPress's real `esc_url` and 3.24.1's `is_google_font_url` (3000
+  generated entries, then 21 targeted ones with entities, schemes and `\0`)
+  found no entry PHP would fetch that the edge lets through; an earlier
+  version missed the `\0` forms (review 6). NON_ORIGIN
   takes the host as wide as a browser serializes it (`https://{{cdn}}`,
   `https://a.com,https`); what it refuses is a path, query, fragment,
   userinfo, `\`, `%`, whitespace or a non-port colon. The ban stays held for

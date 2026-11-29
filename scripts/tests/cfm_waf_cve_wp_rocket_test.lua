@@ -190,6 +190,8 @@ fires(beacon('{"preload_fonts":["https://152.89.170.194.nip.io//fonts.googleapis
 for _, form in ipairs({
   'googleapis\\\\.com', 'googleapis.c<om', 'google\\"apis.com', 'googleapis.%0Acom',
   'googleapis.co\\tm', 'googleapis.c\\u0000om', 'googleapis.c{}om', 'googleapis.%0%0aAcom',
+  -- review 6: stripslashes turns backslash-zero into a NUL, which esc_url deletes
+  'googleapis.c\\\\0om', 'google\\\\0apis.com', 'googleapis.c\\\\\\\\\\\\0om',
 }) do
   fires(beacon('{"preload_fonts":["https://e.example//fonts.' .. form .. '/css2/u.woff2"]}'),
         "preload_fonts stored as fonts.googleapis.com from `" .. form .. "`", PF, 10034)

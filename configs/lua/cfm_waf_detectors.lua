@@ -6599,12 +6599,15 @@ do
   -- firebasestorage.googleapis.com are legitimate), never the Google Fonts
   -- CSS host, so an entry naming fonts.googleapis.com is refused (wider than
   -- 3.24.1's `//fonts\.googleapis\.com\/css`, flags Umsi). It is matched as
-  -- PHP will store it (review 5): wp_unslash drops the backslashes,
+  -- PHP will store it (reviews 5, 6): wp_unslash (stripslashes) drops the
+  -- backslashes and turns `\0` into a NUL,
   -- esc_url turns a space into %20, deletes every character outside its
   -- set (`<>"{}^`, backtick, tab, NUL, …) and deep-removes %0a / %0d, so
   -- `fonts.googleapis.c<om` is stored as `fonts.googleapis.com`.
   local function rocket_as_stored(v)
-    local s = v:gsub("\\", "")
+    -- stripslashes: `\0` becomes a NUL (which esc_url then deletes), `\x`
+    -- becomes `x`; any backslash left is dropped too (over-reads only)
+    local s = v:gsub("\\(.?)", function(c) if c == "0" then return "" end return c end):gsub("\\", "")
     s = s:gsub(" ", "%%20")
     s = s:gsub("[^%w%-~+_%.%?#=!&;,/:%%@%$|%*'%(%)%[%]\128-\255]", "")
     repeat
