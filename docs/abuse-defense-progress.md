@@ -323,6 +323,115 @@ Kept here so a later session finds them; strike one when it is done or decided.
 
 ## 6. Entries
 
+### 2026-11-29/30 — night reads (`tz_cc=near`, the pixel, the forgotten corpus readings)
+
+Not a weekly read. Read-only, all 8 edge nodes (speedhost included), python
+on stdin over SSH. "Humans" = GR/CY solves with real input (ptr, tch or key
+> 0): our heuristic, not proof. Raw outputs were kept in the session
+scratchpad only.
+
+- **Health after #1861** (21:30, restart 19:18 on all 8, version
+  `2026.11.29-1.171712`):
+  - no panic line in the journal since the restart;
+  - the pixel answered `200/43` 3 958 times, nothing else;
+  - the verify POST mix followed the farm waves, no 5xx, a few 429s
+    (qualityweb 28, titan 1).
+- **`tz_cc=near`** (since the restart, 34 human solves):
+  - human `near`: `GR Europe/Bucharest` 1, `CY Europe/Athens` 1 (orion);
+    human `mismatch` 0 (the day's 8 were all before the restart);
+  - the rest: `near` 36 (33 `CA America/New_York`, which is CLDR's Eastern
+    row for Canada; 1 each `GR Europe/Bucharest`, `PT Europe/London`,
+    `HK Asia/Shanghai`), `mismatch` 798 of ~3 710, mostly
+    `Asia/Shanghai` / `America/New_York` claimed from NL, JP, IN, GB, DE.
+- **The all-signals table at 21:30** (day: 306 human solves; since the
+  restart: 34). Humans 0 on `ua_ch=none`, `cv_nets` 21+, `fnt_os=mismatch`,
+  `voices_os=mismatch`, `mac_sw`; `lang_hdr=mismatch` 2/295,
+  `scr_shape=avail_eq` 7/125, `pow_khs` medians overlap (humans 35-83, rest
+  39-71).
+- **`px_end=pending` is not a tell.** 3 human pending solves on orion
+  (19:09, 20:50, 21:47), all `px=1`: the pixel GET was answered 200 0.6 s
+  before the POST, and the PoW took 282-441 ms. The page posts without
+  waiting for the image (by design, `challenge_server.go`), so a fast solve
+  beats the image's `onload`. An ad blocker would read `px_end=error` with
+  no GET.
+- **`px_end=load` with no pixel GET** (the page says the image loaded, the
+  server saw no fetch; the image is `no-store`):
+
+  | Node | Rows since the restart | No GET at all | GET from another IP, same UA + host | Humans |
+  |---|---|---|---|---|
+  | orion | 42 | 42 | 0 | 0 |
+  | mars | 258 | 255 | 3 (28-40 s earlier) | 0 |
+
+  - orion: KakaoBot (Kakao Corp, KR), Alibaba Cloud (SG, Mac UA,
+    `Asia/Shanghai`), SpaceX/Starlink (US, `Etc/Unknown`), Huawei Cloud
+    (HK) on `www.mathematica.gr` / `mail.mathematica.gr`, none with a tell,
+    all passed;
+  - mars: one farm (NL / JP proxies, `kialasiatrika.gr`, `ua_ch=none`,
+    `sw_renderer,mobile_hw_lie,no_input`).
+  - Either request interception answering images locally or a forged
+    `pxs`. The daemon logs it as unknown (px absent) on purpose: a restart,
+    a CDN, an IPv4/IPv6 split read the same. Candidate: a log-only
+    `px_miss` marker once the weekday read confirms 0 humans.
+- **The forgotten corpus readings** (2026-11-29 00:00 to 2026-11-30 01:00,
+  rotated logs included; 341 human solves, 42 056 farm-shaped = fp
+  `c28caa00` / `95070673` with no input or a reject with tells, 5 005 the
+  rest):
+
+  | Reading | Humans | Rest | Farm-shaped |
+  |---|---|---|---|
+  | `dm` on a Firefox / Safari UA (`deviceMemory` is Chrome-only) | 0 / 80 | 0 / 629 | 57 / 61 |
+  | mobile UA with `dpr` < 1.5 | 0 / 57 | 12 / 1 818 | 5 209 / 6 089 |
+  | `hc` | p90 8-16 per node | median 48 on rigel / titan | median 48-64 |
+  | `dev_nets` 21+ | 4 / 341 (orion) | 1 460 | 20 687 |
+  | `raf` 15-18 ms | 46 / 341 (median 19-65) | — | 18 544 (median 16.7; rigel p10 = p90 = 16.7) |
+  | `ut` > 0 | 0 | 0 | 0 |
+  | `ptr:1 mv:0` | 38 / 341 | — | — |
+  | `st` ≥ 0.99 at ptr ≥ 8 | 32 / 159 | 10 / 11 (rigel, titan, earth) | — |
+  | `hid:1` | 4 | rare | rare |
+
+  - `ua_lag` was on **no** line on any node. Not a bug: the sample is
+    memory-only and needs `chromeCurrentMin` (50) passing solves with real
+    pointer input after each start; orion restarted 10 times since 11-27
+    and had 25 such solves since the last one.
+  - `post_solve` (5 min after the solve): humans stay (last request median
+    3-32 s, p90 47-250 s, `ref_same` median 1-6); the orion farm leaves
+    within 7 s (p90) with `dev_nets` median 28; rigel's "rest" is 2
+    requests, 0 assets, 4xx.
+  - The three clean-looking contrasts were already measured and rejected
+    in September (`docs/traffic-classifier.md`, "Rejected" and the
+    `deviceMemory` section); this read adds no evidence from outside the
+    device-claim group, so they stay rejected:
+    - mobile `dpr` < 1.5: cheap Android tablets (Lenovo TB-X306) are dpr 1,
+      which the 12 "rest" likely are;
+    - `hc` ≥ 32 on a Windows / Linux UA: real 32-48-thread workstations on
+      OTE / Vodafone, and the RDS / VDI host D5b protects;
+    - `dm` on a Firefox / Safari UA: the Google app on an iPhone reported
+      `dm` (a human, 2026-09-29), and the Firefox hits were one
+      fingerprint already caught elsewhere (a single fact, D5b).
+  - Calibration only (per-IP score, confirm trigger): `dev_nets`, `raf`,
+    `post_solve`. Noise, as read 1-3 found: `ut`, `ptr:1 mv:0`, `st`,
+    `hid`.
+  - Next: the weekday read (2026-11-30 14:00); a PR for `ua_lag`'s sample
+    (it has to survive a restart, or it never reports).
+- **Open items found again** (a search of this journal, the master plan
+  and `traffic-classifier.md`, 2026-11-30):
+  - `ua_lag` never reported (above);
+  - the `px_miss` marker (above);
+  - the 0-human consistency readings without a decision: `ua_ch=none`,
+    `cv_nets` 21+, `fnt_os=mismatch`, `voices_os=mismatch`; §4 asks for
+    "stable across reads" and there are 1-2 days of data;
+  - the farm `tz_cc=mismatch` share under `near` (this read: 798 of
+    ~3 710 since the restart; not yet compared per vhost);
+  - `dev_nets`, `raf`, `post_solve`: waiting on the cluster ledger shadow
+    (master plan, after 2026-12-01);
+  - the "iPhone OS 26_3_0" datacenter cluster of read 1 (24 lines,
+    webmail. / cpanel. / whm., `st` 1.0 on 19 of 22): no later read
+    followed it;
+  - from older reads, still open: the #1637 humanity line ordering in
+    `alerts.db` (read 5, read 7), the optional `cfm_pcw` admin / webmail
+    noise cut (read 2), qualityweb's 0 `solver_farm` findings (read 5, not
+    checked further), and watch item 3's one-request debug-header check.
+
 ### 2026-11-29 — interim reads (the `attack on` confirm trials and the consistency readings)
 
 Not a weekly read. These are the 2026-11-28/29 reads that led to the master
