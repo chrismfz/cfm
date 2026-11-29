@@ -215,7 +215,7 @@ func TestServePixel(t *testing.T) {
 		{"POST", "/__cfm_verify?m=1", false},
 		{"GET", "/__cfm_verify?next=/m=1", false},
 		{"GET", "/__cfm_verify", false},
-		{"GET", "/__cfm_challenge?px=1", false},
+		{"GET", "/__cfm_challenge?m=1", false},
 	} {
 		if got := isPixelURI(c.method, c.uri); got != c.want {
 			t.Errorf("isPixelURI(%q, %q) = %v, want %v", c.method, c.uri, got, c.want)
@@ -256,7 +256,8 @@ func TestPixelVoicesPowReadings(t *testing.T) {
 	for _, c := range []struct{ body, want string }{
 		{`{"v":1,"pxv":1,"pxs":3}`, " px_end=timeout"},
 		{`{"v":1,"pxv":1,"pxs":2}`, " px=0 px_end=error"},
-		{`{"v":1,"pxv":1,"pxs":1}`, " px=0 px_end=load"},
+		{`{"v":1,"pxv":1,"pxs":1}`, " px_end=load"}, // a restart / a CDN / another family: absent
+		{`{"v":1,"pxv":1}`, " px=0"},
 	} {
 		s = ChallengeSolve{HumanityScored: true, UA: linux, pxKeyOK: true}
 		s.observePixelVoicesPow(parseHumanityBody([]byte(c.body)), now)
@@ -288,11 +289,11 @@ func TestPixelVoicesPowReadings(t *testing.T) {
 	}
 	// Log only: never in the history row, never in sig=, and decides nothing.
 	s = ChallengeSolve{HumanityScored: true, UA: pixelTestUA, Diff: 16, SolveMS: 2048, IP: "198.51.100.7", pxKey: key, pxKeyOK: true}
-	sig := parseHumanityBody([]byte(`{"v":1,"ptr":0,"tch":0,"key":0,"pxv":1,"vc":0,"vl":1}`))
+	sig := parseHumanityBody([]byte(`{"v":1,"ptr":0,"tch":0,"key":0,"pxv":1,"pxs":2,"vc":0,"vl":1}`))
 	s.sig = sig.sigFields()
 	s.observePixelVoicesPow(sig, now)
 	p := s.historyPayload()
-	for _, k := range []string{"px", "voices", "voices_os", "pow_khs"} {
+	for _, k := range []string{"px", "px_end", "voices", "voices_os", "pow_khs"} {
 		if _, ok := p[k]; ok {
 			t.Fatalf("history payload carries %s", k)
 		}
@@ -301,7 +302,7 @@ func TestPixelVoicesPowReadings(t *testing.T) {
 	if sm == nil {
 		t.Fatal("payload sig missing")
 	}
-	for _, k := range []string{"pxv", "vc", "vl"} {
+	for _, k := range []string{"pxv", "pxs", "vc", "vl"} {
 		if _, ok := sm[k]; ok {
 			t.Fatalf("payload sig carries %s", k)
 		}
@@ -318,7 +319,7 @@ func TestPixelVoicesPowReadings(t *testing.T) {
 }
 
 // End to end: the live server answers the pixel on the verify path (and a
-// GET without px is still 405), and a verify computes its pixel key from its
+// GET without m is still 405), and a verify computes its pixel key from its
 // own request (px=0 here: this test's cookie never fetched it).
 func TestVerify_PixelEndToEnd(t *testing.T) {
 	challengePixels.reset()
@@ -343,7 +344,7 @@ func TestVerify_PixelEndToEnd(t *testing.T) {
 		t.Fatal("the server did not record the pixel under the page's key")
 	}
 	if resp := get("?next=/"); resp.StatusCode != http.StatusMethodNotAllowed {
-		t.Fatalf("GET without px: status %d, want 405", resp.StatusCode)
+		t.Fatalf("GET without m: status %d, want 405", resp.StatusCode)
 	}
 	n, _ := capt.counts()
 	vr := postVerifyHdr(t, base, "203.0.113.43", "shop.example.com", pixelTestUA, `{"v":1,"pxv":1,"vc":3}`, nil)
@@ -390,7 +391,8 @@ func TestWrapAccessLog_SkipsThePixel(t *testing.T) {
 	h.ServeHTTP(httptest.NewRecorder(), pixelReq(http.MethodPost, "/__cfm_verify?next=/", "203.0.113.5", "c1"))
 	s.accessLog.close()
 	b, _ := os.ReadFile(path)
-	if strings.Contains(string(b), "px=1") || !strings.Contains(string(b), "method=POST") {
+	if strings.Count(string(b), "[challenge_http]") != 1 || strings.Contains(string(b), "method=GET") ||
+		!strings.Contains(string(b), "method=POST") {
 		t.Fatalf("access log:\n%s", b)
 	}
 }
@@ -430,7 +432,7 @@ func TestPixelReadings_WiringAndBounds(t *testing.T) {
 
 // The page waits for the pixel (at most 300 ms) before the POST: run the
 // page's cfmPxSettled in node for an image that loads, one that never does,
-// one already complete and no image.
+// one that already ended (pxs set) and no image.
 func TestChallengePage_PixelSettled(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -453,6 +455,9 @@ func TestChallengePage_PixelSettled(t *testing.T) {
   window.cfmPx = { onload: function () { HS.pxs = 1; } };
   setTimeout(function () { window.cfmPx.onload(); }, 20);
   await cfmPxSettled(); out.push(Date.now() - t0 < 200 && HS.pxs === 1 ? 'load' : 'slow:' + HS.pxs);
+  // Its own timer must not overwrite the load once it fires.
+  await new Promise(function (r) { setTimeout(r, 350); });
+  if (HS.pxs !== 1) out.push('timer-overwrote:' + HS.pxs);
   // One that never ends: the wait runs out and says so.
   HS = {}; t0 = Date.now();
   window.cfmPx = {};
@@ -472,5 +477,40 @@ func TestChallengePage_PixelSettled(t *testing.T) {
 	out, err := exec.Command(node, f).CombinedOutput()
 	if err != nil || string(out) != "load,cap,done,none" {
 		t.Fatalf("node: %v %q", err, out)
+	}
+}
+
+// For pixelTTL after the process starts, a missing fetch is unknown: the
+// page may have been served, and its pixel recorded, by the previous
+// process. A recorded fetch still reads 1; no sig at all changes nothing.
+func TestPixel_RestartGate(t *testing.T) {
+	challengePixels.reset()
+	t.Cleanup(challengePixels.reset)
+	old := pixelSince
+	t.Cleanup(func() { pixelSince = old })
+	now := time.Now()
+	pixelSince = now.Add(-time.Minute)
+	var key, miss [16]byte
+	key[0], miss[0] = 1, 2
+	challengePixels.mark(key, "c", now, time.Minute)
+	for _, c := range []struct {
+		k    [16]byte
+		at   time.Time
+		want string
+	}{
+		{miss, now, ""},
+		{key, now, "1"},
+		{miss, pixelSince.Add(pixelTTL() + time.Second), "0"},
+	} {
+		s := ChallengeSolve{HumanityScored: true, UA: pixelTestUA, pxKey: c.k, pxIP: "c", pxKeyOK: true}
+		s.observePixelVoicesPow(parseHumanityBody([]byte(`{"v":1,"pxv":1}`)), c.at)
+		if s.PX != c.want {
+			t.Fatalf("at %v: px=%q, want %q", c.at.Sub(pixelSince), s.PX, c.want)
+		}
+	}
+	var s ChallengeSolve
+	s.observePixelVoicesPow(nil, now)
+	if s.PX != "" || s.Voices != "" || s.PowKHS != "" {
+		t.Fatalf("a nil sig: %+v", s)
 	}
 }

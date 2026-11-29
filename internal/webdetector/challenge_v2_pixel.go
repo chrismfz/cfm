@@ -31,12 +31,18 @@ import (
 //     the pixel within pixelTTL, not that this very page did. The page waits
 //     for the image (at most 300 ms) before the POST and reports how it
 //     ended (pxs: px_end=load|error|timeout); a fetch not recorded while
-//     the wait ran out reads absent (the GET may still be on its way), and
-//     error is the page's own view of a blocked image. Honest limits: a
+//     the wait ran out reads absent (the GET may still be on its way), as
+//     does one not recorded although the page saw the image load (a daemon
+//     restart in between, the tracker being memory only; a CDN answering
+//     the image; another address family), and one within pixelTTL of this
+//     process's start (pixelSince: the fetch may be the old process's):
+//     px=0 is written only with
+//     px_end=error (the page's own view of a failed image: a blocker, or
+//     the edge refusing it) or without a report. Honest limits: a
 //     farm that learns it fetches one 43-byte image on purpose; a CDN rule
 //     that caches despite no-store answers the image itself (every proxied
 //     visitor of that vhost then reads 0: a vhost-wide pattern, not one
-//     client's); the cookie is not server-signed, so anyone with a few
+//     client's, and px_end=load there leaves px absent); the cookie is not server-signed, so anyone with a few
 //     thousand /64s can fill the budget and blind the reading node-wide
 //     (every px then absent, never 0; a client already recorded keeps its
 //     px=1).
@@ -57,7 +63,8 @@ import (
 //     so the rate does not scale with hc: contention shows only once a
 //     box runs more browser instances than it has cores. The time
 //     includes the page load, and a hidden tab (hid:1 in sig=) is
-//     throttled, so read it with both.
+//     throttled, so read it with both. solve_ms (and so this rate)
+//     includes the page's wait for the pixel, at most 300 ms.
 //     Absent without a solve time.
 //
 // Log lines only: not in the history payload, not in sig=.
@@ -105,6 +112,12 @@ type pixelEntry struct {
 const pixelPerIPMax = 16
 
 var challengePixels pixelTracker
+
+// pixelSince is when this process's tracker began: a page served before it
+// (a restart, an upgrade, SIGHUP) may have had its fetch recorded by the
+// previous process, so until pixelSince + pixelTTL a missing fetch is
+// unknown (the tests' TestMain clears it).
+var pixelSince = time.Now()
 
 // pixelTTL is how long a fetch is remembered: the PoW token's life, or the
 // confirm step's if longer (a confirm re-post reads px too). The default PoW
@@ -173,8 +186,9 @@ func (t *pixelTracker) mark(k [16]byte, ip string, now time.Time, ttl time.Durat
 			return
 		}
 		if t.perIP[ip] >= pixelPerIPMax {
-			// A client is capped only while it holds pixelPerIPMax live
-			// entries, so at most pixelMaxEntries/pixelPerIPMax are capped
+			// A client is capped only while it holds pixelPerIPMax entries
+			// (live, or expired and not yet swept: absent a little longer,
+			// never 0), so at most pixelMaxEntries/pixelPerIPMax are capped
 			// per ttl; the sweep drops the expired ones.
 			t.cappedUntil[ip] = now.Add(ttl)
 			return
@@ -264,13 +278,17 @@ func (s *ChallengeSolve) observePixelVoicesPow(sig *humanitySignals, now time.Ti
 		// No key (a cookie past pixelMaxCookieLen: the verify itself
 		// requires one): the fetch is unknown, so px stays absent. Not
 		// recorded while the page's wait ran out (pxs=3): the GET may still
-		// be on its way, so absent too.
-		timedOut := sig.PXS != nil && *sig.PXS == 3
+		// be on its way. Not recorded although the page saw the image load
+		// (pxs=1): the daemon restarted in between (the tracker is memory
+		// only), a CDN answered the image, or the GET came from another
+		// client key (another address family). Absent in all three.
+		unsure := sig.PXS != nil && (*sig.PXS == 3 || *sig.PXS == 1) ||
+			now.Before(pixelSince.Add(pixelTTL()))
 		if s.pxKeyOK {
 			switch got, known := challengePixels.fetched(s.pxKey, s.pxIP, now); {
 			case got:
 				s.PX = "1"
-			case known && !timedOut:
+			case known && !unsure:
 				s.PX = "0"
 			}
 		}

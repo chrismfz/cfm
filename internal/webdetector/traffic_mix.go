@@ -176,7 +176,7 @@ const (
 	tmOutRuleBlocked        // cfm_block_rule: a traffic rule's block
 	tmOutRateLimited        // a 429 the edge answered itself (no upstream)
 	tmOutRedirect           // cfm_redirect
-	tmOutOtherEdge          // any other edge answer (the panel proxies)
+	tmOutOtherEdge          // any other edge answer (the panel proxies, the challenge page's pixel GET)
 	tmOutVerifyPass         // a /__cfm_verify answered 303: sent on (solved; or an unsolicited v2 reject sent on without clearance)
 	tmOutVerifyFail         // a /__cfm_verify answered 403: refused (wrong, expired, a v2 reject) or asked to confirm
 	// tmOutChallengePage: a /__cfm_challenge load answered 200, the page itself (also a

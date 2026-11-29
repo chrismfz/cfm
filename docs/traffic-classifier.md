@@ -1671,9 +1671,14 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       pays its residential proxies by the byte blocks images. Present only
       when the page reports it carries the pixel (`pxv`), and ABSENT (not
       0) when the tracker dropped a mark for that client (its cap) or anyone
-      (its budget) within the mark's lifetime, when the page's wait ran out
-      and no fetch was recorded (the GET may still be on its way), or
-      without a key (an over-long cookie). So a client passing many solves
+      (its budget) within the mark's lifetime, when no fetch was recorded
+      although the page's wait ran out (the GET may still be on its way) or
+      the page saw the image load (a daemon restart in between: the tracker
+      is memory only; a CDN answering the image; another address family),
+      within 5 minutes of the daemon's start, or without a key (an
+      over-long cookie). `px=0` is written only with `px_end=error` (a
+      blocker, or the edge refusing the image) or without the page's
+      report. So a client passing many solves
       through one address or /64 in 5 minutes (a proxy IP, a NAT'd office,
       a mobile CGNAT pool) reads absent once capped. The cookie is the
       browser's, shared by its tabs and later pages: `px=1` means this
@@ -1702,7 +1707,8 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       page's PoW is one thread, so the rate does not scale with `hc`:
       contention shows only once a box runs more browser instances than it
       has cores. The time includes the page's delivery, and a hidden tab
-      (`hid:1`) is throttled: read it with both.
+      (`hid:1`) is throttled: read it with both. `solve_ms`, and so this
+      rate, includes the page's wait for the pixel (at most 300 ms).
 
   The page strings are re-bounded and charset-checked at the parse choke
   point. The verify body cap is 2 KB since then: the worst-case report with
