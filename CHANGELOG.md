@@ -21,12 +21,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Changed
-- **`tz_cc=near`: a browser time zone with the same UTC offsets as the
-  address's country no longer reads as a mismatch.** Windows has one zone
-  for "Athens, Bucharest", which a Greek or Cypriot visitor's browser can
-  report as `Europe/Bucharest`; it now reads `near`, as does `Europe/Berlin`
-  for an Italian or Dutch Windows. A zone with other offsets (a proxy on
-  another continent) stays `mismatch`. Log-only, as before.
+- **`tz_cc=near`: a browser time zone Windows shares with the address's
+  country no longer reads as a mismatch.** Windows has one zone for
+  "Athens, Bucharest", which a Greek or Cypriot visitor's browser can report
+  as `Europe/Bucharest`; it now reads `near`, as does `Europe/Berlin` for an
+  Italian or Dutch Windows (Unicode CLDR's Windows zone table, embedded).
+  Any other zone stays `mismatch`, even at the same offset (`Africa/Cairo`
+  from a Greek address). Log-only, as before; a `tz_cc=mismatch` share from
+  before this release includes what now reads `near`.
 
 ## 2026.11.29
 

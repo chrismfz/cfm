@@ -1613,22 +1613,25 @@ burn-in and FP triage with no new plumbing and no logrotate change:
     time zone, and whether the tz database (embedded `tzdata/zone.tab`,
     `zone1970.tab`, links resolved through `links.tab`, tzdata 2026e) places
     it in the address's country.
-    - `near` (2026-11-29) is a zone of another country that keeps the same
-      UTC offset as one of the address's country's zones on both 15 January
-      and 15 July (the same offsets and the same DST rules): Windows'
-      "(UTC+02:00) Athens, Bucharest" zone reaches a Greek browser as
-      `Europe/Bucharest`, its W. Europe zone an Italian one as
-      `Europe/Berlin`. Measured the day it was added: every human
-      `mismatch` was such a zone (`GR Europe/Bucharest`), while the farms'
-      were other offsets (`Asia/Shanghai`, `America/New_York`). Offsets come
-      from the tz database built into the binary (`time/tzdata`), loaded
-      zones and answers cached with a bound.
+    - `near` (2026-11-29) is a zone of another country that Windows keeps
+      in the same Windows time zone as one of the address's country's zones
+      (Unicode CLDR `windowsZones.xml`, embedded as
+      `tzdata/windowsZones.xml`): Windows' "(UTC+02:00) Athens, Bucharest"
+      (GTB Standard Time) reaches a Greek browser as `Europe/Bucharest`, its
+      W. Europe Standard Time an Italian or Dutch one as `Europe/Berlin`.
+      Measured the day it was added: every human `mismatch` was such a zone
+      (`GR Europe/Bucharest`). A zone Windows names apart stays `mismatch`
+      even at the same offset (`Africa/Cairo` or `Asia/Jerusalem` from a
+      Greek address, `Asia/Shanghai` from a Russian one), so a country with
+      many zones does not absorb every zone at one of its offsets (a plain
+      offset comparison was tried in review and did).
     - `utc` is UTC and its links.
     - `unknown` is a zone the tables do not place, or a country they never
       list (GeoIP's `XK` for Kosovo, `EU`, `A1`).
     - Every hop of a link counts: zone.tab gives some links a country of
       their own (`America/Marigot` is MF, its target's row is TT).
-    - A VPN user or a traveller reads `mismatch` too.
+    - A VPN user or a traveller reads `mismatch` too (`near` from a
+      neighbour in the same Windows zone).
     - `tz_cc` is absent without a country.
   - `lang=<tag>` and `lang_hdr=match|mismatch`: the first
     `navigator.languages` tag (else `navigator.language`), and whether the

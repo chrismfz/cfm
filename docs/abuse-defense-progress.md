@@ -368,6 +368,12 @@ plan's "Decisions 2026-11-28/29".
   | `tz_cc=mismatch` | 5 / 110 | 34-98 % per node |
   | `ua_ch=mismatch` | 0 | rare (~30 fleet-wide): the farm spoofs the hints with the UA |
 
+  The `tz_cc=mismatch` row predates `tz_cc=near` (2026-11-29). The 18:05
+  read that day found human mismatches from Windows' Athens/Bucharest zone
+  (`GR Europe/Bucharest`), which now reads `near`; the 5 above were not
+  broken down by zone. Compare later reads with `mismatch + near`, or
+  recompute from `tz=`.
+
   - rigel: 8 053 of 8 103 farm-shaped solves were `1920x1080` with
     nothing reserved for a taskbar.
   - mars / earth / titan: an "iPhone" `375x812` whose screen, available
