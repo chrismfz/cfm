@@ -6430,12 +6430,21 @@ do
   -- scheme://host[:port], the host a DNS name, an IPv4 address or a bracketed
   -- IPv6 one, the port digits. A trailing "/" is tolerated (the fix does
   -- too). Any scheme: an extension's element is chrome-extension://<id>.
+  -- The host part is taken as wide as a browser serializes it (an unrendered
+  -- `https://{{cdn}}/x.js` gives origin `https://{{cdn}}`, a comma-joined
+  -- href `https://a.com,https`): with 10034 armed a refused origin is a
+  -- ban of every visitor of that page (review 5). What the exploit needs is
+  -- a path, query or fragment, so the authority may hold anything but
+  -- `/ ? # @ \ %`, whitespace and control characters, and a `:` only as a
+  -- port or inside a bracketed IPv6 address. A host-only value cannot name a
+  -- cache file (generate_path takes the name from the path).
   local function rocket_is_origin(v)
     if v == "" or v == "null" then return true end
-    local auth = v:match("^[%a][%w+.-]*://([^/]*)/?$")
-    if not auth then return false end
+    local auth = v:match("^[%a][%w+.-]*://([^/?#@\\%%%s%c]*)/?$")
+    if not auth or auth == "" then return false end
     auth = auth:gsub(":%d+$", "", 1)
-    return auth:find("^[%w_-][%w._-]*$") ~= nil or auth:find("^%[[%x:.]+%]$") ~= nil
+    if auth:find("^%[[%x:.]+%]$") then return true end
+    return auth:find("[:%[%]]") == nil
   end
 
   -- A JSON reader for the beacon's `results`, as PHP's json_decode reads it
@@ -6577,27 +6586,66 @@ do
   end
   _M._rocket_json = rocket_json  -- tests
 
-  -- The first non-origin preconnect entry of one `results` text, false when
+  -- preload_fonts (rule 10034 PRELOAD_FONTS): PreloadFonts\AJAX\Controller
+  -- stores each entry through sanitize_url() only (unchanged in 3.24.2) and
+  -- the page prints it as a <link rel="preload" as="font"> head item, which
+  -- Host Fonts Locally (rewrite_fonts_in_head, over every head item) took for
+  -- a Google Fonts stylesheet whenever it held `//fonts.googleapis.com/css`
+  -- ANYWHERE (3.24.1's unanchored is_google_font_url) and fetched it from the
+  -- attacker's host. Seen in the wild with the preconnect payload
+  -- (`https://<ip>.nip.io//fonts.googleapis.com/css2/u.woff2`, mars,
+  -- 2026-11-28). The browser reports font FILES (fonts.gstatic.com, the
+  -- site's own, or a bucket: storage.googleapis.com and
+  -- firebasestorage.googleapis.com are legitimate), never the Google Fonts
+  -- CSS host, so an entry naming fonts.googleapis.com is refused (wider than
+  -- 3.24.1's `//fonts\.googleapis\.com\/css`, flags Umsi). It is matched as
+  -- PHP will store it (reviews 5, 6): wp_unslash (stripslashes) drops the
+  -- backslashes and turns `\0` into a NUL,
+  -- esc_url turns a space into %20, deletes every character outside its
+  -- set (`<>"{}^`, backtick, tab, NUL, …) and deep-removes %0a / %0d, so
+  -- `fonts.googleapis.c<om` is stored as `fonts.googleapis.com`.
+  local function rocket_as_stored(v)
+    -- stripslashes: `\0` becomes a NUL (which esc_url then deletes), `\x`
+    -- becomes `x`; any backslash left is dropped too (over-reads only)
+    local s = v:gsub("\\(.?)", function(c) if c == "0" then return "" end return c end):gsub("\\", "")
+    s = s:gsub(" ", "%%20")
+    s = s:gsub("[^%w%-~+_%.%?#=!&;,/:%%@%$|%*'%(%)%[%]\128-\255]", "")
+    repeat
+      local n
+      s, n = s:gsub("%%0[aAdD]", "")
+    until n == 0
+    return lower(s)
+  end
+  local function rocket_bad_font(v)
+    return rocket_as_stored(v):find("fonts.googleapis.com", 1, true) ~= nil
+  end
+
+  -- The first bad entry of one `results` text and its tag (NON_ORIGIN for
+  -- preconnect_external_domain, PRELOAD_FONTS for preload_fonts), false when
   -- there is none, nil when the text is not JSON PHP would decode into an
-  -- object. add_data() iterates `(array) $results->preconnect_external_domain`:
-  -- a string is one entry, an array or an object its values; a non-string
-  -- entry is no URL (a number casts to digits, an array is a TypeError).
+  -- object. add_data() iterates `(array) $results-><key>`: a string is one
+  -- entry, an array or an object its values; a non-string entry is no URL (a
+  -- number casts to digits, an array is a TypeError).
+  local ROCKET_LISTS = {
+    preconnect_external_domain = { tag = "NON_ORIGIN",
+                                   bad = function(v) return not rocket_is_origin(v) end },
+    preload_fonts              = { tag = "PRELOAD_FONTS", bad = rocket_bad_font },
+  }
   local function rocket_bad_preconnect(text)
     local doc = rocket_json(text)
     if type(doc) ~= "table" then return nil end
     if not doc.obj then return false end  -- `$results->…` on a non-object is null
-    local function bad(v)
-      return type(v) == "string" and not rocket_is_origin(v)
-    end
     for _, kv in ipairs(doc) do
-      if kv[1] == "preconnect_external_domain" then
+      local list = ROCKET_LISTS[kv[1]]
+      if list then
+        local function bad(v) return type(v) == "string" and list.bad(v) end
         local v = kv[2]
         if type(v) == "string" then
-          if bad(v) then return v end
+          if bad(v) then return v, list.tag end
         elseif type(v) == "table" and v.lit == nil and v.num == nil then
           for _, e in ipairs(v) do
             local ev = v.obj and e[2] or e
-            if bad(ev) then return ev end
+            if bad(ev) then return ev, list.tag end
           end
         end
       end
@@ -6700,9 +6748,9 @@ do
     local t = f.results
     for _, v in ipairs(t or {}) do
       v = v:gsub("\r", "")
-      local r = rocket_bad_preconnect(v)
-      if r then return "NON_ORIGIN", "exploit" end
-      if r == nil and lower(v):find("preconnect", 1, true) then unparsed = true end
+      local r, rtag = rocket_bad_preconnect(v)
+      if r then return rtag, "exploit" end
+      if r == nil and (lower(v):find("preconnect", 1, true) or lower(v):find("preload", 1, true)) then unparsed = true end
       if r == nil and v:find("\\u", 1, true) then unparsed = true end
     end
     if body_was_cut(body or "", headers) then return rocket_cut_tag(method, body or "", headers) end
