@@ -40,9 +40,9 @@ import (
 
 const (
 	pixelMaxCookieLen = 512
-	pixelMaxEntries  = 65536
-	pixelSweepGap    = 10 * time.Second
-	voicesMax        = 1000
+	pixelMaxEntries   = 65536
+	pixelSweepGap     = 10 * time.Second
+	voicesMax         = 1000
 )
 
 // pixelGIF is a transparent 1x1 GIF.
