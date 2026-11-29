@@ -339,7 +339,9 @@ func (s *ChallengeServer) wrapAccessLog(next http.Handler) http.Handler {
 		if path == "" {
 			path = "/"
 		}
-		if sw.status >= 400 || path == verifyPath {
+		// The challenge page's pixel (one GET per page) is not a verify:
+		// left out, so this log still holds verify POSTs and errors only.
+		if sw.status >= 400 || (path == verifyPath && !isPixelRequest(r)) {
 			ip := strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))
 			if ip == "" {
 				ip = strings.TrimSpace(r.Header.Get("X-Real-IP"))
@@ -887,12 +889,14 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 
 	// basic endpoints
 	// --- VERIFY endpoint ---
-	// JS will POST here with ?next=... and cookie set.
+	// JS will POST here with ?next=... and cookie set; the page's pixel is a
+	// GET here too (challenge_v2_pixel.go).
 	verifyHandler := func(w http.ResponseWriter, r *http.Request) {
 		// The challenge page's pixel (challenge_v2_pixel.go): a GET carrying
-		// px, answered with a 1x1 GIF before anything else. No verify rate
-		// limit: it reads no body, and its tracker is bounded overall and
-		// per address.
+		// px, answered with a 1x1 GIF before anything else. Not under the
+		// verify rate limit (one per page view, it would halve a client's
+		// verify budget): it reads no body and writes only to a tracker
+		// bounded overall and per address.
 		if isPixelRequest(r) {
 			servePixel(w, r)
 			return

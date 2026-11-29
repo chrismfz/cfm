@@ -29,16 +29,17 @@ import (
 //     finished loading its list reads 0: a population, never a verdict.
 //   - pow_khs=N: 2^diff / solve_ms, the PoW's apparent rate in kH/s (the
 //     expected attempts over the time from the page's token to the
-//     verify). One solve's attempts are random, so it is a population
-//     reading: many browser instances on one box solve slower than the
-//     cores they claim (hc) explain. The time includes the page load, and
+//     verify, the page's delivery included). One solve's attempts are
+//     random, so it is a population reading. The page's PoW is one thread,
+//     so the rate does not scale with hc: contention shows only once a
+//     box runs more browser instances than it has cores. The time includes the page load, and
 //     a hidden tab (hid:1 in sig=) is throttled, so read it with both.
 //     Absent without a solve time.
 //
 // Log lines only: not in the history payload, not in sig=.
 
 const (
-	pixelMaxTokenLen = 512
+	pixelMaxCookieLen = 512
 	pixelMaxEntries  = 65536
 	pixelSweepGap    = 10 * time.Second
 	voicesMax        = 1000
@@ -82,7 +83,7 @@ func pixelTTL() time.Duration {
 // and client address; ok=false without the cookie or an address.
 func pixelRequestKey(r *http.Request) (k [16]byte, ip string, ok bool) {
 	c, err := r.Cookie("cfm_chal")
-	if err != nil || c.Value == "" || len(c.Value) > pixelMaxTokenLen {
+	if err != nil || c.Value == "" || len(c.Value) > pixelMaxCookieLen {
 		return k, "", false
 	}
 	addr := clientIP(r)
@@ -173,9 +174,9 @@ func isPixelRequest(r *http.Request) bool {
 	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Query().Has("px")
 }
 
-// observePixelEtc fills px, voices / voices_os and pow_khs at the verify
+// observePixelVoicesPow fills px, voices / voices_os and pow_khs at the verify
 // outcome (s.pxKey: the verify request's pixelRequestKey).
-func (s *ChallengeSolve) observePixelEtc(sig *humanitySignals, now time.Time) {
+func (s *ChallengeSolve) observePixelVoicesPow(sig *humanitySignals, now time.Time) {
 	if sig != nil && sig.PXV != nil && *sig.PXV == 1 {
 		if s.pxKeyOK && challengePixels.fetched(s.pxKey, now) {
 			s.PX = "1"

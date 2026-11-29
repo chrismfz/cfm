@@ -28,8 +28,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   - `voices=` / `voices_os=`: how many speech voices the browser has, and
     whether a Windows or Mac UA has any. A Windows VM or an RDP session
     still has them; a headless Linux has none.
-  - `pow_khs=`: the proof-of-work's apparent rate, to spot many browsers
-    sharing one machine.
+  - `pow_khs=`: the proof-of-work's apparent rate (page delivery
+    included), to spot more browsers than cores on one machine.
 
 ## 2026.11.29
 

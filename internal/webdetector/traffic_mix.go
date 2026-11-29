@@ -171,7 +171,7 @@ func (a tmSmall) out() tmOut {
 // challenge's answers, and the page they answer).
 const (
 	tmOutCached      = iota // a cfm_apache* location answered without its upstream: a static / micro cache hit
-	tmOutChallenge          // the challenge: cfm.lua sent the client to it, or the client loaded /__cfm_challenge or posted /__cfm_verify
+	tmOutChallenge          // the challenge: cfm.lua sent the client to it, or the client loaded /__cfm_challenge or posted /__cfm_verify (the page's pixel GET is tmOutOtherEdge)
 	tmOutBlocked            // cfm_block: a WAF block, an IP / edge ban, a fingerprint or geo deny, a UA emergency rule
 	tmOutRuleBlocked        // cfm_block_rule: a traffic rule's block
 	tmOutRateLimited        // a 429 the edge answered itself (no upstream)

@@ -1676,9 +1676,10 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       0. Media-device counts were considered and left out: an RDP / VDI /
       VirtualBox desktop reports none, exactly like a farm.
     - `pow_khs=N`: `2^diff / solve_ms`, the PoW's apparent rate in kH/s.
-      One solve's attempts are random, so it is a population reading: many
-      browser instances on one box solve slower than the cores (`hc`) they
-      claim explain. The time includes the page load, and a hidden tab
+      One solve's attempts are random, so it is a population reading. The
+      page's PoW is one thread, so the rate does not scale with `hc`:
+      contention shows only once a box runs more browser instances than it
+      has cores. The time includes the page's delivery, and a hidden tab
       (`hid:1`) is throttled: read it with both.
 
   The page strings are re-bounded and charset-checked at the parse choke

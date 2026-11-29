@@ -123,25 +123,25 @@ func TestPixelVoicesPowReadings(t *testing.T) {
 	challengePixels.mark(key, "203.0.113.5", now, time.Minute)
 
 	s := ChallengeSolve{HumanityScored: true, UA: pixelTestUA, Diff: 16, SolveMS: 2048, pxKey: key, pxKeyOK: true}
-	s.observePixelEtc(parseHumanityBody([]byte(`{"v":1,"pxv":1,"vc":0,"vl":1}`)), now)
+	s.observePixelVoicesPow(parseHumanityBody([]byte(`{"v":1,"pxv":1,"vc":0,"vl":1}`)), now)
 	if got := s.PixelSuffix(); got != " px=1 voices=0 voices_os=mismatch pow_khs=32" {
 		t.Fatalf("suffix: %q", got)
 	}
 	// Not fetched; voices present.
 	s = ChallengeSolve{HumanityScored: true, UA: pixelTestUA, pxKeyOK: true}
-	s.observePixelEtc(parseHumanityBody([]byte(`{"v":1,"pxv":1,"vc":7}`)), now)
+	s.observePixelVoicesPow(parseHumanityBody([]byte(`{"v":1,"pxv":1,"vc":7}`)), now)
 	if got := s.PixelSuffix(); got != " px=0 voices=7 voices_os=match" {
 		t.Fatalf("suffix: %q", got)
 	}
 	// An empty list the page never saw load: unknown, not mismatch.
 	s = ChallengeSolve{HumanityScored: true, UA: pixelTestUA}
-	s.observePixelEtc(parseHumanityBody([]byte(`{"v":1,"pxv":1,"vc":0}`)), now)
+	s.observePixelVoicesPow(parseHumanityBody([]byte(`{"v":1,"pxv":1,"vc":0}`)), now)
 	if got := s.PixelSuffix(); got != " px=0 voices=0 voices_os=unknown" {
 		t.Fatalf("suffix: %q", got)
 	}
 	// No pxv (a page from before the release): no px; Linux: no voices_os.
 	s = ChallengeSolve{HumanityScored: true, UA: linux, pxKey: key, pxKeyOK: true}
-	s.observePixelEtc(parseHumanityBody([]byte(`{"v":1,"vc":0,"vl":1}`)), now)
+	s.observePixelVoicesPow(parseHumanityBody([]byte(`{"v":1,"vc":0,"vl":1}`)), now)
 	if got := s.PixelSuffix(); got != " voices=0" {
 		t.Fatalf("suffix: %q", got)
 	}
@@ -155,7 +155,7 @@ func TestPixelVoicesPowReadings(t *testing.T) {
 	s = ChallengeSolve{HumanityScored: true, UA: pixelTestUA, Diff: 16, SolveMS: 2048, IP: "198.51.100.7", pxKey: key, pxKeyOK: true}
 	sig := parseHumanityBody([]byte(`{"v":1,"ptr":0,"tch":0,"key":0,"pxv":1,"vc":0,"vl":1}`))
 	s.sig = sig.sigFields()
-	s.observePixelEtc(sig, now)
+	s.observePixelVoicesPow(sig, now)
 	p := s.historyPayload()
 	for _, k := range []string{"px", "voices", "voices_os", "pow_khs"} {
 		if _, ok := p[k]; ok {
@@ -232,5 +232,26 @@ func TestTrafficMix_PixelIsNotAChallenge(t *testing.T) {
 	}
 	if got := tmOutcome(LogRec{URI: "/__cfm_verify?next=/", Status: 303}); got != tmOutChallenge {
 		t.Fatalf("verify outcome %d, want tmOutChallenge", got)
+	}
+}
+
+// The readings ride the solve and reject lines (CorpusSuffix), after the
+// consistency readings; a desktop-Mac UA is judged like a Windows one; the
+// bounds and the mark's lifetime are pinned.
+func TestPixelReadings_WiringAndBounds(t *testing.T) {
+	challengePixels.reset()
+	t.Cleanup(challengePixels.reset)
+	mac := "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+	s := ChallengeSolve{HumanityScored: true, UA: mac, Diff: 16, SolveMS: 4096}
+	s.observePixelVoicesPow(parseHumanityBody([]byte(`{"v":1,"pxv":1,"vc":0,"vl":1}`)), time.Now())
+	want := " px=0 voices=0 voices_os=mismatch pow_khs=16"
+	if !strings.HasSuffix(s.CorpusSuffix(), want) || !strings.HasSuffix(s.RejectLine(), want) {
+		t.Fatalf("not on the lines:\n corpus %q\n reject %q", s.CorpusSuffix(), s.RejectLine())
+	}
+	if b := parseHumanityBody([]byte(`{"v":1,"vc":-1}`)); b.VC != nil {
+		t.Fatal("a negative vc kept")
+	}
+	if pixelTTL() < confirmTokenTTL || pixelTTL() < defaultPowConfig().TTL {
+		t.Fatalf("pixelTTL %v shorter than the PoW or the confirm token", pixelTTL())
 	}
 }

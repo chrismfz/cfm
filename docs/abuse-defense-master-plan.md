@@ -1168,7 +1168,12 @@ entry 2026-11-29):
   centrally (an operator reaches it only through the node's log tail).
   Shipped log-only as `cvh` / `cv_nets` / `cvw` / `fnt` / `fnt_os`
   (`docs/traffic-classifier.md`, the consistency readings). Audio and
-  deviceorientation stay dropped. The same day `ua_ch` (2026-11-28) gained
+  deviceorientation stay dropped. **Also adopted (operator, 2026-11-29),
+  on the same terms:** the challenge page's own pixel (`px`: whether its
+  1x1 image was fetched; farms paying proxies by the byte block images),
+  the speech-voices count against the OS claim (`voices` / `voices_os`)
+  and the PoW's apparent rate (`pow_khs`). Media-device counts were
+  rejected: an RDP / VDI / VirtualBox desktop reports none, like a farm. The same day `ua_ch` (2026-11-28) gained
   the value `engine_lie`, the new key `scr_shape` joined `scr`, and
   `mac_sw` (+20, the `linux_sw` prior for a Mac UA) was adopted.
 - **Rules on single TLS fingerprints** (the `c2e09593` conjunction, DHE +
