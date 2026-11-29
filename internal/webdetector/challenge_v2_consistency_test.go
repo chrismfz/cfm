@@ -56,7 +56,13 @@ func TestTZCountryClass(t *testing.T) {
 		{"Europe/Athens", "GR", "match"},
 		{"Europe/Athens", "gr", "match"},
 		{"Asia/Nicosia", "CY", "match"},
-		{"Europe/Athens", "DE", "mismatch"},
+		{"Europe/Athens", "DE", "mismatch"}, // +2/+3 against +1/+2
+		{"Europe/Bucharest", "GR", "near"},  // Windows' "Athens, Bucharest" zone
+		{"Europe/Bucharest", "CY", "near"},
+		{"Europe/Berlin", "IT", "near"}, // Windows' W. Europe zone for an Italian
+		{"Europe/Istanbul", "GR", "mismatch"},
+		{"Africa/Johannesburg", "GR", "mismatch"}, // +2 all year: no DST
+		{"Asia/Shanghai", "GR", "mismatch"},
 		{"America/New_York", "CO", "mismatch"},
 		{"Asia/Calcutta", "IN", "match"},     // an ICU link name, resolved through links.tab
 		{"Europe/Kiev", "UA", "match"},       // the same
@@ -548,5 +554,24 @@ func TestUAClaimsDesktopMac(t *testing.T) {
 	_, tells := tellsOf(t, noInput(&humanitySignals{V: 1, GLR: swiftShader}), "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148")
 	if strings.Contains(tells, "mac_sw") {
 		t.Fatalf("mac_sw on a Mobile Macintosh UA: %s", tells)
+	}
+}
+
+// near is judged on both halves of the year, so the two hemispheres' DST
+// never read alike; the cache answers the same as the computation.
+func TestTZCountryClass_NearIsBothSeasons(t *testing.T) {
+	for _, c := range []struct{ zone, cc, want string }{
+		{"Europe/Bucharest", "GR", "near"},
+		{"America/Sao_Paulo", "AR", "near"},    // -3 all year, both
+		{"America/Santiago", "AR", "mismatch"}, // southern DST: -3 in January only
+		{"Australia/Sydney", "JP", "mismatch"}, // +11/+10 against +9
+		{"Europe/London", "PT", "near"},        // Lisbon keeps London's offsets
+		{"Asia/Kolkata", "LK", "near"},         // +5:30 both
+	} {
+		for i := 0; i < 2; i++ { // the second answer comes from the cache
+			if got := tzCountryClassIn(c.zone, c.cc, 2026); got != c.want {
+				t.Fatalf("tzCountryClassIn(%q, %q) = %q, want %q (pass %d)", c.zone, c.cc, got, c.want, i)
+			}
+		}
 	}
 }

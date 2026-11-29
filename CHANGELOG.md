@@ -20,7 +20,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **`tz_cc=near`: a browser time zone with the same UTC offsets as the
+  address's country no longer reads as a mismatch.** Windows has one zone
+  for "Athens, Bucharest", which a Greek or Cypriot visitor's browser can
+  report as `Europe/Bucharest`; it now reads `near`, as does `Europe/Berlin`
+  for an Italian or Dutch Windows. A zone with other offsets (a proxy on
+  another continent) stays `mismatch`. Log-only, as before.
 
 ## 2026.11.29
 

@@ -1609,10 +1609,20 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       a fork or managed Chrome with UA-CH off. With no payload it means
       only "no header". Measure its share among solves with real input
       before reading it as a farm. A UA-switcher extension reads `mismatch`.
-  - `tz=<IANA name>` and `tz_cc=match|mismatch|utc|unknown`: the page's Intl
+  - `tz=<IANA name>` and `tz_cc=match|near|mismatch|utc|unknown`: the page's Intl
     time zone, and whether the tz database (embedded `tzdata/zone.tab`,
     `zone1970.tab`, links resolved through `links.tab`, tzdata 2026e) places
     it in the address's country.
+    - `near` (2026-11-29) is a zone of another country that keeps the same
+      UTC offset as one of the address's country's zones on both 15 January
+      and 15 July (the same offsets and the same DST rules): Windows'
+      "(UTC+02:00) Athens, Bucharest" zone reaches a Greek browser as
+      `Europe/Bucharest`, its W. Europe zone an Italian one as
+      `Europe/Berlin`. Measured the day it was added: every human
+      `mismatch` was such a zone (`GR Europe/Bucharest`), while the farms'
+      were other offsets (`Asia/Shanghai`, `America/New_York`). Offsets come
+      from the tz database built into the binary (`time/tzdata`), loaded
+      zones and answers cached with a bound.
     - `utc` is UTC and its links.
     - `unknown` is a zone the tables do not place, or a country they never
       list (GeoIP's `XK` for Kosovo, `EU`, `A1`).

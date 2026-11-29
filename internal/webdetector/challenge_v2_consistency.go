@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	_ "time/tzdata" // tz_cc=near loads zones from the binary, never the host
 )
 
 // Consistency readings on the ChallengeV2 solve and reject lines, SCORED BY
@@ -45,10 +46,16 @@ import (
 //     Chromium reads mismatch, or engine_lie when it claims Firefox or
 //     Safari. With no payload, none means only "no header". Measure the none
 //     share among solves with real input before reading it as a farm.
-//   - tz=<IANA name> and tz_cc=match|mismatch|utc|unknown: the page's
+//   - tz=<IANA name> and tz_cc=match|near|mismatch|utc|unknown: the page's
 //     Intl time zone, and whether the tz database places that zone in the
 //     country of the solving address (tzdata zone.tab and zone1970.tab, a
-//     link resolved through links.tab, every hop's own row counting). utc
+//     link resolved through links.tab, every hop's own row counting). near
+//     (2026-11-29) for a zone of another country that keeps the same UTC
+//     offset as one of the address's country's zones in both mid-January
+//     and mid-July (so the same DST rules): Windows' "Athens, Bucharest"
+//     zone reaches a Greek browser as Europe/Bucharest, a Dutch or Italian
+//     one's W. Europe zone as Europe/Berlin. A real other-offset zone
+//     (America/New_York from a Greek address) stays mismatch. utc
 //     for UTC and its aliases (a server's or a VM's default), unknown for a
 //     zone the tables do not place or a country they never list (GeoIP's
 //     XK for Kosovo, EU, A1). A VPN or a traveller reads mismatch too: a
@@ -93,9 +100,44 @@ const (
 var (
 	tzOnce      sync.Once
 	tzCountries map[string][]string // zone -> ISO 3166 codes
+	tzZonesOf   map[string][]string // ISO 3166 code -> its zones
 	tzLinks     map[string]string   // alias -> target
 	tzListed    map[string]bool     // every country code the tables name
+
+	// tzNearCache memoises near's answer per (zone, country, year); bounded
+	// (the zone is the client's), a full cache computes without storing.
+	tzNearMu    sync.Mutex
+	tzNearCache = map[string]bool{}
 )
+
+const tzNearCacheMax = 8192
+
+// tzLocs caches loaded zones by name (only names that load: the tz database
+// holds ~600, so the bound is never reached by real names).
+var (
+	tzLocMu  sync.Mutex
+	tzLocs   = map[string]*time.Location{}
+	tzLocMax = 1024
+)
+
+func tzLoad(name string) *time.Location {
+	tzLocMu.Lock()
+	l, ok := tzLocs[name]
+	tzLocMu.Unlock()
+	if ok {
+		return l
+	}
+	l, err := time.LoadLocation(name)
+	if err != nil {
+		return nil
+	}
+	tzLocMu.Lock()
+	if len(tzLocs) < tzLocMax {
+		tzLocs[name] = l
+	}
+	tzLocMu.Unlock()
+	return l
+}
 
 // tzUTC are the names of UTC itself (Etc/UTC's links resolve here too).
 var tzUTC = map[string]bool{
@@ -106,6 +148,7 @@ var tzUTC = map[string]bool{
 
 func loadTZ() {
 	tzCountries = make(map[string][]string, 512)
+	tzZonesOf = make(map[string][]string, 256)
 	tzLinks = make(map[string]string, 256)
 	tzListed = make(map[string]bool, 256)
 	add := func(zone, cc string) {
@@ -116,6 +159,7 @@ func loadTZ() {
 			}
 		}
 		tzCountries[zone] = append(tzCountries[zone], cc)
+		tzZonesOf[cc] = append(tzZonesOf[cc], zone)
 	}
 	for _, tab := range [][]byte{tzZoneTab, tzZone1970Tab} {
 		sc := bufio.NewScanner(bytes.NewReader(tab))
@@ -147,7 +191,13 @@ func loadTZ() {
 
 // tzCountryClass is tz_cc's value for zone and the address's country cc.
 func tzCountryClass(zone, cc string) string {
+	return tzCountryClassIn(zone, cc, time.Now().UTC().Year())
+}
+
+// tzCountryClassIn is tzCountryClass with near judged on year's offsets.
+func tzCountryClassIn(zone, cc string, year int) string {
 	tzOnce.Do(loadTZ)
+	asked := zone
 	cc = strings.ToUpper(cc)
 	// Every hop's own row counts: zone.tab gives some links a country of
 	// their own (America/Marigot MF, a link to Port_of_Spain whose row is
@@ -175,7 +225,58 @@ func tzCountryClass(zone, cc string) string {
 		// XK, EU, A1): there is nothing to hold it against.
 		return "unknown"
 	}
+	if tzNear(asked, cc, year) {
+		return "near"
+	}
 	return "mismatch"
+}
+
+// tzNear reports whether zone keeps the same UTC offset as one of cc's zones
+// on both 15 January and 15 July of year (the same offsets and the same DST
+// rules that year). The zone names come from the embedded tz database
+// (time/tzdata), never the host's; a zone it cannot load is not near.
+func tzNear(zone, cc string, year int) bool {
+	key := zone + "|" + cc + "|" + strconv.Itoa(year)
+	tzNearMu.Lock()
+	v, ok := tzNearCache[key]
+	tzNearMu.Unlock()
+	if ok {
+		return v
+	}
+	v = tzNearCompute(zone, cc, year)
+	tzNearMu.Lock()
+	if len(tzNearCache) < tzNearCacheMax {
+		tzNearCache[key] = v
+	}
+	tzNearMu.Unlock()
+	return v
+}
+
+func tzNearCompute(zone, cc string, year int) bool {
+	loc := tzLoad(zone)
+	if loc == nil {
+		return false
+	}
+	at := [2]time.Time{
+		time.Date(year, time.January, 15, 12, 0, 0, 0, time.UTC),
+		time.Date(year, time.July, 15, 12, 0, 0, 0, time.UTC),
+	}
+	var want [2]int
+	for i, t := range at {
+		_, want[i] = t.In(loc).Zone()
+	}
+	for _, z := range tzZonesOf[cc] {
+		l := tzLoad(z)
+		if l == nil {
+			continue
+		}
+		_, a := at[0].In(l).Zone()
+		_, b := at[1].In(l).Zone()
+		if a == want[0] && b == want[1] {
+			return true
+		}
+	}
+	return false
 }
 
 // validTZ reports a plausible IANA name: letters, digits and _ + - / only.
