@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.11.29
+
 ### Changed
 - **`tz_cc=near`: a browser time zone Windows shares with the address's
   country no longer reads as a mismatch.** Windows has one zone for
@@ -31,8 +35,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   zone stays `mismatch`, even at the same offset (`Africa/Cairo` from a
   Greek address). Log-only, as before; a `tz_cc=mismatch` share from
   before this release includes what now reads `near`.
-
-## 2026.11.29
 
 ### Added
 - **Three more log-only readings on the ChallengeV2 solve and reject
