@@ -69,8 +69,8 @@ type LogRec struct {
 	Auth string
 	// Pixel is true on the daemon's own answer to the challenge page's pixel
 	// (isPixelLine, decided from the line's raw fields before they are
-	// lower-cased): a log-only reading the engine and the traffic mix do
-	// not count. Only the edge's socket line sets it (parseSocketTSV).
+	// lower-cased): a log-only reading the engine does not count (the
+	// traffic mix counts it as another edge answer, tmOutcome). Only the edge's socket line sets it (parseSocketTSV).
 	Pixel bool
 }
 

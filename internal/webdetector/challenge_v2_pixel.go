@@ -27,14 +27,14 @@ import (
 //     solve_ms and move the score's fast tell). px is absent whenever the
 //     fetch is unknown:
 //       - the tracker dropped a mark for the verify's client (its cap) or
-//         for anyone (the budget) within pixelTTL (so a client passing many
+//         for anyone (the budget) within pixelUnknownTTL (so a client passing many
 //         solves through one address or /64 in 5 minutes, a proxy IP or a
 //         NAT'd office, reads absent once capped);
 //       - the page saw it pending (the GET may still be on its way) or
 //         loaded although nothing was recorded (a daemon restart in
 //         between, the tracker being memory only; a CDN answering the
 //         image; another address family);
-//       - within pixelTTL of this process's start (pixelSince);
+//       - within pixelUnknownTTL of this process's start (pixelSince);
 //       - no key (a cookie past pixelMaxCookieLen).
 //     px=0 is written only with px_end=error (the page's own view of a
 //     failed image: a blocker, or its request failing; the daemon's own
@@ -119,15 +119,23 @@ var challengePixels pixelTracker
 
 // pixelSince is when this process's tracker began: a page served before it
 // (a restart, an upgrade, SIGHUP) may have had its fetch recorded by the
-// previous process, so until pixelSince + pixelTTL a missing fetch is
-// unknown (the tests' TestMain clears it).
+// previous process, so until pixelSince + pixelUnknownTTL a missing fetch
+// is unknown (the tests' TestMain clears it).
 var pixelSince = time.Now()
 
 // pixelTTL is how long a fetch is remembered: the PoW token's life, or the
-// confirm step's if longer (a confirm re-post reads px too; the 300 s
-// cfm_chal cookie bounds it, and 5 minutes covers it).
+// confirm step's if longer. A lost mark only turns px=1 into absent.
 func pixelTTL() time.Duration {
 	return max(defaultPowConfig().TTL, confirmTokenTTL)
+}
+
+// pixelUnknownTTL is how long an unknown lasts (a refused client's cap, a
+// full budget, the restart gate): to the last verify that can read it, a
+// confirm re-post up to the PoW token's life plus the confirm token's after
+// the pixel (the page re-sets cfm_chal, keeping its value, so the cookie
+// does not bound it). Shorter, that re-post would read a fabricated 0.
+func pixelUnknownTTL() time.Duration {
+	return defaultPowConfig().TTL + confirmTokenTTL
 }
 
 // pixelRequestKey is the key of a request's pixel: its cfm_chal cookie, UA
@@ -171,7 +179,7 @@ func (t *pixelTracker) mark(k [16]byte, ip string, now time.Time, ttl time.Durat
 			t.sweep(now)
 		}
 		if len(t.seen) >= pixelMaxEntries {
-			t.fullUntil = now.Add(ttl)
+			t.fullUntil = now.Add(max(ttl, pixelUnknownTTL()))
 			return
 		}
 		if t.perIP[ip] >= pixelPerIPMax {
@@ -179,7 +187,7 @@ func (t *pixelTracker) mark(k [16]byte, ip string, now time.Time, ttl time.Durat
 			// (live, or expired and not yet swept: absent a little longer,
 			// never 0), so about pixelMaxEntries/pixelPerIPMax are capped
 			// per ttl; the sweep drops the expired ones.
-			t.cappedUntil[ip] = now.Add(ttl)
+			t.cappedUntil[ip] = now.Add(max(ttl, pixelUnknownTTL()))
 			return
 		}
 	}
@@ -345,7 +353,7 @@ func (p *pixelRate) reset() {
 func servePixel(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	if addr := clientIP(r); addr != nil && !pixelRates.allow(firewall.CountKey(addr.String()), now) {
-		challengePixels.capClient(ipkey.Client(addr.String()), now, pixelTTL())
+		challengePixels.capClient(ipkey.Client(addr.String()), now, pixelUnknownTTL())
 		w.Header().Set("Retry-After", strconv.Itoa(int(pixelRateWindow.Seconds())))
 		setNoStore(w.Header())
 		http.Error(w, "rate limited", http.StatusTooManyRequests)
@@ -408,9 +416,9 @@ func (s *ChallengeSolve) observePixelVoicesPow(sig *humanitySignals, now time.Ti
 		// recorded while the page saw the image pending (pxs=3: the GET may
 		// still be on its way) or loaded (pxs=1: the daemon restarted in
 		// between, a CDN answered the image, or the GET came from another
-		// client key), or within pixelTTL of this process's start: absent.
+		// client key), or within pixelUnknownTTL of this process's start: absent.
 		pageUnsure := sig.PXS != nil && (*sig.PXS == 1 || *sig.PXS == 3)
-		restartUnsure := now.Before(pixelSince.Add(pixelTTL()))
+		restartUnsure := now.Before(pixelSince.Add(pixelUnknownTTL()))
 		unsure := pageUnsure || restartUnsure
 		if s.pxKeyOK {
 			switch got, known := challengePixels.fetched(s.pxKey, s.pxClient, now); {

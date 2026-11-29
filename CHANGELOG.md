@@ -29,7 +29,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
     challenge score are unchanged). Farms that pay their proxies by the
     byte block images. A `0` is never guessed: when the fetch is unknown
     (a page from before this release, a flooded tracker, an image still
-    pending or seen loading without the daemon recording it, the first 5
+    pending or seen loading without the daemon recording it, the first 7
     minutes after a daemon restart, an over-long cookie) `px` is left out.
     The daemon's own answer to the pixel is not counted by the decision
     engine either; the pixel has its own per-client limit (60 per 15 s),

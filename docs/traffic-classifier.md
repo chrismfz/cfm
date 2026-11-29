@@ -1694,7 +1694,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
         GET may still be on its way) or loaded (a daemon restart in
         between: the tracker is memory only; a CDN answering the image;
         another address family);
-      - within 5 minutes of the daemon's start;
+      - within 7 minutes of the daemon's start (the PoW token's life plus the confirm step's: the last verify that can read the gap; a refused client's cap and a full budget last as long);
       - no key (an over-long cookie).
 
       `px=0` is written only with `px_end=error` (a blocker, or the

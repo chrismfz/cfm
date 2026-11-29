@@ -110,9 +110,15 @@ func TestPixelTracker(t *testing.T) {
 	if !got(&q, x, "flood", later) || q.perIP["flood"] != 1 {
 		t.Fatalf("sweep: fetched=%v count=%d", got(&q, x, "flood", later), q.perIP["flood"])
 	}
-	// The cap's mark has expired too: a miss is known again.
-	if _, known := q.fetched(k(79), "flood", later); !known || len(q.cappedUntil) != 0 {
-		t.Fatalf("an expired cap still reads unknown (known=%v, %d capped)", known, len(q.cappedUntil))
+	// The cap outlives the marks (pixelUnknownTTL: a late confirm re-post
+	// may still read it), then a miss is known again and the sweep drops it.
+	if _, known := q.fetched(k(79), "flood", later); known {
+		t.Fatal("a cap expired with its marks")
+	}
+	after := now.Add(pixelUnknownTTL() + time.Second)
+	q.mark(k(80), "flood2", after, time.Minute)
+	if _, known := q.fetched(k(79), "flood", after); !known {
+		t.Fatal("an expired cap still reads unknown")
 	}
 }
 
@@ -140,8 +146,8 @@ func TestPixelTracker_FullBudgetIsUnknown(t *testing.T) {
 	if _, known := p.fetched(other, "anyone", now.Add(30*time.Second)); known {
 		t.Fatal("a miss during a full budget reads known")
 	}
-	if _, known := p.fetched(other, "anyone", now.Add(2*time.Minute)); !known {
-		t.Fatal("a miss after the dropped mark's lifetime reads unknown")
+	if _, known := p.fetched(other, "anyone", now.Add(pixelUnknownTTL()+time.Second)); !known {
+		t.Fatal("a miss after the unknown window reads unknown")
 	}
 	// The verify side: no px at all, never px=0.
 	challengePixels.reset()
@@ -461,6 +467,8 @@ func TestTrafficMix_PixelIsNotAChallenge(t *testing.T) {
 		{"GET", "/__cfm_verify?a=1&m=1", "200", "43", tmOutOtherEdge, -1},
 		{"GET", "/__cfm_verify?m=1", "429", "12", tmOutOtherEdge, -1}, // a refused pixel
 		{"GET", "/__cfm_verify?m=1", "403", "12", tmOutOtherEdge, -1}, // refused in front of the daemon: no verify answer
+		{"GET", "/__cfm_verify", "405", "0", tmOutOtherEdge, -1},      // the daemon's 405 to a stray GET
+		{"GET", "/__cfm_verify?next=/", "405", "0", tmOutOtherEdge, -1},
 		{"POST", "/__cfm_verify?next=/", "303", "0", tmOutChallenge, tmOutVerifyPass},
 		{"POST", "/__cfm_verify?next=/", "403", "20", tmOutChallenge, tmOutVerifyFail},
 	} {
@@ -506,7 +514,7 @@ func TestChallengePage_NoPixelWaitBeforeThePost(t *testing.T) {
 	}
 }
 
-// For pixelTTL after the process starts, a missing fetch is unknown: the
+// For pixelUnknownTTL after the process starts, a missing fetch is unknown: the
 // page may have been served, and its pixel recorded, by the previous
 // process. A recorded fetch still reads 1; no sig at all changes nothing.
 func TestPixel_RestartGate(t *testing.T) {
@@ -528,9 +536,9 @@ func TestPixel_RestartGate(t *testing.T) {
 		{miss, now, "", `{"v":1,"pxv":1}`},
 		{miss, now, "", `{"v":1,"pxv":1,"pxs":2}`}, // the page's error does not lift the gate
 		{key, now, "1", `{"v":1,"pxv":1}`},
-		{miss, pixelSince.Add(pixelTTL() - time.Second), "", `{"v":1,"pxv":1}`},
-		{miss, pixelSince.Add(pixelTTL() + time.Second), "0", `{"v":1,"pxv":1}`},
-		{miss, pixelSince.Add(pixelTTL() + time.Second), "0", `{"v":1,"pxv":1,"pxs":2}`},
+		{miss, pixelSince.Add(pixelUnknownTTL() - time.Second), "", `{"v":1,"pxv":1}`},
+		{miss, pixelSince.Add(pixelUnknownTTL() + time.Second), "0", `{"v":1,"pxv":1}`},
+		{miss, pixelSince.Add(pixelUnknownTTL() + time.Second), "0", `{"v":1,"pxv":1,"pxs":2}`},
 	} {
 		s := ChallengeSolve{HumanityScored: true, UA: pixelTestUA, pxKey: c.k, pxClient: "c", pxKeyOK: true}
 		s.observePixelVoicesPow(parseHumanityBody([]byte(c.body)), c.at)
@@ -702,5 +710,27 @@ func TestServePixel_RefusalCapsTheV6Client(t *testing.T) {
 	k, client, _ := pixelRequestKey(pixelReq(http.MethodPost, "/__cfm_verify?next=/", "2001:db8:7:7::99", "other"))
 	if g, known := challengePixels.fetched(k, client, time.Now()); g || known {
 		t.Fatalf("a refused /64's other address: got=%v known=%v (client %q)", g, known, client)
+	}
+}
+
+// A refused pixel's cap lasts to the last verify that can read it: a confirm
+// re-post up to the PoW token's life plus the confirm token's later still
+// reads px absent, never the 0 of the daemon's own refusal.
+func TestPixel_RefusalCapCoversALateConfirm(t *testing.T) {
+	challengePixels.reset()
+	t.Cleanup(challengePixels.reset)
+	t0 := time.Now()
+	challengePixels.capClient("c", t0, pixelUnknownTTL())
+	var miss [16]byte
+	miss[0] = 9
+	for _, at := range []time.Duration{2*time.Minute - time.Second, defaultPowConfig().TTL + confirmTokenTTL - 2*time.Second} {
+		s := ChallengeSolve{HumanityScored: true, UA: pixelTestUA, pxKey: miss, pxClient: "c", pxKeyOK: true}
+		s.observePixelVoicesPow(parseHumanityBody([]byte(`{"v":1,"pxv":1,"pxs":2}`)), t0.Add(at))
+		if s.PX != "" {
+			t.Fatalf("at +%v: px=%q, want absent", at, s.PX)
+		}
+	}
+	if pixelUnknownTTL() < defaultPowConfig().TTL+confirmTokenTTL {
+		t.Fatalf("pixelUnknownTTL %v shorter than a confirm re-post's reach", pixelUnknownTTL())
 	}
 }
