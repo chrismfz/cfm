@@ -329,6 +329,24 @@ document.createElement = function () { return { getContext: function (k) { retur
 			t.Fatalf("the rest of the report was lost: %v", m)
 		}
 	})
+	t.Run("the pixel and the voices", func(t *testing.T) {
+		m := run(t, `
+var powTok = 'abc_DEF-1';
+var lastImg = null;
+function Image(w, h) { lastImg = this; }
+window.speechSynthesis = { getVoices: function () { return [1, 2, 3]; } };
+`)
+		if m["pxv"] != float64(1) || m["vc"] != float64(3) {
+			t.Fatalf("readings: %v", m)
+		}
+		m = run(t, `var powTok = 'x';`)
+		if _, ok := m["pxv"]; ok {
+			t.Fatalf("pxv without an Image: %v", m)
+		}
+		if _, ok := m["vc"]; ok {
+			t.Fatalf("vc without speechSynthesis: %v", m)
+		}
+	})
 	t.Run("navigator.language is the fallback; a GREASE-only brand list is no reading", func(t *testing.T) {
 		m := run(t, `
 navigator.language = 'de-DE';

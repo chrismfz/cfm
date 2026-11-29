@@ -696,8 +696,13 @@ type ChallengeSolve struct {
 	ScrShape, CVH, CVW, Fnt, FntOS string
 	CVNets                         int
 	CVNetsCapped, CVNetsKnown      bool
-	chHdrMajor                     int
-	acceptLang                     string
+	// PX, Voices, VoicesOS and PowKHS are the pixel / voices / PoW-rate
+	// readings (challenge_v2_pixel.go), rendered after the consistency
+	// readings; powTok is the verify's PoW token, never rendered.
+	PX, Voices, VoicesOS, PowKHS string
+	powTok                       string
+	chHdrMajor                   int
+	acceptLang                   string
 }
 
 // TLSFingerprintOrDash renders TLSFP for a log line. Empty means "not
@@ -882,6 +887,13 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 	// --- VERIFY endpoint ---
 	// JS will POST here with ?next=... and cookie set.
 	verifyHandler := func(w http.ResponseWriter, r *http.Request) {
+		// The challenge page's pixel (challenge_v2_pixel.go): a GET carrying
+		// px, answered with a 1x1 GIF before anything else (no rate limit:
+		// it reads nothing and the tracker is bounded).
+		if isPixelRequest(r) {
+			servePixel(w, r)
+			return
+		}
 		if r.Method != http.MethodPost {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
@@ -1073,8 +1085,10 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			Scope:             scope,
 		}
 		// The Client Hints / Accept-Language the consistency readings compare
-		// (challenge_v2_consistency.go), read once from this request.
+		// (challenge_v2_consistency.go), read once from this request, and
+		// the PoW token the pixel reading looks up (challenge_v2_pixel.go).
 		solve.setRequestHints(r.Header)
+		solve.powTok = powTok
 		// Network identity, once, before the gate below — so a rejected solve
 		// carries it too. Never blocks verify: country/ASN are a live mmdb
 		// read, only the PTR is cached-or-async.
@@ -2788,6 +2802,20 @@ func challengeHTML() string {
       }
     }
   } catch (e) {}
+  // Pixel and voices (2026-11-29, challenge_v2_pixel.go): CORPUS ONLY. A 1x1
+  // image keyed by this page's PoW token (pxv = the page carries it; the
+  // daemon reads whether it was fetched), and a first getVoices() call so
+  // the list has loaded by the POST (vc, read in hsBody).
+  try {
+    if (typeof Image === 'function') {
+      var pxi = new Image(1, 1);
+      pxi.src = '/__cfm_verify?px=' + encodeURIComponent(powTok);
+      HS.pxv = 1;
+    }
+  } catch (e) {}
+  try {
+    if (window.speechSynthesis && typeof window.speechSynthesis.getVoices === 'function') window.speechSynthesis.getVoices();
+  } catch (e) {}
   // Canvas / font readings (2026-11-29, challenge_v2_consistency.go): CORPUS
   // ONLY, scored by nothing, and never in the history payload. cvh = an
   // 8-hex FNV-1a hash of a fixed 2D render (the daemon counts the networks
@@ -2928,6 +2956,12 @@ func challengeHTML() string {
         var mean = TR.ds / TR.dn;
         var vr = TR.ds2 / TR.dn - mean * mean;
         HS.dj = Math.sqrt(vr > 0 ? vr : 0) / mean;
+      }
+    } catch (e) {}
+    try {
+      if (window.speechSynthesis && typeof window.speechSynthesis.getVoices === 'function') {
+        var vs = window.speechSynthesis.getVoices();
+        if (vs && typeof vs.length === 'number') HS.vc = Math.min(vs.length, 1000);
       }
     } catch (e) {}
     try { return JSON.stringify(HS); } catch (e) { return ""; }

@@ -247,6 +247,7 @@ func resetCorpusTrackersForTest() {
 	devRepeat.mu.Lock()
 	devRepeat.keys, devRepeat.entries, devRepeat.lastSweep = nil, 0, time.Time{}
 	devRepeat.mu.Unlock()
+	challengePixels.reset()
 	cvRepeat.mu.Lock()
 	cvRepeat.keys, cvRepeat.entries, cvRepeat.lastSweep = nil, 0, time.Time{}
 	cvRepeat.mu.Unlock()
@@ -289,6 +290,7 @@ func chromeMajorOf(family string, major int) int {
 // own lag was read, so it never measures itself).
 func (s *ChallengeSolve) observeCorpus(sig *humanitySignals, passed bool, now time.Time) {
 	s.observeConsistency(sig, now)
+	s.observePixelEtc(sig, s.powTok, now)
 	s.UALag, s.UALagKnown = chromeCurrent.lag(s.UAMajor)
 	if k := deviceKey(s.TLSFP, s.sig); k != "" {
 		s.DevNets, s.DevNetsCapped, s.DevNetsKnown = devRepeat.observe(k, s.IP, now)
@@ -318,5 +320,5 @@ func (s ChallengeSolve) CorpusSuffix() string {
 			out += " dev_nets=" + strconv.Itoa(s.DevNets)
 		}
 	}
-	return out + s.ConsistencySuffix()
+	return out + s.ConsistencySuffix() + s.PixelSuffix()
 }

@@ -20,7 +20,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **Three more log-only readings on the ChallengeV2 solve and reject
+  lines.** None of them decides anything.
+  - `px=1|0`: whether the challenge page's 1x1 image was fetched. Farms
+    that pay their proxies by the byte block images.
+  - `voices=` / `voices_os=`: how many speech voices the browser has, and
+    whether a Windows or Mac UA has any. A Windows VM or an RDP session
+    still has them; a headless Linux has none.
+  - `pow_khs=`: the proof-of-work's apparent rate, to spot many browsers
+    sharing one machine.
 
 ## 2026.11.29
 
