@@ -1628,15 +1628,14 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       apart stays `mismatch` even at the same offset (`Africa/Cairo` or
       `Asia/Jerusalem` from a Greek address, `Asia/Shanghai` from a Russian
       one), so a country with many zones does not absorb every zone at one
-      of its offsets (a plain offset comparison was tried in review and
-      did, and was rejected). The 18:05 post-deploy read of 2026-11-29
-      (progress journal) found its 2 human `mismatch` rows to be
+      of its offsets (a plain offset comparison was tried in review,
+      absorbed them, and was rejected). The 18:05 post-deploy read of
+      2026-11-29 (progress journal) found its 2 human `mismatch` rows to be
       `GR Europe/Bucharest` (Windows' GTB zone), now `near`; the day's other
-      human mismatches were not broken down by zone. One case to read with care:
-      CLDR lists UA (Simferopol) under Russian Standard Time, so
-      `Europe/Moscow` from a Ukrainian address reads `near`.
-      A `links.tab` alias counts as its target (`Europe/Uzhgorod` as
-      `Europe/Kyiv`).
+      human mismatches were not broken down by zone. One case to read with
+      care: CLDR lists UA (Simferopol) under Russian Standard Time, so
+      `Europe/Moscow` from a Ukrainian address reads `near`. A `links.tab`
+      alias counts as its target (`Europe/Uzhgorod` as `Europe/Kyiv`).
     - The CLDR file is embedded as `internal/webdetector/tzdata/
       windowsZones.xml` (Unicode License v3, `NOTICE`), fetched 2026-11-29
       from `unicode-org/cldr` `main`

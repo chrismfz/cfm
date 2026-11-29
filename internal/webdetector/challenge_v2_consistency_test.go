@@ -574,7 +574,8 @@ func TestTZCountryClass_NearIsTheWindowsZone(t *testing.T) {
 		// CLDR's territory column, never the tables' shared rows:
 		// zone1970.tab lists Europe/Brussels for NL, CLDR puts NL in W. Europe.
 		{"Europe/Paris", "NL", "mismatch"},
-		{"Europe/Brussels", "DE", "mismatch"}, // Romance vs W. Europe: a default-build links.tab would merge them
+		{"Europe/Brussels", "DE", "mismatch"}, // a default-build Amsterdam/Luxembourg->Brussels link would merge Romance and W. Europe
+		{"Europe/Berlin", "FR", "mismatch"},   // the same through Copenhagen->Berlin
 		{"Europe/Rome", "DK", "mismatch"},     // DK is Romance in CLDR, not W. Europe
 		// CLDR's older names, reached through links.tab both ways.
 		{"Europe/Kyiv", "FI", "near"},   // CLDR lists Europe/Kiev
