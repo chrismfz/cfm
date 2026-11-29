@@ -313,10 +313,14 @@ document.createElement = function () {
 	t.Run("a canvas that throws keeps the rest of the report", func(t *testing.T) {
 		m := run(t, `
 navigator.languages = ['el-GR'];
-var ctx2d = { fillRect: function () {}, fillText: function () {}, measureText: function () { return { width: 1e7 }; } };
+var ctx2d = { fillRect: function () {}, fillText: function () {}, measureText: function () { return { width: 200 }; } };
 document.createElement = function () { return { getContext: function (k) { return k === '2d' ? ctx2d : null; }, toDataURL: function () { throw new Error('tainted'); } }; };
 `)
-		for _, k := range []string{"cvw", "cvh", "fnt"} {
+		// cvw is read before toDataURL, so it is kept; cvh and fnt are lost.
+		if m["cvw"] != float64(200) {
+			t.Fatalf("cvw: %v", m)
+		}
+		for _, k := range []string{"cvh", "fnt"} {
 			if _, ok := m[k]; ok {
 				t.Fatalf("%s sent: %v", k, m)
 			}

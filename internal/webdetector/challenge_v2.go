@@ -411,7 +411,7 @@ type challengeV2State struct {
 	// 6's farm and human counts — kept because they bite fleet-wide the
 	// moment the binary lands (every WAF
 	// challenge-tier rule is challenge_v2 by default, and those marks are
-	// strict). Off, the three tells are not evaluated (touch_lie, ua_lie
+	// strict). Off, these four tells are not evaluated (touch_lie, ua_lie
 	// and sw_renderer itself are unaffected). Read in the same snapshot as
 	// the other knobs.
 	hwTells bool
@@ -1035,8 +1035,9 @@ var deviceClaimWeights = map[string]int{
 }
 
 // osSWTells are the OS-prior members (linux_sw, mac_sw): the device-claim
-// members whose share the real-input rescue takes off (osSWShare). A UA
-// claims one OS, so at most one of them fires.
+// members whose share the real-input rescue takes off (osSWShare). Both can
+// fire only on a UA carrying both OS tokens, and the group adds once, so at
+// most one of them adds to the score.
 var osSWTells = map[string]bool{"linux_sw": true, "mac_sw": true}
 
 // osSWShare is how much the OS-prior members (linux_sw, mac_sw) added to a
@@ -1231,8 +1232,8 @@ func uaClaimsMac(ua string) bool {
 }
 
 // uaClaimsDesktopMac reports a DESKTOP Mac UA — the claim mac_sw holds a
-// software renderer against: the "Macintosh" token and none of
-// uaClaimsDesktopLinux's exclusions that can ride it (a phone or tablet
+// software renderer against: the "Macintosh" token and none of the
+// exclusions that can ride it (a phone or tablet
 // token, any "mobile" token such as an iPad in-app WebView's
 // "Mobile/15E148", a TV / cast device / car / cloud browser, Puffin among
 // them, which renders a real user's page on its own servers).
@@ -1298,8 +1299,8 @@ func uaClaimsDesktopLinux(ua string) bool {
 }
 
 // desktopLinuxNotDesktop are the (lower-cased) tokens of non-desktop clients
-// that send an X11 Linux UA: Samsung / LG / HbbTV televisions, Chromecast
-// (CrKey), Tesla's in-car browser and the Puffin cloud browser.
+// that send a desktop (X11 Linux or Macintosh) UA: Samsung / LG / HbbTV
+// televisions, Chromecast (CrKey), Tesla's in-car browser and the Puffin cloud browser.
 var desktopLinuxNotDesktop = []string{
 	"smart-tv", "smarttv", "netcast", "crkey", "tizen", "web0s", "webos", "hbbtv", "tesla", "puffin",
 }
