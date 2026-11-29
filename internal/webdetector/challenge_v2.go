@@ -348,7 +348,7 @@ const (
 	// CHALLENGE_V2_HW_TELLS kill switch.
 	tellLinuxSW = 20
 	// tellMacSW (2026-11-29): the same OS prior for a desktop Mac UA (the
-	// "Macintosh" token, uaClaimsMac) on a software renderer: a Mac always
+	// "Macintosh" token, uaClaimsDesktopMac) on a software renderer: a Mac always
 	// has a GPU, and SwiftShader is what a headless Chrome on a GPU-less
 	// server reports. The move linux_sw's honest limit predicted: the farm
 	// claimed another OS, here macOS (5.2.69.86: macOS Chrome UA,
@@ -357,9 +357,9 @@ const (
 	// ~2026-11-07: Mac UA + software renderer ~2 600 passes and ~15 900
 	// rejects from abroad (rigel's passes all exactly hs 90, from datacenter
 	// ASNs: M247, Datacamp, HostRoyale, code200, trafficforce), 1 GR/CY
-	// consumer solve (a Cosmote mobile, most likely Android Chrome in
-	// "desktop site" mode, which sends a Mac UA; under a geo / vhost / all
-	// grain the confirm fallback gives it the Continue button). Scored like
+	// consumer solve (a Cosmote mobile client of unknown profile; under a
+	// geo / vhost / all grain the confirm fallback gives such a solve the
+	// Continue button). Scored like
 	// linux_sw: a group member, so Mac + sw_renderer = 80 still PASSES and
 	// only no_input or another opener rejects; the real-input rescue takes
 	// its share off (osSWShare). Windows + software renderer is NOT a
@@ -373,8 +373,8 @@ const (
 
 // THE DEVICE-CLAIM GROUP. touch_lie, mobile_hw_lie, mac_hw_lie and ua_lie
 // say "this is not the device/browser the UA claims" — a contradiction with
-// the claimed device — and linux_sw (since 2026-11-10) is an OS prior on the
-// renderer, scored the same way. One spoof trips several at once (DevTools phone emulation or a UA switcher on a
+// the claimed device — and linux_sw (since 2026-11-10) and mac_sw (since
+// 2026-11-29) are OS priors on the renderer, scored the same way. One spoof trips several at once (DevTools phone emulation or a UA switcher on a
 // 16-thread desktop reports zero touch points AND desktop core counts). Summed,
 // a single exotic setup would reject on ONE fact, which D5b forbids. So every
 // member that fires is still LISTED in tells (the log shows what was seen), but
@@ -970,7 +970,8 @@ func challengeV2ArmGrainVia(fpID, ip, host, scope string) (grain, via string) {
 // linux_sw's (and since 2026-11-29 mac_sw's) share does NOT count against the cap (osSWShare, operator
 // decision 2026-11-10): Linux + sw_renderer + outer_zero with real input
 // scores 120 and is rescued exactly as its Windows twin at 100, so at the
-// default fail score (any CHALLENGE_V2_FAIL_SCORE above 80) linux_sw never
+// default fail score (any CHALLENGE_V2_FAIL_SCORE above 80) linux_sw (and
+// mac_sw) never
 // decides a reject alone. It costs no catch: a farm that fakes input
 // to reach the rescue loses no_input and scores 80, a pass, anyway.
 // The cap is that class's score, NOT CHALLENGE_V2_FAIL_SCORE: the gate asks
@@ -991,7 +992,7 @@ const (
 	rescueMinMovePx        = 100 // sig.mv: accumulated |movementX|+|movementY|
 	// rescueMaxScore: the highest failing score the rescue clears (THE CAP
 	// above) — the Chrome/109 class's sw_renderer + outer_zero — measured
-	// without linux_sw's share.
+	// without linux_sw's / mac_sw's share.
 	rescueMaxScore = tellSWRenderer + tellOuterZero
 	v2RescuedInput = "input"
 )
@@ -1000,7 +1001,7 @@ const (
 // pointer input: at least rescueMinPointerEvents events covering
 // rescueMinMovePx, none of the certain tells in tells (the solve's
 // comma-joined list), and a score hs no higher than rescueMaxScore (the cap,
-// see above) once linux_sw's share is taken off. An absent reading never
+// see above) once linux_sw's / mac_sw's share is taken off. An absent reading never
 // rescues.
 func challengeV2InputRescue(sig *humanitySignals, tells string, hs int) bool {
 	if sig == nil || sig.PTR == nil || sig.MV == nil || hs-osSWShare(tells) > rescueMaxScore {
@@ -1229,6 +1230,33 @@ func uaClaimsMac(ua string) bool {
 	return strings.Contains(ua, "Macintosh")
 }
 
+// uaClaimsDesktopMac reports a DESKTOP Mac UA — the claim mac_sw holds a
+// software renderer against: the "Macintosh" token and none of
+// uaClaimsDesktopLinux's exclusions that can ride it (a phone or tablet
+// token, any "mobile" token such as an iPad in-app WebView's
+// "Mobile/15E148", a TV / cast device / car / cloud browser, Puffin among
+// them, which renders a real user's page on its own servers).
+func uaClaimsDesktopMac(ua string) bool {
+	if !uaClaimsMac(ua) || uaClaimsMobile(ua) {
+		return false
+	}
+	l := strings.ToLower(ua)
+	if strings.Contains(l, "mobile") {
+		return false
+	}
+	for _, tok := range desktopLinuxNotDesktop {
+		if strings.Contains(l, tok) {
+			return false
+		}
+	}
+	return true
+}
+
+// uaClaimsWindows reports a Windows UA (the "Windows NT" platform token).
+func uaClaimsWindows(ua string) bool {
+	return strings.Contains(ua, "Windows NT")
+}
+
 func uaClaimsMobile(ua string) bool {
 	return strings.Contains(ua, "Android") ||
 		strings.Contains(ua, "iPhone") ||
@@ -1371,7 +1399,7 @@ func scoreHumanityOpts(sig *humanitySignals, ua string, hwTells bool) (hs int, t
 				claim("linux_sw")
 			}
 			// The same prior for a desktop Mac UA (tellMacSW).
-			if hwTells && uaClaimsMac(ua) && !uaClaimsMobile(ua) {
+			if hwTells && uaClaimsDesktopMac(ua) {
 				claim("mac_sw")
 			}
 		}

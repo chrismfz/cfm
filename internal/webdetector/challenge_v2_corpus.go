@@ -231,6 +231,10 @@ func (t *devRepeatTracker) sweepLocked(cutoff time.Time) {
 var (
 	chromeCurrent chromeCurrentTracker
 	devRepeat     devRepeatTracker
+	// cvRepeat counts the networks per canvas hash (cv_nets,
+	// challenge_v2_consistency.go): the same type with its OWN budget, so a
+	// flood of distinct client-chosen hashes cannot crowd dev_nets out.
+	cvRepeat devRepeatTracker
 )
 
 // resetCorpusTrackersForTest empties the package-level trackers.
@@ -243,6 +247,9 @@ func resetCorpusTrackersForTest() {
 	devRepeat.mu.Lock()
 	devRepeat.keys, devRepeat.entries, devRepeat.lastSweep = nil, 0, time.Time{}
 	devRepeat.mu.Unlock()
+	cvRepeat.mu.Lock()
+	cvRepeat.keys, cvRepeat.entries, cvRepeat.lastSweep = nil, 0, time.Time{}
+	cvRepeat.mu.Unlock()
 }
 
 // deviceKey is the device reading dev_nets groups by: tls_fp and the hc, dm

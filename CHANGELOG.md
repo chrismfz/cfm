@@ -20,6 +20,22 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **More log-only readings on the ChallengeV2 solve and reject lines.**
+  None of them decides anything.
+  - `ua_ch=engine_lie`: a Safari, Firefox or iPhone-Chrome UA that sent
+    Client Hints, which only a Chromium engine has.
+  - `scr_shape=`: a desktop whose screen has no taskbar, or whose window is
+    exactly the screen.
+  - Canvas and font readings, for security only, as the operator decided on
+    2026-11-29. They stay in the node's own log: never in the history
+    payload, not stored or exported centrally.
+    - `cvh=` / `cv_nets=`: a short hash of a fixed canvas render, and how
+      many networks sent the same one.
+    - `cvw=`: a text width.
+    - `fnt=` / `fnt_os=`: which OS fonts are present, and whether those of
+      the OS the UA claims are there.
+
 ### Changed
 - **ChallengeV2: a Mac UA on a software renderer now counts like a Linux
   one (`mac_sw`, +20).** The farm that `linux_sw` stopped started to claim
@@ -31,22 +47,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   - Real pointer input is still rescued.
   - Kill switch: `CHALLENGE_V2_HW_TELLS = 0`, as for the other device-claim
     tells.
-
-### Added
-- **More log-only readings on the ChallengeV2 solve and reject lines.**
-  None of them decides anything.
-  - `ua_ch=engine_lie`: a Safari, Firefox or iPhone-Chrome UA that sent
-    Client Hints, which only a Chromium engine has.
-  - `scr_shape=`: a desktop whose screen has no taskbar, or whose window is
-    exactly the screen.
-  - Canvas and font readings, for security only, as the operator decided on
-    2026-11-29. They stay in the node's log and are never in the history
-    payload.
-    - `cvh=` / `cv_nets=`: a short hash of a fixed canvas render, and how
-      many networks sent the same one.
-    - `cvw=`: a text width.
-    - `fnt=` / `fnt_os=`: which OS fonts are present, and whether those of
-      the OS the UA claims are there.
 
 ## 2026.11.28
 

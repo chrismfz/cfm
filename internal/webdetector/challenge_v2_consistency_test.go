@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -156,7 +157,9 @@ func TestSanitizeConsistency(t *testing.T) {
 // The readings render in their fixed order, each only when known, after the
 // corpus readings, and decide nothing.
 func TestConsistencySuffix(t *testing.T) {
-	sig := parseHumanityBody([]byte(`{"v":1,"wd":false,"ptr":0,"tch":0,"key":0,"ow":1936,"oh":1056,"tz":"America/New_York","lng":"en-US","uab":140,"sw":1920,"sh":1080,"saw":1920,"sah":1040}`))
+	sig := parseHumanityBody([]byte(`{"v":1,"wd":false,"ptr":0,"tch":0,"key":0,"ow":1936,"oh":1056,"tz":"America/New_York","lng":"en-US","uab":140,"sw":1920,"sh":1080,"saw":1920,"sah":1040,"cvh":"0a1b2c3d","cvw":213.5,"fnt":48}`))
+	resetCorpusTrackersForTest()
+	t.Cleanup(resetCorpusTrackersForTest)
 	s := ChallengeSolve{
 		UA:       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
 		UAFamily: "Chrome", UAMajor: 133, HumanityScored: true, CountryISO: "CO", IP: "198.51.100.7",
@@ -166,7 +169,7 @@ func TestConsistencySuffix(t *testing.T) {
 	h.Set("Accept-Language", "es-CO,es;q=0.9")
 	s.setRequestHints(h)
 	s.observeConsistency(sig, time.Now())
-	want := " ua_ch=mismatch:140 tz=America/New_York tz_cc=mismatch lang=en-US lang_hdr=mismatch scr=1920x1080,1920x1040,1936x1056 scr_shape=normal"
+	want := " ua_ch=mismatch:140 tz=America/New_York tz_cc=mismatch lang=en-US lang_hdr=mismatch scr=1920x1080,1920x1040,1936x1056 scr_shape=normal cvh=0a1b2c3d cv_nets=1 cvw=213.5 fnt=dejavu+roboto fnt_os=mismatch"
 	if got := s.ConsistencySuffix(); got != want {
 		t.Fatalf("suffix:\n got %q\nwant %q", got, want)
 	}
@@ -276,7 +279,8 @@ window.screen = { width: 1e21, height: 1080, availWidth: 1920, availHeight: -1 }
 	t.Run("the page's bounds are the daemon's", func(t *testing.T) {
 		page := challengeHTML()
 		if !strings.Contains(page, fmt.Sprintf("bv < %d", chromeMaxMajor)) ||
-			!strings.Contains(page, fmt.Sprintf("v <= %d", scrMax)) {
+			!strings.Contains(page, fmt.Sprintf("v <= %d", scrMax)) ||
+			!strings.Contains(page, fmt.Sprintf("cvw <= %d", scrMax)) {
 			t.Fatal("the page's uab / screen bounds drifted from chromeMaxMajor / scrMax")
 		}
 	})
@@ -304,6 +308,21 @@ document.createElement = function () {
 		m2 := run(t, `document.createElement = function () { return { getContext: function (k) { return k === '2d' ? { measureText: function () { return { width: 1 }; }, fillRect: function () {}, fillText: function () {} } : null; }, toDataURL: function () { return 'data:image/png;base64,AAAA'; } }; };`)
 		if m2["cvh"] != h {
 			t.Fatalf("one render, two hashes: %v vs %v", m2["cvh"], h)
+		}
+	})
+	t.Run("a canvas that throws keeps the rest of the report", func(t *testing.T) {
+		m := run(t, `
+navigator.languages = ['el-GR'];
+var ctx2d = { fillRect: function () {}, fillText: function () {}, measureText: function () { return { width: 1e7 }; } };
+document.createElement = function () { return { getContext: function (k) { return k === '2d' ? ctx2d : null; }, toDataURL: function () { throw new Error('tainted'); } }; };
+`)
+		for _, k := range []string{"cvw", "cvh", "fnt"} {
+			if _, ok := m[k]; ok {
+				t.Fatalf("%s sent: %v", k, m)
+			}
+		}
+		if m["lng"] != "el-GR" || m["hc"] != float64(4) {
+			t.Fatalf("the rest of the report was lost: %v", m)
 		}
 	})
 	t.Run("navigator.language is the fallback; a GREASE-only brand list is no reading", func(t *testing.T) {
@@ -426,5 +445,51 @@ func TestCanvasReadingsSanitizeAndRender(t *testing.T) {
 	want := " cvh=0a1b2c3d cv_nets=3 cvw=213.47 fnt=dejavu+roboto fnt_os=mismatch"
 	if got := last.ConsistencySuffix(); got != want {
 		t.Fatalf("suffix:\n got %q\nwant %q", got, want)
+	}
+}
+
+// The page's font list is the daemon's, entry by entry and in order: the
+// fnt bits mean fontNames[i] only while the page measures fontPageNames[i].
+func TestFontNames_PageParity(t *testing.T) {
+	m := regexp.MustCompile(`var FN = \[([^\]]*)\]`).FindStringSubmatch(challengeHTML())
+	if m == nil {
+		t.Fatal("the page's FN list was not found")
+	}
+	var page []string
+	for _, q := range regexp.MustCompile(`'([^']*)'`).FindAllStringSubmatch(m[1], -1) {
+		page = append(page, q[1])
+	}
+	if len(page) != len(fontPageNames) {
+		t.Fatalf("page FN %v, daemon %v", page, fontPageNames)
+	}
+	for i := range page {
+		if page[i] != fontPageNames[i] {
+			t.Fatalf("FN[%d] = %q, daemon %q", i, page[i], fontPageNames[i])
+		}
+	}
+}
+
+func TestUAClaimsDesktopMac(t *testing.T) {
+	for _, c := range []struct {
+		ua   string
+		want bool
+	}{
+		{macUA, true},
+		{macSafariUA, true},
+		// An iPad in-app WKWebView in desktop mode: "Macintosh" with a Mobile token.
+		{"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148", false},
+		{"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.114 Safari/537.36 Puffin/9.7.2.51367AP", false},
+		{"Mozilla/5.0 (iPad; CPU OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1", false},
+		{iphoneUA, false},
+		{winChromeUA, false},
+	} {
+		if got := uaClaimsDesktopMac(c.ua); got != c.want {
+			t.Errorf("uaClaimsDesktopMac(%q) = %v, want %v", c.ua, got, c.want)
+		}
+	}
+	// And the scorer uses it: no mac_sw on the Mobile one.
+	_, tells := tellsOf(t, noInput(&humanitySignals{V: 1, GLR: swiftShader}), "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148")
+	if strings.Contains(tells, "mac_sw") {
+		t.Fatalf("mac_sw on a Mobile Macintosh UA: %s", tells)
 	}
 }

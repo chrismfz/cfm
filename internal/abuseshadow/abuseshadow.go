@@ -105,8 +105,8 @@ type Entry struct {
 	Scope    string `json:"scope,omitempty"`     // verify surface: web / panel:<port>
 	// Rescued names what would clear this failing score under an arm (today
 	// only "input": real pointer input, no certain tell and a score of at most
-	// 100, not counting linux_sw's share (so at most 120 for a desktop Linux
-	// solve) — challengeV2InputRescue). The line still reads would_v2 (the SCORE
+	// 100, not counting linux_sw's / mac_sw's share (so at most 120 for a
+	// desktop Linux or Mac solve) — challengeV2InputRescue). The line still reads would_v2 (the SCORE
 	// fails); an armed gate would let the solve through instead.
 	Rescued string `json:"v2_rescued,omitempty"`
 }

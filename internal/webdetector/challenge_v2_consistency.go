@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-// Four consistency readings on the ChallengeV2 solve and reject lines, SCORED
-// BY NOTHING (the "Report what was reported" rule), like ua_lag= / dev_nets=
+// Consistency readings on the ChallengeV2 solve and reject lines, SCORED BY
+// NOTHING (the "Report what was reported" rule), like ua_lag= / dev_nets=
 // (challenge_v2_corpus.go). Each holds one thing the client says against
 // another thing it says, or against where its address is, because a single
 // device claim is cheap to spoof but a farm's claims rarely all agree. They
@@ -21,33 +21,39 @@ import (
 // imeldebags.gr, hs 0, the UA's Chrome major spread over 133-156) before any
 // tell is written from them:
 //
-//   - ua_ch=match|mismatch:N|split|none: the UA's Chrome major
+//   - ua_ch=match|mismatch:N|split|none|engine_lie: the UA's Chrome major
 //     (ChallengeSolve.UAMajor, the uaplausible parse) against the Chromium
 //     major the browser's User-Agent Client Hints report: the Sec-CH-UA
 //     request header of the verify POST, else the page's
 //     navigator.userAgentData reading (uab). match when they agree;
 //     mismatch:N when they differ (N the hint's major); split when the header
 //     and the page disagree with each other; none when a Chrome UA (family
-//     "Chrome", not CriOS, which is WebKit and has no hints) brought neither.
-//     Only the "Chromium" brand is read, else "Google Chrome" (Edge, Opera,
-//     Brave and Samsung Internet carry "Chromium" beside their own); a
-//     GREASE or vendor brand is never guessed from. Absent for a UA with no
-//     Chrome major. The page solves only in a secure context, where Chrome
-//     89+ always has the hints, so none is a UA claiming Chrome over an
-//     engine without them, but real browsers read it too: Chrome before 89,
-//     old-Chromium browsers (UC Browser and the like), an Android WebView or
-//     in-app browser whose app replaces the UA, a fork or a managed Chrome
-//     with UA-CH off. A UA-switcher extension reads mismatch. With no
-//     payload, none means only "no header". Measure the none share among
-//     solves with real input before reading it as a farm.
+//     "Chrome", not CriOS) brought neither; engine_lie (2026-11-29) when a UA
+//     whose engine has no hints (CriOS, which is WebKit, Firefox, Safari)
+//     sent some anyway (also a UA switcher or DevTools device emulation on
+//     desktop Chrome, and, once the EU DMA brings Blink to iOS, possibly a
+//     real iOS browser: a population, not a verdict). Only the "Chromium" brand is read, else "Google
+//     Chrome" (Edge, Opera, Brave and Samsung Internet carry "Chromium"
+//     beside their own); a GREASE or vendor brand is never guessed from.
+//     Absent for any other UA (no Chrome major and no hints, or a UA
+//     uaplausible does not classify). The page solves only in a secure
+//     context, where Chrome 89+ always has the hints, so none is a UA
+//     claiming Chrome over an engine without them, but real browsers read
+//     it too: Chrome before 89, old-Chromium browsers (UC Browser and the
+//     like), an Android WebView or in-app browser whose app replaces the UA,
+//     a fork or a managed Chrome with UA-CH off. A UA-switcher extension on
+//     Chromium reads mismatch, or engine_lie when it claims Firefox or
+//     Safari. With no payload, none means only "no header". Measure the none
+//     share among solves with real input before reading it as a farm.
 //   - tz=<IANA name> and tz_cc=match|mismatch|utc|unknown: the page's
 //     Intl time zone, and whether the tz database places that zone in the
 //     country of the solving address (tzdata zone.tab and zone1970.tab, a
 //     link resolved through links.tab, every hop's own row counting). utc
 //     for UTC and its aliases (a server's or a VM's default), unknown for a
 //     zone the tables do not place or a country they never list (GeoIP's
-//     XK for Kosovo, EU, A1). A VPN or a traveller reads mismatch too: a population, never a
-//     verdict. tz_cc is absent when the address has no country.
+//     XK for Kosovo, EU, A1). A VPN or a traveller reads mismatch too: a
+//     population, never a verdict. tz_cc is absent when the address has no
+//     country.
 //   - lang=<tag> and lang_hdr=match|mismatch: the page's first
 //     navigator.languages tag, and whether the verify POST's Accept-Language
 //     header starts with the same tag (case-insensitive). A browser builds
@@ -55,9 +61,13 @@ import (
 //     set by hand. lang_hdr is absent without the header or when its first
 //     tag is not a plain tag ("*", "el_GR").
 //   - scr=WxH,WxH,WxH: screen, available screen and outer window size as
-//     reported ("-" for a part not reported), absent without a screen size.
-//     Logged raw: the read derives the shapes (a window exactly the screen,
-//     a screen with nothing reserved for a taskbar) from the corpus.
+//     reported ("-" for a part not reported), absent without a screen size;
+//     scr_shape (2026-11-29) names two shapes of it for a desktop UA
+//     (scrShape).
+//   - cvh= / cv_nets= / cvw= / fnt= / fnt_os= (2026-11-29, operator
+//     decision: security only): an 8-hex hash of a fixed canvas render and
+//     the networks that sent the same one (cvRepeat), a text width, and the
+//     OS fonts text measurement finds, against the OS the UA claims (fntOS).
 //
 // The page strings are re-bounded and charset-checked at the parse choke
 // point (sanitizeConsistency), so no client string reaches a log line as
@@ -332,9 +342,9 @@ func (s *ChallengeSolve) observeConsistency(sig *humanitySignals, now time.Time)
 	s.ScrShape = scrShape(s.UA, sig)
 	if sig.CVH != "" {
 		s.CVH = sig.CVH
-		// The same canvas from how many networks (devRepeat's table and
-		// budget, its own key space): a farm replays one render.
-		s.CVNets, s.CVNetsCapped, s.CVNetsKnown = devRepeat.observe("cv|"+sig.CVH, s.IP, now)
+		// The same canvas from how many networks (cvRepeat: dev_nets'
+		// tracker type with its own budget): a farm replays one render.
+		s.CVNets, s.CVNetsCapped, s.CVNetsKnown = cvRepeat.observe(sig.CVH, s.IP, now)
 	}
 	if sig.CVW != nil {
 		s.CVW = sigString(sigRound(*sig.CVW, 2))
@@ -410,9 +420,13 @@ func scrShape(ua string, sig *humanitySignals) string {
 
 // fontNames are the fnt bits, in the page's order: two Windows fonts, two
 // macOS ones, one Linux, one Android / ChromeOS.
-var fontNames = []string{"segoe", "consolas", "menlo", "hneue", "dejavu", "roboto"}
+var fontNames = [...]string{"segoe", "consolas", "menlo", "hneue", "dejavu", "roboto"}
 
-const fntMax = 1<<6 - 1
+// fontPageNames are the font-family names the page measures, in the same
+// order (the page's FN array; TestFontNames_PageParity pins the two).
+var fontPageNames = [len(fontNames)]string{"Segoe UI", "Consolas", "Menlo", "Helvetica Neue", "DejaVu Sans", "Roboto"}
+
+const fntMax = 1<<len(fontNames) - 1
 
 // fntReading renders fnt= (the present fonts joined by '+', "none").
 func fntReading(bits int) string {
@@ -434,9 +448,9 @@ func fntReading(bits int) string {
 func fntOS(ua string, bits int) string {
 	var want int
 	switch {
-	case strings.Contains(ua, "Windows NT"):
+	case uaClaimsWindows(ua):
 		want = 1<<0 | 1<<1
-	case uaClaimsMac(ua) && !uaClaimsMobile(ua):
+	case uaClaimsDesktopMac(ua):
 		want = 1<<2 | 1<<3
 	default:
 		return ""
