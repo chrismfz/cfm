@@ -403,6 +403,9 @@ func TestTrafficMix_PixelIsNotAChallenge(t *testing.T) {
 	if got := tmOutcome(LogRec{URI: "/__cfm_verify?next=/", Status: 303}); got != tmOutChallenge {
 		t.Fatalf("verify outcome %d, want tmOutChallenge", got)
 	}
+	if got := tmVerifyOutcome(LogRec{Method: "get", URI: "/__cfm_verify?m=1", Status: 403}); got != -1 {
+		t.Fatalf("a refused pixel read as a verify outcome %d", got)
+	}
 	if got := tmOutcome(LogRec{Method: "GET", URI: "/__cfm_verify?a=1&m=1", Status: 200}); got != tmOutOtherEdge {
 		t.Fatalf("reordered pixel outcome %d, want tmOutOtherEdge", got)
 	}
@@ -492,5 +495,32 @@ func TestPixel_RestartGate(t *testing.T) {
 	s.observePixelVoicesPow(nil, now)
 	if s.PX != "" || s.Voices != "" || s.PowKHS != "" {
 		t.Fatalf("a nil sig: %+v", s)
+	}
+}
+
+// The pixel feeds no per-host / per-IP count the decisions read; the
+// challenge page and the verify POST keep their accounting.
+func TestIngest_PixelIsNotCounted(t *testing.T) {
+	e := newPathExcludeEngine(t)
+	ts := float64(time.Now().Unix())
+	count := func() (n int) {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		for _, hs := range e.hosts {
+			for _, b := range hs.buckets {
+				n += b.total
+			}
+		}
+		return n
+	}
+	for _, m := range []string{"get", "head"} {
+		e.ingest(LogRec{TS: ts, IP: "192.0.2.9", Host: "site.gr", Method: m, URI: "/__cfm_verify?m=1", Status: 200, UA: "ua"}, "raw")
+	}
+	if n := count(); n != 0 {
+		t.Fatalf("the pixel was counted: %d", n)
+	}
+	e.ingest(LogRec{TS: ts, IP: "192.0.2.9", Host: "site.gr", Method: "post", URI: "/__cfm_verify?next=/", Status: 303, UA: "ua"}, "raw")
+	if n := count(); n != 1 {
+		t.Fatalf("the verify POST: %d counted, want 1", n)
 	}
 }

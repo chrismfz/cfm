@@ -1699,6 +1699,14 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	if e.accessRing != nil {
 		e.accessRing.add(newAccessEntry(rec))
 	}
+	// The challenge page's own pixel (GET /__cfm_verify?m=1,
+	// challenge_v2_pixel.go): one per challenge page a browser runs, a
+	// log-only reading. It must not feed the per-host / per-IP counts the
+	// vhost and IP decisions read (a challenge storm would add one request
+	// per page). It stays in the access ring above for triage.
+	if isPixelURI(rec.Method, rec.URI) {
+		return
+	}
 	if rec.Auth != "" {
 		if af, ok := parseAuthField(rec.Auth); ok {
 			outcome := authOutcome(rec, af)

@@ -350,6 +350,10 @@ window.speechSynthesis = { getVoices: function () { return [1, 2, 3]; } };
 		if m["pxs"] != float64(1) {
 			t.Fatalf("a pixel that loaded after a first POST: %v", m)
 		}
+		m = runChallengeCollector(t, node, `function Image(w, h) {}`, "\nhsBody(); window.cfmPx.onerror();\n")
+		if m["pxs"] != float64(2) {
+			t.Fatalf("a pixel that failed after a first POST: %v", m)
+		}
 		// An empty list that then loads (voiceschanged): vl, with the count
 		// read at POST time.
 		voices := `
@@ -368,6 +372,9 @@ window.speechSynthesis = { getVoices: function () { return vlist; }, addEventLis
 			t.Fatalf("an empty list that never loaded: %v", m)
 		}
 		m = run(t, ``)
+		if _, ok := m["pxs"]; ok {
+			t.Fatalf("pxs without an Image: %v", m)
+		}
 		if _, ok := m["pxv"]; ok {
 			t.Fatalf("pxv without an Image: %v", m)
 		}

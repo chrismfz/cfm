@@ -263,8 +263,8 @@ func tmOutcome(rec LogRec) int {
 // a solve), 403 refuses it or asks it to confirm, which a person then clicks
 // through (a second verify, 303). Read them as answers, not exact verdicts.
 func tmVerifyOutcome(rec LogRec) int {
-	if !strings.HasPrefix(rec.URI, "/__cfm_verify") {
-		return -1
+	if !strings.HasPrefix(rec.URI, "/__cfm_verify") || isPixelURI(rec.Method, rec.URI) {
+		return -1 // the pixel's GET is no verify (whatever answered it)
 	}
 	switch rec.Status {
 	case 303:

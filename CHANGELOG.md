@@ -30,8 +30,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
     byte block images. A `0` is never guessed: when the fetch is unknown
     (a page from before this release, a flooded tracker, an image still
     pending or seen loading without the daemon recording it, the first 5
-    minutes after a daemon restart, an over-long cookie) `px` is left out;
-    a recorded fetch still reads `px=1`.
+    minutes after a daemon restart, an over-long cookie) `px` is left out.
+    The pixel's GET is not counted by the decision engine either.
   - `voices=` / `voices_os=`: how many speech voices the browser has, and
     whether a Windows or Mac UA has any. A Windows VM or an RDP session
     still has them; a headless Linux has none.

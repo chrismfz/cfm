@@ -1686,7 +1686,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
 
       `px=0` is written only with `px_end=error` (a blocker, or the edge
       refusing the image) or without the page's report; `px=1` is written in
-      every case above. The cookie is the browser's, shared by its tabs and
+      every case above but the last (without a key nothing is recorded). The cookie is the browser's, shared by its tabs and
       later pages: `px=1` means this browser fetched the pixel within 5
       minutes, not that this very page did. Read `px` with `px_end`: most of
       the farm reading is there (an image block that leaves the request

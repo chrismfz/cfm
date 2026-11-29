@@ -37,7 +37,7 @@ import (
 //       - no key (a cookie past pixelMaxCookieLen).
 //     px=0 is written only with px_end=error (the page's own view of a
 //     failed image: a blocker, or the edge refusing it) or without the
-//     page's report; px=1 still is in every case above. The key is the
+//     page's report; px=1 still is in every case above but the last. The key is the
 //     browser's cookie, shared by its tabs and later pages: px=1 means this
 //     browser fetched the pixel within pixelTTL, not that this very page
 //     did. Read px with px_end: most of the farm reading is there. Honest
