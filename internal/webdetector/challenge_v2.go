@@ -66,7 +66,7 @@ package webdetector
 //   CHALLENGE_V2_FAIL_SCORE (default 100) the fail threshold
 //   CHALLENGE_V2_DEBUG      (default 0) X-CFM-HS response header
 //   CHALLENGE_V2_HW_TELLS   (default 1) kill switch for mobile_hw_lie / mac_hw_lie /
-//                           linux_sw (ConfigureChallengeV2HWTells)
+//                           linux_sw / mac_sw (ConfigureChallengeV2HWTells)
 //   CHALLENGE_V2_INPUT_RESCUE (default 1) kill switch for the real-input
 //                           rescue (ConfigureChallengeV2InputRescue)
 //   CHALLENGE_V2_AUTO_VHOST (default suspicious_vhost,uniqpaths_short,under_attack,vhost_config)
@@ -141,8 +141,8 @@ package webdetector
 //     rejects as before (retry-able, D5c); a reject whose PTR claims a
 //     crawler says why with v2_waiver_miss=<reason> (v2Waiver*).
 //   - Real pointer input RESCUES a failing score with no certain tell and
-//     a score of at most 100, not counting linux_sw's share (so at most 120
-//     for a desktop Linux solve) (v2_rescued=input, challengeV2InputRescue;
+//     a score of at most 100, not counting linux_sw's / mac_sw's share (so at
+//     most 120 for a desktop Linux or Mac solve) (v2_rescued=input, challengeV2InputRescue;
 //     the cap is rescueMaxScore), under every grain — unlike
 //     the good-bot waiver, whose question (is this a verified crawler?) the
 //     decision path answers per grain, this one (is a person at the
@@ -242,6 +242,14 @@ type humanitySignals struct {
 	SH  *int   `json:"sh"`
 	SAW *int   `json:"saw"`
 	SAH *int   `json:"sah"`
+	// The canvas / font readings (2026-11-29, the same file), scored by
+	// NOTHING: cvh, an 8-hex FNV-1a hash of a fixed 2D-canvas render (for
+	// counting the networks that sent one render, cv_nets); cvw, the width
+	// in px of a fixed string in 16px sans-serif; fnt, a bitmask of six
+	// OS fonts found by text measurement (fontNames).
+	CVH string   `json:"cvh"`
+	CVW *float64 `json:"cvw"`
+	FNT *int     `json:"fnt"`
 }
 
 // Bounds for the retained readings. These exist for DIGIT SANITY only — a
@@ -329,7 +337,7 @@ const (
 	// sw_renderer = 80 still PASSES (D5b), and only no_input (110) or another
 	// opener rejects. At the default fail score (any CHALLENGE_V2_FAIL_SCORE
 	// above 80) it never decides a reject alone: the real-input rescue
-	// discounts its share (linuxSWShare), so a solve with real input is
+	// discounts its share (osSWShare), so a solve with real input is
 	// rescued exactly as it would be without it. At 61-80, Linux +
 	// sw_renderer = 80 itself fails, even with some input below the bars. NOT a core-count tell — the
 	// RDS/VDI rule below still holds; this reads the UA's OS claim against
@@ -339,6 +347,25 @@ const (
 	// by D5b — the tell buys time, it closes nothing. Under the
 	// CHALLENGE_V2_HW_TELLS kill switch.
 	tellLinuxSW = 20
+	// tellMacSW (2026-11-29): the same OS prior for a desktop Mac UA (the
+	// "Macintosh" token, uaClaimsMac) on a software renderer: a Mac always
+	// has a GPU, and SwiftShader is what a headless Chrome on a GPU-less
+	// server reports. The move linux_sw's honest limit predicted: the farm
+	// claimed another OS, here macOS (5.2.69.86: macOS Chrome UA,
+	// angle-swiftshader, no_input, ua_ch=mismatch, tz Europe/Moscow on an NL
+	// address, hs 90, passed). Measured on the fleet's challenges.log from
+	// ~2026-11-07: Mac UA + software renderer ~2 600 passes and ~15 900
+	// rejects from abroad (rigel's passes all exactly hs 90, from datacenter
+	// ASNs: M247, Datacamp, HostRoyale, code200, trafficforce), 1 GR/CY
+	// consumer solve (a Cosmote mobile, most likely Android Chrome in
+	// "desktop site" mode, which sends a Mac UA; under a geo / vhost / all
+	// grain the confirm fallback gives it the Continue button). Scored like
+	// linux_sw: a group member, so Mac + sw_renderer = 80 still PASSES and
+	// only no_input or another opener rejects; the real-input rescue takes
+	// its share off (osSWShare). Windows + software renderer is NOT a
+	// candidate: it is the RDP human's profile (22 GR solves on mars alone).
+	// Under the CHALLENGE_V2_HW_TELLS kill switch.
+	tellMacSW = 20
 
 	mobileHWLieMinCores = 16
 	macHWLieMinCores    = 64
@@ -377,7 +404,8 @@ type challengeV2State struct {
 	debug       bool
 	shadowLines bool // emit would_v2 lines to the abuse-shadow log (rides ABUSE_SHADOW)
 	// hwTells gates the device-claim hardware tells (mobile_hw_lie,
-	// mac_hw_lie, and since 2026-11-10 linux_sw): CHALLENGE_V2_HW_TELLS,
+	// mac_hw_lie, since 2026-11-10 linux_sw and since 2026-11-29 mac_sw):
+	// CHALLENGE_V2_HW_TELLS,
 	// default on. A kill switch, not a burn-in flag — mobile_hw_lie and
 	// mac_hw_lie were measured on a corpus before shipping, linux_sw on read
 	// 6's farm and human counts — kept because they bite fleet-wide the
@@ -913,8 +941,8 @@ func challengeV2ArmGrainVia(fpID, ip, host, scope string) (grain, via string) {
 // A failing score is RESCUED — never rejected, under any arm, the operator's
 // fingerprint policy included — when the payload reports real pointer input,
 // no CERTAIN tell fired, and it has a score of at most rescueMaxScore (100),
-// not counting linux_sw's share (so at most 120 for a desktop Linux solve)
-// (the cap, below). The first E4 read
+// not counting linux_sw's / mac_sw's share (so at most 120 for a desktop
+// Linux or Mac solve) (the cap, below). The first E4 read
 // (docs/abuse-defense-master-plan.md §5, E4) found who the automatic v2 arm
 // would reject: Windows Chrome/109 (the last Chrome for Windows 7/8.1) on old
 // hardware, reporting a software renderer AND no window size — exactly the
@@ -939,7 +967,7 @@ func challengeV2ArmGrainVia(fpID, ip, host, scope string) (grain, via string) {
 // farm that learned to post ptr/mv past the bars would lose those 30 points
 // AND be rescued; with the cap it stays rejected. The residual is the 100
 // bucket itself, which humans share: faked input still passes there.
-// linux_sw's share does NOT count against the cap (linuxSWShare, operator
+// linux_sw's (and since 2026-11-29 mac_sw's) share does NOT count against the cap (osSWShare, operator
 // decision 2026-11-10): Linux + sw_renderer + outer_zero with real input
 // scores 120 and is rescued exactly as its Windows twin at 100, so at the
 // default fail score (any CHALLENGE_V2_FAIL_SCORE above 80) linux_sw never
@@ -975,7 +1003,7 @@ const (
 // see above) once linux_sw's share is taken off. An absent reading never
 // rescues.
 func challengeV2InputRescue(sig *humanitySignals, tells string, hs int) bool {
-	if sig == nil || sig.PTR == nil || sig.MV == nil || hs-linuxSWShare(tells) > rescueMaxScore {
+	if sig == nil || sig.PTR == nil || sig.MV == nil || hs-osSWShare(tells) > rescueMaxScore {
 		return false
 	}
 	for _, t := range strings.Split(tells, ",") {
@@ -995,21 +1023,27 @@ func hasRealPointerInput(sig *humanitySignals) bool {
 }
 
 // deviceClaimWeights are the device-claim group's members and weights, as the
-// scorer claims them — read back from a solve's tells by linuxSWShare.
+// scorer claims them — read back from a solve's tells by osSWShare.
 var deviceClaimWeights = map[string]int{
 	"touch_lie":     tellTouchLie,
 	"mobile_hw_lie": tellMobileHWLie,
 	"mac_hw_lie":    tellMacHWLie,
 	"ua_lie":        tellUALie,
 	"linux_sw":      tellLinuxSW,
+	"mac_sw":        tellMacSW,
 }
 
-// linuxSWShare is how much linux_sw added to a score with these tells (the
-// solve's comma-joined list): the group's max with it minus the group's max
-// without it. tellLinuxSW when it is the only group member, 0 when a
-// stronger member (ua_lie) also fired or it did not fire. Read from tells,
-// so the log line alone explains a rescue.
-func linuxSWShare(tells string) int {
+// osSWTells are the OS-prior members (linux_sw, mac_sw): the device-claim
+// members whose share the real-input rescue takes off (osSWShare). A UA
+// claims one OS, so at most one of them fires.
+var osSWTells = map[string]bool{"linux_sw": true, "mac_sw": true}
+
+// osSWShare is how much the OS-prior members (linux_sw, mac_sw) added to a
+// score with these tells (the solve's comma-joined list): the group's max
+// with them minus the group's max without them. Their weight when one is the
+// only group member, 0 when a stronger member (ua_lie) also fired or neither
+// did. Read from tells, so the log line alone explains a rescue.
+func osSWShare(tells string) int {
 	with, without := 0, 0
 	for _, t := range strings.Split(tells, ",") {
 		w, ok := deviceClaimWeights[t]
@@ -1017,7 +1051,7 @@ func linuxSWShare(tells string) int {
 			continue
 		}
 		with = max(with, w)
-		if t != "linux_sw" {
+		if !osSWTells[t] {
 			without = max(without, w)
 		}
 	}
@@ -1305,7 +1339,7 @@ func scoreHumanityOpts(sig *humanitySignals, ua string, hwTells bool) (hs int, t
 	}
 	claimMax := 0
 	// claim lists a device-claim member and keeps the group max; the weight
-	// is deviceClaimWeights[name], the one table linuxSWShare reads back.
+	// is deviceClaimWeights[name], the one table osSWShare reads back.
 	claim := func(name string) {
 		w := deviceClaimWeights[name]
 		tells = append(tells, name)
@@ -1335,6 +1369,10 @@ func scoreHumanityOpts(sig *humanitySignals, ua string, hwTells bool) (hs int, t
 			// Kill switch: CHALLENGE_V2_HW_TELLS.
 			if hwTells && uaClaimsDesktopLinux(ua) {
 				claim("linux_sw")
+			}
+			// The same prior for a desktop Mac UA (tellMacSW).
+			if hwTells && uaClaimsMac(ua) && !uaClaimsMobile(ua) {
+				claim("mac_sw")
 			}
 		}
 		// Device-claim group members (see THE DEVICE-CLAIM GROUP): listed

@@ -39,8 +39,8 @@ challenge page as `challenge`; the `ip_push` carries the verbatim
 evidence (`challenge_v2.go` D5), and a failing score earns **no clearance**
 (`result=v2_reject`, retry-able). **Real-input rescue:** a failing solve with
 pointer input, no certain tell (webdriver / headless UA) and a score of at
-most 100, not counting linux_sw's share (so at most 120 for a desktop Linux
-solve), passes as `result=solved` with `v2_rescued=input`; a higher score is
+most 100, not counting linux_sw's / mac_sw's share (so at most 120 for a
+desktop Linux or Mac solve), passes as `result=solved` with `v2_rescued=input`; a higher score is
 never rescued.
 
 The mark is per IP because the pushed decision is: cfm.lua serves the

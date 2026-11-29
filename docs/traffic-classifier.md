@@ -849,6 +849,33 @@ that `ua_lie` + `outer_zero` alone (90) still passes; `ua_lie` +
 `internal/uaplausible` (`TestLegacyEdgeOnModernChrome`) and
 `challenge_v2_ualie_test.go` (the three logged variants).
 
+#### `mac_sw` — a desktop Mac UA on a software renderer (2026-11-29) — adopted
+
+The same OS prior as `linux_sw` (below) for a desktop Mac UA (the
+`Macintosh` token, never a mobile UA): 20 in the device-claim group, under
+`CHALLENGE_V2_HW_TELLS`. A Mac always has a GPU; SwiftShader is what a
+headless Chrome on a GPU-less server reports.
+
+**Why** (operator decision 2026-11-29). The move `linux_sw`'s honest limit
+predicted: the farm claimed another OS. 5.2.69.86 sent a macOS Chrome UA,
+`angle-swiftshader`, no input, `ua_ch=mismatch` and `tz=Europe/Moscow` on an
+NL address, and passed at `sw_renderer,no_input` = 90. On the fleet's
+challenges.log from ~2026-11-07, Mac UA + a software renderer counted ~2 600
+passes and ~15 900 rejects from abroad (rigel's passes all exactly hs 90,
+from datacenter ASNs: M247, Datacamp, HostRoyale, code200, trafficforce),
+against 1 GR/CY consumer solve: a Cosmote mobile, most likely Android Chrome
+in "desktop site" mode, which sends a Mac UA; under a geo / vhost / all grain
+the confirm fallback gives it the Continue button. Re-counted the same day on
+rigel, orion and mars: 1 724 + 482 + 57 passes at hs 90 with no input, none
+from GR/CY; the 38 passes with real input (hs 60) score 80 with the tell and
+still pass.
+
+Scores: Mac + `sw_renderer` 80 (passes), + `no_input` **110 (rejects)**,
++ `outer_zero` + real input 120, rescued: the real-input rescue takes its
+share off (`osSWShare`) exactly as `linux_sw`'s. Windows + a software
+renderer is NOT a candidate: it is the RDP human's profile (22 GR solves on
+mars alone).
+
 #### `linux_sw` — a desktop Linux UA on a software renderer (2026-11-10) — adopted
 
 **What it is.** A device-claim member (20, the group's max once). It is an OS
@@ -900,7 +927,7 @@ at 80 and puts the farm profile 10 points over the bar.
 
 **Interactions.**
 - **Real-input rescue:** `linux_sw`'s share does not count against the cap
-  of 100 (`linuxSWShare`: the group's max with it minus without it, read
+  of 100 (`osSWShare`: the group's max with it minus without it, read
   from the solve's tells). A Linux solve with real input is rescued exactly
   as its Windows twin, so `linux_sw` never decides a reject alone. It costs
   no catch: a farm that fakes input to reach the rescue loses `no_input` and
@@ -1564,6 +1591,11 @@ burn-in and FP triage with no new plumbing and no logrotate change:
     Only the `Chromium` brand is read, else `Google Chrome`.
     - `mismatch:N` names the hint's major.
     - `split` means the header and the page disagree.
+    - `engine_lie` (2026-11-29) means a UA that is not Chromium (Safari,
+      Firefox, CriOS, which is WebKit on iOS) sent hints anyway. Only a
+      Chromium engine has them, so the browser lies about its engine. The
+      13:00 read of 2026-11-29 found a farm on virgo with an iPhone `CriOS`
+      UA reading `match` before this value existed.
     - `none` means a Chrome UA brought neither (CriOS is WebKit and has
       none, so it reads nothing). The page solves only in a secure context,
       where Chrome 89+ always has the hints, but real browsers read `none`
@@ -1592,6 +1624,26 @@ burn-in and FP triage with no new plumbing and no logrotate change:
   - `scr=WxH,WxH,WxH`: screen, available screen and outer window size as
     reported (`-` for a missing part), logged raw so the read derives the
     shapes.
+
+  - `scr_shape=normal|avail_eq|win_eq|avail_eq,win_eq` (2026-11-29), for a
+    desktop UA only: `avail_eq` when the available screen is the whole
+    screen (nothing reserved for a taskbar, dock or menu bar), `win_eq`
+    when the outer window is exactly the screen. A full-screen desktop, an
+    auto-hiding taskbar and an iPad in desktop mode (a Mac UA) read them
+    too. The 13:00 read of 2026-11-29: 8 053 of rigel's 8 103 farm-shaped
+    solves were `1920x1080` with `avail_eq`.
+  - Canvas and fonts (2026-11-29, operator decision: security-only use, see
+    the master plan §5): `cvh=` an 8-hex FNV-1a hash of a fixed 2D-canvas
+    render and `cv_nets=N` the networks that sent the same one in 10
+    minutes (devRepeat's table, its own key space); `cvw=` the width in px
+    of a fixed string in 16px sans-serif; `fnt=` which of six OS fonts text
+    measurement finds (`segoe`, `consolas`, `menlo`, `hneue`, `dejavu`,
+    `roboto`, or `none`) and `fnt_os=match|mismatch`, whether a font of
+    the OS the UA claims is there (Windows: Segoe UI or Consolas; a desktop
+    Mac: Menlo or Helvetica Neue; absent for any other claim). A privacy
+    browser randomises the canvas (a new `cvh` each time) and can hide
+    fonts. Log lines only, like the rest: never in the history payload,
+    never sent off the node.
 
   The page strings are re-bounded and charset-checked at the parse choke
   point. The verify body cap is 2 KB since then: the worst-case report with

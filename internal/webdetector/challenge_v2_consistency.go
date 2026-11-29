@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Four consistency readings on the ChallengeV2 solve and reject lines, SCORED
@@ -216,6 +217,29 @@ func (s *humanitySignals) sanitizeConsistency() {
 			*p = nil
 		}
 	}
+	if !validCVH(s.CVH) {
+		s.CVH = ""
+	}
+	if s.CVW != nil && (*s.CVW < 0 || *s.CVW > scrMax || (*s.CVW > 0 && *s.CVW < sigMinPositive)) {
+		s.CVW = nil
+	}
+	if s.FNT != nil && (*s.FNT < 0 || *s.FNT > fntMax) {
+		s.FNT = nil
+	}
+}
+
+// validCVH reports the page's canvas hash: exactly 8 lower-case hex digits.
+func validCVH(s string) bool {
+	if len(s) != 8 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // secCHUAMajor parses the Chromium major out of a Sec-CH-UA header value
@@ -282,8 +306,8 @@ func (s *ChallengeSolve) setRequestHints(h http.Header) {
 }
 
 // observeConsistency fills the consistency readings at the verify outcome
-// (after resolveGeo, which tz_cc needs).
-func (s *ChallengeSolve) observeConsistency(sig *humanitySignals) {
+// (after resolveGeo, which tz_cc needs); now times cv_nets' window.
+func (s *ChallengeSolve) observeConsistency(sig *humanitySignals, now time.Time) {
 	s.UACH = uaCHClass(s.UAFamily, s.UAMajor, s.chHdrMajor, sig)
 	if sig == nil {
 		return
@@ -305,16 +329,36 @@ func (s *ChallengeSolve) observeConsistency(sig *humanitySignals) {
 		}
 	}
 	s.Scr = scrReading(sig)
+	s.ScrShape = scrShape(s.UA, sig)
+	if sig.CVH != "" {
+		s.CVH = sig.CVH
+		// The same canvas from how many networks (devRepeat's table and
+		// budget, its own key space): a farm replays one render.
+		s.CVNets, s.CVNetsCapped, s.CVNetsKnown = devRepeat.observe("cv|"+sig.CVH, s.IP, now)
+	}
+	if sig.CVW != nil {
+		s.CVW = sigString(sigRound(*sig.CVW, 2))
+	}
+	if sig.FNT != nil {
+		s.Fnt = fntReading(*sig.FNT)
+		s.FntOS = fntOS(s.UA, *sig.FNT)
+	}
 }
 
 // uaCHClass is ua_ch's value ("" when absent).
 func uaCHClass(family string, uaMajor, hdr int, sig *humanitySignals) string {
-	if uaMajor <= 0 {
-		return ""
-	}
 	js := 0
 	if sig != nil && sig.UAB != nil {
 		js = *sig.UAB
+	}
+	// A WebKit or Gecko UA (CriOS is WebKit on iOS) cannot send Client
+	// Hints: only a Chromium engine has them, so hints under such a UA mean
+	// the browser lies about its engine.
+	if nonChromiumFamily[family] && (hdr > 0 || js > 0) {
+		return "engine_lie"
+	}
+	if uaMajor <= 0 {
+		return ""
 	}
 	if hdr > 0 && js > 0 && hdr != js {
 		return "split"
@@ -336,6 +380,73 @@ func uaCHClass(family string, uaMajor, hdr int, sig *humanitySignals) string {
 	return "mismatch:" + strconv.Itoa(ch)
 }
 
+// nonChromiumFamily are the uaplausible families whose engine has no
+// User-Agent Client Hints.
+var nonChromiumFamily = map[string]bool{"CriOS": true, "Firefox": true, "Safari": true}
+
+// scrShape is scr_shape's value for a desktop UA ("" for a phone or tablet
+// UA, or without a screen size): "avail_eq" when the available screen is the
+// whole screen (nothing reserved for a taskbar, dock or menu bar), "win_eq"
+// when the outer window is exactly the screen, both comma-joined, else
+// "normal". A desktop in full-screen or with an auto-hiding taskbar reads
+// them too, and an iPad in desktop mode sends a Mac UA: a shape, not a
+// verdict.
+func scrShape(ua string, sig *humanitySignals) string {
+	if sig.SW == nil || sig.SH == nil || uaClaimsMobile(ua) {
+		return ""
+	}
+	var f []string
+	if sig.SAW != nil && sig.SAH != nil && *sig.SAW == *sig.SW && *sig.SAH == *sig.SH {
+		f = append(f, "avail_eq")
+	}
+	if sig.OW != nil && sig.OH != nil && *sig.OW == *sig.SW && *sig.OH == *sig.SH {
+		f = append(f, "win_eq")
+	}
+	if len(f) == 0 {
+		return "normal"
+	}
+	return strings.Join(f, ",")
+}
+
+// fontNames are the fnt bits, in the page's order: two Windows fonts, two
+// macOS ones, one Linux, one Android / ChromeOS.
+var fontNames = []string{"segoe", "consolas", "menlo", "hneue", "dejavu", "roboto"}
+
+const fntMax = 1<<6 - 1
+
+// fntReading renders fnt= (the present fonts joined by '+', "none").
+func fntReading(bits int) string {
+	var out []string
+	for i, n := range fontNames {
+		if bits&(1<<i) != 0 {
+			out = append(out, n)
+		}
+	}
+	if len(out) == 0 {
+		return "none"
+	}
+	return strings.Join(out, "+")
+}
+
+// fntOS is fnt_os's value: whether the fonts of the OS the UA claims are
+// there (Windows: Segoe UI or Consolas; a desktop Mac: Menlo or Helvetica
+// Neue). "" for any other claim, where no font is certain.
+func fntOS(ua string, bits int) string {
+	var want int
+	switch {
+	case strings.Contains(ua, "Windows NT"):
+		want = 1<<0 | 1<<1
+	case uaClaimsMac(ua) && !uaClaimsMobile(ua):
+		want = 1<<2 | 1<<3
+	default:
+		return ""
+	}
+	if bits&want != 0 {
+		return "match"
+	}
+	return "mismatch"
+}
+
 // scrReading renders scr= ("" without a screen size).
 func scrReading(sig *humanitySignals) string {
 	if sig.SW == nil || sig.SH == nil {
@@ -351,7 +462,8 @@ func scrReading(sig *humanitySignals) string {
 }
 
 // ConsistencySuffix renders the consistency readings, each only when known,
-// in a fixed order: " ua_ch= tz= tz_cc= lang= lang_hdr= scr=". "" for an
+// in a fixed order: " ua_ch= tz= tz_cc= lang= lang_hdr= scr= scr_shape= cvh=
+// cv_nets= cvw= fnt= fnt_os=". "" for an
 // unscored solve (HumanityScored false), like every humanity field.
 func (s ChallengeSolve) ConsistencySuffix() string {
 	if !s.HumanityScored {
@@ -369,5 +481,17 @@ func (s ChallengeSolve) ConsistencySuffix() string {
 	add("lang", s.Lang)
 	add("lang_hdr", s.LangHdr)
 	add("scr", s.Scr)
+	add("scr_shape", s.ScrShape)
+	add("cvh", s.CVH)
+	if s.CVNetsKnown {
+		if s.CVNetsCapped {
+			add("cv_nets", strconv.Itoa(devRepeatMaxNets)+"+")
+		} else {
+			add("cv_nets", strconv.Itoa(s.CVNets))
+		}
+	}
+	add("cvw", s.CVW)
+	add("fnt", s.Fnt)
+	add("fnt_os", s.FntOS)
 	return b.String()
 }

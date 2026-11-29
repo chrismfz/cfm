@@ -690,8 +690,14 @@ type ChallengeSolve struct {
 	// need from the verify request's headers (setRequestHints), never
 	// rendered themselves. Log lines only.
 	UACH, TZ, TZCC, Lang, LangHdr, Scr string
-	chHdrMajor                         int
-	acceptLang                         string
+	// ScrShape, CVH, CVNets (with its *Capped / *Known flags), CVW, Fnt and
+	// FntOS are the shape / canvas / font readings of the same file,
+	// rendered after Scr.
+	ScrShape, CVH, CVW, Fnt, FntOS string
+	CVNets                         int
+	CVNetsCapped, CVNetsKnown      bool
+	chHdrMajor                     int
+	acceptLang                     string
 }
 
 // TLSFingerprintOrDash renders TLSFP for a log line. Empty means "not
@@ -2779,6 +2785,42 @@ func challengeHTML() string {
       if (px(scrn.availWidth) >= 0 && px(scrn.availHeight) >= 0) {
         HS.saw = px(scrn.availWidth); HS.sah = px(scrn.availHeight);
       }
+    }
+  } catch (e) {}
+  // Canvas / font readings (2026-11-29, challenge_v2_consistency.go): CORPUS
+  // ONLY, scored by nothing, and never in the history payload. cvh = an
+  // 8-hex FNV-1a hash of a fixed 2D render (the daemon counts the networks
+  // that sent the same one); cvw = the width of a fixed string in 16px
+  // sans-serif; fnt = which of six OS fonts text measurement finds (bit i =
+  // FN[i], the daemon's fontNames). Read against the OS the UA claims.
+  try {
+    var cvc = document.createElement('canvas');
+    cvc.width = 240; cvc.height = 40;
+    var cx = cvc.getContext && cvc.getContext('2d');
+    if (cx && typeof cx.measureText === 'function') {
+      var cvTxt = 'CFM verify \u03a9mega 0123 Wq';
+      cx.textBaseline = 'top';
+      cx.font = '16px sans-serif';
+      var cvw = cx.measureText(cvTxt).width;
+      if (typeof cvw === 'number' && cvw >= 0 && cvw <= 100000) HS.cvw = cvw;
+      cx.fillStyle = '#f60'; cx.fillRect(10, 5, 100, 20);
+      cx.fillStyle = '#069'; cx.fillText(cvTxt, 2, 12);
+      var du = cvc.toDataURL();
+      if (typeof du === 'string' && du.length) {
+        var hh = 0x811c9dc5;
+        for (var ci = 0; ci < du.length; ci++) {
+          hh ^= du.charCodeAt(ci);
+          hh += (hh << 1) + (hh << 4) + (hh << 7) + (hh << 8) + (hh << 24);
+        }
+        HS.cvh = ('0000000' + (hh >>> 0).toString(16)).slice(-8);
+      }
+      var fw = function (f) { cx.font = '72px ' + f; return cx.measureText('mmmmmmmmmmlli1WQ').width; };
+      var bm = fw('monospace'), bs = fw('sans-serif'), fb = 0;
+      var FN = ['Segoe UI', 'Consolas', 'Menlo', 'Helvetica Neue', 'DejaVu Sans', 'Roboto'];
+      for (var fi = 0; fi < FN.length; fi++) {
+        if (fw("'" + FN[fi] + "',monospace") !== bm || fw("'" + FN[fi] + "',sans-serif") !== bs) fb |= (1 << fi);
+      }
+      HS.fnt = fb;
     }
   } catch (e) {}
   try {

@@ -1123,6 +1123,15 @@ thresholds, 16/20 against the then-shipped 40/40); the orphan
   (fingerprinting the tenants' visitors, a consent question under ePrivacy)
   and deviceorientation/motion (a permission prompt on iOS). Only timezone ↔
   Accept-Language stays a candidate reading, after E4.
+  **REVISED (operator, 2026-11-29) for canvas and fonts:** they are read for
+  security only (bot swarms, floods, farms; never marketing, analytics or a
+  profile of a visitor), as one line in the node's own log that the binary
+  decides on, never in the history payload and never sent off the node.
+  Shipped log-only as `cvh` / `cv_nets` / `cvw` / `fnt` / `fnt_os`
+  (`docs/traffic-classifier.md`, the consistency readings). Audio and
+  deviceorientation stay dropped. The same day `ua_ch`, `tz_cc`,
+  `lang_hdr` and `scr` (2026-11-28) gained `engine_lie` and `scr_shape`,
+  and `mac_sw` (+20, the `linux_sw` prior for a Mac UA) was adopted.
 - **Rules on single TLS fingerprints** (the `c2e09593` conjunction, DHE +
   X448, AES-order splits). The fingerprint policy is the lever, and DHE is
   already undermined by middleboxes (`docs/traffic-classifier.md`).
