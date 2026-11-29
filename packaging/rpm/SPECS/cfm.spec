@@ -13,7 +13,7 @@ Name:           cfm
 Version:        2026.11.18
 Release:        1.185850%{?dist}
 Summary:        Local nftables manager (block/allow with TTL), plus simple list/unlist/flush
-License:        FSL-1.1-ALv2 AND GPL-2.0-only
+License:        FSL-1.1-ALv2 AND GPL-2.0-only AND Unicode-3.0
 URL:            https://nixpal.com
 BuildArch:      x86_64
 Requires(post): systemd
@@ -117,6 +117,7 @@ rm -rf "%{buildroot}/usr/share/doc/cfm"
 install -Dm644 %{projectroot}/LICENSE %{buildroot}/usr/share/licenses/cfm/LICENSE
 install -Dm644 %{projectroot}/NOTICE %{buildroot}/usr/share/licenses/cfm/NOTICE
 install -Dm644 %{projectroot}/LICENSES/GPL-2.0-only.txt %{buildroot}/usr/share/licenses/cfm/GPL-2.0-only.txt
+install -Dm644 %{projectroot}/LICENSES/Unicode-3.0.txt %{buildroot}/usr/share/licenses/cfm/Unicode-3.0.txt
 
 
 
@@ -124,6 +125,7 @@ install -Dm644 %{projectroot}/LICENSES/GPL-2.0-only.txt %{buildroot}/usr/share/l
 %license /usr/share/licenses/cfm/LICENSE
 %license /usr/share/licenses/cfm/NOTICE
 %license /usr/share/licenses/cfm/GPL-2.0-only.txt
+%license /usr/share/licenses/cfm/Unicode-3.0.txt
 %{_bindir}/cfm
 %{_unitdir}/cfm.service
 %attr(0700,root,root) %dir /etc/cfm

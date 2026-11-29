@@ -1,6 +1,10 @@
 # tzdb links (alias -> zone), the "L target alias" lines of tzdata.zi
 # (tzdata 2026e as Debian/Ubuntu build it, with backzone; an upstream default
-# build links more names). Regenerate with:
+# build links more names, and must not be used: tz_cc=near reads CLDR names
+# through these links, and the default build's extra links (Europe/Monaco ->
+# Paris, Europe/Copenhagen -> Berlin, Europe/Amsterdam and Luxembourg ->
+# Brussels) would put two Windows zones on one target and widen near).
+# Regenerate with:
 #   grep '^L ' /usr/share/zoneinfo/tzdata.zi | awk '{print $2"\t"$3}'
 # Public domain, like the rest of the tz database.
 # Format: target<TAB>alias

@@ -56,7 +56,8 @@ func TestTZCountryClass(t *testing.T) {
 		{"Europe/Athens", "GR", "match"},
 		{"Europe/Athens", "gr", "match"},
 		{"Asia/Nicosia", "CY", "match"},
-		{"Europe/Athens", "DE", "mismatch"},
+		{"Europe/Athens", "DE", "mismatch"}, // another Windows zone
+		{"Europe/Istanbul", "GR", "mismatch"},
 		{"America/New_York", "CO", "mismatch"},
 		{"Asia/Calcutta", "IN", "match"},     // an ICU link name, resolved through links.tab
 		{"Europe/Kiev", "UA", "match"},       // the same
@@ -548,5 +549,71 @@ func TestUAClaimsDesktopMac(t *testing.T) {
 	_, tells := tellsOf(t, noInput(&humanitySignals{V: 1, GLR: swiftShader}), "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148")
 	if strings.Contains(tells, "mac_sw") {
 		t.Fatalf("mac_sw on a Mobile Macintosh UA: %s", tells)
+	}
+}
+
+// near follows CLDR's Windows zones: a zone Windows keeps with one of the
+// country's reads near; the same offset under another Windows zone, or a
+// multi-zone country's offset band, stays mismatch.
+func TestTZCountryClass_NearIsTheWindowsZone(t *testing.T) {
+	for _, c := range []struct{ zone, cc, want string }{
+		{"Europe/Bucharest", "GR", "near"}, // GTB Standard Time: Athens, Bucharest
+		{"Europe/Bucharest", "CY", "near"},
+		{"Europe/Berlin", "IT", "near"}, // W. Europe Standard Time
+		{"Europe/Berlin", "NL", "near"},
+		{"Europe/London", "PT", "near"}, // GMT Standard Time: Dublin, Lisbon, London
+		{"Europe/Bucharest", "JP", "mismatch"},
+		{"Africa/Cairo", "GR", "mismatch"},   // Egypt Standard Time, though +2/+3 too
+		{"Asia/Jerusalem", "GR", "mismatch"}, // Israel Standard Time
+		{"Europe/Kyiv", "GR", "mismatch"},    // FLE Standard Time
+		{"Asia/Shanghai", "RU", "mismatch"},  // never a Russian zone's Windows zone
+		{"Asia/Tokyo", "RU", "mismatch"},
+		{"America/Sao_Paulo", "AR", "mismatch"},
+		{"Asia/Calcutta", "LK", "mismatch"}, // India vs Sri Lanka Standard Time
+		{"America/New_York", "GR", "mismatch"},
+		// CLDR's territory column, never the tables' shared rows:
+		// zone1970.tab lists Europe/Brussels for NL, CLDR puts NL in W. Europe.
+		{"Europe/Paris", "NL", "mismatch"},
+		{"Europe/Brussels", "DE", "mismatch"}, // a default-build Amsterdam/Luxembourg->Brussels link would merge Romance and W. Europe
+		{"Europe/Berlin", "FR", "mismatch"},   // the same through Copenhagen->Berlin
+		{"Europe/Rome", "DK", "mismatch"},     // DK is Romance in CLDR, not W. Europe
+		// CLDR's older names, reached through links.tab both ways.
+		{"Europe/Kyiv", "FI", "near"},   // CLDR lists Europe/Kiev
+		{"Europe/Moscow", "UA", "near"}, // CLDR lists UA (Simferopol) under Russian Standard Time
+		// Every row of a shared Windows zone: ICU reports the row of the
+		// PC's home location, not of the address.
+		{"Europe/Athens", "CY", "near"}, // a Cypriot on a Greek install
+		{"Asia/Nicosia", "GR", "near"},
+		{"Europe/Helsinki", "UA", "near"},  // UA's FLE row names Europe/Kiev
+		{"Asia/Ho_Chi_Minh", "TH", "near"}, // CLDR lists Asia/Saigon
+		{"Europe/Vienna", "IT", "near"},    // W. Europe's AT row
+		// match wins over near for a country's own zone.
+		{"Europe/Bucharest", "RO", "match"},
+		{"Europe/Berlin", "DE", "match"},
+		{"Europe/Uzhgorod", "FI", "near"},     // a links.tab alias of Europe/Kyiv counts as Kyiv
+		{"Poland", "HR", "near"},              // a links.tab alias of Central Europe's default
+		{"Europe/Bucharest", "XK", "unknown"}, // a country the tables never list
+		{"Etc/GMT", "GR", "utc"},
+	} {
+		if got := tzCountryClass(c.zone, c.cc); got != c.want {
+			t.Errorf("tzCountryClass(%q, %q) = %q, want %q", c.zone, c.cc, got, c.want)
+		}
+	}
+	// The table loaded: a broken embed must not pass as "never near".
+	tzOnce.Do(loadTZ)
+	if len(tzWin) < 300 || len(tzWinTerr) < 100 {
+		t.Fatalf("CLDR windowsZones loaded %d IANA names, %d Windows zones with territories", len(tzWin), len(tzWinTerr))
+	}
+	if w := tzWin["Europe/Athens"]; len(w) != 1 || w[0] != "GTB Standard Time" || !tzWinTerr["GTB Standard Time"]["CY"] {
+		t.Fatalf("the XML fields are not mapped: Athens %v, GTB %v", w, tzWinTerr["GTB Standard Time"])
+	}
+}
+
+// The solve line carries near: observeConsistency to ConsistencySuffix.
+func TestConsistencySuffix_TZNear(t *testing.T) {
+	s := ChallengeSolve{HumanityScored: true, CountryISO: "GR"}
+	s.observeConsistency(parseHumanityBody([]byte(`{"v":1,"tz":"Europe/Bucharest"}`)), time.Now())
+	if !strings.Contains(s.ConsistencySuffix(), " tz=Europe/Bucharest tz_cc=near") {
+		t.Fatalf("suffix: %q", s.ConsistencySuffix())
 	}
 }

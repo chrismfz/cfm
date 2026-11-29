@@ -20,7 +20,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **`tz_cc=near`: a browser time zone Windows shares with the address's
+  country no longer reads as a mismatch.** Windows has one zone for
+  "Athens, Bucharest", which a Greek visitor's browser can report as
+  `Europe/Bucharest` and a Cypriot one on a Greek install as
+  `Europe/Athens`; both now read `near`, as does `Europe/Berlin` for an
+  Italian or Dutch Windows (from Unicode CLDR's Windows zone table,
+  embedded; its Unicode License v3 now ships with the packages). Any other
+  zone stays `mismatch`, even at the same offset (`Africa/Cairo` from a
+  Greek address). Log-only, as before; a `tz_cc=mismatch` share from
+  before this release includes what now reads `near`.
 
 ## 2026.11.29
 

@@ -20,7 +20,10 @@ Exceptions
 
 - Third-party files bundled with CFM keep their own licenses, stated in each
   file. Among them, under internal/webui/static/assets/vendor/: Vue (MIT) and
-  Apache ECharts (Apache-2.0).
+  Apache ECharts (Apache-2.0); internal/webdetector/tzdata/windowsZones.xml
+  is Unicode CLDR data, embedded in the cfm binary, under the Unicode
+  License v3 (SPDX: Unicode-3.0) in LICENSES/Unicode-3.0.txt, which the
+  packages install next to this NOTICE.
 
 Earlier versions
 ----------------

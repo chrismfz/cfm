@@ -1609,16 +1609,49 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       a fork or managed Chrome with UA-CH off. With no payload it means
       only "no header". Measure its share among solves with real input
       before reading it as a farm. A UA-switcher extension reads `mismatch`.
-  - `tz=<IANA name>` and `tz_cc=match|mismatch|utc|unknown`: the page's Intl
+  - `tz=<IANA name>` and `tz_cc=match|near|mismatch|utc|unknown`: the page's Intl
     time zone, and whether the tz database (embedded `tzdata/zone.tab`,
     `zone1970.tab`, links resolved through `links.tab`, tzdata 2026e) places
     it in the address's country.
+    - `near` (2026-11-29) is a zone of a Windows time zone that Unicode
+      CLDR's `windowsZones.xml` lists for the address's country (its
+      territory column, never tzdata's shared rows, which would let
+      `Europe/Paris` from a Dutch address read `near`). ICU on Windows
+      (Chrome, Firefox) reports the zone's row for the PC's home location,
+      or the zone's default (`001`) when that location has no row, so
+      Windows' "(UTC+02:00) Athens, Bucharest" (GTB Standard Time) reaches
+      a Greek browser as `Europe/Bucharest`, and a Cypriot one on a Greek
+      install as `Europe/Athens`; its W. Europe Standard Time an Italian or
+      Dutch one as `Europe/Berlin`. Every row of the shared Windows zone
+      reads `near` for every country it lists (`Europe/Vienna` from an
+      Italian address too): the same Windows clock. A zone Windows names
+      apart stays `mismatch` even at the same offset (`Africa/Cairo` or
+      `Asia/Jerusalem` from a Greek address, `Asia/Shanghai` from a Russian
+      one), so a country with many zones does not absorb every zone at one
+      of its offsets (a plain offset comparison was tried in review,
+      absorbed them, and was rejected). The 18:05 post-deploy read of
+      2026-11-29 (progress journal) found its 2 human `mismatch` rows to be
+      `GR Europe/Bucharest` (Windows' GTB zone), now `near`; the day's other
+      human mismatches were not broken down by zone. One case to read with
+      care: CLDR lists UA (Simferopol) under Russian Standard Time, so
+      `Europe/Moscow` from a Ukrainian address reads `near`. A `links.tab`
+      alias counts as its target (`Europe/Uzhgorod` as `Europe/Kyiv`).
+    - The CLDR file is embedded as `internal/webdetector/tzdata/
+      windowsZones.xml` (Unicode License v3, `NOTICE`), fetched 2026-11-29
+      from `unicode-org/cldr` `main`
+      (`common/supplemental/windowsZones.xml`). It keeps older zone names
+      than tzdata (`Europe/Kiev`, `Asia/Saigon`), so each name is also read
+      under its `links.tab` target. Refresh it by fetching it again and
+      running `go test -run TZCountryClass ./internal/webdetector/`,
+      ideally with a tzdata bump. `links.tab` must stay the backzone build
+      (its header says why): `near` reads CLDR's names through it.
     - `utc` is UTC and its links.
     - `unknown` is a zone the tables do not place, or a country they never
       list (GeoIP's `XK` for Kosovo, `EU`, `A1`).
     - Every hop of a link counts: zone.tab gives some links a country of
       their own (`America/Marigot` is MF, its target's row is TT).
-    - A VPN user or a traveller reads `mismatch` too.
+    - A VPN user or a traveller reads `mismatch` too (`near` from a
+      neighbour in the same Windows zone).
     - `tz_cc` is absent without a country.
   - `lang=<tag>` and `lang_hdr=match|mismatch`: the first
     `navigator.languages` tag (else `navigator.language`), and whether the
