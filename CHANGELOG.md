@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.11.30
+
 ### Added
 - **Two shadow readings on the ChallengeV2 solve and reject lines, deciding
   nothing for a week of fleet data.** `hs_add=` / `hs_add_by=` is the score
