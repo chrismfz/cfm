@@ -1,92 +1,95 @@
 package webdetector
 
 import (
-	"sort"
 	"strconv"
 	"strings"
+
+	core "cfm/internal/detectors/core"
 )
 
-// Shadow score and shadow confirm (2026-12-01): two log-only readings on the
-// ChallengeV2 solve and reject lines, DECIDING NOTHING. They exist so a week
-// of fleet traffic can say what two proposed changes would do before either
-// is armed (docs/abuse-defense-progress.md, the 2026-11-30 reads).
+// Shadow score and shadow confirm: two log-only readings on the ChallengeV2
+// solve and reject lines, DECIDING NOTHING. They exist so a week of fleet
+// traffic can say what two proposed changes would do before either is armed
+// (docs/abuse-defense-progress.md, the 2026-11-30 reads).
 //
-//   - hs_add=N hs_add_by=a+b: the score with a small additive package of the
-//     consistency / pixel readings on top of hs. Each member is a reading the
-//     2026-11-30 simulation found on no human solve (0 of 672) but on farms;
-//     none is scored today, and none ever rejects alone: the package adds at
-//     most 75, and the no_input amplifier applies as the scorer applies it
-//     (only once something else fired). Rendered only when a member fired,
-//     so an absent hs_add means "the same as hs". The members:
-//     ua_ch_none  Chrome UA with no Client Hints at all (ua_ch=none)   15
-//     fnt_mm      the claimed OS's fonts missing (fnt_os=mismatch)      15
-//     voices_mm   a Windows/Mac UA with an empty voice list
-//     seen loading (voices_os=mismatch)                     15
-//     cv21        the same canvas render from >= 21 networks (cv_nets) 20
-//     px_nopx     the page says the pixel loaded, the daemon saw no
-//     fetch (px_end=load without px)                       10
-//     The real-input rescue is not re-applied: hs_add is the raw score; read
-//     it with the sig= input readings on the same line.
+// hs_add=N hs_add_by=a+b is the score with a small additive package of the
+// consistency / pixel readings on top of hs (shadowAddMembers: each member's
+// reading, weight and why). The 2026-11-30 simulation found each member on no
+// human solve (0 of 672) but on farms; none is scored today. No single member
+// rejects (at most 20, plus the no_input amplifier's 30), but all five on a
+// solve with no input reach 105, over the fail score: read the week's data
+// with that in mind. The amplifier applies as the scorer applies it (only
+// once something else fired). Rendered only when a member fired, so an
+// absent hs_add means "the same as hs" (or, on an hs=- line, that no payload
+// arrived to read). The real-input rescue is not
+// re-applied: hs_add is the raw score; read it with sig= on the same line.
 //
-//   - would_confirm=hw: a PASSING web solve that a hardware-gated confirm
-//     step would have asked for one click instead: a desktop UA reporting
-//     deviceMemory >= 32 and NO trusted input at all (ptr, tch and key all
-//     reported 0). On 2026-11-29/30 that was 82 % of the c28caa00 farm's
-//     no-input desktop solves on orion and ~5 % of Greek desktop no-input
-//     solves (a person with a large PC and a forgotten tab, who would click
-//     the button). Two readings together, never one; not tied to a country
-//     or to under-attack.
+// would_confirm=hw marks a PASSING web solve that a hardware-gated confirm
+// step would have asked for one click: a desktop UA claim, deviceMemory >= 32
+// and NO input at all, all three of ptr, tch and key reported 0. That is
+// deliberately narrower than the under-attack confirm step's own predicate
+// (hasTrustedInput, where an absent reading counts as no input): a payload
+// that withheld its input readings is not counted. A waived good bot and a
+// solve that already went through a confirm click are not counted either. On
+// 2026-11-29/30 the condition held for 82 % of the c28caa00 farm's no-input
+// desktop solves on orion and ~5 % of Greek desktop no-input solves (a person
+// with a large PC and a forgotten tab, who would click the button). Two
+// readings together, never one; not tied to a country or to under-attack.
 const (
 	shadowCVNetsMin   = 21
 	shadowConfirmDMGB = 32
 )
 
-var shadowAddWeights = map[string]int{
-	"ua_ch_none": 15,
-	"fnt_mm":     15,
-	"voices_mm":  15,
-	"cv21":       20,
-	"px_nopx":    10,
+// shadowAddMembers is THE package: name (the hs_add_by spelling), weight and
+// the reading that fires it, in render order. A member reads only fields
+// observeConsistency / observePixelVoicesPow filled, so it runs after them.
+var shadowAddMembers = []struct {
+	name   string
+	weight int
+	fires  func(s *ChallengeSolve) bool
+}{
+	// Chrome UA with no Client Hints at all, header or JS.
+	{"ua_ch_none", 15, func(s *ChallengeSolve) bool { return s.UACH == "none" }},
+	// The claimed OS's own fonts are missing.
+	{"fnt_os_mismatch", 15, func(s *ChallengeSolve) bool { return s.FntOS == "mismatch" }},
+	// A Windows / desktop-Mac UA whose voice list finished loading empty.
+	{"voices_os_mismatch", 15, func(s *ChallengeSolve) bool { return s.VoicesOS == "mismatch" }},
+	// The same canvas render from >= shadowCVNetsMin networks (the cap is a
+	// floor above it); an unknown count never fires.
+	{"cv_nets_hi", 20, func(s *ChallengeSolve) bool {
+		return s.CVNetsKnown && (s.CVNetsCapped || s.CVNets >= shadowCVNetsMin)
+	}},
+	// The page says the pixel loaded and the tracker KNOWS it saw no fetch
+	// for this client (pxKnownMiss): never merely an absent px, which is
+	// unknown after a restart or under the tracker's cap or budget. A CDN
+	// answering the image from its cache still reads as a miss here, on
+	// every proxied visitor of that vhost: a vhost-wide pattern to rule out
+	// before reading this member as a farm.
+	{"px_load_nofetch", 10, func(s *ChallengeSolve) bool { return s.PXEnd == "load" && s.pxKnownMiss }},
 }
 
 // reportedNoInput reports ptr, tch and key all REPORTED and all 0: the
-// no_input amplifier's own condition (an absent reading is never a zero).
+// no_input amplifier's condition (an absent reading is never a zero). The
+// scorer and the shadow readings both call it.
 func reportedNoInput(sig *humanitySignals) bool {
 	return sig != nil && sig.PTR != nil && sig.TCH != nil && sig.KEY != nil &&
 		*sig.PTR == 0 && *sig.TCH == 0 && *sig.KEY == 0
 }
 
-// shadowAddMembers lists the package members the solve's readings fire, in
-// a fixed (sorted) order. It reads the fields observeConsistency and
-// observePixelVoicesPow filled, so it must run after them.
-func (s ChallengeSolve) shadowAddMembers() []string {
-	var m []string
-	if s.UACH == "none" {
-		m = append(m, "ua_ch_none")
+// hasTell reports whether name is one of the comma-joined tells.
+func hasTell(tells, name string) bool {
+	for _, t := range strings.Split(tells, ",") {
+		if t == name {
+			return true
+		}
 	}
-	if s.FntOS == "mismatch" {
-		m = append(m, "fnt_mm")
-	}
-	if s.VoicesOS == "mismatch" {
-		m = append(m, "voices_mm")
-	}
-	if s.CVNetsKnown && (s.CVNetsCapped || s.CVNets >= shadowCVNetsMin) {
-		m = append(m, "cv21")
-	}
-	if s.PXEnd == "load" && s.PX == "" {
-		m = append(m, "px_nopx")
-	}
-	sort.Strings(m)
-	return m
+	return false
 }
 
-// shadowAddScore is hs plus the package, with the no_input amplifier added
-// when the scorer did not add it only because nothing had fired yet.
-func shadowAddScore(hs int, tells string, sig *humanitySignals, members []string) int {
-	add := 0
-	for _, m := range members {
-		add += shadowAddWeights[m]
-	}
+// shadowAddScore is hs plus add (the fired members' weights), with the
+// no_input amplifier added when the scorer did not add it only because
+// nothing had fired yet.
+func shadowAddScore(hs int, tells string, sig *humanitySignals, add int) int {
 	if add == 0 {
 		return hs
 	}
@@ -97,36 +100,53 @@ func shadowAddScore(hs int, tells string, sig *humanitySignals, members []string
 	return out
 }
 
-func hasTell(tells, name string) bool {
-	for _, t := range strings.Split(tells, ",") {
-		if t == name {
-			return true
+// uaClaimsDesktopWindows reports a Windows UA that is not a phone, a console
+// or a TV (the exclusions the desktop Linux / Mac claims apply, plus Xbox,
+// which sends "Windows NT").
+func uaClaimsDesktopWindows(ua string) bool {
+	if !uaClaimsWindows(ua) || uaClaimsMobile(ua) {
+		return false
+	}
+	l := strings.ToLower(ua)
+	if strings.Contains(l, "mobile") || strings.Contains(l, "xbox") {
+		return false
+	}
+	for _, tok := range desktopLinuxNotDesktop {
+		if strings.Contains(l, tok) {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
-// wouldConfirmHW is would_confirm=hw's condition (see the file header): a
-// DESKTOP UA claim (Windows, desktop Mac or desktop Linux; an empty or
-// unknown UA claims nothing), dm >= 32 and no input reported.
+// wouldConfirmHW is would_confirm=hw's payload condition (see the file
+// header): a desktop UA claim (an empty or unknown UA claims nothing),
+// dm >= 32 and no input reported.
 func wouldConfirmHW(ua string, sig *humanitySignals) bool {
 	if sig == nil || sig.DM == nil || *sig.DM < shadowConfirmDMGB || !reportedNoInput(sig) {
 		return false
 	}
-	if uaClaimsMobile(ua) || strings.Contains(strings.ToLower(ua), "mobile") {
-		return false
-	}
-	return uaClaimsWindows(ua) || uaClaimsDesktopMac(ua) || uaClaimsDesktopLinux(ua)
+	return uaClaimsDesktopWindows(ua) || uaClaimsDesktopMac(ua) || uaClaimsDesktopLinux(ua)
 }
 
 // observeShadowScore fills hs_add / hs_add_by / would_confirm at the verify
 // outcome, after the other corpus readings (observeCorpus calls it last).
 func (s *ChallengeSolve) observeShadowScore(sig *humanitySignals, passed bool) {
-	if members := s.shadowAddMembers(); len(members) > 0 {
-		s.HSAdd = shadowAddScore(s.HumanityScore, s.HumanityTells, sig, members)
-		s.HSAddBy = strings.Join(members, "+")
+	add := 0
+	var by []string
+	for _, m := range shadowAddMembers {
+		if m.fires(s) {
+			add += m.weight
+			by = append(by, m.name)
+		}
 	}
-	if passed && s.Scope == "web" && wouldConfirmHW(s.UA, sig) {
+	// No humanity payload (the line reads hs=-): ua_ch=none then means only
+	// "no header", and a number built on that 0 would be fabricated.
+	if len(by) > 0 && !core.HumanityNoReport(s.HumanityNoPayload, s.HumanityScore) {
+		s.HSAdd = shadowAddScore(s.HumanityScore, s.HumanityTells, sig, add)
+		s.HSAddBy = strings.Join(by, "+")
+	}
+	if passed && s.Scope == "web" && s.V2Waived == "" && s.V2Confirm == "" && wouldConfirmHW(s.UA, sig) {
 		s.WouldConfirm = "hw"
 	}
 }

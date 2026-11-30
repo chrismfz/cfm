@@ -1434,9 +1434,7 @@ func scoreHumanityOpts(sig *humanitySignals, ua string, hwTells bool) (hs int, t
 	hs += claimMax
 	// Amplifier ONLY (D5b): zero interaction can be a keyboard-less kiosk or
 	// a fast tab-switch — it never opens a score, it only corroborates one.
-	if sig != nil && hs > 0 &&
-		sig.PTR != nil && sig.TCH != nil && sig.KEY != nil &&
-		*sig.PTR == 0 && *sig.TCH == 0 && *sig.KEY == 0 {
+	if hs > 0 && reportedNoInput(sig) {
 		add("no_input", ampNoInput)
 	}
 	return hs, tells
@@ -1610,8 +1608,10 @@ func (s ChallengeSolve) signalMap() map[string]any {
 // let through — " v2_waived=<bot>" or " v2_rescued=input", then
 // " v2_confirm=" / " v2_confirm_ms=" for a confirmed solve, then
 // " v2_confirm_shadow=" (a shadow confirm decision) and last the corpus
-// readings " ua_lag=" / " dev_nets=" and the consistency readings
-// " ua_ch= tz= tz_cc= lang= lang_hdr= scr=" (CorpusSuffix). Empty unless the scorer actually ran
+// readings " ua_lag=" / " dev_nets=", the consistency readings
+// " ua_ch= tz= tz_cc= lang= lang_hdr= scr= …", the pixel readings
+// " px= px_end= voices= voices_os= pow_khs=" and the shadow readings
+// " hs_add= hs_add_by= would_confirm=" (CorpusSuffix). Empty unless the scorer actually ran
 // (HumanityScored), so a disabled rung leaves pre-Rung-1 log tooling an
 // unchanged line and an UNSCORED solve can never claim a score; " hs=-" when NO
 // payload arrived and nothing fired, so "scored clean" (hs=0) and "reported
@@ -1688,9 +1688,10 @@ func (s ChallengeSolve) WaiverMissSuffix() string {
 // its only records — without sig= every armed-and-rejected client would be
 // missing from the very data used to tune the tells. The geo fields, then
 // v2_waiver_miss, then src=, then v2_via, then scope=, then the corpus
-// readings (ua_lag=, dev_nets=) and the consistency readings (ua_ch= …
-// scr=, CorpusSuffix) ride at the END, so no field a parser already reads
-// moves.
+// readings (ua_lag=, dev_nets=), the consistency readings (ua_ch= …),
+// the pixel readings (px= … pow_khs=) and the shadow readings (hs_add= …
+// would_confirm=), all from CorpusSuffix, ride at the END, so no field a
+// parser already reads moves.
 func (s ChallengeSolve) RejectLine() string {
 	via := ""
 	if s.V2Via != "" {

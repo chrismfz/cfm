@@ -1765,18 +1765,25 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       contention shows only once a box runs more browser instances than it
       has cores. The time includes the page's delivery, and a hidden tab
       (`hid:1`) is throttled: read it with both.
-    - `hs_add=N hs_add_by=a+b` and `would_confirm=hw` (2026-12-01, a
-      one-week shadow, `challenge_v2_shadowscore.go`): decide nothing.
-      `hs_add` is `hs` plus a small additive package of the readings above
-      (`ua_ch=none` 15, `fnt_os=mismatch` 15, `voices_os=mismatch` 15,
-      `cv_nets` >= 21 20, `px_end=load` without `px` 10; the `no_input`
-      amplifier as the scorer applies it), written only when a member fired.
-      The 2026-11-30 simulation found 0 of 672 human solves moved by any of
-      them. `would_confirm=hw` marks a passing web solve from a desktop UA
-      with `dm` >= 32 and no input at all: what a hardware-gated confirm
-      step (one click on a button) would have asked. It was 82 % of the
-      c28caa00 farm's no-input desktop solves on orion and ~5 % of Greek
-      desktop no-input solves (`docs/abuse-defense-progress.md`).
+    - `hs_add=N hs_add_by=a+b` and `would_confirm=hw` (a one-week shadow
+      from the 2026-11-30 reads, `challenge_v2_shadowscore.go`): decide
+      nothing. `hs_add` is `hs` plus a small additive package of the
+      readings above, written only when a member fired and never on an
+      `hs=-` line: `ua_ch_none` 15 (`ua_ch=none`), `fnt_os_mismatch` 15,
+      `voices_os_mismatch` 15, `cv_nets_hi` 20 (`cv_nets` >= 21) and
+      `px_load_nofetch` 10 (`px_end=load` and the tracker KNOWS it saw no
+      fetch for the client; never just an absent `px`, though a CDN
+      caching the image still reads as a miss on its whole vhost). The
+      `no_input` amplifier applies as the scorer applies it. No single
+      member rejects, but all five with no input reach 105. The 2026-11-30
+      simulation found 0 of 672 human solves moved by any of them.
+      `would_confirm=hw` marks a passing web solve from a desktop UA with
+      `dm` >= 32 and `ptr`/`tch`/`key` all reported 0 (narrower than the
+      confirm step's own input test; never a waived good bot or an
+      already-confirmed solve): what a hardware-gated confirm step (one
+      click on a button) would have asked. It was 82 % of the c28caa00
+      farm's no-input desktop solves on orion and ~5 % of Greek desktop
+      no-input solves (`docs/abuse-defense-progress.md`).
 
   The page strings are re-bounded and charset-checked at the parse choke
   point. The verify body cap is 2 KB since then: the worst-case report with

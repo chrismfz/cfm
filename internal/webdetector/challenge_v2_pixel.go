@@ -421,7 +421,12 @@ func (s *ChallengeSolve) observePixelVoicesPow(sig *humanitySignals, now time.Ti
 		restartUnsure := now.Before(pixelSince.Add(pixelUnknownTTL()))
 		unsure := pageUnsure || restartUnsure
 		if s.pxKeyOK {
-			switch got, known := challengePixels.fetched(s.pxKey, s.pxClient, now); {
+			got, known := challengePixels.fetched(s.pxKey, s.pxClient, now)
+			// pxKnownMiss: the tracker knows this client fetched nothing,
+			// whatever the page saw (the shadow package's px_load_nofetch,
+			// challenge_v2_shadowscore.go); never within the restart gate.
+			s.pxKnownMiss = known && !got && !restartUnsure
+			switch {
 			case got:
 				s.PX = "1"
 			case known && !unsure:

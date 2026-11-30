@@ -25,9 +25,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   nothing for a week of fleet data.** `hs_add=` / `hs_add_by=` is the score
   with a small additive package of today's unscored consistency and pixel
   readings (no Client Hints on Chrome, OS fonts or voices missing, one canvas
-  from 21+ networks, a pixel the page says loaded but never reached the
-  daemon), written only when one fired. `would_confirm=hw` marks a passing
-  solve from a desktop browser with 32 GB-class memory and no mouse, touch or
+  from 21+ networks, a pixel the page says loaded that the daemon knows it
+  never served to that client), written only when one fired; no single one
+  rejects, all five with no input would. `would_confirm=hw` marks a passing
+  web solve from a desktop browser with 32 GB-class memory and no mouse, touch or
   key input at all, the population a one-click confirm step would ask (most
   of the farm that passes with a clean score today). Neither changes a pass
   or a reject.

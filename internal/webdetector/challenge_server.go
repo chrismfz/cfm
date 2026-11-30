@@ -714,6 +714,7 @@ type ChallengeSolve struct {
 	HSAdd        int
 	HSAddBy      string
 	WouldConfirm string
+	pxKnownMiss  bool
 }
 
 // TLSFingerprintOrDash renders TLSFP for a log line. Empty means "not
