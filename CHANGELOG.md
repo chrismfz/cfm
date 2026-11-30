@@ -27,13 +27,18 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   readings (no Client Hints on Chrome, OS fonts or voices missing, one canvas
   from 21+ networks, a pixel the page says loaded that the daemon knows it
   never served to that client), written only when one fired; no single one
-  rejects a clean solve, all five with no input would. The pixel fetch is
-  now remembered for the whole confirm re-post window (7 minutes, was 5), so
-  a late Continue click no longer reads the served pixel as missing. `would_confirm=hw` marks a passing
-  web solve from a desktop browser with 32 GB-class memory and no mouse, touch or
-  key input at all, the population a one-click confirm step would ask (most
+  rejects a clean solve, all five with no input would. `would_confirm=hw`
+  marks a passing web solve from a desktop browser with 32 GB-class memory
+  and no mouse, touch or key input at all, the population a one-click confirm step would ask (most
   of the farm that passes with a clean score today). Neither changes a pass
   or a reject.
+
+### Changed
+- **The challenge pixel's fetch is remembered for 7 minutes (was 5)**, the
+  whole window a confirm re-post can arrive in, so a late Continue click no
+  longer reads a served pixel as missing. `px=1` now means "fetched within 7
+  minutes"; a busy shared address or a pixel flood reaches the tracker's cap
+  or budget a little sooner, which only makes `px` absent, never 0.
 
 ## 2026.11.29
 

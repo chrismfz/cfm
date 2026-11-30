@@ -1720,8 +1720,8 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       when the page reports it carries the pixel (`pxv`). `px` is ABSENT
       (never 0) whenever the fetch is unknown:
       - the tracker dropped a mark for that client (its cap) or anyone (its
-        budget) within the mark's 5 minutes: a client passing many solves
-        through one address or /64 in 5 minutes (a proxy IP, a NAT'd
+        budget) within the mark's 7 minutes: a client passing many solves
+        through one address or /64 in 7 minutes (a proxy IP, a NAT'd
         office, a mobile CGNAT pool) reads absent once capped;
       - nothing was recorded although the page saw the image pending (the
         GET may still be on its way) or loaded (a daemon restart in
@@ -1735,8 +1735,9 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       marks the client capped, so it reads absent) or without the page's
       report; a recorded fetch reads `px=1` even under the cap, the budget
       or the restart gate. The cookie is the browser's, shared by its tabs
-      and later pages: `px=1` means this browser fetched the pixel within 5
-      minutes, not that this very page did. Read `px` with `px_end`: most of
+      and later pages: `px=1` means this browser fetched the pixel within 7
+      minutes (the PoW token's life plus the confirm step's, since
+      2026-11-30; 5 before), not that this very page did. Read `px` with `px_end`: most of
       the farm reading is there (an image block that leaves the request
       pending reads `px_end=pending`, `px` absent). Honest limits: a farm
       that learns it can fetch one 43-byte image on purpose; a CDN rule that

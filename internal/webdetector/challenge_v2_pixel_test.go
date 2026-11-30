@@ -498,8 +498,8 @@ func TestPixelReadings_WiringAndBounds(t *testing.T) {
 	if b := parseHumanityBody([]byte(`{"v":1,"vc":-1}`)); b.VC != nil {
 		t.Fatal("a negative vc kept")
 	}
-	if pixelTTL() < confirmTokenTTL || pixelTTL() < defaultPowConfig().TTL {
-		t.Fatalf("pixelTTL %v shorter than the PoW or the confirm token", pixelTTL())
+	if pixelTTL() < pixelUnknownTTL() {
+		t.Fatalf("pixelTTL %v shorter than the last verify that can read it (%v)", pixelTTL(), pixelUnknownTTL())
 	}
 }
 

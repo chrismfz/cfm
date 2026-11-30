@@ -203,12 +203,12 @@ func TestPxKnownMiss_ThroughThePixelReadings(t *testing.T) {
 		t.Fatal("no key read as a known miss")
 	}
 	// A capped client and a full budget: unknown.
-	challengePixels.mu.Lock()
-	challengePixels.cappedUntil["c"] = now.Add(time.Minute)
-	challengePixels.mu.Unlock()
+	challengePixels.capClient("c", now, time.Minute)
 	if s := run(key(3), "c", true, now); s.pxKnownMiss {
 		t.Fatal("a capped client read as a known miss")
 	}
+	// A full budget is set directly: filling 65 536 marks is the tracker
+	// test's job (TestPixelTracker_FullBudgetIsUnknown).
 	challengePixels.mu.Lock()
 	challengePixels.fullUntil = now.Add(time.Minute)
 	challengePixels.mu.Unlock()

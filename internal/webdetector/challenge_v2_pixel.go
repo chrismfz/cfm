@@ -28,7 +28,7 @@ import (
 //     fetch is unknown:
 //       - the tracker dropped a mark for the verify's client (its cap) or
 //         for anyone (the budget) within pixelUnknownTTL (so a client passing many
-//         solves through one address or /64 in 5 minutes, a proxy IP or a
+//         solves through one address or /64 within pixelTTL (7 minutes), a proxy IP or a
 //         NAT'd office, reads absent once capped);
 //       - the page saw it pending (the GET may still be on its way) or
 //         loaded although nothing was recorded (a daemon restart in
