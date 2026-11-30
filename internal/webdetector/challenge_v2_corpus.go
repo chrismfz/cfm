@@ -292,6 +292,7 @@ func chromeMajorOf(family string, major int) int {
 func (s *ChallengeSolve) observeCorpus(sig *humanitySignals, passed bool, now time.Time) {
 	s.observeConsistency(sig, now)
 	s.observePixelVoicesPow(sig, now)
+	s.observeShadowScore(sig, passed)
 	s.UALag, s.UALagKnown = chromeCurrent.lag(s.UAMajor)
 	if k := deviceKey(s.TLSFP, s.sig); k != "" {
 		s.DevNets, s.DevNetsCapped, s.DevNetsKnown = devRepeat.observe(k, s.IP, now)
@@ -304,7 +305,8 @@ func (s *ChallengeSolve) observeCorpus(sig *humanitySignals, passed bool, now ti
 }
 
 // CorpusSuffix renders " ua_lag=N dev_nets=N" (dev_nets "64+" at its cap),
-// each only when known, then the consistency readings (ConsistencySuffix);
+// each only when known, then the consistency readings (ConsistencySuffix),
+// the pixel readings (PixelSuffix) and the shadow score (ShadowScoreSuffix);
 // "" for an unscored solve (HumanityScored false), like every humanity field.
 func (s ChallengeSolve) CorpusSuffix() string {
 	if !s.HumanityScored {
@@ -321,5 +323,5 @@ func (s ChallengeSolve) CorpusSuffix() string {
 			out += " dev_nets=" + strconv.Itoa(s.DevNets)
 		}
 	}
-	return out + s.ConsistencySuffix() + s.PixelSuffix()
+	return out + s.ConsistencySuffix() + s.PixelSuffix() + s.ShadowScoreSuffix()
 }

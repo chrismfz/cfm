@@ -708,6 +708,13 @@ type ChallengeSolve struct {
 	pxKeyOK                             bool
 	chHdrMajor                          int
 	acceptLang                          string
+	// HSAdd / HSAddBy and WouldConfirm are the shadow score and shadow
+	// confirm readings (challenge_v2_shadowscore.go), rendered last by
+	// CorpusSuffix; they decide nothing. Log lines only.
+	HSAdd        int
+	HSAddBy      string
+	WouldConfirm string
+	pxKnownMiss  bool
 }
 
 // TLSFingerprintOrDash renders TLSFP for a log line. Empty means "not

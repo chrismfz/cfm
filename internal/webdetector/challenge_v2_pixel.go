@@ -28,7 +28,7 @@ import (
 //     fetch is unknown:
 //       - the tracker dropped a mark for the verify's client (its cap) or
 //         for anyone (the budget) within pixelUnknownTTL (so a client passing many
-//         solves through one address or /64 in 5 minutes, a proxy IP or a
+//         solves through one address or /64 within pixelTTL (7 minutes), a proxy IP or a
 //         NAT'd office, reads absent once capped);
 //       - the page saw it pending (the GET may still be on its way) or
 //         loaded although nothing was recorded (a daemon restart in
@@ -123,10 +123,13 @@ var challengePixels pixelTracker
 // is unknown (the tests' TestMain clears it).
 var pixelSince = time.Now()
 
-// pixelTTL is how long a fetch is remembered: the PoW token's life, or the
-// confirm step's if longer. A lost mark only turns px=1 into absent.
+// pixelTTL is how long a fetch is remembered: to the last verify that can
+// read it, as long as an unknown lasts (pixelUnknownTTL: a confirm re-post
+// comes up to the PoW token's life plus the confirm token's after the pixel).
+// Shorter, a mark expired before that re-post and read as a known miss
+// (px_load_nofetch, challenge_v2_shadowscore.go) for a pixel that was served.
 func pixelTTL() time.Duration {
-	return max(defaultPowConfig().TTL, confirmTokenTTL)
+	return pixelUnknownTTL()
 }
 
 // pixelUnknownTTL is how long an unknown lasts (a refused client's cap, a
@@ -421,7 +424,12 @@ func (s *ChallengeSolve) observePixelVoicesPow(sig *humanitySignals, now time.Ti
 		restartUnsure := now.Before(pixelSince.Add(pixelUnknownTTL()))
 		unsure := pageUnsure || restartUnsure
 		if s.pxKeyOK {
-			switch got, known := challengePixels.fetched(s.pxKey, s.pxClient, now); {
+			got, known := challengePixels.fetched(s.pxKey, s.pxClient, now)
+			// pxKnownMiss: the tracker knows this client fetched nothing,
+			// whatever the page saw (the shadow package's px_load_nofetch,
+			// challenge_v2_shadowscore.go); never within the restart gate.
+			s.pxKnownMiss = known && !got && !restartUnsure
+			switch {
 			case got:
 				s.PX = "1"
 			case known && !unsure:
