@@ -170,3 +170,57 @@ func TestObserveCorpus_ShadowReadingsLast(t *testing.T) {
 		t.Fatalf("CorpusSuffix = %q", got)
 	}
 }
+
+// pxKnownMiss, through observePixelVoicesPow: only the tracker's KNOWN miss
+// fires px_load_nofetch; a recorded fetch (even one from the confirm
+// re-post window's far end), a capped client, a full budget, the restart
+// gate and a missing key never do.
+func TestPxKnownMiss_ThroughThePixelReadings(t *testing.T) {
+	challengePixels.reset()
+	t.Cleanup(challengePixels.reset)
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	loaded := []byte(`{"v":1,"pxv":1,"pxs":1}`)
+	key := func(b byte) [16]byte { var k [16]byte; k[0] = b; return k }
+	run := func(k [16]byte, client string, keyOK bool, at time.Time) ChallengeSolve {
+		s := ChallengeSolve{HumanityScored: true, UA: pixelTestUA, pxKey: k, pxClient: client, pxKeyOK: keyOK}
+		sig := parseHumanityBody(loaded)
+		s.observePixelVoicesPow(sig, at)
+		s.observeShadowScore(sig, true)
+		return s
+	}
+	// A fetch marked at the pixel's own TTL is still remembered at the last
+	// confirm re-post.
+	challengePixels.mark(key(1), "a", now, pixelTTL())
+	if s := run(key(1), "a", true, now.Add(pixelUnknownTTL())); s.pxKnownMiss || s.HSAddBy != "" {
+		t.Fatalf("late re-post of a served pixel: miss=%v by=%q", s.pxKnownMiss, s.HSAddBy)
+	}
+	// A plain known miss fires.
+	if s := run(key(2), "b", true, now); !s.pxKnownMiss || s.HSAddBy != "px_load_nofetch" {
+		t.Fatalf("known miss: miss=%v by=%q", s.pxKnownMiss, s.HSAddBy)
+	}
+	// No key: unknown.
+	if s := run(key(2), "b", false, now); s.pxKnownMiss {
+		t.Fatal("no key read as a known miss")
+	}
+	// A capped client and a full budget: unknown.
+	challengePixels.mu.Lock()
+	challengePixels.cappedUntil["c"] = now.Add(time.Minute)
+	challengePixels.mu.Unlock()
+	if s := run(key(3), "c", true, now); s.pxKnownMiss {
+		t.Fatal("a capped client read as a known miss")
+	}
+	challengePixels.mu.Lock()
+	challengePixels.fullUntil = now.Add(time.Minute)
+	challengePixels.mu.Unlock()
+	if s := run(key(4), "d", true, now); s.pxKnownMiss {
+		t.Fatal("a full budget read as a known miss")
+	}
+	challengePixels.reset()
+	// The restart gate: unknown.
+	old := pixelSince
+	pixelSince = now
+	t.Cleanup(func() { pixelSince = old })
+	if s := run(key(5), "e", true, now.Add(time.Minute)); s.pxKnownMiss {
+		t.Fatal("a miss inside the restart gate read as known")
+	}
+}

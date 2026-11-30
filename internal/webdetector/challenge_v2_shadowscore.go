@@ -61,10 +61,12 @@ var shadowAddMembers = []struct {
 	}},
 	// The page says the pixel loaded and the tracker KNOWS it saw no fetch
 	// for this client (pxKnownMiss): never merely an absent px, which is
-	// unknown after a restart or under the tracker's cap or budget. A CDN
-	// answering the image from its cache still reads as a miss here, on
-	// every proxied visitor of that vhost: a vhost-wide pattern to rule out
-	// before reading this member as a farm.
+	// unknown after a restart or under the tracker's cap or budget. Still
+	// read as a miss here, so rule them out before reading this member as
+	// a farm: a CDN answering the image from its cache (every proxied
+	// visitor of that vhost: a vhost-wide pattern), and a pixel GET from
+	// another client key than the verify's (an IPv4 / IPv6 split, a
+	// different UA or cookie).
 	{"px_load_nofetch", 10, func(s *ChallengeSolve) bool { return s.PXEnd == "load" && s.pxKnownMiss }},
 }
 

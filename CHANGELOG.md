@@ -27,7 +27,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   readings (no Client Hints on Chrome, OS fonts or voices missing, one canvas
   from 21+ networks, a pixel the page says loaded that the daemon knows it
   never served to that client), written only when one fired; no single one
-  rejects, all five with no input would. `would_confirm=hw` marks a passing
+  rejects a clean solve, all five with no input would. The pixel fetch is
+  now remembered for the whole confirm re-post window (7 minutes, was 5), so
+  a late Continue click no longer reads the served pixel as missing. `would_confirm=hw` marks a passing
   web solve from a desktop browser with 32 GB-class memory and no mouse, touch or
   key input at all, the population a one-click confirm step would ask (most
   of the farm that passes with a clean score today). Neither changes a pass

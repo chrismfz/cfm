@@ -1773,7 +1773,9 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       `voices_os_mismatch` 15, `cv_nets_hi` 20 (`cv_nets` >= 21) and
       `px_load_nofetch` 10 (`px_end=load` and the tracker KNOWS it saw no
       fetch for the client; never just an absent `px`, though a CDN
-      caching the image still reads as a miss on its whole vhost). The
+      caching the image still reads as a miss on its whole vhost, and so
+      does a pixel GET from another client key, e.g. an IPv4 / IPv6
+      split). The
       `no_input` amplifier applies as the scorer applies it. No single
       member rejects, but all five with no input reach 105. The 2026-11-30
       simulation found 0 of 672 human solves moved by any of them.

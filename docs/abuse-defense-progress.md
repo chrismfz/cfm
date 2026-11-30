@@ -323,6 +323,47 @@ Kept here so a later session finds them; strike one when it is done or decided.
 
 ## 6. Entries
 
+### 2026-11-30 — Monday reads (scorer simulation, network context, the c28caa00 farm)
+
+Read-only, all 8 edge nodes, solves of 11-29 and 11-30. Groups:
+`H_in` = GR/CY with input; `H_noin` = GR/CY without input, not a
+datacenter ASN; `F` = c28caa00 / 95070673 / 9e4a75d5 without input, or
+a reject with tells; `O` = the rest. "Human" is that heuristic, not proof.
+
+- **Scorer simulation.** A re-implementation reproduced the logged `hs` on
+  77 233 / 77 233 lines. None of 672 human solves newly failed or moved to
+  80–99 under any candidate reading (no Client Hints on Chrome, fonts or
+  voices of the claimed OS missing, one canvas from 21+ networks, pixel
+  load without a fetch), weight 10/20/30, grouped or additive.
+- **The additive package** (15/15/15/20/10) keeps every human at or
+  under 90; farm solves at 150+ go from 308 to 5 615; the number rejected
+  barely moves (~53 250 to ~53 400). Risk: 1 957 `O` solves at 80 (the
+  `sw_renderer` + `linux_sw` band, vagoneto.gr on rigel and gastronom.hk
+  on titan) would cross 100 additively (16 grouped). Shipped as a shadow:
+  `hs_add=` / `hs_add_by=` (`challenge_v2_shadowscore.go`); the pixel
+  member is the tracker's known miss, which takes up the `px_miss` marker
+  of the entry below.
+- **The `no_input` band** (fails only because of the amplifier's +30):
+  ~44 900 farm solves, **0 humans** on all 8 nodes. A human with no tell
+  scores 0 and already passes, so a button there would serve only farms.
+- **Network context.** "A farm network" fires on almost every human (the
+  farm shares ASNs with Greek ISPs). Three of four factors (datacenter,
+  farm network, new or multi-vhost /24, foreign to the vhost) catch 73 % of
+  `F` on www.mathematica.gr against 8 of 537 humans there, and 2–15 % of
+  `F` elsewhere: a per-vhost challenge tier at most, never general.
+- **c28caa00 on orion** (17 092 solves without input, 14 880 passing at
+  `hs=0`; DE 9 415, US 2 981, GR 621; 76 % on www.mathematica.gr): 13 231
+  distinct /24s, at most 18 a day per /24 and 7 per IP, 8 /24s shared with
+  humans, so volume per network does not work. About 140 real-input solves
+  share the fingerprint in two days (93 on orion), so a fingerprint deny
+  does not either. It fetches the pixel about half the time (51 %, humans
+  63–72 %); `px_end=pending` 21 % (humans 5 %), `error` 5 % (0).
+  **Hardware:** a desktop UA with `dm` >= 32 or `hc` >= 48 on **82 %** of
+  its no-input desktop solves (almost all `dm`=32); humans on desktop 2.8 %
+  with input (4/142), 5 % GR without input (14/282), 0 on phones. Shipped
+  as a shadow: `would_confirm=hw` (desktop UA, `dm` >= 32, no input at all),
+  the population a one-click confirm would ask.
+
 ### 2026-11-29/30 — night reads (`tz_cc=near`, the pixel, the forgotten corpus readings)
 
 Not a weekly read. Read-only, all 8 edge nodes (speedhost included), python

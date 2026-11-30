@@ -123,10 +123,13 @@ var challengePixels pixelTracker
 // is unknown (the tests' TestMain clears it).
 var pixelSince = time.Now()
 
-// pixelTTL is how long a fetch is remembered: the PoW token's life, or the
-// confirm step's if longer. A lost mark only turns px=1 into absent.
+// pixelTTL is how long a fetch is remembered: to the last verify that can
+// read it, as long as an unknown lasts (pixelUnknownTTL: a confirm re-post
+// comes up to the PoW token's life plus the confirm token's after the pixel).
+// Shorter, a mark expired before that re-post and read as a known miss
+// (px_load_nofetch, challenge_v2_shadowscore.go) for a pixel that was served.
 func pixelTTL() time.Duration {
-	return max(defaultPowConfig().TTL, confirmTokenTTL)
+	return pixelUnknownTTL()
 }
 
 // pixelUnknownTTL is how long an unknown lasts (a refused client's cap, a
