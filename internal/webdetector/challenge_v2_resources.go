@@ -76,7 +76,8 @@ var resQueryKeys = [resKinds]string{"c", "b", "f"}
 // resTrackers remember each kind's fetches (the pixel's tracker type);
 // resBrowsers the same fetches keyed on the browser alone (pixelBrowserKey),
 // with the client that made the latest, for res= x (doubling the trackers'
-// worst case: about 15-20 MB more at their budget).
+// worst case: about 15-20 MB more at their budget; the page-signature
+// trackers, resPages in challenge_v2_pagetok.go, add as much again).
 var resTrackers, resBrowsers [resKinds]pixelTracker
 
 // resRates is the resources' shared per-client limit: the pixel's window,

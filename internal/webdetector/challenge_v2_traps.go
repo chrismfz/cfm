@@ -126,12 +126,7 @@ var trapLogOnce = pairTTLStore[struct{}]{
 }
 
 // resetTrapLogForTest empties trapLogOnce.
-func resetTrapLogForTest() {
-	trapLogOnce.deleteWhere(func(string) bool { return true })
-	trapLogOnce.mu.Lock()
-	trapLogOnce.fullWarn, trapLogOnce.lastSweep = false, time.Time{}
-	trapLogOnce.mu.Unlock()
-}
+func resetTrapLogForTest() { trapLogOnce.resetForTest() }
 
 // trapLog writes a trap line (a variable so tests can read it).
 var trapLog = func(line string) { logging.LogfCHALLENGES("%s", line) }
@@ -203,14 +198,26 @@ func trapHit(r *http.Request, ip string) (kind string, bound, ok bool) {
 	if !known {
 		return "", false, false
 	}
-	// The cookie as the pixel reads it (pixelMaxCookieLen): over the cap,
-	// no binding.
-	if c, err := r.Cookie("cfm_chal"); err == nil && strings.TrimSpace(c.Value) != "" && len(c.Value) <= pixelMaxCookieLen {
-		want := trapSigOfToken(issueToken(ip, r.UserAgent(), c.Value))
-		got := q.Get(trapSigKey)
-		bound = len(got) == len(want) && subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+	return kind, pageSigBound(r, ip, q.Get(trapSigKey)), true
+}
+
+// pageSigOfRequest is the page signature of r's own page from address ip:
+// trapSigOfToken over the token its IP, UA and cfm_chal give (the cookie as
+// the pixel reads it, pixelMaxCookieLen: over the cap, none); ok=false
+// without the cookie. The ONE derivation the traps and the resources'
+// orphan reading bind with.
+func pageSigOfRequest(r *http.Request, ip string) (sig string, ok bool) {
+	c, err := r.Cookie("cfm_chal")
+	if err != nil || strings.TrimSpace(c.Value) == "" || len(c.Value) > pixelMaxCookieLen {
+		return "", false
 	}
-	return kind, bound, true
+	return trapSigOfToken(issueToken(ip, r.UserAgent(), c.Value)), true
+}
+
+// pageSigBound reports whether got is r's own page signature from ip.
+func pageSigBound(r *http.Request, ip, got string) bool {
+	want, ok := pageSigOfRequest(r, ip)
+	return ok && len(got) == len(want) && subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
 }
 
 // isTrapLine reports the edge's socket line of the daemon's own answer to a

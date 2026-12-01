@@ -1900,9 +1900,13 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       page writes `res_orphan=<why>` (once per client, host and reason a
       minute, at most 4096 keys a minute): `nop` no signature (a page from
       before the field, a hand-made URL), `nocookie` no `cfm_chal`,
-      `othertok` another page's signature. The distinct orphan clients
-      (`ipkey.Client`) per vhost over 10 minutes put `orph` in `ask_ctx`
-      from 5 up. `would_ask` gains `res_away` (`res_pg=` has an `x`). A
+      `othertok` a signature that is not this request's own (the page token
+      binds the EXACT address: another page's, or this page's from another
+      address, an IPv6 privacy address in the same /64 included, which
+      `res_pg=` still reads `1`). The distinct orphan clients
+      (`firewall.CountKey`) per vhost over 10 minutes put `orph` in
+      `ask_ctx` from 5 up; a Host that is not a host name is logged `-` and
+      counted nowhere. `would_ask` gains `res_away` (`res_pg=` has an `x`). A
       search engine's renderer that fetches sub-resources from other
       addresses makes orphans too, so `orph` is recorded context like `dc`
       and the arming proposal's suspect-vhost test stays auto or farm until a

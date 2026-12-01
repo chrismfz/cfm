@@ -2,11 +2,10 @@ package webdetector
 
 import (
 	"crypto/sha256"
-	"crypto/subtle"
+	"encoding/base64"
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -49,17 +48,22 @@ import (
 //     a page-side case as res= lists them).
 //
 // A fetching client past its own cap or the budget has its mark dropped, so
-// an x can read 0: x is undercounted, never invented. Written only when res=
+// an x can read 0: x is undercounted, never invented. Any well-formed p=
+// is recorded (the daemon cannot check it without the page's inputs), so a
+// flood of made-up signatures can fill a tracker's budget; every res_pg
+// then reads '-' for the budget's ttl, never 0. Written only when res=
 // is (the page sent rsw and the verify has a key).
 //
 // N2, the orphan requests. A resource request that is not bound to the
 // requester's own page: no p= (a page served before this field, a hand-made
 // URL: why=nop), no cfm_chal on it (why=nocookie: the farm's stylesheet
 // exit), or a p= that is not the signature of the requester's own IP, UA
-// and cookie (why=othertok: another page's signature). Each is logged once
+// and cookie (why=othertok: another page's signature, or this page's from
+// another address: resOrphanWhy). Each is logged once
 // per client, host and reason a minute (res_orphan=, resOrphanLogOnce) and
-// counted per vhost: resOrphans holds the distinct clients (ipkey.Client)
-// with an orphan request on a host over the last resOrphanWindow, and
+// counted per vhost: resOrphans holds the distinct clients
+// (firewall.CountKey) with an orphan request on a well-formed host
+// (resOrphanHost) over the last resOrphanWindow, and
 // would_ask's ask_ctx carries orph when there are at least resOrphanCtxMin
 // (wouldAskCtx). On orion, 2026-12-01, 15 addresses in 4 minutes made only
 // the stylesheet request and nothing else.
@@ -98,8 +102,10 @@ const (
 var resPages [resKinds]pixelTracker
 
 // resPageSigLen is the length of a page signature (base64url, no padding,
-// of trapSigBytes).
-var resPageSigLen = len(trapSigOfToken(""))
+// of trapSigBytes). Computed from the encoding, never from a signature: that
+// would read the challenge secret at package load (its fallback warns once,
+// to stdout before logging is set up).
+var resPageSigLen = base64.RawURLEncoding.EncodedLen(trapSigBytes)
 
 // resPageSigOK reports a well-formed page signature: its exact length and
 // the base64url alphabet, so it is safe to echo into the stylesheet.
@@ -149,21 +155,43 @@ func resCSSBodyFor(p string, ok bool) []byte {
 		`.cfm-f{font-family:cfmr}`)
 }
 
-// resOrphanWhy is why a resource request from client addr is an orphan
-// ("" for one bound to the requester's own page).
+// resOrphanWhy is why a resource request from address addr is an orphan
+// ("" for one bound to the requester's own page: pageSigBound, the traps'
+// binding). The binding is the page token's, over the EXACT address, so
+// othertok is a p= that is not the signature of this request's own IP, UA
+// and cookie: another page's, or this page's fetched from another address
+// (another exit, an IPv6 privacy address in the same /64, another address
+// family). res_pg= compares clients (ipkey.Client), so a fetch from the
+// page's /64 can read res_pg=1 and still log othertok.
 func resOrphanWhy(r *http.Request, addr string, p string, hasP bool) string {
 	if !hasP {
 		return "nop"
 	}
-	c, err := r.Cookie("cfm_chal")
-	if err != nil || strings.TrimSpace(c.Value) == "" || len(c.Value) > pixelMaxCookieLen {
+	if _, ok := pageSigOfRequest(r, addr); !ok {
 		return "nocookie"
 	}
-	want := trapSigOfToken(issueToken(addr, r.UserAgent(), c.Value))
-	if subtle.ConstantTimeCompare([]byte(p), []byte(want)) != 1 {
+	if !pageSigBound(r, addr, p) {
 		return "othertok"
 	}
 	return ""
+}
+
+// resOrphanHost is the host an orphan is counted and logged under: the
+// request's host when it looks like one (at most maxHostLen bytes of
+// [a-z0-9.-_] and an IPv6 literal's [:]; the Host header is the client's),
+// "" otherwise (logged as "-", counted nowhere).
+func resOrphanHost(r *http.Request) string {
+	h := trustedForwardedHost(r)
+	if h == "" || len(h) > maxHostLen {
+		return ""
+	}
+	for i := 0; i < len(h); i++ {
+		c := h[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_' || c == ':' || c == '[' || c == ']') {
+			return ""
+		}
+	}
+	return h
 }
 
 // resOrphanLogOnce lets one res_orphan line through per client, host and
@@ -283,11 +311,20 @@ func notePageResource(r *http.Request, kind int, addr string, now time.Time) (p 
 	if why == "" {
 		return p, hasP
 	}
-	host := trustedForwardedHost(r)
-	resOrphans.note(host, client, now)
-	if resOrphanLogOnce.putIfAbsent(firewall.CountKey(addr)+"|"+host+"|"+why, struct{}{}, now) {
+	host := resOrphanHost(r)
+	// Counted on firewall.CountKey, as a counter is (a guarded /64 counts
+	// per address).
+	key := firewall.CountKey(addr)
+	if host != "" {
+		resOrphans.note(host, key, now)
+	}
+	logHost := host
+	if logHost == "" {
+		logHost = "-"
+	}
+	if resOrphanLogOnce.putIfAbsent(key+"|"+logHost+"|"+why, struct{}{}, now) {
 		fp, _ := tlsfp.Parse(r.Header.Get(tlsFingerprintHeader))
-		resOrphanLog(resOrphanLine(why, kind, addr, host, fp.ID, r.UserAgent()))
+		resOrphanLog(resOrphanLine(why, kind, addr, logHost, fp.ID, r.UserAgent()))
 	}
 	return p, hasP
 }
@@ -324,8 +361,5 @@ func resetPageResourcesForTest() {
 		resPages[i].reset()
 	}
 	resOrphans.reset()
-	resOrphanLogOnce.deleteWhere(func(string) bool { return true })
-	resOrphanLogOnce.mu.Lock()
-	resOrphanLogOnce.fullWarn, resOrphanLogOnce.lastSweep = false, time.Time{}
-	resOrphanLogOnce.mu.Unlock()
+	resOrphanLogOnce.resetForTest()
 }

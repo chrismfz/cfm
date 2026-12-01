@@ -1784,14 +1784,17 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// normalized above ("/" prefix + max length cap). CodeQL #565
 		// (real, fixed in jsStringLiteral) and #765 (FP, htmlEscape is
 		// correct) at this call site, both 2026-05-09 triage.
+		// The page's signature: the traps' URLs and the stylesheet's
+		// (challenge_v2_traps.go, challenge_v2_pagetok.go).
+		pageSig := trapSigOfToken(tok)
 		fmt.Fprintf(w, challengeHTML(),
 			htmlEscape(host),
 			jsStringLiteral(tok),
 			jsStringLiteral(powTok),
 			jsStringLiteral(next),
 			cfg.Difficulty,
-			trapPageHTML(trapSigOfToken(tok)),
-			resCSSLinkURL(trapSigOfToken(tok)),
+			trapPageHTML(pageSig),
+			resCSSLinkURL(pageSig),
 		)
 
 	})

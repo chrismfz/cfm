@@ -29,7 +29,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
     invisible: the farm on mail.mathematica.gr fetched nothing from the
     address that solved (`res=---`).
   - `res_orphan=` lines name a resource request not bound to its own page:
-    no signature, no cookie, or another page's signature. Five or more such
+    no signature, no cookie, or a signature that is not its own page's
+    (another page's, or this page's fetched from another address). Five or more such
     addresses on a site in 10 minutes add `orph` to `ask_ctx=`, as context
     only (a search engine's renderer makes them too).
   - `would_ask=` gains `res_away` (`res_pg=` has an `x`). Nothing is

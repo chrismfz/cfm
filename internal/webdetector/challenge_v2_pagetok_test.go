@@ -4,10 +4,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"cfm/internal/ipkey"
 )
 
 // pageSigFor is the page signature a page served to ip with cookie carries.
@@ -257,3 +261,153 @@ func TestVerify_PageSignatureEndToEnd(t *testing.T) {
 		t.Fatalf("not recorded: %q %v", ip, ok)
 	}
 }
+
+// The core property end to end: the page the daemon renders carries the
+// signature the binding expects. Its own browser's stylesheet writes no
+// orphan and reads res_pg=1 at the verify; the same stylesheet fetched by
+// another address without the cookie writes nocookie and reads x.
+func TestVerify_PageSignatureRenderedPage(t *testing.T) {
+	resetCorpusTrackersForTest()
+	t.Cleanup(resetCorpusTrackersForTest)
+	var lines []string
+	var mu sync.Mutex
+	old := resOrphanLog
+	resOrphanLog = func(l string) { mu.Lock(); lines = append(lines, l); mu.Unlock() }
+	t.Cleanup(func() { resOrphanLog = old })
+	base, capt := startVerifyServer(t)
+	const (
+		ip     = "203.0.113.61"
+		host   = "page.example.gr"
+		cookie = "pagecookie61"
+	)
+	get := func(uri, from, ck string) string {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, base+uri, nil)
+		req.Header.Set("User-Agent", pixelTestUA)
+		req.Header.Set("X-Real-IP", from)
+		req.Header.Set("X-Forwarded-Host", host)
+		if ck != "" {
+			req.AddCookie(&http.Cookie{Name: "cfm_chal", Value: ck})
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s from %s: %d", uri, from, resp.StatusCode)
+		}
+		return string(b)
+	}
+	page := get(challengePath+"?next=/", ip, cookie)
+	m := regexp.MustCompile(`href="(/__cfm_verify\?c=1&amp;p=|/__cfm_verify\?c=1&p=)([A-Za-z0-9_-]+)"`).FindStringSubmatch(page)
+	if m == nil {
+		t.Fatal("the rendered page carries no signed stylesheet link")
+	}
+	sig := m[2]
+	if sig != pageSigFor(ip, cookie) {
+		t.Fatalf("rendered signature %q is not the binding's", sig)
+	}
+	get(resCSSLinkURL(sig), ip, cookie)
+	mu.Lock()
+	n := len(lines)
+	mu.Unlock()
+	if n != 0 {
+		t.Fatalf("its own browser's stylesheet wrote an orphan: %v", lines)
+	}
+	body := `{"v":1,"pxv":1,"rsw":0,"ptr":0,"tch":0,"key":0}`
+	if resp := postVerifyCookie(t, base, verifyPath, ip, host, pixelTestUA, body, cookie, nil); resp.StatusCode >= 400 {
+		t.Fatalf("verify: %d", resp.StatusCode)
+	}
+	// Another address, no cookie: the farm's stylesheet exit.
+	get(resCSSLinkURL(sig), "198.51.100.61", "")
+	if resp := postVerifyCookie(t, base, verifyPath, ip, host, pixelTestUA, body, cookie, nil); resp.StatusCode >= 400 {
+		t.Fatalf("verify: %d", resp.StatusCode)
+	}
+	capt.mu.Lock()
+	defer capt.mu.Unlock()
+	if len(capt.solved) != 2 || capt.solved[0].ResPg != "100" || capt.solved[1].ResPg != "x00" {
+		var got []string
+		for _, s := range capt.solved {
+			got = append(got, s.ResPg)
+		}
+		t.Fatalf("res_pg across the two verifies: %v", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(lines) != 1 || !strings.HasPrefix(lines[0], "[challenge] res_orphan=nocookie kind=css ip=198.51.100.61 host="+host+" ") {
+		t.Fatalf("orphan lines: %v", lines)
+	}
+}
+
+// The branches the other tests leave: the budget reads '-', an IPv6
+// address of the page's /64 reads 1, a HEAD orphan is one, a stylesheet
+// from an old page (no p=) makes its image and font nop orphans, and a
+// host that is not one is logged "-" and counted nowhere.
+func TestPageResourceEdges(t *testing.T) {
+	resetResourcesForTest()
+	t.Cleanup(resetResourcesForTest)
+	var lines []string
+	old := resOrphanLog
+	resOrphanLog = func(l string) { lines = append(lines, l) }
+	t.Cleanup(func() { resOrphanLog = old })
+	now := time.Now()
+	hs := parseHumanityBody([]byte(`{"v":1,"pxv":1,"rsw":0}`))
+
+	sig := pageSigFor("203.0.113.5", "c1")
+	for i := range resPages {
+		resPages[i].fullUntil = now.Add(time.Minute)
+	}
+	s := ChallengeSolve{HumanityScored: true, pxClient: "203.0.113.5", pxKeyOK: true, pageSig: sig}
+	s.observeResources(hs, now)
+	if s.ResPg != "---" {
+		t.Fatalf("budget: %q", s.ResPg)
+	}
+	resetResourcesForTest()
+
+	v6 := "2001:db8:1:2::10"
+	sig6 := pageSigFor(v6, "c6")
+	resPages[resCSS].mark(resPageTrackKey(sig6), ipkeyClientForTest("2001:db8:1:2::99"), now, pixelTTL())
+	s = ChallengeSolve{HumanityScored: true, pxClient: ipkeyClientForTest(v6), pxKeyOK: true, pageSig: sig6}
+	s.observeResources(hs, now)
+	if s.ResPg != "100" {
+		t.Fatalf("same /64: %q", s.ResPg)
+	}
+
+	r := pixelReq(http.MethodHead, "/__cfm_verify?c=1&p="+sig, "198.51.100.8", "")
+	r.Host = "www.example.gr"
+	rec := httptest.NewRecorder()
+	serveResource(rec, r, resCSS)
+	if rec.Code != http.StatusOK || rec.Body.Len() != 0 || len(lines) != 1 || !strings.HasPrefix(lines[0], "[challenge] res_orphan=nocookie kind=css ") {
+		t.Fatalf("HEAD: %d %d %v", rec.Code, rec.Body.Len(), lines)
+	}
+
+	for _, u := range []string{"/__cfm_verify?b=1", "/__cfm_verify?f=1"} {
+		r := pixelReq(http.MethodGet, u, "203.0.113.5", "c1")
+		r.Host = "www.example.gr"
+		serveResource(httptest.NewRecorder(), r, resRequestKind(r))
+	}
+	// One line per client, host and reason a minute: the font's is throttled.
+	if len(lines) != 2 || !strings.HasPrefix(lines[1], "[challenge] res_orphan=nop kind=bg ip=203.0.113.5 ") {
+		t.Fatalf("old page: %v", lines)
+	}
+
+	r = pixelReq(http.MethodGet, "/__cfm_verify?c=1", "192.0.2.77", "")
+	r.Host = strings.Repeat("a", maxHostLen+1)
+	serveResource(httptest.NewRecorder(), r, resCSS)
+	r = pixelReq(http.MethodGet, "/__cfm_verify?c=1", "192.0.2.78", "")
+	r.Host = "bad host<x>"
+	serveResource(httptest.NewRecorder(), r, resCSS)
+	if len(lines) != 4 || !strings.Contains(lines[2], " host=- ") || !strings.Contains(lines[3], " host=- ") {
+		t.Fatalf("junk hosts: %v", lines)
+	}
+	resOrphans.mu.Lock()
+	nh := len(resOrphans.hosts)
+	resOrphans.mu.Unlock()
+	if nh != 1 {
+		t.Fatalf("junk hosts counted: %d hosts", nh)
+	}
+}
+
+func ipkeyClientForTest(a string) string { return ipkey.Client(a) }
