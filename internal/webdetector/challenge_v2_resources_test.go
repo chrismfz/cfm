@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -34,8 +35,8 @@ func TestResourceBodies(t *testing.T) {
 		!strings.Contains(page, `<div class="cfm-r" aria-hidden="true"`) || !strings.Contains(page, `<span class="cfm-f"`) {
 		t.Fatal("the page does not carry the resources after its script")
 	}
-	if !strings.Contains(page, "HS.rsp = rs;") || !strings.Contains(page, "HS.rsw = rw;") ||
-		!strings.Contains(page, "if (rt && Date.now() - rt < 2000) rw |= 6;") || !strings.Contains(page, "window.cfmVisT = Date.now()") {
+	if !strings.Contains(page, "HS.rsp = cfmResSeen(rn);") || !strings.Contains(page, "HS.rsw = cfmResWaiting({") ||
+		!strings.Contains(page, "window.cfmVisT = Date.now()") {
 		t.Fatal("the page does not report the resources it saw requested")
 	}
 }
@@ -102,7 +103,7 @@ func TestObserveResources(t *testing.T) {
 	k, ip, _ := pixelRequestKey(r)
 	resTrackers[resCSS].mark(k, ip, now, pixelTTL())
 	resTrackers[resFont].mark(k, ip, now, pixelTTL())
-	sig := parseHumanityBody([]byte(`{"v":1,"pxv":1}`))
+	sig := parseHumanityBody([]byte(`{"v":1,"pxv":1,"rsw":0}`))
 	s := ChallengeSolve{HumanityScored: true, pxKey: k, pxClient: ip, pxKeyOK: true}
 	s.observeResources(sig, now)
 	if s.Res != "101" || !strings.HasSuffix(s.CorpusSuffix(), " res=101") {
@@ -110,7 +111,7 @@ func TestObserveResources(t *testing.T) {
 	}
 	// A missing fetch the page saw requested (rsp) is unknown, never 0.
 	s = ChallengeSolve{HumanityScored: true, pxKey: k, pxClient: ip, pxKeyOK: true}
-	s.observeResources(parseHumanityBody([]byte(`{"v":1,"pxv":1,"rsp":2}`)), now)
+	s.observeResources(parseHumanityBody([]byte(`{"v":1,"pxv":1,"rsw":0,"rsp":2}`)), now)
 	if s.Res != "1-1" {
 		t.Fatalf("page saw the image: res=%q", s.Res)
 	}
@@ -234,7 +235,7 @@ func TestVerify_ResourcesEndToEnd(t *testing.T) {
 		}
 	}
 	s := ChallengeSolve{HumanityScored: true, pxKey: k, pxClient: ip, pxKeyOK: true}
-	s.observeCorpus(parseHumanityBody([]byte(`{"v":1,"pxv":1,"ptr":0,"tch":0,"key":0}`)), true, time.Now())
+	s.observeCorpus(parseHumanityBody([]byte(`{"v":1,"pxv":1,"rsw":0,"ptr":0,"tch":0,"key":0}`)), true, time.Now())
 	if !strings.HasSuffix(s.RejectLine(), " res=111") {
 		t.Fatalf("the line does not carry res=111: %q", s.RejectLine())
 	}
@@ -245,16 +246,19 @@ func TestVerify_ResourcesEndToEnd(t *testing.T) {
 // res= order, then a trap.
 func TestBeaconKeyPrecedence(t *testing.T) {
 	route := func(uri string) string {
-		r := pixelReq(http.MethodGet, uri, "x", "")
-		switch {
-		case isPixelRequest(r):
+		rec := httptest.NewRecorder()
+		if !serveVerifyBeacon(rec, pixelReq(http.MethodGet, uri, "x", "")) {
+			return ""
+		}
+		switch ct := rec.Header().Get("Content-Type"); {
+		case ct == "image/gif":
 			return "pixel"
-		case resRequestKind(r) >= 0:
-			return "res" + resQueryKeys[resRequestKind(r)]
-		case isTrapRequest(r):
+		case strings.HasPrefix(ct, "text/css"):
+			return "resc"
+		case rec.Code == http.StatusNoContent:
 			return "trap"
 		}
-		return ""
+		return "?"
 	}
 	for uri, want := range map[string]string{
 		"/__cfm_verify?m=1&c=1": "pixel",
@@ -270,5 +274,59 @@ func TestBeaconKeyPrecedence(t *testing.T) {
 	if !isResourceLine("GET", "/__cfm_verify?b=1&c=1", 200, int64(len(resCSSBody))) ||
 		isResourceLine("GET", "/__cfm_verify?b=1&c=1", 200, 0) {
 		t.Fatal("the line matcher does not pick the routed kind")
+	}
+}
+
+// The page's resource view, run in node: what it saw complete, and what could
+// still be coming (the stylesheet pending, a hidden page, the 2 s after the
+// stylesheet loaded or the page became visible, a pending font face).
+func TestChallengePage_ResLogic(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("node is required in CI for the challenge-page resource test")
+		}
+		t.Skip("node not installed")
+	}
+	page := challengeHTML()
+	begin, end := strings.Index(page, "// BEGIN cfmResLogic"), strings.Index(page, "// END cfmResLogic")
+	if begin < 0 || end < begin {
+		t.Fatal("cfmResLogic markers not found")
+	}
+	script := page[begin:end] + `
+const assert = require("assert");
+const o = "https://h.example";
+assert.strictEqual(cfmResSeen([]), 0);
+assert.strictEqual(cfmResSeen([o+"/__cfm_verify?c=1", o+"/x.png"]), 1);
+assert.strictEqual(cfmResSeen([o+"/__cfm_verify?c=1", o+"/__cfm_verify?b=1", o+"/__cfm_verify?f=1"]), 7);
+assert.strictEqual(cfmResSeen([o+"/__cfm_verify?m=1"]), 0);
+const now = 100000;
+// The stylesheet not loaded (pending): all three may still come.
+assert.strictEqual(cfmResWaiting({now}), 7);
+// Loaded long ago, visible, font settled: nothing is still coming.
+assert.strictEqual(cfmResWaiting({css: 1, cssT: now - 5000, now}), 0);
+// The stylesheet failed: the image and the font were never asked for
+// (res=0-- for a blocked stylesheet, not 000).
+assert.strictEqual(cfmResWaiting({css: 2, now}), 6);
+// Within 2 s of the stylesheet loading or the page becoming visible.
+assert.strictEqual(cfmResWaiting({css: 1, cssT: now - 500, now}), 6);
+assert.strictEqual(cfmResWaiting({css: 1, cssT: now - 5000, visT: now - 100, now}), 6);
+assert.strictEqual(cfmResWaiting({css: 1, cssT: now - 2000, now}), 0);
+// A hidden page lays nothing out.
+assert.strictEqual(cfmResWaiting({css: 1, cssT: now - 5000, hidden: true, now}), 6);
+// The font face pending.
+assert.strictEqual(cfmResWaiting({css: 1, cssT: now - 5000, fontPending: true, now}), 4);
+assert.strictEqual(cfmFontPending([]), false);
+assert.strictEqual(cfmFontPending([{family: '"cfmr"', status: "loading"}]), true);
+assert.strictEqual(cfmFontPending([{family: "cfmr", status: "unloaded"}]), true);
+assert.strictEqual(cfmFontPending([{family: "cfmr", status: "loaded"}, {family: "cfmr", status: "error"}]), false);
+assert.strictEqual(cfmFontPending([{family: "other", status: "loading"}]), false);
+`
+	fn := filepath.Join(t.TempDir(), "res.js")
+	if err := os.WriteFile(fn, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(node, fn).CombinedOutput(); err != nil {
+		t.Fatalf("resource logic: %v\n%s", err, out)
 	}
 }

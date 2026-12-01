@@ -250,7 +250,7 @@ func resetCorpusTrackersForTest() {
 	challengePixels.reset()
 	pixelRates.reset()
 	trapRates.reset()
-	trapLogOnce.reset()
+	resetTrapLogForTest()
 	resetResourcesForTest()
 	cvRepeat.mu.Lock()
 	cvRepeat.keys, cvRepeat.entries, cvRepeat.lastSweep = nil, 0, time.Time{}
@@ -288,8 +288,9 @@ func chromeMajorOf(family string, major int) int {
 	return 0
 }
 
-// observeCorpus fills the solve's ua_lag and dev_nets readings at its
-// outcome; passed says the solve earned its clearance, and a passing web
+// observeCorpus fills the solve's corpus readings at its outcome: the
+// consistency, pixel and resource readings, the shadow score and confirm,
+// ua_lag and dev_nets; passed says the solve earned its clearance, and a passing web
 // solve with real pointer input then joins the median's sample (after its
 // own lag was read, so it never measures itself).
 func (s *ChallengeSolve) observeCorpus(sig *humanitySignals, passed bool, now time.Time) {
@@ -328,9 +329,5 @@ func (s ChallengeSolve) CorpusSuffix() string {
 			out += " dev_nets=" + strconv.Itoa(s.DevNets)
 		}
 	}
-	out += s.ConsistencySuffix() + s.PixelSuffix() + s.ShadowScoreSuffix()
-	if s.Res != "" {
-		out += " res=" + s.Res
-	}
-	return out
+	return out + s.ConsistencySuffix() + s.PixelSuffix() + s.ShadowScoreSuffix() + s.ResourcesSuffix()
 }

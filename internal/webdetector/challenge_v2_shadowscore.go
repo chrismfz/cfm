@@ -3,8 +3,6 @@ package webdetector
 import (
 	"strconv"
 	"strings"
-
-	core "cfm/internal/detectors/core"
 )
 
 // Shadow score and shadow confirm: two log-only readings on the ChallengeV2
@@ -20,8 +18,8 @@ import (
 // solve with no input reach 105, over the fail score: read the week's data
 // with that in mind. The amplifier applies as the scorer applies it (only
 // once something else fired). Rendered only when a member fired, so an
-// absent hs_add means "the same as hs" (or, on an hs=- line, that no payload
-// arrived to read). The real-input rescue is not
+// absent hs_add means "the same as hs" (or that no payload arrived to
+// read). The real-input rescue is not
 // re-applied: hs_add is the raw score; read it with sig= on the same line.
 //
 // would_confirm=hw marks a PASSING web solve that a hardware-gated confirm
@@ -132,7 +130,7 @@ func wouldConfirmHW(ua string, sig *humanitySignals) bool {
 }
 
 // observeShadowScore fills hs_add / hs_add_by / would_confirm at the verify
-// outcome, after the other corpus readings (observeCorpus calls it last).
+// outcome, after the consistency and pixel readings it reads.
 func (s *ChallengeSolve) observeShadowScore(sig *humanitySignals, passed bool) {
 	add := 0
 	var by []string
@@ -142,9 +140,10 @@ func (s *ChallengeSolve) observeShadowScore(sig *humanitySignals, passed bool) {
 			by = append(by, m.name)
 		}
 	}
-	// No humanity payload (the line reads hs=-): ua_ch=none then means only
-	// "no header", and a number built on that 0 would be fabricated.
-	if len(by) > 0 && !core.HumanityNoReport(s.HumanityNoPayload, s.HumanityScore) {
+	// No humanity payload: ua_ch=none then means only "no header" (even when
+	// a UA-borne tell such as headless_ua scored), and a number built on it
+	// would be fabricated.
+	if len(by) > 0 && !s.HumanityNoPayload && sig != nil {
 		s.HSAdd = shadowAddScore(s.HumanityScore, s.HumanityTells, sig, add)
 		s.HSAddBy = strings.Join(by, "+")
 	}

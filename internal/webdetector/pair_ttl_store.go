@@ -11,8 +11,9 @@ import (
 // marks (gate teeth: challengeV2Marks per (ip,host), challengeV2IPMarks and
 // challengeV2PathMarks per IP, the latter written with putFor), the
 // traffic-rule challenge notes (telemetry, challengeRuleNotes), the
-// challenge server's verify_reject log throttle (verifyRejects) and its
-// challenge-page redirect loop breaker (nextRedirects) — one implementation, so a
+// challenge server's verify_reject log throttle (verifyRejects), its
+// challenge-page redirect loop breaker (nextRedirects) and its trap-line
+// throttle (trapLogOnce, challenge_v2_traps.go) — one implementation, so a
 // fix to the sweep, the cap or the once-per-episode warning reaches all of
 // them. Pair keys come from challengeV2MarkKey; the per-IP store keys on the
 // trimmed IP.

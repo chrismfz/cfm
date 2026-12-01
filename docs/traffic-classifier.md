@@ -1769,8 +1769,8 @@ burn-in and FP triage with no new plumbing and no logrotate change:
     - `hs_add=N hs_add_by=a+b` and `would_confirm=hw` (a one-week shadow
       from the 2026-11-30 reads, `challenge_v2_shadowscore.go`): decide
       nothing. `hs_add` is `hs` plus a small additive package of the
-      readings above, written only when a member fired and never on an
-      `hs=-` line: `ua_ch_none` 15 (`ua_ch=none`), `fnt_os_mismatch` 15,
+      readings above, written only when a member fired and never without a
+      humanity payload: `ua_ch_none` 15 (`ua_ch=none`), `fnt_os_mismatch` 15,
       `voices_os_mismatch` 15, `cv_nets_hi` 20 (`cv_nets` >= 21) and
       `px_load_nofetch` 10 (`px_end=load` and the tracker KNOWS it saw no
       fetch for the client; never just an absent `px`, though a CDN
@@ -1801,13 +1801,15 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       `cfm_chal`, UA, client); `0` the tracker knows it did not AND the page
       neither saw it complete (`rsp`, Resource Timing: a cache, service worker
       or CDN answer counts) nor could it still be on its way or not yet asked
-      for (`rsw`: the stylesheet not loaded yet, a hidden page that does no
-      layout, the font still loading, or the image and font within ~2 s of
+      for (`rsw`: the stylesheet not loaded yet, or failed (a blocked
+      stylesheet reads `0--`, not `000`: the image and font were never asked
+      for), a hidden page that does no layout, the font still loading, or the image and font within ~2 s of
       the stylesheet loading or the page becoming visible); `-` unknown (cap, budget, restart
       gate, or any of those page-side cases, an IPv4/IPv6 split included).
       The page's view only turns a `0` into `-`, never makes a `1`: a
       signal-aware client can blank its own reading, never fake a fetch. Written only
-      with the pixel's page report (`pxv`) and a key. A browser normally
+      when the page sends `rsw` (every page that carries the resources does)
+      and the verify has a key. A browser normally
       fetches every kind; request interception that blocks by type (image,
       stylesheet, font) or a byte-saving proxy skips whole kinds; an ad
       blocker skips a tracking-looking image but rarely a stylesheet. Humans
@@ -1818,7 +1820,8 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       across kinds (with `px=`) is the reading, never one kind.
       One shared per-client limit (room for
       every kind of a page; over it a 429 and the client's misses read `-`;
-      with the pixel's, up to 240 uncounted 200s per client per 15 s);
+      with the pixel's, up to 240 uncounted 200s per client per 15 s, and the
+      traps' 204s up to 60 more);
       the edge's lines of the daemon's own 200s are left out of the engine's
       counts like the pixel's (`isResourceLine`; the stylesheet's line takes
       any body up to its length, for an operator's gzip) and out of the
@@ -1976,14 +1979,18 @@ burn-in and FP triage with no new plumbing and no logrotate change:
   attributes nothing and must never feed a decision; the kind is not signed.
   The daemon answers 204 and no-store at the edge's exact `/__cfm_verify`
   location (never the origin), under its own per-client limit (the pixel's
-  window, room for every trap of a page), and writes one `trap=` line per
-  client, kind and binding per window (the reading is "did it hit"; later
-  hits in the window, from the same address or /64, on another vhost or with
-  another UA, write no line, so `host=`/`ua=` are the first hit's): over
-  the limit a 429 and no `trap=` line (the challenge access log keeps its
-  `status=429` line, as for any refusal). The decoy's and the hidden field's
-  beacons are images started just before a navigation, so a fast redirect
-  can cancel one: they undercount, never overcount.
+  budget), and writes one `trap=` line per client, kind and binding a
+  minute, at most 4096 a minute overall (a flood across many addresses or
+  /64s: `bound=0` needs no signature; full, it drops lines and logs that
+  once). The reading is "did it hit": later hits in the minute, from the same
+  address or /64, on another vhost or with another UA, write no line, so
+  `host=`/`ua=` are the first hit's. Over the per-client limit a 429 and no
+  `trap=` line (the challenge access log keeps its `status=429` line, as
+  for any refusal). The decoy's beacon (on a trusted click) and the hidden
+  field's are images started just before the verify POST, so a fast
+  redirect can cancel one: it undercounts,
+  never overcounts. Crawlers outside the bypass list that ignore `nofollow`
+  are part of the `css_hidden` population.
   The edge's line of the 204 is left out of the engine's counts like the
   pixel's (`isTrapLine`).
 

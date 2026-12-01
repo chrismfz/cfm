@@ -399,6 +399,38 @@ func isPixelURI(method, uri string) bool {
 	return ok && v.Has(pixelQueryKey)
 }
 
+// serveVerifyBeacon is THE routing of the daemon's own GETs on the verify
+// path, in this order: the pixel (m), a resource (c, b, f, in res= order),
+// a trap (r). It answers the request and reports true, or reports false (a
+// verify, or anything else). isVerifyBeacon and isVerifyBeaconLine read the
+// same order.
+func serveVerifyBeacon(w http.ResponseWriter, r *http.Request) bool {
+	switch {
+	case isPixelRequest(r):
+		servePixel(w, r)
+	case resRequestKind(r) >= 0:
+		serveResource(w, r, resRequestKind(r))
+	case isTrapRequest(r):
+		serveTrap(w, r)
+	default:
+		return false
+	}
+	return true
+}
+
+// isVerifyBeacon reports a request serveVerifyBeacon answers.
+func isVerifyBeacon(r *http.Request) bool {
+	return isPixelRequest(r) || resRequestKind(r) >= 0 || isTrapRequest(r)
+}
+
+// isVerifyBeaconLine reports the edge's socket line of the daemon's own
+// answer to one of those GETs (isPixelLine, isResourceLine, isTrapLine):
+// LogRec.Pixel, which the engine leaves out of its counts.
+func isVerifyBeaconLine(method, uri string, status int, bytes int64) bool {
+	return isPixelLine(method, uri, status, bytes) || isResourceLine(method, uri, status, bytes) ||
+		isTrapLine(method, uri, status, bytes)
+}
+
 // verifyURIQuery is THE raw-URI matcher of the daemon's own GETs on the
 // verify path (the pixel, the resources, the traps): the query of a logged
 // RAW request URI whose path is exactly /__cfm_verify, case-sensitive like

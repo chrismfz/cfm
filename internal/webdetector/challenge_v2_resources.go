@@ -46,7 +46,8 @@ import (
 // visible: both are asked for at the next rendering); it can
 // only turn a 0 into -, never make a 1, so a signal-aware client can blank
 // its own reading (all -) but never fake a fetch. It is written only when
-// the page reports the pixel (pxv), whose page carries the resources too.
+// the page sends rsw (every page that carries the resources does) and the
+// verify has a key.
 // The stylesheet is the page's last element, after the script and the traps
 // (a browser that pauses the parser at a pending stylesheet must not hold
 // the trap block back). Each kind has its
@@ -145,7 +146,9 @@ func serveResource(w http.ResponseWriter, r *http.Request, kind int) {
 // observeResources fills res= at the verify outcome, after the pixel's
 // readings (it reads the same page report, pxv, and the same key).
 func (s *ChallengeSolve) observeResources(sig *humanitySignals, now time.Time) {
-	if sig == nil || sig.PXV == nil || *sig.PXV != 1 || !s.pxKeyOK {
+	// rsw: every page that carries the resources sends it (a pixel-era page
+	// sends pxv without it).
+	if sig == nil || sig.RSW == nil || !s.pxKeyOK {
 		return
 	}
 	restartUnsure := now.Before(pixelSince.Add(pixelUnknownTTL()))
@@ -166,6 +169,14 @@ func (s *ChallengeSolve) observeResources(sig *humanitySignals, now time.Time) {
 		}
 	}
 	s.Res = string(b[:])
+}
+
+// ResourcesSuffix renders " res=…" when known; "" for an unscored solve.
+func (s ChallengeSolve) ResourcesSuffix() string {
+	if !s.HumanityScored || s.Res == "" {
+		return ""
+	}
+	return " res=" + s.Res
 }
 
 // isResourceLine reports the edge's socket line of the daemon's own answer

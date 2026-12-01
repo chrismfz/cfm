@@ -1229,10 +1229,6 @@ func (s *humanitySignals) sanitize() {
 	}
 }
 
-// uaClaimsMobile reports whether the UA presents itself as a touch device —
-// the claim the touch_lie and mobile_hw_lie tells hold the report against (a
-// REPORTED maxTouchPoints of zero, or desktop-class cores, under a mobile
-// claim is a positive contradiction, not an absence).
 // uaClaimsMac reports a desktop Mac UA ("Macintosh"; iPadOS in desktop mode
 // sends it too, and an iPad never reports 64 threads either).
 func uaClaimsMac(ua string) bool {
@@ -1266,6 +1262,10 @@ func uaClaimsWindows(ua string) bool {
 	return strings.Contains(ua, "Windows NT")
 }
 
+// uaClaimsMobile reports whether the UA presents itself as a touch device —
+// the claim the touch_lie and mobile_hw_lie tells hold the report against (a
+// REPORTED maxTouchPoints of zero, or desktop-class cores, under a mobile
+// claim is a positive contradiction, not an absence).
 func uaClaimsMobile(ua string) bool {
 	return strings.Contains(ua, "Android") ||
 		strings.Contains(ua, "iPhone") ||
