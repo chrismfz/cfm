@@ -1195,6 +1195,41 @@ Shadow first, as always.
     the operator-armed fingerprint policy and readings, never an automatic
     decision on its own.
 
+**Queued 2026-12-01 (operator): R — IP Reputation & Signals.** A per-IP
+history and a decaying score in cfm-web, next to the blocklist and not a
+blocklist (AbuseIPDB's model, fed only by our nodes). Design:
+`cfm-web:docs/ip-reputation.md`.
+
+- [ ] **R0 — Measure.** Ingest these node signals into cfm-web's `ip_events`
+      (`fleet:ingest-ip-signals`) and compute the `ip_reputation_scores`
+      rollup:
+  - block-tier `waf_trigger` (every rule, with or without a fingerprint);
+  - challenge-tier `waf_trigger`;
+  - `challenge_v2_reject`.
+
+  Show the result on Explain IP, a read-only resource and MCP `check_ip` /
+  `ip_reputation`. Nothing reads the score.
+  - **Why:** a held rule's or a leniency's 403 is remembered nowhere. In 7
+    days (2026-12-01) rule 303 blocked about 5.8k IPs and rule 319 about 440,
+    none of them banned. The ShellBot loop's addresses probed one node days
+    before logging in on another.
+  - **Node side, separate PRs, alerts only:** `cred_stuffing` and
+    `stolen_admin` detectors. The `stolen_admin` prototype read gave about 10
+    alerts a week out of about 20k admin logins.
+  - **Exit:** after 4 weeks the score must separate (keys at 60+ re-offend at
+    several times the rate of 1–24) or serve an investigation the blocklist
+    could not. Otherwise cut it back to history only.
+- [ ] **R1 — Challenge prior** (operator-armed, node knob default off). A
+      node pull feed like `fingerprint_policies`: a client at or above an
+      operator-set score is a challenge floor for uncleared clients, and a
+      `would_ask` / `ask_ctx` member. Entry needs R0's measured FP rate.
+- [ ] **R2 — Edge 403** only for a corroborated datacenter key (≥ 2 nodes,
+      above a higher threshold), through the proxied IP filter's grain.
+      Separate arm, after a clean month of R1.
+- **Never:** an nft ban from a score; a residential deny (ChallengeV2 is the
+  residential path, §4); geo or datacenter ASN as evidence on its own; a
+  score that arms R1/R2 by itself.
+
 **Dropped 2026-09-29 (operator; don't re-propose without new data):**
 - E2 fake-crawler autoblock and E1's auto-run (above).
 - **Rung-2 visible PUZZLE.** CAPTCHA farms solve puzzles cheaply, and the
@@ -1248,6 +1283,7 @@ Shadow first, as always.
 | **Progress journal** — the current picture, fleet state and every measurement read (start here) | `docs/abuse-defense-progress.md` |
 | Node-side design detail (grains, ladder, ChallengeV2 rungs) — roadmap sections frozen | `docs/traffic-classifier.md` |
 | Central ledger as-built (schema, ingestors, Phase C checklist) | `cfm-web:docs/fingerprint-reputation.md` |
+| IP Reputation & Signals (per-IP history + score, §5 R0–R2) — design | `cfm-web:docs/ip-reputation.md` |
 | Track-2 per-IP score design detail — plan section frozen | `docs/challenge-score.md` |
 | B2 decision record (as-built `cfm_pcw`; retire proposed 2026-09-18, REVERSED 2026-09-22 on fleet evidence — §3 row 8) | `docs/challenge-score-b2.md` |
 | Under-attack state machine design — increments frozen | `docs/under-attack-mode.md` |
