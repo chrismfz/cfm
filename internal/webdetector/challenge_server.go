@@ -213,12 +213,12 @@ func carriesResumeToken(next string) bool {
 // challenges log. They used to answer 403 silently, and the challenge page's
 // retry then hid them: a second tab that lost its cfm_chal cookie left no
 // trace at all (ligaapola.gr on mars, 2026-09-30).
-func logVerifyReject(ip, host, reason, next, ua string) {
+func logVerifyReject(ip, host, reason, next, ua, ref string) {
 	if !verifyRejects.putIfAbsent(ip+"|"+reason, struct{}{}, time.Now()) {
 		return
 	}
-	logging.LogfCHALLENGES("[challenge] verify_reject ip=%s host=%s reason=%s next=%q ua=%q",
-		ip, truncateForLog(host, 120), reason, truncateForLog(next, 220), truncateForLog(ua, 200))
+	logging.LogfCHALLENGES("[challenge] verify_reject ip=%s host=%s reason=%s next=%q ua=%q%s",
+		ip, truncateForLog(host, 120), reason, truncateForLog(next, 220), truncateForLog(ua, 200), refSuffix(ref))
 }
 
 // isSameOriginPath reports whether p (already starting with "/") stays on this
@@ -805,9 +805,9 @@ func (s ChallengeSolve) SolvedLine() string {
 	if ms, ok := s.SolveLatencyMS(); ok {
 		solveMS = strconv.FormatInt(ms, 10)
 	}
-	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=solved ms=%d solve_ms=%s diff=%d tls_fp=%s ua_family=%s ua=%q%s%s%s%s",
+	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=solved ms=%d solve_ms=%s diff=%d tls_fp=%s ua_family=%s ua=%q%s%s%s%s%s",
 		s.IP, s.Host, LogURI(s.URI), s.VerifyMS, solveMS, s.Diff, s.TLSFingerprintOrDash(), s.UAFamilyOrDash(), s.UA,
-		s.HumanitySuffix(), s.GeoSuffix(), s.SrcSuffix(), s.ScopeSuffix())
+		s.HumanitySuffix(), s.GeoSuffix(), s.SrcSuffix(), s.ScopeSuffix(), s.RefSuffix())
 }
 
 // ChallengeSolvedHook lets the detectors layer log solved/expired in a unified way.
@@ -1013,7 +1013,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// Require cookie + HMAC token
 		c, err := r.Cookie("cfm_chal")
 		if err != nil || strings.TrimSpace(c.Value) == "" {
-			logVerifyReject(ipStr, host, "missing_cookie", next, r.UserAgent())
+			logVerifyReject(ipStr, host, "missing_cookie", next, r.UserAgent(), verifyRef(r, ipStr))
 			http.Error(w, "missing cookie", http.StatusForbidden)
 			return
 		}
@@ -1021,12 +1021,12 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// Expect token in header (sent by JS)
 		tok := strings.TrimSpace(r.Header.Get("X-CFM-Token"))
 		if tok == "" {
-			logVerifyReject(ipStr, host, "missing_token", next, r.UserAgent())
+			logVerifyReject(ipStr, host, "missing_token", next, r.UserAgent(), verifyRef(r, ipStr))
 			http.Error(w, "missing token", http.StatusForbidden)
 			return
 		}
 		if !verifyToken(tok, ip.String(), r.UserAgent(), c.Value) {
-			logVerifyReject(ipStr, host, "bad_token", next, r.UserAgent())
+			logVerifyReject(ipStr, host, "bad_token", next, r.UserAgent(), verifyRef(r, ipStr))
 			http.Error(w, "bad token", http.StatusForbidden)
 			return
 		}
@@ -1035,14 +1035,14 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		powTok := strings.TrimSpace(r.Header.Get("X-CFM-Pow"))
 		sol := strings.TrimSpace(r.Header.Get("X-CFM-Sol"))
 		if powTok == "" || sol == "" {
-			logVerifyReject(ipStr, host, "missing_pow", next, r.UserAgent())
+			logVerifyReject(ipStr, host, "missing_pow", next, r.UserAgent(), verifyRef(r, ipStr))
 			http.Error(w, "missing pow", http.StatusForbidden)
 			return
 		}
 
 		cfg := defaultPowConfig()
 		if !cfg.Enabled {
-			logVerifyReject(ipStr, host, "pow_disabled", next, r.UserAgent())
+			logVerifyReject(ipStr, host, "pow_disabled", next, r.UserAgent(), verifyRef(r, ipStr))
 			http.Error(w, "pow disabled", http.StatusForbidden)
 			return
 		}
@@ -1070,7 +1070,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		}
 		issuedAt, diff, nonce16, ok := verifyPowChallenge(powSecretKey(), powTok, bind, cfg, powAt)
 		if !ok || !verifyPowSolution(nonce16, bind, sol, diff) {
-			logVerifyReject(ipStr, host, "bad_pow", next, r.UserAgent())
+			logVerifyReject(ipStr, host, "bad_pow", next, r.UserAgent(), verifyRef(r, ipStr))
 			http.Error(w, "bad pow", http.StatusForbidden)
 			return
 		}
@@ -1773,7 +1773,8 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			return
 		}
 
-		// challengeHTML placeholders are: host, token, powTok, next,
+		// challengeHTML placeholders are: host, the Ref footer
+		// (refFooterHTML: the escaped host, a base64url id, a time), token, powTok, next,
 		// difficulty, the traps' markup (trapPageHTML: fixed strings and
 		// a base64url signature, nothing from the request) and the
 		// stylesheet's URL (resCSSLinkURL: a fixed path and the same
@@ -1792,6 +1793,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		pageSig := trapSigOfToken(tok)
 		fmt.Fprintf(w, challengeHTML(),
 			htmlEscape(host),
+			refFooterHTML(pageSig, host, time.Now()),
 			jsStringLiteral(tok),
 			jsStringLiteral(powTok),
 			jsStringLiteral(next),
@@ -2726,6 +2728,7 @@ func challengeHTML() string {
     <div class="spinner"></div>
     <div class="muted">This should take a few seconds. If you’re stuck, enable JavaScript & cookies.</div>
   </div>
+  %s
   <div class="cfm-r" aria-hidden="true" style="position:absolute;left:0;top:0;width:1px;height:1px;overflow:hidden;pointer-events:none"><span class="cfm-f" style="font-size:1px;color:transparent">.</span></div>
 
 <script>
@@ -3260,6 +3263,8 @@ func challengeHTML() string {
   function postVerify(sol, ctok, clicked) {
     cfmCheckHF();
     var hdr = { "X-CFM-Token": token, "X-CFM-Pow": powTok, "X-CFM-Sol": sol };
+    // The footer's Ref (challenge_ref.go): labels this verify's lines.
+    try { var rf = document.getElementById('cfm-ref'); if (rf && rf.getAttribute('data-ref')) hdr["X-CFM-Ref"] = rf.getAttribute('data-ref'); } catch (e) {}
     if (ctok) hdr["X-CFM-Confirm"] = ctok;
     if (clicked) hdr["X-CFM-Click"] = "1";
     return fetch("/__cfm_verify?next="+encodeURIComponent(next), {

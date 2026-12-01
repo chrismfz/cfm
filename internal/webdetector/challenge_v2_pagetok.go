@@ -338,7 +338,7 @@ func notePageResource(r *http.Request, kind int, addr string, now time.Time) (p 
 	}
 	if resOrphanLogOnce.putIfAbsent(key+"|"+logHost+"|"+why, struct{}{}, now) {
 		fp, _ := tlsfp.Parse(r.Header.Get(tlsFingerprintHeader))
-		resOrphanLog(resOrphanLine(why, kind, addr, logHost, fp.ID, r.UserAgent()))
+		resOrphanLog(resOrphanLine(why, kind, addr, logHost, fp.ID, r.UserAgent()) + refSuffix(pageRef(p)))
 	}
 	return p, hasP
 }

@@ -21,6 +21,18 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **The challenge page shows a reference at the bottom, like a CDN's ray id:
+  `Ref: <id> · <site> · <time UTC>`.** A visitor who is stuck can quote it,
+  and `grep 'ref=<id>' /var/log/cfm/cfm.challenges.log*` finds their lines:
+  solved, rejected, confirm, `verify_reject`, trap and `res_orphan`.
+  - It shows the site, never the server's name (white-label), and no visitor
+    IP (it would end up in every screenshot posted to a ticket or forum).
+  - The id stays the same across one browser's retries while its challenge
+    cookie lives (5 minutes), so "stuck, retried five times" is one id.
+  - The site and the minute also tell you where and when to look when the
+    page wrote no line at all (JavaScript never ran).
+  - `ref=` is the last field of those lines; it is in no history row or API
+    payload.
 - **The challenge page's resources carry the page's signature, and requests
   that do not match their page are counted. Log-only.**
   - `res_pg=` on the solve line says whether the stylesheet, image and font
