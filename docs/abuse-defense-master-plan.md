@@ -1101,7 +1101,11 @@ entry 2026-11-29):
   (`ua_ch`, `tz_cc`, `lang_hdr`, `scr` / `scr_shape`, `cvh` / `cv_nets`,
   `cvw`, `fnt` / `fnt_os`) and S3 (`would_enter_under_attack`). The
   confirm step's GR/CY audience stays only as the S4 default, until a
-  pattern trigger replaces it.
+  pattern trigger replaces it. Since 2026-12-01 an operator's `attack on` asks everyone
+  with no input, the audience too; the audience stays only for the
+  automatic entry (S5) and the confirm fallback. The cost, accepted: no-input
+  was 85 % of the Greek visitors on the sizing week, so under `attack on`
+  most of them click once.
 - **ChallengeV2 everywhere; v1 to be retired.** `CHALLENGE_V2_ALL` has been
   on since 2026-11-25. Removing v1 (the manual v1 arm, the v1 vhost tier
   and their code paths) is its own later PR. It is not started yet.

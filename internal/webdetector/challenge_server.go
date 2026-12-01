@@ -1312,8 +1312,9 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 
 		// The under-attack confirm step (challenge_confirm.go,
 		// docs/targeted-challenge-design.md §4): a solve that passed Rung 1
-		// with no trusted input at all, from outside the audience, on a vhost
-		// an operator holds UNDER_ATTACK, gets no clearance yet. The 403
+		// with no trusted input at all, on a vhost UNDER_ATTACK (under an
+		// operator override from any client; on the automatic entry, auto
+		// mode, only from outside the audience), gets no clearance yet. The 403
 		// carries the confirm token, and the page shows a Continue button
 		// whose click re-posts this solve with it. Never a reject (D5b): the
 		// click passes absent a certain tell, which Rung 1 rejected above.

@@ -21,6 +21,24 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Changed
+- **`attack on` now shows the confirm step's Continue button to everyone with
+  no input, Greece and Cyprus included.** Under an operator's override the
+  country plays no part any more: farms solve from Greek residential
+  addresses too, and a country that exempts is a door any proxy pool can use.
+  A visitor who moved the mouse, touched or typed still never sees the button.
+  This is most of a site's own visitors: on the week measured for the
+  targeted challenges, 85 % of Greek visitors' solves had no input (the
+  page needs no click: a phone whose page finishes before any touch, for
+  example). So while `attack on` holds,
+  most of them click once more. That includes a cPanel tenant's own
+  override on their site (up to 24 h).
+  Each no-input Greek visitor now makes two verify requests, so a busy
+  shared mobile address reaches the verify rate limit sooner while a vhost
+  is under attack. The `v2_confirm_shadow=key_only` reading now covers Greek
+  solves too, so its counts before and after this change do not compare.
+  `CHALLENGE_V2_CONFIRM_AUDIENCE` (default GR,CY) now applies only to the
+  detector's automatic entry (`CHALLENGE_V2_CONFIRM = auto`) and to the
+  confirm fallback.
 - **WAF rule 319 (obfuscated `UNION ALL/DISTINCT SELECT`) now blocks (403)**
   instead of challenge_v2. A 7-day read of the 8 nodes: 449 hits from 438
   IPs, all sqlmap from a residential-proxy SQLi scanner, no false positive.
