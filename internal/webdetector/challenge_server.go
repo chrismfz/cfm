@@ -1135,8 +1135,11 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		solve.pxKey, solve.pxClient, solve.pxKeyOK = pixelRequestKey(r)
 		solve.pxBrowser, solve.pxBrowserOK = pixelBrowserKey(r)
 		// The page signature its resources carry (res_pg=,
-		// challenge_v2_pagetok.go): the token was verified above.
-		solve.pageSig = trapSigOfToken(tok)
+		// challenge_v2_pagetok.go), from the CANONICAL token: verifyToken
+		// compares decoded bytes, and a token re-encoded with its last
+		// character's unused bits flipped verifies too, which would give
+		// another signature and blank res_pg.
+		solve.pageSig = trapSigOfToken(issueToken(ip.String(), r.UserAgent(), c.Value))
 		// Network identity, once, before the gate below — so a rejected solve
 		// carries it too. Never blocks verify: country/ASN are a live mmdb
 		// read, only the PTR is cached-or-async.

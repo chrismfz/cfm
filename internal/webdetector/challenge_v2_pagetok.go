@@ -35,10 +35,11 @@ import (
 //   - 1: fetched with this page's signature from this client (ipkey.Client,
 //     as the pixel: an IPv6 client is its /64);
 //   - x: fetched with this page's signature from ANOTHER client, and none
-//     from this one since (the tracker keeps the latest fetcher). Only this
-//     page's HTML holds the signature, so another client had the page's
-//     bytes: the same browser over another exit, or another machine handed
-//     the page. A person whose page and stylesheet went over different
+//     from this one since (the tracker keeps the latest fetcher). Only the
+//     pages served to this browser at this address (every tab shares the
+//     signature while the cookie lives) hold it, so another client had
+//     those bytes: the same browser over another exit, or another machine
+//     handed the page. A person whose page and stylesheet went over different
 //     networks (another address family over HTTP/1.1, a network change in
 //     the second between them, a load-balanced corporate or privacy egress)
 //     reads x too, so never alone (D5b);
@@ -77,7 +78,17 @@ import (
 // (as the traps' HONEST LIMITS say), so a bound fetch says the page's bytes
 // reached that client, never who the client is. A farm can blank all of
 // this by fetching every resource from the solving address with the cookie,
-// or none.
+// or none. orph is UNAUTHENTICATED and cheap to forge for any vhost: five
+// addresses (or five IPv6 /64s) asking for /__cfm_verify?c=1 with its Host
+// are enough (nop needs no signature, and a random well-formed p= reads
+// othertok); it must not become a qualifier unless orphans are bound to
+// signatures the daemon served. People make orphans too: a challenge page a
+// CDN cached against the origin's no-store (edge_health Check F) hands one
+// visitor's signature to everyone (othertok from all of them, and x for
+// that visitor); a hidden tab made visible past the cookie's 300 s fetches
+// its image and font with no cookie (nocookie); a dual-stack visitor over
+// HTTP/1.1 or HTTP/3 can fetch the stylesheet over the other address
+// family (othertok).
 
 const (
 	// resPageKey is the page signature's query key on a resource URL

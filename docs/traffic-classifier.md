@@ -1881,7 +1881,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       the edge's lines of the daemon's own 200s are left out of the engine's
       counts like the pixel's (`isResourceLine`; the stylesheet's line takes
       any body up to its length, for an operator's gzip) and out of the
-      challenge access log. Last within the humanity suffix (after `would_confirm=`;
+      challenge access log. Last within the humanity suffix but for `res_pg=` (after `would_confirm=`;
       on the solved line the geo, `src=` and `scope=` fields follow).
     - `res_pg=<css><bg><font>` and `res_orphan=` (2026-12-01, N1 and N2 of
       the master plan's queue, `challenge_v2_pagetok.go`). The stylesheet
@@ -1910,7 +1910,15 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       search engine's renderer that fetches sub-resources from other
       addresses makes orphans too, so `orph` is recorded context like `dc`
       and the arming proposal's suspect-vhost test stays auto or farm until a
-      read says otherwise. A farm can blank all of it by fetching every
+      read says otherwise. `orph` is also unauthenticated and cheap to forge
+      for any vhost (five addresses asking for the stylesheet with its Host),
+      so it must not become a qualifier unless orphans are bound to
+      signatures the daemon served. People make orphans too: a challenge
+      page a CDN cached (one visitor's signature handed to everyone), a
+      hidden tab made visible past the cookie's 300 s (`nocookie` image and
+      font), a dual-stack visitor over HTTP/1.1 or HTTP/3 (`othertok`).
+      `res_pg=` is read from the canonical token (a re-encoded token with its
+      unused low bits flipped verifies too). A farm can blank all of it by fetching every
       resource from the solving address with the cookie, or none.
 
   The page strings are re-bounded and charset-checked at the parse choke

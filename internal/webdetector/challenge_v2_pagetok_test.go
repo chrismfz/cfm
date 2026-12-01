@@ -325,9 +325,20 @@ func TestVerify_PageSignatureRenderedPage(t *testing.T) {
 	if resp := postVerifyCookie(t, base, verifyPath, ip, host, pixelTestUA, body, cookie, nil); resp.StatusCode >= 400 {
 		t.Fatalf("verify: %d", resp.StatusCode)
 	}
+	// A token re-encoded with the last character's unused bits flipped
+	// verifies too; res_pg is read from the canonical one.
+	tok := issueToken(ip, pixelTestUA, cookie)
+	const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	variant := tok[:len(tok)-1] + string(alpha[strings.IndexByte(alpha, tok[len(tok)-1])^1])
+	if variant == tok || !verifyToken(variant, ip, pixelTestUA, cookie) {
+		t.Fatal("the test's variant token does not verify")
+	}
+	if resp := postVerifyCookie(t, base, verifyPath, ip, host, pixelTestUA, body, cookie, map[string]string{"X-CFM-Token": variant}); resp.StatusCode >= 400 {
+		t.Fatalf("variant verify: %d", resp.StatusCode)
+	}
 	capt.mu.Lock()
 	defer capt.mu.Unlock()
-	if len(capt.solved) != 2 || capt.solved[0].ResPg != "100" || capt.solved[1].ResPg != "x00" {
+	if len(capt.solved) != 3 || capt.solved[0].ResPg != "100" || capt.solved[1].ResPg != "x00" || capt.solved[2].ResPg != "x00" {
 		var got []string
 		for _, s := range capt.solved {
 			got = append(got, s.ResPg)

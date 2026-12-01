@@ -25,7 +25,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   that do not match their page are counted. Log-only.**
   - `res_pg=` on the solve line says whether the stylesheet, image and font
     were fetched with THIS page's signature from this address (`1`) or from
-    another address (`x`). Until now a fetch without our cookie was
+    another address (`x`; an IPv6 network counts as one address). Until now a fetch without our cookie was
     invisible: the farm on mail.mathematica.gr fetched nothing from the
     address that solved (`res=---`).
   - `res_orphan=` lines name a resource request not bound to its own page:
