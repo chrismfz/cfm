@@ -407,3 +407,32 @@ func TestObserveResources_ElsewhereEdges(t *testing.T) {
 		t.Fatalf("no browser key: res=%q", s.Res)
 	}
 }
+
+// resCSSSureMiss: set only when the css tracker was sure of the miss.
+func TestObserveResources_CSSSureMiss(t *testing.T) {
+	resetResourcesForTest()
+	t.Cleanup(resetResourcesForTest)
+	now := time.Now()
+	verify := pixelReq(http.MethodPost, "/__cfm_verify", "203.0.113.70", "c70")
+	serveResource(httptest.NewRecorder(), pixelReq(http.MethodGet, "/__cfm_verify?b=1", "203.0.113.70", "c70"), resBG)
+	serveResource(httptest.NewRecorder(), pixelReq(http.MethodGet, "/__cfm_verify?f=1", "203.0.113.70", "c70"), resFont)
+	mk := func() ChallengeSolve {
+		s := ChallengeSolve{HumanityScored: true}
+		s.pxKey, s.pxClient, s.pxKeyOK = pixelRequestKey(verify)
+		s.pxBrowser, s.pxBrowserOK = pixelBrowserKey(verify)
+		return s
+	}
+	body := parseHumanityBody([]byte(`{"v":1,"pxv":1,"rsw":0,"rsp":7}`))
+	s := mk()
+	s.observeResources(body, now)
+	if s.Res != "-11" || !s.resCSSSureMiss {
+		t.Fatalf("sure miss: res=%q sure=%v", s.Res, s.resCSSSureMiss)
+	}
+	// The client capped in the css tracker: unknown, not sure.
+	resTrackers[resCSS].capClient("203.0.113.70", now, pixelUnknownTTL())
+	s = mk()
+	s.observeResources(body, now)
+	if s.Res != "-11" || s.resCSSSureMiss {
+		t.Fatalf("capped: res=%q sure=%v", s.Res, s.resCSSSureMiss)
+	}
+}

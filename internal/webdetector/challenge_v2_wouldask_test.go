@@ -117,12 +117,19 @@ func TestWouldAskEdges(t *testing.T) {
 func TestWouldAskCSSAwayAndCtx(t *testing.T) {
 	zero := 0
 	noIn := &humanitySignals{PTR: &zero, TCH: &zero, KEY: &zero}
-	for res, want := range map[string]string{"-11": "res_css_away", "-1-": "res_css_away", "--1": "res_css_away", "---": "", "111": "", "0--": "", "": ""} {
-		s := ChallengeSolve{Scope: "web", HumanityScored: true, Res: res}
+	for res, want := range map[string]string{"-11": "res_css_away", "-1-": "res_css_away", "--1": "res_css_away", "---": "", "111": "", "0--": "", "-00": "", "-0-": "", "x11": "res_x", "": ""} {
+		s := ChallengeSolve{Scope: "web", HumanityScored: true, Res: res, resCSSSureMiss: true}
 		s.observeWouldAsk(noIn, true)
 		if s.WouldAsk != want {
 			t.Errorf("res %q: %q, want %q", res, s.WouldAsk, want)
 		}
+	}
+	// A '-' the tracker was not sure of (its cap, budget or the restart
+	// gate) never fires.
+	unsure := ChallengeSolve{Scope: "web", HumanityScored: true, Res: "-11"}
+	unsure.observeWouldAsk(noIn, true)
+	if unsure.WouldAsk != "" {
+		t.Errorf("unsure css miss: %q", unsure.WouldAsk)
 	}
 	// Context: an automatic vhost challenge, a solver-farm mark, a high
 	// datacenter share; written even with no member.
@@ -136,6 +143,11 @@ func TestWouldAskCSSAwayAndCtx(t *testing.T) {
 	if s.WouldAsk != "" || s.AskCtx != "auto+farm+dc" || !strings.HasSuffix(s.ShadowScoreSuffix(), " ask_ctx=auto+farm+dc") {
 		t.Fatalf("ctx: ask=%q ctx=%q suffix=%q", s.WouldAsk, s.AskCtx, s.ShadowScoreSuffix())
 	}
+	up := ChallengeSolve{Scope: "web", HumanityScored: true, Host: "other.gr", Src: []string{"vhost:uniqpaths_short"}}
+	up.observeWouldAsk(noIn, true)
+	if up.AskCtx != "auto" {
+		t.Fatalf("uniqpaths_short ctx %q", up.AskCtx)
+	}
 	low := ChallengeSolve{Scope: "web", HumanityScored: true, Host: "low.gr", Src: []string{"vhost:manual"}}
 	low.observeWouldAsk(noIn, true)
 	if low.AskCtx != "" {
@@ -147,5 +159,36 @@ func TestWouldAskCSSAwayAndCtx(t *testing.T) {
 	in.observeWouldAsk(&humanitySignals{PTR: &one}, true)
 	if in.AskCtx != "" {
 		t.Fatalf("ctx on a solve with input: %q", in.AskCtx)
+	}
+}
+
+// Each ctx member on its own, the dc threshold edge, and the render order of
+// the members and ask_ctx.
+func TestWouldAskCtxMembers(t *testing.T) {
+	zero := 0
+	noIn := &humanitySignals{PTR: &zero, TCH: &zero, KEY: &zero}
+	ResetSolverFarmMarks()
+	ResetDCFracShadowMarks()
+	t.Cleanup(func() { ResetSolverFarmMarks(); ResetDCFracShadowMarks() })
+	MarkSolverFarm("farm-only.gr", time.Hour)
+	MarkDCFracShadowBulk(map[string]int{"dc50.gr": 50, "dc49.gr": 49}, time.Hour)
+	for host, want := range map[string]string{"farm-only.gr": "farm", "dc50.gr": "dc", "dc49.gr": ""} {
+		s := ChallengeSolve{Scope: "web", HumanityScored: true, Host: host}
+		s.observeWouldAsk(noIn, true)
+		if s.AskCtx != want {
+			t.Errorf("%s: ctx %q, want %q", host, s.AskCtx, want)
+		}
+	}
+	// Order: res_x, res_css_away, hs_mid, then ask_ctx.
+	s := ChallengeSolve{Scope: "web", HumanityScored: true, HumanityScore: 30, Res: "-x1", resCSSSureMiss: true,
+		Host: "calm.gr", Src: []string{"vhost:suspicious_vhost"}}
+	s.observeWouldAsk(noIn, true)
+	if got := s.ShadowScoreSuffix(); got != " would_ask=res_x+res_css_away+hs_mid ask_ctx=auto" {
+		t.Fatalf("suffix %q", got)
+	}
+	// A reject clears both.
+	s.observeWouldAsk(noIn, false)
+	if s.WouldAsk != "" || s.AskCtx != "" {
+		t.Fatalf("reject kept %q %q", s.WouldAsk, s.AskCtx)
 	}
 }

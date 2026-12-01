@@ -1801,10 +1801,15 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       makes the VHOST suspect (an automatic vhost challenge in `src=`, a
       solver-farm mark, an unverified-datacenter share >= 50 % from Signal H,
       as context only), written on every such pass. The rule proposed for
-      arming: a suspect vhost (`ask_ctx`) and at least one member, never the
-      country. The orion read of 2026-12-01 (13:33 onwards, passing solves):
-      a member on 70 % of farm passes (36 % with two or more), on 1 of 31
-      people with real input and on none of 55 others with input. Left out: a
+      arming: a suspect vhost (`ask_ctx` auto or farm; `dc` is recorded
+      context and never qualifies a vhost alone, a datacenter share is never
+      an enforcement input) and at least one member, never the country. The
+      orion read of 2026-12-01 (13:33 onwards, passing solves, the members
+      recomputed on every solve, since the line is never written on one
+      with input): a member on 70 % of farm passes (36 % with two or more),
+      on 1 of 31 people with real input and on none of 55 others with
+      input. `res_css_away` counts only a miss the tracker was sure of
+      (never under its cap, budget or the restart gate). Left out: a
       crawler-looking PTR (not Meta's .fbsv.net proxies, which carry in-app
       browsers too), a waived or confirmed solve. Shadow only: the
       button is not shown because of it. Blind spot: a vhost where the

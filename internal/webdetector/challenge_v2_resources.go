@@ -172,7 +172,8 @@ func (s *ChallengeSolve) observeResources(sig *humanitySignals, now time.Time) {
 		// its way or not yet asked for (rsw): a missing fetch is then
 		// unknown, never 0, as px reads a load the page saw.
 		pageSaw := (sig.RSP != nil && *sig.RSP&(1<<i) != 0) || (sig.RSW != nil && *sig.RSW&(1<<i) != 0)
-		switch got, known := resTrackers[i].fetched(s.pxKey, s.pxClient, now); {
+		got, known := resTrackers[i].fetched(s.pxKey, s.pxClient, now)
+		switch {
 		case got:
 			b[i] = '1'
 		case s.elsewhere(i, now):
@@ -181,6 +182,12 @@ func (s *ChallengeSolve) observeResources(sig *humanitySignals, now time.Time) {
 			b[i] = '0'
 		default:
 			b[i] = '-'
+		}
+		// A SURE miss (the tracker knows this browser key fetched nothing,
+		// past the restart gate; never under its cap or budget, which read
+		// unknown): would_ask's res_css_away reads it for the stylesheet.
+		if i == resCSS {
+			s.resCSSSureMiss = !got && known && !restartUnsure && b[i] == '-'
 		}
 	}
 	s.Res = string(b[:])

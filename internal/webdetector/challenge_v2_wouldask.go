@@ -27,8 +27,10 @@ import (
 // VHOST suspect, written on every such no-input pass whether or not a member
 // fired, so a read sees the cost on those vhosts too. The rule proposed for
 // arming (2026-12-01, after the orion read: 70 % of farm passes with a
-// member, 1 of 31 people with input) is: a suspect vhost (ask_ctx) and at
-// least one member, never the country.
+// member, 1 of 31 people with real input, a recomputation outside this
+// field since it is never written on a solve with input) is: a suspect
+// vhost (ask_ctx auto or farm; dc alone never) and at least one member,
+// never the country.
 // Never written on a solve with input, a waived good bot or a client whose
 // PTR has a good-bot suffix (looksLikeGoodBotPTR, verified or not: the step
 // would exempt a verified crawler, and a read must not count one; anyone
@@ -59,10 +61,13 @@ var wouldAskMembers = []struct {
 	// A resource this browser fetched from another client (res= x).
 	{"res_x", func(s *ChallengeSolve) bool { return strings.Contains(s.Res, "x") }},
 	// The stylesheet unseen from this browser while the image or the font
-	// it declares came from it (res= -11, -1-, --1): the stylesheet was
+	// it declares came from it (res= -11, -1-, --1, only when the tracker
+	// was SURE of the miss: never under its per-client cap or budget, nor
+	// the restart gate, which read '-' for anyone): the stylesheet was
 	// applied, so it was fetched, but not by this browser key (the
 	// 2026-12-01 farm: through another exit and without our cookie; 3 858
-	// rigel farm rows, no person with input).
+	// rigel farm rows, no person with input). A tenant's service worker
+	// serving the stylesheet from its own cache reads the same.
 	{"res_css_away", resCSSAway},
 	// A humanity score from 1 to below the fail score: the scorer saw
 	// something, short of a reject.
@@ -75,22 +80,28 @@ var wouldAskMembers = []struct {
 // resCSSAway reports res= with the stylesheet unknown and the image or the
 // font fetched here.
 func resCSSAway(s *ChallengeSolve) bool {
-	return len(s.Res) == resKinds && s.Res[resCSS] == '-' && (s.Res[resBG] == '1' || s.Res[resFont] == '1')
+	return s.resCSSSureMiss && len(s.Res) == resKinds && s.Res[resCSS] == '-' && (s.Res[resBG] == '1' || s.Res[resFont] == '1')
 }
 
-// wouldAskCtx is the vhost-level context an automatic confirm step would
-// gate on (ask_ctx=, render order), read at verify: the vhost's challenge
-// came from an automatic detector (src vhost:suspicious_vhost or
-// vhost:uniqpaths_short), the solver-farm detector currently marks it
-// (IsSolverFarm), or Signal H sees >= wouldAskDCPct % unverified-datacenter
-// traffic on it (DCFracShadowPercent: shadow, recorded here as context
-// only; a datacenter share alone never drives a decision).
+// wouldAskCtx is the vhost-level context (ask_ctx=, render order), read at
+// verify: auto, the vhost's challenge came from an automatic detector (src=
+// vhost:suspicious_vhost or vhost:uniqpaths_short; a manual arm or the
+// config list relabels the entry's sticky reason, so a hand-armed vhost
+// reads no auto, and under_attack / vhost_config are an operator's, not a
+// detector's, and under attack the confirm step already asks: the blind
+// spot above); farm, the solver-farm detector currently marks it
+// (IsSolverFarm); dc, Signal H sees >= wouldAskDCPct % unverified-datacenter
+// traffic on it (DCFracShadowPercent). dc is RECORDED context only: a
+// datacenter share never qualifies a vhost on its own (it is never an
+// enforcement input); the arming proposal's suspect-vhost test is auto or
+// farm. Marks are keyed on the exact host (a www. alias and its apex are
+// two hosts), as the API decorations are.
 const wouldAskDCPct = 50
 
 func (s *ChallengeSolve) wouldAskCtx() string {
 	var ctx []string
 	for _, src := range s.Src {
-		if src == "vhost:suspicious_vhost" || src == "vhost:uniqpaths_short" {
+		if src == srcVhost+":"+autoV2SuspiciousVhost || src == srcVhost+":"+autoV2UniqPathsShort {
 			ctx = append(ctx, "auto")
 			break
 		}
