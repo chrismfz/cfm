@@ -1717,7 +1717,7 @@ do
   -- Spot-check that representative rules did land at challenge_v2 (guards a
   -- snapshot that somehow reports nothing at "challenge" for the wrong reason).
   local must_be_challenge_v2 = {
-    "rule_xss", "rule_ip_host", "rule_sqli_union_variant", "rule_proxy_header_sqli",
+    "rule_xss", "rule_ip_host", "rule_proxy_header_sqli",
     "rule_debug_toggles", "rule_header_flood", "rule_ssrf",
     "rule_ctrl_chars", "rule_serialize", "rule_c2_tunnel", "rule_auth_burst",
     "rule_php_webshell_body", "rule_cmd_params", "rule_cmd_payload", "rule_bad_ua",
@@ -1740,6 +1740,7 @@ do
     "rule_xmlrpc_multicall",
     "rule_xmlrpc_pingback",
     "rule_xmlrpc_post_burst",
+    "rule_sqli_union_variant",  -- challenge_v2→block 2026-12-01 (sqlmap UNION ALL from the residential-proxy scanner, 0 FP), ban held
   }
   for _, name in ipairs(must_be_block) do
     check(snap[name] == "block",

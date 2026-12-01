@@ -78,7 +78,12 @@ var wafRuleIDs = []WAFRule{
 	// 3xx injection
 	{ID: 301, Name: "rule_sqli", ReasonFamily: "WAF_SQLI", DefaultMode: "block"},
 	{ID: 309, Name: "rule_sqli_blind_lexical", ReasonFamily: "WAF_SQLI_LEXICAL", DefaultMode: "block"},
-	{ID: 319, Name: "rule_sqli_union_variant", ReasonFamily: "WAF_SQLI_UNION_VARIANT", DefaultMode: "challenge_v2"},
+	// 319: UNION variants 301's adjacent `union select` misses. Block since
+	// 2026-12-01 (449 hits / 438 IPs in 7 days, the residential-proxy sqlmap
+	// scanner 301/309 also catch, 0 FP); its ban is held: the scanner's IPs are
+	// Greek homes making one request each, so the 403 does the work. Held per
+	// rule, so cfm_waf.lua runs it late with the other held rules.
+	{ID: 319, Name: "rule_sqli_union_variant", ReasonFamily: "WAF_SQLI_UNION_VARIANT", DefaultMode: "block", HoldAutoblock: true},
 	{ID: 318, Name: "rule_superglobal_override", ReasonFamily: "WAF_SUPERGLOBAL", DefaultMode: "challenge_v2"},
 	{ID: 302, Name: "rule_xss", ReasonFamily: "WAF_XSS", DefaultMode: "challenge_v2"},
 	// Explicit XSS markup in a POST body (a tag with an event handler, an
