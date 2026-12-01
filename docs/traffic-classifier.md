@@ -1883,6 +1883,15 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       any body up to its length, for an operator's gzip) and out of the
       challenge access log. Last within the humanity suffix but for `res_pg=` (after `would_confirm=`;
       on the solved line the geo, `src=` and `scope=` fields follow).
+    - `ref=<8 chars>` (2026-12-01, `challenge_ref.go`): the page's
+      reference, the first 8 characters of its signature, printed in the
+      page's footer (`Ref: <id> · <vhost> · <UTC minute>`, the vhost and
+      never the node's name; no visitor IP) so a stuck visitor can quote it.
+      The last key=value field of the solved (before the legacy ` - (AS…)`
+      tail), `v2_reject`, `v2_confirm`, `verify_reject` (the page's
+      `X-CFM-Ref` header, else the cookie's own signature), `trap=` and
+      `res_orphan=` lines. It labels and never authenticates (a client can
+      send any well-formed one); log lines only.
     - `res_pg=<css><bg><font>` and `res_orphan=` (2026-12-01, N1 and N2 of
       the master plan's queue, `challenge_v2_pagetok.go`). The stylesheet
       link carries the page's signature (`?c=1&p=<sig>`, the traps'

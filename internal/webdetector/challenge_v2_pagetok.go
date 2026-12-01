@@ -123,18 +123,7 @@ var resPageSigLen = base64.RawURLEncoding.EncodedLen(trapSigBytes)
 
 // resPageSigOK reports a well-formed page signature: its exact length and
 // the base64url alphabet, so it is safe to echo into the stylesheet.
-func resPageSigOK(p string) bool {
-	if len(p) != resPageSigLen {
-		return false
-	}
-	for i := 0; i < len(p); i++ {
-		c := p[i]
-		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
-			return false
-		}
-	}
-	return true
-}
+func resPageSigOK(p string) bool { return b64urlOfLen(p, resPageSigLen) }
 
 // resPageSig is a resource request's page signature, when it carries a
 // well-formed one.
@@ -338,7 +327,7 @@ func notePageResource(r *http.Request, kind int, addr string, now time.Time) (p 
 	}
 	if resOrphanLogOnce.putIfAbsent(key+"|"+logHost+"|"+why, struct{}{}, now) {
 		fp, _ := tlsfp.Parse(r.Header.Get(tlsFingerprintHeader))
-		resOrphanLog(resOrphanLine(why, kind, addr, logHost, fp.ID, r.UserAgent()))
+		resOrphanLog(resOrphanLine(why, kind, addr, logHost, fp.ID, r.UserAgent()) + refSuffix(pageRef(p)))
 	}
 	return p, hasP
 }

@@ -1323,9 +1323,10 @@ func challengeV2AutoVhostArmed(kv KV) []string {
 // always ended with (s.LegacyGeoTail), kept byte-for-byte for tooling that
 // reads it. Both come from the same fields as the history row, so none of the
 // three can disagree — which a second lookup here, as this hook used to do,
-// could not promise. src= (the challenge provenance snapshot) and then scope=
-// sit right after the geo fields, as on the challenge server's own fallback
-// line (ChallengeSolve.SolvedLine); the legacy free-text tail stays last.
+// could not promise. src= (the challenge provenance snapshot), then scope=
+// and ref= (the page's reference, challenge_ref.go) sit right after the geo
+// fields, as on the challenge server's own fallback line
+// (ChallengeSolve.SolvedLine); the legacy free-text tail stays last.
 //
 // ms= stays the server-side verify time it has always been, so existing log
 // tooling keeps parsing. solve_ms= is the actually-meaningful number: issue →
@@ -1358,9 +1359,9 @@ func challengeSolvedLine(s webdet.ChallengeSolve, reason string, wafRuleID int) 
 	if ms, ok := s.SolveLatencyMS(); ok {
 		solveMS = strconv.FormatInt(ms, 10)
 	}
-	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=solved ms=%d solve_ms=%s diff=%d tls_fp=%s ua_family=%s ua=%q%s%s%s%s%s%s%s%s",
+	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=solved ms=%d solve_ms=%s diff=%d tls_fp=%s ua_family=%s ua=%q%s%s%s%s%s%s%s%s%s",
 		s.IP, s.Host, webdet.LogURI(s.URI), s.VerifyMS, solveMS, s.Diff, s.TLSFingerprintOrDash(), s.UAFamilyOrDash(), s.UA,
-		s.HumanitySuffix(), uaBad, reasonPart, ridPart, s.GeoSuffix(), s.SrcSuffix(), s.ScopeSuffix(), s.LegacyGeoTail())
+		s.HumanitySuffix(), uaBad, reasonPart, ridPart, s.GeoSuffix(), s.SrcSuffix(), s.ScopeSuffix(), s.RefSuffix(), s.LegacyGeoTail())
 }
 
 // readPathListFile reads a MALPATH_FILE / CHALLENGE_PATHS_FILE list: one entry

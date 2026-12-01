@@ -513,7 +513,7 @@ func TestPixelReadings_WiringAndBounds(t *testing.T) {
 // matches the page's source text on purpose: a reformat of those two lines
 // must re-check that nothing runs between the solve and the POST.
 func TestChallengePage_NoPixelWaitBeforeThePost(t *testing.T) {
-	page := fmt.Sprintf(challengeHTML(), "h.example", `"t"`, `"p"`, `"/"`, 1, trapPageHTML("SIG"), resCSSLinkURL("SIG"))
+	page := fmt.Sprintf(challengeHTML(), "h.example", `<div id="cfm-ref"></div>`, `"t"`, `"p"`, `"/"`, 1, trapPageHTML("SIG"), resCSSLinkURL("SIG"))
 	if !strings.Contains(page, "var sol = await solvePow();\n      send(sol, '', false);") {
 		t.Fatal("something now runs between the solve and the POST")
 	}

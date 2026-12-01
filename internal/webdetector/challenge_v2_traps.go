@@ -184,7 +184,8 @@ func serveTrap(w http.ResponseWriter, r *http.Request) {
 	if kind, bound, ok := trapHit(r, addr.String()); ok &&
 		trapLogOnce.putIfAbsent(firewall.CountKey(addr.String())+"|"+kind+"|"+strconv.FormatBool(bound), struct{}{}, now) {
 		fp, _ := tlsfp.Parse(r.Header.Get(tlsFingerprintHeader))
-		trapLog(trapLine(kind, bound, addr.String(), trustedForwardedHost(r), fp.ID, r.UserAgent()))
+		trapLog(trapLine(kind, bound, addr.String(), trustedForwardedHost(r), fp.ID, r.UserAgent()) +
+			refSuffix(pageRef(r.URL.Query().Get(trapSigKey))))
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
