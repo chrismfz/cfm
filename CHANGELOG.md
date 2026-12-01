@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.01
+
 ### Changed
 - **WAF rule 612 (a "browser" with no Sec-Fetch and no Accept-Language) logs
   one line per IP and tag an hour**, not one a minute. It wrote ~375 000
@@ -59,8 +63,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   keeps the request body. A false positive can now be traced to the site's
   setting that produced it (dryator.gr: a pasted `<link>` tag in a theme
   font field).
-
-## 2026.12.01
 
 ### Added
 - **`v2_clk=` on a solve that passed the confirm step: how the button was
