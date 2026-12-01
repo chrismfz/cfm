@@ -203,6 +203,8 @@ local CFG = {
   -- only ever escalates the tell proper (NO_FETCH_META_NO_ACCEPT_LANG), never
   -- the in-app pool. logonly-only for burn-in — promote past logonly only after
   -- watching waf_activity per tag, never on "no real browser trips it" alone.
+  -- Since 2026-12-01 a logonly hit is pushed once an hour per (ip, tag)
+  -- (PUSH_COOLDOWN_FAMILY), so waf_activity counts IP-hours, not requests.
   rule_fetch_metadata_missing = "logonly",
 
   -- [top-8]  Proxy header integrity
@@ -3324,8 +3326,14 @@ local PUSH_KEY_KEEPS_TAG = {
 -- population, and drops most of the volume. Applied to the logonly tier only:
 -- an operator who promotes the rule gets the normal window, or its ban and
 -- rung mark would lapse while the client kept hitting.
+-- Rule 612 the same (2026-12-01): ~375 k lines a week on 8 nodes from ~15 k
+-- IPs, the same address back every few minutes (a scraper walking a forum
+-- ~50 times an hour, a comment spammer, an uptime poller). Nothing reads the
+-- per-hit rows (the challenge-score seed it was built for was dropped
+-- 2026-09-29); an hour per (ip, tag) keeps which clients and which tag.
 local PUSH_COOLDOWN_FAMILY = {
   WAF_CART_CRAWL = 3600,
+  WAF_FETCH_METADATA = 3600,
 }
 
 -- also_rule_ids: the distinct waf_rule_ids in a check()'s `hits` other than
@@ -3383,10 +3391,10 @@ function _M.should_push(shdict, ip, reason, action, rule_id)
     -- Families whose tags are a FIXED, small set of categories that are meant to
     -- be compared against each other (not a volatile per-hit score/tag) keep the
     -- tag in the key: WAF_FETCH_METADATA's NO_FETCH_META_NO_ACCEPT_LANG vs
-    -- NO_FETCH_META_IN_APP (and NO_FETCH_META_GFE) are populations whose per-tag counts decide the
-    -- in-app challenge-score weight, and they share CGNAT mobile IPs — a
-    -- family-keyed window would drop whichever tag fires second per IP per
-    -- minute and bias exactly that comparison. Safe here because the family is
+    -- NO_FETCH_META_IN_APP (and NO_FETCH_META_GFE) are populations read apart
+    -- (the in-app pool is a real person's), and they share CGNAT mobile IPs — a
+    -- family-keyed window would drop whichever tag fires second per IP in the
+    -- window and bias exactly that comparison. Safe here because the family is
     -- logonly-only (no block rule, no autoblock feed) and has three tags, so a
     -- per-IP flood still collapses to at most three pushes per window.
     key_reason = (reason and reason:match("^[^:]+:[^:]+")) or fam

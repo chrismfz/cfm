@@ -183,6 +183,13 @@ do
   check(adds["wafpush|WAF_SQLI#301|block|1.2.3.4"] == 60, "other families keep 60 s")
   check(waf.should_push(fake, "1.2.3.4", "WAF_CART_CRAWL:CRAWLER", "block", 530) == true, "530 at block: own key")
   check(adds["wafpush|WAF_CART_CRAWL:CRAWLER#530|block|1.2.3.4"] == 60, "530 promoted keeps the 60 s window")
+  -- 612 (2026-12-01): an hour per (ip, tag) at logonly, 60 s once promoted
+  check(waf.should_push(fake, "1.2.3.4", "WAF_FETCH_METADATA:NO_FETCH_META_NO_ACCEPT_LANG", "logonly", 612) == true, "612 pushes")
+  check(adds["wafpush|WAF_FETCH_METADATA:NO_FETCH_META_NO_ACCEPT_LANG|logonly|1.2.3.4"] == 3600, "612 window is an hour")
+  check(waf.should_push(fake, "1.2.3.4", "WAF_FETCH_METADATA:NO_FETCH_META_NO_ACCEPT_LANG", "logonly", 612) == false, "612: second push in the window")
+  check(waf.should_push(fake, "1.2.3.4", "WAF_FETCH_METADATA:NO_FETCH_META_IN_APP", "logonly", 612) == true, "612: another tag pushes")
+  check(waf.should_push(fake, "1.2.3.4", "WAF_FETCH_METADATA:NO_FETCH_META_NO_ACCEPT_LANG", "challenge_v2", 612) == true, "612 promoted: own key")
+  check(adds["wafpush|WAF_FETCH_METADATA:NO_FETCH_META_NO_ACCEPT_LANG|challenge_v2|1.2.3.4"] == 60, "612 promoted keeps the 60 s window")
 end
 
 -- ── Order: 612 keeps the headline when both match (its burn-in population) ─

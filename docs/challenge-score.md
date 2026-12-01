@@ -298,6 +298,8 @@ logs.
       `rule=WAF_FETCH_METADATA`; `waf_fp_hunt` is panel-WAF-only), un-armed in
       `waf_security` (no edge-block rule), placed LAST so it never masks a stronger
       reason. Stateless, no `ngx.shared`. Feeds the score later via the seed map.
+      (That seed was dropped 2026-09-29; 612 stays as evidence, pushed once an
+      hour per (ip, tag) since 2026-12-01: abuse-defense-master-plan.md §2 row 7.)
     - **B2 — DONE (post-clearance nav-cadence shadow, `cfm_pcw`).** `cfm.lua` Step 2b
       calls `cfm_pcw.observe` for each CLEARED request: it counts a cleared
       identity's **top-level** navigations (GET|HEAD document loads —
