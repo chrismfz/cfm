@@ -3013,10 +3013,12 @@ func challengeHTML() string {
     // here would land in solve_ms and move the score's fast tell. A later
     // load or error (a confirm re-post) overwrites it.
     try { if (window.cfmPx && !HS.pxs) HS.pxs = 3; } catch (e) {}
-    // The resources (challenge_v2_resources.go): which of them this page
-    // saw requested at all (Resource Timing; a cache hit or a request still
-    // on its way counts), rsp bits css 1, bg 2, font 4. The daemon reads a
-    // missing fetch the page saw as unknown, never 0. No wait.
+    // The resources (challenge_v2_resources.go): rsp, which of them this
+    // page saw completed (Resource Timing: a cache or service-worker answer
+    // counts), bits css 1, bg 2, font 4; rsw, which could still be on their
+    // way or not yet asked for (the stylesheet not loaded yet, a hidden page
+    // that does no layout, the font still loading), same bits. The daemon
+    // reads a missing fetch in either as unknown, never 0. No wait.
     try {
       var rs = 0, re = performance.getEntriesByType('resource');
       for (var ri = 0; ri < re.length; ri++) {
@@ -3026,6 +3028,17 @@ func challengeHTML() string {
         if (rn.indexOf('/__cfm_verify?f=1') >= 0) rs |= 4;
       }
       HS.rsp = rs;
+    } catch (e) {}
+    try {
+      var rw = 0;
+      if (!window.cfmCss) rw |= 7;
+      if (document.visibilityState === 'hidden') rw |= 6;
+      if (document.fonts && typeof document.fonts.forEach === 'function') {
+        document.fonts.forEach(function (f) {
+          if (String(f.family).replace(/["']/g, '') === 'cfmr' && (f.status === 'unloaded' || f.status === 'loading')) rw |= 4;
+        });
+      }
+      HS.rsw = rw;
     } catch (e) {}
     try { return JSON.stringify(HS); } catch (e) { return ""; }
   }
@@ -3271,8 +3284,8 @@ func challengeHTML() string {
   })();
 })();
 </script>
-  <link rel="stylesheet" href="/__cfm_verify?c=1" />
   %s
+  <link rel="stylesheet" href="/__cfm_verify?c=1" onload="window.cfmCss=1" onerror="window.cfmCss=2" />
 </body>
 </html>`
 }

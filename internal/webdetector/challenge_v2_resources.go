@@ -35,15 +35,19 @@ import (
 // humanity suffix (after would_confirm=; on the solved line the geo, src= and
 // scope= fields follow), one character each: 1 the daemon saw this browser
 // fetch it (keyed like the pixel: cfm_chal, UA, client), 0 it knows it did
-// not and the page saw no request for it either, - unknown (the tracker's
-// cap or budget, the restart gate, or a request the page saw that never
-// reached the tracker: a cache or CDN answering it, another address family,
-// still on its way). The page's view is rsp (Resource Timing): it can only
-// turn a 0 into -, never make a 1. It is written only when the page reports
-// the pixel (pxv), whose page carries the resources too. A 0 can still be a
-// race the page did not see yet (a resource not requested by the POST of a
-// fast PoW: the stylesheet comes after the script, the image and the font
-// after it). Each kind has its
+// not and the page neither saw it complete nor could it still be coming, -
+// unknown (the tracker's cap or budget, the restart gate, or a page-side
+// case: a cache, service worker or CDN answering it, another address
+// family, a request still on its way or not yet asked for). The page's view is rsp (the
+// requests it saw complete, Resource Timing) and rsw (those that could
+// still be on their way or not yet asked for: the stylesheet not loaded
+// yet, a hidden page that does no layout, the font still loading); it can
+// only turn a 0 into -, never make a 1, so a signal-aware client can blank
+// its own reading (all -) but never fake a fetch. It is written only when
+// the page reports the pixel (pxv), whose page carries the resources too.
+// The stylesheet is the page's last element, after the script and the traps
+// (a browser that pauses the parser at a pending stylesheet must not hold
+// the trap block back). Each kind has its
 // own tracker (the pixel's type) and they share one per-client limit
 // (resRates, room for every kind of a page); over it a 429, and the
 // client's misses read unknown. The edge's lines of the daemon's own 200s
@@ -145,10 +149,11 @@ func (s *ChallengeSolve) observeResources(sig *humanitySignals, now time.Time) {
 	restartUnsure := now.Before(pixelSince.Add(pixelUnknownTTL()))
 	var b [resKinds]byte
 	for i := range resTrackers {
-		// The page saw this kind requested (rsp): a missing fetch is then
-		// unknown (a cache or CDN answered it, another address family, still
-		// on its way), never 0, as px reads a load the page saw.
-		pageSaw := sig.RSP != nil && *sig.RSP&(1<<i) != 0
+		// The page saw this kind completed (rsp: a cache, service worker or
+		// CDN answered it, another address family) or it could still be on
+		// its way or not yet asked for (rsw): a missing fetch is then
+		// unknown, never 0, as px reads a load the page saw.
+		pageSaw := (sig.RSP != nil && *sig.RSP&(1<<i) != 0) || (sig.RSW != nil && *sig.RSW&(1<<i) != 0)
 		switch got, known := resTrackers[i].fetched(s.pxKey, s.pxClient, now); {
 		case got:
 			b[i] = '1'
@@ -166,6 +171,9 @@ func (s *ChallengeSolve) observeResources(sig *humanitySignals, now time.Time) {
 // case-sensitive as the edge's location and isPixelURI), answered 200 with
 // that kind's body length. Read like isPixelLine: the engine leaves it out
 // of its counts; anything else on that URL is counted as a request.
+//
+// The stylesheet's line accepts any non-empty body up to its length: an
+// operator's gzip on text/css shrinks body_bytes_sent.
 func isResourceLine(method, uri string, status int, bytes int64) bool {
 	if method != http.MethodGet || status != http.StatusOK {
 		return false
@@ -177,6 +185,9 @@ func isResourceLine(method, uri string, status int, bytes int64) bool {
 	for k, key := range resQueryKeys {
 		if v.Has(key) {
 			_, body := resBody(k)
+			if k == resCSS {
+				return bytes > 0 && bytes <= int64(len(body))
+			}
 			return bytes == int64(len(body))
 		}
 	}

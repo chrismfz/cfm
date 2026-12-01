@@ -254,7 +254,8 @@ type humanitySignals struct {
 	// is speechSynthesis.getVoices()'s count at POST time. Scored by NOTHING.
 	PXV *int `json:"pxv"`
 	PXS *int `json:"pxs"` // the image as the page saw it at the POST: 1 loaded, 2 error, 3 still pending
-	RSP *int `json:"rsp"` // the resources the page saw requested (Resource Timing): bits css 1, bg 2, font 4 (challenge_v2_resources.go)
+	RSP *int `json:"rsp"` // the resources the page saw completed (Resource Timing): bits css 1, bg 2, font 4 (challenge_v2_resources.go)
+	RSW *int `json:"rsw"` // the resources that could still be on their way or not yet asked for, same bits
 	VC  *int `json:"vc"`
 	VL  *int `json:"vl"` // 1 once the voices list finished loading (voiceschanged, or a non-empty list)
 }

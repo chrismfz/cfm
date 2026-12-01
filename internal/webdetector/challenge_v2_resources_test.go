@@ -25,14 +25,16 @@ func TestResourceBodies(t *testing.T) {
 		}
 	}
 	page := challengeHTML()
-	link := `<link rel="stylesheet" href="/__cfm_verify?c=1" />`
-	// After the page script, never in <head>: a stylesheet before a script
-	// holds it (and the PoW, solve_ms) for a round trip.
-	if strings.Index(page, link) < strings.LastIndex(page, "</script>") || strings.Index(page, link) < strings.Index(page, "</head>") ||
+	link := `<link rel="stylesheet" href="/__cfm_verify?c=1" onload="window.cfmCss=1" onerror="window.cfmCss=2" />`
+	// The page's last element, after the script and the trap block: before
+	// the script it would hold the PoW and solve_ms for a round trip, and a
+	// browser that pauses the parser at a pending stylesheet must not hold
+	// the trap block back.
+	if !strings.Contains(page, "  %s\n  "+link+"\n</body>") ||
 		!strings.Contains(page, `<div class="cfm-r" aria-hidden="true"`) || !strings.Contains(page, `<span class="cfm-f"`) {
 		t.Fatal("the page does not carry the resources after its script")
 	}
-	if !strings.Contains(page, "HS.rsp = rs;") {
+	if !strings.Contains(page, "HS.rsp = rs;") || !strings.Contains(page, "HS.rsw = rw;") {
 		t.Fatal("the page does not report the resources it saw requested")
 	}
 }
@@ -111,8 +113,17 @@ func TestObserveResources(t *testing.T) {
 	if s.Res != "1-1" {
 		t.Fatalf("page saw the image: res=%q", s.Res)
 	}
-	if parseHumanityBody([]byte(`{"v":1,"rsp":8}`)).RSP != nil || parseHumanityBody([]byte(`{"v":1,"rsp":-1}`)).RSP != nil {
-		t.Fatal("an out-of-range rsp kept")
+	if parseHumanityBody([]byte(`{"v":1,"rsp":8}`)).RSP != nil || parseHumanityBody([]byte(`{"v":1,"rsp":-1}`)).RSP != nil ||
+		parseHumanityBody([]byte(`{"v":1,"rsw":8}`)).RSW != nil {
+		t.Fatal("an out-of-range rsp or rsw kept")
+	}
+	// What could still be on its way or not yet asked for (rsw: here the
+	// stylesheet not loaded yet, so all three) is unknown too, and a fetch
+	// stays 1.
+	s = ChallengeSolve{HumanityScored: true, pxKey: k, pxClient: ip, pxKeyOK: true}
+	s.observeResources(parseHumanityBody([]byte(`{"v":1,"pxv":1,"rsw":7}`)), now)
+	if s.Res != "1-1" {
+		t.Fatalf("page still waiting: res=%q", s.Res)
 	}
 	// No pixel report: no reading.
 	noReport := ChallengeSolve{HumanityScored: true, pxKey: k, pxClient: ip, pxKeyOK: true}
@@ -152,6 +163,9 @@ func TestIsResourceLine(t *testing.T) {
 		{"GET", "/__cfm_verify?b=1", 200, int64(len(resPNG)), true},
 		{"GET", "/__cfm_verify?f=1", 200, 0, true},
 		{"GET", "/__cfm_verify?b=1", 200, 99, false},
+		{"GET", "/__cfm_verify?c=1", 200, int64(len(resCSSBody)) - 20, true}, // an operator's gzip
+		{"GET", "/__cfm_verify?c=1", 200, 0, false},
+		{"GET", "/__cfm_verify?c=1", 200, int64(len(resCSSBody)) + 1, false},
 		{"GET", "/__cfm_verify?c=1", 429, int64(len(resCSSBody)), false},
 		{"HEAD", "/__cfm_verify?c=1", 200, 0, false},
 		{"GET", "/__CFM_VERIFY?c=1", 200, int64(len(resCSSBody)), false},
@@ -253,7 +267,7 @@ func TestBeaconKeyPrecedence(t *testing.T) {
 		}
 	}
 	if !isResourceLine("GET", "/__cfm_verify?b=1&c=1", 200, int64(len(resCSSBody))) ||
-		isResourceLine("GET", "/__cfm_verify?b=1&c=1", 200, int64(len(resPNG))) {
+		isResourceLine("GET", "/__cfm_verify?b=1&c=1", 200, 0) {
 		t.Fatal("the line matcher does not pick the routed kind")
 	}
 }

@@ -362,6 +362,9 @@ func (s *humanitySignals) sanitizeConsistency() {
 	if s.RSP != nil && (*s.RSP < 0 || *s.RSP > 1<<resKinds-1) {
 		s.RSP = nil
 	}
+	if s.RSW != nil && (*s.RSW < 0 || *s.RSW > 1<<resKinds-1) {
+		s.RSW = nil
+	}
 	if s.VC != nil && (*s.VC < 0 || *s.VC > voicesMax) {
 		s.VC = nil
 	}

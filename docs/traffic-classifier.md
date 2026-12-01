@@ -1789,19 +1789,23 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       no-input solves (`docs/abuse-defense-progress.md`).
     - `res=<css><bg><font>` (2026-12-01, `challenge_v2_resources.go`): three
       more sub-resources of different KINDS next to the pixel. An external
-      stylesheet linked at the END of the page, after its script
-      (`/__cfm_verify?c=1`; in `<head>` it would hold the script, the PoW and
-      `solve_ms` for a round trip), holding only a background image (`?b=1`,
+      stylesheet linked as the page's LAST element, after its script and the
+      trap block (`/__cfm_verify?c=1`; in `<head>` it would hold the script,
+      the PoW and `solve_ms` for a round trip, and a browser that pauses the
+      parser at a pending stylesheet must not hold the traps back), holding only a background image (`?b=1`,
       a 1x1 PNG on a 1x1 element) and a web font (`?f=1`, used by one
       invisible character; the answer is empty, so a browser logs a
       font-decode error in its console, nothing visible). The page is styled
       inline, so a blocked stylesheet changes nothing a person sees. One
       character per kind: `1` this browser fetched it (keyed like the pixel:
       `cfm_chal`, UA, client); `0` the tracker knows it did not AND the page
-      saw no request for it (`rsp`, the page's Resource Timing view, which
-      can only turn a `0` into `-`); `-` unknown (cap, budget, restart gate,
-      or a request the page saw that never reached the tracker: a cache or
-      CDN answering it, an IPv4/IPv6 split, still on its way). Written only
+      neither saw it complete (`rsp`, Resource Timing: a cache, service worker
+      or CDN answer counts) nor could it still be on its way or not yet asked
+      for (`rsw`: the stylesheet not loaded yet, a hidden page that does no
+      layout, the font still loading); `-` unknown (cap, budget, restart
+      gate, or any of those page-side cases, an IPv4/IPv6 split included).
+      The page's view only turns a `0` into `-`, never makes a `1`: a
+      signal-aware client can blank its own reading, never fake a fetch. Written only
       with the pixel's page report (`pxv`) and a key. A browser normally
       fetches every kind; request interception that blocks by type (image,
       stylesheet, font) or a byte-saving proxy skips whole kinds; an ad
@@ -1810,13 +1814,13 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       Lockdown Mode, Firefox with document fonts off, Tor Browser's safer
       levels), and fetch the pixel in only ~63–72 % of solves: the pattern
       across kinds (with `px=`) is the reading, never one kind.
-      A `0` can still be a race the page had not seen yet (a resource not yet
-      requested when a fast PoW posts). One shared per-client limit (room for
+      One shared per-client limit (room for
       every kind of a page; over it a 429 and the client's misses read `-`;
       with the pixel's, up to 240 uncounted 200s per client per 15 s);
       the edge's lines of the daemon's own 200s are left out of the engine's
-      counts like the pixel's (`isResourceLine`) and out of the challenge
-      access log. Last within the humanity suffix (after `would_confirm=`;
+      counts like the pixel's (`isResourceLine`; the stylesheet's line takes
+      any body up to its length, for an operator's gzip) and out of the
+      challenge access log. Last within the humanity suffix (after `would_confirm=`;
       on the solved line the geo, `src=` and `scope=` fields follow).
 
   The page strings are re-bounded and charset-checked at the parse choke

@@ -307,8 +307,9 @@ Kept here so a later session finds them; strike one when it is done or decided.
     other sub-resources (`?c=1`, `?b=1`, `?f=1`) and its traps (`?r=`,
     2026-12-01) are left out (one refused with 429 is logged, as every
     status >= 400). The edge's `access.cfm.log` does carry those GETs (its
-    `$log_cfm` map matches the `/__cfm_verify` path: up to six lines per
-    challenge page now): count verifies there by `POST`.
+    `$log_cfm` map matches the `/__cfm_verify` path: four GETs per
+    challenge page a browser runs, plus a scraper's trap hits): count
+    verifies there by `POST`.
   - `access.cfm.log` records challenged and blocked requests, not passes.
   - `post_resume_applied` is logged at INFO, below the edge's error_log
     level, so a replay is not countable.
