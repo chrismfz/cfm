@@ -106,8 +106,9 @@ do
   set_only({ rule_sqli = "block" })
 end
 
--- 319 blocks (2026-12-01) with its ban held, so it runs late: an armed 301 on
--- the same request keeps the headline (and its autoblock push)
+-- 319 blocks (2026-12-01) with its ban held, so it runs late: an armed rule
+-- on the same request keeps the headline (and its autoblock push). 332 ran
+-- after 319's old step 21bb, so its case fails if 319 moves back.
 do
   set_only({ rule_sqli_union_variant = "block" })
   local hit, reason, _, action, _, id = waf.check(get("id=1%27+UNION+ALL+SELECT+%27abc%27--+x"))
@@ -120,6 +121,13 @@ do
     "301 + 319: 301 keeps the headline (got " .. tostring(reason) .. " " .. tostring(id) .. ")")
   set_only({ rule_sqli_union_variant = "block" })
   check(select(2, waf.check(get(q))) == "WAF_SQLI_UNION_VARIANT", "the same request fires 319 alone")
+  local q2 = "id=1%27+union+all+select+1--+&x=file_put_contents(%27a.php%27,%27%3C?php+eval($_POST[1]);%27)"
+  set_only({ rule_php_code_args = "block", rule_sqli_union_variant = "block" })
+  hit, reason, _, action, _, id = waf.check(get(q2))
+  check(hit == true and id == 332 and tostring(reason):sub(1, 7) == "WAF_RCE",
+    "332 + 319: the armed 332 keeps the headline (got " .. tostring(reason) .. " " .. tostring(id) .. ")")
+  set_only({ rule_sqli_union_variant = "block" })
+  check(select(2, waf.check(get(q2))) == "WAF_SQLI_UNION_VARIANT", "the 332 request fires 319 alone")
   set_only({ rule_sqli = "block" })
 end
 

@@ -317,9 +317,9 @@ still short-circuit as today. Held RULES (below) do not trigger this: they
 are placed in the late group like traversal.
 
 The late group, in evaluation order: the TranslatePress / PHP multipart /
-Magento PolyShell / PixelYourSite CVE legs (10018-10020, 10022, 10028,
-10026), then 511, 201, 440, 319, 303, 415, then traversal 101 / 103 (and the
-held 417 after them). A held
+WP Rocket / php-src / Magento PolyShell / PixelYourSite CVE legs (10018-10020,
+10022, 10034, 10031, 10033, 10028, 10026), then 511, 201, 440, 319, 303, 415,
+then traversal 101 / 103 (and the held 417 and 10032 after them). A held
 block rule must go there; an armed rule there is merely late.
 
 **Rule 201's block joins the late group (2026-10-09).** `WAF_BAD_UA` has no
@@ -403,7 +403,9 @@ land on a home address that does not come back. Its family
 (`SQLI_UNION_VARIANT`) is armed by the block rule; the hold is what keeps it
 from banning. 319 was step 21bb, ahead of the armed CVE and upload rules; it
 now runs in the late group, before 303 (`cfm_waf_sqli_gaps_test.lua` pins an
-armed 301 keeping the headline).
+armed 332, which runs after the old step, keeping the headline). Panel ports:
+no 319 hit on any of the 9 panel nodes in the same 7 days
+(`waf_rule_detail`), so the panel gate's block adds nothing there today.
 
 ## Edge ban — clients behind a trusted proxy (2026-10-10)
 

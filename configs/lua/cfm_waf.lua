@@ -807,20 +807,32 @@ end
 -- log_evidence: one edge error-log line (WARN) carrying the value a rule
 -- matched, for a rule whose cfm.waf.log record alone cannot tell an attack
 -- from a legitimate client (the request body is logged nowhere). Read it with
--- the node MCP's edge_error_tail (contains "[cfm_waf] evidence"). The value
--- is client data: cut to EVIDENCE_MAX bytes and every byte outside printable
--- ASCII, a quote or a backslash replaced, so a line can neither be split nor
--- carry a terminal escape. Call it only for a hit record() will keep (not
--- for a rule excluded on this host).
-local EVIDENCE_MAX = 200
+-- the node MCP's edge_error_tail (grep "[cfm_waf] evidence"). host and value
+-- are client data: cut to EVIDENCE_MAX bytes, every byte outside printable
+-- ASCII, a quote or a backslash replaced, and quoted, so a line can neither
+-- be split nor carry a terminal escape or a fake key=. One line per IP per
+-- EVIDENCE_EVERY seconds per worker (a client can repeat the request at
+-- will). Call it only for a hit record() will keep (not for a rule excluded
+-- on this host).
+local EVIDENCE_MAX, EVIDENCE_EVERY, EVIDENCE_IPS = 200, 60, 1000
+local evidence_last, evidence_n = {}, 0
 local function evidence_text(v)
   v = tostring(v or ""):sub(1, EVIDENCE_MAX)
   return (v:gsub('[^\32-\126]', "?"):gsub('["\\]', "?"))
 end
 local function log_evidence(rule_id, host, ip, value)
-  if type(value) ~= "string" or value == "" or not (ngx and ngx.log and ngx.WARN) then return end
-  ngx.log(ngx.WARN, "[cfm_waf] evidence rule=", tostring(rule_id), " host=", evidence_text(host),
-    " ip=", evidence_text(ip), ' value="', evidence_text(value), '"')
+  if type(value) ~= "string" or not (ngx and ngx.log and ngx.WARN) then return end
+  local now = ngx.now and ngx.now() or 0
+  local key = tostring(ip)
+  local last = evidence_last[key]
+  if last and now - last < EVIDENCE_EVERY then return end
+  if not last then
+    evidence_n = evidence_n + 1
+    if evidence_n > EVIDENCE_IPS then evidence_last, evidence_n = {}, 1 end
+  end
+  evidence_last[key] = now
+  ngx.log(ngx.WARN, "[cfm_waf] evidence rule=", tostring(rule_id), ' host="', evidence_text(host),
+    '" ip=', evidence_text(ip), ' value="', evidence_text(value), '"')
 end
 _M._evidence_text = evidence_text  -- tests
 

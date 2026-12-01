@@ -362,12 +362,19 @@ do
   local saved = ngx.log
   ngx.log = function(lvl, ...) if lvl == ngx.WARN then logged[#logged + 1] = table.concat({ ... }) end end
   set_only({ rule_cve_wp_rocket_beacon = "block" })
-  fires(beacon('{"preconnect_external_domain":["' .. o .. '"]}'), "evidence: dryator origin", NON, 10034)
+  -- an IP of its own: the cases above already logged (and throttled) theirs
+  local function ev_beacon() local c = beacon('{"preconnect_external_domain":["' .. o .. '"]}'); c.ip = "198.51.100.77"; return c end
+  fires(ev_beacon(), "evidence: dryator origin", NON, 10034)
   local line
   for _, l in ipairs(logged) do if l:find("[cfm_waf] evidence", 1, true) then line = l end end
   check(line ~= nil, "evidence: an evidence line is logged")
   check(line and line:find('rule=10034', 1, true) ~= nil, "evidence: the line names the rule (got " .. tostring(line) .. ")")
   check(line and line:find('value="' .. o .. '"', 1, true) ~= nil, "evidence: the line carries the entry (got " .. tostring(line) .. ")")
+  check(line and line:find('host="', 1, true) ~= nil, "evidence: host is quoted")
+  -- the same IP again within a minute: no second line
+  logged = {}
+  fires(ev_beacon(), "evidence: repeat", NON, 10034)
+  check(#logged == 0, "evidence: one line per IP per minute (got " .. #logged .. ")")
   logged = {}
   set_only({})
   clean(beacon('{"preconnect_external_domain":["' .. o .. '"]}'), "evidence: rule disabled")

@@ -442,11 +442,13 @@ tested in the `php_upload_progress` files, 10029 in
   and a false positive on a page every visitor loads would ban them all.
   The entry that fired (NON_ORIGIN / PRELOAD_FONTS / UNPARSED; not
   OVERSIZE) goes to the edge error log as `[cfm_waf] evidence rule=<id>
-  host=… ip=… value="…"` (200 bytes, printable ASCII, `"` and `\` as `?`),
+  host="…" ip=… value="…"` (200 bytes, printable ASCII, `"` and `\` as `?`;
+  one line per IP a minute per worker; for UNPARSED, from the part that
+  named preconnect / preload),
   since no log keeps the body: the first false positive (dryator.gr,
   2026-12-01) was a theme font field holding a pasted `<link href=…>`, so the
   page printed `https://dryator.grlink%20href=https://fonts.googleapis.com/…`
-  and the beacon sent that origin. Read it with `edge_error_tail` contains
+  and the beacon sent that origin. Read it with `edge_error_tail` grep
   `[cfm_waf] evidence`. `RULE_10034 = 1` arms it on a node. Keyed on the
   fields, not the path (a security plugin can rename admin-ajax.php), like
   10018; a renamed path off cfm.lua's body read list gets its body in the
