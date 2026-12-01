@@ -401,9 +401,14 @@ func TestWrapAccessLog_SkipsThePixel(t *testing.T) {
 			servePixel(w, r)
 			return
 		}
+		if isTrapRequest(r) {
+			serveTrap(w, r)
+			return
+		}
 		w.WriteHeader(http.StatusSeeOther)
 	}))
 	h.ServeHTTP(httptest.NewRecorder(), pixelReq(http.MethodGet, "/__cfm_verify?m=1", "203.0.113.5", "c1"))
+	h.ServeHTTP(httptest.NewRecorder(), pixelReq(http.MethodGet, "/__cfm_verify?r=b", "203.0.113.5", "c1"))
 	h.ServeHTTP(httptest.NewRecorder(), pixelReq(http.MethodPost, "/__cfm_verify?next=/", "203.0.113.5", "c1"))
 	s.accessLog.close()
 	b, _ := os.ReadFile(path)

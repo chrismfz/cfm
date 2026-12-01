@@ -1766,7 +1766,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			jsStringLiteral(powTok),
 			jsStringLiteral(next),
 			cfg.Difficulty,
-			trapPageHTML(trapSig(ip.String(), r.UserAgent(), cookieVal)),
+			trapPageHTML(trapSigOfToken(tok)),
 		)
 
 	})
@@ -3078,25 +3078,41 @@ func challengeHTML() string {
   }
   // END cfmConfirmToken
 
-  // Traps (challenge_v2_traps.go): log-only beacons. cfmTrap fires one GET
-  // with the page's trap signature (data-k of the hidden block); the hidden
-  // field is checked at every POST.
-  function cfmTrap(kind) {
+  // Traps (challenge_v2_traps.go): log-only beacons, each at most once per
+  // page. cfmTrap fires one GET with the trap's opaque code and the page's
+  // signature (data-k of the hidden block); the hidden field is checked at
+  // every POST.
+  var cfmTrapSent = {};
+  function cfmTrap(code) {
     try {
+      if (cfmTrapSent[code]) return;
       var hp = document.getElementById('cfm-hp');
       var k = hp ? hp.getAttribute('data-k') : '';
       if (!k) return;
-      window.cfmTp = new Image(1, 1);
-      window.cfmTp.src = '/__cfm_verify?trap=' + kind + '&s=' + encodeURIComponent(k);
+      cfmTrapSent[code] = true;
+      var img = new Image(1, 1);
+      // Kept on window (like cfmPx) so no engine drops the request.
+      (window.cfmTps = window.cfmTps || []).push(img);
+      img.src = '/__cfm_verify?r=' + code + '&s=' + encodeURIComponent(k);
     } catch (e) {}
   }
-  var cfmHFSent = false;
   function cfmCheckHF() {
-    try {
-      var f = document.getElementById('cfm-hf');
-      if (!cfmHFSent && f && f.value !== '') { cfmHFSent = true; cfmTrap('hidden_field'); }
-    } catch (e) {}
+    try { if (cfmHFFilled(document.getElementById('cfm-hf'))) cfmTrap('e'); } catch (e) {}
   }
+  // BEGIN cfmTrapLogic (run in node by TestChallengePage_TrapLogic)
+  function cfmHFFilled(f) {
+    return !!(f && typeof f.value === 'string' && f.value !== '');
+  }
+  // cfmConfirmClick is both Continue buttons' click: an untrusted (script)
+  // click does nothing, a trusted one goes on. The decoy reports itself
+  // first (trap), whatever the click.
+  function cfmConfirmClick(ev, trap, go) {
+    if (trap) trap('d');
+    if (ev && ev.isTrusted === false) return false;
+    go();
+    return true;
+  }
+  // END cfmTrapLogic
 
   function postVerify(sol, ctok, clicked) {
     cfmCheckHF();
@@ -3133,13 +3149,15 @@ func challengeHTML() string {
         var p = document.createElement('div');
         p.className = 'p';
         p.textContent = 'Press Continue to go on to the site.';
-        // The decoy (a trap): first in the DOM, hidden from sight, screen
+        // The decoy (a trap, challenge_v2_traps.go): after the real button,
+        // hidden from sight (also with the page's styles off), screen
         // readers and the Tab order. Its click is reported, then does what
         // the real button's does, so it changes nothing.
         var d = document.createElement('button');
         d.type = 'button';
         d.className = 'btn';
         d.textContent = 'Continue';
+        d.hidden = true;
         d.style.display = 'none';
         d.setAttribute('aria-hidden', 'true');
         d.tabIndex = -1;
@@ -3147,24 +3165,20 @@ func challengeHTML() string {
         b.type = 'button';
         b.className = 'btn';
         b.textContent = 'Continue';
-        var proceed = function (ev) {
-          if (ev && ev.isTrusted === false) return;
+        var go = function () {
           b.disabled = true;
           b.textContent = 'Checking…';
           send(sol, ctok, true);
         };
-        d.addEventListener('click', function (ev) {
-          cfmTrap('decoy_button');
-          proceed(ev);
-        });
-        b.addEventListener('click', proceed);
+        d.addEventListener('click', function (ev) { cfmConfirmClick(ev, cfmTrap, go); });
+        b.addEventListener('click', function (ev) { cfmConfirmClick(ev, null, go); });
         // The give-up message of a later reject writes here (.muted).
         var m = document.createElement('div');
         m.className = 'muted';
         card.appendChild(h);
         card.appendChild(p);
-        card.appendChild(d);
         card.appendChild(b);
+        card.appendChild(d);
         card.appendChild(m);
         try { b.focus(); } catch (e) {}
       } catch (e) {

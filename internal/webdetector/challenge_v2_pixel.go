@@ -295,6 +295,8 @@ func (t *pixelTracker) reset() {
 // is marked capped in the tracker, so its verify reads px absent, never the
 // 0 its failed image would otherwise read as.
 type pixelRate struct {
+	// burst is the window's budget; 0 means pixelRateBurst (the pixel's).
+	burst  int
 	mu     sync.Mutex
 	win    map[string]pixelWin
 	lastGC time.Time
@@ -336,7 +338,11 @@ func (p *pixelRate) allow(client string, now time.Time) bool {
 	}
 	w.n++
 	p.win[client] = w
-	return w.n <= pixelRateBurst
+	burst := p.burst
+	if burst <= 0 {
+		burst = pixelRateBurst
+	}
+	return w.n <= burst
 }
 
 func (p *pixelRate) reset() {
