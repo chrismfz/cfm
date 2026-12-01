@@ -20,6 +20,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Changed
+- **`attack on` now shows the confirm step's Continue button to everyone with
+  no input, Greece and Cyprus included.** Under an operator's override the
+  country plays no part any more: farms solve from Greek residential
+  addresses too, and a country that exempts is a door any proxy pool can use.
+  A visitor who moved the mouse, touched or typed still never sees the button.
+  `CHALLENGE_V2_CONFIRM_AUDIENCE` (default GR,CY) now applies only to the
+  detector's automatic entry (`CHALLENGE_V2_CONFIRM = auto`) and to the
+  confirm fallback.
+
 ### Added
 - **`v2_clk=` on a solve that passed the confirm step: how the button was
   clicked, log-only.** It records:

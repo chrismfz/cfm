@@ -125,9 +125,6 @@ func TestConfirmRequired(t *testing.T) {
 		{"pointer input", base, &humanitySignals{PTR: &one, TCH: &zero, KEY: &zero}},
 		{"touch input", base, &humanitySignals{PTR: &zero, TCH: &one, KEY: &zero}},
 		{"key input", base, &humanitySignals{PTR: &zero, TCH: &zero, KEY: &one}},
-		{"audience", mut(func(s *ChallengeSolve) { s.CountryISO = "GR"; s.ASNName = "OTEnet S.A." }), noInput},
-		{"audience, lower case", mut(func(s *ChallengeSolve) { s.CountryISO = "cy" }), noInput},
-		{"country unresolved", mut(func(s *ChallengeSolve) { s.CountryISO = "" }), noInput},
 		{"panel scope", mut(func(s *ChallengeSolve) { s.Scope = "panel:2083" }), noInput},
 		{"waived good bot", mut(func(s *ChallengeSolve) { s.V2Waived = "googlebot" }), noInput},
 		{"host not under attack", mut(func(s *ChallengeSolve) { s.Host = "other.example.com" }), noInput},
@@ -138,10 +135,16 @@ func TestConfirmRequired(t *testing.T) {
 		}
 	}
 
-	// A datacenter network inside the audience is outside it.
-	dc := mut(func(s *ChallengeSolve) { s.CountryISO = "GR"; s.ASN = 14061; s.ASNName = "DigitalOcean, LLC" })
-	if !confirmRequired(dc, noInput) {
-		t.Error("GR datacenter: want confirm")
+	// An operator override asks everyone: the audience's clients and an
+	// unresolved country too (the country exempts nobody there).
+	for name, c := range map[string]ChallengeSolve{
+		"audience":             mut(func(s *ChallengeSolve) { s.CountryISO = "GR"; s.ASNName = "OTEnet S.A." }),
+		"audience, lower case": mut(func(s *ChallengeSolve) { s.CountryISO = "cy" }),
+		"country unresolved":   mut(func(s *ChallengeSolve) { s.CountryISO = "" }),
+	} {
+		if !confirmRequired(c, noInput) {
+			t.Errorf("manual, %s: want confirm", name)
+		}
 	}
 	// The host is looked up normalized.
 	if !confirmRequired(mut(func(s *ChallengeSolve) { s.Host = "SHOP.example.com:443" }), noInput) {
@@ -162,9 +165,24 @@ func TestConfirmRequired(t *testing.T) {
 	if !confirmRequired(base, noInput) {
 		t.Error("mode auto, automatic entry: want confirm")
 	}
-	withConfirm(t, "manual", "none", manualOn("shop.example.com"))
+	// The automatic entry keeps the audience: its clients and an unresolved
+	// country are not asked; a datacenter network inside it is outside it.
+	for name, c := range map[string]ChallengeSolve{
+		"audience":             mut(func(s *ChallengeSolve) { s.CountryISO = "GR"; s.ASNName = "OTEnet S.A." }),
+		"audience, lower case": mut(func(s *ChallengeSolve) { s.CountryISO = "cy" }),
+		"country unresolved":   mut(func(s *ChallengeSolve) { s.CountryISO = "" }),
+	} {
+		if confirmRequired(c, noInput) {
+			t.Errorf("auto, %s: confirm required, want none", name)
+		}
+	}
+	dc := mut(func(s *ChallengeSolve) { s.CountryISO = "GR"; s.ASN = 14061; s.ASNName = "DigitalOcean, LLC" })
+	if !confirmRequired(dc, noInput) {
+		t.Error("auto, GR datacenter: want confirm")
+	}
+	withConfirm(t, "auto", "none", autoOnly)
 	if !confirmRequired(mut(func(s *ChallengeSolve) { s.CountryISO = "GR" }), noInput) {
-		t.Error("audience none: a GR client sees it too")
+		t.Error("auto, audience none: a GR client sees it too")
 	}
 	withConfirm(t, "manual", "GR,CY", nil)
 	if confirmRequired(base, noInput) {
@@ -353,10 +371,15 @@ func TestVerify_ConfirmSparesInputAudienceAndCalmVhosts(t *testing.T) {
 	const ip, host = "198.51.100.21", "shop.example"
 	noInput := `{"v":1,"wd":false,"ptr":0,"tch":0,"key":0,"mv":0,"hc":8,"ow":1440,"oh":900}`
 
-	// The audience (the default enricher in startVerifyServer is GR / OTEnet).
-	withConfirm(t, "manual", "GR,CY", manualOn(host))
+	// The audience (the default enricher in startVerifyServer is GR / OTEnet):
+	// spared on the automatic entry only; an operator override asks it too.
+	withConfirm(t, "auto", "GR,CY", func(h string) (bool, bool) { return false, normalizeHost(h) == host })
 	if resp := verifyPoster(t, base, ip, host, confirmUA, time.Now().UTC())(noInput, nil); resp.StatusCode != http.StatusSeeOther {
-		t.Errorf("GR client: status=%d, want 303 without a confirm", resp.StatusCode)
+		t.Errorf("GR client, automatic entry: status=%d, want 303 without a confirm", resp.StatusCode)
+	}
+	withConfirm(t, "manual", "GR,CY", manualOn(host))
+	if resp := verifyPoster(t, base, "198.51.100.22", host, confirmUA, time.Now().UTC())(noInput, nil); resp.StatusCode != http.StatusForbidden || resp.Header.Get(confirmHeader) == "" {
+		t.Errorf("GR client, operator override: status=%d, want 403 with a confirm", resp.StatusCode)
 	}
 
 	setSolveEnricher(t, func(ip string) enrich.Result {

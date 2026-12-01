@@ -111,6 +111,12 @@ on every challenged human. It is master plan candidate 4 (the Rung-2 confirm
 fallback), triggered by the under-attack state rather than only by a reject.
 
 > **As built (S4, 2026-11-17, `internal/webdetector/challenge_confirm.go`):**
+> - **2026-12-01: an operator override asks everyone.** Under `attack on`
+>   (manual) the country plays no part: every client with no input gets the
+>   button, the audience's too, and an unresolved country too. Farms solve
+>   from Greek residential addresses as well, and a country that exempts is
+>   a door any proxy pool can use. The audience below applies to the
+>   detector's automatic entry (`auto`) only.
 > - **Knobs** (`[webdetector]`):
 >   - `CHALLENGE_V2_CONFIRM` = `manual` (default: only while an operator's
 >     override holds the vhost UNDER_ATTACK), `auto` (the detector's automatic

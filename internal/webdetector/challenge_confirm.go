@@ -19,9 +19,12 @@ import (
 // (docs/targeted-challenge-design.md §4, increment B / step S4).
 //
 // While a vhost is UNDER_ATTACK, a solve that passed Rung 1 but carries no
-// trusted input at all (ptr, tch and key all 0, or no payload), from a client
+// trusted input at all (ptr, tch and key all 0, or no payload) earns no
+// clearance on its first POST: from any client under an operator override
+// (`attack on`, since 2026-12-01: the country exempts nobody there), and
+// under the detector's automatic entry (auto mode) only from a client
 // outside the node's audience (CHALLENGE_V2_CONFIRM_AUDIENCE, default GR,CY;
-// a datacenter ASN counts as outside), earns no clearance on its first POST.
+// a datacenter ASN counts as outside).
 // The verify answers 403 with an X-CFM-Confirm token instead, and the page
 // shows one native "Continue" button. The click re-posts the same solve with
 // the token AND the click itself (X-CFM-Click: 1 for a trusted click on the
@@ -67,8 +70,9 @@ import (
 //                                 cfm-admin toggle) holds the vhost UNDER_ATTACK;
 //                                 auto: also the detector's automatic entry.
 //   CHALLENGE_V2_CONFIRM_AUDIENCE comma-separated ISO countries that never
-//                                 see the confirm (default GR,CY); "none" =
-//                                 everyone outside.
+//                                 see the confirm on an AUTOMATIC entry
+//                                 (default GR,CY); "none" = everyone outside.
+//                                 An operator override asks everyone.
 //
 // The confirm is shown only where a challenge is served. An operator's
 // `cfm webtop attack on <vhost>` arms one when none covers the vhost, for the
@@ -211,11 +215,20 @@ func confirmRequired(s ChallengeSolve, sig *humanitySignals) bool {
 }
 
 // confirmApplies is confirmRequired without its input test: whether the
-// step covers this solve at all (web scope, not waived, a resolved country
-// outside the audience or a datacenter ASN, the vhost UNDER_ATTACK under the
-// mode). The key-only shadow reads it for a solve the input test let through.
+// step covers this solve at all (web scope, not waived, the vhost
+// UNDER_ATTACK under the mode). The key-only shadow reads it for a solve the
+// input test let through.
+//
+// Under an operator override (`attack on`: manual) the country plays no
+// part: every client with no input is asked, the audience's too
+// (2026-12-01: farms solve from Greek residential addresses as well, and a
+// country that exempts is a door any proxy pool can use; the operator chose
+// the click's cost for that vhost). Only the detector's automatic entry
+// (auto mode) keeps the audience, a resolved country outside it or a
+// datacenter ASN, so nothing turns on for the whole audience without an
+// operator's decision.
 func confirmApplies(s ChallengeSolve) bool {
-	if s.Scope != "web" || s.V2Waived != "" || s.CountryISO == "" {
+	if s.Scope != "web" || s.V2Waived != "" {
 		return false
 	}
 	challengeConfirm.mu.RLock()
@@ -224,11 +237,14 @@ func confirmApplies(s ChallengeSolve) bool {
 	if mode == confirmModeOff || attack == nil {
 		return false
 	}
-	if audience[strings.ToUpper(s.CountryISO)] && DatacenterClass(s.ASN, s.ASNName) == "" {
+	manual, auto := attack(normalizeHost(s.Host))
+	if manual {
+		return true
+	}
+	if !auto || mode != confirmModeAuto || s.CountryISO == "" {
 		return false
 	}
-	manual, auto := attack(normalizeHost(s.Host))
-	return manual || (auto && mode == confirmModeAuto)
+	return !audience[strings.ToUpper(s.CountryISO)] || DatacenterClass(s.ASN, s.ASNName) != ""
 }
 
 // confirmShadowKeyOnly marks a solve the key-only shadow would have asked to
