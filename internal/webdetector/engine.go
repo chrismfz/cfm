@@ -141,8 +141,7 @@ func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 		UpstreamName: upName,
 		Bypass:       bypass,
 		Auth:         auth,
-		Pixel: upstreamCol && (isPixelLine(f[3], f[4], st, by) || isTrapLine(f[3], f[4], st, by) ||
-			isResourceLine(f[3], f[4], st, by)),
+		Pixel:        upstreamCol && isVerifyBeaconLine(f[3], f[4], st, by),
 	}, true
 }
 
@@ -1713,7 +1712,8 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	// (challenge_v2_resources.go) and its traps' answers (challenge_v2_traps.go):
 	// log-only readings. They must not feed the per-host / per-IP counts the
 	// vhost and IP decisions read (a challenge storm would add one request
-	// per page, or three per scraper page). They stay in the access ring
+	// per page for the pixel, three for the resources, and up to five per
+	// scraper page for the traps). They stay in the access ring
 	// above for triage.
 	if rec.Pixel {
 		return

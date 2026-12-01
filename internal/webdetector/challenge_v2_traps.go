@@ -72,7 +72,7 @@ import (
 // Served by the daemon at /__cfm_verify?r=<code>&s=<sig> (the edge's exact
 // /__cfm_verify location: never the origin), 204 and no-store, under its
 // own per-client limit (trapRates; one trap= line per client, kind and
-// binding per window, trapLogOnce): over it a 429 and no trap= line (the
+// binding a minute, at most 4096 a minute overall, trapLogOnce): over it a 429 and no trap= line (the
 // challenge access log keeps its status=429 line, as for any refusal). The
 // edge's line of the daemon's 204 (isTrapLine) is left out of the engine's
 // counts like the pixel's.
@@ -105,15 +105,28 @@ func trapCode(kind string) string {
 	return ""
 }
 
-// trapRates is the traps' own per-client limit: the pixel's type and window,
-// with room for every trap of a page (the pixel's is one per page).
-var trapRates = pixelRate{burst: pixelRateBurst * len(trapKinds)}
+// trapRates is the traps' own per-client limit: the pixel's type, window and
+// budget (a person's page sends at most two trap beacons, a scraper hits each
+// link trap once; a refusal costs nothing: it is log-only and its 429 is
+// counted).
+var trapRates pixelRate
 
 // trapLogOnce lets one trap line through per client key, kind and binding
-// per window (the reading is "did it hit"), so a client repeating a known
-// URL cannot write a line per request; at its client cap it lets none
-// through (log-only: quiet, never a decision).
-var trapLogOnce = pixelRate{burst: 1}
+// a minute (the reading is "did it hit"), so a client repeating a known URL
+// cannot write a line per request, and bounds the lines overall: 4096 keys
+// a minute (the verify_reject throttle's bound), so a flood across many
+// addresses or /64s (bound=0 needs no signature) cannot fill the log. Full,
+// it drops lines and says so once (fullMsg); never a decision.
+var trapLogOnce = pairTTLStore[struct{}]{
+	m:          map[string]time.Time{},
+	ttl:        time.Minute,
+	maxKeys:    4096,
+	sweepEvery: 5 * time.Second,
+	fullMsg:    "[challenge] trap log throttle full (%d): further trap= lines are dropped until pressure drops",
+}
+
+// resetTrapLogForTest empties trapLogOnce.
+func resetTrapLogForTest() { trapLogOnce.deleteWhere(func(string) bool { return true }) }
 
 // trapLog writes a trap line (a variable so tests can read it).
 var trapLog = func(line string) { logging.LogfCHALLENGES("%s", line) }
@@ -169,7 +182,7 @@ func serveTrap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if kind, bound, ok := trapHit(r, addr.String()); ok &&
-		trapLogOnce.allow(firewall.CountKey(addr.String())+"|"+kind+"|"+strconv.FormatBool(bound), now) {
+		trapLogOnce.putIfAbsent(firewall.CountKey(addr.String())+"|"+kind+"|"+strconv.FormatBool(bound), struct{}{}, now) {
 		fp, _ := tlsfp.Parse(r.Header.Get(tlsFingerprintHeader))
 		trapLog(trapLine(kind, bound, addr.String(), trustedForwardedHost(r), fp.ID, r.UserAgent()))
 	}

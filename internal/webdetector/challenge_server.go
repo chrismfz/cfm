@@ -343,7 +343,7 @@ func (s *ChallengeServer) wrapAccessLog(next http.Handler) http.Handler {
 		// each per page) and its traps (logged on their own line) are not
 		// a verify: left out, so this log still holds verify POSTs and
 		// errors only.
-		if sw.status >= 400 || (path == verifyPath && !isPixelRequest(r) && !isTrapRequest(r) && resRequestKind(r) < 0) {
+		if sw.status >= 400 || (path == verifyPath && !isVerifyBeacon(r)) {
 			ip := strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))
 			if ip == "" {
 				ip = strings.TrimSpace(r.Header.Get("X-Real-IP"))
@@ -711,13 +711,15 @@ type ChallengeSolve struct {
 	chHdrMajor                          int
 	acceptLang                          string
 	// HSAdd / HSAddBy and WouldConfirm are the shadow score and shadow
-	// confirm readings (challenge_v2_shadowscore.go), rendered last by
-	// CorpusSuffix; they decide nothing. Log lines only.
+	// confirm readings (challenge_v2_shadowscore.go), rendered by
+	// CorpusSuffix after the pixel readings; they decide nothing. Log lines
+	// only.
 	HSAdd        int
 	HSAddBy      string
 	WouldConfirm string
 	// Res is the resources reading (challenge_v2_resources.go), rendered
-	// after the shadow readings. Log lines only.
+	// last by CorpusSuffix (ResourcesSuffix). Log lines only. pxKnownMiss is
+	// the pixel tracker's known miss (px_load_nofetch), never rendered.
 	Res         string
 	pxKnownMiss bool
 }
@@ -910,18 +912,9 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// else. Under its own limit (pixelRate), not the verify's (one per
 		// page view, it would halve a client's verify budget): it reads no
 		// body and writes only to a tracker bounded overall and per client.
-		if isPixelRequest(r) {
-			servePixel(w, r)
-			return
-		}
-		// The page's other sub-resources (challenge_v2_resources.go).
-		if k := resRequestKind(r); k >= 0 {
-			serveResource(w, r, k)
-			return
-		}
-		// A trap hit (challenge_v2_traps.go): log-only, its own limit.
-		if isTrapRequest(r) {
-			serveTrap(w, r)
+		// The page's other sub-resources and its traps, likewise
+		// (serveVerifyBeacon: THE routing of the daemon's own GETs here).
+		if serveVerifyBeacon(w, r) {
 			return
 		}
 		if r.Method != http.MethodPost {
@@ -1725,11 +1718,6 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		if s.bridge != nil && clearanceScope(r) == "web" {
 			s.bridge.NoteUnsolvedChallengeView(ip.String(), host, time.Now())
 		}
-
-		// token binds to IP+UA+cookie
-		//                tok := issueToken(ip.String(), r.UserAgent(), cookieVal)
-		// challengeHTML placeholders are: host, token, next
-		//                fmt.Fprintf(w, challengeHTML(), htmlEscape(host), htmlEscape(tok), htmlEscape(next))
 
 		// token binds to IP+UA+cookie
 		tok := issueToken(ip.String(), r.UserAgent(), cookieVal)
@@ -3027,30 +3015,19 @@ func challengeHTML() string {
     // that does no layout, the font still loading), same bits. The daemon
     // reads a missing fetch in either as unknown, never 0. No wait.
     try {
-      var rs = 0, re = performance.getEntriesByType('resource');
-      for (var ri = 0; ri < re.length; ri++) {
-        var rn = String(re[ri].name || '');
-        if (rn.indexOf('/__cfm_verify?c=1') >= 0) rs |= 1;
-        if (rn.indexOf('/__cfm_verify?b=1') >= 0) rs |= 2;
-        if (rn.indexOf('/__cfm_verify?f=1') >= 0) rs |= 4;
-      }
-      HS.rsp = rs;
+      var rn = [], re = performance.getEntriesByType('resource');
+      for (var ri = 0; ri < re.length; ri++) rn.push(String(re[ri].name || ''));
+      HS.rsp = cfmResSeen(rn);
     } catch (e) {}
     try {
-      var rw = 0;
-      if (!window.cfmCss) rw |= 7;
-      if (document.visibilityState === 'hidden') rw |= 6;
-      // The image and the font are asked for at the first rendering after
-      // the stylesheet loaded or the page became visible: within ~2 s of
-      // either, a missing one may still be coming.
-      var rt = Math.max(window.cfmCssT || 0, window.cfmVisT || 0);
-      if (rt && Date.now() - rt < 2000) rw |= 6;
+      var faces = [];
       if (document.fonts && typeof document.fonts.forEach === 'function') {
-        document.fonts.forEach(function (f) {
-          if (String(f.family).replace(/["']/g, '') === 'cfmr' && (f.status === 'unloaded' || f.status === 'loading')) rw |= 4;
-        });
+        document.fonts.forEach(function (f) { faces.push(f); });
       }
-      HS.rsw = rw;
+      HS.rsw = cfmResWaiting({
+        css: window.cfmCss, cssT: window.cfmCssT, visT: window.cfmVisT,
+        hidden: document.visibilityState === 'hidden', fontPending: cfmFontPending(faces), now: Date.now()
+      });
     } catch (e) {}
     try { return JSON.stringify(HS); } catch (e) { return ""; }
   }
@@ -3161,6 +3138,45 @@ func challengeHTML() string {
     return true;
   }
   // END cfmTrapLogic
+
+  // BEGIN cfmResLogic (run in node by TestChallengePage_ResLogic)
+  // The resources' page view (challenge_v2_resources.go), bits css 1, bg 2,
+  // font 4. cfmResSeen: the requests the page saw complete (Resource Timing
+  // names). cfmResWaiting: the ones that could still be on their way or not
+  // yet asked for: all three while the stylesheet has not loaded (st.css
+  // unset), the image and the font when it failed (st.css 2), the image and the font on a hidden page (no layout) and within
+  // ~2 s of the stylesheet loading or the page becoming visible (both are
+  // asked for at the next rendering), the font while its face is pending.
+  function cfmResSeen(names) {
+    var rs = 0;
+    for (var i = 0; i < names.length; i++) {
+      var n = names[i];
+      if (n.indexOf('/__cfm_verify?c=1') >= 0) rs |= 1;
+      if (n.indexOf('/__cfm_verify?b=1') >= 0) rs |= 2;
+      if (n.indexOf('/__cfm_verify?f=1') >= 0) rs |= 4;
+    }
+    return rs;
+  }
+  function cfmResWaiting(st) {
+    var rw = 0;
+    if (!st.css) rw |= 7;
+    // The stylesheet failed (blocked): the image and the font were never
+    // asked for, which says nothing more about them.
+    if (st.css === 2) rw |= 6;
+    if (st.hidden) rw |= 6;
+    var rt = Math.max(st.cssT || 0, st.visT || 0);
+    if (rt && st.now - rt < 2000) rw |= 6;
+    if (st.fontPending) rw |= 4;
+    return rw;
+  }
+  function cfmFontPending(faces) {
+    for (var i = 0; i < faces.length; i++) {
+      var f = faces[i];
+      if (String(f.family).replace(/["']/g, '') === 'cfmr' && (f.status === 'unloaded' || f.status === 'loading')) return true;
+    }
+    return false;
+  }
+  // END cfmResLogic
 
   function postVerify(sol, ctok, clicked) {
     cfmCheckHF();

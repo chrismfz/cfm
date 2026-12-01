@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -64,8 +65,8 @@ func TestTrapHit_Binding(t *testing.T) {
 
 func TestServeTrap(t *testing.T) {
 	trapRates.reset()
-	trapLogOnce.reset()
-	t.Cleanup(func() { trapRates.reset(); trapLogOnce.reset() })
+	resetTrapLogForTest()
+	t.Cleanup(func() { trapRates.reset(); resetTrapLogForTest() })
 	lines := captureTrapLog(t)
 	r := pixelReq(http.MethodGet, trapURL("comment", testTrapSig("203.0.113.5", pixelTestUA, "c1")), "203.0.113.5", "c1")
 	if !isTrapRequest(r) || isPixelRequest(r) {
@@ -91,12 +92,12 @@ func TestServeTrap(t *testing.T) {
 	if rec.Code != http.StatusNoContent || len(lines()) != 1 {
 		t.Fatalf("unknown code: status %d, lines %d", rec.Code, len(lines()))
 	}
-	// Its own per-client limit, room for every trap of a page: past it a
+	// Its own per-client limit, the pixel's budget: past it a
 	// 429; one line per client, kind and binding per window.
 	trapRates.reset()
-	trapLogOnce.reset()
+	resetTrapLogForTest()
 	n := len(lines())
-	burst := pixelRateBurst * len(trapKinds)
+	burst := pixelRateBurst
 	var last int
 	for i := 0; i <= burst; i++ {
 		rec = httptest.NewRecorder()
@@ -273,5 +274,21 @@ func TestIsTrapLine(t *testing.T) {
 	rec, _ = parseTSV(pixelLine("GET", "/__cfm_verify?r=c&s=x", "204", "0"))
 	if rec.Pixel {
 		t.Fatal("a file tailer's line was marked (it may be an origin's log)")
+	}
+}
+
+// The trap lines are bounded overall: a flood across many clients (bound=0
+// needs no signature) writes at most the throttle's keys a minute.
+func TestTrapLog_GlobalBound(t *testing.T) {
+	trapRates.reset()
+	resetTrapLogForTest()
+	t.Cleanup(func() { trapRates.reset(); resetTrapLogForTest() })
+	lines := captureTrapLog(t)
+	for i := 0; i < trapLogOnce.maxKeys+500; i++ {
+		ip := "2001:db8:" + strconv.FormatInt(int64(i/65536), 16) + ":" + strconv.FormatInt(int64(i%65536), 16) + "::1"
+		serveTrap(httptest.NewRecorder(), pixelReq(http.MethodGet, "/__cfm_verify?r=b", ip, ""))
+	}
+	if n := len(lines()); n > trapLogOnce.maxKeys || n < trapLogOnce.maxKeys/2 {
+		t.Fatalf("%d trap lines for %d clients (bound %d)", n, trapLogOnce.maxKeys+500, trapLogOnce.maxKeys)
 	}
 }

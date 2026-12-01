@@ -19,7 +19,7 @@ func noInputSig() *humanitySignals {
 }
 
 func shadowBy(s ChallengeSolve) string {
-	s.observeShadowScore(nil, false)
+	s.observeShadowScore(&humanitySignals{}, false)
 	return s.HSAddBy
 }
 
@@ -151,6 +151,14 @@ func TestObserveShadowScore_NoPayload(t *testing.T) {
 	s.observeShadowScore(nil, true)
 	if got := s.ShadowScoreSuffix(); got != "" {
 		t.Fatalf("no-payload suffix = %q", got)
+	}
+	// A UA-borne tell scores without a payload (hs>0, not hs=-): still no
+	// hs_add on a header-only ua_ch=none.
+	u := ChallengeSolve{HumanityScored: true, HumanityNoPayload: true, HumanityScore: 85, HumanityTells: "headless_ua",
+		UA: shadowWinUA, Scope: "web", UACH: "none"}
+	u.observeShadowScore(nil, false)
+	if got := u.ShadowScoreSuffix(); got != "" {
+		t.Fatalf("no payload, UA tell: suffix = %q", got)
 	}
 }
 

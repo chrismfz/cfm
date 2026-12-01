@@ -42,6 +42,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   innocent visitor; trap answers are left out of the engine's counts like the
   pixel.
 
+### Fixed
+- **The log-only challenge readings added since 2026.11.30, reviewed
+  together:**
+  - `hs_add=` is no longer written for a solve that sent no humanity payload
+    (a UA-borne tell such as `headless_ua` scored it, and a header-only
+    `ua_ch=none` built a fabricated score on top).
+  - Trap lines are bounded overall (4096 a minute, with a "throttle full"
+    line), so a flood across many addresses cannot fill
+    `cfm.challenges.log`, and the per-client trap limit is the pixel's.
+  - A blocked stylesheet now reads `res=0--` (the image and font were never
+    asked for), not `000` like a client that blocks every kind.
 ## 2026.11.30
 
 ### Added
