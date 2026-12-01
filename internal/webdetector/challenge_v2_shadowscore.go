@@ -171,5 +171,8 @@ func (s ChallengeSolve) ShadowScoreSuffix() string {
 	if s.WouldAsk != "" {
 		out += " would_ask=" + s.WouldAsk
 	}
+	if s.AskCtx != "" {
+		out += " ask_ctx=" + s.AskCtx
+	}
 	return out
 }

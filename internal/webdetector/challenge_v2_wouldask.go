@@ -23,7 +23,12 @@ import (
 // anything is armed. The members are wouldAskMembers (render order).
 //
 // Written when at least one member fired, so a read can test a one- or a
-// two-member rule; the rule proposed for arming is two or more, never one.
+// two-member rule. ask_ctx=auto+farm+dc (wouldAskCtx) names what makes the
+// VHOST suspect, written on every such no-input pass whether or not a member
+// fired, so a read sees the cost on those vhosts too. The rule proposed for
+// arming (2026-12-01, after the orion read: 70 % of farm passes with a
+// member, 1 of 31 people with input) is: a suspect vhost (ask_ctx) and at
+// least one member, never the country.
 // Never written on a solve with input, a waived good bot or a client whose
 // PTR has a good-bot suffix (looksLikeGoodBotPTR, verified or not: the step
 // would exempt a verified crawler, and a read must not count one; anyone
@@ -53,6 +58,12 @@ var wouldAskMembers = []struct {
 	{"hs_add", func(s *ChallengeSolve) bool { return hsAddCounts(s.HSAddBy) }},
 	// A resource this browser fetched from another client (res= x).
 	{"res_x", func(s *ChallengeSolve) bool { return strings.Contains(s.Res, "x") }},
+	// The stylesheet unseen from this browser while the image or the font
+	// it declares came from it (res= -11, -1-, --1): the stylesheet was
+	// applied, so it was fetched, but not by this browser key (the
+	// 2026-12-01 farm: through another exit and without our cookie; 3 858
+	// rigel farm rows, no person with input).
+	{"res_css_away", resCSSAway},
 	// A humanity score from 1 to below the fail score: the scorer saw
 	// something, short of a reject.
 	{"hs_mid", func(s *ChallengeSolve) bool {
@@ -61,10 +72,43 @@ var wouldAskMembers = []struct {
 	}},
 }
 
-// observeWouldAsk fills WouldAsk at the verify outcome, after the shadow
-// score, the resources and would_confirm it reads.
+// resCSSAway reports res= with the stylesheet unknown and the image or the
+// font fetched here.
+func resCSSAway(s *ChallengeSolve) bool {
+	return len(s.Res) == resKinds && s.Res[resCSS] == '-' && (s.Res[resBG] == '1' || s.Res[resFont] == '1')
+}
+
+// wouldAskCtx is the vhost-level context an automatic confirm step would
+// gate on (ask_ctx=, render order), read at verify: the vhost's challenge
+// came from an automatic detector (src vhost:suspicious_vhost or
+// vhost:uniqpaths_short), the solver-farm detector currently marks it
+// (IsSolverFarm), or Signal H sees >= wouldAskDCPct % unverified-datacenter
+// traffic on it (DCFracShadowPercent: shadow, recorded here as context
+// only; a datacenter share alone never drives a decision).
+const wouldAskDCPct = 50
+
+func (s *ChallengeSolve) wouldAskCtx() string {
+	var ctx []string
+	for _, src := range s.Src {
+		if src == "vhost:suspicious_vhost" || src == "vhost:uniqpaths_short" {
+			ctx = append(ctx, "auto")
+			break
+		}
+	}
+	host := normalizeHost(s.Host)
+	if IsSolverFarm(host) {
+		ctx = append(ctx, "farm")
+	}
+	if DCFracShadowPercent(host) >= wouldAskDCPct {
+		ctx = append(ctx, "dc")
+	}
+	return strings.Join(ctx, "+")
+}
+
+// observeWouldAsk fills WouldAsk (and AskCtx) at the verify outcome, after
+// the shadow score, the resources and would_confirm it reads.
 func (s *ChallengeSolve) observeWouldAsk(sig *humanitySignals, passed bool) {
-	s.WouldAsk = ""
+	s.WouldAsk, s.AskCtx = "", ""
 	if !passed || s.Scope != "web" || s.V2Waived != "" || s.V2Confirm != "" || hasTrustedInput(sig) {
 		return
 	}
@@ -73,6 +117,7 @@ func (s *ChallengeSolve) observeWouldAsk(sig *humanitySignals, passed bool) {
 	if looksLikeGoodBotPTR(s.PTR) && !strings.HasSuffix(strings.ToLower(strings.TrimSuffix(s.PTR, ".")), ".fbsv.net") {
 		return
 	}
+	s.AskCtx = s.wouldAskCtx()
 	var by []string
 	for _, m := range wouldAskMembers {
 		if m.fires(s) {

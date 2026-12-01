@@ -3,6 +3,7 @@ package webdetector
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestWouldAsk(t *testing.T) {
@@ -110,5 +111,41 @@ func TestWouldAskEdges(t *testing.T) {
 	hi.observeWouldAsk(&humanitySignals{PTR: &zero, TCH: &zero, KEY: &zero}, true)
 	if hi.WouldAsk != "hs_mid" {
 		t.Fatalf("fail score 120, hs 110: %q", hi.WouldAsk)
+	}
+}
+
+func TestWouldAskCSSAwayAndCtx(t *testing.T) {
+	zero := 0
+	noIn := &humanitySignals{PTR: &zero, TCH: &zero, KEY: &zero}
+	for res, want := range map[string]string{"-11": "res_css_away", "-1-": "res_css_away", "--1": "res_css_away", "---": "", "111": "", "0--": "", "": ""} {
+		s := ChallengeSolve{Scope: "web", HumanityScored: true, Res: res}
+		s.observeWouldAsk(noIn, true)
+		if s.WouldAsk != want {
+			t.Errorf("res %q: %q, want %q", res, s.WouldAsk, want)
+		}
+	}
+	// Context: an automatic vhost challenge, a solver-farm mark, a high
+	// datacenter share; written even with no member.
+	ResetSolverFarmMarks()
+	ResetDCFracShadowMarks()
+	t.Cleanup(func() { ResetSolverFarmMarks(); ResetDCFracShadowMarks() })
+	MarkSolverFarm("farmed.gr", time.Hour)
+	MarkDCFracShadowBulk(map[string]int{"farmed.gr": 70, "low.gr": 20}, time.Hour)
+	s := ChallengeSolve{Scope: "web", HumanityScored: true, Host: "Farmed.gr", Src: []string{"ip:x", "vhost:suspicious_vhost"}}
+	s.observeWouldAsk(noIn, true)
+	if s.WouldAsk != "" || s.AskCtx != "auto+farm+dc" || !strings.HasSuffix(s.ShadowScoreSuffix(), " ask_ctx=auto+farm+dc") {
+		t.Fatalf("ctx: ask=%q ctx=%q suffix=%q", s.WouldAsk, s.AskCtx, s.ShadowScoreSuffix())
+	}
+	low := ChallengeSolve{Scope: "web", HumanityScored: true, Host: "low.gr", Src: []string{"vhost:manual"}}
+	low.observeWouldAsk(noIn, true)
+	if low.AskCtx != "" {
+		t.Fatalf("calm vhost ctx %q", low.AskCtx)
+	}
+	// Never on a solve with input.
+	one := 1
+	in := ChallengeSolve{Scope: "web", HumanityScored: true, Host: "farmed.gr"}
+	in.observeWouldAsk(&humanitySignals{PTR: &one}, true)
+	if in.AskCtx != "" {
+		t.Fatalf("ctx on a solve with input: %q", in.AskCtx)
 	}
 }
