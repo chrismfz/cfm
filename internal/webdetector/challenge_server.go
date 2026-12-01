@@ -3153,10 +3153,12 @@ func challengeHTML() string {
         // hidden from sight (also with the page's styles off), screen
         // readers and the Tab order. Its click is reported, then does what
         // the real button's does, so it changes nothing.
-        var d = document.createElement('button');
+        // An <input type=button> with its own label and no class, so a
+        // strict locator for the real one (button, .btn, the text
+        // Continue) still matches exactly one element.
+        var d = document.createElement('input');
         d.type = 'button';
-        d.className = 'btn';
-        d.textContent = 'Continue';
+        d.value = 'Next';
         d.hidden = true;
         d.style.display = 'none';
         d.setAttribute('aria-hidden', 'true');

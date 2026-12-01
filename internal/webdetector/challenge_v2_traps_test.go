@@ -64,7 +64,8 @@ func TestTrapHit_Binding(t *testing.T) {
 
 func TestServeTrap(t *testing.T) {
 	trapRates.reset()
-	t.Cleanup(trapRates.reset)
+	trapLogOnce.reset()
+	t.Cleanup(func() { trapRates.reset(); trapLogOnce.reset() })
 	lines := captureTrapLog(t)
 	r := pixelReq(http.MethodGet, trapURL("comment", testTrapSig("203.0.113.5", pixelTestUA, "c1")), "203.0.113.5", "c1")
 	if !isTrapRequest(r) || isPixelRequest(r) {
@@ -91,8 +92,9 @@ func TestServeTrap(t *testing.T) {
 		t.Fatalf("unknown code: status %d, lines %d", rec.Code, len(lines()))
 	}
 	// Its own per-client limit, room for every trap of a page: past it a
-	// 429 and no trap line.
+	// 429; one line per client, kind and binding per window.
 	trapRates.reset()
+	trapLogOnce.reset()
 	n := len(lines())
 	burst := pixelRateBurst * len(trapKinds)
 	var last int
@@ -101,8 +103,15 @@ func TestServeTrap(t *testing.T) {
 		serveTrap(rec, pixelReq(http.MethodGet, "/__cfm_verify?r=b", "203.0.113.7", ""))
 		last = rec.Code
 	}
-	if last != http.StatusTooManyRequests || len(lines()) != n+burst {
-		t.Fatalf("over the limit: status %d, %d new lines (want %d)", last, len(lines())-n, burst)
+	if last != http.StatusTooManyRequests || len(lines()) != n+1 {
+		t.Fatalf("over the limit: status %d, %d new lines (want 1)", last, len(lines())-n)
+	}
+	// Another kind from the same client is its own line.
+	rec = httptest.NewRecorder()
+	trapRates.reset()
+	serveTrap(rec, pixelReq(http.MethodGet, "/__cfm_verify?r=a", "203.0.113.7", ""))
+	if len(lines()) != n+2 {
+		t.Fatalf("another kind: %d new lines", len(lines())-n)
 	}
 }
 
@@ -139,6 +148,12 @@ func TestTrapPageHTML(t *testing.T) {
 	}
 	if i, j := strings.Index(page, "</script>\n  %s\n</body>"), strings.LastIndex(page, "</body>"); i < 0 || j < i {
 		t.Fatal("the trap block is not placed after the page script")
+	}
+	// The decoy shares neither the real button's element, class nor text,
+	// so a strict locator for the real one still matches once.
+	if !strings.Contains(page, "var d = document.createElement('input');") || !strings.Contains(page, "d.value = 'Next';") ||
+		strings.Contains(page, "d.className") || strings.Contains(page, "d.textContent") {
+		t.Fatal("the decoy shares the real button's element, class or text")
 	}
 	if strings.Index(page, "card.appendChild(d);") < strings.Index(page, "card.appendChild(b);") ||
 		!strings.Contains(page, "d.hidden = true;") || !strings.Contains(page, "d.style.display = 'none';") || !strings.Contains(page, "d.tabIndex = -1;") ||

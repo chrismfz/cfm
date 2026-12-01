@@ -1908,12 +1908,16 @@ burn-in and FP triage with no new plumbing and no logrotate change:
     kept when a person turns the page's styles off, and `display:none`): a
     parser that applies no CSS follows it; it is kept from screen readers and
     the Tab order;
-  - `decoy_button`: a second, hidden "Continue" AFTER the real one in the
-    confirm step (`hidden`, `display:none`, `aria-hidden`, `tabindex=-1`): a
-    script that clicks every button, or the last, reaches it; a tool that
-    clicks the first matching or only visible elements reaches the real one
-    exactly as before (placed first, it would have made `page.click('button')`
-    fail: an outcome change). Its click does what the real button's does;
+  - `decoy_button`: a hidden `<input type="button" value="Next">` AFTER the
+    real button in the confirm step (`hidden`, `display:none`,
+    `aria-hidden`, `tabindex=-1`, no class): a script that clicks every
+    clickable input, or the last, reaches it. A locator for the real button
+    (`button`, `.btn`, the text Continue, its role) still matches one
+    element, so strict and first-match tools reach the real one exactly as
+    before (a second `<button>`, or one placed first, would have broken
+    Playwright's strict locators or `page.click('button')`: an outcome
+    change); a script that enumerates only `<button>` misses it. Its click
+    does what the real button's does;
   - `hidden_field`: a text input in the hidden block, reported when filled at
     the POST.
 
@@ -1933,8 +1937,12 @@ burn-in and FP triage with no new plumbing and no logrotate change:
   attributes nothing and must never feed a decision; the kind is not signed.
   The daemon answers 204 and no-store at the edge's exact `/__cfm_verify`
   location (never the origin), under its own per-client limit (the pixel's
-  window, room for every trap of a page): over it a 429 and no `trap=` line
-  (the challenge access log keeps its `status=429` line, as for any refusal).
+  window, room for every trap of a page), and writes one `trap=` line per
+  client, kind and binding per window (the reading is "did it hit"): over
+  the limit a 429 and no `trap=` line (the challenge access log keeps its
+  `status=429` line, as for any refusal). The decoy's and the hidden field's
+  beacons are images started just before a navigation, so a fast redirect
+  can cancel one: they undercount, never overcount.
   The edge's line of the 204 is left out of the engine's counts like the
   pixel's (`isTrapLine`).
 

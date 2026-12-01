@@ -30,14 +30,17 @@ import (
 //     scraper's HTML library) follows it; a browser shows nothing to click,
 //     even with the page's styles turned off, and it is kept from screen
 //     readers and the Tab order.
-//   - decoy_button: a second "Continue" button in the confirm step, AFTER
-//     the real one, hidden the same way, aria-hidden and tabindex=-1. A
-//     script that clicks every button, or the last one, reaches it; a tool
-//     that clicks the first matching or only visible elements reaches the
-//     real one exactly as before (placed first, the decoy would have made
-//     page.click('button') fail: an outcome change). Its click otherwise does
-//     what the real button's does (a trusted click goes on, an untrusted one
-//     does nothing), so it changes nothing.
+//   - decoy_button: an <input type="button" value="Next"> in the confirm
+//     step, AFTER the real button, hidden the same way, aria-hidden and
+//     tabindex=-1, with no class. A script that clicks every clickable
+//     input, or the last one, reaches it. A tool's locator for the real
+//     button (button, .btn, the text Continue, its role) still matches
+//     exactly one element, so strict and first-match tools reach the real
+//     one exactly as before (a second <button>, or one placed first, would
+//     have made Playwright's strict locators or page.click('button') fail:
+//     an outcome change). A script that enumerates only <button> elements
+//     misses it. Its click otherwise does what the real button's does (a
+//     trusted click goes on, an untrusted one does nothing).
 //   - hidden_field: a text input in that hidden element. A bot that fills
 //     every input fills it; the page reports a non-empty value at the POST.
 //
@@ -67,7 +70,8 @@ import (
 //
 // Served by the daemon at /__cfm_verify?r=<code>&s=<sig> (the edge's exact
 // /__cfm_verify location: never the origin), 204 and no-store, under its
-// own per-client limit (trapRates): over it a 429 and no trap= line (the
+// own per-client limit (trapRates; one trap= line per client, kind and
+// binding per window, trapLogOnce): over it a 429 and no trap= line (the
 // challenge access log keeps its status=429 line, as for any refusal). The
 // edge's line of the daemon's 204 (isTrapLine) is left out of the engine's
 // counts like the pixel's.
@@ -103,6 +107,12 @@ func trapCode(kind string) string {
 // trapRates is the traps' own per-client limit: the pixel's type and window,
 // with room for every trap of a page (the pixel's is one per page).
 var trapRates = pixelRate{burst: pixelRateBurst * len(trapKinds)}
+
+// trapLogOnce lets one trap line through per client key, kind and binding
+// per window (the reading is "did it hit"), so a client repeating a known
+// URL cannot write a line per request; at its client cap it lets none
+// through (log-only: quiet, never a decision).
+var trapLogOnce = pixelRate{burst: 1}
 
 // trapLog writes a trap line (a variable so tests can read it).
 var trapLog = func(line string) { logging.LogfCHALLENGES("%s", line) }
@@ -157,7 +167,8 @@ func serveTrap(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "rate limited", http.StatusTooManyRequests)
 		return
 	}
-	if kind, bound, ok := trapHit(r, addr.String()); ok {
+	if kind, bound, ok := trapHit(r, addr.String()); ok &&
+		trapLogOnce.allow(firewall.CountKey(addr.String())+"|"+kind+"|"+strconv.FormatBool(bound), now) {
 		fp, _ := tlsfp.Parse(r.Header.Get(tlsFingerprintHeader))
 		trapLog(trapLine(kind, bound, addr.String(), trustedForwardedHost(r), fp.ID, r.UserAgent()))
 	}

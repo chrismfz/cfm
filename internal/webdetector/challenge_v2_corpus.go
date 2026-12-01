@@ -250,6 +250,7 @@ func resetCorpusTrackersForTest() {
 	challengePixels.reset()
 	pixelRates.reset()
 	trapRates.reset()
+	trapLogOnce.reset()
 	cvRepeat.mu.Lock()
 	cvRepeat.keys, cvRepeat.entries, cvRepeat.lastSweep = nil, 0, time.Time{}
 	cvRepeat.mu.Unlock()
