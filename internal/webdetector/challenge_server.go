@@ -339,11 +339,12 @@ func (s *ChallengeServer) wrapAccessLog(next http.Handler) http.Handler {
 		if path == "" {
 			path = "/"
 		}
-		// The challenge page's pixel (one GET per page) and its traps
-		// (challenge_v2_traps.go, logged on their own line) are not a
+		// The challenge page's pixel and its other sub-resources (one GET
+		// each per page) and its traps (challenge_v2_traps.go, logged on
+		// their own line) are not a
 		// verify: left out, so this log still holds verify POSTs and errors
 		// only.
-		if sw.status >= 400 || (path == verifyPath && !isPixelRequest(r) && !isTrapRequest(r)) {
+		if sw.status >= 400 || (path == verifyPath && !isPixelRequest(r) && !isTrapRequest(r) && resRequestKind(r) < 0) {
 			ip := strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))
 			if ip == "" {
 				ip = strings.TrimSpace(r.Header.Get("X-Real-IP"))
@@ -716,7 +717,10 @@ type ChallengeSolve struct {
 	HSAdd        int
 	HSAddBy      string
 	WouldConfirm string
-	pxKnownMiss  bool
+	// Res is the resources reading (challenge_v2_resources.go), rendered
+	// after the shadow readings. Log lines only.
+	Res         string
+	pxKnownMiss bool
 }
 
 // TLSFingerprintOrDash renders TLSFP for a log line. Empty means "not
@@ -909,6 +913,11 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// body and writes only to a tracker bounded overall and per client.
 		if isPixelRequest(r) {
 			servePixel(w, r)
+			return
+		}
+		// The page's other sub-resources (challenge_v2_resources.go).
+		if k := resRequestKind(r); k >= 0 {
+			serveResource(w, r, k)
 			return
 		}
 		// A trap hit (challenge_v2_traps.go): log-only, its own limit.
@@ -2687,6 +2696,7 @@ func challengeHTML() string {
     .btn:focus-visible{outline:3px solid #7aa2ff;outline-offset:2px}
     .btn:disabled{opacity:.6;cursor:default}
   </style>
+  <link rel="stylesheet" href="/__cfm_verify?c=1" />
 </head>
 <body>
   <div class="card">
@@ -2695,6 +2705,7 @@ func challengeHTML() string {
     <div class="spinner"></div>
     <div class="muted">This should take a few seconds. If you’re stuck, enable JavaScript & cookies.</div>
   </div>
+  <div class="cfm-r" aria-hidden="true" style="position:absolute;left:0;top:0;width:1px;height:1px;overflow:hidden;pointer-events:none"><span class="cfm-f" style="font-size:1px;color:transparent">.</span></div>
 
 <script>
 (function(){

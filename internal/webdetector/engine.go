@@ -68,7 +68,8 @@ type LogRec struct {
 	// tailer. Read with parseAuthField.
 	Auth string
 	// Pixel is true on the daemon's own answer to the challenge page's pixel
-	// (isPixelLine) or to one of its traps (isTrapLine,
+	// (isPixelLine), to one of its other sub-resources (isResourceLine,
+	// challenge_v2_resources.go) or to one of its traps (isTrapLine,
 	// challenge_v2_traps.go), decided from the line's raw fields before they
 	// are lower-cased: a log-only reading the engine does not count (the
 	// traffic mix counts it as another edge answer, tmOutcome). Only the edge's socket line sets it (parseSocketTSV).
@@ -140,7 +141,8 @@ func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 		UpstreamName: upName,
 		Bypass:       bypass,
 		Auth:         auth,
-		Pixel:        upstreamCol && (isPixelLine(f[3], f[4], st, by) || isTrapLine(f[3], f[4], st, by)),
+		Pixel: upstreamCol && (isPixelLine(f[3], f[4], st, by) || isTrapLine(f[3], f[4], st, by) ||
+			isResourceLine(f[3], f[4], st, by)),
 	}, true
 }
 
@@ -1707,7 +1709,8 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		e.accessRing.add(newAccessEntry(rec))
 	}
 	// The challenge page's own pixel (GET /__cfm_verify?m=1,
-	// challenge_v2_pixel.go) and its traps' answers (challenge_v2_traps.go):
+	// challenge_v2_pixel.go), its other sub-resources
+	// (challenge_v2_resources.go) and its traps' answers (challenge_v2_traps.go):
 	// log-only readings. They must not feed the per-host / per-IP counts the
 	// vhost and IP decisions read (a challenge storm would add one request
 	// per page, or three per scraper page). They stay in the access ring

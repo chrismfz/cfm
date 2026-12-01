@@ -1766,6 +1766,27 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       contention shows only once a box runs more browser instances than it
       has cores. The time includes the page's delivery, and a hidden tab
       (`hid:1`) is throttled: read it with both.
+    - `res=<css><bg><font>` (2026-12-01, `challenge_v2_resources.go`): three
+      more sub-resources of different KINDS next to the pixel. An external
+      stylesheet in `<head>` (`/__cfm_verify?c=1`) holding only a background
+      image (`?b=1`, a 1x1 PNG on a 1x1 element) and a web font (`?f=1`, used
+      by one invisible character; the answer is empty, so a browser logs a
+      font-decode line in its console, nothing visible). The page is styled
+      inline, so a blocked stylesheet changes nothing a person sees. One
+      character per kind: `1` this browser fetched it (keyed like the pixel:
+      `cfm_chal`, UA, client), `0` the tracker knows it did not, `-` unknown
+      (cap, budget, restart gate). Written only with the pixel's page report
+      (`pxv`) and a key. A browser fetches every kind; request interception
+      that blocks by type (image, stylesheet, font) or a byte-saving proxy
+      skips whole kinds; an ad blocker skips a tracking-looking image but not
+      a stylesheet or font: the pattern across kinds (with `px=`) is the
+      reading, never one kind. A `0` for the image or the font can be a race
+      (fetched after layout, a fast PoW may post first); the stylesheet comes
+      first. One shared per-client limit (room for every kind of a page; over
+      it a 429 and the client's misses read `-`); the edge's lines of the
+      daemon's own 200s are left out of the engine's counts like the pixel's
+      (`isResourceLine`), and out of the challenge access log. Rides last on
+      the solve and reject lines (after `would_confirm=`).
     - `hs_add=N hs_add_by=a+b` and `would_confirm=hw` (a one-week shadow
       from the 2026-11-30 reads, `challenge_v2_shadowscore.go`): decide
       nothing. `hs_add` is `hs` plus a small additive package of the

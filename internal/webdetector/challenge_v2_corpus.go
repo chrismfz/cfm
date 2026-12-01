@@ -251,6 +251,7 @@ func resetCorpusTrackersForTest() {
 	pixelRates.reset()
 	trapRates.reset()
 	trapLogOnce.reset()
+	resetResourcesForTest()
 	cvRepeat.mu.Lock()
 	cvRepeat.keys, cvRepeat.entries, cvRepeat.lastSweep = nil, 0, time.Time{}
 	cvRepeat.mu.Unlock()
@@ -294,6 +295,7 @@ func chromeMajorOf(family string, major int) int {
 func (s *ChallengeSolve) observeCorpus(sig *humanitySignals, passed bool, now time.Time) {
 	s.observeConsistency(sig, now)
 	s.observePixelVoicesPow(sig, now)
+	s.observeResources(sig, now)
 	s.observeShadowScore(sig, passed)
 	s.UALag, s.UALagKnown = chromeCurrent.lag(s.UAMajor)
 	if k := deviceKey(s.TLSFP, s.sig); k != "" {
@@ -308,7 +310,8 @@ func (s *ChallengeSolve) observeCorpus(sig *humanitySignals, passed bool, now ti
 
 // CorpusSuffix renders " ua_lag=N dev_nets=N" (dev_nets "64+" at its cap),
 // each only when known, then the consistency readings (ConsistencySuffix),
-// the pixel readings (PixelSuffix) and the shadow score (ShadowScoreSuffix);
+// the pixel readings (PixelSuffix), the shadow score (ShadowScoreSuffix) and
+// the resources reading (res=, challenge_v2_resources.go);
 // "" for an unscored solve (HumanityScored false), like every humanity field.
 func (s ChallengeSolve) CorpusSuffix() string {
 	if !s.HumanityScored {
@@ -325,5 +328,9 @@ func (s ChallengeSolve) CorpusSuffix() string {
 			out += " dev_nets=" + strconv.Itoa(s.DevNets)
 		}
 	}
-	return out + s.ConsistencySuffix() + s.PixelSuffix() + s.ShadowScoreSuffix()
+	out += s.ConsistencySuffix() + s.PixelSuffix() + s.ShadowScoreSuffix()
+	if s.Res != "" {
+		out += " res=" + s.Res
+	}
+	return out
 }

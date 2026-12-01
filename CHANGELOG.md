@@ -21,6 +21,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **`res=` on the ChallengeV2 solve and reject lines, log-only:** whether the
+  browser fetched three more sub-resources of the challenge page, each of a
+  different kind: an external stylesheet, a background image it sets, and a
+  web font it declares. A browser fetches all of them; a farm or tool that
+  blocks by resource type, or saves its proxies' bytes, skips whole kinds,
+  while an ad blocker skips at most the tracking-looking pixel. The page
+  looks the same either way, and nothing is decided. A browser's console
+  shows one font-decode line from the empty font answer.
 - **Traps on the challenge page, log-only.** Three hidden links that only a
   scraper finds (inside `<script type="ignore">`, inside an HTML comment, in a
   hidden block), a hidden decoy "Next" input after the real Continue in the
