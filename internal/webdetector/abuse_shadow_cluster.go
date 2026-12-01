@@ -299,7 +299,9 @@ func (l *clusterLedger) retire(key string, c *clusterStats) {
 // clusterVisitSlack lets a visit stamped just before its cluster's first
 // solve fold into it: Signal P's entry is opened by an earlier subscriber of
 // the same solve event, a moment before the ledger counts it. Windows of one
-// key are an hour apart, so the slack never reaches another window.
+// key are an hour apart, so the slack reaches another window only when the
+// visit's own window was already dropped (retire: it could not qualify): one
+// ps count at a one-second edge.
 const clusterVisitSlack = time.Second
 
 // windowOf is the cluster of key whose window holds at, open or closing; the

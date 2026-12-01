@@ -42,8 +42,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   2026.12.01 deploy, the c28caa00 farm fetched the stylesheet through
   another proxy exit with the same User-Agent. Its solves read `-`
   (unknown) instead of a sign of a per-request proxy rotation. A person
-  whose page and stylesheet went over IPv4 and IPv6 apart reads `x` too, so
-  it is a reading, never a tell on its own. Log-only.
+  whose page and stylesheet went over another address family, or who
+  changed network between the page and the verify (Wi-Fi to cellular, a
+  VPN, a load-balanced egress), reads `x` too, so it is a reading, never a
+  tell on its own. Log-only.
 
 ### Fixed
 - **The challenge counts in `cfm status` miscounted on nodes east of UTC.**

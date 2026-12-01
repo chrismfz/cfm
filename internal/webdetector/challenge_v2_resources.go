@@ -38,7 +38,10 @@ import (
 // (cfm_chal and UA) fetched it from ANOTHER client (2026-12-01: the
 // c28caa00 farm fetched the stylesheet through another proxy exit, same UA,
 // an address that made no other request; a person whose page and stylesheet
-// went over IPv4 and IPv6 apart reads x too, so never alone), 0 it knows it
+// went over another address family, or moved network between the page and
+// the verify (Wi-Fi to cellular, a VPN toggled, a load-balanced corporate or
+// privacy egress), reads x too, so never alone; x is undercounted at an exit
+// past the tracker's cap or budget), 0 it knows it
 // did not and the page neither saw it complete nor could it still be coming, -
 // unknown (the tracker's cap or budget, the restart gate, or a page-side
 // case: a cache, service worker or CDN answering it, another address
@@ -72,7 +75,8 @@ var resQueryKeys = [resKinds]string{"c", "b", "f"}
 
 // resTrackers remember each kind's fetches (the pixel's tracker type);
 // resBrowsers the same fetches keyed on the browser alone (pixelBrowserKey),
-// with the client that made each, for res= x.
+// with the client that made the latest, for res= x (doubling the trackers'
+// worst case: about 15-20 MB more at their budget).
 var resTrackers, resBrowsers [resKinds]pixelTracker
 
 // resRates is the resources' shared per-client limit: the pixel's window,

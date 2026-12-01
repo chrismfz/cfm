@@ -149,20 +149,6 @@ func pixelUnknownTTL() time.Duration {
 // on the pixel and on the verify a minute later, while CountKey's answer
 // for a /64 follows the guard view (an allow landing in it, a guard-read
 // error), which would turn a fetched pixel into a 0.
-// pixelBrowserKey is a request's browser alone: its cfm_chal cookie and UA,
-// with no client, so a sub-resource fetched by the same browser through
-// another network (a per-request proxy rotation) still matches; ok=false
-// without the cookie.
-func pixelBrowserKey(r *http.Request) (k [16]byte, ok bool) {
-	c, err := r.Cookie("cfm_chal")
-	if err != nil || c.Value == "" || len(c.Value) > pixelMaxCookieLen {
-		return k, false
-	}
-	sum := sha256.Sum256([]byte("browser\x00" + c.Value + "\x00" + r.UserAgent()))
-	copy(k[:], sum[:16])
-	return k, true
-}
-
 func pixelRequestKey(r *http.Request) (k [16]byte, ip string, ok bool) {
 	c, err := r.Cookie("cfm_chal")
 	if err != nil || c.Value == "" || len(c.Value) > pixelMaxCookieLen {
@@ -178,6 +164,20 @@ func pixelRequestKey(r *http.Request) (k [16]byte, ip string, ok bool) {
 	return k, ip, true
 }
 
+// pixelBrowserKey is a request's browser alone: its cfm_chal cookie and UA,
+// with no client, so a sub-resource fetched by the same browser through
+// another network (a per-request proxy rotation) still matches; ok=false
+// without the cookie.
+func pixelBrowserKey(r *http.Request) (k [16]byte, ok bool) {
+	c, err := r.Cookie("cfm_chal")
+	if err != nil || c.Value == "" || len(c.Value) > pixelMaxCookieLen {
+		return k, false
+	}
+	sum := sha256.Sum256([]byte("browser\x00" + c.Value + "\x00" + r.UserAgent()))
+	copy(k[:], sum[:16])
+	return k, true
+}
+
 // mark records a fetch for k from client ip at now. At the budget or the
 // client's cap, expired entries are swept at most once per pixelSweepGap; a
 // mark that still finds no room is dropped, and the drop remembered for ttl
@@ -188,6 +188,16 @@ func (t *pixelTracker) mark(k [16]byte, ip string, now time.Time, ttl time.Durat
 	t.init()
 	if e, ok := t.seen[k]; ok {
 		e.exp = now.Add(ttl)
+		// A refresh from another client moves the mark there (only a
+		// browser-keyed tracker sees one: every other key holds its
+		// client), so fetchedBy names the latest fetcher.
+		if e.ip != ip {
+			if t.perIP[e.ip]--; t.perIP[e.ip] <= 0 {
+				delete(t.perIP, e.ip)
+			}
+			t.perIP[ip]++
+			e.ip = ip
+		}
 		t.seen[k] = e
 		return
 	}

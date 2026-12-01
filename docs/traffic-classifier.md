@@ -1803,7 +1803,9 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       c28caa00 farm fetched the stylesheet on orion through another proxy
       exit with the same UA, from an address that made no other request, 15
       such addresses in 4 minutes; a person whose page and stylesheet went
-      over IPv4 and IPv6 apart reads `x` too, so never alone); `0` the tracker knows it did not AND the page
+      over another address family, or who changed network between the page
+      and the verify (Wi-Fi to cellular, a VPN, a load-balanced egress),
+      reads `x` too, so never alone); `0` the tracker knows it did not AND the page
       neither saw it complete (`rsp`, Resource Timing: a cache, service worker
       or CDN answer counts) nor could it still be on its way or not yet asked
       for (`rsw`: the stylesheet not loaded yet, or failed (a blocked
