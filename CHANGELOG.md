@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.01
+
 ### Added
 - **Signal L (`signal=cluster_suspect`), log-only.** A new shadow line is
   written when one device shape on a vhost solves the challenge with no input
@@ -52,8 +56,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   The "since service start" totals read the challenge log's local timestamps
   as UTC. On an EET node they therefore also counted the two hours before
   the restart: orion showed 207 solves where its log had 9.
-
-## 2026.12.01
 
 ### Added
 - **`res=` on the ChallengeV2 solve and reject lines, log-only:** whether the
