@@ -25,10 +25,12 @@ import (
 // Written when at least one member fired, so a read can test a one- or a
 // two-member rule; the rule proposed for arming is two or more, never one.
 // Never written on a solve with input, a waived good bot or a client whose
-// PTR has a good-bot suffix (goodBotSuffixName, verified or not: the step
-// would exempt a verified crawler, and a read must not count one), a
-// confirmed solve (it already clicked) or a panel solve. The country plays
-// no part.
+// PTR has a good-bot suffix (looksLikeGoodBotPTR, verified or not: the step
+// would exempt a verified crawler, and a read must not count one; anyone
+// who sets their own rDNS to a crawler suffix drops out too, and Meta's
+// .fbsv.net proxies stay in, since they also carry people in the in-app
+// browser), a confirmed solve (it already clicked) or a panel solve. The
+// country plays no part.
 //
 // Blind spot: where the confirm step already asks (an operator's `attack
 // on`, the automatic entry outside the audience), every no-input pass is a
@@ -66,7 +68,9 @@ func (s *ChallengeSolve) observeWouldAsk(sig *humanitySignals, passed bool) {
 	if !passed || s.Scope != "web" || s.V2Waived != "" || s.V2Confirm != "" || hasTrustedInput(sig) {
 		return
 	}
-	if _, _, bot := goodBotSuffixName(s.PTR); bot {
+	// Meta's forward proxies (.fbsv.net) also carry people in the in-app
+	// browser: kept in the reading.
+	if looksLikeGoodBotPTR(s.PTR) && !strings.HasSuffix(strings.ToLower(strings.TrimSuffix(s.PTR, ".")), ".fbsv.net") {
 		return
 	}
 	var by []string

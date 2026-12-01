@@ -31,8 +31,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
   The plan is to ask only where two or more fire, never by country. The
   week's data comes before anything is armed. Background: under `attack on`
-  on mathematica, no farm-shaped client pressed the button, while every
-  person asked did, including 19 who share the farm's browser fingerprint.
+  on mathematica, no click came from the farm's shape, and all 19 clicks from
+  its browser fingerprint looked like people's.
   Crawlers are left out of the line. A vhost already under `attack on`
   carries none, since every no-input visitor there is asked.
 

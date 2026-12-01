@@ -96,6 +96,12 @@ func TestWouldAskEdges(t *testing.T) {
 	if bot.WouldAsk != "" {
 		t.Fatalf("good-bot PTR: %q", bot.WouldAsk)
 	}
+	// Meta's .fbsv.net proxies (in-app browsers) stay in.
+	fb := ChallengeSolve{Scope: "web", HumanityScored: true, HumanityScore: 40, Res: "x--", PTR: "fwdproxy-ash-001.fbsv.net"}
+	fb.observeWouldAsk(nil, true)
+	if fb.WouldAsk != "res_x+hs_mid" {
+		t.Fatalf("fbsv.net: %q", fb.WouldAsk)
+	}
 	// hs_mid follows the fail score.
 	enabled, fail, debug, shadow := challengeV2Settings()
 	ConfigureChallengeV2(enabled, 120, debug, shadow)
