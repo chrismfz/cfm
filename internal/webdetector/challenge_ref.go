@@ -104,19 +104,21 @@ func verifyRef(r *http.Request, ip string) string {
 // (escaped; "-" for none) and the minute it was served, in UTC, then the
 // product line ("Performance and Security by CFM": the product, never the
 // company running the node, nor the node's name). The vhost is a link to
-// https://<vhost>/ only when it is a plain DNS name (refLinkHost); any other
+// https://<vhost>/ only on a web-scope challenge (link: on a panel port the
+// site on 443 is not where the visitor was going) and only when it is a
+// plain DNS name (refLinkHost); any other
 // value (an IP literal, a stray character the Host header carried) stays
 // plain escaped text. In the page's flow, under the card (the body is a
 // centred column), never fixed over it: on a short viewport a fixed footer
 // covered the Continue button. A long host wraps instead of overflowing.
 // Styled by the page's own inline <style> (#cfm-ref), never the external
 // stylesheet.
-func refFooterHTML(sig, host string, now time.Time) string {
+func refFooterHTML(sig, host string, link bool, now time.Time) string {
 	ref := pageRef(sig)
 	where := "-"
 	if host != "" {
 		where = htmlEscape(host)
-		if refLinkHost(host) {
+		if link && refLinkHost(host) {
 			where = `<a href="https://` + host + `/">` + where + `</a>`
 		}
 	}

@@ -80,18 +80,21 @@ func TestLogVerifyRejectRef(t *testing.T) {
 func TestRefFooterHTML(t *testing.T) {
 	sig := pageSigFor("203.0.113.5", "c1")
 	at := time.Date(2026, 12, 1, 23, 40, 59, 0, time.FixedZone("EET", 2*3600))
-	h := refFooterHTML(sig, `shop.example.gr"><script>`, at)
+	h := refFooterHTML(sig, `shop.example.gr"><script>`, true, at)
 	want := `data-ref="` + sig[:refLen] + `"`
 	if !strings.Contains(h, want) || !strings.Contains(h, "Ref: <code>"+sig[:refLen]+"</code> · shop.example.gr&quot;&gt;&lt;script&gt; · 2026-12-01 21:40 UTC</p>") ||
 		strings.Contains(h, `href="https://shop`) {
 		t.Fatalf("footer %s", h)
 	}
-	if !strings.Contains(refFooterHTML(sig, "", at), "</code> · - · ") {
+	if !strings.Contains(refFooterHTML(sig, "", true, at), "</code> · - · ") {
 		t.Fatal("an empty host is not rendered -")
 	}
-	if l := refFooterHTML(sig, "shop.example.gr", at); !strings.Contains(l, `· <a href="https://shop.example.gr/">shop.example.gr</a> ·`) ||
+	if l := refFooterHTML(sig, "shop.example.gr", true, at); !strings.Contains(l, `· <a href="https://shop.example.gr/">shop.example.gr</a> ·`) ||
 		!strings.Contains(l, `Performance and Security by <a href="https://netalyx.com/" rel="noreferrer">CFM</a>`) {
 		t.Fatalf("the vhost link or the product line: %s", l)
+	}
+	if l := refFooterHTML(sig, "shop.example.gr", false, at); strings.Contains(l, `href="https://shop`) || !strings.Contains(l, "</code> · shop.example.gr · ") {
+		t.Fatalf("a panel-scope footer links the vhost: %s", l)
 	}
 	page := challengeHTML()
 	if !strings.Contains(page, "</div>\n  </div>\n  %s\n  <div class=\"cfm-r\"") || strings.Contains(h, "position:fixed") {

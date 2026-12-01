@@ -1813,7 +1813,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		pageSig := trapSigOfToken(tok)
 		fmt.Fprintf(w, challengeHTML(),
 			htmlEscape(host),
-			refFooterHTML(pageSig, host, time.Now()),
+			refFooterHTML(pageSig, host, clearanceScope(r) == "web", time.Now()),
 			jsStringLiteral(tok),
 			jsStringLiteral(powTok),
 			jsStringLiteral(next),
