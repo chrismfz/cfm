@@ -1895,6 +1895,61 @@ burn-in and FP triage with no new plumbing and no logrotate change:
   entirely when the rung is off: there is no `-1` sentinel to look for, so the
   ABSENCE of `hs` — not a magic value — is what says "never scored".
 
+  **Traps** (2026-12-01, `challenge_v2_traps.go`, log-only; not a verify
+  reading: each is its own GET and its own line
+  `[challenge] trap=<kind> bound=<0|1> ip= host= tls_fp= ua=` in
+  `cfm.challenges.log`). Things no person reaches on the rendered page:
+  - `script_ignore`: a link inside `<script type="ignore">` (a browser and
+    any spec-compliant parser read it as text; a client that pulls links out
+    of the raw HTML with a pattern follows it; Anubis's honeypot idea);
+  - `comment`: a link inside an HTML comment (the same population; a
+    minifier or CDN that strips comments silently removes it);
+  - `css_hidden`: a link in a block hidden twice (the `hidden` attribute,
+    kept when a person turns the page's styles off, and `display:none`): a
+    parser that applies no CSS follows it; it is kept from screen readers and
+    the Tab order;
+  - `decoy_button`: a hidden `<input type="submit" value="Next">` (no form,
+    so it submits nothing) AFTER the real button in the confirm step
+    (`hidden`, `display:none`, `aria-hidden`, `tabindex=-1`, no class): a
+    script that clicks every input or every submit reaches it. A locator for
+    the real button (`button`, `.btn`, `[type=button]`, `:button`, the text
+    Continue, its role) still matches one element, so strict and first-match
+    tools reach the real one exactly as before (a second `<button>`, or one
+    placed first, would have broken Playwright's strict locators or
+    `page.click('button')`: an outcome change); a script that enumerates only
+    buttons misses it, and one that clicks "the last clickable element" now
+    fails where it passed. Only an untrusted click can reach a hidden
+    element, and it does nothing, as on the real button;
+  - `hidden_field`: a text input in the hidden block, reported when filled at
+    the POST.
+
+  The URLs say nothing about traps (`/__cfm_verify?r=<code>&s=<sig>`, codes
+  `a`–`e`; the readable kind is in the log line only). Each is signed for the
+  browser's challenge (an HMAC of the page's token: IP, UA and the
+  `cfm_chal` value, shared by its tabs while the cookie lives), so `bound=1`
+  only when the hit carries the same three. A cross-site page cannot forge
+  one for a visitor: it cannot compute the signature (and `cfm_chal` is
+  `SameSite=Lax`, so a cross-site image sends no cookie). Same-origin script
+  on the vhost (a tenant's page, or an XSS on it) can, so `bound=1` is strong
+  evidence of a bot, never proof; software in a person's browser (a
+  link-scanning, prefetching or antivirus extension, autofill on the hidden
+  field, a text browser that draws hidden blocks) can also produce it, with
+  that person's IP and cookie. `bound=0` (a cookie-less scraper, a scraped
+  page replayed elsewhere, an IPv6 privacy address change, a crafted URL)
+  attributes nothing and must never feed a decision; the kind is not signed.
+  The daemon answers 204 and no-store at the edge's exact `/__cfm_verify`
+  location (never the origin), under its own per-client limit (the pixel's
+  window, room for every trap of a page), and writes one `trap=` line per
+  client, kind and binding per window (the reading is "did it hit"; later
+  hits in the window, from the same address or /64, on another vhost or with
+  another UA, write no line, so `host=`/`ua=` are the first hit's): over
+  the limit a 429 and no `trap=` line (the challenge access log keeps its
+  `status=429` line, as for any refusal). The decoy's and the hidden field's
+  beacons are images started just before a navigation, so a fast redirect
+  can cancel one: they undercount, never overcount.
+  The edge's line of the 204 is left out of the engine's counts like the
+  pixel's (`isTrapLine`).
+
 MCP surfaces: `abuse_shadow` (per-node signal/verdict counts), `detection_history`
 (durable; `node="all"` for the fleet), `challenge_events`; suspected-FP drilldown
 via `ip_forensics` / `edge_access_tail`; cross-signal per fingerprint via cfm-web

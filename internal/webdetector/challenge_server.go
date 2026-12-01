@@ -339,9 +339,11 @@ func (s *ChallengeServer) wrapAccessLog(next http.Handler) http.Handler {
 		if path == "" {
 			path = "/"
 		}
-		// The challenge page's pixel (one GET per page) is not a verify:
-		// left out, so this log still holds verify POSTs and errors only.
-		if sw.status >= 400 || (path == verifyPath && !isPixelRequest(r)) {
+		// The challenge page's pixel (one GET per page) and its traps
+		// (challenge_v2_traps.go, logged on their own line) are not a
+		// verify: left out, so this log still holds verify POSTs and errors
+		// only.
+		if sw.status >= 400 || (path == verifyPath && !isPixelRequest(r) && !isTrapRequest(r)) {
 			ip := strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))
 			if ip == "" {
 				ip = strings.TrimSpace(r.Header.Get("X-Real-IP"))
@@ -907,6 +909,11 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// body and writes only to a tracker bounded overall and per client.
 		if isPixelRequest(r) {
 			servePixel(w, r)
+			return
+		}
+		// A trap hit (challenge_v2_traps.go): log-only, its own limit.
+		if isTrapRequest(r) {
+			serveTrap(w, r)
 			return
 		}
 		if r.Method != http.MethodPost {
@@ -1741,7 +1748,9 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			return
 		}
 
-		// challengeHTML placeholders are: host, token, powTok, next, difficulty.
+		// challengeHTML placeholders are: host, token, powTok, next,
+		// difficulty, and the traps' markup (trapPageHTML: fixed strings and
+		// a base64url signature, nothing from the request).
 		// host goes into <code>%s</code> via htmlEscape (covers &, <, >, ", '
 		// — sufficient for HTML element-content placement). token/powTok/next
 		// are emitted as JS string literals via jsStringLiteral, which post-
@@ -1757,6 +1766,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			jsStringLiteral(powTok),
 			jsStringLiteral(next),
 			cfg.Difficulty,
+			trapPageHTML(trapSigOfToken(tok)),
 		)
 
 	})
@@ -2656,7 +2666,7 @@ func randomCookieValue() string {
 }
 
 func challengeHTML() string {
-	// placeholders: host, token, powTok, next, powDifficulty
+	// placeholders: host, token, powTok, next, powDifficulty, traps
 	return `<!doctype html>
 <html>
 <head>
@@ -3068,7 +3078,44 @@ func challengeHTML() string {
   }
   // END cfmConfirmToken
 
+  // Traps (challenge_v2_traps.go): log-only beacons, each at most once per
+  // page. cfmTrap fires one GET with the trap's opaque code and the page's
+  // signature (data-k of the hidden block); the hidden field is checked at
+  // every POST.
+  var cfmTrapSent = {};
+  function cfmTrap(code) {
+    try {
+      if (cfmTrapSent[code]) return;
+      var hp = document.getElementById('cfm-hp');
+      var k = hp ? hp.getAttribute('data-k') : '';
+      if (!k) return;
+      cfmTrapSent[code] = true;
+      var img = new Image(1, 1);
+      // Kept on window (like cfmPx) so no engine drops the request.
+      (window.cfmTps = window.cfmTps || []).push(img);
+      img.src = '/__cfm_verify?r=' + code + '&s=' + encodeURIComponent(k);
+    } catch (e) {}
+  }
+  function cfmCheckHF() {
+    try { if (cfmHFFilled(document.getElementById('cfm-hf'))) cfmTrap('e'); } catch (e) {}
+  }
+  // BEGIN cfmTrapLogic (run in node by TestChallengePage_TrapLogic)
+  function cfmHFFilled(f) {
+    return !!(f && typeof f.value === 'string' && f.value !== '');
+  }
+  // cfmConfirmClick is the real button's and the decoy's click: an untrusted (script)
+  // click does nothing, a trusted one goes on. The decoy reports itself
+  // first (trap), whatever the click.
+  function cfmConfirmClick(ev, trap, go) {
+    if (trap) trap('d');
+    if (ev && ev.isTrusted === false) return false;
+    go();
+    return true;
+  }
+  // END cfmTrapLogic
+
   function postVerify(sol, ctok, clicked) {
+    cfmCheckHF();
     var hdr = { "X-CFM-Token": token, "X-CFM-Pow": powTok, "X-CFM-Sol": sol };
     if (ctok) hdr["X-CFM-Confirm"] = ctok;
     if (clicked) hdr["X-CFM-Click"] = "1";
@@ -3102,22 +3149,39 @@ func challengeHTML() string {
         var p = document.createElement('div');
         p.className = 'p';
         p.textContent = 'Press Continue to go on to the site.';
+        // The decoy (a trap, challenge_v2_traps.go): after the real button,
+        // hidden from sight (also with the page's styles off), screen
+        // readers and the Tab order. Its click is reported, then does what
+        // the real button's does, so it changes nothing.
+        // An <input type=submit> (no form: it submits nothing) with its own
+        // label and no class, so a strict locator for the real one (button,
+        // .btn, [type=button], :button, the text Continue) still matches
+        // exactly one element.
+        var d = document.createElement('input');
+        d.type = 'submit';
+        d.value = 'Next';
+        d.hidden = true;
+        d.style.display = 'none';
+        d.setAttribute('aria-hidden', 'true');
+        d.tabIndex = -1;
         var b = document.createElement('button');
         b.type = 'button';
         b.className = 'btn';
         b.textContent = 'Continue';
-        b.addEventListener('click', function (ev) {
-          if (ev && ev.isTrusted === false) return;
+        var go = function () {
           b.disabled = true;
           b.textContent = 'Checking…';
           send(sol, ctok, true);
-        });
+        };
+        d.addEventListener('click', function (ev) { cfmConfirmClick(ev, cfmTrap, go); });
+        b.addEventListener('click', function (ev) { cfmConfirmClick(ev, null, go); });
         // The give-up message of a later reject writes here (.muted).
         var m = document.createElement('div');
         m.className = 'muted';
         card.appendChild(h);
         card.appendChild(p);
         card.appendChild(b);
+        card.appendChild(d);
         card.appendChild(m);
         try { b.focus(); } catch (e) {}
       } catch (e) {
@@ -3184,7 +3248,7 @@ func challengeHTML() string {
   })();
 })();
 </script>
-
+  %s
 </body>
 </html>`
 }

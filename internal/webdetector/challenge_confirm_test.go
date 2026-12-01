@@ -458,7 +458,7 @@ func TestChallengePage_ConfirmToken(t *testing.T) {
 		}
 		t.Skip("node not installed")
 	}
-	page := fmt.Sprintf(challengeHTML(), htmlEscape("h.example"), jsStringLiteral("TOK"), jsStringLiteral("POW"), jsStringLiteral("/"), 16)
+	page := fmt.Sprintf(challengeHTML(), htmlEscape("h.example"), jsStringLiteral("TOK"), jsStringLiteral("POW"), jsStringLiteral("/"), 16, trapPageHTML("SIG"))
 	if strings.Contains(page, "%!") {
 		t.Fatalf("the page template has a bad verb: %q", page[strings.Index(page, "%!"):][:40])
 	}
