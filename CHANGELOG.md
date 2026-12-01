@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.01
+
 ### Added
 - **`v2_clk=` on a solve that passed the confirm step: how the button was
   clicked, log-only.** It records:
@@ -34,8 +38,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   It is collected for the coming confirm-step design and scored by nothing.
   The page sends these readings itself, so a client can fake them. Scoped
   (cPanel) callers never see it.
-
-## 2026.12.01
 
 ### Added
 - **Signal L (`signal=cluster_suspect`), log-only.** A new shadow line is
