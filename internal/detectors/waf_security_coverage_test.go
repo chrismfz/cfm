@@ -145,6 +145,11 @@ func TestWAFSecurityRuleHolds(t *testing.T) {
 	if got, ok := wafSecurityRuleOverrides(KV{})["303"]; !ok || got != 0 {
 		t.Errorf("RULE_303 should default to the code hold 0, got %d (present=%v)", got, ok)
 	}
+	// 319 (UNION variants) blocks since 2026-12-01 with its ban held: its
+	// family has no other rule, so the hold is what keeps it from banning.
+	if got, ok := wafSecurityRuleOverrides(KV{})["319"]; !ok || got != 0 {
+		t.Errorf("RULE_319 should default to the code hold 0, got %d (present=%v)", got, ok)
+	}
 	// 332 (WAF_RCE) and 438 (WAF_BACKDOOR) are armed with their families;
 	// 307 (XXE) and 416 (a PHP file as the body) since 2026-11-24, after
 	// their burn-in (all datacenter, 0 GR/CY).

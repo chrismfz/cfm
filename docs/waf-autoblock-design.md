@@ -177,6 +177,7 @@ The registry today:
 |---|---|---|---|
 | `SQLI` | 301 | — | 1 |
 | `SQLI_LEXICAL` | 309 | — | 1 |
+| `SQLI_UNION_VARIANT` | 319 | `RULE_319` | 1 |
 | `RCE` | 320, 329, 332 | — | 1 |
 | `UPLOAD_FNAME` | 401, 414 | — | 1 |
 | `UPLOAD_CONTENT` | 402, 415 | `RULE_415` | 1 |
@@ -317,7 +318,7 @@ are placed in the late group like traversal.
 
 The late group, in evaluation order: the TranslatePress / PHP multipart /
 Magento PolyShell / PixelYourSite CVE legs (10018-10020, 10022, 10028,
-10026), then 511, 201, 440, 303, 415, then traversal 101 / 103 (and the
+10026), then 511, 201, 440, 319, 303, 415, then traversal 101 / 103 (and the
 held 417 after them). A held
 block rule must go there; an armed rule there is merely late.
 
@@ -391,6 +392,18 @@ lose the headline, and the ban, to a held rule evaluated before it (511,
 201, 440, 303). 303 stays held: its sweep is one request per Google Cloud
 IP, so a ban would add ~2 800 nft elements a week for IPs that do not come
 back, and the edge 403 already stops each request.
+
+**Rule 319 blocks with its ban held, in the late group (2026-12-01).** A
+7-day read of the 8 edge nodes (2026-11-24 to 12-01): 449 hits from 438 IPs,
+every one sqlmap's `UNION ALL SELECT '<32 random>'-- <tag>` from the
+residential-proxy SQLi scanner that 301 / 309 also catch, no false positive.
+The scanner's IPs are Greek and foreign homes, one request each, so the ban
+is held per rule (`RULE_319 = 0`): the 403 stops the request, and a ban would
+land on a home address that does not come back. Its family
+(`SQLI_UNION_VARIANT`) is armed by the block rule; the hold is what keeps it
+from banning. 319 was step 21bb, ahead of the armed CVE and upload rules; it
+now runs in the late group, before 303 (`cfm_waf_sqli_gaps_test.lua` pins an
+armed 301 keeping the headline).
 
 ## Edge ban — clients behind a trusted proxy (2026-10-10)
 

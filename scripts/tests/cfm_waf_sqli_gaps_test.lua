@@ -106,6 +106,23 @@ do
   set_only({ rule_sqli = "block" })
 end
 
+-- 319 blocks (2026-12-01) with its ban held, so it runs late: an armed 301 on
+-- the same request keeps the headline (and its autoblock push)
+do
+  set_only({ rule_sqli_union_variant = "block" })
+  local hit, reason, _, action, _, id = waf.check(get("id=1%27+UNION+ALL+SELECT+%27abc%27--+x"))
+  check(hit == true and reason == "WAF_SQLI_UNION_VARIANT" and action == "block" and id == 319,
+    "319 alone blocks (got " .. tostring(reason) .. " " .. tostring(action) .. " " .. tostring(id) .. ")")
+  set_only({ rule_sqli = "block", rule_sqli_union_variant = "block" })
+  local q = "id=1%27+union+select+1,2+union+all+select+3,4"
+  hit, reason, _, action, _, id = waf.check(get(q))
+  check(hit == true and reason == "WAF_SQLI" and id == 301,
+    "301 + 319: 301 keeps the headline (got " .. tostring(reason) .. " " .. tostring(id) .. ")")
+  set_only({ rule_sqli_union_variant = "block" })
+  check(select(2, waf.check(get(q))) == "WAF_SQLI_UNION_VARIANT", "the same request fires 319 alone")
+  set_only({ rule_sqli = "block" })
+end
+
 -- ── New 301 shapes ──────────────────────────────────────────────────────────
 fires("q=wahl%27%20ORDER%20BY%201--%20-",           "' order by 1-- -")
 fires("view=article%27%20ORDER%20BY%2012%23",       "' order by 12#")

@@ -6731,7 +6731,10 @@ do
   -- Rule 10035 (logonly) also takes UNPARSED, a results value naming
   -- preconnect (or carrying \u escapes) that the reader above does not
   -- decode, where PHP's json_decode might. Returns tag, rule
-  -- ("exploit" / "unseen").
+  -- ("exploit" / "unseen") and, for NON_ORIGIN / PRELOAD_FONTS / UNPARSED,
+  -- the entry (or results text) it read, which cfm_waf.lua logs as evidence:
+  -- a legitimate beacon refused here (a theme printing a broken font link,
+  -- dryator.gr 2026-12-01) is told from the exploit only by that value.
   -- body_deferred: cfm.lua's first pass over a burn-in body (the second pass
   -- reads it); body_unread: a gate that reads no body (the panel ports).
   function _M.detect_cve_wp_rocket_beacon(method, args, body, headers, _nab, get_fields, body_deferred, body_unread)
@@ -6749,12 +6752,12 @@ do
     for _, v in ipairs(t or {}) do
       v = v:gsub("\r", "")
       local r, rtag = rocket_bad_preconnect(v)
-      if r then return rtag, "exploit" end
-      if r == nil and (lower(v):find("preconnect", 1, true) or lower(v):find("preload", 1, true)) then unparsed = true end
-      if r == nil and v:find("\\u", 1, true) then unparsed = true end
+      if r then return rtag, "exploit", r end
+      if r == nil and (lower(v):find("preconnect", 1, true) or lower(v):find("preload", 1, true)) then unparsed = unparsed or v end
+      if r == nil and v:find("\\u", 1, true) then unparsed = unparsed or v end
     end
     if body_was_cut(body or "", headers) then return rocket_cut_tag(method, body or "", headers) end
-    if unparsed then return "UNPARSED", "unseen" end
+    if unparsed then return "UNPARSED", "unseen", unparsed end
     return nil
   end
 end

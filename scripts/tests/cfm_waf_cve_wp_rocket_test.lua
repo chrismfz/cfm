@@ -353,6 +353,33 @@ do
   check(J("[" .. deep .. "]") == nil, "json: 512 are refused (Maximum stack depth exceeded)")
 end
 
+-- ═══ Evidence: the entry that fired is returned, sanitised for the log ═══════
+do
+  -- dryator.gr 2026-12-01: a theme font field holding a pasted <link> tag;
+  -- the hit logs the entry that fired (the body is logged nowhere else)
+  local o = "https://dryator.grlink%20href=https"
+  local logged = {}
+  local saved = ngx.log
+  ngx.log = function(lvl, ...) if lvl == ngx.WARN then logged[#logged + 1] = table.concat({ ... }) end end
+  set_only({ rule_cve_wp_rocket_beacon = "block" })
+  fires(beacon('{"preconnect_external_domain":["' .. o .. '"]}'), "evidence: dryator origin", NON, 10034)
+  local line
+  for _, l in ipairs(logged) do if l:find("[cfm_waf] evidence", 1, true) then line = l end end
+  check(line ~= nil, "evidence: an evidence line is logged")
+  check(line and line:find('rule=10034', 1, true) ~= nil, "evidence: the line names the rule (got " .. tostring(line) .. ")")
+  check(line and line:find('value="' .. o .. '"', 1, true) ~= nil, "evidence: the line carries the entry (got " .. tostring(line) .. ")")
+  logged = {}
+  set_only({})
+  clean(beacon('{"preconnect_external_domain":["' .. o .. '"]}'), "evidence: rule disabled")
+  check(#logged == 0, "evidence: nothing logged when the rule is disabled")
+  ngx.log = saved
+  local E = waf._evidence_text
+  check(E('a"b\\c\nd') == "a?b?c?d", "evidence: quotes, backslashes, control chars become ? (got " .. E('a"b\\c\nd') .. ")")
+  check(#E(string.rep("x", 500)) == 200, "evidence: clipped at 200 bytes")
+  check(E("\195\169") == "??", "evidence: non-ASCII bytes become ?")
+  check(E(nil) == "", "evidence: nil is empty")
+end
+
 -- ═══ Both disabled → silent ══════════════════════════════════════════════════
 set_only({})
 clean(beacon('{"preconnect_external_domain":["http://203.0.113.5/shell.php"]}'), "rules disabled")
