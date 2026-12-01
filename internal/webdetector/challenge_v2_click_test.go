@@ -72,6 +72,11 @@ assert.deepStrictEqual(o, {ckt: 1000, ckmv: 2, ckhv: 500, ckpt: "k"});
 // Outside the box (a rounding edge): clamped.
 o = cfmClkFields({shown: 1000, mv: 0, pt: "touch", dn: 1000}, {detail: 1, clientX: 900, clientY: -50, screenX: 900, screenY: -50}, r, 1000);
 assert.strictEqual(o.ckdx, 100); assert.strictEqual(o.ckdy, -100); assert.strictEqual(o.ckpt, "t");
+// A second click replaces every reading of the first.
+const hs = {v: 1, ptr: 3};
+cfmClkSet(hs, {ckt: 5, ckmv: 1, ckpt: "m", ckdx: 3, ckdy: 4, cksx: 0, cksy: 80, ckhv: 9, ckdn: 7});
+cfmClkSet(hs, {ckt: 9, ckmv: 0, ckpt: "k"});
+assert.deepStrictEqual(hs, {v: 1, ptr: 3, ckt: 9, ckmv: 0, ckpt: "k"});
 `
 	fn := filepath.Join(t.TempDir(), "clk.js")
 	if err := os.WriteFile(fn, []byte(script), 0o600); err != nil {

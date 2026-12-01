@@ -3180,6 +3180,12 @@ func challengeHTML() string {
     }
     return o;
   }
+  // cfmClkSet replaces the body's click readings with this click's: none of
+  // an earlier click (a second confirm ask, an untrusted click) survives.
+  function cfmClkSet(hs, f) {
+    for (var k0 in hs) if (k0.slice(0, 2) === 'ck') delete hs[k0];
+    for (var k1 in f) hs[k1] = f[k1];
+  }
   // END cfmClkLogic
 
   // BEGIN cfmResLogic (run in node by TestChallengePage_ResLogic)
@@ -3277,8 +3283,9 @@ func challengeHTML() string {
         b.textContent = 'Continue';
         // The click readings (cfmClkLogic): from now to the click.
         var ck = {shown: Date.now(), mv: 0};
+        var ckMove = function () { ck.mv++; };
         try {
-          document.addEventListener('mousemove', function () { ck.mv++; }, {passive: true});
+          document.addEventListener('mousemove', ckMove, {passive: true});
           b.addEventListener('pointerover', function () { if (!ck.hv) ck.hv = Date.now(); });
           b.addEventListener('pointerdown', function (ev) { ck.dn = Date.now(); ck.pt = ev.pointerType; });
         } catch (e) {}
@@ -3290,8 +3297,8 @@ func challengeHTML() string {
         d.addEventListener('click', function (ev) { cfmConfirmClick(ev, cfmTrap, go); });
         b.addEventListener('click', function (ev) {
           try {
-            var f = cfmClkFields(ck, ev, b.getBoundingClientRect(), Date.now());
-            for (var kf in f) HS[kf] = f[kf];
+            cfmClkSet(HS, cfmClkFields(ck, ev, b.getBoundingClientRect(), Date.now()));
+            document.removeEventListener('mousemove', ckMove, {passive: true});
           } catch (e) {}
           cfmConfirmClick(ev, null, go);
         });

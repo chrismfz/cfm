@@ -20,11 +20,13 @@ import (
 //   - t: ms from the button being shown to the click;
 //   - mv: mouse moves on the page in that time (capped 10000);
 //   - hv: ms from the first pointer over the button to the click (absent:
-//     no pointer came over it, a keyboard press or a script's click);
+//     no pointer came over it, as for a script's click; a key press after
+//     the pointer passed over the button carries it);
 //   - dn: ms from the last pointer down on the button to the click;
 //   - pt: the pointer type: m mouse, t touch, p pen, u unknown (a click with
-//     no pointer down on the button), k a keyboard press (Enter / Space; no
-//     position, so no dx/dy/sx/sy);
+//     no pointer down on the button), k a click with no pointer at all
+//     (detail 0: Enter / Space, or an assistive-technology activation such
+//     as VoiceOver or voice control; no position, so no dx/dy/sx/sy);
 //   - dx / dy: where on the button, -100..100 from its centre along each
 //     axis (a script that clicks an element's centre reads 0,0);
 //   - sx / sy: the click's screen minus client position (the window's place

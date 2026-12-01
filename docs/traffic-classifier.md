@@ -1794,7 +1794,8 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       moves on the page meanwhile, `hv` ms since the first pointer over the
       button, `dn` ms since the pointer went down on it, `pt` m/t/p (mouse,
       touch, pen), u (a click with no pointer down on the button) or k (a
-      key press: no position), `dx`/`dy` where on the button (-100..100 from
+      click with no pointer: a key press, or an assistive-technology
+      activation; no position), `dx`/`dy` where on the button (-100..100 from
       its centre: a script's click on an element's centre reads 0,0), and
       `sx`/`sy` the click's screen minus client position (a synthetic event
       often reads 0,0). The page writes them, so a signal-aware client can
