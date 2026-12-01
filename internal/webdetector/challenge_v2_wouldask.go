@@ -2,6 +2,7 @@ package webdetector
 
 import (
 	"strings"
+	"time"
 )
 
 // would_ask (2026-12-01), a LOG-ONLY shadow: on a PASSING web solve with no
@@ -23,7 +24,7 @@ import (
 // anything is armed. The members are wouldAskMembers (render order).
 //
 // Written when at least one member fired, so a read can test a one- or a
-// two-member rule. ask_ctx=auto+farm+dc (wouldAskCtx) names what makes the
+// two-member rule. ask_ctx=auto+farm+orph+dc (wouldAskCtx) names what makes the
 // VHOST suspect, written on every such no-input pass whether or not a member
 // fired, so a read sees the cost on those vhosts too. The rule proposed for
 // arming (2026-12-01, after the orion read: 70 % of farm passes with a
@@ -69,6 +70,11 @@ var wouldAskMembers = []struct {
 	// rigel farm rows, no person with input). A tenant's service worker
 	// serving the stylesheet from its own cache reads the same.
 	{"res_css_away", resCSSAway},
+	// A resource fetched with this page's signature from another client and
+	// none from this one (res_pg= x, challenge_v2_pagetok.go): another
+	// client held this page's bytes. A person whose page and resources went
+	// over different networks reads it too.
+	{"res_away", func(s *ChallengeSolve) bool { return strings.Contains(s.ResPg, "x") }},
 	// A humanity score from 1 to below the fail score: the scorer saw
 	// something, short of a reject.
 	{"hs_mid", func(s *ChallengeSolve) bool {
@@ -90,7 +96,11 @@ func resCSSAway(s *ChallengeSolve) bool {
 // reads no auto, and under_attack / vhost_config are an operator's, not a
 // detector's, and under attack the confirm step already asks: the blind
 // spot above); farm, the solver-farm detector currently marks it
-// (IsSolverFarm); dc, Signal H sees >= wouldAskDCPct % unverified-datacenter
+// (IsSolverFarm); orph, at least resOrphanCtxMin distinct clients made an
+// orphan resource request on it within resOrphanWindow (resOrphans,
+// challenge_v2_pagetok.go: a stylesheet fetched apart from its page; a
+// search engine's renderer makes them too, so orph is RECORDED context like
+// dc until a read says otherwise); dc, Signal H sees >= wouldAskDCPct % unverified-datacenter
 // traffic on it (DCFracShadowPercent). dc is RECORDED context only: a
 // datacenter share never qualifies a vhost on its own (it is never an
 // enforcement input); the arming proposal's suspect-vhost test is auto or
@@ -109,6 +119,9 @@ func (s *ChallengeSolve) wouldAskCtx() string {
 	host := normalizeHost(s.Host)
 	if IsSolverFarm(host) {
 		ctx = append(ctx, "farm")
+	}
+	if resOrphans.count(host, time.Now()) >= resOrphanCtxMin {
+		ctx = append(ctx, "orph")
 	}
 	if DCFracShadowPercent(host) >= wouldAskDCPct {
 		ctx = append(ctx, "dc")

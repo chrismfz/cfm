@@ -1797,10 +1797,12 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       image or font it declares came from it: the farm fetched it through
       another exit without our cookie; 3 858 rigel farm rows, no person
       with input), `hs_mid` (humanity score from 1 to below the fail
-      score). Written from one member up. `ask_ctx=auto+farm+dc` names what
+      score), `res_away` (since 2026-12-01 night: `res_pg=` has an `x`, see
+      below). Written from one member up. `ask_ctx=auto+farm+orph+dc` names what
       makes the VHOST suspect (an automatic vhost challenge in `src=`, a
-      solver-farm mark, an unverified-datacenter share >= 50 % from Signal H,
-      as context only), written on every such pass. The rule proposed for
+      solver-farm mark, 5+ orphan resource clients in 10 minutes (`orph`,
+      context only, below), an unverified-datacenter share >= 50 % from
+      Signal H, as context only), written on every such pass. The rule proposed for
       arming: a suspect vhost (`ask_ctx` auto or farm; `dc` is recorded
       context and never qualifies a vhost alone, a datacenter share is never
       an enforcement input) and at least one member, never the country. The
@@ -1881,6 +1883,31 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       any body up to its length, for an operator's gzip) and out of the
       challenge access log. Last within the humanity suffix (after `would_confirm=`;
       on the solved line the geo, `src=` and `scope=` fields follow).
+    - `res_pg=<css><bg><font>` and `res_orphan=` (2026-12-01, N1 and N2 of
+      the master plan's queue, `challenge_v2_pagetok.go`). The stylesheet
+      link carries the page's signature (`?c=1&p=<sig>`, the traps'
+      signature over the page's token: IP, UA, `cfm_chal`), and the
+      stylesheet the daemon answers carries it on to the image and the font.
+      `res_pg=` follows `res=` and reads the fetches keyed on that signature,
+      whatever cookie or address they came with: `1` fetched with this
+      page's signature from this client, `x` from ANOTHER client and none
+      from this one since (the tracker names the latest fetcher), `0` and `-`
+      as in `res=`. `res=` cannot see a fetch without our cookie; the
+      c28caa00 farm made exactly those (rigel `-11`), or none from the
+      solving address at all (orion mail.mathematica.gr `---`). A person
+      whose page and stylesheet went over different networks reads `x` too,
+      so never alone. A resource request NOT bound to the requester's own
+      page writes `res_orphan=<why>` (once per client, host and reason a
+      minute, at most 4096 keys a minute): `nop` no signature (a page from
+      before the field, a hand-made URL), `nocookie` no `cfm_chal`,
+      `othertok` another page's signature. The distinct orphan clients
+      (`ipkey.Client`) per vhost over 10 minutes put `orph` in `ask_ctx`
+      from 5 up. `would_ask` gains `res_away` (`res_pg=` has an `x`). A
+      search engine's renderer that fetches sub-resources from other
+      addresses makes orphans too, so `orph` is recorded context like `dc`
+      and the arming proposal's suspect-vhost test stays auto or farm until a
+      read says otherwise. A farm can blank all of it by fetching every
+      resource from the solving address with the cookie, or none.
 
   The page strings are re-bounded and charset-checked at the parse choke
   point. The verify body cap is 2 KB since then: the worst-case report with

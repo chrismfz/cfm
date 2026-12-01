@@ -1174,6 +1174,15 @@ Shadow first, as always.
   - **Combined with N1:** a request carrying another page's token, or no
     token, for a resource is, in the operator's words, "100 % farm". Still
     shadow first, and never alone against one address (D5b).
+  - **Built (shadow), 2026-12-01 night:** `res_pg=` on the solve line
+    (`x` = this page's signature fetched from another client),
+    `res_orphan=nop|nocookie|othertok` lines, `would_ask` member `res_away`
+    and `ask_ctx` `orph` (5+ orphan clients on the vhost in 10 minutes;
+    recorded context, not a qualifier yet: a search engine's renderer makes
+    orphans too). `docs/traffic-classifier.md` (`res_pg=`). Why it was
+    needed: the 2026-12-01 21:11 check found the slow farm on
+    mail.mathematica.gr reading `res=---` (nothing fetched from the
+    solving address), which `res_css_away` cannot see.
 - [ ] **N3 — An HTTP/2 fingerprint at the edge** (the SETTINGS, WINDOW_UPDATE
       and priority frames of the client's connection), next to JA4.
   - **Why it is back:** it reopens the dropped "JA4/JA4H edge module" item

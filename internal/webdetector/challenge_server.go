@@ -737,6 +737,12 @@ type ChallengeSolve struct {
 	// the pixel tracker's known miss (px_load_nofetch), never rendered.
 	Res         string
 	pxKnownMiss bool
+	// ResPg is the page-signature reading (res_pg=,
+	// challenge_v2_pagetok.go), rendered after res=; pageSig is the
+	// verify's page signature (trapSigOfToken of its token), never
+	// rendered. Log lines only.
+	ResPg   string
+	pageSig string
 }
 
 // TLSFingerprintOrDash renders TLSFP for a log line. Empty means "not
@@ -1128,6 +1134,9 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		solve.setRequestHints(r.Header)
 		solve.pxKey, solve.pxClient, solve.pxKeyOK = pixelRequestKey(r)
 		solve.pxBrowser, solve.pxBrowserOK = pixelBrowserKey(r)
+		// The page signature its resources carry (res_pg=,
+		// challenge_v2_pagetok.go): the token was verified above.
+		solve.pageSig = trapSigOfToken(tok)
 		// Network identity, once, before the gate below — so a rejected solve
 		// carries it too. Never blocks verify: country/ASN are a live mmdb
 		// read, only the PTR is cached-or-async.
@@ -1762,8 +1771,10 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		}
 
 		// challengeHTML placeholders are: host, token, powTok, next,
-		// difficulty, and the traps' markup (trapPageHTML: fixed strings and
-		// a base64url signature, nothing from the request).
+		// difficulty, the traps' markup (trapPageHTML: fixed strings and
+		// a base64url signature, nothing from the request) and the
+		// stylesheet's URL (resCSSLinkURL: a fixed path and the same
+		// signature).
 		// host goes into <code>%s</code> via htmlEscape (covers &, <, >, ", '
 		// — sufficient for HTML element-content placement). token/powTok/next
 		// are emitted as JS string literals via jsStringLiteral, which post-
@@ -1780,6 +1791,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			jsStringLiteral(next),
 			cfg.Difficulty,
 			trapPageHTML(trapSigOfToken(tok)),
+			resCSSLinkURL(trapSigOfToken(tok)),
 		)
 
 	})
@@ -3389,7 +3401,7 @@ func challengeHTML() string {
 })();
 </script>
   %s
-  <link rel="stylesheet" href="/__cfm_verify?c=1" onload="window.cfmCss=1;window.cfmCssT=Date.now()" onerror="window.cfmCss=2" />
+  <link rel="stylesheet" href="%s" onload="window.cfmCss=1;window.cfmCssT=Date.now()" onerror="window.cfmCss=2" />
 </body>
 </html>`
 }

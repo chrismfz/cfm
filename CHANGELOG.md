@@ -20,7 +20,21 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **The challenge page's resources carry the page's signature, and requests
+  that do not match their page are counted. Log-only.**
+  - `res_pg=` on the solve line says whether the stylesheet, image and font
+    were fetched with THIS page's signature from this address (`1`) or from
+    another address (`x`). Until now a fetch without our cookie was
+    invisible: the farm on mail.mathematica.gr fetched nothing from the
+    address that solved (`res=---`).
+  - `res_orphan=` lines name a resource request not bound to its own page:
+    no signature, no cookie, or another page's signature. Five or more such
+    addresses on a site in 10 minutes add `orph` to `ask_ctx=`, as context
+    only (a search engine's renderer makes them too).
+  - `would_ask=` gains `res_away` (`res_pg=` has an `x`). Nothing is
+    decided by any of it; the proposed automatic Continue button is
+    unchanged.
 
 ## 2026.12.01
 

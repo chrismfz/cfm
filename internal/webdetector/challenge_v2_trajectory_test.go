@@ -266,7 +266,7 @@ mv(0, 0, 0, 3, 4, { getCoalescedEvents: boom }); mv(30, 40, 16, 30, 40, { getCoa
 // the daemon must parse.
 func runChallengeCollector(t *testing.T, node, prelude, after string) map[string]any {
 	t.Helper()
-	page := fmt.Sprintf(challengeHTML(), "h.example", `"t"`, `"p"`, `"/"`, 1, trapPageHTML("SIG"))
+	page := fmt.Sprintf(challengeHTML(), "h.example", `"t"`, `"p"`, `"/"`, 1, trapPageHTML("SIG"), resCSSLinkURL("SIG"))
 	if strings.Contains(page, "%!") {
 		t.Fatal("the page does not render cleanly through fmt")
 	}
