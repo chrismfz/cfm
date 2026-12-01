@@ -116,15 +116,24 @@ fallback), triggered by the under-attack state rather than only by a reject.
 >   button, the audience's too, and an unresolved country too. Farms solve
 >   from Greek residential addresses as well, and a country that exempts is
 >   a door any proxy pool can use. The audience below applies to the
->   detector's automatic entry (`auto`) only.
+>   detector's automatic entry (`auto`) only. The cost: no-input
+>   was 85 % of the Greek visitors' solves on the sizing week (master plan
+>   §5), so while `attack on` holds most of a Greek site's visitors click
+>   once more (a cPanel tenant's own override included). A GR solve's
+>   `v2_rescued=confirm` can now also come from an under-attack token whose
+>   click re-post scored as a reject (the fallback branch takes it): rare,
+>   and it grants nothing the click would not have. The key-only shadow
+>   (`v2_confirm_shadow=key_only`) now marks audience solves under `attack
+>   on` too, so its reads before and after 2026-12-01 do not compare. The
+>   sections below describe the audience as built on 2026-11-17.
 > - **Knobs** (`[webdetector]`):
 >   - `CHALLENGE_V2_CONFIRM` = `manual` (default: only while an operator's
 >     override holds the vhost UNDER_ATTACK), `auto` (the detector's automatic
 >     entry too) or `off`;
 >   - `CHALLENGE_V2_CONFIRM_AUDIENCE` = `GR,CY` (default; `none` = everyone).
 >
->   A datacenter ASN (`DatacenterClass`) is outside the audience, and an
->   unresolved country never sees it.
+>   On the automatic entry, a datacenter ASN (`DatacenterClass`) is outside
+>   the audience and an unresolved country never sees it.
 > - **Flow:**
 >   1. The verify of a qualifying solve answers 403 with `X-CFM-Confirm`, an
 >      HMAC token bound to (ip, host, PoW token), and logs `result=v2_confirm`.
@@ -169,9 +178,10 @@ fallback), triggered by the under-attack state rather than only by a reject.
 >     (`webdetector_attack_overrides.json`, `under_attack_overrides.go`).
 >   - `attack off` removes only the challenge its `attack on` armed.
 >
->   One command is enough to try it on a vhost. Each visitor outside the
->   audience makes two verify POSTs, which count toward the verify rate
->   limit.
+>   One command is enough to try it on a vhost. Each no-input visitor (under
+>   `attack on`, the audience too, since 2026-12-01) makes two verify POSTs,
+>   which count toward the verify rate limit: a busy Greek CGNAT address
+>   reaches it sooner while a vhost is under attack.
 > - **Differences from the text below:** the field names (`v2_confirm`, not
 >   `confirm`, so the scoped strip covers them by prefix), and the kill switch
 >   (`CHALLENGE_V2_CONFIRM = off`; `UNDER_ATTACK_CONFIRM_TICKS` already

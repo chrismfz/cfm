@@ -52,7 +52,8 @@ import (
 //     after the PoW was issued, instead of the PoW's own 2). A PoW is
 //     reusable within its TTL already, and clearance is per (ip, host). A
 //     re-post is never answered with a NEW token, so that bound holds;
-//   - every human outside the audience now makes two verify POSTs, which
+//   - every no-input human (under `attack on`, the audience too) now makes
+//     two verify POSTs, which
 //     count toward the verify rate limit (rlVerifyBurst): a busy CGNAT
 //     address reaches it sooner while a vhost is under attack;
 //   - the default `manual` mode follows the operator override (`attack on`,
@@ -208,8 +209,10 @@ func hasTrustedInput(sig *humanitySignals) bool {
 }
 
 // confirmRequired reports whether a solve that passed Rung 1 must still
-// confirm. Fail-open everywhere: unwired, mode off, a panel scope, an
-// unresolved country, a waived good bot or any trusted input all say no.
+// confirm. Fail-open everywhere: unwired, mode off, a panel scope, a waived
+// good bot or any trusted input all say no, and on the automatic entry an
+// unresolved country or an audience client too (an operator override asks
+// every country).
 func confirmRequired(s ChallengeSolve, sig *humanitySignals) bool {
 	return !hasTrustedInput(sig) && confirmApplies(s)
 }

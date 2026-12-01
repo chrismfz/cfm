@@ -165,6 +165,23 @@ func TestConfirmRequired(t *testing.T) {
 	if !confirmRequired(base, noInput) {
 		t.Error("mode auto, automatic entry: want confirm")
 	}
+	// Mode auto with an operator override (alone, or with the automatic
+	// entry too): the override asks everyone.
+	for name, att := range map[string]func(string) (bool, bool){
+		"override":          manualOn("shop.example.com"),
+		"override and auto": func(h string) (bool, bool) { return normalizeHost(h) == "shop.example.com", true },
+	} {
+		withConfirm(t, "auto", "GR,CY", att)
+		for cname, c := range map[string]ChallengeSolve{
+			"audience":           mut(func(s *ChallengeSolve) { s.CountryISO = "GR" }),
+			"country unresolved": mut(func(s *ChallengeSolve) { s.CountryISO = "" }),
+		} {
+			if !confirmRequired(c, noInput) {
+				t.Errorf("mode auto, %s, %s: want confirm", name, cname)
+			}
+		}
+	}
+	withConfirm(t, "auto", "GR,CY", autoOnly)
 	// The automatic entry keeps the audience: its clients and an unresolved
 	// country are not asked; a datacenter network inside it is outside it.
 	for name, c := range map[string]ChallengeSolve{
@@ -366,7 +383,7 @@ func TestVerify_ConfirmStepThenClickPasses(t *testing.T) {
 	}
 }
 
-func TestVerify_ConfirmSparesInputAudienceAndCalmVhosts(t *testing.T) {
+func TestVerify_ConfirmSparesInputCalmVhostsAndAutoAudience(t *testing.T) {
 	base, capt := startVerifyServer(t)
 	const ip, host = "198.51.100.21", "shop.example"
 	noInput := `{"v":1,"wd":false,"ptr":0,"tch":0,"key":0,"mv":0,"hc":8,"ow":1440,"oh":900}`
@@ -378,8 +395,23 @@ func TestVerify_ConfirmSparesInputAudienceAndCalmVhosts(t *testing.T) {
 		t.Errorf("GR client, automatic entry: status=%d, want 303 without a confirm", resp.StatusCode)
 	}
 	withConfirm(t, "manual", "GR,CY", manualOn(host))
-	if resp := verifyPoster(t, base, "198.51.100.22", host, confirmUA, time.Now().UTC())(noInput, nil); resp.StatusCode != http.StatusForbidden || resp.Header.Get(confirmHeader) == "" {
-		t.Errorf("GR client, operator override: status=%d, want 403 with a confirm", resp.StatusCode)
+	grPost := verifyPoster(t, base, "198.51.100.22", host, confirmUA, time.Now().UTC())
+	resp := grPost(noInput, nil)
+	tok := resp.Header.Get(confirmHeader)
+	if resp.StatusCode != http.StatusForbidden || tok == "" {
+		t.Fatalf("GR client, operator override: status=%d, want 403 with a confirm", resp.StatusCode)
+	}
+	// Its click passes, marked.
+	if resp := grPost(noInput, map[string]string{confirmHeader: tok, clickHeader: "1"}); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("GR client's click: status=%d, want 303", resp.StatusCode)
+	}
+	if solved, _ := capt.counts(); solved != 2 || capt.solved[1].V2Confirm != confirmClicked {
+		t.Fatalf("GR click not a confirmed solve: solved=%d", solved)
+	}
+	// An unresolved country under an operator override is asked too.
+	setSolveEnricher(t, func(ip string) enrich.Result { return enrich.Result{} })
+	if resp := verifyPoster(t, base, "198.51.100.23", host, confirmUA, time.Now().UTC())(noInput, nil); resp.StatusCode != http.StatusForbidden || resp.Header.Get(confirmHeader) == "" {
+		t.Errorf("unresolved country, operator override: status=%d, want 403 with a confirm", resp.StatusCode)
 	}
 
 	setSolveEnricher(t, func(ip string) enrich.Result {
@@ -394,8 +426,8 @@ func TestVerify_ConfirmSparesInputAudienceAndCalmVhosts(t *testing.T) {
 	if resp := verifyPoster(t, base, ip, host, confirmUA, time.Now().UTC())(noInput, nil); resp.StatusCode != http.StatusSeeOther {
 		t.Errorf("calm vhost: status=%d, want 303", resp.StatusCode)
 	}
-	if solved, _ := capt.counts(); solved != 3 {
-		t.Errorf("solved=%d, want 3", solved)
+	if solved, _ := capt.counts(); solved != 4 {
+		t.Errorf("solved=%d, want 4", solved)
 	}
 }
 
