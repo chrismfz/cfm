@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.01
+
 ### Added
 - **The challenge page shows a reference at the bottom, like a CDN's ray id:
   `Ref: <id> · <site> · <time UTC>`.** A visitor who is stuck can quote it,
@@ -63,8 +67,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   works on narrow phones and short landscape screens. Still one inline page:
   no fonts, images or other outside requests. When verification gives up,
   the spinner now stops instead of turning next to the message.
-
-## 2026.12.01
 
 ### Added
 - **`would_ask=` gains `res_css_away`, and a new `ask_ctx=` field. Both are
