@@ -716,13 +716,17 @@ type ChallengeSolve struct {
 	pxBrowserOK                         bool
 	chHdrMajor                          int
 	acceptLang                          string
-	// HSAdd / HSAddBy and WouldConfirm are the shadow score and shadow
-	// confirm readings (challenge_v2_shadowscore.go), rendered by
+	// HSAdd / HSAddBy, WouldConfirm (and WouldAsk below) are the shadow
+	// score and shadow confirm readings (challenge_v2_shadowscore.go), rendered by
 	// CorpusSuffix after the pixel readings; they decide nothing. Log lines
 	// only.
 	HSAdd        int
 	HSAddBy      string
 	WouldConfirm string
+	// WouldAsk is the would_ask shadow (challenge_v2_wouldask.go): the
+	// signals of a passing no-input solve an automatic confirm step would
+	// read. Log lines only.
+	WouldAsk string
 	// Res is the resources reading (challenge_v2_resources.go), rendered
 	// last by CorpusSuffix (ResourcesSuffix). Log lines only. pxKnownMiss is
 	// the pixel tracker's known miss (px_load_nofetch), never rendered.

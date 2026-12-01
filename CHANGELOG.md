@@ -20,7 +20,21 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **`would_ask=`: who an automatic Continue button would ask. Log-only.** It is
+  written on a solve that passed without any mouse, touch or key input. It
+  lists the signals that fired for that solve:
+  - the large-memory desktop shape (`hw`);
+  - a shadow-score reading (`hs_add`);
+  - a resource fetched from another address (`res_x`);
+  - a humanity score of 1-99 (`hs_mid`).
+
+  The plan is to ask only where two or more fire, never by country. The
+  week's data comes before anything is armed. Background: under `attack on`
+  on mathematica, no click came from the farm's shape, and all 19 clicks from
+  its browser fingerprint looked like people's.
+  Crawlers are left out of the line. A vhost already under `attack on`
+  carries none, since every no-input visitor there is asked.
 
 ## 2026.12.01
 

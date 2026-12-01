@@ -1,0 +1,114 @@
+package webdetector
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestWouldAsk(t *testing.T) {
+	zero, one := 0, 1
+	noInput := &humanitySignals{PTR: &zero, TCH: &zero, KEY: &zero}
+	farm := func() ChallengeSolve {
+		return ChallengeSolve{Scope: "web", HumanityScored: true, WouldConfirm: "hw", HSAddBy: "cv_nets_hi", Res: "x11"}
+	}
+	s := farm()
+	s.observeWouldAsk(noInput, true)
+	if s.WouldAsk != "hw+hs_add+res_x" {
+		t.Fatalf("farm shape: %q", s.WouldAsk)
+	}
+	// hs 1-99 fires hs_mid; 0 and 100+ do not; no payload never.
+	for hs, want := range map[int]string{0: "", 1: "hs_mid", 99: "hs_mid", 100: ""} {
+		s := ChallengeSolve{Scope: "web", HumanityScored: true, HumanityScore: hs}
+		s.observeWouldAsk(noInput, true)
+		if s.WouldAsk != want {
+			t.Errorf("hs %d: %q, want %q", hs, s.WouldAsk, want)
+		}
+	}
+	np := ChallengeSolve{Scope: "web", HumanityScored: true, HumanityScore: 50, HumanityNoPayload: true}
+	np.observeWouldAsk(nil, true)
+	if np.WouldAsk != "" {
+		t.Errorf("no payload: %q", np.WouldAsk)
+	}
+	// px_load_nofetch alone is no member; a resource fetched here is not x.
+	px := ChallengeSolve{Scope: "web", HumanityScored: true, HSAddBy: "px_load_nofetch", Res: "111"}
+	px.observeWouldAsk(noInput, true)
+	if px.WouldAsk != "" {
+		t.Errorf("pixel only: %q", px.WouldAsk)
+	}
+	// Never: input, a reject, a waived bot, a confirmed solve, a panel solve.
+	cases := map[string]func(*ChallengeSolve) (*humanitySignals, bool){
+		"pointer input": func(*ChallengeSolve) (*humanitySignals, bool) {
+			return &humanitySignals{PTR: &one, TCH: &zero, KEY: &zero}, true
+		},
+		"rejected":  func(*ChallengeSolve) (*humanitySignals, bool) { return noInput, false },
+		"waived":    func(s *ChallengeSolve) (*humanitySignals, bool) { s.V2Waived = "googlebot"; return noInput, true },
+		"confirmed": func(s *ChallengeSolve) (*humanitySignals, bool) { s.V2Confirm = confirmClicked; return noInput, true },
+		"panel":     func(s *ChallengeSolve) (*humanitySignals, bool) { s.Scope = "panel:2083"; return noInput, true },
+	}
+	for name, f := range cases {
+		s := farm()
+		sig, passed := f(&s)
+		s.observeWouldAsk(sig, passed)
+		if s.WouldAsk != "" {
+			t.Errorf("%s: %q", name, s.WouldAsk)
+		}
+	}
+}
+
+// would_ask= rides the solve line after would_confirm=.
+func TestWouldAskSuffix(t *testing.T) {
+	s := ChallengeSolve{HumanityScored: true, WouldConfirm: "hw", WouldAsk: "hw+res_x"}
+	if !strings.Contains(s.ShadowScoreSuffix(), " would_confirm=hw would_ask=hw+res_x") {
+		t.Fatalf("suffix %q", s.ShadowScoreSuffix())
+	}
+}
+
+func TestWouldAskEdges(t *testing.T) {
+	zero := 0
+	// All four members, in render order.
+	s := ChallengeSolve{Scope: "web", HumanityScored: true, HumanityScore: 40, WouldConfirm: "hw", HSAddBy: "ua_ch_none", Res: "x--"}
+	s.observeWouldAsk(&humanitySignals{PTR: &zero, TCH: &zero, KEY: &zero}, true)
+	if s.WouldAsk != "hw+hs_add+res_x+hs_mid" {
+		t.Fatalf("order: %q", s.WouldAsk)
+	}
+	// No payload: only res_x can fire.
+	np := ChallengeSolve{Scope: "web", HumanityScored: true, HumanityNoPayload: true, HumanityScore: 40, Res: "x--"}
+	np.observeWouldAsk(nil, true)
+	if np.WouldAsk != "res_x" {
+		t.Fatalf("no payload: %q", np.WouldAsk)
+	}
+	// A partial payload (ptr only, 0) counts as no input, as the confirm
+	// step reads it.
+	part := ChallengeSolve{Scope: "web", HumanityScored: true, HumanityScore: 5}
+	part.observeWouldAsk(&humanitySignals{PTR: &zero}, true)
+	if part.WouldAsk != "hs_mid" {
+		t.Fatalf("partial payload: %q", part.WouldAsk)
+	}
+	// Unscored: hs_mid never fires.
+	un := ChallengeSolve{Scope: "web", HumanityScore: 40}
+	un.observeWouldAsk(nil, true)
+	if un.WouldAsk != "" {
+		t.Fatalf("unscored: %q", un.WouldAsk)
+	}
+	// A crawler-looking PTR is left out.
+	bot := ChallengeSolve{Scope: "web", HumanityScored: true, HumanityScore: 40, Res: "x--", PTR: "crawl-66-249-66-1.googlebot.com"}
+	bot.observeWouldAsk(nil, true)
+	if bot.WouldAsk != "" {
+		t.Fatalf("good-bot PTR: %q", bot.WouldAsk)
+	}
+	// Meta's .fbsv.net proxies (in-app browsers) stay in.
+	fb := ChallengeSolve{Scope: "web", HumanityScored: true, HumanityScore: 40, Res: "x--", PTR: "fwdproxy-ash-001.fbsv.net"}
+	fb.observeWouldAsk(nil, true)
+	if fb.WouldAsk != "res_x+hs_mid" {
+		t.Fatalf("fbsv.net: %q", fb.WouldAsk)
+	}
+	// hs_mid follows the fail score.
+	enabled, fail, debug, shadow := challengeV2Settings()
+	ConfigureChallengeV2(enabled, 120, debug, shadow)
+	t.Cleanup(func() { ConfigureChallengeV2(enabled, fail, debug, shadow) })
+	hi := ChallengeSolve{Scope: "web", HumanityScored: true, HumanityScore: 110}
+	hi.observeWouldAsk(&humanitySignals{PTR: &zero, TCH: &zero, KEY: &zero}, true)
+	if hi.WouldAsk != "hs_mid" {
+		t.Fatalf("fail score 120, hs 110: %q", hi.WouldAsk)
+	}
+}

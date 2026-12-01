@@ -123,7 +123,7 @@ func TestObserveShadowScore_PassedWebOnly(t *testing.T) {
 	sig.DM = fptr(32)
 	s := ChallengeSolve{HumanityScored: true, UA: shadowWinUA, Scope: "web", UACH: "none", CVNetsKnown: true, CVNets: 30}
 	s.observeShadowScore(sig, true)
-	if got := s.ShadowScoreSuffix(); got != " hs_add=65 hs_add_by=ua_ch_none+cv_nets_hi would_confirm=hw" {
+	if got := s.ShadowScoreSuffix(); got != " hs_add=65 hs_add_by=ua_ch_none+cv_nets_hi would_confirm=hw would_ask=hw+hs_add" {
 		t.Fatalf("suffix = %q", got)
 	}
 	r := ChallengeSolve{HumanityScored: true, UA: shadowWinUA, Scope: "web", HumanityScore: 110, HumanityTells: "sw_renderer,no_input", UACH: "none"}
@@ -174,7 +174,7 @@ func TestObserveCorpus_ShadowReadingsLast(t *testing.T) {
 	if s.UACH != "none" {
 		t.Fatalf("ua_ch = %q, want none", s.UACH)
 	}
-	if got := s.CorpusSuffix(); !strings.HasSuffix(got, " ua_ch=none hs_add=45 hs_add_by=ua_ch_none would_confirm=hw") {
+	if got := s.CorpusSuffix(); !strings.HasSuffix(got, " ua_ch=none hs_add=45 hs_add_by=ua_ch_none would_confirm=hw would_ask=hw+hs_add") {
 		t.Fatalf("CorpusSuffix = %q", got)
 	}
 }

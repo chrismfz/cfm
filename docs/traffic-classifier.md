@@ -1787,6 +1787,24 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       click on a button) would have asked. It was 82 % of the c28caa00
       farm's no-input desktop solves on orion and ~5 % of Greek desktop
       no-input solves (`docs/abuse-defense-progress.md`).
+    - `would_ask=` (2026-12-01, `challenge_v2_wouldask.go`): on a PASSING
+      web solve with no trusted input as the confirm step reads it (an absent
+      reading or no payload counts as none), the signals an automatic
+      confirm step would read: `hw` (would_confirm=hw), `hs_add` (a
+      shadow-score member other than px_load_nofetch), `res_x` (a resource
+      from another client), `hs_mid` (humanity score from 1 to below the
+      fail score). Written from one member up; the rule proposed for arming
+      is two or more, never one, and never the country. Left out: a
+      crawler-looking PTR (not Meta's .fbsv.net proxies, which carry in-app
+      browsers too), a waived or confirmed solve. Shadow only: the
+      button is not shown because of it. Blind spot: a vhost where the
+      confirm step already asks (`attack on`, or the automatic entry outside
+      the audience) carries no `would_ask`. Why:
+      under `attack on` on mathematica (2026-12-01) the c28caa00 fingerprint
+      was asked 325 times; 19 clicked, all with a person's click readings
+      (people sharing the fingerprint), and the other 306 never clicked; no
+      click came from the farm's shape (progress journal, 2026-12-01). Asking every no-input solve costs most visitors
+      a click, so the automatic step must ask only where the signals say so.
     - `v2_clk=` (2026-12-01, `challenge_v2_click.go`): how the confirm
       step's button was clicked, on a confirmed solve only (after
       `v2_confirm=` / `v2_confirm_shadow=`; payload `v2_clk`, withheld from scoped callers by the
