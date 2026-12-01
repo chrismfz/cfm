@@ -26,7 +26,7 @@ func TestResourceBodies(t *testing.T) {
 		}
 	}
 	page := challengeHTML()
-	link := `<link rel="stylesheet" href="/__cfm_verify?c=1" onload="window.cfmCss=1;window.cfmCssT=Date.now()" onerror="window.cfmCss=2" />`
+	link := `<link rel="stylesheet" href="%s" onload="window.cfmCss=1;window.cfmCssT=Date.now()" onerror="window.cfmCss=2" />`
 	// The page's last element, after the script and the trap block: before
 	// the script it would hold the PoW and solve_ms for a round trip, and a
 	// browser that pauses the parser at a pending stylesheet must not hold

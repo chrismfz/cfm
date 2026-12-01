@@ -737,6 +737,12 @@ type ChallengeSolve struct {
 	// the pixel tracker's known miss (px_load_nofetch), never rendered.
 	Res         string
 	pxKnownMiss bool
+	// ResPg is the page-signature reading (res_pg=,
+	// challenge_v2_pagetok.go), rendered after res=; pageSig is the
+	// verify's page signature (trapSigOfToken of its token), never
+	// rendered. Log lines only.
+	ResPg   string
+	pageSig string
 }
 
 // TLSFingerprintOrDash renders TLSFP for a log line. Empty means "not
@@ -1128,6 +1134,12 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		solve.setRequestHints(r.Header)
 		solve.pxKey, solve.pxClient, solve.pxKeyOK = pixelRequestKey(r)
 		solve.pxBrowser, solve.pxBrowserOK = pixelBrowserKey(r)
+		// The page signature its resources carry (res_pg=,
+		// challenge_v2_pagetok.go), from the CANONICAL token: verifyToken
+		// compares decoded bytes, and a token re-encoded with its last
+		// character's unused bits flipped verifies too, which would give
+		// another signature and blank res_pg.
+		solve.pageSig = trapSigOfToken(issueToken(ip.String(), r.UserAgent(), c.Value))
 		// Network identity, once, before the gate below — so a rejected solve
 		// carries it too. Never blocks verify: country/ASN are a live mmdb
 		// read, only the PTR is cached-or-async.
@@ -1762,8 +1774,10 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		}
 
 		// challengeHTML placeholders are: host, token, powTok, next,
-		// difficulty, and the traps' markup (trapPageHTML: fixed strings and
-		// a base64url signature, nothing from the request).
+		// difficulty, the traps' markup (trapPageHTML: fixed strings and
+		// a base64url signature, nothing from the request) and the
+		// stylesheet's URL (resCSSLinkURL: a fixed path and the same
+		// signature).
 		// host goes into <code>%s</code> via htmlEscape (covers &, <, >, ", '
 		// — sufficient for HTML element-content placement). token/powTok/next
 		// are emitted as JS string literals via jsStringLiteral, which post-
@@ -1773,13 +1787,17 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// normalized above ("/" prefix + max length cap). CodeQL #565
 		// (real, fixed in jsStringLiteral) and #765 (FP, htmlEscape is
 		// correct) at this call site, both 2026-05-09 triage.
+		// The page's signature: the traps' URLs and the stylesheet's
+		// (challenge_v2_traps.go, challenge_v2_pagetok.go).
+		pageSig := trapSigOfToken(tok)
 		fmt.Fprintf(w, challengeHTML(),
 			htmlEscape(host),
 			jsStringLiteral(tok),
 			jsStringLiteral(powTok),
 			jsStringLiteral(next),
 			cfg.Difficulty,
-			trapPageHTML(trapSigOfToken(tok)),
+			trapPageHTML(pageSig),
+			resCSSLinkURL(pageSig),
 		)
 
 	})
@@ -3389,7 +3407,7 @@ func challengeHTML() string {
 })();
 </script>
   %s
-  <link rel="stylesheet" href="/__cfm_verify?c=1" onload="window.cfmCss=1;window.cfmCssT=Date.now()" onerror="window.cfmCss=2" />
+  <link rel="stylesheet" href="%s" onload="window.cfmCss=1;window.cfmCssT=Date.now()" onerror="window.cfmCss=2" />
 </body>
 </html>`
 }

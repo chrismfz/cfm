@@ -17,7 +17,8 @@ import (
 // blocker skips a tracking-looking image but not a stylesheet or a font. The
 // pattern across kinds is the reading, never one kind alone.
 //
-//   - css: an external stylesheet (/__cfm_verify?c=1), linked at the END of
+//   - css: an external stylesheet (/__cfm_verify?c=1&p=<the page's
+//     signature>, challenge_v2_pagetok.go), linked at the END of
 //     the body, after the page script: in <head> it would hold the script
 //     (and the PoW, solve_ms and the score's fast tell) for a round trip.
 //     It holds only the two rules below: the page is styled inline, so a
@@ -32,8 +33,8 @@ import (
 //     font).
 //
 // res=<css><bg><font> rides the solve and reject lines, last within the
-// humanity suffix (after would_confirm=; on the solved line the geo, src= and
-// scope= fields follow), one character each: 1 the daemon saw this browser
+// humanity suffix but for res_pg= after it (after would_confirm=; on the
+// solved line the geo, src= and scope= fields follow), one character each: 1 the daemon saw this browser
 // fetch it (keyed like the pixel: cfm_chal, UA, client), x this browser
 // (cfm_chal and UA) fetched it from ANOTHER client (2026-12-01: the
 // c28caa00 farm fetched the stylesheet through another proxy exit, same UA,
@@ -76,7 +77,9 @@ var resQueryKeys = [resKinds]string{"c", "b", "f"}
 // resTrackers remember each kind's fetches (the pixel's tracker type);
 // resBrowsers the same fetches keyed on the browser alone (pixelBrowserKey),
 // with the client that made the latest, for res= x (doubling the trackers'
-// worst case: about 15-20 MB more at their budget).
+// worst case: about 15-20 MB more at their budget; the page-signature
+// trackers, resPages in challenge_v2_pagetok.go, add as much again, so
+// three times the first set's).
 var resTrackers, resBrowsers [resKinds]pixelTracker
 
 // resRates is the resources' shared per-client limit: the pixel's window,
@@ -136,6 +139,7 @@ func serveResource(w http.ResponseWriter, r *http.Request, kind int) {
 	if addr := clientIP(r); addr != nil && !resRates.allow(firewall.CountKey(addr.String()), now) {
 		for i := range resTrackers {
 			resTrackers[i].capClient(ipkey.Client(addr.String()), now, pixelUnknownTTL())
+			resPages[i].capClient(ipkey.Client(addr.String()), now, pixelUnknownTTL())
 		}
 		w.Header().Set("Retry-After", strconv.Itoa(int(pixelRateWindow.Seconds())))
 		http.Error(w, "rate limited", http.StatusTooManyRequests)
@@ -147,7 +151,17 @@ func serveResource(w http.ResponseWriter, r *http.Request, kind int) {
 			resBrowsers[kind].mark(bk, ip, now, pixelTTL())
 		}
 	}
+	// The page signature (res_pg=) and the orphan reading
+	// (challenge_v2_pagetok.go); the stylesheet carries the signature on.
+	var p string
+	var hasP bool
+	if addr := clientIP(r); addr != nil {
+		p, hasP = notePageResource(r, kind, addr.String(), now)
+	}
 	ct, body := resBody(kind)
+	if kind == resCSS {
+		body = resCSSBodyFor(p, hasP)
+	}
 	w.Header().Set("Content-Type", ct)
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	if r.Method == http.MethodHead {
@@ -191,6 +205,7 @@ func (s *ChallengeSolve) observeResources(sig *humanitySignals, now time.Time) {
 		}
 	}
 	s.Res = string(b[:])
+	s.observePageResources(sig, now, restartUnsure)
 }
 
 // elsewhere reports a live fetch of kind i by this browser from a client
@@ -207,6 +222,9 @@ func (s *ChallengeSolve) elsewhere(i int, now time.Time) bool {
 func (s ChallengeSolve) ResourcesSuffix() string {
 	if !s.HumanityScored || s.Res == "" {
 		return ""
+	}
+	if s.ResPg != "" {
+		return " res=" + s.Res + " res_pg=" + s.ResPg
 	}
 	return " res=" + s.Res
 }
@@ -231,7 +249,10 @@ func isResourceLine(method, uri string, status int, bytes int64) bool {
 		if v.Has(key) {
 			_, body := resBody(k)
 			if k == resCSS {
-				return bytes > 0 && bytes <= int64(len(body))
+				// The stylesheet carrying the URL's page signature on
+				// (resCSSBodyFor), when it has a well-formed one.
+				_, signed := resPageSig(v)
+				return bytes > 0 && bytes <= int64(len(resCSSBodyFor(v.Get(resPageKey), signed)))
 			}
 			return bytes == int64(len(body))
 		}
@@ -246,4 +267,5 @@ func resetResourcesForTest() {
 		resBrowsers[i].reset()
 	}
 	resRates.reset()
+	resetPageResourcesForTest()
 }
