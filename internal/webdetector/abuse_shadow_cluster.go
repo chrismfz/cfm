@@ -95,7 +95,8 @@ import (
 // either cap is not tracked (a "note=dropped" line counts them at the next
 // tick); a host longer than clusterMaxHostLen is not counted; distinct
 // clients are kept up to clusterIPCap per cluster (ips=64+ past it), so the
-// whole ledger stays under ~6 MB. The ledger belongs to the Engine, so a
+// whole ledger stays around 20-25 MB at worst (measured: 4096 clusters of 64
+// IPv6 /64 keys and 253-character hosts). The ledger belongs to the Engine, so a
 // config reload (every save of a config file, a tailed log's rotation) drops
 // it, and a cluster already written state=suspect then gets no closed line.
 
@@ -279,12 +280,20 @@ func hsAddCounts(by string) bool {
 // retire moves an open cluster whose window ended to closing. A closing
 // cluster still under the same key (its window ended at least an hour ago,
 // past every visit it waited for) is dropped silently.
+//
+// A cluster that cannot qualify any more (too few clients or too little
+// no-input: no solve reaches it after its window, only visits, which feed
+// the second leg alone) and was never reported is dropped at once instead:
+// its closed line would be silent, and it must not hold a slot of the caps.
 func (l *clusterLedger) retire(key string, c *clusterStats) {
 	if old := l.closing[key]; old != nil {
 		l.forget(key, old)
 	}
 	delete(l.m, key)
 	l.closing[key] = c
+	if !c.reported && (len(c.ips) < clusterMinIPs || share(c.noInput, c.solves) < clusterNoInputShare) {
+		l.forget(key, c)
+	}
 }
 
 // clusterVisitSlack lets a visit stamped just before its cluster's first
@@ -293,11 +302,15 @@ func (l *clusterLedger) retire(key string, c *clusterStats) {
 // key are an hour apart, so the slack never reaches another window.
 const clusterVisitSlack = time.Second
 
-// windowOf is the cluster of key whose window holds at, open or closing.
+// windowOf is the cluster of key whose window holds at, open or closing; the
+// slack before a window's start applies only when no window holds at itself.
 func (l *clusterLedger) windowOf(key string, at time.Time) *clusterStats {
-	for _, c := range [...]*clusterStats{l.m[key], l.closing[key]} {
-		if c != nil && !at.Before(c.start.Add(-clusterVisitSlack)) && at.Before(c.start.Add(clusterWindow)) {
-			return c
+	cands := [...]*clusterStats{l.m[key], l.closing[key]}
+	for _, slack := range [...]time.Duration{0, clusterVisitSlack} {
+		for _, c := range cands {
+			if c != nil && !at.Before(c.start.Add(-slack)) && at.Before(c.start.Add(clusterWindow)) {
+				return c
+			}
 		}
 	}
 	return nil
@@ -477,6 +490,6 @@ func (e *Engine) emitAbuseShadowCluster(now time.Time) {
 		abuseShadowClusterLogf("%s", l)
 	}
 	if dropped > 0 {
-		abuseShadowClusterLogf("[abuse-shadow] signal=cluster_suspect note=dropped dropped=%d max=%d", dropped, clusterMaxClusters)
+		abuseShadowClusterLogf("[abuse-shadow] signal=cluster_suspect note=dropped dropped=%d max=%d max_per_host=%d", dropped, clusterMaxClusters, clusterMaxPerHost)
 	}
 }

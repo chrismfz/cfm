@@ -36,6 +36,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   - It decides nothing.
   - On by default under `ABUSE_SHADOW`; turn it off with
     `ABUSE_SHADOW_CLUSTER = 0`.
+- **`res=` reads `x` for a resource the same browser fetched from another
+  address.** Each character stands for one of the challenge page's
+  sub-resources (stylesheet, image, font). In the first hour of the
+  2026.12.01 deploy, the c28caa00 farm fetched the stylesheet through
+  another proxy exit with the same User-Agent. Its solves read `-`
+  (unknown) instead of a sign of a per-request proxy rotation. A person
+  whose page and stylesheet went over IPv4 and IPv6 apart reads `x` too, so
+  it is a reading, never a tell on its own. Log-only.
 
 ### Fixed
 - **The challenge counts in `cfm status` miscounted on nodes east of UTC.**

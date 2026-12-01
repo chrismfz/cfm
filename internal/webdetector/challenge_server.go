@@ -708,6 +708,8 @@ type ChallengeSolve struct {
 	pxKey                               [16]byte
 	pxClient                            string
 	pxKeyOK                             bool
+	pxBrowser                           [16]byte // pixelBrowserKey (res= x)
+	pxBrowserOK                         bool
 	chHdrMajor                          int
 	acceptLang                          string
 	// HSAdd / HSAddBy and WouldConfirm are the shadow score and shadow
@@ -1112,6 +1114,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// the key the pixel reading looks up (challenge_v2_pixel.go).
 		solve.setRequestHints(r.Header)
 		solve.pxKey, solve.pxClient, solve.pxKeyOK = pixelRequestKey(r)
+		solve.pxBrowser, solve.pxBrowserOK = pixelBrowserKey(r)
 		// Network identity, once, before the gate below — so a rejected solve
 		// carries it too. Never blocks verify: country/ASN are a live mmdb
 		// read, only the PTR is cached-or-async.

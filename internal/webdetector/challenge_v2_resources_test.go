@@ -330,3 +330,32 @@ assert.strictEqual(cfmFontPending([{family: "other", status: "loading"}]), false
 		t.Fatalf("resource logic: %v\n%s", err, out)
 	}
 }
+
+// x: the same browser (cookie and UA) fetched a kind from another client,
+// the farm's per-request proxy rotation (2026-12-01); never under the
+// restart gate's 0 rule, and a fetch from the verify's own client stays 1.
+func TestObserveResources_Elsewhere(t *testing.T) {
+	resetResourcesForTest()
+	t.Cleanup(resetResourcesForTest)
+	now := time.Now()
+	// The stylesheet through another exit, the image from the solver itself.
+	serveResource(httptest.NewRecorder(), pixelReq(http.MethodGet, "/__cfm_verify?c=1", "198.51.100.7", "c9"), resCSS)
+	serveResource(httptest.NewRecorder(), pixelReq(http.MethodGet, "/__cfm_verify?b=1", "203.0.113.5", "c9"), resBG)
+	verify := pixelReq(http.MethodPost, "/__cfm_verify", "203.0.113.5", "c9")
+	s := ChallengeSolve{HumanityScored: true}
+	s.pxKey, s.pxClient, s.pxKeyOK = pixelRequestKey(verify)
+	s.pxBrowser, s.pxBrowserOK = pixelBrowserKey(verify)
+	s.observeResources(parseHumanityBody([]byte(`{"v":1,"pxv":1,"rsw":0,"rsp":3}`)), now)
+	if s.Res != "x10" {
+		t.Fatalf("res=%q", s.Res)
+	}
+	// Another browser (cookie) on the same exit is not this browser.
+	other := pixelReq(http.MethodPost, "/__cfm_verify", "203.0.113.5", "c10")
+	o := ChallengeSolve{HumanityScored: true}
+	o.pxKey, o.pxClient, o.pxKeyOK = pixelRequestKey(other)
+	o.pxBrowser, o.pxBrowserOK = pixelBrowserKey(other)
+	o.observeResources(parseHumanityBody([]byte(`{"v":1,"pxv":1,"rsw":0,"rsp":1}`)), now)
+	if o.Res != "-00" {
+		t.Fatalf("other browser res=%q", o.Res)
+	}
+}

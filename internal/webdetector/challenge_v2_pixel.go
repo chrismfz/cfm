@@ -149,6 +149,20 @@ func pixelUnknownTTL() time.Duration {
 // on the pixel and on the verify a minute later, while CountKey's answer
 // for a /64 follows the guard view (an allow landing in it, a guard-read
 // error), which would turn a fetched pixel into a 0.
+// pixelBrowserKey is a request's browser alone: its cfm_chal cookie and UA,
+// with no client, so a sub-resource fetched by the same browser through
+// another network (a per-request proxy rotation) still matches; ok=false
+// without the cookie.
+func pixelBrowserKey(r *http.Request) (k [16]byte, ok bool) {
+	c, err := r.Cookie("cfm_chal")
+	if err != nil || c.Value == "" || len(c.Value) > pixelMaxCookieLen {
+		return k, false
+	}
+	sum := sha256.Sum256([]byte("browser\x00" + c.Value + "\x00" + r.UserAgent()))
+	copy(k[:], sum[:16])
+	return k, true
+}
+
 func pixelRequestKey(r *http.Request) (k [16]byte, ip string, ok bool) {
 	c, err := r.Cookie("cfm_chal")
 	if err != nil || c.Value == "" || len(c.Value) > pixelMaxCookieLen {
@@ -273,6 +287,16 @@ func (t *pixelTracker) fetched(k [16]byte, ip string, now time.Time) (got, known
 		return false, false
 	}
 	return false, true
+}
+
+// fetchedBy is the client of k's live mark, when there is one.
+func (t *pixelTracker) fetchedBy(k [16]byte, now time.Time) (ip string, ok bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if e, found := t.seen[k]; found && !now.After(e.exp) {
+		return e.ip, true
+	}
+	return "", false
 }
 
 func (t *pixelTracker) reset() {

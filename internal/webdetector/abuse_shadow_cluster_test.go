@@ -191,7 +191,7 @@ func TestClusterBounds(t *testing.T) {
 	}
 	got := clusterLines(t, e, t0.Add(time.Minute))
 	if len(got) != 2 || !strings.Contains(got[0], " ips=64+ ") ||
-		got[1] != fmt.Sprintf("[abuse-shadow] signal=cluster_suspect note=dropped dropped=3 max=%d", clusterMaxClusters) {
+		got[1] != fmt.Sprintf("[abuse-shadow] signal=cluster_suspect note=dropped dropped=3 max=%d max_per_host=%d", clusterMaxClusters, clusterMaxPerHost) {
 		t.Fatalf("got %v", got)
 	}
 }
@@ -284,7 +284,9 @@ func TestClusterVisitFoldsIntoItsSolvesWindow(t *testing.T) {
 	t0 := time.Unix(1795893000, 0)
 	s := clSolve("10.5.0.1", "x.gr", "", 8, 0, false)
 	key, _, _ := clusterKeyOf(s)
-	l.observeSolve(s, t0)
+	for i := 0; i < clusterMinIPs; i++ { // one that can still qualify
+		l.observeSolve(clSolve(fmt.Sprintf("10.5.1.%d", i), "x.gr", "", 8, 0, false), t0)
+	}
 	l.observeSolve(clSolve("10.5.0.2", "x.gr", "", 8, 0, false), t0.Add(clusterWindow+time.Minute)) // a new window
 	old, cur := l.closing[key], l.m[key]
 	if old == nil || cur == nil || old == cur {
@@ -339,6 +341,25 @@ func TestClusterPerHostCap(t *testing.T) {
 	l.tick(t0.Add(clusterWindow + postSolveHardLimit))
 	if len(l.m) != 0 || len(l.closing) != 0 || len(l.perHost) != 0 {
 		t.Fatalf("left %d %d %v", len(l.m), len(l.closing), l.perHost)
+	}
+}
+
+// A cluster that can no longer qualify is not kept closing (no slot held).
+func TestClusterRetireDropsHopeless(t *testing.T) {
+	l := newClusterLedger()
+	t0 := time.Unix(1795893000, 0)
+	l.observeSolve(clSolve("10.8.0.1", "x.gr", "", 8, 0, false), t0)
+	l.tick(t0.Add(clusterWindow))
+	if len(l.m) != 0 || len(l.closing) != 0 || len(l.perHost) != 0 {
+		t.Fatalf("kept %d %d %v", len(l.m), len(l.closing), l.perHost)
+	}
+	// One that still can (20 clients, no input) waits for its visits.
+	for i := 0; i < 20; i++ {
+		l.observeSolve(clSolve(fmt.Sprintf("10.8.1.%d", i), "y.gr", "", 8, 0, false), t0)
+	}
+	l.tick(t0.Add(clusterWindow))
+	if len(l.closing) != 1 {
+		t.Fatalf("closing %d", len(l.closing))
 	}
 }
 
