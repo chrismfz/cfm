@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.01
+
 ### Added
 - **`would_ask=`: who an automatic Continue button would ask. Log-only.** It is
   written on a solve that passed without any mouse, touch or key input. It
@@ -35,8 +39,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   its browser fingerprint looked like people's.
   Crawlers are left out of the line. A vhost already under `attack on`
   carries none, since every no-input visitor there is asked.
-
-## 2026.12.01
 
 ### Changed
 - **WAF rule 612 (a "browser" with no Sec-Fetch and no Accept-Language) logs
