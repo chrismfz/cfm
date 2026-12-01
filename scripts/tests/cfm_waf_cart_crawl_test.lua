@@ -85,43 +85,43 @@ clean(req({ uri = "/product/x/", args = "add-to-cart=12368", ua = META, referer 
       "crawler UA with a same-site Referer")
 fires(req({ method = "HEAD", uri = "/product/x/", args = "add-to-cart=12368", ua = META }), "HEAD by a crawler", "CRAWLER")
 
--- ── Browser UA: not tagged since 2026-12-01 (was NO_REFERER) ──────────────────────
-clean(req({ uri = "/index.php", args = "add-to-cart=3308", host = "armafabrics.gr" }), "/index.php?add-to-cart")
-clean(req({ uri = "/ilv-blocked.txt", args = "add-to-cart=4280&avia_extended_shop_select=yes&product_order=price&product_sort=asc", host = "olicatessen.gr" }),
-      "the /ilv-blocked.txt decoy path")
-clean(req({ uri = "/product/x/", args = "add-to-cart=3801", ua = false }), "no UA at all")
+-- ── Browser UA, no Referer (the residential rotation) ──────────────────────
+fires(req({ uri = "/index.php", args = "add-to-cart=3308", host = "armafabrics.gr" }), "/index.php?add-to-cart", "NO_REFERER")
+fires(req({ uri = "/ilv-blocked.txt", args = "add-to-cart=4280&avia_extended_shop_select=yes&product_order=price&product_sort=asc", host = "olicatessen.gr" }),
+      "the /ilv-blocked.txt decoy path", "NO_REFERER")
+fires(req({ uri = "/product/x/", args = "add-to-cart=3801", ua = false }), "no UA at all", "NO_REFERER")
 -- The name as PHP reads it: an encoded name is the same field.
-fires(req({ ua = META, uri = "/", args = "add%2Dto%2Dcart=3801" }), "encoded name", "CRAWLER")
+fires(req({ uri = "/", args = "add%2Dto%2Dcart=3801" }), "encoded name", "NO_REFERER")
 -- Fetch Metadata that is not same-site does not stand it down.
-fires(req({ ua = META, uri = "/", args = "add-to-cart=3801", site = "none" }), "Sec-Fetch-Site none (typed / bookmark)", "CRAWLER")
+fires(req({ uri = "/", args = "add-to-cart=3801", site = "none" }), "Sec-Fetch-Site none (typed / bookmark)", "NO_REFERER")
 -- A cookie that is not a cart or a login does not either.
-fires(req({ ua = META, uri = "/", args = "add-to-cart=3801", cookie = "_ga=GA1.1.1; _fbp=fb.1.2" }), "tracking cookies only", "CRAWLER")
+fires(req({ uri = "/", args = "add-to-cart=3801", cookie = "_ga=GA1.1.1; _fbp=fb.1.2" }), "tracking cookies only", "NO_REFERER")
 
--- ── Browser UA, another site's Referer: not tagged (was XSITE) ─────────────────────────────────────
-clean(req({ uri = "/product/x/", args = "add-to-cart=3801", referer = "https://www.google.com/" }), "Referer google.com")
-clean(req({ uri = "/product/x/", args = "add-to-cart=3801", referer = "https://www.skroutz.gr/s/123/x.html", site = "cross-site" }),
-      "a comparison site, cross-site Fetch Metadata")
+-- ── Browser UA, another site's Referer ─────────────────────────────────────
+fires(req({ uri = "/product/x/", args = "add-to-cart=3801", referer = "https://www.google.com/" }), "Referer google.com", "XSITE")
+fires(req({ uri = "/product/x/", args = "add-to-cart=3801", referer = "https://www.skroutz.gr/s/123/x.html", site = "cross-site" }),
+      "a comparison site, cross-site Fetch Metadata", "XSITE")
 
--- ── A shopper (a crawler UA: only a crawler is tagged now) ──────────────────────────────────────────────────────────────
-clean(req({ ua = META, uri = "/shop/", args = "add-to-cart=3801", referer = "https://dreamworld.gr/shop/" }), "same-site Referer")
-clean(req({ ua = META, uri = "/shop/", args = "add-to-cart=3801", referer = "https://www.dreamworld.gr/shop/" }), "Referer on www., host bare")
-clean(req({ ua = META, uri = "/shop/", args = "add-to-cart=3801", host = "www.dreamworld.gr", referer = "https://dreamworld.gr/shop/" }),
+-- ── A shopper ──────────────────────────────────────────────────────────────
+clean(req({ uri = "/shop/", args = "add-to-cart=3801", referer = "https://dreamworld.gr/shop/" }), "same-site Referer")
+clean(req({ uri = "/shop/", args = "add-to-cart=3801", referer = "https://www.dreamworld.gr/shop/" }), "Referer on www., host bare")
+clean(req({ uri = "/shop/", args = "add-to-cart=3801", host = "www.dreamworld.gr", referer = "https://dreamworld.gr/shop/" }),
       "Referer bare, host www.")
-clean(req({ ua = META, uri = "/shop/", args = "add-to-cart=3801", site = "same-origin" }), "no Referer, Sec-Fetch-Site same-origin")
-clean(req({ ua = META, uri = "/shop/", args = "add-to-cart=3801", site = "same-site" }), "no Referer, Sec-Fetch-Site same-site")
-clean(req({ ua = META, uri = "/shop/", args = "add-to-cart=3801", cookie = "wp_woocommerce_session_8e1e=1%7C%7C1%7C%7C2; woocommerce_items_in_cart=1" }),
+clean(req({ uri = "/shop/", args = "add-to-cart=3801", site = "same-origin" }), "no Referer, Sec-Fetch-Site same-origin")
+clean(req({ uri = "/shop/", args = "add-to-cart=3801", site = "same-site" }), "no Referer, Sec-Fetch-Site same-site")
+clean(req({ uri = "/shop/", args = "add-to-cart=3801", cookie = "wp_woocommerce_session_8e1e=1%7C%7C1%7C%7C2; woocommerce_items_in_cart=1" }),
       "a shopper with a cart")
-clean(req({ ua = META, uri = "/shop/", args = "add-to-cart=3801", cookie = "wordpress_logged_in_8e1e=staff%7C1%7Cabc" }), "a logged-in user")
+clean(req({ uri = "/shop/", args = "add-to-cart=3801", cookie = "wordpress_logged_in_8e1e=staff%7C1%7Cabc" }), "a logged-in user")
 -- The cookie only in the header (ctx.cookie empty) still stands it down.
 do
-  local c = req({ uri = "/shop/", args = "add-to-cart=3801", ua = META })
+  local c = req({ uri = "/shop/", args = "add-to-cart=3801" })
   c.headers.cookie = "_ga=1; wp_woocommerce_session_8e1e=1"
   c.cookie = ""
   clean(c, "cart cookie in the header only")
 end
 -- By name, not anywhere in the string.
-fires(req({ ua = META, uri = "/shop/", args = "add-to-cart=3801", cookie = "x=wordpress_logged_in_; y=wp_woocommerce_session_" }),
-      "the names as cookie values", "CRAWLER")
+fires(req({ uri = "/shop/", args = "add-to-cart=3801", cookie = "x=wordpress_logged_in_; y=wp_woocommerce_session_" }),
+      "the names as cookie values", "NO_REFERER")
 
 -- ── People whose UA looks like a bot ──────────────────────────────────────
 local PINTEREST_APP = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [Pinterest/iOS]"
@@ -130,32 +130,32 @@ clean(req({ uri = "/shop/", args = "add-to-cart=3801", ua = PINTEREST_APP, refer
       "Pinterest in-app browser, a same-site click")
 clean(req({ uri = "/shop/", args = "add-to-cart=3801", ua = PINTEREST_APP, site = "same-origin" }),
       "Pinterest in-app browser, same-origin Fetch Metadata")
-clean(req({ uri = "/shop/", args = "add-to-cart=3801", ua = CUBOT }), "a CUBOT phone is a browser UA")
+fires(req({ uri = "/shop/", args = "add-to-cart=3801", ua = CUBOT }), "a CUBOT phone is a browser UA", "NO_REFERER")
 -- A link shared on Pinterest opens in its in-app browser with no Referer: a
 -- person, not the Pinterest crawler.
-clean(req({ uri = "/shop/", args = "add-to-cart=3801", ua = PINTEREST_APP }),
-      "Pinterest in-app browser, no Referer")
+fires(req({ uri = "/shop/", args = "add-to-cart=3801", ua = PINTEREST_APP }),
+      "Pinterest in-app browser, no Referer", "NO_REFERER")
 fires(req({ uri = "/shop/", args = "add-to-cart=3801", ua = "Pinterest/0.2 (+http://www.pinterest.com/bot.html)" }),
       "the Pinterest crawler", "CRAWLER")
-clean(req({ uri = "/shop/", args = "add-to-cart=3801",
+fires(req({ uri = "/shop/", args = "add-to-cart=3801",
             ua = "Mozilla/5.0 (Linux; Android 14; SM-S918B Build/UP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/154.0.0.0 Mobile Safari/537.36 musical_ly_2023909030" }),
-      "TikTok in-app browser, no Referer")
+      "TikTok in-app browser, no Referer", "NO_REFERER")
 clean(req({ uri = "/shop/", args = "add-to-cart=3801", ua = CUBOT, referer = "https://dreamworld.gr/shop/" }),
       "a CUBOT phone, a same-site click")
 
 -- ── Same site, strictly ────────────────────────────────────────────────────
-clean(req({ ua = META, uri = "/shop/", args = "add-to-cart=3801", referer = "https://m.dreamworld.gr/shop/" }), "Referer on a subdomain")
-fires(req({ ua = META, uri = "/shop/", args = "add-to-cart=3801", host = "shop.com.gr", referer = "https://other.com.gr/" }),
-      "a sibling under a public suffix is another site", "CRAWLER")
-fires(req({ ua = META, uri = "/shop/", args = "add-to-cart=3801", host = "dreamworld.gr", referer = "https://notdreamworld.gr/" }),
-      "a host that only ends the same", "CRAWLER")
-fires(req({ ua = META, uri = "/shop/", args = "add-to-cart=3801", host = "shop.com.gr", referer = "https://com.gr/" }),
-      "a public-suffix Referer is not the host's parent", "CRAWLER")
-fires(req({ ua = META, uri = "/shop/", args = "add-to-cart=3801", host = "shop.gr", referer = "http://gr/" }),
-      "a bare-TLD Referer", "CRAWLER")
-fires(req({ ua = META, uri = "/shop/", args = "add-to-cart=3801", host = "m.dreamworld.gr", referer = "https://dreamworld.gr/" }),
-      "the parent of a non-www host is another name", "CRAWLER")
-clean(req({ ua = META, uri = "/shop/", args = "add-to-cart=3801", host = "www.m.dreamworld.gr", referer = "https://m.dreamworld.gr/" }),
+clean(req({ uri = "/shop/", args = "add-to-cart=3801", referer = "https://m.dreamworld.gr/shop/" }), "Referer on a subdomain")
+fires(req({ uri = "/shop/", args = "add-to-cart=3801", host = "shop.com.gr", referer = "https://other.com.gr/" }),
+      "a sibling under a public suffix is another site", "XSITE")
+fires(req({ uri = "/shop/", args = "add-to-cart=3801", host = "dreamworld.gr", referer = "https://notdreamworld.gr/" }),
+      "a host that only ends the same", "XSITE")
+fires(req({ uri = "/shop/", args = "add-to-cart=3801", host = "shop.com.gr", referer = "https://com.gr/" }),
+      "a public-suffix Referer is not the host's parent", "XSITE")
+fires(req({ uri = "/shop/", args = "add-to-cart=3801", host = "shop.gr", referer = "http://gr/" }),
+      "a bare-TLD Referer", "XSITE")
+fires(req({ uri = "/shop/", args = "add-to-cart=3801", host = "m.dreamworld.gr", referer = "https://dreamworld.gr/" }),
+      "the parent of a non-www host is another name", "XSITE")
+clean(req({ uri = "/shop/", args = "add-to-cart=3801", host = "www.m.dreamworld.gr", referer = "https://m.dreamworld.gr/" }),
       "www. on a subdomain host")
 
 -- ── Out of scope ───────────────────────────────────────────────────────────
@@ -177,27 +177,32 @@ do
   end }
   check(waf.should_push(fake, "1.2.3.4", "WAF_CART_CRAWL:CRAWLER", "logonly", 530) == true, "first push")
   check(waf.should_push(fake, "1.2.3.4", "WAF_CART_CRAWL:CRAWLER", "logonly", 530) == false, "second push in the window")
-  check(waf.should_push(fake, "1.2.3.4", "WAF_FETCH_METADATA:NO_FETCH_META_NO_ACCEPT_LANG", "logonly", 612) == true, "612 pushes")
-  check(adds["wafpush|WAF_FETCH_METADATA:NO_FETCH_META_NO_ACCEPT_LANG|logonly|1.2.3.4"] == 3600, "612 window is an hour")
-  check(waf.should_push(fake, "1.2.3.4", "WAF_FETCH_METADATA:NO_FETCH_META_IN_APP", "logonly", 612) == true, "612: another tag pushes")
-  check(waf.should_push(fake, "1.2.3.4", "WAF_FETCH_METADATA:NO_FETCH_META_NO_ACCEPT_LANG", "logonly", 612) == false, "612: second push in the window")
+  check(waf.should_push(fake, "1.2.3.4", "WAF_CART_CRAWL:NO_REFERER", "logonly", 530) == true, "another tag pushes")
   check(adds["wafpush|WAF_CART_CRAWL:CRAWLER|logonly|1.2.3.4"] == 3600, "530 window is an hour")
   check(waf.should_push(fake, "1.2.3.4", "WAF_SQLI:X", "block", 301) == true, "other family pushes")
   check(adds["wafpush|WAF_SQLI#301|block|1.2.3.4"] == 60, "other families keep 60 s")
   check(waf.should_push(fake, "1.2.3.4", "WAF_CART_CRAWL:CRAWLER", "block", 530) == true, "530 at block: own key")
   check(adds["wafpush|WAF_CART_CRAWL:CRAWLER#530|block|1.2.3.4"] == 60, "530 promoted keeps the 60 s window")
+  -- 612 (2026-12-01): an hour per (ip, tag) at logonly, 60 s once promoted
+  check(waf.should_push(fake, "1.2.3.4", "WAF_FETCH_METADATA:NO_FETCH_META_NO_ACCEPT_LANG", "logonly", 612) == true, "612 pushes")
+  check(adds["wafpush|WAF_FETCH_METADATA:NO_FETCH_META_NO_ACCEPT_LANG|logonly|1.2.3.4"] == 3600, "612 window is an hour")
+  check(waf.should_push(fake, "1.2.3.4", "WAF_FETCH_METADATA:NO_FETCH_META_NO_ACCEPT_LANG", "logonly", 612) == false, "612: second push in the window")
+  check(waf.should_push(fake, "1.2.3.4", "WAF_FETCH_METADATA:NO_FETCH_META_IN_APP", "logonly", 612) == true, "612: another tag pushes")
+  check(waf.should_push(fake, "1.2.3.4", "WAF_FETCH_METADATA:NO_FETCH_META_NO_ACCEPT_LANG", "challenge_v2", 612) == true, "612 promoted: own key")
+  check(adds["wafpush|WAF_FETCH_METADATA:NO_FETCH_META_NO_ACCEPT_LANG|challenge_v2|1.2.3.4"] == 60, "612 promoted keeps the 60 s window")
 end
 
--- ── 612 alone on a browser request (530 no longer tags browser UAs) ─────
+-- ── Order: 612 keeps the headline when both match (its burn-in population) ─
 set_only({ rule_wc_cart_get_crawl = "logonly", rule_fetch_metadata_missing = "logonly" })
 do
   local c = req({ uri = "/index.php", args = "add-to-cart=3308" })
   c.headers["accept-language"] = nil
-  local hit, reason, _, _, hits, rid = waf.check(c)
-  check(hit == true and rid == 612, "browser, no Accept-Language: 612 (got " .. tostring(reason) .. ")")
+  local hit, reason, _, action, hits, rid = waf.check(c)
+  check(hit == true and rid == 612, "both match: 612 is the headline (got " .. tostring(reason) .. ")")
   local also = waf.also_rule_ids(hits, rid) or {}
-  check(#also == 0, "browser: 530 does not fire behind it")
-  hit, reason, _, _, hits, rid = waf.check(req({ uri = "/x/", args = "add-to-cart=1", ua = META }))
+  check(also[1] == 530, "both match: 530 in also_rule_ids")
+  -- 530 alone still headlines.
+  hit, reason, _, action, hits, rid = waf.check(req({ uri = "/x/", args = "add-to-cart=1", ua = META }))
   check(rid == 530, "crawler (612 skips declared crawlers): 530 is the headline")
 end
 set_only({ rule_wc_cart_get_crawl = "logonly" })

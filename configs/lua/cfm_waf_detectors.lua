@@ -9942,14 +9942,14 @@ end
 -- WooCommerce session or login cookie. Any of those stands the rule down,
 -- whatever the UA: an in-app browser can carry a crawler token (the Pinterest
 -- app's UA names Pinterest), and a person's click must never be tagged a
--- crawler's. What is left is tagged CRAWLER when the UA is a self-declared
--- bot (named crawler tokens, or a generic `...bot/`, crawl, spider, indexer
--- or agent word); cfm.lua answers it with a 301 without add-to-cart
--- (wc_cart_crawl_redirect). A browser UA with no same-site Referer (the
--- NO_REFERER and XSITE tags until 2026-12-01) is not tagged any more: it
--- was measurement only, with no action to follow (shoppers from an ad or an
--- email are among it), and the rule's busiest log lines.
--- Logonly: every input is client-authored, so a tag may never
+-- crawler's. Everything else is tagged:
+--   CRAWLER     — a self-declared bot UA (named crawler tokens, or a generic
+--                 `...bot/`, crawl, spider, indexer or agent word);
+--   NO_REFERER  — not a self-declared bot (a browser UA, an in-app browser,
+--                 or no UA at all), no Referer, no same-site Fetch Metadata;
+--   XSITE       — a browser UA whose Referer is another site (a link in an
+--                 ad, a comparison site or an email: possibly a person).
+-- Logonly for measurement: every input is client-authored, so a tag may never
 -- key enforcement by itself, and the stand-downs can be forged (a crawler that
 -- sends a same-site Referer or a cart cookie is not counted). That is
 -- acceptable for what the rule is for (the cost of crawling), not a security
@@ -10017,7 +10017,8 @@ function _M.detect_wc_cart_get_crawl(method, args, headers, cookie, req_host, ge
                    or has(ua, "externalagent") or has(ua, "fetcher")) then
     return "CRAWLER"
   end
-  return nil
+  if ref then return "XSITE" end
+  return "NO_REFERER"
 end
 
 return _M
