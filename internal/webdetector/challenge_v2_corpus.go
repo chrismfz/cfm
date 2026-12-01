@@ -298,6 +298,7 @@ func (s *ChallengeSolve) observeCorpus(sig *humanitySignals, passed bool, now ti
 	s.observePixelVoicesPow(sig, now)
 	s.observeResources(sig, now)
 	s.observeShadowScore(sig, passed)
+	s.V2Clk = clickReading(sig)
 	s.UALag, s.UALagKnown = chromeCurrent.lag(s.UAMajor)
 	if k := deviceKey(s.TLSFP, s.sig); k != "" {
 		s.DevNets, s.DevNetsCapped, s.DevNetsKnown = devRepeat.observe(k, s.IP, now)

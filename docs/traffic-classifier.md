@@ -1787,6 +1787,19 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       click on a button) would have asked. It was 82 % of the c28caa00
       farm's no-input desktop solves on orion and ~5 % of Greek desktop
       no-input solves (`docs/abuse-defense-progress.md`).
+    - `v2_clk=` (2026-12-01, `challenge_v2_click.go`): how the confirm
+      step's button was clicked, on a confirmed solve only (after
+      `v2_confirm=`; payload `v2_clk`, withheld from scoped callers by the
+      `v2_` prefix). `t` ms from the button shown to the click, `mv` mouse
+      moves on the page meanwhile, `hv` ms since the first pointer over the
+      button, `dn` ms since the pointer went down on it, `pt` m/t/p (mouse,
+      touch, pen), u (a click with no pointer down on the button) or k (a
+      key press: no position), `dx`/`dy` where on the button (-100..100 from
+      its centre: a script's click on an element's centre reads 0,0), and
+      `sx`/`sy` the click's screen minus client position (a synthetic event
+      often reads 0,0). The page writes them, so a signal-aware client can
+      send any of them: a corpus for the confirm-unification design, scored
+      by nothing, never read alone.
     - `res=<css><bg><font>` (2026-12-01, `challenge_v2_resources.go`): three
       more sub-resources of different KINDS next to the pixel. An external
       stylesheet linked as the page's LAST element, after its script and the

@@ -258,6 +258,17 @@ type humanitySignals struct {
 	RSW *int `json:"rsw"` // the resources that could still be on their way or not yet asked for, same bits
 	VC  *int `json:"vc"`
 	VL  *int `json:"vl"` // 1 once the voices list finished loading (voiceschanged, or a non-empty list)
+	// The confirm button's click readings (challenge_v2_click.go), sent only
+	// with the button's click, scored by NOTHING.
+	CKT  *int   `json:"ckt"`
+	CKMV *int   `json:"ckmv"`
+	CKHV *int   `json:"ckhv"`
+	CKDN *int   `json:"ckdn"`
+	CKDX *int   `json:"ckdx"`
+	CKDY *int   `json:"ckdy"`
+	CKSX *int   `json:"cksx"`
+	CKSY *int   `json:"cksy"`
+	CKPT string `json:"ckpt"`
 }
 
 // Bounds for the retained readings. These exist for DIGIT SANITY only — a
@@ -1664,6 +1675,9 @@ func (s ChallengeSolve) HumanitySuffix() string {
 	}
 	if s.V2ConfirmShadow != "" {
 		out += " v2_confirm_shadow=" + s.V2ConfirmShadow
+	}
+	if s.V2Confirm != "" && s.V2Clk != "" {
+		out += " v2_clk=" + s.V2Clk
 	}
 	// The corpus readings ua_lag= / dev_nets= (challenge_v2_corpus.go)
 	// and the consistency readings after them (CorpusSuffix renders both),

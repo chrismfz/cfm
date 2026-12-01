@@ -318,7 +318,7 @@ func TestVerify_ConfirmStepThenClickPasses(t *testing.T) {
 	}
 
 	// The click re-posts the same solve, now with the approach to the button.
-	resp = post(`{"v":1,"wd":false,"ptr":9,"tch":0,"key":0,"mv":240,"hc":8,"ow":1440,"oh":900}`, map[string]string{confirmHeader: tok, clickHeader: "1"})
+	resp = post(`{"v":1,"wd":false,"ptr":9,"tch":0,"key":0,"mv":240,"hc":8,"ow":1440,"oh":900,"ckt":1800,"ckmv":12,"ckpt":"m","ckdx":-20,"ckdy":10}`, map[string]string{confirmHeader: tok, clickHeader: "1"})
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("confirmed re-post: status=%d, want 303", resp.StatusCode)
 	}
@@ -335,6 +335,9 @@ func TestVerify_ConfirmStepThenClickPasses(t *testing.T) {
 	}
 	if !strings.Contains(s.HumanitySuffix(), " v2_confirm=clicked v2_confirm_ms=") {
 		t.Errorf("solve line lacks the confirm fields: %q", s.HumanitySuffix())
+	}
+	if !strings.Contains(s.HumanitySuffix(), " v2_clk=t:1800,mv:12,pt:m,dx:-20,dy:10") {
+		t.Errorf("solve line lacks the click readings: %q", s.HumanitySuffix())
 	}
 
 	// A forged or foreign token is ignored: the solve is asked again.
