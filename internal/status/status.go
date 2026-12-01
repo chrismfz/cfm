@@ -1914,9 +1914,9 @@ func classifyChallengeLine(ln string) (ip string, enforced, solved, ok bool) {
 }
 
 // reQuotedValue is a token that opens one of the client-chosen quoted values
-// these lines carry (ua="…, next="…). Only those keys: a host or uri written
-// unquoted cannot start a token that stops the read early (a client hiding
-// its own line from the counts).
+// these lines carry (ua="…, next="…). Only those keys: a host written
+// unquoted cannot start such a token, and a uri cannot either, because every
+// writer percent-encodes its spaces and quotes (webdetector.LogURI).
 var reQuotedValue = regexp.MustCompile(`^(ua|next)="`)
 
 func readChallengeJournalStats(since string, en *enrich.Enricher) (challenged, solved int, topIPs, topASNs []HitCount) {

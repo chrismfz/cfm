@@ -25,6 +25,8 @@ func TestClassifyChallengeLine(t *testing.T) {
 		{"trap line with a forged UA", ts + `[challenge] trap=comment bound=0 ip=198.51.100.1 host=a.gr tls_fp=- ua="x result=solved enforced=challenge"`, "", false, false, false},
 		{"trap line with a stray quote in host", ts + `[challenge] trap=comment bound=0 ip=198.51.100.1 host=a"b tls_fp=- ua="x result=solved enforced=challenge"`, "", false, false, false},
 		{"verify_reject with a forged next", ts + `[challenge] verify_reject ip=198.51.100.2 host=a"b reason=bad_token next="/ result=solved x" ua="q"`, "", false, false, false},
+		{"a next with spaces, as the writers encode it", ts + `[challenge] ip=203.0.113.5 host=a.gr uri=/a%20ua=%22b%20result=solved result=v2_reject ua="x"`, "203.0.113.5", false, false, true},
+		{"a solve whose next carries ua=\"", ts + `[challenge] ip=203.0.113.5 host=a.gr uri=/a%20ua=%22b result=solved ua="x"`, "203.0.113.5", false, true, true},
 		{"a forged token after the UA", ts + `[challenge] ip=203.0.113.7 host=a.gr uri=/ result=v2_reject hs=110 ua="x" result=solved`, "203.0.113.7", false, false, true},
 		{"ip only inside a quote", ts + `[challenge] trap=comment ua="ip=10.0.0.1"`, "", false, false, false},
 		{"no [challenge] token", ts + `[challenge_suppressed] ip=203.0.113.8 enforced=challenge`, "", false, false, false},
