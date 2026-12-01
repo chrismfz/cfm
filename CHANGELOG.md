@@ -43,6 +43,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   pixel.
 
 ### Fixed
+- **`cfm status`'s challenge counts read a log line's own fields only.**
+  The challenged and solved counts matched `enforced=challenge` and
+  `result=solved` anywhere in a line, so a client-chosen User-Agent quoted
+  on a `verify_reject` or `trap=` line (written with no PoW) could inflate
+  them. Quoted values are now ignored.
 - **The log-only challenge readings added since 2026.11.30, reviewed
   together:**
   - `hs_add=` is no longer written for a solve that sent no humanity payload

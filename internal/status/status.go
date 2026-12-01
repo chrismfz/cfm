@@ -1319,8 +1319,10 @@ func (st statusOut) incomplete() bool {
 	return false
 }
 
-// stripQuoted removes the "…" strings of an nft text line (a comment, a log
-// prefix, an interface name), so a brace inside one is not counted.
+// stripQuoted removes the "…" strings of a text line (an nft comment, log
+// prefix or interface name, so a brace inside one is not counted; a
+// challenge log line's quoted values, classifyChallengeLine), honouring a
+// backslash escape.
 func stripQuoted(s string) string {
 	var b strings.Builder
 	in := false
@@ -1876,6 +1878,32 @@ var (
 	reChalIP = regexp.MustCompile(`\bip=([0-9a-fA-F:.]+)\b`)
 )
 
+// classifyChallengeLine reads one challenge log line: the client's ip=,
+// whether it is an enforced (not suppressed) challenge, and whether it is a
+// solve. It matches the line's own key=value tokens only, never text inside a
+// quoted value: a client-chosen UA (ua="… result=solved …") on a trap or
+// verify_reject line, written with no PoW, must not count as a solve or a
+// challenge. ok=false without an ip= token.
+func classifyChallengeLine(ln string) (ip string, enforced, solved, ok bool) {
+	bare := stripQuoted(ln)
+	m := reChalIP.FindStringSubmatch(bare)
+	if len(m) < 2 {
+		return "", false, false, false
+	}
+	for _, tok := range strings.Fields(bare) {
+		switch tok {
+		case "enforced=challenge":
+			enforced = true
+		case "result=solved":
+			solved = true
+		}
+	}
+	if strings.Contains(bare, "challenge_suppressed") {
+		enforced = false
+	}
+	return m[1], enforced, solved, true
+}
+
 func readChallengeJournalStats(since string, en *enrich.Enricher) (challenged, solved int, topIPs, topASNs []HitCount) {
 	// Try journald first (if service logs go there)
 	lines := journalChallengeLines(since)
@@ -1887,14 +1915,13 @@ func readChallengeJournalStats(since string, en *enrich.Enricher) (challenged, s
 		if !strings.Contains(ln, "[challenge]") && !strings.Contains(ln, " [challenge]") {
 			continue
 		}
-		m := reChalIP.FindStringSubmatch(ln)
-		if len(m) < 2 {
+		ip, enforced, solvedLine, ok := classifyChallengeLine(ln)
+		if !ok {
 			continue
 		}
-		ip := m[1]
 
 		// Count "challenged" only when actually enforced (not suppressed)
-		if strings.Contains(ln, "enforced=challenge") && !strings.Contains(ln, "challenge_suppressed") {
+		if enforced {
 			challenged++
 			ipCounts[ip]++
 
@@ -1911,7 +1938,7 @@ func readChallengeJournalStats(since string, en *enrich.Enricher) (challenged, s
 			}
 		}
 
-		if strings.Contains(ln, "result=solved") {
+		if solvedLine {
 			solved++
 		}
 	}
@@ -1929,13 +1956,12 @@ func readChallengeJournalStats(since string, en *enrich.Enricher) (challenged, s
 				if !strings.Contains(ln, "[challenge]") && !strings.Contains(ln, " [challenge]") {
 					continue
 				}
-				m := reChalIP.FindStringSubmatch(ln)
-				if len(m) < 2 {
+				ip, enforced, solvedLine, ok := classifyChallengeLine(ln)
+				if !ok {
 					continue
 				}
-				ip := m[1]
 
-				if strings.Contains(ln, "enforced=challenge") && !strings.Contains(ln, "challenge_suppressed") {
+				if enforced {
 					challenged++
 					ipCounts[ip]++
 					if en != nil {
@@ -1949,7 +1975,7 @@ func readChallengeJournalStats(since string, en *enrich.Enricher) (challenged, s
 						}
 					}
 				}
-				if strings.Contains(ln, "result=solved") {
+				if solvedLine {
 					solved++
 				}
 			}
