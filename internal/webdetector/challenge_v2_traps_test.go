@@ -170,8 +170,14 @@ func TestTrapPageHTML(t *testing.T) {
 	}
 	if strings.Index(page, "card.appendChild(d);") < strings.Index(page, "card.appendChild(b);") ||
 		!strings.Contains(page, "d.hidden = true;") || !strings.Contains(page, "d.style.display = 'none';") || !strings.Contains(page, "d.tabIndex = -1;") ||
-		!strings.Contains(page, "d.addEventListener('click', function (ev) { cfmConfirmClick(ev, cfmTrap, go); });") ||
-		!strings.Contains(page, "b.addEventListener('click', function (ev) { cfmConfirmClick(ev, null, go); });") {
+		!strings.Contains(page, "d.addEventListener('click', function (ev) { try { cfmClkSet(HS, {}); } catch (e) {} cfmConfirmClick(ev, cfmTrap, go); });") ||
+		!strings.Contains(page, `b.addEventListener('click', function (ev) {
+          try {
+            cfmClkSet(HS, cfmClkFields(ck, ev, b.getBoundingClientRect(), Date.now()));
+            if (ev.isTrusted !== false) document.removeEventListener('mousemove', ckMove, {passive: true});
+          } catch (e) {}
+          cfmConfirmClick(ev, null, go);
+        });`) {
 		t.Fatal("the decoy button is not after the real one, hidden and sharing its click")
 	}
 	if !strings.Contains(page, "function postVerify(sol, ctok, clicked) {\n    cfmCheckHF();") {

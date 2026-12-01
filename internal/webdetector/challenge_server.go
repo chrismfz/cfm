@@ -664,6 +664,10 @@ type ChallengeSolve struct {
 	// (challenge_v2_fallback.go) rather than the under-attack step: rendered
 	// confirm=fallback on the result=v2_confirm line.
 	ConfirmFallback bool
+	// V2Clk is the confirm button's click readings (clickReading,
+	// challenge_v2_click.go), rendered v2_clk= after v2_confirm= / v2_confirm_shadow=
+	// on a confirmed solve only. Log-only; v2_*: withheld from scoped callers.
+	V2Clk string
 	// Country / CountryISO / ASN / ASNName / PTR are the solving client's
 	// network identity, resolved ONCE at verify (resolveGeo, challenge_geo.go)
 	// so every line and history row about this solve carries the same answer.
@@ -3143,6 +3147,49 @@ func challengeHTML() string {
   }
   // END cfmTrapLogic
 
+  // BEGIN cfmClkLogic (run in node by TestChallengePage_ClkLogic)
+  // The confirm button's click readings (challenge_v2_click.go), LOG-ONLY:
+  // ck, what the page saw between showing the button and the click (shown,
+  // the first pointer over the button, the last pointer down on it, its
+  // pointer type, the mouse moves on the page); ev, the click; r, the
+  // button's box. ckdx / ckdy: where on the button, -100..100 from its
+  // centre (a script's click lands on the exact centre); ckpt k: a click
+  // with no pointer (a key press or an assistive-technology activation: no
+  // position; a script's el.click() reads k too, but it is untrusted and
+  // never posts: cfmConfirmClick's isTrusted gate); cksx / cksy: the click's screen
+  // minus client position (the window's place and toolbar height; a
+  // synthetic event often reads 0).
+  function cfmClkFields(ck, ev, r, now) {
+    var o = {};
+    if (ck.shown) o.ckt = Math.max(0, Math.round(now - ck.shown));
+    o.ckmv = Math.min(ck.mv || 0, 10000);
+    if (ck.hv) o.ckhv = Math.max(0, Math.round(now - ck.hv));
+    var key = ev && ev.detail === 0;
+    if (key) {
+      o.ckpt = 'k';
+      return o;
+    }
+    o.ckpt = ({mouse: 'm', touch: 't', pen: 'p'})[ck.pt] || 'u';
+    if (ck.dn) o.ckdn = Math.max(0, Math.round(now - ck.dn));
+    if (ev && r && r.width > 0 && r.height > 0 && typeof ev.clientX === 'number') {
+      var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      o.ckdx = Math.max(-100, Math.min(100, Math.round((ev.clientX - cx) / (r.width / 2) * 100)));
+      o.ckdy = Math.max(-100, Math.min(100, Math.round((ev.clientY - cy) / (r.height / 2) * 100)));
+    }
+    if (ev && typeof ev.screenX === 'number' && typeof ev.clientX === 'number') {
+      o.cksx = Math.round(ev.screenX - ev.clientX);
+      o.cksy = Math.round(ev.screenY - ev.clientY);
+    }
+    return o;
+  }
+  // cfmClkSet replaces the body's click readings with this click's: none of
+  // an earlier click (a second confirm ask, an untrusted click) survives.
+  function cfmClkSet(hs, f) {
+    for (var k0 in hs) if (k0.slice(0, 2) === 'ck') delete hs[k0];
+    for (var k1 in f) hs[k1] = f[k1];
+  }
+  // END cfmClkLogic
+
   // BEGIN cfmResLogic (run in node by TestChallengePage_ResLogic)
   // The resources' page view (challenge_v2_resources.go), bits css 1, bg 2,
   // font 4. cfmResSeen: the requests the page saw complete (Resource Timing
@@ -3236,13 +3283,28 @@ func challengeHTML() string {
         b.type = 'button';
         b.className = 'btn';
         b.textContent = 'Continue';
+        // The click readings (cfmClkLogic): from now to the click.
+        var ck = {shown: Date.now(), mv: 0};
+        var ckMove = function () { ck.mv++; };
+        try {
+          document.addEventListener('mousemove', ckMove, {passive: true});
+          b.addEventListener('pointerover', function () { if (!ck.hv) ck.hv = Date.now(); });
+          b.addEventListener('pointerdown', function (ev) { ck.dn = Date.now(); ck.pt = ev.pointerType; });
+        } catch (e) {}
         var go = function () {
           b.disabled = true;
           b.textContent = 'Checking…';
           send(sol, ctok, true);
         };
-        d.addEventListener('click', function (ev) { cfmConfirmClick(ev, cfmTrap, go); });
-        b.addEventListener('click', function (ev) { cfmConfirmClick(ev, null, go); });
+        // The decoy's click reports no click readings (and drops any).
+        d.addEventListener('click', function (ev) { try { cfmClkSet(HS, {}); } catch (e) {} cfmConfirmClick(ev, cfmTrap, go); });
+        b.addEventListener('click', function (ev) {
+          try {
+            cfmClkSet(HS, cfmClkFields(ck, ev, b.getBoundingClientRect(), Date.now()));
+            if (ev.isTrusted !== false) document.removeEventListener('mousemove', ckMove, {passive: true});
+          } catch (e) {}
+          cfmConfirmClick(ev, null, go);
+        });
         // The give-up message of a later reject writes here (.muted).
         var m = document.createElement('div');
         m.className = 'muted';

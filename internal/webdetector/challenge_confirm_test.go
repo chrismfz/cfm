@@ -318,7 +318,7 @@ func TestVerify_ConfirmStepThenClickPasses(t *testing.T) {
 	}
 
 	// The click re-posts the same solve, now with the approach to the button.
-	resp = post(`{"v":1,"wd":false,"ptr":9,"tch":0,"key":0,"mv":240,"hc":8,"ow":1440,"oh":900}`, map[string]string{confirmHeader: tok, clickHeader: "1"})
+	resp = post(`{"v":1,"wd":false,"ptr":9,"tch":0,"key":0,"mv":240,"hc":8,"ow":1440,"oh":900,"ckt":1800,"ckmv":12,"ckpt":"m","ckdx":-20,"ckdy":10}`, map[string]string{confirmHeader: tok, clickHeader: "1"})
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("confirmed re-post: status=%d, want 303", resp.StatusCode)
 	}
@@ -335,6 +335,9 @@ func TestVerify_ConfirmStepThenClickPasses(t *testing.T) {
 	}
 	if !strings.Contains(s.HumanitySuffix(), " v2_confirm=clicked v2_confirm_ms=") {
 		t.Errorf("solve line lacks the confirm fields: %q", s.HumanitySuffix())
+	}
+	if !strings.Contains(s.HumanitySuffix(), " v2_clk=t:1800,mv:12,pt:m,dx:-20,dy:10") {
+		t.Errorf("solve line lacks the click readings: %q", s.HumanitySuffix())
 	}
 
 	// A forged or foreign token is ignored: the solve is asked again.
@@ -433,18 +436,27 @@ func TestRecordChallengeSolved_PersistsConfirmAndScopedStripsIt(t *testing.T) {
 	e.RecordChallengeSolved(ChallengeSolve{
 		IP: "203.0.113.50", Host: "shop.example.com", URI: "/", HumanityScored: true,
 		V2Grain: v2GrainVhost, V2Via: "auto:under_attack", V2Confirm: confirmClicked, V2ConfirmMS: 1834,
-		V2ConfirmShadow: confirmShadowKeyOnly,
+		V2ConfirmShadow: confirmShadowKeyOnly, V2Clk: "t:900,mv:0,pt:k",
 	})
 	ev := latestSolveEvent(t, e)
-	if ev.Payload["v2_confirm"] != confirmClicked || toF(ev.Payload["v2_confirm_ms"]) != 1834 || ev.Payload["v2_confirm_shadow"] != confirmShadowKeyOnly {
+	if ev.Payload["v2_confirm"] != confirmClicked || toF(ev.Payload["v2_confirm_ms"]) != 1834 || ev.Payload["v2_confirm_shadow"] != confirmShadowKeyOnly ||
+		ev.Payload["v2_clk"] != "t:900,mv:0,pt:k" {
 		t.Fatalf("payload lacks the confirm: %v", ev.Payload)
 	}
 	rows := []HistoryEvent{ev}
 	redactScopedHistoryRows(httptest.NewRequest(http.MethodGet, "/x", nil).WithContext(scopedCtx("shop.example.com")), rows)
-	for _, k := range []string{"v2_confirm", "v2_confirm_ms", "v2_confirm_shadow"} {
+	for _, k := range []string{"v2_confirm", "v2_confirm_ms", "v2_confirm_shadow", "v2_clk"} {
 		if _, present := rows[0].Payload[k]; present {
 			t.Errorf("%s crossed the scoped boundary", k)
 		}
+	}
+	// Click readings without a confirmed solve: never on the row.
+	e = newSolveTestEngine(t)
+	e.RecordChallengeSolved(ChallengeSolve{
+		IP: "203.0.113.51", Host: "shop.example.com", URI: "/", HumanityScored: true, V2Clk: "t:900,mv:0,pt:k",
+	})
+	if _, present := latestSolveEvent(t, e).Payload["v2_clk"]; present {
+		t.Error("v2_clk on a solve that was not confirmed")
 	}
 }
 

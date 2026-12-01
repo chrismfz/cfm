@@ -20,7 +20,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **`v2_clk=` on a solve that passed the confirm step: how the button was
+  clicked, log-only.** It records:
+  - the time from the button appearing to the click;
+  - the mouse moves in that time;
+  - the hover and pointer-down timings;
+  - the pointer type, or a key press;
+  - where on the button the click landed (a script clicking the centre
+    reads 0,0);
+  - the screen-minus-window offset.
+
+  It is collected for the coming confirm-step design and scored by nothing.
+  The page sends these readings itself, so a client can fake them. Scoped
+  (cPanel) callers never see it.
 
 ## 2026.12.01
 

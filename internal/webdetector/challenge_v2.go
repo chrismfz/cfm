@@ -258,6 +258,17 @@ type humanitySignals struct {
 	RSW *int `json:"rsw"` // the resources that could still be on their way or not yet asked for, same bits
 	VC  *int `json:"vc"`
 	VL  *int `json:"vl"` // 1 once the voices list finished loading (voiceschanged, or a non-empty list)
+	// The confirm button's click readings (challenge_v2_click.go), sent only
+	// with the button's click, scored by NOTHING.
+	CKT  *int   `json:"ckt"`
+	CKMV *int   `json:"ckmv"`
+	CKHV *int   `json:"ckhv"`
+	CKDN *int   `json:"ckdn"`
+	CKDX *int   `json:"ckdx"`
+	CKDY *int   `json:"ckdy"`
+	CKSX *int   `json:"cksx"`
+	CKSY *int   `json:"cksy"`
+	CKPT string `json:"ckpt"`
 }
 
 // Bounds for the retained readings. These exist for DIGIT SANITY only — a
@@ -1609,7 +1620,8 @@ func (s ChallengeSolve) signalMap() map[string]any {
 // covered by an operator-armed challenge_v2, and — for a failing armed solve
 // let through — " v2_waived=<bot>" or " v2_rescued=input", then
 // " v2_confirm=" / " v2_confirm_ms=" for a confirmed solve, then
-// " v2_confirm_shadow=" (a shadow confirm decision) and last the corpus
+// " v2_confirm_shadow=" (a shadow confirm decision), " v2_clk=" (the confirm
+// button's click readings, confirmed solve only) and last the corpus
 // readings " ua_lag=" / " dev_nets=", the consistency readings
 // " ua_ch= tz= tz_cc= lang= lang_hdr= scr= …", the pixel readings
 // " px= px_end= voices= voices_os= pow_khs=" and the shadow readings
@@ -1664,6 +1676,9 @@ func (s ChallengeSolve) HumanitySuffix() string {
 	}
 	if s.V2ConfirmShadow != "" {
 		out += " v2_confirm_shadow=" + s.V2ConfirmShadow
+	}
+	if s.V2Confirm != "" && s.V2Clk != "" {
+		out += " v2_clk=" + s.V2Clk
 	}
 	// The corpus readings ua_lag= / dev_nets= (challenge_v2_corpus.go)
 	// and the consistency readings after them (CorpusSuffix renders both),
