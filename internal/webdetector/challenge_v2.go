@@ -1625,7 +1625,7 @@ func (s ChallengeSolve) signalMap() map[string]any {
 // readings " ua_lag=" / " dev_nets=", the consistency readings
 // " ua_ch= tz= tz_cc= lang= lang_hdr= scr= …", the pixel readings
 // " px= px_end= voices= voices_os= pow_khs=" and the shadow readings
-// " hs_add= hs_add_by= would_confirm= would_ask=", and " res=" (CorpusSuffix). Empty unless the scorer actually ran
+// " hs_add= hs_add_by= would_confirm= would_ask= ask_ctx=", and " res=" (CorpusSuffix). Empty unless the scorer actually ran
 // (HumanityScored), so a disabled rung leaves pre-Rung-1 log tooling an
 // unchanged line and an UNSCORED solve can never claim a score; " hs=-" when NO
 // payload arrived and nothing fired, so "scored clean" (hs=0) and "reported

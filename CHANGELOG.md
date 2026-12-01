@@ -20,7 +20,22 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **`would_ask=` gains `res_css_away`, and a new `ask_ctx=` field. Both are
+  log-only.**
+  - `res_css_away` (`res=-11`, `-1-` or `--1`): the challenge page's
+    stylesheet did not come from this browser, although the image or the
+    font it loads did, and the tracker was sure of the miss. The farm
+    fetched it through another proxy exit, without our cookie.
+  - `ask_ctx=` names what makes the site itself suspect: an automatic
+    challenge, a solver-farm finding, or a high share of datacenter
+    traffic.
+  - The proposed automatic Continue button is: a suspect site (an automatic
+    challenge or a solver-farm finding; the datacenter share is context only
+    and never qualifies a site alone), plus at least one signal on the solve.
+  - Today's orion read, recomputing the signals on every solve (the line
+    itself is never written on a solve with input): a signal fired on 70 %
+    of the farm's passes, and on 1 of 31 people with real input.
 
 ## 2026.12.01
 

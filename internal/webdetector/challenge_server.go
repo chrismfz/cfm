@@ -727,6 +727,11 @@ type ChallengeSolve struct {
 	// signals of a passing no-input solve an automatic confirm step would
 	// read. Log lines only.
 	WouldAsk string
+	// AskCtx is would_ask's vhost context (wouldAskCtx): ask_ctx=.
+	AskCtx string
+	// resCSSSureMiss: res= css read '-' although the tracker was sure this
+	// browser key fetched no stylesheet (observeResources); never rendered.
+	resCSSSureMiss bool
 	// Res is the resources reading (challenge_v2_resources.go), rendered
 	// last by CorpusSuffix (ResourcesSuffix). Log lines only. pxKnownMiss is
 	// the pixel tracker's known miss (px_load_nofetch), never rendered.
