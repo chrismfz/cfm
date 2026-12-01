@@ -150,6 +150,7 @@ func (s *ChallengeSolve) observeShadowScore(sig *humanitySignals, passed bool) {
 	if passed && s.Scope == "web" && s.V2Waived == "" && s.V2Confirm == "" && wouldConfirmHW(s.UA, sig) {
 		s.WouldConfirm = "hw"
 	}
+	s.observeWouldAsk(sig, passed)
 }
 
 // ShadowScoreSuffix renders " hs_add=N hs_add_by=… would_confirm=hw", each
@@ -164,6 +165,9 @@ func (s ChallengeSolve) ShadowScoreSuffix() string {
 	}
 	if s.WouldConfirm != "" {
 		out += " would_confirm=" + s.WouldConfirm
+	}
+	if s.WouldAsk != "" && s.V2Confirm == "" {
+		out += " would_ask=" + s.WouldAsk
 	}
 	return out
 }

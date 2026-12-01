@@ -723,6 +723,10 @@ type ChallengeSolve struct {
 	HSAdd        int
 	HSAddBy      string
 	WouldConfirm string
+	// WouldAsk is the would_ask shadow (challenge_v2_wouldask.go): the
+	// signals of a passing no-input solve an automatic confirm step would
+	// read. Log lines only.
+	WouldAsk string
 	// Res is the resources reading (challenge_v2_resources.go), rendered
 	// last by CorpusSuffix (ResourcesSuffix). Log lines only. pxKnownMiss is
 	// the pixel tracker's known miss (px_load_nofetch), never rendered.
