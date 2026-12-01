@@ -1986,8 +1986,9 @@ burn-in and FP triage with no new plumbing and no logrotate change:
   address or /64, on another vhost or with another UA, write no line, so
   `host=`/`ua=` are the first hit's. Over the per-client limit a 429 and no
   `trap=` line (the challenge access log keeps its `status=429` line, as
-  for any refusal). The hidden field's beacon is an image started just
-  before the verify POST, so a fast redirect can cancel it: it undercounts,
+  for any refusal). The decoy's beacon (on a trusted click) and the hidden
+  field's are images started just before the verify POST, so a fast
+  redirect can cancel one: it undercounts,
   never overcounts. Crawlers outside the bypass list that ignore `nofollow`
   are part of the `css_hidden` population.
   The edge's line of the 204 is left out of the engine's counts like the

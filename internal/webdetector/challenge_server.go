@@ -3012,7 +3012,8 @@ func challengeHTML() string {
     // page saw completed (Resource Timing: a cache or service-worker answer
     // counts), bits css 1, bg 2, font 4; rsw, which could still be on their
     // way or not yet asked for (the stylesheet not loaded yet, a hidden page
-    // that does no layout, the font still loading), same bits. The daemon
+    // that does no layout, the font still loading, a failed stylesheet: see
+    // cfmResWaiting), same bits. The daemon
     // reads a missing fetch in either as unknown, never 0. No wait.
     try {
       var rn = [], re = performance.getEntriesByType('resource');

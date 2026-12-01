@@ -53,6 +53,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
     `cfm.challenges.log`, and the per-client trap limit is the pixel's.
   - A blocked stylesheet now reads `res=0--` (the image and font were never
     asked for), not `000` like a client that blocks every kind.
+
 ## 2026.11.30
 
 ### Added

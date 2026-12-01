@@ -288,7 +288,7 @@ func TestTrapLog_GlobalBound(t *testing.T) {
 		ip := "2001:db8:" + strconv.FormatInt(int64(i/65536), 16) + ":" + strconv.FormatInt(int64(i%65536), 16) + "::1"
 		serveTrap(httptest.NewRecorder(), pixelReq(http.MethodGet, "/__cfm_verify?r=b", ip, ""))
 	}
-	if n := len(lines()); n > trapLogOnce.maxKeys || n < trapLogOnce.maxKeys/2 {
+	if n := len(lines()); n != trapLogOnce.maxKeys {
 		t.Fatalf("%d trap lines for %d clients (bound %d)", n, trapLogOnce.maxKeys+500, trapLogOnce.maxKeys)
 	}
 }

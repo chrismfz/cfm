@@ -130,7 +130,7 @@ func wouldConfirmHW(ua string, sig *humanitySignals) bool {
 }
 
 // observeShadowScore fills hs_add / hs_add_by / would_confirm at the verify
-// outcome, after the consistency, pixel and resource readings it reads.
+// outcome, after the consistency and pixel readings it reads.
 func (s *ChallengeSolve) observeShadowScore(sig *humanitySignals, passed bool) {
 	add := 0
 	var by []string

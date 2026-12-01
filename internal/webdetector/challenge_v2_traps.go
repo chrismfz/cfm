@@ -126,7 +126,12 @@ var trapLogOnce = pairTTLStore[struct{}]{
 }
 
 // resetTrapLogForTest empties trapLogOnce.
-func resetTrapLogForTest() { trapLogOnce.deleteWhere(func(string) bool { return true }) }
+func resetTrapLogForTest() {
+	trapLogOnce.deleteWhere(func(string) bool { return true })
+	trapLogOnce.mu.Lock()
+	trapLogOnce.fullWarn, trapLogOnce.lastSweep = false, time.Time{}
+	trapLogOnce.mu.Unlock()
+}
 
 // trapLog writes a trap line (a variable so tests can read it).
 var trapLog = func(line string) { logging.LogfCHALLENGES("%s", line) }
