@@ -326,6 +326,36 @@ Kept here so a later session finds them; strike one when it is done or decided.
 
 ## 6. Entries
 
+### 2026-12-01 — `attack on` trial on mathematica (orion), the confirm button vs the farm
+
+- **Setup:** `attack on` (#1871: an operator override asks every no-input
+  client, GR/CY included) on www.mathematica.gr and mail.mathematica.gr from
+  15:36 EET. The window read here is 15:36–16:23. vagoneto.gr (rigel) got no
+  ask at all: the farm there is already rejected by Rung 1 (1 199 rejects,
+  38 passes).
+- **Asks to the c28caa00 fingerprint:** 325 in total.
+  - www: 244 asks from 241 addresses, 19 clicked.
+  - mail: 81 asks, 0 clicked, so the farm got nothing through there after
+    the button.
+- **The 19 clicks were people sharing the fingerprint.** Their `v2_clk`
+  readings are a person's: 13 Android phones clicking by touch (`dpr`
+  2.7–2.8, `dm` 4–8, mostly GR, 1–8 s, dn 17–110 ms, `sy` ≈ 90), and 6
+  desktops clicking by mouse (35–83 moves, hover 188–1 265 ms, dn
+  95–233 ms).
+  - No click came from the farm's shape (a desktop with `dm:32` and no
+    input).
+  - So a fingerprint is a population, as the doctrine says.
+- **Other fingerprints:** 11 asked, 11 clicked, mostly iPhones.
+- **Side effects:** no address was asked 3+ times, and there was no verify 429.
+- **iOS writes `sx:0,sy:0`.** So a 0,0 screen offset is not a synthetic-event
+  tell on its own.
+- **Operator test clicks** (two OTEnet addresses on infected.gr):
+  - t 3 377 / 20 249 ms, mv 62 / 49, hv 542 / 591 ms, dn 78 / 36 ms;
+  - dx/dy −1,9 / −45,11;
+  - sx/sy −2316,157 (a second screen) / 51,41.
+- **Next:** `would_ask=` (who an automatic confirm would ask: hw / hs_add /
+  res_x / hs_mid, two or more), then the confirm-unification design.
+
 ### 2026-12-01 — cluster read (7 nodes, 2026-11-28 onwards)
 
 - **Data:** 179,155 web solves. Of these, 168,193 came from the known farm fps

@@ -55,15 +55,54 @@ func TestWouldAsk(t *testing.T) {
 	}
 }
 
-// would_ask= rides the solve line after would_confirm=, never on a confirmed
-// solve.
+// would_ask= rides the solve line after would_confirm=.
 func TestWouldAskSuffix(t *testing.T) {
 	s := ChallengeSolve{HumanityScored: true, WouldConfirm: "hw", WouldAsk: "hw+res_x"}
 	if !strings.Contains(s.ShadowScoreSuffix(), " would_confirm=hw would_ask=hw+res_x") {
 		t.Fatalf("suffix %q", s.ShadowScoreSuffix())
 	}
-	s.V2Confirm = confirmClicked
-	if strings.Contains(s.ShadowScoreSuffix(), "would_ask=") {
-		t.Fatal("would_ask on a confirmed solve")
+}
+
+func TestWouldAskEdges(t *testing.T) {
+	zero := 0
+	// All four members, in render order.
+	s := ChallengeSolve{Scope: "web", HumanityScored: true, HumanityScore: 40, WouldConfirm: "hw", HSAddBy: "ua_ch_none", Res: "x--"}
+	s.observeWouldAsk(&humanitySignals{PTR: &zero, TCH: &zero, KEY: &zero}, true)
+	if s.WouldAsk != "hw+hs_add+res_x+hs_mid" {
+		t.Fatalf("order: %q", s.WouldAsk)
+	}
+	// No payload: only res_x can fire.
+	np := ChallengeSolve{Scope: "web", HumanityScored: true, HumanityNoPayload: true, HumanityScore: 40, Res: "x--"}
+	np.observeWouldAsk(nil, true)
+	if np.WouldAsk != "res_x" {
+		t.Fatalf("no payload: %q", np.WouldAsk)
+	}
+	// A partial payload (ptr only, 0) counts as no input, as the confirm
+	// step reads it.
+	part := ChallengeSolve{Scope: "web", HumanityScored: true, HumanityScore: 5}
+	part.observeWouldAsk(&humanitySignals{PTR: &zero}, true)
+	if part.WouldAsk != "hs_mid" {
+		t.Fatalf("partial payload: %q", part.WouldAsk)
+	}
+	// Unscored: hs_mid never fires.
+	un := ChallengeSolve{Scope: "web", HumanityScore: 40}
+	un.observeWouldAsk(nil, true)
+	if un.WouldAsk != "" {
+		t.Fatalf("unscored: %q", un.WouldAsk)
+	}
+	// A crawler-looking PTR is left out.
+	bot := ChallengeSolve{Scope: "web", HumanityScored: true, HumanityScore: 40, Res: "x--", PTR: "crawl-66-249-66-1.googlebot.com"}
+	bot.observeWouldAsk(nil, true)
+	if bot.WouldAsk != "" {
+		t.Fatalf("good-bot PTR: %q", bot.WouldAsk)
+	}
+	// hs_mid follows the fail score.
+	enabled, fail, debug, shadow := challengeV2Settings()
+	ConfigureChallengeV2(enabled, 120, debug, shadow)
+	t.Cleanup(func() { ConfigureChallengeV2(enabled, fail, debug, shadow) })
+	hi := ChallengeSolve{Scope: "web", HumanityScored: true, HumanityScore: 110}
+	hi.observeWouldAsk(&humanitySignals{PTR: &zero, TCH: &zero, KEY: &zero}, true)
+	if hi.WouldAsk != "hs_mid" {
+		t.Fatalf("fail score 120, hs 110: %q", hi.WouldAsk)
 	}
 }

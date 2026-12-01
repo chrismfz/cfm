@@ -716,8 +716,8 @@ type ChallengeSolve struct {
 	pxBrowserOK                         bool
 	chHdrMajor                          int
 	acceptLang                          string
-	// HSAdd / HSAddBy and WouldConfirm are the shadow score and shadow
-	// confirm readings (challenge_v2_shadowscore.go), rendered by
+	// HSAdd / HSAddBy, WouldConfirm (and WouldAsk below) are the shadow
+	// score and shadow confirm readings (challenge_v2_shadowscore.go), rendered by
 	// CorpusSuffix after the pixel readings; they decide nothing. Log lines
 	// only.
 	HSAdd        int

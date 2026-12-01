@@ -6,7 +6,8 @@ import (
 )
 
 // Shadow score and shadow confirm: two log-only readings on the ChallengeV2
-// solve and reject lines, DECIDING NOTHING. They exist so a week of fleet
+// solve and reject lines, DECIDING NOTHING (a third, would_ask, on the solve
+// line only, lives in challenge_v2_wouldask.go). They exist so a week of fleet
 // traffic can say what two proposed changes would do before either is armed
 // (docs/abuse-defense-progress.md, the 2026-11-30 reads).
 //
@@ -130,7 +131,8 @@ func wouldConfirmHW(ua string, sig *humanitySignals) bool {
 }
 
 // observeShadowScore fills hs_add / hs_add_by / would_confirm at the verify
-// outcome, after the consistency and pixel readings it reads.
+// outcome, after the consistency and pixel readings it reads, then would_ask
+// (observeWouldAsk, challenge_v2_wouldask.go), which reads them.
 func (s *ChallengeSolve) observeShadowScore(sig *humanitySignals, passed bool) {
 	add := 0
 	var by []string
@@ -153,8 +155,8 @@ func (s *ChallengeSolve) observeShadowScore(sig *humanitySignals, passed bool) {
 	s.observeWouldAsk(sig, passed)
 }
 
-// ShadowScoreSuffix renders " hs_add=N hs_add_by=… would_confirm=hw", each
-// when set; "" for an unscored solve.
+// ShadowScoreSuffix renders " hs_add=N hs_add_by=… would_confirm=hw
+// would_ask=…", each when set; "" for an unscored solve.
 func (s ChallengeSolve) ShadowScoreSuffix() string {
 	if !s.HumanityScored {
 		return ""
@@ -166,7 +168,7 @@ func (s ChallengeSolve) ShadowScoreSuffix() string {
 	if s.WouldConfirm != "" {
 		out += " would_confirm=" + s.WouldConfirm
 	}
-	if s.WouldAsk != "" && s.V2Confirm == "" {
+	if s.WouldAsk != "" {
 		out += " would_ask=" + s.WouldAsk
 	}
 	return out
