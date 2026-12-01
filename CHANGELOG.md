@@ -27,8 +27,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   addresses too, and a country that exempts is a door any proxy pool can use.
   A visitor who moved the mouse, touched or typed still never sees the button.
   This is most of a site's own visitors: on the week measured for the
-  targeted challenges, 85 % of Greek visitors' solves had no input, mostly
-  phones whose page finishes before any touch. So while `attack on` holds,
+  targeted challenges, 85 % of Greek visitors' solves had no input (the
+  page needs no click: a phone whose page finishes before any touch, for
+  example). So while `attack on` holds,
   most of them click once more. That includes a cPanel tenant's own
   override on their site (up to 24 h).
   Each no-input Greek visitor now makes two verify requests, so a busy

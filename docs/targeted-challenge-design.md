@@ -42,7 +42,8 @@ Per vhost, per request. Nothing changes for a vhost with no challenge.
 |---|---|---|
 | No challenge | nothing | nothing |
 | Automatic vhost challenge (`suspicious_vhost`, `uniqpaths_short`) | **no challenge** (§3) | the challenge as today: PoW + Rung-1 v2 |
-| **UNDER_ATTACK** (§4) | no challenge | PoW + Rung-1 v2, and **a confirm step** when the solve carries no input |
+| **UNDER_ATTACK**, automatic entry (§4) | no challenge | PoW + Rung-1 v2, and **a confirm step** when the solve carries no input |
+| **UNDER_ATTACK**, an operator's `attack on` (§4, since 2026-12-01) | PoW + Rung-1 v2, and **a confirm step** when the solve carries no input | the same |
 
 Every other path is unchanged and still applies to the audience:
 - the WAF, per-IP challenges and rule marks;
@@ -308,8 +309,9 @@ fallback), triggered by the under-attack state rather than only by a reject.
 - **The farm can rent GR/CY residential exits.** It already uses a few
   (read 7's reject lists). Against those, the floor gives up the automatic
   challenge on Greek-audience vhosts. They still meet the WAF, the per-IP
-  paths, the fingerprint policy and, under attack, nothing new: the confirm
-  is for clients outside the audience. If read 8 or later shows the farm
+  paths, the fingerprint policy and, under an automatic attack entry,
+  nothing new: that confirm is for clients outside the audience. Under an
+  operator's `attack on` they get the confirm step too (since 2026-12-01). If read 8 or later shows the farm
   moving to GR exits, the floor's value drops, and the pin (`all`) is the
   lever.
 - **A Greek visitor abroad** gets the challenge, and under attack the
@@ -328,7 +330,8 @@ fallback), triggered by the under-attack state rather than only by a reject.
     the audience floor narrows an arm, it never widens one.
   - (c) The escalation it anticipates is the confirm step, which may also be
     shown, without a reject, to a no-input solve outside the audience while
-    the vhost is UNDER_ATTACK. The click always passes absent a certain tell.
+    the vhost is UNDER_ATTACK (under an operator override, since
+    2026-12-01, to any no-input solve). The click always passes absent a certain tell.
 - **D3 exit contract:**
   - The floor is retired if the farm's share of GR/CY exits makes the floor
     spare more farm than humans for two reads.
