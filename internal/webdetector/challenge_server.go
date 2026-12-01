@@ -339,11 +339,11 @@ func (s *ChallengeServer) wrapAccessLog(next http.Handler) http.Handler {
 		if path == "" {
 			path = "/"
 		}
-		// The challenge page's pixel (one GET per page) and its traps
-		// (challenge_v2_traps.go, logged on their own line) are not a
-		// verify: left out, so this log still holds verify POSTs and errors
-		// only.
-		if sw.status >= 400 || (path == verifyPath && !isPixelRequest(r) && !isTrapRequest(r)) {
+		// The challenge page's pixel, its other sub-resources (one GET
+		// each per page) and its traps (logged on their own line) are not
+		// a verify: left out, so this log still holds verify POSTs and
+		// errors only.
+		if sw.status >= 400 || (path == verifyPath && !isPixelRequest(r) && !isTrapRequest(r) && resRequestKind(r) < 0) {
 			ip := strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))
 			if ip == "" {
 				ip = strings.TrimSpace(r.Header.Get("X-Real-IP"))
@@ -716,7 +716,10 @@ type ChallengeSolve struct {
 	HSAdd        int
 	HSAddBy      string
 	WouldConfirm string
-	pxKnownMiss  bool
+	// Res is the resources reading (challenge_v2_resources.go), rendered
+	// after the shadow readings. Log lines only.
+	Res         string
+	pxKnownMiss bool
 }
 
 // TLSFingerprintOrDash renders TLSFP for a log line. Empty means "not
@@ -909,6 +912,11 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// body and writes only to a tracker bounded overall and per client.
 		if isPixelRequest(r) {
 			servePixel(w, r)
+			return
+		}
+		// The page's other sub-resources (challenge_v2_resources.go).
+		if k := resRequestKind(r); k >= 0 {
+			serveResource(w, r, k)
 			return
 		}
 		// A trap hit (challenge_v2_traps.go): log-only, its own limit.
@@ -2695,6 +2703,7 @@ func challengeHTML() string {
     <div class="spinner"></div>
     <div class="muted">This should take a few seconds. If you’re stuck, enable JavaScript & cookies.</div>
   </div>
+  <div class="cfm-r" aria-hidden="true" style="position:absolute;left:0;top:0;width:1px;height:1px;overflow:hidden;pointer-events:none"><span class="cfm-f" style="font-size:1px;color:transparent">.</span></div>
 
 <script>
 (function(){
@@ -2840,6 +2849,13 @@ func challengeHTML() string {
       window.cfmPx.src = '/__cfm_verify?m=1';
       HS.pxv = 1;
     }
+  } catch (e) {}
+  // When the page last became visible (the resources' rsw: a hidden page
+  // lays nothing out, so its background image and font come after).
+  try {
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') window.cfmVisT = Date.now();
+    });
   } catch (e) {}
   try {
     var ss = window.speechSynthesis;
@@ -3004,6 +3020,38 @@ func challengeHTML() string {
     // here would land in solve_ms and move the score's fast tell. A later
     // load or error (a confirm re-post) overwrites it.
     try { if (window.cfmPx && !HS.pxs) HS.pxs = 3; } catch (e) {}
+    // The resources (challenge_v2_resources.go): rsp, which of them this
+    // page saw completed (Resource Timing: a cache or service-worker answer
+    // counts), bits css 1, bg 2, font 4; rsw, which could still be on their
+    // way or not yet asked for (the stylesheet not loaded yet, a hidden page
+    // that does no layout, the font still loading), same bits. The daemon
+    // reads a missing fetch in either as unknown, never 0. No wait.
+    try {
+      var rs = 0, re = performance.getEntriesByType('resource');
+      for (var ri = 0; ri < re.length; ri++) {
+        var rn = String(re[ri].name || '');
+        if (rn.indexOf('/__cfm_verify?c=1') >= 0) rs |= 1;
+        if (rn.indexOf('/__cfm_verify?b=1') >= 0) rs |= 2;
+        if (rn.indexOf('/__cfm_verify?f=1') >= 0) rs |= 4;
+      }
+      HS.rsp = rs;
+    } catch (e) {}
+    try {
+      var rw = 0;
+      if (!window.cfmCss) rw |= 7;
+      if (document.visibilityState === 'hidden') rw |= 6;
+      // The image and the font are asked for at the first rendering after
+      // the stylesheet loaded or the page became visible: within ~2 s of
+      // either, a missing one may still be coming.
+      var rt = Math.max(window.cfmCssT || 0, window.cfmVisT || 0);
+      if (rt && Date.now() - rt < 2000) rw |= 6;
+      if (document.fonts && typeof document.fonts.forEach === 'function') {
+        document.fonts.forEach(function (f) {
+          if (String(f.family).replace(/["']/g, '') === 'cfmr' && (f.status === 'unloaded' || f.status === 'loading')) rw |= 4;
+        });
+      }
+      HS.rsw = rw;
+    } catch (e) {}
     try { return JSON.stringify(HS); } catch (e) { return ""; }
   }
 
@@ -3249,6 +3297,7 @@ func challengeHTML() string {
 })();
 </script>
   %s
+  <link rel="stylesheet" href="/__cfm_verify?c=1" onload="window.cfmCss=1;window.cfmCssT=Date.now()" onerror="window.cfmCss=2" />
 </body>
 </html>`
 }

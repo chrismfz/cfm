@@ -84,7 +84,7 @@ func TestTrajectoryReadingsDecideNothing(t *testing.T) {
 func TestHumanityPayloadWorstCaseFitsTheCap(t *testing.T) {
 	num := "-0.0000012345678901234567"
 	keys := []string{"v", "mv", "ptr", "tch", "key", "mtp", "hc", "dm", "ow", "oh", "dpr", "raf",
-		"ut", "co", "st", "dj", "mj", "pd", "hid", "uab", "sw", "sh", "saw", "sah", "cvw", "fnt", "pxv", "pxs", "vc", "vl"}
+		"ut", "co", "st", "dj", "mj", "pd", "hid", "uab", "sw", "sh", "saw", "sah", "cvw", "fnt", "pxv", "pxs", "rsp", "rsw", "vc", "vl"}
 	var b strings.Builder
 	b.WriteString(`{"wd":false,"glr":"` + strings.Repeat("€", 128) + `"`)
 	// The consistency readings' strings, at the page's slice bounds.

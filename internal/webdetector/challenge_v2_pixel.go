@@ -395,12 +395,23 @@ func isPixelURI(method, uri string) bool {
 	if method != http.MethodGet && method != http.MethodHead {
 		return false
 	}
+	v, ok := verifyURIQuery(uri)
+	return ok && v.Has(pixelQueryKey)
+}
+
+// verifyURIQuery is THE raw-URI matcher of the daemon's own GETs on the
+// verify path (the pixel, the resources, the traps): the query of a logged
+// RAW request URI whose path is exactly /__cfm_verify, case-sensitive like
+// the edge's `location = /__cfm_verify` (a /__CFM_VERIFY goes to the
+// origin), parsed as r.URL.Query() (a bad pair is skipped). ok=false
+// otherwise.
+func verifyURIQuery(uri string) (url.Values, bool) {
 	path, q, ok := strings.Cut(uri, "?")
 	if !ok || path != verifyPath {
-		return false
+		return nil, false
 	}
-	v, _ := url.ParseQuery(q) // as r.URL.Query(): a bad pair is skipped
-	return v.Has(pixelQueryKey)
+	v, _ := url.ParseQuery(q)
+	return v, true
 }
 
 // isPixelLine reports the edge's socket line of the daemon's own pixel
