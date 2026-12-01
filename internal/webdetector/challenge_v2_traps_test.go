@@ -170,11 +170,11 @@ func TestTrapPageHTML(t *testing.T) {
 	}
 	if strings.Index(page, "card.appendChild(d);") < strings.Index(page, "card.appendChild(b);") ||
 		!strings.Contains(page, "d.hidden = true;") || !strings.Contains(page, "d.style.display = 'none';") || !strings.Contains(page, "d.tabIndex = -1;") ||
-		!strings.Contains(page, "d.addEventListener('click', function (ev) { cfmConfirmClick(ev, cfmTrap, go); });") ||
+		!strings.Contains(page, "d.addEventListener('click', function (ev) { try { cfmClkSet(HS, {}); } catch (e) {} cfmConfirmClick(ev, cfmTrap, go); });") ||
 		!strings.Contains(page, `b.addEventListener('click', function (ev) {
           try {
             cfmClkSet(HS, cfmClkFields(ck, ev, b.getBoundingClientRect(), Date.now()));
-            document.removeEventListener('mousemove', ckMove, {passive: true});
+            if (ev.isTrusted !== false) document.removeEventListener('mousemove', ckMove, {passive: true});
           } catch (e) {}
           cfmConfirmClick(ev, null, go);
         });`) {

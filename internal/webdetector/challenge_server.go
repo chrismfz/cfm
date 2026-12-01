@@ -3153,8 +3153,9 @@ func challengeHTML() string {
   // the first pointer over the button, the last pointer down on it, its
   // pointer type, the mouse moves on the page); ev, the click; r, the
   // button's box. ckdx / ckdy: where on the button, -100..100 from its
-  // centre (a script's click lands on the exact centre); ckpt k: a
-  // keyboard press (no pointer position); cksx / cksy: the click's screen
+  // centre (a script's click lands on the exact centre); ckpt k: a click
+  // with no pointer (a key press or an assistive-technology activation: no
+  // position); cksx / cksy: the click's screen
   // minus client position (the window's place and toolbar height; a
   // synthetic event often reads 0).
   function cfmClkFields(ck, ev, r, now) {
@@ -3294,11 +3295,12 @@ func challengeHTML() string {
           b.textContent = 'Checking…';
           send(sol, ctok, true);
         };
-        d.addEventListener('click', function (ev) { cfmConfirmClick(ev, cfmTrap, go); });
+        // The decoy's click reports no click readings (and drops any).
+        d.addEventListener('click', function (ev) { try { cfmClkSet(HS, {}); } catch (e) {} cfmConfirmClick(ev, cfmTrap, go); });
         b.addEventListener('click', function (ev) {
           try {
             cfmClkSet(HS, cfmClkFields(ck, ev, b.getBoundingClientRect(), Date.now()));
-            document.removeEventListener('mousemove', ckMove, {passive: true});
+            if (ev.isTrusted !== false) document.removeEventListener('mousemove', ckMove, {passive: true});
           } catch (e) {}
           cfmConfirmClick(ev, null, go);
         });
