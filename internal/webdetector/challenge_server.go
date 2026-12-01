@@ -1799,7 +1799,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// a base64url signature, nothing from the request) and the
 		// stylesheet's URL (resCSSLinkURL: a fixed path and the same
 		// signature).
-		// host goes into <code>%s</code> via htmlEscape (covers &, <, >, ", '
+		// host goes into the .site <span>%s</span> via htmlEscape (covers &, <, >, ", '
 		// — sufficient for HTML element-content placement). token/powTok/next
 		// are emitted as JS string literals via jsStringLiteral, which post-
 		// processes strconv.Quote to also escape <, >, &, U+2028, U+2029 so
@@ -2722,32 +2722,52 @@ func challengeHTML() string {
 	// placeholders: host, the Ref footer, token, powTok, next,
 	// powDifficulty, traps, the stylesheet's URL
 	return `<!doctype html>
-<html>
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="robots" content="noindex, nofollow" />
   <title>Just a moment…</title>
   <style>
-    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,Noto Sans,sans-serif;background:#0b1020;color:#e8eefc;display:flex;min-height:100vh;align-items:center;justify-content:center;flex-direction:column}
-    .card{width:min(520px,92vw);background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
-    .h{font-size:20px;font-weight:650;margin:0 0 10px}
-    .p{opacity:.9;line-height:1.45;margin:0 0 14px}
-    .muted{opacity:.7;font-size:13px}
-    .spinner{width:34px;height:34px;border-radius:999px;border:3px solid rgba(255,255,255,.18);border-top-color:#fff;animation:spin 1s linear infinite;margin:14px 0}
+    :root{--bg:#0b1020;--fg:#e8eefc;--muted:#a9b4cf;--card:rgba(255,255,255,.045);--line:rgba(232,238,252,.14);--accent:#7aa2ff;--on-accent:#0b1020;--track:rgba(232,238,252,.16);--shadow:0 18px 50px rgba(0,0,0,.35);color-scheme:dark}
+    @media (prefers-color-scheme: light){:root{--bg:#f5f7fb;--fg:#141a2e;--muted:#4a5571;--card:#fff;--line:#d9dfeb;--accent:#2b59d1;--on-accent:#fff;--track:#dfe5f1;--shadow:0 10px 30px rgba(20,26,46,.08);color-scheme:light}}
+    *{box-sizing:border-box}
+    html{-webkit-text-size-adjust:100%%}
+    body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,Cantarell,"Noto Sans",sans-serif;font-size:16px;line-height:1.5;background:var(--bg);color:var(--fg);display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;padding:32px 16px}
+    .site,.card,#cfm-ref{width:100%%;max-width:520px}
+    .site{display:flex;align-items:center;gap:10px;margin:0 0 14px;font-size:15px;font-weight:600;overflow-wrap:anywhere}
+    .site:has(span:empty){display:none}
+    .site svg{flex:none;width:20px;height:20px;color:var(--accent)}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:26px 24px;box-shadow:var(--shadow)}
+    .h{font-size:21px;font-weight:650;line-height:1.3;margin:0 0 10px}
+    .p{margin:0 0 18px}
+    .status{display:flex;align-items:center;gap:12px;margin:0 0 16px;font-weight:600}
+    .spinner{flex:none;width:26px;height:26px;border-radius:50%%;border:3px solid var(--track);border-top-color:var(--accent);animation:spin .9s linear infinite}
     @keyframes spin{to{transform:rotate(360deg)}}
-    code{background:rgba(255,255,255,.08);padding:.15rem .35rem;border-radius:8px}
-    .btn{font:inherit;font-weight:600;font-size:16px;padding:10px 22px;border-radius:10px;border:0;background:#e8eefc;color:#0b1020;cursor:pointer;margin-top:6px}
-    .btn:focus-visible{outline:3px solid #7aa2ff;outline-offset:2px}
-    .btn:disabled{opacity:.6;cursor:default}
+    @media (prefers-reduced-motion: reduce){.spinner{animation-duration:2.4s}}
+    .muted{color:var(--muted);font-size:14px}
+    .muted:empty{display:none}
+    .btn{display:inline-block;font:inherit;font-weight:600;font-size:16px;min-height:44px;padding:10px 28px;margin:2px 0 0;border-radius:10px;border:0;background:var(--accent);color:var(--on-accent);cursor:pointer}
+    .btn:hover{filter:brightness(1.08)}
+    .btn:focus-visible{outline:3px solid var(--fg);outline-offset:3px}
+    .btn:disabled{opacity:.65;cursor:default;filter:none}
+    .btn~.muted{margin-top:16px}
+    #cfm-ref{margin-top:22px;text-align:center;font-size:12.5px;color:var(--muted);overflow-wrap:anywhere}
+    #cfm-ref hr{border:0;border-top:1px solid var(--line);margin:0 0 12px}
+    #cfm-ref p{margin:0 0 4px}
+    #cfm-ref a{color:inherit;text-decoration:underline;text-underline-offset:2px}
+    #cfm-ref a:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
+    #cfm-ref code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}
+    @media (max-height:480px){body{padding:16px}.card{padding:18px 20px}.h{font-size:19px;margin-bottom:6px}.p{margin-bottom:12px}.site{margin-bottom:10px}.status{margin-bottom:10px}#cfm-ref{margin-top:14px}}
   </style>
 </head>
 <body>
+  <div class="site"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2.5 4.5 5.4v6.1c0 4.6 3.1 8.6 7.5 10 4.4-1.4 7.5-5.4 7.5-10V5.4L12 2.5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="m8.6 12.2 2.4 2.4 4.6-4.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>%s</span></div>
   <div class="card">
-    <div class="h">Checking your browser…</div>
-    <div class="p">We’re verifying your request before accessing <code>%s</code>.</div>
-    <div class="spinner"></div>
-    <div class="muted">This should take a few seconds. If you’re stuck, enable JavaScript & cookies.</div>
+    <h1 class="h">Running a quick security check</h1>
+    <p class="p">This website is protected against malicious bots. This page is shown for a moment while your browser is checked; you will then go on to the site.</p>
+    <div class="status"><div class="spinner" aria-hidden="true"></div><span>Verifying…</span></div>
+    <div class="muted">This usually takes a few seconds. If it does not finish, make sure JavaScript and cookies are enabled.</div>
   </div>
   %s
   <div class="cfm-r" aria-hidden="true" style="position:absolute;left:0;top:0;width:1px;height:1px;overflow:hidden;pointer-events:none"><span class="cfm-f" style="font-size:1px;color:transparent">.</span></div>
@@ -3409,6 +3429,9 @@ func challengeHTML() string {
         if (v2n >= 6) {
           try {
             var m = document.querySelector('.muted');
+            // The verifying state's spinner stops turning (no-op after the confirm step).
+            var st = document.querySelector('.status');
+            if (st) st.style.display = 'none';
             if (m) m.textContent = "Verification could not complete. Please wait a minute and reload; if this keeps happening, contact the site owner and quote the Ref shown below.";
           } catch (e) {}
           return;
