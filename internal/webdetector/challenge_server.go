@@ -3103,7 +3103,7 @@ func challengeHTML() string {
   function cfmHFFilled(f) {
     return !!(f && typeof f.value === 'string' && f.value !== '');
   }
-  // cfmConfirmClick is both Continue buttons' click: an untrusted (script)
+  // cfmConfirmClick is the real button's and the decoy's click: an untrusted (script)
   // click does nothing, a trusted one goes on. The decoy reports itself
   // first (trap), whatever the click.
   function cfmConfirmClick(ev, trap, go) {
@@ -3153,11 +3153,12 @@ func challengeHTML() string {
         // hidden from sight (also with the page's styles off), screen
         // readers and the Tab order. Its click is reported, then does what
         // the real button's does, so it changes nothing.
-        // An <input type=button> with its own label and no class, so a
-        // strict locator for the real one (button, .btn, the text
-        // Continue) still matches exactly one element.
+        // An <input type=submit> (no form: it submits nothing) with its own
+        // label and no class, so a strict locator for the real one (button,
+        // .btn, [type=button], :button, the text Continue) still matches
+        // exactly one element.
         var d = document.createElement('input');
-        d.type = 'button';
+        d.type = 'submit';
         d.value = 'Next';
         d.hidden = true;
         d.style.display = 'none';

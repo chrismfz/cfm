@@ -1908,16 +1908,18 @@ burn-in and FP triage with no new plumbing and no logrotate change:
     kept when a person turns the page's styles off, and `display:none`): a
     parser that applies no CSS follows it; it is kept from screen readers and
     the Tab order;
-  - `decoy_button`: a hidden `<input type="button" value="Next">` AFTER the
-    real button in the confirm step (`hidden`, `display:none`,
-    `aria-hidden`, `tabindex=-1`, no class): a script that clicks every
-    clickable input, or the last, reaches it. A locator for the real button
-    (`button`, `.btn`, the text Continue, its role) still matches one
-    element, so strict and first-match tools reach the real one exactly as
-    before (a second `<button>`, or one placed first, would have broken
-    Playwright's strict locators or `page.click('button')`: an outcome
-    change); a script that enumerates only `<button>` misses it. Its click
-    does what the real button's does;
+  - `decoy_button`: a hidden `<input type="submit" value="Next">` (no form,
+    so it submits nothing) AFTER the real button in the confirm step
+    (`hidden`, `display:none`, `aria-hidden`, `tabindex=-1`, no class): a
+    script that clicks every input or every submit reaches it. A locator for
+    the real button (`button`, `.btn`, `[type=button]`, `:button`, the text
+    Continue, its role) still matches one element, so strict and first-match
+    tools reach the real one exactly as before (a second `<button>`, or one
+    placed first, would have broken Playwright's strict locators or
+    `page.click('button')`: an outcome change); a script that enumerates only
+    buttons misses it, and one that clicks "the last clickable element" now
+    fails where it passed. Only an untrusted click can reach a hidden
+    element, and it does nothing, as on the real button;
   - `hidden_field`: a text input in the hidden block, reported when filled at
     the POST.
 
@@ -1938,7 +1940,9 @@ burn-in and FP triage with no new plumbing and no logrotate change:
   The daemon answers 204 and no-store at the edge's exact `/__cfm_verify`
   location (never the origin), under its own per-client limit (the pixel's
   window, room for every trap of a page), and writes one `trap=` line per
-  client, kind and binding per window (the reading is "did it hit"): over
+  client, kind and binding per window (the reading is "did it hit"; later
+  hits in the window, from the same address or /64, on another vhost or with
+  another UA, write no line, so `host=`/`ua=` are the first hit's): over
   the limit a 429 and no `trap=` line (the challenge access log keeps its
   `status=429` line, as for any refusal). The decoy's and the hidden field's
   beacons are images started just before a navigation, so a fast redirect

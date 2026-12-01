@@ -106,11 +106,21 @@ func TestServeTrap(t *testing.T) {
 	if last != http.StatusTooManyRequests || len(lines()) != n+1 {
 		t.Fatalf("over the limit: status %d, %d new lines (want 1)", last, len(lines())-n)
 	}
+	// A forged unbound hit cannot swallow the client's real bound one.
+	trapRates.reset()
+	sig := testTrapSig("203.0.113.8", pixelTestUA, "c8")
+	serveTrap(httptest.NewRecorder(), pixelReq(http.MethodGet, "/__cfm_verify?r=c&s=forged", "203.0.113.8", ""))
+	serveTrap(httptest.NewRecorder(), pixelReq(http.MethodGet, trapURL("css_hidden", sig), "203.0.113.8", "c8"))
+	got := lines()
+	if len(got) != n+3 || !strings.Contains(got[len(got)-1], "trap=css_hidden bound=1 ip=203.0.113.8 ") {
+		t.Fatalf("bound after unbound: %q", got[n:])
+	}
+	n = len(got)
 	// Another kind from the same client is its own line.
 	rec = httptest.NewRecorder()
 	trapRates.reset()
 	serveTrap(rec, pixelReq(http.MethodGet, "/__cfm_verify?r=a", "203.0.113.7", ""))
-	if len(lines()) != n+2 {
+	if len(lines()) != n+1 {
 		t.Fatalf("another kind: %d new lines", len(lines())-n)
 	}
 }
@@ -151,7 +161,8 @@ func TestTrapPageHTML(t *testing.T) {
 	}
 	// The decoy shares neither the real button's element, class nor text,
 	// so a strict locator for the real one still matches once.
-	if !strings.Contains(page, "var d = document.createElement('input');") || !strings.Contains(page, "d.value = 'Next';") ||
+	if !strings.Contains(page, "var d = document.createElement('input');") || !strings.Contains(page, "d.type = 'submit';") ||
+		!strings.Contains(page, "d.value = 'Next';") ||
 		strings.Contains(page, "d.className") || strings.Contains(page, "d.textContent") {
 		t.Fatal("the decoy shares the real button's element, class or text")
 	}

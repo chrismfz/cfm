@@ -30,17 +30,19 @@ import (
 //     scraper's HTML library) follows it; a browser shows nothing to click,
 //     even with the page's styles turned off, and it is kept from screen
 //     readers and the Tab order.
-//   - decoy_button: an <input type="button" value="Next"> in the confirm
-//     step, AFTER the real button, hidden the same way, aria-hidden and
-//     tabindex=-1, with no class. A script that clicks every clickable
-//     input, or the last one, reaches it. A tool's locator for the real
-//     button (button, .btn, the text Continue, its role) still matches
-//     exactly one element, so strict and first-match tools reach the real
-//     one exactly as before (a second <button>, or one placed first, would
-//     have made Playwright's strict locators or page.click('button') fail:
-//     an outcome change). A script that enumerates only <button> elements
-//     misses it. Its click otherwise does what the real button's does (a
-//     trusted click goes on, an untrusted one does nothing).
+//   - decoy_button: an <input type="submit" value="Next"> (no form: it
+//     submits nothing) in the confirm step, AFTER the real button, hidden
+//     the same way, aria-hidden and tabindex=-1, with no class. A script
+//     that clicks every input or every submit reaches it. A tool's locator
+//     for the real button (button, .btn, [type=button], :button, the text
+//     Continue, its role) still matches exactly one element, so strict and
+//     first-match tools reach the real one exactly as before (a second
+//     <button>, or one placed first, would have made Playwright's strict
+//     locators or page.click('button') fail: an outcome change). A script
+//     that enumerates only buttons misses it, and one that clicks "the last
+//     clickable element" now fails where it passed. Only an untrusted
+//     click can reach a hidden element, and it does nothing, as on the real
+//     button.
 //   - hidden_field: a text input in that hidden element. A bot that fills
 //     every input fills it; the page reports a non-empty value at the POST.
 //
