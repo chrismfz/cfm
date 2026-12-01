@@ -1354,7 +1354,7 @@ func challengeSolvedLine(s webdet.ChallengeSolve, reason string, wafRuleID int) 
 		solveMS = strconv.FormatInt(ms, 10)
 	}
 	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=solved ms=%d solve_ms=%s diff=%d tls_fp=%s ua_family=%s ua=%q%s%s%s%s%s%s%s%s",
-		s.IP, s.Host, s.URI, s.VerifyMS, solveMS, s.Diff, s.TLSFingerprintOrDash(), s.UAFamilyOrDash(), s.UA,
+		s.IP, s.Host, webdet.LogURI(s.URI), s.VerifyMS, solveMS, s.Diff, s.TLSFingerprintOrDash(), s.UAFamilyOrDash(), s.UA,
 		s.HumanitySuffix(), uaBad, reasonPart, ridPart, s.GeoSuffix(), s.SrcSuffix(), s.ScopeSuffix(), s.LegacyGeoTail())
 }
 

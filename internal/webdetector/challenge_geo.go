@@ -148,6 +148,36 @@ func (s ChallengeSolve) addGeoPayload(p map[string]interface{}) {
 	}
 }
 
+// LogURI is a request URI as one token of a key=value log line: a space, a
+// tab, a double quote or another control byte is percent-encoded (the
+// decoded next a solve line carries can hold any of them), the rest kept as
+// is, so a client's path can neither add a field to the line nor end one
+// early (cfm status counts these lines by token). Every challenge line that
+// writes uri= unquoted writes it through this.
+func LogURI(u string) string {
+	const hex = "0123456789ABCDEF"
+	var b strings.Builder
+	for i := 0; i < len(u); i++ {
+		c := u[i]
+		if c <= ' ' || c == '"' || c == 0x7f {
+			if b.Len() == 0 {
+				b.WriteString(u[:i])
+			}
+			b.WriteByte('%')
+			b.WriteByte(hex[c>>4])
+			b.WriteByte(hex[c&15])
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteByte(c)
+		}
+	}
+	if b.Len() == 0 {
+		return u
+	}
+	return b.String()
+}
+
 // logToken returns s bare when it is a plain token, quoted otherwise, so a
 // value on a key=value line can never smuggle in a space, a quote or a newline.
 func logToken(s string) string {

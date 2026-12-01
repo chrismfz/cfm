@@ -1700,5 +1700,5 @@ func (s ChallengeSolve) RejectLine() string {
 		via = " v2_via=" + s.V2Via
 	}
 	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=v2_reject hs=%d tells=%s%s v2=%s tls_fp=%s ua=%q%s%s%s%s%s%s",
-		s.IP, s.Host, s.URI, s.HumanityScore, s.HumanityTells, s.SignalSuffix(), s.V2Grain, s.TLSFingerprintOrDash(), s.UA, s.GeoSuffix(), s.WaiverMissSuffix(), s.SrcSuffix(), via, s.ScopeSuffix(), s.CorpusSuffix())
+		s.IP, s.Host, LogURI(s.URI), s.HumanityScore, s.HumanityTells, s.SignalSuffix(), s.V2Grain, s.TLSFingerprintOrDash(), s.UA, s.GeoSuffix(), s.WaiverMissSuffix(), s.SrcSuffix(), via, s.ScopeSuffix(), s.CorpusSuffix())
 }

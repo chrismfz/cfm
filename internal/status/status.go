@@ -1876,6 +1876,53 @@ var (
 	reChalIP = regexp.MustCompile(`\bip=([0-9a-fA-F:.]+)\b`)
 )
 
+// classifyChallengeLine reads one challenge log line: the client's ip=,
+// whether it is an enforced challenge (enforced=challenge, _failed or
+// _dryrun; never _suppressed) and whether it is a solve (result=solved).
+// Only the lines the counters are about qualify: "[challenge]" followed
+// directly by ip= (every solve and enforcement writer starts that way; trap,
+// verify_reject and the other keyword lines do not). The tokens are read
+// up to the first client-chosen quoted value (ua="…, next="…): text a
+// client chose must not count, and no quote parity is tracked, so a stray `"`
+// in an unquoted host or uri can neither hide nor forge one.
+// ok=false for a line that does not qualify.
+func classifyChallengeLine(ln string) (ip string, enforced, solved, ok bool) {
+	// Split on the ASCII separators the writers use, never on Unicode
+	// spaces: a no-break space a client put in a next or Host must stay
+	// inside its own token.
+	toks := strings.FieldsFunc(ln, func(r rune) bool { return r == ' ' || r == '\t' })
+	i := 0
+	for i < len(toks) && toks[i] != "[challenge]" {
+		i++
+	}
+	if i+1 >= len(toks) || !strings.HasPrefix(toks[i+1], "ip=") {
+		return "", false, false, false
+	}
+	m := reChalIP.FindStringSubmatch(toks[i+1])
+	if len(m) < 2 || m[0] != toks[i+1] {
+		return "", false, false, false
+	}
+	for _, tok := range toks[i+2:] {
+		if reQuotedValue.MatchString(tok) {
+			break
+		}
+		switch {
+		case tok == "result=solved":
+			solved = true
+		case strings.HasPrefix(tok, "enforced=challenge") && tok != "enforced=challenge_suppressed":
+			enforced = true
+		}
+	}
+	return m[1], enforced, solved, true
+}
+
+// reQuotedValue is a token that opens one of the client-chosen quoted values
+// these lines carry (ua="…, next="…). Only those keys: a host written
+// unquoted cannot start such a token (nginx refuses ASCII spaces in Host and
+// the split ignores the others), and a uri cannot either, because every
+// writer percent-encodes its spaces and quotes (webdetector.LogURI).
+var reQuotedValue = regexp.MustCompile(`^(ua|next)="`)
+
 func readChallengeJournalStats(since string, en *enrich.Enricher) (challenged, solved int, topIPs, topASNs []HitCount) {
 	// Try journald first (if service logs go there)
 	lines := journalChallengeLines(since)
@@ -1887,14 +1934,13 @@ func readChallengeJournalStats(since string, en *enrich.Enricher) (challenged, s
 		if !strings.Contains(ln, "[challenge]") && !strings.Contains(ln, " [challenge]") {
 			continue
 		}
-		m := reChalIP.FindStringSubmatch(ln)
-		if len(m) < 2 {
+		ip, enforced, solvedLine, ok := classifyChallengeLine(ln)
+		if !ok {
 			continue
 		}
-		ip := m[1]
 
 		// Count "challenged" only when actually enforced (not suppressed)
-		if strings.Contains(ln, "enforced=challenge") && !strings.Contains(ln, "challenge_suppressed") {
+		if enforced {
 			challenged++
 			ipCounts[ip]++
 
@@ -1911,7 +1957,7 @@ func readChallengeJournalStats(since string, en *enrich.Enricher) (challenged, s
 			}
 		}
 
-		if strings.Contains(ln, "result=solved") {
+		if solvedLine {
 			solved++
 		}
 	}
@@ -1929,13 +1975,12 @@ func readChallengeJournalStats(since string, en *enrich.Enricher) (challenged, s
 				if !strings.Contains(ln, "[challenge]") && !strings.Contains(ln, " [challenge]") {
 					continue
 				}
-				m := reChalIP.FindStringSubmatch(ln)
-				if len(m) < 2 {
+				ip, enforced, solvedLine, ok := classifyChallengeLine(ln)
+				if !ok {
 					continue
 				}
-				ip := m[1]
 
-				if strings.Contains(ln, "enforced=challenge") && !strings.Contains(ln, "challenge_suppressed") {
+				if enforced {
 					challenged++
 					ipCounts[ip]++
 					if en != nil {
@@ -1949,7 +1994,7 @@ func readChallengeJournalStats(since string, en *enrich.Enricher) (challenged, s
 						}
 					}
 				}
-				if strings.Contains(ln, "result=solved") {
+				if solvedLine {
 					solved++
 				}
 			}
