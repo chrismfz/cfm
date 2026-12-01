@@ -1620,7 +1620,8 @@ func (s ChallengeSolve) signalMap() map[string]any {
 // covered by an operator-armed challenge_v2, and — for a failing armed solve
 // let through — " v2_waived=<bot>" or " v2_rescued=input", then
 // " v2_confirm=" / " v2_confirm_ms=" for a confirmed solve, then
-// " v2_confirm_shadow=" (a shadow confirm decision) and last the corpus
+// " v2_confirm_shadow=" (a shadow confirm decision), " v2_clk=" (the confirm
+// button's click readings, confirmed solve only) and last the corpus
 // readings " ua_lag=" / " dev_nets=", the consistency readings
 // " ua_ch= tz= tz_cc= lang= lang_hdr= scr= …", the pixel readings
 // " px= px_end= voices= voices_os= pow_khs=" and the shadow readings

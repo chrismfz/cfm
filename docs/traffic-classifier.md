@@ -1789,7 +1789,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       no-input solves (`docs/abuse-defense-progress.md`).
     - `v2_clk=` (2026-12-01, `challenge_v2_click.go`): how the confirm
       step's button was clicked, on a confirmed solve only (after
-      `v2_confirm=`; payload `v2_clk`, withheld from scoped callers by the
+      `v2_confirm=` / `v2_confirm_shadow=`; payload `v2_clk`, withheld from scoped callers by the
       `v2_` prefix). `t` ms from the button shown to the click, `mv` mouse
       moves on the page meanwhile, `hv` ms since the first pointer over the
       button, `dn` ms since the pointer went down on it, `pt` m/t/p (mouse,

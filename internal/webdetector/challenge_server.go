@@ -665,8 +665,8 @@ type ChallengeSolve struct {
 	// confirm=fallback on the result=v2_confirm line.
 	ConfirmFallback bool
 	// V2Clk is the confirm button's click readings (clickReading,
-	// challenge_v2_click.go), rendered v2_clk= after v2_confirm= on a
-	// confirmed solve only. Log-only; v2_*: withheld from scoped callers.
+	// challenge_v2_click.go), rendered v2_clk= after v2_confirm= / v2_confirm_shadow=
+	// on a confirmed solve only. Log-only; v2_*: withheld from scoped callers.
 	V2Clk string
 	// Country / CountryISO / ASN / ASNName / PTR are the solving client's
 	// network identity, resolved ONCE at verify (resolveGeo, challenge_geo.go)
@@ -3155,7 +3155,8 @@ func challengeHTML() string {
   // button's box. ckdx / ckdy: where on the button, -100..100 from its
   // centre (a script's click lands on the exact centre); ckpt k: a click
   // with no pointer (a key press or an assistive-technology activation: no
-  // position); cksx / cksy: the click's screen
+  // position; a script's el.click() reads k too, but it is untrusted and
+  // never posts: cfmConfirmClick's isTrusted gate); cksx / cksy: the click's screen
   // minus client position (the window's place and toolbar height; a
   // synthetic event often reads 0).
   function cfmClkFields(ck, ev, r, now) {

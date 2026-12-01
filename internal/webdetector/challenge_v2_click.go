@@ -33,7 +33,7 @@ import (
 //     and its toolbar's height; a synthetic event often reads 0,0).
 //
 // Rendered v2_clk=t:…,mv:…,hv:…,dn:…,pt:…,dx:…,dy:…,sx:…,sy:… (only the keys
-// reported) after v2_confirm= on a confirmed solve's line and in its history
+// reported) after v2_confirm= (and v2_confirm_shadow=) on a confirmed solve's line and in its history
 // row (payload v2_clk: the v2_* family, withheld from scoped callers). The
 // page is the client's: a signal-aware client can send any of these, so they
 // say how a click looked, never that it was a person.
