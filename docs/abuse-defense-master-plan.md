@@ -1149,6 +1149,43 @@ entry 2026-11-29):
   memory-hard PoW): the revisit conditions in `docs/traffic-classifier.md`
   and `docs/roadmaps/challenge-engine.md`.
 
+**Queued 2026-12-01 (operator), after the first deploy hours of the
+resource and confirm readings.** These are the next arsenal if the
+`would_ask` / `ask_ctx` reads do not settle who the automatic confirm asks.
+Shadow first, as always.
+
+- [ ] **N1 — A page token on the challenge page's own resources** (the
+      stylesheet, its image and font: `/__cfm_verify?c=<sig>`, signed like
+      the traps' `s=`).
+  - **Why:** today `res=-11` says only "the stylesheet came from somewhere
+    else". The farm fetches it through another proxy exit without our
+    cookie, so the browser key cannot tie it to the page. With the page's
+    signature in the URL the fetch is tied to the page and to the address
+    that made it. Then "another exit for the stylesheet" is a fact, not an
+    inference.
+  - **Operator note:** v1 once carried such an id and it was removed as
+    unused. That was the mistake; bring it back.
+- [ ] **N2 — Orphan resource requests per vhost.** Count the addresses that
+      fetch a challenge resource and never loaded the page, per vhost and
+      minute.
+  - **Evidence:** on orion, 2026-12-01, 15 addresses in 4 minutes made only
+    the stylesheet request and nothing else.
+  - **Use:** a new `ask_ctx` member, independent of fingerprint and country.
+  - **Combined with N1:** a request carrying another page's token, or no
+    token, for a resource is, in the operator's words, "100 % farm". Still
+    shadow first, and never alone against one address (D5b).
+- [ ] **N3 — An HTTP/2 fingerprint at the edge** (the SETTINGS, WINDOW_UPDATE
+      and priority frames of the client's connection), next to JA4.
+  - **Why it is back:** it reopens the dropped "JA4/JA4H edge module" item
+    below. That was dropped because it "needs an nginx module we don't
+    build for OpenResty/Angie". cfm-edge (`chrismfz/cfm-edge`) is now our
+    own build, so that reason is gone.
+  - **Cost:** work in cfm-edge, so it comes after N1/N2 unless those fall
+    short.
+  - **Doctrine:** like JA4, it is a population, never one client. It feeds
+    the operator-armed fingerprint policy and readings, never an automatic
+    decision on its own.
+
 **Dropped 2026-09-29 (operator; don't re-propose without new data):**
 - E2 fake-crawler autoblock and E1's auto-run (above).
 - **Rung-2 visible PUZZLE.** CAPTCHA farms solve puzzles cheaply, and the

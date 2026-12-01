@@ -358,6 +358,11 @@ Kept here so a later session finds them; strike one when it is done or decided.
   rule proposed after the evening read: a suspect vhost (auto or farm; dc
   alone never) and at least one member. Then the confirm-unification
   design.
+- **Queued if those reads do not settle it** (master plan §5, "Queued
+  2026-12-01"):
+  - N1, a page token on the challenge page's resources;
+  - N2, orphan resource requests per vhost;
+  - N3, an HTTP/2 fingerprint at the edge (cfm-edge is ours now).
 
 ### 2026-12-01 — cluster read (7 nodes, 2026-11-28 onwards)
 
