@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.01
+
 ### Added
 - **`would_ask=` gains `res_css_away`, and a new `ask_ctx=` field. Both are
   log-only.**
@@ -36,8 +40,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   - Today's orion read, recomputing the signals on every solve (the line
     itself is never written on a solve with input): a signal fired on 70 %
     of the farm's passes, and on 1 of 31 people with real input.
-
-## 2026.12.01
 
 ### Added
 - **`would_ask=`: who an automatic Continue button would ask. Log-only.** It is
