@@ -2850,6 +2850,13 @@ func challengeHTML() string {
       HS.pxv = 1;
     }
   } catch (e) {}
+  // When the page last became visible (the resources' rsw: a hidden page
+  // lays nothing out, so its background image and font come after).
+  try {
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') window.cfmVisT = Date.now();
+    });
+  } catch (e) {}
   try {
     var ss = window.speechSynthesis;
     if (ss && typeof ss.getVoices === 'function') {
@@ -3033,6 +3040,11 @@ func challengeHTML() string {
       var rw = 0;
       if (!window.cfmCss) rw |= 7;
       if (document.visibilityState === 'hidden') rw |= 6;
+      // The image and the font are asked for at the first rendering after
+      // the stylesheet loaded or the page became visible: within ~2 s of
+      // either, a missing one may still be coming.
+      var rt = Math.max(window.cfmCssT || 0, window.cfmVisT || 0);
+      if (rt && Date.now() - rt < 2000) rw |= 6;
       if (document.fonts && typeof document.fonts.forEach === 'function') {
         document.fonts.forEach(function (f) {
           if (String(f.family).replace(/["']/g, '') === 'cfmr' && (f.status === 'unloaded' || f.status === 'loading')) rw |= 4;
@@ -3285,7 +3297,7 @@ func challengeHTML() string {
 })();
 </script>
   %s
-  <link rel="stylesheet" href="/__cfm_verify?c=1" onload="window.cfmCss=1" onerror="window.cfmCss=2" />
+  <link rel="stylesheet" href="/__cfm_verify?c=1" onload="window.cfmCss=1;window.cfmCssT=Date.now()" onerror="window.cfmCss=2" />
 </body>
 </html>`
 }

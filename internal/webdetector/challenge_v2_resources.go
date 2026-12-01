@@ -41,7 +41,9 @@ import (
 // family, a request still on its way or not yet asked for). The page's view is rsp (the
 // requests it saw complete, Resource Timing) and rsw (those that could
 // still be on their way or not yet asked for: the stylesheet not loaded
-// yet, a hidden page that does no layout, the font still loading); it can
+// yet, a hidden page that does no layout, the font still loading, the image
+// and the font within ~2 s of the stylesheet loading or the page becoming
+// visible: both are asked for at the next rendering); it can
 // only turn a 0 into -, never make a 1, so a signal-aware client can blank
 // its own reading (all -) but never fake a fetch. It is written only when
 // the page reports the pixel (pxv), whose page carries the resources too.

@@ -1802,7 +1802,8 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       neither saw it complete (`rsp`, Resource Timing: a cache, service worker
       or CDN answer counts) nor could it still be on its way or not yet asked
       for (`rsw`: the stylesheet not loaded yet, a hidden page that does no
-      layout, the font still loading); `-` unknown (cap, budget, restart
+      layout, the font still loading, or the image and font within ~2 s of
+      the stylesheet loading or the page becoming visible); `-` unknown (cap, budget, restart
       gate, or any of those page-side cases, an IPv4/IPv6 split included).
       The page's view only turns a `0` into `-`, never makes a `1`: a
       signal-aware client can blank its own reading, never fake a fetch. Written only
@@ -1812,7 +1813,8 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       blocker skips a tracking-looking image but rarely a stylesheet. Humans
       skip fonts too (uBlock Origin's "block remote fonts", Safari's
       Lockdown Mode, Firefox with document fonts off, Tor Browser's safer
-      levels), and fetch the pixel in only ~63–72 % of solves: the pattern
+      levels: a blocked font request reads `0`, a browser that never loads
+      document fonts leaves the face unloaded and reads `-`), and fetch the pixel in only ~63–72 % of solves: the pattern
       across kinds (with `px=`) is the reading, never one kind.
       One shared per-client limit (room for
       every kind of a page; over it a 429 and the client's misses read `-`;
