@@ -28,7 +28,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   - It shows the site, never the server's name (white-label), and no visitor
     IP (it would end up in every screenshot posted to a ticket or forum).
   - The id stays the same across one browser's retries while its challenge
-    cookie lives (5 minutes) and its address does not change, so "stuck,
+    cookie lives (5 minutes after the last page view) and its address does
+    not change, so "stuck,
     retried five times" is one id.
   - The site and the minute also tell you where and when to look when the
     page wrote no line at all (JavaScript never ran).

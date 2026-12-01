@@ -800,8 +800,9 @@ func (s ChallengeSolve) SolveLatencyMS() (int64, bool) {
 // ScopeSuffix renders " scope=<web|panel:port>" (Scope) for a [challenge]
 // line about the solve, "" when unset. It rides after every field a parser
 // already reads — after src= (and v2_via= on the reject line); ref=
-// (challenge_ref.go) follows it on the solved lines, and on the
-// solved-hook line the legacy free-text tail after that.
+// (challenge_ref.go) ends the solve, reject and confirm lines (after the
+// corpus readings on the reject line, after confirm=fallback on the confirm
+// line); on the solved-hook line the legacy free-text tail follows it.
 func (s ChallengeSolve) ScopeSuffix() string {
 	if s.Scope == "" {
 		return ""

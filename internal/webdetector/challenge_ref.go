@@ -23,8 +23,9 @@ import (
 // lives, from the same IP and UA (the token binds the full address: a
 // mobile handover or an IPv6 privacy-address change makes a new ref):
 // "stuck, retried five times" is one ref, not five. Two visitors can share
-// one (48 bits: about 0.2 % of a million pages a day share one with
-// another); the vhost and the minute in the footer tell them apart.
+// one (48 bits: among a million pages a day, the chance that any two share
+// one is about 0.2 %); the vhost and the minute in the footer tell them
+// apart.
 //
 // Where ref= is written (refSuffix, the last field before any trailing
 // free text):
