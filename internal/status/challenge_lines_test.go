@@ -2,22 +2,32 @@ package status
 
 import "testing"
 
-// The challenge counters read a line's own key=value tokens, never a quoted
-// value: a client-chosen UA on a trap or verify_reject line (no PoW behind
-// it) must not count as a solve or an enforced challenge.
+// The challenge counters read a qualifying line's own tokens: "[challenge]"
+// then ip=, up to the first client-chosen quoted value. Text a client chose
+// (a UA, a next, a Host or a path with a stray quote) neither forges nor
+// hides a solve or an enforced challenge.
 func TestClassifyChallengeLine(t *testing.T) {
+	const ts = "2026-12-01 08:00:00 "
 	cases := []struct {
 		name, line           string
 		ip                   string
 		enforced, solved, ok bool
 	}{
-		{"solve", `[challenge] ip=203.0.113.5 host=a.gr uri=/ result=solved hs=0 ua="Mozilla/5.0"`, "203.0.113.5", false, true, true},
-		{"enforced", `[challenge] ip=203.0.113.6 host=a.gr enforced=challenge reason=x`, "203.0.113.6", true, false, true},
-		{"suppressed", `[challenge] ip=203.0.113.6 enforced=challenge challenge_suppressed=1`, "203.0.113.6", false, false, true},
-		{"trap line with a forged UA", `[challenge] trap=comment bound=0 ip=198.51.100.1 host=a.gr tls_fp=- ua="x result=solved enforced=challenge"`, "198.51.100.1", false, false, true},
-		{"verify_reject with a forged UA", `[challenge] verify_reject ip=198.51.100.2 host=a.gr reason=bad_token next="/" ua="\"q\" result=solved"`, "198.51.100.2", false, false, true},
-		{"ip only inside a quote", `[challenge] trap=comment ua="ip=10.0.0.1"`, "", false, false, false},
-		{"no ip", `[challenge] result=solved`, "", false, false, false},
+		{"solve", ts + `[challenge] ip=203.0.113.5 host=a.gr uri=/ result=solved ms=900 solve_ms=400 diff=16 tls_fp=- ua_family=Chrome ua="Mozilla/5.0" hs=0`, "203.0.113.5", false, true, true},
+		{"solve without a timestamp (journald -o cat)", `[challenge] ip=203.0.113.5 host=a.gr uri=/ result=solved ua="x"`, "203.0.113.5", false, true, true},
+		{"solve with a stray quote in uri", ts + `[challenge] ip=203.0.113.5 host=a.gr uri=/x" result=solved ua="x"`, "203.0.113.5", false, true, true},
+		{"solve with a stray quote in host", ts + `[challenge] ip=203.0.113.5 host=a"b uri=/ result=solved ua="x"`, "203.0.113.5", false, true, true},
+		{"enforced", ts + `[challenge] ip=203.0.113.6 rule=R host=a.gr uri=/ ttl=10m enforced=challenge reason=x exclude=-`, "203.0.113.6", true, false, true},
+		{"enforced with a stray quote in uri", ts + `[challenge] ip=203.0.113.6 rule=R host=a.gr uri=/x" method=GET status=403 ttl=10m enforced=challenge fails=1 escalated=0`, "203.0.113.6", true, false, true},
+		{"enforced dryrun", ts + `[challenge] ip=203.0.113.6 rule=R host=a.gr uri=/ ttl=10m enforced=challenge_dryrun reason=x exclude=-`, "203.0.113.6", true, false, true},
+		{"enforced failed", ts + `[challenge] ip=203.0.113.6 rule=R host=a.gr uri=/ ttl=10m enforced=challenge_failed reason=x exclude=-`, "203.0.113.6", true, false, true},
+		{"suppressed", ts + `[challenge] ip=203.0.113.6 rule=R host=a.gr uri=/ ttl=10m enforced=challenge_suppressed cooldown=5m`, "203.0.113.6", false, false, true},
+		{"trap line with a forged UA", ts + `[challenge] trap=comment bound=0 ip=198.51.100.1 host=a.gr tls_fp=- ua="x result=solved enforced=challenge"`, "", false, false, false},
+		{"trap line with a stray quote in host", ts + `[challenge] trap=comment bound=0 ip=198.51.100.1 host=a"b tls_fp=- ua="x result=solved enforced=challenge"`, "", false, false, false},
+		{"verify_reject with a forged next", ts + `[challenge] verify_reject ip=198.51.100.2 host=a"b reason=bad_token next="/ result=solved x" ua="q"`, "", false, false, false},
+		{"a forged token after the UA", ts + `[challenge] ip=203.0.113.7 host=a.gr uri=/ result=v2_reject hs=110 ua="x" result=solved`, "203.0.113.7", false, false, true},
+		{"ip only inside a quote", ts + `[challenge] trap=comment ua="ip=10.0.0.1"`, "", false, false, false},
+		{"no [challenge] token", ts + `[challenge_suppressed] ip=203.0.113.8 enforced=challenge`, "", false, false, false},
 	}
 	for _, c := range cases {
 		ip, enforced, solved, ok := classifyChallengeLine(c.line)

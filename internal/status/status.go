@@ -1319,10 +1319,8 @@ func (st statusOut) incomplete() bool {
 	return false
 }
 
-// stripQuoted removes the "…" strings of a text line (an nft comment, log
-// prefix or interface name, so a brace inside one is not counted; a
-// challenge log line's quoted values, classifyChallengeLine), honouring a
-// backslash escape.
+// stripQuoted removes the "…" strings of an nft text line (a comment, a log
+// prefix, an interface name), so a brace inside one is not counted.
 func stripQuoted(s string) string {
 	var b strings.Builder
 	in := false
@@ -1879,30 +1877,47 @@ var (
 )
 
 // classifyChallengeLine reads one challenge log line: the client's ip=,
-// whether it is an enforced (not suppressed) challenge, and whether it is a
-// solve. It matches the line's own key=value tokens only, never text inside a
-// quoted value: a client-chosen UA (ua="… result=solved …") on a trap or
-// verify_reject line, written with no PoW, must not count as a solve or a
-// challenge. ok=false without an ip= token.
+// whether it is an enforced challenge (enforced=challenge, _failed or
+// _dryrun; never _suppressed) and whether it is a solve (result=solved).
+// Only the lines the counters are about qualify: "[challenge]" followed
+// directly by ip= (every solve and enforcement writer starts that way; trap,
+// verify_reject and the other keyword lines do not). The tokens are read
+// up to the first client-chosen quoted value (ua="…, next="…): text a
+// client chose must not count, and no quote parity is tracked, so a stray `"`
+// in an unquoted host or uri can neither hide nor forge one.
+// ok=false for a line that does not qualify.
 func classifyChallengeLine(ln string) (ip string, enforced, solved, ok bool) {
-	bare := stripQuoted(ln)
-	m := reChalIP.FindStringSubmatch(bare)
-	if len(m) < 2 {
+	toks := strings.Fields(ln)
+	i := 0
+	for i < len(toks) && toks[i] != "[challenge]" {
+		i++
+	}
+	if i+1 >= len(toks) || !strings.HasPrefix(toks[i+1], "ip=") {
 		return "", false, false, false
 	}
-	for _, tok := range strings.Fields(bare) {
-		switch tok {
-		case "enforced=challenge":
-			enforced = true
-		case "result=solved":
-			solved = true
-		}
+	m := reChalIP.FindStringSubmatch(toks[i+1])
+	if len(m) < 2 || m[0] != toks[i+1] {
+		return "", false, false, false
 	}
-	if strings.Contains(bare, "challenge_suppressed") {
-		enforced = false
+	for _, tok := range toks[i+2:] {
+		if reQuotedValue.MatchString(tok) {
+			break
+		}
+		switch {
+		case tok == "result=solved":
+			solved = true
+		case strings.HasPrefix(tok, "enforced=challenge") && tok != "enforced=challenge_suppressed":
+			enforced = true
+		}
 	}
 	return m[1], enforced, solved, true
 }
+
+// reQuotedValue is a token that opens one of the client-chosen quoted values
+// these lines carry (ua="…, next="…). Only those keys: a host or uri written
+// unquoted cannot start a token that stops the read early (a client hiding
+// its own line from the counts).
+var reQuotedValue = regexp.MustCompile(`^(ua|next)="`)
 
 func readChallengeJournalStats(since string, en *enrich.Enricher) (challenged, solved int, topIPs, topASNs []HitCount) {
 	// Try journald first (if service logs go there)
