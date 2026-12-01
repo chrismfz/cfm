@@ -2029,7 +2029,7 @@ func fileChallengeLinesSince(since string) []string {
 	// Parse since time (best-effort). If we can't parse, we still return last lines.
 	var sinceT time.Time
 	var haveSince bool
-	if t, err := time.Parse("Mon 2006-01-02 15:04:05 MST", since); err == nil {
+	if t, err := time.ParseInLocation("Mon 2006-01-02 15:04:05 MST", since, time.Local); err == nil {
 		sinceT, haveSince = t, true
 	}
 
@@ -2054,28 +2054,32 @@ func fileChallengeLinesSince(since string) []string {
 		b, _ := io.ReadAll(f)
 		lines := strings.Split(string(b), "\n")
 
-		// Optional time filter: lines start with "YYYY-MM-DD HH:MM:SS ..."
 		if haveSince {
-			var out []string
-			for _, ln := range lines {
-				if len(ln) < 19 {
-					continue
-				}
-				ts := ln[:19]
-				t, err := time.Parse("2006-01-02 15:04:05", ts)
-				if err != nil {
-					continue
-				}
-				if t.Before(sinceT) {
-					continue
-				}
-				out = append(out, ln)
-			}
-			return out
+			return linesSince(lines, sinceT, time.Local)
 		}
 		return lines
 	}
 	return nil
+}
+
+// linesSince keeps the lines stamped at or after sinceT. A line starts with
+// "YYYY-MM-DD HH:MM:SS", the daemon's LOCAL time (the log package's stamp),
+// so it is read in loc: read as UTC, every line of the hours between UTC and
+// local time on a node east of UTC counted as "since service start" (an EET
+// node's status counted two hours before its restart).
+func linesSince(lines []string, sinceT time.Time, loc *time.Location) []string {
+	var out []string
+	for _, ln := range lines {
+		if len(ln) < 19 {
+			continue
+		}
+		t, err := time.ParseInLocation("2006-01-02 15:04:05", ln[:19], loc)
+		if err != nil || t.Before(sinceT) {
+			continue
+		}
+		out = append(out, ln)
+	}
+	return out
 }
 
 func topHitCounts(m map[string]int, n int) []HitCount {

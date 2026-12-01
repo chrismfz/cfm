@@ -61,7 +61,7 @@ func TestPostSolveFarmVersusReader(t *testing.T) {
 	}
 
 	// The log has passed the window's end (the reader's t0+window+1s line).
-	lines, dropped := e.postSolve.due(t0.Add(time.Second))
+	lines, dropped := e.postSolve.due(t0.Add(time.Second), nil)
 	if len(lines) != 2 || dropped != 0 || strings.Contains(strings.Join(lines, " "), "partial") {
 		t.Fatalf("lines=%d dropped=%d, want 2 complete, 0: %v", len(lines), dropped, lines)
 	}
@@ -86,7 +86,7 @@ func TestPostSolveFarmVersusReader(t *testing.T) {
 		t.Errorf("unknown readings rendered: %q", got["reader"])
 	}
 	// Written once: the entries are gone.
-	if lines, _ := e.postSolve.due(t0.Add(time.Hour)); len(lines) != 0 {
+	if lines, _ := e.postSolve.due(t0.Add(time.Hour), nil); len(lines) != 0 {
 		t.Fatalf("written twice: %v", lines)
 	}
 }
@@ -99,11 +99,11 @@ func TestPostSolveNoRequestsAndReplace(t *testing.T) {
 	tr.start(ChallengeSolve{IP: "1.2.3.4", Host: "a.gr", TLSFP: "x"}, t0.Add(time.Minute))
 	// The log reaches the first solve's window end: the replaced entry waits.
 	tr.observe(psRec(t0.Add(postSolveWindow), "9.9.9.9", "a.gr", "/", "", "cfm_apache", 200), "a.gr", t0.Add(postSolveWindow))
-	if lines, _ := tr.due(t0.Add(postSolveWindow)); len(lines) != 0 {
+	if lines, _ := tr.due(t0.Add(postSolveWindow), nil); len(lines) != 0 {
 		t.Fatalf("the replaced entry kept the old start: %v", lines)
 	}
 	tr.observe(psRec(t0.Add(time.Minute+postSolveWindow), "9.9.9.9", "a.gr", "/", "", "cfm_apache", 200), "a.gr", t0.Add(time.Minute+postSolveWindow))
-	lines, _ := tr.due(t0.Add(time.Minute + postSolveWindow))
+	lines, _ := tr.due(t0.Add(time.Minute+postSolveWindow), nil)
 	if len(lines) != 1 || !strings.Contains(lines[0], " fp=x ") || !strings.Contains(lines[0], " reqs=0 ") ||
 		!strings.Contains(lines[0], " first_s=- last_s=-") || !strings.Contains(lines[0], " hs=- ") {
 		t.Fatalf("no-request line = %v", lines)
@@ -136,7 +136,7 @@ func TestPostSolveCapAndDistinct(t *testing.T) {
 		t.Fatalf("pages=%d distinct=%d", e.pages, e.npaths)
 	}
 	tr.observe(psRec(t0.Add(postSolveWindow), "9.9.9.9", "a.gr", "/", "", "cfm_apache", 200), "a.gr", t0.Add(postSolveWindow))
-	lines, dropped := tr.due(t0.Add(postSolveWindow))
+	lines, dropped := tr.due(t0.Add(postSolveWindow), nil)
 	if len(lines) != postSolveMaxEntries || dropped != 1 {
 		t.Fatalf("lines=%d dropped=%d", len(lines), dropped)
 	}
@@ -254,20 +254,20 @@ func TestPostSolveWaitsForTheLog(t *testing.T) {
 	tr.observe(psRec(t0.Add(-300*time.Millisecond), "1.2.3.4", "a.gr", "/page", "", "cfm_challenge", 302), "a.gr", t0.Add(-300*time.Millisecond))
 	tr.observe(psRec(t0.Add(time.Minute), "8.8.8.8", "a.gr", "/", "", "cfm_apache", 200), "a.gr", t0.Add(time.Minute))
 	// Wall clock far past the window, the log only at +1m: not written.
-	if lines, _ := tr.due(t0.Add(10 * time.Minute)); len(lines) != 0 {
+	if lines, _ := tr.due(t0.Add(10*time.Minute), nil); len(lines) != 0 {
 		t.Fatalf("written before the log reached the window's end: %v", lines)
 	}
 	tr.observe(psRec(t0.Add(postSolveWindow), "8.8.8.8", "a.gr", "/", "", "cfm_apache", 200), "a.gr", t0.Add(postSolveWindow))
-	lines, _ := tr.due(t0.Add(10 * time.Minute))
+	lines, _ := tr.due(t0.Add(10*time.Minute), nil)
 	if len(lines) != 1 || strings.Contains(lines[0], "partial") || !strings.Contains(lines[0], " reqs=0 ") || !strings.Contains(lines[0], " rechallenged=0 ") {
 		t.Fatalf("complete line = %v", lines)
 	}
 	// With no log progress, the hard limit writes it, partial.
 	tr.start(ChallengeSolve{IP: "1.2.3.4", Host: "b.gr"}, t0.Add(10*time.Minute))
-	if lines, _ := tr.due(t0.Add(10*time.Minute + postSolveHardLimit - time.Second)); len(lines) != 0 {
+	if lines, _ := tr.due(t0.Add(10*time.Minute+postSolveHardLimit-time.Second), nil); len(lines) != 0 {
 		t.Fatalf("written before the hard limit: %v", lines)
 	}
-	if lines, _ := tr.due(t0.Add(10*time.Minute + postSolveHardLimit)); len(lines) != 1 || !strings.HasSuffix(lines[0], " partial=1") {
+	if lines, _ := tr.due(t0.Add(10*time.Minute+postSolveHardLimit), nil); len(lines) != 1 || !strings.HasSuffix(lines[0], " partial=1") {
 		t.Fatalf("hard-limit line = %v", lines)
 	}
 }
@@ -283,7 +283,7 @@ func TestPostSolveHighWaterIgnoresTheFuture(t *testing.T) {
 	if !tr.hw.IsZero() {
 		t.Fatalf("hw moved to a future time: %v", tr.hw)
 	}
-	if lines, _ := tr.due(now.Add(time.Minute)); len(lines) != 0 {
+	if lines, _ := tr.due(now.Add(time.Minute), nil); len(lines) != 0 {
 		t.Fatalf("completed early: %v", lines)
 	}
 }

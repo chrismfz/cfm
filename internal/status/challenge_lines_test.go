@@ -1,6 +1,9 @@
 package status
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 // The challenge counters read a qualifying line's own tokens: "[challenge]"
 // then ip=, up to the first client-chosen quoted value. Text a client chose
@@ -38,5 +41,24 @@ func TestClassifyChallengeLine(t *testing.T) {
 		if ip != c.ip || enforced != c.enforced || solved != c.solved || ok != c.ok {
 			t.Errorf("%s: ip=%q enforced=%v solved=%v ok=%v", c.name, ip, enforced, solved, ok)
 		}
+	}
+}
+
+// The log's stamps are the daemon's local time: on a node east of UTC, the
+// lines of the hours before the restart are not "since service start".
+func TestLinesSinceReadsLocalStamps(t *testing.T) {
+	eet := time.FixedZone("EET", 2*3600)
+	since := time.Date(2026, 12, 1, 10, 31, 33, 0, eet)
+	lines := []string{
+		"2026-12-01 08:32:00 [challenge] ip=1.2.3.4 result=solved", // 06:32 UTC: before
+		"2026-12-01 10:31:32 [challenge] ip=1.2.3.4 result=solved", // a second before
+		"2026-12-01 10:31:33 [challenge] ip=1.2.3.5 result=solved",
+		"2026-12-01 10:40:00 [challenge] ip=1.2.3.6 result=solved",
+		"short",
+		"not a stamp at all, but long enough",
+	}
+	got := linesSince(lines, since, eet)
+	if len(got) != 2 || got[0] != lines[2] || got[1] != lines[3] {
+		t.Fatalf("got %q", got)
 	}
 }

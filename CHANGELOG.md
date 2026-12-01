@@ -20,7 +20,28 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **Signal L (`signal=cluster_suspect`), log-only.** A new shadow line is
+  written when one device shape on a vhost solves the challenge with no input
+  from at least 20 clients in an hour. A device shape is the TLS fingerprint
+  plus the CPU-core, memory and pixel-ratio readings. "With no input" means
+  at least 90 % of the cluster's solves. A second signal is also required:
+  the shadow-score members, or farm-shaped visits after the solve (the
+  second needs `ABUSE_SHADOW_POST_SOLVE`).
+  - A no-input solve in such a cluster gets ` cluster=suspect` on its
+    `post_solve` line.
+  - A solve with input never gets it.
+  - Only solves whose UA claims a desktop, with a memory reading, are
+    counted; phones are not measured.
+  - It decides nothing.
+  - On by default under `ABUSE_SHADOW`; turn it off with
+    `ABUSE_SHADOW_CLUSTER = 0`.
+
+### Fixed
+- **The challenge counts in `cfm status` miscounted on nodes east of UTC.**
+  The "since service start" totals read the challenge log's local timestamps
+  as UTC. On an EET node they therefore also counted the two hours before
+  the restart: orion showed 207 solves where its log had 9.
 
 ## 2026.12.01
 
