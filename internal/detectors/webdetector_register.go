@@ -1323,9 +1323,10 @@ func challengeV2AutoVhostArmed(kv KV) []string {
 // always ended with (s.LegacyGeoTail), kept byte-for-byte for tooling that
 // reads it. Both come from the same fields as the history row, so none of the
 // three can disagree — which a second lookup here, as this hook used to do,
-// could not promise. src= (the challenge provenance snapshot) and then scope=
-// sit right after the geo fields, as on the challenge server's own fallback
-// line (ChallengeSolve.SolvedLine); the legacy free-text tail stays last.
+// could not promise. src= (the challenge provenance snapshot), then scope=
+// and ref= (the page's reference, challenge_ref.go) sit right after the geo
+// fields, as on the challenge server's own fallback line
+// (ChallengeSolve.SolvedLine); the legacy free-text tail stays last.
 //
 // ms= stays the server-side verify time it has always been, so existing log
 // tooling keeps parsing. solve_ms= is the actually-meaningful number: issue →

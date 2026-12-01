@@ -213,11 +213,23 @@ func carriesResumeToken(next string) bool {
 // challenges log. They used to answer 403 silently, and the challenge page's
 // retry then hid them: a second tab that lost its cfm_chal cookie left no
 // trace at all (ligaapola.gr on mars, 2026-09-30).
-func logVerifyReject(ip, host, reason, next, ua, ref string) {
+//
+// ref= (challenge_ref.go, verifyRef) is read only for a line that is
+// written: a reject flood pays no signature per dropped line.
+func logVerifyReject(r *http.Request, ip, host, reason, next string) {
 	if !verifyRejects.putIfAbsent(ip+"|"+reason, struct{}{}, time.Now()) {
 		return
 	}
-	logging.LogfCHALLENGES("[challenge] verify_reject ip=%s host=%s reason=%s next=%q ua=%q%s",
+	verifyRejectLog(verifyRejectLine(ip, host, reason, next, r.UserAgent(), verifyRef(r, ip)))
+}
+
+// verifyRejectLog writes a verify_reject line (a variable so tests can read
+// it).
+var verifyRejectLog = func(line string) { logging.LogfCHALLENGES("%s", line) }
+
+// verifyRejectLine is the cfm.challenges.log line of an early verify 403.
+func verifyRejectLine(ip, host, reason, next, ua, ref string) string {
+	return fmt.Sprintf("[challenge] verify_reject ip=%s host=%s reason=%s next=%q ua=%q%s",
 		ip, truncateForLog(host, 120), reason, truncateForLog(next, 220), truncateForLog(ua, 200), refSuffix(ref))
 }
 
@@ -740,9 +752,13 @@ type ChallengeSolve struct {
 	// ResPg is the page-signature reading (res_pg=,
 	// challenge_v2_pagetok.go), rendered after res=; pageSig is the
 	// verify's page signature (trapSigOfToken of its token), never
-	// rendered. Log lines only.
+	// rendered whole. Log lines only.
 	ResPg   string
 	pageSig string
+	// Ref is the page's reference (challenge_ref.go: the first refLen
+	// characters of pageSig), rendered as ref= on the solve, reject and
+	// confirm lines. Log lines only.
+	Ref string
 }
 
 // TLSFingerprintOrDash renders TLSFP for a log line. Empty means "not
@@ -783,8 +799,9 @@ func (s ChallengeSolve) SolveLatencyMS() (int64, bool) {
 
 // ScopeSuffix renders " scope=<web|panel:port>" (Scope) for a [challenge]
 // line about the solve, "" when unset. It rides after every field a parser
-// already reads — after src= (and v2_via= on the reject line); on the
-// solved-hook line only the legacy free-text tail follows it.
+// already reads — after src= (and v2_via= on the reject line); ref=
+// (challenge_ref.go) follows it on the solved lines, and on the
+// solved-hook line the legacy free-text tail after that.
 func (s ChallengeSolve) ScopeSuffix() string {
 	if s.Scope == "" {
 		return ""
@@ -1013,7 +1030,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// Require cookie + HMAC token
 		c, err := r.Cookie("cfm_chal")
 		if err != nil || strings.TrimSpace(c.Value) == "" {
-			logVerifyReject(ipStr, host, "missing_cookie", next, r.UserAgent(), verifyRef(r, ipStr))
+			logVerifyReject(r, ipStr, host, "missing_cookie", next)
 			http.Error(w, "missing cookie", http.StatusForbidden)
 			return
 		}
@@ -1021,12 +1038,12 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// Expect token in header (sent by JS)
 		tok := strings.TrimSpace(r.Header.Get("X-CFM-Token"))
 		if tok == "" {
-			logVerifyReject(ipStr, host, "missing_token", next, r.UserAgent(), verifyRef(r, ipStr))
+			logVerifyReject(r, ipStr, host, "missing_token", next)
 			http.Error(w, "missing token", http.StatusForbidden)
 			return
 		}
 		if !verifyToken(tok, ip.String(), r.UserAgent(), c.Value) {
-			logVerifyReject(ipStr, host, "bad_token", next, r.UserAgent(), verifyRef(r, ipStr))
+			logVerifyReject(r, ipStr, host, "bad_token", next)
 			http.Error(w, "bad token", http.StatusForbidden)
 			return
 		}
@@ -1035,14 +1052,14 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		powTok := strings.TrimSpace(r.Header.Get("X-CFM-Pow"))
 		sol := strings.TrimSpace(r.Header.Get("X-CFM-Sol"))
 		if powTok == "" || sol == "" {
-			logVerifyReject(ipStr, host, "missing_pow", next, r.UserAgent(), verifyRef(r, ipStr))
+			logVerifyReject(r, ipStr, host, "missing_pow", next)
 			http.Error(w, "missing pow", http.StatusForbidden)
 			return
 		}
 
 		cfg := defaultPowConfig()
 		if !cfg.Enabled {
-			logVerifyReject(ipStr, host, "pow_disabled", next, r.UserAgent(), verifyRef(r, ipStr))
+			logVerifyReject(r, ipStr, host, "pow_disabled", next)
 			http.Error(w, "pow disabled", http.StatusForbidden)
 			return
 		}
@@ -1070,7 +1087,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		}
 		issuedAt, diff, nonce16, ok := verifyPowChallenge(powSecretKey(), powTok, bind, cfg, powAt)
 		if !ok || !verifyPowSolution(nonce16, bind, sol, diff) {
-			logVerifyReject(ipStr, host, "bad_pow", next, r.UserAgent(), verifyRef(r, ipStr))
+			logVerifyReject(r, ipStr, host, "bad_pow", next)
 			http.Error(w, "bad pow", http.StatusForbidden)
 			return
 		}
@@ -1140,6 +1157,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// character's unused bits flipped verifies too, which would give
 		// another signature and blank res_pg.
 		solve.pageSig = trapSigOfToken(issueToken(ip.String(), r.UserAgent(), c.Value))
+		solve.Ref = pageRef(solve.pageSig)
 		// Network identity, once, before the gate below — so a rejected solve
 		// carries it too. Never blocks verify: country/ASN are a live mmdb
 		// read, only the PTR is cached-or-async.
@@ -1774,7 +1792,8 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		}
 
 		// challengeHTML placeholders are: host, the Ref footer
-		// (refFooterHTML: the escaped host, a base64url id, a time), token, powTok, next,
+		// (refFooterHTML: the escaped host, a base64url id, a time),
+		// token, powTok, next,
 		// difficulty, the traps' markup (trapPageHTML: fixed strings and
 		// a base64url signature, nothing from the request) and the
 		// stylesheet's URL (resCSSLinkURL: a fixed path and the same
@@ -2699,7 +2718,8 @@ func randomCookieValue() string {
 }
 
 func challengeHTML() string {
-	// placeholders: host, token, powTok, next, powDifficulty, traps
+	// placeholders: host, the Ref footer, token, powTok, next,
+	// powDifficulty, traps, the stylesheet's URL
 	return `<!doctype html>
 <html>
 <head>
@@ -2708,7 +2728,7 @@ func challengeHTML() string {
   <meta name="robots" content="noindex, nofollow" />
   <title>Just a moment…</title>
   <style>
-    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,Noto Sans,sans-serif;background:#0b1020;color:#e8eefc;display:flex;min-height:100vh;align-items:center;justify-content:center}
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,Noto Sans,sans-serif;background:#0b1020;color:#e8eefc;display:flex;min-height:100vh;align-items:center;justify-content:center;flex-direction:column}
     .card{width:min(520px,92vw);background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
     .h{font-size:20px;font-weight:650;margin:0 0 10px}
     .p{opacity:.9;line-height:1.45;margin:0 0 14px}
@@ -3388,7 +3408,7 @@ func challengeHTML() string {
         if (v2n >= 6) {
           try {
             var m = document.querySelector('.muted');
-            if (m) m.textContent = "Verification could not complete. Please wait a minute and reload; if this keeps happening, contact the site owner.";
+            if (m) m.textContent = "Verification could not complete. Please wait a minute and reload; if this keeps happening, contact the site owner and quote the Ref shown below.";
           } catch (e) {}
           return;
         }

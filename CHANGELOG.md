@@ -28,11 +28,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   - It shows the site, never the server's name (white-label), and no visitor
     IP (it would end up in every screenshot posted to a ticket or forum).
   - The id stays the same across one browser's retries while its challenge
-    cookie lives (5 minutes), so "stuck, retried five times" is one id.
+    cookie lives (5 minutes) and its address does not change, so "stuck,
+    retried five times" is one id.
   - The site and the minute also tell you where and when to look when the
     page wrote no line at all (JavaScript never ran).
-  - `ref=` is the last field of those lines; it is in no history row or API
-    payload.
+  - `ref=` is the last key=value field of those lines (the solved line's
+    free-text ` - (AS…)` tail still ends it); it is in no history row or API
+    payload. The id labels and never authenticates: a client can send any
+    well-formed one on its own failed verify, so read each line's `ip=`.
 - **The challenge page's resources carry the page's signature, and requests
   that do not match their page are counted. Log-only.**
   - `res_pg=` on the solve line says whether the stylesheet, image and font

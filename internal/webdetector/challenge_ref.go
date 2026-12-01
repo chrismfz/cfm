@@ -20,16 +20,24 @@ import (
 // (trapSigOfToken over the page token: IP, UA, cfm_chal), which the page
 // already carries in its trap and stylesheet URLs, so it exposes nothing
 // new and stays the same across the reloads of one browser while its cookie
-// lives: "stuck, retried five times" is one ref, not five. Two visitors share
-// one only by a 48-bit collision.
+// lives, from the same IP and UA (the token binds the full address: a
+// mobile handover or an IPv6 privacy-address change makes a new ref):
+// "stuck, retried five times" is one ref, not five. Two visitors can share
+// one (48 bits: about 0.2 % of a million pages a day share one with
+// another); the vhost and the minute in the footer tell them apart.
 //
 // Where ref= is written (refSuffix, the last field before any trailing
 // free text):
 //   - the solved, v2_reject and confirm lines: from the canonical token at
 //     the verify (ChallengeSolve.pageSig);
 //   - verify_reject: the X-CFM-Ref header the page sends with every verify
-//     (it reads the footer), else the cookie's own page signature. The
-//     header is the client's: it only labels the line, never decides;
+//     (it reads the footer: what the visitor saw, even when the cookie has
+//     changed since), else the cookie's own page signature. The header is
+//     the client's: anyone can write any well-formed ref, one copied from a
+//     visitor's screenshot included, so a grep for that ref also finds
+//     their verify_reject lines (and a replayed trap or orphan URL carries
+//     whatever signature it holds): the ref labels, never authenticates;
+//     read each line's ip=. It never decides;
 //   - trap= lines: from the URL's s=; res_orphan= lines: from its p= (both
 //     the page's signature, carried as the page wrote it).
 //
@@ -49,12 +57,16 @@ func pageRef(sig string) string {
 }
 
 // refOK reports a well-formed reference: refLen base64url characters.
-func refOK(ref string) bool {
-	if len(ref) != refLen {
+func refOK(ref string) bool { return b64urlOfLen(ref, refLen) }
+
+// b64urlOfLen reports s is exactly n characters of the base64url alphabet
+// (no padding): the ONE check behind a page signature and its ref.
+func b64urlOfLen(s string, n int) bool {
+	if len(s) != n {
 		return false
 	}
-	for i := 0; i < len(ref); i++ {
-		c := ref[i]
+	for i := 0; i < len(s); i++ {
+		c := s[i]
 		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
 			return false
 		}
@@ -70,8 +82,8 @@ func refSuffix(ref string) string {
 	return " ref=" + ref
 }
 
-// RefSuffix is a solve's " ref=" field.
-func (s ChallengeSolve) RefSuffix() string { return refSuffix(pageRef(s.pageSig)) }
+// RefSuffix is a solve's " ref=" field (Ref, set at the verify).
+func (s ChallengeSolve) RefSuffix() string { return refSuffix(s.Ref) }
 
 // verifyRef is a verify request's reference for its verify_reject line: the
 // page's X-CFM-Ref header when well-formed, else the cookie's own page
@@ -86,9 +98,16 @@ func verifyRef(r *http.Request, ip string) string {
 	return ""
 }
 
-// refFooterHTML is the page's footer: the reference, the vhost (escaped)
-// and the minute it was served, in UTC.
+// refFooterHTML is the page's footer: the reference, the vhost (escaped;
+// "-" for none) and the minute it was served, in UTC. In the page's flow,
+// under the card (the body is a centred column), never fixed over it: on a
+// short viewport a fixed footer covered the Continue button. A long host
+// wraps instead of overflowing.
 func refFooterHTML(sig, host string, now time.Time) string {
-	return `<div id="cfm-ref" data-ref="` + pageRef(sig) + `" style="position:fixed;left:0;right:0;bottom:10px;text-align:center;font-size:12px;opacity:.55">Ref: ` +
-		pageRef(sig) + ` · ` + htmlEscape(host) + ` · ` + now.UTC().Format("2006-01-02 15:04") + ` UTC</div>`
+	ref := pageRef(sig)
+	if host == "" {
+		host = "-"
+	}
+	return `<div id="cfm-ref" data-ref="` + ref + `" style="margin-top:18px;max-width:92vw;text-align:center;font-size:12px;opacity:.55;overflow-wrap:anywhere">Ref: ` +
+		ref + ` · ` + htmlEscape(host) + ` · ` + now.UTC().Format("2006-01-02 15:04") + ` UTC</div>`
 }

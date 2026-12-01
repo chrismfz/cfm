@@ -28,9 +28,50 @@ func TestPageRef(t *testing.T) {
 	if refSuffix("AbCd-_09") != " ref=AbCd-_09" {
 		t.Fatal("refSuffix")
 	}
-	s := ChallengeSolve{pageSig: sig}
-	if s.RefSuffix() != " ref="+sig[:refLen] || (ChallengeSolve{}).RefSuffix() != "" {
+	s := ChallengeSolve{Ref: pageRef(sig)}
+	if s.RefSuffix() != " ref="+sig[:refLen] || (ChallengeSolve{}).RefSuffix() != "" || (ChallengeSolve{Ref: "bad"}).RefSuffix() != "" {
 		t.Fatal("RefSuffix")
+	}
+}
+
+// Every line about a solve ends with ref=: the fallback solved line, the
+// reject line (after the corpus readings) and the confirm line; and the
+// verify_reject line.
+func TestRefEndsTheLines(t *testing.T) {
+	s := ChallengeSolve{IP: "203.0.113.5", Host: "h.gr", URI: "/", HumanityScored: true, V2Grain: "vhost",
+		Scope: "web", Res: "111", Ref: "AbCd1234"}
+	for name, line := range map[string]string{
+		"solved":  s.SolvedLine(),
+		"reject":  s.RejectLine(),
+		"confirm": s.ConfirmLine(),
+	} {
+		if !strings.HasSuffix(line, " ref=AbCd1234") {
+			t.Errorf("%s: %q", name, line)
+		}
+	}
+	if !strings.Contains(s.RejectLine(), " res=111 ref=AbCd1234") {
+		t.Errorf("reject order: %q", s.RejectLine())
+	}
+	if got := verifyRejectLine("203.0.113.5", "h.gr", "bad_pow", "/", "ua", "AbCd1234"); !strings.HasSuffix(got, ` ua="ua" ref=AbCd1234`) {
+		t.Errorf("verify_reject: %q", got)
+	}
+	if got := verifyRejectLine("203.0.113.5", "h.gr", "bad_pow", "/", "ua", ""); strings.Contains(got, "ref=") {
+		t.Errorf("verify_reject without a ref: %q", got)
+	}
+}
+
+// logVerifyReject reads the ref only for a line it writes, from the header.
+func TestLogVerifyRejectRef(t *testing.T) {
+	var lines []string
+	old := verifyRejectLog
+	verifyRejectLog = func(l string) { lines = append(lines, l) }
+	t.Cleanup(func() { verifyRejectLog = old })
+	r := pixelReq(http.MethodPost, "/__cfm_verify", "203.0.113.88", "")
+	r.Header.Set(refHeader, "ZyXw9876")
+	logVerifyReject(r, "203.0.113.88", "h.gr", "missing_cookie", "/")
+	logVerifyReject(r, "203.0.113.88", "h.gr", "missing_cookie", "/") // throttled
+	if len(lines) != 1 || !strings.HasSuffix(lines[0], " ref=ZyXw9876") {
+		t.Fatalf("lines %v", lines)
 	}
 }
 
@@ -44,8 +85,11 @@ func TestRefFooterHTML(t *testing.T) {
 	if !strings.Contains(h, want) || !strings.Contains(h, "Ref: "+sig[:refLen]+" · shop.example.gr&quot;&gt;&lt;script&gt; · 2026-12-01 21:40 UTC</div>") {
 		t.Fatalf("footer %s", h)
 	}
+	if !strings.Contains(refFooterHTML(sig, "", at), "Ref: "+sig[:refLen]+" · - · ") {
+		t.Fatal("an empty host is not rendered -")
+	}
 	page := challengeHTML()
-	if !strings.Contains(page, "</div>\n  </div>\n  %s\n  <div class=\"cfm-r\"") {
+	if !strings.Contains(page, "</div>\n  </div>\n  %s\n  <div class=\"cfm-r\"") || strings.Contains(h, "position:fixed") {
 		t.Fatal("the footer placeholder is not right after the card")
 	}
 	if !strings.Contains(page, `hdr["X-CFM-Ref"] = rf.getAttribute('data-ref')`) {
@@ -122,7 +166,7 @@ func TestVerify_RefRenderedPage(t *testing.T) {
 	}
 	capt.mu.Lock()
 	defer capt.mu.Unlock()
-	if len(capt.solved) != 1 || !strings.HasSuffix(capt.solved[0].SolvedLine(), " ref="+m[1]) {
+	if len(capt.solved) != 1 || capt.solved[0].Ref != m[1] || !strings.HasSuffix(capt.solved[0].SolvedLine(), " ref="+m[1]) {
 		t.Fatalf("the solve does not carry the footer's ref %s", m[1])
 	}
 }
