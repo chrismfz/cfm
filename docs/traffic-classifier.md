@@ -1796,6 +1796,37 @@ burn-in and FP triage with no new plumbing and no logrotate change:
   2026-09-29); canvas and fonts were adopted log-only on 2026-11-29
   (above).
 
+  **Traps** (2026-12-01, `challenge_v2_traps.go`, log-only): things no
+  person can reach on the rendered challenge page, each its own line
+  `[challenge] trap=<kind> bound=<0|1> ip= host= tls_fp= ua=` in
+  `cfm.challenges.log`:
+  - `script_ignore`: a link inside `<script type="ignore">` (a browser and
+    any spec-compliant parser read it as text; a client that pulls links out
+    of the raw HTML with a pattern follows it; Anubis's honeypot idea);
+  - `comment`: a link inside an HTML comment (the same population);
+  - `css_hidden`: a link in a `display:none` block (a parser that applies no
+    CSS follows it; `display:none` also keeps it from screen readers and the
+    Tab order);
+  - `decoy_button`: a second, hidden "Continue" first in the confirm step's
+    DOM (`display:none`, `aria-hidden`, `tabindex=-1`): a script that clicks
+    the first button it finds; an automation tool that clicks only visible
+    elements does not. Its click does what the real button's does;
+  - `hidden_field`: a text input in the hidden block, reported when filled at
+    the POST.
+
+  Each trap URL (`/__cfm_verify?trap=<kind>&s=<sig>`) is signed for the page
+  it was served on (an HMAC of the page's token: IP, UA and the `cfm_chal`
+  value), so `bound=1` only when the hit carries the same three. A third-party
+  page cannot forge one for a visitor (it does not know the cookie, and
+  `cfm_chal` is `SameSite=Lax`, so a cross-site image sends none). `bound=0`
+  (a cookie-less scraper, a scraped page replayed elsewhere, an IPv6 privacy
+  address change, a crafted URL) attributes nothing and must never feed a
+  decision; the kind is a label in the URL, not signed. The daemon answers 204
+  and no-store at the edge's exact `/__cfm_verify` location (never the origin),
+  under its own per-client limit (the pixel's: 429 and no line over it). A
+  trap hit is otherwise an ordinary request on the edge's log, counted like any
+  other.
+
   All of them are observed once per verify outcome (solved or rejected, never on
   the confirm step's asks; a PoW reused within its TTL is observed on each
   verify), on a scored solve only, and are not in the

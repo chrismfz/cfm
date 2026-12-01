@@ -20,7 +20,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **Traps on the challenge page, log-only.** Three hidden links that only a
+  scraper finds (inside `<script type="ignore">`, inside an HTML comment, in a
+  `display:none` block), a hidden decoy "Continue" placed before the real one
+  in the confirm step, and a hidden form field. A hit writes
+  `[challenge] trap=<kind> bound=<0|1> …` to `cfm.challenges.log`, which names
+  the kind of client that made it. Nothing is banned or refused. A hit counts
+  as `bound=1` only from the client whose page carried it, so another site
+  cannot trip one for an innocent visitor.
 
 ## 2026.11.30
 
