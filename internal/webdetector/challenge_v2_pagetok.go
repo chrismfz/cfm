@@ -58,7 +58,7 @@ import (
 // N2, the orphan requests. A resource request that is not bound to the
 // requester's own page: no p= (a page served before this field, a hand-made
 // URL: why=nop), no cfm_chal on it (why=nocookie: the farm's stylesheet
-// exit), or a p= that is not the signature of the requester's own IP, UA
+// exit; a cookie past pixelMaxCookieLen reads the same), or a p= that is not the signature of the requester's own IP, UA
 // and cookie (why=othertok: another page's signature, or this page's from
 // another address: resOrphanWhy). Each is logged once
 // per client, host and reason a minute (res_orphan=, resOrphanLogOnce) and
@@ -102,7 +102,10 @@ const (
 	// resOrphanMaxHosts / resOrphanPerHostMax bound resOrphans: the host
 	// comes from the Host header (client-influenced). A host past the
 	// per-host bound still reads orph (the count saturates above the
-	// threshold); a new host past the host bound is not counted.
+	// threshold); a new host past the host bound is not counted, so a few
+	// addresses that fill it with made-up hosts hide orph on a real vhost
+	// for the window (log-only context; worst case 4096 x 64 entries, about
+	// 20-30 MB).
 	resOrphanMaxHosts   = 4096
 	resOrphanPerHostMax = 64
 )

@@ -7,8 +7,8 @@ import (
 
 // would_ask (2026-12-01), a LOG-ONLY shadow: on a PASSING web solve with no
 // trusted input as the confirm step reads it (hasTrustedInput: an absent
-// reading or no payload at all counts as none; with no payload only res_x
-// can fire), the signals an automatic confirm step would read to decide
+// reading or no payload at all counts as none; with no payload there is no
+// resource reading, so neither res_x nor res_away can fire), the signals an automatic confirm step would read to decide
 // whether to show the Continue button. It decides nothing, and the button
 // is not shown because of it.
 //
