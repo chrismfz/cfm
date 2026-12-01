@@ -96,7 +96,7 @@ local CFG = {
   rule_php_code_args   = "block",    -- rule 332: PHP source in the query string: a call to a file writer / code runner (file_put_contents, fopen, fwrite, eval, system, shell_exec, assert, include, call_user_func, …, or one named from 'pi'.'eces') with something only PHP source carries (<?php / <?=, a superglobal, a decoder such as base64_decode(, `$x=`, `;return`, `'.'`, a chr() chain). The eval-style RCEs of Fabrik (dmkomotinis.gr, 2026-11-12), ThinkPHP, SPIP, Magento, Drupal: 320 reads only shell / jndi markers, and the body scanners never read the query. Promoted logonly→block 2026-11-17 (burn-in: 44 hits / 34 IPs in 7 days on 8 nodes, every one an exploit, 0 FP); family WAF_RCE, armed (6h ban).
   rule_sqli            = "block",      -- cheap SQLi signatures + DBMS-unique blind primitives (promoted challenge→block 2026-07 after a clean 6-server FP review: 24/24 TP, 0 FP)
   rule_sqli_blind_lexical = "block", -- word/method-colliding blind tokens (extractvalue(/updatexml(/benchmark(/…); promoted challenge→block 2026-08-23 after expanded fleet burn-in; prior 188/188 TP, 0 FP review (docs/waf.md)
-  rule_sqli_union_variant = "challenge_v2",   -- obfuscated UNION (union all/distinct select, union(select, union/**/select) that rule 301's adjacent `union select` misses; promoted logonly→challenge 2026-08-23, challenge→challenge_v2 2026-09-23 (pure sqlmap-style attack traffic; solves get the Rung-1 humanity gate) — docs/waf.md
+  rule_sqli_union_variant = "block",   -- obfuscated UNION (union all/distinct select, union(select, union/**/select) that rule 301's adjacent `union select` misses; promoted logonly→challenge 2026-08-23, challenge→challenge_v2 2026-09-23, challenge_v2→block 2026-12-01 (449 hits / 438 IPs in 7 days on 8 nodes, sqlmap's `UNION ALL SELECT '<32 random>'-- <tag>` from the residential-proxy SQLi scanner 301/309 also catch, 0 FP). Ban held per rule (HoldAutoblock, RULE_319 = 0): the scanner's IPs are Greek homes, and one request each. Recorded late, with the held rules — docs/waf.md
   rule_superglobal_override = "challenge_v2", -- request param KEY named like a PHP superglobal (_GET/_SERVER/GLOBALS/…) = variable poisoning; promoted logonly→challenge_v2 2026-09-23 (attack-only — a WHMCS logout probe was the only 30d hit, 0 FP; a real user's solve still passes)
 
   -- ── Safer rollout / audit-first rules ─────────────────────────────────────
@@ -804,6 +804,38 @@ local function rule_mode(v, default_mode)
   return "disabled"
 end
 
+-- log_evidence: one edge error-log line (WARN) carrying the value a rule
+-- matched, for a rule whose cfm.waf.log record alone cannot tell an attack
+-- from a legitimate client (the request body is logged nowhere). Read it with
+-- the node MCP's edge_error_tail (grep "[cfm_waf] evidence"). host and value
+-- are client data: cut to EVIDENCE_MAX bytes, every byte outside printable
+-- ASCII, a quote or a backslash replaced, and quoted, so a line can neither
+-- be split nor carry a terminal escape or a fake key=. One line per IP per
+-- EVIDENCE_EVERY seconds per worker (a client can repeat the request at
+-- will). Call it only for a hit record() will keep (not for a rule excluded
+-- on this host).
+local EVIDENCE_MAX, EVIDENCE_EVERY, EVIDENCE_IPS = 200, 60, 1000
+local evidence_last, evidence_n = {}, 0
+local function evidence_text(v)
+  v = tostring(v or ""):sub(1, EVIDENCE_MAX)
+  return (v:gsub('[^\32-\126]', "?"):gsub('["\\]', "?"))
+end
+local function log_evidence(rule_id, host, ip, value)
+  if type(value) ~= "string" or not (ngx and ngx.log and ngx.WARN) then return end
+  local now = ngx.now and ngx.now() or 0
+  local key = tostring(ip)
+  local last = evidence_last[key]
+  if last and now - last < EVIDENCE_EVERY then return end
+  if not last then
+    evidence_n = evidence_n + 1
+    if evidence_n > EVIDENCE_IPS then evidence_last, evidence_n = {}, 1 end
+  end
+  evidence_last[key] = now
+  ngx.log(ngx.WARN, "[cfm_waf] evidence rule=", tostring(rule_id), ' host="', evidence_text(host),
+    '" ip=', evidence_text(ip), ' value="', evidence_text(value), '"')
+end
+_M._evidence_text = evidence_text  -- tests
+
 local function mode_ttl_action(mode, ttl)
   return ttl, mode
 end
@@ -1207,11 +1239,12 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_wp_rocket_beacon, "block")
     local mode_unseen = rule_mode(CFG.rule_cve_wp_rocket_beacon_unseen, "logonly")
     if mode ~= "disabled" or mode_unseen ~= "disabled" then
-      local tag, kind = det.detect_cve_wp_rocket_beacon(m_lower, args, body, headers, get_norm_ab(), get_php_fields)
+      local tag, kind, ev = det.detect_cve_wp_rocket_beacon(m_lower, args, body, headers, get_norm_ab(), get_php_fields)
       if tag then
         local m = (kind == "exploit") and mode or mode_unseen
         local id = (kind == "exploit") and RULE_IDS.rule_cve_wp_rocket_beacon or RULE_IDS.rule_cve_wp_rocket_beacon_unseen
         if m ~= "disabled" then
+          if ev and not (skip_rule_ids and skip_rule_ids[id]) then log_evidence(id, ctx.host, ip, ev) end
           local ttl = (m == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
           if record("WAF_CVE:CVE_2026_125812:WP_ROCKET:" .. tag, ttl, m, id) then goto done end
         end
@@ -1909,27 +1942,8 @@ local function check_impl(ctx, st)
     end
   end
 
-  -- ── 21bb) Obfuscated UNION variants (separate rule, challenge) ────────────
-  -- rule 301's `union select` signature requires the two keywords ADJACENT, so
-  -- it misses `union all select` / `union distinct select` (keyword between),
-  -- `union(select` (paren), and `union/**/select` (comment-collapsed to
-  -- `unionselect`) — `UNION ALL SELECT` is at least as common as plain UNION
-  -- SELECT. This distinct rule catches them under the SAME value-terminator FP
-  -- guard. Its logonly burn-in completed cleanly, so it is challenge-tier as of
-  -- 2026-08-23. Same uri+args then POST-body scan as the SQLi rules above.
-  do
-    local mode = rule_mode(CFG.rule_sqli_union_variant, "challenge")
-    if mode ~= "disabled" then
-      local hit = det.detect_sqli_union_variant(get_sqli_ua())
-      if not hit and body_inspect_ok then
-        hit = det.detect_sqli_union_variant(get_sqli_ab())
-      end
-      if hit then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_SQLI_UNION_VARIANT", ttl, mode, RULE_IDS.rule_sqli_union_variant) then goto done end
-      end
-    end
-  end
+  -- (21bb, obfuscated UNION variants (319), runs late with the held block
+  -- rules: see "Obfuscated UNION variants (319)" before traversal.)
 
   -- ── 21c) Superglobal / variable-override probe (logonly) ──────────────────
   -- A request param KEY named like a PHP superglobal (_GET/_POST/_SERVER/
@@ -2836,12 +2850,13 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_wp_rocket_beacon, "block")
     local mode_unseen = rule_mode(CFG.rule_cve_wp_rocket_beacon_unseen, "logonly")
     if mode ~= "disabled" or mode_unseen ~= "disabled" then
-      local tag, kind = det.detect_cve_wp_rocket_beacon(m_lower, args, body, headers, get_norm_ab(), get_php_fields,
+      local tag, kind, ev = det.detect_cve_wp_rocket_beacon(m_lower, args, body, headers, get_norm_ab(), get_php_fields,
         ctx.body_deferred == true, ctx.body_unread == true)
       if tag then
         local m = (kind == "exploit") and mode or mode_unseen
         local id = (kind == "exploit") and RULE_IDS.rule_cve_wp_rocket_beacon or RULE_IDS.rule_cve_wp_rocket_beacon_unseen
         if m ~= "disabled" then
+          if ev and not (skip_rule_ids and skip_rule_ids[id]) then log_evidence(id, ctx.host, ip, ev) end
           local ttl = (m == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
           if record("WAF_CVE:CVE_2026_125812:WP_ROCKET:" .. tag, ttl, m, id) then goto done end
         end
@@ -2982,6 +2997,31 @@ local function check_impl(ctx, st)
       if tag then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_BACKDOOR:PLUGIN_CMD:" .. tag, ttl, mode, RULE_IDS.rule_plugin_dropper_cmd) then goto done end
+      end
+    end
+  end
+
+  -- ── Obfuscated UNION variants (319) — block, ban held, so late ──────────
+  -- rule 301's `union select` signature requires the two keywords ADJACENT, so
+  -- it misses `union all select` / `union distinct select` (keyword between),
+  -- `union(select` (paren), and `union/**/select` (comment-collapsed to
+  -- `unionselect`) — `UNION ALL SELECT` is at least as common as plain UNION
+  -- SELECT. This distinct rule catches them under the SAME value-terminator FP
+  -- guard. Same uri+args then POST-body scan as the SQLi rules. Block since
+  -- 2026-12-01 with its ban held per rule (HoldAutoblock, RULE_319 = 0); a
+  -- held block rule shadows armed ones (CLAUDE.md §6), so it runs here, after
+  -- every armed block family (an armed 301 / 309 on the same request keeps
+  -- the headline and the ban). It was step 21bb.
+  do
+    local mode = rule_mode(CFG.rule_sqli_union_variant, "challenge")
+    if mode ~= "disabled" then
+      local hit = det.detect_sqli_union_variant(get_sqli_ua())
+      if not hit and body_inspect_ok then
+        hit = det.detect_sqli_union_variant(get_sqli_ab())
+      end
+      if hit then
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_SQLI_UNION_VARIANT", ttl, mode, RULE_IDS.rule_sqli_union_variant) then goto done end
       end
     end
   end

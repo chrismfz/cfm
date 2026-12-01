@@ -39,6 +39,23 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `CHALLENGE_V2_CONFIRM_AUDIENCE` (default GR,CY) now applies only to the
   detector's automatic entry (`CHALLENGE_V2_CONFIRM = auto`) and to the
   confirm fallback.
+- **WAF rule 319 (obfuscated `UNION ALL/DISTINCT SELECT`) now blocks (403)**
+  instead of challenge_v2. A 7-day read of the 8 nodes: 449 hits from 438
+  IPs, all sqlmap from a residential-proxy SQLi scanner, no false positive.
+  Its ban is held (`RULE_319 = 0`: one request per home IP), so the rule runs
+  after every armed block rule and never takes the headline or the ban from
+  one. No 319 hit reached the panel ports in those 7 days.
+
+### Added
+- **The WP Rocket beacon rules (10034 / 10035) log what they saw.** A hit
+  writes `[cfm_waf] evidence rule=<id> host="…" ip=… value="…"` (the entry
+  that fired, 200 bytes, sanitised, one line per IP a minute) to the edge
+  error log, since no log
+  keeps the request body. A false positive can now be traced to the site's
+  setting that produced it (dryator.gr: a pasted `<link>` tag in a theme
+  font field).
+
+## 2026.12.01
 
 ### Added
 - **`v2_clk=` on a solve that passed the confirm step: how the button was
@@ -54,8 +71,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   It is collected for the coming confirm-step design and scored by nothing.
   The page sends these readings itself, so a client can fake them. Scoped
   (cPanel) callers never see it.
-
-## 2026.12.01
 
 ### Added
 - **Signal L (`signal=cluster_suspect`), log-only.** A new shadow line is

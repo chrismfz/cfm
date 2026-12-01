@@ -6731,7 +6731,11 @@ do
   -- Rule 10035 (logonly) also takes UNPARSED, a results value naming
   -- preconnect (or carrying \u escapes) that the reader above does not
   -- decode, where PHP's json_decode might. Returns tag, rule
-  -- ("exploit" / "unseen").
+  -- ("exploit" / "unseen") and, for NON_ORIGIN / PRELOAD_FONTS / UNPARSED,
+  -- the entry (for UNPARSED, the results text from where it names preconnect /
+  -- preload) it read, which cfm_waf.lua logs as evidence:
+  -- a legitimate beacon refused here (a theme printing a broken font link,
+  -- dryator.gr 2026-12-01) is told from the exploit only by that value.
   -- body_deferred: cfm.lua's first pass over a burn-in body (the second pass
   -- reads it); body_unread: a gate that reads no body (the panel ports).
   function _M.detect_cve_wp_rocket_beacon(method, args, body, headers, _nab, get_fields, body_deferred, body_unread)
@@ -6749,12 +6753,16 @@ do
     for _, v in ipairs(t or {}) do
       v = v:gsub("\r", "")
       local r, rtag = rocket_bad_preconnect(v)
-      if r then return rtag, "exploit" end
-      if r == nil and (lower(v):find("preconnect", 1, true) or lower(v):find("preload", 1, true)) then unparsed = true end
-      if r == nil and v:find("\\u", 1, true) then unparsed = true end
+      if r then return rtag, "exploit", r end
+      if r == nil and not unparsed then
+        -- evidence: from the part that made it suspect, not the {"lcp"… head
+        local lv = lower(v)
+        local p = lv:find("preconnect", 1, true) or lv:find("preload", 1, true) or v:find("\\u", 1, true)
+        if p then unparsed = v:sub(p > 20 and p - 20 or 1) end
+      end
     end
     if body_was_cut(body or "", headers) then return rocket_cut_tag(method, body or "", headers) end
-    if unparsed then return "UNPARSED", "unseen" end
+    if unparsed then return "UNPARSED", "unseen", unparsed end
     return nil
   end
 end

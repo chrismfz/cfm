@@ -2136,7 +2136,7 @@ hundreds of tickets, one per payload, all in the urlencoded **body**, which
 Tests: `scripts/tests/cfm_waf_sqli_test.lua` (captured payloads, per-DBMS
 family, per-rule isolation, FP negatives).
 
-### Rule 319 `rule_sqli_union_variant` (`WAF_SQLI_UNION_VARIANT`, `challenge_v2`)
+### Rule 319 `rule_sqli_union_variant` (`WAF_SQLI_UNION_VARIANT`, `block`, ban held)
 
 301 catches `union select` only when the keywords are adjacent after the
 `+`/whitespace collapse. 319 (`detect_sqli_union_variant`) matches
@@ -2149,9 +2149,11 @@ to `unionselect`), `union/**/all/**/select`. Same value-terminator guard as
 not fire.
 
 **Mode.** Shipped `logonly` (2026-07-08), promoted to `challenge` and then
-`challenge_v2` (2026-09-23) on pure sqlmap-style attack traffic. Its autoblock
-stays un-armed until it earns a block promotion of its own (301 already blocks
-the adjacent form).
+`challenge_v2` (2026-09-23) on pure sqlmap-style attack traffic, and to
+`block` (2026-12-01) after a 7-day read of the 8 nodes: 449 hits from 438 IPs,
+all sqlmap's `UNION ALL SELECT '<32 random>'-- <tag>` from the residential-proxy
+scanner, no false positive. The ban is held (`RULE_319 = 0`: one request per
+home IP), so it runs in the late group (`docs/waf-autoblock-design.md`).
 
 **FP sources to watch** (from review): a camelCase identifier whose value
 quote is the terminator (`{"widget":"unionSelect"}` / `unionAllSelect`); SQL
