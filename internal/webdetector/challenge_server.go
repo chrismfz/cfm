@@ -339,11 +339,10 @@ func (s *ChallengeServer) wrapAccessLog(next http.Handler) http.Handler {
 		if path == "" {
 			path = "/"
 		}
-		// The challenge page's pixel and its other sub-resources (one GET
-		// each per page) and its traps (challenge_v2_traps.go, logged on
-		// their own line) are not a
-		// verify: left out, so this log still holds verify POSTs and errors
-		// only.
+		// The challenge page's pixel, its other sub-resources (one GET
+		// each per page) and its traps (logged on their own line) are not
+		// a verify: left out, so this log still holds verify POSTs and
+		// errors only.
 		if sw.status >= 400 || (path == verifyPath && !isPixelRequest(r) && !isTrapRequest(r) && resRequestKind(r) < 0) {
 			ip := strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))
 			if ip == "" {
@@ -2696,7 +2695,6 @@ func challengeHTML() string {
     .btn:focus-visible{outline:3px solid #7aa2ff;outline-offset:2px}
     .btn:disabled{opacity:.6;cursor:default}
   </style>
-  <link rel="stylesheet" href="/__cfm_verify?c=1" />
 </head>
 <body>
   <div class="card">
@@ -3015,6 +3013,20 @@ func challengeHTML() string {
     // here would land in solve_ms and move the score's fast tell. A later
     // load or error (a confirm re-post) overwrites it.
     try { if (window.cfmPx && !HS.pxs) HS.pxs = 3; } catch (e) {}
+    // The resources (challenge_v2_resources.go): which of them this page
+    // saw requested at all (Resource Timing; a cache hit or a request still
+    // on its way counts), rsp bits css 1, bg 2, font 4. The daemon reads a
+    // missing fetch the page saw as unknown, never 0. No wait.
+    try {
+      var rs = 0, re = performance.getEntriesByType('resource');
+      for (var ri = 0; ri < re.length; ri++) {
+        var rn = String(re[ri].name || '');
+        if (rn.indexOf('/__cfm_verify?c=1') >= 0) rs |= 1;
+        if (rn.indexOf('/__cfm_verify?b=1') >= 0) rs |= 2;
+        if (rn.indexOf('/__cfm_verify?f=1') >= 0) rs |= 4;
+      }
+      HS.rsp = rs;
+    } catch (e) {}
     try { return JSON.stringify(HS); } catch (e) { return ""; }
   }
 
@@ -3259,6 +3271,7 @@ func challengeHTML() string {
   })();
 })();
 </script>
+  <link rel="stylesheet" href="/__cfm_verify?c=1" />
   %s
 </body>
 </html>`

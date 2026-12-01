@@ -25,9 +25,15 @@ func TestResourceBodies(t *testing.T) {
 		}
 	}
 	page := challengeHTML()
-	if !strings.Contains(page, `<link rel="stylesheet" href="/__cfm_verify?c=1" />`+"\n</head>") ||
+	link := `<link rel="stylesheet" href="/__cfm_verify?c=1" />`
+	// After the page script, never in <head>: a stylesheet before a script
+	// holds it (and the PoW, solve_ms) for a round trip.
+	if strings.Index(page, link) < strings.LastIndex(page, "</script>") || strings.Index(page, link) < strings.Index(page, "</head>") ||
 		!strings.Contains(page, `<div class="cfm-r" aria-hidden="true"`) || !strings.Contains(page, `<span class="cfm-f"`) {
-		t.Fatal("the page does not carry the resources")
+		t.Fatal("the page does not carry the resources after its script")
+	}
+	if !strings.Contains(page, "HS.rsp = rs;") {
+		t.Fatal("the page does not report the resources it saw requested")
 	}
 }
 
@@ -35,7 +41,7 @@ func TestServeResource(t *testing.T) {
 	resetResourcesForTest()
 	t.Cleanup(resetResourcesForTest)
 	for kind, key := range resQueryKeys {
-		r := pixelReq(http.MethodGet, "/__cfm_verify?"+key+"=1", "203.0.113.5", "c1")
+		r := pixelReq(http.MethodGet, "/__cfm_verify?"+key+"=1", "203.0.113.5", "c"+key)
 		if resRequestKind(r) != kind || isPixelRequest(r) || isTrapRequest(r) {
 			t.Fatalf("%s: routed as %d", key, resRequestKind(r))
 		}
@@ -52,10 +58,8 @@ func TestServeResource(t *testing.T) {
 			t.Fatalf("%s: not recorded", key)
 		}
 		for other := range resTrackers {
-			if other != kind {
-				if g, _ := resTrackers[other].fetched(k, ip, time.Now()); g && other > kind {
-					t.Fatalf("%s recorded under kind %d", key, other)
-				}
+			if g, _ := resTrackers[other].fetched(k, ip, time.Now()); g != (other == kind) {
+				t.Fatalf("%s: kind %d reads %v", key, other, g)
 			}
 		}
 	}
@@ -66,14 +70,18 @@ func TestServeResource(t *testing.T) {
 	// The shared limit: room for every kind of a page, then 429 and the
 	// client's misses read unknown in every kind.
 	resetResourcesForTest()
-	var last int
-	for i := 0; i <= pixelRateBurst*resKinds; i++ {
+	for i := 0; i < pixelRateBurst*resKinds; i++ {
 		rec := httptest.NewRecorder()
 		serveResource(rec, pixelReq(http.MethodGet, "/__cfm_verify?b=1", "203.0.113.9", ""), resBG)
-		last = rec.Code
+		if rec.Code != http.StatusOK {
+			t.Fatalf("request %d within the budget: %d", i+1, rec.Code)
+		}
 	}
-	if last != http.StatusTooManyRequests {
-		t.Fatalf("over the limit: %d", last)
+	rec := httptest.NewRecorder()
+	serveResource(rec, pixelReq(http.MethodGet, "/__cfm_verify?b=1", "203.0.113.9", ""), resBG)
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" ||
+		!strings.Contains(rec.Header().Get("Cache-Control"), "no-store") {
+		t.Fatalf("over the limit: %d", rec.Code)
 	}
 	var miss [16]byte
 	for i := range resTrackers {
@@ -97,16 +105,28 @@ func TestObserveResources(t *testing.T) {
 	if s.Res != "101" || !strings.HasSuffix(s.CorpusSuffix(), " res=101") {
 		t.Fatalf("res=%q suffix=%q", s.Res, s.CorpusSuffix())
 	}
-	// A page without the pixel report, or no key: no reading.
-	for _, c := range []ChallengeSolve{{HumanityScored: true, pxKey: k, pxClient: ip}, {HumanityScored: true, pxKey: k, pxClient: ip, pxKeyOK: true}} {
-		body := `{"v":1,"pxv":1}`
-		if c.pxKeyOK {
-			body = `{"v":1}`
-		}
-		c.observeResources(parseHumanityBody([]byte(body)), now)
-		if c.Res != "" {
-			t.Fatalf("res=%q without the report or the key", c.Res)
-		}
+	// A missing fetch the page saw requested (rsp) is unknown, never 0.
+	s = ChallengeSolve{HumanityScored: true, pxKey: k, pxClient: ip, pxKeyOK: true}
+	s.observeResources(parseHumanityBody([]byte(`{"v":1,"pxv":1,"rsp":2}`)), now)
+	if s.Res != "1-1" {
+		t.Fatalf("page saw the image: res=%q", s.Res)
+	}
+	if parseHumanityBody([]byte(`{"v":1,"rsp":8}`)).RSP != nil || parseHumanityBody([]byte(`{"v":1,"rsp":-1}`)).RSP != nil {
+		t.Fatal("an out-of-range rsp kept")
+	}
+	// No pixel report: no reading.
+	noReport := ChallengeSolve{HumanityScored: true, pxKey: k, pxClient: ip, pxKeyOK: true}
+	noReport.observeResources(parseHumanityBody([]byte(`{"v":1}`)), now)
+	// No key: no reading.
+	noKey := ChallengeSolve{HumanityScored: true, pxKey: k, pxClient: ip}
+	noKey.observeResources(sig, now)
+	if noReport.Res != "" || noKey.Res != "" {
+		t.Fatalf("res without the report (%q) or the key (%q)", noReport.Res, noKey.Res)
+	}
+	// On the reject line: last.
+	rj := ChallengeSolve{HumanityScored: true, Res: "011", V2Grain: "vhost"}
+	if !strings.HasSuffix(rj.RejectLine(), " res=011") {
+		t.Fatalf("reject line: %q", rj.RejectLine())
 	}
 	// The restart gate: misses read unknown, fetches still 1.
 	old := pixelSince
@@ -197,5 +217,43 @@ func TestVerify_ResourcesEndToEnd(t *testing.T) {
 		if g, _ := resTrackers[i].fetched(k, ip, time.Now()); !g {
 			t.Fatalf("kind %d not recorded through the handler", i)
 		}
+	}
+	s := ChallengeSolve{HumanityScored: true, pxKey: k, pxClient: ip, pxKeyOK: true}
+	s.observeCorpus(parseHumanityBody([]byte(`{"v":1,"pxv":1,"ptr":0,"tch":0,"key":0}`)), true, time.Now())
+	if !strings.HasSuffix(s.RejectLine(), " res=111") {
+		t.Fatalf("the line does not carry res=111: %q", s.RejectLine())
+	}
+}
+
+// A URL carrying several keys is read the same way by the daemon's routing
+// and by the engine's line matchers: the pixel first, then the resources in
+// res= order, then a trap.
+func TestBeaconKeyPrecedence(t *testing.T) {
+	route := func(uri string) string {
+		r := pixelReq(http.MethodGet, uri, "x", "")
+		switch {
+		case isPixelRequest(r):
+			return "pixel"
+		case resRequestKind(r) >= 0:
+			return "res" + resQueryKeys[resRequestKind(r)]
+		case isTrapRequest(r):
+			return "trap"
+		}
+		return ""
+	}
+	for uri, want := range map[string]string{
+		"/__cfm_verify?m=1&c=1": "pixel",
+		"/__cfm_verify?c=1&b=1": "resc",
+		"/__cfm_verify?b=1&c=1": "resc",
+		"/__cfm_verify?c=1&r=a": "resc",
+		"/__cfm_verify?r=a":     "trap",
+	} {
+		if got := route(uri); got != want {
+			t.Errorf("%s routed %s, want %s", uri, got, want)
+		}
+	}
+	if !isResourceLine("GET", "/__cfm_verify?b=1&c=1", 200, int64(len(resCSSBody))) ||
+		isResourceLine("GET", "/__cfm_verify?b=1&c=1", 200, int64(len(resPNG))) {
+		t.Fatal("the line matcher does not pick the routed kind")
 	}
 }

@@ -156,7 +156,7 @@ func TestTrapPageHTML(t *testing.T) {
 			t.Errorf("the page names its traps (%q)", word)
 		}
 	}
-	if i, j := strings.Index(page, "</script>\n  %s\n</body>"), strings.LastIndex(page, "</body>"); i < 0 || j < i {
+	if i, j := strings.LastIndex(page, "</script>"), strings.Index(page, "  %s\n</body>"); i < 0 || j < i {
 		t.Fatal("the trap block is not placed after the page script")
 	}
 	// The decoy shares neither the real button's element, class nor text,

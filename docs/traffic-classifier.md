@@ -1766,27 +1766,6 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       contention shows only once a box runs more browser instances than it
       has cores. The time includes the page's delivery, and a hidden tab
       (`hid:1`) is throttled: read it with both.
-    - `res=<css><bg><font>` (2026-12-01, `challenge_v2_resources.go`): three
-      more sub-resources of different KINDS next to the pixel. An external
-      stylesheet in `<head>` (`/__cfm_verify?c=1`) holding only a background
-      image (`?b=1`, a 1x1 PNG on a 1x1 element) and a web font (`?f=1`, used
-      by one invisible character; the answer is empty, so a browser logs a
-      font-decode line in its console, nothing visible). The page is styled
-      inline, so a blocked stylesheet changes nothing a person sees. One
-      character per kind: `1` this browser fetched it (keyed like the pixel:
-      `cfm_chal`, UA, client), `0` the tracker knows it did not, `-` unknown
-      (cap, budget, restart gate). Written only with the pixel's page report
-      (`pxv`) and a key. A browser fetches every kind; request interception
-      that blocks by type (image, stylesheet, font) or a byte-saving proxy
-      skips whole kinds; an ad blocker skips a tracking-looking image but not
-      a stylesheet or font: the pattern across kinds (with `px=`) is the
-      reading, never one kind. A `0` for the image or the font can be a race
-      (fetched after layout, a fast PoW may post first); the stylesheet comes
-      first. One shared per-client limit (room for every kind of a page; over
-      it a 429 and the client's misses read `-`); the edge's lines of the
-      daemon's own 200s are left out of the engine's counts like the pixel's
-      (`isResourceLine`), and out of the challenge access log. Rides last on
-      the solve and reject lines (after `would_confirm=`).
     - `hs_add=N hs_add_by=a+b` and `would_confirm=hw` (a one-week shadow
       from the 2026-11-30 reads, `challenge_v2_shadowscore.go`): decide
       nothing. `hs_add` is `hs` plus a small additive package of the
@@ -1808,6 +1787,37 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       click on a button) would have asked. It was 82 % of the c28caa00
       farm's no-input desktop solves on orion and ~5 % of Greek desktop
       no-input solves (`docs/abuse-defense-progress.md`).
+    - `res=<css><bg><font>` (2026-12-01, `challenge_v2_resources.go`): three
+      more sub-resources of different KINDS next to the pixel. An external
+      stylesheet linked at the END of the page, after its script
+      (`/__cfm_verify?c=1`; in `<head>` it would hold the script, the PoW and
+      `solve_ms` for a round trip), holding only a background image (`?b=1`,
+      a 1x1 PNG on a 1x1 element) and a web font (`?f=1`, used by one
+      invisible character; the answer is empty, so a browser logs a
+      font-decode error in its console, nothing visible). The page is styled
+      inline, so a blocked stylesheet changes nothing a person sees. One
+      character per kind: `1` this browser fetched it (keyed like the pixel:
+      `cfm_chal`, UA, client); `0` the tracker knows it did not AND the page
+      saw no request for it (`rsp`, the page's Resource Timing view, which
+      can only turn a `0` into `-`); `-` unknown (cap, budget, restart gate,
+      or a request the page saw that never reached the tracker: a cache or
+      CDN answering it, an IPv4/IPv6 split, still on its way). Written only
+      with the pixel's page report (`pxv`) and a key. A browser normally
+      fetches every kind; request interception that blocks by type (image,
+      stylesheet, font) or a byte-saving proxy skips whole kinds; an ad
+      blocker skips a tracking-looking image but rarely a stylesheet. Humans
+      skip fonts too (uBlock Origin's "block remote fonts", Safari's
+      Lockdown Mode, Firefox with document fonts off, Tor Browser's safer
+      levels), and fetch the pixel in only ~63–72 % of solves: the pattern
+      across kinds (with `px=`) is the reading, never one kind.
+      A `0` can still be a race the page had not seen yet (a resource not yet
+      requested when a fast PoW posts). One shared per-client limit (room for
+      every kind of a page; over it a 429 and the client's misses read `-`;
+      with the pixel's, up to 240 uncounted 200s per client per 15 s);
+      the edge's lines of the daemon's own 200s are left out of the engine's
+      counts like the pixel's (`isResourceLine`) and out of the challenge
+      access log. Last within the humanity suffix (after `would_confirm=`;
+      on the solved line the geo, `src=` and `scope=` fields follow).
 
   The page strings are re-bounded and charset-checked at the parse choke
   point. The verify body cap is 2 KB since then: the worst-case report with

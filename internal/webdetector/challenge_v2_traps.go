@@ -6,7 +6,6 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -205,12 +204,8 @@ func isTrapLine(method, uri string, status int, bytes int64) bool {
 	if method != http.MethodGet || status != http.StatusNoContent || bytes != 0 {
 		return false
 	}
-	path, q, ok := strings.Cut(uri, "?")
-	if !ok || path != verifyPath {
-		return false
-	}
-	v, _ := url.ParseQuery(q)
-	return v.Has(trapQueryKey)
+	v, ok := verifyURIQuery(uri)
+	return ok && v.Has(trapQueryKey)
 }
 
 // trapLine is the cfm.challenges.log line of a trap hit.

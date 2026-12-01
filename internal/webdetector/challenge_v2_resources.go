@@ -2,9 +2,7 @@ package webdetector
 
 import (
 	"net/http"
-	"net/url"
 	"strconv"
-	"strings"
 	"time"
 
 	"cfm/internal/firewall"
@@ -19,26 +17,33 @@ import (
 // blocker skips a tracking-looking image but not a stylesheet or a font. The
 // pattern across kinds is the reading, never one kind alone.
 //
-//   - css: an external stylesheet (/__cfm_verify?c=1, in <head>), holding
-//     only the two rules below: the page is styled inline, so a blocked
-//     stylesheet changes nothing a person sees;
+//   - css: an external stylesheet (/__cfm_verify?c=1), linked at the END of
+//     the body, after the page script: in <head> it would hold the script
+//     (and the PoW, solve_ms and the score's fast tell) for a round trip.
+//     It holds only the two rules below: the page is styled inline, so a
+//     blocked stylesheet changes nothing a person sees;
 //   - bg: a 1x1 PNG the stylesheet sets as a background image of a 1x1
 //     element (/__cfm_verify?b=1): fetched only when the stylesheet was
 //     applied and the element laid out;
 //   - font: a web font the stylesheet declares and one invisible character
 //     uses (/__cfm_verify?f=1): fetched only when text in it is laid out.
-//     The answer is an empty body, so a browser logs that it could not
-//     decode the font: a console line, nothing visible (the character falls
-//     back to a system font).
+//     The answer is an empty body, so a browser logs a font-decode error in
+//     its console, nothing visible (the character falls back to a system
+//     font).
 //
-// res=<css><bg><font> rides the solve and reject lines after the pixel's
-// readings, one character each: 1 the daemon saw this browser fetch it
-// (keyed like the pixel: cfm_chal, UA, client), 0 it knows it did not, -
-// unknown (the tracker's cap or budget, the restart gate, no key). It is
-// written only when the page reports the pixel (pxv), whose page carries the
-// resources too. A 0 can also be a race: the background image and the font
-// are fetched after layout and may still be on their way when a fast PoW
-// posts (the stylesheet is in <head>, so it comes first). Each kind has its
+// res=<css><bg><font> rides the solve and reject lines, last within the
+// humanity suffix (after would_confirm=; on the solved line the geo, src= and
+// scope= fields follow), one character each: 1 the daemon saw this browser
+// fetch it (keyed like the pixel: cfm_chal, UA, client), 0 it knows it did
+// not and the page saw no request for it either, - unknown (the tracker's
+// cap or budget, the restart gate, or a request the page saw that never
+// reached the tracker: a cache or CDN answering it, another address family,
+// still on its way). The page's view is rsp (Resource Timing): it can only
+// turn a 0 into -, never make a 1. It is written only when the page reports
+// the pixel (pxv), whose page carries the resources too. A 0 can still be a
+// race the page did not see yet (a resource not requested by the POST of a
+// fast PoW: the stylesheet comes after the script, the image and the font
+// after it). Each kind has its
 // own tracker (the pixel's type) and they share one per-client limit
 // (resRates, room for every kind of a page); over it a 429, and the
 // client's misses read unknown. The edge's lines of the daemon's own 200s
@@ -140,10 +145,14 @@ func (s *ChallengeSolve) observeResources(sig *humanitySignals, now time.Time) {
 	restartUnsure := now.Before(pixelSince.Add(pixelUnknownTTL()))
 	var b [resKinds]byte
 	for i := range resTrackers {
+		// The page saw this kind requested (rsp): a missing fetch is then
+		// unknown (a cache or CDN answered it, another address family, still
+		// on its way), never 0, as px reads a load the page saw.
+		pageSaw := sig.RSP != nil && *sig.RSP&(1<<i) != 0
 		switch got, known := resTrackers[i].fetched(s.pxKey, s.pxClient, now); {
 		case got:
 			b[i] = '1'
-		case known && !restartUnsure:
+		case known && !restartUnsure && !pageSaw:
 			b[i] = '0'
 		default:
 			b[i] = '-'
@@ -161,11 +170,10 @@ func isResourceLine(method, uri string, status int, bytes int64) bool {
 	if method != http.MethodGet || status != http.StatusOK {
 		return false
 	}
-	path, q, ok := strings.Cut(uri, "?")
-	if !ok || path != verifyPath {
+	v, ok := verifyURIQuery(uri)
+	if !ok {
 		return false
 	}
-	v, _ := url.ParseQuery(q)
 	for k, key := range resQueryKeys {
 		if v.Has(key) {
 			_, body := resBody(k)

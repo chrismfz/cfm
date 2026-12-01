@@ -247,6 +247,7 @@ week missed is a week lost on virgo and speedhost.
 | Farm passes with real browsers (2026-11-28, www.mathematica.gr: a DE residential pool, `c28caa00`, hs 0, no input) | `abuse_shadow` raw lines `signal=would_enter_under_attack` (S3) and `signal=post_solve` (Signal P: pages / distinct / assets / referer / lifetime after each solve); `ua_lag=` / `dev_nets=` on solve and reject lines; the confirm step's `v2_confirm` asks vs `v2_confirm=clicked` solves under `attack on` | #1852, #1853, Signal P PR | A visit shape (post_solve) plus `ua_lag` / `dev_nets` that separates farm solves from readers on several vhosts and reads → a pattern-based confirm trigger instead of the GR/CY audience. First `attack on` trial (5 vhosts, 3h): 497 asked, 3 clicked, no GR/CY asked |
 | Consistency readings (2026-11-28/29) | solve / reject lines: `ua_ch` (`none`, `engine_lie`), `tz_cc`, `lang_hdr`, `scr` / `scr_shape`, `cvh` / `cv_nets`, `cvw`, `fnt` / `fnt_os`; humans = GR/CY with real input | #1856, #1857 | A reading with ~0 human hits and a wide farm share, stable across reads → a tell candidate (still under D5b: never alone). Read 2026-11-29: `ua_ch=none` 0/110 humans, `lang_hdr=mismatch` 1/110 |
 | Pixel / voices / PoW rate (2026-11-29) | solve / reject lines: `px` (only on pages that carry the pixel) / `px_end`, `voices` / `voices_os`, `pow_khs`; humans = GR/CY with real input | #1859 | `px=0` / a `px_end=pending` or `error` share (read together: `error` is also an edge refusing the image) or `voices_os=mismatch` with ~0 human hits and a farm share, stable across reads → a confirm / per-IP trigger candidate (D5b: never alone) |
+| Shadow score, shadow confirm, traps, resources (2026-11-30/12-01) | solve / reject lines: `hs_add=` / `hs_add_by=`, `would_confirm=hw`, `res=` (css, bg, font: `1`/`0`/`-`); `cfm.challenges.log` `[challenge] trap=<kind> bound=<0|1>` lines; humans = GR/CY with real input | #1863, #1864, resources PR | `hs_add` with no human at or over 100 and `would_confirm=hw` with a small human share → the confirm-unification design; a trap kind with `bound=1` hits and none from humans → a named bot class; a `res=` pattern (e.g. `000` with `px` absent) with ~0 human hits → a tell candidate (D5b: never alone). Humans who block remote fonts (uBlock option, Lockdown Mode, Tor) read a font `0` |
 | `mac_sw` (+20) | `tells=` containing `mac_sw` by result; GR/CY with real input among its rejects | #1857 | Any GR/CY human rejected with it and no other opener → retune or the kill switch (`CHALLENGE_V2_HW_TELLS`) |
 
 ### Open items (waiting on time or data)
@@ -302,11 +303,12 @@ Kept here so a later session finds them; strike one when it is done or decided.
   - `would_v2` lives in the abuse_shadow log (`signal=humanity
     verdict=would_v2`), not in the challenges log.
   - `challenge.access.log` records only `/__cfm_verify` POSTs (and
-    errors); the page's pixel (`GET /__cfm_verify?m=1`, 2026-11-29) is
-    left out (a pixel refused with 429 is logged, as every status
-    >= 400). The edge's `access.cfm.log` does carry the pixel GETs (its
-    `$log_cfm` map matches the `/__cfm_verify` path): count verifies there
-    by `POST`.
+    errors); the page's pixel (`GET /__cfm_verify?m=1`, 2026-11-29), its
+    other sub-resources (`?c=1`, `?b=1`, `?f=1`) and its traps (`?r=`,
+    2026-12-01) are left out (one refused with 429 is logged, as every
+    status >= 400). The edge's `access.cfm.log` does carry those GETs (its
+    `$log_cfm` map matches the `/__cfm_verify` path: up to six lines per
+    challenge page now): count verifies there by `POST`.
   - `access.cfm.log` records challenged and blocked requests, not passes.
   - `post_resume_applied` is logged at INFO, below the edge's error_log
     level, so a replay is not countable.

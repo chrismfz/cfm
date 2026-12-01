@@ -254,6 +254,7 @@ type humanitySignals struct {
 	// is speechSynthesis.getVoices()'s count at POST time. Scored by NOTHING.
 	PXV *int `json:"pxv"`
 	PXS *int `json:"pxs"` // the image as the page saw it at the POST: 1 loaded, 2 error, 3 still pending
+	RSP *int `json:"rsp"` // the resources the page saw requested (Resource Timing): bits css 1, bg 2, font 4 (challenge_v2_resources.go)
 	VC  *int `json:"vc"`
 	VL  *int `json:"vl"` // 1 once the voices list finished loading (voiceschanged, or a non-empty list)
 }
@@ -1611,7 +1612,7 @@ func (s ChallengeSolve) signalMap() map[string]any {
 // readings " ua_lag=" / " dev_nets=", the consistency readings
 // " ua_ch= tz= tz_cc= lang= lang_hdr= scr= …", the pixel readings
 // " px= px_end= voices= voices_os= pow_khs=" and the shadow readings
-// " hs_add= hs_add_by= would_confirm=" (CorpusSuffix). Empty unless the scorer actually ran
+// " hs_add= hs_add_by= would_confirm=", and " res=" (CorpusSuffix). Empty unless the scorer actually ran
 // (HumanityScored), so a disabled rung leaves pre-Rung-1 log tooling an
 // unchanged line and an UNSCORED solve can never claim a score; " hs=-" when NO
 // payload arrived and nothing fired, so "scored clean" (hs=0) and "reported
@@ -1689,8 +1690,8 @@ func (s ChallengeSolve) WaiverMissSuffix() string {
 // missing from the very data used to tune the tells. The geo fields, then
 // v2_waiver_miss, then src=, then v2_via, then scope=, then the corpus
 // readings (ua_lag=, dev_nets=), the consistency readings (ua_ch= …),
-// the pixel readings (px= … pow_khs=) and the shadow readings (hs_add= …
-// would_confirm=), all from CorpusSuffix, ride at the END, so no field a
+// the pixel readings (px= … pow_khs=), the shadow readings (hs_add= …
+// would_confirm=) and res=, all from CorpusSuffix, ride at the END, so no field a
 // parser already reads moves.
 func (s ChallengeSolve) RejectLine() string {
 	via := ""
