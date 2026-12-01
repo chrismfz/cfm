@@ -53,6 +53,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
     decided by any of it; the proposed automatic Continue button is
     unchanged.
 
+### Changed
+- **The challenge page has a calmer, more familiar look** ("Running a
+  quick security check"), so visitors are not put off by it: the site's
+  name above the card, a short plain explanation, a "Verifying…" spinner,
+  and a footer with the `Ref` line (the site is now a link to it) and
+  "Performance and Security by CFM" (the product, never the company running
+  the node). Dark by default as before, light when the browser prefers it;
+  works on narrow phones and short landscape screens. Still one inline page:
+  no fonts, images or other outside requests. When verification gives up,
+  the spinner now stops instead of turning next to the message.
+
 ## 2026.12.01
 
 ### Added

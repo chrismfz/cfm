@@ -80,13 +80,21 @@ func TestLogVerifyRejectRef(t *testing.T) {
 func TestRefFooterHTML(t *testing.T) {
 	sig := pageSigFor("203.0.113.5", "c1")
 	at := time.Date(2026, 12, 1, 23, 40, 59, 0, time.FixedZone("EET", 2*3600))
-	h := refFooterHTML(sig, `shop.example.gr"><script>`, at)
+	h := refFooterHTML(sig, `shop.example.gr"><script>`, true, at)
 	want := `data-ref="` + sig[:refLen] + `"`
-	if !strings.Contains(h, want) || !strings.Contains(h, "Ref: "+sig[:refLen]+" · shop.example.gr&quot;&gt;&lt;script&gt; · 2026-12-01 21:40 UTC</div>") {
+	if !strings.Contains(h, want) || !strings.Contains(h, "Ref: <code>"+sig[:refLen]+"</code> · shop.example.gr&quot;&gt;&lt;script&gt; · 2026-12-01 21:40 UTC</p>") ||
+		strings.Contains(h, `href="https://shop`) {
 		t.Fatalf("footer %s", h)
 	}
-	if !strings.Contains(refFooterHTML(sig, "", at), "Ref: "+sig[:refLen]+" · - · ") {
+	if !strings.Contains(refFooterHTML(sig, "", true, at), "</code> · - · ") {
 		t.Fatal("an empty host is not rendered -")
+	}
+	if l := refFooterHTML(sig, "shop.example.gr", true, at); !strings.Contains(l, `· <a href="https://shop.example.gr/">shop.example.gr</a> ·`) ||
+		!strings.Contains(l, `Performance and Security by <a href="https://netalyx.com/" rel="noreferrer">CFM</a>`) {
+		t.Fatalf("the vhost link or the product line: %s", l)
+	}
+	if l := refFooterHTML(sig, "shop.example.gr", false, at); strings.Contains(l, `href="https://shop`) || !strings.Contains(l, "</code> · shop.example.gr · ") {
+		t.Fatalf("a panel-scope footer links the vhost: %s", l)
 	}
 	page := challengeHTML()
 	if !strings.Contains(page, "</div>\n  </div>\n  %s\n  <div class=\"cfm-r\"") || strings.Contains(h, "position:fixed") {
@@ -157,7 +165,7 @@ func TestVerify_RefRenderedPage(t *testing.T) {
 	}
 	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	m := regexp.MustCompile(`data-ref="([A-Za-z0-9_-]{8})"[^>]*>Ref: ([A-Za-z0-9_-]{8}) · ` + regexp.QuoteMeta(host) + ` · \d{4}-\d\d-\d\d \d\d:\d\d UTC</div>`).FindStringSubmatch(string(b))
+	m := regexp.MustCompile(`data-ref="([A-Za-z0-9_-]{8})"><hr><p>Ref: <code>([A-Za-z0-9_-]{8})</code> · <a href="https://` + regexp.QuoteMeta(host) + `/">` + regexp.QuoteMeta(host) + `</a> · \d{4}-\d\d-\d\d \d\d:\d\d UTC</p>`).FindStringSubmatch(string(b))
 	if m == nil || m[1] != m[2] {
 		t.Fatalf("no footer in the rendered page")
 	}
@@ -168,5 +176,19 @@ func TestVerify_RefRenderedPage(t *testing.T) {
 	defer capt.mu.Unlock()
 	if len(capt.solved) != 1 || capt.solved[0].Ref != m[1] || !strings.HasSuffix(capt.solved[0].SolvedLine(), " ref="+m[1]) {
 		t.Fatalf("the solve does not carry the footer's ref %s", m[1])
+	}
+}
+
+// Only a plain DNS name becomes the footer's link.
+func TestRefLinkHost(t *testing.T) {
+	for h, want := range map[string]bool{
+		"shop.example.gr": true, "xn--hxajbheg2az3al.gr": true, "a-b.c1.com": true,
+		"": false, "localhost": false, "203.0.113.5": false, "2001:db8::1": false,
+		"evil.com/x": false, "a@b.com": false, "a..b": false, "-a.com": false, "a-.com": false,
+		"Shop.Example.gr": false, "0x7f.0x1": false, "0177.0.0.1": false, "1.2.3.0x4": false, "ex.123": false, `x.gr"><script>`: false, "a.b c.com": false,
+	} {
+		if got := refLinkHost(h); got != want {
+			t.Errorf("refLinkHost(%q) = %v, want %v", h, got, want)
+		}
 	}
 }

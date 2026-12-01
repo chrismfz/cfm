@@ -2,6 +2,7 @@ package webdetector
 
 import (
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -99,16 +100,54 @@ func verifyRef(r *http.Request, ip string) string {
 	return ""
 }
 
-// refFooterHTML is the page's footer: the reference, the vhost (escaped;
-// "-" for none) and the minute it was served, in UTC. In the page's flow,
-// under the card (the body is a centred column), never fixed over it: on a
-// short viewport a fixed footer covered the Continue button. A long host
-// wraps instead of overflowing.
-func refFooterHTML(sig, host string, now time.Time) string {
+// refFooterHTML is the page's footer: a rule, then the reference, the vhost
+// (escaped; "-" for none) and the minute it was served, in UTC, then the
+// product line ("Performance and Security by CFM": the product, never the
+// company running the node, nor the node's name). The vhost is a link to
+// https://<vhost>/ only on a web-scope challenge (link: on a panel port the
+// site on 443 is not where the visitor was going) and only when it is a
+// plain DNS name (refLinkHost); any other
+// value (an IP literal, a stray character the Host header carried) stays
+// plain escaped text. In the page's flow, under the card (the body is a
+// centred column), never fixed over it: on a short viewport a fixed footer
+// covered the Continue button. A long host wraps instead of overflowing.
+// Styled by the page's own inline <style> (#cfm-ref), never the external
+// stylesheet.
+func refFooterHTML(sig, host string, link bool, now time.Time) string {
 	ref := pageRef(sig)
-	if host == "" {
-		host = "-"
+	where := "-"
+	if host != "" {
+		where = htmlEscape(host)
+		if link && refLinkHost(host) {
+			where = `<a href="https://` + host + `/">` + where + `</a>`
+		}
 	}
-	return `<div id="cfm-ref" data-ref="` + ref + `" style="margin-top:18px;max-width:92vw;text-align:center;font-size:12px;opacity:.55;overflow-wrap:anywhere">Ref: ` +
-		ref + ` · ` + htmlEscape(host) + ` · ` + now.UTC().Format("2006-01-02 15:04") + ` UTC</div>`
+	return `<footer id="cfm-ref" data-ref="` + ref + `"><hr><p>Ref: <code>` + ref + `</code> · ` +
+		where + ` · ` + now.UTC().Format("2006-01-02 15:04") + ` UTC</p>` +
+		`<p>Performance and Security by <a href="https://netalyx.com/" rel="noreferrer">CFM</a></p></footer>`
+}
+
+// refLinkHost reports a host the footer may link: a lower-case DNS name of
+// letters, digits, '-' and '.', with a dot, no empty label, no label
+// starting or ending with '-', and a last label (the TLD) that starts with
+// a letter. That last rule keeps every IP literal out, the forms a browser
+// reads as IPv4 too (203.0.113.5, 0x7f.0x1, 0177.0.0.1: a URL host whose
+// last label is a number is an IPv4 address).
+func refLinkHost(h string) bool {
+	if len(h) == 0 || len(h) > 253 || !strings.Contains(h, ".") {
+		return false
+	}
+	labels := strings.Split(h, ".")
+	for _, label := range labels {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			if c := label[i]; !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+				return false
+			}
+		}
+	}
+	tld := labels[len(labels)-1]
+	return tld[0] >= 'a' && tld[0] <= 'z'
 }
