@@ -51,8 +51,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (`[challenge] ip=…`), read up to their first client-chosen quoted value;
   a stray quote in a Host or path can neither forge nor hide one. The
   challenge solve, reject and confirm lines now percent-encode spaces and
-  quotes in `uri=` (the decoded `next`), so a path can no longer add a field
-  to the line. The dry-run and failed enforcements still count, as before.
+  quotes in `uri=` (the decoded `next`), and the counts split a line on ASCII
+  spaces only, so neither a path nor a Host (a no-break space included) can
+  add a field to the line. The dry-run and failed enforcements still count, as before.
 - **The log-only challenge readings added since 2026.11.30, reviewed
   together:**
   - `hs_add=` is no longer written for a solve that sent no humanity payload

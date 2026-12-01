@@ -1887,7 +1887,10 @@ var (
 // in an unquoted host or uri can neither hide nor forge one.
 // ok=false for a line that does not qualify.
 func classifyChallengeLine(ln string) (ip string, enforced, solved, ok bool) {
-	toks := strings.Fields(ln)
+	// Split on the ASCII separators the writers use, never on Unicode
+	// spaces: a no-break space a client put in a next or Host must stay
+	// inside its own token.
+	toks := strings.FieldsFunc(ln, func(r rune) bool { return r == ' ' || r == '\t' })
 	i := 0
 	for i < len(toks) && toks[i] != "[challenge]" {
 		i++
@@ -1915,7 +1918,8 @@ func classifyChallengeLine(ln string) (ip string, enforced, solved, ok bool) {
 
 // reQuotedValue is a token that opens one of the client-chosen quoted values
 // these lines carry (ua="…, next="…). Only those keys: a host written
-// unquoted cannot start such a token, and a uri cannot either, because every
+// unquoted cannot start such a token (nginx refuses ASCII spaces in Host and
+// the split ignores the others), and a uri cannot either, because every
 // writer percent-encodes its spaces and quotes (webdetector.LogURI).
 var reQuotedValue = regexp.MustCompile(`^(ua|next)="`)
 
