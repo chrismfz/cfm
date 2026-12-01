@@ -330,3 +330,80 @@ assert.strictEqual(cfmFontPending([{family: "other", status: "loading"}]), false
 		t.Fatalf("resource logic: %v\n%s", err, out)
 	}
 }
+
+// x: the same browser (cookie and UA) fetched a kind from another client,
+// the farm's per-request proxy rotation (2026-12-01); a fetch from the
+// verify's own client stays 1, a refresh moves the mark to the latest
+// fetcher, and x holds under the restart gate (a positive observation).
+func TestObserveResources_Elsewhere(t *testing.T) {
+	resetResourcesForTest()
+	t.Cleanup(resetResourcesForTest)
+	now := time.Now()
+	// The stylesheet through another exit, the image from the solver itself.
+	serveResource(httptest.NewRecorder(), pixelReq(http.MethodGet, "/__cfm_verify?c=1", "198.51.100.7", "c9"), resCSS)
+	serveResource(httptest.NewRecorder(), pixelReq(http.MethodGet, "/__cfm_verify?b=1", "203.0.113.5", "c9"), resBG)
+	verify := pixelReq(http.MethodPost, "/__cfm_verify", "203.0.113.5", "c9")
+	s := ChallengeSolve{HumanityScored: true}
+	s.pxKey, s.pxClient, s.pxKeyOK = pixelRequestKey(verify)
+	s.pxBrowser, s.pxBrowserOK = pixelBrowserKey(verify)
+	s.observeResources(parseHumanityBody([]byte(`{"v":1,"pxv":1,"rsw":0,"rsp":3}`)), now)
+	if s.Res != "x10" {
+		t.Fatalf("res=%q", s.Res)
+	}
+	// Another browser (cookie) on the same exit is not this browser.
+	other := pixelReq(http.MethodPost, "/__cfm_verify", "203.0.113.5", "c10")
+	o := ChallengeSolve{HumanityScored: true}
+	o.pxKey, o.pxClient, o.pxKeyOK = pixelRequestKey(other)
+	o.pxBrowser, o.pxBrowserOK = pixelBrowserKey(other)
+	o.observeResources(parseHumanityBody([]byte(`{"v":1,"pxv":1,"rsw":0,"rsp":1}`)), now)
+	if o.Res != "-00" {
+		t.Fatalf("other browser res=%q", o.Res)
+	}
+}
+
+func TestObserveResources_ElsewhereEdges(t *testing.T) {
+	resetResourcesForTest()
+	t.Cleanup(resetResourcesForTest)
+	now := time.Now()
+	verify := pixelReq(http.MethodPost, "/__cfm_verify", "203.0.113.5", "c11")
+	mk := func() ChallengeSolve {
+		s := ChallengeSolve{HumanityScored: true}
+		s.pxKey, s.pxClient, s.pxKeyOK = pixelRequestKey(verify)
+		s.pxBrowser, s.pxBrowserOK = pixelBrowserKey(verify)
+		return s
+	}
+	body := parseHumanityBody([]byte(`{"v":1,"pxv":1,"rsw":0,"rsp":7}`))
+	// Fetched from another client, then from its own: 1.
+	serveResource(httptest.NewRecorder(), pixelReq(http.MethodGet, "/__cfm_verify?c=1", "198.51.100.7", "c11"), resCSS)
+	serveResource(httptest.NewRecorder(), pixelReq(http.MethodGet, "/__cfm_verify?c=1", "203.0.113.5", "c11"), resCSS)
+	s := mk()
+	s.observeResources(body, now)
+	if s.Res[0] != '1' {
+		t.Fatalf("both clients: res=%q", s.Res)
+	}
+	// The browser mark follows the latest fetcher.
+	bk, _ := pixelBrowserKey(verify)
+	if ip, ok := resBrowsers[resCSS].fetchedBy(bk, now); !ok || ip != "203.0.113.5" {
+		t.Fatalf("browser mark at %q %v", ip, ok)
+	}
+	if resBrowsers[resCSS].perIP["198.51.100.7"] != 0 || resBrowsers[resCSS].perIP["203.0.113.5"] != 1 {
+		t.Fatalf("perIP %v", resBrowsers[resCSS].perIP)
+	}
+	// The image from elsewhere only, under the restart gate: still x.
+	serveResource(httptest.NewRecorder(), pixelReq(http.MethodGet, "/__cfm_verify?b=1", "198.51.100.8", "c11"), resBG)
+	old := pixelSince
+	pixelSince = now
+	t.Cleanup(func() { pixelSince = old })
+	s = mk()
+	s.observeResources(body, now.Add(time.Minute))
+	if s.Res[:2] != "1x" {
+		t.Fatalf("restart gate: res=%q", s.Res)
+	}
+	// No browser key: no x.
+	s = mk()
+	s.pxBrowserOK = false
+	s.observeResources(body, now.Add(time.Minute))
+	if s.Res[1] == 'x' {
+		t.Fatalf("no browser key: res=%q", s.Res)
+	}
+}

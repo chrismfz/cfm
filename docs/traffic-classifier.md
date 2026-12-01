@@ -1798,7 +1798,14 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       font-decode error in its console, nothing visible). The page is styled
       inline, so a blocked stylesheet changes nothing a person sees. One
       character per kind: `1` this browser fetched it (keyed like the pixel:
-      `cfm_chal`, UA, client); `0` the tracker knows it did not AND the page
+      `cfm_chal`, UA, client); `x` this browser (`cfm_chal` and UA) fetched it
+      from ANOTHER client (added 2026-12-01, the first hour of the deploy: the
+      c28caa00 farm fetched the stylesheet on orion through another proxy
+      exit with the same UA, from an address that made no other request, 15
+      such addresses in 4 minutes; a person whose page and stylesheet went
+      over another address family, or who changed network between the page
+      and the verify (Wi-Fi to cellular, a VPN, a load-balanced egress),
+      reads `x` too, so never alone); `0` the tracker knows it did not AND the page
       neither saw it complete (`rsp`, Resource Timing: a cache, service worker
       or CDN answer counts) nor could it still be on its way or not yet asked
       for (`rsw`: the stylesheet not loaded yet, or failed (a blocked

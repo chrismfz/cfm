@@ -439,6 +439,41 @@ watch them accumulate from the gateway. Contract:
   `abuse_shadow` aggregate (no `verdict=`): read it raw with `cfm_log_tail
   which=abuse_shadow grep="signal=post_solve"`. Code:
   `abuse_shadow_post_solve.go`.
+- [x] **Signal L (`cluster_suspect`, 2026-12-01), log-only.** A vhost's
+  device-shape cluster (host, TLS fingerprint, `hc`, `dm`, `dpr`) of web
+  solves, counted per tumbling hour from its first solve: written once
+  (`state=suspect`) when it has >= 20 distinct clients (an IPv6 client is its
+  /64), >= 90 % of its solves reported no input (ptr, tch and key all
+  reported 0) and a second signal (`why=`): >= 30 % of its solves carried a
+  shadow-score member other than `px_load_nofetch` (`hs_add_by=`; a CDN that
+  caches the pixel fires that one for every proxied visitor, and a proxied
+  solve has no fingerprint, so `fp=-` pools them), or >= 5 complete `post_solve` visits
+  that requested pages (a `partial=1` visit is never folded), with a mean
+  no-referer share over those pages >= 0.8, and half or more of the visits
+  that made any request gone by `last_s` <= 6. The second leg needs
+  `ABUSE_SHADOW_POST_SOLVE`; without it only `hs_add` qualifies a cluster.
+  A visit is folded into the window its solve fell in, so the closing line
+  (`state=closed`, `suspect=0|1`) is written once the window's visits are
+  in, 15 minutes after the hour ends. Only solves whose UA claims a desktop
+  are counted (the read's "person" was a mouse user, so phone visitors, who
+  solve without a touch, were never measured: phone farms are out of scope).
+  Passed and withheld solves only: a solve the ChallengeV2 gate rejects
+  publishes no event (the read counted reject rows too). A shape with
+  no `dm` (an iPhone population, which solves without a touch) is never
+  counted; `dev_nets_hi=` is reported but is no second signal on its own. A
+  no-input solve's `post_solve` line gets ` cluster=suspect` from the visit at
+  which its cluster qualifies; a solve with input never does (a cluster is a population: in the
+  2026-12-01 read the people with input inside flagged clusters all shared
+  the c28caa00 farm's coarse Chrome shape). Decides nothing; the fingerprint
+  in the key is a grouping label, never an enforcement key. Bounded: 4096
+  clusters open or closing, 64 per host (the shape is client-reported;
+  `note=dropped` past either), 64 clients kept per cluster (`ips=64+`), a host
+  over 253 characters not counted. A config reload (a config save, a tailed
+  log's rotation) drops the ledger: a cluster already written `state=suspect`
+  then gets no closed line. Knob `ABUSE_SHADOW_CLUSTER` (default on under the master).
+  Read it raw: `cfm_log_tail which=abuse_shadow grep="signal=cluster_suspect"`.
+  Code: `abuse_shadow_cluster.go`; the read: `docs/abuse-defense-progress.md`
+  (2026-12-01).
 - [ ] **I6** — promote whatever the data justifies to per-IP/subnet challenge.
   *(Frozen with the Track-1 shadow signals until the next Class-2 flood.)*
 - [ ] **I7** — smarter vhost-wide arm on concentration signals. *(Superseded

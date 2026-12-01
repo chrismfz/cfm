@@ -74,14 +74,19 @@ const (
 )
 
 type postSolveEntry struct {
-	at                         time.Time
-	fp, cc, grain              string
-	hs                         int
-	hsKnown                    bool
-	uaLag, devNets             int
-	uaLagKnown, devNetsKnown   bool
-	devNetsCapped              bool
-	confirmShadow              string
+	at                       time.Time
+	fp, cc, grain            string
+	hs                       int
+	hsKnown                  bool
+	uaLag, devNets           int
+	uaLagKnown, devNetsKnown bool
+	devNetsCapped            bool
+	confirmShadow            string
+	// clKey is the solve's Signal L cluster ("" when not counted there);
+	// noInput: ptr, tch and key all reported 0 (only such a solve's line
+	// carries cluster=suspect).
+	clKey                      string
+	noInput                    bool
 	reqs, pages, assets        int
 	refSame, refOther, refNone int
 	s4xx, s5xx, rechallenged   int
@@ -122,6 +127,8 @@ func (t *postSolveTracker) start(s ChallengeSolve, now time.Time) {
 		devNets: s.DevNets, devNetsKnown: s.DevNetsKnown, devNetsCapped: s.DevNetsCapped,
 		confirmShadow: s.V2ConfirmShadow,
 	}
+	e.clKey, _, _ = clusterKeyOf(s)
+	_, e.noInput, _ = s.solveInput()
 	if s.HumanityScored && !s.HumanityNoPayload {
 		e.hs, e.hsKnown = s.HumanityScore, true
 	}
@@ -228,12 +235,20 @@ func refHost(ref string) string {
 // due removes and returns the lines of every entry the access log has
 // carried past its window (complete), or that reached postSolveHardLimit
 // without that (partial=1), plus the dropped count since the last call.
-func (t *postSolveTracker) due(now time.Time) (lines []string, dropped int) {
+// With a Signal L ledger, each finished visit is folded into its cluster and
+// a no-input solve whose cluster is suspect gets cluster=suspect.
+func (t *postSolveTracker) due(now time.Time, cl *clusterLedger) (lines []string, dropped int) {
 	if t == nil {
 		return nil, 0
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	type doneT struct {
+		k        postSolveKeyT
+		e        *postSolveEntry
+		complete bool
+	}
+	var done []doneT
 	for k, e := range t.open {
 		end := e.at.Add(postSolveWindow)
 		complete := !t.hw.Before(end)
@@ -241,9 +256,20 @@ func (t *postSolveTracker) due(now time.Time) (lines []string, dropped int) {
 			continue
 		}
 		delete(t.open, k)
-		l := postSolveLine(k.host, k.ip, e)
-		if !complete {
+		done = append(done, doneT{k, e, complete})
+	}
+	// Every visit due now is folded before any is tagged, so which of them
+	// carry cluster=suspect does not depend on map order.
+	for _, d := range done {
+		cl.observeVisit(d.e.clKey, d.e, d.complete)
+	}
+	for _, d := range done {
+		l := postSolveLine(d.k.host, d.k.ip, d.e)
+		if !d.complete {
 			l += " partial=1"
+		}
+		if d.e.noInput && cl.suspect(d.e.clKey, d.e.at) {
+			l += " cluster=suspect"
 		}
 		lines = append(lines, l)
 	}
@@ -300,7 +326,11 @@ func (e *Engine) emitAbuseShadowPostSolve(now time.Time) {
 	if !e.cfg.AbuseShadow || !e.cfg.AbuseShadowPostSolve {
 		return
 	}
-	lines, dropped := e.postSolve.due(now)
+	var cl *clusterLedger
+	if e.cfg.AbuseShadowCluster {
+		cl = e.clusters
+	}
+	lines, dropped := e.postSolve.due(now, cl)
 	for _, l := range lines {
 		abuseShadowPostSolveLogf("%s", l)
 	}

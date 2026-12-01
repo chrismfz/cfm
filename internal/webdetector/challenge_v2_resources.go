@@ -34,8 +34,15 @@ import (
 // res=<css><bg><font> rides the solve and reject lines, last within the
 // humanity suffix (after would_confirm=; on the solved line the geo, src= and
 // scope= fields follow), one character each: 1 the daemon saw this browser
-// fetch it (keyed like the pixel: cfm_chal, UA, client), 0 it knows it did
-// not and the page neither saw it complete nor could it still be coming, -
+// fetch it (keyed like the pixel: cfm_chal, UA, client), x this browser
+// (cfm_chal and UA) fetched it from ANOTHER client (2026-12-01: the
+// c28caa00 farm fetched the stylesheet through another proxy exit, same UA,
+// an address that made no other request; a person whose page and stylesheet
+// went over another address family, or moved network between the page and
+// the verify (Wi-Fi to cellular, a VPN toggled, a load-balanced corporate or
+// privacy egress), reads x too, so never alone; x is undercounted at an exit
+// past the tracker's cap or budget), 0 it knows it
+// did not and the page neither saw it complete nor could it still be coming, -
 // unknown (the tracker's cap or budget, the restart gate, or a page-side
 // case: a cache, service worker or CDN answering it, another address
 // family, a request still on its way or not yet asked for). The page's view is rsp (the
@@ -66,8 +73,11 @@ const (
 // resQueryKeys are the kinds' neutral query keys, in res= order.
 var resQueryKeys = [resKinds]string{"c", "b", "f"}
 
-// resTrackers remember each kind's fetches (the pixel's tracker type).
-var resTrackers [resKinds]pixelTracker
+// resTrackers remember each kind's fetches (the pixel's tracker type);
+// resBrowsers the same fetches keyed on the browser alone (pixelBrowserKey),
+// with the client that made the latest, for res= x (doubling the trackers'
+// worst case: about 15-20 MB more at their budget).
+var resTrackers, resBrowsers [resKinds]pixelTracker
 
 // resRates is the resources' shared per-client limit: the pixel's window,
 // room for every kind of a page.
@@ -133,6 +143,9 @@ func serveResource(w http.ResponseWriter, r *http.Request, kind int) {
 	}
 	if k, ip, ok := pixelRequestKey(r); ok {
 		resTrackers[kind].mark(k, ip, now, pixelTTL())
+		if bk, ok := pixelBrowserKey(r); ok {
+			resBrowsers[kind].mark(bk, ip, now, pixelTTL())
+		}
 	}
 	ct, body := resBody(kind)
 	w.Header().Set("Content-Type", ct)
@@ -162,6 +175,8 @@ func (s *ChallengeSolve) observeResources(sig *humanitySignals, now time.Time) {
 		switch got, known := resTrackers[i].fetched(s.pxKey, s.pxClient, now); {
 		case got:
 			b[i] = '1'
+		case s.elsewhere(i, now):
+			b[i] = 'x'
 		case known && !restartUnsure && !pageSaw:
 			b[i] = '0'
 		default:
@@ -169,6 +184,16 @@ func (s *ChallengeSolve) observeResources(sig *humanitySignals, now time.Time) {
 		}
 	}
 	s.Res = string(b[:])
+}
+
+// elsewhere reports a live fetch of kind i by this browser from a client
+// other than the verify's.
+func (s *ChallengeSolve) elsewhere(i int, now time.Time) bool {
+	if !s.pxBrowserOK {
+		return false
+	}
+	ip, ok := resBrowsers[i].fetchedBy(s.pxBrowser, now)
+	return ok && ip != s.pxClient
 }
 
 // ResourcesSuffix renders " res=…" when known; "" for an unscored solve.
@@ -211,6 +236,7 @@ func isResourceLine(method, uri string, status int, bytes int64) bool {
 func resetResourcesForTest() {
 	for i := range resTrackers {
 		resTrackers[i].reset()
+		resBrowsers[i].reset()
 	}
 	resRates.reset()
 }

@@ -2377,6 +2377,9 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
         e.emitAbuseShadowOrigin403(now)
         // Signal P: one line per solve whose 5-minute window has passed.
         e.emitAbuseShadowPostSolve(now)
+        // Signal L: device-shape clusters of no-input solves (reads Signal
+        // P's finished visits, so it runs after it).
+        e.emitAbuseShadowCluster(now)
         // Fuses the three vhost signals above (facet/cost/dc) + rate-outliers into
         // a parallel shadow score and logs where it WOULD arm; reads their marks,
         // so it runs last. Log-only, never touches the live arm.

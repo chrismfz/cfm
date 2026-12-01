@@ -20,7 +20,38 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **Signal L (`signal=cluster_suspect`), log-only.** A new shadow line is
+  written when one device shape on a vhost solves the challenge with no input
+  from at least 20 clients in an hour. A device shape is the TLS fingerprint
+  plus the CPU-core, memory and pixel-ratio readings. "With no input" means
+  at least 90 % of the cluster's solves. A second signal is also required:
+  the shadow-score members, or farm-shaped visits after the solve (the
+  second needs `ABUSE_SHADOW_POST_SOLVE`).
+  - A no-input solve in such a cluster gets ` cluster=suspect` on its
+    `post_solve` line.
+  - A solve with input never gets it.
+  - Only solves whose UA claims a desktop, with a memory reading, are
+    counted; phones are not measured.
+  - It decides nothing.
+  - On by default under `ABUSE_SHADOW`; turn it off with
+    `ABUSE_SHADOW_CLUSTER = 0`.
+- **`res=` reads `x` for a resource the same browser fetched from another
+  address.** Each character stands for one of the challenge page's
+  sub-resources (stylesheet, image, font). In the first hour of the
+  2026.12.01 deploy, the c28caa00 farm fetched the stylesheet through
+  another proxy exit with the same User-Agent. Its solves read `-`
+  (unknown) instead of a sign of a per-request proxy rotation. A person
+  whose page and stylesheet went over another address family, or who
+  changed network between the page and the verify (Wi-Fi to cellular, a
+  VPN, a load-balanced egress), reads `x` too, so it is a reading, never a
+  tell on its own. Log-only.
+
+### Fixed
+- **The challenge counts in `cfm status` miscounted on nodes east of UTC.**
+  The "since service start" totals read the challenge log's local timestamps
+  as UTC. On an EET node they therefore also counted the two hours before
+  the restart: orion showed 207 solves where its log had 9.
 
 ## 2026.12.01
 

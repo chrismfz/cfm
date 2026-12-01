@@ -247,7 +247,7 @@ week missed is a week lost on virgo and speedhost.
 | Farm passes with real browsers (2026-11-28, www.mathematica.gr: a DE residential pool, `c28caa00`, hs 0, no input) | `abuse_shadow` raw lines `signal=would_enter_under_attack` (S3) and `signal=post_solve` (Signal P: pages / distinct / assets / referer / lifetime after each solve); `ua_lag=` / `dev_nets=` on solve and reject lines; the confirm step's `v2_confirm` asks vs `v2_confirm=clicked` solves under `attack on` | #1852, #1853, Signal P PR | A visit shape (post_solve) plus `ua_lag` / `dev_nets` that separates farm solves from readers on several vhosts and reads → a pattern-based confirm trigger instead of the GR/CY audience. First `attack on` trial (5 vhosts, 3h): 497 asked, 3 clicked, no GR/CY asked |
 | Consistency readings (2026-11-28/29) | solve / reject lines: `ua_ch` (`none`, `engine_lie`), `tz_cc`, `lang_hdr`, `scr` / `scr_shape`, `cvh` / `cv_nets`, `cvw`, `fnt` / `fnt_os`; humans = GR/CY with real input | #1856, #1857 | A reading with ~0 human hits and a wide farm share, stable across reads → a tell candidate (still under D5b: never alone). Read 2026-11-29: `ua_ch=none` 0/110 humans, `lang_hdr=mismatch` 1/110 |
 | Pixel / voices / PoW rate (2026-11-29) | solve / reject lines: `px` (only on pages that carry the pixel) / `px_end`, `voices` / `voices_os`, `pow_khs`; humans = GR/CY with real input | #1859 | `px=0` / a `px_end=pending` or `error` share (read together: `error` is also an edge refusing the image) or `voices_os=mismatch` with ~0 human hits and a farm share, stable across reads → a confirm / per-IP trigger candidate (D5b: never alone) |
-| Shadow score, shadow confirm, traps, resources (2026-11-30/12-01) | solve / reject lines: `hs_add=` / `hs_add_by=`, `would_confirm=hw`, `res=` (css, bg, font: `1`/`0`/`-`); `cfm.challenges.log` `[challenge] trap=<kind> bound=<0|1>` lines; humans = GR/CY with real input | #1863, #1864, resources PR | `hs_add` with no human at or over 100 and `would_confirm=hw` with a small human share → the confirm-unification design; a trap kind with `bound=1` hits and none from humans → a named bot class; a `res=` pattern (e.g. `000` with `px` absent) with ~0 human hits → a tell candidate (D5b: never alone). Humans who block remote fonts read a font `0` (a blocked request: the uBlock option) or `-` (a browser that never loads document fonts: Lockdown Mode, Tor safer levels) |
+| Shadow score, shadow confirm, traps, resources (2026-11-30/12-01) | solve / reject lines: `hs_add=` / `hs_add_by=`, `would_confirm=hw`, `res=` (css, bg, font: `1`/`x`/`0`/`-`; `x` = the same browser fetched it from another client: a farm's per-request proxy rotation, or a person's address-family or network change, so never alone); `cfm.challenges.log` `[challenge] trap=<kind> bound=<0|1>` lines; humans = GR/CY with real input | #1863, #1864, resources PR | `hs_add` with no human at or over 100 and `would_confirm=hw` with a small human share → the confirm-unification design; a trap kind with `bound=1` hits and none from humans → a named bot class; a `res=` pattern (e.g. `000` with `px` absent) with ~0 human hits → a tell candidate (D5b: never alone). Humans who block remote fonts read a font `0` (a blocked request: the uBlock option) or `-` (a browser that never loads document fonts: Lockdown Mode, Tor safer levels) |
 | `mac_sw` (+20) | `tells=` containing `mac_sw` by result; GR/CY with real input among its rejects | #1857 | Any GR/CY human rejected with it and no other opener → retune or the kill switch (`CHALLENGE_V2_HW_TELLS`) |
 
 ### Open items (waiting on time or data)
@@ -258,7 +258,7 @@ Kept here so a later session finds them; strike one when it is done or decided.
 - **`CHALLENGE_V2_CONFIRM=auto` from S3**: after the 2026-12-01 read (master plan, "Decisions 2026-11-28/29").
 - **Key-only as input**: shadow until a normal-traffic read shows `v2_confirm_shadow=key_only` farm-only.
 - **v1 retirement**: its own PR, after `CHALLENGE_V2_ALL`'s week of data.
-- **Cluster ledger shadow**: design after the 2026-12-01 read; a doctrine decision on the fingerprint invariant before any enforcement.
+- **Cluster ledger shadow**: built as Signal L (`signal=cluster_suspect`, log-only, 2026-12-01 read below); a doctrine decision on the fingerprint invariant before any enforcement. Next read: a week of `cluster_suspect` lines against the solves with input in the same shapes.
 - **PR C**: remove the grain / mark / note / tier-pin machinery `v2=all` made redundant, after ~a week of `v2=all` data and the fleet check of CLAUDE.md §9.
 - **`verify_fcrdns` on a vhost-wide challenge**: a `ptr=… verify_fcrdns=1` exclude rule never lifts one at the edge (`MatchNoDNS` skips it). The goodbot registry covers Google / Bing / Meta; ahrefs, semrush and googlezip.net are covered only on per-IP challenges. Decide when a vhost challenge first hits one.
 - **Inline PTR in the per-IP emits' `isExcluded`** (closed draft chrismfz/cfm#1818): bounded-budget design ready; reopen only if `webdetector run timeout` returns with that stack (0 since #1813).
@@ -325,6 +325,43 @@ Kept here so a later session finds them; strike one when it is done or decided.
   `hc` before calling a reject human.
 
 ## 6. Entries
+
+### 2026-12-01 — cluster read (7 nodes, 2026-11-28 onwards)
+
+- **Data:** 179,155 web solves. Of these, 168,193 came from the known farm fps
+  (c28caa00, 95070673, 9e4a75d5). 794 had real input (ptr >= 5, mv >= 100);
+  the second pass, about an hour later, counted 799.
+  - The code's own input test (`with_input`, the `cluster=suspect` guard) is
+    any ptr, tch or key above 0. That is stricter than this read's real-input
+    test, so it is safe, but its counts do not compare one to one.
+- **Volume alone does not separate.** Key: host | tls_fp | hc | dm | dpr.
+  Cluster rule: >= 20 IPs and >= 90 % of solves with no input.
+  - It catches 161,132 solves (155,215 farm).
+  - It also catches 37 of the 794 people with real input.
+  - Raising it to >= 50 IPs and >= 95 % leaves 31 people inside.
+  - Most of those 37 sit in the iPhone shape (1f24b650, hc 4, no dm, dpr 3).
+    The iPhone fleet is one shape, and a phone solve needs no touch.
+- **With dm required and a second signal:** 146,013 solves flagged, 143,295 of
+  them farm.
+  - People with real input inside: 25 of 799. All 25 share the c28caa00 farm's
+    coarse Chrome shape, so a cluster flag must never name a solve that had
+    input.
+  - People with input in flagged clusters, per second signal: hs_add share
+    >= 0.3: 0. dev_nets >= 5: 16. post_solve: 14.
+  - Non-farm clusters it catches, all with 0 people inside: eranistis.net (974
+    IPs), anastasiadi.gr (137), inoxweb.gr (60), olicatessen.gr (57),
+    tophair.gr (42), ekalogeropoulos.gr (21).
+  - mirego.gr (127 IPs) was flagged by dev_nets 8-13 alone, but its visits
+    look like people's (last_s 7-33 s, ref_none 0.2-0.3). So dev_nets is not
+    a second signal on its own.
+- **Single readings:**
+  - dev_nets: people at most 1-4 on every node. Farms at a median of 27-64 on
+    orion, rigel and titan, but 1-2 on the small nodes.
+  - post_solve last_s medians (farm / people): orion 4 / 17, rigel 1 / 105,
+    qualityweb 5 / 6, virgo 2 / 4. They overlap.
+  - ua_lag has too few samples to read.
+- **Built:** Signal L (`signal=cluster_suspect`), log-only:
+  `docs/webdetector-refactor.md`, "Signal L".
 
 ### 2026-11-30 — Monday reads (scorer simulation, network context, the c28caa00 farm)
 

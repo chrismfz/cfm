@@ -765,6 +765,7 @@ func init() {
 			AbuseShadowOrigin403:       kvBool(kv, "ABUSE_SHADOW_ORIGIN403", true),
 			AbuseShadowOrigin403PerMin: kvInt(kv, "ABUSE_SHADOW_ORIGIN403_PER_MIN", 0),
 			AbuseShadowPostSolve:         kvBool(kv, "ABUSE_SHADOW_POST_SOLVE", true),
+			AbuseShadowCluster:           kvBool(kv, "ABUSE_SHADOW_CLUSTER", true),
 
 			// Optional uniqIP-based vhost auto mode
 			ChallengeSuspiciousUniqIP:    kvBool(kv, "CHALLENGE_SUSPICIOUS_VHOST_UNIQIP", false),
@@ -1098,6 +1099,10 @@ func init() {
 			// Signal P (post_solve): what each solving client does next. Solved
 			// events only: a withheld solve got no clearance to use.
 			webdet.SubscribeChallengeSolveEvents(engine.RecordPostSolve)
+			// Signal L (cluster_suspect): device-shape clusters, solved and
+			// withheld solves both (a farm's pre-solves are its shape too).
+			webdet.SubscribeChallengeSolveEvents(engine.RecordClusterSolve)
+			webdet.SubscribeChallengeWithheldEvents(engine.RecordClusterSolve)
 		}
 
 		// Persist ClamAV scan events (infections) into the webdetector history
