@@ -21,6 +21,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Changed
+- **WAF rule 612 (a "browser" with no Sec-Fetch and no Accept-Language) logs
+  one line per IP and tag an hour**, not one a minute. It wrote ~375 000
+  `cfm.waf.log` lines and history rows a week on 8 nodes, from ~15 000 IPs
+  coming back every few minutes. It stays: on 4 nodes its top clients (a
+  comment spammer, scrapers) were caught by no other rule.
+- **WAF rule 530 tags self-declared crawlers only.** The browser-UA tags
+  (`NO_REFERER`, `XSITE`) were measurement only, with no action to follow
+  (shoppers from an ad or an email are among them); they are gone. The
+  crawler 301 without `add-to-cart` is unchanged.
 - **`attack on` now shows the confirm step's Continue button to everyone with
   no input, Greece and Cyprus included.** Under an operator's override the
   country plays no part any more: farms solve from Greek residential

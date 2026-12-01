@@ -1344,10 +1344,11 @@ add-to-cart flood pattern": 7 082 addresses in two days on earth), which
 per-IP counting never sees. ~37 h of backend time a day on mars.
 
 **Matches** a `GET` / `HEAD` with `add-to-cart` in the query (name read as PHP
-reads it, case-sensitive) and a value holding a digit. Tags: `CRAWLER` (a
-self-declared bot UA); `NO_REFERER` (not a self-declared bot, no Referer, no
-same-site Fetch Metadata); `XSITE` (a browser UA with another site's Referer,
-possibly a person).
+reads it, case-sensitive) and a value holding a digit, from a self-declared
+bot UA: tag `CRAWLER`. Until 2026-12-01 a browser UA was tagged too
+(`NO_REFERER`: no Referer, no same-site Fetch Metadata; `XSITE`: another
+site's Referer). Those tags were measurement only, with no action planned
+(shoppers from an ad or an email are among them), so they were dropped.
 
 **Stands down** for a shopper's click (a same-site Referer, or `Sec-Fetch-Site`
 same-origin / same-site) and for a WooCommerce session or WordPress login
@@ -1362,9 +1363,9 @@ Referer or the cookie name is not counted. Acceptable for a cost signal, and
 why no tag may key enforcement by itself. Bypass-list crawlers skip the WAF at
 Step 0 and are not measured.
 
-**Order.** Runs after every other rule, 612 included (its residential clients
-are 612's population; ahead of it 530 took their headline and push). Count
-530 from the headline and from `also_rule_ids`. **Push window:** the tag stays
+**Order.** Runs after every other rule, 612 included (placed there while it
+still tagged browser UAs, 612's population). With `CRAWLER` only, the two no
+longer meet: 612 skips declared crawlers. **Push window:** the tag stays
 in the push key and the window is an hour (`PUSH_COOLDOWN_FAMILY`, logonly
 tier only): at ~1 request per IP per minute a 60 s window pushed ~80 k history
 rows a day on mars. The burn-in counts clients per hour, not requests.
@@ -1394,8 +1395,7 @@ in the access log). The redirect:
   fields as sent, and sends a path with leading slashes collapsed (`//x/`
   would be another site's URL).
 
-`NO_REFERER` and `XSITE` stay logonly: real shoppers from ad campaigns may be
-among them. `wc_cart_crawl_redirect = false` in `cfm_waf_config.lua` turns
+`wc_cart_crawl_redirect = false` in `cfm_waf_config.lua` turns
 the redirect off (next edge reload). No family block rule is planned, so
 `waf_security` never arms the family.
 

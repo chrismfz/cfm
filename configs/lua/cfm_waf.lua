@@ -122,7 +122,7 @@ local CFG = {
                                          -- rollout: start this rule in "logonly" to baseline HEAD noise,
                                          -- then promote to "challenge" after validating logs.
   rule_wp_admin_cross_screen = "logonly", -- rule 503: a logged-in WordPress privileged action (the user screens incl. users.php's GET role change, update.php upload-plugin/upload-theme, plugin activation, the admin-ajax file editor and plugin install/activate, REST writes to /wp/v2/users and /wp/v2/plugins) that did not come from its own form: a same-host Referer from another screen or the front end, Fetch Metadata of a script (fetch/XHR, iframe), cross-site, or a navigation no click started; and a GET of a nonce-bearing screen by fetch/XHR or into an iframe. The stored-XSS kill chain of tophair.gr (2026-10-06): the order screen's script created an administrator and uploaded a backdoor plugin from staff's own browser. Logonly through burn-in; the IP is the victim's, so a block promotion must hold the autoblock (HoldAutoblock).
-  rule_wc_cart_get_crawl  = "logonly", -- rule 530: a GET/HEAD with add-to-cart=<id> (WooCommerce adds to the cart and writes a session for it) from a crawler UA, or from a browser UA with no same-site Referer / Fetch Metadata and no WooCommerce session or login cookie (tags CRAWLER / NO_REFERER / XSITE). ~265k a day on six nodes (2026-11-17), mostly meta-externalagent; every tag is client-authored, so no ban and no block: since 2026-11-24 the CRAWLER tag gets cfm.lua's 301 without add-to-cart (wc_cart_crawl_redirect below), the other tags stay measurement only.
+  rule_wc_cart_get_crawl  = "logonly", -- rule 530: a GET/HEAD with add-to-cart=<id> (WooCommerce adds to the cart and writes a session for it) from a self-declared crawler UA with no same-site Referer / Fetch Metadata and no WooCommerce session or login cookie (tag CRAWLER). ~265k a day on six nodes (2026-11-17), mostly meta-externalagent; client-authored, so no ban and no block: since 2026-11-24 it gets cfm.lua's 301 without add-to-cart (wc_cart_crawl_redirect below). The browser-UA tags (NO_REFERER / XSITE, measurement only) were dropped 2026-12-01.
   -- Rule 530's CRAWLER tag (a declared crawler UA) answered with a 301 to the
   -- same URL without add-to-cart, so the shop writes no session and cart for
   -- it (cfm.lua, after the WAF; the hit is still logged and pushed as
@@ -3311,8 +3311,7 @@ local PUSH_KEY_KEEPS_TAG = {
   -- logged only the first. Logonly, a fixed set of legs: a flood of one leg
   -- still collapses to one push per window.
   WAF_ADMIN_XSCREEN = true,
-  -- Rule 530's tag is the client class (CRAWLER / NO_REFERER / XSITE), the
-  -- split its burn-in is read by. Logonly, three tags.
+  -- Rule 530's tag is the client class (CRAWLER only since 2026-12-01).
   WAF_CART_CRAWL = true,
 }
 
@@ -3324,8 +3323,14 @@ local PUSH_KEY_KEEPS_TAG = {
 -- population, and drops most of the volume. Applied to the logonly tier only:
 -- an operator who promotes the rule gets the normal window, or its ban and
 -- rung mark would lapse while the client kept hitting.
+-- Rule 612 the same (2026-12-01): ~375 k lines a week on 8 nodes from ~15 k
+-- IPs, the same address back every few minutes (a scraper walking a forum
+-- ~50 times an hour, a comment spammer, an uptime poller). Nothing reads the
+-- per-hit rows (the challenge-score seed it was built for was dropped
+-- 2026-09-29); an hour per (ip, tag) keeps which clients and which tag.
 local PUSH_COOLDOWN_FAMILY = {
   WAF_CART_CRAWL = 3600,
+  WAF_FETCH_METADATA = 3600,
 }
 
 -- also_rule_ids: the distinct waf_rule_ids in a check()'s `hits` other than
@@ -3383,10 +3388,10 @@ function _M.should_push(shdict, ip, reason, action, rule_id)
     -- Families whose tags are a FIXED, small set of categories that are meant to
     -- be compared against each other (not a volatile per-hit score/tag) keep the
     -- tag in the key: WAF_FETCH_METADATA's NO_FETCH_META_NO_ACCEPT_LANG vs
-    -- NO_FETCH_META_IN_APP (and NO_FETCH_META_GFE) are populations whose per-tag counts decide the
-    -- in-app challenge-score weight, and they share CGNAT mobile IPs — a
-    -- family-keyed window would drop whichever tag fires second per IP per
-    -- minute and bias exactly that comparison. Safe here because the family is
+    -- NO_FETCH_META_IN_APP (and NO_FETCH_META_GFE) are populations read apart
+    -- (the in-app pool is a real person's), and they share CGNAT mobile IPs — a
+    -- family-keyed window would drop whichever tag fires second per IP in the
+    -- window and bias exactly that comparison. Safe here because the family is
     -- logonly-only (no block rule, no autoblock feed) and has three tags, so a
     -- per-IP flood still collapses to at most three pushes per window.
     key_reason = (reason and reason:match("^[^:]+:[^:]+")) or fam
