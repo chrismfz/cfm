@@ -766,6 +766,7 @@ func init() {
 			AbuseShadowOrigin403PerMin: kvInt(kv, "ABUSE_SHADOW_ORIGIN403_PER_MIN", 0),
 			AbuseShadowPostSolve:         kvBool(kv, "ABUSE_SHADOW_POST_SOLVE", true),
 			AbuseShadowCluster:           kvBool(kv, "ABUSE_SHADOW_CLUSTER", true),
+			AbuseShadowRefJoin:           kvBool(kv, "ABUSE_SHADOW_REF_JOIN", true),
 
 			// Optional uniqIP-based vhost auto mode
 			ChallengeSuspiciousUniqIP:    kvBool(kv, "CHALLENGE_SUSPICIOUS_VHOST_UNIQIP", false),

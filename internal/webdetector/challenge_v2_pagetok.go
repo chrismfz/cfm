@@ -309,6 +309,7 @@ func notePageResource(r *http.Request, kind int, addr string, now time.Time) (p 
 	client := ipkey.Client(addr)
 	if hasP {
 		resPages[kind].mark(resPageTrackKey(p), client, now, pixelTTL())
+		refJoins.noteFetch(p, kind, addr, now)
 	}
 	why := resOrphanWhy(r, addr, p, hasP)
 	if why == "" {
@@ -365,4 +366,5 @@ func resetPageResourcesForTest() {
 	}
 	resOrphans.reset()
 	resOrphanLogOnce.resetForTest()
+	refJoins.reset()
 }

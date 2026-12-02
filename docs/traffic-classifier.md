@@ -1892,6 +1892,23 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       `X-CFM-Ref` header, else the cookie's own signature), `trap=` and
       `res_orphan=` lines. It labels and never authenticates (a client can
       send any well-formed one); log lines only.
+    - `signal=ref_join` (2026-12-02, `challenge_v2_refjoin.go`,
+      `cfm.abuse_shadow.log`, knob `ABUSE_SHADOW_REF_JOIN`): one line per
+      web verify whose page's stylesheet, image or font was fetched with
+      that page's signature from ANOTHER network, before or after the
+      verify (within 3 minutes). Another network = another /24 (IPv4) or
+      /48 (IPv6) AND another ASN when both are known; with either unknown,
+      another /16 (IPv4) or /32 (IPv6) as well. A NAT pool or a
+      load-balanced egress inside one network or one ASN never joins (the
+      2026-12-02 Syzefxis case), and another address family never does.
+      Fields: host, ref, ip, asn, fp, input (trusted input as the confirm
+      step reads it), result (solved / v2_reject), away_ip, away_asn,
+      kind, lag_ms (the fetch minus the verify; negative: before), and
+      dropped= when the 65 536-signature ledger was full. Why: the
+      c28caa00 farm on mail.mathematica.gr verified first and fetched the
+      stylesheet through another exit about a second later, so `res_pg=`
+      at the verify read `---`. Log-only; a member of nothing until a read
+      says so.
     - `res_pg=<css><bg><font>` and `res_orphan=` (2026-12-01, N1 and N2 of
       the master plan's queue, `challenge_v2_pagetok.go`). The stylesheet
       link carries the page's signature (`?c=1&p=<sig>`, the traps'

@@ -297,6 +297,7 @@ func (s *ChallengeSolve) observeCorpus(sig *humanitySignals, passed bool, now ti
 	s.observeConsistency(sig, now)
 	s.observePixelVoicesPow(sig, now)
 	s.observeResources(sig, now)
+	refJoins.noteSolve(*s, hasTrustedInput(sig), passed, now)
 	s.observeShadowScore(sig, passed)
 	s.V2Clk = clickReading(sig)
 	s.UALag, s.UALagKnown = chromeCurrent.lag(s.UAMajor)

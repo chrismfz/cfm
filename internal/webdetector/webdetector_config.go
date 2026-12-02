@@ -294,6 +294,11 @@ type Config struct {
 	// Default on under the AbuseShadow master.
 	AbuseShadowCluster bool // ABUSE_SHADOW_CLUSTER
 
+	// The ref join (signal=ref_join, challenge_v2_refjoin.go): LOG-ONLY
+	// lines for a solve whose page's resources came, with its signature,
+	// from another network. Default on under the AbuseShadow master.
+	AbuseShadowRefJoin bool // ABUSE_SHADOW_REF_JOIN
+
 	// Optional: volume-based (uniqIP) auto under-attack mode with hysteresis.
 	// Useful for sophisticated crawlers that avoid errors but spray many unique IPs.
 	ChallengeSuspiciousUniqIP    bool // CHALLENGE_SUSPICIOUS_VHOST_UNIQIP (1/0)

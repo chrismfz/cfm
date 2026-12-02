@@ -1195,6 +1195,24 @@ Shadow first, as always.
     the operator-armed fingerprint policy and readings, never an automatic
     decision on its own.
 
+- [ ] **N4 — Bind the page token to the client's network, not its exact
+      address** (/24 for IPv4, /64 for IPv6, as `ipkey.Client` reads it).
+  - **Why:** a corporate or public-sector NAT pool changes the address per
+    connection. On 2026-12-02 several office PCs behind AS35506 (Syzefxis)
+    took 7 `bad_token` verify rejects in 5 minutes on olicatessen.gr: each
+    is a retry for a person, and the same happens behind any large egress.
+  - **Care:** the token binds IP, UA and `cfm_chal`; a wider network
+    binding weakens a replay across addresses inside that network. Needs
+    its own design and an adversarial review; the PoW bind and the
+    confirm token stay as they are unless the design says otherwise.
+- [x] **N5 — The ref join** (`signal=ref_join`, 2026-12-02, shadow): a
+      solve whose page's resources were fetched, with its signature, from
+      another network (another /24 and another ASN), before or after the
+      verify. Built after the 2026-12-02 read (516 joins on
+      mail.mathematica.gr in one night, one person on a NAT pool inside one
+      /24, which the network rule excludes). Becomes a `would_ask` member
+      only after a read of its own.
+
 **Queued 2026-12-01 (operator): R — IP Reputation & Signals.** A per-IP
 history and a decaying score in cfm-web, next to the blocklist and not a
 blocklist (AbuseIPDB's model, fed only by our nodes). Design:
