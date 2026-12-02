@@ -2,6 +2,7 @@ package clam
 
 import (
 	"bufio"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -268,6 +269,16 @@ func TestIsArchiveFileBoundaryTricks(t *testing.T) {
 		"after the close":   filePart("b", "a.jpg", jpeg) + "--b--\r\n" + filePart("b", "a.zip", zip) + "--b--\r\n",
 		"LF-only headers":   "--b\nContent-Disposition: form-data; name=\"f\"; filename=\"a.zip\"\n\n" + zip + "\n--b--\n",
 	}
+	// PHP reads header lines through a 5120-byte buffer: a header line of
+	// exactly 5120 bytes (or a multiple) then "\n" or "\r\n" ends the
+	// headers on ONE LF (second review, checked against PHP 8.3.6).
+	for _, n := range []int{5120, 10240} {
+		for _, eol := range []string{"\n", "\r\n"} {
+			cd := "Content-Disposition: form-data; name=\"f\"; filename=\"a.zip\"; x=\""
+			line := cd + strings.Repeat("A", n-len(cd)-1) + "\""
+			cases[fmt.Sprintf("%d-byte header line + %q", n, eol)] = "--XyZ\r\n" + line + eol + zip + "\r\n--XyZ--\r\n"
+		}
+	}
 	dir := t.TempDir()
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -287,7 +298,7 @@ func TestIsArchiveFileBoundaryTricks(t *testing.T) {
 func TestIsArchiveFileMagicAcrossChunks(t *testing.T) {
 	head := "--b\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.zip\"\r\n"
 	for _, shift := range []int{-10, -6, -3, -2, -1, 0, 1, 2, 5} {
-		pad := 64<<10 - len(head) - 4 + shift // "\r\n\r\n" (4) ends at the chunk edge
+		pad := 64<<10 - len(head) - 4 + shift // "\r\n\r\n" (4) ends near the chunk edge
 		body := head + "X-Pad: " + strings.Repeat("a", pad-len("X-Pad: ")-2) + "\r\n" +
 			"\r\n" + "PK\x03\x04" + "zipdata\r\n--b--\r\n"
 		p := filepath.Join(t.TempDir(), "edge")

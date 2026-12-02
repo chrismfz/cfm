@@ -79,13 +79,17 @@ func isArchiveMagic(head []byte) bool {
 // job, and guessing it from the first line is a bypass: a preamble, a decoy
 // boundary, a part after the closing delimiter or a boundary longer than the
 // guess window all reach PHP as a file while a parser keyed on the first
-// line sees none. Every part's content, wherever PHP finds it, starts right
-// after the blank line that ends its headers (PHP takes "\n" or "\r\n"
-// as a line end), so an archive magic right after "\n\n" or "\n\r\n"
-// anywhere in the body puts the upload in scope, as does one at offset 0 (a
-// file spooled as itself, e.g. `cfm clam scan`). A false positive costs one
-// clamd scan; a miss costs the scan. A read error, or a body larger than
-// maxScopeScan, is returned as an error: the caller scans it.
+// line sees none. Nor is "after a blank line" enough: PHP's rfc1867.c reads
+// header lines through a 5120-byte buffer and returns a full buffer with no
+// LF as a partial line, so a header line of exactly 5120 bytes followed by
+// "\n" ends the headers on a single LF (checked against PHP 8.3.6). What
+// always holds is that PHP returns a line only up to an LF, so every part's
+// content starts right after SOME "\n": an archive magic right after any
+// "\n" puts the upload in scope, as does one at offset 0 (a file spooled as
+// itself, e.g. `cfm clam scan`). A false positive costs one clamd scan (gzip's
+// two-byte magic follows an LF about once per 64 KiB of random data); a miss
+// costs the scan. A read error, or a body larger than maxScopeScan, is
+// returned as an error: the caller scans it.
 func isArchiveFile(path string) (bool, error) {
 	f, err := safefs.OpenRegular(path) // pending is writable by the edge's user
 	if err != nil {
@@ -99,9 +103,9 @@ func isArchiveFile(path string) (bool, error) {
 // the upload is scanned (an error), never skipped.
 const maxScopeScan = 512 << 20
 
-// scopeCarry is what a chunk keeps of the previous one: the blank-line
-// marker before a match ("\n\r\n", 3) plus the magic (scopeMagicLen).
-const scopeCarry = 3 + scopeMagicLen
+// scopeCarry is what a chunk keeps of the previous one: the "\n" before a
+// match plus the magic (scopeMagicLen).
+const scopeCarry = 1 + scopeMagicLen
 
 func readerHasArchive(r io.Reader) (bool, error) {
 	buf := make([]byte, 0, 64<<10+scopeCarry)
@@ -124,7 +128,7 @@ func readerHasArchive(r io.Reader) (bool, error) {
 			}
 			// Positions whose magic window is complete are judged now; the
 			// rest wait for the next chunk (or EOF).
-			if hasMagicAfterBlankLine(buf, false) {
+			if hasMagicAfterLF(buf, false) {
 				return true, nil
 			}
 			if keep := len(buf) - scopeCarry; keep > 0 {
@@ -135,7 +139,7 @@ func readerHasArchive(r io.Reader) (bool, error) {
 			if first && isArchiveMagic(buf) {
 				return true, nil
 			}
-			return hasMagicAfterBlankLine(buf, true), nil
+			return hasMagicAfterLF(buf, true), nil
 		}
 		if rerr != nil {
 			return false, rerr
@@ -143,15 +147,12 @@ func readerHasArchive(r io.Reader) (bool, error) {
 	}
 }
 
-// hasMagicAfterBlankLine reports whether an archive magic starts right after
-// a "\n\n" or "\n\r\n" in b. Unless final, a match whose magic window runs
-// past b's end is left for the next call (it is still in the carried tail).
-func hasMagicAfterBlankLine(b []byte, final bool) bool {
-	for i := 1; i < len(b); i++ {
+// hasMagicAfterLF reports whether an archive magic starts right after a "\n"
+// in b. Unless final, a match whose magic window runs past b's end is left
+// for the next call (it is still in the carried tail).
+func hasMagicAfterLF(b []byte, final bool) bool {
+	for i := 0; i < len(b); i++ {
 		if b[i] != '\n' {
-			continue
-		}
-		if !(b[i-1] == '\n' || (i >= 2 && b[i-1] == '\r' && b[i-2] == '\n')) {
 			continue
 		}
 		start := i + 1

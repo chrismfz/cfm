@@ -28,9 +28,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   was logged `result=skipped_scope` and none reached clamd (a WordPress plugin
   `.zip` upload included; the quarantines' last file is from 2026-07-20). The
   gate now looks for an archive at the start of every part's content (right
-  after any blank line in the body, whatever boundary PHP uses), so a
-  preamble, a decoy boundary or a part after the closing delimiter does not
-  hide one.
+  after any line feed in the body, whatever boundary PHP uses), so a
+  preamble, a decoy boundary, a part after the closing delimiter or a
+  5120-byte header line does not hide one.
 
 ### Changed
 - **`CLAM_SCAN_SCOPE` defaults to `all`** (every upload scanned). The fleet sees
