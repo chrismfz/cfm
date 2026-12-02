@@ -43,11 +43,11 @@ func TestParseCFMConf_ClamScanScope(t *testing.T) {
 		conf string
 		want string
 	}{
-		{"absent key defaults archives", "", "archives"},
+		{"absent key defaults all", "", "all"},
 		{"explicit all", "CLAM_SCAN_SCOPE = all\n", "all"},
 		{"explicit archives", "CLAM_SCAN_SCOPE = archives\n", "archives"},
 		{"case/space normalized", "CLAM_SCAN_SCOPE =  ALL \n", "all"},
-		{"unknown value keeps default", "CLAM_SCAN_SCOPE = everything\n", "archives"},
+		{"unknown value keeps default", "CLAM_SCAN_SCOPE = everything\n", "all"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

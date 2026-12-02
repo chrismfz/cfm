@@ -296,7 +296,7 @@ func printClamHelp() {
 	fmt.Println("  cfm clam ping")
 	fmt.Println("  cfm clam version")
 	fmt.Println("  cfm clam scan on|off        # CLAM_SCAN_DEFAULT: global upload-scan policy (default ON)")
-	fmt.Println("  cfm clam scope archives|all # CLAM_SCAN_SCOPE: magic-bytes upload gate (default archives)")
+	fmt.Println("  cfm clam scope archives|all # CLAM_SCAN_SCOPE: magic-bytes upload gate (default all)")
 	fmt.Println("  cfm clam mode async|inline  # CLAM_SCAN_MODE: notify-only vs block-on-infection (default async, fail-open)")
 	fmt.Println("  cfm clam mode add|remove|list <host>       # per-vhost flip of the global mode (scoped)")
 	fmt.Println("  cfm clam scan <file>")

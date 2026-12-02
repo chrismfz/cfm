@@ -1,7 +1,11 @@
 package clam
 
 import (
+	"bufio"
+	"bytes"
+	"errors"
 	"io"
+	"mime/multipart"
 
 	"cfm/internal/safefs"
 )
@@ -65,19 +69,98 @@ func isArchiveMagic(head []byte) bool {
 	return false
 }
 
-// isArchiveFile reads the leading bytes of path and applies isArchiveMagic.
-// An open/read error is returned so the caller can fail toward coverage
-// (scan anyway) rather than silently skipping.
+// isArchiveFile reports whether the spooled upload at path holds an archive.
+//
+// What the edge spools (cfm_clamav.lua: nginx's body file, or write_temp of
+// the in-memory body) is the RAW multipart/form-data REQUEST BODY, not the
+// uploaded file: it starts with the boundary line ("--…\r\nContent-
+// Disposition: …"). From 2026-07-21 to 2026-12-02 this gate read only those
+// leading bytes, never saw an archive magic, and skipped every upload on
+// every node (no scan at all under CLAM_SCAN_SCOPE=archives). So:
+//   - a body whose first line is a multipart boundary is parsed, and it is
+//     in scope as soon as ANY part's content starts with an archive magic
+//     (every part, not only those with a filename: what PHP or the app
+//     treats as a file is its business, and a payload hidden in a part with
+//     no filename is the case to keep);
+//   - anything else (a file spooled as itself, e.g. `cfm clam scan`) is
+//     judged by its own leading bytes.
+// A body that looks multipart but does not parse returns an error, so the
+// caller fails toward coverage (scans it), as for an open/read error.
 func isArchiveFile(path string) (bool, error) {
 	f, err := safefs.OpenRegular(path) // pending is writable by the edge's user
 	if err != nil {
 		return false, err
 	}
 	defer f.Close()
-	var buf [scopeMagicLen]byte
-	n, rerr := io.ReadFull(f, buf[:])
-	if rerr != nil && rerr != io.ErrUnexpectedEOF && rerr != io.EOF {
-		return false, rerr
+	br := bufio.NewReaderSize(f, 4096)
+	head, perr := br.Peek(maxBoundaryLine)
+	if perr != nil && perr != io.EOF && perr != bufio.ErrBufferFull {
+		return false, perr
 	}
-	return isArchiveMagic(buf[:n]), nil
+	if boundary, ok := multipartBoundary(head); ok {
+		return multipartHasArchive(br, boundary)
+	}
+	n := len(head)
+	if n > scopeMagicLen {
+		n = scopeMagicLen
+	}
+	return isArchiveMagic(head[:n]), nil
 }
+
+// maxBoundaryLine bounds the first line read when looking for a multipart
+// boundary: RFC 2046 caps a boundary at 70 characters; the margin covers
+// clients that exceed it.
+const maxBoundaryLine = 512
+
+// maxScopeParts bounds how many parts the gate walks before giving up and
+// scanning (an error): a body of a million empty parts must not keep a
+// worker busy, and an archive past that many parts is scanned anyway.
+const maxScopeParts = 1000
+
+// multipartBoundary returns the boundary when head starts with a multipart
+// delimiter line ("--" + boundary + CRLF or LF).
+func multipartBoundary(head []byte) (string, bool) {
+	if len(head) < 3 || head[0] != '-' || head[1] != '-' {
+		return "", false
+	}
+	end := bytes.IndexByte(head, '\n')
+	if end < 0 {
+		return "", false
+	}
+	line := bytes.TrimRight(bytes.TrimSuffix(head[2:end], []byte("\r")), " \t")
+	if len(line) == 0 {
+		return "", false
+	}
+	return string(line), true
+}
+
+// multipartHasArchive walks the parts and reports whether any part's content
+// starts with an archive magic. A parse error, or more than maxScopeParts
+// parts, is returned as an error (the caller scans).
+func multipartHasArchive(r io.Reader, boundary string) (bool, error) {
+	mr := multipart.NewReader(r, boundary)
+	var buf [scopeMagicLen]byte
+	for i := 0; ; i++ {
+		if i >= maxScopeParts {
+			return false, errTooManyParts
+		}
+		// NextRawPart: Content-Transfer-Encoding left alone, the bytes as
+		// sent (what PHP stores for a file part).
+		part, err := mr.NextRawPart()
+		if err == io.EOF {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		n, rerr := io.ReadFull(part, buf[:])
+		if rerr != nil && rerr != io.ErrUnexpectedEOF && rerr != io.EOF {
+			return false, rerr
+		}
+		if isArchiveMagic(buf[:n]) {
+			return true, nil
+		}
+	}
+}
+
+var errTooManyParts = errors.New("clam scope: too many multipart parts to judge")

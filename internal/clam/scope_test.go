@@ -179,3 +179,88 @@ func TestAsyncEvidenceIsANewCopy(t *testing.T) {
 		t.Errorf("evidence content %q", b)
 	}
 }
+
+// The edge spools the RAW multipart request body (cfm_clamav.lua), boundary
+// and part headers first, not the uploaded file. Until 2026-12-02 the gate
+// read only that body's first bytes and skipped every upload on every node;
+// these bodies are built the way a browser sends them.
+func TestIsArchiveFileReadsTheSpooledMultipartBody(t *testing.T) {
+	const b = "----WebKitFormBoundaryq8RZcd3xJ0bWvKzL"
+	part := func(headers, content string) string {
+		return "--" + b + "\r\n" + headers + "\r\n\r\n" + content + "\r\n"
+	}
+	file := func(name, ctype, content string) string {
+		return part("Content-Disposition: form-data; name=\"pluginzip\"; filename=\""+name+"\"\r\nContent-Type: "+ctype, content)
+	}
+	field := func(name, value string) string {
+		return part("Content-Disposition: form-data; name=\""+name+"\"", value)
+	}
+	end := "--" + b + "--\r\n"
+	zip := "PK\x03\x04\x14\x00\x00\x00\x08\x00rest-of-a-zip"
+	jpeg := "\xff\xd8\xff\xe0\x00\x10JFIF\x00rest-of-a-jpeg"
+
+	cases := []struct {
+		name string
+		body string
+		want bool
+		err  bool
+	}{
+		// a WordPress plugin upload (update.php?action=upload-plugin): 407 of
+		// these went unscanned on titan alone in November
+		{"zip plugin upload", field("_wpnonce", "abc") + field("_wp_http_referer", "/wp-admin/plugin-install.php") +
+			file("plugin.zip", "application/zip", zip) + field("install-plugin-submit", "Install Now") + end, true, false},
+		{"xlsx (zip container) in a form", field("name", "x") + file("prices.xlsx",
+			"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", zip) + end, true, false},
+		{"gzip", file("backup.tar.gz", "application/gzip", "\x1f\x8b\x08\x00rest") + end, true, false},
+		{"jpeg only", field("title", "photo") + file("a.jpg", "image/jpeg", jpeg) + end, false, false},
+		{"text fields only", field("a", "1") + field("b", "2") + end, false, false},
+		// a zip in a part with no filename: what the app makes of it is its
+		// business; the gate keeps it in scope
+		{"zip in a non-file part", field("data", zip) + end, true, false},
+		{"zip in the third part", file("a.jpg", "image/jpeg", jpeg) + file("b.jpg", "image/jpeg", jpeg) +
+			file("c.zip", "application/zip", zip) + end, true, false},
+		// a name that lies both ways: the content decides
+		{"jpeg named .zip", file("x.zip", "application/zip", jpeg) + end, false, false},
+		{"zip named .jpg", file("x.jpg", "image/jpeg", zip) + end, true, false},
+		// LF-only line endings (some non-browser clients)
+		{"LF-only body", strings.ReplaceAll(file("p.zip", "application/zip", zip)+end, "\r\n", "\n"), true, false},
+		// a body that starts like multipart but never closes: scanned (error)
+		{"unterminated body", "--" + b + "\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n" + jpeg, false, true},
+	}
+	dir := t.TempDir()
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := filepath.Join(dir, "upload_"+string(rune('a'+i)))
+			if err := os.WriteFile(p, []byte(tc.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := isArchiveFile(p)
+			if tc.err {
+				if err == nil {
+					t.Fatalf("want an error (the caller then scans), got (%v, nil)", got)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("isArchiveFile = (%v, %v), want (%v, nil)", got, err, tc.want)
+			}
+		})
+	}
+}
+
+// A body of more parts than the gate walks is scanned, not skipped.
+func TestIsArchiveFileTooManyPartsIsScanned(t *testing.T) {
+	const b = "xyz"
+	var sb strings.Builder
+	for i := 0; i < maxScopeParts+5; i++ {
+		sb.WriteString("--" + b + "\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nv\r\n")
+	}
+	sb.WriteString("--" + b + "--\r\n")
+	p := filepath.Join(t.TempDir(), "many")
+	if err := os.WriteFile(p, []byte(sb.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := isArchiveFile(p); err == nil {
+		t.Fatal("a body past maxScopeParts must return an error (the caller scans it)")
+	}
+}
