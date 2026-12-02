@@ -39,17 +39,31 @@ import (
 //
 // Bounds: refJoinMaxEntries signatures for refJoinTTL (a page's resources
 // come within seconds of its verify, before or after), refJoinMaxFetches
-// distinct fetching clients per signature. Full, a new signature is not
-// tracked (no line, never a decision), and the drop is counted on the next
-// line written (dropped=). The ASN of a fetching address is read (a live
-// mmdb read, no DNS) only for a fetch from another /24 once the solve is
-// known, so a flood of fetches for pages nobody solved costs no lookup.
+// fetches per signature, one per network (networkPrefix: four addresses of
+// one NAT pool keep room for a fetch from elsewhere). Anyone can send a
+// well-formed p= (it cannot be checked without the page's inputs), so a
+// flood can fill the ledger with fetch-only entries; a verify (which costs
+// a PoW) then evicts one of them rather than being dropped. Full, a new
+// fetch is not tracked (no line, never a decision); the attempts not
+// tracked are written as a line of their own at most once a minute
+// (state=full dropped=<attempts>), so a full ledger never reads as "no
+// joins". The ASN of a fetching address is read (the ASN database alone,
+// no DNS) only for a fetch from another network (networkPrefix) once the
+// solve is known, so a
+// flood of fetches for pages nobody solved costs no lookup.
 //
 // HONEST LIMITS: the page signature is in the page's HTML, so another
 // machine handed the page reads as a join too (a shared link to a cached
-// challenge page: edge_health Check F); a person whose page and stylesheet
-// went over two different providers at once (a dual-SIM phone, a VPN that
-// splits by app) joins. A farm that fetches everything from the solving
+// challenge page: edge_health Check F; an inline web gateway or AV web
+// shield, Zscaler, Netskope and the like, that fetches the page's
+// stylesheet from its own cloud: read the away_asn spread before trusting
+// a join); a person whose page and stylesheet went over two different
+// providers at once (a dual-SIM phone, a VPN that splits by app) joins.
+// Without the ASN database every join is decided by the /16 rule, so a
+// carrier-grade NAT pool spanning several /16s can join (asn=- away_asn=-
+// says so on the line). result= is the solve's outcome as observeCorpus
+// saw it: v2_reject for a Rung-1 reject; a solve the gate withheld (an
+// unsolicited one) reads solved. A farm that fetches everything from the solving
 // address, or nothing, never joins. Knob: ABUSE_SHADOW_REF_JOIN (under the
 // ABUSE_SHADOW master).
 
@@ -58,6 +72,10 @@ const (
 	refJoinMaxEntries = 65536
 	refJoinMaxFetches = 4
 	refJoinSweepGap   = 5 * time.Second
+	refJoinFullGap    = time.Minute
+	// refJoinIdleSweep: expired entries are swept this often whatever the
+	// size, so a busy node holds about refJoinTTL of pages, not the cap.
+	refJoinIdleSweep = 30 * time.Second
 )
 
 // refJoinFetch is one page-signature fetch: who, when, which kind.
@@ -86,7 +104,8 @@ type refJoinLedger struct {
 	mu        sync.Mutex
 	m         map[[16]byte]*refJoinEntry
 	lastSweep time.Time
-	dropped   int
+	dropped   int       // attempts not tracked since the last state=full line
+	lastFull  time.Time // when the last state=full line was written
 }
 
 var refJoins refJoinLedger
@@ -150,21 +169,33 @@ func refJoinAway(s *refJoinSolve, ip string) (bool, uint) {
 }
 
 // entryLocked returns key's entry, creating it when there is room (o.mu
-// held); nil when full.
-func (o *refJoinLedger) entryLocked(key [16]byte, now time.Time) *refJoinEntry {
+// held); nil when full. An expired entry of the same key is reused in
+// place. forSolve: a full ledger evicts a fetch-only entry for it.
+func (o *refJoinLedger) entryLocked(key [16]byte, now time.Time, forSolve bool) *refJoinEntry {
 	if o.m == nil {
 		o.m = make(map[[16]byte]*refJoinEntry)
 	}
-	if e, ok := o.m[key]; ok && now.Before(e.exp) {
+	if e, ok := o.m[key]; ok {
+		if !now.Before(e.exp) {
+			*e = refJoinEntry{exp: now.Add(refJoinTTL)}
+		}
 		return e
 	}
-	if len(o.m) >= refJoinMaxEntries && now.Sub(o.lastSweep) >= refJoinSweepGap {
+	if (len(o.m) >= refJoinMaxEntries && now.Sub(o.lastSweep) >= refJoinSweepGap) || now.Sub(o.lastSweep) >= refJoinIdleSweep {
 		for k, e := range o.m {
 			if !now.Before(e.exp) {
 				delete(o.m, k)
 			}
 		}
 		o.lastSweep = now
+	}
+	if len(o.m) >= refJoinMaxEntries && forSolve {
+		for k, e := range o.m {
+			if e.solve == nil {
+				delete(o.m, k)
+				break
+			}
+		}
 	}
 	if len(o.m) >= refJoinMaxEntries {
 		o.dropped++
@@ -175,22 +206,38 @@ func (o *refJoinLedger) entryLocked(key [16]byte, now time.Time) *refJoinEntry {
 	return e
 }
 
+// fullLineLocked is the state=full line due now ("" for none; o.mu held).
+func (o *refJoinLedger) fullLineLocked(now time.Time) string {
+	if o.dropped == 0 || now.Sub(o.lastFull) < refJoinFullGap {
+		return ""
+	}
+	l := "[abuse-shadow] signal=ref_join state=full dropped=" + strconv.Itoa(o.dropped) +
+		" max=" + strconv.Itoa(refJoinMaxEntries)
+	o.dropped, o.lastFull = 0, now
+	return l
+}
+
 // noteFetch records a page-signature fetch (serveResource) and writes the
 // line when this fetch completes a join.
 func (o *refJoinLedger) noteFetch(sig string, kind int, ip string, now time.Time) {
 	if !refJoinOn.Load() || !resPageSigOK(sig) || ip == "" {
 		return
 	}
+	f := refJoinFetch{at: now, ip: ip, kind: kind}
+	net := refJoinNet(ip)
 	o.mu.Lock()
-	e := o.entryLocked(resPageTrackKey(sig), now)
+	e := o.entryLocked(resPageTrackKey(sig), now, false)
+	full := o.fullLineLocked(now)
 	if e == nil || e.done {
 		o.mu.Unlock()
+		if full != "" {
+			refJoinLog(full)
+		}
 		return
 	}
-	f := refJoinFetch{at: now, ip: ip, kind: kind}
 	seen := false
 	for _, x := range e.fetches {
-		if x.ip == ip {
+		if refJoinNet(x.ip) == net {
 			seen = true
 			break
 		}
@@ -200,30 +247,52 @@ func (o *refJoinLedger) noteFetch(sig string, kind int, ip string, now time.Time
 	}
 	s := e.solve
 	o.mu.Unlock()
+	if full != "" {
+		refJoinLog(full)
+	}
 	if s != nil {
 		o.tryJoin(sig, s, []refJoinFetch{f})
 	}
 }
 
-// noteSolve records a web verify's page signature (observeCorpus) and writes
-// the line when a fetch already seen completes the join.
-func (o *refJoinLedger) noteSolve(s ChallengeSolve, input, passed bool, now time.Time) {
-	if !refJoinOn.Load() || !resPageSigOK(s.pageSig) || s.Scope != "web" || s.IP == "" {
+// refJoinNet is an address's network key (networkPrefix), "" when it does
+// not parse.
+func refJoinNet(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ""
+	}
+	return networkPrefix(a).String()
+}
+
+// noteSolve records a scored web verify's page signature (observeCorpus) and
+// writes the line when a fetch already seen completes the join.
+func (o *refJoinLedger) noteSolve(s *ChallengeSolve, sig *humanitySignals, passed bool, now time.Time) {
+	if !refJoinOn.Load() || s == nil || !resPageSigOK(s.pageSig) || s.Scope != "web" || s.IP == "" {
 		return
 	}
 	sv := &refJoinSolve{at: now, ip: s.IP, host: s.Host, fp: s.TLSFP, ref: s.Ref,
-		asn: s.ASN, input: input, passed: passed}
+		asn: s.ASN, input: hasTrustedInput(sig), passed: passed}
 	o.mu.Lock()
-	e := o.entryLocked(resPageTrackKey(s.pageSig), now)
-	if e == nil || e.done || e.solve != nil {
-		// One solve per page: a confirm re-post of the same page keeps the
-		// first.
+	e := o.entryLocked(resPageTrackKey(s.pageSig), now, true)
+	full := o.fullLineLocked(now)
+	// One solve per page signature (IP, UA and cfm_chal: every reload and
+	// tab of that browser while the cookie lives): the first, except that a
+	// pass replaces a recorded reject (a Rung-1 reject, then a pass), so
+	// the line says how the visitor ended.
+	if e == nil || e.done || (e.solve != nil && (e.solve.passed || !passed)) {
 		o.mu.Unlock()
+		if full != "" {
+			refJoinLog(full)
+		}
 		return
 	}
 	e.solve = sv
 	fs := append([]refJoinFetch(nil), e.fetches...)
 	o.mu.Unlock()
+	if full != "" {
+		refJoinLog(full)
+	}
 	o.tryJoin(s.pageSig, sv, fs)
 }
 
@@ -237,20 +306,18 @@ func (o *refJoinLedger) tryJoin(sig string, s *refJoinSolve, fs []refJoinFetch) 
 		}
 		o.mu.Lock()
 		e := o.m[resPageTrackKey(sig)]
-		if e == nil || e.done {
+		if e == nil || e.done || e.solve != s {
 			o.mu.Unlock()
 			return
 		}
 		e.done = true
-		dropped := o.dropped
-		o.dropped = 0
 		o.mu.Unlock()
-		refJoinLog(refJoinLine(s, f, asn, dropped))
+		refJoinLog(refJoinLine(s, f, asn))
 		return
 	}
 }
 
-func refJoinLine(s *refJoinSolve, f refJoinFetch, awayASN uint, dropped int) string {
+func refJoinLine(s *refJoinSolve, f refJoinFetch, awayASN uint) string {
 	asnStr := func(n uint) string {
 		if n == 0 {
 			return "-"
@@ -270,16 +337,13 @@ func refJoinLine(s *refJoinSolve, f refJoinFetch, awayASN uint, dropped int) str
 	}
 	line := "[abuse-shadow] signal=ref_join host=" + logToken(truncateForLog(s.host, 120)) + " ref=" + s.ref +
 		" ip=" + s.ip + " asn=" + asnStr(s.asn) + " fp=" + logToken(fp) + " input=" + in + " result=" + res +
-		" away_ip=" + f.ip + " away_asn=" + asnStr(awayASN) + " kind=" + [resKinds]string{"css", "bg", "font"}[f.kind] +
+		" away_ip=" + f.ip + " away_asn=" + asnStr(awayASN) + " kind=" + resKindNames[f.kind] +
 		" lag_ms=" + strconv.FormatInt(f.at.Sub(s.at).Milliseconds(), 10)
-	if dropped > 0 {
-		line += " dropped=" + strconv.Itoa(dropped)
-	}
 	return line
 }
 
 func (o *refJoinLedger) reset() {
 	o.mu.Lock()
-	o.m, o.lastSweep, o.dropped = nil, time.Time{}, 0
+	o.m, o.lastSweep, o.dropped, o.lastFull = nil, time.Time{}, 0, time.Time{}
 	o.mu.Unlock()
 }

@@ -927,9 +927,11 @@ func NewEngine(cfg Config) *Engine {
 			return r
 		})
 		// The ref join's ASN of a fetching address: the live mmdb read
-		// only, never a reverse lookup (challenge_v2_refjoin.go).
+		// (the ASN database alone), never a reverse lookup
+		// (challenge_v2_refjoin.go).
 		ConfigureRefJoin(e.cfg.AbuseShadow && e.cfg.AbuseShadowRefJoin, func(ip string) uint {
-			return enr.LookupGeoFast(ip).ASN
+			asn, _ := enr.LookupASNFast(ip)
+			return asn
 		})
 	} else {
 		SetChallengeSolveEnricher(nil)

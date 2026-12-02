@@ -1196,7 +1196,8 @@ Shadow first, as always.
     decision on its own.
 
 - [ ] **N4 — Bind the page token to the client's network, not its exact
-      address** (/24 for IPv4, /64 for IPv6, as `ipkey.Client` reads it).
+      address** (/24 for IPv4, as `networkPrefix` reads it; /64 for IPv6, as
+      `ipkey.Client` does).
   - **Why:** a corporate or public-sector NAT pool changes the address per
     connection. On 2026-12-02 several office PCs behind AS35506 (Syzefxis)
     took 7 `bad_token` verify rejects in 5 minutes on olicatessen.gr: each

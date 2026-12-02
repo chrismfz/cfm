@@ -1894,7 +1894,8 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       send any well-formed one); log lines only.
     - `signal=ref_join` (2026-12-02, `challenge_v2_refjoin.go`,
       `cfm.abuse_shadow.log`, knob `ABUSE_SHADOW_REF_JOIN`): one line per
-      web verify whose page's stylesheet, image or font was fetched with
+      scored web verify (a pass or a Rung-1 reject; a pass replaces a
+      recorded reject of the same page) whose page's stylesheet, image or font was fetched with
       that page's signature from ANOTHER network, before or after the
       verify (within 3 minutes). Another network = another /24 (IPv4) or
       /48 (IPv6) AND another ASN when both are known; with either unknown,
@@ -1903,8 +1904,12 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       2026-12-02 Syzefxis case), and another address family never does.
       Fields: host, ref, ip, asn, fp, input (trusted input as the confirm
       step reads it), result (solved / v2_reject), away_ip, away_asn,
-      kind, lag_ms (the fetch minus the verify; negative: before), and
-      dropped= when the 65 536-signature ledger was full. Why: the
+      kind, lag_ms (the fetch minus the verify; negative: before). A full
+      65 536-signature ledger writes its own line at most once a minute
+      (`state=full dropped=<attempts not tracked> max=`); a verify evicts a
+      fetch-only entry rather than being dropped. An inline web gateway or
+      AV web shield that fetches the stylesheet from its own cloud joins
+      too: read the `away_asn` spread before trusting a join. Why: the
       c28caa00 farm on mail.mathematica.gr verified first and fetched the
       stylesheet through another exit about a second later, so `res_pg=`
       at the verify read `---`. Log-only; a member of nothing until a read

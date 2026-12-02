@@ -217,7 +217,7 @@ func resOrphanLine(why string, kind int, ip, host, fp, ua string) string {
 	if fp == "" {
 		fp = "-"
 	}
-	return "[challenge] res_orphan=" + why + " kind=" + [resKinds]string{"css", "bg", "font"}[kind] +
+	return "[challenge] res_orphan=" + why + " kind=" + resKindNames[kind] +
 		" ip=" + ip + " host=" + truncateForLog(host, 120) + " tls_fp=" + fp +
 		" ua=" + strconv.Quote(truncateForLog(ua, 200))
 }
