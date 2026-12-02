@@ -86,7 +86,7 @@ type SSLCollectorSockConfig struct {
 type ClamConfig struct {
 	Enabled          bool          // CLAMD_ENABLED (pipeline/infra: manager runs, clamd wired)
 	ScanDefault      bool          // CLAM_SCAN_DEFAULT (global scanning POLICY; default ON — the async notify-only scanner has run fleet-wide for months). Effective per host = Enabled && (ScanDefault XOR host-in-override). With the default, the override list is an OPT-OUT set; set CLAM_SCAN_DEFAULT = 0 to disable server-wide.
-	ScanScope        string        // CLAM_SCAN_SCOPE (archives|all, default archives): which upload file types are worth clamd's time, decided by magic bytes in the scanner. "archives" scans only container formats (zip — incl. docx/xlsx/jar —, gzip, rar, 7z, xz, bzip2), the one class the WAF genuinely can't inspect; "all" restores full-coverage scanning of every multipart file part.
+	ScanScope        string        // CLAM_SCAN_SCOPE (archives|all, default all): which upload file types are worth clamd's time, decided by magic bytes in the scanner. "archives" scans only container formats (zip — incl. docx/xlsx/jar —, gzip, rar, 7z, xz, bzip2), the one class the WAF genuinely can't inspect; "all" restores full-coverage scanning of every multipart file part.
 	SigIgnore        []string      // CLAM_SIG_IGNORE (comma-separated globs on the signature name, case-insensitive; default *_Hunting.UNOFFICIAL): verdicts DOWNGRADED to log-only — still logged + recorded in history with sig_ignored, but no CLAM/INFECTED notification and no quarantine. Hunting-grade third-party YARA rules are FP-prone by design; an empty value ("CLAM_SIG_IGNORE =") acts on everything.
 	ScanMode         string        // CLAM_SCAN_MODE (async|inline, default async): async = today's notify-only pipeline; inline = the edge WAITS for the verdict and 403s an infected upload. Inline is FAIL-OPEN by contract: clamd down/hung/oversize/timeouts all allow the upload (degrading to an async scan). Per-vhost flips live in the mode-override store.
 	InlineTimeout    time.Duration // CLAM_INLINE_TIMEOUT (default 3s): hard cap for one inline scan; on expiry the upload is allowed (fail-open).
@@ -667,11 +667,13 @@ func ParseCFMConf(r io.Reader) (*Config, error) {
 	// stop scanning on upgrade. Operators opt individual vhosts OUT via the
 	// per-vhost override; set CLAM_SCAN_DEFAULT = 0 to disable server-wide.
 	cfg.Clam.ScanDefault = true
-	// CLAM_SCAN_SCOPE defaults to archives — a DELIBERATE coverage change
-	// (shipped 2026-07-21; operator guide docs/clamav.md): fleet-scale scanning of every image/video/pdf
-	// upload is not viable on shared hosting, and the class the WAF can't inspect
-	// is compressed containers. "all" restores full coverage.
-	cfg.Clam.ScanScope = "archives"
+	// CLAM_SCAN_SCOPE defaults to all (every upload scanned). "archives" was
+	// the default from 2026-07-21 and scanned nothing on any node until
+	// 2026-12-02: its gate read the raw multipart body's boundary line, never
+	// an archive magic (internal/clam/scope.go). The fleet measured 100 to
+	// 13 000 uploads a week per node, cheap for clamd, so coverage wins; the
+	// fixed "archives" stays available to an operator who wants it.
+	cfg.Clam.ScanScope = "all"
 	// CLAM_SIG_IGNORE defaults to downgrading hunting-grade YARA verdicts
 	// (log-only, no notify/quarantine): signature-base "Hunting" rules are
 	// FP-prone by design (observed: Brooxml_Hunting on a legitimate docx).
@@ -1080,7 +1082,7 @@ func ParseCFMConf(r io.Reader) (*Config, error) {
 			cfg.Clam.ScanDefault = parseBool(val)
 		case "CLAM_SCAN_SCOPE":
 			// Only the two known values are accepted; anything else keeps the
-			// archives default rather than silently disabling the gate.
+			// default (all, full coverage).
 			if s := strings.ToLower(strings.TrimSpace(val)); s == "archives" || s == "all" {
 				cfg.Clam.ScanScope = s
 			}

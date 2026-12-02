@@ -20,7 +20,23 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **ClamAV upload scanning scanned nothing under `CLAM_SCAN_SCOPE = archives`.**
+  The edge spools the raw multipart request body, and the scope gate read its
+  first bytes (the boundary line), so it never found an archive: from
+  2026-07-21, when `archives` became the default, every upload on every node
+  was logged `result=skipped_scope` and none reached clamd (a WordPress plugin
+  `.zip` upload included; the quarantines' last file is from 2026-07-20). The
+  gate now looks for an archive at the start of every part's content (right
+  after any line feed in the body, whatever boundary PHP uses), so a
+  preamble, a decoy boundary, a part after the closing delimiter or a
+  5120-byte header line does not hide one.
+
+### Changed
+- **`CLAM_SCAN_SCOPE` defaults to `all`** (every upload scanned). The fleet sees
+  100 to 13 000 uploads a week per node, cheap for clamd. A `cfm.conf` with an
+  explicit `CLAM_SCAN_SCOPE = archives` keeps it (and it now works); a node on
+  an older CFM must run `all` (`cfm clam scope all`, no restart).
 
 ## 2026.12.01
 

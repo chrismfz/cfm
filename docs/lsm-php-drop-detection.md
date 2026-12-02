@@ -60,7 +60,7 @@ events. Two of them are high-confidence even if ClamAV knew neither file
 | Layer | Sees | Misses |
 |---|---|---|
 | Edge WAF (`cfm_waf.lua`) | the request | new encodings, bodies past the window, unknown CVEs |
-| ClamAV upload scan (`cfm_clamav.lua` → `internal/clam`) | multipart file parts at the edge (`CLAM_SCAN_SCOPE` = archives by default) | raw bodies, `php://input` droppers, files PHP *generates* |
+| ClamAV upload scan (`cfm_clamav.lua` → `internal/clam`) | multipart file parts at the edge (`CLAM_SCAN_SCOPE` = all by default; `archives` scanned nothing until 2026-12-02) | raw bodies, `php://input` droppers, files PHP *generates* |
 | Imunify PD (Zend extension, where licensed) | PHP calls it has rules for | non-Imunify hosts; calls not in its rules |
 | **This: `CFML-FS-009` + scanner** | **the resulting file on disk, whoever wrote it** | content that never lands as a PHP-executable file (§9) |
 

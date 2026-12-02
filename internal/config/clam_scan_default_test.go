@@ -34,20 +34,20 @@ func TestParseCFMConf_ClamScanDefault(t *testing.T) {
 	}
 }
 
-// CLAM_SCAN_SCOPE defaults to archives (a deliberate, announced coverage
-// change); only the two known values are accepted, anything else keeps the
-// default rather than silently disabling the gate.
+// CLAM_SCAN_SCOPE defaults to all (full coverage; archives was the default
+// from 2026-07-21 and, broken, scanned nothing until 2026-12-02); only the
+// two known values are accepted, anything else keeps the default.
 func TestParseCFMConf_ClamScanScope(t *testing.T) {
 	cases := []struct {
 		name string
 		conf string
 		want string
 	}{
-		{"absent key defaults archives", "", "archives"},
+		{"absent key defaults all", "", "all"},
 		{"explicit all", "CLAM_SCAN_SCOPE = all\n", "all"},
 		{"explicit archives", "CLAM_SCAN_SCOPE = archives\n", "archives"},
 		{"case/space normalized", "CLAM_SCAN_SCOPE =  ALL \n", "all"},
-		{"unknown value keeps default", "CLAM_SCAN_SCOPE = everything\n", "archives"},
+		{"unknown value keeps default", "CLAM_SCAN_SCOPE = everything\n", "all"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

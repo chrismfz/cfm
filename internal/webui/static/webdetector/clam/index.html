@@ -48,7 +48,7 @@
             </section>
             <section class="mini-card">
               <h3>Scan scope</h3>
-              <div><span class="pill" :class="clamHealth.scan_scope === 'archives' ? 'ok' : ''">{{ clamHealth.scan_scope || '-' }}</span></div>
+              <div><span class="pill" :class="clamHealth.scan_scope === 'all' ? 'ok' : (clamHealth.scan_scope === 'archives' ? 'warn' : '')">{{ clamHealth.scan_scope || '-' }}</span></div>
               <div class="muted" style="font-size:.8rem;margin-top:.3rem">magic-bytes gate · <code>cfm clam scope archives|all</code></div>
             </section>
             <section class="mini-card">

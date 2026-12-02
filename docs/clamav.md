@@ -18,13 +18,28 @@ scan(host) = CLAMD_ENABLED && CLAMD_NGINX_HOOK_ENABLED
 | `CLAMD_ENABLED` | 1 in the shipped conf (an absent key = off) | The scanner runs and connects to clamd. Off = nothing is scanned |
 | `CLAMD_NGINX_HOOK_ENABLED` | 1 | The edge intercepts uploads. Off keeps `cfm clam scan <file>` working |
 | `CLAM_SCAN_DEFAULT` | 1 | Global policy. A vhost in the override list flips it (opt out when on, opt in when off) |
-| `CLAM_SCAN_SCOPE` | `archives` | Decided by **magic bytes** in the scanner, not by extension: `archives` = zip (incl. docx/xlsx/jar), gzip, rar, 7z, xz, bzip2, the one class the WAF cannot look inside; `all` = every file part |
+| `CLAM_SCAN_SCOPE` | `all` | `all` = every upload. `archives` = only an upload with a part whose content starts with an archive's **magic bytes** (never the extension): zip (incl. docx/xlsx/jar), gzip, rar, 7z, xz, bzip2. It misses an archive behind a prefix (a GIF+zip polyglot) |
 | `CLAMD_MAX_WORKERS` / `CLAMD_QUEUE_SIZE` / `CLAMD_TIMEOUT` | 2 / 256 / 10s | Async scanner capacity |
 
 The scope check runs after the upload is spooled to
 `/var/lib/cfm/scanner/pending`; a non-archive costs the spool and the queue
 slot, not a clamd scan. An edge-side pre-filter was considered and dropped
 (2026-11-18): only worth it if the spool cost ever shows up.
+
+**What is spooled is the raw multipart REQUEST BODY**, boundary lines and
+part headers included, not the uploaded file. The `archives` gate
+(`internal/clam/scope.go`) therefore looks for an archive magic right after
+any LF in the body (every part's content starts after one, whatever boundary
+PHP uses; not necessarily after a blank line: PHP splits a header line at
+5120 bytes) or at offset 0. It does not parse the body, because a boundary
+guessed from the first line is a bypass (a preamble, a decoy boundary, a
+part after the close). A body over 512 MiB is scanned. From 2026-07-21 (when `archives` became the default) to 2026-12-02
+the gate read only the body's first bytes, the boundary, so it never found an
+archive: **no upload was scanned on any node** (every row
+`result=skipped_scope`, the quarantine's last file 2026-07-20). The default
+went back to `all` with the fix; a node still on an older CFM must run
+`all`. A `skipped_scope` count close to the upload count is the sign to
+look for.
 
 ## What happens on a hit
 
