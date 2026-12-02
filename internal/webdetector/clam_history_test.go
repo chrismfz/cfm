@@ -57,6 +57,24 @@ func TestRecordClamScanEvent_ScopedIngest(t *testing.T) {
 	if row.Payload["filename"] != "x.php" || row.Payload["uri"] != "/wp-content/uploads/x.php" {
 		t.Fatalf("payload not preserved: %+v", row.Payload)
 	}
+	// The quarantine path is the node's, never the tenant's (the eighth
+	// scopedRedactedPayloadKeys entry): withheld from the owner too.
+	if _, ok := row.Payload["evidence"]; ok {
+		t.Fatalf("scoped caller got payload.evidence: %+v", row.Payload)
+	}
+
+	// An admin sees it.
+	rrA := httptest.NewRecorder()
+	e.handleHistoryEvents(rrA, httptest.NewRequest(http.MethodGet, query, nil).WithContext(adminCtx()))
+	var outA struct {
+		Rows []HistoryEvent `json:"rows"`
+	}
+	if err := json.Unmarshal(rrA.Body.Bytes(), &outA); err != nil || len(outA.Rows) != 1 {
+		t.Fatalf("admin query: %v %s", err, rrA.Body.String())
+	}
+	if outA.Rows[0].Payload["evidence"] != "/var/lib/cfm/scanner/infected/x.php" {
+		t.Fatalf("admin lost payload.evidence: %+v", outA.Rows[0].Payload)
+	}
 
 	// A different tenant querying that host is refused (scope isolation).
 	rr2 := httptest.NewRecorder()

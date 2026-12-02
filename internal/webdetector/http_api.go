@@ -126,6 +126,7 @@ func (e *Engine) apiRoutes() []apiRoute {
 		{"/api/v1/clam/sigignore/add", requirePOST(e.handleClamSigIgnoreAdd)},
 		{"/api/v1/clam/sigignore/remove", requirePOST(e.handleClamSigIgnoreRemove)},
 		{"/api/v1/clam/health", e.handleClamHealth},
+		{"/api/v1/clam/daily", e.handleClamDaily}, // per-day upload-scan counters (scoped: own vhosts' cells only)
 		{"/api/v1/http3/list", e.handleHTTP3List},
 		{"/api/v1/http3/enable", requirePOST(e.handleHTTP3Enable)},
 		{"/api/v1/http3/disable", requirePOST(e.handleHTTP3Disable)},
