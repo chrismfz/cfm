@@ -33,6 +33,32 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
     never counts. Without the ASN database it needs another /16 (IPv6:
     /32) instead.
   - Knob `ABUSE_SHADOW_REF_JOIN` (default on under `ABUSE_SHADOW`).
+- **The cfm-admin ClamAV page is rebuilt around what was uploaded and what
+  ClamAV found.** A window (24 h to 90 days) and a vhost picker; tiles for
+  uploads scanned, infections, blocked at the edge, source IPs and the scanner;
+  a per-day chart (uploads scanned as bars, infections as a line); By vhost /
+  By source IP (with Block IP, admin) / By signature (with "Ignore globally",
+  admin); and an infections table with the upload endpoint, country · ASN, the
+  outcome (blocked 403 / dry-run / notified + quarantined / ignored, from the
+  row's recorded mode), filters, expandable details (request, mode, the same
+  IP's hits, actions; the quarantine path for admins), "Load older" paging to
+  the window start instead of the old 200-row cap, and a CSV export (formula
+  cells defused). Scanner health, coverage and signature excludes are below.
+  A scoped (cPanel) token sees the same page for its own vhosts.
+- **Per-day ClamAV upload counters** (`/var/lib/cfm/clam_daily.json`): per UTC
+  day and vhost, uploads scanned, infected, ignored, scan errors and skipped,
+  kept 90 days (at most 500 vhosts a day, the rest summed as `(other)`),
+  written once a minute and on stop. `GET /api/v1/clam/daily` serves them; a
+  scoped token gets only its own vhosts. The count starts with this version.
+
+### Security
+- **A scoped token no longer receives the ClamAV quarantine path**
+  (`payload.evidence` of `clam_infected` history rows): the node's filesystem,
+  not tenant data. Admins still see it.
+- **A scoped token no longer learns the operator's ClamAV signature
+  excludes** through `payload.ignored_by` on an ignored `clam_infected` row:
+  the config baseline (`CLAM_SIG_IGNORE`) and global excludes now read
+  `operator`; a tenant's own vhost exclude is still shown.
 
 ### Fixed
 - **ClamAV upload scanning scanned nothing under `CLAM_SCAN_SCOPE = archives`.**

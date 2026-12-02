@@ -75,6 +75,29 @@ quarantine copy and never blocks inline.
   <vhost>]`, or "Ignore this signature" on a row of the cfm-admin ClamAV page.
   Global excludes need admin; a scoped user can add one for their own vhosts.
 
+## The ClamAV page
+
+cfm-admin's ClamAV page (`/cfm-admin/webdetector/clam/`) reads, for a window
+of 24 hours to 90 days:
+
+- the infections, from `detection_history` (`type=clam_infected`, paged with
+  `before_ts`/`before_id` back to the window start). Each row's outcome is its
+  `payload.mode`: `inline` = blocked with a 403, `inline_dryrun` = would have
+  blocked, `async` = notified (and quarantined when `evidence` is set);
+  `sig_ignored` = log-only. The quarantine path (`payload.evidence`) is
+  admin-only: the history API strips it for a scoped token;
+- the uploads scanned per day, from a per-day counter kept by the daemon in
+  `/var/lib/cfm/clam_daily.json`: per UTC day and vhost, the uploads that
+  reached clamd (`scanned`: clean + infected, ignored included), `infected`
+  (acted on), `ignored` (sig-ignored), `errors` (clamd transport errors) and
+  `skipped` (breaker open, outside the scope). 90 days, at most 500 vhosts a
+  day (the rest are summed under `(other)`), written once a minute at most and
+  on a stop signal. It starts empty: days before the upgrade have no bar. An
+  inline scan that fails and falls back to the async queue counts an error and
+  then, if the async scan reaches clamd, a scan.
+  `GET /api/v1/clam/daily?days=N[&host=][&by_host=1]` answers it; a scoped
+  token gets only its own vhosts' cells (`docs/endpoint_scope_inventory.md`).
+
 ## Commands
 
 ```

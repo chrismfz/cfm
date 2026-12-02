@@ -870,6 +870,15 @@ func runDaemon(args []string) {
 	edgeStore.Load()
 	edgeban.SetDefault(edgeStore)
 
+	// ClamAV per-day upload-scan counters (the ClamAV page's chart): outlive
+	// the clam Manager, which every config reload rebuilds. Coalesced writes,
+	// flushed on a stop signal (watchTTLBanShutdown).
+	clamDaily := clam.NewDailyStore(clam.DailyDefaultPath)
+	if err := clamDaily.Load(); err != nil {
+		logging.LogfCLAM("[clam_daily] load %s failed, starting empty: %v", clam.DailyDefaultPath, err)
+	}
+	clam.SetDailyStore(clamDaily)
+
 	// The Web Traffic page's 24 h survive a restart: restored here, before
 	// the log tailers count anything, then saved every 5 minutes and on
 	// shutdown (watchTTLBanShutdown).

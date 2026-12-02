@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"cfm/internal/allowlist"
+	"cfm/internal/clam"
 	"cfm/internal/detectors"
 	"cfm/internal/edgeban"
 	"cfm/internal/firewall"
@@ -180,6 +181,8 @@ func watchTTLBanShutdown(s *ttlban.Store, be firewall.Backend) {
 		// The edge ban store coalesces its file writes (SetSaveDelay): the
 		// bans of the last few minutes are written now, before the nft read.
 		edgeban.Default().Flush()
+		// So do the ClamAV per-day scan counters (one write a minute).
+		clam.FlushDaily()
 		done := make(chan error, 1)
 		go func() { done <- snapshotTTLBans(s, be) }()
 		select {
