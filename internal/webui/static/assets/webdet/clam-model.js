@@ -50,7 +50,8 @@ export function windowStart(key, nowSec) {
 // /api/v1/clam/daily `days` parameter.
 export function windowDays(key, nowSec) {
   const start = utcDayIndex(windowStart(key, nowSec));
-  return utcDayIndex(nowSec) - start + 1;
+  // The counter keeps 90 days: a 90-day window touches 91, the first never there.
+  return Math.min(90, utcDayIndex(nowSec) - start + 1);
 }
 
 // needMore: does an older page still hold rows inside the window? The

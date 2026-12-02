@@ -218,7 +218,8 @@ func redactScopedHistoryRows(r *http.Request, rows []HistoryEvent) {
 		return
 	}
 	for i := range rows {
-		if !hasScopedRedactedKey(rows[i].Payload) {
+		_, hasIgnoredBy := rows[i].Payload["ignored_by"]
+		if !hasIgnoredBy && !hasScopedRedactedKey(rows[i].Payload) {
 			continue
 		}
 		clean := make(map[string]interface{}, len(rows[i].Payload))
@@ -226,10 +227,33 @@ func redactScopedHistoryRows(r *http.Request, rows []HistoryEvent) {
 			if isScopedRedactedKey(k) {
 				continue
 			}
+			if k == "ignored_by" {
+				v = scopedIgnoredBy(rows[i].Host, v)
+			}
 			clean[k] = v
 		}
 		rows[i].Payload = clean
 	}
+}
+
+// scopedIgnoredBy is what a scoped caller sees of a ClamAV row's ignored_by
+// (which signature exclude downgraded the verdict). The tenant's own exclude,
+// "store:<this row's vhost>:<pattern>", is theirs to see. The operator's
+// ("config:<pattern>" from CLAM_SIG_IGNORE, "store:global:<pattern>") is
+// operator policy: it names the signatures this node never blocks or
+// quarantines, and /api/v1/clam/sigignore/list already hides those from
+// scoped callers. It reads "operator", not nothing, so the row still shows as
+// ignored.
+func scopedIgnoredBy(host string, v interface{}) interface{} {
+	s, ok := v.(string)
+	if !ok {
+		return "operator"
+	}
+	h := normalizeControlHost(host)
+	if h != "" && strings.HasPrefix(s, "store:"+h+":") {
+		return s
+	}
+	return "operator"
 }
 
 // serverOnlyTypePrefixes are node-fault rows about the whole server, written

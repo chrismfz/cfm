@@ -176,7 +176,8 @@
           <span class="toolbar-gap"></span>
           <button class="btn-quiet btn-sm" :disabled="!clamFiltered.length" @click="exportClamCSV">Export CSV</button>
         </div>
-        <p class="muted" v-if="!clamFiltered.length">No infections<span v-if="clamInfections.length"> match these filters</span><span v-else-if="isScopedMode"> recorded for your vhost in this window</span><span v-else> in this window</span>. Infected uploads that ClamAV catches appear here.</p>
+        <p class="pill warn" v-if="clamInfectionsError" role="status">Could not load the infection history from this node; the table shows what was loaded before.</p>
+        <p class="muted" v-if="!clamFiltered.length && !clamInfectionsError">No infections<span v-if="clamInfections.length"> match these filters</span><span v-else-if="isScopedMode"> recorded for your vhost in this window</span><span v-else> in this window</span>. Infected uploads that ClamAV catches appear here.</p>
         <div class="table-wrap wide-table-wrap" v-else>
           <table>
             <thead><tr><th>When (UTC)</th><th>Vhost · endpoint</th><th>Source IP</th><th>File</th><th>Signature</th><th>Outcome</th><th></th></tr></thead>

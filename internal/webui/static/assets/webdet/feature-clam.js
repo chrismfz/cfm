@@ -33,6 +33,7 @@ export const clamMixin = {
       clamHealth: null, // admin: /api/v1/clam/health snapshot (null when scoped or unavailable)
       clamRows: [], // vhost rows carrying clam_* fields (scoped: own vhosts)
       clamInfections: [], // clam_infected history rows inside the window, newest first
+      clamInfectionsError: false, // the last history read failed (never shown as 0)
       clamNext: null, // history cursor of the next older page, when it may hold window rows
       clamLoadingOlder: false,
       clamDaily: [], // /api/v1/clam/daily days (oldest first)
@@ -99,9 +100,18 @@ export const clamMixin = {
       const s = this.clamSummary;
       const w = this.clamWindowInfo.short;
       const scanned = s.scanned
-        ? { value: fmtInt(s.scanned.total), sub: `${w} · ${fmtInt(s.scanned.total / s.scanned.days)} / day` }
+        ? { value: fmtInt(s.scanned.total), sub: `${s.scanned.days} UTC day${s.scanned.days === 1 ? "" : "s"} (the counter's unit) · ${fmtInt(s.scanned.total / s.scanned.days)} / day` }
         : { value: "–", sub: this.clamDailyAvailable ? "nothing counted in this window yet" : "daily counter not available" };
       const partial = this.clamNext ? "≥ " : "";
+      if (this.clamInfectionsError) {
+        const err = { value: "?", sub: "could not load the infection history", cls: "warn" };
+        return [
+          { h: "Uploads scanned", ...scanned, title: "Uploads that reached clamd (clean + infected), from the daemon's per-day counter (UTC days)" },
+          { h: "Infections", ...err },
+          { h: "Blocked at the edge", ...err },
+          { h: "Source IPs", ...err },
+        ];
+      }
       return [
         { h: "Uploads scanned", ...scanned, title: "Uploads that reached clamd (clean + infected), from the daemon's per-day counter (UTC days)" },
         { h: "Infections", value: partial + fmtInt(s.infections), sub: `on ${s.vhosts} vhost${s.vhosts === 1 ? "" : "s"} · ${s.ignored} ignored`, cls: s.infections ? "danger" : "" },
@@ -242,17 +252,40 @@ export const clamMixin = {
         return;
       }
       const start = this.clamStartTs;
-      const want = Math.max(AUTO_FETCH_ROWS, this.clamInfections.length);
+      // A refresh re-reads only the newest AUTO_FETCH_ROWS: rows "Load older"
+      // already brought in are kept (merged below), never paged again, so an
+      // auto-refresh costs the same whatever was loaded.
+      const prev = this.clamInfections;
+      const prevNext = this.clamNext;
       let rows = [];
       let next = null;
+      let failed = false;
       do {
         const payload = await this.fetchJSONSafe(this.clamHistoryURL(host, next), null);
-        if (!payload) break;
+        if (!payload) { failed = true; break; }
         rows = rows.concat(this.extractRows(payload, "rows"));
         next = payload.next || null;
-      } while (needMore(rows, next, start) && rows.length < want);
-      this.clamInfections = inWindow(rows, start);
-      this.clamNext = needMore(rows, next, start) ? next : null;
+      } while (needMore(rows, next, start) && rows.length < AUTO_FETCH_ROWS);
+      // An unknown is never shown as "0 infections": a failed first page
+      // keeps what was loaded and flags the tiles and the table.
+      if (failed && !rows.length) {
+        this.clamInfectionsError = true;
+        return;
+      }
+      this.clamInfectionsError = false;
+      let merged = rows;
+      let mergedNext = needMore(rows, next, start) ? next : null;
+      if (mergedNext && rows.length && prev.length > rows.length) {
+        const oldest = rows[rows.length - 1];
+        const seen = new Set(rows.map((r) => r.id));
+        const older = prev.filter((r) => !seen.has(r.id) && Number(r.ts_unix || 0) <= Number(oldest.ts_unix || 0));
+        if (older.length) {
+          merged = rows.concat(older);
+          mergedNext = prevNext;
+        }
+      }
+      this.clamInfections = inWindow(merged, start);
+      this.clamNext = mergedNext;
     },
     async loadOlderClam() {
       this.clamVisible += TABLE_PAGE;

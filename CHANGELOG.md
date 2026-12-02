@@ -43,6 +43,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **A scoped token no longer receives the ClamAV quarantine path**
   (`payload.evidence` of `clam_infected` history rows): the node's filesystem,
   not tenant data. Admins still see it.
+- **A scoped token no longer learns the operator's ClamAV signature
+  excludes** through `payload.ignored_by` on an ignored `clam_infected` row:
+  the config baseline (`CLAM_SIG_IGNORE`) and global excludes now read
+  `operator`; a tenant's own vhost exclude is still shown.
 
 ### Fixed
 - **ClamAV upload scanning scanned nothing under `CLAM_SCAN_SCOPE = archives`.**

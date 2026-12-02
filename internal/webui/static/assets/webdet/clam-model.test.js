@@ -30,6 +30,7 @@ test("windows and paging", () => {
   assert.equal(windowStart("bogus", NOW), NOW - 7 * 86400, "unknown key falls back to 7 days");
   assert.equal(windowDays("24h", NOW), 2, "24 h from 16:00 touches yesterday and today");
   assert.equal(windowDays("7d", NOW), 8);
+  assert.equal(windowDays("90d", NOW), 90, "clamped to the counter's 90-day retention");
   const start = windowStart("7d", NOW);
   assert.equal(needMore([], null, start), false, "no next: the last page");
   assert.equal(needMore([], { before_ts: 1, before_id: 0 }, start), false);
