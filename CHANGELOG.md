@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.02
+
 ### Added
 - **`signal=ref_join` in `cfm.abuse_shadow.log`: a challenge verify (passed
   or rejected) whose page's stylesheet, image or font was fetched from
