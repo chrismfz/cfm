@@ -1,11 +1,8 @@
 package clam
 
 import (
-	"bufio"
-	"bytes"
 	"errors"
 	"io"
-	"mime/multipart"
 
 	"cfm/internal/safefs"
 )
@@ -76,91 +73,100 @@ func isArchiveMagic(head []byte) bool {
 // uploaded file: it starts with the boundary line ("--…\r\nContent-
 // Disposition: …"). From 2026-07-21 to 2026-12-02 this gate read only those
 // leading bytes, never saw an archive magic, and skipped every upload on
-// every node (no scan at all under CLAM_SCAN_SCOPE=archives). So:
-//   - a body whose first line is a multipart boundary is parsed, and it is
-//     in scope as soon as ANY part's content starts with an archive magic
-//     (every part, not only those with a filename: what PHP or the app
-//     treats as a file is its business, and a payload hidden in a part with
-//     no filename is the case to keep);
-//   - anything else (a file spooled as itself, e.g. `cfm clam scan`) is
-//     judged by its own leading bytes.
-// A body that looks multipart but does not parse returns an error, so the
-// caller fails toward coverage (scans it), as for an open/read error.
+// every node (no scan at all under CLAM_SCAN_SCOPE=archives).
+//
+// The gate does not parse the body. The request's boundary is not in the
+// job, and guessing it from the first line is a bypass: a preamble, a decoy
+// boundary, a part after the closing delimiter or a boundary longer than the
+// guess window all reach PHP as a file while a parser keyed on the first
+// line sees none. Every part's content, wherever PHP finds it, starts right
+// after the blank line that ends its headers (PHP takes "\n" or "\r\n"
+// as a line end), so an archive magic right after "\n\n" or "\n\r\n"
+// anywhere in the body puts the upload in scope, as does one at offset 0 (a
+// file spooled as itself, e.g. `cfm clam scan`). A false positive costs one
+// clamd scan; a miss costs the scan. A read error, or a body larger than
+// maxScopeScan, is returned as an error: the caller scans it.
 func isArchiveFile(path string) (bool, error) {
 	f, err := safefs.OpenRegular(path) // pending is writable by the edge's user
 	if err != nil {
 		return false, err
 	}
 	defer f.Close()
-	br := bufio.NewReaderSize(f, 4096)
-	head, perr := br.Peek(maxBoundaryLine)
-	if perr != nil && perr != io.EOF && perr != bufio.ErrBufferFull {
-		return false, perr
-	}
-	if boundary, ok := multipartBoundary(head); ok {
-		return multipartHasArchive(br, boundary)
-	}
-	n := len(head)
-	if n > scopeMagicLen {
-		n = scopeMagicLen
-	}
-	return isArchiveMagic(head[:n]), nil
+	return readerHasArchive(f)
 }
 
-// maxBoundaryLine bounds the first line read when looking for a multipart
-// boundary: RFC 2046 caps a boundary at 70 characters; the margin covers
-// clients that exceed it.
-const maxBoundaryLine = 512
+// maxScopeScan bounds how much of a spooled body the gate reads: past it,
+// the upload is scanned (an error), never skipped.
+const maxScopeScan = 512 << 20
 
-// maxScopeParts bounds how many parts the gate walks before giving up and
-// scanning (an error): a body of a million empty parts must not keep a
-// worker busy, and an archive past that many parts is scanned anyway.
-const maxScopeParts = 1000
+// scopeCarry is what a chunk keeps of the previous one: the blank-line
+// marker before a match ("\n\r\n", 3) plus the magic (scopeMagicLen).
+const scopeCarry = 3 + scopeMagicLen
 
-// multipartBoundary returns the boundary when head starts with a multipart
-// delimiter line ("--" + boundary + CRLF or LF).
-func multipartBoundary(head []byte) (string, bool) {
-	if len(head) < 3 || head[0] != '-' || head[1] != '-' {
-		return "", false
-	}
-	end := bytes.IndexByte(head, '\n')
-	if end < 0 {
-		return "", false
-	}
-	line := bytes.TrimRight(bytes.TrimSuffix(head[2:end], []byte("\r")), " \t")
-	if len(line) == 0 {
-		return "", false
-	}
-	return string(line), true
-}
-
-// multipartHasArchive walks the parts and reports whether any part's content
-// starts with an archive magic. A parse error, or more than maxScopeParts
-// parts, is returned as an error (the caller scans).
-func multipartHasArchive(r io.Reader, boundary string) (bool, error) {
-	mr := multipart.NewReader(r, boundary)
-	var buf [scopeMagicLen]byte
-	for i := 0; ; i++ {
-		if i >= maxScopeParts {
-			return false, errTooManyParts
+func readerHasArchive(r io.Reader) (bool, error) {
+	buf := make([]byte, 0, 64<<10+scopeCarry)
+	chunk := make([]byte, 64<<10)
+	var total int64
+	first := true
+	for {
+		n, rerr := r.Read(chunk)
+		if n > 0 {
+			total += int64(n)
+			if total > maxScopeScan {
+				return false, errScopeTooLarge
+			}
+			buf = append(buf, chunk[:n]...)
+			if first && len(buf) >= scopeMagicLen {
+				first = false
+				if isArchiveMagic(buf[:scopeMagicLen]) {
+					return true, nil
+				}
+			}
+			// Positions whose magic window is complete are judged now; the
+			// rest wait for the next chunk (or EOF).
+			if hasMagicAfterBlankLine(buf, false) {
+				return true, nil
+			}
+			if keep := len(buf) - scopeCarry; keep > 0 {
+				buf = append(buf[:0], buf[keep:]...)
+			}
 		}
-		// NextRawPart: Content-Transfer-Encoding left alone, the bytes as
-		// sent (what PHP stores for a file part).
-		part, err := mr.NextRawPart()
-		if err == io.EOF {
-			return false, nil
+		if rerr == io.EOF {
+			if first && isArchiveMagic(buf) {
+				return true, nil
+			}
+			return hasMagicAfterBlankLine(buf, true), nil
 		}
-		if err != nil {
-			return false, err
-		}
-		n, rerr := io.ReadFull(part, buf[:])
-		if rerr != nil && rerr != io.ErrUnexpectedEOF && rerr != io.EOF {
+		if rerr != nil {
 			return false, rerr
 		}
-		if isArchiveMagic(buf[:n]) {
-			return true, nil
-		}
 	}
 }
 
-var errTooManyParts = errors.New("clam scope: too many multipart parts to judge")
+// hasMagicAfterBlankLine reports whether an archive magic starts right after
+// a "\n\n" or "\n\r\n" in b. Unless final, a match whose magic window runs
+// past b's end is left for the next call (it is still in the carried tail).
+func hasMagicAfterBlankLine(b []byte, final bool) bool {
+	for i := 1; i < len(b); i++ {
+		if b[i] != '\n' {
+			continue
+		}
+		if !(b[i-1] == '\n' || (i >= 2 && b[i-1] == '\r' && b[i-2] == '\n')) {
+			continue
+		}
+		start := i + 1
+		end := start + scopeMagicLen
+		if end > len(b) {
+			if !final {
+				continue
+			}
+			end = len(b)
+		}
+		if isArchiveMagic(b[start:end]) {
+			return true
+		}
+	}
+	return false
+}
+
+var errScopeTooLarge = errors.New("clam scope: body too large to judge")

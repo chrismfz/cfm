@@ -27,10 +27,12 @@ slot, not a clamd scan. An edge-side pre-filter was considered and dropped
 (2026-11-18): only worth it if the spool cost ever shows up.
 
 **What is spooled is the raw multipart REQUEST BODY**, boundary lines and
-part headers included, not the uploaded file. The `archives` gate therefore
-parses the parts (`internal/clam/scope.go`) and looks at the start of each
-part's content; a body that does not parse, or has more than 1000 parts, is
-scanned. From 2026-07-21 (when `archives` became the default) to 2026-12-02
+part headers included, not the uploaded file. The `archives` gate
+(`internal/clam/scope.go`) therefore looks for an archive magic right after
+any blank line in the body (where every part's content starts, whatever
+boundary PHP uses) or at offset 0; it does not parse the body, because a
+boundary guessed from the first line is a bypass (a preamble, a decoy
+boundary, a part after the close). A body over 512 MiB is scanned. From 2026-07-21 (when `archives` became the default) to 2026-12-02
 the gate read only the body's first bytes, the boundary, so it never found an
 archive: **no upload was scanned on any node** (every row
 `result=skipped_scope`, the quarantine's last file 2026-07-20). The default

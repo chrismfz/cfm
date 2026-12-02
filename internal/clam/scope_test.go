@@ -224,8 +224,9 @@ func TestIsArchiveFileReadsTheSpooledMultipartBody(t *testing.T) {
 		{"zip named .jpg", file("x.jpg", "image/jpeg", zip) + end, true, false},
 		// LF-only line endings (some non-browser clients)
 		{"LF-only body", strings.ReplaceAll(file("p.zip", "application/zip", zip)+end, "\r\n", "\n"), true, false},
-		// a body that starts like multipart but never closes: scanned (error)
-		{"unterminated body", "--" + b + "\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n" + jpeg, false, true},
+		// a body cut before its close: judged on what is there
+		{"unterminated body", "--" + b + "\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n" + jpeg, false, false},
+		{"unterminated zip body", "--" + b + "\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n" + zip, true, false},
 	}
 	dir := t.TempDir()
 	for i, tc := range cases {
@@ -248,19 +249,53 @@ func TestIsArchiveFileReadsTheSpooledMultipartBody(t *testing.T) {
 	}
 }
 
-// A body of more parts than the gate walks is scanned, not skipped.
-func TestIsArchiveFileTooManyPartsIsScanned(t *testing.T) {
-	const b = "xyz"
-	var sb strings.Builder
-	for i := 0; i < maxScopeParts+5; i++ {
-		sb.WriteString("--" + b + "\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nv\r\n")
+// Under archives the gate must not be the weaker parser: each body below
+// reaches real PHP 8.3 (php -S, the rfc1867.c php-fpm runs) with a zip in
+// $_FILES, and a gate that guessed the boundary from the first line saw none
+// (review of the fix, 2026-12-02).
+func TestIsArchiveFileBoundaryTricks(t *testing.T) {
+	zip := "PK\x03\x04\x14\x00\x00\x00rest-of-a-zip"
+	jpeg := "\xff\xd8\xff\xe0\x00\x10JFIF"
+	filePart := func(b, name, content string) string {
+		return "--" + b + "\r\nContent-Disposition: form-data; name=\"f\"; filename=\"" + name + "\"\r\n\r\n" + content + "\r\n"
 	}
-	sb.WriteString("--" + b + "--\r\n")
-	p := filepath.Join(t.TempDir(), "many")
-	if err := os.WriteFile(p, []byte(sb.String()), 0o600); err != nil {
-		t.Fatal(err)
+	long := strings.Repeat("B", 600)
+	cases := map[string]string{
+		"preamble":          "hello\r\n" + filePart("y", "a.zip", zip) + "--y--\r\n",
+		"leading CRLF":      "\r\n" + filePart("b", "a.zip", zip) + "--b--\r\n",
+		"600-byte boundary": filePart(long, "a.zip", zip) + "--" + long + "--\r\n",
+		"decoy boundary":    "--x\r\n\r\njunk\r\n--x--\r\n" + filePart("y", "a.zip", zip) + "--y--\r\n",
+		"after the close":   filePart("b", "a.jpg", jpeg) + "--b--\r\n" + filePart("b", "a.zip", zip) + "--b--\r\n",
+		"LF-only headers":   "--b\nContent-Disposition: form-data; name=\"f\"; filename=\"a.zip\"\n\n" + zip + "\n--b--\n",
 	}
-	if _, err := isArchiveFile(p); err == nil {
-		t.Fatal("a body past maxScopeParts must return an error (the caller scans it)")
+	dir := t.TempDir()
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			p := filepath.Join(dir, strings.ReplaceAll(name, " ", "_"))
+			if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := isArchiveFile(p); err != nil || !got {
+				t.Fatalf("isArchiveFile = (%v, %v), want (true, nil)", got, err)
+			}
+		})
+	}
+}
+
+// A part whose content starts on a read-chunk boundary (64 KiB) is still
+// found: the gate carries the tail of each chunk into the next.
+func TestIsArchiveFileMagicAcrossChunks(t *testing.T) {
+	head := "--b\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.zip\"\r\n"
+	for _, shift := range []int{-10, -6, -3, -2, -1, 0, 1, 2, 5} {
+		pad := 64<<10 - len(head) - 4 + shift // "\r\n\r\n" (4) ends at the chunk edge
+		body := head + "X-Pad: " + strings.Repeat("a", pad-len("X-Pad: ")-2) + "\r\n" +
+			"\r\n" + "PK\x03\x04" + "zipdata\r\n--b--\r\n"
+		p := filepath.Join(t.TempDir(), "edge")
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := isArchiveFile(p); err != nil || !got {
+			t.Fatalf("shift %d: isArchiveFile = (%v, %v), want (true, nil)", shift, got, err)
+		}
 	}
 }
