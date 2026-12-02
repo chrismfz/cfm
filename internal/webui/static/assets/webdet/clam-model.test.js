@@ -98,7 +98,7 @@ const DAILY = [
 ];
 
 test("summary tiles", () => {
-  const s = summarize(ROWS, DAILY, windowStart("7d", NOW));
+  const s = summarize(ROWS, DAILY, windowStart("7d", NOW), NOW);
   assert.equal(s.infections, 4);
   assert.equal(s.ignored, 1);
   assert.equal(s.vhosts, 3);
@@ -106,7 +106,8 @@ test("summary tiles", () => {
   assert.equal(s.dryrun, 1);
   assert.equal(s.ips, 3, "ignored row's IP not counted");
   assert.deepEqual(s.topIP, { ip: "103.130.18.141", hits: 2 });
-  assert.deepEqual(s.scanned, { total: 3558, days: 2 });
+  assert.deepEqual(s.scanned, { total: 3558, days: 3 }, "Nov 30 .. Dec 02: the uncounted Dec 01 is a 0, not skipped");
+  assert.deepEqual(sumScanned(DAILY, "2026-11-30", "2026-12-04"), { total: 3558, days: 5 }, "quiet days up to today count");
   assert.equal(summarize([], [], NOW).scanned, null, "no counter days: unknown, not zero");
   assert.equal(sumScanned(DAILY, "").total, 4557);
 });

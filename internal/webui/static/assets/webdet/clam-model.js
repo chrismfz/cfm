@@ -184,19 +184,28 @@ export function sameIP(rows, ip) {
 
 // sumScanned: the daily counter over the window's days. null when the
 // counter has no day in the window (not available, or not counted yet).
-export function sumScanned(days, fromDay) {
+// days is the span from the first counted day to toDay (else the last
+// counted one): the daemon leaves out a day with nothing counted, which is
+// a 0 inside the span, not a day the average may skip.
+export function sumScanned(days, fromDay, toDay) {
   let total = 0;
-  let n = 0;
+  let first = "";
+  let last = "";
   for (const d of Array.isArray(days) ? days : []) {
-    if (fromDay && String(d?.day || "") < fromDay) continue;
+    const day = String(d?.day || "");
+    if (!day || (fromDay && day < fromDay)) continue;
     total += Number(d?.totals?.scanned || 0);
-    n++;
+    if (!first || day < first) first = day;
+    if (day > last) last = day;
   }
-  return n ? { total, days: n } : null;
+  if (!first) return null;
+  const end = toDay && toDay > last ? toDay : last;
+  const span = Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${first}T00:00:00Z`)) / 86400000) + 1;
+  return { total, days: Math.max(1, span) };
 }
 
 // summarize: the tiles. Ignored rows count only as ignored.
-export function summarize(rows, daily, startTs) {
+export function summarize(rows, daily, startTs, nowSec) {
   const live = (Array.isArray(rows) ? rows : []).filter((r) => !isIgnored(r));
   const hosts = new Set();
   let blocked = 0;
@@ -216,7 +225,7 @@ export function summarize(rows, daily, startTs) {
     dryrun,
     ips: byIP.length,
     topIP: byIP[0] ? { ip: byIP[0].key, hits: byIP[0].hits } : null,
-    scanned: sumScanned(daily, utcDay(startTs)),
+    scanned: sumScanned(daily, utcDay(startTs), nowSec ? utcDay(nowSec) : ""),
   };
 }
 

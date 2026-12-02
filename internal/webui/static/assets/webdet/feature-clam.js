@@ -55,6 +55,7 @@ export const clamMixin = {
       clamHostPicked: false, // the operator picked in the topbar (an admin's "All vhosts" then sticks)
       clamHostAutoSet: false, // clamHost was filled from ?vhost= / the token's scope, not by a pick
       clamPendingReload: false, // a filter changed while a refresh was running
+      clamGen: 0, // bumped on every filter change: a fetch started before it is dropped
     };
   },
 
@@ -94,7 +95,7 @@ export const clamMixin = {
       return [...new Set(src.map((h) => String(h || "").trim()).filter((h) => h && !h.includes("*")))].sort();
     },
     clamSummary() {
-      return summarize(this.clamInfections, this.clamDaily, this.clamStartTs);
+      return summarize(this.clamInfections, this.clamDaily, this.clamStartTs, this.clamNow);
     },
     clamTiles() {
       const s = this.clamSummary;
@@ -206,6 +207,7 @@ export const clamMixin = {
     // A window / vhost / IP change reloads at once, or right after the
     // refresh in flight (core's refreshAll runs one at a time).
     clamReload() {
+      this.clamGen += 1;
       this.clamVisible = TABLE_PAGE;
       this.clamOpen = {};
       this.clamInfections = [];
@@ -252,6 +254,7 @@ export const clamMixin = {
         return;
       }
       const start = this.clamStartTs;
+      const gen = this.clamGen;
       // A refresh re-reads only the newest AUTO_FETCH_ROWS: rows "Load older"
       // already brought in are kept (merged below), never paged again, so an
       // auto-refresh costs the same whatever was loaded.
@@ -265,7 +268,10 @@ export const clamMixin = {
         if (!payload) { failed = true; break; }
         rows = rows.concat(this.extractRows(payload, "rows"));
         next = payload.next || null;
-      } while (needMore(rows, next, start) && rows.length < AUTO_FETCH_ROWS);
+      } while (needMore(rows, next, start) && rows.length < AUTO_FETCH_ROWS && gen === this.clamGen);
+      // The filter changed while this ran: its rows (and prev) belong to the
+      // old view, and the pending reload fetches the new one.
+      if (gen !== this.clamGen) return;
       // An unknown is never shown as "0 infections": a failed first page
       // keeps what was loaded and flags the tiles and the table.
       if (failed && !rows.length) {
@@ -275,9 +281,12 @@ export const clamMixin = {
       this.clamInfectionsError = false;
       let merged = rows;
       let mergedNext = needMore(rows, next, start) ? next : null;
-      if (mergedNext && rows.length && prev.length > rows.length) {
+      // Merge only when the new rows reach into prev: after a burst larger
+      // than one refresh there is a gap between them, and keeping `next`
+      // leaves it one "Load older" away instead of skipping it for good.
+      const seen = new Set(rows.map((r) => r.id));
+      if (mergedNext && rows.length && prev.length > rows.length && prev.some((r) => seen.has(r.id))) {
         const oldest = rows[rows.length - 1];
-        const seen = new Set(rows.map((r) => r.id));
         const older = prev.filter((r) => !seen.has(r.id) && Number(r.ts_unix || 0) <= Number(oldest.ts_unix || 0));
         if (older.length) {
           merged = rows.concat(older);
@@ -294,8 +303,9 @@ export const clamMixin = {
       try {
         const host = this.clamFocusHost();
         const start = this.clamStartTs;
+        const gen = this.clamGen;
         const payload = await this.fetchJSONSafe(this.clamHistoryURL(host, this.clamNext), null);
-        if (!payload) return;
+        if (!payload || gen !== this.clamGen) return;
         const page = this.extractRows(payload, "rows");
         const seen = new Set(this.clamInfections.map((r) => r.id));
         const all = this.clamInfections.concat(page.filter((r) => !seen.has(r.id)));
