@@ -926,8 +926,16 @@ func NewEngine(cfg Config) *Engine {
 			r.PTR = enr.LookupCachedOrAsync(ip).PTR
 			return r
 		})
+		// The ref join's ASN of a fetching address: the live mmdb read
+		// (the ASN database alone), never a reverse lookup
+		// (challenge_v2_refjoin.go).
+		ConfigureRefJoin(e.cfg.AbuseShadow && e.cfg.AbuseShadowRefJoin, func(ip string) uint {
+			asn, _ := enr.LookupASNFast(ip)
+			return asn
+		})
 	} else {
 		SetChallengeSolveEnricher(nil)
+		ConfigureRefJoin(e.cfg.AbuseShadow && e.cfg.AbuseShadowRefJoin, nil)
 	}
 
 	// Vhost-arm lookup for the same verify gate: the resolved vhost tier

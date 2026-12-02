@@ -326,6 +326,54 @@ Kept here so a later session finds them; strike one when it is done or decided.
 
 ## 6. Entries
 
+### 2026-12-02 — would_ask rule, ref join, orphans (7 nodes, 2026-12-01 20:49 onwards)
+- Fleet: #1874 (`would_ask` / `ask_ctx`), #1876 (`res_pg=` / `res_orphan=`),
+  #1877 (`ref=`) and the redesigned challenge page live; nodes restarted
+  2026-12-02 ~01:53 EET.
+- **The proposed automatic confirm rule** (`ask_ctx` auto or farm, and at
+  least one `would_ask` member; members recomputed on solves with input,
+  where the line is never written; `ask_ctx` from the host's solves in the
+  same hour):
+
+  | Group | Solves | Rule (≥ 1 member) | ≥ 2 members |
+  |---|---|---|---|
+  | c28caa00 / 9e4a75d5 / 95070673 | 6 654 | 4 613 (69 %) | 2 202 (33 %) |
+  | other, no input | 825 | 375 (45 %) | 269 |
+  | people with real input (ptr ≥ 5, mv ≥ 100) | 33 | 1 | 0 |
+  | other with input | 54 | 5 | 2 |
+
+  - 200 of the "other, no input" hits are tls_fp 5b6cecc9 on
+    motopegasus.com (earth), a bot fingerprint outside the farm list.
+  - The one person: several office PCs on AS35506 (Information Society
+    S.A., the public-sector Syzefxis network), 84.205.214.0/24 on
+    olicatessen.gr, real trajectories on four of five solves, two device
+    shapes (dpr 1 and 1.25), the same /24 on www.eydamth.gr at 10:00. Their
+    NAT pool changes the address per connection: `res_pg=11x` (res_away),
+    and 7 `bad_token` verify rejects in 5 minutes (the page token binds the
+    exact address; master plan §5 N4).
+  - Gap unchanged: mail.mathematica.gr (src=vhost:vhost_config, a manual
+    arm) gets no ask_ctx.
+- **The ref join** (a solve's `ref=` also on a `res_orphan=` line from
+  another address, within 2 minutes): orion 523 farm solves, 516 of them on
+  mail.mathematica.gr (the stylesheet came 0–2 s after the verify through
+  another exit, which is why `res_pg` read `---`); rigel 0, earth 7,
+  qualityweb 4, virgo 2, mars 1; people with real input 1 (the Syzefxis
+  NAT pool above, one /24). Built as `signal=ref_join` (another /24 AND
+  another ASN), log-only.
+- **Orphans:**
+  - rigel elliescolors.gr 04:00–10:00: ~104 000 `othertok` lines from
+    ~100 000 addresses (tls_fp 5b6cecc9, Chrome/128, 43.173.x, with the farm
+    fps). The pages were verified from yet another address, so they ended
+    in `bad_token`: 463 solves passed. The challenge held.
+  - c81df626 (qualityweb, titan, earth, mars): Baidu's renderer (PTR
+    `baiduspider-*.crawl.baidu.com`, AS4837, 202.46.62.0/24, webdriver +
+    sw_renderer, rejected by Rung 1): the renderer noise `orph` was
+    expected to carry.
+- Correction: Chrome/156 and /158 UAs are not impossible in 2026-12 (a
+  person above sends Chrome/158).
+- Actions: `signal=ref_join` built (shadow); N4 (network-bound page token)
+  queued.
+
 ### 2026-12-01 — `attack on` trial on mathematica (orion), the confirm button vs the farm
 
 - **Setup:** `attack on` (#1871: an operator override asks every no-input

@@ -71,6 +71,10 @@ const (
 	resKinds
 )
 
+// resKindNames are the kinds' names on the log lines (res_orphan= kind=,
+// ref_join kind=), in res= order.
+var resKindNames = [resKinds]string{"css", "bg", "font"}
+
 // resQueryKeys are the kinds' neutral query keys, in res= order.
 var resQueryKeys = [resKinds]string{"c", "b", "f"}
 

@@ -21,6 +21,18 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **`signal=ref_join` in `cfm.abuse_shadow.log`: a challenge verify (passed
+  or rejected) whose page's stylesheet, image or font was fetched from
+  another network. Log-only.**
+  - It catches the farm that verifies first and fetches the stylesheet
+    through another proxy exit a second later. The solve line's `res_pg=`
+    cannot see that fetch; on 2026-12-02 it was 516 solves on one vhost in
+    one night.
+  - "Another network" means another /24 (IPv6: /48) and another ASN, so an
+    office or public-sector NAT pool that changes address per connection
+    never counts. Without the ASN database it needs another /16 (IPv6:
+    /32) instead.
+  - Knob `ABUSE_SHADOW_REF_JOIN` (default on under `ABUSE_SHADOW`).
 - **The cfm-admin ClamAV page is rebuilt around what was uploaded and what
   ClamAV found.** A window (24 h to 90 days) and a vhost picker; tiles for
   uploads scanned, infections, blocked at the edge, source IPs and the scanner;
