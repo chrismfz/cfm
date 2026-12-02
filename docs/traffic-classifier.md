@@ -1897,7 +1897,8 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       scored web verify (a pass or a Rung-1 reject; a pass replaces a
       recorded reject of the same page) whose page's stylesheet, image or font was fetched with
       that page's signature from ANOTHER network, before or after the
-      verify (within 3 minutes). Another network = another /24 (IPv4) or
+      verify (within 3 minutes of the verify, or of the page's first
+      fetch before it). Another network = another /24 (IPv4) or
       /48 (IPv6) AND another ASN when both are known; with either unknown,
       another /16 (IPv4) or /32 (IPv6) as well. A NAT pool or a
       load-balanced egress inside one network or one ASN never joins (the

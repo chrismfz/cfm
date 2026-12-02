@@ -27,7 +27,8 @@ import (
 // both are known; with either ASN unknown, another /16 (IPv4) or /32 (IPv6)
 // as well. A load-balanced egress inside one network or one ASN never joins.
 //
-// One line per page signature, the first time both sides are seen:
+// One line per page signature and refJoinTTL window (a browser whose cookie
+// lives on can write another after it), the first time both sides are seen:
 //
 //	[abuse-shadow] signal=ref_join host=<host> ref=<ref> ip=<solving ip>
 //	  asn=<n|-> fp=<tls fp|-> input=<0|1> result=<solved|v2_reject>
@@ -121,6 +122,9 @@ var (
 // unknown).
 func ConfigureRefJoin(on bool, asn func(ip string) uint) {
 	refJoinOn.Store(on)
+	if !on {
+		refJoins.reset() // off, nothing sweeps: let the entries go
+	}
 	if asn == nil {
 		refJoinASN.Store(nil)
 		return
@@ -190,9 +194,15 @@ func (o *refJoinLedger) entryLocked(key [16]byte, now time.Time, forSolve bool) 
 		o.lastSweep = now
 	}
 	if len(o.m) >= refJoinMaxEntries && forSolve {
+		// A bounded scan (map order is random): a map full of solved
+		// entries must not cost a full scan per verify under the lock.
+		n := 0
 		for k, e := range o.m {
 			if e.solve == nil {
 				delete(o.m, k)
+				break
+			}
+			if n++; n >= 64 {
 				break
 			}
 		}
@@ -277,9 +287,10 @@ func (o *refJoinLedger) noteSolve(s *ChallengeSolve, sig *humanitySignals, passe
 	e := o.entryLocked(resPageTrackKey(s.pageSig), now, true)
 	full := o.fullLineLocked(now)
 	// One solve per page signature (IP, UA and cfm_chal: every reload and
-	// tab of that browser while the cookie lives): the first, except that a
-	// pass replaces a recorded reject (a Rung-1 reject, then a pass), so
-	// the line says how the visitor ended.
+	// tab of that browser while the cookie lives) and window: the first,
+	// except that a pass replaces a recorded reject not yet joined (a
+	// Rung-1 reject, then a pass). The window restarts at the verify, so a
+	// fetch up to refJoinTTL after it still joins.
 	if e == nil || e.done || (e.solve != nil && (e.solve.passed || !passed)) {
 		o.mu.Unlock()
 		if full != "" {
@@ -288,6 +299,7 @@ func (o *refJoinLedger) noteSolve(s *ChallengeSolve, sig *humanitySignals, passe
 		return
 	}
 	e.solve = sv
+	e.exp = now.Add(refJoinTTL)
 	fs := append([]refJoinFetch(nil), e.fetches...)
 	o.mu.Unlock()
 	if full != "" {
