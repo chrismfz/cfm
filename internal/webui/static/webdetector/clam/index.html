@@ -5,8 +5,30 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CFM — ClamAV</title>
   <link rel="stylesheet" href="/cfm-admin/assets/style.css" />
+  <style>
+    /* ClamAV page only. */
+    .layout > .card { min-width: 0; }
+    .cl-3 { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: .9rem; }
+    .cl-3 .card { margin: 0; min-width: 0; }
+    .cl-3 .truncate { max-width: 170px; }
+    .cl-filters { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; margin: .2rem 0 .7rem; }
+    .cl-filters .input { min-width: 150px; }
+    .cl-sub { display: block; font-size: .74rem; color: var(--muted); margin-top: .1rem; }
+    .cl-uri { font-family: ui-monospace, monospace; font-size: .8rem; word-break: break-all; }
+    .cl-bar { height: 6px; border-radius: 3px; background: var(--danger); opacity: .75; }
+    .cl-bartrack { background: var(--border-soft); border-radius: 3px; width: 100%; }
+    .cl-detail td { background: var(--bg-inset); }
+    .cl-kv { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: .25rem .8rem; font-size: .82rem; }
+    .cl-kv code { word-break: break-all; }
+    .cl-status { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+    .cl-ignored { opacity: .55; }
+    .cl-link { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; }
+    a.btn-quiet { display: inline-block; text-decoration: none; }
+    @media (max-width: 640px) { .cl-kv { grid-template-columns: minmax(0, 1fr); } }
+  </style>
   <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2032%2032%27%3E%3Crect%20width=%2732%27%20height=%2732%27%20rx=%277%27%20fill=%27%23141b2d%27/%3E%3Cpath%20d=%27M16%206l8.7%205v10L16%2026l-8.7-5V11z%27%20fill=%27none%27%20stroke=%27%234da3ff%27%20stroke-width=%272.4%27/%3E%3C/svg%3E" />
   <script>document.documentElement.dataset.theme=(function(){try{return localStorage.getItem("cfm-theme")||"dark"}catch(e){return"dark"}})();</script>
+  <script src="/cfm-admin/assets/vendor/echarts-5.6.0.min.js"></script>
   <script type="module" src="/cfm-admin/assets/shared/nav.js"></script>
   <script src="/cfm-admin/assets/vendor/vue-3.5.13.global.prod.js" defer></script>
   <script type="module">
@@ -18,17 +40,191 @@
 <aside class="sidebar" data-shared-nav></aside>
 <div class="main">
 <div id="app" v-cloak>
-    <div data-wd-section="topbar"></div>
+    <header class="topbar">
+      <button class="nav-burger" type="button" data-nav-burger aria-label="Toggle navigation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      <h1>ClamAV — upload scanning</h1>
+      <div class="meta">
+        <label for="clam-window" class="muted">Window</label>
+        <select id="clam-window" class="input" v-model="clamWindow">
+          <option v-for="w in clamWindows" :key="w.key" :value="w.key">{{ w.label }}</option>
+        </select>
+        <select class="input" v-model="clamHost" aria-label="Vhost">
+          <option value="" v-if="!isScopedMode">All vhosts</option>
+          <option v-for="h in clamHostChoices" :key="h" :value="h">{{ h }}</option>
+          <option v-if="clamHost && !clamHostChoices.includes(clamHost)" :value="clamHost">{{ clamHost }}</option>
+        </select>
+        <span class="muted" v-if="lastRefreshLabel">{{ lastRefreshLabel }}</span>
+        <span class="muted">Auto-refresh: <strong>{{ autoRefresh ? 'ON' : 'OFF' }}</strong></span>
+        <button class="btn-quiet" @click="refreshAll" :disabled="loading">{{ loading ? 'Refreshing...' : 'Refresh now' }}</button>
+        <button class="btn-quiet" v-if="autoRefresh" @click="stopAutoRefresh">Stop</button>
+        <button class="btn-quiet" v-else @click="startAutoRefresh">Start</button>
+      </div>
+    </header>
 
     <main class="layout">
+      <!-- 1. Summary -->
       <section class="card wide">
-        <h2>ClamAV</h2>
-        <p class="muted">Upload-scan status and per-vhost coverage. Default mode is async (notify-only, never blocks); vhosts switched to <strong>inline</strong> block infected uploads with a 403 (fail-open when clamd is unavailable). Supports <code>?vhost=a.com,b.com</code>.</p>
+        <h2>Upload scanning — what was uploaded and what ClamAV found</h2>
+        <p class="muted" v-if="clamIntro">Every multipart upload the edge sees is handed to clamd (scope <strong>{{ clamIntro.scope }}</strong>, mode <strong>{{ clamIntro.mode }}</strong>: an infected upload is reported and quarantined, not blocked; vhosts in <strong>inline</strong> mode answer it with a 403). Signatures you mark as ignored are kept here, greyed, but notify nobody. Days are UTC.</p>
+        <p class="muted" v-else>Uploads to your vhosts are handed to ClamAV. By default an infected upload is reported and quarantined, not blocked; a vhost in <strong>inline</strong> mode answers it with a 403. Signatures you mark as ignored are kept here, greyed, but notify nobody. Days are UTC.</p>
+        <p class="statusline" v-if="actionMsg" role="status" aria-live="polite">{{ actionMsg }}</p>
+        <div class="summary-grid">
+          <div class="summary-card" v-for="t in clamTiles" :key="t.h" :title="t.title || ''">
+            <h4>{{ t.h }}</h4>
+            <div class="value" style="font-size:1.5rem;font-weight:700" :style="t.cls === 'danger' ? 'color:var(--danger)' : ''">{{ t.value }}</div>
+            <div class="muted" style="font-size:.8rem">{{ t.sub }}</div>
+          </div>
+          <div class="summary-card">
+            <h4>Scanner</h4>
+            <div class="cl-status" style="margin-top:.35rem">
+              <span class="pill" v-for="p in clamScannerPills" :key="p.label" :class="p.cls">{{ p.label }}</span>
+            </div>
+            <div class="muted" style="font-size:.8rem;margin-top:.35rem">{{ clamScannerSub }}</div>
+          </div>
+        </div>
+        <p class="muted" style="font-size:.8rem" v-if="clamNext">Loaded back to {{ clamWhen(clamInfections.length ? clamInfections[clamInfections.length - 1].ts_unix : 0) }} UTC: the counts are at least these. "Load older" below fetches the rest of the window.</p>
       </section>
 
-      <!-- 1. Scanner status (admin only — box-level daemon state) -->
+      <!-- 2. Chart -->
+      <section class="card wide">
+        <h2>Scans and infections per day</h2>
+        <div id="clam-chart" class="echart-box" style="height:250px" role="img" aria-label="Uploads scanned per day (bars) and infections per day (line)"></div>
+        <p class="muted" style="font-size:.8rem" v-if="!clamDaily.length">No bars yet: the per-day scan counter starts with this version of CFM (days before it have none). The infections line comes from the detection history.</p>
+      </section>
+
+      <!-- 3. Breakdowns -->
+      <div class="cl-3">
+        <section class="card">
+          <h2>By vhost</h2>
+          <p class="muted" v-if="!clamByVhost.length">No infections in this window.</p>
+          <div class="table-wrap" v-else>
+            <table>
+              <thead><tr><th>Vhost</th><th>Hits</th><th style="width:30%"></th><th>Last</th></tr></thead>
+              <tbody>
+                <tr v-for="r in clamByVhost" :key="r.key">
+                  <td class="truncate" :title="r.key"><code>{{ r.key }}</code></td>
+                  <td>{{ r.hits }}</td>
+                  <td><div class="cl-bartrack"><div class="cl-bar" :style="{ width: r.pct + '%' }"></div></div></td>
+                  <td class="muted">{{ clamAgo(r.lastTs) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <section class="card">
+          <h2>By source IP</h2>
+          <div class="cl-filters" v-if="isAdmin && clamByIP.length">
+            <label class="muted" for="clam-block-ttl" style="font-size:.8rem">Block for</label>
+            <select id="clam-block-ttl" class="input" style="min-width:0" v-model="blockTTL">
+              <option v-for="c in blockTTLChoices" :key="c.label" :value="c.value">{{ c.label }}</option>
+            </select>
+          </div>
+          <p class="muted" v-if="!clamByIP.length">No source IPs in this window.</p>
+          <div class="table-wrap" v-else>
+            <table>
+              <thead><tr><th>IP</th><th>Hits</th><th>Vhosts</th><th v-if="isAdmin"></th></tr></thead>
+              <tbody>
+                <tr v-for="r in clamByIP" :key="r.key">
+                  <td><button type="button" class="cl-link" style="color:inherit;text-decoration:none" @click="showClamIP(r.key)" :title="'Show only ' + r.key">{{ r.key }}</button><span class="cl-sub" v-if="r.geo">{{ r.geo }}</span></td>
+                  <td>{{ r.hits }}</td>
+                  <td>{{ r.vhosts }}</td>
+                  <td v-if="isAdmin">
+                    <span class="pill danger" v-if="clamBlocked[r.key]">blocked</span>
+                    <button class="btn-quiet btn-sm" v-else :disabled="loading" @click="clamBlockIP(r.key)">Block IP</button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <section class="card">
+          <h2>By signature</h2>
+          <p class="muted" v-if="!clamSignatures.length">No signature hits in this window.</p>
+          <div class="table-wrap" v-else>
+            <table>
+              <thead><tr><th>Signature</th><th>Hits</th><th>Status</th><th v-if="isAdmin"></th></tr></thead>
+              <tbody>
+                <tr v-for="s in clamSignatures" :key="s.key">
+                  <td class="truncate" :title="s.key">{{ s.key }}</td>
+                  <td>{{ s.hits }}</td>
+                  <td>
+                    <span class="pill warn" v-if="s.ignoredHits === s.hits">ignored</span>
+                    <span class="pill warn" v-else-if="s.ignoredHits > 0">partly ignored</span>
+                    <span class="pill danger" v-else>notifying</span>
+                  </td>
+                  <td v-if="isAdmin">
+                    <button class="btn-quiet btn-sm" v-if="s.ignoredHits < s.hits && !sigIgnoredGlobally(s.key)" :disabled="loading" @click="ignoreSignatureGlobally(s.key)" title="Downgrade this signature to log-only on EVERY vhost (no email, no quarantine, never blocks)">Ignore globally</button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <!-- 4. Infections -->
+      <section class="card wide">
+        <h2>Infections <span class="top-hint">{{ clamSummary.infections }} in {{ clamWindowInfo.short }}<span v-if="clamNext"> loaded so far</span> · newest first</span></h2>
+        <div class="cl-filters">
+          <input class="input" v-model.trim="clamFilter.host" placeholder="vhost" aria-label="Filter by vhost" />
+          <input class="input" v-model.trim="clamFilter.ip" placeholder="source IP" aria-label="Filter by source IP" @change="applyClamIPFilter" @keyup.enter="applyClamIPFilter" />
+          <input class="input" v-model.trim="clamFilter.sig" placeholder="signature" aria-label="Filter by signature" />
+          <select class="input" v-model="clamFilter.outcome" aria-label="Filter by outcome">
+            <option v-for="o in clamOutcomes" :key="o.key" :value="o.key">{{ o.label }}</option>
+          </select>
+          <label class="muted" style="font-size:.85rem"><input type="checkbox" v-model="clamFilter.showIgnored" /> show ignored</label>
+          <span class="toolbar-gap"></span>
+          <button class="btn-quiet btn-sm" :disabled="!clamFiltered.length" @click="exportClamCSV">Export CSV</button>
+        </div>
+        <p class="pill warn" v-if="clamInfectionsError" role="status">Could not load the infection history from this node; the table shows what was loaded before.</p>
+        <p class="muted" v-if="!clamFiltered.length && !clamInfectionsError">No infections<span v-if="clamInfections.length"> match these filters</span><span v-else-if="isScopedMode"> recorded for your vhost in this window</span><span v-else> in this window</span>. Infected uploads that ClamAV catches appear here.</p>
+        <div class="table-wrap wide-table-wrap" v-else>
+          <table>
+            <thead><tr><th>When (UTC)</th><th>Vhost · endpoint</th><th>Source IP</th><th>File</th><th>Signature</th><th>Outcome</th><th></th></tr></thead>
+            <tbody>
+              <template v-for="row in clamShown" :key="row.id">
+                <tr :class="{ 'cl-ignored': clamIgnored(row) }">
+                  <td>{{ clamWhen(row.ts_unix) }}<span class="cl-sub">{{ clamAgo(row.ts_unix) }}</span></td>
+                  <td><code>{{ row.host }}</code><span class="cl-sub cl-uri" v-if="row.payload && row.payload.uri">{{ row.payload.uri }}</span></td>
+                  <td>{{ row.ip }}<span class="cl-sub" v-if="clamGeo(row)">{{ clamGeo(row) }}</span></td>
+                  <td class="truncate" :title="(row.payload && row.payload.filename) || ''">{{ (row.payload && row.payload.filename) || '-' }}</td>
+                  <td class="truncate" :title="clamSig(row)">{{ clamSig(row) }}</td>
+                  <td><span class="pill" :class="clamOutcome(row).cls">{{ clamOutcome(row).label }}</span><span class="cl-sub" v-if="clamOutcome(row).sub">{{ clamOutcome(row).sub }}</span></td>
+                  <td><button class="btn-quiet btn-sm" type="button" :aria-expanded="clamOpen[row.id] ? 'true' : 'false'" title="Details" @click="toggleClamRow(row)">{{ clamOpen[row.id] ? '▾' : '▸' }}</button></td>
+                </tr>
+                <tr class="cl-detail" v-if="clamOpen[row.id]">
+                  <td colspan="7">
+                    <div class="cl-kv">
+                      <span class="muted">Full request</span><code>{{ clamRequest(row) || '-' }}</code>
+                      <template v-if="isAdmin"><span class="muted">Evidence</span><code>{{ (row.payload && row.payload.evidence) || '- (nothing quarantined)' }}</code></template>
+                      <span class="muted">Mode</span><span>{{ clamModeText(row) }}</span>
+                      <template v-if="clamIgnored(row)"><span class="muted">Ignored by</span><code>{{ row.payload.ignored_by || '-' }}</code></template>
+                      <span class="muted">Same IP</span><span>{{ clamSameIP(row.ip).hits }} hit{{ clamSameIP(row.ip).hits === 1 ? '' : 's' }} on {{ clamSameIP(row.ip).vhosts }} vhost{{ clamSameIP(row.ip).vhosts === 1 ? '' : 's' }} in this window · <button type="button" class="cl-link" @click="showClamIP(row.ip)">show</button></span>
+                    </div>
+                    <div style="margin-top:.5rem;display:flex;gap:.4rem;flex-wrap:wrap">
+                      <template v-if="isAdmin">
+                        <span class="pill danger" v-if="clamBlocked[row.ip]">blocked</span>
+                        <button class="btn-quiet btn-sm" v-else :disabled="loading" @click="clamBlockIP(row.ip)">Block IP ({{ blockTTLLabel }})</button>
+                      </template>
+                      <button class="btn-quiet btn-sm" v-if="!sigAlreadyIgnored(row)" :disabled="loading" @click="ignoreSignatureForRow(row)" :title="'Stop notifying/quarantining/blocking ' + clamSig(row) + ' on ' + row.host + ' (log-only)'">Ignore signature on this vhost</button>
+                      <button class="btn-quiet btn-sm" v-if="isAdmin && row.payload && row.payload.evidence" @click="copyClamText(row.payload.evidence)">Copy evidence path</button>
+                      <a class="btn-quiet btn-sm" :href="clamVhostURL(row.host)">Open vhost</a>
+                    </div>
+                  </td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+        <div style="margin-top:.6rem;display:flex;gap:.5rem;align-items:center" v-if="clamFiltered.length">
+          <button class="btn-quiet btn-sm" v-if="clamCanLoadOlder" :disabled="clamLoadingOlder" @click="loadOlderClam">{{ clamLoadingOlder ? 'Loading…' : 'Load older' }}</button>
+          <span class="muted" style="font-size:.8rem">showing {{ clamShown.length }} of {{ clamFiltered.length }}<span v-if="clamNext">+ (older rows of the window not loaded yet)</span></span>
+        </div>
+      </section>
+
+      <!-- 5. Scanner health & coverage -->
       <section class="card wide" v-if="isAdmin">
-        <h2>Scanner status</h2>
+        <h2>Scanner health</h2>
         <p class="muted" v-if="!clamHealth || !clamHealth.available">
           ClamAV is not wired on this node (<code>CLAMD_ENABLED=0</code> or the scanner is not running).
         </p>
@@ -101,7 +297,6 @@
         </div>
       </section>
 
-      <!-- 2. Per-vhost scan coverage (scoped: your vhosts; admin: all) -->
       <section class="card wide" v-if="shouldShow('clam')">
         <h2>Scan coverage</h2>
         <div class="kpi-grid" style="grid-template-columns:repeat(auto-fill,minmax(160px,1fr));margin-bottom:.8rem">
@@ -118,9 +313,6 @@
             <div style="font-size:1.6rem;font-weight:700">{{ clamCoverage.notScanned }}</div>
           </section>
         </div>
-
-        <p class="statusline" v-if="actionMsg">{{ actionMsg }}</p>
-
         <p class="muted" v-if="!clamNotScanned.length">Every listed vhost is scanned. Manage per-vhost scanning on the <a href="/cfm-admin/webdetector/controls/">Vhost controls</a> page.</p>
         <div class="table-wrap" v-else>
           <table>
@@ -139,39 +331,10 @@
         </div>
       </section>
 
-      <!-- 3. Signatures (aggregated view of the loaded infections window) -->
-      <section class="card wide" v-if="shouldShow('clam')">
-        <h2>Signatures</h2>
-        <p class="muted" v-if="!clamSignatures.length">No signature hits in the loaded window.</p>
-        <div class="table-wrap" v-else>
-          <table>
-            <thead>
-              <tr><th>Signature</th><th>Hits</th><th>Vhosts</th><th>Last seen</th><th>Status</th><th v-if="isAdmin">Action</th></tr>
-            </thead>
-            <tbody>
-              <tr v-for="s in clamSignatures" :key="s.sig">
-                <td class="truncate">{{ s.sig }}</td>
-                <td>{{ s.hits }}</td>
-                <td>{{ s.vhosts }}</td>
-                <td>{{ fmtTs(s.lastTs) }}</td>
-                <td>
-                  <span class="pill warn" v-if="s.ignoredHits === s.hits">ignored</span>
-                  <span class="pill warn" v-else-if="s.ignoredHits > 0">partially ignored</span>
-                  <span class="pill danger" v-else>notifying</span>
-                </td>
-                <td v-if="isAdmin">
-                  <button class="btn-quiet btn-sm" v-if="s.ignoredHits < s.hits" @click="ignoreSignatureGlobally(s.sig)" title="Downgrade this signature to log-only on EVERY vhost (no email, no quarantine)">Ignore globally</button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- 4. Signature excludes (scoped: own vhost; admin: global + any vhost) -->
+      <!-- 6. Signature excludes (scoped: own vhost; admin: global + any vhost) -->
       <section class="card wide" v-if="shouldShow('clam')">
         <h2>Signature excludes</h2>
-        <p class="muted">A matching verdict is downgraded to <strong>log-only</strong>: still recorded here and in <code>cfm.clam.log</code>, but no email and no quarantine. Patterns are case-insensitive globs on the signature name. The config baseline (<code>CLAM_SIG_IGNORE</code>, default <code>*_Hunting.UNOFFICIAL</code>) applies on top and is managed in <code>cfm.conf</code>.</p>
+        <p class="muted">A matching verdict is downgraded to <strong>log-only</strong>: still recorded here and in <code>cfm.clam.log</code>, but no email, no quarantine and never an inline block. Patterns are case-insensitive globs on the signature name. The config baseline (<code>CLAM_SIG_IGNORE</code>, default <code>*_Hunting.UNOFFICIAL</code>) applies on top and is managed in <code>cfm.conf</code>.</p>
         <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:.7rem">
           <input class="input" style="min-width:260px" v-model="sigIgnoreNewPattern" placeholder="pattern, e.g. YARA.*_Hunting.UNOFFICIAL" />
           <input class="input" style="min-width:200px" v-model="sigIgnoreNewHost" :placeholder="isAdmin ? 'vhost (empty = global)' : 'your vhost (required)'" />
@@ -194,36 +357,6 @@
           </table>
         </div>
       </section>
-
-      <!-- 5. Recent infections (scoped: your vhost; admin: all vhosts) -->
-      <section class="card wide" v-if="shouldShow('clam')">
-        <h2>Recent infections</h2>
-        <p class="muted" v-if="!clamInfections.length">No infections recorded<span v-if="isScopedMode"> for your vhost</span>. Infected uploads that ClamAV catches appear here.</p>
-        <div class="table-wrap" v-else>
-          <table>
-            <thead>
-              <tr><th>When</th><th>Vhost</th><th>Source IP</th><th>File</th><th>Signature</th><th>Status</th><th>Action</th></tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in clamInfections" :key="row.id" :style="row.payload && row.payload.sig_ignored ? 'opacity:.55' : ''">
-                <td>{{ fmtTs(row.ts_unix) }}</td>
-                <td><code>{{ row.host }}</code></td>
-                <td>{{ row.ip }}<span class="muted" v-if="row.country"> · {{ row.country }}</span></td>
-                <td class="truncate">{{ (row.payload && row.payload.filename) || '-' }}</td>
-                <td class="truncate">{{ row.reason }}</td>
-                <td>
-                  <span class="pill warn" v-if="row.payload && row.payload.sig_ignored" :title="row.payload.ignored_by || ''">ignored</span>
-                  <span class="pill danger" v-else>notified</span>
-                </td>
-                <td>
-                  <button class="btn-quiet btn-sm" v-if="!sigAlreadyIgnored(row)" :disabled="loading" @click="ignoreSignatureForRow(row)" :title="'Stop notifying/quarantining ' + row.reason + ' on ' + row.host + ' (log-only)'">Ignore sig</button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
     </main>
 </div>
 </div>

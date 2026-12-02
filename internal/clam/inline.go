@@ -45,6 +45,7 @@ func (m *Manager) ScanUploadSync(job Job) SyncVerdict {
 	// clamd known-down: never make uploads wait on a dead daemon.
 	if m.health.isOpen() {
 		m.health.skippedBreaker.Add(1)
+		countDaily(job.Host, dailySkipped)
 		logf("[clam_inline] result=skipped_clamd_down ip=%s host=%s uri=%s",
 			job.IP, job.Host, job.URI)
 		return SyncVerdict{Verdict: "skipped_breaker"}
@@ -54,6 +55,7 @@ func (m *Manager) ScanUploadSync(job Job) SyncVerdict {
 	if m.cfg.ScanScope == ScanScopeArchives {
 		if isArch, aerr := isArchiveFile(job.Path); aerr == nil && !isArch {
 			m.health.skippedScope.Add(1)
+			countDaily(job.Host, dailySkipped)
 			return SyncVerdict{Verdict: "skipped_scope"}
 		}
 	}
@@ -65,12 +67,14 @@ func (m *Manager) ScanUploadSync(job Job) SyncVerdict {
 	r, err := m.client.ScanFileStream(job.Path, d)
 	if err != nil {
 		m.recordScan(false, err.Error())
+		countDaily(job.Host, dailyErrors)
 		logf("[clam_inline] result=error ip=%s host=%s uri=%s err=%q (fail-open, falling back to async)",
 			job.IP, job.Host, job.URI, err)
 		m.enqueueAsyncFallback(job)
 		return SyncVerdict{Verdict: "error"}
 	}
 	m.recordScan(true, "")
+	countDaily(job.Host, dailyScanned)
 
 	if !r.Infected {
 		m.safeNotifyUpload(job, r)
@@ -86,6 +90,7 @@ func (m *Manager) ScanUploadSync(job Job) SyncVerdict {
 
 	if ignored, by := m.sigIgnored(job.Host, r.Signature); ignored {
 		m.health.sigIgnored.Add(1)
+		countDaily(job.Host, dailyIgnored)
 		logf("[clam_inline] result=infected_ignored ip=%s host=%s uri=%s sig=%q by=%s",
 			job.IP, job.Host, job.URI, r.Signature, by)
 		publishScanEvent(ScanEvent{
@@ -95,6 +100,8 @@ func (m *Manager) ScanUploadSync(job Job) SyncVerdict {
 		})
 		return SyncVerdict{Verdict: "skipped_ignored", Signature: r.Signature}
 	}
+
+	countDaily(job.Host, dailyInfected)
 
 	// Real infected verdict: quarantine a copy (the original spool belongs to
 	// the caller), notify, persist — then block unless burning in.

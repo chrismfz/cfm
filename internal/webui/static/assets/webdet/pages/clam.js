@@ -1,16 +1,20 @@
-// ClamAV insights: scanner status/health (admin) + per-vhost scan coverage
-// (scoped). Reuses the vhost-controls scoped data + the admin clam/health API.
+// ClamAV page: upload scanning findings (tiles, per-day chart, aggregates,
+// infections table) + scanner health / coverage and signature excludes.
 import "../../shared/constants.js";
 import "../../shared/auth-context.js";
 import "../../shared/auth-mode.js";
 import "../../shared/api-client.js";
 import "../../shared/controller-bootstrap.js";
 import "../../shared/ui-scope.js";
+import "../../shared/chart-theme.js";
 import { createWebdetApp } from "../core.js";
+import { firewallMixin } from "../feature-firewall.js";
 import { clamMixin } from "../feature-clam.js";
 
 createWebdetApp({
   pageMode: "clam",
   sections: ["clam"],
-  mixins: [clamMixin],
+  mixins: [firewallMixin, clamMixin],
+  // Every refresh pages through up to 2000 history rows: no 5 s loop.
+  minRefreshSec: 60,
 });

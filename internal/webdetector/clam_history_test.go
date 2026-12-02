@@ -57,6 +57,24 @@ func TestRecordClamScanEvent_ScopedIngest(t *testing.T) {
 	if row.Payload["filename"] != "x.php" || row.Payload["uri"] != "/wp-content/uploads/x.php" {
 		t.Fatalf("payload not preserved: %+v", row.Payload)
 	}
+	// The quarantine path is the node's, never the tenant's (the eighth
+	// scopedRedactedPayloadKeys entry): withheld from the owner too.
+	if _, ok := row.Payload["evidence"]; ok {
+		t.Fatalf("scoped caller got payload.evidence: %+v", row.Payload)
+	}
+
+	// An admin sees it.
+	rrA := httptest.NewRecorder()
+	e.handleHistoryEvents(rrA, httptest.NewRequest(http.MethodGet, query, nil).WithContext(adminCtx()))
+	var outA struct {
+		Rows []HistoryEvent `json:"rows"`
+	}
+	if err := json.Unmarshal(rrA.Body.Bytes(), &outA); err != nil || len(outA.Rows) != 1 {
+		t.Fatalf("admin query: %v %s", err, rrA.Body.String())
+	}
+	if outA.Rows[0].Payload["evidence"] != "/var/lib/cfm/scanner/infected/x.php" {
+		t.Fatalf("admin lost payload.evidence: %+v", outA.Rows[0].Payload)
+	}
 
 	// A different tenant querying that host is refused (scope isolation).
 	rr2 := httptest.NewRecorder()
@@ -105,7 +123,7 @@ func TestRecordClamScanEvent_SigIgnoredPayload(t *testing.T) {
 		t.Fatalf("rows = %d, want 1", len(out.Rows))
 	}
 	p := out.Rows[0].Payload
-	if p["sig_ignored"] != true || p["ignored_by"] != "config:*_Hunting.UNOFFICIAL" {
+	if p["sig_ignored"] != true || p["ignored_by"] != "operator" {
 		t.Fatalf("downgrade markers missing from payload: %+v", p)
 	}
 	// A non-ignored event must NOT carry the markers (absent, not false).
@@ -131,5 +149,57 @@ func TestRecordClamScanEvent_SigIgnoredPayload(t *testing.T) {
 				t.Fatalf("real verdict must not carry sig_ignored: %+v", row.Payload)
 			}
 		}
+	}
+}
+
+// A sig-ignored row's ignored_by names the exclude that downgraded it. A
+// scoped caller sees its own vhost's exclude; the operator's (config baseline
+// or a global store entry) reads "operator": it names signatures the node
+// never blocks, which sigignore/list already hides from tenants. Admin sees all.
+func TestScopedIgnoredByHidesOperatorExcludes(t *testing.T) {
+	dir := t.TempDir()
+	hs, err := NewHistoryStore(filepath.Join(dir, "history.jsonl"), 30, time.Hour, 0)
+	if err != nil {
+		t.Fatalf("NewHistoryStore: %v", err)
+	}
+	e := &Engine{history: hs}
+	for i, by := range []string{"config:*_Hunting.UNOFFICIAL", "store:global:PUA.*", "store:victim.example.com:Php.Test.*", "store:other.example.com:X.*"} {
+		e.RecordClamScanEvent(clam.ScanEvent{
+			EventType: "clam_infected", Host: "victim.example.com", IP: "203.0.113.7",
+			FileName: "f.zip", Signature: "Sig." + by, SigIgnored: true, IgnoredBy: by,
+			When: time.Unix(1_700_000_000+int64(i), 0),
+		})
+	}
+	query := "/api/v1/webdet/history/events?type=clam_infected&host=victim.example.com&limit=10"
+	read := func(ctxReq *http.Request) map[string]string {
+		rr := httptest.NewRecorder()
+		e.handleHistoryEvents(rr, ctxReq)
+		var out struct {
+			Rows []HistoryEvent `json:"rows"`
+		}
+		if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
+			t.Fatalf("unmarshal: %v %s", err, rr.Body.String())
+		}
+		got := map[string]string{}
+		for _, r := range out.Rows {
+			got[r.Reason], _ = r.Payload["ignored_by"].(string)
+		}
+		return got
+	}
+	scoped := read(httptest.NewRequest(http.MethodGet, query, nil).WithContext(scopedCtx("victim.example.com")))
+	want := map[string]string{
+		"Sig.config:*_Hunting.UNOFFICIAL":         "operator",
+		"Sig.store:global:PUA.*":                  "operator",
+		"Sig.store:victim.example.com:Php.Test.*": "store:victim.example.com:Php.Test.*",
+		"Sig.store:other.example.com:X.*":         "operator",
+	}
+	for sig, w := range want {
+		if scoped[sig] != w {
+			t.Errorf("scoped ignored_by for %s = %q, want %q", sig, scoped[sig], w)
+		}
+	}
+	admin := read(httptest.NewRequest(http.MethodGet, query, nil).WithContext(adminCtx()))
+	if admin["Sig.config:*_Hunting.UNOFFICIAL"] != "config:*_Hunting.UNOFFICIAL" || admin["Sig.store:global:PUA.*"] != "store:global:PUA.*" {
+		t.Errorf("admin lost ignored_by: %+v", admin)
 	}
 }

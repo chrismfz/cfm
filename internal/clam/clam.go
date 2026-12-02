@@ -405,6 +405,7 @@ func (m *Manager) process(job Job) {
 	// the health prober re-checks clamd and closes the breaker on recovery.
 	if m.health.isOpen() {
 		m.health.skippedBreaker.Add(1)
+		countDaily(job.Host, dailySkipped)
 		logf("[clam_scan] result=skipped_clamd_down ip=%s host=%s uri=%s reason=%s",
 			job.IP, job.Host, job.URI, job.Reason)
 		if job.TempCopy {
@@ -438,6 +439,7 @@ func (m *Manager) process(job Job) {
 	if m.cfg.ScanScope == ScanScopeArchives {
 		if isArch, aerr := isArchiveFile(job.Path); aerr == nil && !isArch {
 			m.health.skippedScope.Add(1)
+			countDaily(job.Host, dailySkipped)
 			logf("[clam_scan] result=skipped_scope ip=%s host=%s uri=%s reason=%s",
 				job.IP, job.Host, job.URI, job.Reason)
 			if job.TempCopy {
@@ -450,6 +452,7 @@ func (m *Manager) process(job Job) {
 	r, err := m.client.ScanFile(job.Path)
 	if err != nil {
 		m.recordScan(false, err.Error())
+		countDaily(job.Host, dailyErrors)
 		logf("[clam_scan] result=error ip=%s host=%s uri=%s reason=%s err=%q",
 			job.IP, job.Host, job.URI, job.Reason, err)
 		if job.TempCopy {
@@ -458,6 +461,7 @@ func (m *Manager) process(job Job) {
 		return
 	}
 	m.recordScan(true, "")
+	countDaily(job.Host, dailyScanned)
 
 	// Signature-trust downgrade: an ignored signature's infected verdict is
 	// handled log-only — recorded (log + history, flagged) but neither
@@ -470,6 +474,13 @@ func (m *Manager) process(job Job) {
 
 	// Always log result first.
 	logResult(job, r)
+
+	switch {
+	case sigIgnoredHit:
+		countDaily(job.Host, dailyIgnored)
+	case r.Infected:
+		countDaily(job.Host, dailyInfected)
+	}
 
 	if sigIgnoredHit {
 		m.health.sigIgnored.Add(1)

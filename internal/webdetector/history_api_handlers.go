@@ -64,6 +64,9 @@ var scopedRedactedPayloadKeys = map[string]struct{}{
 	// farm-conviction view of a cluster (defence in depth). Generic name,
 	// withheld on every row type like ips.
 	"humanity": {},
+	// The ClamAV quarantine path — the eighth entry: a path on the node's
+	// filesystem, not tenant data.
+	"evidence": {},
 }
 
 // scopedRedactedPayloadPrefix strips every v2_* key (v2_via, v2_waived,
@@ -95,7 +98,7 @@ func hasScopedRedactedKey(p map[string]interface{}) bool {
 // (scopedRedactedPayloadKeys) from history rows before they leave the endpoint
 // for a SCOPED (cPanel) caller. Admin callers see the rows untouched.
 //
-// Seven entries today; the fifth (the v2 family) and the sixth (ips +
+// Eight entries today; the fifth (the v2 family) and the sixth (ips +
 // good_bots) are groups of keys.
 //
 // The first is payload.sig — the ChallengeV2 Rung-1 device readings
@@ -192,6 +195,16 @@ func hasScopedRedactedKey(p map[string]interface{}) bool {
 // than tenant data. Closed by default; the readout it exists for is
 // admin/MCP, and the fleet store's pull is an admin read.
 //
+// The eighth is payload.evidence — the quarantine path of a clam_infected row
+// (/var/lib/cfm/scanner/infected/upload_<ts>_<ip>_<rand>.<suffix>). It names
+// the node's own filesystem layout, and the file behind it is root-only: a
+// tenant can neither read nor act on it, so it never left the node for a
+// scoped caller on purpose — it simply was not on the list until the ClamAV
+// page redesign (2026-12-02) showed it in the row details for admins. The
+// rest of the row (uri, filename, signature, mode, sig_ignored) is the
+// tenant's own upload and stays. Generic name, withheld on every row type
+// like ips: only clam_infected writes it today.
+//
 // The payload map is copied rather than edited so the caller's own map is
 // never mutated, but note the LIMIT of that: the slice element is reassigned
 // in place, so this is safe only because QueryEvents builds a fresh
@@ -205,7 +218,8 @@ func redactScopedHistoryRows(r *http.Request, rows []HistoryEvent) {
 		return
 	}
 	for i := range rows {
-		if !hasScopedRedactedKey(rows[i].Payload) {
+		_, hasIgnoredBy := rows[i].Payload["ignored_by"]
+		if !hasIgnoredBy && !hasScopedRedactedKey(rows[i].Payload) {
 			continue
 		}
 		clean := make(map[string]interface{}, len(rows[i].Payload))
@@ -213,10 +227,33 @@ func redactScopedHistoryRows(r *http.Request, rows []HistoryEvent) {
 			if isScopedRedactedKey(k) {
 				continue
 			}
+			if k == "ignored_by" {
+				v = scopedIgnoredBy(rows[i].Host, v)
+			}
 			clean[k] = v
 		}
 		rows[i].Payload = clean
 	}
+}
+
+// scopedIgnoredBy is what a scoped caller sees of a ClamAV row's ignored_by
+// (which signature exclude downgraded the verdict). The tenant's own exclude,
+// "store:<this row's vhost>:<pattern>", is theirs to see. The operator's
+// ("config:<pattern>" from CLAM_SIG_IGNORE, "store:global:<pattern>") is
+// operator policy: it names the signatures this node never blocks or
+// quarantines, and /api/v1/clam/sigignore/list already hides those from
+// scoped callers. It reads "operator", not nothing, so the row still shows as
+// ignored.
+func scopedIgnoredBy(host string, v interface{}) interface{} {
+	s, ok := v.(string)
+	if !ok {
+		return "operator"
+	}
+	h := normalizeControlHost(host)
+	if h != "" && strings.HasPrefix(s, "store:"+h+":") {
+		return s
+	}
+	return "operator"
 }
 
 // serverOnlyTypePrefixes are node-fault rows about the whole server, written
