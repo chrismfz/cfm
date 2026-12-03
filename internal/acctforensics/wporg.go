@@ -11,12 +11,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -34,11 +36,20 @@ type WPOrgSource struct {
 	PluginURL string
 	// NoneTTL is how long "none published" is cached (default 24 h).
 	NoneTTL time.Duration
+	// InfoURL defaults to wordpress.org's plugin information API.
+	InfoURL string
+	// MaxAge: cache files older than this are pruned (default 90 days; a
+	// set still in use is fetched again).
+	MaxAge time.Duration
+
+	pruneMu   sync.Mutex
+	lastPrune time.Time
 }
 
 const (
 	defaultCoreURL   = "https://api.wordpress.org/core/checksums/1.0/"
 	defaultPluginURL = "https://downloads.wordpress.org/plugin-checksums/"
+	defaultInfoURL   = "https://api.wordpress.org/plugins/info/1.2/"
 	maxChecksumBody  = 16 << 20
 )
 
@@ -167,6 +178,36 @@ func (s *WPOrgSource) Plugin(ctx context.Context, slug, version string) (map[str
 	})
 }
 
+// PluginKnown implements PluginDirectory: whether slug is a wordpress.org
+// plugin (its information API answers 404 for one that is not).
+func (s *WPOrgSource) PluginKnown(ctx context.Context, slug string) (bool, error) {
+	if !slugRe.MatchString(slug) {
+		return false, fmt.Errorf("bad slug")
+	}
+	base := s.InfoURL
+	if base == "" {
+		base = defaultInfoURL
+	}
+	q := url.Values{"action": {"plugin_information"}, "request[slug]": {slug}}
+	for _, f := range []string{"sections", "description", "versions", "reviews", "screenshots", "banners", "contributors", "ratings"} {
+		q.Set("request[fields]["+f+"]", "0")
+	}
+	m, err := s.cached(ctx, filepath.Join("plugins", slug, "_known.json"), base+"?"+q.Encode(), func(b []byte) (map[string][]string, error) {
+		var r struct {
+			Slug  string `json:"slug"`
+			Error string `json:"error"`
+		}
+		if err := json.Unmarshal(b, &r); err != nil {
+			return nil, err
+		}
+		if r.Slug != slug {
+			return nil, fmt.Errorf("unexpected plugin information answer")
+		}
+		return map[string][]string{"slug": {slug}}, nil
+	})
+	return m != nil, err
+}
+
 func (s *WPOrgSource) cached(ctx context.Context, key, u string, parse func([]byte) (map[string][]string, error)) (map[string][]string, error) {
 	var path string
 	if s.CacheDir != "" {
@@ -183,6 +224,7 @@ func (s *WPOrgSource) cached(ctx context.Context, key, u string, parse func([]by
 		return nil, err
 	}
 	if path != "" {
+		s.prune()
 		// A failed write costs only the next call a fetch.
 		_ = writeCache(path, cachedSet{Fetched: time.Now().UTC(), Files: files})
 	}
@@ -215,6 +257,32 @@ func (s *WPOrgSource) fetch(ctx context.Context, u string, parse func([]byte) (m
 		return nil, fmt.Errorf("%s: %w", req.URL.Host, err)
 	}
 	return files, nil
+}
+
+// prune removes cache files older than MaxAge, at most once a day per
+// source. Best effort: the cache only saves fetches.
+func (s *WPOrgSource) prune() {
+	s.pruneMu.Lock()
+	if time.Since(s.lastPrune) < 24*time.Hour {
+		s.pruneMu.Unlock()
+		return
+	}
+	s.lastPrune = time.Now()
+	s.pruneMu.Unlock()
+	maxAge := s.MaxAge
+	if maxAge <= 0 {
+		maxAge = 90 * 24 * time.Hour
+	}
+	cutoff := time.Now().Add(-maxAge)
+	_ = filepath.WalkDir(s.CacheDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return nil
+		}
+		if info, err := d.Info(); err == nil && info.ModTime().Before(cutoff) {
+			_ = os.Remove(p)
+		}
+		return nil
+	})
 }
 
 func writeCache(path string, c cachedSet) error {

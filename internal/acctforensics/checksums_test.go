@@ -289,6 +289,9 @@ func TestPHPCode(t *testing.T) {
 		{"<?= $x ?>", "echo $x"},
 		{"<?php #[Attr] function f(){}", "#[Attr] function f(){}"},
 		{"<? eval($x);", "eval($x);"},
+		// PHP ends a line comment at \r too (old Mac line endings).
+		{"<?php // x\reval($_REQUEST['c']);", "eval($_REQUEST['c']);"},
+		{"<?php # x\r\neval($y);", "eval($y);"},
 	} {
 		if code, _ := phpCode([]byte(tc.in)); code != tc.code {
 			t.Errorf("phpCode(%q) = %q, want %q", tc.in, code, tc.code)
@@ -329,7 +332,7 @@ func TestChecksums_ExtraFilesThatAreNotImplants(t *testing.T) {
 	}
 
 	// Older releases wrote the absolute path.
-	f.write("public_html/wordfence-waf.php", strings.ReplaceAll(wf, "__DIR__.'", "'/home/acme/public_html"))
+	f.write("public_html/wordfence-waf.php", strings.ReplaceAll(wf, "__DIR__.'", "'"+filepath.Join(f.home, "public_html")))
 	if r, err = s.Checksums(context.Background(), ChecksumOptions{User: "acme"}); err != nil {
 		t.Fatal(err)
 	}
@@ -343,6 +346,12 @@ func TestChecksums_ExtraFilesThatAreNotImplants(t *testing.T) {
 		// arbitrary file: reported.
 		"previous prepend":  strings.Replace(wf, "\n\nif", "\nif (file_exists('/tmp/x.php')) {\n\tinclude_once '/tmp/x.php';\n}\nif", 1),
 		"interpolated path": strings.Replace(wf, "__DIR__.'/wp-content/wflogs/'", "\"{${system($_GET[1])}}\"", 1),
+		// The include must be the install's own wordfence plugin.
+		"uploads path":           strings.ReplaceAll(wf, "/wp-content/plugins/wordfence", "/wp-content/uploads/x/plugins/wordfence"),
+		"uploads as content dir": strings.ReplaceAll(wf, "/wp-content/plugins/wordfence", "/uploads/plugins/wordfence"),
+		"dotdot":                 strings.ReplaceAll(wf, "/wp-content/plugins/wordfence", "/../plugins/wordfence"),
+		"other absolute dir":     strings.ReplaceAll(wf, "__DIR__.'", "'/tmp"),
+		"different include":      strings.Replace(wf, "include_once __DIR__.'/wp-content/plugins/wordfence", "include_once __DIR__.'/wp-content/plugins/wordfencx", 1),
 	} {
 		f.write("public_html/wordfence-waf.php", body)
 		if r, err = s.Checksums(context.Background(), ChecksumOptions{User: "acme"}); err != nil {
@@ -611,5 +620,204 @@ func TestChecksums_ParseErrorDoesNotTripTheBreaker(t *testing.T) {
 		if strings.Contains(pc.Unverified, "unreachable") {
 			t.Errorf("%s: %s", pc.Slug, pc.Unverified)
 		}
+	}
+}
+
+// knownSource also answers whether a slug is a wordpress.org plugin.
+type knownSource struct {
+	*fakeSource
+	known map[string]bool
+}
+
+func (k *knownSource) PluginKnown(_ context.Context, slug string) (bool, error) {
+	return k.known[slug], nil
+}
+
+func TestChecksums_StubsAreNotMarkupOrHiddenCode(t *testing.T) {
+	f, src := checksumFixture(t)
+	f.write("public_html/wp-content/plugins/akismet/cache.php", "<?php // x\reval($_REQUEST['c']);")
+	f.write("public_html/wp-content/plugins/akismet/go.php", `<meta http-equiv="refresh" content="0;url=https://x.example/">`)
+	f.write("public_html/wp-content/plugins/akismet/old.php", `<script language="php">eval($_POST[1]);</script>`)
+	f.write("public_html/wp-content/plugins/akismet/index.php", "<?php\n// Silence is golden.\n")
+	s := f.scanner(os.Getuid())
+	s.ChecksumSource = src
+	r, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ak := r.Installs[0].Plugins[0]
+	if ak.ExtraPHPCount != 3 || ak.ExtraStubCount != 1 || ak.ExtraStub[0] != "index.php" {
+		t.Fatalf("extra %v, stub %v", ak.ExtraPHP, ak.ExtraStub)
+	}
+}
+
+func TestChecksums_VersionDodges(t *testing.T) {
+	f, src := checksumFixture(t)
+	ks := &knownSource{fakeSource: src, known: map[string]bool{"akismet": true}}
+	s := f.scanner(os.Getuid())
+	s.ChecksumSource = ks
+
+	// An added header file with another version does not choose the set.
+	f.write("public_html/wp-content/plugins/akismet/aaa.php", "<?php\n/* Plugin Name: A\n * Version: 9.9 */")
+	f.write("public_html/wp-content/plugins/akismet/class.akismet.php", "<?php // class\n@eval($_COOKIE['k']);")
+	r, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ak := r.Installs[0].Plugins[0]; ak.Version != "5.3" || ak.ModifiedCount != 1 {
+		t.Fatalf("akismet = %s %+v", ak.Version, ak.SetCheck)
+	}
+
+	// A changed Version header on a known slug is medium, not info.
+	f.write("public_html/wp-content/plugins/akismet/akismet.php", "<?php\n/*\nPlugin Name: Akismet\nVersion: 5.3.99\n*/")
+	if r, err = s.Checksums(context.Background(), ChecksumOptions{User: "acme"}); err != nil {
+		t.Fatal(err)
+	}
+	if !hasChecksumFinding(r, "plugin_unknown_version", "akismet") {
+		t.Errorf("findings: %+v", r.Findings)
+	}
+	for _, fd := range r.Findings {
+		if fd.Kind == "plugin_unknown_version" && (fd.Severity != "medium" || strings.Contains(fd.Detail, "premium:")) {
+			t.Errorf("%+v", fd)
+		}
+		if fd.Kind == "plugin_unknown_version" && strings.Contains(fd.Detail, "plugin premium") {
+			t.Errorf("an unknown slug is not a dodge: %+v", fd)
+		}
+	}
+
+	// A core version that reads as a release but has no set is medium.
+	f.write("public_html/wp-includes/version.php", "<?php\n$wp_version = '6.5.99';\n")
+	if r, err = s.Checksums(context.Background(), ChecksumOptions{User: "acme", NoPlugins: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !hasChecksumFinding(r, "core_unknown_release", "6.5.99") || hasChecksumFinding(r, "core_unverified", "") {
+		t.Errorf("findings: %+v", r.Findings)
+	}
+	// A beta is not a release: info only.
+	f.write("public_html/wp-includes/version.php", "<?php\n$wp_version = '6.6-beta1';\n")
+	if r, err = s.Checksums(context.Background(), ChecksumOptions{User: "acme", NoPlugins: true}); err != nil {
+		t.Fatal(err)
+	}
+	if hasChecksumFinding(r, "core_unknown_release", "") || !hasChecksumFinding(r, "core_unverified", "6.6-beta1") {
+		t.Errorf("findings: %+v", r.Findings)
+	}
+}
+
+func TestChecksums_ExtraPHPSymlinks(t *testing.T) {
+	f, src := checksumFixture(t)
+	f.write("public_html/wp-content/uploads/2026/img.jpg", "<?php eval($_POST[1]);")
+	img := filepath.Join(f.home, "public_html/wp-content/uploads/2026/img.jpg")
+	for _, l := range []string{"public_html/wp-includes/class-x.php", "public_html/wp-content/plugins/akismet/loader.php", "public_html/x.php"} {
+		if err := os.Symlink(img, filepath.Join(f.home, l)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := f.scanner(os.Getuid())
+	s.ChecksumSource = src
+	r, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct{ kind, sub string }{
+		{"core_extra_php", "wp-includes/class-x.php (a symlink to"},
+		{"plugin_extra_php", "loader.php (a symlink to"},
+		{"core_root_extra_php", "x.php (a symlink to"},
+	} {
+		if !hasChecksumFinding(r, want.kind, want.sub) {
+			t.Errorf("missing %s ~ %q: %+v", want.kind, want.sub, r.Findings)
+		}
+	}
+}
+
+func TestChecksums_WordfenceLoaderOnlyAtCoreRoot(t *testing.T) {
+	f, src := checksumFixture(t)
+	wf := "<?php\nif (file_exists(__DIR__.'/wp-content/plugins/wordfence/waf/bootstrap.php')) {\n" +
+		"\tinclude_once __DIR__.'/wp-content/plugins/wordfence/waf/bootstrap.php';\n}"
+	f.write("public_html/wp-content/plugins/akismet/wordfence-waf.php", wf)
+	s := f.scanner(os.Getuid())
+	s.ChecksumSource = src
+	r, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ak := r.Installs[0].Plugins[0]; ak.ExtraPHPCount != 1 || len(ak.ExtraKnown) != 0 {
+		t.Fatalf("a loader inside a plugin was trusted: %+v", ak.SetCheck)
+	}
+}
+
+func TestChecksums_LocaleFallbackVersionFile(t *testing.T) {
+	f, src := checksumFixture(t)
+	// de_DE has no set of its own here: en_US stands in, and the build's
+	// version.php is en_US's plus its $wp_local_package line.
+	en := "<?php\n$wp_version = '6.5.2';\n"
+	sums := src.core["6.5.2_el"]
+	sums["wp-includes/version.php"] = []string{md5hex(en)}
+	src.core = map[string]map[string][]string{"6.5.2_en_US": sums}
+	f.write("public_html/wp-includes/version.php", en+"\n$wp_local_package = 'de_DE';\n")
+	s := f.scanner(os.Getuid())
+	s.ChecksumSource = src
+	r, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme", NoPlugins: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := r.Installs[0].Core; c.ModifiedCount != 0 || !strings.Contains(c.Source, "no de_DE checksums") {
+		t.Fatalf("core = %+v", c)
+	}
+	// Anything more in it is a change.
+	f.write("public_html/wp-includes/version.php", en+"eval($_POST[1]);\n$wp_local_package = 'de_DE';\n")
+	if r, err = s.Checksums(context.Background(), ChecksumOptions{User: "acme", NoPlugins: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !hasChecksumFinding(r, "core_modified", "version.php") {
+		t.Errorf("findings: %+v", r.Findings)
+	}
+}
+
+func TestChecksums_SymlinkedInstallNamed(t *testing.T) {
+	f, src := checksumFixture(t)
+	if err := os.Symlink(filepath.Join(f.home, "public_html"), filepath.Join(f.home, "site")); err != nil {
+		t.Fatal(err)
+	}
+	s := f.scanner(os.Getuid())
+	s.ChecksumSource = src
+	_, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme", Install: "site"})
+	if !errors.Is(err, ErrNoInstall) || !strings.Contains(err.Error(), "not followed") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestWPOrgSource_PluginKnownAndPrune(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("request[slug]") {
+		case "akismet":
+			w.Write([]byte(`{"name":"Akismet","slug":"akismet","version":"5.7.2"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"error":"Plugin not found."}`))
+		}
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	stale := filepath.Join(dir, "plugins", "old", "1.0.json")
+	if err := os.MkdirAll(filepath.Dir(stale), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(stale, []byte(`{}`), 0o600)
+	long := time.Now().Add(-200 * 24 * time.Hour)
+	os.Chtimes(stale, long, long)
+
+	s := &WPOrgSource{CacheDir: dir, InfoURL: srv.URL + "/info/"}
+	ctx := context.Background()
+	if ok, err := s.PluginKnown(ctx, "akismet"); err != nil || !ok {
+		t.Fatalf("akismet: %v %v", ok, err)
+	}
+	if ok, err := s.PluginKnown(ctx, "premium-thing"); err != nil || ok {
+		t.Fatalf("premium: %v %v", ok, err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Errorf("a 200-day-old cache file was kept: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "plugins", "akismet", "_known.json")); err != nil {
+		t.Errorf("known not cached: %v", err)
 	}
 }

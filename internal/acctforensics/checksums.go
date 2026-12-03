@@ -12,6 +12,7 @@ package acctforensics
 // outside every home).
 
 import (
+	"bytes"
 	"context"
 	"crypto/md5"
 	"encoding/hex"
@@ -22,7 +23,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -61,6 +64,14 @@ var ErrNoInstall = errors.New("no WordPress install at that path")
 type ChecksumSource interface {
 	Core(ctx context.Context, version, locale string) (map[string][]string, error)
 	Plugin(ctx context.Context, slug, version string) (map[string][]string, error)
+}
+
+// PluginDirectory is an optional ChecksumSource capability: whether a slug
+// is a wordpress.org plugin at all. A known slug whose installed version
+// has no checksums is then a finding (a changed Version header dodges the
+// check), not just "unverified".
+type PluginDirectory interface {
+	PluginKnown(ctx context.Context, slug string) (bool, error)
 }
 
 // ChecksumOptions is one wp_checksums request.
@@ -150,6 +161,12 @@ type SetCheck struct {
 	// file there is reported whatever it holds (an emptied webshell is
 	// evidence too).
 	core bool
+	// fallbackLocale: the en_US set stands in for this locale's build,
+	// whose version.php only adds its $wp_local_package line.
+	fallbackLocale string
+	// unknownRelease: the version reads as a release (core), or the slug is
+	// a wordpress.org plugin (plugin), yet no checksums exist for it.
+	unknownRelease bool
 }
 
 // PluginCheck is one plugin directory.
@@ -166,6 +183,10 @@ var (
 	wpLocaleRe   = regexp.MustCompile(`\$wp_local_package\s*=\s*['"]([^'"]{1,32})['"]`)
 	pluginNameRe = regexp.MustCompile(`(?mi)^[ \t/*#@]*Plugin Name\s*:`)
 	pluginVerRe  = regexp.MustCompile(`(?mi)^[ \t/*#@]*Version\s*:\s*([^\s*]+)`)
+	// coreReleaseRe: a final WordPress release (x.y or x.y.z), which
+	// wordpress.org always publishes checksums for; betas, RCs and
+	// development builds are not.
+	coreReleaseRe = regexp.MustCompile(`^[0-9]+\.[0-9]+(\.[0-9]+)?$`)
 )
 
 // codeFile: a change here runs (or is served as script) on the site.
@@ -281,6 +302,9 @@ func probeInstall(acct *account, want string) (*Install, error) {
 	}
 	fd, err := openBeneath(acct.homefd, rel)
 	if err != nil {
+		if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
+			return nil, fmt.Errorf("%s: a symlink or not a directory (not followed)", rel)
+		}
 		return nil, err
 	}
 	defer unix.Close(fd)
@@ -299,6 +323,9 @@ type checker struct {
 	down string
 	// coreSums is the current install's core set (nil: not known).
 	coreSums map[string][]string
+	// instDirs: the current install's absolute paths (through each name of
+	// the home), for a loader that names its own install.
+	instDirs []string
 }
 
 func newSetCheck() *SetCheck {
@@ -321,6 +348,10 @@ func (c *checker) install(in *Install, ic *InstallChecksums, plugins bool) {
 		}
 	}
 	c.coreSums = nil
+	c.instDirs = c.instDirs[:0]
+	for _, h := range c.w.inside {
+		c.instDirs = append(c.instDirs, filepath.Join(h, in.rel))
+	}
 	ic.Core = c.core(ifd, in.Path, ic)
 	if plugins && !c.w.stop {
 		c.plugins(ifd, in.Path, ic)
@@ -342,7 +373,9 @@ func (c *checker) core(ifd int, path string, ic *InstallChecksums) *SetCheck {
 		return c.src.Core(ctx, ic.WPVersion, locale)
 	})
 	source := "WordPress " + ic.WPVersion + " " + locale
+	fallback := ""
 	if err == nil && sums == nil && locale != "en_US" {
+		fallback = locale
 		// A locale without its own build: the en_US files. Its translated
 		// files then read as modified_other, not as code.
 		sums, err = c.get(func(ctx context.Context) (map[string][]string, error) {
@@ -354,10 +387,14 @@ func (c *checker) core(ifd int, path string, ic *InstallChecksums) *SetCheck {
 		return &SetCheck{Unverified: "checksums unavailable: " + err.Error()}
 	}
 	if sums == nil {
-		return &SetCheck{Unverified: "no checksums published for WordPress " + ic.WPVersion}
+		return &SetCheck{
+			Unverified:     "no checksums published for WordPress " + ic.WPVersion,
+			unknownRelease: coreReleaseRe.MatchString(ic.WPVersion),
+		}
 	}
 	c.coreSums = sums
 	sc := newSetCheck()
+	sc.fallbackLocale = fallback
 	sc.Source = source
 	sc.old = c.oldFiles(ifd, sums)
 	if st, err := statAt(ifd, "wp-includes/version.php"); err == nil {
@@ -472,24 +509,44 @@ func (c *checker) plugin(ifd int, path string, pc *PluginCheck) {
 		pc.Unverified = "directory could not be opened: " + err.Error()
 		return
 	}
-	pc.Version = c.pluginVersion(dfd, path+"/wp-content/plugins/"+pc.Slug)
-	if !versionRe.MatchString(pc.Version) {
+	versions := c.pluginVersions(dfd, path+"/wp-content/plugins/"+pc.Slug, pc.Slug)
+	if len(versions) == 0 {
 		unix.Close(dfd)
-		pc.Version = ""
 		pc.Unverified = "no plugin header with a version"
 		return
 	}
-	sums, err := c.get(func(ctx context.Context) (map[string][]string, error) {
-		return c.src.Plugin(ctx, pc.Slug, pc.Version)
-	})
-	if err != nil {
-		unix.Close(dfd)
-		pc.Unverified = "checksums unavailable: " + err.Error()
-		return
+	// The main file's version first; another header file's (a plugin may
+	// carry two, and an added one must not choose the set) only after.
+	var sums map[string][]string
+	for _, v := range versions {
+		var err error
+		sums, err = c.get(func(ctx context.Context) (map[string][]string, error) {
+			return c.src.Plugin(ctx, pc.Slug, v)
+		})
+		if err != nil {
+			unix.Close(dfd)
+			pc.Version = versions[0]
+			pc.Unverified = "checksums unavailable: " + err.Error()
+			return
+		}
+		if sums != nil {
+			pc.Version = v
+			break
+		}
 	}
 	if sums == nil {
 		unix.Close(dfd)
+		pc.Version = versions[0]
 		pc.Unverified = "no checksums published (not a wordpress.org plugin, or this version is not)"
+		if dir, ok := c.src.(PluginDirectory); ok && c.down == "" && !c.overBudget() {
+			ctx, cancel := context.WithDeadline(c.ctx, c.w.deadline)
+			known, err := dir.PluginKnown(ctx, pc.Slug)
+			cancel()
+			if err == nil && known {
+				pc.Unverified = "a wordpress.org plugin, but version " + strings.Join(versions, " / ") + " has no published checksums"
+				pc.unknownRelease = true
+			}
+		}
 		return
 	}
 	pc.Source = pc.Slug + " " + pc.Version
@@ -505,13 +562,18 @@ func (c *checker) plugin(ifd int, path string, pc *PluginCheck) {
 	}
 }
 
-// pluginVersion reads the Version header of the plugin's main file (the PHP
-// file at its root that carries "Plugin Name:").
-func (c *checker) pluginVersion(dfd int, path string) string {
+// maxPluginVersions bounds the header versions tried for one plugin.
+const maxPluginVersions = 3
+
+// pluginVersions reads the Version header of the plugin's root PHP files
+// that carry "Plugin Name:": <slug>.php first (the main file of nearly every
+// wordpress.org plugin), then the others in name order, distinct, at most
+// maxPluginVersions.
+func (c *checker) pluginVersions(dfd int, path, slug string) []string {
 	var names []string
 	fd, err := dupFD(dfd)
 	if err != nil {
-		return ""
+		return nil
 	}
 	c.w.walkDir(fd, path, 0, func(_ int, e *dirent, _ int) bool {
 		if e.isReg() && strings.EqualFold(filepath.Ext(e.name), ".php") {
@@ -519,17 +581,29 @@ func (c *checker) pluginVersion(dfd int, path string) string {
 		}
 		return false
 	}, nil)
+	sort.SliceStable(names, func(i, j int) bool {
+		mi, mj := names[i] == slug+".php", names[j] == slug+".php"
+		if mi != mj {
+			return mi
+		}
+		return names[i] < names[j]
+	})
+	var out []string
 	for _, n := range names {
+		if len(out) >= maxPluginVersions {
+			break
+		}
 		b, _, err := readFileAt(dfd, n, 8<<10)
 		if err != nil || !pluginNameRe.Match(b) {
 			continue
 		}
-		if m := pluginVerRe.FindSubmatch(b); m != nil {
-			return string(m[1])
+		m := pluginVerRe.FindSubmatch(b)
+		if m == nil || !versionRe.Match(m[1]) || slices.Contains(out, string(m[1])) {
+			continue
 		}
-		return ""
+		out = append(out, string(m[1]))
 	}
-	return ""
+	return out
 }
 
 // compare walks the directory open at fd (closed here) against sums. base
@@ -547,8 +621,17 @@ func (c *checker) compare(sc *SetCheck, fd int, path, base string, sums map[stri
 		}
 		switch {
 		case e.isLink():
-			if known {
+			switch {
+			case known:
 				c.modified(sc, rel+" (a symlink where the release has a file)", e.name)
+			case isPHP(e.name) && extraOK(rel):
+				// The web server may well run it (FollowSymLinks); its
+				// target is named, never followed.
+				target, err := readlinkAt(pfd, e.name)
+				if err != nil {
+					target = "unreadable: " + err.Error()
+				}
+				sc.addExtra(rel, rel+" (a symlink to "+strconv.Quote(target)+")")
 			}
 		case !e.isReg():
 			if known {
@@ -561,7 +644,7 @@ func (c *checker) compare(sc *SetCheck, fd int, path, base string, sums map[stri
 			switch {
 			case err != nil:
 				c.notHashed(sc, rel, e.name, err)
-			case !contains(want, sum):
+			case !contains(want, sum) && !c.localeVersionFile(sc, pfd, e, rel, want):
 				sc.Checked++
 				c.modified(sc, rel, e.name)
 			default:
@@ -601,20 +684,58 @@ func (c *checker) extra(sc *SetCheck, pfd int, e *dirent, rel string) {
 		if b, err := c.readEntry(pfd, e, maxStubRead); err == nil {
 			code, text := phpCode(b)
 			switch {
-			case code == "" && len(strings.TrimSpace(text)) <= maxStubText:
+			case code == "" && isGuardText(text):
 				add(&sc.ExtraStub, &sc.ExtraStubCount)
 				return
-			case rel == "wordfence-waf.php" && wordfenceLoaderRe.MatchString(code):
+			case sc.core && rel == "wordfence-waf.php" && c.wordfenceLoader(code):
 				sc.ExtraKnown = append(sc.ExtraKnown, rel+" (Wordfence's firewall loader)")
 				return
 			}
 		}
 	}
+	sc.addExtra(rel, rel)
+}
+
+// addExtra lists an extra PHP file (shown as shown): for core, apart at the
+// install root.
+func (sc *SetCheck) addExtra(rel, shown string) {
+	list, n := &sc.ExtraPHP, &sc.ExtraPHPCount
 	if sc.core && !strings.Contains(rel, "/") {
-		add(&sc.ExtraPHPRoot, &sc.ExtraPHPRootCount)
-		return
+		list, n = &sc.ExtraPHPRoot, &sc.ExtraPHPRootCount
 	}
-	add(&sc.ExtraPHP, &sc.ExtraPHPCount)
+	*n++
+	if len(*list) < listCap {
+		*list = append(*list, shown)
+	}
+}
+
+// isGuardText: what a stub prints outside PHP tags is a short plain text
+// ("Kangaroos cannot jump here"), never markup: a <script>, a meta refresh
+// or PHP 5's <script language="php"> is not a guard.
+func isGuardText(text string) bool {
+	t := strings.TrimSpace(text)
+	return len(t) <= maxStubText && !strings.Contains(t, "<")
+}
+
+// localeVersionFile: wp-includes/version.php of a locale build checked
+// against the en_US set differs only by the $wp_local_package line the
+// build appends; with it removed, the file must be en_US's.
+func (c *checker) localeVersionFile(sc *SetCheck, pfd int, e *dirent, rel string, want []string) bool {
+	if sc.fallbackLocale == "" || rel != "wp-includes/version.php" {
+		return false
+	}
+	b, err := c.readEntry(pfd, e, 64<<10)
+	if err != nil {
+		return false
+	}
+	line := "$wp_local_package = '" + sc.fallbackLocale + "';"
+	for _, suffix := range []string{"\n" + line + "\n", "\n" + line} {
+		if bytes.HasSuffix(b, []byte(suffix)) {
+			sum := md5.Sum(b[:len(b)-len(suffix)])
+			return contains(want, hex.EncodeToString(sum[:]))
+		}
+	}
+	return false
 }
 
 // after: a is later than b (a zero b is never earlier than anything).
@@ -632,14 +753,47 @@ func after(a, b unix.Timespec) bool {
 // (older releases wrote the absolute path). Paths are plain characters only
 // (a double-quoted string could interpolate). The variant that also
 // includes the previous auto_prepend_file includes an arbitrary file, so it
-// does not match and stays reported.
+// does not match and stays reported. Groups: the file_exists and the
+// include_once path, each with its __DIR__ prefix (1-2, 3-4).
 var wordfenceLoaderRe = func() *regexp.Regexp {
+	path := `(__DIR__ ?\. ?)?['"]([A-Za-z0-9_./ -]*)['"]`
 	lit := `(?:__DIR__ ?\. ?)?['"][A-Za-z0-9_./ -]*['"]`
-	boot := `(?:__DIR__ ?\. ?)?['"][A-Za-z0-9_./ -]*/wordfence/waf/bootstrap\.php['"]`
-	return regexp.MustCompile(`^if ?\( ?file_exists ?\( ?` + boot + ` ?\) ?\) ?\{ ?` +
+	return regexp.MustCompile(`^if ?\( ?file_exists ?\( ?` + path + ` ?\) ?\) ?\{ ?` +
 		`(?:define ?\( ?['"]WFWAF_LOG_PATH['"] ?, ?` + lit + ` ?\) ?; ?)?` +
-		`include_once ?\(? ?` + boot + ` ?\)? ?; ?\}$`)
+		`include_once ?\(? ?` + path + ` ?\)? ?; ?\}$`)
 }()
+
+// wordfenceLoader: code is Wordfence's loader, and the file it includes is
+// the install's own wordfence plugin bootstrap: the same path in both
+// places, relative to the install (__DIR__) or absolute under it, and
+// exactly <content dir>/plugins/wordfence/waf/bootstrap.php (that file is
+// then checked with the wordfence plugin).
+func (c *checker) wordfenceLoader(code string) bool {
+	m := wordfenceLoaderRe.FindStringSubmatch(code)
+	if m == nil || (m[1] == "") != (m[3] == "") || m[2] != m[4] {
+		return false
+	}
+	p := m[2]
+	if m[1] == "" {
+		// The absolute form: under this install.
+		under := false
+		for _, d := range c.instDirs {
+			if strings.HasPrefix(p, d+"/") {
+				p, under = strings.TrimPrefix(p, d), true
+				break
+			}
+		}
+		if !under {
+			return false
+		}
+	}
+	// The install's content directory (wp-content, or a renamed one), one
+	// level down: never uploads/, a cache, or anywhere the site writes.
+	sm := wordfenceBootRe.FindStringSubmatch(p)
+	return sm != nil && sm[1] != "." && sm[1] != ".." && sm[1] != "uploads"
+}
+
+var wordfenceBootRe = regexp.MustCompile(`^/([A-Za-z0-9_.-]+)/plugins/wordfence/waf/bootstrap\.php$`)
 
 // phpCode splits a PHP file into its code (comments removed, whitespace
 // collapsed) and the text outside PHP tags. Strings are kept whole, so a
@@ -682,7 +836,7 @@ func phpCode(b []byte) (code, text string) {
 			space()
 		case strings.HasPrefix(s[i:], "//") || (ch == '#' && !strings.HasPrefix(s[i:], "#[")):
 			// To the end of the line or the closing tag, as PHP reads it.
-			for i < len(s) && s[i] != '\n' && !strings.HasPrefix(s[i:], "?>") {
+			for i < len(s) && s[i] != '\n' && s[i] != '\r' && !strings.HasPrefix(s[i:], "?>") {
 				i++
 			}
 			space()
@@ -907,7 +1061,10 @@ func addChecksumFindings(rep *ChecksumReport) {
 	for _, ic := range rep.Installs {
 		p := ic.Path
 		if c := ic.Core; c != nil {
-			if c.Unverified != "" {
+			switch {
+			case c.unknownRelease:
+				add("medium", "core_unknown_release", p, "core not compared: WordPress %s reads as a release, yet wordpress.org publishes no checksums for it (a version string changed to dodge this check, or a build that is not WordPress's: look at wp-includes/version.php)", ic.WPVersion)
+			case c.Unverified != "":
 				add("info", "core_unverified", p, "core not compared: %s", c.Unverified)
 			}
 			if c.ModifiedCount > 0 {
@@ -928,6 +1085,9 @@ func addChecksumFindings(rep *ChecksumReport) {
 			setFindings(add, p, "core", "", c)
 		}
 		for _, pc := range ic.Plugins {
+			if pc.unknownRelease {
+				add("medium", "plugin_unknown_version", p, "plugin %s: %s (a changed Version header dodges this check; a premium build sharing the slug reads the same: look at it)", pc.Slug, pc.Unverified)
+			}
 			if pc.Unverified != "" {
 				continue
 			}

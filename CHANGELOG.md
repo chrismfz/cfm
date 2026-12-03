@@ -28,7 +28,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   files, PHP the release does not have (in wp-admin/wp-includes, at the
   install root, in a plugin). The "was this file changed" answer mtimes
   cannot give. Premium plugins and fetch failures read as unverified, never
-  clean; a release file too big to hash reads medium. Directory guards and
+  clean; a release file too big to hash, a release-shaped WordPress
+  version or a wordpress.org plugin version with no published checksums
+  (a changed version string dodging the check) read medium. Directory guards and
   Wordfence's `wordfence-waf.php` loader are listed as info, files an
   update left behind as medium, never as implants. Needs outbound HTTPS from the node to
   `api.wordpress.org` and `downloads.wordpress.org` (without it the check
