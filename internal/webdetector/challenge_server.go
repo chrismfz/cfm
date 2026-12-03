@@ -656,8 +656,9 @@ type ChallengeSolve struct {
 	// spoofed / timeout / transient (v2Waiver*); "" for everyone else.
 	// Rendered as v2_waiver_miss=<reason>.
 	V2WaiverMiss string
-	// V2Confirm is "clicked" when the solve passed the under-attack confirm
-	// step (challenge_confirm.go): its first POST was answered with a confirm
+	// V2Confirm is "clicked" when the solve passed a confirm step (the
+	// under-attack step, challenge_confirm.go, the fallback, or the
+	// would_ask rule, challenge_confirm_ask.go): its first POST was answered with a confirm
 	// token and this one carried it. V2ConfirmMS is the time from that answer
 	// to this POST, the click included. Rendered as v2_confirm= and
 	// v2_confirm_ms= on the solve line and history row; the v2_* family is
@@ -744,6 +745,10 @@ type ChallengeSolve struct {
 	// WouldAskKeyOnly: the would_ask reading of a key-only solve
 	// (would_ask_in=key), never asked by the rule.
 	WouldAskKeyOnly bool
+	// askEchoed: the click of a would_ask ask whose asked solve the
+	// withheld stream already carried (confirmAskEchoed); the per-solve
+	// folds (challenge score, Signal L) skip it. Never rendered.
+	askEchoed bool
 	// resCSSSureMiss: res= css read '-' although the tracker was sure this
 	// browser key fetched no stylesheet (observeResources); never rendered.
 	resCSSSureMiss bool
@@ -811,8 +816,9 @@ func (s ChallengeSolve) SolveLatencyMS() (int64, bool) {
 // line about the solve, "" when unset. It rides after every field a parser
 // already reads — after src= (and v2_via= on the reject line); ref=
 // (challenge_ref.go) ends the solve, reject and confirm lines (after the
-// corpus readings on the reject line, after confirm=fallback on the confirm
-// line); on the solved-hook line the legacy free-text tail follows it.
+// corpus readings on the reject line, after confirm=fallback or
+// confirm=would_ask and its corpus readings on the confirm line); on the
+// solved-hook line the legacy free-text tail follows it.
 func (s ChallengeSolve) ScopeSuffix() string {
 	if s.Scope == "" {
 		return ""
@@ -1377,6 +1383,10 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			switch {
 			case confirmOK && confirmInput(hsSig, r.Header.Get(clickHeader) == "1"):
 				solve.V2Confirm = confirmClicked
+				// A would_ask ask already reached the evidence readers on
+				// the withheld stream; the click's solve must not fold the
+				// same PoW into them again (confirmAskEchoed).
+				solve.askEchoed = confirmAskEchoed(ipStr, host)
 				// Shadow: the page re-posts only from the button's trusted
 				// click (Enter / Space on it included), always with
 				// X-CFM-Click, so a re-post without it is not the page.
@@ -1432,6 +1442,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				// hearing them would let its own farm mark, one of the
 				// contexts that asks, lapse.
 				publishChallengeWithheldEvent(solve)
+				noteConfirmAsked(ipStr, host)
 				setNoStore(w.Header())
 				w.Header().Set(confirmHeader, issueConfirmToken(ipStr, host, scope, powTok, verifyAt))
 				http.Error(w, "confirm", http.StatusForbidden)

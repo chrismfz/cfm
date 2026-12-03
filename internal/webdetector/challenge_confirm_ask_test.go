@@ -95,6 +95,16 @@ func TestRefJoinFeedsJoinCtx(t *testing.T) {
 	if !refJoins.noteSolve(&s, inSig(false), true, now) || len(*lines) != 1 {
 		t.Fatalf("a join before the verify: %v", *lines)
 	}
+	// A re-verify of the same page (a retry after the ask) stays joined
+	// for its own client, with no second line.
+	if !refJoins.noteSolve(&s, inSig(false), true, now) || len(*lines) != 1 {
+		t.Fatalf("retry: lines %v", *lines)
+	}
+	other := s
+	other.IP = "203.0.113.99"
+	if refJoins.noteSolve(&other, inSig(false), true, now) {
+		t.Fatal("another client on the same signature: joined")
+	}
 	u := refJoinSolveFor("203.0.113.6", "c2", 0)
 	if refJoins.noteSolve(&u, inSig(false), true, now) {
 		t.Fatal("no fetch yet: joined")
@@ -140,8 +150,13 @@ func TestVerify_ConfirmAskThenClickPasses(t *testing.T) {
 		withheld []ChallengeSolve
 	)
 	SubscribeChallengeWithheldEvents(func(s ChallengeSolve) { wmu.Lock(); withheld = append(withheld, s); wmu.Unlock() })
-	t.Cleanup(ResetChallengeSolveSubscribers)
 	withheldOnce.resetForTest()
+	confirmAsked.resetForTest()
+	t.Cleanup(func() {
+		ResetChallengeSolveSubscribers()
+		withheldOnce.resetForTest()
+		confirmAsked.resetForTest()
+	})
 	post = verifyPoster(t, base, ip, host, confirmUA, time.Now().UTC())
 	resp := post(body, nil)
 	tok := resp.Header.Get(confirmHeader)
@@ -173,6 +188,10 @@ func TestVerify_ConfirmAskThenClickPasses(t *testing.T) {
 	if solved, _ := capt.counts(); solved != 2 || capt.solved[1].V2Confirm != confirmClicked || capt.solved[1].WouldAsk != "" {
 		t.Fatalf("the clicked solve: confirm %q would_ask %q", capt.solved[1].V2Confirm, capt.solved[1].WouldAsk)
 	}
+	// The click is not folded again by the per-solve evidence readers.
+	if !capt.solved[1].askEchoed || capt.solved[0].askEchoed {
+		t.Fatalf("askEchoed: clicked %v, unasked %v", capt.solved[1].askEchoed, capt.solved[0].askEchoed)
+	}
 
 	// A solve with input is never asked.
 	post = verifyPoster(t, base, "203.0.113.121", host, confirmUA, time.Now().UTC())
@@ -188,5 +207,29 @@ func TestConfigureRefJoinOffClearsJoinCtx(t *testing.T) {
 	ConfigureRefJoin(false, nil)
 	if n := refJoinHosts.count("off.example.gr", time.Now()); n != 0 {
 		t.Fatalf("after off: %d clients", n)
+	}
+}
+
+// A solve echoed by its ask is skipped by the challenge score; the same
+// solve unechoed is scored.
+func TestAskEchoedSkipsPerSolveFolds(t *testing.T) {
+	ResetChallengeScoreMarks()
+	ResetSolverFarmMarks()
+	t.Cleanup(func() { ResetChallengeScoreMarks(); ResetSolverFarmMarks() })
+	MarkSolverFarmFingerprint("c28caa00", time.Minute)
+	e := &Engine{cfg: Config{AbuseShadow: true}}
+	scored := func(ip string) bool {
+		challengeScoreMarks.mu.Lock()
+		defer challengeScoreMarks.mu.Unlock()
+		_, ok := challengeScoreMarks.ips[ip]
+		return ok
+	}
+	e.RecordChallengeScoreSolve(ChallengeSolve{IP: "203.0.113.77", Host: "h.gr", TLSFP: "c28caa00", askEchoed: true})
+	if scored("203.0.113.77") {
+		t.Fatal("an echoed click was scored")
+	}
+	e.RecordChallengeScoreSolve(ChallengeSolve{IP: "203.0.113.78", Host: "h.gr", TLSFP: "c28caa00"})
+	if !scored("203.0.113.78") {
+		t.Fatal("the control solve was not scored")
 	}
 }

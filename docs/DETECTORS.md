@@ -510,8 +510,9 @@ cluster, the ChallengeV2 Rung-1 **hs buckets** (`none` = the solve line's
 dropped a solve in the window: the counts are of a sample).
 
 The detector is fed the solve events and the withheld solves (an unsolicited
-solve that failed Rung 1 and got no cookie, once per address and host per
-hour). A Rung-1 reject under an arm produces neither, so an armed
+solve that failed Rung 1 and got no cookie, or, since 2026-12-03, a pass the
+would_ask rule asked to confirm, `CHALLENGE_V2_CONFIRM_ASK`; once per address
+and host per hour). A Rung-1 reject under an arm produces neither, so an armed
 fingerprint's summary shows who got through, not who tried; the rejected side
 is `detection_history type=challenge_v2_reject`.
 

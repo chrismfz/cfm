@@ -1217,7 +1217,11 @@ solves with `src=-`, 97% `c28caa00`/`95070673`, three GR/CY (two of them the
 farm's Cytanet profile, one a webdriver). Knob `CHALLENGE_V2_UNSOLICITED`.
 A withheld solve is a reject: it never takes the solve stream, so the
 Under-Attack solve rate and `challenge_cookie_discard` (which would read a
-client that never got a cookie as one that discarded it) do not see it. It is
+client that never got a cookie as one that discarded it) do not see it.
+(Since 2026-12-03 a pass the would_ask rule asked to confirm takes this
+stream too; it feeds the Under-Attack solve rate through `recordConfirmAsked`,
+and its click, if any, takes the solve stream, where the challenge score and
+Signal L skip it so the same PoW is not folded twice.) It is
 published on its own stream instead (`SubscribeChallengeWithheldEvents`),
 labelled `CHALLENGE_WITHHELD`, which the evidence readers take next to the
 solves: the solver-farm detector (the farms' pre-solves on fresh IPs are the
@@ -1789,7 +1793,8 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       no-input solves (`docs/abuse-defense-progress.md`).
     - `would_ask=` (2026-12-01, `challenge_v2_wouldask.go`): on a PASSING
       web solve with no trusted input as the confirm step reads it (an absent
-      reading or no payload counts as none), the signals an automatic
+      reading or no payload counts as none; since 2026-12-03 a key-only one
+      too, marked, below), the signals an automatic
       confirm step would read: `hw` (would_confirm=hw), `hs_add` (a
       shadow-score member other than px_load_nofetch), `res_x` (a resource
       from another client), `res_css_away` (since 2026-12-01 evening: res=

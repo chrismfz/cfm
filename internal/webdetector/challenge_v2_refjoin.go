@@ -298,6 +298,16 @@ func (o *refJoinLedger) noteSolve(s *ChallengeSolve, sig *humanitySignals, passe
 	// except that a pass replaces a recorded reject not yet joined (a
 	// Rung-1 reject, then a pass). The window restarts at the verify, so a
 	// fetch up to refJoinTTL after it still joins.
+	// A re-verify of a page that already joined (the farm ignoring the
+	// ask's token, a reload) is still joined for its own client: the
+	// res_join member must not lapse on a retry.
+	if e != nil && e.done && e.solve != nil && e.solve.ip == s.IP {
+		o.mu.Unlock()
+		if full != "" {
+			refJoinLog(full)
+		}
+		return true
+	}
 	if e == nil || e.done || (e.solve != nil && (e.solve.passed || !passed)) {
 		o.mu.Unlock()
 		if full != "" {

@@ -3,6 +3,7 @@ package webdetector
 import (
 	"strings"
 	"sync/atomic"
+	"time"
 )
 
 // The automatic confirm by the would_ask rule (CHALLENGE_V2_CONFIRM_ASK,
@@ -77,4 +78,33 @@ func askCtxQualifies(ctx string) bool {
 func confirmAskRequired(s ChallengeSolve) bool {
 	return confirmAskOn.Load() && s.Scope == "web" && s.V2Confirm == "" &&
 		s.WouldAsk != "" && !s.WouldAskKeyOnly && askCtxQualifies(s.AskCtx)
+}
+
+// confirmAsked remembers the (ip, host) pairs a would_ask ask published on
+// the withheld stream, for one clearance lifetime, so the click that follows
+// is not folded a second time by the per-solve evidence readers: the
+// challenge score would add the same PoW's delta twice (a person who
+// clicks on a farm-marked vhost, sharing the farm's fingerprint, could read
+// as would_deny), and Signal L would count two solves. The solver-farm
+// detector still counts both (its solves-per-IP drifts toward a person's,
+// harmless). Full store: a pair not remembered is folded twice, as before.
+var confirmAsked = pairTTLStore[struct{}]{
+	m:          map[string]time.Time{},
+	ttl:        withheldDedupTTL,
+	maxKeys:    50000,
+	sweepEvery: 5 * time.Second,
+	fullMsg:    "[challenge] would_ask ask store full (%d): a click after an ask may be folded twice by the evidence readers",
+}
+
+func noteConfirmAsked(ip, host string) {
+	confirmAsked.put(challengeV2MarkKey(ip, host), struct{}{}, time.Now())
+}
+
+// confirmAskEchoed reports (and forgets) whether a would_ask ask for this
+// client and host was published on the withheld stream.
+func confirmAskEchoed(ip, host string) bool {
+	key := challengeV2MarkKey(ip, host)
+	_, ok := confirmAsked.get(key, time.Now())
+	confirmAsked.delete(key)
+	return ok
 }

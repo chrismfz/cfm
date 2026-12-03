@@ -337,7 +337,7 @@ func ResetChallengeScoreMarks() {
 // O(1): a bypass check, a farm-mark read, and (only for a tell-bearing solve) one
 // map update. Gated on the ABUSE_SHADOW master; operator-trusted IPs are skipped.
 func (e *Engine) RecordChallengeScoreSolve(s ChallengeSolve) {
-	if !e.cfg.AbuseShadow || s.IP == "" {
+	if !e.cfg.AbuseShadow || s.IP == "" || s.askEchoed {
 		return
 	}
 	// Never score an operator-trusted IP (IGNORE_IPS / IGNORE_NETS) — the shared-

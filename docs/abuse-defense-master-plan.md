@@ -1212,7 +1212,7 @@ Shadow first, as always.
       verify. Built after the 2026-12-02 read (516 joins on
       mail.mathematica.gr in one night, one person on a NAT pool inside one
       /24, which the network rule excludes). Becomes a `would_ask` member
-      only after a read of its own.
+      only after a read of its own (done: the 2026-12-03 read, below).
 - [x] **Decision 2026-12-03 (operator): arm the automatic confirm by the
       would_ask rule** (`CHALLENGE_V2_CONFIRM_ASK`, default on, 0 per node
       is the kill switch): `ask_ctx` auto, farm or join, and at least ONE member (not
