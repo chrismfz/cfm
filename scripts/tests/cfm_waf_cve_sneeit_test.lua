@@ -1,0 +1,135 @@
+-- Tests for the Sneeit Framework unauthenticated RCE detector (CVE-2025-6389;
+-- Sneeit Framework <= 8.3, bundled with ThemeForest themes):
+--
+--   rule 10036  rule_cve_sneeit_callback  (WAF_CVE, logonly burn-in)
+--     action=sneeit_articles_pagination (PAGINATION) or
+--     sneeit_compact_menu_mega_content (MEGA_MENU) with a `callback` naming a
+--     dangerous PHP/WordPress function: the handler passes it to
+--     call_user_func() with `args`.
+--
+-- The request shapes follow the CVE record (NVD: sneeit_articles_pagination_callback()
+-- -> call_user_func()) and the requests captured on mars (2026-11/12):
+-- GET or POST /wp-admin/admin-ajax.php, action + callback + args.
+
+_G.ngx = {
+  now           = function() return 1000 end,
+  decode_base64 = function(_) return nil end,
+  log           = function(_, _) end,
+  ERR           = 0, WARN = 1, INFO = 2,
+}
+
+package.path = "configs/lua/?.lua;" .. package.path
+local waf = require("cfm_waf")
+
+local fails = 0
+local function check(cond, msg)
+  if cond then return end
+  fails = fails + 1
+  io.stderr:write("FAIL: " .. msg .. "\n")
+end
+
+local cfg = waf.get_config()
+check(cfg.rule_cve_sneeit_callback == "logonly",
+      "rule_cve_sneeit_callback ships at logonly (got " .. tostring(cfg.rule_cve_sneeit_callback) .. ")")
+
+local function set_only(map)
+  local snap = waf.get_config()
+  for k, _ in pairs(snap) do
+    if k:sub(1, 5) == "rule_" then waf.set_rule(k, "disabled") end
+  end
+  for k, m in pairs(map) do waf.set_rule(k, m) end
+end
+
+local AJAX = "/wp-admin/admin-ajax.php"
+local UE = "application/x-www-form-urlencoded"
+local function get(path, args)
+  return { uri = path, raw_uri = path .. (args ~= "" and ("?" .. args) or ""), args = args,
+           method = "GET", ip = "203.0.113.93", headers = {}, body = "" }
+end
+local function post(path, args, body, ct)
+  return { uri = path, raw_uri = path .. (args ~= "" and ("?" .. args) or ""), args = args,
+           method = "POST", ip = "203.0.113.94",
+           headers = { ["Content-Type"] = ct or UE, ["X-Requested-With"] = "XMLHttpRequest" },
+           body = body }
+end
+local function multipart(fields)
+  local b = {}
+  for _, f in ipairs(fields) do
+    b[#b + 1] = "------WebKitFormBoundaryS\r\nContent-Disposition: form-data; name=\"" .. f[1] .. "\"\r\n\r\n" .. f[2] .. "\r\n"
+  end
+  b[#b + 1] = "------WebKitFormBoundaryS--\r\n"
+  return table.concat(b), "multipart/form-data; boundary=----WebKitFormBoundaryS"
+end
+
+local function fires(c, label, want, mode)
+  mode = mode or "block"
+  local hit, reason, _, action, _, id = waf.check(c)
+  check(hit == true and action == mode, label .. " — " .. mode .. " (got hit=" .. tostring(hit) .. " action=" .. tostring(action) .. ")")
+  check(reason == want, label .. " — reason=" .. want .. " (got " .. tostring(reason) .. ")")
+  check(id == 10036, label .. " — rule id 10036 (got " .. tostring(id) .. ")")
+end
+local function clean(c, label)
+  local hit, reason = waf.check(c)
+  check(hit ~= true, label .. " — must NOT fire (got " .. tostring(reason) .. ")")
+end
+
+local PAG = "WAF_CVE:CVE_2025_6389:SNEEIT:PAGINATION"
+local MEGA = "WAF_CVE:CVE_2025_6389:SNEEIT:MEGA_MENU"
+local ARGS = "args=%5B%7B%22ID%22%3A1%2C%22user_pass%22%3A%22x%22%7D%5D"
+
+-- ═══ Positives (rule at block so the action is unambiguous) ═════════════════
+set_only({ rule_cve_sneeit_callback = "block" })
+
+fires(get(AJAX, "action=sneeit_compact_menu_mega_content&callback=wp_update_user&" .. ARGS),
+      "the mars GET (mega menu, wp_update_user)", MEGA)
+fires(post(AJAX, "", "action=sneeit_articles_pagination&callback=system&args=id"),
+      "POST pagination, callback=system", PAG)
+fires(post(AJAX, "", "action=sneeit_articles_pagination&callback=file_put_contents&args%5B%5D=x.php&args%5B%5D=%3C%3Fphp"),
+      "POST pagination, file_put_contents with array args", PAG)
+fires(post(AJAX, "action=sneeit_articles_pagination", "callback=call_user_func&args=x"),
+      "action in the query, callback in the body ($_REQUEST)", PAG)
+fires(post(AJAX, "", "action=sneeit_articles_pagination&callback=SyStEm&args=id"),
+      "function name in mixed case (PHP resolves it case-insensitively)", PAG)
+fires(post(AJAX, "", "action=sneeit_articles_pagination&callback=%5Csystem&args=id"),
+      "leading backslash (global namespace)", PAG)
+do
+  local b, ct = multipart({ { "action", "sneeit_compact_menu_mega_content" }, { "callback", "update_option" }, { "args", "x" } })
+  fires(post(AJAX, "", b, ct), "multipart body", MEGA)
+end
+fires(post("/renamed-ajax.php", "", "action=sneeit_articles_pagination&callback=exec&args=id"),
+      "keyed on the fields, not the path", PAG)
+fires(post(AJAX, "", "action=sneeit_articles_pagination&callback=the_theme_renderer&callback=shell_exec"),
+      "a dangerous duplicate after a benign one (every value is read)", PAG)
+fires(post(AJAX, "", "action%00x=sneeit_articles_pagination&callback=passthru"),
+      "NUL-cut action name", PAG)
+
+-- ═══ Negatives ══════════════════════════════════════════════════════════════
+clean(post(AJAX, "", "action=sneeit_articles_pagination&callback=flatnews_articles_pagination_html&args=%7B%7D"),
+      "the theme's own renderer as callback")
+clean(post(AJAX, "", "action=sneeit_articles_pagination&paged=2"),
+      "pagination without a callback")
+clean(post(AJAX, "", "action=some_other_action&callback=system&args=id"),
+      "another action with a dangerous callback")
+clean(get(AJAX, "action=heartbeat&callback=jQuery123"),
+      "JSONP-style callback on another action")
+clean(post(AJAX, "", "action=sneeit_articles_pagination&callback=%20system"),
+      "leading space: not callable in PHP")
+clean(post(AJAX, "", "action=sneeit_articles_pagination&callback=Foo%3A%3Asystem"),
+      "Class::method string (not matched by design)")
+clean(post(AJAX, "", "action=sneeit_articles_pagination&call%2Eback=system&args=id"),
+      "`call.back`: PHP registers it as call_back, not callback")
+clean(post(AJAX, "", "action=sneeit_articles_paginationx&callback=system"),
+      "action name with a suffix")
+
+-- ═══ Logonly default ════════════════════════════════════════════════════════
+set_only({ rule_cve_sneeit_callback = "logonly" })
+fires(post(AJAX, "", "action=sneeit_articles_pagination&callback=system&args=id"),
+      "default mode logs only", PAG, "logonly")
+set_only({ rule_cve_sneeit_callback = "disabled" })
+clean(post(AJAX, "", "action=sneeit_articles_pagination&callback=system&args=id"), "disabled")
+
+if fails > 0 then
+  io.stderr:write(("cfm_waf CVE-2025-6389 tests: %d FAILED\n"):format(fails))
+  os.exit(1)
+end
+print("ok: cfm_waf Sneeit Framework callback RCE (rule 10036, CVE-2025-6389)")
