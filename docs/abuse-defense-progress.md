@@ -338,6 +338,40 @@ Kept here so a later session finds them; strike one when it is done or decided.
 
 ## 6. Entries
 
+### 2026-12-03 evening — the armed would_ask ask, first 4 hours (8 nodes, 17:19 onwards)
+- Fleet: #1886 deployed ~17:19 EET, `CHALLENGE_V2_CONFIRM_ASK` on (default).
+- **Where it worked:** desktop farm-fingerprint solves asked, almost none
+  clicked: qualityweb 353 asks (ekalogeropoulos, ventus; `hs_add_by=fnt_os_mismatch`)
+  0 clicks, rigel 76 (e-vafeiadis) 3, titan 68 0, earth 60 (deli-sweet, `hw`)
+  0, mars 36 0; virgo and speedhost 0 asks.
+- **Where it did not:** orion e-nautilia.gr (a manual vhost challenge, a
+  Greek news site with Facebook traffic): 4 417 asks, 3 612 clients, 42 %
+  clicked (touch, human shapes). OTE 1 721, Nova 690, Vodafone 685, Cyta
+  93; 94 % phones, 719 in Facebook's in-app browser; `c28caa00` 3 206 (39 %
+  clicked) and the iPhone `1f24b650` 398 (66 %). Member: `hs_add` on
+  `cv_nets_hi` alone (3 539 of the 3 612 clients): a popular phone's canvas render comes from
+  many networks. Context: `farm`, the solver-farm mark that the same
+  readers' shared `c28caa00` puts on the vhost.
+- **Why the pre-arming read missed it:** its "people" were solves with
+  `ptr >= 5` and `mv >= 100`, which leaves out every touch user. A cost read
+  must count phones (touch input) too.
+- Key-only (`would_ask_in=key`): 8 solves, all on orion; too few for C2.
+- Also asked: phones whose only tells were `outer_zero,no_input` (hs 70,
+  a visible 0x0 window: in-app browsers), through `hs_mid` (~20 lines in
+  the window).
+- Actions (hotfix, phone and tablet UAs only: on a desktop claim
+  `cv_nets_hi` is the farm's proxy rotation and a 0x0 window the old
+  headless shape): `cv_nets_hi` out of the `hs_add` member, the zero-window
+  tells out of `hs_mid` (Signal L keeps `cv_nets_hi`, log-only: check its
+  `cluster_suspect why=hs_add` lines on orion before a read leans on them).
+  Known gap: an iPad in Safari's default desktop mode sends a Mac UA, so it
+  is a desktop claim here; on orion's log one Mac-UA ask in the window was
+  on `cv_nets_hi` alone. Watch phone-claim solves on `c28caa00` / `9e4a75d5`
+  after the deploy (a farm may switch to a phone UA; `touch_lie` and
+  `mobile_hw_lie` catch a header-only switch); C1's
+  fingerprint `confirm` must not reach a fingerprint's phone population
+  (`c28caa00` is these readers too).
+
 ### 2026-12-03 — 24 h read: ref join, the rule's cost (8 nodes, 2026-12-02 14:00 onwards)
 - Fleet: #1882 (`signal=ref_join`) live; speedhost back in the fleet and
   read.

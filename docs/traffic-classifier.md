@@ -1796,13 +1796,20 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       reading or no payload counts as none; since 2026-12-03 a key-only one
       too, marked, below), the signals an automatic
       confirm step would read: `hw` (would_confirm=hw), `hs_add` (a
-      shadow-score member other than px_load_nofetch), `res_x` (a resource
+      shadow-score member other than px_load_nofetch and, since 2026-12-03
+      evening, on a phone or tablet UA, cv_nets_hi: a popular phone's canvas
+      render comes from many networks, and it alone asked 3 539 of the 3 612
+      Greek mobile readers asked on e-nautilia.gr in under four hours; on a
+      desktop claim it is a farm's proxy rotation and still counts), `res_x` (a resource
       from another client), `res_css_away` (since 2026-12-01 evening: res=
       `-11`/`-1-`/`--1`, the stylesheet unseen from this browser while the
       image or font it declares came from it: the farm fetched it through
       another exit without our cookie; 3 858 rigel farm rows, no person
       with input), `hs_mid` (humanity score from 1 to below the fail
-      score), `res_away` (since 2026-12-01 night: `res_pg=` has an `x`, see
+      score; since 2026-12-03 evening not on a phone or tablet UA whose only
+      tells are `outer_zero` and/or `no_input`: a visible page reporting a
+      0x0 window, an in-app browser there; a hidden page sends `hid:1`
+      instead), `res_away` (since 2026-12-01 night: `res_pg=` has an `x`, see
       below), `res_join` (since 2026-12-03: a `signal=ref_join` completed at
       the verify, the page's resources fetched before it from another
       network, or a re-verify of a page that joined for this client within

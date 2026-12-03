@@ -43,6 +43,15 @@ const (
 // shadowAddMembers is THE package: name (the hs_add_by spelling), weight and
 // the reading that fires it, in render order. A member reads only fields
 // observeConsistency / observePixelVoicesPow filled, so it runs after them.
+// The shadow-score members that read a population rather than a client,
+// named once: hsAddCounts (Signal L) skips the first, the would_ask hs_add
+// member (wouldAskHSAdd) the first always and both on a phone or tablet
+// claim.
+const (
+	hsAddPxNoFetch = "px_load_nofetch"
+	hsAddCVNetsHi  = "cv_nets_hi"
+)
+
 var shadowAddMembers = []struct {
 	name   string
 	weight int
@@ -56,7 +65,7 @@ var shadowAddMembers = []struct {
 	{"voices_os_mismatch", 15, func(s *ChallengeSolve) bool { return s.VoicesOS == "mismatch" }},
 	// The same canvas render from >= shadowCVNetsMin networks (the cap is a
 	// floor above it); an unknown count never fires.
-	{"cv_nets_hi", 20, func(s *ChallengeSolve) bool {
+	{hsAddCVNetsHi, 20, func(s *ChallengeSolve) bool {
 		return s.CVNetsKnown && (s.CVNetsCapped || s.CVNets >= shadowCVNetsMin)
 	}},
 	// The page says the pixel loaded and the tracker KNOWS it saw no fetch
@@ -67,7 +76,7 @@ var shadowAddMembers = []struct {
 	// visitor of that vhost: a vhost-wide pattern), and a pixel GET from
 	// another client key than the verify's (an IPv4 / IPv6 split, a
 	// different UA or cookie).
-	{"px_load_nofetch", 10, func(s *ChallengeSolve) bool { return s.PXEnd == "load" && s.pxKnownMiss }},
+	{hsAddPxNoFetch, 10, func(s *ChallengeSolve) bool { return s.PXEnd == "load" && s.pxKnownMiss }},
 }
 
 // reportedNoInput reports ptr, tch and key all REPORTED and all 0: the

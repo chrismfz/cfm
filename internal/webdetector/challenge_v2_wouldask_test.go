@@ -10,12 +10,28 @@ func TestWouldAsk(t *testing.T) {
 	zero, one := 0, 1
 	noInput := &humanitySignals{PTR: &zero, TCH: &zero, KEY: &zero}
 	farm := func() ChallengeSolve {
-		return ChallengeSolve{Scope: "web", HumanityScored: true, WouldConfirm: "hw", HSAddBy: "cv_nets_hi", Res: "x11"}
+		return ChallengeSolve{Scope: "web", HumanityScored: true, WouldConfirm: "hw", HSAddBy: "fnt_os_mismatch+cv_nets_hi", Res: "x11"}
 	}
 	s := farm()
 	s.observeWouldAsk(noInput, true)
 	if s.WouldAsk != "hw+hs_add+res_x" {
 		t.Fatalf("farm shape: %q", s.WouldAsk)
+	}
+	// On a phone, cv_nets_hi and px_load_nofetch alone are a population's
+	// reading, not a member (2026-12-03: a popular phone's canvas); on a
+	// desktop claim cv_nets_hi still counts (a farm's proxy rotation).
+	const phone = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36"
+	for _, by := range []string{"cv_nets_hi", "px_load_nofetch", "cv_nets_hi+px_load_nofetch"} {
+		pop := ChallengeSolve{Scope: "web", HumanityScored: true, HSAddBy: by, UA: phone}
+		pop.observeWouldAsk(noInput, true)
+		if pop.WouldAsk != "" {
+			t.Errorf("phone hs_add_by=%s: %q", by, pop.WouldAsk)
+		}
+	}
+	desk := ChallengeSolve{Scope: "web", HumanityScored: true, HSAddBy: "cv_nets_hi", UA: confirmUA}
+	desk.observeWouldAsk(noInput, true)
+	if desk.WouldAsk != "hs_add" {
+		t.Errorf("desktop cv_nets_hi: %q", desk.WouldAsk)
 	}
 	// hs 1-99 fires hs_mid; 0 and 100+ do not; no payload never.
 	for hs, want := range map[int]string{0: "", 1: "hs_mid", 99: "hs_mid", 100: ""} {
@@ -198,5 +214,51 @@ func TestWouldAskCtxMembers(t *testing.T) {
 	s.observeWouldAsk(noIn, false)
 	if s.WouldAsk != "" || s.AskCtx != "" {
 		t.Fatalf("reject kept %q %q", s.WouldAsk, s.AskCtx)
+	}
+}
+
+// The population members the hs_add readers skip are shadow-score member
+// names (a rename must not silently count them again).
+func TestHSAddSkipNamesAreMembers(t *testing.T) {
+	names := map[string]bool{}
+	for _, m := range shadowAddMembers {
+		names[m.name] = true
+	}
+	for _, k := range []string{hsAddPxNoFetch, hsAddCVNetsHi} {
+		if !names[k] {
+			t.Errorf("%q is not a shadow-score member", k)
+		}
+	}
+	for by, want := range map[string]bool{"": false, "cv_nets_hi": false, "px_load_nofetch+cv_nets_hi": false,
+		"cv_nets_hi+fnt_os_mismatch": true, "ua_ch_none": true} {
+		if got := wouldAskHSAdd(by, true); got != want {
+			t.Errorf("wouldAskHSAdd(%q, phone) = %v", by, got)
+		}
+	}
+	if !wouldAskHSAdd("cv_nets_hi", false) || wouldAskHSAdd("px_load_nofetch", false) {
+		t.Error("desktop: cv_nets_hi must count, px_load_nofetch not")
+	}
+	if !hsAddCounts("cv_nets_hi") || hsAddCounts("px_load_nofetch") {
+		t.Error("Signal L's reading changed")
+	}
+}
+
+// On a phone, a zero window's tells (outer_zero, no_input) alone never fire
+// hs_mid; with another tell, or on a desktop claim, they do.
+func TestHSMidSkipsPhoneZeroWindow(t *testing.T) {
+	zero := 0
+	noInput := &humanitySignals{PTR: &zero, TCH: &zero, KEY: &zero}
+	const phone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1"
+	for _, c := range []struct{ ua, tells, want string }{
+		{phone, "outer_zero,no_input", ""},
+		{phone, "outer_zero", ""},
+		{phone, "outer_zero,no_input,ua_lie", "hs_mid"},
+		{confirmUA, "outer_zero,no_input", "hs_mid"},
+	} {
+		s := ChallengeSolve{Scope: "web", HumanityScored: true, HumanityScore: 70, HumanityTells: c.tells, UA: c.ua}
+		s.observeWouldAsk(noInput, true)
+		if s.WouldAsk != c.want {
+			t.Errorf("ua %.20q tells %q: %q, want %q", c.ua, c.tells, s.WouldAsk, c.want)
+		}
 	}
 }

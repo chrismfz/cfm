@@ -1245,6 +1245,10 @@ everyone.
       It replaces `attack on` for everyone when one farm fingerprint is the
       problem (c28caa00, and the `5b6cecc9` bot fingerprint that no member
       covers). Doctrine: the operator-armed fingerprint path, never a signal.
+      Care (2026-12-03 read): `c28caa00` is also the Android Chrome
+      population of Greek phones (3 206 e-nautilia.gr readers asked in four
+      hours); a policy on it needs a narrower scope (desktop claims, or
+      named vhosts) or it asks a site's whole mobile audience.
 - [ ] **C2 — Ask key-only solves under the would_ask rule.** In doubt, ask
       for the click again: a keyboard user passes with Enter on the button
       (the page sends it as the click). Needs the read the 2026-11-28/29

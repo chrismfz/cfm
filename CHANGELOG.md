@@ -20,6 +20,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Fixed
+- **ChallengeV2 would_ask ask: a popular phone is no longer a reason to
+  ask.** On a phone or tablet UA, the `hs_add` member no longer fires on
+  `cv_nets_hi` alone (one canvas render from many networks: a popular phone
+  model's), and `hs_mid` no longer fires when the only tells are
+  `outer_zero` and/or `no_input` (a visible page reporting a 0x0 window: an
+  in-app browser such as Facebook's). On a desktop claim both still count
+  (a farm's proxy rotation; the old headless shape). In its first four
+  hours the armed ask (`CHALLENGE_V2_CONFIRM_ASK`) asked 3 612 readers of a
+  Greek news site on orion, 94 % phones on OTE, Nova and Vodafone (iPhones
+  too), almost all on `cv_nets_hi` alone; 42 % clicked. Both stay on the
+  solve line as readings. From this release on, such a phone solve writes
+  no `would_ask=`: a drop in `would_ask` lines across the upgrade is this
+  change, not the farm leaving.
 ### Added
 - **WAF rule 10037 (logonly): Joomla! API access-check bypass,
   CVE-2023-23752** (Joomla 4.0.0–4.2.7, CISA KEV). A `public` query
