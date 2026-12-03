@@ -6580,8 +6580,9 @@ do
   -- and control characters (a space is not one), a `%` only as one of the
   -- escapes below, and a `:` only as a port or inside a bracketed IPv6
   -- address. (Chromium 158 serializes that dryator.gr href with `%20`, not a
-  -- space: the raw space is accepted too, for any browser that keeps it.) A host-only value cannot name a
-  -- cache file (generate_path takes the name from the path).
+  -- space: the raw space is accepted too, for any browser that keeps it.)
+  -- A host-only value cannot name a cache file (generate_path takes the
+  -- name from the path).
   -- A host escape Chromium writes for a character it will not put in a host
   -- raw (`%20` for the space of a broken `<link href="https://x.grlink%20
   -- href=…">`: origin `https://x.grlink%20href=https`, dryator.gr): a `%XX`

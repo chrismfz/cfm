@@ -439,7 +439,7 @@ tested in the `php_upload_progress` files, 10029 in
   takes the host as wide as a browser serializes it (`https://{{cdn}}`,
   `https://a.com,https`, `https://x.grlink%20href=https`); what it refuses is a path, query, fragment,
   userinfo, `\`, a control character, a non-port colon, or a `%XX` that
-  decodes to a separator, a dot, a control character or `%` (other host
+  decodes to a separator, a dot, a control or non-ASCII byte or `%` (other host
   escapes and a raw space are accepted: Chromium 158 serializes dryator.gr's
   broken href as the origin `https://dryator.grlink%20href=https`, 20 false
   403s on 2026-12-01/02). The ban stays held for

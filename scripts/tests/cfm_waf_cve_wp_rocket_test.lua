@@ -213,6 +213,12 @@ clean(beacon('{"preconnect_external_domain":["https://dryator.grlink href=https"
 -- Chromium 158.0.8127.36): the space is escaped in the origin
 clean(beacon('{"preconnect_external_domain":["https://dryator.grlink%20href=https","https://a.com%22%3C%7B%7D"]}'),
       "a host escape a browser writes (%20, %22 %3C %7B %7D), no path")
+-- Chromium writes back only %20 and %2A in a host (review 8's sweep); both
+-- cases of the hex are escapes
+clean(beacon('{"preconnect_external_domain":["https://a%2Ab.example","https://a%2ab.example"]}'),
+      "the %2A Chromium writes for `*`, either case")
+fires(beacon('{"preconnect_external_domain":["https://caf%C3%A9.example"]}'),
+      "a non-ASCII escape (a browser writes punycode instead)", NON, 10034)
 for _, esc in ipairs({ "%2f", "%2F", "%3f", "%23", "%40", "%5c", "%25", "%3a", "%2e", "%00", "%0a", "%7f", "%zz", "%2" }) do
   fires(beacon('{"preconnect_external_domain":["https://evil.example' .. esc .. 'x"]}'),
         "a host escape for a separator, a dot, a control char or a bad escape: " .. esc, NON, 10034)
