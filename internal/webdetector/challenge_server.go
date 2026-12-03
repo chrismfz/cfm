@@ -736,9 +736,9 @@ type ChallengeSolve struct {
 	HSAdd        int
 	HSAddBy      string
 	WouldConfirm string
-	// WouldAsk is the would_ask shadow (challenge_v2_wouldask.go): the
-	// signals of a passing no-input solve an automatic confirm step would
-	// read. Log lines only.
+	// WouldAsk is the would_ask reading (challenge_v2_wouldask.go): the
+	// signals of a passing no-input solve the automatic confirm reads
+	// (challenge_confirm_ask.go decides the ask on it).
 	WouldAsk string
 	// AskCtx is would_ask's vhost context (wouldAskCtx): ask_ctx=.
 	AskCtx string
@@ -3368,9 +3368,15 @@ func challengeHTML() string {
   // the approach to the button. No timer, no puzzle.
   function showConfirm(sol, ctok) {
     var shown = false;
+    // The token lives 5 minutes from this answer (confirmTokenTTL); a tab
+    // that comes back later, or a click after it, would post a dead token
+    // and a dead PoW: solve again instead (one click then, not two).
+    var asked = Date.now();
+    var stale = function () { return Date.now() - asked > 270000; };
     var show = function () {
       if (shown) return;
       try { if (document.visibilityState === 'hidden') return; } catch (e) {}
+      if (stale()) { shown = true; location.reload(); return; }
       shown = true;
       try { document.removeEventListener('visibilitychange', show); } catch (e) {}
       try {
@@ -3410,6 +3416,7 @@ func challengeHTML() string {
           b.addEventListener('pointerdown', function (ev) { ck.dn = Date.now(); ck.pt = ev.pointerType; });
         } catch (e) {}
         var go = function () {
+          if (stale()) { location.reload(); return; }
           b.disabled = true;
           b.textContent = 'Checking…';
           send(sol, ctok, true);

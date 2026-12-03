@@ -60,9 +60,9 @@ func TestConfirmLine_ByAsk(t *testing.T) {
 // from refJoinCtxMin distinct solving clients with a join in 10 minutes.
 func TestWouldAskResJoinAndJoinCtx(t *testing.T) {
 	resetResourcesForTest()
-	t.Cleanup(resetResourcesForTest)
 	ResetSolverFarmMarks()
 	ResetDCFracShadowMarks()
+	t.Cleanup(func() { resetResourcesForTest(); ResetSolverFarmMarks(); ResetDCFracShadowMarks() })
 	zero := 0
 	noIn := &humanitySignals{PTR: &zero, TCH: &zero, KEY: &zero}
 	s := ChallengeSolve{Scope: "web", HumanityScored: true, Host: "joined.gr", refJoined: true}
@@ -105,7 +105,24 @@ func TestRefJoinFeedsJoinCtx(t *testing.T) {
 	if refJoins.noteSolve(&other, inSig(false), true, now) {
 		t.Fatal("another client on the same signature: joined")
 	}
-	u := refJoinSolveFor("203.0.113.6", "c2", 0)
+	// The same /24 again never counts twice; another /24 does.
+	w := refJoinSolveFor("203.0.113.9", "c3", 0)
+	refJoins.noteFetch(w.pageSig, resCSS, "198.51.100.9", now)
+	refJoins.noteSolve(&w, inSig(false), true, now)
+	if n := refJoinHosts.count("mail.example.gr", now); n != 1 {
+		t.Fatalf("one /24: %d", n)
+	}
+	// A rejected or input-bearing solve's join does not count.
+	rj := refJoinSolveFor("192.0.2.5", "c4", 0)
+	refJoins.noteFetch(rj.pageSig, resCSS, "198.51.100.10", now)
+	refJoins.noteSolve(&rj, inSig(false), false, now)
+	in := refJoinSolveFor("100.64.3.5", "c5", 0)
+	refJoins.noteFetch(in.pageSig, resCSS, "198.51.100.11", now)
+	refJoins.noteSolve(&in, inSig(true), true, now)
+	if n := refJoinHosts.count("mail.example.gr", now); n != 1 {
+		t.Fatalf("reject / input counted: %d", n)
+	}
+	u := refJoinSolveFor("198.18.7.6", "c2", 0)
 	if refJoins.noteSolve(&u, inSig(false), true, now) {
 		t.Fatal("no fetch yet: joined")
 	}
@@ -134,7 +151,8 @@ func TestVerify_ConfirmAskThenClickPasses(t *testing.T) {
 	}
 	body := `{"v":1,"wd":false,"ptr":0,"tch":0,"key":0,"mv":0,"hc":8,"dm":32,"ow":1440,"oh":900}`
 
-	// Off (the kill switch; the package flag starts off): the same solve passes.
+	// Off (the kill switch): the same solve passes.
+	ConfigureChallengeV2ConfirmAsk(false)
 	post := verifyPoster(t, base, ip, host, confirmUA, time.Now().UTC())
 	if resp := post(body, nil); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("off: status %d, want 303", resp.StatusCode)
@@ -237,6 +255,7 @@ func TestAskEchoedSkipsPerSolveFolds(t *testing.T) {
 // Only the click of the same PoW is echoed, once; an ask the withheld
 // stream dropped is not remembered.
 func TestConfirmAskEchoedKeyedOnThePoW(t *testing.T) {
+	ResetChallengeSolveSubscribers()
 	confirmAsked.resetForTest()
 	withheldOnce.resetForTest()
 	t.Cleanup(func() { confirmAsked.resetForTest(); withheldOnce.resetForTest(); ResetChallengeSolveSubscribers() })

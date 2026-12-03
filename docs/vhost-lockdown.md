@@ -22,6 +22,8 @@ A lockdown is about *clients*, not paths or the node. These are left alone:
 - the **server's own IPs**, `IGNORE_IPS` and `CHALLENGE_HOST_BYPASS`;
 - a visitor that **already holds a clearance cookie** or has solved.
 
+A verified crawler is not exempt from a confirm step either while the lockdown holds: on a suspect vhost (`CHALLENGE_V2_CONFIRM_ASK`, or `attack on`) a crawler's renderer that solves the PoW with no input gets the Continue button and stays there.
+
 ## Duration
 
 The default is **30 minutes** and the maximum is **6 hours**; the daemon caps it and the response says `lockdown_capped`. It never outlives the challenge it belongs to. Crawlers kept out for hours start to cost a shop its search ranking, so a lockdown always ends on its own. Renew it deliberately if the storm goes on.

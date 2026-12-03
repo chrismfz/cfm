@@ -28,16 +28,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   carries at least one member, on a vhost whose `ask_ctx` carries `auto`,
   `farm` or the new `join`, gets the confirm step's one Continue button
   instead of clearance, on any vhost, under attack or not. The click passes;
-  nobody is rejected; a verified good bot is never asked (a crawler-looking
-  PTR alone no longer exempts); the country plays no part. Logged
+  nobody is rejected; a verified good bot is never asked, as on the
+  under-attack step (not under a lockdown or a rung mark, nor with
+  `CHALLENGE_GOODBOT_EXEMPT = 0`; a crawler whose PTR is not resolved or
+  verified yet is asked; a crawler-looking PTR alone no longer exempts); the
+  country plays no part. Logged
   `result=v2_confirm confirm=would_ask` with the solve's corpus readings; the
   asked solve still reaches the solver-farm detector. The 24 h read of
   2026-12-03 (8 nodes): it would ask 69 % of the solver farm's passes and
   2 387 of 5 108 other no-input solves (bots and people, not separable); on
   solves with real input, never asked, the members fire on 19 of 280.
   `would_ask` gains the member `res_join` (a ref join completed at the
-  verify) and `ask_ctx` the context `join` (3+ verifying clients with a ref
-  join on the vhost in 10 minutes; both need `ABUSE_SHADOW` and
+  verify) and `ask_ctx` the context `join` (3+ networks (/24, /48) whose
+  passing no-input solve had a ref join on the vhost in 10 minutes; both need `ABUSE_SHADOW` and
   `ABUSE_SHADOW_REF_JOIN`), also written while the knob is off. A key-only
   solve is now read too, marked `would_ask_in=key`, and never asked.
 - **MCP `account_forensics`: read-only compromise triage of one cPanel

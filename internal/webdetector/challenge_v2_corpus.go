@@ -45,7 +45,8 @@ import (
 //     table is at its budget and this network is not held for the reading.
 //
 // Observed once per verify outcome (the solved path and the reject path,
-// not the confirm step's asks or re-asks; a PoW reused within its TTL is
+// not the under-attack or fallback asks or re-asks; the would_ask ask
+// observes them on every ask, challenge_confirm_ask.go; a PoW reused within its TTL is
 // observed again on each verify), web and panel scopes alike; only a passing
 // web solve feeds the median. Log lines only: not in the history payload.
 

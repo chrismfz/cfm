@@ -86,7 +86,8 @@ var wouldAskMembers = []struct {
 	{"res_away", func(s *ChallengeSolve) bool { return strings.Contains(s.ResPg, "x") }},
 	// The page's resources came, with its signature, from another network
 	// (another /24 and ASN) before the verify: a ref_join line completed at
-	// the verify (challenge_v2_refjoin.go). 2026-12-02/03: 2 436 joins on 8
+	// the verify, or on a re-verify of a page that joined for this client
+	// within the window (a retry; challenge_v2_refjoin.go noteSolve). 2026-12-02/03: 2 436 joins on 8
 	// nodes in 24 h, none on a solve with input.
 	{"res_join", func(s *ChallengeSolve) bool { return s.refJoined }},
 	// A humanity score from 1 to below the fail score: the scorer saw
@@ -110,8 +111,8 @@ func resCSSAway(s *ChallengeSolve) bool {
 // reads no auto, and under_attack / vhost_config are an operator's, not a
 // detector's, and under attack the confirm step already asks: the blind
 // spot above); farm, the solver-farm detector currently marks it
-// (IsSolverFarm); join, at least refJoinCtxMin distinct verifying clients (passed or rejected)
-// whose page's resources came from another network within the last 10
+// (IsSolverFarm); join, at least refJoinCtxMin distinct verifying networks (/24,
+// /48) whose passing no-input solve's page resources came from another network within the last 10
 // minutes (refJoinHosts, challenge_v2_refjoin.go: a farm's own act, so it
 // qualifies a vhost like auto and farm); orph, at least resOrphanCtxMin distinct clients made an
 // orphan resource request on it within resOrphanWindow (resOrphans,

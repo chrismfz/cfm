@@ -1805,11 +1805,14 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       score), `res_away` (since 2026-12-01 night: `res_pg=` has an `x`, see
       below), `res_join` (since 2026-12-03: a `signal=ref_join` completed at
       the verify, the page's resources fetched before it from another
-      network). Written from one member up. `ask_ctx=auto+farm+join+orph+dc` names what
+      network, or a re-verify of a page that joined for this client within
+      the window, a retry after the ask). Written from one member up. `ask_ctx=auto+farm+join+orph+dc` names what
       makes the VHOST suspect (an automatic vhost challenge in `src=`, a
       solver-farm mark, `join` (since 2026-12-03): 3+ distinct verifying
-      clients with a ref join on the vhost in 10 minutes, whenever the join
-      completed, 5+ orphan resource clients in 10 minutes (`orph`,
+      networks (/24, /48) whose passing no-input solve had a ref join on the
+      vhost in 10 minutes, whenever the join completed (a rejected or
+      input-bearing solve, or a second solve from the same network, never
+      counts: a griefer needs addresses in three networks per vhost), 5+ orphan resource clients in 10 minutes (`orph`,
       context only, below), an unverified-datacenter share >= 50 % from
       Signal H, as context only), written on every such pass. The rule, armed
       by `CHALLENGE_V2_CONFIRM_ASK` since 2026-12-03 (default 1; 0 = shadow;
@@ -1990,8 +1993,9 @@ burn-in and FP triage with no new plumbing and no logrotate change:
   (above).
 
   All of them are observed once per verify outcome (solved or rejected, never on
-  the confirm step's asks; a PoW reused within its TTL is observed on each
-  verify), on a scored solve only, and are not in the
+  the under-attack or fallback asks; a would_ask ask observes them, on every
+  ask, and writes them after `confirm=would_ask` on its `result=v2_confirm`
+  line; a PoW reused within its TTL is observed on each verify), on a scored solve only, and are not in the
   history payload. They ride last on the reject line (after `scope=`) and
   last in the solve line's humanity suffix (after `v2_confirm=` and
   `v2_confirm_shadow=`), so on the

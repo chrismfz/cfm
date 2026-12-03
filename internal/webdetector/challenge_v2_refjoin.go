@@ -7,7 +7,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"cfm/internal/firewall"
 	"cfm/internal/logging"
 )
 
@@ -344,25 +343,32 @@ func (o *refJoinLedger) tryJoin(sig string, s *refJoinSolve, fs []refJoinFetch) 
 		o.mu.Unlock()
 		refJoinLog(refJoinLine(s, f, asn))
 		// The vhost's join context (ask_ctx join): distinct verifying
-		// clients with a join in the window, timed at the join (the later
-		// of the fetch and the verify), so each counts the full window.
-		at := f.at
-		if s.at.After(at) {
-			at = s.at
+		// NETWORKS (/24, /48) whose passing no-input solve joined, timed at
+		// the join (the later of the fetch and the verify), so each counts
+		// the full window. Not a rejected or input-bearing solve, and not
+		// per address: three solves from one rented /24 never make it.
+		if s.passed && !s.input {
+			at := f.at
+			if s.at.After(at) {
+				at = s.at
+			}
+			if n := refJoinNet(s.ip); n != "" {
+				refJoinHosts.note(s.host, n, at)
+			}
 		}
-		refJoinHosts.note(s.host, firewall.CountKey(s.ip), at)
 		return true
 	}
 	return false
 }
 
-// refJoinHosts counts, per vhost, the distinct verifying clients (passed or
-// rejected) whose page joined (the orphan ledger's type: bounded hosts and
-// clients, 10 minutes); refJoinCtxMin of them put join in the vhost's
-// ask_ctx (wouldAskCtx). Unlike orph, a third party cannot make it with
-// fetches alone: each counted client costs a PoW solve and a fetch from
-// another network and ASN. A griefer who pays that gets the vhost's
-// no-input visitors with a member one click each, nothing more.
+// refJoinHosts counts, per vhost, the distinct verifying networks (/24,
+// /48) whose passing no-input solve joined (the orphan ledger's type:
+// bounded hosts and keys, 10 minutes); refJoinCtxMin of them put join in
+// the vhost's ask_ctx (wouldAskCtx). Unlike orph, a third party cannot make
+// it with fetches alone: each counted network costs a passing PoW solve
+// from that network and a fetch from another network and ASN, so a griefer
+// needs addresses in three networks per vhost. One who pays that gets the
+// vhost's no-input visitors with a member one click each, nothing more.
 var refJoinHosts orphanLedger
 
 const refJoinCtxMin = 3

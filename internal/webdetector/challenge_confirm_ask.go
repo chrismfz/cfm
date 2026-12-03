@@ -46,6 +46,18 @@ import (
 // solve's line and row read like any confirm click (v2_confirm=clicked);
 // which step asked is on the confirm=would_ask line before it.
 //
+// HONEST LIMITS. It is a speed bump for the farm, not a wall: every input it
+// reads is the client's own report. A farm that sends one key event (a
+// key-only solve is read, would_ask_in=key, never asked), a pointer or
+// touch count, or X-CFM-Click with the token on the re-post gets past it;
+// the click readings (v2_clk) and would_ask_in=key are there to see it when
+// it does. A crawler is exempt only verified, and only where the
+// under-attack step would exempt it (not under a vhost lockdown or a rung
+// mark), so a crawler's renderer that solves on a locked-down suspect
+// vhost is asked and stays at the button. On a node without the ASN
+// database the ref join falls back to "another /16", which a person whose
+// mobile CGNAT fetch left from another pool can meet: one click.
+//
 // It reads signals that ride the shadow knobs: res_join and join exist
 // only while ABUSE_SHADOW and ABUSE_SHADOW_REF_JOIN are on (off, the ref
 // join ledger is emptied), so turning the shadow log off narrows the ask to
@@ -81,8 +93,9 @@ func confirmAskRequired(s ChallengeSolve) bool {
 }
 
 // confirmAsked remembers the (ip, host, PoW) of each would_ask ask that
-// reached the withheld stream's readers, for the confirm token's lifetime
-// (only that ask's own click can carry its token), so the click that follows
+// reached the withheld stream's readers, for as long as a click of that PoW
+// can come (a token-less re-ask of the PoW, up to the PoW's own lifetime
+// later, mints a token that lives confirmTokenTTL), so the click that follows
 // is not folded a second time by the per-solve evidence readers: the
 // challenge score would add the same PoW's delta twice (a person who
 // clicks on a farm-marked vhost, sharing the farm's fingerprint, could read
@@ -91,11 +104,15 @@ func confirmAskRequired(s ChallengeSolve) bool {
 // harmless). Full store: a pair not remembered is folded twice, as before.
 var confirmAsked = pairTTLStore[struct{}]{
 	m:          map[string]time.Time{},
-	ttl:        confirmTokenTTL + time.Minute,
+	ttl:        confirmTokenTTL + confirmAskPowSlack,
 	maxKeys:    50000,
 	sweepEvery: 5 * time.Second,
 	fullMsg:    "[challenge] would_ask ask store full (%d): a click after an ask may be folded twice by the evidence readers",
 }
+
+// confirmAskPowSlack covers a re-ask of the same PoW: the PoW lives
+// defaultPowTTL (an operator can raise it), plus a margin.
+const confirmAskPowSlack = 10 * time.Minute
 
 func noteConfirmAsked(ip, host, powTok string) {
 	confirmAsked.put(confirmAskedKey(ip, host, powTok), struct{}{}, time.Now())

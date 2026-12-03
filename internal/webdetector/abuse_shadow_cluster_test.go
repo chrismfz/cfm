@@ -378,3 +378,20 @@ func TestClusterOff(t *testing.T) {
 		}
 	}
 }
+
+// The click after a would_ask ask (askEchoed) is not counted again: the ask
+// already reached Signal L on the withheld stream.
+func TestClusterSkipsAskEchoedClick(t *testing.T) {
+	e := newClusterEngine(true)
+	s := clSolve("10.4.9.1", "x.gr", "", 8, 0, true)
+	s.askEchoed = true
+	e.RecordClusterSolve(s)
+	if len(e.clusters.m) != 0 {
+		t.Fatal("an echoed click was counted")
+	}
+	s.askEchoed = false
+	e.RecordClusterSolve(s)
+	if len(e.clusters.m) != 1 {
+		t.Fatalf("the control solve: %d clusters", len(e.clusters.m))
+	}
+}

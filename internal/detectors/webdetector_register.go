@@ -1096,7 +1096,8 @@ func init() {
 		// ResetChallengeSolveSubscribers.
 		if cfg.AbuseShadow {
 			webdet.SubscribeChallengeSolveEvents(engine.RecordChallengeScoreSolve)
-			// The withheld solves too (v2=unsolicited): the farms' pre-solves
+			// The withheld solves too (v2=unsolicited, or a would_ask ask; its
+			// click is skipped here, askEchoed): the farms' pre-solves
 			// carry exactly the tells that open a score (UA-lie, a solver-farm
 			// vhost), and it is evidence only — a withheld solve cleared
 			// nothing, but it was still solved by that client.
@@ -1105,7 +1106,8 @@ func init() {
 			// events only: a withheld solve got no clearance to use.
 			webdet.SubscribeChallengeSolveEvents(engine.RecordPostSolve)
 			// Signal L (cluster_suspect): device-shape clusters, solved and
-			// withheld solves both (a farm's pre-solves are its shape too).
+			// withheld solves both (a farm's pre-solves are its shape too; the
+			// click after a would_ask ask is skipped, askEchoed).
 			webdet.SubscribeChallengeSolveEvents(engine.RecordClusterSolve)
 			webdet.SubscribeChallengeWithheldEvents(engine.RecordClusterSolve)
 		}
