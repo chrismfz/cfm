@@ -120,7 +120,9 @@ func ResetChallengeSolveSubscribers() {
 // SubscribeChallengeWithheldEvents registers a callback for every WITHHELD
 // solve: a valid PoW under the unsolicited grain (v2=unsolicited, no challenge
 // covered the client) that failed Rung 1, so it got no cookie and was sent on
-// to next (challenge_server.go). Same contract as SubscribeChallengeSolveEvents
+// to next (challenge_server.go), or, since 2026-12-03, a pass the would_ask
+// rule asked to confirm (challenge_confirm_ask.go; its click, if any, is a
+// solve on the solve stream). Same contract as SubscribeChallengeSolveEvents
 // (cheap, non-blocking, inline on verify; dropped by
 // ResetChallengeSolveSubscribers).
 //

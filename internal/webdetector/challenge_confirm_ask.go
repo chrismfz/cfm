@@ -23,9 +23,10 @@ import (
 //
 // Why (docs/abuse-defense-progress.md, 2026-12-02/03 reads): on 8 nodes in
 // 24 h the rule would have asked 69 % of the c28caa00 / 9e4a75d5 / 95070673
-// farm's passes and 19 of 280 people with real input (6.8 %: the members'
-// readings recomputed on their solves; the line itself is never written on
-// a solve with input, which is never asked). The operator chose the one
+// farm's passes and 2 387 of 5 108 other no-input solves (bots and people,
+// not separable); as a proxy for people, the members fire on 19 of 280
+// solves with real input (6.8 %, recomputed: a solve with input is never
+// asked). The operator chose the one
 // rule: a click costs a person little, and whether a client clicks is
 // itself the reading (the farm never clicked under `attack on`, people
 // did).
@@ -33,8 +34,15 @@ import (
 // It runs after the corpus readings (observeCorpus), since would_ask reads
 // them, and before the solve is published: an asked solve is not a solve
 // (no clearance, no solve event, no history row), as on the under-attack
-// step. Its line is result=v2_confirm confirm=would_ask with the would_ask=
-// and ask_ctx= that asked.
+// step, but it goes to the WITHHELD stream, so the solver-farm detector and
+// the other evidence readers keep hearing the farm (its farm mark is one of
+// the contexts that ask). Its line is result=v2_confirm confirm=would_ask
+// with the corpus readings (would_ask= and ask_ctx= among them).
+//
+// It reads signals that ride the shadow knobs: res_join and join exist
+// only while ABUSE_SHADOW and ABUSE_SHADOW_REF_JOIN are on (off, the ref
+// join ledger is emptied), so turning the shadow log off narrows the ask to
+// the other members and contexts.
 
 var confirmAskOn atomic.Bool
 
@@ -55,11 +63,12 @@ func askCtxQualifies(ctx string) bool {
 }
 
 // confirmAskRequired reports whether the would_ask rule asks this solve:
-// armed, a would_ask line with a member, a qualifying ask_ctx. would_ask is
-// written only on a passing web solve with no trusted input that is not
-// waived, confirmed or a crawler-looking PTR (observeWouldAsk), so those
-// are never asked.
+// armed, a would_ask line with a member, a qualifying ask_ctx, not a
+// key-only reading. would_ask is written only on a passing web solve with
+// no pointer or touch input that is not waived or confirmed
+// (observeWouldAsk), so those are never asked; a crawler is exempt only
+// verified (confirmGoodBot, at the caller).
 func confirmAskRequired(s ChallengeSolve) bool {
 	return confirmAskOn.Load() && s.Scope == "web" && s.V2Confirm == "" &&
-		s.WouldAsk != "" && askCtxQualifies(s.AskCtx)
+		s.WouldAsk != "" && !s.WouldAskKeyOnly && askCtxQualifies(s.AskCtx)
 }

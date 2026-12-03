@@ -170,6 +170,9 @@ func (s ChallengeSolve) ShadowScoreSuffix() string {
 	}
 	if s.WouldAsk != "" {
 		out += " would_ask=" + s.WouldAsk
+		if s.WouldAskKeyOnly {
+			out += " would_ask_in=key"
+		}
 	}
 	if s.AskCtx != "" {
 		out += " ask_ctx=" + s.AskCtx

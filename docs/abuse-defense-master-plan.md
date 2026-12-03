@@ -1217,8 +1217,10 @@ Shadow first, as always.
       would_ask rule** (`CHALLENGE_V2_CONFIRM_ASK`, default on, 0 per node
       is the kill switch): `ask_ctx` auto, farm or join, and at least ONE member (not
       two). The 24 h read (8 nodes): one member asks 69 % of the farm's
-      passes and 19 of 280 people with real input (6.8 %); two members ask
-      22 % of the farm and 6 people. The operator chose one: a click costs a
+      passes (and 2 387 of 5 108 other no-input solves, bots and people not
+      separable); as a proxy for people, the members fire on 19 of 280
+      solves with real input (6.8 %, never asked themselves); two members:
+      22 % of the farm and 6 of 280. The operator chose one: a click costs a
       person little (Cloudflare asks it of everyone), and whether a client
       clicks is itself the reading (the farm never clicked under `attack on`).
       The ref join joined as member `res_join` and context `join` (it added

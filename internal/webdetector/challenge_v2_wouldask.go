@@ -32,13 +32,19 @@ import (
 // field since it is never written on a solve with input) is: a suspect
 // vhost (ask_ctx auto or farm; dc alone never) and at least one member,
 // never the country.
-// Never written on a solve with input, a waived good bot or a client whose
-// PTR has a good-bot suffix (looksLikeGoodBotPTR, verified or not: the step
-// would exempt a verified crawler, and a read must not count one; anyone
-// who sets their own rDNS to a crawler suffix drops out too, and Meta's
-// .fbsv.net proxies stay in, since they also carry people in the in-app
-// browser), a confirmed solve (it already clicked) or a panel solve. The
-// country plays no part.
+// Never written on a solve with pointer or touch input, a waived good bot,
+// a confirmed solve (it already clicked) or a panel solve. The country plays
+// no part. Since 2026-12-03 (it decides the automatic confirm,
+// challenge_confirm_ask.go):
+//   - a PTR with a crawler suffix no longer drops the line: anyone sets
+//     their own rDNS, and only FCrDNS verification may exempt
+//     (confirmGoodBot at the ask; a waived crawler is out anyway). A read
+//     can see an unverified crawler PTR on these lines.
+//   - a KEY-ONLY solve (key events, no pointer or touch: confirmKeyOnly)
+//     is read like a no-input one and marked would_ask_in=key; it is never
+//     asked by the rule (one key event is how the c28caa00 farm got past
+//     the confirm step on 2026-11-28, and its people's cost is unmeasured),
+//     so a read sees the evasion before anything is armed on it.
 //
 // Blind spot: where the confirm step already asks (an operator's `attack
 // on`, the automatic entry outside the audience), every no-input pass is a
@@ -101,7 +107,7 @@ func resCSSAway(s *ChallengeSolve) bool {
 // reads no auto, and under_attack / vhost_config are an operator's, not a
 // detector's, and under attack the confirm step already asks: the blind
 // spot above); farm, the solver-farm detector currently marks it
-// (IsSolverFarm); join, at least refJoinCtxMin distinct solving clients
+// (IsSolverFarm); join, at least refJoinCtxMin distinct verifying clients (passed or rejected)
 // whose page's resources came from another network within the last 10
 // minutes (refJoinHosts, challenge_v2_refjoin.go: a farm's own act, so it
 // qualifies a vhost like auto and farm); orph, at least resOrphanCtxMin distinct clients made an
@@ -144,13 +150,15 @@ func (s *ChallengeSolve) wouldAskCtx() string {
 // the shadow score, the resources and would_confirm it reads.
 func (s *ChallengeSolve) observeWouldAsk(sig *humanitySignals, passed bool) {
 	s.WouldAsk, s.AskCtx = "", ""
-	if !passed || s.Scope != "web" || s.V2Waived != "" || s.V2Confirm != "" || hasTrustedInput(sig) {
+	s.WouldAskKeyOnly = false
+	if !passed || s.Scope != "web" || s.V2Waived != "" || s.V2Confirm != "" {
 		return
 	}
-	// Meta's forward proxies (.fbsv.net) also carry people in the in-app
-	// browser: kept in the reading.
-	if looksLikeGoodBotPTR(s.PTR) && !strings.HasSuffix(strings.ToLower(strings.TrimSuffix(s.PTR, ".")), ".fbsv.net") {
-		return
+	if hasTrustedInput(sig) {
+		if !confirmKeyOnly(sig) {
+			return
+		}
+		s.WouldAskKeyOnly = true
 	}
 	s.AskCtx = s.wouldAskCtx()
 	var by []string

@@ -1802,7 +1802,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       the verify, the page's resources fetched before it from another
       network). Written from one member up. `ask_ctx=auto+farm+join+orph+dc` names what
       makes the VHOST suspect (an automatic vhost challenge in `src=`, a
-      solver-farm mark, `join` (since 2026-12-03): 3+ distinct solving
+      solver-farm mark, `join` (since 2026-12-03): 3+ distinct verifying
       clients with a ref join on the vhost in 10 minutes, whenever the join
       completed, 5+ orphan resource clients in 10 minutes (`orph`,
       context only, below), an unverified-datacenter share >= 50 % from
@@ -1818,14 +1818,21 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       on 1 of 31 people with real input and on none of 55 others with
       input. `res_css_away` counts only a miss the tracker was sure of
       (never under its cap, budget or the restart gate). Left out: a
-      crawler-looking PTR (not Meta's .fbsv.net proxies, which carry in-app
-      browsers too), a waived or confirmed solve. Armed, the solve gets the
-      confirm step's button instead of clearance (`result=v2_confirm
-      confirm=would_ask would_ask=… ask_ctx=…`; a verified good bot is never
-      asked) and the click passes; the 24 h read of 2026-12-03 (8 nodes): a
-      member on 69 % of the farm's 28 518 passes, on 19 of 280 people with
-      real input (they click once; 6 with two members), and `res_join` /
-      `join` added no person. Off, it is the line only. Blind spot: a vhost where the
+      waived or confirmed solve (until 2026-12-03 also a crawler-looking
+      PTR, which anyone can set: now only a verified crawler is exempt, at
+      the ask). A key-only solve (key events, no pointer or touch) is read
+      since 2026-12-03 and marked `would_ask_in=key`, never asked: one key
+      event is how the farm passed the confirm step on 2026-11-28. Armed, the
+      solve gets the confirm step's button instead of clearance
+      (`result=v2_confirm confirm=would_ask` with the corpus readings; a
+      verified good bot is never asked; the asked solve goes to the withheld
+      stream, so the solver-farm detector keeps hearing the farm) and the
+      click passes. The 24 h read of 2026-12-03 (8 nodes): a member on 69 %
+      of the farm's 28 518 passes and on 2 387 of 5 108 other no-input
+      solves (bots and people, not separable); as a proxy for people, on 19
+      of 280 solves with real input (6 with two members), which are never
+      asked; `res_join` / `join` added no person. `res_join` and `join` need
+      `ABUSE_SHADOW` and `ABUSE_SHADOW_REF_JOIN`. Off, it is the line only. Blind spot: a vhost where the
       confirm step already asks (`attack on`, or the automatic entry outside
       the audience) carries no `would_ask`. Why:
       under `attack on` on mathematica (2026-12-01) the c28caa00 fingerprint
@@ -1915,7 +1922,8 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       load-balanced egress inside one network or one ASN never joins (the
       2026-12-02 Syzefxis case), and another address family never does.
       Fields: host, ref, ip, asn, fp, input (trusted input as the confirm
-      step reads it), result (solved / v2_reject), away_ip, away_asn,
+      step reads it), result (solved / v2_reject; `solved` also for a pass the
+      would_ask rule then asked to confirm, decided after this line), away_ip, away_asn,
       kind, lag_ms (the fetch minus the verify; negative: before). A full
       65 536-signature ledger writes its own line at most once a minute
       (`state=full dropped=<attempts not tracked> max=`); a verify evicts a

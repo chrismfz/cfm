@@ -741,6 +741,9 @@ type ChallengeSolve struct {
 	WouldAsk string
 	// AskCtx is would_ask's vhost context (wouldAskCtx): ask_ctx=.
 	AskCtx string
+	// WouldAskKeyOnly: the would_ask reading of a key-only solve
+	// (would_ask_in=key), never asked by the rule.
+	WouldAskKeyOnly bool
 	// resCSSSureMiss: res= css read '-' although the tracker was sure this
 	// browser key fetched no stylesheet (observeResources); never rendered.
 	resCSSSureMiss bool
@@ -1409,17 +1412,26 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		}
 
 		// Corpus readings at the outcome (challenge_v2_corpus.go): once per
-		// verify outcome, never on a confirm ask a client can repeat.
+		// verify outcome, never on the under-attack ask above, whose re-post
+		// a client can repeat. The would_ask ask below reads them, so they
+		// run before it; a re-post without the token runs them again
+		// (their per-client ledgers are idempotent for one IP).
 		if v2On {
 			solve.observeCorpus(hsSig, true, verifyAt)
 			// The automatic confirm by the would_ask rule
 			// (challenge_confirm_ask.go; CHALLENGE_V2_CONFIRM_ASK, default
-			// off): it reads the would_ask line just computed. The click's
+			// on): it reads the would_ask line just computed. The click's
 			// re-post passes through the confirmOK case above.
 			if confirmAskRequired(solve) && !confirmGoodBot(r.Context(), solve) {
 				solve.ConfirmByAsk = true
 				logging.LogfCHALLENGES("%s", solve.ConfirmLine())
 				recordConfirmAsked(solve)
+				// The evidence readers (the solver-farm detector, the
+				// challenge score, the cluster) still hear it: the farm's
+				// asks are never clicked, and a detector that stopped
+				// hearing them would let its own farm mark, one of the
+				// contexts that asks, lapse.
+				publishChallengeWithheldEvent(solve)
 				setNoStore(w.Header())
 				w.Header().Set(confirmHeader, issueConfirmToken(ipStr, host, scope, powTok, verifyAt))
 				http.Error(w, "confirm", http.StatusForbidden)

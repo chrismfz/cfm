@@ -91,11 +91,19 @@ func TestWouldAskEdges(t *testing.T) {
 	if un.WouldAsk != "" {
 		t.Fatalf("unscored: %q", un.WouldAsk)
 	}
-	// A crawler-looking PTR is left out.
+	// A crawler-looking PTR stays in (2026-12-03): only a verified crawler
+	// is exempt, at the ask (confirmGoodBot).
 	bot := ChallengeSolve{Scope: "web", HumanityScored: true, HumanityScore: 40, Res: "x--", PTR: "crawl-66-249-66-1.googlebot.com"}
 	bot.observeWouldAsk(nil, true)
-	if bot.WouldAsk != "" {
+	if bot.WouldAsk != "res_x+hs_mid" {
 		t.Fatalf("good-bot PTR: %q", bot.WouldAsk)
+	}
+	// Key-only: read, marked, never asked.
+	one := 1
+	ko := ChallengeSolve{Scope: "web", HumanityScored: true, HumanityScore: 40, Res: "x--"}
+	ko.observeWouldAsk(&humanitySignals{PTR: &zero, TCH: &zero, KEY: &one}, true)
+	if ko.WouldAsk != "res_x+hs_mid" || !ko.WouldAskKeyOnly || !strings.Contains(ko.ShadowScoreSuffix(), " would_ask=res_x+hs_mid would_ask_in=key") {
+		t.Fatalf("key-only: %q %v %q", ko.WouldAsk, ko.WouldAskKeyOnly, ko.ShadowScoreSuffix())
 	}
 	// Meta's .fbsv.net proxies (in-app browsers) stay in.
 	fb := ChallengeSolve{Scope: "web", HumanityScored: true, HumanityScore: 40, Res: "x--", PTR: "fwdproxy-ash-001.fbsv.net"}

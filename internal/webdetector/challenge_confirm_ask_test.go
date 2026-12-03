@@ -3,6 +3,7 @@ package webdetector
 import (
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -33,6 +34,7 @@ func TestConfirmAskRequired(t *testing.T) {
 		"no context":      {Scope: "web", WouldAsk: "hw+hs_add"},
 		"panel":           {Scope: "panel:2083", WouldAsk: "hw", AskCtx: "auto"},
 		"already clicked": {Scope: "web", WouldAsk: "hw", AskCtx: "auto", V2Confirm: confirmClicked},
+		"key-only":        {Scope: "web", WouldAsk: "hw", AskCtx: "auto", WouldAskKeyOnly: true},
 	} {
 		if confirmAskRequired(s) {
 			t.Errorf("%s: asked", name)
@@ -46,8 +48,10 @@ func TestConfirmAskRequired(t *testing.T) {
 
 func TestConfirmLine_ByAsk(t *testing.T) {
 	s := ChallengeSolve{IP: "203.0.113.5", Host: "h.gr", URI: "/", Scope: "web", ConfirmByAsk: true,
-		WouldAsk: "hw+res_join", AskCtx: "join+orph", Ref: "AbCd1234"}
-	if l := s.ConfirmLine(); !strings.HasSuffix(l, " scope=web confirm=would_ask would_ask=hw+res_join ask_ctx=join+orph ref=AbCd1234") {
+		HumanityScored: true, WouldConfirm: "hw", WouldAsk: "hw+res_join", AskCtx: "join+orph", Ref: "AbCd1234"}
+	l := s.ConfirmLine()
+	if !strings.Contains(l, " scope=web confirm=would_ask") || !strings.HasSuffix(l, s.CorpusSuffix()+" ref=AbCd1234") ||
+		!strings.Contains(l, " would_confirm=hw would_ask=hw+res_join ask_ctx=join+orph") {
 		t.Fatalf("line %q", l)
 	}
 }
@@ -131,6 +135,13 @@ func TestVerify_ConfirmAskThenClickPasses(t *testing.T) {
 
 	ConfigureChallengeV2ConfirmAsk(true)
 	t.Cleanup(func() { ConfigureChallengeV2ConfirmAsk(false) })
+	var (
+		wmu      sync.Mutex
+		withheld []ChallengeSolve
+	)
+	SubscribeChallengeWithheldEvents(func(s ChallengeSolve) { wmu.Lock(); withheld = append(withheld, s); wmu.Unlock() })
+	t.Cleanup(ResetChallengeSolveSubscribers)
+	withheldOnce.resetForTest()
 	post = verifyPoster(t, base, ip, host, confirmUA, time.Now().UTC())
 	resp := post(body, nil)
 	tok := resp.Header.Get(confirmHeader)
@@ -140,9 +151,19 @@ func TestVerify_ConfirmAskThenClickPasses(t *testing.T) {
 	if solved, _ := capt.counts(); solved != 1 {
 		t.Fatal("an asked solve was published")
 	}
+	// The asked solve reached the withheld stream (the evidence readers).
+	wmu.Lock()
+	if len(withheld) != 1 || withheld[0].IP != ip || !withheld[0].ConfirmByAsk {
+		t.Fatalf("withheld stream: %d", len(withheld))
+	}
+	wmu.Unlock()
 	// No click: asked again with the same token.
 	if resp := post(body, map[string]string{confirmHeader: tok}); resp.StatusCode != http.StatusForbidden || resp.Header.Get(confirmHeader) != tok {
 		t.Fatalf("re-post without a click: %d", resp.StatusCode)
+	}
+	// No token (a reload): asked again.
+	if resp := post(body, nil); resp.StatusCode != http.StatusForbidden || resp.Header.Get(confirmHeader) == "" {
+		t.Fatalf("re-post without the token: %d", resp.StatusCode)
 	}
 	// The click passes.
 	resp = post(`{"v":1,"wd":false,"ptr":4,"tch":0,"key":0,"mv":120,"hc":8,"dm":32,"ow":1440,"oh":900}`, map[string]string{confirmHeader: tok, clickHeader: "1"})

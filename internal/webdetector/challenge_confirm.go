@@ -359,9 +359,11 @@ func (s ChallengeSolve) ConfirmLine() string {
 		why = " confirm=fallback"
 	}
 	// confirm=would_ask: asked by the would_ask rule
-	// (challenge_confirm_ask.go), with what asked.
+	// (challenge_confirm_ask.go), then the corpus readings (would_ask= and
+	// ask_ctx= among them): a farm never clicks, so this line is the only
+	// place its readings are written.
 	if s.ConfirmByAsk {
-		why = " confirm=would_ask would_ask=" + s.WouldAsk + " ask_ctx=" + s.AskCtx
+		why = " confirm=would_ask" + s.CorpusSuffix()
 	}
 	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=v2_confirm hs=%s tells=%s%s%s tls_fp=%s ua=%q%s%s%s%s%s%s",
 		s.IP, s.Host, LogURI(s.URI), hs, tells, s.SignalSuffix(), grain, s.TLSFingerprintOrDash(), s.UA,

@@ -338,12 +338,13 @@ func (o *refJoinLedger) tryJoin(sig string, s *refJoinSolve, fs []refJoinFetch) 
 	return false
 }
 
-// refJoinHosts counts, per vhost, the distinct solving clients whose page
-// joined (the orphan ledger's type: bounded hosts and clients, 10 minutes);
-// refJoinCtxMin of them put join in the vhost's ask_ctx (wouldAskCtx). A
-// join is a proxy farm's own act, from another network than the solver
-// with that page's signature, so unlike orph it is not something a third
-// party can make for a vhost without solving its challenge.
+// refJoinHosts counts, per vhost, the distinct verifying clients (passed or
+// rejected) whose page joined (the orphan ledger's type: bounded hosts and
+// clients, 10 minutes); refJoinCtxMin of them put join in the vhost's
+// ask_ctx (wouldAskCtx). Unlike orph, a third party cannot make it with
+// fetches alone: each counted client costs a PoW solve and a fetch from
+// another network and ASN. A griefer who pays that gets the vhost's
+// no-input visitors with a member one click each, nothing more.
 var refJoinHosts orphanLedger
 
 const refJoinCtxMin = 3
