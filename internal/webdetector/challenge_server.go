@@ -820,7 +820,8 @@ func (s ChallengeSolve) SolveLatencyMS() (int64, bool) {
 // already reads — after src= (and v2_via= on the reject line); ref=
 // (challenge_ref.go) ends the solve, reject and confirm lines (after the
 // corpus readings on the reject line, after confirm=fallback or
-// confirm=would_ask and its corpus readings on the confirm line); on the
+// confirm=would_ask, its ask_clk= and its corpus readings on the confirm
+// line); on the
 // solved-hook line the legacy free-text tail follows it.
 func (s ChallengeSolve) ScopeSuffix() string {
 	if s.Scope == "" {
@@ -1390,7 +1391,9 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				// the withheld stream; the click's solve must not fold the
 				// same PoW into them again (confirmAskEchoed).
 				solve.askEchoed = confirmAskEchoed(ipStr, host, powTok)
-				askClicks.noteClick(host, ipStr, time.Now()) // ask_clk shadow
+				if r.Header.Get(clickHeader) == "1" {
+					askClicks.noteClick(host, ipStr, time.Now()) // ask_clk shadow
+				}
 				// Shadow: the page re-posts only from the button's trusted
 				// click (Enter / Space on it included), always with
 				// X-CFM-Click, so a re-post without it is not the page.

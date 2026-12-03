@@ -359,7 +359,8 @@ func (s ChallengeSolve) ConfirmLine() string {
 		why = " confirm=fallback"
 	}
 	// confirm=would_ask: asked by the would_ask rule
-	// (challenge_confirm_ask.go), then the corpus readings (would_ask= and
+	// (challenge_confirm_ask.go), then ask_clk= (challenge_confirm_ask_clk.go)
+	// and the corpus readings (would_ask= and
 	// ask_ctx= among them): a farm never clicks, so this line is the only
 	// place its readings are written.
 	if s.ConfirmByAsk {

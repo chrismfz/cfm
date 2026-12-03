@@ -1839,7 +1839,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       since 2026-12-03 and marked `would_ask_in=key`, never asked: one key
       event is how the farm passed the confirm step on 2026-11-28. Armed, the
       solve gets the confirm step's button instead of clearance
-      (`result=v2_confirm confirm=would_ask` with the corpus readings; a
+      (`result=v2_confirm confirm=would_ask`, then `ask_clk=`, then the corpus readings; a
       verified good bot is never asked; the asked solve goes to the withheld
       stream, so the solver-farm detector keeps hearing the farm) and the
       click passes. The 24 h read of 2026-12-03 (8 nodes): a member on 69 %
@@ -1859,16 +1859,20 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       `challenge_confirm_ask_clk.go`, SHADOW): on a `confirm=would_ask`
       line, right after `confirm=would_ask`, the clicked share of the
       vhost's would_ask asks of the last 30 minutes (one per client,
-      `firewall.CountKey`; an ask counts once clicked or once the confirm
-      token expired), and the skip flag at 20 % or more of at least 20.
+      `firewall.CountKey`; an ask counts once its confirm token expired), and the skip flag at 20 % or more of at least 20.
       Why: the first armed hours had e-nautilia.gr's readers clicking 42 %
       of 3 612 asks and the farm's desktop solves elsewhere 3 of ~590; the
       click separates people from the farm with no fingerprint and no
       country. A later rule may stop asking on a vhost whose asks are
       clicked, whatever reading caused them. A farm that learns to click
       raises the share too, and then passes anyway (`v2_clk` is the
-      reading). A click marks the client's ask on that vhost whichever
-      confirm step it answered. Bounded: 4 096 vhosts, 2 048 clients each.
+      reading); under an ARMED skip its clicking clients would buy its
+      non-clickers a pass (one clicker per three others crosses 20 %), so
+      an armed rule must weigh more than the raw share. The share is per
+      client and vhost over 30 minutes (asks 5–30 minutes old, clicked or
+      not), not per ask; a re-ask keeps the first ask's time. Only a click
+      the page sent (`X-CFM-Click`) counts, whichever confirm step it
+      answered. Bounded: 2 048 clients per vhost, 50 000 in all.
     - `v2_clk=` (2026-12-01, `challenge_v2_click.go`): how the confirm
       step's button was clicked, on a confirmed solve only (after
       `v2_confirm=` / `v2_confirm_shadow=`; payload `v2_clk`, withheld from scoped callers by the
@@ -2015,7 +2019,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
 
   All of them are observed once per verify outcome (solved or rejected, never on
   the under-attack or fallback asks; a would_ask ask observes them, on every
-  ask, and writes them after `confirm=would_ask` on its `result=v2_confirm`
+  ask, and writes them after `confirm=would_ask` and `ask_clk=` on its `result=v2_confirm`
   line; a PoW reused within its TTL is observed on each verify), on a scored solve only, and are not in the
   history payload. They ride last on the reject line (after `scope=`) and
   last in the solve line's humanity suffix (after `v2_confirm=` and

@@ -1267,7 +1267,10 @@ everyone.
       night). Shadow first: `ask_clk=` / `would_skip_clk=1` on the
       `confirm=would_ask` line (built). Arm a skip only after the 12 h and
       24 h reads show where the threshold falls between people's vhosts
-      and the farm's.
+      and the farm's. Care: under an armed skip a farm's clicking clients
+      buy its non-clickers a pass (one in four clicking crosses 20 %), so
+      the rule must weigh more than the raw share (the clickers' networks,
+      `v2_clk`).
 - [ ] **Decide S5 after the read**: `CHALLENGE_V2_CONFIRM=auto` (the
       automatic under-attack entry from S3) overlaps the would_ask ask,
       which already asks on farm-marked and automatically challenged vhosts

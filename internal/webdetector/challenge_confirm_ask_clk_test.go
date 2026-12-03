@@ -22,9 +22,9 @@ func TestAskClkShare(t *testing.T) {
 			askClicks.noteClick("h.gr", ip, t0.Add(time.Minute))
 		}
 	}
-	// Before the token's life: only the clicked ones are settled.
-	if pct, n := askClicks.share("h.gr", t0.Add(2*time.Minute)); pct != 100 || n != 9 {
-		t.Fatalf("early: %d/%d", pct, n)
+	// Before the token's life nothing is settled, clicked or not.
+	if _, n := askClicks.share("h.gr", t0.Add(2*time.Minute)); n != 0 {
+		t.Fatalf("early: %d settled", n)
 	}
 	now := t0.Add(confirmTokenTTL + time.Second)
 	if s := askClkSuffix("h.gr", now); s != " ask_clk=30/30 would_skip_clk=1" {
@@ -56,8 +56,54 @@ func TestAskClkFarmShapeNoSkip(t *testing.T) {
 }
 
 func TestConfirmLine_AskClk(t *testing.T) {
-	s := ChallengeSolve{IP: "203.0.113.5", Host: "h.gr", URI: "/", Scope: "web", ConfirmByAsk: true, AskClk: " ask_clk=42/310 would_skip_clk=1"}
-	if l := s.ConfirmLine(); !strings.Contains(l, " confirm=would_ask ask_clk=42/310 would_skip_clk=1") {
+	s := ChallengeSolve{IP: "203.0.113.5", Host: "h.gr", URI: "/", Scope: "web", ConfirmByAsk: true,
+		AskClk: " ask_clk=42/310 would_skip_clk=1", HumanityScored: true, WouldAsk: "hw", AskCtx: "farm"}
+	if l := s.ConfirmLine(); !strings.Contains(l, " confirm=would_ask ask_clk=42/310 would_skip_clk=1 would_ask=hw ask_ctx=farm") {
 		t.Fatalf("line %q", l)
+	}
+}
+
+// A re-ask never restarts a client's ask: a client asked again every four
+// minutes, never clicking, is settled five minutes after its first ask.
+func TestAskClkReaskKeepsFirst(t *testing.T) {
+	askClicks.reset()
+	t.Cleanup(askClicks.reset)
+	t0 := time.Now()
+	for m := 0; m <= 12; m += 4 {
+		askClicks.noteAsk("h.gr", "198.51.100.1", t0.Add(time.Duration(m)*time.Minute))
+	}
+	if pct, n := askClicks.share("h.gr", t0.Add(13*time.Minute)); pct != 0 || n != 1 {
+		t.Fatalf("re-asked: %d/%d", pct, n)
+	}
+	// Two addresses in one IPv6 /64 are one client.
+	askClicks.noteAsk("v6.gr", "2001:db8:1:2::1", t0)
+	askClicks.noteAsk("v6.gr", "2001:db8:1:2::2", t0)
+	if _, n := askClicks.share("v6.gr", t0.Add(6*time.Minute)); n != 1 {
+		t.Fatalf("/64: %d clients", n)
+	}
+}
+
+// A full vhost drops its expired entries before refusing a new ask.
+func TestAskClkCapsAndSweep(t *testing.T) {
+	askClicks.reset()
+	t.Cleanup(askClicks.reset)
+	t0 := time.Now()
+	for i := 0; i < askClkMaxPerHost; i++ {
+		askClicks.noteAsk("full.gr", fmt.Sprintf("10.%d.%d.1", i/256, i%256), t0)
+	}
+	askClicks.noteAsk("full.gr", "192.0.2.1", t0)
+	if _, n := askClicks.share("full.gr", t0.Add(6*time.Minute)); n != askClkMaxPerHost {
+		t.Fatalf("full: %d", n)
+	}
+	later := t0.Add(askClkWindow + time.Minute)
+	askClicks.noteAsk("full.gr", "192.0.2.1", later)
+	if _, n := askClicks.share("full.gr", later.Add(6*time.Minute)); n != 1 {
+		t.Fatalf("after the sweep: %d", n)
+	}
+	askClicks.mu.Lock()
+	total := askClicks.total
+	askClicks.mu.Unlock()
+	if total != 1 {
+		t.Fatalf("total %d", total)
 	}
 }
