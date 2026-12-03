@@ -1154,7 +1154,8 @@ resource and confirm readings.** These are the next arsenal if the
 `would_ask` / `ask_ctx` reads do not settle who the automatic confirm asks.
 Shadow first, as always.
 
-- [ ] **N1 — A page token on the challenge page's own resources** (the
+- [x] **N1 — A page token on the challenge page's own resources** (built
+      2026-12-01, #1876, `res_pg=`) (the
       stylesheet, its image and font: `/__cfm_verify?c=<sig>`, signed like
       the traps' `s=`).
   - **Why:** today `res=-11` says only "the stylesheet came from somewhere
@@ -1165,7 +1166,9 @@ Shadow first, as always.
     inference.
   - **Operator note:** v1 once carried such an id and it was removed as
     unused. That was the mistake; bring it back.
-- [ ] **N2 — Orphan resource requests per vhost.** Count the addresses that
+- [x] **N2 — Orphan resource requests per vhost.** (built 2026-12-01,
+      #1876, `res_orphan=`; context `orph` only: the Baidu renderer makes
+      most of them) Count the addresses that
       fetch a challenge resource and never loaded the page, per vhost and
       minute.
   - **Evidence:** on orion, 2026-12-01, 15 addresses in 4 minutes made only
@@ -1225,7 +1228,41 @@ Shadow first, as always.
       clicks is itself the reading (the farm never clicked under `attack on`).
       The ref join joined as member `res_join` and context `join` (it added
       no person on that read). Never the country; `orph` and `dc` never
-      qualify a vhost.
+      qualify a vhost. Built 2026-12-03, #1886, deployed on the 8 web nodes
+      the same day.
+
+**Queued 2026-12-03 (operator), after arming the would_ask ask.** The
+ask is a speed bump: one key event, a pointer count or the click header
+gets past it (HONEST LIMITS, `challenge_confirm_ask.go`). These raise the
+cost where the signals are uncertain and target the farms without asking
+everyone.
+
+- [ ] **C1 — A `confirm` action in the fingerprint policy** (operator-armed,
+      cfm-web `fingerprint_policies` → `fppolicy.go`, like `deny` and the
+      challenge tiers). Every no-input solve from an armed fingerprint gets
+      the Continue button on any vhost, with no `would_ask` member and no
+      suspect vhost needed. The people who share the fingerprint click once.
+      It replaces `attack on` for everyone when one farm fingerprint is the
+      problem (c28caa00, and the `5b6cecc9` bot fingerprint that no member
+      covers). Doctrine: the operator-armed fingerprint path, never a signal.
+- [ ] **C2 — Ask key-only solves under the would_ask rule.** In doubt, ask
+      for the click again: a keyboard user passes with Enter on the button
+      (the page sends it as the click). Needs the read the 2026-11-28/29
+      decision asks for ("Key-only stays a shadow until a normal-traffic read
+      shows it farm-only"): the `would_ask_in=key` lines (#1886), first read
+      2026-12-03 21:00 EET.
+- [ ] **C3 — Read the click's shape** (`v2_clk`, log-only since 2026-12-01:
+      `t`, `mv`, `hv`, `dn`, `pt`, `dx`/`dy`, `sx`/`sy`), farm clicks against
+      people's, once the armed ask yields farm clicks. A tell candidate only
+      (D5b: never alone), for the day the farm learns to click.
+- [ ] **C4 — Confirm stats in the MCP**: asks, clicks and the click rate per
+      vhost and fingerprint (and `would_ask` members), so a read needs no
+      ad-hoc script over SSH.
+- [ ] **C5 — "Asked, never clicked" into R0** (`ip_events`), evidence only.
+- [ ] **Decide S5 after the read**: `CHALLENGE_V2_CONFIRM=auto` (the
+      automatic under-attack entry from S3) overlaps the would_ask ask,
+      which already asks on farm-marked and automatically challenged vhosts
+      without UNDER_ATTACK. Keep it only if the read shows a gap it closes.
 
 **Queued 2026-12-01 (operator): R — IP Reputation & Signals.** A per-IP
 history and a decaying score in cfm-web, next to the blocklist and not a
