@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.03
+
 ### Added
 - **ChallengeV2: `ask_clk` shadow on the would_ask confirm line.** Each
   `confirm=would_ask` line carries `ask_clk=<pct>/<n>`, the share of the
@@ -81,8 +85,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   site; an implant in it reads high. Files up to 32 MB are hashed (was
   8 MB: WordPress 7.1's 13 MB `worker.min.js` read `core_not_hashed`
   medium on every 7.x install).
-
-## 2026.12.03
 
 ### Added
 - **MCP `wp_checksums`: WordPress core and plugin files against
