@@ -102,13 +102,9 @@ func (e *Engine) emitAbuseShadowVhostProfile(now time.Time) {
 		hosts[i] = rows[i].Host
 	}
 	shorts := e.vhostProfileShorts(hosts)
-	originNH := vhostProfileOriginNH(now)
 	for _, row := range rows {
-		onh := originNH[row.Host]
-		if onh == "" {
-			onh = "-"
-		}
-		vhostProfileLog(e.vhostProfileLine(row.Host, row, now) + e.vhostProfileShortFields(shorts[row.Host], onh))
+		vhostProfileLog(e.vhostProfileLine(row.Host, row, now) +
+			e.vhostProfileShortFields(shorts[row.Host], vhostProfileOriginNH(now, row.Host)))
 	}
 }
 

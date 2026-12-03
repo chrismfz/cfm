@@ -280,10 +280,11 @@ type bucketSW struct {
 	ips5xx  map[string]int
 	ipsPOST map[string]int
 	ipsNoUA map[string]int
-	// ipsHTTP10 feeds CHALLENGE_HTTP10, but nothing has ever written it, so
-	// that rule has never fired (found 2026-12-04). Filling it would turn on
-	// a live per-IP challenge at the shipped CHALLENGE_HTTP10_MIN = 1 on
-	// every node; the vhost_profile line's h10= measures it first.
+	// ipsHTTP10 feeds CHALLENGE_HTTP10, but nothing writes it, so that rule
+	// does not fire (found 2026-12-04). Filling it would turn on a live
+	// per-IP challenge after one HTTP/1.0 request wherever detectors.conf
+	// carries the reference CHALLENGE_HTTP10_MIN = 1 (the code default is
+	// 0); the vhost_profile line's h10= measures that population first.
 	ipsHTTP10 map[string]int
 	// ipsChalExempt: requests the per-IP challenge triggers leave out of the
 	// IP's total (isWooAdminAPIPath), so they set no rate or ratio either.
@@ -306,14 +307,17 @@ type bucketSW struct {
 	// vhost_profile readings (abuse_shadow_vhost_profile_short.go), plain
 	// counters on every request: dynamic requests (static assets excluded),
 	// those with no Referer, those whose log line carried the protocol and
-	// those over HTTP/1.x; requests with a protocol, and those over HTTP/1.0
-	// whose UA claims a browser (mozilla/, not a bot UA).
+	// those over HTTP/1.x; requests with a protocol, those over HTTP/1.0,
+	// those of them whose UA claims a browser (mozilla/, not a bot UA), and
+	// the addresses that sent HTTP/1.0 (allocated on the first one).
 	cDyn        int
 	cDynDirect  int
 	cDynProto   int
 	cDynH1      int
 	cProto      int
+	cH10        int
 	cH10Browser int
+	ipsH10      map[string]struct{}
 
 	// Facet (Signal F) accounting, maintained ONLY when the abuse-shadow facet
 	// signal is enabled, over ONE consistent universe: dynamic requests with
@@ -2089,8 +2093,17 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	// The parsers lower-case the UA (parseTSV, the combined adapter).
 	if rec.Proto != "" {
 		b.cProto++
-		if rec.Proto == "http/1.0" && strings.Contains(rec.UA, "mozilla/") && !isBotUA(rec.UA) {
-			b.cH10Browser++
+		if rec.Proto == "http/1.0" {
+			b.cH10++
+			if strings.Contains(rec.UA, "mozilla/") && !isBotUA(rec.UA) {
+				b.cH10Browser++
+			}
+			if rec.IP != "" && len(b.ipsH10) < maxH10IPsPerBucket {
+				if b.ipsH10 == nil {
+					b.ipsH10 = make(map[string]struct{})
+				}
+				b.ipsH10[rec.IP] = struct{}{}
+			}
 		}
 	}
 

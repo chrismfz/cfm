@@ -136,9 +136,9 @@ func TestVhostProfileShortFields(t *testing.T) {
 	got := e.vhostProfileShortFields(v, "-")
 	// 24 requests: 4 assets, 20 dynamic (3 reader pages, 16 farm, 1 HEAD).
 	for _, want := range []string{
-		" ua_top=100 ", " net_top=67 ", " asn_top=- dcr=- ",
-		" noev=80/5 ", // 5 clients with 3+ pages, the 4 farm addresses fetched nothing
-		" direct=90 ", " head=4 ", " h1=85 ", " h10=1 ",
+		" ua_top=100 ", " net_top=67 ", " asn_top=- dc_all=- ",
+		" noasset=80/5 ", // 5 clients with 3+ pages, the 4 farm addresses fetched nothing
+		" direct=90 ", " head=4 ", " h1=85 ", " h10=1/1/1 ",
 		" origin_nh=-",
 	} {
 		if !strings.Contains(got+" ", want) {
@@ -148,7 +148,7 @@ func TestVhostProfileShortFields(t *testing.T) {
 	if !strings.Contains(got, " origin_s=6.0 ") { // 24 × 0.5 s over 2 minutes
 		t.Fatalf("origin_s: %q", got)
 	}
-	if none := e.vhostProfileShortFields(nil, "-"); !strings.Contains(none, " ua_top=- ") || !strings.Contains(none, " noev=- ") {
+	if none := e.vhostProfileShortFields(nil, "-"); !strings.Contains(none, " ua_top=- ") || !strings.Contains(none, " noasset=- ") {
 		t.Fatalf("no window: %q", none)
 	}
 }
@@ -186,7 +186,7 @@ func TestVhostProfileOriginNH(t *testing.T) {
 	}
 	obs("66.249.66.1", "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", 3)
 	obs("10.0.0.1", "Mozilla/5.0 (Windows NT 10.0) Chrome/131.0", 1)
-	if got := vhostProfileOriginNH(now)["mix.gr"]; got != "75" {
+	if got := vhostProfileOriginNH(now, "mix.gr"); got != "75" {
 		t.Fatalf("origin_nh %q", got)
 	}
 }
@@ -206,10 +206,63 @@ func TestVhostProfileH10ThroughParser(t *testing.T) {
 	}
 	e.ingest(LogRec{TS: float64(time.Now().Unix()), IP: "192.0.2.6", Host: "np.gr", Method: "get", URI: "/", Status: 200}, "raw")
 	sh := e.vhostProfileShorts([]string{"p.gr", "np.gr"})
-	if got := e.vhostProfileShortFields(sh["p.gr"], "-"); !strings.Contains(got, " h1=100 h10=1 ") {
+	if got := e.vhostProfileShortFields(sh["p.gr"], "-"); !strings.Contains(got, " h1=100 h10=1/2/1 ") {
 		t.Fatalf("p.gr: %q", got)
 	}
 	if got := e.vhostProfileShortFields(sh["np.gr"], "-"); !strings.Contains(got, " h1=- h10=- ") {
 		t.Fatalf("np.gr: %q", got)
+	}
+}
+
+// asn_top / dc_all: the busiest ASN among the addresses given, over ALL
+// requests; unknown ASNs count in neither; "-" with nothing known.
+func TestVhostProfileASN(t *testing.T) {
+	asn := map[string]uint{"192.0.2.1": 14061, "192.0.2.2": 14061, "198.51.100.1": 6799}
+	name := map[uint]string{14061: "DIGITALOCEAN-ASN", 6799: "OTENET-GR"}
+	lookup := func(ip string) (uint, string) { a := asn[ip]; return a, name[a] }
+	list := []vpIPN{{"192.0.2.1", 30}, {"192.0.2.2", 20}, {"198.51.100.1", 40}, {"203.0.113.9", 10}}
+	top, dc := vhostProfileASN(list, 200, lookup)
+	if top != "AS14061:25" || dc != "25" { // 50 of 200; the unknown address counts in neither
+		t.Fatalf("got %s %s", top, dc)
+	}
+	// A tie goes to the lower ASN.
+	if top, _ := vhostProfileASN([]vpIPN{{"192.0.2.1", 40}, {"198.51.100.1", 40}}, 80, lookup); top != "AS6799:50" {
+		t.Fatalf("tie: %s", top)
+	}
+	for _, c := range []struct {
+		list   []vpIPN
+		total  int
+		lookup func(string) (uint, string)
+	}{{list, 200, nil}, {nil, 200, lookup}, {[]vpIPN{{"203.0.113.9", 5}}, 5, lookup}} {
+		if top, dc := vhostProfileASN(c.list, c.total, c.lookup); top != "-" || dc != "-" {
+			t.Fatalf("want -: %s %s", top, dc)
+		}
+	}
+}
+
+// noasset: per client (an IPv6 /64 is one), "-" under the static-share gate
+// or with no client at 3+ dynamic requests.
+func TestVhostProfileNoasset(t *testing.T) {
+	v := &vhostShort{shapeOn: true, req: 100, static: 20,
+		ipsDyn:    map[string]int{"2001:db8:1:2::1": 2, "2001:db8:1:2::2": 2, "192.0.2.1": 5, "192.0.2.2": 1},
+		ipsStatic: map[string]int{"2001:db8:1:2::3": 4}}
+	// The /64 (4 dynamic, assets from another of its addresses) and 192.0.2.1
+	// (5, none) qualify; 192.0.2.2 has 1.
+	if got := v.noasset(); got != "50/2" {
+		t.Fatalf("noasset %q", got)
+	}
+	v.static = 5 // under 10 %
+	if got := v.noasset(); got != "-" {
+		t.Fatalf("gate: %q", got)
+	}
+	v.static, v.ipsDyn = 20, map[string]int{"192.0.2.1": 2}
+	if got := v.noasset(); got != "-" {
+		t.Fatalf("no client: %q", got)
+	}
+	if got := (&vhostShort{req: 100, static: 50}).noasset(); got != "-" {
+		t.Fatalf("no maps: %q", got)
+	}
+	if got := (&vhostShort{shapeOn: true, originSec: 6}).originS(); got != "-" {
+		t.Fatalf("no upstream: %q", got)
 	}
 }
