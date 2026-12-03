@@ -350,9 +350,9 @@ Phase 1, the read-only triage, is built (`docs/account-forensics.md`, which
 also holds the phase plan). Order follows the fleet: 85–90 % of sites are
 WordPress, so WordPress depth comes before other stacks.
 
-- **Core and plugin checksums against wp.org** — [next]. The strongest
-  "was this file changed" signal for WordPress; needs outbound HTTPS from
-  each node and a per-version cache.
+- **Core and plugin checksums against wp.org** — [done] (MCP
+  `wp_checksums`). Themes are not covered: wordpress.org publishes no theme
+  checksums (a theme check would compare against the release zip).
 - **Multisite** — [idea]. Read every site's `wp_N_` tables, not only the
   main site's.
 - **Phase 2: incidents in cfm-web** — [track]. Indicators, nodes and

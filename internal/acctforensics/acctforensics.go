@@ -86,6 +86,11 @@ type Scanner struct {
 	Budget time.Duration
 	// MaxEntries bounds the directory entries visited (default DefaultMaxEntries).
 	MaxEntries int
+	// ChecksumSource gives wordpress.org's published checksums (wp_checksums);
+	// nil leaves every set unverified, and says so.
+	ChecksumSource ChecksumSource
+	// ChecksumBudget bounds a wp_checksums call (default DefaultChecksumBudget).
+	ChecksumBudget time.Duration
 	// Now is the clock (default time.Now).
 	Now func() time.Time
 }
@@ -174,9 +179,21 @@ func (s *Scanner) minUID() int {
 	return 500
 }
 
-// Scan runs the triage for one account.
-func (s *Scanner) Scan(ctx context.Context, opt Options) (*Report, error) {
-	name := strings.TrimSpace(opt.User)
+// account is a resolved, opened hosting account.
+type account struct {
+	name     string
+	uid      int
+	home     string // as passwd names it
+	walkHome string // the directory walked (resolved when home is a symlink)
+	homefd   int
+	inside   []string
+}
+
+func (a *account) close() { unix.Close(a.homefd) }
+
+// openAccount validates the name, resolves the account and opens its home.
+func (s *Scanner) openAccount(rawName string) (*account, error) {
+	name := strings.TrimSpace(rawName)
 	if !userRe.MatchString(name) {
 		return nil, ErrInvalidUser
 	}
@@ -218,7 +235,6 @@ func (s *Scanner) Scan(ctx context.Context, opt Options) (*Report, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s (home %s: %v)", ErrNotAccount, name, walkHome, err)
 	}
-	defer unix.Close(homefd)
 	inside := []string{home}
 	if walkHome != home {
 		inside = append(inside, walkHome)
@@ -226,6 +242,17 @@ func (s *Scanner) Scan(ctx context.Context, opt Options) (*Report, error) {
 	if real, err := filepath.EvalSymlinks(home); err == nil && real != home && real != walkHome {
 		inside = append(inside, real)
 	}
+	return &account{name: name, uid: uid, home: home, walkHome: walkHome, homefd: homefd, inside: inside}, nil
+}
+
+// Scan runs the triage for one account.
+func (s *Scanner) Scan(ctx context.Context, opt Options) (*Report, error) {
+	acct, err := s.openAccount(opt.User)
+	if err != nil {
+		return nil, err
+	}
+	defer acct.close()
+	name, uid, home, walkHome, homefd, inside := acct.name, acct.uid, acct.home, acct.walkHome, acct.homefd, acct.inside
 
 	days := opt.Days
 	if days <= 0 {

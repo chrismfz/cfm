@@ -1,0 +1,200 @@
+package acctforensics
+
+// wporg.go — the wordpress.org checksum source with an on-disk cache. A
+// release's checksums never change, so a fetched set is kept; "none
+// published" is kept for a day (a plugin release can appear later).
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// WPOrgSource fetches from api.wordpress.org (core) and
+// downloads.wordpress.org (plugins).
+type WPOrgSource struct {
+	// CacheDir holds the fetched sets (root-owned, 0700); empty: no cache.
+	CacheDir string
+	// Client defaults to a client with a 6 s timeout.
+	Client *http.Client
+	// CoreURL and PluginURL default to wordpress.org's endpoints (tests
+	// point them at a local server).
+	CoreURL   string
+	PluginURL string
+	// NoneTTL is how long "none published" is cached (default 24 h).
+	NoneTTL time.Duration
+}
+
+const (
+	defaultCoreURL   = "https://api.wordpress.org/core/checksums/1.0/"
+	defaultPluginURL = "https://downloads.wordpress.org/plugin-checksums/"
+	maxChecksumBody  = 16 << 20
+)
+
+// cachedSet is the cache file: Files nil means none published.
+type cachedSet struct {
+	Fetched time.Time           `json:"fetched"`
+	Files   map[string][]string `json:"files"`
+}
+
+func (s *WPOrgSource) client() *http.Client {
+	if s.Client != nil {
+		return s.Client
+	}
+	return &http.Client{Timeout: 6 * time.Second}
+}
+
+func (s *WPOrgSource) noneTTL() time.Duration {
+	if s.NoneTTL > 0 {
+		return s.NoneTTL
+	}
+	return 24 * time.Hour
+}
+
+// Core implements ChecksumSource.
+func (s *WPOrgSource) Core(ctx context.Context, version, locale string) (map[string][]string, error) {
+	if !versionRe.MatchString(version) || !localeRe.MatchString(locale) {
+		return nil, fmt.Errorf("bad version or locale")
+	}
+	base := s.CoreURL
+	if base == "" {
+		base = defaultCoreURL
+	}
+	u := base + "?" + url.Values{"version": {version}, "locale": {locale}}.Encode()
+	return s.cached(ctx, filepath.Join("core", version+"_"+locale+".json"), u, func(b []byte) (map[string][]string, error) {
+		var r struct {
+			Checksums json.RawMessage `json:"checksums"`
+		}
+		if err := json.Unmarshal(b, &r); err != nil {
+			return nil, err
+		}
+		var files map[string]string
+		if err := json.Unmarshal(r.Checksums, &files); err != nil {
+			// {"checksums": false}: no such release/locale.
+			return nil, nil
+		}
+		out := make(map[string][]string, len(files))
+		for k, v := range files {
+			out[k] = []string{v}
+		}
+		return out, nil
+	})
+}
+
+// Plugin implements ChecksumSource.
+func (s *WPOrgSource) Plugin(ctx context.Context, slug, version string) (map[string][]string, error) {
+	if !slugRe.MatchString(slug) || !versionRe.MatchString(version) {
+		return nil, fmt.Errorf("bad slug or version")
+	}
+	base := s.PluginURL
+	if base == "" {
+		base = defaultPluginURL
+	}
+	u := base + url.PathEscape(slug) + "/" + url.PathEscape(version) + ".json"
+	return s.cached(ctx, filepath.Join("plugins", slug, version+".json"), u, func(b []byte) (map[string][]string, error) {
+		var r struct {
+			Files map[string]struct {
+				MD5 json.RawMessage `json:"md5"`
+			} `json:"files"`
+		}
+		if err := json.Unmarshal(b, &r); err != nil {
+			return nil, err
+		}
+		if len(r.Files) == 0 {
+			return nil, nil
+		}
+		out := make(map[string][]string, len(r.Files))
+		for k, v := range r.Files {
+			// md5 is a string, or a list when the release was rebuilt.
+			var one string
+			var many []string
+			switch {
+			case json.Unmarshal(v.MD5, &one) == nil:
+				out[k] = []string{one}
+			case json.Unmarshal(v.MD5, &many) == nil:
+				out[k] = many
+			}
+		}
+		return out, nil
+	})
+}
+
+func (s *WPOrgSource) cached(ctx context.Context, key, u string, parse func([]byte) (map[string][]string, error)) (map[string][]string, error) {
+	var path string
+	if s.CacheDir != "" {
+		path = filepath.Join(s.CacheDir, key)
+		if b, err := os.ReadFile(path); err == nil {
+			var c cachedSet
+			if json.Unmarshal(b, &c) == nil && (c.Files != nil || time.Since(c.Fetched) < s.noneTTL()) {
+				return c.Files, nil
+			}
+		}
+	}
+	files, err := s.fetch(ctx, u, parse)
+	if err != nil {
+		return nil, err
+	}
+	if path != "" {
+		// A failed write costs only the next call a fetch.
+		_ = writeCache(path, cachedSet{Fetched: time.Now().UTC(), Files: files})
+	}
+	return files, nil
+}
+
+func (s *WPOrgSource) fetch(ctx context.Context, u string, parse func([]byte) (map[string][]string, error)) (map[string][]string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "cfm-wp-checksums")
+	resp, err := s.client().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%s: http %d", req.URL.Host, resp.StatusCode)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxChecksumBody))
+	if err != nil {
+		return nil, err
+	}
+	files, err := parse(b)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", req.URL.Host, err)
+	}
+	return files, nil
+}
+
+func writeCache(path string, c cachedSet) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	b, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	if _, err := tmp.Write(b); err != nil {
+		tmp.Close()
+		os.Remove(tmp.Name())
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}

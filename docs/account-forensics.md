@@ -28,7 +28,8 @@ every node.
 
 The plan has three phases; only the first is built.
 
-1. **Read-only triage on the node** (this tool). Built.
+1. **Read-only triage on the node** (this tool, and `wp_checksums` for file
+   integrity against wordpress.org). Built.
 2. **An incident ("case") in cfm-web**: the indicators, the nodes and
    accounts hit, a watch window that re-runs the sweep instead of an
    `ir-watch.sh` copied to each node, and a fleet sweep of one indicator.
@@ -157,6 +158,50 @@ One list, in `internal/acctforensics/walk.go`; add a name with its source.
 | `it.php` | `mu-plugins/` | dropper re-writing it (orion, 2026-11-26) |
 | `sag.php`, `sh.php` | anywhere | rigel cleanup (2026-11-17) |
 
+## File integrity against wordpress.org (`wp_checksums`)
+
+A second tool, for the question the triage cannot answer: which core or
+plugin file was changed or added. An implant keeps a plugin's file name and
+can reset its mtime; it cannot keep the release's md5.
+
+- MCP: `wp_checksums` (`user`*, `install` = one install's path from
+  `account_forensics`, absolute or relative to the home; `plugins` default
+  true). API: `GET /api/v1/system/wp-checksums?user=&install=&plugins=`,
+  admin only. Code: `internal/acctforensics/checksums.go` (the check),
+  `wporg.go` (the source and its cache).
+- **Core**: the version and the locale come from `wp-includes/version.php`
+  (`$wp_version`, `$wp_local_package`); the set is
+  `api.wordpress.org/core/checksums/1.0/?version=&locale=`, falling back to
+  `en_US` when the locale has none (its translated files then show as
+  `modified_other`). The install root's files, `wp-admin/` and
+  `wp-includes/` are compared; `wp-content/` is the site's own.
+- **Plugins**: every directory under `wp-content/plugins/` whose root PHP
+  file carries `Plugin Name:` and a `Version:`; the set is
+  `downloads.wordpress.org/plugin-checksums/<slug>/<version>.json` (an md5
+  list when the release was rebuilt). No set (a premium or custom plugin, a
+  version wordpress.org does not have) is `plugins_unverified`, not clean.
+- Findings: `core_modified` (high: a php/js file differs, or a symlink
+  stands where the release has a file), `core_extra_php` (high: PHP in
+  `wp-admin/` or `wp-includes/` the release lacks), `core_root_extra_php`
+  (medium: PHP at the install root other than `wp-config.php`; another app
+  or a dropper), `plugin_modified` / `plugin_extra_php` (high; a plugin
+  that writes its own PHP files shows here too), `core_modified_other` /
+  `plugin_modified_other` (info: css, txt, translations), `core_unverified`
+  (info: no set, or the fetch failed).
+- Bounds: 15 s in all (discovery a quarter of it), files over 8 MB are listed
+  in `not_hashed`, at most 150 plugins per install; a cut-short check is
+  `truncated` and its unknown `missing` counts read 0, not "nothing missing".
+  Files are opened like the triage's (descriptors, no symlink, the inode the
+  listing saw).
+- **Network and cache**: the node needs outbound HTTPS to `api.wordpress.org`
+  and `downloads.wordpress.org` (6 s per request). A fetched set never
+  changes and is kept in `/var/lib/cfm/wp-checksums` (root, 0700); "none
+  published" is kept for a day. This cache is the tool's only write.
+- Verified against the real releases (2026-12-03): WordPress 6.5.2 en_US and
+  the el build (2,666 core files each) and Akismet 5.3 / 5.3.2 read clean;
+  an appended `eval` in `wp-includes/load.php` and a new
+  `wp-includes/wp-tmp.php` were found.
+
 ## Not covered (yet)
 
 Next steps, in order, are in `docs/ROADMAP.md` §9e.
@@ -166,8 +211,7 @@ Next steps, in order, are in `docs/ROADMAP.md` §9e.
   on earth would not be found by name).
 - cPanel accounts only (the account is a unix user with its home named after
   it). DirectAdmin is not tested.
-- No core or plugin checksums against wp.org (needs outbound HTTPS from
-  every node and a cache).
+- Theme files against a release: wordpress.org publishes no theme checksums.
 - Multisite: only the main site's tables.
 - Not a malware scanner: Imunify / ClamAV / LMD stay that.
 - An administrator is the exact `administrator` role key in

@@ -278,8 +278,11 @@ func openDirAt(dirfd int, name string, want *unix.Stat_t) (int, error) {
 	return fd, nil
 }
 
+// dupFD opens the directory fd names again: a new open file description,
+// so listing it never moves another descriptor's read offset (a dup()
+// shares it, and a second listing through either would read nothing).
 func dupFD(fd int) (int, error) {
-	return unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 0)
+	return unix.Openat(fd, ".", dirFlags, 0)
 }
 
 // openBeneath opens the relative directory rel under dirfd one component at
