@@ -6507,6 +6507,45 @@ function _M.detect_cve_sneeit_callback(method, args, body, headers, _nab, get_fi
 end
 end
 
+-- Rule 10037 — CVE-2023-23752, Joomla! 4.0.0–4.2.7: improper access check
+-- in the webservice (API) endpoints (KEV). Sources: the Joomla advisory
+-- (20230201, via the CVE record), the 4.2.7 -> 4.2.8 diff of
+-- libraries/src/Router/ApiRouter.php (the fix only drops a `public` key from
+-- the query before it is merged into the route vars), 4.2.7's
+-- ApiApplication.php (`$route['vars']['public'] === false` is the whole
+-- check, so ANY query value — `0`, empty, an array — passes it), the public
+-- PoCs (Metasploit joomla_api_improper_access_checks, Vulhub:
+-- /api/index.php/v1/config/application?public=true and /v1/users), and the
+-- fleet (earth, 2026-12: 32 of exactly that GET, which Imunify blocked).
+--
+-- Keyed on a `public` query key as PHP's parse_str registers it (Joomla's
+-- Uri::getQuery(true)), read through php_request_fields, on a request to the
+-- API front controller: `/api/index.php/` anywhere in the path (`INDEX`; a
+-- subdirectory install reaches it the same way). Joomla's .htaccess also
+-- rewrites a root `/api/...` path to it; that form is `SEF`, limited to the
+-- two routes that leak (`/api/v1/config/`, `/api/v1/users`), and the check
+-- site holds it at logonly whatever the mode: other apps serve /api/v1/users
+-- too. A legitimate Joomla API client never sends `public` (4.2.8: "only
+-- supported coming from the route definition").
+do
+local JOOMLA_PUBLIC_WANT = { public = true }
+function _M.detect_cve_joomla_api_public(uri, args, headers)
+  if not args or args == "" then return nil end
+  local lu = lower(uri or "")
+  local tag
+  if lu:find("/api/index.php/", 1, true) then
+    tag = "INDEX"
+  elseif lu:find("^/api/v1/config/") or lu:find("^/api/v1/users/?$") or lu:find("^/api/v1/users/") then
+    tag = "SEF"
+  else
+    return nil
+  end
+  local f = _M.php_request_fields("get", args, "", headers, JOOMLA_PUBLIC_WANT)
+  if not f.public then return nil end
+  return tag
+end
+end
+
 -- ── WP Rocket beacon (rules 10034 / 10035) ────────────────────────────────
 -- CVE-2026-125812 (WP Rocket < 3.24.2). The page beacon (assets/js/wpr-beacon.js)
 -- POSTs to admin-ajax.php, nopriv: action=rocket_beacon, rocket_beacon_nonce

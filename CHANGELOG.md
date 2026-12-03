@@ -21,6 +21,22 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **WAF rule 10037 (logonly): Joomla! API access-check bypass,
+  CVE-2023-23752** (Joomla 4.0.0–4.2.7, CISA KEV). A `public` query
+  parameter on a request to `/api/index.php/` (the leak of
+  `configuration.php` and the user list) is logged as
+  `WAF_CVE:CVE_2023_23752:JOOMLA:INDEX`. The root `/api/v1/config|users`
+  form is logged as `…:SEF` and stays logonly even after a promotion.
+  Imunify blocked 57 of these on 3 nodes in the 2026-12 census.
+- **Malpath list: config source as text, the WordPress update dir, fake
+  plugins.** `/config.php.txt`, `/wp-config.php.txt`, `/wp-content/upgrade/`
+  and seven fake/backdoor plugin directories (`pwnd`, `apikey`,
+  `wordpresscore`, `ubh`, `seoo`, `ph-file-manager`, `root-file-manager`;
+  none exists on wordpress.org) now trip MALPATH / CHALLENGE_PATHS: about
+  500 such probes in the 2026-12 census that Imunify blocked and no CFM
+  rule recorded. `/etc/cfm/webdetector_malpaths.txt` is replaced on upgrade
+  only where it was never edited; an edited copy gets the new list as
+  `.dpkg-dist` / `.rpmnew` to merge by hand.
 - **WAF rule 10036 (logonly): Sneeit Framework RCE, CVE-2025-6389.** An
   admin-ajax request with `action=sneeit_articles_pagination` or
   `sneeit_compact_menu_mega_content` and a `callback` naming a dangerous

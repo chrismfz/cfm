@@ -397,3 +397,21 @@ phpinfo.php
 # Editor / manual backups of the front controller: the PHP source as text
 /index.php.bak
 /index.php~
+# PHP config source as text (an editor or host renamed it): the DB password
+# in the clear. 2026-12 census: ~220 probes on 4 nodes (Imunify blocked them).
+/config.php.txt
+/wp-config.php.txt
+# PHP under WordPress's update work dir: the updater unpacks there on disk
+# and never serves it; a web request to it is a dropped shell or a probe for
+# one (min.php, class-meta-cache.php, a half-unpacked wordpress-x.y.z/).
+/wp-content/upgrade/
+# Fake / backdoor plugin directories (no such slug on wordpress.org; every
+# hit in the 2026-12 census was a scanner). NOT /plugins/pods/: Pods is a
+# real plugin (100k+ installs) whose main file is init.php.
+/wp-content/plugins/pwnd/
+/wp-content/plugins/apikey/
+/wp-content/plugins/wordpresscore/
+/wp-content/plugins/ubh/
+/wp-content/plugins/seoo/
+/wp-content/plugins/ph-file-manager/
+/wp-content/plugins/root-file-manager/
