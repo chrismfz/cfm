@@ -11,10 +11,12 @@ import (
 	"cfm/internal/logging"
 )
 
-// The ref join (signal=ref_join, 2026-12-02), LOG-ONLY in
+// The ref join (signal=ref_join, 2026-12-02), logged in
 // cfm.abuse_shadow.log: a solve whose page's resources were fetched, with that
-// page's signature, from ANOTHER network. It decides nothing and is a member of
-// nothing yet; a read decides whether it becomes one.
+// page's signature, from ANOTHER network. Since 2026-12-03 it feeds the
+// automatic confirm (challenge_confirm_ask.go, CHALLENGE_V2_CONFIRM_ASK): a
+// join completed at the verify is the would_ask member res_join, and every
+// join counts its client for the vhost's ask_ctx join (refJoinHosts).
 //
 // Why: res_pg= reads the page-signature fetches AT the verify, but the
 // c28caa00 farm on mail.mathematica.gr (orion, 2026-12-02) verified first and
@@ -330,9 +332,14 @@ func (o *refJoinLedger) tryJoin(sig string, s *refJoinSolve, fs []refJoinFetch) 
 		e.done = true
 		o.mu.Unlock()
 		refJoinLog(refJoinLine(s, f, asn))
-		// The vhost's join context (ask_ctx join): distinct solving
-		// clients with a join in the window.
-		refJoinHosts.note(s.host, firewall.CountKey(s.ip), f.at)
+		// The vhost's join context (ask_ctx join): distinct verifying
+		// clients with a join in the window, timed at the join (the later
+		// of the fetch and the verify), so each counts the full window.
+		at := f.at
+		if s.at.After(at) {
+			at = s.at
+		}
+		refJoinHosts.note(s.host, firewall.CountKey(s.ip), at)
 		return true
 	}
 	return false

@@ -5,12 +5,14 @@ import (
 	"time"
 )
 
-// would_ask (2026-12-01), a LOG-ONLY shadow: on a PASSING web solve with no
+// would_ask (2026-12-01): on a PASSING web solve with no
 // trusted input as the confirm step reads it (hasTrustedInput: an absent
 // reading or no payload at all counts as none; with no payload there is no
-// resource reading, so neither res_x nor res_away can fire), the signals an automatic confirm step would read to decide
-// whether to show the Continue button. It decides nothing, and the button
-// is not shown because of it.
+// resource reading, so neither res_x nor res_away can fire), the signals an
+// automatic confirm step reads to decide whether to show the Continue
+// button. Log-only until 2026-12-03; since then it decides the automatic
+// confirm (challenge_confirm_ask.go, CHALLENGE_V2_CONFIRM_ASK, default on;
+// off, it is the line only).
 //
 // Why: under an operator's `attack on` on www.mathematica.gr and
 // mail.mathematica.gr (2026-12-01, 15:36-16:23), the c28caa00 fingerprint
@@ -31,7 +33,8 @@ import (
 // member, 1 of 31 people with real input, a recomputation outside this
 // field since it is never written on a solve with input) is: a suspect
 // vhost (ask_ctx auto or farm; dc alone never) and at least one member,
-// never the country.
+// never the country. Armed 2026-12-03 with join added to the suspect-vhost
+// test (auto, farm or join; orph and dc never).
 // Never written on a solve with pointer or touch input, a waived good bot,
 // a confirmed solve (it already clicked) or a panel solve. The country plays
 // no part. Since 2026-12-03 (it decides the automatic confirm,
@@ -117,8 +120,8 @@ func resCSSAway(s *ChallengeSolve) bool {
 // dc until a read says otherwise); dc, Signal H sees >= wouldAskDCPct % unverified-datacenter
 // traffic on it (DCFracShadowPercent). dc is RECORDED context only: a
 // datacenter share never qualifies a vhost on its own (it is never an
-// enforcement input); the arming proposal's suspect-vhost test is auto or
-// farm. Marks are keyed on the exact host (a www. alias and its apex are
+// enforcement input); the armed rule's suspect-vhost test is auto, farm or
+// join (askCtxQualifies). Marks are keyed on the exact host (a www. alias and its apex are
 // two hosts), as the API decorations are.
 const wouldAskDCPct = 50
 

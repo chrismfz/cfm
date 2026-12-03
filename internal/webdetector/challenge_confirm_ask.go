@@ -39,6 +39,12 @@ import (
 // the contexts that ask). Its line is result=v2_confirm confirm=would_ask
 // with the corpus readings (would_ask= and ask_ctx= among them).
 //
+// Each asked visitor makes two verify POSTs (the ask, the click), so a busy
+// shared address (CGNAT) reaches the verify rate limit (rlVerifyBurst)
+// sooner, as under attack (challenge_confirm.go, HONEST LIMITS). The clicked
+// solve's line and row read like any confirm click (v2_confirm=clicked);
+// which step asked is on the confirm=would_ask line before it.
+//
 // It reads signals that ride the shadow knobs: res_join and join exist
 // only while ABUSE_SHADOW and ABUSE_SHADOW_REF_JOIN are on (off, the ref
 // join ledger is emptied), so turning the shadow log off narrows the ask to

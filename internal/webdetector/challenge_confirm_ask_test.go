@@ -180,3 +180,13 @@ func TestVerify_ConfirmAskThenClickPasses(t *testing.T) {
 		t.Fatalf("input: status %d", resp.StatusCode)
 	}
 }
+
+// The ref join switched off empties the join context with its ledger.
+func TestConfigureRefJoinOffClearsJoinCtx(t *testing.T) {
+	t.Cleanup(resetResourcesForTest)
+	refJoinHosts.note("off.example.gr", "a", time.Now())
+	ConfigureRefJoin(false, nil)
+	if n := refJoinHosts.count("off.example.gr", time.Now()); n != 0 {
+		t.Fatalf("after off: %d clients", n)
+	}
+}
