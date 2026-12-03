@@ -5,6 +5,7 @@ package acctforensics
 // published" is kept for a day (a plugin release can appear later).
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -39,6 +41,8 @@ const (
 	defaultPluginURL = "https://downloads.wordpress.org/plugin-checksums/"
 	maxChecksumBody  = 16 << 20
 )
+
+var md5HexRe = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
 
 // cachedSet is the cache file: Files nil means none published.
 type cachedSet struct {
@@ -98,10 +102,15 @@ func (s *WPOrgSource) Core(ctx context.Context, version, locale string) (map[str
 		if err := json.Unmarshal(b, &r); err != nil {
 			return nil, err
 		}
-		var files map[string]string
-		if err := json.Unmarshal(r.Checksums, &files); err != nil {
+		if string(bytes.TrimSpace(r.Checksums)) == "false" {
 			// {"checksums": false}: no such release/locale.
 			return nil, nil
+		}
+		var files map[string]string
+		if err := json.Unmarshal(r.Checksums, &files); err != nil || files == nil {
+			// Any other shape (an error object, a changed API) is not
+			// "none published": it is not known, and not cached.
+			return nil, fmt.Errorf("unexpected core checksums answer")
 		}
 		out := make(map[string][]string, len(files))
 		for k, v := range files {
@@ -136,14 +145,23 @@ func (s *WPOrgSource) Plugin(ctx context.Context, slug, version string) (map[str
 		out := make(map[string][]string, len(r.Files))
 		for k, v := range r.Files {
 			// md5 is a string, or a list when the release was rebuilt.
+			// Anything else (null, an object, empty) keeps the file with no
+			// sum: it is the release's, not an extra, and compare reports
+			// it as not hashed.
+			sums := []string{}
 			var one string
 			var many []string
 			switch {
 			case json.Unmarshal(v.MD5, &one) == nil:
-				out[k] = []string{one}
+				many = []string{one}
 			case json.Unmarshal(v.MD5, &many) == nil:
-				out[k] = many
 			}
+			for _, m := range many {
+				if md5HexRe.MatchString(m) {
+					sums = append(sums, m)
+				}
+			}
+			out[k] = sums
 		}
 		return out, nil
 	})

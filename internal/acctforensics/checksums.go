@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -114,9 +115,15 @@ type SetCheck struct {
 	// ModifiedOther: other files that differ (css, txt, images, ...).
 	ModifiedOther      []string `json:"modified_other"`
 	ModifiedOtherCount int      `json:"modified_other_count"`
-	// ExtraPHP: PHP files the release does not have.
+	// ExtraPHP: PHP files the release does not have (for core: in
+	// wp-admin/ and wp-includes/; the install root's are ExtraPHPRoot).
 	ExtraPHP      []string `json:"extra_php"`
 	ExtraPHPCount int      `json:"extra_php_count"`
+	// ExtraPHPRoot: core only, PHP files at the install root that are not
+	// WordPress's (another app, or a dropper). Counted apart so a crowd of
+	// them never pushes a core-tree file out of the list.
+	ExtraPHPRoot      []string `json:"extra_php_root,omitempty"`
+	ExtraPHPRootCount int      `json:"extra_php_root_count,omitempty"`
 	// ExtraStub: extra PHP files with no PHP code in them (a directory
 	// guard such as "Silence is golden"); ExtraKnown: extra files a known
 	// plugin writes, matched by their whole content (wordfence-waf.php).
@@ -124,7 +131,9 @@ type SetCheck struct {
 	ExtraStubCount int      `json:"extra_stub_count,omitempty"`
 	ExtraKnown     []string `json:"extra_known,omitempty"`
 	// OldFiles: extra core PHP files a past release shipped (listed in the
-	// verified update-core.php), which an update failed to delete.
+	// verified update-core.php) and not changed since the install's
+	// version.php, which an update failed to delete. A newer one is an
+	// ExtraPHP like any other.
 	OldFiles      []string `json:"old_files,omitempty"`
 	OldFilesCount int      `json:"old_files_count,omitempty"`
 	// Missing counts the release's files not found.
@@ -136,6 +145,7 @@ type SetCheck struct {
 	notHashedCode  int
 	complete       bool
 	old            map[string]bool
+	oldBefore      unix.Timespec
 	// core: wp-admin/ and wp-includes/ never hold a stub, so an extra
 	// file there is reported whatever it holds (an emptied webshell is
 	// evidence too).
@@ -210,7 +220,14 @@ func (s *Scanner) Checksums(ctx context.Context, opt ChecksumOptions) (*Checksum
 			}
 		}
 		if len(pick) == 0 {
-			return nil, fmt.Errorf("%w: %s", ErrNoInstall, opt.Install)
+			// Not among the installs discovery found (it may have stopped
+			// before reaching it): look at the named directory itself, so
+			// "not found" is an answer, never a guess.
+			in, err := probeInstall(acct, want)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %s (%v)", ErrNoInstall, opt.Install, err)
+			}
+			pick = append(pick, in)
 		}
 		installs = pick
 	}
@@ -239,6 +256,38 @@ func (s *Scanner) Checksums(ctx context.Context, opt ChecksumOptions) (*Checksum
 		}}, rep.Findings...)
 	}
 	return rep, nil
+}
+
+// probeInstall opens the install the caller named (absolute under the home,
+// or relative to it) beneath the home, without following a symlink, and
+// checks that it holds a WordPress core.
+func probeInstall(acct *account, want string) (*Install, error) {
+	rel := want
+	if filepath.IsAbs(want) {
+		rel = ""
+		for _, h := range []string{acct.home, acct.walkHome} {
+			if want == h {
+				rel = "."
+				break
+			}
+			if strings.HasPrefix(want, h+"/") {
+				rel = strings.TrimPrefix(want, h+"/")
+				break
+			}
+		}
+		if rel == "" {
+			return nil, errors.New("not under the account's home")
+		}
+	}
+	fd, err := openBeneath(acct.homefd, rel)
+	if err != nil {
+		return nil, err
+	}
+	defer unix.Close(fd)
+	if !regularAt(fd, "wp-includes/version.php") {
+		return nil, errors.New("no wp-includes/version.php")
+	}
+	return &Install{Path: filepath.Join(acct.walkHome, rel), rel: rel}, nil
 }
 
 type checker struct {
@@ -311,6 +360,9 @@ func (c *checker) core(ifd int, path string, ic *InstallChecksums) *SetCheck {
 	sc := newSetCheck()
 	sc.Source = source
 	sc.old = c.oldFiles(ifd, sums)
+	if st, err := statAt(ifd, "wp-includes/version.php"); err == nil {
+		sc.oldBefore = st.Mtim
+	}
 	sc.core = true
 	seen := map[string]bool{}
 	// The install root's files, then the two core trees. wp-content is the
@@ -502,6 +554,8 @@ func (c *checker) compare(sc *SetCheck, fd int, path, base string, sums map[stri
 			if known {
 				c.notHashed(sc, rel, e.name, errors.New("not a regular file"))
 			}
+		case known && len(want) == 0:
+			c.notHashed(sc, rel, e.name, errors.New("no usable checksum published for this file"))
 		case known:
 			sum, err := c.hash(pfd, e)
 			switch {
@@ -539,7 +593,7 @@ func (c *checker) extra(sc *SetCheck, pfd int, e *dirent, rel string) {
 			*list = append(*list, rel)
 		}
 	}
-	if sc.old[rel] {
+	if sc.old[rel] && !after(e.st.Mtim, sc.oldBefore) {
 		add(&sc.OldFiles, &sc.OldFilesCount)
 		return
 	}
@@ -556,14 +610,36 @@ func (c *checker) extra(sc *SetCheck, pfd int, e *dirent, rel string) {
 			}
 		}
 	}
+	if sc.core && !strings.Contains(rel, "/") {
+		add(&sc.ExtraPHPRoot, &sc.ExtraPHPRootCount)
+		return
+	}
 	add(&sc.ExtraPHP, &sc.ExtraPHPCount)
+}
+
+// after: a is later than b (a zero b is never earlier than anything).
+func after(a, b unix.Timespec) bool {
+	if b.Sec == 0 && b.Nsec == 0 {
+		return true
+	}
+	return a.Sec > b.Sec || (a.Sec == b.Sec && a.Nsec > b.Nsec)
 }
 
 // wordfenceLoaderRe is the whole code of the wordfence-waf.php Wordfence
 // writes at the install root (comments removed, whitespace collapsed):
-// include its bootstrap if it exists. Paths are plain characters only (a
-// double-quoted string could interpolate).
-var wordfenceLoaderRe = regexp.MustCompile(`^if ?\( ?file_exists ?\( ?['"][A-Za-z0-9_./ -]*/wordfence/waf/bootstrap\.php['"] ?\) ?\) ?\{ ?(define ?\( ?['"]WFWAF_LOG_PATH['"] ?, ?['"][A-Za-z0-9_./ -]*['"] ?\) ?; ?)?include_once ?\(? ?['"][A-Za-z0-9_./ -]*/wordfence/waf/bootstrap\.php['"] ?\)? ?; ?\}$`)
+// include its bootstrap if it exists. The template is
+// wordfenceClass::getWAFBootstrapContent: paths are `__DIR__.'<relative>'`
+// (older releases wrote the absolute path). Paths are plain characters only
+// (a double-quoted string could interpolate). The variant that also
+// includes the previous auto_prepend_file includes an arbitrary file, so it
+// does not match and stays reported.
+var wordfenceLoaderRe = func() *regexp.Regexp {
+	lit := `(?:__DIR__ ?\. ?)?['"][A-Za-z0-9_./ -]*['"]`
+	boot := `(?:__DIR__ ?\. ?)?['"][A-Za-z0-9_./ -]*/wordfence/waf/bootstrap\.php['"]`
+	return regexp.MustCompile(`^if ?\( ?file_exists ?\( ?` + boot + ` ?\) ?\) ?\{ ?` +
+		`(?:define ?\( ?['"]WFWAF_LOG_PATH['"] ?, ?` + lit + ` ?\) ?; ?)?` +
+		`include_once ?\(? ?` + boot + ` ?\)? ?; ?\}$`)
+}()
 
 // phpCode splits a PHP file into its code (comments removed, whitespace
 // collapsed) and the text outside PHP tags. Strings are kept whole, so a
@@ -779,11 +855,12 @@ func (c *checker) get(fetch func(context.Context) (map[string][]string, error)) 
 	defer cancel()
 	m, err := fetch(ctx)
 	if err != nil {
-		var se *StatusError
+		// Only a failure to reach the source stops the rest: an HTTP
+		// answer or a set that did not parse is that set's alone.
+		var ue *url.Error
 		switch {
 		case c.overBudget():
-		case errors.As(err, &se):
-		default:
+		case errors.As(err, &ue), errors.Is(err, context.DeadlineExceeded):
 			c.down = "checksum source unreachable earlier in this check (" + err.Error() + ")"
 		}
 	}
@@ -805,7 +882,9 @@ func setFindings(add func(sev, kind, install, format string, a ...any), p, kind,
 		add("info", kind+"_missing", p, "%s%d file(s) of %s not found (a partial update, or files removed)", label, sc.Missing, sc.Source)
 	}
 	if sc.OldFilesCount > 0 {
-		add("info", kind+"_old_file", p, "%s%d PHP file(s) an older WordPress shipped and the update did not delete (an implant can take such a name: check their dates; first: %s)", label, sc.OldFilesCount, sc.OldFiles[0])
+		// Medium, not info: an implant can take one of these public names
+		// (and an old date).
+		add("medium", kind+"_old_file", p, "%s%d PHP file(s) an older WordPress shipped and an update did not delete, none newer than version.php (an implant can take such a name and date: look at them; first: %s)", label, sc.OldFilesCount, sc.OldFiles[0])
 	}
 	if sc.ExtraStubCount > 0 {
 		add("info", kind+"_extra_stub", p, "%s%d extra PHP file(s) with no PHP code (directory guards; first: %s)", label, sc.ExtraStubCount, sc.ExtraStub[0])
@@ -834,22 +913,14 @@ func addChecksumFindings(rep *ChecksumReport) {
 			if c.ModifiedCount > 0 {
 				add("high", "core_modified", p, "%d core code file(s) differ from %s (first: %s)", c.ModifiedCount, c.Source, first(c.Modified))
 			}
-			var inTree, atRoot []string
-			for _, x := range c.ExtraPHP {
-				if strings.Contains(x, "/") {
-					inTree = append(inTree, x)
-				} else {
-					atRoot = append(atRoot, x)
-				}
+			if c.ExtraPHPCount > 0 {
+				add("high", "core_extra_php", p, "%d PHP file(s) in wp-admin/ or wp-includes/ that %s does not have (first: %s)", c.ExtraPHPCount, c.Source, c.ExtraPHP[0])
 			}
-			if len(inTree) > 0 {
-				add("high", "core_extra_php", p, "%d PHP file(s) in wp-admin/ or wp-includes/ that %s does not have (first: %s)", len(inTree), c.Source, inTree[0])
+			if c.ExtraPHPRootCount > 0 {
+				add("medium", "core_root_extra_php", p, "%d PHP file(s) at the install root that are not WordPress's (another app, or a dropper; first: %s)", c.ExtraPHPRootCount, c.ExtraPHPRoot[0])
 			}
-			if len(atRoot) > 0 {
-				add("medium", "core_root_extra_php", p, "%d PHP file(s) at the install root that are not WordPress's (another app, or a dropper; first: %s)", len(atRoot), atRoot[0])
-			}
-			if c.ExtraPHPCount > len(c.ExtraPHP) {
-				add("info", "core_extra_php_capped", p, "%d extra PHP files in all, only %d listed", c.ExtraPHPCount, len(c.ExtraPHP))
+			if c.ExtraPHPCount > len(c.ExtraPHP) || c.ExtraPHPRootCount > len(c.ExtraPHPRoot) {
+				add("info", "core_extra_php_capped", p, "%d extra PHP files in the core trees and %d at the root, only the first %d of each listed", c.ExtraPHPCount, c.ExtraPHPRootCount, listCap)
 			}
 			if c.ModifiedOtherCount > 0 {
 				add("info", "core_modified_other", p, "%d other core file(s) differ (css, txt, translations; first: %s)", c.ModifiedOtherCount, first(c.ModifiedOther))

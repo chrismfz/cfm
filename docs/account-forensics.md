@@ -167,7 +167,10 @@ can reset its mtime; it cannot keep the release's md5.
 - MCP: `wp_checksums` (`user`*, `install` = one install's path from
   `account_forensics`, absolute or relative to the home; `plugins` default
   true). API: `GET /api/v1/system/wp-checksums?user=&install=&plugins=`,
-  admin only. Code: `internal/acctforensics/checksums.go` (the check),
+  admin only. A named install that discovery did not reach (its budget,
+  its depth, the install cap) is opened directly beneath the home (no
+  symlink followed); "no such install" (404) is answered only when that
+  directory holds no `wp-includes/version.php`. Code: `internal/acctforensics/checksums.go` (the check),
   `wporg.go` (the source and its cache).
 - **Core**: the version and the locale come from `wp-includes/version.php`
   (`$wp_version`, `$wp_local_package`); the set is
@@ -189,28 +192,35 @@ can reset its mtime; it cannot keep the release's md5.
   stands where the release has a file), `core_extra_php` (high: PHP in
   `wp-admin/` or `wp-includes/` the release lacks), `core_root_extra_php`
   (medium: PHP at the install root other than `wp-config.php`; another app
-  or a dropper), `plugin_modified` / `plugin_extra_php` (high; a plugin
+  or a dropper; counted and listed apart, `extra_php_root`, so a crowd of
+  them never pushes a core-tree file out of the list), `plugin_modified` / `plugin_extra_php` (high; a plugin
   that writes its own PHP files shows here too), `core_modified_other` /
   `plugin_modified_other` (info: css, txt, translations), `core_unverified`
   (info: no set, or the fetch failed), `*_not_hashed` (medium when a php/js
   release file could not be compared: a padded implant over 8 MB must not
-  read clean; info otherwise), `*_missing` (info: release files not found).
-- Extra PHP that is not reported as an implant (info, listed apart):
-  - `*_extra_stub`: no PHP code at all (comments only, or at most 256 bytes
+  read clean, and a release file wordpress.org lists with no usable md5;
+  info otherwise), `*_missing` (info: release files not found).
+- Extra PHP that is not reported as an implant (listed apart):
+  - `*_extra_stub` (info): no PHP code at all (comments only, or at most 256 bytes
     of plain text: "Silence is golden", All-in-One WP Migration's
     "Kangaroos cannot jump here"). Code is told from comments by a small
     tokenizer that keeps strings whole. Not in `wp-admin/` or
     `wp-includes/`: the release has no stub there, so any extra file in
     them stays `core_extra_php` (an emptied webshell is evidence too).
-  - `core_extra_known`: `wordfence-waf.php` at the root when its whole code
-    is Wordfence's loader (include `…/wordfence/waf/bootstrap.php` if it
-    exists, plain-character paths). Anything more stays
-    `core_root_extra_php`.
-  - `core_old_file`: a file a past release shipped and an update failed to
-    delete, from `$_old_files` / `$_old_requests_files` in
-    `wp-admin/includes/update-core.php`, read only when that file's bytes
-    match the release's md5. An implant can take such a name: the finding
-    says to check the dates.
+  - `core_extra_known` (info): `wordfence-waf.php` at the root when its
+    whole code is Wordfence's loader, as `wordfenceClass::
+    getWAFBootstrapContent` writes it (include
+    `__DIR__.'…/wordfence/waf/bootstrap.php'` if it exists; older releases
+    wrote the absolute path; plain-character paths only). Anything more,
+    including the variant that also includes the previous
+    `auto_prepend_file`, stays `core_root_extra_php`.
+  - `core_old_file` (medium): a file a past release shipped and an update
+    failed to delete, from `$_old_files` / `$_old_requests_files` in
+    `wp-admin/includes/update-core.php` (read only when that file's bytes
+    match the release's md5), and no newer than the install's
+    `wp-includes/version.php`. Medium, not info: an implant can take one of
+    these public names and an old date. A newer file under such a name is
+    `core_extra_php`.
 - Bounds: 15 s in all (discovery a quarter of it), files over 8 MB are listed
   in `not_hashed`, at most 150 plugins per install; a cut-short check is
   `truncated` and its unknown `missing` counts read 0, not "nothing missing".
@@ -219,12 +229,14 @@ can reset its mtime; it cannot keep the release's md5.
 - **Network and cache**: the node needs outbound HTTPS to `api.wordpress.org`
   and `downloads.wordpress.org` (5 s per request, inside the 15 s budget; a
   redirect is followed only to https on a wordpress.org host). After the
-  first fetch that does not reach the source (not an HTTP answer), the rest
-  of that check asks nothing more and reads "unreachable", so a node without
+  first fetch that does not reach the source (a transport error or a
+  timeout; an HTTP answer or a set that does not parse is that set's
+  alone), the rest of that check asks nothing more and reads "unreachable", so a node without
   outbound access answers within the budget. A fetched set never changes and
   is kept in `/var/lib/cfm/wp-checksums` (`core/<locale>/<version>.json`,
-  `plugins/<slug>/<version>.json`; root, 0700); "none published" is kept for
-  a day. Nothing prunes it (a few hundred KB per release). This cache is the
+  `plugins/<slug>/<version>.json`; root, 0700); "none published" (core:
+  `{"checksums": false}` only; any other answer is an error, not cached) is
+  kept for a day. Nothing prunes it (a few hundred KB per release). This cache is the
   tool's only write.
 - Verified against the real releases (2026-12-03): WordPress 6.5.2 en_US and
   the el build (2,666 core files each) and Akismet 5.3 / 5.3.2 read clean;
