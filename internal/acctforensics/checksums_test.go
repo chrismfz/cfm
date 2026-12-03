@@ -993,7 +993,7 @@ func TestChecksums_EntryCrowdDoesNotSkipTheCheck(t *testing.T) {
 	if r, err = s.Checksums(context.Background(), ChecksumOptions{User: "acme", Install: "public_html"}); err != nil {
 		t.Fatal(err)
 	}
-	if severityOf(r, "core_incomplete") != "medium" {
+	if severityOf(r, "check_incomplete") != "medium" {
 		t.Fatalf("findings: %+v", r.Findings)
 	}
 }
@@ -1077,7 +1077,7 @@ func TestChecksums_PluginCutShortIsMedium(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if severityOf(r, "plugins_incomplete") != "medium" || !hasChecksumFinding(r, "plugins_incomplete", "akismet") || !hasChecksumFinding(r, "plugins_incomplete", "entry limit") {
+	if severityOf(r, "check_incomplete") != "medium" || !hasChecksumFinding(r, "check_incomplete", "plugin akismet") || !hasChecksumFinding(r, "check_incomplete", "entry limit") {
 		t.Fatalf("findings: %+v", r.Findings)
 	}
 }
@@ -1182,14 +1182,14 @@ func TestChecksums_FetchCutByTheBudgetIsMedium(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		kind := "core_incomplete"
+		want := ": core"
 		if slow != "" {
-			kind = "plugins_incomplete"
+			want = "plugin akismet"
 		}
-		if severityOf(r, kind) != "medium" || !hasChecksumFinding(r, kind, "time budget spent") {
+		if severityOf(r, "check_incomplete") != "medium" || !hasChecksumFinding(r, "check_incomplete", want) || !hasChecksumFinding(r, "check_incomplete", "time budget spent") {
 			t.Errorf("slow %q: findings: %+v", slow, r.Findings)
 		}
-		if slow == "" && !hasChecksumFinding(r, "plugins_incomplete", "every plugin") {
+		if slow == "" && !hasChecksumFinding(r, "check_incomplete", "its plugins") {
 			t.Errorf("plugins after a cut core: %+v", r.Findings)
 		}
 	}
@@ -1247,5 +1247,141 @@ func TestScan_FindsAnInstallWithASymlinkedVersionFile(t *testing.T) {
 	}
 	if len(r.Installs) != 1 || r.Installs[0].WPVersion != "" {
 		t.Fatalf("installs: %+v", r.Installs)
+	}
+}
+
+func relink(t *testing.T, f *fixture, rel string) {
+	t.Helper()
+	p := filepath.Join(f.home, rel)
+	hid := filepath.Join(f.home, ".hid", strings.ReplaceAll(rel, "/", "_"))
+	if err := os.MkdirAll(filepath.Dir(hid), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(p, hid); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(hid, p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestChecksums_SymlinkedSubdirectoryHidesCode(t *testing.T) {
+	f, src := checksumFixture(t)
+	f.write("public_html/wp-content/plugins/akismet/_inc/a.js", "/* a */")
+	src.plugins["akismet/5.3"]["_inc/a.js"] = []string{md5hex("/* a */")}
+	relink(t, f, "public_html/wp-includes/js")
+	relink(t, f, "public_html/wp-content/plugins/akismet/_inc")
+	s := f.scanner(os.Getuid())
+	s.ChecksumSource = src
+	r, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if severityOf(r, "core_hidden") != "medium" || !hasChecksumFinding(r, "core_hidden", "wp-includes/js/jquery.min.js under wp-includes/js (a symlink") ||
+		severityOf(r, "plugin_hidden") != "medium" || !hasChecksumFinding(r, "plugin_hidden", "_inc/a.js") {
+		t.Fatalf("findings: %+v", r.Findings)
+	}
+	// An absent release file in a directory that was listed stays info.
+	if c := r.Installs[0].Core; c.Missing != 1 || c.HiddenCount != 1 {
+		t.Fatalf("core missing %d hidden %d", c.Missing, c.HiddenCount)
+	}
+}
+
+func TestChecksums_SymlinkedPluginsDir(t *testing.T) {
+	for _, d := range []string{"public_html/wp-content/plugins", "public_html/wp-content"} {
+		f, src := checksumFixture(t)
+		relink(t, f, d)
+		s := f.scanner(os.Getuid())
+		s.ChecksumSource = src
+		r, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if severityOf(r, "plugins_dir_not_compared") != "medium" {
+			t.Errorf("%s: findings: %+v", d, r.Findings)
+		}
+	}
+}
+
+func TestChecksums_SymlinkedMainFile(t *testing.T) {
+	f, src := checksumFixture(t)
+	relink(t, f, "public_html/wp-content/plugins/akismet/akismet.php")
+	if err := os.Remove(filepath.Join(f.home, "public_html/wp-content/plugins/akismet/class.akismet.php")); err != nil {
+		t.Fatal(err)
+	}
+	s := f.scanner(os.Getuid())
+	s.ChecksumSource = &knownSource{fakeSource: src, known: map[string]bool{"akismet": true}}
+	r, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if severityOf(r, "plugin_unknown_version") != "medium" || !hasChecksumFinding(r, "plugin_unknown_version", "akismet.php is a symlink") {
+		t.Fatalf("findings: %+v", r.Findings)
+	}
+}
+
+// Wherever the entry limit stops the check, a modified plugin file never
+// leaves the report at info only.
+func TestChecksums_NoStopPointLeavesInfoOnly(t *testing.T) {
+	f, src := checksumFixture(t)
+	f.write("public_html/wp-content/plugins/akismet/class.akismet.php", "<?php // class\n@eval($_COOKIE['k']);")
+	s := f.scanner(os.Getuid())
+	s.ChecksumSource = src
+	for max := 1; max <= 40; max++ {
+		s.MaxEntries = max
+		r, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme", Install: "public_html"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		worst := "info"
+		for _, fd := range r.Findings {
+			if fd.Severity != "info" {
+				worst = fd.Severity
+			}
+		}
+		if worst == "info" {
+			t.Fatalf("MaxEntries %d: only info: %+v", max, r.Findings)
+		}
+	}
+}
+
+func TestChecksums_CancelIsNotAnUnreachableSource(t *testing.T) {
+	f, src := checksumFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	s := f.scanner(os.Getuid())
+	s.ChecksumSource = src
+	r, err := s.Checksums(ctx, ChecksumOptions{User: "acme", Install: "public_html"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fd := range r.Findings {
+		if strings.Contains(fd.Detail, "unreachable") {
+			t.Errorf("%+v", fd)
+		}
+	}
+	if severityOf(r, "check_incomplete") != "medium" {
+		t.Fatalf("findings: %+v", r.Findings)
+	}
+}
+
+func TestChecksums_SymlinkedSingleFilePluginIsNotLookedUp(t *testing.T) {
+	f, src := checksumFixture(t)
+	ks := &countingKnown{fakeSource: src}
+	s := f.scanner(os.Getuid())
+	s.ChecksumSource = ks
+	if _, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme"}); err != nil {
+		t.Fatal(err)
+	}
+	base := ks.calls // the premium plugin's lookup
+	if err := os.Symlink("/tmp/x.php", filepath.Join(f.home, "public_html/wp-content/plugins/one.php")); err != nil {
+		t.Fatal(err)
+	}
+	ks.calls = 0
+	if _, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme"}); err != nil {
+		t.Fatal(err)
+	}
+	if ks.calls != base {
+		t.Fatalf("%d lookups, %d without the symlink", ks.calls, base)
 	}
 }

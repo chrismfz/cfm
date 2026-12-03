@@ -31,8 +31,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   clean; what hides files from the compare reads medium: a release file
   too big to hash, a WordPress or wordpress.org plugin version with no
   published checksums or none readable (a changed version string), a
-  symlinked core tree or wordpress.org plugin directory, a core or plugin
-  compare cut short, a search for installs stopped early. Installs whose
+  symlinked core tree, plugins directory, release subdirectory or
+  wordpress.org plugin directory, a check that stopped anywhere before its
+  end, a search for installs stopped early. Installs whose
   `wp-includes` or `wp-includes/version.php` is a symlink are now found
   (by `account_forensics` too). Directory guards and
   Wordfence's `wordfence-waf.php` loader are listed as info, files an

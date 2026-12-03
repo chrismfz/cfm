@@ -194,9 +194,7 @@ can reset its mtime; it cannot keep the release's md5.
   `wp-includes/` is `core_tree_not_compared` (medium: its files are hidden
   from the check). Discovery also finds an install whose `wp-includes`, or
   `wp-includes/version.php`, is a symlink (a `wp-load.php` beside it), so
-  such an install does not vanish from the report. A core compare the budget or the entry limit cut
-  short, or never reached, is `core_incomplete` (medium, one finding for
-  every such install: what stopped it can be the account's doing).
+  such an install does not vanish from the report.
 - **Plugins**: every directory under `wp-content/plugins/` whose root PHP
   file carries `Plugin Name:` and a `Version:` (`<slug>.php` first, then
   the other header files, up to three versions tried: an added header file
@@ -205,30 +203,39 @@ can reset its mtime; it cannot keep the release's md5.
   list when the release was rebuilt). No set (a premium or custom plugin, a
   version wordpress.org does not have), a symlinked plugin directory, a
   single-file plugin and a plugin the budget did not reach are
-  `plugins_unverified` (each with its reason), not clean; a plugin not
-  reached, compared only in part, or whose fetch or lookup the budget cut,
-  is also `plugins_incomplete` (medium, one finding per install, naming
-  what stopped the check itself); when the check stopped before an
-  install's plugins, that finding says every plugin. A slug that is a
+  `plugins_unverified` (each with its reason), not clean. A slug that is a
   wordpress.org plugin (its information API at `api.wordpress.org` knows
   it) whose installed version has no set, or whose root PHP has no
-  readable `Version:` (`v5.3`, a deleted line), is `plugin_unknown_version`
-  (medium): a changed header, or a premium build sharing the slug. A
+  readable `Version:` (`v5.3`, a deleted line, a main file that is a
+  symlink), is `plugin_unknown_version` (medium): a changed header, or a
+  premium build sharing the slug. A
   symlinked plugin directory named after a wordpress.org plugin is
   `plugin_not_compared` (medium). When that question fails, the plugin's
   reason says so (a transport failure counts as the source unreachable).
-  A directory with no PHP file at its root is listed, never asked about.
-- **The one rule for severity**: whatever the account can do to keep a set
-  (core, or a plugin wordpress.org knows) out of the compare is never info.
-  A set flagged as dodging (`core_unknown_release`,
-  `plugin_unknown_version`, `core_tree_not_compared`,
-  `plugin_not_compared`) or stopped before its end for any reason (the
-  budget, the entry limit, a fetch the deadline cut, the cap:
-  `core_incomplete`, `plugins_incomplete`, `plugins_over_cap`) is medium,
-  decided in one place (`SetCheck.incomplete`, `flag`). Info is left for
-  what is not the account's doing: a premium or custom plugin wordpress.org
-  does not know, plugins not asked for (`plugins=false`), a node without a
-  source or without outbound access.
+  A directory with no PHP file at its root (a symlinked one counts as PHP)
+  is listed, never asked about. A `wp-content` or `wp-content/plugins`
+  that is a symlink or not a directory is `plugins_dir_not_compared`
+  (medium: every plugin under it is hidden).
+- **Severity rules** (whatever the account can do to keep code out of the
+  compare is never info). They close the class, not each way into it:
+  1. **A check that stopped is never clean.** Any stop of the check phase
+     (its time budget, the entry limit, a cancel), wherever it lands (a
+     listing, a fetch, a lookup, mid-compare), is one `check_incomplete`
+     (medium), with the reason and the sets it left uncompared.
+  2. **Release code not compared is medium.** A php/js file of the
+     release under a directory of the release that was not walked (a
+     symlink, not a directory, not entered, too deep) is `*_hidden`
+     (medium): an include follows a symlink, so what stands there may run.
+     A release file absent from a directory that was listed cannot run and
+     stays `*_missing` (info), as a deleted `xmlrpc.php` should.
+  3. **What hides a whole set is medium:** a version that dodges the check
+     (`core_unknown_release`, `plugin_unknown_version`), a symlinked core
+     tree, plugins directory or wordpress.org plugin directory
+     (`core_tree_not_compared`, `plugins_dir_not_compared`,
+     `plugin_not_compared`), plugins over the cap (`plugins_over_cap`).
+  Info is left for what is not the account's doing: a premium or custom
+  plugin wordpress.org does not know, plugins not asked for
+  (`plugins=false`), a node without a source or without outbound access.
 - Findings: `core_modified` (high: a php/js file differs, or a symlink
   stands where the release has a file), `core_extra_php` (high: PHP in
   `wp-admin/` or `wp-includes/` the release lacks), `core_root_extra_php`
@@ -241,7 +248,8 @@ can reset its mtime; it cannot keep the release's md5.
   (info: no set, or the fetch failed), `*_not_hashed` (medium when a php/js
   release file could not be compared: a padded implant over 8 MB must not
   read clean, and a release file wordpress.org lists with no usable md5;
-  info otherwise), `*_missing` (info: release files not found).
+  info otherwise), `*_hidden` (medium, rule 2), `*_missing` (info: release
+  files absent from a directory that was listed).
 - Extra PHP that is not reported as an implant (listed apart):
   - `*_extra_stub` (info): no PHP code at all (comments only, or at most 256 bytes
     of plain text with no `<`: "Silence is golden", All-in-One WP

@@ -100,8 +100,10 @@ type ChecksumReport struct {
 	FilesHashed     int                 `json:"files_hashed"`
 	Errors          []string            `json:"errors,omitempty"`
 	Notes           []string            `json:"notes,omitempty"`
-	// checkWhy: why the check phase (not discovery) stopped.
+	// checkWhy: why the check phase (not discovery) stopped; checkCut: it
+	// did stop.
 	checkWhy string
+	checkCut bool
 }
 
 // InstallChecksums is one install's integrity check.
@@ -117,6 +119,9 @@ type InstallChecksums struct {
 	overCap int
 	// pluginsNotReached: the check stopped before the plugins.
 	pluginsNotReached bool
+	// PluginsDir: why the plugins directory was not walked (a symlink, not a
+	// directory); empty when it was, or there is none.
+	PluginsDir string `json:"plugins_dir_not_compared,omitempty"`
 }
 
 // SetCheck is one file set (core, or a plugin) against its checksums.
@@ -153,8 +158,16 @@ type SetCheck struct {
 	// ExtraPHP like any other.
 	OldFiles      []string `json:"old_files,omitempty"`
 	OldFilesCount int      `json:"old_files_count,omitempty"`
-	// Missing counts the release's files not found.
+	// Missing counts the release's files not found in a directory that was
+	// listed (absent: they cannot run).
 	Missing int `json:"missing"`
+	// Hidden: release code files under a directory of the release that is
+	// a symlink, not a directory, or was not entered: not compared, and
+	// whatever stands there may run (an include follows a symlink).
+	Hidden      []string `json:"hidden,omitempty"`
+	HiddenCount int      `json:"hidden_count,omitempty"`
+	// hiddenDirs: release directories not walked, and why.
+	hiddenDirs map[string]string
 	// NotHashed: release files that could not be compared (too big, not a
 	// regular file, changed while read). Not counted in Checked.
 	NotHashed      []string `json:"not_hashed,omitempty"`
@@ -269,23 +282,21 @@ func (s *Scanner) Checksums(ctx context.Context, opt ChecksumOptions) (*Checksum
 		}
 	}
 	w.phase(start.Add(budget), "time budget spent")
-	mark := len(w.cuts)
-	ck := &checker{w: w, src: s.ChecksumSource, ctx: ctx, rep: rep}
+	ck := &checker{w: w, src: s.ChecksumSource, ctx: ctx, rep: rep, mark: len(w.cuts)}
 	for _, in := range installs {
 		ic := &InstallChecksums{Path: in.Path, Plugins: []*PluginCheck{}, PluginsUnverified: []string{}}
 		rep.Installs = append(rep.Installs, ic)
 		if w.stop {
-			ic.Core = &SetCheck{Unverified: "not reached (" + inner.TruncatedReason + ")", cut: true}
+			ic.Core = &SetCheck{Unverified: "not reached (" + ck.why() + ")", cut: true}
+			ic.pluginsNotReached = !opt.NoPlugins
 			continue
 		}
 		ck.install(in, ic, !opt.NoPlugins)
 	}
 	rep.Truncated, rep.TruncatedReason = inner.Truncated, inner.TruncatedReason
 	// What stopped the check itself (discovery's reason leads the report's).
-	rep.checkWhy = strings.Join(w.cuts[mark:], "; ")
-	if rep.checkWhy == "" {
-		rep.checkWhy = inner.TruncatedReason
-	}
+	rep.checkCut = len(w.cuts) > ck.mark
+	rep.checkWhy = ck.why()
 	rep.Errors = inner.Errors
 	if s.ChecksumSource == nil {
 		rep.Notes = append(rep.Notes, "no checksum source on this node")
@@ -355,6 +366,16 @@ type checker struct {
 	// instDirs: the current install's absolute paths (through each name of
 	// the home), for a loader that names its own install.
 	instDirs []string
+	// mark: the walker's cuts before the check phase.
+	mark int
+}
+
+// why: what stopped the check phase (discovery's reasons left out).
+func (c *checker) why() string {
+	if len(c.w.cuts) > c.mark {
+		return strings.Join(c.w.cuts[c.mark:], "; ")
+	}
+	return c.w.rep.TruncatedReason
 }
 
 func newSetCheck() *SetCheck {
@@ -383,6 +404,13 @@ func (c *checker) install(in *Install, ic *InstallChecksums, plugins bool) {
 	}
 	ic.Core = c.core(ifd, in.Path, ic)
 	if plugins {
+		for _, d := range []string{"wp-content", "wp-content/plugins"} {
+			if what := entryState(ifd, d); what != "" && what != "missing" {
+				// Every plugin under it is hidden from the compare.
+				ic.PluginsDir = d + " is " + what
+				return
+			}
+		}
 		if c.w.stop {
 			ic.pluginsNotReached = true
 		} else {
@@ -450,7 +478,7 @@ func (c *checker) core(ifd int, path string, ic *InstallChecksums) *SetCheck {
 	}
 	if err != nil {
 		if c.budgetCut(err) {
-			return &SetCheck{Unverified: "not reached (" + c.w.rep.TruncatedReason + ")", cut: true}
+			return &SetCheck{Unverified: "not reached (" + c.why() + ")", cut: true}
 		}
 		return &SetCheck{Unverified: "checksums unavailable: " + err.Error()}
 	}
@@ -502,15 +530,30 @@ func (c *checker) core(ifd int, path string, ic *InstallChecksums) *SetCheck {
 		}
 	}
 	sc.complete = !c.w.stop
-	for k := range sums {
-		if !seen[k] && !strings.HasPrefix(k, "wp-content/") {
-			sc.Missing++
-		}
-	}
-	if !sc.complete {
-		sc.Missing = 0 // not known: the walk did not finish
+	if sc.complete {
+		// Not known otherwise: the walk did not finish.
+		sc.countMissing(sums, seen, func(k string) bool { return strings.HasPrefix(k, "wp-content/") })
 	}
 	return sc
+}
+
+// entryState is treeState for a path under the install, with no symlink
+// followed on the way.
+func entryState(ifd int, rel string) string {
+	st, err := statAt(ifd, rel)
+	switch {
+	case errors.Is(err, unix.ENOENT):
+		return "missing"
+	case errors.Is(err, unix.ELOOP), errors.Is(err, unix.ENOTDIR):
+		return "under a symlink or a file (not followed)"
+	case err != nil:
+		return "not readable (" + err.Error() + ")"
+	case st.Mode&unix.S_IFMT == unix.S_IFLNK:
+		return "a symlink (not followed)"
+	case st.Mode&unix.S_IFMT != unix.S_IFDIR:
+		return "not a directory"
+	}
+	return ""
 }
 
 // treeState says why the install's core tree sub cannot be compared
@@ -557,6 +600,10 @@ func (c *checker) plugins(ifd int, path string, ic *InstallChecksums) {
 		}
 		return false
 	}, nil)
+	if c.w.stop {
+		// The listing itself was cut: which plugins there are is not known.
+		ic.pluginsNotReached = true
+	}
 	// The cap counts the plugins that cost a fetch, symlinked ones included.
 	fetched := 0
 	for _, name := range links {
@@ -565,9 +612,11 @@ func (c *checker) plugins(ifd int, path string, ic *InstallChecksums) {
 		why := "a symlink (not followed)"
 		pc := &PluginCheck{Slug: name, SetCheck: SetCheck{Unverified: why}}
 		switch {
+		case isPHP(name):
+			pc.Unverified = "a symlinked single-file plugin (not followed)"
 		case !slugRe.MatchString(name) || c.src == nil:
 		case c.w.stop:
-			pc.Unverified, pc.cut = why+", not looked up ("+c.w.rep.TruncatedReason+")", true
+			pc.Unverified, pc.cut = why+", not looked up ("+c.why()+")", true
 		case fetched >= maxPluginsPerInstall:
 			pc.Unverified = why + ", not looked up (over the per-install cap)"
 			ic.overCap++
@@ -588,7 +637,7 @@ func (c *checker) plugins(ifd int, path string, ic *InstallChecksums) {
 	for i, slug := range dirs {
 		if c.w.stop {
 			for _, rest := range dirs[i:] {
-				unverified(rest, "not reached ("+c.w.rep.TruncatedReason+")")
+				unverified(rest, "not reached ("+c.why()+")")
 				ic.Plugins[len(ic.Plugins)-1].cut = true
 			}
 			return
@@ -628,13 +677,21 @@ func (c *checker) plugin(ifd int, path string, pc *PluginCheck) bool {
 		pc.Unverified = "directory could not be opened: " + err.Error()
 		return false
 	}
-	versions, hasPHP := c.pluginVersions(dfd, path+"/wp-content/plugins/"+pc.Slug, pc.Slug)
+	versions, hasPHP, linked := c.pluginVersions(dfd, path+"/wp-content/plugins/"+pc.Slug, pc.Slug)
 	if len(versions) == 0 {
 		unix.Close(dfd)
-		if !hasPHP {
+		switch {
+		case c.w.stop:
+			pc.Unverified, pc.cut = "not reached ("+c.why()+")", true
+			return false
+		case !hasPHP:
 			// Nothing WordPress would load as this plugin.
 			pc.Unverified = "no PHP file at its root"
 			return false
+		case linked != "":
+			pc.Unverified = "no plugin header with a version (" + linked + " is not a regular file, not followed)"
+			c.knownSlug(pc, "no readable Version header ("+linked+" is a symlink or not a regular file)")
+			return true
 		}
 		pc.Unverified = "no plugin header with a version"
 		c.knownSlug(pc, "no readable Version header")
@@ -653,7 +710,7 @@ func (c *checker) plugin(ifd int, path string, pc *PluginCheck) bool {
 			pc.Version = versions[0]
 			pc.Unverified = "checksums unavailable: " + err.Error()
 			if c.budgetCut(err) {
-				pc.Unverified, pc.cut = "not reached ("+c.w.rep.TruncatedReason+")", true
+				pc.Unverified, pc.cut = "not reached ("+c.why()+")", true
 			}
 			return true
 		}
@@ -674,11 +731,7 @@ func (c *checker) plugin(ifd int, path string, pc *PluginCheck) bool {
 	c.compare(&pc.SetCheck, dfd, path+"/wp-content/plugins/"+pc.Slug, "", sums, seen, true, func(string) bool { return true })
 	pc.complete = !c.w.stop
 	if pc.complete {
-		for k := range sums {
-			if !seen[k] {
-				pc.Missing++
-			}
-		}
+		pc.countMissing(sums, seen, func(string) bool { return false })
 	}
 	return true
 }
@@ -724,16 +777,24 @@ const maxPluginVersions = 3
 // pluginVersions reads the Version header of the plugin's root PHP files
 // that carry "Plugin Name:": <slug>.php first (the main file of nearly every
 // wordpress.org plugin), then the others in name order, distinct, at most
-// maxPluginVersions. hasPHP: the root holds a PHP file at all.
-func (c *checker) pluginVersions(dfd int, path, slug string) ([]string, bool) {
+// maxPluginVersions. hasPHP: the root holds a PHP file at all; linked
+// names a root PHP that is not a regular file (the main file first).
+func (c *checker) pluginVersions(dfd int, path, slug string) ([]string, bool, string) {
 	var names []string
+	linked := ""
 	fd, err := dupFD(dfd)
 	if err != nil {
-		return nil, false
+		return nil, false, ""
 	}
 	c.w.walkDir(fd, path, 0, func(_ int, e *dirent, _ int) bool {
-		if e.isReg() && strings.EqualFold(filepath.Ext(e.name), ".php") {
+		switch {
+		case !strings.EqualFold(filepath.Ext(e.name), ".php"):
+		case e.isReg():
 			names = append(names, e.name)
+		case linked == "" || e.name == slug+".php":
+			// A root PHP that is not a regular file (a symlink WordPress
+			// would load) still makes this a plugin to ask about.
+			linked = e.name
 		}
 		return false
 	}, nil)
@@ -759,17 +820,45 @@ func (c *checker) pluginVersions(dfd int, path, slug string) ([]string, bool) {
 		}
 		out = append(out, string(m[1]))
 	}
-	return out, len(names) > 0
+	return out, len(names) > 0 || linked != "", linked
 }
 
 // compare walks the directory open at fd (closed here) against sums. base
 // is the prefix of its entries' keys in sums; extraOK says whether a PHP
 // file the release lacks is reported.
 func (c *checker) compare(sc *SetCheck, fd int, path, base string, sums map[string][]string, seen map[string]bool, recurse bool, extraOK func(rel string) bool) {
+	dirs := releaseDirs(sums)
+	pending := map[string]bool{} // release dirs to enter, until entered
+	hide := func(rel, why string) {
+		if sc.hiddenDirs == nil {
+			sc.hiddenDirs = map[string]string{}
+		}
+		sc.hiddenDirs[rel] = why
+	}
+	defer func() {
+		if c.w.stop {
+			return // not known: the walk did not finish
+		}
+		for rel := range pending {
+			hide(rel, "not entered (see errors)")
+		}
+	}()
 	c.w.walkDir(fd, path, 0, func(pfd int, e *dirent, _ int) bool {
 		rel := base + strings.TrimPrefix(e.path, path+"/")
 		if e.isDir() {
+			if recurse && dirs[rel] {
+				pending[rel] = true
+			}
 			return recurse
+		}
+		if recurse && dirs[rel] {
+			// The release has a directory here: what stands in its place
+			// is not walked (a symlink is never followed).
+			what := "not a directory"
+			if e.isLink() {
+				what = "a symlink (not followed)"
+			}
+			hide(rel, what)
 		}
 		want, known := sums[rel]
 		if known {
@@ -810,7 +899,48 @@ func (c *checker) compare(sc *SetCheck, fd int, path, base string, sums map[stri
 			c.extra(sc, pfd, e, rel)
 		}
 		return false
-	}, nil)
+	}, func(_ int, e *dirent, _ int) bool {
+		delete(pending, base+strings.TrimPrefix(e.path, path+"/"))
+		return true
+	})
+}
+
+// releaseDirs: every directory a release's files sit in.
+func releaseDirs(sums map[string][]string) map[string]bool {
+	out := map[string]bool{}
+	for k := range sums {
+		for d := filepath.Dir(k); d != "." && !out[d]; d = filepath.Dir(d) {
+			out[d] = true
+		}
+	}
+	return out
+}
+
+// countMissing sorts the release files the walk did not see: under a
+// release directory that was not walked (Hidden: code there may run), or
+// absent (Missing). skip drops keys the set does not cover.
+func (sc *SetCheck) countMissing(sums map[string][]string, seen map[string]bool, skip func(string) bool) {
+	var hidden []string
+	for k := range sums {
+		if seen[k] || skip(k) {
+			continue
+		}
+		under := ""
+		for d := filepath.Dir(k); d != "."; d = filepath.Dir(d) {
+			if why, ok := sc.hiddenDirs[d]; ok {
+				under = d + " (" + why + ")"
+			}
+		}
+		switch {
+		case under == "":
+			sc.Missing++
+		case codeFile(k):
+			hidden = append(hidden, k+" under "+under)
+		}
+	}
+	sort.Strings(hidden)
+	sc.HiddenCount = len(hidden)
+	sc.Hidden = capN(hidden, listCap)
 }
 
 func (c *checker) notHashed(sc *SetCheck, rel, name string, err error) {
@@ -1139,7 +1269,11 @@ func (c *checker) overBudget() bool {
 	if c.w.stop {
 		return true
 	}
-	if time.Now().After(c.w.deadline) {
+	if c.ctx.Err() != nil {
+		// The caller is gone: a stop, not an unreachable source.
+		c.w.truncate("request cancelled")
+		c.w.stop, c.w.hardStop = true, true
+	} else if time.Now().After(c.w.deadline) {
 		c.w.truncate(c.w.deadlineWhy)
 		c.w.stop = true
 	}
@@ -1171,7 +1305,7 @@ func (c *checker) get(fetch func(context.Context) (map[string][]string, error)) 
 // budgetCut: err came from the check stopping (its budget, a cancel), not
 // from the source.
 func (c *checker) budgetCut(err error) bool {
-	return errors.Is(err, errBudget) || c.w.stop
+	return errors.Is(err, errBudget) || c.w.stop || c.ctx.Err() != nil
 }
 
 // failed notes a source error: only a failure to reach the source stops
@@ -1195,6 +1329,9 @@ func setFindings(add func(sev, kind, install, format string, a ...any), p, kind,
 			sev = "medium"
 		}
 		add(sev, kind+"_not_hashed", p, "%s%d release file(s) not compared, %d of them code (see not_hashed; first: %s)", label, sc.NotHashedCount, sc.notHashedCode, sc.NotHashed[0])
+	}
+	if sc.HiddenCount > 0 {
+		add("medium", kind+"_hidden", p, "%s%d release code file(s) not compared: a directory of the release is a symlink or was not walked, and what stands there may run (first: %s)", label, sc.HiddenCount, sc.Hidden[0])
 	}
 	if sc.Missing > 0 {
 		add("info", kind+"_missing", p, "%s%d file(s) of %s not found (a partial update, or files removed)", label, sc.Missing, sc.Source)
@@ -1222,7 +1359,8 @@ func addChecksumFindings(rep *ChecksumReport) {
 		}
 		return l[0]
 	}
-	var incomplete []string
+	// cut: the sets the check's stop left uncompared, for check_incomplete.
+	var cut []string
 	for _, ic := range rep.Installs {
 		p := ic.Path
 		if c := ic.Core; c != nil {
@@ -1231,14 +1369,14 @@ func addChecksumFindings(rep *ChecksumReport) {
 				add("medium", c.flag, p, "core not compared: %s (a version string changed to dodge this check, a development build, or a core that is not WordPress's: look at wp-includes/version.php)", c.Unverified)
 			case c.flag != "":
 				add("medium", c.flag, p, "core not compared: %s (look at it)", c.Unverified)
-			case c.Unverified != "":
+			case c.Unverified != "" && !c.cut:
 				add("info", "core_unverified", p, "core not compared: %s", c.Unverified)
 			}
 			if len(c.TreesNotCompared) > 0 {
 				add("medium", "core_tree_not_compared", p, "core tree(s) not compared: %s (a symlinked tree hides its files from this check: look at it)", strings.Join(c.TreesNotCompared, ", "))
 			}
 			if c.incomplete() {
-				incomplete = append(incomplete, p)
+				cut = append(cut, p+": core")
 			}
 			if c.ModifiedCount > 0 {
 				add("high", "core_modified", p, "%d core code file(s) differ from %s (first: %s)", c.ModifiedCount, c.Source, first(c.Modified))
@@ -1278,17 +1416,16 @@ func addChecksumFindings(rep *ChecksumReport) {
 			}
 			setFindings(add, p, "plugin", "plugin "+pc.Slug+": ", &pc.SetCheck)
 		}
-		var cut []string
 		for _, pc := range ic.Plugins {
 			if pc.incomplete() {
-				cut = append(cut, pc.Slug)
+				cut = append(cut, p+": plugin "+pc.Slug)
 			}
 		}
 		if ic.pluginsNotReached {
-			cut = append(cut, "(every plugin: the check stopped before them)")
+			cut = append(cut, p+": its plugins (not listed)")
 		}
-		if len(cut) > 0 {
-			add("medium", "plugins_incomplete", p, "%d plugin(s) not compared to the end (%s): %s. Files not compared are not clean; what stopped it (a time budget, a crowd of files) can be the account's doing", len(cut), rep.checkWhy, strings.Join(capN(cut, 20), ", "))
+		if ic.PluginsDir != "" {
+			add("medium", "plugins_dir_not_compared", p, "no plugin compared: %s (every plugin under it is hidden from this check: look at it)", ic.PluginsDir)
 		}
 		if ic.overCap > 0 {
 			add("medium", "plugins_over_cap", p, "%d plugin(s) left over the per-install cap of %d looked up (listed in plugins_unverified): look at the directory", ic.overCap, maxPluginsPerInstall)
@@ -1297,8 +1434,15 @@ func addChecksumFindings(rep *ChecksumReport) {
 			add("info", "plugins_unverified", p, "%d plugin(s) not compared (each plugin's unverified says why: premium, custom, no checksums for that version, not reached): %s", n, strings.Join(capN(ic.PluginsUnverified, 20), ", "))
 		}
 	}
-	if len(incomplete) > 0 {
-		add("medium", "core_incomplete", "", "%d install(s) whose core was not compared to the end (%s): %s. Files not compared are not clean; what stopped it (a time budget, a crowd of files) can be the account's doing", len(incomplete), rep.checkWhy, strings.Join(capN(incomplete, 20), ", "))
+	if rep.checkCut || len(cut) > 0 {
+		// One rule: a check that stopped is never clean, whatever it was
+		// doing when it stopped (a time budget, a crowd of files: the
+		// account's doing, possibly).
+		detail := "the check stopped before its end (" + rep.checkWhy + "); what it did not compare is not clean"
+		if len(cut) > 0 {
+			detail += fmt.Sprintf(". Left uncompared (%d): %s", len(cut), strings.Join(capN(cut, 20), "; "))
+		}
+		add("medium", "check_incomplete", "", "%s", detail)
 	}
 	if len(rep.Errors) > 0 {
 		add("info", "scan_incomplete", "", "%d read error(s) during the check (see errors); what they hid is unknown, not clean", len(rep.Errors))
