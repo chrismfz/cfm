@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.03
+
 ### Added
 - **MCP `wp_checksums`: WordPress core and plugin files against
   wordpress.org's checksums** (`GET /api/v1/system/wp-checksums?user=&install=&plugins=`,
