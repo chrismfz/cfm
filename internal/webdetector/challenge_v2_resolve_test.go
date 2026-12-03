@@ -2,6 +2,7 @@ package webdetector
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,12 +13,12 @@ func TestReSolveCountsClearances(t *testing.T) {
 	reSolves.reset()
 	t.Cleanup(reSolves.reset)
 	t0 := time.Now()
-	if n := reSolves.count("h.gr", "198.51.100.1", t0); n != 0 {
+	if n, _ := reSolves.count("h.gr", "198.51.100.1", t0); n != 0 {
 		t.Fatalf("first: %d", n)
 	}
 	reSolves.record("h.gr", "198.51.100.1", t0)
 	reSolves.record("h.gr", "198.51.100.1", t0.Add(7*time.Second))
-	if n := reSolves.count("h.gr", "198.51.100.1", t0.Add(time.Minute)); n != 2 {
+	if n, _ := reSolves.count("h.gr", "198.51.100.1", t0.Add(time.Minute)); n != 2 {
 		t.Fatalf("after two clearances: %d", n)
 	}
 	reSolves.record("h.gr", "198.51.100.1", t0.Add(time.Minute))
@@ -25,20 +26,27 @@ func TestReSolveCountsClearances(t *testing.T) {
 		t.Fatalf("stats: %d clients, %d resolvers", clients, resolvers)
 	}
 	// Another vhost is counted apart; the window ends.
-	if n := reSolves.count("other.gr", "198.51.100.1", t0.Add(time.Minute)); n != 0 {
+	if n, _ := reSolves.count("other.gr", "198.51.100.1", t0.Add(time.Minute)); n != 0 {
 		t.Fatalf("other vhost: %d", n)
 	}
-	if n := reSolves.count("h.gr", "198.51.100.1", t0.Add(reSolveWindow+2*time.Minute)); n != 0 {
+	if n, _ := reSolves.count("h.gr", "198.51.100.1", t0.Add(reSolveWindow+2*time.Minute)); n != 0 {
 		t.Fatalf("after the window: %d", n)
 	}
 	// Two addresses in one /64 are one client.
 	reSolves.record("v6.gr", "2001:db8:1:2::1", t0)
-	if n := reSolves.count("v6.gr", "2001:db8:1:2::2", t0); n != 1 {
-		t.Fatalf("/64: %d", n)
+	if n, same := reSolves.count("v6.gr", "2001:db8:1:2::2", t0); n != 1 || same != 0 {
+		t.Fatalf("/64: %d, same %d", n, same)
 	}
-	s := ChallengeSolve{ReSolve: 2}
+	if n, same := reSolves.count("v6.gr", "2001:db8:1:2::1", t0); n != 1 || same != 1 {
+		t.Fatalf("/64 same address: %d, same %d", n, same)
+	}
+	s := ChallengeSolve{ReSolve: 2, ReSolveSame: 2}
 	if s.ReSolveSuffix() != " re_solve=2" || (ChallengeSolve{}).ReSolveSuffix() != "" {
 		t.Fatal("suffix")
+	}
+	s6 := ChallengeSolve{ReSolve: 2, ReSolveSame: 0, ReSolveV6: true}
+	if s6.ReSolveSuffix() != " re_solve=2 re_solve_same=0" {
+		t.Fatalf("v6 suffix: %q", s6.ReSolveSuffix())
 	}
 }
 
@@ -91,5 +99,8 @@ func TestVerify_ReSolve(t *testing.T) {
 	}
 	if solved, _ := capt.counts(); solved != 2 || capt.solved[0].ReSolve != 0 || capt.solved[1].ReSolve != 1 {
 		t.Fatalf("re_solve: %d solves, %d then %d", solved, capt.solved[0].ReSolve, capt.solved[1].ReSolve)
+	}
+	if line := capt.solved[1].SolvedLine(); !strings.Contains(line, " re_solve=1") || strings.Contains(line, "re_solve_same") {
+		t.Fatalf("solved line: %s", line)
 	}
 }

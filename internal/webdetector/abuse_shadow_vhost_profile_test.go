@@ -1,6 +1,7 @@
 package webdetector
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -21,7 +22,7 @@ func TestVhostProfileLine(t *testing.T) {
 	l := e.vhostProfileLine("shop.gr", row, now.Add(time.Minute))
 	for _, want := range []string{
 		"signal=vhost_profile host=shop.gr uniq=120 rps=1.50 score=0.52 reasons=scanner_like_path_diversity chal=none trigger=-",
-		" bot=0.10 uad=0.09 pathd=0.47 post=0.02 err=0.18 farm=0 ",
+		" dc=- bot=0.10 uad=0.09 pathd=0.47 post=0.02 err=0.18 farm=0 outl=- facet=- cost=- ",
 		" clients=2 resolvers=1 ask_clk=-",
 	} {
 		if !strings.Contains(l, want) {
@@ -63,5 +64,43 @@ func TestVhostProfileEmitGateAndThrottle(t *testing.T) {
 	}
 	if len(lines) != 0 {
 		t.Fatalf("lines with no traffic: %v", lines)
+	}
+}
+
+// With traffic: only vhosts at 50+ addresses, busiest first, at most
+// vhostProfileMaxLines, and a Host that would forge fields is skipped.
+func TestVhostProfileEmitSelection(t *testing.T) {
+	resetVhostProfileForTest()
+	t.Cleanup(resetVhostProfileForTest)
+	var lines []string
+	orig := vhostProfileLog
+	vhostProfileLog = func(l string) { lines = append(lines, l) }
+	t.Cleanup(func() { vhostProfileLog = orig })
+	e := NewEngine(Config{Every: 5 * time.Second, Window: 2 * time.Minute, AbuseShadow: true})
+	now := time.Now()
+	snap := map[string]MiniMetrics{
+		"small.gr": {RPSTotal: 1, UniqueIPs: 49},
+		"mid.gr":   {RPSTotal: 1, UniqueIPs: 60},
+		"big.gr":   {RPSTotal: 1, UniqueIPs: 300},
+		"bad host": {RPSTotal: 1, UniqueIPs: 500},
+		"x=1.gr":   {RPSTotal: 1, UniqueIPs: 500},
+	}
+	for i := 0; i < vhostProfileMaxLines+5; i++ {
+		snap[fmt.Sprintf("fill%02d.gr", i)] = MiniMetrics{RPSTotal: 1, UniqueIPs: 100}
+	}
+	e.longwin.Tick(now, snap)
+	e.emitAbuseShadowVhostProfile(now)
+	if len(lines) != vhostProfileMaxLines {
+		t.Fatalf("%d lines", len(lines))
+	}
+	if !strings.Contains(lines[0], " host=big.gr ") {
+		t.Fatalf("busiest first: %s", lines[0])
+	}
+	for _, l := range lines {
+		for _, bad := range []string{"host=small.gr", "host=mid.gr", "host=bad", "host=x=1"} {
+			if strings.Contains(l, bad+" ") {
+				t.Fatalf("unexpected %s in %s", bad, l)
+			}
+		}
 	}
 }

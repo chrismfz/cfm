@@ -748,7 +748,11 @@ type ChallengeSolve struct {
 	// ReSolve is the re_solve shadow (challenge_v2_resolve.go): clearances
 	// from a verify this client already got on the vhost within 10 minutes
 	// (recorded at publish); re_solve= on the line's corpus readings when >= 1.
-	ReSolve int
+	// ReSolveSame: how many went to this exact address, rendered for an IPv6
+	// client (ReSolveV6), whose count is per /64 while the cookie is per address.
+	ReSolve     int
+	ReSolveSame int
+	ReSolveV6   bool
 	// AskClk is the ask_clk shadow rendered on a would_ask confirm line
 	// (challenge_confirm_ask_clk.go): " ask_clk=<pct>/<n>[ would_skip_clk=1]".
 	AskClk string
@@ -1443,7 +1447,8 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			// would_ask ask so its line carries it, recorded only at the
 			// publish below (a clearance).
 			if solve.Scope == "web" {
-				solve.ReSolve = reSolves.count(host, ipStr, verifyAt)
+				solve.ReSolve, solve.ReSolveSame = reSolves.count(host, ipStr, verifyAt)
+				solve.ReSolveV6 = strings.Contains(ipStr, ":")
 			}
 			solve.observeCorpus(hsSig, true, verifyAt)
 			// The automatic confirm by the would_ask rule

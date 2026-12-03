@@ -1860,7 +1860,13 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       would_ask confirm line), the number of clearances from a verify this client
       (`firewall.CountKey`) already got on the same vhost in the last 10
       minutes, when 1 or more. A browser keeps the cookie and does not
-      solve again; a client that does threw it away. Only a clearance is
+      solve again; a client that does threw it away. Except on IPv6: the
+      cookie is bound to the exact address while the count is per /64, so a
+      browser whose address changes inside its /64 (privacy addresses, a
+      mobile reconnect) or another device of the same home solves again
+      with nothing thrown away; for an IPv6 client the line also carries
+      `re_solve_same=<m>`, how many of the n went to this exact address,
+      so a read can split the two. Only a clearance is
       recorded (where the solve is published): an ask never clicked, a
       reject or a withheld solve records nothing, so an ask cannot feed its
       own count, and a replayed PoW that clears again counts again.
@@ -1963,13 +1969,16 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       `cfm.abuse_shadow.log`, SHADOW, under `ABUSE_SHADOW`): every 10
       minutes, one line per vhost whose long-window row counts 50+
       addresses (the busiest slot's distinct addresses), challenged or
-      not, the 30 busiest at most (≤ 180 lines an hour; a Host with a space
-      or `=` is skipped): `uniq rps score reasons` (the suspicious_vhost
-      row), `chal` (manual / auto / attack / none) and `trigger`, `dc` (Signal H),
+      not, the 30 busiest at most (≤ 180 lines an hour; a Host with a space,
+      `=` or a tab is skipped): `uniq rps score reasons` (the suspicious_vhost
+      row), `chal` (manual / auto / attack / none) and `trigger`, `dc`
+      (Signal H's badge: the datacenter percent only WHILE the signal fires,
+      at 50 % by default, so a vhost below it reads `-`, not its share),
       `bot uad pathd post err`, `farm outl facet cost` (the solver-farm
-      mark and the vhost shadow signals), `clients resolvers` (clients
-      with a clearance now in the 10-minute window and those with 3+;
-      `clients=2048` means at least, the ledger's per-vhost cap) and
+      mark 0/1, then the rate-outlier, facet and cost badges, `-` when not
+      firing), `clients resolvers` (clients with a clearance now in the
+      10-minute window and those with 3+, as the re_solve ledger holds
+      them: low past its caps, 2 048 per vhost and 50 000 in all) and
       `ask_clk`. Why:
       at 00:15 on 2026-12-04 the busiest UNARMED vhosts sat at score
       0.4–0.6 with 90–120 addresses (one at 63 % datacenter) while the armed

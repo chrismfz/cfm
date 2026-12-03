@@ -29,10 +29,14 @@ import (
 //	uniq rps score reasons     the long window's row (the suspicious_vhost scorer)
 //	chal                       manual | auto | attack (an under_attack tier only) | none
 //	trigger                    the automatic source covering it, "-" if none
-//	dc                         Signal H's unverified-datacenter share, percent
+//	dc                         Signal H's badge: the unverified-datacenter percent WHILE the signal
+//	                           fires (ABUSE_SHADOW_DCFRAC_MIN_FRAC, default 50 %, 5+ datacenter
+//	                           addresses, 50+ requests), "-" otherwise (below it, or not measured)
 //	bot uad pathd post err     the row's bot-UA ratio, UA / path diversity, POST and error ratios
-//	farm outl facet cost       the solver-farm mark, rate outliers, facet cardinality, cost pressure
-//	clients resolvers          distinct clients with a clearance now in the 10-minute window, and those with 3+ (2 048 = at least)
+//	farm outl facet cost       the solver-farm mark (0/1), then the rate-outlier, facet and cost
+//	                           badges while those signals fire, "-" otherwise
+//	clients resolvers          distinct clients with a clearance now in the 10-minute window, and those with 3+
+//	                           (what the re_solve ledger holds: low past its caps, 2 048 per vhost, 50 000 in all)
 //	ask_clk                    the would_ask asks' clicked share (challenge_confirm_ask_clk.go)
 //
 // Log only; gated on ABUSE_SHADOW like the other vhost signals.
@@ -119,6 +123,14 @@ func (e *Engine) vhostProfileLine(host string, row SuspiciousRow, now time.Time)
 		return "0"
 	}
 	f2 := func(f float64) string { return strconv.FormatFloat(f, 'f', 2, 64) }
+	// A badge is set only while its signal fires; 0 is "not firing", which
+	// is not a measured zero, so it reads "-".
+	badge := func(n int) string {
+		if n <= 0 {
+			return "-"
+		}
+		return strconv.Itoa(n)
+	}
 	clients, resolvers := reSolves.hostStats(host, now)
 	clk := "-"
 	if pct, n := askClicks.share(host, now); n > 0 {
@@ -131,16 +143,16 @@ func (e *Engine) vhostProfileLine(host string, row SuspiciousRow, now time.Time)
 		" reasons=" + reasons +
 		" chal=" + chal +
 		" trigger=" + trigger +
-		" dc=" + strconv.Itoa(DCFracShadowPercent(host)) +
+		" dc=" + badge(DCFracShadowPercent(host)) +
 		" bot=" + f2(row.BotRatio) +
 		" uad=" + f2(row.UADiversity) +
 		" pathd=" + f2(row.PathDiversity) +
 		" post=" + f2(row.PostRatio) +
 		" err=" + f2(row.ErrRatio) +
 		" farm=" + b2i(IsSolverFarm(host)) +
-		" outl=" + strconv.Itoa(AbuseShadowOutliers(host)) +
-		" facet=" + strconv.Itoa(FacetShadowCardinality(host)) +
-		" cost=" + strconv.Itoa(CostShadowPressure(host)) +
+		" outl=" + badge(AbuseShadowOutliers(host)) +
+		" facet=" + badge(FacetShadowCardinality(host)) +
+		" cost=" + badge(CostShadowPressure(host)) +
 		" clients=" + strconv.Itoa(clients) +
 		" resolvers=" + strconv.Itoa(resolvers) +
 		" ask_clk=" + clk
