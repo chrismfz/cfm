@@ -1978,8 +1978,48 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       mark 0/1, then the rate-outlier, facet and cost badges, `-` when not
       firing), `clients resolvers` (clients with a clearance now in the
       10-minute window and those with 3+, as the re_solve ledger holds
-      them: low past its caps, 2 048 per vhost and 50 000 in all) and
-      `ask_clk`. Why:
+      them: low past its caps, 2 048 per vhost and 50 000 in all),
+      `ask_clk`, then the short-window readings
+      (`abuse_shadow_vhost_profile_short.go`, over WINDOW, 2 minutes by
+      default): `ua_top` (the busiest UA string's share of the logged
+      requests) and `net_top` (the busiest /24 (/48) network's share of all
+      requests), `asn_top=AS<n>:<pct>` and
+      `dc_all` (the busiest ASN among the 200 busiest addresses, and the
+      datacenter ASNs, as a share of ALL requests counting those addresses
+      only, so lower bounds; `dc_all` counts verified crawlers too, unlike
+      Signal H's `dc`; both `-` with no known ASN), `noasset=<pct>/<n>/<static>` (of
+      the clients, `firewall.CountKey`: an IPv6 /64 as one unless a guard
+      keeps it per address, with 3+ dynamic requests in Signal
+      C's per-IP maps, the share that fetched no static asset, and the
+      vhost's static share of the logged requests: near 0 behind a CDN or
+      with the assets on another host, where everyone reads no asset, so
+      read the share against it; no gate, so a farm's own page-only
+      requests cannot switch the reading off; `-` without those maps or
+      with no such client), `direct` (the share of DYNAMIC requests with no
+      Referer, `-` with none), `head` (HEAD requests over the logged requests),
+      `h1` (dynamic requests over HTTP/1.x, of those whose line carried
+      the protocol: 100 behind a CDN, so against the vhost's own
+      baseline), `h10=<browser>/<all>/<addresses>` (HTTP/1.0 requests with
+      a browser UA, all HTTP/1.0 requests, and the addresses that sent
+      them, at most 256 a bucket; `h1` and `h10` read `-` when no log line
+      carried the protocol), `origin_s` (origin seconds per minute, up to
+      one bucket high; `-` when the log reports no upstream or without
+      Signal C's maps) and `origin_nh` (the share of the last 10 to 15
+      minutes' origin time, the traffic mix's 5-minute buckets, that it
+      labels crawler, bot or automation; `-` with no origin time). Every
+      short-window field reads `-` when the vhost had no request in the
+      window. The WAF 403s the edge reports outside its access log count
+      in `net_top`, `asn_top` and `dc_all` only; `ua_top`, `head` and
+      `noasset`'s static share are over the logged requests (`-` with
+      none). A share reads 100 only when it is all of them. `-` is "not measured", never a zero; none convicts
+      alone (a news site's readers come from a few mobile ASNs, apps send
+      no Referer, a returning visitor has the assets cached). `h10` is
+      there first because `CHALLENGE_HTTP10` does not fire: its per-IP
+      counter is never written, and filling it would challenge an IP after
+      one HTTP/1.0 request wherever `detectors.conf` carries the reference
+      `CHALLENGE_HTTP10_MIN = 1` (the code default is 0); `h10`'s middle
+      and last numbers are roughly that rule's population (the rule would
+      count an IPv6 /64 as one client). Why:
       at 00:15 on 2026-12-04 the busiest UNARMED vhosts sat at score
       0.4–0.6 with 90–120 addresses (one at 63 % datacenter) while the armed
       ones held readers, AI crawlers and a farm; a read needs them side by

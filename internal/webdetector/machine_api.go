@@ -13,9 +13,9 @@ import "strings"
 // IP's total for those triggers (the IP's other requests decide alone). Two
 // consequences: the error and POST ratios are taken over the IP's other
 // requests only (API 200s no longer dilute them), and an IP that sends
-// nothing but these calls meets none of the threshold triggers, so
-// CHALLENGE_HTTP10 does not fire for it either (the WAF and the 403 / 404
-// floods still apply). Their
+// nothing but these calls meets none of the threshold triggers (the WAF and
+// the 403 / 404 floods still apply; CHALLENGE_HTTP10 fires for no IP today,
+// its counter is never written: engine.go ipsHTTP10). Their
 // callers are server-to-server clients (ERP, stock and price sync, marketplace
 // connectors) that cannot solve a challenge: on 2026-11-17 a product sync to
 // kiamaia.gr (mars) POSTed ~13 requests a second to a new

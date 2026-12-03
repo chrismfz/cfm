@@ -20,7 +20,22 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **`signal=vhost_profile`: who a vhost's traffic is and what it costs.**
+  Each line now also carries, from the short window: the busiest UA's,
+  network's and ASN's share, the datacenter-ASN share, the share of busy
+  clients that fetched no static asset, next to the vhost's static share (`noasset`), the dynamic requests
+  with no Referer or over HTTP/1.x, HEAD requests, HTTP/1.0 requests (with
+  a browser UA, all, and their addresses) and origin seconds per minute;
+  and, from the traffic mix's last 10 to 15 minutes, the share of origin
+  time spent on crawlers, bots and automation. Log only, for telling readers, crawlers and farms apart on vhosts with no
+  challenge armed.
+
 ### Fixed
+- **The webdetector's per-bucket Referer map is capped** (256 distinct, the
+  rest counted as `(other)`, which can now show among a host's top
+  referrers; direct requests always keep their own entry): a client
+  sending unique Referers added one entry per request.
 - **WAF rule 10034 (WP Rocket beacon) no longer refuses the beacon of a
   page with broken link markup.** On dryator.gr a pasted `<link href>` in a
   theme setting makes the visitor's browser report an origin with an

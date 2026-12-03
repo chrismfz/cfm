@@ -276,10 +276,15 @@ type bucketSW struct {
 	ipsChalRule map[string]map[int]int // ip -> ruleIndex -> count
 
 	// Lightweight per-IP counters for challenge thresholds
-	ips4xx    map[string]int
-	ips5xx    map[string]int
-	ipsPOST   map[string]int
-	ipsNoUA   map[string]int
+	ips4xx  map[string]int
+	ips5xx  map[string]int
+	ipsPOST map[string]int
+	ipsNoUA map[string]int
+	// ipsHTTP10 feeds CHALLENGE_HTTP10, but nothing writes it, so that rule
+	// does not fire (found 2026-12-04). Filling it would turn on a live
+	// per-IP challenge after one HTTP/1.0 request wherever detectors.conf
+	// carries the reference CHALLENGE_HTTP10_MIN = 1 (the code default is
+	// 0); the vhost_profile line's h10= measures that population first.
 	ipsHTTP10 map[string]int
 	// ipsChalExempt: requests the per-IP challenge triggers leave out of the
 	// IP's total (isWooAdminAPIPath), so they set no rate or ratio either.
@@ -296,8 +301,23 @@ type bucketSW struct {
 	ipUniqHosts map[string]map[uint64]struct{} // ip -> set(hash(host))
 
 	uas   map[string]int
-	refs  map[string]int
+	refs  map[string]int // capped at maxRefsPerBucket distinct (refsOtherKey past it; "(direct)" never)
 	paths map[string]int
+
+	// vhost_profile readings (abuse_shadow_vhost_profile_short.go), plain
+	// counters on every request: dynamic requests (static assets excluded),
+	// those with no Referer, those whose log line carried the protocol and
+	// those over HTTP/1.x; requests with a protocol, those over HTTP/1.0,
+	// those of them whose UA claims a browser (mozilla/, not a bot UA), and
+	// the addresses that sent HTTP/1.0 (allocated on the first one).
+	cDyn        int
+	cDynDirect  int
+	cDynProto   int
+	cDynH1      int
+	cProto      int
+	cH10        int
+	cH10Browser int
+	ipsH10      map[string]struct{}
 
 	// Facet (Signal F) accounting, maintained ONLY when the abuse-shadow facet
 	// signal is enabled, over ONE consistent universe: dynamic requests with
@@ -1683,6 +1703,14 @@ func (e *Engine) logIngestHeartbeat(now time.Time) {
 	e.parsedSinceLog = 0
 }
 
+// Short-window bucket caps on client-chosen keys: distinct Referers (the rest
+// count under refsOtherKey) and HTTP/1.0 addresses (vhost_profile's h10).
+const (
+	maxRefsPerBucket   = 256
+	refsOtherKey       = "(other)"
+	maxH10IPsPerBucket = 256
+)
+
 // ingest updates per-host buckets with one log record.
 func (e *Engine) ingest(rec LogRec, rawLine string) {
 	host := strings.ToLower(strings.TrimSpace(rec.Host))
@@ -2047,10 +2075,50 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		b.refs = make(map[string]int)
 	}
 	ref := rec.Ref
-	if ref == "" || ref == "-" {
+	direct := ref == "" || ref == "-"
+	if direct {
 		ref = "(direct)"
 	}
+	// The Referer is the client's to choose: a cap keeps a bucket's map
+	// bounded under unique referers.
+	if _, ok := b.refs[ref]; !ok && !direct && len(b.refs) >= maxRefsPerBucket {
+		ref = refsOtherKey
+	}
 	b.refs[ref]++
+
+	// The edge writes "-" for a request line with no protocol: unknown, like "".
+	proto := rec.Proto
+	if proto == "-" {
+		proto = ""
+	}
+	if !isStaticAssetPath(p) {
+		b.cDyn++
+		if direct {
+			b.cDynDirect++
+		}
+		if proto != "" {
+			b.cDynProto++
+			if strings.HasPrefix(proto, "http/1.") {
+				b.cDynH1++
+			}
+		}
+	}
+	// The parsers lower-case the UA (parseTSV, the combined adapter).
+	if proto != "" {
+		b.cProto++
+		if proto == "http/1.0" {
+			b.cH10++
+			if strings.Contains(rec.UA, "mozilla/") && !isBotUA(rec.UA) {
+				b.cH10Browser++
+			}
+			if rec.IP != "" && len(b.ipsH10) < maxH10IPsPerBucket {
+				if b.ipsH10 == nil {
+					b.ipsH10 = make(map[string]struct{})
+				}
+				b.ipsH10[rec.IP] = struct{}{}
+			}
+		}
+	}
 
 	if b.paths == nil {
 		b.paths = make(map[string]int)
