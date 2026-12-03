@@ -46,6 +46,12 @@ var (
 	daMySQLConfigPath = "/usr/local/directadmin/conf/mysql.conf"
 )
 
+// OpenAutoDB opens a MySQL handle with the credentials the governor would
+// auto-detect (/root/.my.cnf, the governor cnf, DirectAdmin's conf; no
+// explicit DSN), for a one-off read outside the governor such as the
+// account_forensics tool. The caller closes it.
+func OpenAutoDB() (*sql.DB, error) { return openDB(GovernorConfig{}) }
+
 // openDB tries credential sources in priority order. It returns
 // errNoCredentials when none produced a DSN, else the last source's
 // *connectError.

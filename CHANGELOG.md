@@ -20,7 +20,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **MCP `account_forensics`: read-only compromise triage of one cPanel
+  account** (`GET /api/v1/system/account-forensics?user=&days=`, admin
+  only). Per WordPress install: administrators straight from the database
+  with flags (no email, duplicate login, a role WordPress did not write,
+  registered in the window, application password), active plugins, WPCode /
+  Code Snippets entries that use eval-style calls, mu-plugins, PHP in
+  uploads, empty PHP files, the fleet's incident names (wp-file-manager,
+  wp-helper-*, ea_*.php, ...), and PHP changed in the window. Account-wide:
+  symlinks out of the home, changed .htaccess, the crontab. It never runs
+  PHP, never follows a symlink, never writes, and reads a database only when
+  its name carries the account's prefix, on a read-only session. Reaches
+  cfm-web's `node_call` with no change there. See `docs/account-forensics.md`.
 
 ## 2026.12.02
 

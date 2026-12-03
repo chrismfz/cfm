@@ -73,6 +73,7 @@ func registerTools(srv *mcp.Server, d Deps) {
 	registerEdgeAccessTail(srv, d)
 	registerAuthCorpus(srv, d)
 	registerIPForensics(srv, d)
+	registerAccountForensics(srv, d)
 	registerHostAccessHistory(srv, d)
 	registerEdgeErrorTail(srv, d)
 	registerWAFFPHunt(srv, d)

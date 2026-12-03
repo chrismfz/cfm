@@ -1,0 +1,34 @@
+package mcpserver
+
+// account_forensics.go — read-only MCP tool over GET
+// /api/v1/system/account-forensics: compromise triage of one cPanel account
+// (docs/account-forensics.md).
+
+import (
+	"context"
+	"net/url"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+type accountForensicsInput struct {
+	User string `json:"user" jsonschema:"the cPanel account (unix user name), e.g. example1"`
+	Days int    `json:"days,omitempty" jsonschema:"what counts as recent: files changed and admins registered within this many days (default 14, max 90)"`
+}
+
+func registerAccountForensics(srv *mcp.Server, d Deps) {
+	mcp.AddTool(srv, &mcp.Tool{
+		Annotations: readOnly,
+		Name:        "account_forensics",
+		Description: "Read-only compromise triage of ONE cPanel account, for \"is this account hacked, and where\". Finds every WordPress install under the home and, per install: version; wp-config DB name/prefix (read as text, only when the account owns the file); administrators straight from the database with flags (no_email, duplicate_login, caps_not_written_by_wordpress = the s:1:\"1\" role of SQL-injected admins, registered_in_window, has_application_password); active plugins; WPCode / Code Snippets entries using eval/base64_decode/assert/auth-cookie calls (strong) or request superglobals/exec (weak), with an excerpt; mu-plugins; PHP under uploads/; PHP in cache/background-css|fonts (WP Rocket CVE-2026-125812); empty PHP files (a webshell a scanner emptied); incident names seen on the fleet (wp-file-manager, wp-helper-*, mu-plugins ea_*.php / it.php, sag.php, sh.php); PHP changed in the window under wp-content (per plugin/theme) and in core. Account-wide: symlinks pointing out of the home, .htaccess changed in the window, the crontab with fetch-and-run / tmp lines marked. `findings` is the triage list, worst first. It never runs PHP, never follows a symlink, never writes, and reads a database only when its name carries the account's prefix (on a read-only session). Bounded (~12 s of walking, then `truncated=true` with a reason: a truncated scan is not a clean one). WordPress only today; DirectAdmin and core checksums are not covered. Admin-only. Call it on the node that hosts the account; node=\"all\" only makes sense to find which node has the user (the others answer 404).",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in accountForensicsInput) (*mcp.CallToolResult, any, error) {
+		if strings.TrimSpace(in.User) == "" {
+			return nil, nil, errRequired("user")
+		}
+		q := url.Values{}
+		setStr(q, "user", strings.TrimSpace(in.User))
+		setInt(q, "days", in.Days)
+		return dispatchJSON(ctx, d, "/api/v1/system/account-forensics", q)
+	})
+}

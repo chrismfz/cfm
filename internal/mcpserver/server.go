@@ -281,7 +281,8 @@ Orientation:
 - Edge: edge_health, edge_error_tail, site_cache_status, site_cache_stats,
   http3_status.
 - Host: process_list, process_health, listening_ports, service_status,
-  journal_tail, dmesg_tail, cpu_throttle, lve_cpu, backup_status.
+  journal_tail, dmesg_tail, cpu_throttle, lve_cpu, backup_status,
+  account_forensics (one cPanel account's WordPress compromise triage).
 - MySQL: mysql_pressure, db_web_pressure, mysql_log_tail, mysql_slow_queries.
 - Mail: mail_queue_summary, mail_traffic, mail_runtime, mail_log_tail,
   mail_dns_check.
