@@ -745,6 +745,9 @@ type ChallengeSolve struct {
 	// WouldAskKeyOnly: the would_ask reading of a key-only solve
 	// (would_ask_in=key), never asked by the rule.
 	WouldAskKeyOnly bool
+	// AskClk is the ask_clk shadow rendered on a would_ask confirm line
+	// (challenge_confirm_ask_clk.go): " ask_clk=<pct>/<n>[ would_skip_clk=1]".
+	AskClk string
 	// askEchoed: the click of a would_ask ask whose asked solve the
 	// withheld stream already carried (confirmAskEchoed); the per-solve
 	// folds (challenge score, Signal L) skip it. Never rendered.
@@ -817,7 +820,8 @@ func (s ChallengeSolve) SolveLatencyMS() (int64, bool) {
 // already reads — after src= (and v2_via= on the reject line); ref=
 // (challenge_ref.go) ends the solve, reject and confirm lines (after the
 // corpus readings on the reject line, after confirm=fallback or
-// confirm=would_ask and its corpus readings on the confirm line); on the
+// confirm=would_ask, its ask_clk= and its corpus readings on the confirm
+// line); on the
 // solved-hook line the legacy free-text tail follows it.
 func (s ChallengeSolve) ScopeSuffix() string {
 	if s.Scope == "" {
@@ -1387,6 +1391,9 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				// the withheld stream; the click's solve must not fold the
 				// same PoW into them again (confirmAskEchoed).
 				solve.askEchoed = confirmAskEchoed(ipStr, host, powTok)
+				if r.Header.Get(clickHeader) == "1" {
+					askClicks.noteClick(host, ipStr, time.Now()) // ask_clk shadow
+				}
 				// Shadow: the page re-posts only from the button's trusted
 				// click (Enter / Space on it included), always with
 				// X-CFM-Click, so a re-post without it is not the page.
@@ -1434,6 +1441,8 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			// re-post passes through the confirmOK case above.
 			if confirmAskRequired(solve) && !confirmGoodBot(r.Context(), solve) {
 				solve.ConfirmByAsk = true
+				solve.AskClk = askClkSuffix(host, time.Now()) // shadow
+				askClicks.noteAsk(host, ipStr, time.Now())
 				logging.LogfCHALLENGES("%s", solve.ConfirmLine())
 				recordConfirmAsked(solve)
 				// The evidence readers (the solver-farm detector, the

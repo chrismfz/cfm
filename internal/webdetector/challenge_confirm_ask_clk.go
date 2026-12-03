@@ -1,0 +1,178 @@
+package webdetector
+
+import (
+	"strconv"
+	"sync"
+	"time"
+
+	"cfm/internal/firewall"
+)
+
+// ask_clk (2026-12-03 night, SHADOW): how many of a vhost's recent would_ask
+// asks were clicked, written on each would_ask confirm line as
+// ask_clk=<pct>/<n>, and would_skip_clk=1 when the share is at or over
+// askClkSkipPct with at least askClkMinN settled asks. It decides nothing.
+//
+// Why: the first armed hours (progress journal, 2026-12-03 evening) showed
+// the click itself separating people from the farm with no fingerprint and no
+// country: e-nautilia.gr's readers clicked 42 % of 3 612 asks, the farm's
+// desktop solves on the other nodes 3 of ~590. A vhost whose asks are
+// clicked is asking people; the reading lets a later rule stop asking there
+// (whatever reading caused it), once a read shows where the threshold falls.
+// Honest limits: a farm that learns to click raises its vhost's share too,
+// and then passes anyway (the click's shape, v2_clk, is the reading); and
+// under an ARMED skip its clicking clients would buy its non-clickers a
+// pass (1 clicker per 3 others crosses 20 %), so a rule armed from this
+// must weigh more than the raw share (the clickers' networks, v2_clk).
+// The share is per client and vhost over 30 minutes, not per ask.
+//
+// An ask counts once per client (firewall.CountKey) and vhost, from its
+// FIRST ask (a re-ask never restarts it; a click on a late re-ask's token
+// after the window is lost, a small tilt toward unclicked). It counts once it is SETTLED: its
+// confirm token has expired (confirmTokenTTL), clicked or not, until
+// askClkWindow; both kinds are read over the same span, so the share is not
+// tilted toward the clicks. A click marks the client's ask on that vhost,
+// whichever confirm step it answered; only a click the page sent
+// (X-CFM-Click), never pointer counts alone. Bounded: askClkMaxPerHost clients per
+// vhost and askClkMaxTotal in all (~100 bytes each, so ~5 MB at worst);
+// a full vhost first drops its expired entries, then new asks (the share is
+// then of the asks it holds). Package-level like confirmAsked: a config
+// reload keeps the 30-minute ledger.
+const (
+	askClkWindow     = 30 * time.Minute
+	askClkMinN       = 20
+	askClkSkipPct    = 20
+	askClkMaxPerHost = 2048
+	askClkMaxTotal   = 50000
+)
+
+type askClkEntry struct {
+	at      time.Time
+	clicked bool
+}
+
+type askClkLedger struct {
+	mu        sync.Mutex
+	hosts     map[string]map[string]askClkEntry
+	total     int
+	lastSweep time.Time
+	// lastForced rate-limits the full sweep at the total cap: a ledger full
+	// of live entries frees nothing, and an ask must not pay O(total) for it.
+	lastForced time.Time
+}
+
+var askClicks askClkLedger
+
+func (l *askClkLedger) noteAsk(host, ip string, now time.Time) {
+	host, key := normalizeHost(host), firewall.CountKey(ip)
+	if host == "" || key == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.hosts == nil {
+		l.hosts = map[string]map[string]askClkEntry{}
+	}
+	l.sweepLocked(now, false)
+	m := l.hosts[host]
+	if e, ok := m[key]; ok && now.Sub(e.at) < askClkWindow {
+		return // the first ask holds
+	}
+	if len(m) >= askClkMaxPerHost {
+		l.sweepHostLocked(host, m, now)
+	}
+	if l.total >= askClkMaxTotal && now.Sub(l.lastForced) >= time.Second {
+		l.lastForced = now
+		l.sweepLocked(now, true)
+	}
+	m = l.hosts[host] // a sweep may have dropped it
+	if len(m) >= askClkMaxPerHost || l.total >= askClkMaxTotal {
+		return
+	}
+	if m == nil {
+		m = map[string]askClkEntry{}
+		l.hosts[host] = m
+	}
+	if _, ok := m[key]; !ok {
+		l.total++
+	}
+	m[key] = askClkEntry{at: now}
+}
+
+func (l *askClkLedger) noteClick(host, ip string, now time.Time) {
+	host, key := normalizeHost(host), firewall.CountKey(ip)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if e, ok := l.hosts[host][key]; ok && now.Sub(e.at) < askClkWindow {
+		e.clicked = true
+		l.hosts[host][key] = e
+	}
+}
+
+// share returns the clicked share in percent of the vhost's settled asks
+// (age in [confirmTokenTTL, askClkWindow)) and their count.
+func (l *askClkLedger) share(host string, now time.Time) (pct, n int) {
+	host = normalizeHost(host)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	c := 0
+	for _, e := range l.hosts[host] {
+		if age := now.Sub(e.at); age < confirmTokenTTL || age >= askClkWindow {
+			continue
+		}
+		n++
+		if e.clicked {
+			c++
+		}
+	}
+	if n == 0 {
+		return 0, 0
+	}
+	return c * 100 / n, n
+}
+
+func (l *askClkLedger) sweepHostLocked(host string, m map[string]askClkEntry, now time.Time) {
+	for k, e := range m {
+		if now.Sub(e.at) >= askClkWindow {
+			delete(m, k)
+			l.total--
+		}
+	}
+	if len(m) == 0 {
+		delete(l.hosts, host)
+	}
+}
+
+// sweepLocked drops expired entries, at most once a minute unless forced.
+func (l *askClkLedger) sweepLocked(now time.Time, force bool) {
+	if !force && now.Sub(l.lastSweep) < time.Minute {
+		return
+	}
+	l.lastSweep = now
+	for h, m := range l.hosts {
+		l.sweepHostLocked(h, m, now)
+	}
+}
+
+func (l *askClkLedger) reset() {
+	l.mu.Lock()
+	l.hosts = nil
+	l.total = 0
+	l.lastSweep = time.Time{}
+	l.lastForced = time.Time{}
+	l.mu.Unlock()
+}
+
+// askClkSuffix renders " ask_clk=<pct>/<n>[ would_skip_clk=1]" for the
+// vhost, "" with no settled ask yet.
+func askClkSuffix(host string, now time.Time) string {
+	pct, n := askClicks.share(host, now)
+	if n == 0 {
+		return ""
+	}
+	out := " ask_clk=" + strconv.Itoa(pct) + "/" + strconv.Itoa(n)
+	if n >= askClkMinN && pct >= askClkSkipPct {
+		out += " would_skip_clk=1"
+	}
+	return out
+}

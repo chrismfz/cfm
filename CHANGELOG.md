@@ -20,6 +20,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **ChallengeV2: `ask_clk` shadow on the would_ask confirm line.** Each
+  `confirm=would_ask` line carries `ask_clk=<pct>/<n>`, the share of the
+  vhost's would_ask asks of the last 30 minutes that were clicked (one per
+  client, counted 5–30 minutes after its first ask; only a click the page
+  sent), and `would_skip_clk=1` at 20 % or more of at least 20 clients. Log only: it
+  decides nothing yet. Why: on the first armed hours a news site's readers
+  clicked 42 % of their asks, the solver farm's desktop solves elsewhere
+  about 0.5 %; a vhost whose asks are clicked is asking people.
+
 ### Fixed
 - **ChallengeV2 would_ask ask: a popular phone is no longer a reason to
   ask.** On a phone or tablet UA, the `hs_add` member no longer fires on
