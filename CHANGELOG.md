@@ -21,6 +21,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **ChallengeV2: the automatic confirm by the would_ask rule
+  (`[webdetector] CHALLENGE_V2_CONFIRM_ASK`, default `0`).** Armed, a passing
+  web solve with no pointer, touch or key input, whose `would_ask` line
+  carries at least one member, on a vhost whose `ask_ctx` carries `auto`,
+  `farm` or the new `join`, gets the confirm step's one Continue button
+  instead of clearance, on any vhost, under attack or not. The click passes;
+  nobody is rejected; a verified good bot is never asked; the country plays
+  no part. Logged `result=v2_confirm confirm=would_ask would_ask=…
+  ask_ctx=…`. The 24 h read of 2026-12-03 (8 nodes): it asks 69 % of the
+  solver farm's passes and 19 of 280 people with real input, who click once.
+  `would_ask` gains the member `res_join` (a ref join completed at the
+  verify) and `ask_ctx` the context `join` (3+ solving clients with a ref
+  join on the vhost in 10 minutes), also written while the knob is off.
 - **MCP `account_forensics`: read-only compromise triage of one cPanel
   account** (`GET /api/v1/system/account-forensics?user=&days=`, admin
   only). Per WordPress install: administrators straight from the database

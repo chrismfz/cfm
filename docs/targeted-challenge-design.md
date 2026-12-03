@@ -112,6 +112,13 @@ on every challenged human. It is master plan candidate 4 (the Rung-2 confirm
 fallback), triggered by the under-attack state rather than only by a reject.
 
 > **As built (S4, 2026-11-17, `internal/webdetector/challenge_confirm.go`):**
+> - **2026-12-03: the would_ask rule asks too** (`CHALLENGE_V2_CONFIRM_ASK`,
+>   default 0, `challenge_confirm_ask.go`): on any vhost, under attack or
+>   not, a passing no-input solve with a `would_ask` member on a vhost whose
+>   `ask_ctx` carries auto, farm or join gets the same button
+>   (`confirm=would_ask` on its `result=v2_confirm` line). Same token, same
+>   click rules, a verified good bot never; the country plays no part.
+>   `docs/traffic-classifier.md` (`would_ask=`) holds the rule and its read.
 > - **2026-12-01: an operator override asks everyone.** Under `attack on`
 >   (manual) the country plays no part: every client with no input gets the
 >   button, the audience's too, and an unresolved country too. Farms solve

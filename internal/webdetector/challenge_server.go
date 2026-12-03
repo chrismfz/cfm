@@ -755,6 +755,13 @@ type ChallengeSolve struct {
 	// rendered whole. Log lines only.
 	ResPg   string
 	pageSig string
+	// refJoined: the page's resources came, with its signature, from another
+	// network before the verify (challenge_v2_refjoin.go): would_ask's
+	// res_join member. Never rendered (the ref_join line says it).
+	refJoined bool
+	// ConfirmByAsk marks a confirm asked by the would_ask rule
+	// (challenge_confirm_ask.go, CHALLENGE_V2_CONFIRM_ASK): confirm=would_ask.
+	ConfirmByAsk bool
 	// Ref is the page's reference (challenge_ref.go: the first refLen
 	// characters of pageSig), rendered as ref= on the solve, reject and
 	// confirm lines. Log lines only.
@@ -1405,6 +1412,19 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// verify outcome, never on a confirm ask a client can repeat.
 		if v2On {
 			solve.observeCorpus(hsSig, true, verifyAt)
+			// The automatic confirm by the would_ask rule
+			// (challenge_confirm_ask.go; CHALLENGE_V2_CONFIRM_ASK, default
+			// off): it reads the would_ask line just computed. The click's
+			// re-post passes through the confirmOK case above.
+			if confirmAskRequired(solve) && !confirmGoodBot(r.Context(), solve) {
+				solve.ConfirmByAsk = true
+				logging.LogfCHALLENGES("%s", solve.ConfirmLine())
+				recordConfirmAsked(solve)
+				setNoStore(w.Header())
+				w.Header().Set(confirmHeader, issueConfirmToken(ipStr, host, scope, powTok, verifyAt))
+				http.Error(w, "confirm", http.StatusForbidden)
+				return
+			}
 		}
 		publishChallengeSolveEvent(solve)
 

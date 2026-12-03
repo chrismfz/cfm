@@ -74,6 +74,9 @@ import (
 //                                 see the confirm on an AUTOMATIC entry
 //                                 (default GR,CY); "none" = everyone outside.
 //                                 An operator override asks everyone.
+//   CHALLENGE_V2_CONFIRM_ASK      0 (default) | 1: the automatic confirm by
+//                                 the would_ask rule on any vhost, under
+//                                 attack or not (challenge_confirm_ask.go).
 //
 // The confirm is shown only where a challenge is served. An operator's
 // `cfm webtop attack on <vhost>` arms one when none covers the vhost, for the
@@ -354,6 +357,11 @@ func (s ChallengeSolve) ConfirmLine() string {
 	why := ""
 	if s.ConfirmFallback {
 		why = " confirm=fallback"
+	}
+	// confirm=would_ask: asked by the would_ask rule
+	// (challenge_confirm_ask.go), with what asked.
+	if s.ConfirmByAsk {
+		why = " confirm=would_ask would_ask=" + s.WouldAsk + " ask_ctx=" + s.AskCtx
 	}
 	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=v2_confirm hs=%s tells=%s%s%s tls_fp=%s ua=%q%s%s%s%s%s%s",
 		s.IP, s.Host, LogURI(s.URI), hs, tells, s.SignalSuffix(), grain, s.TLSFingerprintOrDash(), s.UA,

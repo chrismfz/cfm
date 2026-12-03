@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"cfm/internal/firewall"
 	"cfm/internal/logging"
 )
 
@@ -277,9 +278,13 @@ func refJoinNet(ip string) string {
 
 // noteSolve records a scored web verify's page signature (observeCorpus) and
 // writes the line when a fetch already seen completes the join.
-func (o *refJoinLedger) noteSolve(s *ChallengeSolve, sig *humanitySignals, passed bool, now time.Time) {
+//
+// It reports whether the join completed now, from a fetch that came before
+// the verify (would_ask's res_join member); most of a farm's come a second
+// after it, and those count for the vhost's join context.
+func (o *refJoinLedger) noteSolve(s *ChallengeSolve, sig *humanitySignals, passed bool, now time.Time) bool {
 	if !refJoinOn.Load() || s == nil || !resPageSigOK(s.pageSig) || s.Scope != "web" || s.IP == "" {
-		return
+		return false
 	}
 	sv := &refJoinSolve{at: now, ip: s.IP, host: s.Host, fp: s.TLSFP, ref: s.Ref,
 		asn: s.ASN, input: hasTrustedInput(sig), passed: passed}
@@ -296,7 +301,7 @@ func (o *refJoinLedger) noteSolve(s *ChallengeSolve, sig *humanitySignals, passe
 		if full != "" {
 			refJoinLog(full)
 		}
-		return
+		return false
 	}
 	e.solve = sv
 	e.exp = now.Add(refJoinTTL)
@@ -305,12 +310,12 @@ func (o *refJoinLedger) noteSolve(s *ChallengeSolve, sig *humanitySignals, passe
 	if full != "" {
 		refJoinLog(full)
 	}
-	o.tryJoin(s.pageSig, sv, fs)
+	return o.tryJoin(s.pageSig, sv, fs)
 }
 
 // tryJoin writes the line for the first fetch in fs from another network,
 // once per signature. The ASN lookups run outside the lock.
-func (o *refJoinLedger) tryJoin(sig string, s *refJoinSolve, fs []refJoinFetch) {
+func (o *refJoinLedger) tryJoin(sig string, s *refJoinSolve, fs []refJoinFetch) bool {
 	for _, f := range fs {
 		away, asn := refJoinAway(s, f.ip)
 		if !away {
@@ -320,14 +325,28 @@ func (o *refJoinLedger) tryJoin(sig string, s *refJoinSolve, fs []refJoinFetch) 
 		e := o.m[resPageTrackKey(sig)]
 		if e == nil || e.done || e.solve != s {
 			o.mu.Unlock()
-			return
+			return false
 		}
 		e.done = true
 		o.mu.Unlock()
 		refJoinLog(refJoinLine(s, f, asn))
-		return
+		// The vhost's join context (ask_ctx join): distinct solving
+		// clients with a join in the window.
+		refJoinHosts.note(s.host, firewall.CountKey(s.ip), f.at)
+		return true
 	}
+	return false
 }
+
+// refJoinHosts counts, per vhost, the distinct solving clients whose page
+// joined (the orphan ledger's type: bounded hosts and clients, 10 minutes);
+// refJoinCtxMin of them put join in the vhost's ask_ctx (wouldAskCtx). A
+// join is a proxy farm's own act, from another network than the solver
+// with that page's signature, so unlike orph it is not something a third
+// party can make for a vhost without solving its challenge.
+var refJoinHosts orphanLedger
+
+const refJoinCtxMin = 3
 
 func refJoinLine(s *refJoinSolve, f refJoinFetch, awayASN uint) string {
 	asnStr := func(n uint) string {
@@ -357,5 +376,6 @@ func refJoinLine(s *refJoinSolve, f refJoinFetch, awayASN uint) string {
 func (o *refJoinLedger) reset() {
 	o.mu.Lock()
 	o.m, o.lastSweep, o.dropped, o.lastFull = nil, time.Time{}, 0, time.Time{}
+	refJoinHosts.reset()
 	o.mu.Unlock()
 }

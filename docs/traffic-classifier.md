@@ -1798,12 +1798,18 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       another exit without our cookie; 3 858 rigel farm rows, no person
       with input), `hs_mid` (humanity score from 1 to below the fail
       score), `res_away` (since 2026-12-01 night: `res_pg=` has an `x`, see
-      below). Written from one member up. `ask_ctx=auto+farm+orph+dc` names what
+      below), `res_join` (since 2026-12-03: a `signal=ref_join` completed at
+      the verify, the page's resources fetched before it from another
+      network). Written from one member up. `ask_ctx=auto+farm+join+orph+dc` names what
       makes the VHOST suspect (an automatic vhost challenge in `src=`, a
-      solver-farm mark, 5+ orphan resource clients in 10 minutes (`orph`,
+      solver-farm mark, `join` (since 2026-12-03): 3+ distinct solving
+      clients with a ref join on the vhost in 10 minutes, whenever the join
+      completed, 5+ orphan resource clients in 10 minutes (`orph`,
       context only, below), an unverified-datacenter share >= 50 % from
-      Signal H, as context only), written on every such pass. The rule proposed for
-      arming: a suspect vhost (`ask_ctx` auto or farm; `dc` is recorded
+      Signal H, as context only), written on every such pass. The rule, armed
+      by `CHALLENGE_V2_CONFIRM_ASK = 1` since 2026-12-03 (default 0, shadow;
+      `challenge_confirm_ask.go`): a suspect vhost (`ask_ctx` auto, farm or
+      join; `dc` is recorded
       context and never qualifies a vhost alone, a datacenter share is never
       an enforcement input) and at least one member, never the country. The
       orion read of 2026-12-01 (13:33 onwards, passing solves, the members
@@ -1813,8 +1819,13 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       input. `res_css_away` counts only a miss the tracker was sure of
       (never under its cap, budget or the restart gate). Left out: a
       crawler-looking PTR (not Meta's .fbsv.net proxies, which carry in-app
-      browsers too), a waived or confirmed solve. Shadow only: the
-      button is not shown because of it. Blind spot: a vhost where the
+      browsers too), a waived or confirmed solve. Armed, the solve gets the
+      confirm step's button instead of clearance (`result=v2_confirm
+      confirm=would_ask would_ask=… ask_ctx=…`; a verified good bot is never
+      asked) and the click passes; the 24 h read of 2026-12-03 (8 nodes): a
+      member on 69 % of the farm's 28 518 passes, on 19 of 280 people with
+      real input (they click once; 6 with two members), and `res_join` /
+      `join` added no person. Off, it is the line only. Blind spot: a vhost where the
       confirm step already asks (`attack on`, or the automatic entry outside
       the audience) carries no `would_ask`. Why:
       under `attack on` on mathematica (2026-12-01) the c28caa00 fingerprint
@@ -1913,8 +1924,12 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       too: read the `away_asn` spread before trusting a join. Why: the
       c28caa00 farm on mail.mathematica.gr verified first and fetched the
       stylesheet through another exit about a second later, so `res_pg=`
-      at the verify read `---`. Log-only; a member of nothing until a read
-      says so.
+      at the verify read `---`. Since 2026-12-03 a join completed at the
+      verify is the `would_ask` member `res_join`, and every join counts
+      its solving client (`firewall.CountKey`) for the vhost's `join`
+      context (3+ in 10 minutes): most farm joins land 0–2 s AFTER the
+      verify, too late for that solve's own member, so the vhost context
+      carries them to the next solves.
     - `res_pg=<css><bg><font>` and `res_orphan=` (2026-12-01, N1 and N2 of
       the master plan's queue, `challenge_v2_pagetok.go`). The stylesheet
       link carries the page's signature (`?c=1&p=<sig>`, the traps'

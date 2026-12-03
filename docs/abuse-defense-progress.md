@@ -326,6 +326,34 @@ Kept here so a later session finds them; strike one when it is done or decided.
 
 ## 6. Entries
 
+### 2026-12-03 — 24 h read: ref join, the rule's cost (8 nodes, 2026-12-02 14:00 onwards)
+- Fleet: #1882 (`signal=ref_join`) live; speedhost back in the fleet and
+  read.
+- **ref_join:** 2 436 lines (orion 2 185: mail.mathematica.gr 1 984,
+  vitolighting 200; earth 198, 191 of them who-is.gr c28caa00 v2_rejects
+  via AS45102; virgo 39, titan 9, qualityweb 4, mars 1, rigel 0,
+  speedhost 0). With trusted input: 0. `state=full`: 0. `away_asn`: GTT,
+  42689, NTT, Alibaba, PCCW, China Telecom; no web gateway or AV ASN.
+  Lag on orion: 0–2 s after the verify 1 707, before it 436, 2–10 s 42.
+  mail.mathematica.gr: 1 984 of the farm's 2 182 solves joined (91 %).
+- **The rule** (`ask_ctx` auto or farm, members recomputed on solves with
+  input), and with `res_join` / `join` added:
+
+  | Group | Solves | ≥ 1 member | + res_join / join | ≥ 2 members |
+  |---|---|---|---|---|
+  | c28caa00 / 9e4a75d5 / 95070673 | 28 518 | 19 574 (69 %) | 19 593 | 6 192 (22 %) → 7 644 |
+  | people with real input | 280 | 19 (6.8 %) | 19 | 6 |
+  | other with input | 349 | 26 | 26 | |
+  | other, no input | 5 108 | 2 387 (earth 1 290, mostly 5b6cecc9 on motopegasus.com) | | |
+
+  People per node (one member): orion 9/135, rigel 7/40, qualityweb 1/49,
+  titan 1/21, mars 1/23. Their members are the old ones (hs_mid, hs_add).
+- **Orphans:** qualityweb 307k (Baidu's renderer), earth 61k, titan 37k,
+  orion 9k.
+- Decision (operator): arm the one-member rule with `res_join` and `join`,
+  behind `CHALLENGE_V2_CONFIRM_ASK` (default 0, armed per node). A person
+  clicks once; the farm did not click under `attack on`.
+
 ### 2026-12-02 — would_ask rule, ref join, orphans (7 nodes, 2026-12-01 20:49 onwards)
 - Fleet: #1874 (`would_ask` / `ask_ctx`), #1876 (`res_pg=` / `res_orphan=`),
   #1877 (`ref=`) and the redesigned challenge page live; nodes restarted
