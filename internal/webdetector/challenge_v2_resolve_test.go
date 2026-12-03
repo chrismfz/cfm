@@ -75,7 +75,7 @@ func TestReSolveCaps(t *testing.T) {
 	}
 }
 
-// Through the verify handler: a second PoW from the client on the vhost
+// Through the verify handler: the client's second clearance on the vhost
 // carries re_solve=1.
 func TestVerify_ReSolve(t *testing.T) {
 	base, capt := startVerifyServer(t)

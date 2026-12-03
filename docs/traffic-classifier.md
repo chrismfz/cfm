@@ -1857,7 +1857,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       a click, so the automatic step must ask only where the signals say so.
     - `re_solve=<n>` (2026-12-04, `challenge_v2_resolve.go`, SHADOW): last
       in the corpus readings of a web solve (the solve line, and the
-      would_ask confirm line), the number of clearance cookies this client
+      would_ask confirm line), the number of clearances from a verify this client
       (`firewall.CountKey`) already got on the same vhost in the last 10
       minutes, when 1 or more. A browser keeps the cookie and does not
       solve again; a client that does threw it away. Only a clearance is
@@ -1968,7 +1968,8 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       row), `chal` (manual / auto / attack / none) and `trigger`, `dc` (Signal H),
       `bot uad pathd post err`, `farm outl facet cost` (the solver-farm
       mark and the vhost shadow signals), `clients resolvers` (clients
-      with a solve now in the 10-minute window and those with 3+) and
+      with a clearance now in the 10-minute window and those with 3+;
+      `clients=2048` means at least, the ledger's per-vhost cap) and
       `ask_clk`. Why:
       at 00:15 on 2026-12-04 the busiest UNARMED vhosts sat at score
       0.4–0.6 with 90–120 addresses (one at 63 % datacenter) while the armed

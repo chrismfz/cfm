@@ -32,7 +32,7 @@ import (
 //	dc                         Signal H's unverified-datacenter share, percent
 //	bot uad pathd post err     the row's bot-UA ratio, UA / path diversity, POST and error ratios
 //	farm outl facet cost       the solver-farm mark, rate outliers, facet cardinality, cost pressure
-//	clients resolvers          distinct clients with a solve now in the 10-minute window, and those with 3+ (re_solve)
+//	clients resolvers          distinct clients with a clearance now in the 10-minute window, and those with 3+ (2 048 = at least)
 //	ask_clk                    the would_ask asks' clicked share (challenge_confirm_ask_clk.go)
 //
 // Log only; gated on ABUSE_SHADOW like the other vhost signals.

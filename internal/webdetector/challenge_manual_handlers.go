@@ -919,9 +919,6 @@ func (e *Engine) handleChallengeVhostStatus(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, e.vhostChallengeStatus(host, vhostScopeFromContext(r.Context())))
 }
 
-// vhostChallengeStatus is the body of /api/v1/challenge/vhost/status for a
-// normalized host (the vhost profile carries it verbatim). scope is the
-// caller's vhost scope (nil for an admin): it decides the pin-lock flags.
 // vhostAutoChallengeActive reports whether an AUTOMATIC vhost challenge
 // covers host, and since when (zero when the store keeps no row): the one
 // reading the status API and signal=vhost_profile share.
@@ -944,6 +941,9 @@ func (e *Engine) vhostAutoChallengeActive(host string, tier vhostV2Tier, now tim
 	return false, time.Time{}
 }
 
+// vhostChallengeStatus is the body of /api/v1/challenge/vhost/status for a
+// normalized host (the vhost profile carries it verbatim). scope is the
+// caller's vhost scope (nil for an admin): it decides the pin-lock flags.
 func (e *Engine) vhostChallengeStatus(host string, scope map[string]struct{}) map[string]interface{} {
 	// Use covering (not exact-key) so the www variant of an apex manual
 	// challenge reports manual_active=true — matching what the bridge enforces

@@ -745,9 +745,9 @@ type ChallengeSolve struct {
 	// WouldAskKeyOnly: the would_ask reading of a key-only solve
 	// (would_ask_in=key), never asked by the rule.
 	WouldAskKeyOnly bool
-	// ReSolve is the re_solve shadow (challenge_v2_resolve.go): other PoWs
-	// this client solved on the vhost within 10 minutes; re_solve= on the
-	// line's corpus readings when >= 1.
+	// ReSolve is the re_solve shadow (challenge_v2_resolve.go): clearances
+	// from a verify this client already got on the vhost within 10 minutes
+	// (recorded at publish); re_solve= on the line's corpus readings when >= 1.
 	ReSolve int
 	// AskClk is the ask_clk shadow rendered on a would_ask confirm line
 	// (challenge_confirm_ask_clk.go): " ask_clk=<pct>/<n>[ would_skip_clk=1]".
