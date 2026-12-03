@@ -171,7 +171,8 @@ can reset its mtime; it cannot keep the release's md5.
   symlink followed) with no discovery walk, so nothing else in the home
   (a crowd of files) can stop its check; "no such install" (404) is
   answered only when that directory holds no `wp-includes/version.php`
-  (nor a `wp-load.php` beside a symlinked `wp-includes`). Without
+  (nor a `wp-load.php` beside a `wp-includes`, or a
+  `wp-includes/version.php`, that is a symlink). Without
   `install`, the check counts its own entries apart from the discovery's,
   and a discovery cut short is `discovery_incomplete` (medium: an install
   it did not reach is not in the report). Code: `internal/acctforensics/checksums.go` (the check),
@@ -185,14 +186,15 @@ can reset its mtime; it cannot keep the release's md5.
   no published set, or none readable, is `core_unknown_release` (medium):
   wordpress.org publishes every release, so a `$wp_version` changed to
   dodge the check (`6.5.2-src`, `abc`) is itself a finding, as is a beta
-  or dev build on a live site. The install root's files, `wp-admin/` and
+  or dev build on a live site, and a `version.php` that is a symlink (not
+  followed, so the version is not read). The install root's files, `wp-admin/` and
   `wp-includes/` are compared, plus the release's files at the root of
   `wp-content/plugins/` (`index.php`, `hello.php`); the rest of
   `wp-content/` is the site's own. A missing or symlinked `wp-admin/` /
   `wp-includes/` is `core_tree_not_compared` (medium: its files are hidden
-  from the check). Discovery also finds an install whose `wp-includes` is
-  a symlink (a `wp-load.php` beside it), so such an install does not
-  vanish from the report. A core compare the budget or the entry limit cut
+  from the check). Discovery also finds an install whose `wp-includes`, or
+  `wp-includes/version.php`, is a symlink (a `wp-load.php` beside it), so
+  such an install does not vanish from the report. A core compare the budget or the entry limit cut
   short, or never reached, is `core_incomplete` (medium, one finding for
   every such install: what stopped it can be the account's doing).
 - **Plugins**: every directory under `wp-content/plugins/` whose root PHP
@@ -203,7 +205,9 @@ can reset its mtime; it cannot keep the release's md5.
   list when the release was rebuilt). No set (a premium or custom plugin, a
   version wordpress.org does not have), a symlinked plugin directory, a
   single-file plugin and a plugin the budget did not reach are
-  `plugins_unverified` (each with its reason), not clean. A slug that is a
+  `plugins_unverified` (each with its reason), not clean; a plugin not
+  reached, or compared only in part, is also `plugins_incomplete` (medium,
+  one finding per install, naming what stopped the check). A slug that is a
   wordpress.org plugin (its information API at `api.wordpress.org` knows
   it) whose installed version has no set, or whose root PHP has no
   readable `Version:` (`v5.3`, a deleted line), is `plugin_unknown_version`
@@ -240,9 +244,9 @@ can reset its mtime; it cannot keep the release's md5.
     exists, `__DIR__.'/wp-content/plugins/wordfence/waf/bootstrap.php'`
     (older releases wrote the absolute path, which must be under this
     install), the same path in both places, and only when the install's
-    wordfence plugin was then compared to the end (otherwise, with
-    `plugins=false` too, it is `core_root_extra_php`: what it includes was
-    not checked). Anything more, including the variant that also includes
+    wordfence plugin was then compared to the end (otherwise it is
+    `core_root_extra_php`: what it includes was not checked). With
+    `plugins=false` it stays info and says the plugin was not compared. Anything more, including the variant that also includes
     the previous `auto_prepend_file`, stays `core_root_extra_php`.
   - `core_old_file` (medium): a file a past release shipped and an update
     failed to delete, from `$_old_files` / `$_old_requests_files` in
@@ -254,7 +258,7 @@ can reset its mtime; it cannot keep the release's md5.
     evidence that an older one is a leftover.
 - Bounds: 15 s in all (discovery a quarter of it), files over 8 MB are listed
   in `not_hashed`, at most 150 plugins per install that ask the source (a
-  directory with no root PHP does not count; the rest are listed in
+  symlinked one asked about counts; a directory with no root PHP does not; the rest are listed in
   `plugins_unverified`, and `plugins_over_cap` is medium); a cut-short check is
   `truncated` and its unknown `missing` counts read 0, not "nothing missing".
   Files are opened like the triage's (descriptors, no symlink, the inode the

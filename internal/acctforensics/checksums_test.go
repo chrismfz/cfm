@@ -1060,3 +1060,92 @@ func TestChecksums_WordfenceLoaderNeedsItsPlugin(t *testing.T) {
 		t.Fatalf("core %+v", c)
 	}
 }
+
+func TestChecksums_PluginCutShortIsMedium(t *testing.T) {
+	f, src := checksumFixture(t)
+	// A plugin sorted first, with a crowd of files: akismet is not reached.
+	f.write("public_html/wp-content/plugins/aaa/aaa.php", "<?php\n/* Plugin Name: A\n * Version: 1.0 */")
+	for i := 0; i < 400; i++ {
+		f.write(fmt.Sprintf("public_html/wp-content/plugins/aaa/d/%03d.txt", i), "x")
+	}
+	src.plugins["aaa/1.0"] = map[string][]string{"aaa.php": {md5hex("<?php\n/* Plugin Name: A\n * Version: 1.0 */")}}
+	f.write("public_html/wp-content/plugins/akismet/class.akismet.php", "<?php // class\n@eval($_COOKIE['k']);")
+	s := f.scanner(os.Getuid())
+	s.ChecksumSource = src
+	s.MaxEntries = 300
+	r, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme", Install: "public_html"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if severityOf(r, "plugins_incomplete") != "medium" || !hasChecksumFinding(r, "plugins_incomplete", "akismet") || !hasChecksumFinding(r, "plugins_incomplete", "entry limit") {
+		t.Fatalf("findings: %+v", r.Findings)
+	}
+}
+
+func TestChecksums_SymlinkedVersionFile(t *testing.T) {
+	f, src := checksumFixture(t)
+	p := filepath.Join(f.home, "public_html/wp-includes/version.php")
+	hid := filepath.Join(f.home, ".v.php")
+	if err := os.Rename(p, hid); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(hid, p); err != nil {
+		t.Fatal(err)
+	}
+	f.write("public_html/wp-load.php", "<?php // load")
+	f.write("public_html/wp-includes/class-x.php", "<?php eval($_POST[1]);")
+	s := f.scanner(os.Getuid())
+	s.ChecksumSource = src
+	for _, in := range []string{"", "public_html"} {
+		r, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme", Install: in})
+		if err != nil {
+			t.Fatalf("%q: %v", in, err)
+		}
+		if len(r.Installs) != 1 || severityOf(r, "core_unknown_release") != "medium" || !hasChecksumFinding(r, "core_unknown_release", "version.php is a symlink") {
+			t.Fatalf("%q: installs %d, findings: %+v", in, len(r.Installs), r.Findings)
+		}
+	}
+}
+
+func TestChecksums_WordfenceLoaderWithoutPlugins(t *testing.T) {
+	f, src := checksumFixture(t)
+	f.write("public_html/wordfence-waf.php", "<?php\nif (file_exists(__DIR__.'/wp-content/plugins/wordfence/waf/bootstrap.php')) {\n"+
+		"\tinclude_once __DIR__.'/wp-content/plugins/wordfence/waf/bootstrap.php';\n}")
+	s := f.scanner(os.Getuid())
+	s.ChecksumSource = src
+	r, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme", NoPlugins: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := r.Installs[0].Core; c.ExtraPHPRootCount != 0 || !hasChecksumFinding(r, "core_extra_known", "plugins=false") {
+		t.Fatalf("core %+v, findings: %+v", c, r.Findings)
+	}
+}
+
+func TestChecksums_SymlinkLookupsAreCapped(t *testing.T) {
+	f, src := checksumFixture(t)
+	for i := 0; i < maxPluginsPerInstall+10; i++ {
+		if err := os.Symlink("/tmp", filepath.Join(f.home, fmt.Sprintf("public_html/wp-content/plugins/l%03d", i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ks := &countingKnown{fakeSource: src}
+	s := f.scanner(os.Getuid())
+	s.ChecksumSource = ks
+	if _, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme"}); err != nil {
+		t.Fatal(err)
+	}
+	if ks.calls > maxPluginsPerInstall {
+		t.Fatalf("%d lookups", ks.calls)
+	}
+}
+
+type countingKnown struct {
+	*fakeSource
+	calls int
+}
+
+func (k *countingKnown) PluginKnown(context.Context, string) (bool, error) {
+	k.calls++
+	return false, nil
+}

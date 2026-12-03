@@ -491,8 +491,9 @@ func (w *walker) checkInstall(fd int, path string) {
 }
 
 // isInstallDir: the directory open at fd holds a WordPress core, or a
-// wp-load.php beside a wp-includes that is not a directory (a symlink is
-// never followed, but such an install must not vanish from the scan).
+// wp-load.php beside a wp-includes, or a wp-includes/version.php, that is
+// not what it should be (a symlink is never followed, but such an install
+// must not vanish from the scan).
 func isInstallDir(fd int) bool {
 	if regularAt(fd, "wp-includes/version.php") {
 		return true
@@ -501,7 +502,14 @@ func isInstallDir(fd int) bool {
 		return false
 	}
 	var st unix.Stat_t
-	return unix.Fstatat(fd, "wp-includes", &st, unix.AT_SYMLINK_NOFOLLOW) == nil && st.Mode&unix.S_IFMT != unix.S_IFDIR
+	if unix.Fstatat(fd, "wp-includes", &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
+		return false
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		return true
+	}
+	// A real wp-includes: its version.php there, but not a regular file.
+	return unix.Fstatat(fd, "wp-includes/version.php", &st, unix.AT_SYMLINK_NOFOLLOW) == nil
 }
 
 // discover walks the home for directories that hold a WordPress core.

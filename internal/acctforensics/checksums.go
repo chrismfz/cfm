@@ -100,6 +100,8 @@ type ChecksumReport struct {
 	FilesHashed     int                 `json:"files_hashed"`
 	Errors          []string            `json:"errors,omitempty"`
 	Notes           []string            `json:"notes,omitempty"`
+	// checkWhy: why the check phase (not discovery) stopped.
+	checkWhy string
 }
 
 // InstallChecksums is one install's integrity check.
@@ -255,6 +257,7 @@ func (s *Scanner) Checksums(ctx context.Context, opt ChecksumOptions) (*Checksum
 		}
 	}
 	w.phase(start.Add(budget), "time budget spent")
+	before := inner.TruncatedReason
 	ck := &checker{w: w, src: s.ChecksumSource, ctx: ctx, rep: rep}
 	for _, in := range installs {
 		ic := &InstallChecksums{Path: in.Path, Plugins: []*PluginCheck{}, PluginsUnverified: []string{}}
@@ -266,6 +269,11 @@ func (s *Scanner) Checksums(ctx context.Context, opt ChecksumOptions) (*Checksum
 		ck.install(in, ic, !opt.NoPlugins)
 	}
 	rep.Truncated, rep.TruncatedReason = inner.Truncated, inner.TruncatedReason
+	// What stopped the check itself (discovery's reason leads the report's).
+	rep.checkWhy = strings.TrimPrefix(strings.TrimPrefix(inner.TruncatedReason, before), "; ")
+	if rep.checkWhy == "" {
+		rep.checkWhy = inner.TruncatedReason
+	}
 	rep.Errors = inner.Errors
 	if s.ChecksumSource == nil {
 		rep.Notes = append(rep.Notes, "no checksum source on this node")
@@ -365,7 +373,13 @@ func (c *checker) install(in *Install, ic *InstallChecksums, plugins bool) {
 	if plugins && !c.w.stop {
 		c.plugins(ifd, in.Path, ic)
 	}
-	if sc := ic.Core; len(sc.ExtraKnown) > 0 && !pluginCompared(ic, "wordfence") {
+	switch sc := ic.Core; {
+	case len(sc.ExtraKnown) == 0:
+	case !plugins:
+		// Plugins not asked for: the loader is known, what it includes
+		// was not looked at (said, not a finding).
+		sc.ExtraKnown = []string{"wordfence-waf.php (Wordfence's firewall loader; the wordfence plugin was not compared: plugins=false)"}
+	case !pluginCompared(ic, "wordfence"):
 		// The loader is known only when what it includes was compared.
 		sc.ExtraKnown = nil
 		sc.addExtra("wordfence-waf.php", "wordfence-waf.php (Wordfence's loader, but the wordfence plugin it includes was not compared)")
@@ -385,6 +399,14 @@ func pluginCompared(ic *InstallChecksums, slug string) bool {
 func (c *checker) core(ifd int, path string, ic *InstallChecksums) *SetCheck {
 	if what := treeState(ifd, "wp-includes"); what != "" {
 		return &SetCheck{Unverified: "wp-includes is " + what, flag: "core_tree_not_compared"}
+	}
+	if what := treeState(ifd, "wp-includes/version.php"); what != "not a directory" {
+		// version.php names the set: one that is not a regular file (a
+		// symlink is not followed) leaves the core unread.
+		if what == "" {
+			what = "a directory"
+		}
+		return &SetCheck{Unverified: "wp-includes/version.php is " + what + ": the version is not read", flag: "core_unknown_release"}
 	}
 	if c.src == nil {
 		return &SetCheck{Unverified: "no checksum source on this node"}
@@ -516,12 +538,15 @@ func (c *checker) plugins(ifd int, path string, ic *InstallChecksums) {
 		}
 		return false
 	}, nil)
+	// The cap counts the plugins that cost a fetch, symlinked ones included.
+	fetched := 0
 	for _, name := range links {
 		// A symlinked plugin is not followed; one that is a wordpress.org
 		// plugin's slug hides that plugin's files from the compare.
 		why := "a symlink (not followed)"
 		pc := &PluginCheck{Slug: name, SetCheck: SetCheck{Unverified: why}}
-		if slugRe.MatchString(name) && c.src != nil && !c.w.stop {
+		if slugRe.MatchString(name) && c.src != nil && !c.w.stop && fetched < maxPluginsPerInstall {
+			fetched++
 			if known, err := c.known(name); err != nil {
 				pc.Unverified += " (" + err.Error() + ")"
 			} else if known {
@@ -532,9 +557,7 @@ func (c *checker) plugins(ifd int, path string, ic *InstallChecksums) {
 		ic.PluginsUnverified = append(ic.PluginsUnverified, name)
 	}
 	sort.Strings(dirs)
-	// The cap counts the plugins that cost a fetch: a crowd of empty
-	// directories does not push a real plugin out.
-	fetched := 0
+	// A crowd of empty directories does not push a real plugin out.
 	for i, slug := range dirs {
 		if c.w.stop {
 			for _, rest := range dirs[i:] {
@@ -1217,6 +1240,15 @@ func addChecksumFindings(rep *ChecksumReport) {
 			}
 			setFindings(add, p, "plugin", "plugin "+pc.Slug+": ", &pc.SetCheck)
 		}
+		var cut []string
+		for _, pc := range ic.Plugins {
+			if (pc.Source != "" && !pc.complete) || strings.HasPrefix(pc.Unverified, "not reached") {
+				cut = append(cut, pc.Slug)
+			}
+		}
+		if len(cut) > 0 {
+			add("medium", "plugins_incomplete", p, "%d plugin(s) not compared to the end (%s): %s. Files not compared are not clean; what stopped it (a time budget, a crowd of files) can be the account's doing", len(cut), rep.checkWhy, strings.Join(capN(cut, 20), ", "))
+		}
 		if ic.overCap > 0 {
 			add("medium", "plugins_over_cap", p, "%d plugin directories left over the per-install cap of %d compared plugins (listed in plugins_unverified): look at the directory", ic.overCap, maxPluginsPerInstall)
 		}
@@ -1225,7 +1257,7 @@ func addChecksumFindings(rep *ChecksumReport) {
 		}
 	}
 	if len(incomplete) > 0 {
-		add("medium", "core_incomplete", "", "%d install(s) whose core was not compared to the end (%s): %s. Files not compared are not clean; what stopped it (a time budget, a crowd of files) can be the account's doing", len(incomplete), rep.TruncatedReason, strings.Join(capN(incomplete, 20), ", "))
+		add("medium", "core_incomplete", "", "%d install(s) whose core was not compared to the end (%s): %s. Files not compared are not clean; what stopped it (a time budget, a crowd of files) can be the account's doing", len(incomplete), rep.checkWhy, strings.Join(capN(incomplete, 20), ", "))
 	}
 	if len(rep.Errors) > 0 {
 		add("info", "scan_incomplete", "", "%d read error(s) during the check (see errors); what they hid is unknown, not clean", len(rep.Errors))
