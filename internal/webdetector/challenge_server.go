@@ -656,8 +656,9 @@ type ChallengeSolve struct {
 	// spoofed / timeout / transient (v2Waiver*); "" for everyone else.
 	// Rendered as v2_waiver_miss=<reason>.
 	V2WaiverMiss string
-	// V2Confirm is "clicked" when the solve passed the under-attack confirm
-	// step (challenge_confirm.go): its first POST was answered with a confirm
+	// V2Confirm is "clicked" when the solve passed a confirm step (the
+	// under-attack step, challenge_confirm.go, the fallback, or the
+	// would_ask rule, challenge_confirm_ask.go): its first POST was answered with a confirm
 	// token and this one carried it. V2ConfirmMS is the time from that answer
 	// to this POST, the click included. Rendered as v2_confirm= and
 	// v2_confirm_ms= on the solve line and history row; the v2_* family is
@@ -735,12 +736,19 @@ type ChallengeSolve struct {
 	HSAdd        int
 	HSAddBy      string
 	WouldConfirm string
-	// WouldAsk is the would_ask shadow (challenge_v2_wouldask.go): the
-	// signals of a passing no-input solve an automatic confirm step would
-	// read. Log lines only.
+	// WouldAsk is the would_ask reading (challenge_v2_wouldask.go): the
+	// signals of a passing no-input solve the automatic confirm reads
+	// (challenge_confirm_ask.go decides the ask on it).
 	WouldAsk string
 	// AskCtx is would_ask's vhost context (wouldAskCtx): ask_ctx=.
 	AskCtx string
+	// WouldAskKeyOnly: the would_ask reading of a key-only solve
+	// (would_ask_in=key), never asked by the rule.
+	WouldAskKeyOnly bool
+	// askEchoed: the click of a would_ask ask whose asked solve the
+	// withheld stream already carried (confirmAskEchoed); the per-solve
+	// folds (challenge score, Signal L) skip it. Never rendered.
+	askEchoed bool
 	// resCSSSureMiss: res= css read '-' although the tracker was sure this
 	// browser key fetched no stylesheet (observeResources); never rendered.
 	resCSSSureMiss bool
@@ -755,6 +763,13 @@ type ChallengeSolve struct {
 	// rendered whole. Log lines only.
 	ResPg   string
 	pageSig string
+	// refJoined: the page's resources came, with its signature, from another
+	// network before the verify (challenge_v2_refjoin.go): would_ask's
+	// res_join member. Never rendered (the ref_join line says it).
+	refJoined bool
+	// ConfirmByAsk marks a confirm asked by the would_ask rule
+	// (challenge_confirm_ask.go, CHALLENGE_V2_CONFIRM_ASK): confirm=would_ask.
+	ConfirmByAsk bool
 	// Ref is the page's reference (challenge_ref.go: the first refLen
 	// characters of pageSig), rendered as ref= on the solve, reject and
 	// confirm lines. Log lines only.
@@ -801,8 +816,9 @@ func (s ChallengeSolve) SolveLatencyMS() (int64, bool) {
 // line about the solve, "" when unset. It rides after every field a parser
 // already reads — after src= (and v2_via= on the reject line); ref=
 // (challenge_ref.go) ends the solve, reject and confirm lines (after the
-// corpus readings on the reject line, after confirm=fallback on the confirm
-// line); on the solved-hook line the legacy free-text tail follows it.
+// corpus readings on the reject line, after confirm=fallback or
+// confirm=would_ask and its corpus readings on the confirm line); on the
+// solved-hook line the legacy free-text tail follows it.
 func (s ChallengeSolve) ScopeSuffix() string {
 	if s.Scope == "" {
 		return ""
@@ -1367,6 +1383,10 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			switch {
 			case confirmOK && confirmInput(hsSig, r.Header.Get(clickHeader) == "1"):
 				solve.V2Confirm = confirmClicked
+				// A would_ask ask already reached the evidence readers on
+				// the withheld stream; the click's solve must not fold the
+				// same PoW into them again (confirmAskEchoed).
+				solve.askEchoed = confirmAskEchoed(ipStr, host, powTok)
 				// Shadow: the page re-posts only from the button's trusted
 				// click (Enter / Space on it included), always with
 				// X-CFM-Click, so a re-post without it is not the page.
@@ -1402,9 +1422,33 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		}
 
 		// Corpus readings at the outcome (challenge_v2_corpus.go): once per
-		// verify outcome, never on a confirm ask a client can repeat.
+		// verify outcome, never on the under-attack ask above, whose re-post
+		// a client can repeat. The would_ask ask below reads them, so they
+		// run before it; a re-post without the token runs them again
+		// (their per-client ledgers are idempotent for one IP).
 		if v2On {
 			solve.observeCorpus(hsSig, true, verifyAt)
+			// The automatic confirm by the would_ask rule
+			// (challenge_confirm_ask.go; CHALLENGE_V2_CONFIRM_ASK, default
+			// on): it reads the would_ask line just computed. The click's
+			// re-post passes through the confirmOK case above.
+			if confirmAskRequired(solve) && !confirmGoodBot(r.Context(), solve) {
+				solve.ConfirmByAsk = true
+				logging.LogfCHALLENGES("%s", solve.ConfirmLine())
+				recordConfirmAsked(solve)
+				// The evidence readers (the solver-farm detector, the
+				// challenge score, the cluster) still hear it: the farm's
+				// asks are never clicked, and a detector that stopped
+				// hearing them would let its own farm mark, one of the
+				// contexts that asks, lapse.
+				if publishChallengeWithheldEvent(solve) {
+					noteConfirmAsked(ipStr, host, powTok)
+				}
+				setNoStore(w.Header())
+				w.Header().Set(confirmHeader, issueConfirmToken(ipStr, host, scope, powTok, verifyAt))
+				http.Error(w, "confirm", http.StatusForbidden)
+				return
+			}
 		}
 		publishChallengeSolveEvent(solve)
 
@@ -3324,9 +3368,15 @@ func challengeHTML() string {
   // the approach to the button. No timer, no puzzle.
   function showConfirm(sol, ctok) {
     var shown = false;
+    // The token lives 5 minutes from this answer (confirmTokenTTL); a tab
+    // that comes back later, or a click after it, would post a dead token
+    // and a dead PoW: solve again instead (one click then, not two).
+    var asked = Date.now();
+    var stale = function () { return Date.now() - asked > 270000; };
     var show = function () {
       if (shown) return;
       try { if (document.visibilityState === 'hidden') return; } catch (e) {}
+      if (stale()) { shown = true; location.reload(); return; }
       shown = true;
       try { document.removeEventListener('visibilitychange', show); } catch (e) {}
       try {
@@ -3366,6 +3416,7 @@ func challengeHTML() string {
           b.addEventListener('pointerdown', function (ev) { ck.dn = Date.now(); ck.pt = ev.pointerType; });
         } catch (e) {}
         var go = function () {
+          if (stale()) { location.reload(); return; }
           b.disabled = true;
           b.textContent = 'Checking…';
           send(sol, ctok, true);

@@ -10,10 +10,12 @@ import (
 	"cfm/internal/logging"
 )
 
-// The ref join (signal=ref_join, 2026-12-02), LOG-ONLY in
+// The ref join (signal=ref_join, 2026-12-02), logged in
 // cfm.abuse_shadow.log: a solve whose page's resources were fetched, with that
-// page's signature, from ANOTHER network. It decides nothing and is a member of
-// nothing yet; a read decides whether it becomes one.
+// page's signature, from ANOTHER network. Since 2026-12-03 it feeds the
+// automatic confirm (challenge_confirm_ask.go, CHALLENGE_V2_CONFIRM_ASK): a
+// join completed at the verify is the would_ask member res_join, and every
+// join counts its client for the vhost's ask_ctx join (refJoinHosts).
 //
 // Why: res_pg= reads the page-signature fetches AT the verify, but the
 // c28caa00 farm on mail.mathematica.gr (orion, 2026-12-02) verified first and
@@ -277,9 +279,14 @@ func refJoinNet(ip string) string {
 
 // noteSolve records a scored web verify's page signature (observeCorpus) and
 // writes the line when a fetch already seen completes the join.
-func (o *refJoinLedger) noteSolve(s *ChallengeSolve, sig *humanitySignals, passed bool, now time.Time) {
+//
+// It reports whether the join completed now, from a fetch that came before
+// the verify, or the page already joined for this client within the window
+// (a retry after the ask) (would_ask's res_join member); most of a farm's come a second
+// after it, and those count for the vhost's join context.
+func (o *refJoinLedger) noteSolve(s *ChallengeSolve, sig *humanitySignals, passed bool, now time.Time) bool {
 	if !refJoinOn.Load() || s == nil || !resPageSigOK(s.pageSig) || s.Scope != "web" || s.IP == "" {
-		return
+		return false
 	}
 	sv := &refJoinSolve{at: now, ip: s.IP, host: s.Host, fp: s.TLSFP, ref: s.Ref,
 		asn: s.ASN, input: hasTrustedInput(sig), passed: passed}
@@ -291,12 +298,22 @@ func (o *refJoinLedger) noteSolve(s *ChallengeSolve, sig *humanitySignals, passe
 	// except that a pass replaces a recorded reject not yet joined (a
 	// Rung-1 reject, then a pass). The window restarts at the verify, so a
 	// fetch up to refJoinTTL after it still joins.
+	// A re-verify of a page that already joined (the farm ignoring the
+	// ask's token, a reload) is still joined for its own client: the
+	// res_join member must not lapse on a retry.
+	if e != nil && e.done && e.solve != nil && e.solve.ip == s.IP {
+		o.mu.Unlock()
+		if full != "" {
+			refJoinLog(full)
+		}
+		return true
+	}
 	if e == nil || e.done || (e.solve != nil && (e.solve.passed || !passed)) {
 		o.mu.Unlock()
 		if full != "" {
 			refJoinLog(full)
 		}
-		return
+		return false
 	}
 	e.solve = sv
 	e.exp = now.Add(refJoinTTL)
@@ -305,12 +322,12 @@ func (o *refJoinLedger) noteSolve(s *ChallengeSolve, sig *humanitySignals, passe
 	if full != "" {
 		refJoinLog(full)
 	}
-	o.tryJoin(s.pageSig, sv, fs)
+	return o.tryJoin(s.pageSig, sv, fs)
 }
 
 // tryJoin writes the line for the first fetch in fs from another network,
 // once per signature. The ASN lookups run outside the lock.
-func (o *refJoinLedger) tryJoin(sig string, s *refJoinSolve, fs []refJoinFetch) {
+func (o *refJoinLedger) tryJoin(sig string, s *refJoinSolve, fs []refJoinFetch) bool {
 	for _, f := range fs {
 		away, asn := refJoinAway(s, f.ip)
 		if !away {
@@ -320,14 +337,41 @@ func (o *refJoinLedger) tryJoin(sig string, s *refJoinSolve, fs []refJoinFetch) 
 		e := o.m[resPageTrackKey(sig)]
 		if e == nil || e.done || e.solve != s {
 			o.mu.Unlock()
-			return
+			return false
 		}
 		e.done = true
 		o.mu.Unlock()
 		refJoinLog(refJoinLine(s, f, asn))
-		return
+		// The vhost's join context (ask_ctx join): distinct verifying
+		// NETWORKS (/24, /48) whose passing no-input solve joined, timed at
+		// the join (the later of the fetch and the verify), so each counts
+		// the full window. Not a rejected or input-bearing solve, and not
+		// per address: three solves from one rented /24 never make it.
+		if s.passed && !s.input {
+			at := f.at
+			if s.at.After(at) {
+				at = s.at
+			}
+			if n := refJoinNet(s.ip); n != "" {
+				refJoinHosts.note(s.host, n, at)
+			}
+		}
+		return true
 	}
+	return false
 }
+
+// refJoinHosts counts, per vhost, the distinct verifying networks (/24,
+// /48) whose passing no-input solve joined (the orphan ledger's type:
+// bounded hosts and keys, 10 minutes); refJoinCtxMin of them put join in
+// the vhost's ask_ctx (wouldAskCtx). Unlike orph, a third party cannot make
+// it with fetches alone: each counted network costs a passing PoW solve
+// from that network and a fetch from another network and ASN, so a griefer
+// needs addresses in three networks per vhost. One who pays that gets the
+// vhost's no-input visitors with a member one click each, nothing more.
+var refJoinHosts orphanLedger
+
+const refJoinCtxMin = 3
 
 func refJoinLine(s *refJoinSolve, f refJoinFetch, awayASN uint) string {
 	asnStr := func(n uint) string {
@@ -357,5 +401,6 @@ func refJoinLine(s *refJoinSolve, f refJoinFetch, awayASN uint) string {
 func (o *refJoinLedger) reset() {
 	o.mu.Lock()
 	o.m, o.lastSweep, o.dropped, o.lastFull = nil, time.Time{}, 0, time.Time{}
+	refJoinHosts.reset()
 	o.mu.Unlock()
 }

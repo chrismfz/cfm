@@ -6,8 +6,9 @@ import (
 )
 
 // Shadow score and shadow confirm: two log-only readings on the ChallengeV2
-// solve and reject lines, DECIDING NOTHING (a third, would_ask, on the solve
-// line only, lives in challenge_v2_wouldask.go). They exist so a week of fleet
+// solve and reject lines, DECIDING NOTHING themselves (a third, would_ask, on
+// the solve line only, lives in challenge_v2_wouldask.go; since 2026-12-03 it
+// decides the automatic confirm, and reads these two). They exist so a week of fleet
 // traffic can say what two proposed changes would do before either is armed
 // (docs/abuse-defense-progress.md, the 2026-11-30 reads).
 //
@@ -170,6 +171,9 @@ func (s ChallengeSolve) ShadowScoreSuffix() string {
 	}
 	if s.WouldAsk != "" {
 		out += " would_ask=" + s.WouldAsk
+		if s.WouldAskKeyOnly {
+			out += " would_ask_in=key"
+		}
 	}
 	if s.AskCtx != "" {
 		out += " ask_ctx=" + s.AskCtx
