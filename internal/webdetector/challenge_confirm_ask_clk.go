@@ -27,7 +27,8 @@ import (
 // The share is per client and vhost over 30 minutes, not per ask.
 //
 // An ask counts once per client (firewall.CountKey) and vhost, from its
-// FIRST ask (a re-ask never restarts it). It counts once it is SETTLED: its
+// FIRST ask (a re-ask never restarts it; a click on a late re-ask's token
+// after the window is lost, a small tilt toward unclicked). It counts once it is SETTLED: its
 // confirm token has expired (confirmTokenTTL), clicked or not, until
 // askClkWindow; both kinds are read over the same span, so the share is not
 // tilted toward the clicks. A click marks the client's ask on that vhost,
@@ -55,6 +56,9 @@ type askClkLedger struct {
 	hosts     map[string]map[string]askClkEntry
 	total     int
 	lastSweep time.Time
+	// lastForced rate-limits the full sweep at the total cap: a ledger full
+	// of live entries frees nothing, and an ask must not pay O(total) for it.
+	lastForced time.Time
 }
 
 var askClicks askClkLedger
@@ -77,7 +81,8 @@ func (l *askClkLedger) noteAsk(host, ip string, now time.Time) {
 	if len(m) >= askClkMaxPerHost {
 		l.sweepHostLocked(host, m, now)
 	}
-	if l.total >= askClkMaxTotal {
+	if l.total >= askClkMaxTotal && now.Sub(l.lastForced) >= time.Second {
+		l.lastForced = now
 		l.sweepLocked(now, true)
 	}
 	m = l.hosts[host] // a sweep may have dropped it
@@ -154,6 +159,7 @@ func (l *askClkLedger) reset() {
 	l.hosts = nil
 	l.total = 0
 	l.lastSweep = time.Time{}
+	l.lastForced = time.Time{}
 	l.mu.Unlock()
 }
 

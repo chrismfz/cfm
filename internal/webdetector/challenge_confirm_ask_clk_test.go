@@ -107,3 +107,40 @@ func TestAskClkCapsAndSweep(t *testing.T) {
 		t.Fatalf("total %d", total)
 	}
 }
+
+// The total cap refuses new asks while every entry is live, and frees the
+// slots of expired ones; total always equals the entries held.
+func TestAskClkTotalCap(t *testing.T) {
+	askClicks.reset()
+	t.Cleanup(askClicks.reset)
+	t0 := time.Now()
+	check := func(step string) {
+		askClicks.mu.Lock()
+		defer askClicks.mu.Unlock()
+		n := 0
+		for _, m := range askClicks.hosts {
+			n += len(m)
+		}
+		if n != askClicks.total {
+			t.Fatalf("%s: total %d, entries %d", step, askClicks.total, n)
+		}
+	}
+	for i := 0; i < askClkMaxTotal; i++ {
+		askClicks.noteAsk(fmt.Sprintf("h%d.gr", i/askClkMaxPerHost), fmt.Sprintf("10.%d.%d.%d", i/65536, i/256%256, i%256), t0)
+	}
+	check("filled")
+	askClicks.noteAsk("new.gr", "192.0.2.9", t0.Add(time.Minute))
+	if _, n := askClicks.share("new.gr", t0.Add(7*time.Minute)); n != 0 {
+		t.Fatal("an ask over the cap was kept")
+	}
+	check("refused")
+	later := t0.Add(askClkWindow + 2*time.Second)
+	askClicks.noteAsk("new.gr", "192.0.2.9", later)
+	check("after the sweep")
+	if _, n := askClicks.share("new.gr", later.Add(6*time.Minute)); n != 1 {
+		t.Fatal("not kept after the sweep")
+	}
+	// An expired key on a vhost that is not full is overwritten in place.
+	askClicks.noteAsk("new.gr", "192.0.2.9", later.Add(askClkWindow))
+	check("overwrite")
+}
