@@ -2809,7 +2809,7 @@ local function check_impl(ctx, st)
         -- A generic hook/render callback (`_HOOK`) stays logonly whatever the
         -- mode. The CVE record covers the pagination handler only, so the
         -- mega-menu leg's reason carries no CVE id (alert: plain WAF/CVE).
-        if generic and mode == "block" then mode = "logonly" end
+        if generic then mode = "logonly" end  -- every enforcing mode, challenge included
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         local reason = tag:find("^PAGINATION") and ("WAF_CVE:CVE_2025_6389:SNEEIT:" .. tag)
                        or ("WAF_CVE:SNEEIT:" .. tag)
@@ -2826,7 +2826,7 @@ local function check_impl(ctx, st)
     if mode ~= "disabled" then
       local tag = det.detect_cve_joomla_api_public(uri, args, headers)
       if tag then
-        if tag == "SEF" and mode == "block" then mode = "logonly" end
+        if tag == "SEF" then mode = "logonly" end  -- every enforcing mode, challenge included
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2023_23752:JOOMLA:" .. tag, ttl, mode, RULE_IDS.rule_cve_joomla_api_public) then goto done end
       end

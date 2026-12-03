@@ -506,12 +506,16 @@ tested in the `php_upload_progress` files, 10029 in
   earth (2026-12): 32 × `GET /api/index.php/v1/config/application?public=true`,
   which Imunify blocked and no CFM WAF rule recorded. The key is read as
   `parse_str` registers it (Joomla's `Uri::getQuery(true)`), through
-  `php_request_fields`. `INDEX` takes `/api/index.php/` anywhere in the path
+  `php_request_fields`, after the literal `&amp;` → `&` replace that
+  joomla/uri 2.0.4 (4.2.7's lock) runs before `parse_str` (`?x=1&amp;public=1`
+  reaches Joomla as `public`). `INDEX` takes `/api/index.php/` anywhere in the path
   (a subdirectory install reaches it the same way). `SEF` is the root-only
   `.htaccess` rewrite, limited to the two leaking routes and held at
   logonly in code: other apps serve `/api/v1/users` too. A legitimate Joomla
   API client never sends `public` (4.2.8: "only supported coming from the
-  route definition"). Residual: a SEF request to another route. Logonly
+  route definition"). `SEF` (and 10036's `_HOOK`) stay logonly under
+  every enforcing mode, challenge tiers included. Residual: a SEF request to
+  another route (`/api/v1/content/articles?public=1`). Logonly
   burn-in: promote `INDEX` after a fleet read (a block promotion arms the
   6 h ban).
 

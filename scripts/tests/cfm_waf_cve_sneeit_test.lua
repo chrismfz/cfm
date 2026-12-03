@@ -121,6 +121,13 @@ fires(post(AJAX, "", "action=sneeit_articles_pagination&callback=do_action_ref_a
 fires(post(AJAX, "", "action=sneeit_articles_pagination&callback=do_shortcode&callback=system"),
       "a dangerous callback next to a generic one blocks", PAG)
 
+for _, m in ipairs({ "challenge", "challenge_v2" }) do
+  set_only({ rule_cve_sneeit_callback = m })
+  fires(post(AJAX, "", "action=sneeit_articles_pagination&callback=do_shortcode&args=x"),
+        "_HOOK stays logonly at " .. m, PAG .. "_HOOK", "logonly")
+end
+set_only({ rule_cve_sneeit_callback = "block" })
+
 -- Promoted to block, a held TranslatePress decoy (10020: logged-in reset in
 -- preview) in the same request must not take the headline (and the ban) away.
 do

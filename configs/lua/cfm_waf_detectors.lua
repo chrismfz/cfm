@@ -6540,6 +6540,10 @@ function _M.detect_cve_joomla_api_public(uri, args, headers)
   else
     return nil
   end
+  -- joomla/uri 2.0.4 (4.2.7's lock) turns a literal `&amp;` into `&` before
+  -- parse_str (AbstractUri::parse, case-sensitive), so `?x=1&amp;public=1`
+  -- registers `public` for Joomla while plain PHP reads `amp;public`.
+  if args:find("&amp;", 1, true) then args = args:gsub("&amp;", "&") end
   local f = _M.php_request_fields("get", args, "", headers, JOOMLA_PUBLIC_WANT)
   if not f.public then return nil end
   return tag

@@ -78,15 +78,27 @@ fires(get("/joomla/api/index.php/v1/config/application", "public=true"), "subdir
 fires(get("/API/Index.php/v1/users", "public=true"), "case (over-match, harmless)", INDEX)
 fires(req("POST", "/api/index.php/v1/users", "public=true"), "any method", INDEX)
 
+fires(get("/api/index.php/v1/config/application", "x=1&amp;public=true"),
+      "`&amp;` before public (joomla/uri 2.0.4 replaces it before parse_str)", INDEX)
+fires(get("/api/index.php/v1/config/application", "&amp;public=true"), "leading `&amp;`", INDEX)
+
 -- SEF leg: logonly in code even with the rule at block.
 fires(get("/api/v1/config/application", "public=true"), "SEF config route, logonly at block", SEF, "logonly")
 fires(get("/api/v1/users", "public=true"), "SEF users route, logonly at block", SEF, "logonly")
+
+-- ...and under every challenge tier too (other apps' JSON clients).
+for _, m in ipairs({ "challenge", "challenge_v2" }) do
+  set_only({ rule_cve_joomla_api_public = m })
+  fires(get("/api/v1/users", "public=true"), "SEF stays logonly at " .. m, SEF, "logonly")
+end
+set_only({ rule_cve_joomla_api_public = "block" })
 
 -- ═══ Negatives ══════════════════════════════════════════════════════════════
 clean(get("/api/index.php/v1/config/application", ""), "no query (a 401 from Joomla)")
 clean(get("/api/index.php/v1/config/application", "page%5Blimit%5D=20"), "a legitimate API query")
 clean(get("/api/index.php/v1/users", "ispublic=true"), "a key that only contains the word")
 clean(get("/api/index.php/v1/users", "x=public"), "the word as a value")
+clean(get("/api/index.php/v1/users", "x=1&AMP;public=true"), "`&AMP;` (Joomla's replace is case-sensitive)")
 clean(get("/index.php", "option=com_content&public=true"), "the site front controller")
 clean(get("/api/v2/users", "public=true"), "another app's /api/v2 route")
 clean(get("/api/v1/posts", "public=true"), "a root /api/v1 route Joomla does not leak")
