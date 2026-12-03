@@ -65,9 +65,9 @@ var wouldAskMembers = []struct {
 }{
 	// would_confirm=hw: a desktop claim, dm >= 32, no input reported.
 	{"hw", func(s *ChallengeSolve) bool { return s.WouldConfirm == "hw" }},
-	// A shadow-score member other than px_load_nofetch and cv_nets_hi
-	// (wouldAskHSAdd).
-	{"hs_add", func(s *ChallengeSolve) bool { return wouldAskHSAdd(s.HSAddBy) }},
+	// A shadow-score member other than px_load_nofetch, and on a phone or
+	// tablet claim other than cv_nets_hi (wouldAskHSAdd).
+	{"hs_add", func(s *ChallengeSolve) bool { return wouldAskHSAdd(s.HSAddBy, uaClaimsMobile(s.UA)) }},
 	// A resource this browser fetched from another client (res= x).
 	{"res_x", func(s *ChallengeSolve) bool { return strings.Contains(s.Res, "x") }},
 	// The stylesheet unseen from this browser while the image or the font
@@ -91,14 +91,16 @@ var wouldAskMembers = []struct {
 	// nodes in 24 h, none on a solve with input.
 	{"res_join", func(s *ChallengeSolve) bool { return s.refJoined }},
 	// A humanity score from 1 to below the fail score: the scorer saw
-	// something, short of a reject. Not when its only tells are outer_zero
-	// and no_input (backgroundTabTells): a page opened in a background tab
-	// (a link from a feed or an app) has 0x0 outer bounds and no input, and
-	// on 2026-12-03 that alone asked Greek phone readers on e-nautilia.gr.
+	// something, short of a reject. Not on a phone or tablet claim whose
+	// only tells are outer_zero and/or no_input (zeroWindowOnlyTells): a
+	// visible page reporting a 0x0 window is an in-app or embedded browser
+	// there (Facebook's, a news app's), and on 2026-12-03 that alone asked
+	// Greek phone readers on e-nautilia.gr. On a desktop claim the same
+	// tells are the old headless shape and still count.
 	{"hs_mid", func(s *ChallengeSolve) bool {
 		_, fail, _, _ := challengeV2Settings()
 		return s.HumanityScored && !s.HumanityNoPayload && s.HumanityScore >= 1 && s.HumanityScore < fail &&
-			!backgroundTabTells(s.HumanityTells)
+			!(uaClaimsMobile(s.UA) && zeroWindowOnlyTells(s.HumanityTells))
 	}},
 }
 
@@ -108,10 +110,10 @@ func resCSSAway(s *ChallengeSolve) bool {
 	return s.resCSSSureMiss && len(s.Res) == resKinds && s.Res[resCSS] == '-' && (s.Res[resBG] == '1' || s.Res[resFont] == '1')
 }
 
-// backgroundTabTells reports tells that name nothing but outer_zero and
-// no_input: what a page loaded in a background tab and verified with no
-// input reads like, person or bot.
-func backgroundTabTells(tells string) bool {
+// zeroWindowOnlyTells reports tells that name nothing but outer_zero and
+// no_input: a visible page that reported a 0x0 window (a hidden page sends
+// hid:1 and no window size instead) and no input.
+func zeroWindowOnlyTells(tells string) bool {
 	if tells == "" {
 		return false
 	}
@@ -123,17 +125,21 @@ func backgroundTabTells(tells string) bool {
 	return true
 }
 
-// wouldAskHSAdd reports whether a shadow-score member other than
-// px_load_nofetch and cv_nets_hi fired: the two read a population, not a
-// client. px_load_nofetch fires for every proxied visitor of a vhost whose
-// CDN caches the pixel (hsAddCounts leaves it out for Signal L too).
-// cv_nets_hi (one canvas render from many networks) is a popular device's
-// render: on 2026-12-03 it alone asked 3 539 of the 3 612 clients asked on
+// wouldAskHSAdd reports whether a shadow-score member fired other than
+// px_load_nofetch (every proxied visitor of a vhost whose CDN caches the
+// pixel; hsAddCounts leaves it out for Signal L too) and, on a phone or
+// tablet claim (mobile), cv_nets_hi. One canvas render from many networks
+// is a farm's proxy rotation on a desktop claim (4 290 farm rows and no
+// person at cv_nets 21+, 2026-11-29), but a popular phone model's render on
+// a phone: on 2026-12-03 it alone asked 3 539 of the 3 612 clients asked on
 // e-nautilia.gr, Greek mobile readers (OTE, Nova, Vodafone; 94 % phones,
-// iPhones too), in under four hours; 42 % of all asked there clicked. It stays on the solve line as a
-// reading, never a reason to ask.
-func wouldAskHSAdd(by string) bool {
-	return hsAddHasMemberExcept(by, hsAddPxNoFetch, hsAddCVNetsHi)
+// iPhones too), in under four hours; 42 % of all asked there clicked. On a
+// phone it stays on the solve line as a reading only.
+func wouldAskHSAdd(by string, mobile bool) bool {
+	if mobile {
+		return hsAddHasMemberExcept(by, hsAddPxNoFetch, hsAddCVNetsHi)
+	}
+	return hsAddHasMemberExcept(by, hsAddPxNoFetch)
 }
 
 // wouldAskCtx is the vhost-level context (ask_ctx=, render order), read at
