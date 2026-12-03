@@ -80,8 +80,9 @@ func confirmAskRequired(s ChallengeSolve) bool {
 		s.WouldAsk != "" && !s.WouldAskKeyOnly && askCtxQualifies(s.AskCtx)
 }
 
-// confirmAsked remembers the (ip, host) pairs a would_ask ask published on
-// the withheld stream, for one clearance lifetime, so the click that follows
+// confirmAsked remembers the (ip, host, PoW) of each would_ask ask that
+// reached the withheld stream's readers, for the confirm token's lifetime
+// (only that ask's own click can carry its token), so the click that follows
 // is not folded a second time by the per-solve evidence readers: the
 // challenge score would add the same PoW's delta twice (a person who
 // clicks on a farm-marked vhost, sharing the farm's fingerprint, could read
@@ -90,20 +91,25 @@ func confirmAskRequired(s ChallengeSolve) bool {
 // harmless). Full store: a pair not remembered is folded twice, as before.
 var confirmAsked = pairTTLStore[struct{}]{
 	m:          map[string]time.Time{},
-	ttl:        withheldDedupTTL,
+	ttl:        confirmTokenTTL + time.Minute,
 	maxKeys:    50000,
 	sweepEvery: 5 * time.Second,
 	fullMsg:    "[challenge] would_ask ask store full (%d): a click after an ask may be folded twice by the evidence readers",
 }
 
-func noteConfirmAsked(ip, host string) {
-	confirmAsked.put(challengeV2MarkKey(ip, host), struct{}{}, time.Now())
+func noteConfirmAsked(ip, host, powTok string) {
+	confirmAsked.put(confirmAskedKey(ip, host, powTok), struct{}{}, time.Now())
 }
 
-// confirmAskEchoed reports (and forgets) whether a would_ask ask for this
-// client and host was published on the withheld stream.
-func confirmAskEchoed(ip, host string) bool {
-	key := challengeV2MarkKey(ip, host)
+func confirmAskedKey(ip, host, powTok string) string {
+	return challengeV2MarkKey(ip, host) + "|" + powTok
+}
+
+// confirmAskEchoed reports (and forgets) whether the would_ask ask of this
+// PoW reached the withheld stream's readers. An ask the stream dropped (its
+// hourly dedup, no subscriber) is not remembered, so its click is folded.
+func confirmAskEchoed(ip, host, powTok string) bool {
+	key := confirmAskedKey(ip, host, powTok)
 	_, ok := confirmAsked.get(key, time.Now())
 	confirmAsked.delete(key)
 	return ok

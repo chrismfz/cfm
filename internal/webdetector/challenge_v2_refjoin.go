@@ -282,7 +282,8 @@ func refJoinNet(ip string) string {
 // writes the line when a fetch already seen completes the join.
 //
 // It reports whether the join completed now, from a fetch that came before
-// the verify (would_ask's res_join member); most of a farm's come a second
+// the verify, or the page already joined for this client within the window
+// (a retry after the ask) (would_ask's res_join member); most of a farm's come a second
 // after it, and those count for the vhost's join context.
 func (o *refJoinLedger) noteSolve(s *ChallengeSolve, sig *humanitySignals, passed bool, now time.Time) bool {
 	if !refJoinOn.Load() || s == nil || !resPageSigOK(s.pageSig) || s.Scope != "web" || s.IP == "" {

@@ -233,3 +233,26 @@ func TestAskEchoedSkipsPerSolveFolds(t *testing.T) {
 		t.Fatal("the control solve was not scored")
 	}
 }
+
+// Only the click of the same PoW is echoed, once; an ask the withheld
+// stream dropped is not remembered.
+func TestConfirmAskEchoedKeyedOnThePoW(t *testing.T) {
+	confirmAsked.resetForTest()
+	withheldOnce.resetForTest()
+	t.Cleanup(func() { confirmAsked.resetForTest(); withheldOnce.resetForTest(); ResetChallengeSolveSubscribers() })
+	noteConfirmAsked("203.0.113.5", "h.gr", "pow1")
+	if confirmAskEchoed("203.0.113.5", "h.gr", "pow2") {
+		t.Fatal("another PoW echoed")
+	}
+	if !confirmAskEchoed("203.0.113.5", "h.gr", "pow1") || confirmAskEchoed("203.0.113.5", "h.gr", "pow1") {
+		t.Fatal("the same PoW: not echoed once")
+	}
+	s := ChallengeSolve{IP: "203.0.113.6", Host: "h.gr"}
+	if publishChallengeWithheldEvent(s) {
+		t.Fatal("no subscriber: reported delivered")
+	}
+	SubscribeChallengeWithheldEvents(func(ChallengeSolve) {})
+	if !publishChallengeWithheldEvent(s) || publishChallengeWithheldEvent(s) {
+		t.Fatal("delivered once, then the hourly dedup")
+	}
+}

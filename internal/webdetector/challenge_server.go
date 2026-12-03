@@ -1386,7 +1386,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				// A would_ask ask already reached the evidence readers on
 				// the withheld stream; the click's solve must not fold the
 				// same PoW into them again (confirmAskEchoed).
-				solve.askEchoed = confirmAskEchoed(ipStr, host)
+				solve.askEchoed = confirmAskEchoed(ipStr, host, powTok)
 				// Shadow: the page re-posts only from the button's trusted
 				// click (Enter / Space on it included), always with
 				// X-CFM-Click, so a re-post without it is not the page.
@@ -1441,8 +1441,9 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				// asks are never clicked, and a detector that stopped
 				// hearing them would let its own farm mark, one of the
 				// contexts that asks, lapse.
-				publishChallengeWithheldEvent(solve)
-				noteConfirmAsked(ipStr, host)
+				if publishChallengeWithheldEvent(solve) {
+					noteConfirmAsked(ipStr, host, powTok)
+				}
 				setNoStore(w.Header())
 				w.Header().Set(confirmHeader, issueConfirmToken(ipStr, host, scope, powTok, verifyAt))
 				http.Error(w, "confirm", http.StatusForbidden)
