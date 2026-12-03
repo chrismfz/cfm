@@ -64,6 +64,10 @@ type Scanner struct {
 	// OpenDB opens a MySQL handle with read access to every account database
 	// (the daemon's root credentials). The scanner closes it.
 	OpenDB func(ctx context.Context) (*sql.DB, error)
+	// SessionInit, when set, runs first on the one connection every query
+	// uses (the endpoint makes it read-only). A dropped connection fails the
+	// remaining queries; it is never silently replaced by a fresh session.
+	SessionInit string
 	// CronDirs are searched for <user> (default RHEL then Debian spool).
 	CronDirs []string
 	// MinUID refuses system accounts (default 500; tests set 0).
@@ -138,6 +142,7 @@ type Symlink struct {
 type Crontab struct {
 	Path       string   `json:"path,omitempty"`
 	Found      bool     `json:"found"`
+	Error      string   `json:"error,omitempty"`
 	Lines      []string `json:"lines,omitempty"`
 	Suspicious []string `json:"suspicious,omitempty"`
 }

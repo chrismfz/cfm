@@ -20,23 +20,47 @@ import (
 )
 
 // accountForensicsScanner is a var so tests can point it at a fixture home.
-var accountForensicsScanner = &acctforensics.Scanner{OpenDB: openAccountForensicsDB}
+// Every query runs on one connection whose session is read-only: the scanner
+// only SELECTs, and the server then refuses a write even if a query were
+// ever wrong.
+var accountForensicsScanner = &acctforensics.Scanner{
+	OpenDB:      openAccountForensicsDB,
+	SessionInit: "SET SESSION TRANSACTION READ ONLY",
+}
 
-// openAccountForensicsDB opens the daemon's MySQL handle on ONE connection
-// whose session is read-only: the scanner only SELECTs, and the server then
-// refuses a write even if a query were ever wrong.
+// accountForensicsSlots bounds concurrent scans (each walks a whole home as
+// root): a retry storm or a node="all" fan-out gets 429, not N parallel walks.
+var accountForensicsSlots = make(chan struct{}, 2)
+
+// openAccountForensicsDB opens the daemon's MySQL handle within ctx. The
+// credential probe pings each source with its own 5 s timeout, which would
+// push a hung server past cfm-web's 20 s node_call; on ctx expiry the scan
+// goes on without the database and the late handle is closed when it lands.
 func openAccountForensicsDB(ctx context.Context) (*sql.DB, error) {
-	db, err := mysqlpkg.OpenAutoDB()
-	if err != nil {
-		return nil, err
+	type res struct {
+		db  *sql.DB
+		err error
 	}
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-	if _, err := db.ExecContext(ctx, "SET SESSION TRANSACTION READ ONLY"); err != nil {
-		db.Close()
-		return nil, err
+	ch := make(chan res, 1)
+	go func() {
+		db, err := mysqlpkg.OpenAutoDB()
+		ch <- res{db, err}
+	}()
+	select {
+	case r := <-ch:
+		if r.err != nil {
+			return nil, r.err
+		}
+		r.db.SetMaxOpenConns(1)
+		return r.db, nil
+	case <-ctx.Done():
+		go func() {
+			if r := <-ch; r.db != nil {
+				r.db.Close()
+			}
+		}()
+		return nil, ctx.Err()
 	}
-	return db, nil
 }
 
 func handleSystemAccountForensics(w http.ResponseWriter, r *http.Request) {
@@ -48,6 +72,15 @@ func handleSystemAccountForensics(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "method not allowed"})
+		return
+	}
+	select {
+	case accountForensicsSlots <- struct{}{}:
+		defer func() { <-accountForensicsSlots }()
+	default:
+		w.Header().Set("Retry-After", "15")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "account forensics: scans already running on this node, retry shortly"})
 		return
 	}
 	q := r.URL.Query()

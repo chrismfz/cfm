@@ -57,8 +57,14 @@ The plan has three phases; only the first is built.
   8 characters on old accounts) and `DB_HOST` is local. The identifiers are
   checked against `^[A-Za-z0-9_]{1,64}$` before they go into SQL.
 - **The database session is read-only** (`SET SESSION TRANSACTION READ
-  ONLY` on a single connection), on the credentials the MySQL governor
-  auto-detects (`/root/.my.cnf`, the governor cnf, DirectAdmin's conf).
+  ONLY`), and every query runs on that one connection: a dropped connection
+  fails the remaining queries instead of being replaced by a fresh,
+  writable session. Credentials are the ones the MySQL governor auto-detects
+  (`/root/.my.cnf`, the governor cnf, DirectAdmin's conf); the open is bounded
+  by the scan's 4 s database budget.
+- **At most two scans run at once per node**; a third gets `429` with
+  `Retry-After` (a retry storm or a fan-out must not start parallel root
+  walks).
 - **Unknown is not clean.** The walk is bounded (12 s, 400k entries) under
   cfm-web's 20 s `node_call` timeout; a cut-short scan sets `truncated` with a
   reason and leads `findings` with `scan_truncated`. A snippet store that
@@ -91,9 +97,11 @@ The report also carries, per install, the PHP changed under `wp-content`
 counted per plugin/theme (`recent_php_by_component`), so "the plugin that
 changed yesterday" stands out from a routine update.
 
-Account-wide: `symlink_out_of_home` (high), `htaccess_changed` (medium), and
+Account-wide: `symlink_out_of_home` (high), `htaccess_changed` (medium),
 `cron_suspicious` (medium: fetch-and-run, base64 decode, `/tmp`, `/dev/shm`,
-`perl -e`, `python -c`, `php -r`, `nohup`).
+`perl -e`, `python -c`, `php -r`, `nohup`), `crontab_unreadable` (medium: the
+crontab exists but could not be read, so the cron check did not run), and
+`scan_incomplete` (info: read errors during the walk; see `errors`).
 
 "Changed in the window" is mtime OR ctime: an attacker resets mtime, not
 ctime. The cost: a restore (JetBackup), a fixperms or a chown also sets
@@ -113,6 +121,9 @@ One list, in `internal/acctforensics/walk.go`; add a name with its source.
 | `sag.php`, `sh.php` | anywhere | rigel cleanup (2026-11-17) |
 
 ## Not covered (yet)
+
+Next steps, in order, are in `docs/ROADMAP.md` §9e.
+
 
 - WordPress only. Joomla, a bare PHP site or a non-WP directory is checked
   only for incident names, symlinks and `.htaccess` (the 2026-11-17 `ini.php` LFI

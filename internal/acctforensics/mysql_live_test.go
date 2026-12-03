@@ -53,27 +53,27 @@ INSERT INTO wp_snippets VALUES (1,'Login helper','add_action("init", function(){
 
 	f.wpInstall("public_html", "6.5.2", "acme_wp")
 	s := f.scanner(os.Getuid())
-	s.OpenDB = func(ctx context.Context) (*sql.DB, error) {
-		db, err := sql.Open("mysql", dsn)
-		if err != nil {
-			return nil, err
-		}
-		db.SetMaxOpenConns(1)
-		db.SetMaxIdleConns(1)
-		if _, err := db.ExecContext(ctx, "SET SESSION TRANSACTION READ ONLY"); err != nil {
-			db.Close()
-			return nil, err
-		}
-		// The session the scanner gets refuses writes.
-		if _, err := db.ExecContext(ctx, "START TRANSACTION"); err == nil {
-			_, werr := db.ExecContext(ctx, "UPDATE acme_wp.wp_users SET user_email='x' WHERE ID=1")
-			_, _ = db.ExecContext(ctx, "ROLLBACK")
-			if werr == nil {
-				t.Error("a write succeeded on the read-only session")
-			}
-		}
-		return db, nil
+	s.SessionInit = "SET SESSION TRANSACTION READ ONLY"
+	s.OpenDB = func(ctx context.Context) (*sql.DB, error) { return sql.Open("mysql", dsn) }
+
+	// The session the scanner sets up refuses writes.
+	ro, err := sql.Open("mysql", dsn)
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer ro.Close()
+	conn, err := ro.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(context.Background(), s.SessionInit); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(context.Background(), "UPDATE acme_wp.wp_users SET user_email='x' WHERE ID=1"); err == nil {
+		t.Error("a write succeeded on the read-only session")
+	}
+	conn.Close()
+
 	r, err := s.Scan(context.Background(), Options{User: "acme"})
 	if err != nil {
 		t.Fatal(err)

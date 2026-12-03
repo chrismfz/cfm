@@ -4,7 +4,9 @@ package acctforensics
 // the scan collected.
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -24,8 +26,12 @@ func (s *Scanner) readCrontab(name string, rep *Report) *Crontab {
 	for _, d := range dirs {
 		p := filepath.Join(d, name)
 		b, _, err := readSmall(p, 64<<10)
-		if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
 			continue
+		}
+		if err != nil {
+			// Not "no crontab": the persistence check did not run.
+			return &Crontab{Path: p, Error: err.Error()}
 		}
 		c := &Crontab{Path: p, Found: true, Lines: []string{}, Suspicious: []string{}}
 		for _, ln := range strings.Split(string(b), "\n") {
@@ -101,6 +107,12 @@ func addFileFindings(rep *Report) {
 	}
 	for _, h := range rep.HtaccessChanged {
 		add("medium", "htaccess_changed", "", "%s changed in the window", h.Path)
+	}
+	if rep.Crontab != nil && rep.Crontab.Error != "" {
+		add("medium", "crontab_unreadable", "", "%s: %s (the cron check did not run)", rep.Crontab.Path, rep.Crontab.Error)
+	}
+	if len(rep.Errors) > 0 {
+		add("info", "scan_incomplete", "", "%d read error(s) during the scan (see errors); what they hid is unknown, not clean", len(rep.Errors))
 	}
 	if rep.Crontab != nil {
 		for _, l := range rep.Crontab.Suspicious {

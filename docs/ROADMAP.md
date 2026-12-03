@@ -344,6 +344,28 @@ Measuring: **`docs/proxy-performance.md`**; sslcollector: `docs/ssl-collector.md
   staleness check. The release cost itself is handled by the post-ingest
   collect (cfm#1767).
 
+## 9e. Account incident response (`account_forensics` and after)
+
+Phase 1, the read-only triage, is built (`docs/account-forensics.md`, which
+also holds the phase plan). Order follows the fleet: 85–90 % of sites are
+WordPress, so WordPress depth comes before other stacks.
+
+- **Core and plugin checksums against wp.org** — [next]. The strongest
+  "was this file changed" signal for WordPress; needs outbound HTTPS from
+  each node and a per-version cache.
+- **Multisite** — [idea]. Read every site's `wp_N_` tables, not only the
+  main site's.
+- **Phase 2: incidents in cfm-web** — [track]. Indicators, nodes and
+  accounts hit, a watch window that re-runs the triage (replaces the
+  per-node `ir-watch.sh`), a fleet sweep for one indicator.
+- **Phase 3: `cfm ir` cleanup CLI** — [track]. Quarantine with a manifest,
+  database dump first, admin removal, password/session/salt reset; every
+  action writes its rollback and its OPS.md entry. Operator-run; the node
+  MCP stays read-only.
+- **Other stacks (Joomla, bare PHP) and DirectAdmin** — [idea]. Low share of
+  the fleet; today they get the name, symlink, `.htaccess` and crontab
+  checks only.
+
 ## 10. PHP runtime defense (CFM-managed Snuffleupagus)
 
 Design: `docs/roadmaps/php-runtime-defense.md`. CFM renders Snuffleupagus

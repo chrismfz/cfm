@@ -127,6 +127,19 @@ func (s *Scanner) scanDatabases(ctx context.Context, rep *Report) {
 		return
 	}
 	defer db.Close()
+	conn, err := db.Conn(dctx)
+	if err == nil && s.SessionInit != "" {
+		if _, err = conn.ExecContext(dctx, s.SessionInit); err != nil {
+			conn.Close()
+		}
+	}
+	if err != nil {
+		for _, in := range todo {
+			in.DB = &DBReport{Skipped: "database session failed: " + err.Error()}
+		}
+		return
+	}
+	defer conn.Close()
 	for _, in := range todo {
 		if dctx.Err() != nil {
 			in.DB = &DBReport{Skipped: "database time budget spent"}
@@ -136,8 +149,13 @@ func (s *Scanner) scanDatabases(ctx context.Context, rep *Report) {
 			}
 			continue
 		}
-		in.DB = readInstallDB(dctx, db, in.Config.DBName, in.Config.TablePrefix, rep.Since)
+		in.DB = readInstallDB(dctx, conn, in.Config.DBName, in.Config.TablePrefix, rep.Since)
 	}
+}
+
+// querier is a *sql.Conn in the scan (one session) and a *sql.DB in tests.
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
 type tbl struct{ db, prefix string }
@@ -146,7 +164,7 @@ func (t tbl) name(suffix string) string {
 	return fmt.Sprintf("`%s`.`%s%s`", t.db, t.prefix, suffix)
 }
 
-func readInstallDB(ctx context.Context, db *sql.DB, dbName, prefix string, since time.Time) *DBReport {
+func readInstallDB(ctx context.Context, db querier, dbName, prefix string, since time.Time) *DBReport {
 	r := &DBReport{Admins: []Admin{}, DuplicateLogins: []string{}, ActivePlugins: []string{}}
 	t := tbl{dbName, prefix}
 	fail := func(what string, err error) {
@@ -250,7 +268,7 @@ func readInstallDB(ctx context.Context, db *sql.DB, dbName, prefix string, since
 	return r
 }
 
-func query(ctx context.Context, db *sql.DB, each func(*sql.Rows) error, q string, args ...any) error {
+func query(ctx context.Context, db querier, each func(*sql.Rows) error, q string, args ...any) error {
 	qctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 	rows, err := db.QueryContext(qctx, q, args...)
@@ -268,7 +286,7 @@ func query(ctx context.Context, db *sql.DB, each func(*sql.Rows) error, q string
 
 // readSnippets returns nil when the store is absent (a plugin that was never
 // installed has no table); any other failure is reported in Error.
-func readSnippets(ctx context.Context, db *sql.DB, q string) *SnippetReport {
+func readSnippets(ctx context.Context, db querier, q string) *SnippetReport {
 	rep := &SnippetReport{Suspicious: []Snippet{}}
 	err := query(ctx, db, func(rows *sql.Rows) error {
 		var sn Snippet

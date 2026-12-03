@@ -457,3 +457,70 @@ func TestSnippetStoreFailureIsNotClean(t *testing.T) {
 		t.Fatalf("a failed read must say so: %+v", r)
 	}
 }
+
+func TestScan_TruncatedKeepsNewest50(t *testing.T) {
+	f := newFixture(t)
+	f.wpInstall("public_html", "6.5.2", "acme_wp")
+	for i := 0; i < 80; i++ {
+		rel := filepath.Join("public_html", "wp-content", "plugins", "a", strconv.Itoa(i)+".php")
+		f.write(rel, "<?php")
+		f.recent(rel)
+	}
+	for i := 0; i < 20; i++ {
+		f.write(filepath.Join("public_html", "wp-content", "uploads", strconv.Itoa(i)+".jpg"), "x")
+	}
+	full, err := f.scanner(os.Getuid()).Scan(context.Background(), Options{User: "acme"})
+	if err != nil || full.Truncated {
+		t.Fatalf("full scan: %v %v", err, full.TruncatedReason)
+	}
+	s := f.scanner(os.Getuid())
+	s.MaxEntries = full.EntriesVisited - 5 // stops in uploads, after the plugins
+	r, err := s.Scan(context.Background(), Options{User: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := r.Installs[0]
+	if !r.Truncated || in.RecentPHPCount != 80 || len(in.RecentPHP) != 50 {
+		t.Fatalf("truncated=%v count=%d len=%d, want true 80 50", r.Truncated, in.RecentPHPCount, len(in.RecentPHP))
+	}
+}
+
+func TestScan_CrontabUnreadableIsNotAbsent(t *testing.T) {
+	f := newFixture(t)
+	if err := os.MkdirAll(filepath.Join(f.root, "cron", "acme"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r, err := f.scanner(os.Getuid()).Scan(context.Background(), Options{User: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Crontab.Found || r.Crontab.Error == "" || !hasFinding(r, "crontab_unreadable", "did not run") {
+		t.Fatalf("crontab = %+v", r.Crontab)
+	}
+	f2 := newFixture(t)
+	r, _ = f2.scanner(os.Getuid()).Scan(context.Background(), Options{User: "acme"})
+	if r.Crontab.Found || r.Crontab.Error != "" || hasFinding(r, "crontab_unreadable", "") {
+		t.Fatalf("absent crontab: %+v", r.Crontab)
+	}
+}
+
+func TestReadConfig_SkipsCommentedDefines(t *testing.T) {
+	f := newFixture(t)
+	f.write("public_html/wp-includes/version.php", "<?php $wp_version = '6.6';")
+	f.write("public_html/wp-config.php", `<?php
+// define('DB_NAME', 'acme_old');
+# define('DB_NAME', 'acme_hash');
+/* define('DB_NAME', 'acme_block');
+   $table_prefix = 'old_'; */
+define('DB_NAME', 'acme_wp'); // live
+define('DB_NAME', 'acme_second'); // PHP ignores a redefinition
+$table_prefix = 'wp_';
+`)
+	r, err := f.scanner(os.Getuid()).Scan(context.Background(), Options{User: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := r.Installs[0].Config; c.DBName != "acme_wp" || c.TablePrefix != "wp_" {
+		t.Fatalf("config = %+v", c)
+	}
+}

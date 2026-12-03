@@ -257,6 +257,25 @@ var (
 	prefixRe    = regexp.MustCompile(`\$table_prefix\s*=\s*['"]([^'"]{0,64})['"]`)
 )
 
+var blockCommentRe = regexp.MustCompile(`(?s)/\*.*?\*/`)
+
+// stripPHPComments drops /* */ blocks and whole-line // and # comments, so a
+// commented-out define() from an old migration is not read. A trailing
+// comment after code stays (cutting at // would cut URLs in strings).
+func stripPHPComments(b []byte) []byte {
+	b = blockCommentRe.ReplaceAll(b, nil)
+	lines := strings.Split(string(b), "\n")
+	out := lines[:0]
+	for _, ln := range lines {
+		t := strings.TrimSpace(ln)
+		if strings.HasPrefix(t, "//") || strings.HasPrefix(t, "#") {
+			continue
+		}
+		out = append(out, ln)
+	}
+	return []byte(strings.Join(out, "\n"))
+}
+
 // readSmall reads a regular file without following a symlink, at most max
 // bytes, and returns its owner uid.
 func readSmall(path string, max int64) ([]byte, int, error) {
@@ -285,6 +304,11 @@ func (w *walker) scanInstall(in *Install) {
 	in.MuPlugins, in.PHPInUploads, in.ZeroBytePHP = []FileInfo{}, []FileInfo{}, []FileInfo{}
 	in.PHPInCacheIOC, in.IOCHits, in.CoreChanged, in.RecentPHP = []FileInfo{}, []IOCHit{}, []FileInfo{}, []FileInfo{}
 	in.RecentPHPByComponent = map[string]int{}
+	// Newest 50 on every return path, a truncated walk included.
+	defer func() {
+		sort.Slice(in.RecentPHP, func(i, j int) bool { return newest(in.RecentPHP[i]).After(newest(in.RecentPHP[j])) })
+		in.RecentPHP = capN(in.RecentPHP, 50)
+	}()
 
 	// The install root's own files (not subdirectories: those are other
 	// sites or discovered separately).
@@ -306,8 +330,6 @@ func (w *walker) scanInstall(in *Install) {
 			return
 		}
 	}
-	sort.Slice(in.RecentPHP, func(i, j int) bool { return newest(in.RecentPHP[i]).After(newest(in.RecentPHP[j])) })
-	in.RecentPHP = capN(in.RecentPHP, 50)
 }
 
 func newest(f FileInfo) time.Time {
@@ -347,12 +369,18 @@ func (w *walker) readConfig(dir string) *WPConfig {
 		c.Error = "not owned by the account; not used"
 		return c
 	}
+	b = stripPHPComments(b)
+	// PHP keeps the first define() of a constant, so the first live one wins.
 	for _, m := range defineRe.FindAllSubmatch(b, -1) {
 		switch string(m[1]) {
 		case "DB_NAME":
-			c.DBName = string(m[2])
+			if c.DBName == "" {
+				c.DBName = string(m[2])
+			}
 		case "DB_HOST":
-			c.DBHost = string(m[2])
+			if c.DBHost == "" {
+				c.DBHost = string(m[2])
+			}
 		}
 	}
 	if m := prefixRe.FindSubmatch(b); m != nil {

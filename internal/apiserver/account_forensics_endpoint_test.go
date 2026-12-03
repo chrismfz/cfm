@@ -72,3 +72,19 @@ func TestAccountForensicsEndpoint(t *testing.T) {
 		t.Error("account data must not be cached")
 	}
 }
+
+func TestAccountForensicsEndpoint_ConcurrencyCap(t *testing.T) {
+	_, h := newSystemStatusTestServer(t)
+	for i := 0; i < cap(accountForensicsSlots); i++ {
+		accountForensicsSlots <- struct{}{}
+	}
+	t.Cleanup(func() {
+		for i := 0; i < cap(accountForensicsSlots); i++ {
+			<-accountForensicsSlots
+		}
+	})
+	rr := doSystemStatusReq(h, http.MethodGet, "/api/v1/system/account-forensics?user=acme", "admin-secret", false)
+	if rr.Code != http.StatusTooManyRequests || rr.Header().Get("Retry-After") == "" {
+		t.Fatalf("status=%d retry-after=%q", rr.Code, rr.Header().Get("Retry-After"))
+	}
+}
