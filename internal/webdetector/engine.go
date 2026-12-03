@@ -276,10 +276,14 @@ type bucketSW struct {
 	ipsChalRule map[string]map[int]int // ip -> ruleIndex -> count
 
 	// Lightweight per-IP counters for challenge thresholds
-	ips4xx    map[string]int
-	ips5xx    map[string]int
-	ipsPOST   map[string]int
-	ipsNoUA   map[string]int
+	ips4xx  map[string]int
+	ips5xx  map[string]int
+	ipsPOST map[string]int
+	ipsNoUA map[string]int
+	// ipsHTTP10 feeds CHALLENGE_HTTP10, but nothing has ever written it, so
+	// that rule has never fired (found 2026-12-04). Filling it would turn on
+	// a live per-IP challenge at the shipped CHALLENGE_HTTP10_MIN = 1 on
+	// every node; the vhost_profile line's h10= measures it first.
 	ipsHTTP10 map[string]int
 	// ipsChalExempt: requests the per-IP challenge triggers leave out of the
 	// IP's total (isWooAdminAPIPath), so they set no rate or ratio either.
@@ -296,8 +300,17 @@ type bucketSW struct {
 	ipUniqHosts map[string]map[uint64]struct{} // ip -> set(hash(host))
 
 	uas   map[string]int
-	refs  map[string]int
+	refs  map[string]int // capped at maxRefsPerBucket distinct (refsOtherKey past it)
 	paths map[string]int
+
+	// vhost_profile readings (abuse_shadow_vhost_profile_short.go), plain
+	// counters on every request: dynamic requests (static assets excluded),
+	// those with no Referer, those over HTTP/1.x, and requests over HTTP/1.0
+	// whose UA claims a browser (Mozilla/, not a bot UA).
+	cDyn        int
+	cDynDirect  int
+	cDynH1      int
+	cH10Browser int
 
 	// Facet (Signal F) accounting, maintained ONLY when the abuse-shadow facet
 	// signal is enabled, over ONE consistent universe: dynamic requests with
@@ -2047,10 +2060,29 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		b.refs = make(map[string]int)
 	}
 	ref := rec.Ref
-	if ref == "" || ref == "-" {
+	direct := ref == "" || ref == "-"
+	if direct {
 		ref = "(direct)"
 	}
+	// The Referer is the client's to choose: a cap keeps a bucket's map
+	// bounded under unique referers.
+	if _, ok := b.refs[ref]; !ok && len(b.refs) >= maxRefsPerBucket {
+		ref = refsOtherKey
+	}
 	b.refs[ref]++
+
+	if !isStaticAssetPath(p) {
+		b.cDyn++
+		if direct {
+			b.cDynDirect++
+		}
+		if strings.HasPrefix(rec.Proto, "http/1.") {
+			b.cDynH1++
+		}
+	}
+	if rec.Proto == "http/1.0" && strings.Contains(rec.UA, "Mozilla/") && !isBotUA(rec.UA) {
+		b.cH10Browser++
+	}
 
 	if b.paths == nil {
 		b.paths = make(map[string]int)

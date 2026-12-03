@@ -104,3 +104,83 @@ func TestVhostProfileEmitSelection(t *testing.T) {
 		}
 	}
 }
+
+// The short-window readings from real ingests.
+func TestVhostProfileShortFields(t *testing.T) {
+	e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute,
+		AbuseShadow: true, AbuseShadowRateOutlier: true})
+	now := float64(time.Now().Unix())
+	const host = "news.example.gr"
+	in := func(ip, uri, ua, proto, ref, method string, i int) {
+		e.ingest(LogRec{TS: now + float64(i)*0.01, IP: ip, Host: host, Method: method, URI: uri, Proto: proto,
+			UA: ua, Ref: ref, Status: 200, Upstream: true, UpstreamName: "cfm_apache", URT: 0.5, RT: 0.5}, "raw")
+	}
+	const chrome = "Mozilla/5.0 (Windows NT 10.0) Chrome/131.0"
+	// A reader: 2 pages over h2 with a Referer, and their assets.
+	for i := 0; i < 2; i++ {
+		in("10.0.0.1", "/news/"+fmt.Sprint(i), chrome, "http/2.0", "https://news.example.gr/", "get", i)
+		in("10.0.0.1", "/style.css", chrome, "http/2.0", "https://news.example.gr/", "get", i)
+		in("10.0.0.1", "/app.js", chrome, "http/2.0", "https://news.example.gr/", "get", i)
+	}
+	in("10.0.0.1", "/news/2", chrome, "http/2.0", "", "get", 3)
+	// Four farm addresses in one /24: 4 pages each, HTTP/1.1, no Referer, no assets.
+	for k := 1; k <= 4; k++ {
+		for i := 0; i < 4; i++ {
+			in(fmt.Sprintf("192.0.2.%d", k), "/news/"+fmt.Sprint(i), chrome, "http/1.1", "-", "get", 10+i)
+		}
+	}
+	in("198.51.100.7", "/", chrome, "http/1.0", "", "head", 20)
+
+	v := e.vhostProfileShorts([]string{host})[host]
+	got := e.vhostProfileShortFields(v, "-")
+	// 24 requests: 4 assets, 20 dynamic (3 reader pages, 16 farm, 1 HEAD).
+	for _, want := range []string{
+		" ua_top=100 ", " net_top=67 ", " asn_top=- dcr=- ",
+		" noev=80/5 ", // 5 clients with 3+ pages, the 4 farm addresses fetched nothing
+		" direct=90 ", " head=4 ", " h1=85 ", " h10=1 ",
+		" origin_nh=-",
+	} {
+		if !strings.Contains(got+" ", want) {
+			t.Fatalf("missing %q in %q", want, got)
+		}
+	}
+	if !strings.Contains(got, " origin_s=6.0 ") { // 24 × 0.5 s over 2 minutes
+		t.Fatalf("origin_s: %q", got)
+	}
+	if none := e.vhostProfileShortFields(nil, "-"); !strings.Contains(none, " ua_top=- ") || !strings.Contains(none, " noev=- ") {
+		t.Fatalf("no window: %q", none)
+	}
+}
+
+// The Referer map of a bucket stays bounded.
+func TestRefsCapped(t *testing.T) {
+	e := NewEngine(Config{Every: time.Minute, Window: 2 * time.Minute})
+	now := float64(time.Now().Unix())
+	for i := 0; i < maxRefsPerBucket+50; i++ {
+		e.ingest(LogRec{TS: now, IP: "192.0.2.1", Host: "r.gr", Method: "get", URI: "/", Status: 200,
+			Ref: fmt.Sprintf("https://spam%d.example/", i)}, "raw")
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	b := e.hosts["r.gr"].buckets[0]
+	if len(b.refs) != maxRefsPerBucket+1 || b.refs[refsOtherKey] != 50 {
+		t.Fatalf("refs: %d keys, other %d", len(b.refs), b.refs[refsOtherKey])
+	}
+}
+
+// origin_nh: the share of a vhost's origin time on clients not labelled human.
+func TestVhostProfileOriginNH(t *testing.T) {
+	prev := trafficMix
+	trafficMix = newTrafficMixStore()
+	t.Cleanup(func() { trafficMix = prev })
+	now := time.Now()
+	obs := func(ip, ua string, urt float64) {
+		trafficMix.observe(LogRec{TS: float64(now.Unix()), IP: ip, Host: "mix.gr", Method: "get", URI: "/p", Status: 200,
+			UA: ua, Upstream: true, UpstreamName: "cfm_apache", URT: urt, RT: urt}, "mix.gr", NormalizeUA(ua), now)
+	}
+	obs("66.249.66.1", "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", 3)
+	obs("10.0.0.1", "Mozilla/5.0 (Windows NT 10.0) Chrome/131.0", 1)
+	if got := vhostProfileOriginNH(now)["mix.gr"]; got != "75" {
+		t.Fatalf("origin_nh %q", got)
+	}
+}

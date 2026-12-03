@@ -38,6 +38,7 @@ import (
 //	clients resolvers          distinct clients with a clearance now in the 10-minute window, and those with 3+
 //	                           (what the re_solve ledger holds: low past its caps, 2 048 per vhost, 50 000 in all)
 //	ask_clk                    the would_ask asks' clicked share (challenge_confirm_ask_clk.go)
+//	ua_top … origin_nh         the short-window readings (abuse_shadow_vhost_profile_short.go)
 //
 // Log only; gated on ABUSE_SHADOW like the other vhost signals.
 const (
@@ -93,8 +94,21 @@ func (e *Engine) emitAbuseShadowVhostProfile(now time.Time) {
 	if len(rows) > vhostProfileMaxLines {
 		rows = rows[:vhostProfileMaxLines]
 	}
+	if len(rows) == 0 {
+		return
+	}
+	hosts := make([]string, len(rows))
+	for i := range rows {
+		hosts[i] = rows[i].Host
+	}
+	shorts := e.vhostProfileShorts(hosts)
+	originNH := vhostProfileOriginNH(now)
 	for _, row := range rows {
-		vhostProfileLog(e.vhostProfileLine(row.Host, row, now))
+		onh := originNH[row.Host]
+		if onh == "" {
+			onh = "-"
+		}
+		vhostProfileLog(e.vhostProfileLine(row.Host, row, now) + e.vhostProfileShortFields(shorts[row.Host], onh))
 	}
 }
 

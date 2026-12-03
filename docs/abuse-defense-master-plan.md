@@ -1280,7 +1280,9 @@ everyone.
       cookies pay one click: accepted.
 - [ ] **V1 — Which unarmed vhosts an automatic challenge should reach**
       (operator, 2026-12-04). Shadow: `signal=vhost_profile` (built), the
-      readings of every vhost with 50+ addresses side by side. From its
+      readings of every vhost with 50+ addresses side by side; with the
+      short-window concentration, client-shape, Referer, HTTP-version and
+      origin-cost readings since 2026-12-04 (built). From its
       reads: the combination that separates readers, crawlers and farms,
       then a `would_arm` rule in shadow, then arming.
 - [ ] **Decide S5 after the read**: `CHALLENGE_V2_CONFIRM=auto` (the

@@ -1978,8 +1978,28 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       mark 0/1, then the rate-outlier, facet and cost badges, `-` when not
       firing), `clients resolvers` (clients with a clearance now in the
       10-minute window and those with 3+, as the re_solve ledger holds
-      them: low past its caps, 2 048 per vhost and 50 000 in all) and
-      `ask_clk`. Why:
+      them: low past its caps, 2 048 per vhost and 50 000 in all),
+      `ask_clk`, then the short-window readings
+      (`abuse_shadow_vhost_profile_short.go`, over WINDOW, 2 minutes by
+      default): `ua_top` and `net_top` (the busiest UA string's and /24
+      (/48) network's share of the requests), `asn_top=AS<n>:<pct>` and
+      `dcr` (the busiest ASN's and the datacenter ASNs' share, over the
+      200 busiest addresses, so a lower bound; `dcr` counts verified
+      crawlers too, unlike Signal H), `noev=<pct>/<n>` (of the clients
+      with 3+ dynamic requests, the share that fetched no static asset;
+      `-` without Signal C's per-IP maps or where under 10 % of the
+      vhost's requests are static), `direct` (dynamic requests with no
+      Referer), `head` (HEAD requests), `h1` (dynamic requests over
+      HTTP/1.x: 100 behind a CDN, so against the vhost's own baseline),
+      `h10` (HTTP/1.0 requests with a browser UA, a count), `origin_s`
+      (origin seconds per minute) and `origin_nh` (the share of the last
+      10 minutes' origin time the traffic mix labels crawler, bot or
+      automation). `-` is "not measured", never a zero; none convicts
+      alone (a news site's readers come from a few mobile ASNs, apps send
+      no Referer, a returning visitor has the assets cached). `h10` is
+      there first because `CHALLENGE_HTTP10` has never fired: its per-IP
+      counter is never written, and filling it would turn the shipped
+      `CHALLENGE_HTTP10_MIN = 1` live on every node. Why:
       at 00:15 on 2026-12-04 the busiest UNARMED vhosts sat at score
       0.4–0.6 with 90–120 addresses (one at 63 % datacenter) while the armed
       ones held readers, AI crawlers and a farm; a read needs them side by
