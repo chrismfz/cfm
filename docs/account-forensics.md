@@ -194,10 +194,13 @@ can reset its mtime; it cannot keep the release's md5.
   `wp-includes/` is `core_tree_not_compared` (medium: its files are hidden
   from the check). In those two trees, which hold the release's files and
   nothing else, a `.htaccess`, `.user.ini` or `php.ini` the release lacks
-  is `core_tree_config` (medium: it can make a file run as PHP or prepend
-  one; cPanel's Directory Privacy writes a `.htaccess` too), and a name
+  is `core_extra_config` (medium: it can make a file run as PHP or prepend
+  one; cPanel's Directory Privacy writes a `.htaccess` too), a `.js` is
+  `core_extra_js` (medium: it runs in visitors' browsers), and a name
   with a PHP extension anywhere (`a.php.png`, which Apache's `AddHandler`
-  runs) or any symlink the release does not have is `core_extra_php`. A
+  runs) or any symlink the release does not have is `core_extra_php`. The
+  same holds in a compared plugin or bundled theme (`plugin_extra_config`,
+  `plugin_extra_js`, ...). A
   directory standing where the release has a file (`wp-login.php/`, whose
   `index.php` a web server serves) is `core_modified`. Discovery also finds an install whose `wp-includes`, or
   `wp-includes/version.php`, is a symlink (a `wp-load.php` or
@@ -223,18 +226,21 @@ can reset its mtime; it cannot keep the release's md5.
   A directory with no PHP file at its root (a symlinked one counts as PHP)
   is not loaded as a plugin, but its files are still served: one named
   after a wordpress.org plugin is `plugin_unknown_version` (medium; a known
-  plugin with its main file renamed); an empty one is skipped. A `wp-content` or `wp-content/plugins`
+  plugin with its main file renamed); an empty one is listed in
+  `plugins_unverified` and never asked about. A `wp-content` or `wp-content/plugins`
   that is a symlink or not a directory is `plugins_dir_not_compared`
   (medium: every plugin under it is hidden).
 - **Bundled themes**: the core set lists the themes the release bundles
   (`wp-content/themes/twentytwentyfour/`, ...). Such a theme directory
-  whose `style.css` is the release's is compared against those files:
-  `theme_modified` / `theme_extra_php` (high), `theme_modified_other`
-  (info), `theme_hidden` / `theme_missing` as for core. One updated since
-  (its `style.css` differs: wordpress.org publishes no checksums for a
-  theme's own releases) is `themes_unverified` (info, with the reason); a
-  symlinked one, or a `style.css` that is a symlink or not a file, is
-  `theme_not_compared` (medium). A bundled theme the site removed is not
+  is compared against those files: `theme_modified` / `theme_extra_php`
+  (high), `theme_modified_other` (info), `theme_hidden` / `theme_missing`
+  as for core. When its `style.css` is not the release's (changed,
+  deleted, a symlink: an update since the release, or a dodge;
+  wordpress.org publishes no checksums for a theme's own releases) it is
+  compared all the same, and code that differs or is not in the release is
+  `theme_unknown_version` (medium, not high: an update reads the same);
+  with no code changed it is `themes_unverified` (info). A symlinked theme
+  directory is `theme_not_compared` (medium). A bundled theme the site removed is not
   mentioned. Other themes are not compared.
 - **Severity rules** (whatever the account can do to keep code out of the
   compare is never info). They close the class, not each way into it:
@@ -261,8 +267,11 @@ can reset its mtime; it cannot keep the release's md5.
   Info is left for what is not the account's doing: a premium or custom
   plugin wordpress.org does not know, plugins not asked for
   (`plugins=false`), a node without a source or without outbound access.
-- Findings: `core_modified` (high: a php/js file differs, or a symlink
-  stands where the release has a file), `core_extra_php` (high: PHP in
+- Code, for every set: php and js, a `block.json` (WordPress requires its
+  `render` file and loads its scripts), and in a bundled theme its block
+  templates (`.html`, which can carry a script).
+- Findings: `core_modified` (high: a code file differs, or a symlink or a
+  directory stands where the release has a file), `core_extra_php` (high: PHP in
   `wp-admin/` or `wp-includes/` the release lacks), `core_root_extra_php`
   (medium: PHP at the install root other than `wp-config.php`; another app
   or a dropper; a PHP-named symlink the release does not have is an extra
@@ -274,7 +283,8 @@ can reset its mtime; it cannot keep the release's md5.
   release file could not be compared: a padded implant over 8 MB must not
   read clean, and a release file wordpress.org lists with no usable md5;
   info otherwise), `*_hidden` (medium, rule 2), `*_missing` (info: release
-  files absent from a directory that was listed).
+  files absent from a directory that was listed), `*_extra_config` /
+  `*_extra_js` (medium), the `theme_*` kinds of the bundled themes above.
 - Extra PHP that is not reported as an implant (listed apart):
   - `*_extra_stub` (info): no PHP code at all (comments only, or at most 256 bytes
     of plain text with no `<`: "Silence is golden", All-in-One WP
@@ -341,6 +351,11 @@ Next steps, in order, are in `docs/ROADMAP.md` §9e.
   it). DirectAdmin is not tested.
 - Themes other than the ones the release bundles, and a bundled theme
   updated since the release: wordpress.org publishes no theme checksums.
+- Server configuration outside the compared trees: a `.htaccess` /
+  `.user.ini` / `php.ini` at the install root or above it
+  (`auto_prepend_file`, `AddHandler`), and CGI scripts (`.cgi`, `.pl`):
+  they are not release files. `account_forensics` reads the `.htaccess`
+  files; a prepend in a `.user.ini` is not read yet.
 - A filesystem that serves the daemon (root) other bytes than PHP (a FUSE
   mount the account runs, which sees each caller's uid): the check reads
   what root is given. A FUSE mount in the home is itself the finding to

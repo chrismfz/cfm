@@ -165,6 +165,15 @@ type SetCheck struct {
 	// wp-admin/ or wp-includes/ (can make a file run as PHP, or prepend
 	// one; also what cPanel's Directory Privacy writes).
 	ExtraConfig []string `json:"extra_config,omitempty"`
+	// ExtraJS: .js files the release does not have (core: in the two
+	// trees only); they run in visitors' browsers.
+	ExtraJS      []string `json:"extra_js,omitempty"`
+	ExtraJSCount int      `json:"extra_js_count,omitempty"`
+	// theme: a bundled theme's set, whose block templates (.html) are code.
+	theme bool
+	// notBundled: a theme whose style.css is not the release's (why); its
+	// files are compared all the same.
+	notBundled string
 	// OldFiles: extra core PHP files a past release shipped (listed in the
 	// verified update-core.php) and not changed since the install's
 	// version.php, which an update failed to delete. A newer one is an
@@ -234,6 +243,15 @@ var (
 // codeFile: a change here runs (or is served as script) on the site.
 func codeFile(name string) bool {
 	return isPHP(name) || strings.EqualFold(filepath.Ext(name), ".js")
+}
+
+// code: a file of this set that runs or makes code run: php/js, a
+// block.json (its "render" is required, its scripts loaded), a theme's
+// block template (.html, which can hold a script).
+func (sc *SetCheck) code(rel string) bool {
+	name := filepath.Base(rel)
+	return codeFile(name) || strings.EqualFold(name, "block.json") ||
+		(sc.theme && strings.EqualFold(filepath.Ext(name), ".html"))
 }
 
 // Checksums checks the account's WordPress installs against wordpress.org.
@@ -595,21 +613,20 @@ func (c *checker) themes(ifd int, path string, ic *InstallChecksums) {
 			tc.Unverified, tc.flag = rel+" is "+what, "theme_not_compared"
 			continue
 		}
+		// The bundled copy has a set; one updated since has none
+		// (wordpress.org publishes no theme checksums), but a changed or
+		// deleted style.css must not hide the rest: compared all the same.
+		notBundled := ""
 		b, _, err := readFileAt(ifd, rel+"/style.css", 1<<20)
 		switch {
 		case errors.Is(err, unix.ENOENT):
-			tc.Unverified = "no style.css (not a theme WordPress lists)"
-			continue
+			notBundled = "no style.css"
 		case err != nil:
-			// A style.css that is a symlink or a directory is the account's
-			// doing: the copy's version is not known.
-			tc.Unverified, tc.flag = "style.css not readable ("+err.Error()+")", "theme_not_compared"
-			continue
-		}
-		sum := md5.Sum(b)
-		if !slices.Contains(sums["style.css"], hex.EncodeToString(sum[:])) {
-			tc.Unverified = "not the version this release bundles (updated since, or its style.css changed; wordpress.org publishes no theme checksums)"
-			continue
+			notBundled = "style.css not readable (" + err.Error() + ")"
+		default:
+			if sum := md5.Sum(b); !slices.Contains(sums["style.css"], hex.EncodeToString(sum[:])) {
+				notBundled = "style.css is not the bundled one (updated since, or changed)"
+			}
 		}
 		fd, err := openBeneath(ifd, rel)
 		if err != nil {
@@ -618,6 +635,7 @@ func (c *checker) themes(ifd int, path string, ic *InstallChecksums) {
 		}
 		sc := newSetCheck()
 		sc.Source = "WordPress " + ic.WPVersion + " (bundled " + name + ")"
+		sc.theme, sc.notBundled = true, notBundled
 		seen := map[string]bool{}
 		c.compare(sc, fd, path+"/"+rel, "", sums, seen, true, func(string) bool { return true })
 		sc.complete = !c.w.stop
@@ -987,8 +1005,16 @@ func (c *checker) compare(sc *SetCheck, fd int, path, base string, sums map[stri
 		// wp-admin/ and wp-includes/ hold the release's files and nothing
 		// else: what can make a file run there is reported whatever its
 		// extension (the release ships none of these).
-		coreTree := sc.core && !known && (strings.HasPrefix(rel, "wp-admin/") || strings.HasPrefix(rel, "wp-includes/"))
+		// (A plugin's or a bundled theme's directory too: what is not the
+		// release's there is the account's.)
+		coreTree := !known && (!sc.core || strings.HasPrefix(rel, "wp-admin/") || strings.HasPrefix(rel, "wp-includes/"))
 		switch {
+		case coreTree && e.isReg() && strings.EqualFold(filepath.Ext(e.name), ".js"):
+			sc.ExtraJSCount++
+			if len(sc.ExtraJS) < listCap {
+				sc.ExtraJS = append(sc.ExtraJS, rel)
+			}
+			return false
 		case coreTree && execConfig(e.name):
 			sc.ExtraConfig = append(sc.ExtraConfig, rel)
 			return false
@@ -1096,7 +1122,7 @@ func (sc *SetCheck) countMissing(sums map[string][]string, seen map[string]bool,
 		switch {
 		case under == "":
 			sc.Missing++
-		case codeFile(k):
+		case sc.code(k):
 			hidden = append(hidden, k+" under "+under)
 		}
 	}
@@ -1107,7 +1133,7 @@ func (sc *SetCheck) countMissing(sums map[string][]string, seen map[string]bool,
 
 func (c *checker) notHashed(sc *SetCheck, rel, name string, err error) {
 	sc.NotHashedCount++
-	if codeFile(name) {
+	if sc.code(rel) {
 		sc.notHashedCode++
 	}
 	if len(sc.NotHashed) < listCap {
@@ -1356,7 +1382,7 @@ func (c *checker) oldFiles(ifd int, sums map[string][]string) map[string]bool {
 }
 
 func (c *checker) modified(sc *SetCheck, rel, name string) {
-	if codeFile(name) {
+	if sc.code(name) {
 		sc.ModifiedCount++
 		if len(sc.Modified) < listCap {
 			sc.Modified = append(sc.Modified, rel)
@@ -1494,6 +1520,12 @@ func setFindings(add func(sev, kind, install, format string, a ...any), p, kind,
 		}
 		add(sev, kind+"_not_hashed", p, "%s%d release file(s) not compared, %d of them code (see not_hashed; first: %s)", label, sc.NotHashedCount, sc.notHashedCode, sc.NotHashed[0])
 	}
+	if len(sc.ExtraConfig) > 0 {
+		add("medium", kind+"_extra_config", p, "%s%d .htaccess / .user.ini / php.ini the release does not have (it can make a file run as PHP or prepend one; cPanel's Directory Privacy writes a .htaccess too: look at it): %s", label, len(sc.ExtraConfig), strings.Join(capN(sc.ExtraConfig, 20), ", "))
+	}
+	if sc.ExtraJSCount > 0 {
+		add("medium", kind+"_extra_js", p, "%s%d .js file(s) the release does not have (they run in visitors' browsers; a build step may write some: look at them; first: %s)", label, sc.ExtraJSCount, sc.ExtraJS[0])
+	}
 	if sc.HiddenCount > 0 {
 		add("medium", kind+"_hidden", p, "%s%d release code file(s) not compared: a directory of the release is a symlink or was not walked, and what stands there may run (first: %s)", label, sc.HiddenCount, sc.Hidden[0])
 	}
@@ -1548,9 +1580,6 @@ func addChecksumFindings(rep *ChecksumReport) {
 			if c.ExtraPHPCount > 0 {
 				add("high", "core_extra_php", p, "%d PHP file(s) in wp-admin/ or wp-includes/ that %s does not have (first: %s)", c.ExtraPHPCount, c.Source, c.ExtraPHP[0])
 			}
-			if len(c.ExtraConfig) > 0 {
-				add("medium", "core_tree_config", p, "%d .htaccess / .user.ini / php.ini in wp-admin/ or wp-includes/, which the release does not have (it can make a file run as PHP or prepend one; cPanel's Directory Privacy writes a .htaccess too: look at it): %s", len(c.ExtraConfig), strings.Join(capN(c.ExtraConfig, 20), ", "))
-			}
 			if c.ExtraPHPRootCount > 0 {
 				add("medium", "core_root_extra_php", p, "%d PHP file(s) at the install root that are not WordPress's (another app, or a dropper; first: %s)", c.ExtraPHPRootCount, c.ExtraPHPRoot[0])
 			}
@@ -1596,6 +1625,16 @@ func addChecksumFindings(rep *ChecksumReport) {
 				if !tc.cut {
 					themesUnverified = append(themesUnverified, tc.Name+": "+tc.Unverified)
 				}
+				continue
+			}
+			if tc.notBundled != "" {
+				// Not the bundled version: what differs may be an update.
+				if n := tc.ModifiedCount + tc.ExtraPHPCount; n > 0 {
+					add("medium", "theme_unknown_version", p, "bundled theme %s: %s, and %d code file(s) differ from %s or are not in it (first: %s): an update since the release reads the same, a changed style.css hides an implant the same way: look at it", tc.Name, tc.notBundled, n, tc.Source, first(append(append([]string{}, tc.Modified...), tc.ExtraPHP...)))
+				} else {
+					themesUnverified = append(themesUnverified, tc.Name+": "+tc.notBundled+", no code differs")
+				}
+				setFindings(add, p, "theme", "bundled theme "+tc.Name+": ", &tc.SetCheck)
 				continue
 			}
 			if tc.ModifiedCount > 0 {

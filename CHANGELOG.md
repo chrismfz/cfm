@@ -37,8 +37,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `wp-includes` or `wp-includes/version.php` is a symlink are now found
   (by `account_forensics` too). The themes the release bundles are
   compared too (when still the bundled version), and in wp-admin/wp-includes
-  a `.htaccess` / `.user.ini` (medium), an `a.php.png` or any symlink
-  (high) are reported. Directory guards and
+  and in a compared plugin or theme, a `.htaccess` / `.user.ini` /
+  `php.ini` or an added `.js` (medium), an `a.php.png` or any symlink
+  (high) are reported; a `block.json` and a bundled theme's templates
+  count as code. Directory guards and
   Wordfence's `wordfence-waf.php` loader are listed as info, files an
   update left behind as medium, never as implants. Needs outbound HTTPS from the node to
   `api.wordpress.org` and `downloads.wordpress.org` (without it the check
