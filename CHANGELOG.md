@@ -20,6 +20,23 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **MCP `account_forensics`: read-only compromise triage of one cPanel
+  account** (`GET /api/v1/system/account-forensics?user=&days=`, admin
+  only). Per WordPress install: administrators straight from the database
+  with flags (no email, duplicate login, a role WordPress did not write,
+  registered in the window, application password), active plugins, WPCode /
+  Code Snippets entries that use eval-style calls, mu-plugins, PHP in
+  uploads, empty PHP files, the fleet's incident names (wp-file-manager,
+  wp-helper-*, ea_*.php, ...), and PHP changed in the window. Account-wide:
+  symlinks out of the home, changed .htaccess, the crontab. It never runs
+  PHP, never follows a symlink (each directory is opened relative to its
+  parent, so a swap during the scan cannot redirect it), never writes, and
+  reads a database only when cPanel lists it as the account's, on a
+  read-only session with a per-statement time limit. A wp-config.php with
+  competing literals (a decoy) and a database with no siteurl are findings,
+  not a clean result. Reaches cfm-web's `node_call` with no change there.
+  See `docs/account-forensics.md`.
 ### Changed
 - **The notifier's delivery journal (`/var/lib/cfm/notify.log.jsonl`) keeps 7
   days by default instead of 30.** It is only the per-channel delivery record

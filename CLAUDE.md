@@ -944,6 +944,7 @@ cPanel — every rule here exists because of that. Design + as-built:
 | Edge IPv6 listen (on by default since IPv6 /64 grouping, `EDGE_LISTEN_V6 = off` the kill switch; generated listen files turned on by `render`, re-checked before every edge start) | `docs/edge-ipv6.md` (operator runbook, why and gotchas at the top) |
 | ClamAV upload scanning (scope, inline mode, signature excludes) | `docs/clamav.md` |
 | Backup check (JetBackup / Virtualmin / Proxmox → detection_history) | `docs/backup-check.md` |
+| Account forensics (one cPanel account's WordPress compromise triage, MCP `account_forensics`; read-only phase of the account IR plan) | `docs/account-forensics.md` |
 | Mail abuse findings (hacked site / contact form, mailbox spike, hijacked mailbox → detection_history) | `docs/mail-abuse.md` |
 | Alert log (every notifier event + its delivery outcome → `/var/lib/cfm/alerts.db`, `/api/v1/alerts`, cfm-admin Alerts, MCP `alerts`) | `docs/alerts.md` |
 | Site Cache (per-vhost edge caching): design + as-built / operating it | `docs/site-cache-design.md` · `docs/site-cache-runbook.md` |

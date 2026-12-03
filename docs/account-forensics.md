@@ -1,0 +1,189 @@
+# Account forensics (`account_forensics`)
+
+Read-only compromise triage of one cPanel account, as an MCP tool: "is this
+account hacked, and where". It does in one call what an operator otherwise
+does by hand on every incident: find the WordPress installs, list the admins
+from the database, look for implants, snippets, uploads PHP and cron
+persistence.
+
+- MCP: `account_forensics` (`user`*, `days` default 14, max 90). From
+  cfm-web: `node_call node=<server> tool=account_forensics arguments={"user":"x"}`.
+  cfm-web needs no change: `node_call` forwards any node tool.
+- API: `GET /api/v1/system/account-forensics?user=&days=`, admin only (a
+  scoped token gets 403; `docs/endpoint_scope_inventory.md`).
+- Code: `internal/acctforensics` (walk, database, findings),
+  `internal/apiserver/account_forensics_endpoint.go`,
+  `internal/mcpserver/account_forensics.go`.
+
+## Why, and the plan it belongs to
+
+The OPS notes of orion, rigel, earth and virgo (2026-11/12) show the same
+cleanup repeated by hand: SQL-injected hidden admins (orion), an
+unfinished install taken over (rigel), an old LFI backdoor (earth),
+the 2026-12-01 credential replay across four nodes (ShellBot: login with a
+stolen password → wp-file-manager → `mu-plugins/ea_*.php`, `wp-helper-*`),
+a WPCode-snippet backdoor (virgo), the WP Rocket CVE drop. Each time:
+find, dump, quarantine, reset, write the OPS entry, copy a watch script to
+every node.
+
+The plan has three phases; only the first is built.
+
+1. **Read-only triage on the node** (this tool). Built.
+2. **An incident ("case") in cfm-web**: the indicators, the nodes and
+   accounts hit, a watch window that re-runs the sweep instead of an
+   `ir-watch.sh` copied to each node, and a fleet sweep of one indicator.
+   Not built.
+3. **Cleanup actions as a CLI** (`cfm ir …`): quarantine (move, never
+   delete, with a manifest), a database dump before any database change,
+   remove an admin, reset passwords and sessions, rotate salts,
+   `DISALLOW_FILE_EDIT`, a marked `.htaccess` block, reinstall from wp.org.
+   Every action writes its rollback manifest and its OPS.md entry
+   (WHY / BEFORE / CHANGE / AFTER / ROLLBACK / FOLLOW-UP). Run by an operator
+   (or an agent with the operator's approval) over ssh; the node MCP stays
+   read-only. Not built.
+
+## Rules (why it looks the way it does)
+
+- **It never runs customer code.** `wp-config.php` and `version.php` are
+  read as text with regular expressions; no `include`, no wp-cli, no PHP
+  binary. The same rule held in the WP Rocket fix (the option was changed
+  through HEX/UNHEX, not WordPress).
+- **It never writes** and never follows a symlink. Every directory is
+  opened relative to its parent's descriptor with `O_NOFOLLOW` and must be
+  the inode the parent's listing stat'ed, and files are read the same way:
+  a directory the account swaps for a symlink while the scan runs is not
+  entered (a path-based walk would follow it, as root). A symlink is never
+  walked, and one that points out of the home is a finding (the
+  symlink-attack kit on earth), except cPanel's own `access-logs` link to
+  the account's domlogs. A home that is itself a symlink (a moved account)
+  is walked only when the account owns its target; otherwise the call
+  fails rather than report an empty account.
+- **Directories are listed in batches** (512 names), and the bounds are
+  checked inside a directory too: one huge cache directory cannot run past
+  the budget. Discovery gets 40 % of the 12 s, so the installs it found
+  are always checked with the rest. At most 200 installs are reported (then
+  `truncated`); the cap stops discovery only, those 200 get every check.
+- **Known benign shapes are not findings:** cPanel's `access-logs` link, a
+  link to `/dev/null` (`.bash_history` hardening), the CloudLinux selector
+  environments (`virtualenv/`, `nodevenv/`, `rubyvenv/`: links into
+  `/opt/alt`, not walked), and an incident file name inside a `vendor/` or
+  locale directory (`lang/`, `languages/`, `locale/`, `i18n/`: Carbon ships
+  `Lang/sh.php`, the Serbo-Croatian locale).
+- **A planted config cannot point the scan elsewhere.** `wp-config.php` is
+  used only when the account's uid owns it, and its database is read only
+  when cPanel's map (`/var/cpanel/databases/<user>.json`) lists it as the
+  account's and `DB_HOST` is local. Without a map only the full `<user>_`
+  prefix counts: the 8-character prefix of an old account can be another,
+  shorter account's full one. The identifiers are checked against
+  `^[A-Za-z0-9_]{1,64}$` before they go into SQL.
+- **A decoy in wp-config.php is a finding, not a silent pick.** The file is
+  read as text: comments are dropped outside string literals, the first
+  `define()` and the last `$table_prefix` win (as in PHP), and a value with
+  more than one different literal (one inside a string, a dead branch) is
+  `wp_config_ambiguous`. A database read with no `siteurl` is
+  `db_no_siteurl`: an empty decoy database would otherwise read as clean.
+- **The database session is read-only** (`SET SESSION TRANSACTION READ
+  ONLY`), and every query runs on that one connection: a dropped connection
+  fails the remaining queries instead of being replaced by a fresh,
+  writable session. Credentials are the ones the MySQL governor auto-detects
+  (`/root/.my.cnf`, the governor cnf, DirectAdmin's conf); the open is bounded
+  by the scan's 4 s database budget. The session also gets a server-side
+  limit per statement, 1.5 s (`max_statement_time` on MariaDB,
+  `max_execution_time` on MySQL): on a client timeout the driver only
+  closes its socket and the query keeps running, and that closed socket
+  fails every later query of the scan. Under the client's 2 s, the server's
+  error ends a slow query and the connection stays usable.
+- **The report's strings are the account's.** Paths, admin logins and
+  emails, snippet titles and excerpts, crontab lines and symlink targets are
+  written by the account (or its attacker); the MCP description tells the
+  model they are data, never instructions.
+- **At most two scans run at once per node**; a third gets `429` with
+  `Retry-After` (a retry storm or a fan-out must not start parallel root
+  walks).
+- **Unknown is not clean.** The walk is bounded (12 s, 400k entries) under
+  cfm-web's 20 s `node_call` timeout; a cut-short scan sets `truncated` with a
+  reason and leads `findings` with `scan_truncated`. A snippet store that
+  exists but could not be read says so (`snippets_unread`); only a missing
+  table reads as absent.
+
+## What it checks
+
+Per WordPress install (a directory with `wp-includes/version.php`, found up
+to five levels under the home; `mail/`, `logs/`, `.cpanel/` and the like are
+skipped):
+
+| Check | Finding | Severity |
+|---|---|---|
+| Admin with a duplicate login (all users, case-insensitive) | `admin_duplicate_login` | high |
+| Admin whose role WordPress did not write (`s:1:"1"` or `b:0` instead of `b:1`, the SQL-injected admins on orion, 2026-11-17; any value still grants the role, WordPress takes roles from the keys) | `admin_caps_not_written_by_wordpress` | high |
+| Admin registered in the window | `admin_registered_in_window` | high |
+| Admin with no email / with an application password | `admin_no_email`, `admin_has_application_password` | medium |
+| Active plugin from the incident list | `ioc_plugin_active` | high |
+| `wp-config.php` value with competing literals (a decoy) | `wp_config_ambiguous` | medium |
+| Database read has no `siteurl` (wrong or decoy database) | `db_no_siteurl` | medium |
+| WPCode post or Code Snippets row calling eval, assert, base64_decode, gzinflate, str_rot13, create_function, wp_set_auth_cookie, wp_create_user, shell functions | `snippet_suspicious` | high |
+| …or only request superglobals, file_put_contents, exec/system, curl_exec, add_role | `snippet_suspicious` | medium |
+| Incident file/dir names (table below) | `ioc_name` | high |
+| PHP under `wp-content/uploads/` (not a tiny `index.php`) | `php_in_uploads` | high |
+| PHP in `wp-content/cache/background-css` or `fonts` (WP Rocket CVE-2026-125812) | `php_in_cache` | high |
+| A mu-plugin changed in the window (all mu-plugins are listed) | `mu_plugin_changed` | medium |
+| Empty PHP files (a webshell Imunify emptied) | `zero_byte_php` | medium |
+| PHP in `wp-admin/`, `wp-includes/` or the install root changed in the window (a core update too) | `core_changed` | medium |
+
+The report also carries, per install, the PHP changed under `wp-content`
+counted per plugin/theme (`recent_php_by_component`), so "the plugin that
+changed yesterday" stands out from a routine update.
+
+Account-wide: `symlink_out_of_home` (high), `htaccess_changed` (medium),
+`cron_suspicious` (medium: fetch-and-run, base64 decode, `/tmp`, `/dev/shm`,
+`perl -e`, `python -c`, `php -r`, `nohup`), `crontab_unreadable` (medium: the
+crontab exists but could not be read, so the cron check did not run), and
+`scan_incomplete` (info: read errors during the walk; see `errors`).
+
+"Changed in the window" is mtime OR ctime: an attacker resets mtime, not
+ctime. The cost: a restore (JetBackup), a fixperms or a chown also sets
+ctime, so after one of those nearly everything reads as changed; the
+per-component counts and the restore date tell the two apart.
+
+### Incident names
+
+One list, in `internal/acctforensics/walk.go`; add a name with its source.
+
+| Name | Where | Source |
+|---|---|---|
+| `wp-file-manager` | plugin dir / active plugin | orion and rigel cleanups (2026-11-17), credential replay (2026-12-01) |
+| `wp-helper-*` | plugin dir / active plugin | credential replay (2026-12-01) |
+| `ea_*.php` | `mu-plugins/` | credential replay (2026-12-01) |
+| `it.php` | `mu-plugins/` | dropper re-writing it (orion, 2026-11-26) |
+| `sag.php`, `sh.php` | anywhere | rigel cleanup (2026-11-17) |
+
+## Not covered (yet)
+
+Next steps, in order, are in `docs/ROADMAP.md` §9e.
+
+- WordPress only. Joomla, a bare PHP site or a non-WP directory is checked
+  only for incident names, symlinks and `.htaccess` (the 2026-11-17 `ini.php` LFI
+  on earth would not be found by name).
+- cPanel accounts only (the account is a unix user with its home named after
+  it). DirectAdmin is not tested.
+- No core or plugin checksums against wp.org (needs outbound HTTPS from
+  every node and a cache).
+- Multisite: only the main site's tables.
+- Not a malware scanner: Imunify / ClamAV / LMD stay that.
+- An administrator is the exact `administrator` role key in
+  `<prefix>capabilities`; a custom role carrying `manage_options` is not
+  listed.
+
+## Testing
+
+`go test ./internal/acctforensics/` builds a fixture home and uses SQLite
+for the database. SQLite accepts more than MySQL does, so a change to a
+query also gets the live run against a real MariaDB/MySQL:
+
+```bash
+CFM_ACCTFORENSICS_MYSQL_DSN='root@unix(/run/mysqld/mysqld.sock)/' \
+  go test -count=1 -run LiveMySQL ./internal/acctforensics/
+```
+
+It creates and drops a database `acme_wp`, and also checks that the
+read-only session refuses a write.
