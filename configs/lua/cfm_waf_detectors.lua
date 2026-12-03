@@ -6411,14 +6411,16 @@ function _M.detect_cve_translatepress_id_lookup(method, args, body, headers, coo
   return nil
 end
 
--- Rule 10036 — CVE-2025-6389, Sneeit Framework (bundled with ThemeForest
+-- Rule 10036 — CVE-2025-6389 (and the same shape on the mega menu), Sneeit Framework (bundled with ThemeForest
 -- themes, e.g. Flat News) <= 8.3: unauthenticated RCE. Source: the CVE record
 -- (NVD) — sneeit_articles_pagination_callback() "accept[s] user input and
 -- then pass[es] that through call_user_func()" — plus the requests captured
 -- on our fleet (mars, 2026-11/12), which carry the callable in `callback` and
 -- its argument in `args`, on admin-ajax.php with action
 -- sneeit_articles_pagination or sneeit_compact_menu_mega_content (the second
--- is the same request shape on the mega-menu handler, seen in the wild).
+-- is the same request shape on the mega-menu handler, seen in the wild; the
+-- CVE record names only the pagination callback, so a MEGA_MENU hit carries
+-- no CVE id in its reason).
 --
 -- Keyed on the fields, not the path (a security plugin can rename
 -- admin-ajax.php): one of those actions AND a `callback` naming a function an
@@ -6447,22 +6449,22 @@ for name in ([[
   preg_replace preg_replace_callback register_shutdown_function
   register_tick_function set_error_handler set_exception_handler
   spl_autoload_register ob_start
-  file_put_contents file_get_contents fopen fwrite fputs readfile file
+  file_put_contents file_get_contents fopen fwrite fputs readfile
   show_source highlight_file copy rename unlink rmdir mkdir chmod chown
   symlink link touch tempnam move_uploaded_file glob scandir opendir
   parse_str extract putenv getenv ini_set ini_alter dl phpinfo
-  unserialize maybe_unserialize var_dump var_export print_r
+  unserialize maybe_unserialize
   mail wp_mail fsockopen pfsockopen stream_socket_client curl_exec
   wp_insert_user wp_create_user wp_update_user wp_set_password
   wp_set_current_user wp_set_auth_cookie wp_delete_user
-  get_option add_option update_option delete_option
+  add_option update_option delete_option
   add_site_option update_site_option delete_site_option
   add_user_meta update_user_meta get_users get_userdata get_user_by
   activate_plugin activate_plugins deactivate_plugins delete_plugins
   switch_theme download_url unzip_file media_sideload_image
   media_handle_sideload wp_delete_file wp_delete_attachment
-  do_action apply_filters do_shortcode wp_create_nonce
-  do_action_ref_array apply_filters_ref_array map_deep array_diff_ukey
+  wp_create_nonce
+  map_deep array_diff_ukey
   array_udiff preg_replace_callback_array mb_ereg_replace_callback
   header_register_callback session_set_save_handler error_log
   insert_with_markers load_template get_defined_constants get_defined_vars
@@ -6471,6 +6473,15 @@ for name in ([[
   add_existing_user_to_blog update_network_option add_network_option
   wp_insert_post wp_update_post wp_schedule_single_event wp_schedule_event
 ]]):gmatch("%S+") do SNEEIT_DANGEROUS[name] = true end
+-- Generic hook / render / dump functions a theme could plausibly pass as its
+-- own renderer: reported under a `_HOOK` tag the check site holds at logonly
+-- whatever the rule's mode, until a fleet read shows real traffic never
+-- sends them.
+local SNEEIT_GENERIC = {}
+for name in ([[
+  do_shortcode apply_filters do_action apply_filters_ref_array
+  do_action_ref_array get_option print_r var_dump var_export file
+]]):gmatch("%S+") do SNEEIT_GENERIC[name] = true end
 
 function _M.detect_cve_sneeit_callback(method, args, body, headers, _nab, get_fields)
   if not field_gate_open(method, args, body, headers, _nab, "sneeit_", true) then return nil end
@@ -6484,10 +6495,13 @@ function _M.detect_cve_sneeit_callback(method, args, body, headers, _nab, get_fi
   else
     return nil
   end
-  if any_value(f, "callback", function(v)
-    return SNEEIT_DANGEROUS[lower(v):gsub("^\\", "")] == true
-  end) then
+  -- PHP resolves a function name case-insensitively and drops one leading `\`.
+  local function fn(v) return (lower(v):gsub("^\\", "")) end
+  if any_value(f, "callback", function(v) return SNEEIT_DANGEROUS[fn(v)] == true end) then
     return tag
+  end
+  if any_value(f, "callback", function(v) return SNEEIT_GENERIC[fn(v)] == true end) then
+    return tag .. "_HOOK", true
   end
   return nil
 end

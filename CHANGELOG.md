@@ -26,9 +26,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `sneeit_compact_menu_mega_content` and a `callback` naming a dangerous
   PHP/WordPress function (`system`, `call_user_func`, `file_put_contents`,
   `wp_update_user`, `update_option`, …) is logged as
-  `WAF_CVE:CVE_2025_6389:SNEEIT:<PAGINATION|MEGA_MENU>`. Imunify360 blocked
-  ~400 of these on 6 nodes that CFM let through. Logonly burn-in first; a
-  later promotion to block arms the 6 h ban.
+  `WAF_CVE:CVE_2025_6389:SNEEIT:PAGINATION` or `WAF_CVE:SNEEIT:MEGA_MENU`
+  (the CVE record covers only the pagination handler). Generic hook/render
+  callbacks a theme might use itself (`do_shortcode`, `apply_filters`,
+  `get_option`, …) get a `_HOOK` tag that stays logonly. Imunify360 blocked
+  ~400 of these on 6 nodes; no CFM WAF rule recorded them as Sneeit.
+  Logonly burn-in first; a later promotion to block arms the 6 h ban.
 
 ### Changed
 - **`wp_checksums`: an updated bundled theme is compared against its own

@@ -74,7 +74,7 @@ local function clean(c, label)
 end
 
 local PAG = "WAF_CVE:CVE_2025_6389:SNEEIT:PAGINATION"
-local MEGA = "WAF_CVE:CVE_2025_6389:SNEEIT:MEGA_MENU"
+local MEGA = "WAF_CVE:SNEEIT:MEGA_MENU"  -- the CVE record covers only the pagination handler
 local ARGS = "args=%5B%7B%22ID%22%3A1%2C%22user_pass%22%3A%22x%22%7D%5D"
 
 -- ═══ Positives (rule at block so the action is unambiguous) ═════════════════
@@ -105,10 +105,21 @@ fires(post(AJAX, "", "action%00x=sneeit_articles_pagination&callback=passthru"),
 
 -- Review finds (bypasses of the first list): file write, option/meta writes, callback runners.
 for _, fn in ipairs({ "insert_with_markers", "error_log", "map_deep", "update_user_option",
-                      "do_action_ref_array", "load_template", "get_defined_constants" }) do
+                      "load_template", "get_defined_constants" }) do
   fires(post(AJAX, "", "action=sneeit_articles_pagination&callback=" .. fn .. "&args=x"),
         "callback=" .. fn, PAG)
 end
+
+-- Generic hook / render / dump callbacks a theme might pass itself: a `_HOOK`
+-- tag, held at logonly in code even with the rule at block.
+fires(post(AJAX, "", "action=sneeit_articles_pagination&callback=do_shortcode&args=x"),
+      "do_shortcode is a _HOOK, logonly at block", PAG .. "_HOOK", "logonly")
+fires(post(AJAX, "", "action=sneeit_compact_menu_mega_content&callback=Apply_Filters&args=x"),
+      "apply_filters (mixed case) on the mega menu is a _HOOK", MEGA .. "_HOOK", "logonly")
+fires(post(AJAX, "", "action=sneeit_articles_pagination&callback=do_action_ref_array&args=x"),
+      "do_action_ref_array is a _HOOK", PAG .. "_HOOK", "logonly")
+fires(post(AJAX, "", "action=sneeit_articles_pagination&callback=do_shortcode&callback=system"),
+      "a dangerous callback next to a generic one blocks", PAG)
 
 -- Promoted to block, a held TranslatePress decoy (10020: logged-in reset in
 -- preview) in the same request must not take the headline (and the ban) away.

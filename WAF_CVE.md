@@ -152,7 +152,7 @@ Every rule below ships at edge default **`block`** (Lua `CFG` and Go
 | 10033 | `rule_cve_php_multipart_desync` | CVE-2026-129289 (first leg) | PHP core | a multipart POST that leaves bytes PHP never reads (`GARBLED_STOP` / `BOUNDARY_TOO_LARGE` block; `GARBLED_STOP_SMALL` / `NO_BOUNDARY` stay logonly) | held (block since 2026-11-28) |
 | 10034 | `rule_cve_wp_rocket_beacon` | CVE-2026-125812 | WP Rocket < 3.24.2 | `POST` `action=rocket_beacon` (admin-ajax.php, any path) whose `results` JSON has a `preconnect_external_domain` entry that is not a bare origin (`NON_ORIGIN`), a `preload_fonts` entry naming fonts.googleapis.com as PHP stores it (`PRELOAD_FONTS`), or a cut body that is not a real beacon's shape (`OVERSIZE`) | **held** (for good) |
 | 10035 | `rule_cve_wp_rocket_beacon_unseen` | CVE-2026-125812 | WP Rocket | beacon JSON the edge could not decode (`UNPARSED`), or a body cut inside `results` (`OVERSIZE_RESULTS`) | **logonly** |
-| 10036 | `rule_cve_sneeit_callback` | CVE-2025-6389 | Sneeit Framework (WP) | `action=sneeit_articles_pagination` (`PAGINATION`) or `sneeit_compact_menu_mega_content` (`MEGA_MENU`) with a `callback` naming a dangerous PHP/WordPress function (query or body) | **logonly** (burn-in) |
+| 10036 | `rule_cve_sneeit_callback` | CVE-2025-6389 (`PAGINATION` only; `MEGA_MENU` carries none) | Sneeit Framework (WP) | `action=sneeit_articles_pagination` (`PAGINATION`) or `sneeit_compact_menu_mega_content` (`MEGA_MENU`) with a `callback` naming a dangerous PHP/WordPress function (query or body) | **logonly** (burn-in) |
 
 Lua tests: `scripts/tests/cfm_waf_cve_<slug>_test.lua` per product (plus
 `*_e2e_test.lua` for 10021/10022, 10024, 10027/10028, 10030). 10023 is
@@ -474,13 +474,19 @@ tested in the `php_upload_progress` files, 10029 in
   callable in `callback`, its argument in `args`, on admin-ajax.php; a GET
   with `action=sneeit_compact_menu_mega_content&callback=wp_update_user`).
   Imunify360 blocked ~400 such requests on 6 nodes in the 2026-12 census
-  (its rule message names the CVE "before 8.8"; no primary source); CFM logged none. Keyed on
+  (its rule message gives the mega-menu leg another id, CVE-2026-106125,
+  "before 8.8"; no primary source, so a `MEGA_MENU` reason carries no CVE
+  id and alerts as plain `WAF/CVE`); no CFM WAF rule recorded them as
+  Sneeit (the census read `cfm.waf.log` only, not challenges or edge bans). Keyed on
   the fields (query, urlencoded, multipart; every value), not the path: one
   of the two actions AND a `callback` in a dangerous-function list (command
   and code execution, callback runners, file writes, user / option writes),
   case-folded and with one leading `\` dropped, as PHP resolves it.
   The check runs ahead of the held late group, so a held decoy in the same
-  request cannot take a block promotion's ban away. Residuals: a callable
+  request cannot take a block promotion's ban away. Generic hook / render /
+  dump callbacks a theme might pass itself (`do_shortcode`, `apply_filters`,
+  `do_action`, `get_option`, `print_r`, `var_dump`, `file`, …) report as
+  `<TAG>_HOOK`, held at logonly in code whatever the rule's mode. Residuals: a callable
   outside the list (it lists the review's bypass finds too: `error_log`,
   `insert_with_markers`, `map_deep`, `update_user_option`, …), a
   `Class::method` string or an array callable, and a `callback` past a body
