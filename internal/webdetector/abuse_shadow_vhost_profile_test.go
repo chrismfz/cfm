@@ -196,7 +196,8 @@ func TestVhostProfileOriginNH(t *testing.T) {
 func TestVhostProfileH10ThroughParser(t *testing.T) {
 	e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute})
 	ts := strconv.FormatInt(time.Now().Unix(), 10)
-	for _, ua := range []string{"Mozilla/5.0 (Windows NT 10.0) Chrome/131.0", "Googlebot/2.1"} {
+	for _, ua := range []string{"Mozilla/5.0 (Windows NT 10.0) Chrome/131.0",
+		"Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"} {
 		line := strings.Join([]string{ts, "192.0.2.5", "p.gr", "GET", "/", "HTTP/1.0", "200", "10", "0.1", "0.1", "-", ua}, "\t")
 		rec, ok := parseTSV(line)
 		if !ok {
@@ -205,6 +206,18 @@ func TestVhostProfileH10ThroughParser(t *testing.T) {
 		e.ingest(rec, line)
 	}
 	e.ingest(LogRec{TS: float64(time.Now().Unix()), IP: "192.0.2.6", Host: "np.gr", Method: "get", URI: "/", Status: 200}, "raw")
+	e.ingest(LogRec{TS: float64(time.Now().Unix()), IP: "192.0.2.7", Host: "np.gr", Method: "get", URI: "/", Proto: "-", Status: 400}, "raw")
+	// The HTTP/1.0 addresses a bucket keeps are capped.
+	for i := 0; i < maxH10IPsPerBucket+20; i++ {
+		e.ingest(LogRec{TS: float64(time.Now().Unix()), IP: fmt.Sprintf("10.1.%d.%d", i/256, i%256), Host: "cap.gr",
+			Method: "get", URI: "/", Proto: "http/1.0", Status: 200}, "raw")
+	}
+	e.mu.RLock()
+	capN := len(e.hosts["cap.gr"].buckets[len(e.hosts["cap.gr"].buckets)-1].ipsH10)
+	e.mu.RUnlock()
+	if capN > maxH10IPsPerBucket {
+		t.Fatalf("ipsH10 held %d", capN)
+	}
 	sh := e.vhostProfileShorts([]string{"p.gr", "np.gr"})
 	if got := e.vhostProfileShortFields(sh["p.gr"], "-"); !strings.Contains(got, " h1=100 h10=1/2/1 ") {
 		t.Fatalf("p.gr: %q", got)

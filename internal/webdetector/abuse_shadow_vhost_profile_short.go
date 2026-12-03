@@ -50,7 +50,8 @@ import (
 //
 // h1 and h10 read "-" when no log line carried the protocol. The WAF 403s the
 // edge reports outside its access log count in the request total and the
-// address maps, not in the dynamic, Referer, protocol or UA counts. "-" is
+// address maps, not in the method, dynamic, Referer, protocol or UA
+// counts (so head reads low under a WAF flood). "-" is
 // "not measured", never a zero. A single reading convicts nothing: a news
 // site's readers come from a few mobile ASNs, an app sends no Referer, a
 // returning visitor has the assets cached. They are read side by side to find

@@ -2078,22 +2078,27 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	}
 	b.refs[ref]++
 
+	// The edge writes "-" for a request line with no protocol: unknown, like "".
+	proto := rec.Proto
+	if proto == "-" {
+		proto = ""
+	}
 	if !isStaticAssetPath(p) {
 		b.cDyn++
 		if direct {
 			b.cDynDirect++
 		}
-		if rec.Proto != "" {
+		if proto != "" {
 			b.cDynProto++
-			if strings.HasPrefix(rec.Proto, "http/1.") {
+			if strings.HasPrefix(proto, "http/1.") {
 				b.cDynH1++
 			}
 		}
 	}
 	// The parsers lower-case the UA (parseTSV, the combined adapter).
-	if rec.Proto != "" {
+	if proto != "" {
 		b.cProto++
-		if rec.Proto == "http/1.0" {
+		if proto == "http/1.0" {
 			b.cH10++
 			if strings.Contains(rec.UA, "mozilla/") && !isBotUA(rec.UA) {
 				b.cH10Browser++
