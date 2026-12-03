@@ -244,3 +244,33 @@ func TestPathMatcherLinearFallback(t *testing.T) {
 		t.Fatal("the shipped list must fit the default cap")
 	}
 }
+
+// TestMalpathListCensusAdditions pins what the 2026-12 Imunify census lines
+// match and, as important, what they must not: a real plugin (Pods, whose
+// main file is init.php) or a near-miss directory.
+func TestMalpathListCensusAdditions(t *testing.T) {
+	mal, _ := realMalpathSubs(t)
+	m := newPathMatcher(mal)
+	for _, p := range []string{
+		"/config.php.txt", "/wp-config.php.txt",
+		"/wp-content/upgrade/min.php", "/wp-content/upgrade/wordpress-7.0.4/wp-login.php",
+		"/wp-content/plugins/pwnd/pwnd.php", "/wp-content/plugins/apikey/apikey.php.suspected",
+		"/wp-content/plugins/WordPressCore/", "/wp-content/plugins/ubh/",
+		"/wp-content/plugins/seoo/", "/wp-content/plugins/ph-file-manager/wp-file.php",
+		"/wp-content/plugins/root-file-manager/wp-file.php",
+	} {
+		if m.first(strings.ToLower(p)) < 0 {
+			t.Errorf("%s: want a malpath match", p)
+		}
+	}
+	for _, p := range []string{
+		"/wp-content/plugins/pods/init.php", "/wp-content/plugins/seoon/x.js",
+		"/wp-content/plugins/ubhx/", "/wp-content/upgrade-temp-backup/x",
+		"/wp-content/plugins/woocommerce/assets/js/frontend/cart.min.js",
+		"/wp-content/plugins/wordpress-seo/js/dist/x.js",
+	} {
+		if i := m.first(strings.ToLower(p)); i >= 0 {
+			t.Errorf("%s: must not match (matched %q)", p, mal[i])
+		}
+	}
+}

@@ -34,6 +34,43 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   solve line as readings. From this release on, such a phone solve writes
   no `would_ask=`: a drop in `would_ask` lines across the upgrade is this
   change, not the farm leaving.
+### Added
+- **WAF rule 10037 (logonly): Joomla! API access-check bypass,
+  CVE-2023-23752** (Joomla 4.0.0–4.2.7, CISA KEV). A `public` query
+  parameter on a request to `/api/index.php/` (the leak of
+  `configuration.php` and the user list) is logged as
+  `WAF_CVE:CVE_2023_23752:JOOMLA:INDEX`. The root `/api/v1/config|users`
+  form is logged as `…:SEF` and stays logonly even after a promotion.
+  Imunify blocked 57 of these on 3 nodes in the 2026-12 census.
+- **Malpath list: config source as text, the WordPress update dir, fake
+  plugins.** `/config.php.txt`, `/wp-config.php.txt`, `/wp-content/upgrade/`
+  and seven fake/backdoor plugin directories (`pwnd`, `apikey`,
+  `wordpresscore`, `ubh`, `seoo`, `ph-file-manager`, `root-file-manager`;
+  none exists on wordpress.org) now trip MALPATH / CHALLENGE_PATHS: about
+  500 such probes in the 2026-12 census that Imunify blocked and no CFM
+  rule recorded. `/etc/cfm/webdetector_malpaths.txt` is replaced on upgrade
+  only where it was never edited; an edited copy gets the new list as
+  `.dpkg-dist` / `.rpmnew` to merge by hand.
+- **WAF rule 10036 (logonly): Sneeit Framework RCE, CVE-2025-6389.** An
+  admin-ajax request with `action=sneeit_articles_pagination` or
+  `sneeit_compact_menu_mega_content` and a `callback` naming a dangerous
+  PHP/WordPress function (`system`, `call_user_func`, `file_put_contents`,
+  `wp_update_user`, `update_option`, …) is logged as
+  `WAF_CVE:CVE_2025_6389:SNEEIT:PAGINATION` or `WAF_CVE:SNEEIT:MEGA_MENU`
+  (the CVE record covers only the pagination handler). Generic hook/render
+  callbacks a theme might use itself (`do_shortcode`, `apply_filters`,
+  `get_option`, …) get a `_HOOK` tag that stays logonly. Imunify360 blocked
+  ~400 of these on 6 nodes; no CFM WAF rule recorded them as Sneeit.
+  Logonly burn-in first; a later promotion to block arms the 6 h ban.
+
+### Changed
+- **`wp_checksums`: an updated bundled theme is compared against its own
+  wordpress.org release** (the zip of the version its `style.css` names,
+  hashed once and cached), so a legitimately updated twentytwentyfour /
+  twentytwentyfive no longer reads medium `theme_unknown_version` on every
+  site; an implant in it reads high. Files up to 32 MB are hashed (was
+  8 MB: WordPress 7.1's 13 MB `worker.min.js` read `core_not_hashed`
+  medium on every 7.x install).
 
 ## 2026.12.03
 

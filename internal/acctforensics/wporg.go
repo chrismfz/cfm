@@ -6,8 +6,11 @@ package acctforensics
 // minutes after it).
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/md5"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,6 +38,9 @@ type WPOrgSource struct {
 	// point them at a local server).
 	CoreURL   string
 	PluginURL string
+	// ThemeURL defaults to wordpress.org's theme downloads (a zip per
+	// release: wordpress.org publishes no theme checksums).
+	ThemeURL string
 	// NoneTTL is how long "none published" is cached (default 1 h).
 	NoneTTL time.Duration
 	// InfoURL defaults to wordpress.org's plugin information API.
@@ -52,6 +58,11 @@ const (
 	defaultPluginURL = "https://downloads.wordpress.org/plugin-checksums/"
 	defaultInfoURL   = "https://api.wordpress.org/plugins/info/1.2/"
 	maxChecksumBody  = 16 << 20
+	defaultThemeURL  = "https://downloads.wordpress.org/theme/"
+	// maxThemeZip, maxThemeUnzipped bound one theme release (the bundled
+	// ones are a few MB; their fonts make the largest).
+	maxThemeZip      = 32 << 20
+	maxThemeUnzipped = 128 << 20
 )
 
 var md5HexRe = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
@@ -107,7 +118,7 @@ func (s *WPOrgSource) Core(ctx context.Context, version, locale string) (map[str
 		base = defaultCoreURL
 	}
 	u := base + "?" + url.Values{"version": {version}, "locale": {locale}}.Encode()
-	return s.cached(ctx, filepath.Join("core", locale, version+".json"), u, func(b []byte) (map[string][]string, error) {
+	return s.cached(ctx, filepath.Join("core", locale, version+".json"), u, maxChecksumBody, func(b []byte) (map[string][]string, error) {
 		var r struct {
 			Checksums json.RawMessage `json:"checksums"`
 		}
@@ -142,7 +153,7 @@ func (s *WPOrgSource) Plugin(ctx context.Context, slug, version string) (map[str
 		base = defaultPluginURL
 	}
 	u := base + url.PathEscape(slug) + "/" + url.PathEscape(version) + ".json"
-	return s.cached(ctx, filepath.Join("plugins", slug, version+".json"), u, func(b []byte) (map[string][]string, error) {
+	return s.cached(ctx, filepath.Join("plugins", slug, version+".json"), u, maxChecksumBody, func(b []byte) (map[string][]string, error) {
 		var r struct {
 			Files map[string]struct {
 				MD5 json.RawMessage `json:"md5"`
@@ -193,7 +204,7 @@ func (s *WPOrgSource) PluginKnown(ctx context.Context, slug string) (bool, error
 	for _, f := range []string{"sections", "description", "versions", "reviews", "screenshots", "banners", "contributors", "ratings"} {
 		q.Set("request[fields]["+f+"]", "0")
 	}
-	m, err := s.cached(ctx, filepath.Join("plugins", slug, "_known.json"), base+"?"+q.Encode(), func(b []byte) (map[string][]string, error) {
+	m, err := s.cached(ctx, filepath.Join("plugins", slug, "_known.json"), base+"?"+q.Encode(), maxChecksumBody, func(b []byte) (map[string][]string, error) {
 		var r struct {
 			Slug  string `json:"slug"`
 			Error string `json:"error"`
@@ -209,7 +220,58 @@ func (s *WPOrgSource) PluginKnown(ctx context.Context, slug string) (bool, error
 	return m != nil, err
 }
 
-func (s *WPOrgSource) cached(ctx context.Context, key, u string, parse func([]byte) (map[string][]string, error)) (map[string][]string, error) {
+// Theme implements ThemeSource: the md5 of every file of a theme release,
+// from its zip on downloads.wordpress.org (none: a 404).
+func (s *WPOrgSource) Theme(ctx context.Context, slug, version string) (map[string][]string, error) {
+	if !slugRe.MatchString(slug) || !versionRe.MatchString(version) {
+		return nil, fmt.Errorf("bad slug or version")
+	}
+	base := s.ThemeURL
+	if base == "" {
+		base = defaultThemeURL
+	}
+	u := base + url.PathEscape(slug+"."+version) + ".zip"
+	return s.cached(ctx, filepath.Join("themes", slug, version+".json"), u, maxThemeZip, func(b []byte) (map[string][]string, error) {
+		return themeZipSums(b, slug)
+	})
+}
+
+// themeZipSums hashes a theme zip's files under <slug>/, keyed by their
+// path in the theme.
+func themeZipSums(b []byte, slug string) (map[string][]string, error) {
+	zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]string{}
+	var total int64
+	for _, f := range zr.File {
+		rel, ok := strings.CutPrefix(f.Name, slug+"/")
+		if !ok || rel == "" || strings.HasSuffix(rel, "/") {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return nil, err
+		}
+		h := md5.New()
+		n, err := io.Copy(h, io.LimitReader(rc, maxThemeUnzipped-total+1))
+		rc.Close()
+		if err != nil {
+			return nil, err
+		}
+		if total += n; total > maxThemeUnzipped {
+			return nil, fmt.Errorf("theme zip larger than %d MB unpacked", maxThemeUnzipped>>20)
+		}
+		out[rel] = []string{hex.EncodeToString(h.Sum(nil))}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("theme zip holds no %s/ files", slug)
+	}
+	return out, nil
+}
+
+func (s *WPOrgSource) cached(ctx context.Context, key, u string, limit int64, parse func([]byte) (map[string][]string, error)) (map[string][]string, error) {
 	var path string
 	if s.CacheDir != "" {
 		path = filepath.Join(s.CacheDir, key)
@@ -220,7 +282,7 @@ func (s *WPOrgSource) cached(ctx context.Context, key, u string, parse func([]by
 			}
 		}
 	}
-	files, err := s.fetch(ctx, u, parse)
+	files, err := s.fetch(ctx, u, limit, parse)
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +294,7 @@ func (s *WPOrgSource) cached(ctx context.Context, key, u string, parse func([]by
 	return files, nil
 }
 
-func (s *WPOrgSource) fetch(ctx context.Context, u string, parse func([]byte) (map[string][]string, error)) (map[string][]string, error) {
+func (s *WPOrgSource) fetch(ctx context.Context, u string, limit int64, parse func([]byte) (map[string][]string, error)) (map[string][]string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
@@ -249,9 +311,12 @@ func (s *WPOrgSource) fetch(ctx context.Context, u string, parse func([]byte) (m
 	if resp.StatusCode != http.StatusOK {
 		return nil, &StatusError{Host: req.URL.Host, Code: resp.StatusCode}
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxChecksumBody))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return nil, err
+	}
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("%s: answer larger than %d MB", req.URL.Host, limit>>20)
 	}
 	files, err := parse(b)
 	if err != nil {

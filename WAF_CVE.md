@@ -36,7 +36,7 @@ keeps the rest.)
 - **Grouping:** `Group = id / 100`, and `wafRuleGroupNames[100] = "cve"`.
   `TestWAFRuleIDs_GroupingDigits` accepts ids in `10000–99999` **but also
   requires the group to be in `wafRuleGroupNames`, which only has `100`** — so
-  as the code stands only `10000–10099` pass. The next free id is `10036`; an
+  as the code stands only `10000–10099` pass. The next free id is `10038`; an
   id `>= 10100` needs a `wafRuleGroupNames` change first.
 - **`rule_log4shell` (id `328`)** predates the band, keeps its legacy id and
   also reports the `WAF_CVE` family (default `challenge_v2`, so its hits never
@@ -113,7 +113,7 @@ enforced or not). That is why 10021, 10024, 10027 and 10030 run first in
 ## 2. Rules in code
 
 Every rule below ships at edge default **`block`** (Lua `CFG` and Go
-`DefaultMode` agree), except the logonly 10035 (and the tags 10032 / 10033 force to logonly, named in their rows). "Armed" = the `WAF_CVE` default applies (6 h nft ban +
+`DefaultMode` agree), except the logonly 10035, 10036 and 10037 (and the tags 10032 / 10033 force to logonly, named in their rows). "Armed" = the `WAF_CVE` default applies (6 h nft ban +
 `WAF/CVE-…` alert); "held" = `HoldAutoblock` (403 only).
 
 | Id | `CFG` name | CVE(s) in the reason | Product | Keyed on | Autoblock |
@@ -152,6 +152,8 @@ Every rule below ships at edge default **`block`** (Lua `CFG` and Go
 | 10033 | `rule_cve_php_multipart_desync` | CVE-2026-129289 (first leg) | PHP core | a multipart POST that leaves bytes PHP never reads (`GARBLED_STOP` / `BOUNDARY_TOO_LARGE` block; `GARBLED_STOP_SMALL` / `NO_BOUNDARY` stay logonly) | held (block since 2026-11-28) |
 | 10034 | `rule_cve_wp_rocket_beacon` | CVE-2026-125812 | WP Rocket < 3.24.2 | `POST` `action=rocket_beacon` (admin-ajax.php, any path) whose `results` JSON has a `preconnect_external_domain` entry that is not a bare origin (`NON_ORIGIN`), a `preload_fonts` entry naming fonts.googleapis.com as PHP stores it (`PRELOAD_FONTS`), or a cut body that is not a real beacon's shape (`OVERSIZE`) | **held** (for good) |
 | 10035 | `rule_cve_wp_rocket_beacon_unseen` | CVE-2026-125812 | WP Rocket | beacon JSON the edge could not decode (`UNPARSED`), or a body cut inside `results` (`OVERSIZE_RESULTS`) | **logonly** |
+| 10036 | `rule_cve_sneeit_callback` | CVE-2025-6389 (`PAGINATION` only; `MEGA_MENU` carries none) | Sneeit Framework (WP) | `action=sneeit_articles_pagination` (`PAGINATION`) or `sneeit_compact_menu_mega_content` (`MEGA_MENU`) with a `callback` naming a dangerous PHP/WordPress function (query or body) | **logonly** (burn-in) |
+| 10037 | `rule_cve_joomla_api_public` | CVE-2023-23752 | Joomla! 4.0.0–4.2.7 (core) | a `public` query key (any value) on `/api/index.php/` (`INDEX`), or on a root `/api/v1/config/` / `/api/v1/users` path (`SEF`, logonly in code) | **logonly** (burn-in) |
 
 Lua tests: `scripts/tests/cfm_waf_cve_<slug>_test.lua` per product (plus
 `*_e2e_test.lua` for 10021/10022, 10024, 10027/10028, 10030). 10023 is
@@ -466,6 +468,56 @@ tested in the `php_upload_progress` files, 10029 in
   Drupalgeddon2's public payload. A first draft (a plain find) blocked 11
   legitimate requests in an FP review; they are negative tests now. Armed:
   the fleet's EOL Drupal sites cannot take the core patch.
+- **10036 Sneeit Framework callback RCE** (CVE-2025-6389, Sneeit Framework
+  <= 8.3, bundled with ThemeForest themes, not on wordpress.org). Sources:
+  the CVE record (`sneeit_articles_pagination_callback()` passes user input
+  to `call_user_func()`) and the fleet's own captures (mars, 2026-11/12: the
+  callable in `callback`, its argument in `args`, on admin-ajax.php; a GET
+  with `action=sneeit_compact_menu_mega_content&callback=wp_update_user`).
+  Imunify360 blocked ~400 such requests on 6 nodes in the 2026-12 census
+  (its rule message gives the mega-menu leg another id, CVE-2026-106125,
+  "before 8.8"; no primary source, so a `MEGA_MENU` reason carries no CVE
+  id and alerts as plain `WAF/CVE`); no CFM WAF rule recorded them as
+  Sneeit (the census read `cfm.waf.log` only, not challenges or edge bans). Keyed on
+  the fields (query, urlencoded, multipart; every value), not the path: one
+  of the two actions AND a `callback` in a dangerous-function list (command
+  and code execution, callback runners, file writes, user / option writes),
+  case-folded and with one leading `\` dropped, as PHP resolves it.
+  The check runs ahead of the held late group, so a held decoy in the same
+  request cannot take a block promotion's ban away. Generic hook / render /
+  dump callbacks a theme might pass itself (`do_shortcode`, `apply_filters`,
+  `do_action`, `get_option`, `print_r`, `var_dump`, `file`, …) report as
+  `<TAG>_HOOK`, held at logonly in code whatever the rule's mode. Residuals: a callable
+  outside the list (it lists the review's bypass finds too: `error_log`,
+  `insert_with_markers`, `map_deep`, `update_user_option`, …), a
+  `Class::method` string or an array callable, and a `callback` past a body
+  cut at `waf_body_max_len` (as for every field-keyed rule). Logonly burn-in: promote after a fleet read shows the
+  theme's own callbacks never match (a block promotion arms the 6 h ban).
+- **10037 Joomla! API access-check bypass** (CVE-2023-23752, core
+  4.0.0–4.2.7, fixed 4.2.8; CISA KEV): unauthenticated reads of
+  `configuration.php` (DB password) through
+  `/api/index.php/v1/config/application` and of the user list through
+  `/v1/users`. Sources: the Joomla advisory (via the CVE record); the
+  4.2.7 → 4.2.8 diff of `libraries/src/Router/ApiRouter.php`, whose whole
+  fix is to drop a `public` key from the query before it is merged into the
+  route vars; 4.2.7's `ApiApplication.php`, whose check is
+  `$route['vars']['public'] === false`, so ANY query value (`0`, empty, an
+  array) gets through; the Metasploit and Vulhub PoCs (`?public=true`); and
+  earth (2026-12): 32 × `GET /api/index.php/v1/config/application?public=true`,
+  which Imunify blocked and no CFM WAF rule recorded. The key is read as
+  `parse_str` registers it (Joomla's `Uri::getQuery(true)`), through
+  `php_request_fields`, after the literal `&amp;` → `&` replace that
+  joomla/uri 2.0.4 (4.2.7's lock) runs before `parse_str` (`?x=1&amp;public=1`
+  reaches Joomla as `public`). `INDEX` takes `/api/index.php/` anywhere in the path
+  (a subdirectory install reaches it the same way). `SEF` is the root-only
+  `.htaccess` rewrite, limited to the two leaking routes and held at
+  logonly in code: other apps serve `/api/v1/users` too. A legitimate Joomla
+  API client never sends `public` (4.2.8: "only supported coming from the
+  route definition"). `SEF` (and 10036's `_HOOK`) stay logonly under
+  every enforcing mode, challenge tiers included. Residual: a SEF request to
+  another route (`/api/v1/content/articles?public=1`). Logonly
+  burn-in: promote `INDEX` after a fleet read (a block promotion arms the
+  6 h ban).
 
 ---
 
@@ -547,7 +599,6 @@ primary source (§7 step 0) before writing anything.
 | Breeze Cache (WP) | CVE-2026-3844 | cache/admin endpoints: careful FP review |
 | pay-uz (WP) | CVE-2026-31843 | exact exploit route needed |
 | ACF Extended (WP) | CVE-2025-13486 | ACF admin traffic is common |
-| Sneeit Framework (WP) | CVE-2025-6389 | exact framework endpoint needed |
 | WPvivid Backup (WP) | CVE-2026-1357 | backup/restore endpoints: high FP risk |
 | Gravity Forms (WP) | CVE-2025-12352 | form submissions are common: exploit-specific payload needed |
 | GutenKit / Hunk Companion (WP) | likely CVE-2024-9234 | CVE mapping unconfirmed |
@@ -617,7 +668,7 @@ are what justified block.
 
 ### Step 1 — Pick the id
 
-Next free id (`10034` today). Never reuse `10015`. An id `>= 10100` needs a
+Next free id (`10038` today). Never reuse `10015`. An id `>= 10100` needs a
 `wafRuleGroupNames` entry first (§1.1).
 
 ### Step 2 — Lua detector (`configs/lua/cfm_waf_detectors.lua`)

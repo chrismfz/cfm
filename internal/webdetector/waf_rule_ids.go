@@ -367,6 +367,15 @@ var wafRuleIDs = []WAFRule{
 	// results, the large legitimate beacon's shape (OVERSIZE_RESULTS); logonly.
 	{ID: 10034, Name: "rule_cve_wp_rocket_beacon", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
 	{ID: 10035, Name: "rule_cve_wp_rocket_beacon_unseen", ReasonFamily: "WAF_CVE", DefaultMode: "logonly"},
+	// 10036: CVE-2025-6389, Sneeit Framework <= 8.3 unauth RCE: action
+	// sneeit_articles_pagination / sneeit_compact_menu_mega_content with a
+	// `callback` naming a dangerous PHP/WordPress function (call_user_func).
+	// Logonly burn-in; WAF_CVE is armed, so a promotion to block arms the ban.
+	{ID: 10036, Name: "rule_cve_sneeit_callback", ReasonFamily: "WAF_CVE", DefaultMode: "logonly"},
+	// 10037: CVE-2023-23752, Joomla! 4.0.0-4.2.7 API access-check bypass: a
+	// `public` query key on /api/index.php/ (INDEX) or a root /api/v1/config|users
+	// path (SEF, logonly in code). Logonly burn-in; a promotion arms the ban.
+	{ID: 10037, Name: "rule_cve_joomla_api_public", ReasonFamily: "WAF_CVE", DefaultMode: "logonly"},
 }
 
 // wafRuleGroupNames maps the leading digit (id/100) to a human-readable label.
