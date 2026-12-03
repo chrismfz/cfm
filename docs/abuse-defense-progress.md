@@ -24,6 +24,13 @@
 
 ## 2. Current picture (update on every read)
 
+*As of 2026-12-03:* the 8 web nodes (speedhost back in the fleet) run the
+release with #1886: the would_ask ask is armed by default
+(`CHALLENGE_V2_CONFIRM_ASK`), next to `CHALLENGE_V2_ALL` (2026-11-25), the
+ref join (#1882), the page token on the resources (#1876) and `ref=` on the
+redesigned challenge page (#1877). The rest of this section is as of
+2026-11-29.
+
 *As of 2026-11-29 (read 8 of 2026-11-24, plus the interim reads of
 2026-11-28/29: entry 2026-11-29).*
 
@@ -255,8 +262,13 @@ week missed is a week lost on virgo and speedhost.
 Kept here so a later session finds them; strike one when it is done or decided.
 
 - **Audience floor S1** (`docs/targeted-challenge-design.md` §3): the shadow tag `aud=in|out|dc` and a per-vhost estimate; S2 decided on its read. Since 2026-11-29 also S3's prerequisite: a per-vhost audience, so `CONFIRM=auto` never treats `gastronom.hk` or `webmail.*` visitors as foreign.
-- **`CHALLENGE_V2_CONFIRM=auto` from S3**: after the 2026-12-01 read (master plan, "Decisions 2026-11-28/29").
-- **Key-only as input**: shadow until a normal-traffic read shows `v2_confirm_shadow=key_only` farm-only.
+- **`CHALLENGE_V2_CONFIRM=auto` from S3**: after the 2026-12-01 read (master plan, "Decisions 2026-11-28/29"). Since #1886 it overlaps the would_ask ask: decide whether it is still needed (master plan, "Queued 2026-12-03").
+- **Key-only as input**: shadow until a normal-traffic read shows `v2_confirm_shadow=key_only` farm-only. Since #1886 also `would_ask_in=key`; the read decides C2 (ask key-only under the would_ask rule).
+- **The armed would_ask ask (#1886)**: first read 2026-12-03 21:00 EET, then 24 h: asks per vhost, clicks per group (farm fps, `5b6cecc9`, GR/CY people), `v2_clk` of farm vs people's clicks, `would_ask_in=key`, verify 403s per CGNAT address. Kill switch `CHALLENGE_V2_CONFIRM_ASK = 0`.
+- **#1886 leftovers (minor, fail-safe)**: a reject that joined, then a pass on the same cookie, does not count its network for `join`; the button's 270 s staleness reads the client's wall clock; the echo store's slack covers a PoW TTL up to ~10 minutes.
+- **Unsolved-challenge hold exit review: by 2026-12-08** (master plan §5 candidate 7, D3 contract).
+- **N4** (network-bound page token, the Syzefxis NAT pool's `bad_token` rejects) and **N3** (HTTP/2 fingerprint at the edge): queued, each its own design.
+- **Not yet in the plan, from the 2026-12 sessions**: `ua_lag` kept across a daemon restart (the corpus reading starts empty after every restart); the BPF TCP/SYN OS fingerprint PR (an OS claim checked against the TCP stack). Each needs a line in the master plan before it starts.
 - **v1 retirement**: its own PR, after `CHALLENGE_V2_ALL`'s week of data.
 - **Cluster ledger shadow**: built as Signal L (`signal=cluster_suspect`, log-only, 2026-12-01 read below); a doctrine decision on the fingerprint invariant before any enforcement. Next read: a week of `cluster_suspect` lines against the solves with input in the same shapes.
 - **PR C**: remove the grain / mark / note / tier-pin machinery `v2=all` made redundant, after ~a week of `v2=all` data and the fleet check of CLAUDE.md §9.
