@@ -26,7 +26,9 @@ import (
 // and, since 2026-11-18, the withheld stream (SubscribeChallengeWithheldEvents:
 // a solve no challenge covered that failed Rung 1, v2=unsolicited, sent on
 // with no cookie — before that day those solves took the solved path unarmed
-// and came here anyway). A Rung-1 reject under any other arm returns before
+// and came here anyway — and, since 2026-12-03, a pass the would_ask rule
+// asked to confirm (CHALLENGE_V2_CONFIRM_ASK; its click, if any, comes
+// again on the solve stream, so a clicking person counts twice here). A Rung-1 reject under any other arm returns before
 // either is published, so that failing population never reaches it: it is
 // detection_history type=challenge_v2_reject.
 

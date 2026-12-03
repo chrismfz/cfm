@@ -1212,7 +1212,20 @@ Shadow first, as always.
       verify. Built after the 2026-12-02 read (516 joins on
       mail.mathematica.gr in one night, one person on a NAT pool inside one
       /24, which the network rule excludes). Becomes a `would_ask` member
-      only after a read of its own.
+      only after a read of its own (done: the 2026-12-03 read, below).
+- [x] **Decision 2026-12-03 (operator): arm the automatic confirm by the
+      would_ask rule** (`CHALLENGE_V2_CONFIRM_ASK`, default on, 0 per node
+      is the kill switch): `ask_ctx` auto, farm or join, and at least ONE member (not
+      two). The 24 h read (8 nodes): one member asks 69 % of the farm's
+      passes (and 2 387 of 5 108 other no-input solves, bots and people not
+      separable); as a proxy for people, the members fire on 19 of 280
+      solves with real input (6.8 %, never asked themselves); two members:
+      22 % of the farm and 6 of 280. The operator chose one: a click costs a
+      person little (Cloudflare asks it of everyone), and whether a client
+      clicks is itself the reading (the farm never clicked under `attack on`).
+      The ref join joined as member `res_join` and context `join` (it added
+      no person on that read). Never the country; `orph` and `dc` never
+      qualify a vhost.
 
 **Queued 2026-12-01 (operator): R — IP Reputation & Signals.** A per-IP
 history and a decaying score in cfm-web, next to the blocklist and not a

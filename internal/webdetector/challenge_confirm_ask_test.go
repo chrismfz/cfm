@@ -1,0 +1,277 @@
+package webdetector
+
+import (
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"cfm/internal/enrich"
+)
+
+func TestAskCtxQualifies(t *testing.T) {
+	for ctx, want := range map[string]bool{
+		"": false, "dc": false, "orph": false, "orph+dc": false,
+		"auto": true, "farm": true, "join": true, "auto+dc": true, "farm+orph": true, "join+orph+dc": true,
+	} {
+		if got := askCtxQualifies(ctx); got != want {
+			t.Errorf("%q: %v, want %v", ctx, got, want)
+		}
+	}
+}
+
+func TestConfirmAskRequired(t *testing.T) {
+	ConfigureChallengeV2ConfirmAsk(true)
+	t.Cleanup(func() { ConfigureChallengeV2ConfirmAsk(false) })
+	base := ChallengeSolve{Scope: "web", WouldAsk: "hw", AskCtx: "farm"}
+	if !confirmAskRequired(base) {
+		t.Fatal("armed, a member and a farm vhost: not asked")
+	}
+	for name, s := range map[string]ChallengeSolve{
+		"no member":       {Scope: "web", AskCtx: "farm"},
+		"orph only":       {Scope: "web", WouldAsk: "hw", AskCtx: "orph+dc"},
+		"no context":      {Scope: "web", WouldAsk: "hw+hs_add"},
+		"panel":           {Scope: "panel:2083", WouldAsk: "hw", AskCtx: "auto"},
+		"already clicked": {Scope: "web", WouldAsk: "hw", AskCtx: "auto", V2Confirm: confirmClicked},
+		"key-only":        {Scope: "web", WouldAsk: "hw", AskCtx: "auto", WouldAskKeyOnly: true},
+	} {
+		if confirmAskRequired(s) {
+			t.Errorf("%s: asked", name)
+		}
+	}
+	ConfigureChallengeV2ConfirmAsk(false)
+	if confirmAskRequired(base) {
+		t.Fatal("off: asked")
+	}
+}
+
+func TestConfirmLine_ByAsk(t *testing.T) {
+	s := ChallengeSolve{IP: "203.0.113.5", Host: "h.gr", URI: "/", Scope: "web", ConfirmByAsk: true,
+		HumanityScored: true, WouldConfirm: "hw", WouldAsk: "hw+res_join", AskCtx: "join+orph", Ref: "AbCd1234"}
+	l := s.ConfirmLine()
+	if !strings.Contains(l, " scope=web confirm=would_ask") || !strings.HasSuffix(l, s.CorpusSuffix()+" ref=AbCd1234") ||
+		!strings.Contains(l, " would_confirm=hw would_ask=hw+res_join ask_ctx=join+orph") {
+		t.Fatalf("line %q", l)
+	}
+}
+
+// res_join fires on a join completed at the verify; join qualifies a vhost
+// from refJoinCtxMin distinct solving clients with a join in 10 minutes.
+func TestWouldAskResJoinAndJoinCtx(t *testing.T) {
+	resetResourcesForTest()
+	ResetSolverFarmMarks()
+	ResetDCFracShadowMarks()
+	t.Cleanup(func() { resetResourcesForTest(); ResetSolverFarmMarks(); ResetDCFracShadowMarks() })
+	zero := 0
+	noIn := &humanitySignals{PTR: &zero, TCH: &zero, KEY: &zero}
+	s := ChallengeSolve{Scope: "web", HumanityScored: true, Host: "joined.gr", refJoined: true}
+	s.observeWouldAsk(noIn, true)
+	if s.WouldAsk != "res_join" || s.AskCtx != "" {
+		t.Fatalf("member: %q ctx %q", s.WouldAsk, s.AskCtx)
+	}
+	now := time.Now()
+	for _, c := range []string{"a", "b"} {
+		refJoinHosts.note("joined.gr", c, now)
+	}
+	s.observeWouldAsk(noIn, true)
+	if s.AskCtx != "" {
+		t.Fatalf("two clients qualified: %q", s.AskCtx)
+	}
+	refJoinHosts.note("joined.gr", "c", now)
+	s.observeWouldAsk(noIn, true)
+	if s.AskCtx != "join" {
+		t.Fatalf("three clients: %q", s.AskCtx)
+	}
+}
+
+// A join written from serveResource counts its solving client for the
+// vhost's join context; noteSolve says whether it joined at the verify.
+func TestRefJoinFeedsJoinCtx(t *testing.T) {
+	lines := refJoinTest(t, nil)
+	now := time.Now()
+	s := refJoinSolveFor("203.0.113.5", "c1", 0)
+	refJoins.noteFetch(s.pageSig, resCSS, "198.51.100.7", now)
+	if !refJoins.noteSolve(&s, inSig(false), true, now) || len(*lines) != 1 {
+		t.Fatalf("a join before the verify: %v", *lines)
+	}
+	// A re-verify of the same page (a retry after the ask) stays joined
+	// for its own client, with no second line.
+	if !refJoins.noteSolve(&s, inSig(false), true, now) || len(*lines) != 1 {
+		t.Fatalf("retry: lines %v", *lines)
+	}
+	other := s
+	other.IP = "203.0.113.99"
+	if refJoins.noteSolve(&other, inSig(false), true, now) {
+		t.Fatal("another client on the same signature: joined")
+	}
+	// The same /24 again never counts twice; another /24 does.
+	w := refJoinSolveFor("203.0.113.9", "c3", 0)
+	refJoins.noteFetch(w.pageSig, resCSS, "198.51.100.9", now)
+	refJoins.noteSolve(&w, inSig(false), true, now)
+	if n := refJoinHosts.count("mail.example.gr", now); n != 1 {
+		t.Fatalf("one /24: %d", n)
+	}
+	// A rejected or input-bearing solve's join does not count.
+	rj := refJoinSolveFor("192.0.2.5", "c4", 0)
+	refJoins.noteFetch(rj.pageSig, resCSS, "198.51.100.10", now)
+	refJoins.noteSolve(&rj, inSig(false), false, now)
+	in := refJoinSolveFor("100.64.3.5", "c5", 0)
+	refJoins.noteFetch(in.pageSig, resCSS, "198.51.100.11", now)
+	refJoins.noteSolve(&in, inSig(true), true, now)
+	if n := refJoinHosts.count("mail.example.gr", now); n != 1 {
+		t.Fatalf("reject / input counted: %d", n)
+	}
+	u := refJoinSolveFor("198.18.7.6", "c2", 0)
+	if refJoins.noteSolve(&u, inSig(false), true, now) {
+		t.Fatal("no fetch yet: joined")
+	}
+	refJoins.noteFetch(u.pageSig, resCSS, "198.51.100.8", now)
+	if n := refJoinHosts.count("mail.example.gr", now); n != 2 {
+		t.Fatalf("join clients %d, want 2", n)
+	}
+}
+
+// End to end: armed, a vhost with join context and a desktop no-input
+// solve (would_confirm=hw) is asked; the click passes; off, it passes at
+// once.
+func TestVerify_ConfirmAskThenClickPasses(t *testing.T) {
+	base, capt := startVerifyServer(t)
+	setSolveEnricher(t, func(ip string) enrich.Result {
+		return enrich.Result{Country: "Greece", CountryISO: "GR", ASN: 6799, ASNName: "OTEnet S.A."}
+	})
+	resetResourcesForTest()
+	t.Cleanup(resetResourcesForTest)
+	ResetSolverFarmMarks()
+	ResetDCFracShadowMarks()
+	const ip, host = "203.0.113.120", "ask.example.gr"
+	now := time.Now()
+	for _, c := range []string{"a", "b", "c"} {
+		refJoinHosts.note(host, c, now)
+	}
+	body := `{"v":1,"wd":false,"ptr":0,"tch":0,"key":0,"mv":0,"hc":8,"dm":32,"ow":1440,"oh":900}`
+
+	// Off (the kill switch): the same solve passes.
+	ConfigureChallengeV2ConfirmAsk(false)
+	post := verifyPoster(t, base, ip, host, confirmUA, time.Now().UTC())
+	if resp := post(body, nil); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("off: status %d, want 303", resp.StatusCode)
+	}
+	if solved, _ := capt.counts(); solved != 1 || capt.solved[0].WouldAsk == "" || capt.solved[0].AskCtx != "join" {
+		t.Fatalf("off: the solve's would_ask %q ctx %q", capt.solved[0].WouldAsk, capt.solved[0].AskCtx)
+	}
+
+	ConfigureChallengeV2ConfirmAsk(true)
+	t.Cleanup(func() { ConfigureChallengeV2ConfirmAsk(false) })
+	var (
+		wmu      sync.Mutex
+		withheld []ChallengeSolve
+	)
+	SubscribeChallengeWithheldEvents(func(s ChallengeSolve) { wmu.Lock(); withheld = append(withheld, s); wmu.Unlock() })
+	withheldOnce.resetForTest()
+	confirmAsked.resetForTest()
+	t.Cleanup(func() {
+		ResetChallengeSolveSubscribers()
+		withheldOnce.resetForTest()
+		confirmAsked.resetForTest()
+	})
+	post = verifyPoster(t, base, ip, host, confirmUA, time.Now().UTC())
+	resp := post(body, nil)
+	tok := resp.Header.Get(confirmHeader)
+	if resp.StatusCode != http.StatusForbidden || tok == "" {
+		t.Fatalf("armed: status=%d token=%q, want 403 + a token", resp.StatusCode, tok)
+	}
+	if solved, _ := capt.counts(); solved != 1 {
+		t.Fatal("an asked solve was published")
+	}
+	// The asked solve reached the withheld stream (the evidence readers).
+	wmu.Lock()
+	if len(withheld) != 1 || withheld[0].IP != ip || !withheld[0].ConfirmByAsk {
+		t.Fatalf("withheld stream: %d", len(withheld))
+	}
+	wmu.Unlock()
+	// No click: asked again with the same token.
+	if resp := post(body, map[string]string{confirmHeader: tok}); resp.StatusCode != http.StatusForbidden || resp.Header.Get(confirmHeader) != tok {
+		t.Fatalf("re-post without a click: %d", resp.StatusCode)
+	}
+	// No token (a reload): asked again.
+	if resp := post(body, nil); resp.StatusCode != http.StatusForbidden || resp.Header.Get(confirmHeader) == "" {
+		t.Fatalf("re-post without the token: %d", resp.StatusCode)
+	}
+	// The click passes.
+	resp = post(`{"v":1,"wd":false,"ptr":4,"tch":0,"key":0,"mv":120,"hc":8,"dm":32,"ow":1440,"oh":900}`, map[string]string{confirmHeader: tok, clickHeader: "1"})
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("click: status %d, want 303", resp.StatusCode)
+	}
+	if solved, _ := capt.counts(); solved != 2 || capt.solved[1].V2Confirm != confirmClicked || capt.solved[1].WouldAsk != "" {
+		t.Fatalf("the clicked solve: confirm %q would_ask %q", capt.solved[1].V2Confirm, capt.solved[1].WouldAsk)
+	}
+	// The click is not folded again by the per-solve evidence readers.
+	if !capt.solved[1].askEchoed || capt.solved[0].askEchoed {
+		t.Fatalf("askEchoed: clicked %v, unasked %v", capt.solved[1].askEchoed, capt.solved[0].askEchoed)
+	}
+
+	// A solve with input is never asked.
+	post = verifyPoster(t, base, "203.0.113.121", host, confirmUA, time.Now().UTC())
+	if resp := post(`{"v":1,"wd":false,"ptr":9,"tch":0,"key":0,"mv":240,"hc":8,"dm":32}`, nil); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("input: status %d", resp.StatusCode)
+	}
+}
+
+// The ref join switched off empties the join context with its ledger.
+func TestConfigureRefJoinOffClearsJoinCtx(t *testing.T) {
+	t.Cleanup(resetResourcesForTest)
+	refJoinHosts.note("off.example.gr", "a", time.Now())
+	ConfigureRefJoin(false, nil)
+	if n := refJoinHosts.count("off.example.gr", time.Now()); n != 0 {
+		t.Fatalf("after off: %d clients", n)
+	}
+}
+
+// A solve echoed by its ask is skipped by the challenge score; the same
+// solve unechoed is scored.
+func TestAskEchoedSkipsPerSolveFolds(t *testing.T) {
+	ResetChallengeScoreMarks()
+	ResetSolverFarmMarks()
+	t.Cleanup(func() { ResetChallengeScoreMarks(); ResetSolverFarmMarks() })
+	MarkSolverFarmFingerprint("c28caa00", time.Minute)
+	e := &Engine{cfg: Config{AbuseShadow: true}}
+	scored := func(ip string) bool {
+		challengeScoreMarks.mu.Lock()
+		defer challengeScoreMarks.mu.Unlock()
+		_, ok := challengeScoreMarks.ips[ip]
+		return ok
+	}
+	e.RecordChallengeScoreSolve(ChallengeSolve{IP: "203.0.113.77", Host: "h.gr", TLSFP: "c28caa00", askEchoed: true})
+	if scored("203.0.113.77") {
+		t.Fatal("an echoed click was scored")
+	}
+	e.RecordChallengeScoreSolve(ChallengeSolve{IP: "203.0.113.78", Host: "h.gr", TLSFP: "c28caa00"})
+	if !scored("203.0.113.78") {
+		t.Fatal("the control solve was not scored")
+	}
+}
+
+// Only the click of the same PoW is echoed, once; an ask the withheld
+// stream dropped is not remembered.
+func TestConfirmAskEchoedKeyedOnThePoW(t *testing.T) {
+	ResetChallengeSolveSubscribers()
+	confirmAsked.resetForTest()
+	withheldOnce.resetForTest()
+	t.Cleanup(func() { confirmAsked.resetForTest(); withheldOnce.resetForTest(); ResetChallengeSolveSubscribers() })
+	noteConfirmAsked("203.0.113.5", "h.gr", "pow1")
+	if confirmAskEchoed("203.0.113.5", "h.gr", "pow2") {
+		t.Fatal("another PoW echoed")
+	}
+	if !confirmAskEchoed("203.0.113.5", "h.gr", "pow1") || confirmAskEchoed("203.0.113.5", "h.gr", "pow1") {
+		t.Fatal("the same PoW: not echoed once")
+	}
+	s := ChallengeSolve{IP: "203.0.113.6", Host: "h.gr"}
+	if publishChallengeWithheldEvent(s) {
+		t.Fatal("no subscriber: reported delivered")
+	}
+	SubscribeChallengeWithheldEvents(func(ChallengeSolve) {})
+	if !publishChallengeWithheldEvent(s) || publishChallengeWithheldEvent(s) {
+		t.Fatal("delivered once, then the hourly dedup")
+	}
+}

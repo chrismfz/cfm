@@ -1217,7 +1217,11 @@ solves with `src=-`, 97% `c28caa00`/`95070673`, three GR/CY (two of them the
 farm's Cytanet profile, one a webdriver). Knob `CHALLENGE_V2_UNSOLICITED`.
 A withheld solve is a reject: it never takes the solve stream, so the
 Under-Attack solve rate and `challenge_cookie_discard` (which would read a
-client that never got a cookie as one that discarded it) do not see it. It is
+client that never got a cookie as one that discarded it) do not see it.
+(Since 2026-12-03 a pass the would_ask rule asked to confirm takes this
+stream too; it feeds the Under-Attack solve rate through `recordConfirmAsked`,
+and its click, if any, takes the solve stream, where the challenge score and
+Signal L skip it so the same PoW is not folded twice.) It is
 published on its own stream instead (`SubscribeChallengeWithheldEvents`),
 labelled `CHALLENGE_WITHHELD`, which the evidence readers take next to the
 solves: the solver-farm detector (the farms' pre-solves on fresh IPs are the
@@ -1789,7 +1793,8 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       no-input solves (`docs/abuse-defense-progress.md`).
     - `would_ask=` (2026-12-01, `challenge_v2_wouldask.go`): on a PASSING
       web solve with no trusted input as the confirm step reads it (an absent
-      reading or no payload counts as none), the signals an automatic
+      reading or no payload counts as none; since 2026-12-03 a key-only one
+      too, marked, below), the signals an automatic
       confirm step would read: `hw` (would_confirm=hw), `hs_add` (a
       shadow-score member other than px_load_nofetch), `res_x` (a resource
       from another client), `res_css_away` (since 2026-12-01 evening: res=
@@ -1798,12 +1803,21 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       another exit without our cookie; 3 858 rigel farm rows, no person
       with input), `hs_mid` (humanity score from 1 to below the fail
       score), `res_away` (since 2026-12-01 night: `res_pg=` has an `x`, see
-      below). Written from one member up. `ask_ctx=auto+farm+orph+dc` names what
+      below), `res_join` (since 2026-12-03: a `signal=ref_join` completed at
+      the verify, the page's resources fetched before it from another
+      network, or a re-verify of a page that joined for this client within
+      the window, a retry after the ask). Written from one member up. `ask_ctx=auto+farm+join+orph+dc` names what
       makes the VHOST suspect (an automatic vhost challenge in `src=`, a
-      solver-farm mark, 5+ orphan resource clients in 10 minutes (`orph`,
+      solver-farm mark, `join` (since 2026-12-03): 3+ distinct verifying
+      networks (/24, /48) whose passing no-input solve had a ref join on the
+      vhost in 10 minutes, whenever the join completed (a rejected or
+      input-bearing solve, or a second solve from the same network, never
+      counts: a griefer needs addresses in three networks per vhost), 5+ orphan resource clients in 10 minutes (`orph`,
       context only, below), an unverified-datacenter share >= 50 % from
-      Signal H, as context only), written on every such pass. The rule proposed for
-      arming: a suspect vhost (`ask_ctx` auto or farm; `dc` is recorded
+      Signal H, as context only), written on every such pass. The rule, armed
+      by `CHALLENGE_V2_CONFIRM_ASK` since 2026-12-03 (default 1; 0 = shadow;
+      `challenge_confirm_ask.go`): a suspect vhost (`ask_ctx` auto, farm or
+      join; `dc` is recorded
       context and never qualifies a vhost alone, a datacenter share is never
       an enforcement input) and at least one member, never the country. The
       orion read of 2026-12-01 (13:33 onwards, passing solves, the members
@@ -1812,9 +1826,21 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       on 1 of 31 people with real input and on none of 55 others with
       input. `res_css_away` counts only a miss the tracker was sure of
       (never under its cap, budget or the restart gate). Left out: a
-      crawler-looking PTR (not Meta's .fbsv.net proxies, which carry in-app
-      browsers too), a waived or confirmed solve. Shadow only: the
-      button is not shown because of it. Blind spot: a vhost where the
+      waived or confirmed solve (until 2026-12-03 also a crawler-looking
+      PTR, which anyone can set: now only a verified crawler is exempt, at
+      the ask). A key-only solve (key events, no pointer or touch) is read
+      since 2026-12-03 and marked `would_ask_in=key`, never asked: one key
+      event is how the farm passed the confirm step on 2026-11-28. Armed, the
+      solve gets the confirm step's button instead of clearance
+      (`result=v2_confirm confirm=would_ask` with the corpus readings; a
+      verified good bot is never asked; the asked solve goes to the withheld
+      stream, so the solver-farm detector keeps hearing the farm) and the
+      click passes. The 24 h read of 2026-12-03 (8 nodes): a member on 69 %
+      of the farm's 28 518 passes and on 2 387 of 5 108 other no-input
+      solves (bots and people, not separable); as a proxy for people, on 19
+      of 280 solves with real input (6 with two members), which are never
+      asked; `res_join` / `join` added no person. `res_join` and `join` need
+      `ABUSE_SHADOW` and `ABUSE_SHADOW_REF_JOIN`. Off, it is the line only. Blind spot: a vhost where the
       confirm step already asks (`attack on`, or the automatic entry outside
       the audience) carries no `would_ask`. Why:
       under `attack on` on mathematica (2026-12-01) the c28caa00 fingerprint
@@ -1904,7 +1930,8 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       load-balanced egress inside one network or one ASN never joins (the
       2026-12-02 Syzefxis case), and another address family never does.
       Fields: host, ref, ip, asn, fp, input (trusted input as the confirm
-      step reads it), result (solved / v2_reject), away_ip, away_asn,
+      step reads it), result (solved / v2_reject; `solved` also for a pass the
+      would_ask rule then asked to confirm, decided after this line), away_ip, away_asn,
       kind, lag_ms (the fetch minus the verify; negative: before). A full
       65 536-signature ledger writes its own line at most once a minute
       (`state=full dropped=<attempts not tracked> max=`); a verify evicts a
@@ -1913,8 +1940,12 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       too: read the `away_asn` spread before trusting a join. Why: the
       c28caa00 farm on mail.mathematica.gr verified first and fetched the
       stylesheet through another exit about a second later, so `res_pg=`
-      at the verify read `---`. Log-only; a member of nothing until a read
-      says so.
+      at the verify read `---`. Since 2026-12-03 a join completed at the
+      verify is the `would_ask` member `res_join`, and every join counts
+      its solving client (`firewall.CountKey`) for the vhost's `join`
+      context (3+ in 10 minutes): most farm joins land 0–2 s AFTER the
+      verify, too late for that solve's own member, so the vhost context
+      carries them to the next solves.
     - `res_pg=<css><bg><font>` and `res_orphan=` (2026-12-01, N1 and N2 of
       the master plan's queue, `challenge_v2_pagetok.go`). The stylesheet
       link carries the page's signature (`?c=1&p=<sig>`, the traps'
@@ -1962,8 +1993,9 @@ burn-in and FP triage with no new plumbing and no logrotate change:
   (above).
 
   All of them are observed once per verify outcome (solved or rejected, never on
-  the confirm step's asks; a PoW reused within its TTL is observed on each
-  verify), on a scored solve only, and are not in the
+  the under-attack or fallback asks; a would_ask ask observes them, on every
+  ask, and writes them after `confirm=would_ask` on its `result=v2_confirm`
+  line; a PoW reused within its TTL is observed on each verify), on a scored solve only, and are not in the
   history payload. They ride last on the reject line (after `scope=`) and
   last in the solve line's humanity suffix (after `v2_confirm=` and
   `v2_confirm_shadow=`), so on the

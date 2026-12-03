@@ -457,7 +457,8 @@ watch them accumulate from the gateway. Contract:
   in, 15 minutes after the hour ends. Only solves whose UA claims a desktop
   are counted (the read's "person" was a mouse user, so phone visitors, who
   solve without a touch, were never measured: phone farms are out of scope).
-  Passed and withheld solves only: a solve the ChallengeV2 gate rejects
+  Passed and withheld solves only (withheld: unsolicited, or a would_ask
+  ask, whose click is not counted again): a solve the ChallengeV2 gate rejects
   publishes no event (the read counted reject rows too). A shape with
   no `dm` (an iPhone population, which solves without a touch) is never
   counted; `dev_nets_hi=` is reported but is no second signal on its own. A

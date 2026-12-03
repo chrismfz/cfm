@@ -120,7 +120,9 @@ func ResetChallengeSolveSubscribers() {
 // SubscribeChallengeWithheldEvents registers a callback for every WITHHELD
 // solve: a valid PoW under the unsolicited grain (v2=unsolicited, no challenge
 // covered the client) that failed Rung 1, so it got no cookie and was sent on
-// to next (challenge_server.go). Same contract as SubscribeChallengeSolveEvents
+// to next (challenge_server.go), or, since 2026-12-03, a pass the would_ask
+// rule asked to confirm (challenge_confirm_ask.go; its click, if any, is a
+// solve on the solve stream). Same contract as SubscribeChallengeSolveEvents
 // (cheap, non-blocking, inline on verify; dropped by
 // ResetChallengeSolveSubscribers).
 //
@@ -141,7 +143,10 @@ func SubscribeChallengeWithheldEvents(fn func(ChallengeSolve)) {
 	solveSubsMu.Unlock()
 }
 
-func publishChallengeWithheldEvent(s ChallengeSolve) {
+// publishChallengeWithheldEvent reports whether the solve reached the
+// subscribers (false: none subscribed, or this (ip, host) already published
+// within the hour).
+func publishChallengeWithheldEvent(s ChallengeSolve) bool {
 	solveSubsMu.RLock()
 	subs := append([]func(ChallengeSolve){}, withheldSubs...)
 	solveSubsMu.RUnlock()
@@ -149,14 +154,15 @@ func publishChallengeWithheldEvent(s ChallengeSolve) {
 	// (subscribers reset, not yet re-added) or with every reader off, a claim
 	// would silence this client's withheld solves for the next hour.
 	if len(subs) == 0 {
-		return
+		return false
 	}
 	if !withheldOnce.putIfAbsent(challengeV2MarkKey(s.IP, s.Host), struct{}{}, time.Now()) {
-		return // this client's withheld solve on this host is already counted
+		return false // this client's withheld solve on this host is already counted
 	}
 	for _, fn := range subs {
 		fn(s)
 	}
+	return true
 }
 
 func publishChallengeSolveEvent(s ChallengeSolve) {

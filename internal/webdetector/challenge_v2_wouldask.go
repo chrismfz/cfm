@@ -5,12 +5,14 @@ import (
 	"time"
 )
 
-// would_ask (2026-12-01), a LOG-ONLY shadow: on a PASSING web solve with no
+// would_ask (2026-12-01): on a PASSING web solve with no
 // trusted input as the confirm step reads it (hasTrustedInput: an absent
 // reading or no payload at all counts as none; with no payload there is no
-// resource reading, so neither res_x nor res_away can fire), the signals an automatic confirm step would read to decide
-// whether to show the Continue button. It decides nothing, and the button
-// is not shown because of it.
+// resource reading, so neither res_x nor res_away can fire), the signals an
+// automatic confirm step reads to decide whether to show the Continue
+// button. Log-only until 2026-12-03; since then it decides the automatic
+// confirm (challenge_confirm_ask.go, CHALLENGE_V2_CONFIRM_ASK, default on;
+// off, it is the line only).
 //
 // Why: under an operator's `attack on` on www.mathematica.gr and
 // mail.mathematica.gr (2026-12-01, 15:36-16:23), the c28caa00 fingerprint
@@ -24,21 +26,28 @@ import (
 // anything is armed. The members are wouldAskMembers (render order).
 //
 // Written when at least one member fired, so a read can test a one- or a
-// two-member rule. ask_ctx=auto+farm+orph+dc (wouldAskCtx) names what makes the
+// two-member rule. ask_ctx=auto+farm+join+orph+dc (wouldAskCtx) names what makes the
 // VHOST suspect, written on every such no-input pass whether or not a member
 // fired, so a read sees the cost on those vhosts too. The rule proposed for
 // arming (2026-12-01, after the orion read: 70 % of farm passes with a
 // member, 1 of 31 people with real input, a recomputation outside this
 // field since it is never written on a solve with input) is: a suspect
 // vhost (ask_ctx auto or farm; dc alone never) and at least one member,
-// never the country.
-// Never written on a solve with input, a waived good bot or a client whose
-// PTR has a good-bot suffix (looksLikeGoodBotPTR, verified or not: the step
-// would exempt a verified crawler, and a read must not count one; anyone
-// who sets their own rDNS to a crawler suffix drops out too, and Meta's
-// .fbsv.net proxies stay in, since they also carry people in the in-app
-// browser), a confirmed solve (it already clicked) or a panel solve. The
-// country plays no part.
+// never the country. Armed 2026-12-03 with join added to the suspect-vhost
+// test (auto, farm or join; orph and dc never).
+// Never written on a solve with pointer or touch input, a waived good bot,
+// a confirmed solve (it already clicked) or a panel solve. The country plays
+// no part. Since 2026-12-03 (it decides the automatic confirm,
+// challenge_confirm_ask.go):
+//   - a PTR with a crawler suffix no longer drops the line: anyone sets
+//     their own rDNS, and only FCrDNS verification may exempt
+//     (confirmGoodBot at the ask; a waived crawler is out anyway). A read
+//     can see an unverified crawler PTR on these lines.
+//   - a KEY-ONLY solve (key events, no pointer or touch: confirmKeyOnly)
+//     is read like a no-input one and marked would_ask_in=key; it is never
+//     asked by the rule (one key event is how the c28caa00 farm got past
+//     the confirm step on 2026-11-28, and its people's cost is unmeasured),
+//     so a read sees the evasion before anything is armed on it.
 //
 // Blind spot: where the confirm step already asks (an operator's `attack
 // on`, the automatic entry outside the audience), every no-input pass is a
@@ -75,6 +84,12 @@ var wouldAskMembers = []struct {
 	// client held this page's bytes. A person whose page and resources went
 	// over different networks reads it too.
 	{"res_away", func(s *ChallengeSolve) bool { return strings.Contains(s.ResPg, "x") }},
+	// The page's resources came, with its signature, from another network
+	// (another /24 and ASN) before the verify: a ref_join line completed at
+	// the verify, or on a re-verify of a page that joined for this client
+	// within the window (a retry; challenge_v2_refjoin.go noteSolve). 2026-12-02/03: 2 436 joins on 8
+	// nodes in 24 h, none on a solve with input.
+	{"res_join", func(s *ChallengeSolve) bool { return s.refJoined }},
 	// A humanity score from 1 to below the fail score: the scorer saw
 	// something, short of a reject.
 	{"hs_mid", func(s *ChallengeSolve) bool {
@@ -96,15 +111,18 @@ func resCSSAway(s *ChallengeSolve) bool {
 // reads no auto, and under_attack / vhost_config are an operator's, not a
 // detector's, and under attack the confirm step already asks: the blind
 // spot above); farm, the solver-farm detector currently marks it
-// (IsSolverFarm); orph, at least resOrphanCtxMin distinct clients made an
+// (IsSolverFarm); join, at least refJoinCtxMin distinct verifying networks (/24,
+// /48) whose passing no-input solve's page resources came from another network within the last 10
+// minutes (refJoinHosts, challenge_v2_refjoin.go: a farm's own act, so it
+// qualifies a vhost like auto and farm); orph, at least resOrphanCtxMin distinct clients made an
 // orphan resource request on it within resOrphanWindow (resOrphans,
 // challenge_v2_pagetok.go: a stylesheet fetched apart from its page; a
 // search engine's renderer makes them too, so orph is RECORDED context like
 // dc until a read says otherwise); dc, Signal H sees >= wouldAskDCPct % unverified-datacenter
 // traffic on it (DCFracShadowPercent). dc is RECORDED context only: a
 // datacenter share never qualifies a vhost on its own (it is never an
-// enforcement input); the arming proposal's suspect-vhost test is auto or
-// farm. Marks are keyed on the exact host (a www. alias and its apex are
+// enforcement input); the armed rule's suspect-vhost test is auto, farm or
+// join (askCtxQualifies). Marks are keyed on the exact host (a www. alias and its apex are
 // two hosts), as the API decorations are.
 const wouldAskDCPct = 50
 
@@ -120,6 +138,9 @@ func (s *ChallengeSolve) wouldAskCtx() string {
 	if IsSolverFarm(host) {
 		ctx = append(ctx, "farm")
 	}
+	if refJoinHosts.count(host, time.Now()) >= refJoinCtxMin {
+		ctx = append(ctx, "join")
+	}
 	if resOrphans.count(host, time.Now()) >= resOrphanCtxMin {
 		ctx = append(ctx, "orph")
 	}
@@ -133,13 +154,15 @@ func (s *ChallengeSolve) wouldAskCtx() string {
 // the shadow score, the resources and would_confirm it reads.
 func (s *ChallengeSolve) observeWouldAsk(sig *humanitySignals, passed bool) {
 	s.WouldAsk, s.AskCtx = "", ""
-	if !passed || s.Scope != "web" || s.V2Waived != "" || s.V2Confirm != "" || hasTrustedInput(sig) {
+	s.WouldAskKeyOnly = false
+	if !passed || s.Scope != "web" || s.V2Waived != "" || s.V2Confirm != "" {
 		return
 	}
-	// Meta's forward proxies (.fbsv.net) also carry people in the in-app
-	// browser: kept in the reading.
-	if looksLikeGoodBotPTR(s.PTR) && !strings.HasSuffix(strings.ToLower(strings.TrimSuffix(s.PTR, ".")), ".fbsv.net") {
-		return
+	if hasTrustedInput(sig) {
+		if !confirmKeyOnly(sig) {
+			return
+		}
+		s.WouldAskKeyOnly = true
 	}
 	s.AskCtx = s.wouldAskCtx()
 	var by []string

@@ -1,0 +1,133 @@
+package webdetector
+
+import (
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+// The automatic confirm by the would_ask rule (CHALLENGE_V2_CONFIRM_ASK,
+// 2026-12-03, operator's decision; default ON, 0 per node is the kill
+// switch). The package flag starts off and the detectors config applies the
+// default on every reload, so a test arms it explicitly.
+//
+// A passing web solve with no trusted input gets the confirm step's one
+// Continue button instead of clearance when its would_ask line says so:
+// the vhost is suspect (ask_ctx carries auto, farm or join; orph and dc are
+// recorded context and never qualify a vhost) AND at least one would_ask
+// member fired (challenge_v2_wouldask.go). The click passes, as every
+// confirm does; nobody is rejected by it (D5b), and a retry with no click is
+// asked again with the same token. It is the under-attack confirm step
+// (challenge_confirm.go) on a narrower population, so the same rules hold:
+// a verified good bot is never asked (confirmGoodBot), a panel solve never,
+// the country plays no part.
+//
+// Why (docs/abuse-defense-progress.md, 2026-12-02/03 reads): on 8 nodes in
+// 24 h the rule would have asked 69 % of the c28caa00 / 9e4a75d5 / 95070673
+// farm's passes and 2 387 of 5 108 other no-input solves (bots and people,
+// not separable); as a proxy for people, the members fire on 19 of 280
+// solves with real input (6.8 %, recomputed: a solve with input is never
+// asked). The operator chose the one
+// rule: a click costs a person little, and whether a client clicks is
+// itself the reading (the farm never clicked under `attack on`, people
+// did).
+//
+// It runs after the corpus readings (observeCorpus), since would_ask reads
+// them, and before the solve is published: an asked solve is not a solve
+// (no clearance, no solve event, no history row), as on the under-attack
+// step, but it goes to the WITHHELD stream, so the solver-farm detector and
+// the other evidence readers keep hearing the farm (its farm mark is one of
+// the contexts that ask). Its line is result=v2_confirm confirm=would_ask
+// with the corpus readings (would_ask= and ask_ctx= among them).
+//
+// Each asked visitor makes two verify POSTs (the ask, the click), so a busy
+// shared address (CGNAT) reaches the verify rate limit (rlVerifyBurst)
+// sooner, as under attack (challenge_confirm.go, HONEST LIMITS). The clicked
+// solve's line and row read like any confirm click (v2_confirm=clicked);
+// which step asked is on the confirm=would_ask line before it.
+//
+// HONEST LIMITS. It is a speed bump for the farm, not a wall: every input it
+// reads is the client's own report. A farm that sends one key event (a
+// key-only solve is read, would_ask_in=key, never asked), a pointer or
+// touch count, or X-CFM-Click with the token on the re-post gets past it;
+// the click readings (v2_clk) and would_ask_in=key are there to see it when
+// it does. A crawler is exempt only verified, and only where the
+// under-attack step would exempt it (not under a vhost lockdown or a rung
+// mark), so a crawler's renderer that solves on a locked-down suspect
+// vhost is asked and stays at the button. On a node without the ASN
+// database the ref join falls back to "another /16", which a person whose
+// mobile CGNAT fetch left from another pool can meet: one click.
+//
+// It reads signals that ride the shadow knobs: res_join and join exist
+// only while ABUSE_SHADOW and ABUSE_SHADOW_REF_JOIN are on (off, the ref
+// join ledger is emptied), so turning the shadow log off narrows the ask to
+// the other members and contexts.
+
+var confirmAskOn atomic.Bool
+
+// ConfigureChallengeV2ConfirmAsk applies CHALLENGE_V2_CONFIRM_ASK (every
+// reload).
+func ConfigureChallengeV2ConfirmAsk(on bool) { confirmAskOn.Store(on) }
+
+// askCtxQualifies reports whether an ask_ctx makes the vhost suspect: auto,
+// farm or join (orph and dc never).
+func askCtxQualifies(ctx string) bool {
+	for _, c := range strings.Split(ctx, "+") {
+		switch c {
+		case "auto", "farm", "join":
+			return true
+		}
+	}
+	return false
+}
+
+// confirmAskRequired reports whether the would_ask rule asks this solve:
+// armed, a would_ask line with a member, a qualifying ask_ctx, not a
+// key-only reading. would_ask is written only on a passing web solve with
+// no pointer or touch input that is not waived or confirmed
+// (observeWouldAsk), so those are never asked; a crawler is exempt only
+// verified (confirmGoodBot, at the caller).
+func confirmAskRequired(s ChallengeSolve) bool {
+	return confirmAskOn.Load() && s.Scope == "web" && s.V2Confirm == "" &&
+		s.WouldAsk != "" && !s.WouldAskKeyOnly && askCtxQualifies(s.AskCtx)
+}
+
+// confirmAsked remembers the (ip, host, PoW) of each would_ask ask that
+// reached the withheld stream's readers, for as long as a click of that PoW
+// can come (a token-less re-ask of the PoW, up to the PoW's own lifetime
+// later, mints a token that lives confirmTokenTTL), so the click that follows
+// is not folded a second time by the per-solve evidence readers: the
+// challenge score would add the same PoW's delta twice (a person who
+// clicks on a farm-marked vhost, sharing the farm's fingerprint, could read
+// as would_deny), and Signal L would count two solves. The solver-farm
+// detector still counts both (its solves-per-IP drifts toward a person's,
+// harmless). Full store: a pair not remembered is folded twice, as before.
+var confirmAsked = pairTTLStore[struct{}]{
+	m:          map[string]time.Time{},
+	ttl:        confirmTokenTTL + confirmAskPowSlack,
+	maxKeys:    50000,
+	sweepEvery: 5 * time.Second,
+	fullMsg:    "[challenge] would_ask ask store full (%d): a click after an ask may be folded twice by the evidence readers",
+}
+
+// confirmAskPowSlack covers a re-ask of the same PoW: the PoW lives
+// defaultPowTTL (an operator can raise it), plus a margin.
+const confirmAskPowSlack = 10 * time.Minute
+
+func noteConfirmAsked(ip, host, powTok string) {
+	confirmAsked.put(confirmAskedKey(ip, host, powTok), struct{}{}, time.Now())
+}
+
+func confirmAskedKey(ip, host, powTok string) string {
+	return challengeV2MarkKey(ip, host) + "|" + powTok
+}
+
+// confirmAskEchoed reports (and forgets) whether the would_ask ask of this
+// PoW reached the withheld stream's readers. An ask the stream dropped (its
+// hourly dedup, no subscriber) is not remembered, so its click is folded.
+func confirmAskEchoed(ip, host, powTok string) bool {
+	key := confirmAskedKey(ip, host, powTok)
+	_, ok := confirmAsked.get(key, time.Now())
+	confirmAsked.delete(key)
+	return ok
+}

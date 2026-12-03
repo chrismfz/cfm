@@ -76,8 +76,9 @@ import (
 // into the window its SOLVE fell in (never the next one under the same key),
 // and a cluster that qualifies only through those late visits writes its
 // closed line alone (suspect=1). Web solves only (a panel port's solve has
-// no post_solve visit to read), solved and withheld (v2=unsolicited) solves
-// both (a withheld solve publishes no solve event, so none is counted
+// no post_solve visit to read), solved and withheld solves both (v2=unsolicited,
+// or a would_ask ask; a withheld solve publishes no solve event, and the
+// click after a would_ask ask is skipped, askEchoed, so none is counted
 // twice).
 //
 // cluster=suspect on a post_solve line: the solve had no input and its
@@ -471,7 +472,7 @@ func (l *clusterLedger) tick(now time.Time) (lines []string, dropped int) {
 // SubscribeChallengeSolveEvents / SubscribeChallengeWithheldEvents callback:
 // one map update). Gated by ABUSE_SHADOW and ABUSE_SHADOW_CLUSTER.
 func (e *Engine) RecordClusterSolve(s ChallengeSolve) {
-	if e == nil || !e.cfg.AbuseShadow || !e.cfg.AbuseShadowCluster {
+	if e == nil || !e.cfg.AbuseShadow || !e.cfg.AbuseShadowCluster || s.askEchoed {
 		return
 	}
 	e.clusters.observeSolve(s, time.Now())
