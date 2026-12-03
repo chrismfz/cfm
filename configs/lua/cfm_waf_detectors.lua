@@ -6572,16 +6572,37 @@ do
   -- too). Any scheme: an extension's element is chrome-extension://<id>.
   -- The host part is taken as wide as a browser serializes it (an unrendered
   -- `https://{{cdn}}/x.js` gives origin `https://{{cdn}}`, a comma-joined
-  -- href `https://a.com,https`): with 10034 armed a refused origin is a
-  -- ban of every visitor of that page (review 5). What the exploit needs is
-  -- a path, query or fragment, so the authority may hold anything but
-  -- `/ ? # @ \ %`, whitespace and control characters, and a `:` only as a
-  -- port or inside a bracketed IPv6 address. A host-only value cannot name a
-  -- cache file (generate_path takes the name from the path).
+  -- href `https://a.com,https`, and a broken `<link href="https://x.grlink
+  -- href=https…">` gives `https://x.grlink href=https`, a SPACE in the host:
+  -- real visitors of dryator.gr, 2026-12-01/02): a refused origin 403s
+  -- every visitor's beacon on that page. What the exploit needs is a path,
+  -- query or fragment, so the authority may hold anything but `/ ? # @ \`
+  -- and control characters (a space is not one), a `%` only as one of the
+  -- escapes below, and a `:` only as a port or inside a bracketed IPv6
+  -- address. (Chromium 158 serializes that dryator.gr href with `%20`, not a
+  -- space: the raw space is accepted too, for any browser that keeps it.)
+  -- A host-only value cannot name a cache file (generate_path takes the
+  -- name from the path).
+  -- A host escape Chromium writes for a character it will not put in a host
+  -- raw (`%20` for the space of a broken `<link href="https://x.grlink%20
+  -- href=…">`: origin `https://x.grlink%20href=https`, dryator.gr): a `%XX`
+  -- is accepted when it decodes to a printable character other than
+  -- `/ ? # @ \ % : .`, so no escape can stand for a path, a query, a
+  -- traversal dot or another escape. Any other `%` refuses the entry.
+  local ROCKET_HOST_ESC_DENY = "/?#@\\%:."
+  local function rocket_host_esc(h)
+    local c = tonumber(h, 16)
+    if c >= 0x20 and c < 0x7f and not ROCKET_HOST_ESC_DENY:find(string.char(c), 1, true) then
+      return "_"
+    end
+    return nil  -- keep the `%`, which refuses the entry below
+  end
   local function rocket_is_origin(v)
     if v == "" or v == "null" then return true end
-    local auth = v:match("^[%a][%w+.-]*://([^/?#@\\%%%s%c]*)/?$")
+    local auth = v:match("^[%a][%w+.-]*://([^/?#@\\%c]*)/?$")
     if not auth or auth == "" then return false end
+    auth = auth:gsub("%%(%x%x)", rocket_host_esc)
+    if auth:find("%", 1, true) then return false end
     auth = auth:gsub(":%d+$", "", 1)
     if auth:find("^%[[%x:.]+%]$") then return true end
     return auth:find("[:%[%]]") == nil

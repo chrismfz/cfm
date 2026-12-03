@@ -437,8 +437,12 @@ tested in the `php_upload_progress` files, 10029 in
   found no entry PHP would fetch that the edge lets through; an earlier
   version missed the `\0` forms (review 6). NON_ORIGIN
   takes the host as wide as a browser serializes it (`https://{{cdn}}`,
-  `https://a.com,https`); what it refuses is a path, query, fragment,
-  userinfo, `\`, `%`, whitespace or a non-port colon. The ban stays held for
+  `https://a.com,https`, `https://x.grlink%20href=https`); what it refuses is a path, query, fragment,
+  userinfo, `\`, a control character, a non-port colon, or a `%XX` that
+  decodes to a separator, a dot, a control or non-ASCII byte or `%` (other host
+  escapes and a raw space are accepted: Chromium 158 serializes dryator.gr's
+  broken href as the origin `https://dryator.grlink%20href=https`, 20 false
+  403s on 2026-12-01/02). The ban stays held for
   good: a 34 h watch (2026-11-28 to -29) saw 18 blocks, all from one
   datacenter IP, and no false positive, but the 403 alone stops the write,
   and a false positive on a page every visitor loads would ban them all.

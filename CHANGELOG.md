@@ -20,7 +20,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **WAF rule 10034 (WP Rocket beacon) no longer refuses the beacon of a
+  page with broken link markup.** On dryator.gr a pasted `<link href>` in a
+  theme setting makes the visitor's browser report an origin with an
+  escaped space in it (`https://dryator.grlink%20href=https`), and the rule
+  403'd that beacon for every real visitor (20 blocks on 2026-12-01/02, from
+  Google Ads visitors). A host-only value is harmless, so a host escape
+  such as `%20` (and a raw space) is now accepted there; an escape that
+  stands for a slash, `?`, `#`, `@`, `\`, `:`, a dot, another escape, a
+  control or non-ASCII byte is still refused, as is any path, query or
+  fragment.
 
 ## 2026.12.03
 

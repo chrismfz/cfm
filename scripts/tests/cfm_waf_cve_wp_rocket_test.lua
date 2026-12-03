@@ -205,7 +205,27 @@ clean(beacon('{"preconnect_external_domain":["https://{{cdn}}","https://a.com,ht
 fires(beacon('{"preconnect_external_domain":["https://{{cdn}}/x.php"]}'), "odd host with a path", NON, 10034)
 fires(beacon('{"preconnect_external_domain":["https://a.com:x"]}'), "a colon that is no port", NON, 10034)
 fires(beacon('{"preconnect_external_domain":["https://a.com%2fx.php"]}'), "a percent-encoded slash in the host", NON, 10034)
-fires(beacon('{"preconnect_external_domain":["https://a.com x.php"]}'), "a space in the host", NON, 10034)
+-- a space in the host: Chrome serializes it from broken markup (dryator.gr,
+-- 2026-12-01/02, real visitors from Google Ads); host-only, so harmless
+clean(beacon('{"preconnect_external_domain":["https://dryator.grlink href=https","https://a.com x.php"]}'),
+      "a space in the host, no path (a browser origin from a broken <link href>)")
+-- what Chromium 158 actually sends for that page (checked with Playwright's
+-- Chromium 158.0.8127.36): the space is escaped in the origin
+clean(beacon('{"preconnect_external_domain":["https://dryator.grlink%20href=https","https://a.com%22%3C%7B%7D"]}'),
+      "a host escape a browser writes (%20, %22 %3C %7B %7D), no path")
+-- Chromium writes back only %20 and %2A in a host (review 8's sweep); both
+-- cases of the hex are escapes
+clean(beacon('{"preconnect_external_domain":["https://a%2Ab.example","https://a%2ab.example"]}'),
+      "the %2A Chromium writes for `*`, either case")
+fires(beacon('{"preconnect_external_domain":["https://caf%C3%A9.example"]}'),
+      "a non-ASCII escape (a browser writes punycode instead)", NON, 10034)
+for _, esc in ipairs({ "%2f", "%2F", "%3f", "%23", "%40", "%5c", "%25", "%3a", "%2e", "%00", "%0a", "%7f", "%zz", "%2" }) do
+  fires(beacon('{"preconnect_external_domain":["https://evil.example' .. esc .. 'x"]}'),
+        "a host escape for a separator, a dot, a control char or a bad escape: " .. esc, NON, 10034)
+end
+fires(beacon('{"preconnect_external_domain":["https://dryator.grlink href=https/x.php"]}'),
+      "a space in the host, with a path", NON, 10034)
+fires(beacon('{"preconnect_external_domain":["https://a.com\\tx"]}'), "a tab (control character) in the host", NON, 10034)
 
 -- ═══ Cut bodies (10034 OVERSIZE / 10035 OVERSIZE_RESULTS) and UNPARSED ═══════
 fires(beacon('{"preconnect_external_domain":["http://e.example/x.php"]'),
@@ -355,16 +375,18 @@ end
 
 -- ═══ Evidence: the entry that fired is returned, sanitised for the log ═══════
 do
-  -- dryator.gr 2026-12-01: a theme font field holding a pasted <link> tag;
-  -- the hit logs the entry that fired (the body is logged nowhere else)
-  local o = "https://dryator.grlink%20href=https"
+  -- the hit logs the entry that fired (the body is logged nowhere else);
+  -- the value is titan's first evidence line (diet-coaching.gr, 2026-12-02).
+  -- dryator.gr's `https://dryator.grlink%20href=https` was the first false
+  -- positive and is accepted now (see the host-escape cases above)
+  local o = "http://54.217.237.150/fonts/style.css"
   local logged = {}
   local saved = ngx.log
   ngx.log = function(lvl, ...) if lvl == ngx.WARN then logged[#logged + 1] = table.concat({ ... }) end end
   set_only({ rule_cve_wp_rocket_beacon = "block" })
   -- an IP of its own: the cases above already logged (and throttled) theirs
   local function ev_beacon() local c = beacon('{"preconnect_external_domain":["' .. o .. '"]}'); c.ip = "198.51.100.77"; return c end
-  fires(ev_beacon(), "evidence: dryator origin", NON, 10034)
+  fires(ev_beacon(), "evidence: an attack entry", NON, 10034)
   local line
   for _, l in ipairs(logged) do if l:find("[cfm_waf] evidence", 1, true) then line = l end end
   check(line ~= nil, "evidence: an evidence line is logged")
