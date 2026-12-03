@@ -102,3 +102,14 @@
 /%2e%2e/%2e%2e/etc/passwd
 /ünïcödé/päth
 /a/very/long/path/that/goes/on/and/on/and/does/not/match/anything/at/all/in/the/list/hopefully/x
+/config.php.txt
+/wp-config.php.txt
+/wp-content/upgrade/min.php
+/wp-content/upgrade/wordpress-7.0.4/wp-login.php
+/wp-content/plugins/pwnd/pwnd.php
+/wp-content/plugins/apikey/apikey.php.suspected
+/wp-content/plugins/WordPressCore/
+/wp-content/plugins/ubh/
+/wp-content/plugins/ph-file-manager/wp-file.php
+/wp-content/plugins/pods/init.php
+/wp-content/plugins/woocommerce/assets/js/frontend/cart.min.js
