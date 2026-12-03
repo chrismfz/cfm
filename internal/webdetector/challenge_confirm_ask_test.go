@@ -190,6 +190,10 @@ func TestVerify_ConfirmAskThenClickPasses(t *testing.T) {
 		t.Fatalf("withheld stream: %d", len(withheld))
 	}
 	wmu.Unlock()
+	// re_solve: an ask is no clearance, so nothing is recorded for it.
+	if n, _ := reSolves.count(host, ip, time.Now()); n != 1 {
+		t.Fatalf("re_solve after the ask: %d (only the first, unasked pass)", n)
+	}
 	// No click: asked again with the same token.
 	if resp := post(body, map[string]string{confirmHeader: tok}); resp.StatusCode != http.StatusForbidden || resp.Header.Get(confirmHeader) != tok {
 		t.Fatalf("re-post without a click: %d", resp.StatusCode)
@@ -205,6 +209,9 @@ func TestVerify_ConfirmAskThenClickPasses(t *testing.T) {
 	}
 	if solved, _ := capt.counts(); solved != 2 || capt.solved[1].V2Confirm != confirmClicked || capt.solved[1].WouldAsk != "" {
 		t.Fatalf("the clicked solve: confirm %q would_ask %q", capt.solved[1].V2Confirm, capt.solved[1].WouldAsk)
+	}
+	if n, _ := reSolves.count(host, ip, time.Now()); n != 2 {
+		t.Fatalf("re_solve after the click: %d", n)
 	}
 	// ask_clk: the ask and its click are in the vhost's ledger.
 	if pct, n := askClicks.share(host, time.Now().Add(confirmTokenTTL+time.Second)); pct != 100 || n != 1 {

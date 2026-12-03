@@ -745,6 +745,14 @@ type ChallengeSolve struct {
 	// WouldAskKeyOnly: the would_ask reading of a key-only solve
 	// (would_ask_in=key), never asked by the rule.
 	WouldAskKeyOnly bool
+	// ReSolve is the re_solve shadow (challenge_v2_resolve.go): clearances
+	// from a verify this client already got on the vhost within 10 minutes
+	// (recorded at publish); re_solve= on the line's corpus readings when >= 1.
+	// ReSolveSame: how many went to this exact address, rendered for an IPv6
+	// client (ReSolveV6), whose count is per /64 while the cookie is per address.
+	ReSolve     int
+	ReSolveSame int
+	ReSolveV6   bool
 	// AskClk is the ask_clk shadow rendered on a would_ask confirm line
 	// (challenge_confirm_ask_clk.go): " ask_clk=<pct>/<n>[ would_skip_clk=1]".
 	AskClk string
@@ -756,7 +764,7 @@ type ChallengeSolve struct {
 	// browser key fetched no stylesheet (observeResources); never rendered.
 	resCSSSureMiss bool
 	// Res is the resources reading (challenge_v2_resources.go), rendered
-	// last by CorpusSuffix (ResourcesSuffix). Log lines only. pxKnownMiss is
+	// by CorpusSuffix (ResourcesSuffix), before re_solve=. Log lines only. pxKnownMiss is
 	// the pixel tracker's known miss (px_load_nofetch), never rendered.
 	Res         string
 	pxKnownMiss bool
@@ -1434,6 +1442,14 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// run before it; a re-post without the token runs them again
 		// (their per-client ledgers are idempotent for one IP).
 		if v2On {
+			// re_solve shadow (challenge_v2_resolve.go): clearances this
+			// client already got on the vhost lately; read before the
+			// would_ask ask so its line carries it, recorded only at the
+			// publish below (a clearance).
+			if solve.Scope == "web" {
+				solve.ReSolve, solve.ReSolveSame = reSolves.count(host, ipStr, verifyAt)
+				solve.ReSolveV6 = strings.Contains(ipStr, ":")
+			}
 			solve.observeCorpus(hsSig, true, verifyAt)
 			// The automatic confirm by the would_ask rule
 			// (challenge_confirm_ask.go; CHALLENGE_V2_CONFIRM_ASK, default
@@ -1458,6 +1474,9 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				http.Error(w, "confirm", http.StatusForbidden)
 				return
 			}
+		}
+		if solve.Scope == "web" {
+			reSolves.record(host, ipStr, verifyAt) // re_solve: a clearance
 		}
 		publishChallengeSolveEvent(solve)
 

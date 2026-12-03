@@ -33,7 +33,7 @@ import (
 //     font).
 //
 // res=<css><bg><font> rides the solve and reject lines, last within the
-// humanity suffix but for res_pg= after it (after would_confirm=; on the
+// humanity suffix but for res_pg= and re_solve= after it (after would_confirm=; on the
 // solved line the geo, src= and scope= fields follow), one character each: 1 the daemon saw this browser
 // fetch it (keyed like the pixel: cfm_chal, UA, client), x this browser
 // (cfm_chal and UA) fetched it from ANOTHER client (2026-12-01: the
@@ -273,4 +273,5 @@ func resetResourcesForTest() {
 	resRates.reset()
 	resetPageResourcesForTest()
 	askClicks.reset()
+	reSolves.reset()
 }

@@ -1271,6 +1271,18 @@ everyone.
       buy its non-clickers a pass (one in four clicking crosses 20 %), so
       the rule must weigh more than the raw share (the clickers' networks,
       `v2_clk`).
+- [ ] **C7 — `re_solve` as a would_ask member** (operator, 2026-12-04):
+      the third clearance of a client on a vhost in 10 minutes (it threw
+      the cookie away). Shadow first (`re_solve=` on the solve and
+      would_ask confirm lines, built); arm after a read of its cost,
+      split by `re_solve_same` on IPv6 (an address change inside the /64
+      re-solves with the cookie kept). People without
+      cookies pay one click: accepted.
+- [ ] **V1 — Which unarmed vhosts an automatic challenge should reach**
+      (operator, 2026-12-04). Shadow: `signal=vhost_profile` (built), the
+      readings of every vhost with 50+ addresses side by side. From its
+      reads: the combination that separates readers, crawlers and farms,
+      then a `would_arm` rule in shadow, then arming.
 - [ ] **Decide S5 after the read**: `CHALLENGE_V2_CONFIRM=auto` (the
       automatic under-attack entry from S3) overlaps the would_ask ask,
       which already asks on farm-marked and automatically challenged vhosts

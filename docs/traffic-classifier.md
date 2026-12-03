@@ -1855,6 +1855,28 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       (people sharing the fingerprint), and the other 306 never clicked; no
       click came from the farm's shape (progress journal, 2026-12-01). Asking every no-input solve costs most visitors
       a click, so the automatic step must ask only where the signals say so.
+    - `re_solve=<n>` (2026-12-04, `challenge_v2_resolve.go`, SHADOW): last
+      in the corpus readings of a web solve (the solve line, and the
+      would_ask confirm line), the number of clearances from a verify this client
+      (`firewall.CountKey`) already got on the same vhost in the last 10
+      minutes, when 1 or more. A browser keeps the cookie and does not
+      solve again; a client that does threw it away. Except on IPv6: the
+      cookie is bound to the exact address while the count is per /64, so a
+      browser whose address changes inside its /64 (privacy addresses, a
+      mobile reconnect) or another device of the same home solves again
+      with nothing thrown away; for an IPv6 client the line also carries
+      `re_solve_same=<m>`, how many of the n went to this exact address,
+      so a read can split the two. Only a clearance is
+      recorded (where the solve is published): an ask never clicked, a
+      reject or a withheld solve records nothing, so an ask cannot feed its
+      own count, and a replayed PoW that clears again counts again.
+      Why: vagoneto.gr's DigitalOcean farm passed 31 times on 2026-12-03
+      night from ~10 addresses, 3–5 solves each, with no `would_ask` member
+      (`dm` 16, `hs` 0, `res=111`). `challenge_cookie_discard` reads the
+      same node-wide with a ban-grade bar (8 in 10 minutes); the proposal
+      is the third solve (`re_solve >= 2`) as a `would_ask` member once a
+      read shows its cost (people without cookies pay a click: accepted).
+      Bounded: 2 048 clients per vhost, 50 000 in all, 16 clearances per client.
     - `ask_clk=<pct>/<n>` and `would_skip_clk=1` (2026-12-03 night,
       `challenge_confirm_ask_clk.go`, SHADOW): on a `confirm=would_ask`
       line, right after `confirm=would_ask`, the clicked share of the
@@ -1932,7 +1954,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       the edge's lines of the daemon's own 200s are left out of the engine's
       counts like the pixel's (`isResourceLine`; the stylesheet's line takes
       any body up to its length, for an operator's gzip) and out of the
-      challenge access log. Last within the humanity suffix but for `res_pg=` (after `would_confirm=`;
+      challenge access log. Last within the humanity suffix but for `res_pg=` and `re_solve=` (after `would_confirm=`;
       on the solved line the geo, `src=` and `scope=` fields follow).
     - `ref=<8 chars>` (2026-12-01, `challenge_ref.go`): the page's
       reference, the first 8 characters of its signature, printed in the
@@ -1943,6 +1965,26 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       `X-CFM-Ref` header, else the cookie's own signature), `trap=` and
       `res_orphan=` lines. It labels and never authenticates (a client can
       send any well-formed one); log lines only.
+    - `signal=vhost_profile` (2026-12-04, `abuse_shadow_vhost_profile.go`,
+      `cfm.abuse_shadow.log`, SHADOW, under `ABUSE_SHADOW`): every 10
+      minutes, one line per vhost whose long-window row counts 50+
+      addresses (the busiest slot's distinct addresses), challenged or
+      not, the 30 busiest at most (≤ 180 lines an hour; a Host with a space,
+      `=` or a tab is skipped): `uniq rps score reasons` (the suspicious_vhost
+      row), `chal` (manual / auto / attack / none) and `trigger`, `dc`
+      (Signal H's badge: the datacenter percent only WHILE the signal fires,
+      at 50 % by default, so a vhost below it reads `-`, not its share),
+      `bot uad pathd post err`, `farm outl facet cost` (the solver-farm
+      mark 0/1, then the rate-outlier, facet and cost badges, `-` when not
+      firing), `clients resolvers` (clients with a clearance now in the
+      10-minute window and those with 3+, as the re_solve ledger holds
+      them: low past its caps, 2 048 per vhost and 50 000 in all) and
+      `ask_clk`. Why:
+      at 00:15 on 2026-12-04 the busiest UNARMED vhosts sat at score
+      0.4–0.6 with 90–120 addresses (one at 63 % datacenter) while the armed
+      ones held readers, AI crawlers and a farm; a read needs them side by
+      side to tell legitimate traffic from farms and to decide which
+      unarmed vhosts an automatic challenge should reach. Decides nothing.
     - `signal=ref_join` (2026-12-02, `challenge_v2_refjoin.go`,
       `cfm.abuse_shadow.log`, knob `ABUSE_SHADOW_REF_JOIN`): one line per
       scored web verify (a pass or a Rung-1 reject; a pass replaces a
