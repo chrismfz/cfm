@@ -1807,7 +1807,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       completed, 5+ orphan resource clients in 10 minutes (`orph`,
       context only, below), an unverified-datacenter share >= 50 % from
       Signal H, as context only), written on every such pass. The rule, armed
-      by `CHALLENGE_V2_CONFIRM_ASK = 1` since 2026-12-03 (default 0, shadow;
+      by `CHALLENGE_V2_CONFIRM_ASK` since 2026-12-03 (default 1; 0 = shadow;
       `challenge_confirm_ask.go`): a suspect vhost (`ask_ctx` auto, farm or
       join; `dc` is recorded
       context and never qualifies a vhost alone, a datacenter share is never

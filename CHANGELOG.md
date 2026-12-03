@@ -22,7 +22,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Added
 - **ChallengeV2: the automatic confirm by the would_ask rule
-  (`[webdetector] CHALLENGE_V2_CONFIRM_ASK`, default `0`).** Armed, a passing
+  (`[webdetector] CHALLENGE_V2_CONFIRM_ASK`, default `1`; `0` is the kill
+  switch).** A passing
   web solve with no pointer, touch or key input, whose `would_ask` line
   carries at least one member, on a vhost whose `ask_ctx` carries `auto`,
   `farm` or the new `join`, gets the confirm step's one Continue button

@@ -1214,8 +1214,8 @@ Shadow first, as always.
       /24, which the network rule excludes). Becomes a `would_ask` member
       only after a read of its own.
 - [x] **Decision 2026-12-03 (operator): arm the automatic confirm by the
-      would_ask rule** (`CHALLENGE_V2_CONFIRM_ASK`, default 0, armed per
-      node): `ask_ctx` auto, farm or join, and at least ONE member (not
+      would_ask rule** (`CHALLENGE_V2_CONFIRM_ASK`, default on, 0 per node
+      is the kill switch): `ask_ctx` auto, farm or join, and at least ONE member (not
       two). The 24 h read (8 nodes): one member asks 69 % of the farm's
       passes and 19 of 280 people with real input (6.8 %); two members ask
       22 % of the farm and 6 people. The operator chose one: a click costs a

@@ -1047,8 +1047,9 @@ func init() {
 			kvStrClean(kv, "CHALLENGE_V2_CONFIRM_AUDIENCE", "GR,CY"),
 		)
 		// The automatic confirm by the would_ask rule (a suspect vhost and
-		// at least one would_ask member); default off, armed per node.
-		webdet.ConfigureChallengeV2ConfirmAsk(kvBool(kv, "CHALLENGE_V2_CONFIRM_ASK", false))
+		// at least one would_ask member); default on (operator, 2026-12-03),
+		// 0 per node turns it back to the would_ask line only.
+		webdet.ConfigureChallengeV2ConfirmAsk(kvBool(kv, "CHALLENGE_V2_CONFIRM_ASK", true))
 		// The confirm fallback for a Rung-1 reject with no certain tell:
 		// off | audience (default: CHALLENGE_V2_CONFIRM_AUDIENCE, never a
 		// datacenter ASN) | all.

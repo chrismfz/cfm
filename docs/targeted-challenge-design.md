@@ -113,7 +113,7 @@ fallback), triggered by the under-attack state rather than only by a reject.
 
 > **As built (S4, 2026-11-17, `internal/webdetector/challenge_confirm.go`):**
 > - **2026-12-03: the would_ask rule asks too** (`CHALLENGE_V2_CONFIRM_ASK`,
->   default 0, `challenge_confirm_ask.go`): on any vhost, under attack or
+>   default 1, `challenge_confirm_ask.go`): on any vhost, under attack or
 >   not, a passing no-input solve with a `would_ask` member on a vhost whose
 >   `ask_ctx` carries auto, farm or join gets the same button
 >   (`confirm=would_ask` on its `result=v2_confirm` line). Same token, same

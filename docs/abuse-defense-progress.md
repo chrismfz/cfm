@@ -351,7 +351,7 @@ Kept here so a later session finds them; strike one when it is done or decided.
 - **Orphans:** qualityweb 307k (Baidu's renderer), earth 61k, titan 37k,
   orion 9k.
 - Decision (operator): arm the one-member rule with `res_join` and `join`,
-  behind `CHALLENGE_V2_CONFIRM_ASK` (default 0, armed per node). A person
+  as `CHALLENGE_V2_CONFIRM_ASK` (default on; 0 per node is the kill switch). A person
   clicks once; the farm did not click under `attack on`.
 
 ### 2026-12-02 — would_ask rule, ref join, orphans (7 nodes, 2026-12-01 20:49 onwards)

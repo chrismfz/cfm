@@ -74,7 +74,7 @@ import (
 //                                 see the confirm on an AUTOMATIC entry
 //                                 (default GR,CY); "none" = everyone outside.
 //                                 An operator override asks everyone.
-//   CHALLENGE_V2_CONFIRM_ASK      0 (default) | 1: the automatic confirm by
+//   CHALLENGE_V2_CONFIRM_ASK      1 (default) | 0: the automatic confirm by
 //                                 the would_ask rule on any vhost, under
 //                                 attack or not (challenge_confirm_ask.go).
 //

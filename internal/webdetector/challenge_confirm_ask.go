@@ -6,7 +6,9 @@ import (
 )
 
 // The automatic confirm by the would_ask rule (CHALLENGE_V2_CONFIRM_ASK,
-// 2026-12-03, operator's decision; default OFF, armed per node).
+// 2026-12-03, operator's decision; default ON, 0 per node is the kill
+// switch). The package flag starts off and the detectors config applies the
+// default on every reload, so a test arms it explicitly.
 //
 // A passing web solve with no trusted input gets the confirm step's one
 // Continue button instead of clearance when its would_ask line says so:

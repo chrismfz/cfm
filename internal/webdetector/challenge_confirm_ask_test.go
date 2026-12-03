@@ -120,7 +120,7 @@ func TestVerify_ConfirmAskThenClickPasses(t *testing.T) {
 	}
 	body := `{"v":1,"wd":false,"ptr":0,"tch":0,"key":0,"mv":0,"hc":8,"dm":32,"ow":1440,"oh":900}`
 
-	// Off (the default): the same solve passes.
+	// Off (the kill switch; the package flag starts off): the same solve passes.
 	post := verifyPoster(t, base, ip, host, confirmUA, time.Now().UTC())
 	if resp := post(body, nil); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("off: status %d, want 303", resp.StatusCode)
