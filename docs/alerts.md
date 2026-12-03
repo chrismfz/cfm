@@ -13,7 +13,12 @@ Portscans, …). On a node with no working SMTP/sendmail nothing was kept, and
 the events dedupe or a detector override did not send were never visible
 anywhere. The notifier's `notify.log.jsonl` is a **delivery** journal (one row
 per channel attempt, written only when something was sent) and is scanned
-linearly, so it can't answer "group by country/network/site".
+linearly, so it can't answer "group by country/network/site". It keeps 7 days
+(`max_age` in `notify.conf`, 30 days before 2026-12; an explicit `max_age`
+line is kept) and up to 100,000 rows (`max_entries`), and a prune runs only
+once the oldest row is a seventh of `max_age` past it (a day at 7d) or the
+file is a tenth past `max_entries`: a journal rewritten every 5 minutes was 29% of the
+daemon's CPU on orion. For anything older, read this store.
 
 ## What is recorded
 

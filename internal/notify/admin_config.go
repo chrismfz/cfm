@@ -348,7 +348,7 @@ func defaultAdminConfig() AdminConfig {
 			DefaultCooldown: "5m",
 			JSONLPath:       "/var/lib/cfm/notify.log.jsonl",
 			MaxEntries:      100000,
-			MaxAge:          "30d",
+			MaxAge:          DefaultMaxAgeText,
 		},
 		Dedupe: AdminDedupeConfig{
 			Key:      "{{.Host}}|{{.Kind}}|{{.SrcIP}}|{{.Reason}}",
