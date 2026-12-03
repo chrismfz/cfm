@@ -2,6 +2,7 @@ package webdetector
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -115,7 +116,7 @@ func TestVhostProfileShortFields(t *testing.T) {
 		e.ingest(LogRec{TS: now + float64(i)*0.01, IP: ip, Host: host, Method: method, URI: uri, Proto: proto,
 			UA: ua, Ref: ref, Status: 200, Upstream: true, UpstreamName: "cfm_apache", URT: 0.5, RT: 0.5}, "raw")
 	}
-	const chrome = "Mozilla/5.0 (Windows NT 10.0) Chrome/131.0"
+	const chrome = "mozilla/5.0 (windows nt 10.0) chrome/131.0" // the parsers lower-case it
 	// A reader: 2 pages over h2 with a Referer, and their assets.
 	for i := 0; i < 2; i++ {
 		in("10.0.0.1", "/news/"+fmt.Sprint(i), chrome, "http/2.0", "https://news.example.gr/", "get", i)
@@ -160,10 +161,15 @@ func TestRefsCapped(t *testing.T) {
 		e.ingest(LogRec{TS: now, IP: "192.0.2.1", Host: "r.gr", Method: "get", URI: "/", Status: 200,
 			Ref: fmt.Sprintf("https://spam%d.example/", i)}, "raw")
 	}
+	// A direct request past the cap keeps its own key (HostDetail's DirectPct).
+	e.ingest(LogRec{TS: now, IP: "192.0.2.1", Host: "r.gr", Method: "get", URI: "/", Status: 200, Ref: "-"}, "raw")
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	b := e.hosts["r.gr"].buckets[0]
-	if len(b.refs) != maxRefsPerBucket+1 || b.refs[refsOtherKey] != 50 {
+	if b.refs["(direct)"] != 1 {
+		t.Fatalf("direct: %d", b.refs["(direct)"])
+	}
+	if len(b.refs) != maxRefsPerBucket+2 || b.refs[refsOtherKey] != 50 {
 		t.Fatalf("refs: %d keys, other %d", len(b.refs), b.refs[refsOtherKey])
 	}
 }
@@ -182,5 +188,28 @@ func TestVhostProfileOriginNH(t *testing.T) {
 	obs("10.0.0.1", "Mozilla/5.0 (Windows NT 10.0) Chrome/131.0", 1)
 	if got := vhostProfileOriginNH(now)["mix.gr"]; got != "75" {
 		t.Fatalf("origin_nh %q", got)
+	}
+}
+
+// h10 through the real parser (which lower-cases the UA): a browser UA over
+// HTTP/1.0 counts, a bot UA does not; a line with no protocol reads h1/h10 "-".
+func TestVhostProfileH10ThroughParser(t *testing.T) {
+	e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute})
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	for _, ua := range []string{"Mozilla/5.0 (Windows NT 10.0) Chrome/131.0", "Googlebot/2.1"} {
+		line := strings.Join([]string{ts, "192.0.2.5", "p.gr", "GET", "/", "HTTP/1.0", "200", "10", "0.1", "0.1", "-", ua}, "\t")
+		rec, ok := parseTSV(line)
+		if !ok {
+			t.Fatal("parse")
+		}
+		e.ingest(rec, line)
+	}
+	e.ingest(LogRec{TS: float64(time.Now().Unix()), IP: "192.0.2.6", Host: "np.gr", Method: "get", URI: "/", Status: 200}, "raw")
+	sh := e.vhostProfileShorts([]string{"p.gr", "np.gr"})
+	if got := e.vhostProfileShortFields(sh["p.gr"], "-"); !strings.Contains(got, " h1=100 h10=1 ") {
+		t.Fatalf("p.gr: %q", got)
+	}
+	if got := e.vhostProfileShortFields(sh["np.gr"], "-"); !strings.Contains(got, " h1=- h10=- ") {
+		t.Fatalf("np.gr: %q", got)
 	}
 }

@@ -26,16 +26,21 @@ import (
 //	head        the share of HEAD requests
 //	h1          the share of dynamic requests over HTTP/1.x (h2 is what a
 //	            browser speaks to the edge; behind a CDN every request is
-//	            HTTP/1.1, so read it against the vhost's own baseline)
-//	h10         HTTP/1.0 requests whose UA claims a browser (Mozilla/, not a
-//	            bot UA), a count: no browser speaks HTTP/1.0
+//	            HTTP/1.1, so read it against the vhost's own baseline), of
+//	            those whose log line carried the protocol ("-" with none)
+//	h10         HTTP/1.0 requests whose UA claims a browser (mozilla/, not a
+//	            bot UA), a count: no browser speaks HTTP/1.0 ("-" when no
+//	            line carried the protocol)
 //	origin_s    origin seconds per minute over the window ("-" when the log
 //	            reports no upstream, or without Signal C's maps)
 //	origin_nh   the share of the vhost's origin time in the last 10 minutes
+//	            (10 to 15: the traffic mix counts in 5-minute buckets)
 //	            spent on clients the traffic mix does not label human
 //	            (crawler, bot, automation; "-" with no origin time)
 //
-// Each is a share of what the vhost sent in the window; "-" is "not
+// Each is a share of what the vhost sent in the window (the WAF 403s the
+// edge reports outside its access log count in req and the address maps,
+// not in the dynamic, Referer, protocol or UA counts); "-" is "not
 // measured", never a zero. A single reading convicts nothing: a news site's
 // readers come from a few mobile ASNs, an app sends no Referer, a returning
 // visitor has the assets cached. They are read side by side to find what
@@ -50,15 +55,16 @@ const (
 
 // vhostShort is one vhost's short window, summed over its buckets.
 type vhostShort struct {
-	req, dyn, dynDirect, dynH1, head, h10 int
-	static                                int
-	uaTop                                 int
-	ips                                   map[string]int
-	ipsDyn, ipsStatic                     map[string]int
-	shapeOn                               bool
-	originSec                             float64
-	upstream                              bool
-	spanSec                               float64
+	req, dyn, dynDirect, dynProto, dynH1 int
+	head, proto, h10                     int
+	static                               int
+	uaTop                                int
+	ips                                  map[string]int
+	ipsDyn, ipsStatic                    map[string]int
+	shapeOn                              bool
+	originSec                            float64
+	upstream                             bool
+	spanSec                              float64
 }
 
 // vhostProfileShorts sums the short window of each host.
@@ -74,14 +80,18 @@ func (e *Engine) vhostProfileShorts(hosts []string) map[string]*vhostShort {
 		v := &vhostShort{ips: map[string]int{}}
 		uas := map[string]int{}
 		// Per minute over the whole window (buckets older than it are
-		// pruned): a vhost quiet for part of it is not read as busy.
+		// pruned): a vhost quiet for part of it is not read as busy. The
+		// buckets kept can reach one bucket past it (Window + Every), so
+		// origin_s can read up to that share high.
 		v.spanSec = e.cfg.Window.Seconds()
 		for i := range hs.buckets {
 			b := &hs.buckets[i]
 			v.req += b.total
 			v.dyn += b.cDyn
 			v.dynDirect += b.cDynDirect
+			v.dynProto += b.cDynProto
 			v.dynH1 += b.cDynH1
+			v.proto += b.cProto
 			v.head += b.cHEAD
 			v.h10 += b.cH10Browser
 			v.static += b.staticTotal
@@ -202,6 +212,10 @@ func (e *Engine) vhostProfileShortFields(v *vhostShort, originNH string) string 
 			noev = vpPct(none, n) + "/" + strconv.Itoa(n)
 		}
 	}
+	h10 := "-"
+	if v.proto > 0 {
+		h10 = strconv.Itoa(v.h10)
+	}
 	originS := "-"
 	if v.shapeOn && v.upstream && v.spanSec > 0 {
 		originS = strconv.FormatFloat(v.originSec*60/v.spanSec, 'f', 1, 64)
@@ -213,8 +227,8 @@ func (e *Engine) vhostProfileShortFields(v *vhostShort, originNH string) string 
 		" noev=" + noev +
 		" direct=" + vpPct(v.dynDirect, v.dyn) +
 		" head=" + vpPct(v.head, v.req) +
-		" h1=" + vpPct(v.dynH1, v.dyn) +
-		" h10=" + strconv.Itoa(v.h10) +
+		" h1=" + vpPct(v.dynH1, v.dynProto) +
+		" h10=" + h10 +
 		" origin_s=" + originS +
 		" origin_nh=" + originNH
 }

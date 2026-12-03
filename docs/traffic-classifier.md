@@ -1991,10 +1991,11 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       vhost's requests are static), `direct` (dynamic requests with no
       Referer), `head` (HEAD requests), `h1` (dynamic requests over
       HTTP/1.x: 100 behind a CDN, so against the vhost's own baseline),
-      `h10` (HTTP/1.0 requests with a browser UA, a count), `origin_s`
+      `h10` (HTTP/1.0 requests with a browser UA, a count; `h1` and `h10`
+      read `-` when no log line carried the protocol), `origin_s`
       (origin seconds per minute) and `origin_nh` (the share of the last
-      10 minutes' origin time the traffic mix labels crawler, bot or
-      automation). `-` is "not measured", never a zero; none convicts
+      10 to 15 minutes' origin time, the traffic mix's 5-minute buckets,
+      that it labels crawler, bot or automation). `-` is "not measured", never a zero; none convicts
       alone (a news site's readers come from a few mobile ASNs, apps send
       no Referer, a returning visitor has the assets cached). `h10` is
       there first because `CHALLENGE_HTTP10` has never fired: its per-IP
