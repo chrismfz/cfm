@@ -283,3 +283,60 @@ func TestScan_InstallsAreCapped(t *testing.T) {
 		t.Fatalf("installs=%d truncated=%v %q", len(r.Installs), r.Truncated, r.TruncatedReason)
 	}
 }
+
+// Third review: the install cap stops discovery only; library locale files
+// and CloudLinux selector links are not findings; a big mu-plugins tree does
+// not hide a changed implant.
+func TestScan_InstallCapKeepsTheChecks(t *testing.T) {
+	f := newFixture(t)
+	f.wpInstall("public_html", "6.5.2", "acme_wp")
+	f.write("public_html/wp-content/uploads/2026/x.php", "<?php system($_GET['c']);")
+	for i := 0; i < maxInstalls; i++ {
+		f.write(filepath.Join("public_html", "s"+strconv.Itoa(i), "wp-includes", "version.php"), "<?php")
+	}
+	r, err := f.scanner(os.Getuid()).Scan(context.Background(), Options{User: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Truncated || !hasFinding(r, "php_in_uploads", "uploads/2026/x.php") {
+		t.Fatalf("truncated=%v %q; the capped installs must still be checked", r.Truncated, r.TruncatedReason)
+	}
+}
+
+func TestScan_BenignNamesAndLinks(t *testing.T) {
+	f := newFixture(t)
+	f.wpInstall("public_html", "6.5.2", "acme_wp")
+	f.write("public_html/wp-content/plugins/events/vendor/nesbot/carbon/src/Carbon/Lang/sh.php", "<?php return [];")
+	f.write("public_html/wp-content/plugins/events/languages/sh.php", "<?php return [];")
+	f.write("public_html/wp-content/plugins/bad/sh.php", "<?php")
+	if err := os.MkdirAll(filepath.Join(f.home, "virtualenv", "app", "3.8", "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/opt/alt/python38/bin/python3.8", filepath.Join(f.home, "virtualenv", "app", "3.8", "bin", "python3.8")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/dev/null", filepath.Join(f.home, ".bash_history")); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < listCap+10; i++ {
+		f.write(filepath.Join("public_html", "wp-content", "mu-plugins", "aaa", strconv.Itoa(i)+".php"), "<?php")
+	}
+	f.write("public_html/wp-content/mu-plugins/zz-loader.php", "<?php")
+	f.recent("public_html/wp-content/mu-plugins/zz-loader.php")
+	r, err := f.scanner(os.Getuid()).Scan(context.Background(), Options{User: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hasFinding(r, "ioc_name", "Lang/sh.php") || hasFinding(r, "ioc_name", "languages/sh.php") {
+		t.Error("a library locale file is not a webshell")
+	}
+	if !hasFinding(r, "ioc_name", "plugins/bad/sh.php") {
+		t.Error("sh.php outside a vendor/locale dir must stay a finding")
+	}
+	if len(r.SymlinksOut) != 0 {
+		t.Errorf("benign links reported: %+v", r.SymlinksOut)
+	}
+	if !hasFinding(r, "mu_plugin_changed", "zz-loader.php") {
+		t.Error("a changed mu-plugin past the listing cap must still be a finding")
+	}
+}

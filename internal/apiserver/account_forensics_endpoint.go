@@ -27,8 +27,12 @@ var accountForensicsScanner = &acctforensics.Scanner{
 	OpenDB:      openAccountForensicsDB,
 	SessionInit: "SET SESSION TRANSACTION READ ONLY",
 	// A server-side limit per statement (MariaDB seconds, MySQL ms; each
-	// server ignores the other's), so a query the scan gave up on stops.
-	SessionLimits: []string{"SET SESSION max_statement_time = 2", "SET SESSION max_execution_time = 2000"},
+	// server ignores the other's), so a query the scan gave up on stops. It
+	// sits under the scanner's 2 s client timeout: the server's error keeps
+	// the one connection usable, a client-side cancel closes it and fails
+	// every later query. (MySQL 5.7.4-5.7.7 read max_statement_time in ms;
+	// long EOL.)
+	SessionLimits: []string{"SET SESSION max_statement_time = 1.5", "SET SESSION max_execution_time = 1500"},
 }
 
 // accountForensicsSlots bounds concurrent scans (each walks a whole home as

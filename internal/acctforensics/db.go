@@ -306,16 +306,17 @@ func readInstallDB(ctx context.Context, db querier, dbName, prefix string, since
 		if appPw[a.ID] {
 			a.Flags = append(a.Flags, "has_application_password")
 		}
-		r.AdminCount++
 		if r.AdminCount >= maxAdminRows {
-			r.AdminCountCapped = true
+			r.AdminCountCapped = true // the LIMIT's extra row
+			return nil
 		}
+		r.AdminCount++
 		if len(r.Admins) < maxAdmins {
 			r.Admins = append(r.Admins, a)
 		}
 		return nil
 	}, "SELECT u.ID, u.user_login, u.user_email, u.user_registered, m.meta_value FROM "+t.name("users")+" u JOIN "+t.name("usermeta")+
-		" m ON m.user_id = u.ID WHERE m.meta_key = ? AND m.meta_value LIKE ? ORDER BY u.ID LIMIT "+fmt.Sprint(maxAdminRows),
+		" m ON m.user_id = u.ID WHERE m.meta_key = ? AND m.meta_value LIKE ? ORDER BY u.ID LIMIT "+fmt.Sprint(maxAdminRows+1),
 		prefix+"capabilities", "%"+adminCapKey+"%"); err != nil {
 		fail("administrators", err)
 	}

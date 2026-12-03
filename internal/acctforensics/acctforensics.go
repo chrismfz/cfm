@@ -269,13 +269,17 @@ func (s *Scanner) Scan(ctx context.Context, opt Options) (*Report, error) {
 		homefd:   homefd,
 		seenLink: map[string]bool{},
 		since:    rep.Since,
-		deadline: time.Now().Add(budget),
 		max:      maxEntries,
 		ctx:      ctx,
 		seenHt:   map[string]bool{},
 	}
 
+	// Discovery gets 40 % of the budget, so an account with a huge docroot
+	// still gets its installs checked with the rest.
+	start := time.Now()
+	w.phase(start.Add(budget*4/10), "time budget spent (discovery)")
 	w.discover()
+	w.phase(start.Add(budget), "time budget spent")
 	for _, in := range rep.Installs {
 		w.scanInstall(in)
 	}

@@ -83,10 +83,8 @@ func addFileFindings(rep *Report) {
 		if len(in.PHPInCacheIOC) > 0 {
 			add("high", "php_in_cache", p, "%d PHP file(s) in wp-content/cache/background-css or fonts (the WP Rocket CVE-2026-125812 drop; first: %s)", len(in.PHPInCacheIOC), in.PHPInCacheIOC[0].Path)
 		}
-		for _, m := range in.MuPlugins {
-			if m.Mtime.After(rep.Since) || m.Ctime.After(rep.Since) {
-				add("medium", "mu_plugin_changed", p, "%s changed in the window (mu-plugins load on every request and do not show in the plugin list)", m.Path)
-			}
+		for _, m := range in.MuPluginsChanged {
+			add("medium", "mu_plugin_changed", p, "%s changed in the window (mu-plugins load on every request and do not show in the plugin list)", m.Path)
 		}
 		if in.ZeroBytePHPCount > 0 {
 			add("medium", "zero_byte_php", p, "%d empty PHP file(s), often a webshell a scanner emptied (first: %s)", in.ZeroBytePHPCount, in.ZeroBytePHP[0].Path)

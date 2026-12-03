@@ -60,7 +60,15 @@ The plan has three phases; only the first is built.
   fails rather than report an empty account.
 - **Directories are listed in batches** (512 names), and the bounds are
   checked inside a directory too: one huge cache directory cannot run past
-  the budget. At most 200 installs are reported (then `truncated`).
+  the budget. Discovery gets 40 % of the 12 s, so the installs it found
+  are always checked with the rest. At most 200 installs are reported (then
+  `truncated`); the cap stops discovery only, those 200 get every check.
+- **Known benign shapes are not findings:** cPanel's `access-logs` link, a
+  link to `/dev/null` (`.bash_history` hardening), the CloudLinux selector
+  environments (`virtualenv/`, `nodevenv/`, `rubyvenv/`: links into
+  `/opt/alt`, not walked), and an incident file name inside a `vendor/` or
+  locale directory (`lang/`, `languages/`, `locale/`, `i18n/`: Carbon ships
+  `Lang/sh.php`, the Serbo-Croatian locale).
 - **A planted config cannot point the scan elsewhere.** `wp-config.php` is
   used only when the account's uid owns it, and its database is read only
   when cPanel's map (`/var/cpanel/databases/<user>.json`) lists it as the
@@ -80,9 +88,11 @@ The plan has three phases; only the first is built.
   writable session. Credentials are the ones the MySQL governor auto-detects
   (`/root/.my.cnf`, the governor cnf, DirectAdmin's conf); the open is bounded
   by the scan's 4 s database budget. The session also gets a server-side
-  limit per statement (`max_statement_time` on MariaDB, `max_execution_time`
-  on MySQL), because the driver only closes its socket on a timeout and the
-  query would keep running.
+  limit per statement, 1.5 s (`max_statement_time` on MariaDB,
+  `max_execution_time` on MySQL): on a client timeout the driver only
+  closes its socket and the query keeps running, and that closed socket
+  fails every later query of the scan. Under the client's 2 s, the server's
+  error ends a slow query and the connection stays usable.
 - **The report's strings are the account's.** Paths, admin logins and
   emails, snippet titles and excerpts, crontab lines and symlink targets are
   written by the account (or its attacker); the MCP description tells the

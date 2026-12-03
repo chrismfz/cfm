@@ -53,6 +53,8 @@ var homeSkip = map[string]bool{
 	".htpasswds": true, ".cache": true, ".npm": true, ".local": true,
 	".composer": true, "perl5": true, ".razor": true, ".subaccounts": true,
 	"lscache": true, ".imunify_patch_id": true,
+	// CloudLinux selector environments: links into /opt/alt by design.
+	"virtualenv": true, "nodevenv": true, "rubyvenv": true,
 }
 
 // treeSkip are directory names never descended during discovery: the WP
@@ -69,6 +71,19 @@ var phpExt = map[string]bool{
 }
 
 func isPHP(name string) bool { return phpExt[strings.ToLower(filepath.Ext(name))] }
+
+// iocNameExempt: a library's locale or vendored file can carry an incident
+// name (Carbon ships Lang/sh.php, the Serbo-Croatian locale).
+var iocNameExemptDirs = map[string]bool{"vendor": true, "lang": true, "languages": true, "locale": true, "locales": true, "i18n": true}
+
+func iocNameExempt(path string) bool {
+	for _, seg := range strings.Split(filepath.Dir(path), "/") {
+		if iocNameExemptDirs[strings.ToLower(seg)] {
+			return true
+		}
+	}
+	return false
+}
 
 // iocNames are file and directory names seen in real incidents on the fleet
 // (see docs/account-forensics.md for each source). A hit is a reason to look,
@@ -104,6 +119,7 @@ type Install struct {
 	DB        *DBReport `json:"db"`
 
 	MuPlugins         []FileInfo `json:"mu_plugins"`
+	MuPluginsChanged  []FileInfo `json:"mu_plugins_changed"`
 	PHPInUploads      []FileInfo `json:"php_in_uploads"`
 	PHPInUploadsCount int        `json:"php_in_uploads_count"`
 	PHPInCacheIOC     []FileInfo `json:"php_in_cache_ioc"`
@@ -149,30 +165,56 @@ type walker struct {
 	homefd   int
 	since    time.Time
 	deadline time.Time
-	max      int
-	n        int
-	ctx      context.Context
-	seenHt   map[string]bool
-	seenLink map[string]bool
+	// deadlineWhy names the phase whose deadline is set (discovery gets a
+	// share of the budget, so the installs' own checks always get the rest).
+	deadlineWhy string
+	// stop ends the current phase; hardStop (entries, cancel) ends the scan.
+	stop, hardStop bool
+	capped         bool // install limit reached: discovery stops
+	max            int
+	n              int
+	ctx            context.Context
+	seenHt         map[string]bool
+	seenLink       map[string]bool
+}
+
+// truncate marks the report cut short; the first reason leads, later
+// different ones are appended.
+func (w *walker) truncate(why string) {
+	w.rep.Truncated = true
+	switch {
+	case w.rep.TruncatedReason == "":
+		w.rep.TruncatedReason = why
+	case !strings.Contains(w.rep.TruncatedReason, why):
+		w.rep.TruncatedReason += "; " + why
+	}
+}
+
+// phase starts a walk phase with its own deadline (a hard stop carries over).
+func (w *walker) phase(deadline time.Time, why string) {
+	w.deadline, w.deadlineWhy, w.stop = deadline, why, w.hardStop
 }
 
 // step counts one entry and reports whether the walk must stop.
 func (w *walker) step() bool {
-	if w.rep.Truncated {
+	if w.stop {
 		return true
 	}
 	w.n++
 	if w.n > w.max {
-		w.rep.Truncated, w.rep.TruncatedReason = true, "entry limit reached"
+		w.truncate("entry limit reached")
+		w.stop, w.hardStop = true, true
 		return true
 	}
-	if w.n%256 == 0 {
+	if w.n%64 == 0 {
 		if w.ctx.Err() != nil {
-			w.rep.Truncated, w.rep.TruncatedReason = true, "request cancelled"
+			w.truncate("request cancelled")
+			w.stop, w.hardStop = true, true
 			return true
 		}
 		if time.Now().After(w.deadline) {
-			w.rep.Truncated, w.rep.TruncatedReason = true, "time budget spent"
+			w.truncate(w.deadlineWhy)
+			w.stop = true
 			return true
 		}
 	}
@@ -367,7 +409,7 @@ func (w *walker) walkDir(fd int, path string, depth int,
 				continue
 			}
 			w.walkDir(cfd, e.path, depth+1, visit, enter)
-			if w.rep.Truncated {
+			if w.stop {
 				return
 			}
 		}
@@ -388,6 +430,9 @@ func (w *walker) panelLink(e *dirent, target string) bool {
 }
 
 func (w *walker) insideHome(path, target string) bool {
+	if target == "/dev/null" { // .bash_history -> /dev/null hardening
+		return true
+	}
 	abs := target
 	if !filepath.IsAbs(abs) {
 		abs = filepath.Join(filepath.Dir(path), target)
@@ -430,7 +475,9 @@ func (w *walker) checkInstall(fd int, path string) {
 		return
 	}
 	if len(w.rep.Installs) >= maxInstalls {
-		w.rep.Truncated, w.rep.TruncatedReason = true, fmt.Sprintf("install limit (%d) reached", maxInstalls)
+		// Stops discovery only: the installs found still get every check.
+		w.truncate(fmt.Sprintf("install limit (%d) reached", maxInstalls))
+		w.capped = true
 		return
 	}
 	rel := "."
@@ -453,7 +500,7 @@ func (w *walker) discover() {
 			return false
 		}
 		if !e.isDir() {
-			if why, ok := iocFileNames[strings.ToLower(e.name)]; ok && e.isReg() && len(w.rep.IOCHits) < listCap {
+			if why, ok := iocFileNames[strings.ToLower(e.name)]; ok && e.isReg() && !iocNameExempt(e.path) && len(w.rep.IOCHits) < listCap {
 				w.rep.IOCHits = append(w.rep.IOCHits, IOCHit{Path: e.path, Why: why})
 			}
 			return false
@@ -464,7 +511,7 @@ func (w *walker) discover() {
 		return !treeSkip[e.name]
 	}, func(cfd int, e *dirent, depth int) bool {
 		w.checkInstall(cfd, e.path)
-		return depth < discoverMaxDepth && !w.rep.Truncated
+		return depth < discoverMaxDepth && !w.capped && !w.stop
 	})
 }
 
@@ -540,7 +587,7 @@ func readSmall(path string, max int64) ([]byte, int, error) {
 }
 
 func (w *walker) scanInstall(in *Install) {
-	in.MuPlugins, in.PHPInUploads, in.ZeroBytePHP = []FileInfo{}, []FileInfo{}, []FileInfo{}
+	in.MuPlugins, in.MuPluginsChanged, in.PHPInUploads, in.ZeroBytePHP = []FileInfo{}, []FileInfo{}, []FileInfo{}, []FileInfo{}
 	in.PHPInCacheIOC, in.IOCHits, in.CoreChanged, in.RecentPHP = []FileInfo{}, []IOCHit{}, []FileInfo{}, []FileInfo{}
 	in.RecentPHPByComponent = map[string]int{}
 	ifd, err := openBeneath(w.homefd, in.rel)
@@ -576,7 +623,7 @@ func (w *walker) scanInstall(in *Install) {
 		return false
 	}, nil)
 	for _, sub := range []string{"wp-admin", "wp-includes", "wp-content"} {
-		if w.rep.Truncated {
+		if w.stop {
 			return
 		}
 		var st unix.Stat_t
@@ -744,6 +791,11 @@ func (w *walker) checkFile(in *Install, e *dirent, top string) {
 		if len(in.MuPlugins) < listCap {
 			in.MuPlugins = append(in.MuPlugins, fi)
 		}
+		// Kept apart from the capped listing, so a big mu-plugins tree
+		// cannot push a changed implant out of the findings.
+		if w.changed(fi) && len(in.MuPluginsChanged) < listCap {
+			in.MuPluginsChanged = append(in.MuPluginsChanged, fi)
+		}
 		if filepath.Dir(rel) == "wp-content/mu-plugins" {
 			for _, m := range iocMuPluginRe {
 				if m.re.MatchString(name) {
@@ -755,7 +807,7 @@ func (w *walker) checkFile(in *Install, e *dirent, top string) {
 			return
 		}
 	}
-	if why, ok := iocFileNames[strings.ToLower(name)]; ok {
+	if why, ok := iocFileNames[strings.ToLower(name)]; ok && !iocNameExempt(path) {
 		in.IOCHits = append(in.IOCHits, IOCHit{Path: path, Why: why})
 	}
 	if fi.Size == 0 {

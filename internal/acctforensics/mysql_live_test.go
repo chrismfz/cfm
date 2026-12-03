@@ -55,7 +55,7 @@ INSERT INTO wp_snippets VALUES (1,'Login helper','add_action("init", function(){
 	f.wpInstall("public_html", "6.5.2", "acme_wp")
 	s := f.scanner(os.Getuid())
 	s.SessionInit = "SET SESSION TRANSACTION READ ONLY"
-	s.SessionLimits = []string{"SET SESSION max_statement_time = 2", "SET SESSION max_execution_time = 2000"}
+	s.SessionLimits = []string{"SET SESSION max_statement_time = 1.5", "SET SESSION max_execution_time = 1500"}
 	s.OpenDB = func(ctx context.Context) (*sql.DB, error) { return sql.Open("mysql", dsn) }
 
 	// The session the scanner sets up refuses writes.
