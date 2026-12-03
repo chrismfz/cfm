@@ -234,12 +234,17 @@ can reset its mtime; it cannot keep the release's md5.
   (`wp-content/themes/twentytwentyfour/`, ...). Such a theme directory
   is compared against those files: `theme_modified` / `theme_extra_php`
   (high), `theme_modified_other` (info), `theme_hidden` / `theme_missing`
-  as for core. When its `style.css` is not the release's (changed,
-  deleted, a symlink: an update since the release, or a dodge;
-  wordpress.org publishes no checksums for a theme's own releases) it is
-  compared all the same, and code that differs or is not in the release is
-  `theme_unknown_version` (medium, not high: an update reads the same);
-  with no code changed it is `themes_unverified` (info). A symlinked theme
+  as for core. When its `style.css` is not the release's (an update since
+  the release, or a dodge), the theme is compared against its own
+  wordpress.org release, the one its `style.css` `Version:` names: the
+  release zip from `downloads.wordpress.org/theme/<slug>.<version>.zip`
+  (wordpress.org publishes no theme checksums; the md5 of every file is
+  taken from the zip and cached), with the same findings. When no release
+  has that version (a changed header), or the zip could not be fetched, or
+  `style.css` is deleted or not a file, it is compared against the bundled
+  files all the same, and code that differs or is not in them is
+  `theme_unknown_version` (medium: an update reads the same); with no code
+  changed it is `themes_unverified` (info). A symlinked theme
   directory is `theme_not_compared` (medium). A bundled theme the site removed is not
   mentioned. Other themes are not compared.
 - **Severity rules** (whatever the account can do to keep code out of the
@@ -280,7 +285,7 @@ can reset its mtime; it cannot keep the release's md5.
   that writes its own PHP files shows here too), `core_modified_other` /
   `plugin_modified_other` (info: css, txt, translations), `core_unverified`
   (info: no set, or the fetch failed), `*_not_hashed` (medium when a php/js
-  release file could not be compared: a padded implant over 8 MB must not
+  release file could not be compared: a padded implant over 32 MB must not
   read clean, and a release file wordpress.org lists with no usable md5;
   info otherwise), `*_hidden` (medium, rule 2), `*_missing` (info: release
   files absent from a directory that was listed), `*_extra_config` /
@@ -312,7 +317,8 @@ can reset its mtime; it cannot keep the release's md5.
     these public names, and the account sets both dates, so the date test
     only sends an obviously fresh file to `core_extra_php`; it is not
     evidence that an older one is a leftover.
-- Bounds: 15 s in all (discovery a quarter of it), files over 8 MB are listed
+- Bounds: 15 s in all (discovery a quarter of it), files over 32 MB (WordPress
+  7.1 ships a 13 MB `worker.min.js`) are listed
   in `not_hashed`, at most 150 plugins per install that ask the source (a
   symlinked one asked about counts, and one left over the cap is counted
   in `plugins_over_cap` too; an empty directory does not; the rest are listed in
@@ -328,7 +334,8 @@ can reset its mtime; it cannot keep the release's md5.
   alone), the rest of that check asks nothing more and reads "unreachable", so a node without
   outbound access answers within the budget. A fetched set never changes and
   is kept in `/var/lib/cfm/wp-checksums` (`core/<locale>/<version>.json`,
-  `plugins/<slug>/<version>.json`; root, 0700); "none published" (core:
+  `plugins/<slug>/<version>.json`, `themes/<slug>/<version>.json`; root,
+  0700); "none published" (core:
   `{"checksums": false}` only; any other answer is an error, not cached) is
   kept for an hour (a new release's checksums can appear minutes after it).
   Files older than 90 days, and the directories left empty, are pruned (at

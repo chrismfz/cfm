@@ -20,7 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **`wp_checksums`: an updated bundled theme is compared against its own
+  wordpress.org release** (the zip of the version its `style.css` names,
+  hashed once and cached), so a legitimately updated twentytwentyfour /
+  twentytwentyfive no longer reads medium `theme_unknown_version` on every
+  site; an implant in it reads high. Files up to 32 MB are hashed (was
+  8 MB: WordPress 7.1's 13 MB `worker.min.js` read `core_not_hashed`
+  medium on every 7.x install).
 
 ## 2026.12.03
 
