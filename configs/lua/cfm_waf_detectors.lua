@@ -6572,15 +6572,17 @@ do
   -- too). Any scheme: an extension's element is chrome-extension://<id>.
   -- The host part is taken as wide as a browser serializes it (an unrendered
   -- `https://{{cdn}}/x.js` gives origin `https://{{cdn}}`, a comma-joined
-  -- href `https://a.com,https`): with 10034 armed a refused origin is a
-  -- ban of every visitor of that page (review 5). What the exploit needs is
-  -- a path, query or fragment, so the authority may hold anything but
-  -- `/ ? # @ \ %`, whitespace and control characters, and a `:` only as a
+  -- href `https://a.com,https`, and a broken `<link href="https://x.grlink
+  -- href=https…">` gives `https://x.grlink href=https`, a SPACE in the host:
+  -- real visitors of dryator.gr, 2026-12-01/02): a refused origin 403s
+  -- every visitor's beacon on that page. What the exploit needs is a path,
+  -- query or fragment, so the authority may hold anything but `/ ? # @ \
+  -- %` and control characters (a space is not one), and a `:` only as a
   -- port or inside a bracketed IPv6 address. A host-only value cannot name a
   -- cache file (generate_path takes the name from the path).
   local function rocket_is_origin(v)
     if v == "" or v == "null" then return true end
-    local auth = v:match("^[%a][%w+.-]*://([^/?#@\\%%%s%c]*)/?$")
+    local auth = v:match("^[%a][%w+.-]*://([^/?#@\\%%%c]*)/?$")
     if not auth or auth == "" then return false end
     auth = auth:gsub(":%d+$", "", 1)
     if auth:find("^%[[%x:.]+%]$") then return true end

@@ -205,7 +205,13 @@ clean(beacon('{"preconnect_external_domain":["https://{{cdn}}","https://a.com,ht
 fires(beacon('{"preconnect_external_domain":["https://{{cdn}}/x.php"]}'), "odd host with a path", NON, 10034)
 fires(beacon('{"preconnect_external_domain":["https://a.com:x"]}'), "a colon that is no port", NON, 10034)
 fires(beacon('{"preconnect_external_domain":["https://a.com%2fx.php"]}'), "a percent-encoded slash in the host", NON, 10034)
-fires(beacon('{"preconnect_external_domain":["https://a.com x.php"]}'), "a space in the host", NON, 10034)
+-- a space in the host: Chrome serializes it from broken markup (dryator.gr,
+-- 2026-12-01/02, real visitors from Google Ads); host-only, so harmless
+clean(beacon('{"preconnect_external_domain":["https://dryator.grlink href=https","https://a.com x.php"]}'),
+      "a space in the host, no path (a browser origin from a broken <link href>)")
+fires(beacon('{"preconnect_external_domain":["https://dryator.grlink href=https/x.php"]}'),
+      "a space in the host, with a path", NON, 10034)
+fires(beacon('{"preconnect_external_domain":["https://a.com\\tx"]}'), "a tab (control character) in the host", NON, 10034)
 
 -- ═══ Cut bodies (10034 OVERSIZE / 10035 OVERSIZE_RESULTS) and UNPARSED ═══════
 fires(beacon('{"preconnect_external_domain":["http://e.example/x.php"]'),

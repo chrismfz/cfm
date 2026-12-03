@@ -20,7 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **WAF rule 10034 (WP Rocket beacon) no longer refuses the beacon of a
+  page with broken link markup.** On dryator.gr a malformed `<link href>`
+  makes the visitor's browser report an origin with a space in it
+  (`https://dryator.grlink href=https`), and the rule 403'd that beacon for
+  every real visitor (20 blocks on 2026-12-01/02, from Google Ads
+  visitors). A host-only value is harmless, so a space is now accepted
+  there; a path, query or fragment is still refused.
 
 ## 2026.12.03
 
