@@ -658,6 +658,7 @@ _M.PHP_FIELDS_WANT = {
   user_login = true, wc_reset_password = true, ["woocommerce-lost-password-nonce"] = true,
   changeit = true, changeit2 = true, rest_route = true, _method = true, option_page = true, tab = true,  -- rule 503
   results = true,  -- rule 10034
+  callback = true,  -- rule 10036
 }
 
 -- want_hints(want): for each wanted name, the literal pieces any key PHP
@@ -6408,6 +6409,102 @@ function _M.detect_cve_translatepress_id_lookup(method, args, body, headers, coo
   -- `[true]` reads row 1 as well as a `[1]` does.
   if any_value(f, "string_ids", function(v) return v:find("[^%s%[%]]") ~= nil end) then return "STRING_IDS" end
   return nil
+end
+
+-- Rule 10036 — CVE-2025-6389 (and the same shape on the mega menu), Sneeit Framework (bundled with ThemeForest
+-- themes, e.g. Flat News) <= 8.3: unauthenticated RCE. Source: the CVE record
+-- (NVD) — sneeit_articles_pagination_callback() "accept[s] user input and
+-- then pass[es] that through call_user_func()" — plus the requests captured
+-- on our fleet (mars, 2026-11/12), which carry the callable in `callback` and
+-- its argument in `args`, on admin-ajax.php with action
+-- sneeit_articles_pagination or sneeit_compact_menu_mega_content (the second
+-- is the same request shape on the mega-menu handler, seen in the wild; the
+-- CVE record names only the pagination callback, so a MEGA_MENU hit carries
+-- no CVE id in its reason).
+--
+-- Keyed on the fields, not the path (a security plugin can rename
+-- admin-ajax.php): one of those actions AND a `callback` naming a function an
+-- attacker wants (SNEEIT_DANGEROUS: code/command execution, file writes,
+-- user and option writes, callback runners). The theme's own pagination and
+-- mega menu pass the theme's renderer, never one of these. PHP resolves a
+-- function name case-insensitively and ignores one leading `\` (the global
+-- namespace), so both are folded; a `Class::method` string or an array
+-- callable is not matched (no observed exploit uses one). Residuals: a
+-- function outside the list, and a callback past a body cut at
+-- waf_body_max_len (as for every field-keyed rule). wp_ajax(_nopriv)_
+-- handlers run for any method, and the handler reads $_REQUEST, so the query
+-- string and a urlencoded or multipart body are read (php_request_fields).
+-- In a do block: this chunk is at LuaJIT's 200-local limit.
+do
+local SNEEIT_ACTIONS = {
+  sneeit_articles_pagination = true,
+  sneeit_compact_menu_mega_content = true,
+}
+local SNEEIT_DANGEROUS = {}
+for name in ([[
+  system exec shell_exec passthru popen proc_open pcntl_exec assert
+  create_function call_user_func call_user_func_array forward_static_call
+  forward_static_call_array array_map array_filter array_walk
+  array_walk_recursive array_reduce usort uasort uksort iterator_apply
+  preg_replace preg_replace_callback register_shutdown_function
+  register_tick_function set_error_handler set_exception_handler
+  spl_autoload_register ob_start
+  file_put_contents file_get_contents fopen fwrite fputs readfile
+  show_source highlight_file copy rename unlink rmdir mkdir chmod chown
+  symlink link touch tempnam move_uploaded_file glob scandir opendir
+  parse_str extract putenv getenv ini_set ini_alter dl phpinfo
+  unserialize maybe_unserialize
+  mail wp_mail fsockopen pfsockopen stream_socket_client curl_exec
+  wp_insert_user wp_create_user wp_update_user wp_set_password
+  wp_set_current_user wp_set_auth_cookie wp_delete_user
+  add_option update_option delete_option
+  add_site_option update_site_option delete_site_option
+  add_user_meta update_user_meta get_users get_userdata get_user_by
+  activate_plugin activate_plugins deactivate_plugins delete_plugins
+  switch_theme download_url unzip_file media_sideload_image
+  media_handle_sideload wp_delete_file wp_delete_attachment
+  wp_create_nonce
+  map_deep array_diff_ukey
+  array_udiff preg_replace_callback_array mb_ereg_replace_callback
+  header_register_callback session_set_save_handler error_log
+  insert_with_markers load_template get_defined_constants get_defined_vars
+  wp_load_alloptions parse_ini_file wp_remote_get wp_remote_post
+  update_user_option update_metadata add_metadata grant_super_admin
+  add_existing_user_to_blog update_network_option add_network_option
+  wp_insert_post wp_update_post wp_schedule_single_event wp_schedule_event
+]]):gmatch("%S+") do SNEEIT_DANGEROUS[name] = true end
+-- Generic hook / render / dump functions a theme could plausibly pass as its
+-- own renderer: reported under a `_HOOK` tag the check site holds at logonly
+-- whatever the rule's mode, until a fleet read shows real traffic never
+-- sends them.
+local SNEEIT_GENERIC = {}
+for name in ([[
+  do_shortcode apply_filters do_action apply_filters_ref_array
+  do_action_ref_array get_option print_r var_dump var_export file
+]]):gmatch("%S+") do SNEEIT_GENERIC[name] = true end
+
+function _M.detect_cve_sneeit_callback(method, args, body, headers, _nab, get_fields)
+  if not field_gate_open(method, args, body, headers, _nab, "sneeit_", true) then return nil end
+  local f = request_fields(method, args, body, headers, get_fields)
+  if not f.callback then return nil end
+  local tag
+  if any_value(f, "action", function(v) return v == "sneeit_articles_pagination" end) then
+    tag = "PAGINATION"
+  elseif any_value(f, "action", function(v) return SNEEIT_ACTIONS[v] ~= nil end) then
+    tag = "MEGA_MENU"
+  else
+    return nil
+  end
+  -- PHP resolves a function name case-insensitively and drops one leading `\`.
+  local function fn(v) return (lower(v):gsub("^\\", "")) end
+  if any_value(f, "callback", function(v) return SNEEIT_DANGEROUS[fn(v)] == true end) then
+    return tag
+  end
+  if any_value(f, "callback", function(v) return SNEEIT_GENERIC[fn(v)] == true end) then
+    return tag .. "_HOOK", true
+  end
+  return nil
+end
 end
 
 -- ── WP Rocket beacon (rules 10034 / 10035) ────────────────────────────────
