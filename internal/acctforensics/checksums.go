@@ -39,6 +39,15 @@ const (
 	maxHashSize = 8 << 20
 	// maxPluginsPerInstall bounds one install's plugin checks.
 	maxPluginsPerInstall = 150
+	// maxStubRead: an extra PHP file up to this size is read to tell a stub
+	// (no PHP code: "Silence is golden", a plugin's directory guard) from code.
+	maxStubRead = 64 << 10
+	// maxStubText: a stub prints at most this much text (more could be a
+	// phishing page).
+	maxStubText = 256
+	// updateCorePath lists the files past releases shipped and an update
+	// deletes ($_old_files); a leftover one is not an implant by its name.
+	updateCorePath = "wp-admin/includes/update-core.php"
 )
 
 // ErrNoInstall: the install the caller named is not one the scan found.
@@ -108,10 +117,29 @@ type SetCheck struct {
 	// ExtraPHP: PHP files the release does not have.
 	ExtraPHP      []string `json:"extra_php"`
 	ExtraPHPCount int      `json:"extra_php_count"`
+	// ExtraStub: extra PHP files with no PHP code in them (a directory
+	// guard such as "Silence is golden"); ExtraKnown: extra files a known
+	// plugin writes, matched by their whole content (wordfence-waf.php).
+	ExtraStub      []string `json:"extra_stub,omitempty"`
+	ExtraStubCount int      `json:"extra_stub_count,omitempty"`
+	ExtraKnown     []string `json:"extra_known,omitempty"`
+	// OldFiles: extra core PHP files a past release shipped (listed in the
+	// verified update-core.php), which an update failed to delete.
+	OldFiles      []string `json:"old_files,omitempty"`
+	OldFilesCount int      `json:"old_files_count,omitempty"`
 	// Missing counts the release's files not found.
-	Missing   int      `json:"missing"`
-	NotHashed []string `json:"not_hashed,omitempty"`
-	complete  bool
+	Missing int `json:"missing"`
+	// NotHashed: release files that could not be compared (too big, not a
+	// regular file, changed while read). Not counted in Checked.
+	NotHashed      []string `json:"not_hashed,omitempty"`
+	NotHashedCount int      `json:"not_hashed_count,omitempty"`
+	notHashedCode  int
+	complete       bool
+	old            map[string]bool
+	// core: wp-admin/ and wp-includes/ never hold a stub, so an extra
+	// file there is reported whatever it holds (an emptied webshell is
+	// evidence too).
+	core bool
 }
 
 // PluginCheck is one plugin directory.
@@ -218,6 +246,10 @@ type checker struct {
 	src ChecksumSource
 	ctx context.Context
 	rep *ChecksumReport
+	// down, once set, says why the source is not asked again.
+	down string
+	// coreSums is the current install's core set (nil: not known).
+	coreSums map[string][]string
 }
 
 func newSetCheck() *SetCheck {
@@ -239,6 +271,7 @@ func (c *checker) install(in *Install, ic *InstallChecksums, plugins bool) {
 			ic.Locale = string(m[1])
 		}
 	}
+	c.coreSums = nil
 	ic.Core = c.core(ifd, in.Path, ic)
 	if plugins && !c.w.stop {
 		c.plugins(ifd, in.Path, ic)
@@ -256,12 +289,16 @@ func (c *checker) core(ifd int, path string, ic *InstallChecksums) *SetCheck {
 	if !localeRe.MatchString(locale) {
 		locale = "en_US"
 	}
-	sums, err := c.src.Core(c.ctx, ic.WPVersion, locale)
+	sums, err := c.get(func(ctx context.Context) (map[string][]string, error) {
+		return c.src.Core(ctx, ic.WPVersion, locale)
+	})
 	source := "WordPress " + ic.WPVersion + " " + locale
 	if err == nil && sums == nil && locale != "en_US" {
 		// A locale without its own build: the en_US files. Its translated
 		// files then read as modified_other, not as code.
-		sums, err = c.src.Core(c.ctx, ic.WPVersion, "en_US")
+		sums, err = c.get(func(ctx context.Context) (map[string][]string, error) {
+			return c.src.Core(ctx, ic.WPVersion, "en_US")
+		})
 		source = "WordPress " + ic.WPVersion + " en_US (no " + locale + " checksums published)"
 	}
 	if err != nil {
@@ -270,11 +307,16 @@ func (c *checker) core(ifd int, path string, ic *InstallChecksums) *SetCheck {
 	if sums == nil {
 		return &SetCheck{Unverified: "no checksums published for WordPress " + ic.WPVersion}
 	}
+	c.coreSums = sums
 	sc := newSetCheck()
 	sc.Source = source
+	sc.old = c.oldFiles(ifd, sums)
+	sc.core = true
 	seen := map[string]bool{}
 	// The install root's files, then the two core trees. wp-content is the
-	// site's own (its bundled themes and plugins are checked as plugins).
+	// site's own (its bundled themes and plugins are checked as plugins),
+	// but for the release's files at the plugins directory's root
+	// (index.php, hello.php).
 	if fd, err := dupFD(ifd); err == nil {
 		c.compare(sc, fd, path, "", sums, seen, false, func(rel string) bool { return rel != "wp-config.php" })
 	}
@@ -284,6 +326,11 @@ func (c *checker) core(ifd int, path string, ic *InstallChecksums) *SetCheck {
 		}
 		var st unix.Stat_t
 		if err := unix.Fstatat(ifd, sub, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
+			what := "missing"
+			if err == nil {
+				what = "not a directory (a symlink is not followed)"
+			}
+			c.w.errf("%s/%s: %s, its core files not compared", path, sub, what)
 			continue
 		}
 		fd, err := openDirAt(ifd, sub, &st)
@@ -292,6 +339,11 @@ func (c *checker) core(ifd int, path string, ic *InstallChecksums) *SetCheck {
 			continue
 		}
 		c.compare(sc, fd, path+"/"+sub, sub+"/", sums, seen, true, func(string) bool { return true })
+	}
+	if !c.w.stop {
+		if fd, err := openBeneath(ifd, "wp-content/plugins"); err == nil {
+			c.compare(sc, fd, path+"/wp-content/plugins", "wp-content/plugins/", sums, seen, false, func(string) bool { return false })
+		}
 	}
 	sc.complete = !c.w.stop
 	for k := range sums {
@@ -308,12 +360,27 @@ func (c *checker) core(ifd int, path string, ic *InstallChecksums) *SetCheck {
 func (c *checker) plugins(ifd int, path string, ic *InstallChecksums) {
 	pfd, err := openBeneath(ifd, "wp-content/plugins")
 	if err != nil {
+		if !errors.Is(err, unix.ENOENT) {
+			c.w.errf("%s/wp-content/plugins: %v (plugins not compared)", path, err)
+		}
 		return
 	}
 	var dirs []string
+	unverified := func(slug, why string) {
+		ic.Plugins = append(ic.Plugins, &PluginCheck{Slug: slug, SetCheck: SetCheck{Unverified: why}})
+		ic.PluginsUnverified = append(ic.PluginsUnverified, slug)
+	}
 	c.w.walkDir(pfd, path+"/wp-content/plugins", 0, func(_ int, e *dirent, _ int) bool {
-		if e.isDir() {
+		switch {
+		case e.isDir():
 			dirs = append(dirs, e.name)
+		case e.isLink():
+			unverified(e.name, "a symlink (not followed)")
+		case e.isReg() && isPHP(e.name) && e.name != "index.php":
+			// The release's own (index.php, hello.php) are compared with core.
+			if _, core := c.coreSums["wp-content/plugins/"+e.name]; !core {
+				unverified(e.name, "a single-file plugin (no checksums published for those)")
+			}
 		}
 		return false
 	}, nil)
@@ -322,8 +389,11 @@ func (c *checker) plugins(ifd int, path string, ic *InstallChecksums) {
 		c.w.errf("%s: %d plugin directories, only the first %d checked", path, len(dirs), maxPluginsPerInstall)
 		dirs = dirs[:maxPluginsPerInstall]
 	}
-	for _, slug := range dirs {
+	for i, slug := range dirs {
 		if c.w.stop {
+			for _, rest := range dirs[i:] {
+				unverified(rest, "not reached ("+c.w.rep.TruncatedReason+")")
+			}
 			return
 		}
 		pc := &PluginCheck{Slug: slug}
@@ -357,7 +427,9 @@ func (c *checker) plugin(ifd int, path string, pc *PluginCheck) {
 		pc.Unverified = "no plugin header with a version"
 		return
 	}
-	sums, err := c.src.Plugin(c.ctx, pc.Slug, pc.Version)
+	sums, err := c.get(func(ctx context.Context) (map[string][]string, error) {
+		return c.src.Plugin(ctx, pc.Slug, pc.Version)
+	})
 	if err != nil {
 		unix.Close(dfd)
 		pc.Unverified = "checksums unavailable: " + err.Error()
@@ -427,25 +499,182 @@ func (c *checker) compare(sc *SetCheck, fd int, path, base string, sums map[stri
 				c.modified(sc, rel+" (a symlink where the release has a file)", e.name)
 			}
 		case !e.isReg():
+			if known {
+				c.notHashed(sc, rel, e.name, errors.New("not a regular file"))
+			}
 		case known:
-			sc.Checked++
 			sum, err := c.hash(pfd, e)
 			switch {
 			case err != nil:
-				if len(sc.NotHashed) < listCap {
-					sc.NotHashed = append(sc.NotHashed, rel+": "+err.Error())
-				}
+				c.notHashed(sc, rel, e.name, err)
 			case !contains(want, sum):
+				sc.Checked++
 				c.modified(sc, rel, e.name)
+			default:
+				sc.Checked++
 			}
 		case isPHP(e.name) && extraOK(rel):
-			sc.ExtraPHPCount++
-			if len(sc.ExtraPHP) < listCap {
-				sc.ExtraPHP = append(sc.ExtraPHP, rel)
-			}
+			c.extra(sc, pfd, e, rel)
 		}
 		return false
 	}, nil)
+}
+
+func (c *checker) notHashed(sc *SetCheck, rel, name string, err error) {
+	sc.NotHashedCount++
+	if codeFile(name) {
+		sc.notHashedCode++
+	}
+	if len(sc.NotHashed) < listCap {
+		sc.NotHashed = append(sc.NotHashed, rel+": "+err.Error())
+	}
+}
+
+// extra sorts a PHP file the release does not have: a past release's file
+// an update left, a stub, a known plugin's file, or an extra (code).
+func (c *checker) extra(sc *SetCheck, pfd int, e *dirent, rel string) {
+	add := func(list *[]string, n *int) {
+		*n++
+		if len(*list) < listCap {
+			*list = append(*list, rel)
+		}
+	}
+	if sc.old[rel] {
+		add(&sc.OldFiles, &sc.OldFilesCount)
+		return
+	}
+	if !(sc.core && strings.Contains(rel, "/")) && e.st.Size <= maxStubRead {
+		if b, err := c.readEntry(pfd, e, maxStubRead); err == nil {
+			code, text := phpCode(b)
+			switch {
+			case code == "" && len(strings.TrimSpace(text)) <= maxStubText:
+				add(&sc.ExtraStub, &sc.ExtraStubCount)
+				return
+			case rel == "wordfence-waf.php" && wordfenceLoaderRe.MatchString(code):
+				sc.ExtraKnown = append(sc.ExtraKnown, rel+" (Wordfence's firewall loader)")
+				return
+			}
+		}
+	}
+	add(&sc.ExtraPHP, &sc.ExtraPHPCount)
+}
+
+// wordfenceLoaderRe is the whole code of the wordfence-waf.php Wordfence
+// writes at the install root (comments removed, whitespace collapsed):
+// include its bootstrap if it exists. Paths are plain characters only (a
+// double-quoted string could interpolate).
+var wordfenceLoaderRe = regexp.MustCompile(`^if ?\( ?file_exists ?\( ?['"][A-Za-z0-9_./ -]*/wordfence/waf/bootstrap\.php['"] ?\) ?\) ?\{ ?(define ?\( ?['"]WFWAF_LOG_PATH['"] ?, ?['"][A-Za-z0-9_./ -]*['"] ?\) ?; ?)?include_once ?\(? ?['"][A-Za-z0-9_./ -]*/wordfence/waf/bootstrap\.php['"] ?\)? ?; ?\}$`)
+
+// phpCode splits a PHP file into its code (comments removed, whitespace
+// collapsed) and the text outside PHP tags. Strings are kept whole, so a
+// "//" inside one is not a comment.
+func phpCode(b []byte) (code, text string) {
+	s := string(b)
+	var cb, tb strings.Builder
+	space := func() {
+		if cb.Len() > 0 && !strings.HasSuffix(cb.String(), " ") {
+			cb.WriteByte(' ')
+		}
+	}
+	in := false
+	for i := 0; i < len(s); {
+		if !in {
+			j := strings.Index(s[i:], "<?")
+			if j < 0 {
+				tb.WriteString(s[i:])
+				break
+			}
+			tb.WriteString(s[i : i+j])
+			i += j + 2
+			switch {
+			case len(s)-i >= 3 && strings.EqualFold(s[i:i+3], "php"):
+				i += 3
+			case strings.HasPrefix(s[i:], "="):
+				space()
+				cb.WriteString("echo ")
+				i++
+			}
+			in = true
+			space()
+			continue
+		}
+		ch := s[i]
+		switch {
+		case strings.HasPrefix(s[i:], "?>"):
+			in = false
+			i += 2
+			space()
+		case strings.HasPrefix(s[i:], "//") || (ch == '#' && !strings.HasPrefix(s[i:], "#[")):
+			// To the end of the line or the closing tag, as PHP reads it.
+			for i < len(s) && s[i] != '\n' && !strings.HasPrefix(s[i:], "?>") {
+				i++
+			}
+			space()
+		case strings.HasPrefix(s[i:], "/*"):
+			if j := strings.Index(s[i+2:], "*/"); j >= 0 {
+				i += j + 4
+			} else {
+				i = len(s)
+			}
+			space()
+		case ch == '\'' || ch == '"' || ch == '`':
+			j := i + 1
+			for j < len(s) && s[j] != ch {
+				if s[j] == '\\' {
+					j++
+				}
+				j++
+			}
+			end := min(j+1, len(s))
+			cb.WriteString(s[i:end])
+			i = end
+		case ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r':
+			space()
+			i++
+		default:
+			cb.WriteByte(ch)
+			i++
+		}
+	}
+	return strings.TrimSpace(cb.String()), tb.String()
+}
+
+// oldFilesRe takes the paths out of update-core.php's $_old_files and
+// $_old_requests_files.
+var oldFilesRe = regexp.MustCompile(`'(wp-(?:admin|includes)/[A-Za-z0-9_./-]+\.php)'`)
+
+// oldFiles reads the install's update-core.php, when it is the release's own
+// (its bytes hashed against sums as read, so a swap after the compare is
+// not trusted), and returns the PHP files past releases shipped.
+func (c *checker) oldFiles(ifd int, sums map[string][]string) map[string]bool {
+	want, ok := sums[updateCorePath]
+	if !ok {
+		return nil
+	}
+	b, _, err := readFileAt(ifd, updateCorePath, 1<<20)
+	if err != nil {
+		return nil
+	}
+	sum := md5.Sum(b)
+	if !contains(want, hex.EncodeToString(sum[:])) {
+		return nil
+	}
+	s := string(b)
+	i := strings.Index(s, "$_old_files")
+	if i < 0 {
+		return nil
+	}
+	s = s[i:]
+	if j := strings.Index(s, "$_new_bundled_files"); j >= 0 {
+		s = s[:j]
+	}
+	out := map[string]bool{}
+	for _, m := range oldFilesRe.FindAllStringSubmatch(s, -1) {
+		if _, cur := sums[m[1]]; !cur {
+			out[m[1]] = true
+		}
+	}
+	return out
 }
 
 func (c *checker) modified(sc *SetCheck, rel, name string) {
@@ -477,29 +706,113 @@ func (c *checker) hash(pfd int, e *dirent) (string, error) {
 	if e.st.Size > maxHashSize {
 		return "", fmt.Errorf("larger than %d MB, not hashed", maxHashSize>>20)
 	}
-	fd, err := unix.Openat(pfd, e.name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	f, err := openEntry(pfd, e)
 	if err != nil {
 		return "", err
 	}
-	f := os.NewFile(uintptr(fd), e.path)
 	defer f.Close()
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
-		return "", err
-	}
-	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Dev != e.st.Dev || st.Ino != e.st.Ino {
-		return "", errChanged
-	}
 	h := md5.New()
 	if _, err := io.Copy(h, io.LimitReader(f, maxHashSize)); err != nil {
 		return "", err
 	}
 	c.rep.FilesHashed++
+	c.overBudget()
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// readEntry reads up to max bytes of the regular file e in pfd.
+func (c *checker) readEntry(pfd int, e *dirent, max int64) ([]byte, error) {
+	f, err := openEntry(pfd, e)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, max))
+}
+
+// openEntry opens the regular file e in pfd without following a symlink,
+// and only when it is still the inode the listing stat'ed.
+func openEntry(pfd int, e *dirent) (*os.File, error) {
+	fd, err := unix.Openat(pfd, e.name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), e.path)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		f.Close()
+		return nil, err
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Dev != e.st.Dev || st.Ino != e.st.Ino {
+		f.Close()
+		return nil, errChanged
+	}
+	return f, nil
+}
+
+// overBudget ends the phase once its deadline has passed.
+func (c *checker) overBudget() bool {
+	if c.w.stop {
+		return true
+	}
 	if time.Now().After(c.w.deadline) {
 		c.w.truncate(c.w.deadlineWhy)
 		c.w.stop = true
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return c.w.stop
+}
+
+// errBudget: a fetch not started because the budget is spent.
+var errBudget = errors.New("not fetched: time budget spent")
+
+// get runs one checksum fetch inside the phase's deadline. After a failure
+// to reach the source (not an HTTP answer), the rest of the check does not
+// try again: without outbound access every fetch would wait its timeout.
+func (c *checker) get(fetch func(context.Context) (map[string][]string, error)) (map[string][]string, error) {
+	if c.down != "" {
+		return nil, errors.New(c.down)
+	}
+	if c.overBudget() {
+		return nil, errBudget
+	}
+	ctx, cancel := context.WithDeadline(c.ctx, c.w.deadline)
+	defer cancel()
+	m, err := fetch(ctx)
+	if err != nil {
+		var se *StatusError
+		switch {
+		case c.overBudget():
+		case errors.As(err, &se):
+		default:
+			c.down = "checksum source unreachable earlier in this check (" + err.Error() + ")"
+		}
+	}
+	return m, err
+}
+
+// setFindings adds the findings core and plugins share: what could not be
+// compared, and the extra files that are not code.
+func setFindings(add func(sev, kind, install, format string, a ...any), p, kind, label string, sc *SetCheck) {
+	if sc.NotHashedCount > 0 {
+		sev := "info"
+		if sc.notHashedCode > 0 {
+			// A padded implant (over the hash limit) must not read clean.
+			sev = "medium"
+		}
+		add(sev, kind+"_not_hashed", p, "%s%d release file(s) not compared, %d of them code (see not_hashed; first: %s)", label, sc.NotHashedCount, sc.notHashedCode, sc.NotHashed[0])
+	}
+	if sc.Missing > 0 {
+		add("info", kind+"_missing", p, "%s%d file(s) of %s not found (a partial update, or files removed)", label, sc.Missing, sc.Source)
+	}
+	if sc.OldFilesCount > 0 {
+		add("info", kind+"_old_file", p, "%s%d PHP file(s) an older WordPress shipped and the update did not delete (an implant can take such a name: check their dates; first: %s)", label, sc.OldFilesCount, sc.OldFiles[0])
+	}
+	if sc.ExtraStubCount > 0 {
+		add("info", kind+"_extra_stub", p, "%s%d extra PHP file(s) with no PHP code (directory guards; first: %s)", label, sc.ExtraStubCount, sc.ExtraStub[0])
+	}
+	if len(sc.ExtraKnown) > 0 {
+		add("info", kind+"_extra_known", p, "%s%s", label, strings.Join(sc.ExtraKnown, ", "))
+	}
 }
 
 func addChecksumFindings(rep *ChecksumReport) {
@@ -541,6 +854,7 @@ func addChecksumFindings(rep *ChecksumReport) {
 			if c.ModifiedOtherCount > 0 {
 				add("info", "core_modified_other", p, "%d other core file(s) differ (css, txt, translations; first: %s)", c.ModifiedOtherCount, first(c.ModifiedOther))
 			}
+			setFindings(add, p, "core", "", c)
 		}
 		for _, pc := range ic.Plugins {
 			if pc.Unverified != "" {
@@ -555,9 +869,10 @@ func addChecksumFindings(rep *ChecksumReport) {
 			if pc.ModifiedOtherCount > 0 {
 				add("info", "plugin_modified_other", p, "plugin %s: %d other file(s) differ (first: %s)", pc.Slug, pc.ModifiedOtherCount, first(pc.ModifiedOther))
 			}
+			setFindings(add, p, "plugin", "plugin "+pc.Slug+": ", &pc.SetCheck)
 		}
 		if n := len(ic.PluginsUnverified); n > 0 {
-			add("info", "plugins_unverified", p, "%d plugin(s) not compared (premium, custom, or no checksums for that version): %s", n, strings.Join(capN(ic.PluginsUnverified, 20), ", "))
+			add("info", "plugins_unverified", p, "%d plugin(s) not compared (each plugin's unverified says why: premium, custom, no checksums for that version, not reached): %s", n, strings.Join(capN(ic.PluginsUnverified, 20), ", "))
 		}
 	}
 	if len(rep.Errors) > 0 {

@@ -15,14 +15,12 @@ import (
 	webdet "cfm/internal/webdetector"
 )
 
-// wpChecksumsCacheDir keeps the fetched checksum sets (a release's never
-// change). A var so tests never reach the live path.
-var wpChecksumsCacheDir = "/var/lib/cfm/wp-checksums"
-
-// wpChecksumsScanner is a var so tests can point it at a fixture home and a
-// fake source.
+// wpChecksumsScanner keeps the fetched checksum sets under
+// /var/lib/cfm/wp-checksums (a release's never change). A var: tests replace
+// the whole scanner (a fixture home and a fake source), so they never reach
+// the live cache or wordpress.org.
 var wpChecksumsScanner = &acctforensics.Scanner{
-	ChecksumSource: &acctforensics.WPOrgSource{CacheDir: wpChecksumsCacheDir},
+	ChecksumSource: &acctforensics.WPOrgSource{CacheDir: "/var/lib/cfm/wp-checksums"},
 }
 
 func handleSystemWPChecksums(w http.ResponseWriter, r *http.Request) {

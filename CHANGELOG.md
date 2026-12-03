@@ -28,8 +28,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   files, PHP the release does not have (in wp-admin/wp-includes, at the
   install root, in a plugin). The "was this file changed" answer mtimes
   cannot give. Premium plugins and fetch failures read as unverified, never
-  clean. Needs outbound HTTPS from the node to `api.wordpress.org` and
-  `downloads.wordpress.org`; sets are cached in `/var/lib/cfm/wp-checksums`.
+  clean; a release file too big to hash reads medium. Directory guards,
+  Wordfence's `wordfence-waf.php` loader and files an update left behind
+  are listed as info, not as implants. Needs outbound HTTPS from the node to
+  `api.wordpress.org` and `downloads.wordpress.org` (without it the check
+  still answers within its 15 s, as unverified); sets are cached in
+  `/var/lib/cfm/wp-checksums`.
   See `docs/account-forensics.md`.
 - **MCP `account_forensics`: read-only compromise triage of one cPanel
   account** (`GET /api/v1/system/account-forensics?user=&days=`, admin

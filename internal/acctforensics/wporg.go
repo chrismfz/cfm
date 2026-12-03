@@ -7,12 +7,14 @@ package acctforensics
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -21,7 +23,8 @@ import (
 type WPOrgSource struct {
 	// CacheDir holds the fetched sets (root-owned, 0700); empty: no cache.
 	CacheDir string
-	// Client defaults to a client with a 6 s timeout.
+	// Client defaults to a client with a 5 s timeout that follows a
+	// redirect only to https on wordpress.org.
 	Client *http.Client
 	// CoreURL and PluginURL default to wordpress.org's endpoints (tests
 	// point them at a local server).
@@ -47,8 +50,29 @@ func (s *WPOrgSource) client() *http.Client {
 	if s.Client != nil {
 		return s.Client
 	}
-	return &http.Client{Timeout: 6 * time.Second}
+	return &http.Client{Timeout: 5 * time.Second, CheckRedirect: wporgRedirect}
 }
+
+// wporgRedirect keeps a redirect on https wordpress.org hosts: the answer
+// decides what reads as clean.
+func wporgRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 3 {
+		return errors.New("too many redirects")
+	}
+	h := strings.ToLower(req.URL.Hostname())
+	if req.URL.Scheme != "https" || (h != "wordpress.org" && !strings.HasSuffix(h, ".wordpress.org")) {
+		return fmt.Errorf("redirect to %s refused", req.URL.Redacted())
+	}
+	return nil
+}
+
+// StatusError is an answer other than 200 or 404: the source was reached.
+type StatusError struct {
+	Host string
+	Code int
+}
+
+func (e *StatusError) Error() string { return fmt.Sprintf("%s: http %d", e.Host, e.Code) }
 
 func (s *WPOrgSource) noneTTL() time.Duration {
 	if s.NoneTTL > 0 {
@@ -67,7 +91,7 @@ func (s *WPOrgSource) Core(ctx context.Context, version, locale string) (map[str
 		base = defaultCoreURL
 	}
 	u := base + "?" + url.Values{"version": {version}, "locale": {locale}}.Encode()
-	return s.cached(ctx, filepath.Join("core", version+"_"+locale+".json"), u, func(b []byte) (map[string][]string, error) {
+	return s.cached(ctx, filepath.Join("core", locale, version+".json"), u, func(b []byte) (map[string][]string, error) {
 		var r struct {
 			Checksums json.RawMessage `json:"checksums"`
 		}
@@ -162,7 +186,7 @@ func (s *WPOrgSource) fetch(ctx context.Context, u string, parse func([]byte) (m
 		return nil, nil
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s: http %d", req.URL.Host, resp.StatusCode)
+		return nil, &StatusError{Host: req.URL.Host, Code: resp.StatusCode}
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxChecksumBody))
 	if err != nil {

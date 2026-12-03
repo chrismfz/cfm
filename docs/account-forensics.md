@@ -174,12 +174,17 @@ can reset its mtime; it cannot keep the release's md5.
   `api.wordpress.org/core/checksums/1.0/?version=&locale=`, falling back to
   `en_US` when the locale has none (its translated files then show as
   `modified_other`). The install root's files, `wp-admin/` and
-  `wp-includes/` are compared; `wp-content/` is the site's own.
+  `wp-includes/` are compared, plus the release's files at the root of
+  `wp-content/plugins/` (`index.php`, `hello.php`); the rest of
+  `wp-content/` is the site's own. A missing or symlinked `wp-admin/` /
+  `wp-includes/` is an error, not a skip.
 - **Plugins**: every directory under `wp-content/plugins/` whose root PHP
   file carries `Plugin Name:` and a `Version:`; the set is
   `downloads.wordpress.org/plugin-checksums/<slug>/<version>.json` (an md5
   list when the release was rebuilt). No set (a premium or custom plugin, a
-  version wordpress.org does not have) is `plugins_unverified`, not clean.
+  version wordpress.org does not have), a symlinked plugin directory, a
+  single-file plugin and a plugin the budget did not reach are
+  `plugins_unverified` (each with its reason), not clean.
 - Findings: `core_modified` (high: a php/js file differs, or a symlink
   stands where the release has a file), `core_extra_php` (high: PHP in
   `wp-admin/` or `wp-includes/` the release lacks), `core_root_extra_php`
@@ -187,16 +192,40 @@ can reset its mtime; it cannot keep the release's md5.
   or a dropper), `plugin_modified` / `plugin_extra_php` (high; a plugin
   that writes its own PHP files shows here too), `core_modified_other` /
   `plugin_modified_other` (info: css, txt, translations), `core_unverified`
-  (info: no set, or the fetch failed).
+  (info: no set, or the fetch failed), `*_not_hashed` (medium when a php/js
+  release file could not be compared: a padded implant over 8 MB must not
+  read clean; info otherwise), `*_missing` (info: release files not found).
+- Extra PHP that is not reported as an implant (info, listed apart):
+  - `*_extra_stub`: no PHP code at all (comments only, or at most 256 bytes
+    of plain text: "Silence is golden", All-in-One WP Migration's
+    "Kangaroos cannot jump here"). Code is told from comments by a small
+    tokenizer that keeps strings whole. Not in `wp-admin/` or
+    `wp-includes/`: the release has no stub there, so any extra file in
+    them stays `core_extra_php` (an emptied webshell is evidence too).
+  - `core_extra_known`: `wordfence-waf.php` at the root when its whole code
+    is Wordfence's loader (include `…/wordfence/waf/bootstrap.php` if it
+    exists, plain-character paths). Anything more stays
+    `core_root_extra_php`.
+  - `core_old_file`: a file a past release shipped and an update failed to
+    delete, from `$_old_files` / `$_old_requests_files` in
+    `wp-admin/includes/update-core.php`, read only when that file's bytes
+    match the release's md5. An implant can take such a name: the finding
+    says to check the dates.
 - Bounds: 15 s in all (discovery a quarter of it), files over 8 MB are listed
   in `not_hashed`, at most 150 plugins per install; a cut-short check is
   `truncated` and its unknown `missing` counts read 0, not "nothing missing".
   Files are opened like the triage's (descriptors, no symlink, the inode the
   listing saw).
 - **Network and cache**: the node needs outbound HTTPS to `api.wordpress.org`
-  and `downloads.wordpress.org` (6 s per request). A fetched set never
-  changes and is kept in `/var/lib/cfm/wp-checksums` (root, 0700); "none
-  published" is kept for a day. This cache is the tool's only write.
+  and `downloads.wordpress.org` (5 s per request, inside the 15 s budget; a
+  redirect is followed only to https on a wordpress.org host). After the
+  first fetch that does not reach the source (not an HTTP answer), the rest
+  of that check asks nothing more and reads "unreachable", so a node without
+  outbound access answers within the budget. A fetched set never changes and
+  is kept in `/var/lib/cfm/wp-checksums` (`core/<locale>/<version>.json`,
+  `plugins/<slug>/<version>.json`; root, 0700); "none published" is kept for
+  a day. Nothing prunes it (a few hundred KB per release). This cache is the
+  tool's only write.
 - Verified against the real releases (2026-12-03): WordPress 6.5.2 en_US and
   the el build (2,666 core files each) and Akismet 5.3 / 5.3.2 read clean;
   an appended `eval` in `wp-includes/load.php` and a new
