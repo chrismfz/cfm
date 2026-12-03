@@ -21,6 +21,32 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **MCP `wp_checksums`: WordPress core and plugin files against
+  wordpress.org's checksums** (`GET /api/v1/system/wp-checksums?user=&install=&plugins=`,
+  admin only). For one cPanel account: every install's core (its version and
+  locale) and every plugin wordpress.org knows, file by file: modified code
+  files, PHP the release does not have (in wp-admin/wp-includes, at the
+  install root, in a plugin). The "was this file changed" answer mtimes
+  cannot give. Premium plugins and fetch failures read as unverified, never
+  clean; what hides files from the compare reads medium: a release file
+  too big to hash, a WordPress or wordpress.org plugin version with no
+  published checksums or none readable (a changed version string), a
+  symlinked core tree, plugins directory, release subdirectory or
+  wordpress.org plugin directory, a check that stopped anywhere before its
+  end, a search for installs stopped early. Installs whose
+  `wp-includes` or `wp-includes/version.php` is a symlink are now found
+  (by `account_forensics` too). The themes the release bundles are
+  compared too (when still the bundled version), and in wp-admin/wp-includes
+  and in a compared plugin or theme, a `.htaccess` / `.user.ini` /
+  `php.ini` or an added `.js` (medium), an `a.php.png` or any symlink
+  (high) are reported; a `block.json` and a bundled theme's templates
+  count as code. Directory guards and
+  Wordfence's `wordfence-waf.php` loader are listed as info, files an
+  update left behind as medium, never as implants. Needs outbound HTTPS from the node to
+  `api.wordpress.org` and `downloads.wordpress.org` (without it the check
+  still answers within its 15 s, as unverified); sets are cached in
+  `/var/lib/cfm/wp-checksums`.
+  See `docs/account-forensics.md`.
 - **ChallengeV2: the automatic confirm by the would_ask rule
   (`[webdetector] CHALLENGE_V2_CONFIRM_ASK`, default `1`; `0` is the kill
   switch).** A passing

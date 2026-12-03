@@ -28,7 +28,8 @@ every node.
 
 The plan has three phases; only the first is built.
 
-1. **Read-only triage on the node** (this tool). Built.
+1. **Read-only triage on the node** (this tool, and `wp_checksums` for file
+   integrity against wordpress.org). Built.
 2. **An incident ("case") in cfm-web**: the indicators, the nodes and
    accounts hit, a watch window that re-runs the sweep instead of an
    `ir-watch.sh` copied to each node, and a fleet sweep of one indicator.
@@ -157,6 +158,188 @@ One list, in `internal/acctforensics/walk.go`; add a name with its source.
 | `it.php` | `mu-plugins/` | dropper re-writing it (orion, 2026-11-26) |
 | `sag.php`, `sh.php` | anywhere | rigel cleanup (2026-11-17) |
 
+## File integrity against wordpress.org (`wp_checksums`)
+
+A second tool, for the question the triage cannot answer: which core or
+plugin file was changed or added. An implant keeps a plugin's file name and
+can reset its mtime; it cannot keep the release's md5.
+
+- MCP: `wp_checksums` (`user`*, `install` = one install's path from
+  `account_forensics`, absolute or relative to the home; `plugins` default
+  true). API: `GET /api/v1/system/wp-checksums?user=&install=&plugins=`,
+  admin only. A named install is opened directly beneath the home (no
+  symlink followed) with no discovery walk, so nothing else in the home
+  (a crowd of files) can stop its check; "no such install" (404) is
+  answered only when that directory holds no `wp-includes/version.php`
+  (nor a `wp-load.php` beside a `wp-includes`, or a
+  `wp-includes/version.php`, that is a symlink). Without
+  `install`, the check counts its own entries apart from the discovery's,
+  and a discovery cut short is `discovery_incomplete` (medium: an install
+  it did not reach is not in the report). Code: `internal/acctforensics/checksums.go` (the check),
+  `wporg.go` (the source and its cache).
+- **Core**: the version and the locale come from `wp-includes/version.php`
+  (`$wp_version`, `$wp_local_package`); the set is
+  `api.wordpress.org/core/checksums/1.0/?version=&locale=`, falling back to
+  `en_US` when the locale has none (its translated files then show as
+  `modified_other`; its `wp-includes/version.php`, which only appends the
+  `$wp_local_package` line, is compared without that line). A version with
+  no published set, or none readable, is `core_unknown_release` (medium):
+  wordpress.org publishes every release, so a `$wp_version` changed to
+  dodge the check (`6.5.2-src`, `abc`) is itself a finding, as is a beta
+  or dev build on a live site, and a `version.php` that is a symlink (not
+  followed, so the version is not read). The install root's files, `wp-admin/` and
+  `wp-includes/` are compared, plus the release's files at the root of
+  `wp-content/plugins/` (`index.php`, `hello.php`); the rest of
+  `wp-content/` is the site's own. A missing or symlinked `wp-admin/` /
+  `wp-includes/` is `core_tree_not_compared` (medium: its files are hidden
+  from the check). In those two trees, which hold the release's files and
+  nothing else, a `.htaccess`, `.user.ini` or `php.ini` the release lacks
+  is `core_extra_config` (medium: it can make a file run as PHP or prepend
+  one; cPanel's Directory Privacy writes a `.htaccess` too), a `.js` is
+  `core_extra_js` (medium: it runs in visitors' browsers), and a name
+  with a PHP extension anywhere (`a.php.png`, which Apache's `AddHandler`
+  runs) or any symlink the release does not have is `core_extra_php`. The
+  same holds in a compared plugin or bundled theme (`plugin_extra_config`,
+  `plugin_extra_js`, ...). A
+  directory standing where the release has a file (`wp-login.php/`, whose
+  `index.php` a web server serves) is `core_modified`. Discovery also finds an install whose `wp-includes`, or
+  `wp-includes/version.php`, is a symlink (a `wp-load.php` or
+  `wp-settings.php` beside it, symlinks too), so such an install does not
+  vanish from the report.
+- **Plugins**: every directory under `wp-content/plugins/` whose root PHP
+  file carries `Plugin Name:` and a `Version:` (`<slug>.php` first, then
+  the other header files, up to three versions tried: an added header file
+  does not choose the set); the set is
+  `downloads.wordpress.org/plugin-checksums/<slug>/<version>.json` (an md5
+  list when the release was rebuilt). No set (a premium or custom plugin, a
+  version wordpress.org does not have), a symlinked plugin directory, a
+  single-file plugin and a plugin the budget did not reach are
+  `plugins_unverified` (each with its reason), not clean. A slug that is a
+  wordpress.org plugin (its information API at `api.wordpress.org` knows
+  it) whose installed version has no set, or whose root PHP has no
+  readable `Version:` (`v5.3`, a deleted line, a main file that is a
+  symlink), is `plugin_unknown_version` (medium): a changed header, or a
+  premium build sharing the slug. A
+  symlinked plugin directory named after a wordpress.org plugin is
+  `plugin_not_compared` (medium). When that question fails, the plugin's
+  reason says so (a transport failure counts as the source unreachable).
+  A directory with no PHP file at its root (a symlinked one counts as PHP)
+  is not loaded as a plugin, but its files are still served: one named
+  after a wordpress.org plugin is `plugin_unknown_version` (medium; a known
+  plugin with its main file renamed); an empty one is listed in
+  `plugins_unverified` and never asked about. A `wp-content` or `wp-content/plugins`
+  that is a symlink or not a directory is `plugins_dir_not_compared`
+  (medium: every plugin under it is hidden).
+- **Bundled themes**: the core set lists the themes the release bundles
+  (`wp-content/themes/twentytwentyfour/`, ...). Such a theme directory
+  is compared against those files: `theme_modified` / `theme_extra_php`
+  (high), `theme_modified_other` (info), `theme_hidden` / `theme_missing`
+  as for core. When its `style.css` is not the release's (changed,
+  deleted, a symlink: an update since the release, or a dodge;
+  wordpress.org publishes no checksums for a theme's own releases) it is
+  compared all the same, and code that differs or is not in the release is
+  `theme_unknown_version` (medium, not high: an update reads the same);
+  with no code changed it is `themes_unverified` (info). A symlinked theme
+  directory is `theme_not_compared` (medium). A bundled theme the site removed is not
+  mentioned. Other themes are not compared.
+- **Severity rules** (whatever the account can do to keep code out of the
+  compare is never info). They close the class, not each way into it:
+  1. **A check that stopped is never clean.** Any stop of the check phase
+     (its time budget, the entry limit, a cancel), wherever it lands (a
+     listing, a fetch, a lookup, mid-compare), is one `check_incomplete`
+     (medium), with the reason and the sets it left uncompared.
+  2. **Release code not compared is medium.** A php/js file of the
+     release under a directory of the release that was not walked (a
+     symlink, not a directory, not entered, too deep) is `*_hidden`
+     (medium): an include follows a symlink, so what stands there may run.
+     A release file absent from a directory that was listed cannot run and
+     stays `*_missing` (info), as a deleted `xmlrpc.php` should. A
+     directory where the release has a file is `*_modified` (high). A
+     listed entry that could not be stat'ed (a race, a mount) is not
+     absent: a release file there is `*_not_hashed`, a release directory
+     `*_hidden`.
+  3. **What hides a whole set is medium:** a version that dodges the check
+     (`core_unknown_release`, `plugin_unknown_version`), a symlinked core
+     tree, plugins directory or wordpress.org plugin directory
+     (`core_tree_not_compared`, `plugins_dir_not_compared`,
+     `plugin_not_compared`, `theme_not_compared`), plugins over the cap
+     (`plugins_over_cap`).
+  Info is left for what is not the account's doing: a premium or custom
+  plugin wordpress.org does not know, plugins not asked for
+  (`plugins=false`), a node without a source or without outbound access.
+- Code, for every set: php and js, a `block.json` (WordPress requires its
+  `render` file and loads its scripts), and in a bundled theme its block
+  templates (`.html`, which can carry a script).
+- Findings: `core_modified` (high: a code file differs, or a symlink or a
+  directory stands where the release has a file), `core_extra_php` (high: PHP in
+  `wp-admin/` or `wp-includes/` the release lacks), `core_root_extra_php`
+  (medium: PHP at the install root other than `wp-config.php`; another app
+  or a dropper; a PHP-named symlink the release does not have is an extra
+  too, shown with its target, never followed; counted and listed apart, `extra_php_root`, so a crowd of
+  them never pushes a core-tree file out of the list), `plugin_modified` / `plugin_extra_php` (high; a plugin
+  that writes its own PHP files shows here too), `core_modified_other` /
+  `plugin_modified_other` (info: css, txt, translations), `core_unverified`
+  (info: no set, or the fetch failed), `*_not_hashed` (medium when a php/js
+  release file could not be compared: a padded implant over 8 MB must not
+  read clean, and a release file wordpress.org lists with no usable md5;
+  info otherwise), `*_hidden` (medium, rule 2), `*_missing` (info: release
+  files absent from a directory that was listed), `*_extra_config` /
+  `*_extra_js` (medium), the `theme_*` kinds of the bundled themes above.
+- Extra PHP that is not reported as an implant (listed apart):
+  - `*_extra_stub` (info): no PHP code at all (comments only, or at most 256 bytes
+    of plain text with no `<`: "Silence is golden", All-in-One WP
+    Migration's "Kangaroos cannot jump here"; a `<script>`, a meta refresh
+    or PHP 5's `<script language="php">` is not a guard). A line comment
+    ends at `\r` as in PHP. Code is told from comments by a small
+    tokenizer that keeps strings whole. Not in `wp-admin/` or
+    `wp-includes/`: the release has no stub there, so any extra file in
+    them stays `core_extra_php` (an emptied webshell is evidence too).
+  - `core_extra_known` (info): `wordfence-waf.php` at the install root
+    (never inside a plugin) when its whole code is Wordfence's loader, as
+    `wordfenceClass::getWAFBootstrapContent` writes it: include, if it
+    exists, `__DIR__.'/wp-content/plugins/wordfence/waf/bootstrap.php'`
+    (older releases wrote the absolute path, which must be under this
+    install), the same path in both places, and only when the install's
+    wordfence plugin was then compared to the end (otherwise it is
+    `core_root_extra_php`: what it includes was not checked). With
+    `plugins=false` it stays info and says the plugin was not compared. Anything more, including the variant that also includes
+    the previous `auto_prepend_file`, stays `core_root_extra_php`.
+  - `core_old_file` (medium): a file a past release shipped and an update
+    failed to delete, from `$_old_files` / `$_old_requests_files` in
+    `wp-admin/includes/update-core.php` (read only when that file's bytes
+    match the release's md5), and no newer than the install's
+    `wp-includes/version.php`. Medium, not info: an implant can take one of
+    these public names, and the account sets both dates, so the date test
+    only sends an obviously fresh file to `core_extra_php`; it is not
+    evidence that an older one is a leftover.
+- Bounds: 15 s in all (discovery a quarter of it), files over 8 MB are listed
+  in `not_hashed`, at most 150 plugins per install that ask the source (a
+  symlinked one asked about counts, and one left over the cap is counted
+  in `plugins_over_cap` too; an empty directory does not; the rest are listed in
+  `plugins_unverified`, and `plugins_over_cap` is medium); a cut-short check is
+  `truncated` and its unknown `missing` counts read 0, not "nothing missing".
+  Files are opened like the triage's (descriptors, no symlink, the inode the
+  listing saw).
+- **Network and cache**: the node needs outbound HTTPS to `api.wordpress.org`
+  and `downloads.wordpress.org` (5 s per request, inside the 15 s budget; a
+  redirect is followed only to https on a wordpress.org host). After the
+  first fetch that does not reach the source (a transport error or a
+  timeout; an HTTP answer or a set that does not parse is that set's
+  alone), the rest of that check asks nothing more and reads "unreachable", so a node without
+  outbound access answers within the budget. A fetched set never changes and
+  is kept in `/var/lib/cfm/wp-checksums` (`core/<locale>/<version>.json`,
+  `plugins/<slug>/<version>.json`; root, 0700); "none published" (core:
+  `{"checksums": false}` only; any other answer is an error, not cached) is
+  kept for an hour (a new release's checksums can appear minutes after it).
+  Files older than 90 days, and the directories left empty, are pruned (at
+  most once a day; a set still in use is fetched again). This cache is the tool's only
+  write.
+- Verified against the real releases (2026-12-03): WordPress 6.5.2 en_US and
+  the el build (2,666 core files each, and the three bundled themes) and
+  Akismet 5.3 / 5.3.2 read clean;
+  an appended `eval` in `wp-includes/load.php` and a new
+  `wp-includes/wp-tmp.php` were found.
+
 ## Not covered (yet)
 
 Next steps, in order, are in `docs/ROADMAP.md` §9e.
@@ -166,8 +349,17 @@ Next steps, in order, are in `docs/ROADMAP.md` §9e.
   on earth would not be found by name).
 - cPanel accounts only (the account is a unix user with its home named after
   it). DirectAdmin is not tested.
-- No core or plugin checksums against wp.org (needs outbound HTTPS from
-  every node and a cache).
+- Themes other than the ones the release bundles, and a bundled theme
+  updated since the release: wordpress.org publishes no theme checksums.
+- Server configuration outside the compared trees: a `.htaccess` /
+  `.user.ini` / `php.ini` at the install root or above it
+  (`auto_prepend_file`, `AddHandler`), and CGI scripts (`.cgi`, `.pl`):
+  they are not release files. `account_forensics` reads the `.htaccess`
+  files; a prepend in a `.user.ini` is not read yet.
+- A filesystem that serves the daemon (root) other bytes than PHP (a FUSE
+  mount the account runs, which sees each caller's uid): the check reads
+  what root is given. A FUSE mount in the home is itself the finding to
+  look for (`findmnt`), outside this tool.
 - Multisite: only the main site's tables.
 - Not a malware scanner: Imunify / ClamAV / LMD stay that.
 - An administrator is the exact `administrator` role key in

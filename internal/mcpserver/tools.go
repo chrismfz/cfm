@@ -74,6 +74,7 @@ func registerTools(srv *mcp.Server, d Deps) {
 	registerAuthCorpus(srv, d)
 	registerIPForensics(srv, d)
 	registerAccountForensics(srv, d)
+	registerWPChecksums(srv, d)
 	registerHostAccessHistory(srv, d)
 	registerEdgeErrorTail(srv, d)
 	registerWAFFPHunt(srv, d)

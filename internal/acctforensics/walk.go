@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -173,14 +174,27 @@ type walker struct {
 	capped         bool // install limit reached: discovery stops
 	max            int
 	n              int
-	ctx            context.Context
-	seenHt         map[string]bool
-	seenLink       map[string]bool
+	// cuts: every reason truncate was given, in order, each once (the
+	// report's reason dedupes by substring, so a phase's own reason can
+	// hide behind an earlier one).
+	cuts []string
+	// stops counts every truncate (cuts dedupes, a stop count does not).
+	stops int
+	// statErr, when set, is told of a listed entry that could not be
+	// stat'ed (walkDir skips it): a compare must not take it for absent.
+	statErr  func(path, name string, err error)
+	ctx      context.Context
+	seenHt   map[string]bool
+	seenLink map[string]bool
 }
 
 // truncate marks the report cut short; the first reason leads, later
 // different ones are appended.
 func (w *walker) truncate(why string) {
+	w.stops++
+	if !slices.Contains(w.cuts, why) {
+		w.cuts = append(w.cuts, why)
+	}
 	w.rep.Truncated = true
 	switch {
 	case w.rep.TruncatedReason == "":
@@ -278,8 +292,11 @@ func openDirAt(dirfd int, name string, want *unix.Stat_t) (int, error) {
 	return fd, nil
 }
 
+// dupFD opens the directory fd names again: a new open file description,
+// so listing it never moves another descriptor's read offset (a dup()
+// shares it, and a second listing through either would read nothing).
 func dupFD(fd int) (int, error) {
-	return unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 0)
+	return unix.Openat(fd, ".", dirFlags, 0)
 }
 
 // openBeneath opens the relative directory rel under dirfd one component at
@@ -390,6 +407,9 @@ func (w *walker) walkDir(fd int, path string, depth int,
 				if serr != unix.ENOENT {
 					w.errf("stat %s: %v", e.path, serr)
 				}
+				if w.statErr != nil {
+					w.statErr(path, name, serr)
+				}
 				continue
 			}
 			if !visit(fd, e, depth+1) || !e.isDir() {
@@ -471,7 +491,7 @@ func (w *walker) common(pfd int, e *dirent) bool {
 
 // checkInstall records the directory open at fd when it holds a WordPress core.
 func (w *walker) checkInstall(fd int, path string) {
-	if !regularAt(fd, "wp-includes/version.php") {
+	if !isInstallDir(fd) {
 		return
 	}
 	if len(w.rep.Installs) >= maxInstalls {
@@ -485,6 +505,29 @@ func (w *walker) checkInstall(fd int, path string) {
 		rel = strings.TrimPrefix(path, w.home+"/")
 	}
 	w.rep.Installs = append(w.rep.Installs, &Install{Path: path, rel: rel})
+}
+
+// isInstallDir: the directory open at fd holds a WordPress core, or what
+// is left of one whose files were swapped for symlinks (never followed,
+// but such an install must not vanish from the scan).
+func isInstallDir(fd int) bool {
+	if regularAt(fd, "wp-includes/version.php") {
+		return true
+	}
+	// Otherwise: a wp-includes in any form (a symlink is not followed) and
+	// any of WordPress's bootstrap files in any form, so swapping them for
+	// symlinks does not take the install out of the scan.
+	var st unix.Stat_t
+	if unix.Fstatat(fd, "wp-includes", &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
+		return false
+	}
+	for _, f := range []string{"wp-load.php", "wp-settings.php"} {
+		if unix.Fstatat(fd, f, &st, unix.AT_SYMLINK_NOFOLLOW) == nil {
+			return true
+		}
+	}
+	_, err := statAt(fd, "wp-includes/version.php")
+	return err == nil
 }
 
 // discover walks the home for directories that hold a WordPress core.
