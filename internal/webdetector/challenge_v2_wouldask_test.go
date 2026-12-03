@@ -10,12 +10,21 @@ func TestWouldAsk(t *testing.T) {
 	zero, one := 0, 1
 	noInput := &humanitySignals{PTR: &zero, TCH: &zero, KEY: &zero}
 	farm := func() ChallengeSolve {
-		return ChallengeSolve{Scope: "web", HumanityScored: true, WouldConfirm: "hw", HSAddBy: "cv_nets_hi", Res: "x11"}
+		return ChallengeSolve{Scope: "web", HumanityScored: true, WouldConfirm: "hw", HSAddBy: "fnt_os_mismatch+cv_nets_hi", Res: "x11"}
 	}
 	s := farm()
 	s.observeWouldAsk(noInput, true)
 	if s.WouldAsk != "hw+hs_add+res_x" {
 		t.Fatalf("farm shape: %q", s.WouldAsk)
+	}
+	// cv_nets_hi and px_load_nofetch alone are a population's reading, not
+	// a member (2026-12-03: a popular phone's canvas).
+	for _, by := range []string{"cv_nets_hi", "px_load_nofetch", "cv_nets_hi+px_load_nofetch"} {
+		pop := ChallengeSolve{Scope: "web", HumanityScored: true, HSAddBy: by}
+		pop.observeWouldAsk(noInput, true)
+		if pop.WouldAsk != "" {
+			t.Errorf("hs_add_by=%s: %q", by, pop.WouldAsk)
+		}
 	}
 	// hs 1-99 fires hs_mid; 0 and 100+ do not; no payload never.
 	for hs, want := range map[int]string{0: "", 1: "hs_mid", 99: "hs_mid", 100: ""} {

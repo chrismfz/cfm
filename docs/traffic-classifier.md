@@ -1796,7 +1796,10 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       reading or no payload counts as none; since 2026-12-03 a key-only one
       too, marked, below), the signals an automatic
       confirm step would read: `hw` (would_confirm=hw), `hs_add` (a
-      shadow-score member other than px_load_nofetch), `res_x` (a resource
+      shadow-score member other than px_load_nofetch and, since 2026-12-03
+      evening, cv_nets_hi: a popular phone's canvas render comes from many
+      networks, and it alone asked 3 539 Greek mobile readers of
+      e-nautilia.gr in under four hours), `res_x` (a resource
       from another client), `res_css_away` (since 2026-12-01 evening: res=
       `-11`/`-1-`/`--1`, the stylesheet unseen from this browser while the
       image or font it declares came from it: the farm fetched it through

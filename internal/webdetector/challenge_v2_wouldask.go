@@ -65,9 +65,9 @@ var wouldAskMembers = []struct {
 }{
 	// would_confirm=hw: a desktop claim, dm >= 32, no input reported.
 	{"hw", func(s *ChallengeSolve) bool { return s.WouldConfirm == "hw" }},
-	// A shadow-score member other than px_load_nofetch (hsAddCounts: a CDN
-	// caching the pixel fires that one for every proxied visitor).
-	{"hs_add", func(s *ChallengeSolve) bool { return hsAddCounts(s.HSAddBy) }},
+	// A shadow-score member other than px_load_nofetch and cv_nets_hi
+	// (wouldAskHSAdd).
+	{"hs_add", func(s *ChallengeSolve) bool { return wouldAskHSAdd(s.HSAddBy) }},
 	// A resource this browser fetched from another client (res= x).
 	{"res_x", func(s *ChallengeSolve) bool { return strings.Contains(s.Res, "x") }},
 	// The stylesheet unseen from this browser while the image or the font
@@ -102,6 +102,24 @@ var wouldAskMembers = []struct {
 // font fetched here.
 func resCSSAway(s *ChallengeSolve) bool {
 	return s.resCSSSureMiss && len(s.Res) == resKinds && s.Res[resCSS] == '-' && (s.Res[resBG] == '1' || s.Res[resFont] == '1')
+}
+
+// wouldAskHSAdd reports whether a shadow-score member other than
+// px_load_nofetch and cv_nets_hi fired: the two read a population, not a
+// client. px_load_nofetch fires for every proxied visitor of a vhost whose
+// CDN caches the pixel (hsAddCounts leaves it out for Signal L too).
+// cv_nets_hi (one canvas render from many networks) is a popular device's
+// render: on 2026-12-03 it alone asked 3 539 Greek mobile readers of
+// e-nautilia.gr (OTE, Nova, Vodafone; 94 % phones, iPhones too) in under
+// four hours, 42 % of whom clicked. It stays on the solve line as a
+// reading, never a reason to ask.
+func wouldAskHSAdd(by string) bool {
+	for _, m := range strings.Split(by, "+") {
+		if m != "" && m != "px_load_nofetch" && m != "cv_nets_hi" {
+			return true
+		}
+	}
+	return false
 }
 
 // wouldAskCtx is the vhost-level context (ask_ctx=, render order), read at

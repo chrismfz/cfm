@@ -20,7 +20,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **ChallengeV2 would_ask ask: a popular phone is no longer a reason to
+  ask.** The `hs_add` member no longer fires on `cv_nets_hi` alone (one
+  canvas render from many networks), as it already did not on
+  `px_load_nofetch`. In its first four hours the armed ask
+  (`CHALLENGE_V2_CONFIRM_ASK`) asked 3 612 readers of a Greek news site on
+  orion, 94 % phones on OTE, Nova and Vodafone (iPhones too), almost all on
+  `cv_nets_hi` alone; 42 % clicked. `cv_nets_hi` stays on the solve line
+  as a reading.
 
 ## 2026.12.03
 
