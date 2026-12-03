@@ -28,9 +28,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   files, PHP the release does not have (in wp-admin/wp-includes, at the
   install root, in a plugin). The "was this file changed" answer mtimes
   cannot give. Premium plugins and fetch failures read as unverified, never
-  clean; a release file too big to hash, a release-shaped WordPress
-  version or a wordpress.org plugin version with no published checksums
-  (a changed version string dodging the check) read medium. Directory guards and
+  clean; what hides files from the compare reads medium: a release file
+  too big to hash, a WordPress or wordpress.org plugin version with no
+  published checksums or none readable (a changed version string), a
+  symlinked core tree or wordpress.org plugin directory, a core compare cut
+  short, a search for installs stopped early. Installs whose `wp-includes`
+  is a symlink are now found (by `account_forensics` too). Directory guards and
   Wordfence's `wordfence-waf.php` loader are listed as info, files an
   update left behind as medium, never as implants. Needs outbound HTTPS from the node to
   `api.wordpress.org` and `downloads.wordpress.org` (without it the check

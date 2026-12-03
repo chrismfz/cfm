@@ -2,7 +2,8 @@ package acctforensics
 
 // wporg.go — the wordpress.org checksum source with an on-disk cache. A
 // release's checksums never change, so a fetched set is kept; "none
-// published" is kept for a day (a plugin release can appear later).
+// published" is kept for an hour (a new release's checksums can appear
+// minutes after it).
 
 import (
 	"bytes"
@@ -34,7 +35,7 @@ type WPOrgSource struct {
 	// point them at a local server).
 	CoreURL   string
 	PluginURL string
-	// NoneTTL is how long "none published" is cached (default 24 h).
+	// NoneTTL is how long "none published" is cached (default 1 h).
 	NoneTTL time.Duration
 	// InfoURL defaults to wordpress.org's plugin information API.
 	InfoURL string
@@ -93,7 +94,7 @@ func (s *WPOrgSource) noneTTL() time.Duration {
 	if s.NoneTTL > 0 {
 		return s.NoneTTL
 	}
-	return 24 * time.Hour
+	return time.Hour
 }
 
 // Core implements ChecksumSource.
@@ -259,8 +260,9 @@ func (s *WPOrgSource) fetch(ctx context.Context, u string, parse func([]byte) (m
 	return files, nil
 }
 
-// prune removes cache files older than MaxAge, at most once a day per
-// source. Best effort: the cache only saves fetches.
+// prune removes cache files older than MaxAge, and the directories left
+// empty, at most once a day per source. Best effort: the cache only saves
+// fetches (a directory removed under a concurrent write costs that write).
 func (s *WPOrgSource) prune() {
 	s.pruneMu.Lock()
 	if time.Since(s.lastPrune) < 24*time.Hour {
@@ -274,15 +276,25 @@ func (s *WPOrgSource) prune() {
 		maxAge = 90 * 24 * time.Hour
 	}
 	cutoff := time.Now().Add(-maxAge)
+	var dirs []string
 	_ = filepath.WalkDir(s.CacheDir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || !d.Type().IsRegular() {
-			return nil
-		}
-		if info, err := d.Info(); err == nil && info.ModTime().Before(cutoff) {
-			_ = os.Remove(p)
+		switch {
+		case err != nil:
+		case d.IsDir():
+			if p != s.CacheDir {
+				dirs = append(dirs, p)
+			}
+		case d.Type().IsRegular():
+			if info, err := d.Info(); err == nil && info.ModTime().Before(cutoff) {
+				_ = os.Remove(p)
+			}
 		}
 		return nil
 	})
+	// Deepest first; a directory that is not empty stays.
+	for i := len(dirs) - 1; i >= 0; i-- {
+		_ = os.Remove(dirs[i])
+	}
 }
 
 func writeCache(path string, c cachedSet) error {

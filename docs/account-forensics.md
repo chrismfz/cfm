@@ -167,25 +167,34 @@ can reset its mtime; it cannot keep the release's md5.
 - MCP: `wp_checksums` (`user`*, `install` = one install's path from
   `account_forensics`, absolute or relative to the home; `plugins` default
   true). API: `GET /api/v1/system/wp-checksums?user=&install=&plugins=`,
-  admin only. A named install that discovery did not reach (its budget,
-  its depth, the install cap) is opened directly beneath the home (no
-  symlink followed); "no such install" (404) is answered only when that
-  directory holds no `wp-includes/version.php`. Code: `internal/acctforensics/checksums.go` (the check),
+  admin only. A named install is opened directly beneath the home (no
+  symlink followed) with no discovery walk, so nothing else in the home
+  (a crowd of files) can stop its check; "no such install" (404) is
+  answered only when that directory holds no `wp-includes/version.php`
+  (nor a `wp-load.php` beside a symlinked `wp-includes`). Without
+  `install`, the check counts its own entries apart from the discovery's,
+  and a discovery cut short is `discovery_incomplete` (medium: an install
+  it did not reach is not in the report). Code: `internal/acctforensics/checksums.go` (the check),
   `wporg.go` (the source and its cache).
 - **Core**: the version and the locale come from `wp-includes/version.php`
   (`$wp_version`, `$wp_local_package`); the set is
   `api.wordpress.org/core/checksums/1.0/?version=&locale=`, falling back to
   `en_US` when the locale has none (its translated files then show as
   `modified_other`; its `wp-includes/version.php`, which only appends the
-  `$wp_local_package` line, is compared without that line). A version that
-  reads as a final release (`x.y` or `x.y.z`) with no published set is
-  `core_unknown_release` (medium): wordpress.org publishes every release,
-  so a changed `$wp_version` that dodges the check is itself a finding
-  (betas, RCs and dev builds stay `core_unverified`, info). The install root's files, `wp-admin/` and
+  `$wp_local_package` line, is compared without that line). A version with
+  no published set, or none readable, is `core_unknown_release` (medium):
+  wordpress.org publishes every release, so a `$wp_version` changed to
+  dodge the check (`6.5.2-src`, `abc`) is itself a finding, as is a beta
+  or dev build on a live site. The install root's files, `wp-admin/` and
   `wp-includes/` are compared, plus the release's files at the root of
   `wp-content/plugins/` (`index.php`, `hello.php`); the rest of
   `wp-content/` is the site's own. A missing or symlinked `wp-admin/` /
-  `wp-includes/` is an error, not a skip.
+  `wp-includes/` is `core_tree_not_compared` (medium: its files are hidden
+  from the check). Discovery also finds an install whose `wp-includes` is
+  a symlink (a `wp-load.php` beside it), so such an install does not
+  vanish from the report. A core compare the budget or the entry limit cut
+  short, or never reached, is `core_incomplete` (medium, one finding for
+  every such install: what stopped it can be the account's doing).
 - **Plugins**: every directory under `wp-content/plugins/` whose root PHP
   file carries `Plugin Name:` and a `Version:` (`<slug>.php` first, then
   the other header files, up to three versions tried: an added header file
@@ -196,9 +205,13 @@ can reset its mtime; it cannot keep the release's md5.
   single-file plugin and a plugin the budget did not reach are
   `plugins_unverified` (each with its reason), not clean. A slug that is a
   wordpress.org plugin (its information API at `api.wordpress.org` knows
-  it) whose installed version has no set is `plugin_unknown_version`
-  (medium): a changed `Version:` header, or a premium build sharing the
-  slug.
+  it) whose installed version has no set, or whose root PHP has no
+  readable `Version:` (`v5.3`, a deleted line), is `plugin_unknown_version`
+  (medium): a changed header, or a premium build sharing the slug. A
+  symlinked plugin directory named after a wordpress.org plugin is
+  `plugin_not_compared` (medium). When that question fails, the plugin's
+  reason says so (a transport failure counts as the source unreachable).
+  A directory with no PHP file at its root is listed, never asked about.
 - Findings: `core_modified` (high: a php/js file differs, or a symlink
   stands where the release has a file), `core_extra_php` (high: PHP in
   `wp-admin/` or `wp-includes/` the release lacks), `core_root_extra_php`
@@ -224,12 +237,13 @@ can reset its mtime; it cannot keep the release's md5.
   - `core_extra_known` (info): `wordfence-waf.php` at the install root
     (never inside a plugin) when its whole code is Wordfence's loader, as
     `wordfenceClass::getWAFBootstrapContent` writes it: include, if it
-    exists, `__DIR__.'/<content dir>/plugins/wordfence/waf/bootstrap.php'`
+    exists, `__DIR__.'/wp-content/plugins/wordfence/waf/bootstrap.php'`
     (older releases wrote the absolute path, which must be under this
-    install), the same path in both places, one content directory level,
-    never `uploads` or `..` (that bootstrap is then checked with the
-    wordfence plugin). Anything more, including the variant that also
-    includes the previous `auto_prepend_file`, stays `core_root_extra_php`.
+    install), the same path in both places, and only when the install's
+    wordfence plugin was then compared to the end (otherwise, with
+    `plugins=false` too, it is `core_root_extra_php`: what it includes was
+    not checked). Anything more, including the variant that also includes
+    the previous `auto_prepend_file`, stays `core_root_extra_php`.
   - `core_old_file` (medium): a file a past release shipped and an update
     failed to delete, from `$_old_files` / `$_old_requests_files` in
     `wp-admin/includes/update-core.php` (read only when that file's bytes
@@ -239,7 +253,9 @@ can reset its mtime; it cannot keep the release's md5.
     only sends an obviously fresh file to `core_extra_php`; it is not
     evidence that an older one is a leftover.
 - Bounds: 15 s in all (discovery a quarter of it), files over 8 MB are listed
-  in `not_hashed`, at most 150 plugins per install; a cut-short check is
+  in `not_hashed`, at most 150 plugins per install that ask the source (a
+  directory with no root PHP does not count; the rest are listed in
+  `plugins_unverified`, and `plugins_over_cap` is medium); a cut-short check is
   `truncated` and its unknown `missing` counts read 0, not "nothing missing".
   Files are opened like the triage's (descriptors, no symlink, the inode the
   listing saw).
@@ -253,8 +269,9 @@ can reset its mtime; it cannot keep the release's md5.
   is kept in `/var/lib/cfm/wp-checksums` (`core/<locale>/<version>.json`,
   `plugins/<slug>/<version>.json`; root, 0700); "none published" (core:
   `{"checksums": false}` only; any other answer is an error, not cached) is
-  kept for a day. Files older than 90 days are pruned (at most once a day;
-  a set still in use is fetched again). This cache is the tool's only
+  kept for an hour (a new release's checksums can appear minutes after it).
+  Files older than 90 days, and the directories left empty, are pruned (at
+  most once a day; a set still in use is fetched again). This cache is the tool's only
   write.
 - Verified against the real releases (2026-12-03): WordPress 6.5.2 en_US and
   the el build (2,666 core files each) and Akismet 5.3 / 5.3.2 read clean;

@@ -111,6 +111,8 @@ type InstallChecksums struct {
 	Plugins   []*PluginCheck `json:"plugins"`
 	// PluginsUnverified are the plugins with no published checksums.
 	PluginsUnverified []string `json:"plugins_unverified"`
+	// overCap: plugin directories left over the per-install cap.
+	overCap int
 }
 
 // SetCheck is one file set (core, or a plugin) against its checksums.
@@ -164,9 +166,13 @@ type SetCheck struct {
 	// fallbackLocale: the en_US set stands in for this locale's build,
 	// whose version.php only adds its $wp_local_package line.
 	fallbackLocale string
-	// unknownRelease: the version reads as a release (core), or the slug is
-	// a wordpress.org plugin (plugin), yet no checksums exist for it.
-	unknownRelease bool
+	// TreesNotCompared: core only, wp-admin/ or wp-includes/ when it is
+	// not a directory (a symlink is not followed) or missing.
+	TreesNotCompared []string `json:"trees_not_compared,omitempty"`
+	// flag: the medium finding kind for a set not compared in a way the
+	// account controls (a version string that dodges the check, a
+	// symlinked tree); its detail is Unverified.
+	flag string
 }
 
 // PluginCheck is one plugin directory.
@@ -183,10 +189,6 @@ var (
 	wpLocaleRe   = regexp.MustCompile(`\$wp_local_package\s*=\s*['"]([^'"]{1,32})['"]`)
 	pluginNameRe = regexp.MustCompile(`(?mi)^[ \t/*#@]*Plugin Name\s*:`)
 	pluginVerRe  = regexp.MustCompile(`(?mi)^[ \t/*#@]*Version\s*:\s*([^\s*]+)`)
-	// coreReleaseRe: a final WordPress release (x.y or x.y.z), which
-	// wordpress.org always publishes checksums for; betas, RCs and
-	// development builds are not.
-	coreReleaseRe = regexp.MustCompile(`^[0-9]+\.[0-9]+(\.[0-9]+)?$`)
 )
 
 // codeFile: a change here runs (or is served as script) on the site.
@@ -229,28 +231,28 @@ func (s *Scanner) Checksums(ctx context.Context, opt ChecksumOptions) (*Checksum
 		seenLink: map[string]bool{}, seenHt: map[string]bool{}, max: maxEntries, ctx: ctx,
 	}
 	start := time.Now()
-	w.phase(start.Add(budget*25/100), "time budget spent (discovery)")
-	w.discover()
-	installs := inner.Installs
+	var installs []*Install
+	discoveryCut := ""
 	if opt.Install != "" {
-		want := filepath.Clean(opt.Install)
-		var pick []*Install
-		for _, in := range installs {
-			if in.Path == want || in.rel == want || filepath.Join(acct.home, in.rel) == want {
-				pick = append(pick, in)
-			}
+		// The named directory itself, with no discovery walk: what the
+		// rest of the home holds (a crowd of files) cannot stop its check.
+		in, err := probeInstall(acct, filepath.Clean(opt.Install))
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s (%v)", ErrNoInstall, opt.Install, err)
 		}
-		if len(pick) == 0 {
-			// Not among the installs discovery found (it may have stopped
-			// before reaching it): look at the named directory itself, so
-			// "not found" is an answer, never a guess.
-			in, err := probeInstall(acct, want)
-			if err != nil {
-				return nil, fmt.Errorf("%w: %s (%v)", ErrNoInstall, opt.Install, err)
-			}
-			pick = append(pick, in)
+		installs = []*Install{in}
+	} else {
+		w.phase(start.Add(budget*25/100), "time budget spent (discovery)")
+		w.discover()
+		installs = inner.Installs
+		if inner.Truncated {
+			discoveryCut = inner.TruncatedReason
 		}
-		installs = pick
+		if ctx.Err() == nil {
+			// The check counts its own entries: a home that filled the
+			// discovery's limit does not leave the installs found unchecked.
+			w.n, w.hardStop = 0, false
+		}
 	}
 	w.phase(start.Add(budget), "time budget spent")
 	ck := &checker{w: w, src: s.ChecksumSource, ctx: ctx, rep: rep}
@@ -269,6 +271,13 @@ func (s *Scanner) Checksums(ctx context.Context, opt ChecksumOptions) (*Checksum
 		rep.Notes = append(rep.Notes, "no checksum source on this node")
 	}
 	addChecksumFindings(rep)
+	if discoveryCut != "" {
+		// A crowd of files can stop the search before an install.
+		rep.Findings = append(rep.Findings, Finding{
+			Severity: "medium", Kind: "discovery_incomplete",
+			Detail: "the search for installs stopped early (" + discoveryCut + "): an install it did not reach is not in this report; name it with install=",
+		})
+	}
 	sortFindings(rep.Findings)
 	if rep.Truncated {
 		rep.Findings = append([]Finding{{
@@ -308,7 +317,7 @@ func probeInstall(acct *account, want string) (*Install, error) {
 		return nil, err
 	}
 	defer unix.Close(fd)
-	if !regularAt(fd, "wp-includes/version.php") {
+	if !isInstallDir(fd) {
 		return nil, errors.New("no wp-includes/version.php")
 	}
 	return &Install{Path: filepath.Join(acct.walkHome, rel), rel: rel}, nil
@@ -356,14 +365,32 @@ func (c *checker) install(in *Install, ic *InstallChecksums, plugins bool) {
 	if plugins && !c.w.stop {
 		c.plugins(ifd, in.Path, ic)
 	}
+	if sc := ic.Core; len(sc.ExtraKnown) > 0 && !pluginCompared(ic, "wordfence") {
+		// The loader is known only when what it includes was compared.
+		sc.ExtraKnown = nil
+		sc.addExtra("wordfence-waf.php", "wordfence-waf.php (Wordfence's loader, but the wordfence plugin it includes was not compared)")
+	}
+}
+
+// pluginCompared: the install's plugin slug was compared to the end.
+func pluginCompared(ic *InstallChecksums, slug string) bool {
+	for _, pc := range ic.Plugins {
+		if pc.Slug == slug {
+			return pc.Source != "" && pc.complete
+		}
+	}
+	return false
 }
 
 func (c *checker) core(ifd int, path string, ic *InstallChecksums) *SetCheck {
+	if what := treeState(ifd, "wp-includes"); what != "" {
+		return &SetCheck{Unverified: "wp-includes is " + what, flag: "core_tree_not_compared"}
+	}
 	if c.src == nil {
 		return &SetCheck{Unverified: "no checksum source on this node"}
 	}
 	if !versionRe.MatchString(ic.WPVersion) {
-		return &SetCheck{Unverified: "WordPress version not readable from wp-includes/version.php"}
+		return &SetCheck{Unverified: "WordPress version not readable from wp-includes/version.php", flag: "core_unknown_release"}
 	}
 	locale := ic.Locale
 	if !localeRe.MatchString(locale) {
@@ -387,10 +414,9 @@ func (c *checker) core(ifd int, path string, ic *InstallChecksums) *SetCheck {
 		return &SetCheck{Unverified: "checksums unavailable: " + err.Error()}
 	}
 	if sums == nil {
-		return &SetCheck{
-			Unverified:     "no checksums published for WordPress " + ic.WPVersion,
-			unknownRelease: coreReleaseRe.MatchString(ic.WPVersion),
-		}
+		// wordpress.org publishes every release: a version with no set is
+		// a changed version string, a development build, or not WordPress's.
+		return &SetCheck{Unverified: "no checksums published for WordPress " + ic.WPVersion, flag: "core_unknown_release"}
 	}
 	c.coreSums = sums
 	sc := newSetCheck()
@@ -413,13 +439,13 @@ func (c *checker) core(ifd int, path string, ic *InstallChecksums) *SetCheck {
 		if c.w.stop {
 			break
 		}
+		if what := treeState(ifd, sub); what != "" {
+			sc.TreesNotCompared = append(sc.TreesNotCompared, sub+": "+what)
+			continue
+		}
 		var st unix.Stat_t
-		if err := unix.Fstatat(ifd, sub, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
-			what := "missing"
-			if err == nil {
-				what = "not a directory (a symlink is not followed)"
-			}
-			c.w.errf("%s/%s: %s, its core files not compared", path, sub, what)
+		if err := unix.Fstatat(ifd, sub, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			c.w.errf("stat %s/%s: %v", path, sub, err)
 			continue
 		}
 		fd, err := openDirAt(ifd, sub, &st)
@@ -446,6 +472,23 @@ func (c *checker) core(ifd int, path string, ic *InstallChecksums) *SetCheck {
 	return sc
 }
 
+// treeState says why the install's core tree sub cannot be compared
+// ("" when it is a directory).
+func treeState(ifd int, sub string) string {
+	var st unix.Stat_t
+	switch err := unix.Fstatat(ifd, sub, &st, unix.AT_SYMLINK_NOFOLLOW); {
+	case errors.Is(err, unix.ENOENT):
+		return "missing"
+	case err != nil:
+		return "not readable (" + err.Error() + ")"
+	case st.Mode&unix.S_IFMT == unix.S_IFLNK:
+		return "a symlink (not followed)"
+	case st.Mode&unix.S_IFMT != unix.S_IFDIR:
+		return "not a directory"
+	}
+	return ""
+}
+
 func (c *checker) plugins(ifd int, path string, ic *InstallChecksums) {
 	pfd, err := openBeneath(ifd, "wp-content/plugins")
 	if err != nil {
@@ -454,7 +497,7 @@ func (c *checker) plugins(ifd int, path string, ic *InstallChecksums) {
 		}
 		return
 	}
-	var dirs []string
+	var dirs, links []string
 	unverified := func(slug, why string) {
 		ic.Plugins = append(ic.Plugins, &PluginCheck{Slug: slug, SetCheck: SetCheck{Unverified: why}})
 		ic.PluginsUnverified = append(ic.PluginsUnverified, slug)
@@ -464,7 +507,7 @@ func (c *checker) plugins(ifd int, path string, ic *InstallChecksums) {
 		case e.isDir():
 			dirs = append(dirs, e.name)
 		case e.isLink():
-			unverified(e.name, "a symlink (not followed)")
+			links = append(links, e.name)
 		case e.isReg() && isPHP(e.name) && e.name != "index.php":
 			// The release's own (index.php, hello.php) are compared with core.
 			if _, core := c.coreSums["wp-content/plugins/"+e.name]; !core {
@@ -473,11 +516,25 @@ func (c *checker) plugins(ifd int, path string, ic *InstallChecksums) {
 		}
 		return false
 	}, nil)
-	sort.Strings(dirs)
-	if len(dirs) > maxPluginsPerInstall {
-		c.w.errf("%s: %d plugin directories, only the first %d checked", path, len(dirs), maxPluginsPerInstall)
-		dirs = dirs[:maxPluginsPerInstall]
+	for _, name := range links {
+		// A symlinked plugin is not followed; one that is a wordpress.org
+		// plugin's slug hides that plugin's files from the compare.
+		why := "a symlink (not followed)"
+		pc := &PluginCheck{Slug: name, SetCheck: SetCheck{Unverified: why}}
+		if slugRe.MatchString(name) && c.src != nil && !c.w.stop {
+			if known, err := c.known(name); err != nil {
+				pc.Unverified += " (" + err.Error() + ")"
+			} else if known {
+				pc.Unverified, pc.flag = "a symlink (not followed) named after a wordpress.org plugin: its files not compared", "plugin_not_compared"
+			}
+		}
+		ic.Plugins = append(ic.Plugins, pc)
+		ic.PluginsUnverified = append(ic.PluginsUnverified, name)
 	}
+	sort.Strings(dirs)
+	// The cap counts the plugins that cost a fetch: a crowd of empty
+	// directories does not push a real plugin out.
+	fetched := 0
 	for i, slug := range dirs {
 		if c.w.stop {
 			for _, rest := range dirs[i:] {
@@ -485,35 +542,52 @@ func (c *checker) plugins(ifd int, path string, ic *InstallChecksums) {
 			}
 			return
 		}
+		if fetched >= maxPluginsPerInstall {
+			for _, rest := range dirs[i:] {
+				unverified(rest, fmt.Sprintf("over the per-install cap (%d plugins compared)", maxPluginsPerInstall))
+			}
+			ic.overCap = len(dirs) - i
+			return
+		}
 		pc := &PluginCheck{Slug: slug}
 		pc.SetCheck = *newSetCheck()
 		ic.Plugins = append(ic.Plugins, pc)
-		c.plugin(ifd, path, pc)
+		if c.plugin(ifd, path, pc) {
+			fetched++
+		}
 		if pc.Unverified != "" {
 			ic.PluginsUnverified = append(ic.PluginsUnverified, slug)
 		}
 	}
 }
 
-func (c *checker) plugin(ifd int, path string, pc *PluginCheck) {
+// plugin compares one plugin directory; it reports whether the check
+// asked the source (what the per-install cap counts).
+func (c *checker) plugin(ifd int, path string, pc *PluginCheck) bool {
 	if c.src == nil {
 		pc.Unverified = "no checksum source on this node"
-		return
+		return false
 	}
 	if !slugRe.MatchString(pc.Slug) {
 		pc.Unverified = "directory name is not a wordpress.org slug"
-		return
+		return false
 	}
 	dfd, err := openBeneath(ifd, "wp-content/plugins/"+pc.Slug)
 	if err != nil {
 		pc.Unverified = "directory could not be opened: " + err.Error()
-		return
+		return false
 	}
-	versions := c.pluginVersions(dfd, path+"/wp-content/plugins/"+pc.Slug, pc.Slug)
+	versions, hasPHP := c.pluginVersions(dfd, path+"/wp-content/plugins/"+pc.Slug, pc.Slug)
 	if len(versions) == 0 {
 		unix.Close(dfd)
+		if !hasPHP {
+			// Nothing WordPress would load as this plugin.
+			pc.Unverified = "no PHP file at its root"
+			return false
+		}
 		pc.Unverified = "no plugin header with a version"
-		return
+		c.knownSlug(pc, "no readable Version header")
+		return true
 	}
 	// The main file's version first; another header file's (a plugin may
 	// carry two, and an added one must not choose the set) only after.
@@ -527,7 +601,7 @@ func (c *checker) plugin(ifd int, path string, pc *PluginCheck) {
 			unix.Close(dfd)
 			pc.Version = versions[0]
 			pc.Unverified = "checksums unavailable: " + err.Error()
-			return
+			return true
 		}
 		if sums != nil {
 			pc.Version = v
@@ -538,16 +612,8 @@ func (c *checker) plugin(ifd int, path string, pc *PluginCheck) {
 		unix.Close(dfd)
 		pc.Version = versions[0]
 		pc.Unverified = "no checksums published (not a wordpress.org plugin, or this version is not)"
-		if dir, ok := c.src.(PluginDirectory); ok && c.down == "" && !c.overBudget() {
-			ctx, cancel := context.WithDeadline(c.ctx, c.w.deadline)
-			known, err := dir.PluginKnown(ctx, pc.Slug)
-			cancel()
-			if err == nil && known {
-				pc.Unverified = "a wordpress.org plugin, but version " + strings.Join(versions, " / ") + " has no published checksums"
-				pc.unknownRelease = true
-			}
-		}
-		return
+		c.knownSlug(pc, "version "+strings.Join(versions, " / ")+" has no published checksums")
+		return true
 	}
 	pc.Source = pc.Slug + " " + pc.Version
 	seen := map[string]bool{}
@@ -560,6 +626,41 @@ func (c *checker) plugin(ifd int, path string, pc *PluginCheck) {
 			}
 		}
 	}
+	return true
+}
+
+// knownSlug turns an unverified plugin whose slug is a wordpress.org
+// plugin into a finding: why says what dodged the compare.
+func (c *checker) knownSlug(pc *PluginCheck, why string) {
+	known, err := c.known(pc.Slug)
+	switch {
+	case err != nil:
+		pc.Unverified += " (whether it is a wordpress.org plugin is not known: " + err.Error() + ")"
+	case known:
+		pc.Unverified, pc.flag = "a wordpress.org plugin, but "+why, "plugin_unknown_version"
+	}
+}
+
+// known asks the source whether slug is a wordpress.org plugin, inside the
+// phase's deadline and the source's reachability like a checksum fetch.
+func (c *checker) known(slug string) (bool, error) {
+	dir, ok := c.src.(PluginDirectory)
+	if !ok {
+		return false, nil
+	}
+	if c.down != "" {
+		return false, errors.New(c.down)
+	}
+	if c.overBudget() {
+		return false, errBudget
+	}
+	ctx, cancel := context.WithDeadline(c.ctx, c.w.deadline)
+	defer cancel()
+	known, err := dir.PluginKnown(ctx, slug)
+	if err != nil {
+		c.failed(err)
+	}
+	return known, err
 }
 
 // maxPluginVersions bounds the header versions tried for one plugin.
@@ -568,12 +669,12 @@ const maxPluginVersions = 3
 // pluginVersions reads the Version header of the plugin's root PHP files
 // that carry "Plugin Name:": <slug>.php first (the main file of nearly every
 // wordpress.org plugin), then the others in name order, distinct, at most
-// maxPluginVersions.
-func (c *checker) pluginVersions(dfd int, path, slug string) []string {
+// maxPluginVersions. hasPHP: the root holds a PHP file at all.
+func (c *checker) pluginVersions(dfd int, path, slug string) ([]string, bool) {
 	var names []string
 	fd, err := dupFD(dfd)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	c.w.walkDir(fd, path, 0, func(_ int, e *dirent, _ int) bool {
 		if e.isReg() && strings.EqualFold(filepath.Ext(e.name), ".php") {
@@ -603,7 +704,7 @@ func (c *checker) pluginVersions(dfd int, path, slug string) []string {
 		}
 		out = append(out, string(m[1]))
 	}
-	return out
+	return out, len(names) > 0
 }
 
 // compare walks the directory open at fd (closed here) against sums. base
@@ -766,8 +867,8 @@ var wordfenceLoaderRe = func() *regexp.Regexp {
 // wordfenceLoader: code is Wordfence's loader, and the file it includes is
 // the install's own wordfence plugin bootstrap: the same path in both
 // places, relative to the install (__DIR__) or absolute under it, and
-// exactly <content dir>/plugins/wordfence/waf/bootstrap.php (that file is
-// then checked with the wordfence plugin).
+// exactly wp-content/plugins/wordfence/waf/bootstrap.php. It stays known
+// only when that plugin is then compared (install).
 func (c *checker) wordfenceLoader(code string) bool {
 	m := wordfenceLoaderRe.FindStringSubmatch(code)
 	if m == nil || (m[1] == "") != (m[3] == "") || m[2] != m[4] {
@@ -787,13 +888,11 @@ func (c *checker) wordfenceLoader(code string) bool {
 			return false
 		}
 	}
-	// The install's content directory (wp-content, or a renamed one), one
-	// level down: never uploads/, a cache, or anywhere the site writes.
-	sm := wordfenceBootRe.FindStringSubmatch(p)
-	return sm != nil && sm[1] != "." && sm[1] != ".." && sm[1] != "uploads"
+	// The plugins directory this check compares, nowhere else.
+	return p == wordfenceBoot
 }
 
-var wordfenceBootRe = regexp.MustCompile(`^/([A-Za-z0-9_.-]+)/plugins/wordfence/waf/bootstrap\.php$`)
+const wordfenceBoot = "/wp-content/plugins/wordfence/waf/bootstrap.php"
 
 // phpCode splits a PHP file into its code (comments removed, whitespace
 // collapsed) and the text outside PHP tags. Strings are kept whole, so a
@@ -1009,16 +1108,20 @@ func (c *checker) get(fetch func(context.Context) (map[string][]string, error)) 
 	defer cancel()
 	m, err := fetch(ctx)
 	if err != nil {
-		// Only a failure to reach the source stops the rest: an HTTP
-		// answer or a set that did not parse is that set's alone.
-		var ue *url.Error
-		switch {
-		case c.overBudget():
-		case errors.As(err, &ue), errors.Is(err, context.DeadlineExceeded):
-			c.down = "checksum source unreachable earlier in this check (" + err.Error() + ")"
-		}
+		c.failed(err)
 	}
 	return m, err
+}
+
+// failed notes a source error: only a failure to reach the source stops
+// the rest; an HTTP answer or a set that did not parse is that set's alone.
+func (c *checker) failed(err error) {
+	var ue *url.Error
+	switch {
+	case c.overBudget():
+	case errors.As(err, &ue), errors.Is(err, context.DeadlineExceeded):
+		c.down = "checksum source unreachable earlier in this check (" + err.Error() + ")"
+	}
 }
 
 // setFindings adds the findings core and plugins share: what could not be
@@ -1058,14 +1161,23 @@ func addChecksumFindings(rep *ChecksumReport) {
 		}
 		return l[0]
 	}
+	var incomplete []string
 	for _, ic := range rep.Installs {
 		p := ic.Path
 		if c := ic.Core; c != nil {
 			switch {
-			case c.unknownRelease:
-				add("medium", "core_unknown_release", p, "core not compared: WordPress %s reads as a release, yet wordpress.org publishes no checksums for it (a version string changed to dodge this check, or a build that is not WordPress's: look at wp-includes/version.php)", ic.WPVersion)
+			case c.flag == "core_unknown_release":
+				add("medium", c.flag, p, "core not compared: %s (a version string changed to dodge this check, a development build, or a core that is not WordPress's: look at wp-includes/version.php)", c.Unverified)
+			case c.flag != "":
+				add("medium", c.flag, p, "core not compared: %s (look at it)", c.Unverified)
 			case c.Unverified != "":
 				add("info", "core_unverified", p, "core not compared: %s", c.Unverified)
+			}
+			if len(c.TreesNotCompared) > 0 {
+				add("medium", "core_tree_not_compared", p, "core tree(s) not compared: %s (a symlinked tree hides its files from this check: look at it)", strings.Join(c.TreesNotCompared, ", "))
+			}
+			if (c.Source != "" && !c.complete) || strings.HasPrefix(c.Unverified, "not reached") {
+				incomplete = append(incomplete, p)
 			}
 			if c.ModifiedCount > 0 {
 				add("high", "core_modified", p, "%d core code file(s) differ from %s (first: %s)", c.ModifiedCount, c.Source, first(c.Modified))
@@ -1085,8 +1197,11 @@ func addChecksumFindings(rep *ChecksumReport) {
 			setFindings(add, p, "core", "", c)
 		}
 		for _, pc := range ic.Plugins {
-			if pc.unknownRelease {
-				add("medium", "plugin_unknown_version", p, "plugin %s: %s (a changed Version header dodges this check; a premium build sharing the slug reads the same: look at it)", pc.Slug, pc.Unverified)
+			switch pc.flag {
+			case "plugin_unknown_version":
+				add("medium", pc.flag, p, "plugin %s: %s (a changed Version header dodges this check; a premium build sharing the slug reads the same: look at it)", pc.Slug, pc.Unverified)
+			case "plugin_not_compared":
+				add("medium", pc.flag, p, "plugin %s: %s (look at it)", pc.Slug, pc.Unverified)
 			}
 			if pc.Unverified != "" {
 				continue
@@ -1102,9 +1217,15 @@ func addChecksumFindings(rep *ChecksumReport) {
 			}
 			setFindings(add, p, "plugin", "plugin "+pc.Slug+": ", &pc.SetCheck)
 		}
+		if ic.overCap > 0 {
+			add("medium", "plugins_over_cap", p, "%d plugin directories left over the per-install cap of %d compared plugins (listed in plugins_unverified): look at the directory", ic.overCap, maxPluginsPerInstall)
+		}
 		if n := len(ic.PluginsUnverified); n > 0 {
 			add("info", "plugins_unverified", p, "%d plugin(s) not compared (each plugin's unverified says why: premium, custom, no checksums for that version, not reached): %s", n, strings.Join(capN(ic.PluginsUnverified, 20), ", "))
 		}
+	}
+	if len(incomplete) > 0 {
+		add("medium", "core_incomplete", "", "%d install(s) whose core was not compared to the end (%s): %s. Files not compared are not clean; what stopped it (a time budget, a crowd of files) can be the account's doing", len(incomplete), rep.TruncatedReason, strings.Join(capN(incomplete, 20), ", "))
 	}
 	if len(rep.Errors) > 0 {
 		add("info", "scan_incomplete", "", "%d read error(s) during the check (see errors); what they hid is unknown, not clean", len(rep.Errors))

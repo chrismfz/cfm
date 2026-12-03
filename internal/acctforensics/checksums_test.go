@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -314,6 +315,17 @@ func TestChecksums_ExtraFilesThatAreNotImplants(t *testing.T) {
 		"\tinclude_once __DIR__.'/wp-content/plugins/wordfence/waf/bootstrap.php';\n}"
 	f.write("public_html/wordfence-waf.php", wf)
 	f.write("public_html/wp-includes/wp-tmp.php", "<?php")
+	// The wordfence plugin the loader includes, compared clean.
+	wfp := map[string]string{
+		"wordfence.php":     "<?php\n/*\nPlugin Name: Wordfence Security\nVersion: 7.11\n*/",
+		"waf/bootstrap.php": "<?php // waf",
+	}
+	wsums := map[string][]string{}
+	for rel, body := range wfp {
+		f.write(filepath.Join("public_html/wp-content/plugins/wordfence", rel), body)
+		wsums[rel] = []string{md5hex(body)}
+	}
+	src.plugins["wordfence/7.11"] = wsums
 	s := f.scanner(os.Getuid())
 	s.ChecksumSource = src
 	r, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme"})
@@ -693,13 +705,16 @@ func TestChecksums_VersionDodges(t *testing.T) {
 	if !hasChecksumFinding(r, "core_unknown_release", "6.5.99") || hasChecksumFinding(r, "core_unverified", "") {
 		t.Errorf("findings: %+v", r.Findings)
 	}
-	// A beta is not a release: info only.
-	f.write("public_html/wp-includes/version.php", "<?php\n$wp_version = '6.6-beta1';\n")
-	if r, err = s.Checksums(context.Background(), ChecksumOptions{User: "acme", NoPlugins: true}); err != nil {
-		t.Fatal(err)
-	}
-	if hasChecksumFinding(r, "core_unknown_release", "") || !hasChecksumFinding(r, "core_unverified", "6.6-beta1") {
-		t.Errorf("findings: %+v", r.Findings)
+	// Any version with no set is medium: a suffix ("-src", "-beta1") and
+	// an unreadable one dodge the compare as well.
+	for _, v := range []string{"'6.6-beta1'", "'6.5.2-src'", "'abc'", "$x"} {
+		f.write("public_html/wp-includes/version.php", "<?php\n$wp_version = "+v+";\n")
+		if r, err = s.Checksums(context.Background(), ChecksumOptions{User: "acme", NoPlugins: true}); err != nil {
+			t.Fatal(err)
+		}
+		if !hasChecksumFinding(r, "core_unknown_release", "") || hasChecksumFinding(r, "core_unverified", "") {
+			t.Errorf("%s: findings: %+v", v, r.Findings)
+		}
 	}
 }
 
@@ -817,7 +832,231 @@ func TestWPOrgSource_PluginKnownAndPrune(t *testing.T) {
 	if _, err := os.Stat(stale); !os.IsNotExist(err) {
 		t.Errorf("a 200-day-old cache file was kept: %v", err)
 	}
+	if _, err := os.Stat(filepath.Dir(stale)); !os.IsNotExist(err) {
+		t.Errorf("an emptied cache directory was kept: %v", err)
+	}
 	if _, err := os.Stat(filepath.Join(dir, "plugins", "akismet", "_known.json")); err != nil {
 		t.Errorf("known not cached: %v", err)
+	}
+}
+
+func severityOf(r *ChecksumReport, kind string) string {
+	for _, fd := range r.Findings {
+		if fd.Kind == kind {
+			return fd.Severity
+		}
+	}
+	return ""
+}
+
+func TestChecksums_NoReadableVersionOnAKnownSlug(t *testing.T) {
+	for _, header := range []string{
+		"<?php\n/*\nPlugin Name: Akismet\nVersion: v5.3\n*/",
+		"<?php\n/*\nPlugin Name: Akismet\n*/",
+		"<?php // header removed",
+	} {
+		f, src := checksumFixture(t)
+		ks := &knownSource{fakeSource: src, known: map[string]bool{"akismet": true}}
+		f.write("public_html/wp-content/plugins/akismet/akismet.php", header)
+		s := f.scanner(os.Getuid())
+		s.ChecksumSource = ks
+		r, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if severityOf(r, "plugin_unknown_version") != "medium" || !hasChecksumFinding(r, "plugin_unknown_version", "no readable Version header") {
+			t.Errorf("%q: findings: %+v", header, r.Findings)
+		}
+	}
+}
+
+func TestChecksums_KnownErrorIsSaid(t *testing.T) {
+	f, src := checksumFixture(t)
+	ks := &errKnownSource{fakeSource: src}
+	f.write("public_html/wp-content/plugins/akismet/akismet.php", "<?php\n/*\nPlugin Name: Akismet\nVersion: 5.3.99\n*/")
+	s := f.scanner(os.Getuid())
+	s.ChecksumSource = ks
+	r, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ak := r.Installs[0].Plugins[0]
+	if !strings.Contains(ak.Unverified, "whether it is a wordpress.org plugin is not known") {
+		t.Fatalf("akismet: %q", ak.Unverified)
+	}
+	// A transport failure stops the rest of the check asking the source.
+	if ks.calls != 1 {
+		t.Errorf("PluginKnown called %d times after the source went down", ks.calls)
+	}
+}
+
+type errKnownSource struct {
+	*fakeSource
+	calls int
+}
+
+func (k *errKnownSource) PluginKnown(context.Context, string) (bool, error) {
+	k.calls++
+	return false, &url.Error{Op: "Get", URL: "https://api.wordpress.org/", Err: errors.New("connection refused")}
+}
+
+func TestChecksums_SymlinkedTrees(t *testing.T) {
+	link := func(f *fixture, rel string) {
+		t.Helper()
+		p := filepath.Join(f.home, rel)
+		hid := filepath.Join(f.home, ".hid", filepath.Base(rel)+"-real")
+		if err := os.MkdirAll(filepath.Dir(hid), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(p, hid); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(hid, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A symlinked wp-includes: the install is still found, and medium.
+	f, src := checksumFixture(t)
+	link(f, "public_html/wp-includes")
+	f.write("public_html/wp-load.php", "<?php // load")
+	s := f.scanner(os.Getuid())
+	s.ChecksumSource = src
+	r, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Installs) != 1 || severityOf(r, "core_tree_not_compared") != "medium" {
+		t.Fatalf("installs %d, findings: %+v", len(r.Installs), r.Findings)
+	}
+	if _, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme", Install: "public_html"}); err != nil {
+		t.Fatalf("named: %v", err)
+	}
+
+	// A symlinked wp-admin: the rest is compared, the tree is medium.
+	f, src = checksumFixture(t)
+	link(f, "public_html/wp-admin")
+	s = f.scanner(os.Getuid())
+	s.ChecksumSource = src
+	if r, err = s.Checksums(context.Background(), ChecksumOptions{User: "acme"}); err != nil {
+		t.Fatal(err)
+	}
+	if c := r.Installs[0].Core; c.Source == "" || len(c.TreesNotCompared) != 1 || !hasChecksumFinding(r, "core_tree_not_compared", "wp-admin") {
+		t.Fatalf("core %+v, findings: %+v", c, r.Findings)
+	}
+
+	// A symlinked plugin directory named after a wordpress.org plugin.
+	f, src = checksumFixture(t)
+	link(f, "public_html/wp-content/plugins/akismet")
+	link(f, "public_html/wp-content/plugins/premium")
+	s = f.scanner(os.Getuid())
+	s.ChecksumSource = &knownSource{fakeSource: src, known: map[string]bool{"akismet": true}}
+	if r, err = s.Checksums(context.Background(), ChecksumOptions{User: "acme"}); err != nil {
+		t.Fatal(err)
+	}
+	if severityOf(r, "plugin_not_compared") != "medium" || !hasChecksumFinding(r, "plugin_not_compared", "akismet") || hasChecksumFinding(r, "plugin_not_compared", "premium") {
+		t.Fatalf("findings: %+v", r.Findings)
+	}
+}
+
+func TestChecksums_EntryCrowdDoesNotSkipTheCheck(t *testing.T) {
+	f, src := checksumFixture(t)
+	// Sorted after public_html: discovery finds the install, then runs
+	// out of entries.
+	for i := 0; i < 300; i++ {
+		f.write(fmt.Sprintf("zjunk/%03d", i), "x")
+	}
+	s := f.scanner(os.Getuid())
+	s.ChecksumSource = src
+	s.MaxEntries = 250
+	// Named: no discovery walk at all.
+	r, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme", Install: "public_html"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := r.Installs[0].Core; c.Source == "" || !c.complete || r.Truncated {
+		t.Fatalf("named install: core %+v, truncated %v %s", c, r.Truncated, r.TruncatedReason)
+	}
+	// Discovered: the check counts its own entries.
+	if r, err = s.Checksums(context.Background(), ChecksumOptions{User: "acme"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Installs) != 1 || r.Installs[0].Core.Source == "" || !r.Installs[0].Core.complete {
+		t.Fatalf("discovered install: %+v", r.Installs)
+	}
+	if severityOf(r, "discovery_incomplete") != "medium" {
+		t.Fatalf("findings: %+v", r.Findings)
+	}
+	// A crowd inside the core tree: an unfinished compare is medium.
+	for i := 0; i < 300; i++ {
+		f.write(fmt.Sprintf("public_html/wp-includes/js/x%03d.js", i), "x")
+	}
+	if r, err = s.Checksums(context.Background(), ChecksumOptions{User: "acme", Install: "public_html"}); err != nil {
+		t.Fatal(err)
+	}
+	if severityOf(r, "core_incomplete") != "medium" {
+		t.Fatalf("findings: %+v", r.Findings)
+	}
+}
+
+func TestChecksums_PluginCapCountsFetches(t *testing.T) {
+	f, src := checksumFixture(t)
+	// Empty directories sort first and cost nothing.
+	for i := 0; i < maxPluginsPerInstall+20; i++ {
+		if err := os.MkdirAll(filepath.Join(f.home, fmt.Sprintf("public_html/wp-content/plugins/0%03d", i)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := f.scanner(os.Getuid())
+	s.ChecksumSource = src
+	r, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ak *PluginCheck
+	for _, pc := range r.Installs[0].Plugins {
+		if pc.Slug == "akismet" {
+			ak = pc
+		}
+	}
+	if ak == nil || ak.Source == "" || hasChecksumFinding(r, "plugins_over_cap", "") {
+		t.Fatalf("akismet %+v, findings: %+v", ak, r.Findings)
+	}
+	// Plugins that each cost a fetch: the ones over the cap are listed.
+	for i := 0; i < maxPluginsPerInstall; i++ {
+		f.write(fmt.Sprintf("public_html/wp-content/plugins/a%03d/a%03d.php", i, i), "<?php\n/* Plugin Name: A\n * Version: 1.0 */")
+	}
+	if r, err = s.Checksums(context.Background(), ChecksumOptions{User: "acme"}); err != nil {
+		t.Fatal(err)
+	}
+	if severityOf(r, "plugins_over_cap") != "medium" || !slices.Contains(r.Installs[0].PluginsUnverified, "akismet") {
+		t.Fatalf("findings: %+v", r.Findings)
+	}
+}
+
+func TestChecksums_WordfenceLoaderNeedsItsPlugin(t *testing.T) {
+	f, src := checksumFixture(t)
+	wf := func(dir string) string {
+		return "<?php\nif (file_exists(__DIR__.'/" + dir + "/plugins/wordfence/waf/bootstrap.php')) {\n" +
+			"\tinclude_once __DIR__.'/" + dir + "/plugins/wordfence/waf/bootstrap.php';\n}"
+	}
+	s := f.scanner(os.Getuid())
+	s.ChecksumSource = src
+	// Its plugin absent (or its bootstrap planted in a headerless dir).
+	f.write("public_html/wordfence-waf.php", wf("wp-content"))
+	f.write("public_html/wp-content/plugins/wordfence/waf/bootstrap.php", "<?php eval($_POST[1]);")
+	r, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := r.Installs[0].Core; len(c.ExtraKnown) != 0 || c.ExtraPHPRootCount != 1 || !hasChecksumFinding(r, "core_root_extra_php", "") {
+		t.Fatalf("core %+v", c)
+	}
+	// Another directory than wp-content is never known.
+	f.write("public_html/wordfence-waf.php", wf("cache"))
+	if r, err = s.Checksums(context.Background(), ChecksumOptions{User: "acme"}); err != nil {
+		t.Fatal(err)
+	}
+	if c := r.Installs[0].Core; len(c.ExtraKnown) != 0 || c.ExtraPHPRootCount != 1 {
+		t.Fatalf("core %+v", c)
 	}
 }
