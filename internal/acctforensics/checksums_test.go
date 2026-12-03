@@ -1,6 +1,8 @@
 package acctforensics
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/md5"
 	"encoding/hex"
@@ -27,11 +29,16 @@ func md5hex(s string) string {
 type fakeSource struct {
 	core    map[string]map[string][]string // version_locale
 	plugins map[string]map[string][]string // slug/version
+	themes  map[string]map[string][]string // slug/version
 	err     error
 }
 
 func (f *fakeSource) Core(_ context.Context, v, l string) (map[string][]string, error) {
 	return f.core[v+"_"+l], f.err
+}
+
+func (f *fakeSource) Theme(_ context.Context, slug, v string) (map[string][]string, error) {
+	return f.themes[slug+"/"+v], f.err
 }
 
 func (f *fakeSource) Plugin(_ context.Context, slug, v string) (map[string][]string, error) {
@@ -1582,4 +1589,126 @@ func TestChecksums_FilesThatBecomeCode(t *testing.T) {
 	wantSeverity(t, r, "plugin_modified", "high")
 	wantSeverity(t, r, "plugin_extra_js", "medium")
 	wantSeverity(t, r, "theme_modified", "high")
+}
+
+// themeRelease: a wordpress.org release of the fixture's theme (1.2).
+var themeRelease = map[string]string{
+	"style.css":         "/* Theme Name: Twenty Twenty-Four\nVersion: 1.2 */",
+	"functions.php":     "<?php // theme 1.2",
+	"patterns/page.php": "<?php // pattern 1.2",
+	"patterns/new.php":  "<?php // added in 1.2",
+	"assets/css/x.css":  "a{}",
+}
+
+func updateTheme(t *testing.T, f *fixture, src *fakeSource) {
+	t.Helper()
+	sums := map[string][]string{}
+	for rel, body := range themeRelease {
+		f.write("public_html/wp-content/themes/twentytwentyfour/"+rel, body)
+		sums[rel] = []string{md5hex(body)}
+	}
+	src.themes = map[string]map[string][]string{"twentytwentyfour/1.2": sums}
+}
+
+func TestChecksums_UpdatedThemeAgainstItsRelease(t *testing.T) {
+	f, src := themeFixture(t)
+	updateTheme(t, f, src)
+	r := runChecks(t, f, src, ChecksumOptions{NoPlugins: true})
+	th := r.Installs[0].Themes
+	if len(th) != 1 || th[0].Source != "twentytwentyfour 1.2 (wordpress.org)" || th[0].Checked != 5 || th[0].notBundled != "" {
+		t.Fatalf("theme: %+v", th)
+	}
+	for _, fd := range r.Findings {
+		if fd.Severity != "info" {
+			t.Errorf("an updated theme has a %s finding: %+v", fd.Severity, fd)
+		}
+	}
+
+	// The same release with an implant: high.
+	f.write("public_html/wp-content/themes/twentytwentyfour/functions.php", "<?php // theme 1.2\neval($_POST[1]);")
+	r = runChecks(t, f, src, ChecksumOptions{NoPlugins: true})
+	wantSeverity(t, r, "theme_modified", "high")
+
+	// A Version no release has: compared against the bundled files, medium.
+	f, src = themeFixture(t)
+	updateTheme(t, f, src)
+	f.write("public_html/wp-content/themes/twentytwentyfour/style.css", "/* Theme Name: Twenty Twenty-Four\nVersion: 9.9 */")
+	r = runChecks(t, f, src, ChecksumOptions{NoPlugins: true})
+	wantSeverity(t, r, "theme_unknown_version", "medium")
+	if !hasChecksumFinding(r, "theme_unknown_version", "version 9.9 is not a wordpress.org release") {
+		t.Fatalf("findings: %+v", r.Findings)
+	}
+}
+
+func themeZip(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, body := range files {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestWPOrgSource_Theme(t *testing.T) {
+	z := themeZip(t, map[string]string{
+		"twentytwentyfour/":             "",
+		"twentytwentyfour/style.css":    "css",
+		"twentytwentyfour/parts/a.html": "<p>",
+		"other/evil.php":                "<?php",
+	})
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.URL.Path != "/theme/twentytwentyfour.1.2.zip" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write(z)
+	}))
+	defer srv.Close()
+	s := &WPOrgSource{CacheDir: t.TempDir(), ThemeURL: srv.URL + "/theme/"}
+	for i := 0; i < 2; i++ {
+		m, err := s.Theme(context.Background(), "twentytwentyfour", "1.2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(m) != 2 || m["style.css"][0] != md5hex("css") || m["parts/a.html"][0] != md5hex("<p>") {
+			t.Fatalf("sums: %v", m)
+		}
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("hits = %d, want 1 (cached)", hits.Load())
+	}
+	if m, err := s.Theme(context.Background(), "twentytwentyfour", "9.9"); err != nil || m != nil {
+		t.Fatalf("404: %v %v", m, err)
+	}
+	if _, err := themeZipSums([]byte("not a zip"), "x"); err == nil {
+		t.Fatal("a broken zip parsed")
+	}
+}
+
+type slowThemeSource struct{ *fakeSource }
+
+func (s slowThemeSource) Theme(context.Context, string, string) (map[string][]string, error) {
+	return nil, &url.Error{Op: "Get", URL: "https://downloads.wordpress.org/theme/x.zip", Err: errors.New("timeout")}
+}
+
+func TestChecksums_ThemeFetchFailureIsTheThemesAlone(t *testing.T) {
+	f, src := themeFixture(t)
+	updateTheme(t, f, src)
+	r := runChecks(t, f, slowThemeSource{src}, ChecksumOptions{})
+	wantSeverity(t, r, "theme_unknown_version", "medium")
+	if p := r.Installs[0].Plugins[0]; p.Slug != "akismet" || p.Source == "" {
+		t.Fatalf("a theme fetch failure stopped the plugins: %+v", p)
+	}
 }

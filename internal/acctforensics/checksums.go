@@ -40,7 +40,8 @@ const (
 	// fetches included.
 	DefaultChecksumBudget = 15 * time.Second
 	// maxHashSize: a bigger file is listed in not_hashed, never read whole.
-	maxHashSize = 8 << 20
+	// maxHashSize: WordPress 7.1's vips worker.min.js is 13 MB.
+	maxHashSize = 32 << 20
 	// maxPluginsPerInstall bounds one install's plugin checks.
 	maxPluginsPerInstall = 150
 	// maxStubRead: an extra PHP file up to this size is read to tell a stub
@@ -72,6 +73,13 @@ type ChecksumSource interface {
 // check), not just "unverified".
 type PluginDirectory interface {
 	PluginKnown(ctx context.Context, slug string) (bool, error)
+}
+
+// ThemeSource is an optional ChecksumSource capability: the files of a
+// wordpress.org theme release (nil when there is none), so a bundled
+// theme updated since the core release is compared against its own.
+type ThemeSource interface {
+	Theme(ctx context.Context, slug, version string) (map[string][]string, error)
 }
 
 // ChecksumOptions is one wp_checksums request.
@@ -628,13 +636,34 @@ func (c *checker) themes(ifd int, path string, ic *InstallChecksums) {
 				notBundled = "style.css is not the bundled one (updated since, or changed)"
 			}
 		}
+		source := "WordPress " + ic.WPVersion + " (bundled " + name + ")"
+		if ts, ok := c.src.(ThemeSource); ok && notBundled != "" && err == nil {
+			// Updated since the core release: its own release, by the
+			// Version its style.css names (a changed header finds no
+			// release, or one whose files differ).
+			if m := pluginVerRe.FindSubmatch(b); m != nil && versionRe.Match(m[1]) {
+				v := string(m[1])
+				rs, ferr := c.theme(ts, name, v)
+				switch {
+				case ferr != nil && c.budgetCut(ferr):
+					tc.Unverified, tc.cut = "not reached ("+c.why()+")", true
+					continue
+				case ferr != nil:
+					notBundled += "; its release " + v + " could not be fetched (" + ferr.Error() + ")"
+				case rs == nil:
+					notBundled += "; version " + v + " is not a wordpress.org release of it"
+				default:
+					sums, source, notBundled = rs, name+" "+v+" (wordpress.org)", ""
+				}
+			}
+		}
 		fd, err := openBeneath(ifd, rel)
 		if err != nil {
 			tc.Unverified, tc.flag = "directory could not be opened: "+err.Error(), "theme_not_compared"
 			continue
 		}
 		sc := newSetCheck()
-		sc.Source = "WordPress " + ic.WPVersion + " (bundled " + name + ")"
+		sc.Source = source
 		sc.theme, sc.notBundled = true, notBundled
 		seen := map[string]bool{}
 		c.compare(sc, fd, path+"/"+rel, "", sums, seen, true, func(string) bool { return true })
@@ -1490,6 +1519,21 @@ func (c *checker) get(fetch func(context.Context) (map[string][]string, error)) 
 		c.failed(err)
 	}
 	return m, err
+}
+
+// theme fetches a theme release like get, but a failure is that theme's
+// alone: a zip (megabytes) that times out must not read as the source
+// unreachable for the plugins after it.
+func (c *checker) theme(ts ThemeSource, slug, version string) (map[string][]string, error) {
+	if c.down != "" {
+		return nil, errors.New(c.down)
+	}
+	if c.overBudget() {
+		return nil, errBudget
+	}
+	ctx, cancel := context.WithDeadline(c.ctx, c.w.deadline)
+	defer cancel()
+	return ts.Theme(ctx, slug, version)
 }
 
 // budgetCut: err came from the check stopping (its budget, a cancel), not
