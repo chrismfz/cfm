@@ -1805,7 +1805,8 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       image or font it declares came from it: the farm fetched it through
       another exit without our cookie; 3 858 rigel farm rows, no person
       with input), `hs_mid` (humanity score from 1 to below the fail
-      score), `res_away` (since 2026-12-01 night: `res_pg=` has an `x`, see
+      score; since 2026-12-03 evening not when its only tells are
+      `outer_zero` and `no_input`, a page opened in a background tab), `res_away` (since 2026-12-01 night: `res_pg=` has an `x`, see
       below), `res_join` (since 2026-12-03: a `signal=ref_join` completed at
       the verify, the page's resources fetched before it from another
       network, or a re-verify of a page that joined for this client within

@@ -28,7 +28,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (`CHALLENGE_V2_CONFIRM_ASK`) asked 3 612 readers of a Greek news site on
   orion, 94 % phones on OTE, Nova and Vodafone (iPhones too), almost all on
   `cv_nets_hi` alone; 42 % clicked. `cv_nets_hi` stays on the solve line
-  as a reading.
+  as a reading. The `hs_mid` member no longer fires when the only tells are
+  `outer_zero` and `no_input` (a page opened in a background tab), which
+  asked the same readers on a smaller scale. From this release on, a
+  solve with only those readings writes no `would_ask=`: a drop in
+  `would_ask` lines across the upgrade is this change, not the farm
+  leaving.
 
 ## 2026.12.03
 

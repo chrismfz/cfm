@@ -356,7 +356,10 @@ Kept here so a later session finds them; strike one when it is done or decided.
   `ptr >= 5` and `mv >= 100`, which leaves out every touch user. A cost read
   must count phones (touch input) too.
 - Key-only (`would_ask_in=key`): 8 solves, all on orion; too few for C2.
-- Actions: `cv_nets_hi` dropped from the `hs_add` member (hotfix; Signal L
+- Also asked: phones whose only tells were `outer_zero,no_input` (hs 70,
+  a background tab), through `hs_mid` (~20 lines in the window).
+- Actions: `cv_nets_hi` dropped from the `hs_add` member and the
+  background-tab tells from `hs_mid` (hotfix; Signal L
   keeps it, log-only: check its `cluster_suspect why=hs_add` lines on
   orion before a read leans on them); C1's
   fingerprint `confirm` must not reach a fingerprint's phone population

@@ -232,3 +232,17 @@ func TestHSAddSkipNamesAreMembers(t *testing.T) {
 		t.Error("Signal L's reading changed")
 	}
 }
+
+// A background tab's tells (outer_zero, no_input) alone never fire hs_mid;
+// with another tell they do.
+func TestHSMidSkipsBackgroundTab(t *testing.T) {
+	zero := 0
+	noInput := &humanitySignals{PTR: &zero, TCH: &zero, KEY: &zero}
+	for tells, want := range map[string]string{"outer_zero,no_input": "", "outer_zero": "", "outer_zero,no_input,ua_lie": "hs_mid", "": "hs_mid"} {
+		s := ChallengeSolve{Scope: "web", HumanityScored: true, HumanityScore: 70, HumanityTells: tells}
+		s.observeWouldAsk(noInput, true)
+		if s.WouldAsk != want {
+			t.Errorf("tells %q: %q, want %q", tells, s.WouldAsk, want)
+		}
+	}
+}

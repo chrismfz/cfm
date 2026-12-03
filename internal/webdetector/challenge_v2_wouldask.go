@@ -91,10 +91,14 @@ var wouldAskMembers = []struct {
 	// nodes in 24 h, none on a solve with input.
 	{"res_join", func(s *ChallengeSolve) bool { return s.refJoined }},
 	// A humanity score from 1 to below the fail score: the scorer saw
-	// something, short of a reject.
+	// something, short of a reject. Not when its only tells are outer_zero
+	// and no_input (backgroundTabTells): a page opened in a background tab
+	// (a link from a feed or an app) has 0x0 outer bounds and no input, and
+	// on 2026-12-03 that alone asked Greek phone readers on e-nautilia.gr.
 	{"hs_mid", func(s *ChallengeSolve) bool {
 		_, fail, _, _ := challengeV2Settings()
-		return s.HumanityScored && !s.HumanityNoPayload && s.HumanityScore >= 1 && s.HumanityScore < fail
+		return s.HumanityScored && !s.HumanityNoPayload && s.HumanityScore >= 1 && s.HumanityScore < fail &&
+			!backgroundTabTells(s.HumanityTells)
 	}},
 }
 
@@ -102,6 +106,21 @@ var wouldAskMembers = []struct {
 // font fetched here.
 func resCSSAway(s *ChallengeSolve) bool {
 	return s.resCSSSureMiss && len(s.Res) == resKinds && s.Res[resCSS] == '-' && (s.Res[resBG] == '1' || s.Res[resFont] == '1')
+}
+
+// backgroundTabTells reports tells that name nothing but outer_zero and
+// no_input: what a page loaded in a background tab and verified with no
+// input reads like, person or bot.
+func backgroundTabTells(tells string) bool {
+	if tells == "" {
+		return false
+	}
+	for _, t := range strings.Split(tells, ",") {
+		if t != "outer_zero" && t != "no_input" {
+			return false
+		}
+	}
+	return true
 }
 
 // wouldAskHSAdd reports whether a shadow-score member other than
