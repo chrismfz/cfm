@@ -20,7 +20,26 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **The notifier's delivery journal (`/var/lib/cfm/notify.log.jsonl`) keeps 7
+  days by default instead of 30.** It is only the per-channel delivery record
+  the cfm-admin Notifier history and metrics read; every event and its
+  delivery outcome stays 30 days in the alert log (`alerts.db`). A node whose
+  `/etc/cfm/notify.conf` has an explicit `max_age` line (`max_age = 30d`, for
+  example, saved by the cfm-admin Notifier page on a node that had no
+  `notify.conf` yet) keeps it: delete the line to take the new default.
+  `max_entries` stays 100,000.
+
+### Fixed
+- **The notifier's journal is no longer read, rewritten and fsynced whole
+  every 5 minutes on a busy node.** A prune for age ran as soon as the oldest
+  row passed `max_age`, which on a busy node is every tick (orion, 41 MB /
+  85,000 rows: 29% of the daemon's CPU samples, ~12 GB of writes a day). It
+  now waits until the oldest row is a seventh of `max_age` past it (a day at
+  7 days, at least an hour) and then still drops every row older than
+  `max_age`. A prune also removes the journal's own leftover
+  `notify.log.jsonl.retention-*` temp files older than an hour (orion held a
+  15 MB one from October).
 
 ## 2026.12.02
 

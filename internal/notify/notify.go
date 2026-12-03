@@ -83,8 +83,6 @@ func Init(cfgDir string) error {
 		JSONLPath:       "/var/lib/cfm/notify.log.jsonl",
 		SubjectTmpl:     strings.TrimSpace(admin.Notifier.SubjectTemplate),
 		BodyTmpl:        strings.TrimSpace(admin.Notifier.BodyTemplate),
-		MaxEntries:      100000,
-		MaxAge:          30 * 24 * time.Hour,
 		DedupeKey:       "{{.Host}}|{{.Kind}}|{{.SrcIP}}|{{.Reason}}",
 		DedupeTTL:       5 * time.Minute,
 		Detectors:       map[string]detectorOverride{},
@@ -101,12 +99,7 @@ func Init(cfgDir string) error {
 	if admin.Notifier.RateLimitPerMin > 0 {
 		c.GlobalRatePerMin = admin.Notifier.RateLimitPerMin
 	}
-	if admin.Notifier.MaxEntries > 0 {
-		c.MaxEntries = admin.Notifier.MaxEntries
-	}
-	if maxAge, err := parseRetentionAge(admin.Notifier.MaxAge); err == nil && maxAge > 0 {
-		c.MaxAge = maxAge
-	}
+	c.MaxEntries, c.MaxAge = retentionLimitsFrom(admin.Notifier)
 	if key := strings.TrimSpace(admin.Dedupe.Key); key != "" {
 		c.DedupeKey = key
 	}
@@ -406,7 +399,8 @@ func appendJSONL(path string, v interface{}) error {
 	// daemon's CPU. A process without the pruner (a one-shot CLI) prunes on
 	// every append.
 	// Each pruneEveryAppends-th row asks pruneNeeded (a stat), which prunes
-	// only past MAX_ENTRIES + pruneSlack or an expired oldest row.
+	// only past MAX_ENTRIES + pruneSlack or an oldest row past MAX_AGE +
+	// pruneAgeSlack.
 	jsonlAppendsSincePrune[path]++
 	now := time.Now().UTC()
 	if retentionPrunerOn.Load() {

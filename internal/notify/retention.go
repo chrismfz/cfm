@@ -26,6 +26,16 @@ var (
 	jsonlAppendsSincePrune = map[string]int{}
 )
 
+// DefaultMaxAge is the delivery journal's MAX_AGE when notify.conf sets none
+// (DefaultMaxAgeText, as the admin config shows it). The journal is only the
+// per-channel delivery record the Notifier history/metrics pages read; every
+// event and its delivery outcome is kept 30 days in alerts.db. It was 30 days
+// until 2026-12; a notify.conf with an explicit max_age keeps its own.
+const (
+	DefaultMaxAge     = 7 * 24 * time.Hour
+	DefaultMaxAgeText = "7d"
+)
+
 // pruneEveryAppends: every this many rows appended since the last prune,
 // appendJSONL asks pruneNeeded (a stat) whether to prune between the 5 minute
 // pruner's ticks (an alert storm).
@@ -35,12 +45,26 @@ const pruneEveryAppends = 1000
 // parsed and rewritten whole by every 5 minute prune, to drop the few rows
 // added since: ~0.6 s of CPU and a 48 MB fsync each time (2026-11-26). The
 // daemon now prunes only when the file has grown past MAX_ENTRIES by
-// pruneSlack, or its oldest kept row has passed MAX_AGE, and then trims it
-// back to MAX_ENTRIES: the file holds up to MAX_ENTRIES + pruneSlack rows.
+// pruneSlack, or its oldest kept row has passed MAX_AGE + pruneAgeSlack (see
+// below), and then trims it back to MAX_ENTRIES: the file holds up to MAX_ENTRIES + pruneSlack rows.
 // A file the daemon did not leave as it is (another inode, a smaller size: a
 // CLI prune, a hand edit) is pruned in full. Rows another process appended
 // without a rewrite (a one-shot CLI's prune that dropped nothing) are not
 // counted: the file can then pass the slack by those few rows.
+
+// The age trigger has a slack too: with only "the oldest row has passed
+// MAX_AGE", a busy history had a row cross that line every tick, so each 5
+// minute prune read, rewrote and fsynced the whole file to drop a few rows
+// (orion, 2026-12-03: 41 MB, 85 000 rows, 29% of the daemon's CPU samples in
+// pruneJSONLWithLimits). The daemon now prunes for age only once the oldest
+// kept row is pruneAgeSlack past MAX_AGE, and then still drops every row
+// older than MAX_AGE: the file holds rows up to MAX_AGE + pruneAgeSlack old.
+
+// pruneAgeSlack is how far past MAX_AGE the oldest row may get before a
+// prune: a seventh (a day at 7 days), and at least an hour.
+func pruneAgeSlack(maxAge time.Duration) time.Duration {
+	return max(maxAge/7, time.Hour)
+}
 
 // pruneSlack is how far past MAX_ENTRIES the history may grow before a
 // prune: a tenth, and at least one row.
@@ -75,7 +99,7 @@ func pruneNeeded(path string, maxEntries int, maxAge time.Duration, now time.Tim
 	if maxEntries > 0 && st.kept+jsonlAppendsSincePrune[path] > maxEntries+pruneSlack(maxEntries) {
 		return true
 	}
-	if maxAge > 0 && !st.oldest.IsZero() && !st.oldest.After(now.Add(-maxAge)) {
+	if maxAge > 0 && !st.oldest.IsZero() && !st.oldest.After(now.Add(-(maxAge + pruneAgeSlack(maxAge)))) {
 		return true
 	}
 	return false
@@ -105,6 +129,20 @@ func parseRetentionAge(raw string) (time.Duration, error) {
 		return time.Duration(n) * 24 * time.Hour, nil
 	}
 	return 0, fmt.Errorf("invalid max_age")
+}
+
+// retentionLimitsFrom is the journal's MAX_ENTRIES and MAX_AGE for a
+// notify.conf [notifier] section: its own values when set and valid, else
+// 100 000 rows and DefaultMaxAge.
+func retentionLimitsFrom(n AdminNotifierConfig) (int, time.Duration) {
+	maxEntries, maxAge := 100000, DefaultMaxAge
+	if n.MaxEntries > 0 {
+		maxEntries = n.MaxEntries
+	}
+	if d, err := parseRetentionAge(n.MaxAge); err == nil && d > 0 {
+		maxAge = d
+	}
+	return maxEntries, maxAge
 }
 
 func activeRetentionLimits() (int, time.Duration) {
@@ -153,6 +191,7 @@ func runRetentionPrune() error {
 }
 
 func pruneJSONLWithLimits(path string, maxEntries int, maxAge time.Duration, now time.Time) error {
+	removeStaleRetentionTemps(path, now)
 	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -243,6 +282,36 @@ func pruneJSONLWithLimits(path string, maxEntries int, maxAge time.Duration, now
 	}
 	record()
 	return nil
+}
+
+// staleRetentionTempAge: a "<history>.retention-*" temp file older than this
+// is left over from a prune that died between CreateTemp and its rename or
+// remove (orion held a 15 MB one for a month). A prune in flight, ours or a
+// one-shot CLI's, writes its temp file in well under a second.
+const staleRetentionTempAge = time.Hour
+
+// removeStaleRetentionTemps removes path's own leftover prune temp files
+// ("<base>.retention-*" in its directory, regular files only) older than
+// staleRetentionTempAge. Best effort: a failure leaves them for the next
+// prune.
+func removeStaleRetentionTemps(path string, now time.Time) {
+	dir, base := filepath.Dir(path), filepath.Base(path)
+	prefix := base + ".retention-"
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasPrefix(name, prefix) || len(name) == len(prefix) || !e.Type().IsRegular() {
+			continue
+		}
+		fi, err := e.Info()
+		if err != nil || now.Sub(fi.ModTime()) < staleRetentionTempAge {
+			continue
+		}
+		_ = os.Remove(filepath.Join(dir, name))
+	}
 }
 
 // fileIdentity is path's inode and size.
