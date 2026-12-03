@@ -1263,6 +1263,11 @@ everyone.
       vhost and fingerprint (and `would_ask` members), so a read needs no
       ad-hoc script over SSH.
 - [ ] **C5 — "Asked, never clicked" into R0** (`ip_events`), evidence only.
+- [ ] **C6 — Stop asking where the asks are clicked** (operator, 2026-12-03
+      night). Shadow first: `ask_clk=` / `would_skip_clk=1` on the
+      `confirm=would_ask` line (built). Arm a skip only after the 12 h and
+      24 h reads show where the threshold falls between people's vhosts
+      and the farm's.
 - [ ] **Decide S5 after the read**: `CHALLENGE_V2_CONFIRM=auto` (the
       automatic under-attack entry from S3) overlaps the would_ask ask,
       which already asks on farm-marked and automatically challenged vhosts

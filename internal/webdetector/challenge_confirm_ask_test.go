@@ -206,6 +206,13 @@ func TestVerify_ConfirmAskThenClickPasses(t *testing.T) {
 	if solved, _ := capt.counts(); solved != 2 || capt.solved[1].V2Confirm != confirmClicked || capt.solved[1].WouldAsk != "" {
 		t.Fatalf("the clicked solve: confirm %q would_ask %q", capt.solved[1].V2Confirm, capt.solved[1].WouldAsk)
 	}
+	// ask_clk: the ask and its click are in the vhost's ledger.
+	askClicks.mu.Lock()
+	e := askClicks.hosts[host][ip]
+	askClicks.mu.Unlock()
+	if e == nil || !e.clicked {
+		t.Fatalf("ask_clk ledger: %+v", e)
+	}
 	// The click is not folded again by the per-solve evidence readers.
 	if !capt.solved[1].askEchoed || capt.solved[0].askEchoed {
 		t.Fatalf("askEchoed: clicked %v, unasked %v", capt.solved[1].askEchoed, capt.solved[0].askEchoed)

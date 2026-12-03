@@ -363,7 +363,7 @@ func (s ChallengeSolve) ConfirmLine() string {
 	// ask_ctx= among them): a farm never clicks, so this line is the only
 	// place its readings are written.
 	if s.ConfirmByAsk {
-		why = " confirm=would_ask" + s.CorpusSuffix()
+		why = " confirm=would_ask" + s.AskClk + s.CorpusSuffix()
 	}
 	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=v2_confirm hs=%s tells=%s%s%s tls_fp=%s ua=%q%s%s%s%s%s%s",
 		s.IP, s.Host, LogURI(s.URI), hs, tells, s.SignalSuffix(), grain, s.TLSFingerprintOrDash(), s.UA,

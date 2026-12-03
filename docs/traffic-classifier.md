@@ -1855,6 +1855,20 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       (people sharing the fingerprint), and the other 306 never clicked; no
       click came from the farm's shape (progress journal, 2026-12-01). Asking every no-input solve costs most visitors
       a click, so the automatic step must ask only where the signals say so.
+    - `ask_clk=<pct>/<n>` and `would_skip_clk=1` (2026-12-03 night,
+      `challenge_confirm_ask_clk.go`, SHADOW): on a `confirm=would_ask`
+      line, right after `confirm=would_ask`, the clicked share of the
+      vhost's would_ask asks of the last 30 minutes (one per client,
+      `firewall.CountKey`; an ask counts once clicked or once the confirm
+      token expired), and the skip flag at 20 % or more of at least 20.
+      Why: the first armed hours had e-nautilia.gr's readers clicking 42 %
+      of 3 612 asks and the farm's desktop solves elsewhere 3 of ~590; the
+      click separates people from the farm with no fingerprint and no
+      country. A later rule may stop asking on a vhost whose asks are
+      clicked, whatever reading caused them. A farm that learns to click
+      raises the share too, and then passes anyway (`v2_clk` is the
+      reading). A click marks the client's ask on that vhost whichever
+      confirm step it answered. Bounded: 4 096 vhosts, 2 048 clients each.
     - `v2_clk=` (2026-12-01, `challenge_v2_click.go`): how the confirm
       step's button was clicked, on a confirmed solve only (after
       `v2_confirm=` / `v2_confirm_shadow=`; payload `v2_clk`, withheld from scoped callers by the

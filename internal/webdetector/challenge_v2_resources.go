@@ -272,4 +272,5 @@ func resetResourcesForTest() {
 	}
 	resRates.reset()
 	resetPageResourcesForTest()
+	askClicks.reset()
 }
