@@ -2795,6 +2795,21 @@ local function check_impl(ctx, st)
     end
   end
 
+  -- Sneeit Framework callback RCE (CVE-2025-6389, rule 10036): any method,
+  -- query or body (the handler reads $_REQUEST); keyed on the fields. Ahead
+  -- of the late group (held rules): it is not held, and a held TranslatePress
+  -- decoy in the same request must not take a block promotion's ban away.
+  do
+    local mode = rule_mode(CFG.rule_cve_sneeit_callback, "logonly")
+    if mode ~= "disabled" then
+      local tag = det.detect_cve_sneeit_callback(m_lower, args, body, headers, get_norm_ab(), get_php_fields)
+      if tag then
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_CVE:CVE_2025_6389:SNEEIT:" .. tag, ttl, mode, RULE_IDS.rule_cve_sneeit_callback) then goto done end
+      end
+    end
+  end
+
   -- ── CVE-2026-19632 TranslatePress unauth account takeover (10018-10020) ──
   -- Placed after every armed block-tier family, next to traversal, for the
   -- same reason: 10019 and 10020 block at the edge but their autoblock is
@@ -2828,18 +2843,6 @@ local function check_impl(ctx, st)
       if tag then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2026_19632:TRANSLATEPRESS:" .. tag, ttl, mode, RULE_IDS.rule_cve_translatepress_id_lookup) then goto done end
-      end
-    end
-  end
-  -- Sneeit Framework callback RCE (CVE-2025-6389, rule 10036): any method,
-  -- query or body (the handler reads $_REQUEST); keyed on the fields.
-  do
-    local mode = rule_mode(CFG.rule_cve_sneeit_callback, "logonly")
-    if mode ~= "disabled" then
-      local tag = det.detect_cve_sneeit_callback(m_lower, args, body, headers, get_norm_ab(), get_php_fields)
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2025_6389:SNEEIT:" .. tag, ttl, mode, RULE_IDS.rule_cve_sneeit_callback) then goto done end
       end
     end
   end

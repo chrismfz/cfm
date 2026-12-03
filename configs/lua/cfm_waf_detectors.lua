@@ -6418,7 +6418,7 @@ end
 -- on our fleet (mars, 2026-11/12), which carry the callable in `callback` and
 -- its argument in `args`, on admin-ajax.php with action
 -- sneeit_articles_pagination or sneeit_compact_menu_mega_content (the second
--- is the same shape on the mega-menu handler, fixed later in the 8.x line).
+-- is the same request shape on the mega-menu handler, seen in the wild).
 --
 -- Keyed on the fields, not the path (a security plugin can rename
 -- admin-ajax.php): one of those actions AND a `callback` naming a function an
@@ -6427,7 +6427,9 @@ end
 -- mega menu pass the theme's renderer, never one of these. PHP resolves a
 -- function name case-insensitively and ignores one leading `\` (the global
 -- namespace), so both are folded; a `Class::method` string or an array
--- callable is not matched (no observed exploit uses one). wp_ajax(_nopriv)_
+-- callable is not matched (no observed exploit uses one). Residuals: a
+-- function outside the list, and a callback past a body cut at
+-- waf_body_max_len (as for every field-keyed rule). wp_ajax(_nopriv)_
 -- handlers run for any method, and the handler reads $_REQUEST, so the query
 -- string and a urlencoded or multipart body are read (php_request_fields).
 -- In a do block: this chunk is at LuaJIT's 200-local limit.
@@ -6460,6 +6462,14 @@ for name in ([[
   switch_theme download_url unzip_file media_sideload_image
   media_handle_sideload wp_delete_file wp_delete_attachment
   do_action apply_filters do_shortcode wp_create_nonce
+  do_action_ref_array apply_filters_ref_array map_deep array_diff_ukey
+  array_udiff preg_replace_callback_array mb_ereg_replace_callback
+  header_register_callback session_set_save_handler error_log
+  insert_with_markers load_template get_defined_constants get_defined_vars
+  wp_load_alloptions parse_ini_file wp_remote_get wp_remote_post
+  update_user_option update_metadata add_metadata grant_super_admin
+  add_existing_user_to_blog update_network_option add_network_option
+  wp_insert_post wp_update_post wp_schedule_single_event wp_schedule_event
 ]]):gmatch("%S+") do SNEEIT_DANGEROUS[name] = true end
 
 function _M.detect_cve_sneeit_callback(method, args, body, headers, _nab, get_fields)

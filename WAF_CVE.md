@@ -474,13 +474,17 @@ tested in the `php_upload_progress` files, 10029 in
   callable in `callback`, its argument in `args`, on admin-ajax.php; a GET
   with `action=sneeit_compact_menu_mega_content&callback=wp_update_user`).
   Imunify360 blocked ~400 such requests on 6 nodes in the 2026-12 census
-  (its rule names the mega-menu leg "before 8.8"); CFM logged none. Keyed on
+  (its rule message names the CVE "before 8.8"; no primary source); CFM logged none. Keyed on
   the fields (query, urlencoded, multipart; every value), not the path: one
   of the two actions AND a `callback` in a dangerous-function list (command
   and code execution, callback runners, file writes, user / option writes),
   case-folded and with one leading `\` dropped, as PHP resolves it.
-  Residuals: a callable outside the list, a `Class::method` string or an
-  array callable. Logonly burn-in: promote after a fleet read shows the
+  The check runs ahead of the held late group, so a held decoy in the same
+  request cannot take a block promotion's ban away. Residuals: a callable
+  outside the list (it lists the review's bypass finds too: `error_log`,
+  `insert_with_markers`, `map_deep`, `update_user_option`, …), a
+  `Class::method` string or an array callable, and a `callback` past a body
+  cut at `waf_body_max_len` (as for every field-keyed rule). Logonly burn-in: promote after a fleet read shows the
   theme's own callbacks never match (a block promotion arms the 6 h ban).
 
 ---

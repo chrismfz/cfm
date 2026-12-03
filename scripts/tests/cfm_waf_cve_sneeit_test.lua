@@ -103,6 +103,25 @@ fires(post(AJAX, "", "action=sneeit_articles_pagination&callback=the_theme_rende
 fires(post(AJAX, "", "action%00x=sneeit_articles_pagination&callback=passthru"),
       "NUL-cut action name", PAG)
 
+-- Review finds (bypasses of the first list): file write, option/meta writes, callback runners.
+for _, fn in ipairs({ "insert_with_markers", "error_log", "map_deep", "update_user_option",
+                      "do_action_ref_array", "load_template", "get_defined_constants" }) do
+  fires(post(AJAX, "", "action=sneeit_articles_pagination&callback=" .. fn .. "&args=x"),
+        "callback=" .. fn, PAG)
+end
+
+-- Promoted to block, a held TranslatePress decoy (10020: logged-in reset in
+-- preview) in the same request must not take the headline (and the ban) away.
+do
+  set_only({ rule_cve_sneeit_callback = "block", rule_cve_translatepress_reset_preview = "block",
+             rule_cve_translatepress_reset_preview_authed = "block" })
+  local c = post("/wp-login.php", "action=lostpassword&trp-edit-translation=preview",
+                 "user_login=admin&action=sneeit_articles_pagination&callback=system&args=id")
+  c.cookie = "wordpress_logged_in_x=y"
+  fires(c, "held TranslatePress decoy does not shadow 10036", PAG)
+  set_only({ rule_cve_sneeit_callback = "block" })
+end
+
 -- ═══ Negatives ══════════════════════════════════════════════════════════════
 clean(post(AJAX, "", "action=sneeit_articles_pagination&callback=flatnews_articles_pagination_html&args=%7B%7D"),
       "the theme's own renderer as callback")
