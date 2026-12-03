@@ -1385,3 +1385,136 @@ func TestChecksums_SymlinkedSingleFilePluginIsNotLookedUp(t *testing.T) {
 		t.Fatalf("%d lookups, %d without the symlink", ks.calls, base)
 	}
 }
+
+func runChecks(t *testing.T, f *fixture, src ChecksumSource, opt ChecksumOptions) *ChecksumReport {
+	t.Helper()
+	s := f.scanner(os.Getuid())
+	s.ChecksumSource = src
+	opt.User = "acme"
+	r, err := s.Checksums(context.Background(), opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestChecksums_DirectoryWhereTheReleaseHasAFile(t *testing.T) {
+	f, src := checksumFixture(t)
+	if err := os.Remove(filepath.Join(f.home, "public_html/wp-login.php")); err != nil {
+		t.Fatal(err)
+	}
+	f.write("public_html/wp-login.php/index.php", "<?php system($_GET['c']);")
+	r := runChecks(t, f, src, ChecksumOptions{NoPlugins: true})
+	if severityOf(r, "core_modified") != "high" || !hasChecksumFinding(r, "core_modified", "wp-login.php (a directory where the release has a file)") {
+		t.Fatalf("findings: %+v", r.Findings)
+	}
+}
+
+func TestChecksums_CoreTreeFilesThatCanRun(t *testing.T) {
+	f, src := checksumFixture(t)
+	f.write("public_html/wp-includes/.user.ini", "auto_prepend_file=/home/acme/x")
+	f.write("public_html/wp-admin/.htaccess", "AddHandler application/x-httpd-php .png")
+	f.write("public_html/wp-includes/css/a.php.png", "<?php eval($_POST[1]);")
+	if err := os.Symlink("/home/acme/x", filepath.Join(f.home, "public_html/wp-admin/notes.txt")); err != nil {
+		t.Fatal(err)
+	}
+	r := runChecks(t, f, src, ChecksumOptions{NoPlugins: true})
+	if severityOf(r, "core_tree_config") != "medium" || !hasChecksumFinding(r, "core_tree_config", "wp-includes/.user.ini") || !hasChecksumFinding(r, "core_tree_config", "wp-admin/.htaccess") {
+		t.Fatalf("config: %+v", r.Findings)
+	}
+	c := r.Installs[0].Core
+	if c.ExtraPHPCount != 2 || !contains(c.ExtraPHP, "wp-includes/css/a.php.png") || severityOf(r, "core_extra_php") != "high" {
+		t.Fatalf("extra: %+v", c.ExtraPHP)
+	}
+	if !strings.Contains(strings.Join(c.ExtraPHP, " "), `wp-admin/notes.txt (a symlink to "/home/acme/x")`) {
+		t.Fatalf("symlink: %+v", c.ExtraPHP)
+	}
+}
+
+func TestChecksums_KnownPluginWithNoRootPHP(t *testing.T) {
+	f, src := checksumFixture(t)
+	dir := filepath.Join(f.home, "public_html/wp-content/plugins/akismet")
+	if err := os.Rename(filepath.Join(dir, "akismet.php"), filepath.Join(dir, "akismet.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "class.akismet.php")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(f.home, "public_html/wp-content/plugins/emptyone"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := runChecks(t, f, &knownSource{fakeSource: src, known: map[string]bool{"akismet": true, "emptyone": true}}, ChecksumOptions{})
+	if severityOf(r, "plugin_unknown_version") != "medium" || !hasChecksumFinding(r, "plugin_unknown_version", "akismet: a wordpress.org plugin, but no PHP file at its root") {
+		t.Fatalf("findings: %+v", r.Findings)
+	}
+	if hasChecksumFinding(r, "plugin_unknown_version", "emptyone") {
+		t.Fatalf("an empty directory is a finding: %+v", r.Findings)
+	}
+}
+
+// themeFixture adds a bundled theme to the core set.
+func themeFixture(t *testing.T) (*fixture, *fakeSource) {
+	f, src := checksumFixture(t)
+	for rel, body := range map[string]string{
+		"style.css":         "/* Theme Name: Twenty Twenty-Four\nVersion: 1.1 */",
+		"functions.php":     "<?php // theme",
+		"patterns/page.php": "<?php // pattern",
+		"assets/css/x.css":  "a{}",
+	} {
+		f.write("public_html/wp-content/themes/twentytwentyfour/"+rel, body)
+		src.core["6.5.2_el"]["wp-content/themes/twentytwentyfour/"+rel] = []string{md5hex(body)}
+	}
+	// A bundled theme the site removed: nothing to say.
+	src.core["6.5.2_el"]["wp-content/themes/twentytwentythree/style.css"] = []string{md5hex("x")}
+	return f, src
+}
+
+func TestChecksums_BundledTheme(t *testing.T) {
+	f, src := themeFixture(t)
+	r := runChecks(t, f, src, ChecksumOptions{NoPlugins: true})
+	if th := r.Installs[0].Themes; len(th) != 1 || th[0].Name != "twentytwentyfour" || th[0].Unverified != "" || th[0].Checked != 4 || th[0].Missing != 0 {
+		t.Fatalf("themes: %+v", th)
+	}
+	for _, fd := range r.Findings {
+		if fd.Severity != "info" {
+			t.Errorf("a clean theme has a %s finding: %+v", fd.Severity, fd)
+		}
+	}
+
+	f.write("public_html/wp-content/themes/twentytwentyfour/functions.php", "<?php // theme\neval($_POST[1]);")
+	f.write("public_html/wp-content/themes/twentytwentyfour/patterns/x.php", "<?php system($_GET['c']);")
+	r = runChecks(t, f, src, ChecksumOptions{NoPlugins: true})
+	if severityOf(r, "theme_modified") != "high" || severityOf(r, "theme_extra_php") != "high" {
+		t.Fatalf("findings: %+v", r.Findings)
+	}
+}
+
+func TestChecksums_UpdatedOrHiddenTheme(t *testing.T) {
+	f, src := themeFixture(t)
+	f.write("public_html/wp-content/themes/twentytwentyfour/style.css", "/* Theme Name: Twenty Twenty-Four\nVersion: 1.2 */")
+	r := runChecks(t, f, src, ChecksumOptions{NoPlugins: true})
+	if severityOf(r, "themes_unverified") != "info" || severityOf(r, "theme_modified") != "" {
+		t.Fatalf("updated: %+v", r.Findings)
+	}
+
+	f, src = themeFixture(t)
+	relink(t, f, "public_html/wp-content/themes/twentytwentyfour")
+	r = runChecks(t, f, src, ChecksumOptions{NoPlugins: true})
+	if severityOf(r, "theme_not_compared") != "medium" {
+		t.Fatalf("symlinked: %+v", r.Findings)
+	}
+}
+
+func TestScan_FindsAnInstallWithEveryMarkerSymlinked(t *testing.T) {
+	f, _ := checksumFixture(t)
+	f.write("public_html/wp-load.php", "<?php // load")
+	relink(t, f, "public_html/wp-includes/version.php")
+	relink(t, f, "public_html/wp-load.php")
+	r, err := f.scanner(os.Getuid()).Scan(context.Background(), Options{User: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Installs) != 1 {
+		t.Fatalf("installs: %+v", r.Installs)
+	}
+}

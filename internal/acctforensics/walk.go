@@ -177,7 +177,12 @@ type walker struct {
 	// cuts: every reason truncate was given, in order, each once (the
 	// report's reason dedupes by substring, so a phase's own reason can
 	// hide behind an earlier one).
-	cuts     []string
+	cuts []string
+	// stops counts every truncate (cuts dedupes, a stop count does not).
+	stops int
+	// statErr, when set, is told of a listed entry that could not be
+	// stat'ed (walkDir skips it): a compare must not take it for absent.
+	statErr  func(path, name string, err error)
 	ctx      context.Context
 	seenHt   map[string]bool
 	seenLink map[string]bool
@@ -186,6 +191,7 @@ type walker struct {
 // truncate marks the report cut short; the first reason leads, later
 // different ones are appended.
 func (w *walker) truncate(why string) {
+	w.stops++
 	if !slices.Contains(w.cuts, why) {
 		w.cuts = append(w.cuts, why)
 	}
@@ -401,6 +407,9 @@ func (w *walker) walkDir(fd int, path string, depth int,
 				if serr != unix.ENOENT {
 					w.errf("stat %s: %v", e.path, serr)
 				}
+				if w.statErr != nil {
+					w.statErr(path, name, serr)
+				}
 				continue
 			}
 			if !visit(fd, e, depth+1) || !e.isDir() {
@@ -498,25 +507,25 @@ func (w *walker) checkInstall(fd int, path string) {
 	w.rep.Installs = append(w.rep.Installs, &Install{Path: path, rel: rel})
 }
 
-// isInstallDir: the directory open at fd holds a WordPress core, or a
-// wp-load.php beside a wp-includes, or a wp-includes/version.php, that is
-// not what it should be (a symlink is never followed, but such an install
-// must not vanish from the scan).
+// isInstallDir: the directory open at fd holds a WordPress core, or what
+// is left of one whose files were swapped for symlinks (never followed,
+// but such an install must not vanish from the scan).
 func isInstallDir(fd int) bool {
 	if regularAt(fd, "wp-includes/version.php") {
 		return true
 	}
-	if !regularAt(fd, "wp-load.php") {
-		return false
-	}
+	// Otherwise: a wp-includes in any form (a symlink is not followed) and
+	// any of WordPress's bootstrap files in any form, so swapping them for
+	// symlinks does not take the install out of the scan.
 	var st unix.Stat_t
 	if unix.Fstatat(fd, "wp-includes", &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
 		return false
 	}
-	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
-		return true
+	for _, f := range []string{"wp-load.php", "wp-settings.php"} {
+		if unix.Fstatat(fd, f, &st, unix.AT_SYMLINK_NOFOLLOW) == nil {
+			return true
+		}
 	}
-	// A real wp-includes: its version.php there, but not a regular file.
 	_, err := statAt(fd, "wp-includes/version.php")
 	return err == nil
 }

@@ -122,6 +122,15 @@ type InstallChecksums struct {
 	// PluginsDir: why the plugins directory was not walked (a symlink, not a
 	// directory); empty when it was, or there is none.
 	PluginsDir string `json:"plugins_dir_not_compared,omitempty"`
+	// Themes: the themes the release bundles (wp-content/themes/<name>/),
+	// compared against the core set when the copy is the bundled one.
+	Themes []*ThemeCheck `json:"themes,omitempty"`
+}
+
+// ThemeCheck is one bundled theme directory.
+type ThemeCheck struct {
+	Name string `json:"name"`
+	SetCheck
 }
 
 // SetCheck is one file set (core, or a plugin) against its checksums.
@@ -152,6 +161,10 @@ type SetCheck struct {
 	ExtraStub      []string `json:"extra_stub,omitempty"`
 	ExtraStubCount int      `json:"extra_stub_count,omitempty"`
 	ExtraKnown     []string `json:"extra_known,omitempty"`
+	// ExtraConfig: core only, a .htaccess / .user.ini / php.ini in
+	// wp-admin/ or wp-includes/ (can make a file run as PHP, or prepend
+	// one; also what cPanel's Directory Privacy writes).
+	ExtraConfig []string `json:"extra_config,omitempty"`
 	// OldFiles: extra core PHP files a past release shipped (listed in the
 	// verified update-core.php) and not changed since the install's
 	// version.php, which an update failed to delete. A newer one is an
@@ -282,7 +295,7 @@ func (s *Scanner) Checksums(ctx context.Context, opt ChecksumOptions) (*Checksum
 		}
 	}
 	w.phase(start.Add(budget), "time budget spent")
-	ck := &checker{w: w, src: s.ChecksumSource, ctx: ctx, rep: rep, mark: len(w.cuts)}
+	ck := &checker{w: w, src: s.ChecksumSource, ctx: ctx, rep: rep, mark: len(w.cuts), stopsMark: w.stops}
 	for _, in := range installs {
 		ic := &InstallChecksums{Path: in.Path, Plugins: []*PluginCheck{}, PluginsUnverified: []string{}}
 		rep.Installs = append(rep.Installs, ic)
@@ -295,7 +308,7 @@ func (s *Scanner) Checksums(ctx context.Context, opt ChecksumOptions) (*Checksum
 	}
 	rep.Truncated, rep.TruncatedReason = inner.Truncated, inner.TruncatedReason
 	// What stopped the check itself (discovery's reason leads the report's).
-	rep.checkCut = len(w.cuts) > ck.mark
+	rep.checkCut = w.stops > ck.stopsMark
 	rep.checkWhy = ck.why()
 	rep.Errors = inner.Errors
 	if s.ChecksumSource == nil {
@@ -366,8 +379,8 @@ type checker struct {
 	// instDirs: the current install's absolute paths (through each name of
 	// the home), for a loader that names its own install.
 	instDirs []string
-	// mark: the walker's cuts before the check phase.
-	mark int
+	// mark, stopsMark: the walker's cuts and stops before the check phase.
+	mark, stopsMark int
 }
 
 // why: what stopped the check phase (discovery's reasons left out).
@@ -403,6 +416,9 @@ func (c *checker) install(in *Install, ic *InstallChecksums, plugins bool) {
 		c.instDirs = append(c.instDirs, filepath.Join(h, in.rel))
 	}
 	ic.Core = c.core(ifd, in.Path, ic)
+	if c.coreSums != nil {
+		c.themes(ifd, in.Path, ic)
+	}
 	if plugins {
 		for _, d := range []string{"wp-content", "wp-content/plugins"} {
 			if what := entryState(ifd, d); what != "" && what != "missing" {
@@ -535,6 +551,81 @@ func (c *checker) core(ifd int, path string, ic *InstallChecksums) *SetCheck {
 		sc.countMissing(sums, seen, func(k string) bool { return strings.HasPrefix(k, "wp-content/") })
 	}
 	return sc
+}
+
+// themes compares the themes the release bundles. wordpress.org publishes
+// no checksums for a theme's own releases, so only a copy that is still
+// the bundled version (its style.css is the release's) has a set; an
+// updated one is said, not compared.
+func (c *checker) themes(ifd int, path string, ic *InstallChecksums) {
+	sets := map[string]map[string][]string{}
+	for k, v := range c.coreSums {
+		rest, ok := strings.CutPrefix(k, "wp-content/themes/")
+		if !ok {
+			continue
+		}
+		name, file, ok := strings.Cut(rest, "/")
+		if !ok || !slugRe.MatchString(name) {
+			continue
+		}
+		if sets[name] == nil {
+			sets[name] = map[string][]string{}
+		}
+		sets[name][file] = v
+	}
+	names := make([]string, 0, len(sets))
+	for n := range sets {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		rel := "wp-content/themes/" + name
+		what := entryState(ifd, rel)
+		if what == "missing" {
+			continue // not installed, or removed: nothing serves it
+		}
+		tc := &ThemeCheck{Name: name}
+		ic.Themes = append(ic.Themes, tc)
+		sums := sets[name]
+		switch {
+		case c.w.stop:
+			tc.Unverified, tc.cut = "not reached ("+c.why()+")", true
+			continue
+		case what != "":
+			tc.Unverified, tc.flag = rel+" is "+what, "theme_not_compared"
+			continue
+		}
+		b, _, err := readFileAt(ifd, rel+"/style.css", 1<<20)
+		switch {
+		case errors.Is(err, unix.ENOENT):
+			tc.Unverified = "no style.css (not a theme WordPress lists)"
+			continue
+		case err != nil:
+			// A style.css that is a symlink or a directory is the account's
+			// doing: the copy's version is not known.
+			tc.Unverified, tc.flag = "style.css not readable ("+err.Error()+")", "theme_not_compared"
+			continue
+		}
+		sum := md5.Sum(b)
+		if !slices.Contains(sums["style.css"], hex.EncodeToString(sum[:])) {
+			tc.Unverified = "not the version this release bundles (updated since, or its style.css changed; wordpress.org publishes no theme checksums)"
+			continue
+		}
+		fd, err := openBeneath(ifd, rel)
+		if err != nil {
+			tc.Unverified, tc.flag = "directory could not be opened: "+err.Error(), "theme_not_compared"
+			continue
+		}
+		sc := newSetCheck()
+		sc.Source = "WordPress " + ic.WPVersion + " (bundled " + name + ")"
+		seen := map[string]bool{}
+		c.compare(sc, fd, path+"/"+rel, "", sums, seen, true, func(string) bool { return true })
+		sc.complete = !c.w.stop
+		if sc.complete {
+			sc.countMissing(sums, seen, func(string) bool { return false })
+		}
+		tc.SetCheck = *sc
+	}
 }
 
 // entryState is treeState for a path under the install, with no symlink
@@ -677,17 +768,23 @@ func (c *checker) plugin(ifd int, path string, pc *PluginCheck) bool {
 		pc.Unverified = "directory could not be opened: " + err.Error()
 		return false
 	}
-	versions, hasPHP, linked := c.pluginVersions(dfd, path+"/wp-content/plugins/"+pc.Slug, pc.Slug)
+	versions, hasPHP, linked, entries := c.pluginVersions(dfd, path+"/wp-content/plugins/"+pc.Slug, pc.Slug)
 	if len(versions) == 0 {
 		unix.Close(dfd)
 		switch {
 		case c.w.stop:
 			pc.Unverified, pc.cut = "not reached ("+c.why()+")", true
 			return false
-		case !hasPHP:
-			// Nothing WordPress would load as this plugin.
-			pc.Unverified = "no PHP file at its root"
+		case !hasPHP && !entries:
+			pc.Unverified = "empty directory"
 			return false
+		case !hasPHP:
+			// Nothing WordPress would load as this plugin, but its files
+			// are still served (a known plugin with its main file renamed
+			// keeps every other file reachable by URL).
+			pc.Unverified = "no PHP file at its root"
+			c.knownSlug(pc, "no PHP file at its root (its other files are not compared)")
+			return true
 		case linked != "":
 			pc.Unverified = "no plugin header with a version (" + linked + " is not a regular file, not followed)"
 			c.knownSlug(pc, "no readable Version header ("+linked+" is a symlink or not a regular file)")
@@ -778,15 +875,18 @@ const maxPluginVersions = 3
 // that carry "Plugin Name:": <slug>.php first (the main file of nearly every
 // wordpress.org plugin), then the others in name order, distinct, at most
 // maxPluginVersions. hasPHP: the root holds a PHP file at all; linked
-// names a root PHP that is not a regular file (the main file first).
-func (c *checker) pluginVersions(dfd int, path, slug string) ([]string, bool, string) {
+// names a root PHP that is not a regular file (the main file first);
+// entries: the root lists anything at all.
+func (c *checker) pluginVersions(dfd int, path, slug string) ([]string, bool, string, bool) {
 	var names []string
 	linked := ""
+	entries := false
 	fd, err := dupFD(dfd)
 	if err != nil {
-		return nil, false, ""
+		return nil, false, "", true // not known: not taken for empty
 	}
 	c.w.walkDir(fd, path, 0, func(_ int, e *dirent, _ int) bool {
+		entries = true
 		switch {
 		case !strings.EqualFold(filepath.Ext(e.name), ".php"):
 		case e.isReg():
@@ -820,7 +920,7 @@ func (c *checker) pluginVersions(dfd int, path, slug string) ([]string, bool, st
 		}
 		out = append(out, string(m[1]))
 	}
-	return out, len(names) > 0 || linked != "", linked
+	return out, len(names) > 0 || linked != "", linked, entries
 }
 
 // compare walks the directory open at fd (closed here) against sums. base
@@ -843,9 +943,29 @@ func (c *checker) compare(sc *SetCheck, fd int, path, base string, sums map[stri
 			hide(rel, "not entered (see errors)")
 		}
 	}()
+	// A listed entry that could not be stat'ed (a mount the account made,
+	// a race) is not absent: a release file there was not compared.
+	prev := c.w.statErr
+	c.w.statErr = func(dpath, name string, err error) {
+		rel := base + strings.TrimPrefix(dpath+"/"+name, path+"/")
+		if _, ok := sums[rel]; ok {
+			seen[rel] = true
+			c.notHashed(sc, rel, name, fmt.Errorf("listed, but could not be stat'ed: %v", err))
+		}
+		if dirs[rel] {
+			hide(rel, "listed, but could not be stat'ed ("+err.Error()+")")
+		}
+	}
+	defer func() { c.w.statErr = prev }()
 	c.w.walkDir(fd, path, 0, func(pfd int, e *dirent, _ int) bool {
 		rel := base + strings.TrimPrefix(e.path, path+"/")
 		if e.isDir() {
+			if _, known := sums[rel]; known {
+				// A directory where the release has a file: a web server
+				// serves its index under the release file's name.
+				seen[rel] = true
+				c.modified(sc, rel+" (a directory where the release has a file)", e.name)
+			}
 			if recurse && dirs[rel] {
 				pending[rel] = true
 			}
@@ -863,6 +983,26 @@ func (c *checker) compare(sc *SetCheck, fd int, path, base string, sums map[stri
 		want, known := sums[rel]
 		if known {
 			seen[rel] = true
+		}
+		// wp-admin/ and wp-includes/ hold the release's files and nothing
+		// else: what can make a file run there is reported whatever its
+		// extension (the release ships none of these).
+		coreTree := sc.core && !known && (strings.HasPrefix(rel, "wp-admin/") || strings.HasPrefix(rel, "wp-includes/"))
+		switch {
+		case coreTree && execConfig(e.name):
+			sc.ExtraConfig = append(sc.ExtraConfig, rel)
+			return false
+		case coreTree && (e.isLink() || (phpSegment(e.name) && !isPHP(e.name))):
+			shown := rel
+			if e.isLink() {
+				target, err := readlinkAt(pfd, e.name)
+				if err != nil {
+					target = "unreadable: " + err.Error()
+				}
+				shown = rel + " (a symlink to " + strconv.Quote(target) + ")"
+			}
+			sc.addExtra(rel, shown)
+			return false
 		}
 		switch {
 		case e.isLink():
@@ -903,6 +1043,28 @@ func (c *checker) compare(sc *SetCheck, fd int, path, base string, sums map[stri
 		delete(pending, base+strings.TrimPrefix(e.path, path+"/"))
 		return true
 	})
+}
+
+// execConfig: a file that can make others run as PHP or prepend one
+// (AddHandler, auto_prepend_file).
+func execConfig(name string) bool {
+	switch strings.ToLower(name) {
+	case ".htaccess", ".user.ini", "php.ini":
+		return true
+	}
+	return false
+}
+
+// phpSegment: a PHP extension anywhere in the name (a.php.png): Apache's
+// AddHandler runs such a file as PHP.
+func phpSegment(name string) bool {
+	parts := strings.Split(strings.ToLower(name), ".")
+	for _, p := range parts[1:] {
+		if phpExt["."+p] {
+			return true
+		}
+	}
+	return false
 }
 
 // releaseDirs: every directory a release's files sit in.
@@ -967,7 +1129,9 @@ func (c *checker) extra(sc *SetCheck, pfd int, e *dirent, rel string) {
 		return
 	}
 	if !(sc.core && strings.Contains(rel, "/")) && e.st.Size <= maxStubRead {
-		if b, err := c.readEntry(pfd, e, maxStubRead); err == nil {
+		// One byte more than the limit: a file grown since the listing is
+		// code, never a stub.
+		if b, err := c.readEntry(pfd, e, maxStubRead+1); err == nil && len(b) <= maxStubRead {
 			code, text := phpCode(b)
 			switch {
 			case code == "" && isGuardText(text):
@@ -1384,6 +1548,9 @@ func addChecksumFindings(rep *ChecksumReport) {
 			if c.ExtraPHPCount > 0 {
 				add("high", "core_extra_php", p, "%d PHP file(s) in wp-admin/ or wp-includes/ that %s does not have (first: %s)", c.ExtraPHPCount, c.Source, c.ExtraPHP[0])
 			}
+			if len(c.ExtraConfig) > 0 {
+				add("medium", "core_tree_config", p, "%d .htaccess / .user.ini / php.ini in wp-admin/ or wp-includes/, which the release does not have (it can make a file run as PHP or prepend one; cPanel's Directory Privacy writes a .htaccess too: look at it): %s", len(c.ExtraConfig), strings.Join(capN(c.ExtraConfig, 20), ", "))
+			}
 			if c.ExtraPHPRootCount > 0 {
 				add("medium", "core_root_extra_php", p, "%d PHP file(s) at the install root that are not WordPress's (another app, or a dropper; first: %s)", c.ExtraPHPRootCount, c.ExtraPHPRoot[0])
 			}
@@ -1415,6 +1582,35 @@ func addChecksumFindings(rep *ChecksumReport) {
 				add("info", "plugin_modified_other", p, "plugin %s: %d other file(s) differ (first: %s)", pc.Slug, pc.ModifiedOtherCount, first(pc.ModifiedOther))
 			}
 			setFindings(add, p, "plugin", "plugin "+pc.Slug+": ", &pc.SetCheck)
+		}
+		var themesUnverified []string
+		for _, tc := range ic.Themes {
+			if tc.incomplete() {
+				cut = append(cut, p+": theme "+tc.Name)
+			}
+			switch {
+			case tc.flag != "":
+				add("medium", tc.flag, p, "bundled theme %s: %s (its files are hidden from this check: look at it)", tc.Name, tc.Unverified)
+				continue
+			case tc.Unverified != "":
+				if !tc.cut {
+					themesUnverified = append(themesUnverified, tc.Name+": "+tc.Unverified)
+				}
+				continue
+			}
+			if tc.ModifiedCount > 0 {
+				add("high", "theme_modified", p, "bundled theme %s: %d code file(s) differ from %s (first: %s)", tc.Name, tc.ModifiedCount, tc.Source, first(tc.Modified))
+			}
+			if tc.ExtraPHPCount > 0 {
+				add("high", "theme_extra_php", p, "bundled theme %s: %d PHP file(s) that %s does not have (first: %s)", tc.Name, tc.ExtraPHPCount, tc.Source, first(tc.ExtraPHP))
+			}
+			if tc.ModifiedOtherCount > 0 {
+				add("info", "theme_modified_other", p, "bundled theme %s: %d other file(s) differ (first: %s)", tc.Name, tc.ModifiedOtherCount, first(tc.ModifiedOther))
+			}
+			setFindings(add, p, "theme", "bundled theme "+tc.Name+": ", &tc.SetCheck)
+		}
+		if len(themesUnverified) > 0 {
+			add("info", "themes_unverified", p, "%d bundled theme(s) not compared: %s", len(themesUnverified), strings.Join(themesUnverified, "; "))
 		}
 		for _, pc := range ic.Plugins {
 			if pc.incomplete() {

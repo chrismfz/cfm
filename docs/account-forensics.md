@@ -192,9 +192,17 @@ can reset its mtime; it cannot keep the release's md5.
   `wp-content/plugins/` (`index.php`, `hello.php`); the rest of
   `wp-content/` is the site's own. A missing or symlinked `wp-admin/` /
   `wp-includes/` is `core_tree_not_compared` (medium: its files are hidden
-  from the check). Discovery also finds an install whose `wp-includes`, or
-  `wp-includes/version.php`, is a symlink (a `wp-load.php` beside it), so
-  such an install does not vanish from the report.
+  from the check). In those two trees, which hold the release's files and
+  nothing else, a `.htaccess`, `.user.ini` or `php.ini` the release lacks
+  is `core_tree_config` (medium: it can make a file run as PHP or prepend
+  one; cPanel's Directory Privacy writes a `.htaccess` too), and a name
+  with a PHP extension anywhere (`a.php.png`, which Apache's `AddHandler`
+  runs) or any symlink the release does not have is `core_extra_php`. A
+  directory standing where the release has a file (`wp-login.php/`, whose
+  `index.php` a web server serves) is `core_modified`. Discovery also finds an install whose `wp-includes`, or
+  `wp-includes/version.php`, is a symlink (a `wp-load.php` or
+  `wp-settings.php` beside it, symlinks too), so such an install does not
+  vanish from the report.
 - **Plugins**: every directory under `wp-content/plugins/` whose root PHP
   file carries `Plugin Name:` and a `Version:` (`<slug>.php` first, then
   the other header files, up to three versions tried: an added header file
@@ -213,9 +221,21 @@ can reset its mtime; it cannot keep the release's md5.
   `plugin_not_compared` (medium). When that question fails, the plugin's
   reason says so (a transport failure counts as the source unreachable).
   A directory with no PHP file at its root (a symlinked one counts as PHP)
-  is listed, never asked about. A `wp-content` or `wp-content/plugins`
+  is not loaded as a plugin, but its files are still served: one named
+  after a wordpress.org plugin is `plugin_unknown_version` (medium; a known
+  plugin with its main file renamed); an empty one is skipped. A `wp-content` or `wp-content/plugins`
   that is a symlink or not a directory is `plugins_dir_not_compared`
   (medium: every plugin under it is hidden).
+- **Bundled themes**: the core set lists the themes the release bundles
+  (`wp-content/themes/twentytwentyfour/`, ...). Such a theme directory
+  whose `style.css` is the release's is compared against those files:
+  `theme_modified` / `theme_extra_php` (high), `theme_modified_other`
+  (info), `theme_hidden` / `theme_missing` as for core. One updated since
+  (its `style.css` differs: wordpress.org publishes no checksums for a
+  theme's own releases) is `themes_unverified` (info, with the reason); a
+  symlinked one, or a `style.css` that is a symlink or not a file, is
+  `theme_not_compared` (medium). A bundled theme the site removed is not
+  mentioned. Other themes are not compared.
 - **Severity rules** (whatever the account can do to keep code out of the
   compare is never info). They close the class, not each way into it:
   1. **A check that stopped is never clean.** Any stop of the check phase
@@ -227,12 +247,17 @@ can reset its mtime; it cannot keep the release's md5.
      symlink, not a directory, not entered, too deep) is `*_hidden`
      (medium): an include follows a symlink, so what stands there may run.
      A release file absent from a directory that was listed cannot run and
-     stays `*_missing` (info), as a deleted `xmlrpc.php` should.
+     stays `*_missing` (info), as a deleted `xmlrpc.php` should. A
+     directory where the release has a file is `*_modified` (high). A
+     listed entry that could not be stat'ed (a race, a mount) is not
+     absent: a release file there is `*_not_hashed`, a release directory
+     `*_hidden`.
   3. **What hides a whole set is medium:** a version that dodges the check
      (`core_unknown_release`, `plugin_unknown_version`), a symlinked core
      tree, plugins directory or wordpress.org plugin directory
      (`core_tree_not_compared`, `plugins_dir_not_compared`,
-     `plugin_not_compared`), plugins over the cap (`plugins_over_cap`).
+     `plugin_not_compared`, `theme_not_compared`), plugins over the cap
+     (`plugins_over_cap`).
   Info is left for what is not the account's doing: a premium or custom
   plugin wordpress.org does not know, plugins not asked for
   (`plugins=false`), a node without a source or without outbound access.
@@ -280,7 +305,7 @@ can reset its mtime; it cannot keep the release's md5.
 - Bounds: 15 s in all (discovery a quarter of it), files over 8 MB are listed
   in `not_hashed`, at most 150 plugins per install that ask the source (a
   symlinked one asked about counts, and one left over the cap is counted
-  in `plugins_over_cap` too; a directory with no root PHP does not; the rest are listed in
+  in `plugins_over_cap` too; an empty directory does not; the rest are listed in
   `plugins_unverified`, and `plugins_over_cap` is medium); a cut-short check is
   `truncated` and its unknown `missing` counts read 0, not "nothing missing".
   Files are opened like the triage's (descriptors, no symlink, the inode the
@@ -300,7 +325,8 @@ can reset its mtime; it cannot keep the release's md5.
   most once a day; a set still in use is fetched again). This cache is the tool's only
   write.
 - Verified against the real releases (2026-12-03): WordPress 6.5.2 en_US and
-  the el build (2,666 core files each) and Akismet 5.3 / 5.3.2 read clean;
+  the el build (2,666 core files each, and the three bundled themes) and
+  Akismet 5.3 / 5.3.2 read clean;
   an appended `eval` in `wp-includes/load.php` and a new
   `wp-includes/wp-tmp.php` were found.
 
@@ -313,7 +339,12 @@ Next steps, in order, are in `docs/ROADMAP.md` §9e.
   on earth would not be found by name).
 - cPanel accounts only (the account is a unix user with its home named after
   it). DirectAdmin is not tested.
-- Theme files against a release: wordpress.org publishes no theme checksums.
+- Themes other than the ones the release bundles, and a bundled theme
+  updated since the release: wordpress.org publishes no theme checksums.
+- A filesystem that serves the daemon (root) other bytes than PHP (a FUSE
+  mount the account runs, which sees each caller's uid): the check reads
+  what root is given. A FUSE mount in the home is itself the finding to
+  look for (`findmnt`), outside this tool.
 - Multisite: only the main site's tables.
 - Not a malware scanner: Imunify / ClamAV / LMD stay that.
 - An administrator is the exact `administrator` role key in
