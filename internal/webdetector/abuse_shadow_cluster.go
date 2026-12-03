@@ -269,11 +269,22 @@ func (l *clusterLedger) observeSolve(s ChallengeSolve, now time.Time) {
 
 // hsAddCounts reports whether a solve's hs_add_by names a member other than
 // px_load_nofetch (see the file header).
-func hsAddCounts(by string) bool {
+func hsAddCounts(by string) bool { return hsAddHasMemberExcept(by, hsAddPxNoFetch) }
+
+// hsAddHasMemberExcept reports whether hs_add_by names a member not in skip
+// (the member names are the hsAdd* consts of shadowAddMembers).
+func hsAddHasMemberExcept(by string, skip ...string) bool {
+next:
 	for _, m := range strings.Split(by, "+") {
-		if m != "" && m != "px_load_nofetch" {
-			return true
+		if m == "" {
+			continue
 		}
+		for _, k := range skip {
+			if m == k {
+				continue next
+			}
+		}
+		return true
 	}
 	return false
 }

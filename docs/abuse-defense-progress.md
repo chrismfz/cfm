@@ -349,14 +349,16 @@ Kept here so a later session finds them; strike one when it is done or decided.
   clicked (touch, human shapes). OTE 1 721, Nova 690, Vodafone 685, Cyta
   93; 94 % phones, 719 in Facebook's in-app browser; `c28caa00` 3 206 (39 %
   clicked) and the iPhone `1f24b650` 398 (66 %). Member: `hs_add` on
-  `cv_nets_hi` alone (3 539): a popular phone's canvas render comes from
+  `cv_nets_hi` alone (3 539 of the 3 612 clients): a popular phone's canvas render comes from
   many networks. Context: `farm`, the solver-farm mark that the same
   readers' shared `c28caa00` puts on the vhost.
 - **Why the pre-arming read missed it:** its "people" were solves with
   `ptr >= 5` and `mv >= 100`, which leaves out every touch user. A cost read
   must count phones (touch input) too.
 - Key-only (`would_ask_in=key`): 8 solves, all on orion; too few for C2.
-- Actions: `cv_nets_hi` dropped from the `hs_add` member (hotfix); C1's
+- Actions: `cv_nets_hi` dropped from the `hs_add` member (hotfix; Signal L
+  keeps it, log-only: check its `cluster_suspect why=hs_add` lines on
+  orion before a read leans on them); C1's
   fingerprint `confirm` must not reach a fingerprint's phone population
   (`c28caa00` is these readers too).
 

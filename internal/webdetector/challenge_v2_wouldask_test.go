@@ -209,3 +209,26 @@ func TestWouldAskCtxMembers(t *testing.T) {
 		t.Fatalf("reject kept %q %q", s.WouldAsk, s.AskCtx)
 	}
 }
+
+// The population members the hs_add readers skip are shadow-score member
+// names (a rename must not silently count them again).
+func TestHSAddSkipNamesAreMembers(t *testing.T) {
+	names := map[string]bool{}
+	for _, m := range shadowAddMembers {
+		names[m.name] = true
+	}
+	for _, k := range []string{hsAddPxNoFetch, hsAddCVNetsHi} {
+		if !names[k] {
+			t.Errorf("%q is not a shadow-score member", k)
+		}
+	}
+	for by, want := range map[string]bool{"": false, "cv_nets_hi": false, "px_load_nofetch+cv_nets_hi": false,
+		"cv_nets_hi+fnt_os_mismatch": true, "ua_ch_none": true} {
+		if got := wouldAskHSAdd(by); got != want {
+			t.Errorf("wouldAskHSAdd(%q) = %v", by, got)
+		}
+	}
+	if !hsAddCounts("cv_nets_hi") || hsAddCounts("px_load_nofetch") {
+		t.Error("Signal L's reading changed")
+	}
+}

@@ -1798,7 +1798,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       confirm step would read: `hw` (would_confirm=hw), `hs_add` (a
       shadow-score member other than px_load_nofetch and, since 2026-12-03
       evening, cv_nets_hi: a popular phone's canvas render comes from many
-      networks, and it alone asked 3 539 Greek mobile readers of
+      networks, and it alone asked 3 539 of the 3 612 Greek mobile readers asked on
       e-nautilia.gr in under four hours), `res_x` (a resource
       from another client), `res_css_away` (since 2026-12-01 evening: res=
       `-11`/`-1-`/`--1`, the stylesheet unseen from this browser while the

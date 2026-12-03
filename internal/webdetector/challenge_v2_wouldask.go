@@ -109,17 +109,12 @@ func resCSSAway(s *ChallengeSolve) bool {
 // client. px_load_nofetch fires for every proxied visitor of a vhost whose
 // CDN caches the pixel (hsAddCounts leaves it out for Signal L too).
 // cv_nets_hi (one canvas render from many networks) is a popular device's
-// render: on 2026-12-03 it alone asked 3 539 Greek mobile readers of
-// e-nautilia.gr (OTE, Nova, Vodafone; 94 % phones, iPhones too) in under
-// four hours, 42 % of whom clicked. It stays on the solve line as a
+// render: on 2026-12-03 it alone asked 3 539 of the 3 612 clients asked on
+// e-nautilia.gr, Greek mobile readers (OTE, Nova, Vodafone; 94 % phones,
+// iPhones too), in under four hours; 42 % of all asked there clicked. It stays on the solve line as a
 // reading, never a reason to ask.
 func wouldAskHSAdd(by string) bool {
-	for _, m := range strings.Split(by, "+") {
-		if m != "" && m != "px_load_nofetch" && m != "cv_nets_hi" {
-			return true
-		}
-	}
-	return false
+	return hsAddHasMemberExcept(by, hsAddPxNoFetch, hsAddCVNetsHi)
 }
 
 // wouldAskCtx is the vhost-level context (ask_ctx=, render order), read at
