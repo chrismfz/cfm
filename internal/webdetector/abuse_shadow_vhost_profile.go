@@ -38,7 +38,8 @@ import (
 //	clients resolvers          distinct clients with a clearance now in the 10-minute window, and those with 3+
 //	                           (what the re_solve ledger holds: low past its caps, 2 048 per vhost, 50 000 in all)
 //	ask_clk                    the would_ask asks' clicked share (challenge_confirm_ask_clk.go)
-//	ua_top … origin_nh         the short-window readings (abuse_shadow_vhost_profile_short.go)
+//	ua_top … origin_s          the short-window readings, and origin_nh from the traffic
+//	                           mix's last 10 to 15 minutes (abuse_shadow_vhost_profile_short.go)
 //
 // Log only; gated on ABUSE_SHADOW like the other vhost signals.
 const (

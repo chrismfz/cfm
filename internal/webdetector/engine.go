@@ -301,7 +301,7 @@ type bucketSW struct {
 	ipUniqHosts map[string]map[uint64]struct{} // ip -> set(hash(host))
 
 	uas   map[string]int
-	refs  map[string]int // capped at maxRefsPerBucket distinct (refsOtherKey past it)
+	refs  map[string]int // capped at maxRefsPerBucket distinct (refsOtherKey past it; "(direct)" never)
 	paths map[string]int
 
 	// vhost_profile readings (abuse_shadow_vhost_profile_short.go), plain
@@ -1702,6 +1702,14 @@ func (e *Engine) logIngestHeartbeat(now time.Time) {
 	)
 	e.parsedSinceLog = 0
 }
+
+// Short-window bucket caps on client-chosen keys: distinct Referers (the rest
+// count under refsOtherKey) and HTTP/1.0 addresses (vhost_profile's h10).
+const (
+	maxRefsPerBucket   = 256
+	refsOtherKey       = "(other)"
+	maxH10IPsPerBucket = 256
+)
 
 // ingest updates per-host buckets with one log record.
 func (e *Engine) ingest(rec LogRec, rawLine string) {

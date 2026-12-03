@@ -10,8 +10,8 @@ import (
 
 // The short-window readings on the vhost_profile line (2026-12-04, SHADOW):
 // who the vhost's traffic is and what it costs, from the vhost's short window
-// (WINDOW, 2 minutes by default: the engine's counters, four of them added for
-// this) and from the traffic mix. Log only. Fields, after ask_clk:
+// (WINDOW, 2 minutes by default: the engine's counters, some added for this)
+// and, for origin_nh, from the traffic mix. Log only. Fields, after ask_clk:
 //
 //	ua_top      the busiest UA string's share of all requests, percent
 //	net_top     the busiest /24 (IPv6 /48) network's share of all requests
@@ -24,12 +24,12 @@ import (
 //	            crawlers INCLUDED, unlike Signal H's dc (compare bot=);
 //	            asn_top and dc_all read "-" with no enricher or no known ASN
 //	noasset     <pct>/<n>: of the n clients (firewall.CountKey: an IPv6 client
-//	            is its /64) with 3+ dynamic requests in Signal C's per-IP maps
+//	            is its /64 unless a guard keeps it per address) with 3+ dynamic requests in Signal C's per-IP maps
 //	            (server-to-server endpoints left out), the share that fetched
 //	            no static asset; "-" without those maps, with no such client,
 //	            or on a vhost whose static share is under 10 % (the assets
 //	            live elsewhere and everyone reads 0)
-//	direct      the share of DYNAMIC requests with no Referer
+//	direct      the share of DYNAMIC requests with no Referer ("-" with none)
 //	head        the share of HEAD requests in all requests
 //	h1          the share of dynamic requests over HTTP/1.x, of those whose
 //	            log line carried the protocol (h2 is what a browser speaks to
@@ -38,8 +38,9 @@ import (
 //	h10         <browser>/<all>/<addresses>: HTTP/1.0 requests whose UA claims
 //	            a browser (mozilla/, not a bot UA; no browser speaks HTTP/1.0),
 //	            all HTTP/1.0 requests (monitors, ab, old proxies), and the
-//	            addresses that sent them (at most maxH10IPsPerBucket a bucket):
-//	            what CHALLENGE_HTTP10 would reach, per IP
+//	            addresses that sent them (at most maxH10IPsPerBucket a bucket;
+//	            the rule would count an IPv6 /64 as one client): roughly what
+//	            CHALLENGE_HTTP10 would reach
 //	origin_s    origin seconds per minute (a rate, over the window: up to one
 //	            bucket high, the window keeps Window + Every; "-" when the log
 //	            reports no upstream, or without Signal C's maps)
@@ -51,7 +52,9 @@ import (
 // h1 and h10 read "-" when no log line carried the protocol. The WAF 403s the
 // edge reports outside its access log count in the request total and the
 // address maps, not in the method, dynamic, Referer, protocol or UA
-// counts (so head reads low under a WAF flood). "-" is
+// counts (so head and ua_top read low under a WAF flood, and the static
+// share drops, which can turn noasset to "-"). Every short-window field reads
+// "-" when the vhost has no request in the window. "-" is
 // "not measured", never a zero. A single reading convicts nothing: a news
 // site's readers come from a few mobile ASNs, an app sends no Referer, a
 // returning visitor has the assets cached. They are read side by side to find
@@ -59,17 +62,12 @@ import (
 const (
 	vhostProfileASNLookups    = 200
 	vhostProfileNoassetMinDyn = 3
-	// maxRefsPerBucket caps a short-window bucket's distinct Referers;
-	// maxH10IPsPerBucket its HTTP/1.0 addresses.
-	maxRefsPerBucket   = 256
-	refsOtherKey       = "(other)"
-	maxH10IPsPerBucket = 256
 )
 
 // vhostShort is one vhost's short window, summed over its buckets.
 type vhostShort struct {
 	req, dyn, dynDirect, dynProto, dynH1 int
-	head, proto, h10, h10All             int
+	head, proto, h10Browser, h10All      int
 	h10IPs                               map[string]struct{}
 	static                               int
 	uaTop                                int
@@ -105,7 +103,7 @@ func (e *Engine) vhostProfileShorts(hosts []string) map[string]*vhostShort {
 			v.dynH1 += b.cDynH1
 			v.proto += b.cProto
 			v.head += b.cHEAD
-			v.h10 += b.cH10Browser
+			v.h10Browser += b.cH10Browser
 			v.h10All += b.cH10
 			for ip := range b.ipsH10 {
 				if v.h10IPs == nil {
@@ -193,7 +191,8 @@ func vhostProfileASN(list []vpIPN, total int, lookup func(ip string) (uint, stri
 }
 
 // vhostProfileShortFields renders the short-window fields for one vhost
-// (" ua_top=… origin_nh=…"); every field "-" when the vhost has no window.
+// (" ua_top=… origin_nh=…"); every short-window field "-" when the vhost has
+// no window.
 // originNH is the traffic-mix reading for the vhost, "-" if none.
 func (e *Engine) vhostProfileShortFields(v *vhostShort, originNH string) string {
 	if v == nil || v.req == 0 {
@@ -275,7 +274,7 @@ func (v *vhostShort) h10Field() string {
 	if v.proto <= 0 {
 		return "-"
 	}
-	return strconv.Itoa(v.h10) + "/" + strconv.Itoa(v.h10All) + "/" + strconv.Itoa(len(v.h10IPs))
+	return strconv.Itoa(v.h10Browser) + "/" + strconv.Itoa(v.h10All) + "/" + strconv.Itoa(len(v.h10IPs))
 }
 
 func (v *vhostShort) originS() string {

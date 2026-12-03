@@ -97,6 +97,10 @@ func TestVhostProfileEmitSelection(t *testing.T) {
 	if !strings.Contains(lines[0], " host=big.gr ") {
 		t.Fatalf("busiest first: %s", lines[0])
 	}
+	// The short-window fields follow ask_clk; these rows have no window.
+	if !strings.HasSuffix(lines[0], " ask_clk=- ua_top=- net_top=- asn_top=- dc_all=- noasset=- direct=- head=- h1=- h10=- origin_s=- origin_nh=-") {
+		t.Fatalf("short fields: %s", lines[0])
+	}
 	for _, l := range lines {
 		for _, bad := range []string{"host=small.gr", "host=mid.gr", "host=bad", "host=x=1"} {
 			if strings.Contains(l, bad+" ") {
@@ -189,6 +193,9 @@ func TestVhostProfileOriginNH(t *testing.T) {
 	if got := vhostProfileOriginNH(now, "mix.gr"); got != "75" {
 		t.Fatalf("origin_nh %q", got)
 	}
+	if got := vhostProfileOriginNH(now, "absent.gr"); got != "-" {
+		t.Fatalf("origin_nh with no traffic %q", got)
+	}
 }
 
 // h10 through the real parser (which lower-cases the UA): a browser UA over
@@ -208,14 +215,16 @@ func TestVhostProfileH10ThroughParser(t *testing.T) {
 	e.ingest(LogRec{TS: float64(time.Now().Unix()), IP: "192.0.2.6", Host: "np.gr", Method: "get", URI: "/", Status: 200}, "raw")
 	e.ingest(LogRec{TS: float64(time.Now().Unix()), IP: "192.0.2.7", Host: "np.gr", Method: "get", URI: "/", Proto: "-", Status: 400}, "raw")
 	// The HTTP/1.0 addresses a bucket keeps are capped.
+	capTS := float64(time.Now().Unix())
 	for i := 0; i < maxH10IPsPerBucket+20; i++ {
-		e.ingest(LogRec{TS: float64(time.Now().Unix()), IP: fmt.Sprintf("10.1.%d.%d", i/256, i%256), Host: "cap.gr",
+		e.ingest(LogRec{TS: capTS, IP: fmt.Sprintf("10.1.%d.%d", i/256, i%256), Host: "cap.gr",
 			Method: "get", URI: "/", Proto: "http/1.0", Status: 200}, "raw")
 	}
 	e.mu.RLock()
-	capN := len(e.hosts["cap.gr"].buckets[len(e.hosts["cap.gr"].buckets)-1].ipsH10)
+	capB := e.hosts["cap.gr"].buckets
+	capN, capAll := len(capB[0].ipsH10), capB[0].cH10
 	e.mu.RUnlock()
-	if capN > maxH10IPsPerBucket {
+	if len(capB) != 1 || capN != maxH10IPsPerBucket || capAll != maxH10IPsPerBucket+20 {
 		t.Fatalf("ipsH10 held %d", capN)
 	}
 	sh := e.vhostProfileShorts([]string{"p.gr", "np.gr"})
@@ -275,7 +284,17 @@ func TestVhostProfileNoasset(t *testing.T) {
 	if got := (&vhostShort{req: 100, static: 50}).noasset(); got != "-" {
 		t.Fatalf("no maps: %q", got)
 	}
-	if got := (&vhostShort{shapeOn: true, originSec: 6}).originS(); got != "-" {
+	if got := (&vhostShort{shapeOn: true, originSec: 6, spanSec: 120}).originS(); got != "-" {
 		t.Fatalf("no upstream: %q", got)
+	}
+	if got := (&vhostShort{upstream: true, originSec: 6, spanSec: 120}).originS(); got != "-" {
+		t.Fatalf("no Signal C maps: %q", got)
+	}
+	if got := (&vhostShort{shapeOn: true, upstream: true, originSec: 6, spanSec: 120}).originS(); got != "3.0" {
+		t.Fatalf("origin_s: %q", got)
+	}
+	// Only static requests: no dynamic one, so direct and h1 are unmeasured.
+	if got := (&Engine{}).vhostProfileShortFields(&vhostShort{req: 4, static: 4, proto: 4}, "-"); !strings.Contains(got, " direct=- head=0 h1=- h10=0/0/0 ") {
+		t.Fatalf("no dynamic: %q", got)
 	}
 }

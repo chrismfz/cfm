@@ -1987,26 +1987,33 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       datacenter ASNs, as a share of ALL requests counting those addresses
       only, so lower bounds; `dc_all` counts verified crawlers too, unlike
       Signal H's `dc`; both `-` with no known ASN), `noasset=<pct>/<n>` (of
-      the clients, an IPv6 /64 as one, with 3+ dynamic requests in Signal
+      the clients, `firewall.CountKey`: an IPv6 /64 as one unless a guard
+      keeps it per address, with 3+ dynamic requests in Signal
       C's per-IP maps, the share that fetched no static asset; `-` without
       those maps, with no such client, or where under 10 % of the vhost's
       requests are static), `direct` (the share of DYNAMIC requests with no
-      Referer), `head` (HEAD requests), `h1` (dynamic requests over
-      HTTP/1.x: 100 behind a CDN, so against the vhost's own baseline),
-      `h10=<browser>/<all>/<addresses>` (HTTP/1.0 requests with a browser
-      UA, all HTTP/1.0 requests, and the addresses that sent them; `h1`
-      and `h10` read `-` when no log line carried the protocol),
-      `origin_s` (origin seconds per minute, up to one bucket high) and
-      `origin_nh` (the share of the last 10 to 15 minutes' origin time,
-      the traffic mix's 5-minute buckets, that it labels crawler, bot or
-      automation). `-` is "not measured", never a zero; none convicts
+      Referer, `-` with none), `head` (HEAD requests over all requests),
+      `h1` (dynamic requests over HTTP/1.x, of those whose line carried
+      the protocol: 100 behind a CDN, so against the vhost's own
+      baseline), `h10=<browser>/<all>/<addresses>` (HTTP/1.0 requests with
+      a browser UA, all HTTP/1.0 requests, and the addresses that sent
+      them, at most 256 a bucket; `h1` and `h10` read `-` when no log line
+      carried the protocol), `origin_s` (origin seconds per minute, up to
+      one bucket high; `-` when the log reports no upstream or without
+      Signal C's maps) and `origin_nh` (the share of the last 10 to 15
+      minutes' origin time, the traffic mix's 5-minute buckets, that it
+      labels crawler, bot or automation; `-` with no origin time). Every
+      short-window field reads `-` when the vhost had no request in the
+      window; under a WAF flood (403s the edge reports outside its access
+      log) `head` and `ua_top` read low. `-` is "not measured", never a zero; none convicts
       alone (a news site's readers come from a few mobile ASNs, apps send
       no Referer, a returning visitor has the assets cached). `h10` is
       there first because `CHALLENGE_HTTP10` does not fire: its per-IP
       counter is never written, and filling it would challenge an IP after
       one HTTP/1.0 request wherever `detectors.conf` carries the reference
       `CHALLENGE_HTTP10_MIN = 1` (the code default is 0); `h10`'s middle
-      and last numbers are that rule's population. Why:
+      and last numbers are roughly that rule's population (the rule would
+      count an IPv6 /64 as one client). Why:
       at 00:15 on 2026-12-04 the busiest UNARMED vhosts sat at score
       0.4–0.6 with 90–120 addresses (one at 63 % datacenter) while the armed
       ones held readers, AI crawlers and a farm; a read needs them side by
