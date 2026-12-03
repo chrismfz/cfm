@@ -922,37 +922,40 @@ func (e *Engine) handleChallengeVhostStatus(w http.ResponseWriter, r *http.Reque
 // vhostChallengeStatus is the body of /api/v1/challenge/vhost/status for a
 // normalized host (the vhost profile carries it verbatim). scope is the
 // caller's vhost scope (nil for an admin): it decides the pin-lock flags.
+// vhostAutoChallengeActive reports whether an AUTOMATIC vhost challenge
+// covers host, and since when (zero when the store keeps no row): the one
+// reading the status API and signal=vhost_profile share.
+func (e *Engine) vhostAutoChallengeActive(host string, tier vhostV2Tier, now time.Time) (bool, time.Time) {
+	if e.chalAPI != nil {
+		// Gate on Mode=="auto": while a manual challenge owns the row the store
+		// keeps Mode=="manual" (manual outranks the scorer), so an effectively-
+		// active manual row must not be reported as an active AUTO challenge.
+		if v, ok := e.chalAPI.GetVhost(host); ok && v.Mode == "auto" && vhostEffectivelyActive(&v, now) {
+			return true, v.Since
+		}
+	}
+	// An automatic vhost challenge the store never records (uniqpaths_short
+	// writes no row) is still live and still carries a tier: report it as
+	// auto-active, or the pages drop the host — and its "→ v1 (pin)"
+	// emergency control — while its solves are held to v2.
+	if tier.Trigger != "" && tier.Trigger != autoV2UnderAttack {
+		return true, time.Time{} // a real automatic challenge (not a bare under_attack note)
+	}
+	return false, time.Time{}
+}
+
 func (e *Engine) vhostChallengeStatus(host string, scope map[string]struct{}) map[string]interface{} {
 	// Use covering (not exact-key) so the www variant of an apex manual
 	// challenge reports manual_active=true — matching what the bridge enforces
 	// and what the vhost status list now shows (apex→www expansion).
 	active, expiresAt, reason := e.manualChallengeCovering(host)
 
-	// Also check chalAPI for auto-challenge status
-	autoActive := false
-	var autoSince time.Time
-	if e.chalAPI != nil {
-		// Gate on Mode=="auto": while a manual challenge owns the row the store
-		// keeps Mode=="manual" (manual outranks the scorer), so an effectively-
-		// active manual row must not be reported as an active AUTO challenge.
-		if v, ok := e.chalAPI.GetVhost(host); ok && v.Mode == "auto" && vhostEffectivelyActive(&v, time.Now()) {
-			autoActive = true
-			autoSince = v.Since
-		}
-	}
-
 	lockUntil := e.vhostLockdownUntil(host)
 	lockUntilJSON := lockdownPtr(lockUntil)
 
 	tier := e.challengeV2VhostTierForScope(host)
 	defaultRung, _, _ := e.tierlessArmRung(host)
-	// An automatic vhost challenge the store never records (uniqpaths_short
-	// writes no row) is still live and still carries a tier: report it as
-	// auto-active, or the pages drop the host — and its "→ v1 (pin)"
-	// emergency control — while its solves are held to v2.
-	if !autoActive && tier.Trigger != "" && tier.Trigger != autoV2UnderAttack {
-		autoActive = true // a real automatic challenge (not a bare under_attack note)
-	}
+	autoActive, autoSince := e.vhostAutoChallengeActive(host, tier, time.Now())
 	return map[string]interface{}{
 		"host":          host,
 		"manual_active": active,

@@ -1856,9 +1856,11 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       click came from the farm's shape (progress journal, 2026-12-01). Asking every no-input solve costs most visitors
       a click, so the automatic step must ask only where the signals say so.
     - `re_solve=<n>` (2026-12-04, `challenge_v2_resolve.go`, SHADOW): last
-      in the corpus readings of a passing web solve (solve and confirm
-      lines), the number of OTHER PoWs this client (`firewall.CountKey`)
-      solved on the same vhost in the last 10 minutes, when 1 or more. A
+      in the corpus readings of a web solve past Rung 1 (a pass, or a
+      would_ask ask clicked or not; not a reject, and an under-attack ask
+      only once clicked; solve and confirm lines), the number of OTHER PoWs
+      this client (`firewall.CountKey`) solved on the same vhost in the
+      last 10 minutes, when 1 or more. A
       browser keeps the clearance cookie and does not solve again; a client
       that does threw it away. The confirm re-post of one PoW counts once.
       Why: vagoneto.gr's DigitalOcean farm passed 31 times on 2026-12-03
@@ -1945,7 +1947,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       the edge's lines of the daemon's own 200s are left out of the engine's
       counts like the pixel's (`isResourceLine`; the stylesheet's line takes
       any body up to its length, for an operator's gzip) and out of the
-      challenge access log. Last within the humanity suffix but for `res_pg=` (after `would_confirm=`;
+      challenge access log. Last within the humanity suffix but for `res_pg=` and `re_solve=` (after `would_confirm=`;
       on the solved line the geo, `src=` and `scope=` fields follow).
     - `ref=<8 chars>` (2026-12-01, `challenge_ref.go`): the page's
       reference, the first 8 characters of its signature, printed in the
@@ -1960,10 +1962,11 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       `cfm.abuse_shadow.log`, SHADOW, under `ABUSE_SHADOW`): every 10
       minutes, one line per vhost with 50+ addresses in the long window,
       challenged or not: `uniq rps score reasons` (the suspicious_vhost
-      row), `state` (manual / auto / none) and `trigger`, `dc` (Signal H),
+      row), `chal` (manual / auto / none) and `trigger`, `dc` (Signal H),
       `bot uad pathd post err`, `farm outl facet cost` (the solver-farm
-      mark and the vhost shadow signals), `clients resolvers` (solving
-      clients in 10 minutes and those with 3+ solves) and `ask_clk`. Why:
+      mark and the vhost shadow signals), `clients resolvers` (clients
+      with a solve now in the 10-minute window and those with 3+) and
+      `ask_clk`. Why:
       at 00:15 on 2026-12-04 the busiest UNARMED vhosts sat at score
       0.4–0.6 with 90–120 addresses (one at 63 % datacenter) while the armed
       ones held readers, AI crawlers and a farm; a read needs them side by

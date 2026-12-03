@@ -760,7 +760,7 @@ type ChallengeSolve struct {
 	// browser key fetched no stylesheet (observeResources); never rendered.
 	resCSSSureMiss bool
 	// Res is the resources reading (challenge_v2_resources.go), rendered
-	// last by CorpusSuffix (ResourcesSuffix). Log lines only. pxKnownMiss is
+	// by CorpusSuffix (ResourcesSuffix), before re_solve=. Log lines only. pxKnownMiss is
 	// the pixel tracker's known miss (px_load_nofetch), never rendered.
 	Res         string
 	pxKnownMiss bool

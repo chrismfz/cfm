@@ -314,8 +314,9 @@ func (s *ChallengeSolve) observeCorpus(sig *humanitySignals, passed bool, now ti
 
 // CorpusSuffix renders " ua_lag=N dev_nets=N" (dev_nets "64+" at its cap),
 // each only when known, then the consistency readings (ConsistencySuffix),
-// the pixel readings (PixelSuffix), the shadow score (ShadowScoreSuffix) and
-// the resources reading (res=, challenge_v2_resources.go);
+// the pixel readings (PixelSuffix), the shadow score (ShadowScoreSuffix),
+// the resources reading (res=, challenge_v2_resources.go) and re_solve=
+// (challenge_v2_resolve.go), last;
 // "" for an unscored solve (HumanityScored false), like every humanity field.
 func (s ChallengeSolve) CorpusSuffix() string {
 	if !s.HumanityScored {

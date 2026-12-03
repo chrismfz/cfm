@@ -8,10 +8,12 @@ import (
 	"cfm/internal/firewall"
 )
 
-// re_solve (2026-12-04, SHADOW): how many OTHER passing PoW solves this
-// client (firewall.CountKey) made on this vhost in the last reSolveWindow,
-// written on the solve, reject and confirm lines (CorpusSuffix) as
-// re_solve=<n> when n >= 1. It decides nothing.
+// re_solve (2026-12-04, SHADOW): how many OTHER PoWs this client
+// (firewall.CountKey) solved past Rung 1 on this vhost in the last
+// reSolveWindow (passes, and would_ask asks whether clicked or not; not a
+// reject, and an under-attack ask only once clicked), written on the solve
+// and would_ask confirm lines (CorpusSuffix, last) as re_solve=<n> when
+// n >= 1, web scope, ChallengeV2 on. It decides nothing.
 //
 // Why: a browser stores the clearance cookie and does not solve the same
 // vhost again for its lifetime (CHALLENGE_COOKIE_LIFE, 60m by default). A

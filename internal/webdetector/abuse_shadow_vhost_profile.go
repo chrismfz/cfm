@@ -24,12 +24,12 @@ import (
 // needs those vhosts' readings next to each other over a day. Fields:
 //
 //	uniq rps score reasons     the long window's row (the suspicious_vhost scorer)
-//	state                      manual | auto | none (a vhost challenge covering it)
+//	chal                       manual | auto | none (a vhost challenge covering it)
 //	trigger                    the automatic source covering it, "-" if none
 //	dc                         Signal H's unverified-datacenter share, percent
 //	bot uad pathd post err     the row's bot-UA ratio, UA / path diversity, POST and error ratios
 //	farm outl facet cost       the solver-farm mark, rate outliers, facet cardinality, cost pressure
-//	clients resolvers          distinct solving clients in 10 minutes, and those with 3+ solves (re_solve)
+//	clients resolvers          distinct clients with a solve now in the 10-minute window, and those with 3+ (re_solve)
 //	ask_clk                    the would_ask asks' clicked share (challenge_confirm_ask_clk.go)
 //
 // Log only; gated on ABUSE_SHADOW like the other vhost signals.
@@ -42,6 +42,12 @@ var (
 	vhostProfileMu      sync.Mutex
 	vhostProfileLastRun time.Time
 )
+
+func resetVhostProfileForTest() {
+	vhostProfileMu.Lock()
+	vhostProfileLastRun = time.Time{}
+	vhostProfileMu.Unlock()
+}
 
 // vhostProfileLog writes a line (a variable so tests can read it).
 var vhostProfileLog = func(line string) { logging.LogfABUSESHADOW("%s", line) }
@@ -69,18 +75,14 @@ func (e *Engine) emitAbuseShadowVhostProfile(now time.Time) {
 }
 
 func (e *Engine) vhostProfileLine(host string, row SuspiciousRow, now time.Time) string {
-	state := "none"
+	chal := "none"
+	tier := e.challengeV2VhostTier(host)
 	if on, _, _ := e.manualChallengeCovering(host); on {
-		state = "manual"
-	} else if e.chalAPI != nil {
-		if v, ok := e.chalAPI.GetVhost(host); ok && v.Mode == "auto" && vhostEffectivelyActive(&v, now) {
-			state = "auto"
-		}
+		chal = "manual"
+	} else if auto, _ := e.vhostAutoChallengeActive(host, tier, now); auto {
+		chal = "auto"
 	}
-	trigger := e.challengeV2VhostTier(host).Trigger
-	if state == "none" && trigger != "" && trigger != autoV2UnderAttack {
-		state = "auto" // an automatic challenge the store never records (uniqpaths_short)
-	}
+	trigger := tier.Trigger
 	if trigger == "" {
 		trigger = "-"
 	}
@@ -105,7 +107,7 @@ func (e *Engine) vhostProfileLine(host string, row SuspiciousRow, now time.Time)
 		" rps=" + f2(row.RPS) +
 		" score=" + f2(row.Score) +
 		" reasons=" + reasons +
-		" state=" + state +
+		" chal=" + chal +
 		" trigger=" + trigger +
 		" dc=" + strconv.Itoa(DCFracShadowPercent(host)) +
 		" bot=" + f2(row.BotRatio) +
