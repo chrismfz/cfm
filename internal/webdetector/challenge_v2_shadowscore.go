@@ -45,7 +45,8 @@ const (
 // observeConsistency / observePixelVoicesPow filled, so it runs after them.
 // The shadow-score members that read a population rather than a client,
 // named once: hsAddCounts (Signal L) skips the first, the would_ask hs_add
-// member (wouldAskHSAdd) both.
+// member (wouldAskHSAdd) the first always and both on a phone or tablet
+// claim.
 const (
 	hsAddPxNoFetch = "px_load_nofetch"
 	hsAddCVNetsHi  = "cv_nets_hi"

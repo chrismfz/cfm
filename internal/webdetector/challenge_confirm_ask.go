@@ -28,7 +28,7 @@ import (
 // not separable); as a proxy for people, the members fire on 19 of 280
 // solves with real input (6.8 %, recomputed: a solve with input is never
 // asked). Those figures predate cv_nets_hi's removal from the hs_add member
-// (2026-12-03 evening), and the proxy for people left out every touch user:
+// on a phone or tablet claim (2026-12-03 evening), and the proxy for people left out every touch user:
 // on the first armed hours the rule asked 3 612 Greek phone readers of one
 // news site (progress journal, 2026-12-03 evening). The operator chose the one
 // rule: a click costs a person little, and whether a client clicks is
