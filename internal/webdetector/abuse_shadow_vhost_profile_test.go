@@ -11,10 +11,10 @@ func TestVhostProfileLine(t *testing.T) {
 	askClicks.reset()
 	t.Cleanup(func() { reSolves.reset(); askClicks.reset() })
 	now := time.Now()
-	for i, tok := range []string{"a", "b", "c"} {
-		reSolves.note("shop.gr", "198.51.100.9", tok, now.Add(time.Duration(i)*time.Second))
+	for i := 0; i < 3; i++ {
+		reSolves.record("shop.gr", "198.51.100.9", now.Add(time.Duration(i)*time.Second))
 	}
-	reSolves.note("shop.gr", "198.51.100.10", "d", now)
+	reSolves.record("shop.gr", "198.51.100.10", now)
 	e := &Engine{}
 	row := SuspiciousRow{Host: "shop.gr", UniqueIPs: 120, RPS: 1.5, Score: 0.52, Reasons: []string{"scanner_like_path_diversity"},
 		BotRatio: 0.1, UADiversity: 0.09, PathDiversity: 0.47, PostRatio: 0.02, ErrRatio: 0.18}

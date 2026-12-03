@@ -1272,8 +1272,8 @@ everyone.
       the rule must weigh more than the raw share (the clickers' networks,
       `v2_clk`).
 - [ ] **C7 — `re_solve` as a would_ask member** (operator, 2026-12-04):
-      the third PoW of a client on a vhost in 10 minutes (it threw the
-      clearance cookie away). Shadow first (`re_solve=` on the solve and
+      the third clearance of a client on a vhost in 10 minutes (it threw
+      the cookie away). Shadow first (`re_solve=` on the solve and
       confirm lines, built); arm after a read of its cost. People without
       cookies pay one click: accepted.
 - [ ] **V1 — Which unarmed vhosts an automatic challenge should reach**

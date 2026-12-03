@@ -22,11 +22,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Added
 - **ChallengeV2: `re_solve` shadow and `signal=vhost_profile`.** A passing
-  web solve's corpus readings carry `re_solve=<n>`, the other PoWs this
-  client solved on the vhost in the last 10 minutes (a browser keeps the
-  clearance cookie; a client that solves again threw it away). Every 10
-  minutes `cfm.abuse_shadow.log` gets one `signal=vhost_profile` line per
-  vhost with 50+ addresses, challenged or not: score, reasons, challenge
+  web solve's corpus readings carry `re_solve=<n>`, the clearance cookies
+  this client already got on the vhost in the last 10 minutes (a browser
+  keeps the cookie; a client that solves again threw it away; an ask never
+  clicked records nothing). Every 10 minutes `cfm.abuse_shadow.log` gets one
+  `signal=vhost_profile` line per vhost with 50+ addresses (the 30 busiest),
+  challenged or not: score, reasons, challenge
   state, datacenter share, bot / UA / path readings, the farm and shadow
   marks, solving and re-solving clients, `ask_clk`. Both are log only; they
   measure what an automatic challenge and the would_ask rule should read

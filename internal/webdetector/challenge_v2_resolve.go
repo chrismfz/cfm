@@ -8,29 +8,31 @@ import (
 	"cfm/internal/firewall"
 )
 
-// re_solve (2026-12-04, SHADOW): how many OTHER PoWs this client
-// (firewall.CountKey) solved past Rung 1 on this vhost in the last
-// reSolveWindow (passes, and would_ask asks whether clicked or not; not a
-// reject, and an under-attack ask only once clicked), written on the solve
-// and would_ask confirm lines (CorpusSuffix, last) as re_solve=<n> when
-// n >= 1, web scope, ChallengeV2 on. It decides nothing.
+// re_solve (2026-12-04, SHADOW): how many clearance cookies this client
+// (firewall.CountKey) already got on this vhost in the last reSolveWindow,
+// written on a web solve's corpus readings (CorpusSuffix, last) as
+// re_solve=<n> when n >= 1: on the solve line, and on the would_ask confirm
+// line (counted there, recorded only if a later click clears). It decides
+// nothing; ChallengeV2 on, web scope.
 //
 // Why: a browser stores the clearance cookie and does not solve the same
 // vhost again for its lifetime (CHALLENGE_COOKIE_LIFE, 60m by default). A
-// client that solves again minutes later threw the cookie away: a request
-// pipeline with no cookie jar. On 2026-12-03 night vagoneto.gr's DigitalOcean
-// farm passed 31 times from ~10 addresses, 3–5 solves each within seconds to
-// minutes, with no would_ask member (dm 16, hs 0, res 111). The
-// challenge_cookie_discard detector reads the same thing per client node-wide
-// with a ban-grade bar (8 in 10 minutes; legitimate repeaters measured at up
-// to 4, tab bursts and NAT exits); an ask is one click, so the proposal is a
-// lower bar (the third solve, re_solve >= 2) as a would_ask member once a
-// read shows its cost. People without cookies pay a click; the operator
-// accepted that (2026-12-04).
+// client that comes back to solve minutes later threw the cookie away: a
+// request pipeline with no cookie jar. On 2026-12-03 night vagoneto.gr's
+// DigitalOcean farm passed 31 times from ~10 addresses, 3–5 each within
+// seconds to minutes, with no would_ask member (dm 16, hs 0, res 111). The
+// challenge_cookie_discard detector reads the same node-wide with a
+// ban-grade bar (8 in 10 minutes; legitimate repeaters measured at up to 4:
+// tab bursts and NAT exits); an ask is one click, so the proposal is a
+// lower bar (re_solve >= 2) as a would_ask member once a read shows its cost.
+// People without cookies pay a click; the operator accepted that.
 //
-// A solve is one PoW: a confirm re-post of the same PoW (the ask, then the
-// click) is not counted twice. Bounded like askClkLedger: reSolveMaxPerHost
-// clients per vhost, reSolveMaxTotal in all, reSolveMaxToks PoWs per client.
+// What counts is a CLEARANCE (a cookie issued), recorded where the solve is
+// published: an ask that is never clicked, a reject and a withheld solve
+// record nothing (so an ask cannot feed its own count), and a replayed PoW
+// that clears again counts again. Bounded: reSolveMaxPerHost clients per
+// vhost, reSolveMaxTotal in all, reSolveMaxToks clearances per client
+// (~1 KB each at worst: ~50 MB worst case, a few KB in practice).
 const (
 	reSolveWindow     = 10 * time.Minute
 	reSolveMaxPerHost = 2048
@@ -38,14 +40,9 @@ const (
 	reSolveMaxToks    = 16
 )
 
-type reSolveTok struct {
-	tok string
-	at  time.Time
-}
-
 type reSolveLedger struct {
 	mu         sync.Mutex
-	hosts      map[string]map[string][]reSolveTok
+	hosts      map[string]map[string][]time.Time
 	total      int
 	lastSweep  time.Time
 	lastForced time.Time
@@ -53,38 +50,35 @@ type reSolveLedger struct {
 
 var reSolves reSolveLedger
 
-// note records the passing solve of PoW tok by ip on host and returns how
-// many OTHER PoWs that client solved on the host within reSolveWindow.
-func (l *reSolveLedger) note(host, ip, tok string, now time.Time) int {
+// count returns how many clearances the client got on host within
+// reSolveWindow (before now).
+func (l *reSolveLedger) count(host, ip string, now time.Time) int {
 	host, key := normalizeHost(host), firewall.CountKey(ip)
-	if host == "" || key == "" || tok == "" {
-		return 0
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for _, at := range l.hosts[host][key] {
+		if d := now.Sub(at); d >= 0 && d < reSolveWindow {
+			n++
+		}
+	}
+	return n
+}
+
+// record notes a clearance of the client on host at now.
+func (l *reSolveLedger) record(host, ip string, now time.Time) {
+	host, key := normalizeHost(host), firewall.CountKey(ip)
+	if host == "" || key == "" {
+		return
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.hosts == nil {
-		l.hosts = map[string]map[string][]reSolveTok{}
+		l.hosts = map[string]map[string][]time.Time{}
 	}
 	l.sweepLocked(now, false)
 	m := l.hosts[host]
-	toks, seen := m[key]
-	live := toks[:0]
-	others, dup := 0, false
-	for _, t := range toks {
-		if now.Sub(t.at) >= reSolveWindow {
-			continue
-		}
-		live = append(live, t)
-		if t.tok == tok {
-			dup = true
-		} else {
-			others++
-		}
-	}
-	if dup {
-		m[key] = live
-		return others
-	}
+	ats, seen := m[key]
 	if !seen {
 		if len(m) >= reSolveMaxPerHost {
 			l.sweepHostLocked(host, m, now)
@@ -95,31 +89,36 @@ func (l *reSolveLedger) note(host, ip, tok string, now time.Time) int {
 		}
 		m = l.hosts[host]
 		if len(m) >= reSolveMaxPerHost || l.total >= reSolveMaxTotal {
-			return others
+			return
 		}
 		if m == nil {
-			m = map[string][]reSolveTok{}
+			m = map[string][]time.Time{}
 			l.hosts[host] = m
 		}
 		l.total++
 	}
+	live := ats[:0]
+	for _, at := range ats {
+		if now.Sub(at) < reSolveWindow {
+			live = append(live, at)
+		}
+	}
 	if len(live) >= reSolveMaxToks {
 		live = live[1:]
 	}
-	m[key] = append(live, reSolveTok{tok: tok, at: now})
-	return others
+	m[key] = append(live, now)
 }
 
-// hostStats returns, for the vhost's solves in the window: the distinct
-// clients and those with 3+ solves (re_solve >= 2).
+// hostStats returns, for the vhost's clearances now in the window: the
+// distinct clients and those with 3+ (re_solve >= 2 at the third).
 func (l *reSolveLedger) hostStats(host string, now time.Time) (clients, resolvers int) {
 	host = normalizeHost(host)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for _, toks := range l.hosts[host] {
+	for _, ats := range l.hosts[host] {
 		n := 0
-		for _, t := range toks {
-			if now.Sub(t.at) < reSolveWindow {
+		for _, at := range ats {
+			if now.Sub(at) < reSolveWindow {
 				n++
 			}
 		}
@@ -133,11 +132,11 @@ func (l *reSolveLedger) hostStats(host string, now time.Time) (clients, resolver
 	return clients, resolvers
 }
 
-func (l *reSolveLedger) sweepHostLocked(host string, m map[string][]reSolveTok, now time.Time) {
-	for k, toks := range m {
+func (l *reSolveLedger) sweepHostLocked(host string, m map[string][]time.Time, now time.Time) {
+	for k, ats := range m {
 		live := false
-		for _, t := range toks {
-			if now.Sub(t.at) < reSolveWindow {
+		for _, at := range ats {
+			if now.Sub(at) < reSolveWindow {
 				live = true
 				break
 			}
@@ -170,8 +169,8 @@ func (l *reSolveLedger) reset() {
 	l.mu.Unlock()
 }
 
-// ReSolveSuffix renders " re_solve=<n>" when the client solved this vhost
-// before within the window.
+// ReSolveSuffix renders " re_solve=<n>" when the client got a clearance on
+// this vhost within the window before this solve.
 func (s ChallengeSolve) ReSolveSuffix() string {
 	if s.ReSolve <= 0 {
 		return ""

@@ -1,6 +1,7 @@
 package webdetector
 
 import (
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -10,8 +11,10 @@ import (
 )
 
 // signal=vhost_profile (2026-12-04, SHADOW, cfm.abuse_shadow.log): every
-// vhostProfileInterval, one line per vhost with at least vhostProfileMinIPs
-// distinct client addresses in the long window, challenged or not, with what
+// vhostProfileInterval, one line per vhost whose long-window row counts at
+// least vhostProfileMinIPs addresses (the row's uniq: the busiest slot's
+// distinct addresses), challenged or not, at most vhostProfileMaxLines
+// vhosts a run (the busiest first, so at most 180 lines an hour), with what
 // the node already measures about it side by side. It decides nothing.
 //
 // Why: the automatic vhost challenge (suspicious_vhost) arms at its score
@@ -24,7 +27,7 @@ import (
 // needs those vhosts' readings next to each other over a day. Fields:
 //
 //	uniq rps score reasons     the long window's row (the suspicious_vhost scorer)
-//	chal                       manual | auto | none (a vhost challenge covering it)
+//	chal                       manual | auto | attack (an under_attack tier only) | none
 //	trigger                    the automatic source covering it, "-" if none
 //	dc                         Signal H's unverified-datacenter share, percent
 //	bot uad pathd post err     the row's bot-UA ratio, UA / path diversity, POST and error ratios
@@ -36,6 +39,7 @@ import (
 const (
 	vhostProfileInterval = 10 * time.Minute
 	vhostProfileMinIPs   = 50
+	vhostProfileMaxLines = 30
 )
 
 var (
@@ -65,12 +69,28 @@ func (e *Engine) emitAbuseShadowVhostProfile(now time.Time) {
 	vhostProfileMu.Unlock()
 
 	sums := e.longwin.SumAll()
-	for host := range sums {
-		row, ok := e.longwin.OneFromCache(sums, host)
-		if !ok || row.UniqueIPs < vhostProfileMinIPs {
+	var rows []SuspiciousRow
+	for host, b := range sums {
+		// A Host with a space or '=' would forge fields on a key=value line.
+		if b.Uniq < vhostProfileMinIPs || strings.ContainsAny(host, " =\t") {
 			continue
 		}
-		vhostProfileLog(e.vhostProfileLine(host, row, now))
+		if row, ok := e.longwin.OneFromCache(sums, host); ok && row.UniqueIPs >= vhostProfileMinIPs {
+			row.Host = host
+			rows = append(rows, row)
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].UniqueIPs != rows[j].UniqueIPs {
+			return rows[i].UniqueIPs > rows[j].UniqueIPs
+		}
+		return rows[i].Host < rows[j].Host
+	})
+	if len(rows) > vhostProfileMaxLines {
+		rows = rows[:vhostProfileMaxLines]
+	}
+	for _, row := range rows {
+		vhostProfileLog(e.vhostProfileLine(row.Host, row, now))
 	}
 }
 
@@ -81,6 +101,8 @@ func (e *Engine) vhostProfileLine(host string, row SuspiciousRow, now time.Time)
 		chal = "manual"
 	} else if auto, _ := e.vhostAutoChallengeActive(host, tier, now); auto {
 		chal = "auto"
+	} else if tier.Trigger == autoV2UnderAttack {
+		chal = "attack"
 	}
 	trigger := tier.Trigger
 	if trigger == "" {

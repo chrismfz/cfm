@@ -1438,11 +1438,12 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// run before it; a re-post without the token runs them again
 		// (their per-client ledgers are idempotent for one IP).
 		if v2On {
-			// re_solve shadow (challenge_v2_resolve.go): other PoWs this
-			// client solved on the vhost lately; before the would_ask ask so
-			// its line carries it.
+			// re_solve shadow (challenge_v2_resolve.go): clearances this
+			// client already got on the vhost lately; read before the
+			// would_ask ask so its line carries it, recorded only at the
+			// publish below (a clearance).
 			if solve.Scope == "web" {
-				solve.ReSolve = reSolves.note(host, ipStr, powTok, verifyAt)
+				solve.ReSolve = reSolves.count(host, ipStr, verifyAt)
 			}
 			solve.observeCorpus(hsSig, true, verifyAt)
 			// The automatic confirm by the would_ask rule
@@ -1468,6 +1469,9 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				http.Error(w, "confirm", http.StatusForbidden)
 				return
 			}
+		}
+		if solve.Scope == "web" {
+			reSolves.record(host, ipStr, verifyAt) // re_solve: a clearance
 		}
 		publishChallengeSolveEvent(solve)
 

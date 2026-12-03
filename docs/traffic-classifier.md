@@ -1856,20 +1856,21 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       click came from the farm's shape (progress journal, 2026-12-01). Asking every no-input solve costs most visitors
       a click, so the automatic step must ask only where the signals say so.
     - `re_solve=<n>` (2026-12-04, `challenge_v2_resolve.go`, SHADOW): last
-      in the corpus readings of a web solve past Rung 1 (a pass, or a
-      would_ask ask clicked or not; not a reject, and an under-attack ask
-      only once clicked; solve and confirm lines), the number of OTHER PoWs
-      this client (`firewall.CountKey`) solved on the same vhost in the
-      last 10 minutes, when 1 or more. A
-      browser keeps the clearance cookie and does not solve again; a client
-      that does threw it away. The confirm re-post of one PoW counts once.
+      in the corpus readings of a web solve (the solve line, and the
+      would_ask confirm line), the number of clearance cookies this client
+      (`firewall.CountKey`) already got on the same vhost in the last 10
+      minutes, when 1 or more. A browser keeps the cookie and does not
+      solve again; a client that does threw it away. Only a clearance is
+      recorded (where the solve is published): an ask never clicked, a
+      reject or a withheld solve records nothing, so an ask cannot feed its
+      own count, and a replayed PoW that clears again counts again.
       Why: vagoneto.gr's DigitalOcean farm passed 31 times on 2026-12-03
       night from ~10 addresses, 3–5 solves each, with no `would_ask` member
       (`dm` 16, `hs` 0, `res=111`). `challenge_cookie_discard` reads the
       same node-wide with a ban-grade bar (8 in 10 minutes); the proposal
       is the third solve (`re_solve >= 2`) as a `would_ask` member once a
       read shows its cost (people without cookies pay a click: accepted).
-      Bounded: 2 048 clients per vhost, 50 000 in all, 16 PoWs per client.
+      Bounded: 2 048 clients per vhost, 50 000 in all, 16 clearances per client.
     - `ask_clk=<pct>/<n>` and `would_skip_clk=1` (2026-12-03 night,
       `challenge_confirm_ask_clk.go`, SHADOW): on a `confirm=would_ask`
       line, right after `confirm=would_ask`, the clicked share of the
@@ -1960,9 +1961,11 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       send any well-formed one); log lines only.
     - `signal=vhost_profile` (2026-12-04, `abuse_shadow_vhost_profile.go`,
       `cfm.abuse_shadow.log`, SHADOW, under `ABUSE_SHADOW`): every 10
-      minutes, one line per vhost with 50+ addresses in the long window,
-      challenged or not: `uniq rps score reasons` (the suspicious_vhost
-      row), `chal` (manual / auto / none) and `trigger`, `dc` (Signal H),
+      minutes, one line per vhost whose long-window row counts 50+
+      addresses (the busiest slot's distinct addresses), challenged or
+      not, the 30 busiest at most (≤ 180 lines an hour; a Host with a space
+      or `=` is skipped): `uniq rps score reasons` (the suspicious_vhost
+      row), `chal` (manual / auto / attack / none) and `trigger`, `dc` (Signal H),
       `bot uad pathd post err`, `farm outl facet cost` (the solver-farm
       mark and the vhost shadow signals), `clients resolvers` (clients
       with a solve now in the 10-minute window and those with 3+) and
