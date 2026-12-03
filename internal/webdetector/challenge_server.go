@@ -745,6 +745,10 @@ type ChallengeSolve struct {
 	// WouldAskKeyOnly: the would_ask reading of a key-only solve
 	// (would_ask_in=key), never asked by the rule.
 	WouldAskKeyOnly bool
+	// ReSolve is the re_solve shadow (challenge_v2_resolve.go): other PoWs
+	// this client solved on the vhost within 10 minutes; re_solve= on the
+	// line's corpus readings when >= 1.
+	ReSolve int
 	// AskClk is the ask_clk shadow rendered on a would_ask confirm line
 	// (challenge_confirm_ask_clk.go): " ask_clk=<pct>/<n>[ would_skip_clk=1]".
 	AskClk string
@@ -1434,6 +1438,12 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// run before it; a re-post without the token runs them again
 		// (their per-client ledgers are idempotent for one IP).
 		if v2On {
+			// re_solve shadow (challenge_v2_resolve.go): other PoWs this
+			// client solved on the vhost lately; before the would_ask ask so
+			// its line carries it.
+			if solve.Scope == "web" {
+				solve.ReSolve = reSolves.note(host, ipStr, powTok, verifyAt)
+			}
 			solve.observeCorpus(hsSig, true, verifyAt)
 			// The automatic confirm by the would_ask rule
 			// (challenge_confirm_ask.go; CHALLENGE_V2_CONFIRM_ASK, default

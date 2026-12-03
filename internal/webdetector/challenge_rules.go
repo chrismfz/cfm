@@ -2384,6 +2384,9 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
         // a parallel shadow score and logs where it WOULD arm; reads their marks,
         // so it runs last. Log-only, never touches the live arm.
         e.emitAbuseShadowFusedScore(now)
+        // signal=vhost_profile: every 10 minutes, the readings of each vhost
+        // with 50+ addresses side by side, challenged or not. Log-only.
+        e.emitAbuseShadowVhostProfile(now)
         // Track-2 per-IP challenge-abuse score (Stage 1a): logs where a solver's
         // decaying score would_harden/would_deny. Event-fed (solve stream); this is
         // just the throttled emit. Log-only.

@@ -332,5 +332,5 @@ func (s ChallengeSolve) CorpusSuffix() string {
 			out += " dev_nets=" + strconv.Itoa(s.DevNets)
 		}
 	}
-	return out + s.ConsistencySuffix() + s.PixelSuffix() + s.ShadowScoreSuffix() + s.ResourcesSuffix()
+	return out + s.ConsistencySuffix() + s.PixelSuffix() + s.ShadowScoreSuffix() + s.ResourcesSuffix() + s.ReSolveSuffix()
 }
