@@ -30,9 +30,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   uploads, empty PHP files, the fleet's incident names (wp-file-manager,
   wp-helper-*, ea_*.php, ...), and PHP changed in the window. Account-wide:
   symlinks out of the home, changed .htaccess, the crontab. It never runs
-  PHP, never follows a symlink, never writes, and reads a database only when
-  its name carries the account's prefix, on a read-only session. Reaches
-  cfm-web's `node_call` with no change there. See `docs/account-forensics.md`.
+  PHP, never follows a symlink (each directory is opened relative to its
+  parent, so a swap during the scan cannot redirect it), never writes, and
+  reads a database only when cPanel lists it as the account's, on a
+  read-only session with a per-statement time limit. A wp-config.php with
+  competing literals (a decoy) and a database with no siteurl are findings,
+  not a clean result. Reaches cfm-web's `node_call` with no change there.
+  See `docs/account-forensics.md`.
 
 ## 2026.12.02
 

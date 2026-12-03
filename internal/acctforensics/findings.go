@@ -97,6 +97,11 @@ func addFileFindings(rep *Report) {
 		if in.Config != nil && in.Config.Error != "" {
 			add("info", "wp_config", p, "wp-config.php: %s", in.Config.Error)
 		}
+		if in.Config != nil {
+			for _, a := range in.Config.Ambiguous {
+				add("medium", "wp_config_ambiguous", p, "%s: %s (a decoy in a string or a dead branch can point the database check elsewhere: check which one runs)", in.Config.Path, a)
+			}
+		}
 		addDBFindings(add, in)
 	}
 	for _, h := range rep.IOCHits {
@@ -136,6 +141,12 @@ func addDBFindings(add func(sev, kind, install, format string, a ...any), in *In
 	}
 	for _, e := range d.Errors {
 		add("info", "db_query_failed", p, "%s", e)
+	}
+	if len(d.Errors) == 0 && d.SiteURL == "" {
+		add("medium", "db_no_siteurl", p, "the database read has no siteurl: wp-config.php may name a database this site does not use (an empty decoy reads as clean)")
+	}
+	if d.AdminCountCapped {
+		add("info", "admin_count_capped", p, "more than %d administrators; only the first were read", d.AdminCount)
 	}
 	for _, a := range d.Admins {
 		for _, f := range a.Flags {

@@ -40,6 +40,7 @@ INSERT INTO wp_users VALUES (1,'owner','owner@example.gr','2020-01-01 10:00:00')
 INSERT INTO wp_usermeta (user_id, meta_key, meta_value) VALUES
  (1,'wp_capabilities','a:1:{s:13:"administrator";b:1;}'),
  (2,'wp_capabilities','a:1:{s:13:"administrator";s:1:"1";}'),
+ (3,'wp_capabilities','a:1:{s:18:"shop_administrator";b:1;}'),
  (1,'_application_passwords','a:1:{i:0;a:1:{s:4:"name";s:3:"app";}}');
 INSERT INTO wp_options (option_name, option_value) VALUES ('siteurl','https://acme.example'),
  ('active_plugins','a:1:{i:0;s:39:"wp-file-manager/file_folder_manager.php";}');
@@ -54,6 +55,7 @@ INSERT INTO wp_snippets VALUES (1,'Login helper','add_action("init", function(){
 	f.wpInstall("public_html", "6.5.2", "acme_wp")
 	s := f.scanner(os.Getuid())
 	s.SessionInit = "SET SESSION TRANSACTION READ ONLY"
+	s.SessionLimits = []string{"SET SESSION max_statement_time = 2", "SET SESSION max_execution_time = 2000"}
 	s.OpenDB = func(ctx context.Context) (*sql.DB, error) { return sql.Open("mysql", dsn) }
 
 	// The session the scanner sets up refuses writes.
@@ -71,6 +73,22 @@ INSERT INTO wp_snippets VALUES (1,'Login helper','add_action("init", function(){
 	}
 	if _, err := conn.ExecContext(context.Background(), "UPDATE acme_wp.wp_users SET user_email='x' WHERE ID=1"); err == nil {
 		t.Error("a write succeeded on the read-only session")
+	}
+	// One of the endpoint's statement limits takes on this server, and it
+	// stops a query that runs past it.
+	took := 0
+	for _, q := range s.SessionLimits {
+		if _, err := conn.ExecContext(context.Background(), q); err == nil {
+			took++
+		}
+	}
+	if took == 0 {
+		t.Error("no session statement limit is understood by this server")
+	}
+	start := time.Now()
+	_, _ = conn.ExecContext(context.Background(), "SELECT SLEEP(5) FROM acme_wp.wp_users")
+	if time.Since(start) > 4*time.Second {
+		t.Errorf("the statement limit did not stop a long SELECT (%s)", time.Since(start))
 	}
 	conn.Close()
 

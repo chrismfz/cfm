@@ -8,7 +8,11 @@ package acctforensics
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -37,14 +41,16 @@ type DBReport struct {
 	// Skipped says why the database was not read (nothing else is set).
 	Skipped string `json:"skipped,omitempty"`
 	// Errors are the queries that failed (the rest still ran).
-	Errors          []string       `json:"errors,omitempty"`
-	SiteURL         string         `json:"siteurl,omitempty"`
-	Admins          []Admin        `json:"admins"`
-	AdminCount      int            `json:"admin_count"`
-	DuplicateLogins []string       `json:"duplicate_logins"`
-	ActivePlugins   []string       `json:"active_plugins"`
-	WPCode          *SnippetReport `json:"wpcode,omitempty"`
-	CodeSnippets    *SnippetReport `json:"code_snippets,omitempty"`
+	Errors     []string `json:"errors,omitempty"`
+	SiteURL    string   `json:"siteurl,omitempty"`
+	Admins     []Admin  `json:"admins"`
+	AdminCount int      `json:"admin_count"`
+	// AdminCountCapped: the query stopped at maxAdminRows; there are more.
+	AdminCountCapped bool           `json:"admin_count_capped,omitempty"`
+	DuplicateLogins  []string       `json:"duplicate_logins"`
+	ActivePlugins    []string       `json:"active_plugins"`
+	WPCode           *SnippetReport `json:"wpcode,omitempty"`
+	CodeSnippets     *SnippetReport `json:"code_snippets,omitempty"`
 }
 
 // Admin is a user holding the administrator role.
@@ -76,13 +82,49 @@ type Snippet struct {
 	Excerpt  string   `json:"excerpt"`
 }
 
-// dbOwned reports whether name carries the account's cPanel database prefix
-// (the full user name, or its first 8 characters on older accounts).
-func dbOwned(user, name string) bool {
-	if strings.HasPrefix(name, user+"_") {
-		return true
+const maxAdminRows = 1000
+
+var defaultCPanelDBDir = "/var/cpanel/databases"
+
+// cpanelDBs reads the account's databases from cPanel's own map
+// (/var/cpanel/databases/<user>.json, root-owned). ok is false when there is
+// no usable map (not cPanel, or unreadable).
+func (s *Scanner) cpanelDBs(user string) (map[string]bool, bool, error) {
+	dir := s.CPanelDBDir
+	if dir == "" {
+		dir = defaultCPanelDBDir
 	}
-	return len(user) > 8 && strings.HasPrefix(name, user[:8]+"_")
+	b, _, err := readSmall(filepath.Join(dir, user+".json"), 8<<20)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	var root struct {
+		MYSQL struct {
+			DBs map[string]json.RawMessage `json:"dbs"`
+		} `json:"MYSQL"`
+	}
+	if err := json.Unmarshal(b, &root); err != nil {
+		return nil, false, err
+	}
+	out := map[string]bool{}
+	for db := range root.MYSQL.DBs {
+		out[db] = true
+	}
+	return out, true, nil
+}
+
+// dbOwned decides whether the account owns database name: cPanel's map
+// when there is one (a name prefix alone is not proof: the 8-character
+// prefix of an old account can be another, shorter account's full one);
+// without a map, only the full "<user>_" prefix.
+func dbOwned(user, name string, cpanel map[string]bool, haveMap bool) bool {
+	if haveMap {
+		return cpanel[name]
+	}
+	return strings.HasPrefix(name, user+"_")
 }
 
 func localHost(h string) bool {
@@ -96,6 +138,10 @@ func localHost(h string) bool {
 
 func (s *Scanner) scanDatabases(ctx context.Context, rep *Report) {
 	// Decide per install first, so a skipped one never needs a connection.
+	owned, haveMap, mapErr := s.cpanelDBs(rep.User)
+	if mapErr != nil {
+		rep.Notes = append(rep.Notes, "cPanel database map unreadable ("+mapErr.Error()+"); database ownership decided by the full <user>_ prefix only")
+	}
 	var todo []*Install
 	for _, in := range rep.Installs {
 		c := in.Config
@@ -106,8 +152,12 @@ func (s *Scanner) scanDatabases(ctx context.Context, rep *Report) {
 			in.DB = &DBReport{Skipped: "database name or table prefix has unexpected characters"}
 		case !localHost(c.DBHost):
 			in.DB = &DBReport{Skipped: "remote DB_HOST " + c.DBHost}
-		case !dbOwned(rep.User, c.DBName):
-			in.DB = &DBReport{Skipped: "database " + c.DBName + " does not carry the account's prefix; not read"}
+		case !dbOwned(rep.User, c.DBName, owned, haveMap):
+			why := "does not carry the account's prefix"
+			if haveMap {
+				why = "is not one of the account's databases in cPanel"
+			}
+			in.DB = &DBReport{Skipped: "database " + c.DBName + " " + why + "; not read"}
 		case s.OpenDB == nil:
 			in.DB = &DBReport{Skipped: "no database access on this node"}
 		default:
@@ -140,6 +190,12 @@ func (s *Scanner) scanDatabases(ctx context.Context, rep *Report) {
 		return
 	}
 	defer conn.Close()
+	// Best effort: a server-side statement limit, so a query the client gave
+	// up on does not keep running (the driver does not KILL it). Each
+	// server knows one of these; the other's error is expected.
+	for _, q := range s.SessionLimits {
+		_, _ = conn.ExecContext(dctx, q)
+	}
 	for _, in := range todo {
 		if dctx.Err() != nil {
 			in.DB = &DBReport{Skipped: "database time budget spent"}
@@ -239,8 +295,9 @@ func readInstallDB(ctx context.Context, db querier, dbName, prefix string, since
 			a.Flags = append(a.Flags, "duplicate_login")
 		}
 		// WordPress writes the role as b:1; a hand-written s:1:"1" is the
-		// signature of the 2026-11 SQL-injected admins.
-		if strings.Contains(caps.String, `"administrator";s:`) || strings.Contains(caps.String, `"administrator";i:`) {
+		// signature of the 2026-11 SQL-injected admins. Any value still
+		// grants the role (WP_User takes the roles from the keys).
+		if !strings.Contains(caps.String, adminCapKey+"b:1;") {
 			a.Flags = append(a.Flags, "caps_not_written_by_wordpress")
 		}
 		if a.Registered >= sinceStr {
@@ -250,12 +307,16 @@ func readInstallDB(ctx context.Context, db querier, dbName, prefix string, since
 			a.Flags = append(a.Flags, "has_application_password")
 		}
 		r.AdminCount++
+		if r.AdminCount >= maxAdminRows {
+			r.AdminCountCapped = true
+		}
 		if len(r.Admins) < maxAdmins {
 			r.Admins = append(r.Admins, a)
 		}
 		return nil
 	}, "SELECT u.ID, u.user_login, u.user_email, u.user_registered, m.meta_value FROM "+t.name("users")+" u JOIN "+t.name("usermeta")+
-		" m ON m.user_id = u.ID WHERE m.meta_key = ? AND m.meta_value LIKE '%administrator%' ORDER BY u.ID LIMIT 1000", prefix+"capabilities"); err != nil {
+		" m ON m.user_id = u.ID WHERE m.meta_key = ? AND m.meta_value LIKE ? ORDER BY u.ID LIMIT "+fmt.Sprint(maxAdminRows),
+		prefix+"capabilities", "%"+adminCapKey+"%"); err != nil {
 		fail("administrators", err)
 	}
 
@@ -267,6 +328,10 @@ func readInstallDB(ctx context.Context, db querier, dbName, prefix string, since
 		t.name("snippets")+fmt.Sprintf(" ORDER BY id LIMIT %d", maxSnippets))
 	return r
 }
+
+// adminCapKey is the administrator role's key in a serialized capabilities
+// array; matching it exactly keeps shop_administrator and the like out.
+const adminCapKey = `s:13:"administrator";`
 
 func query(ctx context.Context, db querier, each func(*sql.Rows) error, q string, args ...any) error {
 	qctx, cancel := context.WithTimeout(ctx, queryTimeout)

@@ -10,7 +10,9 @@
 //   - It never writes: no file, no row, no permission change. Cleanup is a
 //     separate, operator-run step.
 //   - It never follows a symlink. A symlink inside the account is reported
-//     (one pointing out of the home is itself a finding), never walked.
+//     (one pointing out of the home is itself a finding), never walked; every
+//     directory is opened relative to its parent without following one, so
+//     a swap during the scan does not redirect it.
 //   - A wp-config.php is used only when the account's uid owns it, and its
 //     database only when the name carries the account's cPanel prefix, so a
 //     planted config cannot point the scan at another tenant.
@@ -30,6 +32,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // SchemaVersion is the report's wire version.
@@ -68,6 +72,12 @@ type Scanner struct {
 	// uses (the endpoint makes it read-only). A dropped connection fails the
 	// remaining queries; it is never silently replaced by a fresh session.
 	SessionInit string
+	// SessionLimits run next, best effort (errors ignored): the endpoint's
+	// server-side statement timeouts, one per server dialect.
+	SessionLimits []string
+	// CPanelDBDir holds cPanel's per-account database maps (default
+	// /var/cpanel/databases).
+	CPanelDBDir string
 	// CronDirs are searched for <user> (default RHEL then Debian spool).
 	CronDirs []string
 	// MinUID refuses system accounts (default 500; tests set 0).
@@ -93,8 +103,11 @@ type Report struct {
 	User          string    `json:"user"`
 	UID           int       `json:"uid"`
 	Home          string    `json:"home"`
-	WindowDays    int       `json:"window_days"`
-	Since         time.Time `json:"since"`
+	// HomeResolved: the directory walked when Home is a symlink (report
+	// paths start with it).
+	HomeResolved string    `json:"home_resolved,omitempty"`
+	WindowDays   int       `json:"window_days"`
+	Since        time.Time `json:"since"`
 	// Findings is the triage list, worst first. Empty with Truncated=false
 	// means nothing this scan looks for was found; it is not a clean bill.
 	Findings []Finding  `json:"findings"`
@@ -183,6 +196,36 @@ func (s *Scanner) Scan(ctx context.Context, opt Options) (*Report, error) {
 	if !filepath.IsAbs(home) || home == "/" || filepath.Base(home) != name {
 		return nil, fmt.Errorf("%w: %s (home %q)", ErrNotAccount, name, u.HomeDir)
 	}
+	// A moved account's home can be a symlink (/home/x -> /home2/x): walk
+	// what it points to, but only a directory the account owns, never read
+	// an unwalked home as a clean one.
+	walkHome := home
+	var hst unix.Stat_t
+	if err := unix.Lstat(home, &hst); err != nil {
+		return nil, fmt.Errorf("%w: %s (home %s: %v)", ErrNotAccount, name, home, err)
+	}
+	if hst.Mode&unix.S_IFMT == unix.S_IFLNK {
+		real, err := filepath.EvalSymlinks(home)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s (home %s: %v)", ErrNotAccount, name, home, err)
+		}
+		if err := unix.Stat(real, &hst); err != nil || int(hst.Uid) != uid {
+			return nil, fmt.Errorf("%w: %s (home %s resolves to %s, which the account does not own)", ErrNotAccount, name, home, real)
+		}
+		walkHome = real
+	}
+	homefd, err := unix.Open(walkHome, dirFlags, 0)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s (home %s: %v)", ErrNotAccount, name, walkHome, err)
+	}
+	defer unix.Close(homefd)
+	inside := []string{home}
+	if walkHome != home {
+		inside = append(inside, walkHome)
+	}
+	if real, err := filepath.EvalSymlinks(home); err == nil && real != home && real != walkHome {
+		inside = append(inside, real)
+	}
 
 	days := opt.Days
 	if days <= 0 {
@@ -215,10 +258,16 @@ func (s *Scanner) Scan(ctx context.Context, opt Options) (*Report, error) {
 	if maxEntries <= 0 {
 		maxEntries = DefaultMaxEntries
 	}
+	if walkHome != home {
+		rep.HomeResolved = walkHome
+	}
 	w := &walker{
 		rep:      rep,
 		uid:      uid,
-		home:     home,
+		home:     walkHome,
+		inside:   inside,
+		homefd:   homefd,
+		seenLink: map[string]bool{},
 		since:    rep.Since,
 		deadline: time.Now().Add(budget),
 		max:      maxEntries,

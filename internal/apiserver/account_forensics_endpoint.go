@@ -26,6 +26,9 @@ import (
 var accountForensicsScanner = &acctforensics.Scanner{
 	OpenDB:      openAccountForensicsDB,
 	SessionInit: "SET SESSION TRANSACTION READ ONLY",
+	// A server-side limit per statement (MariaDB seconds, MySQL ms; each
+	// server ignores the other's), so a query the scan gave up on stops.
+	SessionLimits: []string{"SET SESSION max_statement_time = 2", "SET SESSION max_execution_time = 2000"},
 }
 
 // accountForensicsSlots bounds concurrent scans (each walks a whole home as

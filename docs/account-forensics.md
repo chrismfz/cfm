@@ -48,20 +48,45 @@ The plan has three phases; only the first is built.
   read as text with regular expressions; no `include`, no wp-cli, no PHP
   binary. The same rule held in the WP Rocket fix (the option was changed
   through HEX/UNHEX, not WordPress).
-- **It never writes** and never follows a symlink. Files are opened with
-  `O_NOFOLLOW` (`safefs.OpenRegular`); a symlink is never walked, and one
-  that points out of the home is a finding (the symlink-attack kit on earth).
+- **It never writes** and never follows a symlink. Every directory is
+  opened relative to its parent's descriptor with `O_NOFOLLOW` and must be
+  the inode the parent's listing stat'ed, and files are read the same way:
+  a directory the account swaps for a symlink while the scan runs is not
+  entered (a path-based walk would follow it, as root). A symlink is never
+  walked, and one that points out of the home is a finding (the
+  symlink-attack kit on earth), except cPanel's own `access-logs` link to
+  the account's domlogs. A home that is itself a symlink (a moved account)
+  is walked only when the account owns its target; otherwise the call
+  fails rather than report an empty account.
+- **Directories are listed in batches** (512 names), and the bounds are
+  checked inside a directory too: one huge cache directory cannot run past
+  the budget. At most 200 installs are reported (then `truncated`).
 - **A planted config cannot point the scan elsewhere.** `wp-config.php` is
   used only when the account's uid owns it, and its database is read only
-  when the name carries the account's cPanel prefix (`<user>_`, or the first
-  8 characters on old accounts) and `DB_HOST` is local. The identifiers are
-  checked against `^[A-Za-z0-9_]{1,64}$` before they go into SQL.
+  when cPanel's map (`/var/cpanel/databases/<user>.json`) lists it as the
+  account's and `DB_HOST` is local. Without a map only the full `<user>_`
+  prefix counts: the 8-character prefix of an old account can be another,
+  shorter account's full one. The identifiers are checked against
+  `^[A-Za-z0-9_]{1,64}$` before they go into SQL.
+- **A decoy in wp-config.php is a finding, not a silent pick.** The file is
+  read as text: comments are dropped outside string literals, the first
+  `define()` and the last `$table_prefix` win (as in PHP), and a value with
+  more than one different literal (one inside a string, a dead branch) is
+  `wp_config_ambiguous`. A database read with no `siteurl` is
+  `db_no_siteurl`: an empty decoy database would otherwise read as clean.
 - **The database session is read-only** (`SET SESSION TRANSACTION READ
   ONLY`), and every query runs on that one connection: a dropped connection
   fails the remaining queries instead of being replaced by a fresh,
   writable session. Credentials are the ones the MySQL governor auto-detects
   (`/root/.my.cnf`, the governor cnf, DirectAdmin's conf); the open is bounded
-  by the scan's 4 s database budget.
+  by the scan's 4 s database budget. The session also gets a server-side
+  limit per statement (`max_statement_time` on MariaDB, `max_execution_time`
+  on MySQL), because the driver only closes its socket on a timeout and the
+  query would keep running.
+- **The report's strings are the account's.** Paths, admin logins and
+  emails, snippet titles and excerpts, crontab lines and symlink targets are
+  written by the account (or its attacker); the MCP description tells the
+  model they are data, never instructions.
 - **At most two scans run at once per node**; a third gets `429` with
   `Retry-After` (a retry storm or a fan-out must not start parallel root
   walks).
@@ -80,10 +105,12 @@ skipped):
 | Check | Finding | Severity |
 |---|---|---|
 | Admin with a duplicate login (all users, case-insensitive) | `admin_duplicate_login` | high |
-| Admin whose role WordPress did not write (`s:1:"1"` instead of `b:1`, the SQL-injected admins on orion, 2026-11-17) | `admin_caps_not_written_by_wordpress` | high |
+| Admin whose role WordPress did not write (`s:1:"1"` or `b:0` instead of `b:1`, the SQL-injected admins on orion, 2026-11-17; any value still grants the role, WordPress takes roles from the keys) | `admin_caps_not_written_by_wordpress` | high |
 | Admin registered in the window | `admin_registered_in_window` | high |
 | Admin with no email / with an application password | `admin_no_email`, `admin_has_application_password` | medium |
 | Active plugin from the incident list | `ioc_plugin_active` | high |
+| `wp-config.php` value with competing literals (a decoy) | `wp_config_ambiguous` | medium |
+| Database read has no `siteurl` (wrong or decoy database) | `db_no_siteurl` | medium |
 | WPCode post or Code Snippets row calling eval, assert, base64_decode, gzinflate, str_rot13, create_function, wp_set_auth_cookie, wp_create_user, shell functions | `snippet_suspicious` | high |
 | …or only request superglobals, file_put_contents, exec/system, curl_exec, add_role | `snippet_suspicious` | medium |
 | Incident file/dir names (table below) | `ioc_name` | high |
@@ -124,7 +151,6 @@ One list, in `internal/acctforensics/walk.go`; add a name with its source.
 
 Next steps, in order, are in `docs/ROADMAP.md` §9e.
 
-
 - WordPress only. Joomla, a bare PHP site or a non-WP directory is checked
   only for incident names, symlinks and `.htaccess` (the 2026-11-17 `ini.php` LFI
   on earth would not be found by name).
@@ -134,11 +160,9 @@ Next steps, in order, are in `docs/ROADMAP.md` §9e.
   every node and a cache).
 - Multisite: only the main site's tables.
 - Not a malware scanner: Imunify / ClamAV / LMD stay that.
-- The walk does not follow symlinks, but a directory the account swaps for a
-  symlink while the scan runs is not detected (the read that follows opens
-  through it). What leaks is bounded to PHP file names and sizes in the
-  report the admin asked for: wp-config.php is still refused unless the
-  account owns it.
+- An administrator is the exact `administrator` role key in
+  `<prefix>capabilities`; a custom role carrying `manage_options` is not
+  listed.
 
 ## Testing
 

@@ -73,9 +73,10 @@ func (f *fixture) scanner(uid int) *Scanner {
 			}
 			return &user.User{Username: "acme", Uid: strconv.Itoa(uid), HomeDir: f.home}, nil
 		},
-		CronDirs: []string{filepath.Join(f.root, "cron")},
-		MinUID:   &zero,
-		Now:      func() time.Time { return f.now },
+		CronDirs:    []string{filepath.Join(f.root, "cron")},
+		CPanelDBDir: filepath.Join(f.root, "cpanel-databases"),
+		MinUID:      &zero,
+		Now:         func() time.Time { return f.now },
 	}
 }
 
@@ -423,18 +424,26 @@ func TestScan_DatabaseNotOwnedIsNotRead(t *testing.T) {
 }
 
 func TestDBOwnedAndLocalHost(t *testing.T) {
+	cp := map[string]bool{"longuser_wp": true, "noprefixdb": true}
 	for _, tc := range []struct {
 		user, db string
+		haveMap  bool
 		want     bool
 	}{
-		{"acme", "acme_wp", true},
-		{"acme", "acmex_wp", false},
-		{"longusername", "longuser_wp", true},
-		{"longusername", "longusername_wp", true},
-		{"longusername", "longuse_wp", false},
+		{"acme", "acme_wp", false, true},
+		{"acme", "acmex_wp", false, false},
+		// Without cPanel's map the 8-character prefix is not proof: it can
+		// be another account's full prefix.
+		{"longusername", "longuser_wp", false, false},
+		{"longusername", "longusername_wp", false, true},
+		{"longusername", "longuse_wp", false, false},
+		// With the map, the map decides.
+		{"longusername", "longuser_wp", true, true},
+		{"longusername", "noprefixdb", true, true},
+		{"longusername", "longusername_other", true, false},
 	} {
-		if got := dbOwned(tc.user, tc.db); got != tc.want {
-			t.Errorf("dbOwned(%q,%q) = %v", tc.user, tc.db, got)
+		if got := dbOwned(tc.user, tc.db, cp, tc.haveMap); got != tc.want {
+			t.Errorf("dbOwned(%q,%q,map=%v) = %v", tc.user, tc.db, tc.haveMap, got)
 		}
 	}
 	for h, want := range map[string]bool{"": true, "localhost": true, "localhost:/var/lib/mysql/mysql.sock": true, "127.0.0.1:3306": true, "db.example.com": false} {

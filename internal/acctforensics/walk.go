@@ -2,11 +2,20 @@ package acctforensics
 
 // walk.go — the bounded, symlink-blind filesystem side: find the WordPress
 // installs under the account's home, then look inside each one.
+//
+// Every directory is opened relative to its parent's descriptor with
+// O_NOFOLLOW and must be the inode the parent's listing stat'ed, so a
+// directory the account swaps for a symlink while the scan runs is never
+// entered (a path-based walk would follow it, as root, anywhere). Files are
+// read the same way. Directories are listed in batches, so one huge
+// directory cannot run past the time budget before the first check.
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,6 +24,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"cfm/internal/safefs"
 )
 
@@ -22,6 +33,16 @@ import (
 // enough for every layout seen on the fleet (addon domains, staging copies,
 // oldsite/ leftovers).
 const discoverMaxDepth = 5
+
+const (
+	// treeMaxDepth bounds a wp-admin/wp-includes/wp-content walk (one open
+	// descriptor per level).
+	treeMaxDepth = 40
+	// dirBatch is how many names are read from a directory at a time.
+	dirBatch = 512
+	// maxInstalls bounds the installs one report carries.
+	maxInstalls = 200
+)
 
 // homeSkip are top-level home entries that never hold a docroot (mail, logs,
 // panel state, caches): skipping them keeps a mail-heavy account cheap.
@@ -77,6 +98,7 @@ var (
 // Install is one WordPress install.
 type Install struct {
 	Path      string    `json:"path"`
+	rel       string    // under the home ("." for the home itself)
 	WPVersion string    `json:"wp_version,omitempty"`
 	Config    *WPConfig `json:"config"`
 	DB        *DBReport `json:"db"`
@@ -105,7 +127,10 @@ type WPConfig struct {
 	DBName      string `json:"db_name,omitempty"`
 	DBHost      string `json:"db_host,omitempty"`
 	TablePrefix string `json:"table_prefix,omitempty"`
-	Error       string `json:"error,omitempty"`
+	// Ambiguous: a value matched more than once with different literals
+	// (a decoy in a string, a dead branch); the one PHP would use is taken.
+	Ambiguous []string `json:"ambiguous,omitempty"`
+	Error     string   `json:"error,omitempty"`
 }
 
 // IOCHit is a name match from the incident list.
@@ -115,16 +140,20 @@ type IOCHit struct {
 }
 
 type walker struct {
-	rep      *Report
-	uid      int
-	home     string
+	rep  *Report
+	uid  int
+	home string // every report path starts with it
+	// inside are the paths a symlink target may point into without being a
+	// finding (the home as passwd names it, and as resolved).
+	inside   []string
+	homefd   int
 	since    time.Time
 	deadline time.Time
 	max      int
 	n        int
 	ctx      context.Context
 	seenHt   map[string]bool
-	symCount int
+	seenLink map[string]bool
 }
 
 // step counts one entry and reports whether the walk must stop.
@@ -150,105 +179,293 @@ func (w *walker) step() bool {
 	return false
 }
 
-func (w *walker) errf(format string, err error) {
+func (w *walker) errf(format string, a ...any) {
 	if len(w.rep.Errors) < 50 {
-		w.rep.Errors = append(w.rep.Errors, strings.Replace(format, "%v", err.Error(), 1))
+		w.rep.Errors = append(w.rep.Errors, fmt.Sprintf(format, a...))
 	}
 }
 
-func fileInfo(path string, fi fs.FileInfo) FileInfo {
-	out := FileInfo{Path: path, Size: fi.Size(), Mtime: fi.ModTime().UTC(), UID: -1}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-		out.Ctime = time.Unix(int64(st.Ctim.Sec), int64(st.Ctim.Nsec)).UTC()
-		out.UID = int(st.Uid)
+// dirent is one directory entry, stat'ed without following a symlink.
+type dirent struct {
+	name string
+	path string
+	st   unix.Stat_t
+}
+
+func (e *dirent) typ() uint32  { return e.st.Mode & unix.S_IFMT }
+func (e *dirent) isDir() bool  { return e.typ() == unix.S_IFDIR }
+func (e *dirent) isReg() bool  { return e.typ() == unix.S_IFREG }
+func (e *dirent) isLink() bool { return e.typ() == unix.S_IFLNK }
+
+func (e *dirent) info() FileInfo {
+	return FileInfo{
+		Path:  e.path,
+		Size:  e.st.Size,
+		Mtime: time.Unix(e.st.Mtim.Unix()).UTC(),
+		Ctime: time.Unix(e.st.Ctim.Unix()).UTC(),
+		UID:   int(e.st.Uid),
 	}
-	return out
 }
 
 func (w *walker) changed(fi FileInfo) bool {
 	return fi.Mtime.After(w.since) || fi.Ctime.After(w.since)
 }
 
-// common handles what every walk records: symlinks (never followed) and
-// changed .htaccess files. It returns true when the entry is a symlink.
-func (w *walker) common(path string, d fs.DirEntry) bool {
-	if d.Type()&fs.ModeSymlink != 0 {
-		t, err := os.Readlink(path)
-		if err == nil {
-			abs := t
-			if !filepath.IsAbs(abs) {
-				abs = filepath.Join(filepath.Dir(path), t)
+const dirFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC | unix.O_NONBLOCK
+
+var errChanged = errors.New("changed while the scan ran (not entered)")
+
+// openDirAt opens name in dirfd as a directory, never through a symlink;
+// with want set, the opened inode must be the one the listing stat'ed.
+func openDirAt(dirfd int, name string, want *unix.Stat_t) (int, error) {
+	fd, err := unix.Openat(dirfd, name, dirFlags, 0)
+	if err != nil {
+		return -1, err
+	}
+	if want != nil {
+		var st unix.Stat_t
+		if err := unix.Fstat(fd, &st); err != nil {
+			unix.Close(fd)
+			return -1, err
+		}
+		if st.Dev != want.Dev || st.Ino != want.Ino {
+			unix.Close(fd)
+			return -1, errChanged
+		}
+	}
+	return fd, nil
+}
+
+func dupFD(fd int) (int, error) {
+	return unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 0)
+}
+
+// openBeneath opens the relative directory rel under dirfd one component at
+// a time, none through a symlink (openat2's RESOLVE_NO_SYMLINKS is newer than
+// the fleet's 4.18 kernels).
+func openBeneath(dirfd int, rel string) (int, error) {
+	cur := -1
+	for _, c := range strings.Split(filepath.Clean(rel), "/") {
+		if c == "" || c == "." {
+			continue
+		}
+		if c == ".." {
+			if cur >= 0 {
+				unix.Close(cur)
 			}
-			abs = filepath.Clean(abs)
-			if abs != w.home && !strings.HasPrefix(abs, w.home+"/") {
-				w.symCount++
-				if len(w.rep.SymlinksOut) < listCap {
-					w.rep.SymlinksOut = append(w.rep.SymlinksOut, Symlink{Path: path, Target: t})
+			return -1, fmt.Errorf("%s: leaves the directory", rel)
+		}
+		from := dirfd
+		if cur >= 0 {
+			from = cur
+		}
+		fd, err := unix.Openat(from, c, dirFlags, 0)
+		if cur >= 0 {
+			unix.Close(cur)
+		}
+		if err != nil {
+			return -1, fmt.Errorf("%s: %w", rel, err)
+		}
+		cur = fd
+	}
+	if cur < 0 {
+		return dupFD(dirfd)
+	}
+	return cur, nil
+}
+
+// statAt stats rel under dirfd without following a symlink anywhere on the way.
+func statAt(dirfd int, rel string) (*unix.Stat_t, error) {
+	dfd, err := openBeneath(dirfd, filepath.Dir(rel))
+	if err != nil {
+		return nil, err
+	}
+	defer unix.Close(dfd)
+	var st unix.Stat_t
+	if err := unix.Fstatat(dfd, filepath.Base(rel), &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return nil, err
+	}
+	return &st, nil
+}
+
+func regularAt(dirfd int, rel string) bool {
+	st, err := statAt(dirfd, rel)
+	return err == nil && st.Mode&unix.S_IFMT == unix.S_IFREG
+}
+
+// readFileAt reads the regular file rel under dirfd (no symlink on the way
+// or at the end, no FIFO), at most max bytes, and returns its owner uid.
+func readFileAt(dirfd int, rel string, max int64) ([]byte, int, error) {
+	dfd, err := openBeneath(dirfd, filepath.Dir(rel))
+	if err != nil {
+		return nil, -1, err
+	}
+	defer unix.Close(dfd)
+	fd, err := unix.Openat(dfd, filepath.Base(rel), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, -1, fmt.Errorf("%s: %w", rel, err)
+	}
+	f := os.NewFile(uintptr(fd), rel)
+	defer f.Close()
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return nil, -1, err
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return nil, -1, fmt.Errorf("%s: not a regular file", rel)
+	}
+	b, err := io.ReadAll(io.LimitReader(f, max))
+	return b, int(st.Uid), err
+}
+
+func readlinkAt(dirfd int, name string) (string, error) {
+	buf := make([]byte, 4096)
+	n, err := unix.Readlinkat(dirfd, name, buf)
+	if err != nil {
+		return "", err
+	}
+	return string(buf[:n]), nil
+}
+
+// walkDir lists the directory open at fd (path names it in the report) in
+// batches and calls visit for each entry with the parent's descriptor; visit
+// returns whether to enter a directory. enter, when set, sees the opened
+// child first and returns whether to list it. walkDir closes fd.
+func (w *walker) walkDir(fd int, path string, depth int,
+	visit func(pfd int, e *dirent, depth int) bool,
+	enter func(fd int, e *dirent, depth int) bool) {
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	for {
+		names, err := f.Readdirnames(dirBatch)
+		sort.Strings(names)
+		for _, name := range names {
+			if w.step() {
+				return
+			}
+			e := &dirent{name: name, path: path + "/" + name}
+			if serr := unix.Fstatat(fd, name, &e.st, unix.AT_SYMLINK_NOFOLLOW); serr != nil {
+				if serr != unix.ENOENT {
+					w.errf("stat %s: %v", e.path, serr)
 				}
+				continue
+			}
+			if !visit(fd, e, depth+1) || !e.isDir() {
+				continue
+			}
+			if depth+1 > treeMaxDepth {
+				w.errf("%s: deeper than %d levels, not walked", e.path, treeMaxDepth)
+				continue
+			}
+			cfd, oerr := openDirAt(fd, name, &e.st)
+			if oerr != nil {
+				w.errf("open %s: %v", e.path, oerr)
+				continue
+			}
+			if enter != nil && !enter(cfd, e, depth+1) {
+				unix.Close(cfd)
+				continue
+			}
+			w.walkDir(cfd, e.path, depth+1, visit, enter)
+			if w.rep.Truncated {
+				return
 			}
 		}
-		return true
-	}
-	if d.Type().IsRegular() && d.Name() == ".htaccess" && !w.seenHt[path] {
-		w.seenHt[path] = true
-		if info, err := d.Info(); err == nil {
-			if fi := fileInfo(path, info); w.changed(fi) && len(w.rep.HtaccessChanged) < listCap {
-				w.rep.HtaccessChanged = append(w.rep.HtaccessChanged, fi)
+		if err != nil {
+			if err != io.EOF {
+				w.errf("list %s: %v", path, err)
 			}
+			return
+		}
+	}
+}
+
+// panelLink: the access-logs link cPanel puts in every home (to the
+// account's domlogs) is not a finding.
+func (w *walker) panelLink(e *dirent, target string) bool {
+	return filepath.Dir(e.path) == w.home && e.name == "access-logs" &&
+		strings.HasSuffix(filepath.Clean(target), "/domlogs/"+w.rep.User)
+}
+
+func (w *walker) insideHome(path, target string) bool {
+	abs := target
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(filepath.Dir(path), target)
+	}
+	abs = filepath.Clean(abs)
+	for _, p := range w.inside {
+		if abs == p || strings.HasPrefix(abs, p+"/") {
+			return true
 		}
 	}
 	return false
 }
 
-// discover walks the home for directories that hold a WordPress core.
-func (w *walker) discover() {
-	err := filepath.WalkDir(w.home, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if path != w.home {
-				w.errf("walk: %v", err)
-				return nil
-			}
-			return err
+// common handles what every walk records: symlinks (never followed) and
+// changed .htaccess files. It returns true when the entry is a symlink.
+func (w *walker) common(pfd int, e *dirent) bool {
+	if e.isLink() {
+		if w.seenLink[e.path] {
+			return true
 		}
-		if w.step() {
-			return fs.SkipAll
+		w.seenLink[e.path] = true
+		t, err := readlinkAt(pfd, e.name)
+		if err == nil && !w.insideHome(e.path, t) && !w.panelLink(e, t) && len(w.rep.SymlinksOut) < listCap {
+			w.rep.SymlinksOut = append(w.rep.SymlinksOut, Symlink{Path: e.path, Target: t})
 		}
-		if w.common(path, d) {
-			return nil
-		}
-		if !d.IsDir() {
-			if why, ok := iocFileNames[strings.ToLower(d.Name())]; ok && d.Type().IsRegular() && len(w.rep.IOCHits) < listCap {
-				w.rep.IOCHits = append(w.rep.IOCHits, IOCHit{Path: path, Why: why})
-			}
-			return nil
-		}
-		rel, _ := filepath.Rel(w.home, path)
-		depth := 0
-		if rel != "." {
-			depth = strings.Count(rel, "/") + 1
-		}
-		if depth == 1 && homeSkip[d.Name()] {
-			return fs.SkipDir
-		}
-		if depth > 0 && treeSkip[d.Name()] {
-			return fs.SkipDir
-		}
-		if isRegular(filepath.Join(path, "wp-includes", "version.php")) {
-			w.rep.Installs = append(w.rep.Installs, &Install{Path: path})
-		}
-		if depth >= discoverMaxDepth {
-			return fs.SkipDir
-		}
-		return nil
-	})
-	if err != nil {
-		w.errf("walk home: %v", err)
+		return true
 	}
+	if e.isReg() && e.name == ".htaccess" && !w.seenHt[e.path] {
+		w.seenHt[e.path] = true
+		if fi := e.info(); w.changed(fi) && len(w.rep.HtaccessChanged) < listCap {
+			w.rep.HtaccessChanged = append(w.rep.HtaccessChanged, fi)
+		}
+	}
+	return false
 }
 
-func isRegular(path string) bool {
-	fi, err := os.Lstat(path)
-	return err == nil && fi.Mode().IsRegular()
+// checkInstall records the directory open at fd when it holds a WordPress core.
+func (w *walker) checkInstall(fd int, path string) {
+	if !regularAt(fd, "wp-includes/version.php") {
+		return
+	}
+	if len(w.rep.Installs) >= maxInstalls {
+		w.rep.Truncated, w.rep.TruncatedReason = true, fmt.Sprintf("install limit (%d) reached", maxInstalls)
+		return
+	}
+	rel := "."
+	if path != w.home {
+		rel = strings.TrimPrefix(path, w.home+"/")
+	}
+	w.rep.Installs = append(w.rep.Installs, &Install{Path: path, rel: rel})
+}
+
+// discover walks the home for directories that hold a WordPress core.
+func (w *walker) discover() {
+	fd, err := dupFD(w.homefd)
+	if err != nil {
+		w.errf("walk home: %v", err)
+		return
+	}
+	w.checkInstall(fd, w.home)
+	w.walkDir(fd, w.home, 0, func(pfd int, e *dirent, depth int) bool {
+		if w.common(pfd, e) {
+			return false
+		}
+		if !e.isDir() {
+			if why, ok := iocFileNames[strings.ToLower(e.name)]; ok && e.isReg() && len(w.rep.IOCHits) < listCap {
+				w.rep.IOCHits = append(w.rep.IOCHits, IOCHit{Path: e.path, Why: why})
+			}
+			return false
+		}
+		if depth == 1 && homeSkip[e.name] {
+			return false
+		}
+		return !treeSkip[e.name]
+	}, func(cfd int, e *dirent, depth int) bool {
+		w.checkInstall(cfd, e.path)
+		return depth < discoverMaxDepth && !w.rep.Truncated
+	})
 }
 
 var (
@@ -257,27 +474,55 @@ var (
 	prefixRe    = regexp.MustCompile(`\$table_prefix\s*=\s*['"]([^'"]{0,64})['"]`)
 )
 
-var blockCommentRe = regexp.MustCompile(`(?s)/\*.*?\*/`)
-
-// stripPHPComments drops /* */ blocks and whole-line // and # comments, so a
-// commented-out define() from an old migration is not read. A trailing
-// comment after code stays (cutting at // would cut URLs in strings).
+// stripPHPComments drops /* */, // and # comments outside string literals,
+// so a commented-out define() from an old migration is not read and a
+// comment marker inside a string (a URL, a password) cuts nothing.
 func stripPHPComments(b []byte) []byte {
-	b = blockCommentRe.ReplaceAll(b, nil)
-	lines := strings.Split(string(b), "\n")
-	out := lines[:0]
-	for _, ln := range lines {
-		t := strings.TrimSpace(ln)
-		if strings.HasPrefix(t, "//") || strings.HasPrefix(t, "#") {
-			continue
+	out := make([]byte, 0, len(b))
+	for i := 0; i < len(b); i++ {
+		c := b[i]
+		next := byte(0)
+		if i+1 < len(b) {
+			next = b[i+1]
 		}
-		out = append(out, ln)
+		switch {
+		case c == '\'' || c == '"':
+			j := i + 1
+			for j < len(b) && b[j] != c {
+				if b[j] == '\\' {
+					j++
+				}
+				j++
+			}
+			if j >= len(b) {
+				j = len(b) - 1
+			}
+			out = append(out, b[i:j+1]...)
+			i = j
+		case c == '/' && next == '*':
+			end := bytes.Index(b[i+2:], []byte("*/"))
+			if end < 0 {
+				return out
+			}
+			out = append(out, ' ')
+			i += 2 + end + 1
+		case c == '/' && next == '/', c == '#' && next != '[':
+			for i < len(b) && b[i] != '\n' {
+				i++
+			}
+			if i < len(b) {
+				out = append(out, '\n')
+			}
+		default:
+			out = append(out, c)
+		}
 	}
-	return []byte(strings.Join(out, "\n"))
+	return out
 }
 
-// readSmall reads a regular file without following a symlink, at most max
-// bytes, and returns its owner uid.
+// readSmall reads a regular file without following a symlink at path, at
+// most max bytes, and returns its owner uid (root-owned paths only: the
+// crontab spool).
 func readSmall(path string, max int64) ([]byte, int, error) {
 	f, err := safefs.OpenRegular(path)
 	if err != nil {
@@ -295,15 +540,22 @@ func readSmall(path string, max int64) ([]byte, int, error) {
 }
 
 func (w *walker) scanInstall(in *Install) {
-	if b, _, err := readSmall(filepath.Join(in.Path, "wp-includes", "version.php"), 64<<10); err == nil {
+	in.MuPlugins, in.PHPInUploads, in.ZeroBytePHP = []FileInfo{}, []FileInfo{}, []FileInfo{}
+	in.PHPInCacheIOC, in.IOCHits, in.CoreChanged, in.RecentPHP = []FileInfo{}, []IOCHit{}, []FileInfo{}, []FileInfo{}
+	in.RecentPHPByComponent = map[string]int{}
+	ifd, err := openBeneath(w.homefd, in.rel)
+	if err != nil {
+		w.errf("open install %s: %v", in.Path, err)
+		in.Config = &WPConfig{Error: "install directory could not be opened"}
+		return
+	}
+	defer unix.Close(ifd)
+	if b, _, err := readFileAt(ifd, "wp-includes/version.php", 64<<10); err == nil {
 		if m := wpVersionRe.FindSubmatch(b); m != nil {
 			in.WPVersion = string(m[1])
 		}
 	}
-	in.Config = w.readConfig(in.Path)
-	in.MuPlugins, in.PHPInUploads, in.ZeroBytePHP = []FileInfo{}, []FileInfo{}, []FileInfo{}
-	in.PHPInCacheIOC, in.IOCHits, in.CoreChanged, in.RecentPHP = []FileInfo{}, []IOCHit{}, []FileInfo{}, []FileInfo{}
-	in.RecentPHPByComponent = map[string]int{}
+	in.Config = w.readConfig(ifd, in)
 	// Newest 50 on every return path, a truncated walk included.
 	defer func() {
 		sort.Slice(in.RecentPHP, func(i, j int) bool { return newest(in.RecentPHP[i]).After(newest(in.RecentPHP[j])) })
@@ -312,23 +564,31 @@ func (w *walker) scanInstall(in *Install) {
 
 	// The install root's own files (not subdirectories: those are other
 	// sites or discovered separately).
-	if ents, err := os.ReadDir(in.Path); err == nil {
-		for _, d := range ents {
-			if w.step() {
-				return
-			}
-			p := filepath.Join(in.Path, d.Name())
-			if w.common(p, d) || !d.Type().IsRegular() {
-				continue
-			}
-			w.checkFile(in, p, d, "root")
-		}
+	rfd, err := dupFD(ifd)
+	if err != nil {
+		w.errf("install %s: %v", in.Path, err)
+		return
 	}
+	w.walkDir(rfd, in.Path, 0, func(pfd int, e *dirent, _ int) bool {
+		if !w.common(pfd, e) && e.isReg() {
+			w.checkFile(in, e, "root")
+		}
+		return false
+	}, nil)
 	for _, sub := range []string{"wp-admin", "wp-includes", "wp-content"} {
-		w.walkTree(in, filepath.Join(in.Path, sub), sub)
 		if w.rep.Truncated {
 			return
 		}
+		var st unix.Stat_t
+		if err := unix.Fstatat(ifd, sub, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
+			continue
+		}
+		tfd, err := openDirAt(ifd, sub, &st)
+		if err != nil {
+			w.errf("open %s/%s: %v", in.Path, sub, err)
+			continue
+		}
+		w.walkTree(in, tfd, sub)
 	}
 }
 
@@ -346,21 +606,26 @@ func capN[T any](in []T, n int) []T {
 	return in
 }
 
-func (w *walker) readConfig(dir string) *WPConfig {
-	cfgPath := filepath.Join(dir, "wp-config.php")
-	if !isRegular(cfgPath) {
-		// WordPress also loads wp-config.php from the parent directory when
-		// that parent is not an install itself.
-		parent := filepath.Join(filepath.Dir(dir), "wp-config.php")
-		if filepath.Dir(dir) != filepath.Dir(w.home) && isRegular(parent) &&
-			!isRegular(filepath.Join(filepath.Dir(dir), "wp-includes", "version.php")) {
-			cfgPath = parent
-		} else {
+func (w *walker) readConfig(ifd int, in *Install) *WPConfig {
+	cfgFD, cfgPath := ifd, in.Path+"/wp-config.php"
+	if !regularAt(ifd, "wp-config.php") {
+		// WordPress (wp-load.php) also loads ../wp-config.php when that
+		// parent has no wp-settings.php; never above the home.
+		if in.rel == "." {
 			return &WPConfig{Error: "no wp-config.php"}
 		}
+		pfd, err := openBeneath(w.homefd, filepath.Dir(in.rel))
+		if err != nil {
+			return &WPConfig{Error: "no wp-config.php"}
+		}
+		defer unix.Close(pfd)
+		if _, err := statAt(pfd, "wp-settings.php"); err == nil || !regularAt(pfd, "wp-config.php") {
+			return &WPConfig{Error: "no wp-config.php"}
+		}
+		cfgFD, cfgPath = pfd, filepath.Dir(in.Path)+"/wp-config.php"
 	}
 	c := &WPConfig{Path: cfgPath}
-	b, uid, err := readSmall(cfgPath, 256<<10)
+	b, uid, err := readFileAt(cfgFD, "wp-config.php", 256<<10)
 	if err != nil {
 		c.Error = "unreadable: " + err.Error()
 		return c
@@ -370,26 +635,53 @@ func (w *walker) readConfig(dir string) *WPConfig {
 		return c
 	}
 	b = stripPHPComments(b)
-	// PHP keeps the first define() of a constant, so the first live one wins.
+	// PHP keeps the first define() of a constant and the last assignment of
+	// a variable. A literal can also sit in a string or a dead branch, so
+	// more than one different value is reported, not silently picked.
+	var names, hosts, prefixes []string
 	for _, m := range defineRe.FindAllSubmatch(b, -1) {
-		switch string(m[1]) {
-		case "DB_NAME":
-			if c.DBName == "" {
-				c.DBName = string(m[2])
-			}
-		case "DB_HOST":
-			if c.DBHost == "" {
-				c.DBHost = string(m[2])
-			}
+		if string(m[1]) == "DB_NAME" {
+			names = append(names, string(m[2]))
+		} else {
+			hosts = append(hosts, string(m[2]))
 		}
 	}
-	if m := prefixRe.FindSubmatch(b); m != nil {
-		c.TablePrefix = string(m[1])
+	for _, m := range prefixRe.FindAllSubmatch(b, -1) {
+		prefixes = append(prefixes, string(m[1]))
+	}
+	if len(names) > 0 {
+		c.DBName = names[0]
+	}
+	if len(hosts) > 0 {
+		c.DBHost = hosts[0]
+	}
+	if len(prefixes) > 0 {
+		c.TablePrefix = prefixes[len(prefixes)-1]
+	}
+	for _, v := range []struct {
+		what, rule string
+		vals       []string
+	}{{"DB_NAME", "the first", names}, {"DB_HOST", "the first", hosts}, {"$table_prefix", "the last", prefixes}} {
+		if d := distinct(v.vals); len(d) > 1 {
+			c.Ambiguous = append(c.Ambiguous, fmt.Sprintf("%s has %d different literals (%s); %s is used, as PHP does", v.what, len(d), strings.Join(d, ", "), v.rule))
+		}
 	}
 	if c.DBName == "" || c.TablePrefix == "" {
 		c.Error = "DB_NAME or $table_prefix not found as a literal"
 	}
 	return c
+}
+
+func distinct(in []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range in {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // component names the wp-content part a path belongs to.
@@ -404,39 +696,26 @@ func component(rel string) string {
 	return rel
 }
 
-func (w *walker) walkTree(in *Install, root, top string) {
-	if fi, err := os.Lstat(root); err != nil || !fi.IsDir() {
-		return
-	}
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			w.errf("walk: %v", err)
-			return nil
+// walkTree walks one of the install's WordPress trees, open at fd (closed here).
+func (w *walker) walkTree(in *Install, fd int, top string) {
+	w.walkDir(fd, in.Path+"/"+top, 0, func(pfd int, e *dirent, _ int) bool {
+		if w.common(pfd, e) {
+			return false
 		}
-		if w.step() {
-			return fs.SkipAll
-		}
-		if w.common(path, d) {
-			return nil
-		}
-		rel, _ := filepath.Rel(in.Path, path)
-		if d.IsDir() {
+		if e.isDir() {
 			if top == "wp-content" {
-				parts := strings.Split(rel, "/")
+				parts := strings.Split(strings.TrimPrefix(e.path, in.Path+"/"), "/")
 				if len(parts) == 3 && parts[1] == "plugins" {
-					w.checkPluginDir(in, path, parts[2])
+					w.checkPluginDir(in, e.path, parts[2])
 				}
 			}
-			return nil
+			return true
 		}
-		if d.Type().IsRegular() {
-			w.checkFile(in, path, d, top)
+		if e.isReg() {
+			w.checkFile(in, e, top)
 		}
-		return nil
-	})
-	if err != nil {
-		w.errf("walk: %v", err)
-	}
+		return false
+	}, nil)
 }
 
 func (w *walker) checkPluginDir(in *Install, path, name string) {
@@ -452,18 +731,14 @@ func (w *walker) checkPluginDir(in *Install, path, name string) {
 	}
 }
 
-func (w *walker) checkFile(in *Install, path string, d fs.DirEntry, top string) {
-	name := d.Name()
-	rel, _ := filepath.Rel(in.Path, path)
+func (w *walker) checkFile(in *Install, e *dirent, top string) {
+	name, path := e.name, e.path
+	rel := strings.TrimPrefix(path, in.Path+"/")
 	inMu := strings.HasPrefix(rel, "wp-content/mu-plugins/")
 	if !isPHP(name) && !inMu {
 		return
 	}
-	info, err := d.Info()
-	if err != nil {
-		return
-	}
-	fi := fileInfo(path, info)
+	fi := e.info()
 
 	if inMu {
 		if len(in.MuPlugins) < listCap {
