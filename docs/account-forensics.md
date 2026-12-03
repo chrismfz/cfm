@@ -206,8 +206,10 @@ can reset its mtime; it cannot keep the release's md5.
   version wordpress.org does not have), a symlinked plugin directory, a
   single-file plugin and a plugin the budget did not reach are
   `plugins_unverified` (each with its reason), not clean; a plugin not
-  reached, or compared only in part, is also `plugins_incomplete` (medium,
-  one finding per install, naming what stopped the check). A slug that is a
+  reached, compared only in part, or whose fetch or lookup the budget cut,
+  is also `plugins_incomplete` (medium, one finding per install, naming
+  what stopped the check itself); when the check stopped before an
+  install's plugins, that finding says every plugin. A slug that is a
   wordpress.org plugin (its information API at `api.wordpress.org` knows
   it) whose installed version has no set, or whose root PHP has no
   readable `Version:` (`v5.3`, a deleted line), is `plugin_unknown_version`
@@ -216,6 +218,17 @@ can reset its mtime; it cannot keep the release's md5.
   `plugin_not_compared` (medium). When that question fails, the plugin's
   reason says so (a transport failure counts as the source unreachable).
   A directory with no PHP file at its root is listed, never asked about.
+- **The one rule for severity**: whatever the account can do to keep a set
+  (core, or a plugin wordpress.org knows) out of the compare is never info.
+  A set flagged as dodging (`core_unknown_release`,
+  `plugin_unknown_version`, `core_tree_not_compared`,
+  `plugin_not_compared`) or stopped before its end for any reason (the
+  budget, the entry limit, a fetch the deadline cut, the cap:
+  `core_incomplete`, `plugins_incomplete`, `plugins_over_cap`) is medium,
+  decided in one place (`SetCheck.incomplete`, `flag`). Info is left for
+  what is not the account's doing: a premium or custom plugin wordpress.org
+  does not know, plugins not asked for (`plugins=false`), a node without a
+  source or without outbound access.
 - Findings: `core_modified` (high: a php/js file differs, or a symlink
   stands where the release has a file), `core_extra_php` (high: PHP in
   `wp-admin/` or `wp-includes/` the release lacks), `core_root_extra_php`
@@ -258,7 +271,8 @@ can reset its mtime; it cannot keep the release's md5.
     evidence that an older one is a leftover.
 - Bounds: 15 s in all (discovery a quarter of it), files over 8 MB are listed
   in `not_hashed`, at most 150 plugins per install that ask the source (a
-  symlinked one asked about counts; a directory with no root PHP does not; the rest are listed in
+  symlinked one asked about counts, and one left over the cap is counted
+  in `plugins_over_cap` too; a directory with no root PHP does not; the rest are listed in
   `plugins_unverified`, and `plugins_over_cap` is medium); a cut-short check is
   `truncated` and its unknown `missing` counts read 0, not "nothing missing".
   Files are opened like the triage's (descriptors, no symlink, the inode the

@@ -1149,3 +1149,103 @@ func (k *countingKnown) PluginKnown(context.Context, string) (bool, error) {
 	k.calls++
 	return false, nil
 }
+
+// slowSource waits out its context for the named slug ("" = core).
+type slowSource struct {
+	*fakeSource
+	slow string
+}
+
+func (s *slowSource) Core(ctx context.Context, v, l string) (map[string][]string, error) {
+	if s.slow == "" {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return s.fakeSource.Core(ctx, v, l)
+}
+
+func (s *slowSource) Plugin(ctx context.Context, slug, v string) (map[string][]string, error) {
+	if slug == s.slow {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return s.fakeSource.Plugin(ctx, slug, v)
+}
+
+func TestChecksums_FetchCutByTheBudgetIsMedium(t *testing.T) {
+	for _, slow := range []string{"", "akismet"} {
+		f, src := checksumFixture(t)
+		s := f.scanner(os.Getuid())
+		s.ChecksumSource = &slowSource{fakeSource: src, slow: slow}
+		s.ChecksumBudget = 300 * time.Millisecond
+		r, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme", Install: "public_html"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		kind := "core_incomplete"
+		if slow != "" {
+			kind = "plugins_incomplete"
+		}
+		if severityOf(r, kind) != "medium" || !hasChecksumFinding(r, kind, "time budget spent") {
+			t.Errorf("slow %q: findings: %+v", slow, r.Findings)
+		}
+		if slow == "" && !hasChecksumFinding(r, "plugins_incomplete", "every plugin") {
+			t.Errorf("plugins after a cut core: %+v", r.Findings)
+		}
+	}
+}
+
+func TestChecksums_SymlinkPastTheCapIsMedium(t *testing.T) {
+	f, src := checksumFixture(t)
+	for _, d := range []string{"akismet", "premium"} {
+		if err := os.RemoveAll(filepath.Join(f.home, "public_html/wp-content/plugins", d)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < maxPluginsPerInstall; i++ {
+		if err := os.Symlink("/tmp", filepath.Join(f.home, fmt.Sprintf("public_html/wp-content/plugins/a%03d", i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("/tmp", filepath.Join(f.home, "public_html/wp-content/plugins/akismet")); err != nil {
+		t.Fatal(err)
+	}
+	s := f.scanner(os.Getuid())
+	s.ChecksumSource = &knownSource{fakeSource: src, known: map[string]bool{"akismet": true}}
+	r, err := s.Checksums(context.Background(), ChecksumOptions{User: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if severityOf(r, "plugins_over_cap") != "medium" {
+		t.Fatalf("findings: %+v", r.Findings)
+	}
+}
+
+func TestChecksums_CheckReasonIsTheChecks(t *testing.T) {
+	w := &walker{rep: &Report{}}
+	w.truncate("time budget spent (discovery)")
+	mark := len(w.cuts)
+	w.truncate("time budget spent")
+	if got := strings.Join(w.cuts[mark:], "; "); got != "time budget spent" {
+		t.Fatalf("check reason = %q (report: %q)", got, w.rep.TruncatedReason)
+	}
+}
+
+func TestScan_FindsAnInstallWithASymlinkedVersionFile(t *testing.T) {
+	f, _ := checksumFixture(t)
+	p := filepath.Join(f.home, "public_html/wp-includes/version.php")
+	if err := os.Rename(p, filepath.Join(f.home, ".v.php")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(f.home, ".v.php"), p); err != nil {
+		t.Fatal(err)
+	}
+	f.write("public_html/wp-load.php", "<?php // load")
+	r, err := f.scanner(os.Getuid()).Scan(context.Background(), Options{User: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Installs) != 1 || r.Installs[0].WPVersion != "" {
+		t.Fatalf("installs: %+v", r.Installs)
+	}
+}

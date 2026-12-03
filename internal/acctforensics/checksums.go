@@ -113,8 +113,10 @@ type InstallChecksums struct {
 	Plugins   []*PluginCheck `json:"plugins"`
 	// PluginsUnverified are the plugins with no published checksums.
 	PluginsUnverified []string `json:"plugins_unverified"`
-	// overCap: plugin directories left over the per-install cap.
+	// overCap: plugins left over the per-install cap.
 	overCap int
+	// pluginsNotReached: the check stopped before the plugins.
+	pluginsNotReached bool
 }
 
 // SetCheck is one file set (core, or a plugin) against its checksums.
@@ -175,6 +177,16 @@ type SetCheck struct {
 	// account controls (a version string that dodges the check, a
 	// symlinked tree); its detail is Unverified.
 	flag string
+	// cut: the check stopped (its budget, the entry limit) before this set
+	// was compared to the end, or before it was fetched at all.
+	cut bool
+}
+
+// incomplete: the set was not compared to the end because the check
+// stopped. With flag, the one rule for medium: whatever the account can
+// do to keep a set from the compare is never info.
+func (sc *SetCheck) incomplete() bool {
+	return sc.cut || (sc.Source != "" && !sc.complete)
 }
 
 // PluginCheck is one plugin directory.
@@ -257,20 +269,20 @@ func (s *Scanner) Checksums(ctx context.Context, opt ChecksumOptions) (*Checksum
 		}
 	}
 	w.phase(start.Add(budget), "time budget spent")
-	before := inner.TruncatedReason
+	mark := len(w.cuts)
 	ck := &checker{w: w, src: s.ChecksumSource, ctx: ctx, rep: rep}
 	for _, in := range installs {
 		ic := &InstallChecksums{Path: in.Path, Plugins: []*PluginCheck{}, PluginsUnverified: []string{}}
 		rep.Installs = append(rep.Installs, ic)
 		if w.stop {
-			ic.Core = &SetCheck{Unverified: "not reached (" + inner.TruncatedReason + ")"}
+			ic.Core = &SetCheck{Unverified: "not reached (" + inner.TruncatedReason + ")", cut: true}
 			continue
 		}
 		ck.install(in, ic, !opt.NoPlugins)
 	}
 	rep.Truncated, rep.TruncatedReason = inner.Truncated, inner.TruncatedReason
 	// What stopped the check itself (discovery's reason leads the report's).
-	rep.checkWhy = strings.TrimPrefix(strings.TrimPrefix(inner.TruncatedReason, before), "; ")
+	rep.checkWhy = strings.Join(w.cuts[mark:], "; ")
 	if rep.checkWhy == "" {
 		rep.checkWhy = inner.TruncatedReason
 	}
@@ -370,8 +382,12 @@ func (c *checker) install(in *Install, ic *InstallChecksums, plugins bool) {
 		c.instDirs = append(c.instDirs, filepath.Join(h, in.rel))
 	}
 	ic.Core = c.core(ifd, in.Path, ic)
-	if plugins && !c.w.stop {
-		c.plugins(ifd, in.Path, ic)
+	if plugins {
+		if c.w.stop {
+			ic.pluginsNotReached = true
+		} else {
+			c.plugins(ifd, in.Path, ic)
+		}
 	}
 	switch sc := ic.Core; {
 	case len(sc.ExtraKnown) == 0:
@@ -433,6 +449,9 @@ func (c *checker) core(ifd int, path string, ic *InstallChecksums) *SetCheck {
 		source = "WordPress " + ic.WPVersion + " en_US (no " + locale + " checksums published)"
 	}
 	if err != nil {
+		if c.budgetCut(err) {
+			return &SetCheck{Unverified: "not reached (" + c.w.rep.TruncatedReason + ")", cut: true}
+		}
 		return &SetCheck{Unverified: "checksums unavailable: " + err.Error()}
 	}
 	if sums == nil {
@@ -545,10 +564,18 @@ func (c *checker) plugins(ifd int, path string, ic *InstallChecksums) {
 		// plugin's slug hides that plugin's files from the compare.
 		why := "a symlink (not followed)"
 		pc := &PluginCheck{Slug: name, SetCheck: SetCheck{Unverified: why}}
-		if slugRe.MatchString(name) && c.src != nil && !c.w.stop && fetched < maxPluginsPerInstall {
+		switch {
+		case !slugRe.MatchString(name) || c.src == nil:
+		case c.w.stop:
+			pc.Unverified, pc.cut = why+", not looked up ("+c.w.rep.TruncatedReason+")", true
+		case fetched >= maxPluginsPerInstall:
+			pc.Unverified = why + ", not looked up (over the per-install cap)"
+			ic.overCap++
+		default:
 			fetched++
 			if known, err := c.known(name); err != nil {
 				pc.Unverified += " (" + err.Error() + ")"
+				pc.cut = c.budgetCut(err)
 			} else if known {
 				pc.Unverified, pc.flag = "a symlink (not followed) named after a wordpress.org plugin: its files not compared", "plugin_not_compared"
 			}
@@ -562,6 +589,7 @@ func (c *checker) plugins(ifd int, path string, ic *InstallChecksums) {
 		if c.w.stop {
 			for _, rest := range dirs[i:] {
 				unverified(rest, "not reached ("+c.w.rep.TruncatedReason+")")
+				ic.Plugins[len(ic.Plugins)-1].cut = true
 			}
 			return
 		}
@@ -569,7 +597,7 @@ func (c *checker) plugins(ifd int, path string, ic *InstallChecksums) {
 			for _, rest := range dirs[i:] {
 				unverified(rest, fmt.Sprintf("over the per-install cap (%d plugins compared)", maxPluginsPerInstall))
 			}
-			ic.overCap = len(dirs) - i
+			ic.overCap += len(dirs) - i
 			return
 		}
 		pc := &PluginCheck{Slug: slug}
@@ -624,6 +652,9 @@ func (c *checker) plugin(ifd int, path string, pc *PluginCheck) bool {
 			unix.Close(dfd)
 			pc.Version = versions[0]
 			pc.Unverified = "checksums unavailable: " + err.Error()
+			if c.budgetCut(err) {
+				pc.Unverified, pc.cut = "not reached ("+c.w.rep.TruncatedReason+")", true
+			}
 			return true
 		}
 		if sums != nil {
@@ -659,6 +690,7 @@ func (c *checker) knownSlug(pc *PluginCheck, why string) {
 	switch {
 	case err != nil:
 		pc.Unverified += " (whether it is a wordpress.org plugin is not known: " + err.Error() + ")"
+		pc.cut = c.budgetCut(err)
 	case known:
 		pc.Unverified, pc.flag = "a wordpress.org plugin, but "+why, "plugin_unknown_version"
 	}
@@ -1136,6 +1168,12 @@ func (c *checker) get(fetch func(context.Context) (map[string][]string, error)) 
 	return m, err
 }
 
+// budgetCut: err came from the check stopping (its budget, a cancel), not
+// from the source.
+func (c *checker) budgetCut(err error) bool {
+	return errors.Is(err, errBudget) || c.w.stop
+}
+
 // failed notes a source error: only a failure to reach the source stops
 // the rest; an HTTP answer or a set that did not parse is that set's alone.
 func (c *checker) failed(err error) {
@@ -1199,7 +1237,7 @@ func addChecksumFindings(rep *ChecksumReport) {
 			if len(c.TreesNotCompared) > 0 {
 				add("medium", "core_tree_not_compared", p, "core tree(s) not compared: %s (a symlinked tree hides its files from this check: look at it)", strings.Join(c.TreesNotCompared, ", "))
 			}
-			if (c.Source != "" && !c.complete) || strings.HasPrefix(c.Unverified, "not reached") {
+			if c.incomplete() {
 				incomplete = append(incomplete, p)
 			}
 			if c.ModifiedCount > 0 {
@@ -1242,15 +1280,18 @@ func addChecksumFindings(rep *ChecksumReport) {
 		}
 		var cut []string
 		for _, pc := range ic.Plugins {
-			if (pc.Source != "" && !pc.complete) || strings.HasPrefix(pc.Unverified, "not reached") {
+			if pc.incomplete() {
 				cut = append(cut, pc.Slug)
 			}
+		}
+		if ic.pluginsNotReached {
+			cut = append(cut, "(every plugin: the check stopped before them)")
 		}
 		if len(cut) > 0 {
 			add("medium", "plugins_incomplete", p, "%d plugin(s) not compared to the end (%s): %s. Files not compared are not clean; what stopped it (a time budget, a crowd of files) can be the account's doing", len(cut), rep.checkWhy, strings.Join(capN(cut, 20), ", "))
 		}
 		if ic.overCap > 0 {
-			add("medium", "plugins_over_cap", p, "%d plugin directories left over the per-install cap of %d compared plugins (listed in plugins_unverified): look at the directory", ic.overCap, maxPluginsPerInstall)
+			add("medium", "plugins_over_cap", p, "%d plugin(s) left over the per-install cap of %d looked up (listed in plugins_unverified): look at the directory", ic.overCap, maxPluginsPerInstall)
 		}
 		if n := len(ic.PluginsUnverified); n > 0 {
 			add("info", "plugins_unverified", p, "%d plugin(s) not compared (each plugin's unverified says why: premium, custom, no checksums for that version, not reached): %s", n, strings.Join(capN(ic.PluginsUnverified, 20), ", "))

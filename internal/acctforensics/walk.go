@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -173,14 +174,21 @@ type walker struct {
 	capped         bool // install limit reached: discovery stops
 	max            int
 	n              int
-	ctx            context.Context
-	seenHt         map[string]bool
-	seenLink       map[string]bool
+	// cuts: every reason truncate was given, in order, each once (the
+	// report's reason dedupes by substring, so a phase's own reason can
+	// hide behind an earlier one).
+	cuts     []string
+	ctx      context.Context
+	seenHt   map[string]bool
+	seenLink map[string]bool
 }
 
 // truncate marks the report cut short; the first reason leads, later
 // different ones are appended.
 func (w *walker) truncate(why string) {
+	if !slices.Contains(w.cuts, why) {
+		w.cuts = append(w.cuts, why)
+	}
 	w.rep.Truncated = true
 	switch {
 	case w.rep.TruncatedReason == "":
@@ -509,7 +517,8 @@ func isInstallDir(fd int) bool {
 		return true
 	}
 	// A real wp-includes: its version.php there, but not a regular file.
-	return unix.Fstatat(fd, "wp-includes/version.php", &st, unix.AT_SYMLINK_NOFOLLOW) == nil
+	_, err := statAt(fd, "wp-includes/version.php")
+	return err == nil
 }
 
 // discover walks the home for directories that hold a WordPress core.
