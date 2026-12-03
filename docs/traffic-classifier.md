@@ -1981,18 +1981,22 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       them: low past its caps, 2 048 per vhost and 50 000 in all),
       `ask_clk`, then the short-window readings
       (`abuse_shadow_vhost_profile_short.go`, over WINDOW, 2 minutes by
-      default): `ua_top` and `net_top` (the busiest UA string's and /24
-      (/48) network's share of all requests), `asn_top=AS<n>:<pct>` and
+      default): `ua_top` (the busiest UA string's share of the logged
+      requests) and `net_top` (the busiest /24 (/48) network's share of all
+      requests), `asn_top=AS<n>:<pct>` and
       `dc_all` (the busiest ASN among the 200 busiest addresses, and the
       datacenter ASNs, as a share of ALL requests counting those addresses
       only, so lower bounds; `dc_all` counts verified crawlers too, unlike
-      Signal H's `dc`; both `-` with no known ASN), `noasset=<pct>/<n>` (of
+      Signal H's `dc`; both `-` with no known ASN), `noasset=<pct>/<n>/<static>` (of
       the clients, `firewall.CountKey`: an IPv6 /64 as one unless a guard
       keeps it per address, with 3+ dynamic requests in Signal
-      C's per-IP maps, the share that fetched no static asset; `-` without
-      those maps, with no such client, or where under 10 % of the vhost's
-      requests are static), `direct` (the share of DYNAMIC requests with no
-      Referer, `-` with none), `head` (HEAD requests over all requests),
+      C's per-IP maps, the share that fetched no static asset, and the
+      vhost's static share of the logged requests: near 0 behind a CDN or
+      with the assets on another host, where everyone reads no asset, so
+      read the share against it; no gate, so a farm's own page-only
+      requests cannot switch the reading off; `-` without those maps or
+      with no such client), `direct` (the share of DYNAMIC requests with no
+      Referer, `-` with none), `head` (HEAD requests over the logged requests),
       `h1` (dynamic requests over HTTP/1.x, of those whose line carried
       the protocol: 100 behind a CDN, so against the vhost's own
       baseline), `h10=<browser>/<all>/<addresses>` (HTTP/1.0 requests with
@@ -2004,8 +2008,10 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       minutes' origin time, the traffic mix's 5-minute buckets, that it
       labels crawler, bot or automation; `-` with no origin time). Every
       short-window field reads `-` when the vhost had no request in the
-      window; under a WAF flood (403s the edge reports outside its access
-      log) `head` and `ua_top` read low. `-` is "not measured", never a zero; none convicts
+      window. The WAF 403s the edge reports outside its access log count
+      in `net_top`, `asn_top` and `dc_all` only; `ua_top`, `head` and
+      `noasset`'s static share are over the logged requests (`-` with
+      none). A share reads 100 only when it is all of them. `-` is "not measured", never a zero; none convicts
       alone (a news site's readers come from a few mobile ASNs, apps send
       no Referer, a returning visitor has the assets cached). `h10` is
       there first because `CHALLENGE_HTTP10` does not fire: its per-IP

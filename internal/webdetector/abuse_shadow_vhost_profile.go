@@ -98,14 +98,11 @@ func (e *Engine) emitAbuseShadowVhostProfile(now time.Time) {
 	if len(rows) == 0 {
 		return
 	}
-	hosts := make([]string, len(rows))
-	for i := range rows {
-		hosts[i] = rows[i].Host
-	}
-	shorts := e.vhostProfileShorts(hosts)
+	// One host at a time: its window is summed, rendered and dropped before
+	// the next (the read lock and the merged maps are per host).
 	for _, row := range rows {
 		vhostProfileLog(e.vhostProfileLine(row.Host, row, now) +
-			e.vhostProfileShortFields(shorts[row.Host], vhostProfileOriginNH(now, row.Host)))
+			e.vhostProfileShortFields(e.vhostProfileShort(row.Host), vhostProfileOriginNH(now, row.Host)))
 	}
 }
 

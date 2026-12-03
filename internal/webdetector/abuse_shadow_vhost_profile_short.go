@@ -13,7 +13,8 @@ import (
 // (WINDOW, 2 minutes by default: the engine's counters, some added for this)
 // and, for origin_nh, from the traffic mix. Log only. Fields, after ask_clk:
 //
-//	ua_top      the busiest UA string's share of all requests, percent
+//	ua_top      the busiest UA string's share of the logged requests (those
+//	            the access log carried, not the injected WAF 403s), percent
 //	net_top     the busiest /24 (IPv6 /48) network's share of all requests
 //	asn_top     AS<n>:<pct>, the busiest ASN among the vhostProfileASNLookups
 //	            busiest addresses, and its requests' share of ALL requests (a
@@ -23,14 +24,16 @@ import (
 //	            the same busiest addresses only (a lower bound), verified
 //	            crawlers INCLUDED, unlike Signal H's dc (compare bot=);
 //	            asn_top and dc_all read "-" with no enricher or no known ASN
-//	noasset     <pct>/<n>: of the n clients (firewall.CountKey: an IPv6 client
+//	noasset     <pct>/<n>/<static>: of the n clients (firewall.CountKey: an IPv6 client
 //	            is its /64 unless a guard keeps it per address) with 3+ dynamic requests in Signal C's per-IP maps
 //	            (server-to-server endpoints left out), the share that fetched
-//	            no static asset; "-" without those maps, with no such client,
-//	            or on a vhost whose static share is under 10 % (the assets
-//	            live elsewhere and everyone reads 0)
+//	            no static asset, and the vhost's static share of the logged
+//	            requests (near 0 behind a CDN or with the assets on another
+//	            host, where everyone reads no asset: read pct against it, no
+//	            gate, so a farm's own pages cannot switch the reading off);
+//	            "-" without those maps or with no such client
 //	direct      the share of DYNAMIC requests with no Referer ("-" with none)
-//	head        the share of HEAD requests in all requests
+//	head        the share of HEAD requests in the logged requests
 //	h1          the share of dynamic requests over HTTP/1.x, of those whose
 //	            log line carried the protocol (h2 is what a browser speaks to
 //	            the edge; behind a CDN every request is HTTP/1.1, so read it
@@ -51,10 +54,12 @@ import (
 //
 // h1 and h10 read "-" when no log line carried the protocol. The WAF 403s the
 // edge reports outside its access log count in the request total and the
-// address maps, not in the method, dynamic, Referer, protocol or UA
-// counts (so head and ua_top read low under a WAF flood, and the static
-// share drops, which can turn noasset to "-"). Every short-window field reads
-// "-" when the vhost has no request in the window. "-" is
+// address maps (so in net_top, asn_top and dc_all), not in the logged
+// requests ua_top, head and noasset's static share are taken over (the
+// method mix), nor in the dynamic, Referer or protocol counts; those read
+// "-" with no logged request. A share rounds to 100 only when it is all of
+// them. Every short-window field reads "-" when the vhost has no request in
+// the window. "-" is
 // "not measured", never a zero. A single reading convicts nothing: a news
 // site's readers come from a few mobile ASNs, an app sends no Referer, a
 // returning visitor has the assets cached. They are read side by side to find
@@ -68,6 +73,7 @@ const (
 type vhostShort struct {
 	req, dyn, dynDirect, dynProto, dynH1 int
 	head, proto, h10Browser, h10All      int
+	logged                               int // the method mix: requests the access log carried
 	h10IPs                               map[string]struct{}
 	static                               int
 	uaTop                                int
@@ -82,73 +88,87 @@ type vhostShort struct {
 // vhostProfileShorts sums the short window of each host.
 func (e *Engine) vhostProfileShorts(hosts []string) map[string]*vhostShort {
 	out := make(map[string]*vhostShort, len(hosts))
-	e.mu.RLock()
-	defer e.mu.RUnlock()
 	for _, host := range hosts {
-		hs := e.hosts[host]
-		if hs == nil || len(hs.buckets) == 0 {
-			continue
+		if v := e.vhostProfileShort(host); v != nil {
+			out[host] = v
 		}
-		v := &vhostShort{ips: map[string]int{}}
-		uas := map[string]int{}
-		// Per minute over the whole window (buckets older than it are
-		// pruned): a vhost quiet for part of it is not read as busy.
-		v.spanSec = e.cfg.Window.Seconds()
-		for i := range hs.buckets {
-			b := &hs.buckets[i]
-			v.req += b.total
-			v.dyn += b.cDyn
-			v.dynDirect += b.cDynDirect
-			v.dynProto += b.cDynProto
-			v.dynH1 += b.cDynH1
-			v.proto += b.cProto
-			v.head += b.cHEAD
-			v.h10Browser += b.cH10Browser
-			v.h10All += b.cH10
-			for ip := range b.ipsH10 {
-				if v.h10IPs == nil {
-					v.h10IPs = map[string]struct{}{}
-				}
-				v.h10IPs[ip] = struct{}{}
-			}
-			v.static += b.staticTotal
-			v.originSec += b.originSec
-			v.upstream = v.upstream || b.upstreamSeen
-			for k, n := range b.uas {
-				uas[k] += n
-			}
-			for ip, n := range b.ips {
-				v.ips[ip] += n
-			}
-			if b.ipsDyn != nil || b.ipsStatic != nil {
-				if v.ipsDyn == nil {
-					v.ipsDyn, v.ipsStatic = map[string]int{}, map[string]int{}
-				}
-				v.shapeOn = true
-				for ip, n := range b.ipsDyn {
-					v.ipsDyn[ip] += n
-				}
-				for ip, n := range b.ipsStatic {
-					v.ipsStatic[ip] += n
-				}
-			}
-		}
-		for _, n := range uas {
-			if n > v.uaTop {
-				v.uaTop = n
-			}
-		}
-		out[host] = v
 	}
 	return out
 }
 
-// vpPct renders n of d as a whole percent, "-" when d is 0.
+// vhostProfileShort sums one host's short window (nil with none), under the
+// engine's read lock for that host only: ingest waits on it.
+func (e *Engine) vhostProfileShort(host string) *vhostShort {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	hs := e.hosts[host]
+	if hs == nil || len(hs.buckets) == 0 {
+		return nil
+	}
+	v := &vhostShort{ips: map[string]int{}}
+	uas := map[string]int{}
+	// Per minute over the whole window (buckets older than it are
+	// pruned): a vhost quiet for part of it is not read as busy.
+	v.spanSec = e.cfg.Window.Seconds()
+	for i := range hs.buckets {
+		b := &hs.buckets[i]
+		v.req += b.total
+		v.dyn += b.cDyn
+		v.dynDirect += b.cDynDirect
+		v.dynProto += b.cDynProto
+		v.dynH1 += b.cDynH1
+		v.proto += b.cProto
+		v.head += b.cHEAD
+		v.logged += b.cGET + b.cPOST + b.cHEAD + b.cOTHER
+		v.h10Browser += b.cH10Browser
+		v.h10All += b.cH10
+		for ip := range b.ipsH10 {
+			if v.h10IPs == nil {
+				v.h10IPs = map[string]struct{}{}
+			}
+			v.h10IPs[ip] = struct{}{}
+		}
+		v.static += b.staticTotal
+		v.originSec += b.originSec
+		v.upstream = v.upstream || b.upstreamSeen
+		for k, n := range b.uas {
+			uas[k] += n
+		}
+		for ip, n := range b.ips {
+			v.ips[ip] += n
+		}
+		if b.ipsDyn != nil || b.ipsStatic != nil {
+			if v.ipsDyn == nil {
+				v.ipsDyn, v.ipsStatic = map[string]int{}, map[string]int{}
+			}
+			v.shapeOn = true
+			for ip, n := range b.ipsDyn {
+				v.ipsDyn[ip] += n
+			}
+			for ip, n := range b.ipsStatic {
+				v.ipsStatic[ip] += n
+			}
+		}
+	}
+	for _, n := range uas {
+		if n > v.uaTop {
+			v.uaTop = n
+		}
+	}
+	return v
+}
+
+// vpPct renders n of d as a whole percent, "-" when d is 0; 100 only when n
+// is all of d (199 of 200 reads 99, not "all of them").
 func vpPct(n, d int) string {
 	if d <= 0 {
 		return "-"
 	}
-	return strconv.Itoa(int(float64(n)*100/float64(d) + 0.5))
+	p := int(float64(n)*100/float64(d) + 0.5)
+	if p >= 100 && n < d {
+		p = 99
+	}
+	return strconv.Itoa(p)
 }
 
 // vpIPN is one address and its requests.
@@ -230,13 +250,13 @@ func (e *Engine) vhostProfileShortFields(v *vhostShort, originNH string) string 
 		}
 	}
 	asnTop, dcAll := vhostProfileASN(list, v.req, lookup)
-	return " ua_top=" + vpPct(v.uaTop, v.req) +
+	return " ua_top=" + vpPct(v.uaTop, v.logged) +
 		" net_top=" + vpPct(netTop, v.req) +
 		" asn_top=" + asnTop +
 		" dc_all=" + dcAll +
 		" noasset=" + v.noasset() +
 		" direct=" + vpPct(v.dynDirect, v.dyn) +
-		" head=" + vpPct(v.head, v.req) +
+		" head=" + vpPct(v.head, v.logged) +
 		" h1=" + vpPct(v.dynH1, v.dynProto) +
 		" h10=" + v.h10Field() +
 		" origin_s=" + v.originS() +
@@ -244,7 +264,7 @@ func (e *Engine) vhostProfileShortFields(v *vhostShort, originNH string) string 
 }
 
 func (v *vhostShort) noasset() string {
-	if !v.shapeOn || v.req <= 0 || float64(v.static) < 0.1*float64(v.req) {
+	if !v.shapeOn {
 		return "-"
 	}
 	dyn, st := map[string]int{}, map[string]int{}
@@ -267,7 +287,7 @@ func (v *vhostShort) noasset() string {
 	if n == 0 {
 		return "-"
 	}
-	return vpPct(none, n) + "/" + strconv.Itoa(n)
+	return vpPct(none, n) + "/" + strconv.Itoa(n) + "/" + vpPct(v.static, v.logged)
 }
 
 func (v *vhostShort) h10Field() string {

@@ -24,7 +24,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **`signal=vhost_profile`: who a vhost's traffic is and what it costs.**
   Each line now also carries, from the short window: the busiest UA's,
   network's and ASN's share, the datacenter-ASN share, the share of busy
-  clients that fetched no static asset (`noasset`), the dynamic requests
+  clients that fetched no static asset, next to the vhost's static share (`noasset`), the dynamic requests
   with no Referer or over HTTP/1.x, HEAD requests, HTTP/1.0 requests (with
   a browser UA, all, and their addresses) and origin seconds per minute;
   and, from the traffic mix's last 10 to 15 minutes, the share of origin
