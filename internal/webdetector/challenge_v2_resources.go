@@ -183,6 +183,7 @@ func (s *ChallengeSolve) observeResources(sig *humanitySignals, now time.Time) {
 		return
 	}
 	restartUnsure := now.Before(pixelSince.Add(pixelUnknownTTL()))
+	s.resCSSSureMiss, s.resSureMissAny = false, false
 	var b [resKinds]byte
 	for i := range resTrackers {
 		// The page saw this kind completed (rsp: a cache, service worker or

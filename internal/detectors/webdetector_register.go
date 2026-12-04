@@ -1059,7 +1059,7 @@ func init() {
 			kvBool(kv, "CHALLENGE_V2_ASK_CLK_SKIP", true),
 		)
 		// Two would_ask members from the readings re-read on 2026-12-04
-		// (default on, each its own kill switch): tz_off, dev_nets_hi.
+		// (default on, each its own kill switch): tz_off, dev_nets_desk.
 		webdet.ConfigureChallengeV2AskMembers(
 			kvBool(kv, "CHALLENGE_V2_ASK_TZ", true),
 			kvBool(kv, "CHALLENGE_V2_ASK_DEVNETS", true),

@@ -171,6 +171,12 @@ func wouldAskTZOff(s *ChallengeSolve) bool {
 // wouldAskDevNetsDesk reports dev_nets >= wouldAskDevNetsMin (or capped) on
 // a positive desktop claim with a dm reading (clusterKeyOf's gate).
 func wouldAskDevNetsDesk(s *ChallengeSolve) bool {
+	// No TLS fingerprint (a request relayed by a trusted proxy, plain HTTP,
+	// an older edge): deviceKey reads "-" for it, so the key is hardware
+	// only, shared by every browser on the node: never fires.
+	if s.TLSFP == "" {
+		return false
+	}
 	if !s.DevNetsKnown || !(s.DevNetsCapped || s.DevNets >= wouldAskDevNetsMin) {
 		return false
 	}

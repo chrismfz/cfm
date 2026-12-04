@@ -1571,7 +1571,9 @@ burn-in and FP triage with no new plumbing and no logrotate change:
     same device reading (`tls_fp` with `hc`, `dm` and `dpr` as reported) in
     the last 10 minutes, this solve included. A
     common hardware profile is shared by many people, so it is a population
-    size, not a verdict. `dev_nets=64+` at the cap of 64 networks per
+    size, not a verdict on its own; since 2026-12-04 it asks (one click, on a
+    suspect vhost) as would_ask's `dev_nets_desk` member at 3+, on a desktop
+    claim with `dm` and a TLS fingerprint only. `dev_nets=64+` at the cap of 64 networks per
     reading; absent without readings, or when the table (65536 networks over
     every reading) is full and this network is not held for the reading.
   - **Retired 2026-12-04** — `ua_lag=N` (the UA's Chrome major behind the

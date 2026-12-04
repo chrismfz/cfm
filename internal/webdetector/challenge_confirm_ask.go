@@ -119,7 +119,10 @@ var (
 	// _DEVNETS. HONEST LIMITS: tz_off fires on a desktop VPN user and on any
 	// browser that reports UTC (Tor, Mullvad, LibreWolf, Firefox's
 	// resistFingerprinting, a UTC Linux or RDP desktop); a phone's mismatch
-	// is left out for roaming tourists, and the summer has not been measured.
+	// is left out for roaming tourists (but an iPad sending iPadOS's default
+	// desktop "Macintosh" UA reads as a desktop and can be asked: one click),
+	// and the summer has not been measured. dev_nets_desk never fires without
+	// a TLS fingerprint (a proxied or plain-HTTP request).
 	// dev_nets_desk reads a population's spread (a common desktop hardware
 	// profile is many people), gated as Signal L gates it.
 	askTZOn      atomic.Bool

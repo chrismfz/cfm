@@ -540,11 +540,13 @@ func TestWouldAskTZAndDevNetsMembers(t *testing.T) {
 		"tz near":                       {ChallengeSolve{TZCC: "near", UA: desk}, ""},
 		"tz mismatch phone":             {ChallengeSolve{TZCC: "mismatch", UA: phone}, ""},
 		"tz utc phone":                  {ChallengeSolve{TZCC: "utc", UA: phone}, "tz_off"},
-		"dev_nets 3 desktop":            {ChallengeSolve{DevNets: 3, DevNetsKnown: true, UA: desk, sig: dmSig}, "dev_nets_desk"},
+		"dev_nets 3 desktop":            {ChallengeSolve{DevNets: 3, DevNetsKnown: true, UA: desk, sig: dmSig, TLSFP: "c28caa00"}, "dev_nets_desk"},
 		"dev_nets 2 desktop":            {ChallengeSolve{DevNets: 2, DevNetsKnown: true, UA: desk, sig: dmSig}, ""},
-		"dev_nets cap":                  {ChallengeSolve{DevNets: 1, DevNetsCapped: true, DevNetsKnown: true, UA: desk, sig: dmSig}, "dev_nets_desk"},
+		"dev_nets cap":                  {ChallengeSolve{DevNets: 1, DevNetsCapped: true, DevNetsKnown: true, UA: desk, sig: dmSig, TLSFP: "c28caa00"}, "dev_nets_desk"},
 		"dev_nets 9 phone":              {ChallengeSolve{DevNets: 9, DevNetsKnown: true, UA: phone, sig: dmSig}, ""},
 		"dev_nets unknown":              {ChallengeSolve{DevNets: 9, UA: desk, sig: dmSig}, ""},
+		"dev_nets linux":                {ChallengeSolve{DevNets: 4, DevNetsKnown: true, UA: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36", sig: dmSig, TLSFP: "c28caa00"}, "dev_nets_desk"},
+		"dev_nets no tls fp (proxied)":  {ChallengeSolve{DevNets: 9, DevNetsKnown: true, UA: desk, sig: dmSig}, ""},
 		"dev_nets no dm":                {ChallengeSolve{DevNets: 9, DevNetsKnown: true, UA: desk}, ""},
 		"dev_nets iPad (Mac UA), no dm": {ChallengeSolve{DevNets: 9, DevNetsKnown: true, UA: ipad}, ""},
 	} {
@@ -581,6 +583,11 @@ func TestWouldAskWeakShadow(t *testing.T) {
 		t.Fatalf("suffix %q", s.ShadowScoreSuffix())
 	}
 	// An unknown '-' is not a sure miss; a load is not a pixel failure.
+	e := ChallengeSolve{Scope: "web", HumanityScored: true, UACH: "engine_lie"}
+	e.observeWouldAsk(nil, true)
+	if e.WouldAskWeak != "ua_ch_lie" {
+		t.Fatalf("engine_lie: %q", e.WouldAskWeak)
+	}
 	u := ChallengeSolve{Scope: "web", HumanityScored: true, PXEnd: "load", Res: "1--", UACH: "match"}
 	u.observeWouldAsk(nil, true)
 	if u.WouldAskWeak != "" {
