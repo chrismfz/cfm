@@ -1858,6 +1858,17 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       (people sharing the fingerprint), and the other 306 never clicked; no
       click came from the farm's shape (progress journal, 2026-12-01). Asking every no-input solve costs most visitors
       a click, so the automatic step must ask only where the signals say so.
+    - Members since 2026-12-04 night (master plan C8, from the re-read of
+      the readings that fed nothing): `tz_off` (`tz_cc=utc` on any claim,
+      `tz_cc=mismatch` on a non-mobile claim: a phone's roaming is
+      home-routed; `CHALLENGE_V2_ASK_TZ`) and `dev_nets_desk` (`dev_nets`
+      3+ on a positive desktop claim with a `dm` reading, Signal L's gate;
+      `CHALLENGE_V2_ASK_DEVNETS`), each default on. `would_ask_weak=`
+      (shadow, after `ask_ctx=`): `px_fail` (`px_end` error or pending),
+      `res_part` (a resource kind surely not fetched from us by this
+      browser key: `0`, or the tracker's sure miss; a person's cache reads
+      the same), `lang_hdr` (mismatch) and `ua_ch_lie` (`ua_ch` mismatch or
+      `engine_lie`); it asks nothing.
     - `re_solve=<n>` (2026-12-04, `challenge_v2_resolve.go`): last
       in the corpus readings of a web solve (the solve line, and the
       would_ask confirm line), the number of clearances from a verify this client

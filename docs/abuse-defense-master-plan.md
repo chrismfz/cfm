@@ -1294,6 +1294,29 @@ everyone.
       split by `re_solve_same` on IPv6 (an address change inside the /64
       re-solves with the cookie kept). People without
       cookies pay one click: accepted.
+- [x] **C8 — The readings that fed nothing, re-read** (operator,
+      2026-12-04 night: "promote what helps, improve what can be, retire
+      the rest"; a small share of people, 1-3 %, is accepted, and what
+      catches more of them gets a smaller weight). Measured on 6 nodes,
+      2026-12-04: people = 458 GR/CY solves with real input and 26 GR/CY
+      clickers of the armed ask; the gain = the 3 369 farm and 1 309 GR/CY
+      no-input passes on suspect vhosts the rule did not ask (progress
+      journal, 2026-12-04 night).
+      - ARMED as would_ask members, each with a kill switch, default on:
+        `tz_off` (`tz_cc` utc on any claim, mismatch on a non-mobile one;
+        `CHALLENGE_V2_ASK_TZ`): +52 % of those farm passes, 3 of the 1 309;
+        `dev_nets_desk` (one device shape from 3+ networks, on a positive
+        desktop claim with a `dm` reading, Signal L's gate;
+        `CHALLENGE_V2_ASK_DEVNETS`): +47 %, 1 of the 1 309. The operator's
+        decision on the fingerprint invariant for this one: it reads a
+        population's spread like `cv_nets_hi`, never one fingerprint, and
+        its actuator is one click on a suspect vhost (D5b).
+      - SHADOW, smaller weight: `would_ask_weak=` (`px_fail`, `res_part` on
+        sure misses only, `lang_hdr`, `ua_ch_lie`); a rule asking when two
+        agree is decided on its read. `px_fail` and `res_part` alone are
+        6-7 % of GR/CY no-input passes.
+      - RETIRED (separate nothing): `pow_khs`, `ua_lag`, `scr_shape`, `cvw`,
+        and `raf` in `sig=`. `dpr` stays (Signal L keys on it).
 - [ ] **V1 — Which unarmed vhosts an automatic challenge should reach**
       (operator, 2026-12-04). Shadow: `signal=vhost_profile` (built), the
       readings of every vhost with 50+ addresses side by side; with the
