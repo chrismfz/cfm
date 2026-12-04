@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.04
+
 ### Added
 - **ChallengeV2: `challenge_ask_missed` history rows.** A client's would_ask
   asks on a vhost still unclicked when the latest one's confirm token
