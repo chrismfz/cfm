@@ -1058,6 +1058,12 @@ func init() {
 			kvBool(kv, "CHALLENGE_V2_ASK_RESOLVE", true),
 			kvBool(kv, "CHALLENGE_V2_ASK_CLK_SKIP", true),
 		)
+		// Two would_ask members from the readings re-read on 2026-12-04
+		// (default on, each its own kill switch): tz_off, dev_nets_desk.
+		webdet.ConfigureChallengeV2AskMembers(
+			kvBool(kv, "CHALLENGE_V2_ASK_TZ", true),
+			kvBool(kv, "CHALLENGE_V2_ASK_DEVNETS", true),
+		)
 		// The confirm fallback for a Rung-1 reject with no certain tell:
 		// off | audience (default: CHALLENGE_V2_CONFIRM_AUDIENCE, never a
 		// datacenter ASN) | all.

@@ -1099,7 +1099,8 @@ entry 2026-11-29):
   farm. Farms are found by pattern and by contradiction: the corpus readings
   (`ua_lag`, `dev_nets`), Signal P (`post_solve`), the consistency readings
   (`ua_ch`, `tz_cc`, `lang_hdr`, `scr` / `scr_shape`, `cvh` / `cv_nets`,
-  `cvw`, `fnt` / `fnt_os`) and S3 (`would_enter_under_attack`). The
+  `cvw`, `fnt` / `fnt_os`) and S3 (`would_enter_under_attack`); `ua_lag`,
+  `scr_shape` and `cvw` were retired on 2026-12-04 (below). The
   confirm step's GR/CY audience stays only as the S4 default, until a
   pattern trigger replaces it. Since 2026-12-01 an operator's `attack on` asks everyone
   with no input, the audience too; the audience stays only for the
@@ -1294,6 +1295,29 @@ everyone.
       split by `re_solve_same` on IPv6 (an address change inside the /64
       re-solves with the cookie kept). People without
       cookies pay one click: accepted.
+- [x] **C8 — The readings that fed nothing, re-read** (operator,
+      2026-12-04 night: "promote what helps, improve what can be, retire
+      the rest"; a small share of people, 1-3 %, is accepted, and what
+      catches more of them gets a smaller weight). Measured on 6 nodes,
+      2026-12-04: people = 458 GR/CY solves with real input and 26 GR/CY
+      clickers of the armed ask; the gain = the 3 369 farm and 1 309 GR/CY
+      no-input passes on suspect vhosts the rule did not ask (progress
+      journal, 2026-12-04 night).
+      - ARMED as would_ask members, each with a kill switch, default on:
+        `tz_off` (`tz_cc` utc on any claim, mismatch on a non-mobile one;
+        `CHALLENGE_V2_ASK_TZ`): +52 % of those farm passes, 3 of the 1 309;
+        `dev_nets_desk` (one device shape from 3+ networks, on a positive
+        desktop claim with a `dm` reading, Signal L's gate;
+        `CHALLENGE_V2_ASK_DEVNETS`): +47 %, 1 of the 1 309. The operator's
+        decision on the fingerprint invariant for this one: it reads a
+        population's spread like `cv_nets_hi`, never one fingerprint, and
+        its actuator is one click on a suspect vhost (D5b).
+      - SHADOW, smaller weight: `would_ask_weak=` (`px_fail`, `res_part` on
+        sure misses only, `lang_hdr`, `ua_ch_lie`); a rule asking when two
+        agree is decided on its read. `px_fail` and `res_part` alone are
+        6-7 % of GR/CY no-input passes.
+      - RETIRED (separate nothing): `pow_khs`, `ua_lag`, `scr_shape`, `cvw`,
+        and `raf` in `sig=`. `dpr` stays (Signal L keys on it).
 - [ ] **V1 — Which unarmed vhosts an automatic challenge should reach**
       (operator, 2026-12-04). Shadow: `signal=vhost_profile` (built), the
       readings of every vhost with 50+ addresses side by side; with the
@@ -1387,6 +1411,17 @@ blocklist (AbuseIPDB's model, fed only by our nodes). Design:
   (`voices` / `voices_os`) and the PoW's apparent rate (`pow_khs`).
   Media-device counts were rejected: an RDP / VDI / VirtualBox desktop
   reports none, like a farm.
+  **Retired (2026-12-04), after a 6-node fleet read** (458 Greek solves
+  with real input, 26 Greek clickers, ~38 900 farm solves; the §9 fleet
+  check done): `pow_khs` (medians overlap: people 25-40, farms 27-66
+  kH/s), `ua_lag` (on 1 of 8 nodes only, its sample needing 50 real-input
+  Chrome solves since a daemon start; there 11 % of people and 11 % of
+  farms at >= 4), `scr_shape` (`avail_eq` on 4.6 % of people; the
+  desktop-only variant on 16 farm vs 7 Greek no-input passes), `cvw` (the
+  farm's value is its environment, a population value, not a tell) and
+  `raf` in `sig=` (people and farms overlap). The page no longer measures
+  `cvw` or `raf`; `scr`, `cvh` / `cv_nets`, `dm` / `dpr` and `UAMajor`
+  (for `ua_ch`) stay.
 - **Rules on single TLS fingerprints** (the `c2e09593` conjunction, DHE +
   X448, AES-order splits). The fingerprint policy is the lever, and DHE is
   already undermined by middleboxes (`docs/traffic-classifier.md`).

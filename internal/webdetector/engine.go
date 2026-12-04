@@ -1190,7 +1190,7 @@ func (e *Engine) RecordChallengeV2Reject(s ChallengeSolve) {
 //	sig          the readings as reported, same numbers and rounding as
 //	             the solve line's sig= field
 //
-// dm/dpr/raf, ut/co/st/dj/mj/pd, hid and rf (the software-renderer family,
+// dm/dpr, ut/co/st/dj/mj/pd, hid and rf (the software-renderer family,
 // the one string-valued reading) are scored by nothing — corpus, so a future tell can be
 // written from measured distributions instead of from memory; hc feeds the
 // mobile_hw_lie / mac_hw_lie tells written that way; ptr/tch/key additionally
