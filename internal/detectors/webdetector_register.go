@@ -1050,6 +1050,14 @@ func init() {
 		// at least one would_ask member); default on (operator, 2026-12-03),
 		// 0 per node turns it back to the would_ask line only.
 		webdet.ConfigureChallengeV2ConfirmAsk(kvBool(kv, "CHALLENGE_V2_CONFIRM_ASK", true))
+		// Its three widenings (2026-12-04, default on, each its own kill
+		// switch): key-only solves asked (C2), re_solve as a member that asks
+		// (C7), no ask where the asks are clicked (C6).
+		webdet.ConfigureChallengeV2AskRules(
+			kvBool(kv, "CHALLENGE_V2_ASK_KEY", true),
+			kvBool(kv, "CHALLENGE_V2_ASK_RESOLVE", true),
+			kvBool(kv, "CHALLENGE_V2_ASK_CLK_SKIP", true),
+		)
 		// The confirm fallback for a Rung-1 reject with no certain tell:
 		// off | audience (default: CHALLENGE_V2_CONFIRM_AUDIENCE, never a
 		// datacenter ASN) | all.

@@ -221,6 +221,13 @@ type bucketSW struct {
 	// only humans would see the challenge it set off. Everything else keeps
 	// reading ips.
 	ipsExempt map[string]int
+	// exemptReq / exemptBot (P3 shadow, docs/vhost-auto-arm.md): of the
+	// requests counted in ipsExempt, all of them and those with a bot UA
+	// (isBotUA, main ingest only: the uas map is filled there), so the bot
+	// ratio can be read with the exempt crawlers left out (bot_nc /
+	// score_nc). Read by nothing that decides.
+	exemptReq int
+	exemptBot int
 
 	// ipsDyn counts DYNAMIC requests per IP only — static assets (css/js/img/
 	// fonts, isStaticAssetPath) excluded. Signal C (abuse_shadow rate outlier)
@@ -1813,6 +1820,7 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	// Before the engine lock: the matcher reads the bridge's own caches.
 	exempt := rec.IP != "" && e.cfg.ChallengeSuspiciousUniqIPExempt &&
 		e.nginxBridge.vhostChallengeExemptClient(rec.IP, host, rec.UA, rec.Bypass, time.Now())
+	exemptBotUA := exempt && isBotUA(rec.UA) // P3 shadow, outside the lock
 
 	t := tsToTime(rec.TS)
 	e.mu.Lock()
@@ -1921,6 +1929,10 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 				b.ipsExempt = make(map[string]int)
 			}
 			b.ipsExempt[rec.IP]++
+			b.exemptReq++
+			if exemptBotUA {
+				b.exemptBot++
+			}
 		}
 
 		// Dynamic-only mirror for Signal C — maintained ONLY when the shadow
@@ -2587,6 +2599,7 @@ func (e *Engine) snapshotMiniLocked(now time.Time) map[string]MiniMetrics {
 		uaCounts := map[string]int{}
 		pathsUnion := map[string]struct{}{}
 		var cGET, cPOST, cHEAD, cOTHER int
+		var exemptReq, exemptBot int
 
 		first := hs.buckets[0].from
 		last := hs.buckets[len(hs.buckets)-1].to
@@ -2621,6 +2634,8 @@ func (e *Engine) snapshotMiniLocked(now time.Time) map[string]MiniMetrics {
 			for ip, n := range b.ipsExempt {
 				exemptCounts[ip] += n
 			}
+			exemptReq += b.exemptReq
+			exemptBot += b.exemptBot
 			for ua, n := range b.uas {
 				uaCounts[ua] += n
 			}
@@ -2703,6 +2718,8 @@ func (e *Engine) snapshotMiniLocked(now time.Time) map[string]MiniMetrics {
 		if tot > 0 {
 			m.BotRatio = float64(botHits) / float64(tot)
 		}
+		m.BotRatioNC = botRatioNoExempt(botHits, tot, exemptBot, exemptReq)
+		m.ExemptFrac = float64(exemptReq) / float64(tot)
 
 		// Path diversity
 		uniquePaths := len(pathsUnion)
@@ -4002,6 +4019,7 @@ func (e *Engine) InjectObserved(ip, host, uri, method string, status int, reason
 			b.ipsExempt = make(map[string]int)
 		}
 		b.ipsExempt[ip]++
+		b.exemptReq++
 	}
 	// Dynamic-only mirror for Signal C (a 403 is a dynamic response; static
 	// assets almost never 403, but gate anyway for parity with the main ingest).

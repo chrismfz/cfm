@@ -1,6 +1,7 @@
 package webdetector
 
 import (
+	"net/netip"
 	"strconv"
 	"sync"
 	"time"
@@ -8,10 +9,13 @@ import (
 	"cfm/internal/firewall"
 )
 
-// ask_clk (2026-12-03 night, SHADOW): how many of a vhost's recent would_ask
+// ask_clk (2026-12-03 night): how many of a vhost's recent would_ask
 // asks were clicked, written on each would_ask confirm line as
 // ask_clk=<pct>/<n>, and would_skip_clk=1 when the share is at or over
-// askClkSkipPct with at least askClkMinN settled asks. It decides nothing.
+// askClkSkipPct with at least askClkMinN settled asks and the clicks from
+// askClkMinNets networks. Since 2026-12-04 that skip is armed (C6,
+// CHALLENGE_V2_ASK_CLK_SKIP, challenge_confirm_ask.go): the solve clears with
+// ask_skip=clk instead of being asked.
 //
 // Why: the first armed hours (progress journal, 2026-12-03 evening) showed
 // the click itself separating people from the farm with no fingerprint and no
@@ -21,9 +25,9 @@ import (
 // (whatever reading caused it), once a read shows where the threshold falls.
 // Honest limits: a farm that learns to click raises its vhost's share too,
 // and then passes anyway (the click's shape, v2_clk, is the reading); and
-// under an ARMED skip its clicking clients would buy its non-clickers a
-// pass (1 clicker per 3 others crosses 20 %), so a rule armed from this
-// must weigh more than the raw share (the clickers' networks, v2_clk).
+// under the armed skip its clicking clients buy its non-clickers a pass
+// (1 clicker per 3 others crosses 20 %): the skip weighs the clickers'
+// networks (askClkMinNets) and accepts the rest as an honest limit.
 // The share is per client and vhost over 30 minutes, not per ask.
 //
 // An ask counts once per client (firewall.CountKey) and vhost, from its
@@ -43,9 +47,15 @@ import (
 // ~35 minutes in all. Package-level like confirmAsked: a config
 // reload keeps the 30-minute ledger.
 const (
-	askClkWindow     = 30 * time.Minute
-	askClkMinN       = 20
-	askClkSkipPct    = 20
+	askClkWindow  = 30 * time.Minute
+	askClkMinN    = 20
+	askClkSkipPct = 20
+	// askClkMinNets: the skip (C6) also needs the clicks to come from at
+	// least this many wide networks (askClkNet: IPv4 /16, IPv6 /32), so a
+	// farm cannot buy it with a few clicks from one pool, nor with a
+	// residential pool's one address per /24 or a tunnel broker's /48s
+	// (master plan C6's care).
+	askClkMinNets    = 5
 	askClkMaxPerHost = 2048
 	askClkMaxTotal   = 50000
 )
@@ -178,6 +188,43 @@ func (l *askClkLedger) share(host string, now time.Time) (pct, n int) {
 	return c * 100 / n, n
 }
 
+// askClkNet is the network a click counts for (askClkMinNets): IPv4 /16,
+// IPv6 /32, "" for an unparsable address.
+func askClkNet(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ""
+	}
+	a = a.Unmap()
+	bits := 16
+	if a.Is6() {
+		bits = 32
+	}
+	p, err := a.Prefix(bits)
+	if err != nil {
+		return ""
+	}
+	return p.String()
+}
+
+// clickNets counts the distinct networks (askClkNet) of the settled,
+// clicked asks of host in the window.
+func (l *askClkLedger) clickNets(host string, now time.Time) int {
+	host = normalizeHost(host)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	nets := map[string]struct{}{}
+	for _, e := range l.hosts[host] {
+		if age := now.Sub(e.at); age < confirmTokenTTL || age >= askClkWindow || !e.clicked {
+			continue
+		}
+		if n := askClkNet(e.ip); n != "" {
+			nets[n] = struct{}{}
+		}
+	}
+	return len(nets)
+}
+
 func (l *askClkLedger) sweepHostLocked(host string, m map[string]askClkEntry, now time.Time) {
 	for k, e := range m {
 		if now.Sub(e.at) >= askClkWindow {
@@ -218,16 +265,32 @@ func (l *askClkLedger) reset() {
 	l.mu.Unlock()
 }
 
-// askClkSuffix renders " ask_clk=<pct>/<n>[ would_skip_clk=1]" for the
-// vhost, "" with no settled ask yet.
-func askClkSuffix(host string, now time.Time) string {
-	pct, n := askClicks.share(host, now)
-	if n == 0 {
+// askSkipClk is the ask_skip= value of a solve the ask_clk skip cleared.
+const askSkipClk = "clk"
+
+// AskSkipSuffix renders " ask_skip=clk ask_clk=<pct>/<n> would_skip_clk=1"
+// on a solve the C6 skip cleared, "" otherwise.
+func (s ChallengeSolve) AskSkipSuffix() string {
+	if s.AskSkip == "" {
 		return ""
 	}
+	return " ask_skip=" + s.AskSkip
+}
+
+// askClkSuffix renders " ask_clk=<pct>/<n>[ would_skip_clk=1]" for the
+// vhost, "" with no settled ask yet, and reports whether the share is at the
+// skip (whatever CHALLENGE_V2_ASK_CLK_SKIP says: the caller arms it): at
+// least askClkMinN settled asks, askClkSkipPct % clicked, and the clicks from
+// at least askClkMinNets networks.
+func askClkSuffix(host string, now time.Time) (string, bool) {
+	pct, n := askClicks.share(host, now)
+	if n == 0 {
+		return "", false
+	}
 	out := " ask_clk=" + strconv.Itoa(pct) + "/" + strconv.Itoa(n)
-	if n >= askClkMinN && pct >= askClkSkipPct {
+	skip := n >= askClkMinN && pct >= askClkSkipPct && askClicks.clickNets(host, now) >= askClkMinNets
+	if skip {
 		out += " would_skip_clk=1"
 	}
-	return out
+	return out, skip
 }

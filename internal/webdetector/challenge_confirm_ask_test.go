@@ -1,7 +1,9 @@
 package webdetector
 
 import (
+	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -44,6 +46,181 @@ func TestConfirmAskRequired(t *testing.T) {
 	ConfigureChallengeV2ConfirmAsk(false)
 	if confirmAskRequired(base) {
 		t.Fatal("off: asked")
+	}
+}
+
+// C2 and C7 (2026-12-04): a key-only solve is asked, and re_solve asks as a
+// member, each only with its own switch on.
+func TestConfirmAskRequired_KeyAndReSolve(t *testing.T) {
+	ConfigureChallengeV2ConfirmAsk(true)
+	t.Cleanup(func() { ConfigureChallengeV2ConfirmAsk(false); ConfigureChallengeV2AskRules(false, false, false) })
+	key := ChallengeSolve{Scope: "web", WouldAsk: "hw", AskCtx: "auto", WouldAskKeyOnly: true}
+	rs := ChallengeSolve{Scope: "web", WouldAsk: "re_solve", AskCtx: "farm"}
+	rsAnd := ChallengeSolve{Scope: "web", WouldAsk: "re_solve+hs_mid", AskCtx: "farm"}
+
+	ConfigureChallengeV2AskRules(false, false, false)
+	if confirmAskRequired(key) || confirmAskRequired(rs) {
+		t.Fatal("switches off: asked")
+	}
+	if !confirmAskRequired(rsAnd) {
+		t.Fatal("another member asks whatever re_solve's switch says")
+	}
+	ConfigureChallengeV2AskRules(true, false, false)
+	if !confirmAskRequired(key) || confirmAskRequired(rs) {
+		t.Fatal("ASK_KEY on: the key-only solve must be asked, re_solve alone not")
+	}
+	ConfigureChallengeV2AskRules(false, true, false)
+	if confirmAskRequired(key) || !confirmAskRequired(rs) {
+		t.Fatal("ASK_RESOLVE on: re_solve alone must ask, the key-only solve not")
+	}
+	// The vhost must still be suspect.
+	if confirmAskRequired(ChallengeSolve{Scope: "web", WouldAsk: "re_solve", AskCtx: "orph+dc"}) {
+		t.Fatal("re_solve asked on a vhost that is not suspect")
+	}
+	ConfigureChallengeV2ConfirmAsk(false)
+	if confirmAskRequired(rs) || confirmAskRequired(key) {
+		t.Fatal("CONFIRM_ASK off: asked")
+	}
+}
+
+func TestWouldAskReSolveMember(t *testing.T) {
+	for name, c := range map[string]struct {
+		s    ChallengeSolve
+		want bool
+	}{
+		"v4 one":            {ChallengeSolve{ReSolve: 1}, false},
+		"v4 two":            {ChallengeSolve{ReSolve: 2}, true},
+		"v4 many":           {ChallengeSolve{ReSolve: 7}, true},
+		"v6 two, same addr": {ChallengeSolve{ReSolve: 2, ReSolveSame: 2, ReSolveV6: true}, true},
+		"v6 /64 rotation":   {ChallengeSolve{ReSolve: 5, ReSolveSame: 1, ReSolveV6: true}, false},
+	} {
+		if got := wouldAskReSolve(&c.s); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+	found := false
+	for _, m := range wouldAskMembers {
+		found = found || m.name == wouldAskReSolveMember
+	}
+	if !found {
+		t.Fatal("re_solve is not a would_ask member")
+	}
+}
+
+// C6 (CHALLENGE_V2_ASK_CLK_SKIP): on a vhost whose asks are clicked, the
+// solve the rule would ask clears instead, with ask_skip=clk on its line;
+// with the switch off it is asked.
+func TestVerify_AskClkSkipClears(t *testing.T) {
+	base, capt := startVerifyServer(t)
+	setSolveEnricher(t, func(ip string) enrich.Result {
+		return enrich.Result{Country: "Greece", CountryISO: "GR", ASN: 6799, ASNName: "OTEnet S.A."}
+	})
+	resetResourcesForTest()
+	t.Cleanup(resetResourcesForTest)
+	ResetSolverFarmMarks()
+	ResetDCFracShadowMarks()
+	askClicks.reset()
+	reSolves.reset()
+	t.Cleanup(func() { askClicks.reset(); reSolves.reset() })
+	const host = "clk.example.gr"
+	now := time.Now()
+	for _, c := range []string{"a", "b", "c"} {
+		refJoinHosts.note(host, c, now)
+	}
+	// 30 settled asks, 12 clicked (40 %).
+	t0 := now.Add(-(confirmTokenTTL + time.Minute))
+	for i := 0; i < 30; i++ {
+		ip := strconv.Itoa(11+i) + ".51.100.7"
+		askClicks.noteAsk(host, ip, t0)
+		if i < 12 {
+			askClicks.noteClick(host, ip, t0.Add(time.Second))
+		}
+	}
+	ConfigureChallengeV2ConfirmAsk(true)
+	ConfigureChallengeV2AskRules(false, false, true)
+	t.Cleanup(func() { ConfigureChallengeV2ConfirmAsk(false); ConfigureChallengeV2AskRules(false, false, false) })
+	body := `{"v":1,"wd":false,"ptr":0,"tch":0,"key":0,"mv":0,"hc":8,"dm":32,"ow":1440,"oh":900}`
+
+	post := verifyPoster(t, base, "203.0.113.130", host, confirmUA, time.Now().UTC())
+	if resp := post(body, nil); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("skip on: status %d, want 303", resp.StatusCode)
+	}
+	if solved, _ := capt.counts(); solved != 1 {
+		t.Fatalf("skip on: %d solves published, want 1", solved)
+	}
+	if capt.solved[0].WouldAsk == "" ||
+		capt.solved[0].AskSkip != "clk ask_clk=40/30 would_skip_clk=1" ||
+		!strings.HasSuffix(capt.solved[0].CorpusSuffix(), " ask_skip=clk ask_clk=40/30 would_skip_clk=1") {
+		t.Fatalf("skipped solve: would_ask %q ask_skip %q", capt.solved[0].WouldAsk, capt.solved[0].AskSkip)
+	}
+	// A skipped solve is no ask: the ledger did not grow.
+	if _, n := askClicks.share(host, time.Now().Add(confirmTokenTTL+time.Second)); n != 30 {
+		t.Fatalf("ledger after a skip: %d asks", n)
+	}
+
+	ConfigureChallengeV2AskRules(false, false, false)
+	var (
+		wmu      sync.Mutex
+		withheld []ChallengeSolve
+	)
+	SubscribeChallengeWithheldEvents(func(s ChallengeSolve) { wmu.Lock(); withheld = append(withheld, s); wmu.Unlock() })
+	withheldOnce.resetForTest()
+	confirmAsked.resetForTest()
+	t.Cleanup(func() {
+		ResetChallengeSolveSubscribers()
+		withheldOnce.resetForTest()
+		confirmAsked.resetForTest()
+	})
+	post = verifyPoster(t, base, "203.0.113.131", host, confirmUA, time.Now().UTC())
+	if resp := post(body, nil); resp.StatusCode != http.StatusForbidden || resp.Header.Get(confirmHeader) == "" {
+		t.Fatalf("skip off: status %d, want 403 + a token", resp.StatusCode)
+	}
+	// The ask's confirm line carries the share (and the would-skip flag).
+	wmu.Lock()
+	defer wmu.Unlock()
+	if len(withheld) != 1 {
+		t.Fatalf("asked solve: %d withheld, want 1", len(withheld))
+	}
+	if withheld[0].AskClk != " ask_clk=40/30 would_skip_clk=1" ||
+		!strings.Contains(withheld[0].ConfirmLine(), " confirm=would_ask ask_clk=40/30 would_skip_clk=1") {
+		t.Fatalf("asked solve: ask_clk %q", withheld[0].AskClk)
+	}
+}
+
+// A verified good bot is never asked by the would_ask rule.
+func TestVerify_ConfirmAskSkipsAVerifiedGoodBot(t *testing.T) {
+	base, capt := startVerifyServer(t)
+	setSolveEnricher(t, func(ip string) enrich.Result {
+		return enrich.Result{CountryISO: "US", ASN: 15169, ASNName: "Google LLC", PTR: "crawl-66-249-66-1.googlebot.com"}
+	})
+	resetResourcesForTest()
+	t.Cleanup(resetResourcesForTest)
+	ResetSolverFarmMarks()
+	ResetDCFracShadowMarks()
+	const ip, host = "66.249.66.1", "botask.example.gr"
+	now := time.Now()
+	for _, c := range []string{"a", "b", "c"} {
+		refJoinHosts.note(host, c, now)
+	}
+	ConfigureChallengeV2ConfirmAsk(true)
+	t.Cleanup(func() { ConfigureChallengeV2ConfirmAsk(false) })
+	body := `{"v":1,"wd":false,"ptr":0,"tch":0,"key":0,"mv":0,"hc":8,"dm":32,"ow":1440,"oh":900}`
+	// Unverified: asked.
+	if resp := verifyPoster(t, base, "203.0.113.150", host, confirmUA, time.Now().UTC())(body, nil); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("not a bot: status %d, want 403 (asked)", resp.StatusCode)
+	}
+	SetChallengeV2GoodBot(func(_ context.Context, gip, _ string) (string, string) {
+		if gip == ip {
+			return "googlebot", ""
+		}
+		return "", ""
+	})
+	t.Cleanup(func() { SetChallengeV2GoodBot(nil) })
+	if resp := verifyPoster(t, base, ip, host, confirmUA, time.Now().UTC())(body, nil); resp.StatusCode != http.StatusSeeOther || resp.Header.Get(confirmHeader) != "" {
+		t.Fatalf("verified good bot: status %d, want 303 with no confirm", resp.StatusCode)
+	}
+	if solved, _ := capt.counts(); solved != 1 || capt.solved[0].WouldAsk == "" {
+		t.Fatalf("good bot: %d solves", solved)
 	}
 }
 
@@ -293,5 +470,54 @@ func TestConfirmAskEchoedKeyedOnThePoW(t *testing.T) {
 	SubscribeChallengeWithheldEvents(func(ChallengeSolve) {})
 	if !publishChallengeWithheldEvent(s) || publishChallengeWithheldEvent(s) {
 		t.Fatal("delivered once, then the hourly dedup")
+	}
+}
+
+// C2: a key-only solve is asked, and its re-post must carry the button's
+// click: the same key event the ask already saw does not pass it.
+func TestVerify_AskKeyOnlyNeedsTheClick(t *testing.T) {
+	base, capt := startVerifyServer(t)
+	setSolveEnricher(t, func(ip string) enrich.Result {
+		return enrich.Result{Country: "Greece", CountryISO: "GR", ASN: 6799, ASNName: "OTEnet S.A."}
+	})
+	resetResourcesForTest()
+	t.Cleanup(resetResourcesForTest)
+	ResetSolverFarmMarks()
+	ResetDCFracShadowMarks()
+	askClicks.reset()
+	t.Cleanup(askClicks.reset)
+	const ip, host = "203.0.113.140", "key.example.gr"
+	now := time.Now()
+	for _, c := range []string{"a", "b", "c"} {
+		refJoinHosts.note(host, c, now)
+	}
+	ConfigureChallengeV2ConfirmAsk(true)
+	ConfigureChallengeV2AskRules(true, false, false)
+	t.Cleanup(func() { ConfigureChallengeV2ConfirmAsk(false); ConfigureChallengeV2AskRules(false, false, false) })
+	body := `{"v":1,"wd":false,"ptr":0,"tch":0,"key":1,"mv":0,"hc":8,"dm":32,"ow":1440,"oh":900}`
+
+	post := verifyPoster(t, base, ip, host, confirmUA, time.Now().UTC())
+	resp := post(body, nil)
+	tok := resp.Header.Get(confirmHeader)
+	if resp.StatusCode != http.StatusForbidden || tok == "" {
+		t.Fatalf("key-only under ASK_KEY: status=%d token=%q, want 403 + a token", resp.StatusCode, tok)
+	}
+	// The token and the same key event, no click: asked again, same token.
+	if resp := post(body, map[string]string{confirmHeader: tok}); resp.StatusCode != http.StatusForbidden || resp.Header.Get(confirmHeader) != tok {
+		t.Fatalf("key-only re-post without the click: %d", resp.StatusCode)
+	}
+	if solved, _ := capt.counts(); solved != 0 {
+		t.Fatal("a key-only re-post without the click cleared")
+	}
+	// The click passes.
+	if resp := post(body, map[string]string{confirmHeader: tok, clickHeader: "1"}); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("click: status %d, want 303", resp.StatusCode)
+	}
+
+	// ASK_KEY off: the key-only solve is not asked (as before C2).
+	ConfigureChallengeV2AskRules(false, false, false)
+	post = verifyPoster(t, base, "203.0.113.141", host, confirmUA, time.Now().UTC())
+	if resp := post(body, nil); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("ASK_KEY off: status %d, want 303", resp.StatusCode)
 	}
 }

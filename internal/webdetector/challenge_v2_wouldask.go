@@ -44,10 +44,10 @@ import (
 //     (confirmGoodBot at the ask; a waived crawler is out anyway). A read
 //     can see an unverified crawler PTR on these lines.
 //   - a KEY-ONLY solve (key events, no pointer or touch: confirmKeyOnly)
-//     is read like a no-input one and marked would_ask_in=key; it is never
-//     asked by the rule (one key event is how the c28caa00 farm got past
-//     the confirm step on 2026-11-28, and its people's cost is unmeasured),
-//     so a read sees the evasion before anything is armed on it.
+//     is read like a no-input one and marked would_ask_in=key (one key event
+//     is how the c28caa00 farm got past the confirm step on 2026-11-28);
+//     since 2026-12-04 it is asked like one (C2, CHALLENGE_V2_ASK_KEY:
+//     challenge_confirm_ask.go).
 //
 // Blind spot: where the confirm step already asks (an operator's `attack
 // on`, the automatic entry outside the audience), every no-input pass is a
@@ -102,6 +102,30 @@ var wouldAskMembers = []struct {
 		return s.HumanityScored && !s.HumanityNoPayload && s.HumanityScore >= 1 && s.HumanityScore < fail &&
 			!(uaClaimsMobile(s.UA) && zeroWindowOnlyTells(s.HumanityTells))
 	}},
+	// re_solve (C7): the third clearance of this client on the vhost within
+	// 10 minutes (wouldAskReSolve). Asks only with CHALLENGE_V2_ASK_RESOLVE
+	// on (askMembersQualify); off, it is a reading on the line.
+	{wouldAskReSolveMember, wouldAskReSolve},
+}
+
+const (
+	wouldAskReSolveMember = "re_solve"
+	// wouldAskReSolveMin: two clearances already on the vhost in
+	// reSolveWindow, so this verify would be the third.
+	wouldAskReSolveMin = 2
+)
+
+// wouldAskReSolve reports re_solve >= wouldAskReSolveMin. For an IPv6
+// client it counts only the clearances to this exact address
+// (re_solve_same): the cookie is bound to the address while the count is per
+// /64, so a browser whose address changed inside its /64 re-solves with its
+// cookie kept.
+func wouldAskReSolve(s *ChallengeSolve) bool {
+	n := s.ReSolve
+	if s.ReSolveV6 {
+		n = s.ReSolveSame
+	}
+	return n >= wouldAskReSolveMin
 }
 
 // resCSSAway reports res= with the stylesheet unknown and the image or the

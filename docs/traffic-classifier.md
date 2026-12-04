@@ -1836,8 +1836,11 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       waived or confirmed solve (until 2026-12-03 also a crawler-looking
       PTR, which anyone can set: now only a verified crawler is exempt, at
       the ask). A key-only solve (key events, no pointer or touch) is read
-      since 2026-12-03 and marked `would_ask_in=key`, never asked: one key
-      event is how the farm passed the confirm step on 2026-11-28. Armed, the
+      since 2026-12-03 and marked `would_ask_in=key`; since 2026-12-04 it is
+      asked like a no-input one (`CHALLENGE_V2_ASK_KEY`, default on: 395 of
+      402 such lines in 24 h were the farm), and its re-post then needs the
+      button's click: one key event is how the farm passed the confirm step
+      on 2026-11-28. Armed, the
       solve gets the confirm step's button instead of clearance
       (`result=v2_confirm confirm=would_ask`, then `ask_clk=`, then the corpus readings; a
       verified good bot is never asked; the asked solve goes to the withheld
@@ -1855,7 +1858,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       (people sharing the fingerprint), and the other 306 never clicked; no
       click came from the farm's shape (progress journal, 2026-12-01). Asking every no-input solve costs most visitors
       a click, so the automatic step must ask only where the signals say so.
-    - `re_solve=<n>` (2026-12-04, `challenge_v2_resolve.go`, SHADOW): last
+    - `re_solve=<n>` (2026-12-04, `challenge_v2_resolve.go`): last
       in the corpus readings of a web solve (the solve line, and the
       would_ask confirm line), the number of clearances from a verify this client
       (`firewall.CountKey`) already got on the same vhost in the last 10
@@ -1873,24 +1876,28 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       Why: vagoneto.gr's DigitalOcean farm passed 31 times on 2026-12-03
       night from ~10 addresses, 3–5 solves each, with no `would_ask` member
       (`dm` 16, `hs` 0, `res=111`). `challenge_cookie_discard` reads the
-      same node-wide with a ban-grade bar (8 in 10 minutes); the proposal
-      is the third solve (`re_solve >= 2`) as a `would_ask` member once a
-      read shows its cost (people without cookies pay a click: accepted).
+      same node-wide with a ban-grade bar (8 in 10 minutes). Since
+      2026-12-04 the third solve (`re_solve >= 2`; on IPv6 the same address
+      only) is the `would_ask` member `re_solve`, which asks with
+      `CHALLENGE_V2_ASK_RESOLVE` on (default; the 24 h read: one GR client a
+      day; people without cookies pay a click: accepted).
       Bounded: 2 048 clients per vhost, 50 000 in all, 16 clearances per client.
     - `ask_clk=<pct>/<n>` and `would_skip_clk=1` (2026-12-03 night,
-      `challenge_confirm_ask_clk.go`, SHADOW): on a `confirm=would_ask`
+      `challenge_confirm_ask_clk.go`): on a `confirm=would_ask`
       line, right after `confirm=would_ask`, the clicked share of the
       vhost's would_ask asks of the last 30 minutes (one per client,
-      `firewall.CountKey`; an ask counts once its confirm token expired), and the skip flag at 20 % or more of at least 20.
+      `firewall.CountKey`; an ask counts once its confirm token expired), and the skip flag at 20 % or more of at least 20, the clicks from 5+ networks (IPv4 /16, IPv6 /32).
       Why: the first armed hours had e-nautilia.gr's readers clicking 42 %
       of 3 612 asks and the farm's desktop solves elsewhere 3 of ~590; the
       click separates people from the farm with no fingerprint and no
-      country. A later rule may stop asking on a vhost whose asks are
-      clicked, whatever reading caused them. A farm that learns to click
-      raises the share too, and then passes anyway (`v2_clk` is the
-      reading); under an ARMED skip its clicking clients would buy its
-      non-clickers a pass (one clicker per three others crosses 20 %), so
-      an armed rule must weigh more than the raw share. The share is per
+      country. Since 2026-12-04 the skip is armed (`CHALLENGE_V2_ASK_CLK_SKIP`,
+      default on): such a solve clears with `ask_skip=clk ask_clk=… would_skip_clk=1`
+      last on its corpus readings instead of being asked; a skipped solve
+      is no ask, so the share drains and the vhost is asked again in bursts.
+      A farm that learns to click raises the share too, and then passes
+      anyway (`v2_clk` is the reading); its clicking clients buy its
+      non-clickers a pass (one clicker per three others crosses 20 %), which
+      the networks bar narrows and the rest accepts as an honest limit. The share is per
       client and vhost over 30 minutes (asks 5–30 minutes old, clicked or
       not), not per ask; a re-ask keeps the first ask's time. Only a click
       the page sent (`X-CFM-Click`) counts, whichever confirm step it

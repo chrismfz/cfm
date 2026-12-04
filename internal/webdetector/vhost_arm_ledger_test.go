@@ -228,7 +228,10 @@ func TestArmOutcomeAndRestartHistory(t *testing.T) {
 	e1 := &Engine{history: hs, vhostUnderAttack: map[string]bool{}}
 	e1.vhostUnderAttack["a.gr"] = true
 	e1.vhostUnderAttack["b.gr"] = true
-	_, pl := e1.armOpened("a.gr", "score_on", SuspiciousRow{Score: 0.72, UniqueIPs: 70}, 25*time.Minute, now)
+	info, pl := e1.armOpened("a.gr", "score_on", SuspiciousRow{Score: 0.72, UniqueIPs: 70, ExemptFrac: 0.6, BotRatioNC: 0.1, ScoreNC: 0.41, NCKnown: true}, 25*time.Minute, now)
+	if info.nc != " exempt=60 bot_nc=0.10 score_nc=0.41" { // P3 shadow, for auto_on_ctx
+		t.Fatalf("arm nc %q", info.nc)
+	}
 	if sh, _ := pl["shadow"].(map[string]interface{}); pl["trigger"] != "score_on" || sh["would_skip"] != "score_only" || pl["thresholds"] == nil {
 		t.Fatalf("auto_on payload: %v", pl)
 	}
