@@ -142,7 +142,9 @@ type bucket struct {
         PostRatioMax     float64
 	// P3 shadow: the non-exempt requests and their bot-UA requests, summed
 	// like Tot (BotRatioNC and ExemptFrac pooled over the horizon).
-	ReqNC, BotNC float64
+	// ReqEx: the exempt requests, summed the same way (the exempt share is
+	// ReqEx / (ReqEx + ReqNC), free of Tot's per-tick truncation).
+	ReqNC, BotNC, ReqEx float64
 }
 
 
@@ -251,9 +253,11 @@ for host, m := range snap {
     if m.BotRatio > b.BotRatioMax {
         b.BotRatioMax = m.BotRatio
     }
-    if nc := m.RPSTotal * sec * (1 - m.ExemptFrac); nc > 0 {
+    if all := m.RPSTotal * sec; all > 0 {
+        nc := all * (1 - m.ExemptFrac)
         b.ReqNC += nc
         b.BotNC += m.BotRatioNC * nc
+        b.ReqEx += all * m.ExemptFrac
     }
     if m.PathDiversity > b.PathDivMax {
         b.PathDivMax = m.PathDiversity
@@ -319,6 +323,7 @@ func (lw *LongWindow) SumAll() map[string]bucket {
                         }
                         agg.ReqNC += b.ReqNC
                         agg.BotNC += b.BotNC
+                        agg.ReqEx += b.ReqEx
                         if b.PathDivMax > agg.PathDivMax {
                                 agg.PathDivMax = b.PathDivMax
                         }
@@ -613,11 +618,8 @@ const ncMinReq = 20
 // withNC fills the row's P3 shadow readings from the summed bucket: sig is
 // the row's Signals (P3 shadow).
 func (lw *LongWindow) withNC(row SuspiciousRow, sig Signals, b bucket) SuspiciousRow {
-	if b.Tot > 0 {
-		row.ExemptFrac = 1 - b.ReqNC/float64(b.Tot)
-		if row.ExemptFrac < 0 {
-			row.ExemptFrac = 0
-		}
+	if all := b.ReqEx + b.ReqNC; all > 0 {
+		row.ExemptFrac = b.ReqEx / all
 	}
 	if b.ReqNC < ncMinReq {
 		return row

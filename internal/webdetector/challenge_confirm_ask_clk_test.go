@@ -30,9 +30,10 @@ func TestAskClkShare(t *testing.T) {
 	if s, skip := askClkSuffix("h.gr", now); s != " ask_clk=30/30 would_skip_clk=1" || !skip {
 		t.Fatalf("settled: %q", s)
 	}
-	// The same share from one /16 is not enough for the skip (C6).
+	// The same share from one /16 is not enough for the skip (C6), even
+	// with each click from its own /24.
 	for i := 0; i < 30; i++ {
-		ip := fmt.Sprintf("198.18.0.%d", i)
+		ip := fmt.Sprintf("198.18.%d.7", i)
 		askClicks.noteAsk("pool.gr", ip, t0)
 		if i < 9 {
 			askClicks.noteClick("pool.gr", ip, t0.Add(time.Minute))
@@ -154,4 +155,18 @@ func TestAskClkTotalCap(t *testing.T) {
 	// An expired key on a vhost that is not full is overwritten in place.
 	askClicks.noteAsk("new.gr", "192.0.2.9", later.Add(askClkWindow))
 	check("overwrite")
+}
+
+func TestAskClkNet(t *testing.T) {
+	for ip, want := range map[string]string{
+		"1.2.3.4":        "1.2.0.0/16",
+		"1.2.200.4":      "1.2.0.0/16",
+		"::ffff:1.2.3.4": "1.2.0.0/16",
+		"2001:db8:1::1":  "2001:db8::/32",
+		"bad":            "",
+	} {
+		if got := askClkNet(ip); got != want {
+			t.Errorf("%s: %q, want %q", ip, got, want)
+		}
+	}
 }

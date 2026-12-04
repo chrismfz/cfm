@@ -269,6 +269,29 @@ func TestLongWindowScoreNC(t *testing.T) {
 	if got := vhostProfileNC(row); got != " exempt=80 bot_nc=0.05 score_nc="+strconv.FormatFloat(row.ScoreNC, 'f', 2, 64) {
 		t.Fatalf("render %q", got)
 	}
+	if got := vhostProfileNC(SuspiciousRow{ExemptFrac: 0.296}); got != " exempt=30 bot_nc=- score_nc=-" {
+		t.Fatalf("rounding %q", got)
+	}
+}
+
+// Pooled over the horizon, not a max or a mean of the per-tick ratios.
+func TestLongWindowNCPooledAcrossSlots(t *testing.T) {
+	lw := NewLongWindow(10*time.Minute, time.Minute, NewScorer())
+	now := time.Now()
+	// Slot 1: 300 requests, 240 exempt, 60 left at 5 % bot (3).
+	lw.Tick(now, map[string]MiniMetrics{"p.gr": {RPSTotal: 5, ExemptFrac: 0.8, BotRatioNC: 0.05}})
+	// Slot 2: 120 requests, none exempt, all bot.
+	lw.Tick(now.Add(time.Minute), map[string]MiniMetrics{"p.gr": {RPSTotal: 2, ExemptFrac: 0, BotRatioNC: 1}})
+	row, ok := lw.OneFromCache(lw.SumAll(), "p.gr")
+	if !ok || !row.NCKnown {
+		t.Fatalf("row %+v", row)
+	}
+	if want := 123.0 / 180; row.BotRatioNC < want-0.001 || row.BotRatioNC > want+0.001 {
+		t.Fatalf("bot_nc %.4f, want %.4f (pooled)", row.BotRatioNC, want)
+	}
+	if want := 240.0 / 420; row.ExemptFrac < want-0.001 || row.ExemptFrac > want+0.001 {
+		t.Fatalf("exempt %.4f, want %.4f", row.ExemptFrac, want)
+	}
 }
 
 // TestUniqIPExemptInjectObserved: a WAF hit re-fed through InjectObserved
