@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -68,10 +69,14 @@ func (d *Document) EnvTypedError() error {
 // SectionRef is one section in file order. Name is the header as the file
 // spells it (a detector's Key is lower-cased, its header may not be).
 type SectionRef struct{ Kind, Key, Name string }
+
+// Section is one section as the file holds it: Header is its header line and
+// Raw every line under it, both as written. The writer changes only the lines
+// of the settings that changed.
 type Section struct {
 	Name   string
+	Header string
 	Raw    []string
-	Extras []string
 }
 
 func defaultConfig() Config {
@@ -126,7 +131,7 @@ func parse(r io.Reader, resolve bool) (Config, error) {
 					continue
 				}
 				if _, ok := doc.Sections[cur]; !ok {
-					doc.Sections[cur] = &Section{Name: cur}
+					doc.Sections[cur] = &Section{Name: cur, Header: raw}
 					doc.Order = append(doc.Order, SectionRef{Kind: k, Key: key, Name: cur})
 					firstOf[k+"\x00"+key] = cur
 				}
@@ -154,7 +159,7 @@ func classifySection(name string) (kind, key string) {
 		return "dedupe", "dedupe"
 	}
 	if strings.HasPrefix(name, `channel "`) {
-		id := between(name, `channel "`, `"`)
+		id := strings.TrimSpace(between(name, `channel "`, `"`))
 		if id != "" {
 			return "channel", id
 		}
@@ -184,8 +189,7 @@ func noteEnvTyped(doc *Document, section string, m map[string]string, resolve bo
 
 func parseKnown(doc *Document, cfg *Config, resolve bool) {
 	if s := doc.Sections["notifier"]; s != nil {
-		m, e := parseKV(s.Raw, resolve)
-		s.Extras = e
+		m := parseKV(s.Raw, resolve)
 		noteEnvTyped(doc, "notifier", m, resolve, "enabled", "rate_limit_per_min", "max_entries")
 		cfg.Notifier.Enabled = parseBool(m["enabled"], true)
 		cfg.Notifier.DefaultCooldown = zv(m["default_cooldown"], cfg.Notifier.DefaultCooldown)
@@ -200,8 +204,7 @@ func parseKnown(doc *Document, cfg *Config, resolve bool) {
 		cfg.Notifier.MaxAge = strings.TrimSpace(m["max_age"])
 	}
 	if s := doc.Sections["dedupe"]; s != nil {
-		m, e := parseKV(s.Raw, resolve)
-		s.Extras = e
+		m := parseKV(s.Raw, resolve)
 		if v := strings.TrimSpace(m["key"]); v != "" {
 			cfg.Dedupe.Key = v
 		}
@@ -211,12 +214,11 @@ func parseKnown(doc *Document, cfg *Config, resolve bool) {
 	}
 	for name, sec := range doc.Sections {
 		if strings.HasPrefix(name, `channel "`) {
-			id := between(name, `channel "`, `"`)
+			id := strings.TrimSpace(between(name, `channel "`, `"`))
 			if id == "" {
 				continue
 			}
-			m, e := parseKV(sec.Raw, resolve)
-			sec.Extras = e
+			m := parseKV(sec.Raw, resolve)
 			noteEnvTyped(doc, name, m, resolve, "enabled", "type", "starttls", "insecure_skip_verify")
 			cfg.Channels = append(cfg.Channels, Channel{ID: id, Type: strings.TrimSpace(m["type"]), Enabled: parseBool(m["enabled"], true), To: splitCSV(m["to"]), From: strings.TrimSpace(m["from"]), Path: strings.TrimSpace(m["path"]), Host: strings.TrimSpace(m["host"]), User: strings.TrimSpace(m["user"]), Pass: strings.TrimSpace(m["pass"]), StartTLS: parseBool(m["starttls"], true), InsecureSkipVerify: parseBool(m["insecure_skip_verify"], false), WebhookURL: strings.TrimSpace(m["webhook_url"]), Mention: strings.TrimSpace(m["mention"]), Username: strings.TrimSpace(m["username"]), IconEmoji: strings.TrimSpace(m["icon_emoji"])})
 		}
@@ -225,8 +227,7 @@ func parseKnown(doc *Document, cfg *Config, resolve bool) {
 			if id == "" {
 				continue
 			}
-			m, e := parseKV(sec.Raw, resolve)
-			sec.Extras = e
+			m := parseKV(sec.Raw, resolve)
 			noteEnvTyped(doc, name, m, resolve, "notify")
 			cfg.Detectors = append(cfg.Detectors, DetectorOverride{Name: id, Notify: parseBool(m["notify"], true), Cooldown: strings.TrimSpace(m["cooldown"]), MinSeverity: LowerUnlessEnv(strings.TrimSpace(m["min_severity"])), Channels: splitCSV(m["channels"])})
 		}
@@ -235,6 +236,310 @@ func parseKnown(doc *Document, cfg *Config, resolve bool) {
 	sort.Slice(cfg.Detectors, func(i, j int) bool { return cfg.Detectors[i].Name < cfg.Detectors[j].Name })
 }
 
+// field is one known setting of a section as a save wants it. want is its
+// canonical text ("" = not set); kind says how a line's value compares with
+// it: 's' text, 'b' switch, 'i' positive number, 'l' comma list, 'm' severity.
+// def is what the reader takes when the file has no line for the key. omit
+// marks a setting that does not apply (starttls on a channel that is not
+// SMTP): its lines go and none is written.
+type field struct {
+	key, want, def string
+	kind           byte
+	omit           bool
+}
+
+func boolText(b bool) string { return strconv.FormatBool(b) }
+func intText(n int) string {
+	if n > 0 {
+		return strconv.Itoa(n)
+	}
+	return ""
+}
+func listText(l []string) string { return strings.Join(splitCSV(strings.Join(l, ",")), ",") }
+
+// canon is the canonical text of the value a line holds (v, decoded), the
+// same form field.want is in.
+func (f field) canon(v string) string {
+	v = strings.TrimSpace(v)
+	switch f.kind {
+	case 'b':
+		return boolText(parseBool(v, f.def == "true"))
+	case 'i':
+		return intText(atoiPos(v))
+	case 'l':
+		return listText([]string{v})
+	case 'm':
+		return LowerUnlessEnv(v)
+	}
+	return zv(v, f.def)
+}
+
+func notifierFields(n Notifier) []field {
+	return []field{
+		{key: "enabled", want: boolText(n.Enabled), def: "true", kind: 'b'},
+		{key: "default_cooldown", want: strings.TrimSpace(n.DefaultCooldown), def: "5m", kind: 's'},
+		{key: "jsonl_path", want: strings.TrimSpace(n.JSONLPath), def: defaultConfig().Notifier.JSONLPath, kind: 's'},
+		{key: "hostname_override", want: strings.TrimSpace(n.HostnameOverride), kind: 's'},
+		{key: "rate_limit_per_min", want: intText(n.RateLimitPerMin), kind: 'i'},
+		{key: "subject_template", want: strings.TrimSpace(n.SubjectTemplate), kind: 's'},
+		{key: "body_template", want: strings.TrimSpace(n.BodyTemplate), kind: 's'},
+		{key: "max_entries", want: intText(n.MaxEntries), kind: 'i'},
+		{key: "max_age", want: strings.TrimSpace(n.MaxAge), kind: 's'},
+	}
+}
+
+func dedupeFields(d Dedupe) []field {
+	def := defaultConfig().Dedupe
+	return []field{
+		{key: "key", want: strings.TrimSpace(d.Key), def: def.Key, kind: 's'},
+		{key: "cooldown", want: strings.TrimSpace(d.Cooldown), def: def.Cooldown, kind: 's'},
+	}
+}
+
+func channelFields(ch Channel) []field {
+	smtp := strings.TrimSpace(ch.Type) == "smtp"
+	return []field{
+		{key: "enabled", want: boolText(ch.Enabled), def: "true", kind: 'b'},
+		{key: "type", want: strings.TrimSpace(ch.Type), kind: 's'},
+		{key: "to", want: listText(ch.To), kind: 'l'},
+		{key: "from", want: strings.TrimSpace(ch.From), kind: 's'},
+		{key: "path", want: strings.TrimSpace(ch.Path), kind: 's'},
+		{key: "host", want: strings.TrimSpace(ch.Host), kind: 's'},
+		{key: "user", want: strings.TrimSpace(ch.User), kind: 's'},
+		{key: "pass", want: strings.TrimSpace(ch.Pass), kind: 's'},
+		{key: "starttls", want: boolText(ch.StartTLS), def: "true", kind: 'b', omit: !smtp},
+		{key: "insecure_skip_verify", want: boolText(ch.InsecureSkipVerify), def: "false", kind: 'b', omit: !smtp},
+		{key: "webhook_url", want: strings.TrimSpace(ch.WebhookURL), kind: 's'},
+		{key: "mention", want: strings.TrimSpace(ch.Mention), kind: 's'},
+		{key: "username", want: strings.TrimSpace(ch.Username), kind: 's'},
+		{key: "icon_emoji", want: strings.TrimSpace(ch.IconEmoji), kind: 's'},
+	}
+}
+
+func detectorFields(d DetectorOverride) []field {
+	return []field{
+		{key: "notify", want: boolText(d.Notify), def: "true", kind: 'b'},
+		{key: "cooldown", want: strings.TrimSpace(d.Cooldown), kind: 's'},
+		{key: "min_severity", want: LowerUnlessEnv(strings.TrimSpace(d.MinSeverity)), kind: 'm'},
+		{key: "channels", want: listText(d.Channels), kind: 'l'},
+	}
+}
+
+// settingLine is a new `key = value` line.
+func settingLine(key, want string) string {
+	enc, _ := EncodeValue(want)
+	return key + " = " + enc
+}
+
+// rewriteLine is raw with its value replaced: the indentation, the key as
+// spelled and the comment at the end of the line stay.
+func rewriteLine(raw, want string) string {
+	eq := strings.Index(raw, "=")
+	head := strings.TrimRight(raw[:eq], " \t") + " = "
+	rest := raw[eq+1:]
+	if i := commentStart(rest); i >= 0 {
+		// The comment is kept only behind a spelling of the value that still
+		// reads back as the value: after `pass = S3cr"et!` the quote is open,
+		// and the comment was read as part of the password.
+		comment := "  " + strings.TrimSpace(rest[i:])
+		for _, enc := range []string{want, `"` + want + `"`, "'" + want + "'"} {
+			if decodeValue(enc+comment, false) == want {
+				return head + enc + comment
+			}
+		}
+	}
+	enc, _ := EncodeValue(want)
+	return head + enc
+}
+
+// mergeLines is a section's lines with the settings of fields applied, and
+// nothing else touched: a line whose value already reads as wanted stays as
+// written (spelling, spacing, its comment), every comment, blank line and
+// setting the editor does not know stays where it is. A changed setting is
+// rewritten in place (its last line: the reader takes the last, the earlier
+// ones go), a cleared one loses its lines, and a new one is added after the
+// section's last setting, so never below the comment block that introduces
+// the next section. A setting whose line is absent and whose wanted value is
+// the reader's default for it is not added.
+//
+// Before this, a save wrote the known settings first and everything else
+// after them: every comment moved below the settings it explained and the
+// comment at the end of a known setting's line was dropped.
+func mergeLines(raw []string, fields []field) []string {
+	last := map[string]int{}
+	lastSetting := -1
+	for i, l := range raw {
+		if k, _, ok := splitSetting(l); ok {
+			last[k] = i
+			lastSetting = i
+		}
+	}
+	drop := map[string]bool{}
+	replace := map[int]string{}
+	var add []string
+	for _, f := range fields {
+		i, present := last[f.key]
+		cur := ""
+		if present {
+			_, v, _ := splitSetting(raw[i])
+			cur = decodeValue(v, false)
+		}
+		switch {
+		case f.omit:
+			drop[f.key] = present
+		case f.canon(cur) == f.want:
+			// reads as wanted: every line of it stays
+		case f.want == "":
+			drop[f.key] = present
+		case present:
+			drop[f.key] = true
+			replace[i] = rewriteLine(raw[i], f.want)
+		default:
+			add = append(add, settingLine(f.key, f.want))
+		}
+	}
+	out := make([]string, 0, len(raw)+len(add))
+	flush := func() {
+		out = append(out, add...)
+		add = nil
+	}
+	if lastSetting < 0 {
+		flush()
+	}
+	for i, l := range raw {
+		if r, ok := replace[i]; ok {
+			out = append(out, r)
+		} else if k, _, ok := splitSetting(l); !ok || !drop[k] {
+			out = append(out, l)
+		}
+		if i == lastSetting {
+			flush()
+		}
+	}
+	return out
+}
+
+// freshLines is a section the file does not have yet: every switch and every
+// setting that has a value.
+func freshLines(fields []field) []string {
+	var out []string
+	for _, f := range fields {
+		if f.omit || (f.want == "" && f.kind != 'b') {
+			continue
+		}
+		out = append(out, settingLine(f.key, f.want))
+	}
+	return out
+}
+
+// orphanTail is what stays of a removed section: the lines after the first
+// blank line that follows its last setting. That is where the comment block
+// introducing the NEXT section sits (it is read as part of this one).
+func orphanTail(raw []string) []string {
+	lastSetting := -1
+	for i, l := range raw {
+		if _, _, ok := splitSetting(l); ok {
+			lastSetting = i
+		}
+	}
+	for i := lastSetting + 1; i < len(raw); i++ {
+		if strings.TrimSpace(raw[i]) == "" {
+			return raw[i:]
+		}
+	}
+	return nil
+}
+
+// RenameSection gives a channel or detector section a new name, keeping its
+// lines: without it a rename is a removed section plus a new one, and the
+// comments and unknown settings of the old one are lost. A section that
+// already has the new name is the one being replaced: it is removed. A no-op
+// when there is no section of the old name.
+func (d *Document) RenameSection(kind, oldKey, newKey string) {
+	if d == nil || oldKey == newKey || !ValidSectionName(newKey) || newKey == "" {
+		return
+	}
+	at, taken := -1, -1
+	for i, ref := range d.Order {
+		if ref.Kind != kind {
+			continue
+		}
+		if ref.Key == newKey {
+			taken = i
+		}
+		if ref.Key == oldKey {
+			at = i
+		}
+	}
+	if at < 0 {
+		return
+	}
+	if taken >= 0 {
+		d.Order[taken].Kind = "removed"
+	}
+	d.Order[at].Key = newKey
+	if s := d.Sections[d.Order[at].Name]; s != nil {
+		s.Header = "[" + kind + " \"" + newKey + "\"]"
+	}
+}
+
+// reads reports whether a section's lines already hold every setting of
+// fields as wanted.
+func reads(raw []string, fields []field) bool {
+	m := parseKV(raw, false)
+	for _, f := range fields {
+		if !f.omit && f.canon(m[f.key]) != f.want {
+			return false
+		}
+	}
+	return true
+}
+
+// inferRename finds the rename a whole-config save carries no word of (the
+// Notifier page sends the config, not what was done to it): exactly one
+// section of kind is gone, exactly one is new, and the gone one's lines read
+// as the new one's settings. Anything less certain stays a removed section
+// plus a new one.
+func inferRename(doc *Document, kind string, wanted map[string][]field) {
+	gone, held := "", map[string]bool{}
+	for _, ref := range doc.Order {
+		if ref.Kind != kind {
+			continue
+		}
+		held[ref.Key] = true
+		if _, ok := wanted[ref.Key]; !ok {
+			if gone != "" {
+				return
+			}
+			gone = ref.Key
+		}
+	}
+	added := ""
+	for id := range wanted {
+		if !held[id] {
+			if added != "" {
+				return
+			}
+			added = id
+		}
+	}
+	if gone == "" || added == "" {
+		return
+	}
+	for _, ref := range doc.Order {
+		if ref.Kind == kind && ref.Key == gone {
+			if s := doc.Sections[ref.Name]; s != nil && reads(s.Raw, wanted[added]) {
+				doc.RenameSection(kind, gone, added)
+			}
+			return
+		}
+	}
+}
+
+// SerializeDeterministic is the file to write for cfg. With cfg.Doc (the file
+// as it was read) it is that file, line for line, with only the changed
+// settings rewritten (mergeLines), removed sections gone and new ones added
+// at the end: an unchanged config writes the file back as it was.
 func SerializeDeterministic(cfg Config) string {
 	doc := cfg.Doc
 	if doc == nil {
@@ -242,106 +547,103 @@ func SerializeDeterministic(cfg Config) string {
 	}
 	byChan := map[string]Channel{}
 	for _, c := range cfg.Channels {
-		if id := strings.TrimSpace(c.ID); id != "" {
+		if id := strings.TrimSpace(c.ID); id != "" && ValidSectionName(id) {
 			byChan[id] = c
 		}
 	}
 	byDet := map[string]DetectorOverride{}
 	for _, d := range cfg.Detectors {
 		id := strings.ToLower(strings.TrimSpace(d.Name))
-		if id != "" {
+		if id != "" && ValidSectionName(id) {
 			d.Name = id
 			byDet[id] = d
 		}
 	}
-	var b strings.Builder
-	for _, l := range doc.Preamble {
-		b.WriteString(l + "\n")
+	chFields := map[string][]field{}
+	for id, c := range byChan {
+		chFields[id] = channelFields(c)
 	}
-	if len(doc.Preamble) > 0 && strings.TrimSpace(doc.Preamble[len(doc.Preamble)-1]) != "" {
-		b.WriteString("\n")
+	inferRename(doc, "channel", chFields)
+	detFields := map[string][]field{}
+	for id, d := range byDet {
+		detFields[id] = detectorFields(d)
 	}
+	inferRename(doc, "detector", detFields)
+	out := append([]string{}, doc.Preamble...)
 	rendered := map[string]bool{}
-	// emit writes one section, once: two headers that name the same channel
-	// or detector (`[detector "A"]` and `[detector "a"]`) are one section to
-	// the parser and were written twice.
-	emit := func(kind, key, name string) {
-		id := kind
-		if kind == "channel" || kind == "detector" {
-			id = kind + ":" + key
+	for _, ref := range doc.Order {
+		s := doc.Sections[ref.Name]
+		if s == nil {
+			continue
 		}
+		var fields []field
+		switch ref.Kind {
+		case "notifier":
+			fields = notifierFields(cfg.Notifier)
+		case "dedupe":
+			fields = dedupeFields(cfg.Dedupe)
+		case "channel":
+			ch, ok := byChan[ref.Key]
+			if !ok {
+				out = append(out, orphanTail(s.Raw)...)
+				continue
+			}
+			fields = channelFields(ch)
+		case "detector":
+			d, ok := byDet[ref.Key]
+			if !ok {
+				out = append(out, orphanTail(s.Raw)...)
+				continue
+			}
+			fields = detectorFields(d)
+		case "removed":
+			out = append(out, orphanTail(s.Raw)...)
+			continue
+		default:
+			out = append(append(out, s.Header), s.Raw...)
+			continue
+		}
+		rendered[ref.Kind+":"+ref.Key] = true
+		out = append(append(out, s.Header), mergeLines(s.Raw, fields)...)
+	}
+	fresh := func(id, header string, fields []field) {
 		if rendered[id] {
 			return
 		}
-		switch kind {
-		case "notifier":
-			b.WriteString("[notifier]\n")
-			b.WriteString(fmt.Sprintf("enabled = %t\n", cfg.Notifier.Enabled))
-			writeIf(&b, "default_cooldown", cfg.Notifier.DefaultCooldown)
-			writeIf(&b, "jsonl_path", cfg.Notifier.JSONLPath)
-			writeIf(&b, "hostname_override", cfg.Notifier.HostnameOverride)
-			if cfg.Notifier.RateLimitPerMin > 0 {
-				b.WriteString(fmt.Sprintf("rate_limit_per_min = %d\n", cfg.Notifier.RateLimitPerMin))
-			}
-			writeIf(&b, "subject_template", cfg.Notifier.SubjectTemplate)
-			writeIf(&b, "body_template", cfg.Notifier.BodyTemplate)
-			if cfg.Notifier.MaxEntries > 0 {
-				b.WriteString(fmt.Sprintf("max_entries = %d\n", cfg.Notifier.MaxEntries))
-			}
-			writeIf(&b, "max_age", cfg.Notifier.MaxAge)
-			appendExtras(&b, doc.Sections["notifier"])
-			rendered["notifier"] = true
-		case "dedupe":
-			b.WriteString("[dedupe]\n")
-			writeIf(&b, "key", cfg.Dedupe.Key)
-			writeIf(&b, "cooldown", cfg.Dedupe.Cooldown)
-			appendExtras(&b, doc.Sections["dedupe"])
-			rendered["dedupe"] = true
-		case "channel":
-			ch, ok := byChan[key]
-			if !ok {
-				return
-			}
-			renderChannel(&b, ch)
-			appendExtras(&b, doc.Sections[name])
-			rendered["channel:"+key] = true
-		case "detector":
-			d, ok := byDet[key]
-			if !ok {
-				return
-			}
-			renderDetector(&b, d)
-			appendExtras(&b, doc.Sections[name])
-			rendered["detector:"+key] = true
+		if len(out) > 0 && strings.TrimSpace(out[len(out)-1]) != "" {
+			out = append(out, "")
 		}
-		b.WriteString("\n")
+		out = append(append(out, header), freshLines(fields)...)
 	}
-	for _, ref := range doc.Order {
-		if ref.Kind == "unknown" {
-			if s := doc.Sections[ref.Key]; s != nil {
-				b.WriteString("[" + s.Name + "]\n")
-				raw := s.Raw
-				for len(raw) > 0 && strings.TrimSpace(raw[len(raw)-1]) == "" {
-					raw = raw[:len(raw)-1]
+	if len(doc.Order) == 0 && len(doc.Preamble) == 0 {
+		fresh("notifier:notifier", "[notifier]", notifierFields(cfg.Notifier))
+		fresh("dedupe:dedupe", "[dedupe]", dedupeFields(cfg.Dedupe))
+	} else {
+		// A file that has no [notifier] or [dedupe] gets one only for a
+		// setting that differs from what the reader takes without it (the
+		// notifier is off without its section).
+		nf := notifierFields(cfg.Notifier)
+		nf[0].def = "false"
+		missing := func(id, header string, fields []field) {
+			if lines := mergeLines(nil, fields); !rendered[id] && len(lines) > 0 {
+				if len(out) > 0 && strings.TrimSpace(out[len(out)-1]) != "" {
+					out = append(out, "")
 				}
-				for _, l := range raw {
-					b.WriteString(l + "\n")
-				}
-				b.WriteString("\n")
+				out = append(append(out, header), lines...)
 			}
-			continue
 		}
-		emit(ref.Kind, ref.Key, ref.Name)
+		missing("notifier:notifier", "[notifier]", nf)
+		missing("dedupe:dedupe", "[dedupe]", dedupeFields(cfg.Dedupe))
 	}
-	emit("notifier", "notifier", "notifier")
-	emit("dedupe", "dedupe", "dedupe")
 	chIDs := make([]string, 0, len(byChan))
 	for k := range byChan {
 		chIDs = append(chIDs, k)
 	}
 	sort.Strings(chIDs)
 	for _, id := range chIDs {
-		emit("channel", id, "")
+		// Not %q: Go quoting writes a backslash as two, and the id then grew
+		// one with every save.
+		fresh("channel:"+id, "[channel \""+id+"\"]", channelFields(byChan[id]))
 	}
 	dIDs := make([]string, 0, len(byDet))
 	for k := range byDet {
@@ -349,9 +651,12 @@ func SerializeDeterministic(cfg Config) string {
 	}
 	sort.Strings(dIDs)
 	for _, id := range dIDs {
-		emit("detector", id, "")
+		fresh("detector:"+id, "[detector \""+id+"\"]", detectorFields(byDet[id]))
 	}
-	return strings.TrimSpace(b.String()) + "\n"
+	for len(out) > 0 && strings.TrimSpace(out[len(out)-1]) == "" {
+		out = out[:len(out)-1]
+	}
+	return strings.Join(out, "\n") + "\n"
 }
 
 func WriteFile(path string, payload []byte) (string, error) {
@@ -436,87 +741,30 @@ func copyFile(src, dst string) error {
 	}
 	return out.Close()
 }
-func parseKV(lines []string, resolve bool) (map[string]string, []string) {
+
+// parseKV reads a section's settings: the last line of a key wins.
+func parseKV(lines []string, resolve bool) map[string]string {
 	m := map[string]string{}
-	extras := []string{}
-	known := map[string]struct{}{"enabled": {}, "default_cooldown": {}, "jsonl_path": {}, "hostname_override": {}, "rate_limit_per_min": {}, "subject_template": {}, "body_template": {}, "max_entries": {}, "max_age": {}, "key": {}, "cooldown": {}, "type": {}, "to": {}, "from": {}, "path": {}, "host": {}, "user": {}, "pass": {}, "starttls": {}, "insecure_skip_verify": {}, "webhook_url": {}, "mention": {}, "username": {}, "icon_emoji": {}, "notify": {}, "min_severity": {}, "channels": {}}
 	for _, raw := range lines {
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
-			extras = append(extras, raw)
-			continue
-		}
-		i := strings.Index(line, "=")
-		if i <= 0 {
-			extras = append(extras, raw)
-			continue
-		}
-		k := strings.ToLower(strings.TrimSpace(line[:i]))
-		m[k] = decodeValue(line[i+1:], resolve)
-		if _, ok := known[k]; !ok {
-			extras = append(extras, raw)
+		if k, v, ok := splitSetting(raw); ok {
+			m[k] = decodeValue(v, resolve)
 		}
 	}
-	return m, extras
+	return m
 }
-func appendExtras(b *strings.Builder, s *Section) {
-	if s == nil {
-		return
+
+// splitSetting splits a `key = value` line: ok is false for a blank line, a
+// comment and a line without `=`. The value is the raw text after the `=`.
+func splitSetting(raw string) (key, value string, ok bool) {
+	line := strings.TrimSpace(raw)
+	if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+		return "", "", false
 	}
-	// Without the blank lines that end the section: the writer puts one
-	// after every section itself, and kept, they added a blank line per
-	// section on every save.
-	extras := s.Extras
-	for len(extras) > 0 && strings.TrimSpace(extras[len(extras)-1]) == "" {
-		extras = extras[:len(extras)-1]
+	i := strings.Index(line, "=")
+	if i <= 0 {
+		return "", "", false
 	}
-	for _, l := range extras {
-		b.WriteString(l + "\n")
-	}
-}
-func renderChannel(b *strings.Builder, ch Channel) {
-	// A name that cannot stand in a header is not written: raw, a line break
-	// in it would add sections and settings of its own to the file. The API
-	// refuses such a name before it gets here.
-	if !ValidSectionName(ch.ID) {
-		return
-	}
-	// Not %q: Go quoting writes a backslash as two, and the id then grew one
-	// with every save.
-	b.WriteString("[channel \"" + strings.TrimSpace(ch.ID) + "\"]\n")
-	b.WriteString(fmt.Sprintf("enabled = %t\n", ch.Enabled))
-	writeIf(b, "type", ch.Type)
-	writeIf(b, "to", strings.Join(ch.To, ","))
-	writeIf(b, "from", ch.From)
-	writeIf(b, "path", ch.Path)
-	writeIf(b, "host", ch.Host)
-	writeIf(b, "user", ch.User)
-	writeIf(b, "pass", ch.Pass)
-	if strings.TrimSpace(ch.Type) == "smtp" {
-		b.WriteString(fmt.Sprintf("starttls = %t\n", ch.StartTLS))
-		b.WriteString(fmt.Sprintf("insecure_skip_verify = %t\n", ch.InsecureSkipVerify))
-	}
-	writeIf(b, "webhook_url", ch.WebhookURL)
-	writeIf(b, "mention", ch.Mention)
-	writeIf(b, "username", ch.Username)
-	writeIf(b, "icon_emoji", ch.IconEmoji)
-}
-func renderDetector(b *strings.Builder, d DetectorOverride) {
-	id := strings.ToLower(strings.TrimSpace(d.Name))
-	if id == "" || !ValidSectionName(id) {
-		return
-	}
-	b.WriteString("[detector \"" + id + "\"]\n")
-	b.WriteString(fmt.Sprintf("notify = %t\n", d.Notify))
-	writeIf(b, "cooldown", d.Cooldown)
-	writeIf(b, "min_severity", LowerUnlessEnv(d.MinSeverity))
-	writeIf(b, "channels", strings.Join(d.Channels, ","))
-}
-func writeIf(b *strings.Builder, key, value string) {
-	if v := strings.TrimSpace(value); v != "" {
-		enc, _ := EncodeValue(v)
-		b.WriteString(key + " = " + enc + "\n")
-	}
+	return strings.ToLower(strings.TrimSpace(line[:i])), line[i+1:], true
 }
 
 // decodeValue is how the text after `key =` is read: an unquoted ` #` or ` ;`
@@ -635,28 +883,31 @@ func between(s, a, b string) string {
 	return s[i : i+j]
 }
 func stripInlineComments(s string) string {
-	in := []rune(s)
-	var out []rune
+	if i := commentStart(s); i >= 0 {
+		s = s[:i]
+	}
+	return strings.TrimSpace(s)
+}
+
+// commentStart is the byte index where the comment of a value begins (a `#`
+// or `;` outside quotes, at the start or after white space), -1 without one.
+func commentStart(s string) int {
 	quote := rune(0)
-	for i, r := range in {
-		if quote == 0 && (r == '"' || r == '\'') {
-			quote = r
-			out = append(out, r)
-			continue
-		}
-		if quote != 0 {
-			out = append(out, r)
+	prev := rune(' ')
+	for i, r := range s {
+		switch {
+		case quote != 0:
 			if r == quote {
 				quote = 0
 			}
-			continue
+		case r == '"' || r == '\'':
+			quote = r
+		case (r == ';' || r == '#') && unicode.IsSpace(prev):
+			return i
 		}
-		if (r == ';' || r == '#') && (i == 0 || unicode.IsSpace(in[i-1])) {
-			break
-		}
-		out = append(out, r)
+		prev = r
 	}
-	return strings.TrimSpace(string(out))
+	return -1
 }
 func expandEnvRef(s string) string {
 	for {
