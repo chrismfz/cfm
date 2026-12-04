@@ -485,3 +485,17 @@ func TestSummarizeSkipsPostSolve(t *testing.T) {
 		t.Fatalf("post_solve line counted: total=%d by_signal=%+v", s.Total, s.BySignal)
 	}
 }
+
+// Signal O (origin_403_burst) was retired 2026-12-04: an old line in a rotated
+// log counts in the totals only, never as an exemption or a would-challenge.
+func TestSummarizeRetiredOrigin403(t *testing.T) {
+	ban := `2026-11-20 10:00:00 [abuse-shadow] signal=origin_403_burst host=a.example.gr ip=203.0.113.7 post403=12 paths=3 verdict=would_ban`
+	gb := `2026-11-20 10:01:00 [abuse-shadow] signal=origin_403_burst host=b.example.gr ip=66.249.73.1 post403=9 paths=2 good_bot=googlebot verdict=exempt_goodbot`
+	s := Summarize([]string{ban, gb})
+	if s.Total != 2 || len(s.BySignal) != 1 || s.BySignal[0].Key != "origin_403_burst" || s.BySignal[0].Count != 2 {
+		t.Fatalf("total %d by_signal %v, want 2 and 2", s.Total, s.BySignal)
+	}
+	if s.ExemptGoodbot != 0 || s.WouldChallenge != 0 || s.UniqueHosts != 0 || s.UniqueIPs != 0 {
+		t.Fatalf("a retired line counted beyond the totals: %+v", s)
+	}
+}
