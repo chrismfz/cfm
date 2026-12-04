@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.04
+
 ### Fixed
 - **cfm-admin Detectors: an amber dot no longer means "running fine".** The
   source check read "log path not configured" for every section without a
@@ -86,8 +90,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
   The challenge page no longer measures `cvw` or `raf`. A page cached
   before the upgrade may still send them, and the daemon ignores them.
-
-## 2026.12.04
 
 ### Changed
 - **ChallengeV2: the would_ask ask widened three ways, after the 24 h read.**
