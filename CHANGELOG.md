@@ -20,7 +20,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **Edge log: the challenge page and the verify are no longer logged as the
+  site's origin.** Their locations bypass cfm.lua and kept the server's
+  default `up=cfm_apache`, so every `/__cfm_verify` POST (a reject is a 403)
+  and every challenge page read as an origin request: Signal C counted their
+  time as origin cost, and a read of origin 403s found only verify rejects.
+  The web confs now log them `up=cfm_own`; the panel listeners keep their
+  `cfm_panel_<port>`. Takes effect with the new edge conf; the daemon's
+  traffic mix already decided these by URI.
 
 ## 2026.12.04
 
