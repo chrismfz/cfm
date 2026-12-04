@@ -1292,6 +1292,18 @@ everyone.
       minutes) since 2026-12-04 (built). From its
       reads: the combination that separates readers, crawlers and farms,
       then a `would_arm` rule in shadow, then arming.
+      **2026-12-04 (operator): the plan is `docs/vhost-auto-arm.md`**, from
+      the 12-03 measurement (1 617 arms; 150 read one by one: 69 farm, 9 on
+      people, 23 crawler-driven; deli-sweet / charakidas never armed).
+      Shadow built: the arm ledger (`vhost_arm_ledger.go`: `auto_on_ctx`,
+      `would_lift`, `arm_outcome`, `auto_lost`, trigger and off reason in
+      history) and the `contra=` contradiction rule (P1) with `oneshot` and
+      `ips_botua` on vhost_profile. Order after the reads: P2 (score-only
+      arm to shadow) → P1 (arm on contradiction) → P4 (lift on cooled /
+      people, re-arm backoff) → P3 (bot UAs out of the count) → P5 (www and
+      apex counted together, restart re-hydrate, cohort-scoped arm). Not
+      raising `UNIQIP_ON`: it cannot separate people from farms. The
+      audience floor (S1 / S2) is retired.
 - [ ] **Decide S5 after the read**: `CHALLENGE_V2_CONFIRM=auto` (the
       automatic under-attack entry from S3) overlaps the would_ask ask,
       which already asks on farm-marked and automatically challenged vhosts

@@ -75,6 +75,8 @@ type vhostShort struct {
 	head, proto, h10Browser, h10All      int
 	logged                               int // the method mix: requests the access log carried
 	h10IPs                               map[string]struct{}
+	botIPs                               map[string]struct{} // ipsBotUA over the window
+	botIPsCapped                         bool                // a bucket's set hit maxBotUAIPsPerBucket
 	static                               int
 	uaTop                                int
 	ips                                  map[string]int
@@ -127,6 +129,15 @@ func (e *Engine) vhostProfileShort(host string) *vhostShort {
 				v.h10IPs = map[string]struct{}{}
 			}
 			v.h10IPs[ip] = struct{}{}
+		}
+		for ip := range b.ipsBotUA {
+			if v.botIPs == nil {
+				v.botIPs = map[string]struct{}{}
+			}
+			v.botIPs[ip] = struct{}{}
+		}
+		if len(b.ipsBotUA) >= maxBotUAIPsPerBucket {
+			v.botIPsCapped = true
 		}
 		v.static += b.staticTotal
 		v.originSec += b.originSec
@@ -181,11 +192,22 @@ type vpIPN struct {
 // sorted, already cut to vhostProfileASNLookups) over all of the vhost's
 // requests (total). lookup returns an address's ASN (0 = unknown) and name.
 func vhostProfileASN(list []vpIPN, total int, lookup func(ip string) (uint, string)) (asnTop, dcAll string) {
-	if lookup == nil || len(list) == 0 || total <= 0 {
+	asn, topN, dc, ok := vhostProfileASNCounts(list, total, lookup)
+	if !ok {
 		return "-", "-"
 	}
+	return "AS" + strconv.FormatUint(uint64(asn), 10) + ":" + vpPct(topN, total), vpPct(dc, total)
+}
+
+// vhostProfileASNCounts is vhostProfileASN's arithmetic: the busiest ASN,
+// its requests and the datacenter requests among the listed addresses; ok
+// false when nothing is known (no lookup, no address, no known ASN).
+func vhostProfileASNCounts(list []vpIPN, total int, lookup func(ip string) (uint, string)) (topASN uint, topN, dc int, ok bool) {
+	if lookup == nil || len(list) == 0 || total <= 0 {
+		return 0, 0, 0, false
+	}
 	asns := map[uint]int{}
-	dc, known := 0, 0
+	known := 0
 	for _, x := range list {
 		asn, name := lookup(x.ip)
 		if asn == 0 {
@@ -198,26 +220,35 @@ func vhostProfileASN(list []vpIPN, total int, lookup func(ip string) (uint, stri
 		}
 	}
 	if known == 0 {
-		return "-", "-"
+		return 0, 0, 0, false
 	}
-	var topASN uint
-	topN := 0
 	for a, n := range asns {
 		if n > topN || (n == topN && a < topASN) {
 			topASN, topN = a, n
 		}
 	}
-	return "AS" + strconv.FormatUint(uint64(topASN), 10) + ":" + vpPct(topN, total), vpPct(dc, total)
+	return topASN, topN, dc, true
 }
 
 // vhostProfileShortFields renders the short-window fields for one vhost
-// (" ua_top=… origin_nh=…"); every short-window field "-" when the vhost has
+// (" ua_top=… contra=…"); every short-window field "-" when the vhost has
 // no window.
 // originNH is the traffic-mix reading for the vhost, "-" if none.
 func (e *Engine) vhostProfileShortFields(v *vhostShort, originNH string) string {
+	f, _ := e.vhostProfileShortRender(v, originNH)
+	return f
+}
+
+// vhostProfileShortRender is vhostProfileShortFields plus the numbers behind
+// them, which the contradiction rule (vhostContra) and the auto_on context
+// line read: one computation, so the line and the rule cannot disagree.
+func (e *Engine) vhostProfileShortRender(v *vhostShort, originNH string) (string, vpReadings) {
+	r := vpReadings{uaTopPct: -1, netTopPct: -1, asnTopPct: -1, dcAllPct: -1, noassetPct: -1, staticPct: -1, oneshotPct: -1}
 	if v == nil || v.req == 0 {
-		return " ua_top=- net_top=- asn_top=- dc_all=- noasset=- direct=- head=- h1=- h10=- origin_s=- origin_nh=" + originNH
+		return " ua_top=- net_top=- asn_top=- dc_all=- noasset=- direct=- head=- h1=- h10=- origin_s=- origin_nh=" + originNH +
+			" ips_botua=- oneshot=- contra=-", r
 	}
+	r.ok = true
 	// Networks, and the busiest addresses for the ASN reading.
 	nets := map[string]int{}
 	list := make([]vpIPN, 0, len(v.ips))
@@ -249,7 +280,28 @@ func (e *Engine) vhostProfileShortFields(v *vhostShort, originNH string) string 
 			return r.ASN, r.ASNName
 		}
 	}
-	asnTop, dcAll := vhostProfileASN(list, v.req, lookup)
+	asnTop, dcAll := "-", "-"
+	if asn, topN, dc, ok := vhostProfileASNCounts(list, v.req, lookup); ok {
+		asnTop = "AS" + strconv.FormatUint(uint64(asn), 10) + ":" + vpPct(topN, v.req)
+		dcAll = vpPct(dc, v.req)
+		r.asn, r.asnTopPct, r.dcAllPct = asn, vpPctInt(topN, v.req), vpPctInt(dc, v.req)
+	}
+	r.uaTopPct = vpPctInt(v.uaTop, v.logged)
+	r.netTopPct = vpPctInt(netTop, v.req)
+	r.staticPct = vpPctInt(v.static, v.logged)
+	r.noassetPct, r.noassetN = v.noassetCounts()
+	r.oneshotPct, r.oneshotN = v.oneshotCounts()
+	r.ips, r.botIPs, r.botCapped = len(v.ips), len(v.botIPs), v.botIPsCapped
+	// ips_botua: addresses with a bot UA / all addresses ("+": a bucket hit
+	// its cap, a lower bound).
+	botua := strconv.Itoa(r.botIPs)
+	if r.botCapped {
+		botua += "+"
+	}
+	oneshot := "-"
+	if r.oneshotPct >= 0 {
+		oneshot = strconv.Itoa(r.oneshotPct) + "/" + strconv.Itoa(r.oneshotN)
+	}
 	return " ua_top=" + vpPct(v.uaTop, v.logged) +
 		" net_top=" + vpPct(netTop, v.req) +
 		" asn_top=" + asnTop +
@@ -260,12 +312,35 @@ func (e *Engine) vhostProfileShortFields(v *vhostShort, originNH string) string 
 		" h1=" + vpPct(v.dynH1, v.dynProto) +
 		" h10=" + v.h10Field() +
 		" origin_s=" + v.originS() +
-		" origin_nh=" + originNH
+		" origin_nh=" + originNH +
+		" ips_botua=" + botua + "/" + strconv.Itoa(r.ips) +
+		" oneshot=" + oneshot +
+		" contra=" + vhostContra(r), r
+}
+
+// vpPctInt is vpPct as a number, -1 when d is 0.
+func vpPctInt(n, d int) int {
+	p := vpPct(n, d)
+	if p == "-" {
+		return -1
+	}
+	x, _ := strconv.Atoi(p)
+	return x
 }
 
 func (v *vhostShort) noasset() string {
-	if !v.shapeOn {
+	pct, n := v.noassetCounts()
+	if pct < 0 {
 		return "-"
+	}
+	return strconv.Itoa(pct) + "/" + strconv.Itoa(n) + "/" + vpPct(v.static, v.logged)
+}
+
+// noassetCounts is noasset's share (percent, -1 when not measured) and the
+// clients it is taken over.
+func (v *vhostShort) noassetCounts() (pct, n int) {
+	if !v.shapeOn {
+		return -1, 0
 	}
 	dyn, st := map[string]int{}, map[string]int{}
 	for ip, d := range v.ipsDyn {
@@ -274,7 +349,7 @@ func (v *vhostShort) noasset() string {
 	for ip, n := range v.ipsStatic {
 		st[firewall.CountKey(ip)] += n
 	}
-	n, none := 0, 0
+	none := 0
 	for k, d := range dyn {
 		if d < vhostProfileNoassetMinDyn {
 			continue
@@ -285,9 +360,44 @@ func (v *vhostShort) noasset() string {
 		}
 	}
 	if n == 0 {
-		return "-"
+		return -1, 0
 	}
-	return vpPct(none, n) + "/" + strconv.Itoa(n) + "/" + vpPct(v.static, v.logged)
+	return vpPctInt(none, n), n
+}
+
+// oneshotCounts reads the clients (firewall.CountKey) that sent dynamic
+// requests in the window: the share (percent, -1 when not measured) that
+// sent exactly ONE dynamic request and fetched no static asset, and how many
+// clients it is taken over. noasset leaves these clients out (it needs 3+
+// dynamic requests), and they are the shape of a wide proxy farm: one page
+// per address, nothing else (deli-sweet.com, charakidas-store.gr on
+// 2026-12-03). A reader opening one article fetches its assets too, unless
+// they are cached or served from another host: read it against static=.
+func (v *vhostShort) oneshotCounts() (pct, n int) {
+	if !v.shapeOn {
+		return -1, 0
+	}
+	dyn, st := map[string]int{}, map[string]int{}
+	for ip, d := range v.ipsDyn {
+		dyn[firewall.CountKey(ip)] += d
+	}
+	for ip, x := range v.ipsStatic {
+		st[firewall.CountKey(ip)] += x
+	}
+	one := 0
+	for k, d := range dyn {
+		if d <= 0 {
+			continue
+		}
+		n++
+		if d == 1 && st[k] == 0 {
+			one++
+		}
+	}
+	if n == 0 {
+		return -1, 0
+	}
+	return vpPctInt(one, n), n
 }
 
 func (v *vhostShort) h10Field() string {

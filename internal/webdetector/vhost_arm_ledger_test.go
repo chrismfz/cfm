@@ -1,0 +1,333 @@
+package webdetector
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+)
+
+func TestArmLedger_RearmStreakAndWouldHold(t *testing.T) {
+	l := newArmLedger()
+	t0 := time.Unix(1_800_000_000, 0)
+	hold := 25 * time.Minute
+	row := SuspiciousRow{Score: 0.7, UniqueIPs: 160}
+
+	info := l.openArm("a.gr", "uniqip_on", row, hold, 1, t0)
+	if info.streak != 0 || info.gap != 0 || info.wouldHold != hold {
+		t.Fatalf("first arm: %+v", info)
+	}
+	if _, ok := l.closeArm("a.gr", t0.Add(30*time.Minute)); !ok {
+		t.Fatal("close: no arm")
+	}
+	// Re-armed 20 minutes after the lift: same episode, hold doubled.
+	info = l.openArm("a.gr", "uniqip_on", row, hold, 1, t0.Add(50*time.Minute))
+	if info.streak != 1 || info.gap != 20*time.Minute || info.wouldHold != 50*time.Minute {
+		t.Fatalf("re-arm: %+v", info)
+	}
+	l.closeArm("a.gr", t0.Add(80*time.Minute))
+	info = l.openArm("a.gr", "uniqip_on", row, hold, 1, t0.Add(90*time.Minute))
+	if info.streak != 2 || info.wouldHold != 100*time.Minute {
+		t.Fatalf("second re-arm: %+v", info)
+	}
+	// The doubled hold is capped.
+	for i := 0; i < 6; i++ {
+		at := t0.Add(time.Duration(100+20*i) * time.Minute)
+		l.closeArm("a.gr", at)
+		info = l.openArm("a.gr", "uniqip_on", row, hold, 1, at.Add(time.Minute))
+	}
+	if info.wouldHold != armWouldHoldMax {
+		t.Fatalf("would_hold not capped: %s", info.wouldHold)
+	}
+	// A re-arm past the window starts a new episode.
+	l.closeArm("a.gr", t0.Add(5*time.Hour))
+	info = l.openArm("a.gr", "uniqip_on", row, hold, 1, t0.Add(7*time.Hour))
+	if info.streak != 0 || info.gap != 0 {
+		t.Fatalf("new episode: %+v", info)
+	}
+}
+
+func TestArmLedger_BooksChallengesAndVerifies(t *testing.T) {
+	l := newArmLedger()
+	now := time.Unix(1_800_000_000, 0)
+	l.openArm("shop.gr", "uniqip_on", SuspiciousRow{}, time.Minute, 1, now)
+	l.openArm("www.news.gr", "uniqip_on", SuspiciousRow{}, time.Minute, 1, now)
+
+	// An apex arm takes its www. host's requests; a www. arm takes only its own.
+	l.noteChallenged("www.shop.gr", "192.0.2.1", "mozilla/5.0 chrome")
+	l.noteChallenged("shop.gr", "192.0.2.1", "mozilla/5.0 chrome") // same client
+	l.noteChallenged("shop.gr", "192.0.2.2", "googlebot/2.1")
+	l.noteChallenged("news.gr", "192.0.2.3", "mozilla/5.0")  // no apex arm
+	l.noteChallenged("other.gr", "192.0.2.4", "mozilla/5.0") // no arm
+	l.noteChallenged("www.news.gr", "2001:db8::1", "mozilla/5.0")
+	l.noteChallenged("www.news.gr", "2001:db8::2", "mozilla/5.0") // same /64
+
+	l.noteVerify("WWW.SHOP.GR", "192.0.2.1", armVerifySolved)
+	l.noteVerify("shop.gr", "192.0.2.1", armVerifySolved) // once per client
+	l.noteVerify("shop.gr", "192.0.2.9", armVerifyReject)
+	l.noteVerify("shop.gr", "192.0.2.9", armVerifyAsk)
+	l.noteVerify("shop.gr", "192.0.2.9", armVerifyClick)
+
+	a, ok := l.closeArm("shop.gr", now.Add(time.Minute))
+	if !ok {
+		t.Fatal("no shop arm")
+	}
+	browser, solved := armBrowserSolved(a)
+	if len(a.chal) != 2 || browser != 1 || solved != 1 || a.rejects != 1 || a.asks != 1 || a.clicks != 1 {
+		t.Fatalf("shop arm: chal=%v browser=%d solved=%d r=%d a=%d c=%d", a.chal, browser, solved, a.rejects, a.asks, a.clicks)
+	}
+	n, _ := l.closeArm("www.news.gr", now.Add(time.Minute))
+	if n == nil || len(n.chal) != 1 {
+		t.Fatalf("news arm: %+v", n)
+	}
+	if _, ok := l.closeArm("news.gr", now); ok {
+		t.Fatal("a request with no arm opened one")
+	}
+}
+
+func TestArmLedger_ClientCap(t *testing.T) {
+	l := newArmLedger()
+	now := time.Unix(1_800_000_000, 0)
+	l.openArm("a.gr", "uniqip_max", SuspiciousRow{}, time.Minute, 1, now)
+	l.mu.Lock()
+	for i := 0; i < armLedgerMaxClients; i++ {
+		l.open["a.gr"].chal[string(rune(i))] = false
+	}
+	l.mu.Unlock()
+	l.noteChallenged("a.gr", "198.51.100.7", "mozilla/5.0")
+	a, _ := l.closeArm("a.gr", now)
+	if !a.chalCapped || len(a.chal) != armLedgerMaxClients {
+		t.Fatalf("cap: capped=%v n=%d", a.chalCapped, len(a.chal))
+	}
+}
+
+func TestArmLedger_WouldLiftHumansOnce(t *testing.T) {
+	l := newArmLedger()
+	now := time.Unix(1_800_000_000, 0)
+	l.openArm("news.gr", "uniqip_on", SuspiciousRow{}, time.Minute, 1, now)
+	l.openArm("farm.gr", "uniqip_on", SuspiciousRow{}, time.Minute, 1, now)
+	for i := 0; i < 40; i++ {
+		ip := "192.0.2." + itoaTest(i)
+		l.noteChallenged("news.gr", ip, "mozilla/5.0")
+		l.noteChallenged("farm.gr", ip, "mozilla/5.0")
+		if i < 12 { // 30 %
+			l.noteVerify("news.gr", ip, armVerifySolved)
+		}
+		if i < 2 {
+			l.noteVerify("farm.gr", ip, armVerifySolved)
+		}
+	}
+	// Bot-UA clients do not count as browsers challenged.
+	for i := 0; i < 100; i++ {
+		l.noteChallenged("farm.gr", "198.51.100."+itoaTest(i), "python-requests/2")
+	}
+	hits := l.checkHumans(now.Add(5 * time.Minute))
+	if len(hits) != 1 || hits[0].host != "news.gr" || hits[0].browser != 40 || hits[0].solved != 12 {
+		t.Fatalf("humans: %+v", hits)
+	}
+	if again := l.checkHumans(now.Add(6 * time.Minute)); len(again) != 0 {
+		t.Fatalf("logged twice: %+v", again)
+	}
+}
+
+func TestArmLedger_MarkCooledOnce(t *testing.T) {
+	l := newArmLedger()
+	now := time.Unix(1_800_000_000, 0)
+	if _, first := l.markCooled("a.gr", now); first {
+		t.Fatal("cooled with no arm")
+	}
+	l.openArm("a.gr", "uniqip_on", SuspiciousRow{}, time.Minute, 1, now)
+	since, first := l.markCooled("a.gr", now.Add(7*time.Minute))
+	if !first || since != 7*time.Minute {
+		t.Fatalf("first cooled: %s %v", since, first)
+	}
+	if _, first = l.markCooled("a.gr", now.Add(9*time.Minute)); first {
+		t.Fatal("cooled twice")
+	}
+}
+
+func TestArmLedger_LostToKeepsHeldAndOwn(t *testing.T) {
+	l := newArmLedger()
+	now := time.Unix(1_800_000_000, 0)
+	l.openArm("old.gr", "uniqip_on", SuspiciousRow{}, time.Minute, 1, now)
+	l.openArm("held.gr", "uniqip_on", SuspiciousRow{}, time.Minute, 1, now)
+	l.openArm("mine.gr", "uniqip_on", SuspiciousRow{}, time.Minute, 2, now)
+	lost := l.lostTo(2, map[string]bool{"held.gr": true}, now)
+	if len(lost) != 1 || lost[0].host != "old.gr" {
+		t.Fatalf("lost: %+v", lost)
+	}
+	if _, ok := l.closeArm("held.gr", now); !ok {
+		t.Fatal("a held arm was dropped")
+	}
+	// The lost arm's lift counts for the re-arm streak.
+	if info := l.openArm("old.gr", "uniqip_on", SuspiciousRow{}, time.Minute, 2, now.Add(time.Minute)); info.streak != 1 {
+		t.Fatalf("streak after a lost arm: %+v", info)
+	}
+}
+
+func TestVhostContra(t *testing.T) {
+	base := vpReadings{ok: true, ips: 300, staticPct: 30, uaTopPct: 5, netTopPct: 3, asnTopPct: 20, dcAllPct: 2,
+		oneshotPct: 20, oneshotN: 250, noassetPct: 10, noassetN: 80}
+	cases := []struct {
+		name string
+		mod  func(r *vpReadings)
+		want string
+	}{
+		{"readers", func(r *vpReadings) {}, "-"},
+		{"one-UA one-shot farm", func(r *vpReadings) { r.oneshotPct, r.uaTopPct = 85, 60 }, "oneshot+ua_top"},
+		{"cloud one-shot farm", func(r *vpReadings) { r.oneshotPct, r.asnTopPct, r.dcAllPct = 90, 70, 75 }, "oneshot+dc_asn"},
+		{"datacenter alone never", func(r *vpReadings) { r.asnTopPct, r.dcAllPct = 90, 90 }, "-"},
+		{"one UA alone never", func(r *vpReadings) { r.uaTopPct = 95 }, "-"},
+		{"behaviour alone never", func(r *vpReadings) { r.oneshotPct, r.noassetPct = 95, 95 }, "-"},
+		{"behind a CDN no behaviour tell", func(r *vpReadings) { r.staticPct, r.oneshotPct, r.uaTopPct = 0, 95, 80 }, "-"},
+		{"too few addresses", func(r *vpReadings) { r.ips, r.botIPs, r.oneshotPct, r.uaTopPct = 100, 50, 95, 80 }, "-"},
+		{"noasset + one /24", func(r *vpReadings) { r.noassetPct, r.netTopPct = 80, 30 }, "noasset+net_top"},
+		{"too few noasset clients", func(r *vpReadings) { r.noassetPct, r.noassetN, r.netTopPct = 90, 5, 30 }, "-"},
+		{"not measured", func(r *vpReadings) { *r = vpReadings{} }, "-"},
+	}
+	for _, c := range cases {
+		r := base
+		c.mod(&r)
+		if got := vhostContra(r); got != c.want {
+			t.Errorf("%s: got %q want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestVhostShort_OneshotCounts(t *testing.T) {
+	v := &vhostShort{shapeOn: true,
+		ipsDyn:    map[string]int{"192.0.2.1": 1, "192.0.2.2": 1, "192.0.2.3": 4, "2001:db8::1": 1, "2001:db8::2": 1},
+		ipsStatic: map[string]int{"192.0.2.2": 3},
+	}
+	// Clients: .1 one-shot, .2 has assets, .3 several pages, the /64 two
+	// requests in all (not one-shot).
+	pct, n := v.oneshotCounts()
+	if n != 4 || pct != 25 {
+		t.Fatalf("oneshot: %d%% of %d", pct, n)
+	}
+	if pct, _ := (&vhostShort{}).oneshotCounts(); pct != -1 {
+		t.Fatalf("unmeasured: %d", pct)
+	}
+}
+
+func TestArmOutcomeAndRestartHistory(t *testing.T) {
+	vhostArms.reset()
+	t.Cleanup(vhostArms.reset)
+	dir := t.TempDir()
+	hs, err := NewHistoryStore(filepath.Join(dir, "history.sqlite"), 30, time.Hour, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hs.Close)
+	now := time.Now()
+
+	// Engine 1 arms two hosts and lifts one.
+	e1 := &Engine{history: hs, vhostUnderAttack: map[string]bool{}}
+	e1.vhostUnderAttack["a.gr"] = true
+	e1.vhostUnderAttack["b.gr"] = true
+	_, pl := e1.armOpened("a.gr", "score_on", SuspiciousRow{Score: 0.72, UniqueIPs: 70}, 25*time.Minute, now)
+	if sh, _ := pl["shadow"].(map[string]interface{}); pl["trigger"] != "score_on" || sh["would_skip"] != "score_only" || pl["thresholds"] == nil {
+		t.Fatalf("auto_on payload: %v", pl)
+	}
+	e1.armOpened("b.gr", "uniqip_on", SuspiciousRow{UniqueIPs: 160}, 25*time.Minute, now)
+	vhostArms.noteChallenged("a.gr", "192.0.2.1", "mozilla/5.0")
+	vhostArms.noteVerify("a.gr", "192.0.2.1", armVerifySolved)
+	e1.armClosed("a.gr", "cooled", now.Add(30*time.Minute))
+
+	rows, _ := hs.QueryEvents("a.gr", "", "challenge_vhost_arm_outcome", 10)
+	if len(rows) != 1 || rows[0].Reason != "cooled" {
+		t.Fatalf("outcome rows: %+v", rows)
+	}
+	if p := rows[0].Payload; p["challenged"] != float64(1) || p["solved"] != float64(1) || p["trigger"] != "score_on" {
+		t.Fatalf("outcome payload: %v", p)
+	}
+
+	// Engine 2 (a detectors.conf save) does not hold b.gr: auto_lost.
+	e2 := &Engine{history: hs, vhostUnderAttack: map[string]bool{}}
+	vhostArms.mu.Lock()
+	vhostArms.restoredHistory = true // same process
+	vhostArms.mu.Unlock()
+	e2.armTick(now.Add(31*time.Minute), true)
+	rows, _ = hs.QueryEvents("b.gr", "", "challenge_vhost_arm_outcome", 10)
+	if len(rows) != 1 || rows[0].Reason != "engine_rebuilt" {
+		t.Fatalf("engine_rebuilt rows: %+v", rows)
+	}
+
+	// A new process: the history store shows c.gr armed and never lifted.
+	vhostArms.reset()
+	hs.Append(HistoryEvent{TsUnix: now.Add(-time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "c.gr"})
+	hs.Append(HistoryEvent{TsUnix: now.Add(-3 * time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "d.gr"})
+	hs.Append(HistoryEvent{TsUnix: now.Add(-2 * time.Hour).Unix(), Type: "challenge_vhost_auto_off", Host: "d.gr"})
+	hs.Append(HistoryEvent{TsUnix: now.Add(-time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "held.gr"})
+	e3 := &Engine{history: hs, vhostUnderAttack: map[string]bool{"held.gr": true}}
+	e3.armTick(now, true)
+	for host, want := range map[string]int{"c.gr": 1, "d.gr": 0, "held.gr": 0} {
+		rows, _ := hs.QueryEvents(host, "", "challenge_vhost_arm_outcome", 10)
+		if len(rows) != want || (want == 1 && rows[0].Reason != "daemon_restart") {
+			t.Fatalf("%s restart rows: %+v", host, rows)
+		}
+	}
+	// Once per process.
+	e4 := &Engine{history: hs, vhostUnderAttack: map[string]bool{}}
+	e4.armTick(now, true)
+	if rows, _ := hs.QueryEvents("c.gr", "", "challenge_vhost_arm_outcome", 10); len(rows) != 1 {
+		t.Fatalf("restart read twice: %d rows", len(rows))
+	}
+}
+
+func itoaTest(i int) string { return strconv.Itoa(i) }
+
+// The arm ledger's thresholds, shadow readings and on_ctx are operator
+// policy: a scoped caller never sees them, an admin does
+// (scopedRedactedPayloadKeys, docs/endpoint_scope_inventory.md).
+func TestArmLedgerPayload_RedactedForScopedCallers(t *testing.T) {
+	rows := func() []HistoryEvent {
+		return []HistoryEvent{
+			{Type: "challenge_vhost_auto_on", Host: "shop.example.com", Payload: map[string]interface{}{
+				"trigger":    "uniqip_on",
+				"thresholds": map[string]interface{}{"uniq_on": 150},
+				"shadow":     map[string]interface{}{"would_hold": 3600},
+			}},
+			{Type: "challenge_vhost_arm_outcome", Host: "shop.example.com", Payload: map[string]interface{}{
+				"trigger": "uniqip_on", "challenged": 40,
+				"on_ctx": "contra=oneshot+ua_top",
+				"shadow": map[string]interface{}{"would_lift_cooled_sec": 600},
+			}},
+		}
+	}
+	scoped := rows()
+	redactScopedHistoryRows(httptest.NewRequest(http.MethodGet, "/x", nil).WithContext(scopedCtx("shop.example.com")), scoped)
+	for _, r := range scoped {
+		for _, k := range []string{"thresholds", "shadow", "on_ctx"} {
+			if _, ok := r.Payload[k]; ok {
+				t.Errorf("%s: %s must not cross the scoped boundary", r.Type, k)
+			}
+		}
+		if r.Payload["trigger"] != "uniqip_on" {
+			t.Errorf("%s: trigger is the row's own reason and stays", r.Type)
+		}
+	}
+	if scoped[1].Payload["challenged"] != 40 {
+		t.Errorf("the tenant's own counts stay")
+	}
+	admin := rows()
+	redactScopedHistoryRows(httptest.NewRequest(http.MethodGet, "/x", nil).WithContext(adminCtx()), admin)
+	if admin[0].Payload["thresholds"] == nil || admin[1].Payload["on_ctx"] == nil {
+		t.Errorf("admin keeps the arm ledger's readings")
+	}
+}
+
+// A host that could forge key=value fields in the ledger's lines is never
+// booked.
+func TestArmHostOK(t *testing.T) {
+	for _, h := range []string{"x.gr off_reason=cooled", "a=b", "a\tb", `a"b`, ""} {
+		if armHostOK(h) {
+			t.Errorf("armHostOK(%q) = true", h)
+		}
+	}
+	if !armHostOK("shop.example.gr") {
+		t.Errorf("a plain host must be booked")
+	}
+}

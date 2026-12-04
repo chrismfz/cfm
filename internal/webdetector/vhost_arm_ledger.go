@@ -1,0 +1,741 @@
+package webdetector
+
+import (
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"cfm/internal/firewall"
+	"cfm/internal/logging"
+)
+
+// The automatic vhost challenge's arm ledger (2026-12-04, LOG ONLY).
+//
+// Why: the 2026-12-03 measurement of the automatic vhost challenge
+// (suspicious_vhost: 1 617 arms in 8 days, 150 read one by one) could not be
+// done from the logs alone. An auto_on line named no trigger beside the
+// thresholds that fired, an auto_off line no reason, a restart or a
+// detectors.conf save dropped an arm without a line (the Engine and its
+// bridge are rebuilt; the edge kept serving the challenge until its TTL), and
+// nothing said what an arm cost: how many clients it challenged, how many of
+// them solved (people) and how many were bots. This ledger writes that, and
+// the shadow readings the next decisions need (docs/abuse-defense-master-plan.md
+// §5 V1, docs/targeted-challenge-design.md):
+//
+//   - auto_on_ctx (one line after each auto_on, cfm.challenges.log): the
+//     trigger, would_skip=score_only for an arm the score alone set (P2), the
+//     re-arm gap and streak with the hold a doubling backoff would give
+//     (would_hold, P4), and the vhost's short-window readings (who the crowd
+//     is: ips_botua for P3, oneshot / noasset / ua_top / net_top / asn_top and
+//     contra=, the contradiction rule, for P1).
+//   - would_lift (at most once per reason per arm): reason=cooled, the scorer
+//     read the vhost cooled while the holddown kept it on; reason=humans, 30+
+//     browser clients were challenged and 30 %+ of them solved.
+//   - arm_outcome (one line and one history row, challenge_vhost_arm_outcome,
+//     at every lift, whatever ended it): off_reason, duration, challenged
+//     clients (bot UA or not), solved clients, rejects, confirm asks and
+//     clicks, the would_lift times and the readings at the arm.
+//   - auto_lost (at an Engine's first evaluation): an arm the previous Engine
+//     held (same process) or the history store shows open (a new process),
+//     which this Engine does not hold. Its arm_outcome reads
+//     off_reason=engine_rebuilt / daemon_restart.
+//
+// It decides nothing: no arm, lift, hold or exemption reads it. The ledger is
+// package state, like the traffic mix, so a detectors.conf save (a new
+// Engine) does not lose the arms it is recording. Bounded: armLedgerMaxOpen
+// open arms, armLedgerMaxClients clients per set per arm, armLedgerMaxLifts
+// remembered lifts (each forgotten after armRearmWindow).
+//
+// A client is firewall.CountKey (an IPv6 client is its /64, as the counts
+// key it). An apex arm covers its www. host (the bridge expands it), so a
+// www. request or solve is booked to the www. arm when there is one, else to
+// the apex's.
+const (
+	armLedgerMaxOpen    = 2000
+	armLedgerMaxClients = 20000
+	armLedgerMaxLifts   = 10000
+	// armRearmWindow: a re-arm this soon after the host's last lift counts as
+	// the same episode (streak+1). 37 % of the re-arms of 2026-11-26..12-03
+	// came within it.
+	armRearmWindow = 60 * time.Minute
+	// armWouldHoldMax caps the doubled hold P4 proposes.
+	armWouldHoldMax = 4 * time.Hour
+	// would_lift reason=humans: at least this many browser clients challenged,
+	// and at least this share of them solved (2026-12-03: the arms on people
+	// solved 30-60 %, the farm arms 0-5 %).
+	armHumansMinChallenged = 30
+	armHumansMinSharePct   = 30
+)
+
+// Verify outcomes the challenge server books to an open arm.
+const (
+	armVerifySolved = iota
+	armVerifyReject
+	armVerifyAsk
+	armVerifyClick
+)
+
+type armRecord struct {
+	host, trigger string
+	on            time.Time
+	score         float64
+	uniq          int
+	hold          time.Duration
+	streak        int
+	engine        uint64 // the Engine that armed it (armEngineID)
+
+	chal       map[string]bool // client -> sent a bot UA
+	solved     map[string]struct{}
+	chalCapped bool
+	rejects    int
+	asks       int
+	clicks     int
+
+	liftCooled time.Duration // since on; 0 = never read cooled in the holddown
+	liftHumans time.Duration // since on; 0 = never
+	onCtx      string        // the auto_on_ctx readings
+}
+
+type armLift struct {
+	at     time.Time
+	streak int
+}
+
+type armLedger struct {
+	mu    sync.Mutex
+	open  map[string]*armRecord
+	lifts map[string]armLift
+	// restoredHistory: the history store was read for open arms once in this
+	// process (auto_lost reason=daemon_restart is a once-per-process check).
+	restoredHistory bool
+}
+
+var vhostArms = newArmLedger()
+
+func newArmLedger() *armLedger {
+	return &armLedger{open: map[string]*armRecord{}, lifts: map[string]armLift{}}
+}
+
+func (l *armLedger) reset() {
+	l.mu.Lock()
+	l.open = map[string]*armRecord{}
+	l.lifts = map[string]armLift{}
+	l.restoredHistory = false
+	l.mu.Unlock()
+}
+
+// armOpenInfo is what an auto_on learns from the ledger.
+type armOpenInfo struct {
+	gap       time.Duration // since the host's last lift; 0 = none within armRearmWindow
+	streak    int           // re-arms in a row, each within armRearmWindow of the last lift
+	wouldHold time.Duration // hold doubled per streak step, capped at armWouldHoldMax
+}
+
+// open books an arm. A host already open (an Engine that lost its state and
+// re-armed before its reconcile, or a race with the previous Engine) keeps
+// its record: the first arm is the one that started the episode.
+func (l *armLedger) openArm(host, trigger string, row SuspiciousRow, hold time.Duration, engine uint64, now time.Time) armOpenInfo {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	info := armOpenInfo{wouldHold: hold}
+	if last, ok := l.lifts[host]; ok && now.Sub(last.at) < armRearmWindow && !now.Before(last.at) {
+		info.gap = now.Sub(last.at)
+		if info.gap <= 0 {
+			info.gap = time.Second
+		}
+		info.streak = last.streak + 1
+	}
+	for i := 0; i < info.streak && info.wouldHold < armWouldHoldMax; i++ {
+		info.wouldHold *= 2
+	}
+	if info.wouldHold > armWouldHoldMax {
+		info.wouldHold = armWouldHoldMax
+	}
+	if cur, ok := l.open[host]; ok {
+		cur.engine = engine // the live Engine holds it now
+		return info
+	}
+	if len(l.open) >= armLedgerMaxOpen {
+		return info
+	}
+	l.open[host] = &armRecord{
+		host: host, trigger: trigger, on: now, score: row.Score, uniq: row.UniqueIPs,
+		hold: hold, streak: info.streak, engine: engine,
+		chal: map[string]bool{}, solved: map[string]struct{}{},
+	}
+	return info
+}
+
+// setCtx stores the auto_on_ctx readings on the open arm.
+func (l *armLedger) setCtx(host, ctx string) {
+	l.mu.Lock()
+	if a := l.open[host]; a != nil {
+		a.onCtx = ctx
+	}
+	l.mu.Unlock()
+}
+
+// close ends the host's open arm and remembers the lift. ok is false when the
+// ledger held no arm for it (the arm predates the ledger, or the cap).
+func (l *armLedger) closeArm(host string, now time.Time) (a *armRecord, ok bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	a, ok = l.open[host]
+	if !ok {
+		return nil, false
+	}
+	delete(l.open, host)
+	l.rememberLiftLocked(host, armLift{at: now, streak: a.streak}, now)
+	return a, true
+}
+
+func (l *armLedger) rememberLiftLocked(host string, lift armLift, now time.Time) {
+	if _, ok := l.lifts[host]; !ok && len(l.lifts) >= armLedgerMaxLifts {
+		for h, x := range l.lifts {
+			if now.Sub(x.at) >= armRearmWindow {
+				delete(l.lifts, h)
+			}
+		}
+		if len(l.lifts) >= armLedgerMaxLifts {
+			return
+		}
+	}
+	l.lifts[host] = lift
+}
+
+// armForLocked is the open arm a request or solve on host belongs to: the
+// host's own, else (a www. host) its apex's.
+func (l *armLedger) armForLocked(host string) *armRecord {
+	if a := l.open[host]; a != nil {
+		return a
+	}
+	if strings.HasPrefix(host, "www.") {
+		return l.open[host[4:]]
+	}
+	return nil
+}
+
+// noteChallenged books a request the edge answered with the challenge
+// (upstream cfm_challenge) to the host's open arm. The common case, no open
+// arm, is one map read under the lock.
+func (l *armLedger) noteChallenged(host, ip, ua string) {
+	if host == "" || ip == "" {
+		return
+	}
+	if !l.hasArmFor(host) {
+		return
+	}
+	// CountKey can read nft on a cold IPv6 guard cache (seconds on EL8) and
+	// isBotUA scans the UA: both run outside the lock, which ingest, the
+	// verify handler and the eval loop all wait on.
+	k := firewall.CountKey(ip)
+	bot := ua != "" && isBotUA(ua)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	a := l.armForLocked(host)
+	if a == nil {
+		return
+	}
+	if was, ok := a.chal[k]; ok {
+		if !was && bot {
+			a.chal[k] = true
+		}
+		return
+	}
+	if len(a.chal) >= armLedgerMaxClients {
+		a.chalCapped = true
+		return
+	}
+	a.chal[k] = bot
+}
+
+// hasArmFor is the cheap pre-check: one map read under the lock.
+func (l *armLedger) hasArmFor(host string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.open) > 0 && l.armForLocked(host) != nil
+}
+
+// noteVerify books a challenge outcome on host (a web-scope verify) to the
+// host's open arm.
+func (l *armLedger) noteVerify(host, ip string, kind int) {
+	host = normalizeHost(host)
+	if host == "" {
+		return
+	}
+	if !l.hasArmFor(host) {
+		return
+	}
+	k := ""
+	if kind == armVerifySolved {
+		if ip == "" {
+			return
+		}
+		k = firewall.CountKey(ip) // outside the lock, as in noteChallenged
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	a := l.armForLocked(host)
+	if a == nil {
+		return
+	}
+	switch kind {
+	case armVerifySolved:
+		if _, ok := a.solved[k]; !ok && len(a.solved) < armLedgerMaxClients {
+			a.solved[k] = struct{}{}
+		}
+	case armVerifyReject:
+		a.rejects++
+	case armVerifyAsk:
+		a.asks++
+	case armVerifyClick:
+		a.clicks++
+	}
+}
+
+// markCooled records the first time the scorer read the host cooled while
+// the holddown kept the arm on; true the first time (log would_lift then).
+func (l *armLedger) markCooled(host string, now time.Time) (since time.Duration, first bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	a := l.open[host]
+	if a == nil || a.liftCooled > 0 {
+		return 0, false
+	}
+	a.liftCooled = armSince(a.on, now)
+	return a.liftCooled, true
+}
+
+// armHumansHit is one arm whose challenged browser clients solve like people.
+type armHumansHit struct {
+	host, trigger   string
+	since           time.Duration
+	browser, solved int
+}
+
+// checkHumans marks (once per arm) the open arms whose challenged browser
+// clients solve at the humans' rate, and returns them to log.
+func (l *armLedger) checkHumans(now time.Time) []armHumansHit {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []armHumansHit
+	for host, a := range l.open {
+		if a.liftHumans > 0 {
+			continue
+		}
+		browser, solved := armBrowserSolved(a)
+		if browser < armHumansMinChallenged || solved*100 < armHumansMinSharePct*browser {
+			continue
+		}
+		a.liftHumans = armSince(a.on, now)
+		out = append(out, armHumansHit{host: host, trigger: a.trigger, since: a.liftHumans, browser: browser, solved: solved})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].host < out[j].host })
+	return out
+}
+
+// armBrowserSolved counts the arm's challenged clients that never sent a bot
+// UA, and how many of those solved.
+func armBrowserSolved(a *armRecord) (browser, solved int) {
+	for k, bot := range a.chal {
+		if bot {
+			continue
+		}
+		browser++
+		if _, ok := a.solved[k]; ok {
+			solved++
+		}
+	}
+	return browser, solved
+}
+
+// lostTo returns (and removes) the open arms another Engine booked that the
+// live Engine does not hold: their state went with the Engine that armed
+// them.
+// held is a copy taken under the Engine's vhostMu BEFORE this call: the
+// ledger lock is never held while vhostMu is taken (the eval path takes them
+// in the other order).
+func (l *armLedger) lostTo(engine uint64, held map[string]bool, now time.Time) []*armRecord {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []*armRecord
+	for host, a := range l.open {
+		if a.engine == engine || held[host] {
+			continue
+		}
+		delete(l.open, host)
+		l.rememberLiftLocked(host, armLift{at: now, streak: a.streak}, now)
+		out = append(out, a)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].host < out[j].host })
+	return out
+}
+
+func armSince(on, now time.Time) time.Duration {
+	d := now.Sub(on)
+	if d < time.Second {
+		d = time.Second
+	}
+	return d.Round(time.Second)
+}
+
+func armMinutes(d time.Duration) string {
+	if d <= 0 {
+		return "-"
+	}
+	return strconv.FormatFloat(d.Minutes(), 'f', 1, 64) + "m"
+}
+
+// vpReadings are the numbers behind the short-window fields of the
+// vhost_profile line (vhostProfileShortRender), which vhostContra reads.
+// Every percent is -1 when not measured.
+type vpReadings struct {
+	ok                  bool // the vhost had a request in the window
+	uaTopPct, netTopPct int
+	asn                 uint
+	asnTopPct, dcAllPct int
+	staticPct           int
+	noassetPct          int
+	noassetN            int
+	oneshotPct          int
+	oneshotN            int
+	ips, botIPs         int
+	botCapped           bool
+}
+
+// The contradiction rule's bars (provisional: taken from the 2026-12-03 read
+// of the 5-minute buckets, to be re-read against these short-window lines
+// before anything arms on it).
+const (
+	contraMinIPs         = 60 // addresses without a bot UA in the window
+	contraMinStaticPct   = 10 // the vhost serves its assets itself
+	contraOneshotMinN    = 50
+	contraOneshotMinPct  = 60
+	contraNoassetMinN    = 20
+	contraNoassetMinPct  = 70
+	contraUATopMinPct    = 40
+	contraNetTopMinPct   = 25
+	contraDCASNTopMinPct = 50
+	contraDCAllMinPct    = 50
+)
+
+// vhostContra is the P1 shadow rule (log only): a vhost's crowd contradicts
+// itself when its browsers behave like a farm (a BEHAVIOUR tell: one page and
+// no asset per address, or no asset at all over several pages) AND the crowd
+// is concentrated where people are not (a CONCENTRATION tell: one UA string,
+// one /24, or one ASN holding most of a datacenter-heavy crowd). It needs one of each, so no single
+// reading arms (D5b), and the network readings never count without a
+// behaviour one (origin is never innocence, a datacenter ASN alone never
+// drives an adverse decision). The behaviour tells need the vhost to serve
+// its own assets (static share >= contraMinStaticPct): behind a CDN or with
+// the assets on another host everyone reads "no asset". Returns the tells
+// joined by "+", "-" when the rule does not hold. No fingerprint is read
+// (the fingerprint invariant: CLAUDE.md §6).
+func vhostContra(r vpReadings) string {
+	if !r.ok || r.ips-r.botIPs < contraMinIPs || r.staticPct < contraMinStaticPct {
+		return "-"
+	}
+	var beh, conc []string
+	if r.oneshotN >= contraOneshotMinN && r.oneshotPct >= contraOneshotMinPct {
+		beh = append(beh, "oneshot")
+	}
+	if r.noassetN >= contraNoassetMinN && r.noassetPct >= contraNoassetMinPct {
+		beh = append(beh, "noasset")
+	}
+	if r.uaTopPct >= contraUATopMinPct {
+		conc = append(conc, "ua_top")
+	}
+	if r.netTopPct >= contraNetTopMinPct {
+		conc = append(conc, "net_top")
+	}
+	if r.asnTopPct >= contraDCASNTopMinPct && r.dcAllPct >= contraDCAllMinPct {
+		conc = append(conc, "dc_asn")
+	}
+	if len(beh) == 0 || len(conc) == 0 {
+		return "-"
+	}
+	return strings.Join(append(beh, conc...), "+")
+}
+
+// ---- Engine side ----
+
+var (
+	armEngineSeqMu sync.Mutex
+	armEngineSeq   uint64
+)
+
+// armEngineID is this Engine's ledger identity (assigned on first use).
+func (e *Engine) armEngineID() uint64 {
+	e.armIDOnce.Do(func() {
+		armEngineSeqMu.Lock()
+		armEngineSeq++
+		e.armID = armEngineSeq
+		armEngineSeqMu.Unlock()
+	})
+	return e.armID
+}
+
+// armOnPayload is the auto_on history row's payload (L1): the trigger, the
+// thresholds it was decided against and the ledger's shadow readings. The
+// thresholds and the shadow readings are operator policy, nested under
+// "thresholds" and "shadow" so scoped callers lose them whole
+// (scopedRedactedPayloadKeys); the trigger stays (the row's own reason).
+func (e *Engine) armOnPayload(trigger string, info armOpenInfo, hold time.Duration) map[string]interface{} {
+	shadow := map[string]interface{}{
+		"streak":     info.streak,
+		"would_hold": int(info.wouldHold.Seconds()),
+	}
+	if info.gap > 0 {
+		shadow["rearm_gap_sec"] = int(info.gap.Seconds())
+	}
+	if trigger == "score_on" {
+		shadow["would_skip"] = "score_only"
+	}
+	return map[string]interface{}{
+		"trigger": trigger,
+		"thresholds": map[string]interface{}{
+			"score_on":  e.cfg.ChallengeSuspiciousScoreOn,
+			"score_off": e.cfg.ChallengeSuspiciousScoreOff,
+			"min_uniq":  e.cfg.ChallengeSuspiciousMinUniqIP,
+			"uniq_on":   e.cfg.ChallengeSuspiciousUniqIPOn,
+			"uniq_off":  e.cfg.ChallengeSuspiciousUniqIPOff,
+			"uniq_max":  e.cfg.ChallengeSuspiciousUniqIPMax,
+			"hold_sec":  int(hold.Seconds()),
+		},
+		"shadow": shadow,
+	}
+}
+
+// armHostOK keeps a Host header that could forge key=value fields out of
+// the ledger and its lines (the vhost_profile guard): nginx's $host check
+// lets a space and "=" through, so "x.gr off_reason=cooled" would read as a
+// field. Such a host is never booked, so no ledger line names it.
+func armHostOK(host string) bool {
+	return host != "" && !strings.ContainsAny(host, " =\t\"")
+}
+
+// armOpened books an auto_on in the ledger (called under vhostMu: the
+// ledger takes only its own lock) and returns the history payload.
+func (e *Engine) armOpened(host, trigger string, row SuspiciousRow, hold time.Duration, now time.Time) (armOpenInfo, map[string]interface{}) {
+	if !armHostOK(host) {
+		info := armOpenInfo{wouldHold: hold}
+		return info, e.armOnPayload(trigger, info, hold)
+	}
+	info := vhostArms.openArm(host, trigger, row, hold, e.armEngineID(), now)
+	return info, e.armOnPayload(trigger, info, hold)
+}
+
+// logArmContext writes the auto_on_ctx line after an auto_on, outside
+// vhostMu (it takes the engine's read lock for the host's short window).
+func (e *Engine) logArmContext(host, trigger string, info armOpenInfo, now time.Time) {
+	if !armHostOK(host) {
+		return
+	}
+	fields, _ := e.vhostProfileShortRender(e.vhostProfileShort(host), "-")
+	skip := "-"
+	if trigger == "score_on" {
+		skip = "score_only"
+	}
+	gap := "-"
+	if info.gap > 0 {
+		gap = armMinutes(info.gap)
+	}
+	ctx := strings.TrimPrefix(fields, " ")
+	vhostArms.setCtx(host, ctx)
+	if e.cfg.ChallengeLog {
+		logging.LogfCHALLENGES("[challenge][vhost] action=auto_on_ctx host=%s trigger=%s would_skip=%s rearm_gap=%s streak=%d would_hold=%s %s",
+			host, trigger, skip, gap, info.streak, armMinutes(info.wouldHold), ctx)
+	}
+}
+
+// armClosed ends the host's arm in the ledger: one arm_outcome line and one
+// history row (L3), whatever ended it (offReason, L2). A host the ledger
+// never booked writes nothing.
+func (e *Engine) armClosed(host, offReason string, now time.Time) {
+	a, ok := vhostArms.closeArm(host, now)
+	if !ok {
+		return
+	}
+	e.writeArmOutcome(a, offReason, now)
+}
+
+func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) {
+	browser, solved := armBrowserSolved(a)
+	bots := len(a.chal) - browser
+	share := "-"
+	if browser > 0 {
+		share = vpPct(solved, browser)
+	}
+	dur := armSince(a.on, now)
+	if e.cfg.ChallengeLog {
+		capped := 0
+		if a.chalCapped {
+			capped = 1
+		}
+		logging.LogfCHALLENGES("[challenge][vhost] action=arm_outcome host=%s trigger=%s off_reason=%s dur=%s streak=%d challenged=%d challenged_bot=%d solved=%d solve_share=%s rejects=%d asks=%d clicks=%d would_lift_cooled=%s would_lift_humans=%s capped=%d",
+			a.host, a.trigger, offReason, armMinutes(dur), a.streak, len(a.chal), bots, solved, share,
+			a.rejects, a.asks, a.clicks, armMinutes(a.liftCooled), armMinutes(a.liftHumans), capped)
+	}
+	p := map[string]interface{}{
+		"trigger":        a.trigger,
+		"off_reason":     offReason,
+		"on_unix":        a.on.Unix(),
+		"dur_sec":        int(dur.Seconds()),
+		"streak":         a.streak,
+		"challenged":     len(a.chal),
+		"challenged_bot": bots,
+		"solved":         solved,
+		"rejects":        a.rejects,
+		"asks":           a.asks,
+		"clicks":         a.clicks,
+	}
+	if a.chalCapped {
+		p["capped"] = true
+	}
+	// The shadow readings and the readings at the arm (contra= names the
+	// detection's tells) are operator policy: withheld from scoped callers.
+	shadow := map[string]interface{}{}
+	if a.liftCooled > 0 {
+		shadow["would_lift_cooled_sec"] = int(a.liftCooled.Seconds())
+	}
+	if a.liftHumans > 0 {
+		shadow["would_lift_humans_sec"] = int(a.liftHumans.Seconds())
+	}
+	if len(shadow) > 0 {
+		p["shadow"] = shadow
+	}
+	if a.onCtx != "" {
+		p["on_ctx"] = a.onCtx
+	}
+	e.appendHistory(HistoryEvent{TsUnix: now.Unix(), Type: "challenge_vhost_arm_outcome", Host: a.host, Mode: "auto",
+		Score: a.score, UniqIP: a.uniq, Reason: offReason, Payload: p})
+}
+
+// armWouldLiftCooled logs would_lift reason=cooled the first time the scorer
+// reads the host cooled inside the holddown (P4).
+func (e *Engine) armWouldLiftCooled(host string, row SuspiciousRow, now time.Time) {
+	since, first := vhostArms.markCooled(host, now)
+	if !first || !e.cfg.ChallengeLog {
+		return
+	}
+	logging.LogfCHALLENGES("[challenge][vhost] action=would_lift host=%s reason=cooled after=%s score=%.2f uniqIP=%d",
+		host, armMinutes(since), row.Score, row.UniqueIPs)
+}
+
+// armTick runs once per vhost evaluation: the reconcile of arms this Engine
+// does not hold (first evaluation only), then would_lift reason=humans.
+func (e *Engine) armTick(now time.Time, autoOn bool) {
+	// Every tick, auto on or off: an arm the previous Engine booked after
+	// this Engine's first look, or every arm once the automatic challenge
+	// is switched off, would otherwise stay open and keep booking.
+	e.armReconcile(now)
+	if !autoOn || !e.cfg.ChallengeLog {
+		return
+	}
+	for _, h := range vhostArms.checkHumans(now) {
+		logging.LogfCHALLENGES("[challenge][vhost] action=would_lift host=%s reason=humans after=%s trigger=%s challenged_browser=%d solved=%d solve_share=%s",
+			h.host, armMinutes(h.since), h.trigger, h.browser, h.solved, vpPct(h.solved, h.browser))
+	}
+}
+
+// armHistoryLookback: how far back a new process looks for arms the history
+// store shows open (an arm older than this lapsed at the edge long ago).
+const armHistoryLookback = 6 * time.Hour
+
+// armReconcile closes, with an auto_lost line, the arms this Engine does not
+// hold: the previous Engine's (same process: engine_rebuilt) and, once per
+// process, the history store's still-open ones (daemon_restart).
+func (e *Engine) armReconcile(now time.Time) {
+	e.vhostMu.Lock()
+	held := make(map[string]bool, len(e.vhostUnderAttack))
+	for h, on := range e.vhostUnderAttack {
+		if on {
+			held[h] = true
+		}
+	}
+	e.vhostMu.Unlock()
+	for _, a := range vhostArms.lostTo(e.armEngineID(), held, now) {
+		e.logArmLost(a.host, a.trigger, a.on, "engine_rebuilt")
+		e.writeArmOutcome(a, "engine_rebuilt", now)
+	}
+
+	if e.armReconciled {
+		return
+	}
+	e.armReconciled = true
+	vhostArms.mu.Lock()
+	first := !vhostArms.restoredHistory
+	vhostArms.restoredHistory = true
+	vhostArms.mu.Unlock()
+	if !first || e.history == nil {
+		return
+	}
+	for host, on := range e.openArmsFromHistory(now) {
+		if held[host] {
+			continue
+		}
+		e.logArmLost(host, "", on, "daemon_restart")
+		e.appendHistory(HistoryEvent{TsUnix: now.Unix(), Type: "challenge_vhost_arm_outcome", Host: host, Mode: "auto",
+			Reason: "daemon_restart", Payload: map[string]interface{}{
+				"off_reason": "daemon_restart",
+				"on_unix":    on.Unix(),
+				"dur_sec":    int(armSince(on, now).Seconds()),
+				"lost":       true,
+			}})
+	}
+}
+
+func (e *Engine) logArmLost(host, trigger string, on time.Time, why string) {
+	if !e.cfg.ChallengeLog {
+		return
+	}
+	if trigger == "" {
+		trigger = "-"
+	}
+	logging.LogfCHALLENGES("[challenge][vhost] action=auto_lost host=%s reason=%s trigger=%s on_since=%s note=no_auto_off_was_written",
+		host, why, trigger, on.Format(time.RFC3339))
+}
+
+// armHistoryScan bounds the rows read per type.
+const armHistoryScan = 2000
+
+// openArmsFromHistory reads the newest auto_on / auto_off rows (the last
+// armHistoryLookback) and returns the hosts whose newest row is an auto_on,
+// with its time.
+func (e *Engine) openArmsFromHistory(now time.Time) map[string]time.Time {
+	from := now.Add(-armHistoryLookback).Unix()
+	last := map[string]HistoryEvent{}
+	for _, typ := range []string{"challenge_vhost_auto_on", "challenge_vhost_auto_off", "challenge_vhost_arm_outcome"} {
+		rows, err := e.history.QueryEvents("", "", typ, armHistoryScan)
+		if err != nil {
+			logging.Logf("[webdetector] arm ledger: history read failed (%s): %v", typ, err)
+			return nil
+		}
+		for _, r := range rows {
+			if r.TsUnix < from || r.Host == "" {
+				continue
+			}
+			if cur, ok := last[r.Host]; !ok || r.TsUnix > cur.TsUnix ||
+				(r.TsUnix == cur.TsUnix && cur.Type == "challenge_vhost_auto_on") {
+				last[r.Host] = r
+			}
+		}
+	}
+	out := map[string]time.Time{}
+	for host, r := range last {
+		if r.Type == "challenge_vhost_auto_on" {
+			out[host] = time.Unix(r.TsUnix, 0)
+		}
+	}
+	return out
+}
+
+// armSuppressedOff records a lift by a suppression (host_bypass, excluded,
+// ignored): until 2026-12-04 those wrote a log line and no history row (L2).
+func (e *Engine) armSuppressedOff(host, reason string, now time.Time) {
+	e.appendHistory(HistoryEvent{TsUnix: now.Unix(), Type: "challenge_vhost_auto_off", Host: host, Mode: "auto",
+		Reason: reason, Payload: map[string]interface{}{"off_reason": reason}})
+	e.armClosed(host, reason, now)
+}

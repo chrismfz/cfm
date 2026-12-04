@@ -318,6 +318,11 @@ type bucketSW struct {
 	cH10        int
 	cH10Browser int
 	ipsH10      map[string]struct{}
+	// ipsBotUA: the addresses that sent a bot UA (isBotUA) in this bucket,
+	// at most maxBotUAIPsPerBucket (allocated on the first one): the
+	// vhost_profile / auto_on ips_botua reading, how much of a vhost's
+	// address count is self-declared bots (vhost_arm_ledger.go, P3).
+	ipsBotUA map[string]struct{}
 
 	// Facet (Signal F) accounting, maintained ONLY when the abuse-shadow facet
 	// signal is enabled, over ONE consistent universe: dynamic requests with
@@ -659,6 +664,12 @@ type Engine struct {
 	vhostMu sync.Mutex
 
 	vhostUnderAttack map[string]bool
+	// The arm ledger's identity of this Engine and whether its first vhost
+	// evaluation reconciled the ledger (vhost_arm_ledger.go). armReconciled
+	// is touched by the evaluation goroutine only.
+	armID         uint64
+	armIDOnce     sync.Once
+	armReconciled bool
 	vhostLastChange  map[string]time.Time
 	// Throttle for the "suppressed_by_exclude" audit line (once per holddown
 	// window per host), so a sustained excluded-under-attack vhost doesn't spam
@@ -1286,7 +1297,10 @@ func (e *Engine) RecordIPChallenge(ip, host, rule, uri, method string, status in
 }
 
 // RecordVhostAuto records auto_on/auto_off for vhosts (and current metrics).
-func (e *Engine) RecordVhostAuto(host string, active bool, row SuspiciousRow, on, off float64, hold time.Duration) {
+//
+// payload (may be nil) rides the history row: the trigger and thresholds of
+// an auto_on, the off_reason of an auto_off (vhost_arm_ledger.go, L1/L2).
+func (e *Engine) RecordVhostAuto(host string, active bool, row SuspiciousRow, on, off float64, hold time.Duration, payload map[string]interface{}) {
 	if e == nil || e.chalAPI == nil {
 		return
 	}
@@ -1295,7 +1309,7 @@ func (e *Engine) RecordVhostAuto(host string, active bool, row SuspiciousRow, on
 	if active {
 		typ = "challenge_vhost_auto_on"
 	}
-	e.appendHistory(HistoryEvent{TsUnix: time.Now().Unix(), Type: typ, Host: host, Mode: "auto", Score: row.Score, UniqIP: row.UniqueIPs, RPS: row.RPS, Reason: strings.Join(row.Reasons, ",")})
+	e.appendHistory(HistoryEvent{TsUnix: time.Now().Unix(), Type: typ, Host: host, Mode: "auto", Score: row.Score, UniqIP: row.UniqueIPs, RPS: row.RPS, Reason: strings.Join(row.Reasons, ","), Payload: payload})
 }
 
 func (e *Engine) appendHistory(ev HistoryEvent) {
@@ -1713,6 +1727,9 @@ const (
 	maxRefsPerBucket   = 256
 	refsOtherKey       = "(other)"
 	maxH10IPsPerBucket = 256
+	// maxBotUAIPsPerBucket caps ipsBotUA; past it the reading is a lower
+	// bound (vhost_profile marks it with a trailing "+").
+	maxBotUAIPsPerBucket = 4096
 )
 
 // ingest updates per-host buckets with one log record.
@@ -1729,6 +1746,11 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 			at = time.Now()
 		}
 		trafficMix.observe(rec, host, NormalizeUA(rec.UA), at)
+		// The arm ledger: a request the edge answered with the challenge,
+		// booked to the host's open automatic arm (vhost_arm_ledger.go).
+		if strings.HasPrefix(rec.UpstreamName, "cfm_challenge") {
+			vhostArms.noteChallenged(normalizeHost(host), rec.IP, rec.UA)
+		}
 		// Signal P: a request from a client that just solved here (own lock).
 		if e.cfg.AbuseShadow && e.cfg.AbuseShadowPostSolve {
 			e.postSolve.observe(rec, normalizeHost(host), at)
@@ -2108,11 +2130,12 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		}
 	}
 	// The parsers lower-case the UA (parseTSV, the combined adapter).
+	botUA := rec.UA != "" && isBotUA(rec.UA)
 	if proto != "" {
 		b.cProto++
 		if proto == "http/1.0" {
 			b.cH10++
-			if strings.Contains(rec.UA, "mozilla/") && !isBotUA(rec.UA) {
+			if strings.Contains(rec.UA, "mozilla/") && !botUA {
 				b.cH10Browser++
 			}
 			if rec.IP != "" && len(b.ipsH10) < maxH10IPsPerBucket {
@@ -2121,6 +2144,16 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 				}
 				b.ipsH10[rec.IP] = struct{}{}
 			}
+		}
+	}
+
+	// The P3 reading (vhost_arm_ledger.go): addresses with a bot UA.
+	if rec.IP != "" && botUA {
+		if _, ok := b.ipsBotUA[rec.IP]; !ok && len(b.ipsBotUA) < maxBotUAIPsPerBucket {
+			if b.ipsBotUA == nil {
+				b.ipsBotUA = make(map[string]struct{})
+			}
+			b.ipsBotUA[rec.IP] = struct{}{}
 		}
 	}
 

@@ -477,8 +477,9 @@ watch them accumulate from the gateway. Contract:
   (2026-12-01).
 - [ ] **I6** — promote whatever the data justifies to per-IP/subnet challenge.
   *(Frozen with the Track-1 shadow signals until the next Class-2 flood.)*
-- [ ] **I7** — smarter vhost-wide arm on concentration signals. *(Superseded
-  2026-09-29: the automatic vhost challenges run at v2 — master plan §5.)*
+- [ ] **I7** — smarter vhost-wide arm on concentration signals. *(Marked
+  superseded 2026-09-29 by auto-v2, which changed the tier, not who is
+  armed; reopened 2026-12-04 as `docs/vhost-auto-arm.md` P1.)*
 
 ### Deferred to the enforcement-promotion follow-up (from the I2 review)
 - **Throttle-map reaper.** `vhostSuppressLoggedAt` gains a per-`(host,ip)` key

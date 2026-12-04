@@ -176,6 +176,9 @@ func SetUnderAttackConfirmState(attack func(host string) (manual, auto bool), re
 
 // recordConfirmAsked feeds a confirm-asked solve to the solve rate.
 func recordConfirmAsked(s ChallengeSolve) {
+	if s.Scope == "web" {
+		vhostArms.noteVerify(s.Host, s.IP, armVerifyAsk) // arm ledger, log only
+	}
 	challengeConfirm.mu.RLock()
 	fn := challengeConfirm.record
 	challengeConfirm.mu.RUnlock()

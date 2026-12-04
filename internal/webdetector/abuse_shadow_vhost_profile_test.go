@@ -98,7 +98,7 @@ func TestVhostProfileEmitSelection(t *testing.T) {
 		t.Fatalf("busiest first: %s", lines[0])
 	}
 	// The short-window fields follow ask_clk; these rows have no window.
-	if !strings.HasSuffix(lines[0], " ask_clk=- ua_top=- net_top=- asn_top=- dc_all=- noasset=- direct=- head=- h1=- h10=- origin_s=- origin_nh=-") {
+	if !strings.HasSuffix(lines[0], " ask_clk=- ua_top=- net_top=- asn_top=- dc_all=- noasset=- direct=- head=- h1=- h10=- origin_s=- origin_nh=- ips_botua=- oneshot=- contra=-") {
 		t.Fatalf("short fields: %s", lines[0])
 	}
 	for _, l := range lines {
@@ -143,7 +143,8 @@ func TestVhostProfileShortFields(t *testing.T) {
 		" ua_top=100 ", " net_top=67 ", " asn_top=- dc_all=- ",
 		" noasset=80/5/17 ", // 5 clients with 3+ pages, the 4 farm addresses fetched nothing; 4 of 24 static
 		" direct=90 ", " head=4 ", " h1=85 ", " h10=1/1/1 ",
-		" origin_nh=-",
+		" origin_nh=- ",
+		" ips_botua=0/6 ", " oneshot=17/6 ", " contra=-", // the HEAD address is the one one-shot client
 	} {
 		if !strings.Contains(got+" ", want) {
 			t.Fatalf("missing %q in %q", want, got)
