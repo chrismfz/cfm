@@ -97,18 +97,19 @@ func TestAskMissedAcrossWindows(t *testing.T) {
 		rows += len(askClicks.drainMissed(at.Add(time.Second), askMissMaxPerPass))
 	}
 	rows += len(askClicks.drainMissed(t0.Add(130*time.Minute), askMissMaxPerPass))
-	if rows < 4 || rows > 5 { // one per 30-minute window
+	if rows != 4 { // one per 30-minute window: first asks at 0, 32, 64, 96 minutes
 		t.Fatalf("rows over 2 hours: %d", rows)
 	}
 
 	askClicks.reset()
 	askClicks.noteAskWith("late.gr", "192.0.2.2", "auto", "hs_add", t0)
 	askClicks.noteAskWith("late.gr", "192.0.2.2", "auto", "hs_add", t0.Add(27*time.Minute))
-	askClicks.noteClick("late.gr", "192.0.2.2", t0.Add(31*time.Minute)) // the re-ask's token is live
-	// A sweep in between keeps the entry while that token lives.
+	// A sweep past the window keeps the entry while the re-ask's token
+	// lives, so the click after it still lands.
 	askClicks.mu.Lock()
-	askClicks.sweepLocked(t0.Add(31*time.Minute), true)
+	askClicks.sweepLocked(t0.Add(30*time.Minute+30*time.Second), true)
 	askClicks.mu.Unlock()
+	askClicks.noteClick("late.gr", "192.0.2.2", t0.Add(31*time.Minute))
 	if got := askClicks.drainMissed(t0.Add(40*time.Minute), askMissMaxPerPass); len(got) != 0 {
 		t.Fatalf("a clicked client got a row: %+v", got)
 	}
@@ -185,5 +186,53 @@ func TestAskMissedHourBudget(t *testing.T) {
 	// The rest were drained (counted), not kept for later.
 	if n := len(askClicks.drainMissed(now, askMissMaxPerPass)); n != 0 {
 		t.Fatalf("left in the ledger: %d", n)
+	}
+}
+
+// Asked again after its window on a full vhost: one row for the window that
+// ended, not one from the retire and another from the sweep.
+func TestAskMissedNoDuplicateAtFullHost(t *testing.T) {
+	askClicks.reset()
+	t.Cleanup(askClicks.reset)
+	t0 := time.Now()
+	askClicks.noteAskWith("full.gr", "192.0.2.1", "auto", "hw", t0)
+	late := t0.Add(30*time.Minute + 10*time.Second)
+	for i := 0; i < askClkMaxPerHost-1; i++ { // live entries fill the vhost
+		askClicks.noteAsk("full.gr", "10.3."+itoa(i/256)+"."+itoa(i%256), late.Add(-time.Minute))
+	}
+	askClicks.noteAskWith("full.gr", "192.0.2.1", "auto", "hw", late)
+	got := askClicks.drainMissed(late.Add(time.Second), askMissPendingMax)
+	n := 0
+	for _, m := range got {
+		if m.ip == "192.0.2.1" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("rows for the ended window: %d", n)
+	}
+}
+
+// pending is bounded, and a pass takes at most its limit from it.
+func TestAskMissedPendingBounds(t *testing.T) {
+	askClicks.reset()
+	t.Cleanup(askClicks.reset)
+	askClicks.mu.Lock()
+	for i := 0; i < askMissPendingMax+10; i++ {
+		askClicks.retireLocked("p.gr", askClkEntry{ip: "10.4.0.1"})
+	}
+	held := len(askClicks.pending)
+	askClicks.mu.Unlock()
+	if held != askMissPendingMax {
+		t.Fatalf("pending held %d", held)
+	}
+	if n := len(askClicks.drainMissed(time.Now(), askMissMaxPerPass)); n != askMissMaxPerPass {
+		t.Fatalf("a pass took %d", n)
+	}
+	askClicks.mu.Lock()
+	left := len(askClicks.pending)
+	askClicks.mu.Unlock()
+	if left != askMissPendingMax-askMissMaxPerPass {
+		t.Fatalf("pending left %d", left)
 	}
 }

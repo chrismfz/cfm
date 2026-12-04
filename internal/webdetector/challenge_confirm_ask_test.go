@@ -1,7 +1,6 @@
 package webdetector
 
 import (
-	"cfm/internal/firewall"
 	"net/http"
 	"strings"
 	"sync"
@@ -9,6 +8,7 @@ import (
 	"time"
 
 	"cfm/internal/enrich"
+	"cfm/internal/firewall"
 )
 
 func TestAskCtxQualifies(t *testing.T) {

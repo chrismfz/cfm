@@ -1904,10 +1904,12 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       ask's context and members, stripped for scoped callers with the rest
       of the `v2_` family). Written at most 100 a pass, a pass every 30
       seconds, and at most 3 000 an hour (past it the misses are counted in
-      a `[challenge] ask_miss … not_written=` line, not written: a farm's
+      a `[challenge] ask_miss … not_written=` line, with `failed=` for a
+      write that failed, not written: a farm's
       flood must not evict the rest of the history), from every engine
-      tick. A client asked again after its 30-minute window gets its row for the window that ended (kept, at
-      most 5 000, until the next pass), and a click on the latest ask's
+      tick. A client asked again after its 30-minute window gets its row
+      for the window that ended at that ask (kept, at most 5 000, until
+      the next pass, its last token live or not), and a click on the latest ask's
       token counts until that token expires, past the window too. It
       inherits the `ask_clk` ledger's caps (2 048 clients per vhost, 50 000
       in all): an ask a full ledger did not keep writes no row. Why: one

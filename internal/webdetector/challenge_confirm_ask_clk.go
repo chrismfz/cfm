@@ -28,7 +28,8 @@ import (
 //
 // An ask counts once per client (firewall.CountKey) and vhost, from its
 // FIRST ask (a re-ask never restarts it; a click on a late re-ask's token
-// after the window is lost, a small tilt toward unclicked). It counts once it is SETTLED: its
+// after the window counts for ask_miss, not for the share, which reads the
+// window only: a small tilt toward unclicked). It counts once it is SETTLED: its
 // confirm token has expired (confirmTokenTTL), clicked or not, until
 // askClkWindow; both kinds are read over the same span, so the share is not
 // tilted toward the clicks. A click marks the client's ask on that vhost,
@@ -107,7 +108,11 @@ func (l *askClkLedger) noteAskWith(host, ip, ctx, members string, now time.Time)
 		return
 	}
 	if old, ok := m[key]; ok {
-		l.retireLocked(host, old) // its window ended: a new first ask follows
+		// Its window ended: keep its row, drop it (a sweep must not retire
+		// it twice), and a new first ask follows.
+		l.retireLocked(host, old)
+		delete(m, key)
+		l.total--
 	}
 	if len(m) >= askClkMaxPerHost {
 		l.sweepHostLocked(host, m, now)

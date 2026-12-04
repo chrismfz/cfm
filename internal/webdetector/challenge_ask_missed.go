@@ -14,7 +14,8 @@ import (
 // the first ask), written once the latest ask's confirm token has expired (a
 // re-ask issues a new token) plus askMissGrace (a click checked just before
 // the expiry is noted a moment later). A client asked again after its window
-// gets the row of the window that ended (askClkLedger.pending), and a click
+// gets the row of the window that ended at that ask (askClkLedger.pending,
+// written at the next pass, its last token live or not), and a click
 // on the latest ask's token counts until that token expires, past the window
 // too. It decides nothing on the node.
 //
@@ -131,8 +132,8 @@ func (e *Engine) emitAskMissed(now time.Time) {
 	askMissWritten += written
 	askMissMu.Unlock()
 	if overBudget > 0 || failed > 0 {
-		logging.LogfCHALLENGES("[challenge] ask_miss written=%d not_written=%d reason=%s failed=%d hour_budget=%d",
-			written, overBudget, "hour_budget", failed, askMissHourBudget)
+		logging.LogfCHALLENGES("[challenge] ask_miss written=%d not_written=%d failed=%d hour_budget=%d",
+			written, overBudget, failed, askMissHourBudget)
 	}
 }
 
