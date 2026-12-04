@@ -693,8 +693,9 @@ type ChallengeSolve struct {
 	ASNName    string
 	PTR        string
 	// UAMajor is the UA's Chrome/CriOS major from the uaplausible parse (0
-	// otherwise). UALag / DevNets are corpus readings scored by nothing
-	// (challenge_v2_corpus.go): the major behind the node's current one, and
+	// otherwise). UALag / DevNets are corpus readings (challenge_v2_corpus.go;
+	// DevNets also fires would_ask's dev_nets_desk member on a desktop
+	// claim, challenge_v2_wouldask.go): the major behind the node's current one, and
 	// how many /24 (/48) networks sent the same device reading in the last 10
 	// minutes (DevNetsCapped: a floor at the cap). Filled at the solve's
 	// outcome for a scored solve; the *Known flags say a reading exists

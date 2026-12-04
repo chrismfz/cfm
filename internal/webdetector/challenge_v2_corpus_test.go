@@ -243,12 +243,13 @@ func TestObserveCorpus(t *testing.T) {
 	farm := &humanitySignals{PTR: iptr(0), TCH: iptr(0), KEY: iptr(0), HC: iptr(4), DM: fptr(32), DPR: fptr(1)}
 	var last ChallengeSolve
 	for i := 0; i < 3; i++ {
-		last = ChallengeSolve{IP: fmt.Sprintf("92.209.%d.1", i), TLSFP: "c28caa00", Scope: "web", UAMajor: 138, sig: farm.sigFields(), HumanityScored: true}
+		last = ChallengeSolve{IP: fmt.Sprintf("92.209.%d.1", i), TLSFP: "c28caa00", Scope: "web", UAMajor: 138, sig: farm.sigFields(), HumanityScored: true,
+			UA: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"}
 		last.observeCorpus(farm, true, now)
 	}
 	// dev_nets is read before the shadow score, so the desktop farm shape
-	// from 3 networks fires would_ask's dev_nets_hi.
-	if got := last.CorpusSuffix(); got != " ua_lag=20 dev_nets=3 would_ask=dev_nets_hi" {
+	// from 3 networks fires would_ask's dev_nets_desk.
+	if got := last.CorpusSuffix(); got != " ua_lag=20 dev_nets=3 would_confirm=hw would_ask=hw+dev_nets_desk" {
 		t.Fatalf("farm solve suffix = %q", got)
 	}
 }

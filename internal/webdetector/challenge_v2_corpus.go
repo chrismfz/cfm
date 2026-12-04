@@ -40,7 +40,9 @@ import (
 //     reading measures. One person's device sits on one network; a farm
 //     replays one profile from a proxy pool. A common hardware profile is
 //     shared by many people too, so the count is a population size, not a
-//     verdict. It saturates: "64+" once devRepeatMaxNets networks are held
+//     verdict on its own: since 2026-12-04 it asks (one click, on a suspect
+//     vhost only) as would_ask's dev_nets_desk member, on a desktop claim
+//     with a dm reading (challenge_v2_wouldask.go). It saturates: "64+" once devRepeatMaxNets networks are held
 //     for the reading. Absent when the solve carried no readings, or when the
 //     table is at its budget and this network is not held for the reading.
 //
@@ -299,7 +301,7 @@ func (s *ChallengeSolve) observeCorpus(sig *humanitySignals, passed bool, now ti
 	s.observePixelVoicesPow(sig, now)
 	s.observeResources(sig, now)
 	s.refJoined = refJoins.noteSolve(s, sig, passed, now)
-	// dev_nets before the shadow score: would_ask's dev_nets_hi member
+	// dev_nets before the shadow score: would_ask's dev_nets_desk member
 	// reads it (challenge_v2_wouldask.go).
 	if k := deviceKey(s.TLSFP, s.sig); k != "" {
 		s.DevNets, s.DevNetsCapped, s.DevNetsKnown = devRepeat.observe(k, s.IP, now)
