@@ -510,7 +510,9 @@ function renderChannels() {
 }
 
 function addChannel() {
-  const ch = newChannel(byId('notifierNewChannelType').value || 'sendmail', state.draft.channels.map((c) => c.id));
+  // Not a name the routes still use for a channel in the middle of a rename:
+  // the new channel would take those routes.
+  const ch = newChannel(byId('notifierNewChannelType').value || 'sendmail', [...state.draft.channels.map((c) => c.id), ...state.refs]);
   state.draft.channels.push(ch);
   state.refs.push(ch.id);
   renderChannels(); renderDetectors(); renderTestChannels(); applyErrors(); changed();
@@ -650,7 +652,7 @@ function readTemplateInput(input, kind) {
   const text = input.value.trim();
   // Anything but a whole number goes as -1, which the server's check refuses
   // under this field (0 would read as "not set" and save without a word).
-  return !text ? 0 : /^\d+$/.test(text) ? Number(text) : -1;
+  return !text ? 0 : /^\d{1,15}$/.test(text) ? Number(text) : -1;
 }
 
 function renderTemplatePreview() {

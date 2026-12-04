@@ -48,6 +48,21 @@ type Document struct {
 	Preamble []string
 	Order    []SectionRef
 	Sections map[string]*Section
+	// EnvTyped names the settings that are a switch, a number or a channel
+	// type AND are written as a ${ENV:VAR} reference ("[channel \"smtp\"]
+	// enabled"). The editor cannot hold such a value (it reads as off / 0),
+	// so a save would write `enabled = false` over the reference: saves are
+	// refused while the list is not empty (EnvTypedError).
+	EnvTyped []string
+}
+
+// EnvTypedError is the reason a file cannot be saved from the editor, nil
+// when it can.
+func (d *Document) EnvTypedError() error {
+	if d == nil || len(d.EnvTyped) == 0 {
+		return nil
+	}
+	return fmt.Errorf("notify.conf sets %s from an ${ENV:…} reference, which this editor cannot keep: edit the file by hand", strings.Join(d.EnvTyped, ", "))
 }
 
 // SectionRef is one section in file order. Name is the header as the file
@@ -93,16 +108,27 @@ func parse(r io.Reader, resolve bool) (Config, error) {
 	cfg.Doc = doc
 	sc := bufio.NewScanner(r)
 	cur := ""
+	firstOf := map[string]string{}
 	for sc.Scan() {
 		raw := sc.Text()
 		line := strings.TrimSpace(raw)
 		if strings.HasPrefix(line, "[") {
 			if idx := strings.IndexRune(line, ']'); idx > 1 {
 				cur = strings.TrimSpace(line[1:idx])
+				k, key := classifySection(cur)
+				// A second header for the same channel or detector
+				// (`[detector "SSH"]` after `[detector "ssh"]`) continues
+				// the first: as sections of their own, which one's settings
+				// won was the order of a map, and the other's lines were
+				// dropped by the next save.
+				if first, ok := firstOf[k+"\x00"+key]; ok && (k == "channel" || k == "detector") {
+					cur = first
+					continue
+				}
 				if _, ok := doc.Sections[cur]; !ok {
 					doc.Sections[cur] = &Section{Name: cur}
-					k, key := classifySection(cur)
 					doc.Order = append(doc.Order, SectionRef{Kind: k, Key: key, Name: cur})
+					firstOf[k+"\x00"+key] = cur
 				}
 				continue
 			}
@@ -142,10 +168,25 @@ func classifySection(name string) (kind, key string) {
 	return "unknown", name
 }
 
+// noteEnvTyped records the typed settings of a section that are ${ENV:…}
+// references (edit reads only: resolved, they are ordinary values).
+func noteEnvTyped(doc *Document, section string, m map[string]string, resolve bool, keys ...string) {
+	if resolve {
+		return
+	}
+	for _, k := range keys {
+		if strings.Contains(m[k], "${ENV:") {
+			doc.EnvTyped = append(doc.EnvTyped, "["+section+"] "+k)
+		}
+	}
+	sort.Strings(doc.EnvTyped)
+}
+
 func parseKnown(doc *Document, cfg *Config, resolve bool) {
 	if s := doc.Sections["notifier"]; s != nil {
 		m, e := parseKV(s.Raw, resolve)
 		s.Extras = e
+		noteEnvTyped(doc, "notifier", m, resolve, "enabled", "rate_limit_per_min", "max_entries")
 		cfg.Notifier.Enabled = parseBool(m["enabled"], true)
 		cfg.Notifier.DefaultCooldown = zv(m["default_cooldown"], cfg.Notifier.DefaultCooldown)
 		if p := strings.TrimSpace(m["jsonl_path"]); p != "" {
@@ -176,6 +217,7 @@ func parseKnown(doc *Document, cfg *Config, resolve bool) {
 			}
 			m, e := parseKV(sec.Raw, resolve)
 			sec.Extras = e
+			noteEnvTyped(doc, name, m, resolve, "enabled", "type", "starttls", "insecure_skip_verify")
 			cfg.Channels = append(cfg.Channels, Channel{ID: id, Type: strings.TrimSpace(m["type"]), Enabled: parseBool(m["enabled"], true), To: splitCSV(m["to"]), From: strings.TrimSpace(m["from"]), Path: strings.TrimSpace(m["path"]), Host: strings.TrimSpace(m["host"]), User: strings.TrimSpace(m["user"]), Pass: strings.TrimSpace(m["pass"]), StartTLS: parseBool(m["starttls"], true), InsecureSkipVerify: parseBool(m["insecure_skip_verify"], false), WebhookURL: strings.TrimSpace(m["webhook_url"]), Mention: strings.TrimSpace(m["mention"]), Username: strings.TrimSpace(m["username"]), IconEmoji: strings.TrimSpace(m["icon_emoji"])})
 		}
 		if strings.HasPrefix(name, `detector "`) {
@@ -185,7 +227,8 @@ func parseKnown(doc *Document, cfg *Config, resolve bool) {
 			}
 			m, e := parseKV(sec.Raw, resolve)
 			sec.Extras = e
-			cfg.Detectors = append(cfg.Detectors, DetectorOverride{Name: id, Notify: parseBool(m["notify"], true), Cooldown: strings.TrimSpace(m["cooldown"]), MinSeverity: strings.ToLower(strings.TrimSpace(m["min_severity"])), Channels: splitCSV(m["channels"])})
+			noteEnvTyped(doc, name, m, resolve, "notify")
+			cfg.Detectors = append(cfg.Detectors, DetectorOverride{Name: id, Notify: parseBool(m["notify"], true), Cooldown: strings.TrimSpace(m["cooldown"]), MinSeverity: LowerUnlessEnv(strings.TrimSpace(m["min_severity"])), Channels: splitCSV(m["channels"])})
 		}
 	}
 	sort.Slice(cfg.Channels, func(i, j int) bool { return cfg.Channels[i].ID < cfg.Channels[j].ID })
@@ -432,6 +475,12 @@ func appendExtras(b *strings.Builder, s *Section) {
 	}
 }
 func renderChannel(b *strings.Builder, ch Channel) {
+	// A name that cannot stand in a header is not written: raw, a line break
+	// in it would add sections and settings of its own to the file. The API
+	// refuses such a name before it gets here.
+	if !ValidSectionName(ch.ID) {
+		return
+	}
 	// Not %q: Go quoting writes a backslash as two, and the id then grew one
 	// with every save.
 	b.WriteString("[channel \"" + strings.TrimSpace(ch.ID) + "\"]\n")
@@ -454,13 +503,13 @@ func renderChannel(b *strings.Builder, ch Channel) {
 }
 func renderDetector(b *strings.Builder, d DetectorOverride) {
 	id := strings.ToLower(strings.TrimSpace(d.Name))
-	if id == "" {
+	if id == "" || !ValidSectionName(id) {
 		return
 	}
 	b.WriteString("[detector \"" + id + "\"]\n")
 	b.WriteString(fmt.Sprintf("notify = %t\n", d.Notify))
 	writeIf(b, "cooldown", d.Cooldown)
-	writeIf(b, "min_severity", strings.ToLower(d.MinSeverity))
+	writeIf(b, "min_severity", LowerUnlessEnv(d.MinSeverity))
 	writeIf(b, "channels", strings.Join(d.Channels, ","))
 }
 func writeIf(b *strings.Builder, key, value string) {
@@ -492,6 +541,9 @@ func decodeValue(raw string, resolve bool) string {
 // resort.
 func EncodeValue(value string) (enc string, ok bool) {
 	v := strings.TrimSpace(value)
+	if len(v) > MaxValueLen {
+		return v, false
+	}
 	if strings.ContainsAny(v, "\r\n\x00") {
 		return strings.NewReplacer("\r", " ", "\n", " ", "\x00", "").Replace(v), false
 	}
@@ -502,6 +554,23 @@ func EncodeValue(value string) (enc string, ok bool) {
 	}
 	return v, false
 }
+
+// LowerUnlessEnv lower-cases a value, but not one that holds an ${ENV:VAR}
+// reference: the variable's name is case-sensitive.
+func LowerUnlessEnv(s string) string {
+	if strings.Contains(s, "${ENV:") {
+		return s
+	}
+	return strings.ToLower(s)
+}
+
+// HasEnvRef reports whether a value holds an ${ENV:VAR} reference, whose
+// meaning is known only when the notifier loads the file.
+func HasEnvRef(s string) bool { return strings.Contains(s, "${ENV:") }
+
+// MaxValueLen is the longest value a save may write: the reader takes a line
+// of at most 64 KB, and a longer one made the whole file unreadable.
+const MaxValueLen = 16 << 10
 
 // ExpandEnv resolves the ${ENV:VAR} references of a value, as the notifier
 // does when it loads the file.

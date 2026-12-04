@@ -932,7 +932,7 @@ func TestNotifierPutWithoutConfigIsRefused(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	RegisterNotifierEndpoints(mux, dir)
-	for _, body := range []string{`{}`, `{"config":null}`} {
+	for _, body := range []string{`{}`, `{"config":null}`, `{"config":{}}`} {
 		if rr := notifierPut(t, mux, body); rr.Code != http.StatusBadRequest {
 			t.Errorf("%s: want 400, got %d %s", body, rr.Code, rr.Body.String())
 		}
@@ -983,5 +983,64 @@ func TestNotifierDraftRefusesWhatTheFileCannotHold(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "notify.conf")); err == nil {
 		t.Fatal("the refused config was written")
+	}
+}
+
+// A live file may set a string from ${ENV:VAR}: its value is known only when
+// the notifier loads, so the draft checks pass it. A switch or number set
+// that way cannot be kept by the editor, and the save says so instead of
+// writing `enabled = false` over the reference.
+func TestNotifierEnvReferencesInTypedSettings(t *testing.T) {
+	cfg := notify.AdminConfig{
+		Notifier: notify.AdminNotifierConfig{DefaultCooldown: "${ENV:CD}", MaxAge: "${ENV:AGE}"},
+		Dedupe:   notify.AdminDedupeConfig{Cooldown: "${ENV:CD}"},
+		Channels: []notify.AdminChannelConfig{{ID: "mail", Type: "sendmail", To: []string{"${ENV:OPS}"}}},
+		Detectors: map[string]notify.AdminDetectorConfig{
+			"x": {Notify: true, Cooldown: "${ENV:CD}", MinSeverity: "${ENV:Sev}", Channels: []string{"${ENV:CH}"}},
+		},
+	}
+	for _, e := range validateNotifierDraft(cfg) {
+		t.Errorf("an ${ENV:} reference refused: %s: %s", e.Path, e.Message)
+	}
+
+	t.Setenv("CFM_TEST_ON", "1")
+	dir := t.TempDir()
+	file := filepath.Join(dir, "notify.conf")
+	in := "[notifier]\nenabled = true\n\n[channel \"smtp\"]\ntype = smtp\nenabled = ${ENV:CFM_TEST_ON}\nhost = h:25\nfrom = a@example.org\nto = b@example.org\n"
+	if err := os.WriteFile(file, []byte(in), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	RegisterNotifierEndpoints(mux, dir)
+	rr := notifierPut(t, mux, `{"enabled":false}`)
+	if rr.Code == http.StatusOK || !strings.Contains(rr.Body.String(), `[channel \"smtp\"] enabled`) {
+		t.Fatalf("want a refusal naming the setting, got %d %s", rr.Code, rr.Body.String())
+	}
+	if out, _ := os.ReadFile(file); string(out) != in {
+		t.Errorf("the file changed:\n%s", out)
+	}
+	run, _, err := notify.LoadResolvedConfig(dir)
+	if err != nil || !run.Channels[0].Enabled {
+		t.Errorf("the notifier does not resolve the switch: %+v %v", run.Channels, err)
+	}
+}
+
+// A channel or detector name reaches a section header as it is: the mutation
+// path refuses one that would add lines of its own to the file.
+func TestNotifierMutationRefusesANameThatBreaksTheHeader(t *testing.T) {
+	dir := t.TempDir()
+	mux := http.NewServeMux()
+	RegisterNotifierEndpoints(mux, dir)
+	for _, body := range []string{
+		`{"channel_mutations":[{"id":"x","type":"sendmail","new_id":"a\"]\n[notifier]\nenabled = false\n[channel \"b"}]}`,
+		`{"channel_mutations":[{"id":"a]b","type":"sendmail"}]}`,
+		`{"detector_mutations":[{"name":"x","new_name":"y\nenabled = false"}]}`,
+	} {
+		if rr := notifierPut(t, mux, body); rr.Code != http.StatusBadRequest {
+			t.Errorf("want 400 for %s, got %d %s", body, rr.Code, rr.Body.String())
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "notify.conf")); err == nil {
+		t.Error("a refused mutation wrote the file")
 	}
 }

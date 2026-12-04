@@ -86,7 +86,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   itself by any save (the on/off button included). The editor now reads and
   writes the reference as it stands; the notifier resolves it when it loads.
   If a node's `notify.conf` uses `${ENV:…}` and was ever saved from the page,
-  check that the file still holds the reference.
+  check that the file still holds the reference. A file that sets a switch, a
+  number or a channel's type from `${ENV:…}` (`enabled = ${ENV:X}`) cannot be
+  saved from the page: the save is refused and names the setting, where it
+  would write the resolved value over the reference.
 - **A value with ` #` or ` ;` in it survives a save of `notify.conf`.** It was
   written without quotes, so `subject_template = [CFM] alert #1 on {{.Host}}`
   came back as `[CFM] alert`. Such a value is written in quotes now. A
@@ -97,7 +100,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   channel reference with a comma, are refused for the same reason.
 - **`notify.conf` no longer grows on every save.** Each save added a blank
   line after every section, wrote a section twice when two headers named the
-  same detector in different case, doubled every backslash of a channel name,
+  same detector in different case (the two are read as one section now, the
+  later setting winning), doubled every backslash of a channel name,
   and dropped the unknown keys and comments of a `[detector "Name"]` section
   whose header was not in lower case. A save over a file that could not be
   read is refused; it used to be replaced by the defaults.

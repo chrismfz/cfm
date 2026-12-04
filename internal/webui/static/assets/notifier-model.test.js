@@ -104,6 +104,14 @@ test('removeChannel drops it from the routes, by what the routes call it', () =>
   assert.deepEqual(c.detectors['CLAM/INFECTED'].channels, ['slack']);
 });
 
+test('removeChannel with an index that is not there removes nothing', () => {
+  const c = normalizeConfig(saved());
+  removeChannel(c, -1);
+  removeChannel(c, 7);
+  assert.deepEqual(c.channels.map((x) => x.id), ['mail', 'slack']);
+  assert.deepEqual(c.detectors['*'].channels, ['mail']);
+});
+
 test('newChannel is off; retypeChannel keeps only the new type\'s fields', () => {
   assert.deepEqual(newChannel('sendmail', ['sendmail']), { id: 'sendmail-2', type: 'sendmail', enabled: false, to: [] });
   assert.deepEqual(newChannel('smtp', []), { id: 'smtp', type: 'smtp', enabled: false, to: [], starttls: true });

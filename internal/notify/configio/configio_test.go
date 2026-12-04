@@ -140,7 +140,7 @@ func TestValuesReadBackAsWritten(t *testing.T) {
 // on every save), each section once, and a section's unknown keys stay with
 // it whatever the case of its header.
 func TestSectionsAreWrittenOnceAsSpelled(t *testing.T) {
-	in := "[channel \"a\\b\"]\ntype = sendmail\nx_keep = 1\n\n[detector \"SSH_Auth\"]\nnotify = true\ny_keep = 2\n\n[detector \"ssh_auth\"]\ncooldown = 1m\n\n[custom]\na = b\n\n"
+	in := "[channel \"a\\b\"]\ntype = sendmail\nx_keep = 1\n\n[detector \"SSH_Auth\"]\nnotify = false\ny_keep = 2\n\n[detector \"ssh_auth\"]\ncooldown = 1m\nz_keep = 3\n\n[custom]\na = b\n\n"
 	cfg, err := Parse(strings.NewReader(in))
 	if err != nil {
 		t.Fatal(err)
@@ -152,8 +152,12 @@ func TestSectionsAreWrittenOnceAsSpelled(t *testing.T) {
 	if n := strings.Count(out, "[detector \"ssh_auth\"]"); n != 1 {
 		t.Errorf("want the detector section once, got %d:\n%s", n, out)
 	}
-	if !strings.Contains(out, "y_keep = 2") {
-		t.Errorf("the detector's unknown key was dropped:\n%s", out)
+	// The second header continues the first: both sections' lines are kept,
+	// and the later setting wins, as in any section.
+	for _, want := range []string{"y_keep = 2", "z_keep = 3", "cooldown = 1m", "notify = false"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the merged detector section lacks %q:\n%s", want, out)
+		}
 	}
 	again, err := Parse(strings.NewReader(out))
 	if err != nil {
@@ -164,5 +168,34 @@ func TestSectionsAreWrittenOnceAsSpelled(t *testing.T) {
 	}
 	if ValidSectionName(`a"b`) || ValidSectionName("a]b") || ValidSectionName("a\nb") || !ValidSectionName(`a\b c`) {
 		t.Error("ValidSectionName")
+	}
+}
+
+// A switch, a number or a channel type written as ${ENV:VAR} cannot be held
+// by the editor (it reads as off / 0): the file says so, and a save is
+// refused instead of writing `enabled = false` over the reference.
+func TestEnvReferenceInATypedSettingIsReported(t *testing.T) {
+	in := "[notifier]\nenabled = ${ENV:ON}\nrate_limit_per_min = 5\n\n[channel \"smtp\"]\ntype = smtp\nstarttls = ${ENV:TLS}\npass = ${ENV:P}\n\n[detector \"x\"]\nmin_severity = ${ENV:Sev}\n"
+	cfg, err := Parse(strings.NewReader(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{`[channel "smtp"] starttls`, "[notifier] enabled"}
+	if strings.Join(cfg.Doc.EnvTyped, "|") != strings.Join(want, "|") {
+		t.Fatalf("EnvTyped = %q, want %q", cfg.Doc.EnvTyped, want)
+	}
+	if cfg.Doc.EnvTypedError() == nil {
+		t.Fatal("no error for a file the editor cannot keep")
+	}
+	// A string setting keeps its reference, in its own case.
+	if out := SerializeDeterministic(cfg); !strings.Contains(out, "min_severity = ${ENV:Sev}") || !strings.Contains(out, "pass = ${ENV:P}") {
+		t.Errorf("a string reference changed:\n%s", out)
+	}
+	plain, _ := Parse(strings.NewReader("[notifier]\nenabled = true\n"))
+	if plain.Doc.EnvTypedError() != nil {
+		t.Error("a plain file reported as unsavable")
+	}
+	if _, ok := EncodeValue(strings.Repeat("a", MaxValueLen+1)); ok {
+		t.Error("an over-long value reported as writable")
 	}
 }

@@ -202,6 +202,9 @@ func SaveAdminConfigWithBackup(cfgDir string, c AdminConfig) (string, string, er
 		if err != nil {
 			return path, "", err
 		}
+		if err := existing.Doc.EnvTypedError(); err != nil {
+			return path, "", err
+		}
 		doc = existing.Doc
 	}
 	raw := toRaw(c, doc)
@@ -224,6 +227,9 @@ func SaveAdminConfigMutationsWithBackup(cfgDir string, m AdminMutations) (string
 	}
 	base, err := loadRawConfig(path)
 	if err != nil {
+		return path, "", err
+	}
+	if err := base.Doc.EnvTypedError(); err != nil {
 		return path, "", err
 	}
 	applyMutations(&base, m)
@@ -475,7 +481,7 @@ func toRaw(c AdminConfig, doc *configio.Document) configio.Config {
 			Name:        id,
 			Notify:      d.Notify,
 			Cooldown:    strings.TrimSpace(d.Cooldown),
-			MinSeverity: strings.ToLower(strings.TrimSpace(d.MinSeverity)),
+			MinSeverity: configio.LowerUnlessEnv(strings.TrimSpace(d.MinSeverity)),
 			Channels:    d.Channels,
 		})
 	}
@@ -632,7 +638,7 @@ func applyMutations(raw *configio.Config, m AdminMutations) {
 		}
 		applyOptionalString(&d.Cooldown, mut.Cooldown, mut.DeleteCooldown)
 		if mut.MinSeverity != nil {
-			d.MinSeverity = strings.ToLower(strings.TrimSpace(*mut.MinSeverity))
+			d.MinSeverity = configio.LowerUnlessEnv(strings.TrimSpace(*mut.MinSeverity))
 		} else if mut.DeleteMinSeverity {
 			d.MinSeverity = ""
 		}

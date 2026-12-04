@@ -162,6 +162,8 @@ export function followRenames(cfg, refs) {
 
 // removeChannel drops the channel and what the routes call it.
 export function removeChannel(cfg, index, refs = channelRefs(cfg)) {
+  // Not splice(-1): an index that is not there removes nothing.
+  if (!Number.isInteger(index) || index < 0 || index >= cfg.channels.length) return;
   const [gone] = cfg.channels.splice(index, 1);
   const [ref] = refs.splice(index, 1);
   if (!gone || !ref || refs.some((r) => lower(r) === lower(ref))) return;

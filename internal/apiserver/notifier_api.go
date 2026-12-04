@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -103,7 +104,7 @@ func handleNotifierConfig(w http.ResponseWriter, r *http.Request, cfgDir string)
 		}
 		// A body with neither a mutation nor a config is refused: read as an
 		// empty config, it replaced notify.conf with one that has no channel.
-		if req.Config == nil {
+		if req.Config == nil || reflect.DeepEqual(*req.Config, notify.AdminConfig{}) {
 			writeNotifierJSON(w, http.StatusBadRequest, map[string]any{"error": "config is required"})
 			return
 		}
@@ -137,6 +138,10 @@ func validateNotifierMutations(chMut []notify.AdminChannelMutation, detMut []not
 		if id == "" {
 			return errors.New("channel mutation id is required")
 		}
+		// The name is written as a `[channel "<id>"]` header.
+		if !configio.ValidSectionName(id) || (m.NewID != nil && !configio.ValidSectionName(*m.NewID)) {
+			return errors.New(`a channel name cannot hold ", ] or a line break`)
+		}
 		if m.Delete {
 			continue
 		}
@@ -152,6 +157,9 @@ func validateNotifierMutations(chMut []notify.AdminChannelMutation, detMut []not
 	for _, m := range detMut {
 		if strings.TrimSpace(m.Name) == "" {
 			return errors.New("detector mutation name is required")
+		}
+		if !configio.ValidSectionName(m.Name) || (m.NewName != nil && !configio.ValidSectionName(*m.NewName)) {
+			return errors.New(`a detector name cannot hold ", ] or a line break`)
 		}
 	}
 	return nil
@@ -209,7 +217,8 @@ func handleNotifierStatus(w http.ResponseWriter, r *http.Request, cfgDir string)
 		return
 	}
 	runtime := notify.RuntimeStatus()
-	adminCfg, _, err := notify.LoadAdminConfig(cfgDir)
+	// Resolved: the retention shown is the one the notifier runs with.
+	adminCfg, _, err := notify.LoadResolvedConfig(cfgDir)
 	if err != nil {
 		writeNotifierJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
@@ -291,7 +300,9 @@ func validateNotifierDraft(c notify.AdminConfig) []notifierValidationError {
 
 	validateDuration := func(path, raw string) {
 		v := strings.TrimSpace(raw)
-		if v == "" {
+		// A ${ENV:VAR} reference is resolved when the notifier loads the
+		// file: its value is not known here, and a live file may hold one.
+		if v == "" || configio.HasEnvRef(v) {
 			return
 		}
 		// 0 passes: the notifier reads it (no cooldown), and this check now
@@ -310,7 +321,9 @@ func validateNotifierDraft(c notify.AdminConfig) []notifierValidationError {
 	// this refuses nothing a node runs today.
 	writable := func(path, value string) {
 		if _, ok := configio.EncodeValue(value); !ok {
-			if strings.ContainsAny(value, "\r\n") {
+			if len(strings.TrimSpace(value)) > configio.MaxValueLen {
+				pushErr(path, "is too long for notify.conf (16 KB at most)", "invalid_value")
+			} else if strings.ContainsAny(value, "\r\n") {
 				pushErr(path, "must be one line (notify.conf holds one value per line)", "invalid_value")
 			} else {
 				pushErr(path, "cannot be written to notify.conf as it is (its quotes do not read back)", "invalid_value")
@@ -334,7 +347,7 @@ func validateNotifierDraft(c notify.AdminConfig) []notifierValidationError {
 	if c.Notifier.MaxEntries < 0 {
 		pushErr("notifier.max_entries", "must be a whole number, 0 or more", "invalid_range")
 	}
-	if v := strings.TrimSpace(c.Notifier.MaxAge); v != "" {
+	if v := strings.TrimSpace(c.Notifier.MaxAge); v != "" && !configio.HasEnvRef(v) {
 		if _, err := parseNotifierRetentionAge(v); err != nil {
 			pushErr("notifier.max_age", "invalid duration", "invalid_duration")
 		}
@@ -360,12 +373,17 @@ func validateNotifierDraft(c notify.AdminConfig) []notifierValidationError {
 		} {
 			writable(base+"."+f.name, f.value)
 		}
+		toBad := false
 		for _, to := range ch.To {
 			// `to` is written as one comma-separated line.
 			if _, ok := configio.EncodeValue(to); !ok || strings.Contains(to, ",") {
-				pushErr(base+".to", "an address cannot hold a comma or a line break", "invalid_value")
-				break
+				toBad = true
 			}
+		}
+		// The line as a whole must read back too (a quote opened in one
+		// address and closed in the next).
+		if _, ok := configio.EncodeValue(strings.Join(ch.To, ",")); !ok || toBad {
+			pushErr(base+".to", "an address cannot hold a comma, a line break or unbalanced quotes", "invalid_value")
 		}
 		idKey := strings.ToLower(id)
 		if prev, ok := channelSeen[idKey]; ok {
@@ -396,11 +414,17 @@ func validateNotifierDraft(c notify.AdminConfig) []notifierValidationError {
 		case "slack", "slack_webhook":
 			need("webhook_url", ch.WebhookURL)
 		default:
-			pushErr(base+".type", "unsupported channel type", "unsupported_type")
+			// A ${ENV:…} type is refused by the save itself, with its reason.
+			if !configio.HasEnvRef(typ) {
+				pushErr(base+".type", "unsupported channel type", "unsupported_type")
+			}
 		}
 	}
 
 	for detectorName, d := range c.Detectors {
+		if _, ok := configio.EncodeValue(strings.Join(d.Channels, ",")); !ok {
+			pushErr("detectors['"+detectorName+"'].channels", "the channel list cannot be written to notify.conf as it is", "invalid_value")
+		}
 		detPath := "detectors['" + detectorName + "']"
 		if !configio.ValidSectionName(detectorName) {
 			pushErr(detPath+".name", `a route's name cannot hold " or ]`, "invalid_value")
@@ -411,7 +435,7 @@ func validateNotifierDraft(c notify.AdminConfig) []notifierValidationError {
 		// The notifier ranks min_severity with alerts.SeverityRank and reads
 		// a word it does not know as info (no filter at all): refuse exactly
 		// those, not a second list of words (it lacked "crit" and "notice").
-		if ms := strings.TrimSpace(d.MinSeverity); ms != "" && alerts.SeverityRank(ms) == 0 {
+		if ms := strings.TrimSpace(d.MinSeverity); ms != "" && !configio.HasEnvRef(ms) && alerts.SeverityRank(ms) == 0 {
 			pushErr(detPath+".min_severity", "unsupported min_severity (use info, warning or critical)", "invalid_min_severity")
 		}
 		for i, chID := range d.Channels {
@@ -419,6 +443,9 @@ func validateNotifierDraft(c notify.AdminConfig) []notifierValidationError {
 			// it reads back as two channels.
 			if _, ok := configio.EncodeValue(chID); !ok || strings.Contains(chID, ",") {
 				pushErr(detPath+".channels["+strconv.Itoa(i)+"]", "a channel reference cannot hold a comma or a line break", "invalid_value")
+				continue
+			}
+			if configio.HasEnvRef(chID) {
 				continue
 			}
 			if _, ok := channelExists[strings.ToLower(strings.TrimSpace(chID))]; !ok {
