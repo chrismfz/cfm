@@ -206,8 +206,8 @@ func (o *tmOut) add(x tmOut) {
 // reads as origin (only the /__cfm_* URIs below are caught); the socket
 // ingest, the default, carries it. CFM's own /__cfm_* locations bypass
 // cfm.lua: the challenge page and the verify are labelled "cfm_own" by the
-// web confs, but an older conf (and every other /__cfm_* location) keeps
-// the server's default $cfm_upstream ("cfm_apache"): read by upstream
+// web confs, but an older conf keeps the server's default $cfm_upstream
+// ("cfm_apache"), as does the internal auth subrequest: read by upstream
 // alone, every challenge page and verify counted as origin time (titan,
 // 2026-11-25: 15,299 challenge pages in ~45 minutes), so the URI decides.
 func tmOutcome(rec LogRec) int {

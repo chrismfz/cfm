@@ -153,8 +153,10 @@ func TestCFMOwnLocations_LabelTheirUpstream(t *testing.T) {
 		}
 		for _, path := range []string{"/__cfm_verify", "/__cfm_challenge"} {
 			locs := exactLocations(t, string(b), path)
-			if len(locs) == 0 {
-				t.Fatalf("%s: no %s location found", f, path)
+			// One per web server (:9080 and :9043): a respaced header would
+			// drop a location from the match unseen.
+			if len(locs) != 2 {
+				t.Fatalf("%s: %d %s locations found, want 2", f, len(locs), path)
 			}
 			for i, loc := range locs {
 				if !label.MatchString(loc) {
