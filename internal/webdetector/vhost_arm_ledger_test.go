@@ -154,7 +154,7 @@ func TestArmLedger_LostToKeepsHeldAndOwn(t *testing.T) {
 	l.openArm("old.gr", "uniqip_on", SuspiciousRow{}, time.Minute, 1, now)
 	l.openArm("held.gr", "uniqip_on", SuspiciousRow{}, time.Minute, 1, now)
 	l.openArm("mine.gr", "uniqip_on", SuspiciousRow{}, time.Minute, 2, now)
-	lost := l.lostTo(2, func(h string) bool { return h == "held.gr" }, now)
+	lost := l.lostTo(2, map[string]bool{"held.gr": true}, now)
 	if len(lost) != 1 || lost[0].host != "old.gr" {
 		t.Fatalf("lost: %+v", lost)
 	}
@@ -249,7 +249,7 @@ func TestArmOutcomeAndRestartHistory(t *testing.T) {
 	vhostArms.mu.Lock()
 	vhostArms.restoredHistory = true // same process
 	vhostArms.mu.Unlock()
-	e2.armTick(now.Add(31 * time.Minute))
+	e2.armTick(now.Add(31*time.Minute), true)
 	rows, _ = hs.QueryEvents("b.gr", "", "challenge_vhost_arm_outcome", 10)
 	if len(rows) != 1 || rows[0].Reason != "engine_rebuilt" {
 		t.Fatalf("engine_rebuilt rows: %+v", rows)
@@ -262,7 +262,7 @@ func TestArmOutcomeAndRestartHistory(t *testing.T) {
 	hs.Append(HistoryEvent{TsUnix: now.Add(-2 * time.Hour).Unix(), Type: "challenge_vhost_auto_off", Host: "d.gr"})
 	hs.Append(HistoryEvent{TsUnix: now.Add(-time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "held.gr"})
 	e3 := &Engine{history: hs, vhostUnderAttack: map[string]bool{"held.gr": true}}
-	e3.armTick(now)
+	e3.armTick(now, true)
 	for host, want := range map[string]int{"c.gr": 1, "d.gr": 0, "held.gr": 0} {
 		rows, _ := hs.QueryEvents(host, "", "challenge_vhost_arm_outcome", 10)
 		if len(rows) != want || (want == 1 && rows[0].Reason != "daemon_restart") {
@@ -271,7 +271,7 @@ func TestArmOutcomeAndRestartHistory(t *testing.T) {
 	}
 	// Once per process.
 	e4 := &Engine{history: hs, vhostUnderAttack: map[string]bool{}}
-	e4.armTick(now)
+	e4.armTick(now, true)
 	if rows, _ := hs.QueryEvents("c.gr", "", "challenge_vhost_arm_outcome", 10); len(rows) != 1 {
 		t.Fatalf("restart read twice: %d rows", len(rows))
 	}
@@ -316,5 +316,18 @@ func TestArmLedgerPayload_RedactedForScopedCallers(t *testing.T) {
 	redactScopedHistoryRows(httptest.NewRequest(http.MethodGet, "/x", nil).WithContext(adminCtx()), admin)
 	if admin[0].Payload["thresholds"] == nil || admin[1].Payload["on_ctx"] == nil {
 		t.Errorf("admin keeps the arm ledger's readings")
+	}
+}
+
+// A host that could forge key=value fields in the ledger's lines is never
+// booked.
+func TestArmHostOK(t *testing.T) {
+	for _, h := range []string{"x.gr off_reason=cooled", "a=b", "a\tb", `a"b`, ""} {
+		if armHostOK(h) {
+			t.Errorf("armHostOK(%q) = true", h)
+		}
+	}
+	if !armHostOK("shop.example.gr") {
+		t.Errorf("a plain host must be booked")
 	}
 }

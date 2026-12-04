@@ -1598,12 +1598,10 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
             longSums = e.longwin.SumAll()
         }
 
-        // The arm ledger (vhost_arm_ledger.go, log only): the first
-        // evaluation reconciles the arms this Engine does not hold, then
+        // The arm ledger (vhost_arm_ledger.go, log only): reconcile the arms
+        // this Engine does not hold (every tick, auto on or off), then
         // would_lift reason=humans.
-        if haveVhostAuto {
-            e.armTick(now)
-        }
+        e.armTick(now, haveVhostAuto)
 
         for host := range candHosts {
             if host == "" {

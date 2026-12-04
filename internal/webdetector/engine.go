@@ -2126,11 +2126,12 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		}
 	}
 	// The parsers lower-case the UA (parseTSV, the combined adapter).
+	botUA := rec.UA != "" && isBotUA(rec.UA)
 	if proto != "" {
 		b.cProto++
 		if proto == "http/1.0" {
 			b.cH10++
-			if strings.Contains(rec.UA, "mozilla/") && !isBotUA(rec.UA) {
+			if strings.Contains(rec.UA, "mozilla/") && !botUA {
 				b.cH10Browser++
 			}
 			if rec.IP != "" && len(b.ipsH10) < maxH10IPsPerBucket {
@@ -2143,7 +2144,7 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	}
 
 	// The P3 reading (vhost_arm_ledger.go): addresses with a bot UA.
-	if rec.IP != "" && rec.UA != "" && isBotUA(rec.UA) {
+	if rec.IP != "" && botUA {
 		if _, ok := b.ipsBotUA[rec.IP]; !ok && len(b.ipsBotUA) < maxBotUAIPsPerBucket {
 			if b.ipsBotUA == nil {
 				b.ipsBotUA = make(map[string]struct{})

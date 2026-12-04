@@ -224,18 +224,22 @@ func (l *armLedger) noteChallenged(host, ip, ua string) {
 	if host == "" || ip == "" {
 		return
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if len(l.open) == 0 {
+	if !l.hasArmFor(host) {
 		return
 	}
+	// CountKey can read nft on a cold IPv6 guard cache (seconds on EL8) and
+	// isBotUA scans the UA: both run outside the lock, which ingest, the
+	// verify handler and the eval loop all wait on.
+	k := firewall.CountKey(ip)
+	bot := ua != "" && isBotUA(ua)
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	a := l.armForLocked(host)
 	if a == nil {
 		return
 	}
-	k := firewall.CountKey(ip)
-	if bot, ok := a.chal[k]; ok {
-		if !bot && ua != "" && isBotUA(ua) {
+	if was, ok := a.chal[k]; ok {
+		if !was && bot {
 			a.chal[k] = true
 		}
 		return
@@ -244,7 +248,14 @@ func (l *armLedger) noteChallenged(host, ip, ua string) {
 		a.chalCapped = true
 		return
 	}
-	a.chal[k] = ua != "" && isBotUA(ua)
+	a.chal[k] = bot
+}
+
+// hasArmFor is the cheap pre-check: one map read under the lock.
+func (l *armLedger) hasArmFor(host string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.open) > 0 && l.armForLocked(host) != nil
 }
 
 // noteVerify books a challenge outcome on host (a web-scope verify) to the
@@ -254,21 +265,24 @@ func (l *armLedger) noteVerify(host, ip string, kind int) {
 	if host == "" {
 		return
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if len(l.open) == 0 {
+	if !l.hasArmFor(host) {
 		return
 	}
+	k := ""
+	if kind == armVerifySolved {
+		if ip == "" {
+			return
+		}
+		k = firewall.CountKey(ip) // outside the lock, as in noteChallenged
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	a := l.armForLocked(host)
 	if a == nil {
 		return
 	}
 	switch kind {
 	case armVerifySolved:
-		if ip == "" {
-			return
-		}
-		k := firewall.CountKey(ip)
 		if _, ok := a.solved[k]; !ok && len(a.solved) < armLedgerMaxClients {
 			a.solved[k] = struct{}{}
 		}
@@ -340,12 +354,15 @@ func armBrowserSolved(a *armRecord) (browser, solved int) {
 // lostTo returns (and removes) the open arms another Engine booked that the
 // live Engine does not hold: their state went with the Engine that armed
 // them.
-func (l *armLedger) lostTo(engine uint64, holds func(host string) bool, now time.Time) []*armRecord {
+// held is a copy taken under the Engine's vhostMu BEFORE this call: the
+// ledger lock is never held while vhostMu is taken (the eval path takes them
+// in the other order).
+func (l *armLedger) lostTo(engine uint64, held map[string]bool, now time.Time) []*armRecord {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var out []*armRecord
 	for host, a := range l.open {
-		if a.engine == engine || holds(host) {
+		if a.engine == engine || held[host] {
 			continue
 		}
 		delete(l.open, host)
@@ -408,7 +425,7 @@ const (
 // itself when its browsers behave like a farm (a BEHAVIOUR tell: one page and
 // no asset per address, or no asset at all over several pages) AND the crowd
 // is concentrated where people are not (a CONCENTRATION tell: one UA string,
-// one /24, or one datacenter ASN). It needs one of each, so no single
+// one /24, or one ASN holding most of a datacenter-heavy crowd). It needs one of each, so no single
 // reading arms (D5b), and the network readings never count without a
 // behaviour one (origin is never innocence, a datacenter ASN alone never
 // drives an adverse decision). The behaviour tells need the vhost to serve
@@ -433,7 +450,7 @@ func vhostContra(r vpReadings) string {
 	if r.netTopPct >= contraNetTopMinPct {
 		conc = append(conc, "net_top")
 	}
-	if r.asnTopPct >= contraDCASNTopMinPct && r.dcAllPct >= contraDCASNTopMinPct {
+	if r.asnTopPct >= contraDCASNTopMinPct && r.dcAllPct >= contraDCAllMinPct {
 		conc = append(conc, "dc_asn")
 	}
 	if len(beh) == 0 || len(conc) == 0 {
@@ -491,9 +508,21 @@ func (e *Engine) armOnPayload(trigger string, info armOpenInfo, hold time.Durati
 	}
 }
 
+// armHostOK keeps a Host header that could forge key=value fields out of
+// the ledger and its lines (the vhost_profile guard): nginx's $host check
+// lets a space and "=" through, so "x.gr off_reason=cooled" would read as a
+// field. Such a host is never booked, so no ledger line names it.
+func armHostOK(host string) bool {
+	return host != "" && !strings.ContainsAny(host, " =\t\"")
+}
+
 // armOpened books an auto_on in the ledger (called under vhostMu: the
 // ledger takes only its own lock) and returns the history payload.
 func (e *Engine) armOpened(host, trigger string, row SuspiciousRow, hold time.Duration, now time.Time) (armOpenInfo, map[string]interface{}) {
+	if !armHostOK(host) {
+		info := armOpenInfo{wouldHold: hold}
+		return info, e.armOnPayload(trigger, info, hold)
+	}
 	info := vhostArms.openArm(host, trigger, row, hold, e.armEngineID(), now)
 	return info, e.armOnPayload(trigger, info, hold)
 }
@@ -501,6 +530,9 @@ func (e *Engine) armOpened(host, trigger string, row SuspiciousRow, hold time.Du
 // logArmContext writes the auto_on_ctx line after an auto_on, outside
 // vhostMu (it takes the engine's read lock for the host's short window).
 func (e *Engine) logArmContext(host, trigger string, info armOpenInfo, now time.Time) {
+	if !armHostOK(host) {
+		return
+	}
 	fields, _ := e.vhostProfileShortRender(e.vhostProfileShort(host), "-")
 	skip := "-"
 	if trigger == "score_on" {
@@ -514,7 +546,7 @@ func (e *Engine) logArmContext(host, trigger string, info armOpenInfo, now time.
 	vhostArms.setCtx(host, ctx)
 	if e.cfg.ChallengeLog {
 		logging.LogfCHALLENGES("[challenge][vhost] action=auto_on_ctx host=%s trigger=%s would_skip=%s rearm_gap=%s streak=%d would_hold=%s %s",
-			host, trigger, skip, gap, info.streak, info.wouldHold, ctx)
+			host, trigger, skip, gap, info.streak, armMinutes(info.wouldHold), ctx)
 	}
 }
 
@@ -594,12 +626,12 @@ func (e *Engine) armWouldLiftCooled(host string, row SuspiciousRow, now time.Tim
 
 // armTick runs once per vhost evaluation: the reconcile of arms this Engine
 // does not hold (first evaluation only), then would_lift reason=humans.
-func (e *Engine) armTick(now time.Time) {
-	if !e.armReconciled {
-		e.armReconciled = true
-		e.armReconcile(now)
-	}
-	if !e.cfg.ChallengeLog {
+func (e *Engine) armTick(now time.Time, autoOn bool) {
+	// Every tick, auto on or off: an arm the previous Engine booked after
+	// this Engine's first look, or every arm once the automatic challenge
+	// is switched off, would otherwise stay open and keep booking.
+	e.armReconcile(now)
+	if !autoOn || !e.cfg.ChallengeLog {
 		return
 	}
 	for _, h := range vhostArms.checkHumans(now) {
@@ -616,16 +648,23 @@ const armHistoryLookback = 6 * time.Hour
 // hold: the previous Engine's (same process: engine_rebuilt) and, once per
 // process, the history store's still-open ones (daemon_restart).
 func (e *Engine) armReconcile(now time.Time) {
-	holds := func(host string) bool {
-		e.vhostMu.Lock()
-		defer e.vhostMu.Unlock()
-		return e.vhostUnderAttack[host]
+	e.vhostMu.Lock()
+	held := make(map[string]bool, len(e.vhostUnderAttack))
+	for h, on := range e.vhostUnderAttack {
+		if on {
+			held[h] = true
+		}
 	}
-	for _, a := range vhostArms.lostTo(e.armEngineID(), holds, now) {
+	e.vhostMu.Unlock()
+	for _, a := range vhostArms.lostTo(e.armEngineID(), held, now) {
 		e.logArmLost(a.host, a.trigger, a.on, "engine_rebuilt")
 		e.writeArmOutcome(a, "engine_rebuilt", now)
 	}
 
+	if e.armReconciled {
+		return
+	}
+	e.armReconciled = true
 	vhostArms.mu.Lock()
 	first := !vhostArms.restoredHistory
 	vhostArms.restoredHistory = true
@@ -634,7 +673,7 @@ func (e *Engine) armReconcile(now time.Time) {
 		return
 	}
 	for host, on := range e.openArmsFromHistory(now) {
-		if holds(host) {
+		if held[host] {
 			continue
 		}
 		e.logArmLost(host, "", on, "daemon_restart")

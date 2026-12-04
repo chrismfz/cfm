@@ -166,7 +166,9 @@ All lines are in `cfm.challenges.log` under `[challenge][vhost]`, gated on
   - `dur` and `streak`;
   - `challenged` and `challenged_bot`: distinct clients the edge answered
     with the challenge. A client is `firewall.CountKey`, so an IPv6 client is
-    its /64.
+    its /64. It counts every challenge the edge served on the host while the
+    arm was open (per-IP, WAF, malpath and fingerprint-policy challenges
+    too), not only the vhost arm's: read `solve_share` with that in mind.
   - `solved` and `solve_share` (over the challenged browser clients);
   - `rejects`, `asks`, `clicks`;
   - the `would_lift` times (under `shadow` in the history payload);

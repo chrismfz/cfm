@@ -1334,6 +1334,12 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					if !confirmOK {
 						logging.LogfCHALLENGES("%s", solve.ConfirmLine())
 						tok = issueConfirmToken(ipStr, host, scope, powTok, verifyAt)
+						// The arm ledger books the fallback's ask like the
+						// under-attack confirm's, so its click (booked at
+						// the solve) never outnumbers the asks.
+						if scope == "web" {
+							vhostArms.noteVerify(host, ipStr, armVerifyAsk)
+						}
 					}
 					setNoStore(w.Header())
 					w.Header().Set(confirmHeader, tok)
