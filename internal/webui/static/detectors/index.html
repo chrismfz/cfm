@@ -19,59 +19,100 @@
   <button class="nav-burger" type="button" data-nav-burger aria-label="Toggle navigation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
       <h1>Detectors</h1>
   <div class="meta">
-    <span id="detectorsDirty" class="pill">Saved</span>
-    <button id="detectorsSaveBtn">Save</button>
-    <button id="detectorsDiscardBtn" class="btn-quiet">Cancel edits</button>
+    <span id="detectorsHeaderCounts" class="muted"></span>
+    <button id="detectorsAddBtn" class="btn-quiet">Add section</button>
     <button id="detectorsReloadBtn" class="btn-quiet">Reload detectors</button>
   </div>
 </header>
-<main class="layout">
-  <section class="card wide">
-    <details open>
-      <summary><strong>Quick start</strong> · safe rollout workflows</summary>
-      <div class="summary-grid" style="margin-top:10px">
-        <div class="summary-card">
-          <h4 style="margin-top:0">1) Tune threshold</h4>
-          <p class="muted">Start with detector-only mode and increase/decrease threshold keys in small steps while checking false positives.</p>
-        </div>
-        <div class="summary-card">
-          <h4 style="margin-top:0">2) Add leniency</h4>
-          <p class="muted">Create <code>[&lt;base&gt;.leniency]</code> scoped by <code>MATCH_COUNTRY</code> / <code>MATCH_ASN</code> for noisy sources before changing global policy.</p>
-        </div>
-        <div class="summary-card">
-          <h4 style="margin-top:0">3) Enable blocking safely</h4>
-          <p class="muted">Set <code>BLOCK=dryrun</code> first, validate event volume, then move to timed blocks. Keep <code>BLOCK=permanent</code> for last-resort cases.</p>
-        </div>
+<main class="layout det-layout">
+  <p id="detectorsStatus" class="statusline det-status" role="status" style="display:block"></p>
+  <div id="detectorsOverlayNotice" class="det-notice" style="display:none"></div>
+  <div class="det-split">
+    <aside class="card det-list" aria-label="Sections">
+      <label class="det-sr" for="detectorsFilter">Find a section or key</label>
+      <input id="detectorsFilter" class="input det-filter" type="search" placeholder="Find a section or key…" autocomplete="off" />
+      <div id="detectorsList"></div>
+    </aside>
+    <div class="det-detail">
+      <section class="card" id="detectorsSectionView" aria-live="off"></section>
+
+      <section class="card" id="detectorsGlobalView" style="display:none">
+        <h2 class="det-title">Global</h2>
+        <p class="muted det-lead">The <code>[global]</code> section: defaults every detector starts from.</p>
+        <div id="detectorsGlobal"></div>
+      </section>
+
+      <section class="card" id="detectorsAdvancedView" style="display:none">
+        <h2 class="det-title">Raw blocks</h2>
+        <p class="muted det-lead">Sections the page has no form for. They are written back as typed here.</p>
+        <div id="detectorsAdvanced"></div>
+      </section>
+
+      <div id="detectorsToolsView" style="display:none">
+        <section class="card">
+          <h2 class="det-title">Coverage and sources</h2>
+          <p id="detectorsRuntimeSummary" class="statusline" style="display:block"></p>
+          <div id="detectorsInventoryWarning" class="muted" style="margin-top:8px"></div>
+          <details id="detectorsMissingConfig" style="margin-top:8px"><summary>Missing config (<span id="detectorsMissingConfigCount">0</span>)</summary><ul id="detectorsMissingConfigList" class="list-compact"></ul></details>
+          <details id="detectorsUnknownSections" style="margin-top:8px"><summary>Unknown in config (<span id="detectorsUnknownSectionsCount">0</span>)</summary><ul id="detectorsUnknownSectionsList" class="list-compact"></ul></details>
+        </section>
+        <section class="card">
+          <div class="toolbar wrap" style="justify-content:space-between;align-items:center">
+            <h2 style="margin:0">Daemon coverage</h2>
+            <div id="detectorsCoverageSummary" class="toolbar wrap" style="gap:6px"></div>
+          </div>
+          <p class="muted" style="margin:6px 0 8px">Reality-check per detector type: does its daemon even exist on this host? <span class="pill">absent</span> is informational (nothing to watch, nothing forgotten) — only <span class="pill danger">GAP</span> and <span class="pill warn">dormant</span> deserve attention.</p>
+          <div class="table-wrap"><table><thead><tr><th>Type</th><th>Verdict</th><th>Sections</th><th>Units</th><th>Note</th></tr></thead><tbody id="detectorsCoverageBody"></tbody></table></div>
+        </section>
+        <section class="card">
+          <div class="toolbar wrap" style="justify-content:space-between;align-items:center">
+            <h2 style="margin:0">Source resolution (dry run)</h2>
+            <div class="toolbar wrap"><span id="detectorsSrcResolveNote" class="muted"></span><button id="detectorsSrcResolveBtn" class="btn-quiet">Re-run</button></div>
+          </div>
+          <p class="muted" style="margin:6px 0 8px">Which log source each section would tail on <em>this</em> host right now, and why — the same resolution the daemon performs at detector start (probes run; nothing changes). <span class="pill">as-configured</span> = explicit keys used verbatim · <span class="pill warn">provisional</span> = blind historical default, self-heals when the source appears · <span class="pill danger">self-disable</span> = the section's MTA is absent on this host. On-demand only (runs journalctl/systemctl/docker probes) — use Re-run after changing sources.</p>
+          <div class="table-wrap"><table><thead><tr><th>Section</th><th>On</th><th>Source</th><th>Target</th><th>Why</th></tr></thead><tbody id="detectorsSrcResolveBody"></tbody></table></div>
+        </section>
       </div>
-    </details>
-  </section>
-  <section class="card wide"><p id="detectorsStatus" class="statusline" style="display:block"></p><div id="detectorsOverlayNotice" class="muted" style="display:none;margin-top:6px"></div></section>
-  <section class="card wide"><p id="detectorsRuntimeSummary" class="statusline" style="display:block"></p><div id="detectorsInventoryWarning" class="muted" style="margin-top:8px"></div><details id="detectorsMissingConfig" style="margin-top:8px"><summary>Missing config (<span id="detectorsMissingConfigCount">0</span>)</summary><ul id="detectorsMissingConfigList" class="list-compact"></ul></details><details id="detectorsUnknownSections" style="margin-top:8px"><summary>Unknown in config (<span id="detectorsUnknownSectionsCount">0</span>)</summary><ul id="detectorsUnknownSectionsList" class="list-compact"></ul></details></section>
-  <section class="card wide">
-    <div class="toolbar wrap" style="justify-content:space-between;align-items:center">
-      <h2 style="margin:0">Daemon coverage</h2>
-      <div id="detectorsCoverageSummary" class="toolbar wrap" style="gap:6px"></div>
+
+      <div id="detectorsAddView" style="display:none">
+        <section class="card" id="detectorsInitCard" style="display:none"><h2 class="det-title">Initialize detectors.conf</h2><p class="muted">No detectors.conf was found. You can initialize a safe starter config from built-in catalog defaults.</p><div class="toolbar wrap"><button id="detectorsInitFromCatalogBtn">Initialize config from catalog defaults</button></div></section>
+        <section class="card">
+          <h2 class="det-title">Add a section</h2>
+          <p class="muted det-lead">A new section starts off (<code>ENABLED = 0</code>) and in dry run (<code>BLOCK = dryrun</code>). Nothing is written until you save.</p>
+          <div class="det-row"><div><div class="det-key">Detector</div><div class="det-help">A section for a detector type, with its built-in defaults.</div></div><div class="det-ctl"><select id="detectorsCatalogType" class="input"></select><button id="detectorsAddCatalogBtn" class="btn-quiet">Add</button></div></div>
+          <div class="det-row"><div><div class="det-key">Preset</div><div class="det-help">A detector type with a ready-made set of values.</div></div><div class="det-ctl"><select id="detectorsPresetSelect" class="input"></select><button id="detectorsCreatePresetBtn" class="btn-quiet">Add</button></div></div>
+          <div class="det-row"><div><div class="det-key">Example from the file</div><div class="det-help">Examples kept as comments in <code>detectors.conf</code>.</div></div><div class="det-ctl"><button id="detectorsAddCoreFromExampleBtn" class="btn-quiet">Detector examples</button><button id="detectorsAddLeniencyFromExampleBtn" class="btn-quiet">Leniency examples</button></div></div>
+          <div class="det-row"><div><div class="det-key">Leniency</div><div class="det-help">A softer policy for one detector, by country or ASN (<code>[&lt;detector&gt;.leniency]</code>).</div></div><div class="det-ctl"><button id="detectorsAddLeniencyBtn" class="btn-quiet">Add leniency</button></div></div>
+        </section>
+        <section class="card">
+          <h2 class="det-title">Rolling out a change safely</h2>
+          <ol class="det-steps muted">
+            <li><strong>Tune the threshold.</strong> Change threshold keys in small steps and watch for false positives.</li>
+            <li><strong>Add leniency.</strong> Scope a softer policy by <code>MATCH_COUNTRY</code> / <code>MATCH_ASN</code> before changing the policy for everyone.</li>
+            <li><strong>Turn blocking on last.</strong> Start with <code>BLOCK = dryrun</code>, check the volume, then a timed block. Keep <code>permanent</code> for last-resort cases.</li>
+          </ol>
+        </section>
+      </div>
+
+      <section class="card" id="detectorsBackupsView" style="display:none">
+        <h2 class="det-title">Backups</h2>
+        <p class="muted det-lead">A backup of the file is taken on every save. Restoring one replaces the file and reloads the detectors.</p>
+        <div class="toolbar wrap"><button id="detectorsRefreshBackups" class="btn-quiet">Refresh</button></div>
+        <ul id="detectorsBackupsList" class="det-backups"></ul>
+      </section>
     </div>
-    <p class="muted" style="margin:6px 0 8px">Reality-check per detector type: does its daemon even exist on this host? <span class="pill">absent</span> is informational (nothing to watch, nothing forgotten) — only <span class="pill danger">GAP</span> and <span class="pill warn">dormant</span> deserve attention.</p>
-    <div class="table-wrap"><table><thead><tr><th>Type</th><th>Verdict</th><th>Sections</th><th>Units</th><th>Note</th></tr></thead><tbody id="detectorsCoverageBody"></tbody></table></div>
-  </section>
-  <section class="card wide">
-    <div class="toolbar wrap" style="justify-content:space-between;align-items:center">
-      <h2 style="margin:0">Source resolution (dry run)</h2>
-      <div class="toolbar wrap"><span id="detectorsSrcResolveNote" class="muted"></span><button id="detectorsSrcResolveBtn" class="btn-quiet">Re-run</button></div>
-    </div>
-    <p class="muted" style="margin:6px 0 8px">Which log source each section would tail on <em>this</em> host right now, and why — the same resolution the daemon performs at detector start (probes run; nothing changes). <span class="pill">as-configured</span> = explicit keys used verbatim · <span class="pill warn">provisional</span> = blind historical default, self-heals when the source appears · <span class="pill danger">self-disable</span> = the section's MTA is absent on this host. On-demand only (runs journalctl/systemctl/docker probes) — use Re-run after changing sources.</p>
-    <div class="table-wrap"><table><thead><tr><th>Section</th><th>On</th><th>Source</th><th>Target</th><th>Why</th></tr></thead><tbody id="detectorsSrcResolveBody"></tbody></table></div>
-  </section>
-  <section class="card wide"><h2>Global</h2><div id="detectorsGlobal" class="summary-grid"></div></section>
-  <section class="card wide" id="detectorsInitCard" style="display:none"><h2>Initialize detectors.conf</h2><p class="muted">No detectors.conf was found. You can initialize a safe starter config from built-in catalog defaults.</p><div class="toolbar wrap"><button id="detectorsInitFromCatalogBtn">Initialize config from catalog defaults</button></div></section>
-  <section class="card wide"><div class="toolbar wrap" style="justify-content:space-between;align-items:center"><h2 style="margin:0">Core detectors</h2><div class="toolbar wrap"><select id="detectorsCatalogType" class="input"></select><button id="detectorsAddCatalogBtn" class="btn-quiet">Add detector section</button><select id="detectorsPresetSelect" class="input"></select><button id="detectorsCreatePresetBtn" class="btn-quiet">Create from preset</button><button id="detectorsAddCoreFromExampleBtn" class="btn-quiet">Insert from template/example</button></div></div><div class="table-wrap"><table><thead><tr><th>Section</th><th>Status</th><th>Enabled</th><th>Key settings (JSON)</th></tr></thead><tbody id="detectorsCoreBody"></tbody></table></div></section>
-  <section class="card wide"><div class="toolbar wrap" style="justify-content:space-between;align-items:center"><h2 style="margin:0">Leniency editor</h2><div class="toolbar wrap"><button id="detectorsAddLeniencyFromExampleBtn" class="btn-quiet">Insert from template/example</button><button id="detectorsAddLeniencyBtn" class="btn-quiet">Add leniency</button></div></div><div class="table-wrap"><table><thead><tr><th>Section</th><th>Settings (JSON)</th></tr></thead><tbody id="detectorsLeniencyBody"></tbody></table></div><p class="muted">Tip: create <code>[section.leniency]</code> and set <code>MATCH_COUNTRY</code> or <code>MATCH_ASN</code> with BLOCK/BLOCK_COOLDOWN.</p></section>
-  <section class="card wide"><h2>Advanced raw blocks</h2><div id="detectorsAdvanced"></div></section>
-  <section class="card wide"><h2>Backups</h2><div class="toolbar wrap"><button id="detectorsRefreshBackups" class="btn-quiet">Refresh backups</button><input id="detectorsRestoreID" class="input" placeholder="backup id"/><button id="detectorsRestoreBtn" class="btn-quiet">Restore</button></div><ul id="detectorsBackupsList" class="list-compact"></ul></section>
+  </div>
+  <div id="detectorsSaveBar" class="det-savebar" role="region" aria-label="Unsaved changes" style="display:none">
+    <strong id="detectorsSaveBarCount"></strong>
+    <span id="detectorsSaveBarSections" class="det-savebar-sections"></span>
+    <button id="detectorsSaveBarErrors" type="button" class="det-savebar-errors" style="display:none"></button>
+    <span class="det-savebar-gap"></span>
+    <span class="muted det-savebar-note">A backup is taken on every save</span>
+    <button id="detectorsDiscardBtn" class="btn-quiet">Discard</button>
+    <button id="detectorsSaveBtn">Review and save</button>
+  </div>
 </main></div>
-<div id="detectorsSaveModal" class="modal-backdrop" style="display:none"><div class="modal-card"><h2>Save detectors.conf</h2><pre id="detectorsDiff" class="diff-preview"></pre><div class="toolbar wrap"><button id="detectorsConfirmSave">Confirm save</button><button id="detectorsCancelSave" class="btn-quiet">Cancel</button></div></div></div>
-<div id="detectorsValidationModal" class="modal-backdrop" style="display:none"><div class="modal-card"><h2>Validation errors</h2><ul id="detectorsValidationErrors" class="list-compact"></ul><div class="toolbar wrap"><button id="detectorsValidationClose" class="btn-quiet">Close</button></div></div></div>
+<div id="detectorsSaveModal" class="modal-backdrop" style="display:none"><div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="detectorsSaveTitle"><h2 id="detectorsSaveTitle">Save detectors.conf</h2><p class="muted" style="margin:0 0 8px">What changes in the file. The detectors pick the new file up within a few seconds, without a restart.</p><div id="detectorsDiff" class="diff-preview det-diff" tabindex="0" role="group" aria-label="Changed lines"></div><p id="detectorsSaveError" class="det-error" role="alert" style="display:none"></p><div class="toolbar wrap"><button id="detectorsConfirmSave">Save</button><button id="detectorsCancelSave" class="btn-quiet">Cancel</button></div></div></div>
 <div id="detectorsLeniencyModal" class="modal-backdrop" style="display:none"><div class="modal-card"><h2>Add leniency section</h2><p id="detectorsLeniencyModalFeedback" class="statusline" style="display:block"></p><div class="summary-grid"><div><label class="muted" for="detectorsLeniencyBase">Base detector</label><select id="detectorsLeniencyBase" class="input input-wide"></select></div><div><label class="muted" for="detectorsLeniencySectionName">Section name (optional)</label><input id="detectorsLeniencySectionName" class="input input-wide" placeholder="defaults to &lt;base&gt;.leniency" /></div><div><label class="muted" for="detectorsLeniencyMatchCountry">MATCH_COUNTRY</label><input id="detectorsLeniencyMatchCountry" class="input input-wide" placeholder="CN,RU" /></div><div><label class="muted" for="detectorsLeniencyMatchASN">MATCH_ASN</label><input id="detectorsLeniencyMatchASN" class="input input-wide" placeholder="AS1234,AS5678" /></div><div><label class="muted" for="detectorsLeniencyBlock">BLOCK</label><input id="detectorsLeniencyBlock" class="input input-wide" value="30m" /></div><div><label class="muted" for="detectorsLeniencyBlockCooldown">BLOCK_COOLDOWN</label><input id="detectorsLeniencyBlockCooldown" class="input input-wide" value="1h" /></div><div><label class="muted" for="detectorsLeniencySendToAPI">SEND_TO_API</label><input id="detectorsLeniencySendToAPI" class="input input-wide" value="0" /></div></div><div class="toolbar wrap"><button id="detectorsLeniencyConfirm">Add section</button><button id="detectorsLeniencyCancel" class="btn-quiet">Cancel</button></div></div></div>
 <div id="detectorsExamplesModal" class="modal-backdrop" style="display:none"><div class="modal-card"><h2 id="detectorsExamplesTitle">Insert from template/example</h2><p class="muted">Examples are loaded from metadata comments in <code>detectors.conf</code>. Inserted blocks start in safe mode (disabled and/or dryrun).</p><div id="detectorsExamplesList" class="summary-grid"></div><div class="toolbar wrap"><button id="detectorsExamplesClose" class="btn-quiet">Close</button></div></div></div>
 </div><!-- /.main -->

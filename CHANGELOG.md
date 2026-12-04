@@ -20,7 +20,28 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Changed
+- **cfm-admin Detectors: a new page layout.** The sections are a list on the
+  left (state dot, dry run / new / edited marks, a filter that also finds a
+  key) and the selected section is a form on the right: a switch for an on/off
+  key, a number with a unit for a duration, a list for a fixed set of values,
+  each key with what it does, its type and its default. A wrong value is
+  marked under its field as you type and named in the save bar, which appears
+  with the first change, counts the changes per section and holds Discard and
+  "Review and save". The save dialog shows only the changed lines, grouped by
+  section, instead of the whole file. Global keys, raw blocks, coverage and
+  source resolution, adding a section and backups are entries of the same
+  list; a section has its own address (`#s=…`), and leaving with unsaved
+  changes asks first. The separate "Validate" button is gone: the check runs
+  on every save.
+
 ### Fixed
+- **cfm-admin Detectors: a save no longer doubles a multi-line key.** A key
+  whose value spans lines (`CONN_RULES`, `QUERY_RULES`, `FAIL_REGEX`) was
+  written again at its place while its old lines stayed below it, so every
+  rule was in the file twice after any save through the page, and a rule
+  removed in the page stayed. Such a key now keeps its lines untouched when its value is the
+  same, and replaces them when it changed. No node's file was found doubled.
 - **cfm-admin Notifier: the check before a save now checks the draft, and the
   save dialog shows the real diff.** The page sent the draft under a key the
   API does not read, so "validate" checked an empty config (every draft

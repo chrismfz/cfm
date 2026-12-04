@@ -547,25 +547,83 @@ func renderFromDoc(d *doc, cfg AdminConfig) string {
 	return strings.TrimSpace(b.String()) + "\n"
 }
 
+// valueLines is a key's value as the lines the daemon reads: trimmed, no
+// empty ones. Two values with the same lines are the same value.
+func valueLines(v string) []string {
+	var out []string
+	for _, ln := range strings.Split(v, "\n") {
+		if ln = strings.TrimSpace(ln); ln != "" {
+			out = append(out, ln)
+		}
+	}
+	return out
+}
+
+func sameValueLines(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// renderSection writes a section back over its source lines. A key whose
+// value is unchanged keeps its lines as they are in the file, continuation
+// lines included. A changed key is written anew at its place, and the
+// continuation lines it had in the file are dropped: they are part of the old
+// value (parseSectionKeys joins them into it, across comments and blank
+// lines). Writing them back next to the new value doubled every line of a
+// multi-line key on each save, and kept a line the operator had removed.
+// Comments and blank lines always stay.
 func renderSection(b *strings.Builder, name string, keys map[string]string, src *sectionDoc) {
 	b.WriteString("[" + name + "]\n")
 	rendered := map[string]bool{}
 	lastBlank := false
 	if src != nil && len(src.Entries) > 0 {
-		for _, entry := range src.Entries {
+		// The value each key entry has in the file, continuation lines joined.
+		fileValue := make([][]string, len(src.Entries))
+		owner := -1
+		for i, entry := range src.Entries {
+			switch entry.Kind {
+			case sectionEntryKey:
+				owner = i
+				fileValue[i] = valueLines(entry.Value)
+			case sectionEntryOther:
+				if owner >= 0 {
+					fileValue[owner] = append(fileValue[owner], valueLines(entry.Raw)...)
+				}
+			}
+		}
+		// dropOther: the entry is a continuation line of a key that was
+		// rewritten or removed.
+		dropOther := false
+		for i, entry := range src.Entries {
 			switch entry.Kind {
 			case sectionEntryKey:
 				v, ok := keys[entry.Key]
 				if !ok {
+					dropOther = true
 					continue
 				}
-				if strings.TrimSpace(v) == entry.Value && !strings.Contains(v, "\n") {
+				if sameValueLines(valueLines(v), fileValue[i]) {
 					b.WriteString(entry.Raw + "\n")
-					lastBlank = strings.TrimSpace(entry.Raw) == ""
+					dropOther = false
 				} else {
-					lastBlank = renderKeyValue(b, entry.Key, v)
+					renderKeyValue(b, entry.Key, v)
+					dropOther = true
 				}
+				lastBlank = false
 				rendered[entry.Key] = true
+			case sectionEntryOther:
+				if dropOther {
+					continue
+				}
+				b.WriteString(entry.Raw + "\n")
+				lastBlank = false
 			default:
 				b.WriteString(entry.Raw + "\n")
 				lastBlank = strings.TrimSpace(entry.Raw) == ""
