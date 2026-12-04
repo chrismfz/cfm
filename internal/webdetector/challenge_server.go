@@ -743,7 +743,7 @@ type ChallengeSolve struct {
 	// AskCtx is would_ask's vhost context (wouldAskCtx): ask_ctx=.
 	AskCtx string
 	// WouldAskKeyOnly: the would_ask reading of a key-only solve
-	// (would_ask_in=key), never asked by the rule.
+	// (would_ask_in=key), asked by the rule with CHALLENGE_V2_ASK_KEY on.
 	WouldAskKeyOnly bool
 	// ReSolve is the re_solve shadow (challenge_v2_resolve.go): clearances
 	// from a verify this client already got on the vhost within 10 minutes

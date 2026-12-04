@@ -8,12 +8,14 @@ import (
 	"cfm/internal/firewall"
 )
 
-// re_solve (2026-12-04, SHADOW): how many clearance cookies this client
+// re_solve (2026-12-04): how many clearance cookies this client
 // (firewall.CountKey) already got on this vhost in the last reSolveWindow,
 // written on a web solve's corpus readings (CorpusSuffix, last) as
 // re_solve=<n> when n >= 1: on the solve line, and on the would_ask confirm
-// line (counted there, recorded only if a later click clears). It decides
-// nothing; ChallengeV2 on, web scope.
+// line (counted there, recorded only if a later click clears). ChallengeV2
+// on, web scope. Since the 24 h read (2026-12-04) re_solve >= 2 is a
+// would_ask member that asks (wouldAskReSolve, CHALLENGE_V2_ASK_RESOLVE,
+// challenge_confirm_ask.go).
 //
 // Why: a browser stores the clearance cookie and does not solve the same
 // vhost again for its lifetime (CHALLENGE_COOKIE_LIFE, 60m in the shipped config). A
@@ -28,8 +30,8 @@ import (
 // seconds to minutes, with no would_ask member (dm 16, hs 0, res 111). The
 // challenge_cookie_discard detector reads the same node-wide with a
 // ban-grade bar (8 in 10 minutes; legitimate repeaters measured at up to 4:
-// tab bursts and NAT exits); an ask is one click, so the proposal is a
-// lower bar (re_solve >= 2) as a would_ask member once a read shows its cost.
+// tab bursts and NAT exits); an ask is one click, so the would_ask member
+// takes a lower bar (re_solve >= 2), armed after the read of its cost.
 // People without cookies pay a click; the operator accepted that.
 //
 // What counts is a CLEARANCE (a cookie issued), recorded where the solve is

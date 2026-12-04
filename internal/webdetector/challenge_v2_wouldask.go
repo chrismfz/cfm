@@ -97,15 +97,15 @@ var wouldAskMembers = []struct {
 	// there (Facebook's, a news app's), and on 2026-12-03 that alone asked
 	// Greek phone readers on e-nautilia.gr. On a desktop claim the same
 	// tells are the old headless shape and still count.
-	// re_solve (C7): the third clearance of this client on the vhost within
-	// 10 minutes (wouldAskReSolve). Asks only with CHALLENGE_V2_ASK_RESOLVE
-	// on (askMembersQualify); off, it is a reading on the line.
-	{wouldAskReSolveMember, wouldAskReSolve},
 	{"hs_mid", func(s *ChallengeSolve) bool {
 		_, fail, _, _ := challengeV2Settings()
 		return s.HumanityScored && !s.HumanityNoPayload && s.HumanityScore >= 1 && s.HumanityScore < fail &&
 			!(uaClaimsMobile(s.UA) && zeroWindowOnlyTells(s.HumanityTells))
 	}},
+	// re_solve (C7): the third clearance of this client on the vhost within
+	// 10 minutes (wouldAskReSolve). Asks only with CHALLENGE_V2_ASK_RESOLVE
+	// on (askMembersQualify); off, it is a reading on the line.
+	{wouldAskReSolveMember, wouldAskReSolve},
 }
 
 const (

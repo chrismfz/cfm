@@ -27,8 +27,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   - `CHALLENGE_V2_ASK_KEY`: a solve whose only input is key events is asked
     like a no-input one. 395 of 402 in a day were the c28caa00 farm; a
     keyboard user passes with Enter on the button.
-  - `CHALLENGE_V2_ASK_RESOLVE`: `re_solve` is a would_ask member: the third
-    clearance of a client on a vhost within 10 minutes (it threw the cookie
+  - `CHALLENGE_V2_ASK_RESOLVE`: `re_solve` is a would_ask member (so, like
+    every member, it asks only a no-input or key-only pass on a suspect
+    vhost): the third clearance of a client on a vhost within 10 minutes (it threw the cookie
     away; on IPv6 only the same address counts).
   - `CHALLENGE_V2_ASK_CLK_SKIP`: no ask on a vhost whose recent asks are
     clicked (20 or more settled asks, 20 % or more clicked, the clicks from at

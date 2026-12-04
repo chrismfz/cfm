@@ -8,10 +8,13 @@ import (
 	"cfm/internal/firewall"
 )
 
-// ask_clk (2026-12-03 night, SHADOW): how many of a vhost's recent would_ask
+// ask_clk (2026-12-03 night): how many of a vhost's recent would_ask
 // asks were clicked, written on each would_ask confirm line as
 // ask_clk=<pct>/<n>, and would_skip_clk=1 when the share is at or over
-// askClkSkipPct with at least askClkMinN settled asks. It decides nothing.
+// askClkSkipPct with at least askClkMinN settled asks and the clicks from
+// askClkMinNets networks. Since 2026-12-04 that skip is armed (C6,
+// CHALLENGE_V2_ASK_CLK_SKIP, challenge_confirm_ask.go): the solve clears with
+// ask_skip=clk instead of being asked.
 //
 // Why: the first armed hours (progress journal, 2026-12-03 evening) showed
 // the click itself separating people from the farm with no fingerprint and no
@@ -21,9 +24,9 @@ import (
 // (whatever reading caused it), once a read shows where the threshold falls.
 // Honest limits: a farm that learns to click raises its vhost's share too,
 // and then passes anyway (the click's shape, v2_clk, is the reading); and
-// under an ARMED skip its clicking clients would buy its non-clickers a
-// pass (1 clicker per 3 others crosses 20 %), so a rule armed from this
-// must weigh more than the raw share (the clickers' networks, v2_clk).
+// under the armed skip its clicking clients buy its non-clickers a pass
+// (1 clicker per 3 others crosses 20 %): the skip weighs the clickers'
+// networks (askClkMinNets) and accepts the rest as an honest limit.
 // The share is per client and vhost over 30 minutes, not per ask.
 //
 // An ask counts once per client (firewall.CountKey) and vhost, from its
@@ -43,13 +46,13 @@ import (
 // ~35 minutes in all. Package-level like confirmAsked: a config
 // reload keeps the 30-minute ledger.
 const (
-	askClkWindow     = 30 * time.Minute
-	askClkMinN       = 20
-	askClkSkipPct    = 20
+	askClkWindow  = 30 * time.Minute
+	askClkMinN    = 20
+	askClkSkipPct = 20
 	// askClkMinNets: the skip (C6) also needs the clicks to come from at
 	// least this many networks (refJoinNet: /24, /48), so a farm cannot buy
 	// it with a few clicks from one pool (master plan C6's care).
-	askClkMinNets = 5
+	askClkMinNets    = 5
 	askClkMaxPerHost = 2048
 	askClkMaxTotal   = 50000
 )

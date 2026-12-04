@@ -1,6 +1,7 @@
 package webdetector
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -119,7 +120,8 @@ func TestVerify_AskClkSkipClears(t *testing.T) {
 	ResetSolverFarmMarks()
 	ResetDCFracShadowMarks()
 	askClicks.reset()
-	t.Cleanup(askClicks.reset)
+	reSolves.reset()
+	t.Cleanup(func() { askClicks.reset(); reSolves.reset() })
 	const host = "clk.example.gr"
 	now := time.Now()
 	for _, c := range []string{"a", "b", "c"} {
@@ -143,7 +145,10 @@ func TestVerify_AskClkSkipClears(t *testing.T) {
 	if resp := post(body, nil); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("skip on: status %d, want 303", resp.StatusCode)
 	}
-	if solved, _ := capt.counts(); solved != 1 || capt.solved[0].WouldAsk == "" ||
+	if solved, _ := capt.counts(); solved != 1 {
+		t.Fatalf("skip on: %d solves published, want 1", solved)
+	}
+	if capt.solved[0].WouldAsk == "" ||
 		capt.solved[0].AskSkip != "clk ask_clk=40/30 would_skip_clk=1" ||
 		!strings.HasSuffix(capt.solved[0].CorpusSuffix(), " ask_skip=clk ask_clk=40/30 would_skip_clk=1") {
 		t.Fatalf("skipped solve: would_ask %q ask_skip %q", capt.solved[0].WouldAsk, capt.solved[0].AskSkip)
@@ -154,9 +159,68 @@ func TestVerify_AskClkSkipClears(t *testing.T) {
 	}
 
 	ConfigureChallengeV2AskRules(false, false, false)
+	var (
+		wmu      sync.Mutex
+		withheld []ChallengeSolve
+	)
+	SubscribeChallengeWithheldEvents(func(s ChallengeSolve) { wmu.Lock(); withheld = append(withheld, s); wmu.Unlock() })
+	withheldOnce.resetForTest()
+	confirmAsked.resetForTest()
+	t.Cleanup(func() {
+		ResetChallengeSolveSubscribers()
+		withheldOnce.resetForTest()
+		confirmAsked.resetForTest()
+	})
 	post = verifyPoster(t, base, "203.0.113.131", host, confirmUA, time.Now().UTC())
 	if resp := post(body, nil); resp.StatusCode != http.StatusForbidden || resp.Header.Get(confirmHeader) == "" {
 		t.Fatalf("skip off: status %d, want 403 + a token", resp.StatusCode)
+	}
+	// The ask's confirm line carries the share (and the would-skip flag).
+	wmu.Lock()
+	defer wmu.Unlock()
+	if len(withheld) != 1 {
+		t.Fatalf("asked solve: %d withheld, want 1", len(withheld))
+	}
+	if withheld[0].AskClk != " ask_clk=40/30 would_skip_clk=1" ||
+		!strings.Contains(withheld[0].ConfirmLine(), " confirm=would_ask ask_clk=40/30 would_skip_clk=1") {
+		t.Fatalf("asked solve: ask_clk %q", withheld[0].AskClk)
+	}
+}
+
+// A verified good bot is never asked by the would_ask rule.
+func TestVerify_ConfirmAskSkipsAVerifiedGoodBot(t *testing.T) {
+	base, capt := startVerifyServer(t)
+	setSolveEnricher(t, func(ip string) enrich.Result {
+		return enrich.Result{CountryISO: "US", ASN: 15169, ASNName: "Google LLC", PTR: "crawl-66-249-66-1.googlebot.com"}
+	})
+	resetResourcesForTest()
+	t.Cleanup(resetResourcesForTest)
+	ResetSolverFarmMarks()
+	ResetDCFracShadowMarks()
+	const ip, host = "66.249.66.1", "botask.example.gr"
+	now := time.Now()
+	for _, c := range []string{"a", "b", "c"} {
+		refJoinHosts.note(host, c, now)
+	}
+	ConfigureChallengeV2ConfirmAsk(true)
+	t.Cleanup(func() { ConfigureChallengeV2ConfirmAsk(false) })
+	body := `{"v":1,"wd":false,"ptr":0,"tch":0,"key":0,"mv":0,"hc":8,"dm":32,"ow":1440,"oh":900}`
+	// Unverified: asked.
+	if resp := verifyPoster(t, base, "203.0.113.150", host, confirmUA, time.Now().UTC())(body, nil); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("not a bot: status %d, want 403 (asked)", resp.StatusCode)
+	}
+	SetChallengeV2GoodBot(func(_ context.Context, gip, _ string) (string, string) {
+		if gip == ip {
+			return "googlebot", ""
+		}
+		return "", ""
+	})
+	t.Cleanup(func() { SetChallengeV2GoodBot(nil) })
+	if resp := verifyPoster(t, base, ip, host, confirmUA, time.Now().UTC())(body, nil); resp.StatusCode != http.StatusSeeOther || resp.Header.Get(confirmHeader) != "" {
+		t.Fatalf("verified good bot: status %d, want 303 with no confirm", resp.StatusCode)
+	}
+	if solved, _ := capt.counts(); solved != 1 || capt.solved[0].WouldAsk == "" {
+		t.Fatalf("good bot: %d solves", solved)
 	}
 }
 
