@@ -528,5 +528,42 @@ test('the page: a refused factors read says so and shows no state', async () => 
   await tick();
   assert.match(els.settingsFactorsNote.textContent, /could not load factors/);
   assert.equal(els.totpPill.textContent, '—');
-  assert.equal(els.totpDisableBox.hidden, true);
+  // Unread is not "off": the turn-off stays reachable.
+  assert.equal(els.totpDisableBox.hidden, false);
+});
+
+test('the page: Cancel does nothing while the confirmation is out', async () => {
+  const els = fullSettingsDOM();
+  global.document = { getElementById: (id) => els[id] || null };
+  let release;
+  global.fetch = async (url) => {
+    if (url.endsWith('/factors')) return { ok: true, status: 200, json: async () => ({ subject: 'c', has_totp: false, recovery_codes_remaining: 0 }) };
+    if (url.endsWith('/enroll/start')) return { ok: true, status: 200, json: async () => ({ otpauth_uri: 'otpauth://totp/T?secret=S3' }) };
+    if (url.endsWith('/enroll/confirm')) { await new Promise((r) => { release = r; }); return { ok: true, status: 200, json: async () => ({}) }; }
+    throw new Error(`unexpected ${url}`);
+  };
+  mountSettingsPage();
+  await tick();
+  await els.totpStartForm.handlers.submit({ preventDefault() {} });
+  els.totpCode.value = '123456';
+  const confirming = els.totpConfirmForm.handlers.submit({ preventDefault() {} });
+  await tick();
+  els.cancelTotpBtn.handlers.click();
+  assert.equal(els.totpEnroll.hidden, false);
+  assert.doesNotMatch(els.totpStatus.textContent, /Cancelled/);
+  // And no second request starts while one is out.
+  els.totpDisablePassword.value = 'pw';
+  await els.totpDisableForm.handlers.submit({ preventDefault() {} });
+  assert.equal(els.totpDisablePassword.value, 'pw');
+  release();
+  await confirming;
+  assert.equal(els.totpEnroll.hidden, true);
+});
+
+test('enrollmentHTML without an image opens the setup key and never emits markup from the answer', () => {
+  const html = enrollmentHTML({ otpauth_uri: 'otpauth://totp/T?secret=S3' });
+  assert.match(html, /No QR image is available/);
+  assert.match(html, /<details class="st-manual" open>/);
+  const svg = enrollmentHTML({ qr_svg: '<svg></svg><img src=x onerror=alert(1)>', otpauth_uri: 'otpauth://totp/T?secret=S3' });
+  assert.doesNotMatch(svg, /<svg|<img/);
 });

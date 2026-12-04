@@ -89,10 +89,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   browser, which refused Go syntax such as `(?i)`; the server checks it.
 
 ### Fixed
-- **cfm-admin Settings: after a password change, a TOTP start or new
-  recovery codes, the typed password stayed in its field**, and the QR code
-  with the TOTP secret stayed on the page after the code was confirmed. The
-  fields are cleared and the QR code is removed. A new password of 12 bytes
+- **cfm-admin Settings: after a password change or new recovery codes, the
+  typed password stayed in its field**, and the QR code with the TOTP secret
+  stayed on the page after the code was confirmed. The fields are cleared
+  once the request succeeds and the QR code is removed. The config
+  comparison said "No drift" when a file could not be read; it now names the
+  file that was not compared. A new password of 12 bytes
   in fewer than 12 letters (Greek, for example) was refused by the page
   although the server accepts it.
 - **cfm-admin Notifier: a save changes only the lines of the settings you

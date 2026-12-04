@@ -1371,7 +1371,7 @@ button.al-stat:disabled { cursor: default; opacity: 1; border-color: var(--borde
 .st-status { font-size: .875rem; color: var(--muted); }
 .st-status.bad { color: var(--danger); }
 .st-qr { margin: .8rem 0; }
-.st-qr-img { image-rendering: pixelated; display: block; width: 240px; max-width: 100%; padding: 8px; background: #fff; border-radius: 8px; }
+.st-qr-img { display: block; width: 280px; max-width: 100%; padding: 8px; background: #fff; border-radius: 8px; }
 .st-qr-img svg { display: block; width: 100%; height: auto; }
 .st-codes { margin: .4rem 0 .8rem; padding: .7rem .9rem; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-inset); white-space: pre-wrap; overflow-wrap: anywhere; font-size: .9rem; line-height: 1.6; }
 .st-manual { margin: .6rem 0; }

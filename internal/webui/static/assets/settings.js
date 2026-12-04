@@ -155,7 +155,9 @@
   function configDriftView(payload) {
     const p = payload || {};
     const fileBlock = (f) => {
-      const out = { name: f?.name || 'file', stockFound: !!f?.stock_found, liveFound: f?.live_found !== false, lines: [], missingTotal: 0, tone: 'ok' };
+      // compared is false when the file could not be checked at all (no stock
+      // reference, live file unreadable): that is not "nothing missing".
+      const out = { name: f?.name || 'file', stockFound: !!f?.stock_found, liveFound: f?.live_found !== false, lines: [], missingTotal: 0, tone: 'ok', compared: false };
       if (!out.stockFound) {
         out.tone = 'muted';
         out.lines.push({ text: f?.note || 'Stock reference not found on this host.', tone: 'muted' });
@@ -167,6 +169,7 @@
         out.lines.push({ text: f?.error || 'Live config not readable.', tone: 'warn' });
         return out;
       }
+      out.compared = true;
       const missingSections = Array.isArray(rep.missing_sections) ? rep.missing_sections : [];
       const missingKeys = Array.isArray(rep.missing_keys) ? rep.missing_keys : [];
       const extraSections = Array.isArray(rep.extra_sections) ? rep.extra_sections : [];
@@ -210,15 +213,17 @@
     const detectors = fileBlock(p.detectors_conf);
     const cfm = fileBlock(p.cfm_conf);
     const total = detectors.missingTotal + cfm.missingTotal;
+    const unread = [detectors, cfm].filter((f) => !f.compared).map((f) => f.name);
+    let headline = 'No drift: live configs cover every required stock section/key.';
+    if (!p.ok) headline = 'Drift check failed.';
+    else if (total > 0) headline = `${total} missing feature(s) across ${[detectors, cfm].filter((f) => f.missingTotal > 0).map((f) => f.name).join(' + ')}.`;
+    else if (unread.length) headline = 'Nothing is known to be missing.';
+    if (p.ok && unread.length) headline += ` Not compared: ${unread.join(' + ')}.`;
     return {
       total,
-      headline:
-        !p.ok
-          ? 'Drift check failed.'
-          : total === 0
-            ? 'No drift: live configs cover every required stock section/key.'
-            : `${total} missing feature(s) across ${[detectors.name, cfm.name].filter((n, i) => [detectors, cfm][i].missingTotal > 0).join(' + ')}.`,
-      headlineTone: !p.ok ? 'warn' : total === 0 ? 'ok' : 'warn',
+      unread,
+      headline,
+      headlineTone: !p.ok || total > 0 || unread.length ? 'warn' : 'ok',
       files: [detectors, cfm],
     };
   }
@@ -294,16 +299,18 @@
     const qr = typeof result?.qr_svg === 'string' ? result.qr_svg.trim() : '';
     const uri = typeof result?.otpauth_uri === 'string' ? result.otpauth_uri.trim() : '';
     let html = '';
-    if (qr.startsWith('<svg')) {
-      html += `<div class="st-qr-img">${qr}</div>`;
-    } else if (/^data:image\/(png|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(qr)) {
+    // Only a data URL is shown as an image. Markup from the answer (an
+    // `<svg…>` string was once put into the page as it came) is text.
+    const image = /^data:image\/(png|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(qr);
+    if (image) {
       html += `<img class="st-qr-img" alt="QR code for the authenticator app" src="${qr}" />`;
-    } else if (qr) {
-      html += `<p class="muted">No QR image is available. Use this in your authenticator app:</p><pre class="st-codes mono">${esc(qr)}</pre>`;
+    } else if (uri || qr) {
+      html += '<p class="muted">No QR image is available. Type the setup key into your authenticator app instead.</p>';
+      if (qr && !uri) html += `<pre class="st-codes mono">${esc(qr)}</pre>`;
     }
     if (uri) {
       const secret = secretFromURI(uri);
-      html += '<details class="st-manual"><summary>Cannot scan? Type it in</summary>';
+      html += `<details class="st-manual"${image ? '' : ' open'}><summary>${image ? 'Cannot scan? Type it in' : 'Setup key'}</summary>`;
       if (secret) html += `<p class="muted">Setup key (time-based, 6 digits):</p><pre class="st-codes mono">${esc(secret)}</pre>`;
       html += `<p class="muted">Full enrollment URI:</p><pre class="st-codes mono">${esc(uri)}</pre></details>`;
     }
@@ -344,8 +351,8 @@
     const esc = escapeHTML;
     let html = `<p class="det-callout${view.headlineTone === 'ok' ? '' : ' bad'}">${esc(view.headline)}</p>`;
     view.files.forEach((f) => {
-      const pill = f.tone === 'warn' ? 'pill warn' : f.tone === 'muted' ? 'pill' : 'pill ok';
-      html += `<details class="st-drift"${f.missingTotal ? ' open' : ''}><summary><strong>${esc(f.name)}</strong> <span class="${pill}">${f.missingTotal ? `${f.missingTotal} missing` : f.tone === 'muted' ? 'not checked' : 'complete'}</span></summary><ul class="list-compact">`;
+      const pill = f.missingTotal || (!f.compared && f.tone === 'warn') ? 'pill warn' : f.compared ? 'pill ok' : 'pill';
+      html += `<details class="st-drift"${f.missingTotal || !f.compared ? ' open' : ''}><summary><strong>${esc(f.name)}</strong> <span class="${pill}">${f.missingTotal ? `${f.missingTotal} missing` : f.compared ? 'complete' : 'not compared'}</span></summary><ul class="list-compact">`;
       if (f.lines.length === 0) html += '<li class="muted">Nothing to report.</li>';
       f.lines.forEach((l) => {
         html += `<li class="${l.indent ? 'st-indent ' : ''}${l.tone === 'warn' ? '' : 'muted'}">${esc(l.text)}</li>`;
@@ -371,16 +378,18 @@
       say(`Checked at ${new Date().toLocaleTimeString()}.`);
       return view;
     } catch (err) {
-      const denied = err && (err.status === 401 || err.status === 403);
-      if (bodyEl) bodyEl.innerHTML = `<p class="muted">${denied ? 'Only an administrator can compare the config files.' : 'The comparison could not be made.'}</p>`;
-      say(denied ? '' : err.message || 'The comparison failed.', !denied);
+      const denied = err && err.status === 403;
+      const ended = err && err.status === 401;
+      const why = denied ? 'Only an administrator can compare the config files.' : ended ? 'Your session has ended: sign in again.' : 'The comparison could not be made.';
+      if (bodyEl) bodyEl.innerHTML = `<p class="muted">${why}</p>`;
+      say(denied || ended ? '' : err.message || 'The comparison failed.', !denied && !ended);
       return null;
     }
   }
 
   function mountSettingsPage() {
     const byId = (id) => document.getElementById(id);
-    const state = { factors: null, codes: [], driftLoaded: false, enrolling: false };
+    const state = { factors: null, codes: [], driftLoaded: false, enrolling: false, busy: false };
 
     const say = (id, msg, bad = false) => {
       const el = byId(id);
@@ -399,7 +408,10 @@
     const run = (btnId, statusId, fn) => async (ev) => {
       if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
       const btn = byId(btnId);
-      if (btn && btn.disabled) return;
+      // One request at a time on the page: a turn-off sent while a setup was
+      // starting left a QR code no confirmation could use.
+      if (state.busy || (btn && btn.disabled)) return;
+      state.busy = true;
       if (btn) btn.disabled = true;
       say(statusId, 'Working…');
       try {
@@ -407,6 +419,7 @@
       } catch (err) {
         say(statusId, (err && err.message) || 'The request failed.', true);
       } finally {
+        state.busy = false;
         if (btn) btn.disabled = false;
       }
     };
@@ -430,7 +443,8 @@
       setText('totpIntro', v && v.totp
         ? 'Sign-in asks for a 6-digit code from your authenticator app after the password. Replacing it keeps the current app working until the new one is confirmed.'
         : 'A 6-digit code from an authenticator app (TOTP), asked after your password at sign-in.');
-      show('totpDisableBox', !!(v && v.totp) && !state.enrolling);
+      // With the state unread, the turn-off stays reachable: the server decides.
+      show('totpDisableBox', (!v || v.totp) && !state.enrolling);
     }
 
     async function refreshFactors() {
@@ -519,12 +533,18 @@
       return '';
     }));
     byId('cancelTotpBtn')?.addEventListener('click', () => {
+      // Not while the confirmation is out: it said "nothing was changed" and
+      // the answer then turned the authenticator on.
+      if (state.busy) return;
       setEnrolling(false);
       say('totpStatus', 'Cancelled. Nothing was changed.');
     });
     onSubmit('totpDisableForm', 'disableTotpBtn', run('disableTotpBtn', 'totpDisableStatus', async () => {
       await disableTotp({ password: byId('totpDisablePassword')?.value || '' });
       clear('totpDisablePassword');
+      const box = byId('totpDisableBox');
+      if (box) box.open = false;
+      setEnrolling(false);
       await refreshFactors();
       say('totpStatus', 'The authenticator is off. Sign-in asks for the password only.');
       return '';
