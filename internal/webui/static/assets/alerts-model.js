@@ -6,9 +6,11 @@
 export const HOUR_CHOICES = ['1', '6', '24', '168', '720'];
 export const DEFAULT_HOURS = '24';
 
-// Every delivery outcome but "notified": what the "Not delivered" tally counts.
-export const NOT_DELIVERED = ['send_failed', 'deduped', 'notifier_off', 'no_channels', 'muted', 'below_severity', 'queue_full'];
-export const DELIVERIES = ['notified', ...NOT_DELIVERED];
+// "Anything but notified": the API's negation, which is exactly what the
+// "Not delivered" tally counts (a fixed list of the other outcomes would miss
+// one a newer daemon adds).
+export const NOT_DELIVERED = '!notified';
+export const DELIVERIES = ['notified', 'send_failed', 'deduped', 'notifier_off', 'no_channels', 'muted', 'below_severity', 'queue_full'];
 
 export const GROUP_DIMS = ['kind', 'category', 'country', 'asn', 'ip', 'vhost', 'reason', 'severity', 'delivery', 'mode', 'hour', 'day'];
 const GROUP_LABELS = { asn: 'network', mode: 'ban mode' };
@@ -34,8 +36,10 @@ function clean(v) { return String(v ?? '').trim(); }
 
 // normalizeFilters keeps the keys the page knows, with values it can use: an
 // unknown window becomes the default, from/to are kept only as a pair of
-// seconds with to > from, a group_by only of known dimensions (two at most,
-// no repeat).
+// plain unix seconds with to > from, a severity floor or ban mode only when
+// the API knows the word (a chip must never state what the API ignores), a
+// group_by only of known dimensions (two at most, no repeat). The window
+// stays next to a from/to bucket: removing the bucket returns to it.
 export function normalizeFilters(raw) {
   const f = {};
   const src = raw || {};
@@ -43,16 +47,19 @@ export function normalizeFilters(raw) {
     const v = clean(src[k]);
     if (v) f[k] = v;
   }
+  if (f.min_severity && !['warning', 'critical'].includes(f.min_severity)) delete f.min_severity;
+  if (f.mode && !['ttl', 'permanent', '-'].includes(f.mode)) delete f.mode;
+  const isSeconds = (v) => /^\d{1,11}$/.test(clean(v));
   const from = Number(src.from);
   const to = Number(src.to);
-  if (Number.isInteger(from) && Number.isInteger(to) && from > 0 && to > from) {
+  if (isSeconds(src.from) && isSeconds(src.to) && from > 0 && to > from) {
     f.from = String(from);
     f.to = String(to);
-  } else {
-    f.hours = HOUR_CHOICES.includes(clean(src.hours)) ? clean(src.hours) : DEFAULT_HOURS;
   }
+  f.hours = HOUR_CHOICES.includes(clean(src.hours)) ? clean(src.hours) : DEFAULT_HOURS;
   const dims = [];
-  for (const d of clean(src.group_by).split(',')) {
+  for (const raw of clean(src.group_by).split(',')) {
+    const d = raw.trim().toLowerCase();
     if (GROUP_DIMS.includes(d) && !dims.includes(d) && dims.length < 2) dims.push(d);
   }
   // A time bucket is only a first dimension.
@@ -75,19 +82,17 @@ export function filtersToHash(filters) {
 }
 
 // apiQuery: the query string for the list / overview / summary endpoints.
-// group_by is sent only when `extra` carries one.
+// group_by is sent only when `extra` carries one, and the window only when no
+// from/to bucket replaces it.
 export function apiQuery(filters, extra = {}) {
   const f = normalizeFilters(filters);
   delete f.group_by;
+  if (f.from) delete f.hours;
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries({ ...f, ...extra })) {
     if (v !== undefined && v !== null && v !== '') p.set(k, String(v));
   }
   return p.toString();
-}
-
-function sameSet(a, b) {
-  return a.length === b.length && a.every((x) => b.includes(x));
 }
 
 // filterChips: the active filters as { key, label }, in a fixed order. The
@@ -105,7 +110,7 @@ export function filterChips(filters, fmtTime = (s) => new Date(s * 1000).toISOSt
       chips.push({ key: field.key, label: v === 'critical' ? 'severity: critical' : `severity: ${v} and above` });
       continue;
     }
-    if (field.key === 'delivery' && sameSet(v.split(','), NOT_DELIVERED)) text = 'not delivered';
+    if (field.key === 'delivery' && v === NOT_DELIVERED) text = 'not delivered';
     chips.push({ key: field.key, label: `${field.label}: ${text}` });
   }
   if (f.q) chips.push({ key: 'q', label: `search: ${f.q}` });
@@ -113,7 +118,7 @@ export function filterChips(filters, fmtTime = (s) => new Date(s * 1000).toISOSt
 }
 
 // withoutFilter drops one chip's filter; the time chip drops the from/to pair
-// and the window falls back to the default.
+// and the view is the window again.
 export function withoutFilter(filters, key) {
   const f = { ...normalizeFilters(filters) };
   if (key === 'from') { delete f.from; delete f.to; } else delete f[key];
@@ -126,8 +131,8 @@ export function withFilter(filters, key, value) {
   const f = { ...normalizeFilters(filters) };
   const v = clean(value);
   if (v) f[key] = v; else delete f[key];
-  if (key === 'severity') delete f.min_severity;
-  if (key === 'min_severity') delete f.severity;
+  if (v && key === 'severity') delete f.min_severity;
+  if (v && key === 'min_severity') delete f.severity;
   return normalizeFilters(f);
 }
 
@@ -149,35 +154,37 @@ export function clearedFilters(filters) {
 }
 
 // drillInto: the filters after a click on one group of a summary. Each
-// dimension of the group becomes a filter for exactly that group, and the
-// view goes back to rows. A group with no value (key '' or ASN '0') is the
-// API's "-".
+// dimension of the group becomes a filter for that group, and the view goes
+// back to rows. A group with no value (key '' or ASN '0') is the API's "-".
+// When a dimension cannot be narrowed to its group (an empty kind, category,
+// delivery or reason: the API has no filter for that), nothing changes: the
+// grouped view stays, rather than a list of everything.
 export function drillInto(filters, dims, key) {
-  let f = { ...normalizeFilters(filters) };
+  const before = normalizeFilters(filters);
+  const f = { ...before };
   delete f.group_by;
   for (const d of dims || []) {
     const v = clean(key?.[d]);
     if (d === 'hour' || d === 'day') {
       const from = Math.floor(Date.parse(d === 'day' ? `${v}T00:00:00Z` : v) / 1000);
-      if (from > 0) {
-        delete f.hours;
-        f.from = String(from);
-        f.to = String(from + (d === 'day' ? 86400 : 3600));
-      }
+      if (!(from > 0)) return before;
+      f.from = String(from);
+      f.to = String(from + (d === 'day' ? 86400 : 3600));
     } else if (d === 'reason') {
       // No exact reason filter in the API: the search is the closest.
-      if (v) f.q = v;
+      if (!v) return before;
+      f.q = v;
     } else if (d === 'severity') {
       delete f.min_severity;
       f.severity = v || '-';
-    } else if (d === 'category' || d === 'kind' || d === 'delivery' || d === 'mode') {
-      if (v) f[d] = v;
+    } else if (d === 'category' || d === 'kind' || d === 'delivery') {
+      if (!v) return before;
+      f[d] = v;
     } else if (FILTER_KEYS.includes(d)) {
       f[d] = !v || (d === 'asn' && v === '0') ? '-' : v;
     }
   }
-  f = normalizeFilters(f);
-  return f;
+  return normalizeFilters(f);
 }
 
 export function fmtTTL(sec) {
@@ -216,7 +223,11 @@ export function timeBuckets(groups, fromUnix, toUnix, step) {
   }
   const out = [];
   const start = Math.floor(fromUnix / size) * size;
-  for (let t = start; t < toUnix && out.length < 800; t += size) out.push({ from: t, count: counts.get(t) || 0 });
+  // Up to the newest bucket the server counted: the page's own clock (the
+  // caller's toUnix for an open window) may be behind the server's.
+  let end = toUnix;
+  for (const at of counts.keys()) end = Math.max(end, at + 1);
+  for (let t = start; t < end && out.length < 800; t += size) out.push({ from: t, count: counts.get(t) || 0 });
   return out;
 }
 

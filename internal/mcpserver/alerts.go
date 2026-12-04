@@ -17,12 +17,13 @@ type alertsFilterInput struct {
 	Category    string `json:"category,omitempty" jsonschema:"comma list of families, e.g. WAF,WEB,MODSEC,MYSQL,CLAM,SSH,DOVECOT,PORTSCAN — the part of the kind before the slash"`
 	Kind        string `json:"kind,omitempty" jsonschema:"comma list of exact kinds, e.g. WAF/SQLI,WEB/MALPATH"`
 	MinSeverity string `json:"min_severity,omitempty" jsonschema:"info | warning | critical floor"`
+	Severity    string `json:"severity,omitempty" jsonschema:"comma list of exact severities (info, warning, critical); - for events with none. min_severity is this-and-above"`
 	IP          string `json:"ip,omitempty" jsonschema:"one client address; - for events with no address"`
 	Country     string `json:"country,omitempty" jsonschema:"ISO-2 code (GR) or part of the country name; - for events with no country"`
 	ASN         string `json:"asn,omitempty" jsonschema:"AS number (6799 or AS6799) or part of the network name; - for events with no ASN"`
 	Vhost       string `json:"vhost,omitempty" jsonschema:"one website the event was about; - for events with no vhost"`
-	Mode        string `json:"mode,omitempty" jsonschema:"ttl | permanent (bans only)"`
-	Delivery    string `json:"delivery,omitempty" jsonschema:"comma list: notified, send_failed, deduped, notifier_off, no_channels, muted, below_severity, queue_full"`
+	Mode        string `json:"mode,omitempty" jsonschema:"ttl | permanent (bans only); - for events with no ban"`
+	Delivery    string `json:"delivery,omitempty" jsonschema:"comma list: notified, send_failed, deduped, notifier_off, no_channels, muted, below_severity, queue_full; !notified = anything but notified"`
 	Query       string `json:"q,omitempty" jsonschema:"text to find in reason, kind, PTR, ASN, vhost or sample lines"`
 }
 
@@ -32,6 +33,7 @@ func (in alertsFilterInput) values() url.Values {
 	setStr(q, "category", in.Category)
 	setStr(q, "kind", in.Kind)
 	setStr(q, "min_severity", in.MinSeverity)
+	setStr(q, "severity", in.Severity)
 	setStr(q, "ip", in.IP)
 	setStr(q, "country", in.Country)
 	setStr(q, "asn", in.ASN)

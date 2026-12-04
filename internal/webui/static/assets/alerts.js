@@ -17,11 +17,13 @@ const SEG_GROUPS = ['kind', 'ip', 'country', 'asn'];
 
 // filters: the one source of what is shown (alerts-model's shape).
 // pending / pendingAppend: a refresh or a "Load more" asked for while a load
-// was running, run when it finishes. openRow: the alert in the drawer;
-// opener: what to focus again when the drawer closes.
+// was running, run when it finishes. openRow: the alert in the drawer.
+// sparkSeq: the newest bars request, so an older answer is dropped.
+// refocusCat: the category chip to focus again once the chips are redrawn.
 const state = {
   filters: normalizeFilters({}), cursor: '', rows: [], timer: null, live: false,
-  loading: false, pending: false, pendingAppend: false, openRow: null, opener: null, overview: null,
+  loading: false, pending: false, pendingAppend: false, openRow: null, overview: null,
+  sparkSeq: 0, refocusCat: null,
 };
 const byId = (id) => document.getElementById(id);
 
@@ -41,9 +43,10 @@ function request(path) {
     });
 }
 
+// The status line stays in the page (empty when there is nothing to say): a
+// live region that is hidden when its text arrives is not announced.
 function showStatus(msg, bad = false) {
   const p = byId('alertsStatus');
-  p.style.display = msg ? 'block' : 'none';
   p.textContent = msg || '';
   p.classList.toggle('bad', Boolean(msg) && bad);
 }
@@ -78,6 +81,12 @@ function deliveryPill(d) {
 
 function severityClass(s) {
   return s === 'critical' ? 'pill danger' : s === 'warning' ? 'pill warn' : 'pill info';
+}
+
+// The row dot's class: only a severity the stylesheet knows (the value comes
+// from the store, and a class name is not a place for free text).
+function dotClass(s) {
+  return ['critical', 'warning', 'info'].includes(s) ? `al-dot ${s}` : 'al-dot';
 }
 
 // ── filters ────────────────────────────────────────────────────────────────
@@ -216,8 +225,13 @@ async function loadOverview(f) {
     const chip = el('button', text, `chip${on ? ' on' : ''}`);
     chip.type = 'button';
     chip.setAttribute('aria-pressed', String(on));
-    chip.addEventListener('click', () => setFilters(withFilter(state.filters, 'category', on ? '' : cat)));
+    chip.addEventListener('click', () => {
+      state.refocusCat = cat;
+      setFilters(withFilter(state.filters, 'category', on ? '' : cat));
+    });
     row.appendChild(chip);
+    // The chips were just rebuilt: the one that was clicked keeps the focus.
+    if (state.refocusCat === cat) { state.refocusCat = null; chip.focus(); }
   };
   addChip(`All · ${fmtNum(all)}`, '');
   for (const g of ov.categories || []) {
@@ -231,28 +245,72 @@ async function loadOverview(f) {
   const c = ov.top_country;
   setStat('alertsTopCountry', 'alertsTopCountryCard', c ? (c.label || c.key.country || 'unknown') : '—', c ? `${fmtNum(c.count)} alerts` : '', Boolean(c?.key?.country));
   setStat('alertsNotMailed', 'alertsNotMailedCard', fmtNum(ov.not_notified), '', Number(ov.not_notified) > 0);
+  state.refocusCat = null;
   return ov;
 }
 
+// A failed load leaves nothing that reads as a result: no tallies, no rows,
+// no "Load more" for a list that is not there.
+function showNothing() {
+  state.overview = null;
+  state.rows = [];
+  state.cursor = '';
+  state.refocusCat = null;
+  state.sparkSeq++;
+  byId('alertsTotal').textContent = '—';
+  byId('alertsDistinctIPs').textContent = '—';
+  setStat('alertsTopKind', 'alertsTopKindCard', '—', '', false);
+  setStat('alertsTopCountry', 'alertsTopCountryCard', '—', '', false);
+  setStat('alertsNotMailed', 'alertsNotMailedCard', '—', '', false);
+  clearSpark('The chart is not loaded.');
+  byId('alertsCategoryChips').replaceChildren();
+  byId('alertsRowsBody').replaceChildren();
+  byId('alertsGroupsBody').replaceChildren();
+  byId('alertsMoreBtn').style.display = 'none';
+  byId('alertsRowsInfo').textContent = '';
+}
+
+function clearSpark(label) {
+  const host = byId('alertsSpark');
+  host.replaceChildren();
+  host.setAttribute('aria-label', label);
+}
+
 // The bars: the matching alerts per hour (per day past 7 days) over the window.
+// An answer that is no longer the newest request's is dropped (a slow 30 day
+// read must not draw over the 1 hour view asked for after it).
 async function loadSpark(f, ov) {
+  const seq = ++state.sparkSeq;
   const from = Number(ov.from || 0);
   const to = Number(ov.to || 0) || Math.floor(Date.now() / 1000);
   const host = byId('alertsSpark');
-  if (!from || to <= from) { host.replaceChildren(); return; }
+  if (!from || to <= from) { clearSpark('No alerts in this window.'); return; }
   const step = bucketStep(from, to);
-  const sum = await request(`${API}/summary?${apiQuery(f, { group_by: step, top: '500' })}`);
+  let sum;
+  try {
+    sum = await request(`${API}/summary?${apiQuery(f, { group_by: step, top: '500' })}`);
+  } catch (e) {
+    if (seq === state.sparkSeq) clearSpark('The chart could not be loaded.');
+    return;
+  }
+  if (seq !== state.sparkSeq) return;
+  const size = step === 'day' ? 86400 : 3600;
   const buckets = timeBuckets(sum.groups, from, to, step);
   const peak = buckets.reduce((m, b) => Math.max(m, b.count), 0);
   byId('alertsSparkTitle').textContent = step === 'day' ? 'Per day' : 'Per hour';
   host.replaceChildren();
+  host.classList.toggle('dense', buckets.length > 100);
   let peakAt = 0;
   for (const b of buckets) {
     const bar = el('span', null, b.count ? '' : 'zero');
     if (b.count) {
       bar.style.height = `${Math.max(8, Math.round((b.count / peak) * 100))}%`;
       bar.title = `${fmtTime(b.from)}: ${fmtNum(b.count)}`;
-      bar.addEventListener('click', () => setFilters({ ...withoutFilter(state.filters, 'from'), hours: undefined, from: String(b.from), to: String(b.from + (step === 'day' ? 86400 : 3600)) }));
+      // The first bucket starts before the window and, with a from/to, the
+      // last ends after it: the click shows what the bar counted, no more.
+      const lo = Math.max(b.from, from);
+      const hi = Number(ov.to || 0) ? Math.min(b.from + size, to) : b.from + size;
+      bar.addEventListener('click', () => setFilters({ ...state.filters, from: String(lo), to: String(hi) }));
       if (b.count === peak) peakAt = b.from;
     }
     host.appendChild(bar);
@@ -325,8 +383,12 @@ async function loadRows(f, append) {
   byId('alertsRowsInfo').textContent = total > state.rows.length
     ? `${fmtNum(state.rows.length)} of ${fmtNum(total)} shown`
     : `${fmtNum(state.rows.length)} shown`;
-  // After "Load more", the keyboard continues at the first new row.
-  if (append) byId('alertsRowsBody').querySelectorAll('.al-rowbtn')[firstNew]?.focus();
+  // After "Load more", the keyboard continues at the first new row, unless
+  // the operator has moved on to something else meanwhile.
+  const at = document.activeElement;
+  if (append && (!at || at === document.body || at === byId('alertsMoreBtn'))) {
+    byId('alertsRowsBody').querySelectorAll('.al-rowbtn')[firstNew]?.focus();
+  }
 }
 
 function rowKey(r) { return `${r.id ?? ''}|${r.ts_unix}|${r.event_id ?? ''}|${r.ip ?? ''}|${r.kind}`; }
@@ -342,12 +404,12 @@ function renderRows() {
     const btn = el('button', fmtTime(r.ts_unix), 'al-rowbtn');
     btn.type = 'button';
     btn.setAttribute('aria-label', `${fmtTime(r.ts_unix)}, ${r.kind}${r.ip ? `, ${r.ip}` : ''}: open the alert`);
-    btn.addEventListener('click', (e) => { e.stopPropagation(); showDetail(r, btn); });
+    btn.addEventListener('click', (e) => { e.stopPropagation(); showDetail(r); });
     time.appendChild(btn);
     row.appendChild(time);
 
     const kind = el('td');
-    const dot = el('span', null, `al-dot ${r.severity || ''}`);
+    const dot = el('span', null, dotClass(r.severity));
     dot.setAttribute('aria-hidden', 'true');
     kind.append(dot, el('span', r.kind, 'mono'));
     if (r.severity) kind.appendChild(el('span', r.severity, 'al-sub'));
@@ -374,7 +436,7 @@ function renderRows() {
     const del = el('td');
     del.appendChild(deliveryPill(r.delivery));
     row.appendChild(del);
-    row.addEventListener('click', () => { if (!String(window.getSelection())) showDetail(r, btn); });
+    row.addEventListener('click', () => { if (!String(window.getSelection())) showDetail(r); });
     body.appendChild(row);
   }
   if (!state.rows.length) emptyRow(body, 7);
@@ -392,9 +454,8 @@ const DELIVERY_TEXT = {
   queue_full: 'Not sent: the notifier queue was full.',
 };
 
-function showDetail(r, opener) {
+function showDetail(r) {
   state.openRow = r;
-  state.opener = opener || null;
   byId('alertsDetailTitle').textContent = r.kind || 'Alert';
   const sev = byId('alertsDetailSeverity');
   sev.textContent = r.severity || '';
@@ -405,9 +466,11 @@ function showDetail(r, opener) {
   const meta = byId('alertsDetailMeta');
   meta.replaceChildren();
   const fields = [
-    ['Client', [r.ip, r.country, r.asn].filter(Boolean).join(' · ')], ['PTR', r.ptr], ['Vhost', r.vhost],
+    ['Category', r.category],
+    ['Client', [r.ip, [r.country, r.country_iso && r.country_iso !== r.country ? `(${r.country_iso})` : ''].filter(Boolean).join(' '), r.asn].filter(Boolean).join(' · ')],
+    ['PTR', r.ptr], ['Vhost', r.vhost],
     ['Reason', r.reason], ['Hits', Number(r.count) > 1 ? fmtNum(r.count) : ''], ['Action', act],
-    ['Section', r.section], ['Event id', r.event_id], ['Time (UTC)', r.time],
+    ['Delivery', r.delivery], ['Section', r.section], ['Event id', r.event_id], ['Time (UTC)', r.time],
   ];
   for (const [k, v] of fields) {
     if (!String(v ?? '').trim()) continue;
@@ -427,15 +490,20 @@ function showDetail(r, opener) {
   byId('alertsRowsBody').querySelectorAll('tr').forEach((tr, i) => tr.classList.toggle('is-open', state.rows[i] === r));
 }
 
+// The focus goes back to the alert's row as it is now: a Live tick may have
+// redrawn the table since the drawer opened, so the button it was opened
+// from can be gone.
 function closeDetail(refocus = true) {
   if (!state.openRow) return;
   byId('alertsDetail').style.display = 'none';
   document.body.classList.remove('al-drawer-open');
-  const opener = state.opener;
+  const key = rowKey(state.openRow);
   state.openRow = null;
-  state.opener = null;
   byId('alertsRowsBody').querySelectorAll('tr.is-open').forEach((tr) => tr.classList.remove('is-open'));
-  if (refocus && opener && document.contains(opener)) opener.focus();
+  if (!refocus) return;
+  const i = state.rows.findIndex((r) => rowKey(r) === key);
+  const btn = i >= 0 ? byId('alertsRowsBody').querySelectorAll('.al-rowbtn')[i] : null;
+  (btn || byId('alertsQuery')).focus();
 }
 
 async function copyAlert() {
@@ -465,8 +533,9 @@ async function refresh({ append = false, stats = true } = {}) {
   try {
     if (!append) {
       const [, ov] = await Promise.all([stats ? loadStats() : null, loadOverview(f)]);
-      // The bars are a second read of the same rows: a failure there must not hide the list.
-      loadSpark(f, ov).catch(() => byId('alertsSpark').replaceChildren());
+      // The bars are a second read of the same rows, not waited for: a
+      // failure there must not hide the list.
+      loadSpark(f, ov).catch(() => clearSpark('The chart could not be loaded.'));
     }
     const grouped = groupDims().length > 0;
     byId('alertsGroupsWrap').style.display = grouped ? '' : 'none';
@@ -480,6 +549,7 @@ async function refresh({ append = false, stats = true } = {}) {
     }
     showStatus('');
   } catch (e) {
+    if (!append) showNothing();
     showStatus(`Could not load the alerts: ${e.message || e}`, true);
   } finally {
     state.loading = false;
@@ -502,16 +572,24 @@ function setLive(on) {
   btn.setAttribute('aria-pressed', String(on));
   btn.textContent = on ? 'Live · 15 s' : 'Live';
   // A tick reloads the first page, so it waits while the operator has paged
-  // further with "Load more" or has an alert open, rather than moving the
-  // rows under them.
+  // further with "Load more", has an alert open, or has the keyboard inside
+  // what it would redraw (the tables, the category chips), rather than moving
+  // the rows under them. It never queues behind a running load either: a
+  // store slower than the interval would otherwise reload without pause.
   state.timer = on ? setInterval(() => {
-    if (!document.hidden && !state.openRow && state.rows.length <= ROWS_PER_PAGE) refresh({ stats: false });
+    if (document.hidden || state.loading || state.openRow || state.rows.length > ROWS_PER_PAGE) return;
+    const at = document.activeElement;
+    if (at && ['alertsRowsWrap', 'alertsGroupsWrap', 'alertsCategoryChips'].some((id) => byId(id).contains(at))) return;
+    refresh({ stats: false });
   }, REFRESH_MS) : null;
 }
 
 function fromLocation() {
   state.filters = filtersFromHash(location.hash);
   closeDetail(false);
+  // Also when the field has the focus (renderControls leaves it alone then):
+  // after Back it must show the search of the view that is back.
+  byId('alertsQuery').value = state.filters.q || '';
   renderControls();
   refresh();
 }
@@ -571,19 +649,27 @@ function init() {
 
   byId('alertsTopKindCard').addEventListener('click', () => { const k = state.overview?.top_kind?.key?.kind; if (k) setFilters(withFilter(state.filters, 'kind', k)); });
   byId('alertsTopCountryCard').addEventListener('click', () => { const c = state.overview?.top_country?.key?.country; if (c) setFilters(withFilter(state.filters, 'country', c)); });
-  byId('alertsNotMailedCard').addEventListener('click', () => setFilters(withFilter(state.filters, 'delivery', NOT_DELIVERED.join(','))));
+  byId('alertsNotMailedCard').addEventListener('click', () => setFilters(withFilter(state.filters, 'delivery', NOT_DELIVERED)));
 
   byId('alertsRefreshBtn').addEventListener('click', () => refresh());
   byId('alertsMoreBtn').addEventListener('click', () => refresh({ append: true }));
   byId('alertsLive').addEventListener('click', () => setLive(!state.live));
 
   byId('alertsDetailClose').addEventListener('click', () => closeDetail());
-  byId('alertsOnlyIP').addEventListener('click', () => { const ip = state.openRow?.ip; if (ip) setFilters(withFilter(state.filters, 'ip', ip)); });
-  byId('alertsOnlyKind').addEventListener('click', () => { const k = state.openRow?.kind; if (k) setFilters(withFilter(state.filters, 'kind', k)); });
+  // The drawer closes with the filter change, so the focus needs a place.
+  const only = (key, value) => { if (value) { setFilters(withFilter(state.filters, key, value)); q.focus(); } };
+  byId('alertsOnlyIP').addEventListener('click', () => only('ip', state.openRow?.ip));
+  byId('alertsOnlyKind').addEventListener('click', () => only('kind', state.openRow?.kind));
   byId('alertsCopy').addEventListener('click', copyAlert);
+  // Escape closes the add-filter form, else the open alert. Not when
+  // something else took the key: the quick-search palette, an open list, or
+  // a text field (where Escape clears or leaves the field).
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
-    if (byId('alertsAddForm').style.display !== 'none') { closeAddForm(); add.focus(); } else closeDetail();
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    if (document.querySelector('.palette-backdrop.open')) return;
+    if (byId('alertsAddForm').style.display !== 'none') { closeAddForm(); add.focus(); return; }
+    if (e.target instanceof Element && e.target.closest('input, select, textarea')) return;
+    closeDetail();
   });
 
   // Back / Forward, and a hash typed or pasted into the address bar.

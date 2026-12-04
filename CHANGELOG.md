@@ -30,6 +30,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   country and network into one Client column, and an alert opens in a side
   panel with "Only this IP", "Only this kind" and "Copy as text" (for a
   ticket) instead of a block at the bottom of the page.
+  A click on a bar keeps the window you were in (removing its chip returns
+  to it), and a load that fails clears the tallies and the list instead of
+  leaving the previous ones under the error. The alerts API (and the MCP
+  `alerts` tool) also take `delivery=!notified` (anything but notified, what
+  "Not delivered" counts) and `mode=-` (alerts with no ban).
 - **cfm-admin Detectors: a new page layout.** The sections are a list on the
   left (state dot, dry run / new / edited marks, a filter that also finds a
   key) and the selected section is a form on the right: a switch for an on/off

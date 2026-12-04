@@ -1284,7 +1284,8 @@ label.det-key { display: inline; }
 
 /* ── Alerts page ─────────────────────────────────────────────────────── */
 .al-layout { display: block; }
-.al-status { margin: 0 0 .75rem; }
+.al-status { margin: 0; }
+.al-status:not(:empty) { margin: 0 0 .75rem; }
 .al-seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
 .al-seg button { background: transparent; color: var(--muted); border: 0; border-radius: 0; padding: .32rem .7rem; font-size: .82rem; font-weight: 500; }
 .al-seg button + button { border-left: 1px solid var(--border); }
@@ -1296,14 +1297,16 @@ label.det-key { display: inline; }
 .al-live[aria-pressed="true"]::before { background: var(--ok); }
 .al-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(0, 2fr); gap: .75rem; margin-bottom: 1rem; }
 .al-stat { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: .7rem .85rem; text-align: left; color: var(--fg); font-weight: 400; min-width: 0; }
-button.al-stat { cursor: pointer; }
+button.al-stat { cursor: pointer; display: grid; align-content: start; }
 button.al-stat:hover { border-color: var(--accent); filter: none; }
 button.al-stat:disabled { cursor: default; opacity: 1; border-color: var(--border); }
-.al-stat h2 { margin: 0 0 .3rem; font-size: .74rem; font-weight: 600; color: var(--muted); }
+.al-stat-label { display: block; margin: 0 0 .3rem; font-size: .74rem; font-weight: 600; color: var(--muted); }
 .al-stat-value { font-size: 1.15rem; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .al-stat-sub { font-size: .78rem; color: var(--muted); }
-.al-spark { display: flex; align-items: flex-end; gap: 1px; height: 34px; }
-.al-spark span { flex: 1 1 0; min-width: 1px; background: var(--accent); border-radius: 1px 1px 0 0; opacity: .75; cursor: pointer; }
+.al-spark { display: flex; align-items: flex-end; gap: 1px; height: 34px; overflow: hidden; }
+/* a week of hours is 168 bars: no gaps, or they run out of the card */
+.al-spark.dense { gap: 0; }
+.al-spark span { flex: 1 1 0; min-width: 0; background: var(--accent); border-radius: 1px 1px 0 0; opacity: .75; cursor: pointer; }
 .al-spark span.zero { background: var(--border); height: 1px !important; cursor: default; }
 .al-spark span:hover { opacity: 1; }
 .al-filters { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }

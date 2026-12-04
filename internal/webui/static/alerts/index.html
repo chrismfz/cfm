@@ -33,22 +33,22 @@
     </header>
 
     <main class="layout al-layout">
-      <p id="alertsStatus" class="statusline al-status" role="status" style="display:none"></p>
+      <p id="alertsStatus" class="statusline al-status" role="status"></p>
 
       <section class="al-stats" aria-label="Summary of the alerts that match">
-        <div class="al-stat"><h2>Alerts</h2><div class="al-stat-value" id="alertsTotal">0</div></div>
-        <div class="al-stat"><h2>Distinct IPs</h2><div class="al-stat-value" id="alertsDistinctIPs">0</div></div>
-        <button type="button" class="al-stat" id="alertsTopKindCard" title="Show only this kind"><h2>Top kind</h2><div class="al-stat-value" id="alertsTopKind">—</div></button>
-        <button type="button" class="al-stat" id="alertsTopCountryCard" title="Show only this country"><h2>Top country</h2><div class="al-stat-value" id="alertsTopCountry">—</div></button>
-        <button type="button" class="al-stat" id="alertsNotMailedCard" title="Show the alerts no channel accepted: send failed, deduped, muted, notifier off, …"><h2>Not delivered</h2><div class="al-stat-value" id="alertsNotMailed">0</div></button>
-        <div class="al-stat al-stat-wide"><h2 id="alertsSparkTitle">Per hour</h2><div id="alertsSpark" class="al-spark" role="img" aria-label=""></div></div>
+        <div class="al-stat"><span class="al-stat-label">Alerts</span><div class="al-stat-value" id="alertsTotal">0</div></div>
+        <div class="al-stat"><span class="al-stat-label">Distinct IPs</span><div class="al-stat-value" id="alertsDistinctIPs">0</div></div>
+        <button type="button" class="al-stat" id="alertsTopKindCard" title="Show only this kind"><span class="al-stat-label">Top kind</span><div class="al-stat-value" id="alertsTopKind">—</div></button>
+        <button type="button" class="al-stat" id="alertsTopCountryCard" title="Show only this country"><span class="al-stat-label">Top country</span><div class="al-stat-value" id="alertsTopCountry">—</div></button>
+        <button type="button" class="al-stat" id="alertsNotMailedCard" title="Show the alerts no channel accepted: send failed, deduped, muted, notifier off, …"><span class="al-stat-label">Not delivered</span><div class="al-stat-value" id="alertsNotMailed">0</div></button>
+        <div class="al-stat al-stat-wide"><span class="al-stat-label" id="alertsSparkTitle">Per hour</span><div id="alertsSpark" class="al-spark" role="img" aria-label="Alerts over time: loading."></div></div>
       </section>
 
       <section class="card wide">
         <div class="al-filters">
           <label class="det-sr" for="alertsQuery">Search reason, PTR and sample lines</label>
           <input id="alertsQuery" class="input al-search" type="search" placeholder="Search reason, PTR, sample lines" autocomplete="off" />
-          <div id="alertsChips" class="al-chips" aria-label="Active filters"></div>
+          <div id="alertsChips" class="al-chips" role="group" aria-label="Active filters"></div>
           <label class="det-sr" for="alertsAddField">Add a filter</label>
           <select id="alertsAddField" class="input al-add"></select>
           <form id="alertsAddForm" class="al-addform" style="display:none">

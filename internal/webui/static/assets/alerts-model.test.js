@@ -15,12 +15,21 @@ test('the default view is the plain address, and a hash round-trips', () => {
 });
 
 test('a hash the page cannot use is repaired, not obeyed', () => {
-  assert.deepEqual(filtersFromHash('#hours=999999&evil=1&group_by=kind,kind,drop,ip,vhost'), { hours: '24', group_by: 'kind,ip' });
+  assert.deepEqual(filtersFromHash('#hours=999999&evil=1&group_by=Kind, kind,drop,ip,vhost'), { hours: '24', group_by: 'kind,ip' });
   assert.deepEqual(filtersFromHash('#from=200&to=100'), { hours: '24' });
   assert.deepEqual(filtersFromHash('#from=abc&to=100'), { hours: '24' });
   assert.deepEqual(filtersFromHash('#group_by=ip,hour'), { hours: '24', group_by: 'ip' });
-  // a from/to pair replaces the window
-  assert.deepEqual(filtersFromHash('#hours=6&from=100&to=3700'), { from: '100', to: '3700' });
+  for (const bad of ['#from=1&to=1e21', '#from=1e3&to=2e3', '#from=0x10&to=0x1000', '#from=-5&to=10', '#from=1.5&to=9']) {
+    assert.deepEqual(filtersFromHash(bad), { hours: '24' }, bad);
+  }
+  // a chip never states what the API ignores
+  assert.deepEqual(filtersFromHash('#min_severity=junk&mode=maybe'), { hours: '24' });
+  // a from/to bucket sits on top of the window, which the API is not sent
+  const bucket = filtersFromHash('#hours=168&from=100&to=3700');
+  assert.deepEqual(bucket, { from: '100', to: '3700', hours: '168' });
+  assert.equal(apiQuery(bucket), 'from=100&to=3700');
+  assert.deepEqual(withoutFilter(bucket, 'from'), { hours: '168' });
+  assert.equal(apiQuery({ severity: '-', delivery: '!notified', mode: '-' }), 'severity=-&delivery=%21notified&mode=-&hours=24');
 });
 
 test('the API query carries the filters, and the grouping only when asked', () => {
@@ -37,8 +46,11 @@ test('chips name each active filter, and removing one keeps the rest', () => {
     'time: t3600 – t7200', 'category: WAF', 'severity: warning and above', 'network: none', 'vhost: shop.example.gr', 'search: sleep',
   ]);
   assert.deepEqual(withoutFilter(f, 'from'), { category: 'WAF', min_severity: 'warning', asn: '-', vhost: 'shop.example.gr', q: 'sleep', hours: '24' });
+  // the default time text
+  assert.equal(filterChips({ from: '0', to: '10' }).length, 0);
+  assert.equal(filterChips({ from: '3600', to: '7200' })[0].label, 'time: 1970-01-01T01:00:00.000Z – 1970-01-01T02:00:00.000Z');
   assert.equal(withoutFilter(f, 'vhost').vhost, undefined);
-  assert.deepEqual(filterChips({ delivery: NOT_DELIVERED.join(',') }).map((c) => c.label), ['delivery: not delivered']);
+  assert.deepEqual(filterChips({ delivery: NOT_DELIVERED }).map((c) => c.label), ['delivery: not delivered']);
   assert.deepEqual(filterChips({ min_severity: 'critical' }).map((c) => c.label), ['severity: critical']);
 });
 
@@ -48,6 +60,8 @@ test('setting a filter; exact severity and the floor replace each other', () => 
   f = withFilter(f, 'min_severity', 'critical');
   assert.deepEqual(f, { min_severity: 'critical', hours: '24' });
   assert.deepEqual(withFilter(f, 'min_severity', ''), { hours: '24' });
+  // clearing one of the two leaves the other alone
+  assert.deepEqual(withFilter({ severity: 'info' }, 'min_severity', ''), { severity: 'info', hours: '24' });
   assert.deepEqual(withHours({ from: '100', to: '3700', ip: '1.2.3.4' }, '6'), { ip: '1.2.3.4', hours: '6' });
   assert.deepEqual(clearedFilters({ hours: '6', ip: '1.2.3.4', q: 'x', group_by: 'kind' }), { hours: '6', group_by: 'kind' });
 });
@@ -63,9 +77,15 @@ test('a click on a group narrows to exactly that group', () => {
   assert.deepEqual(drillInto({ group_by: 'vhost' }, ['vhost'], { vhost: '' }), { vhost: '-', hours: '24' });
   // a time bucket replaces the window
   assert.deepEqual(drillInto({ hours: '168', group_by: 'hour' }, ['hour'], { hour: '2026-12-04T14:00:00Z' }),
-    { from: String(Date.parse('2026-12-04T14:00:00Z') / 1000), to: String(Date.parse('2026-12-04T15:00:00Z') / 1000) });
+    { from: String(Date.parse('2026-12-04T14:00:00Z') / 1000), to: String(Date.parse('2026-12-04T15:00:00Z') / 1000), hours: '168' });
   assert.deepEqual(drillInto({ group_by: 'day,kind' }, ['day', 'kind'], { day: '2026-12-04', kind: 'WAF/SQLI' }),
-    { kind: 'WAF/SQLI', from: String(Date.parse('2026-12-04T00:00:00Z') / 1000), to: String(Date.parse('2026-12-05T00:00:00Z') / 1000) });
+    { kind: 'WAF/SQLI', from: String(Date.parse('2026-12-04T00:00:00Z') / 1000), to: String(Date.parse('2026-12-05T00:00:00Z') / 1000), hours: '24' });
+  // the alerts with no ban
+  assert.deepEqual(drillInto({ group_by: 'mode' }, ['mode'], { mode: '' }), { mode: '-', hours: '24' });
+  // a group the API cannot be asked for stays a group: never a list of everything
+  for (const d of ['kind', 'category', 'delivery', 'reason', 'hour']) {
+    assert.deepEqual(drillInto({ group_by: d, q: 'old' }, [d], { [d]: '' }), { q: 'old', hours: '24', group_by: d }, d);
+  }
   assert.deepEqual(drillInto({ group_by: 'reason' }, ['reason'], { reason: 'UNION SELECT' }), { q: 'UNION SELECT', hours: '24' });
 });
 
@@ -96,6 +116,9 @@ test('the bars cover the whole window, quiet hours included', () => {
   const d = timeBuckets([{ key: { day: '2026-12-03' }, count: 7 }], Date.parse('2026-12-02T00:00:00Z') / 1000, Date.parse('2026-12-04T00:00:00Z') / 1000, 'day');
   assert.deepEqual(d.map((x) => x.count), [0, 7]);
   assert.deepEqual(timeBuckets(null, 0, 0, 'hour'), []);
+  // the page's clock is behind the server's: the newest hour still gets its bar
+  const late = timeBuckets([{ key: { hour: '2026-12-04T14:00:00Z' }, count: 3 }], from, to, 'hour');
+  assert.deepEqual(late.map((x) => x.count), [0, 0, 0, 0, 3]);
 });
 
 test('an alert as text', () => {

@@ -79,10 +79,11 @@ All admin-only (`adminOnlyHandler`; the store holds every tenant's events).
 - `GET /api/v1/alerts` — rows, newest first by event time. Filters:
   `hours` (default 24, max 2160) or `from`/`to` (RFC3339 or unix seconds),
   `category`, `kind`, `delivery`, `severity` (comma lists or repeated;
-  `severity` is exact, `-` = rows with none), `min_severity` (this and above),
+  `severity` is exact, `-` = rows with none; `delivery=!notified` = anything
+  but notified), `min_severity` (this and above),
   `ip`, `country` (ISO-2 or part of the name), `asn` (number or part of the
   name), `vhost`, `mode`, `q` (substring of reason/kind/ptr/asn/vhost/samples).
-  `ip`/`country`/`asn`/`vhost` = `-` selects the rows with no value (the group
+  `ip`/`country`/`asn`/`vhost`/`mode` = `-` selects the rows with no value (the group
   a summary returns with an empty key, or ASN `0`).
   `limit` (1–500, default 100), `cursor` = the previous page's `next_cursor`.
 - `GET /api/v1/alerts/summary` — the same filters plus `group_by` (up to three

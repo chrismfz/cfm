@@ -27,8 +27,8 @@ type Filter struct {
 	Country    string   // ISO-2 ("GR") or a substring of the display name
 	ASN        string   // number ("6799", "AS6799") or a substring of the name
 	Vhost      string   // exact website
-	Deliveries []string // notified, deduped, notifier_off, ...
-	Mode       string   // ttl | permanent
+	Deliveries []string // notified, deduped, notifier_off, ...; "!notified" = anything but
+	Mode       string   // ttl | permanent; None = rows with no ban
 	Query      string   // substring of reason, kind, ptr, asn, vhost or samples
 	Before     *Cursor  // only rows after this one in List order (paging)
 }
@@ -90,7 +90,23 @@ func (f Filter) where() (string, []any) {
 	}
 	in("category", f.Categories, true)
 	in("UPPER(kind)", f.Kinds, true)
-	in("delivery", f.Deliveries, false)
+	// A delivery "!x" is "anything but x" ("!notified": what Overview's
+	// NotNotified counts, whatever outcomes a row can carry).
+	var deliver, notDeliver []string
+	for _, d := range f.Deliveries {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(d), "!"); ok {
+			notDeliver = append(notDeliver, rest)
+		} else {
+			deliver = append(deliver, d)
+		}
+	}
+	in("delivery", deliver, false)
+	for _, d := range notDeliver {
+		if d = strings.TrimSpace(d); d != "" {
+			conds = append(conds, "delivery <> ?")
+			args = append(args, d)
+		}
+	}
 	if r := SeverityRank(f.MinSeverity); r > 1 {
 		var sev []string
 		for _, s := range []string{"info", "warning", "critical"} {
@@ -105,11 +121,13 @@ func (f Filter) where() (string, []any) {
 		for _, s := range f.Severities {
 			if strings.TrimSpace(s) == None {
 				sev = append(sev, "") // rows with no severity
-			} else if n := NormalizeSeverity(s); SeverityRank(n) > 0 {
+			} else if n := NormalizeSeverity(s); n != "" {
+				// Also a name outside info/warning/critical: a row can
+				// carry one, and its group must be selectable.
 				sev = append(sev, n)
 			}
 		}
-		// Unknown names match nothing, never everything.
+		// A name no row carries matches nothing, never everything.
 		ph := make([]string, len(sev))
 		args2 := make([]any, len(sev))
 		for i, v := range sev {
@@ -156,7 +174,9 @@ func (f Filter) where() (string, []any) {
 		conds = append(conds, "vhost = ?")
 		args = append(args, strings.ToLower(v))
 	}
-	if v := strings.TrimSpace(f.Mode); v != "" {
+	if v := strings.TrimSpace(f.Mode); v == None {
+		conds = append(conds, "mode = ''")
+	} else if v != "" {
 		conds = append(conds, "mode = ?")
 		args = append(args, strings.ToLower(v))
 	}
