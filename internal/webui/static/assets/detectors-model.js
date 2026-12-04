@@ -11,6 +11,15 @@ export function isOn(v) {
   return ON_WORDS.includes(String(v ?? '').trim().toLowerCase());
 }
 
+const OFF_WORDS = ['0', 'no', 'false', 'off'];
+
+// enabledOn: is a section on, as the daemon reads its ENABLED: on unless the
+// value says off. A missing or unreadable ENABLED is on (the reader's
+// default), so it must not show as off.
+export function enabledOn(v) {
+  return !OFF_WORDS.includes(String(v ?? '').trim().toLowerCase());
+}
+
 function keysOf(sec) {
   return sec && sec.keys && typeof sec.keys === 'object' ? sec.keys : {};
 }
@@ -98,7 +107,7 @@ export function parseSectionId(id) {
 // draft, and whether its BLOCK or DRY_RUN makes it a dry run.
 export function sectionState(sec, clean = (v) => String(v ?? '').trim()) {
   const keys = keysOf(sec);
-  const on = isOn(clean(keys.ENABLED));
+  const on = enabledOn(clean(keys.ENABLED));
   const block = clean(keys.BLOCK).toLowerCase();
   const dryRun = on && (block === 'dryrun' || isOn(clean(keys.DRY_RUN)));
   return { on, dryRun };

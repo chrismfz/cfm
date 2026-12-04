@@ -1279,3 +1279,5 @@ label.det-key { display: inline; }
 .det-diff-add .det-diff-sign { color: var(--ok); }
 .det-diff-del { background: var(--danger-soft); }
 .det-diff-del .det-diff-sign { color: var(--danger); }
+.det-detail .input:focus-visible, .det-list .input:focus-visible, .det-switch input:focus-visible + .det-switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }
+.det-title:focus { outline: none; }

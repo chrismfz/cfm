@@ -2,7 +2,7 @@ import { lookupDetectorKeySchema, normalizeSchemaValue, setDetectorKeyTypes, cle
 import { runtimeBadge } from './runtime-badge.js';
 import { coverageBadge, coverageSummaryItems, unitStateText } from './detector-coverage.js';
 import {
-  isOn, countChanges, sectionId, parseSectionId, sectionState, headerCounts,
+  enabledOn, countChanges, sectionId, parseSectionId, sectionState, headerCounts,
   matchesQuery, matchingKeys, splitDuration, joinDuration, DURATION_UNITS, compactDiff,
 } from './detectors-model.js';
 
@@ -213,8 +213,9 @@ function viewContext(id){
   return null;
 }
 
+function hasEnabledKey(sec){ return Object.prototype.hasOwnProperty.call(sec?.keys||{}, 'ENABLED'); }
 function syncEnabled(sec){
-  if(sec && Object.prototype.hasOwnProperty.call(sec.keys||{}, 'ENABLED')) sec.enabled = isOn(cleanScalar(sec.keys.ENABLED));
+  if(sec) sec.enabled = enabledOn(cleanScalar(sec.keys?.ENABLED));
 }
 
 function uniqueCoreSectionName(base){
@@ -231,7 +232,7 @@ function addCoreFromTemplate(typeKey, template){
   if(!Object.prototype.hasOwnProperty.call(keys,'ENABLED')) keys.ENABLED = '0';
   if(!Object.prototype.hasOwnProperty.call(keys,'BLOCK')) keys.BLOCK = 'dryrun';
   state.draft.core = state.draft.core || [];
-  state.draft.core.push({ name, kind: 'core', enabled: isOn(keys.ENABLED), keys });
+  state.draft.core.push({ name, kind: 'core', enabled: enabledOn(cleanScalar(keys.ENABLED)), keys });
   selectView(sectionId('core', name));
   setStatus(`Added section ${name}. It is in the draft until you save.`);
 }
@@ -404,22 +405,6 @@ function detectorTypeFromSectionName(sectionName){
   return name.split('.')[0].split('_')[0];
 }
 
-function regexSourceForJS(raw){
-  return String(raw||'').replaceAll(/\(\?P<([a-zA-Z_][a-zA-Z0-9_]*)>/g, '(?<$1>');
-}
-
-function validateRegexLine(raw){
-  const value = String(raw||'').trim();
-  if(!value) return { ok: false, message: 'Regex is empty' };
-  try{
-    new RegExp(regexSourceForJS(value));
-    return { ok: true, message: '' };
-  }catch(err){
-    return { ok: false, message: err?.message || 'Invalid regex' };
-  }
-}
-
-
 // ── validation ───────────────────────────────────────────────────────────
 
 // keyError: what is wrong with one key's value as the daemon would read it,
@@ -434,13 +419,14 @@ function keyError(k, v){
     const allowed = (schema.allowed||[]).some((item)=>String(item).toLowerCase() === low);
     if(!allowed && !parseDurationStrict(trimmed)) return 'expected a mode (dryrun, alert, permanent, no) or a duration, e.g. 30m, 24h, 7d';
   }
-  if(schema?.type === 'regex_multiline'){
-    const bad = String(v ?? '').split('\n')
-      .map((line, idx)=>({ idx, verdict: validateRegexLine(line) }))
-      .filter((x)=>!x.verdict.ok);
-    if(bad.length) return bad.slice(0, 4).map((x)=>`line ${x.idx + 1}: ${x.verdict.message}`).join(' · ');
-  }
+  // A regex is checked by the server only: the daemon compiles it with Go,
+  // whose syntax ((?i), (?P<ip>…)) a browser refuses.
   return '';
+}
+
+function boolOf(v){
+  const low = cleanScalar(v).toLowerCase();
+  return ['1','yes','true','on'].includes(low) ? '1' : ['0','no','false','off'].includes(low) ? '0' : '';
 }
 
 function serverErrorFor(pathPrefix, k){
@@ -449,10 +435,27 @@ function serverErrorFor(pathPrefix, k){
   return hit ? hit.text : '';
 }
 
-function clearServerError(pathPrefix, k){
-  const want = `${pathPrefix}.${k}`;
-  state.serverErrors = state.serverErrors.filter((e)=>!(e.path === want || e.path.startsWith(`${want}[`)));
+// An edit in a section drops the server's refusals for that whole section
+// (one key's refusal is often fixed in another: FAIL_REGEX's by MATCH_TARGET)
+// and the ones no field shows. The server checks again on the next save.
+function clearServerErrors(pathPrefix){
+  const keep = new Set(placedServerErrors());
+  state.serverErrors = state.serverErrors.filter((e)=>keep.has(e) && !e.path.startsWith(`${pathPrefix}.`));
 }
+
+function placedServerErrors(){
+  const ctxs = allContexts();
+  return state.serverErrors.filter((e)=>ctxs.some((c)=>Object.keys(c.keys||{}).some((k)=>e.path === `${c.name}.${k}` || e.path.startsWith(`${c.name}.${k}[`))));
+}
+
+function unplacedServerErrors(){
+  const placed = new Set(placedServerErrors());
+  return state.serverErrors.filter((e)=>!placed.has(e));
+}
+
+// What the open pane refreshes after any edit: each row's marks, the risk notes.
+let paneSyncs = [];
+function syncPane(){ paneSyncs.forEach((fn)=>fn()); }
 
 function contextErrors(ctx){
   const out = [];
@@ -489,6 +492,7 @@ function riskNotes(sec){
 function highRiskHelpForKey(key){
   const upper = String(key||'').toUpperCase();
   if(upper === 'BLOCK') return 'A permanent block can lock out legitimate users. Start with dryrun, then a timed block.';
+  if(upper === 'BLOCK_COOLDOWN') return 'Very short, the same address is blocked again and again; very long, a returning attacker waits it out unblocked.';
   if(isThresholdKey(upper)) return 'A lower value detects more and also raises false positives. Change it in small steps.';
   return '';
 }
@@ -542,7 +546,7 @@ function renderList(){
     const btn = el('button', {
       type: 'button', class: `det-item${opts.off ? ' is-off' : ''}`, 'data-view': id,
       'aria-current': state.view === id ? 'true' : null,
-      onclick: ()=>selectView(id),
+      onclick: ()=>{ selectView(id); focusPane(); },
     },
       opts.dot === undefined ? null : el('span', { class: `det-dot ${opts.dot}`, title: opts.title || null }),
       el('span', { class: `det-item-name${opts.plain ? ' plain' : ''}`, text: label, title: label }),
@@ -595,7 +599,7 @@ function renderHeader(){
 function renderSaveBar(){
   const bar = byId('detectorsSaveBar');
   const changes = countChanges(state.original, state.draft);
-  if(changes.total === 0){ bar.style.display = 'none'; return; }
+  if(changes.total === 0 && state.serverErrors.length === 0){ bar.style.display = 'none'; return; }
   bar.style.display = '';
   byId('detectorsSaveBarCount').textContent = changes.total === 1 ? '1 change' : `${changes.total} changes`;
   const secs = byId('detectorsSaveBarSections');
@@ -614,6 +618,9 @@ function renderSaveBar(){
   } else {
     errBtn.style.display = 'none';
   }
+  const other = byId('detectorsSaveBarOther');
+  other.textContent = unplacedServerErrors().map((e)=>`${e.path}: ${e.text}`).join(' · ');
+  other.style.display = other.textContent ? '' : 'none';
   byId('detectorsSaveBtn').disabled = errs.length > 0;
 }
 
@@ -676,9 +683,11 @@ function buildControl(k, raw, schema, ctlId, describedBy, onChange){
   if(schema?.type === 'duration'){
     const sp = splitDuration(raw);
     if(sp){
-      const num = el('input', { ...common, type: 'number', min: '0', step: '1', inputmode: 'numeric', class: 'input num', value: sp.n });
+      const num = el('input', { ...common, type: 'text', inputmode: 'numeric', autocomplete: 'off', class: 'input num', value: sp.n });
       const unit = el('select', { class: 'input', 'aria-label': `${k} unit` }, DURATION_UNITS.map((u)=>el('option', { value: u.unit, text: u.label })));
       unit.value = sp.unit;
+      // A text field, not type=number: that one reports '' for "1e" or "-",
+      // which would save as "not set" with no error.
       const push = ()=>onChange(joinDuration(num.value, unit.value));
       num.addEventListener('input', push);
       unit.addEventListener('change', push);
@@ -693,9 +702,8 @@ function buildControl(k, raw, schema, ctlId, describedBy, onChange){
     return [ta];
   }
 
-  // A number input shows nothing for `8 ; note`, `"8"` or `+8`, which the file may carry.
-  if(schema?.type === 'int' && /^\d*$/.test(raw.trim())){
-    return [el('input', { ...common, type: 'number', min: '0', step: '1', inputmode: 'numeric', class: 'input num', value: raw.trim(), oninput: (e)=>onChange(e.target.value) })];
+  if(schema?.type === 'int'){
+    return [el('input', { ...common, type: 'text', inputmode: 'numeric', autocomplete: 'off', class: 'input num', value: raw.trim(), oninput: (e)=>onChange(e.target.value) })];
   }
   return [text()];
 }
@@ -708,13 +716,14 @@ function buildRow(ctx, k, defaults){
   const row = el('div', { class: 'det-row', 'data-key': k });
   const edited = el('span', { class: 'det-edited' });
   const undo = el('button', { type: 'button', class: 'det-link', text: 'undo' });
-  const err = el('p', { class: 'det-error', id: errId, role: 'alert' });
+  const err = el('p', { class: 'det-error', id: errId, 'aria-live': 'polite' });
   const ctl = el('div', { class: 'det-ctl' });
 
   const helpParts = [];
   if(schema?.help) helpParts.push(schema.help);
   const hint = typeHint(schema);
   if(hint && !(schema?.help||'').toLowerCase().startsWith(hint.toLowerCase().slice(0, 6))) helpParts.push(hint + '.');
+  if(schema?.examples?.length && !/e\.g\./.test(helpParts.join(' '))) helpParts.push(`E.g. ${schema.examples.slice(0, 3).join(', ')}.`);
   const risk = highRiskHelpForKey(k);
   if(risk) helpParts.push(risk);
   const def = defaults && Object.prototype.hasOwnProperty.call(defaults, k) ? String(defaults[k] ?? '') : '';
@@ -735,21 +744,25 @@ function buildRow(ctx, k, defaults){
     });
   };
   const onChange = (next)=>{
-    ctx.keys[k] = String(next);
-    clearServerError(ctx.name, k);
-    sync();
+    let v = String(next);
+    // Back to what the file says, in the file's own spelling ("yes", "1 ; note").
+    if(schema?.type === 'bool' && Object.prototype.hasOwnProperty.call(ctx.origKeys, k) && boolOf(ctx.origKeys[k]) === boolOf(v)) v = ctx.origKeys[k];
+    ctx.keys[k] = v;
+    clearServerErrors(ctx.name);
+    syncPane();
     afterEdit();
   };
   undo.addEventListener('click', ()=>{
     if(Object.prototype.hasOwnProperty.call(ctx.origKeys, k)) ctx.keys[k] = ctx.origKeys[k];
     else delete ctx.keys[k];
-    clearServerError(ctx.name, k);
+    clearServerErrors(ctx.name);
     renderDetail();
     afterEdit();
   });
 
   ctl.append(...buildControl(k, String(ctx.keys[k] ?? ''), schema, ctlId, errId, onChange), err);
   row.append(el('div', {}, el('label', { class: 'det-key', for: ctlId, text: k }), edited, help), ctl);
+  paneSyncs.push(sync);
   sync();
   return row;
 }
@@ -793,7 +806,6 @@ function renderSectionView(ctx){
   const sec = ctx.sec;
   const meta = metaFor(sec);
   const isCore = ctx.kind === 'core';
-  const hasEnabled = Object.prototype.hasOwnProperty.call(sec.keys, 'ENABLED');
 
   const head = el('div', { class: 'det-head' },
     el('h2', { class: 'det-title mono', text: ctx.name }),
@@ -802,15 +814,30 @@ function renderSectionView(ctx){
     el('span', { class: 'det-head-gap' }));
   if(isCore){
     const word = el('span', { text: 'Enabled' });
-    const box = el('input', { type: 'checkbox', 'aria-label': `${ctx.name} enabled`, onchange: (e)=>{
-      sec.keys.ENABLED = e.target.checked ? '1' : '0';
+    const errId = `det-err-${++ctlSeq}`;
+    const box = el('input', { type: 'checkbox', 'aria-label': `${ctx.name} enabled`, 'aria-describedby': errId, onchange: (e)=>{
+      const next = e.target.checked ? '1' : '0';
+      const had = Object.prototype.hasOwnProperty.call(ctx.origKeys, 'ENABLED');
+      // Back to what the file says, in the file's own spelling.
+      sec.keys.ENABLED = had && boolOf(ctx.origKeys.ENABLED) === next ? ctx.origKeys.ENABLED : next;
       sec.enabled = e.target.checked;
-      clearServerError(ctx.name, 'ENABLED');
+      clearServerErrors(ctx.name);
       renderRuntimeOnly();
+      syncPane();
       afterEdit();
     } });
-    box.checked = hasEnabled ? isOn(cleanScalar(sec.keys.ENABLED)) : Boolean(sec.enabled);
-    head.appendChild(el('label', { class: 'det-switch' }, word, box, el('span', { class: 'det-switch-track' })));
+    // No ENABLED, or one the daemon cannot read, is ON (its default).
+    box.checked = enabledOn(cleanScalar(sec.keys.ENABLED));
+    head.appendChild(el('label', { class: 'det-switch', 'data-key': 'ENABLED' }, word, box, el('span', { class: 'det-switch-track' })));
+    const enErr = el('p', { class: 'det-error', id: errId, 'aria-live': 'polite' });
+    paneSyncs.push(()=>{
+      const v = sec.keys.ENABLED;
+      const msg = (hasEnabledKey(sec) ? keyError('ENABLED', v) : '') || serverErrorFor(ctx.name, 'ENABLED')
+        || (!hasEnabledKey(sec) ? '' : boolOf(v) === '' && cleanScalar(v) === '' ? 'ENABLED is empty. Flip the switch to set it.' : '');
+      enErr.textContent = msg;
+      if(msg) box.setAttribute('aria-invalid', 'true'); else box.removeAttribute('aria-invalid');
+    });
+    head.appendChild(enErr);
   }
   host.appendChild(head);
 
@@ -818,7 +845,9 @@ function renderSectionView(ctx){
   if(lead.length) host.appendChild(el('p', { class: 'muted det-lead', text: lead.join('. ').replace(/\.\.$/, '.') }));
   if(isCore) host.appendChild(el('p', { class: 'det-runtime', 'data-runtime-detail': true }));
 
-  riskNotes(sec).forEach((n)=>host.appendChild(el('div', { class: 'det-callout bad', text: n })));
+  const risk = el('div', {});
+  paneSyncs.push(()=>risk.replaceChildren(...riskNotes(sec).map((n)=>el('div', { class: 'det-callout bad', role: 'note', text: n }))));
+  host.appendChild(risk);
   if(String(meta?.type_key||'').toLowerCase() === 'custom'){
     host.appendChild(el('div', { class: 'det-callout', text: 'Test each regex against real log lines before turning a permanent block on.' }));
   }
@@ -833,27 +862,39 @@ function renderSectionView(ctx){
   host.appendChild(tools);
 
   if(jsonOn){
-    const msg = el('p', { class: 'det-error', role: 'alert' });
+    const msg = el('p', { class: 'det-error', 'aria-live': 'polite' });
     const ta = el('textarea', { class: 'input det-json', spellcheck: 'false', 'aria-label': `${ctx.name} keys as JSON`, style: 'margin-top:.9rem' });
     ta.value = JSON.stringify(sec.keys, null, 2);
     ta.addEventListener('input', ()=>{
       let parsed;
       try{ parsed = JSON.parse(ta.value); }catch(e){ msg.textContent = `Not valid JSON yet, so nothing has changed: ${e.message}`; return; }
-      if(!parsed || typeof parsed !== 'object' || Array.isArray(parsed)){ msg.textContent = 'Expected one JSON object of "KEY": "value" pairs.'; return; }
-      msg.textContent = '';
+      if(!parsed || typeof parsed !== 'object' || Array.isArray(parsed)){ msg.textContent = 'Expected one JSON object of "KEY": "value" pairs. Nothing has changed.'; return; }
+      const next = {};
+      for(const [rawKey, v] of Object.entries(parsed)){
+        const k = rawKey.trim().toUpperCase();
+        if(!/^[A-Z0-9_]+$/.test(k)){ msg.textContent = `"${rawKey}" is not a key name (letters, digits, underscores). Nothing has changed.`; return; }
+        if(Object.prototype.hasOwnProperty.call(next, k)){ msg.textContent = `${k} is there twice. Nothing has changed.`; return; }
+        if(v !== null && typeof v === 'object'){ msg.textContent = `${k} must be a text or a number, not a list or an object. Nothing has changed.`; return; }
+        next[k] = String(v ?? '');
+      }
       Object.keys(sec.keys).forEach((k)=>delete sec.keys[k]);
-      Object.entries(parsed).forEach(([k,v])=>{ sec.keys[k] = String(v ?? ''); });
+      Object.assign(sec.keys, next);
       syncEnabled(sec);
+      clearServerErrors(ctx.name);
+      msg.textContent = contextErrors(ctx).map((e)=>`${e.key}: ${e.msg}`).join(' · ');
       afterEdit();
     });
+    msg.textContent = contextErrors(ctx).map((e)=>`${e.key}: ${e.msg}`).join(' · ');
     host.append(ta, msg);
     renderRuntimeOnly();
+    syncPane();
     return;
   }
 
   host.appendChild(el('h3', { class: 'det-sub', text: 'Settings' }));
   appendRows(host, ctx, isCore ? ['ENABLED'] : []);
   renderRuntimeOnly();
+  syncPane();
 }
 
 function renderGlobalView(){
@@ -866,9 +907,8 @@ function renderAdvancedView(){
   const adv = byId('detectorsAdvanced');
   adv.innerHTML = '';
   (state.draft.advanced||[]).forEach((sec)=>{
-    const ta = el('textarea', { class: 'input', spellcheck: 'false', 'aria-label': `${sec.name} raw lines` });
+    const ta = el('textarea', { class: 'input', readonly: true, spellcheck: 'false', 'aria-label': `${sec.name}, as in the file` });
     ta.value = (sec.raw_lines||[]).join('\n');
-    ta.addEventListener('input', (e)=>{ sec.raw_lines = e.target.value.split('\n'); afterEdit(); });
     adv.appendChild(el('div', { class: 'det-raw' }, el('div', { class: 'det-key', text: sec.name }), ta));
   });
 }
@@ -882,6 +922,7 @@ function defaultView(){
 }
 
 function renderDetail(){
+  paneSyncs = [];
   let ctx = null;
   if(!STATIC_VIEWS[state.view] || state.view === 'global'){
     ctx = viewContext(state.view);
@@ -903,6 +944,15 @@ function selectView(id){
   if(location.hash !== want) history.replaceState(null, '', want);
   renderDetail();
   afterEdit();
+}
+
+// After a pick from the list, the keyboard continues in the pane.
+function focusPane(){
+  const pane = Array.from(document.querySelectorAll('.det-detail > *')).find((n)=>n.style.display !== 'none');
+  const h = pane?.querySelector('h2');
+  if(!h) return;
+  h.setAttribute('tabindex', '-1');
+  h.focus({ preventScroll: true });
 }
 
 function viewFromHash(){
@@ -1037,12 +1087,9 @@ function takeServerErrors(errors){
     return { path, text: expected ? `${message}: ${expected}` : message };
   });
   const rows = allErrors();
-  const unplaced = state.serverErrors.filter((e)=>!rows.some((r)=>{ const c = viewContext(r.id); return c && (e.path === `${c.name}.${r.key}` || e.path.startsWith(`${c.name}.${r.key}[`)); }));
   renderAll();
   if(rows.length) jumpToError(rows[0]);
-  setStatus(unplaced.length
-    ? `Not saved: ${unplaced.map((e)=>`${e.path}: ${e.text}`).join(' · ')}`
-    : 'Not saved: the server refused the values marked below.', true);
+  setStatus(rows.length ? 'Not saved: the server refused the values marked below.' : 'Not saved: the server refused the file. See the save bar.', true);
 }
 
 // The server's preview is the whole file as one hunk; show the changed lines
@@ -1061,29 +1108,62 @@ function renderDiff(diff){
   });
 }
 
+// What the operator reviewed is what is saved: the draft as it was when the
+// diff was made, not as it is when Save is pressed (the page behind the
+// dialog cannot be reached meanwhile, and this holds even if it could).
+let reviewedBody = '';
+let saving = false;
+
+function setSaveModal(open){
+  byId('detectorsSaveModal').style.display = open ? 'flex' : 'none';
+  const shell = document.querySelector('.shell');
+  if(shell){ if(open) shell.setAttribute('inert', ''); else shell.removeAttribute('inert'); }
+  if(open) byId('detectorsConfirmSave').focus(); else byId('detectorsSaveBtn').focus();
+}
+
 async function saveFlow(){
+  if(saving) return;
   const errs = allErrors();
   if(errs.length){ jumpToError(errs[0]); return; }
-  const v=await api('/api/v1/detectors/validate',{method:'POST',body:JSON.stringify({config:state.draft})});
+  const body = JSON.stringify({config:state.draft});
+  const v=await api('/api/v1/detectors/validate',{method:'POST',body});
   if(!v.ok){ takeServerErrors(v.errors); return; }
-  const p=await api('/api/v1/detectors/preview',{method:'POST',body:JSON.stringify({config:state.draft})});
+  const p=await api('/api/v1/detectors/preview',{method:'POST',body});
+  if(body !== JSON.stringify({config:state.draft})){ setStatus('The draft changed while it was being checked. Press "Review and save" again.', true); return; }
+  reviewedBody = body;
   renderDiff(p.diff);
+  const risky = (state.draft.core||[]).filter((sec)=>riskNotes(sec).length).map((sec)=>sec.name);
+  const warn = byId('detectorsSaveRisk');
+  warn.textContent = risky.length ? `Check before you save: ${risky.join(', ')} ${risky.length === 1 ? 'has' : 'have'} BLOCK = permanent with a threshold of 2 or less.` : '';
+  warn.style.display = risky.length ? '' : 'none';
   byId('detectorsSaveError').style.display='none';
-  byId('detectorsSaveModal').style.display='flex';
-  byId('detectorsConfirmSave').focus();
+  setSaveModal(true);
 }
 
 async function confirmSave(){
+  if(saving || !reviewedBody) return;
   const errBox = byId('detectorsSaveError');
+  const buttons = [byId('detectorsConfirmSave'), byId('detectorsCancelSave')];
   errBox.style.display = 'none';
+  saving = true;
+  buttons.forEach((b)=>{ b.disabled = true; });
   try{
-    await api('/api/v1/detectors/config',{method:'PUT',body:JSON.stringify({config:state.draft})});
+    const r = await fetch('/cfm-admin/api/v1/detectors/config',{method:'PUT',credentials:'include',headers:{'Content-Type':'application/json'},body:reviewedBody});
+    const j = await r.json().catch(()=>({}));
+    if(!r.ok){
+      if(Array.isArray(j.errors) && j.errors.length){ setSaveModal(false); takeServerErrors(j.errors); return; }
+      throw new Error(j.error||`HTTP ${r.status}`);
+    }
   }catch(e){
     errBox.textContent = `Not saved: ${e.message}`;
     errBox.style.display = 'block';
     return;
+  }finally{
+    saving = false;
+    buttons.forEach((b)=>{ b.disabled = false; });
   }
-  byId('detectorsSaveModal').style.display='none';
+  reviewedBody = '';
+  setSaveModal(false);
   await load();
   setStatus('Saved. A backup of the previous file was taken.');
 }
@@ -1105,7 +1185,7 @@ function init(){
   byId('detectorsAddBtn').onclick=()=>selectView('add');
   byId('detectorsReloadBtn').onclick=()=>api('/api/v1/detectors/reload',{method:'POST'}).then(()=>{ setStatus('Detectors reload requested.'); return refreshRuntimeStatus(); }).catch((e)=>setStatus(`Reload failed: ${e.message}`, true));
   byId('detectorsConfirmSave').onclick=confirmSave;
-  byId('detectorsCancelSave').onclick=()=>{ byId('detectorsSaveModal').style.display='none'; };
+  byId('detectorsCancelSave').onclick=()=>setSaveModal(false);
   byId('detectorsFilter').addEventListener('input',(e)=>{ state.filter = e.target.value; renderList(); if(!STATIC_VIEWS[state.view]) renderDetail(); });
   byId('detectorsAddLeniencyBtn').onclick=openLeniencyModal;
   byId('detectorsAddCatalogBtn').onclick=()=>{ const type = byId('detectorsCatalogType').value; const meta = (state.catalog||[]).find((m)=>m.type_key===type); if(!meta){ setStatus('Select a detector type first.', true); return; } addCoreFromTemplate(type, meta.defaults_template||{}); };
@@ -1119,7 +1199,8 @@ function init(){
   byId('detectorsInitFromCatalogBtn').onclick=()=>{ state.draft = buildCatalogDefaultsConfig(); state.configExists = true; state.view = defaultView(); renderAll(); setStatus('Draft built from the catalog defaults. Review it, then save.'); };
   document.addEventListener('keydown',(e)=>{
     if(e.key !== 'Escape') return;
-    ['detectorsSaveModal','detectorsLeniencyModal','detectorsExamplesModal'].forEach((id)=>{ byId(id).style.display='none'; });
+    if(byId('detectorsSaveModal').style.display !== 'none' && !saving) setSaveModal(false);
+    ['detectorsLeniencyModal','detectorsExamplesModal'].forEach((id)=>{ byId(id).style.display='none'; });
   });
   window.addEventListener('hashchange',()=>{ const v = viewFromHash(); if(v && v !== state.view && state.draft){ state.view = v; renderAll(); } });
   window.addEventListener('beforeunload',(e)=>{ if(!state.draft || countChanges(state.original, state.draft).total === 0) return; e.preventDefault(); e.returnValue=''; });

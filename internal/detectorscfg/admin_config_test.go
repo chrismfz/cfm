@@ -302,3 +302,101 @@ func TestRenderAdminConfig_ReferenceConfigIsStable(t *testing.T) {
 		t.Fatal("a second untouched save changed the file again")
 	}
 }
+
+// An untouched save writes the reference config back byte for byte: the
+// example blocks, every comment, the spacing. (Values alone, as the test
+// above compares, did not see 56 comment lines go.)
+func TestRenderAdminConfig_ReferenceConfigIsByteIdentical(t *testing.T) {
+	t.Parallel()
+
+	ref, err := os.ReadFile(filepath.Join("..", "..", "configs", "detectors.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "detectors.conf"), ref, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := LoadAdminConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Examples) == 0 {
+		t.Fatal("the reference config has no example block: this test would not see one lost")
+	}
+	got, err := RenderAdminConfig(dir, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.TrimSpace(string(ref)) + "\n"
+	if got == want {
+		return
+	}
+	g, w := strings.Split(got, "\n"), strings.Split(want, "\n")
+	for i := 0; i < len(g) && i < len(w); i++ {
+		if g[i] != w[i] {
+			t.Fatalf("line %d differs after an untouched save (%d lines before, %d after)\nfile:  %q\nsaved: %q", i+1, len(w), len(g), w[i], g[i])
+		}
+	}
+	t.Fatalf("%d lines before, %d after an untouched save", len(w), len(g))
+}
+
+// A line of a multi-line value that starts with "[" is not a section header.
+func TestLoadAdminConfig_BracketLineInAValueIsNotASection(t *testing.T) {
+	t.Parallel()
+
+	content := "[custom]\nENABLED = 1\nFAIL_REGEX =\n  [Ff]ailed from (?P<ip>\\S+)\n  refused (?P<ip>\\S+)\nWINDOW = 10m\n\n[global]\n"
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "detectors.conf"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := LoadAdminConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Core) != 1 || cfg.Core[0].Name != "custom" {
+		t.Fatalf("sections read: %+v", cfg.Core)
+	}
+	if got := strings.Join(valueLines(cfg.Core[0].Keys["FAIL_REGEX"]), "|"); got != `[Ff]ailed from (?P<ip>\S+)|refused (?P<ip>\S+)` {
+		t.Fatalf("FAIL_REGEX read as %q", got)
+	}
+	rendered, err := RenderAdminConfig(dir, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rendered != content {
+		t.Fatalf("want:\n%s\ngot:\n%s", content, rendered)
+	}
+}
+
+// A new key goes after the section's last key, above the comments that close
+// the section (in the reference file, the next section's heading), and no
+// blank line is added between sections the file already has.
+func TestRenderAdminConfig_NewKeyGoesAfterTheLastKey(t *testing.T) {
+	t.Parallel()
+
+	content := "[ssh_auth]\nENABLED = 1\nRULES =\n  a : 1\n  b : 2\n; ===== exim =====\n[exim_security]\nENABLED = 0\n\n[global]\n"
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "detectors.conf"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := LoadAdminConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range cfg.Core {
+		if cfg.Core[i].Name == "ssh_auth" {
+			cfg.Core[i].Keys["BLOCK"] = "15m"
+			cfg.Core[i].Keys["AUTHFAIL_IP"] = "10"
+		}
+	}
+	cfg.Core = append(cfg.Core, AdminSection{Name: "zeta", Keys: map[string]string{"ENABLED": "0"}}, AdminSection{Name: "alpha", Keys: map[string]string{"ENABLED": "0", "EMPTY": ""}})
+	got, err := RenderAdminConfig(dir, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "[ssh_auth]\nENABLED = 1\nRULES =\n  a : 1\n  b : 2\nAUTHFAIL_IP = 10\nBLOCK = 15m\n; ===== exim =====\n[exim_security]\nENABLED = 0\n\n[global]\n\n[alpha]\nEMPTY =\nENABLED = 0\n\n[zeta]\nENABLED = 0\n"
+	if got != want {
+		t.Fatalf("want:\n%s\ngot:\n%s", want, got)
+	}
+}

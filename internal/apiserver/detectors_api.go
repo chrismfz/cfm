@@ -439,12 +439,10 @@ func handleDetectorsPreview(w http.ResponseWriter, r *http.Request, cfgDir strin
 		writeNotifierJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON body"})
 		return
 	}
-	current, _, err := detectorscfg.LoadAdminConfig(cfgDir)
-	if err != nil {
-		writeNotifierJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
-		return
-	}
-	before, err := detectorscfg.RenderAdminConfig(cfgDir, current)
+	// The diff is against the file as it is on disk, never against a
+	// re-render of it: whatever a save would change must show, also a line
+	// the writer itself would move or drop.
+	before, err := detectorscfg.ReadAdminConfigText(cfgDir)
 	if err != nil {
 		writeNotifierJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
@@ -454,7 +452,7 @@ func handleDetectorsPreview(w http.ResponseWriter, r *http.Request, cfgDir strin
 		writeNotifierJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	writeNotifierJSON(w, http.StatusOK, map[string]any{"diff": unifiedTextDiff("detectorscfg.conf", before, after), "summary": map[string]any{"core_sections": len(req.Config.Core), "leniency_sections": len(req.Config.Leniency)}})
+	writeNotifierJSON(w, http.StatusOK, map[string]any{"diff": unifiedTextDiff("detectors.conf", before, after), "summary": map[string]any{"core_sections": len(req.Config.Core), "leniency_sections": len(req.Config.Leniency)}})
 }
 
 func handleDetectorsReload(w http.ResponseWriter, r *http.Request) {

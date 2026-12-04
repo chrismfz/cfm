@@ -121,6 +121,21 @@ func LoadAdminConfig(cfgDir string) (AdminConfig, string, error) {
 	return buildAdminConfig(d), path, nil
 }
 
+// ReadAdminConfigText is detectors.conf as it is on disk ("" when there is
+// none yet): what a save preview is compared with.
+func ReadAdminConfigText(cfgDir string) (string, error) {
+	path, exists := resolveDetectorsConfigPath(cfgDir)
+	if !exists {
+		return "", nil
+	}
+	// #nosec G304 -- path is resolved from the configured detectors.conf location.
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
 func RenderAdminConfig(cfgDir string, cfg AdminConfig) (string, error) {
 	path, exists := resolveDetectorsConfigPath(cfgDir)
 	var d *doc
@@ -253,15 +268,29 @@ func parseDoc(path string) (*doc, error) {
 	for sc.Scan() {
 		raw := sc.Text()
 		trim := strings.TrimSpace(raw)
-		if strings.HasPrefix(trim, "[") && strings.Contains(trim, "]") {
+		// The daemon's own header test (detconf): the whole line is
+		// "[name]". A looser one took a regex line of a multi-line value
+		// ("[Ff]ailed from …") for a section header, and the next save
+		// wrote it back as one.
+		if strings.HasPrefix(trim, "[") && strings.HasSuffix(trim, "]") {
 			flushExample()
-			idx := strings.Index(trim, "]")
-			cur = strings.TrimSpace(trim[1:idx])
+			cur = strings.TrimSpace(trim[1 : len(trim)-1])
 			if d.Sections[cur] == nil {
 				d.Sections[cur] = &sectionDoc{Name: cur}
 				d.Order = append(d.Order, cur)
 			}
 			continue
+		}
+		// keep stores the line where a save writes it back. The example
+		// tags and their commented keys are read below AND kept: left out
+		// of the doc, the first save through the page deleted every
+		// example block and the comments after it.
+		keep := func() {
+			if cur == "" {
+				d.Preamble = append(d.Preamble, raw)
+				return
+			}
+			d.Sections[cur].Entries = append(d.Sections[cur].Entries, parseSectionEntry(raw))
 		}
 		if attrs, ok := parseExampleTag(trim); ok {
 			flushExample()
@@ -271,24 +300,23 @@ func parseDoc(path string) (*doc, error) {
 				Section: attrs["section"],
 				Keys:    map[string]string{},
 			}
+			keep()
 			continue
 		}
 		if currentExample != nil {
 			candidate, ok := parseCommentKeyValue(trim)
 			if ok {
 				currentExample.Keys[candidate[0]] = candidate[1]
+				keep()
 				continue
 			}
 			if trim == "" || strings.HasPrefix(trim, ";") || strings.HasPrefix(trim, "#") {
+				keep()
 				continue
 			}
 			flushExample()
 		}
-		if cur == "" {
-			d.Preamble = append(d.Preamble, raw)
-			continue
-		}
-		d.Sections[cur].Entries = append(d.Sections[cur].Entries, parseSectionEntry(raw))
+		keep()
 	}
 	flushExample()
 	return d, sc.Err()
@@ -517,9 +545,6 @@ func renderFromDoc(d *doc, cfg AdminConfig) string {
 	for _, l := range d.Preamble {
 		b.WriteString(l + "\n")
 	}
-	if len(d.Preamble) > 0 && strings.TrimSpace(d.Preamble[len(d.Preamble)-1]) != "" {
-		b.WriteString("\n")
-	}
 	rendered := map[string]bool{}
 	for _, name := range d.Order {
 		if name == "global" {
@@ -535,14 +560,19 @@ func renderFromDoc(d *doc, cfg AdminConfig) string {
 			for _, entry := range src.Entries {
 				b.WriteString(entry.Raw + "\n")
 			}
-			b.WriteString("\n")
 		}
 	}
-	for name, sec := range byName {
-		if rendered[name] {
-			continue
+	// New sections, in a fixed order: the preview and the save must write
+	// the same file.
+	added := make([]string, 0, len(byName))
+	for name := range byName {
+		if !rendered[name] {
+			added = append(added, name)
 		}
-		renderSection(&b, name, sec.Keys, nil)
+	}
+	sort.Strings(added)
+	for _, name := range added {
+		renderSection(&b, name, byName[name].Keys, nil)
 	}
 	return strings.TrimSpace(b.String()) + "\n"
 }
@@ -579,88 +609,116 @@ func sameValueLines(a, b []string) bool {
 // lines). Writing them back next to the new value doubled every line of a
 // multi-line key on each save, and kept a line the operator had removed.
 // Comments and blank lines always stay.
+//
+// The lines between sections are the file's own: a section read from the file
+// gets no blank line added (a comment block right above the next header stays
+// attached to it, and an untouched save is byte-identical). Only a new
+// section, or one that got new keys appended, is set off by a blank line.
 func renderSection(b *strings.Builder, name string, keys map[string]string, src *sectionDoc) {
+	if src == nil && b.Len() > 0 && !strings.HasSuffix(b.String(), "\n\n") {
+		b.WriteString("\n")
+	}
 	b.WriteString("[" + name + "]\n")
-	rendered := map[string]bool{}
-	lastBlank := false
-	if src != nil && len(src.Entries) > 0 {
-		// The value each key entry has in the file, continuation lines joined.
-		fileValue := make([][]string, len(src.Entries))
-		owner := -1
+	// Keys the file's section does not hold yet, in a fixed order.
+	inFile := map[string]bool{}
+	lastKeyLine := -1
+	if src != nil {
 		for i, entry := range src.Entries {
 			switch entry.Kind {
 			case sectionEntryKey:
-				owner = i
-				fileValue[i] = valueLines(entry.Value)
+				inFile[entry.Key] = true
+				lastKeyLine = i
 			case sectionEntryOther:
-				if owner >= 0 {
-					fileValue[owner] = append(fileValue[owner], valueLines(entry.Raw)...)
+				if lastKeyLine >= 0 {
+					lastKeyLine = i
 				}
-			}
-		}
-		// dropOther: the entry is a continuation line of a key that was
-		// rewritten or removed.
-		dropOther := false
-		for i, entry := range src.Entries {
-			switch entry.Kind {
-			case sectionEntryKey:
-				v, ok := keys[entry.Key]
-				if !ok {
-					dropOther = true
-					continue
-				}
-				if sameValueLines(valueLines(v), fileValue[i]) {
-					b.WriteString(entry.Raw + "\n")
-					dropOther = false
-				} else {
-					renderKeyValue(b, entry.Key, v)
-					dropOther = true
-				}
-				lastBlank = false
-				rendered[entry.Key] = true
-			case sectionEntryOther:
-				if dropOther {
-					continue
-				}
-				b.WriteString(entry.Raw + "\n")
-				lastBlank = false
-			default:
-				b.WriteString(entry.Raw + "\n")
-				lastBlank = strings.TrimSpace(entry.Raw) == ""
 			}
 		}
 	}
 	ord := make([]string, 0, len(keys))
 	for k := range keys {
-		if rendered[k] {
-			continue
+		if !inFile[k] {
+			ord = append(ord, k)
 		}
-		ord = append(ord, k)
 	}
 	sort.Strings(ord)
-	for _, k := range ord {
-		lastBlank = renderKeyValue(b, k, keys[k])
+	if lastKeyLine < 0 {
+		// A new section, or one with no key in the file: its comments,
+		// then the keys, then a blank line.
+		if src != nil {
+			for _, entry := range src.Entries {
+				b.WriteString(entry.Raw + "\n")
+			}
+		}
+		for _, k := range ord {
+			renderKeyValue(b, k, keys[k])
+		}
+		if src == nil || len(ord) > 0 {
+			b.WriteString("\n")
+		}
+		return
 	}
-	if !lastBlank {
-		b.WriteString("\n")
+	// The value each key entry has in the file, continuation lines joined.
+	fileValue := make([][]string, len(src.Entries))
+	owner := -1
+	for i, entry := range src.Entries {
+		switch entry.Kind {
+		case sectionEntryKey:
+			owner = i
+			fileValue[i] = valueLines(entry.Value)
+		case sectionEntryOther:
+			if owner >= 0 {
+				fileValue[owner] = append(fileValue[owner], valueLines(entry.Raw)...)
+			}
+		}
+	}
+	// dropOther: the entry is a continuation line of a key that was
+	// rewritten or removed.
+	dropOther := false
+	for i, entry := range src.Entries {
+		switch entry.Kind {
+		case sectionEntryKey:
+			v, ok := keys[entry.Key]
+			switch {
+			case !ok:
+				dropOther = true
+			case sameValueLines(valueLines(v), fileValue[i]):
+				b.WriteString(entry.Raw + "\n")
+				dropOther = false
+			default:
+				renderKeyValue(b, entry.Key, v)
+				dropOther = true
+			}
+		case sectionEntryOther:
+			if !dropOther {
+				b.WriteString(entry.Raw + "\n")
+			}
+		default:
+			b.WriteString(entry.Raw + "\n")
+		}
+		// New keys go right after the section's last key, above the
+		// comments that close it (often the next section's heading).
+		if i == lastKeyLine {
+			for _, k := range ord {
+				renderKeyValue(b, k, keys[k])
+			}
+		}
 	}
 }
 
-func renderKeyValue(b *strings.Builder, key, value string) bool {
-	v := strings.TrimSpace(value)
-	if strings.Contains(v, "\n") {
+func renderKeyValue(b *strings.Builder, key, value string) {
+	lines := valueLines(value)
+	switch len(lines) {
+	case 0:
 		b.WriteString(key + " =\n")
-		for _, ln := range strings.Split(v, "\n") {
-			ln = strings.TrimSpace(ln)
-			if ln == "" {
-				continue
-			}
+	case 1:
+		b.WriteString(key + " = " + lines[0] + "\n")
+	default:
+		b.WriteString(key + " =\n")
+		for _, ln := range lines {
 			b.WriteString("  " + ln + "\n")
 		}
-		return false
 	}
-	b.WriteString(key + " = " + v + "\n")
-	return false
 }
 
 func parseSectionEntry(raw string) sectionEntry {

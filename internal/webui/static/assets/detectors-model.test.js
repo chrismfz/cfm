@@ -82,8 +82,15 @@ test('a section is a dry run only while it is on', () => {
 
 test('the state is read through the cleaner the caller passes', () => {
   const clean = (v) => String(v ?? '').split(';')[0].trim();
-  assert.deepEqual(sectionState({ keys: { ENABLED: '1 ; mail node' } }), { on: false, dryRun: false });
-  assert.deepEqual(sectionState({ keys: { ENABLED: '1 ; mail node' } }, clean), { on: true, dryRun: false });
+  assert.deepEqual(sectionState({ keys: { ENABLED: '0 ; mail node' } }), { on: true, dryRun: false });
+  assert.deepEqual(sectionState({ keys: { ENABLED: '0 ; mail node' } }, clean), { on: false, dryRun: false });
+});
+
+test('a section is on unless ENABLED says off, as the daemon reads it', async () => {
+  const { enabledOn } = await import('./detectors-model.js');
+  for (const v of ['1', 'yes', 'TRUE', 'on', '', undefined, 'maybe']) assert.equal(enabledOn(v), true, String(v));
+  for (const v of ['0', 'no', 'False', ' off ']) assert.equal(enabledOn(v), false, String(v));
+  assert.deepEqual(sectionState({ keys: { BLOCK: 'dryrun' } }), { on: true, dryRun: true });
 });
 
 test('header counts', () => {

@@ -273,3 +273,59 @@ func TestDetectorsCatalogCarriesKeyTypes(t *testing.T) {
 		t.Fatalf("key_types = %v", out.KeyTypes)
 	}
 }
+
+// The save preview is a diff against the file on disk. An untouched draft of
+// the reference config changes nothing; one changed key shows as one line
+// out, one line in.
+func TestDetectorsPreviewDiffsAgainstTheFileOnDisk(t *testing.T) {
+	ref, err := os.ReadFile(filepath.Join("..", "..", "configs", "detectors.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "detectors.conf"), ref, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	RegisterDetectorsEndpoints(mux, dir)
+	cfg, _, err := detectorscfg.LoadAdminConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := func(cfg detectorscfg.AdminConfig) (minus, plus []string) {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"config": cfg})
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, adminCtxDet(httptest.NewRequest(http.MethodPost, "/api/v1/detectors/preview", bytes.NewReader(body))))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("preview status=%d body=%s", rr.Code, rr.Body.String())
+		}
+		var out struct {
+			Diff string `json:"diff"`
+		}
+		if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		for _, ln := range strings.Split(out.Diff, "\n")[3:] {
+			switch {
+			case strings.HasPrefix(ln, "-"):
+				minus = append(minus, ln)
+			case strings.HasPrefix(ln, "+"):
+				plus = append(plus, ln)
+			}
+		}
+		return minus, plus
+	}
+	if minus, plus := changed(cfg); len(minus)+len(plus) != 0 {
+		t.Fatalf("an untouched draft changes the file:\n-%d lines %q\n+%d lines %q", len(minus), minus, len(plus), plus)
+	}
+	for i := range cfg.Core {
+		if cfg.Core[i].Name == "mysql_governor" {
+			cfg.Core[i].Keys["KILL_PER_DB_PER_WINDOW"] = "12"
+		}
+	}
+	minus, plus := changed(cfg)
+	if len(minus) != 1 || len(plus) != 1 || plus[0] != "+KILL_PER_DB_PER_WINDOW = 12" {
+		t.Fatalf("one changed key should be one line out, one in:\n- %q\n+ %q", minus, plus)
+	}
+}
