@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"cfm/internal/alerts"
 	"cfm/internal/notify"
 )
 
@@ -348,11 +349,11 @@ func validateNotifierDraft(c notify.AdminConfig) []notifierValidationError {
 	for detectorName, d := range c.Detectors {
 		detPath := "detectors['" + detectorName + "']"
 		validateDuration(detPath+".cooldown", d.Cooldown)
-		ms := strings.ToLower(strings.TrimSpace(d.MinSeverity))
-		switch ms {
-		case "", "info", "warn", "warning", "critical":
-		default:
-			pushErr(detPath+".min_severity", "unsupported min_severity", "invalid_min_severity")
+		// The notifier ranks min_severity with alerts.SeverityRank and reads
+		// a word it does not know as info (no filter at all): refuse exactly
+		// those, not a second list of words (it lacked "crit" and "notice").
+		if ms := strings.TrimSpace(d.MinSeverity); ms != "" && alerts.SeverityRank(ms) == 0 {
+			pushErr(detPath+".min_severity", "unsupported min_severity (use info, warning or critical)", "invalid_min_severity")
 		}
 		for i, chID := range d.Channels {
 			if _, ok := channelExists[strings.ToLower(strings.TrimSpace(chID))]; !ok {

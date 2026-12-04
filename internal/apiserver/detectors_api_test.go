@@ -223,6 +223,9 @@ func TestValidateDetectorDraftTypesFollowTheReaders(t *testing.T) {
 		{"exim_queues", "SAMPLE_LIMIT", "-1", "invalid_int"}, // a slice capacity: a negative one panics the detector
 		{"ssh", "WINDOW", "0", "invalid_duration"},           // only a reader that defaults to 0 takes 0
 		{"ssh", "EVERY", "-2s", "invalid_duration"},
+		{"webdetector", "OPENRESTY_OK_IP_TTL", "soon", "invalid_duration"}, // never "duration0", the table's own name
+		{"ssh", "ENABLED", `""`, "required"},                               // empty as the daemon reads it
+		{"ssh", "ENABLED", "; on the mail node", "required"},
 	}
 	for _, b := range bad {
 		errs := validateDetectorDraft(mk(b[0], b[1], b[2]))

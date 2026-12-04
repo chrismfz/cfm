@@ -223,7 +223,11 @@ func validateDetectorDraft(c detectorscfg.AdminConfig) []detectorValidationError
 			return
 		}
 		if err := detconf.CheckTyped(key, v); err != nil {
-			push(path, "invalid "+string(t)+" value", "invalid_"+string(t), err.Error())
+			name := string(t)
+			if t == detconf.KeyDurationOrOff {
+				name = string(detconf.KeyDuration) // the table's own name for it means nothing to an operator
+			}
+			push(path, "invalid "+name+" value", "invalid_"+name, err.Error())
 		}
 	}
 	validateKnownEnum := func(path, key, raw string) {
@@ -305,7 +309,8 @@ func validateDetectorDraft(c detectorscfg.AdminConfig) []detectorValidationError
 			validateCustomSectionRules(push, sec)
 		}
 		for k, v := range sec.Keys {
-			if strings.TrimSpace(v) == "" && (strings.EqualFold(k, "ENABLED") || strings.EqualFold(k, "BLOCK")) {
+			// Empty as the daemon reads it: only quotes or only a comment is empty too.
+			if detconf.CleanScalar(v) == "" && (strings.EqualFold(k, "ENABLED") || strings.EqualFold(k, "BLOCK")) {
 				push(sec.Name+"."+k, "empty required key", "required", "non-empty value")
 				continue
 			}

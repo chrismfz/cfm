@@ -353,7 +353,7 @@
         };
         label.append(chk, document.createTextNode(` ${id}`)); channelsWrap.appendChild(label);
       });
-      const sev = rowInput(d.min_severity || '', 'input', 'info/warn/error'); sev.oninput = () => { d.min_severity = sev.value.trim(); syncDirty(); };
+      const sev = rowInput(d.min_severity || '', 'input', 'info / warning / critical'); sev.oninput = () => { d.min_severity = sev.value.trim(); syncDirty(); };
       const cool = rowInput(d.cooldown || '', 'input', '5m'); cool.oninput = () => { d.cooldown = cool.value.trim(); syncDirty(); };
       const del = document.createElement('button'); del.className = 'btn-danger btn-sm'; del.textContent = 'Delete'; del.onclick = () => openDelete({ kind: 'detector', id: key });
       tr.append(cell(keyInput), cell(notifyBtn), cell(channelsWrap), cell(sev), cell(cool), cell(del));

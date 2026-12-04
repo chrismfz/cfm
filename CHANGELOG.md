@@ -29,8 +29,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   being removed. The save itself now runs the same checks and names the first
   failing field, inside the save dialog. It does not ask for more than the
   notifier needs: a disabled channel may be half-filled, and a sendmail
-  channel needs no `path`. The "create backup" checkbox is gone: a backup
-  was, and is, taken on every save.
+  channel needs no `path`. A rule's minimum severity is `info`, `warning` or
+  `critical` (the box suggested `error`, which the notifier reads as no filter
+  at all and the save now refuses). The "create backup" checkbox is gone: a
+  backup was, and is, taken on every save.
 - **cfm-admin Detectors: saving no longer refuses values the daemon reads
   fine.** The page and the API both guessed a key's type from its name
   (contains `WINDOW` / `TTL` / `BLOCK` = duration, `MAX` / `LIMIT` /

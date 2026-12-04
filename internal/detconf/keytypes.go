@@ -2,6 +2,7 @@ package detconf
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -68,7 +69,9 @@ func CheckValue(t KeyType, raw string) error {
 			return fmt.Errorf("expected a whole number, 0 or more, e.g. 8")
 		}
 	case KeyFloat:
-		if _, err := strconv.ParseFloat(v, 64); err != nil {
+		// ParseFloat reads "NaN" and "Inf" too: a NaN threshold makes every
+		// comparison false, so the detector would stop firing without a word.
+		if f, err := strconv.ParseFloat(v, 64); err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
 			return fmt.Errorf("expected a number, e.g. 2.5")
 		}
 	case KeyBool:

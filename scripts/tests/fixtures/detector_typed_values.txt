@@ -23,6 +23,9 @@ float ok 1e3
 float ok "0.8"
 float bad 2,5
 float bad high
+float bad NaN
+float bad Inf
+float bad -inf
 bool ok 1
 bool ok 0
 bool ok yes

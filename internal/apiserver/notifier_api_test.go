@@ -845,3 +845,25 @@ func TestNotifierDraftChecksAskOnlyWhatTheRuntimeNeeds(t *testing.T) {
 		t.Fatalf("an enabled slack channel needs its webhook_url: %+v", errs)
 	}
 }
+
+// min_severity is checked on the notifier's own scale (alerts.SeverityRank):
+// every spelling it ranks passes, a word it would read as info (no filter) is
+// refused. The page once suggested "error", which is such a word.
+func TestNotifierDraftMinSeverityFollowsTheRuntimeScale(t *testing.T) {
+	check := func(word string) []notifierValidationError {
+		return validateNotifierDraft(notify.AdminConfig{
+			Detectors: map[string]notify.AdminDetectorConfig{"health": {MinSeverity: word}},
+		})
+	}
+	for _, ok := range []string{"", "info", "notice", "warn", "warning", "crit", "critical", "Critical", " warning "} {
+		if errs := check(ok); len(errs) != 0 {
+			t.Errorf("min_severity %q refused: %+v", ok, errs)
+		}
+	}
+	for _, bad := range []string{"error", "panic", "high"} {
+		errs := check(bad)
+		if len(errs) != 1 || errs[0].Code != "invalid_min_severity" {
+			t.Errorf("min_severity %q: want one invalid_min_severity, got %+v", bad, errs)
+		}
+	}
+}
