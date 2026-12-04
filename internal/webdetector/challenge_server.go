@@ -693,15 +693,14 @@ type ChallengeSolve struct {
 	ASNName    string
 	PTR        string
 	// UAMajor is the UA's Chrome/CriOS major from the uaplausible parse (0
-	// otherwise). UALag / DevNets are corpus readings scored by nothing
-	// (challenge_v2_corpus.go): the major behind the node's current one, and
-	// how many /24 (/48) networks sent the same device reading in the last 10
-	// minutes (DevNetsCapped: a floor at the cap). Filled at the solve's
+	// otherwise; ua_ch reads it). DevNets is a corpus reading
+	// (challenge_v2_corpus.go; it also fires would_ask's dev_nets_desk
+	// member on a desktop claim, challenge_v2_wouldask.go): how many /24
+	// (/48) networks sent the same device reading in the last 10 minutes
+	// (DevNetsCapped: a floor at the cap). Filled at the solve's
 	// outcome for a scored solve; the *Known flags say a reading exists
 	// (rendered by CorpusSuffix, absent otherwise). Log lines only.
 	UAMajor       int
-	UALag         int
-	UALagKnown    bool
 	DevNets       int
 	DevNetsCapped bool
 	DevNetsKnown  bool
@@ -711,24 +710,23 @@ type ChallengeSolve struct {
 	// need from the verify request's headers (setRequestHints), never
 	// rendered themselves. Log lines only.
 	UACH, TZ, TZCC, Lang, LangHdr, Scr string
-	// ScrShape, CVH, CVNets (with CVNetsCapped / CVNetsKnown), CVW, Fnt
-	// and FntOS are the shape / canvas / font readings of the same file,
-	// rendered after Scr.
-	ScrShape, CVH, CVW, Fnt, FntOS string
-	CVNets                         int
-	CVNetsCapped, CVNetsKnown      bool
-	// PX, PXEnd, Voices, VoicesOS and PowKHS are the pixel / voices /
-	// PoW-rate readings (challenge_v2_pixel.go), rendered after the
-	// consistency readings; pxKey / pxClient are the verify request's
-	// pixelRequestKey, never rendered.
-	PX, PXEnd, Voices, VoicesOS, PowKHS string
-	pxKey                               [16]byte
-	pxClient                            string
-	pxKeyOK                             bool
-	pxBrowser                           [16]byte // pixelBrowserKey (res= x)
-	pxBrowserOK                         bool
-	chHdrMajor                          int
-	acceptLang                          string
+	// CVH, CVNets (with CVNetsCapped / CVNetsKnown), Fnt and FntOS are
+	// the canvas / font readings of the same file, rendered after Scr.
+	CVH, Fnt, FntOS           string
+	CVNets                    int
+	CVNetsCapped, CVNetsKnown bool
+	// PX, PXEnd, Voices and VoicesOS are the pixel / voices readings
+	// (challenge_v2_pixel.go), rendered after the consistency readings;
+	// pxKey / pxClient are the verify request's pixelRequestKey, never
+	// rendered.
+	PX, PXEnd, Voices, VoicesOS string
+	pxKey                       [16]byte
+	pxClient                    string
+	pxKeyOK                     bool
+	pxBrowser                   [16]byte // pixelBrowserKey (res= x)
+	pxBrowserOK                 bool
+	chHdrMajor                  int
+	acceptLang                  string
 	// HSAdd / HSAddBy, WouldConfirm (and WouldAsk below) are the shadow
 	// score and shadow confirm readings (challenge_v2_shadowscore.go), rendered by
 	// CorpusSuffix after the pixel readings; they decide nothing. Log lines
@@ -767,6 +765,11 @@ type ChallengeSolve struct {
 	// resCSSSureMiss: res= css read '-' although the tracker was sure this
 	// browser key fetched no stylesheet (observeResources); never rendered.
 	resCSSSureMiss bool
+	// resSureMissAny: a sure miss of any kind (would_ask_weak res_part).
+	resSureMissAny bool
+	// WouldAskWeak: the would_ask_weak shadow members that fired
+	// (challenge_v2_wouldask.go), rendered after ask_ctx=; ask nothing.
+	WouldAskWeak string
 	// Res is the resources reading (challenge_v2_resources.go), rendered
 	// by CorpusSuffix (ResourcesSuffix), before re_solve=. Log lines only. pxKnownMiss is
 	// the pixel tracker's known miss (px_load_nofetch), never rendered.
@@ -3037,9 +3040,9 @@ func challengeHTML() string {
   // Canvas / font readings (2026-11-29, challenge_v2_consistency.go): CORPUS
   // ONLY, scored by nothing, and never in the history payload. cvh = an
   // 8-hex FNV-1a hash of a fixed 2D render (the daemon counts the networks
-  // that sent the same one); cvw = the width of a fixed string in 16px
-  // sans-serif; fnt = which of six OS fonts text measurement finds (bit i =
-  // FN[i], the daemon's fontNames). Read against the OS the UA claims.
+  // that sent the same one); fnt = which of six OS fonts text measurement
+  // finds (bit i = FN[i], the daemon's fontNames). Read against the OS the
+  // UA claims. (cvw, a text width, was retired 2026-12-04.)
   try {
     var cvc = document.createElement('canvas');
     cvc.width = 240; cvc.height = 40;
@@ -3048,8 +3051,6 @@ func challengeHTML() string {
       var cvTxt = 'CFM verify \u03a9mega 0123 Wq';
       cx.textBaseline = 'top';
       cx.font = '16px sans-serif';
-      var cvw = cx.measureText(cvTxt).width;
-      if (typeof cvw === 'number' && cvw >= 0 && cvw <= 100000) HS.cvw = cvw;
       cx.fillStyle = '#f60'; cx.fillRect(10, 5, 100, 20);
       cx.fillStyle = '#069'; cx.fillText(cvTxt, 2, 12);
       var du = cvc.toDataURL();
@@ -3131,15 +3132,6 @@ func challengeHTML() string {
       if (ev.isTrusted === false) return;
       HS.key++;
     }, { passive: true });
-  } catch (e) {}
-  try {
-    var rafT = 0, rafN = 0, rafAcc = 0;
-    var rafStep = function (ts) {
-      if (rafT) { rafAcc += ts - rafT; rafN++; }
-      rafT = ts;
-      if (rafN < 8) { requestAnimationFrame(rafStep); } else { HS.raf = rafAcc / rafN; }
-    };
-    requestAnimationFrame(rafStep);
   } catch (e) {}
   function hsBody(){
     // The window size is read only here, when the solve is POSTed, and only

@@ -29,7 +29,7 @@ func TestPostSolveFarmVersusReader(t *testing.T) {
 	t0 := time.Unix(1795893000, 0)
 	host := "www.mathematica.gr"
 	e.postSolve.start(ChallengeSolve{IP: "79.196.35.46", Host: host, TLSFP: "c28caa00", CountryISO: "DE",
-		V2Grain: "vhost", HumanityScored: true, UALag: 19, UALagKnown: true, DevNets: 31, DevNetsKnown: true}, t0)
+		V2Grain: "vhost", HumanityScored: true, DevNets: 31, DevNetsKnown: true}, t0)
 	e.postSolve.start(ChallengeSolve{IP: "89.210.68.173", Host: host, TLSFP: "1f24b650", CountryISO: "GR",
 		HumanityScored: true, HumanityScore: 0}, t0)
 
@@ -73,7 +73,7 @@ func TestPostSolveFarmVersusReader(t *testing.T) {
 			got["reader"] = l
 		}
 	}
-	wantFarm := "[abuse-shadow] signal=post_solve host=www.mathematica.gr ip=79.196.35.46 fp=c28caa00 cc=DE v2=vhost hs=0 window=5m0s reqs=5 pages=2 distinct=1 assets=3 ref_same=0 ref_other=0 ref_none=2 s4xx=2 s5xx=0 rechallenged=0 first_s=1 last_s=4 ua_lag=19 dev_nets=31"
+	wantFarm := "[abuse-shadow] signal=post_solve host=www.mathematica.gr ip=79.196.35.46 fp=c28caa00 cc=DE v2=vhost hs=0 window=5m0s reqs=5 pages=2 distinct=1 assets=3 ref_same=0 ref_other=0 ref_none=2 s4xx=2 s5xx=0 rechallenged=0 first_s=1 last_s=4 dev_nets=31"
 	if got["farm"] != wantFarm {
 		t.Errorf("farm line:\n got  %s\n want %s", got["farm"], wantFarm)
 	}
@@ -82,7 +82,7 @@ func TestPostSolveFarmVersusReader(t *testing.T) {
 			t.Errorf("reader line %q lacks %q", got["reader"], sub)
 		}
 	}
-	if strings.Contains(got["reader"], "ua_lag=") || strings.Contains(got["reader"], "dev_nets=") {
+	if strings.Contains(got["reader"], "dev_nets=") {
 		t.Errorf("unknown readings rendered: %q", got["reader"])
 	}
 	// Written once: the entries are gone.

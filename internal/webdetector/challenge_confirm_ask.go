@@ -20,7 +20,8 @@ import (
 // asked again with the same token. It is the under-attack confirm step
 // (challenge_confirm.go) on a narrower population, so the same rules hold:
 // a verified good bot is never asked (confirmGoodBot), a panel solve never,
-// the country plays no part.
+// the country plays no part (tz_off reads the address's country only
+// against the browser's own time zone: a contradiction, never the country).
 //
 // Why (docs/abuse-defense-progress.md, 2026-12-02/03 reads): on 8 nodes in
 // 24 h the rule would have asked 69 % of the c28caa00 / 9e4a75d5 / 95070673
@@ -113,7 +114,27 @@ var (
 	askKeyOn     atomic.Bool
 	askResolveOn atomic.Bool
 	askClkSkipOn atomic.Bool
+	// tz_off and dev_nets_desk (2026-12-04, the readings re-read: progress
+	// journal 2026-12-04 night; master plan C8): CHALLENGE_V2_ASK_TZ /
+	// _DEVNETS. HONEST LIMITS: tz_off fires on a desktop VPN user and on any
+	// browser that reports UTC (Tor, Mullvad, LibreWolf, Firefox's
+	// resistFingerprinting, a UTC Linux or RDP desktop); a phone's mismatch
+	// is left out for roaming tourists (but an iPad sending iPadOS's default
+	// desktop "Macintosh" UA reads as a desktop and can be asked: one click),
+	// and the summer has not been measured. dev_nets_desk never fires without
+	// a TLS fingerprint (a proxied or plain-HTTP request).
+	// dev_nets_desk reads a population's spread (a common desktop hardware
+	// profile is many people), gated as Signal L gates it.
+	askTZOn      atomic.Bool
+	askDevNetsOn atomic.Bool
 )
+
+// ConfigureChallengeV2AskMembers applies CHALLENGE_V2_ASK_TZ and
+// CHALLENGE_V2_ASK_DEVNETS (every reload).
+func ConfigureChallengeV2AskMembers(tz, devNets bool) {
+	askTZOn.Store(tz)
+	askDevNetsOn.Store(devNets)
+}
 
 // ConfigureChallengeV2AskRules applies CHALLENGE_V2_ASK_KEY,
 // CHALLENGE_V2_ASK_RESOLVE and CHALLENGE_V2_ASK_CLK_SKIP (every reload).
@@ -124,13 +145,22 @@ func ConfigureChallengeV2AskRules(key, resolve, clkSkip bool) {
 }
 
 // askMembersQualify reports whether the would_ask members ask: any member
-// but re_solve, or re_solve with CHALLENGE_V2_ASK_RESOLVE on.
+// without a switch of its own, or one whose switch is on (re_solve:
+// CHALLENGE_V2_ASK_RESOLVE, tz_off: _TZ, dev_nets_desk: _DEVNETS).
 func askMembersQualify(wouldAsk string) bool {
 	for _, m := range strings.Split(wouldAsk, "+") {
 		switch m {
 		case "":
 		case wouldAskReSolveMember:
 			if askResolveOn.Load() {
+				return true
+			}
+		case wouldAskTZOffMember:
+			if askTZOn.Load() {
+				return true
+			}
+		case wouldAskDevNetsMember:
+			if askDevNetsOn.Load() {
 				return true
 			}
 		default:

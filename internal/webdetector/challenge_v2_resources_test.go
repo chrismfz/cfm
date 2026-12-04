@@ -425,14 +425,14 @@ func TestObserveResources_CSSSureMiss(t *testing.T) {
 	body := parseHumanityBody([]byte(`{"v":1,"pxv":1,"rsw":0,"rsp":7}`))
 	s := mk()
 	s.observeResources(body, now)
-	if s.Res != "-11" || !s.resCSSSureMiss {
-		t.Fatalf("sure miss: res=%q sure=%v", s.Res, s.resCSSSureMiss)
+	if s.Res != "-11" || !s.resCSSSureMiss || !s.resSureMissAny {
+		t.Fatalf("sure miss: res=%q sure=%v any=%v", s.Res, s.resCSSSureMiss, s.resSureMissAny)
 	}
 	// The client capped in the css tracker: unknown, not sure.
 	resTrackers[resCSS].capClient("203.0.113.70", now, pixelUnknownTTL())
 	s = mk()
 	s.observeResources(body, now)
-	if s.Res != "-11" || s.resCSSSureMiss {
-		t.Fatalf("capped: res=%q sure=%v", s.Res, s.resCSSSureMiss)
+	if s.Res != "-11" || s.resCSSSureMiss || s.resSureMissAny {
+		t.Fatalf("capped: res=%q sure=%v any=%v", s.Res, s.resCSSSureMiss, s.resSureMissAny)
 	}
 }

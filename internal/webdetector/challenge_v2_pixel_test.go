@@ -159,12 +159,12 @@ func TestPixelTracker_FullBudgetIsUnknown(t *testing.T) {
 	var miss [16]byte
 	miss[3] = 11
 	s := ChallengeSolve{HumanityScored: true, UA: pixelTestUA, pxKey: miss, pxClient: "c", pxKeyOK: true}
-	s.observePixelVoicesPow(parseHumanityBody([]byte(`{"v":1,"pxv":1}`)), now)
+	s.observePixelVoices(parseHumanityBody([]byte(`{"v":1,"pxv":1}`)), now)
 	if s.PX != "" {
 		t.Fatalf("px=%q under a full tracker, want absent", s.PX)
 	}
 	s = ChallengeSolve{HumanityScored: true, UA: pixelTestUA, pxKey: late, pxClient: "c", pxKeyOK: true}
-	s.observePixelVoicesPow(parseHumanityBody([]byte(`{"v":1,"pxv":1}`)), now)
+	s.observePixelVoices(parseHumanityBody([]byte(`{"v":1,"pxv":1}`)), now)
 	if s.PX != "1" {
 		t.Fatalf("a recorded fetch under a full tracker: px=%q", s.PX)
 	}
@@ -231,7 +231,7 @@ func TestServePixel(t *testing.T) {
 	}
 }
 
-func TestPixelVoicesPowReadings(t *testing.T) {
+func TestPixelVoicesReadings(t *testing.T) {
 	challengePixels.reset()
 	t.Cleanup(challengePixels.reset)
 	now := time.Now()
@@ -241,20 +241,21 @@ func TestPixelVoicesPowReadings(t *testing.T) {
 	challengePixels.mark(key, "203.0.113.5", now, time.Minute)
 
 	s := ChallengeSolve{HumanityScored: true, UA: pixelTestUA, Diff: 16, SolveMS: 2048, pxKey: key, pxClient: "203.0.113.5", pxKeyOK: true}
-	s.observePixelVoicesPow(parseHumanityBody([]byte(`{"v":1,"pxv":1,"vc":0,"vl":1}`)), now)
-	if got := s.PixelSuffix(); got != " px=1 voices=0 voices_os=mismatch pow_khs=32" {
+	s.observePixelVoices(parseHumanityBody([]byte(`{"v":1,"pxv":1,"vc":0,"vl":1}`)), now)
+	// A solve time and a difficulty render no pow_khs (retired 2026-12-04).
+	if got := s.PixelSuffix(); got != " px=1 voices=0 voices_os=mismatch" {
 		t.Fatalf("suffix: %q", got)
 	}
 	// Not fetched; voices present.
 	s = ChallengeSolve{HumanityScored: true, UA: pixelTestUA, pxKeyOK: true}
-	s.observePixelVoicesPow(parseHumanityBody([]byte(`{"v":1,"pxv":1,"vc":7}`)), now)
+	s.observePixelVoices(parseHumanityBody([]byte(`{"v":1,"pxv":1,"vc":7}`)), now)
 	if got := s.PixelSuffix(); got != " px=0 voices=7 voices_os=match" {
 		t.Fatalf("suffix: %q", got)
 	}
 	// An empty list the page never saw load: unknown, not mismatch. A
 	// verify without a key (an over-long cookie): px absent, never 0.
 	s = ChallengeSolve{HumanityScored: true, UA: pixelTestUA}
-	s.observePixelVoicesPow(parseHumanityBody([]byte(`{"v":1,"pxv":1,"vc":0}`)), now)
+	s.observePixelVoices(parseHumanityBody([]byte(`{"v":1,"pxv":1,"vc":0}`)), now)
 	if got := s.PixelSuffix(); got != " voices_os=unknown" { // a 0 never seen loading: no count
 		t.Fatalf("suffix: %q", got)
 	}
@@ -268,13 +269,13 @@ func TestPixelVoicesPowReadings(t *testing.T) {
 		{`{"v":1,"pxv":1}`, " px=0"},
 	} {
 		s = ChallengeSolve{HumanityScored: true, UA: linux, pxKeyOK: true}
-		s.observePixelVoicesPow(parseHumanityBody([]byte(c.body)), now)
+		s.observePixelVoices(parseHumanityBody([]byte(c.body)), now)
 		if got := s.PixelSuffix(); got != c.want {
 			t.Fatalf("%s: suffix %q, want %q", c.body, got, c.want)
 		}
 	}
 	s = ChallengeSolve{HumanityScored: true, UA: linux, pxKey: key, pxKeyOK: true}
-	s.observePixelVoicesPow(parseHumanityBody([]byte(`{"v":1,"pxv":1,"pxs":3}`)), now)
+	s.observePixelVoices(parseHumanityBody([]byte(`{"v":1,"pxv":1,"pxs":3}`)), now)
 	if got := s.PixelSuffix(); got != " px=1 px_end=pending" {
 		t.Fatalf("a recorded fetch the page still saw pending: %q", got)
 	}
@@ -285,7 +286,7 @@ func TestPixelVoicesPowReadings(t *testing.T) {
 	}
 	// No pxv (a page from before the release): no px; Linux: no voices_os.
 	s = ChallengeSolve{HumanityScored: true, UA: linux, pxKey: key, pxKeyOK: true}
-	s.observePixelVoicesPow(parseHumanityBody([]byte(`{"v":1,"vc":0,"vl":1}`)), now)
+	s.observePixelVoices(parseHumanityBody([]byte(`{"v":1,"vc":0,"vl":1}`)), now)
 	if got := s.PixelSuffix(); got != " voices=0" {
 		t.Fatalf("suffix: %q", got)
 	}
@@ -299,7 +300,7 @@ func TestPixelVoicesPowReadings(t *testing.T) {
 	s = ChallengeSolve{HumanityScored: true, UA: pixelTestUA, Diff: 16, SolveMS: 2048, IP: "198.51.100.7", pxKey: key, pxKeyOK: true}
 	sig := parseHumanityBody([]byte(`{"v":1,"ptr":0,"tch":0,"key":0,"pxv":1,"pxs":2,"vc":0,"vl":1}`))
 	s.sig = sig.sigFields()
-	s.observePixelVoicesPow(sig, now)
+	s.observePixelVoices(sig, now)
 	p := s.historyPayload()
 	for _, k := range []string{"px", "px_end", "voices", "voices_os", "pow_khs"} {
 		if _, ok := p[k]; ok {
@@ -495,8 +496,8 @@ func TestPixelReadings_WiringAndBounds(t *testing.T) {
 	t.Cleanup(challengePixels.reset)
 	mac := "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
 	s := ChallengeSolve{HumanityScored: true, UA: mac, Diff: 16, SolveMS: 4096, pxKeyOK: true}
-	s.observePixelVoicesPow(parseHumanityBody([]byte(`{"v":1,"pxv":1,"vc":0,"vl":1}`)), time.Now())
-	want := " px=0 voices=0 voices_os=mismatch pow_khs=16"
+	s.observePixelVoices(parseHumanityBody([]byte(`{"v":1,"pxv":1,"vc":0,"vl":1}`)), time.Now())
+	want := " px=0 voices=0 voices_os=mismatch"
 	if !strings.HasSuffix(s.CorpusSuffix(), want) || !strings.HasSuffix(s.RejectLine(), want) {
 		t.Fatalf("not on the lines:\n corpus %q\n reject %q", s.CorpusSuffix(), s.RejectLine())
 	}
@@ -546,14 +547,14 @@ func TestPixel_RestartGate(t *testing.T) {
 		{miss, pixelSince.Add(pixelUnknownTTL() + time.Second), "0", `{"v":1,"pxv":1,"pxs":2}`},
 	} {
 		s := ChallengeSolve{HumanityScored: true, UA: pixelTestUA, pxKey: c.k, pxClient: "c", pxKeyOK: true}
-		s.observePixelVoicesPow(parseHumanityBody([]byte(c.body)), c.at)
+		s.observePixelVoices(parseHumanityBody([]byte(c.body)), c.at)
 		if s.PX != c.want {
 			t.Fatalf("at %v %s: px=%q, want %q", c.at.Sub(pixelSince), c.body, s.PX, c.want)
 		}
 	}
 	var s ChallengeSolve
-	s.observePixelVoicesPow(nil, now)
-	if s.PX != "" || s.Voices != "" || s.PowKHS != "" {
+	s.observePixelVoices(nil, now)
+	if s.PX != "" || s.Voices != "" {
 		t.Fatalf("a nil sig: %+v", s)
 	}
 }
@@ -631,7 +632,7 @@ func TestServePixel_OwnRateLimit(t *testing.T) {
 	// Its verify, whose image failed (pxs=2): px absent, never a 0 the
 	// daemon caused.
 	vs := ChallengeSolve{HumanityScored: true, UA: pixelTestUA, pxKey: k, pxClient: ip, pxKeyOK: true}
-	vs.observePixelVoicesPow(parseHumanityBody([]byte(`{"v":1,"pxv":1,"pxs":2}`)), time.Now())
+	vs.observePixelVoices(parseHumanityBody([]byte(`{"v":1,"pxv":1,"pxs":2}`)), time.Now())
 	if got := vs.PixelSuffix(); got != " px_end=error" {
 		t.Fatalf("a refused pixel's verify: %q", got)
 	}
@@ -730,7 +731,7 @@ func TestPixel_RefusalCapCoversALateConfirm(t *testing.T) {
 	miss[0] = 9
 	for _, at := range []time.Duration{2*time.Minute - time.Second, defaultPowConfig().TTL + confirmTokenTTL - 2*time.Second} {
 		s := ChallengeSolve{HumanityScored: true, UA: pixelTestUA, pxKey: miss, pxClient: "c", pxKeyOK: true}
-		s.observePixelVoicesPow(parseHumanityBody([]byte(`{"v":1,"pxv":1,"pxs":2}`)), t0.Add(at))
+		s.observePixelVoices(parseHumanityBody([]byte(`{"v":1,"pxv":1,"pxs":2}`)), t0.Add(at))
 		if s.PX != "" {
 			t.Fatalf("at +%v: px=%q, want absent", at, s.PX)
 		}

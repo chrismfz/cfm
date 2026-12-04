@@ -521,3 +521,92 @@ func TestVerify_AskKeyOnlyNeedsTheClick(t *testing.T) {
 		t.Fatalf("ASK_KEY off: status %d, want 303", resp.StatusCode)
 	}
 }
+
+// tz_off and dev_nets_desk (2026-12-04): readings on the would_ask line that
+// ask only with their switches on; the weak shadow members ask nothing.
+func TestWouldAskTZAndDevNetsMembers(t *testing.T) {
+	ConfigureChallengeV2ConfirmAsk(true)
+	t.Cleanup(func() { ConfigureChallengeV2ConfirmAsk(false); ConfigureChallengeV2AskMembers(false, false) })
+	desk := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+	dmSig := (&humanitySignals{DM: fptr(32)}).sigFields()
+	ipad := "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+	phone := "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36"
+	for name, c := range map[string]struct {
+		s    ChallengeSolve
+		want string
+	}{
+		"tz mismatch":                   {ChallengeSolve{TZCC: "mismatch", UA: desk}, "tz_off"},
+		"tz utc":                        {ChallengeSolve{TZCC: "utc", UA: desk}, "tz_off"},
+		"tz near":                       {ChallengeSolve{TZCC: "near", UA: desk}, ""},
+		"tz mismatch phone":             {ChallengeSolve{TZCC: "mismatch", UA: phone}, ""},
+		"tz utc phone":                  {ChallengeSolve{TZCC: "utc", UA: phone}, "tz_off"},
+		"dev_nets 3 desktop":            {ChallengeSolve{DevNets: 3, DevNetsKnown: true, UA: desk, sig: dmSig, TLSFP: "c28caa00"}, "dev_nets_desk"},
+		"dev_nets 2 desktop":            {ChallengeSolve{DevNets: 2, DevNetsKnown: true, UA: desk, sig: dmSig}, ""},
+		"dev_nets cap":                  {ChallengeSolve{DevNets: 1, DevNetsCapped: true, DevNetsKnown: true, UA: desk, sig: dmSig, TLSFP: "c28caa00"}, "dev_nets_desk"},
+		"dev_nets 9 phone":              {ChallengeSolve{DevNets: 9, DevNetsKnown: true, UA: phone, sig: dmSig}, ""},
+		"dev_nets unknown":              {ChallengeSolve{DevNets: 9, UA: desk, sig: dmSig}, ""},
+		"dev_nets linux":                {ChallengeSolve{DevNets: 4, DevNetsKnown: true, UA: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36", sig: dmSig, TLSFP: "c28caa00"}, "dev_nets_desk"},
+		"dev_nets no tls fp (proxied)":  {ChallengeSolve{DevNets: 9, DevNetsKnown: true, UA: desk, sig: dmSig}, ""},
+		"dev_nets no dm":                {ChallengeSolve{DevNets: 9, DevNetsKnown: true, UA: desk}, ""},
+		"dev_nets iPad (Mac UA), no dm": {ChallengeSolve{DevNets: 9, DevNetsKnown: true, UA: ipad}, ""},
+	} {
+		s := c.s
+		s.Scope, s.HumanityScored = "web", true
+		s.observeWouldAsk(nil, true)
+		if s.WouldAsk != c.want {
+			t.Errorf("%s: would_ask %q, want %q", name, s.WouldAsk, c.want)
+		}
+	}
+	tz := ChallengeSolve{Scope: "web", WouldAsk: "tz_off", AskCtx: "farm"}
+	dn := ChallengeSolve{Scope: "web", WouldAsk: "dev_nets_desk", AskCtx: "auto"}
+	ConfigureChallengeV2AskMembers(false, false)
+	if confirmAskRequired(tz) || confirmAskRequired(dn) {
+		t.Fatal("switches off: asked")
+	}
+	ConfigureChallengeV2AskMembers(true, false)
+	if !confirmAskRequired(tz) || confirmAskRequired(dn) {
+		t.Fatal("ASK_TZ on: tz_off must ask, dev_nets_desk not")
+	}
+	ConfigureChallengeV2AskMembers(false, true)
+	if confirmAskRequired(tz) || !confirmAskRequired(dn) {
+		t.Fatal("ASK_DEVNETS on: dev_nets_desk must ask, tz_off not")
+	}
+}
+
+func TestWouldAskWeakShadow(t *testing.T) {
+	s := ChallengeSolve{Scope: "web", HumanityScored: true, PXEnd: "pending", Res: "1-0", LangHdr: "mismatch", UACH: "mismatch:150"}
+	s.observeWouldAsk(nil, true)
+	if s.WouldAskWeak != "px_fail+res_part+lang_hdr+ua_ch_lie" || s.WouldAsk != "" {
+		t.Fatalf("weak %q would_ask %q", s.WouldAskWeak, s.WouldAsk)
+	}
+	if !strings.HasSuffix(s.ShadowScoreSuffix(), " would_ask_weak=px_fail+res_part+lang_hdr+ua_ch_lie") {
+		t.Fatalf("suffix %q", s.ShadowScoreSuffix())
+	}
+	// An unknown '-' is not a sure miss; a load is not a pixel failure.
+	e := ChallengeSolve{Scope: "web", HumanityScored: true, UACH: "engine_lie"}
+	e.observeWouldAsk(nil, true)
+	if e.WouldAskWeak != "ua_ch_lie" {
+		t.Fatalf("engine_lie: %q", e.WouldAskWeak)
+	}
+	u := ChallengeSolve{Scope: "web", HumanityScored: true, PXEnd: "load", Res: "1--", UACH: "match"}
+	u.observeWouldAsk(nil, true)
+	if u.WouldAskWeak != "" {
+		t.Fatalf("unknowns fired: %q", u.WouldAskWeak)
+	}
+	u.resSureMissAny = true
+	u.observeWouldAsk(nil, true)
+	if u.WouldAskWeak != "res_part" {
+		t.Fatalf("sure miss: %q", u.WouldAskWeak)
+	}
+	// A later outcome that writes no would_ask (a reject) clears it too.
+	u.observeWouldAsk(nil, false)
+	if u.WouldAskWeak != "" {
+		t.Fatalf("not reset: %q", u.WouldAskWeak)
+	}
+	// A weak reading alone never asks.
+	ConfigureChallengeV2ConfirmAsk(true)
+	t.Cleanup(func() { ConfigureChallengeV2ConfirmAsk(false) })
+	if confirmAskRequired(ChallengeSolve{Scope: "web", WouldAskWeak: "px_fail+res_part", AskCtx: "farm"}) {
+		t.Fatal("weak members asked")
+	}
+}
