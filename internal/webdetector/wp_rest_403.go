@@ -178,7 +178,7 @@ func wpStripInstall(lp, marker string, allowIndex bool) (prefix, rest string, ok
 // own answer (WordPress's "-1"/"0", a plugin's wp_send_json_error JSON: 6 and
 // 110 bytes in the titan case). An origin WAF's block page is bigger (Apache's
 // default 403 is ~200 bytes, LiteSpeed's ~1.2 KB, Wordfence's ~7 KB), and an
-// EMPTY 403 there is a WAF's too (see isWPAjaxDenial).
+// EMPTY 403 there is a WAF's too: WordPress's own refusal is never empty.
 const wpAjaxAppDenialMaxBytes = 128
 
 // isWPAdminAjaxOrigin403 reports whether rec is a 403 the SITE's WordPress

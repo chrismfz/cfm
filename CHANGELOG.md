@@ -90,6 +90,21 @@ _Nothing yet._
 
   The challenge page no longer measures `cvw` or `raf`. A page cached
   before the upgrade may still send them, and the daemon ignores them.
+- **Abuse shadow: Signal O (`signal=origin_403_burst`) is gone, with its
+  knobs `ABUSE_SHADOW_ORIGIN403` and `ABUSE_SHADOW_ORIGIN403_PER_MIN`.** It
+  logged an IP sending a burst of POSTs that the site's own WAF answered 403,
+  and it never fired: no line in 29 days of `cfm.abuse_shadow.log` on earth
+  and qualityweb, none on orion. What it watched no longer happens: in 8 days
+  of edge logs on titan, earth, orion and speedhost, the origin answered no
+  POST with a 403 outside CFM's own paths, because the edge WAF refuses those
+  POSTs first (titan: 4 803 on admin-ajax.php, 5 582 on xmlrpc.php, 3 556 on
+  wp-login.php). The attack it was built for (CVE-2026-19632, TranslatePress)
+  is blocked by WAF_CVE rules 10018/10019/10020. It was log-only, so nothing
+  that blocks or challenges changes. The MCP `abuse_shadow` summary drops
+  `would_ban`, `origin_403_exempt_goodbot` and `top_origin_403`. An old
+  `/etc/cfm/detectors.conf` that still sets the two keys is harmless: the
+  daemon ignores a key nothing reads, without a warning, and the cfm-admin
+  editor saves it unchanged. Delete the lines when convenient.
 
 ### Changed
 - **ChallengeV2: the would_ask ask widened three ways, after the 24 h read.**

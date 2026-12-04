@@ -287,3 +287,16 @@ func TestPostSolveHighWaterIgnoresTheFuture(t *testing.T) {
 		t.Fatalf("completed early: %v", lines)
 	}
 }
+
+// isCFMOwnPath: CFM's own and cPanel's paths are never part of a visit.
+func TestIsCFMOwnPath(t *testing.T) {
+	for p, want := range map[string]bool{
+		"/__cfm_verify": true, "/__cfm_challenge": true, "/cfm-admin/": true,
+		"/cpanelwebcall/x": true, "/cpsess123/frontend": true,
+		"/": false, "/wp-admin/admin-ajax.php": false, "/cfm": false, "/shop/cpsess": false,
+	} {
+		if got := isCFMOwnPath(p); got != want {
+			t.Errorf("%s: %v, want %v", p, got, want)
+		}
+	}
+}

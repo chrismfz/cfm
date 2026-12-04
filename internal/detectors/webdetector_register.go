@@ -762,11 +762,9 @@ func init() {
 			AbuseShadowDCFracMinReq:  kvInt(kv, "ABUSE_SHADOW_DCFRAC_MIN_REQ", 0),
 			AbuseShadowDCFracMinIPs:  kvInt(kv, "ABUSE_SHADOW_DCFRAC_MIN_IPS", 0),
 
-			AbuseShadowOrigin403:       kvBool(kv, "ABUSE_SHADOW_ORIGIN403", true),
-			AbuseShadowOrigin403PerMin: kvInt(kv, "ABUSE_SHADOW_ORIGIN403_PER_MIN", 0),
-			AbuseShadowPostSolve:         kvBool(kv, "ABUSE_SHADOW_POST_SOLVE", true),
-			AbuseShadowCluster:           kvBool(kv, "ABUSE_SHADOW_CLUSTER", true),
-			AbuseShadowRefJoin:           kvBool(kv, "ABUSE_SHADOW_REF_JOIN", true),
+			AbuseShadowPostSolve: kvBool(kv, "ABUSE_SHADOW_POST_SOLVE", true),
+			AbuseShadowCluster:   kvBool(kv, "ABUSE_SHADOW_CLUSTER", true),
+			AbuseShadowRefJoin:   kvBool(kv, "ABUSE_SHADOW_REF_JOIN", true),
 
 			// Optional uniqIP-based vhost auto mode
 			ChallengeSuspiciousUniqIP:    kvBool(kv, "CHALLENGE_SUSPICIOUS_VHOST_UNIQIP", false),
