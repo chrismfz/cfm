@@ -2393,10 +2393,6 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
         e.emitChallengeScoreShadow(now)
     }
 
-    // ask_miss: one history row per would_ask ask left unclicked
-    // (challenge_ask_missed.go). Decides nothing.
-    e.emitAskMissed(now)
-
     // ---- Under-Attack Mode campaign fingerprinter (I2, shadow-only) ----
     // Maintains per-vhost baselines and logs candidate deny predicates for
     // vhosts under attack. Internally throttled to ~once per Window.

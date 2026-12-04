@@ -1,6 +1,7 @@
 package webdetector
 
 import (
+	"cfm/internal/firewall"
 	"net/http"
 	"strings"
 	"sync"
@@ -188,6 +189,14 @@ func TestVerify_ConfirmAskThenClickPasses(t *testing.T) {
 	wmu.Lock()
 	if len(withheld) != 1 || withheld[0].IP != ip || !withheld[0].ConfirmByAsk {
 		t.Fatalf("withheld stream: %d", len(withheld))
+	}
+	// ask_miss: the ledger keeps the ask's address, context and members
+	// (the challenge_ask_missed row's).
+	askClicks.mu.Lock()
+	ae := askClicks.hosts[host][firewall.CountKey(ip)]
+	askClicks.mu.Unlock()
+	if ae.ip != ip || ae.ctx != withheld[0].AskCtx || ae.members != withheld[0].WouldAsk || ae.ctx == "" || ae.members == "" {
+		t.Fatalf("ask_miss ledger entry: %+v (solve ctx %q would_ask %q)", ae, withheld[0].AskCtx, withheld[0].WouldAsk)
 	}
 	wmu.Unlock()
 	// re_solve: an ask is no clearance, so nothing is recorded for it.

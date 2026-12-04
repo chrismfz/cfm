@@ -1898,16 +1898,24 @@ burn-in and FP triage with no new plumbing and no logrotate change:
     - `challenge_ask_missed` (2026-12-04, `challenge_ask_missed.go`,
       detection_history, a measurement): one row per would_ask ask left
       unclicked once its latest confirm token expired (5 minutes after the
-      last ask), once per client (`firewall.CountKey`) and vhost per 30
+      last ask, plus a minute's grace), once per client (`firewall.CountKey`) and vhost per 30
       minutes, from the `ask_clk` ledger: `host`, `ip` (the first ask's
       address), payload `asked_at`, `v2_ask_ctx` and `v2_would_ask` (the
       ask's context and members, stripped for scoped callers with the rest
-      of the `v2_` family). Written at most 500 a pass, a pass every 30
-      seconds. Why: one unclicked ask says little (a reader who closed the
-      tab); the same address leaving asks unclicked on many vhosts and
-      nodes says more, and only the fleet sees that: cfm-web pages these
-      rows with the rest of the history for its IP Reputation ledger
-      (measure only). Decides nothing on the node.
+      of the `v2_` family). Written at most 100 a pass, a pass every 30
+      seconds, and at most 3 000 an hour (past it the misses are counted in
+      a `[challenge] ask_miss … not_written=` line, not written: a farm's
+      flood must not evict the rest of the history), from every engine
+      tick. A client asked again after its 30-minute window gets its row for the window that ended (kept, at
+      most 5 000, until the next pass), and a click on the latest ask's
+      token counts until that token expires, past the window too. It
+      inherits the `ask_clk` ledger's caps (2 048 clients per vhost, 50 000
+      in all): an ask a full ledger did not keep writes no row. Why: one
+      unclicked ask says little (a reader who closed the tab); the same
+      address leaving asks unclicked on many vhosts and nodes says more,
+      and only the fleet sees that: the rows are for cfm-web's IP
+      Reputation ledger (measure only), whose history ingest is to page
+      them next (master plan C5). Decides nothing on the node.
     - `v2_clk=` (2026-12-01, `challenge_v2_click.go`): how the confirm
       step's button was clicked, on a confirmed solve only (after
       `v2_confirm=` / `v2_confirm_shadow=`; payload `v2_clk`, withheld from scoped callers by the

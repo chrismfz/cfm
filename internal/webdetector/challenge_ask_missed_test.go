@@ -1,6 +1,8 @@
 package webdetector
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"time"
@@ -26,8 +28,11 @@ func TestAskMissed(t *testing.T) {
 	askClicks.noteAskWith("miss.gr", "192.0.2.1", "auto", "hw", t0.Add(4*time.Minute))
 
 	e.emitAskMissed(t0.Add(confirmTokenTTL + time.Minute)) // 6 min: the re-ask's token is live
+	if evs, _ := hs.QueryEvents("", "", "challenge_ask_missed", 10); len(evs) != 0 {
+		t.Fatalf("written while the re-ask's token lives: %d", len(evs))
+	}
 	resetAskMissForTest()
-	e.emitAskMissed(t0.Add(4*time.Minute + confirmTokenTTL + time.Second))
+	e.emitAskMissed(t0.Add(4*time.Minute + confirmTokenTTL + askMissGrace + time.Second))
 	resetAskMissForTest()
 	e.emitAskMissed(t0.Add(20 * time.Minute)) // never twice
 
@@ -53,11 +58,11 @@ func TestAskMissedThrottleAndCap(t *testing.T) {
 	for i := 0; i < askMissMaxPerPass+10; i++ {
 		askClicks.noteAsk("cap.gr", "10.0."+itoa(i/256)+"."+itoa(i%256), t0)
 	}
-	now := t0.Add(confirmTokenTTL)
+	now := t0.Add(confirmTokenTTL + askMissGrace)
 	if n := len(askClicks.drainMissed(now, askMissMaxPerPass)); n != askMissMaxPerPass {
 		t.Fatalf("first drain %d", n)
 	}
-	if n := len(askClicks.drainMissed(now, askMissMaxPerPass)); n != 10 {
+	if n := len(askClicks.drainMissed(now, askMissMaxPerPass+10)); n != 10 {
 		t.Fatalf("second drain %d", n)
 	}
 	hs, err := NewHistoryStore(filepath.Join(t.TempDir(), "history.sqlite"), 30, time.Hour, 0)
@@ -76,5 +81,109 @@ func TestAskMissedThrottleAndCap(t *testing.T) {
 	e.emitAskMissed(first.Add(askMissEvery))
 	if evs, _ := hs.QueryEvents("late.gr", "", "challenge_ask_missed", 5); len(evs) != 1 {
 		t.Fatalf("after the spacing: %d rows", len(evs))
+	}
+}
+
+// A client asked again and again past its window gets a row per window; a
+// click on a re-ask's token past the first ask's window is still a click.
+func TestAskMissedAcrossWindows(t *testing.T) {
+	askClicks.reset()
+	t.Cleanup(askClicks.reset)
+	t0 := time.Now()
+	rows := 0
+	for m := 0; m <= 120; m += 4 { // asked every 4 minutes for 2 hours, never clicked
+		at := t0.Add(time.Duration(m) * time.Minute)
+		askClicks.noteAskWith("farm.gr", "192.0.2.1", "farm", "hw", at)
+		rows += len(askClicks.drainMissed(at.Add(time.Second), askMissMaxPerPass))
+	}
+	rows += len(askClicks.drainMissed(t0.Add(130*time.Minute), askMissMaxPerPass))
+	if rows < 4 || rows > 5 { // one per 30-minute window
+		t.Fatalf("rows over 2 hours: %d", rows)
+	}
+
+	askClicks.reset()
+	askClicks.noteAskWith("late.gr", "192.0.2.2", "auto", "hs_add", t0)
+	askClicks.noteAskWith("late.gr", "192.0.2.2", "auto", "hs_add", t0.Add(27*time.Minute))
+	askClicks.noteClick("late.gr", "192.0.2.2", t0.Add(31*time.Minute)) // the re-ask's token is live
+	// A sweep in between keeps the entry while that token lives.
+	askClicks.mu.Lock()
+	askClicks.sweepLocked(t0.Add(31*time.Minute), true)
+	askClicks.mu.Unlock()
+	if got := askClicks.drainMissed(t0.Add(40*time.Minute), askMissMaxPerPass); len(got) != 0 {
+		t.Fatalf("a clicked client got a row: %+v", got)
+	}
+	// An unclicked one swept past its window still gets its row.
+	askClicks.noteAskWith("swept.gr", "192.0.2.3", "auto", "hw", t0)
+	askClicks.mu.Lock()
+	askClicks.sweepLocked(t0.Add(31*time.Minute), true)
+	askClicks.mu.Unlock()
+	if got := askClicks.drainMissed(t0.Add(32*time.Minute), askMissMaxPerPass); len(got) != 1 || got[0].host != "swept.gr" {
+		t.Fatalf("swept entry: %+v", got)
+	}
+}
+
+// The row as a scoped caller reads it: the ask's readings are the operator's
+// arm and go; the row, its address and asked_at stay. An admin keeps all.
+func TestAskMissedScopedRedaction(t *testing.T) {
+	askClicks.reset()
+	resetAskMissForTest()
+	t.Cleanup(func() { askClicks.reset(); resetAskMissForTest() })
+	hs, err := NewHistoryStore(filepath.Join(t.TempDir(), "history.sqlite"), 30, time.Hour, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hs.Close)
+	e := &Engine{history: hs}
+	t0 := time.Now()
+	askClicks.noteAskWith("shop.example.com", "192.0.2.1", "auto+dc", "hs_add", t0)
+	e.emitAskMissed(t0.Add(confirmTokenTTL + askMissGrace))
+	evs, err := hs.QueryEvents("", "", "challenge_ask_missed", 5)
+	if err != nil || len(evs) != 1 {
+		t.Fatalf("rows: %v %v", evs, err)
+	}
+	admin := []HistoryEvent{evs[0]}
+	redactScopedHistoryRows(httptest.NewRequest(http.MethodGet, "/x", nil).WithContext(adminCtx()), admin)
+	if admin[0].Payload["v2_ask_ctx"] != "auto+dc" || admin[0].Payload["v2_would_ask"] != "hs_add" {
+		t.Fatalf("admin lost the readings: %v", admin[0].Payload)
+	}
+	evs, _ = hs.QueryEvents("", "", "challenge_ask_missed", 5)
+	rows := []HistoryEvent{evs[0]}
+	redactScopedHistoryRows(httptest.NewRequest(http.MethodGet, "/x", nil).WithContext(scopedCtx("shop.example.com")), rows)
+	for k := range rows[0].Payload {
+		if len(k) >= 2 && k[:2] == "v2" {
+			t.Errorf("%s crossed the scoped boundary", k)
+		}
+	}
+	if _, ok := rows[0].Payload["asked_at"]; !ok || rows[0].IP != "192.0.2.1" {
+		t.Fatalf("scoped row: %+v", rows[0])
+	}
+}
+
+// Past the hour's budget the misses are counted, not written.
+func TestAskMissedHourBudget(t *testing.T) {
+	askClicks.reset()
+	resetAskMissForTest()
+	t.Cleanup(func() { askClicks.reset(); resetAskMissForTest() })
+	hs, err := NewHistoryStore(filepath.Join(t.TempDir(), "history.sqlite"), 30, time.Hour, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hs.Close)
+	e := &Engine{history: hs}
+	t0 := time.Now()
+	for i := 0; i < 20; i++ {
+		askClicks.noteAsk("budget.gr", "10.2.0."+itoa(i), t0)
+	}
+	now := t0.Add(confirmTokenTTL + askMissGrace)
+	askMissMu.Lock()
+	askMissHour, askMissWritten = now.Unix()/3600, askMissHourBudget-5
+	askMissMu.Unlock()
+	e.emitAskMissed(now)
+	if evs, _ := hs.QueryEvents("budget.gr", "", "challenge_ask_missed", 50); len(evs) != 5 {
+		t.Fatalf("rows under the budget: %d", len(evs))
+	}
+	// The rest were drained (counted), not kept for later.
+	if n := len(askClicks.drainMissed(now, askMissMaxPerPass)); n != 0 {
+		t.Fatalf("left in the ledger: %d", n)
 	}
 }
