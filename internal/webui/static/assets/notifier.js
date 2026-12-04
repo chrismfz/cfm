@@ -956,18 +956,39 @@
     const s = computeSummary();
     byId('notifierSaveChannelsSummary').textContent = `Channels added: ${s.channels_added.join(', ') || 'none'}\nChannels removed: ${s.channels_removed.join(', ') || 'none'}\nDetectors added: ${s.detectors_added.join(', ') || 'none'}\nDetectors removed: ${s.detectors_removed.join(', ') || 'none'}`;
     byId('notifierSaveDiffPreview').textContent = 'Loading diff...';
+    if (byId('notifierSaveError')) byId('notifierSaveError').style.display = 'none';
     byId('notifierSaveModal').style.display = 'flex';
     byId('notifierSaveDiffPreview').textContent = await previewDiff();
   }
 
+  // An error is shown inside the save dialog (the page's status line is
+  // behind it). The file is saved once the PUT answers: the page takes the
+  // draft as current then, so a reload that fails afterwards does not leave a
+  // saved draft looking unsaved.
   async function saveDraft() {
     const reload_after_save = byId('notifierSaveReload')?.checked !== false;
-    // The save always takes a backup (the server does, there is no switch).
-    await request('/cfm-admin/api/v1/notifier/config', { method: 'PUT', body: JSON.stringify({ config: state.draftConfig }) });
-    if (reload_after_save) await request('/cfm-admin/api/v1/notifier/reload', { method: 'POST', body: '{}' });
+    const errBox = byId('notifierSaveError');
+    const fail = (msg) => { if (errBox) { errBox.textContent = msg; errBox.style.display = 'block'; } else showStatus(msg, false); };
+    if (errBox) errBox.style.display = 'none';
+    try {
+      // The save always takes a backup (the server does, there is no switch).
+      await request('/cfm-admin/api/v1/notifier/config', { method: 'PUT', body: JSON.stringify({ config: state.draftConfig }) });
+    } catch (e) {
+      fail(`Not saved: ${e.message}`);
+      return;
+    }
     state.currentConfig = normalizeConfig(state.draftConfig);
-    byId('notifierSaveModal').style.display = 'none';
     syncDirty();
+    if (reload_after_save) {
+      try {
+        await request('/cfm-admin/api/v1/notifier/reload', { method: 'POST', body: '{}' });
+      } catch (e) {
+        fail(`Saved, but the notifier did not reload: ${e.message}`);
+        pushRecentAction('save config', 'saved, reload failed', false);
+        return;
+      }
+    }
+    byId('notifierSaveModal').style.display = 'none';
     showTabStatus('overview', reload_after_save ? 'Saved config and reloaded notifier.' : 'Saved config. The notifier still runs the previous one until a reload.');
     pushRecentAction('save config', reload_after_save ? 'saved + reload requested' : 'saved', true);
     if (reload_after_save) await refreshRuntimeStatus();

@@ -10,10 +10,15 @@ import (
 type KeyType string
 
 const (
-	KeyInt      KeyType = "int"
-	KeyDuration KeyType = "duration"
-	KeyBool     KeyType = "bool"
-	KeyFloat    KeyType = "float"
+	KeyInt KeyType = "int"
+	// KeyDuration must be positive. KeyDurationOrOff also takes 0: a reader
+	// whose own built-in default is 0 uses it for "off" (OPENRESTY_OK_IP_TTL).
+	// For the others a 0 was always refused on save, and stays refused: a
+	// zero WINDOW or TIMEOUT quietly stops a detector.
+	KeyDuration      KeyType = "duration"
+	KeyDurationOrOff KeyType = "duration0"
+	KeyBool          KeyType = "bool"
+	KeyFloat         KeyType = "float"
 )
 
 // TypeOf reports how the daemon reads key (any section), from KeyTypes: the
@@ -34,10 +39,11 @@ func TypeOf(key string) (KeyType, bool) {
 
 // CheckTyped reports whether the reader of key would take raw, or fall back
 // to its built-in default without a word (which is what a save must refuse).
-// A negative duration is refused too.
+// Refused as well, though a reader would take them: a negative number or
+// duration, and a 0 for a duration whose reader does not default to 0.
 // An empty value and a key with no type pass. The value is cleaned as the
 // readers clean it (CleanScalar), and a duration uses their grammar
-// (ParseCfgDuration: "0", "90s", "7d").
+// (ParseCfgDuration: "90s", "7d").
 func CheckTyped(key, raw string) error {
 	t, ok := TypeOf(key)
 	if !ok {
@@ -56,8 +62,10 @@ func CheckValue(t KeyType, raw string) error {
 	}
 	switch t {
 	case KeyInt:
-		if _, err := strconv.Atoi(v); err != nil {
-			return fmt.Errorf("expected a whole number, e.g. 8")
+		// No int key means anything by a negative, and some are sizes
+		// (SAMPLE_LIMIT is a slice capacity: a negative one panics).
+		if n, err := strconv.Atoi(v); err != nil || n < 0 {
+			return fmt.Errorf("expected a whole number, 0 or more, e.g. 8")
 		}
 	case KeyFloat:
 		if _, err := strconv.ParseFloat(v, 64); err != nil {
@@ -70,10 +78,12 @@ func CheckValue(t KeyType, raw string) error {
 			return fmt.Errorf("expected one of 1, 0, yes, no, true, false, on, off")
 		}
 	case KeyDuration:
-		// The reader would take a negative one; no key means anything by it,
-		// and a negative interval is the kind of value that stops a ticker.
+		if d, err := ParseCfgDuration(v); err != nil || d <= 0 {
+			return fmt.Errorf("expected a duration above 0, e.g. 30s, 10m, 1h30m, 7d")
+		}
+	case KeyDurationOrOff:
 		if d, err := ParseCfgDuration(v); err != nil || d < 0 {
-			return fmt.Errorf("expected a duration, e.g. 30s, 10m, 1h30m, 7d (or 0)")
+			return fmt.Errorf("expected a duration, e.g. 30s, 10m, 1h30m, 7d, or 0 for off")
 		}
 	}
 	return nil

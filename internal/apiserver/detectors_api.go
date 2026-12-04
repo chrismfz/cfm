@@ -236,11 +236,15 @@ func validateDetectorDraft(c detectorscfg.AdminConfig) []detectorValidationError
 			// reference detectors.conf could not be saved unchanged.
 			return
 		}
-		normalized := strings.ToLower(strings.Trim(strings.TrimSpace(raw), `"`))
+		// Read the value as the daemon's readers do (an inline comment and
+		// either kind of quote dropped): `ENABLED = 1 ; mail node` is on.
+		normalized := strings.ToLower(detconf.CleanScalar(raw))
 		if normalized == "" {
-			// SEND_TO_BLOCKLIST is optional; an empty value means "unset"
-			// (destination defers to SEND_TO_API / the global blocklist).
-			if upperKey == "SEND_TO_BLOCKLIST" {
+			// Only BLOCK must say something (an empty ENABLED is refused by the
+			// caller). Every other key here reads an empty value as unset: the
+			// bools take their built-in default, SEND_TO_BLOCKLIST defers to
+			// SEND_TO_API / the global blocklist.
+			if upperKey != "BLOCK" {
 				return
 			}
 			push(path, "empty value for required enum key", "required", "one of the allowed enum values")

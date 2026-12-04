@@ -84,7 +84,18 @@ func scanReaderKeyTypes(t *testing.T) map[string]detconf.KeyType {
 				t.Fatalf("%s: %v", fset.Position(lit.Pos()), err)
 			}
 			key = strings.ToUpper(key)
-			if prev, dup := out[key]; dup && prev != typ {
+			// A duration whose reader defaults to a literal 0 uses 0 for "off".
+			if typ == detconf.KeyDuration && len(call.Args) >= 3 {
+				if def, ok := call.Args[2].(*ast.BasicLit); ok && def.Value == "0" {
+					typ = detconf.KeyDurationOrOff
+				}
+			}
+			if prev, dup := out[key]; dup && sameDurationKind(prev, typ) {
+				// read in two sections, one of them with a 0 default: 0 passes
+				if prev == detconf.KeyDurationOrOff {
+					typ = prev
+				}
+			} else if dup && prev != typ {
 				t.Errorf("%s: %s is read as %s here and as %s elsewhere; the key table is per key, so one key needs one type", fset.Position(call.Pos()), key, typ, prev)
 			}
 			out[key] = typ
@@ -99,6 +110,11 @@ func scanReaderKeyTypes(t *testing.T) map[string]detconf.KeyType {
 	return out
 }
 
+func sameDurationKind(a, b detconf.KeyType) bool {
+	isDur := func(t detconf.KeyType) bool { return t == detconf.KeyDuration || t == detconf.KeyDurationOrOff }
+	return isDur(a) && isDur(b)
+}
+
 func renderKeyTypes(m map[string]detconf.KeyType) []byte {
 	keys := make([]string, 0, len(m))
 	for k := range m {
@@ -106,7 +122,7 @@ func renderKeyTypes(m map[string]detconf.KeyType) []byte {
 	}
 	sort.Strings(keys)
 	names := map[detconf.KeyType]string{
-		detconf.KeyInt: "KeyInt", detconf.KeyDuration: "KeyDuration",
+		detconf.KeyInt: "KeyInt", detconf.KeyDuration: "KeyDuration", detconf.KeyDurationOrOff: "KeyDurationOrOff",
 		detconf.KeyBool: "KeyBool", detconf.KeyFloat: "KeyFloat",
 	}
 	var b bytes.Buffer

@@ -40,6 +40,12 @@ func TestCheckTyped_UnknownAndEmptyPass(t *testing.T) {
 	if err := CheckTyped("kill_window", "  "); err != nil {
 		t.Errorf("an empty value keeps the reader's default and must pass: %v", err)
 	}
+	if err := CheckTyped("OPENRESTY_OK_IP_TTL", "0"); err != nil {
+		t.Errorf("its reader defaults to 0 (off), so 0 must pass: %v", err)
+	}
+	if err := CheckTyped("KILL_WINDOW", "0"); err == nil {
+		t.Error("KILL_WINDOW = 0 must be refused")
+	}
 	if err := CheckTyped("kill_per_db_per_window", "10m"); err == nil {
 		t.Error("KILL_PER_DB_PER_WINDOW is an int; 10m must be refused")
 	}

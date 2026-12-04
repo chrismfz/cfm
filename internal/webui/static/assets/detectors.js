@@ -1,4 +1,4 @@
-import { lookupDetectorKeySchema, normalizeSchemaValue, setDetectorKeyTypes, cleanScalar, isCfgDuration, typedValueError } from './detector-key-schema.js';
+import { lookupDetectorKeySchema, normalizeSchemaValue, setDetectorKeyTypes, cleanScalar, isCfgDuration, schemaValueError } from './detector-key-schema.js';
 import { runtimeBadge } from './runtime-badge.js';
 import { coverageBadge, coverageSummaryItems, unitStateText } from './detector-coverage.js';
 
@@ -434,7 +434,7 @@ function collectLocalValidation(){
   for(const [k,v] of Object.entries(state.draft.global||{})){
     const schema = lookupDetectorKeySchema(k);
     const trimmed = String(v||'').trim();
-    const typedErr = typedValueError(schema?.type, v);
+    const typedErr = schemaValueError(schema, v);
     if(typedErr){
       errs.push({ path:`global.${k}`, message:`invalid ${schema.type} value`, expected:typedErr });
       push(null, `global.${k}: ${typedErr}`);
@@ -453,7 +453,7 @@ function collectLocalValidation(){
     for(const [k,v] of Object.entries(sec.keys||{})){
       const schema = lookupDetectorKeySchema(k);
       const trimmed = String(v||'').trim();
-      const typedErr = typedValueError(schema?.type, v);
+      const typedErr = schemaValueError(schema, v);
       if(typedErr){
         errs.push({ path:`${sec.name}.${k}`, message:`invalid ${schema.type} value`, expected:typedErr });
         push(sectionName, `${k}: ${typedErr}`);
@@ -521,11 +521,15 @@ function buildTypedControl(key, value, onChange){
   const keyLabel = riskHelp ? `${key} <span title="${safeText(riskHelp)}" class="warn-text" style="cursor:help;font-weight:700">ⓘ</span>` : key;
   const help = schema.help ? `<div class="muted" style="font-size:11px">${schema.help}${schema.examples?.length?` Example: ${schema.examples.join(', ')}`:''}</div>` : '';
   if(schema.type === 'bool'){
-    wrap.innerHTML = `<label class="muted">${keyLabel}</label><select class="input input-wide"><option value="1">true (1)</option><option value="0">false (0)</option></select>${help}`;
+    // An empty or unreadable value is not "false": the daemon uses its
+    // built-in default for it, which may be on. Show it as what it is.
+    const low = cleanScalar(raw).toLowerCase();
+    const known = ['1','yes','true','on'].includes(low) ? '1' : ['0','no','false','off'].includes(low) ? '0' : '';
+    const unsetLabel = low === '' ? 'not set (built-in default)' : `unreadable: ${low} (built-in default)`;
+    wrap.innerHTML = `<label class="muted">${keyLabel}</label><select class="input input-wide">${known === '' ? `<option value="">${safeText(unsetLabel)}</option>` : ''}<option value="1">on (1)</option><option value="0">off (0)</option></select>${help}`;
     const sel = wrap.querySelector('select');
-    const low = normalized.toLowerCase();
-    sel.value = ['1','yes','true','on'].includes(low) ? '1' : '0';
-    sel.addEventListener('change',(e)=>onChange(e.target.value));
+    sel.value = known;
+    sel.addEventListener('change',(e)=>{ if(e.target.value !== '') onChange(e.target.value); });
     return wrap;
   }
   if(schema.allowed?.length){
@@ -604,8 +608,8 @@ function buildTypedControl(key, value, onChange){
     ta.addEventListener('input',(e)=>{ renderInline(e.target.value); onChange(e.target.value); });
     return wrap;
   }
-  // A number input cannot hold an inline comment (`8 ; note`), which the file may carry.
-  const inputType = schema.type === 'int' && /^[-+]?\d*$/.test(raw.trim()) ? 'number' : 'text';
+  // A number input shows nothing for `8 ; note`, `"8"` or `+8`, which the file may carry.
+  const inputType = schema.type === 'int' && /^\d*$/.test(raw.trim()) ? 'number' : 'text';
   wrap.innerHTML = `<label class="muted">${keyLabel}</label><input type="${inputType}" class="input input-wide" value="${raw.replaceAll('"','&quot;')}">${help}`;
   wrap.querySelector('input').addEventListener('input',(e)=>onChange(e.target.value));
   return wrap;

@@ -206,6 +206,9 @@ func TestValidateDetectorDraftTypesFollowTheReaders(t *testing.T) {
 		{"ssh", "EVERY", `"7d"`},
 		{"mysql_governor", "SLEEP_REAPER", "yes"},
 		{"ssh", "SOME_FUTURE_WINDOW", "anything"}, // no typed reader: not checked
+		{"ssh", "ENABLED", "1 ; mail node"},       // read as the daemon reads it
+		{"ssh", "PTR", ""},                        // empty = the reader's default
+		{"webdetector", "CHALLENGE_IP_UNIQPATHS_TTL", "0"},
 	}
 	for _, g := range good {
 		if errs := validateDetectorDraft(mk(g[0], g[1], g[2])); len(errs) != 0 {
@@ -217,6 +220,9 @@ func TestValidateDetectorDraftTypesFollowTheReaders(t *testing.T) {
 		{"mysql_governor", "KILL_WINDOW", "8 apples", "invalid_duration"},
 		{"mysql_governor", "SLEEP_REAPER", "maybe", "invalid_bool"},
 		{"mysql_governor", "CONN_WARN_PCT", "seventy", "invalid_int"},
+		{"exim_queues", "SAMPLE_LIMIT", "-1", "invalid_int"}, // a slice capacity: a negative one panics the detector
+		{"ssh", "WINDOW", "0", "invalid_duration"},           // only a reader that defaults to 0 takes 0
+		{"ssh", "EVERY", "-2s", "invalid_duration"},
 	}
 	for _, b := range bad {
 		errs := validateDetectorDraft(mk(b[0], b[1], b[2]))
@@ -260,7 +266,7 @@ func TestDetectorsCatalogCarriesKeyTypes(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if out.KeyTypes["KILL_PER_DB_PER_WINDOW"] != "int" || out.KeyTypes["KILL_WINDOW"] != "duration" {
+	if out.KeyTypes["KILL_PER_DB_PER_WINDOW"] != "int" || out.KeyTypes["KILL_WINDOW"] != "duration" || out.KeyTypes["OPENRESTY_OK_IP_TTL"] != "duration0" {
 		t.Fatalf("key_types = %v", out.KeyTypes)
 	}
 }

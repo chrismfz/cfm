@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { lookupDetectorKeySchema, setDetectorKeyTypes, typedValueError, cleanScalar } from './detector-key-schema.js';
+import { detectorKeySchema, lookupDetectorKeySchema, schemaValueError, setDetectorKeyTypes, typedValueError, cleanScalar } from './detector-key-schema.js';
 
 test('typedValueError agrees with the daemon readers (shared fixture with Go detconf.CheckValue)', () => {
   const path = fileURLToPath(new URL('../../../../scripts/tests/fixtures/detector_typed_values.txt', import.meta.url));
@@ -35,13 +35,36 @@ test('a key type comes from the server table, never from the key name', () => {
   setDetectorKeyTypes({});
 });
 
-test('the server type wins over a hand-written entry, which keeps its help', () => {
-  setDetectorKeyTypes({ SAMPLE_LIMIT: 'duration' });
+test('a hand-written entry gives the words, the server gives the type', () => {
+  assert.equal(lookupDetectorKeySchema('SAMPLE_LIMIT').type, undefined);
+  setDetectorKeyTypes({ SAMPLE_LIMIT: 'int', ENABLED: 'bool' });
   const s = lookupDetectorKeySchema('SAMPLE_LIMIT');
-  assert.equal(s.type, 'duration');
+  assert.equal(s.type, 'int');
   assert.match(s.help, /sample lines/);
+  const en = lookupDetectorKeySchema('ENABLED');
+  assert.equal(en.type, 'bool');
+  assert.equal(en.required, true);
   setDetectorKeyTypes({});
-  assert.equal(lookupDetectorKeySchema('SAMPLE_LIMIT').type, 'int');
+});
+
+// A second copy of a key's type on the page is how the page and the API came
+// to disagree. SLOW_FAIL_BLOCK is the one key with a page-only type (exim
+// reads it with its own Atoi loop, so it is not in the server table).
+test('no hand-written entry carries an int / duration / bool / float type', () => {
+  for (const [key, entry] of Object.entries(detectorKeySchema)) {
+    if (key === 'SLOW_FAIL_BLOCK') continue;
+    assert.ok(!['int', 'duration', 'bool', 'float'].includes(entry.type), `${key} has type ${entry.type}: take it from the server table`);
+  }
+});
+
+test('0 passes only for a duration whose reader defaults to 0', () => {
+  setDetectorKeyTypes({ KILL_WINDOW: 'duration', OPENRESTY_OK_IP_TTL: 'duration0' });
+  assert.notEqual(schemaValueError(lookupDetectorKeySchema('KILL_WINDOW'), '0'), '');
+  assert.equal(schemaValueError(lookupDetectorKeySchema('KILL_WINDOW'), '10m'), '');
+  assert.equal(schemaValueError(lookupDetectorKeySchema('OPENRESTY_OK_IP_TTL'), '0'), '');
+  assert.equal(schemaValueError(lookupDetectorKeySchema('OPENRESTY_OK_IP_TTL'), '45m'), '');
+  assert.equal(schemaValueError(null, 'anything'), '');
+  setDetectorKeyTypes({});
 });
 
 test('MODE has no fixed list of values (they differ per detector)', () => {

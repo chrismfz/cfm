@@ -474,6 +474,9 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
   ("contains WINDOW = duration") and refused `KILL_PER_DB_PER_WINDOW = 8`.
   A key with no typed reader is never refused on format, and the page's value
   check mirrors Go's (`scripts/tests/fixtures/detector_typed_values.txt`).
+  A 0 passes only for a duration whose reader's own default is a literal 0
+  (`duration0`, 0 = off); a negative int or duration never does
+  (`SAMPLE_LIMIT = -1` is a negative slice capacity in exim_queues).
 
 ---
 

@@ -449,9 +449,9 @@ func TestNotifierValidateEndpointReturnsStructuredErrors(t *testing.T) {
 
 	body := map[string]any{
 		"channels": []map[string]any{
-			{"id": "ops", "type": "smtp", "host": "", "from": "", "to": []string{}},
+			{"id": "ops", "type": "smtp", "enabled": true, "host": "", "from": "", "to": []string{}},
 			{"id": "ops", "type": "pagerduty"},
-			{"id": "slack-main", "type": "slack", "webhook_url": ""},
+			{"id": "slack-main", "type": "slack", "enabled": true, "webhook_url": ""},
 		},
 		"detectors": map[string]any{
 			"CLAM/INFECTED": map[string]any{
@@ -824,5 +824,24 @@ func TestNotifierSaveRefusesAnUnparsableCooldown(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "notify.conf")); err == nil {
 		t.Fatal("the refused config was written")
+	}
+}
+
+// The draft checks gate the save, so they must not refuse a file the notifier
+// runs: it skips a disabled channel (a half-filled one is a draft), and runs
+// /usr/sbin/sendmail for a sendmail channel without a path.
+func TestNotifierDraftChecksAskOnlyWhatTheRuntimeNeeds(t *testing.T) {
+	cfg := notify.AdminConfig{Channels: []notify.AdminChannelConfig{
+		{ID: "mail", Type: "sendmail", Enabled: true, To: []string{"ops@example.org"}},
+		{ID: "later-slack", Type: "slack", Enabled: false},
+		{ID: "later-smtp", Type: "smtp", Enabled: false},
+	}}
+	if errs := validateNotifierDraft(cfg); len(errs) != 0 {
+		t.Fatalf("refused a config the notifier runs: %+v", errs)
+	}
+	cfg.Channels[1].Enabled = true
+	errs := validateNotifierDraft(cfg)
+	if len(errs) != 1 || errs[0].Path != "channels[1].webhook_url" {
+		t.Fatalf("an enabled slack channel needs its webhook_url: %+v", errs)
 	}
 }

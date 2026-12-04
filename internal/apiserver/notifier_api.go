@@ -321,25 +321,25 @@ func validateNotifierDraft(c notify.AdminConfig) []notifierValidationError {
 		channelExists[idKey] = struct{}{}
 
 		typ := strings.ToLower(strings.TrimSpace(ch.Type))
+		// These checks gate the save, so they ask only for what the notifier
+		// itself needs: a disabled channel is skipped by it (a half-filled one
+		// is a draft, not an error), and a sendmail channel without a path
+		// runs /usr/sbin/sendmail.
+		need := func(field, value string) {
+			if ch.Enabled && strings.TrimSpace(value) == "" {
+				pushErr(base+"."+field, typ+" "+field+" is required", "required")
+			}
+		}
 		switch typ {
 		case "sendmail":
-			if strings.TrimSpace(ch.Path) == "" {
-				pushErr(base+".path", "sendmail path is required", "required")
-			}
 		case "smtp":
-			if strings.TrimSpace(ch.Host) == "" {
-				pushErr(base+".host", "smtp host is required", "required")
-			}
-			if strings.TrimSpace(ch.From) == "" {
-				pushErr(base+".from", "smtp from is required", "required")
-			}
-			if len(ch.To) == 0 {
+			need("host", ch.Host)
+			need("from", ch.From)
+			if ch.Enabled && len(ch.To) == 0 {
 				pushErr(base+".to", "smtp to is required", "required")
 			}
 		case "slack", "slack_webhook":
-			if strings.TrimSpace(ch.WebhookURL) == "" {
-				pushErr(base+".webhook_url", "slack webhook_url is required", "required")
-			}
+			need("webhook_url", ch.WebhookURL)
 		default:
 			pushErr(base+".type", "unsupported channel type", "unsupported_type")
 		}

@@ -1,10 +1,12 @@
 # One value per line: <type> <ok|bad> <value, verbatim to the end of the line>
 # Run by Go (internal/detconf, CheckValue) and by the cfm-admin page
 # (detector-key-schema.test.js, typedValueError): what the daemon's typed
-# reader takes, and what it would drop for its default.
+# reader takes, and what it would drop for its default. Also refused: a
+# negative number or duration, and a 0 for a plain "duration" (only a
+# "duration0" key, whose reader defaults to 0, takes it as "off").
 int ok 8
 int ok 0
-int ok -1
+int bad -1
 int ok +5
 int ok "20"
 int ok 8 ; kills per window
@@ -38,8 +40,15 @@ duration ok 1h30m
 duration ok 7d
 duration ok 1d12h
 duration ok 1.5d
-duration ok 0
-duration ok 0s
+duration bad 0
+duration bad 0s
+duration0 ok 0
+duration0 ok 0s
+duration0 ok 45m
+duration0 ok 7d
+duration0 bad -5m
+duration0 bad 8 apples
+duration0 bad 30
 duration ok 500ms
 duration ok "20s"
 duration ok 20s ; poll

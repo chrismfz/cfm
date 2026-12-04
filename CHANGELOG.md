@@ -27,8 +27,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   passed, `default_cooldown = banana` was written and the notifier silently
   used its default) and the diff in the save dialog showed the whole file
   being removed. The save itself now runs the same checks and names the first
-  failing field. The "create backup" checkbox is gone: a backup was, and is,
-  taken on every save.
+  failing field, inside the save dialog. It does not ask for more than the
+  notifier needs: a disabled channel may be half-filled, and a sendmail
+  channel needs no `path`. The "create backup" checkbox is gone: a backup
+  was, and is, taken on every save.
 - **cfm-admin Detectors: saving no longer refuses values the daemon reads
   fine.** The page and the API both guessed a key's type from its name
   (contains `WINDOW` / `TTL` / `BLOCK` = duration, `MAX` / `LIMIT` /
@@ -42,7 +44,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   generated from the daemon's own readers, used by both; a key that is not in
   it is never refused on format. A value the reader would silently drop for
   its default (`CONN_WARN_PCT = seventy`, `SLEEP_REAPER = maybe`) is now
-  refused for every typed key, not just a handful.
+  refused for every typed key, not just a handful, and so is a negative
+  number or duration. A duration of `0` passes only where the daemon reads 0
+  as "off" (its own default is 0). An on/off key with no value shows as "not
+  set (built-in default)" instead of "false".
 - **WAF rule 201 (`WAF_BAD_UA`) no longer challenges payment webhooks that
   post JSON.** A POST / PUT / PATCH with a JSON body (`application/json` or a
   `+json` type) to a named vhost, and a WordPress `?rest_route=` call on `/`
