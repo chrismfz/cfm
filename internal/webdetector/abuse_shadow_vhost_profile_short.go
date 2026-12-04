@@ -85,6 +85,23 @@ type vhostShort struct {
 	originSec                            float64
 	upstream                             bool
 	spanSec                              float64
+	// keys memoises firewall.CountKey per address for one render: noasset,
+	// oneshot and clients read the same addresses, and CountKey on a cold
+	// IPv6 guard cache can read nft.
+	keys map[string]string
+}
+
+// countKey is firewall.CountKey, once per address per render.
+func (v *vhostShort) countKey(ip string) string {
+	if k, ok := v.keys[ip]; ok {
+		return k
+	}
+	if v.keys == nil {
+		v.keys = make(map[string]string, len(v.ips))
+	}
+	k := firewall.CountKey(ip)
+	v.keys[ip] = k
+	return k
 }
 
 // vhostProfileShorts sums the short window of each host.
@@ -292,11 +309,17 @@ func (e *Engine) vhostProfileShortRender(v *vhostShort, originNH string) (string
 	r.noassetPct, r.noassetN = v.noassetCounts()
 	r.oneshotPct, r.oneshotN = v.oneshotCounts()
 	r.ips, r.botIPs, r.botCapped = len(v.ips), len(v.botIPs), v.botIPsCapped
+	r.clients = v.browserClients()
 	// ips_botua: addresses with a bot UA / all addresses ("+": a bucket hit
 	// its cap, a lower bound).
 	botua := strconv.Itoa(r.botIPs)
 	if r.botCapped {
 		botua += "+"
+	}
+	// clients: "+" when the bot-UA set was capped (an upper bound then).
+	clients := strconv.Itoa(r.clients)
+	if r.botCapped {
+		clients += "+"
 	}
 	oneshot := "-"
 	if r.oneshotPct >= 0 {
@@ -314,6 +337,7 @@ func (e *Engine) vhostProfileShortRender(v *vhostShort, originNH string) (string
 		" origin_s=" + v.originS() +
 		" origin_nh=" + originNH +
 		" ips_botua=" + botua + "/" + strconv.Itoa(r.ips) +
+		" clients=" + clients +
 		" oneshot=" + oneshot +
 		" contra=" + vhostContra(r), r
 }
@@ -344,10 +368,10 @@ func (v *vhostShort) noassetCounts() (pct, n int) {
 	}
 	dyn, st := map[string]int{}, map[string]int{}
 	for ip, d := range v.ipsDyn {
-		dyn[firewall.CountKey(ip)] += d
+		dyn[v.countKey(ip)] += d
 	}
 	for ip, n := range v.ipsStatic {
-		st[firewall.CountKey(ip)] += n
+		st[v.countKey(ip)] += n
 	}
 	none := 0
 	for k, d := range dyn {
@@ -379,10 +403,10 @@ func (v *vhostShort) oneshotCounts() (pct, n int) {
 	}
 	dyn, st := map[string]int{}, map[string]int{}
 	for ip, d := range v.ipsDyn {
-		dyn[firewall.CountKey(ip)] += d
+		dyn[v.countKey(ip)] += d
 	}
 	for ip, x := range v.ipsStatic {
-		st[firewall.CountKey(ip)] += x
+		st[v.countKey(ip)] += x
 	}
 	one := 0
 	for k, d := range dyn {
@@ -430,4 +454,21 @@ func vhostProfileOriginNH(now time.Time, host string) string {
 		return "-"
 	}
 	return strconv.Itoa(int(nh*100/total + 0.5))
+}
+
+// browserClients counts the clients (firewall.CountKey: an IPv6 client is
+// its /64) among the addresses that sent no bot UA: the contradiction rule's
+// size gate. Counted per address, a direct IPv6 client rotating inside its
+// /64 would pass it alone (CLAUDE.md §5 "A per-client key"). When a bucket's
+// bot-UA set hit its cap (botIPsCapped) the bot addresses past it count here
+// as browsers: an upper bound, which contra refuses to size on.
+func (v *vhostShort) browserClients() int {
+	seen := make(map[string]struct{}, len(v.ips))
+	for ip := range v.ips {
+		if _, bot := v.botIPs[ip]; bot {
+			continue
+		}
+		seen[v.countKey(ip)] = struct{}{}
+	}
+	return len(seen)
 }

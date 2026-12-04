@@ -135,9 +135,13 @@ All lines are in `cfm.challenges.log` under `[challenge][vhost]`, gated on
 - `rearm_gap`, `streak`, `would_hold`: P4's backoff, where the hold doubles
   per re-arm within 60 minutes of the last lift, capped at 4 h.
 - The vhost's short-window readings, as on `signal=vhost_profile`, including
-  three new fields:
+  four new fields:
   - `ips_botua=<bot>/<all>`: addresses that sent a bot UA (P3), with a `+`
     suffix when a bucket hit its cap.
+  - `clients=<n>`: the addresses with no bot UA, counted as clients
+    (`firewall.CountKey`: an IPv6 client is its /64). `contra`'s size gate.
+    A `+` suffix: a bucket's bot-UA set hit its cap, so bot addresses past
+    it count here (an upper bound), and `contra` reads `-`.
   - `oneshot=<pct>/<n>`: the share of clients with exactly one dynamic
     request and no static asset.
   - `contra=`: the P1 rule, see §5.
@@ -175,15 +179,21 @@ All lines are in `cfm.challenges.log` under `[challenge][vhost]`, gated on
   - `capped`.
 - The history payload also keeps the auto_on_ctx readings (`on_ctx`).
 
-**`action=auto_lost` (new):** the first evaluation of an Engine finds an arm
-it does not hold.
+**`action=auto_lost` (new):** an evaluation finds an arm the live Engine does
+not hold. It runs on every tick, with the automatic vhost challenge switched
+off too, so no arm stays open in the ledger.
 - `engine_rebuilt`: a detectors.conf save in the same process.
 - `daemon_restart`: a new process. The newest automatic-arm row of the last
-  6 hours in the history store is an `auto_on`.
+  24 hours in the history store is an `auto_on` (the later row wins within
+  a second), read page by page down to that floor. Only an `auto_on` the
+  ledger wrote counts (its payload has `thresholds` / `shadow`): before the
+  ledger, suppression lifts and lost arms wrote no closing row, so older
+  rows would read as open. The loss counts as a lift for the re-arm streak,
+  and the trigger and streak come back from that row's payload.
 - These are the arms that used to vanish without an `auto_off`.
 
 **`signal=vhost_profile` (`cfm.abuse_shadow.log`):** also gets `ips_botua`,
-`oneshot` and `contra`. An UNARMED vhost with `contra` other than `-` is a
+`clients`, `oneshot` and `contra`. An UNARMED vhost with `contra` other than `-` is a
 vhost P1 would have armed.
 
 **Limits of the ledger:**
@@ -200,7 +210,7 @@ vhost P1 would have armed.
 | Step | What | Shadow (built) | Decision it waits on |
 |---|---|---|---|
 | **P2** | A `score_on` arm (the score alone) stops arming; the score stays a reading | `would_skip=score_only` | 1 week: how many `score_only` arms had `would_lift reason=humans` or a low `solve_share` against those that caught a farm |
-| **P1** | A crowd that contradicts itself arms, also below 150 addresses: one behaviour tell (`oneshot` ≥ 60 % of 50+ clients, or `noasset` ≥ 70 % of 20+) and one concentration tell (`ua_top` ≥ 40 %, `net_top` ≥ 25 %, or one ASN ≥ 50 % with datacenter ≥ 50 %), with 60+ non-bot addresses and the vhost serving its own assets (static ≥ 10 %) | `contra=` on vhost_profile and auto_on_ctx | 2 weeks: `contra` on unarmed vhosts (farms caught early: deli-sweet, charakidas), `contra=-` on armed vhosts that solve like people (the arms it would have spared). The bars are provisional (12-03, 5-minute buckets) and are re-read from these lines first |
+| **P1** | A crowd that contradicts itself arms, also below 150 addresses: one behaviour tell (`oneshot` ≥ 60 % of 50+ clients, or `noasset` ≥ 70 % of 20+) and one concentration tell (`ua_top` ≥ 40 %, `net_top` ≥ 25 %, or one ASN ≥ 50 % with datacenter ≥ 50 %), with 60+ non-bot clients (an IPv6 /64 is one) and the vhost serving its own assets (static ≥ 10 %) | `contra=` on vhost_profile and auto_on_ctx | 2 weeks: `contra` on unarmed vhosts (farms caught early: deli-sweet, charakidas), `contra=-` on armed vhosts that solve like people (the arms it would have spared). The bars are provisional (12-03, 5-minute buckets) and are re-read from these lines first |
 | **P4** | Lift: early when cooled or when people solve; a longer hold on re-arm (25 → 50 → 100 min, max 4 h) | `would_lift`, `would_hold` | 1 week: the `would_lift` arms' later re-arms (did an early lift let the farm back?) |
 | **P3** | The uniqIP count leaves self-declared bot UAs out | `ips_botua` | With P2: the arms where uniq minus bot addresses falls under 150. Also feed the score's bot ratio with the exempt crawlers left out (the score half of P3) |
 | **P5** | (a) the www / apex counted together (see below); (b) a restart re-hydrates open arms instead of losing them; (c) the arm scoped to the contradicting cohort (the UA, the /24, the ASN) instead of the whole vhost, narrowing only | `auto_lost` counts the losses; P5c needs its own design after P1's read | P1's read: does the contradiction sit in one cohort the challenge could be narrowed to? |

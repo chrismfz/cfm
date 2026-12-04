@@ -557,6 +557,11 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
 
         haveVhostManual := len(e.cfg.ChallengeVHost) > 0
         haveVhostAuto   := e.cfg.ChallengeSuspiciousVHost
+        // The arm ledger (vhost_arm_ledger.go, log only): reconcile the arms
+        // this Engine does not hold on every tick, before any early return,
+        // so it runs with the vhost challenge switched off too; then (auto
+        // on only) would_lift reason=humans.
+        e.armTick(now, haveVhostAuto)
         if !havePaths && !haveThr && !haveMalformed && !haveUniqUA && !haveUniqPathsIP && !haveUniqHostsIP && !haveUniqPathsVhost && !haveSubnet && !haveVhostManual && !haveVhostAuto && !e.cfg.AbuseShadow { return }
 
 	const (
@@ -1597,11 +1602,6 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
             // per-host OneFromCache lookups O(1).
             longSums = e.longwin.SumAll()
         }
-
-        // The arm ledger (vhost_arm_ledger.go, log only): reconcile the arms
-        // this Engine does not hold (every tick, auto on or off), then
-        // would_lift reason=humans.
-        e.armTick(now, haveVhostAuto)
 
         for host := range candHosts {
             if host == "" {

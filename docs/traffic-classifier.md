@@ -2038,7 +2038,10 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       labels crawler, bot or automation; `-` with no origin time), and
       since the arm ledger (2026-12-04, `docs/vhost-auto-arm.md` §4)
       `ips_botua=<bot>/<all>` (addresses that sent a bot UA, `isBotUA`, at
-      most 4 096 a bucket, `+` past it; all addresses), `oneshot=<pct>/<n>`
+      most 4 096 a bucket, `+` past it; all addresses), `clients=<n>` (the
+      addresses with no bot UA counted per `firewall.CountKey`, an IPv6
+      client its /64: `contra`'s size gate; `+` when the bot-UA set was
+      capped, an upper bound, and `contra` is `-` then), `oneshot=<pct>/<n>`
       (of the clients with a dynamic request in Signal C's maps, the share
       with exactly one and no static asset: the clients `noasset` leaves
       out, a wide farm's shape) and `contra` (the P1 shadow rule: a

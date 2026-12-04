@@ -20,7 +20,22 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+
+- **The automatic vhost challenge's arm ledger reads clients, not addresses,
+  and survives a restart better** (shadow only, nothing arms on it). The P1
+  contradiction rule's size gate counts clients (an IPv6 client is its /64,
+  new `clients=` field on `vhost_profile` and `auto_on_ctx`), so one IPv6
+  client rotating in its /64 no longer fills it. After a restart the ledger
+  looks back 24 h (was 6 h, read page by page to that floor) for arms still
+  open, recovers their trigger and re-arm streak, and counts the loss
+  toward the next re-arm's `would_hold`. Only arms the ledger itself
+  recorded count, so the upgrade's own restart reports no arm from before
+  it as lost.
+  The humans check keeps running counts instead of walking every arm's
+  challenged clients each tick. An arm left open by the previous Engine is
+  now closed (`auto_lost`) on a node whose vhost challenges are all switched
+  off too; before, the tick returned before it looked. `docs/vhost-auto-arm.md`.
 
 ## 2026.12.04
 
