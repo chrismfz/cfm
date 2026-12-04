@@ -601,6 +601,9 @@ func applyMutations(raw *configio.Config, m AdminMutations) {
 			}
 		}
 		ch.ID = targetID
+		if _, taken := chByID[targetID]; targetID != id && !taken {
+			raw.Doc.RenameSection("channel", id, targetID)
+		}
 		delete(chByID, id)
 		chByID[targetID] = ch
 	}
@@ -655,6 +658,9 @@ func applyMutations(raw *configio.Config, m AdminMutations) {
 			}
 		}
 		d.Name = targetName
+		if _, taken := dByName[targetName]; targetName != name && !taken {
+			raw.Doc.RenameSection("detector", name, targetName)
+		}
 		delete(dByName, name)
 		dByName[targetName] = d
 	}

@@ -1044,3 +1044,61 @@ func TestNotifierMutationRefusesANameThatBreaksTheHeader(t *testing.T) {
 		t.Error("a refused mutation wrote the file")
 	}
 }
+
+// A save from the page (the whole config, sent back with one change) rewrites
+// the one changed line of notify.conf and leaves every other line, comment
+// and spelling as the operator wrote it.
+func TestNotifierSaveChangesOnlyTheChangedLine(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "notify.conf")
+	ref, err := os.ReadFile("../../configs/notify.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := strings.TrimRight(string(ref), "\n") + "\n"
+	if err := os.WriteFile(file, []byte(in), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	RegisterNotifierEndpoints(mux, dir)
+	cfg, _, err := notify.LoadAdminConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func() string {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{"config": cfg})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rr := notifierPut(t, mux, string(body)); rr.Code != http.StatusOK {
+			t.Fatalf("PUT status=%d body=%s", rr.Code, rr.Body.String())
+		}
+		out, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	if got := save(); got != in {
+		t.Fatalf("a save without a change rewrote the file")
+	}
+	cfg.Notifier.DefaultCooldown = "9m"
+	got := save()
+	inLines, gotLines := strings.Split(in, "\n"), strings.Split(got, "\n")
+	if len(inLines) != len(gotLines) {
+		t.Fatalf("the save changed the number of lines: %d -> %d", len(inLines), len(gotLines))
+	}
+	changed := 0
+	for i := range inLines {
+		if inLines[i] != gotLines[i] {
+			changed++
+			if gotLines[i] != "default_cooldown = 9m" {
+				t.Errorf("line %d: %q -> %q", i+1, inLines[i], gotLines[i])
+			}
+		}
+	}
+	if changed != 1 {
+		t.Errorf("want 1 changed line, got %d", changed)
+	}
+}

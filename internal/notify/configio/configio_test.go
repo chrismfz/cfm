@@ -149,7 +149,7 @@ func TestSectionsAreWrittenOnceAsSpelled(t *testing.T) {
 	if !strings.Contains(out, "[channel \"a\\b\"]\n") || !strings.Contains(out, "x_keep = 1") {
 		t.Errorf("channel header or its unknown key changed:\n%s", out)
 	}
-	if n := strings.Count(out, "[detector \"ssh_auth\"]"); n != 1 {
+	if n := strings.Count(strings.ToLower(out), "[detector \"ssh_auth\"]"); n != 1 {
 		t.Errorf("want the detector section once, got %d:\n%s", n, out)
 	}
 	// The second header continues the first: both sections' lines are kept,
@@ -197,5 +197,150 @@ func TestEnvReferenceInATypedSettingIsReported(t *testing.T) {
 	}
 	if _, ok := EncodeValue(strings.Repeat("a", MaxValueLen+1)); ok {
 		t.Error("an over-long value reported as writable")
+	}
+}
+
+// The reference notify.conf, saved without a change, is the same file: every
+// comment, blank line, spelling (`enabled = 1`, `to   = …`) and header
+// comment where it was.
+func TestUnchangedConfigWritesTheFileBack(t *testing.T) {
+	b, err := os.ReadFile("../../../configs/notify.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := strings.TrimRight(string(b), "\n") + "\n"
+	cfg, err := Parse(strings.NewReader(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := SerializeDeterministic(cfg); out != in {
+		t.Errorf("an unchanged save changed the file:\n%s", lineDiff(in, out))
+	}
+}
+
+func lineDiff(a, b string) string {
+	al, bl := strings.Split(a, "\n"), strings.Split(b, "\n")
+	var sb strings.Builder
+	for i := 0; i < len(al) || i < len(bl); i++ {
+		var x, y string
+		if i < len(al) {
+			x = al[i]
+		}
+		if i < len(bl) {
+			y = bl[i]
+		}
+		if x != y {
+			sb.WriteString("- " + x + "\n+ " + y + "\n")
+		}
+	}
+	return sb.String()
+}
+
+// A save changes the lines of the settings that changed and no other.
+func TestSaveChangesOnlyTheChangedLines(t *testing.T) {
+	in := `# top
+[notifier]
+# master switch
+enabled = 1
+# cooldown note
+default_cooldown = 5m   # five minutes
+rate_limit_per_min = 10
+rate_limit_per_min = 20
+x_unknown = 1
+
+# ---- channels ----
+[channel "smtp"]   # relay
+type = smtp
+enabled = 0        ; off for now
+host = old.example:587
+pass = ${ENV:P}
+to   = a@x, b@x
+starttls = 1
+
+# ---- gone soon ----
+[channel "old"]
+type = sendmail
+# inside old
+
+# ---- detectors ----
+[detector "SSH"]
+notify = yes
+`
+	cfg, err := Parse(strings.NewReader(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Notifier.DefaultCooldown = "10m"
+	cfg.Notifier.RateLimitPerMin = 30
+	cfg.Notifier.MaxAge = "30d"
+	for i := range cfg.Channels {
+		if cfg.Channels[i].ID == "smtp" {
+			cfg.Channels[i].Enabled = true
+			cfg.Channels[i].Host = ""
+			cfg.Channels[i].User = "u"
+		}
+	}
+	cfg.Channels = cfg.Channels[1:] // "old" sorts first
+	cfg.Channels = append(cfg.Channels, Channel{ID: "new", Type: "sendmail", Enabled: true})
+	want := `# top
+[notifier]
+# master switch
+enabled = 1
+# cooldown note
+default_cooldown = 10m  # five minutes
+rate_limit_per_min = 30
+x_unknown = 1
+max_age = 30d
+
+# ---- channels ----
+[channel "smtp"]   # relay
+type = smtp
+enabled = true  ; off for now
+pass = ${ENV:P}
+to   = a@x, b@x
+starttls = 1
+user = u
+
+# ---- gone soon ----
+
+# ---- detectors ----
+[detector "SSH"]
+notify = yes
+
+[dedupe]
+key = {{.Host}}|{{.Kind}}|{{.SrcIP}}|{{.Reason}}
+cooldown = 5m
+
+[channel "new"]
+enabled = true
+type = sendmail
+`
+	out := SerializeDeterministic(cfg)
+	if out != want {
+		t.Fatalf("got:\n%s\ndiff:\n%s", out, lineDiff(want, out))
+	}
+	again, err := Parse(strings.NewReader(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out2 := SerializeDeterministic(again); out2 != out {
+		t.Errorf("a second save changed the file:\n%s", lineDiff(out, out2))
+	}
+}
+
+// A channel that is no longer SMTP loses its SMTP switches, and a renamed
+// section keeps its lines.
+func TestRetypeAndRename(t *testing.T) {
+	in := "[channel \"a\"]\n# note\ntype = smtp\nstarttls = 0\ninsecure_skip_verify = 1\nx_keep = 1\n"
+	cfg, err := Parse(strings.NewReader(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Channels[0].Type = "sendmail"
+	cfg.Channels[0].ID = "b"
+	cfg.Doc.RenameSection("channel", "a", "b")
+	out := SerializeDeterministic(cfg)
+	if !strings.HasPrefix(out, "[channel \"b\"]\n# note\ntype = sendmail\nx_keep = 1\n") {
+		t.Errorf("got:\n%s", out)
 	}
 }
