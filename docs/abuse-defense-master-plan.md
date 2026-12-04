@@ -1244,11 +1244,37 @@ Shadow first, as always.
        stable across the shuffles, and its cipher part equals the
        published Chrome `8daaf6152771`. Cost: no measurable difference in
        handshakes/s with the hook on one worker (`openssl s_time`, which
-       is client-bound, so measure server CPU before rollout). Open: the
-       hello phase has no request yet, so the value needs a bridge to the
-       request phase (worker-local, keyed on the connection); QUIC hellos
-       (`q` prefix) to verify; it must coexist with the sslcollector's
-       `ssl_certificate_by_lua`.
+       is client-bound, so measure server CPU before rollout).
+       **Spike 2 (2026-12-05, ngm-debian's live edge, real browsers):** the
+       three open points pass. (a) The bridge to the request phase (a
+       worker-local LRU keyed on the connection's SSL pointer) found the
+       handshake's JA4 for every request, over h1, h2 and h3. The pairing
+       was checked by nginx's connection numbers (the hello logs `*N+1`, the
+       requests `*N`, same worker, no other hello between). (b) QUIC: the
+       hook runs for QUIC hellos too, and `q` is told by the
+       quic_transport_parameters extension (57); tshark agreed. (c) It
+       coexists with the sslcollector: the vhost's Let's Encrypt cert was
+       served, verify 0. Browsers seen: desktop Firefox 161
+       (`q13d0313h3_55b375c5d22e_4ceab6f3e487`), desktop Chrome 158 and
+       Brave, which share one JA4 (`q13d0310h3_…_116b1f8b5034`; one
+       BoringSSL stack, so JA4 says "Chromium", not which product), and an
+       Android app sending a Firefox UA with a Chromium hello (TCP and a
+       QUIC race), the same on Wi-Fi and on a mobile network. Over QUIC the
+       cipher part is the same for every browser (`55b375c5d22e`, the three
+       TLS 1.3 suites): only the extension part tells them apart.
+       **Two findings the build must carry.** (1) The SSL pointer is reused
+       across connections and is the same address in every worker (fork),
+       so a hook that fails would leave the previous connection's JA4 under
+       the key: write the entry on every hello (an empty one on failure)
+       and check the client address in the request phase. (2) The same
+       browser has TWO JA4s: a resumed connection adds pre_shared_key (41).
+       Verified on the Android app: after a force stop `t13d1514h2_…bc9a…`
+       without 41, then `t13d1515h2_…0ece…` with it. So a "same stack"
+       comparison (cookie ↔ stack family) uses a normalised value that
+       drops 41 and 42 (early_data) beside the standard JA4, or one person
+       reads as two stacks. The spike code is on ngm-debian in
+       `/root/ja4spike/` (`cfm_ja4.lua`, `cfm_ja4_test.lua.final`, the
+       confs, `grease_hello.py`).
     2. **JA4H** (HTTP header order, cookie and Accept-Language). HTTP/1.1
        has `ngx.req.raw_header`; whether the header ORDER is readable in
        Lua under HTTP/2 is to verify.
@@ -1269,7 +1295,9 @@ Shadow first, as always.
     break "no signal keys enforcement on a fingerprint". May it raise a
     client to a challenge, never to a deny? The 2026-09-23 measurement
     found JA4 ↔ UA mismatches NOT rare among people (app webviews,
-    privacy browsers, old Chrome), so shadow and a read first.
+    privacy browsers, old Chrome), so shadow and a read first. Spike 2
+    met one at once: the operator's own phone app sends a Firefox UA over
+    a Chromium TLS stack.
   - **Order.** (1) JA4 in `cfm_tlsfp` as a new stamp version, shadow,
     canary first. (2) JA4H. (3) N3. (4) After 1–2 weeks of corpus: read
     the stack contradictions and cookie ↔ stack, then decide the
