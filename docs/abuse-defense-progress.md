@@ -262,7 +262,7 @@ week missed is a week lost on virgo and speedhost.
 Kept here so a later session finds them; strike one when it is done or decided.
 
 - ~~**Audience floor S1**~~ — **retired 2026-12-04, never built**: no GR/CY as a criterion (2026-11-28/29) and the fingerprint is a population, so the floor had no leg left. Who the automatic vhost challenge covers is now `docs/vhost-auto-arm.md`. If `CONFIRM=auto` (below) is kept, its "foreign" needs its own definition then.
-- **Arm ledger and P1 (`docs/vhost-auto-arm.md`, shadow since its deploy)**: after a week, per node: `arm_outcome` (solve_share, challenged, would_lift times) by trigger; `would_skip=score_only` arms against their outcomes (P2); `contra` on unarmed vhosts (deli-sweet, charakidas, vagoneto) and on armed vhosts whose arms solve like people (P1); re-arms after a `would_lift` (P4); `auto_lost` per node (restarts and saves).
+- **Arm ledger and P1 (`docs/vhost-auto-arm.md`, shadow since its deploy)**: after a week, per node: `arm_outcome` (solve_share, challenged, would_lift times) by trigger; `would_skip=score_only` arms against their outcomes (P2); `contra` on unarmed vhosts (deli-sweet, charakidas, vagoneto) and on armed vhosts whose arms solve like people (P1); re-arms after a `would_lift` (P4); `auto_lost` per node (restarts and saves). First 9 hours read (entry 2026-12-04 night); next read 2026-12-05 evening.
 - **`CHALLENGE_V2_CONFIRM=auto` from S3**: after the 2026-12-01 read (master plan, "Decisions 2026-11-28/29"). Since #1886 it overlaps the would_ask ask: decide whether it is still needed (master plan, "Queued 2026-12-03").
 - **Key-only as input**: shadow until a normal-traffic read shows `v2_confirm_shadow=key_only` farm-only. Since #1886 also `would_ask_in=key`; the read decides C2 (ask key-only under the would_ask rule).
 - **`re_solve` and `vhost_profile` (C7, V1)**: shadow since 2026-12-04 ~01:00 EET; in the 09:00 and 21:00 reads: `re_solve` on people (touch and mouse input) vs farms, and the unarmed high-traffic vhosts' profiles next to the armed ones (vagoneto, ventus, e-vafeiadis, ekalogeropoulos, e-nautilia).
@@ -356,6 +356,32 @@ recorded here, not fixed, so a later session does not trip on them.
   `hc` before calling a reject human.
 
 ## 6. Entries
+
+### 2026-12-04 night — arm ledger, first 9 hours (7 nodes, 12:29 onwards)
+
+- **Window:** 2026-12-04 12:29–21:31 EET, on the 12:02 fleet deploy (#1897 and #1898). Source: `detection_history type=challenge_vhost_arm_outcome node=all` (complete). The `cfm_log_tail` window is capped on earth, orion, titan and qualityweb. Its `grep` is plain text, not a regex: ask for one `action=` at a time.
+- **The ledger works:**
+  - 121 arms closed: 120 `cooled`, 1 `engine_rebuilt` (rigel, elliescolors.gr, a detectors.conf save at 17:35);
+  - the deploy's own restart wrote no `daemon_restart`, so the #1898 fix held;
+  - by node: orion 29, titan 27, earth 23, rigel 20, mars 10, qualityweb 6, virgo 6;
+  - by trigger: `uniqip_on` 62, `uniqip_max` 38, `score_on` 21; 5 089 arm-minutes.
+- **Solve share** (solved / challenged browser clients, arms with 10+ browsers): <5 % 62 arms, 5–15 % 21, 15–30 % 15, ≥30 % 18.
+- **P4, `would_lift reason=humans`: the strongest signal.**
+  - 17 arms (14 %), median share 33 %, mostly 4–7 min after the arm (the hold is 25).
+  - `www.anastasiadi.gr` (mars) armed 6 times on OTE readers (AS6799), solving 33–51 %.
+  - Finding 1: P4's backoff would lengthen an arm that `humans` had flagged (anastasiadi at streak 1 → `would_hold` 50 m). The backoff must not apply to such a host.
+  - Finding 2: deli-sweet.com read `humans` twice (29–32 %, 0 rejects). If a farm solves there, a high share is not people. Check its `challenge_solved` rows (fingerprints, countries, ASNs) before P4 trusts the share.
+  - `would_lift reason=cooled` comes at ~20 min on almost every arm: an early cooled lift saves ~5 min.
+- **P3, bot-UA crowds:**
+  - arms that armed almost only on self-declared bot UAs: blackpedals.gr (205/206 addresses, 1 browser client), candlerieboutique.gr (165/166, 1), keadd.gr (153/158, 5), 365home.gr (253/284, 31), techking.gr and expertnews.gr on titan (13–67 clients);
+  - 24 `uniqip` arms had under 150 browser clients. Titan's `uniq_on` is 120, so the comparison is per node.
+- **P2, `score_on` arms:** 21, mostly small (azalia.gr 2 clients, dabizasfoods.gr 7, olivenflower.gr 11), median share 4 %. 3 had people: deli-sweet, anastasiadi, megashopgr.
+- **P1, `contra`: precise, low recall.**
+  - Of 31 arms with `contra`, 23 solved <5 % (tzampalampa, xylinopatoma, eranistis, doxato, kirkikosmima). 2 of the 17 `humans` arms had it (polis-hammam, anastasiadi).
+  - It missed 39 arms at <5 %. Their shape is a UA-rotating farm: `ua_top` 3–17 %, low `net_top` (olicatessen, armafabrics, petmondo, gastronom.hk, elliescolors).
+  - `oneshot` is 83–99 % on almost every arm, people's included (polis-hammam 85 %). It does not separate on its own.
+  - vagoneto.gr has static 0 %, so `contra` never reads it.
+- **Next read:** 2026-12-05 evening (24 h), then the week as planned. Read Finding 2 (deli-sweet's solves) first.
 
 ### 2026-12-04 evening — 24 h read: the armed ask, `ask_clk`, `re_solve`, `vhost_profile`, `challenge_ask_missed` (8 nodes, 01:30 onwards)
 

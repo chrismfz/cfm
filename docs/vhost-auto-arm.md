@@ -244,6 +244,9 @@ blinds them to farms entirely.
 - **P2:** `grep 'action=auto_on_ctx' | grep 'would_skip=score_only'`, joined
   to the arm's `arm_outcome`.
 - **Restart losses:** `grep 'action=auto_lost'`.
+- The MCP `cfm_log_tail` `grep` is plain text, not a regex: ask for one
+  `action=` at a time. Its window is capped on the busy nodes, so count from
+  `detection_history`.
 
 ## 7. Honest limits
 
@@ -256,6 +259,13 @@ blinds them to farms entirely.
 - **A CDN or an asset host hides the behaviour tells.** P1 does not arm such
   a vhost on behaviour (static < 10 %). That is fail-safe: no arm on a crowd
   we cannot read.
+- **A farm that solves reads as people.** `solve_share` and `would_lift
+  reason=humans` count solves, and a solver farm solves: deli-sweet.com read
+  `humans` on 2026-12-04. Before P4 lifts on it, the solves need a second
+  reading (the solvers' fingerprints, countries, ASNs, or `re_solve`).
+- **P4's backoff must spare a host flagged `humans`.** On 2026-12-04 a
+  re-arm of `www.anastasiadi.gr` (people, 33–51 % solving) read
+  `would_hold` 50 m: the backoff would have held readers longer.
 - **The short window is 2 minutes.** A slow farm (ventus) may never
   concentrate inside one window. The read decides whether P1 needs the long
   window.
