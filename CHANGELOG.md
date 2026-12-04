@@ -20,7 +20,23 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **WAF rule 201 (`WAF_BAD_UA`) no longer challenges payment webhooks that
+  post JSON.** A POST / PUT / PATCH with a JSON body (`application/json` or a
+  `+json` type) to a named vhost, and a WordPress `?rest_route=` call on `/`
+  or `/index.php`, now count as machine-style: the "no Accept" and "no
+  Referer" points are dropped, so a no-User-Agent webhook scores 2, below the
+  challenge threshold. Two banks' and gateways' webhooks were being
+  challenged, which a server can never solve: TBI Bank's
+  `/tbi_status_update_<n>.php` (two shops) and Viva Wallet's WooCommerce
+  plugin on `/index.php?rest_route=/wc_vivacom_smart/…` (~120 payment
+  notifications in November). A 14-day read of all 8 edge nodes found only
+  webhooks in that shape. Everything else at the same score keeps its
+  challenge: comment spam (form posts), xmlrpc / EWS (XML), and JSON sent to a
+  bare-IP Host (router and camera exploits). The score-99 scanner block and
+  the sensitive-file probes (`.env`, `config.php`, …) are unchanged. A
+  per-path exclude added for such a webhook can be removed once the node runs
+  this release.
 
 ## 2026.12.04
 

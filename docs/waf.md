@@ -499,7 +499,8 @@ never match: the detector gets the decoded path only, so `/?wc-api=` matched
 nothing, and `/webhook` needed a leading slash (`viva_webhook.php` has none).
 
 **Fix (in code):** `webhook` matches anywhere in the path (the per-provider
-entries it subsumes were removed). `is_wc_api_callback` reads the query for a
+entries it subsumes were removed). `is_front_controller_machine_query` (then
+`is_wc_api_callback`) reads the query for a
 non-empty `wc-api`, only on `…/` and `…/index.php`, so `?wc-api=1` on a probe
 path relaxes nothing. Machine-style suppresses only the two +1 header
 penalties; the empty-UA +2, the sensitive-file +4 and the score-99 scanners
@@ -509,6 +510,26 @@ path the new patterns match, pinned as negatives in
 
 **Lesson:** a detector that sees only the decoded path cannot match a query
 pattern; test each allowlist entry against the input the detector really gets.
+
+**Follow-up (2026-12-04): the shape, not the path.** Two more gateways were
+challenged the same way: TBI Bank's `/tbi_status_update_<n>.php` (a receiver
+each shop names itself; qualityweb) and Viva's WooCommerce plugin on
+`/index.php?rest_route=/wc_vivacom_smart/v1/payments_methods_endpoint`
+(earth, ~120 in 2026-11). A path list cannot keep up with names a site
+chooses, so two more inputs now count as machine-style:
+- `?rest_route=` whose value is a route (starts with `/` or `%2F`), on `…/`
+  and `…/index.php` only (the plain-permalink form of `/wp-json/`;
+  `is_front_controller_machine_query` reads both keys). `rest_route=1` on
+  another app's `/index.php` relaxes nothing.
+- A JSON body (POST / PUT / PATCH, `application/json` or `+json`) to a NAMED
+  Host. A bare-IP Host in any spelling (trailing dot, IPv4-mapped IPv6) or a
+  missing Host does not qualify.
+
+Evidence: a 14-day read of rule 201's score-4 hits on all 8 edge nodes
+(2026-12-04). Every JSON-to-named-host hit (69) was a webhook. The attacks at
+that score were form posts (~620 no-UA comment spam), XML (xmlrpc, EWS
+probes), and JSON to a bare-IP Host (~55 `/cgi-bin/webapi` router / camera
+exploits). They keep firing and are pinned as negatives in the same test.
 
 ### FP case 9 — `WAF_RCE:PHP_OBJECT_INJECTION:BASE64` (329) on Joomla automated updates
 

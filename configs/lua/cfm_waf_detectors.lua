@@ -2501,7 +2501,7 @@ local function is_machine_style_endpoint(uri)
   if has(u, "/graphql") 			then return true end
   if has(u, "/wp-json/") 			then return true end
   if has(u, "/wc-api/") 			then return true end
-  -- (The query form `?wc-api=` is is_wc_api_callback's: this helper only sees
+  -- (The query form `?wc-api=` is is_front_controller_machine_query's: this helper only sees
   -- the path.)
   if has(u, "/mobile-api/")			then return true end
   if has(u, "/client-api/")			then return true end
@@ -2523,11 +2523,24 @@ end
 -- browser (FP 2026-09-22: Viva's no-UA webhooks challenged on rule 201).
 -- Scoped to the paths WordPress routes it from, so `?wc-api=1` appended to an
 -- arbitrary probe path does not relax that path's scoring.
-local function is_wc_api_callback(ul, args)
+--
+-- The same holds for WordPress's REST API reached through the front
+-- controller: `?rest_route=` is the plain-permalink form of `/wp-json/`
+-- (listed above), and gateways build their callback from rest_url(), so on a
+-- site without pretty permalinks it arrives as `/index.php?rest_route=/<ns>/…`
+-- (FP 2026-11-12..30, earth: Viva's WooCommerce plugin,
+-- `?rest_route=/wc_vivacom_smart/v1/payments_methods_endpoint`, ~120 no-UA
+-- JSON webhooks challenged on rule 201). Same scoping, and the value must be
+-- a route: WordPress routes start with `/` (raw or `%2F`), so `rest_route=1`
+-- appended to another app's /index.php (Joomla, OpenCart, …) relaxes nothing.
+-- (One function for both keys: the module is at LuaJIT's 200-local limit.)
+local function is_front_controller_machine_query(ul, args)
   if not (ul == "" or ul:sub(-1) == "/" or ul:sub(-10) == "/index.php") then return false end
-  local a = lower(args or "")
-  local v = a:match("^wc%-api=([^&]*)") or a:match("&wc%-api=([^&]*)")
-  return v ~= nil and v ~= ""
+  local a = "&" .. lower(args or "")
+  local v = a:match("&wc%-api=([^&]*)")
+  if v ~= nil and v ~= "" then return true end
+  v = a:match("&rest_route=([^&]*)")
+  return v ~= nil and (v:sub(1, 1) == "/" or v:sub(1, 3) == "%2f")
 end
 
 
@@ -3467,7 +3480,31 @@ function _M.detect_bad_ua_scored(headers, uri, method, args)
   -- so defer them to after this early-exit to avoid wasting CPU on normal requests.
   if score == 0 then return 0, nil end
 
-  local machine_style = is_machine_style_endpoint(ul) or is_wc_api_callback(ul, args)
+  local machine_style = is_machine_style_endpoint(ul) or is_front_controller_machine_query(ul, args)
+
+  -- A JSON body (POST / PUT / PATCH; application/json or a `+json` suffix
+  -- type) sent to a NAMED vhost is machine-style too. A browser form never
+  -- posts JSON without script, and a page's script sends Accept and Referer;
+  -- what posts JSON with neither is a server: a payment gateway's or bank's
+  -- webhook whose receiver the site names itself (TBI Bank's
+  -- `/tbi_status_update_<n>.php`, 2026-12-04, qualityweb), which no path list
+  -- keeps up with. A 14-day read of all 8 edge nodes (2026-12-04): every
+  -- score-4 hit of this shape (69) was such a webhook; the attacks at the same
+  -- score were form posts (comment spam), XML (xmlrpc, EWS) or JSON to a
+  -- BARE-IP Host (router / camera exploits on /cgi-bin/webapi), so an
+  -- IP-literal or missing Host does not qualify. Only the two header
+  -- penalties go: the empty-UA +2 and the URI targets below still score.
+  if not machine_style and (m == "post" or m == "put" or m == "patch") then
+    local mt = lower(header_string(headers["content-type"] or headers["Content-Type"])):match("^%s*([^;%s]+)") or ""
+    if mt == "application/json" or mt:match("^application/[%w%.%-]+%+json$") then
+      -- Any IP spelling stays unrelaxed: a trailing-dot IPv4 (`1.2.3.4.`)
+      -- and an IPv6 literal with an embedded IPv4 (`::ffff:1.2.3.4`), which
+      -- the util's literal checks (hex and colons only) do not read as IPs.
+      local h = strip_host_port(header_string(headers["host"] or headers["Host"])):gsub("%.$", "")
+      machine_style = h ~= "" and not is_ipv4_literal(h)
+                      and not (h:find(":", 1, true) and h:match("^[%x:%.]+$"))
+    end
+  end
   local ref = lower(headers["referer"] or headers["Referer"] or "")
 
   -- Signal 2: HEAD method (+1) - cheap existence probe used by scanners
