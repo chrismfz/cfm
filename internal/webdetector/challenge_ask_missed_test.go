@@ -190,12 +190,22 @@ func TestAskMissedHourBudget(t *testing.T) {
 }
 
 // Asked again after its window on a full vhost: one row for the window that
-// ended, not one from the retire and another from the sweep.
+// ended, not one from the retire and another from the sweep, whether the
+// ended window's last token expired or still lives.
 func TestAskMissedNoDuplicateAtFullHost(t *testing.T) {
+	for _, reask := range []time.Duration{0, 27 * time.Minute} {
+		askMissedNoDuplicateAtFullHost(t, reask)
+	}
+}
+
+func askMissedNoDuplicateAtFullHost(t *testing.T, reask time.Duration) {
 	askClicks.reset()
 	t.Cleanup(askClicks.reset)
 	t0 := time.Now()
 	askClicks.noteAskWith("full.gr", "192.0.2.1", "auto", "hw", t0)
+	if reask > 0 {
+		askClicks.noteAskWith("full.gr", "192.0.2.1", "auto", "hw", t0.Add(reask))
+	}
 	late := t0.Add(30*time.Minute + 10*time.Second)
 	for i := 0; i < askClkMaxPerHost-1; i++ { // live entries fill the vhost
 		askClicks.noteAsk("full.gr", "10.3."+itoa(i/256)+"."+itoa(i%256), late.Add(-time.Minute))
@@ -209,7 +219,7 @@ func TestAskMissedNoDuplicateAtFullHost(t *testing.T) {
 		}
 	}
 	if n != 1 {
-		t.Fatalf("rows for the ended window: %d", n)
+		t.Fatalf("re-ask at %v: rows for the ended window: %d", reask, n)
 	}
 }
 
@@ -234,5 +244,22 @@ func TestAskMissedPendingBounds(t *testing.T) {
 	askClicks.mu.Unlock()
 	if left != askMissPendingMax-askMissMaxPerPass {
 		t.Fatalf("pending left %d", left)
+	}
+}
+
+// Misses a full pending list drops are counted for the log line.
+func TestAskMissedPendingDroppedCounted(t *testing.T) {
+	askClicks.reset()
+	t.Cleanup(askClicks.reset)
+	askClicks.mu.Lock()
+	for i := 0; i < askMissPendingMax+7; i++ {
+		askClicks.retireLocked("p.gr", askClkEntry{ip: "10.4.0.1"})
+	}
+	askClicks.mu.Unlock()
+	if _, dropped := askClicks.drainMissedCounted(time.Now(), 1); dropped != 7 {
+		t.Fatalf("dropped %d", dropped)
+	}
+	if _, dropped := askClicks.drainMissedCounted(time.Now(), 1); dropped != 0 {
+		t.Fatalf("not reset: %d", dropped)
 	}
 }

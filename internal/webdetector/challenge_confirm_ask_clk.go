@@ -38,7 +38,9 @@ import (
 // vhost and askClkMaxTotal in all (~300-350 bytes each with the ask_miss
 // fields, so ~15-18 MB at worst);
 // a full vhost first drops its expired entries, then new asks (the share is
-// then of the asks it holds). Package-level like confirmAsked: a config
+// then of the asks it holds); an unclicked entry past its window whose latest
+// token still lives keeps its slot until that token expires (ask_miss), up to
+// ~35 minutes in all. Package-level like confirmAsked: a config
 // reload keeps the 30-minute ledger.
 const (
 	askClkWindow     = 30 * time.Minute
@@ -71,12 +73,19 @@ type askClkLedger struct {
 	// window ended) unclicked and not yet written, for the next drainMissed
 	// (challenge_ask_missed.go); at most askMissPendingMax.
 	pending []askMiss
+	// pendingDropped counts the misses retireLocked dropped at a full
+	// pending list, reported (and reset) by the next ask_miss pass.
+	pendingDropped int
 }
 
 // retireLocked keeps the ask_miss of an entry about to leave the ledger, when
 // it was neither clicked nor written yet.
 func (l *askClkLedger) retireLocked(host string, e askClkEntry) {
-	if e.ip == "" || e.clicked || e.missed || len(l.pending) >= askMissPendingMax {
+	if e.ip == "" || e.clicked || e.missed {
+		return
+	}
+	if len(l.pending) >= askMissPendingMax {
+		l.pendingDropped++
 		return
 	}
 	l.pending = append(l.pending, askMiss{host: host, ip: e.ip, ctx: e.ctx, members: e.members, at: e.at})
@@ -203,6 +212,7 @@ func (l *askClkLedger) reset() {
 	l.hosts = nil
 	l.total = 0
 	l.pending = nil
+	l.pendingDropped = 0
 	l.lastSweep = time.Time{}
 	l.lastForced = time.Time{}
 	l.mu.Unlock()

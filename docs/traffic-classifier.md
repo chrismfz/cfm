@@ -1908,9 +1908,12 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       write that failed, not written: a farm's
       flood must not evict the rest of the history), from every engine
       tick. A client asked again after its 30-minute window gets its row
-      for the window that ended at that ask (kept, at most 5 000, until
-      the next pass, its last token live or not), and a click on the latest ask's
-      token counts until that token expires, past the window too. It
+      for the window that ended at that ask (kept, at most 5 000, until a
+      pass writes them, these first; misses dropped at a full list are
+      counted as `pending_dropped=` on the same log line), and a click on the latest ask's
+      token counts until that token expires, past the window too. A row is
+      per ask left unclicked: one written for a first ask whose token
+      expired stands if the client clicks a later re-ask in that window. It
       inherits the `ask_clk` ledger's caps (2 048 clients per vhost, 50 000
       in all): an ask a full ledger did not keep writes no row. Why: one
       unclicked ask says little (a reader who closed the tab); the same

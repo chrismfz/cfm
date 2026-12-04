@@ -15,9 +15,12 @@ import (
 // re-ask issues a new token) plus askMissGrace (a click checked just before
 // the expiry is noted a moment later). A client asked again after its window
 // gets the row of the window that ended at that ask (askClkLedger.pending,
-// written at the next pass, its last token live or not), and a click
+// written by the next passes, these first, its last token live or not), and
+// a click
 // on the latest ask's token counts until that token expires, past the window
-// too. It decides nothing on the node.
+// too. A row is per ask left unclicked: one written for a first ask (its token
+// expired) stands if the client clicks a later re-ask in the same window. It
+// decides nothing on the node.
 //
 // Why: an ask is one click a person makes and a farm does not (2026-12-03:
 // e-nautilia.gr's readers clicked 42 % of 3 612 asks, the farm's desktop
@@ -37,7 +40,8 @@ import (
 // (HISTORY_MAX_ROWS trims the oldest rows whatever their type): at most
 // askMissMaxPerPass rows a pass, a pass every askMissEvery, and at most
 // askMissHourBudget an hour; past the budget the misses are counted, not
-// written, and one cfm.challenges.log line a pass says how many. It inherits
+// written, and one cfm.challenges.log line a pass says how many (with the
+// misses dropped at a full pending list, pending_dropped=). It inherits
 // the ask_clk ledger's caps (2 048 clients per vhost, 50 000 in all): an ask a
 // full ledger did not keep writes no row, and askMissPendingMax bounds the
 // misses of entries that left the ledger before their pass.
@@ -68,8 +72,17 @@ type askMiss struct {
 // with no click and that were not returned before, and marks them: first the
 // pending ones of entries that left the ledger, then the ledger's.
 func (l *askClkLedger) drainMissed(now time.Time, limit int) []askMiss {
+	out, _ := l.drainMissedCounted(now, limit)
+	return out
+}
+
+// drainMissedCounted is drainMissed also returning (and resetting) the count
+// of misses dropped at a full pending list since the last drain.
+func (l *askClkLedger) drainMissedCounted(now time.Time, limit int) ([]askMiss, int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	dropped := l.pendingDropped
+	l.pendingDropped = 0
 	n := len(l.pending)
 	if n > limit {
 		n = limit
@@ -79,7 +92,7 @@ func (l *askClkLedger) drainMissed(now time.Time, limit int) []askMiss {
 	for host, m := range l.hosts {
 		for key, e := range m {
 			if len(out) >= limit {
-				return out
+				return out, dropped
 			}
 			if e.clicked || e.missed || e.ip == "" || now.Sub(e.lastAsk) < confirmTokenTTL+askMissGrace {
 				continue
@@ -89,7 +102,7 @@ func (l *askClkLedger) drainMissed(now time.Time, limit int) []askMiss {
 			out = append(out, askMiss{host: host, ip: e.ip, ctx: e.ctx, members: e.members, at: e.at})
 		}
 	}
-	return out
+	return out, dropped
 }
 
 // emitAskMissed writes the challenge_ask_missed rows due now.
@@ -110,7 +123,8 @@ func (e *Engine) emitAskMissed(now time.Time) {
 	askMissMu.Unlock()
 
 	written, overBudget, failed := 0, 0, 0
-	for _, m := range askClicks.drainMissed(now, askMissMaxPerPass) {
+	missed, dropped := askClicks.drainMissedCounted(now, askMissMaxPerPass)
+	for _, m := range missed {
 		if written >= budget {
 			overBudget++
 			continue
@@ -131,9 +145,9 @@ func (e *Engine) emitAskMissed(now time.Time) {
 	askMissMu.Lock()
 	askMissWritten += written
 	askMissMu.Unlock()
-	if overBudget > 0 || failed > 0 {
-		logging.LogfCHALLENGES("[challenge] ask_miss written=%d not_written=%d failed=%d hour_budget=%d",
-			written, overBudget, failed, askMissHourBudget)
+	if overBudget > 0 || failed > 0 || dropped > 0 {
+		logging.LogfCHALLENGES("[challenge] ask_miss written=%d not_written=%d failed=%d pending_dropped=%d hour_budget=%d",
+			written, overBudget, failed, dropped, askMissHourBudget)
 	}
 }
 
