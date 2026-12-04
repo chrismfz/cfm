@@ -113,7 +113,18 @@ var (
 	askKeyOn     atomic.Bool
 	askResolveOn atomic.Bool
 	askClkSkipOn atomic.Bool
+	// tz_off and dev_nets_hi (2026-12-04, the readings re-read: progress
+	// journal 2026-12-04 night): CHALLENGE_V2_ASK_TZ / _DEVNETS.
+	askTZOn      atomic.Bool
+	askDevNetsOn atomic.Bool
 )
+
+// ConfigureChallengeV2AskMembers applies CHALLENGE_V2_ASK_TZ and
+// CHALLENGE_V2_ASK_DEVNETS (every reload).
+func ConfigureChallengeV2AskMembers(tz, devNets bool) {
+	askTZOn.Store(tz)
+	askDevNetsOn.Store(devNets)
+}
 
 // ConfigureChallengeV2AskRules applies CHALLENGE_V2_ASK_KEY,
 // CHALLENGE_V2_ASK_RESOLVE and CHALLENGE_V2_ASK_CLK_SKIP (every reload).
@@ -124,13 +135,22 @@ func ConfigureChallengeV2AskRules(key, resolve, clkSkip bool) {
 }
 
 // askMembersQualify reports whether the would_ask members ask: any member
-// but re_solve, or re_solve with CHALLENGE_V2_ASK_RESOLVE on.
+// without a switch of its own, or one whose switch is on (re_solve:
+// CHALLENGE_V2_ASK_RESOLVE, tz_off: _TZ, dev_nets_hi: _DEVNETS).
 func askMembersQualify(wouldAsk string) bool {
 	for _, m := range strings.Split(wouldAsk, "+") {
 		switch m {
 		case "":
 		case wouldAskReSolveMember:
 			if askResolveOn.Load() {
+				return true
+			}
+		case wouldAskTZOffMember:
+			if askTZOn.Load() {
+				return true
+			}
+		case wouldAskDevNetsMember:
+			if askDevNetsOn.Load() {
 				return true
 			}
 		default:

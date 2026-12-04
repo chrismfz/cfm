@@ -767,6 +767,11 @@ type ChallengeSolve struct {
 	// resCSSSureMiss: res= css read '-' although the tracker was sure this
 	// browser key fetched no stylesheet (observeResources); never rendered.
 	resCSSSureMiss bool
+	// resSureMissAny: a sure miss of any kind (would_ask_weak res_part).
+	resSureMissAny bool
+	// WouldAskWeak: the would_ask_weak shadow members that fired
+	// (challenge_v2_wouldask.go), rendered after ask_ctx=; ask nothing.
+	WouldAskWeak string
 	// Res is the resources reading (challenge_v2_resources.go), rendered
 	// by CorpusSuffix (ResourcesSuffix), before re_solve=. Log lines only. pxKnownMiss is
 	// the pixel tracker's known miss (px_load_nofetch), never rendered.

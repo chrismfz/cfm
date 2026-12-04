@@ -299,12 +299,14 @@ func (s *ChallengeSolve) observeCorpus(sig *humanitySignals, passed bool, now ti
 	s.observePixelVoicesPow(sig, now)
 	s.observeResources(sig, now)
 	s.refJoined = refJoins.noteSolve(s, sig, passed, now)
-	s.observeShadowScore(sig, passed)
-	s.V2Clk = clickReading(sig)
-	s.UALag, s.UALagKnown = chromeCurrent.lag(s.UAMajor)
+	// dev_nets before the shadow score: would_ask's dev_nets_hi member
+	// reads it (challenge_v2_wouldask.go).
 	if k := deviceKey(s.TLSFP, s.sig); k != "" {
 		s.DevNets, s.DevNetsCapped, s.DevNetsKnown = devRepeat.observe(k, s.IP, now)
 	}
+	s.observeShadowScore(sig, passed)
+	s.V2Clk = clickReading(sig)
+	s.UALag, s.UALagKnown = chromeCurrent.lag(s.UAMajor)
 	if passed && s.Scope == "web" && hasRealPointerInput(sig) {
 		if a, err := netip.ParseAddr(s.IP); err == nil {
 			chromeCurrent.add(s.UAMajor, networkPrefix(a), now)

@@ -166,7 +166,8 @@ func (s *ChallengeSolve) observeShadowScore(sig *humanitySignals, passed bool) {
 }
 
 // ShadowScoreSuffix renders " hs_add=N hs_add_by=… would_confirm=hw
-// would_ask=… ask_ctx=…", each when set; "" for an unscored solve.
+// would_ask=… ask_ctx=… would_ask_weak=…", each when set; "" for an
+// unscored solve.
 func (s ChallengeSolve) ShadowScoreSuffix() string {
 	if !s.HumanityScored {
 		return ""
@@ -186,6 +187,9 @@ func (s ChallengeSolve) ShadowScoreSuffix() string {
 	}
 	if s.AskCtx != "" {
 		out += " ask_ctx=" + s.AskCtx
+	}
+	if s.WouldAskWeak != "" {
+		out += " would_ask_weak=" + s.WouldAskWeak
 	}
 	return out
 }

@@ -246,7 +246,9 @@ func TestObserveCorpus(t *testing.T) {
 		last = ChallengeSolve{IP: fmt.Sprintf("92.209.%d.1", i), TLSFP: "c28caa00", Scope: "web", UAMajor: 138, sig: farm.sigFields(), HumanityScored: true}
 		last.observeCorpus(farm, true, now)
 	}
-	if got := last.CorpusSuffix(); got != " ua_lag=20 dev_nets=3" {
+	// dev_nets is read before the shadow score, so the desktop farm shape
+	// from 3 networks fires would_ask's dev_nets_hi.
+	if got := last.CorpusSuffix(); got != " ua_lag=20 dev_nets=3 would_ask=dev_nets_hi" {
 		t.Fatalf("farm solve suffix = %q", got)
 	}
 }

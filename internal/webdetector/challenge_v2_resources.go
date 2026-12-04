@@ -204,8 +204,12 @@ func (s *ChallengeSolve) observeResources(sig *humanitySignals, now time.Time) {
 		// A SURE miss (the tracker knows this browser key fetched nothing,
 		// past the restart gate; never under its cap or budget, which read
 		// unknown): would_ask's res_css_away reads it for the stylesheet.
+		sure := !got && known && !restartUnsure && b[i] == '-'
 		if i == resCSS {
-			s.resCSSSureMiss = !got && known && !restartUnsure && b[i] == '-'
+			s.resCSSSureMiss = sure
+		}
+		if sure {
+			s.resSureMissAny = true // would_ask_weak res_part
 		}
 	}
 	s.Res = string(b[:])
