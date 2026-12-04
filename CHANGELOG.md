@@ -30,8 +30,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   as fields 8 and 9 of `X-CFM-TLS`, and the `result=solved` lines in
   `cfm.challenges.log` gain ` ja4= ja4n=` after `ref=`. Nothing decides on
   them: the `tls_fp` id and the fingerprint policy key are unchanged, and a
-  line without a JA4 is exactly what it was. Needs the edge conf from this
-  release (cfm-edge, or OpenResty 1.21.4+). Plan: master plan N6.
+  line without a JA4 is exactly what it was. It needs a cfm-edge with the
+  OpenSSL patch that hands over the raw ClientHello extensions (OpenSSL's own
+  accessors drop the ones it does not know, which are exactly the ones that
+  tell browsers apart). On an older cfm-edge, or on OpenResty, no JA4 is
+  written. The hook itself needs OpenResty 1.21.4+ on a node that still runs
+  OpenResty. Plan: master plan N6.
 
 ## 2026.12.04
 

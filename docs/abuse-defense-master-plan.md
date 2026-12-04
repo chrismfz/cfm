@@ -1308,6 +1308,23 @@ Shadow first, as always.
        (`addr_match=true`). The entry now carries the server port as well, and
        `lookup()` returns nothing on another port (re-run: `ja4=nil` on the
        hookless port, the port recorded for QUIC hellos too).
+       **A fourth finding, from the PR's review, changed the read.**
+       OpenSSL's ClientHello accessors (`get1_extensions_present`,
+       `get0_ext`, which lua-resty-core wraps) return only the extensions
+       OpenSSL knows: `tls_collect_extensions` records nothing for an
+       unknown type. Real browsers send record_size_limit 28,
+       delegated_credentials 34, ALPS 17613 and ECH 65037, the very
+       extensions that tell them apart. A hand-built hello with 28 and 17613
+       read `t13d1514` on the edge, where 16 extensions make `t13d1516`.
+       The spikes had passed only because their clients carried no unknown
+       extension (OpenSSL clients, hand-built hellos, and browser readings
+       taken by tshark). Operator's decision (2026-12-05): a cfm-edge
+       OpenSSL patch, `patches/openssl/0001`, adds
+       `SSL_client_hello_get0_extensions_raw`, the extensions block as sent.
+       `cfm_ja4.lua` parses that block and the raw cipher list itself, which
+       also removes lua-resty-core's 128-suite read limit. Without the
+       symbol (OpenResty, an older cfm-edge) the hook writes no JA4 at all,
+       never the partial one.
     2. **JA4H** (HTTP header order, cookie and Accept-Language). HTTP/1.1
        has `ngx.req.raw_header`; whether the header ORDER is readable in
        Lua under HTTP/2 is to verify.
