@@ -21,6 +21,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Changed
+- **WAF rule 10037 (Joomla CVE-2023-23752) blocks.** A `public` query key on
+  `/api/index.php/` (the bypass that leaks `configuration.php` and the user
+  list from Joomla 4.0.0–4.2.7) now gets a 403 at the edge. It shipped
+  logonly on 2026-12-03 and recorded no hit in its one day; the promotion
+  rests on an access-log read (2026-12-01..04, every edge node), which held
+  only the PoC from scanners. Block tier also denies it on the panel ports.
+  The nft ban is held (`RULE_10037 = 0` in `[waf_security]`;
+  `RULE_10037 = 1` arms it), and the `/api/v1/…` (SEF) form stays logonly.
 
 - **The automatic vhost challenge's arm ledger reads clients, not addresses,
   and survives a restart better** (shadow only, nothing arms on it). The P1
