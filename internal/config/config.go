@@ -57,6 +57,10 @@ const SSLCollectorSockPath = "/var/run/sslcollector.sock"
 // already logged, so a value changed to another ignored one warns again.
 var warnedIgnoredValue sync.Map
 
+// warnedEngineLike: the unrecognized engine-like keys and the deprecated
+// OUTBOUND_DNS_* family this process has already warned about.
+var warnedEngineLike sync.Map
+
 // IgnoredValueNote says why cfm.conf's value for key is not applied, or ""
 // when it is. val is the value as written after '=' (an inline comment and
 // surrounding quotes are dropped first, as the parser does). The parser's
@@ -1184,7 +1188,11 @@ func ParseCFMConf(r io.Reader) (*Config, error) {
 			// Unknown key: keep forward-compat behavior, but warn for engine-like keys
 			// so users don't silently misspell/rename firewall engine settings.
 			if strings.Contains(key, "ENGINE") {
-				log.Printf("config: warning: unrecognized engine-like key %q at line %d", key, lineNo)
+				// Once per key per process, like the warnings above (the
+				// config-drift check parses the file once per missing key).
+				if _, seen := warnedEngineLike.LoadOrStore(key, true); !seen {
+					log.Printf("config: warning: unrecognized engine-like key %q at line %d", key, lineNo)
+				}
 			}
 		}
 	}
@@ -1192,7 +1200,9 @@ func ParseCFMConf(r io.Reader) (*Config, error) {
 		return nil, err
 	}
 	if outboundDNSDeprecatedSeen {
-		log.Printf("OUTBOUND_DNS_* is deprecated and ignored; DNS outbound detector has been removed")
+		if _, seen := warnedEngineLike.LoadOrStore("OUTBOUND_DNS_*", true); !seen {
+			log.Printf("OUTBOUND_DNS_* is deprecated and ignored; DNS outbound detector has been removed")
+		}
 	}
 	cfg.SetDefaults()
 	if err := cfg.Validate(); err != nil {

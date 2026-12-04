@@ -1174,12 +1174,14 @@ func init() {
 				src := core.NewFileTailer(path)
 				src.StartAtEnd = cfg.StartAtEnd
 				engine.SetSource(src)
+				noteResolvedSource(section, resolvedSource{Kind: srcKindFile, Target: path})
 				if stt, _ := core.LoadState(""); stt != nil {
 					key := core.FileStateKey(section, path)
 					engine.SetState(stt, key)
 				}
 			} else {
 				logging.Logf("[webdetector] log path not found: %s (set LOG_PATH)", path)
+				noteResolvedSource(section, resolvedSource{Kind: srcKindNone, Note: "log path not found: " + path + " (set LOG_PATH)"})
 			}
 		}
 
@@ -1188,6 +1190,7 @@ func init() {
 			dir := cfg.LogDir
 			if dir == "" {
 				logging.Logf("[webdetector] folder mode requires LOG_DIR")
+				noteResolvedSource(section, resolvedSource{Kind: srcKindNone, Note: "MODE = folder needs LOG_DIR"})
 			} else if st, err := os.Stat(dir); err == nil && st.IsDir() {
 				logging.Logf("[webdetector] using log dir: %s (recursive=%v glob=%s)", dir, cfg.Recursive, cfg.Glob)
 				src := core.NewDirTailer(dir, cfg.Recursive, cfg.Glob)
@@ -1205,8 +1208,10 @@ func init() {
 					logging.Logf("[webdetector][debug] folder scan sample matched: %s", strings.Join(stats.SampleMatched, ", "))
 				}
 				engine.SetSource(src)
+				noteResolvedSource(section, resolvedSource{Kind: srcKindDir, Target: dir})
 			} else {
 				logging.Logf("[webdetector] log dir not found: %s (set LOG_DIR)", dir)
+				noteResolvedSource(section, resolvedSource{Kind: srcKindNone, Note: "log dir not found: " + dir + " (set LOG_DIR)"})
 			}
 		}
 

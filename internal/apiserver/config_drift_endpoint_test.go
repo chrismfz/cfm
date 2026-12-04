@@ -1,12 +1,15 @@
 package apiserver
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"cfm/internal/detconf"
+	"cfm/internal/svcstat"
 )
 
 // missing_sections/missing_keys must consult the MERGED view: a feature the
@@ -74,5 +77,67 @@ func TestDiffDetectorsConfigIgnoresOptionalCFMEndpointsFamily(t *testing.T) {
 	}
 	if !reflect.DeepEqual(rep.ExtraSections, []string{"operator_extra"}) {
 		t.Fatalf("ExtraSections=%v, want operator_extra only", rep.ExtraSections)
+	}
+}
+
+// cfmConfKeySame says "nothing changes" only when adding the stock line leaves
+// the config the daemon runs as it is: titan's 2026-12-04 report listed 44
+// cfm.conf keys as missing features, and all but the OUTBOUND exemptions were
+// either in cfm.api.conf or already running at the stock value.
+func TestCfmConfKeySame(t *testing.T) {
+	live := "LOG_FILE = /var/log/cfm/cfm.log\nOUTBOUND_ENABLED = 0\n"
+	same := cfmConfKeySame(live)
+	cases := []struct {
+		key, raw string
+		want     bool
+	}{
+		{"MCP", "on", true}, // unset = on
+		{"WAF_LOG_FILE", "/var/log/cfm/cfm.waf.log", true}, // derived from LOG_FILE
+		{"CHALLENGES_LOG_FILE", "/var/log/cfm/cfm.challenges.log", true},
+		{"DEBUG_CAPTURE_ENABLED", "1", true},
+		{"THROTTLE_GOODBOT_EXEMPT", `"1"`, true},
+		{"MCP", "off", false},
+		{"WAF_LOG_FILE", "/srv/waf.log", false},
+		{"OUTBOUND_ALLOW_USERS", "mailman,exim,cfm", false},
+	}
+	for _, c := range cases {
+		got, err := same(c.key, c.raw)
+		if err != nil || got != c.want {
+			t.Errorf("%s = %s: got (%v, %v), want %v", c.key, c.raw, got, err, c.want)
+		}
+	}
+
+	// A different LOG_FILE moves the derived path: the stock line then differs.
+	moved := cfmConfKeySame("LOG_FILE = /srv/cfm.log\n")
+	if got, _ := moved("WAF_LOG_FILE", "/var/log/cfm/cfm.waf.log"); got {
+		t.Error("WAF_LOG_FILE at the stock path reads unchanged although LOG_FILE moves it")
+	}
+}
+
+func TestSectionsForAbsentServices(t *testing.T) {
+	orig := driftSvcStatus
+	t.Cleanup(func() { driftSvcStatus = orig })
+	driftSvcStatus = func(_ context.Context, units []string) ([]svcstat.Service, error) {
+		out := make([]svcstat.Service, 0, len(units))
+		for _, u := range units {
+			load := "not-found"
+			if u == "exim" {
+				load = "loaded"
+			}
+			out = append(out, svcstat.Service{Unit: u + ".service", Load: load})
+		}
+		return out, nil
+	}
+	got := sectionsForAbsentServices(context.Background(), []string{"postfix_queues", "exim_relays", "waf_security"})
+	if len(got) != 1 || got[0].Section != "postfix_queues" || !strings.Contains(got[0].Why, "postfix") {
+		t.Fatalf("got %+v, want only postfix_queues (exim is installed; waf_security has no service)", got)
+	}
+
+	// An unread LoadState is not "absent".
+	driftSvcStatus = func(_ context.Context, units []string) ([]svcstat.Service, error) {
+		return []svcstat.Service{{Unit: "postfix.service"}}, nil
+	}
+	if got := sectionsForAbsentServices(context.Background(), []string{"postfix_queues"}); len(got) != 0 {
+		t.Fatalf("unknown load state marked absent: %+v", got)
 	}
 }

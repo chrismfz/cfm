@@ -135,6 +135,35 @@ view, while value diffs stay stock-vs-BASE (overlay values are intentional
 per-host state, summarized as counts). The cfm-admin config editor edits the
 BASE file and shows a notice when overlays exist.
 
+A missing key is not a missing feature: the section runs the detector's
+built-in default for it (on for some, e.g. `[webdetector] EDGE_BAN`), so the
+cfm-admin Settings page lists missing keys for reference and counts as "to
+review" only the missing sections, minus those whose service this host does
+not run (`absent_service_sections`: none of the type's units exists, the
+coverage page's `absent`; for a type without units, the stock template's
+`LOG_PATH` does not exist). For `cfm.conf` the keys the daemon reads from
+`cfm.api.conf` are `in_overlay`, and the rest is split by parsing the live
+file with and without the stock line (`default_same` / `differs` /
+`optional`); only `differs` would change what runs.
+
+**The source check behind the cfm-admin dot** (`detectors_status`
+`source_probe_ok` / `source_probe_message`, `internal/detectors/source_status.go`,
+re-run on every manager poll). A section type that tails no log
+(`sourcelessTypes`: the in-process WAF/challenge/login sections, `health`,
+`mysql_governor`, the queue commands) answers ok with what it reads instead.
+A register that resolves its own source records what it wired
+(`noteResolvedSource` / `noteSourcePlan`: ssh, dovecot, exim, postfix, ftpd,
+mysql, webdetector, cpanel), and the answer is that source: a file is opened
+each poll; a journal unit or container is ok; a provisional default, nothing
+found, or a self-disabled section is not ok, in the register's words.
+Anything else keeps the plain `LOG_PATH` / `MODE` check. Before this every
+section without `LOG_PATH` read "log path not configured" and showed amber
+although it ran (titan, 2026-12-04). A section that loaded but runs no loop
+(config-only, or self-disabled on this host) shows grey "idle"; a loop that
+ended with an error shows red. A new detector type is either listed in
+`sourcelessTypes` or records its source: `TestSourcelessTypes_CoverTheRegistry`
+fails until it decides.
+
 **Per-host tokens are not config.** `CHALLENGE_TOKEN` and `OPENRESTY_TOKEN`
 live in `/var/lib/cfm/secrets/` (`challenge_token`, `openresty_token`; root,
 `0600`), and that file is the one in use, so the conffile can stay identical

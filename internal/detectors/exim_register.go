@@ -21,6 +21,7 @@ var eximState = core.DefaultState()
 // section self-disables (register returns nil, nil); on passthrough the
 // detector's own deeper internal autodetect keeps the old blind behaviour.
 func applyEximLogPlan(section string, plan sourcePlan, logPath *string) (disable bool) {
+	noteSourcePlan(section, plan)
 	if plan.disable {
 		logging.Logf("[detectors][%s] %s", section, plan.note)
 		return true

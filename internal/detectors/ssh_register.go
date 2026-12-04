@@ -89,6 +89,7 @@ func init() {
 		// Resolution + provisional policy live in planSSHSource
 		// (source_report.go), shared with the dry-run source report.
 		plan := planSSHSource(section, kv, registrationProbes())
+		noteSourcePlan(section, plan)
 		res := plan.res
 		if plan.note != "" {
 			logging.Logf("[detectors][%s] %s — set MODE/JOURNAL_UNIT/LOG_PATH to override", section, plan.note)

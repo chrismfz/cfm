@@ -157,7 +157,7 @@
     const fileBlock = (f) => {
       // compared is false when the file could not be checked at all (no stock
       // reference, live file unreadable): that is not "nothing missing".
-      const out = { name: f?.name || 'file', stockFound: !!f?.stock_found, liveFound: f?.live_found !== false, lines: [], missingTotal: 0, tone: 'ok', compared: false };
+      const out = { name: f?.name || 'file', stockFound: !!f?.stock_found, liveFound: f?.live_found !== false, lines: [], missingTotal: 0, infoTotal: 0, tone: 'ok', compared: false };
       if (!out.stockFound) {
         out.tone = 'muted';
         out.lines.push({ text: f?.note || 'Stock reference not found on this host.', tone: 'muted' });
@@ -176,33 +176,65 @@
       const extraKeys = Array.isArray(rep.extra_keys) ? rep.extra_keys : [];
       const valueDiffs = Number(rep.value_diffs || 0);
       const flatMissing = Array.isArray(rep.missing_keys) && typeof rep.missing_keys[0] === 'string' ? rep.missing_keys : null;
+      const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
 
-      if (flatMissing) {
-        // cfm.conf shape: plain string list
-        out.missingTotal = flatMissing.length;
-        if (flatMissing.length) {
+      if (flatMissing || (rep.classified && !Array.isArray(rep.missing_sections))) {
+        // cfm.conf shape: plain string list. An absent key runs the built-in
+        // default; the daemon splits the list by what adding it would do.
+        const inOverlay = list(rep.in_overlay);
+        if (inOverlay.length) out.lines.push({ text: `Set in cfm.api.conf, where the daemon reads them (fine): ${inOverlay.join(', ')}`, tone: 'muted' });
+        const missing = flatMissing || [];
+        if (rep.classified) {
+          const differs = list(rep.differs);
+          const same = list(rep.default_same);
+          const optional = list(rep.optional);
+          out.missingTotal = differs.length;
+          out.infoTotal = same.length + optional.length;
+          if (differs.length) {
+            out.tone = 'warn';
+            out.lines.push({ text: `Not in your file, and the shipped value differs from what runs (${differs.length}): ${differs.join(', ')}`, tone: 'warn' });
+            out.lines.push({ text: 'Adding one of these as shipped changes behaviour. Compare with the stock cfm.conf and decide per key.', tone: 'muted', indent: true });
+          }
+          if (same.length) out.lines.push({ text: `Not in your file, but the built-in default IS the shipped value, so nothing to do (${same.length}): ${same.join(', ')}`, tone: 'muted' });
+          if (optional.length) out.lines.push({ text: `Shipped commented out, an opt-in (${optional.length}): ${optional.join(', ')}`, tone: 'muted' });
+          if (!missing.length) out.lines.push({ text: `No missing keys (${Number(rep.stock_keys || 0)} stock keys all present).`, tone: 'ok' });
+          return out;
+        }
+        // An older daemon: no classification, every absent key counts.
+        out.missingTotal = missing.length;
+        if (missing.length) {
           out.tone = 'warn';
-          out.lines.push({ text: `Missing keys (documented in stock, absent from live): ${flatMissing.join(', ')}`, tone: 'warn' });
+          out.lines.push({ text: `Missing keys (documented in stock, absent from live): ${missing.join(', ')}`, tone: 'warn' });
         } else {
-          out.lines.push({ text: `No missing keys (${Number(f?.report?.stock_keys || 0)} stock keys all present in live).`, tone: 'ok' });
+          out.lines.push({ text: `No missing keys (${Number(rep.stock_keys || 0)} stock keys all present in live).`, tone: 'ok' });
         }
         return out;
       }
 
-      out.missingTotal = missingSections.length + missingKeys.length;
-      if (missingSections.length) {
+      // detectors.conf. A missing SECTION is a detector that does not run on
+      // this node, unless its service is not here at all. A missing KEY in a
+      // section that exists runs that detector's built-in default.
+      const absent = new Map((Array.isArray(f?.absent_service_sections) ? f.absent_service_sections : [])
+        .filter((a) => a && typeof a.section === 'string')
+        .map((a) => [a.section, String(a.why || '')]));
+      const toAdd = missingSections.filter((sec) => !absent.has(sec));
+      const notHere = missingSections.filter((sec) => absent.has(sec));
+      out.missingTotal = toAdd.length;
+      out.infoTotal = notHere.length + missingKeys.length;
+      if (toAdd.length) {
         out.tone = 'warn';
-        out.lines.push({ text: `Missing sections (in stock, never added to live): ${missingSections.join(', ')}`, tone: 'warn' });
+        out.lines.push({ text: `Sections not in your file, so these detectors do not run here (${toAdd.length}): ${toAdd.join(', ')}`, tone: 'warn' });
+        out.lines.push({ text: 'Copy a block from the stock file into /etc/cfm/ (or a detectors.d overlay) to turn it on. detectors.conf is read again on its own, no restart needed.', tone: 'muted', indent: true });
+      }
+      if (notHere.length) {
+        out.lines.push({ text: `Not on this host, nothing to add: ${notHere.map((sec) => `${sec} (${absent.get(sec)})`).join(', ')}`, tone: 'muted' });
       }
       if (missingKeys.length) {
-        out.tone = 'warn';
-        out.lines.push({ text: 'Missing keys (section exists in live, newer knobs absent):', tone: 'warn' });
-        missingKeys.forEach((k) => out.lines.push({ text: `[${k.section}] ${k.key}`, tone: 'warn', indent: true }));
+        out.lines.push({ text: `Keys your sections do not set (${missingKeys.length}). Each runs the detector's built-in default; add one only to choose another value:`, tone: 'muted' });
+        missingKeys.forEach((k) => out.lines.push({ text: `[${k.section}] ${k.key}`, tone: 'muted', indent: true }));
       }
       if (!missingSections.length && !missingKeys.length) {
-        out.lines.push({ text: 'Live config covers every required stock section and key.', tone: 'ok' });
-      } else {
-        out.lines.push({ text: 'Copy the missing blocks from the stock file into /etc/cfm/ and tune them. detectors.conf is read again on its own, no restart needed.', tone: 'muted', indent: true });
+        out.lines.push({ text: 'Live config covers every stock section and key.', tone: 'ok' });
       }
       if (extraSections.length) out.lines.push({ text: `Extra live-only sections (fine): ${extraSections.join(', ')}`, tone: 'muted' });
       if (extraKeys.length) out.lines.push({ text: `Extra live-only keys (fine): ${extraKeys.map((k) => `[${k.section}] ${k.key}`).join(', ')}`, tone: 'muted' });
@@ -214,13 +246,17 @@
     const cfm = fileBlock(p.cfm_conf);
     const total = detectors.missingTotal + cfm.missingTotal;
     const unread = [detectors, cfm].filter((f) => !f.compared).map((f) => f.name);
+    const info = detectors.infoTotal + cfm.infoTotal;
     let headline = 'No drift: live configs cover every required stock section/key.';
     if (!p.ok) headline = 'Drift check failed.';
-    else if (total > 0) headline = `${total} missing feature(s) across ${[detectors, cfm].filter((f) => f.missingTotal > 0).map((f) => f.name).join(' + ')}.`;
+    else if (total > 0) headline = `${total} shipped setting(s) to review in ${[detectors, cfm].filter((f) => f.missingTotal > 0).map((f) => f.name).join(' + ')}.`;
     else if (unread.length) headline = 'Nothing is known to be missing.';
+    else if (info > 0) headline = 'Nothing missing that changes what runs.';
+    if (p.ok && info > 0) headline += ` ${info} absent item(s) run their built-in default or do not apply to this host (listed below, nothing to do).`;
     if (p.ok && unread.length) headline += ` Not compared: ${unread.join(' + ')}.`;
     return {
       total,
+      info,
       unread,
       headline,
       headlineTone: !p.ok || total > 0 || unread.length ? 'warn' : 'ok',
@@ -351,8 +387,9 @@
     const esc = escapeHTML;
     let html = `<p class="det-callout${view.headlineTone === 'ok' ? '' : ' bad'}">${esc(view.headline)}</p>`;
     view.files.forEach((f) => {
-      const pill = f.missingTotal || (!f.compared && f.tone === 'warn') ? 'pill warn' : f.compared ? 'pill ok' : 'pill';
-      html += `<details class="st-drift"${f.missingTotal || !f.compared ? ' open' : ''}><summary><strong>${esc(f.name)}</strong> <span class="${pill}">${f.missingTotal ? `${f.missingTotal} missing` : f.compared ? 'complete' : 'not compared'}</span></summary><ul class="list-compact">`;
+      const pill = f.missingTotal || (!f.compared && f.tone === 'warn') ? 'pill warn' : f.compared && !f.infoTotal ? 'pill ok' : 'pill';
+      const label = f.missingTotal ? `${f.missingTotal} to review` : !f.compared ? 'not compared' : f.infoTotal ? `${f.infoTotal} at default` : 'complete';
+      html += `<details class="st-drift"${f.missingTotal || !f.compared ? ' open' : ''}><summary><strong>${esc(f.name)}</strong> <span class="${pill}">${esc(label)}</span></summary><ul class="list-compact">`;
       if (f.lines.length === 0) html += '<li class="muted">Nothing to report.</li>';
       f.lines.forEach((l) => {
         html += `<li class="${l.indent ? 'st-indent ' : ''}${l.tone === 'warn' ? '' : 'muted'}">${esc(l.text)}</li>`;

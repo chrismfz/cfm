@@ -20,7 +20,27 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **cfm-admin Detectors: an amber dot no longer means "running fine".** The
+  source check read "log path not configured" for every section without a
+  `LOG_PATH`, so the in-process sections (waf_security, challenge_*), the
+  command ones (exim_queues, health) and every section that finds its own log
+  (exim's mainlog, ftpd, mysql) showed "waiting" while they ran. Now a section
+  that reads no log is green when it runs, a self-found source is checked as
+  the detector wired it (a file that disappears still turns it amber), a
+  config-only or self-disabled section is grey "idle", and a detector loop
+  that ended with an error is red.
+- **cfm-admin Settings → Config files: the "missing features" count is what
+  would change.** `API_URL` / `AUTH_TOKEN` set in `cfm.api.conf` are no longer
+  reported missing from `cfm.conf`; a missing `cfm.conf` key whose built-in
+  default is the shipped value is listed as "nothing to do" (titan's 44
+  read, against today's stock: 2 in `cfm.api.conf`, 37 "nothing to do", 2
+  opt-ins, 3 to review, the `OUTBOUND_ALLOW_*` / `OUTBOUND_LOG_ENRICH`
+  exemptions, which act only once `OUTBOUND_ENABLED` is on); detectors.conf sections for a service the host does not run (postfix on
+  an exim host) are "not on this host"; and missing detectors.conf keys, which
+  run their built-in default, are listed for reference, not counted. The
+  `config_drift` MCP tool carries the same split (`in_overlay`,
+  `default_same`, `differs`, `optional`, `absent_service_sections`).
 
 ## 2026.12.04
 

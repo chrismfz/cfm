@@ -34,6 +34,7 @@ func DebugEnabled() bool { return debugEnabled }
 func Init(c *config.LoggingConfig) {
 	cfg = c
 	once.Do(func() {
+		paths := ResolvedPaths(*cfg)
 		// κύριο log
 		if cfg.File != "" {
 			if f, err := os.OpenFile(cfg.File, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600); err == nil {
@@ -44,16 +45,7 @@ func Init(c *config.LoggingConfig) {
 		}
 
 		// API log
-		apiPath := cfg.APIFile
-		if apiPath == "" && cfg.File != "" {
-			base := cfg.File
-			ext := filepath.Ext(base)
-			if ext == "" {
-				apiPath = base + ".api"
-			} else {
-				apiPath = strings.TrimSuffix(base, ext) + ".api" + ext
-			}
-		}
+		apiPath := paths.APIFile
 		if apiPath != "" {
 			if f, err := os.OpenFile(apiPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600); err == nil {
 				apiLogFile = f
@@ -63,19 +55,7 @@ func Init(c *config.LoggingConfig) {
 		}
 
 		// CLAM log
-		clamPath := cfg.CLAMFile
-		if clamPath == "" && cfg.File != "" {
-			base := cfg.File
-			ext := filepath.Ext(base)
-			if ext == "" {
-				clamPath = base + ".clam"
-			} else {
-				clamPath = strings.TrimSuffix(base, ext) + ".clam" + ext
-			}
-		}
-		if clamPath == "" {
-			clamPath = "/var/log/cfm/cfm.clam.log"
-		}
+		clamPath := paths.CLAMFile
 		if f, err := os.OpenFile(clamPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600); err == nil {
 			clamLogFile = f
 		} else {
@@ -89,10 +69,7 @@ func Init(c *config.LoggingConfig) {
 		// rules as the other per-subsystem sinks: O_APPEND|O_CREATE,
 		// failure falls back transparently to logFile (cfm.log) so a
 		// permissions hiccup doesn't drop events.
-		lsmPath := cfg.LSMFile
-		if lsmPath == "" {
-			lsmPath = "/var/log/cfm/lsm.log"
-		}
+		lsmPath := paths.LSMFile
 		if f, err := os.OpenFile(lsmPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600); err == nil {
 			lsmLogFile = f
 		} else {
@@ -100,16 +77,7 @@ func Init(c *config.LoggingConfig) {
 		}
 
 		// SMTP log (cfm.smtp.log). If SMTPFile empty, derive from main log path.
-		smtpPath := cfg.SMTPFile
-		if smtpPath == "" && cfg.File != "" {
-			base := cfg.File
-			ext := filepath.Ext(base)
-			if ext == "" {
-				smtpPath = base + ".smtp"
-			} else {
-				smtpPath = strings.TrimSuffix(base, ext) + ".smtp" + ext
-			}
-		}
+		smtpPath := paths.SMTPFile
 		if smtpPath != "" {
 			if f, err := os.OpenFile(smtpPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600); err == nil {
 				smtpLogFile = f
@@ -119,28 +87,10 @@ func Init(c *config.LoggingConfig) {
 		}
 
 		// CHALLENGES log
-		challengesPath := cfg.CHALLENGESFile
-		if challengesPath == "" && cfg.File != "" {
-			base := cfg.File
-			ext := filepath.Ext(base)
-			if ext == "" {
-				challengesPath = base + ".challenges"
-			} else {
-				challengesPath = strings.TrimSuffix(base, ext) + ".challenges" + ext
-			}
-		}
+		challengesPath := paths.CHALLENGESFile
 
 		// SOCKET bridge log
-		socketPath := cfg.SOCKETFile
-		if socketPath == "" && cfg.File != "" {
-			base := cfg.File
-			ext := filepath.Ext(base)
-			if ext == "" {
-				socketPath = base + ".socket"
-			} else {
-				socketPath = strings.TrimSuffix(base, ext) + ".socket" + ext
-			}
-		}
+		socketPath := paths.SOCKETFile
 		if socketPath != "" {
 			if f, err := os.OpenFile(socketPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600); err == nil {
 				socketLogFile = f
@@ -157,19 +107,7 @@ func Init(c *config.LoggingConfig) {
 		}
 
 		// WAF log
-		wafPath := cfg.WAFFile
-		if wafPath == "" && cfg.File != "" {
-			base := cfg.File
-			ext := filepath.Ext(base)
-			if ext == "" {
-				wafPath = base + ".waf"
-			} else {
-				wafPath = strings.TrimSuffix(base, ext) + ".waf" + ext
-			}
-		}
-		if wafPath == "" {
-			wafPath = "/var/log/cfm/cfm.waf.log"
-		}
+		wafPath := paths.WAFFile
 		if f, err := os.OpenFile(wafPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600); err == nil {
 			wafLogFile = f
 		} else {
@@ -185,16 +123,7 @@ func Init(c *config.LoggingConfig) {
 		}
 
 		// MYSQL GOVERNOR log
-		mysqlPath := cfg.MYSQLFile
-		if mysqlPath == "" && cfg.File != "" {
-			base := cfg.File
-			ext := filepath.Ext(base)
-			if ext == "" {
-				mysqlPath = base + ".mysql"
-			} else {
-				mysqlPath = strings.TrimSuffix(base, ext) + ".mysql" + ext
-			}
-		}
+		mysqlPath := paths.MYSQLFile
 		if mysqlPath != "" {
 			if f, err := os.OpenFile(mysqlPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600); err == nil {
 				mysqlLogFile = f
@@ -204,16 +133,7 @@ func Init(c *config.LoggingConfig) {
 		}
 
 		// DETECTOR log
-		detectorPath := cfg.DETECTORFile
-		if detectorPath == "" && cfg.File != "" {
-			base := cfg.File
-			ext := filepath.Ext(base)
-			if ext == "" {
-				detectorPath = base + ".detector"
-			} else {
-				detectorPath = strings.TrimSuffix(base, ext) + ".detector" + ext
-			}
-		}
+		detectorPath := paths.DETECTORFile
 		if detectorPath != "" {
 			if f, err := os.OpenFile(detectorPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600); err == nil {
 				detectorLogFile = f
@@ -393,4 +313,41 @@ func LogfSOCKET(format string, args ...interface{}) {
 	} else if logFile != nil {
 		_, _ = logFile.WriteString(line)
 	}
+}
+
+// ResolvedPaths returns c with every log path the daemon opens filled in: a
+// side log without its own *_LOG_FILE key goes next to the main LOG_FILE with
+// ".<kind>" before the extension (cfm.log → cfm.waf.log), and the logs that
+// are always written get their fixed default when nothing else names them.
+// Init opens exactly these paths; the config-drift check compares with them,
+// so an absent WAF_LOG_FILE that lands on the stock path reads "no change".
+func ResolvedPaths(c config.LoggingConfig) config.LoggingConfig {
+	side := func(explicit, kind string) string {
+		if explicit != "" || c.File == "" {
+			return explicit
+		}
+		ext := filepath.Ext(c.File)
+		if ext == "" {
+			return c.File + "." + kind
+		}
+		return strings.TrimSuffix(c.File, ext) + "." + kind + ext
+	}
+	c.APIFile = side(c.APIFile, "api")
+	c.CLAMFile = side(c.CLAMFile, "clam")
+	if c.CLAMFile == "" {
+		c.CLAMFile = "/var/log/cfm/cfm.clam.log"
+	}
+	if c.LSMFile == "" {
+		c.LSMFile = "/var/log/cfm/lsm.log"
+	}
+	c.SMTPFile = side(c.SMTPFile, "smtp")
+	c.CHALLENGESFile = side(c.CHALLENGESFile, "challenges")
+	c.SOCKETFile = side(c.SOCKETFile, "socket")
+	c.WAFFile = side(c.WAFFile, "waf")
+	if c.WAFFile == "" {
+		c.WAFFile = "/var/log/cfm/cfm.waf.log"
+	}
+	c.MYSQLFile = side(c.MYSQLFile, "mysql")
+	c.DETECTORFile = side(c.DETECTORFile, "detector")
+	return c
 }

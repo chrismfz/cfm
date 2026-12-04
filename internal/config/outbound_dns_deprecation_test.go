@@ -18,6 +18,7 @@ func TestParseCFMConf_OutboundDNSDeprecatedKeysIgnoredWithWarning(t *testing.T) 
 		log.SetFlags(oldFlags)
 	}()
 
+	warnedEngineLike.Delete("OUTBOUND_DNS_*") // once per process: another test may have warned already
 	cfg, err := ParseCFMConf(strings.NewReader(`
 OUTBOUND_ENABLED=1
 OUTBOUND_DNS_PER_MIN=999
@@ -72,5 +73,23 @@ OUTBOUND_HTTP_ATTRIBUTION_ENABLED=1
 	}
 	if !IsKnownKey("OUTBOUND_HTTP_ATTRIBUTION_ENABLED") {
 		t.Fatal("expected OUTBOUND_HTTP_ATTRIBUTION_ENABLED to be known")
+	}
+}
+
+// The warning is once per process: the config-drift check parses the live
+// file once per missing key, and each parse logged it again.
+func TestParseCFMConf_OutboundDNSWarningOnce(t *testing.T) {
+	var logs bytes.Buffer
+	oldWriter := log.Writer()
+	log.SetOutput(&logs)
+	defer log.SetOutput(oldWriter)
+	warnedEngineLike.Delete("OUTBOUND_DNS_*")
+	for i := 0; i < 3; i++ {
+		if _, err := ParseCFMConf(strings.NewReader("OUTBOUND_DNS_PER_MIN=1\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := strings.Count(logs.String(), "OUTBOUND_DNS_* is deprecated"); n != 1 {
+		t.Fatalf("warned %d times in 3 parses, want 1", n)
 	}
 }

@@ -185,6 +185,7 @@ func init() {
 					}
 					src := core.NewJournalTailer(unit)
 					d.SetSource(src)
+					noteResolvedSource(section, resolvedSource{Kind: srcKindJournal, Target: unit})
 					// resume state (unique key per section+unit)
 					if ftpdState != nil {
 						key := core.FileStateKey(section, "journal:"+unit)
@@ -209,6 +210,7 @@ func init() {
 						logging.Logf("[detectors][ftpd] autodetect: using journal unit %s", u)
 						src := core.NewJournalTailer(u)
 						d.SetSource(src)
+						noteResolvedSource(section, resolvedSource{Kind: srcKindJournal, Target: u})
 						if ftpdState != nil {
 							key := core.FileStateKey(section, "journal:"+u)
 							d.SetState(ftpdState, key)
@@ -232,6 +234,7 @@ func init() {
 					if isUnitActive(u) {
 						logging.Logf("[detectors][ftpd] autodetect: using journal unit %s (active; no recent lines seen yet)", u)
 						d.SetSource(core.NewJournalTailer(u))
+						noteResolvedSource(section, resolvedSource{Kind: srcKindJournal, Target: u})
 						if strings.Contains(u, "vsftpd") {
 							d.SetDaemon("vsftpd")
 						}
@@ -279,6 +282,7 @@ func init() {
 					}
 					src := core.NewFileTailer(best)
 					d.SetSource(src)
+					noteResolvedSource(section, resolvedSource{Kind: srcKindFile, Target: best})
 					if ftpdState != nil {
 						key := core.FileStateKey(section, best)
 						d.SetState(ftpdState, key)
@@ -297,11 +301,13 @@ func init() {
 					return d, nil
 				}
 				logging.Logf("[detectors][ftpd] autodetect: no suitable log source found; set LOG_PATH or JOURNAL_UNIT explicitly")
+				noteResolvedSource(section, resolvedSource{Kind: srcKindNone, Note: "no FTP daemon journal unit or log file found (set LOG_PATH or JOURNAL_UNIT)"})
 				return d, nil
 			}
 			// explicit file path
 			src := core.NewFileTailer(path)
 			d.SetSource(src)
+			noteResolvedSource(section, resolvedSource{Kind: srcKindFile, Target: path})
 			if ftpdState != nil {
 				key := core.FileStateKey(section, path)
 				d.SetState(ftpdState, key)
@@ -321,6 +327,7 @@ func init() {
 
 		default:
 			logging.Logf("[detectors][ftpd] unknown MODE=%q; try MODE=auto or set LOG_PATH/JOURNAL_UNIT", cfg.Mode)
+			noteResolvedSource(section, resolvedSource{Kind: srcKindNone, Note: "unknown MODE " + cfg.Mode + " (use auto, file or journal)"})
 			return d, nil
 		}
 	})

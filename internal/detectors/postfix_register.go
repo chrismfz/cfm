@@ -60,6 +60,7 @@ func explicitSourceKeys(vals ...string) int {
 // All policy lives in the planner (source_report.go) — shared with the
 // dry-run source-resolution report — this is only the wiring glue.
 func applyPostfixSourcePlan(section string, plan sourcePlan, unit, container, path *string) (disable bool) {
+	noteSourcePlan(section, plan)
 	if plan.disable {
 		logging.Logf("[detectors][%s] %s (%s)", section, plan.note, plan.res.Reason)
 		return true

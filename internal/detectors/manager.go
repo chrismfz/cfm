@@ -106,26 +106,6 @@ func (m *manager) modsecProbe(section string, kv KV, sig uint64) (bool, string) 
 	return ok, msg
 }
 
-func probeSourceStatus(kv KV) (bool, string) {
-	mode := strings.ToLower(strings.TrimSpace(kvStrClean(kv, "MODE", "")))
-	logPath := strings.TrimSpace(kvStrClean(kv, "LOG_PATH", ""))
-	switch mode {
-	case "journal":
-		return true, "journal source configured"
-	case "docker":
-		return true, "docker source configured"
-	}
-	if logPath == "" {
-		return false, "log path not configured"
-	}
-	f, err := os.Open(logPath) // #nosec G304 -- detector LOG_PATH is explicitly configured by admin.
-	if err != nil {
-		return false, "log file unreadable: " + err.Error()
-	}
-	_ = f.Close()
-	return true, "log file readable"
-}
-
 // cfgSig changes when detectors.conf or an overlay changes (StampNS = the BASE
 // file's mtime, so a base edit always moves it, never masked by a newer
 // overlay; LayerSig = the overlay set's name+mtime+size hash, the independent
@@ -284,7 +264,7 @@ func (m *manager) maybeReload(parent context.Context) {
 		}
 		typ, _ := splitTypeInstance(secName)
 		enabled := kvBool(kv, "ENABLED", true)
-		sourceOK, sourceMsg := probeSourceStatus(kv)
+		sourceOK, sourceMsg := sectionSourceStatus(secName, typ, kv)
 		if typ == "modsec" {
 			// Its own MODE=auto resolution (LOG_PATH=auto, or an explicit
 			// path that is missing): a stat-only resolution, so it names the
@@ -293,12 +273,6 @@ func (m *manager) maybeReload(parent context.Context) {
 			// result is reused while the config signature (which folds in
 			// that resolution) is unchanged, not redone on every poll.
 			sourceOK, sourceMsg = m.modsecProbe(secName, kv, sig)
-		}
-		if typ == cfmEndpointsType {
-			sourceOK, sourceMsg = true, "in-process control-plane security events"
-		}
-		if typ == loginBruteforceType {
-			sourceOK, sourceMsg = true, "in-process login failures (web detector)"
 		}
 		configured = append(configured, detectorstatus.SectionConfig{
 			Section:            secName,
@@ -547,6 +521,11 @@ func (m *manager) maybeReload(parent context.Context) {
 	// a section disabled, removed or failing its build drops its own.
 	core.BeginGuardSweep()
 	defer core.EndGuardSweep()
+
+	// Each build records the source it wires again (noteResolvedSource): a
+	// record from an earlier build must not answer for a section whose new
+	// build took another path, or none.
+	resetResolvedSources()
 
 	// instantiate + run all enabled sections
 	for secName, kv := range secs.ByName {

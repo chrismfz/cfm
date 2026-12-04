@@ -117,12 +117,95 @@ func DiffDetectorsSectionsIgnoring(stock, live detconf.Sections, ignore func(str
 	return r
 }
 
-// FlatMissing is the cfm.conf-style result: which stock-documented keys are
-// absent from the live file entirely.
+// FlatReport is the cfm.conf-style result: which stock-documented keys are
+// absent from the live file entirely, and what their absence means.
+//
+// A missing key is not a missing feature: the daemon runs its built-in
+// default. ClassifyFlatMissing splits MissingKeys into three lists that
+// together hold every missing key once:
+//   - DefaultSame: the built-in default IS the stock value; adding the line
+//     changes nothing;
+//   - Differs: the stock value differs from what runs (or could not be
+//     compared); adding the line as shipped changes behaviour;
+//   - Optional: the stock file ships the key commented out (an opt-in).
 type FlatReport struct {
 	MissingKeys []string `json:"missing_keys,omitempty"` // documented in stock, nowhere in live
+	InOverlay   []string `json:"in_overlay,omitempty"`   // not in cfm.conf, set in cfm.api.conf (read from there)
+	DefaultSame []string `json:"default_same,omitempty"` // missing; the built-in default equals the stock value
+	Differs     []string `json:"differs,omitempty"`      // missing; the stock value differs from what runs
+	Optional    []string `json:"optional,omitempty"`     // missing; shipped commented out in stock
+	Classified  bool     `json:"classified,omitempty"`   // the three lists above were computed
 	StockKeys   int      `json:"stock_keys"`             // distinct known keys documented (active or commented) in stock
 	LiveKeys    int      `json:"live_keys"`              // distinct known keys present in live (active or commented)
+}
+
+// FlatActiveValues returns, for each key set on an uncommented line of text,
+// the raw text after its '=' on the LAST such line (the one a parser keeps).
+func FlatActiveValues(text string) map[string]string {
+	out := map[string]string{}
+	for _, line := range strings.Split(text, "\n") {
+		t := strings.TrimSpace(line)
+		if t == "" || strings.HasPrefix(t, "#") || strings.HasPrefix(t, ";") || strings.HasPrefix(t, "//") {
+			continue
+		}
+		i := strings.IndexByte(t, '=')
+		if i <= 0 {
+			continue
+		}
+		key := strings.ToUpper(strings.TrimSpace(t[:i]))
+		if !flatKeyRe.MatchString(key) {
+			continue
+		}
+		out[key] = strings.TrimSpace(t[i+1:])
+	}
+	return out
+}
+
+var flatKeyRe = regexp.MustCompile(`^[A-Z0-9_]+$`)
+
+// MoveToOverlay takes the missing keys that overlayText sets on an active line
+// AND that overlayKeys lists (the keys the daemon reads from the overlay) out
+// of MissingKeys into InOverlay.
+func (r *FlatReport) MoveToOverlay(overlayText string, overlayKeys []string) {
+	if overlayText == "" || len(r.MissingKeys) == 0 {
+		return
+	}
+	set := FlatActiveValues(overlayText)
+	allowed := map[string]bool{}
+	for _, k := range overlayKeys {
+		allowed[strings.ToUpper(k)] = true
+	}
+	kept := r.MissingKeys[:0:0]
+	for _, k := range r.MissingKeys {
+		if _, ok := set[k]; ok && allowed[k] {
+			r.InOverlay = append(r.InOverlay, k)
+			continue
+		}
+		kept = append(kept, k)
+	}
+	r.MissingKeys = kept
+}
+
+// ClassifyFlatMissing fills DefaultSame / Differs / Optional for MissingKeys.
+// same(key, raw) answers whether setting key to the stock's raw value leaves
+// the running config as it is; an error counts as Differs (never claim
+// "nothing changes" without having checked).
+func (r *FlatReport) ClassifyFlatMissing(stockText string, same func(key, raw string) (bool, error)) {
+	r.DefaultSame, r.Differs, r.Optional = nil, nil, nil
+	active := FlatActiveValues(stockText)
+	for _, k := range r.MissingKeys {
+		raw, ok := active[k]
+		if !ok {
+			r.Optional = append(r.Optional, k)
+			continue
+		}
+		if eq, err := same(k, raw); err == nil && eq {
+			r.DefaultSame = append(r.DefaultSame, k)
+		} else {
+			r.Differs = append(r.Differs, k)
+		}
+	}
+	r.Classified = true
 }
 
 var (
