@@ -21,6 +21,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Fixed
+- **cfm-admin Detectors: saving no longer refuses values the daemon reads
+  fine.** The page and the API both guessed a key's type from its name
+  (contains `WINDOW` / `TTL` / `BLOCK` = duration, `MAX` / `LIMIT` /
+  `THRESHOLD` = integer). So `KILL_PER_DB_PER_WINDOW = 8` (a count) failed
+  with "invalid duration format", `SLOW_FAIL_BLOCK = 6` and any duration of
+  `0` (`OPENRESTY_OK_IP_TTL = 0`) were refused by the API, `MODE` accepted
+  only `journal` / `file` / `docker` in every section (not `auto`, not
+  mysql_governor's `monitor`), and any key with an empty value (`LOG_PATH =`)
+  was refused as an "empty required enum": the shipped `detectors.conf` could
+  not be saved unchanged. The type of each key now comes from one table
+  generated from the daemon's own readers, used by both; a key that is not in
+  it is never refused on format. A value the reader would silently drop for
+  its default (`CONN_WARN_PCT = seventy`, `SLEEP_REAPER = maybe`) is now
+  refused for every typed key, not just a handful.
 - **WAF rule 201 (`WAF_BAD_UA`) no longer challenges payment webhooks that
   post JSON.** A POST / PUT / PATCH with a JSON body (`application/json` or a
   `+json` type) to a named vhost, and a WordPress `?rest_route=` call on `/`

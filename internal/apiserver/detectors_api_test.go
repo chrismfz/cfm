@@ -183,3 +183,84 @@ func TestValidateDetectorDraftBlockAcceptsDays(t *testing.T) {
 		}
 	}
 }
+
+// The save-time checks take a key's type from the daemon's readers
+// (detconf.KeyTypes), never from its name. Each "good" row was refused before
+// 2026-12-04 by a name heuristic, the first two on a real node.
+func TestValidateDetectorDraftTypesFollowTheReaders(t *testing.T) {
+	mk := func(section, key, val string) detectorscfg.AdminConfig {
+		return detectorscfg.AdminConfig{
+			Global: map[string]string{},
+			Core:   []detectorscfg.AdminSection{{Name: section, Keys: map[string]string{"ENABLED": "1", key: val}}},
+		}
+	}
+	good := [][3]string{
+		{"mysql_governor", "KILL_PER_DB_PER_WINDOW", "8"}, // an int with WINDOW in its name
+		{"mysql_governor", "KILL_TOTAL_PER_WINDOW", "30"},
+		{"mysql_governor", "KILL_WINDOW", "10m"},
+		{"mysql_governor", "MODE", "monitor"}, // MODE is per detector
+		{"ssh", "MODE", "auto"},
+		{"webdetector", "OPENRESTY_OK_IP_TTL", "0"},  // 0 = off
+		{"postfix_security", "SLOW_FAIL_BLOCK", "6"}, // an int with BLOCK in its name
+		{"ssh", "EVERY", "2s ; every two seconds"},   // the readers drop an inline comment
+		{"ssh", "EVERY", `"7d"`},
+		{"mysql_governor", "SLEEP_REAPER", "yes"},
+		{"ssh", "SOME_FUTURE_WINDOW", "anything"}, // no typed reader: not checked
+	}
+	for _, g := range good {
+		if errs := validateDetectorDraft(mk(g[0], g[1], g[2])); len(errs) != 0 {
+			t.Errorf("[%s] %s = %s refused: %+v", g[0], g[1], g[2], errs)
+		}
+	}
+	bad := [][4]string{
+		{"mysql_governor", "KILL_PER_DB_PER_WINDOW", "10m", "invalid_int"},
+		{"mysql_governor", "KILL_WINDOW", "8 apples", "invalid_duration"},
+		{"mysql_governor", "SLEEP_REAPER", "maybe", "invalid_bool"},
+		{"mysql_governor", "CONN_WARN_PCT", "seventy", "invalid_int"},
+	}
+	for _, b := range bad {
+		errs := validateDetectorDraft(mk(b[0], b[1], b[2]))
+		if len(errs) != 1 || errs[0].Code != b[3] || errs[0].Path != b[0]+"."+b[1] {
+			t.Errorf("[%s] %s = %s: want one %s, got %+v", b[0], b[1], b[2], b[3], errs)
+		}
+	}
+}
+
+// The reference detectors.conf is what a new node runs: loading it into the
+// editor and saving it unchanged must not be refused.
+func TestValidateDetectorDraftAcceptsTheReferenceConfig(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("..", "..", "configs", "detectors.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "detectors.conf"), src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := detectorscfg.LoadAdminConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Core) < 10 {
+		t.Fatalf("loaded only %d core sections; the fixture is not the reference config", len(cfg.Core))
+	}
+	for _, e := range validateDetectorDraft(cfg) {
+		t.Errorf("reference config refused: %s: %s (%s)", e.Path, e.Message, e.Expected)
+	}
+}
+
+func TestDetectorsCatalogCarriesKeyTypes(t *testing.T) {
+	mux := http.NewServeMux()
+	RegisterDetectorsEndpoints(mux, t.TempDir())
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, adminCtxDet(httptest.NewRequest(http.MethodGet, "/api/v1/detectors/catalog", nil)))
+	var out struct {
+		KeyTypes map[string]string `json:"key_types"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.KeyTypes["KILL_PER_DB_PER_WINDOW"] != "int" || out.KeyTypes["KILL_WINDOW"] != "duration" {
+		t.Fatalf("key_types = %v", out.KeyTypes)
+	}
+}

@@ -62,10 +62,11 @@ export const detectorKeySchema = {
     help: 'Leniency only: destination list when SEND_TO_API=yes. "lenient" records matched blocks centrally for visibility (never propagated to the farm); "blacklist" (the default when unset) uses the global blocklist. Use SEND_TO_API=no to not report at all.',
   },
   MODE: {
-    type: 'enum',
-    allowed: ['journal', 'file', 'docker'],
-    examples: ['journal', 'file', 'docker'],
-    help: 'Data source mode for detector input.',
+    // No list of values here: they differ per detector, and one
+    // journal/file/docker list showed mysql_governor's "monitor" as unset.
+    type: 'string',
+    examples: ['auto', 'journal', 'file', 'docker'],
+    help: 'How this detector works; the values depend on the detector. Log detectors: auto, journal, file or docker. mysql_governor: monitor or enforce.',
   },
   LOG_PATH: {
     type: 'string',
@@ -142,21 +143,80 @@ export const detectorKeySchema = {
   },
 };
 
-const durationFamilyToken = ['EVERY', 'TIMEOUT', 'COOLDOWN', 'WINDOW', 'TTL'];
-const thresholdBlockKeys = new Set(['SLOW_FAIL_BLOCK']);
+// How the daemon reads each typed key (int / duration / bool / float), from
+// the server: GET /api/v1/detectors/catalog "key_types", which is Go's
+// detconf.KeyTypes, generated from the daemon's own readers. It wins over a
+// hand-written `type` above, and a key in neither has no type and is never
+// refused on format.
+//
+// A key's type is never guessed from its NAME. "Contains WINDOW or TTL means
+// duration" refused KILL_PER_DB_PER_WINDOW = 8, a count (2026-12-04).
+let serverKeyTypes = {};
+
+export function setDetectorKeyTypes(map) {
+  serverKeyTypes = {};
+  for (const [k, t] of Object.entries(map || {})) {
+    serverKeyTypes[String(k).toUpperCase()] = String(t);
+  }
+}
+
+const TYPED_DEFAULTS = {
+  int: { type: 'int', examples: ['8'], help: 'Whole number.' },
+  float: { type: 'float', examples: ['2.5'], help: 'Number.' },
+  bool: { type: 'bool', allowed: BOOL_VALUES, examples: ['1', '0'], help: 'On or off.' },
+  duration: { type: 'duration', examples: ['30s', '10m', '7d'], help: 'Duration, e.g. 30s, 10m, 1h30m, 7d.' },
+};
 
 export function lookupDetectorKeySchema(key) {
   if (!key) return null;
   const upper = String(key).toUpperCase();
-  if (detectorKeySchema[upper]) return detectorKeySchema[upper];
-  if (upper === 'BLOCK') return detectorKeySchema.BLOCK;
-  if (upper.endsWith('_BLOCK') && thresholdBlockKeys.has(upper)) {
-    return detectorKeySchema[upper];
+  const own = detectorKeySchema[upper] || null;
+  const typed = TYPED_DEFAULTS[serverKeyTypes[upper]];
+  if (!typed) return own;
+  if (!own) return typed;
+  if (own.type === typed.type) return own;
+  // The hand-written entry disagrees with the reader: keep its words, take
+  // the reader's type.
+  return { ...own, type: typed.type, allowed: typed.allowed };
+}
+
+// cleanScalar mirrors Go's detconf.CleanScalar: the daemon's typed readers cut
+// a value at the first ';' or '#' (an inline comment) and drop the quotes.
+export function cleanScalar(v = '') {
+  let s = String(v);
+  const i = s.search(/[;#]/);
+  if (i >= 0) s = s.slice(0, i);
+  return s.trim().replace(/^["']+|["']+$/g, '');
+}
+
+// isCfgDuration mirrors Go's detconf.ParseCfgDuration on a cleaned value:
+// Go durations ("90s", "1h30m", a bare "0") plus a days unit ("7d", "1d12h").
+export function isCfgDuration(s) {
+  if (s.startsWith('-')) return false; // refused by the server too
+  if (/^\+?0$/.test(s)) return true;
+  const expanded = s.replace(/(\d+(?:\.\d+)?)d/g, (_, n) => `${Number(n) * 24}h`);
+  return /^\+?((\d+\.?\d*|\.\d+)(ns|us|µs|μs|ms|s|m|h))+$/.test(expanded);
+}
+
+// typedValueError mirrors Go's detconf.CheckTyped: '' when the daemon's reader
+// of this type takes the value, else what it expects. Both run
+// scripts/tests/fixtures/detector_typed_values.txt.
+export function typedValueError(type, raw) {
+  const v = cleanScalar(raw);
+  if (v === '') return '';
+  switch (type) {
+    case 'int':
+      return /^[-+]?\d+$/.test(v) ? '' : 'expected a whole number, e.g. 8';
+    case 'float':
+      return /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(v) ? '' : 'expected a number, e.g. 2.5';
+    case 'bool':
+      return ['1', 'true', 'yes', 'on', '0', 'false', 'no', 'off'].includes(v.toLowerCase())
+        ? '' : 'expected one of 1, 0, yes, no, true, false, on, off';
+    case 'duration':
+      return isCfgDuration(v) ? '' : 'expected a duration, e.g. 30s, 10m, 1h30m, 7d (or 0)';
+    default:
+      return '';
   }
-  if (durationFamilyToken.some((t) => upper.includes(t))) {
-    return { type: 'duration', examples: ['30s', '10m'], help: 'Expected Go-style duration (e.g. 30s, 10m, 1h).' };
-  }
-  return null;
 }
 
 export function normalizeSchemaValue(v = '') {

@@ -1,4 +1,4 @@
-import { lookupDetectorKeySchema, normalizeSchemaValue } from './detector-key-schema.js';
+import { lookupDetectorKeySchema, normalizeSchemaValue, setDetectorKeyTypes, cleanScalar, isCfgDuration, typedValueError } from './detector-key-schema.js';
 import { runtimeBadge } from './runtime-badge.js';
 import { coverageBadge, coverageSummaryItems, unitStateText } from './detector-coverage.js';
 
@@ -377,14 +377,10 @@ function openExamplesModal(kind){
 }
 
 function parseDurationStrict(v){
-  const s = normalizeSchemaValue(v);
-  if(!s) return false;
-  if(!/^[-+]?\d/.test(s)) return false;
-  // detectors.conf extends Go durations with a days unit ("7d", "1d12h") —
-  // mirror the server's detconf.ParseCfgDuration by expanding Nd -> N*24h.
-  const expanded = s.replace(/(\d+(?:\.\d+)?)d/g, (_, n) => `${Number(n) * 24}h`);
-  const re = /^[-+]?((\d+(\.\d+)?)(ns|us|µs|ms|s|m|h))+$/;
-  return re.test(expanded);
+  // The daemon's grammar (Go durations, a days unit, a bare 0), read as its
+  // readers read it: see isCfgDuration / cleanScalar in detector-key-schema.js.
+  const s = cleanScalar(v);
+  return s !== '' && isCfgDuration(s);
 }
 
 function parsePositiveNumber(v){
@@ -438,9 +434,10 @@ function collectLocalValidation(){
   for(const [k,v] of Object.entries(state.draft.global||{})){
     const schema = lookupDetectorKeySchema(k);
     const trimmed = String(v||'').trim();
-    if(schema?.type === 'duration' && trimmed!=='' && !parseDurationStrict(v)){
-      errs.push({ path:`global.${k}`, message:'invalid duration format', expected:'duration, e.g. 30s, 5m, 1h30m, 7d' });
-      push(null, `global.${k}: invalid duration format (expected e.g. 30s, 5m, 1h30m, 7d)`);
+    const typedErr = typedValueError(schema?.type, v);
+    if(typedErr){
+      errs.push({ path:`global.${k}`, message:`invalid ${schema.type} value`, expected:typedErr });
+      push(null, `global.${k}: ${typedErr}`);
     } else if(schema?.type === 'duration_or_enum' && trimmed!==''){
       const low = normalizeSchemaValue(trimmed).toLowerCase();
       const allowed = (schema.allowed||[]).some((item)=>String(item).toLowerCase() === low);
@@ -456,9 +453,10 @@ function collectLocalValidation(){
     for(const [k,v] of Object.entries(sec.keys||{})){
       const schema = lookupDetectorKeySchema(k);
       const trimmed = String(v||'').trim();
-      if(schema?.type === 'duration' && trimmed!=='' && !parseDurationStrict(v)){
-        errs.push({ path:`${sec.name}.${k}`, message:'invalid duration format', expected:'duration, e.g. 30s, 5m, 1h30m, 7d' });
-        push(sectionName, `${k}: invalid duration format`);
+      const typedErr = typedValueError(schema?.type, v);
+      if(typedErr){
+        errs.push({ path:`${sec.name}.${k}`, message:`invalid ${schema.type} value`, expected:typedErr });
+        push(sectionName, `${k}: ${typedErr}`);
       } else if(schema?.type === 'duration_or_enum' && trimmed!==''){
         const low = normalizeSchemaValue(trimmed).toLowerCase();
         const allowed = (schema.allowed||[]).some((item)=>String(item).toLowerCase() === low);
@@ -606,7 +604,8 @@ function buildTypedControl(key, value, onChange){
     ta.addEventListener('input',(e)=>{ renderInline(e.target.value); onChange(e.target.value); });
     return wrap;
   }
-  const inputType = schema.type === 'int' ? 'number' : 'text';
+  // A number input cannot hold an inline comment (`8 ; note`), which the file may carry.
+  const inputType = schema.type === 'int' && /^[-+]?\d*$/.test(raw.trim()) ? 'number' : 'text';
   wrap.innerHTML = `<label class="muted">${keyLabel}</label><input type="${inputType}" class="input input-wide" value="${raw.replaceAll('"','&quot;')}">${help}`;
   wrap.querySelector('input').addEventListener('input',(e)=>onChange(e.target.value));
   return wrap;
@@ -718,7 +717,7 @@ function buildCatalogDefaultsConfig(){
 
 async function load(){
   const [j, c] = await Promise.all([api('/api/v1/detectors/config'), api('/api/v1/detectors/catalog')]);
-  state.original=clone(j.config); state.draft=clone(j.config); state.path=j.path||''; state.examples=clone(j.config?.examples||[]); state.configExists = j.exists !== false; state.catalog = clone(c.catalog||[]); state.modes={};
+  state.original=clone(j.config); state.draft=clone(j.config); state.path=j.path||''; state.examples=clone(j.config?.examples||[]); state.configExists = j.exists !== false; state.catalog = clone(c.catalog||[]); setDetectorKeyTypes(c.key_types); state.modes={};
   refreshCatalogUI();
   byId('detectorsInitCard').style.display = state.configExists ? 'none' : 'block';
   renderOverlayNotice(j.overlay_files||[]);

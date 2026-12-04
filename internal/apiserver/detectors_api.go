@@ -178,7 +178,9 @@ func handleDetectorsCatalog(w http.ResponseWriter, r *http.Request) {
 		writeNotifierJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
 		return
 	}
-	writeNotifierJSON(w, http.StatusOK, map[string]any{"catalog": meta.Catalog()})
+	// key_types: how the daemon reads each typed key (detconf.KeyTypes), so
+	// the page's controls and checks follow the readers, not a key's name.
+	writeNotifierJSON(w, http.StatusOK, map[string]any{"catalog": meta.Catalog(), "key_types": detconf.KeyTypes})
 }
 
 type detectorValidationError struct {
@@ -194,6 +196,9 @@ func validateDetectorDraft(c detectorscfg.AdminConfig) []detectorValidationError
 	}
 	allowedBool := map[string]struct{}{"0": {}, "1": {}, "no": {}, "yes": {}, "false": {}, "true": {}, "off": {}, "on": {}}
 	allowedBlockMode := map[string]struct{}{"0": {}, "no": {}, "off": {}, "dryrun": {}, "alert": {}, "permanent": {}, "perm": {}}
+	// MODE is not here: its values differ per detector (ssh auto|journal|file,
+	// mysql_governor monitor|enforce, …), and one journal/file/docker list for
+	// every section refused the shipped defaults of several.
 	enumByKey := map[string]map[string]struct{}{
 		"ENABLED":           allowedBool,
 		"SEND_TO_API":       allowedBool,
@@ -201,42 +206,41 @@ func validateDetectorDraft(c detectorscfg.AdminConfig) []detectorValidationError
 		"PTR":               allowedBool,
 		"LOG_IGNORED":       allowedBool,
 		"DRY_RUN":           allowedBool,
-		"MODE":              {"journal": {}, "file": {}, "docker": {}},
 		"SEND_TO_BLOCKLIST": {"lenient": {}, "blacklist": {}},
 	}
-	isDurationKey := func(key string) bool {
-		u := strings.ToUpper(strings.TrimSpace(key))
-		// Enum keys are validated by value, never as durations — even when the
-		// name contains a token like BLOCK/TTL/WINDOW (e.g. SEND_TO_BLOCKLIST).
-		if _, ok := enumByKey[u]; ok {
-			return false
+	// checkTyped refuses a value the daemon's typed reader of this key would
+	// drop for its built-in default (detconf.CheckTyped, from the table
+	// generated from those readers). A key's type is never guessed from its
+	// name: that refused KILL_PER_DB_PER_WINDOW = 8 and SLOW_FAIL_BLOCK = 6
+	// (ints) as durations, and OPENRESTY_OK_IP_TTL = 0 as "not positive".
+	// A key with no typed reader is not checked.
+	checkTyped := func(path, key, v string) {
+		if _, isEnum := enumByKey[strings.ToUpper(strings.TrimSpace(key))]; isEnum {
+			return // validateKnownEnum owns it
 		}
-		// BLOCK is duration_OR_enum: named modes (dryrun/permanent/alert) are
-		// legal, so plain duration checking here rejected every named mode as
-		// "invalid duration". validateKnownEnum owns the BLOCK grammar.
-		if u == "BLOCK" {
-			return false
+		t, ok := detconf.TypeOf(key)
+		if !ok {
+			return
 		}
-		return strings.Contains(u, "TIMEOUT") || strings.Contains(u, "COOLDOWN") || strings.Contains(u, "EVERY") || strings.Contains(u, "WINDOW") || strings.Contains(u, "TTL") || strings.Contains(u, "BLOCK")
-	}
-	isIntegerKey := func(key string) bool {
-		u := strings.ToUpper(strings.TrimSpace(key))
-		if strings.Contains(u, "MAX") || strings.Contains(u, "LIMIT") || strings.Contains(u, "THRESHOLD") {
-			return true
-		}
-		switch u {
-		case "SEND_TO_API", "ENABLED", "ENRICH", "PTR", "DRY_RUN", "LOG_IGNORED":
-			return false
-		default:
-			return false
+		if err := detconf.CheckTyped(key, v); err != nil {
+			push(path, "invalid "+string(t)+" value", "invalid_"+string(t), err.Error())
 		}
 	}
 	validateKnownEnum := func(path, key, raw string) {
+		upperKey := strings.ToUpper(strings.TrimSpace(key))
+		allowed, isEnum := enumByKey[upperKey]
+		if !isEnum && upperKey != "BLOCK" {
+			// Not an enum key. This return used to come after the empty-value
+			// check below, so EVERY key with an empty value (LOG_PATH =,
+			// ALLOW_NETS =) was refused as an "empty required enum" and the
+			// reference detectors.conf could not be saved unchanged.
+			return
+		}
 		normalized := strings.ToLower(strings.Trim(strings.TrimSpace(raw), `"`))
 		if normalized == "" {
 			// SEND_TO_BLOCKLIST is optional; an empty value means "unset"
 			// (destination defers to SEND_TO_API / the global blocklist).
-			if strings.EqualFold(key, "SEND_TO_BLOCKLIST") {
+			if upperKey == "SEND_TO_BLOCKLIST" {
 				return
 			}
 			push(path, "empty value for required enum key", "required", "one of the allowed enum values")
@@ -255,36 +259,13 @@ func validateDetectorDraft(c detectorscfg.AdminConfig) []detectorValidationError
 			push(path, "invalid enum/duration for BLOCK", "invalid_enum", "BLOCK expects one of no/off/0/dryrun/alert/permanent/perm or a duration like 30m / 7d")
 			return
 		}
-		allowed, ok := enumByKey[strings.ToUpper(strings.TrimSpace(key))]
-		if !ok {
-			return
-		}
 		if _, exists := allowed[normalized]; !exists {
 			push(path, "invalid enum value", "invalid_enum", "allowed values are: "+strings.Join(mapKeys(allowed), ", "))
 		}
 	}
-	checkDur := func(path, v string) {
-		if strings.TrimSpace(v) == "" {
-			return
-		}
-		d, err := detconf.ParseCfgDuration(strings.Trim(strings.TrimSpace(v), `"`))
-		if err != nil || d <= 0 {
-			push(path, "invalid duration", "invalid_duration", "positive duration, e.g. 30s, 10m, 1h30m, 7d")
-		}
-	}
 	for k, v := range c.Global {
-		if isDurationKey(k) {
-			checkDur("global."+k, v)
-		}
+		checkTyped("global."+k, k, v)
 		validateKnownEnum("global."+k, k, v)
-		if isIntegerKey(k) {
-			n, err := strconv.Atoi(strings.Trim(strings.TrimSpace(v), `"`))
-			if err != nil {
-				push("global."+k, "invalid integer value", "invalid_int", "integer >= 0")
-			} else if n < 0 {
-				push("global."+k, "negative numbers are not allowed", "negative_number", "integer >= 0")
-			}
-		}
 	}
 	seenSections := map[string]string{}
 	sectionGroups := []struct {
@@ -324,18 +305,8 @@ func validateDetectorDraft(c detectorscfg.AdminConfig) []detectorValidationError
 				push(sec.Name+"."+k, "empty required key", "required", "non-empty value")
 				continue
 			}
-			if isDurationKey(k) {
-				checkDur(sec.Name+"."+k, v)
-			}
+			checkTyped(sec.Name+"."+k, k, v)
 			validateKnownEnum(sec.Name+"."+k, k, v)
-			if isIntegerKey(k) {
-				n, err := strconv.Atoi(strings.Trim(strings.TrimSpace(v), `"`))
-				if err != nil {
-					push(sec.Name+"."+k, "invalid integer value", "invalid_int", "integer >= 0")
-				} else if n < 0 {
-					push(sec.Name+"."+k, "negative numbers are not allowed", "negative_number", "integer >= 0")
-				}
-			}
 			if strings.Contains(v, "\n") {
 				for _, ln := range strings.Split(v, "\n") {
 					if strings.Count(ln, ":") > 0 && strings.TrimSpace(ln) == ":" {
