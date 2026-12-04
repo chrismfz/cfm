@@ -179,7 +179,7 @@ func TestObserveCorpus_ShadowReadingsLast(t *testing.T) {
 	}
 }
 
-// pxKnownMiss, through observePixelVoicesPow: only the tracker's KNOWN miss
+// pxKnownMiss, through observePixelVoices: only the tracker's KNOWN miss
 // fires px_load_nofetch; a recorded fetch (even one from the confirm
 // re-post window's far end), a capped client, a full budget, the restart
 // gate and a missing key never do.
@@ -192,7 +192,7 @@ func TestPxKnownMiss_ThroughThePixelReadings(t *testing.T) {
 	run := func(k [16]byte, client string, keyOK bool, at time.Time) ChallengeSolve {
 		s := ChallengeSolve{HumanityScored: true, UA: pixelTestUA, pxKey: k, pxClient: client, pxKeyOK: keyOK}
 		sig := parseHumanityBody(loaded)
-		s.observePixelVoicesPow(sig, at)
+		s.observePixelVoices(sig, at)
 		s.observeShadowScore(sig, true)
 		return s
 	}

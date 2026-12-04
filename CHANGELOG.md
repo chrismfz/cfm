@@ -35,6 +35,30 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
     `lang_hdr`, `ua_ch_lie`): readings that catch more people, written for a
     two-of rule to be decided; they ask nothing.
 
+### Removed
+- **ChallengeV2: five corpus readings that separated nothing are gone from
+  the logs.** A 2026-12-04 fleet read (6 nodes: 458 Greek solves with real
+  input, 26 Greek clickers, ~38 900 farm solves) found none of them told
+  people from farms, so they were dead weight on every line. They decided
+  nothing, so no score, ask or block changes. On `cfm.challenges.log` solve,
+  `v2_reject` and confirm lines:
+  - `pow_khs=` (the PoW's apparent rate): medians overlap, people 25-40,
+    farms 27-66 kH/s.
+  - `ua_lag=` (also gone from `abuse_shadow` `signal=post_solve` lines): it
+    showed up on 1 node of 8, because it needed 50 real-input Chrome solves
+    after each daemon start. Where it did show up, it read 11 % of people
+    and 11 % of farms at >= 4.
+  - `scr_shape=`: `avail_eq` on 4.6 % of people. The desktop-only form fired
+    on 16 farm passes and 7 Greek no-input passes. `scr=` stays.
+  - `cvw=` (a text width): what it shows for a farm is the farm's setup, the
+    same for everyone who runs it, like a fingerprint, so it is not a tell.
+    `cvh=` / `cv_nets=` stay.
+  - `raf` inside `sig=` (and in the history row's `payload.sig`): people and
+    farms overlap. `dm` and `dpr` stay.
+
+  The challenge page no longer measures `cvw` or `raf`. A page cached
+  before the upgrade may still send them, and the daemon ignores them.
+
 ## 2026.12.04
 
 ### Changed

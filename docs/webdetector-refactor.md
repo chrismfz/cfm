@@ -420,7 +420,8 @@ watch them accumulate from the gateway. Contract:
   challenge with what the client did on the vhost in the 5 minutes after it
   (`reqs`, `pages`, `distinct` paths, `assets`, `ref_same`/`ref_other`/
   `ref_none`, `s4xx`/`s5xx`, `rechallenged`, `first_s`/`last_s`, and the
-  solve's `fp`, `cc`, `v2`, `hs`, `ua_lag`, `dev_nets`), written at the first
+  solve's `fp`, `cc`, `v2`, `hs`, `dev_nets`; `ua_lag` until its retirement
+  on 2026-12-04), written at the first
   shadow tick after the access log's own request times have passed the
   window's end, so a lagging tailer never writes a short, farm-shaped count
   (one still waiting after 15 minutes is written with `partial=1`, which on a

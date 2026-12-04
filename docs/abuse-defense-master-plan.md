@@ -1099,7 +1099,8 @@ entry 2026-11-29):
   farm. Farms are found by pattern and by contradiction: the corpus readings
   (`ua_lag`, `dev_nets`), Signal P (`post_solve`), the consistency readings
   (`ua_ch`, `tz_cc`, `lang_hdr`, `scr` / `scr_shape`, `cvh` / `cv_nets`,
-  `cvw`, `fnt` / `fnt_os`) and S3 (`would_enter_under_attack`). The
+  `cvw`, `fnt` / `fnt_os`) and S3 (`would_enter_under_attack`); `ua_lag`,
+  `scr_shape` and `cvw` were retired on 2026-12-04 (below). The
   confirm step's GR/CY audience stays only as the S4 default, until a
   pattern trigger replaces it. Since 2026-12-01 an operator's `attack on` asks everyone
   with no input, the audience too; the audience stays only for the
@@ -1410,6 +1411,17 @@ blocklist (AbuseIPDB's model, fed only by our nodes). Design:
   (`voices` / `voices_os`) and the PoW's apparent rate (`pow_khs`).
   Media-device counts were rejected: an RDP / VDI / VirtualBox desktop
   reports none, like a farm.
+  **Retired (2026-12-04), after a 6-node fleet read** (458 Greek solves
+  with real input, 26 Greek clickers, ~38 900 farm solves; the §9 fleet
+  check done): `pow_khs` (medians overlap: people 25-40, farms 27-66
+  kH/s), `ua_lag` (on 1 of 8 nodes only, its sample needing 50 real-input
+  Chrome solves since a daemon start; there 11 % of people and 11 % of
+  farms at >= 4), `scr_shape` (`avail_eq` on 4.6 % of people; the
+  desktop-only variant on 16 farm vs 7 Greek no-input passes), `cvw` (the
+  farm's value is its environment, a population value, not a tell) and
+  `raf` in `sig=` (people and farms overlap). The page no longer measures
+  `cvw` or `raf`; `scr`, `cvh` / `cv_nets`, `dm` / `dpr` and `UAMajor`
+  (for `ua_ch`) stay.
 - **Rules on single TLS fingerprints** (the `c2e09593` conjunction, DHE +
   X448, AES-order splits). The fingerprint policy is the lever, and DHE is
   already undermined by middleboxes (`docs/traffic-classifier.md`).

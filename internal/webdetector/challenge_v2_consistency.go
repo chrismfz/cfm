@@ -13,7 +13,7 @@ import (
 )
 
 // Consistency readings on the ChallengeV2 solve and reject lines, SCORED BY
-// NOTHING (the "Report what was reported" rule), like ua_lag= / dev_nets=
+// NOTHING (the "Report what was reported" rule), like dev_nets=
 // (challenge_v2_corpus.go). Each holds one thing the client says against
 // another thing it says, or against where its address is, because a single
 // device claim is cheap to spoof but a farm's claims rarely all agree. They
@@ -72,13 +72,17 @@ import (
 //     set by hand. lang_hdr is absent without the header or when its first
 //     tag is not a plain tag ("*", "el_GR").
 //   - scr=WxH,WxH,WxH: screen, available screen and outer window size as
-//     reported ("-" for a part not reported), absent without a screen size;
-//     scr_shape (2026-11-29) names two shapes of it for a desktop UA
-//     (scrShape).
-//   - cvh= / cv_nets= / cvw= / fnt= / fnt_os= (2026-11-29, operator
-//     decision: security only): an 8-hex hash of a fixed canvas render and
-//     the networks that sent the same one (cvRepeat), a text width, and the
-//     OS fonts text measurement finds, against the OS the UA claims (fntOS).
+//     reported ("-" for a part not reported), absent without a screen size.
+//   - cvh= / cv_nets= / fnt= / fnt_os= (2026-11-29, operator decision:
+//     security only): an 8-hex hash of a fixed canvas render and the
+//     networks that sent the same one (cvRepeat), and the OS fonts text
+//     measurement finds, against the OS the UA claims (fntOS).
+//
+// Retired 2026-12-04 by a 6-node fleet read (458 Greek solves with real
+// input, ~38 900 farm solves): scr_shape= (avail_eq on 4.6 % of people; its
+// desktop-only variant fired on 16 farm vs 7 Greek no-input passes) and
+// cvw= (a fixed string's text width: a farm's value is its environment, a
+// population value like a fingerprint, not a tell).
 //
 // The page strings are re-bounded and charset-checked at the parse choke
 // point (sanitizeConsistency), so no client string reaches a log line as
@@ -347,9 +351,6 @@ func (s *humanitySignals) sanitizeConsistency() {
 	if !validCVH(s.CVH) {
 		s.CVH = ""
 	}
-	if s.CVW != nil && (*s.CVW < 0 || *s.CVW > scrMax || (*s.CVW > 0 && *s.CVW < sigMinPositive)) {
-		s.CVW = nil
-	}
 	if s.FNT != nil && (*s.FNT < 0 || *s.FNT > fntMax) {
 		s.FNT = nil
 	}
@@ -475,15 +476,11 @@ func (s *ChallengeSolve) observeConsistency(sig *humanitySignals, now time.Time)
 		}
 	}
 	s.Scr = scrReading(sig)
-	s.ScrShape = scrShape(s.UA, sig)
 	if sig.CVH != "" {
 		s.CVH = sig.CVH
 		// The same canvas from how many networks (cvRepeat: dev_nets'
 		// tracker type with its own budget): a farm replays one render.
 		s.CVNets, s.CVNetsCapped, s.CVNetsKnown = cvRepeat.observe(sig.CVH, s.IP, now)
-	}
-	if sig.CVW != nil {
-		s.CVW = sigString(sigRound(*sig.CVW, 2))
 	}
 	if sig.FNT != nil {
 		s.Fnt = fntReading(*sig.FNT)
@@ -529,30 +526,6 @@ func uaCHClass(family string, uaMajor, hdr int, sig *humanitySignals) string {
 // nonChromiumFamily are the uaplausible families whose engine has no
 // User-Agent Client Hints.
 var nonChromiumFamily = map[string]bool{"CriOS": true, "Firefox": true, "Safari": true}
-
-// scrShape is scr_shape's value for a desktop UA ("" for a phone or tablet
-// UA, or without a screen size): "avail_eq" when the available screen is the
-// whole screen (nothing reserved for a taskbar, dock or menu bar), "win_eq"
-// when the outer window is exactly the screen, both comma-joined, else
-// "normal". A desktop in full-screen or with an auto-hiding taskbar reads
-// them too, and an iPad in desktop mode sends a Mac UA: a shape, not a
-// verdict.
-func scrShape(ua string, sig *humanitySignals) string {
-	if sig.SW == nil || sig.SH == nil || uaClaimsMobile(ua) {
-		return ""
-	}
-	var f []string
-	if sig.SAW != nil && sig.SAH != nil && *sig.SAW == *sig.SW && *sig.SAH == *sig.SH {
-		f = append(f, "avail_eq")
-	}
-	if sig.OW != nil && sig.OH != nil && *sig.OW == *sig.SW && *sig.OH == *sig.SH {
-		f = append(f, "win_eq")
-	}
-	if len(f) == 0 {
-		return "normal"
-	}
-	return strings.Join(f, ",")
-}
 
 // fontNames are the fnt bits, in the page's order: two Windows fonts, two
 // macOS ones, one Linux, one Android / ChromeOS.
@@ -612,8 +585,8 @@ func scrReading(sig *humanitySignals) string {
 }
 
 // ConsistencySuffix renders the consistency readings, each only when known,
-// in a fixed order: " ua_ch= tz= tz_cc= lang= lang_hdr= scr= scr_shape= cvh=
-// cv_nets= cvw= fnt= fnt_os=". "" for an
+// in a fixed order: " ua_ch= tz= tz_cc= lang= lang_hdr= scr= cvh=
+// cv_nets= fnt= fnt_os=". "" for an
 // unscored solve (HumanityScored false), like every humanity field.
 func (s ChallengeSolve) ConsistencySuffix() string {
 	if !s.HumanityScored {
@@ -631,7 +604,6 @@ func (s ChallengeSolve) ConsistencySuffix() string {
 	add("lang", s.Lang)
 	add("lang_hdr", s.LangHdr)
 	add("scr", s.Scr)
-	add("scr_shape", s.ScrShape)
 	add("cvh", s.CVH)
 	if s.CVNetsKnown {
 		if s.CVNetsCapped {
@@ -640,7 +612,6 @@ func (s ChallengeSolve) ConsistencySuffix() string {
 			add("cv_nets", strconv.Itoa(s.CVNets))
 		}
 	}
-	add("cvw", s.CVW)
 	add("fnt", s.Fnt)
 	add("fnt_os", s.FntOS)
 	return b.String()

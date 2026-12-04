@@ -11,16 +11,16 @@ import (
 	"testing"
 )
 
-// The trajectory readings render after the original eight, in a fixed order,
+// The trajectory readings render after the original keys, in a fixed order,
 // rounded like their kin (ratios to 2 decimals, movement to 1, ms whole), and
 // a reported zero stays a zero.
 func TestSignalSuffix_TrajectoryReadings(t *testing.T) {
-	sig := parseHumanityBody([]byte(`{"v":1,"ptr":41,"mv":714,"hc":4,"raf":16.7,` +
+	sig := parseHumanityBody([]byte(`{"v":1,"ptr":41,"mv":714,"hc":4,` +
 		`"ut":0,"co":83,"st":0.4312,"dj":0.876,"mj":88.25,"pd":4200.4}`))
 	if sig == nil {
 		t.Fatal("a well-formed body must parse")
 	}
-	const want = " sig=ptr:41,mv:714,hc:4,raf:16.7,ut:0,co:83,st:0.43,dj:0.88,mj:88.3,pd:4200"
+	const want = " sig=ptr:41,mv:714,hc:4,ut:0,co:83,st:0.43,dj:0.88,mj:88.3,pd:4200"
 	if got := (ChallengeSolve{sig: sig.sigFields()}).SignalSuffix(); got != want {
 		t.Fatalf("\n got %q\nwant %q", got, want)
 	}
@@ -83,8 +83,8 @@ func TestTrajectoryReadingsDecideNothing(t *testing.T) {
 // only loses its own report.
 func TestHumanityPayloadWorstCaseFitsTheCap(t *testing.T) {
 	num := "-0.0000012345678901234567"
-	keys := []string{"v", "mv", "ptr", "tch", "key", "mtp", "hc", "dm", "ow", "oh", "dpr", "raf",
-		"ut", "co", "st", "dj", "mj", "pd", "hid", "uab", "sw", "sh", "saw", "sah", "cvw", "fnt", "pxv", "pxs", "rsp", "rsw", "vc", "vl"}
+	keys := []string{"v", "mv", "ptr", "tch", "key", "mtp", "hc", "dm", "ow", "oh", "dpr",
+		"ut", "co", "st", "dj", "mj", "pd", "hid", "uab", "sw", "sh", "saw", "sah", "fnt", "pxv", "pxs", "rsp", "rsw", "vc", "vl"}
 	var b strings.Builder
 	b.WriteString(`{"wd":false,"glr":"` + strings.Repeat("€", 128) + `"`)
 	// The consistency readings' strings, at the page's slice bounds.
