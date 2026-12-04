@@ -21,6 +21,35 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Fixed
+- **cfm-admin Notifier: the check before a save now checks the draft, and the
+  save dialog shows the real diff.** The page sent the draft under a key the
+  API does not read, so "validate" checked an empty config (every draft
+  passed, `default_cooldown = banana` was written and the notifier silently
+  used its default) and the diff in the save dialog showed the whole file
+  being removed. The save itself now runs the same checks and names the first
+  failing field, inside the save dialog. It does not ask for more than the
+  notifier needs: a disabled channel may be half-filled, and a sendmail
+  channel needs no `path`. A rule's minimum severity is `info`, `warning` or
+  `critical` (the box suggested `error`, which the notifier reads as no filter
+  at all and the save now refuses). The "create backup" checkbox is gone: a
+  backup was, and is, taken on every save.
+- **cfm-admin Detectors: saving no longer refuses values the daemon reads
+  fine.** The page and the API both guessed a key's type from its name
+  (contains `WINDOW` / `TTL` / `BLOCK` = duration, `MAX` / `LIMIT` /
+  `THRESHOLD` = integer). So `KILL_PER_DB_PER_WINDOW = 8` (a count) failed
+  with "invalid duration format", `SLOW_FAIL_BLOCK = 6` and any duration of
+  `0` (`OPENRESTY_OK_IP_TTL = 0`) were refused by the API, `MODE` accepted
+  only `journal` / `file` / `docker` in every section (not `auto`, not
+  mysql_governor's `monitor`), and any key with an empty value (`LOG_PATH =`)
+  was refused as an "empty required enum": the shipped `detectors.conf` could
+  not be saved unchanged. The type of each key now comes from one table
+  generated from the daemon's own readers, used by both; a key that is not in
+  it is never refused on format. A value the reader would silently drop for
+  its default (`CONN_WARN_PCT = seventy`, `SLEEP_REAPER = maybe`) is now
+  refused for every typed key, not just a handful, and so is a negative
+  number or duration. A duration of `0` passes only where the daemon reads 0
+  as "off" (its own default is 0). An on/off key with no value shows as "not
+  set (built-in default)" instead of "false".
 - **WAF rule 201 (`WAF_BAD_UA`) no longer challenges payment webhooks that
   post JSON.** A POST / PUT / PATCH with a JSON body (`application/json` or a
   `+json` type) to a named vhost, and a WordPress `?rest_route=` call on `/`

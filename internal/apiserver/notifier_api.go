@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"cfm/internal/alerts"
 	"cfm/internal/notify"
 )
 
@@ -99,6 +100,15 @@ func handleNotifierConfig(w http.ResponseWriter, r *http.Request, cfgDir string)
 		}
 		if err := validateNotifierConfig(req.Config); err != nil {
 			writeNotifierJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		// The same checks /notifier/validate runs. The page's pre-save call to
+		// it validated an EMPTY config for a long time (it posted the draft
+		// under a key the handler does not read), so the save is checked here
+		// whatever the page sent first: a cooldown the notifier cannot parse is
+		// dropped for its default without a word.
+		if errs := validateNotifierDraft(req.Config); len(errs) > 0 {
+			writeNotifierJSON(w, http.StatusBadRequest, map[string]any{"error": "validation failed: " + errs[0].Path + ": " + errs[0].Message, "errors": errs})
 			return
 		}
 		path, backupID, err := notify.SaveAdminConfigWithBackup(cfgDir, req.Config)
@@ -275,8 +285,10 @@ func validateNotifierDraft(c notify.AdminConfig) []notifierValidationError {
 		if v == "" {
 			return
 		}
+		// 0 passes: the notifier reads it (no cooldown), and this check now
+		// gates the save, so it must not refuse what a live file may hold.
 		d, err := time.ParseDuration(v)
-		if err != nil || d <= 0 {
+		if err != nil || d < 0 {
 			pushErr(path, "invalid duration", "invalid_duration")
 		}
 	}
@@ -310,25 +322,25 @@ func validateNotifierDraft(c notify.AdminConfig) []notifierValidationError {
 		channelExists[idKey] = struct{}{}
 
 		typ := strings.ToLower(strings.TrimSpace(ch.Type))
+		// These checks gate the save, so they ask only for what the notifier
+		// itself needs: a disabled channel is skipped by it (a half-filled one
+		// is a draft, not an error), and a sendmail channel without a path
+		// runs /usr/sbin/sendmail.
+		need := func(field, value string) {
+			if ch.Enabled && strings.TrimSpace(value) == "" {
+				pushErr(base+"."+field, typ+" "+field+" is required", "required")
+			}
+		}
 		switch typ {
 		case "sendmail":
-			if strings.TrimSpace(ch.Path) == "" {
-				pushErr(base+".path", "sendmail path is required", "required")
-			}
 		case "smtp":
-			if strings.TrimSpace(ch.Host) == "" {
-				pushErr(base+".host", "smtp host is required", "required")
-			}
-			if strings.TrimSpace(ch.From) == "" {
-				pushErr(base+".from", "smtp from is required", "required")
-			}
-			if len(ch.To) == 0 {
+			need("host", ch.Host)
+			need("from", ch.From)
+			if ch.Enabled && len(ch.To) == 0 {
 				pushErr(base+".to", "smtp to is required", "required")
 			}
 		case "slack", "slack_webhook":
-			if strings.TrimSpace(ch.WebhookURL) == "" {
-				pushErr(base+".webhook_url", "slack webhook_url is required", "required")
-			}
+			need("webhook_url", ch.WebhookURL)
 		default:
 			pushErr(base+".type", "unsupported channel type", "unsupported_type")
 		}
@@ -337,11 +349,11 @@ func validateNotifierDraft(c notify.AdminConfig) []notifierValidationError {
 	for detectorName, d := range c.Detectors {
 		detPath := "detectors['" + detectorName + "']"
 		validateDuration(detPath+".cooldown", d.Cooldown)
-		ms := strings.ToLower(strings.TrimSpace(d.MinSeverity))
-		switch ms {
-		case "", "info", "warn", "warning", "critical":
-		default:
-			pushErr(detPath+".min_severity", "unsupported min_severity", "invalid_min_severity")
+		// The notifier ranks min_severity with alerts.SeverityRank and reads
+		// a word it does not know as info (no filter at all): refuse exactly
+		// those, not a second list of words (it lacked "crit" and "notice").
+		if ms := strings.TrimSpace(d.MinSeverity); ms != "" && alerts.SeverityRank(ms) == 0 {
+			pushErr(detPath+".min_severity", "unsupported min_severity (use info, warning or critical)", "invalid_min_severity")
 		}
 		for i, chID := range d.Channels {
 			if _, ok := channelExists[strings.ToLower(strings.TrimSpace(chID))]; !ok {
