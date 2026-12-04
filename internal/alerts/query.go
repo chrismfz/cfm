@@ -17,6 +17,10 @@ type Filter struct {
 	Categories  []string  // WAF, WEB, MYSQL, ... (case-insensitive)
 	Kinds       []string  // exact kinds, case-insensitive
 	MinSeverity string    // info | warning | critical
+	// Severities is an exact list (a row's severity is one of them), next to
+	// MinSeverity's "this and above": a severity GROUP is one severity.
+	// None ("-") is the rows with no severity.
+	Severities []string
 	// IP, Country, ASN and Vhost take None ("-") for "rows with no value",
 	// the group a Summarize returns with an empty key (ASN: key "0").
 	IP         string   // exact address
@@ -95,6 +99,28 @@ func (f Filter) where() (string, []any) {
 			}
 		}
 		in("severity", sev, false)
+	}
+	if len(f.Severities) > 0 {
+		var sev []string
+		for _, s := range f.Severities {
+			if strings.TrimSpace(s) == None {
+				sev = append(sev, "") // rows with no severity
+			} else if n := NormalizeSeverity(s); SeverityRank(n) > 0 {
+				sev = append(sev, n)
+			}
+		}
+		// Unknown names match nothing, never everything.
+		ph := make([]string, len(sev))
+		args2 := make([]any, len(sev))
+		for i, v := range sev {
+			ph[i], args2[i] = "?", v
+		}
+		if len(sev) == 0 {
+			conds = append(conds, "1 = 0")
+		} else {
+			conds = append(conds, "severity IN ("+strings.Join(ph, ",")+")")
+			args = append(args, args2...)
+		}
 	}
 	if v := strings.TrimSpace(f.IP); v == None {
 		conds = append(conds, "ip = ''")
