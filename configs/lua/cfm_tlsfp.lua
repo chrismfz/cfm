@@ -179,7 +179,12 @@ function M.value()
   -- docs/roadmaps/challenge-engine.md treats as the suspicious one — and the
   -- TRUNC marker had itself been cut to "TR", so nothing in the value said it
   -- was incomplete. A client could manufacture that on purpose.
-  local budget = MAX_TOTAL - (#VERSION + #proto + #alpn + #http + #reused + #ja4 + #ja4n + 8)
+  --
+  -- The JA4 pair (8, 9) is NOT in this budget, on purpose: the cut points of
+  -- ciphers/curves decide the id and the fppolicy key (fields 1-5), and they
+  -- must be the same whether this connection has a JA4 or not. The pair is
+  -- appended only when it still fits, below.
+  local budget = MAX_TOTAL - (#VERSION + #proto + #alpn + #http + #reused + 6)
   if budget < 0 then budget = 0 end
   if #ciphers + #curves > budget then
     local half = math.floor(budget / 2)
@@ -193,14 +198,13 @@ function M.value()
     end
   end
 
-  local parts = { VERSION, proto, ciphers, curves, alpn, http, reused }
-  -- 8 and 9 only when known: without a JA4 the tuple is exactly what it was
-  -- before them, byte for byte.
-  if ja4 ~= "" then
-    parts[#parts + 1] = ja4
-    parts[#parts + 1] = ja4n
+  local v = table.concat({ VERSION, proto, ciphers, curves, alpn, http, reused }, "|")
+  -- 8 and 9 only when known and when they fit: without them the tuple is
+  -- exactly what it was before them, byte for byte (an oversized hello loses
+  -- its JA4, never a field of 1-7).
+  if ja4 ~= "" and #v + #ja4 + #ja4n + 2 <= MAX_TOTAL then
+    v = v .. "|" .. ja4 .. "|" .. ja4n
   end
-  local v = table.concat(parts, "|")
   -- Unreachable given the budget above, and kept as a hard backstop for the day
   -- someone adds a field and forgets it. Note what it does NOT do: it does not
   -- cut. A cut tuple loses whole fields silently and lies to the reader, so the

@@ -62,8 +62,11 @@ local ok_str, rstr = pcall(require, "resty.string")
 
 -- Worker-local store. Sized for one worker's live TLS connections; an entry
 -- evicted early only means "no ja4" for that connection, never a wrong one.
+-- The TTL only ends an entry no connection overwrote; a live connection's
+-- entry must outlive it (an h2/h3 connection can stay open for hours), so it
+-- is a day: staleness is handled by the rules of THE BRIDGE, not by expiry.
 local STORE_SIZE = 20000
-local STORE_TTL = 3600
+local STORE_TTL = 86400
 local store
 do
   local ok, lru = pcall(require, "resty.lrucache")
@@ -105,6 +108,27 @@ do
     end
   end
 end
+
+-- hello_cipher_count: the number of cipher suites in the hello, GREASE
+-- included, from OpenSSL itself. lua-resty-core reads at most 128 of them, so a
+-- longer list would hash a cut part b: no JA4 then. nil when unreadable.
+local hello_cipher_count
+do
+  local ok_ffi, ffi = pcall(require, "ffi")
+  if ok_ffi and ok_ssl and ssl and ssl.get_req_ssl_pointer then
+    pcall(ffi.cdef, "size_t SSL_client_hello_get0_ciphers(void *s, const unsigned char **out);")
+    hello_cipher_count = function()
+      local p = ssl.get_req_ssl_pointer()
+      if not p then return nil end
+      local ok, n = pcall(function()
+        local out = ffi.new("const unsigned char *[1]")
+        return ffi.C.SSL_client_hello_get0_ciphers(p, out)
+      end)
+      if ok then return math.floor(tonumber(n) / 2) end
+    end
+  end
+end
+local MAX_CIPHERS = 128
 
 local function version(api)
   local sv = api.get_client_hello_ext(43) -- supported_versions: len(1) + u16*
@@ -222,7 +246,13 @@ function M.hello()
     local ok_p, p = pcall(ssl.server_port)
     if ok_p then port = tonumber(p) end
   end
-  local ok2, ja4, ja4n = pcall(M.compute)
+  local ok2, ja4, ja4n = false, nil, nil
+  -- Without the port the entry could be read from another listener (THE
+  -- BRIDGE), and over 128 suites part b would be a cut list: an empty entry.
+  local nc = hello_cipher_count and hello_cipher_count()
+  if port and not (nc and nc > MAX_CIPHERS) then
+    ok2, ja4, ja4n = pcall(M.compute)
+  end
   if not ok2 or not ja4 then ja4, ja4n = false, false end
   store:set(key, { ja4 = ja4, ja4n = ja4n, addr = addr, port = port }, STORE_TTL)
 end
@@ -234,10 +264,8 @@ function M.lookup()
   if not ok or not key then return nil end
   local e = store:get(key)
   if not e or not e.ja4 then return nil end
-  if e.port then
-    local ok_p, cur = pcall(function() return tonumber(ngx.var.server_port) end)
-    if not ok_p or cur ~= e.port then return nil end
-  end
+  local ok_p, cur = pcall(function() return tonumber(ngx.var.server_port) end)
+  if not ok_p or cur ~= e.port then return nil end
   if e.addr then
     local ok_a, cur = pcall(function() return ngx.var.binary_remote_addr end)
     if not ok_a or cur ~= e.addr then return nil end

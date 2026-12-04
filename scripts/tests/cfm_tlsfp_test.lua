@@ -258,9 +258,28 @@ vars.ssl_alpn_protocol = "h2"
 vars.server_protocol = "HTTP/2.0"
 vars.ssl_session_reused = "r"
 local big4 = fp.value()
-check(select(2, big4:gsub("|", "")) == 8, "oversized: all nine fields kept")
 check(#big4 <= 2048, "oversized with JA4: within the total bound: " .. #big4)
-check(big4:sub(-(#J4R + #J4 + 1)) == J4R .. "|" .. J4, "oversized: the JA4 pair is whole")
+-- fields 1-7 (and so the id and the fppolicy key) are the same with or
+-- without a JA4: the JA4 is never budgeted against them
+package.loaded.cfm_ja4 = nil
+local big0 = fp.value()
+package.loaded.cfm_ja4 = ja4_stub
+check(big4 == big0 or big4:sub(1, #big0 + 1) == big0 .. "|",
+  "oversized: fields 1-7 do not move when a JA4 is present")
+package.loaded["cjson.safe"] = package.loaded["cjson.safe"] or { encode = tostring, decode = function() return nil end }
+local fpp = require "cfm_fppolicy"
+check(fpp.key_input(big4) == fpp.key_input(big0), "oversized: the fppolicy key is the same with and without a JA4")
+check(big4 == big0, "oversized: a JA4 that does not fit is dropped, not squeezed in")
+
+-- 10b'. a normal hello keeps its JA4 and the same fields 1-7
+reset()
+vars.ssl_protocol = "TLSv1.3"
+vars.ssl_ciphers = "TLS_AES_128_GCM_SHA256"
+local with = fp.value()
+package.loaded.cfm_ja4 = nil
+local without = fp.value()
+package.loaded.cfm_ja4 = ja4_stub
+check(with == without .. "|" .. J4R .. "|" .. J4, "normal: the pair is appended to the unchanged tuple")
 
 -- 10c. a lookup that raises, or returns nothing, leaves the tuple as before JA4
 ja4_stub.lookup = function() error("boom") end

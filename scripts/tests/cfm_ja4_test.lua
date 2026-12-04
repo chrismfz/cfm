@@ -171,6 +171,18 @@ req_port = "2083"
 check(ja4.lookup() == nil, "another port on a reused SSL* address reads nothing")
 req_port = "9043"
 
+-- an edge that cannot say the port at the hello (an older lua-resty-core)
+-- writes an empty entry: never a value a panel port could read
+local sp = package.loaded["ngx.ssl"].server_port
+package.loaded["ngx.ssl"].server_port = nil
+cur = v1()
+ja4.hello()
+check(ja4.lookup() == nil, "no server port at the hello: no value")
+package.loaded["ngx.ssl"].server_port = sp
+cur = v1()
+ja4.hello()
+check(ja4.lookup() == FRESH, "the port back: the value back")
+
 -- a hello that cannot be computed overwrites the old entry with an empty one
 cur = {}
 ja4.hello()
