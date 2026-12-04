@@ -573,6 +573,12 @@ type ChallengeSolve struct {
 	// TLSRaw is the full tuple behind TLSFP, kept so it can be written once per
 	// distinct fingerprint instead of on every solve.
 	TLSRaw string
+	// JA4 and JA4N are the connection's real JA4 and its session-free form
+	// (tlsfp.Print, from cfm_ja4.lua), empty when the edge sent none. SHADOW:
+	// written on the solved line (JA4Suffix) and nowhere else; nothing scores
+	// or keys on them (docs/abuse-defense-master-plan.md N6).
+	JA4  string
+	JA4N string
 	// HumanityScored says the ChallengeV2 Rung-1 scorer actually ran for this
 	// solve. It is the ONE gate on every humanity field below, on both the
 	// log line and the durable history row, and it exists because the zero
@@ -845,6 +851,22 @@ func (s ChallengeSolve) ScopeSuffix() string {
 	return " scope=" + logToken(s.Scope)
 }
 
+// JA4Suffix renders " ja4=<v> ja4n=<v>" for the solved lines, after the
+// reference; "" when the edge sent no JA4 (an older edge, no
+// ssl_client_hello hook, an evicted bridge entry), so such a line is exactly
+// what it was before. ja4n is written only when it differs from ja4 (a
+// resumed connection): equal, it would only repeat the value.
+func (s ChallengeSolve) JA4Suffix() string {
+	if s.JA4 == "" {
+		return ""
+	}
+	out := " ja4=" + logToken(s.JA4)
+	if s.JA4N != "" && s.JA4N != s.JA4 {
+		out += " ja4n=" + logToken(s.JA4N)
+	}
+	return out
+}
+
 // SolvedLine is the result=solved line the challenge server writes itself
 // when no solved hook is installed (the detectors layer's hook writes its own,
 // with the bridge reason and the legacy geo tail). It mirrors the hook
@@ -858,9 +880,9 @@ func (s ChallengeSolve) SolvedLine() string {
 	if ms, ok := s.SolveLatencyMS(); ok {
 		solveMS = strconv.FormatInt(ms, 10)
 	}
-	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=solved ms=%d solve_ms=%s diff=%d tls_fp=%s ua_family=%s ua=%q%s%s%s%s%s",
+	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=solved ms=%d solve_ms=%s diff=%d tls_fp=%s ua_family=%s ua=%q%s%s%s%s%s%s",
 		s.IP, s.Host, LogURI(s.URI), s.VerifyMS, solveMS, s.Diff, s.TLSFingerprintOrDash(), s.UAFamilyOrDash(), s.UA,
-		s.HumanitySuffix(), s.GeoSuffix(), s.SrcSuffix(), s.ScopeSuffix(), s.RefSuffix())
+		s.HumanitySuffix(), s.GeoSuffix(), s.SrcSuffix(), s.ScopeSuffix(), s.RefSuffix(), s.JA4Suffix())
 }
 
 // ChallengeSolvedHook lets the detectors layer log solved/expired in a unified way.
@@ -1172,6 +1194,8 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			UAMajor:           chromeMajorOf(uaVerdict.Family, uaVerdict.Major),
 			TLSFP:             fp.ID,
 			TLSRaw:            fp.Raw,
+			JA4:               fp.JA4,
+			JA4N:              fp.JA4N,
 			HumanityScored:    v2On,
 			HumanityScore:     hs,
 			HumanityTells:     hsTells,

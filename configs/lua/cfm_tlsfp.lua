@@ -137,6 +137,16 @@ end
 --   7 $ssl_session_reused    "r" when the session was resumed — on a resumed
 --                            handshake fields 3/4 can be thin, so a reader must
 --                            be able to tell that apart from a strange client
+--   8 ja4                    the real JA4 of the connection's ClientHello
+--                            (cfm_ja4.lua, SHADOW); fields 8 and 9 are left
+--                            out altogether when it is unknown (no
+--                            ssl_client_hello hook, an evicted entry)
+--   9 ja4n                   the same without the session-resumption
+--                            extensions (41, 42): the value for "same stack"
+--
+-- Fields 8 and 9 are NOT part of the fingerprint id (internal/tlsfp hashes
+-- fields 1-5, cfm_fppolicy.key_input reads 1-5), so adding them changed no id,
+-- no armed policy and no verdict.
 function M.value()
   local proto = clean(getvar("ssl_protocol"))
   if proto == "" then return nil end
@@ -147,6 +157,14 @@ function M.value()
   local alpn    = clean(getvar("ssl_alpn_protocol"))
   local http    = clean(getvar("server_protocol"))
   local reused  = clean(getvar("ssl_session_reused"))
+  local ja4, ja4n = "", ""
+  do
+    local ok, mod = pcall(require, "cfm_ja4")
+    if ok and type(mod) == "table" and mod.lookup then
+      local ok2, a, b = pcall(mod.lookup)
+      if ok2 then ja4, ja4n = clean(a), clean(b) end
+    end
+  end
 
   -- MAX_FIELD bounds each list. It does NOT bound their sum, and the client
   -- chooses both: it may offer as many unknown cipher suites and groups as it
@@ -161,7 +179,7 @@ function M.value()
   -- docs/roadmaps/challenge-engine.md treats as the suspicious one — and the
   -- TRUNC marker had itself been cut to "TR", so nothing in the value said it
   -- was incomplete. A client could manufacture that on purpose.
-  local budget = MAX_TOTAL - (#VERSION + #proto + #alpn + #http + #reused + 6)
+  local budget = MAX_TOTAL - (#VERSION + #proto + #alpn + #http + #reused + #ja4 + #ja4n + 8)
   if budget < 0 then budget = 0 end
   if #ciphers + #curves > budget then
     local half = math.floor(budget / 2)
@@ -175,9 +193,14 @@ function M.value()
     end
   end
 
-  local v = table.concat({
-    VERSION, proto, ciphers, curves, alpn, http, reused,
-  }, "|")
+  local parts = { VERSION, proto, ciphers, curves, alpn, http, reused }
+  -- 8 and 9 only when known: without a JA4 the tuple is exactly what it was
+  -- before them, byte for byte.
+  if ja4 ~= "" then
+    parts[#parts + 1] = ja4
+    parts[#parts + 1] = ja4n
+  end
+  local v = table.concat(parts, "|")
   -- Unreachable given the budget above, and kept as a hard backstop for the day
   -- someone adds a field and forgets it. Note what it does NOT do: it does not
   -- cut. A cut tuple loses whole fields silently and lies to the reader, so the

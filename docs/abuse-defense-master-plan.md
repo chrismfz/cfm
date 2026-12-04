@@ -1282,6 +1282,32 @@ Shadow first, as always.
        reads as two stacks. The spike code is on ngm-debian in
        `/root/ja4spike/` (`cfm_ja4.lua`, `cfm_ja4_test.lua.final`, the
        confs, `grease_hello.py`).
+       **Step 1 BUILT 2026-12-05 (shadow).** `configs/lua/cfm_ja4.lua`
+       (the hook is `ssl_client_hello_by_lua_block` in the edge's 443
+       server) carries both findings above. `cfm_tlsfp` appends `ja4` and
+       `ja4n` as tuple fields 8 and 9, only when known. Without them the
+       tuple is byte for byte the old one, so the stamp stays version 1
+       (fields are append-only; an older daemon reads 1–7). The id
+       (fields 1–5) and the fppolicy key are unchanged. The daemon writes
+       ` ja4= ja4n=` after `ref=` on both `result=solved` lines (`ja4n`
+       only when it differs: a resumed connection). Nothing else reads
+       them. Changing the id to ja4n is cheap now that no policy was ever
+       armed (operator, 2026-12-05), but it waits for the shadow to show
+       how often the value is missing (no hook, an evicted entry). The
+       module's bridge was checked on a separate instance on ngm-debian
+       before the PR. Two workers, curl over h1, h2 and h3, IPv4 and IPv6
+       on one port: the SSL pointer address was the same for every
+       connection in both workers, and the address check matched each
+       time. A resumed h1 connection gave `t13d3014…` with ja4n
+       `t13d3013…` (the fresh value). A hello with no request (GREASE
+       hellos) was overwritten by the next connection's hello. A third
+       finding came out of that check. The SSL pointer address is also reused
+       by a connection on ANOTHER listener of the same worker (the panel
+       ports, which have no hook). A client's connection to a second, hookless
+       listener read the entry its earlier 443 connection had left
+       (`addr_match=true`). The entry now carries the server port as well, and
+       `lookup()` returns nothing on another port (re-run: `ja4=nil` on the
+       hookless port, the port recorded for QUIC hellos too).
     2. **JA4H** (HTTP header order, cookie and Accept-Language). HTTP/1.1
        has `ngx.req.raw_header`; whether the header ORDER is readable in
        Lua under HTTP/2 is to verify.
@@ -1310,8 +1336,8 @@ Shadow first, as always.
     a mismatch is often a person behind a middlebox. Their JA4s are
     populations of people: the corpus should name them ("known
     interceptor") so they never count as a contradiction.
-  - **Order.** (1) JA4 in `cfm_tlsfp` as a new stamp version, shadow,
-    canary first. (2) JA4H. (3) N3. (4) After 1–2 weeks of corpus: read
+  - **Order.** (1) JA4 in `cfm_tlsfp` as fields 8 and 9, shadow,
+    canary first (built 2026-12-05, above). (2) JA4H. (3) N3. (4) After 1–2 weeks of corpus: read
     the stack contradictions and cookie ↔ stack, then decide the
     question above here. (5) The TCP SYN only if 1–3 fall short on
     residential proxies.
