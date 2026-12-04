@@ -49,6 +49,12 @@ const (
 type askClkEntry struct {
 	at      time.Time
 	clicked bool
+	// For ask_miss (challenge_ask_missed.go): the first ask's address and
+	// readings, the latest ask (a re-ask issues a new token), and whether the
+	// miss was already written.
+	ip, ctx, members string
+	lastAsk          time.Time
+	missed           bool
 }
 
 type askClkLedger struct {
@@ -64,6 +70,12 @@ type askClkLedger struct {
 var askClicks askClkLedger
 
 func (l *askClkLedger) noteAsk(host, ip string, now time.Time) {
+	l.noteAskWith(host, ip, "", "", now)
+}
+
+// noteAskWith is noteAsk keeping the ask's would_ask context and members for
+// the ask_miss row.
+func (l *askClkLedger) noteAskWith(host, ip, ctx, members string, now time.Time) {
 	host, key := normalizeHost(host), firewall.CountKey(ip)
 	if host == "" || key == "" {
 		return
@@ -76,7 +88,9 @@ func (l *askClkLedger) noteAsk(host, ip string, now time.Time) {
 	l.sweepLocked(now, false)
 	m := l.hosts[host]
 	if e, ok := m[key]; ok && now.Sub(e.at) < askClkWindow {
-		return // the first ask holds
+		e.lastAsk = now // the first ask holds; ask_miss waits for the latest token
+		m[key] = e
+		return
 	}
 	if len(m) >= askClkMaxPerHost {
 		l.sweepHostLocked(host, m, now)
@@ -96,7 +110,7 @@ func (l *askClkLedger) noteAsk(host, ip string, now time.Time) {
 	if _, ok := m[key]; !ok {
 		l.total++
 	}
-	m[key] = askClkEntry{at: now}
+	m[key] = askClkEntry{at: now, lastAsk: now, ip: ip, ctx: ctx, members: members}
 }
 
 func (l *askClkLedger) noteClick(host, ip string, now time.Time) {

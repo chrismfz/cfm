@@ -1271,6 +1271,13 @@ everyone.
       buy its non-clickers a pass (one in four clicking crosses 20 %), so
       the rule must weigh more than the raw share (the clickers' networks,
       `v2_clk`).
+- [ ] **C8 — Unclicked asks across the fleet** (operator, 2026-12-04):
+      a `challenge_ask_missed` history row per would_ask ask left
+      unclicked (built), for cfm-web's IP Reputation (`ip_events`, measure
+      only) to add up per address across vhosts and nodes. Next: the
+      cfm-web signal type (a low weight; one miss is a reader who left),
+      then a read of who leaves asks unclicked on many vhosts before
+      anything reads the score.
 - [ ] **C7 — `re_solve` as a would_ask member** (operator, 2026-12-04):
       the third clearance of a client on a vhost in 10 minutes (it threw
       the cookie away). Shadow first (`re_solve=` on the solve and

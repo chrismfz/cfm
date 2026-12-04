@@ -1895,6 +1895,19 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       not), not per ask; a re-ask keeps the first ask's time. Only a click
       the page sent (`X-CFM-Click`) counts, whichever confirm step it
       answered. Bounded: 2 048 clients per vhost, 50 000 in all.
+    - `challenge_ask_missed` (2026-12-04, `challenge_ask_missed.go`,
+      detection_history, a measurement): one row per would_ask ask left
+      unclicked once its latest confirm token expired (5 minutes after the
+      last ask), once per client (`firewall.CountKey`) and vhost per 30
+      minutes, from the `ask_clk` ledger: `host`, `ip` (the first ask's
+      address), payload `asked_at`, `v2_ask_ctx` and `v2_would_ask` (the
+      ask's context and members, stripped for scoped callers with the rest
+      of the `v2_` family). Written at most 500 a pass, a pass every 30
+      seconds. Why: one unclicked ask says little (a reader who closed the
+      tab); the same address leaving asks unclicked on many vhosts and
+      nodes says more, and only the fleet sees that: cfm-web pages these
+      rows with the rest of the history for its IP Reputation ledger
+      (measure only). Decides nothing on the node.
     - `v2_clk=` (2026-12-01, `challenge_v2_click.go`): how the confirm
       step's button was clicked, on a confirmed solve only (after
       `v2_confirm=` / `v2_confirm_shadow=`; payload `v2_clk`, withheld from scoped callers by the

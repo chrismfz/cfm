@@ -21,6 +21,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **ChallengeV2: `challenge_ask_missed` history rows.** Each would_ask ask
+  left unclicked (its latest confirm token expired) writes one row to
+  detection_history, once per client and vhost per 30 minutes, with the
+  ask's context and members (withheld from scoped callers). Nothing on
+  the node reads them: they let cfm-web's IP Reputation see the addresses
+  that leave asks unclicked on many vhosts and nodes.
 - **`signal=vhost_profile`: who a vhost's traffic is and what it costs.**
   Each line now also carries, from the short window: the busiest UA's,
   network's and ASN's share, the datacenter-ASN share, the share of busy
