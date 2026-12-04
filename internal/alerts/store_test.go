@@ -59,6 +59,12 @@ func TestListFilters(t *testing.T) {
 		{"asn number", Filter{From: day.From, ASN: "AS1241"}, []string{"WAF/SQLI"}},
 		{"asn name", Filter{From: day.From, ASN: "digitalocean"}, []string{"MODSEC/403"}},
 		{"severity floor", Filter{From: day.From, MinSeverity: "warning"}, []string{"MYSQL/CONN_LIMIT", "WAF/SQLI", "WAF/SQLI"}},
+		{"severity exact", Filter{From: day.From, Severities: []string{"warn"}}, []string{"WAF/SQLI", "WAF/SQLI"}},
+		{"severity exact list", Filter{From: day.From, Severities: []string{"critical", "-"}}, []string{"MYSQL/CONN_LIMIT", "MODSEC/403"}},
+		{"severity unknown matches nothing", Filter{From: day.From, Severities: []string{"loud"}}, nil},
+		{"severity floor and exact together", Filter{From: day.From, MinSeverity: "critical", Severities: []string{"warning", "critical"}}, []string{"MYSQL/CONN_LIMIT"}},
+		{"not notified", Filter{From: day.From, Deliveries: []string{"!notified"}}, []string{"MYSQL/CONN_LIMIT", "MODSEC/403", "WAF/SQLI"}},
+		{"mode none", Filter{From: day.From, Mode: "-"}, []string{"MYSQL/CONN_LIMIT", "MODSEC/403", "WAF/SQLI"}},
 		{"delivery", Filter{From: day.From, Deliveries: []string{DeliveryNotifierOff, DeliveryNoChannels}}, []string{"MYSQL/CONN_LIMIT", "MODSEC/403"}},
 		{"vhost from waf sample", Filter{From: day.From, Vhost: "shop.example.gr"}, []string{"WAF/SQLI"}},
 		{"vhost from modsec sample", Filter{From: day.From, Vhost: "AR.mindwiseapps.com"}, []string{"MODSEC/403"}},
@@ -368,5 +374,30 @@ func TestNoneFilters(t *testing.T) {
 	page, _ := s.List(Filter{From: day, Vhost: None}, 10)
 	if len(page.Rows) != 2 {
 		t.Errorf("vhost=-: %d rows, want 2", len(page.Rows))
+	}
+}
+
+// The exact severity filter is the same WHERE for the list, the summary and
+// the overview, and a severity outside the usual three is selectable: its
+// group in a summary must open.
+func TestSeverityFilterEverywhere(t *testing.T) {
+	s := openTestStore(t, 0, 0)
+	now := time.Now()
+	seed(t, s, now)
+	s.Add(Record{TsUnix: now.Add(-10 * time.Minute).Unix(), Kind: "FORENSICS/FILE", Severity: "medium", Delivery: DeliveryNotified})
+	s.Flush()
+	f := Filter{From: now.Add(-24 * time.Hour), Severities: []string{"medium"}}
+	page, err := s.List(f, 10)
+	if err != nil || len(page.Rows) != 1 || page.Rows[0].Kind != "FORENSICS/FILE" {
+		t.Fatalf("list: %v %+v", err, page.Rows)
+	}
+	f.Severities = []string{"warning"}
+	sum, err := s.Summarize(f, []string{"severity"}, 10)
+	if err != nil || sum.Total != 2 || len(sum.Groups) != 1 || sum.Groups[0].Key["severity"] != "warning" {
+		t.Fatalf("summary: %v total=%d groups=%+v", err, sum.Total, sum.Groups)
+	}
+	ov, err := s.Overview(f)
+	if err != nil || ov.Total != 2 {
+		t.Fatalf("overview: %v total=%d", err, ov.Total)
 	}
 }

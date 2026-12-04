@@ -78,10 +78,12 @@ All admin-only (`adminOnlyHandler`; the store holds every tenant's events).
 
 - `GET /api/v1/alerts` — rows, newest first by event time. Filters:
   `hours` (default 24, max 2160) or `from`/`to` (RFC3339 or unix seconds),
-  `category`, `kind`, `delivery` (comma lists or repeated), `min_severity`,
+  `category`, `kind`, `delivery`, `severity` (comma lists or repeated;
+  `severity` is exact, `-` = rows with none; `delivery=!notified` = anything
+  but notified), `min_severity` (this and above),
   `ip`, `country` (ISO-2 or part of the name), `asn` (number or part of the
   name), `vhost`, `mode`, `q` (substring of reason/kind/ptr/asn/vhost/samples).
-  `ip`/`country`/`asn`/`vhost` = `-` selects the rows with no value (the group
+  `ip`/`country`/`asn`/`vhost`/`mode` = `-` selects the rows with no value (the group
   a summary returns with an empty key, or ASN `0`).
   `limit` (1–500, default 100), `cursor` = the previous page's `next_cursor`.
 - `GET /api/v1/alerts/summary` — the same filters plus `group_by` (up to three
@@ -95,11 +97,15 @@ All admin-only (`adminOnlyHandler`; the store holds every tenant's events).
   `categories` (counted without the category filter, for the chips).
 - `GET /api/v1/alerts/stats` — rows, size, oldest/newest, limits, writer
   counters.
-- cfm-admin → **Alerts** (`/cfm-admin/alerts/`): category chips with counts,
-  filters (kept in the URL hash, so a view can be linked), headline tiles,
-  group-by with click-to-drill (an hour/day group narrows the view to that
-  bucket), and per-row detail with the sample lines. Auto-refresh skips the
-  store-size read and pauses while more than the first page is loaded.
+- cfm-admin → **Alerts** (`/cfm-admin/alerts/`): a time window (1h to 30d),
+  headline tallies with bars per hour (per day past 7 days), category chips
+  with counts, a search field and filter chips, group-by with click-to-drill
+  (a group narrows the view to exactly that group; an hour/day group or a bar
+  to that bucket), and a side panel per alert with the sample lines. The
+  filters are the URL hash: a view can be linked, and Back returns to the
+  previous one. Live (every 15 s) skips the store-size read and pauses while
+  an alert is open or more than the first page is loaded. The page's logic is
+  `assets/alerts-model.js` (`alerts-model.test.js`).
 - MCP: `alerts` and `alerts_summary` (MCP.md §4).
 
 Example — "did we block many legit Greek users this week, and why?":

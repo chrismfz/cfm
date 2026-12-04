@@ -141,7 +141,8 @@ func handleAlertsStats(w http.ResponseWriter, r *http.Request) {
 
 // alertsFilterFromQuery reads the shared filter params. The window is
 // from/to (RFC3339 or unix seconds) or hours back from now (default 24);
-// list params (category, kind, delivery) take commas or repeats.
+// list params (category, kind, delivery, severity) take commas or repeats;
+// severity is exact, min_severity is "this and above".
 func alertsFilterFromQuery(r *http.Request) (alerts.Filter, error) {
 	q := r.URL.Query()
 	var f alerts.Filter
@@ -177,6 +178,7 @@ func alertsFilterFromQuery(r *http.Request) (alerts.Filter, error) {
 	f.Kinds = splitList(q["kind"])
 	f.Deliveries = splitList(q["delivery"])
 	f.MinSeverity = strings.TrimSpace(q.Get("min_severity"))
+	f.Severities = splitList(q["severity"])
 	f.IP = strings.TrimSpace(q.Get("ip"))
 	f.Country = strings.TrimSpace(q.Get("country"))
 	f.ASN = strings.TrimSpace(q.Get("asn"))

@@ -19,134 +19,108 @@
       <button class="nav-burger" type="button" data-nav-burger aria-label="Toggle navigation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
       <h1>Alerts</h1>
       <div class="meta">
-        <span id="alertsStoreInfo" class="pill" title="Alert store size and retention">—</span>
-        <label class="muted"><input type="checkbox" id="alertsAutoRefresh" /> auto-refresh</label>
-        <button id="alertsRefreshBtn" class="btn-quiet">Refresh</button>
+        <span id="alertsStoreInfo" class="muted" title="Alert store size and retention"></span>
+        <div id="alertsHours" class="al-seg" role="group" aria-label="Time window">
+          <button type="button" data-hours="1">1h</button>
+          <button type="button" data-hours="6">6h</button>
+          <button type="button" data-hours="24">24h</button>
+          <button type="button" data-hours="168">7d</button>
+          <button type="button" data-hours="720">30d</button>
+        </div>
+        <button id="alertsLive" type="button" class="btn-quiet al-live" aria-pressed="false" title="Reload the list every 15 seconds">Live</button>
+        <button id="alertsRefreshBtn" type="button" class="btn-quiet">Refresh</button>
       </div>
     </header>
 
-    <main class="layout">
-      <section class="card wide">
-        <p class="muted" style="margin-top:0">Every event the detectors raised for the notifier, recorded whether or not a mail went out.
-          <em>Delivery</em> says what the notifier did with it (mail/Slack config lives under <a href="/cfm-admin/notifier/">Notifier</a>).</p>
-        <div class="toolbar wrap">
-          <select id="alertsHours" class="input" title="Time window">
-            <option value="1">Last hour</option>
-            <option value="6">Last 6 hours</option>
-            <option value="24" selected>Last 24 hours</option>
-            <option value="168">Last 7 days</option>
-            <option value="720">Last 30 days</option>
-          </select>
-          <input id="alertsKind" class="input" placeholder="kind (WAF/SQLI,…)" />
-          <select id="alertsSeverity" class="input" title="Minimum severity">
-            <option value="">any severity</option>
-            <option value="warning">warning+</option>
-            <option value="critical">critical</option>
-          </select>
-          <input id="alertsIP" class="input" placeholder="ip" />
-          <input id="alertsCountry" class="input" placeholder="country (GR / name)" />
-          <input id="alertsASN" class="input" placeholder="asn (6799 / name)" />
-          <input id="alertsVhost" class="input" placeholder="vhost" />
-          <select id="alertsDelivery" class="input" title="What the notifier did">
-            <option value="">any delivery</option>
-            <option value="notified">notified</option>
-            <option value="send_failed">send failed</option>
-            <option value="deduped">deduped</option>
-            <option value="notifier_off">notifier off</option>
-            <option value="no_channels">no channels</option>
-            <option value="muted">muted</option>
-            <option value="below_severity">below severity</option>
-            <option value="queue_full">queue full</option>
-          </select>
-          <input id="alertsQuery" class="input input-wide" placeholder="search reason / ptr / samples" />
-          <button id="alertsApplyBtn">Apply</button>
-          <button id="alertsClearBtn" class="btn-quiet">Clear</button>
-        </div>
-        <div id="alertsCategoryChips" class="chip-row" aria-label="Category"></div>
-        <div id="alertsActiveExtra" class="chip-row" aria-label="Other active filters" style="display:none"></div>
-        <p id="alertsStatus" class="statusline" style="display:none"></p>
+    <main class="layout al-layout">
+      <p id="alertsStatus" class="statusline al-status" role="status"></p>
+
+      <section class="al-stats" aria-label="Summary of the alerts that match">
+        <div class="al-stat"><span class="al-stat-label">Alerts</span><div class="al-stat-value" id="alertsTotal">0</div></div>
+        <div class="al-stat"><span class="al-stat-label">Distinct IPs</span><div class="al-stat-value" id="alertsDistinctIPs">0</div></div>
+        <button type="button" class="al-stat" id="alertsTopKindCard" title="Show only this kind"><span class="al-stat-label">Top kind</span><div class="al-stat-value" id="alertsTopKind">—</div></button>
+        <button type="button" class="al-stat" id="alertsTopCountryCard" title="Show only this country"><span class="al-stat-label">Top country</span><div class="al-stat-value" id="alertsTopCountry">—</div></button>
+        <button type="button" class="al-stat" id="alertsNotMailedCard" title="Show the alerts no channel accepted: send failed, deduped, muted, notifier off, …"><span class="al-stat-label">Not delivered</span><div class="al-stat-value" id="alertsNotMailed">0</div></button>
+        <div class="al-stat al-stat-wide"><span class="al-stat-label" id="alertsSparkTitle">Per hour</span><div id="alertsSpark" class="al-spark" role="img" aria-label="Alerts over time: loading."></div></div>
       </section>
 
       <section class="card wide">
-        <div class="summary-grid">
-          <div class="summary-card"><h4>Alerts</h4><div class="value" id="alertsTotal">0</div></div>
-          <div class="summary-card"><h4>Distinct IPs</h4><div class="value" id="alertsDistinctIPs">0</div></div>
-          <div class="summary-card"><h4>Top kind</h4><div class="value" id="alertsTopKind">—</div></div>
-          <div class="summary-card"><h4>Top country</h4><div class="value" id="alertsTopCountry">—</div></div>
-          <div class="summary-card"><h4>Not mailed</h4><div class="value" id="alertsNotMailed" title="Alerts no channel accepted: send failed, deduped, muted, notifier off, …">0</div></div>
+        <div class="al-filters">
+          <label class="det-sr" for="alertsQuery">Search reason, PTR and sample lines</label>
+          <input id="alertsQuery" class="input al-search" type="search" placeholder="Search reason, PTR, sample lines" autocomplete="off" />
+          <div id="alertsChips" class="al-chips" role="group" aria-label="Active filters"></div>
+          <label class="det-sr" for="alertsAddField">Add a filter</label>
+          <select id="alertsAddField" class="input al-add"></select>
+          <form id="alertsAddForm" class="al-addform" style="display:none">
+            <span id="alertsAddLabel" class="muted"></span>
+            <span id="alertsAddValueHost"></span>
+            <button type="submit">Add</button>
+            <button type="button" id="alertsAddCancel" class="btn-quiet">Cancel</button>
+          </form>
+          <button id="alertsClearBtn" type="button" class="det-link" style="display:none">Clear all</button>
         </div>
-      </section>
+        <div id="alertsCategoryChips" class="chip-row" role="group" aria-label="Category"></div>
 
-      <section class="card wide">
-        <div class="toolbar wrap">
-          <h2 style="margin:0">Group by</h2>
-          <select id="alertsGroup1" class="input">
-            <option value="">— none (rows) —</option>
-            <option value="kind">kind</option>
-            <option value="category">category</option>
-            <option value="country">country</option>
-            <option value="asn">network (ASN)</option>
-            <option value="ip">ip</option>
-            <option value="vhost">vhost</option>
-            <option value="reason">reason</option>
-            <option value="severity">severity</option>
-            <option value="delivery">delivery</option>
-            <option value="mode">ban mode</option>
-            <option value="hour">hour</option>
-            <option value="day">day</option>
-          </select>
-          <span class="muted">then</span>
-          <select id="alertsGroup2" class="input">
-            <option value="">—</option>
-            <option value="kind">kind</option>
-            <option value="category">category</option>
-            <option value="country">country</option>
-            <option value="asn">network (ASN)</option>
-            <option value="ip">ip</option>
-            <option value="vhost">vhost</option>
-            <option value="reason">reason</option>
-            <option value="severity">severity</option>
-            <option value="delivery">delivery</option>
-            <option value="mode">ban mode</option>
-          </select>
+        <div class="al-groupbar">
+          <span class="muted" id="alertsGroupLabel">Group by</span>
+          <div id="alertsGroupSeg" class="al-seg" role="group" aria-labelledby="alertsGroupLabel">
+            <button type="button" data-group="">None</button>
+            <button type="button" data-group="kind">Kind</button>
+            <button type="button" data-group="ip">IP</button>
+            <button type="button" data-group="country">Country</button>
+            <button type="button" data-group="asn">Network</button>
+          </div>
+          <label class="det-sr" for="alertsGroupMore">Group by something else</label>
+          <select id="alertsGroupMore" class="input"></select>
+          <label class="muted" for="alertsGroup2" id="alertsGroup2Label">then</label>
+          <select id="alertsGroup2" class="input"></select>
           <span class="toolbar-gap"></span>
-          <span class="muted">Click a group to filter by it.</span>
+          <span id="alertsRowsInfo" class="muted"></span>
         </div>
-        <div id="alertsGroupsWrap" class="table-wrap wide-table-wrap" style="display:none">
+
+        <div id="alertsGroupsWrap" class="table-wrap al-table" style="display:none">
           <table>
             <thead id="alertsGroupsHead"></thead>
             <tbody id="alertsGroupsBody"></tbody>
           </table>
         </div>
-        <div id="alertsRowsWrap" class="table-wrap wide-table-wrap">
+        <div id="alertsRowsWrap" class="table-wrap al-table">
           <table>
             <thead>
-              <tr><th>Time</th><th>Category</th><th>Kind</th><th>IP</th><th>Country</th><th>Network</th><th>Vhost</th><th>Reason</th><th>Action</th><th>Delivery</th></tr>
+              <tr><th>Time</th><th>Kind</th><th>Client</th><th>Vhost</th><th>Reason</th><th>Action</th><th>Delivery</th></tr>
             </thead>
             <tbody id="alertsRowsBody"></tbody>
           </table>
         </div>
         <div class="toolbar wrap">
-          <button id="alertsMoreBtn" class="btn-quiet" style="display:none">Load more</button>
-          <span id="alertsRowsInfo" class="muted"></span>
+          <button id="alertsMoreBtn" type="button" class="btn-quiet" style="display:none">Load 100 more</button>
         </div>
-      </section>
-
-      <section id="alertsDetail" class="card wide" style="display:none">
-        <div class="toolbar wrap">
-          <h2 style="margin:0">Alert detail</h2>
-          <span class="toolbar-gap"></span>
-          <button id="alertsDetailClose" class="btn-quiet btn-sm">Close</button>
-        </div>
-        <div id="alertsDetailMeta" class="summary-grid"></div>
-        <h3>Sample lines</h3>
-        <pre id="alertsDetailSamples" class="diff-preview" style="white-space:pre-wrap"></pre>
-        <h3>Detector fields</h3>
-        <pre id="alertsDetailExtra" class="diff-preview"></pre>
       </section>
     </main>
 </div>
 </div><!-- /.main -->
 </div><!-- /.shell -->
+<aside id="alertsDetail" class="al-drawer" role="dialog" aria-modal="false" aria-labelledby="alertsDetailTitle" tabindex="-1" style="display:none">
+  <div class="al-drawer-head">
+    <h2 id="alertsDetailTitle" class="mono"></h2>
+    <span id="alertsDetailSeverity" class="pill"></span>
+    <span class="toolbar-gap"></span>
+    <button id="alertsDetailClose" type="button" class="btn-quiet btn-sm" aria-label="Close the alert">Close</button>
+  </div>
+  <p id="alertsDetailLead" class="muted"></p>
+  <dl id="alertsDetailMeta" class="al-meta"></dl>
+  <div class="toolbar wrap">
+    <button id="alertsOnlyIP" type="button" class="btn-quiet btn-sm">Only this IP</button>
+    <button id="alertsOnlyKind" type="button" class="btn-quiet btn-sm">Only this kind</button>
+    <button id="alertsCopy" type="button" class="btn-quiet btn-sm">Copy as text</button>
+    <span id="alertsCopyNote" class="muted" role="status"></span>
+  </div>
+  <h3>Sample lines</h3>
+  <pre id="alertsDetailSamples" class="diff-preview al-pre"></pre>
+  <h3>Delivery</h3>
+  <p id="alertsDetailDelivery"></p>
+  <p class="muted">Channels and their history are under <a href="/cfm-admin/notifier/">Notifier</a>.</p>
+  <details><summary>Detector fields</summary><pre id="alertsDetailExtra" class="diff-preview al-pre"></pre></details>
+</aside>
 </body>
 </html>

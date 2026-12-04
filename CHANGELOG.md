@@ -21,6 +21,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Changed
+- **cfm-admin Alerts: a new page layout.** The time window is a row of
+  buttons (1h to 30d) next to a Live switch; the tallies come with bars of the
+  alerts per hour (per day past 7 days), and Top kind, Top country, Not
+  delivered and each bar narrow the list on a click. Filters are a search
+  field plus chips ("Add filter" for kind, severity, ip, country, network,
+  vhost, delivery, ban mode), each removed with its ×. The table merges IP,
+  country and network into one Client column, and an alert opens in a side
+  panel with "Only this IP", "Only this kind" and "Copy as text" (for a
+  ticket) instead of a block at the bottom of the page.
+  A click on a bar keeps the window you were in (removing its chip returns
+  to it), and a load that fails clears the tallies and the list instead of
+  leaving the previous ones under the error. The alerts API (and the MCP
+  `alerts` tool) also take `delivery=!notified` (anything but notified, what
+  "Not delivered" counts) and `mode=-` (alerts with no ban).
 - **cfm-admin Detectors: a new page layout.** The sections are a list on the
   left (state dot, dry run / new / edited marks, a filter that also finds a
   key) and the selected section is a form on the right: a switch for an on/off
@@ -39,6 +53,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   browser, which refused Go syntax such as `(?i)`; the server checks it.
 
 ### Fixed
+- **cfm-admin Alerts: a click on a severity group shows that severity.** It
+  set "this and above", so the `warning` group listed the critical alerts
+  too, and the group with no severity listed everything. The alerts API takes
+  an exact `severity` filter now (`-` = none), next to `min_severity`.
+- **cfm-admin Alerts: the browser's Back button returns to the previous
+  view.** Every filter change replaced the address instead of adding to the
+  history, and a changed address was not read again.
+- **cfm-admin Alerts: an alert opens from the keyboard** (the time is a
+  button; Escape closes the panel and returns to the row), and Live no longer
+  reloads the list under an open alert.
 - **cfm-admin Detectors: a save no longer doubles a multi-line key.** A key
   whose value spans lines (`CONN_RULES`, `QUERY_RULES`, `FAIL_REGEX`) was
   written again at its place while its old lines stayed below it, so every
