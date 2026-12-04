@@ -99,8 +99,8 @@ clean(bare("POST", "/index.php", "rest_route=/wc_vivacom_smart/v1/payments_metho
       "Viva WooCommerce ?rest_route= on /index.php (vani-atelier.gr)")
 clean(bare("POST", "/index.php", "rest_route=/wc_vivacom_smart/v1/payments_methods_endpoint", FORM, "vani-atelier.gr"),
       "?rest_route= on /index.php relaxes whatever the body type")
-clean(bare("POST", "/", "rest_route=%2Fgw%2Fv1%2Fnotify", nil, "shop.example.gr"),
-      "?rest_route= on / (encoded route)")
+clean(bare("POST", "/shop/", "rest_route=%2Fgw%2Fv1%2Fnotify", FORM, "shop.example.gr"),
+      "?rest_route= on a subdirectory home (encoded route)")
 clean(bare("POST", "/notify.php", "", "Application/JSON; charset=UTF-8", "shop.example.gr:443"),
       "JSON media type is case-insensitive, parameters and Host port ignored")
 clean(bare("PUT", "/hooks/x.php", "", "application/vnd.api+json", "shop.example.gr"),
@@ -112,6 +112,10 @@ fires(bare("POST", "/cgi-bin/webapi", "", JSON, "84.54.49.57"),
 fires(bare("POST", "/cgi-bin/webapi", "", JSON, "[2a01:4f8::1]:443"),
       "JSON to a bare-IPv6 Host keeps scoring", SCORE4)
 fires(bare("POST", "/cgi-bin/webapi", "", JSON), "JSON with no Host keeps scoring", SCORE4)
+fires(bare("POST", "/cgi-bin/webapi", "", JSON, "84.54.49.57."),
+      "JSON to a trailing-dot IPv4 Host keeps scoring", SCORE4)
+fires(bare("POST", "/cgi-bin/webapi", "", JSON, "[::ffff:84.54.49.57]:443"),
+      "JSON to an IPv4-mapped IPv6 Host keeps scoring", SCORE4)
 fires(bare("POST", "/notify.php", "", "text/plain; x=application/json", "shop.example.gr"),
       "application/json only in a parameter is not JSON", SCORE4)
 fires(bare("POST", "/notify.php", "", "application/jsonp", "shop.example.gr"),
@@ -127,10 +131,12 @@ fires(bare("POST", "/EWS/Exchange.asmx", "", "text/xml", "mail.aspirephysicianso
 fires(bare("POST", "/cgi-bin/test-cgi", "rest_route=/x", FORM, "shop.example.gr"),
       "?rest_route= appended to an arbitrary probe path does not relax it", SCORE4)
 fires(bare("POST", "/index.php", "rest_route=", FORM, "shop.example.gr"), "empty rest_route value", SCORE4)
-fires(bare("POST", "/index.php", "x=rest_route=1", FORM, "shop.example.gr"),
+fires(bare("POST", "/index.php", "x=rest_route=/1", FORM, "shop.example.gr"),
       "rest_route inside another param's value (key-precise)", SCORE4)
-fires(bare("POST", "/index.php", "xrest_route=1", FORM, "shop.example.gr"),
+fires(bare("POST", "/index.php", "xrest_route=/x", FORM, "shop.example.gr"),
       "a key that only ends in rest_route", SCORE4)
+fires(bare("POST", "/index.php", "option=com_x&rest_route=1", FORM, "joomla.example.gr"),
+      "rest_route that is not a route (another app's /index.php) relaxes nothing", SCORE4)
 
 if fails > 0 then
   io.stderr:write(("cfm_waf bad-UA machine-endpoint tests: %d FAILED\n"):format(fails))
