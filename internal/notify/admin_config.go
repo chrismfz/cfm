@@ -61,6 +61,11 @@ type AdminDetectorConfig struct {
 }
 
 type AdminMutations struct {
+	// NotifierEnabled sets [notifier] enabled and nothing else. Notifier
+	// replaces the WHOLE section, so a caller that only flips the switch must
+	// not use it: sent from a stale or empty copy it reverted, or wiped, the
+	// other eight settings.
+	NotifierEnabled     *bool                   `json:"enabled,omitempty"`
 	Notifier            *AdminNotifierConfig    `json:"notifier,omitempty"`
 	Dedupe              *AdminDedupeConfig      `json:"dedupe,omitempty"`
 	Channels            []AdminChannelMutation  `json:"channel_mutations,omitempty"`
@@ -155,6 +160,29 @@ func LoadAdminConfig(cfgDir string) (AdminConfig, string, error) {
 	return fromRaw(raw), path, nil
 }
 
+// LoadResolvedConfig is the config as the notifier RUNS it: LoadAdminConfig
+// with every ${ENV:VAR} reference replaced by the variable's value.
+// LoadAdminConfig itself leaves the references as written, because what it
+// returns is edited and saved back: resolved there, a save from the Notifier
+// page wrote the SMTP password of `pass = ${ENV:CFM_SMTP_PASS}` into
+// notify.conf in clear.
+func LoadResolvedConfig(cfgDir string) (AdminConfig, string, error) {
+	path, exists := resolveConfigPath(cfgDir)
+	if !exists {
+		return defaultAdminConfig(), path, nil
+	}
+	raw, err := configio.ParseFileResolved(path)
+	if err != nil {
+		return AdminConfig{}, path, err
+	}
+	return fromRaw(raw), path, nil
+}
+
+// ResolvedJSONLPath is the delivery log's path as the notifier resolves it.
+func ResolvedJSONLPath(c AdminConfig) string {
+	return strings.TrimSpace(configio.ExpandEnv(c.Notifier.JSONLPath))
+}
+
 func SaveAdminConfig(cfgDir string, c AdminConfig) (string, error) {
 	path, _, err := SaveAdminConfigWithBackup(cfgDir, c)
 	return path, err
@@ -167,9 +195,17 @@ func SaveAdminConfigWithBackup(cfgDir string, c AdminConfig) (string, string, er
 	}
 	doc := (*configio.Document)(nil)
 	if fileExists(path) {
-		if existing, err := configio.ParseFile(path); err == nil {
-			doc = existing.Doc
+		// A file that is there and cannot be read is not replaced: written
+		// without its Doc, the save dropped every comment, unknown key and
+		// unknown section it held.
+		existing, err := configio.ParseFile(path)
+		if err != nil {
+			return path, "", err
 		}
+		if err := existing.Doc.EnvTypedError(); err != nil {
+			return path, "", err
+		}
+		doc = existing.Doc
 	}
 	raw := toRaw(c, doc)
 	backupPath, err := configio.WriteFile(path, []byte(configio.SerializeDeterministic(raw)))
@@ -191,6 +227,9 @@ func SaveAdminConfigMutationsWithBackup(cfgDir string, m AdminMutations) (string
 	}
 	base, err := loadRawConfig(path)
 	if err != nil {
+		return path, "", err
+	}
+	if err := base.Doc.EnvTypedError(); err != nil {
 		return path, "", err
 	}
 	applyMutations(&base, m)
@@ -442,7 +481,7 @@ func toRaw(c AdminConfig, doc *configio.Document) configio.Config {
 			Name:        id,
 			Notify:      d.Notify,
 			Cooldown:    strings.TrimSpace(d.Cooldown),
-			MinSeverity: strings.ToLower(strings.TrimSpace(d.MinSeverity)),
+			MinSeverity: configio.LowerUnlessEnv(strings.TrimSpace(d.MinSeverity)),
 			Channels:    d.Channels,
 		})
 	}
@@ -470,12 +509,12 @@ func toRaw(c AdminConfig, doc *configio.Document) configio.Config {
 	}
 }
 
+// loadRawConfig is the file a mutation is applied to: the defaults only when
+// there is no file. A file that cannot be read is an error, never the
+// defaults (the mutation was then saved over it).
 func loadRawConfig(path string) (configio.Config, error) {
 	if fileExists(path) {
-		existing, err := configio.ParseFile(path)
-		if err == nil {
-			return existing, nil
-		}
+		return configio.ParseFile(path)
 	}
 	return toRaw(defaultAdminConfig(), nil), nil
 }
@@ -484,8 +523,14 @@ func applyMutations(raw *configio.Config, m AdminMutations) {
 	if raw == nil {
 		return
 	}
+	if m.NotifierEnabled != nil {
+		raw.Notifier.Enabled = *m.NotifierEnabled
+	}
 	if m.Notifier != nil {
 		raw.Notifier.Enabled = m.Notifier.Enabled
+		if m.NotifierEnabled != nil {
+			raw.Notifier.Enabled = *m.NotifierEnabled
+		}
 		raw.Notifier.DefaultCooldown = strings.TrimSpace(m.Notifier.DefaultCooldown)
 		raw.Notifier.JSONLPath = strings.TrimSpace(m.Notifier.JSONLPath)
 		raw.Notifier.HostnameOverride = strings.TrimSpace(m.Notifier.HostnameOverride)
@@ -593,7 +638,7 @@ func applyMutations(raw *configio.Config, m AdminMutations) {
 		}
 		applyOptionalString(&d.Cooldown, mut.Cooldown, mut.DeleteCooldown)
 		if mut.MinSeverity != nil {
-			d.MinSeverity = strings.ToLower(strings.TrimSpace(*mut.MinSeverity))
+			d.MinSeverity = configio.LowerUnlessEnv(strings.TrimSpace(*mut.MinSeverity))
 		} else if mut.DeleteMinSeverity {
 			d.MinSeverity = ""
 		}

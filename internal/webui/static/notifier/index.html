@@ -25,185 +25,157 @@
             <ul id="notifierRecentActionsList" class="list-compact"></ul>
           </div>
         </details>
-        <span id="notifierDirtyBadge" class="pill">Saved</span>
-        <button id="notifierSaveDraftBtn">Save</button>
-        <button id="notifierDiscardBtn" class="btn-quiet">Cancel edits</button>
-        <button id="notifierReloadFromFileBtn" class="btn-quiet">Reload file</button>
-        <button id="notifierReloadBtn" class="btn-quiet">Reload notifier</button>
+        <button id="notifierReloadFromFileBtn" type="button" class="btn-quiet" title="Read notify.conf again, dropping the edits on this page">Reload file</button>
+        <button id="notifierReloadBtn" type="button" class="btn-quiet" title="Make the running notifier read notify.conf again">Reload notifier</button>
       </div>
     </header>
 
-    <main class="layout">
-      <section class="card wide">
-        <div class="toolbar wrap">
-          <button class="btn-quiet notifier-tab-btn" data-tab="overview">Overview</button>
-          <button class="btn-quiet notifier-tab-btn" data-tab="channels">Channels</button>
-          <button class="btn-quiet notifier-tab-btn" data-tab="routing">Routing</button>
-          <button class="btn-quiet notifier-tab-btn" data-tab="templates">Templates & Dedupe</button>
-          <button class="btn-quiet notifier-tab-btn" data-tab="test">Test Center</button>
-          <button class="btn-quiet notifier-tab-btn" data-tab="history">History</button>
-        </div>
-        <p id="notifierStatus" class="statusline" style="display:block"></p>
-      </section>
+    <main class="layout nt-layout">
+      <p id="notifierStatus" class="statusline al-status" role="status"></p>
+      <p id="notifierErrorLive" class="det-sr" role="status"></p>
+      <div id="notifierTabs" class="al-seg nt-tabs" role="group" aria-label="Notifier sections">
+        <button type="button" data-tab="overview">Overview</button>
+        <button type="button" data-tab="channels">Channels</button>
+        <button type="button" data-tab="routing">Routing</button>
+        <button type="button" data-tab="templates">Templates &amp; settings</button>
+        <button type="button" data-tab="test">Test</button>
+      </div>
 
-      <section class="card wide notifier-tab-panel" data-tab="overview">
-        <h2>Overview</h2>
-        <p id="notifierStatusOverview" class="statusline tab-status" style="display:none"></p>
-        <div class="summary-grid">
-          <div class="summary-card"><h4>Enabled</h4><div class="value" id="notifierOverviewEnabled"></div></div>
-          <div class="summary-card"><h4>Loaded at</h4><div class="value" id="notifierOverviewLoadedAt">-</div></div>
-          <div class="summary-card"><h4>Last manual reload</h4><div class="value" id="notifierOverviewLastReload">Not manually reloaded yet</div></div>
-          <div class="summary-card"><h4>Config path</h4><div class="value" id="notifierOverviewPath">-</div></div>
-          <div class="summary-card"><h4>Load result</h4><div class="value" id="notifierOverviewLoadResult">Unknown</div></div>
-          <div class="summary-card"><h4>Retention cap</h4><div class="value" id="notifierOverviewRetentionCap">-</div></div>
-          <div class="summary-card"><h4>Retention max age</h4><div class="value" id="notifierOverviewRetentionAge">-</div></div>
-          <div class="summary-card"><h4>History entries</h4><div class="value" id="notifierOverviewUsageEntries">0</div></div>
-          <div class="summary-card"><h4>Approx size</h4><div class="value" id="notifierOverviewUsageSize">0 B</div></div>
-          <div class="summary-card"><h4>Oldest entry</h4><div class="value" id="notifierOverviewUsageOldest">-</div></div>
-          <div class="summary-card"><h4>Newest entry</h4><div class="value" id="notifierOverviewUsageNewest">-</div></div>
+      <section class="card wide nt-panel" data-tab="overview">
+        <div class="nt-head">
+          <h2>Overview</h2>
+          <label class="det-switch"><span id="notifierEnabledWord">Notifier on</span><input type="checkbox" id="notifierEnabled" /><span class="det-switch-track"></span></label>
+          <span id="notifierEnabledNote" class="muted" role="status"></span>
         </div>
-        <div class="toolbar wrap">
-          <button id="notifierOverviewToggleEnabled" class="btn-quiet">Disable notifier</button>
-          <span id="notifierOverviewToggleResult" class="pill" style="display:none"></span>
-          <button id="notifierOverviewRefreshMetrics" class="btn-quiet">Refresh counters</button>
+        <dl id="notifierRuntime" class="al-meta nt-meta"></dl>
+
+        <div class="nt-head">
+          <h3>Deliveries</h3>
+          <span id="notifierMetricsMeta" class="muted"></span>
+          <span class="toolbar-gap"></span>
+          <button id="notifierRefreshMetrics" type="button" class="btn-quiet btn-sm">Refresh</button>
         </div>
-        <div class="summary-grid">
-          <div class="summary-card"><h4>Metrics source</h4><div class="value" id="notifierMetricsSource">-</div></div>
-          <div class="summary-card"><h4>Window start</h4><div class="value" id="notifierMetricsWindowStart">-</div></div>
-          <div class="summary-card"><h4>Window end</h4><div class="value" id="notifierMetricsWindowEnd">-</div></div>
-          <div class="summary-card"><h4>Rows scanned</h4><div class="value" id="notifierMetricsRowsScanned">0</div></div>
-          <div class="summary-card"><h4>Updated</h4><div class="value" id="notifierMetricsUpdatedAgo">-</div></div>
+        <p id="notifierMetricsWarning" class="det-callout bad" style="display:none"></p>
+        <div class="nt-stats">
+          <div class="al-stat"><span class="al-stat-label">Last hour</span><div class="al-stat-value" id="notifierH1">—</div></div>
+          <div class="al-stat"><span class="al-stat-label">Last 24 hours</span><div class="al-stat-value" id="notifierH24">—</div></div>
+          <div class="al-stat"><span class="al-stat-label">Trend (24 h)</span><div class="al-stat-value mono" id="notifierTrend" role="img" aria-label="No deliveries.">—</div></div>
         </div>
-        <p id="notifierMetricsWarning" class="statusline" style="display:none;color:#facc15"></p>
-        <p id="notifierMetricsEmptyState" class="muted" style="display:none"></p>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Channel</th><th>1h attempts</th><th>1h success</th><th>1h fail</th><th>24h attempts</th><th>24h success</th><th>24h fail</th><th>Trend</th></tr></thead>
-            <tbody id="notifierOverviewCountersBody"></tbody>
+            <thead><tr><th>Channel</th><th>Attempts, last hour</th><th>Attempts, last 24 hours</th></tr></thead>
+            <tbody id="notifierCountersBody"></tbody>
+          </table>
+        </div>
+        <h3>Failed deliveries</h3>
+        <p class="muted">The newest 20 in the delivery log, test sends included, with the channel and the error. Every alert, and what the notifier did with it (sent, deduped, muted, failed), is on the <a href="/cfm-admin/alerts/">Alerts</a> page.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>When</th><th>Channel</th><th>Kind</th><th>Error</th></tr></thead>
+            <tbody id="notifierFailuresBody"></tbody>
+          </table>
+        </div>
+
+        <h3>Backups of notify.conf</h3>
+        <p class="muted">One is taken on every save. Restoring one replaces the file and reloads the notifier.</p>
+        <ul id="notifierBackups" class="det-backups"></ul>
+
+        <details class="nt-danger">
+          <summary>Clear the delivery log</summary>
+          <p class="muted">Deletes every row of the notifier's delivery log (<span id="notifierLogUsage">—</span>), which the counters above are read from. The alerts on the Alerts page are a separate store and stay.</p>
+          <div class="toolbar wrap">
+            <label class="det-sr" for="notifierTruncateConfirm">Type TRUNCATE to confirm</label>
+            <input id="notifierTruncateConfirm" class="input" placeholder="Type TRUNCATE" autocomplete="off" />
+            <button id="notifierTruncateBtn" type="button" class="btn-danger">Clear the log</button>
+          </div>
+        </details>
+      </section>
+
+      <section class="card wide nt-panel" data-tab="channels" data-edit style="display:none">
+        <div class="nt-head">
+          <h2>Channels</h2>
+          <span class="toolbar-gap"></span>
+          <label class="det-sr" for="notifierNewChannelType">Type of the new channel</label>
+          <select id="notifierNewChannelType" class="input"></select>
+          <button id="notifierAddChannelBtn" type="button">Add channel</button>
+        </div>
+        <p class="muted">Where alerts are sent. A channel that is off is skipped, and may be left half filled.</p>
+        <div id="notifierChannels"></div>
+      </section>
+
+      <section class="card wide nt-panel" data-tab="routing" data-edit style="display:none">
+        <div class="nt-head">
+          <h2>Routing</h2>
+          <span class="toolbar-gap"></span>
+          <button id="notifierAddDetectorBtn" type="button">Add a route</button>
+        </div>
+        <p class="muted">Which alerts go where. An alert takes the first route that matches it: its detector section (<code>ssh_auth</code>), its exact kind (<code>clam/infected</code>), the part of its kind before the slash (<code>health</code>), then <code>*</code>. A route with no channel ticked sends to every channel that is on.</p>
+        <datalist id="notifierDetectorKeys"></datalist>
+        <div class="table-wrap">
+          <table class="nt-routes">
+            <thead><tr><th>Detector or kind</th><th>Notify</th><th>Channels</th><th>From severity</th><th>Cooldown</th><th><span class="det-sr">Actions</span></th></tr></thead>
+            <tbody id="notifierDetectorsBody"></tbody>
           </table>
         </div>
       </section>
 
-      <section class="card wide notifier-tab-panel" data-tab="channels" style="display:none">
-        <h2>Channels</h2>
-        <p id="notifierStatusChannels" class="statusline tab-status" style="display:none"></p>
-        <div class="toolbar wrap">
-          <select id="notifierNewChannelType" class="input"><option value="sendmail">sendmail</option><option value="smtp">smtp</option><option value="slack_webhook">slack_webhook</option></select>
-          <input id="notifierNewChannelName" class="input input-wide" placeholder="channel name" />
-          <button id="notifierAddChannelBtn">Add channel</button>
+      <section class="card wide nt-panel" data-tab="templates" data-edit style="display:none">
+        <h2>Templates &amp; dedupe</h2>
+        <div class="nt-grid">
+          <div class="nt-field nt-wide" data-path="notifier.subject_template"><label for="notifierSubjectTemplate">Subject template</label><input id="notifierSubjectTemplate" class="input" spellcheck="false" autocomplete="off" /><p class="det-error"></p></div>
+          <div class="nt-field nt-wide" data-path="notifier.body_template"><label for="notifierBodyTemplate">Body template</label><textarea id="notifierBodyTemplate" class="input" rows="3" spellcheck="false"></textarea><p class="nt-help">One line: notify.conf holds one value per line. A long one wraps here; a line break is refused.</p><p class="det-error"></p></div>
+          <div class="nt-field nt-wide" data-path="dedupe.key"><label for="notifierDedupeKey">Dedupe key</label><input id="notifierDedupeKey" class="input" spellcheck="false" autocomplete="off" /><p class="nt-help">Two alerts with the same key within the dedupe cooldown are sent once.</p><p class="det-error"></p></div>
+          <div class="nt-field" data-path="dedupe.cooldown"><label for="notifierDedupeCooldown">Dedupe cooldown</label><input id="notifierDedupeCooldown" class="input" placeholder="5m" autocomplete="off" /><p class="det-error"></p></div>
+          <div class="nt-field" data-path="notifier.default_cooldown"><label for="notifierDefaultCooldown">Default cooldown</label><input id="notifierDefaultCooldown" class="input" placeholder="5m" autocomplete="off" /><p class="nt-help">For a route that sets none.</p><p class="det-error"></p></div>
         </div>
-        <div class="table-wrap"><table><thead><tr><th>Name</th><th>Type</th><th>Enabled</th><th>Key fields</th><th>Test</th><th>Actions</th></tr></thead><tbody id="notifierChannelsBody"></tbody></table></div>
+        <h3>Preview</h3>
+        <p class="muted">Of the templates, with a sample event. Only plain fields (<code>{{.Kind}}</code>) are filled in here; conditions and the rest are shown as written.</p>
+        <pre id="notifierTemplatePreview" class="diff-preview al-pre"></pre>
       </section>
 
-      <section class="card wide notifier-tab-panel" data-tab="routing" style="display:none">
-        <h2>Routing (Detector Overrides)</h2>
-        <p id="notifierStatusRouting" class="statusline tab-status" style="display:none"></p>
-        <div class="toolbar wrap"><button id="notifierAddDetectorBtn">Add detector override</button></div>
-        <datalist id="notifierDetectorKeys"></datalist>
-        <div class="table-wrap"><table><thead><tr><th>Detector key</th><th>Notify</th><th>Channels</th><th>Min severity</th><th>Cooldown</th><th>Actions</th></tr></thead><tbody id="notifierDetectorsBody"></tbody></table></div>
-        <div class="summary-card" style="margin-top:.8rem;"><h4>Precedence helper</h4><div class="value">Exact detector key overrides wildcard <code>*</code>. Example: <code>CLAM/INFECTED</code> wins over <code>*</code>. If no channels are set for a detector, fallback routing applies.</div></div>
+      <section class="card wide nt-panel" data-tab="templates" data-edit style="display:none">
+        <h2>Settings</h2>
+        <div class="nt-grid">
+          <div class="nt-field" data-path="notifier.hostname_override"><label for="notifierHostname">Host name in alerts</label><input id="notifierHostname" class="input" placeholder="the server's own" autocomplete="off" spellcheck="false" /><p class="det-error"></p></div>
+          <div class="nt-field" data-path="notifier.rate_limit_per_min"><label for="notifierRateLimit">Alerts per minute, at most</label><input id="notifierRateLimit" class="input" inputmode="numeric" placeholder="no limit" autocomplete="off" /><p class="det-error"></p></div>
+          <div class="nt-field" data-path="notifier.max_entries"><label for="notifierMaxEntries">Delivery log: rows kept</label><input id="notifierMaxEntries" class="input" inputmode="numeric" placeholder="100000" autocomplete="off" /><p class="det-error"></p></div>
+          <div class="nt-field" data-path="notifier.max_age"><label for="notifierMaxAge">Delivery log: kept for</label><input id="notifierMaxAge" class="input" placeholder="7d" autocomplete="off" /><p class="nt-help">A duration: <code>30d</code>, <code>720h</code>.</p><p class="det-error"></p></div>
+        </div>
       </section>
 
-      <section class="card wide notifier-tab-panel" data-tab="templates" style="display:none">
-        <h2>Templates & Dedupe</h2>
-        <p id="notifierStatusTemplates" class="statusline tab-status" style="display:none"></p>
-        <div class="summary-grid">
-          <div><label class="muted">Subject template</label><textarea id="notifierSubjectTemplate" class="input" style="width:100%;min-height:76px"></textarea></div>
-          <div><label class="muted">Body template</label><textarea id="notifierBodyTemplate" class="input" style="width:100%;min-height:76px"></textarea></div>
-          <div><label class="muted">Dedupe key</label><input id="notifierDedupeKey" class="input input-wide" /></div>
-          <div><label class="muted">Dedupe cooldown</label><input id="notifierDedupeCooldown" class="input" /></div>
-          <div><label class="muted">Default cooldown</label><input id="notifierDefaultCooldown" class="input" /></div>
+      <section class="card wide nt-panel" data-tab="test" style="display:none">
+        <h2>Test</h2>
+        <p class="muted">Sends a test alert through the channels as the notifier runs them now: save and reload first to test an edit.</p>
+        <fieldset class="nt-fieldset"><legend>Channels</legend><div id="notifierTestChannels" class="nt-checks"></div></fieldset>
+        <div class="nt-grid">
+          <div class="nt-field"><label for="notifierTestSubject">Subject (optional)</label><input id="notifierTestSubject" class="input" autocomplete="off" /></div>
+          <div class="nt-field"><label for="notifierTestBody">Body (optional)</label><input id="notifierTestBody" class="input" autocomplete="off" /></div>
         </div>
-        <h3>Live preview</h3>
-        <pre id="notifierTemplatePreview" class="diff-preview"></pre>
+        <div class="toolbar wrap"><button id="notifierRunTestBtn" type="button">Send test</button><span id="notifierTestNote" class="muted" role="status"></span></div>
+        <div class="table-wrap" id="notifierTestResultWrap" style="display:none">
+          <table>
+            <thead><tr><th>Channel</th><th>Result</th><th>Took</th><th>Error</th></tr></thead>
+            <tbody id="notifierTestResult"></tbody>
+          </table>
+        </div>
       </section>
 
-      <section class="card wide notifier-tab-panel" data-tab="test" style="display:none">
-        <h2>Test Center</h2>
-        <p id="notifierStatusTest" class="statusline tab-status" style="display:none"></p>
-        <div id="notifierTestChannels" class="chips"></div>
-        <div class="summary-grid" style="margin-top:.7rem;">
-          <input id="notifierTestSubject" class="input input-wide" placeholder="Subject" />
-          <input id="notifierTestBody" class="input input-wide" placeholder="Body" />
-        </div>
-        <div class="toolbar wrap"><button id="notifierRunTestBtn">Send test</button></div>
-        <pre id="notifierTestResult"></pre>
-      </section>
-
-      <section class="card wide notifier-tab-panel" data-tab="history" style="display:none">
-        <h2>History</h2>
-        <p id="notifierStatusHistory" class="statusline tab-status" style="display:none"></p>
-        <div class="toolbar wrap">
-          <input id="notifierHistoryChannel" class="input" placeholder="channel" />
-          <select id="notifierHistoryKindSelect" class="input">
-            <option value="">kind (all)</option>
-          </select>
-          <input id="notifierHistoryKindCustom" class="input" list="notifierHistoryKindOptions" placeholder="custom kind" />
-          <datalist id="notifierHistoryKindOptions"></datalist>
-          <input id="notifierHistorySearch" class="input" placeholder="q" />
-          <input id="notifierHistorySrcIP" class="input" placeholder="src_ip" />
-          <input id="notifierHistoryCountry" class="input" placeholder="country" />
-          <input id="notifierHistoryASN" class="input" placeholder="asn" />
-          <input id="notifierHistoryPTR" class="input" placeholder="ptr" />
-          <input id="notifierHistoryFrom" class="input" type="datetime-local" />
-          <input id="notifierHistoryTo" class="input" type="datetime-local" />
-          <select id="notifierHistoryStatus" class="input"><option value="all">all</option><option value="success">success</option><option value="error">error</option></select>
-          <select id="notifierHistoryLimit" class="input"><option value="100" selected>100</option><option value="50">50</option></select>
-          <button id="notifierHistoryRefreshBtn" class="btn-quiet">Refresh</button>
-          <button id="notifierHistoryClearFiltersBtn" class="btn-quiet">Clear filters</button>
-        </div>
-        <div class="toolbar wrap">
-          <input id="notifierRestoreBackupId" class="input input-wide" placeholder="backup id" />
-          <button id="notifierRestoreBackupBtn" class="btn-quiet">Restore backup</button>
-          <input id="notifierHistoryTruncateConfirm" class="input input-wide" placeholder="Type TRUNCATE" />
-          <button id="notifierHistoryTruncateBtn" class="btn-danger">Truncate history</button>
-        </div>
-        <p id="notifierToast" class="pill" style="display:none"></p>
-        <div class="notifier-history-layout">
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th><button class="btn-quiet btn-sm notifier-history-sort" data-sort-key="time" type="button">Time</button></th>
-                  <th><button class="btn-quiet btn-sm notifier-history-sort" data-sort-key="kind" type="button">Kind</button></th>
-                  <th><button class="btn-quiet btn-sm notifier-history-sort" data-sort-key="channel" type="button">Channel</button></th>
-                  <th><button class="btn-quiet btn-sm notifier-history-sort" data-sort-key="status" type="button">Status</button></th>
-                  <th><button class="btn-quiet btn-sm notifier-history-sort" data-sort-key="srcip" type="button">Src IP</button></th>
-                  <th><button class="btn-quiet btn-sm notifier-history-sort" data-sort-key="country" type="button">Country</button></th>
-                  <th>Reason</th>
-                  <th>Error</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody id="notifierHistoryBody"></tbody>
-            </table>
-          </div>
-          <aside id="notifierHistoryDetail" class="summary-card notifier-history-detail" style="display:none">
-            <div class="toolbar wrap" style="justify-content:space-between">
-              <h3 style="margin:0">Delivery detail</h3>
-              <button id="notifierHistoryDetailClose" class="btn-quiet btn-sm">Close</button>
-            </div>
-            <div id="notifierHistoryDetailMeta" class="summary-grid" style="grid-template-columns:repeat(2,minmax(150px,1fr));"></div>
-            <div class="summary-card">
-              <h4>Rendered text</h4>
-              <pre id="notifierHistoryRenderedText" class="diff-preview" style="white-space:pre-wrap"></pre>
-            </div>
-            <details>
-              <summary class="btn-quiet btn-sm">Raw JSON payload</summary>
-              <pre id="notifierHistoryRawPayload" class="diff-preview"></pre>
-            </details>
-          </aside>
-        </div>
-      </section>
+      <div id="notifierSaveBar" class="det-savebar" role="region" aria-label="Unsaved changes" style="display:none">
+        <strong id="notifierSaveBarCount"></strong>
+        <span id="notifierSaveBarParts" class="det-savebar-sections"></span>
+        <button id="notifierSaveBarErrors" type="button" class="det-savebar-errors" style="display:none"></button>
+        <span id="notifierSaveBarOther" class="det-error" role="status"></span>
+        <span class="det-savebar-gap"></span>
+        <span class="muted det-savebar-note">A backup is taken on every save</span>
+        <button id="notifierDiscardBtn" type="button" class="btn-quiet">Discard</button>
+        <button id="notifierSaveBtn" type="button">Review and save</button>
+      </div>
     </main>
-  </div>
-
-  <div id="notifierDeleteConfirmModal" class="modal-backdrop" style="display:none" role="dialog" aria-modal="true"><div class="modal-card"><h2>Confirm delete</h2><p id="notifierDeleteConfirmText" class="muted"></p><div class="toolbar wrap"><button id="notifierDeleteConfirmBtn" class="btn-danger">Delete</button><button id="notifierDeleteConfirmCancelBtn" class="btn-quiet">Cancel</button></div></div></div>
-  <div id="notifierUnsavedLeaveModal" class="modal-backdrop" style="display:none" role="dialog" aria-modal="true"><div class="modal-card"><h2>Discard unsaved changes?</h2><p class="muted">You have unsaved edits.</p><div class="toolbar wrap"><button id="notifierUnsavedLeaveDiscardBtn" class="btn-danger">Discard and continue</button><button id="notifierUnsavedLeaveCancelBtn" class="btn-quiet">Stay</button></div></div></div>
-  <div id="notifierDisableConfirmModal" class="modal-backdrop" style="display:none" role="dialog" aria-modal="true"><div class="modal-card"><h2>Disable notifier?</h2><p class="muted">This saves the config and attempts a notifier reload immediately.</p><div class="toolbar wrap"><button id="notifierDisableConfirmBtn" class="btn-danger">Disable notifier</button><button id="notifierDisableConfirmCancelBtn" class="btn-quiet">Cancel</button></div></div></div>
-  <div id="notifierSaveModal" class="modal-backdrop" style="display:none" role="dialog" aria-modal="true"><div class="modal-card"><h2>Save config</h2><h3>Semantic summary</h3><pre id="notifierSaveChannelsSummary" class="diff-preview"></pre><h3>Diff preview</h3><pre id="notifierSaveDiffPreview" class="diff-preview"></pre><p id="notifierSaveError" class="statusline" role="alert" style="display:none;color:var(--danger)"></p><span class="muted">A backup of the current file is taken on every save.</span><br /><label><input type="checkbox" id="notifierSaveReload" checked /> reload after save</label><div class="toolbar wrap"><button id="notifierSaveConfirmBtn">Confirm save</button><button id="notifierSaveCancelBtn" class="btn-quiet">Cancel</button></div></div></div>
-  <div id="notifierValidationErrorsModal" class="modal-backdrop" style="display:none" role="dialog" aria-modal="true"><div class="modal-card"><h2>Validation errors</h2><ul id="notifierValidationErrorsList" class="list-compact"></ul><div class="toolbar wrap"><button id="notifierValidationErrorsCloseBtn" class="btn-quiet">Close</button></div></div></div>
+</div>
 </div><!-- /.main -->
 </div><!-- /.shell -->
+<!-- Outside .shell: the page behind a dialog is made inert while it is open. -->
+<div id="notifierConfirmModal" class="modal-backdrop" style="display:none"><div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="notifierConfirmTitle"><h2 id="notifierConfirmTitle"></h2><p id="notifierConfirmText" class="muted"></p><div class="toolbar wrap"><button id="notifierConfirmOk" type="button" class="btn-danger"></button><button id="notifierConfirmCancel" type="button" class="btn-quiet">Cancel</button></div></div></div>
+<div id="notifierSaveModal" class="modal-backdrop" style="display:none"><div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="notifierSaveTitle"><h2 id="notifierSaveTitle">Save notify.conf</h2><p class="muted" style="margin:0 0 8px">What changes in the file.</p><div id="notifierSaveDiff" class="diff-preview det-diff" tabindex="0" role="group" aria-label="Changed lines"></div><p id="notifierSaveError" class="det-error" role="alert"></p><label class="checkline"><input type="checkbox" id="notifierSaveReload" checked /> Reload the notifier after the save (it runs the old file until a reload)</label><div class="toolbar wrap"><button id="notifierSaveConfirmBtn" type="button">Save</button><button id="notifierSaveCancelBtn" type="button" class="btn-quiet">Cancel</button></div></div></div>
 </body>
 </html>
