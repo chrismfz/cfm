@@ -1,19 +1,48 @@
 import { lookupDetectorKeySchema, normalizeSchemaValue, setDetectorKeyTypes, cleanScalar, isCfgDuration, schemaValueError } from './detector-key-schema.js';
 import { runtimeBadge } from './runtime-badge.js';
 import { coverageBadge, coverageSummaryItems, unitStateText } from './detector-coverage.js';
+import {
+  enabledOn, countChanges, sectionId, parseSectionId, sectionState, headerCounts,
+  matchesQuery, matchingKeys, splitDuration, joinDuration, DURATION_UNITS, compactDiff,
+} from './detectors-model.js';
 
-const state = { original: null, draft: null, path: '', dirty: false, modes: {}, examples: [], exampleKind: 'core', inlineValidation: { bySection: {}, global: [] }, runtime: { sections: [], summary: {}, inventory: {} }, coverage: null, catalog: [], configExists: true };
+// The Detectors page: a section list on the left, one section's form on the
+// right, and a save bar that appears with the first change. What needs no DOM
+// (what changed, a section's state, the filter) is in detectors-model.js.
+//
+// A value is checked as the daemon reads it (detector-key-schema.js, the type
+// table from /detectors/catalog) and its error is shown under its own field.
+// Editing a field never re-renders the form (the caret would jump): a row
+// updates its own state, then the list and the save bar are redrawn.
+
+const state = {
+  original: null, draft: null, path: '', examples: [], exampleKind: 'core',
+  runtime: { sections: [], summary: {}, inventory: {} }, coverage: null, catalog: [], configExists: true,
+  view: '', filter: '', jsonMode: {}, serverErrors: [],
+};
 const byId = (id) => document.getElementById(id);
 const RUNTIME_REFRESH_INTERVAL_MS = 30_000;
-const RUNTIME_SKIP_NOTICE_THRESHOLD = 3;
-const runtimeRefreshState = { inFlight: false, consecutiveSkips: 0, refreshAfterEditing: false };
+let runtimeInFlight = false;
+let ctlSeq = 0;
 
 function clone(v){ return JSON.parse(JSON.stringify(v)); }
-function setStatus(msg,bad=false){ const el=byId('detectorsStatus'); el.textContent=msg; el.style.color=bad?'#f87171':'#93c5fd'; }
-function setDirty(v){ state.dirty=v; byId('detectorsDirty').textContent=v?'Unsaved':'Saved'; }
-function setLeniencyFeedback(msg,bad=false){ const el=byId('detectorsLeniencyModalFeedback'); el.textContent=msg; el.style.color=bad?'#f87171':'#93c5fd'; }
+function setStatus(msg,bad=false){ const el=byId('detectorsStatus'); el.textContent=msg; el.style.color=bad?'var(--danger)':''; }
+function setLeniencyFeedback(msg,bad=false){ const el=byId('detectorsLeniencyModalFeedback'); el.textContent=msg; el.style.color=bad?'var(--danger)':''; }
 function safeText(v){ return String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'); }
 function fmtDate(v){ if(!v) return 'never'; const d=new Date(v); return Number.isNaN(d.getTime())?'never':d.toLocaleString(); }
+function el(tag, attrs={}, ...children){
+  const n = document.createElement(tag);
+  Object.entries(attrs).forEach(([k,v])=>{
+    if(v === false || v === null || v === undefined) return;
+    if(k === 'class') n.className = v;
+    else if(k === 'text') n.textContent = v;
+    else if(k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v === true ? '' : v);
+  });
+  children.flat().forEach((c)=>{ if(c !== null && c !== undefined && c !== false) n.append(c); });
+  return n;
+}
+async function api(path,opt={}){ const r=await fetch(`/cfm-admin${path}`,{credentials:'include',headers:{'Content-Type':'application/json'},...opt}); const j=await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||`HTTP ${r.status}`); return j; }
 
 function setRuntimeSummary(summary, inventory){
   const el = byId('detectorsRuntimeSummary');
@@ -121,12 +150,12 @@ function renderCoverage(){
   });
 }
 
+
 async function refreshRuntimeStatus(){
-  if(runtimeRefreshState.inFlight) return;
-  runtimeRefreshState.inFlight = true;
+  if(runtimeInFlight) return;
+  runtimeInFlight = true;
   try{
-    // Coverage rides the same edit-aware refresh loop as runtime status; its
-    // failure must never take the status view down (allSettled, not all).
+    // A coverage failure must never take the status view down (allSettled).
     const [statusRes, coverageRes] = await Promise.allSettled([
       api('/api/v1/detectors/status'),
       api('/api/v1/detectors/coverage'),
@@ -139,67 +168,11 @@ async function refreshRuntimeStatus(){
     state.coverage = coverageRes.status === 'fulfilled' ? (coverageRes.value || null) : null;
     renderRuntimeOnly();
   }finally {
-    runtimeRefreshState.inFlight = false;
+    runtimeInFlight = false;
   }
 }
 
-function isElementVisible(el){
-  return Boolean(el) && el.style.display !== 'none' && el.getClientRects().length > 0;
-}
-
-function isDirectTextEditModalOpen(){
-  return Array.from(document.querySelectorAll('.modal-backdrop')).some((modal)=>{
-    if(!isElementVisible(modal)) return false;
-    return modal.querySelector('input, textarea, [contenteditable=""], [contenteditable="true"]') !== null;
-  });
-}
-
-function isUserEditing(){
-  const active = document.activeElement;
-  const tag = String(active?.tagName || '').toLowerCase();
-  if(tag === 'input' || tag === 'textarea') return true;
-  if(active?.isContentEditable) return true;
-  return isDirectTextEditModalOpen();
-}
-
-function setRuntimePauseNotice(show){
-  const summary = byId('detectorsRuntimeSummary');
-  if(!summary) return;
-  let note = byId('detectorsRuntimePauseNote');
-  if(!note){
-    note = document.createElement('div');
-    note.id = 'detectorsRuntimePauseNote';
-    note.className = 'muted';
-    note.style.marginTop = '6px';
-    summary.insertAdjacentElement('afterend', note);
-  }
-  note.textContent = show ? 'Runtime updates paused while editing' : '';
-  note.style.display = show ? 'block' : 'none';
-}
-
-function triggerRuntimeRefreshAfterEditing(){
-  if(!runtimeRefreshState.refreshAfterEditing || isUserEditing()) return;
-  runtimeRefreshState.refreshAfterEditing = false;
-  runtimeRefreshState.consecutiveSkips = 0;
-  setRuntimePauseNotice(false);
-  refreshRuntimeStatus();
-}
-
-function refreshRuntimeStatusIfSafe(){
-  if(isUserEditing()){
-    runtimeRefreshState.consecutiveSkips += 1;
-    runtimeRefreshState.refreshAfterEditing = true;
-    if(runtimeRefreshState.consecutiveSkips >= RUNTIME_SKIP_NOTICE_THRESHOLD){
-      setRuntimePauseNotice(true);
-    }
-    return;
-  }
-  runtimeRefreshState.consecutiveSkips = 0;
-  setRuntimePauseNotice(false);
-  refreshRuntimeStatus();
-}
-
-async function api(path,opt={}){ const r=await fetch(`/cfm-admin${path}`,{credentials:'include',headers:{'Content-Type':'application/json'},...opt}); const j=await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||`HTTP ${r.status}`); return j; }
+// ── the draft ────────────────────────────────────────────────────────────
 
 function allSectionNames(){
   const names = new Set();
@@ -213,6 +186,36 @@ function allSectionNames(){
 function detectorMeta(sectionName){
   const key = String(sectionName||'').trim().toLowerCase();
   return (state.catalog||[]).find((m)=>String(m.type_key||'').toLowerCase()===key) || null;
+}
+
+function metaFor(sec){
+  return detectorMeta(sec?.name) || detectorMeta(detectorTypeFromSectionName(sec?.name));
+}
+
+function findSection(list, name){
+  return (Array.isArray(list) ? list : []).find((s)=>String(s?.name ?? '') === name) || null;
+}
+
+// viewContext: what the detail pane edits for a list id, or null when the id
+// names nothing in the draft (a section that was discarded, a stale hash).
+function viewContext(id){
+  const { kind, name } = parseSectionId(id);
+  if(kind === 'global'){
+    return { id, kind, name: 'global', sec: null, keys: state.draft.global || (state.draft.global = {}), origKeys: state.original?.global || {}, isNew: false };
+  }
+  if(kind === 'core' || kind === 'leniency'){
+    const sec = findSection(state.draft[kind], name);
+    if(!sec) return null;
+    sec.keys = sec.keys || {};
+    const orig = findSection(state.original?.[kind], name);
+    return { id, kind, name, sec, keys: sec.keys, origKeys: orig?.keys || {}, isNew: !orig };
+  }
+  return null;
+}
+
+function hasEnabledKey(sec){ return Object.prototype.hasOwnProperty.call(sec?.keys||{}, 'ENABLED'); }
+function syncEnabled(sec){
+  if(sec) sec.enabled = enabledOn(cleanScalar(sec.keys?.ENABLED));
 }
 
 function uniqueCoreSectionName(base){
@@ -229,41 +232,43 @@ function addCoreFromTemplate(typeKey, template){
   if(!Object.prototype.hasOwnProperty.call(keys,'ENABLED')) keys.ENABLED = '0';
   if(!Object.prototype.hasOwnProperty.call(keys,'BLOCK')) keys.BLOCK = 'dryrun';
   state.draft.core = state.draft.core || [];
-  state.draft.core.push({ name, kind: 'core', enabled: ['1','true','yes','on'].includes(String(keys.ENABLED).toLowerCase()), keys });
-  renderConfigEditors();
-  setDirty(true);
-  setStatus(`Added detector section ${name}`);
+  state.draft.core.push({ name, kind: 'core', enabled: enabledOn(cleanScalar(keys.ENABLED)), keys });
+  selectView(sectionId('core', name));
+  setStatus(`Added section ${name}. It is in the draft until you save.`);
 }
 
 function addLeniencyCompanion(baseName){
   const sectionName = `${baseName}.leniency`;
-  const names = allSectionNames();
-  if(names.has(sectionName.toLowerCase())){ setStatus(`Leniency section ${sectionName} already exists`, true); return; }
+  if(allSectionNames().has(sectionName.toLowerCase())){ setStatus(`Leniency section ${sectionName} already exists`, true); return; }
   state.draft.leniency = state.draft.leniency || [];
   state.draft.leniency.push({ name: sectionName, kind: 'leniency', keys: { MATCH_COUNTRY: '', MATCH_ASN: '', BLOCK: '30m', BLOCK_COOLDOWN: '1h', SEND_TO_API: '0' } });
-  renderConfigEditors();
-  setDirty(true);
-  setStatus(`Added leniency companion ${sectionName}`);
+  selectView(sectionId('leniency', sectionName));
+  setStatus(`Added ${sectionName}. It is in the draft until you save.`);
+}
+
+function removeDraftSection(ctx){
+  state.draft[ctx.kind] = (state.draft[ctx.kind]||[]).filter((s)=>s !== ctx.sec);
+  setStatus(`Removed ${ctx.name} from the draft.`);
+  selectView(defaultView());
 }
 
 function refreshCatalogUI(){
   const typeSel = byId('detectorsCatalogType');
   const presetSel = byId('detectorsPresetSelect');
-  if(typeSel){
-    typeSel.innerHTML = '';
-    (state.catalog||[]).forEach((m)=>{ const opt=document.createElement('option'); opt.value=m.type_key; opt.textContent=`${m.type_key} — ${m.title||m.type_key}`; typeSel.appendChild(opt); });
-  }
-  if(presetSel){
-    presetSel.innerHTML = '<option value="">Select preset…</option>';
-    (state.catalog||[]).forEach((m)=> (m.example_presets||[]).forEach((p)=>{ const opt=document.createElement('option'); opt.value=`${m.type_key}::${p.id}`; opt.textContent=`${m.type_key} / ${p.title||p.id}`; presetSel.appendChild(opt); }));
-  }
+  typeSel.innerHTML = '';
+  (state.catalog||[]).forEach((m)=>{ typeSel.appendChild(el('option', { value: m.type_key, text: `${m.type_key} — ${m.title||m.type_key}` })); });
+  presetSel.innerHTML = '';
+  presetSel.appendChild(el('option', { value: '', text: 'Select a preset…' }));
+  (state.catalog||[]).forEach((m)=> (m.example_presets||[]).forEach((p)=>{ presetSel.appendChild(el('option', { value: `${m.type_key}::${p.id}`, text: `${m.type_key} / ${p.title||p.id}` })); }));
 }
 
 function openLeniencyModal(){
   const coreSections = (state.draft.core||[]).filter((sec)=>String(sec?.name||'').trim() !== '');
-  if(coreSections.length===0){ setStatus('Add at least one core detector before creating leniency sections.', true); return; }
+  if(coreSections.length===0){ setStatus('Add at least one detector section before a leniency section.', true); return; }
   const baseSel = byId('detectorsLeniencyBase'); baseSel.innerHTML='';
-  coreSections.forEach((sec)=>{ const opt=document.createElement('option'); opt.value=sec.name; opt.textContent=sec.name; baseSel.appendChild(opt); });
+  coreSections.forEach((sec)=>{ baseSel.appendChild(el('option', { value: sec.name, text: sec.name })); });
+  const cur = viewContext(state.view);
+  if(cur?.kind === 'core') baseSel.value = cur.name;
   byId('detectorsLeniencySectionName').value='';
   byId('detectorsLeniencyMatchCountry').value='';
   byId('detectorsLeniencyMatchASN').value='';
@@ -278,9 +283,8 @@ function confirmAddLeniency(){
   const base = byId('detectorsLeniencyBase').value.trim();
   const manual = byId('detectorsLeniencySectionName').value.trim();
   const sectionName = manual || `${base}.leniency`;
-  const dupes = allSectionNames();
   if(!sectionName){ setLeniencyFeedback('Section name is required.', true); return; }
-  if(dupes.has(sectionName.toLowerCase())){ setLeniencyFeedback(`Section "${sectionName}" already exists. Choose a different name.`, true); return; }
+  if(allSectionNames().has(sectionName.toLowerCase())){ setLeniencyFeedback(`Section "${sectionName}" already exists. Choose a different name.`, true); return; }
   const keys = {
     MATCH_COUNTRY: byId('detectorsLeniencyMatchCountry').value.trim(),
     MATCH_ASN: byId('detectorsLeniencyMatchASN').value.trim(),
@@ -291,9 +295,8 @@ function confirmAddLeniency(){
   state.draft.leniency = state.draft.leniency || [];
   state.draft.leniency.push({ name: sectionName, kind: 'leniency', keys });
   byId('detectorsLeniencyModal').style.display='none';
-  renderConfigEditors();
-  setDirty(true);
-  setStatus(`Added leniency section ${sectionName}`);
+  selectView(sectionId('leniency', sectionName));
+  setStatus(`Added ${sectionName}. It is in the draft until you save.`);
 }
 
 function normalizeSafeBlockValue(v){
@@ -335,8 +338,7 @@ function insertExample(example, kind, opt={}){
     state.draft.leniency.push({ name: secName, kind: 'leniency', keys });
   }
   byId('detectorsExamplesModal').style.display='none';
-  renderConfigEditors();
-  setDirty(true);
+  selectView(sectionId(kind === 'leniency' ? 'leniency' : 'core', secName));
   setStatus(`Inserted template "${example.title}" as ${secName}${safeInsert?' (safe insert)':''}`);
 }
 
@@ -403,315 +405,590 @@ function detectorTypeFromSectionName(sectionName){
   return name.split('.')[0].split('_')[0];
 }
 
-function regexSourceForJS(raw){
-  return String(raw||'').replaceAll(/\(\?P<([a-zA-Z_][a-zA-Z0-9_]*)>/g, '(?<$1>');
+// ── validation ───────────────────────────────────────────────────────────
+
+// keyError: what is wrong with one key's value as the daemon would read it,
+// '' when nothing is. The server runs the same checks on save.
+function keyError(k, v){
+  const schema = lookupDetectorKeySchema(k);
+  const typedErr = schemaValueError(schema, v);
+  if(typedErr) return typedErr;
+  const trimmed = String(v ?? '').trim();
+  if(schema?.type === 'duration_or_enum' && trimmed !== ''){
+    const low = normalizeSchemaValue(trimmed).toLowerCase();
+    const allowed = (schema.allowed||[]).some((item)=>String(item).toLowerCase() === low);
+    if(!allowed && !parseDurationStrict(trimmed)) return 'expected a mode (dryrun, alert, permanent, no) or a duration, e.g. 30m, 24h, 7d';
+  }
+  // A regex is checked by the server only: the daemon compiles it with Go,
+  // whose syntax ((?i), (?P<ip>…)) a browser refuses.
+  return '';
 }
 
-function validateRegexLine(raw){
-  const value = String(raw||'').trim();
-  if(!value) return { ok: false, message: 'Regex is empty' };
-  try{
-    new RegExp(regexSourceForJS(value));
-    return { ok: true, message: '' };
-  }catch(err){
-    return { ok: false, message: err?.message || 'Invalid regex' };
-  }
+function boolOf(v){
+  const low = cleanScalar(v).toLowerCase();
+  return ['1','yes','true','on'].includes(low) ? '1' : ['0','no','false','off'].includes(low) ? '0' : '';
 }
 
-function collectLocalValidation(){
-  const errs = [];
-  const bySection = {};
-  const global = [];
-  const push = (section, msg) => {
-    if(section){
-      bySection[section] = bySection[section] || [];
-      bySection[section].push(msg);
-    } else {
-      global.push(msg);
-    }
-  };
+function serverErrorFor(pathPrefix, k){
+  const want = `${pathPrefix}.${k}`;
+  const hit = state.serverErrors.find((e)=>e.path === want || e.path.startsWith(`${want}[`));
+  return hit ? hit.text : '';
+}
 
-  for(const [k,v] of Object.entries(state.draft.global||{})){
-    const schema = lookupDetectorKeySchema(k);
-    const trimmed = String(v||'').trim();
-    const typedErr = schemaValueError(schema, v);
-    if(typedErr){
-      errs.push({ path:`global.${k}`, message:`invalid ${schema.type} value`, expected:typedErr });
-      push(null, `global.${k}: ${typedErr}`);
-    } else if(schema?.type === 'duration_or_enum' && trimmed!==''){
-      const low = normalizeSchemaValue(trimmed).toLowerCase();
-      const allowed = (schema.allowed||[]).some((item)=>String(item).toLowerCase() === low);
-      if(!allowed && !parseDurationStrict(trimmed)){
-        errs.push({ path:`global.${k}`, message:'invalid block mode', expected:'named mode or duration, e.g. dryrun, 30m or 7d' });
-        push(null, `global.${k}: invalid block mode (expected dryrun/permanent/etc or duration like 30m / 7d)`);
-      }
-    }
-  }
-  [...(state.draft.core||[]),...(state.draft.leniency||[])].forEach((sec)=>{
-    const sectionName = sec.name || '(unnamed)';
-    let lowestThreshold = null;
-    for(const [k,v] of Object.entries(sec.keys||{})){
-      const schema = lookupDetectorKeySchema(k);
-      const trimmed = String(v||'').trim();
-      const typedErr = schemaValueError(schema, v);
-      if(typedErr){
-        errs.push({ path:`${sec.name}.${k}`, message:`invalid ${schema.type} value`, expected:typedErr });
-        push(sectionName, `${k}: ${typedErr}`);
-      } else if(schema?.type === 'duration_or_enum' && trimmed!==''){
-        const low = normalizeSchemaValue(trimmed).toLowerCase();
-        const allowed = (schema.allowed||[]).some((item)=>String(item).toLowerCase() === low);
-        if(!allowed && !parseDurationStrict(trimmed)){
-          errs.push({ path:`${sec.name}.${k}`, message:'invalid block mode', expected:'named mode or duration, e.g. dryrun, 30m or 7d' });
-          push(sectionName, `${k}: invalid block mode (use dryrun/permanent/etc or duration like 30m / 7d)`);
-        }
-      } else if(schema?.type === 'regex_multiline'){
-        const lines = String(v||'').split('\n');
-        lines.forEach((line, idx)=>{
-          const verdict = validateRegexLine(line);
-          if(!verdict.ok){
-            errs.push({ path:`${sec.name}.${k}[${idx}]`, message:verdict.message, expected:'a non-empty compileable regex' });
-            push(sectionName, `${k} line ${idx+1}: ${verdict.message}`);
-          }
-        });
-      }
-      if(isThresholdKey(k)){
-        const n = parsePositiveNumber(v);
-        if(n !== null && (lowestThreshold === null || n < lowestThreshold)) lowestThreshold = n;
-      }
-    }
-    if(isPermanentBlock(sec.keys?.BLOCK) && lowestThreshold !== null && lowestThreshold <= 2){
-      push(sectionName, 'Risky combo: BLOCK=permanent with very low threshold (<=2). Use dryrun/timed block first.');
-    }
+// An edit in a section drops the server's refusals for that whole section
+// (one key's refusal is often fixed in another: FAIL_REGEX's by MATCH_TARGET)
+// and the ones no field shows. The server checks again on the next save.
+function clearServerErrors(pathPrefix){
+  const keep = new Set(placedServerErrors());
+  state.serverErrors = state.serverErrors.filter((e)=>keep.has(e) && !e.path.startsWith(`${pathPrefix}.`));
+}
+
+function placedServerErrors(){
+  const ctxs = allContexts();
+  return state.serverErrors.filter((e)=>ctxs.some((c)=>Object.keys(c.keys||{}).some((k)=>e.path === `${c.name}.${k}` || e.path.startsWith(`${c.name}.${k}[`))));
+}
+
+function unplacedServerErrors(){
+  const placed = new Set(placedServerErrors());
+  return state.serverErrors.filter((e)=>!placed.has(e));
+}
+
+// What the open pane refreshes after any edit: each row's marks, the risk notes.
+let paneSyncs = [];
+function syncPane(){ paneSyncs.forEach((fn)=>fn()); }
+
+function contextErrors(ctx){
+  const out = [];
+  Object.entries(ctx.keys||{}).forEach(([k,v])=>{
+    const msg = keyError(k, v) || serverErrorFor(ctx.name, k);
+    if(msg) out.push({ id: ctx.id, key: k, msg });
   });
-  return { errs, bySection, global };
+  return out;
+}
+
+function allContexts(){
+  const out = [viewContext('global')];
+  ['core','leniency'].forEach((kind)=>(state.draft[kind]||[]).forEach((sec)=>{ const c = viewContext(sectionId(kind, String(sec?.name ?? ''))); if(c) out.push(c); }));
+  return out;
+}
+
+function allErrors(){
+  return allContexts().flatMap(contextErrors);
+}
+
+function riskNotes(sec){
+  const notes = [];
+  const lowest = Object.entries(sec.keys||{})
+    .filter(([k])=>isThresholdKey(k))
+    .map(([,v])=>parsePositiveNumber(v))
+    .filter((v)=>v !== null);
+  const minThreshold = lowest.length ? Math.min(...lowest) : null;
+  if(isPermanentBlock(sec.keys?.BLOCK) && minThreshold !== null && minThreshold <= 2){
+    notes.push('BLOCK = permanent with a threshold of 2 or less: one or two events ban an address for good. Use dryrun or a timed block first.');
+  }
+  return notes;
 }
 
 function highRiskHelpForKey(key){
   const upper = String(key||'').toUpperCase();
-  if(upper === 'BLOCK') return 'High risk: permanent blocking can lock out legitimate senders. Start with dryrun, then timed block.';
-  if(upper === 'BLOCK_COOLDOWN') return 'High risk: very long cooldown may repeatedly re-block less often, very short cooldown can hammer retries.';
-  if(isThresholdKey(upper)) return 'Threshold sensitivity: lower values increase detections and false positives. Tune gradually.';
+  if(upper === 'BLOCK') return 'A permanent block can lock out legitimate users. Start with dryrun, then a timed block.';
+  if(upper === 'BLOCK_COOLDOWN') return 'Very short, the same address is blocked again and again; very long, a returning attacker waits it out unblocked.';
+  if(isThresholdKey(upper)) return 'A lower value detects more and also raises false positives. Change it in small steps.';
   return '';
 }
 
-function riskBadgesForSection(sec){
-  const badges = [];
-  const lowestThreshold = Object.entries(sec.keys||{})
-    .filter(([k])=>isThresholdKey(k))
-    .map(([,v])=>parsePositiveNumber(v))
-    .filter((v)=>v !== null);
-  const minThreshold = lowestThreshold.length ? Math.min(...lowestThreshold) : null;
-  if(isPermanentBlock(sec.keys?.BLOCK) && minThreshold !== null && minThreshold <= 2){
-    badges.push('Permanent block + low threshold');
-  }
-  if(String(sec.keys?.BLOCK||'').trim().toLowerCase() === 'dryrun'){
-    badges.push('Dryrun (safe)');
-  }
-  return badges;
+function typeHint(schema){
+  if(!schema) return '';
+  if(schema.type === 'int') return 'Whole number';
+  if(schema.type === 'float') return 'Number';
+  if(schema.type === 'duration') return schema.zeroOK ? 'Duration, 0 = off' : 'Duration';
+  return '';
 }
 
-function buildTypedControl(key, value, onChange){
-  const schema = lookupDetectorKeySchema(key);
-  const raw = String(value ?? '');
-  const normalized = normalizeSchemaValue(raw);
-  if(!schema) return null;
-  const wrap = document.createElement('div');
-  wrap.style.marginBottom = '8px';
-  const riskHelp = highRiskHelpForKey(key);
-  const keyLabel = riskHelp ? `${key} <span title="${safeText(riskHelp)}" class="warn-text" style="cursor:help;font-weight:700">ⓘ</span>` : key;
-  const help = schema.help ? `<div class="muted" style="font-size:11px">${schema.help}${schema.examples?.length?` Example: ${schema.examples.join(', ')}`:''}</div>` : '';
-  if(schema.type === 'bool'){
-    // An empty or unreadable value is not "false": the daemon uses its
-    // built-in default for it, which may be on. Show it as what it is.
+// ── the section list ─────────────────────────────────────────────────────
+
+function runtimeFor(name){
+  return (state.runtime.sections||[]).find((s)=>String(s.section||'') === name) || null;
+}
+
+// sectionBadge is runtimeBadge, except for a section that is on in the draft
+// while the daemon reports no detector for it: that is "not running", not
+// "disabled" (it was just turned on here, or its detector did not load).
+function sectionBadge(sec, runtime){
+  if(!runtime && sectionState(sec, cleanScalar).on){
+    return { label: 'not running', reason: 'On in this file, but the daemon reports no detector for it: not saved yet, or it did not load.' };
+  }
+  return runtimeBadge(sec, runtime);
+}
+
+function dotClass(label){
+  if(label === 'healthy') return 'ok';
+  if(label === 'error') return 'bad';
+  if(label === 'waiting' || label === 'warming') return 'warn';
+  return '';
+}
+
+function renderList(){
+  const host = byId('detectorsList');
+  const focused = document.activeElement?.closest?.('#detectorsList [data-view]')?.getAttribute('data-view') || '';
+  const changes = new Map(countChanges(state.original, state.draft).sections.map((s)=>[s.id, s]));
+  const errorIds = new Map();
+  allErrors().forEach((e)=>errorIds.set(e.id, (errorIds.get(e.id)||0) + 1));
+  host.innerHTML = '';
+
+  const item = (id, label, opts={})=>{
+    const ch = changes.get(id);
+    const errs = errorIds.get(id) || 0;
+    let tag = null;
+    if(errs) tag = el('span', { class: 'det-item-tag fix', text: errs === 1 ? '1 to fix' : `${errs} to fix` });
+    else if(ch) tag = el('span', { class: 'det-item-tag edits', text: ch.added ? 'new' : (ch.count === 1 ? '1 edit' : `${ch.count} edits`) });
+    else if(opts.tag) tag = el('span', { class: `det-item-tag ${opts.tagClass||''}`, text: opts.tag });
+    const btn = el('button', {
+      type: 'button', class: `det-item${opts.off ? ' is-off' : ''}`, 'data-view': id,
+      'aria-current': state.view === id ? 'true' : null,
+      onclick: ()=>{ selectView(id); focusPane(); },
+    },
+      opts.dot === undefined ? null : el('span', { class: `det-dot ${opts.dot}`, title: opts.title || null }),
+      el('span', { class: `det-item-name${opts.plain ? ' plain' : ''}`, text: label, title: label }),
+      tag);
+    host.appendChild(btn);
+  };
+  const group = (text)=>host.appendChild(el('div', { class: 'det-group', text }));
+
+  const core = (state.draft.core||[]).filter((s)=>matchesQuery(s, state.filter));
+  const len = (state.draft.leniency||[]).filter((s)=>matchesQuery(s, state.filter));
+  if(core.length){
+    group('Detectors');
+    core.forEach((sec)=>{
+      const st = sectionState(sec, cleanScalar);
+      const badge = sectionBadge(sec, runtimeFor(String(sec.name||'')));
+      item(sectionId('core', String(sec.name||'')), String(sec.name||''), {
+        off: !st.on, dot: st.on ? dotClass(badge.label) : '', title: st.on ? `${badge.label}: ${badge.reason||''}` : 'off',
+        tag: st.dryRun ? 'dry run' : (!st.on ? 'off' : ''), tagClass: st.dryRun ? 'dry' : '',
+      });
+    });
+  }
+  if(len.length){
+    group('Leniency');
+    len.forEach((sec)=>item(sectionId('leniency', String(sec.name||'')), String(sec.name||'')));
+  }
+  if(state.filter.trim() !== '' && !core.length && !len.length){
+    host.appendChild(el('div', { class: 'det-empty', text: 'No section or key matches.' }));
+  }
+  group('File');
+  item('global', 'Global', { plain: true });
+  if((state.draft.advanced||[]).length) item('advanced', 'Raw blocks', { plain: true });
+  item('tools', 'Coverage and sources', { plain: true });
+  item('backups', 'Backups', { plain: true });
+
+  if(focused){
+    const again = Array.from(host.querySelectorAll('[data-view]')).find((b)=>b.getAttribute('data-view') === focused);
+    if(again) again.focus();
+  }
+}
+
+function renderHeader(){
+  const c = headerCounts(state.draft, cleanScalar);
+  const parts = [state.path || 'detectors.conf', `${c.sections} sections`, `${c.on} on`];
+  if(c.dryRun) parts.push(`${c.dryRun} dry run`);
+  byId('detectorsHeaderCounts').textContent = parts.join(' · ');
+}
+
+// ── the save bar ─────────────────────────────────────────────────────────
+
+function renderSaveBar(){
+  const bar = byId('detectorsSaveBar');
+  const changes = countChanges(state.original, state.draft);
+  if(changes.total === 0 && state.serverErrors.length === 0){ bar.style.display = 'none'; return; }
+  bar.style.display = '';
+  byId('detectorsSaveBarCount').textContent = changes.total === 1 ? '1 change' : `${changes.total} changes`;
+  const secs = byId('detectorsSaveBarSections');
+  secs.innerHTML = '';
+  changes.sections.slice(0, 4).forEach((s)=>{
+    const target = s.kind === 'core' || s.kind === 'leniency' ? s.id : s.kind;
+    secs.appendChild(el('button', { type: 'button', class: 'det-link', text: s.name, onclick: ()=>selectView(target) }));
+  });
+  if(changes.sections.length > 4) secs.appendChild(el('span', { class: 'muted', text: `+${changes.sections.length - 4} more` }));
+  const errs = allErrors();
+  const errBtn = byId('detectorsSaveBarErrors');
+  if(errs.length){
+    errBtn.style.display = '';
+    errBtn.textContent = errs.length === 1 ? '1 field needs fixing before you can save' : `${errs.length} fields need fixing before you can save`;
+    errBtn.onclick = ()=>jumpToError(errs[0]);
+  } else {
+    errBtn.style.display = 'none';
+  }
+  const other = byId('detectorsSaveBarOther');
+  other.textContent = unplacedServerErrors().map((e)=>`${e.path}: ${e.text}`).join(' · ');
+  other.style.display = other.textContent ? '' : 'none';
+  byId('detectorsSaveBtn').disabled = errs.length > 0;
+}
+
+function jumpToError(e){
+  selectView(e.id);
+  const row = Array.from(document.querySelectorAll('.det-detail [data-key]')).find((r)=>r.getAttribute('data-key') === e.key);
+  if(!row) return;
+  row.scrollIntoView({ block: 'center' });
+  row.querySelector('input, select, textarea')?.focus();
+}
+
+function afterEdit(){
+  renderList();
+  renderHeader();
+  renderSaveBar();
+}
+
+// ── one key's row ────────────────────────────────────────────────────────
+
+function buildControl(k, raw, schema, ctlId, describedBy, onChange){
+  const common = { id: ctlId, 'aria-describedby': describedBy };
+  const text = (extra={})=>el('input', { ...common, type: 'text', class: 'input grow', value: raw, spellcheck: 'false', autocomplete: 'off', ...extra, oninput: (e)=>onChange(e.target.value) });
+
+  if(schema?.type === 'bool'){
+    // An empty or unreadable value is not "off": the daemon uses its built-in
+    // default for it, which may be on. Show it as what it is.
     const low = cleanScalar(raw).toLowerCase();
     const known = ['1','yes','true','on'].includes(low) ? '1' : ['0','no','false','off'].includes(low) ? '0' : '';
-    const unsetLabel = low === '' ? 'not set (built-in default)' : `unreadable: ${low} (built-in default)`;
-    wrap.innerHTML = `<label class="muted">${keyLabel}</label><select class="input input-wide">${known === '' ? `<option value="">${safeText(unsetLabel)}</option>` : ''}<option value="1">on (1)</option><option value="0">off (0)</option></select>${help}`;
-    const sel = wrap.querySelector('select');
-    sel.value = known;
-    sel.addEventListener('change',(e)=>{ if(e.target.value !== '') onChange(e.target.value); });
-    return wrap;
-  }
-  if(schema.allowed?.length){
-    if(schema.type === 'duration_or_enum'){
-      const suggestions = Array.from(new Set([...(schema.allowed||[]), '30m', '1h', '24h', '1h30m']));
-      const listId = `detectors-${String(key).toLowerCase().replace(/[^a-z0-9_-]/g,'-')}-duration-suggestions`;
-      wrap.innerHTML = `<label class="muted">${keyLabel}</label><input type="text" class="input input-wide" list="${listId}" value="${raw.replaceAll('"','&quot;')}"><datalist id="${listId}">${suggestions.map((s)=>`<option value="${safeText(s)}"></option>`).join('')}</datalist><div class="muted" style="font-size:11px">duration, e.g. 30m, 24h, 1h30m, 7d</div>${help}`;
-      const input = wrap.querySelector('input');
-      const inlineState = document.createElement('div');
-      inlineState.className = 'muted';
-      inlineState.style.fontSize = '11px';
-      inlineState.style.minHeight = '16px';
-      inlineState.style.marginTop = '2px';
-      wrap.appendChild(inlineState);
-      const allowedMap = new Map((schema.allowed||[]).map((v)=>[String(v).toLowerCase(), v]));
-      const renderInline = (nextRaw)=>{
-        const next = String(nextRaw||'').trim();
-        if(!next){
-          inlineState.textContent='';
-          inlineState.style.color = '';
-          return;
-        }
-        if(allowedMap.has(next.toLowerCase()) || parseDurationStrict(next)){
-          inlineState.textContent='';
-          inlineState.style.color = '';
-          return;
-        }
-        inlineState.textContent = 'Invalid value: use a listed mode or duration, e.g. 30m, 24h, 1h30m, 7d';
-        inlineState.style.color = 'var(--danger)';
-      };
-      renderInline(raw);
-      input.addEventListener('input',(e)=>{ renderInline(e.target.value); onChange(e.target.value); });
-      return wrap;
+    if(known === ''){
+      const sel = el('select', { ...common, class: 'input', onchange: (e)=>{ if(e.target.value !== '') onChange(e.target.value); } },
+        el('option', { value: '', text: low === '' ? 'not set (built-in default)' : `unreadable: ${low} (built-in default)` }),
+        el('option', { value: '1', text: 'on (1)' }),
+        el('option', { value: '0', text: 'off (0)' }));
+      return [sel];
     }
-    const opts = schema.allowed.map((o)=>`<option value="${o}">${o}</option>`).join('');
-    wrap.innerHTML = `<label class="muted">${keyLabel}</label><select class="input input-wide"><option value="">-- select --</option>${opts}</select>${help}`;
-    const sel = wrap.querySelector('select');
-    const candidate = normalized.toLowerCase();
-    const match = schema.allowed.find((v)=>v.toLowerCase()===candidate);
-    if(match) sel.value = match;
-    if(schema.type === 'duration_or_enum' && !match && normalized){
-      const opt = document.createElement('option');
-      opt.value = normalized;
-      opt.textContent = normalized;
-      sel.appendChild(opt);
-      sel.value = normalized;
+    const word = el('span', { text: known === '1' ? 'On' : 'Off' });
+    const box = el('input', { ...common, type: 'checkbox', checked: known === '1', onchange: (e)=>{ word.textContent = e.target.checked ? 'On' : 'Off'; onChange(e.target.checked ? '1' : '0'); } });
+    box.checked = known === '1';
+    return [el('label', { class: 'det-switch' }, box, el('span', { class: 'det-switch-track' }), word)];
+  }
+
+  if(schema?.type === 'duration_or_enum'){
+    const listId = `${ctlId}-modes`;
+    const suggestions = Array.from(new Set([...(schema.allowed||[]), '30m', '1h', '24h', '7d']));
+    return [text({ list: listId }), el('datalist', { id: listId }, suggestions.map((s)=>el('option', { value: s })))];
+  }
+
+  if(schema?.allowed?.length && schema.type !== 'bool'){
+    const cur = normalizeSchemaValue(raw);
+    const match = schema.allowed.find((v)=>v.toLowerCase() === cur.toLowerCase());
+    const sel = el('select', { ...common, class: 'input', onchange: (e)=>onChange(e.target.value) },
+      el('option', { value: '', text: 'not set (built-in default)' }),
+      schema.allowed.map((o)=>el('option', { value: o, text: o })),
+      // A value the list does not know stays visible and selected.
+      !match && cur !== '' ? el('option', { value: raw, text: `${raw} (not a known value)` }) : null);
+    sel.value = match || (cur !== '' ? raw : '');
+    return [sel];
+  }
+
+  if(schema?.type === 'duration'){
+    const sp = splitDuration(raw);
+    if(sp){
+      const num = el('input', { ...common, type: 'text', inputmode: 'numeric', autocomplete: 'off', class: 'input num', value: sp.n });
+      const unit = el('select', { class: 'input', 'aria-label': `${k} unit` }, DURATION_UNITS.map((u)=>el('option', { value: u.unit, text: u.label })));
+      unit.value = sp.unit;
+      // A text field, not type=number: that one reports '' for "1e" or "-",
+      // which would save as "not set" with no error.
+      const push = ()=>onChange(joinDuration(num.value, unit.value));
+      num.addEventListener('input', push);
+      unit.addEventListener('change', push);
+      return [num, unit];
     }
-    sel.addEventListener('change',(e)=>onChange(e.target.value));
-    return wrap;
+    return [text()];
   }
-  if(schema.type === 'regex_multiline'){
-    wrap.innerHTML = `<label class="muted">${keyLabel}</label><textarea class="input input-wide" style="min-height:100px;font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">${safeText(raw)}</textarea>${help}`;
-    const ta = wrap.querySelector('textarea');
-    const inlineState = document.createElement('div');
-    inlineState.style.marginTop = '4px';
-    inlineState.style.fontSize = '11px';
-    inlineState.className = 'muted';
-    wrap.appendChild(inlineState);
-    const renderInline = (nextRaw)=>{
-      const lines = String(nextRaw||'').split('\n');
-      const problems = lines
-        .map((line, idx)=>({ idx, line, verdict: validateRegexLine(line) }))
-        .filter((item)=>String(item.line).trim() !== '' ? !item.verdict.ok : true);
-      if(problems.length === 0){
-        inlineState.textContent = '';
-        inlineState.style.color = '';
-        return;
-      }
-      inlineState.innerHTML = problems
-        .slice(0, 6)
-        .map((item)=>`Line ${item.idx + 1}: ${safeText(item.verdict.message)}`)
-        .join('<br>');
-      inlineState.style.color = 'var(--danger)';
-    };
-    renderInline(raw);
-    ta.addEventListener('input',(e)=>{ renderInline(e.target.value); onChange(e.target.value); });
-    return wrap;
+
+  if(schema?.type === 'regex_multiline' || raw.includes('\n')){
+    const ta = el('textarea', { ...common, class: 'input', spellcheck: 'false', oninput: (e)=>onChange(e.target.value) });
+    ta.value = raw;
+    return [ta];
   }
-  // A number input shows nothing for `8 ; note`, `"8"` or `+8`, which the file may carry.
-  const inputType = schema.type === 'int' && /^\d*$/.test(raw.trim()) ? 'number' : 'text';
-  wrap.innerHTML = `<label class="muted">${keyLabel}</label><input type="${inputType}" class="input input-wide" value="${raw.replaceAll('"','&quot;')}">${help}`;
-  wrap.querySelector('input').addEventListener('input',(e)=>onChange(e.target.value));
-  return wrap;
+
+  if(schema?.type === 'int'){
+    return [el('input', { ...common, type: 'text', inputmode: 'numeric', autocomplete: 'off', class: 'input num', value: raw.trim(), oninput: (e)=>onChange(e.target.value) })];
+  }
+  return [text()];
 }
 
-function renderSectionEditor(container, sec){
-  const sectionKey = sec.name || crypto.randomUUID();
-  state.modes[sectionKey] = state.modes[sectionKey] || 'form';
-  container.innerHTML = '';
-  const toolbar = document.createElement('div');
-  toolbar.className = 'toolbar wrap';
-  toolbar.style.marginBottom='8px';
-  toolbar.innerHTML = `<span class="pill">${state.modes[sectionKey]==='form'?'Form mode':'JSON mode'}</span><button type="button" class="btn-quiet">${state.modes[sectionKey]==='form'?'JSON mode':'Form mode'}</button>`;
-  toolbar.querySelector('button').addEventListener('click',()=>{ state.modes[sectionKey]=state.modes[sectionKey]==='form'?'json':'form'; renderConfigEditors(); });
-  container.appendChild(toolbar);
+function buildRow(ctx, k, defaults){
+  const schema = lookupDetectorKeySchema(k);
+  const seq = ++ctlSeq;
+  const ctlId = `det-ctl-${seq}`;
+  const errId = `det-err-${seq}`;
+  const row = el('div', { class: 'det-row', 'data-key': k });
+  const edited = el('span', { class: 'det-edited' });
+  const undo = el('button', { type: 'button', class: 'det-link', text: 'undo' });
+  const err = el('p', { class: 'det-error', id: errId, 'aria-live': 'polite' });
+  const ctl = el('div', { class: 'det-ctl' });
 
-  if(state.modes[sectionKey] === 'json'){
-    const ta = document.createElement('textarea'); ta.className='input'; ta.style.width='100%'; ta.style.minHeight='110px'; ta.value = JSON.stringify(sec.keys||{},null,2);
-    ta.addEventListener('input',(e)=>{ try{ sec.keys=JSON.parse(e.target.value); setDirty(true); }catch(_){ } });
-    container.appendChild(ta);
+  const helpParts = [];
+  if(schema?.help) helpParts.push(schema.help);
+  const hint = typeHint(schema);
+  if(hint && !(schema?.help||'').toLowerCase().startsWith(hint.toLowerCase().slice(0, 6))) helpParts.push(hint + '.');
+  if(schema?.examples?.length && !/e\.g\./.test(helpParts.join(' '))) helpParts.push(`E.g. ${schema.examples.slice(0, 3).join(', ')}.`);
+  const risk = highRiskHelpForKey(k);
+  if(risk) helpParts.push(risk);
+  const def = defaults && Object.prototype.hasOwnProperty.call(defaults, k) ? String(defaults[k] ?? '') : '';
+  if(def !== '') helpParts.push(`Default ${def}.`);
+  const help = el('div', { class: 'det-help' }, helpParts.join(' '), ' ', undo);
+
+  const sync = ()=>{
+    const cur = String(ctx.keys[k] ?? '');
+    const had = Object.prototype.hasOwnProperty.call(ctx.origKeys, k);
+    const isEdited = !ctx.isNew && (!had || String(ctx.origKeys[k] ?? '') !== cur);
+    edited.textContent = isEdited ? (had ? 'edited' : 'new key') : '';
+    undo.style.display = isEdited ? '' : 'none';
+    const msg = keyError(k, cur) || serverErrorFor(ctx.name, k);
+    err.textContent = msg;
+    ctl.querySelectorAll('input, select, textarea').forEach((c)=>{
+      if(msg) c.setAttribute('aria-invalid', 'true'); else c.removeAttribute('aria-invalid');
+      c.classList.toggle('is-edited', isEdited && !msg);
+    });
+  };
+  const onChange = (next)=>{
+    let v = String(next);
+    // Back to what the file says, in the file's own spelling ("yes", "1 ; note").
+    if(schema?.type === 'bool' && Object.prototype.hasOwnProperty.call(ctx.origKeys, k) && boolOf(ctx.origKeys[k]) === boolOf(v)) v = ctx.origKeys[k];
+    ctx.keys[k] = v;
+    clearServerErrors(ctx.name);
+    syncPane();
+    afterEdit();
+  };
+  undo.addEventListener('click', ()=>{
+    if(Object.prototype.hasOwnProperty.call(ctx.origKeys, k)) ctx.keys[k] = ctx.origKeys[k];
+    else delete ctx.keys[k];
+    clearServerErrors(ctx.name);
+    renderDetail();
+    afterEdit();
+  });
+
+  ctl.append(...buildControl(k, String(ctx.keys[k] ?? ''), schema, ctlId, errId, onChange), err);
+  row.append(el('div', {}, el('label', { class: 'det-key', for: ctlId, text: k }), edited, help), ctl);
+  paneSyncs.push(sync);
+  sync();
+  return row;
+}
+
+function buildAddKey(ctx){
+  const name = el('input', { type: 'text', class: 'input', placeholder: 'KEY_NAME', 'aria-label': 'New key name', spellcheck: 'false', autocomplete: 'off' });
+  const value = el('input', { type: 'text', class: 'input', placeholder: 'value', 'aria-label': 'New key value', spellcheck: 'false', autocomplete: 'off' });
+  const msg = el('p', { class: 'det-error', role: 'alert' });
+  const add = ()=>{
+    const k = name.value.trim().toUpperCase();
+    if(!/^[A-Z0-9_]+$/.test(k)){ msg.textContent = 'A key name is letters, digits and underscores.'; return; }
+    if(Object.prototype.hasOwnProperty.call(ctx.keys, k)){ msg.textContent = `${k} is already in this section.`; return; }
+    ctx.keys[k] = value.value;
+    if(ctx.sec) syncEnabled(ctx.sec);
+    renderDetail();
+    afterEdit();
+    document.querySelector(`.det-detail [data-key="${k}"] input, .det-detail [data-key="${k}"] select, .det-detail [data-key="${k}"] textarea`)?.focus();
+  };
+  value.addEventListener('keydown', (e)=>{ if(e.key === 'Enter') add(); });
+  return el('div', { class: 'det-addkey' }, name, value, el('button', { type: 'button', class: 'btn-quiet', text: 'Add key', onclick: add }), msg);
+}
+
+function appendRows(host, ctx, skip=[]){
+  const meta = ctx.sec ? metaFor(ctx.sec) : null;
+  const hits = new Set(ctx.sec ? matchingKeys(ctx.sec, state.filter) : []);
+  const keys = Object.keys(ctx.keys).filter((k)=>!skip.includes(k));
+  if(keys.length === 0) host.appendChild(el('p', { class: 'muted', text: 'This section has no keys yet.' }));
+  keys.forEach((k)=>{
+    const row = buildRow(ctx, k, meta?.defaults_template);
+    if(hits.has(k)) row.classList.add('is-hit');
+    host.appendChild(row);
+  });
+  host.appendChild(buildAddKey(ctx));
+}
+
+// ── the detail pane ──────────────────────────────────────────────────────
+
+function renderSectionView(ctx){
+  const host = byId('detectorsSectionView');
+  host.innerHTML = '';
+  const sec = ctx.sec;
+  const meta = metaFor(sec);
+  const isCore = ctx.kind === 'core';
+
+  const head = el('div', { class: 'det-head' },
+    el('h2', { class: 'det-title mono', text: ctx.name }),
+    isCore ? el('span', { class: 'pill', 'data-runtime-badge': true }) : el('span', { class: 'pill', text: 'leniency' }),
+    ctx.isNew ? el('span', { class: 'pill info', text: 'new, not saved yet' }) : null,
+    el('span', { class: 'det-head-gap' }));
+  if(isCore){
+    const word = el('span', { text: 'Enabled' });
+    const errId = `det-err-${++ctlSeq}`;
+    const box = el('input', { type: 'checkbox', 'aria-label': `${ctx.name} enabled`, 'aria-describedby': errId, onchange: (e)=>{
+      const next = e.target.checked ? '1' : '0';
+      const had = Object.prototype.hasOwnProperty.call(ctx.origKeys, 'ENABLED');
+      // Back to what the file says, in the file's own spelling.
+      sec.keys.ENABLED = had && boolOf(ctx.origKeys.ENABLED) === next ? ctx.origKeys.ENABLED : next;
+      sec.enabled = e.target.checked;
+      clearServerErrors(ctx.name);
+      renderRuntimeOnly();
+      syncPane();
+      afterEdit();
+    } });
+    // No ENABLED, or one the daemon cannot read, is ON (its default).
+    box.checked = enabledOn(cleanScalar(sec.keys.ENABLED));
+    head.appendChild(el('label', { class: 'det-switch', 'data-key': 'ENABLED' }, word, box, el('span', { class: 'det-switch-track' })));
+    const enErr = el('p', { class: 'det-error', id: errId, 'aria-live': 'polite' });
+    paneSyncs.push(()=>{
+      const v = sec.keys.ENABLED;
+      const msg = (hasEnabledKey(sec) ? keyError('ENABLED', v) : '') || serverErrorFor(ctx.name, 'ENABLED')
+        || (!hasEnabledKey(sec) ? '' : boolOf(v) === '' && cleanScalar(v) === '' ? 'ENABLED is empty. Flip the switch to set it.' : '');
+      enErr.textContent = msg;
+      if(msg) box.setAttribute('aria-invalid', 'true'); else box.removeAttribute('aria-invalid');
+    });
+    head.appendChild(enErr);
+  }
+  host.appendChild(head);
+
+  const lead = [meta?.title, meta?.description].filter((s)=>String(s||'').trim() !== '' && s !== ctx.name);
+  if(lead.length) host.appendChild(el('p', { class: 'muted det-lead', text: lead.join('. ').replace(/\.\.$/, '.') }));
+  if(isCore) host.appendChild(el('p', { class: 'det-runtime', 'data-runtime-detail': true }));
+
+  const risk = el('div', {});
+  paneSyncs.push(()=>risk.replaceChildren(...riskNotes(sec).map((n)=>el('div', { class: 'det-callout bad', role: 'note', text: n }))));
+  host.appendChild(risk);
+  if(String(meta?.type_key||'').toLowerCase() === 'custom'){
+    host.appendChild(el('div', { class: 'det-callout', text: 'Test each regex against real log lines before turning a permanent block on.' }));
+  }
+
+  const jsonOn = state.jsonMode[ctx.id] === true;
+  const tools = el('div', { class: 'toolbar wrap', style: 'margin-top:.9rem' });
+  if(isCore && meta?.leniency_supported && !allSectionNames().has(`${ctx.name}.leniency`.toLowerCase())){
+    tools.appendChild(el('button', { type: 'button', class: 'btn-quiet', text: 'Add leniency', onclick: ()=>addLeniencyCompanion(ctx.name) }));
+  }
+  tools.appendChild(el('button', { type: 'button', class: 'btn-quiet', text: jsonOn ? 'Back to the form' : 'Edit as JSON', onclick: ()=>{ state.jsonMode[ctx.id] = !jsonOn; renderDetail(); } }));
+  if(ctx.isNew) tools.appendChild(el('button', { type: 'button', class: 'btn-quiet', text: 'Remove from the draft', onclick: ()=>removeDraftSection(ctx) }));
+  host.appendChild(tools);
+
+  if(jsonOn){
+    const msg = el('p', { class: 'det-error', 'aria-live': 'polite' });
+    const ta = el('textarea', { class: 'input det-json', spellcheck: 'false', 'aria-label': `${ctx.name} keys as JSON`, style: 'margin-top:.9rem' });
+    ta.value = JSON.stringify(sec.keys, null, 2);
+    ta.addEventListener('input', ()=>{
+      let parsed;
+      try{ parsed = JSON.parse(ta.value); }catch(e){ msg.textContent = `Not valid JSON yet, so nothing has changed: ${e.message}`; return; }
+      if(!parsed || typeof parsed !== 'object' || Array.isArray(parsed)){ msg.textContent = 'Expected one JSON object of "KEY": "value" pairs. Nothing has changed.'; return; }
+      const next = {};
+      for(const [rawKey, v] of Object.entries(parsed)){
+        const k = rawKey.trim().toUpperCase();
+        if(!/^[A-Z0-9_]+$/.test(k)){ msg.textContent = `"${rawKey}" is not a key name (letters, digits, underscores). Nothing has changed.`; return; }
+        if(Object.prototype.hasOwnProperty.call(next, k)){ msg.textContent = `${k} is there twice. Nothing has changed.`; return; }
+        if(v !== null && typeof v === 'object'){ msg.textContent = `${k} must be a text or a number, not a list or an object. Nothing has changed.`; return; }
+        next[k] = String(v ?? '');
+      }
+      Object.keys(sec.keys).forEach((k)=>delete sec.keys[k]);
+      Object.assign(sec.keys, next);
+      syncEnabled(sec);
+      clearServerErrors(ctx.name);
+      msg.textContent = contextErrors(ctx).map((e)=>`${e.key}: ${e.msg}`).join(' · ');
+      afterEdit();
+    });
+    msg.textContent = contextErrors(ctx).map((e)=>`${e.key}: ${e.msg}`).join(' · ');
+    host.append(ta, msg);
+    renderRuntimeOnly();
+    syncPane();
     return;
   }
 
-  const known = document.createElement('div');
-  const advanced = document.createElement('details');
-  advanced.innerHTML = '<summary>Advanced / Custom keys</summary>';
-  const advBody = document.createElement('div');
-  advBody.style.marginTop='6px';
+  host.appendChild(el('h3', { class: 'det-sub', text: 'Settings' }));
+  appendRows(host, ctx, isCore ? ['ENABLED'] : []);
+  renderRuntimeOnly();
+  syncPane();
+}
 
-  Object.entries(sec.keys||{}).forEach(([k,v])=>{
-    const typed = buildTypedControl(k, v, (next)=>{ sec.keys[k]=String(next); if(k==='ENABLED') sec.enabled = ['1','yes','true','on'].includes(String(next).toLowerCase()); setDirty(true); });
-    if(typed){ known.appendChild(typed); }
-    else {
-      const row = document.createElement('div'); row.style.marginBottom='8px';
-      row.innerHTML = `<label class="muted">${k}</label><input class="input input-wide" value="${String(v??'').replaceAll('"','&quot;')}">`;
-      row.querySelector('input').addEventListener('input',(e)=>{ sec.keys[k]=e.target.value; setDirty(true); });
-      advBody.appendChild(row);
-    }
+function renderGlobalView(){
+  const host = byId('detectorsGlobal');
+  host.innerHTML = '';
+  appendRows(host, viewContext('global'));
+}
+
+function renderAdvancedView(){
+  const adv = byId('detectorsAdvanced');
+  adv.innerHTML = '';
+  (state.draft.advanced||[]).forEach((sec)=>{
+    const ta = el('textarea', { class: 'input', readonly: true, spellcheck: 'false', 'aria-label': `${sec.name}, as in the file` });
+    ta.value = (sec.raw_lines||[]).join('\n');
+    adv.appendChild(el('div', { class: 'det-raw' }, el('div', { class: 'det-key', text: sec.name }), ta));
   });
-  if(known.children.length===0){ known.innerHTML = '<p class="muted">No known schema keys in this section. Use custom keys below.</p>'; }
-  if(advBody.children.length===0){ advBody.innerHTML = '<p class="muted">No custom keys.</p>'; }
-  advanced.appendChild(advBody);
-  container.appendChild(known);
-  container.appendChild(advanced);
+}
+
+const STATIC_VIEWS = { global: 'detectorsGlobalView', advanced: 'detectorsAdvancedView', tools: 'detectorsToolsView', add: 'detectorsAddView', backups: 'detectorsBackupsView' };
+
+function defaultView(){
+  if(!state.configExists) return 'add';
+  const first = (state.draft.core||[])[0];
+  return first ? sectionId('core', String(first.name||'')) : 'add';
+}
+
+function renderDetail(){
+  paneSyncs = [];
+  let ctx = null;
+  if(!STATIC_VIEWS[state.view] || state.view === 'global'){
+    ctx = viewContext(state.view);
+    if(!ctx){ state.view = defaultView(); ctx = viewContext(state.view); }
+  }
+  const sectionPane = byId('detectorsSectionView');
+  const showSection = Boolean(ctx) && ctx.kind !== 'global';
+  sectionPane.style.display = showSection ? '' : 'none';
+  Object.entries(STATIC_VIEWS).forEach(([view, id])=>{ byId(id).style.display = state.view === view ? '' : 'none'; });
+  if(showSection) renderSectionView(ctx);
+  else if(state.view === 'global') renderGlobalView();
+  else if(state.view === 'advanced') renderAdvancedView();
+  else if(state.view === 'backups') refreshBackups().catch((e)=>setStatus(e.message, true));
+}
+
+function selectView(id){
+  state.view = id;
+  const want = `#s=${encodeURIComponent(id)}`;
+  if(location.hash !== want) history.replaceState(null, '', want);
+  renderDetail();
+  afterEdit();
+}
+
+// After a pick from the list, the keyboard continues in the pane.
+function focusPane(){
+  const pane = Array.from(document.querySelectorAll('.det-detail > *')).find((n)=>n.style.display !== 'none');
+  const h = pane?.querySelector('h2');
+  if(!h) return;
+  h.setAttribute('tabindex', '-1');
+  h.focus({ preventScroll: true });
+}
+
+function viewFromHash(){
+  const m = /^#s=(.*)$/.exec(location.hash);
+  if(!m) return '';
+  try{ return decodeURIComponent(m[1]); }catch(_){ return ''; }
 }
 
 function renderRuntimeOnly(){
   setRuntimeSummary(state.runtime.summary, state.runtime.inventory);
   renderInventoryLists(state.runtime.inventory);
   renderCoverage();
-
-  const runtimeBySection = new Map((state.runtime.sections||[]).map((s)=>[String(s.section||''), s]));
-  const coreRows = document.querySelectorAll('#detectorsCoreBody tr[data-section]');
-  coreRows.forEach((tr)=>{
-    const sectionName = tr.getAttribute('data-section') || '';
-    const sec = (state.draft.core||[]).find((item)=>String(item?.name||'')===sectionName);
-    if(!sec) return;
-    const runtime = runtimeBySection.get(sectionName);
-    const status = runtimeBadge(sec, runtime);
-    const badgeEl = tr.querySelector('[data-runtime-badge]');
-    const detailEl = tr.querySelector('[data-runtime-detail]');
+  const ctx = viewContext(state.view);
+  if(ctx?.kind === 'core'){
+    const runtime = runtimeFor(ctx.name);
+    const status = sectionBadge(ctx.sec, runtime);
+    const badgeEl = document.querySelector('#detectorsSectionView [data-runtime-badge]');
+    const detailEl = document.querySelector('#detectorsSectionView [data-runtime-detail]');
     if(badgeEl){
+      const cls = dotClass(status.label);
+      badgeEl.className = `pill${cls === 'ok' ? ' ok' : cls === 'bad' ? ' danger' : cls === 'warn' ? ' warn' : ''}`;
       badgeEl.textContent = status.label;
       badgeEl.title = status.reason || '';
-      badgeEl.style.background = status.color;
-      badgeEl.style.color = '#111827';
     }
     if(detailEl){
-      if(runtime){
-        detailEl.textContent = `runs=${runtime.runs||0}, fail=${runtime.failures||0}, timeout=${runtime.timeouts||0}, last run=${fmtDate(runtime.last_run_at)}${runtime.last_error?`, err=${runtime.last_error}`:''}`;
-        detailEl.style.display = '';
-      } else {
-        detailEl.textContent = '';
-        detailEl.style.display = 'none';
-      }
+      detailEl.textContent = runtime
+        ? `${status.reason ? `${status.reason} ` : ''}Runs ${runtime.runs||0}, failed ${runtime.failures||0}, timed out ${runtime.timeouts||0}, last run ${fmtDate(runtime.last_run_at)}.${runtime.last_error ? ` Last error: ${runtime.last_error}` : ''}`
+        : (status.reason || '');
     }
-  });
+  }
+  if(state.draft) renderList();
 }
 
-function renderConfigEditors(){
-  const localValidation = collectLocalValidation();
-  state.inlineValidation = { bySection: localValidation.bySection, global: localValidation.global };
-  const g=byId('detectorsGlobal'); g.innerHTML='';
-  Object.entries(state.draft.global||{}).forEach(([k,v])=>{ const d=document.createElement('div'); d.innerHTML=`<label class="muted">${k}</label><input class="input input-wide" value="${String(v).replaceAll('"','&quot;')}"/>`; d.querySelector('input').addEventListener('input',e=>{state.draft.global[k]=e.target.value; setDirty(true);}); g.appendChild(d); });
-
-  const core=byId('detectorsCoreBody'); core.innerHTML='';
-  const runtimeBySection = new Map((state.runtime.sections||[]).map((s)=>[String(s.section||''), s]));
-  (state.draft.core||[]).forEach((sec)=>{ const runtime = runtimeBySection.get(String(sec.name||'')); const status = runtimeBadge(sec, runtime); const badges = riskBadgesForSection(sec).map((b)=>`<span class="pill" style="margin-left:6px">${safeText(b)}</span>`).join(''); const validation = (state.inlineValidation.bySection[sec.name||'']||[]).map((e)=>`<div class="danger-text">${safeText(e)}</div>`).join(''); const meta = detectorMeta(sec.name) || detectorMeta(detectorTypeFromSectionName(sec.name)); const leniencyHint = (meta?.leniency_supported && !allSectionNames().has(`${String(sec.name||'')}.leniency`.toLowerCase())) ? `<button type="button" class="btn-quiet" data-leniency-for="${safeText(sec.name)}" style="margin-left:8px">Add leniency companion</button>` : ''; const customWarning = String(meta?.type_key||'').toLowerCase()==='custom' ? `<div class="muted" style="margin-top:6px;padding:8px;border:1px solid var(--warn);background:var(--warn-soft);color:var(--fg);border-radius:6px">⚠ Test regex against real sample lines before enabling permanent block.</div>` : ''; const tr=document.createElement('tr'); tr.classList.add('detector-row'); tr.setAttribute('data-section', String(sec.name||'')); tr.innerHTML=`<td><div class="detector-section-title">${safeText(sec.name)}</div>${badges}${leniencyHint}${customWarning}${validation?`<div style="margin-top:6px">${validation}</div>`:''}<div class="muted" style="margin-top:4px;display:none" data-runtime-detail></div></td><td><span class="pill" data-runtime-badge style="background:${status.color};color:#111827" title="${safeText(status.reason)}">${safeText(status.label)}</span></td><td><input type="checkbox" ${sec.enabled?'checked':''}></td><td><div data-editor-host></div></td>`;
-    tr.querySelector('input').addEventListener('change',e=>{sec.enabled=e.target.checked; sec.keys.ENABLED=e.target.checked?'1':'0'; setDirty(true); renderConfigEditors();});
-    const leniencyBtn = tr.querySelector('[data-leniency-for]');
-    if(leniencyBtn) leniencyBtn.addEventListener('click',()=>addLeniencyCompanion(sec.name));
-    renderSectionEditor(tr.querySelector('[data-editor-host]'), sec);
-    core.appendChild(tr);
-  });
-
-  const len=byId('detectorsLeniencyBody'); len.innerHTML='';
-  (state.draft.leniency||[]).forEach((sec)=>{ const badges = riskBadgesForSection(sec).map((b)=>`<span class="pill" style="margin-left:6px">${safeText(b)}</span>`).join(''); const validation = (state.inlineValidation.bySection[sec.name||'']||[]).map((e)=>`<div class="danger-text">${safeText(e)}</div>`).join(''); const tr=document.createElement('tr'); tr.classList.add('detector-row'); tr.setAttribute('data-section', String(sec.name||'')); tr.innerHTML=`<td><div class="detector-section-title">${safeText(sec.name)}</div>${badges}${validation?`<div style="margin-top:6px">${validation}</div>`:''}</td><td><div data-editor-host></div></td>`; renderSectionEditor(tr.querySelector('[data-editor-host]'), sec); len.appendChild(tr); });
-
-  const adv=byId('detectorsAdvanced'); adv.innerHTML='';
-  (state.draft.advanced||[]).forEach((sec)=>{ const box=document.createElement('div'); box.className='summary-card'; box.innerHTML=`<h4>${sec.name}</h4><textarea class="input" style="width:100%;min-height:140px"></textarea>`; const ta=box.querySelector('textarea'); ta.value=(sec.raw_lines||[]).join('\n'); ta.addEventListener('input',e=>{sec.raw_lines=e.target.value.split('\n'); setDirty(true);}); adv.appendChild(box); });
-
-  renderRuntimeOnly();
+function renderAll(){
+  renderDetail();
+  afterEdit();
 }
 
 function buildCatalogDefaultsConfig(){
@@ -721,11 +998,13 @@ function buildCatalogDefaultsConfig(){
 
 async function load(){
   const [j, c] = await Promise.all([api('/api/v1/detectors/config'), api('/api/v1/detectors/catalog')]);
-  state.original=clone(j.config); state.draft=clone(j.config); state.path=j.path||''; state.examples=clone(j.config?.examples||[]); state.configExists = j.exists !== false; state.catalog = clone(c.catalog||[]); setDetectorKeyTypes(c.key_types); state.modes={};
+  state.original=clone(j.config); state.draft=clone(j.config); state.path=j.path||''; state.examples=clone(j.config?.examples||[]); state.configExists = j.exists !== false; state.catalog = clone(c.catalog||[]); setDetectorKeyTypes(c.key_types); state.jsonMode={}; state.serverErrors=[];
   refreshCatalogUI();
   byId('detectorsInitCard').style.display = state.configExists ? 'none' : 'block';
   renderOverlayNotice(j.overlay_files||[]);
-  renderConfigEditors(); setDirty(false); setStatus(`Loaded ${state.path}`); await Promise.all([refreshBackups(), refreshRuntimeStatus()]);
+  if(!state.view) state.view = viewFromHash() || defaultView();
+  renderAll();
+  await refreshRuntimeStatus();
 }
 
 // Overlay notice: this editor reads/writes the BASE detectors.conf, while the
@@ -737,25 +1016,7 @@ function renderOverlayNotice(files){
   if(!el) return;
   if(!files.length){ el.style.display='none'; el.textContent=''; return; }
   el.style.display='block';
-  el.textContent = `${files.length} overlay file(s) in detectors.d override values shown here: ${files.join(', ')} — this editor edits the BASE file; the daemon runs the merged view (see the Source resolution card for the effective sources).`;
-}
-
-async function refreshBackups(){ const j=await api('/api/v1/detectors/backups'); const ul=byId('detectorsBackupsList'); ul.innerHTML=''; (j.backups||[]).forEach((b)=>{ const li=document.createElement('li'); li.textContent=`${b.id} (${b.size} bytes)`; ul.appendChild(li); }); }
-
-async function saveFlow(){
-  const localValidation = collectLocalValidation();
-  state.inlineValidation = { bySection: localValidation.bySection, global: localValidation.global };
-  renderConfigEditors();
-  if(localValidation.errs.length){
-    const ul=byId('detectorsValidationErrors'); ul.innerHTML='';
-    localValidation.errs.forEach((e)=>{ const li=document.createElement('li'); li.textContent=`${e.path}: ${e.message}. Expected: ${e.expected}`; ul.appendChild(li); });
-    byId('detectorsValidationModal').style.display='flex';
-    return;
-  }
-  const v=await api('/api/v1/detectors/validate',{method:'POST',body:JSON.stringify({config:state.draft})});
-  if(!v.ok){ const ul=byId('detectorsValidationErrors'); ul.innerHTML=''; (v.errors||[]).forEach(e=>{const li=document.createElement('li'); li.textContent=`${e.Path||e.path}: ${e.Message||e.message}${e.Expected||e.expected?` (Expected: ${e.Expected||e.expected})`:''}`; ul.appendChild(li);}); byId('detectorsValidationModal').style.display='flex'; return; }
-  const p=await api('/api/v1/detectors/preview',{method:'POST',body:JSON.stringify({config:state.draft})});
-  byId('detectorsDiff').textContent=p.diff||''; byId('detectorsSaveModal').style.display='flex';
+  el.textContent = `${files.length} overlay file(s) in detectors.d override values shown here: ${files.join(', ')} — this page edits the base file; the daemon runs the merged view (see Coverage and sources for the effective sources).`;
 }
 
 // Source-resolution dry run (GET /api/v1/detectors/source-resolution): which
@@ -794,29 +1055,156 @@ async function refreshSourceResolution(){
   }
 }
 
+
+async function refreshBackups(){
+  const j = await api('/api/v1/detectors/backups');
+  const ul = byId('detectorsBackupsList');
+  ul.innerHTML = '';
+  const list = j.backups || [];
+  if(list.length === 0){ ul.appendChild(el('li', { class: 'muted', text: 'No backups yet. The first save takes one.' })); return; }
+  list.forEach((b)=>{
+    ul.appendChild(el('li', {},
+      el('code', { text: b.id }),
+      el('span', { class: 'muted', text: `${b.created ? `${fmtDate(b.created)} · ` : ''}${b.size} bytes` }),
+      el('button', { type: 'button', class: 'btn-quiet', text: 'Restore', onclick: ()=>restoreBackup(b.id).catch((e)=>setStatus(`Not restored: ${e.message}`, true)) })));
+  });
+}
+
+async function restoreBackup(id){
+  const dirty = countChanges(state.original, state.draft).total > 0;
+  if(!window.confirm(`Replace detectors.conf with backup ${id} and reload the detectors?${dirty ? ' The unsaved changes on this page are lost.' : ''}`)) return;
+  await api('/api/v1/detectors/backups/restore',{method:'POST',body:JSON.stringify({id,reload:true})});
+  await load();
+  setStatus(`Restored ${id}.`);
+}
+
+// Server errors carry a path ("section.KEY", "global.KEY", "section.KEY[2]").
+function takeServerErrors(errors){
+  state.serverErrors = (errors||[]).map((e)=>{
+    const path = String(e.Path||e.path||'');
+    const message = String(e.Message||e.message||'invalid value');
+    const expected = String(e.Expected||e.expected||'');
+    return { path, text: expected ? `${message}: ${expected}` : message };
+  });
+  const rows = allErrors();
+  renderAll();
+  if(rows.length) jumpToError(rows[0]);
+  setStatus(rows.length ? 'Not saved: the server refused the values marked below.' : 'Not saved: the server refused the file. See the save bar.', true);
+}
+
+// The server's preview is the whole file as one hunk; show the changed lines
+// with a little context, each group under its [section].
+function renderDiff(diff){
+  const box = byId('detectorsDiff');
+  box.replaceChildren();
+  const hunks = compactDiff(diff);
+  if(!hunks.length){ box.append(el('p',{class:'muted',text:'No difference in the file.'})); return; }
+  hunks.forEach((h)=>{
+    box.append(el('div',{class:'det-diff-head',text:`${h.section ? `[${h.section}]` : 'top of the file'} · line ${h.line}`}));
+    h.lines.forEach((l)=>{
+      const cls = l.kind === '+' ? 'det-diff-line det-diff-add' : l.kind === '-' ? 'det-diff-line det-diff-del' : 'det-diff-line';
+      box.append(el('div',{class:cls},el('span',{class:'det-diff-sign','aria-hidden':'true',text:l.kind === ' ' ? '' : l.kind}),el('span',{class:'det-sr',text:l.kind === '+' ? 'added: ' : l.kind === '-' ? 'removed: ' : ''}),l.text === '' ? '\u00a0' : l.text));
+    });
+  });
+}
+
+// What the operator reviewed is what is saved: the draft as it was when the
+// diff was made, not as it is when Save is pressed (the page behind the
+// dialog cannot be reached meanwhile, and this holds even if it could).
+let reviewedBody = '';
+let saving = false;
+
+function setSaveModal(open){
+  byId('detectorsSaveModal').style.display = open ? 'flex' : 'none';
+  const shell = document.querySelector('.shell');
+  if(shell){ if(open) shell.setAttribute('inert', ''); else shell.removeAttribute('inert'); }
+  if(open) byId('detectorsConfirmSave').focus(); else byId('detectorsSaveBtn').focus();
+}
+
+async function saveFlow(){
+  if(saving) return;
+  const errs = allErrors();
+  if(errs.length){ jumpToError(errs[0]); return; }
+  const body = JSON.stringify({config:state.draft});
+  const v=await api('/api/v1/detectors/validate',{method:'POST',body});
+  if(!v.ok){ takeServerErrors(v.errors); return; }
+  const p=await api('/api/v1/detectors/preview',{method:'POST',body});
+  if(body !== JSON.stringify({config:state.draft})){ setStatus('The draft changed while it was being checked. Press "Review and save" again.', true); return; }
+  reviewedBody = body;
+  renderDiff(p.diff);
+  const risky = (state.draft.core||[]).filter((sec)=>riskNotes(sec).length).map((sec)=>sec.name);
+  const warn = byId('detectorsSaveRisk');
+  warn.textContent = risky.length ? `Check before you save: ${risky.join(', ')} ${risky.length === 1 ? 'has' : 'have'} BLOCK = permanent with a threshold of 2 or less.` : '';
+  warn.style.display = risky.length ? '' : 'none';
+  byId('detectorsSaveError').style.display='none';
+  setSaveModal(true);
+}
+
+async function confirmSave(){
+  if(saving || !reviewedBody) return;
+  const errBox = byId('detectorsSaveError');
+  const buttons = [byId('detectorsConfirmSave'), byId('detectorsCancelSave')];
+  errBox.style.display = 'none';
+  saving = true;
+  buttons.forEach((b)=>{ b.disabled = true; });
+  try{
+    const r = await fetch('/cfm-admin/api/v1/detectors/config',{method:'PUT',credentials:'include',headers:{'Content-Type':'application/json'},body:reviewedBody});
+    const j = await r.json().catch(()=>({}));
+    if(!r.ok){
+      if(Array.isArray(j.errors) && j.errors.length){ setSaveModal(false); takeServerErrors(j.errors); return; }
+      throw new Error(j.error||`HTTP ${r.status}`);
+    }
+  }catch(e){
+    errBox.textContent = `Not saved: ${e.message}`;
+    errBox.style.display = 'block';
+    return;
+  }finally{
+    saving = false;
+    buttons.forEach((b)=>{ b.disabled = false; });
+  }
+  reviewedBody = '';
+  setSaveModal(false);
+  await load();
+  setStatus('Saved. A backup of the previous file was taken.');
+}
+
+function discardDraft(){
+  const n = countChanges(state.original, state.draft).total;
+  if(n > 0 && !window.confirm(`Discard ${n === 1 ? 'the change' : `all ${n} changes`}?`)) return;
+  state.draft = clone(state.original);
+  state.serverErrors = [];
+  state.jsonMode = {};
+  renderAll();
+  setStatus('Changes discarded.');
+}
+
 function init(){
-  byId('detectorsSaveBtn').onclick=saveFlow;
+  byId('detectorsSaveBtn').onclick=()=>saveFlow().catch((e)=>setStatus(`Not saved: ${e.message}`, true));
   byId('detectorsSrcResolveBtn').onclick=refreshSourceResolution;
-  byId('detectorsDiscardBtn').onclick=()=>{ state.draft=clone(state.original); renderConfigEditors(); setDirty(false); setStatus('Draft reverted'); };
-  byId('detectorsReloadBtn').onclick=async()=>{ await api('/api/v1/detectors/reload',{method:'POST'}); setStatus('Detectors reload requested'); await refreshRuntimeStatus(); };
-  byId('detectorsConfirmSave').onclick=async()=>{ await api('/api/v1/detectors/config',{method:'PUT',body:JSON.stringify({config:state.draft})}); byId('detectorsSaveModal').style.display='none'; setStatus('Saved detectors config'); await load(); };
-  byId('detectorsCancelSave').onclick=()=>byId('detectorsSaveModal').style.display='none';
-  byId('detectorsValidationClose').onclick=()=>byId('detectorsValidationModal').style.display='none';
+  byId('detectorsDiscardBtn').onclick=discardDraft;
+  byId('detectorsAddBtn').onclick=()=>selectView('add');
+  byId('detectorsReloadBtn').onclick=()=>api('/api/v1/detectors/reload',{method:'POST'}).then(()=>{ setStatus('Detectors reload requested.'); return refreshRuntimeStatus(); }).catch((e)=>setStatus(`Reload failed: ${e.message}`, true));
+  byId('detectorsConfirmSave').onclick=confirmSave;
+  byId('detectorsCancelSave').onclick=()=>setSaveModal(false);
+  byId('detectorsFilter').addEventListener('input',(e)=>{ state.filter = e.target.value; renderList(); if(!STATIC_VIEWS[state.view]) renderDetail(); });
   byId('detectorsAddLeniencyBtn').onclick=openLeniencyModal;
   byId('detectorsAddCatalogBtn').onclick=()=>{ const type = byId('detectorsCatalogType').value; const meta = (state.catalog||[]).find((m)=>m.type_key===type); if(!meta){ setStatus('Select a detector type first.', true); return; } addCoreFromTemplate(type, meta.defaults_template||{}); };
   byId('detectorsCreatePresetBtn').onclick=()=>{ const v = byId('detectorsPresetSelect').value; if(!v){ setStatus('Select a preset first.', true); return; } const [type,presetID]=v.split('::'); const meta = (state.catalog||[]).find((m)=>m.type_key===type); const preset = (meta?.example_presets||[]).find((p)=>p.id===presetID); if(!meta || !preset){ setStatus('Preset not found.', true); return; } addCoreFromTemplate(type, { ...(meta.defaults_template||{}), ...(preset.template||{}) }); };
   byId('detectorsAddCoreFromExampleBtn').onclick=()=>openExamplesModal('core');
   byId('detectorsAddLeniencyFromExampleBtn').onclick=()=>openExamplesModal('leniency');
   byId('detectorsLeniencyConfirm').onclick=confirmAddLeniency;
-  byId('detectorsLeniencyCancel').onclick=()=>byId('detectorsLeniencyModal').style.display='none';
-  byId('detectorsExamplesClose').onclick=()=>byId('detectorsExamplesModal').style.display='none';
-  byId('detectorsRefreshBackups').onclick=refreshBackups;
-  byId('detectorsRestoreBtn').onclick=async()=>{ const id=byId('detectorsRestoreID').value.trim(); if(!id)return; await api('/api/v1/detectors/backups/restore',{method:'POST',body:JSON.stringify({id,reload:true})}); setStatus(`Restored ${id}`); await load(); };
-  byId('detectorsInitFromCatalogBtn').onclick=()=>{ state.draft = buildCatalogDefaultsConfig(); renderConfigEditors(); setDirty(true); setStatus('Initialized draft from catalog defaults. Review and save.'); };
-  window.addEventListener('beforeunload',(e)=>{ if(!state.dirty) return; e.preventDefault(); e.returnValue=''; });
-  document.addEventListener('focusout',()=>window.setTimeout(triggerRuntimeRefreshAfterEditing, 0));
-  document.addEventListener('visibilitychange',()=>{ if(!document.hidden) triggerRuntimeRefreshAfterEditing(); });
-  window.setInterval(refreshRuntimeStatusIfSafe, RUNTIME_REFRESH_INTERVAL_MS);
+  byId('detectorsLeniencyCancel').onclick=()=>{ byId('detectorsLeniencyModal').style.display='none'; };
+  byId('detectorsExamplesClose').onclick=()=>{ byId('detectorsExamplesModal').style.display='none'; };
+  byId('detectorsRefreshBackups').onclick=()=>refreshBackups().catch((e)=>setStatus(e.message, true));
+  byId('detectorsInitFromCatalogBtn').onclick=()=>{ state.draft = buildCatalogDefaultsConfig(); state.configExists = true; state.view = defaultView(); renderAll(); setStatus('Draft built from the catalog defaults. Review it, then save.'); };
+  document.addEventListener('keydown',(e)=>{
+    if(e.key !== 'Escape') return;
+    if(byId('detectorsSaveModal').style.display !== 'none' && !saving) setSaveModal(false);
+    ['detectorsLeniencyModal','detectorsExamplesModal'].forEach((id)=>{ byId(id).style.display='none'; });
+  });
+  window.addEventListener('hashchange',()=>{ const v = viewFromHash(); if(v && v !== state.view && state.draft){ state.view = v; renderAll(); } });
+  window.addEventListener('beforeunload',(e)=>{ if(!state.draft || countChanges(state.original, state.draft).total === 0) return; e.preventDefault(); e.returnValue=''; });
+  window.setInterval(()=>{ if(!document.hidden) refreshRuntimeStatus(); }, RUNTIME_REFRESH_INTERVAL_MS);
   load().catch((e)=>setStatus(e.message,true));
   refreshSourceResolution().catch(()=>{});
 }

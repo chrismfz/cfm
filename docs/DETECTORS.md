@@ -987,7 +987,7 @@ type the catalog marks `LeniencySupported`: `MATCH_COUNTRY = "GR,CY"`,
 its full policy and reported the address to the fleet blocklist: in 2026-11
 MYBLOCK held permanent `MODSEC/403` bans on a Cosmote CGNAT address, a Vodafone
 one and two Nova ones. A written companion is kept as written; one with no
-`MATCH_COUNTRY` / `MATCH_ASN` (cfm-admin's "Add leniency companion" writes it
+`MATCH_COUNTRY` / `MATCH_ASN` (cfm-admin's "Add leniency" writes it
 empty) takes the built-in values for the keys it leaves empty. `login_bruteforce`
 keeps its own built-in companion, which also matches the Greek eyeball ASNs (§2).
 
