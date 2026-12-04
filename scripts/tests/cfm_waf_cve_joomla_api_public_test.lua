@@ -1,7 +1,7 @@
 -- Tests for the Joomla! API access-check bypass detector (CVE-2023-23752;
 -- Joomla! 4.0.0-4.2.7, fixed in 4.2.8):
 --
---   rule 10037  rule_cve_joomla_api_public  (WAF_CVE, logonly burn-in)
+--   rule 10037  rule_cve_joomla_api_public  (WAF_CVE, block, autoblock held; SEF logonly)
 --     a `public` query key on a request to the API front controller:
 --     /api/index.php/ anywhere in the path (INDEX), or a root /api/v1/config/
 --     or /api/v1/users path, the .htaccess rewrite (SEF, logonly in code).
@@ -29,8 +29,8 @@ local function check(cond, msg)
 end
 
 local cfg = waf.get_config()
-check(cfg.rule_cve_joomla_api_public == "logonly",
-      "rule_cve_joomla_api_public ships at logonly (got " .. tostring(cfg.rule_cve_joomla_api_public) .. ")")
+check(cfg.rule_cve_joomla_api_public == "block",
+      "rule_cve_joomla_api_public ships at block (got " .. tostring(cfg.rule_cve_joomla_api_public) .. ")")
 
 local function set_only(map)
   local snap = waf.get_config()
@@ -104,9 +104,21 @@ clean(get("/api/v2/users", "public=true"), "another app's /api/v2 route")
 clean(get("/api/v1/posts", "public=true"), "a root /api/v1 route Joomla does not leak")
 clean(get("/shop/api/v1/users", "public=true"), "SEF form below the root (the rewrite is root-only)")
 
--- ═══ Logonly default / disabled ═════════════════════════════════════════════
+-- ═══ Held rule runs late: an armed block rule on the same request keeps the
+-- headline (and the ban). 10037's ban is held (HoldAutoblock).
+do
+  -- 10019 (TranslatePress id lookup, armed) is the last armed block rule
+  -- before the held group: evaluated after it, 10037 cannot take its ban.
+  set_only({ rule_cve_joomla_api_public = "block", rule_cve_translatepress_id_lookup = "block" })
+  local hit, reason, _, action, _, id = waf.check(get("/api/index.php/v1/config/application",
+    "public=true&action=trp_get_translations_regular&string_ids=1"))
+  check(hit == true and action == "block" and id == 10019,
+        "armed 10019 on the same request owns the headline (got id=" .. tostring(id) .. " reason=" .. tostring(reason) .. ")")
+end
+
+-- ═══ Logonly / disabled ═════════════════════════════════════════════════════
 set_only({ rule_cve_joomla_api_public = "logonly" })
-fires(get("/api/index.php/v1/config/application", "public=true"), "default mode logs only", INDEX, "logonly")
+fires(get("/api/index.php/v1/config/application", "public=true"), "at logonly it logs only", INDEX, "logonly")
 set_only({ rule_cve_joomla_api_public = "disabled" })
 clean(get("/api/index.php/v1/config/application", "public=true"), "disabled")
 

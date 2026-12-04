@@ -279,7 +279,7 @@ local CFG = {
   rule_cve_wp_rocket_beacon = "block", -- CVE-2026-125812 (WP Rocket < 3.24.2): unauthenticated POST action=rocket_beacon (admin-ajax.php; keyed on the fields, not the path, which a security plugin can rename) whose `results` JSON carries a preconnect_external_domain entry that is not a bare origin (NON_ORIGIN). add_data() stored it through sanitize_url() only; the page printed it as a dns-prefetch link that LazyLoad for CSS background images / Host Fonts Locally fetched and wrote to the cache as .php (wp-content/cache/background-css/). The browser sends url.origin only (wpr-beacon.js), and the 3.24.2 fix (OriginTrait::get_origin) keeps only scheme://host[:port], so any other entry is the exploit; so is a cut beacon body that is not the browser's shape (OVERSIZE: no single results starting {" and running to the end of the held body, an extra field, a short field over 4 KB, no body; a large real beacon is cut inside results and is 10035's OVERSIZE_RESULTS). Residuals: padding before action, or inside results. Sources: the CVE record (Patchstack), Patchstack's 2026-11-27 advisory, the wp-rocket v3.24.1..v3.24.2 diff. Also PRELOAD_FONTS: a preload_fonts entry naming fonts.googleapis.com once read as PHP stores it (stored through sanitize_url() only, unchanged in 3.24.2; Host Fonts Locally fetched it from the attacker's host; seen in the wild with the preconnect payload). Edge 403 with the ban held for good (RULE_10034 = 0; = 1 arms it on a node): the 403 alone stops the write, and a false positive on a page every visitor loads would ban them all; late with the other held rules.
   rule_cve_wp_rocket_beacon_unseen = "logonly", -- CVE-2026-125812, a rocket_beacon POST whose results the edge's JSON reader does not decode, where PHP's json_decode might (UNPARSED: naming preconnect, or carrying \u escapes). Also OVERSIZE_RESULTS: a body cut inside results, the shape of a large legitimate beacon (padding inside results looks the same). Logonly: measures how often the read fails.
   rule_cve_sneeit_callback = "logonly", -- CVE-2025-6389 (Sneeit Framework <= 8.3, bundled with ThemeForest themes): unauthenticated RCE, sneeit_articles_pagination_callback() hands the request's `callback` to call_user_func() with `args`. Fires on action=sneeit_articles_pagination (PAGINATION, reason WAF_CVE:CVE_2025_6389:SNEEIT:…) or sneeit_compact_menu_mega_content (MEGA_MENU, the same shape; the CVE record names only the pagination handler, so its reason is WAF_CVE:SNEEIT:… with no CVE id) with a `callback` naming a dangerous PHP/WordPress function (code/command execution, file writes, user/option writes, callback runners); keyed on the fields (query or body), not the admin-ajax path. Generic hook/render/dump callbacks a theme might pass (do_shortcode, apply_filters, do_action, get_option, print_r, file, …) are tagged `_HOOK` and stay logonly whatever the mode. Fleet 2026-11/12: Imunify blocked ~400 of these on 6 nodes; no CFM WAF rule recorded them as Sneeit. Logonly burn-in; a promotion to block arms the 6h ban (WAF_CVE is armed).
-  rule_cve_joomla_api_public = "logonly", -- CVE-2023-23752 (Joomla! 4.0.0-4.2.7, fixed 4.2.8; KEV): any `public` query key on an API request bypasses the access check (4.2.7 ApiApplication: `$route['vars']['public'] === false`; 4.2.8 ApiRouter drops the key), leaking configuration.php (DB password) via /api/index.php/v1/config/application and the user list via /v1/users. INDEX: `/api/index.php/` anywhere in the path. SEF: a root /api/v1/config/ or /api/v1/users path (the .htaccess rewrite), held at logonly in code whatever the mode (other apps serve /api/v1/users). Sources: the Joomla advisory, the 4.2.7..4.2.8 diff, the Metasploit / Vulhub PoCs, earth 2026-12 (32 x the PoC GET, blocked by Imunify). Logonly burn-in; a promotion to block arms the 6h ban.
+  rule_cve_joomla_api_public = "block", -- CVE-2023-23752 (Joomla! 4.0.0-4.2.7, fixed 4.2.8; KEV): any `public` query key on an API request bypasses the access check (4.2.7 ApiApplication: `$route['vars']['public'] === false`; 4.2.8 ApiRouter drops the key), leaking configuration.php (DB password) via /api/index.php/v1/config/application and the user list via /v1/users. INDEX: `/api/index.php/` anywhere in the path. SEF: a root /api/v1/config/ or /api/v1/users path (the .htaccess rewrite), held at logonly in code whatever the mode (other apps serve /api/v1/users). Sources: the Joomla advisory, the 4.2.7..4.2.8 diff, the Metasploit / Vulhub PoCs, earth 2026-12 (32 x the PoC GET, blocked by Imunify). Block since 2026-12-04 (INDEX; SEF stays logonly): 3 days of edge logs on 8 nodes held only the PoC, from scanners. Edge 403 only: the ban is held per rule (HoldAutoblock, RULE_10037 = 0), so the check runs in the late group with the other held rules.
 
   -- [top-4]  Upload controls
   rule_upload_filename    = "block",  -- webshell extension in multipart filename (.php, .jsp, user.ini …)
@@ -2818,21 +2818,6 @@ local function check_impl(ctx, st)
     end
   end
 
-  -- Joomla API access-check bypass (CVE-2023-23752, rule 10037): any method,
-  -- query only. The SEF leg stays logonly whatever the mode. Ahead of the
-  -- late group for the same reason as 10036.
-  do
-    local mode = rule_mode(CFG.rule_cve_joomla_api_public, "logonly")
-    if mode ~= "disabled" then
-      local tag = det.detect_cve_joomla_api_public(uri, args, headers)
-      if tag then
-        if tag == "SEF" then mode = "logonly" end  -- every enforcing mode, challenge included
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2023_23752:JOOMLA:" .. tag, ttl, mode, RULE_IDS.rule_cve_joomla_api_public) then goto done end
-      end
-    end
-  end
-
   -- ── CVE-2026-19632 TranslatePress unauth account takeover (10018-10020) ──
   -- Placed after every armed block-tier family, next to traversal, for the
   -- same reason: 10019 and 10020 block at the edge but their autoblock is
@@ -2869,6 +2854,24 @@ local function check_impl(ctx, st)
       end
     end
   end
+  -- Joomla API access-check bypass (CVE-2023-23752, rule 10037): any method,
+  -- query only. Block since 2026-12-04 with the ban held per rule
+  -- (HoldAutoblock, RULE_10037 = 0), so here with the other held block rules:
+  -- evaluated earlier a held hit would own the headline and take the ban
+  -- away from an armed rule on the same request. The SEF leg stays logonly
+  -- whatever the mode (other apps serve /api/v1/users).
+  do
+    local mode = rule_mode(CFG.rule_cve_joomla_api_public, "block")
+    if mode ~= "disabled" then
+      local tag = det.detect_cve_joomla_api_public(uri, args, headers)
+      if tag then
+        if tag == "SEF" then mode = "logonly" end  -- every enforcing mode, challenge included
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_CVE:CVE_2023_23752:JOOMLA:" .. tag, ttl, mode, RULE_IDS.rule_cve_joomla_api_public) then goto done end
+      end
+    end
+  end
+
   -- PHP core multipart OOM (CVE-2026-109618), the length-less shape. Its ban
   -- is held in code (HoldAutoblock), so it runs here with the other held block
   -- rules. Request head only: it holds where the body is not read too.

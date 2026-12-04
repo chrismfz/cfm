@@ -84,7 +84,7 @@ get the reason format right.
   (`wafSecurityRuleOverrides`), which reaches configs that predate the rule;
   an operator's `RULE_<id>` in `detectors.conf` still wins. Mention the hold
   in the `[waf_security]` comment block of `configs/detectors.conf`. Held
-  today: **10020, 10022, 10026, 10028, 10034**.
+  today: **10020, 10022, 10026, 10028, 10031, 10032, 10033, 10034, 10037**.
 - **A held block rule runs late in `check()`.** The first block hit owns the
   headline `record()` and `goto done` ends evaluation, so a held rule placed
   early would take the ban from an armed rule on the same request. Held CVE
@@ -113,7 +113,7 @@ enforced or not). That is why 10021, 10024, 10027 and 10030 run first in
 ## 2. Rules in code
 
 Every rule below ships at edge default **`block`** (Lua `CFG` and Go
-`DefaultMode` agree), except the logonly 10035, 10036 and 10037 (and the tags 10032 / 10033 force to logonly, named in their rows). "Armed" = the `WAF_CVE` default applies (6 h nft ban +
+`DefaultMode` agree), except the logonly 10035 and 10036 (and the tags 10032 / 10033 / 10037 force to logonly, named in their rows). "Armed" = the `WAF_CVE` default applies (6 h nft ban +
 `WAF/CVE-…` alert); "held" = `HoldAutoblock` (403 only).
 
 | Id | `CFG` name | CVE(s) in the reason | Product | Keyed on | Autoblock |
@@ -153,7 +153,7 @@ Every rule below ships at edge default **`block`** (Lua `CFG` and Go
 | 10034 | `rule_cve_wp_rocket_beacon` | CVE-2026-125812 | WP Rocket < 3.24.2 | `POST` `action=rocket_beacon` (admin-ajax.php, any path) whose `results` JSON has a `preconnect_external_domain` entry that is not a bare origin (`NON_ORIGIN`), a `preload_fonts` entry naming fonts.googleapis.com as PHP stores it (`PRELOAD_FONTS`), or a cut body that is not a real beacon's shape (`OVERSIZE`) | **held** (for good) |
 | 10035 | `rule_cve_wp_rocket_beacon_unseen` | CVE-2026-125812 | WP Rocket | beacon JSON the edge could not decode (`UNPARSED`), or a body cut inside `results` (`OVERSIZE_RESULTS`) | **logonly** |
 | 10036 | `rule_cve_sneeit_callback` | CVE-2025-6389 (`PAGINATION` only; `MEGA_MENU` carries none) | Sneeit Framework (WP) | `action=sneeit_articles_pagination` (`PAGINATION`) or `sneeit_compact_menu_mega_content` (`MEGA_MENU`) with a `callback` naming a dangerous PHP/WordPress function (query or body) | **logonly** (burn-in) |
-| 10037 | `rule_cve_joomla_api_public` | CVE-2023-23752 | Joomla! 4.0.0–4.2.7 (core) | a `public` query key (any value) on `/api/index.php/` (`INDEX`), or on a root `/api/v1/config/` / `/api/v1/users` path (`SEF`, logonly in code) | **logonly** (burn-in) |
+| 10037 | `rule_cve_joomla_api_public` | CVE-2023-23752 | Joomla! 4.0.0–4.2.7 (core) | a `public` query key (any value) on `/api/index.php/` (`INDEX`), or on a root `/api/v1/config/` / `/api/v1/users` path (`SEF`, logonly in code) | **held** (`RULE_10037 = 0`; block since 2026-12-04, `INDEX`) |
 
 Lua tests: `scripts/tests/cfm_waf_cve_<slug>_test.lua` per product (plus
 `*_e2e_test.lua` for 10021/10022, 10024, 10027/10028, 10030). 10023 is
@@ -519,9 +519,20 @@ tested in the `php_upload_progress` files, 10029 in
   API client never sends `public` (4.2.8: "only supported coming from the
   route definition"). `SEF` (and 10036's `_HOOK`) stay logonly under
   every enforcing mode, challenge tiers included. Residual: a SEF request to
-  another route (`/api/v1/content/articles?public=1`). Logonly
-  burn-in: promote `INDEX` after a fleet read (a block promotion arms the
-  6 h ban).
+  another route (`/api/v1/content/articles?public=1`). `INDEX` blocks
+  since 2026-12-04, after one day logonly that recorded no hit (no such
+  request reached the fleet in that window). The evidence for the promotion
+  is an access-log read, not logonly hits: the edge access logs of the eight
+  edge nodes over 2026-12-01..04 held only the PoC GET, from scanners (most
+  from 91.196.152.0/24, one UA, dozens of vhosts), never a Joomla client
+  sending `public`. Block tier also denies it on the panel ports
+  (`cfm_panel.lua`), where cPanel's own paths never contain
+  `/api/index.php/`. Residual (as for the held 10032): a query-only block in
+  cfm.lua's first pass skips the body burn-in pass, so a large or chunked
+  POST to `/api/index.php/…?public=1` carrying a burn-in body exploit is
+  still a 403 but loses that rule's armed ban. Its ban is held per rule (`HoldAutoblock`, `RULE_10037 = 0`):
+  the operator's decision was an edge deny, not a 6 h nft ban. Held, it runs
+  in the late group of `cfm_waf.lua`, after every armed block rule.
 
 ---
 

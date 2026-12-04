@@ -374,8 +374,9 @@ var wafRuleIDs = []WAFRule{
 	{ID: 10036, Name: "rule_cve_sneeit_callback", ReasonFamily: "WAF_CVE", DefaultMode: "logonly"},
 	// 10037: CVE-2023-23752, Joomla! 4.0.0-4.2.7 API access-check bypass: a
 	// `public` query key on /api/index.php/ (INDEX) or a root /api/v1/config|users
-	// path (SEF, logonly in code). Logonly burn-in; a promotion arms the ban.
-	{ID: 10037, Name: "rule_cve_joomla_api_public", ReasonFamily: "WAF_CVE", DefaultMode: "logonly"},
+	// path (SEF, logonly in code). INDEX blocks since 2026-12-04, edge 403 only:
+	// the ban is held per rule (fleet decision: deny, no autoblock).
+	{ID: 10037, Name: "rule_cve_joomla_api_public", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
 }
 
 // wafRuleGroupNames maps the leading digit (id/100) to a human-readable label.
