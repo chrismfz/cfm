@@ -21,6 +21,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Changed
+- **cfm-admin Notifier: the page follows the Detectors and Alerts pages.**
+  Edits go to a draft and a save bar appears with the first change (what
+  changed, Discard, "Review and save"); the draft is checked as you type and a
+  problem is shown under its own field, with a mark on its tab. The save
+  dialog shows only the changed lines of `notify.conf`. Channels are cards
+  with every field of their type (smtp user, password and STARTTLS, Slack
+  username and icon were not on the page), a type list and an on/off switch;
+  renaming a channel follows into the routes that use it. Routing is one
+  table with a switch, channel ticks, a severity list and a cooldown per
+  route, and says how a route is picked (detector section, exact kind, kind
+  before the slash, then `*`). The History tab is gone: every alert and its
+  delivery outcome is on the Alerts page. Config backups are a list with a
+  Restore button (it was a field to type a backup id into), and clearing the
+  delivery log moved to the Overview.
 - **cfm-admin Alerts: a new page layout.** The time window is a row of
   buttons (1h to 30d) next to a Live switch; the tallies come with bars of the
   alerts per hour (per day past 7 days), and Top kind, Top country, Not
@@ -53,6 +67,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   browser, which refused Go syntax such as `(?i)`; the server checks it.
 
 ### Fixed
+- **cfm-admin Notifier: the "Disable notifier" / "Enable notifier" button
+  works.** It posted to an address the daemon does not serve, so it always
+  failed. It is a switch now, and it writes only that flag: it no longer
+  carries the page's other unsaved edits into the file.
+- **cfm-admin Notifier: a channel's recipients are shown and saved.** The
+  "to" field of a sendmail or smtp channel was always empty on the page, and
+  an address typed into it reached the file only if something else on the
+  page was changed afterwards.
+- **cfm-admin Notifier: the test's Subject and Body are sent.** They were
+  posted under a key the daemon does not read, so every test went out with
+  the default text. The per-channel counters no longer show "success" and
+  "fail" columns that were always 0 (the daemon counts those per window, not
+  per channel): the Overview shows attempts and failures per window and
+  attempts per channel.
 - **cfm-admin Alerts: a click on a severity group shows that severity.** It
   set "this and above", so the `warning` group listed the critical alerts
   too, and the group with no severity listed everything. The alerts API takes

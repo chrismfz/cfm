@@ -1,1195 +1,753 @@
-(() => {
-  function clone(v) {
-    try { if (typeof structuredClone === 'function') return structuredClone(v); } catch (_) {}
-    return JSON.parse(JSON.stringify(v || {}));
+// Notifier page: notify.conf (channels, routing by alert kind, templates and
+// dedupe), the notifier's runtime state and a test send. What needs no DOM is
+// in notifier-model.js.
+//
+// Edits go to a draft; the save bar appears with the first change and holds
+// Discard and "Review and save". The draft is checked by the server
+// (/notifier/validate, the same checks the save runs) a moment after every
+// change, and an error is shown under its own field. Typing in a field never
+// re-renders the form (the caret would jump).
+// Every value from the config or the server is written with textContent.
+import {
+  TABS, CHANNEL_TYPES, SEVERITIES, channelFields, normalizeConfig, parseList, uniqueName, renameChannel,
+  removeChannel, changeSummary, errorTarget, errorsByPath, enabledMutation, testBody, applyTemplate,
+  SAMPLE_EVENT, sparkline, relativeAge, fmtBytes, tabFromHash,
+} from './notifier-model.js';
+import { compactDiff } from './detectors-model.js';
+
+const API = '/cfm-admin/api/v1/notifier';
+const empty = () => normalizeConfig({});
+
+// saved: notify.conf as last read or written. draft: what the page edits.
+// errors: the server's verdict on the draft (path → messages); validateSeq
+// drops an answer about an older draft.
+const state = {
+  saved: empty(), draft: empty(), path: '', tab: 'overview', runtime: null, metricsAt: '',
+  errors: new Map(), rawErrors: [], validateSeq: 0, validateTimer: null, recent: [], saving: false, reviewed: '',
+};
+const byId = (id) => document.getElementById(id);
+
+function el(tag, attrs = {}, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'text') n.textContent = String(v);
+    else if (k === 'class') n.className = v;
+    else n.setAttribute(k, v === true ? '' : String(v));
   }
+  for (const c of children) if (c !== null && c !== undefined) n.append(c);
+  return n;
+}
 
-  const SAMPLE_EVENT = {
-    Host: 'edge-1', Kind: 'NOTIFIER/TEST', SrcIP: '203.0.113.10', Reason: 'Manual test from UI', Severity: 'info',
-  };
-
-  const state = {
-    currentConfig: { notifier: {}, dedupe: {}, channels: [], detectors: {} },
-    draftConfig: { notifier: {}, dedupe: {}, channels: [], detectors: {} },
-    path: '', isDirty: false, pendingDelete: null, pendingLeave: null,
-    tab: 'overview', historyRows: [], detectorHints: ['*'],
-    runtime: {
-      loaded_at: null, reloaded_at: null, config_path: '', config_hash: '', last_load_ok: false, last_load_error: '', last_reload_error: '',
-      retention: { max_entries: 0, max_age: '' },
-      usage: { entries: 0, approx_size_bytes: 0, oldest: '', newest: '' },
-    },
-    metricsMeta: { generated_at: '', source: '', window_start: '', window_end: '', total_rows_scanned: 0, degraded: false, warnings: [] },
-    metricsUpdatedTimer: null,
-    recentActions: [],
-    historyPollTimer: null,
-    historyPollMs: 7000,
-    historyLatestCursor: '',
-    historyKnownCursors: new Set(),
-    historyPollInFlight: false,
-    historySelectedCursor: '',
-    historyFilterKey: '',
-    historyKnownKinds: new Set(),
-    historySortBy: 'time',
-    historySortDir: 'desc',
-  };
-
-  const byId = (id) => document.getElementById(id);
-
-  function request(path, opts = {}) {
-    return fetch(path, { credentials: 'same-origin', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, ...opts })
-      .then(async (res) => {
-        const payload = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(payload.error || `Request failed (${res.status})`);
-        return payload;
-      });
+async function request(path, opts = {}) {
+  const res = await fetch(path, { credentials: 'same-origin', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, ...opts });
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(payload.error || `Request failed (${res.status})`);
+    err.errors = payload.errors;
+    throw err;
   }
+  return payload;
+}
+const post = (path, body) => request(path, { method: 'POST', body: JSON.stringify(body ?? {}) });
 
-  function normalizeConfig(input) {
-    const cfg = input && typeof input === 'object' ? clone(input) : {};
-    cfg.notifier = cfg.notifier && typeof cfg.notifier === 'object' ? cfg.notifier : {};
-    cfg.dedupe = cfg.dedupe && typeof cfg.dedupe === 'object' ? cfg.dedupe : {};
-    cfg.channels = Array.isArray(cfg.channels) ? cfg.channels.map((c) => ({ ...c, id: String(c.id || c.name || '').trim() })) : [];
-    if (Array.isArray(cfg.detectors)) {
-      const map = {};
-      for (const row of cfg.detectors) {
-        const key = String(row?.key || row?.name || '').trim();
-        if (!key) continue;
-        map[key] = { notify: row.notify !== false, channels: Array.isArray(row.channels) ? row.channels : [], min_severity: row.min_severity || '', cooldown: row.cooldown || '' };
+function showStatus(msg, bad = false) {
+  const p = byId('notifierStatus');
+  p.textContent = msg || '';
+  p.classList.toggle('bad', Boolean(msg) && bad);
+}
+
+function fmtWhen(ts) {
+  const d = new Date(ts || '');
+  if (!ts || Number.isNaN(d.getTime()) || d.getFullYear() < 2000) return '';
+  return d.toLocaleString();
+}
+
+function recent(action, result, ok = true) {
+  state.recent.unshift({ at: new Date().toLocaleTimeString(), action, result, ok });
+  state.recent = state.recent.slice(0, 12);
+  renderRecent();
+}
+
+function renderRecent() {
+  const list = byId('notifierRecentActionsList');
+  list.replaceChildren();
+  if (!state.recent.length) list.append(el('li', { class: 'muted', text: 'Nothing yet on this page.' }));
+  for (const r of state.recent) list.append(el('li', { class: r.ok ? '' : 'danger-text', text: `${r.at} · ${r.action}: ${r.result}` }));
+}
+
+// ── dialogs ────────────────────────────────────────────────────────────────
+let modalOpener = null;
+function setModal(id, open, focusId) {
+  byId(id).style.display = open ? 'flex' : 'none';
+  const shell = document.querySelector('.shell');
+  if (open) {
+    modalOpener = document.activeElement;
+    shell.setAttribute('inert', '');
+    byId(focusId)?.focus();
+  } else {
+    shell.removeAttribute('inert');
+    if (modalOpener && document.contains(modalOpener)) modalOpener.focus();
+    modalOpener = null;
+  }
+}
+
+let confirmAction = null;
+function askConfirm(title, text, okText, action) {
+  byId('notifierConfirmTitle').textContent = title;
+  byId('notifierConfirmText').textContent = text;
+  byId('notifierConfirmOk').textContent = okText;
+  confirmAction = action;
+  // Cancel has the focus: Enter on a destructive dialog must not confirm it.
+  setModal('notifierConfirmModal', true, 'notifierConfirmCancel');
+}
+function closeConfirm(run) {
+  const action = confirmAction;
+  confirmAction = null;
+  setModal('notifierConfirmModal', false);
+  if (run && action) action();
+}
+
+// ── draft, save bar, validation ────────────────────────────────────────────
+function summary() { return changeSummary(state.saved, state.draft); }
+function isDirty() { return summary().count > 0; }
+
+function renderSaveBar() {
+  const s = summary();
+  byId('notifierSaveBar').style.display = s.count ? '' : 'none';
+  byId('notifierSaveBarCount').textContent = s.text;
+  byId('notifierSaveBarParts').textContent = s.parts.join(' · ');
+  const onPage = [...state.errors.keys()].filter((p) => errorTarget(p).tab).length;
+  const btn = byId('notifierSaveBarErrors');
+  btn.style.display = onPage ? '' : 'none';
+  btn.textContent = `${onPage} ${onPage === 1 ? 'problem' : 'problems'}: show the first`;
+  // A problem in a setting this page has no field for is named here.
+  const other = [...state.errors].filter(([p]) => !errorTarget(p).tab).map(([p, msgs]) => `${p ? `${p}: ` : ''}${msgs.join(', ')}`);
+  byId('notifierSaveBarOther').textContent = other.join(' · ');
+}
+
+// changed: after every edit of the draft.
+function changed() {
+  renderSaveBar();
+  renderTemplatePreview();
+  clearTimeout(state.validateTimer);
+  state.validateTimer = setTimeout(() => validate().catch(() => {}), 350);
+}
+
+async function validate() {
+  clearTimeout(state.validateTimer);
+  const seq = ++state.validateSeq;
+  if (!isDirty()) { setErrors([]); return true; }
+  const res = await post(`${API}/validate`, { config: state.draft });
+  if (seq !== state.validateSeq) return state.errors.size === 0;
+  setErrors(res.ok ? [] : (res.errors || []));
+  return state.errors.size === 0;
+}
+
+function setErrors(list) {
+  state.rawErrors = Array.isArray(list) ? list : [];
+  state.errors = errorsByPath(state.rawErrors);
+  applyErrors();
+  renderSaveBar();
+}
+
+// applyErrors writes each message under its field (a wrapper with data-path)
+// and marks the field's controls; the tabs that hold a problem get a dot.
+function applyErrors() {
+  document.querySelectorAll('.nt-layout [data-path]').forEach((wrap) => {
+    const msgs = state.errors.get(wrap.dataset.path) || [];
+    const box = wrap.querySelector('.det-error');
+    if (box) box.textContent = msgs.join(' · ');
+    wrap.querySelectorAll('input, select, textarea').forEach((c) => {
+      if (msgs.length) c.setAttribute('aria-invalid', 'true'); else c.removeAttribute('aria-invalid');
+    });
+  });
+  const bad = new Set([...state.errors.keys()].map((p) => errorTarget(p).tab));
+  byId('notifierTabs').querySelectorAll('button').forEach((b) => {
+    const has = bad.has(b.dataset.tab);
+    b.classList.toggle('nt-bad', has);
+    b.title = has ? 'This section has a problem' : '';
+  });
+}
+
+function jumpToFirstError() {
+  for (const path of state.errors.keys()) {
+    const t = errorTarget(path);
+    if (!t.tab) continue;
+    setTab(t.tab);
+    const wrap = [...document.querySelectorAll('.nt-layout [data-path]')].find((w) => w.dataset.path === t.path);
+    wrap?.querySelector('input, select, textarea')?.focus();
+    wrap?.scrollIntoView({ block: 'center' });
+    return;
+  }
+}
+
+// ── tabs ───────────────────────────────────────────────────────────────────
+function setTab(tab, write = true) {
+  state.tab = TABS.includes(tab) ? tab : 'overview';
+  byId('notifierTabs').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === state.tab)));
+  document.querySelectorAll('.nt-panel').forEach((p) => { p.style.display = p.dataset.tab === state.tab ? '' : 'none'; });
+  if (write && tabFromHash(location.hash) !== state.tab) history.replaceState(null, '', state.tab === 'overview' ? location.pathname + location.search : `#tab=${state.tab}`);
+}
+
+// ── overview ───────────────────────────────────────────────────────────────
+function renderOverview() {
+  const on = state.saved.notifier.enabled !== false;
+  byId('notifierEnabled').checked = on;
+  byId('notifierEnabledWord').textContent = on ? 'Notifier on' : 'Notifier off';
+  const rt = state.runtime;
+  const dl = byId('notifierRuntime');
+  dl.replaceChildren();
+  const row = (k, v, bad = false) => dl.append(el('dt', { text: k }), el('dd', { text: v, class: bad ? 'danger-text' : '' }));
+  if (!rt) { row('Runtime', 'not read yet'); return; }
+  const loadErr = rt.last_reload_error || (rt.last_load_ok === false ? (rt.last_load_error || 'the config did not load') : '');
+  row('Config', loadErr ? `not loaded: ${loadErr}` : 'loaded', Boolean(loadErr));
+  row('File', rt.config_path || state.path || '—');
+  row('Loaded', fmtWhen(rt.loaded_at) || '—');
+  row('Last reload', fmtWhen(rt.reloaded_at) || 'not reloaded since the daemon started');
+  const u = rt.usage || {};
+  const span = [fmtWhen(u.oldest), fmtWhen(u.newest)].filter(Boolean).join(' – ');
+  const usage = `${Number(u.entries || 0).toLocaleString()} rows · ${fmtBytes(u.approx_size_bytes)}${span ? ` · ${span}` : ''}`;
+  row('Delivery log', usage);
+  const keep = [rt.retention?.max_entries ? `${Number(rt.retention.max_entries).toLocaleString()} rows` : '', rt.retention?.max_age || ''].filter(Boolean).join(' or ');
+  row('Log kept', keep || 'no limit set');
+  byId('notifierLogUsage').textContent = usage;
+}
+
+function renderMetricsMeta() {
+  byId('notifierMetricsMeta').textContent = state.metricsAt ? `read ${relativeAge(state.metricsAt)}` : '';
+}
+
+async function loadMetrics() {
+  const [h1, h24] = await Promise.all([request(`${API}/metrics?window=1h`), request(`${API}/metrics?window=24h`)]);
+  const line = (m) => {
+    const n = Number(m.total_attempts || 0);
+    if (!n) return 'no deliveries';
+    const bad = Number(m.error_count || 0);
+    return `${n.toLocaleString()} ${n === 1 ? 'attempt' : 'attempts'}${bad ? ` · ${bad.toLocaleString()} failed` : ''}`;
+  };
+  byId('notifierH1').textContent = line(h1);
+  byId('notifierH24').textContent = line(h24);
+  const series = (Array.isArray(h24.series) ? h24.series : []).map((b) => Number(b.attempts || 0));
+  const trend = byId('notifierTrend');
+  trend.textContent = sparkline(series) || '—';
+  const peak = Math.max(0, ...series);
+  trend.setAttribute('aria-label', peak ? `Deliveries over 24 hours: the busiest of ${series.length} intervals had ${peak}.` : 'No deliveries in 24 hours.');
+  const names = [...new Set([...Object.keys(h1.per_channel || {}), ...Object.keys(h24.per_channel || {})])].sort();
+  const body = byId('notifierCountersBody');
+  body.replaceChildren();
+  for (const name of names) {
+    body.append(el('tr', {}, el('td', { text: name }), el('td', { text: Number(h1.per_channel?.[name] || 0).toLocaleString() }), el('td', { text: Number(h24.per_channel?.[name] || 0).toLocaleString() })));
+  }
+  if (!names.length) body.append(el('tr', {}, el('td', { text: 'No deliveries in the last 24 hours.', class: 'muted', colspan: '3' })));
+  const warn = byId('notifierMetricsWarning');
+  const degraded = Boolean(h1.degraded || h24.degraded);
+  warn.style.display = degraded ? '' : 'none';
+  warn.textContent = degraded ? `The counters are incomplete. ${[...(h1.warnings || []), ...(h24.warnings || [])].join('; ')}` : '';
+  state.metricsAt = h1.generated_at || new Date().toISOString();
+  renderMetricsMeta();
+}
+
+async function loadRuntime() {
+  state.runtime = await request(`${API}/status`);
+  renderOverview();
+}
+
+async function loadBackups() {
+  const list = byId('notifierBackups');
+  let backups = [];
+  try {
+    backups = (await request(`${API}/backups`)).backups || [];
+  } catch (e) {
+    list.replaceChildren(el('li', { class: 'danger-text', text: `The backups could not be listed: ${e.message}` }));
+    return;
+  }
+  list.replaceChildren();
+  if (!backups.length) list.append(el('li', { class: 'muted', text: 'No backup yet.' }));
+  for (const b of backups.slice(0, 20)) {
+    const btn = el('button', { type: 'button', class: 'btn-quiet btn-sm', text: 'Restore' });
+    btn.addEventListener('click', () => askConfirm('Restore this backup?',
+      `notify.conf is replaced by the backup of ${fmtWhen(b.created) || b.id} and the notifier reloads.${isDirty() ? ' The unsaved edits on this page are dropped.' : ''}`,
+      'Restore', () => restoreBackup(b.id)));
+    list.append(el('li', {}, el('code', { text: b.id }), el('span', { class: 'muted', text: `${fmtWhen(b.created)} · ${fmtBytes(b.size)}` }), btn));
+  }
+  if (backups.length > 20) list.append(el('li', { class: 'muted', text: `and ${backups.length - 20} older` }));
+}
+
+async function restoreBackup(id) {
+  try {
+    await post(`${API}/backups/restore`, { id });
+    recent('restore backup', id, true);
+    await loadAll();
+    showStatus(`Restored the backup ${id}; the notifier reloaded.`);
+  } catch (e) {
+    recent('restore backup', e.message, false);
+    showStatus(`The backup was not restored: ${e.message}`, true);
+  }
+}
+
+async function truncateLog() {
+  const box = byId('notifierTruncateConfirm');
+  const confirmation = box.value.trim().toUpperCase();
+  if (confirmation !== 'TRUNCATE') { showStatus('Type TRUNCATE in the field to clear the delivery log.', true); box.focus(); return; }
+  try {
+    const res = await post(`${API}/history/truncate`, { confirmation });
+    const n = Number(res.deleted_count || 0);
+    box.value = '';
+    recent('clear delivery log', `${n} rows deleted`, true);
+    showStatus(`The delivery log is cleared (${n.toLocaleString()} rows deleted).`);
+    await Promise.all([loadRuntime(), loadMetrics()]);
+  } catch (e) {
+    recent('clear delivery log', e.message, false);
+    showStatus(`The delivery log was not cleared: ${e.message}`, true);
+  }
+}
+
+// The switch writes ONLY the flag, into the saved file, and reloads: it never
+// carries the draft's other edits with it.
+async function setEnabled(target) {
+  const note = byId('notifierEnabledNote');
+  note.textContent = 'saving…';
+  try {
+    await request(`${API}/config`, { method: 'PUT', body: JSON.stringify(enabledMutation(state.saved, target)) });
+  } catch (e) {
+    note.textContent = '';
+    renderOverview();
+    recent(target ? 'notifier on' : 'notifier off', e.message, false);
+    showStatus(`Not saved: ${e.message}`, true);
+    return;
+  }
+  state.saved.notifier.enabled = target;
+  state.draft.notifier.enabled = target;
+  renderOverview();
+  renderSaveBar();
+  try {
+    await post(`${API}/reload`);
+    note.textContent = '';
+    recent(target ? 'notifier on' : 'notifier off', 'saved and reloaded', true);
+    showStatus(target ? 'The notifier is on.' : 'The notifier is off: no alert is sent until it is switched on again.');
+  } catch (e) {
+    note.textContent = '';
+    recent(target ? 'notifier on' : 'notifier off', `saved, reload failed: ${e.message}`, false);
+    showStatus(`Saved, but the notifier did not reload: ${e.message}`, true);
+  }
+  await Promise.all([loadRuntime(), loadBackups()]).catch(() => {});
+}
+
+// ── channels ───────────────────────────────────────────────────────────────
+let idSeq = 0;
+function field(label, control, path, help) {
+  const id = `ntf${++idSeq}`;
+  control.id = id;
+  const wrap = el('div', { class: 'nt-field', 'data-path': path }, el('label', { for: id, text: label }), control);
+  if (help) wrap.append(el('p', { class: 'nt-help', text: help }));
+  wrap.append(el('p', { class: 'det-error' }));
+  return wrap;
+}
+
+function textInput(value, placeholder, type = 'text') {
+  return el('input', { class: 'input', type, value: value ?? '', placeholder: placeholder || undefined, autocomplete: type === 'password' ? 'new-password' : 'off', spellcheck: 'false' });
+}
+
+function switchBox(checked, word, onChange) {
+  const box = el('input', { type: 'checkbox' });
+  box.checked = checked;
+  const text = el('span', { text: word(checked) });
+  box.addEventListener('change', () => { text.textContent = word(box.checked); onChange(box.checked); });
+  return el('label', { class: 'det-switch' }, box, el('span', { class: 'det-switch-track' }), text);
+}
+
+function renderChannels() {
+  const host = byId('notifierChannels');
+  host.replaceChildren();
+  if (!state.draft.channels.length) host.append(el('p', { class: 'muted', text: 'No channel yet: without one, no alert is sent anywhere.' }));
+  state.draft.channels.forEach((ch, i) => {
+    const base = `channels[${i}]`;
+    const card = el('div', { class: `nt-channel${ch.enabled ? '' : ' off'}` });
+
+    const name = textInput(ch.id, 'name');
+    let lastName = ch.id;
+    name.addEventListener('input', () => {
+      ch.id = name.value.trim();
+      // The routes that send to this channel follow its new name.
+      if (ch.id && renameChannel(state.draft, lastName, ch.id)) lastName = ch.id;
+      else if (ch.id && !state.draft.channels.some((c, j) => j !== i && c.id === lastName)) lastName = ch.id;
+      renderDetectors(); renderTestChannels(); changed();
+    });
+
+    const type = el('select', { class: 'input' });
+    const types = CHANNEL_TYPES.includes(ch.type) || !ch.type ? CHANNEL_TYPES : [...CHANNEL_TYPES, ch.type];
+    for (const t of types) type.append(el('option', { value: t, text: t === 'slack_webhook' ? 'Slack webhook' : t }));
+    type.value = ch.type || 'sendmail';
+    type.addEventListener('change', () => { ch.type = type.value; renderChannels(); applyErrors(); changed(); });
+
+    const enabled = switchBox(ch.enabled, (on) => (on ? 'On' : 'Off'), (on) => { ch.enabled = on; card.classList.toggle('off', !on); changed(); });
+
+    const testNote = el('span', { class: 'muted', role: 'status' });
+    const testBtn = el('button', { type: 'button', class: 'btn-quiet btn-sm', text: 'Send test', title: 'Through this channel as the notifier runs it now (the saved one)' });
+    testBtn.addEventListener('click', async () => {
+      testNote.textContent = 'sending…';
+      const rows = await runTest([ch.id]);
+      const r = rows?.[0];
+      testNote.textContent = !rows ? 'not sent' : !r ? 'the running notifier has no such channel (save and reload first)' : r.success ? `sent (${r.latency || 'ok'})` : `failed: ${r.error || r.status}`;
+    });
+    const del = el('button', { type: 'button', class: 'btn-danger btn-sm', text: 'Delete' });
+    del.addEventListener('click', () => askConfirm('Delete this channel?', `"${ch.id || '(no name)'}" is removed from the draft, and from the routes that send to it. Nothing changes in the file until you save.`, 'Delete', () => {
+      removeChannel(state.draft, i);
+      renderChannels(); renderDetectors(); renderTestChannels(); applyErrors(); changed();
+    }));
+
+    card.append(el('div', { class: 'nt-channel-head' }, field('Name', name, `${base}.id`), field('Type', type, `${base}.type`), enabled,
+      el('span', { class: 'toolbar-gap' }), testNote, testBtn, del));
+
+    const grid = el('div', { class: 'nt-grid' });
+    for (const f of channelFields(ch.type)) {
+      if (f.bool) {
+        grid.append(el('div', { class: 'nt-field', 'data-path': `${base}.${f.key}` }, switchBox(Boolean(ch[f.key]), () => f.label, (on) => { ch[f.key] = on; changed(); })));
+        continue;
       }
-      cfg.detectors = map;
-    }
-    cfg.detectors = cfg.detectors && typeof cfg.detectors === 'object' ? cfg.detectors : {};
-    return cfg;
-  }
-
-  function configsEqual(a, b) {
-    try { return JSON.stringify(a) === JSON.stringify(b); } catch (_) { return false; }
-  }
-
-  function showStatus(msg, ok = true) {
-    const el = byId('notifierStatus'); if (!el) return;
-    el.textContent = msg; el.style.color = ok ? '#4ade80' : '#f87171';
-  }
-  const TAB_STATUS_IDS = {
-    overview: 'notifierStatusOverview',
-    channels: 'notifierStatusChannels',
-    routing: 'notifierStatusRouting',
-    templates: 'notifierStatusTemplates',
-    test: 'notifierStatusTest',
-    history: 'notifierStatusHistory',
-  };
-
-  function clearTabStatus(tab = null) {
-    const tabs = tab ? [tab] : Object.keys(TAB_STATUS_IDS);
-    tabs.forEach((name) => {
-      const el = byId(TAB_STATUS_IDS[name]);
-      if (!el) return;
-      el.style.display = 'none';
-      el.textContent = '';
-    });
-  }
-
-  function showTabStatus(tab, msg, ok = true) {
-    const el = byId(TAB_STATUS_IDS[tab]);
-    if (!el) return showStatus(msg, ok);
-    el.style.display = '';
-    el.textContent = msg;
-    el.style.color = ok ? '#4ade80' : '#f87171';
-  }
-
-  let toastTimer = null;
-  function showToast(msg, ok = true) {
-    const el = byId('notifierToast');
-    if (!el) return;
-    if (toastTimer) {
-      window.clearTimeout(toastTimer);
-      toastTimer = null;
-    }
-    el.style.display = '';
-    el.textContent = msg;
-    el.className = ok ? 'pill' : 'pill danger';
-    toastTimer = window.setTimeout(() => {
-      el.style.display = 'none';
-      el.textContent = '';
-      el.className = 'pill';
-    }, 3200);
-  }
-
-  function renderRecentActions() {
-    const list = byId('notifierRecentActionsList');
-    if (!list) return;
-    list.replaceChildren();
-    if (!state.recentActions.length) {
-      const li = document.createElement('li');
-      li.className = 'muted';
-      li.textContent = 'No actions yet.';
-      list.appendChild(li);
-      return;
-    }
-    state.recentActions.forEach((entry) => {
-      const li = document.createElement('li');
-      li.textContent = `[${entry.at}] ${entry.action}: ${entry.result}`;
-      li.className = entry.ok ? '' : 'danger-text';
-      list.appendChild(li);
-    });
-  }
-
-  function pushRecentAction(action, result, ok = true) {
-    const at = new Date().toLocaleTimeString();
-    state.recentActions.unshift({ at, action, result, ok });
-    state.recentActions = state.recentActions.slice(0, 12);
-    renderRecentActions();
-  }
-
-  function syncDirty() {
-    state.isDirty = !configsEqual(state.currentConfig, state.draftConfig);
-    const badge = byId('notifierDirtyBadge');
-    if (badge) { badge.textContent = state.isDirty ? 'Unsaved changes' : 'Saved'; badge.className = state.isDirty ? 'pill warn' : 'pill'; }
-    renderOverview(); renderTestChannels(); renderTemplatePreview();
-  }
-
-  function rowInput(v, cls = 'input', ph = '') {
-    const i = document.createElement('input'); i.className = cls; i.value = v == null ? '' : String(v); i.placeholder = ph; return i;
-  }
-
-  function csv(raw) { return String(raw || '').split(',').map((v) => v.trim()).filter(Boolean); }
-
-  function renderTabs() {
-    document.querySelectorAll('.notifier-tab-btn').forEach((btn) => {
-      const active = btn.dataset.tab === state.tab;
-      btn.classList.toggle('btn-nav-active', active);
-    });
-    document.querySelectorAll('.notifier-tab-panel').forEach((p) => { p.style.display = p.dataset.tab === state.tab ? '' : 'none'; });
-    clearTabStatus();
-  }
-
-  function renderOverview(counters = null) {
-    const enabled = state.draftConfig.notifier.enabled !== false;
-    byId('notifierOverviewEnabled').textContent = state.draftConfig.notifier.enabled === false ? 'Disabled' : 'Enabled';
-    const toggleBtn = byId('notifierOverviewToggleEnabled');
-    if (toggleBtn) toggleBtn.textContent = enabled ? 'Disable notifier' : 'Enable notifier';
-    const loadedAt = state.runtime.loaded_at || '';
-    byId('notifierOverviewLoadedAt').textContent = loadedAt || '-';
-    if (state.runtime.reloaded_at) {
-      byId('notifierOverviewLastReload').textContent = state.runtime.reloaded_at;
-    } else if (loadedAt) {
-      byId('notifierOverviewLastReload').textContent = `Not manually reloaded yet (loaded at ${loadedAt})`;
-    } else {
-      byId('notifierOverviewLastReload').textContent = 'Not manually reloaded yet';
-    }
-    byId('notifierOverviewPath').textContent = state.runtime.config_path || state.path || '-';
-    byId('notifierOverviewLoadResult').textContent = state.runtime.last_reload_error || (state.runtime.last_load_ok ? 'OK' : (state.runtime.last_load_error || 'Unknown'));
-    byId('notifierOverviewRetentionCap').textContent = String(state.runtime.retention?.max_entries || state.draftConfig.notifier.max_entries || '-');
-    byId('notifierOverviewRetentionAge').textContent = state.runtime.retention?.max_age || state.draftConfig.notifier.max_age || '-';
-    byId('notifierOverviewUsageEntries').textContent = String(state.runtime.usage?.entries || 0);
-    byId('notifierOverviewUsageSize').textContent = formatBytes(state.runtime.usage?.approx_size_bytes || 0);
-    byId('notifierOverviewUsageOldest').textContent = state.runtime.usage?.oldest || '-';
-    byId('notifierOverviewUsageNewest').textContent = state.runtime.usage?.newest || '-';
-    const body = byId('notifierOverviewCountersBody');
-    if (!body || !counters) return;
-    body.replaceChildren();
-    Object.keys(counters).sort().forEach((channel) => {
-      const c = counters[channel];
-      const tr = document.createElement('tr');
-      tr.innerHTML = `<td>${channel}</td><td>${c.h1.attempts}</td><td>${c.h1.success}</td><td>${c.h1.fail}</td><td>${c.h24.attempts}</td><td>${c.h24.success}</td><td>${c.h24.fail}</td><td style="font-family:ui-monospace, SFMono-Regular, Menlo, monospace">${c.trend || ''}</td>`;
-      body.appendChild(tr);
-    });
-  }
-
-  function relativeAge(ts) {
-    const at = Date.parse(ts || '');
-    if (!at) return '-';
-    const sec = Math.max(0, Math.floor((Date.now() - at) / 1000));
-    if (sec < 60) return `${sec}s ago`;
-    if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
-    return `${Math.floor(sec / 3600)}h ago`;
-  }
-
-  function setMetricsMeta(meta = {}) {
-    state.metricsMeta = { ...state.metricsMeta, ...meta };
-    byId('notifierMetricsSource').textContent = state.metricsMeta.source || '-';
-    byId('notifierMetricsWindowStart').textContent = state.metricsMeta.window_start || '-';
-    byId('notifierMetricsWindowEnd').textContent = state.metricsMeta.window_end || '-';
-    byId('notifierMetricsRowsScanned').textContent = String(state.metricsMeta.total_rows_scanned || 0);
-    byId('notifierMetricsUpdatedAgo').textContent = state.metricsMeta.generated_at ? `Updated ${relativeAge(state.metricsMeta.generated_at)}` : '-';
-    const warning = byId('notifierMetricsWarning');
-    if (warning) {
-      if (state.metricsMeta.degraded) {
-        const details = Array.isArray(state.metricsMeta.warnings) ? state.metricsMeta.warnings.join('; ') : '';
-        warning.textContent = `⚠ Metrics are degraded. ${details}`;
-        warning.style.display = '';
-      } else {
-        warning.style.display = 'none';
-        warning.textContent = '';
-      }
-    }
-  }
-
-  function toSparkline(points) {
-    const chars = '▁▂▃▄▅▆▇█';
-    const max = Math.max(...points, 0);
-    if (max <= 0) return '';
-    return points.map((v) => chars[Math.max(0, Math.min(chars.length - 1, Math.round((v / max) * (chars.length - 1))))]).join('');
-  }
-
-  function formatBytes(n) {
-    const v = Number(n || 0);
-    if (!Number.isFinite(v) || v <= 0) return '0 B';
-    const units = ['B', 'KB', 'MB', 'GB'];
-    let idx = 0;
-    let cur = v;
-    while (cur >= 1024 && idx < units.length - 1) {
-      cur /= 1024;
-      idx += 1;
-    }
-    return `${cur.toFixed(cur >= 10 || idx === 0 ? 0 : 1)} ${units[idx]}`;
-  }
-
-  function setToggleResultChip(text = '', type = 'default') {
-    const chip = byId('notifierOverviewToggleResult');
-    if (!chip) return;
-    if (!text) {
-      chip.style.display = 'none';
-      chip.textContent = '';
-      chip.className = 'pill';
-      return;
-    }
-    chip.style.display = '';
-    chip.textContent = text;
-    chip.className = type === 'warn' ? 'pill warn' : (type === 'danger' ? 'pill danger' : 'pill');
-  }
-
-  function addChannel() {
-    const type = String(byId('notifierNewChannelType')?.value || 'sendmail');
-    const nameRaw = String(byId('notifierNewChannelName')?.value || '').trim();
-    const base = nameRaw || `${type}-channel`;
-    const ids = new Set((state.draftConfig.channels || []).map((c) => String(c.id || '')));
-    let id = base; let i = 2;
-    while (ids.has(id)) { id = `${base}-${i}`; i += 1; }
-    state.draftConfig.channels.push({ id, type, enabled: true, to: [], path: '/usr/sbin/sendmail' });
-    if (byId('notifierNewChannelName')) byId('notifierNewChannelName').value = '';
-    renderChannels(); syncDirty();
-  }
-
-  function renderChannels() {
-    const body = byId('notifierChannelsBody'); if (!body) return;
-    body.replaceChildren();
-    for (const ch of state.draftConfig.channels || []) {
-      const tr = document.createElement('tr');
-      const idInput = rowInput(ch.id, 'input input-wide', 'name');
-      idInput.oninput = () => { ch.id = String(idInput.value || '').trim(); syncDirty(); renderDetectors(); };
-
-      const typeInput = rowInput(ch.type || '', 'input', 'sendmail/smtp/slack_webhook');
-      typeInput.oninput = () => { ch.type = String(typeInput.value || '').trim(); renderChannels(); syncDirty(); };
-
-      const enabledBtn = document.createElement('button'); enabledBtn.className = 'btn-quiet btn-sm'; enabledBtn.textContent = ch.enabled === false ? 'Disabled' : 'Enabled';
-      enabledBtn.onclick = () => { ch.enabled = ch.enabled === false; renderChannels(); syncDirty(); };
-
-      const fields = document.createElement('div'); fields.className = 'chips';
-      const addField = (label, key, ph = '') => {
-        const input = rowInput(ch[key] || '', 'input', ph);
-        input.oninput = () => { ch[key] = String(input.value || '').trim(); syncDirty(); };
-        const wrap = document.createElement('label'); wrap.className = 'muted'; wrap.textContent = `${label} `; wrap.appendChild(input); fields.appendChild(wrap);
-      };
-      if (ch.type === 'sendmail') { addField('path', 'path', '/usr/sbin/sendmail'); addField('to', 'toCSV', 'a@b,c@d'); }
-      if (ch.type === 'smtp') { addField('host', 'host', 'smtp.example.com:587'); addField('from', 'from', 'cfm@example.com'); addField('to', 'toCSV', 'ops@example.com'); }
-      if (ch.type === 'slack' || ch.type === 'slack_webhook') { addField('webhook_url', 'webhook_url', 'https://hooks.slack...'); addField('mention', 'mention', '@ops'); }
-      if (ch.toCSV != null) ch.to = csv(ch.toCSV);
-
-      const testBtn = document.createElement('button'); testBtn.className = 'btn-quiet btn-sm'; testBtn.textContent = 'Test';
-      testBtn.onclick = () => runChannelTest([ch.id]);
-
-      const delBtn = document.createElement('button'); delBtn.className = 'btn-danger btn-sm'; delBtn.textContent = 'Delete';
-      delBtn.onclick = () => openDelete({ kind: 'channel', id: ch.id });
-
-      tr.append(cell(idInput), cell(typeInput), cell(enabledBtn), cell(fields), cell(testBtn), cell(delBtn));
-      body.appendChild(tr);
-    }
-  }
-
-  function renderDetectorHints() {
-    const dl = byId('notifierDetectorKeys'); if (!dl) return;
-    dl.replaceChildren();
-    state.detectorHints.forEach((key) => {
-      const opt = document.createElement('option'); opt.value = key; dl.appendChild(opt);
-    });
-  }
-
-  function addDetector() {
-    let next = '*';
-    if (state.draftConfig.detectors['*']) {
-      let i = 1;
-      while (state.draftConfig.detectors[`detector/${i}`]) i += 1;
-      next = `detector/${i}`;
-    }
-    state.draftConfig.detectors[next] = { notify: true, channels: [], min_severity: '', cooldown: '' };
-    renderDetectors(); syncDirty();
-  }
-
-  function renderDetectors() {
-    const body = byId('notifierDetectorsBody'); if (!body) return;
-    body.replaceChildren();
-    const allChannels = (state.draftConfig.channels || []).map((c) => c.id).filter(Boolean);
-    Object.keys(state.draftConfig.detectors || {}).sort().forEach((key) => {
-      const d = state.draftConfig.detectors[key] || {};
-      const tr = document.createElement('tr');
-      const keyInput = rowInput(key, 'input input-wide'); keyInput.setAttribute('list', 'notifierDetectorKeys');
-      keyInput.onchange = () => {
-        const next = String(keyInput.value || '').trim();
-        if (!next || next === key || state.draftConfig.detectors[next]) { keyInput.value = key; return; }
-        state.draftConfig.detectors[next] = d; delete state.draftConfig.detectors[key]; renderDetectors(); syncDirty();
-      };
-      const notifyBtn = document.createElement('button'); notifyBtn.className = 'btn-quiet btn-sm'; notifyBtn.textContent = d.notify === false ? 'Off' : 'On';
-      notifyBtn.onclick = () => { d.notify = d.notify === false; renderDetectors(); syncDirty(); };
-
-      const channelsWrap = document.createElement('div'); channelsWrap.className = 'chips';
-      allChannels.forEach((id) => {
-        const label = document.createElement('label'); label.className = 'pill';
-        const chk = document.createElement('input'); chk.type = 'checkbox'; chk.checked = (d.channels || []).includes(id);
-        chk.onchange = () => {
-          const set = new Set(Array.isArray(d.channels) ? d.channels : []);
-          if (chk.checked) set.add(id); else set.delete(id);
-          d.channels = Array.from(set); syncDirty();
-        };
-        label.append(chk, document.createTextNode(` ${id}`)); channelsWrap.appendChild(label);
+      const input = textInput(f.list ? ch.to.join(', ') : ch[f.key], f.hint, f.secret ? 'password' : 'text');
+      input.addEventListener('input', () => {
+        if (f.list) ch[f.key] = parseList(input.value); else ch[f.key] = input.value.trim();
+        changed();
       });
-      const sev = rowInput(d.min_severity || '', 'input', 'info / warning / critical'); sev.oninput = () => { d.min_severity = sev.value.trim(); syncDirty(); };
-      const cool = rowInput(d.cooldown || '', 'input', '5m'); cool.oninput = () => { d.cooldown = cool.value.trim(); syncDirty(); };
-      const del = document.createElement('button'); del.className = 'btn-danger btn-sm'; del.textContent = 'Delete'; del.onclick = () => openDelete({ kind: 'detector', id: key });
-      tr.append(cell(keyInput), cell(notifyBtn), cell(channelsWrap), cell(sev), cell(cool), cell(del));
-      body.appendChild(tr);
-    });
-  }
-
-  function renderTemplateFields() {
-    const n = state.draftConfig.notifier || {}, d = state.draftConfig.dedupe || {};
-    byId('notifierSubjectTemplate').value = n.subject_template || '';
-    byId('notifierBodyTemplate').value = n.body_template || '';
-    byId('notifierDedupeKey').value = d.key || '';
-    byId('notifierDedupeCooldown').value = d.cooldown || '';
-    byId('notifierDefaultCooldown').value = n.default_cooldown || '';
-    renderTemplatePreview();
-  }
-
-  function renderTemplatePreview() {
-    const n = state.draftConfig.notifier || {}, d = state.draftConfig.dedupe || {};
-    const applyTemplate = (tpl) => String(tpl || '').replace(/\{\{\.([A-Za-z0-9_]+)\}\}/g, (_, k) => SAMPLE_EVENT[k] || SAMPLE_EVENT[k.charAt(0).toUpperCase() + k.slice(1)] || '');
-    const subject = applyTemplate(n.subject_template || '[CFM] {{.Kind}} from {{.Host}}');
-    const body = applyTemplate(n.body_template || '{{.Reason}} ({{.SrcIP}})');
-    const dedupeKey = applyTemplate(d.key || '{{.Host}}|{{.Kind}}|{{.SrcIP}}|{{.Reason}}');
-    byId('notifierTemplatePreview').textContent = `Sample event:\n${JSON.stringify(SAMPLE_EVENT, null, 2)}\n\nSubject => ${subject}\nBody => ${body}\nDedupe key => ${dedupeKey}`;
-  }
-
-  function renderTestChannels() {
-    const wrap = byId('notifierTestChannels'); if (!wrap) return;
-    wrap.replaceChildren();
-    (state.draftConfig.channels || []).forEach((ch) => {
-      const label = document.createElement('label'); label.className = 'pill';
-      const chk = document.createElement('input'); chk.type = 'checkbox'; chk.value = ch.id;
-      label.append(chk, document.createTextNode(` ${ch.id}`)); wrap.appendChild(label);
-    });
-  }
-
-  async function runChannelTest(channels) {
-    const subject = byId('notifierTestSubject')?.value || '[CFM TEST] Channel connectivity';
-    const body = byId('notifierTestBody')?.value || 'This is a test notification from CFM WebUI.';
-    const event = { kind: 'NOTIFIER/TEST', section: 'notifier_test', severity: 'info', src_ip: '203.0.113.10', reason: 'Manual test from UI', extra: { target: channels.join(',') } };
-    const payloadNew = { channels, event, subject, body };
-    const payloadOld = { channels, payload: event };
-    const out = byId('notifierTestResult');
-    out.textContent = 'Sending test...';
-    try {
-      let res;
-      try { res = await request('/cfm-admin/api/v1/notifier/test', { method: 'POST', body: JSON.stringify(payloadNew) }); }
-      catch (_) { res = await request('/cfm-admin/api/v1/notifier/test', { method: 'POST', body: JSON.stringify(payloadOld) }); }
-      out.textContent = JSON.stringify(res, null, 2);
-      showTabStatus('test', 'Test notification sent.');
-      pushRecentAction('test send result', 'success', true);
-    } catch (err) {
-      out.textContent = err.message;
-      showTabStatus('test', err.message, false);
-      pushRecentAction('test send result', err.message, false);
+      grid.append(field(f.label, input, `${base}.${f.key}`, f.list ? 'Several addresses: separate them with commas.' : ''));
     }
-  }
+    card.append(grid);
+    host.append(card);
+  });
+}
 
-  function historyFilters() {
-    const limitRaw = Number(byId('notifierHistoryLimit')?.value || 100);
-    const limit = limitRaw === 50 ? 50 : 100;
-    const kindCustom = String(byId('notifierHistoryKindCustom')?.value || '').trim();
-    const kindSelect = String(byId('notifierHistoryKindSelect')?.value || '').trim();
-    return {
-      limit,
-      channel: String(byId('notifierHistoryChannel')?.value || '').trim(),
-      kind: kindCustom || kindSelect,
-      q: String(byId('notifierHistorySearch')?.value || '').trim(),
-      src_ip: String(byId('notifierHistorySrcIP')?.value || '').trim(),
-      country: String(byId('notifierHistoryCountry')?.value || '').trim(),
-      asn: String(byId('notifierHistoryASN')?.value || '').trim(),
-      ptr: String(byId('notifierHistoryPTR')?.value || '').trim(),
-      from: String(byId('notifierHistoryFrom')?.value || '').trim(),
-      to: String(byId('notifierHistoryTo')?.value || '').trim(),
-      status: String(byId('notifierHistoryStatus')?.value || 'all'),
-    };
-  }
+function addChannel() {
+  const type = byId('notifierNewChannelType').value || 'sendmail';
+  const id = uniqueName(type === 'slack_webhook' ? 'slack' : type, state.draft.channels.map((c) => c.id));
+  // Off until it is filled in: a half-filled channel that is on fails the save.
+  state.draft.channels.push({ id, type, enabled: type === 'sendmail', to: [] });
+  renderChannels(); renderDetectors(); renderTestChannels(); applyErrors(); changed();
+  const cards = byId('notifierChannels').querySelectorAll('.nt-channel');
+  cards[cards.length - 1]?.querySelector('input')?.select();
+}
 
-  function historyQueryString(filters, sinceCursor = '') {
-    const p = new URLSearchParams();
-    p.set('limit', String(filters.limit));
-    if (filters.channel) p.set('channel', filters.channel);
-    if (filters.kind) p.set('kind', filters.kind);
-    if (filters.q) p.set('q', filters.q);
-    if (filters.src_ip) p.set('src_ip', filters.src_ip);
-    if (filters.country) p.set('country', filters.country);
-    if (filters.asn) p.set('asn', filters.asn);
-    if (filters.ptr) p.set('ptr', filters.ptr);
-    if (filters.from) p.set('from', filters.from);
-    if (filters.to) p.set('to', filters.to);
-    p.set('status', filters.status);
-    p.set('sort_by', state.historySortBy);
-    p.set('sort_dir', state.historySortDir);
-    if (sinceCursor) p.set('since', sinceCursor);
-    return p.toString();
-  }
+// ── routing ────────────────────────────────────────────────────────────────
+function cell(path, ...children) {
+  const td = el('td', path ? { 'data-path': path } : {}, ...children);
+  if (path) td.append(el('p', { class: 'det-error' }));
+  return td;
+}
 
-  function historyFilterKey(filters) {
-    return JSON.stringify({
-      limit: filters.limit,
-      channel: filters.channel,
-      kind: filters.kind,
-      q: filters.q,
-      src_ip: filters.src_ip,
-      country: filters.country,
-      asn: filters.asn,
-      ptr: filters.ptr,
-      from: filters.from,
-      to: filters.to,
-      status: filters.status,
-    });
-  }
-
-  function renderHistoryKindOptions() {
-    const select = byId('notifierHistoryKindSelect');
-    const dl = byId('notifierHistoryKindOptions');
-    if (!select || !dl) return;
-    const selected = String(select.value || '').trim();
-    const kinds = Array.from(state.historyKnownKinds).sort();
-    select.replaceChildren();
-    const allOption = document.createElement('option');
-    allOption.value = '';
-    allOption.textContent = 'kind (all)';
-    select.appendChild(allOption);
-    kinds.forEach((kind) => {
-      const opt = document.createElement('option');
-      opt.value = kind;
-      opt.textContent = kind;
-      select.appendChild(opt);
-    });
-    if (selected && state.historyKnownKinds.has(selected)) select.value = selected;
-    dl.replaceChildren();
-    kinds.forEach((kind) => {
-      const opt = document.createElement('option');
-      opt.value = kind;
-      dl.appendChild(opt);
-    });
-  }
-
-  function clearHistoryFilters() {
-    if (byId('notifierHistoryChannel')) byId('notifierHistoryChannel').value = '';
-    if (byId('notifierHistoryKindSelect')) byId('notifierHistoryKindSelect').value = '';
-    if (byId('notifierHistoryKindCustom')) byId('notifierHistoryKindCustom').value = '';
-    if (byId('notifierHistorySearch')) byId('notifierHistorySearch').value = '';
-    if (byId('notifierHistorySrcIP')) byId('notifierHistorySrcIP').value = '';
-    if (byId('notifierHistoryCountry')) byId('notifierHistoryCountry').value = '';
-    if (byId('notifierHistoryASN')) byId('notifierHistoryASN').value = '';
-    if (byId('notifierHistoryPTR')) byId('notifierHistoryPTR').value = '';
-    if (byId('notifierHistoryFrom')) byId('notifierHistoryFrom').value = '';
-    if (byId('notifierHistoryTo')) byId('notifierHistoryTo').value = '';
-    if (byId('notifierHistoryStatus')) byId('notifierHistoryStatus').value = 'all';
-    if (byId('notifierHistoryLimit')) byId('notifierHistoryLimit').value = '100';
-    state.historyLatestCursor = '';
-    state.historyFilterKey = '';
-    fetchHistory({ poll: false }).catch((e) => showStatus(e.message, false));
-  }
-
-  function historyRowToHTML(row) {
-    const country = payloadField(row.payload || {}, 'country');
-    return `<td>${escapeHTML(row.time || '')}</td><td>${escapeHTML(row.kind || '')}</td><td>${escapeHTML(row.channel || '')}</td><td>${escapeHTML(row.status || '')}</td><td>${escapeHTML(row.srcip || '')}</td><td>${escapeHTML(country || '')}</td><td>${escapeHTML(row.reason || '')}</td><td>${escapeHTML(row.error || '')}</td>`;
-  }
-
-  function escapeHTML(value) {
-    return String(value == null ? '' : value)
-      .replaceAll('&', '&amp;')
-      .replaceAll('<', '&lt;')
-      .replaceAll('>', '&gt;')
-      .replaceAll('"', '&quot;')
-      .replaceAll("'", '&#39;');
-  }
-
-  function payloadField(payload, ...keys) {
-    for (const key of keys) {
-      const val = payload?.[key];
-      if (val != null && String(val).trim() !== '') return String(val);
-    }
-    return '';
-  }
-
-  function updateHistorySelectionStyles() {
-    document.querySelectorAll('#notifierHistoryBody tr.clickable').forEach((tr) => {
-      tr.classList.toggle('active-row', tr.dataset.cursor === state.historySelectedCursor);
-    });
-    renderHistoryActionCells();
-  }
-
-  function historySortValue(row, key) {
-    if (key === 'time') {
-      return Date.parse(String(row?.time || '')) || 0;
-    }
-    if (key === 'country') {
-      return String(payloadField(row?.payload || {}, 'country') || '').toLowerCase();
-    }
-    return String(row?.[key] || '').toLowerCase();
-  }
-
-  function sortHistoryRows() {
-    const dir = state.historySortDir === 'asc' ? 1 : -1;
-    const key = state.historySortBy || 'time';
-    state.historyRows.sort((a, b) => {
-      const av = historySortValue(a, key);
-      const bv = historySortValue(b, key);
-      if (av < bv) return -1 * dir;
-      if (av > bv) return 1 * dir;
-      const at = Date.parse(String(a?.time || '')) || 0;
-      const bt = Date.parse(String(b?.time || '')) || 0;
-      if (at !== bt) return bt - at;
-      return String(b?.cursor || '').localeCompare(String(a?.cursor || ''));
-    });
-  }
-
-  function renderHistorySortHeaders() {
-    document.querySelectorAll('.notifier-history-sort').forEach((btn) => {
-      const key = btn.dataset.sortKey || '';
-      const active = key === state.historySortBy;
-      const labelBase = String(key || '').replace('_', ' ');
-      const pretty = labelBase ? labelBase.charAt(0).toUpperCase() + labelBase.slice(1) : 'Sort';
-      const arrow = active ? (state.historySortDir === 'asc' ? ' ↑' : ' ↓') : '';
-      btn.textContent = `${pretty}${arrow}`;
-      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-    });
-  }
-
-  function onHistorySortClick(key) {
-    if (!key) return;
-    if (state.historySortBy === key) {
-      state.historySortDir = state.historySortDir === 'asc' ? 'desc' : 'asc';
-    } else {
-      state.historySortBy = key;
-      state.historySortDir = key === 'time' ? 'desc' : 'asc';
-    }
-    sortHistoryRows();
-    renderHistoryRows();
-  }
-
-  function renderHistoryActionsCell(row) {
-    const td = document.createElement('td');
-    const wrap = document.createElement('div');
-    wrap.className = 'toolbar wrap';
-    const isSelected = row.cursor === state.historySelectedCursor;
-    const srcIP = String(row.srcip || payloadField(row.payload || {}, 'srcip', 'src_ip') || '').trim();
-    if (!isSelected) {
-      const muted = document.createElement('span');
-      muted.className = 'muted';
-      muted.textContent = 'Select row';
-      td.appendChild(muted);
-      return td;
-    }
-    const unblockBtn = document.createElement('button');
-    unblockBtn.type = 'button';
-    unblockBtn.className = 'btn-quiet btn-sm';
-    unblockBtn.textContent = 'Unblock IP';
-    unblockBtn.disabled = !srcIP;
-    unblockBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      historyActionUnblockIP(srcIP);
+function renderDetectors(focusKey = '') {
+  const body = byId('notifierDetectorsBody');
+  body.replaceChildren();
+  const channels = state.draft.channels.map((c) => c.id).filter(Boolean);
+  const keys = Object.keys(state.draft.detectors).sort();
+  for (const key of keys) {
+    const d = state.draft.detectors[key];
+    const base = `detectors['${key}']`;
+    const name = textInput(key, 'waf/sqli or *');
+    name.setAttribute('list', 'notifierDetectorKeys');
+    name.setAttribute('aria-label', 'Detector or alert kind');
+    const nameErr = el('p', { class: 'det-error' });
+    name.addEventListener('change', () => {
+      // notify.conf keeps the kinds in lower case (they match in any case).
+      const next = name.value.trim().toLowerCase();
+      if (!next || next === key) { name.value = key; nameErr.textContent = ''; return; }
+      if (state.draft.detectors[next]) { nameErr.textContent = `There is already a route for ${next}.`; name.focus(); return; }
+      state.draft.detectors[next] = d;
+      delete state.draft.detectors[key];
+      renderDetectors(next); applyErrors(); changed();
     });
 
-    const allowBtn = document.createElement('button');
-    allowBtn.type = 'button';
-    allowBtn.className = 'btn-quiet btn-sm';
-    allowBtn.textContent = 'Add to Allow';
-    allowBtn.disabled = !srcIP;
-    allowBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      historyActionAddToAllow(srcIP);
-    });
+    const notify = switchBox(d.notify, (on) => (on ? 'On' : 'Off'), (on) => { d.notify = on; changed(); });
+    notify.querySelector('input').setAttribute('aria-label', `Notify for ${key}`);
 
-    const ignoreBtn = document.createElement('button');
-    ignoreBtn.type = 'button';
-    ignoreBtn.className = 'btn-quiet btn-sm';
-    ignoreBtn.textContent = 'Add to Ignore';
-    ignoreBtn.disabled = true;
-    ignoreBtn.title = 'Feature flag disabled';
-    ignoreBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      showToast('Add to Ignore is not enabled yet.', false);
-    });
-    wrap.append(unblockBtn, allowBtn, ignoreBtn);
-    td.appendChild(wrap);
-    return td;
-  }
-
-  async function historyActionUnblockIP(ip) {
-    if (!ip) return;
-    try {
-      await request('/cfm-admin/api/v1/firewall/unblock', {
-        method: 'POST',
-        body: JSON.stringify({ ip }),
+    const checks = el('div', { class: 'nt-checks', role: 'group', 'aria-label': `Channels for ${key}` });
+    const listed = [...channels, ...d.channels.filter((id) => !channels.includes(id))];
+    for (const id of listed) {
+      const box = el('input', { type: 'checkbox' });
+      box.checked = d.channels.includes(id);
+      box.addEventListener('change', () => {
+        d.channels = d.channels.filter((x) => x !== id);
+        if (box.checked) d.channels.push(id);
+        changed();
       });
-      showToast(`Unblocked ${ip}.`, true);
-      showTabStatus('history', `Unblocked ${ip}.`);
-      pushRecentAction('unblock ip', ip, true);
+      checks.append(el('label', {}, box, channels.includes(id) ? id : `${id} (no such channel)`));
+    }
+    if (!listed.length) checks.append(el('span', { class: 'muted', text: 'no channel yet' }));
+    else checks.title = 'None ticked: every channel that is on';
+
+    const sev = el('select', { class: 'input', 'aria-label': `From severity for ${key}` });
+    sev.append(el('option', { value: '', text: 'any' }));
+    const sevs = !d.min_severity || SEVERITIES.includes(d.min_severity) ? SEVERITIES : [...SEVERITIES, d.min_severity];
+    for (const s of sevs) sev.append(el('option', { value: s, text: s }));
+    sev.value = d.min_severity || '';
+    sev.addEventListener('change', () => { d.min_severity = sev.value; changed(); });
+
+    const cool = textInput(d.cooldown, 'default');
+    cool.setAttribute('aria-label', `Cooldown for ${key}`);
+    cool.addEventListener('input', () => { d.cooldown = cool.value.trim(); changed(); });
+
+    const del = el('button', { type: 'button', class: 'btn-quiet btn-sm', text: 'Delete', 'aria-label': `Delete the route for ${key}` });
+    del.addEventListener('click', () => {
+      delete state.draft.detectors[key];
+      renderDetectors(); applyErrors(); changed();
+      byId('notifierAddDetectorBtn').focus();
+    });
+
+    body.append(el('tr', {}, el('td', {}, name, nameErr), el('td', {}, notify), cell(`${base}.channels`, checks),
+      cell(`${base}.min_severity`, sev), cell(`${base}.cooldown`, cool), el('td', {}, del)));
+    if (focusKey === key) name.select();
+  }
+  if (!keys.length) body.append(el('tr', {}, el('td', { colspan: '6', class: 'muted', text: 'No route: every alert goes to every channel that is on.' })));
+}
+
+function addDetector() {
+  const key = state.draft.detectors['*'] ? uniqueName('kind/name', Object.keys(state.draft.detectors)) : '*';
+  state.draft.detectors[key] = { notify: true, channels: [], min_severity: '', cooldown: '' };
+  renderDetectors(key); applyErrors(); changed();
+}
+
+// The detector sections and kinds the node has alerted on, as suggestions
+// for a route's key.
+async function loadKindHints() {
+  const dl = byId('notifierDetectorKeys');
+  const kinds = new Set(['*']);
+  try {
+    for (const dim of ['section', 'kind']) {
+      const sum = await request(`/cfm-admin/api/v1/alerts/summary?group_by=${dim}&hours=720&top=200`);
+      for (const g of sum.groups || []) if (g.key?.[dim]) kinds.add(String(g.key[dim]).toLowerCase());
+    }
+  } catch (_) { /* suggestions only */ }
+  dl.replaceChildren(...[...kinds].sort().map((k) => el('option', { value: k })));
+}
+
+// ── templates ──────────────────────────────────────────────────────────────
+const TEMPLATE_INPUTS = [
+  ['notifierSubjectTemplate', 'notifier', 'subject_template'], ['notifierBodyTemplate', 'notifier', 'body_template'],
+  ['notifierDedupeKey', 'dedupe', 'key'], ['notifierDedupeCooldown', 'dedupe', 'cooldown'], ['notifierDefaultCooldown', 'notifier', 'default_cooldown'],
+];
+
+function renderTemplateFields() {
+  for (const [id, root, key] of TEMPLATE_INPUTS) byId(id).value = state.draft[root][key] || '';
+  renderTemplatePreview();
+}
+
+function renderTemplatePreview() {
+  const n = state.draft.notifier;
+  const d = state.draft.dedupe;
+  const part = (label, tpl) => `${label}\n${tpl ? applyTemplate(tpl) : '(empty: the built-in default is used)'}`;
+  byId('notifierTemplatePreview').textContent = [
+    `Sample event: ${Object.entries(SAMPLE_EVENT).map(([k, v]) => `${k}=${v}`).join('  ')}`,
+    part('Subject', n.subject_template), part('Body', n.body_template), part('Dedupe key', d.key),
+  ].join('\n\n');
+}
+
+// ── test ───────────────────────────────────────────────────────────────────
+function renderTestChannels() {
+  const wrap = byId('notifierTestChannels');
+  const ticked = new Set([...wrap.querySelectorAll('input:checked')].map((x) => x.value));
+  wrap.replaceChildren();
+  for (const ch of state.draft.channels) {
+    if (!ch.id) continue;
+    const box = el('input', { type: 'checkbox', value: ch.id });
+    box.checked = ticked.has(ch.id);
+    wrap.append(el('label', {}, box, ch.enabled ? ch.id : `${ch.id} (off)`));
+  }
+  if (!wrap.children.length) wrap.append(el('span', { class: 'muted', text: 'No channel to test.' }));
+}
+
+// runTest sends a test through the named channels and returns the result
+// rows (null when the request itself failed).
+async function runTest(channels) {
+  try {
+    const res = await post(`${API}/test`, testBody(channels, byId('notifierTestSubject').value, byId('notifierTestBody').value));
+    const rows = Array.isArray(res.results) ? res.results : [];
+    const failed = rows.filter((r) => !r.success).length;
+    recent('test', `${channels.join(', ')}: ${rows.length - failed} sent, ${failed} failed`, failed === 0 && rows.length > 0);
+    return rows;
+  } catch (e) {
+    recent('test', e.message, false);
+    showStatus(`The test was not sent: ${e.message}`, true);
+    return null;
+  }
+}
+
+async function runTestFromTab() {
+  const selected = [...document.querySelectorAll('#notifierTestChannels input:checked')].map((x) => x.value);
+  const note = byId('notifierTestNote');
+  if (!selected.length) { note.textContent = 'Tick at least one channel.'; return; }
+  note.textContent = 'sending…';
+  const rows = await runTest(selected);
+  const body = byId('notifierTestResult');
+  body.replaceChildren();
+  byId('notifierTestResultWrap').style.display = rows ? '' : 'none';
+  if (!rows) { note.textContent = 'Not sent.'; return; }
+  for (const r of rows) {
+    body.append(el('tr', {}, el('td', { text: r.channel }), el('td', {}, el('span', { class: r.success ? 'pill ok' : 'pill danger', text: r.success ? 'sent' : (r.status || 'failed') })),
+      el('td', { text: r.latency || '' }), el('td', { text: r.error || '' })));
+  }
+  const missing = selected.filter((id) => !rows.some((r) => String(r.channel).toLowerCase() === id.toLowerCase()));
+  for (const id of missing) body.append(el('tr', {}, el('td', { text: id }), el('td', {}, el('span', { class: 'pill warn', text: 'not tried' })), el('td'), el('td', { text: 'The running notifier has no such channel: save and reload first.' })));
+  const failed = rows.filter((r) => !r.success).length + missing.length;
+  note.textContent = failed ? `${failed} of ${selected.length} not delivered.` : 'Sent.';
+}
+
+// ── save ───────────────────────────────────────────────────────────────────
+function renderDiff(diff) {
+  const box = byId('notifierSaveDiff');
+  box.replaceChildren();
+  const hunks = compactDiff(diff || '');
+  if (!hunks.length) { box.append(el('p', { class: 'muted', text: 'No difference in the file.' })); return; }
+  for (const h of hunks) {
+    box.append(el('div', { class: 'det-diff-head', text: `${h.section ? `[${h.section}]` : 'top of the file'} · line ${h.line}` }));
+    for (const l of h.lines) {
+      const cls = l.kind === '+' ? 'det-diff-line det-diff-add' : l.kind === '-' ? 'det-diff-line det-diff-del' : 'det-diff-line';
+      box.append(el('div', { class: cls }, el('span', { class: 'det-diff-sign', 'aria-hidden': 'true', text: l.kind === ' ' ? '' : l.kind }),
+        el('span', { class: 'det-sr', text: l.kind === '+' ? 'added: ' : l.kind === '-' ? 'removed: ' : '' }), l.text === '' ? ' ' : l.text));
+    }
+  }
+}
+
+async function openSave() {
+  if (state.saving) return;
+  let ok;
+  try { ok = await validate(); } catch (e) { showStatus(`The draft could not be checked: ${e.message}`, true); return; }
+  if (!ok) { jumpToFirstError(); return; }
+  // What is reviewed is what is saved: the draft as it is now.
+  state.reviewed = JSON.stringify({ config: state.draft });
+  let diff;
+  try { diff = (await request(`${API}/preview`, { method: 'POST', body: state.reviewed })).diff; } catch (e) { showStatus(`The changes could not be previewed: ${e.message}`, true); return; }
+  renderDiff(diff);
+  byId('notifierSaveError').textContent = '';
+  setModal('notifierSaveModal', true, 'notifierSaveConfirmBtn');
+}
+
+// The file is saved once the PUT answers: the page takes the reviewed draft
+// as saved then, so a reload that fails afterwards does not leave a saved
+// draft looking unsaved.
+async function save() {
+  if (state.saving) return;
+  state.saving = true;
+  const errBox = byId('notifierSaveError');
+  errBox.textContent = '';
+  const reload = byId('notifierSaveReload').checked;
+  try {
+    try {
+      await request(`${API}/config`, { method: 'PUT', body: state.reviewed });
     } catch (e) {
-      showToast(e.message || `Failed to unblock ${ip}.`, false);
-      showTabStatus('history', e.message || `Failed to unblock ${ip}.`, false);
-      pushRecentAction('unblock ip', e.message || 'failed', false);
-    }
-  }
-
-  function historyActionAddToAllow(ip) {
-    if (!ip) return;
-    const callback = window.CFMNotifierHistoryActions?.addToAllow;
-    if (typeof callback === 'function') {
-      Promise.resolve(callback({ ip }))
-        .then(() => {
-          showToast(`Added ${ip} to allow target.`, true);
-          pushRecentAction('add allow', ip, true);
-        })
-        .catch((e) => {
-          showToast(e?.message || `Failed to add ${ip} to allow target.`, false);
-          pushRecentAction('add allow', e?.message || 'failed', false);
-        });
+      errBox.textContent = `Not saved: ${e.message}`;
+      if (Array.isArray(e.errors)) setErrors(e.errors);
       return;
     }
-    showToast(`No allow API wired. Use: cfm allow ${ip} (or append to cfm.allow).`, true);
-    pushRecentAction('add allow', `${ip} (stub)`, true);
-  }
-
-  function renderHistoryActionCells() {
-    document.querySelectorAll('#notifierHistoryBody tr.clickable').forEach((tr) => {
-      const cursor = tr.dataset.cursor || '';
-      const row = state.historyRows.find((item) => String(item?.cursor || '') === cursor);
-      if (!row) return;
-      const currentCell = tr.querySelector('td[data-history-actions="1"]');
-      const nextCell = renderHistoryActionsCell(row);
-      nextCell.dataset.historyActions = '1';
-      if (currentCell) tr.replaceChild(nextCell, currentCell);
-      else tr.appendChild(nextCell);
-    });
-  }
-
-  function renderHistoryRows() {
-    const body = byId('notifierHistoryBody');
-    if (!body) return;
-    sortHistoryRows();
-    body.replaceChildren();
-    for (const row of state.historyRows) {
-      const tr = historyRowElement(row);
-      body.appendChild(tr);
-      if (row.kind) state.detectorHints.push(row.kind);
-    }
-    const selected = state.historyRows.find((row) => row.cursor === state.historySelectedCursor);
-    showHistoryDetail(selected || null);
-    renderHistorySortHeaders();
-  }
-
-  function showHistoryDetail(row = null) {
-    const panel = byId('notifierHistoryDetail');
-    const meta = byId('notifierHistoryDetailMeta');
-    const text = byId('notifierHistoryRenderedText');
-    const raw = byId('notifierHistoryRawPayload');
-    if (!panel || !meta || !text || !raw) return;
-    if (!row) {
-      state.historySelectedCursor = '';
-      panel.style.display = 'none';
-      meta.replaceChildren();
-      text.textContent = '';
-      raw.textContent = '';
-      updateHistorySelectionStyles();
-      return;
-    }
-    const payload = row.payload || {};
-    const statusText = String(row.status || '').toLowerCase() === 'success' ? 'success' : 'fail';
-    const fields = [
-      ['timestamp', row.time || '-'],
-      ['kind', row.kind || '-'],
-      ['section', payloadField(payload, 'section') || '-'],
-      ['severity', payloadField(payload, 'severity') || '-'],
-      ['channel', row.channel || payloadField(payload, 'channel') || '-'],
-      ['success/fail', statusText],
-      ['error text', row.error || payloadField(payload, 'err', 'error') || '-'],
-      ['src ip', row.srcip || payloadField(payload, 'srcip', 'src_ip') || '-'],
-      ['asn', payloadField(payload, 'asn') || '-'],
-      ['country', payloadField(payload, 'country') || '-'],
-      ['ptr', payloadField(payload, 'ptr') || '-'],
-    ];
-    meta.replaceChildren();
-    fields.forEach(([label, value]) => {
-      const card = document.createElement('div');
-      card.className = 'summary-card';
-      const h = document.createElement('h4');
-      h.textContent = label;
-      const v = document.createElement('div');
-      v.className = 'value';
-      v.textContent = value;
-      card.append(h, v);
-      meta.appendChild(card);
-    });
-    const renderedSubject = payloadField(payload, 'subject');
-    const renderedBody = payloadField(payload, 'body');
-    text.textContent = `Subject\n${renderedSubject || '-'}\n\nBody\n${renderedBody || '-'}`;
-    raw.textContent = JSON.stringify(payload, null, 2);
-    panel.style.display = '';
-    state.historySelectedCursor = row.cursor || '';
-    updateHistorySelectionStyles();
-  }
-
-  function historyRowElement(row) {
-    const tr = document.createElement('tr');
-    tr.className = 'clickable';
-    tr.dataset.cursor = row.cursor || '';
-    tr.innerHTML = historyRowToHTML(row);
-    const actionTd = renderHistoryActionsCell(row);
-    actionTd.dataset.historyActions = '1';
-    tr.appendChild(actionTd);
-    tr.addEventListener('click', () => showHistoryDetail(row));
-    return tr;
-  }
-
-  function prependHistoryRows(rows) {
-    if (!Array.isArray(rows) || rows.length === 0) return 0;
-    let added = 0;
-    for (let i = 0; i < rows.length; i += 1) {
-      const row = rows[i];
-      if (!row?.cursor || state.historyKnownCursors.has(row.cursor)) continue;
-      state.historyKnownCursors.add(row.cursor);
-      state.historyRows.unshift(row);
-      if (row.kind) state.historyKnownKinds.add(String(row.kind).trim());
-      if (row.kind) state.detectorHints.push(row.kind);
-      added += 1;
-    }
-    if (added > 0) renderHistoryRows();
-    return added;
-  }
-
-  function replaceHistoryRows(rows) {
-    state.historyRows = Array.isArray(rows) ? rows : [];
-    state.historyKnownCursors = new Set(state.historyRows.map((row) => String(row?.cursor || '')).filter(Boolean));
-    state.historyRows.forEach((row) => {
-      const kind = String(row?.kind || '').trim();
-      if (kind) state.historyKnownKinds.add(kind);
-    });
-    renderHistoryRows();
-  }
-
-  async function fetchHistory({ poll = false } = {}) {
-    const filters = historyFilters();
-    byId('notifierHistoryLimit').value = String(filters.limit);
-    const filterKey = historyFilterKey(filters);
-    const canPoll = poll
-      && state.historyFilterKey === filterKey
-      && !!state.historyLatestCursor
-      && state.historySortBy === 'time'
-      && state.historySortDir === 'desc';
-    const qs = historyQueryString(filters, canPoll ? state.historyLatestCursor : '');
-    const payload = await request(`/cfm-admin/api/v1/notifier/history?${qs}`);
-    const rows = Array.isArray(payload.rows) ? payload.rows : [];
-    if (canPoll) {
-      const added = prependHistoryRows(rows);
-      if (added > 0) showTabStatus('history', `Added ${added} new row${added === 1 ? '' : 's'}.`);
-    } else {
-      replaceHistoryRows(rows);
-    }
-    if (state.historyRows[0]?.cursor) state.historyLatestCursor = state.historyRows[0].cursor;
-    state.historyFilterKey = filterKey;
-    renderHistoryKindOptions();
-    state.detectorHints = Array.from(new Set(state.detectorHints)); renderDetectorHints();
-  }
-
-  async function pollHistory() {
-    if (state.tab !== 'history' || state.historyPollInFlight) return;
-    if (!state.historyLatestCursor) return fetchHistory({ poll: false });
-    state.historyPollInFlight = true;
-    try {
-      await fetchHistory({ poll: true });
-    } catch (_) {
-      // keep UI quiet during background polls
-    } finally {
-      state.historyPollInFlight = false;
-    }
-  }
-
-  function stopHistoryPolling() {
-    if (state.historyPollTimer) {
-      window.clearInterval(state.historyPollTimer);
-      state.historyPollTimer = null;
-    }
-  }
-
-  function startHistoryPolling() {
-    stopHistoryPolling();
-    fetchHistory({ poll: false }).catch((e) => showStatus(e.message, false));
-    state.historyPollTimer = window.setInterval(() => { pollHistory(); }, state.historyPollMs);
-  }
-
-  function setTab(nextTab) {
-    if (!nextTab || state.tab === nextTab) return;
-    const prevTab = state.tab;
-    state.tab = nextTab;
-    renderTabs();
-    if (prevTab === 'history' && nextTab !== 'history') stopHistoryPolling();
-    if (nextTab === 'history') startHistoryPolling();
-  }
-
-  async function refreshCounters() {
-    const [h1, h24] = await Promise.all([
-      request('/cfm-admin/api/v1/notifier/metrics?window=1h'),
-      request('/cfm-admin/api/v1/notifier/metrics?window=24h'),
-    ]);
-    const counters = {};
-    const add = (channel) => {
-      if (!counters[channel]) counters[channel] = { h1: { attempts: 0, success: 0, fail: 0 }, h24: { attempts: 0, success: 0, fail: 0 }, trend: '' };
-      return counters[channel];
-    };
-    Object.entries(h1.per_channel || {}).forEach(([channel, attempts]) => { add(channel).h1.attempts = Number(attempts || 0); });
-    Object.entries(h24.per_channel || {}).forEach(([channel, attempts]) => { add(channel).h24.attempts = Number(attempts || 0); });
-    const allSeries = Array.isArray(h24.series) ? h24.series : [];
-    const recent = allSeries.slice(-12).map((b) => Number(b.attempts || 0));
-    const spark = toSparkline(recent);
-    Object.keys(counters).forEach((channel) => { counters[channel].trend = spark; });
-
-    const empty = byId('notifierMetricsEmptyState');
-    if (empty) {
-      if ((h1.total_attempts || 0) === 0 && (h24.total_attempts || 0) === 0) {
-        empty.style.display = '';
-        empty.textContent = 'No deliveries in last 1h/24h.';
-      } else if ((h1.total_attempts || 0) === 0) {
-        empty.style.display = '';
-        empty.textContent = 'No deliveries in last 1h.';
-      } else if ((h24.total_attempts || 0) === 0) {
-        empty.style.display = '';
-        empty.textContent = 'No deliveries in last 24h.';
-      } else {
-        empty.style.display = 'none';
-        empty.textContent = '';
+    state.saved = normalizeConfig(JSON.parse(state.reviewed).config);
+    state.draft = normalizeConfig(state.saved);
+    setErrors([]);
+    renderAll();
+    // Then the file as the server wrote it (it trims and lower-cases).
+    await loadConfig().catch(() => {});
+    if (reload) {
+      try { await post(`${API}/reload`); } catch (e) {
+        errBox.textContent = `Saved, but the notifier did not reload: ${e.message}`;
+        recent('save', 'saved, reload failed', false);
+        return;
       }
     }
-    setMetricsMeta({
-      generated_at: h1.generated_at || '',
-      source: h1.source || (h1.cached ? 'cache' : 'live'),
-      window_start: h1.window_start || h1.from || '',
-      window_end: h1.window_end || h1.to || '',
-      total_rows_scanned: h1.total_rows_scanned || 0,
-      degraded: !!(h1.degraded || h24.degraded),
-      warnings: [...(h1.warnings || []), ...(h24.warnings || [])],
-    });
-    renderOverview(counters);
+    setModal('notifierSaveModal', false);
+    recent('save', reload ? 'saved and reloaded' : 'saved', true);
+    showStatus(reload ? 'Saved; the notifier reloaded.' : 'Saved. The notifier runs the previous file until a reload.');
+    await Promise.all([loadRuntime(), loadBackups()]).catch(() => {});
+  } finally {
+    state.saving = false;
   }
+}
 
-  function openDelete(target) {
-    state.pendingDelete = target;
-    byId('notifierDeleteConfirmText').textContent = `Delete ${target.kind} "${target.id}"?`;
-    byId('notifierDeleteConfirmModal').style.display = 'flex';
-  }
+// ── load ───────────────────────────────────────────────────────────────────
+function renderAll() {
+  renderOverview(); renderChannels(); renderDetectors(); renderTemplateFields(); renderTestChannels(); applyErrors(); renderSaveBar();
+}
 
-  function closeDelete() { state.pendingDelete = null; byId('notifierDeleteConfirmModal').style.display = 'none'; }
+async function loadConfig() {
+  const payload = await request(`${API}/config`);
+  state.saved = normalizeConfig(payload.config || payload);
+  state.draft = normalizeConfig(state.saved);
+  state.path = payload.path || '';
+  state.validateSeq++;
+  setErrors([]);
+  renderAll();
+}
 
-  function doDelete() {
-    const p = state.pendingDelete; if (!p) return;
-    if (p.kind === 'channel') {
-      state.draftConfig.channels = (state.draftConfig.channels || []).filter((c) => c.id !== p.id);
-      Object.keys(state.draftConfig.detectors || {}).forEach((k) => {
-        const list = Array.isArray(state.draftConfig.detectors[k].channels) ? state.draftConfig.detectors[k].channels : [];
-        state.draftConfig.detectors[k].channels = list.filter((id) => id !== p.id);
-      });
-      renderChannels(); renderDetectors();
-    } else { delete state.draftConfig.detectors[p.id]; renderDetectors(); }
-    closeDelete(); syncDirty();
-  }
+async function loadAll() {
+  await loadConfig();
+  const rest = await Promise.allSettled([loadRuntime(), loadMetrics(), loadBackups()]);
+  const failed = rest.find((r) => r.status === 'rejected');
+  if (failed) showStatus(`Part of the page could not be loaded: ${failed.reason?.message || failed.reason}`, true);
+}
 
-  function computeSummary() {
-    const c0 = new Set((state.currentConfig.channels || []).map((c) => c.id));
-    const c1 = new Set((state.draftConfig.channels || []).map((c) => c.id));
-    const d0 = new Set(Object.keys(state.currentConfig.detectors || {}));
-    const d1 = new Set(Object.keys(state.draftConfig.detectors || {}));
-    return {
-      channels_added: Array.from(c1).filter((k) => !c0.has(k)), channels_removed: Array.from(c0).filter((k) => !c1.has(k)),
-      detectors_added: Array.from(d1).filter((k) => !d0.has(k)), detectors_removed: Array.from(d0).filter((k) => !d1.has(k)),
-    };
-  }
+function discard() {
+  state.draft = normalizeConfig(state.saved);
+  state.validateSeq++;
+  setErrors([]);
+  renderAll();
+  showStatus('The edits are dropped.');
+}
 
-  // Both calls send the draft as `config`, the key the handlers read. They
-  // once sent it as `draft` first: the server then checked an empty config
-  // (every draft "valid") and the save dialog's diff showed the whole file
-  // being deleted.
-  async function validateDraftServer() {
-    const res = await request('/cfm-admin/api/v1/notifier/validate', { method: 'POST', body: JSON.stringify({ config: state.draftConfig }) });
-    return { ok: !!res.ok, errors: res.errors || [] };
-  }
+function init() {
+  const types = byId('notifierNewChannelType');
+  for (const t of CHANNEL_TYPES) types.append(el('option', { value: t, text: t === 'slack_webhook' ? 'Slack webhook' : t }));
 
-  async function previewDiff() {
-    const res = await request('/cfm-admin/api/v1/notifier/preview', { method: 'POST', body: JSON.stringify({ config: state.draftConfig }) });
-    return res.diff || '(No textual diff)';
-  }
+  byId('notifierTabs').addEventListener('click', (e) => { const t = e.target.closest('button')?.dataset.tab; if (t) setTab(t); });
+  window.addEventListener('hashchange', () => setTab(tabFromHash(location.hash), false));
 
-  function openValidationErrors(errors) {
-    const ul = byId('notifierValidationErrorsList'); ul.replaceChildren();
-    errors.forEach((e) => {
-      const li = document.createElement('li');
-      li.textContent = typeof e === 'string' ? e : `${e.path || 'draft'}: ${e.message || 'invalid'}`;
-      ul.appendChild(li);
-    });
-    byId('notifierValidationErrorsModal').style.display = 'flex';
-  }
+  byId('notifierAddChannelBtn').addEventListener('click', addChannel);
+  byId('notifierAddDetectorBtn').addEventListener('click', addDetector);
+  for (const [id, root, key] of TEMPLATE_INPUTS) byId(id).addEventListener('input', (e) => { state.draft[root][key] = e.target.value; changed(); });
 
-  async function openSaveModal() {
-    const validation = await validateDraftServer();
-    if (!validation.ok) return openValidationErrors(validation.errors);
-    const s = computeSummary();
-    byId('notifierSaveChannelsSummary').textContent = `Channels added: ${s.channels_added.join(', ') || 'none'}\nChannels removed: ${s.channels_removed.join(', ') || 'none'}\nDetectors added: ${s.detectors_added.join(', ') || 'none'}\nDetectors removed: ${s.detectors_removed.join(', ') || 'none'}`;
-    byId('notifierSaveDiffPreview').textContent = 'Loading diff...';
-    if (byId('notifierSaveError')) byId('notifierSaveError').style.display = 'none';
-    byId('notifierSaveModal').style.display = 'flex';
-    byId('notifierSaveDiffPreview').textContent = await previewDiff();
-  }
+  byId('notifierSaveBtn').addEventListener('click', openSave);
+  byId('notifierSaveBarErrors').addEventListener('click', jumpToFirstError);
+  byId('notifierDiscardBtn').addEventListener('click', () => askConfirm('Discard the edits?', `${summary().text} on this page will be dropped.`, 'Discard', discard));
+  byId('notifierSaveConfirmBtn').addEventListener('click', save);
+  byId('notifierSaveCancelBtn').addEventListener('click', () => { if (!state.saving) setModal('notifierSaveModal', false); });
+  byId('notifierConfirmOk').addEventListener('click', () => closeConfirm(true));
+  byId('notifierConfirmCancel').addEventListener('click', () => closeConfirm(false));
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    if (byId('notifierConfirmModal').style.display !== 'none') closeConfirm(false);
+    else if (byId('notifierSaveModal').style.display !== 'none' && !state.saving) setModal('notifierSaveModal', false);
+  });
 
-  // An error is shown inside the save dialog (the page's status line is
-  // behind it). The file is saved once the PUT answers: the page takes the
-  // draft as current then, so a reload that fails afterwards does not leave a
-  // saved draft looking unsaved.
-  async function saveDraft() {
-    const reload_after_save = byId('notifierSaveReload')?.checked !== false;
-    const errBox = byId('notifierSaveError');
-    const fail = (msg) => { if (errBox) { errBox.textContent = msg; errBox.style.display = 'block'; } else showStatus(msg, false); };
-    if (errBox) errBox.style.display = 'none';
+  const reloadFile = () => loadAll().then(() => showStatus(`Read ${state.path || 'notify.conf'} again.`)).catch((e) => showStatus(`The config could not be read: ${e.message}`, true));
+  byId('notifierReloadFromFileBtn').addEventListener('click', () => (isDirty()
+    ? askConfirm('Read the file again?', `${summary().text} on this page will be dropped.`, 'Drop the edits and read', reloadFile) : reloadFile()));
+  byId('notifierReloadBtn').addEventListener('click', async () => {
     try {
-      // The save always takes a backup (the server does, there is no switch).
-      await request('/cfm-admin/api/v1/notifier/config', { method: 'PUT', body: JSON.stringify({ config: state.draftConfig }) });
+      await post(`${API}/reload`);
+      recent('reload notifier', 'done', true);
+      showStatus(isDirty() ? 'The notifier reloaded the saved file (the edits on this page are not saved).' : 'The notifier reloaded.');
     } catch (e) {
-      fail(`Not saved: ${e.message}`);
-      return;
+      recent('reload notifier', e.message, false);
+      showStatus(`The notifier did not reload: ${e.message}`, true);
     }
-    state.currentConfig = normalizeConfig(state.draftConfig);
-    syncDirty();
-    if (reload_after_save) {
-      try {
-        await request('/cfm-admin/api/v1/notifier/reload', { method: 'POST', body: '{}' });
-      } catch (e) {
-        fail(`Saved, but the notifier did not reload: ${e.message}`);
-        pushRecentAction('save config', 'saved, reload failed', false);
-        return;
-      }
-    }
-    byId('notifierSaveModal').style.display = 'none';
-    showTabStatus('overview', reload_after_save ? 'Saved config and reloaded notifier.' : 'Saved config. The notifier still runs the previous one until a reload.');
-    pushRecentAction('save config', reload_after_save ? 'saved + reload requested' : 'saved', true);
-    if (reload_after_save) await refreshRuntimeStatus();
-    await refreshCounters();
-  }
+    loadRuntime().catch(() => {});
+  });
 
-  async function loadConfig() {
-    const payload = await request('/cfm-admin/api/v1/notifier/config');
-    const cfg = normalizeConfig(payload.config || payload);
-    state.currentConfig = cfg; state.draftConfig = normalizeConfig(cfg); state.path = payload.path || '';
-    renderChannels(); renderDetectors(); renderTemplateFields(); renderTestChannels(); syncDirty();
-    renderOverview();
-    setToggleResultChip();
-    showStatus(`Loaded config from ${state.path || 'default path'}.`);
-    await refreshCounters();
-  }
+  byId('notifierEnabled').addEventListener('change', (e) => {
+    const target = e.target.checked;
+    if (target) { setEnabled(true); return; }
+    // Until confirmed, the switch shows what is saved.
+    e.target.checked = true;
+    askConfirm('Switch the notifier off?', 'No alert is sent by mail or Slack while it is off. Alerts are still recorded on the Alerts page. This is saved and applied now.', 'Switch off', () => setEnabled(false));
+  });
+  byId('notifierRefreshMetrics').addEventListener('click', () => Promise.all([loadMetrics(), loadRuntime()]).catch((e) => showStatus(`The counters could not be read: ${e.message}`, true)));
+  byId('notifierTruncateBtn').addEventListener('click', truncateLog);
+  byId('notifierRunTestBtn').addEventListener('click', runTestFromTab);
 
-  async function refreshRuntimeStatus() {
-    const status = await request('/cfm-admin/api/v1/notifier/status');
-    state.runtime = {
-      loaded_at: status.loaded_at || null,
-      reloaded_at: status.reloaded_at || null,
-      config_path: status.config_path || '',
-      config_hash: status.config_hash || '',
-      last_load_ok: status.last_load_ok !== false,
-      last_load_error: status.last_load_error || '',
-      last_reload_error: status.last_reload_error || '',
-      retention: status.retention || { max_entries: 0, max_age: '' },
-      usage: status.usage || { entries: 0, approx_size_bytes: 0, oldest: '', newest: '' },
-    };
-    renderOverview();
-  }
+  window.addEventListener('beforeunload', (e) => { if (isDirty()) { e.preventDefault(); e.returnValue = ''; } });
+  setInterval(renderMetricsMeta, 15000);
 
-  function discardDraft() {
-    state.draftConfig = normalizeConfig(state.currentConfig);
-    renderChannels(); renderDetectors(); renderTemplateFields(); syncDirty();
-    setToggleResultChip();
-    showTabStatus('overview', 'Draft discarded.');
-  }
+  setTab(tabFromHash(location.hash), false);
+  renderRecent();
+  loadAll().catch((e) => showStatus(`The notifier config could not be loaded: ${e.message}`, true));
+  loadKindHints();
+}
 
-  async function restoreBackup() {
-    const id = String(byId('notifierRestoreBackupId')?.value || '').trim();
-    if (!id) {
-      showTabStatus('history', 'Backup id is required.', false);
-      return;
-    }
-    await request('/cfm-admin/api/v1/notifier/backups/restore', { method: 'POST', body: JSON.stringify({ id }) });
-    showTabStatus('history', `Backup restored: ${id}`);
-    pushRecentAction('restore backup', id, true);
-    await loadConfig();
-    await refreshRuntimeStatus();
-    await fetchHistory();
-  }
-
-  async function truncateHistory() {
-    const confirmation = String(byId('notifierHistoryTruncateConfirm')?.value || '').trim().toUpperCase();
-    if (confirmation !== 'TRUNCATE') {
-      showTabStatus('history', 'Type TRUNCATE to confirm history truncation.', false);
-      return;
-    }
-    const res = await request('/cfm-admin/api/v1/notifier/history/truncate', {
-      method: 'POST',
-      body: JSON.stringify({ confirmation }),
-    });
-    const deleted = Number(res.deleted_count || 0);
-    showToast(`History truncated. Deleted ${deleted} row${deleted === 1 ? '' : 's'}.`, true);
-    showTabStatus('history', `History truncated (${deleted} deleted).`);
-    pushRecentAction('truncate history', `${deleted} deleted`, true);
-    if (byId('notifierHistoryTruncateConfirm')) byId('notifierHistoryTruncateConfirm').value = '';
-    await refreshRuntimeStatus();
-    await fetchHistory({ poll: false });
-  }
-
-  function openUnsavedLeave(fn) { state.pendingLeave = fn; byId('notifierUnsavedLeaveModal').style.display = 'flex'; }
-  function closeUnsavedLeave() { state.pendingLeave = null; byId('notifierUnsavedLeaveModal').style.display = 'none'; }
-  function runPendingLeave() { const fn = state.pendingLeave; closeUnsavedLeave(); if (typeof fn === 'function') fn(); }
-  function openDisableConfirm() { byId('notifierDisableConfirmModal').style.display = 'flex'; }
-  function closeDisableConfirm() { byId('notifierDisableConfirmModal').style.display = 'none'; }
-
-  async function applyNotifierEnabled(targetEnabled) {
-    const currentEnabled = state.draftConfig.notifier.enabled !== false;
-    if (currentEnabled === targetEnabled) {
-      renderOverview();
-      showStatus(targetEnabled ? 'Notifier is already enabled.' : 'Notifier is already disabled.');
-      return;
-    }
-    state.draftConfig.notifier.enabled = targetEnabled;
-    syncDirty();
-    renderOverview();
-    setToggleResultChip('pending save', 'warn');
-    try {
-      await request('/cfm-admin/api/v1/notifier/save', {
-        method: 'POST',
-        body: JSON.stringify({ draft: state.draftConfig, options: { create_backup: true, reload_after_save: true } }),
-      });
-      state.currentConfig = normalizeConfig(state.draftConfig);
-      syncDirty();
-      setToggleResultChip('saved to file');
-      await refreshRuntimeStatus();
-      if (state.runtime.last_reload_error) {
-        setToggleResultChip('reload failed', 'danger');
-        showStatus(`Saved config but reload failed: ${state.runtime.last_reload_error}`, false);
-        pushRecentAction('save config', `reload failed: ${state.runtime.last_reload_error}`, false);
-        return;
-      }
-      setToggleResultChip('reload applied');
-      showStatus('Saved config and applied notifier reload.');
-      pushRecentAction('save config', 'saved + reload applied', true);
-      await refreshCounters();
-    } catch (err) {
-      setToggleResultChip('reload failed', 'danger');
-      showStatus(err.message || 'Failed to apply notifier enabled state.', false);
-      pushRecentAction('save config', err.message || 'Failed to apply notifier enabled state.', false);
-    }
-  }
-
-  function bindTemplateInputs() {
-    [['notifierSubjectTemplate', 'subject_template', 'notifier'], ['notifierBodyTemplate', 'body_template', 'notifier'], ['notifierDedupeKey', 'key', 'dedupe'], ['notifierDedupeCooldown', 'cooldown', 'dedupe'], ['notifierDefaultCooldown', 'default_cooldown', 'notifier']].forEach(([id, key, root]) => {
-      byId(id)?.addEventListener('input', (e) => { state.draftConfig[root][key] = String(e.target.value || ''); syncDirty(); renderTemplatePreview(); });
-    });
-  }
-
-  function cell(child) { const td = document.createElement('td'); td.appendChild(child); return td; }
-
-  function init() {
-    document.querySelectorAll('.notifier-tab-btn').forEach((btn) => btn.addEventListener('click', () => { setTab(btn.dataset.tab); }));
-    byId('notifierAddChannelBtn')?.addEventListener('click', addChannel);
-    byId('notifierAddDetectorBtn')?.addEventListener('click', addDetector);
-    byId('notifierSaveDraftBtn')?.addEventListener('click', () => openSaveModal().catch((e) => showStatus(e.message, false)));
-    byId('notifierSaveConfirmBtn')?.addEventListener('click', () => saveDraft().catch((e) => showStatus(e.message, false)));
-    byId('notifierSaveCancelBtn')?.addEventListener('click', () => { byId('notifierSaveModal').style.display = 'none'; });
-    byId('notifierValidationErrorsCloseBtn')?.addEventListener('click', () => { byId('notifierValidationErrorsModal').style.display = 'none'; });
-
-    byId('notifierDiscardBtn')?.addEventListener('click', () => (state.isDirty ? openUnsavedLeave(discardDraft) : discardDraft()));
-    byId('notifierReloadFromFileBtn')?.addEventListener('click', () => (state.isDirty ? openUnsavedLeave(() => loadConfig().catch((e) => showStatus(e.message, false))) : loadConfig().catch((e) => showStatus(e.message, false))));
-    byId('notifierReloadBtn')?.addEventListener('click', () => request('/cfm-admin/api/v1/notifier/reload', { method: 'POST', body: '{}' }).then(async () => {
-      await refreshRuntimeStatus();
-      showTabStatus('overview', 'Notifier reloaded successfully.');
-      pushRecentAction('reload notifier', 'success', true);
-    }).catch((e) => {
-      showTabStatus('overview', e.message, false);
-      pushRecentAction('reload notifier', e.message, false);
-    }));
-
-    byId('notifierDeleteConfirmCancelBtn')?.addEventListener('click', closeDelete);
-    byId('notifierDeleteConfirmBtn')?.addEventListener('click', doDelete);
-    byId('notifierUnsavedLeaveCancelBtn')?.addEventListener('click', closeUnsavedLeave);
-    byId('notifierUnsavedLeaveDiscardBtn')?.addEventListener('click', runPendingLeave);
-
-    byId('notifierRunTestBtn')?.addEventListener('click', () => {
-      const selected = Array.from(document.querySelectorAll('#notifierTestChannels input[type="checkbox"]:checked')).map((x) => x.value);
-      if (!selected.length) return showTabStatus('test', 'Select at least one channel for test.', false);
-      runChannelTest(selected);
-    });
-    byId('notifierHistoryRefreshBtn')?.addEventListener('click', () => fetchHistory({ poll: false }).catch((e) => showStatus(e.message, false)));
-    byId('notifierHistoryKindSelect')?.addEventListener('change', () => {
-      if (byId('notifierHistoryKindCustom')) byId('notifierHistoryKindCustom').value = '';
-      fetchHistory({ poll: false }).catch((e) => showStatus(e.message, false));
-    });
-    byId('notifierHistoryKindCustom')?.addEventListener('change', () => {
-      const custom = String(byId('notifierHistoryKindCustom')?.value || '').trim();
-      const select = byId('notifierHistoryKindSelect');
-      if (select) select.value = state.historyKnownKinds.has(custom) ? custom : '';
-      fetchHistory({ poll: false }).catch((e) => showStatus(e.message, false));
-    });
-    byId('notifierHistoryClearFiltersBtn')?.addEventListener('click', clearHistoryFilters);
-    byId('notifierOverviewRefreshMetrics')?.addEventListener('click', () => refreshCounters().catch((e) => showStatus(e.message, false)));
-    byId('notifierOverviewToggleEnabled')?.addEventListener('click', () => {
-      const currentEnabled = state.draftConfig.notifier.enabled !== false;
-      if (currentEnabled) {
-        openDisableConfirm();
-        return;
-      }
-      applyNotifierEnabled(true).catch((e) => showStatus(e.message, false));
-    });
-    byId('notifierDisableConfirmCancelBtn')?.addEventListener('click', closeDisableConfirm);
-    byId('notifierDisableConfirmBtn')?.addEventListener('click', () => {
-      closeDisableConfirm();
-      applyNotifierEnabled(false).catch((e) => showStatus(e.message, false));
-    });
-    byId('notifierRestoreBackupBtn')?.addEventListener('click', () => restoreBackup().catch((e) => {
-      showTabStatus('history', e.message, false);
-      pushRecentAction('restore backup', e.message, false);
-    }));
-    byId('notifierHistoryTruncateBtn')?.addEventListener('click', () => truncateHistory().catch((e) => {
-      showToast(e.message || 'Failed to truncate history.', false);
-      showTabStatus('history', e.message || 'Failed to truncate history.', false);
-      pushRecentAction('truncate history', e.message || 'failed', false);
-    }));
-    byId('notifierHistoryDetailClose')?.addEventListener('click', () => showHistoryDetail(null));
-    document.querySelectorAll('.notifier-history-sort').forEach((btn) => {
-      btn.addEventListener('click', () => onHistorySortClick(btn.dataset.sortKey || ''));
-    });
-
-    bindTemplateInputs(); renderTabs(); renderDetectorHints(); renderRecentActions(); renderHistorySortHeaders();
-    state.metricsUpdatedTimer = window.setInterval(() => setMetricsMeta(), 1000);
-    loadConfig()
-      .then(() => refreshRuntimeStatus())
-      .catch((err) => showStatus(err.message || 'Failed to load config.', false));
-    if (state.tab === 'history') startHistoryPolling();
-  }
-
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true }); else init();
-})();
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
+else init();
