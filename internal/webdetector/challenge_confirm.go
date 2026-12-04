@@ -80,6 +80,10 @@ import (
 //   CHALLENGE_V2_CONFIRM_ASK      1 (default) | 0: the automatic confirm by
 //                                 the would_ask rule on any vhost, under
 //                                 attack or not (challenge_confirm_ask.go).
+//   CHALLENGE_V2_ASK_KEY          1 (default) | 0: a key-only solve asked too.
+//   CHALLENGE_V2_ASK_RESOLVE      1 (default) | 0: re_solve asks as a member.
+//   CHALLENGE_V2_ASK_CLK_SKIP     1 (default) | 0: no ask where the asks are
+//                                 clicked (ask_clk, ask_skip=clk).
 //
 // The confirm is shown only where a challenge is served. An operator's
 // `cfm webtop attack on <vhost>` arms one when none covers the vhost, for the

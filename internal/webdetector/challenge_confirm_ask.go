@@ -50,9 +50,9 @@ import (
 // which step asked is on the confirm=would_ask line before it.
 //
 // HONEST LIMITS. It is a speed bump for the farm, not a wall: every input it
-// reads is the client's own report. A farm that sends one key event (a
-// key-only solve is read, would_ask_in=key, never asked), a pointer or
-// touch count, or X-CFM-Click with the token on the re-post gets past it;
+// reads is the client's own report. A farm that sends a pointer or touch
+// count (one key event is asked since 2026-12-04, CHALLENGE_V2_ASK_KEY), or
+// X-CFM-Click with the token on the re-post gets past it;
 // the click readings (v2_clk) and would_ask_in=key are there to see it when
 // it does. A crawler is exempt only verified, and only where the
 // under-attack step would exempt it (not under a vhost lockdown or a rung
@@ -72,6 +72,67 @@ var confirmAskOn atomic.Bool
 // reload).
 func ConfigureChallengeV2ConfirmAsk(on bool) { confirmAskOn.Store(on) }
 
+// The three widenings armed after the 2026-12-04 24 h read (progress
+// journal, 2026-12-04 evening; master plan C2, C6, C7), each with its own
+// kill switch (the package flags start off; the detectors config applies the
+// defaults, on, every reload):
+//
+//   - C2, CHALLENGE_V2_ASK_KEY: a KEY-ONLY solve (would_ask_in=key: key
+//     events, no pointer or touch) is asked like a no-input one. 395 of the
+//     402 key-only would_ask lines in 24 h carried the c28caa00 farm
+//     fingerprint (388 on earth), the read the 2026-11-28/29 decision asked
+//     for. A keyboard user passes with Enter on the button (the page sends it
+//     as the click).
+//   - C7, CHALLENGE_V2_ASK_RESOLVE: re_solve is a would_ask member (rendered
+//     always; it asks only with this on): the third clearance of a client on
+//     the vhost within 10 minutes (wouldAskReSolve). In 24 h: 1 GR client
+//     (polis-hammam) and the non-farm bots re-solving armosshop.gr and
+//     program.bet-prognostika.com. People without cookies pay a click
+//     (accepted by the operator, 2026-12-04).
+//   - C6, CHALLENGE_V2_ASK_CLK_SKIP: no ask on a vhost whose recent asks are
+//     clicked (askClkSkip: at least askClkMinN settled asks, askClkSkipPct %
+//     clicked); the solve clears with ask_skip=clk on its corpus readings.
+//     In 24 h every farm vhost read 0 % (who-is 0/226, 365home 0/52,
+//     expertnews 0/59) and the farm clicked 16 of ~7 200 asks (0.2 %); the
+//     vhosts over 20 % were people's (www.mathematica.gr 2 of 5), none yet
+//     at askClkMinN. The case it is for is e-nautilia.gr on 2026-12-03:
+//     3 612 Greek readers asked in four hours, 42 % clicked. It corrects
+//     itself: a skipped solve is not an ask, so once the window
+//     holds fewer than askClkMinN settled asks the vhost is asked again.
+//     HONEST LIMIT: a farm whose clients click raises the share for its
+//     non-clickers too (1 clicker per 4 asks crosses 20 %); a farm that
+//     clicks passes the ask anyway, and v2_clk is the reading for it.
+var (
+	askKeyOn     atomic.Bool
+	askResolveOn atomic.Bool
+	askClkSkipOn atomic.Bool
+)
+
+// ConfigureChallengeV2AskRules applies CHALLENGE_V2_ASK_KEY,
+// CHALLENGE_V2_ASK_RESOLVE and CHALLENGE_V2_ASK_CLK_SKIP (every reload).
+func ConfigureChallengeV2AskRules(key, resolve, clkSkip bool) {
+	askKeyOn.Store(key)
+	askResolveOn.Store(resolve)
+	askClkSkipOn.Store(clkSkip)
+}
+
+// askMembersQualify reports whether the would_ask members ask: any member
+// but re_solve, or re_solve with CHALLENGE_V2_ASK_RESOLVE on.
+func askMembersQualify(wouldAsk string) bool {
+	for _, m := range strings.Split(wouldAsk, "+") {
+		switch m {
+		case "":
+		case wouldAskReSolveMember:
+			if askResolveOn.Load() {
+				return true
+			}
+		default:
+			return true
+		}
+	}
+	return false
+}
+
 // askCtxQualifies reports whether an ask_ctx makes the vhost suspect: auto,
 // farm or join (orph and dc never).
 func askCtxQualifies(ctx string) bool {
@@ -85,14 +146,16 @@ func askCtxQualifies(ctx string) bool {
 }
 
 // confirmAskRequired reports whether the would_ask rule asks this solve:
-// armed, a would_ask line with a member, a qualifying ask_ctx, not a
-// key-only reading. would_ask is written only on a passing web solve with
+// armed, a would_ask line with a member that asks (askMembersQualify), a
+// qualifying ask_ctx, and a key-only reading only with CHALLENGE_V2_ASK_KEY
+// on. The ask_clk skip (C6) is the caller's: it reads the vhost's ledger.
+// would_ask is written only on a passing web solve with
 // no pointer or touch input that is not waived or confirmed
 // (observeWouldAsk), so those are never asked; a crawler is exempt only
 // verified (confirmGoodBot, at the caller).
 func confirmAskRequired(s ChallengeSolve) bool {
 	return confirmAskOn.Load() && s.Scope == "web" && s.V2Confirm == "" &&
-		s.WouldAsk != "" && !s.WouldAskKeyOnly && askCtxQualifies(s.AskCtx)
+		askMembersQualify(s.WouldAsk) && (!s.WouldAskKeyOnly || askKeyOn.Load()) && askCtxQualifies(s.AskCtx)
 }
 
 // confirmAsked remembers the (ip, host, PoW) of each would_ask ask that

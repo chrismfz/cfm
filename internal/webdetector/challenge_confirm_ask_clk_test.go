@@ -11,7 +11,7 @@ func TestAskClkShare(t *testing.T) {
 	askClicks.reset()
 	t.Cleanup(askClicks.reset)
 	t0 := time.Now()
-	if s := askClkSuffix("h.gr", t0); s != "" {
+	if s, skip := askClkSuffix("h.gr", t0); s != "" || skip {
 		t.Fatalf("empty: %q", s)
 	}
 	// 30 asks; 9 clicked (30 %).
@@ -27,7 +27,7 @@ func TestAskClkShare(t *testing.T) {
 		t.Fatalf("early: %d settled", n)
 	}
 	now := t0.Add(confirmTokenTTL + time.Second)
-	if s := askClkSuffix("h.gr", now); s != " ask_clk=30/30 would_skip_clk=1" {
+	if s, skip := askClkSuffix("h.gr", now); s != " ask_clk=30/30 would_skip_clk=1" || !skip {
 		t.Fatalf("settled: %q", s)
 	}
 	// A click on a vhost with no ask for the client counts nothing.
@@ -49,8 +49,8 @@ func TestAskClkFarmShapeNoSkip(t *testing.T) {
 		askClicks.noteAsk("farm.gr", fmt.Sprintf("198.51.100.%d", i), t0)
 	}
 	askClicks.noteClick("farm.gr", "198.51.100.3", t0)
-	s := askClkSuffix("farm.gr", t0.Add(10*time.Minute))
-	if s != " ask_clk=2/40" || strings.Contains(s, "would_skip") {
+	s, skip := askClkSuffix("farm.gr", t0.Add(10*time.Minute))
+	if s != " ask_clk=2/40" || strings.Contains(s, "would_skip") || skip {
 		t.Fatalf("farm: %q", s)
 	}
 }

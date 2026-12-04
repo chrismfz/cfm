@@ -1249,7 +1249,10 @@ everyone.
       population of Greek phones (3 206 e-nautilia.gr readers asked in four
       hours); a policy on it needs a narrower scope (desktop claims, or
       named vhosts) or it asks a site's whole mobile audience.
-- [ ] **C2 — Ask key-only solves under the would_ask rule.** In doubt, ask
+- [x] **C2 — Ask key-only solves under the would_ask rule.** ARMED
+      2026-12-04 (`CHALLENGE_V2_ASK_KEY`, default on): in the 24 h read 395
+      of 402 `would_ask_in=key` lines were `c28caa00` (progress journal,
+      2026-12-04 evening). In doubt, ask
       for the click again: a keyboard user passes with Enter on the button
       (the page sends it as the click). Needs the read the 2026-11-28/29
       decision asks for ("Key-only stays a shadow until a normal-traffic read
@@ -1269,15 +1272,22 @@ everyone.
       across vhosts and nodes. Next: the cfm-web signal type (a low weight;
       one miss is a reader who left), then a read of who leaves asks
       unclicked on many vhosts before anything reads the score.
-- [ ] **C6 — Stop asking where the asks are clicked** (operator, 2026-12-03
-      night). Shadow first: `ask_clk=` / `would_skip_clk=1` on the
+- [x] **C6 — Stop asking where the asks are clicked** (operator, 2026-12-03
+      night). ARMED 2026-12-04 (`CHALLENGE_V2_ASK_CLK_SKIP`, default on; the
+      shadow bar, 20 settled asks and 20 % clicked; the cleared solve reads
+      `ask_skip=clk`): every farm vhost read 0 %, the farm clicked 0.2 %. The
+      care below stands as an honest limit; weighing the clickers' networks
+      or `v2_clk` is for the day a farm clicks. Shadow first: `ask_clk=` / `would_skip_clk=1` on the
       `confirm=would_ask` line (built). Arm a skip only after the 12 h and
       24 h reads show where the threshold falls between people's vhosts
       and the farm's. Care: under an armed skip a farm's clicking clients
       buy its non-clickers a pass (one in four clicking crosses 20 %), so
       the rule must weigh more than the raw share (the clickers' networks,
       `v2_clk`).
-- [ ] **C7 — `re_solve` as a would_ask member** (operator, 2026-12-04):
+- [x] **C7 — `re_solve` as a would_ask member** (operator, 2026-12-04).
+      ARMED 2026-12-04 (`CHALLENGE_V2_ASK_RESOLVE`, default on; `re_solve >= 2`,
+      on IPv6 the same address only): 1 GR client in 24 h, and non-farm bots
+      re-solving armosshop.gr. Was:
       the third clearance of a client on a vhost in 10 minutes (it threw
       the cookie away). Shadow first (`re_solve=` on the solve and
       would_ask confirm lines, built); arm after a read of its cost,

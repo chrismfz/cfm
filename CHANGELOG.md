@@ -21,6 +21,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Changed
+- **ChallengeV2: the would_ask ask widened three ways, after the 24 h read.**
+  Each has its own kill switch in `[webdetector]` (default `1`; none acts
+  with `CHALLENGE_V2_CONFIRM_ASK = 0`).
+  - `CHALLENGE_V2_ASK_KEY`: a solve whose only input is key events is asked
+    like a no-input one. 395 of 402 in a day were the c28caa00 farm; a
+    keyboard user passes with Enter on the button.
+  - `CHALLENGE_V2_ASK_RESOLVE`: `re_solve` is a would_ask member: the third
+    clearance of a client on a vhost within 10 minutes (it threw the cookie
+    away; on IPv6 only the same address counts).
+  - `CHALLENGE_V2_ASK_CLK_SKIP`: no ask on a vhost whose recent asks are
+    clicked (20 or more settled asks in 30 minutes, 20 % or more clicked); the
+    solve clears and its line carries `ask_skip=clk`. The farm clicked 0.2 %
+    of its asks; a busy site's readers about 40 %.
 - **cfm-admin Settings: the page follows the Detectors, Alerts and Notifier
   pages.** It now says who is signed in, whether the authenticator app (TOTP)
   is on and how many recovery codes are left, read from the server instead of

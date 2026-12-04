@@ -218,16 +218,30 @@ func (l *askClkLedger) reset() {
 	l.mu.Unlock()
 }
 
-// askClkSuffix renders " ask_clk=<pct>/<n>[ would_skip_clk=1]" for the
-// vhost, "" with no settled ask yet.
-func askClkSuffix(host string, now time.Time) string {
-	pct, n := askClicks.share(host, now)
-	if n == 0 {
+// askSkipClk is the ask_skip= value of a solve the ask_clk skip cleared.
+const askSkipClk = "clk"
+
+// AskSkipSuffix renders " ask_skip=clk ask_clk=<pct>/<n> would_skip_clk=1"
+// on a solve the C6 skip cleared, "" otherwise.
+func (s ChallengeSolve) AskSkipSuffix() string {
+	if s.AskSkip == "" {
 		return ""
 	}
+	return " ask_skip=" + s.AskSkip
+}
+
+// askClkSuffix renders " ask_clk=<pct>/<n>[ would_skip_clk=1]" for the
+// vhost, "" with no settled ask yet, and reports whether the share is at the
+// skip (whatever CHALLENGE_V2_ASK_CLK_SKIP says: the caller arms it).
+func askClkSuffix(host string, now time.Time) (string, bool) {
+	pct, n := askClicks.share(host, now)
+	if n == 0 {
+		return "", false
+	}
 	out := " ask_clk=" + strconv.Itoa(pct) + "/" + strconv.Itoa(n)
-	if n >= askClkMinN && pct >= askClkSkipPct {
+	skip := n >= askClkMinN && pct >= askClkSkipPct
+	if skip {
 		out += " would_skip_clk=1"
 	}
-	return out
+	return out, skip
 }

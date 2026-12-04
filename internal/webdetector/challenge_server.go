@@ -753,9 +753,13 @@ type ChallengeSolve struct {
 	ReSolve     int
 	ReSolveSame int
 	ReSolveV6   bool
-	// AskClk is the ask_clk shadow rendered on a would_ask confirm line
+	// AskClk is the ask_clk reading rendered on a would_ask confirm line
 	// (challenge_confirm_ask_clk.go): " ask_clk=<pct>/<n>[ would_skip_clk=1]".
 	AskClk string
+	// AskSkip: the would_ask rule would have asked, and the ask_clk skip
+	// (C6, CHALLENGE_V2_ASK_CLK_SKIP) let the solve clear instead:
+	// "clk" + AskClk, rendered last on the corpus readings as ask_skip=.
+	AskSkip string
 	// askEchoed: the click of a would_ask ask whose asked solve the
 	// withheld stream already carried (confirmAskEchoed); the per-solve
 	// folds (challenge score, Signal L) skip it. Never rendered.
@@ -1464,9 +1468,18 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			// (challenge_confirm_ask.go; CHALLENGE_V2_CONFIRM_ASK, default
 			// on): it reads the would_ask line just computed. The click's
 			// re-post passes through the confirmOK case above.
-			if confirmAskRequired(solve) && !confirmGoodBot(r.Context(), solve) {
+			// C6 (CHALLENGE_V2_ASK_CLK_SKIP): no ask on a vhost whose
+			// recent asks are clicked; the solve clears, ask_skip=clk.
+			askRequired := confirmAskRequired(solve)
+			askClk, askClkAtSkip := "", false
+			if askRequired {
+				askClk, askClkAtSkip = askClkSuffix(host, time.Now())
+			}
+			if askRequired && askClkAtSkip && askClkSkipOn.Load() {
+				solve.AskSkip = askSkipClk + askClk
+			} else if askRequired && !confirmGoodBot(r.Context(), solve) {
 				solve.ConfirmByAsk = true
-				solve.AskClk = askClkSuffix(host, time.Now()) // shadow
+				solve.AskClk = askClk
 				askClicks.noteAskWith(host, ipStr, solve.AskCtx, solve.WouldAsk, time.Now())
 				logging.LogfCHALLENGES("%s", solve.ConfirmLine())
 				recordConfirmAsked(solve)

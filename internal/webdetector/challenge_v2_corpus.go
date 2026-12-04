@@ -316,7 +316,8 @@ func (s *ChallengeSolve) observeCorpus(sig *humanitySignals, passed bool, now ti
 // each only when known, then the consistency readings (ConsistencySuffix),
 // the pixel readings (PixelSuffix), the shadow score (ShadowScoreSuffix),
 // the resources reading (res=, challenge_v2_resources.go) and re_solve=
-// (challenge_v2_resolve.go), last;
+// (challenge_v2_resolve.go), then ask_skip= (a solve the ask_clk skip
+// cleared, challenge_confirm_ask_clk.go), last;
 // "" for an unscored solve (HumanityScored false), like every humanity field.
 func (s ChallengeSolve) CorpusSuffix() string {
 	if !s.HumanityScored {
@@ -333,5 +334,5 @@ func (s ChallengeSolve) CorpusSuffix() string {
 			out += " dev_nets=" + strconv.Itoa(s.DevNets)
 		}
 	}
-	return out + s.ConsistencySuffix() + s.PixelSuffix() + s.ShadowScoreSuffix() + s.ResourcesSuffix() + s.ReSolveSuffix()
+	return out + s.ConsistencySuffix() + s.PixelSuffix() + s.ShadowScoreSuffix() + s.ResourcesSuffix() + s.ReSolveSuffix() + s.AskSkipSuffix()
 }
