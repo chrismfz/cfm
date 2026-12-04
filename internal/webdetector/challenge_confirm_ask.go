@@ -51,8 +51,8 @@ import (
 //
 // HONEST LIMITS. It is a speed bump for the farm, not a wall: every input it
 // reads is the client's own report. A farm that sends a pointer or touch
-// count (one key event is asked since 2026-12-04, CHALLENGE_V2_ASK_KEY), or
-// X-CFM-Click with the token on the re-post gets past it;
+// count (one key event is asked since 2026-12-04, CHALLENGE_V2_ASK_KEY, and a
+// key-only re-post then needs the click header), or X-CFM-Click with the token on the re-post gets past it;
 // the click readings (v2_clk) and would_ask_in=key are there to see it when
 // it does. A crawler is exempt only verified, and only where the
 // under-attack step would exempt it (not under a vhost lockdown or a rung
@@ -99,9 +99,15 @@ func ConfigureChallengeV2ConfirmAsk(on bool) { confirmAskOn.Store(on) }
 //     3 612 Greek readers asked in four hours, 42 % clicked. It corrects
 //     itself: a skipped solve is not an ask, so once the window
 //     holds fewer than askClkMinN settled asks the vhost is asked again.
-//     HONEST LIMIT: a farm whose clients click raises the share for its
-//     non-clickers too (1 clicker per 4 asks crosses 20 %); a farm that
-//     clicks passes the ask anyway, and v2_clk is the reading for it.
+//     The clicks must also come from askClkMinNets networks (/24, /48).
+//     HONEST LIMITS: a farm whose clients click from 5 networks raises the
+//     share for its non-clickers too (1 clicker per 4 asks crosses 20 %); a
+//     farm that clicks passes the ask anyway, and v2_clk is the reading for
+//     it. A skipped vhost records no ask, so its share drains and it is
+//     asked again in bursts (about one token life in every window) while
+//     people keep clicking; the skip lowers the asks there, it does not end
+//     them. The skipped solve's history row carries no marker; its log line
+//     does (ask_skip=clk).
 var (
 	askKeyOn     atomic.Bool
 	askResolveOn atomic.Bool

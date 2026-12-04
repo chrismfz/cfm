@@ -46,6 +46,10 @@ const (
 	askClkWindow     = 30 * time.Minute
 	askClkMinN       = 20
 	askClkSkipPct    = 20
+	// askClkMinNets: the skip (C6) also needs the clicks to come from at
+	// least this many networks (refJoinNet: /24, /48), so a farm cannot buy
+	// it with a few clicks from one pool (master plan C6's care).
+	askClkMinNets = 5
 	askClkMaxPerHost = 2048
 	askClkMaxTotal   = 50000
 )
@@ -178,6 +182,24 @@ func (l *askClkLedger) share(host string, now time.Time) (pct, n int) {
 	return c * 100 / n, n
 }
 
+// clickNets counts the distinct networks (refJoinNet) of the settled,
+// clicked asks of host in the window.
+func (l *askClkLedger) clickNets(host string, now time.Time) int {
+	host = normalizeHost(host)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	nets := map[string]struct{}{}
+	for _, e := range l.hosts[host] {
+		if age := now.Sub(e.at); age < confirmTokenTTL || age >= askClkWindow || !e.clicked {
+			continue
+		}
+		if n := refJoinNet(e.ip); n != "" {
+			nets[n] = struct{}{}
+		}
+	}
+	return len(nets)
+}
+
 func (l *askClkLedger) sweepHostLocked(host string, m map[string]askClkEntry, now time.Time) {
 	for k, e := range m {
 		if now.Sub(e.at) >= askClkWindow {
@@ -232,14 +254,16 @@ func (s ChallengeSolve) AskSkipSuffix() string {
 
 // askClkSuffix renders " ask_clk=<pct>/<n>[ would_skip_clk=1]" for the
 // vhost, "" with no settled ask yet, and reports whether the share is at the
-// skip (whatever CHALLENGE_V2_ASK_CLK_SKIP says: the caller arms it).
+// skip (whatever CHALLENGE_V2_ASK_CLK_SKIP says: the caller arms it): at
+// least askClkMinN settled asks, askClkSkipPct % clicked, and the clicks from
+// at least askClkMinNets networks.
 func askClkSuffix(host string, now time.Time) (string, bool) {
 	pct, n := askClicks.share(host, now)
 	if n == 0 {
 		return "", false
 	}
 	out := " ask_clk=" + strconv.Itoa(pct) + "/" + strconv.Itoa(n)
-	skip := n >= askClkMinN && pct >= askClkSkipPct
+	skip := n >= askClkMinN && pct >= askClkSkipPct && askClicks.clickNets(host, now) >= askClkMinNets
 	if skip {
 		out += " would_skip_clk=1"
 	}

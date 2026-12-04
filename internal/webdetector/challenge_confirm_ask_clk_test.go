@@ -14,9 +14,9 @@ func TestAskClkShare(t *testing.T) {
 	if s, skip := askClkSuffix("h.gr", t0); s != "" || skip {
 		t.Fatalf("empty: %q", s)
 	}
-	// 30 asks; 9 clicked (30 %).
+	// 30 asks; 9 clicked (30 %), each from its own /24.
 	for i := 0; i < 30; i++ {
-		ip := fmt.Sprintf("203.0.113.%d", i)
+		ip := fmt.Sprintf("203.0.%d.7", i)
 		askClicks.noteAsk("h.gr", ip, t0)
 		if i < 9 {
 			askClicks.noteClick("h.gr", ip, t0.Add(time.Minute))
@@ -29,6 +29,17 @@ func TestAskClkShare(t *testing.T) {
 	now := t0.Add(confirmTokenTTL + time.Second)
 	if s, skip := askClkSuffix("h.gr", now); s != " ask_clk=30/30 would_skip_clk=1" || !skip {
 		t.Fatalf("settled: %q", s)
+	}
+	// The same share from one /24 is not enough for the skip (C6).
+	for i := 0; i < 30; i++ {
+		ip := fmt.Sprintf("198.18.0.%d", i)
+		askClicks.noteAsk("pool.gr", ip, t0)
+		if i < 9 {
+			askClicks.noteClick("pool.gr", ip, t0.Add(time.Minute))
+		}
+	}
+	if s, skip := askClkSuffix("pool.gr", now); s != " ask_clk=30/30" || skip {
+		t.Fatalf("one network: %q skip=%v", s, skip)
 	}
 	// A click on a vhost with no ask for the client counts nothing.
 	askClicks.noteClick("other.gr", "203.0.113.1", now)

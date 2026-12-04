@@ -187,6 +187,58 @@ func TestUniqIPExemptCount(t *testing.T) {
 		if m.UniqueIPs != want {
 			t.Errorf("exempt=%v: UniqueIPs = %d, want %d", on, m.UniqueIPs, want)
 		}
+		// P3 shadow: the bot ratio without the exempt crawlers' requests.
+		// 351 of the 392 requests carry a bot UA, all from exempt clients.
+		if m.BotRatio < 0.85 {
+			t.Errorf("exempt=%v: BotRatio = %.2f, want the crawlers' share", on, m.BotRatio)
+		}
+		if on && m.BotRatioNC != 0 {
+			t.Errorf("exempt on: BotRatioNC = %.2f, want 0 (every bot request is exempt)", m.BotRatioNC)
+		}
+		if !on && m.BotRatioNC != m.BotRatio {
+			t.Errorf("exempt off: BotRatioNC = %.2f, want BotRatio %.2f", m.BotRatioNC, m.BotRatio)
+		}
+	}
+}
+
+func TestBotRatioNoExempt(t *testing.T) {
+	for _, c := range []struct {
+		bot, tot, eb, er int
+		want             float64
+	}{
+		{0, 0, 0, 0, 0},
+		{50, 100, 0, 0, 0.5},
+		{50, 100, 50, 50, 0},
+		{60, 100, 40, 50, 0.4}, // 20 bot of the 50 left
+		{10, 100, 0, 100, 0},   // nothing left
+		{30, 40, 0, 20, 1},     // clamped to the requests left
+	} {
+		if got := botRatioNoExempt(c.bot, c.tot, c.eb, c.er); got != c.want {
+			t.Errorf("%+v: %v, want %v", c, got, c.want)
+		}
+	}
+}
+
+// The long window keeps the max of BotRatioNC and scores with it as the bot
+// ratio: a vhost whose bot share is all exempt crawlers scores lower.
+func TestLongWindowScoreNC(t *testing.T) {
+	lw := NewLongWindow(10*time.Minute, time.Minute, NewScorer())
+	m := MiniMetrics{RPSTotal: 5, UniqueIPs: 200, BotRatio: 0.95, BotRatioNC: 0.05, UADiversity: 0.1, PathDiversity: 0.2}
+	lw.Tick(time.Now(), map[string]MiniMetrics{"crawl.gr": m})
+	sums := lw.SumAll()
+	row, ok := lw.OneFromCache(sums, "crawl.gr")
+	if !ok {
+		t.Fatal("no row")
+	}
+	if row.BotRatioNC != 0.05 || row.BotRatio != 0.95 {
+		t.Fatalf("bot %.2f nc %.2f", row.BotRatio, row.BotRatioNC)
+	}
+	if !(row.ScoreNC < row.Score) {
+		t.Fatalf("score_nc %.2f not below score %.2f", row.ScoreNC, row.Score)
+	}
+	one, _ := lw.One("crawl.gr")
+	if one.ScoreNC != row.ScoreNC || one.BotRatioNC != row.BotRatioNC {
+		t.Fatalf("One %+v vs OneFromCache %+v", one, row)
 	}
 }
 

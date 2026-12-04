@@ -134,6 +134,11 @@ All lines are in `cfm.challenges.log` under `[challenge][vhost]`, gated on
 - `would_skip`: P2.
 - `rearm_gap`, `streak`, `would_hold`: P4's backoff, where the hold doubles
   per re-arm within 60 minutes of the last lift, capped at 4 h.
+- `score_nc`, `bot_nc` (2026-12-04): the score half of P3. The arming
+  row's bot ratio with the requests of the clients the uniqIP count already
+  leaves out (bypass list, verified good bot, exclude file) left out too, and
+  the score with that bot ratio. A `score_on` arm whose `score_nc` falls under
+  the arm threshold was armed by exempt crawlers (the Meta crawler case).
 - The vhost's short-window readings, as on `signal=vhost_profile`, including
   four new fields:
   - `ips_botua=<bot>/<all>`: addresses that sent a bot UA (P3), with a `+`
@@ -193,7 +198,8 @@ off too, so no arm stays open in the ledger.
 - These are the arms that used to vanish without an `auto_off`.
 
 **`signal=vhost_profile` (`cfm.abuse_shadow.log`):** also gets `ips_botua`,
-`clients`, `oneshot` and `contra`. An UNARMED vhost with `contra` other than `-` is a
+`clients`, `oneshot` and `contra`, and (2026-12-04) `bot_nc` / `score_nc`
+right after `bot`. An UNARMED vhost with `contra` other than `-` is a
 vhost P1 would have armed.
 
 **Limits of the ledger:**
@@ -212,7 +218,7 @@ vhost P1 would have armed.
 | **P2** | A `score_on` arm (the score alone) stops arming; the score stays a reading | `would_skip=score_only` | 1 week: how many `score_only` arms had `would_lift reason=humans` or a low `solve_share` against those that caught a farm |
 | **P1** | A crowd that contradicts itself arms, also below 150 addresses: one behaviour tell (`oneshot` ≥ 60 % of 50+ clients, or `noasset` ≥ 70 % of 20+) and one concentration tell (`ua_top` ≥ 40 %, `net_top` ≥ 25 %, or one ASN ≥ 50 % with datacenter ≥ 50 %), with 60+ non-bot clients (an IPv6 /64 is one) and the vhost serving its own assets (static ≥ 10 %) | `contra=` on vhost_profile and auto_on_ctx | 2 weeks: `contra` on unarmed vhosts (farms caught early: deli-sweet, charakidas), `contra=-` on armed vhosts that solve like people (the arms it would have spared). The bars are provisional (12-03, 5-minute buckets) and are re-read from these lines first |
 | **P4** | Lift: early when cooled or when people solve; a longer hold on re-arm (25 → 50 → 100 min, max 4 h) | `would_lift`, `would_hold` | 1 week: the `would_lift` arms' later re-arms (did an early lift let the farm back?) |
-| **P3** | The uniqIP count leaves self-declared bot UAs out | `ips_botua` | With P2: the arms where uniq minus bot addresses falls under 150. Also feed the score's bot ratio with the exempt crawlers left out (the score half of P3) |
+| **P3** | The uniqIP count leaves self-declared bot UAs out | `ips_botua`; the score half: `bot_nc` / `score_nc` on vhost_profile and auto_on_ctx (2026-12-04) | With P2: the arms where uniq minus bot addresses falls under 150, and the `score_on` arms whose `score_nc` is under the threshold (armed by exempt crawlers) |
 | **P5** | (a) the www / apex counted together (see below); (b) a restart re-hydrates open arms instead of losing them; (c) the arm scoped to the contradicting cohort (the UA, the /24, the ASN) instead of the whole vhost, narrowing only | `auto_lost` counts the losses; P5c needs its own design after P1's read | P1's read: does the contradiction sit in one cohort the challenge could be narrowed to? |
 
 P5a: today `www.X` and `X` are tracked as separate arms. Only the lockdown

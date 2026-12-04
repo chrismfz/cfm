@@ -31,9 +31,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
     clearance of a client on a vhost within 10 minutes (it threw the cookie
     away; on IPv6 only the same address counts).
   - `CHALLENGE_V2_ASK_CLK_SKIP`: no ask on a vhost whose recent asks are
-    clicked (20 or more settled asks in 30 minutes, 20 % or more clicked); the
-    solve clears and its line carries `ask_skip=clk`. The farm clicked 0.2 %
-    of its asks; a busy site's readers about 40 %.
+    clicked (20 or more settled asks, 20 % or more clicked, the clicks from at
+    least 5 networks); the solve clears and its line carries `ask_skip=clk`.
+    The farm clicked 0.2 % of its asks; a busy site's readers about 40 %.
+  - Under `CHALLENGE_V2_ASK_KEY` a key-only re-post of an asked solve needs
+    the button's click (the page sends it, Enter included).
+- **Automatic vhost challenge: the score with the exempt crawlers left out
+  (shadow).** `signal=vhost_profile` and `action=auto_on_ctx` carry `bot_nc`
+  and `score_nc`: the bot ratio without the requests of the clients the
+  uniqIP count already leaves out (bypass list, verified good bot, exclude
+  file), and the score with it. Nothing reads them yet; they show which
+  score arms the Meta crawler caused (`docs/vhost-auto-arm.md` P3).
 - **cfm-admin Settings: the page follows the Detectors, Alerts and Notifier
   pages.** It now says who is signed in, whether the authenticator app (TOTP)
   is on and how many recovery codes are left, read from the server instead of

@@ -1406,7 +1406,11 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// never asked (confirmGoodBot).
 		if v2On {
 			switch {
-			case confirmOK && confirmInput(hsSig, r.Header.Get(clickHeader) == "1"):
+			// Under CHALLENGE_V2_ASK_KEY (C2) a key-only re-post must carry
+			// the button's click (the page always sends it, Enter included):
+			// otherwise the same key event the ask already saw would pass it.
+			case confirmOK && confirmInput(hsSig, r.Header.Get(clickHeader) == "1") &&
+				!(askKeyOn.Load() && r.Header.Get(clickHeader) != "1" && confirmKeyOnly(hsSig)):
 				solve.V2Confirm = confirmClicked
 				// A would_ask ask already reached the evidence readers on
 				// the withheld stream; the click's solve must not fold the

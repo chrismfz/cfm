@@ -128,7 +128,7 @@ func TestVerify_AskClkSkipClears(t *testing.T) {
 	// 30 settled asks, 12 clicked (40 %).
 	t0 := now.Add(-(confirmTokenTTL + time.Minute))
 	for i := 0; i < 30; i++ {
-		ip := "198.51.100." + strconv.Itoa(i)
+		ip := "198.51." + strconv.Itoa(i) + ".7"
 		askClicks.noteAsk(host, ip, t0)
 		if i < 12 {
 			askClicks.noteClick(host, ip, t0.Add(time.Second))
@@ -406,5 +406,54 @@ func TestConfirmAskEchoedKeyedOnThePoW(t *testing.T) {
 	SubscribeChallengeWithheldEvents(func(ChallengeSolve) {})
 	if !publishChallengeWithheldEvent(s) || publishChallengeWithheldEvent(s) {
 		t.Fatal("delivered once, then the hourly dedup")
+	}
+}
+
+// C2: a key-only solve is asked, and its re-post must carry the button's
+// click: the same key event the ask already saw does not pass it.
+func TestVerify_AskKeyOnlyNeedsTheClick(t *testing.T) {
+	base, capt := startVerifyServer(t)
+	setSolveEnricher(t, func(ip string) enrich.Result {
+		return enrich.Result{Country: "Greece", CountryISO: "GR", ASN: 6799, ASNName: "OTEnet S.A."}
+	})
+	resetResourcesForTest()
+	t.Cleanup(resetResourcesForTest)
+	ResetSolverFarmMarks()
+	ResetDCFracShadowMarks()
+	askClicks.reset()
+	t.Cleanup(askClicks.reset)
+	const ip, host = "203.0.113.140", "key.example.gr"
+	now := time.Now()
+	for _, c := range []string{"a", "b", "c"} {
+		refJoinHosts.note(host, c, now)
+	}
+	ConfigureChallengeV2ConfirmAsk(true)
+	ConfigureChallengeV2AskRules(true, false, false)
+	t.Cleanup(func() { ConfigureChallengeV2ConfirmAsk(false); ConfigureChallengeV2AskRules(false, false, false) })
+	body := `{"v":1,"wd":false,"ptr":0,"tch":0,"key":1,"mv":0,"hc":8,"dm":32,"ow":1440,"oh":900}`
+
+	post := verifyPoster(t, base, ip, host, confirmUA, time.Now().UTC())
+	resp := post(body, nil)
+	tok := resp.Header.Get(confirmHeader)
+	if resp.StatusCode != http.StatusForbidden || tok == "" {
+		t.Fatalf("key-only under ASK_KEY: status=%d token=%q, want 403 + a token", resp.StatusCode, tok)
+	}
+	// The token and the same key event, no click: asked again, same token.
+	if resp := post(body, map[string]string{confirmHeader: tok}); resp.StatusCode != http.StatusForbidden || resp.Header.Get(confirmHeader) != tok {
+		t.Fatalf("key-only re-post without the click: %d", resp.StatusCode)
+	}
+	if solved, _ := capt.counts(); solved != 0 {
+		t.Fatal("a key-only re-post without the click cleared")
+	}
+	// The click passes.
+	if resp := post(body, map[string]string{confirmHeader: tok, clickHeader: "1"}); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("click: status %d, want 303", resp.StatusCode)
+	}
+
+	// ASK_KEY off: the key-only solve is not asked (as before C2).
+	ConfigureChallengeV2AskRules(false, false, false)
+	post = verifyPoster(t, base, "203.0.113.141", host, confirmUA, time.Now().UTC())
+	if resp := post(body, nil); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("ASK_KEY off: status %d, want 303", resp.StatusCode)
 	}
 }
