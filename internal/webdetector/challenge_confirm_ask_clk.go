@@ -1,6 +1,7 @@
 package webdetector
 
 import (
+	"net/netip"
 	"strconv"
 	"sync"
 	"time"
@@ -50,8 +51,10 @@ const (
 	askClkMinN    = 20
 	askClkSkipPct = 20
 	// askClkMinNets: the skip (C6) also needs the clicks to come from at
-	// least this many networks (refJoinNet: /24, /48), so a farm cannot buy
-	// it with a few clicks from one pool (master plan C6's care).
+	// least this many wide networks (askClkNet: IPv4 /16, IPv6 /32), so a
+	// farm cannot buy it with a few clicks from one pool, nor with a
+	// residential pool's one address per /24 or a tunnel broker's /48s
+	// (master plan C6's care).
 	askClkMinNets    = 5
 	askClkMaxPerHost = 2048
 	askClkMaxTotal   = 50000
@@ -185,7 +188,26 @@ func (l *askClkLedger) share(host string, now time.Time) (pct, n int) {
 	return c * 100 / n, n
 }
 
-// clickNets counts the distinct networks (refJoinNet) of the settled,
+// askClkNet is the network a click counts for (askClkMinNets): IPv4 /16,
+// IPv6 /32, "" for an unparsable address.
+func askClkNet(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ""
+	}
+	a = a.Unmap()
+	bits := 16
+	if a.Is6() {
+		bits = 32
+	}
+	p, err := a.Prefix(bits)
+	if err != nil {
+		return ""
+	}
+	return p.String()
+}
+
+// clickNets counts the distinct networks (askClkNet) of the settled,
 // clicked asks of host in the window.
 func (l *askClkLedger) clickNets(host string, now time.Time) int {
 	host = normalizeHost(host)
@@ -196,7 +218,7 @@ func (l *askClkLedger) clickNets(host string, now time.Time) int {
 		if age := now.Sub(e.at); age < confirmTokenTTL || age >= askClkWindow || !e.clicked {
 			continue
 		}
-		if n := refJoinNet(e.ip); n != "" {
+		if n := askClkNet(e.ip); n != "" {
 			nets[n] = struct{}{}
 		}
 	}

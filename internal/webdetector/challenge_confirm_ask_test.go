@@ -130,7 +130,7 @@ func TestVerify_AskClkSkipClears(t *testing.T) {
 	// 30 settled asks, 12 clicked (40 %).
 	t0 := now.Add(-(confirmTokenTTL + time.Minute))
 	for i := 0; i < 30; i++ {
-		ip := "198.51." + strconv.Itoa(i) + ".7"
+		ip := strconv.Itoa(11+i) + ".51.100.7"
 		askClicks.noteAsk(host, ip, t0)
 		if i < 12 {
 			askClicks.noteClick(host, ip, t0.Add(time.Second))

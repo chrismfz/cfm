@@ -1886,7 +1886,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       `challenge_confirm_ask_clk.go`): on a `confirm=would_ask`
       line, right after `confirm=would_ask`, the clicked share of the
       vhost's would_ask asks of the last 30 minutes (one per client,
-      `firewall.CountKey`; an ask counts once its confirm token expired), and the skip flag at 20 % or more of at least 20, the clicks from 5+ networks (/24, /48).
+      `firewall.CountKey`; an ask counts once its confirm token expired), and the skip flag at 20 % or more of at least 20, the clicks from 5+ networks (IPv4 /16, IPv6 /32).
       Why: the first armed hours had e-nautilia.gr's readers clicking 42 %
       of 3 612 asks and the farm's desktop solves elsewhere 3 of ~590; the
       click separates people from the farm with no fingerprint and no

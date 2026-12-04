@@ -1275,7 +1275,7 @@ everyone.
 - [x] **C6 — Stop asking where the asks are clicked** (operator, 2026-12-03
       night). ARMED 2026-12-04 (`CHALLENGE_V2_ASK_CLK_SKIP`, default on; the
       shadow bar, 20 settled asks and 20 % clicked, plus clicks from 5+
-      networks; the cleared solve reads `ask_skip=clk`): every farm vhost read 0 %, the farm clicked 0.2 %. The
+      networks, IPv4 /16 or IPv6 /32; the cleared solve reads `ask_skip=clk`): every farm vhost read 0 %, the farm clicked 0.2 %. The
       care below stands as an honest limit; weighing the clickers' networks
       or `v2_clk` is for the day a farm clicks. Shadow first: `ask_clk=` / `would_skip_clk=1` on the
       `confirm=would_ask` line (built). Arm a skip only after the 12 h and

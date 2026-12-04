@@ -135,10 +135,9 @@ type armOpenInfo struct {
 	gap       time.Duration // since the host's last lift; 0 = none within armRearmWindow
 	streak    int           // re-arms in a row, each within armRearmWindow of the last lift
 	wouldHold time.Duration // hold doubled per streak step, capped at armWouldHoldMax
-	// P3 shadow: the arming row's score and bot ratio with the exempt
-	// crawlers' requests left out (SuspiciousRow.ScoreNC / BotRatioNC),
-	// written as score_nc= / bot_nc= on auto_on_ctx.
-	scoreNC, botNC float64
+	// P3 shadow: the arming row's exempt= / bot_nc= / score_nc=
+	// (vhostProfileNC), written on auto_on_ctx.
+	nc string
 }
 
 // open books an arm. A host already open (an Engine that lost its state and
@@ -542,11 +541,11 @@ func armHostOK(host string) bool {
 // ledger takes only its own lock) and returns the history payload.
 func (e *Engine) armOpened(host, trigger string, row SuspiciousRow, hold time.Duration, now time.Time) (armOpenInfo, map[string]interface{}) {
 	if !armHostOK(host) {
-		info := armOpenInfo{wouldHold: hold, scoreNC: row.ScoreNC, botNC: row.BotRatioNC}
+		info := armOpenInfo{wouldHold: hold, nc: vhostProfileNC(row)}
 		return info, e.armOnPayload(trigger, info, hold)
 	}
 	info := vhostArms.openArm(host, trigger, row, hold, e.armEngineID(), now)
-	info.scoreNC, info.botNC = row.ScoreNC, row.BotRatioNC
+	info.nc = vhostProfileNC(row)
 	return info, e.armOnPayload(trigger, info, hold)
 }
 
@@ -568,8 +567,8 @@ func (e *Engine) logArmContext(host, trigger string, info armOpenInfo, now time.
 	ctx := strings.TrimPrefix(fields, " ")
 	vhostArms.setCtx(host, ctx)
 	if e.cfg.ChallengeLog {
-		logging.LogfCHALLENGES("[challenge][vhost] action=auto_on_ctx host=%s trigger=%s would_skip=%s rearm_gap=%s streak=%d would_hold=%s score_nc=%.2f bot_nc=%.2f %s",
-			host, trigger, skip, gap, info.streak, armMinutes(info.wouldHold), info.scoreNC, info.botNC, ctx)
+		logging.LogfCHALLENGES("[challenge][vhost] action=auto_on_ctx host=%s trigger=%s would_skip=%s rearm_gap=%s streak=%d would_hold=%s%s %s",
+			host, trigger, skip, gap, info.streak, armMinutes(info.wouldHold), info.nc, ctx)
 	}
 }
 

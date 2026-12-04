@@ -14,9 +14,9 @@ func TestAskClkShare(t *testing.T) {
 	if s, skip := askClkSuffix("h.gr", t0); s != "" || skip {
 		t.Fatalf("empty: %q", s)
 	}
-	// 30 asks; 9 clicked (30 %), each from its own /24.
+	// 30 asks; 9 clicked (30 %), each from its own /16.
 	for i := 0; i < 30; i++ {
-		ip := fmt.Sprintf("203.0.%d.7", i)
+		ip := fmt.Sprintf("%d.0.113.7", 11+i)
 		askClicks.noteAsk("h.gr", ip, t0)
 		if i < 9 {
 			askClicks.noteClick("h.gr", ip, t0.Add(time.Minute))
@@ -30,7 +30,7 @@ func TestAskClkShare(t *testing.T) {
 	if s, skip := askClkSuffix("h.gr", now); s != " ask_clk=30/30 would_skip_clk=1" || !skip {
 		t.Fatalf("settled: %q", s)
 	}
-	// The same share from one /24 is not enough for the skip (C6).
+	// The same share from one /16 is not enough for the skip (C6).
 	for i := 0; i < 30; i++ {
 		ip := fmt.Sprintf("198.18.0.%d", i)
 		askClicks.noteAsk("pool.gr", ip, t0)

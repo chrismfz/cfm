@@ -1820,6 +1820,7 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	// Before the engine lock: the matcher reads the bridge's own caches.
 	exempt := rec.IP != "" && e.cfg.ChallengeSuspiciousUniqIPExempt &&
 		e.nginxBridge.vhostChallengeExemptClient(rec.IP, host, rec.UA, rec.Bypass, time.Now())
+	exemptBotUA := exempt && isBotUA(rec.UA) // P3 shadow, outside the lock
 
 	t := tsToTime(rec.TS)
 	e.mu.Lock()
@@ -1929,7 +1930,7 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 			}
 			b.ipsExempt[rec.IP]++
 			b.exemptReq++
-			if isBotUA(rec.UA) {
+			if exemptBotUA {
 				b.exemptBot++
 			}
 		}
@@ -2718,6 +2719,7 @@ func (e *Engine) snapshotMiniLocked(now time.Time) map[string]MiniMetrics {
 			m.BotRatio = float64(botHits) / float64(tot)
 		}
 		m.BotRatioNC = botRatioNoExempt(botHits, tot, exemptBot, exemptReq)
+		m.ExemptFrac = float64(exemptReq) / float64(tot)
 
 		// Path diversity
 		uniquePaths := len(pathsUnion)

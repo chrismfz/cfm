@@ -2,6 +2,7 @@ package webdetector
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -198,6 +199,10 @@ func TestUniqIPExemptCount(t *testing.T) {
 		if !on && m.BotRatioNC != m.BotRatio {
 			t.Errorf("exempt off: BotRatioNC = %.2f, want BotRatio %.2f", m.BotRatioNC, m.BotRatio)
 		}
+		// 352 of 392 requests are exempt clients' (googlebot, Applebot x300 + the Mac UA, bingbot x50).
+		if wantFrac := map[bool]float64{true: 352.0 / 392, false: 0}[on]; m.ExemptFrac != wantFrac {
+			t.Errorf("exempt=%v: ExemptFrac = %.3f, want %.3f", on, m.ExemptFrac, wantFrac)
+		}
 	}
 }
 
@@ -219,26 +224,50 @@ func TestBotRatioNoExempt(t *testing.T) {
 	}
 }
 
-// The long window keeps the max of BotRatioNC and scores with it as the bot
-// ratio: a vhost whose bot share is all exempt crawlers scores lower.
+// The long window pools the non-exempt requests over its horizon and scores
+// with their bot share as the bot ratio (P3 shadow): a vhost whose bot share
+// is all exempt crawlers scores lower; too few non-exempt requests read "-".
 func TestLongWindowScoreNC(t *testing.T) {
 	lw := NewLongWindow(10*time.Minute, time.Minute, NewScorer())
-	m := MiniMetrics{RPSTotal: 5, UniqueIPs: 200, BotRatio: 0.95, BotRatioNC: 0.05, UADiversity: 0.1, PathDiversity: 0.2}
-	lw.Tick(time.Now(), map[string]MiniMetrics{"crawl.gr": m})
+	now := time.Now()
+	// 5 rps over a minute = 300 requests, 80 % exempt, the 60 left 5 % bot.
+	m := MiniMetrics{RPSTotal: 5, UniqueIPs: 200, BotRatio: 0.95, BotRatioNC: 0.05, ExemptFrac: 0.8, UADiversity: 0.1, PathDiversity: 0.2}
+	lw.Tick(now, map[string]MiniMetrics{"crawl.gr": m})
+	// A vhost with almost nothing left once the exempt clients are out.
+	cdn := m
+	cdn.ExemptFrac = 0.99
+	cdn.BotRatioNC = 1
+	lw.Tick(now, map[string]MiniMetrics{"cdn.gr": cdn})
 	sums := lw.SumAll()
 	row, ok := lw.OneFromCache(sums, "crawl.gr")
-	if !ok {
-		t.Fatal("no row")
+	if !ok || !row.NCKnown {
+		t.Fatalf("row %+v", row)
 	}
-	if row.BotRatioNC != 0.05 || row.BotRatio != 0.95 {
-		t.Fatalf("bot %.2f nc %.2f", row.BotRatio, row.BotRatioNC)
+	if row.BotRatioNC < 0.049 || row.BotRatioNC > 0.051 || row.BotRatio != 0.95 || row.ExemptFrac < 0.79 || row.ExemptFrac > 0.81 {
+		t.Fatalf("bot %.2f nc %.3f exempt %.3f", row.BotRatio, row.BotRatioNC, row.ExemptFrac)
 	}
 	if !(row.ScoreNC < row.Score) {
 		t.Fatalf("score_nc %.2f not below score %.2f", row.ScoreNC, row.Score)
 	}
 	one, _ := lw.One("crawl.gr")
-	if one.ScoreNC != row.ScoreNC || one.BotRatioNC != row.BotRatioNC {
+	if one.ScoreNC != row.ScoreNC || one.BotRatioNC != row.BotRatioNC || !one.NCKnown {
 		t.Fatalf("One %+v vs OneFromCache %+v", one, row)
+	}
+	var top SuspiciousRow
+	for _, r := range lw.SuspiciousTop(0, 0) {
+		if r.Host == "crawl.gr" {
+			top = r
+		}
+	}
+	if top.ScoreNC != row.ScoreNC || !top.NCKnown {
+		t.Fatalf("SuspiciousTop %+v vs OneFromCache %+v", top, row)
+	}
+	c, _ := lw.OneFromCache(sums, "cdn.gr")
+	if c.NCKnown || c.ScoreNC != 0 || !strings.Contains(vhostProfileNC(c), " exempt=99 bot_nc=- score_nc=-") {
+		t.Fatalf("cdn: %+v %q", c, vhostProfileNC(c))
+	}
+	if got := vhostProfileNC(row); got != " exempt=80 bot_nc=0.05 score_nc="+strconv.FormatFloat(row.ScoreNC, 'f', 2, 64) {
+		t.Fatalf("render %q", got)
 	}
 }
 
@@ -262,5 +291,8 @@ func TestUniqIPExemptInjectObserved(t *testing.T) {
 	e.mu.Unlock()
 	if m.UniqueIPs != 1 {
 		t.Errorf("UniqueIPs = %d, want 1 (the human; Apple stays exempt through its WAF hit)", m.UniqueIPs)
+	} // P3 shadow: the injected exempt request counts as exempt too (2 of 4).
+	if m.ExemptFrac != 0.5 {
+		t.Errorf("ExemptFrac = %.2f, want 0.50", m.ExemptFrac)
 	}
 }

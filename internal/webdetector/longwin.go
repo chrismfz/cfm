@@ -37,6 +37,9 @@ type MiniMetrics struct {
 	// vhost challenge cannot reach (the uniqIP exemption: bypass list,
 	// verified good bot, exclude file) left out (botRatioNoExempt).
 	BotRatioNC float64
+	// ExemptFrac (P3 shadow): the share of the window's requests from those
+	// exempt clients.
+	ExemptFrac float64
 }
 
 // SuspiciousRow is the scored long-window output for CLI / API.
@@ -58,12 +61,21 @@ type SuspiciousRow struct {
         UADiversity   float64 `json:"ua_diversity"`
         PostRatio     float64 `json:"post_ratio"`
 
-	// BotRatioNC / ScoreNC (P3 shadow, docs/vhost-auto-arm.md): the bot
-	// ratio with the exempt crawlers' requests left out, and the score with
-	// that bot ratio (everything else as in Score). Read by nothing that
-	// decides: bot_nc= / score_nc= on vhost_profile and auto_on_ctx.
+	// P3 shadow (docs/vhost-auto-arm.md), read by nothing that decides:
+	// ExemptFrac, the share of the horizon's requests from the clients the
+	// uniqIP count leaves out (bypass list, verified good bot, exclude file);
+	// BotRatioNC, the bot-UA share of the other requests (pooled over the
+	// horizon); ScoreNC, the score with BotRatioNC as its bot ratio and
+	// everything else as in Score, so it isolates the bot term only (an
+	// exempt crawler's rate, paths and errors stay in it; ExemptFrac says
+	// how much of the traffic they are). NCKnown is false when the
+	// non-exempt requests are under ncMinReq: the readings are then "-".
+	// Rendered as exempt= / bot_nc= / score_nc= on vhost_profile and
+	// auto_on_ctx, and in this row's JSON (/webdet/suspicious, long-top).
+	ExemptFrac float64 `json:"exempt_frac"`
 	BotRatioNC float64 `json:"bot_ratio_nc"`
 	ScoreNC    float64 `json:"score_nc"`
+	NCKnown    bool    `json:"nc_known"`
 
 	// SolverFarm is true while challenge_solver_farm currently sees a
 	// distributed solver farm on this vhost. Stamped by the API handlers, not
@@ -128,7 +140,9 @@ type bucket struct {
         PathDivMax       float64
         UADivMax         float64
         PostRatioMax     float64
-	BotRatioNCMax    float64
+	// P3 shadow: the non-exempt requests and their bot-UA requests, summed
+	// like Tot (BotRatioNC and ExemptFrac pooled over the horizon).
+	ReqNC, BotNC float64
 }
 
 
@@ -237,8 +251,9 @@ for host, m := range snap {
     if m.BotRatio > b.BotRatioMax {
         b.BotRatioMax = m.BotRatio
     }
-    if m.BotRatioNC > b.BotRatioNCMax {
-        b.BotRatioNCMax = m.BotRatioNC
+    if nc := m.RPSTotal * sec * (1 - m.ExemptFrac); nc > 0 {
+        b.ReqNC += nc
+        b.BotNC += m.BotRatioNC * nc
     }
     if m.PathDiversity > b.PathDivMax {
         b.PathDivMax = m.PathDiversity
@@ -302,9 +317,8 @@ func (lw *LongWindow) SumAll() map[string]bucket {
                         if b.BotRatioMax > agg.BotRatioMax {
                                 agg.BotRatioMax = b.BotRatioMax
                         }
-                        if b.BotRatioNCMax > agg.BotRatioNCMax {
-                                agg.BotRatioNCMax = b.BotRatioNCMax
-                        }
+                        agg.ReqNC += b.ReqNC
+                        agg.BotNC += b.BotNC
                         if b.PathDivMax > agg.PathDivMax {
                                 agg.PathDivMax = b.PathDivMax
                         }
@@ -389,9 +403,7 @@ sig := 	Signals{
 }
 		res := lw.scorer.Score(sig)
 		if res.Score >= minScore {
-			rows = append(rows, SuspiciousRow{
-				BotRatioNC:   b.BotRatioNCMax,
-				ScoreNC:      lw.scoreNC(sig, b.BotRatioNCMax),
+			rows = append(rows, lw.withNC(SuspiciousRow{
 				Host:         h,
 				Score:        res.Score,
 				Reasons:      res.Reasons,
@@ -407,7 +419,7 @@ sig := 	Signals{
                                 PathDiversity: b.PathDivMax,
                                 UADiversity:   b.UADivMax,
                                 PostRatio:     b.PostRatioMax,
-			})
+			}, sig, b))
 		}
 	}
 	sort.Slice(rows, func(i, j int) bool {
@@ -525,8 +537,6 @@ sig := Signals{
 
 	res := lw.scorer.Score(sig)
 	row := SuspiciousRow{
-		BotRatioNC:   b.BotRatioNCMax,
-		ScoreNC:      lw.scoreNC(sig, b.BotRatioNCMax),
 		Host:         host,
 		Score:        res.Score,
 		Reasons:      res.Reasons,
@@ -543,7 +553,7 @@ sig := Signals{
                 UADiversity:   b.UADivMax,
                 PostRatio:     b.PostRatioMax,
 	}
-	return row, true
+	return lw.withNC(row, sig, b), true
 }
 
 
@@ -584,22 +594,39 @@ func (lw *LongWindow) OneFromCache(sums map[string]bucket, host string) (Suspici
 		UADiversity: b.UADivMax, PostRatio: b.PostRatioMax,
 	}
 	res := lw.scorer.Score(sig)
-	return SuspiciousRow{
-		BotRatioNC: b.BotRatioNCMax, ScoreNC: lw.scoreNC(sig, b.BotRatioNCMax),
+	return lw.withNC(SuspiciousRow{
 		Host: host, Score: res.Score, Reasons: res.Reasons,
 		RPS: rps, R3xx: r3, R4xx: r4, R5xx: r5,
 		UniqueIPs: b.Uniq, ErrRatio: errR, Auth401Ratio: b.Auth401,
 		HotIPs: b.HotIPsMax, BotRatio: b.BotRatioMax,
 		PathDiversity: b.PathDivMax, UADiversity: b.UADivMax, PostRatio: b.PostRatioMax,
-	}, true
+	}, sig, b), true
 }
 
 
 
-// scoreNC is the score of sig with botNC as its bot ratio (P3 shadow).
-func (lw *LongWindow) scoreNC(sig Signals, botNC float64) float64 {
-	sig.BotRatio = botNC
-	return lw.scorer.Score(sig).Score
+// ncMinReq: under this many non-exempt requests in the horizon the P3
+// readings are not reported (a vhost whose traffic is nearly all exempt, a
+// CDN's, would read the bot share of a handful of requests).
+const ncMinReq = 20
+
+// withNC fills the row's P3 shadow readings from the summed bucket: sig is
+// the row's Signals (P3 shadow).
+func (lw *LongWindow) withNC(row SuspiciousRow, sig Signals, b bucket) SuspiciousRow {
+	if b.Tot > 0 {
+		row.ExemptFrac = 1 - b.ReqNC/float64(b.Tot)
+		if row.ExemptFrac < 0 {
+			row.ExemptFrac = 0
+		}
+	}
+	if b.ReqNC < ncMinReq {
+		return row
+	}
+	row.NCKnown = true
+	row.BotRatioNC = b.BotNC / b.ReqNC
+	sig.BotRatio = row.BotRatioNC
+	row.ScoreNC = lw.scorer.Score(sig).Score
+	return row
 }
 
 // botRatioNoExempt is the bot-UA share of the requests left after the exempt

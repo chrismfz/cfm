@@ -99,8 +99,9 @@ func ConfigureChallengeV2ConfirmAsk(on bool) { confirmAskOn.Store(on) }
 //     3 612 Greek readers asked in four hours, 42 % clicked. It corrects
 //     itself: a skipped solve is not an ask, so once the window
 //     holds fewer than askClkMinN settled asks the vhost is asked again.
-//     The clicks must also come from askClkMinNets networks (/24, /48).
-//     HONEST LIMITS: a farm whose clients click from 5 networks raises the
+//     The clicks must also come from askClkMinNets networks (IPv4 /16,
+//     IPv6 /32).
+//     HONEST LIMITS: a farm whose clients click from 5 such networks raises the
 //     share for its non-clickers too (1 clicker per 4 asks crosses 20 %); a
 //     farm that clicks passes the ask anyway, and v2_clk is the reading for
 //     it. A skipped vhost records no ask, so its share drains and it is
