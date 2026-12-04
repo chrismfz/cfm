@@ -335,3 +335,12 @@ func (e *Engine) emitAbuseShadowPostSolve(now time.Time) {
 		abuseShadowPostSolveLogf("[abuse-shadow] signal=post_solve note=dropped dropped=%d max=%d", dropped, postSolveMaxEntries)
 	}
 }
+
+// isCFMOwnPath reports whether a request path is CFM's own (the challenge
+// page and verify, cfm-admin) or cPanel's (its webcall and session paths on
+// the panel listeners), whose upstream is not the site: Signal P never counts
+// it as part of a visit.
+func isCFMOwnPath(p string) bool {
+	return strings.HasPrefix(p, "/__cfm") || strings.HasPrefix(p, "/cfm-admin") ||
+		strings.HasPrefix(p, "/cpanelwebcall") || strings.HasPrefix(p, "/cpsess")
+}

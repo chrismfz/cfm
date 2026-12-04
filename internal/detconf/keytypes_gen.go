@@ -21,8 +21,6 @@ var KeyTypes = map[string]KeyType{
 	"ABUSE_SHADOW_FACET_MIN_EXPANSION":           KeyFloat,
 	"ABUSE_SHADOW_FACET_MIN_URLS":                KeyInt,
 	"ABUSE_SHADOW_GOODBOT_EXEMPT":                KeyBool,
-	"ABUSE_SHADOW_ORIGIN403":                     KeyBool,
-	"ABUSE_SHADOW_ORIGIN403_PER_MIN":             KeyInt,
 	"ABUSE_SHADOW_POST_SOLVE":                    KeyBool,
 	"ABUSE_SHADOW_RATE_COST":                     KeyFloat,
 	"ABUSE_SHADOW_RATE_FLOOR":                    KeyFloat,

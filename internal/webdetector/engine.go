@@ -271,13 +271,6 @@ type bucketSW struct {
 
 	ips403WAF map[string]int // WAF-origin 403s (from OpenResty cfm_waf.lua via observe)
 
-	// Origin-403 POST burst (abuse_shadow Signal O, abuse_shadow_origin403.go):
-	// POSTs the ORIGIN answered 403 (an origin WAF such as Wordfence/ModSecurity),
-	// per IP, and the distinct paths they hit. Maintained only while the shadow
-	// signal is enabled.
-	ipsOrigin403POST map[string]int
-	ipOrigin403Paths map[string]map[uint64]struct{}
-
 	// Challenge paths counters (for "challenge-only" actions)
 	ipsChalPath map[string]int
 	ipsChalRule map[string]map[int]int // ip -> ruleIndex -> count
@@ -660,12 +653,6 @@ type Engine struct {
 
 	// last context for an IP that matched a challenge rule (host/uri/pattern)
 	chalLast map[string]chalCtx
-
-	// Signal O (abuse_shadow_origin403.go): bursts seen over the threshold and
-	// waiting out their first minute so the line carries the peak. Entries live
-	// about a minute. Guarded by o403Mu.
-	o403Mu    sync.Mutex
-	o403Track map[string]*origin403Track
 
 	// VHOST under-attack state (auto suspicious)
 	vhostMu sync.Mutex
@@ -1998,14 +1985,6 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 
 	// Per-IP error thresholds (optional)
 	if rec.IP != "" {
-		if e.cfg.AbuseShadow && e.cfg.AbuseShadowOrigin403 && isOrigin403POST(rec, p) {
-			if b.ipsOrigin403POST == nil {
-				b.ipsOrigin403POST = make(map[string]int)
-				b.ipOrigin403Paths = make(map[string]map[uint64]struct{})
-			}
-			b.ipsOrigin403POST[rec.IP]++
-			addHashToSetWithCap(b.ipOrigin403Paths, rec.IP, hash64(p), origin403PathCap)
-		}
 		if rec.Status == 403 && e.cfg.IP403Count > 0 {
 			// Static asset paths are excluded (as with the 404 and 40x-combo
 			// counters below). Origin-emitted 403s on images/css/js — hotlink
