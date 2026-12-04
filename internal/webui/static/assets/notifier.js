@@ -9,9 +9,9 @@
 // re-renders the form (the caret would jump).
 // Every value from the config or the server is written with textContent.
 import {
-  TABS, CHANNEL_TYPES, SEVERITIES, channelFields, normalizeConfig, parseList, uniqueName, renameChannel,
-  removeChannel, changeSummary, errorTarget, errorsByPath, enabledMutation, testBody, applyTemplate,
-  SAMPLE_EVENT, sparkline, relativeAge, fmtBytes, tabFromHash,
+  TABS, CHANNEL_TYPES, SEVERITIES, channelFields, normalizeConfig, parseList, uniqueName, channelRefs, followRenames,
+  newChannel, retypeChannel, removeChannel, renameRoute, hasRoute, setRoute, changeSummary, errorTarget, errorsByPath,
+  enabledBody, maskSecret, testBody, applyTemplate, SAMPLE_EVENT, sparkline, relativeAge, fmtBytes, tabFromHash,
 } from './notifier-model.js';
 import { compactDiff } from './detectors-model.js';
 
@@ -19,11 +19,15 @@ const API = '/cfm-admin/api/v1/notifier';
 const empty = () => normalizeConfig({});
 
 // saved: notify.conf as last read or written. draft: what the page edits.
+// refs: per channel, the name the routes use for it (see followRenames).
+// loaded: notify.conf was read; until then nothing can be edited or switched
+// (a draft built on an empty config would be saved over the real file).
 // errors: the server's verdict on the draft (path → messages); validateSeq
-// drops an answer about an older draft.
+// drops an answer about an older draft. busy: a review or the on/off switch
+// is under way, and a second one waits for it.
 const state = {
-  saved: empty(), draft: empty(), path: '', tab: 'overview', runtime: null, metricsAt: '',
-  errors: new Map(), rawErrors: [], validateSeq: 0, validateTimer: null, recent: [], saving: false, reviewed: '',
+  saved: empty(), draft: empty(), refs: [], loaded: false, path: '', tab: 'overview', runtime: null, metricsAt: '',
+  errors: new Map(), rawErrors: [], validateSeq: 0, validateTimer: null, recent: [], saving: false, busy: false, reviewed: '',
 };
 const byId = (id) => document.getElementById(id);
 
@@ -77,23 +81,41 @@ function renderRecent() {
 }
 
 // ── dialogs ────────────────────────────────────────────────────────────────
+// One dialog at a time: a second one opened over the first lost the first's
+// opener, and closing either made the page live under the other.
 let modalOpener = null;
-function setModal(id, open, focusId) {
-  byId(id).style.display = open ? 'flex' : 'none';
+let modalOpen = '';
+function setModal(id, open, focusId, opener = document.activeElement) {
   const shell = document.querySelector('.shell');
   if (open) {
-    modalOpener = document.activeElement;
+    if (modalOpen) return false;
+    modalOpen = id;
+    modalOpener = opener;
+    byId(id).style.display = 'flex';
     shell.setAttribute('inert', '');
     byId(focusId)?.focus();
-  } else {
-    shell.removeAttribute('inert');
-    if (modalOpener && document.contains(modalOpener)) modalOpener.focus();
-    modalOpener = null;
+    return true;
   }
+  if (modalOpen !== id) return false;
+  modalOpen = '';
+  byId(id).style.display = 'none';
+  shell.removeAttribute('inert');
+  // Back to what opened it; when that is gone or hidden (the save bar after
+  // a save, a deleted row), to the current section's tab.
+  const back = modalOpener;
+  modalOpener = null;
+  back?.focus?.();
+  if (!back || document.activeElement !== back) focusTab();
+  return true;
+}
+
+function focusTab() {
+  byId('notifierTabs').querySelector(`button[data-tab="${state.tab}"]`)?.focus();
 }
 
 let confirmAction = null;
 function askConfirm(title, text, okText, action) {
+  if (modalOpen || state.busy) return;
   byId('notifierConfirmTitle').textContent = title;
   byId('notifierConfirmText').textContent = text;
   byId('notifierConfirmOk').textContent = okText;
@@ -117,12 +139,12 @@ function renderSaveBar() {
   byId('notifierSaveBar').style.display = s.count ? '' : 'none';
   byId('notifierSaveBarCount').textContent = s.text;
   byId('notifierSaveBarParts').textContent = s.parts.join(' · ');
-  const onPage = [...state.errors.keys()].filter((p) => errorTarget(p).tab).length;
+  const other = otherErrors();
+  const onPage = state.errors.size - other.length;
   const btn = byId('notifierSaveBarErrors');
   btn.style.display = onPage ? '' : 'none';
   btn.textContent = `${onPage} ${onPage === 1 ? 'problem' : 'problems'}: show the first`;
   // A problem in a setting this page has no field for is named here.
-  const other = [...state.errors].filter(([p]) => !errorTarget(p).tab).map(([p, msgs]) => `${p ? `${p}: ` : ''}${msgs.join(', ')}`);
   byId('notifierSaveBarOther').textContent = other.join(' · ');
 }
 
@@ -145,10 +167,15 @@ async function validate() {
 }
 
 function setErrors(list) {
+  const before = state.errors.size;
   state.rawErrors = Array.isArray(list) ? list : [];
   state.errors = errorsByPath(state.rawErrors);
   applyErrors();
   renderSaveBar();
+  // Said once when the count changes: the messages under the fields are not
+  // read out as they appear.
+  const n = state.errors.size;
+  if (n !== before) byId('notifierErrorLive').textContent = n ? `${n} ${n === 1 ? 'problem' : 'problems'} in the draft. The first: ${[...state.errors.values()][0].join(', ')}` : 'No problem left in the draft.';
 }
 
 // applyErrors writes each message under its field (a wrapper with data-path)
@@ -157,9 +184,18 @@ function applyErrors() {
   document.querySelectorAll('.nt-layout [data-path]').forEach((wrap) => {
     const msgs = state.errors.get(wrap.dataset.path) || [];
     const box = wrap.querySelector('.det-error');
-    if (box) box.textContent = msgs.join(' · ');
+    if (box) {
+      box.textContent = msgs.join(' · ');
+      if (!box.id) box.id = `nterr${++idSeq}`;
+    }
     wrap.querySelectorAll('input, select, textarea').forEach((c) => {
-      if (msgs.length) c.setAttribute('aria-invalid', 'true'); else c.removeAttribute('aria-invalid');
+      if (msgs.length) {
+        c.setAttribute('aria-invalid', 'true');
+        if (box) c.setAttribute('aria-describedby', box.id);
+      } else {
+        c.removeAttribute('aria-invalid');
+        if (box && c.getAttribute('aria-describedby') === box.id) c.removeAttribute('aria-describedby');
+      }
     });
   });
   const bad = new Set([...state.errors.keys()].map((p) => errorTarget(p).tab));
@@ -167,19 +203,33 @@ function applyErrors() {
     const has = bad.has(b.dataset.tab);
     b.classList.toggle('nt-bad', has);
     b.title = has ? 'This section has a problem' : '';
+    // In words too: the mark alone is a coloured dot.
+    let word = b.querySelector('.det-sr');
+    if (has && !word) b.append(word = el('span', { class: 'det-sr', text: ' (has a problem)' }));
+    if (!has && word) word.remove();
   });
 }
 
+// jumpToFirstError: to the first problem that has a field. False when none
+// has one (the problem is then named in the save bar and the status line).
 function jumpToFirstError() {
   for (const path of state.errors.keys()) {
     const t = errorTarget(path);
     if (!t.tab) continue;
-    setTab(t.tab);
     const wrap = [...document.querySelectorAll('.nt-layout [data-path]')].find((w) => w.dataset.path === t.path);
-    wrap?.querySelector('input, select, textarea')?.focus();
-    wrap?.scrollIntoView({ block: 'center' });
-    return;
+    if (!wrap) continue;
+    setTab(t.tab);
+    wrap.querySelector('input, select, textarea')?.focus();
+    wrap.scrollIntoView({ block: 'center' });
+    return true;
   }
+  return false;
+}
+
+// The problems that have no field on this page, in words.
+function otherErrors() {
+  const fields = new Set([...document.querySelectorAll('.nt-layout [data-path]')].map((w) => w.dataset.path));
+  return [...state.errors].filter(([p]) => !fields.has(errorTarget(p).path)).map(([p, msgs]) => `${p ? `${p}: ` : ''}${msgs.join(', ')}`);
 }
 
 // ── tabs ───────────────────────────────────────────────────────────────────
@@ -193,8 +243,9 @@ function setTab(tab, write = true) {
 // ── overview ───────────────────────────────────────────────────────────────
 function renderOverview() {
   const on = state.saved.notifier.enabled !== false;
-  byId('notifierEnabled').checked = on;
-  byId('notifierEnabledWord').textContent = on ? 'Notifier on' : 'Notifier off';
+  byId('notifierEnabled').checked = state.loaded && on;
+  byId('notifierEnabled').disabled = !state.loaded || state.busy;
+  byId('notifierEnabledWord').textContent = !state.loaded ? 'Notifier: not read yet' : on ? 'Notifier on' : 'Notifier off';
   const rt = state.runtime;
   const dl = byId('notifierRuntime');
   dl.replaceChildren();
@@ -248,6 +299,25 @@ async function loadMetrics() {
   renderMetricsMeta();
 }
 
+// The deliveries that failed, newest first, with the channel and the error:
+// the Alerts page says THAT a delivery failed, only this log says where and
+// why (and it alone holds the test sends).
+async function loadFailures() {
+  const body = byId('notifierFailuresBody');
+  let rows;
+  try {
+    rows = (await request(`${API}/history?status=error&limit=20`)).rows || [];
+  } catch (e) {
+    body.replaceChildren(el('tr', {}, el('td', { colspan: '4', class: 'danger-text', text: `The delivery log could not be read: ${e.message}` })));
+    return;
+  }
+  body.replaceChildren();
+  for (const r of rows) {
+    body.append(el('tr', {}, el('td', { text: fmtWhen(r.time) || r.time || '' }), el('td', { text: r.channel || '—' }), el('td', { text: r.kind || '—' }), el('td', { text: r.error || r.status || '' })));
+  }
+  if (!rows.length) body.append(el('tr', {}, el('td', { colspan: '4', class: 'muted', text: 'No failed delivery in the log.' })));
+}
+
 async function loadRuntime() {
   state.runtime = await request(`${API}/status`);
   renderOverview();
@@ -296,40 +366,44 @@ async function truncateLog() {
     box.value = '';
     recent('clear delivery log', `${n} rows deleted`, true);
     showStatus(`The delivery log is cleared (${n.toLocaleString()} rows deleted).`);
-    await Promise.all([loadRuntime(), loadMetrics()]);
+    await Promise.all([loadRuntime(), loadMetrics(), loadFailures()]);
   } catch (e) {
     recent('clear delivery log', e.message, false);
     showStatus(`The delivery log was not cleared: ${e.message}`, true);
   }
 }
 
-// The switch writes ONLY the flag, into the saved file, and reloads: it never
-// carries the draft's other edits with it.
+// The switch writes ONLY the flag: the request names it alone and the server
+// changes that one setting of the file, whatever this page holds.
 async function setEnabled(target) {
+  if (state.busy || !state.loaded) { renderOverview(); return; }
+  state.busy = true;
   const note = byId('notifierEnabledNote');
   note.textContent = 'saving…';
+  byId('notifierEnabled').disabled = true;
   try {
-    await request(`${API}/config`, { method: 'PUT', body: JSON.stringify(enabledMutation(state.saved, target)) });
-  } catch (e) {
+    try {
+      await request(`${API}/config`, { method: 'PUT', body: JSON.stringify(enabledBody(target)) });
+    } catch (e) {
+      recent(target ? 'notifier on' : 'notifier off', e.message, false);
+      showStatus(`Not saved: ${e.message}`, true);
+      return;
+    }
+    state.saved.notifier.enabled = target;
+    state.draft.notifier.enabled = target;
+    try {
+      await post(`${API}/reload`);
+      recent(target ? 'notifier on' : 'notifier off', 'saved and reloaded', true);
+      showStatus(target ? 'The notifier is on.' : 'The notifier is off: no alert is sent until it is switched on again.');
+    } catch (e) {
+      recent(target ? 'notifier on' : 'notifier off', `saved, reload failed: ${e.message}`, false);
+      showStatus(`Saved, but the notifier did not reload: ${e.message}`, true);
+    }
+  } finally {
+    state.busy = false;
     note.textContent = '';
     renderOverview();
-    recent(target ? 'notifier on' : 'notifier off', e.message, false);
-    showStatus(`Not saved: ${e.message}`, true);
-    return;
-  }
-  state.saved.notifier.enabled = target;
-  state.draft.notifier.enabled = target;
-  renderOverview();
-  renderSaveBar();
-  try {
-    await post(`${API}/reload`);
-    note.textContent = '';
-    recent(target ? 'notifier on' : 'notifier off', 'saved and reloaded', true);
-    showStatus(target ? 'The notifier is on.' : 'The notifier is off: no alert is sent until it is switched on again.');
-  } catch (e) {
-    note.textContent = '';
-    recent(target ? 'notifier on' : 'notifier off', `saved, reload failed: ${e.message}`, false);
-    showStatus(`Saved, but the notifier did not reload: ${e.message}`, true);
+    renderSaveBar();
   }
   await Promise.all([loadRuntime(), loadBackups()]).catch(() => {});
 }
@@ -357,6 +431,8 @@ function switchBox(checked, word, onChange) {
   return el('label', { class: 'det-switch' }, box, el('span', { class: 'det-switch-track' }), text);
 }
 
+const typeLabel = (t) => (t === 'slack_webhook' ? 'Slack webhook' : t);
+
 function renderChannels() {
   const host = byId('notifierChannels');
   host.replaceChildren();
@@ -365,23 +441,33 @@ function renderChannels() {
     const base = `channels[${i}]`;
     const card = el('div', { class: `nt-channel${ch.enabled ? '' : ' off'}` });
 
+    const enabled = switchBox(ch.enabled, (on) => (on ? 'On' : 'Off'), (on) => { ch.enabled = on; card.classList.toggle('off', !on); changed(); });
+    const enabledBox = enabled.querySelector('input');
+    const nameIt = () => enabledBox.setAttribute('aria-label', `Channel ${ch.id || '(no name)'} is on`);
+    nameIt();
+
     const name = textInput(ch.id, 'name');
-    let lastName = ch.id;
     name.addEventListener('input', () => {
       ch.id = name.value.trim();
       // The routes that send to this channel follow its new name.
-      if (ch.id && renameChannel(state.draft, lastName, ch.id)) lastName = ch.id;
-      else if (ch.id && !state.draft.channels.some((c, j) => j !== i && c.id === lastName)) lastName = ch.id;
-      renderDetectors(); renderTestChannels(); changed();
+      followRenames(state.draft, state.refs);
+      nameIt();
+      renderDetectors(); renderTestChannels(); applyErrors(); changed();
     });
 
+    // The type as the file has it: one the page does not know, or none, is
+    // shown as it is, never as "sendmail".
     const type = el('select', { class: 'input' });
-    const types = CHANNEL_TYPES.includes(ch.type) || !ch.type ? CHANNEL_TYPES : [...CHANNEL_TYPES, ch.type];
-    for (const t of types) type.append(el('option', { value: t, text: t === 'slack_webhook' ? 'Slack webhook' : t }));
-    type.value = ch.type || 'sendmail';
-    type.addEventListener('change', () => { ch.type = type.value; renderChannels(); applyErrors(); changed(); });
-
-    const enabled = switchBox(ch.enabled, (on) => (on ? 'On' : 'Off'), (on) => { ch.enabled = on; card.classList.toggle('off', !on); changed(); });
+    if (!ch.type) type.append(el('option', { value: '', text: '(not set)' }));
+    else if (!CHANNEL_TYPES.includes(ch.type)) type.append(el('option', { value: ch.type, text: ch.type }));
+    for (const t of CHANNEL_TYPES) type.append(el('option', { value: t, text: typeLabel(t) }));
+    type.value = ch.type;
+    type.addEventListener('change', () => {
+      retypeChannel(ch, type.value);
+      renderChannels(); renderTestChannels(); applyErrors(); changed();
+      // The card was rebuilt: back to its type field.
+      byId('notifierChannels').querySelectorAll('.nt-channel')[i]?.querySelector('select')?.focus();
+    });
 
     const testNote = el('span', { class: 'muted', role: 'status' });
     const testBtn = el('button', { type: 'button', class: 'btn-quiet btn-sm', text: 'Send test', title: 'Through this channel as the notifier runs it now (the saved one)' });
@@ -393,8 +479,10 @@ function renderChannels() {
     });
     const del = el('button', { type: 'button', class: 'btn-danger btn-sm', text: 'Delete' });
     del.addEventListener('click', () => askConfirm('Delete this channel?', `"${ch.id || '(no name)'}" is removed from the draft, and from the routes that send to it. Nothing changes in the file until you save.`, 'Delete', () => {
-      removeChannel(state.draft, i);
+      removeChannel(state.draft, state.draft.channels.indexOf(ch), state.refs);
+      followRenames(state.draft, state.refs);
       renderChannels(); renderDetectors(); renderTestChannels(); applyErrors(); changed();
+      byId('notifierAddChannelBtn').focus();
     }));
 
     card.append(el('div', { class: 'nt-channel-head' }, field('Name', name, `${base}.id`), field('Type', type, `${base}.type`), enabled,
@@ -403,7 +491,9 @@ function renderChannels() {
     const grid = el('div', { class: 'nt-grid' });
     for (const f of channelFields(ch.type)) {
       if (f.bool) {
-        grid.append(el('div', { class: 'nt-field', 'data-path': `${base}.${f.key}` }, switchBox(Boolean(ch[f.key]), () => f.label, (on) => { ch[f.key] = on; changed(); })));
+        const wrap = el('div', { class: 'nt-field', 'data-path': `${base}.${f.key}` }, switchBox(Boolean(ch[f.key]), () => f.label, (on) => { ch[f.key] = on; changed(); }));
+        if (f.hint) wrap.append(el('p', { class: 'nt-help', text: f.hint }));
+        grid.append(wrap);
         continue;
       }
       const input = textInput(f.list ? ch.to.join(', ') : ch[f.key], f.hint, f.secret ? 'password' : 'text');
@@ -411,7 +501,8 @@ function renderChannels() {
         if (f.list) ch[f.key] = parseList(input.value); else ch[f.key] = input.value.trim();
         changed();
       });
-      grid.append(field(f.label, input, `${base}.${f.key}`, f.list ? 'Several addresses: separate them with commas.' : ''));
+      const help = f.list ? 'Several addresses: separate them with commas.' : f.secret ? 'Or the name of an environment variable of the daemon, written ${ENV:CFM_SMTP_PASS}.' : '';
+      grid.append(field(f.label, input, `${base}.${f.key}`, help));
     }
     card.append(grid);
     host.append(card);
@@ -419,90 +510,110 @@ function renderChannels() {
 }
 
 function addChannel() {
-  const type = byId('notifierNewChannelType').value || 'sendmail';
-  const id = uniqueName(type === 'slack_webhook' ? 'slack' : type, state.draft.channels.map((c) => c.id));
-  // Off until it is filled in: a half-filled channel that is on fails the save.
-  state.draft.channels.push({ id, type, enabled: type === 'sendmail', to: [] });
+  const ch = newChannel(byId('notifierNewChannelType').value || 'sendmail', state.draft.channels.map((c) => c.id));
+  state.draft.channels.push(ch);
+  state.refs.push(ch.id);
   renderChannels(); renderDetectors(); renderTestChannels(); applyErrors(); changed();
   const cards = byId('notifierChannels').querySelectorAll('.nt-channel');
   cards[cards.length - 1]?.querySelector('input')?.select();
+  showStatus(`The channel ${ch.id} is added, switched off: fill it in, then switch it on.`);
 }
 
 // ── routing ────────────────────────────────────────────────────────────────
-function cell(path, ...children) {
-  const td = el('td', path ? { 'data-path': path } : {}, ...children);
-  if (path) td.append(el('p', { class: 'det-error' }));
-  return td;
+// A table cell that takes a field's error; the row sets its data-path.
+function cell(...children) {
+  return el('td', {}, ...children, el('p', { class: 'det-error' }));
 }
 
 function renderDetectors(focusKey = '') {
   const body = byId('notifierDetectorsBody');
   body.replaceChildren();
   const channels = state.draft.channels.map((c) => c.id).filter(Boolean);
+  const known = (id) => channels.some((c) => c.toLowerCase() === id.toLowerCase());
   const keys = Object.keys(state.draft.detectors).sort();
-  for (const key of keys) {
+  for (const first of keys) {
+    // The row's key changes when the route is renamed: the row is relabelled
+    // in place then, never rebuilt (a rebuild on blur swallowed the click
+    // that caused the blur, and took the focus).
+    let key = first;
     const d = state.draft.detectors[key];
-    const base = `detectors['${key}']`;
     const name = textInput(key, 'waf/sqli or *');
     name.setAttribute('list', 'notifierDetectorKeys');
-    name.setAttribute('aria-label', 'Detector or alert kind');
-    const nameErr = el('p', { class: 'det-error' });
+    const nameCell = cell(name);
+    const notify = switchBox(d.notify, (on) => (on ? 'On' : 'Off'), (on) => { d.notify = on; changed(); });
+    const checks = el('div', { class: 'nt-checks', role: 'group' });
+    const sev = el('select', { class: 'input' });
+    const cool = textInput(d.cooldown, 'default');
+    const del = el('button', { type: 'button', class: 'btn-quiet btn-sm', text: 'Delete' });
+    const cells = { name: nameCell, channels: cell(checks), min_severity: cell(sev), cooldown: cell(cool) };
+
+    const relabel = () => {
+      for (const [f, td] of Object.entries(cells)) td.dataset.path = `detectors['${key}'].${f}`;
+      name.setAttribute('aria-label', `Detector or alert kind of the route ${key}`);
+      notify.querySelector('input').setAttribute('aria-label', `Notify for ${key}`);
+      checks.setAttribute('aria-label', `Channels for ${key}`);
+      sev.setAttribute('aria-label', `From severity for ${key}`);
+      cool.setAttribute('aria-label', `Cooldown for ${key}`);
+      del.setAttribute('aria-label', `Delete the route for ${key}`);
+    };
+    relabel();
+
+    const nameNote = el('p', { class: 'nt-help', role: 'status' });
+    nameCell.append(nameNote);
+    name.addEventListener('input', () => { nameNote.textContent = ''; });
     name.addEventListener('change', () => {
       // notify.conf keeps the kinds in lower case (they match in any case).
       const next = name.value.trim().toLowerCase();
-      if (!next || next === key) { name.value = key; nameErr.textContent = ''; return; }
-      if (state.draft.detectors[next]) { nameErr.textContent = `There is already a route for ${next}.`; name.focus(); return; }
-      state.draft.detectors[next] = d;
-      delete state.draft.detectors[key];
-      renderDetectors(next); applyErrors(); changed();
+      const refused = next ? renameRoute(state.draft, key, next) : 'A route needs a detector or a kind.';
+      if (refused) {
+        // The field shows the key the row has, and says why.
+        name.value = key;
+        nameNote.textContent = `${refused} This one is still ${key}.`;
+        return;
+      }
+      name.value = next;
+      if (next === key) return;
+      key = next;
+      relabel(); applyErrors(); changed();
     });
 
-    const notify = switchBox(d.notify, (on) => (on ? 'On' : 'Off'), (on) => { d.notify = on; changed(); });
-    notify.querySelector('input').setAttribute('aria-label', `Notify for ${key}`);
-
-    const checks = el('div', { class: 'nt-checks', role: 'group', 'aria-label': `Channels for ${key}` });
-    const listed = [...channels, ...d.channels.filter((id) => !channels.includes(id))];
+    const listed = [...channels, ...d.channels.filter((id) => !known(id))];
     for (const id of listed) {
       const box = el('input', { type: 'checkbox' });
-      box.checked = d.channels.includes(id);
+      box.checked = d.channels.some((x) => x.toLowerCase() === id.toLowerCase());
       box.addEventListener('change', () => {
-        d.channels = d.channels.filter((x) => x !== id);
+        d.channels = d.channels.filter((x) => x.toLowerCase() !== id.toLowerCase());
         if (box.checked) d.channels.push(id);
         changed();
       });
-      checks.append(el('label', {}, box, channels.includes(id) ? id : `${id} (no such channel)`));
+      checks.append(el('label', {}, box, known(id) ? id : `${id} (no such channel)`));
     }
     if (!listed.length) checks.append(el('span', { class: 'muted', text: 'no channel yet' }));
     else checks.title = 'None ticked: every channel that is on';
 
-    const sev = el('select', { class: 'input', 'aria-label': `From severity for ${key}` });
     sev.append(el('option', { value: '', text: 'any' }));
     const sevs = !d.min_severity || SEVERITIES.includes(d.min_severity) ? SEVERITIES : [...SEVERITIES, d.min_severity];
     for (const s of sevs) sev.append(el('option', { value: s, text: s }));
     sev.value = d.min_severity || '';
     sev.addEventListener('change', () => { d.min_severity = sev.value; changed(); });
 
-    const cool = textInput(d.cooldown, 'default');
-    cool.setAttribute('aria-label', `Cooldown for ${key}`);
     cool.addEventListener('input', () => { d.cooldown = cool.value.trim(); changed(); });
 
-    const del = el('button', { type: 'button', class: 'btn-quiet btn-sm', text: 'Delete', 'aria-label': `Delete the route for ${key}` });
     del.addEventListener('click', () => {
       delete state.draft.detectors[key];
       renderDetectors(); applyErrors(); changed();
       byId('notifierAddDetectorBtn').focus();
     });
 
-    body.append(el('tr', {}, el('td', {}, name, nameErr), el('td', {}, notify), cell(`${base}.channels`, checks),
-      cell(`${base}.min_severity`, sev), cell(`${base}.cooldown`, cool), el('td', {}, del)));
+    body.append(el('tr', {}, nameCell, el('td', {}, notify), cells.channels, cells.min_severity, cells.cooldown, el('td', {}, del)));
     if (focusKey === key) name.select();
   }
   if (!keys.length) body.append(el('tr', {}, el('td', { colspan: '6', class: 'muted', text: 'No route: every alert goes to every channel that is on.' })));
 }
 
 function addDetector() {
-  const key = state.draft.detectors['*'] ? uniqueName('kind/name', Object.keys(state.draft.detectors)) : '*';
-  state.draft.detectors[key] = { notify: true, channels: [], min_severity: '', cooldown: '' };
+  const key = hasRoute(state.draft, '*') ? uniqueName('kind/name', Object.keys(state.draft.detectors)) : '*';
+  setRoute(state.draft, key, { notify: true, channels: [], min_severity: '', cooldown: '' });
   renderDetectors(key); applyErrors(); changed();
 }
 
@@ -521,14 +632,25 @@ async function loadKindHints() {
 }
 
 // ── templates ──────────────────────────────────────────────────────────────
+// [input id, section, key, 'int' for a whole number (empty = 0 = not set)]
 const TEMPLATE_INPUTS = [
   ['notifierSubjectTemplate', 'notifier', 'subject_template'], ['notifierBodyTemplate', 'notifier', 'body_template'],
   ['notifierDedupeKey', 'dedupe', 'key'], ['notifierDedupeCooldown', 'dedupe', 'cooldown'], ['notifierDefaultCooldown', 'notifier', 'default_cooldown'],
+  ['notifierHostname', 'notifier', 'hostname_override'], ['notifierRateLimit', 'notifier', 'rate_limit_per_min', 'int'],
+  ['notifierMaxEntries', 'notifier', 'max_entries', 'int'], ['notifierMaxAge', 'notifier', 'max_age'],
 ];
 
 function renderTemplateFields() {
   for (const [id, root, key] of TEMPLATE_INPUTS) byId(id).value = state.draft[root][key] || '';
   renderTemplatePreview();
+}
+
+function readTemplateInput(input, kind) {
+  if (kind !== 'int') return input.value;
+  const text = input.value.trim();
+  // Anything but a whole number goes as -1, which the server's check refuses
+  // under this field (0 would read as "not set" and save without a word).
+  return !text ? 0 : /^\d+$/.test(text) ? Number(text) : -1;
 }
 
 function renderTemplatePreview() {
@@ -563,6 +685,8 @@ async function runTest(channels) {
     const rows = Array.isArray(res.results) ? res.results : [];
     const failed = rows.filter((r) => !r.success).length;
     recent('test', `${channels.join(', ')}: ${rows.length - failed} sent, ${failed} failed`, failed === 0 && rows.length > 0);
+    // A test send is in the delivery log: the counters and the failures follow.
+    Promise.all([loadMetrics(), loadFailures()]).catch(() => {});
     return rows;
   } catch (e) {
     recent('test', e.message, false);
@@ -602,23 +726,44 @@ function renderDiff(diff) {
     for (const l of h.lines) {
       const cls = l.kind === '+' ? 'det-diff-line det-diff-add' : l.kind === '-' ? 'det-diff-line det-diff-del' : 'det-diff-line';
       box.append(el('div', { class: cls }, el('span', { class: 'det-diff-sign', 'aria-hidden': 'true', text: l.kind === ' ' ? '' : l.kind }),
-        el('span', { class: 'det-sr', text: l.kind === '+' ? 'added: ' : l.kind === '-' ? 'removed: ' : '' }), l.text === '' ? ' ' : l.text));
+        el('span', { class: 'det-sr', text: l.kind === '+' ? 'added: ' : l.kind === '-' ? 'removed: ' : '' }), l.text === '' ? ' ' : maskSecret(l.text)));
     }
   }
 }
 
+// While the draft is checked and previewed the page takes no input: what is
+// reviewed is what is saved, and a key typed in between would be in neither.
 async function openSave() {
-  if (state.saving) return;
-  let ok;
-  try { ok = await validate(); } catch (e) { showStatus(`The draft could not be checked: ${e.message}`, true); return; }
-  if (!ok) { jumpToFirstError(); return; }
-  // What is reviewed is what is saved: the draft as it is now.
-  state.reviewed = JSON.stringify({ config: state.draft });
+  if (state.busy || modalOpen || !state.loaded) return;
+  state.busy = true;
+  const shell = document.querySelector('.shell');
+  const opener = document.activeElement;
+  shell.setAttribute('inert', '');
   let diff;
-  try { diff = (await request(`${API}/preview`, { method: 'POST', body: state.reviewed })).diff; } catch (e) { showStatus(`The changes could not be previewed: ${e.message}`, true); return; }
+  let fail = '';
+  try {
+    if (!(await validate())) fail = 'invalid';
+    else {
+      state.reviewed = JSON.stringify({ config: state.draft });
+      diff = (await request(`${API}/preview`, { method: 'POST', body: state.reviewed })).diff;
+    }
+  } catch (e) {
+    fail = `The draft could not be checked or previewed: ${e.message}`;
+  } finally {
+    state.busy = false;
+    shell.removeAttribute('inert');
+  }
+  if (fail) {
+    // A problem with no field on this page cannot be jumped to: say it.
+    if (fail !== 'invalid') showStatus(fail, true);
+    else if (jumpToFirstError()) return;
+    else showStatus(`Not saved: ${otherErrors().join(' · ') || 'the draft has a problem'}`, true);
+    opener?.focus?.();
+    return;
+  }
   renderDiff(diff);
   byId('notifierSaveError').textContent = '';
-  setModal('notifierSaveModal', true, 'notifierSaveConfirmBtn');
+  setModal('notifierSaveModal', true, 'notifierSaveConfirmBtn', opener);
 }
 
 // The file is saved once the PUT answers: the page takes the reviewed draft
@@ -638,10 +783,7 @@ async function save() {
       if (Array.isArray(e.errors)) setErrors(e.errors);
       return;
     }
-    state.saved = normalizeConfig(JSON.parse(state.reviewed).config);
-    state.draft = normalizeConfig(state.saved);
-    setErrors([]);
-    renderAll();
+    takeConfig(JSON.parse(state.reviewed).config);
     // Then the file as the server wrote it (it trims and lower-cases).
     await loadConfig().catch(() => {});
     if (reload) {
@@ -662,31 +804,38 @@ async function save() {
 
 // ── load ───────────────────────────────────────────────────────────────────
 function renderAll() {
+  // Nothing is edited before the file was read.
+  document.querySelectorAll('.nt-panel[data-edit]').forEach((p) => { p.inert = !state.loaded; });
   renderOverview(); renderChannels(); renderDetectors(); renderTemplateFields(); renderTestChannels(); applyErrors(); renderSaveBar();
 }
 
-async function loadConfig() {
-  const payload = await request(`${API}/config`);
-  state.saved = normalizeConfig(payload.config || payload);
+// takeConfig: cfg is what the file holds now; the draft starts from it.
+function takeConfig(cfg) {
+  state.saved = normalizeConfig(cfg);
   state.draft = normalizeConfig(state.saved);
-  state.path = payload.path || '';
+  state.refs = channelRefs(state.draft);
+  state.loaded = true;
   state.validateSeq++;
   setErrors([]);
   renderAll();
 }
 
+async function loadConfig() {
+  const payload = await request(`${API}/config`);
+  if (!payload.config || typeof payload.config !== 'object') throw new Error('the answer holds no config');
+  state.path = payload.path || '';
+  takeConfig(payload.config);
+}
+
 async function loadAll() {
   await loadConfig();
-  const rest = await Promise.allSettled([loadRuntime(), loadMetrics(), loadBackups()]);
+  const rest = await Promise.allSettled([loadRuntime(), loadMetrics(), loadBackups(), loadFailures()]);
   const failed = rest.find((r) => r.status === 'rejected');
   if (failed) showStatus(`Part of the page could not be loaded: ${failed.reason?.message || failed.reason}`, true);
 }
 
 function discard() {
-  state.draft = normalizeConfig(state.saved);
-  state.validateSeq++;
-  setErrors([]);
-  renderAll();
+  takeConfig(state.saved);
   showStatus('The edits are dropped.');
 }
 
@@ -699,7 +848,7 @@ function init() {
 
   byId('notifierAddChannelBtn').addEventListener('click', addChannel);
   byId('notifierAddDetectorBtn').addEventListener('click', addDetector);
-  for (const [id, root, key] of TEMPLATE_INPUTS) byId(id).addEventListener('input', (e) => { state.draft[root][key] = e.target.value; changed(); });
+  for (const [id, root, key, kind] of TEMPLATE_INPUTS) byId(id).addEventListener('input', (e) => { state.draft[root][key] = readTemplateInput(e.target, kind); changed(); });
 
   byId('notifierSaveBtn').addEventListener('click', openSave);
   byId('notifierSaveBarErrors').addEventListener('click', jumpToFirstError);
@@ -734,9 +883,10 @@ function init() {
     if (target) { setEnabled(true); return; }
     // Until confirmed, the switch shows what is saved.
     e.target.checked = true;
+    if (modalOpen || state.busy) return;
     askConfirm('Switch the notifier off?', 'No alert is sent by mail or Slack while it is off. Alerts are still recorded on the Alerts page. This is saved and applied now.', 'Switch off', () => setEnabled(false));
   });
-  byId('notifierRefreshMetrics').addEventListener('click', () => Promise.all([loadMetrics(), loadRuntime()]).catch((e) => showStatus(`The counters could not be read: ${e.message}`, true)));
+  byId('notifierRefreshMetrics').addEventListener('click', () => Promise.all([loadMetrics(), loadRuntime(), loadFailures()]).catch((e) => showStatus(`The counters could not be read: ${e.message}`, true)));
   byId('notifierTruncateBtn').addEventListener('click', truncateLog);
   byId('notifierRunTestBtn').addEventListener('click', runTestFromTab);
 
@@ -745,6 +895,7 @@ function init() {
 
   setTab(tabFromHash(location.hash), false);
   renderRecent();
+  renderAll();
   loadAll().catch((e) => showStatus(`The notifier config could not be loaded: ${e.message}`, true));
   loadKindHints();
 }

@@ -119,7 +119,7 @@ func handleNotifierHistory(w http.ResponseWriter, r *http.Request, cfgDir string
 		writeNotifierJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	path := strings.TrimSpace(adminCfg.Notifier.JSONLPath)
+	path := notify.ResolvedJSONLPath(adminCfg)
 	if path == "" {
 		path = "/var/lib/cfm/notify.log.jsonl"
 	}
@@ -222,7 +222,7 @@ func handleNotifierHistoryTruncate(w http.ResponseWriter, r *http.Request, cfgDi
 		writeNotifierJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	path := strings.TrimSpace(adminCfg.Notifier.JSONLPath)
+	path := notify.ResolvedJSONLPath(adminCfg)
 	if path == "" {
 		path = "/var/lib/cfm/notify.log.jsonl"
 	}

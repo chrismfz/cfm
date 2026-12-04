@@ -32,11 +32,12 @@
 
     <main class="layout nt-layout">
       <p id="notifierStatus" class="statusline al-status" role="status"></p>
+      <p id="notifierErrorLive" class="det-sr" role="status"></p>
       <div id="notifierTabs" class="al-seg nt-tabs" role="group" aria-label="Notifier sections">
         <button type="button" data-tab="overview">Overview</button>
         <button type="button" data-tab="channels">Channels</button>
         <button type="button" data-tab="routing">Routing</button>
-        <button type="button" data-tab="templates">Templates &amp; dedupe</button>
+        <button type="button" data-tab="templates">Templates &amp; settings</button>
         <button type="button" data-tab="test">Test</button>
       </div>
 
@@ -66,7 +67,14 @@
             <tbody id="notifierCountersBody"></tbody>
           </table>
         </div>
-        <p class="muted">Every alert, and what the notifier did with it (sent, deduped, muted, failed), is on the <a href="/cfm-admin/alerts/">Alerts</a> page.</p>
+        <h3>Failed deliveries</h3>
+        <p class="muted">The newest 20 in the delivery log, test sends included, with the channel and the error. Every alert, and what the notifier did with it (sent, deduped, muted, failed), is on the <a href="/cfm-admin/alerts/">Alerts</a> page.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>When</th><th>Channel</th><th>Kind</th><th>Error</th></tr></thead>
+            <tbody id="notifierFailuresBody"></tbody>
+          </table>
+        </div>
 
         <h3>Backups of notify.conf</h3>
         <p class="muted">One is taken on every save. Restoring one replaces the file and reloads the notifier.</p>
@@ -83,7 +91,7 @@
         </details>
       </section>
 
-      <section class="card wide nt-panel" data-tab="channels" style="display:none">
+      <section class="card wide nt-panel" data-tab="channels" data-edit style="display:none">
         <div class="nt-head">
           <h2>Channels</h2>
           <span class="toolbar-gap"></span>
@@ -95,7 +103,7 @@
         <div id="notifierChannels"></div>
       </section>
 
-      <section class="card wide nt-panel" data-tab="routing" style="display:none">
+      <section class="card wide nt-panel" data-tab="routing" data-edit style="display:none">
         <div class="nt-head">
           <h2>Routing</h2>
           <span class="toolbar-gap"></span>
@@ -111,18 +119,28 @@
         </div>
       </section>
 
-      <section class="card wide nt-panel" data-tab="templates" style="display:none">
+      <section class="card wide nt-panel" data-tab="templates" data-edit style="display:none">
         <h2>Templates &amp; dedupe</h2>
         <div class="nt-grid">
-          <div class="nt-field nt-wide" data-path="notifier.subject_template"><label for="notifierSubjectTemplate">Subject template</label><textarea id="notifierSubjectTemplate" class="input" rows="3" spellcheck="false"></textarea><p class="det-error"></p></div>
-          <div class="nt-field nt-wide" data-path="notifier.body_template"><label for="notifierBodyTemplate">Body template</label><textarea id="notifierBodyTemplate" class="input" rows="4" spellcheck="false"></textarea><p class="det-error"></p></div>
+          <div class="nt-field nt-wide" data-path="notifier.subject_template"><label for="notifierSubjectTemplate">Subject template</label><input id="notifierSubjectTemplate" class="input" spellcheck="false" autocomplete="off" /><p class="det-error"></p></div>
+          <div class="nt-field nt-wide" data-path="notifier.body_template"><label for="notifierBodyTemplate">Body template</label><textarea id="notifierBodyTemplate" class="input" rows="3" spellcheck="false"></textarea><p class="nt-help">One line: notify.conf holds one value per line. A long one wraps here; a line break is refused.</p><p class="det-error"></p></div>
           <div class="nt-field nt-wide" data-path="dedupe.key"><label for="notifierDedupeKey">Dedupe key</label><input id="notifierDedupeKey" class="input" spellcheck="false" autocomplete="off" /><p class="nt-help">Two alerts with the same key within the dedupe cooldown are sent once.</p><p class="det-error"></p></div>
           <div class="nt-field" data-path="dedupe.cooldown"><label for="notifierDedupeCooldown">Dedupe cooldown</label><input id="notifierDedupeCooldown" class="input" placeholder="5m" autocomplete="off" /><p class="det-error"></p></div>
           <div class="nt-field" data-path="notifier.default_cooldown"><label for="notifierDefaultCooldown">Default cooldown</label><input id="notifierDefaultCooldown" class="input" placeholder="5m" autocomplete="off" /><p class="nt-help">For a route that sets none.</p><p class="det-error"></p></div>
         </div>
         <h3>Preview</h3>
-        <p class="muted">With a sample event. Only plain fields (<code>{{.Kind}}</code>) are filled in here; conditions and the rest are shown as written.</p>
+        <p class="muted">Of the templates, with a sample event. Only plain fields (<code>{{.Kind}}</code>) are filled in here; conditions and the rest are shown as written.</p>
         <pre id="notifierTemplatePreview" class="diff-preview al-pre"></pre>
+      </section>
+
+      <section class="card wide nt-panel" data-tab="templates" data-edit style="display:none">
+        <h2>Settings</h2>
+        <div class="nt-grid">
+          <div class="nt-field" data-path="notifier.hostname_override"><label for="notifierHostname">Host name in alerts</label><input id="notifierHostname" class="input" placeholder="the server's own" autocomplete="off" spellcheck="false" /><p class="det-error"></p></div>
+          <div class="nt-field" data-path="notifier.rate_limit_per_min"><label for="notifierRateLimit">Alerts per minute, at most</label><input id="notifierRateLimit" class="input" inputmode="numeric" placeholder="no limit" autocomplete="off" /><p class="det-error"></p></div>
+          <div class="nt-field" data-path="notifier.max_entries"><label for="notifierMaxEntries">Delivery log: rows kept</label><input id="notifierMaxEntries" class="input" inputmode="numeric" placeholder="100000" autocomplete="off" /><p class="det-error"></p></div>
+          <div class="nt-field" data-path="notifier.max_age"><label for="notifierMaxAge">Delivery log: kept for</label><input id="notifierMaxAge" class="input" placeholder="7d" autocomplete="off" /><p class="nt-help">A duration: <code>30d</code>, <code>720h</code>.</p><p class="det-error"></p></div>
+        </div>
       </section>
 
       <section class="card wide nt-panel" data-tab="test" style="display:none">

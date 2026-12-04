@@ -32,9 +32,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   table with a switch, channel ticks, a severity list and a cooldown per
   route, and says how a route is picked (detector section, exact kind, kind
   before the slash, then `*`). The History tab is gone: every alert and its
-  delivery outcome is on the Alerts page. Config backups are a list with a
-  Restore button (it was a field to type a backup id into), and clearing the
-  delivery log moved to the Overview.
+  delivery outcome is on the Alerts page, and the Overview lists the newest
+  failed deliveries with their channel and error (test sends included). A new
+  channel is added switched off, an smtp one with STARTTLS on and a switch
+  for "Accept any TLS certificate" (`insecure_skip_verify`, which the page
+  never showed); changing a channel's type drops the other type's fields
+  instead of writing them. The host name in alerts, the alerts-per-minute
+  limit and the delivery log's retention have fields of their own. A password
+  or webhook URL is hidden in the save dialog. Config backups are a list with
+  a Restore button (it was a field to type a backup id into), and clearing
+  the delivery log moved to the Overview.
 - **cfm-admin Alerts: a new page layout.** The time window is a row of
   buttons (1h to 30d) next to a Live switch; the tallies come with bars of the
   alerts per hour (per day past 7 days), and Top kind, Top country, Not
@@ -69,8 +76,34 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Fixed
 - **cfm-admin Notifier: the "Disable notifier" / "Enable notifier" button
   works.** It posted to an address the daemon does not serve, so it always
-  failed. It is a switch now, and it writes only that flag: it no longer
-  carries the page's other unsaved edits into the file.
+  failed. It is a switch now, and it changes that one setting of the file
+  whatever the page holds (the request names the flag alone), so it never
+  carries the page's unsaved edits, or an out-of-date copy of the other
+  settings, into `notify.conf`.
+- **A save of `notify.conf` from cfm-admin no longer writes the SMTP password
+  into the file.** `pass = ${ENV:CFM_SMTP_PASS}` was read with the variable
+  already resolved, shown on the page, and written back as the password
+  itself by any save (the on/off button included). The editor now reads and
+  writes the reference as it stands; the notifier resolves it when it loads.
+  If a node's `notify.conf` uses `${ENV:…}` and was ever saved from the page,
+  check that the file still holds the reference.
+- **A value with ` #` or ` ;` in it survives a save of `notify.conf`.** It was
+  written without quotes, so `subject_template = [CFM] alert #1 on {{.Host}}`
+  came back as `[CFM] alert`. Such a value is written in quotes now. A
+  template with a line break is refused with a message under its field: the
+  file holds one value per line, and the rest of a multi-line template was
+  written as settings of its own (a body ending in `enabled = false` switched
+  the notifier off). A channel or route name with `"` or `]` in it, and a
+  channel reference with a comma, are refused for the same reason.
+- **`notify.conf` no longer grows on every save.** Each save added a blank
+  line after every section, wrote a section twice when two headers named the
+  same detector in different case, doubled every backslash of a channel name,
+  and dropped the unknown keys and comments of a `[detector "Name"]` section
+  whose header was not in lower case. A save over a file that could not be
+  read is refused; it used to be replaced by the defaults.
+- **cfm-admin Notifier: a request with no config in it is refused.** A `PUT`
+  to `/api/v1/notifier/config` with an empty body was saved as an empty
+  config: no channel, no route.
 - **cfm-admin Notifier: a channel's recipients are shown and saved.** The
   "to" field of a sendmail or smtp channel was always empty on the page, and
   an address typed into it reached the file only if something else on the

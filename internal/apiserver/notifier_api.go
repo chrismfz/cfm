@@ -10,6 +10,7 @@ import (
 
 	"cfm/internal/alerts"
 	"cfm/internal/notify"
+	"cfm/internal/notify/configio"
 )
 
 func RegisterNotifierEndpoints(m *http.ServeMux, cfgDir string) {
@@ -66,7 +67,8 @@ func handleNotifierConfig(w http.ResponseWriter, r *http.Request, cfgDir string)
 		writeNotifierJSON(w, http.StatusOK, map[string]any{"config": cfg, "path": path})
 	case http.MethodPut:
 		var req struct {
-			Config            notify.AdminConfig             `json:"config"`
+			Config            *notify.AdminConfig            `json:"config"`
+			Enabled           *bool                          `json:"enabled,omitempty"`
 			Notifier          *notify.AdminNotifierConfig    `json:"notifier,omitempty"`
 			Dedupe            *notify.AdminDedupeConfig      `json:"dedupe,omitempty"`
 			ChannelMutations  []notify.AdminChannelMutation  `json:"channel_mutations,omitempty"`
@@ -78,12 +80,13 @@ func handleNotifierConfig(w http.ResponseWriter, r *http.Request, cfgDir string)
 			writeNotifierJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON body"})
 			return
 		}
-		if len(req.ChannelMutations) > 0 || len(req.DetectorMutations) > 0 || len(req.DeleteChannels) > 0 || len(req.DeleteDetectors) > 0 || req.Notifier != nil || req.Dedupe != nil {
+		if len(req.ChannelMutations) > 0 || len(req.DetectorMutations) > 0 || len(req.DeleteChannels) > 0 || len(req.DeleteDetectors) > 0 || req.Notifier != nil || req.Dedupe != nil || req.Enabled != nil {
 			if err := validateNotifierMutations(req.ChannelMutations, req.DetectorMutations); err != nil {
 				writeNotifierJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 				return
 			}
 			path, backupID, err := notify.SaveAdminConfigMutationsWithBackup(cfgDir, notify.AdminMutations{
+				NotifierEnabled:     req.Enabled,
 				Notifier:            req.Notifier,
 				Dedupe:              req.Dedupe,
 				Channels:            req.ChannelMutations,
@@ -98,7 +101,13 @@ func handleNotifierConfig(w http.ResponseWriter, r *http.Request, cfgDir string)
 			writeNotifierJSON(w, http.StatusOK, map[string]any{"ok": true, "path": path, "backup_id": backupID})
 			return
 		}
-		if err := validateNotifierConfig(req.Config); err != nil {
+		// A body with neither a mutation nor a config is refused: read as an
+		// empty config, it replaced notify.conf with one that has no channel.
+		if req.Config == nil {
+			writeNotifierJSON(w, http.StatusBadRequest, map[string]any{"error": "config is required"})
+			return
+		}
+		if err := validateNotifierConfig(*req.Config); err != nil {
 			writeNotifierJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
 		}
@@ -107,11 +116,11 @@ func handleNotifierConfig(w http.ResponseWriter, r *http.Request, cfgDir string)
 		// under a key the handler does not read), so the save is checked here
 		// whatever the page sent first: a cooldown the notifier cannot parse is
 		// dropped for its default without a word.
-		if errs := validateNotifierDraft(req.Config); len(errs) > 0 {
+		if errs := validateNotifierDraft(*req.Config); len(errs) > 0 {
 			writeNotifierJSON(w, http.StatusBadRequest, map[string]any{"error": "validation failed: " + errs[0].Path + ": " + errs[0].Message, "errors": errs})
 			return
 		}
-		path, backupID, err := notify.SaveAdminConfigWithBackup(cfgDir, req.Config)
+		path, backupID, err := notify.SaveAdminConfigWithBackup(cfgDir, *req.Config)
 		if err != nil {
 			writeNotifierJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 			return
@@ -205,7 +214,7 @@ func handleNotifierStatus(w http.ResponseWriter, r *http.Request, cfgDir string)
 		writeNotifierJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	path := strings.TrimSpace(adminCfg.Notifier.JSONLPath)
+	path := notify.ResolvedJSONLPath(adminCfg)
 	if path == "" {
 		path = "/var/lib/cfm/notify.log.jsonl"
 	}
@@ -293,10 +302,37 @@ func validateNotifierDraft(c notify.AdminConfig) []notifierValidationError {
 		}
 	}
 
+	// writable: a value notify.conf cannot hold is refused, not written. The
+	// file is one `key = value` per line, so a template with a line break
+	// (the page's template fields are multi-line) put its later lines into
+	// the file as settings of their own: a body ending in "enabled = false"
+	// switched the notifier off. A live file cannot hold such a value, so
+	// this refuses nothing a node runs today.
+	writable := func(path, value string) {
+		if _, ok := configio.EncodeValue(value); !ok {
+			if strings.ContainsAny(value, "\r\n") {
+				pushErr(path, "must be one line (notify.conf holds one value per line)", "invalid_value")
+			} else {
+				pushErr(path, "cannot be written to notify.conf as it is (its quotes do not read back)", "invalid_value")
+			}
+		}
+	}
+	writable("notifier.default_cooldown", c.Notifier.DefaultCooldown)
+	writable("notifier.jsonl_path", c.Notifier.JSONLPath)
+	writable("notifier.hostname_override", c.Notifier.HostnameOverride)
+	writable("notifier.subject_template", c.Notifier.SubjectTemplate)
+	writable("notifier.body_template", c.Notifier.BodyTemplate)
+	writable("notifier.max_age", c.Notifier.MaxAge)
+	writable("dedupe.key", c.Dedupe.Key)
+	writable("dedupe.cooldown", c.Dedupe.Cooldown)
+	if c.Notifier.RateLimitPerMin < 0 {
+		pushErr("notifier.rate_limit_per_min", "must be a whole number, 0 or more", "invalid_range")
+	}
+
 	validateDuration("notifier.default_cooldown", c.Notifier.DefaultCooldown)
 	validateDuration("dedupe.cooldown", c.Dedupe.Cooldown)
 	if c.Notifier.MaxEntries < 0 {
-		pushErr("notifier.max_entries", "must be >= 0", "invalid_range")
+		pushErr("notifier.max_entries", "must be a whole number, 0 or more", "invalid_range")
 	}
 	if v := strings.TrimSpace(c.Notifier.MaxAge); v != "" {
 		if _, err := parseNotifierRetentionAge(v); err != nil {
@@ -312,6 +348,24 @@ func validateNotifierDraft(c notify.AdminConfig) []notifierValidationError {
 		if id == "" {
 			pushErr(base+".id", "channel id is required", "required")
 			continue
+		}
+		// The id is written as `[channel "<id>"]`: the header ends at the first
+		// `]` and the id at the first `"`.
+		if !configio.ValidSectionName(id) {
+			pushErr(base+".id", `a channel name cannot hold " or ]`, "invalid_value")
+		}
+		for _, f := range []struct{ name, value string }{
+			{"type", ch.Type}, {"from", ch.From}, {"path", ch.Path}, {"host", ch.Host}, {"user", ch.User}, {"pass", ch.Pass},
+			{"webhook_url", ch.WebhookURL}, {"mention", ch.Mention}, {"username", ch.Username}, {"icon_emoji", ch.IconEmoji},
+		} {
+			writable(base+"."+f.name, f.value)
+		}
+		for _, to := range ch.To {
+			// `to` is written as one comma-separated line.
+			if _, ok := configio.EncodeValue(to); !ok || strings.Contains(to, ",") {
+				pushErr(base+".to", "an address cannot hold a comma or a line break", "invalid_value")
+				break
+			}
 		}
 		idKey := strings.ToLower(id)
 		if prev, ok := channelSeen[idKey]; ok {
@@ -348,6 +402,11 @@ func validateNotifierDraft(c notify.AdminConfig) []notifierValidationError {
 
 	for detectorName, d := range c.Detectors {
 		detPath := "detectors['" + detectorName + "']"
+		if !configio.ValidSectionName(detectorName) {
+			pushErr(detPath+".name", `a route's name cannot hold " or ]`, "invalid_value")
+		}
+		writable(detPath+".cooldown", d.Cooldown)
+		writable(detPath+".min_severity", d.MinSeverity)
 		validateDuration(detPath+".cooldown", d.Cooldown)
 		// The notifier ranks min_severity with alerts.SeverityRank and reads
 		// a word it does not know as info (no filter at all): refuse exactly
@@ -356,6 +415,12 @@ func validateNotifierDraft(c notify.AdminConfig) []notifierValidationError {
 			pushErr(detPath+".min_severity", "unsupported min_severity (use info, warning or critical)", "invalid_min_severity")
 		}
 		for i, chID := range d.Channels {
+			// `channels` is one comma-separated line: a name with a comma in
+			// it reads back as two channels.
+			if _, ok := configio.EncodeValue(chID); !ok || strings.Contains(chID, ",") {
+				pushErr(detPath+".channels["+strconv.Itoa(i)+"]", "a channel reference cannot hold a comma or a line break", "invalid_value")
+				continue
+			}
 			if _, ok := channelExists[strings.ToLower(strings.TrimSpace(chID))]; !ok {
 				pushErr(detPath+".channels["+strconv.Itoa(i)+"]", "channel reference does not exist", "unknown_channel")
 			}

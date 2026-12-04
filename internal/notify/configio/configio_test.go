@@ -81,3 +81,88 @@ max_age = 30d
 		t.Fatalf("retention fields were not serialized: %s", out)
 	}
 }
+
+// The edit reader keeps ${ENV:VAR} as written, so a save writes the reference
+// back; resolved there, the save wrote the secret itself into the file.
+func TestEditParseKeepsEnvReferences(t *testing.T) {
+	t.Setenv("CFM_TEST_SMTP_PASS", "s3cret")
+	p := filepath.Join(t.TempDir(), "notify.conf")
+	in := "[channel \"smtp\"]\ntype = smtp\npass = ${ENV:CFM_TEST_SMTP_PASS}\n"
+	if err := os.WriteFile(p, []byte(in), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	edit, err := ParseFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := edit.Channels[0].Pass; got != "${ENV:CFM_TEST_SMTP_PASS}" {
+		t.Fatalf("edit reader resolved the reference: %q", got)
+	}
+	if out := SerializeDeterministic(edit); strings.Contains(out, "s3cret") || !strings.Contains(out, "pass = ${ENV:CFM_TEST_SMTP_PASS}") {
+		t.Fatalf("a save would not write the reference back:\n%s", out)
+	}
+	run, err := ParseFileResolved(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := run.Channels[0].Pass; got != "s3cret" {
+		t.Fatalf("run reader did not resolve the reference: %q", got)
+	}
+}
+
+// What is written reads back the same: a value with ` #` in it was written
+// bare and came back cut at the comment.
+func TestValuesReadBackAsWritten(t *testing.T) {
+	for _, v := range []string{
+		"plain", "[CFM] alert #1 on {{.Host}}", "a ; b", `"quoted"`, `say "hi" # there`, "it's", `'x'`, `C:\path\x`,
+		"${ENV:X}", "#lead", `"a" and "b"`,
+	} {
+		cfg := Config{Notifier: Notifier{Enabled: true, SubjectTemplate: v}}
+		back, err := Parse(strings.NewReader(SerializeDeterministic(cfg)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if back.Notifier.SubjectTemplate != v {
+			t.Errorf("%q read back as %q", v, back.Notifier.SubjectTemplate)
+		}
+		if _, ok := EncodeValue(v); !ok {
+			t.Errorf("%q reported as not writable", v)
+		}
+	}
+	for _, v := range []string{"two\nlines", "cr\rhere"} {
+		if _, ok := EncodeValue(v); ok {
+			t.Errorf("%q reported as writable", v)
+		}
+	}
+}
+
+// A header is written as the file spells it (Go quoting doubled a backslash
+// on every save), each section once, and a section's unknown keys stay with
+// it whatever the case of its header.
+func TestSectionsAreWrittenOnceAsSpelled(t *testing.T) {
+	in := "[channel \"a\\b\"]\ntype = sendmail\nx_keep = 1\n\n[detector \"SSH_Auth\"]\nnotify = true\ny_keep = 2\n\n[detector \"ssh_auth\"]\ncooldown = 1m\n\n[custom]\na = b\n\n"
+	cfg, err := Parse(strings.NewReader(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := SerializeDeterministic(cfg)
+	if !strings.Contains(out, "[channel \"a\\b\"]\n") || !strings.Contains(out, "x_keep = 1") {
+		t.Errorf("channel header or its unknown key changed:\n%s", out)
+	}
+	if n := strings.Count(out, "[detector \"ssh_auth\"]"); n != 1 {
+		t.Errorf("want the detector section once, got %d:\n%s", n, out)
+	}
+	if !strings.Contains(out, "y_keep = 2") {
+		t.Errorf("the detector's unknown key was dropped:\n%s", out)
+	}
+	again, err := Parse(strings.NewReader(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out2 := SerializeDeterministic(again); out2 != out {
+		t.Errorf("a second save changed the file:\n%s\n---\n%s", out, out2)
+	}
+	if ValidSectionName(`a"b`) || ValidSectionName("a]b") || ValidSectionName("a\nb") || !ValidSectionName(`a\b c`) {
+		t.Error("ValidSectionName")
+	}
+}

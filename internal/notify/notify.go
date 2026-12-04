@@ -71,7 +71,9 @@ func SetEnricher(e *enrich.Enricher) { enricher = e }
 
 func Init(cfgDir string) error {
 	hostname, _ = os.Hostname()
-	admin, _, err := LoadAdminConfig(cfgDir)
+	// Resolved: the ${ENV:VAR} references are replaced here, at load, not in
+	// the reader the editor shares (LoadResolvedConfig).
+	admin, _, err := LoadResolvedConfig(cfgDir)
 	if err != nil {
 		recordLoadResult(cfgDir, false, err, false)
 		return err

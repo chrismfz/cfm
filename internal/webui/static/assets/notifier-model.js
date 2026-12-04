@@ -22,6 +22,7 @@ export const CHANNEL_FIELDS = {
     { key: 'user', label: 'User' },
     { key: 'pass', label: 'Password', secret: true },
     { key: 'starttls', label: 'STARTTLS', bool: true },
+    { key: 'insecure_skip_verify', label: 'Accept any TLS certificate', bool: true, hint: 'The server\'s certificate is not checked: for a test server only.' },
   ],
   slack_webhook: [
     { key: 'webhook_url', label: 'Webhook URL', hint: 'https://hooks.slack.com/services/…' },
@@ -38,8 +39,21 @@ export function channelFields(type) {
 function clone(v) { return JSON.parse(JSON.stringify(v ?? null)); }
 function clean(v) { return String(v ?? '').trim(); }
 
+const lower = (v) => clean(v).toLowerCase();
+
+// A route's key is whatever the operator typed, so the detectors map is only
+// read and written as OWN properties: `constructor` is a legal key, and
+// obj.__proto__ = … would set the prototype instead of adding a route.
+export function hasRoute(cfg, key) { return Object.hasOwn(cfg.detectors, key); }
+export function getRoute(cfg, key) { return hasRoute(cfg, key) ? cfg.detectors[key] : undefined; }
+export function setRoute(cfg, key, route) {
+  Object.defineProperty(cfg.detectors, key, { value: route, enumerable: true, writable: true, configurable: true });
+}
+
 // normalizeConfig: the config as the page edits it. Channels always carry an
-// id and a `to` list; detectors are a map (an older daemon sent a list).
+// id and a `to` list; detectors are a map (an older daemon sent a list). A
+// route's channel references take the channel's own spelling: the notifier
+// matches them in any case, so `Mail` in a route IS the channel `mail`.
 export function normalizeConfig(input) {
   const cfg = input && typeof input === 'object' ? clone(input) : {};
   cfg.notifier = cfg.notifier && typeof cfg.notifier === 'object' ? cfg.notifier : {};
@@ -47,23 +61,25 @@ export function normalizeConfig(input) {
   cfg.channels = Array.isArray(cfg.channels) ? cfg.channels.filter((c) => c && typeof c === 'object').map((c) => ({
     ...c, id: clean(c.id || c.name), type: clean(c.type), enabled: c.enabled !== false, to: Array.isArray(c.to) ? c.to.map(clean).filter(Boolean) : [],
   })) : [];
+  const spelled = new Map();
+  for (const c of cfg.channels) if (c.id && !spelled.has(lower(c.id))) spelled.set(lower(c.id), c.id);
   let det = cfg.detectors;
   if (Array.isArray(det)) {
-    const map = {};
-    for (const row of det) {
+    const rows = det;
+    det = {};
+    for (const row of rows) {
       const key = clean(row?.key || row?.name);
-      if (key) map[key] = row;
+      if (key) Object.defineProperty(det, key, { value: row, enumerable: true, writable: true, configurable: true });
     }
-    det = map;
   }
   cfg.detectors = {};
   for (const [key, d] of Object.entries(det && typeof det === 'object' ? det : {})) {
-    cfg.detectors[key] = {
-      notify: d?.notify !== false,
-      channels: Array.isArray(d?.channels) ? d.channels.map(clean).filter(Boolean) : [],
-      min_severity: clean(d?.min_severity),
-      cooldown: clean(d?.cooldown),
-    };
+    const channels = [];
+    for (const raw of Array.isArray(d?.channels) ? d.channels : []) {
+      const id = spelled.get(lower(raw)) || clean(raw);
+      if (id && !channels.some((x) => lower(x) === lower(id))) channels.push(id);
+    }
+    setRoute(cfg, key, { notify: d?.notify !== false, channels, min_severity: clean(d?.min_severity), cooldown: clean(d?.cooldown) });
   }
   return cfg;
 }
@@ -85,43 +101,126 @@ export function uniqueName(base, taken) {
   return `${base}-${i}`;
 }
 
-// renameChannel: a channel's new name follows into the routes that send to
-// it. Not when either name belongs to another channel too (then the routes
-// cannot be told apart) and not for an empty name (a half-typed one).
-export function renameChannel(cfg, from, to) {
-  if (!from || !to || from === to) return false;
-  const others = cfg.channels.filter((c) => c.id === from || c.id === to).length;
-  if (others > 1) return false;
+// newChannel: off until it is filled in. On, a half-filled channel either
+// fails the save (smtp, Slack) or is skipped without a word by the notifier
+// (sendmail with nobody to send to). STARTTLS is on, as in a file that does
+// not set it.
+export function newChannel(type, taken) {
+  const ch = { id: uniqueName(type === 'slack_webhook' ? 'slack' : type, taken), type, enabled: false, to: [] };
+  if (type === 'smtp') ch.starttls = true;
+  return ch;
+}
+
+const ALL_FIELD_KEYS = [...new Set(Object.values(CHANNEL_FIELDS).flat().map((f) => f.key))];
+
+// retypeChannel: a channel's new type keeps only the fields that type has.
+// The other type's stayed in the draft, unseen, and were written to the file
+// (a Slack channel with an SMTP password).
+export function retypeChannel(ch, type) {
+  const keep = new Set(channelFields(type).map((f) => f.key));
+  const was = ch.type;
+  ch.type = type;
+  for (const key of ALL_FIELD_KEYS) {
+    if (keep.has(key)) continue;
+    if (key === 'to') ch.to = []; else delete ch[key];
+  }
+  if (type === 'smtp' && was !== 'smtp' && ch.starttls === undefined) ch.starttls = true;
+  return ch;
+}
+
+// channelRefs: per channel (by index), the name the routes use for it now.
+// It trails the channel's id while a rename is typed; followRenames moves
+// the routes over once the new name is free.
+export function channelRefs(cfg) { return cfg.channels.map((c) => c.id); }
+
+// followRenames: the routes follow a channel to its new name. A rename is
+// held back while the new name is empty (half typed) or is what the routes
+// call ANOTHER channel (moved then, the two channels' routes could no longer
+// be told apart: typing "mail3" over "mail" passes through "mail2"), and
+// taken up later, when the name is free. Returns whether a route changed.
+export function followRenames(cfg, refs) {
   let changed = false;
-  for (const d of Object.values(cfg.detectors)) {
-    const i = d.channels.indexOf(from);
-    if (i < 0) continue;
-    if (d.channels.includes(to)) d.channels.splice(i, 1); else d.channels[i] = to;
-    changed = true;
+  for (let again = true; again;) {
+    again = false;
+    cfg.channels.forEach((ch, i) => {
+      const from = refs[i];
+      const to = ch.id;
+      if (!to || from === to) return;
+      if (refs.some((r, j) => j !== i && (lower(r) === lower(to) || (from && lower(r) === lower(from))))) return;
+      for (const d of Object.values(cfg.detectors)) {
+        const at = d.channels.findIndex((x) => lower(x) === lower(from));
+        if (!from || at < 0) continue;
+        if (d.channels.some((x, k) => k !== at && lower(x) === lower(to))) d.channels.splice(at, 1); else d.channels[at] = to;
+        changed = true;
+      }
+      refs[i] = to;
+      again = true;
+    });
   }
   return changed;
 }
 
-export function removeChannel(cfg, index) {
+// removeChannel drops the channel and what the routes call it.
+export function removeChannel(cfg, index, refs = channelRefs(cfg)) {
   const [gone] = cfg.channels.splice(index, 1);
-  if (!gone || cfg.channels.some((c) => c.id === gone.id)) return;
-  for (const d of Object.values(cfg.detectors)) d.channels = d.channels.filter((id) => id !== gone.id);
+  const [ref] = refs.splice(index, 1);
+  if (!gone || !ref || refs.some((r) => lower(r) === lower(ref))) return;
+  for (const d of Object.values(cfg.detectors)) d.channels = d.channels.filter((id) => lower(id) !== lower(ref));
 }
 
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// renameRoute moves a route to a new key (lower case, as notify.conf keeps
+// them). Returns '' when done, else why not.
+export function renameRoute(cfg, from, to) {
+  const next = lower(to);
+  if (!next || next === from) return '';
+  if (hasRoute(cfg, next)) return `There is already a route for ${next}.`;
+  setRoute(cfg, next, getRoute(cfg, from));
+  delete cfg.detectors[from];
+  return '';
+}
+
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+// canon: a value as the file would hold it. An empty string, false, 0 and an
+// empty list are how "not set" reaches the page or leaves a field, so they
+// compare equal to an absent key (a field typed in and cleared again is not
+// a change).
+function canon(v) {
+  if (Array.isArray(v)) return v.map(canon).filter((x) => x !== undefined);
+  if (v && typeof v === 'object') {
+    const out = {};
+    for (const k of Object.keys(v).sort()) {
+      const c = canon(v[k]);
+      if (c !== undefined && !(Array.isArray(c) && !c.length)) out[k] = c;
+    }
+    return out;
+  }
+  if (typeof v === 'string') return v.trim() || undefined;
+  if (v === false || v === 0 || v === null) return undefined;
+  return v;
+}
+const same = (a, b) => JSON.stringify(canon(a) ?? null) === JSON.stringify(canon(b) ?? null);
 
 // changeSummary: what differs between the saved config and the draft, counted
 // the way an operator would: a channel, a route, the templates, a setting.
+// Channels are matched by name, not by position (the file keeps them sorted,
+// so a rename moved every channel after it), and a renamed one counts once.
 export function changeSummary(saved, draft) {
   const a = normalizeConfig(saved);
   const b = normalizeConfig(draft);
+  const left = [...b.channels];
   let channels = 0;
-  const n = Math.max(a.channels.length, b.channels.length);
-  for (let i = 0; i < n; i++) if (!same(a.channels[i], b.channels[i])) channels += 1;
+  let gone = 0;
+  for (const ch of a.channels) {
+    const at = left.findIndex((x) => lower(x.id) === lower(ch.id));
+    if (at < 0) { gone += 1; continue; }
+    if (!same(ch, left[at])) channels += 1;
+    left.splice(at, 1);
+  }
+  channels += Math.max(gone, left.length);
   let routes = 0;
   for (const k of new Set([...Object.keys(a.detectors), ...Object.keys(b.detectors)])) {
-    if (!same(a.detectors[k], b.detectors[k])) routes += 1;
+    if (!same(getRoute(a, k), getRoute(b, k)) || hasRoute(a, k) !== hasRoute(b, k)) routes += 1;
   }
   const tplKeys = ['subject_template', 'body_template', 'default_cooldown'];
   let templates = 0;
@@ -140,6 +239,12 @@ export function changeSummary(saved, draft) {
   return { count, parts, text: plural(count, 'unsaved change') };
 }
 
+// The settings the "Templates & settings" tab has a field for.
+const SETTING_PATHS = [
+  'notifier.subject_template', 'notifier.body_template', 'notifier.default_cooldown', 'notifier.hostname_override',
+  'notifier.rate_limit_per_min', 'notifier.max_entries', 'notifier.max_age', 'dedupe.key', 'dedupe.cooldown',
+];
+
 // errorTarget: where a validation error of the server belongs on the page.
 // `path` is the field's key on the page (a route's channel list is one field,
 // so its index is dropped); `tab` is the tab that field is on, '' when the
@@ -148,9 +253,9 @@ export function errorTarget(path) {
   const p = clean(path);
   let m = /^channels\[(\d+)\]\.([a-z_]+)$/.exec(p);
   if (m) return { tab: 'channels', path: p, index: Number(m[1]), field: m[2] };
-  m = /^detectors\['(.*)'\]\.(cooldown|min_severity|channels)(?:\[\d+\])?$/.exec(p);
+  m = /^detectors\['(.*)'\]\.(name|cooldown|min_severity|channels)(?:\[\d+\])?$/.exec(p);
   if (m) return { tab: 'routing', path: `detectors['${m[1]}'].${m[2]}`, key: m[1], field: m[2] };
-  if (p === 'notifier.default_cooldown' || p === 'dedupe.cooldown') return { tab: 'templates', path: p };
+  if (SETTING_PATHS.includes(p)) return { tab: 'templates', path: p };
   return { tab: '', path: p };
 }
 
@@ -167,11 +272,19 @@ export function errorsByPath(errors) {
   return out;
 }
 
-// enabledMutation: the body that switches the notifier on or off and nothing
-// else: the SAVED notifier section with the flag changed, so the switch never
-// writes the draft's other edits.
-export function enabledMutation(saved, enabled) {
-  return { notifier: { ...normalizeConfig(saved).notifier, enabled: Boolean(enabled) } };
+// enabledBody: the request that switches the notifier on or off. It names
+// the flag alone; the server changes that one line of the file. (It used to
+// carry the page's copy of the whole [notifier] section, and a stale or empty
+// copy reverted or wiped the other settings.)
+export function enabledBody(enabled) { return { enabled: Boolean(enabled) }; }
+
+// maskSecret: a line of the save dialog's diff, with a password or webhook
+// URL hidden (the dialog is read over a shoulder, or pasted into a ticket).
+// A ${ENV:VAR} reference is not a secret and stays.
+export function maskSecret(line) {
+  const m = /^(\s*(?:pass|webhook_url)\s*=\s*)(.+)$/i.exec(String(line ?? ''));
+  if (!m || /^["']?\$\{ENV:[^}]*\}["']?$/.test(m[2].trim())) return String(line ?? '');
+  return `${m[1]}•••••• (hidden)`;
 }
 
 // testBody: a test send. The handler reads the event from `payload`; a custom

@@ -867,3 +867,121 @@ func TestNotifierDraftMinSeverityFollowsTheRuntimeScale(t *testing.T) {
 		}
 	}
 }
+
+func notifierPut(t *testing.T, mux *http.ServeMux, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, adminCtx(httptest.NewRequest(http.MethodPut, "/api/v1/notifier/config", strings.NewReader(body))))
+	return rr
+}
+
+// The page's on/off switch writes the flag and nothing else. It used to send
+// the whole [notifier] section from the page's copy: stale, it reverted the
+// other settings; empty (the config had not loaded), it wiped them.
+func TestNotifierEnabledOnlyMutationKeepsTheRest(t *testing.T) {
+	t.Setenv("CFM_TEST_SMTP_PASS", "s3cret")
+	dir := t.TempDir()
+	file := filepath.Join(dir, "notify.conf")
+	in := "# keep me\n[notifier]\nenabled = true\ndefault_cooldown = 7m\nsubject_template = \"[CFM] alert #1 on {{.Host}}\"\nmax_entries = 5000\n\n" +
+		"[channel \"smtp\"]\nenabled = true\ntype = smtp\nhost = mail.example.org:587\nfrom = a@example.org\nto = b@example.org\npass = ${ENV:CFM_TEST_SMTP_PASS}\n"
+	if err := os.WriteFile(file, []byte(in), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	RegisterNotifierEndpoints(mux, dir)
+	if rr := notifierPut(t, mux, `{"enabled":false}`); rr.Code != http.StatusOK {
+		t.Fatalf("PUT status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	out, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(out)
+	for _, want := range []string{"# keep me", "enabled = false", "default_cooldown = 7m", "max_entries = 5000", "pass = ${ENV:CFM_TEST_SMTP_PASS}", "host = mail.example.org:587"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("after the switch the file lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "s3cret") {
+		t.Errorf("the save wrote the resolved secret:\n%s", got)
+	}
+	cfg, _, err := notify.LoadAdminConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Notifier.SubjectTemplate != "[CFM] alert #1 on {{.Host}}" {
+		t.Errorf("subject template read back as %q", cfg.Notifier.SubjectTemplate)
+	}
+	// What the notifier runs is resolved; what the editor reads is not.
+	run, _, err := notify.LoadResolvedConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Channels[0].Pass != "s3cret" || cfg.Channels[0].Pass != "${ENV:CFM_TEST_SMTP_PASS}" {
+		t.Errorf("pass: run=%q edit=%q", run.Channels[0].Pass, cfg.Channels[0].Pass)
+	}
+}
+
+// A body with nothing in it is not an empty config to save.
+func TestNotifierPutWithoutConfigIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "notify.conf")
+	in := "[notifier]\nenabled = true\n\n[channel \"mail\"]\ntype = sendmail\nto = ops@example.org\n"
+	if err := os.WriteFile(file, []byte(in), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	RegisterNotifierEndpoints(mux, dir)
+	for _, body := range []string{`{}`, `{"config":null}`} {
+		if rr := notifierPut(t, mux, body); rr.Code != http.StatusBadRequest {
+			t.Errorf("%s: want 400, got %d %s", body, rr.Code, rr.Body.String())
+		}
+	}
+	if out, _ := os.ReadFile(file); string(out) != in {
+		t.Errorf("the file changed:\n%s", out)
+	}
+}
+
+// notify.conf holds one value per line and names sections in quotes: a draft
+// it cannot hold is refused, where it used to be written and read back as
+// something else (a template's second line became a setting of its own).
+func TestNotifierDraftRefusesWhatTheFileCannotHold(t *testing.T) {
+	cfg := notify.AdminConfig{
+		Notifier: notify.AdminNotifierConfig{SubjectTemplate: "ok", BodyTemplate: "line one\nenabled = false", RateLimitPerMin: -1},
+		Dedupe:   notify.AdminDedupeConfig{Key: "a\r\nb"},
+		Channels: []notify.AdminChannelConfig{
+			{ID: `ops"]x`, Type: "sendmail", To: []string{"a@example.org,b@example.org"}},
+			{ID: "ok", Type: "sendmail", From: "x\ny"},
+		},
+		Detectors: map[string]notify.AdminDetectorConfig{
+			`bad]name`: {Notify: true},
+			"fine":     {Notify: true, Channels: []string{"ok,ops"}},
+		},
+	}
+	got := map[string]bool{}
+	for _, e := range validateNotifierDraft(cfg) {
+		got[e.Path] = true
+	}
+	for _, want := range []string{
+		"notifier.body_template", "notifier.rate_limit_per_min", "dedupe.key", "channels[0].id", "channels[0].to", "channels[1].from",
+		"detectors['bad]name'].name", "detectors['fine'].channels[0]",
+	} {
+		if !got[want] {
+			t.Errorf("no error for %s (got %v)", want, got)
+		}
+	}
+	if got["notifier.subject_template"] {
+		t.Error("a one-line template was refused")
+	}
+	// And the save itself refuses it.
+	dir := t.TempDir()
+	mux := http.NewServeMux()
+	RegisterNotifierEndpoints(mux, dir)
+	rr := notifierPut(t, mux, `{"config":{"notifier":{"enabled":true,"body_template":"a\nenabled = false"},"channels":[],"detectors":{}}}`)
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "notifier.body_template") {
+		t.Fatalf("want 400 naming notifier.body_template, got %d %s", rr.Code, rr.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "notify.conf")); err == nil {
+		t.Fatal("the refused config was written")
+	}
+}
