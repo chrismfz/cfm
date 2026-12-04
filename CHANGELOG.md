@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.04
+
 ### Changed
 - **ChallengeV2: the would_ask ask widened three ways, after the 24 h read.**
   Each has its own kill switch in `[webdetector]` (default `1`; none acts
@@ -259,8 +263,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   the sensitive-file probes (`.env`, `config.php`, …) are unchanged. A
   per-path exclude added for such a webhook can be removed once the node runs
   this release.
-
-## 2026.12.04
 
 ### Changed
 - **WAF rule 10037 (Joomla CVE-2023-23752) blocks.** A `public` query key on
