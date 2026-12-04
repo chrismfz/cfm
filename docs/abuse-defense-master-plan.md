@@ -1263,6 +1263,12 @@ everyone.
       vhost and fingerprint (and `would_ask` members), so a read needs no
       ad-hoc script over SSH.
 - [ ] **C5 — "Asked, never clicked" into R0** (`ip_events`), evidence only.
+      Node side built (2026-12-04): a `challenge_ask_missed` history row
+      for a client's would_ask asks on a vhost left unclicked (at most one
+      per 30-minute window), for cfm-web to add up per address
+      across vhosts and nodes. Next: the cfm-web signal type (a low weight;
+      one miss is a reader who left), then a read of who leaves asks
+      unclicked on many vhosts before anything reads the score.
 - [ ] **C6 — Stop asking where the asks are clicked** (operator, 2026-12-03
       night). Shadow first: `ask_clk=` / `would_skip_clk=1` on the
       `confirm=would_ask` line (built). Arm a skip only after the 12 h and

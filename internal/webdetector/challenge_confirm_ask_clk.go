@@ -28,15 +28,19 @@ import (
 //
 // An ask counts once per client (firewall.CountKey) and vhost, from its
 // FIRST ask (a re-ask never restarts it; a click on a late re-ask's token
-// after the window is lost, a small tilt toward unclicked). It counts once it is SETTLED: its
+// after the window counts for ask_miss, not for the share, which reads the
+// window only: a small tilt toward unclicked). It counts once it is SETTLED: its
 // confirm token has expired (confirmTokenTTL), clicked or not, until
 // askClkWindow; both kinds are read over the same span, so the share is not
 // tilted toward the clicks. A click marks the client's ask on that vhost,
 // whichever confirm step it answered; only a click the page sent
 // (X-CFM-Click), never pointer counts alone. Bounded: askClkMaxPerHost clients per
-// vhost and askClkMaxTotal in all (~100 bytes each, so ~5 MB at worst);
+// vhost and askClkMaxTotal in all (~300-350 bytes each with the ask_miss
+// fields, so ~15-18 MB at worst);
 // a full vhost first drops its expired entries, then new asks (the share is
-// then of the asks it holds). Package-level like confirmAsked: a config
+// then of the asks it holds); an unclicked entry past its window whose latest
+// token still lives keeps its slot until that token expires (ask_miss), up to
+// ~35 minutes in all. Package-level like confirmAsked: a config
 // reload keeps the 30-minute ledger.
 const (
 	askClkWindow     = 30 * time.Minute
@@ -49,6 +53,12 @@ const (
 type askClkEntry struct {
 	at      time.Time
 	clicked bool
+	// For ask_miss (challenge_ask_missed.go): the first ask's address and
+	// readings, the latest ask (a re-ask issues a new token), and whether the
+	// miss was already written.
+	ip, ctx, members string
+	lastAsk          time.Time
+	missed           bool
 }
 
 type askClkLedger struct {
@@ -59,11 +69,37 @@ type askClkLedger struct {
 	// lastForced rate-limits the full sweep at the total cap: a ledger full
 	// of live entries frees nothing, and an ask must not pay O(total) for it.
 	lastForced time.Time
+	// pending holds the ask_miss rows of entries that left the ledger (its
+	// window ended) unclicked and not yet written, for the next drainMissed
+	// (challenge_ask_missed.go); at most askMissPendingMax.
+	pending []askMiss
+	// pendingDropped counts the misses retireLocked dropped at a full
+	// pending list, reported (and reset) by the next ask_miss pass.
+	pendingDropped int
+}
+
+// retireLocked keeps the ask_miss of an entry about to leave the ledger, when
+// it was neither clicked nor written yet.
+func (l *askClkLedger) retireLocked(host string, e askClkEntry) {
+	if e.ip == "" || e.clicked || e.missed {
+		return
+	}
+	if len(l.pending) >= askMissPendingMax {
+		l.pendingDropped++
+		return
+	}
+	l.pending = append(l.pending, askMiss{host: host, ip: e.ip, ctx: e.ctx, members: e.members, at: e.at})
 }
 
 var askClicks askClkLedger
 
 func (l *askClkLedger) noteAsk(host, ip string, now time.Time) {
+	l.noteAskWith(host, ip, "", "", now)
+}
+
+// noteAskWith is noteAsk keeping the ask's would_ask context and members for
+// the ask_miss row.
+func (l *askClkLedger) noteAskWith(host, ip, ctx, members string, now time.Time) {
 	host, key := normalizeHost(host), firewall.CountKey(ip)
 	if host == "" || key == "" {
 		return
@@ -76,7 +112,16 @@ func (l *askClkLedger) noteAsk(host, ip string, now time.Time) {
 	l.sweepLocked(now, false)
 	m := l.hosts[host]
 	if e, ok := m[key]; ok && now.Sub(e.at) < askClkWindow {
-		return // the first ask holds
+		e.lastAsk = now // the first ask holds; ask_miss waits for the latest token
+		m[key] = e
+		return
+	}
+	if old, ok := m[key]; ok {
+		// Its window ended: keep its row, drop it (a sweep must not retire
+		// it twice), and a new first ask follows.
+		l.retireLocked(host, old)
+		delete(m, key)
+		l.total--
 	}
 	if len(m) >= askClkMaxPerHost {
 		l.sweepHostLocked(host, m, now)
@@ -96,14 +141,16 @@ func (l *askClkLedger) noteAsk(host, ip string, now time.Time) {
 	if _, ok := m[key]; !ok {
 		l.total++
 	}
-	m[key] = askClkEntry{at: now}
+	m[key] = askClkEntry{at: now, lastAsk: now, ip: ip, ctx: ctx, members: members}
 }
 
 func (l *askClkLedger) noteClick(host, ip string, now time.Time) {
 	host, key := normalizeHost(host), firewall.CountKey(ip)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if e, ok := l.hosts[host][key]; ok && now.Sub(e.at) < askClkWindow {
+	// A click on the latest ask's token counts until that token expires,
+	// even past the window (share() reads the window only).
+	if e, ok := l.hosts[host][key]; ok && (now.Sub(e.at) < askClkWindow || now.Sub(e.lastAsk) < confirmTokenTTL+askMissGrace) {
 		e.clicked = true
 		l.hosts[host][key] = e
 	}
@@ -134,6 +181,12 @@ func (l *askClkLedger) share(host string, now time.Time) (pct, n int) {
 func (l *askClkLedger) sweepHostLocked(host string, m map[string]askClkEntry, now time.Time) {
 	for k, e := range m {
 		if now.Sub(e.at) >= askClkWindow {
+			// An unclicked entry whose latest token is still live stays
+			// until it expires, so its click or its miss is still seen.
+			if e.ip != "" && !e.clicked && !e.missed && now.Sub(e.lastAsk) < confirmTokenTTL+askMissGrace {
+				continue
+			}
+			l.retireLocked(host, e)
 			delete(m, k)
 			l.total--
 		}
@@ -158,6 +211,8 @@ func (l *askClkLedger) reset() {
 	l.mu.Lock()
 	l.hosts = nil
 	l.total = 0
+	l.pending = nil
+	l.pendingDropped = 0
 	l.lastSweep = time.Time{}
 	l.lastForced = time.Time{}
 	l.mu.Unlock()

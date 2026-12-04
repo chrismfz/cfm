@@ -1458,7 +1458,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			if confirmAskRequired(solve) && !confirmGoodBot(r.Context(), solve) {
 				solve.ConfirmByAsk = true
 				solve.AskClk = askClkSuffix(host, time.Now()) // shadow
-				askClicks.noteAsk(host, ipStr, time.Now())
+				askClicks.noteAskWith(host, ipStr, solve.AskCtx, solve.WouldAsk, time.Now())
 				logging.LogfCHALLENGES("%s", solve.ConfirmLine())
 				recordConfirmAsked(solve)
 				// The evidence readers (the solver-farm detector, the
