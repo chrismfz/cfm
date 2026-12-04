@@ -510,6 +510,23 @@ path the new patterns match, pinned as negatives in
 **Lesson:** a detector that sees only the decoded path cannot match a query
 pattern; test each allowlist entry against the input the detector really gets.
 
+**Follow-up (2026-12-04): the shape, not the path.** Two more gateways were
+challenged the same way: TBI Bank's `/tbi_status_update_<n>.php` (a receiver
+each shop names itself; qualityweb) and Viva's WooCommerce plugin on
+`/index.php?rest_route=/wc_vivacom_smart/v1/payments_methods_endpoint`
+(earth, ~120 in 2026-11). A path list cannot keep up with names a site
+chooses, so two more inputs now count as machine-style:
+- `?rest_route=` with a route, on `…/` and `…/index.php` only (the
+  plain-permalink form of `/wp-json/`; `is_wc_api_callback` reads both keys).
+- A JSON body (POST / PUT / PATCH, `application/json` or `+json`) to a NAMED
+  Host. A bare-IP or missing Host does not qualify.
+
+Evidence: a 14-day read of rule 201's score-4 hits on all 8 edge nodes
+(2026-12-04). Every JSON-to-named-host hit (69) was a webhook. The attacks at
+that score were form posts (~620 no-UA comment spam), XML (xmlrpc, EWS
+probes), and JSON to a bare-IP Host (~55 `/cgi-bin/webapi` router / camera
+exploits). They keep firing and are pinned as negatives in the same test.
+
 ### FP case 9 — `WAF_RCE:PHP_OBJECT_INJECTION:BASE64` (329) on Joomla automated updates
 
 **Shape:** `block` on `POST /index.php?jautoupdate=1`, UA

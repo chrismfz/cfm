@@ -2523,10 +2523,21 @@ end
 -- browser (FP 2026-09-22: Viva's no-UA webhooks challenged on rule 201).
 -- Scoped to the paths WordPress routes it from, so `?wc-api=1` appended to an
 -- arbitrary probe path does not relax that path's scoring.
+--
+-- The same holds for WordPress's REST API reached through the front
+-- controller: `?rest_route=` is the plain-permalink form of `/wp-json/`
+-- (listed above), and gateways build their callback from rest_url(), so on a
+-- site without pretty permalinks it arrives as `/index.php?rest_route=/<ns>/…`
+-- (FP 2026-11-12..30, earth: Viva's WooCommerce plugin,
+-- `?rest_route=/wc_vivacom_smart/v1/payments_methods_endpoint`, ~120 no-UA
+-- JSON webhooks challenged on rule 201). Same scoping, key must hold a route.
+-- (One function for both keys: the module is at LuaJIT's 200-local limit.)
 local function is_wc_api_callback(ul, args)
   if not (ul == "" or ul:sub(-1) == "/" or ul:sub(-10) == "/index.php") then return false end
-  local a = lower(args or "")
-  local v = a:match("^wc%-api=([^&]*)") or a:match("&wc%-api=([^&]*)")
+  local a = "&" .. lower(args or "")
+  local v = a:match("&wc%-api=([^&]*)")
+  if v ~= nil and v ~= "" then return true end
+  v = a:match("&rest_route=([^&]*)")
   return v ~= nil and v ~= ""
 end
 
@@ -3468,6 +3479,26 @@ function _M.detect_bad_ua_scored(headers, uri, method, args)
   if score == 0 then return 0, nil end
 
   local machine_style = is_machine_style_endpoint(ul) or is_wc_api_callback(ul, args)
+
+  -- A JSON body (POST / PUT / PATCH; application/json or a `+json` suffix
+  -- type) sent to a NAMED vhost is machine-style too. A browser form never
+  -- posts JSON without script, and a page's script sends Accept and Referer;
+  -- what posts JSON with neither is a server: a payment gateway's or bank's
+  -- webhook whose receiver the site names itself (TBI Bank's
+  -- `/tbi_status_update_<n>.php`, 2026-12-04, qualityweb), which no path list
+  -- keeps up with. A 14-day read of all 8 edge nodes (2026-12-04): every
+  -- score-4 hit of this shape (69) was such a webhook; the attacks at the same
+  -- score were form posts (comment spam), XML (xmlrpc, EWS) or JSON to a
+  -- BARE-IP Host (router / camera exploits on /cgi-bin/webapi), so an
+  -- IP-literal or missing Host does not qualify. Only the two header
+  -- penalties go: the empty-UA +2 and the URI targets below still score.
+  if not machine_style and (m == "post" or m == "put" or m == "patch") then
+    local mt = lower(header_string(headers["content-type"] or headers["Content-Type"])):match("^%s*([^;%s]+)") or ""
+    if mt == "application/json" or mt:match("^application/[%w%.%-]+%+json$") then
+      local h = strip_host_port(header_string(headers["host"] or headers["Host"]))
+      machine_style = h ~= "" and not is_ipv4_literal(h) and not is_ipv6_literal(h)
+    end
+  end
   local ref = lower(headers["referer"] or headers["Referer"] or "")
 
   -- Signal 2: HEAD method (+1) - cheap existence probe used by scanners

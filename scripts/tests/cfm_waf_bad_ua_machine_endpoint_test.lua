@@ -11,6 +11,13 @@
 --     (eloop.gr: /includes/payments/viva/viva_webhook.php).
 -- The negatives are the fleet's other 30-day score=4 hits — every one an attack
 -- or spam — which must keep firing.
+--
+-- 2026-12-04 (qualityweb, earth): two more webhook FPs the path list missed —
+-- TBI Bank's `/tbi_status_update_<n>.php` (a receiver the shop names itself)
+-- and Viva's WooCommerce plugin on `/index.php?rest_route=/wc_vivacom_smart/…`
+-- (the plain-permalink form of /wp-json/). A JSON body to a NAMED vhost and a
+-- front-controller `?rest_route=` now count as machine-style; JSON to a bare-IP
+-- Host (router / camera exploits) and every non-JSON shape keep scoring.
 
 _G.ngx = {
   now           = function() return 1000 end,
@@ -36,9 +43,9 @@ end
 waf.set_rule("rule_bad_ua", "challenge")
 
 -- No User-Agent, no Accept, no Referer — the webhook sender's header set.
-local function bare(method, uri, args, ct)
+local function bare(method, uri, args, ct, host)
   return { uri = uri, args = args or "", method = method, ip = "51.138.37.238",
-           headers = { ["Content-Type"] = ct }, body = "", cookie = "" }
+           headers = { ["Content-Type"] = ct, ["Host"] = host }, body = "", cookie = "" }
 end
 local function clean(c, label)
   local hit, reason = waf.check(c)
@@ -83,6 +90,47 @@ fires(bare("POST", "/cgi-bin/test-cgi", "wc-api=1", "application/x-www-form-urle
 fires(bare("POST", "/index.php", "wc-api=", JSON), "empty wc-api value", SCORE4)
 fires(bare("POST", "/index.php", "x=wc-api=1", JSON), "wc-api inside another param's value (key-precise)", SCORE4)
 fires(bare("GET", "/webhook/.env"), "sensitive file under a webhook-ish path still scores")
+
+-- ── 2026-12-04: JSON webhooks to a named vhost, and ?rest_route= ─────────────
+local FORM = "application/x-www-form-urlencoded"
+clean(bare("POST", "/tbi_status_update_724051.php", "", "application/json", "www.somabed.gr"),
+      "TBI Bank status webhook (JSON, named vhost)")
+clean(bare("POST", "/index.php", "rest_route=/wc_vivacom_smart/v1/payments_methods_endpoint", JSON, "vani-atelier.gr"),
+      "Viva WooCommerce ?rest_route= on /index.php (vani-atelier.gr)")
+clean(bare("POST", "/index.php", "rest_route=/wc_vivacom_smart/v1/payments_methods_endpoint", FORM, "vani-atelier.gr"),
+      "?rest_route= on /index.php relaxes whatever the body type")
+clean(bare("POST", "/", "rest_route=%2Fgw%2Fv1%2Fnotify", nil, "shop.example.gr"),
+      "?rest_route= on / (encoded route)")
+clean(bare("POST", "/notify.php", "", "Application/JSON; charset=UTF-8", "shop.example.gr:443"),
+      "JSON media type is case-insensitive, parameters and Host port ignored")
+clean(bare("PUT", "/hooks/x.php", "", "application/vnd.api+json", "shop.example.gr"),
+      "a +json suffix type")
+clean(bare("PATCH", "/hooks/x.php", "", JSON, "shop.example.gr"), "PATCH with a JSON body")
+
+fires(bare("POST", "/cgi-bin/webapi", "", JSON, "84.54.49.57"),
+      "JSON to a bare-IPv4 Host (router exploit) keeps scoring", SCORE4)
+fires(bare("POST", "/cgi-bin/webapi", "", JSON, "[2a01:4f8::1]:443"),
+      "JSON to a bare-IPv6 Host keeps scoring", SCORE4)
+fires(bare("POST", "/cgi-bin/webapi", "", JSON), "JSON with no Host keeps scoring", SCORE4)
+fires(bare("POST", "/notify.php", "", "text/plain; x=application/json", "shop.example.gr"),
+      "application/json only in a parameter is not JSON", SCORE4)
+fires(bare("POST", "/notify.php", "", "application/jsonp", "shop.example.gr"),
+      "application/jsonp is not JSON", SCORE4)
+fires(bare("GET", "/.env", "", JSON, "shop.example.gr"),
+      "JSON relaxation never hides a sensitive-file target")
+fires(bare("POST", "/wp-comments-post.php", "", FORM, "news1.gr"),
+      "no-UA comment spam to a named vhost keeps scoring", SCORE4)
+fires(bare("POST", "/xmlrpc.php", "", "text/xml; charset=utf-8", "adultxxx.gr"),
+      "no-UA xmlrpc to a named vhost keeps scoring", SCORE4)
+fires(bare("POST", "/EWS/Exchange.asmx", "", "text/xml", "mail.aspirephysiciansolutions.com"),
+      "EWS probe keeps scoring", SCORE4)
+fires(bare("POST", "/cgi-bin/test-cgi", "rest_route=/x", FORM, "shop.example.gr"),
+      "?rest_route= appended to an arbitrary probe path does not relax it", SCORE4)
+fires(bare("POST", "/index.php", "rest_route=", FORM, "shop.example.gr"), "empty rest_route value", SCORE4)
+fires(bare("POST", "/index.php", "x=rest_route=1", FORM, "shop.example.gr"),
+      "rest_route inside another param's value (key-precise)", SCORE4)
+fires(bare("POST", "/index.php", "xrest_route=1", FORM, "shop.example.gr"),
+      "a key that only ends in rest_route", SCORE4)
 
 if fails > 0 then
   io.stderr:write(("cfm_waf bad-UA machine-endpoint tests: %d FAILED\n"):format(fails))
