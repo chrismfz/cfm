@@ -101,6 +101,15 @@ func handleNotifierConfig(w http.ResponseWriter, r *http.Request, cfgDir string)
 			writeNotifierJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
 		}
+		// The same checks /notifier/validate runs. The page's pre-save call to
+		// it validated an EMPTY config for a long time (it posted the draft
+		// under a key the handler does not read), so the save is checked here
+		// whatever the page sent first: a cooldown the notifier cannot parse is
+		// dropped for its default without a word.
+		if errs := validateNotifierDraft(req.Config); len(errs) > 0 {
+			writeNotifierJSON(w, http.StatusBadRequest, map[string]any{"error": "validation failed: " + errs[0].Path + ": " + errs[0].Message, "errors": errs})
+			return
+		}
 		path, backupID, err := notify.SaveAdminConfigWithBackup(cfgDir, req.Config)
 		if err != nil {
 			writeNotifierJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
@@ -275,8 +284,10 @@ func validateNotifierDraft(c notify.AdminConfig) []notifierValidationError {
 		if v == "" {
 			return
 		}
+		// 0 passes: the notifier reads it (no cooldown), and this check now
+		// gates the save, so it must not refuse what a live file may hold.
 		d, err := time.ParseDuration(v)
-		if err != nil || d <= 0 {
+		if err != nil || d < 0 {
 			pushErr(path, "invalid duration", "invalid_duration")
 		}
 	}

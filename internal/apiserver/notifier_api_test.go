@@ -789,3 +789,40 @@ func TestNotifierHistoryTruncateEndpoint(t *testing.T) {
 		t.Fatalf("expected truncated file size to be 0, got %d", info.Size())
 	}
 }
+
+// The reference notify.conf is what a new node runs: the editor must be able
+// to validate and save it unchanged.
+func TestNotifierReferenceConfigValidatesAndSaves(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("..", "..", "configs", "notify.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "notify.conf"), src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := notify.LoadAdminConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range validateNotifierDraft(cfg) {
+		t.Errorf("reference config refused: %s: %s", e.Path, e.Message)
+	}
+}
+
+// A save runs the draft checks itself: the page's pre-save validation once
+// checked nothing, and `default_cooldown = banana` was written to the file.
+func TestNotifierSaveRefusesAnUnparsableCooldown(t *testing.T) {
+	dir := t.TempDir()
+	mux := http.NewServeMux()
+	RegisterNotifierEndpoints(mux, dir)
+	body := `{"config":{"notifier":{"default_cooldown":"banana"},"channels":[],"detectors":{}}}`
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, adminCtxDet(httptest.NewRequest(http.MethodPut, "/api/v1/notifier/config", strings.NewReader(body))))
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "notifier.default_cooldown") {
+		t.Fatalf("want 400 naming notifier.default_cooldown, got %d %s", rr.Code, rr.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "notify.conf")); err == nil {
+		t.Fatal("the refused config was written")
+	}
+}

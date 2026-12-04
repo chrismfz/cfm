@@ -21,6 +21,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Fixed
+- **cfm-admin Notifier: the check before a save now checks the draft, and the
+  save dialog shows the real diff.** The page sent the draft under a key the
+  API does not read, so "validate" checked an empty config (every draft
+  passed, `default_cooldown = banana` was written and the notifier silently
+  used its default) and the diff in the save dialog showed the whole file
+  being removed. The save itself now runs the same checks and names the first
+  failing field. The "create backup" checkbox is gone: a backup was, and is,
+  taken on every save.
 - **cfm-admin Detectors: saving no longer refuses values the daemon reads
   fine.** The page and the API both guessed a key's type from its name
   (contains `WINDOW` / `TTL` / `BLOCK` = duration, `MAX` / `LIMIT` /

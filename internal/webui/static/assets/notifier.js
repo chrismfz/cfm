@@ -926,24 +926,18 @@
     };
   }
 
+  // Both calls send the draft as `config`, the key the handlers read. They
+  // once sent it as `draft` first: the server then checked an empty config
+  // (every draft "valid") and the save dialog's diff showed the whole file
+  // being deleted.
   async function validateDraftServer() {
-    try {
-      const res = await request('/cfm-admin/api/v1/notifier/validate', { method: 'POST', body: JSON.stringify({ draft: state.draftConfig }) });
-      return { ok: !!res.ok, errors: res.errors || [] };
-    } catch (_) {
-      const res = await request('/cfm-admin/api/v1/notifier/validate', { method: 'POST', body: JSON.stringify({ config: state.draftConfig }) });
-      return { ok: !!res.ok, errors: res.errors || [] };
-    }
+    const res = await request('/cfm-admin/api/v1/notifier/validate', { method: 'POST', body: JSON.stringify({ config: state.draftConfig }) });
+    return { ok: !!res.ok, errors: res.errors || [] };
   }
 
   async function previewDiff() {
-    try {
-      const res = await request('/cfm-admin/api/v1/notifier/preview', { method: 'POST', body: JSON.stringify({ draft: state.draftConfig }) });
-      return res.diff || '(No textual diff)';
-    } catch (_) {
-      const res = await request('/cfm-admin/api/v1/notifier/preview', { method: 'POST', body: JSON.stringify({ config: state.draftConfig }) });
-      return res.diff || '(No textual diff)';
-    }
+    const res = await request('/cfm-admin/api/v1/notifier/preview', { method: 'POST', body: JSON.stringify({ config: state.draftConfig }) });
+    return res.diff || '(No textual diff)';
   }
 
   function openValidationErrors(errors) {
@@ -967,18 +961,14 @@
   }
 
   async function saveDraft() {
-    const create_backup = byId('notifierSaveBackup')?.checked !== false;
     const reload_after_save = byId('notifierSaveReload')?.checked !== false;
-    try {
-      await request('/cfm-admin/api/v1/notifier/save', { method: 'POST', body: JSON.stringify({ draft: state.draftConfig, options: { create_backup, reload_after_save } }) });
-    } catch (_) {
-      await request('/cfm-admin/api/v1/notifier/config', { method: 'PUT', body: JSON.stringify({ config: state.draftConfig }) });
-      if (reload_after_save) await request('/cfm-admin/api/v1/notifier/reload', { method: 'POST', body: '{}' });
-    }
+    // The save always takes a backup (the server does, there is no switch).
+    await request('/cfm-admin/api/v1/notifier/config', { method: 'PUT', body: JSON.stringify({ config: state.draftConfig }) });
+    if (reload_after_save) await request('/cfm-admin/api/v1/notifier/reload', { method: 'POST', body: '{}' });
     state.currentConfig = normalizeConfig(state.draftConfig);
     byId('notifierSaveModal').style.display = 'none';
     syncDirty();
-    showTabStatus('overview', 'Saved config and reloaded notifier.');
+    showTabStatus('overview', reload_after_save ? 'Saved config and reloaded notifier.' : 'Saved config. The notifier still runs the previous one until a reload.');
     pushRecentAction('save config', reload_after_save ? 'saved + reload requested' : 'saved', true);
     if (reload_after_save) await refreshRuntimeStatus();
     await refreshCounters();
