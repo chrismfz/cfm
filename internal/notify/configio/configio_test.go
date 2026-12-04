@@ -281,7 +281,7 @@ notify = yes
 		}
 	}
 	cfg.Channels = cfg.Channels[1:] // "old" sorts first
-	cfg.Channels = append(cfg.Channels, Channel{ID: "new", Type: "sendmail", Enabled: true})
+	cfg.Channels = append(cfg.Channels, Channel{ID: "new", Type: "sendmail", Enabled: true, Path: "/usr/sbin/sendmail"})
 	want := `# top
 [notifier]
 # master switch
@@ -307,13 +307,10 @@ user = u
 [detector "SSH"]
 notify = yes
 
-[dedupe]
-key = {{.Host}}|{{.Kind}}|{{.SrcIP}}|{{.Reason}}
-cooldown = 5m
-
 [channel "new"]
 enabled = true
 type = sendmail
+path = /usr/sbin/sendmail
 `
 	out := SerializeDeterministic(cfg)
 	if out != want {
@@ -342,5 +339,53 @@ func TestRetypeAndRename(t *testing.T) {
 	out := SerializeDeterministic(cfg)
 	if !strings.HasPrefix(out, "[channel \"b\"]\n# note\ntype = sendmail\nx_keep = 1\n") {
 		t.Errorf("got:\n%s", out)
+	}
+}
+
+// What the review of the line-preserving writer broke.
+func TestWriterReviewFindings(t *testing.T) {
+	parse := func(in string) Config {
+		t.Helper()
+		cfg, err := Parse(strings.NewReader(in))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	// A new value with an open quote must not take the line's comment in.
+	cfg := parse("[channel \"s\"]\ntype = smtp\npass = ${ENV:P}   # from the environment\nuser = u ; who\n")
+	cfg.Channels[0].Pass = `S3cr"et!`
+	cfg.Channels[0].User = "o'neil"
+	out := SerializeDeterministic(cfg)
+	back := parse(out)
+	if back.Channels[0].Pass != `S3cr"et!` || back.Channels[0].User != "o'neil" {
+		t.Errorf("pass=%q user=%q in:\n%s", back.Channels[0].Pass, back.Channels[0].User, out)
+	}
+
+	// The page's rename (the config with one id changed) keeps the section.
+	in := "[channel \"a\"]\n# rotated\ntype = slack_webhook\nwebhook_url = http://a\nx_keep = 1\n\n# ---- c ----\n[channel \"c\"]\ntype = sendmail\n"
+	cfg = parse(in)
+	cfg.Channels[0].ID = "ops"
+	if out, want := SerializeDeterministic(cfg), strings.Replace(in, `"a"`, `"ops"`, 1); out != want {
+		t.Errorf("rename by a whole-config save:\n%s", lineDiff(want, out))
+	}
+	// A rename onto a section the file still holds replaces that section.
+	cfg = parse(in)
+	cfg.Channels = []Channel{{ID: "c", Type: "slack_webhook", Enabled: true, WebhookURL: "http://a"}}
+	cfg.Doc.RenameSection("channel", "a", "c")
+	want := "[channel \"c\"]\n# rotated\ntype = slack_webhook\nwebhook_url = http://a\nx_keep = 1\n\n# ---- c ----\n"
+	if out := SerializeDeterministic(cfg); out != want {
+		t.Errorf("rename onto a held name:\n%s", lineDiff(want, out))
+	}
+
+	// Unchanged saves of files the reference does not look like.
+	for _, in := range []string{
+		"[channel \" a \"]\n# note\ntype = sendmail\ncustom = 1\n",
+		"# only a channel, no [notifier], no [dedupe]\n[channel \"a\"]\ntype = sendmail\n",
+		"[notifier]\nenabled = 1\n",
+	} {
+		if out := SerializeDeterministic(parse(in)); out != in {
+			t.Errorf("an unchanged save changed the file:\n%s", lineDiff(in, out))
+		}
 	}
 }

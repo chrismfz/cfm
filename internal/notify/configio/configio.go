@@ -159,7 +159,7 @@ func classifySection(name string) (kind, key string) {
 		return "dedupe", "dedupe"
 	}
 	if strings.HasPrefix(name, `channel "`) {
-		id := between(name, `channel "`, `"`)
+		id := strings.TrimSpace(between(name, `channel "`, `"`))
 		if id != "" {
 			return "channel", id
 		}
@@ -214,7 +214,7 @@ func parseKnown(doc *Document, cfg *Config, resolve bool) {
 	}
 	for name, sec := range doc.Sections {
 		if strings.HasPrefix(name, `channel "`) {
-			id := between(name, `channel "`, `"`)
+			id := strings.TrimSpace(between(name, `channel "`, `"`))
 			if id == "" {
 				continue
 			}
@@ -335,13 +335,21 @@ func settingLine(key, want string) string {
 // spelled and the comment at the end of the line stay.
 func rewriteLine(raw, want string) string {
 	eq := strings.Index(raw, "=")
-	enc, _ := EncodeValue(want)
-	out := strings.TrimRight(raw[:eq], " \t") + " = " + enc
+	head := strings.TrimRight(raw[:eq], " \t") + " = "
 	rest := raw[eq+1:]
 	if i := commentStart(rest); i >= 0 {
-		out += "  " + strings.TrimSpace(rest[i:])
+		// The comment is kept only behind a spelling of the value that still
+		// reads back as the value: after `pass = S3cr"et!` the quote is open,
+		// and the comment was read as part of the password.
+		comment := "  " + strings.TrimSpace(rest[i:])
+		for _, enc := range []string{want, `"` + want + `"`, "'" + want + "'"} {
+			if decodeValue(enc+comment, false) == want {
+				return head + enc + comment
+			}
+		}
 	}
-	return out
+	enc, _ := EncodeValue(want)
+	return head + enc
 }
 
 // mergeLines is a section's lines with the settings of fields applied, and
@@ -444,19 +452,20 @@ func orphanTail(raw []string) []string {
 
 // RenameSection gives a channel or detector section a new name, keeping its
 // lines: without it a rename is a removed section plus a new one, and the
-// comments and unknown settings of the old one are lost. A no-op when there
-// is no such section or the new name is taken.
+// comments and unknown settings of the old one are lost. A section that
+// already has the new name is the one being replaced: it is removed. A no-op
+// when there is no section of the old name.
 func (d *Document) RenameSection(kind, oldKey, newKey string) {
 	if d == nil || oldKey == newKey || !ValidSectionName(newKey) || newKey == "" {
 		return
 	}
-	at := -1
+	at, taken := -1, -1
 	for i, ref := range d.Order {
 		if ref.Kind != kind {
 			continue
 		}
 		if ref.Key == newKey {
-			return
+			taken = i
 		}
 		if ref.Key == oldKey {
 			at = i
@@ -465,9 +474,65 @@ func (d *Document) RenameSection(kind, oldKey, newKey string) {
 	if at < 0 {
 		return
 	}
+	if taken >= 0 {
+		d.Order[taken].Kind = "removed"
+	}
 	d.Order[at].Key = newKey
 	if s := d.Sections[d.Order[at].Name]; s != nil {
 		s.Header = "[" + kind + " \"" + newKey + "\"]"
+	}
+}
+
+// reads reports whether a section's lines already hold every setting of
+// fields as wanted.
+func reads(raw []string, fields []field) bool {
+	m := parseKV(raw, false)
+	for _, f := range fields {
+		if !f.omit && f.canon(m[f.key]) != f.want {
+			return false
+		}
+	}
+	return true
+}
+
+// inferRename finds the rename a whole-config save carries no word of (the
+// Notifier page sends the config, not what was done to it): exactly one
+// section of kind is gone, exactly one is new, and the gone one's lines read
+// as the new one's settings. Anything less certain stays a removed section
+// plus a new one.
+func inferRename(doc *Document, kind string, wanted map[string][]field) {
+	gone, held := "", map[string]bool{}
+	for _, ref := range doc.Order {
+		if ref.Kind != kind {
+			continue
+		}
+		held[ref.Key] = true
+		if _, ok := wanted[ref.Key]; !ok {
+			if gone != "" {
+				return
+			}
+			gone = ref.Key
+		}
+	}
+	added := ""
+	for id := range wanted {
+		if !held[id] {
+			if added != "" {
+				return
+			}
+			added = id
+		}
+	}
+	if gone == "" || added == "" {
+		return
+	}
+	for _, ref := range doc.Order {
+		if ref.Kind == kind && ref.Key == gone {
+			if s := doc.Sections[ref.Name]; s != nil && reads(s.Raw, wanted[added]) {
+				doc.RenameSection(kind, gone, added)
+			}
+			return
+		}
 	}
 }
 
@@ -494,6 +559,16 @@ func SerializeDeterministic(cfg Config) string {
 			byDet[id] = d
 		}
 	}
+	chFields := map[string][]field{}
+	for id, c := range byChan {
+		chFields[id] = channelFields(c)
+	}
+	inferRename(doc, "channel", chFields)
+	detFields := map[string][]field{}
+	for id, d := range byDet {
+		detFields[id] = detectorFields(d)
+	}
+	inferRename(doc, "detector", detFields)
 	out := append([]string{}, doc.Preamble...)
 	rendered := map[string]bool{}
 	for _, ref := range doc.Order {
@@ -521,6 +596,9 @@ func SerializeDeterministic(cfg Config) string {
 				continue
 			}
 			fields = detectorFields(d)
+		case "removed":
+			out = append(out, orphanTail(s.Raw)...)
+			continue
 		default:
 			out = append(append(out, s.Header), s.Raw...)
 			continue
@@ -537,8 +615,26 @@ func SerializeDeterministic(cfg Config) string {
 		}
 		out = append(append(out, header), freshLines(fields)...)
 	}
-	fresh("notifier:notifier", "[notifier]", notifierFields(cfg.Notifier))
-	fresh("dedupe:dedupe", "[dedupe]", dedupeFields(cfg.Dedupe))
+	if len(doc.Order) == 0 && len(doc.Preamble) == 0 {
+		fresh("notifier:notifier", "[notifier]", notifierFields(cfg.Notifier))
+		fresh("dedupe:dedupe", "[dedupe]", dedupeFields(cfg.Dedupe))
+	} else {
+		// A file that has no [notifier] or [dedupe] gets one only for a
+		// setting that differs from what the reader takes without it (the
+		// notifier is off without its section).
+		nf := notifierFields(cfg.Notifier)
+		nf[0].def = "false"
+		missing := func(id, header string, fields []field) {
+			if lines := mergeLines(nil, fields); !rendered[id] && len(lines) > 0 {
+				if len(out) > 0 && strings.TrimSpace(out[len(out)-1]) != "" {
+					out = append(out, "")
+				}
+				out = append(append(out, header), lines...)
+			}
+		}
+		missing("notifier:notifier", "[notifier]", nf)
+		missing("dedupe:dedupe", "[dedupe]", dedupeFields(cfg.Dedupe))
+	}
 	chIDs := make([]string, 0, len(byChan))
 	for k := range byChan {
 		chIDs = append(chIDs, k)

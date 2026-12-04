@@ -84,10 +84,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   keeps its comment, a cleared one loses its line, a new one goes after the
   section's last setting, and a save without a change leaves the file as it
   was. A removed channel or route no longer takes the comment block of the
-  next section with it, a rename through the API (`new_id` / `new_name`)
-  keeps the section's lines, and a setting the editor does not know inside a
-  channel (a `subject_template` line) is no longer dropped. Renaming a
-  channel on the page still writes it as a new section at the end of the file.
+  next section with it, a renamed channel or route keeps its section's lines
+  (on the page when the name is the only thing changed in that save,
+  otherwise it is written as a new section at the end of the file), and a
+  setting the editor does not know inside a channel (a `subject_template`
+  line) is no longer dropped. A file without a `[dedupe]` section no longer
+  gets one written with the defaults.
 - **cfm-admin Notifier: the "Disable notifier" / "Enable notifier" button
   works.** It posted to an address the daemon does not serve, so it always
   failed. It is a switch now, and it changes that one setting of the file
