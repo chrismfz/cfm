@@ -1320,7 +1320,7 @@ Shadow first, as always.
        extension (OpenSSL clients, hand-built hellos, and browser readings
        taken by tshark). Operator's decision (2026-12-05): a cfm-edge
        OpenSSL patch, `patches/openssl/0001`, adds
-       `SSL_client_hello_get0_extensions_raw`, the extensions block as sent.
+       `cfm_SSL_client_hello_get0_extensions_raw`, the extensions block as sent.
        `cfm_ja4.lua` parses that block and the raw cipher list itself, which
        also removes lua-resty-core's 128-suite read limit. Without the
        symbol (OpenResty, an older cfm-edge) the hook writes no JA4 at all,

@@ -68,10 +68,12 @@ package.loaded["ngx.ssl"] = {
 
 local req_addr = client_addr
 local req_port = "9043"
+local req_proto = "HTTP/2.0"
 _G.ngx = { var = setmetatable({}, {
   __index = function(_, k)
     if k == "binary_remote_addr" then return req_addr end
     if k == "server_port" then return req_port end
+    if k == "server_protocol" then return req_proto end
   end,
 }) }
 
@@ -201,6 +203,22 @@ req_addr = "\198\51\100\9"
 check(ja4.lookup() == nil, "another client on a reused SSL* address reads nothing")
 req_addr = client_addr
 
+-- the protocol letter is the TRANSPORT's, never the hello's: ext 57 is an
+-- extension any TCP client can send
+cur_exts = v1_exts({ { 0x0039, "\1\2" } })
+ja4.hello()
+la, ln = ja4.lookup()
+check(la:sub(1, 1) == "t" and ln:sub(1, 1) == "t", "ext 57 over TCP: still t, got " .. la)
+req_proto = "HTTP/3.0"
+la, ln = ja4.lookup()
+check(la:sub(1, 1) == "q" and ln:sub(1, 1) == "q", "over HTTP/3: q, got " .. la)
+cur_exts = v1_exts()
+ja4.hello()
+la = ja4.lookup()
+check(la == "q" .. FRESH:sub(2), "HTTP/3 without ext 57: q too, got " .. la)
+req_proto = "HTTP/2.0"
+ja4.hello()
+
 -- a connection on another listener (a panel port, no hook) reusing the
 -- address reads nothing, even from the same client
 req_port = "2083"
@@ -222,6 +240,15 @@ check(ja4.lookup() == FRESH, "the port back: the value back")
 cur_exts = v1_exts() .. "\0"
 ja4.hello()
 check(ja4.lookup() == nil, "a failed hello leaves no stale value behind")
+
+-- an SSLv2-format hello: the reader gives nothing, an empty entry
+cur_exts = v1_exts()
+ja4.hello()
+local saved = ja4._reader
+ja4._reader = function() return nil end
+ja4.hello()
+check(ja4.lookup() == nil, "an SSLv2 hello (reader nil) leaves no stale value behind")
+ja4._reader = saved
 
 -- a reader that raises: an empty entry, no raise out of the hook
 cur_exts = v1_exts()

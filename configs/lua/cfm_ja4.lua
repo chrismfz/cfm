@@ -19,7 +19,8 @@
 -- four above are dropped, so a JA4 built from them miscounts every real
 -- browser (measured 2026-12-05: a 16-extension hello read as t13d1514, tshark
 -- t13d1516). cfm-edge's patches/openssl/0001 adds
--- SSL_client_hello_get0_extensions_raw, the extensions block as sent. This
+-- cfm_SSL_client_hello_get0_extensions_raw (cfm-prefixed: no future OpenSSL
+-- name can collide with it), the extensions block as sent. This
 -- module parses that block and the raw cipher list itself (both over the FFI:
 -- cfm-edge links OpenSSL statically and exports its symbols, -Wl,-E). On an
 -- edge without the patch (OpenResty, an older cfm-edge) it writes NO JA4 at
@@ -101,24 +102,29 @@ do
   local ok_ffi, ffi = pcall(require, "ffi")
   if ok_ffi and ok_ssl and ssl and ssl.get_req_ssl_pointer then
     pcall(ffi.cdef, [[
-      size_t SSL_client_hello_get0_extensions_raw(void *s, const unsigned char **out);
+      size_t cfm_SSL_client_hello_get0_extensions_raw(void *s, const unsigned char **out);
       size_t SSL_client_hello_get0_ciphers(void *s, const unsigned char **out);
+      int SSL_client_hello_isv2(void *s);
       unsigned int SSL_client_hello_get0_legacy_version(void *s);
     ]])
     -- Resolving a symbol the binary does not export raises: no patch, no JA4.
     local have = pcall(function()
-      return ffi.C.SSL_client_hello_get0_extensions_raw ~= nil
+      return ffi.C.cfm_SSL_client_hello_get0_extensions_raw ~= nil
          and ffi.C.SSL_client_hello_get0_ciphers ~= nil
+         and ffi.C.SSL_client_hello_isv2 ~= nil
          and ffi.C.SSL_client_hello_get0_legacy_version ~= nil
     end)
     if have then
       read_hello = function()
         local p = ssl.get_req_ssl_pointer()
         if not p then return nil end
+        -- An SSLv2-format hello carries 3-byte cipher specs and no
+        -- extensions: there is no JA4 to compute, so none is written.
+        if ffi.C.SSL_client_hello_isv2(p) ~= 0 then return nil end
         local out = ffi.new("const unsigned char *[1]")
         local n = tonumber(ffi.C.SSL_client_hello_get0_ciphers(p, out))
         local ciphers = (n > 0 and out[0] ~= nil) and ffi.string(out[0], n) or ""
-        n = tonumber(ffi.C.SSL_client_hello_get0_extensions_raw(p, out))
+        n = tonumber(ffi.C.cfm_SSL_client_hello_get0_extensions_raw(p, out))
         local exts = (n > 0 and out[0] ~= nil) and ffi.string(out[0], n) or ""
         return ciphers, exts, tonumber(ffi.C.SSL_client_hello_get0_legacy_version(p))
       end
@@ -266,6 +272,14 @@ function M.hello()
   store:set(key, { ja4 = ja4, ja4n = ja4n, addr = addr, port = port }, STORE_TTL)
 end
 
+-- transport sets the first character (JA4 part a's protocol) from the
+-- connection the request came on, not from the hello: quic_transport_parameters
+-- (57) is an extension any TCP client can send, so a "q" read from it would let
+-- a client pick its own protocol letter.
+local function transport(v, quic)
+  return (quic and "q" or "t") .. v:sub(2)
+end
+
 -- lookup returns ja4, ja4n for the request's connection, or nil. Never raises.
 function M.lookup()
   if not (store and ok_ssl) then return nil end
@@ -279,7 +293,9 @@ function M.lookup()
     local ok_a, cur_a = pcall(function() return ngx.var.binary_remote_addr end)
     if not ok_a or cur_a ~= e.addr then return nil end
   end
-  return e.ja4, e.ja4n
+  local ok_h, h = pcall(function() return ngx.var.server_protocol end)
+  local quic = ok_h and h == "HTTP/3.0"
+  return transport(e.ja4, quic), transport(e.ja4n, quic)
 end
 
 return M
