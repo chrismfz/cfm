@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.04
+
 ### Fixed
 - **Edge log: the challenge page and the verify are no longer logged as the
   site's origin.** Their locations bypass cfm.lua and kept the server's
@@ -29,8 +33,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   The web confs now log them `up=cfm_own`; the panel listeners keep their
   `cfm_panel_<port>`. Takes effect with the new edge conf; the daemon's
   traffic mix already decided these by URI.
-
-## 2026.12.04
 
 ### Fixed
 - **cfm-admin Detectors: an amber dot no longer means "running fine".** The
