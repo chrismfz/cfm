@@ -140,6 +140,8 @@ All lines are in `cfm.challenges.log` under `[challenge][vhost]`, gated on
     suffix when a bucket hit its cap.
   - `clients=<n>`: the addresses with no bot UA, counted as clients
     (`firewall.CountKey`: an IPv6 client is its /64). `contra`'s size gate.
+    A `+` suffix: a bucket's bot-UA set hit its cap, so bot addresses past
+    it count here (an upper bound), and `contra` reads `-`.
   - `oneshot=<pct>/<n>`: the share of clients with exactly one dynamic
     request and no static asset.
   - `contra=`: the P1 rule, see §5.
@@ -183,8 +185,11 @@ off too, so no arm stays open in the ledger.
 - `engine_rebuilt`: a detectors.conf save in the same process.
 - `daemon_restart`: a new process. The newest automatic-arm row of the last
   24 hours in the history store is an `auto_on` (the later row wins within
-  a second). The loss counts as a lift for the re-arm streak, and the
-  trigger and streak come back from that row's payload.
+  a second), read page by page down to that floor. Only an `auto_on` the
+  ledger wrote counts (its payload has `thresholds` / `shadow`): before the
+  ledger, suppression lifts and lost arms wrote no closing row, so older
+  rows would read as open. The loss counts as a lift for the re-arm streak,
+  and the trigger and streak come back from that row's payload.
 - These are the arms that used to vanish without an `auto_off`.
 
 **`signal=vhost_profile` (`cfm.abuse_shadow.log`):** also gets `ips_botua`,

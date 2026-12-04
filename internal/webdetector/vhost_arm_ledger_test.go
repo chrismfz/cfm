@@ -183,6 +183,7 @@ func TestVhostContra(t *testing.T) {
 		{"behaviour alone never", func(r *vpReadings) { r.oneshotPct, r.noassetPct = 95, 95 }, "-"},
 		{"behind a CDN no behaviour tell", func(r *vpReadings) { r.staticPct, r.oneshotPct, r.uaTopPct = 0, 95, 80 }, "-"},
 		{"too few clients", func(r *vpReadings) { r.ips, r.clients, r.oneshotPct, r.uaTopPct = 300, 50, 95, 80 }, "-"},
+		{"bot-UA set capped: no size", func(r *vpReadings) { r.botCapped, r.oneshotPct, r.uaTopPct = true, 95, 80 }, "-"},
 		{"noasset + one /24", func(r *vpReadings) { r.noassetPct, r.netTopPct = 80, 30 }, "noasset+net_top"},
 		{"too few noasset clients", func(r *vpReadings) { r.noassetPct, r.noassetN, r.netTopPct = 90, 5, 30 }, "-"},
 		{"not measured", func(r *vpReadings) { *r = vpReadings{} }, "-"},
@@ -256,20 +257,31 @@ func TestArmOutcomeAndRestartHistory(t *testing.T) {
 	}
 
 	// A new process: the history store shows c.gr armed and never lifted.
+	// Ledger auto_on rows carry the shadow payload (lp); a row without it
+	// predates the ledger and is never taken for an open arm.
 	vhostArms.reset()
+	lp := func() map[string]interface{} {
+		return map[string]interface{}{"shadow": map[string]interface{}{"streak": 0}}
+	}
+	// Several pages: the reader must walk them down to the lookback's floor.
+	armHistoryScan = 2
+	t.Cleanup(func() { armHistoryScan = 2000 })
 	hs.Append(HistoryEvent{TsUnix: now.Add(-time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "c.gr",
 		Payload: map[string]interface{}{"trigger": "uniqip_max", "shadow": map[string]interface{}{"streak": 2}}})
 	// Armed and closed in the same second: the later row (higher id) wins.
-	hs.Append(HistoryEvent{TsUnix: now.Add(-time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "e.gr"})
+	hs.Append(HistoryEvent{TsUnix: now.Add(-time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "e.gr", Payload: lp()})
 	hs.Append(HistoryEvent{TsUnix: now.Add(-time.Hour).Unix(), Type: "challenge_vhost_arm_outcome", Host: "e.gr", Reason: "cooled"})
 	// A sustained arm, still inside the day's lookback.
-	hs.Append(HistoryEvent{TsUnix: now.Add(-20 * time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "f.gr"})
-	hs.Append(HistoryEvent{TsUnix: now.Add(-3 * time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "d.gr"})
+	hs.Append(HistoryEvent{TsUnix: now.Add(-20 * time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "f.gr", Payload: lp()})
+	// Before the ledger: armed, never closed (a suppression lift or a lost
+	// arm wrote no row then). Not reported.
+	hs.Append(HistoryEvent{TsUnix: now.Add(-2 * time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "pre.gr"})
+	hs.Append(HistoryEvent{TsUnix: now.Add(-3 * time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "d.gr", Payload: lp()})
 	hs.Append(HistoryEvent{TsUnix: now.Add(-2 * time.Hour).Unix(), Type: "challenge_vhost_auto_off", Host: "d.gr"})
-	hs.Append(HistoryEvent{TsUnix: now.Add(-time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "held.gr"})
+	hs.Append(HistoryEvent{TsUnix: now.Add(-time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "held.gr", Payload: lp()})
 	e3 := &Engine{history: hs, vhostUnderAttack: map[string]bool{"held.gr": true}}
 	e3.armTick(now, true)
-	for host, want := range map[string]int{"c.gr": 1, "d.gr": 0, "held.gr": 0, "f.gr": 1} {
+	for host, want := range map[string]int{"c.gr": 1, "d.gr": 0, "held.gr": 0, "f.gr": 1, "pre.gr": 0} {
 		rows, _ := hs.QueryEvents(host, "", "challenge_vhost_arm_outcome", 10)
 		if len(rows) != want || (want == 1 && rows[0].Reason != "daemon_restart") {
 			t.Fatalf("%s restart rows: %+v", host, rows)
@@ -359,6 +371,9 @@ func TestVhostShort_BrowserClients(t *testing.T) {
 	}, botIPs: map[string]struct{}{"198.51.100.9": {}}}
 	if got := v.browserClients(); got != 4 {
 		t.Fatalf("browserClients = %d, want 4", got)
+	}
+	if len(v.keys) != 6 {
+		t.Fatalf("CountKey memo holds %d addresses, want the 6 browser ones", len(v.keys))
 	}
 }
 

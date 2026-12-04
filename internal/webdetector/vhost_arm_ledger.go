@@ -451,7 +451,8 @@ const (
 // joined by "+", "-" when the rule does not hold. No fingerprint is read
 // (the fingerprint invariant: CLAUDE.md §6).
 func vhostContra(r vpReadings) string {
-	if !r.ok || r.clients < contraMinIPs || r.staticPct < contraMinStaticPct {
+	// A capped bot-UA set leaves clients an upper bound: no size, no rule.
+	if !r.ok || r.botCapped || r.clients < contraMinIPs || r.staticPct < contraMinStaticPct {
 		return "-"
 	}
 	var beh, conc []string
@@ -723,12 +724,46 @@ func (e *Engine) logArmLost(host, trigger string, on time.Time, why string) {
 		host, why, trigger, on.Format(time.RFC3339))
 }
 
-// armHistoryScan bounds the rows read per type.
-const armHistoryScan = 2000
+// armHistoryScan is one page of rows; armHistoryPages bounds the pages read
+// per type (a type with more rows than that in the lookback is cut, and
+// logged).
+// (vars: a test reads several pages with a small page).
+var (
+	armHistoryScan  = 2000
+	armHistoryPages = 10
+)
 
-// openArmsFromHistory reads the newest auto_on / auto_off rows (the last
-// armHistoryLookback) and returns the hosts whose newest row is an auto_on,
-// with its time.
+// armHistoryRows reads typ's rows newest first, page by page, until a page
+// reaches below from or runs short.
+func (e *Engine) armHistoryRows(typ string, from int64) ([]HistoryEvent, error) {
+	var out []HistoryEvent
+	var beforeTS, beforeID int64
+	for page := 0; page < armHistoryPages; page++ {
+		rows, err := e.history.QueryEventsBefore("", "", typ, armHistoryScan, beforeTS, beforeID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rows...)
+		if len(rows) < armHistoryScan || rows[len(rows)-1].TsUnix < from {
+			return out, nil
+		}
+		beforeTS, beforeID = rows[len(rows)-1].TsUnix, rows[len(rows)-1].ID
+	}
+	logging.Logf("[webdetector] arm ledger: history read of %s cut at %d rows inside the lookback", typ, len(out))
+	return out, nil
+}
+
+// armLedgerOnRow reports whether an auto_on row was written by the arm
+// ledger (its payload carries the thresholds or the shadow readings).
+func armLedgerOnRow(r HistoryEvent) bool {
+	if r.Payload == nil {
+		return false
+	}
+	_, th := r.Payload["thresholds"]
+	_, sh := r.Payload["shadow"]
+	return th || sh
+}
+
 // armOpenRow is an arm the history store shows open: its auto_on row's time,
 // trigger and re-arm streak (both from the payload; empty / 0 on rows
 // written before the ledger).
@@ -738,11 +773,20 @@ type armOpenRow struct {
 	streak  int
 }
 
+// openArmsFromHistory reads the auto_on / auto_off / arm_outcome rows of the
+// last armHistoryLookback and returns the hosts whose newest row is an
+// auto_on the arm ledger wrote, with its time, trigger and streak. An auto_on
+// written before the ledger (no thresholds / shadow payload) is never taken
+// for an open arm: until then the suppression lifts and every arm lost to a
+// reload or restart wrote no closing row, so the first restart after the
+// upgrade would report a day of arms as lost. Each type is read page by page
+// down to the lookback's floor (a row cap alone would cut a busy node's old
+// closers and leave their auto_on open), at most armHistoryPages pages.
 func (e *Engine) openArmsFromHistory(now time.Time) map[string]armOpenRow {
 	from := now.Add(-armHistoryLookback).Unix()
 	last := map[string]HistoryEvent{}
 	for _, typ := range []string{"challenge_vhost_auto_on", "challenge_vhost_auto_off", "challenge_vhost_arm_outcome"} {
-		rows, err := e.history.QueryEvents("", "", typ, armHistoryScan)
+		rows, err := e.armHistoryRows(typ, from)
 		if err != nil {
 			logging.Logf("[webdetector] arm ledger: history read failed (%s): %v", typ, err)
 			return nil
@@ -761,7 +805,7 @@ func (e *Engine) openArmsFromHistory(now time.Time) map[string]armOpenRow {
 	}
 	out := map[string]armOpenRow{}
 	for host, r := range last {
-		if r.Type != "challenge_vhost_auto_on" {
+		if r.Type != "challenge_vhost_auto_on" || !armLedgerOnRow(r) {
 			continue
 		}
 		o := armOpenRow{on: time.Unix(r.TsUnix, 0)}
