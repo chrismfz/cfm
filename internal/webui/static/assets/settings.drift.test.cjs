@@ -87,3 +87,17 @@ test('configDriftView degrades gracefully: no stock file, unreadable live, bad p
   assert.ok(empty.headline.length > 0);
   assert.deepEqual(empty.files.map((f) => f.missingTotal), [0, 0]);
 });
+
+test('configDriftView: a file that was not compared is never "no drift"', () => {
+  const view = configDriftView({
+    ok: true,
+    detectors_conf: { name: 'detectors.conf', stock_found: true, live_found: false, error: 'open /etc/cfm/detectors.conf: permission denied' },
+    cfm_conf: { name: 'cfm.conf', stock_found: true, report: { missing_keys: [], stock_keys: 3 } },
+  });
+  assert.equal(view.total, 0);
+  assert.equal(view.headlineTone, 'warn');
+  assert.match(view.headline, /Not compared: detectors\.conf/);
+  assert.doesNotMatch(view.headline, /No drift/);
+  assert.equal(view.files[0].compared, false);
+  assert.equal(view.files[1].compared, true);
+});

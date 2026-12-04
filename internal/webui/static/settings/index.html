@@ -25,58 +25,151 @@
 <div id="settingsApp" class="landing-shell">
     <header class="topbar">
       <button class="nav-burger" type="button" data-nav-burger aria-label="Toggle navigation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-      <h1>User Settings</h1>
+      <h1>Settings</h1>
     </header>
 
-    <main class="layout">
-      <section class="card wide">
-        <h2>Change password</h2>
-        <p class="muted">Use a strong, unique passphrase. Minimum 12 characters.</p>
-        <div class="toolbar wrap">
-          <input id="currentPassword" class="input input-wide" type="password" autocomplete="current-password" placeholder="Current password" />
-          <input id="newPassword" class="input input-wide" type="password" autocomplete="new-password" placeholder="New password" />
-          <button id="changePasswordBtn">Update password</button>
-        </div>
-      </section>
+    <main class="layout nt-layout st-layout">
+      <div id="settingsTabs" class="al-seg nt-tabs" role="group" aria-label="Settings sections">
+        <button type="button" id="settingsTabSecurity" aria-pressed="true">Account security</button>
+        <button type="button" id="settingsTabConfig" aria-pressed="false">Config files</button>
+      </div>
 
-      <section class="card wide">
-        <h2>TOTP authenticator enrollment</h2>
-        <div class="toolbar wrap">
-          <input id="totpPassword" class="input input-wide" type="password" autocomplete="current-password" placeholder="Confirm password to start enrollment" />
-          <button id="startTotpBtn">Start enrollment</button>
-          <input id="totpCode" class="input" maxlength="6" inputmode="numeric" placeholder="6-digit code" />
-          <button id="confirmTotpBtn" class="btn-quiet">Confirm enrollment</button>
+      <div id="settingsPanelSecurity">
+        <p id="settingsFactorsNote" class="statusline al-status bad" role="status"></p>
+        <div class="nt-stats">
+          <div class="al-stat"><span class="al-stat-label">Signed in as</span><div class="al-stat-value" id="settingsSubject">—</div></div>
+          <div class="al-stat"><span class="al-stat-label">Authenticator app</span><div class="al-stat-value" id="settingsTotpState">—</div><div class="al-stat-sub" id="settingsTotpSub"></div></div>
+          <div class="al-stat"><span class="al-stat-label">Recovery codes</span><div class="al-stat-value" id="settingsRecoveryState">—</div><div class="al-stat-sub" id="settingsRecoverySub"></div></div>
         </div>
-        <p class="muted">Enrollment QR is shown once per enrollment start. Your current authenticator, if you have one, keeps working until the new one is confirmed.</p>
-        <div id="totpQRSurface" class="table-wrap" aria-live="polite"></div>
-      </section>
 
-      <section class="card wide">
-        <h2>Recovery codes</h2>
-        <p class="statusline" style="display:block; border-color:#f59e0b; color:#f59e0b;">
-          Warning: Recovery codes are shown one time. Copy or download them immediately.
-        </p>
-        <div class="toolbar wrap">
-          <input id="reauthPassword" class="input input-wide" type="password" autocomplete="current-password" placeholder="Confirm password to regenerate" />
-          <button id="regenRecoveryBtn">Regenerate recovery codes</button>
-        </div>
-        <pre id="recoveryCodes" class="muted">No new recovery codes generated in this session.</pre>
-      </section>
+        <section class="card wide nt-panel">
+          <h2>Password</h2>
+          <p class="muted">At least 12 characters. Changing it signs out every other session of this account; this one stays signed in.</p>
+          <form id="passwordForm" autocomplete="on">
+            <div class="nt-grid">
+              <div class="nt-field">
+                <label for="currentPassword">Current password</label>
+                <input id="currentPassword" class="input" type="password" autocomplete="current-password" />
+                <p id="currentPasswordError" class="det-error" role="alert"></p>
+              </div>
+              <div class="nt-field">
+                <label for="newPassword">New password</label>
+                <input id="newPassword" class="input" type="password" autocomplete="new-password" />
+                <p id="newPasswordError" class="det-error" role="alert"></p>
+              </div>
+              <div class="nt-field">
+                <label for="confirmPassword">New password, again</label>
+                <input id="confirmPassword" class="input" type="password" autocomplete="new-password" />
+                <p id="confirmPasswordError" class="det-error" role="alert"></p>
+              </div>
+            </div>
+            <div class="nt-head">
+              <button id="changePasswordBtn" type="submit">Change password</button>
+              <span id="passwordStatus" class="st-status" role="status"></span>
+            </div>
+          </form>
+        </section>
 
-      <section class="card wide">
-        <h2>Stock vs live config drift</h2>
-        <p class="muted">Compares the packaged reference configs (<code>/usr/share/cfm/configs/</code>) against <code>/etc/cfm/</code>. Upgrades seed live configs once and never refresh them, so missing sections/keys are shipped features that never activated on this host. Read-only.</p>
-        <div class="toolbar wrap">
-          <button id="cfgDriftRefreshBtn">Check drift</button>
-          <span id="cfgDriftStatus" class="statusline" style="display:block"></span>
-        </div>
-        <div id="cfgDriftBody" style="margin-top:10px"><p class="muted">Not checked yet.</p></div>
-      </section>
+        <section class="card wide nt-panel">
+          <div class="nt-head">
+            <h2>Authenticator app</h2>
+            <span id="totpPill" class="pill">—</span>
+          </div>
+          <p id="totpIntro" class="muted">A 6-digit code from an authenticator app (TOTP), asked after your password at sign-in.</p>
+          <form id="totpStartForm">
+            <div class="nt-grid">
+              <div class="nt-field">
+                <label for="totpPassword">Your password</label>
+                <input id="totpPassword" class="input" type="password" autocomplete="current-password" />
+                <p class="nt-help">Asked before a sign-in factor changes.</p>
+              </div>
+            </div>
+            <div class="nt-head">
+              <button id="startTotpBtn" type="submit">Set up authenticator</button>
+              <span id="totpStatus" class="st-status" role="status"></span>
+            </div>
+          </form>
 
-      <section class="card wide">
-        <h2>Status</h2>
-        <p id="settingsStatus" class="statusline" style="display:block"></p>
-      </section>
+          <div id="totpEnroll" hidden>
+            <h3>Scan, then confirm</h3>
+            <p class="muted">Scan the code with your authenticator app, then type the 6-digit code it shows. Nothing changes until the code is confirmed. The code below is shown once: starting again makes a new one.</p>
+            <div id="totpQRSurface" class="st-qr" aria-live="polite"></div>
+            <form id="totpConfirmForm">
+              <div class="nt-grid">
+                <div class="nt-field">
+                  <label for="totpCode">6-digit code</label>
+                  <input id="totpCode" class="input mono" inputmode="numeric" autocomplete="one-time-code" />
+                </div>
+              </div>
+              <div class="nt-head">
+                <button id="confirmTotpBtn" type="submit">Confirm</button>
+                <button id="cancelTotpBtn" type="button" class="btn-quiet">Cancel</button>
+                <span id="totpConfirmStatus" class="st-status" role="status"></span>
+              </div>
+            </form>
+          </div>
+
+          <details id="totpDisableBox" class="nt-danger" hidden>
+            <summary>Turn off the authenticator</summary>
+            <p class="muted">Sign-in will ask for the password only. The recovery codes are kept, and are not asked for while it is off.</p>
+            <form id="totpDisableForm">
+              <div class="nt-grid">
+                <div class="nt-field">
+                  <label for="totpDisablePassword">Your password</label>
+                  <input id="totpDisablePassword" class="input" type="password" autocomplete="current-password" />
+                </div>
+              </div>
+              <div class="nt-head">
+                <button id="disableTotpBtn" type="submit" class="btn-danger">Turn off</button>
+                <span id="totpDisableStatus" class="st-status" role="status"></span>
+              </div>
+            </form>
+          </details>
+        </section>
+
+        <section class="card wide nt-panel">
+          <div class="nt-head">
+            <h2>Recovery codes</h2>
+            <span id="recoveryPill" class="pill">—</span>
+          </div>
+          <p class="muted">One-time codes for signing in when the authenticator app is not at hand. Making new codes cancels the old ones.</p>
+          <form id="recoveryForm">
+            <div class="nt-grid">
+              <div class="nt-field">
+                <label for="reauthPassword">Your password</label>
+                <input id="reauthPassword" class="input" type="password" autocomplete="current-password" />
+              </div>
+            </div>
+            <div class="nt-head">
+              <button id="regenRecoveryBtn" type="submit">Make new codes</button>
+              <span id="recoveryStatus" class="st-status" role="status"></span>
+            </div>
+          </form>
+          <div id="recoveryResult" hidden>
+            <p class="det-callout">These codes are shown once. Copy or download them now, and keep them somewhere other than where you keep the password.</p>
+            <pre id="recoveryCodes" class="st-codes mono"></pre>
+            <div class="nt-head">
+              <button id="copyRecoveryBtn" type="button" class="btn-quiet">Copy</button>
+              <button id="downloadRecoveryBtn" type="button" class="btn-quiet">Download</button>
+              <button id="hideRecoveryBtn" type="button" class="btn-quiet">I saved them, hide</button>
+              <span id="recoveryCopyStatus" class="st-status" role="status"></span>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div id="settingsPanelConfig" hidden>
+        <section class="card wide nt-panel">
+          <div class="nt-head">
+            <h2>Shipped settings this node does not have</h2>
+            <span class="toolbar-gap"></span>
+            <button id="cfgDriftRefreshBtn" type="button" class="btn-quiet btn-sm">Check again</button>
+          </div>
+          <p class="muted">An upgrade never changes <code>/etc/cfm/detectors.conf</code> or <code>cfm.conf</code>, so a section or key added to the packaged reference (<code>/usr/share/cfm/configs/</code>) since this node was installed is not in its file. Listed here is what is missing. Nothing on this page changes a file.</p>
+          <p id="cfgDriftStatus" class="st-status" role="status"></p>
+          <div id="cfgDriftBody"><p class="muted">Not checked yet.</p></div>
+        </section>
+      </div>
     </main>
   </div>
 </div><!-- /.main -->
