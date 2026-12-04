@@ -316,9 +316,10 @@ small Lua-side set mirroring `heldAutoblockFamilies`), so armed families
 still short-circuit as today. Held RULES (below) do not trigger this: they
 are placed in the late group like traversal.
 
-The late group, in evaluation order: the TranslatePress / PHP multipart /
-WP Rocket / php-src / Magento PolyShell / PixelYourSite CVE legs (10018-10020,
-10022, 10034, 10031, 10033, 10028, 10026), then 511, 201, 440, 319, 303, 415,
+The late group, in evaluation order: the TranslatePress / Joomla API / PHP
+multipart / WP Rocket / php-src / Magento PolyShell / PixelYourSite CVE legs
+(10018-10020, 10037, 10022, 10034, 10031, 10033, 10028, 10026), then 511, 201,
+440, 319, 303, 415,
 then traversal 101 / 103 (and the held 417 and 10032 after them). A held
 block rule must go there; an armed rule there is merely late.
 
