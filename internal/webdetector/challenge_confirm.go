@@ -62,7 +62,10 @@ import (
 //     (under_attack_overrides.go);
 //   - a shown confirm is a log line only (result=v2_confirm), not a history
 //     row: it decides nothing, and under attack it is high volume. The
-//     clicked solve's row carries v2_confirm=clicked.
+//     clicked solve's row carries v2_confirm=clicked. The one exception: a
+//     would_ask ask left unclicked writes a challenge_ask_missed row (since
+//     2026-12-04, challenge_ask_missed.go), once per client and vhost per 30
+//     minutes and at most 3 000 an hour.
 //
 // Knobs ([webdetector], read on every reload):
 //   CHALLENGE_V2_CONFIRM          off | manual (default) | auto

@@ -1895,6 +1895,35 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       not), not per ask; a re-ask keeps the first ask's time. Only a click
       the page sent (`X-CFM-Click`) counts, whichever confirm step it
       answered. Bounded: 2 048 clients per vhost, 50 000 in all.
+    - `challenge_ask_missed` (2026-12-04, `challenge_ask_missed.go`,
+      detection_history, a measurement): a row for a client's would_ask
+      asks on a vhost still unclicked when the latest one's confirm token
+      expired (5 minutes after the last ask, plus a minute's grace), at
+      most once per client (`firewall.CountKey`) and vhost per 30 minutes,
+      from the `ask_clk` ledger: `host`, `ip` (the first ask's address),
+      payload `asked_at`, `v2_ask_ctx` and `v2_would_ask` (the ask's
+      context and members, stripped for scoped callers with the rest of
+      the `v2_` family). It records asks left unclicked, not a client that
+      never clicks: a row written stands if the client clicks a later
+      re-ask in that window, and a re-ask after the row writes none.
+      Written at most 100 a pass, a pass every 30 seconds from every
+      engine tick, and at most 3 000 a clock hour: past it the misses are
+      counted, not written, on a `[challenge] ask_miss … not_written=`
+      line (with `failed=` for a write that failed), so a farm's flood
+      cannot evict the rest of the history. A client asked again after its
+      30-minute window gets its row for the window that ended at that ask,
+      its last token live or not (a click on that old token then marks the
+      new window); those rows are kept, at most 5 000, until a pass writes
+      them, these first, and misses dropped at a full list are counted as
+      `pending_dropped=` on the same line. A click on the latest ask's
+      token counts until that token expires plus the grace, past the
+      window too. It inherits the `ask_clk` ledger's caps (2 048 clients
+      per vhost, 50 000 in all): an ask a full ledger did not keep writes
+      no row. Why: one unclicked ask says little (a reader who closed the
+      tab); the same address leaving asks unclicked on many vhosts and
+      nodes says more, and only the fleet sees that: the rows are for
+      cfm-web's IP Reputation ledger (measure only), whose history ingest
+      is to page them next (master plan C5). Decides nothing on the node.
     - `v2_clk=` (2026-12-01, `challenge_v2_click.go`): how the confirm
       step's button was clicked, on a confirmed solve only (after
       `v2_confirm=` / `v2_confirm_shadow=`; payload `v2_clk`, withheld from scoped callers by the
