@@ -292,6 +292,7 @@ func (e *Engine) vhostProfileShortRender(v *vhostShort, originNH string) (string
 	r.noassetPct, r.noassetN = v.noassetCounts()
 	r.oneshotPct, r.oneshotN = v.oneshotCounts()
 	r.ips, r.botIPs, r.botCapped = len(v.ips), len(v.botIPs), v.botIPsCapped
+	r.clients = v.browserClients()
 	// ips_botua: addresses with a bot UA / all addresses ("+": a bucket hit
 	// its cap, a lower bound).
 	botua := strconv.Itoa(r.botIPs)
@@ -314,6 +315,7 @@ func (e *Engine) vhostProfileShortRender(v *vhostShort, originNH string) (string
 		" origin_s=" + v.originS() +
 		" origin_nh=" + originNH +
 		" ips_botua=" + botua + "/" + strconv.Itoa(r.ips) +
+		" clients=" + strconv.Itoa(r.clients) +
 		" oneshot=" + oneshot +
 		" contra=" + vhostContra(r), r
 }
@@ -430,4 +432,19 @@ func vhostProfileOriginNH(now time.Time, host string) string {
 		return "-"
 	}
 	return strconv.Itoa(int(nh*100/total + 0.5))
+}
+
+// browserClients counts the clients (firewall.CountKey: an IPv6 client is
+// its /64) among the addresses that sent no bot UA: the contradiction rule's
+// size gate. Counted per address, a direct IPv6 client rotating inside its
+// /64 would pass it alone (CLAUDE.md §5 "A per-client key").
+func (v *vhostShort) browserClients() int {
+	seen := make(map[string]struct{}, len(v.ips))
+	for ip := range v.ips {
+		if _, bot := v.botIPs[ip]; bot {
+			continue
+		}
+		seen[firewall.CountKey(ip)] = struct{}{}
+	}
+	return len(seen)
 }
