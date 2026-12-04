@@ -460,6 +460,11 @@ func Summarize(lines []string) Summary {
 		s.Total++
 		bySignal[e.Signal]++
 		byVerdict[e.Verdict]++
+		// Signal O was retired 2026-12-04: an old origin_403_burst line in a
+		// rotated log counts in total, by_signal and by_verdict only.
+		if e.Signal == "origin_403_burst" {
+			continue
+		}
 		if e.Host != "" {
 			hosts[e.Host] = struct{}{}
 		}
