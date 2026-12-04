@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.04
+
 ### Changed
 - **WAF rule 10037 (Joomla CVE-2023-23752) blocks.** A `public` query key on
   `/api/index.php/` (the bypass that leaks `configuration.php` and the user
@@ -44,8 +48,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   challenged clients each tick. An arm left open by the previous Engine is
   now closed (`auto_lost`) on a node whose vhost challenges are all switched
   off too; before, the tick returned before it looked. `docs/vhost-auto-arm.md`.
-
-## 2026.12.04
 
 ### Added
 - **Automatic vhost challenge: an arm ledger (log only).** Each automatic
