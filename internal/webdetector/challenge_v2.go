@@ -203,7 +203,7 @@ type humanitySignals struct {
 	// corpus (mobile_hw_lie, mac_hw_lie — see the weights below), and since
 	// 2026-09-29 MV (with PTR) decides the real-input rescue
 	// (challengeV2InputRescue) — never a tell: it can only clear a failing
-	// score, never add to one. dm/dpr/raf are still scored by nothing. They
+	// score, never add to one. dm/dpr are still scored by nothing. They
 	// were pointer-less and silently discarded until 2026-09-22 — a `dm`
 	// absent on every Firefox then read as a reported 0.0, which is exactly
 	// the absence/zero confusion the pointer convention above exists to
@@ -212,7 +212,9 @@ type humanitySignals struct {
 	HC  *int     `json:"hc"`  // hardwareConcurrency
 	DM  *float64 `json:"dm"`  // deviceMemory — Chrome-only, genuinely absent on Firefox/Safari
 	DPR *float64 `json:"dpr"` // devicePixelRatio
-	RAF *float64 `json:"raf"` // avg requestAnimationFrame delta ms; absent when <8 frames elapsed before submit
+	// raf (the average requestAnimationFrame delta) was retired 2026-12-04:
+	// people and farms overlapped in a 6-node fleet read. An older page
+	// that still sends it is fine: encoding/json ignores an unknown key.
 	// Trajectory readings (2026-09-29, E4 step 2): the pointer PATH behind the
 	// ptr/mv counts, retained like the five above and scored by NOTHING —
 	// the corpus that would tighten the real-input rescue, measured before
@@ -244,12 +246,13 @@ type humanitySignals struct {
 	SAH *int   `json:"sah"`
 	// The canvas / font readings (2026-11-29, the same file), scored by
 	// NOTHING: cvh, an 8-hex FNV-1a hash of a fixed 2D-canvas render (for
-	// counting the networks that sent one render, cv_nets); cvw, the width
-	// in px of a fixed string in 16px sans-serif; fnt, a bitmask of six
-	// OS fonts found by text measurement (fontNames).
-	CVH string   `json:"cvh"`
-	CVW *float64 `json:"cvw"`
-	FNT *int     `json:"fnt"`
+	// counting the networks that sent one render, cv_nets); fnt, a bitmask
+	// of six OS fonts found by text measurement (fontNames). cvw (a fixed
+	// string's text width) was retired 2026-12-04: a farm's value is its
+	// environment, a population value like a fingerprint, not a tell; an
+	// older page's cvw key is ignored by the decoder.
+	CVH string `json:"cvh"`
+	FNT *int   `json:"fnt"`
 	// PXV is 1 when the page carries the pixel (challenge_v2_pixel.go); VC
 	// is speechSynthesis.getVoices()'s count at POST time. Scored by NOTHING.
 	PXV *int `json:"pxv"`
@@ -289,7 +292,7 @@ type humanitySignals struct {
 // payload), so these comparisons cannot be defeated by a non-number.
 const (
 	sigMaxInt      = 1_000_000 // ptr/tch/key/hc/ut/co
-	sigMaxReading  = 1e9       // mv/dm/dpr/raf/st/dj/mj/pd magnitude ceiling
+	sigMaxReading  = 1e9       // mv/dm/dpr/st/dj/mj/pd magnitude ceiling
 	sigMinPositive = 1e-6      // below this a positive is not a reading
 	sigMaxDecimals = 6         // fallback precision when display rounding would hit zero
 	sigMVDecimals  = 1         // mv's display precision — also what the rescue compares
@@ -1228,7 +1231,6 @@ func (s *humanitySignals) sanitize() {
 	dropFloat(&s.MV)
 	dropFloat(&s.DM)
 	dropFloat(&s.DPR)
-	dropFloat(&s.RAF)
 	dropInt(&s.UT)
 	dropInt(&s.CO)
 	dropFloat(&s.ST)
@@ -1548,8 +1550,7 @@ func (s *humanitySignals) sigFields() []sigField {
 	addInt("hc", s.HC)
 	addFloat("dm", s.DM, 2) // 0.25 / 0.5 / 1 / 2 / 4 / 8 GiB buckets
 	addFloat("dpr", s.DPR, 2)
-	addFloat("raf", s.RAF, 1)
-	// Trajectory readings, after the original eight so a reader matching
+	// Trajectory readings, after the original keys so a reader matching
 	// the old keys by name or prefix still does. st/dj are ratios (2
 	// decimals); mj is movement like mv (1 decimal); pd is milliseconds
 	// (whole, with sigRound's no-false-zero fallback for a sub-ms span).
@@ -1571,11 +1572,11 @@ func (s *humanitySignals) sigFields() []sigField {
 	return out
 }
 
-// SignalSuffix renders " sig=ptr:12,tch:0,key:0,mv:843,hc:8,dpr:1.5,raf:16.7"
+// SignalSuffix renders " sig=ptr:12,tch:0,key:0,mv:843,hc:8,dpr:1.5"
 // — the Rung-1 report as REPORTED, before any scoring. Empty when nothing was
 // retained, so a no-payload solve adds no field.
 //
-// Precisely: dm/dpr/raf, the trajectory readings (ut/co/st/dj/mj/pd), hid and
+// Precisely: dm/dpr, the trajectory readings (ut/co/st/dj/mj/pd), hid and
 // rf (the software-renderer family, an enum) are scored by NOTHING — they are corpus only,
 // logged so a future tell can be written from measured distributions instead
 // of from memory. hc feeds mobile_hw_lie / mac_hw_lie (written exactly that
@@ -1622,9 +1623,9 @@ func (s ChallengeSolve) signalMap() map[string]any {
 // " v2_confirm=" / " v2_confirm_ms=" for a confirmed solve, then
 // " v2_confirm_shadow=" (a shadow confirm decision), " v2_clk=" (the confirm
 // button's click readings, confirmed solve only) and last the corpus
-// readings " ua_lag=" / " dev_nets=", the consistency readings
+// reading " dev_nets=", the consistency readings
 // " ua_ch= tz= tz_cc= lang= lang_hdr= scr= …", the pixel readings
-// " px= px_end= voices= voices_os= pow_khs=" and the shadow readings
+// " px= px_end= voices= voices_os=" and the shadow readings
 // " hs_add= hs_add_by= would_confirm= would_ask= ask_ctx=", " res= res_pg=", " re_solve=" and " ask_skip=" (CorpusSuffix). Empty unless the scorer actually ran
 // (HumanityScored), so a disabled rung leaves pre-Rung-1 log tooling an
 // unchanged line and an UNSCORED solve can never claim a score; " hs=-" when NO
@@ -1680,7 +1681,7 @@ func (s ChallengeSolve) HumanitySuffix() string {
 	if s.V2Confirm != "" && s.V2Clk != "" {
 		out += " v2_clk=" + s.V2Clk
 	}
-	// The corpus readings ua_lag= / dev_nets= (challenge_v2_corpus.go)
+	// The corpus reading dev_nets= (challenge_v2_corpus.go)
 	// and the consistency readings after them (CorpusSuffix renders both),
 	// after every older member.
 	out += s.CorpusSuffix()
@@ -1705,8 +1706,8 @@ func (s ChallengeSolve) WaiverMissSuffix() string {
 // its only records — without sig= every armed-and-rejected client would be
 // missing from the very data used to tune the tells. The geo fields, then
 // v2_waiver_miss, then src=, then v2_via, then scope=, then the corpus
-// readings (ua_lag=, dev_nets=), the consistency readings (ua_ch= …),
-// the pixel readings (px= … pow_khs=), the shadow readings (hs_add= …
+// reading (dev_nets=), the consistency readings (ua_ch= …),
+// the pixel readings (px= … voices_os=), the shadow readings (hs_add= …
 // would_confirm=) and res=, all from CorpusSuffix, ride at the END, then
 // ref= (challenge_ref.go) last of all, so no field a parser already reads
 // moves.

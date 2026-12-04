@@ -23,81 +23,6 @@ func TestChromeMajorOf(t *testing.T) {
 	}
 }
 
-func TestChromeCurrentTracker(t *testing.T) {
-	var tr chromeCurrentTracker
-	t0 := time.Date(2026, 11, 28, 21, 0, 0, 0, time.UTC)
-	seq, now := 0, t0
-	add := func(major int) { // each from its own /24
-		seq++
-		tr.add(major, networkPrefix(netip.AddrFrom4([4]byte{10, byte(seq >> 8), byte(seq), 1})), now)
-	}
-	if _, known := tr.lag(140); known {
-		t.Fatalf("known with no sample")
-	}
-	for i := 0; i < chromeCurrentMin-1; i++ {
-		add(158)
-	}
-	if _, known := tr.lag(140); known {
-		t.Fatalf("known below chromeCurrentMin")
-	}
-	add(158)
-	if lag, known := tr.lag(140); !known || lag != 18 {
-		t.Fatalf("lag = %d known=%v, want 18 true", lag, known)
-	}
-	if lag, known := tr.lag(160); !known || lag != -2 {
-		t.Fatalf("ahead of the median: lag = %d known=%v, want -2", lag, known)
-	}
-	if _, known := tr.lag(0); known {
-		t.Fatalf("a UA with no major got a lag")
-	}
-	add(0)
-	add(chromeMaxMajor)
-	if tr.n != chromeCurrentMin {
-		t.Fatalf("out-of-range majors joined the sample: n=%d", tr.n)
-	}
-	// One network adds one sample per window: replaying from it moves nothing.
-	one := networkPrefix(netip.MustParseAddr("192.0.2.1"))
-	for i := 0; i < 500; i++ {
-		tr.add(100, one, t0.Add(time.Duration(i)*time.Second))
-	}
-	if tr.n != chromeCurrentMin+1 || tr.counts[100] != 1 {
-		t.Fatalf("one network added n=%d counts[100]=%d, want one sample", tr.n, tr.counts[100])
-	}
-	tr.add(100, one, t0.Add(devRepeatWindow+time.Second))
-	if tr.counts[100] != 2 {
-		t.Fatalf("after the window the network adds again: counts[100]=%d", tr.counts[100])
-	}
-	// The upper median and the ring's eviction, on a fresh tracker.
-	tr = chromeCurrentTracker{}
-	seq = 0
-	for i := 0; i < chromeCurrentMin; i++ {
-		add(158)
-	}
-	for i := 0; i < chromeCurrentMin+1; i++ {
-		add(150)
-	}
-	if lag, _ := tr.lag(140); lag != 10 {
-		t.Fatalf("median with 101 entries: lag = %d, want 10", lag)
-	}
-	// The per-network table holds chromeCurrentRing networks: a full one
-	// admits a new network only once old ones age out.
-	for i := 0; tr.n < chromeCurrentRing && i < chromeCurrentRing; i++ {
-		add(1)
-	}
-	before := tr.counts[1]
-	add(1)
-	if tr.counts[1] != before {
-		t.Fatalf("a full per-network table admitted a new network")
-	}
-	for i := 0; i < chromeCurrentRing; i++ {
-		now = now.Add(devRepeatWindow)
-		add(156)
-	}
-	if lag, _ := tr.lag(140); lag != 16 {
-		t.Fatalf("after the ring wrapped, lag = %d, want 16", lag)
-	}
-}
-
 func TestDevRepeatTracker(t *testing.T) {
 	var tr devRepeatTracker
 	t0 := time.Date(2026, 11, 28, 21, 0, 0, 0, time.UTC)
@@ -200,9 +125,9 @@ func TestDevRepeatTrackerCaps(t *testing.T) {
 }
 
 func TestDeviceKeyAndInput(t *testing.T) {
-	farm := &humanitySignals{HC: iptr(4), DM: fptr(32), DPR: fptr(1), RAF: fptr(16.7), PTR: iptr(0), TCH: iptr(0), KEY: iptr(0)}
+	farm := &humanitySignals{HC: iptr(4), DM: fptr(32), DPR: fptr(1), MV: fptr(0), PTR: iptr(0), TCH: iptr(0), KEY: iptr(0)}
 	if k := deviceKey("c28caa00", farm.sigFields()); k != "c28caa00|4|32|1" {
-		t.Errorf("deviceKey = %q (raf must not be part of it)", k)
+		t.Errorf("deviceKey = %q (only hc, dm and dpr are part of it)", k)
 	}
 	if hasTrustedInput(farm) {
 		t.Errorf("all-zero ptr/tch/key read as input")
@@ -214,8 +139,8 @@ func TestDeviceKeyAndInput(t *testing.T) {
 	if !hasTrustedInput(partial) || hasTrustedInput(nil) {
 		t.Errorf("hasTrustedInput")
 	}
-	if k := deviceKey("c28caa00", (&humanitySignals{RAF: fptr(16.7)}).sigFields()); k != "" {
-		t.Errorf("a raf-only report was pooled as %q", k)
+	if k := deviceKey("c28caa00", (&humanitySignals{MV: fptr(12)}).sigFields()); k != "" {
+		t.Errorf("an mv-only report was pooled as %q", k)
 	}
 	if hasRealPointerInput(&humanitySignals{PTR: iptr(rescueMinPointerEvents - 1), MV: fptr(1000)}) ||
 		!hasRealPointerInput(&humanitySignals{PTR: iptr(rescueMinPointerEvents), MV: fptr(rescueMinMovePx)}) {
@@ -223,22 +148,16 @@ func TestDeviceKeyAndInput(t *testing.T) {
 	}
 }
 
-// observeCorpus reads before it adds, feeds the median only from a passing
-// web solve with real pointer input, and pools device readings either way.
+// observeCorpus pools device readings per network, and a retired reading
+// (ua_lag, 2026-12-04) is never rendered however many solves it sees.
 func TestObserveCorpus(t *testing.T) {
 	resetCorpusTrackersForTest()
 	t.Cleanup(resetCorpusTrackersForTest)
 	now := time.Date(2026, 11, 28, 21, 0, 0, 0, time.UTC)
 	human := &humanitySignals{PTR: iptr(40), MV: fptr(800), HC: iptr(8), DM: fptr(8), DPR: fptr(1)}
-	for i := 0; i < chromeCurrentMin; i++ {
+	for i := 0; i < 60; i++ {
 		s := ChallengeSolve{IP: fmt.Sprintf("79.166.%d.1", i), Scope: "web", UAMajor: 158, sig: human.sigFields()}
 		s.observeCorpus(human, true, now)
-	}
-	// Panel scope, a reject and no-input solves never join the sample.
-	for i := 0; i < 3*chromeCurrentMin; i++ {
-		(&ChallengeSolve{IP: "1.1.1.1", Scope: "panel:2083", UAMajor: 100}).observeCorpus(human, true, now)
-		(&ChallengeSolve{IP: "1.1.1.1", Scope: "web", UAMajor: 100}).observeCorpus(human, false, now)
-		(&ChallengeSolve{IP: "1.1.1.1", Scope: "web", UAMajor: 100}).observeCorpus(&humanitySignals{PTR: iptr(0)}, true, now)
 	}
 	farm := &humanitySignals{PTR: iptr(0), TCH: iptr(0), KEY: iptr(0), HC: iptr(4), DM: fptr(32), DPR: fptr(1)}
 	var last ChallengeSolve
@@ -246,32 +165,32 @@ func TestObserveCorpus(t *testing.T) {
 		last = ChallengeSolve{IP: fmt.Sprintf("92.209.%d.1", i), TLSFP: "c28caa00", Scope: "web", UAMajor: 138, sig: farm.sigFields(), HumanityScored: true}
 		last.observeCorpus(farm, true, now)
 	}
-	if got := last.CorpusSuffix(); got != " ua_lag=20 dev_nets=3" {
+	if got := last.CorpusSuffix(); got != " dev_nets=3" {
 		t.Fatalf("farm solve suffix = %q", got)
 	}
 }
 
 func TestCorpusSuffixOnTheLines(t *testing.T) {
 	s := ChallengeSolve{IP: "79.196.35.46", Host: "www.mathematica.gr", HumanityScored: true, V2Grain: "vhost",
-		UALag: 20, UALagKnown: true, DevNets: 31, DevNetsKnown: true}
-	if got := s.CorpusSuffix(); got != " ua_lag=20 dev_nets=31" {
+		UAMajor: 138, DevNets: 31, DevNetsKnown: true}
+	if got := s.CorpusSuffix(); got != " dev_nets=31" {
 		t.Fatalf("CorpusSuffix = %q", got)
 	}
-	if h := s.HumanitySuffix(); !strings.HasSuffix(h, " v2=vhost ua_lag=20 dev_nets=31") {
+	if h := s.HumanitySuffix(); !strings.HasSuffix(h, " v2=vhost dev_nets=31") {
 		t.Errorf("HumanitySuffix = %q, want the readings last", h)
 	}
-	if r := s.RejectLine(); !strings.HasSuffix(r, " ua_lag=20 dev_nets=31") {
+	if r := s.RejectLine(); !strings.HasSuffix(r, " dev_nets=31") {
 		t.Errorf("RejectLine = %q, want the readings last", r)
 	}
 	s.DevNets, s.DevNetsCapped = devRepeatMaxNets+1, true
-	if got := s.CorpusSuffix(); got != " ua_lag=20 dev_nets=64+" {
+	if got := s.CorpusSuffix(); got != " dev_nets=64+" {
 		t.Errorf("capped suffix = %q", got)
 	}
-	s.UALagKnown, s.DevNetsKnown = false, false
+	s.DevNetsKnown = false
 	if got := s.CorpusSuffix(); got != "" {
 		t.Errorf("unknown readings rendered %q", got)
 	}
-	u := ChallengeSolve{UALag: 3, UALagKnown: true}
+	u := ChallengeSolve{DevNets: 3, DevNetsKnown: true}
 	if got := u.CorpusSuffix(); got != "" {
 		t.Errorf("unscored solve rendered %q", got)
 	}

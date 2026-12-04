@@ -1522,7 +1522,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
   `abuse_shadow`'s `humanity.rescued` says how many of a would-be arm's
   rejects it would clear. Finally `sig=` carries the report AS REPORTED —
   `ptr`/`tch`/`key` (event counts), `mv` (accumulated pointer movement, px),
-  `hc`, `dm`, `dpr`, `raf`, then (since 2026-09-29) the trajectory readings
+  `hc`, `dm`, `dpr`, then (since 2026-09-29) the trajectory readings
   `ut`/`co`/`st`/`dj`/`mj`/`pd`, then (since 2026-10-22) `hid` (1 = the page
   was hidden at POST time and sent no window size), then (since 2026-11-10)
   `rf`, the software-renderer family (`swiftshader`, `angle-swiftshader`,
@@ -1531,7 +1531,11 @@ burn-in and FP triage with no new plumbing and no logrotate change:
   JSON string on the history row; a payload that reports only a software
   renderer now carries `sig=rf:…` where it had no `sig=` before) — in that
   fixed order,
-  omitting any signal the browser did not report. `dm`/`dpr`/`raf`, the
+  omitting any signal the browser did not report. (`raf`, the average
+  requestAnimationFrame delta, rode between `dpr` and `ut` until it was
+  retired on 2026-12-04: people and farms overlapped in a 6-node fleet
+  read, so the page no longer sends it; an older page's `raf` is ignored.)
+  `dm`/`dpr`, the
   trajectory readings, `hid` and `rf` are scored by nothing; `hc` feeds
   `mobile_hw_lie`/`mac_hw_lie` ("Rung-1 hardware tells" above);
   `ptr`/`tch`/`key` are also the `no_input` amplifier's inputs, and
@@ -1559,32 +1563,23 @@ burn-in and FP triage with no new plumbing and no logrotate change:
   corpus has to show, so none of these is a tell yet. The path mixes every
   pointer (no `pointerId` split), so a pinch or a pen lands in one path.
   `result=v2_reject` lines carry `sig=` too.
-  Since 2026-11-28 the solve and reject lines end with two readings the
+  Since 2026-11-28 the solve and reject lines end with a reading the
   NODE measures, scored by nothing (`challenge_v2_corpus.go`), written for
-  the farm that passed v2 on www.mathematica.gr that day (its UA's Chrome
-  major spread over 133-156 against the Greek visitors' 157-158, one device
+  the farm that passed v2 on www.mathematica.gr that day (one device
   profile from thousands of addresses):
-  - `ua_lag=N`: the UA's Chrome (or CriOS) major, as uaplausible parses it
-    (HeadlessChrome is not Chrome), behind the node's current one: the
-    median major of the last 2000 web solves that PASSED with real pointer
-    input (the real-input rescue's bar), one sample per network per 10
-    minutes. The input is client-reported, so a farm scripting pointer
-    events through passing solves from enough networks could move the
-    median; read it as the node's estimate, not ground truth. Every Blink UA
-    is "Chrome" to uaplausible (Edge, Opera, Samsung Internet, WebViews):
-    Samsung Internet and in-app WebViews run an older Chromium, so real
-    Android visitors can read a large lag too. Absent for
-    a UA with no Chrome major and until 50 such solves were seen since the
-    daemon started; negative when the UA is ahead of the median.
   - `dev_nets=N`: distinct networks (an IPv4 /24, an IPv6 /48) that sent the
     same device reading (`tls_fp` with `hc`, `dm` and `dpr` as reported) in
-    the last 10 minutes, this solve included. `raf` is not part of it: a
-    real screen's frame delta drifts between solves while a replayed one
-    does not, so it would split real devices and inflate the contrast. A
+    the last 10 minutes, this solve included. A
     common hardware profile is shared by many people, so it is a population
     size, not a verdict. `dev_nets=64+` at the cap of 64 networks per
     reading; absent without readings, or when the table (65536 networks over
     every reading) is full and this network is not held for the reading.
+  - **Retired 2026-12-04** — `ua_lag=N` (the UA's Chrome major behind the
+    median major of the node's passing real-input solves): a 6-node fleet
+    read found it on 1 of 8 nodes only (its in-memory sample needed 50
+    real-input Chrome solves since a daemon start), and there it read 11 %
+    of people and 11 % of farms at >= 4. It is gone from the solve, reject
+    and `signal=post_solve` lines.
 
   Since 2026-11-28 they are followed by the consistency readings, scored
   by nothing either (`challenge_v2_consistency.go`). Each holds one thing
@@ -1667,19 +1662,19 @@ burn-in and FP triage with no new plumbing and no logrotate change:
     reported (`-` for a missing part), logged raw so the read derives the
     shapes.
 
-  - `scr_shape=normal|avail_eq|win_eq|avail_eq,win_eq` (2026-11-29), for a
-    desktop UA only: `avail_eq` when the available screen is the whole
-    screen (nothing reserved for a taskbar, dock or menu bar), `win_eq`
-    when the outer window is exactly the screen. A full-screen desktop, an
-    auto-hiding taskbar and an iPad in desktop mode (a Mac UA) read them
-    too. The 13:00 read of 2026-11-29: 8 053 of rigel's 8 103 farm-shaped
-    solves were `1920x1080` with `avail_eq`.
+  - **Retired 2026-12-04** — `scr_shape=normal|avail_eq|win_eq|…`
+    (2026-11-29, desktop UA only: the available screen or the outer window
+    equal to the screen). The 13:00 read of 2026-11-29 had 8 053 of rigel's
+    8 103 farm-shaped solves at `1920x1080` with `avail_eq`, but the
+    2026-12-04 fleet read (6 nodes, 458 Greek solves with real input) found
+    `avail_eq` on 4.6 % of people, and its desktop-only variant fired on 16
+    farm against 7 Greek no-input passes: no separation. `scr=` keeps the
+    raw sizes, so the shape can still be derived by a read.
   - Canvas and fonts (2026-11-29, operator decision: security-only use, see
     the master plan §5): `cvh=` an 8-hex FNV-1a hash of a fixed 2D-canvas
     render and `cv_nets=N` the networks that sent the same one in 10
     minutes (`cvRepeat`, the `dev_nets` tracker type with its own budget,
-    so distinct client-chosen hashes cannot crowd `dev_nets` out); `cvw=` the width in px
-    of a fixed string in 16px sans-serif; `fnt=` which of six OS fonts text
+    so distinct client-chosen hashes cannot crowd `dev_nets` out); `fnt=` which of six OS fonts text
     measurement finds (`segoe`, `consolas`, `menlo`, `hneue`, `dejavu`,
     `roboto`, or `none`) and `fnt_os=match|mismatch`, whether a font of
     the OS the UA claims is there (Windows: Segoe UI or Consolas; a desktop
@@ -1689,9 +1684,13 @@ burn-in and FP triage with no new plumbing and no logrotate change:
     placeholder, and Tor Browser may show its canvas notice on the page)
     and can hide fonts. Log lines only, like the rest: never in the
     history payload, not stored or exported centrally; an operator reaches
-    them only through the node's own log tail.
+    them only through the node's own log tail. `cvw=` (the width in px of a
+    fixed string in 16px sans-serif) was **retired 2026-12-04**: a farm's
+    value is its environment, a population value like a fingerprint, not a
+    tell; the page no longer measures it, and an older page's `cvw` is
+    ignored.
 
-  - The pixel, the voices and the PoW rate (2026-11-29,
+  - The pixel and the voices (2026-11-29,
     `challenge_v2_pixel.go`):
     - `px=1|0`: whether the page's 1x1 image (`GET /__cfm_verify?m=1`,
       the same URL on every page, answered by the challenge server before
@@ -1764,12 +1763,9 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       and may list no voices: a population that reads `mismatch` without a
       farm. Media-device counts were considered and left out: an RDP / VDI /
       VirtualBox desktop reports none, exactly like a farm.
-    - `pow_khs=N`: `2^diff / solve_ms`, the PoW's apparent rate in kH/s.
-      One solve's attempts are random, so it is a population reading. The
-      page's PoW is one thread, so the rate does not scale with `hc`:
-      contention shows only once a box runs more browser instances than it
-      has cores. The time includes the page's delivery, and a hidden tab
-      (`hid:1`) is throttled: read it with both.
+    - **Retired 2026-12-04** — `pow_khs=N` (`2^diff / solve_ms`, the PoW's
+      apparent rate in kH/s): in the 6-node fleet read the medians
+      overlapped (people 25-40, farms 27-66 kH/s).
     - `hs_add=N hs_add_by=a+b` and `would_confirm=hw` (a one-week shadow
       from the 2026-11-30 reads, `challenge_v2_shadowscore.go`): decide
       nothing. `hs_add` is `hs` plus a small additive package of the

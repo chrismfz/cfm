@@ -31,7 +31,7 @@ import (
 // anyway with partial=1 (which also means no later log line arrived at all,
 // on a quiet node):
 //
-//	[abuse-shadow] signal=post_solve host=www.mathematica.gr ip=79.196.35.46 fp=c28caa00 cc=DE v2=vhost hs=0 window=5m0s reqs=14 pages=2 distinct=1 assets=12 ref_same=1 ref_other=0 ref_none=1 s4xx=0 s5xx=0 rechallenged=0 first_s=0 last_s=4 ua_lag=19 dev_nets=31
+//	[abuse-shadow] signal=post_solve host=www.mathematica.gr ip=79.196.35.46 fp=c28caa00 cc=DE v2=vhost hs=0 window=5m0s reqs=14 pages=2 distinct=1 assets=12 ref_same=1 ref_other=0 ref_none=1 s4xx=0 s5xx=0 rechallenged=0 first_s=0 last_s=4 dev_nets=31
 //
 //   - reqs: requests to the host after the solve; pages: those not a static
 //     asset (isStaticAssetPath) and not the challenge's own pages; distinct:
@@ -48,7 +48,8 @@ import (
 //     that made the solve, cfm-admin, cPanel's) are not counted at all.
 //   - first_s / last_s: seconds from the solve to the first and the last
 //     request ("-" when none came).
-//   - ua_lag= / dev_nets=: the solve line's corpus readings, when known;
+//   - dev_nets=: the solve line's corpus reading, when known (ua_lag= was
+//     retired 2026-12-04 with the solve line's);
 //     v2_confirm_shadow=: the solve's confirm shadow, when set.
 //
 // Bounds: postSolveMaxEntries open solves (a new one past the cap is not
@@ -74,14 +75,14 @@ const (
 )
 
 type postSolveEntry struct {
-	at                       time.Time
-	fp, cc, grain            string
-	hs                       int
-	hsKnown                  bool
-	uaLag, devNets           int
-	uaLagKnown, devNetsKnown bool
-	devNetsCapped            bool
-	confirmShadow            string
+	at            time.Time
+	fp, cc, grain string
+	hs            int
+	hsKnown       bool
+	devNets       int
+	devNetsKnown  bool
+	devNetsCapped bool
+	confirmShadow string
 	// clKey is the solve's Signal L cluster ("" when not counted there);
 	// noInput: ptr, tch and key all reported 0 (only such a solve's line
 	// carries cluster=suspect).
@@ -123,7 +124,6 @@ func (t *postSolveTracker) start(s ChallengeSolve, now time.Time) {
 	}
 	e := &postSolveEntry{
 		at: now, fp: s.TLSFP, cc: s.CountryISO, grain: s.V2Grain,
-		uaLag: s.UALag, uaLagKnown: s.UALagKnown,
 		devNets: s.DevNets, devNetsKnown: s.DevNetsKnown, devNetsCapped: s.DevNetsCapped,
 		confirmShadow: s.V2ConfirmShadow,
 	}
@@ -290,9 +290,6 @@ func postSolveLine(host, ip string, e *postSolveEntry) string {
 	line := fmt.Sprintf("[abuse-shadow] signal=post_solve host=%s ip=%s fp=%s cc=%s v2=%s hs=%s window=%s reqs=%d pages=%d distinct=%d assets=%d ref_same=%d ref_other=%d ref_none=%d s4xx=%d s5xx=%d rechallenged=%d first_s=%s last_s=%s",
 		host, ip, orDash(e.fp), orDash(e.cc), orDash(e.grain), hs, postSolveWindow,
 		e.reqs, e.pages, e.npaths, e.assets, e.refSame, e.refOther, e.refNone, e.s4xx, e.s5xx, e.rechallenged, firstS, lastS)
-	if e.uaLagKnown {
-		line += " ua_lag=" + strconv.Itoa(e.uaLag)
-	}
 	if e.devNetsKnown {
 		if e.devNetsCapped {
 			line += " dev_nets=" + strconv.Itoa(devRepeatMaxNets) + "+"
