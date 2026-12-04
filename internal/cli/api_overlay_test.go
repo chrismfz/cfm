@@ -3,7 +3,10 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
+
+	cfgpkg "cfm/internal/config"
 )
 
 // TestLoadConfigWithAPIOverride_MaxMindAndAPI verifies that cfm.api.conf overlays
@@ -70,5 +73,45 @@ func TestLoadConfigWithAPIOverride_APIOnlyOverlayKeepsBaseMaxMind(t *testing.T) 
 	}
 	if cfg.API.AuthToken != "tok" {
 		t.Errorf("AUTH_TOKEN overlay not applied: %q", cfg.API.AuthToken)
+	}
+}
+
+// TestAPIOverlayKeysAreTheOnesApplied pins config.APIOverlayKeys (which the
+// config-drift check uses to count a key in cfm.api.conf as present) to what
+// LoadConfigWithAPIOverride really takes from the overlay: each listed key
+// changes the result, and a key the overlay ignores (MCP) does not.
+func TestAPIOverlayKeysAreTheOnesApplied(t *testing.T) {
+	values := map[string]string{
+		"API_URL": "https://cfm.example", "AUTH_TOKEN": "t1", "TOKEN": "t2",
+		"AUTOBLOCK_SEND_TO_API": "1", "MANUAL_BLOCK_SEND_TO_API": "1",
+		"UNBLOCK_SEND_TO_API": "1", "DETECTORS_SEND_TO_API": "1",
+		"MAXMIND_ACCOUNT_ID": "42", "MAXMIND_LICENSE_KEY": "k",
+	}
+	base, err := LoadConfigWithAPIOverride("", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := func(line string) *cfgpkg.Config {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "cfm.api.conf"), []byte(line+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := LoadConfigWithAPIOverride(dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	for _, k := range cfgpkg.APIOverlayKeys {
+		v, ok := values[k]
+		if !ok {
+			t.Fatalf("no test value for overlay key %s", k)
+		}
+		if reflect.DeepEqual(base, apply(k+" = "+v)) {
+			t.Errorf("%s in cfm.api.conf changed nothing, but APIOverlayKeys lists it", k)
+		}
+	}
+	if !reflect.DeepEqual(base, apply("MCP = off")) {
+		t.Errorf("MCP in cfm.api.conf was applied; add it to APIOverlayKeys")
 	}
 }

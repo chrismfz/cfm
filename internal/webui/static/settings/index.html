@@ -165,7 +165,7 @@
             <span class="toolbar-gap"></span>
             <button id="cfgDriftRefreshBtn" type="button" class="btn-quiet btn-sm">Check again</button>
           </div>
-          <p class="muted">An upgrade never changes <code>/etc/cfm/detectors.conf</code> or <code>cfm.conf</code>, so a section or key added to the packaged reference (<code>/usr/share/cfm/configs/</code>) since this node was installed is not in its file. Listed here is what is missing. Nothing on this page changes a file.</p>
+          <p class="muted">An upgrade never changes <code>/etc/cfm/detectors.conf</code> or <code>cfm.conf</code>, so a section or key added to the packaged reference (<code>/usr/share/cfm/configs/</code>) since this node was installed is not in its file. That is rarely a missing feature: an absent key runs its built-in default, which is usually the shipped value. Only the items marked <strong>to review</strong> would change what runs if you added them; the rest is listed for reference. Nothing on this page changes a file.</p>
           <p id="cfgDriftStatus" class="st-status" role="status"></p>
           <div id="cfgDriftBody"><p class="muted">Not checked yet.</p></div>
         </section>

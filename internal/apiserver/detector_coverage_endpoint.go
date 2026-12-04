@@ -37,9 +37,9 @@ import (
 // Types absent from this map are event-driven (no daemon concept).
 var detectorUnits = map[string][]string{
 	"ssh_auth":         {"sshd", "ssh"},
-	"exim_queues":      {"exim"},
-	"exim_security":    {"exim"},
-	"exim_relays":      {"exim"},
+	"exim_queues":      {"exim", "exim4"},
+	"exim_security":    {"exim", "exim4"},
+	"exim_relays":      {"exim", "exim4"},
 	"postfix_queues":   {"postfix"},
 	"postfix_security": {"postfix"},
 	"postfix_relays":   {"postfix"},
