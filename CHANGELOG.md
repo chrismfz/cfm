@@ -20,7 +20,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **ChallengeV2: two more would_ask members, from a re-read of the readings
+  that fed no decision.** Each has its own kill switch in `[webdetector]`
+  (default `1`; `0` keeps it a reading on the line).
+  - `CHALLENGE_V2_ASK_TZ` (`tz_off`): the browser reports UTC, or its time
+    zone contradicts its address's country (not on phones: roaming). 4 of 458
+    Greek solves with input; it adds 52 % of the farm passes the rule did not
+    ask.
+  - `CHALLENGE_V2_ASK_DEVNETS` (`dev_nets_desk`): one desktop device shape
+    (fingerprint and hardware) from 3 or more networks in 10 minutes, with a
+    deviceMemory reading. 1 of 1 309 Greek no-input passes; it adds 47 %.
+  - Shadow: `would_ask_weak=` on solve lines (`px_fail`, `res_part`,
+    `lang_hdr`, `ua_ch_lie`): readings that catch more people, written for a
+    two-of rule to be decided; they ask nothing.
 
 ## 2026.12.04
 
