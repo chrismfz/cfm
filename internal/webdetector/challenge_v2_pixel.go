@@ -14,7 +14,8 @@ import (
 )
 
 // The challenge page's pixel and the voices count (2026-11-29): more
-// readings on the ChallengeV2 solve and reject lines, SCORED BY NOTHING, like the consistency readings (challenge_v2_consistency.go).
+// readings on the ChallengeV2 solve and reject lines, SCORED BY NOTHING,
+// like the consistency readings (challenge_v2_consistency.go).
 //
 //   - px=1|0: whether the page's 1x1 image (GET /__cfm_verify?m=1, keyed
 //     on the cfm_chal cookie, the UA and the client) was fetched before the

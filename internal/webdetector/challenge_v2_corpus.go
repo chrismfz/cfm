@@ -215,7 +215,8 @@ func (s *ChallengeSolve) observeCorpus(sig *humanitySignals, passed bool, now ti
 	s.V2Clk = clickReading(sig)
 }
 
-// CorpusSuffix renders " dev_nets=N" ("64+" at its cap) when known, then the consistency readings (ConsistencySuffix),
+// CorpusSuffix renders " dev_nets=N" ("64+" at its cap) when known, then
+// the consistency readings (ConsistencySuffix),
 // the pixel readings (PixelSuffix), the shadow score (ShadowScoreSuffix),
 // the resources reading (res=, challenge_v2_resources.go) and re_solve=
 // (challenge_v2_resolve.go), then ask_skip= (a solve the ask_clk skip

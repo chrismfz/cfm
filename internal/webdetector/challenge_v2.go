@@ -196,7 +196,7 @@ type humanitySignals struct {
 	PTR *int   `json:"ptr"` // TRUSTED pointer-move events observed while solving (script-dispatched ones go to UT)
 	TCH *int   `json:"tch"` // trusted touchstart events observed
 	KEY *int   `json:"key"` // trusted keydown events observed
-	// The five below are RETAINED readings: logged verbatim (sig= on the
+	// The four below are RETAINED readings: logged verbatim (sig= on the
 	// solve line, payload.sig on the history row) to build the corpus from
 	// real traffic, so a tell is written from measured distributions rather
 	// than from memory. Since 2026-09-23 HC feeds two tells written from that
@@ -216,7 +216,7 @@ type humanitySignals struct {
 	// people and farms overlapped in a 6-node fleet read. An older page
 	// that still sends it is fine: encoding/json ignores an unknown key.
 	// Trajectory readings (2026-09-29, E4 step 2): the pointer PATH behind the
-	// ptr/mv counts, retained like the five above and scored by NOTHING —
+	// ptr/mv counts, retained like the four above and scored by NOTHING —
 	// the corpus that would tighten the real-input rescue, measured before
 	// any of it decides anything. Each is absent until the events that
 	// define it happened (see the page's collector), never a fabricated zero.
