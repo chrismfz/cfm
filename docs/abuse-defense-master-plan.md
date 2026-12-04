@@ -1258,10 +1258,17 @@ Shadow first, as always.
        (`q13d0313h3_55b375c5d22e_4ceab6f3e487`), desktop Chrome 158 and
        Brave, which share one JA4 (`q13d0310h3_…_116b1f8b5034`; one
        BoringSSL stack, so JA4 says "Chromium", not which product), and an
-       Android app sending a Firefox UA with a Chromium hello (TCP and a
-       QUIC race), the same on Wi-Fi and on a mobile network. Over QUIC the
-       cipher part is the same for every browser (`55b375c5d22e`, the three
-       TLS 1.3 suites): only the extension part tells them apart.
+       Android Firefox 161 whose hello was neither Firefox's nor Chrome's,
+       the same on Wi-Fi and on a mobile network: AdGuard's HTTPS filtering
+       (the browser saw "AdGuard Personal CA"), so the edge read AdGuard's
+       TLS stack under Firefox's UA. Over QUIC the cipher part is the same
+       for every browser (`55b375c5d22e`, the three TLS 1.3 suites), and
+       over TCP Firefox 161 and Chrome share it too (`8daaf6152771`):
+       the extension part tells them apart (a passive tshark read,
+       2026-12-05: Firefox desktop `t13d1515h2_8daaf6152771_a54fffd0eb61`
+       carries NSS's record_size_limit 28 and delegated_credentials 34;
+       Chrome desktop `t13d1518h2_8daaf6152771_a6157d7ae51a` carries ALPS
+       17613 and ECH GREASE 65037; AdGuard carries neither).
        **Two findings the build must carry.** (1) The SSL pointer is reused
        across connections and is the same address in every worker (fork),
        so a hook that fails would leave the previous connection's JA4 under
@@ -1296,8 +1303,13 @@ Shadow first, as always.
     client to a challenge, never to a deny? The 2026-09-23 measurement
     found JA4 ↔ UA mismatches NOT rare among people (app webviews,
     privacy browsers, old Chrome), so shadow and a read first. Spike 2
-    met one at once: the operator's own phone app sends a Firefox UA over
-    a Chromium TLS stack.
+    met one at once: the operator's own phone, a genuine Firefox behind
+    AdGuard's HTTPS filtering, sends Firefox's UA over AdGuard's TLS
+    stack. TLS interceptors (HTTPS-filtering ad blockers and VPNs,
+    antivirus HTTPS scanning, corporate TLS inspection) all do this, so
+    a mismatch is often a person behind a middlebox. Their JA4s are
+    populations of people: the corpus should name them ("known
+    interceptor") so they never count as a contradiction.
   - **Order.** (1) JA4 in `cfm_tlsfp` as a new stamp version, shadow,
     canary first. (2) JA4H. (3) N3. (4) After 1–2 weeks of corpus: read
     the stack contradictions and cookie ↔ stack, then decide the
