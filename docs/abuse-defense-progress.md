@@ -266,7 +266,7 @@ Kept here so a later session finds them; strike one when it is done or decided.
 - **`CHALLENGE_V2_CONFIRM=auto` from S3**: after the 2026-12-01 read (master plan, "Decisions 2026-11-28/29"). Since #1886 it overlaps the would_ask ask: decide whether it is still needed (master plan, "Queued 2026-12-03").
 - **Key-only as input**: shadow until a normal-traffic read shows `v2_confirm_shadow=key_only` farm-only. Since #1886 also `would_ask_in=key`; the read decides C2 (ask key-only under the would_ask rule).
 - **`re_solve` and `vhost_profile` (C7, V1)**: shadow since 2026-12-04 ~01:00 EET; in the 09:00 and 21:00 reads: `re_solve` on people (touch and mouse input) vs farms, and the unarmed high-traffic vhosts' profiles next to the armed ones (vagoneto, ventus, e-vafeiadis, ekalogeropoulos, e-nautilia).
-- **`ask_clk` shadow (C6)**: reads 2026-12-04 09:00 and 21:00 EET, and about an hour after its deploy: where `would_skip_clk=1` falls (people's vhosts vs the farm's), together with the hotfix #1891's read.
+- **`ask_clk` shadow (C6)** (24 h read done, entry 2026-12-04 evening): reads 2026-12-04 09:00 and 21:00 EET, and about an hour after its deploy: where `would_skip_clk=1` falls (people's vhosts vs the farm's), together with the hotfix #1891's read.
 - **The armed would_ask ask (#1886)**: first read 2026-12-03 21:00 EET, then 24 h: asks per vhost, clicks per group (farm fps, `5b6cecc9`, GR/CY people), `v2_clk` of farm vs people's clicks, `would_ask_in=key`, verify 403s per CGNAT address. Kill switch `CHALLENGE_V2_CONFIRM_ASK = 0`.
 - **#1886 leftovers (minor, fail-safe)**: a reject that joined, then a pass on the same cookie, does not count its network for `join`; the button's 270 s staleness reads the client's wall clock; the echo store's slack covers a PoW TTL up to ~10 minutes.
 - **Unsolved-challenge hold exit review: by 2026-12-08** (master plan §5 candidate 7, D3 contract).
@@ -356,6 +356,62 @@ recorded here, not fixed, so a later session does not trip on them.
   `hc` before calling a reject human.
 
 ## 6. Entries
+
+### 2026-12-04 evening — 24 h read: the armed ask, `ask_clk`, `re_solve`, `vhost_profile`, `challenge_ask_missed` (8 nodes, 01:30 onwards)
+
+- **Window:** 2026-12-04 01:30–21:00 EET, on the build with #1891/#1892/#1894/#1895/#1896, rotated logs included. Every node's daemon restarted at 02:58 and again at 12:02 (a fleet deploy). The in-memory windows (`ask_clk`, `vhost_profile`) therefore cover only 12:02 onwards. No panics. No `ask_miss` budget line on any node.
+- **The armed ask, pairs (client, vhost) asked:**
+
+  | Node | Pairs | Farm fps | GR/CY | Other | Clicks (farm / GR-CY / other) |
+  |---|---|---|---|---|---|
+  | orion | 2 975 | 2 892 | 6 | 77 | 7 / 4 / 0 |
+  | qualityweb | 1 491 | 1 475 | 2 | 14 | 3 / 0 / 0 |
+  | earth | 1 310 | 1 236 | 2 | 72 | 0 / 1 / 1 |
+  | titan | 1 230 | 1 165 | 5 | 60 | 4 / 1 / 0 |
+  | rigel | 363 | 359 | 2 | 2 | 2 / 1 / 0 |
+  | mars | 30 | 5 | 3 | 22 | 0 / 1 / 0 |
+  | virgo | 15 | 14 | 0 | 1 | 0 / 0 / 0 |
+  | speedhost | 0 | – | – | – | – |
+
+  - Of ~7 400 pairs, 97 % carried a farm fingerprint. The farm clicked 16 times (0.2 %).
+  - **20 GR/CY pairs were asked and 8 of them clicked.** All were desktop Windows clients with human click shapes (`v2_clk` t 1.5–4.5 s, mv 33–70), on www.mathematica.gr, alexandras.gr, polis-hammam.gr, e-vafeiadis.gr and anastasiadi.gr. The other 12 left (or never saw the button). That is the ask's cost in people per day across the fleet.
+  - The ~250 "other" pairs (foreign, no farm fp) clicked once (polis-hammam, IL).
+  - Gap in the read script: the ask line's `sig` never shows input. Every asked pair read `none`, including the ones that clicked with a mouse. The cost by input type has to come from the click line, not the ask line.
+- **`ask_clk` (C6)**, last value per vhost since 12:02:
+  - The farm's vhosts all sit at 0 %: who-is 0/226, 365home 0/52, expertnews 0/59, newpageclothing 0/35, somabed 0/30, deli-sweet 0/24, mail.mathematica 0/17.
+  - Only people's vhosts cross 20 %, each on a handful of asks: www.mathematica.gr 40 % of 5, alexandras.gr 50 % of 2, doxato.gr 20 % of 5. armos.com.gr is at 5 % of 17.
+  - The threshold separates them cleanly. The farm's click rate is two orders of magnitude below it.
+- **Key-only (`would_ask_in=key`, C2):**
+  - earth: 388, all on `c28caa00`.
+  - orion: 7 on `c28caa00` and 7 with no fingerprint.
+  - In normal traffic, key-only is the farm. This is the read the 2026-11-28/29 decision asked for.
+- **`re_solve` (C7):**
+  - ≥ 2: titan 14, all non-farm desktop clients, on armosshop.gr (10, eight of them at 5+) and program.bet-prognostika.com (4). orion 6 (eranistis.net 4 other:desk, farm 2). earth 1 (GR desktop, polis-hammam). Everywhere else 0.
+  - On IPv6: 14 lines, 5 of them with the address changing inside the /64 (`re_solve_same=0`), all at `re_solve=1`.
+  - Cost in people: 1 GR client in a day. Catch: a non-farm bot that throws its cookie away on armosshop.
+- **`challenge_ask_missed`, cfm-web network view** (`ip_reputation group_by=asn|net signal=challenge_ask_missed`, 24 h, `complete: true`, 7 028 rows; at 11:55 it read 3 288):
+
+  | ASN | Clients | /24s | Hosts | Nodes | 11:55 → 21:00 |
+  |---|---|---|---|---|---|
+  | AS3320 Deutsche Telekom | 814 | 809 | 5 | 4 | 435 → 814 |
+  | AS3257 GTT | 754 | 159 | 9 | 6 | 602 → 754 |
+  | AS3209 Vodafone DE | 542 | 421 | 3 | 3 | 281 → 542 |
+  | AS6805 Telefonica DE | 241 | 240 | 4 | 3 | 114 → 241 |
+  | AS14061 DigitalOcean | 203 | 192 | 10 | 5 | 182 → 203 |
+  | AS8881 1&1 Versatel | 177 | 124 | 4 | 3 | – |
+
+  - Two shapes of the same farm (the rows' `v2_ask_ctx` carry `farm`):
+    - **GTT is a concentrated pool:** 5–17 addresses per /24, almost all on www.ekalogeropoulos.gr. The /24 view finds it. It nearly stopped after 12:02.
+    - **The German residential ASNs are one address per /24.** By 21:00 they had spread from mail.mathematica.gr to Greek shops (somabed, 365home, expertnews, techking). No /24 shows them; only the ASN view does.
+  - New top /24: 146.247.137.0/24 (GlobalConnect, AS12552), 18 clients and 31 rows on eranistis.net and expertnews.gr.
+  - Measure only: a residential ASN is a population, and nothing reads this into a score.
+- **`vhost_profile` (V1):**
+  - The verified Meta crawler still drives the score. AS32934 is `asn_top` on 26 of orion's 69 profiled vhosts (21 of them at score ≥ 0.5), 16 of titan's 64 (12), 12 of rigel's 48 (10) and 7 of mars's 46 (5).
+  - Readers' shape: dc_all 0, direct ≤ 20 %, `noasset` low, many clients (e-nautilia.gr: 287 clients, direct 10 %, origin_s 99.9). Bots' shape: direct ≥ 90 %, `noasset` 100, few clients, bot ≈ 1.
+  - The arm ledger (`docs/vhost-auto-arm.md`, deployed 12:02) now owns V1's decision. These readings are its input.
+- **`h10` (CHALLENGE_HTTP10):** non-zero on one vhost in the fleet, cnm-topography.gr 4/4/1 (orion). Still a near-empty population.
+- **`unsolved_hold`:** 1 044 `would_hold` in the window (orion 126, titan 137, qualityweb 166, earth 190, rigel 55, mars 199, virgo 124, speedhost 47), up from 291 in the morning's ~6 h. For the 12-08 review.
+- **Signal L** (`cluster_suspect`): mail.mathematica and vitolighting (orion); expertnews and newpageclothing (titan); ekalogeropoulos (qualityweb); deli-sweet, 365home and who-is (earth); vagoneto (rigel). The farm's vhosts again.
 
 ### 2026-12-04 — the automatic vhost challenge, measured (8 nodes, 2026-11-26 to 12-03)
 
