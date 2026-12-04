@@ -89,9 +89,13 @@ type armRecord struct {
 	chal       map[string]bool // client -> sent a bot UA
 	solved     map[string]struct{}
 	chalCapped bool
-	rejects    int
-	asks       int
-	clicks     int
+	// Kept in step with chal and solved (noteChallenged, noteVerify) so the
+	// per-tick humans check never walks the sets: the challenged clients
+	// that never sent a bot UA, and how many of those solved.
+	browser, browserSolved int
+	rejects                int
+	asks                   int
+	clicks                 int
 
 	liftCooled time.Duration // since on; 0 = never read cooled in the holddown
 	liftHumans time.Duration // since on; 0 = never
@@ -191,6 +195,13 @@ func (l *armLedger) closeArm(host string, now time.Time) (a *armRecord, ok bool)
 	return a, true
 }
 
+// rememberLift is rememberLiftLocked for a caller without the lock.
+func (l *armLedger) rememberLift(host string, lift armLift, now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.rememberLiftLocked(host, lift, now)
+}
+
 func (l *armLedger) rememberLiftLocked(host string, lift armLift, now time.Time) {
 	if _, ok := l.lifts[host]; !ok && len(l.lifts) >= armLedgerMaxLifts {
 		for h, x := range l.lifts {
@@ -238,9 +249,14 @@ func (l *armLedger) noteChallenged(host, ip, ua string) {
 	if a == nil {
 		return
 	}
+	_, solved := a.solved[k]
 	if was, ok := a.chal[k]; ok {
 		if !was && bot {
 			a.chal[k] = true
+			a.browser--
+			if solved {
+				a.browserSolved--
+			}
 		}
 		return
 	}
@@ -249,6 +265,12 @@ func (l *armLedger) noteChallenged(host, ip, ua string) {
 		return
 	}
 	a.chal[k] = bot
+	if !bot {
+		a.browser++
+		if solved {
+			a.browserSolved++
+		}
+	}
 }
 
 // hasArmFor is the cheap pre-check: one map read under the lock.
@@ -285,6 +307,9 @@ func (l *armLedger) noteVerify(host, ip string, kind int) {
 	case armVerifySolved:
 		if _, ok := a.solved[k]; !ok && len(a.solved) < armLedgerMaxClients {
 			a.solved[k] = struct{}{}
+			if bot, ok := a.chal[k]; ok && !bot {
+				a.browserSolved++
+			}
 		}
 	case armVerifyReject:
 		a.rejects++
@@ -339,16 +364,7 @@ func (l *armLedger) checkHumans(now time.Time) []armHumansHit {
 // armBrowserSolved counts the arm's challenged clients that never sent a bot
 // UA, and how many of those solved.
 func armBrowserSolved(a *armRecord) (browser, solved int) {
-	for k, bot := range a.chal {
-		if bot {
-			continue
-		}
-		browser++
-		if _, ok := a.solved[k]; ok {
-			solved++
-		}
-	}
-	return browser, solved
+	return a.browser, a.browserSolved
 }
 
 // lostTo returns (and removes) the open arms another Engine booked that the
@@ -403,13 +419,14 @@ type vpReadings struct {
 	oneshotN            int
 	ips, botIPs         int
 	botCapped           bool
+	clients             int // browser clients: firewall.CountKey of the addresses with no bot UA
 }
 
 // The contradiction rule's bars (provisional: taken from the 2026-12-03 read
 // of the 5-minute buckets, to be re-read against these short-window lines
 // before anything arms on it).
 const (
-	contraMinIPs         = 60 // addresses without a bot UA in the window
+	contraMinIPs         = 60 // clients (an IPv6 client is its /64) without a bot UA in the window
 	contraMinStaticPct   = 10 // the vhost serves its assets itself
 	contraOneshotMinN    = 50
 	contraOneshotMinPct  = 60
@@ -434,7 +451,8 @@ const (
 // joined by "+", "-" when the rule does not hold. No fingerprint is read
 // (the fingerprint invariant: CLAUDE.md §6).
 func vhostContra(r vpReadings) string {
-	if !r.ok || r.ips-r.botIPs < contraMinIPs || r.staticPct < contraMinStaticPct {
+	// A capped bot-UA set leaves clients an upper bound: no size, no rule.
+	if !r.ok || r.botCapped || r.clients < contraMinIPs || r.staticPct < contraMinStaticPct {
 		return "-"
 	}
 	var beh, conc []string
@@ -641,8 +659,10 @@ func (e *Engine) armTick(now time.Time, autoOn bool) {
 }
 
 // armHistoryLookback: how far back a new process looks for arms the history
-// store shows open (an arm older than this lapsed at the edge long ago).
-const armHistoryLookback = 6 * time.Hour
+// store shows open. A day covers a sustained arm (a uniqip_max storm held
+// on for hours); an older open row is reported too, with its on_since, so
+// the reader sees its age rather than losing it.
+const armHistoryLookback = 24 * time.Hour
 
 // armReconcile closes, with an auto_lost line, the arms this Engine does not
 // hold: the previous Engine's (same process: engine_rebuilt) and, once per
@@ -672,18 +692,24 @@ func (e *Engine) armReconcile(now time.Time) {
 	if !first || e.history == nil {
 		return
 	}
-	for host, on := range e.openArmsFromHistory(now) {
+	for host, o := range e.openArmsFromHistory(now) {
 		if held[host] {
 			continue
 		}
-		e.logArmLost(host, "", on, "daemon_restart")
+		// A loss is a lift for the re-arm streak (P4), as on a rebuild.
+		vhostArms.rememberLift(host, armLift{at: now, streak: o.streak}, now)
+		e.logArmLost(host, o.trigger, o.on, "daemon_restart")
+		p := map[string]interface{}{
+			"off_reason": "daemon_restart",
+			"on_unix":    o.on.Unix(),
+			"dur_sec":    int(armSince(o.on, now).Seconds()),
+			"lost":       true,
+		}
+		if o.trigger != "" {
+			p["trigger"] = o.trigger
+		}
 		e.appendHistory(HistoryEvent{TsUnix: now.Unix(), Type: "challenge_vhost_arm_outcome", Host: host, Mode: "auto",
-			Reason: "daemon_restart", Payload: map[string]interface{}{
-				"off_reason": "daemon_restart",
-				"on_unix":    on.Unix(),
-				"dur_sec":    int(armSince(on, now).Seconds()),
-				"lost":       true,
-			}})
+			Reason: "daemon_restart", Payload: p})
 	}
 }
 
@@ -698,17 +724,69 @@ func (e *Engine) logArmLost(host, trigger string, on time.Time, why string) {
 		host, why, trigger, on.Format(time.RFC3339))
 }
 
-// armHistoryScan bounds the rows read per type.
-const armHistoryScan = 2000
+// armHistoryScan is one page of rows; armHistoryPages bounds the pages read
+// per type (a type with more rows than that in the lookback is cut, and
+// logged).
+// (vars: a test reads several pages with a small page).
+var (
+	armHistoryScan  = 2000
+	armHistoryPages = 10
+)
 
-// openArmsFromHistory reads the newest auto_on / auto_off rows (the last
-// armHistoryLookback) and returns the hosts whose newest row is an auto_on,
-// with its time.
-func (e *Engine) openArmsFromHistory(now time.Time) map[string]time.Time {
+// armHistoryRows reads typ's rows newest first, page by page, until a page
+// reaches below from or runs short.
+func (e *Engine) armHistoryRows(typ string, from int64) ([]HistoryEvent, error) {
+	var out []HistoryEvent
+	var beforeTS, beforeID int64
+	for page := 0; page < armHistoryPages; page++ {
+		rows, err := e.history.QueryEventsBefore("", "", typ, armHistoryScan, beforeTS, beforeID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rows...)
+		if len(rows) < armHistoryScan || rows[len(rows)-1].TsUnix < from {
+			return out, nil
+		}
+		beforeTS, beforeID = rows[len(rows)-1].TsUnix, rows[len(rows)-1].ID
+	}
+	logging.Logf("[webdetector] arm ledger: history read of %s cut at %d rows inside the lookback", typ, len(out))
+	return out, nil
+}
+
+// armLedgerOnRow reports whether an auto_on row was written by the arm
+// ledger (its payload carries the thresholds or the shadow readings).
+func armLedgerOnRow(r HistoryEvent) bool {
+	if r.Payload == nil {
+		return false
+	}
+	_, th := r.Payload["thresholds"]
+	_, sh := r.Payload["shadow"]
+	return th || sh
+}
+
+// armOpenRow is an arm the history store shows open: its auto_on row's time,
+// trigger and re-arm streak (both from the payload; empty / 0 on rows
+// written before the ledger).
+type armOpenRow struct {
+	on      time.Time
+	trigger string
+	streak  int
+}
+
+// openArmsFromHistory reads the auto_on / auto_off / arm_outcome rows of the
+// last armHistoryLookback and returns the hosts whose newest row is an
+// auto_on the arm ledger wrote, with its time, trigger and streak. An auto_on
+// written before the ledger (no thresholds / shadow payload) is never taken
+// for an open arm: until then the suppression lifts and every arm lost to a
+// reload or restart wrote no closing row, so the first restart after the
+// upgrade would report a day of arms as lost. Each type is read page by page
+// down to the lookback's floor (a row cap alone would cut a busy node's old
+// closers and leave their auto_on open), at most armHistoryPages pages.
+func (e *Engine) openArmsFromHistory(now time.Time) map[string]armOpenRow {
 	from := now.Add(-armHistoryLookback).Unix()
 	last := map[string]HistoryEvent{}
 	for _, typ := range []string{"challenge_vhost_auto_on", "challenge_vhost_auto_off", "challenge_vhost_arm_outcome"} {
-		rows, err := e.history.QueryEvents("", "", typ, armHistoryScan)
+		rows, err := e.armHistoryRows(typ, from)
 		if err != nil {
 			logging.Logf("[webdetector] arm ledger: history read failed (%s): %v", typ, err)
 			return nil
@@ -717,17 +795,29 @@ func (e *Engine) openArmsFromHistory(now time.Time) map[string]time.Time {
 			if r.TsUnix < from || r.Host == "" {
 				continue
 			}
+			// Newest wins; in the same second the later row (the higher
+			// id: rows are appended in order) wins, whatever its type.
 			if cur, ok := last[r.Host]; !ok || r.TsUnix > cur.TsUnix ||
-				(r.TsUnix == cur.TsUnix && cur.Type == "challenge_vhost_auto_on") {
+				(r.TsUnix == cur.TsUnix && r.ID > cur.ID) {
 				last[r.Host] = r
 			}
 		}
 	}
-	out := map[string]time.Time{}
+	out := map[string]armOpenRow{}
 	for host, r := range last {
-		if r.Type == "challenge_vhost_auto_on" {
-			out[host] = time.Unix(r.TsUnix, 0)
+		if r.Type != "challenge_vhost_auto_on" || !armLedgerOnRow(r) {
+			continue
 		}
+		o := armOpenRow{on: time.Unix(r.TsUnix, 0)}
+		if t, ok := r.Payload["trigger"].(string); ok {
+			o.trigger = t
+		}
+		if sh, ok := r.Payload["shadow"].(map[string]interface{}); ok {
+			if n, ok := sh["streak"].(float64); ok && n > 0 {
+				o.streak = int(n)
+			}
+		}
+		out[host] = o
 	}
 	return out
 }

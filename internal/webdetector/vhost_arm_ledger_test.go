@@ -168,7 +168,7 @@ func TestArmLedger_LostToKeepsHeldAndOwn(t *testing.T) {
 }
 
 func TestVhostContra(t *testing.T) {
-	base := vpReadings{ok: true, ips: 300, staticPct: 30, uaTopPct: 5, netTopPct: 3, asnTopPct: 20, dcAllPct: 2,
+	base := vpReadings{ok: true, ips: 300, clients: 300, staticPct: 30, uaTopPct: 5, netTopPct: 3, asnTopPct: 20, dcAllPct: 2,
 		oneshotPct: 20, oneshotN: 250, noassetPct: 10, noassetN: 80}
 	cases := []struct {
 		name string
@@ -182,7 +182,8 @@ func TestVhostContra(t *testing.T) {
 		{"one UA alone never", func(r *vpReadings) { r.uaTopPct = 95 }, "-"},
 		{"behaviour alone never", func(r *vpReadings) { r.oneshotPct, r.noassetPct = 95, 95 }, "-"},
 		{"behind a CDN no behaviour tell", func(r *vpReadings) { r.staticPct, r.oneshotPct, r.uaTopPct = 0, 95, 80 }, "-"},
-		{"too few addresses", func(r *vpReadings) { r.ips, r.botIPs, r.oneshotPct, r.uaTopPct = 100, 50, 95, 80 }, "-"},
+		{"too few clients", func(r *vpReadings) { r.ips, r.clients, r.oneshotPct, r.uaTopPct = 300, 50, 95, 80 }, "-"},
+		{"bot-UA set capped: no size", func(r *vpReadings) { r.botCapped, r.oneshotPct, r.uaTopPct = true, 95, 80 }, "-"},
 		{"noasset + one /24", func(r *vpReadings) { r.noassetPct, r.netTopPct = 80, 30 }, "noasset+net_top"},
 		{"too few noasset clients", func(r *vpReadings) { r.noassetPct, r.noassetN, r.netTopPct = 90, 5, 30 }, "-"},
 		{"not measured", func(r *vpReadings) { *r = vpReadings{} }, "-"},
@@ -256,19 +257,47 @@ func TestArmOutcomeAndRestartHistory(t *testing.T) {
 	}
 
 	// A new process: the history store shows c.gr armed and never lifted.
+	// Ledger auto_on rows carry the shadow payload (lp); a row without it
+	// predates the ledger and is never taken for an open arm.
 	vhostArms.reset()
-	hs.Append(HistoryEvent{TsUnix: now.Add(-time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "c.gr"})
-	hs.Append(HistoryEvent{TsUnix: now.Add(-3 * time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "d.gr"})
+	lp := func() map[string]interface{} {
+		return map[string]interface{}{"shadow": map[string]interface{}{"streak": 0}}
+	}
+	// Several pages: the reader must walk them down to the lookback's floor.
+	armHistoryScan = 2
+	t.Cleanup(func() { armHistoryScan = 2000 })
+	hs.Append(HistoryEvent{TsUnix: now.Add(-time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "c.gr",
+		Payload: map[string]interface{}{"trigger": "uniqip_max", "shadow": map[string]interface{}{"streak": 2}}})
+	// Armed and closed in the same second: the later row (higher id) wins.
+	hs.Append(HistoryEvent{TsUnix: now.Add(-time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "e.gr", Payload: lp()})
+	hs.Append(HistoryEvent{TsUnix: now.Add(-time.Hour).Unix(), Type: "challenge_vhost_arm_outcome", Host: "e.gr", Reason: "cooled"})
+	// A sustained arm, still inside the day's lookback.
+	hs.Append(HistoryEvent{TsUnix: now.Add(-20 * time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "f.gr", Payload: lp()})
+	// Before the ledger: armed, never closed (a suppression lift or a lost
+	// arm wrote no row then). Not reported.
+	hs.Append(HistoryEvent{TsUnix: now.Add(-2 * time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "pre.gr"})
+	hs.Append(HistoryEvent{TsUnix: now.Add(-3 * time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "d.gr", Payload: lp()})
 	hs.Append(HistoryEvent{TsUnix: now.Add(-2 * time.Hour).Unix(), Type: "challenge_vhost_auto_off", Host: "d.gr"})
-	hs.Append(HistoryEvent{TsUnix: now.Add(-time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "held.gr"})
+	hs.Append(HistoryEvent{TsUnix: now.Add(-time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "held.gr", Payload: lp()})
 	e3 := &Engine{history: hs, vhostUnderAttack: map[string]bool{"held.gr": true}}
 	e3.armTick(now, true)
-	for host, want := range map[string]int{"c.gr": 1, "d.gr": 0, "held.gr": 0} {
+	for host, want := range map[string]int{"c.gr": 1, "d.gr": 0, "held.gr": 0, "f.gr": 1, "pre.gr": 0} {
 		rows, _ := hs.QueryEvents(host, "", "challenge_vhost_arm_outcome", 10)
 		if len(rows) != want || (want == 1 && rows[0].Reason != "daemon_restart") {
 			t.Fatalf("%s restart rows: %+v", host, rows)
 		}
 	}
+	if rows, _ := hs.QueryEvents("e.gr", "", "challenge_vhost_arm_outcome", 10); len(rows) != 1 || rows[0].Reason != "cooled" {
+		t.Fatalf("e.gr: a same-second close must win, rows: %+v", rows)
+	}
+	if rows, _ := hs.QueryEvents("c.gr", "", "challenge_vhost_arm_outcome", 10); rows[0].Payload["trigger"] != "uniqip_max" {
+		t.Fatalf("c.gr: trigger not recovered: %v", rows[0].Payload)
+	}
+	// The loss counts as a lift: a re-arm continues the streak.
+	if info := vhostArms.openArm("c.gr", "uniqip_on", SuspiciousRow{}, 25*time.Minute, 9, now.Add(5*time.Minute)); info.streak != 3 {
+		t.Fatalf("c.gr re-arm streak = %d, want 3", info.streak)
+	}
+	vhostArms.closeArm("c.gr", now.Add(6*time.Minute))
 	// Once per process.
 	e4 := &Engine{history: hs, vhostUnderAttack: map[string]bool{}}
 	e4.armTick(now, true)
@@ -329,5 +358,53 @@ func TestArmHostOK(t *testing.T) {
 	}
 	if !armHostOK("shop.example.gr") {
 		t.Errorf("a plain host must be booked")
+	}
+}
+
+// The size gate counts clients: a /64 is one client, a bot-UA address none.
+func TestVhostShort_BrowserClients(t *testing.T) {
+	v := &vhostShort{ips: map[string]int{
+		"2001:db8:1:1::1": 1, "2001:db8:1:1::2": 1, "2001:db8:1:1::3": 1, // one /64
+		"2001:db8:1:2::1": 1,
+		"192.0.2.1":       1, "192.0.2.2": 1,
+		"198.51.100.9": 1, // bot UA
+	}, botIPs: map[string]struct{}{"198.51.100.9": {}}}
+	if got := v.browserClients(); got != 4 {
+		t.Fatalf("browserClients = %d, want 4", got)
+	}
+	if len(v.keys) != 6 {
+		t.Fatalf("CountKey memo holds %d addresses, want the 6 browser ones", len(v.keys))
+	}
+}
+
+// The humans counters stay in step whatever the order: a solve booked
+// before its challenge, and a browser client that later sends a bot UA.
+func TestArmLedger_IncrementalBrowserCounters(t *testing.T) {
+	l := newArmLedger()
+	now := time.Unix(1_800_000_000, 0)
+	l.openArm("a.gr", "uniqip_on", SuspiciousRow{}, 25*time.Minute, 1, now)
+	l.noteVerify("a.gr", "192.0.2.1", armVerifySolved) // before its challenge
+	l.noteChallenged("a.gr", "192.0.2.1", "mozilla/5.0")
+	l.noteChallenged("a.gr", "192.0.2.2", "mozilla/5.0")
+	l.noteVerify("a.gr", "192.0.2.2", armVerifySolved)
+	l.noteChallenged("a.gr", "192.0.2.3", "mozilla/5.0")
+	l.noteChallenged("a.gr", "192.0.2.4", "curl/8.0")
+	l.noteVerify("a.gr", "192.0.2.4", armVerifySolved)
+	l.noteChallenged("a.gr", "192.0.2.2", "python-requests/2.31") // flips to bot
+	a := l.open["a.gr"]
+	if b, sv := armBrowserSolved(a); b != 2 || sv != 1 {
+		t.Fatalf("browser/solved = %d/%d, want 2/1", b, sv)
+	}
+	b, sv := 0, 0
+	for k, bot := range a.chal {
+		if !bot {
+			b++
+			if _, ok := a.solved[k]; ok {
+				sv++
+			}
+		}
+	}
+	if b != a.browser || sv != a.browserSolved {
+		t.Fatalf("counters %d/%d drifted from the sets %d/%d", a.browser, a.browserSolved, b, sv)
 	}
 }
