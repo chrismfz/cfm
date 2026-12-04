@@ -115,29 +115,62 @@ func TestCfmConfKeySame(t *testing.T) {
 }
 
 func TestSectionsForAbsentServices(t *testing.T) {
-	orig := driftSvcStatus
-	t.Cleanup(func() { driftSvcStatus = orig })
+	origSvc, origPlan := driftSvcStatus, detectorWouldDisable
+	t.Cleanup(func() { driftSvcStatus, detectorWouldDisable = origSvc, origPlan })
+	calls := 0
 	driftSvcStatus = func(_ context.Context, units []string) ([]svcstat.Service, error) {
+		calls++
 		out := make([]svcstat.Service, 0, len(units))
 		for _, u := range units {
 			load := "not-found"
-			if u == "exim" {
+			if u == "mysqld" {
 				load = "loaded"
 			}
 			out = append(out, svcstat.Service{Unit: u + ".service", Load: load})
 		}
 		return out, nil
 	}
-	got := sectionsForAbsentServices(context.Background(), []string{"postfix_queues", "exim_relays", "waf_security"})
-	if len(got) != 1 || got[0].Section != "postfix_queues" || !strings.Contains(got[0].Why, "postfix") {
-		t.Fatalf("got %+v, want only postfix_queues (exim is installed; waf_security has no service)", got)
+	// The planners answer for their types: exim4 / a docker postfix count as
+	// present exactly as they do for the detector.
+	var asked []string
+	detectorWouldDisable = func(sections []string, kvs []map[string]string) []DetectorPlanVerdict {
+		asked = sections
+		out := make([]DetectorPlanVerdict, len(sections))
+		for i, sec := range sections {
+			switch sec {
+			case "exim_relays":
+				out[i] = DetectorPlanVerdict{Planned: true, Disable: true, Why: "exim not present"}
+			case "postfix_relays", "dovecot_auth":
+				out[i] = DetectorPlanVerdict{Planned: true}
+			}
+		}
+		return out
+	}
+	got := sectionsForAbsentServices(context.Background(),
+		[]string{"exim_relays", "postfix_relays", "dovecot_auth", "mysql", "ftpd", "proxmox_auth", "waf_security"})
+	want := map[string]string{"exim_relays": "exim not present", "ftpd": "vsftpd", "proxmox_auth": "pvedaemon"}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v, want exactly %v", got, want)
+	}
+	for _, a := range got {
+		if w, ok := want[a.Section]; !ok || !strings.Contains(a.Why, w) {
+			t.Errorf("%s: why %q, want it to mention %q", a.Section, a.Why, w)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("systemctl asked %d times, want one call for every section", calls)
+	}
+	if len(asked) != 7 {
+		t.Errorf("planner asked %v, want every missing section", asked)
 	}
 
-	// An unread LoadState is not "absent".
+	// An unread LoadState, or a unit systemctl reported under another name,
+	// is not "absent".
+	detectorWouldDisable = nil
 	driftSvcStatus = func(_ context.Context, units []string) ([]svcstat.Service, error) {
-		return []svcstat.Service{{Unit: "postfix.service"}}, nil
+		return []svcstat.Service{{Unit: "postfix.service"}, {Unit: "mariadb.service", Load: "loaded"}}, nil
 	}
-	if got := sectionsForAbsentServices(context.Background(), []string{"postfix_queues"}); len(got) != 0 {
+	if got := sectionsForAbsentServices(context.Background(), []string{"postfix_queues", "mysql"}); len(got) != 0 {
 		t.Fatalf("unknown load state marked absent: %+v", got)
 	}
 }

@@ -113,7 +113,7 @@ NOT_A_CFM_KEY = whatever prose with = sign
 AUTH_TOKEN = abc123
 CHALLENGE_MODE = strict
 `
-	rep := DiffFlat(stock, live, isKnown)
+	rep := DiffFlat(stock, live, isKnown, nil)
 	if !reflect.DeepEqual(rep.MissingKeys, []string{"MCP"}) {
 		t.Errorf("MissingKeys=%v want [MCP]", rep.MissingKeys)
 	}
@@ -126,7 +126,7 @@ func TestDiffFlatCommentedLiveCountsAsSeen(t *testing.T) {
 	isKnown := func(k string) bool { return k == "FOO" }
 	stock := "# FOO = 1\n"
 	live := "# FOO = 0   ; deliberately off\n"
-	rep := DiffFlat(stock, live, isKnown)
+	rep := DiffFlat(stock, live, isKnown, nil)
 	if len(rep.MissingKeys) != 0 || rep.LiveKeys != 1 {
 		t.Fatalf("deliberately-commented live key flagged missing: %+v", rep)
 	}
@@ -141,12 +141,36 @@ func TestFlatActiveValues(t *testing.T) {
 
 func TestMoveToOverlay(t *testing.T) {
 	r := FlatReport{MissingKeys: []string{"API_URL", "AUTH_TOKEN", "MCP", "WAF_LOG_FILE"}}
-	r.MoveToOverlay("API_URL = https://x\n# AUTH_TOKEN = t\nMCP = on\n", []string{"API_URL", "AUTH_TOKEN"})
+	r.MoveToOverlay("API_URL = https://x\n# AUTH_TOKEN = t\nMCP = on\n", []string{"API_URL", "AUTH_TOKEN"}, nil)
 	if !reflect.DeepEqual(r.InOverlay, []string{"API_URL"}) {
 		t.Errorf("InOverlay = %v, want [API_URL] (a commented line or a key the overlay does not apply stays missing)", r.InOverlay)
 	}
 	if !reflect.DeepEqual(r.MissingKeys, []string{"AUTH_TOKEN", "MCP", "WAF_LOG_FILE"}) {
 		t.Errorf("MissingKeys = %v", r.MissingKeys)
+	}
+}
+
+// A second spelling the parser accepts is the same key, in the live file and
+// in the overlay: a node that sets TOKEN is not missing AUTH_TOKEN.
+func TestDiffFlatAndOverlayFoldAliases(t *testing.T) {
+	isKnown := func(k string) bool { return k == "AUTH_TOKEN" || k == "TOKEN" || k == "MCP" || k == "MCP_ENABLED" }
+	canon := func(k string) string {
+		switch k {
+		case "TOKEN":
+			return "AUTH_TOKEN"
+		case "MCP_ENABLED":
+			return "MCP"
+		}
+		return k
+	}
+	stock := "AUTH_TOKEN = x\nMCP = on\n"
+	rep := DiffFlat(stock, "MCP_ENABLED = on\n", isKnown, canon)
+	if !reflect.DeepEqual(rep.MissingKeys, []string{"AUTH_TOKEN"}) || rep.LiveKeys != 1 || rep.StockKeys != 2 {
+		t.Fatalf("live alias: %+v, want only AUTH_TOKEN missing", rep)
+	}
+	rep.MoveToOverlay("TOKEN = abc\n", []string{"AUTH_TOKEN", "TOKEN"}, canon)
+	if len(rep.MissingKeys) != 0 || !reflect.DeepEqual(rep.InOverlay, []string{"AUTH_TOKEN"}) {
+		t.Fatalf("overlay alias: missing=%v in_overlay=%v, want AUTH_TOKEN in the overlay", rep.MissingKeys, rep.InOverlay)
 	}
 }
 

@@ -200,7 +200,12 @@
           if (!missing.length) out.lines.push({ text: `No missing keys (${Number(rep.stock_keys || 0)} stock keys all present).`, tone: 'ok' });
           return out;
         }
-        // An older daemon: no classification, every absent key counts.
+        // Not classified: an older daemon, or a live file that does not
+        // parse (then nothing can say what runs). Every absent key counts.
+        if (typeof f?.live_parse_error === 'string' && f.live_parse_error) {
+          out.tone = 'warn';
+          out.lines.push({ text: `Your cfm.conf does not parse (${f.live_parse_error}), so what each missing key runs cannot be checked. Fix the file first.`, tone: 'warn' });
+        }
         out.missingTotal = missing.length;
         if (missing.length) {
           out.tone = 'warn';

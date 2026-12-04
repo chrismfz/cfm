@@ -165,19 +165,26 @@ var flatKeyRe = regexp.MustCompile(`^[A-Z0-9_]+$`)
 
 // MoveToOverlay takes the missing keys that overlayText sets on an active line
 // AND that overlayKeys lists (the keys the daemon reads from the overlay) out
-// of MissingKeys into InOverlay.
-func (r *FlatReport) MoveToOverlay(overlayText string, overlayKeys []string) {
+// of MissingKeys into InOverlay. canon folds a key's aliases into the
+// spelling MissingKeys uses (TOKEN sets AUTH_TOKEN); nil = none.
+func (r *FlatReport) MoveToOverlay(overlayText string, overlayKeys []string, canon func(string) string) {
 	if overlayText == "" || len(r.MissingKeys) == 0 {
 		return
 	}
-	set := FlatActiveValues(overlayText)
+	canon = canonOrIdentity(canon)
 	allowed := map[string]bool{}
 	for _, k := range overlayKeys {
 		allowed[strings.ToUpper(k)] = true
 	}
+	set := map[string]bool{}
+	for k := range FlatActiveValues(overlayText) {
+		if allowed[k] {
+			set[canon(k)] = true
+		}
+	}
 	kept := r.MissingKeys[:0:0]
 	for _, k := range r.MissingKeys {
-		if _, ok := set[k]; ok && allowed[k] {
+		if set[canon(k)] {
 			r.InOverlay = append(r.InOverlay, k)
 			continue
 		}
@@ -208,6 +215,13 @@ func (r *FlatReport) ClassifyFlatMissing(stockText string, same func(key, raw st
 	r.Classified = true
 }
 
+func canonOrIdentity(canon func(string) string) func(string) string {
+	if canon == nil {
+		return func(k string) string { return k }
+	}
+	return canon
+}
+
 var (
 	flatActiveRe    = regexp.MustCompile(`(?m)^\s*([A-Za-z0-9_]+)\s*=`)
 	flatCommentedRe = regexp.MustCompile(`(?m)^\s*#\s*([A-Za-z0-9_]+)\s*=`)
@@ -218,7 +232,11 @@ var (
 // commented-out there (an operator who deliberately commented a knob out HAS
 // seen it); only keys absent from the live TEXT altogether are reported.
 // Unknown identifiers (not real CFM keys, prose lines) are ignored via isKnown.
-func DiffFlat(stockText, liveText string, isKnown func(string) bool) FlatReport {
+// canon folds the spellings the parser accepts for one key into one (a live
+// TOKEN line is the stock's AUTH_TOKEN); nil = none. A key is reported under
+// its canonical spelling.
+func DiffFlat(stockText, liveText string, isKnown func(string) bool, canon func(string) string) FlatReport {
+	canon = canonOrIdentity(canon)
 	var r FlatReport
 	type presence struct{ stock, live bool }
 	seen := map[string]*presence{}
@@ -230,6 +248,7 @@ func DiffFlat(stockText, liveText string, isKnown func(string) bool) FlatReport 
 				if key == "" || (isKnown != nil && !isKnown(key)) {
 					continue
 				}
+				key = canon(key)
 				p, ok := seen[key]
 				if !ok {
 					p = &presence{}

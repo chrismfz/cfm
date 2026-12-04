@@ -156,3 +156,21 @@ test('configDriftView: classified cfm.conf counts only the keys whose shipped va
   assert.ok(cfm.lines.some((l) => l.tone === 'muted' && l.text.includes('MCP') && l.text.includes('built-in default')));
   assert.ok(!cfm.lines.some((l) => l.tone === 'warn' && l.text.includes('MCP')));
 });
+
+test('configDriftView: a live cfm.conf that does not parse says so instead of classifying', () => {
+  const v = configDriftView({
+    ok: true,
+    detectors_conf: { name: 'detectors.conf', stock_found: false },
+    cfm_conf: {
+      name: 'cfm.conf',
+      stock_found: true,
+      live_found: true,
+      live_parse_error: 'config: invalid line 12',
+      report: { missing_keys: ['MCP', 'WAF_LOG_FILE'], stock_keys: 120, live_keys: 80 },
+    },
+  });
+  const cfm = v.files.find((f) => f.name === 'cfm.conf');
+  assert.equal(cfm.tone, 'warn');
+  assert.ok(cfm.lines.some((l) => l.tone === 'warn' && l.text.includes('does not parse') && l.text.includes('invalid line 12')));
+  assert.ok(!cfm.lines.some((l) => l.text.includes('shipped value differs')));
+});

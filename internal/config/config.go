@@ -1211,6 +1211,27 @@ func ParseCFMConf(r io.Reader) (*Config, error) {
 	return cfg, nil
 }
 
+// keyAliases maps each second spelling the parser accepts for a cfm.conf key
+// to the spelling the stock file uses (both set the same field;
+// TestCanonicalKeyAliasesSetTheSameField pins it).
+var keyAliases = map[string]string{
+	"TOKEN":           "AUTH_TOKEN",
+	"MCP_ENABLED":     "MCP",
+	"FIREWALL_ENGINE": "CFM_FIREWALL_ENGINE",
+	"CLAMD_ADDRESS":   "CLAMD_SOCKET",
+}
+
+// CanonicalKey returns key's stock spelling: an alias the parser accepts is
+// the same key (the config-drift check must not call AUTH_TOKEN missing on a
+// node that sets TOKEN).
+func CanonicalKey(key string) string {
+	key = strings.ToUpper(strings.TrimSpace(key))
+	if c, ok := keyAliases[key]; ok {
+		return c
+	}
+	return key
+}
+
 // IsKnownKey reports whether key is currently recognized by cfm.conf parser.
 func IsKnownKey(key string) bool {
 	key = strings.ToUpper(strings.TrimSpace(key))

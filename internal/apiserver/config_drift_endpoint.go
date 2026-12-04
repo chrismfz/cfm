@@ -20,6 +20,7 @@ package apiserver
 // other /api/v1/system/* reads.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,6 +29,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 
 	"cfm/internal/config"
@@ -149,16 +151,23 @@ func handleSystemConfigDrift(w http.ResponseWriter, r *http.Request) {
 		cf["stock_found"] = errS == nil
 		cf["live_found"] = errL == nil
 		if errS == nil && errL == nil {
-			rep := configdrift.DiffFlat(string(sb), string(lb), config.IsKnownKey)
+			rep := configdrift.DiffFlat(string(sb), string(lb), config.IsKnownKey, config.CanonicalKey)
 			// The secrets overlay: a key the daemon takes from cfm.api.conf
 			// is not missing because cfm.conf lacks it (API_URL, AUTH_TOKEN
 			// on every node that follows the stock advice).
 			apiPath := filepath.Join(cfgDir, "cfm.api.conf")
 			if ab, err := os.ReadFile(apiPath); err == nil { // #nosec G304 -- operator config dir
 				cf["overlay_path"] = apiPath
-				rep.MoveToOverlay(string(ab), config.APIOverlayKeys)
+				rep.MoveToOverlay(string(ab), config.APIOverlayKeys, config.CanonicalKey)
 			}
-			rep.ClassifyFlatMissing(string(sb), cfmConfKeySame(string(lb)))
+			// A live file that does not parse cannot answer "what runs" for
+			// any key: say so, and leave the keys unclassified, rather than
+			// list every one as "the shipped value differs".
+			if _, err := config.ParseCFMConf(bytes.NewReader(lb)); err != nil {
+				cf["live_parse_error"] = err.Error()
+			} else {
+				rep.ClassifyFlatMissing(string(sb), cfmConfKeySame(string(lb)))
+			}
 			cf["report"] = rep
 		}
 	}
@@ -283,10 +292,17 @@ type absentServiceSection struct {
 }
 
 // sectionsForAbsentServices picks, of the stock sections missing from the
-// live file, those whose service is not on this host: no unit of the type's
-// detectorUnits entry exists (the coverage page's "absent"), or, for a type
-// with no unit list, the log its stock template tails does not exist (ngm_auth
-// on a host without NGM). A probe that cannot answer (no systemd) marks none.
+// live file, those whose service is not on this host:
+//   - a type with a source planner (ssh, dovecot, exim, postfix): the
+//     planner would self-disable the stock section here. It is the
+//     detector's own decision, so exim4, a docker MTA or mailcow's dovecot
+//     count as present; a type whose planner never disables is never absent;
+//   - another type in detectorUnits: no unit of its list exists (the coverage
+//     page's "absent"), all units asked in ONE systemctl call;
+//   - a type with neither: the log its stock template tails does not exist
+//     (ngm_auth on a host without NGM).
+//
+// A probe that cannot answer (no systemd, an unread LoadState) marks none.
 func sectionsForAbsentServices(ctx context.Context, missing []string) []absentServiceSection {
 	if len(missing) == 0 {
 		return nil
@@ -296,25 +312,29 @@ func sectionsForAbsentServices(ctx context.Context, missing []string) []absentSe
 		templates[m.TypeKey] = m.DefaultsTemplate
 	}
 	var out []absentServiceSection
-	for _, sec := range missing {
+	var verdicts []DetectorPlanVerdict
+	if detectorWouldDisable != nil {
+		kvs := make([]map[string]string, len(missing))
+		for i, sec := range missing {
+			typ, _ := detconf.SplitTypeInstance(sec)
+			kvs[i] = map[string]string{}
+			for k, v := range templates[typ] {
+				kvs[i][k] = v
+			}
+		}
+		verdicts = detectorWouldDisable(missing, kvs)
+	}
+	var byUnits []string // sections the unit probe answers
+	for i, sec := range missing {
 		typ, _ := detconf.SplitTypeInstance(sec)
-		if units, ok := detectorUnits[typ]; ok {
-			svcs, err := driftSvcStatus(ctx, units)
-			if err != nil || len(svcs) == 0 {
-				continue
+		if i < len(verdicts) && verdicts[i].Planned {
+			if verdicts[i].Disable {
+				out = append(out, absentServiceSection{Section: sec, Why: orDefaultStr(verdicts[i].Why, "its service is not on this host")})
 			}
-			found := false
-			for _, s := range svcs {
-				// Only a definite not-found counts: an unread LoadState is not
-				// "absent".
-				if s.Load != "not-found" {
-					found = true
-					break
-				}
-			}
-			if !found {
-				out = append(out, absentServiceSection{Section: sec, Why: "no " + strings.Join(units, " / ") + " service on this host"})
-			}
+			continue
+		}
+		if _, ok := detectorUnits[typ]; ok {
+			byUnits = append(byUnits, sec)
 			continue
 		}
 		if path := strings.TrimSpace(templates[typ]["LOG_PATH"]); strings.HasPrefix(path, "/") {
@@ -323,5 +343,52 @@ func sectionsForAbsentServices(ctx context.Context, missing []string) []absentSe
 			}
 		}
 	}
+	if len(byUnits) == 0 {
+		return out
+	}
+
+	unitSet := map[string]bool{}
+	var units []string
+	for _, sec := range byUnits {
+		typ, _ := detconf.SplitTypeInstance(sec)
+		for _, u := range detectorUnits[typ] {
+			if !unitSet[u] {
+				unitSet[u] = true
+				units = append(units, u)
+			}
+		}
+	}
+	sort.Strings(units)
+	svcs, err := driftSvcStatus(ctx, units)
+	if err != nil || len(svcs) == 0 {
+		return out
+	}
+	byUnit := make(map[string]svcstat.Service, len(svcs))
+	for _, s := range svcs {
+		byUnit[normalizeUnitKey(s.Unit)] = s
+	}
+	for _, sec := range byUnits {
+		typ, _ := detconf.SplitTypeInstance(sec)
+		absent := true
+		for _, u := range detectorUnits[typ] {
+			// Only a definite not-found counts: a unit with no block (an alias
+			// systemctl reported under its real name) or an unread LoadState
+			// is not "absent".
+			if s, ok := byUnit[normalizeUnitKey(u)]; !ok || s.Load != "not-found" {
+				absent = false
+				break
+			}
+		}
+		if absent {
+			out = append(out, absentServiceSection{Section: sec, Why: "no " + strings.Join(detectorUnits[typ], " / ") + " service on this host"})
+		}
+	}
 	return out
+}
+
+func orDefaultStr(s, def string) string {
+	if s = strings.TrimSpace(s); s == "" {
+		return def
+	}
+	return s
 }

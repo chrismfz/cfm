@@ -49,6 +49,26 @@ func SetDetectorSourceReport(fn func(cfgDir string) ([]DetectorSourceRow, time.T
 	detectorSourceReport = fn
 }
 
+// DetectorPlanVerdict is a source planner's answer for one section on this
+// host: Planned is false for a type with no planner; Disable is the planner's
+// "its service is not here" self-disable, Why its own words.
+type DetectorPlanVerdict struct {
+	Planned bool
+	Disable bool
+	Why     string
+}
+
+// detectorWouldDisable is injected by the detectors package at init: the
+// planners' verdicts for sections[i] configured as kvs[i], with one probe set
+// for the whole call.
+var detectorWouldDisable func(sections []string, kvs []map[string]string) []DetectorPlanVerdict
+
+// SetDetectorWouldDisable wires the detectors package's source planners into
+// the config-drift check's "not on this host" verdict.
+func SetDetectorWouldDisable(fn func(sections []string, kvs []map[string]string) []DetectorPlanVerdict) {
+	detectorWouldDisable = fn
+}
+
 func RegisterDetectorsEndpoints(m *http.ServeMux, cfgDir string) {
 	// GET /api/v1/detectors/source-resolution — admin-only, read-only dry run:
 	// per section, which log source would resolve right now and why (probes

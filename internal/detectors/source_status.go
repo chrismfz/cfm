@@ -15,9 +15,10 @@ package detectors
 //     (sourcelessTypes);
 //   - a register that resolved a source records it at build time
 //     (noteResolvedSource) and the answer is THAT source: a file is opened on
-//     every poll, as before, so a log that disappears still shows; a blind
-//     provisional default, nothing found, or a self-disabled section answers
-//     not ok with the register's own words;
+//     every poll, as before, so a log that disappears still shows (a
+//     provisional default file too, unless a container may still come up);
+//     a provisional journal unit, nothing found, or a self-disabled section
+//     (queue sections included) answers not ok with the register's own words;
 //   - anything else keeps the old LOG_PATH / MODE check.
 //
 // It runs on every manager poll (2.5 s), so it must stay cheap: a map read and
@@ -58,6 +59,7 @@ type resolvedSource struct {
 	Kind        string
 	Target      string // path, unit or container
 	Provisional bool   // a blind default, not a confirmed source
+	BootRace    bool   // provisional while a container may still come up
 	Note        string // the register's own words, shown when not ok
 }
 
@@ -83,7 +85,7 @@ func lookupResolvedSource(section string) (resolvedSource, bool) {
 
 // noteSourcePlan records a srcresolve planner's outcome as wired.
 func noteSourcePlan(section string, plan sourcePlan) {
-	rs := resolvedSource{Provisional: plan.provisional, Note: plan.note}
+	rs := resolvedSource{Provisional: plan.provisional, BootRace: plan.bootRace, Note: plan.note}
 	switch {
 	case plan.disable:
 		rs.Kind = srcKindDisabled
@@ -128,10 +130,15 @@ func forgetResolvedSource(section string) {
 // sectionSourceStatus answers source_probe_ok / source_probe_message for one
 // configured section.
 func sectionSourceStatus(section, typ string, kv KV) (bool, string) {
+	rs, recorded := lookupResolvedSource(section)
+	if recorded && rs.Kind == srcKindDisabled {
+		// A queue section that self-disabled (no MTA here) says so too.
+		return rs.status()
+	}
 	if why, ok := sourcelessTypes[typ]; ok {
 		return true, why
 	}
-	if rs, ok := lookupResolvedSource(section); ok {
+	if recorded {
 		return rs.status()
 	}
 	return probeSourceStatus(kv)
@@ -145,7 +152,9 @@ func (rs resolvedSource) status() (bool, string) {
 	case srcKindNone:
 		return false, "no log source found: " + orDefault(note, "set LOG_PATH / JOURNAL_UNIT")
 	}
-	if rs.Provisional {
+	if rs.Provisional && (rs.BootRace || rs.Kind != srcKindFile) {
+		// Waiting on a container, or a journal unit nothing confirmed: the
+		// detector may be reading nothing.
 		return false, "provisional source " + rs.Kind + " " + rs.Target + ": " + orDefault(note, "nothing confirmed yet")
 	}
 	switch rs.Kind {
@@ -155,6 +164,11 @@ func (rs resolvedSource) status() (bool, string) {
 			return false, "log file unreadable: " + err.Error()
 		}
 		_ = f.Close()
+		if rs.Provisional {
+			// A fallback file with nothing else to wait for (dovecot's mail
+			// log on a host without docker) IS the source: it opens, so ok.
+			return true, "log file readable (default, not confirmed by a probe): " + rs.Target
+		}
 		return true, "log file readable: " + rs.Target
 	case srcKindDir:
 		st, err := os.Stat(rs.Target)

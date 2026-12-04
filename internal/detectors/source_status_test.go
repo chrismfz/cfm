@@ -21,25 +21,31 @@ func TestSectionSourceStatus_SourcelessTypesAreOK(t *testing.T) {
 	}
 }
 
-// Every registered type that tails no log must be in sourcelessTypes, and no
-// log-tailing type may be: the list is checked against the registry so a new
-// detector has to decide.
+// Every registered type is classified exactly once: a source planner
+// (planSection), modsec's own resolution, legacyAutoTypes (tails a log by its
+// own autodetect) or sourcelessTypes (tails none). The source-resolution
+// report and the status dot read these same lists, so a new detector has to
+// decide, and the two cannot disagree.
 func TestSourcelessTypes_CoverTheRegistry(t *testing.T) {
-	tails := map[string]bool{
-		"ssh_auth": true, "dovecot_auth": true, "exim_security": true, "exim_relays": true,
-		"postfix_security": true, "postfix_relays": true, "modsec": true, "ftpd": true,
-		"mysql": true, "webdetector": true, "cpanel": true, "ngm_auth": true,
-		"proxmox_auth": true, "custom": true,
-	}
+	swapPresence(t, false, false, false)
+	probes := planProbes(nil, nil, nil, nil)
 	for _, typ := range RegisteredTypes() {
+		n := 0
+		_, planned := planSection(typ, typ, KV{}, probes)
 		_, sourceless := sourcelessTypes[typ]
-		if tails[typ] == sourceless {
-			t.Errorf("type %q: tails a log=%v but sourcelessTypes=%v; decide which it is", typ, tails[typ], sourceless)
+		// A queue section has a planner (it decides the commands and the
+		// self-disable) and tails no log: one classification, not two.
+		if planned || sourceless {
+			n++
 		}
-	}
-	for typ := range sourcelessTypes {
-		if tails[typ] {
-			t.Errorf("type %q is both sourceless and log-tailing", typ)
+		if typ == "modsec" {
+			n++
+		}
+		if _, ok := legacyAutoTypes[typ]; ok {
+			n++
+		}
+		if n != 1 {
+			t.Errorf("type %q is classified %d times (planner / modsec / legacyAutoTypes / sourcelessTypes); want exactly once", typ, n)
 		}
 	}
 }
@@ -70,6 +76,9 @@ func TestSectionSourceStatus_ResolvedSource(t *testing.T) {
 		t.Fatalf("removed file: got (%v, %q)", ok, msg)
 	}
 
+	if err := os.WriteFile(logf, []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name   string
 		plan   sourcePlan
@@ -78,7 +87,10 @@ func TestSectionSourceStatus_ResolvedSource(t *testing.T) {
 	}{
 		{"journal", sourcePlan{res: srcresolve.Result{Kind: srcresolve.KindJournal, Unit: "sshd.service"}}, true, "journal unit sshd.service"},
 		{"docker", sourcePlan{res: srcresolve.Result{Kind: srcresolve.KindDocker, Container: "postfix-mailcow"}}, true, "docker container postfix-mailcow"},
-		{"provisional", sourcePlan{res: srcresolve.Result{Kind: srcresolve.KindFile, Path: "/var/log/maillog"}, provisional: true, note: "nothing confirmed"}, false, "provisional source"},
+		{"provisional journal", sourcePlan{res: srcresolve.Result{Kind: srcresolve.KindJournal, Unit: "sshd.service"}, provisional: true, note: "nothing confirmed"}, false, "provisional source"},
+		{"provisional file, container may come up", sourcePlan{res: srcresolve.Result{Kind: srcresolve.KindFile, Path: logf}, provisional: true, bootRace: true}, false, "provisional source"},
+		{"provisional file, nothing to wait for", sourcePlan{res: srcresolve.Result{Kind: srcresolve.KindFile, Path: logf}, provisional: true}, true, "log file readable (default"},
+		{"provisional file missing", sourcePlan{res: srcresolve.Result{Kind: srcresolve.KindFile, Path: logf + ".gone"}, provisional: true}, false, "log file unreadable"},
 		{"provisional passthrough", sourcePlan{passthrough: true, provisional: true, note: "deferring"}, false, "no log source found"},
 		{"disabled", sourcePlan{disable: true, note: "exim not present"}, false, "self-disabled on this host"},
 	}
@@ -90,9 +102,28 @@ func TestSectionSourceStatus_ResolvedSource(t *testing.T) {
 		}
 	}
 
+	// A queue section that self-disabled says so, although it reads no log.
+	const q = "exim_queues_status_test"
+	t.Cleanup(func() { forgetResolvedSource(q) })
+	noteSourcePlan(q, planEximQueuesWith(false))
+	if ok, msg := sectionSourceStatus(q, "exim_queues", KV{}); ok || !strings.HasPrefix(msg, "self-disabled") {
+		t.Fatalf("disabled queue section: got (%v, %q)", ok, msg)
+	}
+	noteSourcePlan(q, planEximQueuesWith(true))
+	if ok, msg := sectionSourceStatus(q, "exim_queues", KV{}); !ok || !strings.HasPrefix(msg, "no log source") {
+		t.Fatalf("running queue section: got (%v, %q)", ok, msg)
+	}
+
 	// An explicit config used verbatim drops the record: the keys answer.
 	noteSourcePlan(sec, sourcePlan{passthrough: true})
 	if ok, msg := sectionSourceStatus(sec, "exim_security", KV{"MODE": "journal"}); !ok || msg != "journal source configured" {
 		t.Fatalf("passthrough: got (%v, %q)", ok, msg)
 	}
+}
+
+func planEximQueuesWith(exim bool) sourcePlan {
+	orig := eximPresentFn
+	defer func() { eximPresentFn = orig }()
+	eximPresentFn = func() bool { return exim }
+	return planEximQueues("exim_queues", KV{})
 }

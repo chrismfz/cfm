@@ -243,6 +243,7 @@ func init() {
 		// not be up yet at boot — stay alive; the manager's boot-race retry
 		// re-resolves automatically once the container appears).
 		plan, totalCmd, listCmd := planPostfixQueues(section, kv, registrationProbes())
+		noteSourcePlan(section, plan)
 		if plan.disable {
 			logging.Logf("[detectors][%s] %s (%s)", section, plan.note, plan.res.Reason)
 			return nil, nil

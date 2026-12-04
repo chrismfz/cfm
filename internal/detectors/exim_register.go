@@ -45,7 +45,9 @@ func init() {
 		// ENABLED=0 today) instead of failing `exim -bpc` every tick. Explicitly
 		// customized queue commands are the operator's word and keep it running.
 		// Policy lives in planEximQueues (shared with the source report).
-		if plan := planEximQueues(section, kv); plan.disable {
+		plan := planEximQueues(section, kv)
+		noteSourcePlan(section, plan)
+		if plan.disable {
 			logging.Logf("[detectors][%s] %s", section, plan.note)
 			return nil, nil
 		}
