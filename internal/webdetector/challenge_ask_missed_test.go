@@ -208,7 +208,9 @@ func askMissedNoDuplicateAtFullHost(t *testing.T, reask time.Duration) {
 	}
 	late := t0.Add(30*time.Minute + 10*time.Second)
 	for i := 0; i < askClkMaxPerHost-1; i++ { // live entries fill the vhost
-		askClicks.noteAsk("full.gr", "10.3."+itoa(i/256)+"."+itoa(i%256), late.Add(-time.Minute))
+		// 30 s before: the ledger's once-a-minute sweep does not run again at
+		// late, so the rollover itself must drop the ended entry.
+		askClicks.noteAsk("full.gr", "10.3."+itoa(i/256)+"."+itoa(i%256), late.Add(-30*time.Second))
 	}
 	askClicks.noteAskWith("full.gr", "192.0.2.1", "auto", "hw", late)
 	got := askClicks.drainMissed(late.Add(time.Second), askMissPendingMax)
@@ -261,5 +263,55 @@ func TestAskMissedPendingDroppedCounted(t *testing.T) {
 	}
 	if _, dropped := askClicks.drainMissedCounted(time.Now(), 1); dropped != 0 {
 		t.Fatalf("not reset: %d", dropped)
+	}
+}
+
+// A miss already written is never retired into another row: not when the
+// client is asked again after its window, not when a sweep drops it.
+func TestAskMissedWrittenNotRetiredAgain(t *testing.T) {
+	for _, viaSweep := range []bool{false, true} {
+		askClicks.reset()
+		t0 := time.Now()
+		askClicks.noteAskWith("w.gr", "192.0.2.1", "auto", "hw", t0)
+		rows := len(askClicks.drainMissed(t0.Add(7*time.Minute), askMissMaxPerPass))
+		if viaSweep {
+			askClicks.mu.Lock()
+			askClicks.sweepLocked(t0.Add(31*time.Minute), true)
+			askClicks.mu.Unlock()
+		} else {
+			askClicks.noteAskWith("w.gr", "192.0.2.1", "auto", "hw", t0.Add(31*time.Minute))
+		}
+		for _, m := range askClicks.drainMissed(t0.Add(32*time.Minute), askMissMaxPerPass) {
+			if m.at.Equal(t0) {
+				rows++
+			}
+		}
+		if rows != 1 {
+			t.Fatalf("sweep=%v: rows for the first window: %d", viaSweep, rows)
+		}
+	}
+	askClicks.reset()
+}
+
+// The hour budget starts again at the next clock hour.
+func TestAskMissedHourBudgetResets(t *testing.T) {
+	askClicks.reset()
+	resetAskMissForTest()
+	t.Cleanup(func() { askClicks.reset(); resetAskMissForTest() })
+	hs, err := NewHistoryStore(filepath.Join(t.TempDir(), "history.sqlite"), 30, time.Hour, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hs.Close)
+	e := &Engine{history: hs}
+	t0 := time.Now()
+	askClicks.noteAsk("hr.gr", "192.0.2.7", t0)
+	now := t0.Add(confirmTokenTTL + askMissGrace)
+	askMissMu.Lock()
+	askMissHour, askMissWritten = now.Unix()/3600-1, askMissHourBudget // last hour spent
+	askMissMu.Unlock()
+	e.emitAskMissed(now)
+	if evs, _ := hs.QueryEvents("hr.gr", "", "challenge_ask_missed", 5); len(evs) != 1 {
+		t.Fatalf("rows in a new hour: %d", len(evs))
 	}
 }

@@ -1594,8 +1594,9 @@ func (e *Engine) RunOnce(ctx context.Context, out chan<- core.Alert) error {
 	// Emit block-worthy IP alerts (picked up by autosink blocker).
 	e.emitIPBlocks(now, out)
 	e.expireOldChallenges()
-	// ask_miss: one history row per would_ask ask left unclicked
-	// (challenge_ask_missed.go), whatever the challenge config. Decides nothing.
+	// ask_miss: a history row for a client's would_ask asks on a vhost left
+	// unclicked, at most one per 30-minute window (challenge_ask_missed.go),
+	// whatever the challenge config. Decides nothing.
 	e.emitAskMissed(now)
 
 	// save pos — only after a fully-drained file source this tick, so an Open or

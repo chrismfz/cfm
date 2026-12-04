@@ -142,8 +142,9 @@ func hasScopedRedactedKey(p map[string]interface{}) bool {
 // The fifth is the ChallengeV2 arm family on challenge_solved and
 // challenge_v2_reject rows (and since 2026-12-04 challenge_ask_missed's
 // v2_ask_ctx / v2_would_ask, the would_ask ask's context and members): v2
-// (the grain: fp / geo / vhost / mark) and every v2_* key (v2_via, v2_waived, v2_rescued, v2_waiver_miss — by prefix), plus
-// ms, the server verify time. v2=fp and v2=geo are the same
+// (the grain: fp / geo / vhost / mark) and every v2_* key (v2_via,
+// v2_waived, v2_rescued, v2_waiver_miss — by prefix), plus ms, the server
+// verify time. v2=fp and v2=geo are the same
 // operator fleet policy src is stripped for: an admin-armed fingerprint or
 // country/ASN policy covered this visitor. The whole family goes because
 // each member narrows the grain: v2_via is written only for vhost, a waiver

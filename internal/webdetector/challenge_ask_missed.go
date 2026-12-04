@@ -8,19 +8,20 @@ import (
 )
 
 // ask_miss (2026-12-04, a measurement): one detection_history row of type
-// challenge_ask_missed for each would_ask ask (challenge_confirm_ask.go) left
-// unclicked, read from the ask_clk ledger (challenge_confirm_ask_clk.go): one
-// per client (firewall.CountKey) and vhost per askClkWindow (30 minutes from
-// the first ask), written once the latest ask's confirm token has expired (a
-// re-ask issues a new token) plus askMissGrace (a click checked just before
-// the expiry is noted a moment later). A client asked again after its window
-// gets the row of the window that ended at that ask (askClkLedger.pending,
-// written by the next passes, these first, its last token live or not), and
-// a click
-// on the latest ask's token counts until that token expires, past the window
-// too. A row is per ask left unclicked: one written for a first ask (its token
-// expired) stands if the client clicks a later re-ask in the same window. It
-// decides nothing on the node.
+// challenge_ask_missed for a client's would_ask asks (challenge_confirm_ask.go)
+// on a vhost still unclicked when the latest one's confirm token expired, read
+// from the ask_clk ledger (challenge_confirm_ask_clk.go): at most one per
+// client (firewall.CountKey) and vhost per askClkWindow (30 minutes from the
+// first ask), written once the latest ask's token has expired (a re-ask issues
+// a new token) plus askMissGrace (a click checked just before the expiry is
+// noted a moment later). It records asks left unclicked, not a client that
+// never clicks: a row written stands if the client clicks a later re-ask in
+// the same window, and a re-ask after the row writes none. A client asked
+// again after its window gets the row of the window that ended at that ask
+// (askClkLedger.pending, written by the next passes, these first, its last
+// token live or not: a click on that old token then marks the new window). A
+// click on the latest ask's token counts until that token expires plus the
+// grace, past the window too. It decides nothing on the node.
 //
 // Why: an ask is one click a person makes and a farm does not (2026-12-03:
 // e-nautilia.gr's readers clicked 42 % of 3 612 asks, the farm's desktop
@@ -39,7 +40,7 @@ import (
 // Bounded, so a farm's flood of asks cannot evict the rest of the history
 // (HISTORY_MAX_ROWS trims the oldest rows whatever their type): at most
 // askMissMaxPerPass rows a pass, a pass every askMissEvery, and at most
-// askMissHourBudget an hour; past the budget the misses are counted, not
+// askMissHourBudget a clock (unix) hour; past the budget the misses are counted, not
 // written, and one cfm.challenges.log line a pass says how many (with the
 // misses dropped at a full pending list, pending_dropped=). It inherits
 // the ask_clk ledger's caps (2 048 clients per vhost, 50 000 in all): an ask a

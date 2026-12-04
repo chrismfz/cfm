@@ -1264,7 +1264,8 @@ everyone.
       ad-hoc script over SSH.
 - [ ] **C5 — "Asked, never clicked" into R0** (`ip_events`), evidence only.
       Node side built (2026-12-04): a `challenge_ask_missed` history row
-      per would_ask ask left unclicked, for cfm-web to add up per address
+      for a client's would_ask asks on a vhost left unclicked (at most one
+      per 30-minute window), for cfm-web to add up per address
       across vhosts and nodes. Next: the cfm-web signal type (a low weight;
       one miss is a reader who left), then a read of who leaves asks
       unclicked on many vhosts before anything reads the score.

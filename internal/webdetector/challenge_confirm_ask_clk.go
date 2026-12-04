@@ -150,7 +150,7 @@ func (l *askClkLedger) noteClick(host, ip string, now time.Time) {
 	defer l.mu.Unlock()
 	// A click on the latest ask's token counts until that token expires,
 	// even past the window (share() reads the window only).
-	if e, ok := l.hosts[host][key]; ok && (now.Sub(e.at) < askClkWindow || now.Sub(e.lastAsk) < confirmTokenTTL) {
+	if e, ok := l.hosts[host][key]; ok && (now.Sub(e.at) < askClkWindow || now.Sub(e.lastAsk) < confirmTokenTTL+askMissGrace) {
 		e.clicked = true
 		l.hosts[host][key] = e
 	}
@@ -183,7 +183,7 @@ func (l *askClkLedger) sweepHostLocked(host string, m map[string]askClkEntry, no
 		if now.Sub(e.at) >= askClkWindow {
 			// An unclicked entry whose latest token is still live stays
 			// until it expires, so its click or its miss is still seen.
-			if e.ip != "" && !e.clicked && !e.missed && now.Sub(e.lastAsk) < confirmTokenTTL {
+			if e.ip != "" && !e.clicked && !e.missed && now.Sub(e.lastAsk) < confirmTokenTTL+askMissGrace {
 				continue
 			}
 			l.retireLocked(host, e)
