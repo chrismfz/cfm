@@ -34,9 +34,12 @@ func TestTMOutcome(t *testing.T) {
 		{"a WAF block / ban", rec("cfm_block", false, 403, "/x"), tmOutBlocked},
 		{"a traffic rule's block", rec("cfm_block_rule", false, 403, "/x"), tmOutRuleBlocked},
 		{"sent to the challenge", rec("cfm_challenge", true, 302, "/p/1"), tmOutChallenge},
-		// /__cfm_* bypass cfm.lua and keep the server default cfm_apache.
-		{"the challenge page itself", rec("cfm_apache", true, 200, "/__cfm_challenge?next=%2f"), tmOutChallenge},
-		{"a verify", rec("cfm_apache", true, 403, "/__cfm_verify"), tmOutChallenge},
+		// /__cfm_* bypass cfm.lua: the web confs label the challenge page and
+		// the verify cfm_own; an older conf left the server default cfm_apache.
+		{"the challenge page itself", rec("cfm_own", true, 200, "/__cfm_challenge?next=%2f"), tmOutChallenge},
+		{"a verify", rec("cfm_own", true, 403, "/__cfm_verify"), tmOutChallenge},
+		{"the challenge page, older conf", rec("cfm_apache", true, 200, "/__cfm_challenge?next=%2f"), tmOutChallenge},
+		{"a verify, older conf", rec("cfm_apache", true, 403, "/__cfm_verify"), tmOutChallenge},
 		{"a panel port's challenge page", rec("cfm_panel_2083", true, 200, "/__cfm_challenge"), tmOutChallenge},
 		{"another CFM location", rec("cfm_apache", true, 200, "/__cfm_pow.js"), tmOutOtherEdge},
 		{"an edge redirect", rec("cfm_redirect", false, 301, "/"), tmOutRedirect},

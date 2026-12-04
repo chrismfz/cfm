@@ -21,6 +21,7 @@ func TestOriginSeconds(t *testing.T) {
 		{"fast origin: never the request time", LogRec{Upstream: true, UpstreamName: "cfm_apache", RT: 0.4}, 0},
 		{"older edge, no upstream column", LogRec{Upstream: true, URT: 0.7}, 0.7},
 		{"challenge server", LogRec{Upstream: true, UpstreamName: "cfm_challenge", URT: 0.1, RT: 0.1}, 0},
+		{"CFM's own verify / challenge page", LogRec{Upstream: true, UpstreamName: "cfm_own", URI: "/__cfm_verify", URT: 0.2}, 0},
 		{"edge answered itself", LogRec{Upstream: false, UpstreamName: "-", RT: 0.001}, 0},
 		{"named non-origin", LogRec{Upstream: true, UpstreamName: "-", URT: 1}, 0},
 	}

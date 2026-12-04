@@ -138,3 +138,31 @@ func TestChallengeLocations_SetRelayedFromTheTrustedPeerMap(t *testing.T) {
 		}
 	}
 }
+
+// The web listeners' challenge page and verify bypass cfm.lua, so they must
+// set $cfm_upstream themselves: with the server's "cfm_apache" every verify
+// POST and challenge page read as origin traffic (Signal C's origin time,
+// the origin-only readers). Not "cfm_challenge": that names a request
+// cfm.lua SENT to the challenge, which the arm ledger and Signal P count.
+func TestCFMOwnLocations_LabelTheirUpstream(t *testing.T) {
+	label := regexp.MustCompile(`(?m)^\s*set\s+\$cfm_upstream\s+"cfm_own";`)
+	for _, f := range []string{"../../configs/openresty.conf", "../../configs/angie.conf", "../../configs/cfm-edge.conf"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("read %s: %v", f, err)
+		}
+		for _, path := range []string{"/__cfm_verify", "/__cfm_challenge"} {
+			locs := exactLocations(t, string(b), path)
+			// One per web server (:9080 and :9043): a respaced header would
+			// drop a location from the match unseen.
+			if len(locs) != 2 {
+				t.Fatalf("%s: %d %s locations found, want 2", f, len(locs), path)
+			}
+			for i, loc := range locs {
+				if !label.MatchString(loc) {
+					t.Errorf("%s: %s #%d does not set $cfm_upstream \"cfm_own\" — its log line reads as the origin", f, path, i+1)
+				}
+			}
+		}
+	}
+}
