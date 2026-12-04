@@ -21,6 +21,21 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Changed
+- **cfm-admin Settings: the page follows the Detectors, Alerts and Notifier
+  pages.** It now says who is signed in, whether the authenticator app (TOTP)
+  is on and how many recovery codes are left, read from the server instead of
+  not shown at all. Each form answers next to its own button (the one status
+  line at the bottom of the page is gone), submits on Enter, and its button
+  is off while the request is out. The password form asks for the new
+  password twice and names the field that is wrong. Setting up the
+  authenticator is two steps: the QR code, with the setup key for typing it
+  in by hand, stays until the code is confirmed or the setup is cancelled,
+  and a confirmed setup with no recovery codes says to make them. The
+  authenticator can be turned off from the page (with the password). New
+  recovery codes have Copy, Download and "I saved them, hide" buttons. The
+  stock-against-live config comparison moved to its own "Config files" tab
+  and no longer tells you to reload the detectors (`detectors.conf` is read
+  again on its own).
 - **cfm-admin Notifier: the page follows the Detectors and Alerts pages.**
   Edits go to a draft and a save bar appears with the first change (what
   changed, Discard, "Review and save"); the draft is checked as you type and a
@@ -74,6 +89,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   browser, which refused Go syntax such as `(?i)`; the server checks it.
 
 ### Fixed
+- **cfm-admin Settings: after a password change, a TOTP start or new
+  recovery codes, the typed password stayed in its field**, and the QR code
+  with the TOTP secret stayed on the page after the code was confirmed. The
+  fields are cleared and the QR code is removed. A new password of 12 bytes
+  in fewer than 12 letters (Greek, for example) was refused by the page
+  although the server accepts it.
 - **cfm-admin Notifier: a save changes only the lines of the settings you
   changed.** Every save used to rewrite `notify.conf` section by section: the
   known settings first, then everything else, so each comment ended up below

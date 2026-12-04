@@ -1361,3 +1361,20 @@ button.al-stat:disabled { cursor: default; opacity: 1; border-color: var(--borde
 .nt-danger > summary { cursor: pointer; color: var(--muted); }
 .nt-layout .input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .nt-meta { grid-template-columns: 8rem minmax(0, 1fr); }
+
+/* ── Settings page ─────────────────────────────────────────────────────── */
+.st-layout .card { margin-bottom: 1rem; }
+.st-layout .nt-panel > h2 { margin: 0 0 .4rem; }
+.st-layout .nt-grid { grid-template-columns: repeat(auto-fit, minmax(230px, 300px)); }
+.st-layout .nt-stats { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.st-layout .al-stat-sub { white-space: normal; }
+.st-status { font-size: .875rem; color: var(--muted); }
+.st-status.bad { color: var(--danger); }
+.st-qr { margin: .8rem 0; }
+.st-qr-img { image-rendering: pixelated; display: block; width: 240px; max-width: 100%; padding: 8px; background: #fff; border-radius: 8px; }
+.st-qr-img svg { display: block; width: 100%; height: auto; }
+.st-codes { margin: .4rem 0 .8rem; padding: .7rem .9rem; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-inset); white-space: pre-wrap; overflow-wrap: anywhere; font-size: .9rem; line-height: 1.6; }
+.st-manual { margin: .6rem 0; }
+.st-manual > summary, .st-drift > summary { cursor: pointer; }
+.st-drift { margin-top: .6rem; }
+.st-drift .st-indent { padding-left: 18px; }
