@@ -14,6 +14,7 @@ import (
 	"cfm/internal/firewall/nftlib"
 	"cfm/internal/logging"
 	"cfm/internal/lvecpu"
+	"cfm/internal/persistaudit"
 	"cfm/internal/mailtraffic"
 	"cfm/internal/notify"
 	"cfm/internal/panelauth"
@@ -392,6 +393,13 @@ func main() {
 			os.Exit(1)
 		}
 
+	case "audit":
+		addr := apiBaseURL()
+		clihttp.SetToken(apiAuthToken())
+		if err := persistaudit.RunCLI(addr, os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "audit error:", err)
+			os.Exit(1)
+		}
 	case "detectors-srcresolve", "detectors-resolve", "srcresolve":
 		addr := apiBaseURL()
 		clihttp.SetToken(apiAuthToken())
@@ -504,6 +512,9 @@ Usage:
   cfm lve                         -- CloudLinux per-tenant CPU ranking (hottest first); non-CloudLinux hosts show nothing
   cfm lve top <N>                 -- top N tenants by CPU
   cfm lve --json                  -- raw JSON passthrough
+  cfm audit                       -- persistence audit: SSH key / crontab inventory and changes (summary + newest changes)
+  cfm audit changes [N]           -- the newest N changes (who added a key or a cron line, and when)
+  cfm audit keys|cron             -- every authorized_keys key / crontab line (--account <user>, --flagged, --json)
 
   cfm detectors-srcresolve        -- per detector: does the daemon exist here, did resolution find its log source, and are we following it (alias: detectors-resolve)
   cfm detectors-srcresolve --wide -- + configured source keys; --json for combined JSON (source resolution + daemon coverage)
@@ -728,6 +739,10 @@ func runDaemon(args []string) {
 	// only.
 	lvecpu.Enable()
 	defer lvecpu.Shutdown()
+
+	// Persistence audit (authorized_keys + crontabs, docs/persistence-audit.md):
+	// started and stopped by applySystemConfig (PERSIST_AUDIT); daemon only.
+	defer persistaudit.Shutdown()
 
 	// Daemon context — created early so sslcollector (started right
 	// below) and any other early-start subsystem can use it for their
@@ -1317,6 +1332,13 @@ func runDaemon(args []string) {
 		// Mail abuse knobs follow a cfm.conf edit without a restart.
 		mailtraffic.SetAbuseAlert(!cfg.MailAbuseAlertOff)
 		mailtraffic.SetSpamhausDQSKey(cfg.MailRBLSpamhausDQSKey)
+
+		// The persistence audit follows PERSIST_AUDIT without a restart.
+		if cfg.PersistAuditOff {
+			persistaudit.Shutdown()
+		} else {
+			persistaudit.Enable()
+		}
 
 		clam.SetLogger(logging.LogfCLAM)
 

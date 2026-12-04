@@ -1,0 +1,73 @@
+package apiserver
+
+import (
+	"encoding/json"
+	"net/http"
+	"testing"
+	"time"
+
+	"cfm/internal/persistaudit"
+)
+
+func TestAuditPersistenceEndpoint(t *testing.T) {
+	store, h := newSystemStatusTestServer(t)
+	orig := persistAuditCurrent
+	t.Cleanup(func() { persistAuditCurrent = orig })
+
+	get := func(t *testing.T, path string) auditPersistenceResponse {
+		t.Helper()
+		rr := doSystemStatusReq(h, http.MethodGet, path, "admin-secret", false)
+		var body auditPersistenceResponse
+		if rr.Code != http.StatusOK || json.Unmarshal(rr.Body.Bytes(), &body) != nil {
+			t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+		}
+		return body
+	}
+
+	t.Run("scoped token forbidden", func(t *testing.T) {
+		persistAuditCurrent = func() persistaudit.View { t.Fatal("scoped caller read the audit"); return persistaudit.View{} }
+		scoped := store.Issue([]string{"mysite.com"}, nil, nil, "viewer", "scoped", time.Hour)
+		rr := doSystemStatusReq(h, http.MethodGet, "/api/v1/audit/persistence", scoped.Token, false)
+		if rr.Code != http.StatusForbidden {
+			t.Fatalf("status=%d want 403 body=%s", rr.Code, rr.Body.String())
+		}
+	})
+
+	t.Run("off", func(t *testing.T) {
+		persistAuditCurrent = func() persistaudit.View { return persistaudit.View{} }
+		b := get(t, "/api/v1/audit/persistence")
+		if b.SchemaVersion != auditPersistenceSchemaV1 || b.Enabled || b.ScannedAt != nil || b.AgeSeconds != -1 ||
+			b.SSHFiles == nil || b.CronFiles == nil || b.Changes == nil {
+			t.Fatalf("unexpected body %+v", b)
+		}
+	})
+
+	t.Run("inventory, account filter and newest-first changes", func(t *testing.T) {
+		at := time.Now().Add(-time.Minute).UTC()
+		persistAuditCurrent = func() persistaudit.View {
+			return persistaudit.View{
+				Enabled: true, BaselineAt: at.Add(-time.Hour), LastAttempt: at,
+				Snapshot: &persistaudit.Snapshot{
+					ScannedAt: at,
+					SSHFiles: []persistaudit.KeyFile{
+						{Path: "/home/a/.ssh/authorized_keys", Account: "a", Keys: []persistaudit.Key{{Fingerprint: "SHA256:x", Flags: []string{"shared"}}, {Fingerprint: "SHA256:y"}}},
+						{Path: "/home/b/.ssh/authorized_keys", Account: "b", Keys: []persistaudit.Key{{Fingerprint: "SHA256:x"}}},
+					},
+					CronFiles: []persistaudit.CronFile{{Path: "/var/spool/cron/a", Account: "a", Entries: []persistaudit.CronEntry{{Line: "* * * * * true"}}}},
+				},
+				Changes: []persistaudit.Change{
+					{Account: "a", Fingerprint: "old"}, {Account: "b"}, {Account: "a", Fingerprint: "new"},
+				},
+			}
+		}
+		b := get(t, "/api/v1/audit/persistence?account=a&changes=1")
+		if !b.Enabled || b.Account != "a" || len(b.SSHFiles) != 1 || len(b.CronFiles) != 1 || b.Summary.Keys != 2 || b.Summary.FlaggedKeys != 1 ||
+			b.Summary.Changes != 2 || len(b.Changes) != 1 || b.Changes[0].Fingerprint != "new" || b.AgeSeconds < 59 {
+			t.Fatalf("unexpected body %+v", b)
+		}
+		rr := doSystemStatusReq(h, http.MethodGet, "/api/v1/audit/persistence?changes=-1", "admin-secret", false)
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("changes=-1: %d", rr.Code)
+		}
+	})
+}

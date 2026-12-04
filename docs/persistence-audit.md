@@ -1,0 +1,128 @@
+# Persistence audit: SSH keys and crontabs
+
+A key planted in an account's `authorized_keys` and a cron line that fetches
+malware again whenever it is missing are the usual way a hacked account stays
+hacked. The persistence audit keeps an inventory of both on every node and
+records each change, so the question "when did this key or this line appear,
+and is it the customer's?" has an answer.
+
+Code: `internal/persistaudit` (scan, diff, store, `cfm audit`);
+`internal/cronrisk` (the one list of suspicious cron shapes, shared with
+account forensics, `docs/account-forensics.md`); the endpoint is
+`internal/apiserver/audit_persistence_endpoint.go`.
+
+## What it reads
+
+Every 3 minutes (`persistaudit.Interval`):
+
+- **SSH keys.** Every account in `/etc/passwd`, root and system accounts
+  included, at the paths sshd itself reads: `AuthorizedKeysFile` from
+  `sshd -T` (`%h`, `%u`, `%U` expanded; relative = under the home). When
+  `sshd -T` fails the scan keeps its last answer (also across a restart);
+  with none, OpenSSH's default (`.ssh/authorized_keys
+  .ssh/authorized_keys2`). Either is said in `errors`. A file that serves
+  several accounts (system users sharing a home) is read once and lists
+  the others in `also_accounts`. Each line is parsed to its
+  type, its OpenSSH `SHA256:` fingerprint, its comment and its options.
+- **Crontabs.** Every user spool file (`/var/spool/cron/<user>` on EL,
+  `/var/spool/cron/crontabs/<user>` on Debian; dot files and crontab(1)'s
+  `tmp.*` staging files skipped), `/etc/crontab` and `/etc/cron.d/*`. Every
+  non-comment line is an entry, environment lines included (a changed
+  `PATH` or `SHELL` is a change).
+
+Below an account's home no symlink is followed (`openat` with `O_NOFOLLOW`
+at each component): a `.ssh` or `authorized_keys` that is a symlink is
+recorded with its target, flagged `symlink`, and its keys are not read.
+Only a uid 0 account's link is followed (Proxmox links
+`/root/.ssh/authorized_keys` to `/etc/pve/priv/authorized_keys`). Files are
+read with a size cap (256 KiB of keys, 64 KiB of crontab); a capped file is
+`truncated`.
+
+## Changes
+
+The first scan on a node is the **baseline**: it records no change. From
+then on, each scan is diffed against the stored one and every difference is a
+change:
+
+| subject | identity | actions |
+|---|---|---|
+| `ssh_key` | path + fingerprint | added, removed, modified (options or comment) |
+| `ssh_file` | path | added, removed, modified (mode, owner, symlink) |
+| `cron_entry` | path + line | added, removed (an edited line is both) |
+| `cron_file` | path | added, removed, modified |
+
+A change happened after `since` (the previous scan) and no later than `at`.
+`file_mtime` is the file's mtime when the change was seen: for an added line,
+usually the moment it was written. The state survives a restart
+(`/var/lib/cfm/persistaudit/state.json`): a key planted while the daemon was
+down is seen at its first scan, with the window covering the downtime. The
+change log keeps the newest 5000 (`changes.json`). Both files are 0600 in a
+0700 directory: a cron line can carry a password.
+
+**An unknown never reads as a change.** A file that cannot be read (an I/O
+error, a FIFO in its place), or a crontab directory that cannot be listed,
+keeps its last-known content; when it reads again, nothing is reported unless
+the content really changed. A failed scan (no `/etc/passwd`) keeps the last
+snapshot and is reported as `last_error`.
+
+## Flags
+
+On a key: `shared` (held by 3 or more accounts on the node, with
+`shared_accounts`: one key planted across accounts, or an administrator's own
+key: the page tells which), `known_bad_comment` (`mdrfckr`, the Outlaw /
+Dota botnet's key), `forced_command` (a `command=` option), `unparsable`.
+On a file: `group_or_world_writable`, `owner_mismatch` (owned by neither the
+account nor root), `symlink`, and `truncated`.
+On a cron line: `suspicious` (`cronrisk.Suspicious`: fetch-and-run, base64
+decode, an absolute `/tmp`, `/var/tmp` or `/dev/shm` path, an interpreter
+one-liner, `eval`, `nohup`) and `reboot` (`@reboot`).
+
+A flag is a reason to look, never a verdict: nothing is removed, blocked or
+alerted on it.
+
+## Reading it
+
+```bash
+cfm audit                    # summary + newest 20 changes
+cfm audit changes 100        # newest 100 changes
+cfm audit keys --flagged     # flagged keys only
+cfm audit cron --account bob # one account's crontab
+```
+
+`GET /api/v1/audit/persistence` (admin only; `account=`, `changes=`) is the
+same data as JSON (`schema_version` `audit.persistence.v1`). Each change is
+also one line in the daemon log (`[persistaudit] ssh_key added account=…
+path=… window=…`); a cron line is named there by a hash only (`line#…`),
+never written out: it can carry a password, and logs travel (`cfm_log_tail`).
+A change log that cannot be parsed is moved to `changes.json.bad`, never
+overwritten.
+
+`PERSIST_AUDIT = 0` in `cfm.conf` turns it off; an edit applies without a
+restart.
+
+## Honest limits
+
+- **It says what changed and when, not who or how.** The method (cPanel's
+  SSH key manager, an SSH session, FTP, a PHP process) and the client IP are
+  not known to a scan. Until the cfm-lsm record-only class lands, correlate
+  the window by hand: the account's SSH logins (`/var/log/secure` or
+  `auth.log`), cPanel's access log, the FTP log, the domain logs.
+- A change that is undone within one interval is not seen.
+- Root can rewrite anything here, the audit's own state included: the audit
+  watches accounts, not a compromised root.
+- `/etc/cron.{hourly,daily,weekly,monthly}/` scripts, systemd timers, user
+  units and `AuthorizedKeysCommand` are not read yet.
+
+## Next slices
+
+1. cfm-admin "Audit" page (tabs, like Traffic and Protection) on this
+   endpoint.
+2. A change as a `detection_history` event and a notifier alert (flagged
+   changes first), and the MCP tool.
+3. cfm-web: the fleet's changes and a fleet key index (the same key on many
+   nodes).
+4. cfm-lsm record-only class on writes to the watched files: pid, exe,
+   parent, the web-origin flag and the login session, so a change names its
+   method and, through the session, the SSH client's IP.
+5. systemd timers and user units, the `cron.*` script dirs, then listening
+   sockets of accounts.

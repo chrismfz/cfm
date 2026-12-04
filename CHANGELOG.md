@@ -20,7 +20,27 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **Persistence audit: SSH keys and crontabs** (`docs/persistence-audit.md`).
+  Every 3 minutes the daemon inventories the keys in every account's
+  authorized_keys (the files sshd itself reads, `sshd -T`) and every crontab
+  line (the user spool, `/etc/crontab`, `/etc/cron.d`), and records each key
+  or line added, changed or removed, with the window it happened in and the
+  file's mtime. It flags a key held by 3+ accounts, a known botnet key
+  comment, a forced command, a group/world-writable file, a symlinked
+  `.ssh`, and a cron line that fetches and runs code or runs from `/tmp` or
+  `/dev/shm`, or runs `@reboot`. The first scan on a node is a baseline (no
+  change recorded); an unreadable file keeps its last-known content and never
+  reads as "every key removed". Record only: nothing is removed, blocked or
+  alerted yet. `cfm audit [changes|keys|cron]` and the admin-only
+  `GET /api/v1/audit/persistence` read it; `PERSIST_AUDIT = 0` in `cfm.conf`
+  turns it off.
+
 ### Changed
+- **Account forensics' suspicious-cron check no longer flags CageFS's
+  `.cagefs/tmp/`, an account's own `~/tmp/` or `wp eval-file`.** A
+  world-writable directory counts only as an absolute `/tmp`, `/var/tmp` or
+  `/dev/shm` path. The list is now one, shared with the persistence audit.
 - **cfm-admin Settings: the page follows the Detectors, Alerts and Notifier
   pages.** It now says who is signed in, whether the authenticator app (TOTP)
   is on and how many recovery codes are left, read from the server instead of
