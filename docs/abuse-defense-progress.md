@@ -261,7 +261,8 @@ week missed is a week lost on virgo and speedhost.
 
 Kept here so a later session finds them; strike one when it is done or decided.
 
-- **Audience floor S1** (`docs/targeted-challenge-design.md` §3): the shadow tag `aud=in|out|dc` and a per-vhost estimate; S2 decided on its read. Since 2026-11-29 also S3's prerequisite: a per-vhost audience, so `CONFIRM=auto` never treats `gastronom.hk` or `webmail.*` visitors as foreign.
+- ~~**Audience floor S1**~~ — **retired 2026-12-04, never built**: no GR/CY as a criterion (2026-11-28/29) and the fingerprint is a population, so the floor had no leg left. Who the automatic vhost challenge covers is now `docs/vhost-auto-arm.md`. If `CONFIRM=auto` (below) is kept, its "foreign" needs its own definition then.
+- **Arm ledger and P1 (`docs/vhost-auto-arm.md`, shadow since its deploy)**: after a week, per node: `arm_outcome` (solve_share, challenged, would_lift times) by trigger; `would_skip=score_only` arms against their outcomes (P2); `contra` on unarmed vhosts (deli-sweet, charakidas, vagoneto) and on armed vhosts whose arms solve like people (P1); re-arms after a `would_lift` (P4); `auto_lost` per node (restarts and saves).
 - **`CHALLENGE_V2_CONFIRM=auto` from S3**: after the 2026-12-01 read (master plan, "Decisions 2026-11-28/29"). Since #1886 it overlaps the would_ask ask: decide whether it is still needed (master plan, "Queued 2026-12-03").
 - **Key-only as input**: shadow until a normal-traffic read shows `v2_confirm_shadow=key_only` farm-only. Since #1886 also `would_ask_in=key`; the read decides C2 (ask key-only under the would_ask rule).
 - **`re_solve` and `vhost_profile` (C7, V1)**: shadow since 2026-12-04 ~01:00 EET; in the 09:00 and 21:00 reads: `re_solve` on people (touch and mouse input) vs farms, and the unarmed high-traffic vhosts' profiles next to the armed ones (vagoneto, ventus, e-vafeiadis, ekalogeropoulos, e-nautilia).
@@ -276,6 +277,22 @@ Kept here so a later session finds them; strike one when it is done or decided.
 - **PR C**: remove the grain / mark / note / tier-pin machinery `v2=all` made redundant, after ~a week of `v2=all` data and the fleet check of CLAUDE.md §9.
 - **`verify_fcrdns` on a vhost-wide challenge**: a `ptr=… verify_fcrdns=1` exclude rule never lifts one at the edge (`MatchNoDNS` skips it). The goodbot registry covers Google / Bing / Meta; ahrefs, semrush and googlezip.net are covered only on per-IP challenges. Decide when a vhost challenge first hits one.
 - **Inline PTR in the per-IP emits' `isExcluded`** (closed draft chrismfz/cfm#1818): bounded-budget design ready; reopen only if `webdetector run timeout` returns with that stack (0 since #1813).
+
+### Docs sweep 2026-12-04: stale or contradictory (left for their own changes)
+
+Found by a read-only sweep of `docs/` while writing `docs/vhost-auto-arm.md`;
+recorded here, not fixed, so a later session does not trip on them.
+
+- **`CHALLENGE_V2_CONFIRM=auto` "armed from S3" is not wired**: `parseConfirmMode` accepts `auto`, but no `solver_farm` entry exists in `under_attack.go` (S3 only logs). `auto` today covers only the leg-3 origin-error entry, which has never fired.
+- **R0 (IP reputation) is still `- [ ]` in the master plan**, but cfm-web already serves per-IP history and a score (MCP `check_ip` / `ip_reputation`). Update the checkbox from the cfm-web side.
+- **Missed reads**: the distributed tell's weekly read due 2026-12-02 has no entry; the unsolved-hold review (2026-12-08) has no read yet.
+- **This journal's §3 fleet table** still says 2026.11.16, and §2's "Next read: 2026-12-01 (read 9)" never happened under that name.
+- **`traffic-classifier.md` "apply the shadow config on speedhost"** is open though speedhost has run `ABUSE_SHADOW=1` since 09-29.
+- **`roadmaps/php-runtime-defense.md`** says "not started"; its P0 (`cfm php-inventory`) has shipped.
+- **The score's known weaknesses** (`webdetector-refactor.md` "backlog #62": 499 in `err_ratio`, windowed-MAX ratios, the saturated `ua_diversity` reference) are still in the code and feed `score_on` (see `docs/vhost-auto-arm.md` P2).
+- **Challenge Access-Control entries are not mirrored into the vhost uniqIP count** (`challenge-access-control.md` §2.4 B deferred).
+- **`CHALLENGE_HTTP10` never fires** (its counter is never written); fix or drop.
+- **`targeted-challenge-design.md` §4** says `confirm=abandoned` is logged; as built a non-click has no line of its own.
 
 ## 5. Entry template
 
@@ -339,6 +356,45 @@ Kept here so a later session finds them; strike one when it is done or decided.
   `hc` before calling a reject human.
 
 ## 6. Entries
+
+### 2026-12-04 — the automatic vhost challenge, measured (8 nodes, 2026-11-26 to 12-03)
+
+The numbers behind `docs/vhost-auto-arm.md` §1. Raw outputs and the script
+set were kept in the session's scratchpad (not in the repo).
+
+- **1 617 automatic arms in 8 days.** 87 % armed on uniqIP alone; 143 of the
+  215 `score_on` arms at 0.72–0.73; median duration 30 min (the holddown);
+  508 of 1 357 re-arms within an hour of the last lift.
+- **12-03, 150 arms read one by one** (orion from 14:01, qualityweb from
+  16:01, rigel from 20:01: only the uncompressed logs fit a read):
+
+  | Verdict | Arms |
+  |---|---|
+  | correct (farm) | 67 |
+  | correct, late | 2 |
+  | unclear | 33 |
+  | crawler-driven | 23 |
+  | useless (after the burst, or tiny) | 16 |
+  | costly in people | 9 (1 077 solved of 2 888 challenged) |
+
+  Totals: 105 161 challenged, 5 624 solved, 8 222 rejects, 582 asks.
+  `score_on` arms: 6 of 32 correct.
+- **A higher `UNIQIP_ON` loses farms:** at 200, 37 correct arms lost (~40 700
+  farm clients at the origin) for 4 arms on people spared; at 300, 54 lost.
+  The correct uniqIP arms armed at 121–462 addresses, the costly ones at
+  151–201.
+- **Never armed:** deli-sweet.com (earth: Tencent 43.172/43.173, ~3 000
+  addresses, Chrome/154, 508s at the origin, uniqIP 110–120);
+  charakidas-store.gr (qualityweb: one Linux Chrome/156 UA, 5 701
+  addresses); vagoneto.gr 20:05–23:30 (rigel: the Alibaba facet farm; the
+  DigitalOcean one is ~10 addresses, one per /16, out of any vhost count).
+- **e-nautilia.gr**: in `CHALLENGE_VHOST_IGNORE` since at least 2026-09-18
+  (every backup); the manual v2 arms of 11-24 and 12-03 (12-03: 19 556
+  solved, 1 502 rejected, 4 676 asked, 1 630 clicked) show a busy, normal
+  readership. stereotiki.gr and blancdeblanc.gr are in the list too (titan).
+- **Logging gaps found** (closed by the arm ledger): no trigger thresholds
+  in the history row, no off reason, no history row on a suppression lift,
+  an arm lost silently on restart (mars 12-03 04:50), no per-arm cost.
 
 ### 2026-12-03 evening — the armed would_ask ask, first 4 hours (8 nodes, 17:19 onwards)
 - Fleet: #1886 deployed ~17:19 EET, `CHALLENGE_V2_CONFIRM_ASK` on (default).

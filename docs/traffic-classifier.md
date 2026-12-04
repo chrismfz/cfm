@@ -2006,7 +2006,15 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       one bucket high; `-` when the log reports no upstream or without
       Signal C's maps) and `origin_nh` (the share of the last 10 to 15
       minutes' origin time, the traffic mix's 5-minute buckets, that it
-      labels crawler, bot or automation; `-` with no origin time). Every
+      labels crawler, bot or automation; `-` with no origin time), and
+      since the arm ledger (2026-12-04, `docs/vhost-auto-arm.md` §4)
+      `ips_botua=<bot>/<all>` (addresses that sent a bot UA, `isBotUA`, at
+      most 4 096 a bucket, `+` past it; all addresses), `oneshot=<pct>/<n>`
+      (of the clients with a dynamic request in Signal C's maps, the share
+      with exactly one and no static asset: the clients `noasset` leaves
+      out, a wide farm's shape) and `contra` (the P1 shadow rule: a
+      behaviour tell plus a concentration tell, `-` when it does not hold;
+      it arms nothing). Every
       short-window field reads `-` when the vhost had no request in the
       window. The WAF 403s the edge reports outside its access log count
       in `net_top`, `asn_top` and `dc_all` only; `ua_top`, `head` and

@@ -237,6 +237,18 @@ func (e *Engine) tripReason(row SuspiciousRow) string {
     return reason
 }
 
+// vhostAutoCooled is the automatic vhost challenge's lift test: the score at
+// or under SCORE_OFF and, with the uniqIP mode, UniqueIPs at or under
+// UNIQIP_OFF. The lift and the would_lift shadow (vhost_arm_ledger.go) both
+// read it.
+func (e *Engine) vhostAutoCooled(row SuspiciousRow) bool {
+    ok := row.Score <= e.cfg.ChallengeSuspiciousScoreOff
+    if e.cfg.ChallengeSuspiciousUniqIP && e.cfg.ChallengeSuspiciousUniqIPOff > 0 {
+        ok = ok && row.UniqueIPs <= e.cfg.ChallengeSuspiciousUniqIPOff
+    }
+    return ok
+}
+
 // tripReasonBase is the signal-only trip decision (uniqIP caps/hysteresis, then
 // score-with-min-uniqIP), before the RPS volume floor is applied.
 func (e *Engine) tripReasonBase(row SuspiciousRow) string {
@@ -337,6 +349,9 @@ func (e *Engine) keepManualOverSuppression(host, kind string, now time.Time) {
             e.vhostLastChange[host] = now
         }
     }()
+    // The auto flag went off without a line: the arm ledger closes it
+    // (vhost_arm_ledger.go; a host it never booked writes nothing).
+    e.armClosed(host, "kept_manual_"+kind, now)
     if e.nginxBridge == nil {
         return
     }
@@ -1583,6 +1598,13 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
             longSums = e.longwin.SumAll()
         }
 
+        // The arm ledger (vhost_arm_ledger.go, log only): the first
+        // evaluation reconciles the arms this Engine does not hold, then
+        // would_lift reason=humans.
+        if haveVhostAuto {
+            e.armTick(now)
+        }
+
         for host := range candHosts {
             if host == "" {
                 continue
@@ -1613,6 +1635,7 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
                 }
             }()
             if wasOn {
+                e.armSuppressedOff(host, "host_bypass", now)
                 if e.cfg.ChallengeLog {
                     logging.LogfCHALLENGES("[challenge][vhost] action=auto_off host=%s reason=host_bypass", host)
                 }
@@ -1682,6 +1705,7 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
                 }
             }()
             if wasOn {
+                e.armSuppressedOff(host, "excluded", now)
                 if e.cfg.ChallengeLog {
                     logging.LogfCHALLENGES("[challenge][vhost] action=auto_off host=%s reason=excluded", host)
                 }
@@ -1732,6 +1756,7 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
                     }()
 
                     if wasOn {
+                        e.armSuppressedOff(host, "ignored", now)
                         if e.cfg.ChallengeLog {
                             logging.LogfCHALLENGES("[challenge][vhost] action=auto_off host=%s reason=ignored", host)
                         }
@@ -1891,6 +1916,8 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
 
                 // IMPORTANT: don't defer-unlock in the outer loop, or you'll hold the lock
                 // for all hosts and deadlock. Scope it to this iteration.
+                armedWhy := ""
+                var armedInfo armOpenInfo
                 autoActive = func() bool {
                     e.vhostMu.Lock()
                     defer e.vhostMu.Unlock()
@@ -1900,6 +1927,11 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
 
                     // holddown keeps it ON for a minimum duration
                     if cur && hold > 0 && !last.IsZero() && now.Sub(last) < hold {
+                        // Shadow (P4, vhost_arm_ledger.go): the first time the
+                        // scorer reads it cooled inside the holddown.
+                        if e.vhostAutoCooled(row) {
+                            e.armWouldLiftCooled(host, row, now)
+                        }
                         return true
                     }
 
@@ -1945,7 +1977,10 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
                             }
 
                             // record to challenge API store
-                            e.RecordVhostAuto(host, true, row, on, off, hold)
+                            var armPayload map[string]interface{}
+                            armedInfo, armPayload = e.armOpened(host, autoWhy, row, hold, now)
+                            armedWhy = autoWhy
+                            e.RecordVhostAuto(host, true, row, on, off, hold, armPayload)
 
                             if e.cfg.ChallengeNotify {
                                 a := core.Alert{
@@ -1990,7 +2025,10 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
                                 )
                             }
 
-                            e.RecordVhostAuto(host, true, row, on, off, hold)
+                            var armPayload map[string]interface{}
+                            armedInfo, armPayload = e.armOpened(host, autoWhy, row, hold, now)
+                            armedWhy = autoWhy
+                            e.RecordVhostAuto(host, true, row, on, off, hold, armPayload)
 
                             if e.cfg.ChallengeNotify {
                                 a := core.Alert{
@@ -2031,7 +2069,10 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
                                 )
                             }
 
-                            e.RecordVhostAuto(host, true, row, on, off, hold)
+                            var armPayload map[string]interface{}
+                            armedInfo, armPayload = e.armOpened(host, autoWhy, row, hold, now)
+                            armedWhy = autoWhy
+                            e.RecordVhostAuto(host, true, row, on, off, hold, armPayload)
 
                             if e.cfg.ChallengeNotify {
                                 a := core.Alert{
@@ -2085,12 +2126,7 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
                     // currently ON: turn OFF when cooled down
                     // - legacy: score <= off
                     // - uniqIP mode: require BOTH score <= off AND uniqIP <= uniqOff
-                    offOK := (row.Score <= off)
-                    if uniqEn && uniqOff > 0 {
-                        offOK = offOK && (row.UniqueIPs <= uniqOff)
-                    }
-
-                    if offOK {
+                    if e.vhostAutoCooled(row) {
                         e.vhostUnderAttack[host] = false
                         e.vhostLastChange[host] = now
 
@@ -2121,7 +2157,8 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
                                     host, time.Until(mexp).Round(time.Second),
                                 )
                             }
-                            e.RecordVhostAuto(host, false, row, on, off, hold)
+                            e.RecordVhostAuto(host, false, row, on, off, hold, map[string]interface{}{"off_reason": "auto_off_keep_manual"})
+                            e.armClosed(host, "auto_off_keep_manual", now)
                             return false
                         }
 
@@ -2131,13 +2168,14 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
 
                         if e.cfg.ChallengeLog {
                             logging.LogfCHALLENGES(
-                                "[challenge][vhost] action=auto_off host=%s score=%.2f off=%.2f uniqIP=%d rps=%.2f reasons=%s",
+                                "[challenge][vhost] action=auto_off host=%s score=%.2f off=%.2f uniqIP=%d rps=%.2f reasons=%s reason=cooled",
                                 host, row.Score, off, row.UniqueIPs, row.RPS, strings.Join(row.Reasons, ","),
                             )
                         }
 
                         // record to challenge API store
-                        e.RecordVhostAuto(host, false, row, on, off, hold)
+                        e.RecordVhostAuto(host, false, row, on, off, hold, map[string]interface{}{"off_reason": "cooled"})
+                        e.armClosed(host, "cooled", now)
 
                         if e.cfg.ChallengeNotify {
                             a := core.Alert{
@@ -2161,6 +2199,11 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
                     }
                     return true
                 }()
+                // After the arm, outside vhostMu: the readings of who armed it
+                // (auto_on_ctx; vhost_arm_ledger.go, log only).
+                if armedWhy != "" {
+                    e.logArmContext(host, armedWhy, armedInfo, now)
+                }
 
 
 

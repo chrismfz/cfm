@@ -67,6 +67,14 @@ var scopedRedactedPayloadKeys = map[string]struct{}{
 	// The ClamAV quarantine path — the eighth entry: a path on the node's
 	// filesystem, not tenant data.
 	"evidence": {},
+	// The automatic vhost challenge's arm ledger (vhost_arm_ledger.go,
+	// 2026-12-04) — the ninth entry: the thresholds an arm was decided
+	// against, the shadow readings (would_skip, would_hold, would_lift) and
+	// the readings at the arm (on_ctx: contra= names the detection's tells)
+	// are operator policy. Generic names, withheld on every row type.
+	"thresholds": {},
+	"shadow":     {},
+	"on_ctx":     {},
 }
 
 // scopedRedactedPayloadPrefix strips every v2_* key (v2_via, v2_waived,
@@ -204,6 +212,16 @@ func hasScopedRedactedKey(p map[string]interface{}) bool {
 // rest of the row (uri, filename, signature, mode, sig_ignored) is the
 // tenant's own upload and stays. Generic name, withheld on every row type
 // like ips: only clam_infected writes it today.
+//
+// The ninth is the automatic vhost challenge's arm ledger (2026-12-04,
+// vhost_arm_ledger.go): payload.thresholds (score_on/off, min_uniq,
+// uniq_on/off/max, hold_sec) on challenge_vhost_auto_on rows, payload.shadow
+// (streak, rearm gap, would_hold, would_skip, would_lift) and payload.on_ctx
+// (the vhost_profile readings at the arm, whose contra= names the tells the
+// arm rule reads) on challenge_vhost_arm_outcome rows. The node's arm
+// thresholds and the detection's tells are operator policy, as v2 is. The
+// rest stays: the trigger (the row's own reason), the arm's duration and the
+// counts of the tenant's own challenged and verifying visitors.
 //
 // The payload map is copied rather than edited so the caller's own map is
 // never mutated, but note the LIMIT of that: the slice element is reassigned

@@ -1,0 +1,249 @@
+# The automatic vhost challenge: when it arms, whom it covers, when it lifts (plan)
+
+> **Status: plan, rewritten 2026-12-04 from the 2026-12-03 measurement.**
+> - **Built (shadow, log only):** the arm ledger (`vhost_arm_ledger.go`).
+>   Its lines are listed in §4.
+> - **Next:** read those lines for 1–2 weeks, then decide P2 → P1 → P4 → P3
+>   (§5).
+>
+> This doc replaces the audience floor of `docs/targeted-challenge-design.md`
+> §3 (S1 / S2, never built): §2 says why. The master plan
+> (`docs/abuse-defense-master-plan.md` §5 V1) still holds the order and the
+> decisions. This is the design they point to.
+
+## 1. What the measurement showed (2026-12-03, 8 nodes)
+
+**Inputs:**
+- `cfm.challenges.log`, 8 days: 1 617 automatic arms (`suspicious_vhost`).
+- 150 of those arms read one by one against the edge access log (12-03).
+
+**The verdicts on those 150 arms:**
+
+| Verdict | Arms |
+|---|---|
+| Correct (a farm) | 69 |
+| Unclear or mixed | 33 |
+| Set off by crawlers | 23 |
+| Useless (after the burst, or < 20 clients challenged) | 16 |
+| Costly in people (1 077 solves) | 9 |
+
+**How it arms:**
+- 87 % of the arms come from the uniqIP count alone (`uniqip_on` ≥ 150 or
+  `uniqip_max` ≥ 260 distinct addresses).
+- `score_on` arms are right 6 times in 32.
+  - 27 of those 32 sat at exactly 0.72–0.73.
+  - The bot-UA and error ratios pushed them there. These ratios still count
+    the exempt crawlers that the uniqIP count leaves out.
+
+**Why the uniqIP threshold cannot be the fix:**
+- Readers and farms overlap completely between 150 and 200 addresses. A
+  number cannot tell them apart.
+- Raising `UNIQIP_ON` to 200 would lose 37 correct arms (~40 700 farm clients
+  reaching the origin) to spare 4 arms on people.
+- At 300 it loses 54 correct arms and still leaves the 4 score arms on
+  people.
+
+**How it lifts:**
+- The lift is set by the clock: the median arm lasts 30 minutes, which is the
+  25-minute holddown plus a tick.
+- 508 of 1 357 re-arms (37 %) came within an hour of the last lift.
+
+**What it misses:** farms that never reach 150 addresses.
+- deli-sweet.com: Tencent Cloud, ~3 000 addresses over hours, 508s at the
+  origin. uniqIP stayed at 110–120.
+- charakidas-store.gr: one Linux Chrome UA from 5 701 addresses, zero arms.
+- vagoneto.gr: an Alibaba Cloud facet farm, armed 3.5 hours late.
+- ventus.com.gr: a single-UA proxy farm, armed 30 minutes late.
+
+**What it costs people:** news sites and shops at their peaks.
+- Examples: anastasiadi.gr, 365home.gr, e-nautilia.gr.
+- 30–60 % of the challenged clients solve, so they are people.
+- Hence the `CHALLENGE_VHOST_IGNORE` entries: e-nautilia, stereotiki,
+  blancdeblanc. Each one blinds the vhost completely, farms included.
+
+**What the logs could not say:**
+- An `auto_on` line named no trigger thresholds.
+- An `auto_off` line named no reason.
+- A suppression lift (`host_bypass` / `excluded` / `ignored`) wrote no
+  history row.
+- A restart or a `detectors.conf` save dropped an arm without a line. The
+  Engine and its bridge are rebuilt; the edge kept serving the challenge
+  until its TTL.
+- Nothing recorded what an arm cost: who it challenged, and who solved.
+
+## 2. Why not the audience floor
+
+The audience floor (`docs/targeted-challenge-design.md` §3) would have
+spared the vhost's audience (GR/CY, not a datacenter) from the automatic
+challenge. Its estimate left out the convicted farm fingerprints. Three
+things retired it before it was built:
+
+1. **Decision 2026-11-28/29: no GR/CY as a criterion.**
+   - A farm runs from residential proxies at home.
+   - A person can read from abroad.
+   - The farms found since then rent Greek exits too.
+2. **The fingerprint is a population.**
+   - `c28caa00` is both the DE residential farm and the Android audience of
+     Greek phones.
+   - An estimate keyed on "non-farm fingerprints" cannot be built on it. The
+     operator paused the fingerprint-based work for this reason.
+3. **Audience is the wrong question.**
+   - What separates readers from farms on 12-03 was behaviour and
+     concentration inside the crowd, not where the crowd came from.
+   - Readers load assets over several pages from many UAs. Farms send one
+     page per address, no asset, one UA or one network.
+
+## 3. The doctrine this plan keeps
+
+- **A suspect comes from a contradiction inside the crowd, never from a
+  single reading (D5b).** The arm needs one BEHAVIOUR tell and one
+  CONCENTRATION tell.
+- **Country, ASN and datacenter never arm alone.** They may be:
+  - a concentration tell next to a behaviour tell;
+  - later, the SCOPE of a narrowed challenge (§5 P5).
+- **No fingerprint, and no reputation score, keys an automatic decision.**
+  - Fingerprints are populations; their enforcement stays operator-armed
+    (`fingerprint_policies`).
+  - The fleet IP reputation (cfm-web R0) may become a corroborating reading.
+    It is never a tell on its own, and nothing reads it before R0's measured
+    false-positive rate exists (master plan R1).
+- **People paying a click is accepted.** A wrong arm on people is the cost to
+  minimise, not to drive to zero.
+- **Shadow first.** Every rule below is a log line until a read shows what it
+  would have done on both sides: farms caught, people spared.
+
+## 4. What is logged now (2026-12-04, `vhost_arm_ledger.go`, log only)
+
+All lines are in `cfm.challenges.log` under `[challenge][vhost]`, gated on
+`CHALLENGE_LOG`.
+
+**`action=auto_on` (extended):**
+- The line itself is unchanged, apart from appended fields.
+- Its history row (`challenge_vhost_auto_on`) gets a payload:
+  - `trigger`;
+  - `thresholds`: `score_on`, `score_off`, `min_uniq`, `uniq_on`,
+    `uniq_off`, `uniq_max`, `hold_sec`;
+  - `shadow`: `streak`, `rearm_gap_sec`, `would_hold`, and
+    `would_skip=score_only` when the score alone armed it.
+- `thresholds`, `shadow` and the outcome row's `on_ctx` are operator policy:
+  withheld from scoped (cPanel) callers
+  (`docs/endpoint_scope_inventory.md`).
+
+**`action=auto_on_ctx` (new): one line right after each auto_on.**
+- `trigger`.
+- `would_skip`: P2.
+- `rearm_gap`, `streak`, `would_hold`: P4's backoff, where the hold doubles
+  per re-arm within 60 minutes of the last lift, capped at 4 h.
+- The vhost's short-window readings, as on `signal=vhost_profile`, including
+  three new fields:
+  - `ips_botua=<bot>/<all>`: addresses that sent a bot UA (P3), with a `+`
+    suffix when a bucket hit its cap.
+  - `oneshot=<pct>/<n>`: the share of clients with exactly one dynamic
+    request and no static asset.
+  - `contra=`: the P1 rule, see §5.
+
+**`action=would_lift` (new): at most once per reason per arm.**
+- `reason=cooled after=<m>`: the scorer read the vhost cooled while the
+  holddown kept the arm on.
+- `reason=humans after=<m>`: 30 or more browser clients challenged, and 30 %
+  or more of them solved.
+
+**`action=auto_off` (extended):**
+- The cooled lift ends with `reason=cooled`.
+- Its history row's payload carries `off_reason`.
+- The `host_bypass` / `excluded` / `ignored` lifts now write a
+  `challenge_vhost_auto_off` row with `off_reason`.
+
+**`action=arm_outcome` (new): one line and one history row
+(`challenge_vhost_arm_outcome`) at every lift, whatever ended it.**
+- `off_reason`, one of:
+  - `cooled`;
+  - `auto_off_keep_manual`;
+  - `host_bypass`, `excluded`, `ignored`;
+  - `kept_manual_<kind>`;
+  - `engine_rebuilt`, `daemon_restart`.
+- The arm's history:
+  - `dur` and `streak`;
+  - `challenged` and `challenged_bot`: distinct clients the edge answered
+    with the challenge. A client is `firewall.CountKey`, so an IPv6 client is
+    its /64.
+  - `solved` and `solve_share` (over the challenged browser clients);
+  - `rejects`, `asks`, `clicks`;
+  - the `would_lift` times (under `shadow` in the history payload);
+  - `capped`.
+- The history payload also keeps the auto_on_ctx readings (`on_ctx`).
+
+**`action=auto_lost` (new):** the first evaluation of an Engine finds an arm
+it does not hold.
+- `engine_rebuilt`: a detectors.conf save in the same process.
+- `daemon_restart`: a new process. The newest automatic-arm row of the last
+  6 hours in the history store is an `auto_on`.
+- These are the arms that used to vanish without an `auto_off`.
+
+**`signal=vhost_profile` (`cfm.abuse_shadow.log`):** also gets `ips_botua`,
+`oneshot` and `contra`. An UNARMED vhost with `contra` other than `-` is a
+vhost P1 would have armed.
+
+**Limits of the ledger:**
+- It books `suspicious_vhost` arms only. A `uniqpaths_short` arm is a
+  separate path and is not booked.
+- An apex arm takes its `www.` host's requests and solves, as the bridge
+  does. A `www.` arm takes only its own.
+- Per arm it keeps at most 20 000 clients per set (`capped=1` past that).
+  It keeps at most 2 000 open arms and 10 000 remembered lifts.
+- `would_lift` and `would_hold` read the ledger only. Nothing acts on them.
+
+## 5. The plan: shadow, read, then arm (in this order)
+
+| Step | What | Shadow (built) | Decision it waits on |
+|---|---|---|---|
+| **P2** | A `score_on` arm (the score alone) stops arming; the score stays a reading | `would_skip=score_only` | 1 week: how many `score_only` arms had `would_lift reason=humans` or a low `solve_share` against those that caught a farm |
+| **P1** | A crowd that contradicts itself arms, also below 150 addresses: one behaviour tell (`oneshot` ≥ 60 % of 50+ clients, or `noasset` ≥ 70 % of 20+) and one concentration tell (`ua_top` ≥ 40 %, `net_top` ≥ 25 %, or one ASN ≥ 50 % with datacenter ≥ 50 %), with 60+ non-bot addresses and the vhost serving its own assets (static ≥ 10 %) | `contra=` on vhost_profile and auto_on_ctx | 2 weeks: `contra` on unarmed vhosts (farms caught early: deli-sweet, charakidas), `contra=-` on armed vhosts that solve like people (the arms it would have spared). The bars are provisional (12-03, 5-minute buckets) and are re-read from these lines first |
+| **P4** | Lift: early when cooled or when people solve; a longer hold on re-arm (25 → 50 → 100 min, max 4 h) | `would_lift`, `would_hold` | 1 week: the `would_lift` arms' later re-arms (did an early lift let the farm back?) |
+| **P3** | The uniqIP count leaves self-declared bot UAs out | `ips_botua` | With P2: the arms where uniq minus bot addresses falls under 150. Also feed the score's bot ratio with the exempt crawlers left out (the score half of P3) |
+| **P5** | (a) the www / apex counted together (see below); (b) a restart re-hydrates open arms instead of losing them; (c) the arm scoped to the contradicting cohort (the UA, the /24, the ASN) instead of the whole vhost, narrowing only | `auto_lost` counts the losses; P5c needs its own design after P1's read | P1's read: does the contradiction sit in one cohort the challenge could be narrowed to? |
+
+P5a: today `www.X` and `X` are tracked as separate arms. Only the lockdown
+folds them together (`vhost_lockdown.go`).
+
+**Not raising `UNIQIP_ON`** (2026-12-04: the operator took P1–P4 instead). §1 has the numbers:
+the threshold cannot separate people from farms. P1 and P4 can.
+
+**Then:** with P1 and P4 live and read, the `CHALLENGE_VHOST_IGNORE` vhosts
+(e-nautilia, stereotiki, blancdeblanc) can leave the list. Today the list
+blinds them to farms entirely.
+
+**Every step that changes behaviour:**
+- ships with a kill switch and a D3 exit contract;
+- is reviewed after two reads: retire it if it spares fewer people than the
+  farm clients it lets through.
+
+## 6. How to read it
+
+- **Per arm:**
+  - `grep 'action=arm_outcome' cfm.challenges.log`, or
+    `detection_history type=challenge_vhost_arm_outcome node=all`.
+  - Arms on people: high `solve_share`, `would_lift_humans` set.
+  - Arms on farms: `challenged` high, `solved` near 0, `rejects` / `asks`
+    high.
+- **P1 on unarmed vhosts:**
+  `grep 'signal=vhost_profile' cfm.abuse_shadow.log | grep -v 'contra=- *$'`
+  with `chal=none`.
+- **P2:** `grep 'action=auto_on_ctx' | grep 'would_skip=score_only'`, joined
+  to the arm's `arm_outcome`.
+- **Restart losses:** `grep 'action=auto_lost'`.
+
+## 7. Honest limits
+
+- **A spread-out farm is invisible to any vhost count.** vagoneto.gr's
+  DigitalOcean farm was ~10 addresses, one per /16. It stays a per-IP and
+  fingerprint-policy problem.
+- **A farm can load assets.** `oneshot` and `noasset` then stop working, and
+  P1 falls back to today's count. Signal P (post-solve visit shape) is the
+  next behaviour reading.
+- **A CDN or an asset host hides the behaviour tells.** P1 does not arm such
+  a vhost on behaviour (static < 10 %). That is fail-safe: no arm on a crowd
+  we cannot read.
+- **The short window is 2 minutes.** A slow farm (ventus) may never
+  concentrate inside one window. The read decides whether P1 needs the long
+  window.

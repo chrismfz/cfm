@@ -1,6 +1,14 @@
 # Targeted challenges: the audience floor and the under-attack confirm step (design)
 
-> **Status: design; S4 (the confirm step under a manual `attack on`) built 2026-11-17.** Written 2026-11-17 after E4 read 7, at the
+> **Status 2026-12-04: the audience floor (§3, S1 / S2) is RETIRED, never
+> built.** The 2026-11-28/29 decision (no GR/CY as a criterion) and the
+> fingerprint measurements (a farm fingerprint is also a Greek audience)
+> removed both of its legs. Who the automatic vhost challenge covers, and
+> when it arms and lifts, is now `docs/vhost-auto-arm.md` (contradiction
+> inside the crowd, not its origin). S3 and S4 below are built and stay;
+> S5 is open (master plan §5).
+>
+> **Earlier status: design; S4 (the confirm step under a manual `attack on`) built 2026-11-17.** Written 2026-11-17 after E4 read 7, at the
 > operator's request ("challenge what we believe is a farm and let the human
 > through"). The plan of record is still `docs/abuse-defense-master-plan.md`.
 > Its §5 holds the decision and the order. This note is the design both

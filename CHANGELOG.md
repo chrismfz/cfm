@@ -21,6 +21,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **Automatic vhost challenge: an arm ledger (log only).** Each automatic
+  arm now says why it armed and what it cost. The `auto_on` history row
+  carries the trigger and the thresholds; a new `auto_on_ctx` line names
+  who the crowd was (bot-UA addresses, one-page clients, the busiest UA /
+  network / ASN) and whether the score alone armed it (`would_skip`); every
+  lift writes an `arm_outcome` line and history row
+  (`challenge_vhost_arm_outcome`: the reason, how long, clients challenged,
+  solved, rejected, asked, clicked). A restart or a detectors.conf save no
+  longer drops an arm without a word (`auto_lost`), and the excluded /
+  ignored / bypass lifts get a history row. Shadow lines show where an early
+  lift (`would_lift`), a longer re-arm hold (`would_hold`) or arming on a
+  contradiction inside the crowd (`contra=` on `signal=vhost_profile`)
+  would apply. Nothing reads them: arming and lifting are unchanged. Plan:
+  `docs/vhost-auto-arm.md`.
 - **`signal=vhost_profile`: who a vhost's traffic is and what it costs.**
   Each line now also carries, from the short window: the busiest UA's,
   network's and ASN's share, the datacenter-ASN share, the share of busy
