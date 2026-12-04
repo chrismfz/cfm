@@ -224,6 +224,8 @@ function M.compute(cipher_bytes, ext_block, legacy)
     i = i + 4 + l
   end
 
+  -- From the hello for compute()'s own callers (the tests). lookup() replaces
+  -- it with the transport's letter: ext 57 is something any TCP client can send.
   local proto = data[0x0039] and "q" or "t" -- quic_transport_parameters
   local ver = version(data[0x002b], legacy)
   local sni = data[0x0000] and "d" or "i"
