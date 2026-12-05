@@ -1709,13 +1709,13 @@ func (s ChallengeSolve) WaiverMissSuffix() string {
 // reading (dev_nets=), the consistency readings (ua_ch= …),
 // the pixel readings (px= … voices_os=), the shadow readings (hs_add= …
 // would_confirm=) and res=, all from CorpusSuffix, ride at the END, then
-// ref= (challenge_ref.go) last of all, so no field a parser already reads
-// moves.
+// ref= (challenge_ref.go), then ja4=/ja4n= (JA4Suffix: the rejected farm's
+// JA4 is the one worth having), so no field a parser already reads moves.
 func (s ChallengeSolve) RejectLine() string {
 	via := ""
 	if s.V2Via != "" {
 		via = " v2_via=" + s.V2Via
 	}
-	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=v2_reject hs=%d tells=%s%s v2=%s tls_fp=%s ua=%q%s%s%s%s%s%s%s%s",
-		s.IP, s.Host, LogURI(s.URI), s.HumanityScore, s.HumanityTells, s.SignalSuffix(), s.V2Grain, s.TLSFingerprintOrDash(), s.UA, s.GeoSuffix(), s.WaiverMissSuffix(), s.SrcSuffix(), via, s.ScopeSuffix(), s.CorpusSuffix(), s.RefSuffix(), s.VhAnom)
+	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=v2_reject hs=%d tells=%s%s v2=%s tls_fp=%s ua=%q%s%s%s%s%s%s%s%s%s",
+		s.IP, s.Host, LogURI(s.URI), s.HumanityScore, s.HumanityTells, s.SignalSuffix(), s.V2Grain, s.TLSFingerprintOrDash(), s.UA, s.GeoSuffix(), s.WaiverMissSuffix(), s.SrcSuffix(), via, s.ScopeSuffix(), s.CorpusSuffix(), s.RefSuffix(), s.JA4Suffix(), s.VhAnom)
 }

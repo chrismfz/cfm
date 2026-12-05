@@ -577,8 +577,9 @@ type ChallengeSolve struct {
 	TLSRaw string
 	// JA4 and JA4N are the connection's real JA4 and its session-free form
 	// (tlsfp.Print, from cfm_ja4.lua), empty when the edge sent none. SHADOW:
-	// written on the solved line (JA4Suffix) and nowhere else; nothing scores
-	// or keys on them (docs/abuse-defense-master-plan.md N6).
+	// written on the solved, v2_reject and v2_confirm lines (JA4Suffix) and
+	// nowhere else; nothing scores or keys on them
+	// (docs/abuse-defense-master-plan.md N6).
 	JA4  string
 	JA4N string
 	// HumanityScored says the ChallengeV2 Rung-1 scorer actually ran for this
@@ -856,8 +857,8 @@ func (s ChallengeSolve) ScopeSuffix() string {
 	return " scope=" + logToken(s.Scope)
 }
 
-// JA4Suffix renders " ja4=<v> ja4n=<v>" for the solved lines, after the
-// reference; "" when the edge sent no JA4 (an older edge, no
+// JA4Suffix renders " ja4=<v> ja4n=<v>" for the solved, v2_reject and
+// v2_confirm lines, after the reference; "" when the edge sent no JA4 (an older edge, no
 // ssl_client_hello hook, an evicted bridge entry), so such a line is exactly
 // what it was before. ja4n is written only when it differs from ja4 (a
 // resumed connection): equal, it would only repeat the value.

@@ -2015,7 +2015,8 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       `ssl_client_hello_by_lua`, and `ja4n`, the same without
       pre_shared_key (41) and early_data (42), written only when it
       differs (a resumed connection). After `ref=` on both
-      `result=solved` lines; absent when the edge sent none (no hook,
+      `result=solved` lines and on the `v2_reject` and `v2_confirm` lines
+      (2026-12-06: a rejected farm writes no solved line); absent when the edge sent none (no hook,
       an evicted entry, a trusted proxy's connection, an edge without
       cfm-edge's OpenSSL patch for the raw extensions). They ride
       `X-CFM-TLS` as fields 8 and 9 (`tlsfp.Print.JA4`/`JA4N`, validated
@@ -2026,7 +2027,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       `VhAnomSuffix`, log only): the anomaly badge's reading of the vhost at
       verify, on the solved (after `ja4` / `ja4n`, before the legacy geo
       tail: a positional reader of that tail must allow for it),
-      `v2_reject` and `v2_confirm` lines of a web-scope verify. `-` = the 5-minute
+      `v2_reject` and `v2_confirm` lines (after `ja4` / `ja4n` there too) of a web-scope verify. `-` = the 5-minute
       `vhost_features` run read the vhost and no badge fired; no key = the
       run did not read it. A crowd reading, never this client's verdict.
       `docs/vhost-auto-arm.md` §8.5.

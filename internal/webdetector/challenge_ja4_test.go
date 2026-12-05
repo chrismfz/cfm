@@ -58,3 +58,23 @@ func TestTLSRawWithoutJA4(t *testing.T) {
 		}
 	}
 }
+
+// A rejected or confirm-asked solve writes no solved line, so the JA4 rides
+// its own line too, after ref= and before vh_anom=; none without a JA4.
+func TestJA4OnRejectAndConfirmLines(t *testing.T) {
+	s := ChallengeSolve{IP: "192.0.2.1", Host: "farm.gr", URI: "/", Ref: "abcdefgh",
+		JA4: "t13d1518h2_8daaf6152771_e2d80978ab2e", JA4N: "t13d1517h2_8daaf6152771_cb7bf5808d99",
+		VhAnom: " vh_anom=-"}
+	want := " ja4=t13d1518h2_8daaf6152771_e2d80978ab2e ja4n=t13d1517h2_8daaf6152771_cb7bf5808d99 vh_anom=-"
+	for name, l := range map[string]string{"reject": s.RejectLine(), "confirm": s.ConfirmLine()} {
+		if !strings.HasSuffix(l, want) || !strings.Contains(l, " ref=abcdefgh ja4=") {
+			t.Errorf("%s line: %s", name, l)
+		}
+	}
+	s.JA4, s.JA4N = "", ""
+	for name, l := range map[string]string{"reject": s.RejectLine(), "confirm": s.ConfirmLine()} {
+		if strings.Contains(l, "ja4") {
+			t.Errorf("%s line without a JA4: %s", name, l)
+		}
+	}
+}
