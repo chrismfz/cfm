@@ -105,10 +105,8 @@ var anomalyMarks = &anomalyMarkStore{m: map[string]anomalyMark{}}
 func (s *anomalyMarkStore) set(host string, tells []string, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(tells) == 0 {
-		delete(s.m, host)
-		return
-	}
+	// A reading with no tells is kept too (tells nil): "read, no badge",
+	// which vh_anom= tells apart from a vhost the run did not read.
 	if _, ok := s.m[host]; !ok && len(s.m) >= anomalyMarkMaxHosts {
 		for h, x := range s.m { // drop expired marks to make room
 			if !now.Before(x.until) {
@@ -156,6 +154,32 @@ func (s *anomalyMarkStore) reset() {
 // clients that pretend to be people. The API and the log keep "bots".
 func anomalyShown(tells []string) bool {
 	return len(tells) > 0 && !(len(tells) == 1 && tells[0] == tellBots)
+}
+
+// read is the vhost's last reading for a log line: the tells joined by "+",
+// "-" when the run read the vhost and no badge fired; ok false when the run
+// did not read it (the key is then left out: not reported, never a "-").
+func (s *anomalyMarkStore) read(host string, now time.Time) (field string, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	x, found := s.m[host]
+	if !found || !now.Before(x.until) {
+		return "", false
+	}
+	return anomalyField(x.tells), true
+}
+
+// VhAnomSuffix is " vh_anom=<tells|->" for a challenge line: the anomaly
+// badge's reading of the vhost when the challenge was served, solved or
+// refused (abuse_shadow_anomaly.go), "" when the vhost_features run did not
+// read the vhost. Log only: it lets the challenge outcomes be split by
+// whether the vhost's crowd looked wrong at that moment, without a join.
+func VhAnomSuffix(host string) string {
+	f, ok := anomalyMarks.read(normalizeHost(host), time.Now())
+	if !ok {
+		return ""
+	}
+	return " vh_anom=" + f
 }
 
 // AnomalyTells is the vhost's live anomaly badge (nil when none / expired).

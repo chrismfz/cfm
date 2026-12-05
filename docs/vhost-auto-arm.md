@@ -252,6 +252,27 @@ folds them together (`vhost_lockdown.go`).
 **Not raising `UNIQIP_ON`** (2026-12-04: the operator took P1–P4 instead). §1 has the numbers:
 the threshold cannot separate people from farms. P1 and P4 can.
 
+**If P6 works: two changes to decide then (operator, 2026-12-05).** Both
+fixed counts armed on the wrong crowd in the reads: arms on 5–6 browser
+users whose crowd was crawlers (P3: blackpedals.gr 1 browser client in 206
+addresses, candlerieboutique.gr 1 in 166), and arms on 150+ legitimate
+addresses (www.anastasiadi.gr, polis-hammam.gr: people solving, 77–100 % one
+country). Once the anomaly reading (the badge, then HBOS) has shown it
+separates the two in the replay and the shadow decisions:
+- **(a) Self-declared bots out of the suspicious scorer**, both halves: the
+  uniqIP count (`ips_botua`, P3) and the score's bot ratio (`bot_nc` /
+  `score_nc`, P3's score half). A crowd of crawlers would no longer arm a
+  challenge that mostly hits crawlers; the anomaly reading covers what pretends
+  to be people.
+- **(b) `UNIQIP_ON` up to 200+ on every node, or further**, with the anomaly
+  reading as the arm below it. On its own the 12-03 numbers rule it out (at
+  200 it loses 37 correct arms, ~40.7k farm clients, to spare 4 arms on
+  people, §1); with an arm that reads the crowd's shape below it, the count
+  becomes a backstop for sheer volume, not the main trigger.
+Neither is decided now: each needs the replay's numbers (how many farm arms
+the anomaly reading catches below the new count, how many people's arms it
+spares) and its own shadow read first.
+
 **Then:** with P1 and P4 live and read, the `CHALLENGE_VHOST_IGNORE` vhosts
 (e-nautilia, stereotiki, blancdeblanc) can leave the list. Today the list
 blinds them to farms entirely.
@@ -484,6 +505,18 @@ only (doctrine). The bars are V0's and provisional; the replay re-reads them.
   the ledger's outcome rows. A reading not measured is absent, never a zero.
 - **Next:** the "Crowds" tab on the Traffic page (every vhost's readings and the node-wide picture), and the
   V1 baseline next to the live window.
+
+**On the challenge lines (since 2026-12-05):** the solved, `v2_reject` and
+`v2_confirm` lines in `cfm.challenges.log` of a web-scope verify (never the
+panel ports: the badge reads the web crowd) carry `vh_anom=<tells|->`, the
+badge's reading of the vhost at verify (`VhAnomSuffix`): the tells, `-` when
+the `vhost_features` run read the vhost and no badge fired, and no key at all
+when the run did not read it (not reported, never a made-up `-`). Log only,
+so the challenge outcomes (solves, rejects, asks, clicks, the GR/CY people
+with input) can be split by "the crowd looked wrong then" without a join. On
+the solved line it comes after `ja4` and before the legacy geo tail.
+`pre_hbos=<0..1>` is reserved for a per-client score before the challenge,
+once the replay yields one: same lines, log only.
 
 **Scope:** admin surfaces only. The tells are the detection's own readings
 and operator policy, like the ledger's `shadow`: scoped (cPanel) reads never

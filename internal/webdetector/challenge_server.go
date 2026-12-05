@@ -800,6 +800,9 @@ type ChallengeSolve struct {
 	// characters of pageSig), rendered as ref= on the solve, reject and
 	// confirm lines. Log lines only.
 	Ref string
+	// VhAnom: VhAnomSuffix(host) at verify (" vh_anom=…" or ""), written
+	// on the solved, reject and confirm lines. Log only.
+	VhAnom string
 }
 
 // TLSFingerprintOrDash renders TLSFP for a log line. Empty means "not
@@ -882,9 +885,9 @@ func (s ChallengeSolve) SolvedLine() string {
 	if ms, ok := s.SolveLatencyMS(); ok {
 		solveMS = strconv.FormatInt(ms, 10)
 	}
-	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=solved ms=%d solve_ms=%s diff=%d tls_fp=%s ua_family=%s ua=%q%s%s%s%s%s%s",
+	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=solved ms=%d solve_ms=%s diff=%d tls_fp=%s ua_family=%s ua=%q%s%s%s%s%s%s%s",
 		s.IP, s.Host, LogURI(s.URI), s.VerifyMS, solveMS, s.Diff, s.TLSFingerprintOrDash(), s.UAFamilyOrDash(), s.UA,
-		s.HumanitySuffix(), s.GeoSuffix(), s.SrcSuffix(), s.ScopeSuffix(), s.RefSuffix(), s.JA4Suffix())
+		s.HumanitySuffix(), s.GeoSuffix(), s.SrcSuffix(), s.ScopeSuffix(), s.RefSuffix(), s.JA4Suffix(), s.VhAnom)
 }
 
 // ChallengeSolvedHook lets the detectors layer log solved/expired in a unified way.
@@ -1220,6 +1223,11 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// another signature and blank res_pg.
 		solve.pageSig = trapSigOfToken(issueToken(ip.String(), r.UserAgent(), c.Value))
 		solve.Ref = pageRef(solve.pageSig)
+		// The anomaly badge's reading, log only: a web-scope verify only (the
+		// badge reads the vhost's web crowd, never its panel ports).
+		if scope == "web" {
+			solve.VhAnom = VhAnomSuffix(host)
+		}
 		// Network identity, once, before the gate below — so a rejected solve
 		// carries it too. Never blocks verify: country/ASN are a live mmdb
 		// read, only the PTR is cached-or-async.

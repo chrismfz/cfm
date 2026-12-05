@@ -2022,6 +2022,14 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       to JA4's shape) and are NOT part of `tls_fp=`. A population, never
       one client: Brave and Chrome share one, and a TLS interceptor
       (AdGuard's HTTPS filtering, antivirus) speaks for everyone behind it.
+    - `vh_anom=<tells|->` (2026-12-05, `abuse_shadow_anomaly.go`
+      `VhAnomSuffix`, log only): the anomaly badge's reading of the vhost at
+      verify, on the solved (after `ja4` / `ja4n`, before the legacy geo
+      tail: a positional reader of that tail must allow for it),
+      `v2_reject` and `v2_confirm` lines of a web-scope verify. `-` = the 5-minute
+      `vhost_features` run read the vhost and no badge fired; no key = the
+      run did not read it. A crowd reading, never this client's verdict.
+      `docs/vhost-auto-arm.md` §8.5.
     - `signal=vhost_features` (2026-12-05, `abuse_shadow_vhost_features.go`,
       `cfm.abuse_shadow.log`, SHADOW, under `ABUSE_SHADOW`): P6's
       collection line for the offline replay. Every 5 minutes, one line per
