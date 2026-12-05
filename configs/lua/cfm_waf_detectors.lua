@@ -6487,6 +6487,38 @@ do -- rules 10027 / 10028: locals scoped (the file is near the 200-local cap)
     end
     return nil
   end
+
+  -- Rule 10039 stage 2 (CVE-2025-54236 "SessionReaper"): the web API call
+  -- that builds the session config and sets its save path to the uploaded
+  -- session file. Every vector of the public PoC (alexb616/SessionReaper-
+  -- CVE-2025-54236, read 2026-12-05) ends at the same constructor chain,
+  -- `… → context → urlBuilder → session → sessionConfig → savePath`, from
+  -- PUT guest-carts/<id>/order and POST …/set-payment-information
+  -- (`paymentMethod → paymentData`) or POST …/estimate-shipping-methods
+  -- (`address → addressConfig → addressHelper`). SAVE_PATH: a `sessionConfig`
+  -- or `savePath` name in a REST (write) / SOAP call's input, read as 10038
+  -- reads `sourceData` (`_` dropped, case ignored, JSON keys \u-unescaped,
+  -- XML names, query / form bracket keys): a superset of Magento's exact
+  -- constructor-parameter match. Neither is a field of any Api\Data type a
+  -- client sends. A REST body cut on the cart routes is 10038's OVERSIZE.
+  local function reaper_mark(seen, name)
+    local n = (lower(name):gsub("_", ""))
+    if n == "savepath" or n == "sessionconfig" then seen.sp = true; return true end
+    return false
+  end
+
+  function _M.detect_cve_magento_sessionreaper_api(uri, raw_uri, method, args, body, headers, body_unread, memo)
+    if body_unread then return nil end
+    local c = polyshell_ctx(memo, uri, raw_uri, method, args, body, headers)
+    if not c then return nil end
+    local seen = {}
+    if ((c.kind == "soap" or has(c.media, "xml")) and xml_names_hit(c.body, seen, reaper_mark))
+       or (has(c.media, "json") and json_keys_hit(c.body, seen, reaper_mark))
+       or form_keys_hit(c.write and method or "get", args, c.body, headers, seen, reaper_mark) then
+      return "SAVE_PATH"
+    end
+    return nil
+  end
 end
 
 -- Rule 10039 — CVE-2025-54236 "SessionReaper", Magento / Adobe
@@ -6506,8 +6538,11 @@ end
 -- `<save_path>/sess_<id>` and unserializes it (Sansec's IOC: content
 -- `_|O:31:"GuzzleHttp\Cookie\FileCookieJar"`, which writes a webshell).
 -- Adobe did NOT patch the upload, and Sansec says the controller is reachable
--- more than one way. Stage (2)'s key chain is not keyed here (no source we
--- hold verbatim); stage (1) is what this rule reads, as PHP and Magento would:
+-- more than one way. Stage (2) is detect_cve_magento_sessionreaper_api
+-- (SAVE_PATH, with 10038's helpers above). The public PoC (alexb616/
+-- SessionReaper-CVE-2025-54236) uploads `custom_attributes[country_id]` as
+-- `sess_<id>`, stored under customer_address/s/e/. Stage (1), as PHP and
+-- Magento read it:
 --   SESSION_FILE    a file part on the upload route whose name, as Magento
 --                   stores it (Uploader::getCorrectFileName: basename, every
 --                   char outside [a-z0-9_.-] -> `_`), starts `sess_`: the

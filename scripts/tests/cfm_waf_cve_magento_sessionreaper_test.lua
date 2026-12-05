@@ -107,6 +107,46 @@ end
 -- ── Any other route: a sess_ file holding an object ────────────────────────
 fires(req("/some/module/upload", multipart("sess_q1", IOC, "file")), "OTHER_ROUTE", "sess_ + object elsewhere")
 
+-- ── Stage 2: the save_path redirect (public PoC alexb616/SessionReaper-
+-- CVE-2025-54236: every vector ends at context → urlBuilder → session →
+-- sessionConfig → savePath) ─────────────────────────────────────────────────
+local SINK = '"context":{"urlBuilder":{"session":{"sessionConfig":{"savePath":"media/customer_address/s/e"}}}}'
+local function api(uri, js, opts)
+  opts = opts or {}
+  opts.ct = opts.ct or "application/json"
+  return req(uri, js, opts)
+end
+local PAY = '{"paymentMethod":{"paymentData":{' .. SINK .. '}}}'
+local ADDR = '{"address":{"addressConfig":{"addressHelper":{' .. SINK .. '}}}}'
+fires(api("/rest/default/V1/guest-carts/abc/order", PAY, { method = "PUT" }), "SAVE_PATH", "PoC order (PUT)")
+fires(api("/rest/default/V1/guest-carts/abc/set-payment-information", PAY), "SAVE_PATH", "PoC checkmo")
+fires(api("/rest/default/V1/guest-carts/abc/estimate-shipping-methods", ADDR), "SAVE_PATH", "PoC address")
+fires(api("/rest/V1/carts/mine/payment-information", PAY), "SAVE_PATH", "customer cart")
+fires(api("/index.php/rest/all/V1/guest-carts/abc/order", PAY, { method = "PUT" }), "SAVE_PATH", "/index.php/rest/")
+fires(api("/rest/default/V1/guest-carts/abc/order",
+  '{"paymentMethod":{"payment_data":{"context":{"url_builder":{"session":{"session_config":{"save_path":"x"}}}}}}}',
+  { method = "PUT" }), "SAVE_PATH", "snake_case spelling")
+fires(api("/rest/default/V1/guest-carts/abc/order", '{"paymentMethod":{"\\u0073avePath":"x"}}', { method = "PUT" }),
+  "SAVE_PATH", "\\u-escaped key")
+fires(api("/rest/default/V1/guest-carts/abc/order",
+  '<paymentMethod><paymentData><sessionConfig><savePath>x</savePath></sessionConfig></paymentData></paymentMethod>',
+  { method = "PUT", ct = "application/xml" }), "SAVE_PATH", "REST XML body")
+clean(api("/rest/default/V1/guest-carts/abc/order",
+  '{"paymentMethod":{"method":"checkmo","additional_data":{"note":"savePath sessionConfig in a value"}}}',
+  { method = "PUT" }), "the names in a value, not a key")
+clean(api("/rest/default/V1/guest-carts/abc/payment-information",
+  '{"email":"a@b.gr","paymentMethod":{"method":"checkmo"},"billingAddress":{"city":"Athens"}}'),
+  "a real checkout")
+clean(api("/catalog/product/save", PAY), "not a web API path")
+clean(api("/rest/default/V1/guest-carts/abc/order", PAY, { method = "GET" }), "REST GET")
+clean(api("/rest/default/V1/guest-carts/abc/order", PAY, { method = "PUT", unread = true }), "body unread")
+do
+  clean(api("/rest/default/V1/guest-carts/abc/order", PAY, { method = "PUT", deferred = true }),
+    "stage 2, burn-in first pass (body deferred)")
+  local second = api("/rest/default/V1/guest-carts/abc/order", PAY, { method = "PUT" }); second.burnin_pass = true
+  fires(second, "SAVE_PATH", "stage 2, burn-in second pass")
+end
+
 -- ── Must not fire ──────────────────────────────────────────────────────────
 clean(req(UP, multipart("photo.png", "\137PNG\r\n\26\n....IHDR")), "a plain image on the route")
 clean(req(UP, multipart("session-notes.txt", "x")), "a name that is not sess_")
