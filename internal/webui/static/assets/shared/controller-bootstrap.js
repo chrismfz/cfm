@@ -14,6 +14,7 @@
     '/cfm-admin',                    // Dashboard (global stats + global block/unblock)
     '/cfm-admin/health',             // Health history — box-wide metrics (admin-only endpoints)
     '/cfm-admin/alerts',             // Alert log — every detector event, all tenants (admin-only endpoints)
+    '/cfm-admin/audit',              // Persistence audit — every account's SSH keys and crontabs (admin-only endpoint)
     '/cfm-admin/firewall',           // Firewall topology + global block state
     '/cfm-admin/webdetector/bots',   // Web Bots — global UA emergency controls
     '/cfm-admin/webdetector/traffic', // Web Traffic — box-wide traffic mix + per-IP / UA actions

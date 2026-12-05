@@ -59,7 +59,10 @@ type auditPersistenceResponse struct {
 	// Changes, newest first.
 	Changes    []persistaudit.Change `json:"changes"`
 	UnreadDirs []string              `json:"unread_dirs"`
-	Errors     []string              `json:"errors"`
+	// MissingHomes are passwd homes that were not there at the scan (an
+	// unmounted /home2): their files keep their last-known content.
+	MissingHomes []string `json:"missing_homes"`
+	Errors       []string `json:"errors"`
 }
 
 var persistAuditCurrent = persistaudit.Current
@@ -102,6 +105,7 @@ func handleAuditPersistence(w http.ResponseWriter, r *http.Request) {
 		CronFiles:           []persistaudit.CronFile{},
 		Changes:             []persistaudit.Change{},
 		UnreadDirs:          []string{},
+		MissingHomes:        []string{},
 		Errors:              []string{},
 	}
 	if !v.LastAttempt.IsZero() {
@@ -122,6 +126,7 @@ func handleAuditPersistence(w http.ResponseWriter, r *http.Request) {
 		resp.AuthorizedKeysFiles = append(resp.AuthorizedKeysFiles, s.AuthorizedKeysFiles...)
 		resp.AuthorizedKeysFrom = s.AuthorizedKeysFrom
 		resp.UnreadDirs = append(resp.UnreadDirs, s.UnreadDirs...)
+		resp.MissingHomes = append(resp.MissingHomes, s.MissingHomes...)
 		resp.Errors = append(resp.Errors, s.Errors...)
 		for _, f := range s.SSHFiles {
 			if acct != "" && f.Account != acct && !slices.Contains(f.AlsoAccounts, acct) {

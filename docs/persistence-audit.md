@@ -86,7 +86,9 @@ change log. Both files are 0600 in a
 **An unknown never reads as a change.** A file that cannot be read (an I/O
 error, a FIFO in its place), a crontab directory that cannot be listed, or a
 home that is not there (an unmounted `/home2`, an NFS flap; listed in
-`missing_homes`) keeps its last-known content; when it reads again, nothing is reported unless
+`missing_homes`) keeps its last-known content (a system account's placeholder
+home, `/nonexistent`, `/dev/null` or `/var/empty`, is not a missing home:
+absent, it is neither read nor listed); when it reads again, nothing is reported unless
 the content really changed. A failed scan (no `/etc/passwd`) keeps the last
 snapshot and is reported as `last_error`.
 
@@ -117,6 +119,15 @@ cfm audit changes 100        # newest 100 changes
 cfm audit keys --flagged     # flagged keys only
 cfm audit cron --account bob # one account's crontab
 ```
+
+cfm-admin **Audit** (`/cfm-admin/audit/`, admin only; `assets/audit.js`,
+`audit-model.js`) shows it in three tabs: Changes, SSH keys, Crontabs. The
+worst-flagged rows come first; the account box asks the daemon for one
+account (a shared home's files included), the find box and "Flagged only"
+filter what is on screen, and a file whose keys were not read is a row that
+says so, never an empty list. Above the tabs it says first when the audit is
+off, failing, stale (older than three scans) or partial (a directory not
+listed, a home missing, sshd's setting not read).
 
 `GET /api/v1/audit/persistence` (admin only; `account=`, `changes=`) is the
 same data as JSON (`schema_version` `audit.persistence.v1`). Each change is
@@ -155,14 +166,12 @@ restart.
 
 ## Next slices
 
-1. cfm-admin "Audit" page (tabs, like Traffic and Protection) on this
-   endpoint.
-2. A change as a `detection_history` event and a notifier alert (flagged
+1. A change as a `detection_history` event and a notifier alert (flagged
    changes first), and the MCP tool.
-3. cfm-web: the fleet's changes and a fleet key index (the same key on many
+2. cfm-web: the fleet's changes and a fleet key index (the same key on many
    nodes).
-4. cfm-lsm record-only class on writes to the watched files: pid, exe,
+3. cfm-lsm record-only class on writes to the watched files: pid, exe,
    parent, the web-origin flag and the login session, so a change names its
    method and, through the session, the SSH client's IP.
-5. systemd timers and user units, the `cron.*` script dirs, then listening
+4. systemd timers and user units, the `cron.*` script dirs, then listening
    sockets of accounts.

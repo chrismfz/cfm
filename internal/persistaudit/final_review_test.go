@@ -177,3 +177,26 @@ func TestKeysFileSettingChangeIsNotRemovals(t *testing.T) {
 		t.Fatalf("%+v", ch)
 	}
 }
+
+// A system account's placeholder home (Debian's /nonexistent) is not a
+// missing home: listed, every such node would warn for ever.
+func TestPlaceholderHomeIsNotMissing(t *testing.T) {
+	if _, err := os.Stat("/nonexistent"); err == nil {
+		t.Skip("/nonexistent exists here")
+	}
+	f := newFixture(t, "bob")
+	f.write("passwd", readFile(t, filepath.Join(f.root, "passwd"))+"nobody:x:65534:65534::/nonexistent:/usr/sbin/nologin\nold:x:2000:2000::"+filepath.Join(f.root, "home2/old")+":/bin/bash\n", 0o644)
+	s := f.scan()
+	if len(s.MissingHomes) != 1 || !strings.HasSuffix(s.MissingHomes[0], "home2/old") {
+		t.Fatalf("missing homes: %v", s.MissingHomes)
+	}
+}
+
+func readFile(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
