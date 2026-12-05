@@ -113,7 +113,7 @@ enforced or not). That is why 10021, 10024, 10027 and 10030 run first in
 ## 2. Rules in code
 
 Every rule below ships at edge default **`block`** (Lua `CFG` and Go
-`DefaultMode` agree), except the logonly 10035, 10036, 10038 and 10039 (and the tags 10032 / 10033 / 10037 force to logonly, named in their rows). "Armed" = the `WAF_CVE` default applies (6 h nft ban +
+`DefaultMode` agree), except the logonly 10035, 10036 and 10038 (and the tags 10032 / 10033 / 10037 / 10039 force to logonly, named in their rows). "Armed" = the `WAF_CVE` default applies (6 h nft ban +
 `WAF/CVE-…` alert); "held" = `HoldAutoblock` (403 only).
 
 | Id | `CFG` name | CVE(s) in the reason | Product | Keyed on | Autoblock |
@@ -155,7 +155,7 @@ Every rule below ships at edge default **`block`** (Lua `CFG` and Go
 | 10036 | `rule_cve_sneeit_callback` | CVE-2025-6389 (`PAGINATION` only; `MEGA_MENU` carries none) | Sneeit Framework (WP) | `action=sneeit_articles_pagination` (`PAGINATION`) or `sneeit_compact_menu_mega_content` (`MEGA_MENU`) with a `callback` naming a dangerous PHP/WordPress function (query or body) | **logonly** (burn-in) |
 | 10037 | `rule_cve_joomla_api_public` | CVE-2023-23752 | Joomla! 4.0.0–4.2.7 (core) | a `public` query key (any value) on `/api/index.php/` (`INDEX`), or on a root `/api/v1/config/` / `/api/v1/users` path (`SEF`, logonly in code) | **held** (`RULE_10037 = 0`; block since 2026-12-04, `INDEX`) |
 | 10038 | `rule_cve_magento_cosmicsting` | CVE-2024-34102 ("CosmicSting") | Magento Open Source / Adobe Commerce 2.3.1–2.4.7 | on a web API call (REST by POST / PUT / PATCH, SOAP): a `sourceData` key in the JSON keys, XML names or query / form bracket keys, as Magento reads names (`SOURCE_DATA`); in a REST JSON / XML body, an XML entity declaration (`XML_ENTITY`) or an external DTD (`XML_DTD`); a REST body cut past `waf_body_max_len` on the guest-carts / carts/mine routes (`OVERSIZE`) | **logonly** (burn-in) |
-| 10039 | `rule_cve_magento_sessionreaper` | CVE-2025-54236 ("SessionReaper") | Magento Open Source / Adobe Commerce (2.3.7 and 2.4.x carry the code; Adobe's hotfix is 2.4.x only) | stage 1, the session file upload: on the customer address file upload route, a file part whose stored name starts `sess_` (`SESSION_FILE`), a file part holding a PHP object (`SESSION_OBJECT`), a multipart body cut past `waf_body_max_len` (`OVERSIZE`); on any other route a `sess_` file part holding an object (`OTHER_ROUTE`); stage 2, a `sessionConfig` name in a REST (write) / SOAP call's input (`SESSION_CONFIG`) | **logonly** (burn-in) |
+| 10039 | `rule_cve_magento_sessionreaper` | CVE-2025-54236 ("SessionReaper") | Magento Open Source / Adobe Commerce (2.3.7 and 2.4.x carry the code; Adobe's hotfix is 2.4.x only) | stage 1, the session file upload: on the customer address file upload route, a file part whose stored name starts `sess_` (`SESSION_FILE`), a file part holding a PHP object (`SESSION_OBJECT`), a multipart body cut past `waf_body_max_len` (`OVERSIZE`); on any other route a `sess_` file part holding an object (`OTHER_ROUTE`); stage 2, a `sessionConfig` name in a REST (write) / SOAP call's input (`SESSION_CONFIG`) | **block**, armed, for `SESSION_FILE` / `OTHER_ROUTE` (in `BURNIN_ENFORCE_IDS`); the other tags logonly in code |
 
 Lua tests: `scripts/tests/cfm_waf_cve_<slug>_test.lua` per product (plus
 `*_e2e_test.lua` for 10021/10022, 10024, 10027/10028, 10030). 10023 is
@@ -639,15 +639,17 @@ tested in the `php_upload_progress` files, 10029 in
   - Route: `/customer/address_file/upload` followed by the end or `/`,
     lowercased (Magento's ActionList looks controllers up lowercased); a
     store code or `/index.php` in front still matches.
-  - Burn-in and promotion: it runs before rule 329. While logonly, a plain
-    upload keeps 329's block as the headline and 10039 is listed with it
-    (`also_rule_ids`); once promoted, the CVE owns the headline. 329 is
+  - Modes (decided 2026-12-05, operator): `SESSION_FILE` and `OTHER_ROUTE`
+    block from the start, armed (`WAF_CVE`'s 6 h ban): a `sess_` file
+    upload has no legitimate use, and rule 329 is no cover, since it is
     skipped on any request with a `wordpress_logged_in_` cookie (a Magento
-    shop ignores it), so while 10039 is logonly a stage-1 upload carrying
-    that cookie goes through: promote at least `SESSION_FILE` /
-    `OTHER_ROUTE` after a short burn-in. A promotion to block must
-    add `"10039"` to `cfm.lua`'s `BURNIN_ENFORCE_IDS` in the same change,
-    for the same reason as 10038.
+    shop ignores it). `SESSION_OBJECT`, `OVERSIZE` and `SESSION_CONFIG` are
+    logonly in code whatever the mode (as 10037's `SEF`) until their
+    burn-in hits are read; a logonly tag is listed with 329's block
+    (`also_rule_ids`). 10039 is in `cfm.lua`'s `BURNIN_ENFORCE_IDS`: a
+    `?wc-ajax=` query argument (Magento ignores it) with a chunked or large
+    body puts the upload in the body burn-in, where an unlisted block is
+    only logged (`cfm_waf_cve_magento_sessionreaper_e2e_test.lua` pins it).
 
 ---
 

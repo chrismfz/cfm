@@ -389,10 +389,10 @@ var wafRuleIDs = []WAFRule{
 	// customer address file upload: a `sess_` file name (SESSION_FILE), a PHP
 	// object in a file part (SESSION_OBJECT), a cut body (OVERSIZE); a `sess_`
 	// file holding an object on any other route (OTHER_ROUTE); stage 2, a
-	// sessionConfig key in a web API call (SESSION_CONFIG). Logonly
-	// burn-in, before rule 329. A block promotion also adds it to
-	// BURNIN_ENFORCE_IDS.
-	{ID: 10039, Name: "rule_cve_magento_sessionreaper", ReasonFamily: "WAF_CVE", DefaultMode: "logonly"},
+	// sessionConfig key in a web API call (SESSION_CONFIG). Block (armed)
+	// for SESSION_FILE / OTHER_ROUTE only, in BURNIN_ENFORCE_IDS; the other
+	// tags are logonly in code whatever the mode. Runs before rule 329.
+	{ID: 10039, Name: "rule_cve_magento_sessionreaper", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
 }
 
 // wafRuleGroupNames maps the leading digit (id/100) to a human-readable label.

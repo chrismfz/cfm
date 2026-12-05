@@ -1737,10 +1737,15 @@ local BURNIN_SEV = { logonly = 1, challenge = 2, challenge_v2 = 3, block = 4 }
 -- path off the read list, chunked or large. 10031 / 10033 (CVE-2026-129289,
 -- a FastCGI request smuggled behind a multipart body PHP stops reading) are
 -- body shapes like 10021's, so a chunked or > 1 MB POST / carries them too.
+-- 10039 (CVE-2025-54236, Magento SessionReaper) blocks only a `sess_` file
+-- upload (SESSION_FILE / OTHER_ROUTE); its upload can come with a query
+-- argument that puts the body in burn-in (`?wc-ajax=`), and its other tags
+-- are logonly in code.
 -- check() runs the held ones (10028, 10034, 10031 / 10033) early in the
 -- burn-in second pass only.
 local BURNIN_ENFORCE_IDS = { ["10021"] = true, ["10024"] = true, ["10027"] = true, ["10028"] = true,
-                             ["10030"] = true, ["10031"] = true, ["10033"] = true, ["10034"] = true }
+                             ["10030"] = true, ["10031"] = true, ["10033"] = true, ["10034"] = true,
+                             ["10039"] = true }
 
 -- Set by a logonly WAF hit, which records and pushes it, then goes on through
 -- Steps 2b-4 like a clean request (it used to route to the origin there and

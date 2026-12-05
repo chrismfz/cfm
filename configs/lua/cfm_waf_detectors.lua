@@ -6559,11 +6559,12 @@ end
 --   OTHER_ROUTE     anywhere else: a file part named `sess_…` that holds a
 --                   PHP object (both, so a route we do not know is covered
 --                   without reading every upload's name alone).
--- Rule 329 already blocks the plain stage (1) (mars, inoxweb.gr, 2026-12-04:
--- WAF_RCE:PHP_OBJECT_INJECTION:PLAIN on /customer/address_file/upload); this
--- rule runs before it and adds the padding and filename cases. While 10039 is
--- logonly, 329's block stays the headline and 10039 is listed with it
--- (also_rule_ids); once promoted to block, the CVE owns the headline. The route is matched on the lowercased path: Magento's
+-- Rule 329 blocked the plain stage (1) once (mars, inoxweb.gr, 2026-12-04:
+-- WAF_RCE:PHP_OBJECT_INJECTION:PLAIN on /customer/address_file/upload), but
+-- it skips any request with a wordpress_logged_in_ cookie. This rule runs
+-- before it: SESSION_FILE / OTHER_ROUTE block (cfm_waf.lua), the other tags
+-- are logonly and listed with 329's block (also_rule_ids). The route is
+-- matched on the lowercased path: Magento's
 -- ActionList looks controllers up lowercased, and a store code or
 -- /index.php in front still routes.
 do
