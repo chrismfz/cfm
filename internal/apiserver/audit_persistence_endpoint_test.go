@@ -56,7 +56,7 @@ func TestAuditPersistenceEndpoint(t *testing.T) {
 					CronFiles: []persistaudit.CronFile{{Path: "/var/spool/cron/a", Account: "a", Entries: []persistaudit.CronEntry{{Line: "* * * * * true"}}}},
 				},
 				Changes: []persistaudit.Change{
-					{Account: "a", Fingerprint: "old"}, {Account: "b"}, {Account: "a", Fingerprint: "new"},
+					{Account: "a", Fingerprint: "old"}, {Account: "b"}, {Account: "a", Fingerprint: "new", Severity: "warning"},
 				},
 			}
 		}
@@ -70,7 +70,7 @@ func TestAuditPersistenceEndpoint(t *testing.T) {
 		snap := persistAuditCurrent().Snapshot
 		b = get(t, "/api/v1/audit/persistence?flagged=1")
 		if !b.Flagged || len(b.SSHFiles) != 1 || len(b.SSHFiles[0].Keys) != 1 || b.SSHFiles[0].Keys[0].Fingerprint != "SHA256:x" ||
-			len(b.CronFiles) != 0 || b.Summary.Keys != 3 || b.Summary.KeyFiles != 2 || b.Summary.Changes != 0 || len(b.Changes) != 0 {
+			len(b.CronFiles) != 0 || b.Summary.Keys != 3 || b.Summary.KeyFiles != 2 || b.Summary.Changes != 1 || b.Changes[0].Fingerprint != "new" {
 			t.Fatalf("flagged: %+v", b)
 		}
 		if len(snap.SSHFiles[0].Keys) != 2 {
@@ -80,6 +80,9 @@ func TestAuditPersistenceEndpoint(t *testing.T) {
 		if !b.InventoryOmitted || b.SSHFiles == nil || len(b.SSHFiles) != 0 || len(b.CronFiles) != 0 ||
 			b.Summary.KeyFiles != 2 || b.Summary.CronEntries != 1 || len(b.Changes) != 3 {
 			t.Fatalf("inventory=0: %+v", b)
+		}
+		if b = get(t, "/api/v1/audit/persistence?published=1"); b.Summary.Changes != 1 || b.Changes[0].Fingerprint != "new" || b.MissingAccountHomes == nil {
+			t.Fatalf("published: %+v", b)
 		}
 		if rr := doSystemStatusReq(h, http.MethodGet, "/api/v1/audit/persistence?flagged=yes", "admin-secret", false); rr.Code != http.StatusBadRequest {
 			t.Fatalf("flagged=yes: %d", rr.Code)

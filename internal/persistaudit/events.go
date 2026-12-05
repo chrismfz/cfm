@@ -142,9 +142,10 @@ func changeKey(c Change) string {
 	return c.Path
 }
 
-// selectEvents picks the changes one scan publishes, the worst first.
-// snap is the merged snapshot: it says which files are a uid 0 account's.
-func selectEvents(ch []Change, snap *Snapshot) []event {
+// markSeverity sets each change's Severity: what it is published as ("" for
+// not published). snap is the merged snapshot: it says which files a uid 0
+// account logs in with.
+func markSeverity(ch []Change, snap *Snapshot) {
 	var root map[string]bool
 	if snap != nil {
 		for _, f := range snap.SSHFiles {
@@ -156,9 +157,18 @@ func selectEvents(ch []Change, snap *Snapshot) []event {
 			}
 		}
 	}
+	for i := range ch {
+		ch[i].Severity = changeSeverity(ch[i], root)
+	}
+}
+
+// selectEvents picks the changes one scan publishes, the worst first (it
+// marks their severity first).
+func selectEvents(ch []Change, snap *Snapshot) []event {
+	markSeverity(ch, snap)
 	var out []event
 	for _, c := range ch {
-		sev := changeSeverity(c, root)
+		sev := c.Severity
 		if sev == "" {
 			continue
 		}

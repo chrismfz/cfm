@@ -74,3 +74,7 @@ func flagsLevel(flags []string) string {
 	}
 	return worst
 }
+
+// FlagLevel is the worst level among flags: "critical", "warning", "info"
+// or "" for none (an unknown flag weighs as a warning).
+func FlagLevel(flags []string) string { return flagsLevel(flags) }

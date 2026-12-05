@@ -67,7 +67,9 @@ type auditPersistenceResponse struct {
 	// MissingHomes are passwd homes that were not there at the scan (an
 	// unmounted /home2): their files keep their last-known content.
 	MissingHomes []string `json:"missing_homes"`
-	Errors       []string `json:"errors"`
+	// MissingAccountHomes: those of a login account (uid 0 or >= 500).
+	MissingAccountHomes []string `json:"missing_account_homes"`
+	Errors              []string `json:"errors"`
 }
 
 var persistAuditCurrent = persistaudit.Current
@@ -75,7 +77,9 @@ var persistAuditCurrent = persistaudit.Current
 // handleAuditPersistence serves the persistence audit. Query: account=<user>
 // keeps that account's files and changes; changes=<n> (default 200, max
 // 5000) bounds the change log returned; flagged=1 lists only flagged keys,
-// lines (a file's own flags flag each of them) and changes; inventory=0
+// lines (a file's own flags flag each of them) and changes (a change with a
+// published severity counts: a key added for root); published=1 lists only
+// the changes published as events (whats_wrong reads these); inventory=0
 // leaves ssh_files and cron_files out (the summary still counts them). The
 // MCP persistence_audit tool reads it.
 func handleAuditPersistence(w http.ResponseWriter, r *http.Request) {
@@ -99,8 +103,9 @@ func handleAuditPersistence(w http.ResponseWriter, r *http.Request) {
 	acct := strings.TrimSpace(r.URL.Query().Get("account"))
 	flagged, ok1 := auditBoolParam(r, "flagged", false)
 	inventory, ok2 := auditBoolParam(r, "inventory", true)
-	if !ok1 || !ok2 {
-		http.Error(w, `{"error":"flagged and inventory take 0 or 1"}`, http.StatusBadRequest)
+	published, ok3 := auditBoolParam(r, "published", false)
+	if !ok1 || !ok2 || !ok3 {
+		http.Error(w, `{"error":"flagged, published and inventory take 0 or 1"}`, http.StatusBadRequest)
 		return
 	}
 
@@ -122,6 +127,7 @@ func handleAuditPersistence(w http.ResponseWriter, r *http.Request) {
 		Changes:             []persistaudit.Change{},
 		UnreadDirs:          []string{},
 		MissingHomes:        []string{},
+		MissingAccountHomes: []string{},
 		Errors:              []string{},
 	}
 	if !v.LastAttempt.IsZero() {
@@ -143,6 +149,7 @@ func handleAuditPersistence(w http.ResponseWriter, r *http.Request) {
 		resp.AuthorizedKeysFrom = s.AuthorizedKeysFrom
 		resp.UnreadDirs = append(resp.UnreadDirs, s.UnreadDirs...)
 		resp.MissingHomes = append(resp.MissingHomes, s.MissingHomes...)
+		resp.MissingAccountHomes = append(resp.MissingAccountHomes, s.MissingAccountHomes...)
 		resp.Errors = append(resp.Errors, s.Errors...)
 		for _, f := range s.SSHFiles {
 			if acct != "" && f.Account != acct && !slices.Contains(f.AlsoAccounts, acct) {
@@ -196,7 +203,10 @@ func handleAuditPersistence(w http.ResponseWriter, r *http.Request) {
 		if acct != "" && c.Account != acct && !ownPaths[c.Path] {
 			continue
 		}
-		if flagged && len(c.Flags) == 0 {
+		if flagged && len(c.Flags) == 0 && c.Severity == "" {
+			continue
+		}
+		if published && c.Severity == "" {
 			continue
 		}
 		resp.Summary.Changes++

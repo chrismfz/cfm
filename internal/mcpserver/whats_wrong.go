@@ -85,21 +85,22 @@ const (
 
 // categoryOrder gives a stable secondary sort within a severity tier.
 var categoryOrder = map[string]int{
-	"edge":       0,
-	"hardware":   1,
-	"service":    2,
-	"process":    3,
-	"disk":       4,
-	"memory":     5,
-	"load":       6,
-	"network":    7,
-	"firewall":   8,
-	"mysql":      9,
-	"mail_queue": 10,
-	"mail":       11,
-	"panel":      12,
-	"abuse":      13,
-	"health":     14,
+	"edge":        0,
+	"hardware":    1,
+	"service":     2,
+	"process":     3,
+	"disk":        4,
+	"memory":      5,
+	"load":        6,
+	"network":     7,
+	"firewall":    8,
+	"mysql":       9,
+	"mail_queue":  10,
+	"mail":        11,
+	"panel":       12,
+	"abuse":       13,
+	"health":      14,
+	"persistence": 15,
 }
 
 // finding is one ranked triage item.
@@ -125,7 +126,7 @@ func registerWhatsWrong(srv *mcp.Server, d Deps) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Annotations: readOnly,
 		Name:        "whats_wrong",
-		Description: "Triage in one call: pulls host health, memory ECC/hardware errors, process-health anomalies, systemd services, netfilter priority diagnostics, MySQL saturation, mail/runtime anomalies, API abuse, panel burn-in, and the edge→origin hop and the edge's front (edge_health: origin premature-closes/gateway 5xx, cross-SNI 421 reuse, origin-keepalive degradation, a CDN caching CFM's challenge) together, then returns a SEVERITY-RANKED list of concrete problems with the drill-down tool. Catches the class where the edge and every daemon are 'up' but the ORIGIN is dropping requests — 502s no host metric shows. Deliberately conservative: it flags equal-priority netfilter ambiguity and CFM runtime/config priority drift, but not intentional ordered Imunify/CFM overlap or routine WAF/firewall activity. `status:\"ok\"` means no problems among readable signals; `sources` shows unavailable/degraded/error inputs.",
+		Description: "Triage in one call: pulls host health, memory ECC/hardware errors, process-health anomalies, systemd services, netfilter priority diagnostics, MySQL saturation, mail/runtime anomalies, API abuse, panel burn-in, the persistence audit (an SSH key or cron line planted or changed with a flag, or a key added for root, in the last 24 h; an audit failing, stuck or partial), and the edge→origin hop and the edge's front (edge_health: origin premature-closes/gateway 5xx, cross-SNI 421 reuse, origin-keepalive degradation, a CDN caching CFM's challenge) together, then returns a SEVERITY-RANKED list of concrete problems with the drill-down tool. Catches the class where the edge and every daemon are 'up' but the ORIGIN is dropping requests — 502s no host metric shows. Deliberately conservative: it flags equal-priority netfilter ambiguity and CFM runtime/config priority drift, but not intentional ordered Imunify/CFM overlap or routine WAF/firewall activity. `status:\"ok\"` means no problems among readable signals; `sources` shows unavailable/degraded/error inputs.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, any, error) {
 		secs := []struct {
 			key, path string
@@ -142,6 +143,7 @@ func registerWhatsWrong(srv *mcp.Server, d Deps) {
 			{"mail_runtime", "/api/v1/mail/runtime", nil},
 			{"panel_burnin", "/api/v1/system/waf-fp-hunt", nil},
 			{"edge_health", "/api/v1/system/edge-health", nil},
+			{"persistence", "/api/v1/audit/persistence", persistenceSectionQuery()},
 		}
 		bodies := make(map[string]json.RawMessage, len(secs))
 		var mu sync.Mutex
@@ -252,6 +254,9 @@ func evaluateWhatsWrong(sections map[string]json.RawMessage) whatsWrongResult {
 	}
 	if body, ok := sections["panel_burnin"]; ok && usable("panel_burnin", body) {
 		fs = append(fs, evalPanelBurnIn(body)...)
+	}
+	if body, ok := sections["persistence"]; ok && usable("persistence", body) {
+		fs = append(fs, evalPersistence(body, sources)...)
 	}
 	// Edge→origin hop. Gated on the health snapshot resolving a KNOWN edge
 	// engine (the same edgeEngineUnits predicate evalServices uses): on a node
