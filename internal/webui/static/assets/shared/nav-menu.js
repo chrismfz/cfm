@@ -23,6 +23,7 @@ export const MENU_GROUPS = [
     { label: "Dashboard", href: "/cfm-admin/", icon: "gauge" },
     { label: "Health", href: "/cfm-admin/health/", icon: "pulse" },
     { label: "Alerts", href: "/cfm-admin/alerts/", icon: "bell" },
+    { label: "Audit", href: "/cfm-admin/audit/", icon: "audit", aka: ["SSH keys", "Crontabs", "Persistence audit"] },
   ]},
   { title: "Web", items: [
     { label: "Traffic", href: "/cfm-admin/webdetector/traffic/", icon: "bot" },

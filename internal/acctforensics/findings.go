@@ -8,15 +8,12 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
-	"regexp"
 	"strings"
+
+	"cfm/internal/cronrisk"
 )
 
 var defaultCronDirs = []string{"/var/spool/cron", "/var/spool/cron/crontabs"}
-
-// cronSuspiciousRe: a cron line fetching and running code, or running from a
-// world-writable place, is the usual persistence of a hacked account.
-var cronSuspiciousRe = regexp.MustCompile(`(?i)((curl|wget|fetch)\b[^|;]*\|\s*(ba)?sh|base64\s+(-d|--decode)|/dev/shm/|/tmp/|/var/tmp/|perl\s+-e|python[0-9.]*\s+-c|php\s+-r|\beval\b|nohup\b)`)
 
 func (s *Scanner) readCrontab(name string, rep *Report) *Crontab {
 	dirs := s.CronDirs
@@ -42,7 +39,7 @@ func (s *Scanner) readCrontab(name string, rep *Report) *Crontab {
 			if len(c.Lines) < listCap {
 				c.Lines = append(c.Lines, ln)
 			}
-			if cronSuspiciousRe.MatchString(ln) && len(c.Suspicious) < listCap {
+			if cronrisk.Suspicious(ln) && len(c.Suspicious) < listCap {
 				c.Suspicious = append(c.Suspicious, ln)
 			}
 		}
