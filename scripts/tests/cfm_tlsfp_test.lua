@@ -237,6 +237,73 @@ vars.remote_addr = "2001:db8::7"
 vars.realip_remote_addr = "2a06:98c0::1"
 check(fp.value() == nil, "IPv6 trusted proxy: no fingerprint")
 
+-- 10. JA4 (cfm_ja4, SHADOW) rides as fields 8 and 9, and only when known.
+local J4 = "t13d1514h2_8daaf6152771_bc9a4605e104"
+local J4R = "t13d1515h2_8daaf6152771_0ece2fe8a3fb"
+local ja4_stub = { lookup = function() return J4R, J4 end }
+package.loaded.cfm_ja4 = ja4_stub
+reset()
+vars.ssl_protocol = "TLSv1.3"
+vars.ssl_alpn_protocol = "h2"
+vars.ssl_session_reused = "r"
+check(fp.value() == "1|TLSv1.3|||h2||r|" .. J4R .. "|" .. J4,
+  "appends ja4 and ja4n as fields 8 and 9")
+
+-- 10b. the oversized hello of 7d still keeps every field, the JA4 pair included
+reset()
+vars.ssl_protocol = "TLSv1.3"
+vars.ssl_ciphers = table.concat(many_c, ":")
+vars.ssl_curves = table.concat(many_g, ":")
+vars.ssl_alpn_protocol = "h2"
+vars.server_protocol = "HTTP/2.0"
+vars.ssl_session_reused = "r"
+local big4 = fp.value()
+check(#big4 <= 2048, "oversized with JA4: within the total bound: " .. #big4)
+-- fields 1-7 (and so the id and the fppolicy key) are the same with or
+-- without a JA4: the JA4 is never budgeted against them
+package.loaded.cfm_ja4 = nil
+local big0 = fp.value()
+package.loaded.cfm_ja4 = ja4_stub
+check(big4 == big0 or big4:sub(1, #big0 + 1) == big0 .. "|",
+  "oversized: fields 1-7 do not move when a JA4 is present")
+package.loaded["cjson.safe"] = package.loaded["cjson.safe"] or { encode = tostring, decode = function() return nil end }
+local fpp = require "cfm_fppolicy"
+check(fpp.key_input(big4) == fpp.key_input(big0), "oversized: the fppolicy key is the same with and without a JA4")
+check(big4 == big0, "oversized: a JA4 that does not fit is dropped, not squeezed in")
+
+-- 10b'. a normal hello keeps its JA4 and the same fields 1-7
+reset()
+vars.ssl_protocol = "TLSv1.3"
+vars.ssl_ciphers = "TLS_AES_128_GCM_SHA256"
+local with = fp.value()
+package.loaded.cfm_ja4 = nil
+local without = fp.value()
+package.loaded.cfm_ja4 = ja4_stub
+check(with == without .. "|" .. J4R .. "|" .. J4, "normal: the pair is appended to the unchanged tuple")
+
+-- 10c. a lookup that raises, or returns nothing, leaves the tuple as before JA4
+ja4_stub.lookup = function() error("boom") end
+reset()
+vars.ssl_protocol = "TLSv1.3"
+check(fp.value() == "1|TLSv1.3|||||", "a raising lookup degrades to the seven-field tuple")
+ja4_stub.lookup = function() return nil end
+check(fp.value() == "1|TLSv1.3|||||", "no JA4: the seven-field tuple, byte for byte")
+
+-- 10d. a value with a separator or a line break can never split the tuple
+ja4_stub.lookup = function() return "a|b\r\nc", "d" end
+local v4 = fp.value()
+check(v4 ~= nil and v4:find("[\r\n]") == nil, "no CR/LF from a JA4 value")
+check(select(2, v4:gsub("|", "")) == 8, "no extra separator from a JA4 value: " .. v4)
+
+-- 10e. a trusted proxy's connection never gets a JA4 either
+ja4_stub.lookup = function() return J4R, J4 end
+reset()
+vars.ssl_protocol = "TLSv1.3"
+vars.remote_addr = "203.0.113.7"
+vars.realip_remote_addr = "172.70.1.1"
+check(fp.value() == nil, "proxied: no fingerprint, no JA4")
+package.loaded.cfm_ja4 = nil
+
 if failures > 0 then
   print(failures .. " check(s) failed")
   os.exit(1)

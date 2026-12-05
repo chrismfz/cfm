@@ -152,6 +152,11 @@ func init() {
 
 		src := core.NewFileTailer(cfg.LogPath)
 		d.SetSource(src)
+		if cfg.LogPath == "auto" {
+			noteResolvedSource(section, resolvedSource{Kind: srcKindNone, Note: "no MySQL error log found (LOG_PATH = auto); set LOG_PATH"})
+		} else {
+			noteResolvedSource(section, resolvedSource{Kind: srcKindFile, Target: cfg.LogPath})
+		}
 
 		if mysqlState != nil {
 			// key := core.FileStateKey(section, cfg.LogPath)

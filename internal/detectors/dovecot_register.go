@@ -96,6 +96,7 @@ func init() {
 		// Resolution + provisional policy live in planDovecotSource
 		// (source_report.go), shared with the dry-run source report.
 		plan := planDovecotSource(section, kv, registrationProbes())
+		noteSourcePlan(section, plan)
 		notePlanBootRace(plan) // provisional + docker present (mailcow not up yet) → boot-race retry
 		res := plan.res
 		if plan.note != "" {

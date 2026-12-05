@@ -55,8 +55,13 @@
 --   11   ua      ngx.var.http_user_agent  string (tabs/newlines stripped)
 --   12   up      ngx.var.cfm_upstream     where cfm.lua / the conf routed the
 --                                         request: "cfm_apache*" = the site's
---                                         origin, "cfm_challenge" = CFM's own
---                                         challenge server, "-" when unset.
+--                                         origin, "cfm_challenge" = a request
+--                                         sent to CFM's challenge server,
+--                                         "cfm_own" = the challenge page and
+--                                         the verify themselves (web confs,
+--                                         since 2026-12-04; before, they kept
+--                                         the server's "cfm_apache"), "-"
+--                                         when unset.
 --                                         Added 2026-10-08 after ua;
 --                                         the daemon reads 12, 13 or 14 (an edge
 --                                         still on the old module sends 12). An

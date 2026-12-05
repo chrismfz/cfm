@@ -252,9 +252,9 @@ func TestSignalSuffix(t *testing.T) {
 	// alone. Every counter is a REPORTED zero, which must be visible as such.
 	quiet := ChallengeSolve{sig: (&humanitySignals{
 		PTR: iptr(0), TCH: iptr(0), KEY: iptr(0), MV: fptr(0),
-		HC: iptr(8), DPR: fptr(1.5), RAF: fptr(16.666666666666668),
+		HC: iptr(8), DPR: fptr(1.5),
 	}).sigFields()}
-	const want = " sig=ptr:0,tch:0,key:0,mv:0,hc:8,dpr:1.5,raf:16.7"
+	const want = " sig=ptr:0,tch:0,key:0,mv:0,hc:8,dpr:1.5"
 	if got := quiet.SignalSuffix(); got != want {
 		t.Fatalf("quiet-browser solve:\n got %q\nwant %q", got, want)
 	}
@@ -303,9 +303,9 @@ func TestSignalSuffixNeverFakesAZero(t *testing.T) {
 	// The guarantee rests on sanitize: a positive too small for any device to
 	// report is dropped to absent rather than rendered, so the fallback
 	// precision can always express what survives.
-	tiny := parseHumanityBody([]byte(`{"v":1,"mv":1e-12,"raf":1e-12}`))
-	if tiny == nil || tiny.MV != nil || tiny.RAF != nil {
-		t.Errorf("sub-resolution positives must be dropped, got mv=%v raf=%v", tiny.MV, tiny.RAF)
+	tiny := parseHumanityBody([]byte(`{"v":1,"mv":1e-12,"dpr":1e-12}`))
+	if tiny == nil || tiny.MV != nil || tiny.DPR != nil {
+		t.Errorf("sub-resolution positives must be dropped, got mv=%v dpr=%v", tiny.MV, tiny.DPR)
 	}
 }
 
@@ -338,8 +338,10 @@ func TestSanitizeDropsOnlyNonReadings(t *testing.T) {
 		t.Fatal("a well-formed body must parse")
 	}
 	// Not readings: a negative count/magnitude and an absurd magnitude.
-	if sig.PTR != nil || sig.TCH != nil || sig.MV != nil || sig.RAF != nil {
-		t.Errorf("non-readings survived: ptr=%v tch=%v mv=%v raf=%v", sig.PTR, sig.TCH, sig.MV, sig.RAF)
+	// (raf, retired 2026-12-04, is an unknown key an older page may still
+	// send: ignored, never rendered.)
+	if sig.PTR != nil || sig.TCH != nil || sig.MV != nil {
+		t.Errorf("non-readings survived: ptr=%v tch=%v mv=%v", sig.PTR, sig.TCH, sig.MV)
 	}
 	// Readings — including hc:0 and dpr:0, which are exactly the
 	// headless/embedded-WebView evidence this corpus is being built to
@@ -353,13 +355,14 @@ func TestSanitizeDropsOnlyNonReadings(t *testing.T) {
 // Regression anchor for the review finding this replaced: an earlier version
 // required hc >= 1 and dpr >= 0.001, so a client reporting hc:0/dpr:0 — the
 // strongest environment tell in the payload — was silently converted into
-// "the browser did not report it".
+// "the browser did not report it". The body still carries an older page's
+// raf, which is retired (2026-12-04) and never rendered.
 func TestSanitizeKeepsReportedZeros(t *testing.T) {
 	sig := parseHumanityBody([]byte(`{"v":1,"ptr":0,"tch":0,"key":0,"mv":0,"hc":0,"dm":0,"dpr":0,"raf":0}`))
 	if sig == nil {
 		t.Fatal("a well-formed body must parse")
 	}
-	const want = " sig=ptr:0,tch:0,key:0,mv:0,hc:0,dm:0,dpr:0,raf:0"
+	const want = " sig=ptr:0,tch:0,key:0,mv:0,hc:0,dm:0,dpr:0"
 	if got := (ChallengeSolve{sig: sig.sigFields()}).SignalSuffix(); got != want {
 		t.Fatalf("every reported zero must survive:\n got %q\nwant %q", got, want)
 	}

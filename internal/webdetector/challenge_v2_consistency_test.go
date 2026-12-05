@@ -156,7 +156,9 @@ func TestSanitizeConsistency(t *testing.T) {
 }
 
 // The readings render in their fixed order, each only when known, after the
-// corpus readings, and decide nothing.
+// corpus readings, and decide nothing. The body still carries cvw, as an
+// older page sends it: the retired reading (2026-12-04) parses and is
+// dropped, and scr_shape is never rendered.
 func TestConsistencySuffix(t *testing.T) {
 	sig := parseHumanityBody([]byte(`{"v":1,"wd":false,"ptr":0,"tch":0,"key":0,"ow":1936,"oh":1056,"tz":"America/New_York","lng":"en-US","uab":140,"sw":1920,"sh":1080,"saw":1920,"sah":1040,"cvh":"0a1b2c3d","cvw":213.5,"fnt":48}`))
 	resetCorpusTrackersForTest()
@@ -170,7 +172,7 @@ func TestConsistencySuffix(t *testing.T) {
 	h.Set("Accept-Language", "es-CO,es;q=0.9")
 	s.setRequestHints(h)
 	s.observeConsistency(sig, time.Now())
-	want := " ua_ch=mismatch:140 tz=America/New_York tz_cc=mismatch lang=en-US lang_hdr=mismatch scr=1920x1080,1920x1040,1936x1056 scr_shape=normal cvh=0a1b2c3d cv_nets=1 cvw=213.5 fnt=dejavu+roboto fnt_os=mismatch"
+	want := " ua_ch=mismatch:140 tz=America/New_York tz_cc=mismatch lang=en-US lang_hdr=mismatch scr=1920x1080,1920x1040,1936x1056 cvh=0a1b2c3d cv_nets=1 fnt=dejavu+roboto fnt_os=mismatch"
 	if got := s.ConsistencySuffix(); got != want {
 		t.Fatalf("suffix:\n got %q\nwant %q", got, want)
 	}
@@ -280,8 +282,7 @@ window.screen = { width: 1e21, height: 1080, availWidth: 1920, availHeight: -1 }
 	t.Run("the page's bounds are the daemon's", func(t *testing.T) {
 		page := challengeHTML()
 		if !strings.Contains(page, fmt.Sprintf("bv < %d", chromeMaxMajor)) ||
-			!strings.Contains(page, fmt.Sprintf("v <= %d", scrMax)) ||
-			!strings.Contains(page, fmt.Sprintf("cvw <= %d", scrMax)) {
+			!strings.Contains(page, fmt.Sprintf("v <= %d", scrMax)) {
 			t.Fatal("the page's uab / screen bounds drifted from chromeMaxMajor / scrMax")
 		}
 	})
@@ -298,8 +299,12 @@ document.createElement = function () {
   return { getContext: function (k) { return k === '2d' ? ctx2d : null; }, toDataURL: function () { return 'data:image/png;base64,AAAA'; } };
 };
 `)
-		if m["cvw"] != 213.47265625 || m["fnt"] != float64(1<<0|1<<4) {
+		if m["fnt"] != float64(1<<0|1<<4) {
 			t.Fatalf("readings: %v", m)
+		}
+		// cvw (a text width) is retired (2026-12-04): the page no longer sends it.
+		if _, ok := m["cvw"]; ok {
+			t.Fatalf("retired cvw sent: %v", m)
 		}
 		h, _ := m["cvh"].(string)
 		if !validCVH(h) {
@@ -317,11 +322,8 @@ navigator.languages = ['el-GR'];
 var ctx2d = { fillRect: function () {}, fillText: function () {}, measureText: function () { return { width: 200 }; } };
 document.createElement = function () { return { getContext: function (k) { return k === '2d' ? ctx2d : null; }, toDataURL: function () { throw new Error('tainted'); } }; };
 `)
-		// cvw is read before toDataURL, so it is kept; cvh and fnt are lost.
-		if m["cvw"] != float64(200) {
-			t.Fatalf("cvw: %v", m)
-		}
-		for _, k := range []string{"cvh", "fnt"} {
+		// cvh and fnt are lost (cvw is retired and never sent).
+		for _, k := range []string{"cvh", "fnt", "cvw"} {
 			if _, ok := m[k]; ok {
 				t.Fatalf("%s sent: %v", k, m)
 			}
@@ -426,30 +428,6 @@ func TestVerify_ConsistencyReadingsFromTheRequest(t *testing.T) {
 	}
 }
 
-func TestScrShape(t *testing.T) {
-	i := func(n int) *int { return &n }
-	desk := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
-	phone := "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36"
-	cases := []struct {
-		name, ua string
-		sig      *humanitySignals
-		want     string
-	}{
-		{"a taskbar, a maximized window", desk, &humanitySignals{SW: i(1920), SH: i(1080), SAW: i(1920), SAH: i(1040), OW: i(1936), OH: i(1056)}, "normal"},
-		{"no taskbar", desk, &humanitySignals{SW: i(1920), SH: i(1080), SAW: i(1920), SAH: i(1080), OW: i(1280), OH: i(800)}, "avail_eq"},
-		{"window is the screen", desk, &humanitySignals{SW: i(1920), SH: i(1080), SAW: i(1920), SAH: i(1040), OW: i(1920), OH: i(1080)}, "win_eq"},
-		{"both (headless)", desk, &humanitySignals{SW: i(800), SH: i(600), SAW: i(800), SAH: i(600), OW: i(800), OH: i(600)}, "avail_eq,win_eq"},
-		{"a phone: no shape", phone, &humanitySignals{SW: i(360), SH: i(800), SAW: i(360), SAH: i(800)}, ""},
-		{"no screen size", desk, &humanitySignals{OW: i(800), OH: i(600)}, ""},
-		{"no avail or window: normal", desk, &humanitySignals{SW: i(1920), SH: i(1080)}, "normal"},
-	}
-	for _, c := range cases {
-		if got := scrShape(c.ua, c.sig); got != c.want {
-			t.Errorf("%s: %q, want %q", c.name, got, c.want)
-		}
-	}
-}
-
 func TestFontReadings(t *testing.T) {
 	win := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
 	mac := "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
@@ -481,7 +459,7 @@ func TestFontReadings(t *testing.T) {
 
 func TestCanvasReadingsSanitizeAndRender(t *testing.T) {
 	bad := parseHumanityBody([]byte(`{"v":1,"cvh":"ABCDEF12","cvw":-3,"fnt":64}`))
-	if bad.CVH != "" || bad.CVW != nil || bad.FNT != nil {
+	if bad.CVH != "" || bad.FNT != nil {
 		t.Fatalf("not dropped: %+v", bad)
 	}
 	if b := parseHumanityBody([]byte(`{"v":1,"cvh":"abc"}`)); b.CVH != "" {
@@ -500,7 +478,7 @@ func TestCanvasReadingsSanitizeAndRender(t *testing.T) {
 		}
 		last = s
 	}
-	want := " cvh=0a1b2c3d cv_nets=3 cvw=213.47 fnt=dejavu+roboto fnt_os=mismatch"
+	want := " cvh=0a1b2c3d cv_nets=3 fnt=dejavu+roboto fnt_os=mismatch"
 	if got := last.ConsistencySuffix(); got != want {
 		t.Fatalf("suffix:\n got %q\nwant %q", got, want)
 	}

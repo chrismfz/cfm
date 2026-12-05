@@ -42,7 +42,7 @@ const (
 
 // shadowAddMembers is THE package: name (the hs_add_by spelling), weight and
 // the reading that fires it, in render order. A member reads only fields
-// observeConsistency / observePixelVoicesPow filled, so it runs after them.
+// observeConsistency / observePixelVoices filled, so it runs after them.
 // The shadow-score members that read a population rather than a client,
 // named once: hsAddCounts (Signal L) skips the first, the would_ask hs_add
 // member (wouldAskHSAdd) the first always and both on a phone or tablet
@@ -166,7 +166,8 @@ func (s *ChallengeSolve) observeShadowScore(sig *humanitySignals, passed bool) {
 }
 
 // ShadowScoreSuffix renders " hs_add=N hs_add_by=… would_confirm=hw
-// would_ask=… ask_ctx=…", each when set; "" for an unscored solve.
+// would_ask=… ask_ctx=… would_ask_weak=…", each when set; "" for an
+// unscored solve.
 func (s ChallengeSolve) ShadowScoreSuffix() string {
 	if !s.HumanityScored {
 		return ""
@@ -186,6 +187,9 @@ func (s ChallengeSolve) ShadowScoreSuffix() string {
 	}
 	if s.AskCtx != "" {
 		out += " ask_ctx=" + s.AskCtx
+	}
+	if s.WouldAskWeak != "" {
+		out += " would_ask_weak=" + s.WouldAskWeak
 	}
 	return out
 }

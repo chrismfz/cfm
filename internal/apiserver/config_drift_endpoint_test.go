@@ -1,12 +1,15 @@
 package apiserver
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"cfm/internal/detconf"
+	"cfm/internal/svcstat"
 )
 
 // missing_sections/missing_keys must consult the MERGED view: a feature the
@@ -74,5 +77,100 @@ func TestDiffDetectorsConfigIgnoresOptionalCFMEndpointsFamily(t *testing.T) {
 	}
 	if !reflect.DeepEqual(rep.ExtraSections, []string{"operator_extra"}) {
 		t.Fatalf("ExtraSections=%v, want operator_extra only", rep.ExtraSections)
+	}
+}
+
+// cfmConfKeySame says "nothing changes" only when adding the stock line leaves
+// the config the daemon runs as it is: titan's 2026-12-04 report listed 44
+// cfm.conf keys as missing features, and all but the OUTBOUND exemptions were
+// either in cfm.api.conf or already running at the stock value.
+func TestCfmConfKeySame(t *testing.T) {
+	live := "LOG_FILE = /var/log/cfm/cfm.log\nOUTBOUND_ENABLED = 0\n"
+	same := cfmConfKeySame(live)
+	cases := []struct {
+		key, raw string
+		want     bool
+	}{
+		{"MCP", "on", true}, // unset = on
+		{"WAF_LOG_FILE", "/var/log/cfm/cfm.waf.log", true}, // derived from LOG_FILE
+		{"CHALLENGES_LOG_FILE", "/var/log/cfm/cfm.challenges.log", true},
+		{"DEBUG_CAPTURE_ENABLED", "1", true},
+		{"THROTTLE_GOODBOT_EXEMPT", `"1"`, true},
+		{"MCP", "off", false},
+		{"WAF_LOG_FILE", "/srv/waf.log", false},
+		{"OUTBOUND_ALLOW_USERS", "mailman,exim,cfm", false},
+	}
+	for _, c := range cases {
+		got, err := same(c.key, c.raw)
+		if err != nil || got != c.want {
+			t.Errorf("%s = %s: got (%v, %v), want %v", c.key, c.raw, got, err, c.want)
+		}
+	}
+
+	// A different LOG_FILE moves the derived path: the stock line then differs.
+	moved := cfmConfKeySame("LOG_FILE = /srv/cfm.log\n")
+	if got, _ := moved("WAF_LOG_FILE", "/var/log/cfm/cfm.waf.log"); got {
+		t.Error("WAF_LOG_FILE at the stock path reads unchanged although LOG_FILE moves it")
+	}
+}
+
+func TestSectionsForAbsentServices(t *testing.T) {
+	origSvc, origPlan := driftSvcStatus, detectorWouldDisable
+	t.Cleanup(func() { driftSvcStatus, detectorWouldDisable = origSvc, origPlan })
+	calls := 0
+	driftSvcStatus = func(_ context.Context, units []string) ([]svcstat.Service, error) {
+		calls++
+		out := make([]svcstat.Service, 0, len(units))
+		for _, u := range units {
+			load := "not-found"
+			if u == "mysqld" {
+				load = "loaded"
+			}
+			out = append(out, svcstat.Service{Unit: u + ".service", Load: load})
+		}
+		return out, nil
+	}
+	// The planners answer for their types: exim4 / a docker postfix count as
+	// present exactly as they do for the detector.
+	var asked []string
+	detectorWouldDisable = func(sections []string, kvs []map[string]string) []DetectorPlanVerdict {
+		asked = sections
+		out := make([]DetectorPlanVerdict, len(sections))
+		for i, sec := range sections {
+			switch sec {
+			case "exim_relays":
+				out[i] = DetectorPlanVerdict{Planned: true, Disable: true, Why: "exim not present"}
+			case "postfix_relays", "dovecot_auth":
+				out[i] = DetectorPlanVerdict{Planned: true}
+			}
+		}
+		return out
+	}
+	got := sectionsForAbsentServices(context.Background(),
+		[]string{"exim_relays", "postfix_relays", "dovecot_auth", "mysql", "ftpd", "proxmox_auth", "waf_security"})
+	want := map[string]string{"exim_relays": "exim not present", "ftpd": "vsftpd", "proxmox_auth": "pvedaemon"}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v, want exactly %v", got, want)
+	}
+	for _, a := range got {
+		if w, ok := want[a.Section]; !ok || !strings.Contains(a.Why, w) {
+			t.Errorf("%s: why %q, want it to mention %q", a.Section, a.Why, w)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("systemctl asked %d times, want one call for every section", calls)
+	}
+	if len(asked) != 7 {
+		t.Errorf("planner asked %v, want every missing section", asked)
+	}
+
+	// An unread LoadState, or a unit systemctl reported under another name,
+	// is not "absent".
+	detectorWouldDisable = nil
+	driftSvcStatus = func(_ context.Context, units []string) ([]svcstat.Service, error) {
+		return []svcstat.Service{{Unit: "postfix.service"}, {Unit: "mariadb.service", Load: "loaded"}}, nil
+	}
+	if got := sectionsForAbsentServices(context.Background(), []string{"postfix_queues", "mysql"}); len(got) != 0 {
+		t.Fatalf("unknown load state marked absent: %+v", got)
 	}
 }

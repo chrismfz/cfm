@@ -42,3 +42,30 @@ func TestChallengeSolvedLine_CarriesConfirm(t *testing.T) {
 		t.Fatalf("confirm missing from the solve line: %q", line)
 	}
 }
+
+// The real JA4 (SHADOW, N6) follows ref= on both solved-line writers, before
+// the legacy tail; ja4n only when it differs (a resumed connection); nothing
+// at all when the edge sent none.
+func TestChallengeSolvedLine_JA4AfterRef(t *testing.T) {
+	s := webdet.ChallengeSolve{
+		IP: "203.0.113.42", Host: "shop.example.com", URI: "/", UA: "Mozilla/5.0",
+		Country: "Greece", CountryISO: "GR", ASN: 6799, ASNName: "OTEnet S.A.",
+		Ref: "AbCd1234",
+		JA4: "t13d1515h2_8daaf6152771_0ece2fe8a3fb", JA4N: "t13d1514h2_8daaf6152771_bc9a4605e104",
+	}
+	const want = ` ref=AbCd1234 ja4=t13d1515h2_8daaf6152771_0ece2fe8a3fb ja4n=t13d1514h2_8daaf6152771_bc9a4605e104`
+	if line := challengeSolvedLine(s, "", 0); !strings.HasSuffix(line, want+" - (AS6799 OTEnet S.A., Greece)") {
+		t.Fatalf("hook line:\n got %q\nwant %q before the legacy tail", line, want)
+	}
+	if line := s.SolvedLine(); !strings.HasSuffix(line, want) {
+		t.Fatalf("fallback line:\n got %q\nwant suffix %q", line, want)
+	}
+	s.JA4N = s.JA4
+	if line := s.SolvedLine(); strings.Contains(line, "ja4n=") {
+		t.Fatalf("equal ja4n repeated: %q", line)
+	}
+	s.JA4, s.JA4N = "", ""
+	if line := challengeSolvedLine(s, "", 0); strings.Contains(line, "ja4") {
+		t.Fatalf("no JA4 must add nothing: %q", line)
+	}
+}

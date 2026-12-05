@@ -31,3 +31,13 @@ func OverlayAPIAuthToken(cfgDir string) string {
 	}
 	return strings.TrimSpace(cfg.API.AuthToken)
 }
+
+// APIOverlayKeys are the keys cli.LoadConfigWithAPIOverride takes from
+// cfm.api.conf; every other key there is ignored. The config-drift check
+// counts a stock key set in the overlay as present only if it is one of
+// these (TestAPIOverlayKeysAreTheOnesApplied in internal/cli pins the list).
+var APIOverlayKeys = []string{
+	"API_URL", "AUTH_TOKEN", "TOKEN",
+	"AUTOBLOCK_SEND_TO_API", "MANUAL_BLOCK_SEND_TO_API", "UNBLOCK_SEND_TO_API", "DETECTORS_SEND_TO_API",
+	"MAXMIND_ACCOUNT_ID", "MAXMIND_LICENSE_KEY",
+}

@@ -138,7 +138,7 @@ function renderCoverage(){
       : '—';
     const noteParts = [];
     if(t.note) noteParts.push(t.note);
-    const probeNotes = sections.filter((s)=>s.enabled && !s.source_probe_ok);
+    const probeNotes = sections.filter((s)=>s.enabled && s.active !== false && !s.source_probe_ok);
     if(probeNotes.length) noteParts.push(`log source not found for: ${probeNotes.map((s)=>s.section).join(', ')}`);
     const tr = document.createElement('tr');
     tr.innerHTML = `<td><div class="detector-section-title">${safeText(t.type)}</div><div class="muted" style="margin-top:2px">${safeText(t.title||'')}</div></td>`+

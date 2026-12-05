@@ -135,6 +135,44 @@ view, while value diffs stay stock-vs-BASE (overlay values are intentional
 per-host state, summarized as counts). The cfm-admin config editor edits the
 BASE file and shows a notice when overlays exist.
 
+A missing key is not a missing feature: the section runs the detector's
+built-in default for it (on for some, e.g. `[webdetector] EDGE_BAN`), so the
+cfm-admin Settings page lists missing keys for reference and counts as "to
+review" only the missing sections, minus those whose service this host does
+not run (`absent_service_sections`: for ssh / dovecot / exim / postfix, the
+type's source planner would self-disable the stock section here, the same
+check the detector runs, so exim4 and a docker MTA count as present; for
+another type with units, none of them exists, the coverage page's `absent`;
+otherwise the stock template's `LOG_PATH` does not exist). For `cfm.conf` a
+key set under an alias the parser accepts counts as its stock spelling
+(`config.CanonicalKey`), the keys the daemon reads from `cfm.api.conf` are
+`in_overlay`, and the rest is split by parsing the live file with and
+without the stock line (`default_same` / `differs` / `optional`); only
+`differs` would change what runs. A live file that does not parse is
+reported (`live_parse_error`) and left unclassified.
+
+**The source check behind the cfm-admin dot** (`detectors_status`
+`source_probe_ok` / `source_probe_message`, `internal/detectors/source_status.go`,
+re-run on every manager poll). A section type that tails no log
+(`sourcelessTypes`: the in-process WAF/challenge/login sections, `health`,
+`mysql_governor`, the queue commands) answers ok with what it reads instead.
+A register that resolves its own source records what it wired
+(`noteResolvedSource` / `noteSourcePlan`: ssh, dovecot, exim, postfix, ftpd,
+mysql, webdetector, cpanel), and the answer is that source: a file is opened
+each poll (a provisional default file too, unless a container may still come
+up); a journal unit or container is ok; a provisional journal unit, nothing
+found, or a self-disabled section (a queue section included) is not ok, in
+the register's words.
+Anything else keeps the plain `LOG_PATH` / `MODE` check. Before this every
+section without `LOG_PATH` read "log path not configured" and showed amber
+although it ran (titan, 2026-12-04). A section that loaded but runs no loop
+(config-only, or self-disabled on this host) shows grey "idle"; a loop that
+ended with an error shows red. Every detector type sits in exactly one
+place: a source planner (`planSection`), modsec's own resolution,
+`legacyAutoTypes` or `sourcelessTypes` (a queue section has a planner and no
+log). The source-resolution report reads the same lists, and
+`TestSourcelessTypes_CoverTheRegistry` fails until a new type decides.
+
 **Per-host tokens are not config.** `CHALLENGE_TOKEN` and `OPENRESTY_TOKEN`
 live in `/var/lib/cfm/secrets/` (`challenge_token`, `openresty_token`; root,
 `0600`), and that file is the one in use, so the conffile can stay identical

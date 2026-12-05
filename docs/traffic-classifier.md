@@ -1522,7 +1522,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
   `abuse_shadow`'s `humanity.rescued` says how many of a would-be arm's
   rejects it would clear. Finally `sig=` carries the report AS REPORTED —
   `ptr`/`tch`/`key` (event counts), `mv` (accumulated pointer movement, px),
-  `hc`, `dm`, `dpr`, `raf`, then (since 2026-09-29) the trajectory readings
+  `hc`, `dm`, `dpr`, then (since 2026-09-29) the trajectory readings
   `ut`/`co`/`st`/`dj`/`mj`/`pd`, then (since 2026-10-22) `hid` (1 = the page
   was hidden at POST time and sent no window size), then (since 2026-11-10)
   `rf`, the software-renderer family (`swiftshader`, `angle-swiftshader`,
@@ -1531,7 +1531,11 @@ burn-in and FP triage with no new plumbing and no logrotate change:
   JSON string on the history row; a payload that reports only a software
   renderer now carries `sig=rf:…` where it had no `sig=` before) — in that
   fixed order,
-  omitting any signal the browser did not report. `dm`/`dpr`/`raf`, the
+  omitting any signal the browser did not report. (`raf`, the average
+  requestAnimationFrame delta, rode between `dpr` and `ut` until it was
+  retired on 2026-12-04: people and farms overlapped in a 6-node fleet
+  read, so the page no longer sends it; an older page's `raf` is ignored.)
+  `dm`/`dpr`, the
   trajectory readings, `hid` and `rf` are scored by nothing; `hc` feeds
   `mobile_hw_lie`/`mac_hw_lie` ("Rung-1 hardware tells" above);
   `ptr`/`tch`/`key` are also the `no_input` amplifier's inputs, and
@@ -1559,32 +1563,25 @@ burn-in and FP triage with no new plumbing and no logrotate change:
   corpus has to show, so none of these is a tell yet. The path mixes every
   pointer (no `pointerId` split), so a pinch or a pen lands in one path.
   `result=v2_reject` lines carry `sig=` too.
-  Since 2026-11-28 the solve and reject lines end with two readings the
+  Since 2026-11-28 the solve and reject lines end with a reading the
   NODE measures, scored by nothing (`challenge_v2_corpus.go`), written for
-  the farm that passed v2 on www.mathematica.gr that day (its UA's Chrome
-  major spread over 133-156 against the Greek visitors' 157-158, one device
+  the farm that passed v2 on www.mathematica.gr that day (one device
   profile from thousands of addresses):
-  - `ua_lag=N`: the UA's Chrome (or CriOS) major, as uaplausible parses it
-    (HeadlessChrome is not Chrome), behind the node's current one: the
-    median major of the last 2000 web solves that PASSED with real pointer
-    input (the real-input rescue's bar), one sample per network per 10
-    minutes. The input is client-reported, so a farm scripting pointer
-    events through passing solves from enough networks could move the
-    median; read it as the node's estimate, not ground truth. Every Blink UA
-    is "Chrome" to uaplausible (Edge, Opera, Samsung Internet, WebViews):
-    Samsung Internet and in-app WebViews run an older Chromium, so real
-    Android visitors can read a large lag too. Absent for
-    a UA with no Chrome major and until 50 such solves were seen since the
-    daemon started; negative when the UA is ahead of the median.
   - `dev_nets=N`: distinct networks (an IPv4 /24, an IPv6 /48) that sent the
     same device reading (`tls_fp` with `hc`, `dm` and `dpr` as reported) in
-    the last 10 minutes, this solve included. `raf` is not part of it: a
-    real screen's frame delta drifts between solves while a replayed one
-    does not, so it would split real devices and inflate the contrast. A
+    the last 10 minutes, this solve included. A
     common hardware profile is shared by many people, so it is a population
-    size, not a verdict. `dev_nets=64+` at the cap of 64 networks per
+    size, not a verdict on its own; since 2026-12-04 it asks (one click, on a
+    suspect vhost) as would_ask's `dev_nets_desk` member at 3+, on a desktop
+    claim with `dm` and a TLS fingerprint only. `dev_nets=64+` at the cap of 64 networks per
     reading; absent without readings, or when the table (65536 networks over
     every reading) is full and this network is not held for the reading.
+  - **Retired 2026-12-04** — `ua_lag=N` (the UA's Chrome major behind the
+    median major of the node's passing real-input solves): a 6-node fleet
+    read found it on 1 of 8 nodes only (its in-memory sample needed 50
+    real-input Chrome solves since a daemon start), and there it read 11 %
+    of people and 11 % of farms at >= 4. It is gone from the solve, reject
+    and `signal=post_solve` lines.
 
   Since 2026-11-28 they are followed by the consistency readings, scored
   by nothing either (`challenge_v2_consistency.go`). Each holds one thing
@@ -1667,19 +1664,19 @@ burn-in and FP triage with no new plumbing and no logrotate change:
     reported (`-` for a missing part), logged raw so the read derives the
     shapes.
 
-  - `scr_shape=normal|avail_eq|win_eq|avail_eq,win_eq` (2026-11-29), for a
-    desktop UA only: `avail_eq` when the available screen is the whole
-    screen (nothing reserved for a taskbar, dock or menu bar), `win_eq`
-    when the outer window is exactly the screen. A full-screen desktop, an
-    auto-hiding taskbar and an iPad in desktop mode (a Mac UA) read them
-    too. The 13:00 read of 2026-11-29: 8 053 of rigel's 8 103 farm-shaped
-    solves were `1920x1080` with `avail_eq`.
+  - **Retired 2026-12-04** — `scr_shape=normal|avail_eq|win_eq|…`
+    (2026-11-29, desktop UA only: the available screen or the outer window
+    equal to the screen). The 13:00 read of 2026-11-29 had 8 053 of rigel's
+    8 103 farm-shaped solves at `1920x1080` with `avail_eq`, but the
+    2026-12-04 fleet read (6 nodes, 458 Greek solves with real input) found
+    `avail_eq` on 4.6 % of people, and its desktop-only variant fired on 16
+    farm against 7 Greek no-input passes: no separation. `scr=` keeps the
+    raw sizes, so the shape can still be derived by a read.
   - Canvas and fonts (2026-11-29, operator decision: security-only use, see
     the master plan §5): `cvh=` an 8-hex FNV-1a hash of a fixed 2D-canvas
     render and `cv_nets=N` the networks that sent the same one in 10
     minutes (`cvRepeat`, the `dev_nets` tracker type with its own budget,
-    so distinct client-chosen hashes cannot crowd `dev_nets` out); `cvw=` the width in px
-    of a fixed string in 16px sans-serif; `fnt=` which of six OS fonts text
+    so distinct client-chosen hashes cannot crowd `dev_nets` out); `fnt=` which of six OS fonts text
     measurement finds (`segoe`, `consolas`, `menlo`, `hneue`, `dejavu`,
     `roboto`, or `none`) and `fnt_os=match|mismatch`, whether a font of
     the OS the UA claims is there (Windows: Segoe UI or Consolas; a desktop
@@ -1689,9 +1686,13 @@ burn-in and FP triage with no new plumbing and no logrotate change:
     placeholder, and Tor Browser may show its canvas notice on the page)
     and can hide fonts. Log lines only, like the rest: never in the
     history payload, not stored or exported centrally; an operator reaches
-    them only through the node's own log tail.
+    them only through the node's own log tail. `cvw=` (the width in px of a
+    fixed string in 16px sans-serif) was **retired 2026-12-04**: a farm's
+    value is its environment, a population value like a fingerprint, not a
+    tell; the page no longer measures it, and an older page's `cvw` is
+    ignored.
 
-  - The pixel, the voices and the PoW rate (2026-11-29,
+  - The pixel and the voices (2026-11-29,
     `challenge_v2_pixel.go`):
     - `px=1|0`: whether the page's 1x1 image (`GET /__cfm_verify?m=1`,
       the same URL on every page, answered by the challenge server before
@@ -1764,12 +1765,9 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       and may list no voices: a population that reads `mismatch` without a
       farm. Media-device counts were considered and left out: an RDP / VDI /
       VirtualBox desktop reports none, exactly like a farm.
-    - `pow_khs=N`: `2^diff / solve_ms`, the PoW's apparent rate in kH/s.
-      One solve's attempts are random, so it is a population reading. The
-      page's PoW is one thread, so the rate does not scale with `hc`:
-      contention shows only once a box runs more browser instances than it
-      has cores. The time includes the page's delivery, and a hidden tab
-      (`hid:1`) is throttled: read it with both.
+    - **Retired 2026-12-04** — `pow_khs=N` (`2^diff / solve_ms`, the PoW's
+      apparent rate in kH/s): in the 6-node fleet read the medians
+      overlapped (people 25-40, farms 27-66 kH/s).
     - `hs_add=N hs_add_by=a+b` and `would_confirm=hw` (a one-week shadow
       from the 2026-11-30 reads, `challenge_v2_shadowscore.go`): decide
       nothing. `hs_add` is `hs` plus a small additive package of the
@@ -1836,8 +1834,11 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       waived or confirmed solve (until 2026-12-03 also a crawler-looking
       PTR, which anyone can set: now only a verified crawler is exempt, at
       the ask). A key-only solve (key events, no pointer or touch) is read
-      since 2026-12-03 and marked `would_ask_in=key`, never asked: one key
-      event is how the farm passed the confirm step on 2026-11-28. Armed, the
+      since 2026-12-03 and marked `would_ask_in=key`; since 2026-12-04 it is
+      asked like a no-input one (`CHALLENGE_V2_ASK_KEY`, default on: 395 of
+      402 such lines in 24 h were the farm), and its re-post then needs the
+      button's click: one key event is how the farm passed the confirm step
+      on 2026-11-28. Armed, the
       solve gets the confirm step's button instead of clearance
       (`result=v2_confirm confirm=would_ask`, then `ask_clk=`, then the corpus readings; a
       verified good bot is never asked; the asked solve goes to the withheld
@@ -1855,7 +1856,18 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       (people sharing the fingerprint), and the other 306 never clicked; no
       click came from the farm's shape (progress journal, 2026-12-01). Asking every no-input solve costs most visitors
       a click, so the automatic step must ask only where the signals say so.
-    - `re_solve=<n>` (2026-12-04, `challenge_v2_resolve.go`, SHADOW): last
+    - Members since 2026-12-04 night (master plan C8, from the re-read of
+      the readings that fed nothing): `tz_off` (`tz_cc=utc` on any claim,
+      `tz_cc=mismatch` on a non-mobile claim: a phone's roaming is
+      home-routed; `CHALLENGE_V2_ASK_TZ`) and `dev_nets_desk` (`dev_nets`
+      3+ on a positive desktop claim with a `dm` reading, Signal L's gate;
+      `CHALLENGE_V2_ASK_DEVNETS`), each default on. `would_ask_weak=`
+      (shadow, after `ask_ctx=`): `px_fail` (`px_end` error or pending),
+      `res_part` (a resource kind surely not fetched from us by this
+      browser key: `0`, or the tracker's sure miss; a person's cache reads
+      the same), `lang_hdr` (mismatch) and `ua_ch_lie` (`ua_ch` mismatch or
+      `engine_lie`); it asks nothing.
+    - `re_solve=<n>` (2026-12-04, `challenge_v2_resolve.go`): last
       in the corpus readings of a web solve (the solve line, and the
       would_ask confirm line), the number of clearances from a verify this client
       (`firewall.CountKey`) already got on the same vhost in the last 10
@@ -1873,24 +1885,28 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       Why: vagoneto.gr's DigitalOcean farm passed 31 times on 2026-12-03
       night from ~10 addresses, 3–5 solves each, with no `would_ask` member
       (`dm` 16, `hs` 0, `res=111`). `challenge_cookie_discard` reads the
-      same node-wide with a ban-grade bar (8 in 10 minutes); the proposal
-      is the third solve (`re_solve >= 2`) as a `would_ask` member once a
-      read shows its cost (people without cookies pay a click: accepted).
+      same node-wide with a ban-grade bar (8 in 10 minutes). Since
+      2026-12-04 the third solve (`re_solve >= 2`; on IPv6 the same address
+      only) is the `would_ask` member `re_solve`, which asks with
+      `CHALLENGE_V2_ASK_RESOLVE` on (default; the 24 h read: one GR client a
+      day; people without cookies pay a click: accepted).
       Bounded: 2 048 clients per vhost, 50 000 in all, 16 clearances per client.
     - `ask_clk=<pct>/<n>` and `would_skip_clk=1` (2026-12-03 night,
-      `challenge_confirm_ask_clk.go`, SHADOW): on a `confirm=would_ask`
+      `challenge_confirm_ask_clk.go`): on a `confirm=would_ask`
       line, right after `confirm=would_ask`, the clicked share of the
       vhost's would_ask asks of the last 30 minutes (one per client,
-      `firewall.CountKey`; an ask counts once its confirm token expired), and the skip flag at 20 % or more of at least 20.
+      `firewall.CountKey`; an ask counts once its confirm token expired), and the skip flag at 20 % or more of at least 20, the clicks from 5+ networks (IPv4 /16, IPv6 /32).
       Why: the first armed hours had e-nautilia.gr's readers clicking 42 %
       of 3 612 asks and the farm's desktop solves elsewhere 3 of ~590; the
       click separates people from the farm with no fingerprint and no
-      country. A later rule may stop asking on a vhost whose asks are
-      clicked, whatever reading caused them. A farm that learns to click
-      raises the share too, and then passes anyway (`v2_clk` is the
-      reading); under an ARMED skip its clicking clients would buy its
-      non-clickers a pass (one clicker per three others crosses 20 %), so
-      an armed rule must weigh more than the raw share. The share is per
+      country. Since 2026-12-04 the skip is armed (`CHALLENGE_V2_ASK_CLK_SKIP`,
+      default on): such a solve clears with `ask_skip=clk ask_clk=… would_skip_clk=1`
+      last on its corpus readings instead of being asked; a skipped solve
+      is no ask, so the share drains and the vhost is asked again in bursts.
+      A farm that learns to click raises the share too, and then passes
+      anyway (`v2_clk` is the reading); its clicking clients buy its
+      non-clickers a pass (one clicker per three others crosses 20 %), which
+      the networks bar narrows and the rest accepts as an honest limit. The share is per
       client and vhost over 30 minutes (asks 5–30 minutes old, clicked or
       not), not per ask; a re-ask keeps the first ask's time. Only a click
       the page sent (`X-CFM-Click`) counts, whichever confirm step it
@@ -1989,11 +2005,23 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       reference, the first 8 characters of its signature, printed in the
       page's footer (`Ref: <id> · <vhost> · <UTC minute>`, the vhost and
       never the node's name; no visitor IP) so a stuck visitor can quote it.
-      The last key=value field of the solved (before the legacy ` - (AS…)`
-      tail), `v2_reject`, `v2_confirm`, `verify_reject` (the page's
+      The last key=value field of the solved line but for `ja4=`/`ja4n=`
+      (before the legacy ` - (AS…)` tail), and of the `v2_reject`, `v2_confirm`, `verify_reject` (the page's
       `X-CFM-Ref` header, else the cookie's own signature), `trap=` and
       `res_orphan=` lines. It labels and never authenticates (a client can
       send any well-formed one); log lines only.
+    - `ja4=<JA4> ja4n=<JA4>` (2026-12-05, `cfm_ja4.lua`, SHADOW, master
+      plan N6): the connection's real JA4 (FoxIO), read in the edge's
+      `ssl_client_hello_by_lua`, and `ja4n`, the same without
+      pre_shared_key (41) and early_data (42), written only when it
+      differs (a resumed connection). After `ref=` on both
+      `result=solved` lines; absent when the edge sent none (no hook,
+      an evicted entry, a trusted proxy's connection, an edge without
+      cfm-edge's OpenSSL patch for the raw extensions). They ride
+      `X-CFM-TLS` as fields 8 and 9 (`tlsfp.Print.JA4`/`JA4N`, validated
+      to JA4's shape) and are NOT part of `tls_fp=`. A population, never
+      one client: Brave and Chrome share one, and a TLS interceptor
+      (AdGuard's HTTPS filtering, antivirus) speaks for everyone behind it.
     - `signal=vhost_profile` (2026-12-04, `abuse_shadow_vhost_profile.go`,
       `cfm.abuse_shadow.log`, SHADOW, under `ABUSE_SHADOW`): every 10
       minutes, one line per vhost whose long-window row counts 50+

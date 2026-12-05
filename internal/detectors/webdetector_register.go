@@ -762,11 +762,9 @@ func init() {
 			AbuseShadowDCFracMinReq:  kvInt(kv, "ABUSE_SHADOW_DCFRAC_MIN_REQ", 0),
 			AbuseShadowDCFracMinIPs:  kvInt(kv, "ABUSE_SHADOW_DCFRAC_MIN_IPS", 0),
 
-			AbuseShadowOrigin403:       kvBool(kv, "ABUSE_SHADOW_ORIGIN403", true),
-			AbuseShadowOrigin403PerMin: kvInt(kv, "ABUSE_SHADOW_ORIGIN403_PER_MIN", 0),
-			AbuseShadowPostSolve:         kvBool(kv, "ABUSE_SHADOW_POST_SOLVE", true),
-			AbuseShadowCluster:           kvBool(kv, "ABUSE_SHADOW_CLUSTER", true),
-			AbuseShadowRefJoin:           kvBool(kv, "ABUSE_SHADOW_REF_JOIN", true),
+			AbuseShadowPostSolve: kvBool(kv, "ABUSE_SHADOW_POST_SOLVE", true),
+			AbuseShadowCluster:   kvBool(kv, "ABUSE_SHADOW_CLUSTER", true),
+			AbuseShadowRefJoin:   kvBool(kv, "ABUSE_SHADOW_REF_JOIN", true),
 
 			// Optional uniqIP-based vhost auto mode
 			ChallengeSuspiciousUniqIP:    kvBool(kv, "CHALLENGE_SUSPICIOUS_VHOST_UNIQIP", false),
@@ -1050,6 +1048,20 @@ func init() {
 		// at least one would_ask member); default on (operator, 2026-12-03),
 		// 0 per node turns it back to the would_ask line only.
 		webdet.ConfigureChallengeV2ConfirmAsk(kvBool(kv, "CHALLENGE_V2_CONFIRM_ASK", true))
+		// Its three widenings (2026-12-04, default on, each its own kill
+		// switch): key-only solves asked (C2), re_solve as a member that asks
+		// (C7), no ask where the asks are clicked (C6).
+		webdet.ConfigureChallengeV2AskRules(
+			kvBool(kv, "CHALLENGE_V2_ASK_KEY", true),
+			kvBool(kv, "CHALLENGE_V2_ASK_RESOLVE", true),
+			kvBool(kv, "CHALLENGE_V2_ASK_CLK_SKIP", true),
+		)
+		// Two would_ask members from the readings re-read on 2026-12-04
+		// (default on, each its own kill switch): tz_off, dev_nets_desk.
+		webdet.ConfigureChallengeV2AskMembers(
+			kvBool(kv, "CHALLENGE_V2_ASK_TZ", true),
+			kvBool(kv, "CHALLENGE_V2_ASK_DEVNETS", true),
+		)
 		// The confirm fallback for a Rung-1 reject with no certain tell:
 		// off | audience (default: CHALLENGE_V2_CONFIRM_AUDIENCE, never a
 		// datacenter ASN) | all.
@@ -1166,12 +1178,14 @@ func init() {
 				src := core.NewFileTailer(path)
 				src.StartAtEnd = cfg.StartAtEnd
 				engine.SetSource(src)
+				noteResolvedSource(section, resolvedSource{Kind: srcKindFile, Target: path})
 				if stt, _ := core.LoadState(""); stt != nil {
 					key := core.FileStateKey(section, path)
 					engine.SetState(stt, key)
 				}
 			} else {
 				logging.Logf("[webdetector] log path not found: %s (set LOG_PATH)", path)
+				noteResolvedSource(section, resolvedSource{Kind: srcKindNone, Note: "log path not found: " + path + " (set LOG_PATH)"})
 			}
 		}
 
@@ -1180,6 +1194,7 @@ func init() {
 			dir := cfg.LogDir
 			if dir == "" {
 				logging.Logf("[webdetector] folder mode requires LOG_DIR")
+				noteResolvedSource(section, resolvedSource{Kind: srcKindNone, Note: "MODE = folder needs LOG_DIR"})
 			} else if st, err := os.Stat(dir); err == nil && st.IsDir() {
 				logging.Logf("[webdetector] using log dir: %s (recursive=%v glob=%s)", dir, cfg.Recursive, cfg.Glob)
 				src := core.NewDirTailer(dir, cfg.Recursive, cfg.Glob)
@@ -1197,8 +1212,10 @@ func init() {
 					logging.Logf("[webdetector][debug] folder scan sample matched: %s", strings.Join(stats.SampleMatched, ", "))
 				}
 				engine.SetSource(src)
+				noteResolvedSource(section, resolvedSource{Kind: srcKindDir, Target: dir})
 			} else {
 				logging.Logf("[webdetector] log dir not found: %s (set LOG_DIR)", dir)
+				noteResolvedSource(section, resolvedSource{Kind: srcKindNone, Note: "log dir not found: " + dir + " (set LOG_DIR)"})
 			}
 		}
 
@@ -1366,9 +1383,9 @@ func challengeSolvedLine(s webdet.ChallengeSolve, reason string, wafRuleID int) 
 	if ms, ok := s.SolveLatencyMS(); ok {
 		solveMS = strconv.FormatInt(ms, 10)
 	}
-	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=solved ms=%d solve_ms=%s diff=%d tls_fp=%s ua_family=%s ua=%q%s%s%s%s%s%s%s%s%s",
+	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=solved ms=%d solve_ms=%s diff=%d tls_fp=%s ua_family=%s ua=%q%s%s%s%s%s%s%s%s%s%s",
 		s.IP, s.Host, webdet.LogURI(s.URI), s.VerifyMS, solveMS, s.Diff, s.TLSFingerprintOrDash(), s.UAFamilyOrDash(), s.UA,
-		s.HumanitySuffix(), uaBad, reasonPart, ridPart, s.GeoSuffix(), s.SrcSuffix(), s.ScopeSuffix(), s.RefSuffix(), s.LegacyGeoTail())
+		s.HumanitySuffix(), uaBad, reasonPart, ridPart, s.GeoSuffix(), s.SrcSuffix(), s.ScopeSuffix(), s.RefSuffix(), s.JA4Suffix(), s.LegacyGeoTail())
 }
 
 // readPathListFile reads a MALPATH_FILE / CHALLENGE_PATHS_FILE list: one entry

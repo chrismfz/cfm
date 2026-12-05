@@ -65,6 +65,7 @@ func init() {
 		d.SetName(section)
 		src := core.NewFileTailer(cfg.LogPath)
 		d.SetSource(src)
+		noteResolvedSource(section, resolvedSource{Kind: srcKindFile, Target: cfg.LogPath})
 		// resume state (unique key per section+path)
 		if cpanelState != nil {
 			key := core.FileStateKey(section, cfg.LogPath)

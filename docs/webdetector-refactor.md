@@ -392,35 +392,26 @@ watch them accumulate from the gateway. Contract:
   "Signal C (rate outlier)" — but Signal C shipped in I2 above; the open items
   here were Signal B and the Signal D idea in §4b, both dropped 2026-09-29 —
   master plan §5.)*
-- [x] **Signal O** (2026-10-08) — `origin_403_burst`: an IP sending >= 30
-  POSTs/min to one vhost that the ORIGIN answered 403 (an origin WAF —
-  Wordfence/ModSecurity — refusing them while CFM let them through). Case: the
-  CVE-2026-19632 exploit on titan (115 admin-ajax POSTs in a minute, all
-  Wordfence 403s, nothing from CFM). Fleet read of the retained edge logs
-  (09-15..10-08): almost only scanner swarms on speedhost (668 bursts / 45 IPs
-  in ~3 weeks at >= 30/min), plus the titan attack. "Origin answered" =
-  `LogRec.Upstream` (the edge logged an upstream time). Excluded at ingest:
-  WordPress's own `-1`/`0` refusal on admin-ajax/admin-post (<= 48 bytes, so a
-  gzipped one too — real visitors on a cached page with a stale nonce send
-  bursts of these: liloteddykidsworld.gr, 3 378 in the logs; Googlebot too),
-  and paths whose upstream is not the site (`/__cfm*`, `/cfm-admin`,
-  `/cpanelwebcall`, `/cpsessN/` on the panel listeners). A crossing is logged
-  one minute later with the PEAK minute (`post403`, `paths`, `reqs` = every
-  request from the IP to the host in that minute — the FP read); the minute
-  also lets the async PTR/FCrDNS finish, so a verified crawler logs
-  `exempt_goodbot`. `abuse_shadow` returns `would_ban`,
-  `origin_403_exempt_goodbot` and `top_origin_403`. Open burn-in questions: are
-  the speedhost 107-byte 403s on `/wp-json/` an origin WAF or WordPress's own
-  REST nonce refusal (`rest_cookie_invalid_nonce`, ~90 bytes)? And before any
-  promotion, a shared egress IP the edge does not unwrap reads as one source. Knobs `ABUSE_SHADOW_ORIGIN403` (default on under the
-  master) and `ABUSE_SHADOW_ORIGIN403_PER_MIN` (30). Silent on a node without
-  the edge (the Apache log has no upstream time). Promotion target, after the
-  burn-in: a soft-TTL ban through the autoblock sink.
+- ~~**Signal O**~~ (2026-10-08) — `origin_403_burst`, log-only: an IP
+  sending >= 30 POSTs/min to one vhost that the ORIGIN answered 403 (an origin
+  WAF refusing what CFM let through; built for the CVE-2026-19632
+  TranslatePress exploit on titan). **Retired 2026-12-04** with its knobs
+  `ABUSE_SHADOW_ORIGIN403` / `ABUSE_SHADOW_ORIGIN403_PER_MIN` and the
+  `abuse_shadow` fields `would_ban` / `origin_403_exempt_goodbot` /
+  `top_origin_403`: zero lines in 29 days of `cfm.abuse_shadow.log` on earth
+  and qualityweb (and none that day on orion), and its input was gone: in 8
+  days of edge logs on titan, earth, orion and speedhost not one POST was
+  answered 403 by the origin outside CFM's own paths (every `up=cfm_apache`
+  POST 403 was a `/__cfm_verify` reject), because the edge WAF refuses those
+  POSTs first (titan, 8 days: `cfm_block` POST 403s 4 803 on admin-ajax, 5 582
+  on xmlrpc.php, 3 556 on wp-login.php), and the TranslatePress case is WAF_CVE
+  block rules 10018/10019/10020.
 - [x] **Signal P** (2026-11-28) — `post_solve`: one line per solved
   challenge with what the client did on the vhost in the 5 minutes after it
   (`reqs`, `pages`, `distinct` paths, `assets`, `ref_same`/`ref_other`/
   `ref_none`, `s4xx`/`s5xx`, `rechallenged`, `first_s`/`last_s`, and the
-  solve's `fp`, `cc`, `v2`, `hs`, `ua_lag`, `dev_nets`), written at the first
+  solve's `fp`, `cc`, `v2`, `hs`, `dev_nets`; `ua_lag` until its retirement
+  on 2026-12-04), written at the first
   shadow tick after the access log's own request times have passed the
   window's end, so a lagging tailer never writes a short, farm-shaped count
   (one still waiting after 15 minutes is written with `partial=1`, which on a

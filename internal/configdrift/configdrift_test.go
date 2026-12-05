@@ -1,6 +1,7 @@
 package configdrift
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -112,7 +113,7 @@ NOT_A_CFM_KEY = whatever prose with = sign
 AUTH_TOKEN = abc123
 CHALLENGE_MODE = strict
 `
-	rep := DiffFlat(stock, live, isKnown)
+	rep := DiffFlat(stock, live, isKnown, nil)
 	if !reflect.DeepEqual(rep.MissingKeys, []string{"MCP"}) {
 		t.Errorf("MissingKeys=%v want [MCP]", rep.MissingKeys)
 	}
@@ -125,8 +126,70 @@ func TestDiffFlatCommentedLiveCountsAsSeen(t *testing.T) {
 	isKnown := func(k string) bool { return k == "FOO" }
 	stock := "# FOO = 1\n"
 	live := "# FOO = 0   ; deliberately off\n"
-	rep := DiffFlat(stock, live, isKnown)
+	rep := DiffFlat(stock, live, isKnown, nil)
 	if len(rep.MissingKeys) != 0 || rep.LiveKeys != 1 {
 		t.Fatalf("deliberately-commented live key flagged missing: %+v", rep)
+	}
+}
+
+func TestFlatActiveValues(t *testing.T) {
+	got := FlatActiveValues("# WAF_LOG_FILE = /x\nWAF_LOG_FILE = /a\n  waf_log_file=/b # note\n// MCP = on\nnot a line\n")
+	if len(got) != 1 || got["WAF_LOG_FILE"] != "/b # note" {
+		t.Fatalf("got %v, want only WAF_LOG_FILE=/b # note (the last active line, raw)", got)
+	}
+}
+
+func TestMoveToOverlay(t *testing.T) {
+	r := FlatReport{MissingKeys: []string{"API_URL", "AUTH_TOKEN", "MCP", "WAF_LOG_FILE"}}
+	r.MoveToOverlay("API_URL = https://x\n# AUTH_TOKEN = t\nMCP = on\n", []string{"API_URL", "AUTH_TOKEN"}, nil)
+	if !reflect.DeepEqual(r.InOverlay, []string{"API_URL"}) {
+		t.Errorf("InOverlay = %v, want [API_URL] (a commented line or a key the overlay does not apply stays missing)", r.InOverlay)
+	}
+	if !reflect.DeepEqual(r.MissingKeys, []string{"AUTH_TOKEN", "MCP", "WAF_LOG_FILE"}) {
+		t.Errorf("MissingKeys = %v", r.MissingKeys)
+	}
+}
+
+// A second spelling the parser accepts is the same key, in the live file and
+// in the overlay: a node that sets TOKEN is not missing AUTH_TOKEN.
+func TestDiffFlatAndOverlayFoldAliases(t *testing.T) {
+	isKnown := func(k string) bool { return k == "AUTH_TOKEN" || k == "TOKEN" || k == "MCP" || k == "MCP_ENABLED" }
+	canon := func(k string) string {
+		switch k {
+		case "TOKEN":
+			return "AUTH_TOKEN"
+		case "MCP_ENABLED":
+			return "MCP"
+		}
+		return k
+	}
+	stock := "AUTH_TOKEN = x\nMCP = on\n"
+	rep := DiffFlat(stock, "MCP_ENABLED = on\n", isKnown, canon)
+	if !reflect.DeepEqual(rep.MissingKeys, []string{"AUTH_TOKEN"}) || rep.LiveKeys != 1 || rep.StockKeys != 2 {
+		t.Fatalf("live alias: %+v, want only AUTH_TOKEN missing", rep)
+	}
+	rep.MoveToOverlay("TOKEN = abc\n", []string{"AUTH_TOKEN", "TOKEN"}, canon)
+	if len(rep.MissingKeys) != 0 || !reflect.DeepEqual(rep.InOverlay, []string{"AUTH_TOKEN"}) {
+		t.Fatalf("overlay alias: missing=%v in_overlay=%v, want AUTH_TOKEN in the overlay", rep.MissingKeys, rep.InOverlay)
+	}
+}
+
+func TestClassifyFlatMissing(t *testing.T) {
+	stock := "A = 1\nB = 2\n# C = 3\nD = 4\n"
+	r := FlatReport{MissingKeys: []string{"A", "B", "C", "D"}}
+	r.ClassifyFlatMissing(stock, func(key, raw string) (bool, error) {
+		switch key {
+		case "A":
+			return true, nil
+		case "D":
+			return true, errors.New("parse failed")
+		}
+		return false, nil
+	})
+	if !r.Classified {
+		t.Fatal("Classified not set")
+	}
+	if !reflect.DeepEqual(r.DefaultSame, []string{"A"}) || !reflect.DeepEqual(r.Differs, []string{"B", "D"}) || !reflect.DeepEqual(r.Optional, []string{"C"}) {
+		t.Errorf("same=%v differs=%v optional=%v; an error must count as differs", r.DefaultSame, r.Differs, r.Optional)
 	}
 }

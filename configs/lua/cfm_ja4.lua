@@ -1,0 +1,303 @@
+-- cfm_ja4.lua — a real JA4 (FoxIO) from the client's TLS ClientHello, read in
+-- ssl_client_hello_by_lua and handed to the request phase. SHADOW: it is
+-- recorded beside cfm_tlsfp's coarse fingerprint and decides nothing
+-- (docs/abuse-defense-master-plan.md N6).
+--
+-- WHY
+--
+-- cfm_tlsfp sees what nginx exposes after the handshake: the offered ciphers
+-- and curves, ALPN, the protocol. Not the extension list, which is what tells
+-- TLS stacks apart: over TCP Firefox 161 and Chrome offer the same cipher set
+-- (JA4 part b `8daaf6152771`), and over QUIC every browser does
+-- (`55b375c5d22e`). The extensions differ (NSS's record_size_limit 28 and
+-- delegated_credentials 34, Chrome's ALPS 17613 and ECH GREASE 65037).
+--
+-- HOW: THE RAW HELLO, FROM CFM-EDGE'S OPENSSL PATCH
+--
+-- OpenSSL's own ClientHello accessors (what lua-resty-core's
+-- ngx.ssl.clienthello wraps) return only the extensions OpenSSL knows: the
+-- four above are dropped, so a JA4 built from them miscounts every real
+-- browser (measured 2026-12-05: a 16-extension hello read as t13d1514, tshark
+-- t13d1516). cfm-edge's patches/openssl/0001 adds
+-- cfm_SSL_client_hello_get0_extensions_raw (cfm-prefixed: no future OpenSSL
+-- name can collide with it), the extensions block as sent. This
+-- module parses that block and the raw cipher list itself (both over the FFI:
+-- cfm-edge links OpenSSL statically and exports its symbols, -Wl,-E). On an
+-- edge without the patch (OpenResty, an older cfm-edge) it writes NO JA4 at
+-- all, never a partial one under the same name.
+--
+-- THE BRIDGE
+--
+-- The hello phase has no request. The value is kept in a worker-local LRU
+-- keyed on the connection's SSL* address and read back by lookup() in the
+-- request phase (one connection is one worker, QUIC included). That address is
+-- REUSED: by the next connection after this one closes, by a connection on
+-- another listener of the same worker (the panel ports, which have no hook),
+-- and it is the same in every worker (they are forks). Three rules keep a
+-- request from reading another connection's value:
+--   * hello() writes an entry on EVERY handshake, an empty one when the JA4
+--     cannot be computed, so a stale value is always overwritten on a
+--     listener that has the hook;
+--   * the entry carries the server port seen at the hello, and lookup()
+--     returns nothing on another port: a panel-port connection never reads
+--     what a 443 connection left under the same address;
+--   * the entry carries the client address seen at the hello, and lookup()
+--     returns nothing when the request's address differs.
+--
+-- TWO VALUES
+--
+--   ja4   the standard JA4, comparable with any other JA4 tool;
+--   ja4n  the same with pre_shared_key (41) and early_data (42) left out. A
+--         resumed connection adds 41, so ONE browser has two JA4s (measured:
+--         `t13d1514…` fresh, `t13d1515…` resumed). ja4n is the value for "the
+--         same stack" comparisons; ja4 is the value to share and look up.
+--
+-- Both are a POPULATION, never one client: a browser version, or a TLS
+-- interceptor (AdGuard's HTTPS filtering, antivirus scanning, corporate TLS
+-- inspection) speaking for every person behind it.
+
+local M = {}
+
+local ok_ssl, ssl = pcall(require, "ngx.ssl")
+local ok_sha, sha256 = pcall(require, "resty.sha256")
+local ok_str, rstr = pcall(require, "resty.string")
+
+-- The TTL only ends an entry no connection overwrote; a live connection's
+-- entry must outlive it (an h2/h3 connection can stay open for hours), so it
+-- is a day: staleness is handled by the rules of THE BRIDGE, not by expiry.
+local STORE_SIZE = 20000
+local STORE_TTL = 86400
+local store
+do
+  local ok, lru = pcall(require, "resty.lrucache")
+  if ok and lru then store = lru.new(STORE_SIZE) end
+end
+
+-- Extensions that carry session state, not the stack: left out of ja4n.
+local SESSION_EXT = { [0x0029] = true, [0x002a] = true }
+
+local function is_grease(v)
+  -- 0x0a0a, 0x1a1a, ... 0xfafa (RFC 8701)
+  return (v % 256) == math.floor(v / 256) and (v % 16) == 0x0a
+end
+
+local function hex4(v) return string.format("%04x", v) end
+
+local function u16(s, i) return s:byte(i) * 256 + s:byte(i + 1) end
+
+local function h12(s)
+  local h = sha256:new()
+  h:update(s)
+  return rstr.to_hex(h:final()):sub(1, 12)
+end
+
+local VER = { [0x0304] = "13", [0x0303] = "12", [0x0302] = "11",
+              [0x0301] = "10", [0x0300] = "s3", [0x0002] = "s2" }
+
+-- read_hello returns the raw cipher list, the raw extensions block and the
+-- legacy_version of the hello being processed, or nil when this edge cannot
+-- give them (no patched OpenSSL: the symbol is missing).
+local read_hello
+do
+  local ok_ffi, ffi = pcall(require, "ffi")
+  if ok_ffi and ok_ssl and ssl and ssl.get_req_ssl_pointer then
+    pcall(ffi.cdef, [[
+      size_t cfm_SSL_client_hello_get0_extensions_raw(void *s, const unsigned char **out);
+      size_t SSL_client_hello_get0_ciphers(void *s, const unsigned char **out);
+      int SSL_client_hello_isv2(void *s);
+      unsigned int SSL_client_hello_get0_legacy_version(void *s);
+    ]])
+    -- Resolving a symbol the binary does not export raises: no patch, no JA4.
+    local have = pcall(function()
+      return ffi.C.cfm_SSL_client_hello_get0_extensions_raw ~= nil
+         and ffi.C.SSL_client_hello_get0_ciphers ~= nil
+         and ffi.C.SSL_client_hello_isv2 ~= nil
+         and ffi.C.SSL_client_hello_get0_legacy_version ~= nil
+    end)
+    if have then
+      read_hello = function()
+        local p = ssl.get_req_ssl_pointer()
+        if not p then return nil end
+        -- An SSLv2-format hello carries 3-byte cipher specs and no
+        -- extensions: there is no JA4 to compute, so none is written.
+        if ffi.C.SSL_client_hello_isv2(p) ~= 0 then return nil end
+        local out = ffi.new("const unsigned char *[1]")
+        local n = tonumber(ffi.C.SSL_client_hello_get0_ciphers(p, out))
+        local ciphers = (n > 0 and out[0] ~= nil) and ffi.string(out[0], n) or ""
+        n = tonumber(ffi.C.cfm_SSL_client_hello_get0_extensions_raw(p, out))
+        local exts = (n > 0 and out[0] ~= nil) and ffi.string(out[0], n) or ""
+        return ciphers, exts, tonumber(ffi.C.SSL_client_hello_get0_legacy_version(p))
+      end
+    end
+  end
+end
+
+local function version(sv, legacy)
+  -- supported_versions: len(1) + u16*
+  if sv and #sv >= 3 then
+    local best = 0
+    for i = 2, #sv - 1, 2 do
+      local v = u16(sv, i)
+      if not is_grease(v) and v > best then best = v end
+    end
+    if best > 0 then return VER[best] or "00" end
+  end
+  return (legacy and VER[legacy]) or "00"
+end
+
+local function alnum(c) return c:match("^[%w]$") ~= nil end
+
+-- alpn: the first and last character of the FIRST offered protocol; the first
+-- and last hex digit of it when either is not alphanumeric; "00" for none.
+local function alpn(a)
+  -- list len(2) + (len(1) + name)*
+  if not a or #a < 4 then return "00" end
+  local n = a:byte(3)
+  if n == 0 or #a < 3 + n then return "00" end
+  local first = a:sub(4, 3 + n)
+  local f, l = first:sub(1, 1), first:sub(-1)
+  if alnum(f) and alnum(l) then return f .. l end
+  return string.format("%02x", first:byte(1)):sub(1, 1)
+      .. string.format("%02x", first:byte(-1)):sub(2, 2)
+end
+
+-- sigalgs: signature_algorithms in the client's ORDER (JA4 does not sort them).
+local function sigalgs(s)
+  -- list len(2) + u16*
+  if not s or #s < 4 then return nil end
+  local out = {}
+  for i = 3, #s - 1, 2 do
+    local v = u16(s, i)
+    if not is_grease(v) then out[#out + 1] = hex4(v) end
+  end
+  if #out == 0 then return nil end
+  return table.concat(out, ",")
+end
+
+-- build turns the hello's parts into a JA4. skip: extension types to leave
+-- out entirely (ja4n's session extensions), or nil.
+local function build(proto, ver, sni, ciphers, exts, al, sa, skip)
+  local ne, ex_hex = 0, {}
+  for _, e in ipairs(exts) do
+    if not is_grease(e) and not (skip and skip[e]) then
+      ne = ne + 1
+      if e ~= 0x0000 and e ~= 0x0010 then ex_hex[#ex_hex + 1] = hex4(e) end
+    end
+  end
+  local ch_hex = {}
+  for _, c in ipairs(ciphers) do
+    if not is_grease(c) then ch_hex[#ch_hex + 1] = hex4(c) end
+  end
+  table.sort(ch_hex)
+  table.sort(ex_hex)
+  local a = string.format("%s%s%s%02d%02d%s", proto, ver, sni,
+    math.min(#ch_hex, 99), math.min(ne, 99), al)
+  local b = #ch_hex > 0 and h12(table.concat(ch_hex, ",")) or "000000000000"
+  local c = "000000000000"
+  if #ex_hex > 0 then
+    local c_raw = table.concat(ex_hex, ",")
+    if sa then c_raw = c_raw .. "_" .. sa end
+    c = h12(c_raw)
+  end
+  return a .. "_" .. b .. "_" .. c
+end
+
+-- compute returns ja4, ja4n from the raw parts of a hello: the cipher list
+-- (u16s), the extensions block (type u16, length u16, data)* exactly as sent,
+-- and the record's legacy_version. nil, err on a malformed block. Pure: the
+-- tests feed it bytes.
+function M.compute(cipher_bytes, ext_block, legacy)
+  if type(cipher_bytes) ~= "string" or type(ext_block) ~= "string" then
+    return nil, "no hello"
+  end
+  if #cipher_bytes == 0 or #cipher_bytes % 2 ~= 0 then return nil, "ciphers" end
+  local ciphers = {}
+  for i = 1, #cipher_bytes - 1, 2 do ciphers[#ciphers + 1] = u16(cipher_bytes, i) end
+
+  local exts, data, i = {}, {}, 1
+  while i <= #ext_block do
+    if i + 3 > #ext_block then return nil, "extension header" end
+    local t, l = u16(ext_block, i), u16(ext_block, i + 2)
+    if i + 3 + l > #ext_block then return nil, "extension length" end
+    exts[#exts + 1] = t
+    if data[t] == nil then data[t] = ext_block:sub(i + 4, i + 3 + l) end
+    i = i + 4 + l
+  end
+
+  -- From the hello for compute()'s own callers (the tests). lookup() replaces
+  -- it with the transport's letter: ext 57 is something any TCP client can send.
+  local proto = data[0x0039] and "q" or "t" -- quic_transport_parameters
+  local ver = version(data[0x002b], legacy)
+  local sni = data[0x0000] and "d" or "i"
+  local al = alpn(data[0x0010])
+  local sa = sigalgs(data[0x000d])
+  return build(proto, ver, sni, ciphers, exts, al, sa, nil),
+         build(proto, ver, sni, ciphers, exts, al, sa, SESSION_EXT)
+end
+
+local function conn_key()
+  local p = ssl.get_req_ssl_pointer()
+  if not p then return nil end
+  return tostring(require("ffi").cast("uintptr_t", p))
+end
+
+-- hello is the ssl_client_hello_by_lua hook. It never fails the handshake:
+-- every error is swallowed, and the entry is written in every case (see THE
+-- BRIDGE above). On an edge without the OpenSSL patch it does nothing.
+-- M._reader replaces read_hello under test (scripts/tests/cfm_ja4_test.lua:
+-- a plain luajit has no OpenSSL to read from).
+function M.hello()
+  local reader = M._reader or read_hello
+  if not (store and reader and ok_sha and ok_str) then return end
+  local ok, key = pcall(conn_key)
+  if not ok or not key then return end
+  -- The client's address in nginx's binary form (4 or 16 bytes), the same
+  -- form as $binary_remote_addr. nil when this edge cannot say: the entry
+  -- then relies on being overwritten at every hello alone.
+  local addr
+  if ssl.raw_client_addr then
+    local ok_a, a = pcall(ssl.raw_client_addr)
+    if ok_a then addr = a end
+  end
+  local port
+  if ssl.server_port then
+    local ok_p, p = pcall(ssl.server_port)
+    if ok_p then port = tonumber(p) end
+  end
+  local ok2, ja4, ja4n = false, nil, nil
+  -- Without the port the entry could be read from another listener (THE
+  -- BRIDGE): an empty entry then.
+  if port then
+    ok2, ja4, ja4n = pcall(function() return M.compute(reader()) end)
+  end
+  if not ok2 or not ja4 then ja4, ja4n = false, false end
+  store:set(key, { ja4 = ja4, ja4n = ja4n, addr = addr, port = port }, STORE_TTL)
+end
+
+-- transport sets the first character (JA4 part a's protocol) from the
+-- connection the request came on, not from the hello: quic_transport_parameters
+-- (57) is an extension any TCP client can send, so a "q" read from it would let
+-- a client pick its own protocol letter.
+local function transport(v, quic)
+  return (quic and "q" or "t") .. v:sub(2)
+end
+
+-- lookup returns ja4, ja4n for the request's connection, or nil. Never raises.
+function M.lookup()
+  if not (store and ok_ssl) then return nil end
+  local ok, key = pcall(conn_key)
+  if not ok or not key then return nil end
+  local e = store:get(key)
+  if not e or not e.ja4 then return nil end
+  local ok_p, cur = pcall(function() return tonumber(ngx.var.server_port) end)
+  if not ok_p or cur ~= e.port then return nil end
+  if e.addr then
+    local ok_a, cur_a = pcall(function() return ngx.var.binary_remote_addr end)
+    if not ok_a or cur_a ~= e.addr then return nil end
+  end
+  local ok_h, h = pcall(function() return ngx.var.server_protocol end)
+  local quic = ok_h and h == "HTTP/3.0"
+  return transport(e.ja4, quic), transport(e.ja4n, quic)
+end
+
+return M

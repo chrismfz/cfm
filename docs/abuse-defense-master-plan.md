@@ -1061,9 +1061,10 @@ already opened.
    challenged, blocked, rule-blocked, rate-limited, redirect, other) and the
    challenge's verify answers, from the upstream the edge logged, whether one
    was contacted, the status and the URI. CFM's own `/__cfm_challenge` and
-   `/__cfm_verify` keep the server's default `cfm_apache` upstream, so until
-   then every challenge page counted as origin time (titan: ~15,000 in 45
-   minutes). A reading, shown on the Protection page (which replaced the
+   `/__cfm_verify` kept the server's default `cfm_apache` upstream (an edge
+   conf older than 2026-12-04 still does; the web confs now log `cfm_own`),
+   so until then every challenge page counted as origin time (titan:
+   ~15,000 in 45 minutes). A reading, shown on the Protection page (which replaced the
    WAF engine and Forensics pages); nothing acts on it.
    **Exit contract (D3):** a weekly read on 2026-12-02, then review with the
    traffic mix's (2026-12-22): how often it fires fleet-wide, and for each firing UA whether a spot-check of
@@ -1099,7 +1100,8 @@ entry 2026-11-29):
   farm. Farms are found by pattern and by contradiction: the corpus readings
   (`ua_lag`, `dev_nets`), Signal P (`post_solve`), the consistency readings
   (`ua_ch`, `tz_cc`, `lang_hdr`, `scr` / `scr_shape`, `cvh` / `cv_nets`,
-  `cvw`, `fnt` / `fnt_os`) and S3 (`would_enter_under_attack`). The
+  `cvw`, `fnt` / `fnt_os`) and S3 (`would_enter_under_attack`); `ua_lag`,
+  `scr_shape` and `cvw` were retired on 2026-12-04 (below). The
   confirm step's GR/CY audience stays only as the S4 default, until a
   pattern trigger replaces it. Since 2026-12-01 an operator's `attack on` asks everyone
   with no input, the audience too; the audience stays only for the
@@ -1216,6 +1218,147 @@ Shadow first, as always.
       mail.mathematica.gr in one night, one person on a NAT pool inside one
       /24, which the network rule excludes). Becomes a `would_ask` member
       only after a read of its own (done: the 2026-12-03 read, below).
+- [ ] **N6 — Read the client's whole stack, not the poor man's
+      fingerprint** (operator, 2026-12-04). Today `cfm_tlsfp` sees the
+      offered ciphers, curves, ALPN and protocol only, not the extension
+      list a real JA4 hashes. The aim is the stack's CONSISTENCY: a UA is
+      one header, while TLS, HTTP/2 and TCP that all match the browser it
+      claims are expensive for a farm to fake together. Every reading is
+      server-side and passive: nothing runs in the visitor's browser, so
+      none of the consent questions of the canvas / audio row (dropped
+      2026-09-29) apply. Behind Cloudflare the TLS / HTTP/2 / TCP readings
+      are the proxy's, as `cfm_tlsfp` already says.
+  - **The readings, cheapest first.**
+    1. **A real JA4 (FoxIO).** SPIKE PASSED 2026-12-04 on ngm-debian:
+       a separate cfm-edge instance on a loopback port computed it in
+       `ssl_client_hello_by_lua` through lua-resty-core's
+       `ngx.ssl.clienthello` (`get_client_hello_ciphers` and
+       `get_client_hello_ext_present`, both in wire order with GREASE
+       removed, plus the raw supported_versions / ALPN / sig-algs
+       extensions). For a hello without supported_versions it reads
+       `SSL_client_hello_get0_legacy_version` by FFI, which nginx exports
+       (`-Wl,-E`). No patch, no new module. It matched tshark 4.4's own
+       JA4 on 8/8 OpenSSL clients: curl h2 / h1, no SNI, TLS 1.2 (legacy
+       path), s_client without ALPN, a non-alphanumeric ALPN (hex rule),
+       Python. It also matched on 4/4 hand-built Chrome-like hellos with
+       GREASE in every list and a shuffled extension order. The JA4 was
+       stable across the shuffles, and its cipher part equals the
+       published Chrome `8daaf6152771`. Cost: no measurable difference in
+       handshakes/s with the hook on one worker (`openssl s_time`, which
+       is client-bound, so measure server CPU before rollout).
+       **Spike 2 (2026-12-05, ngm-debian's live edge, real browsers):** the
+       three open points pass. (a) The bridge to the request phase (a
+       worker-local LRU keyed on the connection's SSL pointer) found the
+       handshake's JA4 for every request, over h1, h2 and h3. The pairing
+       was checked by nginx's connection numbers (the hello logs `*N+1`, the
+       requests `*N`, same worker, no other hello between). (b) QUIC: the
+       hook runs for QUIC hellos too, and `q` is told by the
+       quic_transport_parameters extension (57); tshark agreed. (c) It
+       coexists with the sslcollector: the vhost's Let's Encrypt cert was
+       served, verify 0. Browsers seen: desktop Firefox 161
+       (`q13d0313h3_55b375c5d22e_4ceab6f3e487`), desktop Chrome 158 and
+       Brave, which share one JA4 (`q13d0310h3_…_116b1f8b5034`; one
+       BoringSSL stack, so JA4 says "Chromium", not which product), and an
+       Android Firefox 161 whose hello was neither Firefox's nor Chrome's,
+       the same on Wi-Fi and on a mobile network: AdGuard's HTTPS filtering
+       (the browser saw "AdGuard Personal CA"), so the edge read AdGuard's
+       TLS stack under Firefox's UA. Over QUIC the cipher part is the same
+       for every browser (`55b375c5d22e`, the three TLS 1.3 suites), and
+       over TCP Firefox 161 and Chrome share it too (`8daaf6152771`):
+       the extension part tells them apart (a passive tshark read,
+       2026-12-05: Firefox desktop `t13d1515h2_8daaf6152771_a54fffd0eb61`
+       carries NSS's record_size_limit 28 and delegated_credentials 34;
+       Chrome desktop `t13d1518h2_8daaf6152771_a6157d7ae51a` carries ALPS
+       17613 and ECH GREASE 65037; AdGuard carries neither).
+       **Two findings the build must carry.** (1) The SSL pointer is reused
+       across connections and is the same address in every worker (fork),
+       so a hook that fails would leave the previous connection's JA4 under
+       the key: write the entry on every hello (an empty one on failure)
+       and check the client address in the request phase. (2) The same
+       browser has TWO JA4s: a resumed connection adds pre_shared_key (41).
+       Verified on the Android app: after a force stop `t13d1514h2_…bc9a…`
+       without 41, then `t13d1515h2_…0ece…` with it. So a "same stack"
+       comparison (cookie ↔ stack family) uses a normalised value that
+       drops 41 and 42 (early_data) beside the standard JA4, or one person
+       reads as two stacks. The spike code is on ngm-debian in
+       `/root/ja4spike/` (`cfm_ja4.lua`, `cfm_ja4_test.lua.final`, the
+       confs, `grease_hello.py`).
+       **Step 1 BUILT 2026-12-05 (shadow).** `configs/lua/cfm_ja4.lua`
+       (the hook is `ssl_client_hello_by_lua_block` in the edge's 443
+       server) carries both findings above. `cfm_tlsfp` appends `ja4` and
+       `ja4n` as tuple fields 8 and 9, only when known. Without them the
+       tuple is byte for byte the old one, so the stamp stays version 1
+       (fields are append-only; an older daemon reads 1–7). The id
+       (fields 1–5) and the fppolicy key are unchanged. The daemon writes
+       ` ja4= ja4n=` after `ref=` on both `result=solved` lines (`ja4n`
+       only when it differs: a resumed connection). Nothing else reads
+       them. Changing the id to ja4n is cheap now that no policy was ever
+       armed (operator, 2026-12-05), but it waits for the shadow to show
+       how often the value is missing (no hook, an evicted entry). The
+       module's bridge was checked on a separate instance on ngm-debian
+       before the PR. Two workers, curl over h1, h2 and h3, IPv4 and IPv6
+       on one port: the SSL pointer address was the same for every
+       connection in both workers, and the address check matched each
+       time. A resumed h1 connection gave `t13d3014…` with ja4n
+       `t13d3013…` (the fresh value). A hello with no request (GREASE
+       hellos) was overwritten by the next connection's hello. A third
+       finding came out of that check. The SSL pointer address is also reused
+       by a connection on ANOTHER listener of the same worker (the panel
+       ports, which have no hook). A client's connection to a second, hookless
+       listener read the entry its earlier 443 connection had left
+       (`addr_match=true`). The entry now carries the server port as well, and
+       `lookup()` returns nothing on another port (re-run: `ja4=nil` on the
+       hookless port, the port recorded for QUIC hellos too).
+       **A fourth finding, from the PR's review, changed the read.**
+       OpenSSL's ClientHello accessors (`get1_extensions_present`,
+       `get0_ext`, which lua-resty-core wraps) return only the extensions
+       OpenSSL knows: `tls_collect_extensions` records nothing for an
+       unknown type. Real browsers send record_size_limit 28,
+       delegated_credentials 34, ALPS 17613 and ECH 65037, the very
+       extensions that tell them apart. A hand-built hello with 28 and 17613
+       read `t13d1514` on the edge, where 16 extensions make `t13d1516`.
+       The spikes had passed only because their clients carried no unknown
+       extension (OpenSSL clients, hand-built hellos, and browser readings
+       taken by tshark). Operator's decision (2026-12-05): a cfm-edge
+       OpenSSL patch, `patches/openssl/0001`, adds
+       `cfm_SSL_client_hello_get0_extensions_raw`, the extensions block as sent.
+       `cfm_ja4.lua` parses that block and the raw cipher list itself, which
+       also removes lua-resty-core's 128-suite read limit. Without the
+       symbol (OpenResty, an older cfm-edge) the hook writes no JA4 at all,
+       never the partial one.
+    2. **JA4H** (HTTP header order, cookie and Accept-Language). HTTP/1.1
+       has `ngx.req.raw_header`; whether the header ORDER is readable in
+       Lua under HTTP/2 is to verify.
+    3. **The HTTP/2 fingerprint** (N3: SETTINGS, WINDOW_UPDATE, priority,
+       pseudo-header order). An nginx patch in cfm-edge.
+    4. **The TCP SYN** (JA4T / p0f style: TTL, window, options): "a
+       Windows UA, a Linux SYN" is a relaying proxy. Kernel side
+       (eBPF / nft). Mobile NAT blurs it: corroboration only.
+  - **Where they serve.** BEFORE a challenge: whether a client passes, is
+    challenged or is asked to confirm. AFTER it: the same stack at the
+    request, the solve and the later browsing; a clearance cookie seen
+    from another stack family is a replay or a hand-off. Never the exact
+    JA4: a browser update changes it, and H2 and H3 differ. Log-only
+    first, like the ref join.
+  - **Doctrine question, decided by the operator after the corpus, not
+    now.** A contradiction inside ONE request (the UA claims Chrome, the
+    hello is Go's) is not a population's reputation, so it would not
+    break "no signal keys enforcement on a fingerprint". May it raise a
+    client to a challenge, never to a deny? The 2026-09-23 measurement
+    found JA4 ↔ UA mismatches NOT rare among people (app webviews,
+    privacy browsers, old Chrome), so shadow and a read first. Spike 2
+    met one at once: the operator's own phone, a genuine Firefox behind
+    AdGuard's HTTPS filtering, sends Firefox's UA over AdGuard's TLS
+    stack. TLS interceptors (HTTPS-filtering ad blockers and VPNs,
+    antivirus HTTPS scanning, corporate TLS inspection) all do this, so
+    a mismatch is often a person behind a middlebox. Their JA4s are
+    populations of people: the corpus should name them ("known
+    interceptor") so they never count as a contradiction.
+  - **Order.** (1) JA4 in `cfm_tlsfp` as fields 8 and 9, shadow,
+    canary first (built 2026-12-05, above). (2) JA4H. (3) N3. (4) After 1–2 weeks of corpus: read
+    the stack contradictions and cookie ↔ stack, then decide the
+    question above here. (5) The TCP SYN only if 1–3 fall short on
+    residential proxies.
 - [x] **Decision 2026-12-03 (operator): arm the automatic confirm by the
       would_ask rule** (`CHALLENGE_V2_CONFIRM_ASK`, default on, 0 per node
       is the kill switch): `ask_ctx` auto, farm or join, and at least ONE member (not
@@ -1249,7 +1392,10 @@ everyone.
       population of Greek phones (3 206 e-nautilia.gr readers asked in four
       hours); a policy on it needs a narrower scope (desktop claims, or
       named vhosts) or it asks a site's whole mobile audience.
-- [ ] **C2 — Ask key-only solves under the would_ask rule.** In doubt, ask
+- [x] **C2 — Ask key-only solves under the would_ask rule.** ARMED
+      2026-12-04 (`CHALLENGE_V2_ASK_KEY`, default on): in the 24 h read 395
+      of 402 `would_ask_in=key` lines were `c28caa00` (progress journal,
+      2026-12-04 evening). In doubt, ask
       for the click again: a keyboard user passes with Enter on the button
       (the page sends it as the click). Needs the read the 2026-11-28/29
       decision asks for ("Key-only stays a shadow until a normal-traffic read
@@ -1269,21 +1415,51 @@ everyone.
       across vhosts and nodes. Next: the cfm-web signal type (a low weight;
       one miss is a reader who left), then a read of who leaves asks
       unclicked on many vhosts before anything reads the score.
-- [ ] **C6 — Stop asking where the asks are clicked** (operator, 2026-12-03
-      night). Shadow first: `ask_clk=` / `would_skip_clk=1` on the
+- [x] **C6 — Stop asking where the asks are clicked** (operator, 2026-12-03
+      night). ARMED 2026-12-04 (`CHALLENGE_V2_ASK_CLK_SKIP`, default on; the
+      shadow bar, 20 settled asks and 20 % clicked, plus clicks from 5+
+      networks, IPv4 /16 or IPv6 /32; the cleared solve reads `ask_skip=clk`): every farm vhost read 0 %, the farm clicked 0.2 %. The
+      care below stands as an honest limit; weighing the clickers' networks
+      or `v2_clk` is for the day a farm clicks. Shadow first: `ask_clk=` / `would_skip_clk=1` on the
       `confirm=would_ask` line (built). Arm a skip only after the 12 h and
       24 h reads show where the threshold falls between people's vhosts
       and the farm's. Care: under an armed skip a farm's clicking clients
       buy its non-clickers a pass (one in four clicking crosses 20 %), so
       the rule must weigh more than the raw share (the clickers' networks,
       `v2_clk`).
-- [ ] **C7 — `re_solve` as a would_ask member** (operator, 2026-12-04):
+- [x] **C7 — `re_solve` as a would_ask member** (operator, 2026-12-04).
+      ARMED 2026-12-04 (`CHALLENGE_V2_ASK_RESOLVE`, default on; `re_solve >= 2`,
+      on IPv6 the same address only): 1 GR client in 24 h, and non-farm bots
+      re-solving armosshop.gr. Was:
       the third clearance of a client on a vhost in 10 minutes (it threw
       the cookie away). Shadow first (`re_solve=` on the solve and
       would_ask confirm lines, built); arm after a read of its cost,
       split by `re_solve_same` on IPv6 (an address change inside the /64
       re-solves with the cookie kept). People without
       cookies pay one click: accepted.
+- [x] **C8 — The readings that fed nothing, re-read** (operator,
+      2026-12-04 night: "promote what helps, improve what can be, retire
+      the rest"; a small share of people, 1-3 %, is accepted, and what
+      catches more of them gets a smaller weight). Measured on 6 nodes,
+      2026-12-04: people = 458 GR/CY solves with real input and 26 GR/CY
+      clickers of the armed ask; the gain = the 3 369 farm and 1 309 GR/CY
+      no-input passes on suspect vhosts the rule did not ask (progress
+      journal, 2026-12-04 night).
+      - ARMED as would_ask members, each with a kill switch, default on:
+        `tz_off` (`tz_cc` utc on any claim, mismatch on a non-mobile one;
+        `CHALLENGE_V2_ASK_TZ`): +52 % of those farm passes, 3 of the 1 309;
+        `dev_nets_desk` (one device shape from 3+ networks, on a positive
+        desktop claim with a `dm` reading, Signal L's gate;
+        `CHALLENGE_V2_ASK_DEVNETS`): +47 %, 1 of the 1 309. The operator's
+        decision on the fingerprint invariant for this one: it reads a
+        population's spread like `cv_nets_hi`, never one fingerprint, and
+        its actuator is one click on a suspect vhost (D5b).
+      - SHADOW, smaller weight: `would_ask_weak=` (`px_fail`, `res_part` on
+        sure misses only, `lang_hdr`, `ua_ch_lie`); a rule asking when two
+        agree is decided on its read. `px_fail` and `res_part` alone are
+        6-7 % of GR/CY no-input passes.
+      - RETIRED (separate nothing): `pow_khs`, `ua_lag`, `scr_shape`, `cvw`,
+        and `raf` in `sig=`. `dpr` stays (Signal L keys on it).
 - [ ] **V1 — Which unarmed vhosts an automatic challenge should reach**
       (operator, 2026-12-04). Shadow: `signal=vhost_profile` (built), the
       readings of every vhost with 50+ addresses side by side; with the
@@ -1352,7 +1528,8 @@ blocklist (AbuseIPDB's model, fed only by our nodes). Design:
   fingerprint / geo policy (see E3's honest limits).
 - **JA4/JA4H edge module.** It needs an nginx module we don't build for
   OpenResty/Angie; the coarse fingerprint with the policy and v2 covers the
-  need.
+  need. *Reopened:* cfm-edge is our own build (N3), and a real JA4 needs no
+  module at all (N6, spike passed 2026-12-04).
 - **Crawler rate-lane.** Traffic rules with rate limits already do it.
 - **Geo-plausibility actions, Signal B (enumeration), Signal D (origin
   dispersion).** Never specified beyond a line; no data asks for them.
@@ -1377,6 +1554,17 @@ blocklist (AbuseIPDB's model, fed only by our nodes). Design:
   (`voices` / `voices_os`) and the PoW's apparent rate (`pow_khs`).
   Media-device counts were rejected: an RDP / VDI / VirtualBox desktop
   reports none, like a farm.
+  **Retired (2026-12-04), after a 6-node fleet read** (458 Greek solves
+  with real input, 26 Greek clickers, ~38 900 farm solves; the §9 fleet
+  check done): `pow_khs` (medians overlap: people 25-40, farms 27-66
+  kH/s), `ua_lag` (on 1 of 8 nodes only, its sample needing 50 real-input
+  Chrome solves since a daemon start; there 11 % of people and 11 % of
+  farms at >= 4), `scr_shape` (`avail_eq` on 4.6 % of people; the
+  desktop-only variant on 16 farm vs 7 Greek no-input passes), `cvw` (the
+  farm's value is its environment, a population value, not a tell) and
+  `raf` in `sig=` (people and farms overlap). The page no longer measures
+  `cvw` or `raf`; `scr`, `cvh` / `cv_nets`, `dm` / `dpr` and `UAMajor`
+  (for `ua_ch`) stay.
 - **Rules on single TLS fingerprints** (the `c2e09593` conjunction, DHE +
   X448, AES-order splits). The fingerprint policy is the lever, and DHE is
   already undermined by middleboxes (`docs/traffic-classifier.md`).
