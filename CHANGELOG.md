@@ -56,6 +56,22 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   ships logonly: the fleet's EOL 2.3 shops never got Adobe's patch, and a
   week of hits decides the promotion to block. Taken from the public
   write-ups and Magento's own code, not memory (WAF_CVE.md).
+- **WAF rules 10039 / 10040: Magento "SessionReaper" (CVE-2025-54236).** The
+  unauthenticated takeover that uploads a PHP session file through the
+  customer address file upload and then has the web API load it. Adobe's fix
+  is for 2.4.x only and does not touch the upload, so the fleet's EOL 2.3
+  shops have no patch. The rule records the upload: a file named `sess_…`
+  or holding a PHP object on that route, and a body too large for the edge
+  to read whole (padding hides the payload from rule 329, which blocked the
+  one attempt seen so far, on mars), and the web API call that points the
+  session save path at it (a `sessionConfig` key). On the upload route, a
+  `sess_…` file or a body too large to read whole is blocked and bans the
+  address for 6 h (no legitimate upload has that name, padding would hide
+  it, and rule 329 can be skipped with a WordPress cookie). A `sess_…` file
+  holding a PHP object on any other route is refused without a ban (rule
+  10040: an admin moving real session files would match). The other
+  signals are logged until a week of hits shows they are safe to block. Taken from Adobe's patch, Sansec's write-ups, a public PoC and
+  Magento's code, not memory (WAF_CVE.md).
 ### Added
 - **Persistence audit: a flagged change is an event and an alert.** An SSH
   key, cron line or file added or changed with a warning or critical flag
