@@ -101,6 +101,14 @@ do
         "POST /?wc-ajax=… chunked: read via the allowlist, burn-in (" .. desc(r) .. ")")
   r = post{ uri = "/", args = "x=1&WC-AJAX=checkout", env = ENFORCE }
   check(r.ok and r.exited == 403, "wc-ajax matched case-insensitively, after other args; enforced (" .. desc(r) .. ")")
+  -- An allowlisted path keeps its read AND its enforcement whatever the
+  -- query: `wc-ajax=` appended to it used to put a chunked body in burn-in.
+  r = post{ uri = "/administrator/index.php", args = "wc-ajax=1" }
+  check(r.ok and r.exited == 403 and not has_log(r, "waf_body_burnin"),
+        "chunked POST to an allowlisted path + ?wc-ajax=: enforced, no burn-in (" .. desc(r) .. ")")
+  r = post{ uri = "/shop/index.php", args = "wc-ajax=1", cl = "9999999" }
+  check(r.ok and r.exited == 403 and not has_log(r, "waf_body_burnin"),
+        "large POST to an allowlisted path + ?wc-ajax=: enforced, no burn-in (" .. desc(r) .. ")")
   r = post{ uri = "/", args = "zwc-ajax=1" }
   check(r.ok and r.exited == nil and r.reads == 0, "a name merely containing wc-ajax= does not force a read (" .. desc(r) .. ")")
 

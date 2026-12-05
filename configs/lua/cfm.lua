@@ -551,16 +551,6 @@ local function waf_should_read_body(uri, method)
   if has(uri, "/wp-content/")     then return true end
   if has(uri, "/wp-includes/")    then return true end
   if has(uri, "/wc-api/")         then return true end
-  -- `uri` is the path ($uri carries no query string): WooCommerce's
-  -- `/?wc-ajax=…` endpoint is matched on the query, by argument name. This
-  -- entry was dead until 2026-10-09: a body the size/CT gate would not have
-  -- read here is new to the WAF, so it is in burn-in like the buffered ones.
-  if ("&" .. lower(ngx.var.args or "")):find("&wc-ajax=", 1, true) then
-    if not (wutil_ok and wutil.waf_body_gate(ct, cl, CFG.waf_body_read_max_cl, false)) then
-      ngx.ctx.cfm_body_burnin = true
-    end
-    return true
-  end
   if has(uri, "/administrator/")  then return true end
   if has(uri, "/components/")     then return true end
   if has(uri, "/modules/")        then return true end
@@ -595,6 +585,20 @@ local function waf_should_read_body(uri, method)
   if uri:match("%.phtml[%?/].*") then return true end
   if uri:match("%.php$")         then return true end
   if uri:match("%.phtml$")       then return true end
+  -- `uri` is the path ($uri carries no query string): WooCommerce's
+  -- `/?wc-ajax=…` endpoint is matched on the query, by argument name. This
+  -- entry was dead until 2026-10-09: a body the size/CT gate would not have
+  -- read here is new to the WAF, so it is in burn-in like the buffered ones.
+  -- AFTER the path allowlist: anyone can append `wc-ajax=` to any URL, and
+  -- checked above them it put a chunked or large body to most of them (read
+  -- and enforced without it) in burn-in, where only BURNIN_ENFORCE_IDS
+  -- blocks; e.g. a Magento upload with `?wc-ajax=1` (fixed 2026-12-05).
+  if ("&" .. lower(ngx.var.args or "")):find("&wc-ajax=", 1, true) then
+    if not (wutil_ok and wutil.waf_body_gate(ct, cl, CFG.waf_body_read_max_cl, false)) then
+      ngx.ctx.cfm_body_burnin = true
+    end
+    return true
+  end
   -- F07: the allowlist above is a fast-path for known-dynamic endpoints. Beyond
   -- it, still inspect body-borne payloads on ANY other POST — extension-less /
   -- clean-URL app routes (/checkout, /order, /cart, custom routers) — which the
@@ -1740,8 +1744,9 @@ local BURNIN_SEV = { logonly = 1, challenge = 2, challenge_v2 = 3, block = 4 }
 -- 10039 / 10040 (CVE-2025-54236, Magento SessionReaper) block a `sess_`
 -- file upload (10039 SESSION_FILE / OVERSIZE on the address file upload,
 -- 10040 OTHER_ROUTE, ban held, run early in the second pass like 10028);
--- the upload can come with a query argument that puts the body in burn-in
--- (`?wc-ajax=`), and 10039's other tags are logonly in code.
+-- off the read list, a chunked or large upload is in burn-in (a renamed
+-- route, `?wc-ajax=` on a clean URL), and 10039's other tags are logonly in
+-- code.
 -- check() runs the held ones (10028, 10040, 10034, 10031 / 10033) early in the
 -- burn-in second pass only.
 local BURNIN_ENFORCE_IDS = { ["10021"] = true, ["10024"] = true, ["10027"] = true, ["10028"] = true,
