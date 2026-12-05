@@ -175,6 +175,11 @@ func TestWAFSecurityRuleHolds(t *testing.T) {
 	if got, ok := wafSecurityRuleOverrides(KV{})["10037"]; !ok || got != 0 {
 		t.Errorf("RULE_10037 should default to the code hold 0, got %d (present=%v)", got, ok)
 	}
+	// 10040 (SessionReaper off the upload route) blocks since 2026-12-05,
+	// edge 403 only: a host admin moving real session files would match.
+	if got, ok := wafSecurityRuleOverrides(KV{})["10040"]; !ok || got != 0 {
+		t.Errorf("RULE_10040 should default to the code hold 0, got %d (present=%v)", got, ok)
+	}
 	// 440: task=run alone is the marker and a page can make a visitor's
 	// browser send it; arming its ban is a decision after the burn-in.
 	if got, ok := wafSecurityRuleOverrides(KV{})["440"]; !ok || got != 0 {

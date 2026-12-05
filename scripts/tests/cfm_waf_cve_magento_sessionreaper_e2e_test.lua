@@ -30,7 +30,7 @@ local function post(t)
   local headers = { ["content-type"] = CT, ["user-agent"] = "Mozilla/5.0", host = "shop.example" }
   local vars = { http_content_type = CT, http_content_length = t.cl,
                  cfm_body_buffered = t.buffered and "1" or "" }
-  return H.run{ method = "POST", uri = "/customer/address_file/upload", args = t.args or "",
+  return H.run{ method = "POST", uri = t.uri or "/customer/address_file/upload", args = t.args or "",
                 body = t.body or SESS, headers = headers, vars = vars }
 end
 
@@ -40,6 +40,11 @@ do
   r = post{ buffered = true, args = "wc-ajax=1" }
   check(r.ok and r.exited == 403 and r.action == "block",
     "sess_ upload, chunked, ?wc-ajax= (burn-in): blocked (" .. desc(r) .. ")")
+  -- 10040 (off the route, ban held) in the burn-in too
+  local other = multipart("sess_e2e2", '_|O:8:"stdClass":0:{}')
+  r = post{ buffered = true, args = "wc-ajax=1", uri = "/media/upload", body = other }
+  check(r.ok and r.exited == 403 and r.action == "block",
+    "sess_ + object off the route, chunked, ?wc-ajax= (burn-in): blocked (" .. desc(r) .. ")")
   local img = multipart("photo.png", "\137PNG\r\n\26\n....IHDR")
   r = post{ buffered = true, args = "wc-ajax=1", body = img }
   check(r.ok and r.exited == nil, "an image upload in burn-in: allowed (" .. desc(r) .. ")")

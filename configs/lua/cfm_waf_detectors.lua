@@ -6562,8 +6562,9 @@ end
 -- Rule 329 blocked the plain stage (1) once (mars, inoxweb.gr, 2026-12-04:
 -- WAF_RCE:PHP_OBJECT_INJECTION:PLAIN on /customer/address_file/upload), but
 -- it skips any request with a wordpress_logged_in_ cookie. This rule runs
--- before it: SESSION_FILE / OTHER_ROUTE block (cfm_waf.lua), the other tags
--- are logonly and listed with 329's block (also_rule_ids). The route is
+-- before it: SESSION_FILE / OVERSIZE block (cfm_waf.lua), SESSION_OBJECT is
+-- logonly and listed with 329's block (also_rule_ids). OTHER_ROUTE is rule
+-- 10040's (same detector), its ban held. The route is
 -- matched on the lowercased path: Magento's
 -- ActionList looks controllers up lowercased, and a store code or
 -- /index.php in front still routes.

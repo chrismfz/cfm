@@ -33,7 +33,10 @@ check(snap.rule_cve_magento_sessionreaper == "block",
 for k, _ in pairs(snap) do
   if k:sub(1, 5) == "rule_" then waf.set_rule(k, "disabled") end
 end
+check(snap.rule_cve_magento_sessionreaper_elsewhere == "block",
+  "rule 10040 ships at block (got " .. tostring(snap.rule_cve_magento_sessionreaper_elsewhere) .. ")")
 waf.set_rule("rule_cve_magento_sessionreaper", "block")
+waf.set_rule("rule_cve_magento_sessionreaper_elsewhere", "block")
 
 local UP = "/customer/address_file/upload"
 local IOC = '_|O:31:"GuzzleHttp\\Cookie\\FileCookieJar":0:{}'
@@ -64,10 +67,11 @@ local function fires(ctx, tag, label)
   check(reason == "WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:" .. tag,
     label .. " — reason …:" .. tag .. " (got " .. tostring(reason) .. ")")
   -- only a `sess_` file upload blocks; every other tag is logonly in code
-  local want = (tag == "SESSION_FILE" or tag == "OTHER_ROUTE") and "block" or "logonly"
+  local want = (tag == "SESSION_FILE" or tag == "OVERSIZE" or tag == "OTHER_ROUTE") and "block" or "logonly"
   check(action == want, label .. " — " .. want .. " (got " .. tostring(action) .. ")")
+  local want_id = (tag == "OTHER_ROUTE") and 10040 or 10039
   if rule_id ~= nil then
-    check(tonumber(rule_id) == 10039, label .. " — rule 10039 (got " .. tostring(rule_id) .. ")")
+    check(tonumber(rule_id) == want_id, label .. " — rule " .. want_id .. " (got " .. tostring(rule_id) .. ")")
   end
 end
 local function clean(ctx, label)
@@ -101,6 +105,10 @@ do
   fires(req(UP, seen, { clen = #full }), "OVERSIZE", "padded session file, cut at 32 KB")
   fires(req(UP, multipart("pic.png", "x"), { clen = 900000 }), "OVERSIZE", "declared longer than read")
   fires(req(UP, "", { clen = 900000 }), "OVERSIZE", "a body the edge could not read")
+  -- padding in a field BEFORE the sess_ part: the name is past the cut
+  local padded = "--" .. BND .. '\r\nContent-Disposition: form-data; name="form_key"\r\n\r\n' ..
+    string.rep("A", 40000) .. "\r\n" .. multipart("sess_x", IOC)
+  fires(req(UP, padded:sub(1, 32768), { clen = #padded }), "OVERSIZE", "padding field before the sess_ part")
   -- rule 329 alone does not see the padded object
   waf.set_rule("rule_cve_magento_sessionreaper", "disabled")
   waf.set_rule("rule_php_object_injection", "block")
@@ -173,6 +181,10 @@ do
   clean(req(UP, multipart("sess_x", IOC), { deferred = true }), "burn-in first pass (body deferred)")
   local second = req(UP, multipart("sess_x", IOC)); second.burnin_pass = true
   fires(second, "SESSION_FILE", "burn-in second pass")
+  clean(req("/some/module/upload", multipart("sess_q1", IOC, "file"), { deferred = true }),
+    "10040, burn-in first pass")
+  local other = req("/some/module/upload", multipart("sess_q1", IOC, "file")); other.burnin_pass = true
+  fires(other, "OTHER_ROUTE", "10040, burn-in second pass (early)")
 end
 
 -- ── With rule 329 on: logonly 10039 never ends the check, 329 still blocks ─
@@ -245,6 +257,9 @@ waf.set_rule("rule_php_object_injection", "disabled")
 -- ── Modes ──────────────────────────────────────────────────────────────────
 waf.set_rule("rule_cve_magento_sessionreaper", "disabled")
 clean(req(UP, multipart("sess_x", IOC)), "disabled")
+fires(req("/some/module/upload", multipart("sess_q1", IOC, "file")), "OTHER_ROUTE", "10040 runs with 10039 disabled")
+waf.set_rule("rule_cve_magento_sessionreaper_elsewhere", "disabled")
+clean(req("/some/module/upload", multipart("sess_q1", IOC, "file")), "10040 disabled")
 
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")
