@@ -234,7 +234,7 @@ func printKeys(r cliResponse, flagged bool) error {
 			if len(f.AlsoAccounts) > 0 {
 				acct += "+" + strings.Join(f.AlsoAccounts, "+")
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", printable(acct), dash(k.Type), k.Fingerprint, printable(dash(k.Comment)), strings.Join(fl, ","), printable(f.Path))
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", printable(acct), printable(dash(k.Type)), printable(k.Fingerprint), printable(dash(k.Comment)), strings.Join(fl, ","), printable(f.Path))
 		}
 	}
 	return w.Flush()

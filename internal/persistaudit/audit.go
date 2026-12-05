@@ -39,15 +39,15 @@ type auditor struct {
 func newAuditor(sc *scanner, st store) *auditor {
 	a := &auditor{scanner: sc, store: st, logf: logging.Logf, stop: make(chan struct{}), done: make(chan struct{})}
 	doc, ch, err := st.load()
+	a.changes = ch
 	switch {
-	case err != nil && doc != nil:
-		// The snapshot is fine; only the change log was lost.
-		a.logf("[persistaudit] %v", err)
+	case doc != nil:
 		a.snap, a.baselineAt = doc.Snapshot, doc.BaselineAt
+		if err != nil {
+			a.logf("[persistaudit] %v", err)
+		}
 	case err != nil:
 		a.logf("[persistaudit] state in %s unreadable, taking a new baseline: %v", st.dir, err)
-	case doc != nil:
-		a.snap, a.baselineAt, a.changes = doc.Snapshot, doc.BaselineAt, ch
 	}
 	if a.snap != nil && strings.HasPrefix(a.snap.AuthorizedKeysFrom, "sshd -T") && len(a.snap.AuthorizedKeysFiles) > 0 {
 		sc.knownPats = append([]string{}, a.snap.AuthorizedKeysFiles...)
@@ -104,10 +104,7 @@ func (a *auditor) scanOnce() {
 		a.logf("[persistaudit] %s", describe(c))
 	}
 	if len(ch) > 0 {
-		a.changes = append(a.changes, ch...)
-		if n := len(a.changes) - maxChanges; n > 0 {
-			a.changes = append([]Change{}, a.changes[n:]...)
-		}
+		a.changes = trimChanges(append(a.changes, ch...), maxChanges)
 	}
 	a.save(ch)
 }
@@ -134,7 +131,9 @@ func describe(c Change) string {
 	}
 	if c.Subject == SubjectSSHKey {
 		what = c.KeyType + " " + c.Fingerprint
-		if c.Comment != "" {
+		// An unparsable line's "comment" is just its last word (a
+		// hardlinked file can hold anything): never logged.
+		if c.Comment != "" && !strings.HasPrefix(c.Fingerprint, "line:") {
 			what += " " + fmt.Sprintf("%q", c.Comment)
 		}
 	}
@@ -182,8 +181,10 @@ func Enable() {
 	go shared.run(Interval)
 }
 
-// Shutdown stops the auditor and waits for a running scan to finish. Safe
-// when never enabled.
+// Shutdown stops the auditor and waits for a running scan to finish, up to
+// shutdownWait (a home on a hung NFS mount can block a scan's stat: the
+// config apply and the daemon's stop must not hang on it). Safe when never
+// enabled.
 func Shutdown() {
 	sharedMu.Lock()
 	a := shared
@@ -191,8 +192,48 @@ func Shutdown() {
 	sharedMu.Unlock()
 	if a != nil {
 		close(a.stop)
-		<-a.done
+		select {
+		case <-a.done:
+		case <-time.After(shutdownWait):
+			a.logf("[persistaudit] stopped without waiting for a scan still running after %s", shutdownWait)
+		}
 	}
+}
+
+var shutdownWait = 20 * time.Second
+
+// trimChanges keeps the log within max by dropping the oldest records of
+// the account that holds the most, so one account churning its own files
+// cannot push every other account's history out.
+func trimChanges(ch []Change, max int) []Change {
+	excess := len(ch) - max
+	if excess <= 0 {
+		return ch
+	}
+	count := map[string]int{}
+	for _, c := range ch {
+		count[c.Account]++
+	}
+	drop := map[string]int{}
+	for ; excess > 0; excess-- {
+		top, n := "", -1
+		for acct, k := range count {
+			if k > n || k == n && acct < top {
+				top, n = acct, k
+			}
+		}
+		count[top]--
+		drop[top]++
+	}
+	out := make([]Change, 0, max)
+	for _, c := range ch {
+		if drop[c.Account] > 0 {
+			drop[c.Account]--
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 // View is what the API serves: the latest inventory and the change log.

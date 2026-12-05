@@ -42,9 +42,12 @@ the resolution fails the open instead of redirecting root's read. Only a uid
 a FIFO. Files are parsed up to a cap (256 KiB of keys, 64 KiB of crontab;
 flag `truncated`), but hashed whole (`content_sha256`, up to 64 MiB): a key
 or a line hidden behind padding past the cap changes the hash, and is
-reported as a `modified` file whose part past the cap is not itemised. A key
-line is recognised by its blob (its own type field), so sshd's short type
-names (`ED25519`, `RSA`) parse too.
+reported as a `modified` file whose part past the cap is not itemised. Past
+the hashed 64 MiB, a change of size or mtime is that change. A key line is
+recognised by its blob (its own printable type field), so sshd's short
+type names (`ED25519`, `RSA`) parse too. Text is kept as valid UTF-8, an
+invalid byte as U+FFFD (as `state.json` stores it), so a latin-1 comment is
+not "modified" at every restart.
 
 ## Changes
 
@@ -59,12 +62,25 @@ change:
 | `cron_entry` | path + hash of the whole line | added, removed (an edited line is both) |
 | `cron_file` | path | added, removed, modified |
 
+One file itemises at most 50 keys or lines per scan
+(`maxItemsPerFile`; flagged ones first); the rest are one `modified`
+summary change of the file ("N more keys changed in this scan, not
+itemised"), and the inventory still lists everything the file holds. An
+account can rewrite its own files with thousands of lines every interval:
+itemised, that flooded the daemon log and pushed every older record out of
+the change log.
+
 A change happened after `since` (the previous scan) and no later than `at`.
 `file_mtime` is the file's mtime when the change was seen: for an added line,
 usually the moment it was written. The state survives a restart
 (`/var/lib/cfm/persistaudit/state.json`): a key planted while the daemon was
 down is seen at its first scan, with the window covering the downtime. The
-change log keeps the newest 5000 (`changes.json`). Both files are 0600 in a
+change log keeps 5000 records (`changes.json`); past that, the oldest
+records of the account holding the most go first, so one account's churn
+cannot push another's history out (it can push out its own older records;
+the inventory still shows what its files hold now, with their mtimes). A
+lost or corrupt `state.json` costs the snapshot (a new baseline), never the
+change log. Both files are 0600 in a
 0700 directory: a cron line can carry a password.
 
 **An unknown never reads as a change.** A file that cannot be read (an I/O
@@ -81,10 +97,14 @@ On a key: `shared` (held by 3 or more accounts on the node, with
 key: the page tells which), `known_bad_comment` (`mdrfckr`, the Outlaw /
 Dota botnet's key), `forced_command` (a `command=` option), `unparsable`.
 On a file: `group_or_world_writable`, `owner_mismatch` (owned by neither the
-account nor root), `symlink`, and `truncated`.
-On a cron line: `suspicious` (`cronrisk.Suspicious`: fetch-and-run, base64
-decode, an absolute `/tmp`, `/var/tmp` or `/dev/shm` path, an interpreter
-one-liner, `eval`, `nohup`) and `reboot` (`@reboot`).
+account nor root), `symlink`, `hardlinked` (more than one name: it may be
+another file's content; an unparsable line's text is never logged), and
+`truncated`.
+On a cron line: `suspicious` (`cronrisk.Suspicious`: fetch-and-run, a
+fetched file then run, base64 decode, a reverse shell, an absolute `/tmp`,
+`/var/tmp` or `/dev/shm` path something runs from (not an output
+redirection's target, a `find`/`rm` cleanup or an ordinary variable), an
+interpreter one-liner, `eval`, `nohup`) and `reboot` (`@reboot`).
 
 A flag is a reason to look, never a verdict: nothing is removed, blocked or
 alerted on it.
@@ -125,7 +145,11 @@ restart.
 - `/etc/cron.{hourly,daily,weekly,monthly}/` scripts, systemd timers, user
   units and `AuthorizedKeysCommand` are not read yet, nor an
   `AuthorizedKeysFile` set only inside an sshd `Match` block (`sshd -T`
-  prints the global value).
+  prints the global value). When the setting itself changes (or a baseline
+  taken with OpenSSH's default meets a working `sshd -T`), a file no longer
+  in it is "not read any more", its keys not itemised as removed.
+- A binary run from a hidden directory in the home (`~/.cache/.x/run`) is
+  not flagged on its path: too many tools live there.
 - Files whose names cron itself skips (`.rpmnew`, `.rpmsave`, `.dpkg-*`,
   dot files, `~`) are not read.
 

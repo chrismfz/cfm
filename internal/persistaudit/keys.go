@@ -22,6 +22,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 
@@ -237,6 +238,9 @@ func readKeyFile(path string, a account) *KeyFile {
 	fillStat(f, &kf.Mode, &kf.Owner, &kf.Size, &kf.MTime)
 	readKeys(f, kf)
 	kf.Flags = fileFlags(kf.Mode, kf.Owner, a.uid, kf.Symlink != "", kf.Truncated)
+	if hardlinked(f) {
+		kf.Flags = append(kf.Flags, "hardlinked")
+	}
 	return kf
 }
 
@@ -253,6 +257,9 @@ func escapingKeyFile(kf *KeyFile, a account) *KeyFile {
 				fillStat(f, &kf.Mode, &kf.Owner, &kf.Size, &kf.MTime)
 				readKeys(f, kf)
 				kf.Flags = fileFlags(kf.Mode, kf.Owner, a.uid, true, kf.Truncated)
+				if hardlinked(f) {
+					kf.Flags = append(kf.Flags, "hardlinked")
+				}
 				return kf
 			}
 		}
@@ -393,6 +400,18 @@ func fileFlags(mode string, owner, uid int, symlink, truncated bool) []string {
 	return fl
 }
 
+// hardlinked: a key file with more than one name. What it holds may be
+// another file's content (a root-owned file linked into a home), so its
+// lines are a reason to look and an unparsable line's text is never logged.
+func hardlinked(f *os.File) bool {
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && fi.Mode().IsRegular() && st.Nlink > 1
+}
+
 func fillStat(f *os.File, mode *string, owner *int, size *int64, mtime *time.Time) {
 	fi, err := f.Stat()
 	if err != nil {
@@ -527,6 +546,12 @@ func badCommentFlag(comment string) []string {
 }
 
 func isKeyType(s string) bool {
+	// An account writes the blob: only a printable ASCII type is a type.
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x21 || s[i] > 0x7e {
+			return false
+		}
+	}
 	for _, p := range []string{"ssh-", "ecdsa-sha2-", "sk-ssh-", "sk-ecdsa-"} {
 		if strings.HasPrefix(s, p) {
 			return true
@@ -557,11 +582,36 @@ func splitField(s string) (string, string) {
 	return s, ""
 }
 
+// clip makes s valid UTF-8 and cuts it to at most n bytes on a rune
+// boundary. Invalid bytes become U+FFFD one by one, as encoding/json writes
+// them: a value read from disk then compares equal to the one stored in
+// state.json, or every restart would report a latin-1 comment as modified.
 func clip(s string, n int) string {
+	s = validUTF8(s)
 	if len(s) <= n {
 		return s
 	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
 	return s[:n] + "…"
+}
+
+func validUTF8(s string) string {
+	if utf8.ValidString(s) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			b.WriteRune(utf8.RuneError)
+		} else {
+			b.WriteString(s[i : i+size])
+		}
+		i += size
+	}
+	return b.String()
 }
 
 // markShared flags every key held by sharedMin or more accounts.

@@ -34,8 +34,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   its last-known content and never reads as "every key removed". A symlink
   inside an account's home is followed (one leaving it is recorded, not
   read), and a file is hashed whole, so a key hidden behind padding past the
-  read cap is still a change. Cron lines and key options never reach the
-  daemon log. Record only: nothing is removed, blocked or
+  read cap is still a change (past the hashed 64 MiB, a write to the file
+  is). An account rewriting its own files with thousands of lines is one
+  summary change per file per scan, and the change log, when full, drops the
+  oldest records of the account holding the most, so one account cannot
+  flood the daemon log or push the others' history out. Cron lines and key
+  options never reach the daemon log. Record only: nothing is removed, blocked or
   alerted yet. `cfm audit [changes|keys|cron]` and the admin-only
   `GET /api/v1/audit/persistence` read it; `PERSIST_AUDIT = 0` in `cfm.conf`
   turns it off.
@@ -44,7 +48,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **Account forensics' suspicious-cron check no longer flags CageFS's
   `.cagefs/tmp/`, an account's own `~/tmp/` or `wp eval-file`.** A
   world-writable directory counts only as an absolute `/tmp`, `/var/tmp` or
-  `/dev/shm` path. The list is now one, shared with the persistence audit.
+  `/dev/shm` path, and not as an output redirection's target, a `find` /
+  `rm` cleanup's argument or an ordinary variable (`TMPDIR=/tmp/x`). It now
+  also flags a reverse shell (`/dev/tcp/`, `nc -e`), a fetch run through
+  `$(curl …)` or `| env bash`, and a fetched file then run. The list is now
+  one, shared with the persistence audit.
 - **cfm-admin Settings: the page follows the Detectors, Alerts and Notifier
   pages.** It now says who is signed in, whether the authenticator app (TOTP)
   is on and how many recovery codes are left, read from the server instead of

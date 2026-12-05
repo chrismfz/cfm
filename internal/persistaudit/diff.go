@@ -2,7 +2,9 @@ package persistaudit
 
 import (
 	"fmt"
+	"sort"
 	"strings"
+	"time"
 )
 
 // Diff compares a scan with the previous one. It returns the changes and
@@ -28,8 +30,13 @@ func Diff(prev, cur *Snapshot) ([]Change, *Snapshot) {
 	for i := range merged.SSHFiles {
 		ck[merged.SSHFiles[i].Path] = &merged.SSHFiles[i]
 	}
+	patsChanged := !sameStrings(prev.AuthorizedKeysFiles, cur.AuthorizedKeysFiles)
 	for _, p := range unionPaths(pk, ck) {
-		out = append(out, diffKeyFile(pk[p], ck[p], base)...)
+		ch := diffKeyFile(pk[p], ck[p], base)
+		if patsChanged && pk[p] != nil && ck[p] == nil {
+			ch = settingChangedRemoval(ch, prev.AuthorizedKeysFiles, cur.AuthorizedKeysFiles)
+		}
+		out = append(out, capItems(ch, SubjectSSHKey, "key")...)
 	}
 
 	pc := map[string]*CronFile{}
@@ -41,9 +48,104 @@ func Diff(prev, cur *Snapshot) ([]Change, *Snapshot) {
 		cc[merged.CronFiles[i].Path] = &merged.CronFiles[i]
 	}
 	for _, p := range unionPaths(pc, cc) {
-		out = append(out, diffCronFile(pc[p], cc[p], base)...)
+		out = append(out, capItems(diffCronFile(pc[p], cc[p], base), SubjectCronEntry, "line")...)
 	}
 	return out, &merged
+}
+
+// maxItemsPerFile bounds the keys or cron lines one file itemises in one
+// scan. An account can rewrite its own files with thousands of lines every
+// interval: itemised, they flooded the daemon log and pushed every older
+// record out of the change log. Past the bound the scan writes one summary
+// change per file; flagged items are itemised first, and the inventory
+// still lists every key and line.
+const maxItemsPerFile = 50
+
+func capItems(ch []Change, itemSubject, noun string) []Change {
+	n := 0
+	for _, c := range ch {
+		if c.Subject == itemSubject {
+			n++
+		}
+	}
+	if n <= maxItemsPerFile {
+		return ch
+	}
+	items := make([]Change, 0, n)
+	out := make([]Change, 0, maxItemsPerFile+4)
+	for _, c := range ch {
+		if c.Subject == itemSubject {
+			items = append(items, c)
+		} else {
+			out = append(out, c)
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool { return ownFlag(items[i].Flags) && !ownFlag(items[j].Flags) })
+	out = append(out, items[:maxItemsPerFile]...)
+	count := map[string]int{}
+	for _, c := range items[maxItemsPerFile:] {
+		count[c.Action]++
+	}
+	var parts []string
+	for _, a := range []string{ActionAdded, ActionRemoved, ActionModified} {
+		if count[a] > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", count[a], a))
+		}
+	}
+	x := items[0]
+	x.Action, x.Fingerprint, x.KeyType, x.Comment, x.Options, x.Line, x.Flags = ActionModified, "", "", "", "", "", nil
+	if itemSubject == SubjectSSHKey {
+		x.Subject = SubjectSSHFile
+	} else {
+		x.Subject = SubjectCronFile
+	}
+	x.Detail = fmt.Sprintf("%d more %ss changed in this scan, not itemised (%s); the inventory lists what the file holds now",
+		len(items)-maxItemsPerFile, noun, strings.Join(parts, ", "))
+	return append(out, x)
+}
+
+// ownFlag: a flag of the key or line itself (a file's flags are on every
+// item of the file and rank none above another).
+func ownFlag(fl []string) bool {
+	for _, f := range fl {
+		switch f {
+		case "group_or_world_writable", "owner_mismatch", "symlink", "symlink_not_read", "truncated", "hardlinked":
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+// settingChangedRemoval: a key file that is gone after sshd's
+// AuthorizedKeysFile setting changed (or a baseline taken with OpenSSH's
+// default met a working sshd -T) may only no longer be read; its keys are
+// not itemised as removed.
+func settingChangedRemoval(ch []Change, was, now []string) []Change {
+	out := ch[:0:0]
+	for _, c := range ch {
+		if c.Subject == SubjectSSHKey {
+			continue
+		}
+		if c.Subject == SubjectSSHFile && c.Action == ActionRemoved {
+			c.Detail = fmt.Sprintf("not read any more: sshd's AuthorizedKeysFile changed (%s → %s); the file itself may still be there",
+				strings.Join(was, " "), strings.Join(now, " "))
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func sameStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func unionPaths[T any](a, b map[string]T) []string {
@@ -219,7 +321,7 @@ func diffKeyFile(p, c *KeyFile, base Change) []Change {
 		switch {
 		case readable(p.Unread, p.Error) && readable(c.Unread, c.Error):
 			out = append(out, diffKeys(p, c, keyCh)...)
-			if x, ok := pastCapChange(p.Truncated || c.Truncated, p.ContentHash, c.ContentHash, c.Size); ok {
+			if x, ok := pastCapChange(p.Truncated || c.Truncated, p.ContentHash, c.ContentHash, p.Size, c.Size, p.MTime, c.MTime); ok {
 				y := ch(ActionModified, SubjectSSHFile, c)
 				y.Detail, y.Flags = x, c.Flags
 				out = append(out, y)
@@ -235,11 +337,18 @@ func diffKeyFile(p, c *KeyFile, base Change) []Change {
 
 // pastCapChange: a file larger than the parse cap whose whole-content hash
 // changed. What changed past the cap is not itemised, but it is reported.
-func pastCapChange(truncated bool, pHash, cHash string, size int64) (string, bool) {
-	if !truncated || pHash == "" || cHash == "" || pHash == cHash {
+// Past hashMax the hash stops: there a change of size or mtime counts.
+func pastCapChange(truncated bool, pHash, cHash string, pSize, cSize int64, pMTime, cMTime time.Time) (string, bool) {
+	if !truncated || pHash == "" || cHash == "" {
 		return "", false
 	}
-	return fmt.Sprintf("the file (%d bytes) is larger than the read cap and its content changed; the part past the cap is not itemised", size), true
+	if pHash != cHash {
+		return fmt.Sprintf("the file (%d bytes) is larger than the read cap and its content changed; the part past the cap is not itemised", cSize), true
+	}
+	if cSize > hashMax && (pSize != cSize || !pMTime.Equal(cMTime)) {
+		return fmt.Sprintf("the file (%d bytes, was %d) is larger than the hashed part and was written to; what changed past it is not known", cSize, pSize), true
+	}
+	return "", false
 }
 
 func diffKeys(p, c *KeyFile, keyCh func(string, *KeyFile, Key, string) Change) []Change {
@@ -371,7 +480,7 @@ func diffCronFile(p, c *CronFile, base Change) []Change {
 					out = append(out, entryCh(ActionRemoved, c, e, ""))
 				}
 			}
-			if x, ok := pastCapChange(p.Truncated || c.Truncated, p.ContentHash, c.ContentHash, c.Size); ok {
+			if x, ok := pastCapChange(p.Truncated || c.Truncated, p.ContentHash, c.ContentHash, p.Size, c.Size, p.MTime, c.MTime); ok {
 				y := ch(ActionModified, SubjectCronFile, c)
 				y.Detail, y.Flags = x, c.Flags
 				out = append(out, y)

@@ -41,35 +41,47 @@ type stateDoc struct {
 type store struct{ dir string }
 
 func (s store) load() (*stateDoc, []Change, error) {
+	// The change log is read whatever the state file holds: a lost
+	// snapshot means a new baseline, never a lost history.
+	ch, cerr := s.loadChanges()
 	var st stateDoc
 	raw, err := os.ReadFile(filepath.Join(s.dir, stateFile))
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil, nil
+		return nil, ch, cerr
 	}
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := json.Unmarshal(raw, &st); err != nil || st.Snapshot == nil {
-		if err == nil {
+	if err == nil {
+		if err = json.Unmarshal(raw, &st); err == nil && st.Snapshot == nil {
 			err = errors.New("no snapshot")
 		}
-		return nil, nil, err
 	}
+	if err != nil {
+		if cerr != nil {
+			err = fmt.Errorf("%w; %v", err, cerr)
+		}
+		return nil, ch, err
+	}
+	return &st, ch, cerr
+}
+
+// loadChanges reads the change log. One that cannot be read or parsed is
+// moved aside, never overwritten by the next change.
+func (s store) loadChanges() ([]Change, error) {
 	var ch []Change
 	p := filepath.Join(s.dir, changesFile)
-	raw, err = os.ReadFile(p)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-	case err != nil:
-		return &st, nil, fmt.Errorf("change log %s: %w", p, err)
-	default:
-		if err := json.Unmarshal(raw, &ch); err != nil {
-			// Kept aside, never overwritten by the next change.
-			_ = os.Rename(p, p+".bad")
-			return &st, nil, fmt.Errorf("change log %s unreadable, moved to %s.bad: %w", p, p, err)
-		}
+	raw, err := os.ReadFile(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
 	}
-	return &st, ch, nil
+	if err == nil {
+		err = json.Unmarshal(raw, &ch)
+	}
+	if err != nil {
+		if rerr := os.Rename(p, p+".bad"); rerr != nil {
+			return nil, fmt.Errorf("change log %s unreadable (%v), and not moved aside: %v", p, err, rerr)
+		}
+		return nil, fmt.Errorf("change log %s unreadable, moved to %s.bad: %w", p, p, err)
+	}
+	return ch, nil
 }
 
 func (s store) saveState(st *stateDoc) error { return s.write(stateFile, st) }
