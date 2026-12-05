@@ -21,6 +21,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **`GET /api/v1/audit/persistence?cron=0` leaves the crontabs out.** The
+  keys and the change log stay and the summary still counts the cron files;
+  it is for cfm-web's hourly SSH key index, so no cron line (a
+  `mysqldump -p…` can carry a password) leaves the node for it. The response
+  says `cron_omitted`.
 - **`signal=vhost_features` in `cfm.abuse_shadow.log`** (shadow, under
   `ABUSE_SHADOW`; decides nothing): every 5 minutes, the numbers of each vhost
   with 20+ addresses (the 60 busiest), for the offline replay that decides
