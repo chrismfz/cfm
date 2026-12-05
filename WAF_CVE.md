@@ -648,17 +648,18 @@ tested in the `php_upload_progress` files, 10029 in
     match (`HoldAutoblock`, `RULE_10040 = 0`); late with the held rules,
     early in the burn-in second pass like 10028. Rule 329 (armed) runs
     first and blocks and bans the same upload unless a
-    `wordpress_logged_in_` cookie skips it, so the hold spares mostly a
-    logged-in WordPress admin.
+    `wordpress_logged_in_` cookie is sent (329 then only records it,
+    logonly), so the hold spares mostly a logged-in WordPress admin.
   - Route: `/customer/address_file/upload` followed by the end or `/`,
     lowercased (Magento's ActionList looks controllers up lowercased); a
     store code or `/index.php` in front still matches.
   - Modes (decided 2026-12-05, operator; straight to block, an exception
     to the logonly → challenge → block order): 10039's `SESSION_FILE` and
     `OVERSIZE` block, armed (`WAF_CVE`'s 6 h ban): a `sess_` file upload
-    has no legitimate use, and rule 329 is no cover, since it is skipped on
-    any request with a `wordpress_logged_in_` cookie (a Magento shop
-    ignores it). 10040 blocks with its ban held. `SESSION_OBJECT` and
+    has no legitimate use, and rule 329 is no cover, since it only records
+    (logonly) a request with a `wordpress_logged_in_` cookie (a Magento
+    shop ignores it; it was skipped outright until 2026-12-05). 10040
+    blocks with its ban held. `SESSION_OBJECT` and
     `SESSION_CONFIG` are logonly in code whatever the mode (as 10037's
     `SEF`) until their burn-in hits are read; a logonly tag is listed with
     329's block (`also_rule_ids`). 10039 and 10040 are in `cfm.lua`'s
@@ -714,8 +715,9 @@ R3 (upload) and R5 (`wp-config` traversal) are covered by the generic rules
   `WAF_RCE`, armed block), not a `10xxx` rule: it is a vulnerability class,
   not one CVE. Rather than promote the broad rule 306 (`WAF_SERIALIZE`,
   `challenge_v2`, args only), which would ban legitimate authenticated
-  serialized blobs (WooCommerce / Elementor / WPML), 329 is unauth-gated and
-  reads an `O:N:"…"`/`C:N:"…"` marker in args or body (base64 included).
+  serialized blobs (WooCommerce / Elementor / WPML), 329 enforces on
+  unauthenticated requests only (with a `wordpress_logged_in_` cookie it
+  records logonly, `:WP_LOGGED_IN`, since 2026-12-05) and reads an `O:N:"…"`/`C:N:"…"` marker in args or body (base64 included).
 - **R8 (JetEngine SQLi) → skipped.** Rule 301 (`WAF_SQLI`, armed block)
   already catches the keyword markers; JetEngine's keyword-less operator /
   blind SQLi cannot be signatured without FPing legit filter traffic. The fix

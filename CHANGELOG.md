@@ -52,6 +52,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   solved (`backoff=skip_humans` on `auto_on_ctx`). The arm outcome keeps the
   reading under `shadow` (withheld from scoped callers). `docs/vhost-auto-arm.md`.
 
+### Security
+- **WAF rule 329 (PHP object injection) no longer skips a request with a
+  `wordpress_logged_in_` cookie.** Any client can send that cookie and the
+  edge cannot check it, so it was a free bypass of an armed block rule, and
+  a non-WordPress app (Magento) ignores it. Such a request is now scanned and
+  recorded logonly, its reason tagged `:WP_LOGGED_IN`, whatever the rule's
+  mode: nothing new is blocked yet, and the hits show what logged-in
+  WordPress traffic sends before anything is enforced on it.
+
 ## 2026.12.05
 
 ### Security

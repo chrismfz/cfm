@@ -242,7 +242,7 @@ do
   check(reason == "WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:SESSION_FILE" and action == "block",
     "the PoC upload is 10039's block (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
   if rid ~= nil then check(tonumber(rid) == 10039, "rule id 10039 (got " .. tostring(rid) .. ")") end
-  -- with the WordPress cookie that turns 329 off, still blocked
+  -- with the WordPress cookie (329 only records it, logonly), still blocked
   local c = req(UP, multipart("sess_abc", IOC)); c.cookie = "wordpress_logged_in_x=1"
   hit, reason, _, action = waf.check(c)
   check(action == "block" and reason == "WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:SESSION_FILE",
