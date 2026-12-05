@@ -6487,6 +6487,141 @@ do -- rules 10027 / 10028: locals scoped (the file is near the 200-local cap)
     end
     return nil
   end
+
+  -- Rule 10039 stage 2 (CVE-2025-54236 "SessionReaper"): the web API call
+  -- that builds the session config and sets its save path to the uploaded
+  -- session file. Every vector of the public PoC (alexb616/SessionReaper-
+  -- CVE-2025-54236, read 2026-12-05) ends at the same constructor chain,
+  -- `… → context → urlBuilder → session → sessionConfig → savePath`, from
+  -- PUT guest-carts/<id>/order and POST …/set-payment-information
+  -- (`paymentMethod → paymentData`) or POST …/estimate-shipping-methods
+  -- (`address → addressConfig → addressHelper`). SESSION_CONFIG: a
+  -- `sessionConfig` name in a REST (write) / SOAP call's input, read as 10038
+  -- reads `sourceData` (`_` dropped, case ignored, JSON keys \u-unescaped,
+  -- XML names, query / form bracket keys): a superset of Magento's exact
+  -- constructor-parameter match. Keyed on the session manager's
+  -- `sessionConfig` parameter, not on `savePath` under it: a `save_path`
+  -- field is a name a module's own integration may send. Padding that
+  -- pushes the key past waf_body_max_len on the cart routes is 10038's
+  -- OVERSIZE (this rule depends on it for that case).
+  local function reaper_mark(seen, name)
+    if (lower(name):gsub("_", "")) == "sessionconfig" then seen.sc = true; return true end
+    return false
+  end
+
+  function _M.detect_cve_magento_sessionreaper_api(uri, raw_uri, method, args, body, headers, body_unread, memo)
+    if body_unread then return nil end
+    local c = polyshell_ctx(memo, uri, raw_uri, method, args, body, headers)
+    if not c then return nil end
+    local seen = {}
+    if ((c.kind == "soap" or has(c.media, "xml")) and xml_names_hit(c.body, seen, reaper_mark))
+       or (has(c.media, "json") and json_keys_hit(c.body, seen, reaper_mark))
+       or form_keys_hit(c.write and method or "get", args, c.body, headers, seen, reaper_mark) then
+      return "SESSION_CONFIG"
+    end
+    return nil
+  end
+end
+
+-- Rule 10039 — CVE-2025-54236 "SessionReaper", Magento / Adobe
+-- Commerce: nested deserialization in ServiceInputProcessor::getConstructorData
+-- (the web API fills constructor parameters of any class it can build, down to
+-- the session config's save path). Adobe's hotfix (magento-cloud-patches,
+-- MCLOUD-14016 "Patch_for_CVE-2025-54236", read 2026-12-05) keeps only simple
+-- and `\Api\Data\` parameter types; it ships for 2.4.x. 2.3.7 carries the
+-- same getConstructorData and the same upload controller (magento2 tags,
+-- read 2026-12-05), so an EOL 2.3 shop has no patch and the WAF is its cover.
+--
+-- The chain (Sansec, Searchlight Cyber): (1) an unauthenticated multipart POST
+-- to the customer address file upload (Customer\Controller\Address\File\
+-- Upload: `getFiles('custom_attributes')`, kept under pub/media/
+-- customer_address/) stores a PHP session file; (2) a guest-carts API call
+-- points the session save path at it, and PHP's files handler loads
+-- `<save_path>/sess_<id>` and unserializes it (Sansec's IOC: content
+-- `_|O:31:"GuzzleHttp\Cookie\FileCookieJar"`, which writes a webshell).
+-- Adobe did NOT patch the upload, and Sansec says the controller is reachable
+-- more than one way. Stage (2) is detect_cve_magento_sessionreaper_api
+-- (SESSION_CONFIG, with 10038's helpers above). The public PoC (alexb616/
+-- SessionReaper-CVE-2025-54236) uploads `custom_attributes[country_id]` as
+-- `sess_<id>`, stored under customer_address/s/e/. Stage (1), as PHP and
+-- Magento read it:
+--   SESSION_FILE    a file part on the upload route whose name, as Magento
+--                   stores it (Uploader::getCorrectFileName: basename, every
+--                   char outside [a-z0-9_.-] -> `_`), starts `sess_`: the
+--                   only name the files handler loads.
+--   SESSION_OBJECT  a file part on the upload route holding a PHP object
+--                   (`O:N:"` / `C:N:"`, rule 329's marker).
+--   OVERSIZE        a multipart body on the upload route the edge did not
+--                   hold whole (past waf_body_max_len, or declared longer):
+--                   PHP's session decoder takes any padding before the key
+--                   (`<40 KB of A>_|O:…` decodes, PHP 8.3.6), which hides the
+--                   object from rule 329's 32 KB scan. It wins over
+--                   SESSION_OBJECT: a decoy object in an early part must
+--                   not hide a sess_ part past the cut.
+--   OTHER_ROUTE     anywhere else: a file part named `sess_…` that holds a
+--                   PHP object (both, so a route we do not know is covered
+--                   without reading every upload's name alone).
+-- Rule 329 blocked the plain stage (1) once (mars, inoxweb.gr, 2026-12-04:
+-- WAF_RCE:PHP_OBJECT_INJECTION:PLAIN on /customer/address_file/upload), but
+-- it skips any request with a wordpress_logged_in_ cookie. This rule runs
+-- before it: SESSION_FILE / OVERSIZE block (cfm_waf.lua), SESSION_OBJECT is
+-- logonly and listed with 329's block (also_rule_ids). OTHER_ROUTE is rule
+-- 10040's (same detector), its ban held. The route is
+-- matched on the lowercased path: Magento's
+-- ActionList looks controllers up lowercased, and a store code or
+-- /index.php in front still routes.
+do
+  local function sessionreaper_route(uri)
+    local u = lower(uri or "")
+    local _, e = u:find("/customer/address_file/upload", 1, true)
+    if not e then return false end
+    local nx = u:sub(e + 1, e + 1)
+    return nx == "" or nx == "/"
+  end
+  _M.sessionreaper_route = sessionreaper_route
+
+  -- Rule 329's object marker, plus a `+` in the length (`o:+31:"`):
+  -- PHP 8.3.6 rejects the sign, but 7.0 / 7.1's var_unserializer.re takes
+  -- `uiv = [+]? [0-9]+`, and EOL 2.3 shops run old PHP.
+  local function sessionreaper_object(s)
+    return _has_php_object_marker(s) or s:find("[oc]:%+%d+:\"") ~= nil
+  end
+
+  local function sessionreaper_stored_name(fname)
+    local b = (fname or ""):match("([^/\\]*)$") or ""
+    return (lower(b):gsub("[^a-z0-9_%.%-]+", "_"))
+  end
+
+  function _M.detect_cve_magento_sessionreaper(uri, method, body, headers, body_unread)
+    if body_unread or method ~= "post" or not body then return nil end
+    local ct_raw = php_content_type(headers)
+    if php_media_type(ct_raw) ~= "multipart/form-data" then return nil end
+    local on_route = sessionreaper_route(uri)
+    -- a body the edge could not read at all (HTTP/3 with no length, a read
+    -- that failed open) is still one the edge did not hold whole
+    if body == "" then
+      return (on_route and body_was_cut(body, headers)) and "OVERSIZE" or nil
+    end
+    local objected = false
+    for _, f in ipairs(php_file_parts(body, ct_raw)) do
+      local is_sess = sessionreaper_stored_name(f[1]):sub(1, 5) == "sess_"
+      if on_route and is_sess then return "SESSION_FILE" end
+      -- the object scan only where it can decide: every part on the route
+      -- (until one holds an object), a `sess_` part elsewhere
+      if (on_route and not objected) or is_sess then
+        if sessionreaper_object(lower(body:sub(f[2], f[3]))) then
+          if not on_route then return "OTHER_ROUTE" end
+          objected = true
+        end
+      end
+    end
+    if not on_route then return nil end
+    -- OVERSIZE (block) before SESSION_OBJECT (logonly): a decoy object in
+    -- an early part must not hide a sess_ part past the 32 KB cut.
+    if body_was_cut(body, headers) then return "OVERSIZE" end
+    if objected then return "SESSION_OBJECT" end
+    return nil
+  end
 end
 
 -- Rules 10018 / 10019 — CVE-2026-19632, TranslatePress (translatepress-
