@@ -34,6 +34,13 @@ type auditor struct {
 	logf    func(string, ...any)
 	stop    chan struct{}
 	done    chan struct{}
+
+	// pending: events the history store did not take, retried at the next
+	// scan (events.go).
+	pendMu  sync.Mutex
+	pending []event
+	// pendWarned: the drop was logged for this outage.
+	pendWarned bool
 }
 
 func newAuditor(sc *scanner, st store) *auditor {
@@ -76,6 +83,14 @@ func (a *auditor) scanOnce() {
 			a.logf("[persistaudit] scan panicked: %v\n%s", r, debug.Stack())
 		}
 	}()
+	// Published after the lock is released: a slow history store must not
+	// hold the readers of the inventory.
+	a.publish(a.scanAndDiff())
+}
+
+// scanAndDiff runs one scan and records its changes; it returns the events
+// they make (events.go).
+func (a *auditor) scanAndDiff() []event {
 	snap, err := a.scanner.scan()
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -84,7 +99,7 @@ func (a *auditor) scanOnce() {
 		// The last snapshot stays: a failed scan is not an empty node.
 		a.lastErr = err.Error()
 		a.logf("[persistaudit] scan failed: %v", err)
-		return
+		return nil
 	}
 	a.lastErr = ""
 	if a.snap == nil {
@@ -96,7 +111,7 @@ func (a *auditor) scanOnce() {
 		a.logf("[persistaudit] baseline: %d authorized_keys file(s), %d key(s), %d crontab(s); changes are recorded from the next scan",
 			len(snap.SSHFiles), nk, len(snap.CronFiles))
 		a.save(nil)
-		return
+		return nil
 	}
 	ch, merged := Diff(a.snap, snap)
 	a.snap = merged
@@ -107,6 +122,7 @@ func (a *auditor) scanOnce() {
 		a.changes = trimChanges(append(a.changes, ch...), maxChanges)
 	}
 	a.save(ch)
+	return selectEvents(ch, merged)
 }
 
 func (a *auditor) save(ch []Change) {
@@ -124,11 +140,7 @@ func (a *auditor) save(ch []Change) {
 // carry a password, and logs travel: cfm_log_tail); its hash names it, and
 // the line itself is in the admin-only API.
 func describe(c Change) string {
-	what := ""
-	if c.Line != "" {
-		sum := sha256.Sum256([]byte(c.Line))
-		what = "line#" + hex.EncodeToString(sum[:6])
-	}
+	what := lineRef(c)
 	if c.Subject == SubjectSSHKey {
 		what = c.KeyType + " " + c.Fingerprint
 		// An unparsable line's "comment" is just its last word (a
@@ -152,6 +164,21 @@ func describe(c Change) string {
 		s += fmt.Sprintf(" flags=%v", c.Flags)
 	}
 	return printable(s) + " window=" + c.Since.Format(time.RFC3339) + ".." + c.At.Format(time.RFC3339)
+}
+
+// lineRef names a cron line by its hash ("" for no line): the whole line's
+// (LineHash), or for a record that predates it the stored, possibly
+// clipped, line's. The same 12 characters for a line under the clip.
+func lineRef(c Change) string {
+	h := c.LineHash
+	if h == "" && c.Line != "" {
+		sum := sha256.Sum256([]byte(c.Line))
+		h = hex.EncodeToString(sum[:6])
+	}
+	if h == "" {
+		return ""
+	}
+	return "line#" + h[:min(len(h), 12)]
 }
 
 // printable escapes control characters (an account writes its own key

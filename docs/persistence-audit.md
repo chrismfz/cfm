@@ -6,7 +6,7 @@ hacked. The persistence audit keeps an inventory of both on every node and
 records each change, so the question "when did this key or this line appear,
 and is it the customer's?" has an answer.
 
-Code: `internal/persistaudit` (scan, diff, store, `cfm audit`);
+Code: `internal/persistaudit` (scan, diff, store, events, `cfm audit`);
 `internal/cronrisk` (the one list of suspicious cron shapes, shared with
 account forensics, `docs/account-forensics.md`); the endpoint is
 `internal/apiserver/audit_persistence_endpoint.go`.
@@ -108,8 +108,54 @@ fetched file then run, base64 decode, a reverse shell, an absolute `/tmp`,
 redirection's target, a `find`/`rm` cleanup or an ordinary variable), an
 interpreter one-liner, `eval`, `nohup`) and `reboot` (`@reboot`).
 
-A flag is a reason to look, never a verdict: nothing is removed, blocked or
-alerted on it.
+Each flag has a weight, in one table (`flagLevels`, `flags.go`; the
+cfm-admin page's copy is pinned to it): **critical** `known_bad_comment`,
+`suspicious`; **warning** `unparsable`, `reboot`, `group_or_world_writable`,
+`owner_mismatch`, `symlink_not_read`, `hardlinked`, `truncated`; **info**
+(context) `shared`, `forced_command`, `symlink`. A flag is a reason to look,
+never a verdict: nothing is removed or blocked on it. A key or line carries
+its file's flags too.
+
+## Events and alerts
+
+A change is published when it is worth a look (`events.go`):
+
+- an added or modified key, line or file whose worst flag is a **warning**
+  or **critical** one, at that severity;
+- a key added to a **uid 0** account's file (root's own), as at least a
+  warning, unless it is only the first read of a file that could not be read
+  before (`first read of this file`: it may have been there all along).
+
+A removal is never published, nor is an unflagged change or one carrying
+only info flags (a key shared by the 31 accounts of one developer stays
+quiet): those are in the change log, the API, the page and the daemon log.
+
+Each published change is:
+
+- a **`detection_history` event** of the node (the node-fault path, like
+  the mail abuse findings: `RecordNodeFaultEvent`, host = the node), type
+  `persist_ssh_key` (a key or an authorized_keys file) or `persist_cron` (a
+  line or a crontab), its severity, key `<path>|<fingerprint>` or
+  `<path>|line#<hash>`, and the daemon log's text as the message. One scan
+  writes at most 20 (the worst first); the rest are one `persist_more` row
+  naming the accounts. An event the store did not take (the webdetector off,
+  or its store failing) is kept in memory, up to 200 (the oldest dropped,
+  logged once), and written at a later scan; a restart loses it (the change
+  log keeps the change).
+- a **notifier alert**, one per account per scan (kind `PERSIST/CHANGE`,
+  section `persistaudit`, the worst severity of its changes; the first
+  change in the reason, up to 5 as samples); at most 10 a scan, the rest as
+  one alert naming the accounts. A `notify.conf` override on
+  `[persistaudit]` (or `[persist]`) mutes it or sets its `min_severity`;
+  every alert is in the alert log either way (`docs/alerts.md`). An `@` or
+`<!` in the text (a key comment is the account's own) gets a zero-width
+space, so it cannot mention a whole Slack or Mattermost channel.
+
+The text is the daemon log's: a cron line only by its hash and a key's
+options never (both can carry a password, and alerts and the fleet travel
+further than the admin API). Read the line itself with `cfm audit`, the
+page or `persistence_audit`. The baseline publishes nothing, and a change
+seen once is published once.
 
 ## Reading it
 
@@ -129,8 +175,13 @@ says so, never an empty list. Above the tabs it says first when the audit is
 off, failing, stale (older than three scans) or partial (a directory not
 listed, a home missing, sshd's setting not read).
 
-`GET /api/v1/audit/persistence` (admin only; `account=`, `changes=`) is the
-same data as JSON (`schema_version` `audit.persistence.v1`). Each change is
+`GET /api/v1/audit/persistence` (admin only; `account=`, `changes=`,
+`flagged=1` for flagged keys, lines and changes only, `inventory=0` to leave
+the files out while the summary still counts them) is the same data as JSON
+(`schema_version` `audit.persistence.v1`). The node MCP tool
+**`persistence_audit`** reads it (`account`, `flagged`, `changes_only`,
+`changes`); `flagged=true, changes_only=true` with `node="all"` asks the
+fleet what was planted. Each change is
 also one line in the daemon log (`[persistaudit] ssh_key added account=…
 path=… window=…`); a cron line is named there by a hash only (`line#…`) and
 a key's options are never written out: either can carry a password, and logs
@@ -166,12 +217,10 @@ restart.
 
 ## Next slices
 
-1. A change as a `detection_history` event and a notifier alert (flagged
-   changes first), and the MCP tool.
-2. cfm-web: the fleet's changes and a fleet key index (the same key on many
-   nodes).
-3. cfm-lsm record-only class on writes to the watched files: pid, exe,
+1. cfm-web: the fleet's changes (the `persist_*` events, routed by the
+   fleet alert router) and a fleet key index (the same key on many nodes).
+2. cfm-lsm record-only class on writes to the watched files: pid, exe,
    parent, the web-origin flag and the login session, so a change names its
    method and, through the session, the SSH client's IP.
-4. systemd timers and user units, the `cron.*` script dirs, then listening
+3. systemd timers and user units, the `cron.*` script dirs, then listening
    sockets of accounts.

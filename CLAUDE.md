@@ -960,7 +960,7 @@ cPanel — every rule here exists because of that. Design + as-built:
 | ClamAV upload scanning (scope, inline mode, signature excludes) | `docs/clamav.md` |
 | Backup check (JetBackup / Virtualmin / Proxmox → detection_history) | `docs/backup-check.md` |
 | Account forensics (one cPanel account's WordPress compromise triage, MCP `account_forensics`; core/plugin files against wordpress.org's checksums, MCP `wp_checksums`; read-only phase of the account IR plan) | `docs/account-forensics.md` |
-| Persistence audit (SSH keys in every authorized_keys, every crontab line: inventory + change log, `cfm audit`, record only; cfm-admin Audit) | `docs/persistence-audit.md` |
+| Persistence audit (SSH keys in every authorized_keys, every crontab line: inventory + change log, `cfm audit`, record only; cfm-admin Audit; a flagged change is a `persist_*` detection_history event + a PERSIST/CHANGE alert; MCP `persistence_audit`) | `docs/persistence-audit.md` |
 | Mail abuse findings (hacked site / contact form, mailbox spike, hijacked mailbox → detection_history) | `docs/mail-abuse.md` |
 | Alert log (every notifier event + its delivery outcome → `/var/lib/cfm/alerts.db`, `/api/v1/alerts`, cfm-admin Alerts, MCP `alerts`) | `docs/alerts.md` |
 | Site Cache (per-vhost edge caching): design + as-built / operating it | `docs/site-cache-design.md` · `docs/site-cache-runbook.md` |

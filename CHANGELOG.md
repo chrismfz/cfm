@@ -32,6 +32,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   week of hits decides the promotion to block. Taken from the public
   write-ups and Magento's own code, not memory (WAF_CVE.md).
 ### Added
+- **Persistence audit: a flagged change is an event and an alert.** An SSH
+  key, cron line or file added or changed with a warning or critical flag
+  (the mdrfckr botnet key, a fetch-and-run or /tmp cron line, `@reboot`, a
+  group-writable authorized_keys, …), and any key added for root, is now a
+  `detection_history` event (`persist_ssh_key` / `persist_cron`, at most 20
+  a scan, then one `persist_more`) and a notifier alert, one per account per
+  scan (kind `PERSIST/CHANGE`, section `persistaudit`: a `notify.conf`
+  override mutes or routes it). Unflagged changes and removals stay in the
+  change log only. A cron line is named by its hash and a key's options never
+  appear, as in the daemon log. New node MCP tool **`persistence_audit`**
+  (`account`, `flagged`, `changes_only`): with `node="all"` it asks the fleet
+  what was planted; the API takes `flagged=1` and `inventory=0` for it, and
+  now gives a cron change its whole line's hash (`line_hash`) and a key file
+  `root_access` when a uid 0 account logs in with it.
 - **cfm-admin Audit page** (`/cfm-admin/audit/`, Overview → Audit, admin
   only): the persistence audit in three tabs. **Changes** lists each key or
   cron line added, changed or removed, with the window it happened in and the

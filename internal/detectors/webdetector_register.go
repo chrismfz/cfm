@@ -26,6 +26,7 @@ import (
 	"cfm/internal/logging"
 	"cfm/internal/mailtraffic"
 	"cfm/internal/notify"
+	"cfm/internal/persistaudit"
 	webdet "cfm/internal/webdetector"
 )
 
@@ -1140,6 +1141,12 @@ func init() {
 		// Mail abuse (hacked site / contact form, mailbox spike, hijacked
 		// mailbox) rides the same node-fault path to cfm-web (docs/mail-abuse.md).
 		mailtraffic.SetFaultSink(func(typ, severity, key, message string, when time.Time) bool {
+			host, _ := os.Hostname()
+			return engine.RecordNodeFaultEvent(health.NodeFaultEvent{Type: typ, Severity: severity, Host: host, Key: key, Message: message, When: when})
+		})
+		// Flagged persistence-audit changes (an SSH key or cron line) ride
+		// the same path (docs/persistence-audit.md "Events and alerts").
+		persistaudit.SetHistorySink(func(typ, severity, key, message string, when time.Time) bool {
 			host, _ := os.Hostname()
 			return engine.RecordNodeFaultEvent(health.NodeFaultEvent{Type: typ, Severity: severity, Host: host, Key: key, Message: message, When: when})
 		})
