@@ -23,7 +23,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Added
 - **`GET /api/v1/audit/persistence?cron=0` leaves the crontabs out.** The
   keys and the change log stay and the summary still counts the cron files;
-  cfm-web's hourly SSH key index asks this way, so no cron line (a
+  it is for cfm-web's hourly SSH key index, so no cron line (a
   `mysqldump -p…` can carry a password) leaves the node for it. The response
   says `cron_omitted`.
 - **The persistence audit reaches `whats_wrong` and `account_forensics`.**

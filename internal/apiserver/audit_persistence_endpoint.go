@@ -50,7 +50,7 @@ type auditPersistenceResponse struct {
 	InventoryOmitted bool `json:"inventory_omitted,omitempty"`
 	// CronOmitted: cron_files were not asked for (cron=0, or inventory=0);
 	// the summary still counts them. A poller that indexes keys asks this
-	// way, so cron lines (a mysqldump -p… password) never leave the node.
+	// way, so the cron lines (a mysqldump -p… password) never leave the node.
 	CronOmitted bool `json:"cron_omitted,omitempty"`
 	// BaselineAt is the first scan on this node: changes before it are not
 	// known. Null before the first scan.
@@ -85,7 +85,7 @@ var persistAuditCurrent = persistaudit.Current
 // published severity counts: a key added for root); published=1 lists only
 // the changes published as events (whats_wrong reads these); inventory=0
 // leaves ssh_files and cron_files out and cron=0 cron_files alone (the
-// summary still counts them; cfm-web's SSH key index asks cron=0, so no cron
+// summary still counts them; cron=0 is for cfm-web's SSH key index, so no cron
 // line leaves the node for it). The MCP persistence_audit tool reads it.
 func handleAuditPersistence(w http.ResponseWriter, r *http.Request) {
 	if !webdet.RequireAdmin(w, r) {
