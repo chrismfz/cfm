@@ -32,6 +32,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   added in the window. A change in the API carries the `severity` it was
   published as; `missing_account_homes` names the missing homes of login
   accounts only (a system account's never-created home is no gap).
+_Nothing yet._
+
+## 2026.12.05
 
 ### Security
 - **WAF rule 10038: Magento "CosmicSting" (CVE-2024-34102), logonly.** The
@@ -102,8 +105,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `$(curl …)` or `| env bash`, and a fetched file then run. The list is now
   one, shared with the persistence audit.
 _Nothing yet._
-
-## 2026.12.05
 
 ### Added
 - **The edge reads the client's real JA4, in shadow.** A
