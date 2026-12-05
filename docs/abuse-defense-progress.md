@@ -359,6 +359,73 @@ recorded here, not fixed, so a later session does not trip on them.
 
 ## 6. Entries
 
+### 2026-12-05 — 17 h read: C2, C6, C7, `tz_off` / `dev_nets_desk`, `would_ask_weak`, P3 (8 nodes, 01:35–18:35 EET)
+
+- **Window:** 2026-12-05 01:35–18:35 EET (~17 h), read early so the JA4 cfm release could follow. The build is `cfm-2026.12.04-1.233244` (#1908, #1909, #1911, #1912).
+  - Every daemon restarted at 01:34:57–01:35:20, so the in-memory readings (`ask_clk`, `dev_nets`, ref joins) count from then.
+  - cfm-edge was upgraded (OpenSSL 3.5.10 + JA4 patch) on every node at 17:27–17:29. That was an edge restart only, and the `tls_fp` value is unchanged.
+  - No panics, no `ask_miss` budget line, and none of the retired readings (`pow_khs`, `ua_lag`, `scr_shape`, `cvw`, `raf`) on any new line.
+- **The armed ask, pairs (client, vhost) asked:**
+
+  | Node | Pairs | Farm fps | GR/CY | Other | Clicks (farm / GR-CY / other) |
+  |---|---|---|---|---|---|
+  | orion | 4 116 | 3 919 | 1 | 196 | 8 / 1 / 4 |
+  | earth | 1 185 | 1 135 | 1 | 49 | 0 / 0 / 1 |
+  | rigel | 845 | 843 | 1 | 1 | 6 / 1 / 0 |
+  | qualityweb | 759 | 743 | 1 | 15 | 1 / 1 / 0 |
+  | titan | 355 | 294 | 3 | 58 | 0 / 0 / 0 |
+  | mars | 35 | 11 | 3 | 21 | 0 / 1 / 1 |
+  | virgo, speedhost | 0 | – | – | – | – |
+
+  - Of 7 295 pairs, 95 % carried a farm fingerprint. The farm clicked 15 times (0.2 %).
+  - **10 GR/CY pairs were asked (20 in yesterday's ~19.5 h), and 4 of them clicked:** mydigit.gr, www.naturehealth.gr, www.e-vafeiadis.gr and www.anastasiadi.gr.
+  - The 10 were asked on `hs_add` (4), `hw` (3), `hs_mid` (2) and `re_solve` (1). **None of them on `tz_off` or `dev_nets_desk`.**
+  - One of the 10 (armafabrics.gr) came from a HostRoyale (datacenter) address.
+- **C8, `tz_off` and `dev_nets_desk` (armed in #1909):**
+  - Farm pairs carrying them:
+    - `dev_nets_desk` 5 930 (192 of them as the only member, i.e. new asks).
+    - `tz_off` 2 737 (99 as the only member).
+  - Other pairs carrying them:
+    - `tz_off` 157 (17 as the only member), with 1 click (mars).
+    - `dev_nets_desk` 0.
+  - GR/CY: 0. Mobile: 1 pair (farm).
+  - The night read's prediction (~3 + ~1 GR/CY no-input passes a day) did not show up in this window.
+- **C2, key-only (`would_ask_in=key`):** 1 814 farm pairs (orion 1 018, rigel 443, earth 284, titan 67, mars 2), 112 other (orion) and 0 GR/CY. **0 clicks**: a key-only re-post now needs the click, and none came.
+- **C6, `ask_skip=clk`:** 0 skips on every node. The people's vhosts (www.mathematica.gr, alexandras.gr) never reach 20 settled asks plus 5 networks, so the skip stays a safety valve that has not fired.
+- **C7, `re_solve`:** 4 pairs in total.
+  - 3 were farm (orion 2, rigel 1, all as the only member).
+  - 1 was GR: www.e-vafeiadis.gr, OTE, desktop. It clicked 4 times, because each re-solve asks again.
+  - armosshop.gr: 0.
+- **`would_ask_weak` (shadow), solves with two or more weak members** (in brackets: solves with at least one / all solves in the group):
+  - farm: 374 (546 / 1 573);
+  - GR/CY with input: **0** (0 / —);
+  - GR/CY without input: 39 (66). That is 3.6 % of all 1 089 GR/CY solves, almost all of them the `px_fail` + `res_part` pair;
+  - other: 114 (170 / 314).
+  - `px_fail` and `res_part` are one fact (the page did not finish loading) read twice. A two-of rule on them asks people beyond the 1–3 % budget and adds nothing over the members already armed. **Not armed.**
+- **P3 (shadow):**
+  - **Every `score_on` arm in the window would have stayed below the bar without the exempt clients.** Its `score_nc` read 0.57–0.65 (`CHALLENGE_SUSPICIOUS_VHOST_SCORE_ON = 0.72`). The arms: newpageclothing, elitefirstclassmykonos, gastronom.hk (titan); olivenflower (orion); anastasiadi (mars); laacousticmusicfestival, kalikantzaros, tzortzinabeauty (virgo); courbi (speedhost). The exempt share on them was 0–40 %.
+  - The `uniqip_on` arms (not scored) carry exempt shares with medians of 13–30 % per node, up to 85 % on www.naturehealth.gr (qualityweb). That vhost asked 1 GR/CY client, who clicked.
+  - `vhost_profile`: Meta (AS32934) is `asn_top` on 21 of orion's 57 profiled vhosts (median exempt 26 %), 12 of earth's 45 (29 %), 12 of mars's 40 (49 %) and 8 of rigel's 43 (22 %). The highest exempt shares were nikoufineparts.gr at 91 % (titan), and polygraf.gr and rpshop.gr at 78 %.
+  - This is the input for the 2026-12-11 P2/P3 decision.
+- **`challenge_ask_missed`, cfm-web network view** (24 h, `complete: true`, 10 111 rows, up from 7 028):
+  - The German residential ASNs grew: Deutsche Telekom 814 → 1 120 clients over 1 104 /24s, Vodafone DE 542 → 732, Telefonica DE 241 → 343, 1&1 177 → 235.
+  - GTT fell from 754 to 244 clients.
+  - New in the top ten: Comcast (285 clients, one per /24), Vodafone Spain (182 over 50 /24s), UUNET (128) and Tencent (127).
+  - 823 clients carried no ASN, spread over 40 hosts.
+  - Top /24: still 146.247.137.0/24 (GlobalConnect, AS12552, 26 clients), then 109.239.229.0/24 (same ASN, 15 clients).
+  - Measure only.
+- **`unsolved_hold`:** 589 `would_hold` lines (titan 54, orion 82, earth 126, qualityweb 109, rigel 53, mars 49, virgo 72, speedhost 44).
+- **#1911 / #1912 after deploy:**
+  - No `origin_403_burst` line on any node. qualityweb and speedhost still carry the old `ABUSE_SHADOW_ORIGIN403*` keys and loaded them silently.
+  - Every edge `nginx.conf`, including the one rewritten by the cfm-edge upgrade, keeps the 4 `cfm_own` labels.
+  - Since the reload, every `/__cfm_verify` and `/__cfm_challenge` line logs `up=cfm_own`: qualityweb 316 k verifies, orion 173 k, rigel 90 k, earth 86 k, titan 48 k, mars 7.5 k, virgo 1.4 k, speedhost 169.
+  - The only `cfm_apache` exceptions: 2 lines on mars for `/__cfm_challenge/` (a trailing slash, so not the exact location; the origin answered 404) during the edge upgrade, and 1 verify line on titan at the reload second.
+- **Decisions from this read:**
+  - Keep C2, C7, `tz_off` and `dev_nets_desk`.
+  - Keep C6 as it is: it is a safety valve that has not fired.
+  - Leave `would_ask_weak` in shadow, with no two-of rule.
+  - Take P3's `score_nc` reading to the 2026-12-11 review.
+
 ### 2026-12-04 evening — 24 h read: the armed ask, `ask_clk`, `re_solve`, `vhost_profile`, `challenge_ask_missed` (8 nodes, 01:30 onwards)
 
 - **Window:** 2026-12-04 01:30–21:00 EET, on the build with #1891/#1892/#1894/#1895/#1896, rotated logs included. Every node's daemon restarted at 02:58 and again at 12:02 (a fleet deploy). The in-memory windows (`ask_clk`, `vhost_profile`) therefore cover only 12:02 onwards. No panics. No `ask_miss` budget line on any node.
