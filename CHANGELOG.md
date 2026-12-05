@@ -20,7 +20,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **The JA4 is also on the rejected and confirm-asked solves.** The
+  `result=v2_reject` and `result=v2_confirm` lines in `cfm.challenges.log`
+  gain ` ja4= ja4n=` after `ref=`, as the solved lines did on 2026.12.05.
+  A farm that is rejected or never clicks Continue writes no solved line, so
+  until now its JA4 was not recorded anywhere. Log only: nothing decides on
+  it.
 
 ## 2026.12.05
 
@@ -208,13 +214,12 @@ _Nothing yet._
   also flags a reverse shell (`/dev/tcp/`, `nc -e`), a fetch run through
   `$(curl …)` or `| env bash`, and a fetched file then run. The list is now
   one, shared with the persistence audit.
-_Nothing yet._
 
 ### Added
 - **The edge reads the client's real JA4, in shadow.** A
   `ssl_client_hello_by_lua` hook in the edge's 443 server
   (`cfm_ja4.lua`) computes the standard JA4 (FoxIO) from the ClientHello,
-  over TCP and QUIC, with no patch or module. It also computes `ja4n`, the
+  over TCP and QUIC. It also computes `ja4n`, the
   same value without the session extensions 41/42, because a resumed
   connection otherwise gives one browser two JA4s. `cfm_tlsfp` sends both
   as fields 8 and 9 of `X-CFM-TLS`, and the `result=solved` lines in
