@@ -39,7 +39,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   or holding a PHP object on that route, and a body too large for the edge
   to read whole (padding hides the payload from rule 329, which blocked the
   one attempt seen so far, on mars), and the web API call that points the
-  session save path at it (a `sessionConfig` / `savePath` key). Taken from
+  session save path at it (a `sessionConfig` key). Taken from
   Adobe's patch, Sansec's write-ups, a public PoC and Magento's code, not
   memory (WAF_CVE.md).
 ### Added

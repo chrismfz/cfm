@@ -83,6 +83,8 @@ fires(req(UP, multipart("sess abc", "x")), "SESSION_FILE", "Magento turns the bl
 fires(req(UP, multipart("invoice.png", IOC)), "SESSION_OBJECT", "the IOC under another name")
 fires(req(UP, multipart("a.pdf", 'x|C:11:"ArrayObject":0:{}')), "SESSION_OBJECT", "a C: object")
 fires(req(UP, multipart("a.pdf", '_|O:08:"stdClass":0:{}')), "SESSION_OBJECT", "a zero-padded length (PHP takes it)")
+fires(req(UP, multipart("a.pdf", '_|O:+8:"stdClass":0:{}')), "SESSION_OBJECT", "a signed length (older PHP)")
+fires(req("/x/upload", multipart("sess_q", '_|O:+8:"stdClass":0:{}', "file")), "OTHER_ROUTE", "signed length elsewhere")
 
 -- ── Routes Magento sends to the same controller ────────────────────────────
 fires(req("/index.php/customer/address_file/upload", multipart("sess_x", "x")), "SESSION_FILE", "/index.php/")
@@ -118,22 +120,24 @@ local function api(uri, js, opts)
 end
 local PAY = '{"paymentMethod":{"paymentData":{' .. SINK .. '}}}'
 local ADDR = '{"address":{"addressConfig":{"addressHelper":{' .. SINK .. '}}}}'
-fires(api("/rest/default/V1/guest-carts/abc/order", PAY, { method = "PUT" }), "SAVE_PATH", "PoC order (PUT)")
-fires(api("/rest/default/V1/guest-carts/abc/set-payment-information", PAY), "SAVE_PATH", "PoC checkmo")
-fires(api("/rest/default/V1/guest-carts/abc/estimate-shipping-methods", ADDR), "SAVE_PATH", "PoC address")
-fires(api("/rest/V1/carts/mine/payment-information", PAY), "SAVE_PATH", "customer cart")
-fires(api("/index.php/rest/all/V1/guest-carts/abc/order", PAY, { method = "PUT" }), "SAVE_PATH", "/index.php/rest/")
+fires(api("/rest/default/V1/guest-carts/abc/order", PAY, { method = "PUT" }), "SESSION_CONFIG", "PoC order (PUT)")
+fires(api("/rest/default/V1/guest-carts/abc/set-payment-information", PAY), "SESSION_CONFIG", "PoC checkmo")
+fires(api("/rest/default/V1/guest-carts/abc/estimate-shipping-methods", ADDR), "SESSION_CONFIG", "PoC address")
+fires(api("/rest/V1/carts/mine/payment-information", PAY), "SESSION_CONFIG", "customer cart")
+fires(api("/index.php/rest/all/V1/guest-carts/abc/order", PAY, { method = "PUT" }), "SESSION_CONFIG", "/index.php/rest/")
 fires(api("/rest/default/V1/guest-carts/abc/order",
   '{"paymentMethod":{"payment_data":{"context":{"url_builder":{"session":{"session_config":{"save_path":"x"}}}}}}}',
-  { method = "PUT" }), "SAVE_PATH", "snake_case spelling")
-fires(api("/rest/default/V1/guest-carts/abc/order", '{"paymentMethod":{"\\u0073avePath":"x"}}', { method = "PUT" }),
-  "SAVE_PATH", "\\u-escaped key")
+  { method = "PUT" }), "SESSION_CONFIG", "snake_case spelling")
+fires(api("/rest/default/V1/guest-carts/abc/order", '{"paymentMethod":{"\\u0073essionConfig":{"savePath":"x"}}}', { method = "PUT" }),
+  "SESSION_CONFIG", "\\u-escaped key")
 fires(api("/rest/default/V1/guest-carts/abc/order",
   '<paymentMethod><paymentData><sessionConfig><savePath>x</savePath></sessionConfig></paymentData></paymentMethod>',
-  { method = "PUT", ct = "application/xml" }), "SAVE_PATH", "REST XML body")
+  { method = "PUT", ct = "application/xml" }), "SESSION_CONFIG", "REST XML body")
 clean(api("/rest/default/V1/guest-carts/abc/order",
   '{"paymentMethod":{"method":"checkmo","additional_data":{"note":"savePath sessionConfig in a value"}}}',
   { method = "PUT" }), "the names in a value, not a key")
+clean(api("/rest/V1/acme-export/run", '{"export":{"save_path":"var/export","savePath":"x"}}', { method = "PUT" }),
+  "a module's own save_path field (generic name, not keyed)")
 clean(api("/rest/default/V1/guest-carts/abc/payment-information",
   '{"email":"a@b.gr","paymentMethod":{"method":"checkmo"},"billingAddress":{"city":"Athens"}}'),
   "a real checkout")
@@ -144,7 +148,7 @@ do
   clean(api("/rest/default/V1/guest-carts/abc/order", PAY, { method = "PUT", deferred = true }),
     "stage 2, burn-in first pass (body deferred)")
   local second = api("/rest/default/V1/guest-carts/abc/order", PAY, { method = "PUT" }); second.burnin_pass = true
-  fires(second, "SAVE_PATH", "stage 2, burn-in second pass")
+  fires(second, "SESSION_CONFIG", "stage 2, burn-in second pass")
 end
 
 -- ── Must not fire ──────────────────────────────────────────────────────────
@@ -178,7 +182,34 @@ do
   check(reason == "WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:SESSION_FILE" and action == "logonly",
     "10039 logs a sess_ upload (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
 end
+do
+  -- the logonly 10039 is listed with 329's block
+  local _, _, _, _, hits, rid = waf.check(req(UP, multipart("x.png", IOC)))
+  local also = waf.also_rule_ids(hits, rid)
+  local seen = false
+  for _, id in ipairs(also or {}) do if tonumber(id) == 10039 then seen = true end end
+  check(seen, "10039 listed with 329's block (also_rule_ids)")
+end
 waf.set_rule("rule_php_object_injection", "disabled")
+
+-- ── Stage 2 with 10027 / 10028 / 10038 on (shared per-request context) ─────
+waf.set_rule("rule_cve_magento_polyshell", "block")
+waf.set_rule("rule_cve_magento_polyshell_unseen", "block")
+waf.set_rule("rule_cve_magento_cosmicsting", "logonly")
+do
+  local hit, reason, _, action = waf.check(api("/rest/default/V1/guest-carts/abc/order", PAY, { method = "PUT" }))
+  check(reason == "WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:SESSION_CONFIG" and action == "logonly",
+    "10039 logs stage 2 with 10027/10028/10038 on (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
+  -- 32 KB padding in front of the chain: 10038's OVERSIZE sees the cut
+  local full = '{"pad":"' .. string.rep("A", 40000) .. '",' .. PAY:sub(2)
+  hit, reason = waf.check(api("/rest/default/V1/guest-carts/abc/order", full:sub(1, 32768),
+    { method = "PUT", clen = #full }))
+  check(reason == "WAF_CVE:CVE_2024_34102:MAGENTO_COSMICSTING:OVERSIZE",
+    "padded stage 2 is 10038's OVERSIZE (got " .. tostring(reason) .. ")")
+end
+waf.set_rule("rule_cve_magento_polyshell", "disabled")
+waf.set_rule("rule_cve_magento_polyshell_unseen", "disabled")
+waf.set_rule("rule_cve_magento_cosmicsting", "disabled")
 
 -- ── Modes ──────────────────────────────────────────────────────────────────
 waf.set_rule("rule_cve_magento_sessionreaper", "disabled")

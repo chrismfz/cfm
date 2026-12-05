@@ -6495,15 +6495,17 @@ do -- rules 10027 / 10028: locals scoped (the file is near the 200-local cap)
   -- `… → context → urlBuilder → session → sessionConfig → savePath`, from
   -- PUT guest-carts/<id>/order and POST …/set-payment-information
   -- (`paymentMethod → paymentData`) or POST …/estimate-shipping-methods
-  -- (`address → addressConfig → addressHelper`). SAVE_PATH: a `sessionConfig`
-  -- or `savePath` name in a REST (write) / SOAP call's input, read as 10038
+  -- (`address → addressConfig → addressHelper`). SESSION_CONFIG: a
+  -- `sessionConfig` name in a REST (write) / SOAP call's input, read as 10038
   -- reads `sourceData` (`_` dropped, case ignored, JSON keys \u-unescaped,
   -- XML names, query / form bracket keys): a superset of Magento's exact
-  -- constructor-parameter match. Neither is a field of any Api\Data type a
-  -- client sends. A REST body cut on the cart routes is 10038's OVERSIZE.
+  -- constructor-parameter match. Keyed on the session manager's
+  -- `sessionConfig` parameter, not on `savePath` under it: a `save_path`
+  -- field is a name a module's own integration may send. Padding that
+  -- pushes the key past waf_body_max_len on the cart routes is 10038's
+  -- OVERSIZE (this rule depends on it for that case).
   local function reaper_mark(seen, name)
-    local n = (lower(name):gsub("_", ""))
-    if n == "savepath" or n == "sessionconfig" then seen.sp = true; return true end
+    if (lower(name):gsub("_", "")) == "sessionconfig" then seen.sc = true; return true end
     return false
   end
 
@@ -6515,7 +6517,7 @@ do -- rules 10027 / 10028: locals scoped (the file is near the 200-local cap)
     if ((c.kind == "soap" or has(c.media, "xml")) and xml_names_hit(c.body, seen, reaper_mark))
        or (has(c.media, "json") and json_keys_hit(c.body, seen, reaper_mark))
        or form_keys_hit(c.write and method or "get", args, c.body, headers, seen, reaper_mark) then
-      return "SAVE_PATH"
+      return "SESSION_CONFIG"
     end
     return nil
   end
@@ -6539,7 +6541,7 @@ end
 -- `_|O:31:"GuzzleHttp\Cookie\FileCookieJar"`, which writes a webshell).
 -- Adobe did NOT patch the upload, and Sansec says the controller is reachable
 -- more than one way. Stage (2) is detect_cve_magento_sessionreaper_api
--- (SAVE_PATH, with 10038's helpers above). The public PoC (alexb616/
+-- (SESSION_CONFIG, with 10038's helpers above). The public PoC (alexb616/
 -- SessionReaper-CVE-2025-54236) uploads `custom_attributes[country_id]` as
 -- `sess_<id>`, stored under customer_address/s/e/. Stage (1), as PHP and
 -- Magento read it:
@@ -6559,8 +6561,9 @@ end
 --                   without reading every upload's name alone).
 -- Rule 329 already blocks the plain stage (1) (mars, inoxweb.gr, 2026-12-04:
 -- WAF_RCE:PHP_OBJECT_INJECTION:PLAIN on /customer/address_file/upload); this
--- rule runs before it, so a hit is filed under the CVE, and adds the padding
--- and filename cases. The route is matched on the lowercased path: Magento's
+-- rule runs before it and adds the padding and filename cases. While 10039 is
+-- logonly, 329's block stays the headline and 10039 is listed with it
+-- (also_rule_ids); once promoted to block, the CVE owns the headline. The route is matched on the lowercased path: Magento's
 -- ActionList looks controllers up lowercased, and a store code or
 -- /index.php in front still routes.
 do
@@ -6572,6 +6575,13 @@ do
     return nx == "" or nx == "/"
   end
   _M.sessionreaper_route = sessionreaper_route
+
+  -- Rule 329's object marker, plus a `+` in the length: verified rejected
+  -- by PHP 8.3.6, not checked on the PHP 7.x the EOL 2.3 shops run, so
+  -- this rule takes it too (`o:+31:"`).
+  local function sessionreaper_object(s)
+    return _has_php_object_marker(s) or s:find("[oc]:%+%d+:\"") ~= nil
+  end
 
   local function sessionreaper_stored_name(fname)
     local b = (fname or ""):match("([^/\\]*)$") or ""
@@ -6590,7 +6600,7 @@ do
       -- the object scan only where it can decide: every part on the route
       -- (until one holds an object), a `sess_` part elsewhere
       if (on_route and not objected) or is_sess then
-        if _has_php_object_marker(lower(body:sub(f[2], f[3]))) then
+        if sessionreaper_object(lower(body:sub(f[2], f[3]))) then
           if not on_route then return "OTHER_ROUTE" end
           objected = true
         end
