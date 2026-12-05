@@ -59,11 +59,20 @@ export function tells(row) {
   return arr(row && row.anomaly_tells);
 }
 
-// label is the pill's text: "anomaly: oneshot · cc_spread", or "bots".
+// isBotsOnly: the row's only reading is "bots" (a crowd of self-declared
+// bots). Since 2026-12-05 that is no pill in the tables: self-declared bots
+// are handled elsewhere (ignore, throttle, bypass, rules), and the badge is
+// for clients that pretend to be people. The vhost page's card still says it.
+export function isBotsOnly(row) {
+  const t = tells(row);
+  return t.length === 1 && t[0] === "bots";
+}
+
+// label is the table pill's text: "anomaly: oneshot · cc_spread"; "" (no
+// pill) for none and for a bots-only crowd.
 export function label(row) {
   const t = tells(row);
-  if (!t.length) return "";
-  if (t.length === 1 && t[0] === "bots") return "bots";
+  if (!t.length || isBotsOnly(row)) return "";
   return "anomaly: " + t.join(" · ");
 }
 

@@ -150,6 +150,14 @@ func (s *anomalyMarkStore) reset() {
 	s.mu.Unlock()
 }
 
+// anomalyShown reports whether tells make a badge in the tables (cfm-admin
+// and cfm webtop): any tells but a bots-only crowd. Self-declared bots are
+// handled elsewhere (ignore, throttle, bypass, rules); the badge is for
+// clients that pretend to be people. The API and the log keep "bots".
+func anomalyShown(tells []string) bool {
+	return len(tells) > 0 && !(len(tells) == 1 && tells[0] == tellBots)
+}
+
 // AnomalyTells is the vhost's live anomaly badge (nil when none / expired).
 func AnomalyTells(host string) []string { return anomalyMarks.get(host, time.Now()) }
 
