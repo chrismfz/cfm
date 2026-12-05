@@ -150,7 +150,7 @@ local CFG = {
                                        -- (promoted from logonly: serialized blobs in URL args are
                                        --  insecure-deserialization probes; legit apps carry these
                                        --  in cookies/POST bodies, not URL args — 0 hits in 6 weeks)
-  rule_php_object_injection = "block", -- UNAUTH PHP object injection O:N:"…"/C:N:"…" (deserialization->RCE)
+  rule_php_object_injection = "block", -- UNAUTH PHP object injection O:N:"…"/C:N:"…" (deserialization->RCE); with a wordpress_logged_in_ cookie: logonly, tag :WP_LOGGED_IN (shadow since 2026-12-05; it used to skip)
                                        -- in args OR body, incl. base64 (Tzo/Qzo). Emits WAF_RCE (armed).
                                        -- Unauth-gated: legit serialized blobs ride authenticated
                                        -- admin-ajax; rule 306 keeps the auth'd case at challenge.
@@ -2247,9 +2247,16 @@ local function check_impl(ctx, st)
   -- Runs BEFORE the serialize rule (32) so an UNAUTHENTICATED object marker gets
   -- the hard WAF_RCE block+ban; an AUTHENTICATED one falls through to rule 32's
   -- WAF_SERIALIZE challenge. Scans args AND body incl. base64 — wider than rule
-  -- 32 (args-only). The unauth gate is HERE (not in the detector) so an
-  -- authenticated request skips even the get_norm_ab() materialisation; legit
-  -- serialized blobs (WooCommerce/Elementor/WPML) ride authenticated admin-ajax.
+  -- 32 (args-only). Legit serialized blobs (WooCommerce/Elementor/WPML) ride
+  -- authenticated admin-ajax, so a request carrying a wordpress_logged_in_
+  -- cookie is NOT enforced here. It used to skip the rule outright, which made
+  -- the cookie a free bypass: the edge cannot check it (no WordPress secret),
+  -- any client can send one, and a non-WordPress app (Magento: the SessionReaper
+  -- upload, 2026-12-04) ignores it. Since 2026-12-05 such a request is scanned
+  -- and recorded LOGONLY, tag suffix `:WP_LOGGED_IN`, whatever the rule's mode
+  -- (shadow): the hits show what logged-in traffic sends before anything is
+  -- enforced on it. A path exemption was rejected: Magento routes extra path
+  -- segments as parameters, so `/wp-admin/` can be appended to any route.
   -- Akeeba Restore endpoints (Joomla core update / Akeeba Backup restore) are
   -- excluded: they legitimately POST a base64 serialized `factory` object every
   -- extraction step, indistinguishable by shape from an attack (FP 2026-07-17).
@@ -2258,10 +2265,13 @@ local function check_impl(ctx, st)
   -- not the route (FP 2026-09-21; see is_joomla_autoupdate_request).
   do
     local mode = rule_mode(CFG.rule_php_object_injection, "block")
-    if mode ~= "disabled" and not lower(cookie):find("wordpress_logged_in_", 1, true)
+    if mode ~= "disabled"
        and not det.is_akeeba_restore_endpoint(uri)
        and not det.is_joomla_autoupdate_request(uri, args, body, headers) then
       local tag = det.detect_php_object_injection(get_norm_ab(), args, body)
+      if tag and lower(cookie):find("wordpress_logged_in_", 1, true) then
+        tag, mode = tag .. ":WP_LOGGED_IN", "logonly"
+      end
       if tag then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_RCE:PHP_OBJECT_INJECTION:" .. tag, ttl, mode, RULE_IDS.rule_php_object_injection) then goto done end

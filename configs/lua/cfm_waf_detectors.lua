@@ -6563,7 +6563,8 @@ end
 --                   without reading every upload's name alone).
 -- Rule 329 blocked the plain stage (1) once (mars, inoxweb.gr, 2026-12-04:
 -- WAF_RCE:PHP_OBJECT_INJECTION:PLAIN on /customer/address_file/upload), but
--- it skips any request with a wordpress_logged_in_ cookie. This rule runs
+-- it only records (logonly) a request with a wordpress_logged_in_ cookie,
+-- which any client can send. This rule runs
 -- before it: SESSION_FILE / OVERSIZE block (cfm_waf.lua), SESSION_OBJECT is
 -- logonly and listed with 329's block (also_rule_ids). OTHER_ROUTE is rule
 -- 10040's (same detector), its ban held. The route is
