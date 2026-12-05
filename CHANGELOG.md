@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.05
+
 ### Added
 - **`vh_anom=` on the challenge lines** (`cfm.challenges.log`, log only): the
   solved, `v2_reject` and `v2_confirm` lines of a web-scope verify carry the
@@ -36,8 +40,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   elsewhere (ignore, throttle, bypass, rules), so the tables now show only the
   `anomaly` badge, for clients that pretend to be people. The vhost page's
   "Who is coming now" card and the logs still say `bots`.
-
-## 2026.12.05
 
 ### Added
 - **cfm-admin vhost page: "Who is coming now"** (Overview tab, admin only).
