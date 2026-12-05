@@ -104,6 +104,15 @@ fires(req(EST, data('<\\u0000!\\u0000E\\u0000N\\u0000T\\u0000I\\u0000T\\u0000Y\\
   "UTF-16LE XML in a value")
 fires(req(EST, data('\\u003c\\u0000!\\u0000D\\u0000')), "XML_DTD", "UTF-16LE, escaped <")
 
+-- Re-review evasions (PR 1917): an escaped `!`, control-escape blanks, a
+-- padded DOCTYPE, UTF-32
+fires(req(EST, data('<\\u0021ENTITY % sp SYSTEM \"http://h/\">')), "XML_ENTITY", "escaped ! (<\\u0021)")
+fires(req(EST, data('<!DOCTYPE r\\nSYSTEM \"http://h/d.dtd\"><r/>')), "XML_DTD", "\\n before SYSTEM")
+fires(req(EST, data('<!DOCTYPE r\\u000aSYSTEM \"http://h/d.dtd\"><r/>')), "XML_DTD", "\\u000a before SYSTEM")
+fires(req(EST, data('<!DOCTYPE r' .. string.rep(" ", 1100) .. 'SYSTEM \"http://h/d.dtd\"><r/>')), "XML_DTD",
+  "DOCTYPE padded past 1 KB")
+fires(req(EST, data('<\\u0000\\u0000\\u0000!\\u0000\\u0000\\u0000')), "XML_DTD", "UTF-32 XML in a value")
+
 -- ── REST XML bodies (the text the parser hands Magento) ────────────────────
 local function xml(inner) return '<?xml version="1.0"?><address><x><data>' .. inner .. '</data></x></address>' end
 fires(req(EST, xml('<![CDATA[<!DOCTYPE r [<!ENTITY % sp SYSTEM "http://h/">%sp;]><r/>]]>'), { ct = "application/xml" }),
@@ -111,6 +120,11 @@ fires(req(EST, xml('<![CDATA[<!DOCTYPE r [<!ENTITY % sp SYSTEM "http://h/">%sp;]
 fires(req(EST, xml('&lt;!ENTITY % sp SYSTEM "http://h/"&gt;'), { ct = "text/xml" }), "XML_ENTITY", "&lt;-escaped entity")
 fires(req(EST, xml('&#60;!DOCTYPE r SYSTEM "http://h/d.dtd"&#62;'), { ct = "application/xml" }), "XML_DTD",
   "numeric-escaped DOCTYPE")
+
+fires(req(EST, xml('&lt;&#33;ENTITY % sp SYSTEM "http://h/"&gt;'), { ct = "application/xml" }), "XML_ENTITY",
+  "&#33; for the !")
+fires(req(EST, xml('&lt;!DOCTYPE r&#10;SYSTEM "http://h/d.dtd"&gt;'), { ct = "application/xml" }), "XML_DTD",
+  "&#10; before SYSTEM")
 
 -- ── Padding past the edge's body cap (Magento ignores unknown keys) ────────
 local PAD = string.rep("A", 32768)

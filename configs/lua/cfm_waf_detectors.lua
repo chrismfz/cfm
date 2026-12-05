@@ -6417,23 +6417,27 @@ do -- rules 10027 / 10028: locals scoped (the file is near the 200-local cap)
     return false
   end
 
-  -- XML_ENTITY / XML_DTD in lowered, decoded text, or nil.
+  -- XML_ENTITY / XML_DTD in lowered, decoded text, or nil. The DOCTYPE's
+  -- SYSTEM / PUBLIC is matched anchored where the root name starts, with no
+  -- length cap: XML allows any whitespace there.
   local function cosmic_xml_tag(t)
     if t:find("<!entity", 1, true) then return "XML_ENTITY" end
     local i = 1
     while true do
-      local a, b = t:find("<!doctype", i, true)
-      if not a then break end
-      -- the DOCTYPE head, up to its internal subset or its end
-      local head = t:sub(b + 1, b + 1024):match("^([^%[>]*)") or ""
-      if head:find("^%s*[^%s]+%s+system[%s\"']") then return "XML_DTD" end
-      if head:find("^%s*[^%s]+%s+public[%s\"']") then
-        local sys = head:match("^%s*[^%s]+%s+public%s*[\"'][^\"']*[\"']%s*[\"']([^\"']*)")
-        if sys and not sys:find("^https?://www%.w3%.org/") then return "XML_DTD" end
-      end
+      local _, b = t:find("<!doctype", i, true)
+      if not b then break end
+      if t:find("^%s*[^%s%[>]+%s+system[%s\"']", b + 1) then return "XML_DTD" end
+      local _, _, sys = t:find("^%s*[^%s%[>]+%s+public%s*[\"'][^\"']*[\"']%s*[\"']([^\"']*)", b + 1)
+      if sys and not sys:find("^https?://www%.w3%.org/") then return "XML_DTD" end
       i = b + 1
     end
     return nil
+  end
+
+  -- An ASCII character reference as the XML parser decodes it.
+  local function xml_charref(n)
+    n = tonumber(n)
+    return (n and n > 0 and n < 128) and string.char(n) or nil
   end
 
   function _M.detect_cve_magento_cosmicsting(uri, raw_uri, method, args, body, headers, body_unread, memo)
@@ -6449,17 +6453,27 @@ do -- rules 10027 / 10028: locals scoped (the file is near the 200-local cap)
     if c.kind ~= "rest" or c.body == "" then return nil end
     local b = c.body
     if has(c.media, "json") then
-      -- Only a body that can hold `<!` (raw, or \u003c-escaped) is copied.
-      if b:find("<!", 1, true) or b:find("\\u003[cC]") or b:find("\\u0000", 1, true) then
-        -- `\"` as the string's own quote, as the XML parser receives it
+      -- Only a body that can hold `<` (raw, \u003c-escaped, or wide) is
+      -- copied; `!` itself may be escaped (`<\u0021`).
+      if b:find("<", 1, true) or b:find("\\u003[cC]") or b:find("\\u0000", 1, true) then
+        -- As the XML parser receives the value: `\"` is its quote, and the
+        -- whitespace escapes json_unescape_ascii keeps as written are blanks.
         local t = lower(util.json_unescape_ascii(b)):gsub('\\"', '"')
+          :gsub("\\[nrt]", " "):gsub("\\u000[9ad]", " ")
         local tag = cosmic_xml_tag(t)
         if tag then return tag end
-        if t:find("<\\u0000!", 1, true) then return "XML_DTD" end
+        -- UTF-16 / UTF-32 XML in a value (libxml autodetects either): with
+        -- its NULs dropped, a `<!` the ASCII scan could not see.
+        local nonul = t:gsub("\\u0000", "")
+        if nonul ~= t and nonul:find("<!", 1, true) then return "XML_DTD" end
       end
     elseif has(c.media, "xml") then
-      if b:find("<!", 1, true) or b:find("&[Ll][Tt];") or b:find("&#", 1, true) then
-        local t = lower(b):gsub("&lt;", "<"):gsub("&#0*60;", "<"):gsub("&#x0*3c;", "<")
+      if b:find("<!", 1, true) or b:find("&", 1, true) then
+        -- Every ASCII character reference and the predefined entities, as
+        -- the parser decodes them before Magento reads the text (&amp; last).
+        local t = lower(b):gsub("&#x(%x+);", function(h) return xml_charref(tonumber(h, 16)) end)
+          :gsub("&#(%d+);", xml_charref):gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("&quot;", '"')
+          :gsub("&apos;", "'"):gsub("&amp;", "&")
         local tag = cosmic_xml_tag(t)
         if tag then return tag end
       end
