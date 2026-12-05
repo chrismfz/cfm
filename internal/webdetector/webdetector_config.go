@@ -278,12 +278,6 @@ type Config struct {
 	AbuseShadowDCFracMinReq  int     // ABUSE_SHADOW_DCFRAC_MIN_REQ (min total requests, guards tiny vhosts)
 	AbuseShadowDCFracMinIPs  int     // ABUSE_SHADOW_DCFRAC_MIN_IPS (min distinct datacenter IPs — a spread, not one)
 
-	// Signal O (abuse_shadow_origin403.go): per-IP burst of POSTs the ORIGIN
-	// answered 403 on one vhost. Log-only; gated under AbuseShadow, default-on
-	// with it.
-	AbuseShadowOrigin403       bool // ABUSE_SHADOW_ORIGIN403 (default on under ABUSE_SHADOW)
-	AbuseShadowOrigin403PerMin int  // ABUSE_SHADOW_ORIGIN403_PER_MIN (origin-403 POSTs per minute; default 30)
-
 	// Signal P (post_solve, abuse_shadow_post_solve.go): one LOG-ONLY line per
 	// solve with what the client did on the vhost in the 5 minutes after it.
 	// Default on under the AbuseShadow master.

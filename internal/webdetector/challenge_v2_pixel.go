@@ -13,9 +13,9 @@ import (
 	"cfm/internal/ipkey"
 )
 
-// The challenge page's pixel, the voices count and the PoW rate (2026-11-29):
-// three more readings on the ChallengeV2 solve and reject lines, SCORED BY
-// NOTHING, like the consistency readings (challenge_v2_consistency.go).
+// The challenge page's pixel and the voices count (2026-11-29): more
+// readings on the ChallengeV2 solve and reject lines, SCORED BY NOTHING,
+// like the consistency readings (challenge_v2_consistency.go).
 //
 //   - px=1|0: whether the page's 1x1 image (GET /__cfm_verify?m=1, keyed
 //     on the cfm_chal cookie, the UA and the client) was fetched before the
@@ -61,15 +61,10 @@ import (
 //     verdict.
 //     Firefox's resistFingerprinting sends a Windows UA on every OS and may
 //     list no voices: a population that reads mismatch without a farm.
-//   - pow_khs=N: 2^diff / solve_ms, the PoW's apparent rate in kH/s (the
-//     expected attempts over the time from the page's token to the
-//     verify, the page's delivery included). One solve's attempts are
-//     random, so it is a population reading. The page's PoW is one thread,
-//     so the rate does not scale with hc: contention shows only once a
-//     box runs more browser instances than it has cores. The time
-//     includes the page load, and a hidden tab (hid:1 in sig=) is
-//     throttled, so read it with both.
-//     Absent without a solve time.
+//
+// pow_khs= (the PoW's apparent rate, 2^diff / solve_ms in kH/s) was retired
+// 2026-12-04: in a 6-node fleet read its medians overlapped (people 25-40,
+// farms 27-66 kH/s).
 //
 // Log lines only: not in the history payload, not in sig=.
 
@@ -493,9 +488,9 @@ func isPixelLine(method, uri string, status int, bytes int64) bool {
 		bytes == int64(len(pixelGIF)) && isPixelURI(method, uri)
 }
 
-// observePixelVoicesPow fills px, voices / voices_os and pow_khs at the verify
+// observePixelVoices fills px and voices / voices_os at the verify
 // outcome (s.pxKey / s.pxClient: the verify request's pixelRequestKey).
-func (s *ChallengeSolve) observePixelVoicesPow(sig *humanitySignals, now time.Time) {
+func (s *ChallengeSolve) observePixelVoices(sig *humanitySignals, now time.Time) {
 	if sig != nil && sig.PXV != nil && *sig.PXV == 1 {
 		// No key (a cookie past pixelMaxCookieLen: the verify itself
 		// requires one): the fetch is unknown, so px stays absent. Not
@@ -544,20 +539,16 @@ func (s *ChallengeSolve) observePixelVoicesPow(sig *humanitySignals, now time.Ti
 			}
 		}
 	}
-	if ms, ok := s.SolveLatencyMS(); ok && ms > 0 && s.Diff > 0 && s.Diff < 40 {
-		khs := float64(uint64(1)<<uint(s.Diff)) / float64(ms)
-		s.PowKHS = sigString(sigRound(khs, 1))
-	}
 }
 
-// PixelSuffix renders " px= px_end= voices= voices_os= pow_khs=", each when
+// PixelSuffix renders " px= px_end= voices= voices_os=", each when
 // known; "" for an unscored solve.
 func (s ChallengeSolve) PixelSuffix() string {
 	if !s.HumanityScored {
 		return ""
 	}
 	var b strings.Builder
-	for _, kv := range [][2]string{{"px", s.PX}, {"px_end", s.PXEnd}, {"voices", s.Voices}, {"voices_os", s.VoicesOS}, {"pow_khs", s.PowKHS}} {
+	for _, kv := range [][2]string{{"px", s.PX}, {"px_end", s.PXEnd}, {"voices", s.Voices}, {"voices_os", s.VoicesOS}} {
 		if kv[1] != "" {
 			b.WriteString(" " + kv[0] + "=" + kv[1])
 		}

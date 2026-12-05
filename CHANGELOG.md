@@ -20,6 +20,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **The persistence audit reaches `whats_wrong` and `account_forensics`.**
+  `whats_wrong` names an SSH key or cron line planted or changed with a flag
+  (or a key added for root) in the last 24 h, one finding per account, and
+  an audit that is failing, stuck or partial, so an empty change list from an
+  audit that does not run never reads as "nothing planted". `account_forensics`
+  now lists the account's SSH keys (a shared home's included) and its key and
+  cron changes in the window, with findings for a flagged key, a published
+  change, a key file whose keys were not read, and any key or cron line
+  added in the window. A change in the API carries the `severity` it was
+  published as; `missing_account_homes` names the missing homes of login
+  accounts only (a system account's never-created home is no gap).
+
 ### Changed
 - **The automatic vhost challenge's arm ledger reads where the solvers come
   from** (shadow only, nothing acts on it). `would_lift reason=humans` now
@@ -29,6 +42,216 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   re-arm backoff no longer doubles `would_hold` after an arm that people
   solved (`backoff=skip_humans` on `auto_on_ctx`). The arm outcome keeps the
   reading under `shadow` (withheld from scoped callers). `docs/vhost-auto-arm.md`.
+
+## 2026.12.05
+
+### Security
+- **WAF rule 10038: Magento "CosmicSting" (CVE-2024-34102), logonly.** The
+  unauthenticated XXE through the web API's nested deserialization (Magento
+  2.3.1 to 2.4.7) that leaks `app/etc/env.php` and with it admin access. The
+  rule records a `sourceData` key in a REST or SOAP call's input
+  (`SOURCE_DATA`, the key the exploit chain ends at), an XML entity or
+  external DTD inside a REST body (`XML_ENTITY` / `XML_DTD`), and a cut body
+  on the guest / customer cart routes (`OVERSIZE`, the padding evasion). It
+  ships logonly: the fleet's EOL 2.3 shops never got Adobe's patch, and a
+  week of hits decides the promotion to block. Taken from the public
+  write-ups and Magento's own code, not memory (WAF_CVE.md).
+### Added
+- **Persistence audit: a flagged change is an event and an alert.** An SSH
+  key, cron line or file added or changed with a warning or critical flag
+  (the mdrfckr botnet key, a fetch-and-run or /tmp cron line, `@reboot`, a
+  group-writable authorized_keys, …), and any key added for root, is now a
+  `detection_history` event (`persist_ssh_key` / `persist_cron`, at most 20
+  a scan, then one `persist_more`) and a notifier alert, one per account per
+  scan (kind `PERSIST/CHANGE`, section `persistaudit`: a `notify.conf`
+  override mutes or routes it). Unflagged changes and removals stay in the
+  change log only. A cron line is named by its hash and a key's options never
+  appear, as in the daemon log. New node MCP tool **`persistence_audit`**
+  (`account`, `flagged`, `changes_only`): with `node="all"` it asks the fleet
+  what was planted; the API takes `flagged=1` and `inventory=0` for it, and
+  now gives a cron change its whole line's hash (`line_hash`) and a key file
+  `root_access` when a uid 0 account logs in with it.
+- **cfm-admin Audit page** (`/cfm-admin/audit/`, Overview → Audit, admin
+  only): the persistence audit in three tabs. **Changes** lists each key or
+  cron line added, changed or removed, with the window it happened in and the
+  file's mtime; **SSH keys** lists every key in every account's
+  authorized_keys and **Crontabs** every crontab line, the worst-flagged
+  first, each flag explained on hover. Show one account, find any text, or
+  only what is flagged. It says first when the audit is off, failing, stale
+  or partial (a directory not listed, a home missing): an empty table there
+  would read as "no keys". The report now also names the homes the last scan
+  did not find (`missing_homes`).
+- **Persistence audit: SSH keys and crontabs** (`docs/persistence-audit.md`).
+  Every 3 minutes the daemon inventories the keys in every account's
+  authorized_keys (the files sshd itself reads, `sshd -T`) and every crontab
+  line (the user spool, `/etc/crontab`, `/etc/cron.d`), and records each key
+  or line added, changed or removed, with the window it happened in and the
+  file's mtime. It flags a key held by 3+ accounts, a known botnet key
+  comment, a forced command, a group/world-writable file, a symlinked
+  `.ssh`, and a cron line that fetches and runs code or runs from `/tmp` or
+  `/dev/shm`, or runs `@reboot`. The first scan on a node is a baseline (no
+  change recorded); an unreadable file, or a home that is not there, keeps
+  its last-known content and never reads as "every key removed". A symlink
+  inside an account's home is followed (one leaving it is recorded, not
+  read), and a file is hashed whole, so a key hidden behind padding past the
+  read cap is still a change (past the hashed 64 MiB, a write to the file
+  is). An account rewriting its own files with thousands of lines is one
+  summary change per file per scan, and the change log, when full, drops the
+  oldest records of the account holding the most, so one account cannot
+  flood the daemon log or push the others' history out. Cron lines and key
+  options never reach the daemon log. Record only: nothing is removed, blocked or
+  alerted yet. `cfm audit [changes|keys|cron]` and the admin-only
+  `GET /api/v1/audit/persistence` read it; `PERSIST_AUDIT = 0` in `cfm.conf`
+  turns it off.
+
+### Changed
+- **Account forensics' suspicious-cron check no longer flags CageFS's
+  `.cagefs/tmp/`, an account's own `~/tmp/` or `wp eval-file`.** A
+  world-writable directory counts only as an absolute `/tmp`, `/var/tmp` or
+  `/dev/shm` path, and not as an output redirection's target, a `find` /
+  `rm` cleanup's argument or an ordinary variable (`TMPDIR=/tmp/x`). It now
+  also flags a reverse shell (`/dev/tcp/`, `nc -e`), a fetch run through
+  `$(curl …)` or `| env bash`, and a fetched file then run. The list is now
+  one, shared with the persistence audit.
+_Nothing yet._
+
+### Added
+- **The edge reads the client's real JA4, in shadow.** A
+  `ssl_client_hello_by_lua` hook in the edge's 443 server
+  (`cfm_ja4.lua`) computes the standard JA4 (FoxIO) from the ClientHello,
+  over TCP and QUIC, with no patch or module. It also computes `ja4n`, the
+  same value without the session extensions 41/42, because a resumed
+  connection otherwise gives one browser two JA4s. `cfm_tlsfp` sends both
+  as fields 8 and 9 of `X-CFM-TLS`, and the `result=solved` lines in
+  `cfm.challenges.log` gain ` ja4= ja4n=` after `ref=`. Nothing decides on
+  them: the `tls_fp` id and the fingerprint policy key are unchanged, and a
+  line without a JA4 is exactly what it was. It needs a cfm-edge with the
+  OpenSSL patch that hands over the raw ClientHello extensions (OpenSSL's own
+  accessors drop the ones it does not know, which are exactly the ones that
+  tell browsers apart). On an older cfm-edge, or on OpenResty, no JA4 is
+  written. The hook itself needs OpenResty 1.21.4+ on a node that still runs
+  OpenResty. Plan: master plan N6.
+
+## 2026.12.04
+
+### Fixed
+- **Edge log: the challenge page and the verify are no longer logged as the
+  site's origin.** Their locations bypass cfm.lua and kept the server's
+  default `up=cfm_apache`, so every `/__cfm_verify` POST (a reject is a 403)
+  and every challenge page read as an origin request: Signal C counted their
+  time as origin cost, and a read of origin 403s found only verify rejects.
+  The web confs now log them `up=cfm_own`; the panel listeners keep their
+  `cfm_panel_<port>`. Takes effect with the new edge conf; the daemon's
+  traffic mix already decided these by URI.
+
+### Fixed
+- **cfm-admin Detectors: an amber dot no longer means "running fine".** The
+  source check read "log path not configured" for every section without a
+  `LOG_PATH`, so the in-process sections (waf_security, challenge_*), the
+  command ones (exim_queues, health) and every section that finds its own log
+  (exim's mainlog, ftpd, mysql) showed "waiting" while they ran. Now a section
+  that reads no log is green when it runs, a self-found source is checked as
+  the detector wired it (a file that disappears still turns it amber; a
+  fallback mail log that opens, with no container to wait for, is green), a
+  config-only or self-disabled section is grey "idle", and a detector loop
+  that ended with an error is red.
+- **cfm-admin Settings → Config files: the "missing features" count is what
+  would change.** `API_URL` / `AUTH_TOKEN` set in `cfm.api.conf` are no longer
+  reported missing from `cfm.conf`, nor is a key set under a second spelling
+  the parser accepts (`TOKEN` for `AUTH_TOKEN`, `MCP_ENABLED` for `MCP`); a
+  missing `cfm.conf` key whose built-in default is the shipped value is
+  listed as "nothing to do" (computed against today's stock file for the 44
+  keys titan's page listed, not yet read on titan: 2 in `cfm.api.conf`, 37
+  "nothing to do", 2 opt-ins, 3 to review, the `OUTBOUND_ALLOW_*` /
+  `OUTBOUND_LOG_ENRICH` exemptions, which act only once `OUTBOUND_ENABLED` is
+  on); a live `cfm.conf` that does not parse is reported as such instead;
+  detectors.conf sections for a service the host does not run are "not on
+  this host", decided for ssh / dovecot / exim / postfix by the detector's
+  own self-disable check (so exim4 on Debian and a mailcow postfix or
+  dovecot count as present); and missing detectors.conf keys, which run their
+  built-in default, are listed for reference, not counted. The
+  `config_drift` MCP tool carries the same split (`in_overlay`,
+  `default_same`, `differs`, `optional`, `absent_service_sections`).
+### Changed
+- **ChallengeV2: two more would_ask members, from a re-read of the readings
+  that fed no decision.** Each has its own kill switch in `[webdetector]`
+  (default `1`; `0` keeps it a reading on the line).
+  - `CHALLENGE_V2_ASK_TZ` (`tz_off`): the browser reports UTC, or its time
+    zone contradicts its address's country (not on phones: roaming). 4 of 458
+    Greek solves with input; it adds 52 % of the farm passes the rule did not
+    ask.
+  - `CHALLENGE_V2_ASK_DEVNETS` (`dev_nets_desk`): one desktop device shape
+    (fingerprint and hardware) from 3 or more networks in 10 minutes, with a
+    deviceMemory reading. 1 of 1 309 Greek no-input passes; it adds 47 %.
+  - Shadow: `would_ask_weak=` on solve lines (`px_fail`, `res_part`,
+    `lang_hdr`, `ua_ch_lie`): readings that catch more people, written for a
+    two-of rule to be decided; they ask nothing.
+
+### Removed
+- **ChallengeV2: five corpus readings that separated nothing are gone from
+  the logs.** A 2026-12-04 fleet read (6 nodes: 458 Greek solves with real
+  input, 26 Greek clickers, ~38 900 farm solves) found none of them told
+  people from farms, so they were dead weight on every line. They decided
+  nothing, so no score, ask or block changes. On `cfm.challenges.log` solve,
+  `v2_reject` and confirm lines:
+  - `pow_khs=` (the PoW's apparent rate): medians overlap, people 25-40,
+    farms 27-66 kH/s.
+  - `ua_lag=` (also gone from `abuse_shadow` `signal=post_solve` lines): it
+    showed up on 1 node of 8, because it needed 50 real-input Chrome solves
+    after each daemon start. Where it did show up, it read 11 % of people
+    and 11 % of farms at >= 4.
+  - `scr_shape=`: `avail_eq` on 4.6 % of people. The desktop-only form fired
+    on 16 farm passes and 7 Greek no-input passes. `scr=` stays.
+  - `cvw=` (a text width): what it shows for a farm is the farm's setup, the
+    same for everyone who runs it, like a fingerprint, so it is not a tell.
+    `cvh=` / `cv_nets=` stay.
+  - `raf` inside `sig=` (and in the history row's `payload.sig`): people and
+    farms overlap. `dm` and `dpr` stay.
+
+  The challenge page no longer measures `cvw` or `raf`. A page cached
+  before the upgrade may still send them, and the daemon ignores them.
+- **Abuse shadow: Signal O (`signal=origin_403_burst`) is gone, with its
+  knobs `ABUSE_SHADOW_ORIGIN403` and `ABUSE_SHADOW_ORIGIN403_PER_MIN`.** It
+  logged an IP sending a burst of POSTs that the site's own WAF answered 403,
+  and it never fired: no line in 29 days of `cfm.abuse_shadow.log` on earth
+  and qualityweb, none on orion. What it watched no longer happens: in 8 days
+  of edge logs on titan, earth, orion and speedhost, the origin answered no
+  POST with a 403 outside CFM's own paths, because the edge WAF refuses those
+  POSTs first (titan: 4 803 on admin-ajax.php, 5 582 on xmlrpc.php, 3 556 on
+  wp-login.php). The attack it was built for (CVE-2026-19632, TranslatePress)
+  is blocked by WAF_CVE rules 10018/10019/10020. It was log-only, so nothing
+  that blocks or challenges changes. The MCP `abuse_shadow` summary drops
+  `would_ban`, `origin_403_exempt_goodbot` and `top_origin_403`. An old
+  `/etc/cfm/detectors.conf` that still sets the two keys is harmless: the
+  daemon ignores a key nothing reads, without a warning, and the cfm-admin
+  editor saves it unchanged. Delete the lines when convenient.
+
+### Changed
+- **ChallengeV2: the would_ask ask widened three ways, after the 24 h read.**
+  Each has its own kill switch in `[webdetector]` (default `1`; none acts
+  with `CHALLENGE_V2_CONFIRM_ASK = 0`).
+  - `CHALLENGE_V2_ASK_KEY`: a solve whose only input is key events is asked
+    like a no-input one. 395 of 402 in a day were the c28caa00 farm; a
+    keyboard user passes with Enter on the button.
+  - `CHALLENGE_V2_ASK_RESOLVE`: `re_solve` is a would_ask member (so, like
+    every member, it asks only a no-input or key-only pass on a suspect
+    vhost): the third clearance of a client on a vhost within 10 minutes (it threw the cookie
+    away; on IPv6 only the same address counts).
+  - `CHALLENGE_V2_ASK_CLK_SKIP`: no ask on a vhost whose recent asks are
+    clicked (20 or more settled asks, 20 % or more clicked, the clicks from at
+    least 5 networks, IPv4 /16 or IPv6 /32); the solve clears and its line carries `ask_skip=clk`.
+    The farm clicked 0.2 % of its asks; a busy site's readers about 40 %.
+  - Under `CHALLENGE_V2_ASK_KEY` a key-only re-post of an asked solve needs
+    the button's click (the page sends it, Enter included).
+- **Automatic vhost challenge: how much of a vhost's traffic the exempt
+  crawlers are (shadow).** `signal=vhost_profile` and `action=auto_on_ctx`
+  carry `exempt` (the share of the requests from the clients the uniqIP count
+  already leaves out: bypass list, verified good bot, exclude file),
+  `bot_nc` (the bot-UA share of the other requests) and `score_nc` (the score
+  with that bot share; it isolates the bot term only, the crawlers' rate and
+  paths stay in it). `-` when fewer than 20 requests are left. Nothing reads
+  them yet; they show which score arms crawlers like Meta's caused
+  (`docs/vhost-auto-arm.md` P3).
 - **cfm-admin Settings: the page follows the Detectors, Alerts and Notifier
   pages.** It now says who is signed in, whether the authenticator app (TOTP)
   is on and how many recovery codes are left, read from the server instead of
@@ -242,8 +465,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   the sensitive-file probes (`.env`, `config.php`, …) are unchanged. A
   per-path exclude added for such a webhook can be removed once the node runs
   this release.
-
-## 2026.12.04
 
 ### Changed
 - **WAF rule 10037 (Joomla CVE-2023-23752) blocks.** A `public` query key on

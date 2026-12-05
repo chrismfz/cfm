@@ -331,3 +331,52 @@ func TestTruncatedFieldIsFlaggedAndDistinct(t *testing.T) {
 		t.Error("a token that merely contains TRUNC must not flag the print")
 	}
 }
+
+// Fields 8 and 9 (cfm_ja4.lua, SHADOW) carry the real JA4 and its
+// session-free form. They are read, validated, and kept OUT of the id: the
+// same stack must keep its id whether the edge sends a JA4 or not, and a
+// resumed connection (ext 41) changes ja4 but must not change the id.
+func TestJA4FieldsAreReadAndNotInTheID(t *testing.T) {
+	const fresh = "t13d1514h2_8daaf6152771_bc9a4605e104"
+	const resumed = "t13d1515h2_8daaf6152771_0ece2fe8a3fb"
+	base, ok := Parse(chromeTuple)
+	if !ok {
+		t.Fatal("base tuple did not parse")
+	}
+	if base.JA4 != "" || base.JA4N != "" {
+		t.Errorf("seven-field tuple: JA4 = %q/%q, want empty", base.JA4, base.JA4N)
+	}
+	p, ok := Parse(chromeTuple + "|" + resumed + "|" + fresh)
+	if !ok {
+		t.Fatal("nine-field tuple did not parse")
+	}
+	if p.JA4 != resumed || p.JA4N != fresh {
+		t.Errorf("JA4/JA4N = %q/%q", p.JA4, p.JA4N)
+	}
+	if p.ID != base.ID {
+		t.Errorf("ID changed with the JA4 fields: %q vs %q", p.ID, base.ID)
+	}
+	q, _ := Parse(chromeTuple + "|q13d0310h3_55b375c5d22e_116b1f8b5034|q13d0310h3_55b375c5d22e_116b1f8b5034")
+	if q.JA4 == "" {
+		t.Error("a QUIC JA4 must be accepted")
+	}
+}
+
+func TestJA4FieldsRejectAnythingElse(t *testing.T) {
+	for _, bad := range []string{
+		"x13d1514h2_8daaf6152771_bc9a4605e104",  // unknown proto
+		"t13d1514h2_8daaf6152771_bc9a4605e10",   // short hash
+		"t13d1514h2_8DAAF6152771_bc9a4605e104",  // upper-case hash
+		"t13d1514h2_8daaf6152771_bc9a4605e104_", // trailing part
+		"t13x1514h2_8daaf6152771_bc9a4605e104",  // SNI flag
+		"spoofed",
+	} {
+		p, ok := Parse(chromeTuple + "|" + bad + "|" + bad)
+		if !ok {
+			t.Fatalf("%q: the tuple itself must still parse", bad)
+		}
+		if p.JA4 != "" || p.JA4N != "" {
+			t.Errorf("%q accepted as JA4", bad)
+		}
+	}
+}

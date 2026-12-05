@@ -570,9 +570,17 @@ type ChallengeSolve struct {
 	// scores on it yet, and the fingerprint↔UA mapping must be derived from
 	// captured traffic rather than written from memory.
 	TLSFP string
-	// TLSRaw is the full tuple behind TLSFP, kept so it can be written once per
-	// distinct fingerprint instead of on every solve.
+	// TLSRaw is the tuple behind TLSFP (fields 1-7, tlsRawWithoutJA4), kept so
+	// it can be written once per distinct fingerprint instead of on every
+	// solve. The JA4 fields are left out: they are one connection's, and one
+	// id covers many JA4s (fresh and resumed at least).
 	TLSRaw string
+	// JA4 and JA4N are the connection's real JA4 and its session-free form
+	// (tlsfp.Print, from cfm_ja4.lua), empty when the edge sent none. SHADOW:
+	// written on the solved line (JA4Suffix) and nowhere else; nothing scores
+	// or keys on them (docs/abuse-defense-master-plan.md N6).
+	JA4  string
+	JA4N string
 	// HumanityScored says the ChallengeV2 Rung-1 scorer actually ran for this
 	// solve. It is the ONE gate on every humanity field below, on both the
 	// log line and the durable history row, and it exists because the zero
@@ -693,15 +701,14 @@ type ChallengeSolve struct {
 	ASNName    string
 	PTR        string
 	// UAMajor is the UA's Chrome/CriOS major from the uaplausible parse (0
-	// otherwise). UALag / DevNets are corpus readings scored by nothing
-	// (challenge_v2_corpus.go): the major behind the node's current one, and
-	// how many /24 (/48) networks sent the same device reading in the last 10
-	// minutes (DevNetsCapped: a floor at the cap). Filled at the solve's
+	// otherwise; ua_ch reads it). DevNets is a corpus reading
+	// (challenge_v2_corpus.go; it also fires would_ask's dev_nets_desk
+	// member on a desktop claim, challenge_v2_wouldask.go): how many /24
+	// (/48) networks sent the same device reading in the last 10 minutes
+	// (DevNetsCapped: a floor at the cap). Filled at the solve's
 	// outcome for a scored solve; the *Known flags say a reading exists
 	// (rendered by CorpusSuffix, absent otherwise). Log lines only.
 	UAMajor       int
-	UALag         int
-	UALagKnown    bool
 	DevNets       int
 	DevNetsCapped bool
 	DevNetsKnown  bool
@@ -711,24 +718,23 @@ type ChallengeSolve struct {
 	// need from the verify request's headers (setRequestHints), never
 	// rendered themselves. Log lines only.
 	UACH, TZ, TZCC, Lang, LangHdr, Scr string
-	// ScrShape, CVH, CVNets (with CVNetsCapped / CVNetsKnown), CVW, Fnt
-	// and FntOS are the shape / canvas / font readings of the same file,
-	// rendered after Scr.
-	ScrShape, CVH, CVW, Fnt, FntOS string
-	CVNets                         int
-	CVNetsCapped, CVNetsKnown      bool
-	// PX, PXEnd, Voices, VoicesOS and PowKHS are the pixel / voices /
-	// PoW-rate readings (challenge_v2_pixel.go), rendered after the
-	// consistency readings; pxKey / pxClient are the verify request's
-	// pixelRequestKey, never rendered.
-	PX, PXEnd, Voices, VoicesOS, PowKHS string
-	pxKey                               [16]byte
-	pxClient                            string
-	pxKeyOK                             bool
-	pxBrowser                           [16]byte // pixelBrowserKey (res= x)
-	pxBrowserOK                         bool
-	chHdrMajor                          int
-	acceptLang                          string
+	// CVH, CVNets (with CVNetsCapped / CVNetsKnown), Fnt and FntOS are
+	// the canvas / font readings of the same file, rendered after Scr.
+	CVH, Fnt, FntOS           string
+	CVNets                    int
+	CVNetsCapped, CVNetsKnown bool
+	// PX, PXEnd, Voices and VoicesOS are the pixel / voices readings
+	// (challenge_v2_pixel.go), rendered after the consistency readings;
+	// pxKey / pxClient are the verify request's pixelRequestKey, never
+	// rendered.
+	PX, PXEnd, Voices, VoicesOS string
+	pxKey                       [16]byte
+	pxClient                    string
+	pxKeyOK                     bool
+	pxBrowser                   [16]byte // pixelBrowserKey (res= x)
+	pxBrowserOK                 bool
+	chHdrMajor                  int
+	acceptLang                  string
 	// HSAdd / HSAddBy, WouldConfirm (and WouldAsk below) are the shadow
 	// score and shadow confirm readings (challenge_v2_shadowscore.go), rendered by
 	// CorpusSuffix after the pixel readings; they decide nothing. Log lines
@@ -743,7 +749,7 @@ type ChallengeSolve struct {
 	// AskCtx is would_ask's vhost context (wouldAskCtx): ask_ctx=.
 	AskCtx string
 	// WouldAskKeyOnly: the would_ask reading of a key-only solve
-	// (would_ask_in=key), never asked by the rule.
+	// (would_ask_in=key), asked by the rule with CHALLENGE_V2_ASK_KEY on.
 	WouldAskKeyOnly bool
 	// ReSolve is the re_solve shadow (challenge_v2_resolve.go): clearances
 	// from a verify this client already got on the vhost within 10 minutes
@@ -753,9 +759,13 @@ type ChallengeSolve struct {
 	ReSolve     int
 	ReSolveSame int
 	ReSolveV6   bool
-	// AskClk is the ask_clk shadow rendered on a would_ask confirm line
+	// AskClk is the ask_clk reading rendered on a would_ask confirm line
 	// (challenge_confirm_ask_clk.go): " ask_clk=<pct>/<n>[ would_skip_clk=1]".
 	AskClk string
+	// AskSkip: the would_ask rule would have asked, and the ask_clk skip
+	// (C6, CHALLENGE_V2_ASK_CLK_SKIP) let the solve clear instead:
+	// "clk" + AskClk, rendered last on the corpus readings as ask_skip=.
+	AskSkip string
 	// askEchoed: the click of a would_ask ask whose asked solve the
 	// withheld stream already carried (confirmAskEchoed); the per-solve
 	// folds (challenge score, Signal L) skip it. Never rendered.
@@ -763,6 +773,11 @@ type ChallengeSolve struct {
 	// resCSSSureMiss: res= css read '-' although the tracker was sure this
 	// browser key fetched no stylesheet (observeResources); never rendered.
 	resCSSSureMiss bool
+	// resSureMissAny: a sure miss of any kind (would_ask_weak res_part).
+	resSureMissAny bool
+	// WouldAskWeak: the would_ask_weak shadow members that fired
+	// (challenge_v2_wouldask.go), rendered after ask_ctx=; ask nothing.
+	WouldAskWeak string
 	// Res is the resources reading (challenge_v2_resources.go), rendered
 	// by CorpusSuffix (ResourcesSuffix), before re_solve=. Log lines only. pxKnownMiss is
 	// the pixel tracker's known miss (px_load_nofetch), never rendered.
@@ -838,6 +853,22 @@ func (s ChallengeSolve) ScopeSuffix() string {
 	return " scope=" + logToken(s.Scope)
 }
 
+// JA4Suffix renders " ja4=<v> ja4n=<v>" for the solved lines, after the
+// reference; "" when the edge sent no JA4 (an older edge, no
+// ssl_client_hello hook, an evicted bridge entry), so such a line is exactly
+// what it was before. ja4n is written only when it differs from ja4 (a
+// resumed connection): equal, it would only repeat the value.
+func (s ChallengeSolve) JA4Suffix() string {
+	if s.JA4 == "" {
+		return ""
+	}
+	out := " ja4=" + logToken(s.JA4)
+	if s.JA4N != "" && s.JA4N != s.JA4 {
+		out += " ja4n=" + logToken(s.JA4N)
+	}
+	return out
+}
+
 // SolvedLine is the result=solved line the challenge server writes itself
 // when no solved hook is installed (the detectors layer's hook writes its own,
 // with the bridge reason and the legacy geo tail). It mirrors the hook
@@ -851,9 +882,9 @@ func (s ChallengeSolve) SolvedLine() string {
 	if ms, ok := s.SolveLatencyMS(); ok {
 		solveMS = strconv.FormatInt(ms, 10)
 	}
-	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=solved ms=%d solve_ms=%s diff=%d tls_fp=%s ua_family=%s ua=%q%s%s%s%s%s",
+	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=solved ms=%d solve_ms=%s diff=%d tls_fp=%s ua_family=%s ua=%q%s%s%s%s%s%s",
 		s.IP, s.Host, LogURI(s.URI), s.VerifyMS, solveMS, s.Diff, s.TLSFingerprintOrDash(), s.UAFamilyOrDash(), s.UA,
-		s.HumanitySuffix(), s.GeoSuffix(), s.SrcSuffix(), s.ScopeSuffix(), s.RefSuffix())
+		s.HumanitySuffix(), s.GeoSuffix(), s.SrcSuffix(), s.ScopeSuffix(), s.RefSuffix(), s.JA4Suffix())
 }
 
 // ChallengeSolvedHook lets the detectors layer log solved/expired in a unified way.
@@ -1164,7 +1195,9 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			UAFamily:          uaVerdict.Family,
 			UAMajor:           chromeMajorOf(uaVerdict.Family, uaVerdict.Major),
 			TLSFP:             fp.ID,
-			TLSRaw:            fp.Raw,
+			TLSRaw:            tlsRawWithoutJA4(fp.Raw),
+			JA4:               fp.JA4,
+			JA4N:              fp.JA4N,
 			HumanityScored:    v2On,
 			HumanityScore:     hs,
 			HumanityTells:     hsTells,
@@ -1402,7 +1435,11 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// never asked (confirmGoodBot).
 		if v2On {
 			switch {
-			case confirmOK && confirmInput(hsSig, r.Header.Get(clickHeader) == "1"):
+			// Under CHALLENGE_V2_ASK_KEY (C2) a key-only re-post must carry
+			// the button's click (the page always sends it, Enter included):
+			// otherwise the same key event the ask already saw would pass it.
+			case confirmOK && confirmInput(hsSig, r.Header.Get(clickHeader) == "1") &&
+				!(askKeyOn.Load() && r.Header.Get(clickHeader) != "1" && confirmKeyOnly(hsSig)):
 				solve.V2Confirm = confirmClicked
 				// A would_ask ask already reached the evidence readers on
 				// the withheld stream; the click's solve must not fold the
@@ -1464,9 +1501,18 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			// (challenge_confirm_ask.go; CHALLENGE_V2_CONFIRM_ASK, default
 			// on): it reads the would_ask line just computed. The click's
 			// re-post passes through the confirmOK case above.
-			if confirmAskRequired(solve) && !confirmGoodBot(r.Context(), solve) {
+			// C6 (CHALLENGE_V2_ASK_CLK_SKIP): no ask on a vhost whose
+			// recent asks are clicked; the solve clears, ask_skip=clk.
+			askRequired := confirmAskRequired(solve)
+			askClk, askClkAtSkip := "", false
+			if askRequired {
+				askClk, askClkAtSkip = askClkSuffix(host, time.Now())
+			}
+			if askRequired && askClkAtSkip && askClkSkipOn.Load() {
+				solve.AskSkip = askSkipClk + askClk
+			} else if askRequired && !confirmGoodBot(r.Context(), solve) {
 				solve.ConfirmByAsk = true
-				solve.AskClk = askClkSuffix(host, time.Now()) // shadow
+				solve.AskClk = askClk
 				askClicks.noteAskWith(host, ipStr, solve.AskCtx, solve.WouldAsk, time.Now())
 				logging.LogfCHALLENGES("%s", solve.ConfirmLine())
 				recordConfirmAsked(solve)
@@ -3020,9 +3066,9 @@ func challengeHTML() string {
   // Canvas / font readings (2026-11-29, challenge_v2_consistency.go): CORPUS
   // ONLY, scored by nothing, and never in the history payload. cvh = an
   // 8-hex FNV-1a hash of a fixed 2D render (the daemon counts the networks
-  // that sent the same one); cvw = the width of a fixed string in 16px
-  // sans-serif; fnt = which of six OS fonts text measurement finds (bit i =
-  // FN[i], the daemon's fontNames). Read against the OS the UA claims.
+  // that sent the same one); fnt = which of six OS fonts text measurement
+  // finds (bit i = FN[i], the daemon's fontNames). Read against the OS the
+  // UA claims. (cvw, a text width, was retired 2026-12-04.)
   try {
     var cvc = document.createElement('canvas');
     cvc.width = 240; cvc.height = 40;
@@ -3031,8 +3077,6 @@ func challengeHTML() string {
       var cvTxt = 'CFM verify \u03a9mega 0123 Wq';
       cx.textBaseline = 'top';
       cx.font = '16px sans-serif';
-      var cvw = cx.measureText(cvTxt).width;
-      if (typeof cvw === 'number' && cvw >= 0 && cvw <= 100000) HS.cvw = cvw;
       cx.fillStyle = '#f60'; cx.fillRect(10, 5, 100, 20);
       cx.fillStyle = '#069'; cx.fillText(cvTxt, 2, 12);
       var du = cvc.toDataURL();
@@ -3114,15 +3158,6 @@ func challengeHTML() string {
       if (ev.isTrusted === false) return;
       HS.key++;
     }, { passive: true });
-  } catch (e) {}
-  try {
-    var rafT = 0, rafN = 0, rafAcc = 0;
-    var rafStep = function (ts) {
-      if (rafT) { rafAcc += ts - rafT; rafN++; }
-      rafT = ts;
-      if (rafN < 8) { requestAnimationFrame(rafStep); } else { HS.raf = rafAcc / rafN; }
-    };
-    requestAnimationFrame(rafStep);
   } catch (e) {}
   function hsBody(){
     // The window size is read only here, when the solve is POSTed, and only
@@ -3566,4 +3601,14 @@ func localPort(r *http.Request) int {
 		}
 	}
 	return 0
+}
+
+// tlsRawWithoutJA4 returns the X-CFM-TLS tuple without its JA4 fields (8, 9):
+// the part every connection of one fingerprint id shares.
+func tlsRawWithoutJA4(raw string) string {
+	parts := strings.SplitN(raw, "|", 8)
+	if len(parts) < 8 {
+		return raw
+	}
+	return strings.Join(parts[:7], "|")
 }

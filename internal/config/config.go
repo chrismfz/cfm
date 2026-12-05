@@ -39,6 +39,10 @@ type Config struct {
 	// MailAbuseAlertOff turns off the Mail Monitor's abuse findings
 	// (MAIL_ABUSE_ALERT = 0; on by default — docs/mail-abuse.md).
 	MailAbuseAlertOff bool
+	// PersistAuditOff turns off the persistence audit (authorized_keys and
+	// crontab inventory + change log; PERSIST_AUDIT = 0; on by default —
+	// docs/persistence-audit.md).
+	PersistAuditOff bool
 	// MailRBLSpamhausDQSKey: a Spamhaus Data Query Service key. With it the
 	// RBL check asks <key>.zen.dq.spamhaus.net, which answers whatever the
 	// node's resolver (public resolvers are refused by zen.spamhaus.org). A
@@ -56,6 +60,10 @@ const SSLCollectorSockPath = "/var/run/sslcollector.sock"
 // warnedIgnoredValue: the IgnoredValueNote notes (key AND value) this process
 // already logged, so a value changed to another ignored one warns again.
 var warnedIgnoredValue sync.Map
+
+// warnedEngineLike: the unrecognized engine-like keys and the deprecated
+// OUTBOUND_DNS_* family this process has already warned about.
+var warnedEngineLike sync.Map
 
 // IgnoredValueNote says why cfm.conf's value for key is not applied, or ""
 // when it is. val is the value as written after '=' (an inline comment and
@@ -879,6 +887,8 @@ func ParseCFMConf(r io.Reader) (*Config, error) {
 		// --- Outbound Abuse Sentinel (phase 1) ---
 		case "MAIL_ABUSE_ALERT":
 			cfg.MailAbuseAlertOff = !parseBool(val)
+		case "PERSIST_AUDIT":
+			cfg.PersistAuditOff = !parseBool(val)
 		case "MAIL_RBL_SPAMHAUS_DQS_KEY":
 			cfg.MailRBLSpamhausDQSKey = strings.TrimSpace(val)
 		case "OUTBOUND_ENABLED":
@@ -1184,7 +1194,11 @@ func ParseCFMConf(r io.Reader) (*Config, error) {
 			// Unknown key: keep forward-compat behavior, but warn for engine-like keys
 			// so users don't silently misspell/rename firewall engine settings.
 			if strings.Contains(key, "ENGINE") {
-				log.Printf("config: warning: unrecognized engine-like key %q at line %d", key, lineNo)
+				// Once per key per process, like the warnings above (the
+				// config-drift check parses the file once per missing key).
+				if _, seen := warnedEngineLike.LoadOrStore(key, true); !seen {
+					log.Printf("config: warning: unrecognized engine-like key %q at line %d", key, lineNo)
+				}
 			}
 		}
 	}
@@ -1192,13 +1206,36 @@ func ParseCFMConf(r io.Reader) (*Config, error) {
 		return nil, err
 	}
 	if outboundDNSDeprecatedSeen {
-		log.Printf("OUTBOUND_DNS_* is deprecated and ignored; DNS outbound detector has been removed")
+		if _, seen := warnedEngineLike.LoadOrStore("OUTBOUND_DNS_*", true); !seen {
+			log.Printf("OUTBOUND_DNS_* is deprecated and ignored; DNS outbound detector has been removed")
+		}
 	}
 	cfg.SetDefaults()
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
 	return cfg, nil
+}
+
+// keyAliases maps each second spelling the parser accepts for a cfm.conf key
+// to the spelling the stock file uses (both set the same field;
+// TestCanonicalKeyAliasesSetTheSameField pins it).
+var keyAliases = map[string]string{
+	"TOKEN":           "AUTH_TOKEN",
+	"MCP_ENABLED":     "MCP",
+	"FIREWALL_ENGINE": "CFM_FIREWALL_ENGINE",
+	"CLAMD_ADDRESS":   "CLAMD_SOCKET",
+}
+
+// CanonicalKey returns key's stock spelling: an alias the parser accepts is
+// the same key (the config-drift check must not call AUTH_TOKEN missing on a
+// node that sets TOKEN).
+func CanonicalKey(key string) string {
+	key = strings.ToUpper(strings.TrimSpace(key))
+	if c, ok := keyAliases[key]; ok {
+		return c
+	}
+	return key
 }
 
 // IsKnownKey reports whether key is currently recognized by cfm.conf parser.
@@ -1214,7 +1251,7 @@ func IsKnownKey(key string) bool {
 		"PS_ENABLED", "PS_INTERVAL", "PS_MODE", "PS_TTL", "PS_LIMIT", "PS_DIVERSITY", "PS_TRACK_TCP", "PS_TRACK_UDP", "PS_ONLY_PORTS", "PS_PORTS",
 		"SMTP_BLOCK", "SMTP_PORTS", "SMTP_ALLOWLOCAL", "SMTP_REDIRECT", "SMTP_REDIRECT_PORT", "SMTP_ALLOWUSER", "SMTP_ALLOWGROUP", "SMTP_ALLOW_UIDS", "SMTP_ALLOW_GIDS",
 		"SMTP_LOG", "SMTP_LOG_LIMIT", "SMTP_LOG_BURST", "SMTP_LOG_NFLOG", "SMTP_LOG_ENRICH",
-		"MAIL_ABUSE_ALERT", "MAIL_RBL_SPAMHAUS_DQS_KEY",
+		"MAIL_ABUSE_ALERT", "MAIL_RBL_SPAMHAUS_DQS_KEY", "PERSIST_AUDIT",
 		"OUTBOUND_ENABLED", "OUTBOUND_NFLOG", "OUTBOUND_WINDOW_SECONDS", "OUTBOUND_SMTP_CONN_PER_MIN", "OUTBOUND_SCAN_UNIQUE_DST_PER_MIN", "OUTBOUND_HTTP_RATE_PER_MIN", "OUTBOUND_SMTP_PORTS", "OUTBOUND_SCAN_PORTS", "OUTBOUND_HTTP_PORTS", "OUTBOUND_LOG_DEDUP_SECONDS", "OUTBOUND_NOTIFY_SEVERITY", "OUTBOUND_QUEUE_SAMPLES", "OUTBOUND_ALLOW_USERS", "OUTBOUND_ALLOW_GROUPS", "OUTBOUND_ALLOW_UIDS", "OUTBOUND_ALLOW_GIDS", "OUTBOUND_LOG_ENRICH", "OUTBOUND_HTTP_ATTRIBUTION_ENABLED", "OUTBOUND_DNS_PER_MIN", "OUTBOUND_DNS_DEBUG_ENABLED", "OUTBOUND_DNS_DEBUG_SAMPLE_COUNT", "OUTBOUND_DNS_DEBUG_DURATION_SEC", "OUTBOUND_DNS_DEBUG_DIR",
 		"LISTEN_ADDRESS", "PORT", "TLS_PORT", "TLS_LISTEN_ADDRESS",
 		"AUTH_DB_PATH", "AUTH_SESSION_DB_PATH", "AUTH_MFA_ENCRYPTION_KEY", "AUTH_MFA_LOGIN_VERIFY_ENABLED", "AUTH_MFA_TOTP_ENROLL_ENABLED", "AUTH_MFA_TOTP_PILOT_USERS", "AUTH_SESSION_TTL", "AUTH_SECURE_COOKIE", "AUTH_COOKIE_NAME",

@@ -51,7 +51,9 @@ type LogRec struct {
 	Upstream bool
 	// UpstreamName is the edge's $cfm_upstream (log-cfm.lua column 12):
 	// "cfm_apache*" is the site's origin, "cfm_challenge" CFM's own challenge
-	// server (a challenged request HAS an upstream time). "-" when the edge
+	// server (a challenged request HAS an upstream time), "cfm_own" the
+	// challenge page and the verify themselves (web listeners; a panel
+	// listener's keeps its "cfm_panel_<port>"). "-" when the edge
 	// routed nowhere it names; empty when the line had no such column (an
 	// edge on the older 12-column module, the combined format).
 	UpstreamName string
@@ -221,6 +223,13 @@ type bucketSW struct {
 	// only humans would see the challenge it set off. Everything else keeps
 	// reading ips.
 	ipsExempt map[string]int
+	// exemptReq / exemptBot (P3 shadow, docs/vhost-auto-arm.md): of the
+	// requests counted in ipsExempt, all of them and those with a bot UA
+	// (isBotUA, main ingest only: the uas map is filled there), so the bot
+	// ratio can be read with the exempt crawlers left out (bot_nc /
+	// score_nc). Read by nothing that decides.
+	exemptReq int
+	exemptBot int
 
 	// ipsDyn counts DYNAMIC requests per IP only — static assets (css/js/img/
 	// fonts, isStaticAssetPath) excluded. Signal C (abuse_shadow rate outlier)
@@ -263,13 +272,6 @@ type bucketSW struct {
 	ipsMalRule map[string]map[int]int // ip -> ruleIndex -> count
 
 	ips403WAF map[string]int // WAF-origin 403s (from OpenResty cfm_waf.lua via observe)
-
-	// Origin-403 POST burst (abuse_shadow Signal O, abuse_shadow_origin403.go):
-	// POSTs the ORIGIN answered 403 (an origin WAF such as Wordfence/ModSecurity),
-	// per IP, and the distinct paths they hit. Maintained only while the shadow
-	// signal is enabled.
-	ipsOrigin403POST map[string]int
-	ipOrigin403Paths map[string]map[uint64]struct{}
 
 	// Challenge paths counters (for "challenge-only" actions)
 	ipsChalPath map[string]int
@@ -653,12 +655,6 @@ type Engine struct {
 
 	// last context for an IP that matched a challenge rule (host/uri/pattern)
 	chalLast map[string]chalCtx
-
-	// Signal O (abuse_shadow_origin403.go): bursts seen over the threshold and
-	// waiting out their first minute so the line carries the peak. Entries live
-	// about a minute. Guarded by o403Mu.
-	o403Mu    sync.Mutex
-	o403Track map[string]*origin403Track
 
 	// VHOST under-attack state (auto suspicious)
 	vhostMu sync.Mutex
@@ -1183,7 +1179,7 @@ func (e *Engine) RecordChallengeV2Reject(s ChallengeSolve) {
 //	sig          the readings as reported, same numbers and rounding as
 //	             the solve line's sig= field
 //
-// dm/dpr/raf, ut/co/st/dj/mj/pd, hid and rf (the software-renderer family,
+// dm/dpr, ut/co/st/dj/mj/pd, hid and rf (the software-renderer family,
 // the one string-valued reading) are scored by nothing — corpus, so a future tell can be
 // written from measured distributions instead of from memory; hc feeds the
 // mobile_hw_lie / mac_hw_lie tells written that way; ptr/tch/key additionally
@@ -1813,6 +1809,7 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	// Before the engine lock: the matcher reads the bridge's own caches.
 	exempt := rec.IP != "" && e.cfg.ChallengeSuspiciousUniqIPExempt &&
 		e.nginxBridge.vhostChallengeExemptClient(rec.IP, host, rec.UA, rec.Bypass, time.Now())
+	exemptBotUA := exempt && isBotUA(rec.UA) // P3 shadow, outside the lock
 
 	t := tsToTime(rec.TS)
 	e.mu.Lock()
@@ -1921,6 +1918,10 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 				b.ipsExempt = make(map[string]int)
 			}
 			b.ipsExempt[rec.IP]++
+			b.exemptReq++
+			if exemptBotUA {
+				b.exemptBot++
+			}
 		}
 
 		// Dynamic-only mirror for Signal C — maintained ONLY when the shadow
@@ -1986,14 +1987,6 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 
 	// Per-IP error thresholds (optional)
 	if rec.IP != "" {
-		if e.cfg.AbuseShadow && e.cfg.AbuseShadowOrigin403 && isOrigin403POST(rec, p) {
-			if b.ipsOrigin403POST == nil {
-				b.ipsOrigin403POST = make(map[string]int)
-				b.ipOrigin403Paths = make(map[string]map[uint64]struct{})
-			}
-			b.ipsOrigin403POST[rec.IP]++
-			addHashToSetWithCap(b.ipOrigin403Paths, rec.IP, hash64(p), origin403PathCap)
-		}
 		if rec.Status == 403 && e.cfg.IP403Count > 0 {
 			// Static asset paths are excluded (as with the 404 and 40x-combo
 			// counters below). Origin-emitted 403s on images/css/js — hotlink
@@ -2587,6 +2580,7 @@ func (e *Engine) snapshotMiniLocked(now time.Time) map[string]MiniMetrics {
 		uaCounts := map[string]int{}
 		pathsUnion := map[string]struct{}{}
 		var cGET, cPOST, cHEAD, cOTHER int
+		var exemptReq, exemptBot int
 
 		first := hs.buckets[0].from
 		last := hs.buckets[len(hs.buckets)-1].to
@@ -2621,6 +2615,8 @@ func (e *Engine) snapshotMiniLocked(now time.Time) map[string]MiniMetrics {
 			for ip, n := range b.ipsExempt {
 				exemptCounts[ip] += n
 			}
+			exemptReq += b.exemptReq
+			exemptBot += b.exemptBot
 			for ua, n := range b.uas {
 				uaCounts[ua] += n
 			}
@@ -2703,6 +2699,8 @@ func (e *Engine) snapshotMiniLocked(now time.Time) map[string]MiniMetrics {
 		if tot > 0 {
 			m.BotRatio = float64(botHits) / float64(tot)
 		}
+		m.BotRatioNC = botRatioNoExempt(botHits, tot, exemptBot, exemptReq)
+		m.ExemptFrac = float64(exemptReq) / float64(tot)
 
 		// Path diversity
 		uniquePaths := len(pathsUnion)
@@ -4002,6 +4000,7 @@ func (e *Engine) InjectObserved(ip, host, uri, method string, status int, reason
 			b.ipsExempt = make(map[string]int)
 		}
 		b.ipsExempt[ip]++
+		b.exemptReq++
 	}
 	// Dynamic-only mirror for Signal C (a 403 is a dynamic response; static
 	// assets almost never 403, but gate anyway for parity with the main ingest).

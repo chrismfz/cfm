@@ -44,10 +44,10 @@ import (
 //     (confirmGoodBot at the ask; a waived crawler is out anyway). A read
 //     can see an unverified crawler PTR on these lines.
 //   - a KEY-ONLY solve (key events, no pointer or touch: confirmKeyOnly)
-//     is read like a no-input one and marked would_ask_in=key; it is never
-//     asked by the rule (one key event is how the c28caa00 farm got past
-//     the confirm step on 2026-11-28, and its people's cost is unmeasured),
-//     so a read sees the evasion before anything is armed on it.
+//     is read like a no-input one and marked would_ask_in=key (one key event
+//     is how the c28caa00 farm got past the confirm step on 2026-11-28);
+//     since 2026-12-04 it is asked like one (C2, CHALLENGE_V2_ASK_KEY:
+//     challenge_confirm_ask.go).
 //
 // Blind spot: where the confirm step already asks (an operator's `attack
 // on`, the automatic entry outside the audience), every no-input pass is a
@@ -102,6 +102,102 @@ var wouldAskMembers = []struct {
 		return s.HumanityScored && !s.HumanityNoPayload && s.HumanityScore >= 1 && s.HumanityScore < fail &&
 			!(uaClaimsMobile(s.UA) && zeroWindowOnlyTells(s.HumanityTells))
 	}},
+	// re_solve (C7): the third clearance of this client on the vhost within
+	// 10 minutes (wouldAskReSolve). Asks only with CHALLENGE_V2_ASK_RESOLVE
+	// on (askMembersQualify); off, it is a reading on the line.
+	{wouldAskReSolveMember, wouldAskReSolve},
+	// tz_off (2026-12-04): the browser's time zone is not its address's
+	// country's, nor a neighbour's (tz_cc=mismatch), or it reports UTC
+	// (tz_cc=utc). Measured 2026-12-04, 6 nodes: 4 of 458 Greek solves with
+	// real input, 1 of 26 Greek clickers; it would add 1 763 of the 3 369
+	// farm passes the rule did not ask (52 %) and 3 of 1 309 Greek no-input
+	// passes. Asks with CHALLENGE_V2_ASK_TZ on. A mismatch on a phone or
+	// tablet claim does not fire: EU roaming is home-routed, so a tourist's
+	// phone has its home country's address and the local time zone (a
+	// December read cannot see the summer); utc fires on any claim.
+	{wouldAskTZOffMember, wouldAskTZOff},
+	// dev_nets_desk (2026-12-04): the same device shape (fingerprint and
+	// hardware, deviceKey) from wouldAskDevNetsMin networks or more, on a
+	// POSITIVE desktop Windows / Mac / Linux claim with a dm reading only,
+	// Signal L's own gate (clusterKeyOf): a popular phone model is one shape
+	// on many networks (33 of 458 Greek solves with input, all phones), and
+	// a shape with no dm (Safari, Firefox, an iPad's Mac UA) is a coarse
+	// population. 1 of 1 309 Greek no-input passes, 1 593 of the farm's
+	// (47 %). Asks with CHALLENGE_V2_ASK_DEVNETS on. Like cv_nets_hi it reads
+	// a population's spread, never a fingerprint alone; the actuator is one
+	// click (D5b), on a suspect vhost only (operator, 2026-12-04: master
+	// plan C8).
+	{wouldAskDevNetsMember, wouldAskDevNetsDesk},
+}
+
+// wouldAskWeakMembers (2026-12-04, SHADOW, would_ask_weak=): readings that
+// fire on the farm far more than on people but too often on people to ask
+// alone (6-7 % of Greek no-input passes for px_fail and res_part). They
+// are rendered whenever one fires; a later rule may ask when two agree,
+// once a read shows what two cost. They ask nothing today.
+var wouldAskWeakMembers = []struct {
+	name  string
+	fires func(s *ChallengeSolve) bool
+}{
+	// The page reported the pixel failed or still pending at the verify.
+	{"px_fail", func(s *ChallengeSolve) bool { return s.PXEnd == "error" || s.PXEnd == "pending" }},
+	// A resource kind not fetched from us by this browser key, for sure
+	// (res= 0, or the tracker's sure miss: a person's cache or service
+	// worker reads the same, so this stays weak): never an unknown '-'.
+	{"res_part", func(s *ChallengeSolve) bool { return s.resSureMissAny || strings.Contains(s.Res, "0") }},
+	// The Accept-Language header and navigator.language disagree.
+	{"lang_hdr", func(s *ChallengeSolve) bool { return s.LangHdr == "mismatch" }},
+	// The Client Hints' Chrome major disagrees with the UA's, or the UA
+	// claims another engine than the hints'.
+	{"ua_ch_lie", func(s *ChallengeSolve) bool { return strings.HasPrefix(s.UACH, "mismatch") || s.UACH == "engine_lie" }},
+}
+
+const (
+	wouldAskTZOffMember   = "tz_off"
+	wouldAskDevNetsMember = "dev_nets_desk"
+	// wouldAskDevNetsMin: the networks one desktop device shape came from.
+	wouldAskDevNetsMin    = 3
+	wouldAskReSolveMember = "re_solve"
+	// wouldAskReSolveMin: two clearances already on the vhost in
+	// reSolveWindow, so this verify would be the third.
+	wouldAskReSolveMin = 2
+)
+
+// wouldAskTZOff reports tz_cc=utc, or tz_cc=mismatch on a non-mobile claim.
+func wouldAskTZOff(s *ChallengeSolve) bool {
+	return s.TZCC == "utc" || (s.TZCC == "mismatch" && !uaClaimsMobile(s.UA))
+}
+
+// wouldAskDevNetsDesk reports dev_nets >= wouldAskDevNetsMin (or capped) on
+// a positive desktop claim with a dm reading (clusterKeyOf's gate).
+func wouldAskDevNetsDesk(s *ChallengeSolve) bool {
+	// No TLS fingerprint (a request relayed by a trusted proxy, plain HTTP,
+	// an older edge): deviceKey reads "-" for it, so the key is hardware
+	// only, shared by every browser on the node: never fires.
+	if s.TLSFP == "" {
+		return false
+	}
+	if !s.DevNetsKnown || !(s.DevNetsCapped || s.DevNets >= wouldAskDevNetsMin) {
+		return false
+	}
+	if !uaClaimsDesktopWindows(s.UA) && !uaClaimsDesktopMac(s.UA) && !uaClaimsDesktopLinux(s.UA) {
+		return false
+	}
+	_, _, hasDM := s.solveSig("dm")
+	return hasDM
+}
+
+// wouldAskReSolve reports re_solve >= wouldAskReSolveMin. For an IPv6
+// client it counts only the clearances to this exact address
+// (re_solve_same): the cookie is bound to the address while the count is per
+// /64, so a browser whose address changed inside its /64 re-solves with its
+// cookie kept.
+func wouldAskReSolve(s *ChallengeSolve) bool {
+	n := s.ReSolve
+	if s.ReSolveV6 {
+		n = s.ReSolveSame
+	}
+	return n >= wouldAskReSolveMin
 }
 
 // resCSSAway reports res= with the stylesheet unknown and the image or the
@@ -191,7 +287,7 @@ func (s *ChallengeSolve) wouldAskCtx() string {
 // observeWouldAsk fills WouldAsk (and AskCtx) at the verify outcome, after
 // the shadow score, the resources and would_confirm it reads.
 func (s *ChallengeSolve) observeWouldAsk(sig *humanitySignals, passed bool) {
-	s.WouldAsk, s.AskCtx = "", ""
+	s.WouldAsk, s.AskCtx, s.WouldAskWeak = "", "", ""
 	s.WouldAskKeyOnly = false
 	if !passed || s.Scope != "web" || s.V2Waived != "" || s.V2Confirm != "" {
 		return
@@ -210,4 +306,11 @@ func (s *ChallengeSolve) observeWouldAsk(sig *humanitySignals, passed bool) {
 		}
 	}
 	s.WouldAsk = strings.Join(by, "+")
+	var weak []string
+	for _, m := range wouldAskWeakMembers {
+		if m.fires(s) {
+			weak = append(weak, m.name)
+		}
+	}
+	s.WouldAskWeak = strings.Join(weak, "+")
 }

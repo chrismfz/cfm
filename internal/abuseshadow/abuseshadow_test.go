@@ -436,37 +436,6 @@ func TestSummarizeHumanityWouldV2(t *testing.T) {
 	}
 }
 
-// TestSummarizeOrigin403 parses the exact line webdetector's Signal O writes
-// (abuse_shadow_origin403.go) and checks the would_ban section.
-func TestSummarizeOrigin403(t *testing.T) {
-	lines := []string{
-		"2026-10-08 16:30:00 [abuse-shadow] signal=origin_403_burst host=villadimitramykonos.com ip=172.81.132.89 post403=87 paths=2 reqs=92 window=60s asn=62904 cc=US good_bot=- verdict=would_ban",
-		"2026-10-08 16:45:00 [abuse-shadow] signal=origin_403_burst host=villadimitramykonos.com ip=172.81.132.89 post403=29 paths=5 reqs=400 window=60s asn=62904 cc=US good_bot=- verdict=would_ban",
-		"2026-10-08 17:00:00 [abuse-shadow] signal=origin_403_burst host=meliasma.gr ip=45.148.10.80 post403=56 paths=3 reqs=341 window=60s asn=48090 cc=NL good_bot=- verdict=would_ban",
-		"2026-10-08 17:01:00 [abuse-shadow] signal=origin_403_burst host=vani-atelier.gr ip=66.249.75.64 post403=40 paths=1 reqs=400 window=60s asn=15169 cc=US good_bot=googlebot verdict=exempt_goodbot",
-		`2026-10-08 17:02:00 [abuse-shadow] signal=origin_403_burst verified_crawler="googlebot" exempt (per-IP FCrDNS; e.g. ip=66.249.75.64)`,
-	}
-	s := Summarize(lines)
-	if s.WouldBan != 3 || s.Origin403Exempt != 1 || s.ExemptGoodbot != 0 {
-		t.Fatalf("would_ban=%d origin_403_exempt=%d exempt_goodbot=%d, want 3, 1, 0 (the rate-outlier pair stays clean)",
-			s.WouldBan, s.Origin403Exempt, s.ExemptGoodbot)
-	}
-	if s.WouldChallenge != 0 {
-		t.Errorf("origin_403_burst must not count as would_challenge, got %d", s.WouldChallenge)
-	}
-	if len(s.TopOrigin403) != 2 {
-		t.Fatalf("top_origin_403 has %d rows, want 2: %+v", len(s.TopOrigin403), s.TopOrigin403)
-	}
-	top := s.TopOrigin403[0]
-	if top.IP != "172.81.132.89" || top.Hits != 2 || top.Post403 != 87 || top.Paths != 2 || top.Reqs != 92 || top.CC != "US" {
-		// the second line's paths=5 reqs=400 must not be stitched onto the 87
-		t.Errorf("top row = %+v", top)
-	}
-	if s.Total != 4 {
-		t.Errorf("the verdict-less verified_crawler note must not count: total=%d, want 4", s.Total)
-	}
-}
-
 // The rate_outlier cost tier: its keys parse, tier=cost lines are counted and
 // ranked by origin share, and a line from an older daemon (no such keys) or a
 // tier=- line stays out of the tier.
@@ -514,5 +483,19 @@ func TestSummarizeSkipsPostSolve(t *testing.T) {
 	line := "2026-11-28 22:30:00 [abuse-shadow] signal=post_solve host=www.mathematica.gr ip=79.196.35.46 fp=c28caa00 cc=DE v2=vhost hs=0 window=5m0s reqs=5 pages=2 distinct=1 assets=3 ref_same=0 ref_other=0 ref_none=2 s4xx=2 s5xx=0 rechallenged=0 first_s=1 last_s=4"
 	if s := Summarize([]string{line}); s.Total != 0 || len(s.BySignal) != 0 {
 		t.Fatalf("post_solve line counted: total=%d by_signal=%+v", s.Total, s.BySignal)
+	}
+}
+
+// Signal O (origin_403_burst) was retired 2026-12-04: an old line in a rotated
+// log counts in the totals only, never as an exemption or a would-challenge.
+func TestSummarizeRetiredOrigin403(t *testing.T) {
+	ban := `2026-11-20 10:00:00 [abuse-shadow] signal=origin_403_burst host=a.example.gr ip=203.0.113.7 post403=12 paths=3 verdict=would_ban`
+	gb := `2026-11-20 10:01:00 [abuse-shadow] signal=origin_403_burst host=b.example.gr ip=66.249.73.1 post403=9 paths=2 good_bot=googlebot verdict=exempt_goodbot`
+	s := Summarize([]string{ban, gb})
+	if s.Total != 2 || len(s.BySignal) != 1 || s.BySignal[0].Key != "origin_403_burst" || s.BySignal[0].Count != 2 {
+		t.Fatalf("total %d by_signal %v, want 2 and 2", s.Total, s.BySignal)
+	}
+	if s.ExemptGoodbot != 0 || s.WouldChallenge != 0 || s.UniqueHosts != 0 || s.UniqueIPs != 0 {
+		t.Fatalf("a retired line counted beyond the totals: %+v", s)
 	}
 }

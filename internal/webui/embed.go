@@ -19,6 +19,7 @@
 //   /mailmon/                → a page that moved: a stub that forwards to /mail/
 //   /settings/               → static/settings/index.html
 //   /alerts/                 → static/alerts/index.html
+//   /audit/                  → static/audit/index.html
 //   /assets/                → static/assets/  (JS, CSS)
 //   unknown path             → static/index.html  (fallback)
 //

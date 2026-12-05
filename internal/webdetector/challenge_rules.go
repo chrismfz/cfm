@@ -2414,8 +2414,6 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
         e.emitAbuseShadowFacetOutliers(now)
         e.emitAbuseShadowCostPressure(now)
         e.emitAbuseShadowDatacenterFrac(now)
-        // Signal O: per-IP burst of POSTs the origin answered 403 (log-only).
-        e.emitAbuseShadowOrigin403(now)
         // Signal P: one line per solve whose 5-minute window has passed.
         e.emitAbuseShadowPostSolve(now)
         // Signal L: device-shape clusters of no-input solves (reads Signal

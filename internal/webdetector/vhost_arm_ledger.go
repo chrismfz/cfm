@@ -151,6 +151,9 @@ type armOpenInfo struct {
 	// backoffSkipped: the last arm's crowd was people (armLift.humans), so
 	// the hold is not doubled for this re-arm.
 	backoffSkipped bool
+	// P3 shadow: the arming row's exempt= / bot_nc= / score_nc=
+	// (vhostProfileNC), written on auto_on_ctx.
+	nc string
 }
 
 // open books an arm. A host already open (an Engine that lost its state and
@@ -630,10 +633,11 @@ func armHostOK(host string) bool {
 // ledger takes only its own lock) and returns the history payload.
 func (e *Engine) armOpened(host, trigger string, row SuspiciousRow, hold time.Duration, now time.Time) (armOpenInfo, map[string]interface{}) {
 	if !armHostOK(host) {
-		info := armOpenInfo{wouldHold: hold}
+		info := armOpenInfo{wouldHold: hold, nc: vhostProfileNC(row)}
 		return info, e.armOnPayload(trigger, info, hold)
 	}
 	info := vhostArms.openArm(host, trigger, row, hold, e.armEngineID(), now)
+	info.nc = vhostProfileNC(row)
 	return info, e.armOnPayload(trigger, info, hold)
 }
 
@@ -659,8 +663,8 @@ func (e *Engine) logArmContext(host, trigger string, info armOpenInfo, now time.
 		if info.backoffSkipped {
 			backoff = "skip_humans"
 		}
-		logging.LogfCHALLENGES("[challenge][vhost] action=auto_on_ctx host=%s trigger=%s would_skip=%s rearm_gap=%s streak=%d would_hold=%s backoff=%s %s",
-			host, trigger, skip, gap, info.streak, armMinutes(info.wouldHold), backoff, ctx)
+		logging.LogfCHALLENGES("[challenge][vhost] action=auto_on_ctx host=%s trigger=%s would_skip=%s rearm_gap=%s streak=%d would_hold=%s backoff=%s%s %s",
+			host, trigger, skip, gap, info.streak, armMinutes(info.wouldHold), backoff, info.nc, ctx)
 	}
 }
 

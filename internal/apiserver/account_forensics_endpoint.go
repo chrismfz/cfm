@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"cfm/internal/acctforensics"
+	"cfm/internal/persistaudit"
 	mysqlpkg "cfm/internal/detectors/mysql"
 	webdet "cfm/internal/webdetector"
 )
@@ -33,6 +34,9 @@ var accountForensicsScanner = &acctforensics.Scanner{
 	// every later query. (MySQL 5.7.4-5.7.7 read max_statement_time in ms;
 	// long EOL.)
 	SessionLimits: []string{"SET SESSION max_statement_time = 1.5", "SET SESSION max_execution_time = 1500"},
+	// The account's SSH keys and its key / cron changes, from the daemon's
+	// persistence audit (docs/persistence-audit.md).
+	Persistence: persistaudit.Current,
 }
 
 // accountForensicsSlots bounds concurrent scans (each walks a whole home as

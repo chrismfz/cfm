@@ -273,6 +273,30 @@ func planPostfixQueues(section string, kv KV, p srcresolve.Probes) (pl sourcePla
 	}
 }
 
+// planSection runs the source planner of a type that has one (the same call
+// its register makes); ok is false for every other type.
+func planSection(name, typ string, kv KV, probes srcresolve.Probes) (plan sourcePlan, ok bool) {
+	switch typ {
+	case "ssh_auth":
+		return planSSHSource(name, kv, probes), true
+	case "dovecot_auth":
+		return planDovecotSource(name, kv, probes), true
+	case "exim_security", "exim_relays":
+		return planEximLogSource(name, kv, probes), true
+	case "exim_queues":
+		return planEximQueues(name, kv), true
+	case "postfix_security", "postfix_relays":
+		return planPostfixLogSource(name, kv, probes), true
+	case "postfix_queues":
+		plan, total, _ := planPostfixQueues(name, kv, probes)
+		if total != "" {
+			plan.note = strings.TrimSpace(plan.note + " · total_cmd: " + total)
+		}
+		return plan, true
+	}
+	return sourcePlan{}, false
+}
+
 // ── the dry-run report ────────────────────────────────────────────────────────
 
 // sourceConfiguredKeys are the source-relevant keys echoed into report rows.
@@ -291,6 +315,8 @@ var legacyAutoTypes = map[string]string{
 	"webdetector":  "edge log configured/derived (MODE=file|folder); see its startup log",
 	"custom":       "own MODE/LOG_PATH/JOURNAL_UNIT resolution (per-section); see its startup log",
 	"proxmox_auth": "own journal/file tailer; resolution in its startup log",
+	"cpanel":       "tails LOG_PATH (default /usr/local/cpanel/logs/login_log)",
+	"ngm_auth":     "tails LOG_PATH (default /var/log/ngm/auth.log)",
 }
 
 // SourceReport answers "which log source would every section in cfgPath use
@@ -337,19 +363,10 @@ func SourceReport(cfgPath string) ([]apiserver.DetectorSourceRow, error) {
 			}
 		}
 
-		var plan sourcePlan
-		switch typ {
-		case "ssh_auth":
-			plan = planSSHSource(name, kv, probes)
-		case "dovecot_auth":
-			plan = planDovecotSource(name, kv, probes)
-		case "exim_security", "exim_relays":
-			plan = planEximLogSource(name, kv, probes)
-		case "exim_queues":
-			plan = planEximQueues(name, kv)
-		case "postfix_security", "postfix_relays":
-			plan = planPostfixLogSource(name, kv, probes)
-		case "modsec":
+		plan, planned := planSection(name, typ, kv, probes)
+		switch {
+		case planned:
+		case typ == "modsec":
 			// Not srcresolve, but its resolution is a pure function of
 			// MODE/LOG_PATH and the files here: report the real target.
 			mode := strings.ToLower(kvStrClean(kv, "MODE", "auto"))
@@ -368,17 +385,13 @@ func SourceReport(cfgPath string) ([]apiserver.DetectorSourceRow, error) {
 			}
 			rows = append(rows, row)
 			continue
-		case "postfix_queues":
-			var total string
-			plan, total, _ = planPostfixQueues(name, kv, probes)
-			if total != "" {
-				plan.note = strings.TrimSpace(plan.note + " · total_cmd: " + total)
-			}
 		default:
 			if note, ok := legacyAutoTypes[typ]; ok {
 				row.Engine, row.Kind, row.Note = "legacy-auto", "unreported", note
+			} else if why, ok := sourcelessTypes[typ]; ok {
+				row.Engine, row.Kind, row.Note = "n/a", "none", why
 			} else {
-				row.Engine, row.Kind, row.Note = "n/a", "none", "no log-source resolution (command/API/collector-based section)"
+				row.Engine, row.Kind, row.Note = "n/a", "none", "no log-source resolution reported for this type"
 			}
 			rows = append(rows, row)
 			continue
@@ -411,6 +424,21 @@ func SourceReport(cfgPath string) ([]apiserver.DetectorSourceRow, error) {
 }
 
 func init() {
+	// The config-drift page asks whether a stock section missing from the live
+	// file would self-disable here (its service is not on this host): the
+	// planner's own decision, so exim4, a docker MTA or a mailcow dovecot
+	// count as present exactly as they do for the detector.
+	apiserver.SetDetectorWouldDisable(func(sections []string, kvs []map[string]string) []apiserver.DetectorPlanVerdict {
+		probes := srcresolve.MemoProbes(srcresolve.DefaultProbes())
+		out := make([]apiserver.DetectorPlanVerdict, len(sections))
+		for i, sec := range sections {
+			typ, _ := SplitTypeInstance(sec)
+			if plan, ok := planSection(sec, typ, kvs[i], probes); ok {
+				out[i] = apiserver.DetectorPlanVerdict{Planned: true, Disable: plan.disable, Why: plan.note}
+			}
+		}
+		return out
+	})
 	apiserver.SetDetectorSourceReport(func(cfgDir string) ([]apiserver.DetectorSourceRow, time.Time, error) {
 		rows, err := SourceReport(filepath.Join(cfgDir, "detectors.conf"))
 		return rows, time.Now(), err

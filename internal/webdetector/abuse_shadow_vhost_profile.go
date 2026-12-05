@@ -32,7 +32,10 @@ import (
 //	dc                         Signal H's badge: the unverified-datacenter percent WHILE the signal
 //	                           fires (ABUSE_SHADOW_DCFRAC_MIN_FRAC, default 50 %, 5+ datacenter
 //	                           addresses, 50+ requests), "-" otherwise (below it, or not measured)
-//	bot uad pathd post err     the row's bot-UA ratio, UA / path diversity, POST and error ratios
+//	bot uad pathd post err     the row's bot-UA ratio, UA / path diversity, POST and error ratios;
+//	                           after bot, exempt / bot_nc / score_nc: the exempt clients' share of
+//	                           the requests, the bot ratio of the rest and the score with it (P3 shadow,
+//	                           docs/vhost-auto-arm.md; vhostProfileNC)
 //	farm outl facet cost       the solver-farm mark (0/1), then the rate-outlier, facet and cost
 //	                           badges while those signals fire, "-" otherwise
 //	clients resolvers          distinct clients with a clearance now in the 10-minute window, and those with 3+
@@ -106,6 +109,18 @@ func (e *Engine) emitAbuseShadowVhostProfile(now time.Time) {
 	}
 }
 
+// vhostProfileNC renders the P3 shadow readings (SuspiciousRow.NCKnown):
+// " exempt=<pct> bot_nc=<f> score_nc=<f>", "-" for the two NC readings when
+// too few requests are not exempt.
+func vhostProfileNC(row SuspiciousRow) string {
+	out := " exempt=" + strconv.Itoa(int(row.ExemptFrac*100+0.5))
+	if !row.NCKnown {
+		return out + " bot_nc=- score_nc=-"
+	}
+	return out + " bot_nc=" + strconv.FormatFloat(row.BotRatioNC, 'f', 2, 64) +
+		" score_nc=" + strconv.FormatFloat(row.ScoreNC, 'f', 2, 64)
+}
+
 func (e *Engine) vhostProfileLine(host string, row SuspiciousRow, now time.Time) string {
 	chal := "none"
 	tier := e.challengeV2VhostTier(host)
@@ -153,6 +168,7 @@ func (e *Engine) vhostProfileLine(host string, row SuspiciousRow, now time.Time)
 		" trigger=" + trigger +
 		" dc=" + badge(DCFracShadowPercent(host)) +
 		" bot=" + f2(row.BotRatio) +
+		vhostProfileNC(row) +
 		" uad=" + f2(row.UADiversity) +
 		" pathd=" + f2(row.PathDiversity) +
 		" post=" + f2(row.PostRatio) +

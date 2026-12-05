@@ -21,6 +21,7 @@ var eximState = core.DefaultState()
 // section self-disables (register returns nil, nil); on passthrough the
 // detector's own deeper internal autodetect keeps the old blind behaviour.
 func applyEximLogPlan(section string, plan sourcePlan, logPath *string) (disable bool) {
+	noteSourcePlan(section, plan)
 	if plan.disable {
 		logging.Logf("[detectors][%s] %s", section, plan.note)
 		return true
@@ -44,7 +45,9 @@ func init() {
 		// ENABLED=0 today) instead of failing `exim -bpc` every tick. Explicitly
 		// customized queue commands are the operator's word and keep it running.
 		// Policy lives in planEximQueues (shared with the source report).
-		if plan := planEximQueues(section, kv); plan.disable {
+		plan := planEximQueues(section, kv)
+		noteSourcePlan(section, plan)
+		if plan.disable {
 			logging.Logf("[detectors][%s] %s", section, plan.note)
 			return nil, nil
 		}

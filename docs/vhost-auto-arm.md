@@ -138,6 +138,18 @@ All lines are in `cfm.challenges.log` under `[challenge][vhost]`, gated on
   `would_lift reason=humans` with `aud_ok=1` (ended by a lift or by a
   rebuild), so `would_hold` is not doubled and the doubling starts over from
   this arm; the streak still counts the re-arms. `-` otherwise.
+- `exempt`, `bot_nc`, `score_nc` (2026-12-04): the score half of P3, from
+  the long window (pooled over its horizon).
+  - `exempt`: the percent of the requests from the clients the uniqIP count
+    already leaves out (bypass list, verified good bot, exclude file).
+  - `bot_nc`: the bot-UA share of the other requests.
+  - `score_nc`: the score with `bot_nc` as its bot ratio. It isolates the bot
+    term only (at most ~0.13 of the score): the crawlers' rate, paths and
+    errors stay in it. So `score_nc` at or over the threshold is NOT
+    evidence that crawlers did not arm the vhost; read `exempt` for that. It
+    can also exceed `score` when the exempt clients were people (an exclude
+    file, a CDN): the rest's bot share is then higher.
+  - `-` for `bot_nc` and `score_nc` when fewer than 20 requests are left.
 - The vhost's short-window readings, as on `signal=vhost_profile`, including
   four new fields:
   - `ips_botua=<bot>/<all>`: addresses that sent a bot UA (P3), with a `+`
@@ -208,7 +220,8 @@ off too, so no arm stays open in the ledger.
 - These are the arms that used to vanish without an `auto_off`.
 
 **`signal=vhost_profile` (`cfm.abuse_shadow.log`):** also gets `ips_botua`,
-`clients`, `oneshot` and `contra`. An UNARMED vhost with `contra` other than `-` is a
+`clients`, `oneshot` and `contra`, and (2026-12-04) `exempt` / `bot_nc` /
+`score_nc` right after `bot`. An UNARMED vhost with `contra` other than `-` is a
 vhost P1 would have armed.
 
 **Limits of the ledger:**
@@ -227,7 +240,7 @@ vhost P1 would have armed.
 | **P2** | A `score_on` arm (the score alone) stops arming; the score stays a reading | `would_skip=score_only` | 1 week: how many `score_only` arms had `would_lift reason=humans` or a low `solve_share` against those that caught a farm |
 | **P1** | A crowd that contradicts itself arms, also below 150 addresses: one behaviour tell (`oneshot` ≥ 60 % of 50+ clients, or `noasset` ≥ 70 % of 20+) and one concentration tell (`ua_top` ≥ 40 %, `net_top` ≥ 25 %, or one ASN ≥ 50 % with datacenter ≥ 50 %), with 60+ non-bot clients (an IPv6 /64 is one) and the vhost serving its own assets (static ≥ 10 %) | `contra=` on vhost_profile and auto_on_ctx | 2 weeks: `contra` on unarmed vhosts (farms caught early: deli-sweet, charakidas), `contra=-` on armed vhosts that solve like people (the arms it would have spared). The bars are provisional (12-03, 5-minute buckets) and are re-read from these lines first |
 | **P4** | Lift: early when cooled or when people solve (with `aud_ok`: the solvers come from one country); a longer hold on re-arm (25 → 50 → 100 min, max 4 h), except after an arm that people solved | `would_lift` (`aud`, `aud_ok`), `would_hold`, `backoff=skip_humans` | 1 week: the `would_lift` arms' later re-arms (did an early lift let the farm back?); `humans` arms with `aud_ok=0` (farms caught, or people from many countries?) |
-| **P3** | The uniqIP count leaves self-declared bot UAs out | `ips_botua` | With P2: the arms where uniq minus bot addresses falls under 150. Also feed the score's bot ratio with the exempt crawlers left out (the score half of P3) |
+| **P3** | The uniqIP count leaves self-declared bot UAs out | `ips_botua`; the score half: `exempt` / `bot_nc` / `score_nc` on vhost_profile and auto_on_ctx (2026-12-04) | With P2: the arms where uniq minus bot addresses falls under 150, and the `score_on` arms with a high `exempt` (armed by exempt crawlers; `score_nc` shows the bot term's part) |
 | **P5** | (a) the www / apex counted together (see below); (b) a restart re-hydrates open arms instead of losing them; (c) the arm scoped to the contradicting cohort (the UA, the /24, the ASN) instead of the whole vhost, narrowing only | `auto_lost` counts the losses; P5c needs its own design after P1's read | P1's read: does the contradiction sit in one cohort the challenge could be narrowed to? |
 | **P6** | Arm and lift on how far the crowd is from the vhost's OWN normal, not on fixed counts: a per-vhost baseline, an explainable anomaly score (HBOS), the audience shift against MaxMind (§8) | Not built: §8 is the design | §8.4: an offline replay against the ledger's labels decides what is built |
 

@@ -205,9 +205,11 @@ func (o *tmOut) add(x tmOut) {
 // no upstream column: there a request cfm.lua sent to the challenge server
 // reads as origin (only the /__cfm_* URIs below are caught); the socket
 // ingest, the default, carries it. CFM's own /__cfm_* locations bypass
-// cfm.lua and keep the server's default $cfm_upstream ("cfm_apache"): read
-// by upstream alone, every challenge page and verify counted as origin time
-// (titan, 2026-11-25: 15,299 challenge pages in ~45 minutes).
+// cfm.lua: the challenge page and the verify are labelled "cfm_own" by the
+// web confs, but an older conf keeps the server's default $cfm_upstream
+// ("cfm_apache"), as does the internal auth subrequest: read by upstream
+// alone, every challenge page and verify counted as origin time (titan,
+// 2026-11-25: 15,299 challenge pages in ~45 minutes), so the URI decides.
 func tmOutcome(rec LogRec) int {
 	if strings.HasPrefix(rec.URI, "/__cfm_") {
 		// The challenge page's pixel, its other sub-resources and its traps

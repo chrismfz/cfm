@@ -12,10 +12,12 @@
 --
 -- WHAT THIS IS NOT
 --
--- A poor-man's JA3, not a JA4. nginx exposes the cipher suites and curves the
--- client offered, the negotiated protocol and ALPN — but not the extension list
--- or its order, which is what a real JA4 hashes. That needs a module or a
--- patched edge; this needs nothing, which is why it goes first.
+-- Fields 1-7 are a poor-man's JA3, not a JA4. nginx exposes the cipher suites
+-- and curves the client offered, the negotiated protocol and ALPN — but not the
+-- extension list or its order, which is what a real JA4 hashes. They need
+-- nothing, and they are what the fingerprint id is made of. The real JA4 rides
+-- in fields 8-9 (cfm_ja4.lua) only on a cfm-edge carrying its OpenSSL patch, in
+-- shadow, and is not part of the id.
 --
 -- The STAMP itself decides nothing — it exists so the daemon can record the
 -- value beside the UA and solve latency, and so the fingerprint↔UA mapping can
@@ -137,6 +139,16 @@ end
 --   7 $ssl_session_reused    "r" when the session was resumed — on a resumed
 --                            handshake fields 3/4 can be thin, so a reader must
 --                            be able to tell that apart from a strange client
+--   8 ja4                    the real JA4 of the connection's ClientHello
+--                            (cfm_ja4.lua, SHADOW); fields 8 and 9 are left
+--                            out altogether when it is unknown (no
+--                            ssl_client_hello hook, an evicted entry)
+--   9 ja4n                   the same without the session-resumption
+--                            extensions (41, 42): the value for "same stack"
+--
+-- Fields 8 and 9 are NOT part of the fingerprint id (internal/tlsfp hashes
+-- fields 1-5, cfm_fppolicy.key_input reads 1-5), so adding them changed no id,
+-- no armed policy and no verdict.
 function M.value()
   local proto = clean(getvar("ssl_protocol"))
   if proto == "" then return nil end
@@ -147,6 +159,14 @@ function M.value()
   local alpn    = clean(getvar("ssl_alpn_protocol"))
   local http    = clean(getvar("server_protocol"))
   local reused  = clean(getvar("ssl_session_reused"))
+  local ja4, ja4n = "", ""
+  do
+    local ok, mod = pcall(require, "cfm_ja4")
+    if ok and type(mod) == "table" and mod.lookup then
+      local ok2, a, b = pcall(mod.lookup)
+      if ok2 then ja4, ja4n = clean(a), clean(b) end
+    end
+  end
 
   -- MAX_FIELD bounds each list. It does NOT bound their sum, and the client
   -- chooses both: it may offer as many unknown cipher suites and groups as it
@@ -161,6 +181,11 @@ function M.value()
   -- docs/roadmaps/challenge-engine.md treats as the suspicious one — and the
   -- TRUNC marker had itself been cut to "TR", so nothing in the value said it
   -- was incomplete. A client could manufacture that on purpose.
+  --
+  -- The JA4 pair (8, 9) is NOT in this budget, on purpose: the cut points of
+  -- ciphers/curves decide the id and the fppolicy key (fields 1-5), and they
+  -- must be the same whether this connection has a JA4 or not. The pair is
+  -- appended only when it still fits, below.
   local budget = MAX_TOTAL - (#VERSION + #proto + #alpn + #http + #reused + 6)
   if budget < 0 then budget = 0 end
   if #ciphers + #curves > budget then
@@ -175,9 +200,13 @@ function M.value()
     end
   end
 
-  local v = table.concat({
-    VERSION, proto, ciphers, curves, alpn, http, reused,
-  }, "|")
+  local v = table.concat({ VERSION, proto, ciphers, curves, alpn, http, reused }, "|")
+  -- 8 and 9 only when known and when they fit: without them the tuple is
+  -- exactly what it was before them, byte for byte (an oversized hello loses
+  -- its JA4, never a field of 1-7).
+  if ja4 ~= "" and #v + #ja4 + #ja4n + 2 <= MAX_TOTAL then
+    v = v .. "|" .. ja4 .. "|" .. ja4n
+  end
   -- Unreachable given the budget above, and kept as a hard backstop for the day
   -- someone adds a field and forgets it. Note what it does NOT do: it does not
   -- cut. A cut tuple loses whole fields silently and lies to the reader, so the

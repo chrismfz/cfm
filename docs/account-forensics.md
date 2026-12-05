@@ -141,6 +141,28 @@ Account-wide: `symlink_out_of_home` (high), `htaccess_changed` (medium),
 crontab exists but could not be read, so the cron check did not run), and
 `scan_incomplete` (info: read errors during the walk; see `errors`).
 
+**SSH keys and their history** come from the daemon's persistence audit
+(`docs/persistence-audit.md`; read from its last scan, no new scan), under
+`persistence`: the authorized_keys files the account logs in with (a shared
+home's included) and its key, cron and file changes in the window, newest
+first, each with the window it happened in. Findings:
+
+| Finding | kind | severity |
+|---|---|---|
+| A key that carries a critical flag now (the mdrfckr botnet key) | `ssh_key_flagged` | high |
+| A key that carries a warning flag now (unparsable, a group-writable file, …) | `ssh_key_flagged` | medium |
+| A key file whose keys were not read (a symlink out of the home, a read error) | `ssh_keys_not_read` | medium |
+| A change the audit published in the window (flagged, or a key added for root) | `persistence_change` | high |
+| Any other key added in the window | `ssh_key_added` | medium |
+| Any other cron line added in the window | `cron_line_added` | medium |
+| The audit's last scan failed | `persistence_audit_failing` | info |
+
+Ten of each kind are named, the rest counted. A change is named as the
+daemon log names it (a cron line by its hash; the crontab's lines are in
+`crontab`). The audit off (`PERSIST_AUDIT = 0`), not scanned yet, or with
+its baseline inside the window is said in `persistence.notes`: then
+"no change" is not "nothing added".
+
 "Changed in the window" is mtime OR ctime: an attacker resets mtime, not
 ctime. The cost: a restore (JetBackup), a fixperms or a chown also sets
 ctime, so after one of those nearly everything reads as changed; the

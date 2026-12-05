@@ -7,10 +7,12 @@
 // sent. A client claiming "Chrome/118" whose handshake does not look like
 // Chrome's is lying in a way no header edit can fix.
 //
-// This is a poor-man's JA3, not a JA4: the edge can report the cipher suites and
-// curves the client offered plus the negotiated protocol and ALPN, but not the
-// extension list or its order. Enough for a coherence check, and it needs no
-// module or patched edge. See configs/lua/cfm_tlsfp.lua for the producer.
+// The id is a poor-man's JA3, not a JA4: it hashes the cipher suites and
+// curves the client offered plus the negotiated protocol and ALPN, not the
+// extension list. Enough for a coherence check, and it needs no module or
+// patched edge. See configs/lua/cfm_tlsfp.lua for the producer. An edge with
+// the ssl_client_hello hook also sends the real JA4 (Print.JA4/JA4N, SHADOW,
+// docs/abuse-defense-master-plan.md N6); the id does not include it.
 //
 // The id was log-first through its burn-in, and AUTOMATIC decisions still
 // never key on it (the shadow-first invariant for signals). Since the E3 node
@@ -45,12 +47,13 @@ package tlsfp
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"regexp"
 	"strings"
 )
 
-// maxHeader bounds what is parsed at all. The producer caps its output at 1024
-// bytes; this leaves room for a future field without accepting an unbounded
-// client-supplied string on the path that reaches a log line.
+// maxHeader bounds what is parsed at all. The producer (cfm_tlsfp.lua
+// MAX_TOTAL) caps its output at the same 2048 bytes; anything longer is not an
+// edge value, and an unbounded client-supplied string never reaches a log line.
 const maxHeader = 2048
 
 // Print is a parsed ClientHello summary.
@@ -85,6 +88,26 @@ type Print struct {
 	// to the bound collapse onto one id, so a truncated print is weaker evidence
 	// than a whole one and any analysis that counts distinct clients must say so.
 	Truncated bool
+
+	// JA4 and JA4N are the connection's real JA4 (FoxIO) and the same without
+	// the session extensions 41/42, read by the edge in ssl_client_hello
+	// (configs/lua/cfm_ja4.lua, fields 8 and 9). SHADOW: logged beside the id,
+	// never part of it, and nothing decides on them. Empty when the edge sent
+	// none or the value is not JA4-shaped.
+	JA4  string
+	JA4N string
+}
+
+// ja4Shape is JA4's a_b_c: proto (t/q/d) + version + SNI + two counts + ALPN,
+// then two 12-hex hashes.
+var ja4Shape = regexp.MustCompile(`^[tqd][0-9a-z]{2}[di][0-9]{4}[0-9a-zA-Z]{2}_[0-9a-f]{12}_[0-9a-f]{12}$`)
+
+// ja4Field returns s when it is a JA4, else "".
+func ja4Field(s string) string {
+	if ja4Shape.MatchString(s) {
+		return s
+	}
+	return ""
 }
 
 // truncMark is the token cfm_tlsfp.lua appends when it cuts a field. It stays
@@ -153,6 +176,9 @@ func Parse(header string) (Print, bool) {
 		GREASE:  cipherGREASE || curveGREASE,
 
 		Truncated: truncated(ciphers) || truncated(curves),
+
+		JA4:  ja4Field(at(7)),
+		JA4N: ja4Field(at(8)),
 	}
 	if p.Proto == "" {
 		return Print{}, false

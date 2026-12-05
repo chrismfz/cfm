@@ -1378,3 +1378,17 @@ button.al-stat:disabled { cursor: default; opacity: 1; border-color: var(--borde
 .st-manual > summary, .st-drift > summary { cursor: pointer; }
 .st-drift { margin-top: .6rem; }
 .st-drift .st-indent { padding-left: 18px; }
+
+/* Audit page (audit.js): persistence audit — keys, crontabs, changes. */
+.au-filters { display: flex; flex-wrap: wrap; gap: .5rem .9rem; align-items: center; margin: .2rem 0 .6rem; }
+.au-filters .input { margin-left: .35rem; width: 13rem; }
+.au-table td { vertical-align: top; }
+.au-text { overflow-wrap: anywhere; }
+.au-path { overflow-wrap: normal; word-break: normal; }
+.au-nowrap { white-space: nowrap; }
+code.au-text { font-size: .82em; white-space: pre-wrap; }
+.au-note { padding: .45rem .6rem; border-radius: 8px; border: 1px solid var(--border-soft); background: var(--bg-inset); }
+.au-note.danger { color: var(--danger); border-color: var(--danger); }
+.au-note.warn { color: var(--warn); border-color: var(--warn); }
+.au-note.info { color: var(--muted); }
+.ml-tile.au-warn { border-color: var(--warn); }

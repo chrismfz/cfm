@@ -814,7 +814,7 @@ Knobs `[webdetector] FP_POLICY` (`0` kills all kinds) / `FP_POLICY_ALLOW_FPS`.
   defence in depth only (scoped drilldowns already show a per-IP PTR).
 - **Report what was reported**: absent keys mean not reported, never a
   fabricated zero; humanity keys are omitted when the scorer did not run.
-  Corpus-only readings (`dm`/`dpr`/`raf`, trajectory, `hid`, `rf`) are scored
+  Corpus-only readings (`dm`/`dpr`, trajectory, `hid`, `rf`) are scored
   by nothing until the corpus says so; a new tell is written from the corpus,
   never from memory, and a single spoofed device claim never rejects alone.
   The real-input rescue only ever clears. `src=` and `scope=` are log-only,
@@ -825,7 +825,10 @@ Knobs `[webdetector] FP_POLICY` (`0` kills all kinds) / `FP_POLICY_ALLOW_FPS`.
   Kill switches: `CHALLENGE_V2_HW_TELLS`, `CHALLENGE_V2_FALLBACK`,
   `CHALLENGE_V2_INPUT_RESCUE`, `CHALLENGE_V2_UNSOLICITED`,
   `CHALLENGE_V2_PATHS`, `CHALLENGE_PATHS_REVOKE`,
-  `CHALLENGE_V2_PATHS_REJECT_BAN`. The client-authored humanity report stays
+  `CHALLENGE_V2_PATHS_REJECT_BAN`; the automatic would_ask ask
+  (`challenge_confirm_ask.go`): `CHALLENGE_V2_CONFIRM_ASK` (the whole ask)
+  and its widenings `CHALLENGE_V2_ASK_KEY`, `_RESOLVE`, `_CLK_SKIP`, `_TZ`,
+  `_DEVNETS` (each a member or rule; none acts with the ask off). The client-authored humanity report stays
   spoofable by a signal-aware farm (the HONEST LIMITS block of `challenge_v2.go`); a farm
   running real browsers is the operator fingerprint / geo policy's job.
 
@@ -957,6 +960,7 @@ cPanel — every rule here exists because of that. Design + as-built:
 | ClamAV upload scanning (scope, inline mode, signature excludes) | `docs/clamav.md` |
 | Backup check (JetBackup / Virtualmin / Proxmox → detection_history) | `docs/backup-check.md` |
 | Account forensics (one cPanel account's WordPress compromise triage, MCP `account_forensics`; core/plugin files against wordpress.org's checksums, MCP `wp_checksums`; read-only phase of the account IR plan) | `docs/account-forensics.md` |
+| Persistence audit (SSH keys in every authorized_keys, every crontab line: inventory + change log, `cfm audit`, record only; cfm-admin Audit; a flagged change is a `persist_*` detection_history event + a PERSIST/CHANGE alert; MCP `persistence_audit`) | `docs/persistence-audit.md` |
 | Mail abuse findings (hacked site / contact form, mailbox spike, hijacked mailbox → detection_history) | `docs/mail-abuse.md` |
 | Alert log (every notifier event + its delivery outcome → `/var/lib/cfm/alerts.db`, `/api/v1/alerts`, cfm-admin Alerts, MCP `alerts`) | `docs/alerts.md` |
 | Site Cache (per-vhost edge caching): design + as-built / operating it | `docs/site-cache-design.md` · `docs/site-cache-runbook.md` |

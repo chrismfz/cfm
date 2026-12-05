@@ -11,12 +11,12 @@ func TestAskClkShare(t *testing.T) {
 	askClicks.reset()
 	t.Cleanup(askClicks.reset)
 	t0 := time.Now()
-	if s := askClkSuffix("h.gr", t0); s != "" {
+	if s, skip := askClkSuffix("h.gr", t0); s != "" || skip {
 		t.Fatalf("empty: %q", s)
 	}
-	// 30 asks; 9 clicked (30 %).
+	// 30 asks; 9 clicked (30 %), each from its own /16.
 	for i := 0; i < 30; i++ {
-		ip := fmt.Sprintf("203.0.113.%d", i)
+		ip := fmt.Sprintf("%d.0.113.7", 11+i)
 		askClicks.noteAsk("h.gr", ip, t0)
 		if i < 9 {
 			askClicks.noteClick("h.gr", ip, t0.Add(time.Minute))
@@ -27,8 +27,20 @@ func TestAskClkShare(t *testing.T) {
 		t.Fatalf("early: %d settled", n)
 	}
 	now := t0.Add(confirmTokenTTL + time.Second)
-	if s := askClkSuffix("h.gr", now); s != " ask_clk=30/30 would_skip_clk=1" {
+	if s, skip := askClkSuffix("h.gr", now); s != " ask_clk=30/30 would_skip_clk=1" || !skip {
 		t.Fatalf("settled: %q", s)
+	}
+	// The same share from one /16 is not enough for the skip (C6), even
+	// with each click from its own /24.
+	for i := 0; i < 30; i++ {
+		ip := fmt.Sprintf("198.18.%d.7", i)
+		askClicks.noteAsk("pool.gr", ip, t0)
+		if i < 9 {
+			askClicks.noteClick("pool.gr", ip, t0.Add(time.Minute))
+		}
+	}
+	if s, skip := askClkSuffix("pool.gr", now); s != " ask_clk=30/30" || skip {
+		t.Fatalf("one network: %q skip=%v", s, skip)
 	}
 	// A click on a vhost with no ask for the client counts nothing.
 	askClicks.noteClick("other.gr", "203.0.113.1", now)
@@ -49,8 +61,8 @@ func TestAskClkFarmShapeNoSkip(t *testing.T) {
 		askClicks.noteAsk("farm.gr", fmt.Sprintf("198.51.100.%d", i), t0)
 	}
 	askClicks.noteClick("farm.gr", "198.51.100.3", t0)
-	s := askClkSuffix("farm.gr", t0.Add(10*time.Minute))
-	if s != " ask_clk=2/40" || strings.Contains(s, "would_skip") {
+	s, skip := askClkSuffix("farm.gr", t0.Add(10*time.Minute))
+	if s != " ask_clk=2/40" || strings.Contains(s, "would_skip") || skip {
 		t.Fatalf("farm: %q", s)
 	}
 }
@@ -143,4 +155,18 @@ func TestAskClkTotalCap(t *testing.T) {
 	// An expired key on a vhost that is not full is overwritten in place.
 	askClicks.noteAsk("new.gr", "192.0.2.9", later.Add(askClkWindow))
 	check("overwrite")
+}
+
+func TestAskClkNet(t *testing.T) {
+	for ip, want := range map[string]string{
+		"1.2.3.4":        "1.2.0.0/16",
+		"1.2.200.4":      "1.2.0.0/16",
+		"::ffff:1.2.3.4": "1.2.0.0/16",
+		"2001:db8:1::1":  "2001:db8::/32",
+		"bad":            "",
+	} {
+		if got := askClkNet(ip); got != want {
+			t.Errorf("%s: %q, want %q", ip, got, want)
+		}
+	}
 }

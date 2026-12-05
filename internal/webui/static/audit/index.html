@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CFM — Audit</title>
+  <link rel="stylesheet" href="/cfm-admin/assets/style.css" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2032%2032%27%3E%3Crect%20width=%2732%27%20height=%2732%27%20rx=%277%27%20fill=%27%23141b2d%27/%3E%3Cpath%20d=%27M16%206l8.7%205v10L16%2026l-8.7-5V11z%27%20fill=%27none%27%20stroke=%27%234da3ff%27%20stroke-width=%272.4%27/%3E%3C/svg%3E" />
+  <script>document.documentElement.dataset.theme=(function(){try{return localStorage.getItem("cfm-theme")||"dark"}catch(e){return"dark"}})();</script>
+  <script type="module" src="/cfm-admin/assets/shared/nav.js"></script>
+  <script type="module">
+    import "../assets/shared/constants.js";
+    import "../assets/shared/auth-context.js";
+    import "../assets/shared/auth-mode.js";
+    import "../assets/shared/api-client.js";
+    import "../assets/shared/controller-bootstrap.js";
+    import "../assets/shared/ui-scope.js";
+    import "../assets/audit.js";
+  </script>
+</head>
+<body>
+<div class="shell">
+<aside class="sidebar" data-shared-nav></aside>
+<div class="main">
+<div id="app">
+    <header class="topbar">
+      <button class="nav-burger" type="button" data-nav-burger aria-label="Toggle navigation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      <h1>Audit</h1>
+      <div class="meta">
+        <span class="muted">Auto-refresh: <strong id="autoState">ON</strong></span>
+        <button id="refreshBtn" class="btn-quiet">Refresh now</button>
+        <button id="toggleAutoBtn" class="btn-quiet">Stop</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="card wide">
+        <p class="muted ml-head">SSH keys in every account's authorized_keys and every crontab line on this node, and each change to them. A flag is a reason to look, never a verdict: nothing here is removed or blocked.</p>
+        <div id="tiles" class="ml-tiles"></div>
+        <div id="notes"></div>
+        <form id="filters" class="au-filters" autocomplete="off">
+          <label class="muted">Account
+            <input id="accountIn" class="input" type="text" spellcheck="false" placeholder="every account" aria-label="Show one account" />
+          </label>
+          <button type="submit" class="btn-quiet">Show</button>
+          <button type="button" id="accountClear" class="btn-quiet" hidden>All accounts</button>
+          <label class="muted">Find
+            <input id="findIn" class="input" type="search" spellcheck="false" placeholder="key, comment, line, path…" aria-label="Find in the table" />
+          </label>
+          <label class="muted"><input id="flaggedIn" type="checkbox" /> Flagged only</label>
+        </form>
+        <div id="tabs" class="vp-tabs" role="tablist" aria-label="Audit views"></div>
+      </section>
+
+      <section class="card wide" id="tabPanel" role="tabpanel">
+        <p id="panelHead" class="muted ml-head"></p>
+        <p id="panelNote" class="ml-note" hidden></p>
+        <div id="tables"></div>
+      </section>
+    </main>
+  </div>
+</div><!-- /.main -->
+</div><!-- /.shell -->
+</body>
+</html>
