@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.05
+
 ### Added
 - **The edge reads the client's real JA4, in shadow.** A
   `ssl_client_hello_by_lua` hook in the edge's 443 server
