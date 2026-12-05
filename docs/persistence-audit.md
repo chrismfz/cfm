@@ -86,7 +86,9 @@ change log. Both files are 0600 in a
 **An unknown never reads as a change.** A file that cannot be read (an I/O
 error, a FIFO in its place), a crontab directory that cannot be listed, or a
 home that is not there (an unmounted `/home2`, an NFS flap; listed in
-`missing_homes`) keeps its last-known content; when it reads again, nothing is reported unless
+`missing_homes`) keeps its last-known content (a system account's placeholder
+home, `/nonexistent`, `/dev/null` or `/var/empty`, is not a missing home:
+absent, it is neither read nor listed); when it reads again, nothing is reported unless
 the content really changed. A failed scan (no `/etc/passwd`) keeps the last
 snapshot and is reported as `last_error`.
 

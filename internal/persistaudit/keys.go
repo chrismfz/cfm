@@ -58,6 +58,12 @@ type account struct {
 	home string
 }
 
+// placeholderHomes are passwd homes that mean "no home" (Debian and
+// Ubuntu give nobody, _apt, messagebus… /nonexistent). Absent, they are not
+// a missing home: listed, every such node would warn for ever. Present,
+// they are read like any home.
+var placeholderHomes = map[string]bool{"/nonexistent": true, "/dev/null": true, "/var/empty": true}
+
 func readAccounts(path string) ([]account, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -176,6 +182,11 @@ func (s *scanner) scanKeys(snap *Snapshot) error {
 		homeMissing := errors.Is(herr, os.ErrNotExist)
 		for _, pat := range pats {
 			p := expandKeysFile(pat, a)
+			if _, under := underHome(p, a.home); under && homeMissing && placeholderHomes[a.home] {
+				// A system account's "no home" (Debian's nobody, _apt…):
+				// nothing to read, and nothing missing either.
+				continue
+			}
 			if _, under := underHome(p, a.home); under && homeMissing {
 				// Not "no keys": the home is not there to read.
 				if !missing[a.home] {

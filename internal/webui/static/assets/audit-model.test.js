@@ -145,3 +145,10 @@ test("levels and times", () => {
   assert.equal(fmtWhen("0001-01-01T00:00:00Z"), "");
   assert.equal(fmtWhen("garbage"), "");
 });
+
+test("a name like an Object member is an unknown value, not a function", () => {
+  assert.equal(flagLevel(["constructor"]), "warn");
+  const r = changeRow({ subject: "toString", action: "__proto__" });
+  assert.equal(r.subject, "toString");
+  assert.equal(r.actionPill, "");
+});

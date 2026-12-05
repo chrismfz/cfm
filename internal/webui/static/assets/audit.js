@@ -172,7 +172,8 @@ import {
 
   function render() {
     renderTabs();
-    el.accountIn.value = st.account;
+    // The account box is written only when the account changes (setAccount,
+    // boot): a render from a refresh must not wipe what is being typed.
     el.accountClear.hidden = !st.account;
     el.flaggedIn.checked = st.flagged;
     if (document.activeElement !== el.findIn) el.findIn.value = st.q;
@@ -230,6 +231,7 @@ import {
   function setAccount(a) {
     const next = cleanAccount(a);
     if (String(a || "").trim() && !next) { setNote("Not an account name: " + String(a).slice(0, 64), true); return; }
+    el.accountIn.value = next;
     if (next === st.account) return;
     st.account = next;
     reask();
@@ -279,6 +281,7 @@ import {
     if (m) { st.limit = pickLimit(m.dataset.more); reask(); }
   });
 
+  el.accountIn.value = st.account;
   render();
   boot().catch((err) => setNote(err && err.message ? err.message : "init failed", true));
 })();

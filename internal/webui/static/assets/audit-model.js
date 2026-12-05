@@ -86,21 +86,27 @@ export function fmtWhen(iso) {
 // "warn": a new daemon may write one this page does not know yet.
 export const FLAGS = {
   known_bad_comment: { level: "danger", hint: "the comment of a known botnet key (mdrfckr, the Outlaw / Dota botnet)" },
-  suspicious: { level: "danger", hint: "fetches and runs code, decodes base64, opens a reverse shell or runs from /tmp, /var/tmp or /dev/shm" },
+  suspicious: { level: "danger", hint: "one of the shapes internal/cronrisk calls suspicious: fetch-and-run, base64 decode, a reverse shell, an interpreter one-liner, eval, nohup, or something run from /tmp, /var/tmp or /dev/shm" },
   shared: { level: "info", hint: "the same key is in the authorized_keys of 3 or more accounts on this node: one key planted across accounts, or an administrator's own" },
   forced_command: { level: "info", hint: "a command= option: the key runs only that command" },
   unparsable: { level: "warn", hint: "not a line sshd reads as a key; kept by its text" },
   reboot: { level: "warn", hint: "runs at every boot (@reboot)" },
   group_or_world_writable: { level: "warn", hint: "another account can write this file" },
   owner_mismatch: { level: "warn", hint: "owned by neither the account nor root" },
-  symlink: { level: "info", hint: "the path is a symlink inside the account's home; read through it, as sshd does" },
+  symlink: { level: "info", hint: "the path is a symlink (its target is shown). A key file's link inside the account's home, or root's own, is read through, as sshd does; any other is not read (symlink_not_read), nor is a symlinked crontab" },
   symlink_not_read: { level: "warn", hint: "a symlink leaving the account's home: recorded with its target, not read" },
   hardlinked: { level: "warn", hint: "the file has more than one name: it may be another file's content" },
   truncated: { level: "warn", hint: "larger than the read cap: what is past it is not listed (a change there is still reported)" },
 };
 
+// Own keys only: a value named like an Object.prototype member
+// ("constructor") is an unknown flag, not a function.
+function own(table, k) {
+  return typeof k === "string" && Object.hasOwn(table, k) ? table[k] : undefined;
+}
+
 export function flagInfo(f) {
-  return FLAGS[f] || { level: "warn", hint: "" };
+  return own(FLAGS, f) || { level: "warn", hint: "" };
 }
 
 // flagLevel: the worst level among flags ("" for none).
@@ -129,13 +135,13 @@ const SUBJECTS = {
 };
 
 export function subjectLabel(s) {
-  return SUBJECTS[s] || String(s || "");
+  return own(SUBJECTS, s) || String(s || "");
 }
 
 const ACTIONS = { added: "info", removed: "", modified: "warn" };
 
 export function actionPill(a) {
-  return ACTIONS[a] ?? "";
+  return own(ACTIONS, a) ?? "";
 }
 
 // changeRow: one change, worded. `what` is the key or the line; `detail` is
@@ -257,8 +263,8 @@ export function tiles(r) {
   const failed = !!r.last_error;
   return [
     { tab: "changes", label: "Changes", value: fmtNum(s.changes), sub: base ? "since the baseline of " + base : "no baseline yet" },
-    { tab: "keys", label: "SSH keys", value: fmtNum(s.keys), sub: `${fmtNum(s.key_files)} files · ${fmtNum(s.flagged_keys)} flagged`, warn: num(s.flagged_keys) > 0 },
-    { tab: "cron", label: "Cron lines", value: fmtNum(s.cron_entries), sub: `${fmtNum(s.cron_files)} crontabs · ${fmtNum(s.flagged_cron_entries)} flagged`, warn: num(s.flagged_cron_entries) > 0 },
+    { tab: "keys", label: "SSH keys", value: fmtNum(s.keys), sub: `${fmtNum(s.key_files)} files · ${fmtNum(s.flagged_keys)} flagged keys`, warn: num(s.flagged_keys) > 0 },
+    { tab: "cron", label: "Cron lines", value: fmtNum(s.cron_entries), sub: `${fmtNum(s.cron_files)} crontabs · ${fmtNum(s.flagged_cron_entries)} flagged lines`, warn: num(s.flagged_cron_entries) > 0 },
     {
       tab: "changes", label: "Last scan",
       value: r.scanned_at ? fmtAge(r.age_seconds) + " ago" : "—",
@@ -298,7 +304,7 @@ export function notes(r) {
   if (r.last_error) out.push({ level: "danger", text: `The last scan failed (${r.last_error}); this is the scan of ${fmtWhen(r.scanned_at)}.` });
   else if (isStale(r)) out.push({ level: "warn", text: `The inventory is ${fmtAge(r.age_seconds)} old, and the audit scans every ${fmtAge(r.interval_seconds)}: the scanner may be stuck.` });
   if (arr(r.unread_dirs).length) out.push({ level: "warn", text: "Not listed at the last scan, so their files keep their last-known content: " + listOf(r.unread_dirs) + "." });
-  if (arr(r.missing_homes).length) out.push({ level: "warn", text: "Homes not there at the last scan (an unmounted disk?), so their files keep their last-known content: " + listOf(r.missing_homes) + "." });
+  if (arr(r.missing_homes).length) out.push({ level: "warn", text: "Homes not found at the last scan (an unmounted disk, a deleted account's home), so their files keep their last-known content: " + listOf(r.missing_homes) + "." });
   if (r.authorized_keys_from && !String(r.authorized_keys_from).startsWith("sshd -T")) {
     out.push({ level: "warn", text: "sshd's AuthorizedKeysFile was not read (" + r.authorized_keys_from + "); the scan reads " + listOf(r.authorized_keys_files) + "." });
   }
