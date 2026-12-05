@@ -1958,8 +1958,9 @@ Key invariants:
 - **POST on `location /` with no Content-Length (chunked, HTTP/2) or a larger one** (since
   2026-10-09): read too, because nginx buffers that location's bodies anyway (the conf sets
   `$cfm_body_buffered`). Only the first `CFM_WAF_BODY_MAX_LEN` (32 KB) is ever scanned.
-  These bodies (and a `/?wc-ajax=` body the size / Content-Type rule would not have read) are
-  in **burn-in**: the request is decided without them, as before. When that check made no hit,
+  These bodies (and a `/?wc-ajax=` body the size / Content-Type rule would not have read, on a
+  path off the allowlist: the query never puts an allowlisted path's body in burn-in, since
+  2026-12-05) are in **burn-in**: the request is decided without them, as before. When that check made no hit,
   a hit the body produces is pushed as logonly; with no hit or a logonly one, the strongest
   hit only the body produces (a rule the body-free check did not) is logged as
   `waf_body_burnin would=<action> … waf_rule_id=<id>` (one line a minute per IP). The burn-in corpus is those error-log lines (CFM MCP `edge_error_tail`,

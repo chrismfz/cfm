@@ -663,10 +663,12 @@ tested in the `php_upload_progress` files, 10029 in
     `SESSION_CONFIG` are logonly in code whatever the mode (as 10037's
     `SEF`) until their burn-in hits are read; a logonly tag is listed with
     329's block (`also_rule_ids`). 10039 and 10040 are in `cfm.lua`'s
-    `BURNIN_ENFORCE_IDS`: a
-    `?wc-ajax=` query argument (Magento ignores it) with a chunked or large
-    body puts the upload in the body burn-in, where an unlisted block is
-    only logged (`cfm_waf_cve_magento_sessionreaper_e2e_test.lua` pins it).
+    `BURNIN_ENFORCE_IDS`: a chunked or large upload off the read list (a
+    renamed route, 10040's case) is in the body burn-in, where an unlisted
+    block is only logged. The upload route itself is always read and
+    enforced; a `?wc-ajax=` query argument (Magento ignores it) put it in
+    burn-in until 2026-12-05
+    (`cfm_waf_cve_magento_sessionreaper_e2e_test.lua` pins both).
 
 ---
 

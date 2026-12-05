@@ -56,8 +56,18 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   re-arm backoff no longer doubles `would_hold` after an arm that people
   solved (`backoff=skip_humans` on `auto_on_ctx`). The arm outcome keeps the
   reading under `shadow` (withheld from scoped callers). `docs/vhost-auto-arm.md`.
+- **WAF rule 10039 (Magento SessionReaper) costs ~20× less on an upload
+  to Magento's address upload route**: its object-marker check found each
+  marker with a plain search instead of five pattern scans per part (~1 ms
+  for a 30 KB image, now ~0.05 ms). It matches exactly as before.
 
 ### Security
+- **A `?wc-ajax=` query argument no longer puts a POST body in the WAF's
+  burn-in on a path the edge always reads** (`/upload`, `/administrator/`,
+  `.php`, …). Anyone can append it to any URL, and a chunked or large body
+  to most of those paths, read and enforced without it, was only logged,
+  with no block but the few rules listed for the burn-in. WooCommerce's own
+  `/?wc-ajax=` calls keep the burn-in as before on a path off that list.
 - **WAF rule 329 (PHP object injection) no longer skips a request with a
   `wordpress_logged_in_` cookie.** Any client can send that cookie and the
   edge cannot check it, so it was a free bypass of an armed block rule, and
