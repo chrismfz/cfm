@@ -21,6 +21,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **cfm-admin vhost page: "Who is coming now"** (Overview tab, admin only).
+  The numbers behind the anomaly badge for the last minutes on the host, in
+  plain sentences (one page and no assets, clicks inside the site, the top
+  browser string, network and provider, how many countries and the top one),
+  which of them fire as tells now, and the host's last automatic challenges
+  with how each ended: people solved it, a farm-like crowd (few solved, many
+  refused), many solvers from many countries (a solving farm?), or too few to
+  say. Plain enough to show a site owner why their site was challenged.
+  `docs/vhost-auto-arm.md` §8.5.
 - **An `anomaly` badge on the vhost views** (shadow, admin only; nothing acts
   on it). Every 5 minutes the vhost's crowd is read for named tells: visitors
   opening one page with no assets (`oneshot`, `noasset`), no clicks inside the

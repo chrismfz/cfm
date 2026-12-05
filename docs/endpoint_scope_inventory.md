@@ -183,7 +183,10 @@ is what the handler adds on top. Handler files are under `internal/webdetector/`
   `decorateAnomalySuspicious` check `IsAdminRequest`): the tells are the
   detection's own readings, operator policy like the arm ledger's `shadow`.
   `/api/v1/challenge/vhosts` (admin-only) carries it too, and
-  `/api/v1/challenge/vhost` (scoped or admin) only for an admin caller. Since 2026-11-18 the vhost filter (a scoped
+  `/api/v1/challenge/vhost` (scoped or admin) only for an admin caller.
+  `/api/v1/webdet/vhost-profile` (admin-only) adds a `crowd` block the same
+  day: the short-window readings behind the tells, the tells now and the
+  host's last automatic arms from the ledger (`vhost_profile_crowd.go`). Since 2026-11-18 the vhost filter (a scoped
   caller's scope, or an admin's `?vhosts=`) is applied BEFORE the limit
   (`limitUnlessFiltered`): the caller gets up to `limit` of its own rows, and
   the row count says nothing about where its hosts rank among other tenants'.

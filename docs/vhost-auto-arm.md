@@ -468,9 +468,15 @@ only (doctrine). The bars are V0's and provisional; the replay re-reads them.
   `anomaly=` field on `vhost_features`, and the tells at the arm in the
   ledger's context (`auto_on_ctx`, and the outcome row's `on_ctx`), so the
   reason an arm's crowd looked wrong stays readable after the arm is gone.
-- **Next:** the vhost page section ("who is coming now", with the numbers
-  behind each tell and the vhost's last arms), then the "Crowds" tab on the
-  Traffic page (every vhost's readings and the node-wide picture), and the
+- **Built (2026-12-05):** the vhost page section, "Who is coming now"
+  (Overview tab): the numbers behind each tell for the short window in plain
+  sentences, the tells they make now, and the vhost's last 10 automatic arms
+  with how each ended (people solved it, a farm-like crowd, many solvers
+  from many countries, too few to say, lost to a restart) and the tells at
+  the arm. From `vhost-profile`'s `crowd` block (`vhost_profile_crowd.go`,
+  admin only): the same render and the same `anomalyTells` as the lines, and
+  the ledger's outcome rows. A reading not measured is absent, never a zero.
+- **Next:** the "Crowds" tab on the Traffic page (every vhost's readings and the node-wide picture), and the
   V1 baseline next to the live window.
 
 **Scope:** admin surfaces only. The tells are the detection's own readings
