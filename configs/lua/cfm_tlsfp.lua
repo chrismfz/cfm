@@ -12,10 +12,12 @@
 --
 -- WHAT THIS IS NOT
 --
--- A poor-man's JA3, not a JA4. nginx exposes the cipher suites and curves the
--- client offered, the negotiated protocol and ALPN — but not the extension list
--- or its order, which is what a real JA4 hashes. That needs a module or a
--- patched edge; this needs nothing, which is why it goes first.
+-- Fields 1-7 are a poor-man's JA3, not a JA4. nginx exposes the cipher suites
+-- and curves the client offered, the negotiated protocol and ALPN — but not the
+-- extension list or its order, which is what a real JA4 hashes. They need
+-- nothing, and they are what the fingerprint id is made of. The real JA4 rides
+-- in fields 8-9 (cfm_ja4.lua) only on a cfm-edge carrying its OpenSSL patch, in
+-- shadow, and is not part of the id.
 --
 -- The STAMP itself decides nothing — it exists so the daemon can record the
 -- value beside the UA and solve latency, and so the fingerprint↔UA mapping can

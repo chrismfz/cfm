@@ -41,3 +41,20 @@ func TestVerify_JA4ReachesTheSolve(t *testing.T) {
 		t.Fatal("no tls_fp")
 	}
 }
+
+// The first_seen line logs the tuple shared by every connection of one id:
+// never one connection's JA4.
+func TestTLSRawWithoutJA4(t *testing.T) {
+	base := "1|TLSv1.3|TLS_AES_128_GCM_SHA256|X25519|h2|HTTP/2.0|"
+	cases := map[string]string{
+		base: base,
+		base + "|t13d1516h2_8daaf6152771_bc9a4605e104|t13d1516h2_8daaf6152771_bc9a4605e104": base,
+		"1|TLSv1.3|x": "1|TLSv1.3|x",
+		"":            "",
+	}
+	for in, want := range cases {
+		if got := tlsRawWithoutJA4(in); got != want {
+			t.Errorf("tlsRawWithoutJA4(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

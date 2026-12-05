@@ -51,9 +51,9 @@ import (
 	"strings"
 )
 
-// maxHeader bounds what is parsed at all. The producer caps its output at 1024
-// bytes; this leaves room for a future field without accepting an unbounded
-// client-supplied string on the path that reaches a log line.
+// maxHeader bounds what is parsed at all. The producer (cfm_tlsfp.lua
+// MAX_TOTAL) caps its output at the same 2048 bytes; anything longer is not an
+// edge value, and an unbounded client-supplied string never reaches a log line.
 const maxHeader = 2048
 
 // Print is a parsed ClientHello summary.

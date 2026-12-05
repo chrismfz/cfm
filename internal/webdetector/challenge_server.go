@@ -570,8 +570,10 @@ type ChallengeSolve struct {
 	// scores on it yet, and the fingerprint↔UA mapping must be derived from
 	// captured traffic rather than written from memory.
 	TLSFP string
-	// TLSRaw is the full tuple behind TLSFP, kept so it can be written once per
-	// distinct fingerprint instead of on every solve.
+	// TLSRaw is the tuple behind TLSFP (fields 1-7, tlsRawWithoutJA4), kept so
+	// it can be written once per distinct fingerprint instead of on every
+	// solve. The JA4 fields are left out: they are one connection's, and one
+	// id covers many JA4s (fresh and resumed at least).
 	TLSRaw string
 	// JA4 and JA4N are the connection's real JA4 and its session-free form
 	// (tlsfp.Print, from cfm_ja4.lua), empty when the edge sent none. SHADOW:
@@ -1193,7 +1195,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			UAFamily:          uaVerdict.Family,
 			UAMajor:           chromeMajorOf(uaVerdict.Family, uaVerdict.Major),
 			TLSFP:             fp.ID,
-			TLSRaw:            fp.Raw,
+			TLSRaw:            tlsRawWithoutJA4(fp.Raw),
 			JA4:               fp.JA4,
 			JA4N:              fp.JA4N,
 			HumanityScored:    v2On,
@@ -3599,4 +3601,14 @@ func localPort(r *http.Request) int {
 		}
 	}
 	return 0
+}
+
+// tlsRawWithoutJA4 returns the X-CFM-TLS tuple without its JA4 fields (8, 9):
+// the part every connection of one fingerprint id shares.
+func tlsRawWithoutJA4(raw string) string {
+	parts := strings.SplitN(raw, "|", 8)
+	if len(parts) < 8 {
+		return raw
+	}
+	return strings.Join(parts[:7], "|")
 }
