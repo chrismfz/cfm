@@ -2005,11 +2005,23 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       reference, the first 8 characters of its signature, printed in the
       page's footer (`Ref: <id> · <vhost> · <UTC minute>`, the vhost and
       never the node's name; no visitor IP) so a stuck visitor can quote it.
-      The last key=value field of the solved (before the legacy ` - (AS…)`
-      tail), `v2_reject`, `v2_confirm`, `verify_reject` (the page's
+      The last key=value field of the solved line but for `ja4=`/`ja4n=`
+      (before the legacy ` - (AS…)` tail), and of the `v2_reject`, `v2_confirm`, `verify_reject` (the page's
       `X-CFM-Ref` header, else the cookie's own signature), `trap=` and
       `res_orphan=` lines. It labels and never authenticates (a client can
       send any well-formed one); log lines only.
+    - `ja4=<JA4> ja4n=<JA4>` (2026-12-05, `cfm_ja4.lua`, SHADOW, master
+      plan N6): the connection's real JA4 (FoxIO), read in the edge's
+      `ssl_client_hello_by_lua`, and `ja4n`, the same without
+      pre_shared_key (41) and early_data (42), written only when it
+      differs (a resumed connection). After `ref=` on both
+      `result=solved` lines; absent when the edge sent none (no hook,
+      an evicted entry, a trusted proxy's connection, an edge without
+      cfm-edge's OpenSSL patch for the raw extensions). They ride
+      `X-CFM-TLS` as fields 8 and 9 (`tlsfp.Print.JA4`/`JA4N`, validated
+      to JA4's shape) and are NOT part of `tls_fp=`. A population, never
+      one client: Brave and Chrome share one, and a TLS interceptor
+      (AdGuard's HTTPS filtering, antivirus) speaks for everyone behind it.
     - `signal=vhost_profile` (2026-12-04, `abuse_shadow_vhost_profile.go`,
       `cfm.abuse_shadow.log`, SHADOW, under `ABUSE_SHADOW`): every 10
       minutes, one line per vhost whose long-window row counts 50+

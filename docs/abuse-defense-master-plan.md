@@ -1218,6 +1218,147 @@ Shadow first, as always.
       mail.mathematica.gr in one night, one person on a NAT pool inside one
       /24, which the network rule excludes). Becomes a `would_ask` member
       only after a read of its own (done: the 2026-12-03 read, below).
+- [ ] **N6 — Read the client's whole stack, not the poor man's
+      fingerprint** (operator, 2026-12-04). Today `cfm_tlsfp` sees the
+      offered ciphers, curves, ALPN and protocol only, not the extension
+      list a real JA4 hashes. The aim is the stack's CONSISTENCY: a UA is
+      one header, while TLS, HTTP/2 and TCP that all match the browser it
+      claims are expensive for a farm to fake together. Every reading is
+      server-side and passive: nothing runs in the visitor's browser, so
+      none of the consent questions of the canvas / audio row (dropped
+      2026-09-29) apply. Behind Cloudflare the TLS / HTTP/2 / TCP readings
+      are the proxy's, as `cfm_tlsfp` already says.
+  - **The readings, cheapest first.**
+    1. **A real JA4 (FoxIO).** SPIKE PASSED 2026-12-04 on ngm-debian:
+       a separate cfm-edge instance on a loopback port computed it in
+       `ssl_client_hello_by_lua` through lua-resty-core's
+       `ngx.ssl.clienthello` (`get_client_hello_ciphers` and
+       `get_client_hello_ext_present`, both in wire order with GREASE
+       removed, plus the raw supported_versions / ALPN / sig-algs
+       extensions). For a hello without supported_versions it reads
+       `SSL_client_hello_get0_legacy_version` by FFI, which nginx exports
+       (`-Wl,-E`). No patch, no new module. It matched tshark 4.4's own
+       JA4 on 8/8 OpenSSL clients: curl h2 / h1, no SNI, TLS 1.2 (legacy
+       path), s_client without ALPN, a non-alphanumeric ALPN (hex rule),
+       Python. It also matched on 4/4 hand-built Chrome-like hellos with
+       GREASE in every list and a shuffled extension order. The JA4 was
+       stable across the shuffles, and its cipher part equals the
+       published Chrome `8daaf6152771`. Cost: no measurable difference in
+       handshakes/s with the hook on one worker (`openssl s_time`, which
+       is client-bound, so measure server CPU before rollout).
+       **Spike 2 (2026-12-05, ngm-debian's live edge, real browsers):** the
+       three open points pass. (a) The bridge to the request phase (a
+       worker-local LRU keyed on the connection's SSL pointer) found the
+       handshake's JA4 for every request, over h1, h2 and h3. The pairing
+       was checked by nginx's connection numbers (the hello logs `*N+1`, the
+       requests `*N`, same worker, no other hello between). (b) QUIC: the
+       hook runs for QUIC hellos too, and `q` is told by the
+       quic_transport_parameters extension (57); tshark agreed. (c) It
+       coexists with the sslcollector: the vhost's Let's Encrypt cert was
+       served, verify 0. Browsers seen: desktop Firefox 161
+       (`q13d0313h3_55b375c5d22e_4ceab6f3e487`), desktop Chrome 158 and
+       Brave, which share one JA4 (`q13d0310h3_…_116b1f8b5034`; one
+       BoringSSL stack, so JA4 says "Chromium", not which product), and an
+       Android Firefox 161 whose hello was neither Firefox's nor Chrome's,
+       the same on Wi-Fi and on a mobile network: AdGuard's HTTPS filtering
+       (the browser saw "AdGuard Personal CA"), so the edge read AdGuard's
+       TLS stack under Firefox's UA. Over QUIC the cipher part is the same
+       for every browser (`55b375c5d22e`, the three TLS 1.3 suites), and
+       over TCP Firefox 161 and Chrome share it too (`8daaf6152771`):
+       the extension part tells them apart (a passive tshark read,
+       2026-12-05: Firefox desktop `t13d1515h2_8daaf6152771_a54fffd0eb61`
+       carries NSS's record_size_limit 28 and delegated_credentials 34;
+       Chrome desktop `t13d1518h2_8daaf6152771_a6157d7ae51a` carries ALPS
+       17613 and ECH GREASE 65037; AdGuard carries neither).
+       **Two findings the build must carry.** (1) The SSL pointer is reused
+       across connections and is the same address in every worker (fork),
+       so a hook that fails would leave the previous connection's JA4 under
+       the key: write the entry on every hello (an empty one on failure)
+       and check the client address in the request phase. (2) The same
+       browser has TWO JA4s: a resumed connection adds pre_shared_key (41).
+       Verified on the Android app: after a force stop `t13d1514h2_…bc9a…`
+       without 41, then `t13d1515h2_…0ece…` with it. So a "same stack"
+       comparison (cookie ↔ stack family) uses a normalised value that
+       drops 41 and 42 (early_data) beside the standard JA4, or one person
+       reads as two stacks. The spike code is on ngm-debian in
+       `/root/ja4spike/` (`cfm_ja4.lua`, `cfm_ja4_test.lua.final`, the
+       confs, `grease_hello.py`).
+       **Step 1 BUILT 2026-12-05 (shadow).** `configs/lua/cfm_ja4.lua`
+       (the hook is `ssl_client_hello_by_lua_block` in the edge's 443
+       server) carries both findings above. `cfm_tlsfp` appends `ja4` and
+       `ja4n` as tuple fields 8 and 9, only when known. Without them the
+       tuple is byte for byte the old one, so the stamp stays version 1
+       (fields are append-only; an older daemon reads 1–7). The id
+       (fields 1–5) and the fppolicy key are unchanged. The daemon writes
+       ` ja4= ja4n=` after `ref=` on both `result=solved` lines (`ja4n`
+       only when it differs: a resumed connection). Nothing else reads
+       them. Changing the id to ja4n is cheap now that no policy was ever
+       armed (operator, 2026-12-05), but it waits for the shadow to show
+       how often the value is missing (no hook, an evicted entry). The
+       module's bridge was checked on a separate instance on ngm-debian
+       before the PR. Two workers, curl over h1, h2 and h3, IPv4 and IPv6
+       on one port: the SSL pointer address was the same for every
+       connection in both workers, and the address check matched each
+       time. A resumed h1 connection gave `t13d3014…` with ja4n
+       `t13d3013…` (the fresh value). A hello with no request (GREASE
+       hellos) was overwritten by the next connection's hello. A third
+       finding came out of that check. The SSL pointer address is also reused
+       by a connection on ANOTHER listener of the same worker (the panel
+       ports, which have no hook). A client's connection to a second, hookless
+       listener read the entry its earlier 443 connection had left
+       (`addr_match=true`). The entry now carries the server port as well, and
+       `lookup()` returns nothing on another port (re-run: `ja4=nil` on the
+       hookless port, the port recorded for QUIC hellos too).
+       **A fourth finding, from the PR's review, changed the read.**
+       OpenSSL's ClientHello accessors (`get1_extensions_present`,
+       `get0_ext`, which lua-resty-core wraps) return only the extensions
+       OpenSSL knows: `tls_collect_extensions` records nothing for an
+       unknown type. Real browsers send record_size_limit 28,
+       delegated_credentials 34, ALPS 17613 and ECH 65037, the very
+       extensions that tell them apart. A hand-built hello with 28 and 17613
+       read `t13d1514` on the edge, where 16 extensions make `t13d1516`.
+       The spikes had passed only because their clients carried no unknown
+       extension (OpenSSL clients, hand-built hellos, and browser readings
+       taken by tshark). Operator's decision (2026-12-05): a cfm-edge
+       OpenSSL patch, `patches/openssl/0001`, adds
+       `cfm_SSL_client_hello_get0_extensions_raw`, the extensions block as sent.
+       `cfm_ja4.lua` parses that block and the raw cipher list itself, which
+       also removes lua-resty-core's 128-suite read limit. Without the
+       symbol (OpenResty, an older cfm-edge) the hook writes no JA4 at all,
+       never the partial one.
+    2. **JA4H** (HTTP header order, cookie and Accept-Language). HTTP/1.1
+       has `ngx.req.raw_header`; whether the header ORDER is readable in
+       Lua under HTTP/2 is to verify.
+    3. **The HTTP/2 fingerprint** (N3: SETTINGS, WINDOW_UPDATE, priority,
+       pseudo-header order). An nginx patch in cfm-edge.
+    4. **The TCP SYN** (JA4T / p0f style: TTL, window, options): "a
+       Windows UA, a Linux SYN" is a relaying proxy. Kernel side
+       (eBPF / nft). Mobile NAT blurs it: corroboration only.
+  - **Where they serve.** BEFORE a challenge: whether a client passes, is
+    challenged or is asked to confirm. AFTER it: the same stack at the
+    request, the solve and the later browsing; a clearance cookie seen
+    from another stack family is a replay or a hand-off. Never the exact
+    JA4: a browser update changes it, and H2 and H3 differ. Log-only
+    first, like the ref join.
+  - **Doctrine question, decided by the operator after the corpus, not
+    now.** A contradiction inside ONE request (the UA claims Chrome, the
+    hello is Go's) is not a population's reputation, so it would not
+    break "no signal keys enforcement on a fingerprint". May it raise a
+    client to a challenge, never to a deny? The 2026-09-23 measurement
+    found JA4 ↔ UA mismatches NOT rare among people (app webviews,
+    privacy browsers, old Chrome), so shadow and a read first. Spike 2
+    met one at once: the operator's own phone, a genuine Firefox behind
+    AdGuard's HTTPS filtering, sends Firefox's UA over AdGuard's TLS
+    stack. TLS interceptors (HTTPS-filtering ad blockers and VPNs,
+    antivirus HTTPS scanning, corporate TLS inspection) all do this, so
+    a mismatch is often a person behind a middlebox. Their JA4s are
+    populations of people: the corpus should name them ("known
+    interceptor") so they never count as a contradiction.
+  - **Order.** (1) JA4 in `cfm_tlsfp` as fields 8 and 9, shadow,
+    canary first (built 2026-12-05, above). (2) JA4H. (3) N3. (4) After 1–2 weeks of corpus: read
+    the stack contradictions and cookie ↔ stack, then decide the
+    question above here. (5) The TCP SYN only if 1–3 fall short on
+    residential proxies.
 - [x] **Decision 2026-12-03 (operator): arm the automatic confirm by the
       would_ask rule** (`CHALLENGE_V2_CONFIRM_ASK`, default on, 0 per node
       is the kill switch): `ask_ctx` auto, farm or join, and at least ONE member (not
@@ -1387,7 +1528,8 @@ blocklist (AbuseIPDB's model, fed only by our nodes). Design:
   fingerprint / geo policy (see E3's honest limits).
 - **JA4/JA4H edge module.** It needs an nginx module we don't build for
   OpenResty/Angie; the coarse fingerprint with the policy and v2 covers the
-  need.
+  need. *Reopened:* cfm-edge is our own build (N3), and a real JA4 needs no
+  module at all (N6, spike passed 2026-12-04).
 - **Crawler rate-lane.** Traffic rules with rate limits already do it.
 - **Geo-plausibility actions, Signal B (enumeration), Signal D (origin
   dispersion).** Never specified beyond a line; no data asks for them.

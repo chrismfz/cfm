@@ -20,7 +20,22 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **The edge reads the client's real JA4, in shadow.** A
+  `ssl_client_hello_by_lua` hook in the edge's 443 server
+  (`cfm_ja4.lua`) computes the standard JA4 (FoxIO) from the ClientHello,
+  over TCP and QUIC, with no patch or module. It also computes `ja4n`, the
+  same value without the session extensions 41/42, because a resumed
+  connection otherwise gives one browser two JA4s. `cfm_tlsfp` sends both
+  as fields 8 and 9 of `X-CFM-TLS`, and the `result=solved` lines in
+  `cfm.challenges.log` gain ` ja4= ja4n=` after `ref=`. Nothing decides on
+  them: the `tls_fp` id and the fingerprint policy key are unchanged, and a
+  line without a JA4 is exactly what it was. It needs a cfm-edge with the
+  OpenSSL patch that hands over the raw ClientHello extensions (OpenSSL's own
+  accessors drop the ones it does not know, which are exactly the ones that
+  tell browsers apart). On an older cfm-edge, or on OpenResty, no JA4 is
+  written. The hook itself needs OpenResty 1.21.4+ on a node that still runs
+  OpenResty. Plan: master plan N6.
 
 ## 2026.12.04
 
