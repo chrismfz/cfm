@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -138,5 +139,35 @@ func TestVhostFeatures_DropsMarksOfHostsNotRendered(t *testing.T) {
 	e.emitAbuseShadowVhostFeatures(now)
 	if got := AnomalyTells("gone.gr"); got != nil {
 		t.Fatalf("a host the run did not render kept its badge: %v", got)
+	}
+}
+
+// vh_anom= on the challenge lines: the tells when the run read the vhost and
+// a badge fired, "-" when it read it and none did, absent when it did not.
+func TestVhAnomSuffix(t *testing.T) {
+	anomalyMarks.reset()
+	t.Cleanup(anomalyMarks.reset)
+	now := time.Now()
+	anomalyMarks.set("farm.gr", []string{tellOneshot, tellCCSpread}, now)
+	anomalyMarks.set("people.gr", nil, now)
+	if got := VhAnomSuffix("Farm.GR"); got != " vh_anom=oneshot+cc_spread" {
+		t.Fatalf("farm: %q", got)
+	}
+	if got := VhAnomSuffix("people.gr"); got != " vh_anom=-" {
+		t.Fatalf("read, no badge: %q", got)
+	}
+	if got := VhAnomSuffix("unread.gr"); got != "" {
+		t.Fatalf("not read must be absent: %q", got)
+	}
+	// The table badge still reads a read-with-none host as no badge.
+	if AnomalyTells("people.gr") != nil {
+		t.Fatal("a read-with-none host must carry no badge")
+	}
+	// It rides on the solved, reject and confirm lines.
+	s := ChallengeSolve{IP: "192.0.2.1", Host: "farm.gr", URI: "/", VhAnom: VhAnomSuffix("farm.gr")}
+	for name, l := range map[string]string{"solved": s.SolvedLine(), "reject": s.RejectLine(), "confirm": s.ConfirmLine()} {
+		if !strings.HasSuffix(l, " vh_anom=oneshot+cc_spread") {
+			t.Errorf("%s line: %s", name, l)
+		}
 	}
 }

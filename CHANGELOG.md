@@ -20,6 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **`vh_anom=` on the challenge lines** (`cfm.challenges.log`, log only): the
+  solved, `v2_reject` and `v2_confirm` lines of a web-scope verify carry the
+  anomaly badge's reading
+  of the vhost at that moment (`vh_anom=oneshot+cc_spread`, `-` when read and
+  calm, no key when the 5-minute run did not read the vhost), so challenge
+  outcomes can be split by whether the vhost's crowd looked wrong then.
+
 ### Changed
 - **The `bots` reading is no longer a pill in the vhost tables.** A crowd of
   mostly self-declared bots showed a `bots` pill on cfm-admin's WebTop and
