@@ -42,11 +42,14 @@ type KeyFile struct {
 	UID     int    `json:"uid"`
 	// AlsoAccounts are other accounts whose home holds the same file (sshd
 	// honours it for each of them).
-	AlsoAccounts []string  `json:"also_accounts,omitempty"`
-	Mode         string    `json:"mode,omitempty"`
-	Owner        int       `json:"owner_uid"`
-	Size         int64     `json:"size"`
-	MTime        time.Time `json:"mtime,omitempty"`
+	AlsoAccounts []string `json:"also_accounts,omitempty"`
+	// RootAccess: a uid 0 account (UID, or one of AlsoAccounts) logs in
+	// with the keys of this file.
+	RootAccess bool      `json:"root_access,omitempty"`
+	Mode       string    `json:"mode,omitempty"`
+	Owner      int       `json:"owner_uid"`
+	Size       int64     `json:"size"`
+	MTime      time.Time `json:"mtime,omitempty"`
 	// Symlink is the link's target when the path is a symbolic link.
 	Symlink string `json:"symlink,omitempty"`
 	// Unread: the keys behind this path were not read (a symlink outside
@@ -138,6 +141,9 @@ type Change struct {
 	Comment     string    `json:"comment,omitempty"`
 	Options     string    `json:"options,omitempty"`
 	Line        string    `json:"line,omitempty"`
-	Detail      string    `json:"detail,omitempty"`
-	Flags       []string  `json:"flags,omitempty"`
+	// LineHash is the cron line's identity (the hash of the whole line:
+	// Line may be clipped).
+	LineHash string   `json:"line_hash,omitempty"`
+	Detail   string   `json:"detail,omitempty"`
+	Flags    []string `json:"flags,omitempty"`
 }

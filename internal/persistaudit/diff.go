@@ -108,9 +108,7 @@ func capItems(ch []Change, itemSubject, noun string) []Change {
 // item of the file and rank none above another).
 func ownFlag(fl []string) bool {
 	for _, f := range fl {
-		switch f {
-		case "group_or_world_writable", "owner_mismatch", "symlink", "symlink_not_read", "truncated", "hardlinked":
-		default:
+		if !fileFlagSet[f] {
 			return true
 		}
 	}
@@ -432,7 +430,7 @@ func diffCronFile(p, c *CronFile, base Change) []Change {
 	}
 	entryCh := func(action string, f *CronFile, e CronEntry, detail string) Change {
 		x := ch(action, SubjectCronEntry, f)
-		x.Line, x.Detail = e.Line, detail
+		x.Line, x.LineHash, x.Detail = e.Line, entryID(e), detail
 		if action == ActionAdded {
 			x.Flags = append(append([]string{}, e.Flags...), f.Flags...)
 		}

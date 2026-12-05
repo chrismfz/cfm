@@ -37,6 +37,17 @@ var flagLevels = map[string]string{
 	"truncated":               levelWarning,
 }
 
+// fileFlagSet is the flags of a file (its keys or lines carry them too):
+// capItems ranks a key or line by its OWN flags, not these.
+var fileFlagSet = map[string]bool{
+	"group_or_world_writable": true,
+	"owner_mismatch":          true,
+	"symlink":                 true,
+	"symlink_not_read":        true,
+	"hardlinked":              true,
+	"truncated":               true,
+}
+
 func levelRank(l string) int {
 	switch l {
 	case levelCritical:

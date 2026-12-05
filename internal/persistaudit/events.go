@@ -15,8 +15,6 @@ package persistaudit
 // factory, SetNotifySink in main), so a test never writes a live store.
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"sort"
 	"strconv"
@@ -138,9 +136,8 @@ func changeKey(c Change) string {
 	switch {
 	case c.Fingerprint != "":
 		return c.Path + "|" + c.Fingerprint
-	case c.Line != "":
-		sum := sha256.Sum256([]byte(c.Line))
-		return c.Path + "|line#" + hex.EncodeToString(sum[:6])
+	case lineRef(c) != "":
+		return c.Path + "|" + lineRef(c)
 	}
 	return c.Path
 }
@@ -151,7 +148,7 @@ func selectEvents(ch []Change, snap *Snapshot) []event {
 	var root map[string]bool
 	if snap != nil {
 		for _, f := range snap.SSHFiles {
-			if f.UID == 0 {
+			if f.UID == 0 || f.RootAccess {
 				if root == nil {
 					root = map[string]bool{}
 				}
@@ -236,7 +233,7 @@ func alerts(evs []event) []Alert {
 			sort.Strings(names)
 			out = append(out, Alert{
 				Severity: rest[0].evs[0].severity,
-				Reason:   fmt.Sprintf("flagged persistence changes on %d more accounts (%d changes): %s", len(rest), n, joinCapped(names, 20)),
+				Reason:   fmt.Sprintf("flagged persistence changes on %d more accounts (%d changes): %s", len(rest), n, noMentions(joinCapped(names, 20))),
 				Extra:    map[string]string{"accounts": strconv.Itoa(len(rest)), "changes": strconv.Itoa(n)},
 				When:     rest[0].evs[0].when,
 			})
@@ -253,7 +250,7 @@ func alerts(evs []event) []Alert {
 		if len(g.evs) > 1 {
 			noun = "changes"
 		}
-		a.Reason = fmt.Sprintf("account %s: %d flagged persistence %s: %s", printable(g.account), len(g.evs), noun, g.evs[0].message)
+		a.Reason = fmt.Sprintf("account %s: %d flagged persistence %s: %s", printable(g.account), len(g.evs), noun, noMentions(g.evs[0].message))
 		if len(g.evs) > 1 {
 			a.Reason += fmt.Sprintf(" (+%d more)", len(g.evs)-1)
 		}
@@ -261,7 +258,7 @@ func alerts(evs []event) []Alert {
 			if j == alertSamples {
 				break
 			}
-			a.Samples = append(a.Samples, e.message)
+			a.Samples = append(a.Samples, noMentions(e.message))
 		}
 		a.Extra = map[string]string{
 			"account":  g.account,
@@ -297,8 +294,14 @@ func (a *auditor) publish(evs []event) {
 		}
 	}
 	if drop := len(queue) - maxPending; drop > 0 {
-		a.logf("[persistaudit] %d event(s) not written to detection_history (the history store did not take them)", drop)
+		if !a.pendWarned {
+			a.logf("[persistaudit] detection_history is not taking events (the webdetector off, or its store failing): the oldest are dropped past %d kept", maxPending)
+			a.pendWarned = true
+		}
 		queue = queue[drop:]
+	}
+	if len(queue) == 0 {
+		a.pendWarned = false
 	}
 	a.pending = append([]event(nil), queue...)
 }
@@ -319,6 +322,14 @@ func writeHistory(fn HistorySink, e event) (ok bool) {
 func sendAlert(fn NotifySink, al Alert) {
 	defer func() { _ = recover() }()
 	fn(al)
+}
+
+// noMentions keeps account-written text (a key comment, a path) from
+// mentioning a whole Slack or Mattermost channel through an alert:
+// "@channel", "<!here>". A zero-width space breaks the token; the text
+// still reads the same.
+func noMentions(s string) string {
+	return strings.NewReplacer("@", "@\u200b", "<!", "<\u200b!").Replace(s)
 }
 
 func sortedKeys(m map[string]bool) []string {

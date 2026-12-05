@@ -198,6 +198,9 @@ func (s *scanner) scanKeys(snap *Snapshot) error {
 			if i, ok := seen[p]; ok {
 				if i >= 0 {
 					snap.SSHFiles[i].AlsoAccounts = append(snap.SSHFiles[i].AlsoAccounts, a.name)
+					if a.uid == 0 {
+						snap.SSHFiles[i].RootAccess = true
+					}
 				}
 				continue
 			}
@@ -218,7 +221,7 @@ func (s *scanner) scanKeys(snap *Snapshot) error {
 // it is recorded with its target and not read. A path outside the home is
 // opened as root's own.
 func readKeyFile(path string, a account) *KeyFile {
-	kf := &KeyFile{Path: path, Account: a.name, UID: a.uid, Owner: -1, Keys: []Key{}}
+	kf := &KeyFile{Path: path, Account: a.name, UID: a.uid, RootAccess: a.uid == 0, Owner: -1, Keys: []Key{}}
 	var f *os.File
 	var links []string
 	var err error

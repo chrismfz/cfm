@@ -39,6 +39,8 @@ type auditor struct {
 	// scan (events.go).
 	pendMu  sync.Mutex
 	pending []event
+	// pendWarned: the drop was logged for this outage.
+	pendWarned bool
 }
 
 func newAuditor(sc *scanner, st store) *auditor {
@@ -138,11 +140,7 @@ func (a *auditor) save(ch []Change) {
 // carry a password, and logs travel: cfm_log_tail); its hash names it, and
 // the line itself is in the admin-only API.
 func describe(c Change) string {
-	what := ""
-	if c.Line != "" {
-		sum := sha256.Sum256([]byte(c.Line))
-		what = "line#" + hex.EncodeToString(sum[:6])
-	}
+	what := lineRef(c)
 	if c.Subject == SubjectSSHKey {
 		what = c.KeyType + " " + c.Fingerprint
 		// An unparsable line's "comment" is just its last word (a
@@ -166,6 +164,21 @@ func describe(c Change) string {
 		s += fmt.Sprintf(" flags=%v", c.Flags)
 	}
 	return printable(s) + " window=" + c.Since.Format(time.RFC3339) + ".." + c.At.Format(time.RFC3339)
+}
+
+// lineRef names a cron line by its hash ("" for no line): the whole line's
+// (LineHash), or for a record that predates it the stored, possibly
+// clipped, line's. The same 12 characters for a line under the clip.
+func lineRef(c Change) string {
+	h := c.LineHash
+	if h == "" && c.Line != "" {
+		sum := sha256.Sum256([]byte(c.Line))
+		h = hex.EncodeToString(sum[:6])
+	}
+	if h == "" {
+		return ""
+	}
+	return "line#" + h[:min(len(h), 12)]
 }
 
 // printable escapes control characters (an account writes its own key

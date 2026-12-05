@@ -139,13 +139,17 @@ Each published change is:
   `<path>|line#<hash>`, and the daemon log's text as the message. One scan
   writes at most 20 (the worst first); the rest are one `persist_more` row
   naming the accounts. An event the store did not take (the webdetector off,
-  or its store failing) is kept, up to 200, and written at the next scan.
+  or its store failing) is kept in memory, up to 200 (the oldest dropped,
+  logged once), and written at a later scan; a restart loses it (the change
+  log keeps the change).
 - a **notifier alert**, one per account per scan (kind `PERSIST/CHANGE`,
   section `persistaudit`, the worst severity of its changes; the first
   change in the reason, up to 5 as samples); at most 10 a scan, the rest as
   one alert naming the accounts. A `notify.conf` override on
   `[persistaudit]` (or `[persist]`) mutes it or sets its `min_severity`;
-  every alert is in the alert log either way (`docs/alerts.md`).
+  every alert is in the alert log either way (`docs/alerts.md`). An `@` or
+`<!` in the text (a key comment is the account's own) gets a zero-width
+space, so it cannot mention a whole Slack or Mattermost channel.
 
 The text is the daemon log's: a cron line only by its hash and a key's
 options never (both can carry a password, and alerts and the fleet travel

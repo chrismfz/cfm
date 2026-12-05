@@ -32,7 +32,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   change log only. A cron line is named by its hash and a key's options never
   appear, as in the daemon log. New node MCP tool **`persistence_audit`**
   (`account`, `flagged`, `changes_only`): with `node="all"` it asks the fleet
-  what was planted; the API takes `flagged=1` and `inventory=0` for it.
+  what was planted; the API takes `flagged=1` and `inventory=0` for it, and
+  now gives a cron change its whole line's hash (`line_hash`) and a key file
+  `root_access` when a uid 0 account logs in with it.
 - **cfm-admin Audit page** (`/cfm-admin/audit/`, Overview → Audit, admin
   only): the persistence audit in three tabs. **Changes** lists each key or
   cron line added, changed or removed, with the window it happened in and the

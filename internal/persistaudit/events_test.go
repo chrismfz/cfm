@@ -142,6 +142,58 @@ func TestUnwrittenEventsAreRetried(t *testing.T) {
 	if len(a.pending) != maxPending {
 		t.Fatalf("pending not bounded: %d", len(a.pending))
 	}
+	var logs int
+	a.logf = func(string, ...any) { logs++ }
+	a.pendWarned = false
+	for i := 0; i < 5; i++ {
+		a.publish(many[:maxEventsPerScan])
+	}
+	if logs != 1 {
+		t.Errorf("the drop was logged %d times in one outage", logs)
+	}
+}
+
+// A key comment cannot mention a whole channel through an alert.
+func TestAlertTextMentionsNobody(t *testing.T) {
+	c := Change{Action: ActionAdded, Subject: SubjectSSHKey, Account: "a", Path: "/root/.ssh/authorized_keys",
+		KeyType: "ssh-ed25519", Fingerprint: "SHA256:x", Comment: "@channel <!here>", At: time.Now(), Since: time.Now()}
+	al := alerts(selectEvents([]Change{c}, &Snapshot{SSHFiles: []KeyFile{{Path: c.Path, UID: 0}}}))
+	if len(al) != 1 || strings.Contains(al[0].Reason, "@channel") || strings.Contains(al[0].Reason, "<!here") ||
+		strings.Contains(al[0].Samples[0], "@channel") {
+		t.Fatalf("alert: %+v", al)
+	}
+}
+
+// A file a uid 0 account shares (not its first account) is root's too; a
+// cron line's key is its whole line's hash, not its clipped text's.
+func TestRootThroughASharedHomeAndWholeLineKeys(t *testing.T) {
+	snap := &Snapshot{SSHFiles: []KeyFile{{Path: "/srv/.ssh/authorized_keys", Account: "svc", UID: 999, AlsoAccounts: []string{"toor"}, RootAccess: true}}}
+	evs := selectEvents([]Change{{Action: ActionAdded, Subject: SubjectSSHKey, Account: "svc", Path: "/srv/.ssh/authorized_keys", Fingerprint: "SHA256:y", At: time.Now()}}, snap)
+	if len(evs) != 1 || evs[0].severity != levelWarning {
+		t.Fatalf("shared root file: %+v", evs)
+	}
+	// The scan: svc owns the file first, toor (uid 0) shares the home.
+	f := newFixture(t)
+	f.mkdir("srv/.ssh")
+	srv := filepath.Join(f.root, "srv")
+	f.write("passwd", "svc:x:999:999::"+srv+":/bin/sh\ntoor:x:0:0::"+srv+":/bin/sh\n", 0o644)
+	f.write("srv/.ssh/authorized_keys", "", 0o600)
+	s := f.scan()
+	if len(s.SSHFiles) != 1 || s.SSHFiles[0].Account != "svc" || !s.SSHFiles[0].RootAccess {
+		t.Fatalf("a home root shares is not marked: %+v", s.SSHFiles)
+	}
+
+	long := strings.Repeat("x", maxCronLineLen+10)
+	a1 := Change{Action: ActionAdded, Subject: SubjectCronEntry, Path: "/p", Line: clip(long+"1", maxCronLineLen), LineHash: lineHash(long + "1")}
+	a2 := Change{Action: ActionAdded, Subject: SubjectCronEntry, Path: "/p", Line: clip(long+"2", maxCronLineLen), LineHash: lineHash(long + "2")}
+	if a1.Line != a2.Line || changeKey(a1) == changeKey(a2) || describe(a1) == describe(a2) {
+		t.Errorf("two lines one key: %q %q", changeKey(a1), changeKey(a2))
+	}
+	short := Change{Line: "* * * * * true", LineHash: lineHash("* * * * * true")}
+	old := Change{Line: "* * * * * true"}
+	if lineRef(short) != lineRef(old) {
+		t.Errorf("a record from before line_hash names the line differently: %q %q", lineRef(short), lineRef(old))
+	}
 }
 
 func TestOneScanIsBounded(t *testing.T) {
@@ -252,6 +304,31 @@ func TestFlagLevelsAreEveryWrittenFlag(t *testing.T) {
 	for f := range flagLevels {
 		if !written[f] {
 			t.Errorf("flagLevels lists %q, the scan never writes it", f)
+		}
+	}
+	// The file flags: what a file's Flags get (kf./cf.Flags, keys.go's
+	// fileFlags builder), and nothing else.
+	fileWrites := regexp.MustCompile(`(kf|cf)\.Flags = |fl = append\(fl, `)
+	got := map[string]bool{}
+	for _, name := range []string{"keys.go", "cron.go"} {
+		b, _ := os.ReadFile(name)
+		for _, ln := range strings.Split(string(b), "\n") {
+			if !fileWrites.MatchString(ln) || (name == "cron.go" && strings.Contains(ln, "fl = append(fl, ")) {
+				continue
+			}
+			for _, m := range word.FindAllStringSubmatch(ln, -1) {
+				got[m[1]] = true
+			}
+		}
+	}
+	for f := range got {
+		if !fileFlagSet[f] {
+			t.Errorf("%q is written on a file, fileFlagSet does not list it", f)
+		}
+	}
+	for f := range fileFlagSet {
+		if !got[f] {
+			t.Errorf("fileFlagSet lists %q, no file gets it", f)
 		}
 	}
 }
