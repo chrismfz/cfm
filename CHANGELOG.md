@@ -32,6 +32,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `cfm webtop` shows it as `a` in SIG and `anomaly=…` in SIGNALS. The tells
   at an automatic arm are kept with the arm's history, so why a site was
   challenged stays readable afterwards. `docs/vhost-auto-arm.md` §8.5.
+- **`GET /api/v1/audit/persistence?cron=0` leaves the crontabs out.** The
+  keys and the change log stay and the summary still counts the cron files;
+  it is for cfm-web's hourly SSH key index, so no cron line (a
+  `mysqldump -p…` can carry a password) leaves the node for it. The response
+  says `cron_omitted`.
 - **`signal=vhost_features` in `cfm.abuse_shadow.log`** (shadow, under
   `ABUSE_SHADOW`; decides nothing): every 5 minutes, the numbers of each vhost
   with 20+ addresses (the 60 busiest), for the offline replay that decides
@@ -62,6 +67,25 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   re-arm backoff no longer doubles `would_hold` after an arm that people
   solved (`backoff=skip_humans` on `auto_on_ctx`). The arm outcome keeps the
   reading under `shadow` (withheld from scoped callers). `docs/vhost-auto-arm.md`.
+- **WAF rule 10039 (Magento SessionReaper) costs ~20× less on an upload
+  to Magento's address upload route**: its object-marker check found each
+  marker with a plain search instead of five pattern scans per part (~1 ms
+  for a 30 KB image, now ~0.05 ms). It matches exactly as before.
+
+### Security
+- **A `?wc-ajax=` query argument no longer puts a POST body in the WAF's
+  burn-in on a path the edge always reads** (`/upload`, `/administrator/`,
+  `.php`, …). Anyone can append it to any URL, and a chunked or large body
+  to most of those paths, read and enforced without it, was only logged,
+  with no block but the few rules listed for the burn-in. WooCommerce's own
+  `/?wc-ajax=` calls keep the burn-in as before on a path off that list.
+- **WAF rule 329 (PHP object injection) no longer skips a request with a
+  `wordpress_logged_in_` cookie.** Any client can send that cookie and the
+  edge cannot check it, so it was a free bypass of an armed block rule, and
+  a non-WordPress app (Magento) ignores it. Such a request is now scanned and
+  recorded logonly, its reason tagged `:WP_LOGGED_IN`, whatever the rule's
+  mode: nothing new is blocked yet, and the hits show what logged-in
+  WordPress traffic sends before anything is enforced on it.
 
 ## 2026.12.05
 
