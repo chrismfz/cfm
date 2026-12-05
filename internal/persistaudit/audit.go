@@ -115,6 +115,7 @@ func (a *auditor) scanAndDiff() []event {
 	}
 	ch, merged := Diff(a.snap, snap)
 	a.snap = merged
+	evs := selectEvents(ch, merged) // marks each change's Severity
 	for _, c := range ch {
 		a.logf("[persistaudit] %s", describe(c))
 	}
@@ -122,7 +123,7 @@ func (a *auditor) scanAndDiff() []event {
 		a.changes = trimChanges(append(a.changes, ch...), maxChanges)
 	}
 	a.save(ch)
-	return selectEvents(ch, merged)
+	return evs
 }
 
 func (a *auditor) save(ch []Change) {
@@ -135,6 +136,11 @@ func (a *auditor) save(ch []Change) {
 		}
 	}
 }
+
+// Describe is a change's one line as the daemon log, the history event and
+// the alert write it: a cron line by its hash, a key's options never,
+// control characters escaped. whats_wrong names a change with it.
+func Describe(c Change) string { return describe(c) }
 
 // describe is a change's one log line. A cron line is never logged (it can
 // carry a password, and logs travel: cfm_log_tail); its hash names it, and

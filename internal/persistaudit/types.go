@@ -146,4 +146,8 @@ type Change struct {
 	LineHash string   `json:"line_hash,omitempty"`
 	Detail   string   `json:"detail,omitempty"`
 	Flags    []string `json:"flags,omitempty"`
+	// Severity is what the change was published as (critical, warning; ""
+	// for not published: unflagged, info flags only, or a removal). Empty
+	// on records from before it was kept.
+	Severity string `json:"severity,omitempty"`
 }

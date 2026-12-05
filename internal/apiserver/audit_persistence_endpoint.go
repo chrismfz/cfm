@@ -196,7 +196,7 @@ func handleAuditPersistence(w http.ResponseWriter, r *http.Request) {
 		if acct != "" && c.Account != acct && !ownPaths[c.Path] {
 			continue
 		}
-		if flagged && len(c.Flags) == 0 {
+		if flagged && len(c.Flags) == 0 && c.Severity == "" {
 			continue
 		}
 		resp.Summary.Changes++

@@ -20,6 +20,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **The persistence audit reaches `whats_wrong` and `account_forensics`.**
+  `whats_wrong` names an SSH key or cron line planted or changed with a flag
+  (or a key added for root) in the last 24 h, one finding per account, and
+  an audit that is failing, stuck or partial, so an empty change list from an
+  audit that does not run never reads as "nothing planted". `account_forensics`
+  now lists the account's SSH keys (a shared home's included) and its key and
+  cron changes in the window, with findings for a flagged key, a published
+  change, and any key or cron line added in the window. A change in the API
+  carries the `severity` it was published as.
+
 ### Security
 - **WAF rule 10038: Magento "CosmicSting" (CVE-2024-34102), logonly.** The
   unauthenticated XXE through the web API's nested deserialization (Magento

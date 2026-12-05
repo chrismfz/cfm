@@ -34,6 +34,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"cfm/internal/persistaudit"
 )
 
 // SchemaVersion is the report's wire version.
@@ -93,6 +95,9 @@ type Scanner struct {
 	ChecksumBudget time.Duration
 	// Now is the clock (default time.Now).
 	Now func() time.Time
+	// Persistence reads the daemon's persistence audit (the endpoint sets
+	// persistaudit.Current); nil leaves the report's persistence out.
+	Persistence func() persistaudit.View
 }
 
 // Options is one scan request.
@@ -123,9 +128,12 @@ type Report struct {
 	SymlinksOut []Symlink `json:"symlinks_out_of_home"`
 	// IOCHits are incident file names found outside any WordPress install
 	// (an install's own hits are on the install).
-	IOCHits   []IOCHit `json:"ioc_hits_outside_installs"`
-	Crontab   *Crontab `json:"crontab"`
-	Truncated bool     `json:"truncated"`
+	IOCHits []IOCHit `json:"ioc_hits_outside_installs"`
+	Crontab *Crontab `json:"crontab"`
+	// Persistence is the account in the persistence audit: its SSH keys
+	// and the key / cron changes of the window (null when not wired).
+	Persistence *Persistence `json:"persistence"`
+	Truncated   bool         `json:"truncated"`
 	// TruncatedReason says which bound cut the walk short.
 	TruncatedReason string   `json:"truncated_reason,omitempty"`
 	EntriesVisited  int      `json:"entries_visited"`
@@ -311,12 +319,14 @@ func (s *Scanner) Scan(ctx context.Context, opt Options) (*Report, error) {
 		w.scanInstall(in)
 	}
 	rep.Crontab = s.readCrontab(name, rep)
+	rep.Persistence = s.readPersistence(name, home, rep)
 
 	if len(rep.Installs) > 0 {
 		s.scanDatabases(ctx, rep)
 	}
 
 	addFileFindings(rep)
+	addPersistenceFindings(rep)
 	sortFindings(rep.Findings)
 	rep.EntriesVisited = w.n
 	if rep.Truncated {

@@ -181,7 +181,19 @@ the files out while the summary still counts them) is the same data as JSON
 (`schema_version` `audit.persistence.v1`). The node MCP tool
 **`persistence_audit`** reads it (`account`, `flagged`, `changes_only`,
 `changes`); `flagged=true, changes_only=true` with `node="all"` asks the
-fleet what was planted. Each change is
+fleet what was planted. Each change carries `severity`: what it was
+published as (`critical`, `warning`; empty for not published), and
+`flagged=1` keeps those too (a key added for root carries no flag).
+
+**`whats_wrong`** names a published change of the last 24 h, one finding
+per account (five accounts, then one for the rest; the worst change,
+named as the log names it), and an audit that is failing (`last_error`),
+stuck (no scan for three intervals) or partial (a home missing, a directory
+not listed, sshd's setting not read): an empty change list from an audit
+that does not run is not "nothing planted". An audit switched off is
+`unavailable` in its `sources`, not a finding.
+**`account_forensics`** carries the account's keys and its changes in the
+window (`docs/account-forensics.md`). Each change is
 also one line in the daemon log (`[persistaudit] ssh_key added account=…
 path=… window=…`); a cron line is named there by a hash only (`line#…`) and
 a key's options are never written out: either can carry a password, and logs
