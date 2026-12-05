@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.05
+
 ### Security
 - **WAF rule 10038: Magento "CosmicSting" (CVE-2024-34102), logonly.** The
   unauthenticated XXE through the web API's nested deserialization (Magento
@@ -89,8 +93,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `$(curl …)` or `| env bash`, and a fetched file then run. The list is now
   one, shared with the persistence audit.
 _Nothing yet._
-
-## 2026.12.05
 
 ### Added
 - **The edge reads the client's real JA4, in shadow.** A
