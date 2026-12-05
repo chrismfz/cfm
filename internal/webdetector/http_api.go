@@ -278,6 +278,7 @@ func (e *Engine) handleTopShort(w http.ResponseWriter, r *http.Request) {
 		rows = rows[:limit]
 	}
 	rows = decorateDCFracShort(decorateCostShort(decorateFacetShort(decorateShadowShort(decorateSolverFarmShort(rows)))))
+	rows = decorateAnomalyShort(r, rows)
 
 	resp := topShortResponse{
 		WindowSec:      e.cfg.Window.Seconds(),
@@ -344,7 +345,8 @@ func (e *Engine) suspiciousRows(r *http.Request, limit int, minScore float64) []
 	if limit > 0 && len(rows) > limit {
 		rows = rows[:limit]
 	}
-	return decorateDCFracSuspicious(decorateCostSuspicious(decorateFacetSuspicious(decorateShadowSuspicious(decorateSolverFarmSuspicious(rows)))))
+	rows = decorateDCFracSuspicious(decorateCostSuspicious(decorateFacetSuspicious(decorateShadowSuspicious(decorateSolverFarmSuspicious(rows)))))
+	return decorateAnomalySuspicious(r, rows)
 }
 
 // limitUnlessFiltered is limit, or 0 (no limit) when a vhost filter will

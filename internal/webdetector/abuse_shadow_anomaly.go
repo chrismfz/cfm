@@ -1,0 +1,181 @@
+package webdetector
+
+import (
+	"net/http"
+	"sync"
+	"time"
+)
+
+// The anomaly badge (P6 V0, docs/vhost-auto-arm.md §8.5): the tells that
+// fired on a vhost's crowd at its last vhost_features reading, against
+// fixed bars, held anomalyMarkTTL. Like the farm / facet / cost / dc marks
+// it is an external verdict stamped onto the API rows for the operator to
+// see and act on by hand; it is never an input to a score and never arms
+// anything. Admin surfaces only: the tells are the detection's own readings
+// (operator policy), so a scoped (cPanel) read never carries them.
+//
+// V1 (after the offline replay) reads the same tells against the vhost's own
+// normal instead of these bars; the names stay.
+
+// The tells. Behaviour: what the crowd does; concentration: one UA / one
+// network / one datacenter ASN; audience: where it comes from.
+const (
+	tellOneshot  = "oneshot"   // behaviour
+	tellNoasset  = "noasset"   // behaviour
+	tellRefNone  = "ref_none"  // behaviour
+	tellUATop    = "ua_top"    // concentration
+	tellNetTop   = "net_top"   // concentration
+	tellDCASN    = "dc_asn"    // concentration
+	tellCCSpread = "cc_spread" // audience
+	tellBots     = "bots"      // the crowd is self-declared bots (shown instead of the badge)
+)
+
+// V0 bars (provisional; the replay re-reads them). The behaviour and
+// concentration bars are vhostContra's, so the badge and the P1 rule read
+// one crowd the same way.
+const (
+	anomalyRefNoneMinN    = 50
+	anomalyRefNoneMaxPct  = 10
+	anomalyCCSpreadMinN   = 30 // clients with a known country
+	anomalyCCSpreadMinCC  = 8
+	anomalyCCSpreadMaxTop = 50
+	anomalyBotsMinIPs     = 20
+	anomalyBotsMinPct     = 50
+	anomalyMarkTTL        = 10 * time.Minute
+	anomalyMarkMaxHosts   = 5000
+)
+
+// anomalyTells reads a vhost_features rendering and returns the badge's
+// tells: two or more, one of them a behaviour tell (a single reading never
+// makes the badge), or just "bots" when the crowd is mostly self-declared
+// bots, or nil.
+func anomalyTells(r vpReadings) []string {
+	if !r.ok {
+		return nil
+	}
+	if r.ips >= anomalyBotsMinIPs && r.botIPs*100 >= anomalyBotsMinPct*r.ips {
+		return []string{tellBots}
+	}
+	var beh, other []string
+	// The asset tells need the vhost to serve its own assets (behind a CDN
+	// everyone reads "no asset"), as in vhostContra.
+	if r.staticPct >= contraMinStaticPct {
+		if r.oneshotN >= contraOneshotMinN && r.oneshotPct >= contraOneshotMinPct {
+			beh = append(beh, tellOneshot)
+		}
+		if r.noassetN >= contraNoassetMinN && r.noassetPct >= contraNoassetMinPct {
+			beh = append(beh, tellNoasset)
+		}
+	}
+	if r.refIntN >= anomalyRefNoneMinN && r.refIntPct >= 0 && r.refIntPct <= anomalyRefNoneMaxPct {
+		beh = append(beh, tellRefNone)
+	}
+	if r.uaTopPct >= contraUATopMinPct {
+		other = append(other, tellUATop)
+	}
+	if r.netTopPct >= contraNetTopMinPct {
+		other = append(other, tellNetTop)
+	}
+	if r.asnTopPct >= contraDCASNTopMinPct && r.dcAllPct >= contraDCAllMinPct {
+		other = append(other, tellDCASN)
+	}
+	if r.geoCCKnown >= anomalyCCSpreadMinN && r.ccN >= anomalyCCSpreadMinCC &&
+		r.ccTopN*100 <= anomalyCCSpreadMaxTop*r.geoCCKnown {
+		other = append(other, tellCCSpread)
+	}
+	if len(beh) == 0 || len(beh)+len(other) < 2 {
+		return nil
+	}
+	return append(beh, other...)
+}
+
+type anomalyMark struct {
+	tells []string
+	until time.Time
+}
+
+type anomalyMarkStore struct {
+	mu sync.Mutex
+	m  map[string]anomalyMark
+}
+
+var anomalyMarks = &anomalyMarkStore{m: map[string]anomalyMark{}}
+
+// set records host's tells (nil clears the host's mark).
+func (s *anomalyMarkStore) set(host string, tells []string, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(tells) == 0 {
+		delete(s.m, host)
+		return
+	}
+	if _, ok := s.m[host]; !ok && len(s.m) >= anomalyMarkMaxHosts {
+		for h, x := range s.m { // drop expired marks to make room
+			if !now.Before(x.until) {
+				delete(s.m, h)
+			}
+		}
+		if len(s.m) >= anomalyMarkMaxHosts {
+			return
+		}
+	}
+	s.m[host] = anomalyMark{tells: append([]string(nil), tells...), until: now.Add(anomalyMarkTTL)}
+}
+
+func (s *anomalyMarkStore) get(host string, now time.Time) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	x, ok := s.m[host]
+	if !ok || !now.Before(x.until) {
+		return nil
+	}
+	return append([]string(nil), x.tells...)
+}
+
+// keepOnly drops the marks of hosts the last run did not render: their
+// reading is gone, and a badge must not outlive the crowd that made it.
+func (s *anomalyMarkStore) keepOnly(hosts map[string]struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for h := range s.m {
+		if _, ok := hosts[h]; !ok {
+			delete(s.m, h)
+		}
+	}
+}
+
+func (s *anomalyMarkStore) reset() {
+	s.mu.Lock()
+	s.m = map[string]anomalyMark{}
+	s.mu.Unlock()
+}
+
+// AnomalyTells is the vhost's live anomaly badge (nil when none / expired).
+func AnomalyTells(host string) []string { return anomalyMarks.get(host, time.Now()) }
+
+// ResetAnomalyMarks drops every mark. The detectors manager calls it on
+// teardown, like the other shadow marks, so a reload that turns
+// ABUSE_SHADOW off leaves no stale badge.
+func ResetAnomalyMarks() { anomalyMarks.reset() }
+
+// decorateAnomalyShort / decorateAnomalySuspicious stamp the badge onto the
+// rows for an ADMIN caller only (a scoped caller's rows never carry it).
+func decorateAnomalyShort(r *http.Request, rows []ShortRow) []ShortRow {
+	if !IsAdminRequest(r) {
+		return rows
+	}
+	for i := range rows {
+		rows[i].AnomalyTells = AnomalyTells(rows[i].Host)
+	}
+	return rows
+}
+
+func decorateAnomalySuspicious(r *http.Request, rows []SuspiciousRow) []SuspiciousRow {
+	if !IsAdminRequest(r) {
+		return rows
+	}
+	for i := range rows {
+		rows[i].AnomalyTells = AnomalyTells(rows[i].Host)
+	}
+	return rows
+}

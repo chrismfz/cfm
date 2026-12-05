@@ -101,9 +101,14 @@ func (e *Engine) emitAbuseShadowVhostFeatures(now time.Time) {
 	}
 	// One host at a time, as vhost_profile: its window is summed, rendered
 	// and dropped before the next.
+	rendered := make(map[string]struct{}, len(rows))
+	defer anomalyMarks.keepOnly(rendered)
 	for _, row := range rows {
+		rendered[row.Host] = struct{}{}
 		fields, r := e.vhostProfileShortRender(e.vhostProfileShort(row.Host), "-")
-		vhostFeaturesLog(e.vhostFeaturesHead(row, now) + fields + vhostFeaturesTail(r))
+		tells := anomalyTells(r)
+		anomalyMarks.set(row.Host, tells, now) // the anomaly badge (abuse_shadow_anomaly.go)
+		vhostFeaturesLog(e.vhostFeaturesHead(row, now) + fields + vhostFeaturesTail(r) + " anomaly=" + anomalyField(tells))
 	}
 }
 
@@ -148,6 +153,15 @@ func vhostFeaturesTail(r vpReadings) string {
 		asnN = strconv.Itoa(r.asnN)
 	}
 	return " ref_int=" + refInt + " cc_n=" + ccN + " asn_n=" + asnN + " cc_top=" + ccTop
+}
+
+// anomalyField renders the badge's tells for a key=value line: joined by
+// "+", "-" when none.
+func anomalyField(tells []string) string {
+	if len(tells) == 0 {
+		return "-"
+	}
+	return strings.Join(tells, "+")
 }
 
 // refSameSite reports whether a Referer names the request's own site: the

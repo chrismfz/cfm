@@ -99,7 +99,7 @@ func TestVhostFeaturesEmit(t *testing.T) {
 	if !strings.HasPrefix(lines[0], "[abuse-shadow] signal=vhost_features host=big.gr chal=none uniq=300 ") {
 		t.Fatalf("busiest first: %s", lines[0])
 	}
-	if !strings.HasSuffix(lines[0], " contra=- ref_int=- cc_n=- asn_n=- cc_top=-") {
+	if !strings.HasSuffix(lines[0], " contra=- ref_int=- cc_n=- asn_n=- cc_top=- anomaly=-") {
 		t.Fatalf("fields: %s", lines[0])
 	}
 	for _, l := range lines {

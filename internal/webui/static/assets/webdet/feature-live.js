@@ -175,6 +175,8 @@ export const liveMixin = {
           cost_pressure: existing.cost_pressure || row.cost_pressure || 0,
           // …and the verified-gated datacenter fraction.
           dc_fraction: existing.dc_fraction || row.dc_fraction || 0,
+          // …and the anomaly badge's tells (admin rows only).
+          anomaly_tells: (existing.anomaly_tells && existing.anomaly_tells.length) ? existing.anomaly_tells : (row.anomaly_tells || []),
           fromSuspicious: Boolean(existing.fromSuspicious),
           fromChallenge: true,
           source: existing.fromSuspicious ? "both" : "challenged",

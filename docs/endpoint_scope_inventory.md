@@ -177,7 +177,13 @@ is what the handler adds on top. Handler files are under `internal/webdetector/`
   `http_api.go:246`; `validateScopedVhostQuery` on `?vhosts=` + `parseVhostFilter`).
   `/api/v1/webdet/suspicious` (`handleSuspicious`, `http_api.go:308`; `?limit=` 1..500, default 50, since 2026-11-24) and
   `/api/v1/webdet/long-top` (`handleLongTop`, `http_api.go:352`) share
-  `suspiciousRows` (`:326`). Since 2026-11-18 the vhost filter (a scoped
+  `suspiciousRows` (`:326`). Since 2026-12-05 the rows of `top-short` and
+  `suspiciousRows` carry `anomaly_tells` (the anomaly badge, P6 V0,
+  `abuse_shadow_anomaly.go`) for ADMIN callers only (`decorateAnomalyShort` /
+  `decorateAnomalySuspicious` check `IsAdminRequest`): the tells are the
+  detection's own readings, operator policy like the arm ledger's `shadow`.
+  `/api/v1/challenge/vhosts` (admin-only) carries it too, and
+  `/api/v1/challenge/vhost` (scoped or admin) only for an admin caller. Since 2026-11-18 the vhost filter (a scoped
   caller's scope, or an admin's `?vhosts=`) is applied BEFORE the limit
   (`limitUnlessFiltered`): the caller gets up to `limit` of its own rows, and
   the row count says nothing about where its hosts rank among other tenants'.

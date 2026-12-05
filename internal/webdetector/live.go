@@ -785,6 +785,7 @@ type challLite struct {
 	dc      int // dc_fraction (%)
 	shadow  int // shadow_outliers
 	farm    bool
+	anomaly []string // the anomaly badge's tells (admin rows only)
 	// lockdown: the manual arm is in LOCKDOWN until then (zero = none).
 	lockdown time.Time
 }
@@ -792,10 +793,10 @@ type challLite struct {
 // sigLetters renders a compact fixed-slot facet/cost/dc/shadow presence cell for
 // the top panel's SIG column: each slot is the signal's letter when active, else
 // '·', so the column scans vertically (a signal is always in the same position).
-func sigLetters(facet, cost, dc, shadow int) string {
+func sigLetters(facet, cost, dc, shadow int, anomaly bool) string {
 	// []rune, not []byte: '·' (U+00B7) is 2 bytes in UTF-8, so byte-indexing would
 	// corrupt the cell — write runes by position instead.
-	r := []rune("····")
+	r := []rune("·····")
 	if facet > 0 {
 		r[0] = 'f'
 	}
@@ -808,14 +809,20 @@ func sigLetters(facet, cost, dc, shadow int) string {
 	if shadow > 0 {
 		r[3] = 's'
 	}
+	if anomaly {
+		r[4] = 'a' // the anomaly badge (abuse_shadow_anomaly.go)
+	}
 	return string(r)
 }
 
 // sigTokens returns the shadow-signal reason tokens for the bottom attention
 // panel's REASONS column (farm + the three new signals + the rate-outlier count),
 // appended after the score reasons. Empty slice when nothing is active.
-func sigTokens(facet, cost, dc, shadow int, farm bool) []string {
+func sigTokens(facet, cost, dc, shadow int, farm bool, anomaly []string) []string {
 	var t []string
+	if len(anomaly) > 0 {
+		t = append(t, "anomaly="+strings.Join(anomaly, "+"))
+	}
 	if farm {
 		t = append(t, "farm")
 	}
@@ -941,6 +948,7 @@ func RunLiveTop(baseURL string, limit int) error {
 			DCFraction       int        `json:"dc_fraction"`
 			ShadowOutliers   int        `json:"shadow_outliers"`
 			SolverFarm       bool       `json:"solver_farm"`
+			AnomalyTells     []string   `json:"anomaly_tells"`
 			LockdownUntil    *time.Time `json:"lockdown_until"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&vhs); err != nil {
@@ -955,6 +963,7 @@ func RunLiveTop(baseURL string, limit int) error {
 				host: v.Host, mode: v.Mode, score: v.Score, rps: v.RPS, uniq: v.UniqIP,
 				reasons: v.Reasons, facet: v.QueryCardinality, cost: v.CostPressure,
 				dc: v.DCFraction, shadow: v.ShadowOutliers, farm: v.SolverFarm,
+				anomaly: v.AnomalyTells,
 			}
 			if v.LockdownUntil != nil {
 				cl := m[strings.ToLower(v.Host)]
@@ -1143,7 +1152,8 @@ func RunLiveTop(baseURL string, limit int) error {
 			// f=facet(query_cardinality) c=cost(5xx) d=dc(datacenter frac)
 			// s=shadow(rate-outlier). The exact numbers are in the bottom
 			// Suspicious+Challenged panel, `cfm webtop challenge`, and cfm-admin.
-			sigCell := " " + sigLetters(row.QueryCardinality, row.CostPressure, row.DCFraction, row.ShadowOutliers) + " "
+			// a=the anomaly badge, in the cell's last column (the width stays 6).
+			sigCell := " " + sigLetters(row.QueryCardinality, row.CostPressure, row.DCFraction, row.ShadowOutliers, len(row.AnomalyTells) > 0)
 
 			tableRows = append(tableRows, []string{
 				host,
@@ -1212,6 +1222,7 @@ func RunLiveTop(baseURL string, limit int) error {
 			reasons                 []string
 			facet, cost, dc, shadow int
 			farm                    bool
+			anomaly                 []string
 		}
 		seen := make(map[string]bool, len(suspicious))
 		list := make([]attn, 0, len(suspicious)+len(challenged))
@@ -1223,6 +1234,7 @@ func RunLiveTop(baseURL string, limit int) error {
 				errPct: s.ErrRatio * 100, botPct: s.BotRatio * 100, hasEB: true,
 				uniq: s.UniqueIPs, reasons: s.Reasons, facet: s.QueryCardinality,
 				cost: s.CostPressure, dc: s.DCFraction, shadow: s.ShadowOutliers, farm: s.SolverFarm,
+				anomaly: s.AnomalyTells,
 			})
 		}
 		for lc, c := range challenged {
@@ -1232,7 +1244,7 @@ func RunLiveTop(baseURL string, limit int) error {
 			list = append(list, attn{
 				host: c.host, chal: c.mode, score: c.score, hasEB: false,
 				uniq: c.uniq, reasons: c.reasons, facet: c.facet, cost: c.cost,
-				dc: c.dc, shadow: c.shadow, farm: c.farm,
+				dc: c.dc, shadow: c.shadow, farm: c.farm, anomaly: c.anomaly,
 			})
 		}
 		sort.SliceStable(list, func(i, j int) bool { return list[i].score > list[j].score })
@@ -1264,7 +1276,7 @@ func RunLiveTop(baseURL string, limit int) error {
 			// Shadow signals as words in their own column — the top panel shows the
 			// compact f/c/d/s letters, here they read out in full (all ASCII, so byte
 			// truncation is safe). REASONS carries only the score reasons now.
-			sig := strings.Join(sigTokens(a.facet, a.cost, a.dc, a.shadow, a.farm), " ")
+			sig := strings.Join(sigTokens(a.facet, a.cost, a.dc, a.shadow, a.farm, a.anomaly), " ")
 			if sig == "" {
 				sig = "-"
 			}
@@ -1376,7 +1388,7 @@ func RunLiveTop(baseURL string, limit int) error {
 			blockLine = "  │  " + lastBlockMsg
 		}
 
-		legend := "[cyan]=selected  [yellow]=warn/challenged  [red]=high-risk  SUP: !=suspect !!=strong F=farm  SIG: f=facet c=cost d=dc s=shadow"
+		legend := "[cyan]=selected  [yellow]=warn/challenged  [red]=high-risk  SUP: !=suspect !!=strong F=farm  SIG: f=facet c=cost d=dc s=shadow a=anomaly"
 		statusBar.Text = fmt.Sprintf(
 			" [↑↓] vhosts  [Enter] drill  [%s]  [s] sort(%s)  [x] bottom(%s)  │  %s%s  [q] quit\n %s",
 			chalHint, sortKey, bottomMode, ipHint, blockLine, legend,

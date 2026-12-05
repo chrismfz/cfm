@@ -394,7 +394,8 @@ alone).
      `firewall.CountKey`), and the top country's share of them (live MaxMind
      reads, no DNS; `-` without the databases). These are per CLIENT, while
      `asn_top` / `dc_all` are shares of REQUESTS: the replay must not read the
-     two bases as one.
+     two bases as one;
+   - `anomaly=<tells|->` (since the badge, §8.5): the V0 badge's tells.
 
    Not in the first line, each its own change: `returning` (it needs a
    sketch saved across restarts, or the fleet's restarts would read every
@@ -410,18 +411,71 @@ alone).
    `would_lift=normal` next to the ledger, read for 1–2 weeks.
 4. **Arm**: the operator decides from that read, vhost class by vhost class.
 
-### 8.5 Seeing it (later, after the replay)
+### 8.5 Seeing it: the `anomaly` badge (V0 built 2026-12-05)
 
-What each vhost "expects" should be visible to the operator, per vhost and
-for the server as a whole:
+**Why now, before the replay:** the operator should see what the readings
+say while they are collected, not only from logs, and can act on it by hand
+the moment it shows. A person deciding from named tells is the doctrine's
+own path ("operator-armed"); nothing here acts by itself.
 
-- `cfm webtop`: a vhost view with its baseline next to the live window
-  (top features, `anom`).
-- cfm-admin, web live traffic: the same per vhost; and a tab on the Traffic
-  page with the baseline (country / ASN mix, the feature histograms) and the
-  node-wide picture.
-- These are admin surfaces: the baseline and the score are operator policy
-  and stay out of scoped (cPanel) reads, like the ledger's `shadow`.
+**What it is:** a badge like `farm`, `facet`, `cost` and `dc`, named
+`anomaly`, carrying the tells that fired on the vhost's crowd, for example
+`anomaly: oneshot · cc_spread · ref_none`.
+- **V0 (now):** the tells against fixed bars (the table below), from the
+  `vhost_features` readings, every 5 minutes, held for 10.
+- **V1 (after the replay):** the same badge against the vhost's own normal
+  (HBOS over its baseline): `anomaly 7.4: oneshot · cc_shift`, the score and
+  the features that drove it. The tells keep their names, so the screens
+  do not change.
+
+**When it shows:** two tells or more, one of them a behaviour tell (the
+`contra` rule's doctrine, wider): a single reading never makes the badge.
+A crowd of self-declared bots shows `bots` instead. The badge is read by the
+`vhost_features` run, so it needs `ABUSE_SHADOW` on (with it off, no pill is
+not "no anomaly"), and it covers that run's vhosts (20+ addresses, the 60
+busiest): a vhost that leaves the run loses its badge at the next run.
+
+| Tell | Kind | Fires when (V0 bars) | What an operator can do by hand |
+|---|---|---|---|
+| `oneshot` | behaviour | ≥ 60 % of 50+ clients sent one page, no asset | a manual vhost challenge (v2) |
+| `noasset` | behaviour | ≥ 70 % of 20+ clients with 3+ pages fetched no asset | a manual vhost challenge (v2) |
+| `ref_none` | behaviour | ≤ 10 % of 50+ referred page requests came from the site itself | a manual vhost challenge (v2) |
+| `ua_top` | concentration | one UA string ≥ 40 % of the requests | a traffic rule on that UA (challenge) |
+| `net_top` | concentration | one /24 (/48) ≥ 25 % of the requests | a traffic rule or a block on that subnet |
+| `dc_asn` | concentration | one ASN ≥ 50 % and datacenter ≥ 50 % | an ASN challenge policy (cfm-web, challenge tiers only) |
+| `cc_spread` | audience | 8+ countries and the top one ≤ 50 % of 30+ clients | a manual vhost challenge (v2); a spread crowd is not one country |
+| `bots` | crowd | ≥ 50 % of the addresses sent a bot UA (shown instead of `anomaly`) | usually nothing: a vhost challenge would mostly hit crawlers |
+
+A country is never a `deny`: the country / ASN policies stay challenge tiers
+only (doctrine). The bars are V0's and provisional; the replay re-reads them.
+
+**Where it shows (one source, every surface):**
+- **API:** the badge rides on the rows the existing views already read
+  (`top-short`, the suspicious / challenged list, the vhost status), as
+  `anomaly_tells` (a list) next to `solver_farm`, `query_cardinality`,
+  `cost_pressure`, `dc_fraction`, decorated in the handlers like them
+  (`decorate…`): an external verdict, never an input to the score.
+- **cfm-admin:** a pill in the WebTop and Suspicious tables, beside the
+  Challenge / Manual buttons, whose tooltip names each tell, its reading and
+  the by-hand action above. On the vhost's own page (`vhost-profile`): a
+  "who is coming now" section with every reading and the vhost's last arms
+  from the ledger (trigger, duration, challenged, solve share, `humans` /
+  `aud`).
+- **`cfm webtop`:** a token in the REASONS column (`anomaly=oneshot+cc_spread`)
+  and a letter in the SIG column.
+- **Built in V0:** the API field, the cfm-admin pills (WebTop and
+  Suspicious tables, with the legend), the `cfm webtop` letter and token, the
+  `anomaly=` field on `vhost_features`, and the tells at the arm in the
+  ledger's context (`auto_on_ctx`, and the outcome row's `on_ctx`), so the
+  reason an arm's crowd looked wrong stays readable after the arm is gone.
+- **Next:** the vhost page section ("who is coming now", with the numbers
+  behind each tell and the vhost's last arms), then the "Crowds" tab on the
+  Traffic page (every vhost's readings and the node-wide picture), and the
+  V1 baseline next to the live window.
+
+**Scope:** admin surfaces only. The tells are the detection's own readings
+and operator policy, like the ledger's `shadow`: scoped (cPanel) reads never
+carry `anomaly_tells`.
 
 ### 8.6 Limits known now
 

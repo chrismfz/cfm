@@ -93,6 +93,11 @@ type SuspiciousRow struct {
 	// verdict). See abuse_shadow_facet_marks.go.
 	QueryCardinality int `json:"query_cardinality"`
 
+	// AnomalyTells is the live anomaly badge (abuse_shadow_anomaly.go, P6 V0):
+	// stamped for ADMIN callers only (decorateAnomaly*), never an input to
+	// Score. Empty when none.
+	AnomalyTells []string `json:"anomaly_tells,omitempty"`
+
 	// CostPressure is the live abuse_shadow 5xx percent for this vhost (Signal G).
 	// Stamped by the API handlers, not the scorer (external verdict). See
 	// abuse_shadow_cost_marks.go.
