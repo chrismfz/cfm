@@ -98,6 +98,7 @@ do
   local seen = full:sub(1, 32768)  -- what the edge hands the WAF
   fires(req(UP, seen, { clen = #full }), "OVERSIZE", "padded session file, cut at 32 KB")
   fires(req(UP, multipart("pic.png", "x"), { clen = 900000 }), "OVERSIZE", "declared longer than read")
+  fires(req(UP, "", { clen = 900000 }), "OVERSIZE", "a body the edge could not read")
   -- rule 329 alone does not see the padded object
   waf.set_rule("rule_cve_magento_sessionreaper", "disabled")
   waf.set_rule("rule_php_object_injection", "block")
@@ -162,6 +163,8 @@ clean(req("/some/module/upload", multipart("a.txt", IOC, "file")), "object alone
 clean(req(UP, "custom_attributes=sess_x", { ct = "application/x-www-form-urlencoded" }), "not multipart")
 clean(req(UP, multipart("sess_x", "x"), { method = "GET" }), "GET")
 clean(req(UP, multipart("sess_x", "x"), { unread = true }), "body unread")
+clean(req(UP, "", { clen = 0 }), "an empty upload")
+clean(req("/x/upload", "", { clen = 900000 }), "unreadable body elsewhere")
 
 -- ── Burn-in: the first pass defers the body, the second reads it ───────────
 do

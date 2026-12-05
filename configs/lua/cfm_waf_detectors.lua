@@ -6554,7 +6554,7 @@ end
 --   OVERSIZE        a multipart body on the upload route the edge did not
 --                   hold whole (past waf_body_max_len, or declared longer):
 --                   PHP's session decoder takes any padding before the key
---                   (`<32 KB of A>_|O:…` decodes, PHP 8.3.6), which hides the
+--                   (`<40 KB of A>_|O:…` decodes, PHP 8.3.6), which hides the
 --                   object from rule 329's 32 KB scan.
 --   OTHER_ROUTE     anywhere else: a file part named `sess_…` that holds a
 --                   PHP object (both, so a route we do not know is covered
@@ -6576,9 +6576,9 @@ do
   end
   _M.sessionreaper_route = sessionreaper_route
 
-  -- Rule 329's object marker, plus a `+` in the length: verified rejected
-  -- by PHP 8.3.6, not checked on the PHP 7.x the EOL 2.3 shops run, so
-  -- this rule takes it too (`o:+31:"`).
+  -- Rule 329's object marker, plus a `+` in the length (`o:+31:"`):
+  -- PHP 8.3.6 rejects the sign, but 7.0 / 7.1's var_unserializer.re takes
+  -- `uiv = [+]? [0-9]+`, and EOL 2.3 shops run old PHP.
   local function sessionreaper_object(s)
     return _has_php_object_marker(s) or s:find("[oc]:%+%d+:\"") ~= nil
   end
@@ -6589,10 +6589,15 @@ do
   end
 
   function _M.detect_cve_magento_sessionreaper(uri, method, body, headers, body_unread)
-    if body_unread or method ~= "post" or not body or body == "" then return nil end
+    if body_unread or method ~= "post" or not body then return nil end
     local ct_raw = php_content_type(headers)
     if php_media_type(ct_raw) ~= "multipart/form-data" then return nil end
     local on_route = sessionreaper_route(uri)
+    -- a body the edge could not read at all (HTTP/3 with no length, a read
+    -- that failed open) is still one the edge did not hold whole
+    if body == "" then
+      return (on_route and body_was_cut(body, headers)) and "OVERSIZE" or nil
+    end
     local objected = false
     for _, f in ipairs(php_file_parts(body, ct_raw)) do
       local is_sess = sessionreaper_stored_name(f[1]):sub(1, 5) == "sess_"

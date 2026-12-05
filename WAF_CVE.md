@@ -612,26 +612,40 @@ tested in the `php_upload_progress` files, 10029 in
     parameter, not on `savePath` under it: `save_path` is a name a module's
     own integration may send. Padding that pushes the key past 32 KB on the
     cart routes is 10038's `OVERSIZE`: this rule depends on 10038 for it.
+    Limits: REST GET query input is not read (no GET chain to the session
+    manager is shown), and padding off the cart routes is seen by neither
+    rule.
   - `SESSION_FILE`: PHP's files handler loads `<save_path>/sess_<id>`, so
     the upload must be stored under that name. Read as Magento stores it
     (`Uploader::getCorrectFileName`: every char outside `[a-z0-9_.-]`
     becomes `_`) after PHP's basename, case ignored.
   - `SESSION_OBJECT`: rule 329's object marker (`O:N:"` / `C:N:"`) in a file
-    part's bytes, and `O:+N:"` too: PHP 8.3.6 rejects the sign, but the PHP
-    7.x of the EOL 2.3 shops was not checked. A multipart part is never
+    part's bytes, and `O:+N:"` too: PHP 8.3.6 rejects the sign, but PHP
+    7.0 / 7.1 accept it (`uiv = [+]? [0-9]+` in their `var_unserializer.re`). A multipart part is never
     decoded by PHP, so the marker must be there.
   - `OVERSIZE`: PHP's session decoder takes any bytes before the key
     (`<40 KB of A>_|O:…` decodes, PHP 8.3.6), which pushes the object past
     the edge's 32 KB view and past rule 329. Every POST to a `/upload` path
-    is read, so a cut body here is one the edge could not hold whole.
+    is read, so a cut body here is one the edge could not hold whole; an
+    empty body with a declared length (or none at all, HTTP/3) counts too.
+    Before a block promotion, read the burn-in hits for real uploads: any
+    legit file over 32 KB on the route trips it (file-type address
+    attributes are rare), and no magic-byte check helps, since PHP's session
+    decoder takes any bytes before the `|` as the key.
   - `OTHER_ROUTE`: the controller's other routes are not named anywhere;
-    off the route, a `sess_` name AND an object, both, are needed.
+    off the route, a `sess_` name AND an object, both, are needed, and the
+    object must sit in the edge's 32 KB view (a padded `sess_` file on an
+    unknown route is missed).
   - Route: `/customer/address_file/upload` followed by the end or `/`,
     lowercased (Magento's ActionList looks controllers up lowercased); a
     store code or `/index.php` in front still matches.
   - Burn-in and promotion: it runs before rule 329. While logonly, a plain
     upload keeps 329's block as the headline and 10039 is listed with it
-    (`also_rule_ids`); once promoted, the CVE owns the headline. A promotion to block must
+    (`also_rule_ids`); once promoted, the CVE owns the headline. 329 is
+    skipped on any request with a `wordpress_logged_in_` cookie (a Magento
+    shop ignores it), so while 10039 is logonly a stage-1 upload carrying
+    that cookie goes through: promote at least `SESSION_FILE` /
+    `OTHER_ROUTE` after a short burn-in. A promotion to block must
     add `"10039"` to `cfm.lua`'s `BURNIN_ENFORCE_IDS` in the same change,
     for the same reason as 10038.
 
