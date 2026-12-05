@@ -18,16 +18,52 @@ local body = src:sub(fn_start, fn_end)
 
 -- The literal text a Lua pattern needs: drop anchors, classes and the char
 -- before an optional `?`; `%.` is a dot.
+-- The longest run of characters a Lua pattern needs verbatim: a class, an
+-- unescaped `.`, an anchor or a char quantified by `*`, `-`, `?` breaks it
+-- (`+` keeps one copy), `%x` is a literal x.
 local function literal(pat)
-  local s = pat:gsub("%[[^%]]*%][%*%+%-%?]?", "\0"):gsub("%^", ""):gsub("%$", "")
-  s = s:gsub("(.)%?", "\0"):gsub("%%(.)", "%1")
+  local runs, cur, i, n = {}, {}, 1, #pat
+  local function cut() runs[#runs + 1] = table.concat(cur); cur = {} end
+  while i <= n do
+    local c, lit = pat:sub(i, i), nil
+    if c == "[" then
+      local j = i + 1
+      if pat:sub(j, j) == "^" then j = j + 1 end
+      if pat:sub(j, j) == "]" then j = j + 1 end
+      while j <= n and pat:sub(j, j) ~= "]" do
+        if pat:sub(j, j) == "%" then j = j + 1 end
+        j = j + 1
+      end
+      i = j + 1; cut()
+    elseif c == "%" then
+      local e = pat:sub(i + 1, i + 1)
+      if e:match("%a") then cut() else lit = e end   -- %d, %w … are classes
+      i = i + 2
+    elseif c == "." or c == "^" or c == "$" then
+      cut(); i = i + 1
+    else
+      lit = c; i = i + 1
+    end
+    if c == "[" or (c == "%" and not lit) or c == "." then
+      if pat:sub(i, i):match("[%*%-%?%+]") then i = i + 1 end
+    end
+    if lit then
+      local q = pat:sub(i, i)
+      if q == "*" or q == "-" or q == "?" then cut(); i = i + 1
+      elseif q == "+" then cur[#cur + 1] = lit; cut(); i = i + 1
+      else cur[#cur + 1] = lit end
+    end
+  end
+  cut()
   local best = ""
-  for run in s:gmatch("[^%z]+") do if #run > #best then best = run end end
+  for _, r in ipairs(runs) do if #r > #best then best = r end end
   return best
 end
 
 local checked, failed = 0, 0
-for _, form in ipairs({ 'fname:match%("([^"]+)"%)', '%f[%w]named%("([^"]+)"%)', '%f[%w]whole%("([^"]+)"%)' }) do
+-- every string-literal pattern in bad_fname: `x:match("…")`, `x:find("…")`
+-- on any receiver, named("…"), whole("…")
+for _, form in ipairs({ ':match%("([^"]+)"%)', ':find%("([^"]+)"', '%f[%w]named%("([^"]+)"%)', '%f[%w]whole%("([^"]+)"%)' }) do
   for pat in body:gmatch(form) do
     local lit = literal(pat)
     local ok = false
@@ -36,7 +72,7 @@ for _, form in ipairs({ 'fname:match%("([^"]+)"%)', '%f[%w]named%("([^"]+)"%)', 
     if not ok then failed = failed + 1; print("FAIL: matcher " .. pat .. " (literal " .. lit .. ") holds no piece") end
   end
 end
-if checked < 28 then failed = failed + 1; print("FAIL: only " .. checked .. " matchers found in bad_fname (parser out of step?)") end
+if checked < 30 then failed = failed + 1; print("FAIL: only " .. checked .. " matchers found in bad_fname (parser out of step?)") end
 
 local h = { ["content-type"] = "multipart/form-data; boundary=b" }
 local function up(fname)

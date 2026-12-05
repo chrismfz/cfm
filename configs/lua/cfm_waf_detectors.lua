@@ -582,6 +582,9 @@ end
 -- webshell field scan, the file parts), and each read of a many-part body
 -- costs milliseconds. The parse depends on (b, ct_raw) only and ignores what
 -- the callbacks return. Lua strings are interned, so the key test is cheap.
+-- Until the worker's next multipart body the cache holds that body, a copy of
+-- each field value and one small table per part (about twice the body, which
+-- the body budget bounds); values are always cut, even for a caller with no fn.
 local each_multipart_field
 do
 local MPF = {}  -- body, ct, events, again (in a block: the chunk is at Lua's 200 locals)
@@ -599,7 +602,9 @@ function each_multipart_field(b, ct_raw, fn, on_file)
     if cut_short then multipart_rescue(b, ct_raw, rec_field, rec_file); again = true end
     MPF.body, MPF.ct, MPF.events, MPF.again = b, ct_raw, ev, again
   end
-  local ev = MPF.events
+  -- read before the replay: a callback that walked another body would
+  -- replace MPF (the loop keeps its own `ev`)
+  local ev, again = MPF.events, MPF.again
   for i = 1, #ev do
     local x = ev[i]
     if x[1] then
@@ -608,7 +613,7 @@ function each_multipart_field(b, ct_raw, fn, on_file)
       fn(x[2], x[3])
     end
   end
-  return MPF.again
+  return again
 end
 end
 -- For the oracle test: whether each_multipart_field joins several reads of

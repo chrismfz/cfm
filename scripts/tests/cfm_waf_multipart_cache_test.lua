@@ -2,7 +2,7 @@
 -- and replays them to every rule that walks the same body. A replay must
 -- give each reader exactly what a fresh parse gives: bodies interleaved
 -- (A, B, A), the same body under another Content-Type (boundary), a body
--- past MP_MAX_FILE_UPLOADS (read twice), and readers that take only fields
+-- past MP_MAX_FILE_UPLOADS (read twice), a MAX_FILE_SIZE body (rescue read), and readers that take only fields
 -- or only files.
 
 _G.ngx = { now = function() return 1000 end, decode_base64 = function() return nil end,
@@ -27,6 +27,10 @@ local Bp = {}
 for i = 1, 30 do Bp[#Bp + 1] = part("bb", "u" .. i, "f" .. i .. ".png", "x") end
 Bp[#Bp + 1] = part("bb", "action", nil, "lostpassword")
 local Bb = mp("bb", Bp)
+-- MAX_FILE_SIZE then a larger file: the kept file may be cut short, so the
+-- body is read again by multipart_rescue (php_multipart_joined = true)
+local C = mp("cc", { part("cc", "MAX_FILE_SIZE", nil, "4"), part("cc", "f", "big.png", string.rep("z", 64)),
+  part("cc", "action", nil, "lostpassword"), part("cc", "g", "shell.php", "x") })
 -- the same bytes as A, under a boundary that splits nothing
 local A2ct = "multipart/form-data; boundary=zz"
 
@@ -53,6 +57,9 @@ local cases = {
   { A, A2ct },
   { Bb, "multipart/form-data; boundary=bb" },
   { A, "multipart/form-data; boundary=aa" },
+  { C, "multipart/form-data; boundary=cc" },
+  { Bb, "multipart/form-data; boundary=bb" },
+  { C, "multipart/form-data; boundary=cc" },
 }
 local want = {}
 for i, c in ipairs(cases) do want[i] = snap(fresh(), c[1], c[2]) end
@@ -68,6 +75,7 @@ for round = 1, 2 do
   end
 end
 -- the cases differ from each other, or the test proves nothing
+if not want[7]:find(" / true / ", 1, true) then failed = failed + 1; print("FAIL: case C took no rescue read") end
 if want[1] == want[2] or want[1] == want[4] then failed = failed + 1; print("FAIL: cases not distinct") end
 if failed > 0 then print(failed .. " failure(s)"); os.exit(1) end
 print("cfm_waf_multipart_cache_test: ok")
