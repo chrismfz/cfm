@@ -15,8 +15,8 @@ func persistBody(t *testing.T, over map[string]any) json.RawMessage {
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	m := map[string]any{
 		"enabled": true, "generated_at": now, "interval_seconds": 180, "scanned_at": now.Add(-time.Minute),
-		"age_seconds": 60, "authorized_keys_from": "sshd -T", "changes": []persistaudit.Change{},
-		"unread_dirs": []string{}, "missing_homes": []string{},
+		"last_attempt": now.Add(-time.Minute), "authorized_keys_from": "sshd -T", "changes": []persistaudit.Change{},
+		"unread_dirs": []string{}, "missing_homes": []string{"/var/spool/lpd"}, "missing_account_homes": []string{},
 	}
 	for k, v := range over {
 		m[k] = v
@@ -38,15 +38,23 @@ func TestWhatsWrongPersistenceAuditState(t *testing.T) {
 	if len(fs) != 1 || fs[0].Severity != sevWarning || !strings.Contains(fs[0].Title, "failing") {
 		t.Fatalf("failing: %+v", fs)
 	}
-	fs = evalPersistence(persistBody(t, map[string]any{"age_seconds": 3600}), src)
-	if len(fs) != 1 || !strings.Contains(fs[0].Title, "stuck") {
+	hourAgo := time.Date(2026, 12, 5, 11, 0, 0, 0, time.UTC)
+	fs = evalPersistence(persistBody(t, map[string]any{"last_attempt": hourAgo, "scanned_at": hourAgo}), src)
+	if len(fs) != 1 || !strings.Contains(fs[0].Title, "stuck") || !strings.Contains(fs[0].Detail, "1h0m0s") {
 		t.Fatalf("stale: %+v", fs)
+	}
+	// Just restarted after an hour down: the stored inventory is old, but
+	// this run's first scan has not ended. Not stuck.
+	src = map[string]string{}
+	fs = evalPersistence(persistBody(t, map[string]any{"last_attempt": nil, "scanned_at": hourAgo}), src)
+	if len(fs) != 0 || !strings.Contains(src["persistence"], "first scan since the daemon started") {
+		t.Fatalf("restart: %+v %v", fs, src)
 	}
 	fs = evalPersistence(persistBody(t, map[string]any{"scanned_at": nil, "age_seconds": -1}), src)
 	if len(fs) != 0 || !strings.HasPrefix(src["persistence"], "degraded") {
 		t.Fatalf("no scan yet: %+v %v", fs, src)
 	}
-	fs = evalPersistence(persistBody(t, map[string]any{"missing_homes": []string{"/home2/a"}, "unread_dirs": []string{"/var/spool/cron"}, "authorized_keys_from": "default"}), map[string]string{})
+	fs = evalPersistence(persistBody(t, map[string]any{"missing_account_homes": []string{"/home2/a"}, "unread_dirs": []string{"/var/spool/cron"}, "authorized_keys_from": "default"}), map[string]string{})
 	if len(fs) != 1 || fs[0].Severity != sevInfo || !strings.Contains(fs[0].Detail, "/home2/a") ||
 		!strings.Contains(fs[0].Detail, "/var/spool/cron") || !strings.Contains(fs[0].Detail, "default") {
 		t.Fatalf("partial: %+v", fs)
@@ -97,7 +105,7 @@ func TestWhatsWrongPersistenceChanges(t *testing.T) {
 // error is reported, not read as clean.
 func TestWhatsWrongPersistenceWired(t *testing.T) {
 	q := persistenceSectionQuery()
-	if q.Get("flagged") != "1" || q.Get("inventory") != "0" {
+	if q.Get("published") != "1" || q.Get("inventory") != "0" {
 		t.Fatalf("query: %v", q)
 	}
 	res := evaluateWhatsWrong(map[string]json.RawMessage{"persistence": json.RawMessage(`{"error":"403 admin only"}`)})

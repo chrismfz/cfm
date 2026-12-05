@@ -32,7 +32,7 @@ const (
 // persistenceSectionQuery asks only for what whats_wrong reads: the
 // published changes, no inventory.
 func persistenceSectionQuery() url.Values {
-	return url.Values{"flagged": {"1"}, "inventory": {"0"}, "changes": {"1000"}}
+	return url.Values{"published": {"1"}, "inventory": {"0"}, "changes": {"1000"}}
 }
 
 func evalPersistence(body json.RawMessage, sources map[string]string) []finding {
@@ -41,12 +41,12 @@ func evalPersistence(body json.RawMessage, sources map[string]string) []finding 
 		GeneratedAt     time.Time             `json:"generated_at"`
 		IntervalSeconds int                   `json:"interval_seconds"`
 		ScannedAt       *time.Time            `json:"scanned_at"`
-		AgeSeconds      int64                 `json:"age_seconds"`
+		LastAttempt     *time.Time            `json:"last_attempt"`
 		LastError       string                `json:"last_error"`
 		AuthorizedFrom  string                `json:"authorized_keys_from"`
 		Changes         []persistaudit.Change `json:"changes"`
 		UnreadDirs      []string              `json:"unread_dirs"`
-		MissingHomes    []string              `json:"missing_homes"`
+		MissingHomes    []string              `json:"missing_account_homes"`
 	}
 	if err := json.Unmarshal(body, &r); err != nil {
 		sources["persistence"] = "error: " + err.Error()
@@ -66,9 +66,14 @@ func evalPersistence(body json.RawMessage, sources map[string]string) []finding 
 			"the last scan failed: "+r.LastError+"; the inventory and the change log are as of the last good scan")
 	case r.ScannedAt == nil:
 		sources["persistence"] = "degraded: no scan has finished yet"
-	case r.IntervalSeconds > 0 && r.AgeSeconds > int64(wwPersistStaleScans*r.IntervalSeconds):
+	case r.LastAttempt == nil:
+		// The inventory is the one stored before this daemon started: its
+		// first scan has not finished (age says nothing yet).
+		sources["persistence"] = "degraded: the first scan since the daemon started has not finished"
+	case r.IntervalSeconds > 0 && !r.GeneratedAt.IsZero() &&
+		r.GeneratedAt.Sub(*r.LastAttempt) > time.Duration(wwPersistStaleScans*r.IntervalSeconds)*time.Second:
 		audit(sevWarning, "persistence audit stuck (SSH keys / crontabs not checked)",
-			fmt.Sprintf("the last scan finished %s ago (it runs every %ds): a scan may be hung on a home", (time.Duration(r.AgeSeconds)*time.Second).String(), r.IntervalSeconds))
+			fmt.Sprintf("the last scan ended %s ago (it runs every %ds): a scan may be hung on a home", r.GeneratedAt.Sub(*r.LastAttempt).Round(time.Second), r.IntervalSeconds))
 	}
 	var partial []string
 	if len(r.MissingHomes) > 0 {

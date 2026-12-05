@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -63,6 +64,17 @@ type account struct {
 // a missing home: listed, every such node would warn for ever. Present,
 // they are read like any home.
 var placeholderHomes = map[string]bool{"/nonexistent": true, "/dev/null": true, "/var/empty": true}
+
+// loginUIDMin is the lowest uid of a hosting account (cPanel, DirectAdmin,
+// EL's and Debian's UID_MIN 1000; 500 for accounts created on EL 6), the
+// floor account_forensics uses too.
+const loginUIDMin = 500
+
+// loginAccount: root, or an account at or over the floor that is not
+// nobody (65534) or the 16-bit -1.
+func loginAccount(uid int) bool {
+	return uid == 0 || (uid >= loginUIDMin && uid != 65534 && uid != 65535)
+}
 
 func readAccounts(path string) ([]account, error) {
 	f, err := os.Open(path)
@@ -192,6 +204,9 @@ func (s *scanner) scanKeys(snap *Snapshot) error {
 				if !missing[a.home] {
 					missing[a.home] = true
 					snap.MissingHomes = append(snap.MissingHomes, a.home)
+				}
+				if loginAccount(a.uid) && !slices.Contains(snap.MissingAccountHomes, a.home) {
+					snap.MissingAccountHomes = append(snap.MissingAccountHomes, a.home)
 				}
 				continue
 			}

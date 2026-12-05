@@ -109,7 +109,11 @@ type Snapshot struct {
 	// an NFS flap, or a system account's /nonexistent): files under them
 	// keep their last-known content, like an unread directory's.
 	MissingHomes []string `json:"missing_homes,omitempty"`
-	Errors       []string `json:"errors,omitempty"`
+	// MissingAccountHomes are those of MissingHomes that belong to a login
+	// account (uid 0, or uid >= loginUIDMin): a system account whose home
+	// was never created (lp's /var/spool/lpd) is not a gap worth a warning.
+	MissingAccountHomes []string `json:"missing_account_homes,omitempty"`
+	Errors              []string `json:"errors,omitempty"`
 }
 
 // Change subjects and actions.

@@ -151,6 +151,7 @@ first, each with the window it happened in. Findings:
 |---|---|---|
 | A key that carries a critical flag now (the mdrfckr botnet key) | `ssh_key_flagged` | high |
 | A key that carries a warning flag now (unparsable, a group-writable file, …) | `ssh_key_flagged` | medium |
+| A key file whose keys were not read (a symlink out of the home, a read error) | `ssh_keys_not_read` | medium |
 | A change the audit published in the window (flagged, or a key added for root) | `persistence_change` | high |
 | Any other key added in the window | `ssh_key_added` | medium |
 | Any other cron line added in the window | `cron_line_added` | medium |

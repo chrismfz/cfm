@@ -25,6 +25,7 @@ func TestScan_Persistence(t *testing.T) {
 					}},
 					{Path: "/srv/.ssh/authorized_keys", Account: "svc", AlsoAccounts: []string{"acme"}, Flags: []string{"group_or_world_writable"},
 						Keys: []persistaudit.Key{{Line: 1, Type: "ssh-ed25519", Fingerprint: "SHA256:shared"}}},
+					{Path: f.home + "/.ssh/authorized_keys2", Account: "acme", Unread: true, Symlink: "/etc/ssh/planted", Flags: []string{"symlink", "symlink_not_read"}, Keys: []persistaudit.Key{}},
 					{Path: "/home/other/.ssh/authorized_keys", Account: "other", Keys: []persistaudit.Key{{Line: 1, Fingerprint: "SHA256:x", Flags: []string{"known_bad_comment"}}}},
 				}},
 			Changes: []persistaudit.Change{ // oldest first, as the auditor keeps them
@@ -42,7 +43,7 @@ func TestScan_Persistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := r.Persistence
-	if p == nil || !p.Enabled || len(p.KeyFiles) != 2 || p.ChangesInWindow != 3 || len(p.Changes) != 3 ||
+	if p == nil || !p.Enabled || len(p.KeyFiles) != 3 || p.ChangesInWindow != 3 || len(p.Changes) != 3 ||
 		p.Changes[0].LineHash != "aa" || len(p.Notes) != 0 {
 		t.Fatalf("persistence: %+v", p)
 	}
@@ -52,6 +53,7 @@ func TestScan_Persistence(t *testing.T) {
 		{"high", "persistence_change", "line#001122334455"},
 		{"medium", "ssh_key_added", "SHA256:ok"},
 		{"medium", "cron_line_added", "line#aa"},
+		{"medium", "ssh_keys_not_read", "/etc/ssh/planted"},
 	} {
 		found := false
 		for _, fd := range r.Findings {

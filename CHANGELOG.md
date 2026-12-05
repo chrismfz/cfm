@@ -28,8 +28,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   audit that does not run never reads as "nothing planted". `account_forensics`
   now lists the account's SSH keys (a shared home's included) and its key and
   cron changes in the window, with findings for a flagged key, a published
-  change, and any key or cron line added in the window. A change in the API
-  carries the `severity` it was published as.
+  change, a key file whose keys were not read, and any key or cron line
+  added in the window. A change in the API carries the `severity` it was
+  published as; `missing_account_homes` names the missing homes of login
+  accounts only (a system account's never-created home is no gap).
 
 ### Security
 - **WAF rule 10038: Magento "CosmicSting" (CVE-2024-34102), logonly.** The

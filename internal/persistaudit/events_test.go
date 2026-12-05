@@ -332,3 +332,26 @@ func TestFlagLevelsAreEveryWrittenFlag(t *testing.T) {
 		}
 	}
 }
+
+// A system account whose home was never created is a missing home (its
+// files keep their last-known content) but not a login account's.
+func TestMissingAccountHomes(t *testing.T) {
+	f := newFixture(t, "alice")
+	f.write("passwd", mustReadFile(t, f.root+"/passwd")+
+		"lp:x:4:7:lp:"+f.root+"/var/spool/lpd:/sbin/nologin\n"+
+		"gone:x:1500:1500::"+f.root+"/home2/gone:/bin/bash\n"+
+		"nfsnobody:x:65534:65534::"+f.root+"/var/lib/nfs:/sbin/nologin\n", 0o644)
+	s := f.scan()
+	if len(s.MissingHomes) != 3 || len(s.MissingAccountHomes) != 1 || !strings.HasSuffix(s.MissingAccountHomes[0], "/home2/gone") {
+		t.Fatalf("missing %v, of accounts %v", s.MissingHomes, s.MissingAccountHomes)
+	}
+}
+
+func mustReadFile(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}

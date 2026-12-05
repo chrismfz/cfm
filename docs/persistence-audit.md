@@ -187,11 +187,16 @@ published as (`critical`, `warning`; empty for not published), and
 
 **`whats_wrong`** names a published change of the last 24 h, one finding
 per account (five accounts, then one for the rest; the worst change,
-named as the log names it), and an audit that is failing (`last_error`),
-stuck (no scan for three intervals) or partial (a home missing, a directory
-not listed, sshd's setting not read): an empty change list from an audit
-that does not run is not "nothing planted". An audit switched off is
-`unavailable` in its `sources`, not a finding.
+named as the log names it; it asks `published=1`, the changes published
+as events), and an audit that is failing (`last_error`), stuck (no scan
+ended for three intervals: `last_attempt`, so the old inventory a restart
+loads does not read as stuck before the first scan ends) or partial (a
+login account's home missing, `missing_account_homes`: uid 0 or >= 500;
+a directory not listed; sshd's setting not read): an empty change list
+from an audit that does not run is not "nothing planted". An audit
+switched off is `unavailable` in its `sources`, not a finding. A system
+account whose home was never created (lp's `/var/spool/lpd`) is in
+`missing_homes` only.
 **`account_forensics`** carries the account's keys and its changes in the
 window (`docs/account-forensics.md`). Each change is
 also one line in the daemon log (`[persistaudit] ssh_key added account=…

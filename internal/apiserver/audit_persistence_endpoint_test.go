@@ -81,6 +81,9 @@ func TestAuditPersistenceEndpoint(t *testing.T) {
 			b.Summary.KeyFiles != 2 || b.Summary.CronEntries != 1 || len(b.Changes) != 3 {
 			t.Fatalf("inventory=0: %+v", b)
 		}
+		if b = get(t, "/api/v1/audit/persistence?published=1"); b.Summary.Changes != 1 || b.Changes[0].Fingerprint != "new" || b.MissingAccountHomes == nil {
+			t.Fatalf("published: %+v", b)
+		}
 		if rr := doSystemStatusReq(h, http.MethodGet, "/api/v1/audit/persistence?flagged=yes", "admin-secret", false); rr.Code != http.StatusBadRequest {
 			t.Fatalf("flagged=yes: %d", rr.Code)
 		}

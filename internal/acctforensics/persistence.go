@@ -99,6 +99,14 @@ func addPersistenceFindings(rep *Report) {
 	if p.Enabled && p.LastError != "" {
 		add("info", "persistence_audit_failing", "the persistence audit's last scan failed (%s): keys and changes are as of the last good scan", p.LastError)
 	}
+	for _, f := range p.KeyFiles {
+		switch {
+		case f.Unread && f.Symlink != "":
+			add("medium", "ssh_keys_not_read", "%s is a symlink to %s: its keys were not read (sshd may still read them)", f.Path, f.Symlink)
+		case f.Unread || f.Error != "":
+			add("medium", "ssh_keys_not_read", "%s could not be read (%s): its keys are as last read", f.Path, f.Error)
+		}
+	}
 	n := 0
 	for _, f := range p.KeyFiles {
 		for _, k := range f.Keys {
