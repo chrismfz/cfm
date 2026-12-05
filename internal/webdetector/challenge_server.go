@@ -1533,7 +1533,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		if solve.Scope == "web" {
 			reSolves.record(host, ipStr, verifyAt) // re_solve: a clearance
 			// The arm ledger (vhost_arm_ledger.go, log only).
-			vhostArms.noteVerify(host, ipStr, armVerifySolved)
+			vhostArms.noteSolved(host, ipStr, solve.CountryISO)
 			if solve.V2Confirm == confirmClicked {
 				vhostArms.noteVerify(host, ipStr, armVerifyClick)
 			}

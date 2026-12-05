@@ -84,6 +84,7 @@ type armRecord struct {
 	uniq          int
 	hold          time.Duration
 	streak        int
+	steps         int    // backoff doublings (armOpenInfo.steps)
 	engine        uint64 // the Engine that armed it (armEngineID)
 
 	chal       map[string]bool // client -> sent a bot UA
@@ -99,12 +100,23 @@ type armRecord struct {
 
 	liftCooled time.Duration // since on; 0 = never read cooled in the holddown
 	liftHumans time.Duration // since on; 0 = never
-	onCtx      string        // the auto_on_ctx readings
+	// solverCC counts the solved clients by country (CountryISO at verify;
+	// unknown left out), for the aud reading: where the solvers come from.
+	solverCC map[string]int
+	// audAtHumans is the aud reading when would_lift humans fired ("" =
+	// never fired), audOK whether it passed the bar.
+	audAtHumans string
+	audOK       bool
+	onCtx       string // the auto_on_ctx readings
 }
 
 type armLift struct {
 	at     time.Time
 	streak int
+	steps  int // the arm's backoff steps (armOpenInfo.steps)
+	// humans: the arm read would_lift reason=humans with its solvers in one
+	// country (audOK). P4's backoff skips the next re-arm of such a host.
+	humans bool
 }
 
 type armLedger struct {
@@ -134,7 +146,11 @@ func (l *armLedger) reset() {
 type armOpenInfo struct {
 	gap       time.Duration // since the host's last lift; 0 = none within armRearmWindow
 	streak    int           // re-arms in a row, each within armRearmWindow of the last lift
-	wouldHold time.Duration // hold doubled per streak step, capped at armWouldHoldMax
+	steps     int           // the backoff's doublings: the streak since the last arm people solved
+	wouldHold time.Duration // hold doubled per step, capped at armWouldHoldMax
+	// backoffSkipped: the last arm's crowd was people (armLift.humans), so
+	// the hold is not doubled for this re-arm.
+	backoffSkipped bool
 	// P3 shadow: the arming row's exempt= / bot_nc= / score_nc=
 	// (vhostProfileNC), written on auto_on_ctx.
 	nc string
@@ -153,8 +169,18 @@ func (l *armLedger) openArm(host, trigger string, row SuspiciousRow, hold time.D
 			info.gap = time.Second
 		}
 		info.streak = last.streak + 1
+		info.steps = last.steps + 1
+		if last.humans {
+			// The arm before was people solving: holding the next one
+			// longer would hold those readers longer (2026-12-04/05:
+			// anastasiadi.gr, polis-hammam.gr flagged humans at streak
+			// 2-4). The doubling starts over from here; the streak still
+			// counts the re-arms.
+			info.backoffSkipped = true
+			info.steps = 0
+		}
 	}
-	for i := 0; i < info.streak && info.wouldHold < armWouldHoldMax; i++ {
+	for i := 0; i < info.steps && info.wouldHold < armWouldHoldMax; i++ {
 		info.wouldHold *= 2
 	}
 	if info.wouldHold > armWouldHoldMax {
@@ -169,7 +195,7 @@ func (l *armLedger) openArm(host, trigger string, row SuspiciousRow, hold time.D
 	}
 	l.open[host] = &armRecord{
 		host: host, trigger: trigger, on: now, score: row.Score, uniq: row.UniqueIPs,
-		hold: hold, streak: info.streak, engine: engine,
+		hold: hold, streak: info.streak, steps: info.steps, engine: engine,
 		chal: map[string]bool{}, solved: map[string]struct{}{},
 	}
 	return info
@@ -194,8 +220,15 @@ func (l *armLedger) closeArm(host string, now time.Time) (a *armRecord, ok bool)
 		return nil, false
 	}
 	delete(l.open, host)
-	l.rememberLiftLocked(host, armLift{at: now, streak: a.streak}, now)
+	l.rememberLiftLocked(host, a.lift(now), now)
 	return a, true
+}
+
+// lift is the arm's lift as the next re-arm reads it: its streak, its
+// backoff steps, and whether people solved it (would_lift humans with
+// aud_ok), whatever ended it (a lift, a rebuild).
+func (a *armRecord) lift(now time.Time) armLift {
+	return armLift{at: now, streak: a.streak, steps: a.steps, humans: a.liftHumans > 0 && a.audOK}
 }
 
 // rememberLift is rememberLiftLocked for a caller without the lock.
@@ -286,6 +319,16 @@ func (l *armLedger) hasArmFor(host string) bool {
 // noteVerify books a challenge outcome on host (a web-scope verify) to the
 // host's open arm.
 func (l *armLedger) noteVerify(host, ip string, kind int) {
+	l.noteVerifyCC(host, ip, kind, "")
+}
+
+// noteSolved books a web-scope solve with the solver's country (CountryISO,
+// "" = unknown) for the aud reading.
+func (l *armLedger) noteSolved(host, ip, cc string) {
+	l.noteVerifyCC(host, ip, armVerifySolved, cc)
+}
+
+func (l *armLedger) noteVerifyCC(host, ip string, kind int, cc string) {
 	host = normalizeHost(host)
 	if host == "" {
 		return
@@ -312,6 +355,12 @@ func (l *armLedger) noteVerify(host, ip string, kind int) {
 			a.solved[k] = struct{}{}
 			if bot, ok := a.chal[k]; ok && !bot {
 				a.browserSolved++
+			}
+			if cc = strings.ToUpper(strings.TrimSpace(cc)); armCCOK(cc) {
+				if a.solverCC == nil {
+					a.solverCC = map[string]int{}
+				}
+				a.solverCC[cc]++
 			}
 		}
 	case armVerifyReject:
@@ -341,6 +390,44 @@ type armHumansHit struct {
 	host, trigger   string
 	since           time.Duration
 	browser, solved int
+	aud             string // armAud: "<cc>:<pct>/<n>", "-" when unread
+	audOK           bool
+}
+
+// The aud reading's bar (provisional, 2026-12-05 read): on the people's
+// vhosts the solvers were 77-100 % one country (anastasiadi.gr, polis-hammam.gr,
+// ioannidis-bros.gr, e-vafeiadis.gr), on deli-sweet.com's solving farm 31-44 %
+// (US / BR / CO / VN residential proxies). It gates only a shadow early lift
+// and the backoff skip, never an arm: a country convicts nothing (a farm on
+// one country's proxies passes it, the accepted residual), and a site whose
+// people come from many countries fails it, which leaves today's hold.
+const (
+	armAudMinSolvers = 8
+	armAudMinPct     = 60
+)
+
+// armCCOK accepts an ISO 3166 alpha-2 code (two letters); anything else is
+// unknown and left out of the aud reading.
+func armCCOK(cc string) bool {
+	return len(cc) == 2 && cc[0] >= 'A' && cc[0] <= 'Z' && cc[1] >= 'A' && cc[1] <= 'Z'
+}
+
+// armAud is the solvers' country concentration: the top country, its share
+// of the solvers whose country is known, and how many those are. ok when
+// there are armAudMinSolvers of them and the share is armAudMinPct or more.
+func armAud(cc map[string]int) (field string, ok bool) {
+	n, top, topN := 0, "", 0
+	for c, x := range cc {
+		n += x
+		if x > topN || (x == topN && c < top) {
+			top, topN = c, x
+		}
+	}
+	if n == 0 {
+		return "-", false
+	}
+	pct := vpPctInt(topN, n)
+	return top + ":" + strconv.Itoa(pct) + "/" + strconv.Itoa(n), n >= armAudMinSolvers && pct >= armAudMinPct
 }
 
 // checkHumans marks (once per arm) the open arms whose challenged browser
@@ -358,7 +445,9 @@ func (l *armLedger) checkHumans(now time.Time) []armHumansHit {
 			continue
 		}
 		a.liftHumans = armSince(a.on, now)
-		out = append(out, armHumansHit{host: host, trigger: a.trigger, since: a.liftHumans, browser: browser, solved: solved})
+		a.audAtHumans, a.audOK = armAud(a.solverCC)
+		out = append(out, armHumansHit{host: host, trigger: a.trigger, since: a.liftHumans, browser: browser, solved: solved,
+			aud: a.audAtHumans, audOK: a.audOK})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].host < out[j].host })
 	return out
@@ -385,7 +474,7 @@ func (l *armLedger) lostTo(engine uint64, held map[string]bool, now time.Time) [
 			continue
 		}
 		delete(l.open, host)
-		l.rememberLiftLocked(host, armLift{at: now, streak: a.streak}, now)
+		l.rememberLiftLocked(host, a.lift(now), now)
 		out = append(out, a)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].host < out[j].host })
@@ -511,6 +600,9 @@ func (e *Engine) armOnPayload(trigger string, info armOpenInfo, hold time.Durati
 	if info.gap > 0 {
 		shadow["rearm_gap_sec"] = int(info.gap.Seconds())
 	}
+	if info.backoffSkipped {
+		shadow["backoff"] = "skip_humans"
+	}
 	if trigger == "score_on" {
 		shadow["would_skip"] = "score_only"
 	}
@@ -567,8 +659,12 @@ func (e *Engine) logArmContext(host, trigger string, info armOpenInfo, now time.
 	ctx := strings.TrimPrefix(fields, " ")
 	vhostArms.setCtx(host, ctx)
 	if e.cfg.ChallengeLog {
-		logging.LogfCHALLENGES("[challenge][vhost] action=auto_on_ctx host=%s trigger=%s would_skip=%s rearm_gap=%s streak=%d would_hold=%s%s %s",
-			host, trigger, skip, gap, info.streak, armMinutes(info.wouldHold), info.nc, ctx)
+		backoff := "-"
+		if info.backoffSkipped {
+			backoff = "skip_humans"
+		}
+		logging.LogfCHALLENGES("[challenge][vhost] action=auto_on_ctx host=%s trigger=%s would_skip=%s rearm_gap=%s streak=%d would_hold=%s backoff=%s%s %s",
+			host, trigger, skip, gap, info.streak, armMinutes(info.wouldHold), backoff, info.nc, ctx)
 	}
 }
 
@@ -591,14 +687,19 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 		share = vpPct(solved, browser)
 	}
 	dur := armSince(a.on, now)
+	aud, _ := armAud(a.solverCC) // over the whole arm
 	if e.cfg.ChallengeLog {
 		capped := 0
 		if a.chalCapped {
 			capped = 1
 		}
-		logging.LogfCHALLENGES("[challenge][vhost] action=arm_outcome host=%s trigger=%s off_reason=%s dur=%s streak=%d challenged=%d challenged_bot=%d solved=%d solve_share=%s rejects=%d asks=%d clicks=%d would_lift_cooled=%s would_lift_humans=%s capped=%d",
+		humansAud := "-"
+		if a.audAtHumans != "" {
+			humansAud = a.audAtHumans
+		}
+		logging.LogfCHALLENGES("[challenge][vhost] action=arm_outcome host=%s trigger=%s off_reason=%s dur=%s streak=%d challenged=%d challenged_bot=%d solved=%d solve_share=%s rejects=%d asks=%d clicks=%d would_lift_cooled=%s would_lift_humans=%s humans_aud=%s aud=%s capped=%d",
 			a.host, a.trigger, offReason, armMinutes(dur), a.streak, len(a.chal), bots, solved, share,
-			a.rejects, a.asks, a.clicks, armMinutes(a.liftCooled), armMinutes(a.liftHumans), capped)
+			a.rejects, a.asks, a.clicks, armMinutes(a.liftCooled), armMinutes(a.liftHumans), humansAud, aud, capped)
 	}
 	p := map[string]interface{}{
 		"trigger":        a.trigger,
@@ -624,6 +725,11 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 	}
 	if a.liftHumans > 0 {
 		shadow["would_lift_humans_sec"] = int(a.liftHumans.Seconds())
+		shadow["humans_aud"] = a.audAtHumans
+		shadow["humans_aud_ok"] = a.audOK
+	}
+	if aud != "-" {
+		shadow["aud"] = aud
 	}
 	if len(shadow) > 0 {
 		p["shadow"] = shadow
@@ -653,12 +759,18 @@ func (e *Engine) armTick(now time.Time, autoOn bool) {
 	// this Engine's first look, or every arm once the automatic challenge
 	// is switched off, would otherwise stay open and keep booking.
 	e.armReconcile(now)
-	if !autoOn || !e.cfg.ChallengeLog {
+	if !autoOn {
 		return
 	}
-	for _, h := range vhostArms.checkHumans(now) {
-		logging.LogfCHALLENGES("[challenge][vhost] action=would_lift host=%s reason=humans after=%s trigger=%s challenged_browser=%d solved=%d solve_share=%s",
-			h.host, armMinutes(h.since), h.trigger, h.browser, h.solved, vpPct(h.solved, h.browser))
+	// The humans reading runs whatever the log switch: the outcome row and
+	// the next re-arm's backoff read it. Only the line needs CHALLENGE_LOG.
+	hits := vhostArms.checkHumans(now)
+	if !e.cfg.ChallengeLog {
+		return
+	}
+	for _, h := range hits {
+		logging.LogfCHALLENGES("[challenge][vhost] action=would_lift host=%s reason=humans after=%s trigger=%s challenged_browser=%d solved=%d solve_share=%s aud=%s aud_ok=%d",
+			h.host, armMinutes(h.since), h.trigger, h.browser, h.solved, vpPct(h.solved, h.browser), h.aud, b2i(h.audOK))
 	}
 }
 
@@ -701,7 +813,9 @@ func (e *Engine) armReconcile(now time.Time) {
 			continue
 		}
 		// A loss is a lift for the re-arm streak (P4), as on a rebuild.
-		vhostArms.rememberLift(host, armLift{at: now, streak: o.streak}, now)
+		// The open arm's humans reading is not in the store (only an
+		// arm_outcome carries it), so the backoff steps follow the streak.
+		vhostArms.rememberLift(host, armLift{at: now, streak: o.streak, steps: o.streak}, now)
 		e.logArmLost(host, o.trigger, o.on, "daemon_restart")
 		p := map[string]interface{}{
 			"off_reason": "daemon_restart",
