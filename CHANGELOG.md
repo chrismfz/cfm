@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.05
+
 ### Added
 - **cfm-admin vhost page: "Who is coming now"** (Overview tab, admin only).
   The numbers behind the anomaly badge for the last minutes on the host, in
@@ -102,8 +106,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   recorded logonly, its reason tagged `:WP_LOGGED_IN`, whatever the rule's
   mode: nothing new is blocked yet, and the hits show what logged-in
   WordPress traffic sends before anything is enforced on it.
-
-## 2026.12.05
 
 ### Security
 - **WAF rule 10038: Magento "CosmicSting" (CVE-2024-34102), logonly.** The
