@@ -122,16 +122,8 @@ func vhostProfileNC(row SuspiciousRow) string {
 }
 
 func (e *Engine) vhostProfileLine(host string, row SuspiciousRow, now time.Time) string {
-	chal := "none"
-	tier := e.challengeV2VhostTier(host)
-	if on, _, _ := e.manualChallengeCovering(host); on {
-		chal = "manual"
-	} else if auto, _ := e.vhostAutoChallengeActive(host, tier, now); auto {
-		chal = "auto"
-	} else if tier.Trigger == autoV2UnderAttack {
-		chal = "attack"
-	}
-	trigger := tier.Trigger
+	chal := e.vhostChalState(host, now)
+	trigger := e.challengeV2VhostTier(host).Trigger
 	if trigger == "" {
 		trigger = "-"
 	}

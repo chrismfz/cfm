@@ -21,6 +21,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **`signal=vhost_features` in `cfm.abuse_shadow.log`** (shadow, under
+  `ABUSE_SHADOW`; decides nothing): every 5 minutes, the numbers of each vhost
+  with 20+ addresses (the 60 busiest), for the offline replay that decides
+  whether the automatic vhost challenge should arm on how far a crowd is from
+  the site's own normal rather than on fixed counts (P6,
+  `docs/vhost-auto-arm.md` §8). Next to the `vhost_profile` readings it
+  carries two new tells: `ref_int`, the share of referred page requests that
+  came from the site itself (readers navigate, one-page farms do not), and the
+  geo spread `cc_n` / `asn_n` / `cc_top` (MaxMind only).
 - **The persistence audit reaches `whats_wrong` and `account_forensics`.**
   `whats_wrong` names an SSH key or cron line planted or changed with a flag
   (or a key added for root) in the last 24 h, one finding per account, and

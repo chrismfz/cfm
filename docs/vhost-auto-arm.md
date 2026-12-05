@@ -3,8 +3,10 @@
 > **Status: plan, rewritten 2026-12-04 from the 2026-12-03 measurement.**
 > - **Built (shadow, log only):** the arm ledger (`vhost_arm_ledger.go`).
 >   Its lines are listed in §4.
+> - **Built (shadow, log only, 2026-12-05):** P6's collection line,
+>   `signal=vhost_features` (`abuse_shadow_vhost_features.go`, §8.4).
 > - **Next:** read those lines for 1–2 weeks, then decide P2 → P1 → P4 → P3
->   (§5).
+>   (§5); P6's offline replay (§8.4) after a week of `vhost_features`.
 >
 > This doc replaces the audience floor of `docs/targeted-challenge-design.md`
 > §3 (S1 / S2, never built): §2 says why. The master plan
@@ -375,10 +377,30 @@ alone).
 
 ### 8.4 Method: shadow line, offline replay, then shadow decisions
 
-1. **Collect** (the first PR): a `signal=vhost_features` line per vhost per
-   minute in `cfm.abuse_shadow.log` (numbers only, no decision), with the
-   new cheap tells `ref_int`, `cc_n` / `asn_n`, `returning`, and the baseline
-   histograms kept in memory (and saved across a restart).
+1. **Collect** (built 2026-12-05, `abuse_shadow_vhost_features.go`): a
+   `signal=vhost_features` line in `cfm.abuse_shadow.log` every 5 minutes,
+   one per vhost whose long-window row counts 20+ addresses, the 60 busiest
+   at most (≤ 720 lines an hour), numbers only, no decision:
+   - `chal uniq rps score bot` and `exempt bot_nc score_nc`: the arm state
+     and the row the automatic challenge reads;
+   - the short-window readings, the same fields as `vhost_profile`
+     (`ua_top` … `contra`);
+   - `ref_int=<pct>/<n>`: of the n dynamic requests that carried a Referer,
+     the share referred by the site itself (its apex or `www.`). Over every
+     client, bots included: a crawler that sends an outside Referer lowers
+     it, so read it next to `ips_botua`;
+   - `cc_n`, `asn_n`, `cc_top=<cc>:<pct>/<n>`: how many countries and ASNs
+     the clients span (the 200 busiest addresses, one per client by
+     `firewall.CountKey`), and the top country's share of them (live MaxMind
+     reads, no DNS; `-` without the databases). These are per CLIENT, while
+     `asn_top` / `dc_all` are shares of REQUESTS: the replay must not read the
+     two bases as one.
+
+   Not in the first line, each its own change: `returning` (it needs a
+   sketch saved across restarts, or the fleet's restarts would read every
+   client as new) and `nocookie` (a new ingest column). The baseline is
+   built offline in the replay (step 2) from these lines; the daemon keeps
+   no histograms until the replay says which features earn them.
 2. **Replay** (offline, Python, after a week): the labels are the arm
    ledger's outcomes (`solve_share`, `humans` with `aud`, rejects, asks)
    plus the known farms. Compare today's trigger with HBOS over the

@@ -314,6 +314,9 @@ type bucketSW struct {
 	// the addresses that sent HTTP/1.0 (allocated on the first one).
 	cDyn        int
 	cDynDirect  int
+	// cDynRefInt: dynamic requests whose Referer is the vhost itself (its
+	// apex or www.): navigation inside the site (vhost_features ref_int).
+	cDynRefInt int
 	cDynProto   int
 	cDynH1      int
 	cProto      int
@@ -2114,6 +2117,8 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		b.cDyn++
 		if direct {
 			b.cDynDirect++
+		} else if refSameSite(rec.Ref, host) {
+			b.cDynRefInt++
 		}
 		if proto != "" {
 			b.cDynProto++

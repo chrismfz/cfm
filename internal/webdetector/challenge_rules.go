@@ -2426,6 +2426,10 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
         // signal=vhost_profile: every 10 minutes, the readings of each vhost
         // with 50+ addresses side by side, challenged or not. Log-only.
         e.emitAbuseShadowVhostProfile(now)
+        // signal=vhost_features (P6's collection step): every 5 minutes, the
+        // numbers of each vhost with 20+ addresses for the offline replay.
+        // Log-only.
+        e.emitAbuseShadowVhostFeatures(now)
         // Track-2 per-IP challenge-abuse score (Stage 1a): logs where a solver's
         // decaying score would_harden/would_deny. Event-fed (solve stream); this is
         // just the throttled emit. Log-only.
