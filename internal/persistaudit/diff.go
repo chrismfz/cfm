@@ -12,8 +12,9 @@ import (
 // removed", nor its content as new when it reads again.
 func Diff(prev, cur *Snapshot) ([]Change, *Snapshot) {
 	merged := *cur
-	merged.SSHFiles = mergeKeyFiles(prev.SSHFiles, cur.SSHFiles, cur.UnreadDirs)
-	merged.CronFiles = mergeCronFiles(prev.CronFiles, cur.CronFiles, cur.UnreadDirs)
+	unread := append(append([]string{}, cur.UnreadDirs...), cur.MissingHomes...)
+	merged.SSHFiles = mergeKeyFiles(prev.SSHFiles, cur.SSHFiles, unread)
+	merged.CronFiles = mergeCronFiles(prev.CronFiles, cur.CronFiles, unread)
 	markSharedFresh(merged.SSHFiles)
 
 	base := Change{At: cur.ScannedAt, Since: prev.ScannedAt}
@@ -218,6 +219,11 @@ func diffKeyFile(p, c *KeyFile, base Change) []Change {
 		switch {
 		case readable(p.Unread, p.Error) && readable(c.Unread, c.Error):
 			out = append(out, diffKeys(p, c, keyCh)...)
+			if x, ok := pastCapChange(p.Truncated || c.Truncated, p.ContentHash, c.ContentHash, c.Size); ok {
+				y := ch(ActionModified, SubjectSSHFile, c)
+				y.Detail, y.Flags = x, c.Flags
+				out = append(out, y)
+			}
 		case !readable(p.Unread, p.Error) && readable(c.Unread, c.Error):
 			for _, k := range c.Keys {
 				out = append(out, keyCh(ActionAdded, c, k, "first read of this file"))
@@ -225,6 +231,15 @@ func diffKeyFile(p, c *KeyFile, base Change) []Change {
 		}
 	}
 	return out
+}
+
+// pastCapChange: a file larger than the parse cap whose whole-content hash
+// changed. What changed past the cap is not itemised, but it is reported.
+func pastCapChange(truncated bool, pHash, cHash string, size int64) (string, bool) {
+	if !truncated || pHash == "" || cHash == "" || pHash == cHash {
+		return "", false
+	}
+	return fmt.Sprintf("the file (%d bytes) is larger than the read cap and its content changed; the part past the cap is not itemised", size), true
 }
 
 func diffKeys(p, c *KeyFile, keyCh func(string, *KeyFile, Key, string) Change) []Change {
@@ -238,7 +253,9 @@ func diffKeys(p, c *KeyFile, keyCh func(string, *KeyFile, Key, string) Change) [
 	}
 	var out []Change
 	for _, fp := range unionPaths(pm, cm) {
-		pk, ck := pm[fp], cm[fp]
+		// Duplicates of one key are matched on options and comment first,
+		// so reordering them is not a change.
+		pk, ck := dropExactPairs(pm[fp], cm[fp])
 		n := min(len(pk), len(ck))
 		for i := 0; i < n; i++ {
 			var d []string
@@ -260,6 +277,38 @@ func diffKeys(p, c *KeyFile, keyCh func(string, *KeyFile, Key, string) Change) [
 		}
 	}
 	return out
+}
+
+func dropExactPairs(p, c []Key) ([]Key, []Key) {
+	same := func(a, b Key) bool { return a.Options == b.Options && a.Comment == b.Comment }
+	used := make([]bool, len(c))
+	var rp []Key
+	for _, x := range p {
+		hit := false
+		for j, y := range c {
+			if !used[j] && same(x, y) {
+				used[j], hit = true, true
+				break
+			}
+		}
+		if !hit {
+			rp = append(rp, x)
+		}
+	}
+	var rc []Key
+	for j, y := range c {
+		if !used[j] {
+			rc = append(rc, y)
+		}
+	}
+	return rp, rc
+}
+
+func entryID(e CronEntry) string {
+	if e.Hash != "" {
+		return e.Hash
+	}
+	return lineHash(e.Line)
 }
 
 func diffCronFile(p, c *CronFile, base Change) []Change {
@@ -307,20 +356,25 @@ func diffCronFile(p, c *CronFile, base Change) []Change {
 		case readable(p.Unread, p.Error) && readable(c.Unread, c.Error):
 			pm := map[string]int{}
 			for _, e := range p.Entries {
-				pm[e.Line]++
+				pm[entryID(e)]++
 			}
 			for _, e := range c.Entries {
-				if pm[e.Line] > 0 {
-					pm[e.Line]--
+				if pm[entryID(e)] > 0 {
+					pm[entryID(e)]--
 					continue
 				}
 				out = append(out, entryCh(ActionAdded, c, e, ""))
 			}
 			for _, e := range p.Entries {
-				if pm[e.Line] > 0 {
-					pm[e.Line]--
+				if pm[entryID(e)] > 0 {
+					pm[entryID(e)]--
 					out = append(out, entryCh(ActionRemoved, c, e, ""))
 				}
+			}
+			if x, ok := pastCapChange(p.Truncated || c.Truncated, p.ContentHash, c.ContentHash, c.Size); ok {
+				y := ch(ActionModified, SubjectCronFile, c)
+				y.Detail, y.Flags = x, c.Flags
+				out = append(out, y)
 			}
 		case !readable(p.Unread, p.Error) && readable(c.Unread, c.Error):
 			for _, e := range c.Entries {

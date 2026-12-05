@@ -65,6 +65,15 @@ func TestAuditPersistenceEndpoint(t *testing.T) {
 			b.Summary.Changes != 2 || len(b.Changes) != 1 || b.Changes[0].Fingerprint != "new" || b.AgeSeconds < 59 {
 			t.Fatalf("unexpected body %+v", b)
 		}
+		// An account sharing a home sees that file and its changes.
+		persistAuditCurrent = func() persistaudit.View {
+			return persistaudit.View{Enabled: true, Snapshot: &persistaudit.Snapshot{ScannedAt: at,
+				SSHFiles: []persistaudit.KeyFile{{Path: "/srv/.ssh/authorized_keys", Account: "svc", AlsoAccounts: []string{"alias"}}}},
+				Changes: []persistaudit.Change{{Account: "svc", Path: "/srv/.ssh/authorized_keys"}}}
+		}
+		if b := get(t, "/api/v1/audit/persistence?account=alias"); len(b.SSHFiles) != 1 || len(b.Changes) != 1 {
+			t.Fatalf("shared home: %+v", b)
+		}
 		rr := doSystemStatusReq(h, http.MethodGet, "/api/v1/audit/persistence?changes=-1", "admin-secret", false)
 		if rr.Code != http.StatusBadRequest {
 			t.Fatalf("changes=-1: %d", rr.Code)

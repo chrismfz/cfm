@@ -8,18 +8,23 @@
 // matched CageFS's `.cagefs/tmp/` and an account's own `/home/x/tmp/`, and
 // `\beval\b` matched `wp eval-file`. A world-writable directory now counts
 // only as an absolute path (`/tmp/…` after a space, quote, backtick, `=`,
-// `:` or a shell operator), and `eval` only as a word followed by a space, a
-// quote or `$`.
+// `:`, `/`, `.` or a shell operator) or a `cd` into it, and `eval` only as a
+// word (after a space, quote or shell operator) followed by a space, a quote
+// or `$`.
 package cronrisk
 
 import "regexp"
 
 var suspiciousRe = regexp.MustCompile(`(?i)(` +
-	`(curl|wget|fetch)\b[^|;]*\|\s*(ba)?sh\b` + // fetch | sh
+	// fetch | a shell or an interpreter, by name or by path
+	`(curl|wget|fetch)\b[^|;]*\|\s*(\S*/)?((ba|da|z|k)?sh|python[0-9.]*|perl|php|ruby|node)\b` +
 	`|base64\s+(-d|--decode)` +
-	"|(^|[\\s'\"=;|&(<>`:])/(dev/shm|tmp|var/tmp)/" + // run from a world-writable dir
+	// run from a world-writable dir: an absolute path (also //tmp,
+	// /usr/../tmp, ${HOME}/../../tmp), or a cd into one
+	"|(^|[\\s'\"=;|&(<>`:/.])/(dev/shm|tmp|var/tmp)/" +
+	`|\bcd\s+/(dev/shm|tmp|var/tmp)\b` +
 	`|perl\s+-e\b|python[0-9.]*\s+-c\b|php\s+-r\b` +
-	"|(^|[\\s;|&(`])eval[\\s'\"$]" +
+	"|(^|[\\s;|&(`'\"])eval[\\s'\"$]" +
 	`|\bnohup\b` +
 	`)`)
 

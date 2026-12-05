@@ -30,13 +30,21 @@ Every 3 minutes (`persistaudit.Interval`):
   non-comment line is an entry, environment lines included (a changed
   `PATH` or `SHELL` is a change).
 
-Below an account's home no symlink is followed (`openat` with `O_NOFOLLOW`
-at each component): a `.ssh` or `authorized_keys` that is a symlink is
-recorded with its target, flagged `symlink`, and its keys are not read.
-Only a uid 0 account's link is followed (Proxmox links
-`/root/.ssh/authorized_keys` to `/etc/pve/priv/authorized_keys`). Files are
-read with a size cap (256 KiB of keys, 64 KiB of crontab); a capped file is
-`truncated`.
+Below an account's home the scan resolves symlinks itself
+(`resolveBeneath`): a link that stays inside the home (`mv .ssh .s; ln -s
+.s .ssh`) is followed, as sshd would, and flagged `symlink`; a link that
+leaves the home (absolute or through `..`) or loops is recorded with its
+target, flagged `symlink_not_read`, and its keys are not read. The file is
+then opened with `O_NOFOLLOW` at every component, so a link swapped in after
+the resolution fails the open instead of redirecting root's read. Only a uid
+0 account's link out of its home is followed (Proxmox links
+`/root/.ssh/authorized_keys` to `/etc/pve/priv/authorized_keys`), never into
+a FIFO. Files are parsed up to a cap (256 KiB of keys, 64 KiB of crontab;
+flag `truncated`), but hashed whole (`content_sha256`, up to 64 MiB): a key
+or a line hidden behind padding past the cap changes the hash, and is
+reported as a `modified` file whose part past the cap is not itemised. A key
+line is recognised by its blob (its own type field), so sshd's short type
+names (`ED25519`, `RSA`) parse too.
 
 ## Changes
 
@@ -48,7 +56,7 @@ change:
 |---|---|---|
 | `ssh_key` | path + fingerprint | added, removed, modified (options or comment) |
 | `ssh_file` | path | added, removed, modified (mode, owner, symlink) |
-| `cron_entry` | path + line | added, removed (an edited line is both) |
+| `cron_entry` | path + hash of the whole line | added, removed (an edited line is both) |
 | `cron_file` | path | added, removed, modified |
 
 A change happened after `since` (the previous scan) and no later than `at`.
@@ -60,8 +68,9 @@ change log keeps the newest 5000 (`changes.json`). Both files are 0600 in a
 0700 directory: a cron line can carry a password.
 
 **An unknown never reads as a change.** A file that cannot be read (an I/O
-error, a FIFO in its place), or a crontab directory that cannot be listed,
-keeps its last-known content; when it reads again, nothing is reported unless
+error, a FIFO in its place), a crontab directory that cannot be listed, or a
+home that is not there (an unmounted `/home2`, an NFS flap; listed in
+`missing_homes`) keeps its last-known content; when it reads again, nothing is reported unless
 the content really changed. A failed scan (no `/etc/passwd`) keeps the last
 snapshot and is reported as `last_error`.
 
@@ -92,8 +101,11 @@ cfm audit cron --account bob # one account's crontab
 `GET /api/v1/audit/persistence` (admin only; `account=`, `changes=`) is the
 same data as JSON (`schema_version` `audit.persistence.v1`). Each change is
 also one line in the daemon log (`[persistaudit] ssh_key added account=…
-path=… window=…`); a cron line is named there by a hash only (`line#…`),
-never written out: it can carry a password, and logs travel (`cfm_log_tail`).
+path=… window=…`); a cron line is named there by a hash only (`line#…`) and
+a key's options are never written out: either can carry a password, and logs
+travel (`cfm_log_tail`). Account-written text (comments, lines, link
+targets) reaches the log and the `cfm audit` table with its control
+characters escaped.
 A change log that cannot be parsed is moved to `changes.json.bad`, never
 overwritten.
 
@@ -111,7 +123,11 @@ restart.
 - Root can rewrite anything here, the audit's own state included: the audit
   watches accounts, not a compromised root.
 - `/etc/cron.{hourly,daily,weekly,monthly}/` scripts, systemd timers, user
-  units and `AuthorizedKeysCommand` are not read yet.
+  units and `AuthorizedKeysCommand` are not read yet, nor an
+  `AuthorizedKeysFile` set only inside an sshd `Match` block (`sshd -T`
+  prints the global value).
+- Files whose names cron itself skips (`.rpmnew`, `.rpmsave`, `.dpkg-*`,
+  dot files, `~`) are not read.
 
 ## Next slices
 

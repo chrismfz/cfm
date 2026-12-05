@@ -141,7 +141,7 @@ func RunCLI(baseURL string, args []string) error {
 	}
 	if r.ScannedAt == nil {
 		if r.LastError != "" {
-			fmt.Println("[audit] no scan has succeeded yet: " + r.LastError)
+			fmt.Println("[audit] no scan has succeeded yet: " + printable(r.LastError))
 		} else {
 			fmt.Println("[audit] the first scan has not finished yet")
 		}
@@ -177,13 +177,13 @@ func printSummary(r cliResponse) {
 	fmt.Printf("  cron: %d crontab(s), %d line(s), %d flagged\n", s.CronFiles, s.CronEntries, s.FlaggedCron)
 	fmt.Printf("  changes since the baseline: %d\n", s.Changes)
 	if r.LastError != "" {
-		fmt.Println("  last scan FAILED: " + r.LastError)
+		fmt.Println("  last scan FAILED: " + printable(r.LastError))
 	}
 	for _, d := range r.UnreadDirs {
-		fmt.Println("  not listed (last-known content kept): " + d)
+		fmt.Println("  not listed (last-known content kept): " + printable(d))
 	}
 	for _, e := range r.Errors {
-		fmt.Println("  note: " + e)
+		fmt.Println("  note: " + printable(e))
 	}
 }
 
@@ -205,7 +205,7 @@ func printChanges(ch []Change) error {
 		if c.Detail != "" {
 			what += " (" + c.Detail + ")"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", ts(c.At), c.Action, c.Subject, c.Account, what, strings.Join(c.Flags, ","))
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", ts(c.At), c.Action, c.Subject, printable(c.Account), printable(what), strings.Join(c.Flags, ","))
 	}
 	return w.Flush()
 }
@@ -216,10 +216,10 @@ func printKeys(r cliResponse, flagged bool) error {
 	for _, f := range r.SSHFiles {
 		switch {
 		case f.Error != "":
-			fmt.Fprintf(w, "%s\t-\t-\t-\tunreadable: %s\t%s\n", f.Account, f.Error, f.Path)
+			fmt.Fprintf(w, "%s\t-\t-\t-\tunreadable: %s\t%s\n", printable(f.Account), printable(f.Error), printable(f.Path))
 			continue
 		case f.Unread:
-			fmt.Fprintf(w, "%s\t-\t-\t-\t%s\t%s -> %s\n", f.Account, strings.Join(f.Flags, ","), f.Path, f.Symlink)
+			fmt.Fprintf(w, "%s\t-\t-\t-\t%s\t%s (%s)\n", printable(f.Account), strings.Join(f.Flags, ","), printable(f.Path), printable(f.Symlink))
 			continue
 		}
 		for _, k := range f.Keys {
@@ -234,7 +234,7 @@ func printKeys(r cliResponse, flagged bool) error {
 			if len(f.AlsoAccounts) > 0 {
 				acct += "+" + strings.Join(f.AlsoAccounts, "+")
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", acct, dash(k.Type), k.Fingerprint, dash(k.Comment), strings.Join(fl, ","), f.Path)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", printable(acct), dash(k.Type), k.Fingerprint, printable(dash(k.Comment)), strings.Join(fl, ","), printable(f.Path))
 		}
 	}
 	return w.Flush()
@@ -245,7 +245,7 @@ func printCron(r cliResponse, flagged bool) error {
 	fmt.Fprintln(w, "ACCOUNT\tFLAGS\tLINE\tPATH")
 	for _, f := range r.CronFiles {
 		if f.Error != "" || f.Unread {
-			fmt.Fprintf(w, "%s\t%s\t-\t%s\n", f.Account, dash(strings.Join(append(f.Flags, f.Error), " ")), f.Path)
+			fmt.Fprintf(w, "%s\t%s\t-\t%s\n", printable(f.Account), printable(dash(strings.Join(append(append([]string{}, f.Flags...), f.Error), " "))), printable(f.Path))
 			continue
 		}
 		for _, e := range f.Entries {
@@ -253,7 +253,7 @@ func printCron(r cliResponse, flagged bool) error {
 			if flagged && len(fl) == 0 {
 				continue
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", f.Account, dash(strings.Join(fl, ",")), e.Line, f.Path)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", printable(f.Account), dash(strings.Join(fl, ",")), printable(e.Line), printable(f.Path))
 		}
 	}
 	return w.Flush()

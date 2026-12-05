@@ -8,9 +8,11 @@ import (
 	"encoding/hex"
 	"fmt"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"cfm/internal/logging"
 )
@@ -140,13 +142,28 @@ func describe(c Change) string {
 	if what != "" {
 		s += " " + what
 	}
-	if c.Detail != "" {
+	switch {
+	case c.Subject == SubjectSSHKey && c.Action == ActionModified:
+		// Options can carry a credential (command="… --password …").
+		s += " (options or comment changed)"
+	case c.Detail != "":
 		s += " (" + c.Detail + ")"
 	}
 	if len(c.Flags) > 0 {
 		s += fmt.Sprintf(" flags=%v", c.Flags)
 	}
-	return s + " window=" + c.Since.Format(time.RFC3339) + ".." + c.At.Format(time.RFC3339)
+	return printable(s) + " window=" + c.Since.Format(time.RFC3339) + ".." + c.At.Format(time.RFC3339)
+}
+
+// printable escapes control characters (an account writes its own key
+// comments, file names and symlink targets): no ESC or CR reaches an
+// operator's terminal or a log line to rewrite what it shows.
+func printable(s string) string {
+	if strings.IndexFunc(s, func(r rune) bool { return !unicode.IsPrint(r) && r != ' ' }) < 0 {
+		return s
+	}
+	q := strconv.QuoteToGraphic(s)
+	return q[1 : len(q)-1]
 }
 
 var (

@@ -9,6 +9,7 @@ package apiserver
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -111,6 +112,9 @@ func handleAuditPersistence(w http.ResponseWriter, r *http.Request) {
 		t := v.BaselineAt
 		resp.BaselineAt = &t
 	}
+	// ownPaths: the account's files, a shared home's included, so its
+	// changes are found by path as well as by the account they name.
+	ownPaths := map[string]bool{}
 	if s := v.Snapshot; s != nil {
 		t := s.ScannedAt
 		resp.ScannedAt = &t
@@ -120,9 +124,10 @@ func handleAuditPersistence(w http.ResponseWriter, r *http.Request) {
 		resp.UnreadDirs = append(resp.UnreadDirs, s.UnreadDirs...)
 		resp.Errors = append(resp.Errors, s.Errors...)
 		for _, f := range s.SSHFiles {
-			if acct != "" && f.Account != acct {
+			if acct != "" && f.Account != acct && !slices.Contains(f.AlsoAccounts, acct) {
 				continue
 			}
+			ownPaths[f.Path] = true
 			resp.SSHFiles = append(resp.SSHFiles, f)
 			resp.Summary.Keys += len(f.Keys)
 			for _, k := range f.Keys {
@@ -146,7 +151,7 @@ func handleAuditPersistence(w http.ResponseWriter, r *http.Request) {
 	}
 	for i := len(v.Changes) - 1; i >= 0; i-- {
 		c := v.Changes[i]
-		if acct != "" && c.Account != acct {
+		if acct != "" && c.Account != acct && !ownPaths[c.Path] {
 			continue
 		}
 		resp.Summary.Changes++

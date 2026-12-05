@@ -30,8 +30,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   comment, a forced command, a group/world-writable file, a symlinked
   `.ssh`, and a cron line that fetches and runs code or runs from `/tmp` or
   `/dev/shm`, or runs `@reboot`. The first scan on a node is a baseline (no
-  change recorded); an unreadable file keeps its last-known content and never
-  reads as "every key removed". Record only: nothing is removed, blocked or
+  change recorded); an unreadable file, or a home that is not there, keeps
+  its last-known content and never reads as "every key removed". A symlink
+  inside an account's home is followed (one leaving it is recorded, not
+  read), and a file is hashed whole, so a key hidden behind padding past the
+  read cap is still a change. Cron lines and key options never reach the
+  daemon log. Record only: nothing is removed, blocked or
   alerted yet. `cfm audit [changes|keys|cron]` and the admin-only
   `GET /api/v1/audit/persistence` read it; `PERSIST_AUDIT = 0` in `cfm.conf`
   turns it off.

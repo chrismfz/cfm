@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -168,9 +169,20 @@ func (s *scanner) scanKeys(snap *Snapshot) error {
 	// One file can serve several accounts (system users sharing a home):
 	// it is read once, under the first, and lists the others.
 	seen := map[string]int{} // path -> index in snap.SSHFiles, -1 = absent
+	missing := map[string]bool{}
 	for _, a := range accts {
+		_, herr := os.Stat(a.home)
+		homeMissing := errors.Is(herr, os.ErrNotExist)
 		for _, pat := range pats {
 			p := expandKeysFile(pat, a)
+			if _, under := underHome(p, a.home); under && homeMissing {
+				// Not "no keys": the home is not there to read.
+				if !missing[a.home] {
+					missing[a.home] = true
+					snap.MissingHomes = append(snap.MissingHomes, a.home)
+				}
+				continue
+			}
 			if i, ok := seen[p]; ok {
 				if i >= 0 {
 					snap.SSHFiles[i].AlsoAccounts = append(snap.SSHFiles[i].AlsoAccounts, a.name)
@@ -189,20 +201,31 @@ func (s *scanner) scanKeys(snap *Snapshot) error {
 }
 
 // readKeyFile reads one authorized_keys path; nil when it does not exist.
-// Below the account's home no symlink is followed (the account owns those
-// directories); a path outside the home is opened as root's own.
+// Below the account's home a symlink is resolved by the scan itself and
+// only while it stays inside that home (resolveBeneath): a link that leaves
+// it is recorded with its target and not read. A path outside the home is
+// opened as root's own.
 func readKeyFile(path string, a account) *KeyFile {
 	kf := &KeyFile{Path: path, Account: a.name, UID: a.uid, Owner: -1, Keys: []Key{}}
 	var f *os.File
+	var links []string
 	var err error
 	if rel, ok := underHome(path, a.home); ok {
-		f, err = openBeneathNoFollow(a.home, rel)
+		f, links, err = resolveBeneath(a.home, rel)
 	} else {
 		f, err = safefs.OpenRegular(path)
+		if err != nil {
+			if t, lerr := os.Readlink(path); lerr == nil {
+				links, err = []string{path + " -> " + t}, errEscapes
+			}
+		}
+	}
+	if len(links) > 0 {
+		kf.Symlink = strings.Join(links, "; ")
 	}
 	if err != nil {
-		if target, ok := symlinkAt(path, a.home); ok {
-			return symlinkKeyFile(kf, target, a)
+		if errors.Is(err, errEscapes) {
+			return escapingKeyFile(kf, a)
 		}
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			return nil
@@ -213,43 +236,134 @@ func readKeyFile(path string, a account) *KeyFile {
 	defer f.Close()
 	fillStat(f, &kf.Mode, &kf.Owner, &kf.Size, &kf.MTime)
 	readKeys(f, kf)
-	kf.Flags = fileFlags(kf.Mode, kf.Owner, a.uid, kf.Symlink != "")
+	kf.Flags = fileFlags(kf.Mode, kf.Owner, a.uid, kf.Symlink != "", kf.Truncated)
 	return kf
 }
 
-// symlinkKeyFile records a symlinked authorized_keys path. Only a uid 0
-// account's link is followed (its home is root's own: Proxmox links
-// /root/.ssh/authorized_keys into /etc/pve/priv); any other account's is
-// recorded with its target and left unread.
-func symlinkKeyFile(kf *KeyFile, target string, a account) *KeyFile {
-	kf.Symlink = target
+// escapingKeyFile records an authorized_keys path whose symlink leaves the
+// account's home. Only a uid 0 account's is followed (its home is root's
+// own: Proxmox links /root/.ssh/authorized_keys into /etc/pve/priv); any
+// other account's is recorded with its target and left unread.
+func escapingKeyFile(kf *KeyFile, a account) *KeyFile {
 	if a.uid == 0 {
-		f, err := os.Open(kf.Path) // root's own link: follow it
+		f, err := os.OpenFile(kf.Path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0) // root's own link: follow it
 		if err == nil {
 			defer f.Close()
 			if fi, err := f.Stat(); err == nil && fi.Mode().IsRegular() {
 				fillStat(f, &kf.Mode, &kf.Owner, &kf.Size, &kf.MTime)
 				readKeys(f, kf)
-				kf.Flags = fileFlags(kf.Mode, kf.Owner, a.uid, true)
+				kf.Flags = fileFlags(kf.Mode, kf.Owner, a.uid, true, kf.Truncated)
 				return kf
 			}
 		}
 	}
 	kf.Unread = true
-	kf.Flags = []string{"symlink"}
+	kf.Flags = []string{"symlink", "symlink_not_read"}
 	return kf
 }
 
+// errEscapes: a symlink on the path leads outside the account's home, or
+// loops past maxSymlinkHops: the scan does not read through it.
+var errEscapes = errors.New("symlink leaves the home")
+
+const maxSymlinkHops = 8
+
+// resolveBeneath resolves home/rel the way the kernel would for sshd, but
+// never outside home: every symlink below home is read with readlink and
+// its target walked again from home, at most maxSymlinkHops times. The
+// file is then opened with O_NOFOLLOW at every component (openBeneathNoFollow),
+// so a link swapped in after the resolution fails the open instead of
+// redirecting it. links lists each symlink met ("path -> target").
+func resolveBeneath(home, rel string) (*os.File, []string, error) {
+	queue := strings.Split(rel, "/")
+	var done, links []string
+	hops := 0
+	for len(queue) > 0 {
+		p := queue[0]
+		queue = queue[1:]
+		switch p {
+		case "", ".":
+			continue
+		case "..":
+			if len(done) == 0 {
+				return nil, links, errEscapes
+			}
+			done = done[:len(done)-1]
+			continue
+		}
+		cur := filepath.Join(append([]string{home}, append(done, p)...)...)
+		fi, err := os.Lstat(cur)
+		if err != nil {
+			return nil, links, err
+		}
+		if fi.Mode()&os.ModeSymlink == 0 {
+			done = append(done, p)
+			continue
+		}
+		t, err := os.Readlink(cur)
+		if err != nil {
+			return nil, links, err
+		}
+		links = append(links, cur+" -> "+t)
+		if hops++; hops > maxSymlinkHops {
+			return nil, links, errEscapes
+		}
+		if filepath.IsAbs(t) {
+			r, ok := underHome(filepath.Clean(t), home)
+			if !ok {
+				return nil, links, errEscapes
+			}
+			done, queue = nil, append(strings.Split(r, "/"), queue...)
+		} else {
+			queue = append(strings.Split(t, "/"), queue...)
+		}
+	}
+	if len(done) == 0 {
+		return nil, links, fmt.Errorf("%s: resolves to the home itself", rel)
+	}
+	f, err := openBeneathNoFollow(home, strings.Join(done, "/"))
+	return f, links, err
+}
+
+// hashMax bounds how much of a file is hashed (the content hash catches a
+// change past the parse cap): far more than sshd or cron would ever be
+// given in practice.
+const hashMax = 64 << 20
+
+// readCapped reads up to max bytes of f for parsing and hashes all of it
+// (up to hashMax), so content hidden past the cap still changes the hash.
+func readCapped(f *os.File, max int) (b []byte, truncated bool, sum string, err error) {
+	h := sha256.New()
+	buf := make([]byte, 0, 4096)
+	chunk := make([]byte, 32<<10)
+	total := 0
+	r := io.LimitReader(f, hashMax)
+	for {
+		n, rerr := r.Read(chunk)
+		if n > 0 {
+			h.Write(chunk[:n])
+			total += n
+			if room := max - len(buf); room > 0 {
+				buf = append(buf, chunk[:min(n, room)]...)
+			}
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			return nil, false, "", rerr
+		}
+	}
+	return buf, total > max, hex.EncodeToString(h.Sum(nil)), nil
+}
+
 func readKeys(f *os.File, kf *KeyFile) {
-	b, err := io.ReadAll(io.LimitReader(f, maxKeyFileBytes+1))
+	b, truncated, sum, err := readCapped(f, maxKeyFileBytes)
 	if err != nil {
 		kf.Error = err.Error()
 		return
 	}
-	if len(b) > maxKeyFileBytes {
-		b = b[:maxKeyFileBytes]
-		kf.Truncated = true
-	}
+	kf.Truncated, kf.ContentHash = truncated, sum
 	for i, ln := range strings.Split(string(b), "\n") {
 		if len(kf.Keys) >= maxKeysPerFile {
 			kf.Truncated = true
@@ -262,7 +376,7 @@ func readKeys(f *os.File, kf *KeyFile) {
 	}
 }
 
-func fileFlags(mode string, owner, uid int, symlink bool) []string {
+func fileFlags(mode string, owner, uid int, symlink, truncated bool) []string {
 	var fl []string
 	if m, err := strconv.ParseUint(mode, 8, 32); err == nil && m&0o022 != 0 {
 		fl = append(fl, "group_or_world_writable")
@@ -272,6 +386,9 @@ func fileFlags(mode string, owner, uid int, symlink bool) []string {
 	}
 	if symlink {
 		fl = append(fl, "symlink")
+	}
+	if truncated {
+		fl = append(fl, "truncated")
 	}
 	return fl
 }
@@ -340,65 +457,73 @@ func openBeneathNoFollow(home, rel string) (*os.File, error) {
 	return f, nil
 }
 
-// symlinkAt reports the first symlink on path at or below home (the file
-// itself, or a directory such as .ssh), with its target.
-func symlinkAt(path, home string) (string, bool) {
-	rel, ok := underHome(path, home)
-	if !ok {
-		if t, err := os.Readlink(path); err == nil {
-			return t, true
-		}
-		return "", false
-	}
-	cur := home
-	for _, p := range strings.Split(rel, "/") {
-		cur = filepath.Join(cur, p)
-		if t, err := os.Readlink(cur); err == nil {
-			if cur != path {
-				return cur + " -> " + t, true
-			}
-			return t, true
-		}
-	}
-	return "", false
-}
-
 // parseKeyLine parses one authorized_keys line: [options] type blob
-// [comment]. A blank or comment line is not a key.
+// [comment]. A blank or comment line is not a key. The key is recognised by
+// its blob (base64 of an SSH key whose own first field names its type), not
+// by the type word, which sshd also accepts in short forms (ED25519, RSA).
 func parseKeyLine(ln string) (Key, bool) {
 	ln = strings.TrimSpace(ln)
 	if ln == "" || strings.HasPrefix(ln, "#") {
 		return Key{}, false
 	}
 	var k Key
-	f, rest := splitField(ln)
-	if !isKeyType(f) {
-		k.Options = clip(f, maxOptionsLen)
-		f, rest = splitField(rest)
+	typ, raw, comment, ok := keyFields(ln)
+	if !ok {
+		f1, rest := splitField(ln)
+		k.Options = clip(f1, maxOptionsLen)
+		typ, raw, comment, ok = keyFields(rest)
 	}
-	blob, comment := splitField(rest)
-	k.Comment = clip(strings.TrimSpace(comment), maxCommentLen)
-	raw, err := base64.StdEncoding.DecodeString(blob)
-	if !isKeyType(f) || err != nil || len(raw) == 0 {
+	if !ok {
 		sum := sha256.Sum256([]byte(ln))
 		k.Fingerprint = "line:" + hex.EncodeToString(sum[:8])
 		k.Flags = append(k.Flags, "unparsable")
+		// Still read a comment-looking last field: a known-bad comment must
+		// not hide behind a line the parser does not understand.
+		if fs := strings.Fields(ln); len(fs) >= 3 {
+			k.Comment = clip(fs[len(fs)-1], maxCommentLen)
+		}
+		k.Flags = append(k.Flags, badCommentFlag(k.Comment)...)
 		return k, true
 	}
-	k.Type = f
+	k.Type = typ
+	k.Comment = clip(strings.TrimSpace(comment), maxCommentLen)
 	sum := sha256.Sum256(raw)
 	k.Fingerprint = "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
-	lc := strings.ToLower(k.Comment)
-	for _, bad := range knownBadComments {
-		if strings.Contains(lc, bad) {
-			k.Flags = append(k.Flags, "known_bad_comment")
-			break
-		}
-	}
+	k.Flags = append(k.Flags, badCommentFlag(k.Comment)...)
 	if k.Options != "" && hasOption(k.Options, "command") {
 		k.Flags = append(k.Flags, "forced_command")
 	}
 	return k, true
+}
+
+// keyFields reads "<type word> <blob> [comment]" and returns the blob's own
+// key type when the blob decodes to an SSH public key.
+func keyFields(s string) (typ string, raw []byte, comment string, ok bool) {
+	_, rest := splitField(s)
+	blob, comment := splitField(rest)
+	raw, err := base64.StdEncoding.DecodeString(blob)
+	if err != nil || len(raw) < 4 {
+		return "", nil, "", false
+	}
+	n := int(binary.BigEndian.Uint32(raw[:4]))
+	if n <= 0 || n > 64 || 4+n > len(raw) {
+		return "", nil, "", false
+	}
+	typ = string(raw[4 : 4+n])
+	if !isKeyType(typ) {
+		return "", nil, "", false
+	}
+	return typ, raw, comment, true
+}
+
+func badCommentFlag(comment string) []string {
+	lc := strings.ToLower(comment)
+	for _, bad := range knownBadComments {
+		if strings.Contains(lc, bad) {
+			return []string{"known_bad_comment"}
+		}
+	}
+	return nil
 }
 
 func isKeyType(s string) bool {

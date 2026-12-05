@@ -5,8 +5,9 @@ package persistaudit
 // /etc/crontab and /etc/cron.d/*.
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -58,8 +59,7 @@ func (s *scanner) scanCronDir(snap *Snapshot, dir, account string) {
 		name := e.Name()
 		// cron skips dot files; crontab(1) stages its edit as tmp.* in the
 		// spool and renames it in place.
-		if e.IsDir() || strings.HasPrefix(name, ".") || strings.HasSuffix(name, "~") ||
-			account == "" && strings.HasPrefix(name, "tmp.") {
+		if e.IsDir() || notACrontab(name) || account == "" && strings.HasPrefix(name, "tmp.") {
 			continue
 		}
 		acct := account
@@ -97,15 +97,12 @@ func readCronFile(path, account string) *CronFile {
 	if m, err := strconv.ParseUint(cf.Mode, 8, 32); err == nil && m&0o022 != 0 {
 		cf.Flags = append(cf.Flags, "group_or_world_writable")
 	}
-	b, err := io.ReadAll(io.LimitReader(f, maxCronFileBytes+1))
+	b, truncated, sum, err := readCapped(f, maxCronFileBytes)
 	if err != nil {
 		cf.Error = err.Error()
 		return cf
 	}
-	if len(b) > maxCronFileBytes {
-		b = b[:maxCronFileBytes]
-		cf.Truncated = true
-	}
+	cf.Truncated, cf.ContentHash = truncated, sum
 	for _, ln := range strings.Split(string(b), "\n") {
 		ln = strings.TrimSpace(ln)
 		if ln == "" || strings.HasPrefix(ln, "#") {
@@ -115,9 +112,31 @@ func readCronFile(path, account string) *CronFile {
 			cf.Truncated = true
 			break
 		}
-		cf.Entries = append(cf.Entries, CronEntry{Line: clip(ln, maxCronLineLen), Flags: cronFlags(ln)})
+		cf.Entries = append(cf.Entries, CronEntry{Line: clip(ln, maxCronLineLen), Hash: lineHash(ln), Flags: cronFlags(ln)})
+	}
+	if cf.Truncated {
+		cf.Flags = append(cf.Flags, "truncated")
 	}
 	return cf
+}
+
+func lineHash(ln string) string {
+	sum := sha256.Sum256([]byte(ln))
+	return hex.EncodeToString(sum[:12])
+}
+
+// notACrontab: names cron itself skips (cronie: dot files, editor backups,
+// rpm's leftovers; Debian's package-manager leftovers).
+func notACrontab(name string) bool {
+	if strings.HasPrefix(name, ".") || strings.HasSuffix(name, "~") || strings.Contains(name, ".dpkg-") {
+		return true
+	}
+	for _, suf := range []string{".rpmnew", ".rpmsave", ".rpmorig", ".swp"} {
+		if strings.HasSuffix(name, suf) {
+			return true
+		}
+	}
+	return false
 }
 
 func cronFlags(ln string) []string {

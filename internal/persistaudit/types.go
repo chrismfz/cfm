@@ -50,17 +50,23 @@ type KeyFile struct {
 	Symlink string `json:"symlink,omitempty"`
 	// Unread: the keys behind this path were not read (a symlink outside
 	// root's own home is never followed); Keys is empty, not "no keys".
-	Unread    bool     `json:"unread,omitempty"`
-	Truncated bool     `json:"truncated,omitempty"`
-	Error     string   `json:"error,omitempty"`
-	Flags     []string `json:"flags,omitempty"`
-	Keys      []Key    `json:"keys"`
+	Unread    bool `json:"unread,omitempty"`
+	Truncated bool `json:"truncated,omitempty"`
+	// ContentHash is the sha256 of the whole file: content past the parse
+	// cap still changes it.
+	ContentHash string   `json:"content_sha256,omitempty"`
+	Error       string   `json:"error,omitempty"`
+	Flags       []string `json:"flags,omitempty"`
+	Keys        []Key    `json:"keys"`
 }
 
 // CronEntry is one non-comment line of a crontab (environment lines
 // included: a changed PATH or SHELL is a change).
 type CronEntry struct {
+	// Line is the line, clipped for display; Hash (of the whole line) is
+	// its identity, so a change past the clip is still a change.
 	Line  string   `json:"line"`
+	Hash  string   `json:"hash"`
 	Flags []string `json:"flags,omitempty"`
 }
 
@@ -69,17 +75,18 @@ type CronEntry struct {
 type CronFile struct {
 	Path string `json:"path"`
 	// Account is the spool file's user, or "system" for /etc.
-	Account   string      `json:"account"`
-	Mode      string      `json:"mode,omitempty"`
-	Owner     int         `json:"owner_uid"`
-	Size      int64       `json:"size"`
-	MTime     time.Time   `json:"mtime,omitempty"`
-	Symlink   string      `json:"symlink,omitempty"`
-	Unread    bool        `json:"unread,omitempty"`
-	Truncated bool        `json:"truncated,omitempty"`
-	Error     string      `json:"error,omitempty"`
-	Flags     []string    `json:"flags,omitempty"`
-	Entries   []CronEntry `json:"entries"`
+	Account     string      `json:"account"`
+	Mode        string      `json:"mode,omitempty"`
+	Owner       int         `json:"owner_uid"`
+	Size        int64       `json:"size"`
+	MTime       time.Time   `json:"mtime,omitempty"`
+	Symlink     string      `json:"symlink,omitempty"`
+	Unread      bool        `json:"unread,omitempty"`
+	Truncated   bool        `json:"truncated,omitempty"`
+	ContentHash string      `json:"content_sha256,omitempty"`
+	Error       string      `json:"error,omitempty"`
+	Flags       []string    `json:"flags,omitempty"`
+	Entries     []CronEntry `json:"entries"`
 }
 
 // Snapshot is one scan of the node.
@@ -94,7 +101,11 @@ type Snapshot struct {
 	// UnreadDirs are directories the scan could not list: files under them
 	// keep their last-known content.
 	UnreadDirs []string `json:"unread_dirs,omitempty"`
-	Errors     []string `json:"errors,omitempty"`
+	// MissingHomes are passwd homes that do not exist (an unmounted /home2,
+	// an NFS flap, or a system account's /nonexistent): files under them
+	// keep their last-known content, like an unread directory's.
+	MissingHomes []string `json:"missing_homes,omitempty"`
+	Errors       []string `json:"errors,omitempty"`
 }
 
 // Change subjects and actions.
