@@ -3,6 +3,7 @@ package webdetector
 import (
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"cfm/internal/firewall"
@@ -72,6 +73,7 @@ const (
 // vhostShort is one vhost's short window, summed over its buckets.
 type vhostShort struct {
 	req, dyn, dynDirect, dynProto, dynH1 int
+	dynRefInt                            int // dynamic requests referred by the site itself
 	head, proto, h10Browser, h10All      int
 	logged                               int // the method mix: requests the access log carried
 	h10IPs                               map[string]struct{}
@@ -134,6 +136,7 @@ func (e *Engine) vhostProfileShort(host string) *vhostShort {
 		v.req += b.total
 		v.dyn += b.cDyn
 		v.dynDirect += b.cDynDirect
+		v.dynRefInt += b.cDynRefInt
 		v.dynProto += b.cDynProto
 		v.dynH1 += b.cDynH1
 		v.proto += b.cProto
@@ -303,6 +306,38 @@ func (e *Engine) vhostProfileShortRender(v *vhostShort, originNH string) (string
 		dcAll = vpPct(dc, v.req)
 		r.asn, r.asnTopPct, r.dcAllPct = asn, vpPctInt(topN, v.req), vpPctInt(dc, v.req)
 	}
+	// The geo spread vhost_features reads: the countries and ASNs of the
+	// busiest vhostProfileASNLookups addresses, one per client
+	// (firewall.CountKey: an IPv6 client rotating in its /64 is one), from a
+	// live mmdb read (LookupGeoFast: the enricher's cache can hold a day-old
+	// or empty record, as the solve path found).
+	geoCC, geoASN := map[string]int{}, map[uint]int{}
+	if e.enr != nil {
+		seen := make(map[string]struct{}, len(list))
+		for _, x := range list {
+			k := v.countKey(x.ip)
+			if _, dup := seen[k]; dup {
+				continue
+			}
+			seen[k] = struct{}{}
+			g := e.enr.LookupGeoFast(x.ip)
+			if cc := strings.ToUpper(g.CountryISO); armCCOK(cc) {
+				geoCC[cc]++
+			}
+			if g.ASN != 0 {
+				geoASN[g.ASN]++
+			}
+		}
+	}
+	r.ccN, r.asnN = len(geoCC), len(geoASN)
+	for c, n := range geoCC {
+		r.geoCCKnown += n
+		if n > r.ccTopN || (n == r.ccTopN && c < r.ccTop) {
+			r.ccTop, r.ccTopN = c, n
+		}
+	}
+	r.refIntPct = vpPctInt(v.dynRefInt, v.dyn-v.dynDirect)
+	r.refIntN = v.dyn - v.dynDirect
 	r.uaTopPct = vpPctInt(v.uaTop, v.logged)
 	r.netTopPct = vpPctInt(netTop, v.req)
 	r.staticPct = vpPctInt(v.static, v.logged)

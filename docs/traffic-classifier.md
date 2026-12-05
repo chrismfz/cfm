@@ -2022,6 +2022,15 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       to JA4's shape) and are NOT part of `tls_fp=`. A population, never
       one client: Brave and Chrome share one, and a TLS interceptor
       (AdGuard's HTTPS filtering, antivirus) speaks for everyone behind it.
+    - `signal=vhost_features` (2026-12-05, `abuse_shadow_vhost_features.go`,
+      `cfm.abuse_shadow.log`, SHADOW, under `ABUSE_SHADOW`): P6's
+      collection line for the offline replay. Every 5 minutes, one line per
+      vhost with 20+ addresses in its long-window row, the 60 busiest at
+      most: the arm state and the row (`chal uniq rps score bot exempt
+      bot_nc score_nc`), `vhost_profile`'s short-window fields, then
+      `ref_int` (the share of referred dynamic requests referred by the site
+      itself), `cc_n` / `asn_n` / `cc_top` (the geo spread of the busiest 200
+      addresses). Fields and method: `docs/vhost-auto-arm.md` §8.4.
     - `signal=vhost_profile` (2026-12-04, `abuse_shadow_vhost_profile.go`,
       `cfm.abuse_shadow.log`, SHADOW, under `ABUSE_SHADOW`): every 10
       minutes, one line per vhost whose long-window row counts 50+

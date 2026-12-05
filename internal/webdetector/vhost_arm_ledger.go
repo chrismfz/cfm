@@ -512,6 +512,13 @@ type vpReadings struct {
 	ips, botIPs         int
 	botCapped           bool
 	clients             int // browser clients: firewall.CountKey of the addresses with no bot UA
+	// vhost_features (P6): the geo spread of the looked-up addresses
+	// (countries, ASNs, the top country and how many had a country), and
+	// the share of referred dynamic requests whose Referer is the site.
+	ccN, asnN          int
+	ccTop              string
+	ccTopN, geoCCKnown int
+	refIntPct, refIntN int
 }
 
 // The contradiction rule's bars (provisional: taken from the 2026-12-03 read

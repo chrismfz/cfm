@@ -26,6 +26,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   it is for cfm-web's hourly SSH key index, so no cron line (a
   `mysqldump -p…` can carry a password) leaves the node for it. The response
   says `cron_omitted`.
+- **`signal=vhost_features` in `cfm.abuse_shadow.log`** (shadow, under
+  `ABUSE_SHADOW`; decides nothing): every 5 minutes, the numbers of each vhost
+  with 20+ addresses (the 60 busiest), for the offline replay that decides
+  whether the automatic vhost challenge should arm on how far a crowd is from
+  the site's own normal rather than on fixed counts (P6,
+  `docs/vhost-auto-arm.md` §8). Next to the `vhost_profile` readings it
+  carries two new tells: `ref_int`, the share of referred page requests that
+  came from the site itself (readers navigate, one-page farms do not), and the
+  geo spread `cc_n` / `asn_n` / `cc_top` (MaxMind only).
 - **The persistence audit reaches `whats_wrong` and `account_forensics`.**
   `whats_wrong` names an SSH key or cron line planted or changed with a flag
   (or a key added for root) in the last 24 h, one finding per account, and
@@ -47,6 +56,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   re-arm backoff no longer doubles `would_hold` after an arm that people
   solved (`backoff=skip_humans` on `auto_on_ctx`). The arm outcome keeps the
   reading under `shadow` (withheld from scoped callers). `docs/vhost-auto-arm.md`.
+
+### Security
+- **WAF rule 329 (PHP object injection) no longer skips a request with a
+  `wordpress_logged_in_` cookie.** Any client can send that cookie and the
+  edge cannot check it, so it was a free bypass of an armed block rule, and
+  a non-WordPress app (Magento) ignores it. Such a request is now scanned and
+  recorded logonly, its reason tagged `:WP_LOGGED_IN`, whatever the rule's
+  mode: nothing new is blocked yet, and the hits show what logged-in
+  WordPress traffic sends before anything is enforced on it.
 
 ## 2026.12.05
 
