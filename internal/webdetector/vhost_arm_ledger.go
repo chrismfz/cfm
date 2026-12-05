@@ -519,6 +519,9 @@ type vpReadings struct {
 	ccTop              string
 	ccTopN, geoCCKnown int
 	refIntPct, refIntN int
+	// b: the anomaly badge's readings over the addresses with no bot UA
+	// (abuse_shadow_anomaly_browser.go).
+	b browserReadings
 }
 
 // The contradiction rule's bars (provisional: taken from the 2026-12-03 read

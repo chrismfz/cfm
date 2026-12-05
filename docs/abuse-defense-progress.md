@@ -361,6 +361,37 @@ recorded here, not fixed, so a later session does not trip on them.
 
 ## 6. Entries
 
+### 2026-12-05 night — the anomaly badge, first 2.5 hours (8 nodes, 21:25–23:57 EET)
+
+`vhost_features` and `vh_anom` (#1928–#1930), read at 23:55. Read only.
+
+- **It runs.** 4 575 `vhost_features` lines on 8 nodes (titan 1009, earth
+  759, orion 721, qualityweb 652, mars 621, rigel 479, virgo 248, speedhost
+  86): `anomaly` on 129 lines / 38 vhosts, `bots` on 1 339 / 159. Every
+  `auto_on_ctx` after the deploy carries `anomaly=` (38). No panic.
+- **Right:** malamidis.gr (`oneshot+ua_top`; 1 solve of 189, 54 rejects),
+  olicatessen.gr (`oneshot+cc_spread`; 27 of 805 solved, the solvers Greek,
+  `aud GR:90/31`: a farm crowd with a minority of people), the
+  tzampalampa / kyrkousis / mountain-house / kontopanagiotis crowds (almost
+  no bot UA, US residential ASNs at midnight on Greek shops). anastasiadi.gr's
+  people arm read `anomaly=-` with `humans_aud=GR:100/19`.
+- **Bot UA inflates the tells:** a badged crowd's addresses were 24 % bot UA
+  (median), 46 of 129 lines ≥ 30 %; `oneshot`, `cc_spread`, `net_top` 28–29 %,
+  `ua_top` 16 %, `ref_none` 12 %. polis-hammam.gr (42/131) and
+  anastasiadi.gr (31/72) badged once each.
+- **Missed: the asset gate shut by the farm.** armafabrics.gr: 1 132
+  clients, 94–99 % one page and no asset, 4 solves of 2 891, static share 2 %:
+  `anomaly=-`. malamidis.gr at 23:12 the same (97 % of 319, static 8 %).
+  52 lines on 13 vhosts.
+- **qualityweb blind:** `ABUSE_SHADOW_RATE_OUTLIER = 0` there (the reference
+  default), so no `oneshot` / `noasset` on any of its 652 lines and no
+  `contra` (www.ekalogeropoulos.gr: 70–84 % CN, `ua_top=75`, no badge).
+- **Decided (operator, 2026-12-05):** the tells read browser clients only,
+  the asset gate is also read on the visitors who browse, and
+  `ABUSE_SHADOW` / `_RATE_OUTLIER` / `_DATACENTER` default to on
+  (`docs/vhost-auto-arm.md` §8.5). Next read: 2026-12-06 20:40, with
+  `b_*` and `b_gate=`.
+
 ### 2026-12-05 evening — arm ledger, 31 hours (7 nodes, 2026-12-04 12:29 to 12-05 19:35 EET)
 
 - **Window and source:** `detection_history type=challenge_vhost_arm_outcome node=all`, 337 arms (245 since the first read). Solvers come from `challenge_solved` on the humans-flagged hosts.

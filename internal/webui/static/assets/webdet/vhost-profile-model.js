@@ -415,8 +415,10 @@ export function wafRuleRows(ov) {
 // crowdView words GET vhost-profile's `crowd` (vhost_profile_crowd.go): the
 // readings behind the anomaly badge in plain sentences, the tells they make
 // now, and the host's last automatic arms with how each ended. Plain enough
-// to show a site owner why their site was challenged. A reading the daemon
-// did not measure is absent and is not shown (never a made-up zero).
+// to show a site owner why their site was challenged. The readings are the
+// browser visitors' (the addresses that sent no bot UA), as the tells read
+// them. A reading the daemon did not measure is absent and is not shown
+// (never a made-up zero).
 
 const has = (v) => v !== undefined && v !== null && Number.isFinite(Number(v));
 
@@ -432,11 +434,17 @@ export function crowdView(p, now = new Date()) {
     add("clients", "Visitors", `${num(c.clients)} browser visitors (${ips} addresses; ${num(c.bot_ips)}${c.bot_capped ? "+" : ""} declared themselves bots)`, ["bots"]);
     if (has(c.oneshot_pct)) add("oneshot", "One page, no assets", `${num(c.oneshot_pct)} % of ${num(c.oneshot_n)} visitors opened a single page and loaded no images, CSS or scripts`, ["oneshot"]);
     if (has(c.noasset_pct)) add("noasset", "Several pages, no assets", `${num(c.noasset_pct)} % of ${num(c.noasset_n)} visitors with several pages loaded no assets at all`, ["noasset"]);
-    if (has(c.static_pct)) add("static", "Assets", `${num(c.static_pct)} % of the requests were images, CSS or scripts${num(c.static_pct) < 10 ? " (too few to read the asset tells: a CDN or an asset host?)" : ""}`, []);
+    if (has(c.static_pct)) {
+      const browsing = num(c.gate_browsing);
+      const seen = browsing > 0 ? `; ${num(c.gate_assets)} of ${browsing} visitors with several pages loaded the site's own assets` : "";
+      const shut = c.gate_open === undefined ? num(c.static_pct) < 10 : c.gate_open === false; // an older daemon sends no gate
+      const off = shut ? " (too few to read the asset tells: a CDN or an asset host?)" : "";
+      add("static", "Assets", `${num(c.static_pct)} % of the requests were images, CSS or scripts${seen}${off}`, []);
+    }
     if (has(c.ref_int_pct)) add("ref_int", "Clicks inside the site", `${num(c.ref_int_pct)} % of ${num(c.ref_int_n)} referred page requests came from clicks inside the site`, ["ref_none"]);
-    if (has(c.ua_top_pct)) add("ua_top", "Top browser string", `one browser string sent ${num(c.ua_top_pct)} % of the requests`, ["ua_top"]);
-    if (has(c.net_top_pct)) add("net_top", "Top network", `one network (/24) sent ${num(c.net_top_pct)} % of the requests`, ["net_top"]);
-    if (has(c.asn_top_pct)) add("asn", "Top provider", `AS${num(c.asn_top)} sent ${num(c.asn_top_pct)} % of the requests; ${has(c.dc_all_pct) ? num(c.dc_all_pct) : "?"} % came from datacenters`, ["dc_asn"]);
+    if (has(c.ua_top_pct)) add("ua_top", "Top browser string", `one browser string sent ${num(c.ua_top_pct)} % of the visitors' requests`, ["ua_top"]);
+    if (has(c.net_top_pct)) add("net_top", "Top network", `one network (/24) sent ${num(c.net_top_pct)} % of the visitors' requests`, ["net_top"]);
+    if (has(c.asn_top_pct)) add("asn", "Top provider", `AS${num(c.asn_top)} sent ${num(c.asn_top_pct)} % of the visitors' requests; ${has(c.dc_all_pct) ? num(c.dc_all_pct) : "?"} % came from datacenters`, ["dc_asn"]);
     if (has(c.cc_top_pct)) add("cc", "Countries", `visitors from ${num(c.cc_n)} countries; the most, ${str(c.cc_top)}, is ${num(c.cc_top_pct)} % of ${num(c.cc_known)} with a known country`, ["cc_spread"]);
   }
   let verdict;

@@ -417,6 +417,12 @@ alone).
      reads, no DNS; `-` without the databases). These are per CLIENT, while
      `asn_top` / `dc_all` are shares of REQUESTS: the replay must not read the
      two bases as one;
+   - `b_oneshot`, `b_noasset`, `b_ua_top`, `b_net_top`, `b_asn_top`,
+     `b_dc_all`, `b_cc_top=<cc>:<pct>/<known>/<countries>` (since
+     2026-12-06): the same readings over the addresses with no bot UA, which
+     the badge's tells read (§8.5), and `b_gate=<assets>/<browsing>/<1|0>`,
+     the asset gate: browser clients with 2+ pages, how many of them loaded
+     3+ of the vhost's own assets, and whether the asset tells can be read;
    - `anomaly=<tells|->` (since the badge, §8.5): the V0 badge's tells.
 
    Not in the first line, each its own change: `returning` (it needs a
@@ -476,6 +482,45 @@ busiest): a vhost that leaves the run loses its badge at the next run.
 
 A country is never a `deny`: the country / ASN policies stay challenge tiers
 only (doctrine). The bars are V0's and provisional; the replay re-reads them.
+
+**Browser readings (since 2026-12-06,
+`abuse_shadow_anomaly_browser.go`).** Every tell but `bots` reads the
+addresses that sent no bot UA, and the badge needs 20+ such clients (none
+when the bot-UA set hit its cap). The first night's read (2026-12-05, 129
+badged lines) showed why: a quarter of a badged crowd's addresses had a bot
+UA (median), up to 40 % on the people sites (polis-hammam.gr,
+anastasiadi.gr), and `oneshot`, `cc_spread` and `net_top` were the tells
+they inflated (median 28–29 % bot UA). `ref_none` still reads every address
+(a bucket counter; its badges' crowds were the least bot-UA, 12 %). The
+`vhost_profile` / `vhost_features` fields and the `contra` rule keep reading
+the whole crowd (one series since 2026-12-04); the browser readings ride
+`vhost_features` as `b_*` (§8.4).
+
+**The asset gate.** `oneshot` / `noasset` need the vhost to serve its own
+assets: behind a CDN everyone reads "no asset". `contra` reads that as the
+static share of all logged requests (≥ 10 %). A wide one-shot farm fetches no
+asset, so it pulls that share down and shuts the tell that would catch it:
+armafabrics.gr on 2026-12-05 (1132 clients, 94–99 % one page and no asset, 4
+solves of 2891 challenges, static share 2 %, no badge), malamidis.gr at 23:12
+(97 % of 319, 8 %); 52 lines on 13 vhosts that night. The badge's gate is
+also open when the visitors who browse load assets: of the browser clients
+with 2+ dynamic requests (5 at least; a one-shot farm is not among them),
+30 %+ fetched 3+ static assets from the vhost. A browser on a CDN site
+fetches at most a favicon or two from the origin, so the gate stays shut
+there. A farm of 2+ page clients with no asset can still shut it (it is then
+most of the browsing clients); the whole crowd's share keeps it open as
+before.
+
+**It needs `ABUSE_SHADOW_RATE_OUTLIER`** too: the per-address page and asset
+maps behind `oneshot`, `noasset` and the gate are kept only with it on.
+Without them those readings are `-` and only `ref_none` can be a behaviour
+tell (qualityweb ran it off until 2026-12-06). It defaults to on since
+2026-12-06, with `ABUSE_SHADOW` and `ABUSE_SHADOW_DATACENTER`.
+
+**For the replay:** `anomaly=` on `vhost_features`, on the ledger's
+`auto_on_ctx` / `on_ctx` and `vh_anom=` change meaning on 2026-12-06 (the
+browser readings, the asset gate, the 20-client floor). Read the arms and
+lines before and after as two series.
 
 **Where it shows (one source, every surface):**
 - **API:** the badge rides on the rows the existing views already read

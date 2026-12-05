@@ -368,10 +368,12 @@ watch them accumulate from the gateway. Contract:
 - Nothing enforces during burn-in. Promotion = flip a per-signal `…_ENFORCE`
   and route the verdict into the existing per-IP/subnet challenge.
 
-## 6. Config (all default OFF; good-bot exemption default ON)
+## 6. Config (default ON since 2026-12-06; log-only)
 
-- `ABUSE_SHADOW` — master log-only switch (default 0).
-- `ABUSE_SHADOW_DATACENTER` — Signal A shadow (default 0).
+- `ABUSE_SHADOW` — master log-only switch (default 1; 0 before 2026-12-06).
+- `ABUSE_SHADOW_DATACENTER` — Signal A shadow (default 1; 0 before 2026-12-06).
+- `ABUSE_SHADOW_RATE_OUTLIER` — Signal C and the per-IP page/asset maps the
+  vhost readings need (default 1; 0 before 2026-12-06).
 - `ABUSE_SHADOW_GOODBOT_EXEMPT` — FCrDNS good-bot exemption (default 1).
 - (later) `…_ENUMERATION`, `…_RATE_OUTLIER`, per-signal `…_ENFORCE`,
   allowlist keys.

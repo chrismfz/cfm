@@ -730,9 +730,9 @@ func init() {
 			ChallengeSuspiciousMinRPSEnforce: kvBool(kv, "CHALLENGE_SUSPICIOUS_VHOST_MIN_RPS_ENFORCE", false),
 
 			// Abuse-shadow (log-only entity signals). Master + Signal C off by default; good-bot exempt on.
-			AbuseShadow:              kvBool(kv, "ABUSE_SHADOW", false),
-			AbuseShadowRateOutlier:   kvBool(kv, "ABUSE_SHADOW_RATE_OUTLIER", false),
-			AbuseShadowDatacenter:    kvBool(kv, "ABUSE_SHADOW_DATACENTER", false),
+			AbuseShadow:              kvBool(kv, "ABUSE_SHADOW", true),
+			AbuseShadowRateOutlier:   kvBool(kv, "ABUSE_SHADOW_RATE_OUTLIER", true),
+			AbuseShadowDatacenter:    kvBool(kv, "ABUSE_SHADOW_DATACENTER", true),
 			AbuseShadowGoodbotExempt: kvBool(kv, "ABUSE_SHADOW_GOODBOT_EXEMPT", true),
 			AbuseShadowRateK:         kvFlt(kv, "ABUSE_SHADOW_RATE_K", 0),
 			AbuseShadowRateFloor:     kvFlt(kv, "ABUSE_SHADOW_RATE_FLOOR", 0),

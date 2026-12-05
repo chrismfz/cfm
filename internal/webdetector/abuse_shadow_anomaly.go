@@ -48,7 +48,9 @@ const (
 // anomalyTells reads a vhost_features rendering and returns the badge's
 // tells: two or more, one of them a behaviour tell (a single reading never
 // makes the badge), or just "bots" when the crowd is mostly self-declared
-// bots, or nil.
+// bots, or nil. The tells read the browser readings (r.b: the addresses with
+// no bot UA, abuse_shadow_anomaly_browser.go) and need anomalyMinClients
+// browser clients; "bots" reads every address.
 func anomalyTells(r vpReadings) []string {
 	if !r.ok {
 		return nil
@@ -56,31 +58,42 @@ func anomalyTells(r vpReadings) []string {
 	if r.ips >= anomalyBotsMinIPs && r.botIPs*100 >= anomalyBotsMinPct*r.ips {
 		return []string{tellBots}
 	}
+	// A capped bot-UA set leaves bot addresses among the "browsers": no
+	// browser reading, no badge (as contra refuses to size on it).
+	if r.botCapped || r.clients < anomalyMinClients {
+		return nil
+	}
+	b := r.b
 	var beh, other []string
 	// The asset tells need the vhost to serve its own assets (behind a CDN
-	// everyone reads "no asset"), as in vhostContra.
-	if r.staticPct >= contraMinStaticPct {
-		if r.oneshotN >= contraOneshotMinN && r.oneshotPct >= contraOneshotMinPct {
+	// everyone reads "no asset"): the whole crowd's static share as in
+	// vhostContra, or the browsing clients' assets, which a one-shot farm
+	// cannot pull down.
+	if b.gateOpen {
+		if b.oneshotN >= contraOneshotMinN && b.oneshotPct >= contraOneshotMinPct {
 			beh = append(beh, tellOneshot)
 		}
-		if r.noassetN >= contraNoassetMinN && r.noassetPct >= contraNoassetMinPct {
+		if b.noassetN >= contraNoassetMinN && b.noassetPct >= contraNoassetMinPct {
 			beh = append(beh, tellNoasset)
 		}
 	}
+	// ref_none reads every address: the referred dynamic requests are a
+	// bucket counter, not kept per address (on 2026-12-05 the ref_none
+	// badges' crowds were the least bot-UA: 12 % median).
 	if r.refIntN >= anomalyRefNoneMinN && r.refIntPct >= 0 && r.refIntPct <= anomalyRefNoneMaxPct {
 		beh = append(beh, tellRefNone)
 	}
-	if r.uaTopPct >= contraUATopMinPct {
+	if b.uaTopPct >= contraUATopMinPct {
 		other = append(other, tellUATop)
 	}
-	if r.netTopPct >= contraNetTopMinPct {
+	if b.netTopPct >= contraNetTopMinPct {
 		other = append(other, tellNetTop)
 	}
-	if r.asnTopPct >= contraDCASNTopMinPct && r.dcAllPct >= contraDCAllMinPct {
+	if b.asnTopPct >= contraDCASNTopMinPct && b.dcAllPct >= contraDCAllMinPct {
 		other = append(other, tellDCASN)
 	}
-	if r.geoCCKnown >= anomalyCCSpreadMinN && r.ccN >= anomalyCCSpreadMinCC &&
-		r.ccTopN*100 <= anomalyCCSpreadMaxTop*r.geoCCKnown {
+	if b.geoCCKnown >= anomalyCCSpreadMinN && b.ccN >= anomalyCCSpreadMinCC &&
+		b.ccTopN*100 <= anomalyCCSpreadMaxTop*b.geoCCKnown {
 		other = append(other, tellCCSpread)
 	}
 	if len(beh) == 0 || len(beh)+len(other) < 2 {

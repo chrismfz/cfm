@@ -16,8 +16,10 @@ import (
 //
 // The readings are the same render as vhost_features / vhost_profile
 // (vhostProfileShortRender), and the tells the same anomalyTells, so the page
-// and the lines never disagree. A reading not measured is absent (nil), never
-// a fabricated zero.
+// and the lines never disagree: the browser readings (the b_* fields of
+// vhost_features: the addresses with no bot UA), which the tells read, and
+// the whole crowd's static share and in-site referrals. A reading not
+// measured is absent (nil), never a fabricated zero.
 type VhostProfileCrowd struct {
 	WindowSec float64 `json:"window_sec"`
 	// Measured: the host had requests in the short window.
@@ -31,23 +33,29 @@ type VhostProfileCrowd struct {
 	BotIPs    int  `json:"bot_ips"`
 	BotCapped bool `json:"bot_capped,omitempty"`
 
-	OneshotPct *int   `json:"oneshot_pct,omitempty"`
-	OneshotN   int    `json:"oneshot_n,omitempty"`
-	NoassetPct *int   `json:"noasset_pct,omitempty"`
-	NoassetN   int    `json:"noasset_n,omitempty"`
-	StaticPct  *int   `json:"static_pct,omitempty"`
-	RefIntPct  *int   `json:"ref_int_pct,omitempty"`
-	RefIntN    int    `json:"ref_int_n,omitempty"`
-	UATopPct   *int   `json:"ua_top_pct,omitempty"`
-	NetTopPct  *int   `json:"net_top_pct,omitempty"`
-	ASNTop     uint   `json:"asn_top,omitempty"`
-	ASNTopPct  *int   `json:"asn_top_pct,omitempty"`
-	DCAllPct   *int   `json:"dc_all_pct,omitempty"`
-	CCN        int    `json:"cc_n,omitempty"`
-	ASNN       int    `json:"asn_n,omitempty"`
-	CCTop      string `json:"cc_top,omitempty"`
-	CCTopPct   *int   `json:"cc_top_pct,omitempty"`
-	CCKnown    int    `json:"cc_known,omitempty"`
+	OneshotPct *int `json:"oneshot_pct,omitempty"`
+	OneshotN   int  `json:"oneshot_n,omitempty"`
+	NoassetPct *int `json:"noasset_pct,omitempty"`
+	NoassetN   int  `json:"noasset_n,omitempty"`
+	StaticPct  *int `json:"static_pct,omitempty"`
+	// The asset gate (abuse_shadow_anomaly_browser.go): browser clients with
+	// 2+ pages, those of them that loaded the site's own assets, and whether
+	// the asset tells can be read.
+	GateBrowsing int    `json:"gate_browsing"`
+	GateAssets   int    `json:"gate_assets"`
+	GateOpen     bool   `json:"gate_open"`
+	RefIntPct    *int   `json:"ref_int_pct,omitempty"`
+	RefIntN      int    `json:"ref_int_n,omitempty"`
+	UATopPct     *int   `json:"ua_top_pct,omitempty"`
+	NetTopPct    *int   `json:"net_top_pct,omitempty"`
+	ASNTop       uint   `json:"asn_top,omitempty"`
+	ASNTopPct    *int   `json:"asn_top_pct,omitempty"`
+	DCAllPct     *int   `json:"dc_all_pct,omitempty"`
+	CCN          int    `json:"cc_n,omitempty"`
+	ASNN         int    `json:"asn_n,omitempty"`
+	CCTop        string `json:"cc_top,omitempty"`
+	CCTopPct     *int   `json:"cc_top_pct,omitempty"`
+	CCKnown      int    `json:"cc_known,omitempty"`
 
 	// Arms: the host's last automatic arms (newest first), from the arm
 	// ledger's outcome rows.
@@ -100,21 +108,23 @@ func (e *Engine) vhostProfileCrowd(host string) VhostProfileCrowd {
 			c.Tells = t
 		}
 		c.Clients, c.IPs, c.BotIPs, c.BotCapped = r.clients, r.ips, r.botIPs, r.botCapped
-		c.OneshotPct, c.OneshotN = pctPtr(r.oneshotPct), r.oneshotN
-		c.NoassetPct, c.NoassetN = pctPtr(r.noassetPct), r.noassetN
+		b := r.b
+		c.OneshotPct, c.OneshotN = pctPtr(b.oneshotPct), b.oneshotN
+		c.NoassetPct, c.NoassetN = pctPtr(b.noassetPct), b.noassetN
 		c.StaticPct = pctPtr(r.staticPct)
+		c.GateBrowsing, c.GateAssets, c.GateOpen = b.gateBrowsing, b.gateAssets, b.gateOpen
 		if r.refIntN > 0 {
 			c.RefIntPct, c.RefIntN = pctPtr(r.refIntPct), r.refIntN
 		}
-		c.UATopPct, c.NetTopPct = pctPtr(r.uaTopPct), pctPtr(r.netTopPct)
-		if r.asn != 0 { // the ASN readings exist only with a known ASN
-			c.ASNTop, c.ASNTopPct, c.DCAllPct = r.asn, pctPtr(r.asnTopPct), pctPtr(r.dcAllPct)
+		c.UATopPct, c.NetTopPct = pctPtr(b.uaTopPct), pctPtr(b.netTopPct)
+		if b.asn != 0 { // the ASN readings exist only with a known ASN
+			c.ASNTop, c.ASNTopPct, c.DCAllPct = b.asn, pctPtr(b.asnTopPct), pctPtr(b.dcAllPct)
 		}
-		if r.geoCCKnown > 0 {
-			c.CCN, c.CCTop, c.CCKnown = r.ccN, r.ccTop, r.geoCCKnown
-			c.CCTopPct = pctPtr(vpPctInt(r.ccTopN, r.geoCCKnown))
+		if b.geoCCKnown > 0 {
+			c.CCN, c.CCTop, c.CCKnown = b.ccN, b.ccTop, b.geoCCKnown
+			c.CCTopPct = pctPtr(vpPctInt(b.ccTopN, b.geoCCKnown))
 		}
-		c.ASNN = r.asnN
+		c.ASNN = b.asnN
 	}
 	if e.history != nil {
 		// This host's arms and its www. / apex twin's, newest first.
