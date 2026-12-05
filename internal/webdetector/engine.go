@@ -414,6 +414,11 @@ type ShortRow struct {
 	// not flagged / expired.
 	QueryCardinality int `json:"query_cardinality"`
 
+	// AnomalyTells is the live anomaly badge (abuse_shadow_anomaly.go, P6 V0):
+	// the tells that fired on the vhost's crowd. Stamped for ADMIN callers
+	// only (decorateAnomaly*): the tells are operator policy. Empty when none.
+	AnomalyTells []string `json:"anomaly_tells,omitempty"`
+
 	// CostPressure is the live 5xx percent (1–100) on this vhost when the
 	// abuse_shadow cost signal has flagged it — origin cost pressure, the symptom of
 	// a flood (Signal G, shadow/log-only). Stamped onto the row, not an input to

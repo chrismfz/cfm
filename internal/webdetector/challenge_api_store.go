@@ -93,6 +93,10 @@ type ChallengeVhostState struct {
 	// abuse_shadow_dcfrac_marks.go with its own TTL). 0 when not flagged/expired.
 	DCFraction int `json:"dc_fraction"`
 
+	// AnomalyTells is the live anomaly badge (abuse_shadow_anomaly.go):
+	// stamped by the handler for ADMIN callers only, never stored.
+	AnomalyTells []string `json:"anomaly_tells,omitempty"`
+
 	// State is the vhost's position on the escalation ladder
 	// (normal|suspicious|challenged|under_attack). Stamped by the handler via the
 	// single deriveVhostState() helper (like SolverFarm, not stored): the

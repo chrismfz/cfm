@@ -654,7 +654,11 @@ func (e *Engine) logArmContext(host, trigger string, info armOpenInfo, now time.
 	if !armHostOK(host) {
 		return
 	}
-	fields, _ := e.vhostProfileShortRender(e.vhostProfileShort(host), "-")
+	fields, rd := e.vhostProfileShortRender(e.vhostProfileShort(host), "-")
+	// The anomaly badge's tells at the arm ride in the context the outcome
+	// row keeps (on_ctx, withheld from scoped callers): why the crowd looked
+	// wrong, readable after the arm is gone.
+	fields += " anomaly=" + anomalyField(anomalyTells(rd))
 	skip := "-"
 	if trigger == "score_on" {
 		skip = "score_only"

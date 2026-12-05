@@ -21,6 +21,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **An `anomaly` badge on the vhost views** (shadow, admin only; nothing acts
+  on it). Every 5 minutes the vhost's crowd is read for named tells: visitors
+  opening one page with no assets (`oneshot`, `noasset`), no clicks inside the
+  site (`ref_none`), one UA / one /24 / one datacenter provider (`ua_top`,
+  `net_top`, `dc_asn`), many countries with none leading (`cc_spread`). Two or
+  more, one of them behaviour, show as a pill in cfm-admin's WebTop and
+  Suspicious tables, its tooltip saying in plain words what was seen and what
+  can be done by hand; a crowd of self-declared crawlers shows `bots` instead.
+  `cfm webtop` shows it as `a` in SIG and `anomaly=…` in SIGNALS. The tells
+  at an automatic arm are kept with the arm's history, so why a site was
+  challenged stays readable afterwards. `docs/vhost-auto-arm.md` §8.5.
 - **`signal=vhost_features` in `cfm.abuse_shadow.log`** (shadow, under
   `ABUSE_SHADOW`; decides nothing): every 5 minutes, the numbers of each vhost
   with 20+ addresses (the 60 busiest), for the offline replay that decides

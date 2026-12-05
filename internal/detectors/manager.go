@@ -850,6 +850,7 @@ func (m *manager) stopAll() {
 	webdet.ResetAbuseShadowMarks()
 	// …and the abuse_shadow facet (query-cardinality) marks.
 	webdet.ResetFacetShadowMarks()
+	webdet.ResetAnomalyMarks()
 	// …and the abuse_shadow cost-pressure (5xx) marks.
 	webdet.ResetCostShadowMarks()
 	// …and the abuse_shadow datacenter-fraction marks.

@@ -10,6 +10,7 @@
 
 import { expandPartials } from "./partials.js";
 import { csvSplit } from "./rules-model.js";
+import * as anomalyModel from "./anomaly-model.js";
 
 export function createWebdetApp(config) {
   const pageMode = String(config.pageMode || "overview");
@@ -214,6 +215,16 @@ export function createWebdetApp(config) {
           i += 1;
         }
         return `${v.toFixed(v >= 10 || i === 0 ? 0 : 1)} ${units[i]}`;
+      },
+      // The anomaly badge (anomaly-model.js): admin rows only carry it.
+      anomalyLabel(row) {
+        return anomalyModel.label(row);
+      },
+      anomalyTitle(row) {
+        return anomalyModel.title(row);
+      },
+      anomalyClass(row) {
+        return anomalyModel.pillClass(row);
       },
       reasonText(row) {
         if (Array.isArray(row?.reasons)) return row.reasons.join(", ");

@@ -121,6 +121,7 @@ func (e *Engine) handleChallengeVhosts(w http.ResponseWriter, r *http.Request) {
 		rows[i].QueryCardinality = FacetShadowCardinality(rows[i].Host)
 		rows[i].CostPressure = CostShadowPressure(rows[i].Host)
 		rows[i].DCFraction = DCFracShadowPercent(rows[i].Host)
+		rows[i].AnomalyTells = AnomalyTells(rows[i].Host) // an admin-only list (RequireAdmin)
 		rows[i].State = e.deriveVhostState(&rows[i], now)
 		// The tier rides from the gate's own resolver, not the row — see
 		// ChallengeVhostState.Rung.
@@ -186,6 +187,9 @@ func (e *Engine) handleChallengeVhost(w http.ResponseWriter, r *http.Request) {
 	v.QueryCardinality = FacetShadowCardinality(v.Host)
 	v.CostPressure = CostShadowPressure(v.Host)
 	v.DCFraction = DCFracShadowPercent(v.Host)
+	if IsAdminRequest(r) { // scoped callers read this endpoint too
+		v.AnomalyTells = AnomalyTells(v.Host)
+	}
 	v.State = e.deriveVhostState(&v, now)
 	tier := e.challengeV2VhostTierForScope(v.Host)
 	v.decorateTier(tier)

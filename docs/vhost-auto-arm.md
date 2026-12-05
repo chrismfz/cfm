@@ -394,7 +394,8 @@ alone).
      `firewall.CountKey`), and the top country's share of them (live MaxMind
      reads, no DNS; `-` without the databases). These are per CLIENT, while
      `asn_top` / `dc_all` are shares of REQUESTS: the replay must not read the
-     two bases as one.
+     two bases as one;
+   - `anomaly=<tells|->` (since the badge, §8.5): the V0 badge's tells.
 
    Not in the first line, each its own change: `returning` (it needs a
    sketch saved across restarts, or the fleet's restarts would read every
@@ -410,7 +411,7 @@ alone).
    `would_lift=normal` next to the ledger, read for 1–2 weeks.
 4. **Arm**: the operator decides from that read, vhost class by vhost class.
 
-### 8.5 Seeing it: the `anomaly` badge (design, 2026-12-05)
+### 8.5 Seeing it: the `anomaly` badge (V0 built 2026-12-05)
 
 **Why now, before the replay:** the operator should see what the readings
 say while they are collected, not only from logs, and can act on it by hand
@@ -429,7 +430,10 @@ own path ("operator-armed"); nothing here acts by itself.
 
 **When it shows:** two tells or more, one of them a behaviour tell (the
 `contra` rule's doctrine, wider): a single reading never makes the badge.
-A crowd of self-declared bots shows `bots` instead.
+A crowd of self-declared bots shows `bots` instead. The badge is read by the
+`vhost_features` run, so it needs `ABUSE_SHADOW` on (with it off, no pill is
+not "no anomaly"), and it covers that run's vhosts (20+ addresses, the 60
+busiest): a vhost that leaves the run loses its badge at the next run.
 
 | Tell | Kind | Fires when (V0 bars) | What an operator can do by hand |
 |---|---|---|---|
@@ -459,8 +463,15 @@ only (doctrine). The bars are V0's and provisional; the replay re-reads them.
   `aud`).
 - **`cfm webtop`:** a token in the REASONS column (`anomaly=oneshot+cc_spread`)
   and a letter in the SIG column.
-- **Later:** a "Crowds" tab on the Traffic page (every vhost's readings and
-  the node-wide picture), and the V1 baseline next to the live window.
+- **Built in V0:** the API field, the cfm-admin pills (WebTop and
+  Suspicious tables, with the legend), the `cfm webtop` letter and token, the
+  `anomaly=` field on `vhost_features`, and the tells at the arm in the
+  ledger's context (`auto_on_ctx`, and the outcome row's `on_ctx`), so the
+  reason an arm's crowd looked wrong stays readable after the arm is gone.
+- **Next:** the vhost page section ("who is coming now", with the numbers
+  behind each tell and the vhost's last arms), then the "Crowds" tab on the
+  Traffic page (every vhost's readings and the node-wide picture), and the
+  V1 baseline next to the live window.
 
 **Scope:** admin surfaces only. The tells are the detection's own readings
 and operator policy, like the ledger's `shadow`: scoped (cPanel) reads never
