@@ -261,8 +261,11 @@ blinds them to farms entirely.
   we cannot read.
 - **A farm that solves reads as people.** `solve_share` and `would_lift
   reason=humans` count solves, and a solver farm solves: deli-sweet.com read
-  `humans` on 2026-12-04. Before P4 lifts on it, the solves need a second
-  reading (the solvers' fingerprints, countries, ASNs, or `re_solve`).
+  `humans` on 2026-12-04, and every one of those solves was the `c28caa00`
+  farm from US / BR / CO / VN residential proxies. The fingerprint alone does
+  not separate it: `c28caa00` is also most of ioannidis-bros.gr's Greek
+  solvers. Before P4 lifts on a share, the solvers need a second reading:
+  their country / ASN mix against the vhost's own audience.
 - **P4's backoff must spare a host flagged `humans`.** On 2026-12-04 a
   re-arm of `www.anastasiadi.gr` (people, 33–51 % solving) read
   `would_hold` 50 m: the backoff would have held readers longer.
