@@ -328,7 +328,7 @@ func diffKeyFile(p, c *KeyFile, base Change) []Change {
 			}
 		case !readable(p.Unread, p.Error) && readable(c.Unread, c.Error):
 			for _, k := range c.Keys {
-				out = append(out, keyCh(ActionAdded, c, k, "first read of this file"))
+				out = append(out, keyCh(ActionAdded, c, k, detailFirstRead))
 			}
 		}
 	}
@@ -487,7 +487,7 @@ func diffCronFile(p, c *CronFile, base Change) []Change {
 			}
 		case !readable(p.Unread, p.Error) && readable(c.Unread, c.Error):
 			for _, e := range c.Entries {
-				out = append(out, entryCh(ActionAdded, c, e, "first read of this file"))
+				out = append(out, entryCh(ActionAdded, c, e, detailFirstRead))
 			}
 		}
 	}

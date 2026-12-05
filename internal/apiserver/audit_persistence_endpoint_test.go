@@ -65,6 +65,25 @@ func TestAuditPersistenceEndpoint(t *testing.T) {
 			b.Summary.Changes != 2 || len(b.Changes) != 1 || b.Changes[0].Fingerprint != "new" || b.AgeSeconds < 59 {
 			t.Fatalf("unexpected body %+v", b)
 		}
+		// flagged=1: only flagged keys, lines and changes; the snapshot is
+		// not touched; inventory=0 leaves the files out, counted.
+		snap := persistAuditCurrent().Snapshot
+		b = get(t, "/api/v1/audit/persistence?flagged=1")
+		if !b.Flagged || len(b.SSHFiles) != 1 || len(b.SSHFiles[0].Keys) != 1 || b.SSHFiles[0].Keys[0].Fingerprint != "SHA256:x" ||
+			len(b.CronFiles) != 0 || b.Summary.Keys != 3 || b.Summary.KeyFiles != 2 || b.Summary.Changes != 0 || len(b.Changes) != 0 {
+			t.Fatalf("flagged: %+v", b)
+		}
+		if len(snap.SSHFiles[0].Keys) != 2 {
+			t.Fatal("flagged=1 changed the shared snapshot")
+		}
+		b = get(t, "/api/v1/audit/persistence?inventory=0")
+		if !b.InventoryOmitted || b.SSHFiles == nil || len(b.SSHFiles) != 0 || len(b.CronFiles) != 0 ||
+			b.Summary.KeyFiles != 2 || b.Summary.CronEntries != 1 || len(b.Changes) != 3 {
+			t.Fatalf("inventory=0: %+v", b)
+		}
+		if rr := doSystemStatusReq(h, http.MethodGet, "/api/v1/audit/persistence?flagged=yes", "admin-secret", false); rr.Code != http.StatusBadRequest {
+			t.Fatalf("flagged=yes: %d", rr.Code)
+		}
 		// An account sharing a home sees that file and its changes.
 		persistAuditCurrent = func() persistaudit.View {
 			return persistaudit.View{Enabled: true, Snapshot: &persistaudit.Snapshot{ScannedAt: at,

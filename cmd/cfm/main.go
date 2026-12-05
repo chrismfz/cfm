@@ -742,6 +742,19 @@ func runDaemon(args []string) {
 
 	// Persistence audit (authorized_keys + crontabs, docs/persistence-audit.md):
 	// started and stopped by applySystemConfig (PERSIST_AUDIT); daemon only.
+	// A flagged change is a notifier alert (docs/persistence-audit.md "Events
+	// and alerts"); its detection_history row is wired with the webdetector.
+	persistaudit.SetNotifySink(func(a persistaudit.Alert) {
+		notify.Enqueue(notify.Event{
+			Kind:     persistaudit.AlertKind,
+			Section:  persistaudit.AlertSection,
+			When:     a.When,
+			Reason:   a.Reason,
+			Severity: a.Severity,
+			Samples:  a.Samples,
+			Extra:    a.Extra,
+		})
+	})
 	defer persistaudit.Shutdown()
 
 	// Daemon context — created early so sslcollector (started right

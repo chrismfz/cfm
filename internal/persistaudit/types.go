@@ -9,9 +9,10 @@
 // records no change. A file that could not be read keeps its last-known
 // content: an unreadable file never reads as "every key removed".
 //
-// Nothing here removes or changes a key or a cron line, and nothing alerts
-// yet: the changes are served to the admin API and the CLI (`cfm audit`)
-// and written to the daemon log.
+// Nothing here removes or changes a key or a cron line. The changes are
+// served to the admin API and the CLI (`cfm audit`) and written to the
+// daemon log; a flagged one (and a key added to a uid 0 account) is also a
+// detection_history event and a notifier alert (events.go).
 package persistaudit
 
 import "time"

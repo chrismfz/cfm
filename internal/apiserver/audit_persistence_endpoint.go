@@ -43,6 +43,11 @@ type auditPersistenceResponse struct {
 	Enabled         bool   `json:"enabled"`
 	IntervalSeconds int    `json:"interval_seconds"`
 	Account         string `json:"account,omitempty"`
+	// Flagged: only flagged keys, lines and changes are listed (flagged=1).
+	Flagged bool `json:"flagged,omitempty"`
+	// InventoryOmitted: ssh_files and cron_files were not asked for
+	// (inventory=0); the summary still counts them.
+	InventoryOmitted bool `json:"inventory_omitted,omitempty"`
 	// BaselineAt is the first scan on this node: changes before it are not
 	// known. Null before the first scan.
 	BaselineAt *time.Time `json:"baseline_at"`
@@ -69,7 +74,10 @@ var persistAuditCurrent = persistaudit.Current
 
 // handleAuditPersistence serves the persistence audit. Query: account=<user>
 // keeps that account's files and changes; changes=<n> (default 200, max
-// 5000) bounds the change log returned.
+// 5000) bounds the change log returned; flagged=1 lists only flagged keys,
+// lines (a file's own flags flag each of them) and changes; inventory=0
+// leaves ssh_files and cron_files out (the summary still counts them). The
+// MCP persistence_audit tool reads it.
 func handleAuditPersistence(w http.ResponseWriter, r *http.Request) {
 	if !webdet.RequireAdmin(w, r) {
 		return
@@ -89,6 +97,12 @@ func handleAuditPersistence(w http.ResponseWriter, r *http.Request) {
 		limit = min(n, auditChangesMax)
 	}
 	acct := strings.TrimSpace(r.URL.Query().Get("account"))
+	flagged, ok1 := auditBoolParam(r, "flagged", false)
+	inventory, ok2 := auditBoolParam(r, "inventory", true)
+	if !ok1 || !ok2 {
+		http.Error(w, `{"error":"flagged and inventory take 0 or 1"}`, http.StatusBadRequest)
+		return
+	}
 
 	now := time.Now().UTC()
 	v := persistAuditCurrent()
@@ -98,6 +112,8 @@ func handleAuditPersistence(w http.ResponseWriter, r *http.Request) {
 		Enabled:             v.Enabled,
 		IntervalSeconds:     int(persistaudit.Interval / time.Second),
 		Account:             acct,
+		Flagged:             flagged,
+		InventoryOmitted:    !inventory,
 		AgeSeconds:          -1,
 		LastError:           v.LastError,
 		AuthorizedKeysFiles: []string{},
@@ -133,24 +149,45 @@ func handleAuditPersistence(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			ownPaths[f.Path] = true
-			resp.SSHFiles = append(resp.SSHFiles, f)
+			resp.Summary.KeyFiles++
 			resp.Summary.Keys += len(f.Keys)
+			var keep []persistaudit.Key
 			for _, k := range f.Keys {
 				if len(k.Flags) > 0 || len(f.Flags) > 0 {
 					resp.Summary.FlaggedKeys++
+					keep = append(keep, k)
 				}
+			}
+			switch {
+			case !inventory:
+			case !flagged:
+				resp.SSHFiles = append(resp.SSHFiles, f)
+			case len(keep) > 0 || len(f.Flags) > 0:
+				// A copy: the snapshot is shared read-only data.
+				f.Keys = append([]persistaudit.Key{}, keep...)
+				resp.SSHFiles = append(resp.SSHFiles, f)
 			}
 		}
 		for _, f := range s.CronFiles {
 			if acct != "" && f.Account != acct {
 				continue
 			}
-			resp.CronFiles = append(resp.CronFiles, f)
+			resp.Summary.CronFiles++
 			resp.Summary.CronEntries += len(f.Entries)
+			var keep []persistaudit.CronEntry
 			for _, e := range f.Entries {
 				if len(e.Flags) > 0 || len(f.Flags) > 0 {
 					resp.Summary.FlaggedCron++
+					keep = append(keep, e)
 				}
+			}
+			switch {
+			case !inventory:
+			case !flagged:
+				resp.CronFiles = append(resp.CronFiles, f)
+			case len(keep) > 0 || len(f.Flags) > 0:
+				f.Entries = append([]persistaudit.CronEntry{}, keep...)
+				resp.CronFiles = append(resp.CronFiles, f)
 			}
 		}
 	}
@@ -159,13 +196,27 @@ func handleAuditPersistence(w http.ResponseWriter, r *http.Request) {
 		if acct != "" && c.Account != acct && !ownPaths[c.Path] {
 			continue
 		}
+		if flagged && len(c.Flags) == 0 {
+			continue
+		}
 		resp.Summary.Changes++
 		if len(resp.Changes) < limit {
 			resp.Changes = append(resp.Changes, c)
 		}
 	}
-	resp.Summary.KeyFiles = len(resp.SSHFiles)
-	resp.Summary.CronFiles = len(resp.CronFiles)
 	resp.Summary.ChangesReturned = len(resp.Changes)
 	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// auditBoolParam reads a 0/1 query parameter; ok=false for anything else.
+func auditBoolParam(r *http.Request, name string, def bool) (v, ok bool) {
+	switch r.URL.Query().Get(name) {
+	case "":
+		return def, true
+	case "1", "true":
+		return true, true
+	case "0", "false":
+		return false, true
+	}
+	return false, false
 }

@@ -34,6 +34,11 @@ type auditor struct {
 	logf    func(string, ...any)
 	stop    chan struct{}
 	done    chan struct{}
+
+	// pending: events the history store did not take, retried at the next
+	// scan (events.go).
+	pendMu  sync.Mutex
+	pending []event
 }
 
 func newAuditor(sc *scanner, st store) *auditor {
@@ -76,6 +81,14 @@ func (a *auditor) scanOnce() {
 			a.logf("[persistaudit] scan panicked: %v\n%s", r, debug.Stack())
 		}
 	}()
+	// Published after the lock is released: a slow history store must not
+	// hold the readers of the inventory.
+	a.publish(a.scanAndDiff())
+}
+
+// scanAndDiff runs one scan and records its changes; it returns the events
+// they make (events.go).
+func (a *auditor) scanAndDiff() []event {
 	snap, err := a.scanner.scan()
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -84,7 +97,7 @@ func (a *auditor) scanOnce() {
 		// The last snapshot stays: a failed scan is not an empty node.
 		a.lastErr = err.Error()
 		a.logf("[persistaudit] scan failed: %v", err)
-		return
+		return nil
 	}
 	a.lastErr = ""
 	if a.snap == nil {
@@ -96,7 +109,7 @@ func (a *auditor) scanOnce() {
 		a.logf("[persistaudit] baseline: %d authorized_keys file(s), %d key(s), %d crontab(s); changes are recorded from the next scan",
 			len(snap.SSHFiles), nk, len(snap.CronFiles))
 		a.save(nil)
-		return
+		return nil
 	}
 	ch, merged := Diff(a.snap, snap)
 	a.snap = merged
@@ -107,6 +120,7 @@ func (a *auditor) scanOnce() {
 		a.changes = trimChanges(append(a.changes, ch...), maxChanges)
 	}
 	a.save(ch)
+	return selectEvents(ch, merged)
 }
 
 func (a *auditor) save(ch []Change) {

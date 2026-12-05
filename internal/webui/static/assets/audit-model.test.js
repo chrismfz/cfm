@@ -42,17 +42,19 @@ test("the change limits and the flag list follow the daemon", () => {
   const def = Number(/auditChangesDefault\s*=\s*(\d+)/.exec(ep)[1]);
   assert.equal(pickLimit(""), def);
   assert.equal(Math.max(...[200, 1000, 5000].map(pickLimit)), max);
-  const src = ["keys.go", "cron.go", "diff.go"].map((f) => readFileSync(join(repo, "internal/persistaudit", f), "utf8")).join("\n");
-  // Every quoted word on a line that writes a flag (an append to a Flags
-  // slice or to fileFlags' fl, a Flags literal, badCommentFlag's return).
-  const written = new Set();
-  for (const ln of src.split("\n")) {
-    if (/^\s*\/\//.test(ln) || !/Flags = |Flags, "|fl = append\(fl, |return \[\]string\{"/.test(ln)) continue;
-    for (const m of ln.matchAll(/"([a-z_]+)"/g)) written.add(m[1]);
+  // flags.go's flagLevels is the daemon's one list (its own test pins it to
+  // the flags the scan writes): same names, same weight.
+  const flagsGo = readFileSync(join(repo, "internal/persistaudit/flags.go"), "utf8");
+  const table = /var flagLevels = map\[string\]string\{([\s\S]*?)\n\}/.exec(flagsGo)[1];
+  const level = { levelCritical: "danger", levelWarning: "warn", levelInfo: "info" };
+  const daemon = {};
+  for (const m of table.matchAll(/"([a-z_]+)":\s*(level\w+),/g)) daemon[m[1]] = level[m[2]];
+  assert.ok(Object.keys(daemon).length >= 8, JSON.stringify(daemon));
+  for (const [f, lv] of Object.entries(daemon)) {
+    assert.ok(f in FLAGS, "the daemon writes the flag " + f + ", the page does not know it");
+    assert.equal(FLAGS[f].level, lv, "the page weighs " + f + " differently from flags.go");
   }
-  assert.ok(written.size >= 8, [...written].join(","));
-  for (const f of written) assert.ok(f in FLAGS, "the daemon writes the flag " + f + ", the page does not know it");
-  for (const f of Object.keys(FLAGS)) assert.ok(written.has(f), "the page knows " + f + ", the daemon never writes it");
+  for (const f of Object.keys(FLAGS)) assert.ok(f in daemon, "the page knows " + f + ", the daemon never writes it");
 });
 
 test("a change is worded from what the daemon reported", () => {
