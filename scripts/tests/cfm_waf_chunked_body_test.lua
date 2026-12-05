@@ -7,7 +7,7 @@
 -- $cfm_body_buffered, and the gate reads such a body there; the streaming
 -- locations (PHP/admin, media) leave it empty and keep streaming.
 --
--- Also: WooCommerce's `/?wc-ajax=` endpoint, on the allowlist, was matched on
+-- Also: WooCommerce's `/?wc-ajax=` endpoint (matched after the allowlist) was matched on
 -- $uri, which never carries the query string, so that entry was dead.
 
 local H = dofile("scripts/tests/cfm_lua_harness.lua")

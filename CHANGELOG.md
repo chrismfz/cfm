@@ -58,7 +58,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `.php`, …). Anyone can append it to any URL, and a chunked or large body
   to most of those paths, read and enforced without it, was only logged,
   with no block but the few rules listed for the burn-in. WooCommerce's own
-  `/?wc-ajax=` calls keep the burn-in as before.
+  `/?wc-ajax=` calls keep the burn-in as before on a path off that list.
 - **WAF rule 329 (PHP object injection) no longer skips a request with a
   `wordpress_logged_in_` cookie.** Any client can send that cookie and the
   edge cannot check it, so it was a free bypass of an armed block rule, and
