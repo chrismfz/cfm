@@ -6584,8 +6584,24 @@ do
   -- Rule 329's object marker, plus a `+` in the length (`o:+31:"`):
   -- PHP 8.3.6 rejects the sign, but 7.0 / 7.1's var_unserializer.re takes
   -- `uiv = [+]? [0-9]+`, and EOL 2.3 shops run old PHP.
+  -- Same match as `_has_php_object_marker(s) or s:find("[oc]:%+%d+:\"")`,
+  -- but each marker is found with a plain find and checked by an anchored
+  -- match there: five unanchored pattern scans cost ~1 ms per 30 KB part
+  -- (an image upload on the route), the plain finds a few microseconds.
+  local SR_MARKERS = {
+    { "o:", "^o:%+?%d+:\"" }, { "c:", "^c:%+?%d+:\"" },
+    { "o%3a", "^o%%3a%d+%%3a%%22" }, { "c%3a", "^c%%3a%d+%%3a%%22" },
+  }
   local function sessionreaper_object(s)
-    return _has_php_object_marker(s) or s:find("[oc]:%+%d+:\"") ~= nil
+    for i = 1, #SR_MARKERS do
+      local lit, pat = SR_MARKERS[i][1], SR_MARKERS[i][2]
+      local p = s:find(lit, 1, true)
+      while p do
+        if s:find(pat, p) then return true end
+        p = s:find(lit, p + 1, true)
+      end
+    end
+    return false
   end
 
   local function sessionreaper_stored_name(fname)
