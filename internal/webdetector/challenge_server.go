@@ -858,9 +858,9 @@ func (s ChallengeSolve) ScopeSuffix() string {
 }
 
 // JA4Suffix renders " ja4=<v> ja4n=<v>" for the solved, v2_reject and
-// v2_confirm lines, after the reference; "" when the edge sent no JA4 (an older edge, no
-// ssl_client_hello hook, an evicted bridge entry), so such a line is exactly
-// what it was before. ja4n is written only when it differs from ja4 (a
+// v2_confirm lines, after the reference; "" when the edge sent no JA4 (an
+// older edge, no ssl_client_hello hook, an evicted bridge entry), so such a
+// line is exactly what it was before. ja4n is written only when it differs from ja4 (a
 // resumed connection): equal, it would only repeat the value.
 func (s ChallengeSolve) JA4Suffix() string {
 	if s.JA4 == "" {

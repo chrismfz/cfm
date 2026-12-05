@@ -214,7 +214,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   also flags a reverse shell (`/dev/tcp/`, `nc -e`), a fetch run through
   `$(curl …)` or `| env bash`, and a fetched file then run. The list is now
   one, shared with the persistence audit.
-_Nothing yet._
 
 ### Added
 - **The edge reads the client's real JA4, in shadow.** A

@@ -2016,7 +2016,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       pre_shared_key (41) and early_data (42), written only when it
       differs (a resumed connection). After `ref=` on both
       `result=solved` lines and on the `v2_reject` and `v2_confirm` lines
-      (2026-12-06: a rejected farm writes no solved line); absent when the edge sent none (no hook,
+      (a rejected farm writes no solved line); absent when the edge sent none (no hook,
       an evicted entry, a trusted proxy's connection, an edge without
       cfm-edge's OpenSSL patch for the raw extensions). They ride
       `X-CFM-TLS` as fields 8 and 9 (`tlsfp.Print.JA4`/`JA4N`, validated
