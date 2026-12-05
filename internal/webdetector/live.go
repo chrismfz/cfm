@@ -820,7 +820,7 @@ func sigLetters(facet, cost, dc, shadow int, anomaly bool) string {
 // appended after the score reasons. Empty slice when nothing is active.
 func sigTokens(facet, cost, dc, shadow int, farm bool, anomaly []string) []string {
 	var t []string
-	if len(anomaly) > 0 {
+	if anomalyShown(anomaly) {
 		t = append(t, "anomaly="+strings.Join(anomaly, "+"))
 	}
 	if farm {
@@ -1153,7 +1153,7 @@ func RunLiveTop(baseURL string, limit int) error {
 			// s=shadow(rate-outlier). The exact numbers are in the bottom
 			// Suspicious+Challenged panel, `cfm webtop challenge`, and cfm-admin.
 			// a=the anomaly badge, in the cell's last column (the width stays 6).
-			sigCell := " " + sigLetters(row.QueryCardinality, row.CostPressure, row.DCFraction, row.ShadowOutliers, len(row.AnomalyTells) > 0)
+			sigCell := " " + sigLetters(row.QueryCardinality, row.CostPressure, row.DCFraction, row.ShadowOutliers, anomalyShown(row.AnomalyTells))
 
 			tableRows = append(tableRows, []string{
 				host,

@@ -430,7 +430,13 @@ own path ("operator-armed"); nothing here acts by itself.
 
 **When it shows:** two tells or more, one of them a behaviour tell (the
 `contra` rule's doctrine, wider): a single reading never makes the badge.
-A crowd of self-declared bots shows `bots` instead. The badge is read by the
+A crowd of self-declared bots reads `bots` instead: since 2026-12-05 that is
+no pill in the tables (cfm-admin WebTop / Suspicious, `cfm webtop`), only a
+fact on the vhost page's card and in the logs (`anomaly=bots`). Self-declared
+bots are handled elsewhere (ignore, throttle, bypass, rules); the badge is
+for clients that pretend to be people. Its bar is unchanged until a full
+day's data decides it (on the first night it fired on 28 % of the lines,
+mostly crawler-only crowds of a few addresses). The badge is read by the
 `vhost_features` run, so it needs `ABUSE_SHADOW` on (with it off, no pill is
 not "no anomaly"), and it covers that run's vhosts (20+ addresses, the 60
 busiest): a vhost that leaves the run loses its badge at the next run.

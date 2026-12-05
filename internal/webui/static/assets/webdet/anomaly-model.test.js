@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { TELLS, tells, label, pillClass, title } from "./anomaly-model.js";
+import { TELLS, tells, label, pillClass, title, isBotsOnly } from "./anomaly-model.js";
 
 test("label and class", () => {
   assert.equal(label({}), "");
   assert.equal(label({ anomaly_tells: ["oneshot", "cc_spread"] }), "anomaly: oneshot · cc_spread");
-  assert.equal(label({ anomaly_tells: ["bots"] }), "bots");
+  // A bots-only crowd is no table pill (the vhost card still says it).
+  assert.equal(label({ anomaly_tells: ["bots"] }), "");
   assert.equal(pillClass({ anomaly_tells: ["bots"] }), "pill info");
   assert.equal(pillClass({ anomaly_tells: ["oneshot", "ua_top"] }), "pill warn");
   assert.deepEqual(tells({ anomaly_tells: "x" }), []);
@@ -55,4 +56,10 @@ test("TELLS wording carries the Go bars", () => {
   // "half" in the wording is 50 in Go.
   assert.equal(c("anomalyCCSpreadMaxTop"), 50, "cc_spread says 'none of them more than half'");
   assert.equal(c("anomalyBotsMinPct"), 50, "bots says 'half or more'");
+});
+
+test("isBotsOnly", () => {
+  assert.equal(isBotsOnly({ anomaly_tells: ["bots"] }), true);
+  assert.equal(isBotsOnly({ anomaly_tells: ["oneshot", "ua_top"] }), false);
+  assert.equal(isBotsOnly({}), false);
 });

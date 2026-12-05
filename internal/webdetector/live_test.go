@@ -41,6 +41,10 @@ func TestSigTokens(t *testing.T) {
 		t.Fatalf("sigTokens = %q, want %q", got, want)
 	}
 	// Only the active ones appear, order preserved.
+	// A bots-only crowd is no token.
+	if got := sigTokens(0, 0, 0, 0, false, []string{"bots"}); len(got) != 0 {
+		t.Fatalf("bots-only tokens: %v", got)
+	}
 	got2 := strings.Join(sigTokens(0, 0, 90, 0, false, nil), ",")
 	if got2 != "dc=90%" {
 		t.Fatalf("single-signal tokens = %q, want %q", got2, "dc=90%")

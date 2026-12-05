@@ -20,7 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **The `bots` reading is no longer a pill in the vhost tables.** A crowd of
+  mostly self-declared bots showed a `bots` pill on cfm-admin's WebTop and
+  Suspicious tables and in `cfm webtop`; on the first night that was 28 % of
+  the readings, mostly crawler-only crowds. Self-declared bots are handled
+  elsewhere (ignore, throttle, bypass, rules), so the tables now show only the
+  `anomaly` badge, for clients that pretend to be people. The vhost page's
+  "Who is coming now" card and the logs still say `bots`.
 
 ## 2026.12.05
 
