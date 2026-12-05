@@ -516,3 +516,47 @@ func TestArmOutcome_CarriesAud(t *testing.T) {
 		t.Fatalf("aud must sit under shadow, not at the top")
 	}
 }
+
+// The backoff's doubling starts over after an arm people solved (the streak
+// still counts), and a rebuild keeps the humans flag like a lift does.
+func TestArmLedger_BackoffStepsAfterPeople(t *testing.T) {
+	l := newArmLedger()
+	t0 := time.Unix(1_800_000_000, 0)
+	hold := 25 * time.Minute
+	people := func(host string, at time.Time) {
+		t.Helper()
+		for i := 0; i < 40; i++ {
+			ip := "192.0.2." + itoaTest(i)
+			l.noteChallenged(host, ip, "mozilla/5.0")
+			if i < 15 {
+				l.noteSolved(host, ip, "GR")
+			}
+		}
+		if hits := l.checkHumans(at); len(hits) != 1 || !hits[0].audOK {
+			t.Fatalf("%s: humans %+v", host, hits)
+		}
+	}
+	// people, then an unflagged re-arm, then another re-arm.
+	l.openArm("a.gr", "uniqip_on", SuspiciousRow{}, hold, 1, t0)
+	people("a.gr", t0.Add(5*time.Minute))
+	l.closeArm("a.gr", t0.Add(25*time.Minute))
+	i2 := l.openArm("a.gr", "uniqip_on", SuspiciousRow{}, hold, 1, t0.Add(30*time.Minute))
+	l.closeArm("a.gr", t0.Add(55*time.Minute)) // nobody solved: not flagged
+	i3 := l.openArm("a.gr", "uniqip_on", SuspiciousRow{}, hold, 1, t0.Add(60*time.Minute))
+	if i2.streak != 1 || !i2.backoffSkipped || i2.wouldHold != hold {
+		t.Fatalf("re-arm after people: %+v", i2)
+	}
+	if i3.streak != 2 || i3.backoffSkipped || i3.wouldHold != 2*hold {
+		t.Fatalf("second re-arm: %+v (want streak 2, one doubling)", i3)
+	}
+
+	// A rebuild (lostTo) keeps the humans flag.
+	l.openArm("b.gr", "uniqip_on", SuspiciousRow{}, hold, 1, t0)
+	people("b.gr", t0.Add(5*time.Minute))
+	if lost := l.lostTo(2, nil, t0.Add(10*time.Minute)); len(lost) != 2 {
+		t.Fatalf("lostTo: %d", len(lost))
+	}
+	if i := l.openArm("b.gr", "uniqip_on", SuspiciousRow{}, hold, 2, t0.Add(20*time.Minute)); !i.backoffSkipped || i.wouldHold != hold {
+		t.Fatalf("re-arm after a rebuild of a people arm: %+v", i)
+	}
+}

@@ -84,6 +84,7 @@ type armRecord struct {
 	uniq          int
 	hold          time.Duration
 	streak        int
+	steps         int    // backoff doublings (armOpenInfo.steps)
 	engine        uint64 // the Engine that armed it (armEngineID)
 
 	chal       map[string]bool // client -> sent a bot UA
@@ -112,6 +113,7 @@ type armRecord struct {
 type armLift struct {
 	at     time.Time
 	streak int
+	steps  int // the arm's backoff steps (armOpenInfo.steps)
 	// humans: the arm read would_lift reason=humans with its solvers in one
 	// country (audOK). P4's backoff skips the next re-arm of such a host.
 	humans bool
@@ -144,7 +146,8 @@ func (l *armLedger) reset() {
 type armOpenInfo struct {
 	gap       time.Duration // since the host's last lift; 0 = none within armRearmWindow
 	streak    int           // re-arms in a row, each within armRearmWindow of the last lift
-	wouldHold time.Duration // hold doubled per streak step, capped at armWouldHoldMax
+	steps     int           // the backoff's doublings: the streak since the last arm people solved
+	wouldHold time.Duration // hold doubled per step, capped at armWouldHoldMax
 	// backoffSkipped: the last arm's crowd was people (armLift.humans), so
 	// the hold is not doubled for this re-arm.
 	backoffSkipped bool
@@ -163,14 +166,18 @@ func (l *armLedger) openArm(host, trigger string, row SuspiciousRow, hold time.D
 			info.gap = time.Second
 		}
 		info.streak = last.streak + 1
+		info.steps = last.steps + 1
+		if last.humans {
+			// The arm before was people solving: holding the next one
+			// longer would hold those readers longer (2026-12-04/05:
+			// anastasiadi.gr, polis-hammam.gr flagged humans at streak
+			// 2-4). The doubling starts over from here; the streak still
+			// counts the re-arms.
+			info.backoffSkipped = true
+			info.steps = 0
+		}
 	}
-	if last, ok := l.lifts[host]; ok && info.streak > 0 && last.humans {
-		// The arm before was people solving: holding the next one longer
-		// would hold those readers longer (2026-12-04/05: anastasiadi.gr,
-		// polis-hammam.gr flagged humans at streak 2-4).
-		info.backoffSkipped = true
-	}
-	for i := 0; !info.backoffSkipped && i < info.streak && info.wouldHold < armWouldHoldMax; i++ {
+	for i := 0; i < info.steps && info.wouldHold < armWouldHoldMax; i++ {
 		info.wouldHold *= 2
 	}
 	if info.wouldHold > armWouldHoldMax {
@@ -185,7 +192,7 @@ func (l *armLedger) openArm(host, trigger string, row SuspiciousRow, hold time.D
 	}
 	l.open[host] = &armRecord{
 		host: host, trigger: trigger, on: now, score: row.Score, uniq: row.UniqueIPs,
-		hold: hold, streak: info.streak, engine: engine,
+		hold: hold, streak: info.streak, steps: info.steps, engine: engine,
 		chal: map[string]bool{}, solved: map[string]struct{}{},
 	}
 	return info
@@ -210,8 +217,15 @@ func (l *armLedger) closeArm(host string, now time.Time) (a *armRecord, ok bool)
 		return nil, false
 	}
 	delete(l.open, host)
-	l.rememberLiftLocked(host, armLift{at: now, streak: a.streak, humans: a.liftHumans > 0 && a.audOK}, now)
+	l.rememberLiftLocked(host, a.lift(now), now)
 	return a, true
+}
+
+// lift is the arm's lift as the next re-arm reads it: its streak, its
+// backoff steps, and whether people solved it (would_lift humans with
+// aud_ok), whatever ended it (a lift, a rebuild).
+func (a *armRecord) lift(now time.Time) armLift {
+	return armLift{at: now, streak: a.streak, steps: a.steps, humans: a.liftHumans > 0 && a.audOK}
 }
 
 // rememberLift is rememberLiftLocked for a caller without the lock.
@@ -457,7 +471,7 @@ func (l *armLedger) lostTo(engine uint64, held map[string]bool, now time.Time) [
 			continue
 		}
 		delete(l.open, host)
-		l.rememberLiftLocked(host, armLift{at: now, streak: a.streak}, now)
+		l.rememberLiftLocked(host, a.lift(now), now)
 		out = append(out, a)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].host < out[j].host })
@@ -741,10 +755,16 @@ func (e *Engine) armTick(now time.Time, autoOn bool) {
 	// this Engine's first look, or every arm once the automatic challenge
 	// is switched off, would otherwise stay open and keep booking.
 	e.armReconcile(now)
-	if !autoOn || !e.cfg.ChallengeLog {
+	if !autoOn {
 		return
 	}
-	for _, h := range vhostArms.checkHumans(now) {
+	// The humans reading runs whatever the log switch: the outcome row and
+	// the next re-arm's backoff read it. Only the line needs CHALLENGE_LOG.
+	hits := vhostArms.checkHumans(now)
+	if !e.cfg.ChallengeLog {
+		return
+	}
+	for _, h := range hits {
 		logging.LogfCHALLENGES("[challenge][vhost] action=would_lift host=%s reason=humans after=%s trigger=%s challenged_browser=%d solved=%d solve_share=%s aud=%s aud_ok=%d",
 			h.host, armMinutes(h.since), h.trigger, h.browser, h.solved, vpPct(h.solved, h.browser), h.aud, b2i(h.audOK))
 	}
@@ -789,7 +809,9 @@ func (e *Engine) armReconcile(now time.Time) {
 			continue
 		}
 		// A loss is a lift for the re-arm streak (P4), as on a rebuild.
-		vhostArms.rememberLift(host, armLift{at: now, streak: o.streak}, now)
+		// The open arm's humans reading is not in the store (only an
+		// arm_outcome carries it), so the backoff steps follow the streak.
+		vhostArms.rememberLift(host, armLift{at: now, streak: o.streak, steps: o.streak}, now)
 		e.logArmLost(host, o.trigger, o.on, "daemon_restart")
 		p := map[string]interface{}{
 			"off_reason": "daemon_restart",

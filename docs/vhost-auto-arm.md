@@ -135,8 +135,9 @@ All lines are in `cfm.challenges.log` under `[challenge][vhost]`, gated on
 - `rearm_gap`, `streak`, `would_hold`: P4's backoff, where the hold doubles
   per re-arm within 60 minutes of the last lift, capped at 4 h.
 - `backoff=skip_humans` (since 2026-12-05): the arm before this one read
-  `would_lift reason=humans` with `aud_ok=1`, so `would_hold` is not doubled
-  (the streak still counts). `-` otherwise.
+  `would_lift reason=humans` with `aud_ok=1` (ended by a lift or by a
+  rebuild), so `would_hold` is not doubled and the doubling starts over from
+  this arm; the streak still counts the re-arms. `-` otherwise.
 - The vhost's short-window readings, as on `signal=vhost_profile`, including
   four new fields:
   - `ips_botua=<bot>/<all>`: addresses that sent a bot UA (P3), with a `+`
@@ -286,7 +287,9 @@ blinds them to farms entirely.
   re-arm of `www.anastasiadi.gr` (people, 33–51 % solving) read
   `would_hold` 50 m: the backoff would have held readers longer. Since
   2026-12-05 `backoff=skip_humans` reads it (the arm before passed
-  `humans` with `aud_ok=1`).
+  `humans` with `aud_ok=1`). A restart forgets it: an open arm's humans
+  reading is written only with its `arm_outcome`, which a lost arm never
+  gets, so a re-arm right after a restart takes the full backoff.
 - **The short window is 2 minutes.** A slow farm (ventus) may never
   concentrate inside one window. The read decides whether P1 needs the long
   window.
