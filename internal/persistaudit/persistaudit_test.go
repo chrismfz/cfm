@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -16,6 +17,10 @@ import (
 func TestMain(m *testing.M) {
 	// Nothing in this package's tests may write the live state dir.
 	DefaultDir = filepath.Join(os.TempDir(), "persistaudit-test-unused")
+	// The fixture's files belong to whoever runs the tests (CI: uid 1001,
+	// never the fixture accounts' uids), so that uid stands in for root's,
+	// or every key file would be owner_mismatch off root.
+	rootOwnerUID = os.Getuid()
 	os.Exit(m.Run())
 }
 
@@ -473,4 +478,20 @@ func has(fl []string, x string) bool {
 		}
 	}
 	return false
+}
+
+// owner_mismatch: a key file owned by neither its account nor root.
+func TestFileFlagsOwnerMismatch(t *testing.T) {
+	orig := rootOwnerUID
+	t.Cleanup(func() { rootOwnerUID = orig })
+	rootOwnerUID = 0
+	for _, c := range []struct {
+		owner, uid int
+		want       bool
+	}{{1000, 1000, false}, {0, 1000, false}, {1001, 1000, true}, {-1, 1000, false}, {1001, 0, true}} {
+		got := slices.Contains(fileFlags("0600", c.owner, c.uid, false, false), "owner_mismatch")
+		if got != c.want {
+			t.Errorf("owner %d uid %d: owner_mismatch=%v want %v", c.owner, c.uid, got, c.want)
+		}
+	}
 }

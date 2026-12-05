@@ -412,12 +412,17 @@ func readKeys(f *os.File, kf *KeyFile) {
 	}
 }
 
+// rootOwnerUID is the owner a key file may have besides its account: root.
+// A var only so the tests, which cannot chown and run as any user (CI is
+// uid 1001), name the runner's uid; production never changes it.
+var rootOwnerUID = 0
+
 func fileFlags(mode string, owner, uid int, symlink, truncated bool) []string {
 	var fl []string
 	if m, err := strconv.ParseUint(mode, 8, 32); err == nil && m&0o022 != 0 {
 		fl = append(fl, "group_or_world_writable")
 	}
-	if owner >= 0 && owner != uid && owner != 0 {
+	if owner >= 0 && owner != uid && owner != rootOwnerUID {
 		fl = append(fl, "owner_mismatch")
 	}
 	if symlink {
