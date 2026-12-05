@@ -229,6 +229,7 @@ vhost P1 would have armed.
 | **P4** | Lift: early when cooled or when people solve (with `aud_ok`: the solvers come from one country); a longer hold on re-arm (25 → 50 → 100 min, max 4 h), except after an arm that people solved | `would_lift` (`aud`, `aud_ok`), `would_hold`, `backoff=skip_humans` | 1 week: the `would_lift` arms' later re-arms (did an early lift let the farm back?); `humans` arms with `aud_ok=0` (farms caught, or people from many countries?) |
 | **P3** | The uniqIP count leaves self-declared bot UAs out | `ips_botua` | With P2: the arms where uniq minus bot addresses falls under 150. Also feed the score's bot ratio with the exempt crawlers left out (the score half of P3) |
 | **P5** | (a) the www / apex counted together (see below); (b) a restart re-hydrates open arms instead of losing them; (c) the arm scoped to the contradicting cohort (the UA, the /24, the ASN) instead of the whole vhost, narrowing only | `auto_lost` counts the losses; P5c needs its own design after P1's read | P1's read: does the contradiction sit in one cohort the challenge could be narrowed to? |
+| **P6** | Arm and lift on how far the crowd is from the vhost's OWN normal, not on fixed counts: a per-vhost baseline, an explainable anomaly score (HBOS), the audience shift against MaxMind (§8) | Not built: §8 is the design | §8.4: an offline replay against the ledger's labels decides what is built |
 
 P5a: today `www.X` and `X` are tracked as separate arms. Only the lockdown
 folds them together (`vhost_lockdown.go`).
@@ -293,3 +294,107 @@ blinds them to farms entirely.
 - **The short window is 2 minutes.** A slow farm (ventus) may never
   concentrate inside one window. The read decides whether P1 needs the long
   window.
+
+## 8. P6: the vhost's own normal (design, not built)
+
+The 2026-12-04/05 reads (`docs/abuse-defense-progress.md`) showed both
+failures of a fixed count on the same days: people on `www.anastasiadi.gr`
+and polis-hammam.gr armed 28 times in 31 h (77–100 % of the solvers Greek),
+while 128 arms of farms that rotate UAs carried no `contra`, and farms of
+60–140 clients stay under `UNIQIP_ON` altogether. The question an arm has to
+answer is "is this crowd unlike this site's usual crowd?", not "how many are
+there?". A news site's peak of Greek readers that load assets and navigate
+looks like its own normal at any size; 80 one-page clients from a dozen
+countries do not, on a Greek shop, at any size.
+
+### 8.1 Features (per vhost, per short window)
+
+Read today (no new collection):
+
+| Feature | Source |
+|---|---|
+| clients (`firewall.CountKey`), requests per client | the short window |
+| `oneshot`, `noasset`, static share | Signal C maps |
+| `ua_top`, `net_top`, `asn_top`, `dc_all`, `ips_botua` | `vhost_profile` |
+| `direct`, `head`, `h1`, `h10`, `origin_s` | `vhost_profile` |
+
+New tells, cheap:
+
+| Tell | What it reads | Cost |
+|---|---|---|
+| `ref_int` | share of dynamic requests whose referer is the vhost itself (navigation inside the site). A reader clicks through; a one-page farm arrives with none or an outside one | none at the edge: the ingest line already carries `ref` (column 10) |
+| `cc_shift`, `asn_shift` | Jensen–Shannon distance of the window's client country / ASN mix from the vhost's baseline mix (MaxMind, `LookupGeoFast`, one lookup per new client per window) | a lookup per new client; the baseline is a small histogram per vhost |
+| `cc_n`, `asn_n` | how many countries / ASNs the window's clients span (the deli-sweet farm: a dozen countries on a Greek shop) | with the above |
+| `returning` | share of the window's clients seen on this vhost in the last 7 days. Readers come back; a rotating farm is almost all new | a fixed-size sketch: 7 daily Bloom filters keyed on (vhost, client), about 1 MB in all |
+| `nocookie` | share of dynamic requests that carried no Cookie header at all | a new ingest column (`log-cfm.lua` contract: column 15 for every line, the login `auth` field moves after it, with the daemon reading both layouts during the upgrade, as columns 12–14 did) |
+
+Every one of them is a reading of a crowd, never a verdict on a client.
+The country / ASN ones measure a SHIFT from the site's own audience, never
+a country as such (doctrine: a country or a datacenter never convicts
+alone).
+
+### 8.2 The baseline
+
+- Per vhost, per feature: a decaying histogram (fixed bins, half-life about
+  7 days), fed only from windows when the vhost is NOT armed, so an attack
+  never becomes the normal.
+- Hour-of-day profiles only where the volume carries them (a small site has
+  one profile).
+- A vhost with too little history (new, or under a few days of traffic) has
+  no baseline and falls back to today's rule.
+- Memory: bounded per vhost (about 15 features × 20 bins), only for vhosts
+  with traffic in the last 7 days.
+
+### 8.3 The score: HBOS, explainable
+
+- HBOS (histogram-based outlier score): per feature, how rare the window's
+  value is in the vhost's own histogram; the score is the sum of the
+  per-feature log rarities. Streaming, O(features), no training batch,
+  cheap in Go.
+- It says WHY: the top contributing features ride on the line
+  (`anom=<score> top=oneshot,cc_shift,returning`), the same way `contra=`
+  names its tells.
+- Isolation forest: not first. It needs batch training, is heavier in the
+  daemon and explains itself poorly. An ensemble (EHBOS) only if plain HBOS
+  is noisy in the replay.
+- The doctrine holds: an arm needs the anomaly AND at least two behaviour
+  or audience tells among its top features. A single tell never arms.
+
+### 8.4 Method: shadow line, offline replay, then shadow decisions
+
+1. **Collect** (the first PR): a `signal=vhost_features` line per vhost per
+   minute in `cfm.abuse_shadow.log` (numbers only, no decision), with the
+   new cheap tells `ref_int`, `cc_n` / `asn_n`, `returning`, and the baseline
+   histograms kept in memory (and saved across a restart).
+2. **Replay** (offline, Python, after a week): the labels are the arm
+   ledger's outcomes (`solve_share`, `humans` with `aud`, rejects, asks)
+   plus the known farms. Compare today's trigger with HBOS over the
+   features: arms it would have spared (people), farms it would have caught
+   below today's counts, and its false arms on quiet vhosts.
+3. **Shadow decisions** (only what won the replay): `would_arm=anomaly` and
+   `would_lift=normal` next to the ledger, read for 1–2 weeks.
+4. **Arm**: the operator decides from that read, vhost class by vhost class.
+
+### 8.5 Seeing it (later, after the replay)
+
+What each vhost "expects" should be visible to the operator, per vhost and
+for the server as a whole:
+
+- `cfm webtop`: a vhost view with its baseline next to the live window
+  (top features, `anom`).
+- cfm-admin, web live traffic: the same per vhost; and a tab on the Traffic
+  page with the baseline (country / ASN mix, the feature histograms) and the
+  node-wide picture.
+- These are admin surfaces: the baseline and the score are operator policy
+  and stay out of scoped (cPanel) reads, like the ledger's `shadow`.
+
+### 8.6 Limits known now
+
+- A farm that behaves like the site's readers (Greek residential proxies,
+  assets loaded, internal referers, cookies) is not an anomaly. That stays
+  the fingerprint / JA4 and per-client signals' job.
+- A site whose normal changes (a campaign, a TV mention) reads as an
+  anomaly. The behaviour tells (assets, navigation, returning) are what
+  keep a real crowd of readers from arming; the replay must show it.
+- The baseline learns slowly on purpose; a farm that ramps slowly over
+  weeks could teach it. Windows of an armed vhost never feed it.
