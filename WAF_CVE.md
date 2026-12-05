@@ -113,7 +113,7 @@ enforced or not). That is why 10021, 10024, 10027 and 10030 run first in
 ## 2. Rules in code
 
 Every rule below ships at edge default **`block`** (Lua `CFG` and Go
-`DefaultMode` agree), except the logonly 10035 and 10036 (and the tags 10032 / 10033 / 10037 force to logonly, named in their rows). "Armed" = the `WAF_CVE` default applies (6 h nft ban +
+`DefaultMode` agree), except the logonly 10035, 10036 and 10038 (and the tags 10032 / 10033 / 10037 force to logonly, named in their rows). "Armed" = the `WAF_CVE` default applies (6 h nft ban +
 `WAF/CVE-…` alert); "held" = `HoldAutoblock` (403 only).
 
 | Id | `CFG` name | CVE(s) in the reason | Product | Keyed on | Autoblock |
@@ -154,6 +154,7 @@ Every rule below ships at edge default **`block`** (Lua `CFG` and Go
 | 10035 | `rule_cve_wp_rocket_beacon_unseen` | CVE-2026-125812 | WP Rocket | beacon JSON the edge could not decode (`UNPARSED`), or a body cut inside `results` (`OVERSIZE_RESULTS`) | **logonly** |
 | 10036 | `rule_cve_sneeit_callback` | CVE-2025-6389 (`PAGINATION` only; `MEGA_MENU` carries none) | Sneeit Framework (WP) | `action=sneeit_articles_pagination` (`PAGINATION`) or `sneeit_compact_menu_mega_content` (`MEGA_MENU`) with a `callback` naming a dangerous PHP/WordPress function (query or body) | **logonly** (burn-in) |
 | 10037 | `rule_cve_joomla_api_public` | CVE-2023-23752 | Joomla! 4.0.0–4.2.7 (core) | a `public` query key (any value) on `/api/index.php/` (`INDEX`), or on a root `/api/v1/config/` / `/api/v1/users` path (`SEF`, logonly in code) | **held** (`RULE_10037 = 0`; block since 2026-12-04, `INDEX`) |
+| 10038 | `rule_cve_magento_cosmicsting` | CVE-2024-34102 ("CosmicSting") | Magento Open Source / Adobe Commerce <= 2.4.7, every 2.3.x | on a web API call (REST by POST / PUT / PATCH, SOAP): a `sourceData` key in the JSON keys, XML names or query / form bracket keys, as Magento reads names (`SOURCE_DATA`), or an XML entity declaration in a REST JSON body's values (`XML_ENTITY`) | **logonly** (burn-in) |
 
 Lua tests: `scripts/tests/cfm_waf_cve_<slug>_test.lua` per product (plus
 `*_e2e_test.lua` for 10021/10022, 10024, 10027/10028, 10030). 10023 is
@@ -533,6 +534,31 @@ tested in the `php_upload_progress` files, 10029 in
   still a 403 but loses that rule's armed ban. Its ban is held per rule (`HoldAutoblock`, `RULE_10037 = 0`):
   the operator's decision was an edge deny, not a 6 h nft ban. Held, it runs
   in the late group of `cfm_waf.lua`, after every armed block rule.
+- **10038 Magento CosmicSting** (CVE-2024-34102, APSB24-40: Magento Open
+  Source / Adobe Commerce <= 2.4.7, fixed 2024-06-11 in 2.4.7-p1 / 2.4.6-p6
+  / 2.4.5-p8 / 2.4.4-p9; 2.3.x never got it): unauthenticated XXE through
+  nested deserialization. Sources (read 2026-12-05): the Assetnote write-up
+  (now slcyber.io, "Why nested deserialization is harmful: Magento XXE") and
+  spacewasp/public_docs `CVE-2024-34102.md`. The web API's
+  ServiceInputProcessor filled constructor parameters from the input, down to
+  a `Magento\Framework\Simplexml\Element`'s `sourceData`; its XML, with
+  entities on, loads a remote DTD that exfiltrates `app/etc/env.php` (the
+  crypt key that signs admin JWTs). PoC: `POST
+  /rest/all/V1/guest-carts/<any>/estimate-shipping-methods` with
+  `address → totalsReader → collectorList → totalCollector → sourceData →
+  {data: "<?xml …<!ENTITY % sp SYSTEM \"http://…/dtd.xml\">…", options: 16}`.
+  `SOURCE_DATA` is the key every chain ends at (Sansec's emergency fix blocked
+  it; their first, on `dataIsURL`, was bypassed), read as Magento reads names
+  (`_` dropped, case ignored, JSON keys \u-unescaped, XML element / attribute
+  names, the query and form bracket keys Magento merges into the input).
+  `XML_ENTITY` is the XXE itself in a REST JSON value whatever the key chain
+  (`<!ENTITY`, after json_decode's printable \u-unescape; not `<!DOCTYPE`
+  alone, which a CMS page saved through the API carries). Shares 10027's
+  per-request context and runs right after it, so a promotion to block needs
+  no move. Not covered: GraphQL (neither source shows a GraphQL path), a body
+  past `waf_body_max_len`. Logonly burn-in: the fleet runs 2.2.6 .. 2.3.7
+  shops (mars, orion, virgo) that no patch reaches; promote after a fleet read
+  shows no extension API sending a `source_data` field.
 
 ---
 
