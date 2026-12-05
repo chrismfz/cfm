@@ -245,6 +245,7 @@ vhost P1 would have armed.
 | **P3** | The uniqIP count leaves self-declared bot UAs out | `ips_botua`; the score half: `exempt` / `bot_nc` / `score_nc` on vhost_profile and auto_on_ctx (2026-12-04) | With P2: the arms where uniq minus bot addresses falls under 150, and the `score_on` arms with a high `exempt` (armed by exempt crawlers; `score_nc` shows the bot term's part) |
 | **P5** | (a) the www / apex counted together (see below); (b) a restart re-hydrates open arms instead of losing them; (c) the arm scoped to the contradicting cohort (the UA, the /24, the ASN) instead of the whole vhost, narrowing only | `auto_lost` counts the losses; P5c needs its own design after P1's read | P1's read: does the contradiction sit in one cohort the challenge could be narrowed to? |
 | **P6** | Arm and lift on how far the crowd is from the vhost's OWN normal, not on fixed counts: a per-vhost baseline, an explainable anomaly score (HBOS), the audience shift against MaxMind (§8) | Not built: §8 is the design | §8.4: an offline replay against the ledger's labels decides what is built |
+| **P7** | The farm's own client, by its JA4: a challenge on one JA4, on one vhost, for a short while, armed by the operator from a suggestion on the vhost card (§9) | Not built: §9 is the plan; JA4 rides the solve lines since 2026-12-05 | §9.1: does JA4 split `c28caa00` into the farm's client and real Chrome? |
 
 P5a: today `www.X` and `X` are tracked as separate arms. Only the lockdown
 folds them together (`vhost_lockdown.go`).
@@ -532,3 +533,44 @@ carry `anomaly_tells`.
   keep a real crowd of readers from arming; the replay must show it.
 - The baseline learns slowly on purpose; a farm that ramps slowly over
   weeks could teach it. Windows of an armed vhost never feed it.
+
+## 9. P7: the farm's client by its JA4 (plan, 2026-12-05)
+
+The anomaly badge reads a crowd. It cannot see a farm that is a minority
+among people: on the first night the `c28caa00` farm solved on vhosts whose
+reading was `vh_anom=-` (somabed.gr, malamidis.gr). There the farm has to be
+told apart client by client, and the coarse `tls_fp` cannot: `c28caa00` was
+both deli-sweet.com's farm (0 % GR/CY) and ioannidis-bros.gr's Greek Chrome
+users (100 % GR). The real JA4 (cfm-edge, 2026-12-05; `ja4=` / `ja4n=` on
+the solve lines, `docs/traffic-classifier.md`) is finer.
+
+**The doctrine holds.** A JA4 is a population, not a client: Brave and Chrome
+share one, a TLS interceptor (AdGuard, antivirus) speaks for everyone behind
+it, and a farm running real Chrome under Playwright has Chrome's JA4 by
+construction. No signal arms on a JA4 by itself; the one fingerprint
+enforcement path stays the operator-armed policy (cfm-web
+`fingerprint_policies`, CLAUDE.md §6).
+
+### 9.1 Measure first
+
+- Does JA4 split `c28caa00`? deli-sweet.com's farm solves against
+  ioannidis-bros.gr's Greek solves: different JA4s, or the same?
+- Per JA4 that dominates a farm's solves: how many vhosts, which countries,
+  how many people share it (solves with real input, GR/CY), how many
+  `v2_reject`s. A JA4 seen only on farms is a candidate; one shared with
+  people is not.
+
+### 9.2 Then (each its own decision)
+
+1. **The fingerprint policy keyed on a JA4**, next to `tls_fp`, operator-armed
+   only, challenge tiers first.
+2. **Narrow by default:** one JA4, one vhost, a short TTL (an hour), not the
+   fleet and not for ever. A real browser sharing that JA4 pays one click on
+   that site for that hour: the accepted cost (people pay a click).
+3. **A suggestion on the vhost card**, never an action: when the badge fires
+   and one JA4 holds most of the solves ("92 % of the solvers share JA4 X"),
+   the "Who is coming now" card offers "challenge this JA4 here for 1 h"; the
+   operator clicks, the system never does it by itself.
+4. The per-client score (`pre_hbos=`, reserved) may read the JA4 as one input
+   among others, never alone.
+
