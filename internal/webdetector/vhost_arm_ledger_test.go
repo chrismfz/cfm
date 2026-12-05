@@ -408,3 +408,111 @@ func TestArmLedger_IncrementalBrowserCounters(t *testing.T) {
 		t.Fatalf("counters %d/%d drifted from the sets %d/%d", a.browser, a.browserSolved, b, sv)
 	}
 }
+
+func TestArmAud(t *testing.T) {
+	for _, c := range []struct {
+		cc   map[string]int
+		want string
+		ok   bool
+	}{
+		{nil, "-", false},
+		{map[string]int{"GR": 39, "DE": 1, "CN": 1}, "GR:95/41", true},
+		{map[string]int{"US": 21, "BR": 5, "VN": 4, "CO": 4, "EC": 4, "AR": 10}, "US:44/48", false}, // deli-sweet's farm
+		{map[string]int{"GR": 7}, "GR:100/7", false},                                                // too few solvers
+		{map[string]int{"GR": 6, "IL": 4}, "GR:60/10", true},                                        // the bar itself
+	} {
+		got, ok := armAud(c.cc)
+		if got != c.want || ok != c.ok {
+			t.Errorf("armAud(%v) = %q %v, want %q %v", c.cc, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+// would_lift humans carries the aud reading, and a re-arm after an arm whose
+// people solved from one country skips P4's backoff; after a solving farm
+// (solvers spread over countries) the backoff stays.
+func TestArmLedger_AudAndBackoffSkip(t *testing.T) {
+	l := newArmLedger()
+	t0 := time.Unix(1_800_000_000, 0)
+	hold := 25 * time.Minute
+	arm := func(host string, ccOf func(i int) string, at time.Time) armHumansHit {
+		t.Helper()
+		l.openArm(host, "uniqip_on", SuspiciousRow{}, hold, 1, at)
+		for i := 0; i < 40; i++ {
+			ip := "192.0.2." + itoaTest(i)
+			l.noteChallenged(host, ip, "mozilla/5.0")
+			if i < 15 {
+				l.noteSolved(host, ip, ccOf(i))
+			}
+		}
+		hits := l.checkHumans(at.Add(5 * time.Minute))
+		if len(hits) != 1 {
+			t.Fatalf("%s: humans hits %+v", host, hits)
+		}
+		l.closeArm(host, at.Add(25*time.Minute))
+		return hits[0]
+	}
+	people := arm("readers.gr", func(i int) string {
+		if i == 0 {
+			return "de"
+		}
+		return "GR"
+	}, t0)
+	if people.aud != "GR:93/15" || !people.audOK {
+		t.Fatalf("people aud: %+v", people)
+	}
+	farmCC := []string{"US", "BR", "CO", "VN", "EC"}
+	farm := arm("farm.gr", func(i int) string { return farmCC[i%len(farmCC)] }, t0)
+	if farm.audOK {
+		t.Fatalf("a solving farm spread over countries must not pass aud: %+v", farm)
+	}
+
+	again := t0.Add(40 * time.Minute) // within armRearmWindow of the lifts
+	if info := l.openArm("readers.gr", "uniqip_on", SuspiciousRow{}, hold, 1, again); info.streak != 1 || !info.backoffSkipped || info.wouldHold != hold {
+		t.Fatalf("people re-arm: %+v (want streak 1, backoff skipped, hold %s)", info, hold)
+	}
+	if info := l.openArm("farm.gr", "uniqip_on", SuspiciousRow{}, hold, 1, again); info.backoffSkipped || info.wouldHold != 2*hold {
+		t.Fatalf("farm re-arm: %+v (want the backoff)", info)
+	}
+	// Unknown or malformed countries are left out.
+	l.noteSolved("readers.gr", "198.51.100.1", "")
+	l.noteSolved("readers.gr", "198.51.100.2", "??")
+	if a := l.open["readers.gr"]; len(a.solverCC) != 0 {
+		t.Fatalf("unknown countries booked: %v", a.solverCC)
+	}
+}
+
+// The arm_outcome history row carries the aud readings under shadow (so a
+// scoped caller loses them with the rest of the shadow readings).
+func TestArmOutcome_CarriesAud(t *testing.T) {
+	vhostArms.reset()
+	t.Cleanup(vhostArms.reset)
+	hs, err := NewHistoryStore(filepath.Join(t.TempDir(), "history.sqlite"), 30, time.Hour, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hs.Close)
+	e := &Engine{history: hs, vhostUnderAttack: map[string]bool{}}
+	now := time.Now()
+	e.armOpened("aud.gr", "uniqip_on", SuspiciousRow{}, 25*time.Minute, now)
+	for i := 0; i < 40; i++ {
+		ip := "192.0.2." + itoaTest(i)
+		vhostArms.noteChallenged("aud.gr", ip, "mozilla/5.0")
+		if i < 12 {
+			vhostArms.noteSolved("aud.gr", ip, "GR")
+		}
+	}
+	vhostArms.checkHumans(now.Add(5 * time.Minute))
+	e.armClosed("aud.gr", "cooled", now.Add(25*time.Minute))
+	rows, _ := hs.QueryEvents("aud.gr", "", "challenge_vhost_arm_outcome", 10)
+	if len(rows) != 1 {
+		t.Fatalf("rows: %+v", rows)
+	}
+	sh, _ := rows[0].Payload["shadow"].(map[string]interface{})
+	if sh["aud"] != "GR:100/12" || sh["humans_aud"] != "GR:100/12" || sh["humans_aud_ok"] != true {
+		t.Fatalf("shadow: %v", sh)
+	}
+	if _, flat := rows[0].Payload["aud"]; flat {
+		t.Fatalf("aud must sit under shadow, not at the top")
+	}
+}

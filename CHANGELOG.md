@@ -21,6 +21,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Changed
+- **The automatic vhost challenge's arm ledger reads where the solvers come
+  from** (shadow only, nothing acts on it). `would_lift reason=humans` now
+  carries `aud=<country>:<pct>/<n>` and `aud_ok`: a solving farm on
+  residential proxies spreads over countries (deli-sweet.com's, read as
+  people on 2026-12-04, was 31–44 % one country), people were 77–100 %. P4's
+  re-arm backoff no longer doubles `would_hold` after an arm that people
+  solved (`backoff=skip_humans` on `auto_on_ctx`). The arm outcome keeps the
+  reading under `shadow` (withheld from scoped callers). `docs/vhost-auto-arm.md`.
 - **cfm-admin Settings: the page follows the Detectors, Alerts and Notifier
   pages.** It now says who is signed in, whether the authenticator app (TOTP)
   is on and how many recovery codes are left, read from the server instead of

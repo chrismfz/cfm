@@ -134,6 +134,9 @@ All lines are in `cfm.challenges.log` under `[challenge][vhost]`, gated on
 - `would_skip`: P2.
 - `rearm_gap`, `streak`, `would_hold`: P4's backoff, where the hold doubles
   per re-arm within 60 minutes of the last lift, capped at 4 h.
+- `backoff=skip_humans` (since 2026-12-05): the arm before this one read
+  `would_lift reason=humans` with `aud_ok=1`, so `would_hold` is not doubled
+  (the streak still counts). `-` otherwise.
 - The vhost's short-window readings, as on `signal=vhost_profile`, including
   four new fields:
   - `ips_botua=<bot>/<all>`: addresses that sent a bot UA (P3), with a `+`
@@ -150,7 +153,15 @@ All lines are in `cfm.challenges.log` under `[challenge][vhost]`, gated on
 - `reason=cooled after=<m>`: the scorer read the vhost cooled while the
   holddown kept the arm on.
 - `reason=humans after=<m>`: 30 or more browser clients challenged, and 30 %
-  or more of them solved.
+  or more of them solved. Since 2026-12-05 it also carries:
+  - `aud=<cc>:<pct>/<n>`: where the solvers come from. The top country of
+    the arm's solved clients so far (the solve's `country_iso`; an unknown
+    country is left out), its share, and how many solvers had a country.
+  - `aud_ok=1` when 8 or more solvers had a country and 60 % or more of them
+    share one. A solving farm on residential proxies spreads over countries
+    (deli-sweet.com's `c28caa00` farm: US 31–44 %); the people's vhosts
+    were 77–100 % one country. It gates only the shadow early lift and the
+    backoff skip, never an arm.
 
 **`action=auto_off` (extended):**
 - The cooled lift ends with `reason=cooled`.
@@ -176,6 +187,9 @@ All lines are in `cfm.challenges.log` under `[challenge][vhost]`, gated on
   - `solved` and `solve_share` (over the challenged browser clients);
   - `rejects`, `asks`, `clicks`;
   - the `would_lift` times (under `shadow` in the history payload);
+  - `humans_aud` (the `aud` reading when `humans` fired, `-` if it never
+    did) and `aud` (over the whole arm), under `shadow` as `humans_aud`,
+    `humans_aud_ok` and `aud`;
   - `capped`.
 - The history payload also keeps the auto_on_ctx readings (`on_ctx`).
 
@@ -211,7 +225,7 @@ vhost P1 would have armed.
 |---|---|---|---|
 | **P2** | A `score_on` arm (the score alone) stops arming; the score stays a reading | `would_skip=score_only` | 1 week: how many `score_only` arms had `would_lift reason=humans` or a low `solve_share` against those that caught a farm |
 | **P1** | A crowd that contradicts itself arms, also below 150 addresses: one behaviour tell (`oneshot` ≥ 60 % of 50+ clients, or `noasset` ≥ 70 % of 20+) and one concentration tell (`ua_top` ≥ 40 %, `net_top` ≥ 25 %, or one ASN ≥ 50 % with datacenter ≥ 50 %), with 60+ non-bot clients (an IPv6 /64 is one) and the vhost serving its own assets (static ≥ 10 %) | `contra=` on vhost_profile and auto_on_ctx | 2 weeks: `contra` on unarmed vhosts (farms caught early: deli-sweet, charakidas), `contra=-` on armed vhosts that solve like people (the arms it would have spared). The bars are provisional (12-03, 5-minute buckets) and are re-read from these lines first |
-| **P4** | Lift: early when cooled or when people solve; a longer hold on re-arm (25 → 50 → 100 min, max 4 h) | `would_lift`, `would_hold` | 1 week: the `would_lift` arms' later re-arms (did an early lift let the farm back?) |
+| **P4** | Lift: early when cooled or when people solve (with `aud_ok`: the solvers come from one country); a longer hold on re-arm (25 → 50 → 100 min, max 4 h), except after an arm that people solved | `would_lift` (`aud`, `aud_ok`), `would_hold`, `backoff=skip_humans` | 1 week: the `would_lift` arms' later re-arms (did an early lift let the farm back?); `humans` arms with `aud_ok=0` (farms caught, or people from many countries?) |
 | **P3** | The uniqIP count leaves self-declared bot UAs out | `ips_botua` | With P2: the arms where uniq minus bot addresses falls under 150. Also feed the score's bot ratio with the exempt crawlers left out (the score half of P3) |
 | **P5** | (a) the www / apex counted together (see below); (b) a restart re-hydrates open arms instead of losing them; (c) the arm scoped to the contradicting cohort (the UA, the /24, the ASN) instead of the whole vhost, narrowing only | `auto_lost` counts the losses; P5c needs its own design after P1's read | P1's read: does the contradiction sit in one cohort the challenge could be narrowed to? |
 
@@ -264,11 +278,15 @@ blinds them to farms entirely.
   `humans` on 2026-12-04, and every one of those solves was the `c28caa00`
   farm from US / BR / CO / VN residential proxies. The fingerprint alone does
   not separate it: `c28caa00` is also most of ioannidis-bros.gr's Greek
-  solvers. Before P4 lifts on a share, the solvers need a second reading:
-  their country / ASN mix against the vhost's own audience.
+  solvers. Since 2026-12-05 the second reading is `aud` (the solvers' top
+  country share). Its residual: a farm on one country's proxies passes it,
+  and a site whose people come from many countries fails it (then the hold
+  stays as it is today).
 - **P4's backoff must spare a host flagged `humans`.** On 2026-12-04 a
   re-arm of `www.anastasiadi.gr` (people, 33–51 % solving) read
-  `would_hold` 50 m: the backoff would have held readers longer.
+  `would_hold` 50 m: the backoff would have held readers longer. Since
+  2026-12-05 `backoff=skip_humans` reads it (the arm before passed
+  `humans` with `aud_ok=1`).
 - **The short window is 2 minutes.** A slow farm (ventus) may never
   concentrate inside one window. The read decides whether P1 needs the long
   window.
