@@ -5,6 +5,8 @@
 // abuse_shadow_anomaly.go) for the pill, its tooltip and the legend. It
 // decides NOTHING: which tells fired, and their bars, are the daemon's. The
 // wording is plain enough to show a site owner why their site was challenged.
+// "Visitors" are the addresses that sent no bot UA: every tell but bots reads
+// those only (abuse_shadow_anomaly_browser.go).
 //
 // Keep TELLS in step with the tells in abuse_shadow_anomaly.go (the test reads
 // the Go file and fails on a tell missing here).
@@ -27,17 +29,17 @@ export const TELLS = Object.freeze({
   },
   ua_top: {
     kind: "concentration",
-    saw: "one browser string sent 40 %+ of the requests",
+    saw: "one browser string sent 40 %+ of the visitors' requests",
     act: "a traffic rule on that user agent (challenge)",
   },
   net_top: {
     kind: "concentration",
-    saw: "one network (/24) sent 25 %+ of the requests",
+    saw: "one network (/24) sent 25 %+ of the visitors' requests",
     act: "a traffic rule or a block on that subnet",
   },
   dc_asn: {
     kind: "concentration",
-    saw: "one provider sent 50 %+ of the requests, and 50 %+ came from datacenters, not homes or mobiles",
+    saw: "one provider sent 50 %+ of the visitors' requests, and 50 %+ came from datacenters, not homes or mobiles",
     act: "an ASN challenge policy (cfm-web; challenge tiers only)",
   },
   cc_spread: {

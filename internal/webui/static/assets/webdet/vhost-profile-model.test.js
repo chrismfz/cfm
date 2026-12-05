@@ -276,6 +276,18 @@ test("crowdView: a farm-like crowd in plain words", () => {
   assert.equal(row("noasset"), undefined);
 });
 
+test("crowdView: the asset gate read on the visitors who browse", () => {
+  const row = (crowd) => crowdView({ crowd: { measured: true, tells: [], arms: [], clients: 40, ...crowd } }).rows.find((r) => r.key === "static");
+  // A one-shot farm pulls the static share down; the browsing visitors keep the gate open.
+  const open = row({ static_pct: 2, gate_browsing: 20, gate_assets: 14, gate_open: true });
+  assert.equal(open.text, "2 % of the requests were images, CSS or scripts; 14 of 20 visitors with several pages loaded the site's own assets");
+  const shut = row({ static_pct: 1, gate_browsing: 12, gate_assets: 0, gate_open: false });
+  assert.match(shut.text, /0 of 12 visitors with several pages loaded the site's own assets \(too few to read the asset tells/);
+  // An older daemon (no gate fields): the note follows the static share, as before.
+  assert.match(row({ static_pct: 4 }).text, /^4 % of the requests were images, CSS or scripts \(too few/);
+  assert.equal(row({ static_pct: 30 }).text, "30 % of the requests were images, CSS or scripts");
+});
+
 test("crowdView: people and bots verdicts", () => {
   assert.equal(crowdView({ crowd: { measured: true, tells: [], arms: [] } }).verdict.tone, "ok");
   assert.equal(crowdView({ crowd: { measured: true, tells: ["bots"], arms: [] } }).verdict.tone, "info");

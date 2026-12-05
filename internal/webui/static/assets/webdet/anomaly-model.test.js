@@ -47,7 +47,7 @@ test("TELLS wording carries the Go bars", () => {
     ref_none: [`${c("anomalyRefNoneMaxPct")} % or less of ${c("anomalyRefNoneMinN")}+`],
     ua_top: [`${c("contraUATopMinPct")} %+`],
     net_top: [`${c("contraNetTopMinPct")} %+`],
-    dc_asn: [`${c("contraDCASNTopMinPct")} %+ of the requests`, `${c("contraDCAllMinPct")} %+ came from datacenters`],
+    dc_asn: [`${c("contraDCASNTopMinPct")} %+ of the visitors' requests`, `${c("contraDCAllMinPct")} %+ came from datacenters`],
     cc_spread: [`${c("anomalyCCSpreadMinCC")}+ countries`, `(${c("anomalyCCSpreadMinN")}+ visitors`],
   };
   for (const [tell, parts] of Object.entries(want)) {

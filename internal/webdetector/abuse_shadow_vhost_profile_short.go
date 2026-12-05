@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"cfm/internal/enrich"
 	"cfm/internal/firewall"
 )
 
@@ -81,16 +82,34 @@ type vhostShort struct {
 	botIPsCapped                         bool                // a bucket's set hit maxBotUAIPsPerBucket
 	static                               int
 	uaTop                                int
-	ips                                  map[string]int
-	ipsDyn, ipsStatic                    map[string]int
-	shapeOn                              bool
-	originSec                            float64
-	upstream                             bool
-	spanSec                              float64
+	// uaTopBrowser / uaBrowser: ua_top over the requests whose UA is not a
+	// bot UA (the anomaly badge's browser reading).
+	uaTopBrowser, uaBrowser int
+	ips                     map[string]int
+	ipsDyn, ipsStatic       map[string]int
+	shapeOn                 bool
+	originSec               float64
+	upstream                bool
+	spanSec                 float64
 	// keys memoises firewall.CountKey per address for one render: noasset,
 	// oneshot and clients read the same addresses, and CountKey on a cold
 	// IPv6 guard cache can read nft.
 	keys map[string]string
+	geos map[string]enrich.Result
+}
+
+// geo is the enricher's LookupGeoFast, once per address per render (the
+// whole-crowd and the browser geo spreads read the same addresses).
+func (v *vhostShort) geo(e *Engine, ip string) enrich.Result {
+	if g, ok := v.geos[ip]; ok {
+		return g
+	}
+	if v.geos == nil {
+		v.geos = make(map[string]enrich.Result, vhostProfileASNLookups)
+	}
+	g := e.enr.LookupGeoFast(ip)
+	v.geos[ip] = g
+	return g
 }
 
 // countKey is firewall.CountKey, once per address per render.
@@ -181,12 +200,53 @@ func (e *Engine) vhostProfileShort(host string) *vhostShort {
 			}
 		}
 	}
-	for _, n := range uas {
+	for ua, n := range uas {
 		if n > v.uaTop {
 			v.uaTop = n
 		}
+		if isBotUA(ua) {
+			continue
+		}
+		v.uaBrowser += n
+		if n > v.uaTopBrowser {
+			v.uaTopBrowser = n
+		}
 	}
 	return v
+}
+
+// vhostGeoSpread reads the countries and ASNs of the listed addresses, one
+// per client (firewall.CountKey: an IPv6 client rotating in its /64 is one),
+// from a live mmdb read (LookupGeoFast: the enricher's cache can hold a
+// day-old or empty record, as the solve path found): how many countries and
+// ASNs, the top country, its clients and how many clients had a country.
+func (e *Engine) vhostGeoSpread(v *vhostShort, list []vpIPN) (ccN, asnN int, ccTop string, ccTopN, known int) {
+	if e.enr == nil {
+		return 0, 0, "", 0, 0
+	}
+	geoCC, geoASN := map[string]int{}, map[uint]int{}
+	seen := make(map[string]struct{}, len(list))
+	for _, x := range list {
+		k := v.countKey(x.ip)
+		if _, dup := seen[k]; dup {
+			continue
+		}
+		seen[k] = struct{}{}
+		g := v.geo(e, x.ip)
+		if cc := strings.ToUpper(g.CountryISO); armCCOK(cc) {
+			geoCC[cc]++
+		}
+		if g.ASN != 0 {
+			geoASN[g.ASN]++
+		}
+	}
+	for c, n := range geoCC {
+		known += n
+		if n > ccTopN || (n == ccTopN && c < ccTop) {
+			ccTop, ccTopN = c, n
+		}
+	}
+	return len(geoCC), len(geoASN), ccTop, ccTopN, known
 }
 
 // vpPct renders n of d as a whole percent, "-" when d is 0; 100 only when n
@@ -290,6 +350,7 @@ func (e *Engine) vhostProfileShortRender(v *vhostShort, originNH string) (string
 		}
 		return list[i].ip < list[j].ip
 	})
+	full := list
 	if len(list) > vhostProfileASNLookups {
 		list = list[:vhostProfileASNLookups]
 	}
@@ -311,31 +372,7 @@ func (e *Engine) vhostProfileShortRender(v *vhostShort, originNH string) (string
 	// (firewall.CountKey: an IPv6 client rotating in its /64 is one), from a
 	// live mmdb read (LookupGeoFast: the enricher's cache can hold a day-old
 	// or empty record, as the solve path found).
-	geoCC, geoASN := map[string]int{}, map[uint]int{}
-	if e.enr != nil {
-		seen := make(map[string]struct{}, len(list))
-		for _, x := range list {
-			k := v.countKey(x.ip)
-			if _, dup := seen[k]; dup {
-				continue
-			}
-			seen[k] = struct{}{}
-			g := e.enr.LookupGeoFast(x.ip)
-			if cc := strings.ToUpper(g.CountryISO); armCCOK(cc) {
-				geoCC[cc]++
-			}
-			if g.ASN != 0 {
-				geoASN[g.ASN]++
-			}
-		}
-	}
-	r.ccN, r.asnN = len(geoCC), len(geoASN)
-	for c, n := range geoCC {
-		r.geoCCKnown += n
-		if n > r.ccTopN || (n == r.ccTopN && c < r.ccTop) {
-			r.ccTop, r.ccTopN = c, n
-		}
-	}
+	r.ccN, r.asnN, r.ccTop, r.ccTopN, r.geoCCKnown = e.vhostGeoSpread(v, list)
 	r.refIntPct = vpPctInt(v.dynRefInt, v.dyn-v.dynDirect)
 	r.refIntN = v.dyn - v.dynDirect
 	r.uaTopPct = vpPctInt(v.uaTop, v.logged)
@@ -345,6 +382,7 @@ func (e *Engine) vhostProfileShortRender(v *vhostShort, originNH string) (string
 	r.oneshotPct, r.oneshotN = v.oneshotCounts()
 	r.ips, r.botIPs, r.botCapped = len(v.ips), len(v.botIPs), v.botIPsCapped
 	r.clients = v.browserClients()
+	r.b = e.vhostBrowserReadings(v, full, lookup, r.staticPct)
 	// ips_botua: addresses with a bot UA / all addresses ("+": a bucket hit
 	// its cap, a lower bound).
 	botua := strconv.Itoa(r.botIPs)
@@ -397,17 +435,15 @@ func (v *vhostShort) noasset() string {
 
 // noassetCounts is noasset's share (percent, -1 when not measured) and the
 // clients it is taken over.
-func (v *vhostShort) noassetCounts() (pct, n int) {
+func (v *vhostShort) noassetCounts() (pct, n int) { return v.noassetOf(false) }
+
+// noassetOf is noassetCounts over every client, or (browser) over the
+// addresses with no bot UA only.
+func (v *vhostShort) noassetOf(browser bool) (pct, n int) {
 	if !v.shapeOn {
 		return -1, 0
 	}
-	dyn, st := map[string]int{}, map[string]int{}
-	for ip, d := range v.ipsDyn {
-		dyn[v.countKey(ip)] += d
-	}
-	for ip, n := range v.ipsStatic {
-		st[v.countKey(ip)] += n
-	}
+	dyn, st := v.perClient(browser)
 	none := 0
 	for k, d := range dyn {
 		if d < vhostProfileNoassetMinDyn {
@@ -432,17 +468,15 @@ func (v *vhostShort) noassetCounts() (pct, n int) {
 // per address, nothing else (deli-sweet.com, charakidas-store.gr on
 // 2026-12-03). A reader opening one article fetches its assets too, unless
 // they are cached or served from another host: read it against static=.
-func (v *vhostShort) oneshotCounts() (pct, n int) {
+func (v *vhostShort) oneshotCounts() (pct, n int) { return v.oneshotOf(false) }
+
+// oneshotOf is oneshotCounts over every client, or (browser) over the
+// addresses with no bot UA only.
+func (v *vhostShort) oneshotOf(browser bool) (pct, n int) {
 	if !v.shapeOn {
 		return -1, 0
 	}
-	dyn, st := map[string]int{}, map[string]int{}
-	for ip, d := range v.ipsDyn {
-		dyn[v.countKey(ip)] += d
-	}
-	for ip, x := range v.ipsStatic {
-		st[v.countKey(ip)] += x
-	}
+	dyn, st := v.perClient(browser)
 	one := 0
 	for k, d := range dyn {
 		if d <= 0 {
@@ -457,6 +491,30 @@ func (v *vhostShort) oneshotCounts() (pct, n int) {
 		return -1, 0
 	}
 	return vpPctInt(one, n), n
+}
+
+// perClient sums Signal C's per-address dynamic and static counts per client
+// (firewall.CountKey), leaving out the bot-UA addresses when browser is set.
+func (v *vhostShort) perClient(browser bool) (dyn, st map[string]int) {
+	dyn, st = map[string]int{}, map[string]int{}
+	for ip, d := range v.ipsDyn {
+		if browser && v.isBotIP(ip) {
+			continue
+		}
+		dyn[v.countKey(ip)] += d
+	}
+	for ip, x := range v.ipsStatic {
+		if browser && v.isBotIP(ip) {
+			continue
+		}
+		st[v.countKey(ip)] += x
+	}
+	return dyn, st
+}
+
+func (v *vhostShort) isBotIP(ip string) bool {
+	_, bot := v.botIPs[ip]
+	return bot
 }
 
 func (v *vhostShort) h10Field() string {

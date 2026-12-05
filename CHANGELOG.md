@@ -27,6 +27,25 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   A farm that is rejected or never clicks Continue writes no solved line, so
   until now its JA4 was not recorded anywhere. Log only: nothing decides on
   it.
+- **The anomaly badge reads browser visitors only** (shadow, admin only):
+  every tell but `bots` now leaves out the addresses that sent a bot UA, and
+  the badge needs 20+ browser clients. On the first night a quarter of a
+  badged crowd was crawlers (up to 40 % on sites of real people), which made
+  crowds of people read worldwide and one-page. The vhost page's "Who is
+  coming now" card shows those readings; `vhost_features` carries them as
+  `b_*` fields next to the whole-crowd ones, which are unchanged.
+- **The badge's asset check can no longer be shut by the farm it should
+  catch.** The one-page tells need the site to serve its own assets; that was
+  read as the static share of all requests, which a large one-page farm pulls
+  down by itself (armafabrics.gr: 1132 clients, 99 % one page, 4 solves of
+  2891, no badge). It is now also read on the visitors who browse 2+ pages
+  (`b_gate=`).
+- **`ABUSE_SHADOW`, `ABUSE_SHADOW_RATE_OUTLIER` and `ABUSE_SHADOW_DATACENTER`
+  default to on** (log only), in the code and the reference
+  `detectors.conf`. `vhost_features`, the anomaly badge, the `contra` rule
+  and the arm ledger's context readings need them; a new node got none of it. A node whose
+  `detectors.conf` sets them to 0 keeps them off (`cfm.abuse_shadow.log`
+  grows with them on; it is rotated with the other CFM logs).
 
 ## 2026.12.05
 

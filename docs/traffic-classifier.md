@@ -2039,7 +2039,11 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       bot_nc score_nc`), `vhost_profile`'s short-window fields, then
       `ref_int` (the share of referred dynamic requests referred by the site
       itself), `cc_n` / `asn_n` / `cc_top` (the geo spread of the busiest 200
-      addresses). Fields and method: `docs/vhost-auto-arm.md` §8.4.
+      addresses), the browser readings the anomaly badge reads (2026-12-06:
+      `b_oneshot b_noasset b_ua_top b_net_top b_asn_top b_dc_all b_cc_top`,
+      over the addresses with no bot UA, and `b_gate`, the asset gate read
+      on the visitors who browse), then `anomaly`. Fields and method:
+      `docs/vhost-auto-arm.md` §8.4.
     - `signal=vhost_profile` (2026-12-04, `abuse_shadow_vhost_profile.go`,
       `cfm.abuse_shadow.log`, SHADOW, under `ABUSE_SHADOW`): every 10
       minutes, one line per vhost whose long-window row counts 50+
@@ -2385,7 +2389,10 @@ MCP is read-only). Verified live state on titan via `config_drift`:
 `ACTION=logonly` (leave it — harmless at logonly; still targets the many-subnet
 flood). The `UNDER_ATTACK_FINGERPRINT` / `FP_*` keys are **missing** live, and
 the code defaults are `UNDER_ATTACK=false`, `ABUSE_SHADOW*=false` — so the
-shadow surfaces are OFF and must be set explicitly. Target block for **data
+shadow surfaces are OFF and must be set explicitly. (Since 2026-12-06
+`ABUSE_SHADOW`, `ABUSE_SHADOW_RATE_OUTLIER` and `ABUSE_SHADOW_DATACENTER`
+default to 1, in the code and the reference `detectors.conf`; a node whose
+file still says 0 keeps it off.) Target block for **data
 collection** (all detect/log-only, no enforcement):
 
 ```ini
@@ -2410,7 +2417,8 @@ Class-2 burst.
       `server.speedhost.gr`'s is empty — its `[webdetector]` has no
       `ABUSE_SHADOW` (default off), so set `ABUSE_SHADOW = 1` there; until
       then its shadow lines, `would_v2` included, are missing from every
-      fleet readout.)*
+      fleet readout. Since 2026-12-06 the default is on, with
+      `ABUSE_SHADOW_RATE_OUTLIER` and `ABUSE_SHADOW_DATACENTER`.)*
 - [ ] Capture query-cardinality/repeat live during the next Class-2 burst
       (`edge_access_tail`) to fix that weight.
 

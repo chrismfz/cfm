@@ -223,9 +223,9 @@ type Config struct {
 	// refactor.md). Nothing here challenges/blocks — it writes structured lines to
 	// /var/log/cfm/cfm.abuse_shadow.log for burn-in, so thresholds can be tuned
 	// from real data before promoting to a real per-IP challenge.
-	AbuseShadow              bool // ABUSE_SHADOW (master; default off)
-	AbuseShadowRateOutlier   bool // ABUSE_SHADOW_RATE_OUTLIER (Signal C)
-	AbuseShadowDatacenter    bool // ABUSE_SHADOW_DATACENTER (log the DC-ASN feature alongside)
+	AbuseShadow              bool // ABUSE_SHADOW (master; default on since 2026-12-06)
+	AbuseShadowRateOutlier   bool // ABUSE_SHADOW_RATE_OUTLIER (Signal C + the per-IP page/asset maps; default on)
+	AbuseShadowDatacenter    bool // ABUSE_SHADOW_DATACENTER (log the DC-ASN feature alongside; default on)
 	AbuseShadowGoodbotExempt bool // ABUSE_SHADOW_GOODBOT_EXEMPT (FCrDNS good-bot; default on)
 	// Signal C knobs: an IP is a rate outlier when its rps ≥ max(FLOOR, K×vhost
 	// median) on a vhost with ip_skew ≥ SKEW and ≥ MINREQ requests from that IP.
