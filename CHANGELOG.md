@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.05
+
 ### Changed
 - **The JA4 is also on the rejected and confirm-asked solves.** The
   `result=v2_reject` and `result=v2_confirm` lines in `cfm.challenges.log`
@@ -46,8 +50,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   and the arm ledger's context readings need them; a new node got none of it. A node whose
   `detectors.conf` sets them to 0 keeps them off (`cfm.abuse_shadow.log`
   grows with them on; it is rotated with the other CFM logs).
-
-## 2026.12.05
 
 ### Added
 - **`vh_anom=` on the challenge lines** (`cfm.challenges.log`, log only): the
