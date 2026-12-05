@@ -81,6 +81,24 @@ func TestAuditPersistenceEndpoint(t *testing.T) {
 			b.Summary.KeyFiles != 2 || b.Summary.CronEntries != 1 || len(b.Changes) != 3 {
 			t.Fatalf("inventory=0: %+v", b)
 		}
+		if !b.CronOmitted {
+			t.Fatalf("inventory=0 left cron_omitted unset: %+v", b)
+		}
+		// cron=0: the keys stay, no cron line leaves the node, the summary
+		// still counts them; flagged=1 does not bring them back.
+		for _, q := range []string{"cron=0", "cron=0&flagged=1"} {
+			b = get(t, "/api/v1/audit/persistence?"+q)
+			if !b.CronOmitted || b.InventoryOmitted || len(b.SSHFiles) == 0 || b.CronFiles == nil || len(b.CronFiles) != 0 ||
+				b.Summary.CronFiles != 1 || b.Summary.CronEntries != 1 {
+				t.Fatalf("%s: %+v", q, b)
+			}
+		}
+		if b = get(t, "/api/v1/audit/persistence"); b.CronOmitted || len(b.CronFiles) != 1 {
+			t.Fatalf("default lost cron_files: %+v", b)
+		}
+		if rr := doSystemStatusReq(h, http.MethodGet, "/api/v1/audit/persistence?cron=no", "admin-secret", false); rr.Code != http.StatusBadRequest {
+			t.Fatalf("cron=no: %d", rr.Code)
+		}
 		if b = get(t, "/api/v1/audit/persistence?published=1"); b.Summary.Changes != 1 || b.Changes[0].Fingerprint != "new" || b.MissingAccountHomes == nil {
 			t.Fatalf("published: %+v", b)
 		}

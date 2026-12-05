@@ -177,7 +177,9 @@ listed, a home missing, sshd's setting not read).
 
 `GET /api/v1/audit/persistence` (admin only; `account=`, `changes=`,
 `flagged=1` for flagged keys, lines and changes only, `inventory=0` to leave
-the files out while the summary still counts them) is the same data as JSON
+the files out while the summary still counts them, `cron=0` to leave out the
+cron files alone: cfm-web's SSH key index asks this way, so no cron line,
+which can carry a password, leaves the node for it) is the same data as JSON
 (`schema_version` `audit.persistence.v1`). The node MCP tool
 **`persistence_audit`** reads it (`account`, `flagged`, `changes_only`,
 `changes`); `flagged=true, changes_only=true` with `node="all"` asks the

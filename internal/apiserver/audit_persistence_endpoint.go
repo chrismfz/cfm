@@ -48,6 +48,10 @@ type auditPersistenceResponse struct {
 	// InventoryOmitted: ssh_files and cron_files were not asked for
 	// (inventory=0); the summary still counts them.
 	InventoryOmitted bool `json:"inventory_omitted,omitempty"`
+	// CronOmitted: cron_files were not asked for (cron=0, or inventory=0);
+	// the summary still counts them. A poller that indexes keys asks this
+	// way, so cron lines (a mysqldump -p… password) never leave the node.
+	CronOmitted bool `json:"cron_omitted,omitempty"`
 	// BaselineAt is the first scan on this node: changes before it are not
 	// known. Null before the first scan.
 	BaselineAt *time.Time `json:"baseline_at"`
@@ -80,8 +84,9 @@ var persistAuditCurrent = persistaudit.Current
 // lines (a file's own flags flag each of them) and changes (a change with a
 // published severity counts: a key added for root); published=1 lists only
 // the changes published as events (whats_wrong reads these); inventory=0
-// leaves ssh_files and cron_files out (the summary still counts them). The
-// MCP persistence_audit tool reads it.
+// leaves ssh_files and cron_files out and cron=0 cron_files alone (the
+// summary still counts them; cfm-web's SSH key index asks cron=0, so no cron
+// line leaves the node for it). The MCP persistence_audit tool reads it.
 func handleAuditPersistence(w http.ResponseWriter, r *http.Request) {
 	if !webdet.RequireAdmin(w, r) {
 		return
@@ -104,8 +109,9 @@ func handleAuditPersistence(w http.ResponseWriter, r *http.Request) {
 	flagged, ok1 := auditBoolParam(r, "flagged", false)
 	inventory, ok2 := auditBoolParam(r, "inventory", true)
 	published, ok3 := auditBoolParam(r, "published", false)
-	if !ok1 || !ok2 || !ok3 {
-		http.Error(w, `{"error":"flagged, published and inventory take 0 or 1"}`, http.StatusBadRequest)
+	cron, ok4 := auditBoolParam(r, "cron", true)
+	if !ok1 || !ok2 || !ok3 || !ok4 {
+		http.Error(w, `{"error":"flagged, published, inventory and cron take 0 or 1"}`, http.StatusBadRequest)
 		return
 	}
 
@@ -119,6 +125,7 @@ func handleAuditPersistence(w http.ResponseWriter, r *http.Request) {
 		Account:             acct,
 		Flagged:             flagged,
 		InventoryOmitted:    !inventory,
+		CronOmitted:         !inventory || !cron,
 		AgeSeconds:          -1,
 		LastError:           v.LastError,
 		AuthorizedKeysFiles: []string{},
@@ -189,7 +196,7 @@ func handleAuditPersistence(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			switch {
-			case !inventory:
+			case !inventory, !cron:
 			case !flagged:
 				resp.CronFiles = append(resp.CronFiles, f)
 			case len(keep) > 0 || len(f.Flags) > 0:
