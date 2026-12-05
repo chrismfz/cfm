@@ -634,6 +634,8 @@ tested in the `php_upload_progress` files, 10029 in
     `SESSION_FILE` block into a log line, and a benign `custom_attributes`
     part in view proves nothing (PHP keeps the LAST part with a key). The
     cost: a legit file over 32 KB on the route is refused (and banned).
+    It wins over `SESSION_OBJECT`, or a decoy object in an early part
+    would turn it into a log line too.
     File-type address attributes are Adobe Commerce only, and the fleet's
     retained edge logs held one request on the route, the attack; no
     magic-byte check helps, since PHP's session decoder takes any bytes
@@ -644,7 +646,10 @@ tested in the `php_upload_progress` files, 10029 in
     on an unknown route is missed). Its own id so its ban can be held: a
     host admin moving real PHP session files through a file manager would
     match (`HoldAutoblock`, `RULE_10040 = 0`); late with the held rules,
-    early in the burn-in second pass like 10028.
+    early in the burn-in second pass like 10028. Rule 329 (armed) runs
+    first and blocks and bans the same upload unless a
+    `wordpress_logged_in_` cookie skips it, so the hold spares mostly a
+    logged-in WordPress admin.
   - Route: `/customer/address_file/upload` followed by the end or `/`,
     lowercased (Magento's ActionList looks controllers up lowercased); a
     store code or `/index.php` in front still matches.

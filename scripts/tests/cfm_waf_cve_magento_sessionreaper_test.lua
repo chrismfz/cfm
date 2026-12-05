@@ -109,6 +109,11 @@ do
   local padded = "--" .. BND .. '\r\nContent-Disposition: form-data; name="form_key"\r\n\r\n' ..
     string.rep("A", 40000) .. "\r\n" .. multipart("sess_x", IOC)
   fires(req(UP, padded:sub(1, 32768), { clen = #padded }), "OVERSIZE", "padding field before the sess_ part")
+  -- a decoy object in an early file part must not turn OVERSIZE into the
+  -- logonly SESSION_OBJECT (the sess_ part is past the cut)
+  local decoy = "--" .. BND .. '\r\nContent-Disposition: form-data; name="custom_attributes[country_id]"; filename="a.png"\r\nContent-Type: image/png\r\n\r\n' ..
+    'O:1:"a":0:{}' .. string.rep("A", 40000) .. "\r\n" .. multipart("sess_abc", IOC)
+  fires(req(UP, decoy:sub(1, 32768), { clen = #decoy }), "OVERSIZE", "decoy object before a cut sess_ part")
   -- rule 329 alone does not see the padded object
   waf.set_rule("rule_cve_magento_sessionreaper", "disabled")
   waf.set_rule("rule_php_object_injection", "block")

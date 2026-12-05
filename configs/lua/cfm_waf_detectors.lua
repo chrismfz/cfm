@@ -6555,7 +6555,9 @@ end
 --                   hold whole (past waf_body_max_len, or declared longer):
 --                   PHP's session decoder takes any padding before the key
 --                   (`<40 KB of A>_|O:…` decodes, PHP 8.3.6), which hides the
---                   object from rule 329's 32 KB scan.
+--                   object from rule 329's 32 KB scan. It wins over
+--                   SESSION_OBJECT: a decoy object in an early part must
+--                   not hide a sess_ part past the cut.
 --   OTHER_ROUTE     anywhere else: a file part named `sess_…` that holds a
 --                   PHP object (both, so a route we do not know is covered
 --                   without reading every upload's name alone).
@@ -6614,8 +6616,10 @@ do
       end
     end
     if not on_route then return nil end
-    if objected then return "SESSION_OBJECT" end
+    -- OVERSIZE (block) before SESSION_OBJECT (logonly): a decoy object in
+    -- an early part must not hide a sess_ part past the 32 KB cut.
     if body_was_cut(body, headers) then return "OVERSIZE" end
+    if objected then return "SESSION_OBJECT" end
     return nil
   end
 end
