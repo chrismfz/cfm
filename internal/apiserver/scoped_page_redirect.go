@@ -27,6 +27,7 @@ var scopedAdminOnlyPages = map[string]struct{}{
 	"/":                    {},
 	"/health":              {},
 	"/alerts":              {},
+	"/audit":               {},
 	"/firewall":            {},
 	"/webdetector/bots":    {},
 	"/webdetector/traffic": {},

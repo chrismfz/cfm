@@ -21,6 +21,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **cfm-admin Audit page** (`/cfm-admin/audit/`, Overview → Audit, admin
+  only): the persistence audit in three tabs. **Changes** lists each key or
+  cron line added, changed or removed, with the window it happened in and the
+  file's mtime; **SSH keys** lists every key in every account's
+  authorized_keys and **Crontabs** every crontab line, the worst-flagged
+  first, each flag explained on hover. Show one account, find any text, or
+  only what is flagged. It says first when the audit is off, failing, stale
+  or partial (a directory not listed, a home missing): an empty table there
+  would read as "no keys". The report now also names the homes the last scan
+  did not find (`missing_homes`).
 - **Persistence audit: SSH keys and crontabs** (`docs/persistence-audit.md`).
   Every 3 minutes the daemon inventories the keys in every account's
   authorized_keys (the files sshd itself reads, `sshd -T`) and every crontab

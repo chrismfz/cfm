@@ -31,6 +31,7 @@ const ICONS = {
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
   pass: '<path d="M13 5l7 7-7 7"/><path d="M4 12h15"/><path d="M4 5v14"/>',
   bolt: '<path d="M13 3L5 13h6l-1 8 8-10h-6l1-8z"/>',
+  audit: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 3h6v3H9z"/><path d="M9 13l2 2 4-4"/>',
 };
 
 const THEME_KEY = "cfm-theme";

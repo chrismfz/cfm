@@ -37,7 +37,7 @@ func TestAuditPersistenceEndpoint(t *testing.T) {
 		persistAuditCurrent = func() persistaudit.View { return persistaudit.View{} }
 		b := get(t, "/api/v1/audit/persistence")
 		if b.SchemaVersion != auditPersistenceSchemaV1 || b.Enabled || b.ScannedAt != nil || b.AgeSeconds != -1 ||
-			b.SSHFiles == nil || b.CronFiles == nil || b.Changes == nil {
+			b.SSHFiles == nil || b.CronFiles == nil || b.Changes == nil || b.MissingHomes == nil || b.UnreadDirs == nil || b.Errors == nil {
 			t.Fatalf("unexpected body %+v", b)
 		}
 	})
