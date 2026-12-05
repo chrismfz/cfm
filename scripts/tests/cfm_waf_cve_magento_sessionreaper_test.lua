@@ -1,0 +1,151 @@
+-- Tests for the Magento "SessionReaper" detector (rule 10039, WAF_CVE;
+-- CVE-2025-54236). Production tier: logonly (burn-in).
+--
+-- Stage 1 of the chain (Sansec; Magento 2.3.7 / 2.4.7 source): an
+-- unauthenticated multipart POST to /customer/address_file/upload
+-- (`custom_attributes[<attr>]`) stores a PHP session file; stage 2 points the
+-- session save path at it and PHP's files handler unserializes
+-- `<save_path>/sess_<id>`. Sansec's IOC content: `_|O:31:"GuzzleHttp\Cookie\
+-- FileCookieJar"…`. PHP's session decoder accepts any padding before the key
+-- (checked against PHP 8.3.6), which hides the object from rule 329's 32 KB
+-- body scan: OVERSIZE.
+
+_G.ngx = {
+  now           = function() return 1000 end,
+  decode_base64 = function(_) return nil end,
+  log           = function(_, _) end,
+  ERR           = 0, WARN = 1, INFO = 2,
+}
+
+package.path = "configs/lua/?.lua;" .. package.path
+local waf = require("cfm_waf")
+
+local fails = 0
+local function check(cond, msg)
+  if cond then return end
+  fails = fails + 1
+  io.stderr:write("FAIL: " .. msg .. "\n")
+end
+
+local snap = waf.get_config()
+check(snap.rule_cve_magento_sessionreaper == "logonly",
+  "rule 10039 ships at logonly (got " .. tostring(snap.rule_cve_magento_sessionreaper) .. ")")
+for k, _ in pairs(snap) do
+  if k:sub(1, 5) == "rule_" then waf.set_rule(k, "disabled") end
+end
+waf.set_rule("rule_cve_magento_sessionreaper", "block")
+
+local UP = "/customer/address_file/upload"
+local IOC = '_|O:31:"GuzzleHttp\\Cookie\\FileCookieJar":0:{}'
+local BND = "----cfmtest7MA4YWxk"
+
+local function multipart(fname, content, field)
+  return "--" .. BND .. "\r\n" ..
+    'Content-Disposition: form-data; name="' .. (field or "custom_attributes[file_attr]") ..
+    '"; filename="' .. fname .. '"\r\n' ..
+    "Content-Type: application/octet-stream\r\n\r\n" .. content .. "\r\n" ..
+    "--" .. BND .. "--\r\n"
+end
+
+local function req(uri, body, opts)
+  opts = opts or {}
+  local headers = { ["content-type"] = opts.ct or ("multipart/form-data; boundary=" .. BND) }
+  headers["content-length"] = tostring(opts.clen or #body)
+  return {
+    uri = uri, raw_uri = opts.raw or uri, args = opts.args or "", method = opts.method or "POST",
+    ip = "203.0.113.7", headers = headers, body = body, cookie = "",
+    body_unread = opts.unread, body_deferred = opts.deferred,
+  }
+end
+
+local function fires(ctx, tag, label)
+  local hit, reason, _, action, _, rule_id = waf.check(ctx)
+  check(hit == true, label .. " — hit (got " .. tostring(hit) .. ")")
+  check(reason == "WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:" .. tag,
+    label .. " — reason …:" .. tag .. " (got " .. tostring(reason) .. ")")
+  check(action == "block", label .. " — block (got " .. tostring(action) .. ")")
+  if rule_id ~= nil then
+    check(tonumber(rule_id) == 10039, label .. " — rule 10039 (got " .. tostring(rule_id) .. ")")
+  end
+end
+local function clean(ctx, label)
+  local hit, reason = waf.check(ctx)
+  check(hit ~= true, label .. " — must not fire (got " .. tostring(reason) .. ")")
+end
+
+-- ── Stage 1 on the upload route ────────────────────────────────────────────
+fires(req(UP, multipart("sess_abc123", IOC)), "SESSION_FILE", "the session file (name + IOC)")
+fires(req(UP, multipart("sess_abc123", "plain text")), "SESSION_FILE", "a sess_ name alone")
+fires(req(UP, multipart("SESS_ABC", "x")), "SESSION_FILE", "upper-case name")
+fires(req(UP, multipart("C:\\tmp\\sess_abc", "x")), "SESSION_FILE", "a Windows path in the name")
+fires(req(UP, multipart("../../sess_abc", "x")), "SESSION_FILE", "a / path in the name")
+fires(req(UP, multipart("sess abc", "x")), "SESSION_FILE", "Magento turns the blank into _")
+fires(req(UP, multipart("invoice.png", IOC)), "SESSION_OBJECT", "the IOC under another name")
+fires(req(UP, multipart("a.pdf", 'x|C:11:"ArrayObject":0:{}')), "SESSION_OBJECT", "a C: object")
+fires(req(UP, multipart("a.pdf", '_|O:08:"stdClass":0:{}')), "SESSION_OBJECT", "a zero-padded length (PHP takes it)")
+
+-- ── Routes Magento sends to the same controller ────────────────────────────
+fires(req("/index.php/customer/address_file/upload", multipart("sess_x", "x")), "SESSION_FILE", "/index.php/")
+fires(req("/en/customer/address_file/upload/", multipart("sess_x", "x")), "SESSION_FILE", "store code, trailing /")
+fires(req("/Customer/Address_File/Upload", multipart("sess_x", "x")), "SESSION_FILE", "mixed case")
+fires(req(UP .. "/form_key/abc", multipart("sess_x", "x")), "SESSION_FILE", "/param/value after the action")
+
+-- ── OVERSIZE: padding past the 32 KB scan (rule 329's blind spot) ──────────
+do
+  local full = multipart("pic.png", string.rep("A", 40000) .. IOC)
+  local seen = full:sub(1, 32768)  -- what the edge hands the WAF
+  fires(req(UP, seen, { clen = #full }), "OVERSIZE", "padded session file, cut at 32 KB")
+  fires(req(UP, multipart("pic.png", "x"), { clen = 900000 }), "OVERSIZE", "declared longer than read")
+  -- rule 329 alone does not see the padded object
+  waf.set_rule("rule_cve_magento_sessionreaper", "disabled")
+  waf.set_rule("rule_php_object_injection", "block")
+  clean(req(UP, seen, { clen = #full }), "rule 329 alone misses the padded object")
+  waf.set_rule("rule_php_object_injection", "disabled")
+  waf.set_rule("rule_cve_magento_sessionreaper", "block")
+end
+
+-- ── Any other route: a sess_ file holding an object ────────────────────────
+fires(req("/some/module/upload", multipart("sess_q1", IOC, "file")), "OTHER_ROUTE", "sess_ + object elsewhere")
+
+-- ── Must not fire ──────────────────────────────────────────────────────────
+clean(req(UP, multipart("photo.png", "\137PNG\r\n\26\n....IHDR")), "a plain image on the route")
+clean(req(UP, multipart("session-notes.txt", "x")), "a name that is not sess_")
+clean(req(UP, multipart("assess_report.pdf", "x")), "sess_ not at the start")
+clean(req("/customer/address_file/uploadx", multipart("sess_x", "x")), "another action")
+clean(req("/customer/address_file", multipart("sess_x", "x")), "no action")
+clean(req("/some/module/upload", multipart("sess_q1", "x", "file")), "sess_ name alone elsewhere")
+clean(req("/some/module/upload", multipart("a.txt", IOC, "file")), "object alone elsewhere (rule 329's)")
+clean(req(UP, "custom_attributes=sess_x", { ct = "application/x-www-form-urlencoded" }), "not multipart")
+clean(req(UP, multipart("sess_x", "x"), { method = "GET" }), "GET")
+clean(req(UP, multipart("sess_x", "x"), { unread = true }), "body unread")
+
+-- ── Burn-in: the first pass defers the body, the second reads it ───────────
+do
+  clean(req(UP, multipart("sess_x", IOC), { deferred = true }), "burn-in first pass (body deferred)")
+  local second = req(UP, multipart("sess_x", IOC)); second.burnin_pass = true
+  fires(second, "SESSION_FILE", "burn-in second pass")
+end
+
+-- ── With rule 329 on: logonly 10039 never ends the check, 329 still blocks ─
+waf.set_rule("rule_cve_magento_sessionreaper", "logonly")
+waf.set_rule("rule_php_object_injection", "block")
+do
+  local hit, reason, _, action = waf.check(req(UP, multipart("x.png", IOC)))
+  check(hit == true and reason == "WAF_RCE:PHP_OBJECT_INJECTION:PLAIN" and action == "block",
+    "rule 329 still blocks the plain upload with 10039 logonly (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
+  -- 10039 alone (no object for 329): logged
+  hit, reason, _, action = waf.check(req(UP, multipart("sess_x", "plain")))
+  check(reason == "WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:SESSION_FILE" and action == "logonly",
+    "10039 logs a sess_ upload (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
+end
+waf.set_rule("rule_php_object_injection", "disabled")
+
+-- ── Modes ──────────────────────────────────────────────────────────────────
+waf.set_rule("rule_cve_magento_sessionreaper", "disabled")
+clean(req(UP, multipart("sess_x", IOC)), "disabled")
+
+if fails > 0 then
+  io.stderr:write(fails .. " failure(s)\n")
+  os.exit(1)
+end
+print("cfm_waf_cve_magento_sessionreaper_test: OK")

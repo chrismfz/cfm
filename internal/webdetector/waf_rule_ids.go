@@ -384,6 +384,14 @@ var wafRuleIDs = []WAFRule{
 	// customer cart routes (OVERSIZE). Logonly burn-in; logonly never feeds
 	// waf_security. A block promotion also adds it to BURNIN_ENFORCE_IDS.
 	{ID: 10038, Name: "rule_cve_magento_cosmicsting", ReasonFamily: "WAF_CVE", DefaultMode: "logonly"},
+	// 10039: CVE-2025-54236 "SessionReaper", Magento unauth nested
+	// deserialization that loads an uploaded PHP session file. Stage 1 on the
+	// customer address file upload: a `sess_` file name (SESSION_FILE), a PHP
+	// object in a file part (SESSION_OBJECT), a cut body (OVERSIZE); a `sess_`
+	// file holding an object on any other route (OTHER_ROUTE). Logonly
+	// burn-in, before rule 329. A block promotion also adds it to
+	// BURNIN_ENFORCE_IDS.
+	{ID: 10039, Name: "rule_cve_magento_sessionreaper", ReasonFamily: "WAF_CVE", DefaultMode: "logonly"},
 }
 
 // wafRuleGroupNames maps the leading digit (id/100) to a human-readable label.

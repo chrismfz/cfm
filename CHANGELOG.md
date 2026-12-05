@@ -31,6 +31,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   ships logonly: the fleet's EOL 2.3 shops never got Adobe's patch, and a
   week of hits decides the promotion to block. Taken from the public
   write-ups and Magento's own code, not memory (WAF_CVE.md).
+- **WAF rule 10039: Magento "SessionReaper" (CVE-2025-54236), logonly.** The
+  unauthenticated takeover that uploads a PHP session file through the
+  customer address file upload and then has the web API load it. Adobe's fix
+  is for 2.4.x only and does not touch the upload, so the fleet's EOL 2.3
+  shops have no patch. The rule records the upload: a file named `sess_…`
+  or holding a PHP object on that route, and a body too large for the edge
+  to read whole (padding hides the payload from rule 329, which blocked the
+  one attempt seen so far, on mars). Taken from Adobe's patch, Sansec's
+  write-ups and Magento's code, not memory (WAF_CVE.md).
 ### Added
 - **cfm-admin Audit page** (`/cfm-admin/audit/`, Overview → Audit, admin
   only): the persistence audit in three tabs. **Changes** lists each key or

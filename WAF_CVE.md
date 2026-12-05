@@ -36,7 +36,7 @@ keeps the rest.)
 - **Grouping:** `Group = id / 100`, and `wafRuleGroupNames[100] = "cve"`.
   `TestWAFRuleIDs_GroupingDigits` accepts ids in `10000–99999` **but also
   requires the group to be in `wafRuleGroupNames`, which only has `100`** — so
-  as the code stands only `10000–10099` pass. The next free id is `10038`; an
+  as the code stands only `10000–10099` pass. The next free id is `10040`; an
   id `>= 10100` needs a `wafRuleGroupNames` change first.
 - **`rule_log4shell` (id `328`)** predates the band, keeps its legacy id and
   also reports the `WAF_CVE` family (default `challenge_v2`, so its hits never
@@ -113,7 +113,7 @@ enforced or not). That is why 10021, 10024, 10027 and 10030 run first in
 ## 2. Rules in code
 
 Every rule below ships at edge default **`block`** (Lua `CFG` and Go
-`DefaultMode` agree), except the logonly 10035, 10036 and 10038 (and the tags 10032 / 10033 / 10037 force to logonly, named in their rows). "Armed" = the `WAF_CVE` default applies (6 h nft ban +
+`DefaultMode` agree), except the logonly 10035, 10036, 10038 and 10039 (and the tags 10032 / 10033 / 10037 force to logonly, named in their rows). "Armed" = the `WAF_CVE` default applies (6 h nft ban +
 `WAF/CVE-…` alert); "held" = `HoldAutoblock` (403 only).
 
 | Id | `CFG` name | CVE(s) in the reason | Product | Keyed on | Autoblock |
@@ -155,6 +155,7 @@ Every rule below ships at edge default **`block`** (Lua `CFG` and Go
 | 10036 | `rule_cve_sneeit_callback` | CVE-2025-6389 (`PAGINATION` only; `MEGA_MENU` carries none) | Sneeit Framework (WP) | `action=sneeit_articles_pagination` (`PAGINATION`) or `sneeit_compact_menu_mega_content` (`MEGA_MENU`) with a `callback` naming a dangerous PHP/WordPress function (query or body) | **logonly** (burn-in) |
 | 10037 | `rule_cve_joomla_api_public` | CVE-2023-23752 | Joomla! 4.0.0–4.2.7 (core) | a `public` query key (any value) on `/api/index.php/` (`INDEX`), or on a root `/api/v1/config/` / `/api/v1/users` path (`SEF`, logonly in code) | **held** (`RULE_10037 = 0`; block since 2026-12-04, `INDEX`) |
 | 10038 | `rule_cve_magento_cosmicsting` | CVE-2024-34102 ("CosmicSting") | Magento Open Source / Adobe Commerce 2.3.1–2.4.7 | on a web API call (REST by POST / PUT / PATCH, SOAP): a `sourceData` key in the JSON keys, XML names or query / form bracket keys, as Magento reads names (`SOURCE_DATA`); in a REST JSON / XML body, an XML entity declaration (`XML_ENTITY`) or an external DTD (`XML_DTD`); a REST body cut past `waf_body_max_len` on the guest-carts / carts/mine routes (`OVERSIZE`) | **logonly** (burn-in) |
+| 10039 | `rule_cve_magento_sessionreaper` | CVE-2025-54236 ("SessionReaper") | Magento Open Source / Adobe Commerce (2.3.7 and 2.4.x carry the code; Adobe's hotfix is 2.4.x only) | stage 1, the session file upload: on the customer address file upload route, a file part whose stored name starts `sess_` (`SESSION_FILE`), a file part holding a PHP object (`SESSION_OBJECT`), a multipart body cut past `waf_body_max_len` (`OVERSIZE`); on any other route a `sess_` file part holding an object (`OTHER_ROUTE`) | **logonly** (burn-in) |
 
 Lua tests: `scripts/tests/cfm_waf_cve_<slug>_test.lua` per product (plus
 `*_e2e_test.lua` for 10021/10022, 10024, 10027/10028, 10030). 10023 is
@@ -578,6 +579,45 @@ tested in the `php_upload_progress` files, 10029 in
     `cfm.lua`'s `BURNIN_ENFORCE_IDS` in the same change: unenforced in the
     burn-in pass (every Magento SOAP body is read there), its block would end
     that pass before 10030 and the early 10028 / 10034 / 10031 / 10033.
+- **10039 Magento SessionReaper** (CVE-2025-54236): unauthenticated
+  nested deserialization in `ServiceInputProcessor::getConstructorData` that
+  lets a web API call set the session config's save path, so PHP loads and
+  unserializes a session file the attacker uploaded (RCE through a Guzzle
+  `FileCookieJar` gadget). Sources (read 2026-12-05): Adobe's hotfix in
+  magento-cloud-patches (`7f46bdfe78...38d355d5ce`, `MCLOUD-14016__Patch_for_
+  CVE-2025-54236_webapi_improvement__2.4.x.patch`: only simple and
+  `\Api\Data\` parameter types are filled), Sansec's SessionReaper pages
+  (the chain, the IOC `_|O:31:"GuzzleHttp\Cookie\FileCookieJar"`, "Adobe did
+  not patch the upload", "more than one way to reach the upload controller"),
+  and Magento's own source at 2.3.7 / 2.4.0 / 2.4.7: `getConstructorData`
+  and `Customer\Controller\Address\File\Upload` (`getFiles
+  ('custom_attributes')`) are in all three, so the fleet's EOL 2.3 shops are
+  exposed with no patch to take. The fleet saw stage 1 once before this rule
+  (mars, inoxweb.gr, 2026-12-04, multipart POST to
+  `/customer/address_file/upload`), and rule 329 blocked it
+  (`WAF_RCE:PHP_OBJECT_INJECTION:PLAIN`).
+  - What it reads: stage 1 only, the upload. Stage 2's key chain is not
+    keyed: we hold no verbatim source for it, and stage 2 needs the file.
+  - `SESSION_FILE`: PHP's files handler loads `<save_path>/sess_<id>`, so
+    the upload must be stored under that name. Read as Magento stores it
+    (`Uploader::getCorrectFileName`: every char outside `[a-z0-9_.-]`
+    becomes `_`) after PHP's basename, case ignored.
+  - `SESSION_OBJECT`: rule 329's object marker (`O:N:"` / `C:N:"`) in a file
+    part's bytes. `O:+N:` and `o:` do not unserialize (PHP 8.3.6), and a
+    multipart part is never decoded by PHP, so the marker must be there.
+  - `OVERSIZE`: PHP's session decoder takes any bytes before the key
+    (`<40 KB of A>_|O:…` decodes, PHP 8.3.6), which pushes the object past
+    the edge's 32 KB view and past rule 329. Every POST to a `/upload` path
+    is read, so a cut body here is one the edge could not hold whole.
+  - `OTHER_ROUTE`: the controller's other routes are not named anywhere;
+    off the route, a `sess_` name AND an object, both, are needed.
+  - Route: `/customer/address_file/upload` followed by the end or `/`,
+    lowercased (Magento's ActionList looks controllers up lowercased); a
+    store code or `/index.php` in front still matches.
+  - Burn-in and promotion: it runs before rule 329, so a plain upload is
+    logged under the CVE and 329 still blocks it. A promotion to block must
+    add `"10039"` to `cfm.lua`'s `BURNIN_ENFORCE_IDS` in the same change,
+    for the same reason as 10038.
 
 ---
 
@@ -728,7 +768,7 @@ are what justified block.
 
 ### Step 1 — Pick the id
 
-Next free id (`10038` today). Never reuse `10015`. An id `>= 10100` needs a
+Next free id (`10040` today). Never reuse `10015`. An id `>= 10100` needs a
 `wafRuleGroupNames` entry first (§1.1).
 
 ### Step 2 — Lua detector (`configs/lua/cfm_waf_detectors.lua`)

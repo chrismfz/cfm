@@ -6489,6 +6489,85 @@ do -- rules 10027 / 10028: locals scoped (the file is near the 200-local cap)
   end
 end
 
+-- Rule 10039 — CVE-2025-54236 "SessionReaper", Magento / Adobe
+-- Commerce: nested deserialization in ServiceInputProcessor::getConstructorData
+-- (the web API fills constructor parameters of any class it can build, down to
+-- the session config's save path). Adobe's hotfix (magento-cloud-patches,
+-- MCLOUD-14016 "Patch_for_CVE-2025-54236", read 2026-12-05) keeps only simple
+-- and `\Api\Data\` parameter types; it ships for 2.4.x. 2.3.7 carries the
+-- same getConstructorData and the same upload controller (magento2 tags,
+-- read 2026-12-05), so an EOL 2.3 shop has no patch and the WAF is its cover.
+--
+-- The chain (Sansec, Searchlight Cyber): (1) an unauthenticated multipart POST
+-- to the customer address file upload (Customer\Controller\Address\File\
+-- Upload: `getFiles('custom_attributes')`, kept under pub/media/
+-- customer_address/) stores a PHP session file; (2) a guest-carts API call
+-- points the session save path at it, and PHP's files handler loads
+-- `<save_path>/sess_<id>` and unserializes it (Sansec's IOC: content
+-- `_|O:31:"GuzzleHttp\Cookie\FileCookieJar"`, which writes a webshell).
+-- Adobe did NOT patch the upload, and Sansec says the controller is reachable
+-- more than one way. Stage (2)'s key chain is not keyed here (no source we
+-- hold verbatim); stage (1) is what this rule reads, as PHP and Magento would:
+--   SESSION_FILE    a file part on the upload route whose name, as Magento
+--                   stores it (Uploader::getCorrectFileName: basename, every
+--                   char outside [a-z0-9_.-] -> `_`), starts `sess_`: the
+--                   only name the files handler loads.
+--   SESSION_OBJECT  a file part on the upload route holding a PHP object
+--                   (`O:N:"` / `C:N:"`, rule 329's marker).
+--   OVERSIZE        a multipart body on the upload route the edge did not
+--                   hold whole (past waf_body_max_len, or declared longer):
+--                   PHP's session decoder takes any padding before the key
+--                   (`<32 KB of A>_|O:…` decodes, PHP 8.3.6), which hides the
+--                   object from rule 329's 32 KB scan.
+--   OTHER_ROUTE     anywhere else: a file part named `sess_…` that holds a
+--                   PHP object (both, so a route we do not know is covered
+--                   without reading every upload's name alone).
+-- Rule 329 already blocks the plain stage (1) (mars, inoxweb.gr, 2026-12-04:
+-- WAF_RCE:PHP_OBJECT_INJECTION:PLAIN on /customer/address_file/upload); this
+-- rule runs before it, so a hit is filed under the CVE, and adds the padding
+-- and filename cases. The route is matched on the lowercased path: Magento's
+-- ActionList looks controllers up lowercased, and a store code or
+-- /index.php in front still routes.
+do
+  local function sessionreaper_route(uri)
+    local u = lower(uri or "")
+    local _, e = u:find("/customer/address_file/upload", 1, true)
+    if not e then return false end
+    local nx = u:sub(e + 1, e + 1)
+    return nx == "" or nx == "/"
+  end
+  _M.sessionreaper_route = sessionreaper_route
+
+  local function sessionreaper_stored_name(fname)
+    local b = (fname or ""):match("([^/\\]*)$") or ""
+    return (lower(b):gsub("[^a-z0-9_%.%-]+", "_"))
+  end
+
+  function _M.detect_cve_magento_sessionreaper(uri, method, body, headers, body_unread)
+    if body_unread or method ~= "post" or not body or body == "" then return nil end
+    local ct_raw = php_content_type(headers)
+    if php_media_type(ct_raw) ~= "multipart/form-data" then return nil end
+    local on_route = sessionreaper_route(uri)
+    local objected = false
+    for _, f in ipairs(php_file_parts(body, ct_raw)) do
+      local is_sess = sessionreaper_stored_name(f[1]):sub(1, 5) == "sess_"
+      if on_route and is_sess then return "SESSION_FILE" end
+      -- the object scan only where it can decide: every part on the route
+      -- (until one holds an object), a `sess_` part elsewhere
+      if (on_route and not objected) or is_sess then
+        if _has_php_object_marker(lower(body:sub(f[2], f[3]))) then
+          if not on_route then return "OTHER_ROUTE" end
+          objected = true
+        end
+      end
+    end
+    if not on_route then return nil end
+    if objected then return "SESSION_OBJECT" end
+    if body_was_cut(body, headers) then return "OVERSIZE" end
+    return nil
+  end
+end
+
 -- Rules 10018 / 10019 — CVE-2026-19632, TranslatePress (translatepress-
 -- multilingual) <= 3.3.1 unauthenticated account takeover (CVSS 9.8, fixed in
 -- 3.3.2). Source: the 3.3.1 -> 3.3.2 diff from downloads.wordpress.org, read
