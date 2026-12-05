@@ -245,3 +245,53 @@ test("edit links carry the host as each page expects it", () => {
   assert.equal(editURL("waf", "a.com"), "/cfm-admin/webdetector/protection/?tab=waf&host=a.com");
   assert.equal(editURL("site-cache", "*.a.com"), "/cfm-admin/webdetector/site-cache/?vhost=*.a.com");
 });
+
+// ---- crowdView (the crowd block) ----
+import { crowdView, armRow, ARM_TRIGGERS } from "./vhost-profile-model.js";
+
+test("crowdView: absent block, unmeasured window", () => {
+  assert.equal(crowdView({}), null);
+  const v = crowdView({ crowd: { measured: false, tells: [], arms: [] } });
+  assert.equal(v.verdict.tone, "muted");
+  assert.deepEqual(v.rows, []);
+});
+
+test("crowdView: a farm-like crowd in plain words", () => {
+  const v = crowdView({ crowd: {
+    window_sec: 120, measured: true, tells: ["oneshot", "ref_none", "cc_spread"],
+    clients: 240, ips: 260, bot_ips: 12, oneshot_pct: 92, oneshot_n: 250, static_pct: 30,
+    ref_int_pct: 3, ref_int_n: 200, ua_top_pct: 12, net_top_pct: 4, cc_n: 14, cc_top: "US", cc_top_pct: 31, cc_known: 200,
+    arms: [],
+  } });
+  assert.equal(v.verdict.tone, "warn");
+  assert.deepEqual(v.tells.map((t) => t.name), ["oneshot", "ref_none", "cc_spread"]);
+  const row = (k) => v.rows.find((r) => r.key === k);
+  assert.match(row("oneshot").text, /^92 % of 250 visitors opened a single page/);
+  assert.equal(row("oneshot").fired, true);
+  assert.match(row("cc").text, /14 countries; the most, US, is 31 % of 200/);
+  assert.equal(row("cc").fired, true);
+  assert.equal(row("ua_top").fired, false);
+  // An unmeasured reading is not shown.
+  assert.equal(row("asn"), undefined);
+  assert.equal(row("noasset"), undefined);
+});
+
+test("crowdView: people and bots verdicts", () => {
+  assert.equal(crowdView({ crowd: { measured: true, tells: [], arms: [] } }).verdict.tone, "ok");
+  assert.equal(crowdView({ crowd: { measured: true, tells: ["bots"], arms: [] } }).verdict.tone, "info");
+});
+
+test("armRow outcomes", () => {
+  const now = new Date("2026-12-05T20:00:00Z");
+  assert.equal(armRow({ challenged: 200, challenged_bot: 20, solved: 60, humans: true, humans_aud: "GR:95/41", humans_aud_ok: true }, now).outcome.tone, "ok");
+  assert.match(armRow({ challenged: 200, solved: 60, humans: true, humans_aud: "US:31/40" }, now).outcome.text, /solving farm\?/);
+  const farm = armRow({ challenged: 871, challenged_bot: 56, solved: 4, rejects: 2829, trigger: "uniqip_on", dur_sec: 2400 }, now);
+  assert.equal(farm.outcome.tone, "danger");
+  assert.equal(farm.outcome.text, "few solved: 0 % of 815, 2829 refused");
+  // Few solved with nothing refused: measured, not a verdict.
+  assert.equal(armRow({ challenged: 300, solved: 2 }, now).outcome.tone, "warn");
+  assert.equal(farm.trigger, ARM_TRIGGERS.uniqip_on);
+  assert.equal(farm.duration, "40 min");
+  assert.equal(armRow({ challenged: 10 }, now).outcome.tone, "muted");
+  assert.equal(armRow({ lost: true }, now).outcome.tone, "muted");
+});

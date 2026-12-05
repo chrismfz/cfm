@@ -80,6 +80,7 @@ export const vhostProfileMixin = {
       return { requests: seg("requests"), origin: seg("origin_sec") };
     },
     vpSecurity() { return M.securityTiles(this.vpOverview); },
+    vpCrowd() { return M.crowdView(this.vpProfile); },
     vpWafRows() { return M.wafRuleRows(this.vpOverview); },
     vpWindowSec() { return Number(this.vpMix?.window_sec || 3600); },
   },

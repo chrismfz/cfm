@@ -14,6 +14,7 @@
 
 import { CLASS_ORDER, BOT_CLASSES, OTHER_KEY, classMap, share } from "./traffic-model.js";
 import { describeMatch, describeAction } from "./rules-model.js";
+import { TELLS } from "./anomaly-model.js";
 
 export const PROFILE_SCHEMA = "webdet.vhost_profile.v1";
 
@@ -407,4 +408,90 @@ export function wafRuleRows(ov) {
   rows.sort((a, b) => b.count - a.count || a.rule.localeCompare(b.rule));
   const max = rows.length ? rows[0].count : 0;
   return rows.map((r) => ({ ...r, width: max > 0 ? r.count / max : 0 }));
+}
+
+// ---- Who is coming now (the profile's crowd block, P6 V0) ----
+//
+// crowdView words GET vhost-profile's `crowd` (vhost_profile_crowd.go): the
+// readings behind the anomaly badge in plain sentences, the tells they make
+// now, and the host's last automatic arms with how each ended. Plain enough
+// to show a site owner why their site was challenged. A reading the daemon
+// did not measure is absent and is not shown (never a made-up zero).
+
+const has = (v) => v !== undefined && v !== null && Number.isFinite(Number(v));
+
+export function crowdView(p, now = new Date()) {
+  const c = (p && p.crowd) || null;
+  if (!c) return null;
+  const tells = arr(c.tells).map(String);
+  const fired = new Set(tells);
+  const rows = [];
+  const add = (key, label, text, tellKeys) => rows.push({ key, label, text, fired: tellKeys.some((t) => fired.has(t)) });
+  if (c.measured) {
+    const ips = num(c.ips);
+    add("clients", "Visitors", `${num(c.clients)} browser visitors (${ips} addresses; ${num(c.bot_ips)}${c.bot_capped ? "+" : ""} declared themselves bots)`, ["bots"]);
+    if (has(c.oneshot_pct)) add("oneshot", "One page, no assets", `${num(c.oneshot_pct)} % of ${num(c.oneshot_n)} visitors opened a single page and loaded no images, CSS or scripts`, ["oneshot"]);
+    if (has(c.noasset_pct)) add("noasset", "Several pages, no assets", `${num(c.noasset_pct)} % of ${num(c.noasset_n)} visitors with several pages loaded no assets at all`, ["noasset"]);
+    if (has(c.static_pct)) add("static", "Assets", `${num(c.static_pct)} % of the requests were images, CSS or scripts${num(c.static_pct) < 10 ? " (too few to read the asset tells: a CDN or an asset host?)" : ""}`, []);
+    if (has(c.ref_int_pct)) add("ref_int", "Clicks inside the site", `${num(c.ref_int_pct)} % of ${num(c.ref_int_n)} referred page requests came from clicks inside the site`, ["ref_none"]);
+    if (has(c.ua_top_pct)) add("ua_top", "Top browser string", `one browser string sent ${num(c.ua_top_pct)} % of the requests`, ["ua_top"]);
+    if (has(c.net_top_pct)) add("net_top", "Top network", `one network (/24) sent ${num(c.net_top_pct)} % of the requests`, ["net_top"]);
+    if (has(c.asn_top_pct)) add("asn", "Top provider", `AS${num(c.asn_top)} sent ${num(c.asn_top_pct)} % of the requests; ${has(c.dc_all_pct) ? num(c.dc_all_pct) : "?"} % came from datacenters`, ["dc_asn"]);
+    if (has(c.cc_top_pct)) add("cc", "Countries", `visitors from ${num(c.cc_n)} countries; the most, ${str(c.cc_top)}, is ${num(c.cc_top_pct)} % of ${num(c.cc_known)} with a known country`, ["cc_spread"]);
+  }
+  let verdict;
+  if (!c.measured) verdict = { tone: "muted", text: "No traffic in the short window to read." };
+  else if (tells.length === 1 && tells[0] === "bots") verdict = { tone: "info", text: "The crowd is mostly self-declared bots or crawlers right now." };
+  else if (tells.length) verdict = { tone: "warn", text: "The crowd does not look like people browsing right now." };
+  else verdict = { tone: "ok", text: "The crowd looks like people browsing right now (no anomaly)." };
+  const tellRows = tells.map((t) => ({ name: t, ...(TELLS[t] || { kind: "", saw: t, act: "" }) }));
+  return {
+    windowSec: num(c.window_sec),
+    verdict,
+    tells: tellRows,
+    rows,
+    arms: arr(c.arms).map((a) => armRow(a, now)),
+  };
+}
+
+// The automatic arm's triggers (tripReasonBase in challenge_rules.go).
+export const ARM_TRIGGERS = Object.freeze({
+  uniqip_on: "many addresses",
+  uniqip_max: "very many addresses",
+  score_on: "the score alone",
+});
+
+// armRow words one automatic arm: when, what armed it, how long, and how it
+// ended (people solving, a farm-like crowd, or too few to say).
+export function armRow(a, now = new Date()) {
+  const chal = num(a.challenged);
+  const browsers = Math.max(0, chal - num(a.challenged_bot));
+  const solved = num(a.solved);
+  const share = browsers > 0 ? Math.round((solved * 100) / browsers) : null;
+  let outcome;
+  if (a.lost) outcome = { tone: "muted", text: "lost to a restart or reload (no outcome)" };
+  else if (a.humans && a.humans_aud_ok) outcome = { tone: "ok", text: `people solved it (${str(a.humans_aud) || "one country"})` };
+  else if (a.humans) outcome = { tone: "warn", text: `many solved, from many countries (${str(a.humans_aud) || "?"}): a solving farm?` };
+  else if (browsers >= 30 && share !== null && share < 5) {
+    // What was measured, not a verdict: people who leave at the challenge
+    // page also solve little. The danger tone only when refusals or confirm
+    // asks back it (a farm failing the humanity check).
+    const backed = num(a.rejects) + num(a.asks) > 0;
+    const tail = [num(a.rejects) ? `${num(a.rejects)} refused` : "", num(a.asks) ? `${num(a.asks)} asked to confirm` : ""].filter(Boolean).join(", ");
+    outcome = { tone: backed ? "danger" : "warn", text: `few solved: ${share} % of ${browsers}${tail ? `, ${tail}` : ""}` };
+  }
+  else if (browsers < 30) outcome = { tone: "muted", text: `too few challenged to say (${browsers})` };
+  else outcome = { tone: "", text: `${share} % of ${browsers} solved` };
+  const dur = num(a.dur_sec);
+  return {
+    host: str(a.host),
+    when: fmtWhen(a.at, now),
+    trigger: ARM_TRIGGERS[str(a.trigger)] || str(a.trigger) || "—",
+    duration: dur ? `${Math.round(dur / 60)} min` : "—",
+    challenged: chal,
+    browsers,
+    share,
+    outcome,
+    tells: arr(a.tells).map(String),
+  };
 }

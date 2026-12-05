@@ -32,7 +32,10 @@ import (
 //   - site_cache:         siteCacheStore.PolicyFor (the edge's policy_key_for,
 //     also behind StatsKeyFor) plus the node switches;
 //   - rules:              ruleHostMatchPattern (Simulate's host test), every
-//     rule in evaluation order, with its state.
+//     rule in evaluation order, with its state;
+//   - crowd:              vhostProfileShortRender + anomalyTells (the
+//     vhost_features line's own render and the badge's rule), and the arm
+//     ledger's outcome rows for the host.
 //
 // Admin only: the profile names operator policy (tier sources, pins, every
 // rule and exclude whatever its scope), which scoped callers never see.
@@ -78,6 +81,9 @@ type VhostProfile struct {
 	ChallengeExcludes []excludeEntry         `json:"challenge_excludes"`
 	SiteCache         VhostProfileSiteCache  `json:"site_cache"`
 	Rules             []VhostProfileRule     `json:"rules"`
+	// Crowd: who is coming now, the anomaly badge's tells and the host's last
+	// automatic arms (vhost_profile_crowd.go, P6 V0).
+	Crowd VhostProfileCrowd `json:"crowd"`
 }
 
 type VhostProfileSiteCache struct {
@@ -120,6 +126,7 @@ func (e *Engine) VhostProfile(host string, now time.Time) VhostProfile {
 		Rules:             []VhostProfileRule{},
 	}
 	p.RelatedHosts, p.RelatedTruncated = e.vhostProfileRelated(host, p.Site)
+	p.Crowd = e.vhostProfileCrowd(host)
 
 	if got := e.wafExcludes.WAFEntriesForHost(host); got != nil {
 		p.WAFExcludes = got
