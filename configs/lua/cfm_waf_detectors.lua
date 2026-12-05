@@ -577,15 +577,39 @@ local function multipart_rescue(b, ct_raw, fn, on_file)
 end
 
 -- Returns true when the body was read more than once (the reads joined).
-local function each_multipart_field(b, ct_raw, fn, on_file)
-  local uploads, cut_short = multipart_parse(b, ct_raw, fn, on_file, MP_MAX_FILE_UPLOADS)
-  local again = false
-  if uploads > MP_MAX_FILE_UPLOADS then
-    local _, c2 = multipart_parse(b, ct_raw, fn, on_file, math.huge)
-    cut_short, again = cut_short or c2, true
+-- The reads of the last body are kept and replayed in order: several rules
+-- walk the same multipart body (php_request_fields, 10030, 10029, the
+-- webshell field scan, the file parts), and each read of a many-part body
+-- costs milliseconds. The parse depends on (b, ct_raw) only and ignores what
+-- the callbacks return. Lua strings are interned, so the key test is cheap.
+local each_multipart_field
+do
+local MPF = {}  -- body, ct, events, again (in a block: the chunk is at Lua's 200 locals)
+function each_multipart_field(b, ct_raw, fn, on_file)
+  if not (b == MPF.body and ct_raw == MPF.ct) then
+    local ev = {}
+    local function rec_field(name, v) ev[#ev + 1] = { false, name, v } end
+    local function rec_file(fname, name, s, e) ev[#ev + 1] = { true, fname, name, s, e } end
+    local uploads, cut_short = multipart_parse(b, ct_raw, rec_field, rec_file, MP_MAX_FILE_UPLOADS)
+    local again = false
+    if uploads > MP_MAX_FILE_UPLOADS then
+      local _, c2 = multipart_parse(b, ct_raw, rec_field, rec_file, math.huge)
+      cut_short, again = cut_short or c2, true
+    end
+    if cut_short then multipart_rescue(b, ct_raw, rec_field, rec_file); again = true end
+    MPF.body, MPF.ct, MPF.events, MPF.again = b, ct_raw, ev, again
   end
-  if cut_short then multipart_rescue(b, ct_raw, fn, on_file); again = true end
-  return again
+  local ev = MPF.events
+  for i = 1, #ev do
+    local x = ev[i]
+    if x[1] then
+      if on_file then on_file(x[2], x[3], x[4], x[5]) end
+    elseif fn then
+      fn(x[2], x[3])
+    end
+  end
+  return MPF.again
+end
 end
 -- For the oracle test: whether each_multipart_field joins several reads of
 -- this body (then it may report more than PHP registered, never less).
@@ -3198,9 +3222,26 @@ end
 -- object). Deliberately NOT a:<N>:{ (arrays) — those are common and benign.
 -- Same digit-length anchoring as detect_php_serialize (avoids the `<o:p>` /
 -- CCL-search FPs). `s` is expected already lowercased.
-local function _has_php_object_marker(s)
-  return string.find(s, "o:%d+:\"", 1, false) or string.find(s, "c:%d+:\"", 1, false)
-      or string.find(s, "o%%3a%d+%%3a%%22", 1, false) or string.find(s, "c%%3a%d+%%3a%%22", 1, false)
+-- Each marker is found with a plain find and checked by an anchored match
+-- there: the same answer as four unanchored pattern scans, which cost ~0.6 ms
+-- on a 32 KB body (rule 329 reads every request's args+body).
+local _has_php_object_marker
+do
+  local OBJ_MARKERS = {
+    { "o:", "^o:%d+:\"" }, { "c:", "^c:%d+:\"" },
+    { "o%3a", "^o%%3a%d+%%3a%%22" }, { "c%3a", "^c%%3a%d+%%3a%%22" },
+  }
+  _has_php_object_marker = function(s)
+    for i = 1, #OBJ_MARKERS do
+      local lit, pat = OBJ_MARKERS[i][1], OBJ_MARKERS[i][2]
+      local p = s:find(lit, 1, true)
+      while p do
+        if s:find(pat, p) then return true end
+        p = s:find(lit, p + 1, true)
+      end
+    end
+    return false
+  end
 end
 
 -- Akeeba Restore endpoints round-trip the engine's own state as a base64-encoded
@@ -5303,6 +5344,16 @@ end
 -- php.ini, .htaccess, .env – all can reconfigure execution without needing
 -- a direct .php upload.
 -- Checks quoted, single-quoted, and unquoted Content-Disposition filenames.
+-- One piece of each bad_fname matcher below (a matcher's name holds its piece:
+-- `.phtml?` and `.pht` hold `.pht`, `.php[%d]*` holds `.php`, `.aspx?`
+-- `.asp`, `.asax?` `.asa`, `.jspx?` `.jsp`). A new matcher adds its piece
+-- here, or bad_fname never reaches it (cfm_waf_upload_fname_pieces_test.lua).
+-- (On _M, not a local: this chunk is at Lua's 200-local limit.)
+_M.UPLOAD_FNAME_PIECES = {
+  "user.ini", "php.ini", ".htaccess", ".htpasswd", ".env", "web.config",
+  ".php", ".pht", ".phar", ".asp", ".asa", ".asmx", ".ascx", ".jsp", ".cer",
+  ".cdx", ".war", ".class", ".exe", ".sh", ".cgi", ".pl",
+}
 function _M.detect_upload_filename(body, headers)
   if not body or body == "" then return nil end
 
@@ -5310,6 +5361,7 @@ function _M.detect_upload_filename(body, headers)
   local ct = lower(headers["content-type"] or headers["Content-Type"] or "")
   if not has(ct, "multipart/form-data") then return nil end
 
+  local pieces = _M.UPLOAD_FNAME_PIECES
   local function bad_fname(fname)
     fname = lower(fname or "")
     -- HTML entity decode (basic)
@@ -5332,6 +5384,17 @@ function _M.detect_upload_filename(body, headers)
     -- client file name before taking its basename gets `.env` from it.
     -- The raw name is read too: `.htaccess%41` stays as written to PHP.
     local sn = url_decode_once(fname)
+    -- Every matcher below needs one of these pieces, as is, in fname or sn:
+    -- without any, none can match (a quick out for the usual image or PDF;
+    -- the ~50 matchers cost ~10 us per name, a many-part body thousands).
+    local any = false
+    for i = 1, #pieces do
+      local piece = pieces[i]
+      if fname:find(piece, 1, true) or (sn ~= fname and sn:find(piece, 1, true)) then
+        any = true; break
+      end
+    end
+    if not any then return nil end
     local function named1(t, n) return t:find(n .. "[^%w]") or t:find(n .. "$") end
     local function named(n) return named1(fname, n) or (sn ~= fname and named1(sn, n)) end
     local function whole(n) return named("^" .. n) or named("[^%w]" .. n) end

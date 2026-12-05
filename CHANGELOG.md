@@ -48,6 +48,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   accounts only (a system account's never-created home is no gap).
 
 ### Changed
+- **The edge WAF costs less on large and many-part POST bodies.** Rule 329's
+  object-marker check finds each marker with a plain search (32 KB of text:
+  ~0.6 ms → ~0.06 ms per POST); rule 401 runs its ~50 file-name matchers
+  only on a name that holds one of their extensions or file names; and a
+  multipart body is parsed once per request for every rule that reads its
+  fields, instead of once per rule. A 300-part upload took ~26 ms in the
+  WAF, now ~11 ms. Every rule matches exactly as before.
 - **The automatic vhost challenge's arm ledger reads where the solvers come
   from** (shadow only, nothing acts on it). `would_lift reason=humans` now
   carries `aud=<country>:<pct>/<n>` and `aud_ok`: a solving farm on
