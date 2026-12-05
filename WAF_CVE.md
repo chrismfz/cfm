@@ -154,7 +154,7 @@ Every rule below ships at edge default **`block`** (Lua `CFG` and Go
 | 10035 | `rule_cve_wp_rocket_beacon_unseen` | CVE-2026-125812 | WP Rocket | beacon JSON the edge could not decode (`UNPARSED`), or a body cut inside `results` (`OVERSIZE_RESULTS`) | **logonly** |
 | 10036 | `rule_cve_sneeit_callback` | CVE-2025-6389 (`PAGINATION` only; `MEGA_MENU` carries none) | Sneeit Framework (WP) | `action=sneeit_articles_pagination` (`PAGINATION`) or `sneeit_compact_menu_mega_content` (`MEGA_MENU`) with a `callback` naming a dangerous PHP/WordPress function (query or body) | **logonly** (burn-in) |
 | 10037 | `rule_cve_joomla_api_public` | CVE-2023-23752 | Joomla! 4.0.0–4.2.7 (core) | a `public` query key (any value) on `/api/index.php/` (`INDEX`), or on a root `/api/v1/config/` / `/api/v1/users` path (`SEF`, logonly in code) | **held** (`RULE_10037 = 0`; block since 2026-12-04, `INDEX`) |
-| 10038 | `rule_cve_magento_cosmicsting` | CVE-2024-34102 ("CosmicSting") | Magento Open Source / Adobe Commerce <= 2.4.7, every 2.3.x | on a web API call (REST by POST / PUT / PATCH, SOAP): a `sourceData` key in the JSON keys, XML names or query / form bracket keys, as Magento reads names (`SOURCE_DATA`), or an XML entity declaration in a REST JSON body's values (`XML_ENTITY`) | **logonly** (burn-in) |
+| 10038 | `rule_cve_magento_cosmicsting` | CVE-2024-34102 ("CosmicSting") | Magento Open Source / Adobe Commerce 2.3.1–2.4.7 | on a web API call (REST by POST / PUT / PATCH, SOAP): a `sourceData` key in the JSON keys, XML names or query / form bracket keys, as Magento reads names (`SOURCE_DATA`); in a REST JSON / XML body, an XML entity declaration (`XML_ENTITY`) or an external DTD (`XML_DTD`); a REST body cut past `waf_body_max_len` on the guest-carts / carts/mine routes (`OVERSIZE`) | **logonly** (burn-in) |
 
 Lua tests: `scripts/tests/cfm_waf_cve_<slug>_test.lua` per product (plus
 `*_e2e_test.lua` for 10021/10022, 10024, 10027/10028, 10030). 10023 is
@@ -534,31 +534,50 @@ tested in the `php_upload_progress` files, 10029 in
   still a 403 but loses that rule's armed ban. Its ban is held per rule (`HoldAutoblock`, `RULE_10037 = 0`):
   the operator's decision was an edge deny, not a 6 h nft ban. Held, it runs
   in the late group of `cfm_waf.lua`, after every armed block rule.
-- **10038 Magento CosmicSting** (CVE-2024-34102, APSB24-40: Magento Open
-  Source / Adobe Commerce <= 2.4.7, fixed 2024-06-11 in 2.4.7-p1 / 2.4.6-p6
-  / 2.4.5-p8 / 2.4.4-p9; 2.3.x never got it): unauthenticated XXE through
-  nested deserialization. Sources (read 2026-12-05): the Assetnote write-up
-  (now slcyber.io, "Why nested deserialization is harmful: Magento XXE") and
-  spacewasp/public_docs `CVE-2024-34102.md`. The web API's
-  ServiceInputProcessor filled constructor parameters from the input, down to
-  a `Magento\Framework\Simplexml\Element`'s `sourceData`; its XML, with
-  entities on, loads a remote DTD that exfiltrates `app/etc/env.php` (the
-  crypt key that signs admin JWTs). PoC: `POST
+- **10038 Magento CosmicSting** (CVE-2024-34102, APSB24-40, fixed
+  2024-06-11 in 2.4.7-p1 / 2.4.6-p6 / 2.4.5-p8 / 2.4.4-p9; EOL 2.3.x never
+  got it): unauthenticated XXE through nested deserialization. Sources (read
+  2026-12-05): the Assetnote write-up (now slcyber.io, "Why nested
+  deserialization is harmful: Magento XXE"), spacewasp/public_docs
+  `CVE-2024-34102.md`, and `ServiceInputProcessor.php` at each Magento tag.
+  The web API filled constructor parameters (matched by exact name) from the
+  input, recursively, down to a `Magento\Framework\Simplexml\Element`'s
+  `sourceData`; its XML, with the DTD loaded (`options` 16 =
+  LIBXML_DTDVALID), fetches a remote DTD that exfiltrates `app/etc/env.php`
+  (the crypt key that signs admin JWTs). Affected: 2.3.1–2.4.7. 2.2.x has no
+  constructor filling and 2.3.0 passes the data raw (no `convertValue`), so
+  the 2.2.6 shop on virgo is not exposed. PoC: `POST
   /rest/all/V1/guest-carts/<any>/estimate-shipping-methods` with
   `address → totalsReader → collectorList → totalCollector → sourceData →
   {data: "<?xml …<!ENTITY % sp SYSTEM \"http://…/dtd.xml\">…", options: 16}`.
-  `SOURCE_DATA` is the key every chain ends at (Sansec's emergency fix blocked
-  it; their first, on `dataIsURL`, was bypassed), read as Magento reads names
-  (`_` dropped, case ignored, JSON keys \u-unescaped, XML element / attribute
-  names, the query and form bracket keys Magento merges into the input).
-  `XML_ENTITY` is the XXE itself in a REST JSON value whatever the key chain
-  (`<!ENTITY`, after json_decode's printable \u-unescape; not `<!DOCTYPE`
-  alone, which a CMS page saved through the API carries). Shares 10027's
-  per-request context and runs right after it, so a promotion to block needs
-  no move. Not covered: GraphQL (neither source shows a GraphQL path), a body
-  past `waf_body_max_len`. Logonly burn-in: the fleet runs 2.2.6 .. 2.3.7
-  shops (mars, orion, virgo) that no patch reaches; promote after a fleet read
-  shows no extension API sending a `source_data` field.
+  - `SOURCE_DATA`: every XXE-capable constructor parameter in 2.4.7 core is
+    named `sourceData` (the emergency fix spacewasp quotes blocked that key;
+    its first form, on `dataIsURL`, was bypassed). Read as a superset of
+    Magento's exact match (`_` dropped, case ignored, JSON keys
+    \u-unescaped, XML element / attribute names, the query and form bracket
+    keys Magento merges into the input; a multipart body reaches it as
+    `$_POST`).
+  - `XML_ENTITY` / `XML_DTD`: for a non-core gadget under another name. In a
+    REST JSON body (after json_decode's printable \u-unescape) or REST XML
+    body (after `&lt;` / numeric `<`), an `<!ENTITY`, or an external DTD: a
+    DOCTYPE with SYSTEM, a PUBLIC whose system literal is off `www.w3.org`
+    (an XHTML page saved through the CMS API keeps its W3C doctype; `<!DOCTYPE
+    html>` is neither), or UTF-16 XML in a JSON value (`<\u0000!`).
+  - `OVERSIZE`: a REST body cut past `waf_body_max_len` (32 KB) on the
+    guest-carts / carts/mine routes: padding in front of `address` (Magento
+    ignores unknown keys) would push `sourceData` out of the edge's view.
+  - Scope: writes only; every core GET / DELETE route takes no object but
+    `SearchCriteriaInterface`, which reaches no sink. GraphQL resolvers do not
+    go through ServiceInputProcessor. SOAP is read (element names) though
+    ext/soap maps only the elements its WSDL declares.
+  - Shares 10027's per-request context and runs right after it.
+  - Burn-in and promotion: `is_rest_path` takes any `/rest/…/v<n>/` path,
+    Magento or not (PostgREST's `/rest/v1/`), and the XML tags fire on any
+    REST value mentioning `<!ENTITY`, so the burn-in read checks each hit's
+    host is a Magento shop. A promotion to block must add `"10038"` to
+    `cfm.lua`'s `BURNIN_ENFORCE_IDS` in the same change: unenforced in the
+    burn-in pass (every Magento SOAP body is read there), its block would end
+    that pass before 10030 and the early 10028 / 10034 / 10031 / 10033.
 
 ---
 

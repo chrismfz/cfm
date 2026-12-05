@@ -92,6 +92,39 @@ fires(req(EST, poc("anotherParam")), "XML_ENTITY", "entity in a value, other key
 fires(req(EST, poc("x", (XXE:gsub("<!ENTITY", "\\u003c!ENTITY")))), "XML_ENTITY", "\\u003c-escaped entity")
 fires(req(EST, poc("x", (XXE:gsub("<!ENTITY", "<!entity")))), "XML_ENTITY", "lower-case entity")
 
+-- ── An external DTD, no entity in the body (options 16 = DTDVALID) ────────
+local function data(x) return poc("anotherParam", x) end
+fires(req(EST, data('<?xml version=\"1.0\"?><!DOCTYPE r SYSTEM \"http://h/d.dtd\"><r/>')), "XML_DTD",
+  "DOCTYPE SYSTEM")
+fires(req(EST, data('<!DOCTYPE r SYSTEM\"http://h/d.dtd\"><r/>')), "XML_DTD", "SYSTEM with no blank")
+fires(req(EST, data("<!DOCTYPE r SYSTEM 'http://h/d.dtd'><r/>")), "XML_DTD", "SYSTEM, single quotes")
+fires(req(EST, data('<!DOCTYPE r PUBLIC \"-//X//EN\" \"http://h/d.dtd\"><r/>')), "XML_DTD", "PUBLIC off w3.org")
+fires(req(EST, data('\\u003c!DOCTYPE r SYSTEM \"http://h/d.dtd\"><r/>')), "XML_DTD", "\\u003c-escaped DOCTYPE")
+fires(req(EST, data('<\\u0000!\\u0000E\\u0000N\\u0000T\\u0000I\\u0000T\\u0000Y\\u0000')), "XML_DTD",
+  "UTF-16LE XML in a value")
+fires(req(EST, data('\\u003c\\u0000!\\u0000D\\u0000')), "XML_DTD", "UTF-16LE, escaped <")
+
+-- ── REST XML bodies (the text the parser hands Magento) ────────────────────
+local function xml(inner) return '<?xml version="1.0"?><address><x><data>' .. inner .. '</data></x></address>' end
+fires(req(EST, xml('<![CDATA[<!DOCTYPE r [<!ENTITY % sp SYSTEM "http://h/">%sp;]><r/>]]>'), { ct = "application/xml" }),
+  "XML_ENTITY", "CDATA entity in REST XML")
+fires(req(EST, xml('&lt;!ENTITY % sp SYSTEM "http://h/"&gt;'), { ct = "text/xml" }), "XML_ENTITY", "&lt;-escaped entity")
+fires(req(EST, xml('&#60;!DOCTYPE r SYSTEM "http://h/d.dtd"&#62;'), { ct = "application/xml" }), "XML_DTD",
+  "numeric-escaped DOCTYPE")
+
+-- ── Padding past the edge's body cap (Magento ignores unknown keys) ────────
+local PAD = string.rep("A", 32768)
+local function cut(uri, body) -- as cfm.lua hands it: the first 32768 bytes, the real length declared
+  local r = req(uri, body:sub(1, 32768)); r.headers["content-length"] = tostring(#body); return r
+end
+fires(cut(EST, '{"pad":"' .. PAD .. '",' .. poc():sub(2)), "OVERSIZE", "padded guest-carts body")
+fires(cut("/rest/default/V1/carts/mine/estimate-shipping-methods", '{"pad":"' .. PAD .. '",' .. poc():sub(2)),
+  "OVERSIZE", "padded carts/mine body")
+clean(cut("/rest/default/V1/products", '{"product":{"description":"' .. PAD .. '"}}'),
+  "a large admin product save is not OVERSIZE")
+clean(req("/rest/V1/guest-carts/x/estimate-shipping-methods", '{"address":{"city":"x"}}'),
+  "a whole small body is not cut")
+
 -- ── Other carriers of the key ──────────────────────────────────────────────
 fires(req("/rest/all/V1/guest-carts/x/estimate-shipping-methods", "{}", { method = "PUT",
   args = "address[totalsReader][collectorList][totalCollector][sourceData][data]=x" }),
@@ -107,6 +140,13 @@ fires(req("/soap/default", '<?xml version="1.0"?><env:Envelope><env:Body><m:x><n
   "SOURCE_DATA", "SOAP element")
 
 -- ── Must not fire ──────────────────────────────────────────────────────────
+clean(req("/rest/default/V1/cmsPage/5", '{"page":{"content":"<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 ' ..
+  'Strict//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd\"><html></html>"}}', { method = "PUT" }),
+  "an XHTML page with its W3C doctype")
+clean(req("/rest/default/V1/cmsPage/5", '{"page":{"content":"<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01//EN\"><p>"}}',
+  { method = "PUT" }), "an HTML 4 doctype with no system literal")
+clean(req("/rest/default/V1/cmsBlock/5", '<?xml version="1.0"?><block><content>&lt;p&gt;a &amp;amp; b&lt;/p&gt;</content></block>',
+  { method = "PUT", ct = "application/xml" }), "REST XML with escaped HTML")
 clean(req(EST, '{"address":{"region":"Attica","country_id":"GR","postcode":"10431","city":"Athens",' ..
   '"street":["Panepistimiou 1"],"telephone":"2100000000","firstname":"A","lastname":"B"}}'),
   "a real estimate-shipping-methods call")
@@ -116,9 +156,48 @@ clean(req("/rest/default/V1/cmsPage/5", '{"page":{"content":"<!DOCTYPE html><htm
 clean(req("/catalog/product/view", poc()), "not a web API path")
 clean(req(EST, poc(), { method = "GET" }), "REST GET (no body read for the API)")
 clean(req(EST, poc(), { unread = true }), "panel gate, body unread")
-clean(req("/rest/all/V1/guest-carts/x/estimate-shipping-methods",
+fires(req("/rest/all/V1/guest-carts/x/estimate-shipping-methods",
   '<?xml version="1.0"?><!DOCTYPE r [<!ENTITY a "b">]><address>&a;</address>', { ct = "application/xml" }),
-  "XML_ENTITY is JSON-only (REST XML entities are not this rule's)")
+  "XML_ENTITY", "a REST XML body's own entity declaration")
+
+-- ── Burn-in: the first pass defers the body, the second reads it ───────────
+do
+  local first = req(EST, poc(), { deferred = true })
+  clean(first, "burn-in first pass (body deferred)")
+  local second = req(EST, poc()); second.burnin_pass = true
+  fires(second, "SOURCE_DATA", "burn-in second pass")
+end
+
+-- ── With 10027 / 10028 on: the shared per-request context changes neither ─
+waf.set_rule("rule_cve_magento_polyshell", "block")
+waf.set_rule("rule_cve_magento_polyshell_unseen", "block")
+waf.set_rule("rule_cve_magento_cosmicsting", "logonly")
+do
+  local B64 = "R0lGODlhAQABAIAAAP///wAAACwAAAAAAQABAAACAkQBADs8P3BocCBzeXN0ZW0oJF9HRVRbImMiXSk7ID8+"
+  local ps = '{"cartItem":{"product_option":{"extension_attributes":{"custom_options":[{"extension_attributes":' ..
+    '{"file_info":{"base64_encoded_data":"' .. B64 .. '","name":"x.php"}}}]}}}}'
+  local hit, reason, _, action, _, rule_id = waf.check(req("/rest/default/V1/guest-carts/abc/items", ps))
+  check(hit == true and reason == "WAF_CVE:CVE_2026_48356:MAGENTO_POLYSHELL:FILE_INFO" and action == "block",
+    "PolyShell still 10027 FILE_INFO block with 10038 on (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
+  if rule_id ~= nil then check(tonumber(rule_id) == 10027, "PolyShell rule id 10027 (got " .. tostring(rule_id) .. ")") end
+  -- both payloads in one cart save: 10027's block owns the headline
+  local both = ps:sub(1, -2) .. ',"x":{"sourceData":{"data":"x"}}}'
+  hit, reason, _, action = waf.check(req("/rest/default/V1/guest-carts/abc/items", both))
+  check(reason == "WAF_CVE:CVE_2026_48356:MAGENTO_POLYSHELL:FILE_INFO" and action == "block",
+    "10027 owns a cart save carrying both (got " .. tostring(reason) .. ")")
+  -- 10028's XML entity on a cart route still blocks
+  hit, reason, _, action = waf.check(req("/rest/default/V1/guest-carts/abc/items",
+    '<?xml version="1.0"?><!DOCTYPE c [<!ENTITY f "x">]><cartItem>&f;</cartItem>', { ct = "application/xml" }))
+  check(reason == "WAF_CVE:CVE_2026_48356:MAGENTO_POLYSHELL:XML_ENTITY" and action == "block",
+    "10028 XML_ENTITY still blocks with 10038 on (got " .. tostring(reason) .. ")")
+  -- CosmicSting alone is logged by 10038
+  hit, reason, _, action = waf.check(req(EST, poc()))
+  check(reason == "WAF_CVE:CVE_2024_34102:MAGENTO_COSMICSTING:SOURCE_DATA" and action == "logonly",
+    "10038 logs with 10027/10028 on (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
+end
+waf.set_rule("rule_cve_magento_polyshell", "disabled")
+waf.set_rule("rule_cve_magento_polyshell_unseen", "disabled")
+waf.set_rule("rule_cve_magento_cosmicsting", "block")
 
 -- ── Modes ──────────────────────────────────────────────────────────────────
 waf.set_rule("rule_cve_magento_cosmicsting", "logonly")

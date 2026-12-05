@@ -377,11 +377,12 @@ var wafRuleIDs = []WAFRule{
 	// path (SEF, logonly in code). INDEX blocks since 2026-12-04, edge 403 only:
 	// the ban is held per rule (fleet decision: deny, no autoblock).
 	{ID: 10037, Name: "rule_cve_joomla_api_public", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
-	// 10038: CVE-2024-34102 "CosmicSting", Magento <= 2.4.7 / 2.3.x
-	// unauth XXE through nested deserialization: a `sourceData` key in a web
-	// API call's input (SOURCE_DATA) or an XML entity declaration in a REST
-	// JSON body (XML_ENTITY). Logonly burn-in; logonly never feeds
-	// waf_security.
+	// 10038: CVE-2024-34102 "CosmicSting", Magento 2.3.1 .. 2.4.7 unauth
+	// XXE through nested deserialization: a `sourceData` key in a web API
+	// call's input (SOURCE_DATA), an XML entity declaration or external DTD
+	// in a REST body (XML_ENTITY / XML_DTD), or a cut body on the guest /
+	// customer cart routes (OVERSIZE). Logonly burn-in; logonly never feeds
+	// waf_security. A block promotion also adds it to BURNIN_ENFORCE_IDS.
 	{ID: 10038, Name: "rule_cve_magento_cosmicsting", ReasonFamily: "WAF_CVE", DefaultMode: "logonly"},
 }
 

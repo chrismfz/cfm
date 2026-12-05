@@ -23,13 +23,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Security
 - **WAF rule 10038: Magento "CosmicSting" (CVE-2024-34102), logonly.** The
   unauthenticated XXE through the web API's nested deserialization (Magento
-  <= 2.4.7, every 2.3.x) that leaks `app/etc/env.php` and with it admin
-  access. The rule records a `sourceData` key in a REST or SOAP call's input
-  (`SOURCE_DATA`, the key the exploit chain ends at) and an XML entity
-  declaration inside a REST JSON body (`XML_ENTITY`). It ships logonly: the
-  fleet's EOL 2.2/2.3 shops never got Adobe's patch, and a week of hits
-  decides the promotion to block. Taken from the public write-ups, not
-  memory (WAF_CVE.md).
+  2.3.1 to 2.4.7) that leaks `app/etc/env.php` and with it admin access. The
+  rule records a `sourceData` key in a REST or SOAP call's input
+  (`SOURCE_DATA`, the key the exploit chain ends at), an XML entity or
+  external DTD inside a REST body (`XML_ENTITY` / `XML_DTD`), and a cut body
+  on the guest / customer cart routes (`OVERSIZE`, the padding evasion). It
+  ships logonly: the fleet's EOL 2.3 shops never got Adobe's patch, and a
+  week of hits decides the promotion to block. Taken from the public
+  write-ups and Magento's own code, not memory (WAF_CVE.md).
 
 ## 2026.12.05
 
