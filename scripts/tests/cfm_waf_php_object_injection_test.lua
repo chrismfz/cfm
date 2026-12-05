@@ -101,6 +101,27 @@ fires(post('payload=O:4:"Evil":0:{}'), "no cookie: the rule's own mode", PLAIN)
 set_only({ rule_php_object_injection = "disabled" })
 clean(post('payload=O:4:"Evil":0:{}', WP_COOKIE), "disabled stays disabled with the cookie")
 set_only({ rule_php_object_injection = "block" })
+
+-- The shadow hit never ends evaluation, and never takes the headline from
+-- another hit (it is recorded last).
+set_only({ rule_php_object_injection = "block", rule_traversal = "block" })
+do
+  local hit, reason, _, action, hits = waf.check(get('f=../../../../etc/passwd&d=O:4:"Evil":0:{}', WP_COOKIE))
+  check(hit == true and action == "block" and type(reason) == "string" and reason:find("^WAF_TRAVERSAL") ~= nil,
+    "cookie + object + traversal: 101 still blocks (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
+  local seen = false
+  for _, h in ipairs(hits or {}) do
+    if h.reason == PLAIN .. ":WP_LOGGED_IN" then seen = true end
+  end
+  check(seen, "the shadow hit is still listed next to 101's block")
+end
+set_only({ rule_php_object_injection = "block", rule_serialize = "logonly" })
+do
+  local _, reason, _, action = waf.check(get('d=O:4:"Evil":0:{}', WP_COOKIE))
+  check(type(reason) == "string" and reason:find("^WAF_SERIALIZE") ~= nil and action == "logonly",
+    "a later logonly rule keeps the headline over the shadow (got " .. tostring(reason) .. ")")
+end
+set_only({ rule_php_object_injection = "block" })
 clean(post('data=a:2:{i:0;s:1:"x";i:1;s:1:"y";}'),
       "serialized ARRAY (a:N:) is common/benign — not matched")
 clean(post("blob=" .. B64_ARRAY),

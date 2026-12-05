@@ -43,8 +43,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   solved (`backoff=skip_humans` on `auto_on_ctx`). The arm outcome keeps the
   reading under `shadow` (withheld from scoped callers). `docs/vhost-auto-arm.md`.
 
-## 2026.12.05
-
 ### Security
 - **WAF rule 329 (PHP object injection) no longer skips a request with a
   `wordpress_logged_in_` cookie.** Any client can send that cookie and the
@@ -53,6 +51,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   recorded logonly, its reason tagged `:WP_LOGGED_IN`, whatever the rule's
   mode: nothing new is blocked yet, and the hits show what logged-in
   WordPress traffic sends before anything is enforced on it.
+
+## 2026.12.05
+
+### Security
 - **WAF rule 10038: Magento "CosmicSting" (CVE-2024-34102), logonly.** The
   unauthenticated XXE through the web API's nested deserialization (Magento
   2.3.1 to 2.4.7) that leaks `app/etc/env.php` and with it admin access. The
