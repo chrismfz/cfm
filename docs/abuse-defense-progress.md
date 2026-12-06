@@ -361,6 +361,109 @@ recorded here, not fixed, so a later session does not trip on them.
 
 ## 6. Entries
 
+### 2026-12-06 — 24 h read: the ask, JA4, P3, the badge before / after #1934, `arm_*`, own share (8 nodes, 2026-12-05 19:35 → 12-06 ~19:40 EET)
+
+- **Window and builds:** 2026-12-05 19:35 (the JA4 release) to 2026-12-06 ~19:40 EET.
+  - Two releases went in during the window, from `dnf.rpm.log` on each node:
+    - `cfm-2026.12.06-1.123451` (#1934, the challenge flow left out of the crowd readings) at 14:36:46–14:37:02;
+    - `cfm-2026.12.06-1.145134` (#1936, `arm_*` on `vhost_features`) at 16:53:14–16:53:28.
+  - 5–6 daemon restarts per node in the window. No panics, no `ask_miss` budget line.
+  - In-memory readings (`ask_clk`, `dev_nets`, the ref joins, and the `arm_*` counters, which restart with the arm's process) count from each restart.
+- **The armed ask, pairs (client, vhost):**
+  - Farm fps 8 239, other 207, GR/CY 12. **No GR/CY client with real input was asked** (12-05: 10 GR/CY in 17 h, 4 clicks; 12-04: 20 in 19.5 h).
+  - Clicks: farm 18 (0.2 %), GR/CY 7 of 12, other 2.
+  - The 12 GR/CY (no input on the ask line) were asked on `hw` 5, `hs_add` 4 (3 of them `ua_ch_none` on mobile, 1 `voices_os_mismatch`), `tz_off` 4 (2 as the only member), `res_x` 1, `hs_mid` 1. `dev_nets_desk`: 0.
+  - Hosts: techking ×2, vol2, tophair (titan); eranistis (orion); olicatessen, polis-hammam (earth); somabed ×2 (qualityweb); karol (rigel); anastasiadi ×2 (mars).
+  - `c28caa00` also asks from Greek residential addresses (OTE, Nova, Vodafone GR). Those pairs count as farm.
+- **Members, farm pairs:**
+
+  | Member | Pairs | Only member |
+  |---|---|---|
+  | `hw` | 7 227 | 300 |
+  | `dev_nets_desk` | 6 729 | 303 |
+  | `tz_off` | 4 128 | 111 |
+  | `hs_add` | 3 688 | 13 |
+  | `hs_mid` | 657 | 38 |
+
+  - Other pairs: `tz_off` 134 (22 only), `dev_nets_desk` 0.
+  - **C2, key-only:** 161 farm pairs and 5 other, 0 clicks.
+  - **C6, `ask_skip=clk`:** 0 skips.
+  - **C7, `re_solve`:** 1 pair (armafabrics.gr, BE, clicked). e-vafeiadis was not asked again.
+- **`hs_add` by member:**
+  - People's passes: `cv_nets_hi` 5 (all mobile; 0 on desktop), `ua_ch_none` 2 (mobile).
+  - Farm: `cv_nets_hi` on desktop 48 802 rejects and 3 258 asks; `ua_ch_none` 4 363 rejects; `fnt_os_mismatch` 1 264; `voices_os_mismatch` 1 222; `px_load_nofetch` 1 461.
+- **`would_ask_weak` (shadow):** solves with two or more weak members:
+  - farm 591 (876 with any);
+  - GR/CY with input 0;
+  - GR/CY without input 63 of 1 345 solves (4.7 %), 62 of them `px_fail` + `res_part`;
+  - other 86.
+  - Same picture as 12-05. Stays shadow.
+- **The baseline readings, 24 h** (11-day baseline in brackets):
+
+  | Reading | People (GR/CY with input, 203 passes) | Farm passes (2 517) | Farm rejects (58 117) |
+  |---|---|---|---|
+  | `fnt_os` mismatch | 0 / 137 (0.17 %) | 41 / 897, 4.6 % (28 %) | 1 264 / 1 297 |
+  | `voices_os` mismatch | 0 / 137 (0.06 %) | 31 / 897 (10 %) | 1 222 / 1 297 |
+  | `cv_nets` ≥ 3 | 16 % (25 %) | 17 % | 99 % |
+  | `cv_nets` ≥ 21, desktop | 0 | 171 | 48 802 |
+  | `hid` | 4.9 % (1.75 %) | 2.4 % (0.7 %) | 0.1 % |
+
+  - **No GR/CY client with input was rejected.** The 373 GR/CY rejects all carry `webdriver` + `headless_ua` + `no_input`.
+  - Traps with `bound=1`: 0 people, 154 other / farm (`css_hidden` 109). The gain over clients already asked or rejected was not computed; it goes to the weekly read.
+  - `would_hold`: 934 lines, 9 on people's addresses (`CHALLENGE_UNIQHOSTS_IP`).
+  - `post_solve` per node: `only_ref_none` farm 26–85 % vs people 0–38 %; `last_s` median farm 2–9 s vs people 11–45 s.
+- **JA4 (shadow):**
+  - 3 323 of 3 383 solves with a `tls_fp` carry `ja4=` (98 %); `ja4n` differs on 209.
+  - **`c28caa00`:** 61 455 lines, up to 13 JA4 values per node, but one carries 87 % (`t13d1517h2_8daaf6152771_cb7bf5808d99`), then `…_d8a2da3f94cd` 10 %, `…_806a8c22fdea` 2.5 %, `…_dcad5a053991` 0.6 %. That top JA4 came from 4 171 /24s on orion alone: a population, like the fp.
+  - **People:** 128 solves with JA4; 16 (12.5 %) on a JA4 the farm also used. JA4 does not separate the people from the farm.
+  - **UA / JA4 contradiction:** a Safari UA with the Chromium cipher hash (`8daaf6152771`): **1 968 farm lines, 0 people, 0 GR/CY** (every Safari / CriOS solve from GR/CY carries Safari's `a09f3c656075`). A Firefox UA with `8daaf6152771` shows up on people too (30), so only the Safari case is a contradiction.
+  - JA4 seen only without input: `…_dcad5a053991` (titan 99, orion 168, rigel 107) and, on qualityweb, `t13d190900_9dc949149365_…` (546 lines, Chrome UA, no ALPN).
+- **P3 (score_on arms, 33 in the window):**
+  - `score_nc` ≥ 0.72 on 8: hellascanyon ×2, dabizasfoods, vranasresort, flavour-factory, eleusisnews, gastronom.gr, gioelle. Below on 24, 1 unread.
+  - Below the bar were all the people's arms: anastasiadi ×2 (12 passes with input, 103 GR/CY passes, `score_nc` 0.62 / 0.65), ligaapola.gr (6 + 43, 0.61) and megashopgr. The farm under a below-bar arm was small: gastronom.hk 62 rejects, antigoni.com 17, tophair 7 other asks.
+  - `arm_outcome` for score_on: solve_share median 23 % on mars (3 `would_lift_humans`), 0–6 % elsewhere.
+- **The anomaly badge before / after #1934** (`vh_anom=` on challenge lines):
+
+  | Group | Before (badged / lines) | After |
+  |---|---|---|
+  | Farm rejects | 26 % (11 803 / 46 201) | **72 %** (2 700 / 3 776) |
+  | Farm passes | 43 % | 41 % |
+  | People (with input) | 43 % (39 / 91) | **27 %** (14 / 52) |
+  | GR/CY without input | 49 % | **12 %** |
+
+  - Before #1934 the badge leaned toward the people's vhosts. After it, toward the farm's.
+  - The share of badged `vhost_features` lines did not move (armed 42 % → 41 %, unarmed 32 % → 32 %): #1934 changed which vhosts are badged, not how many.
+- **`arm_*` (#1936, ~2.8 h):**
+  - People's vhosts: mirego.gr 264 solves / 25 rejects (8 clients), `arm_aud=GR:99/264`; polis-hammam.gr 44 / 0; e-vafeiadis 31 / 48 (18 clients) and 22 asks.
+  - Farm vhosts: www.ekalogeropoulos.gr 40 solves / 803 rejects (453 clients), its solvers Greek (`GR:77/44`) inside a 97 % CN crowd; karol.gr 5 / 459 (261); www.tzampalampa.gr 4 / 170 (62).
+  - www.somabed.gr: 46 solves, **0 rejects, 196 asks**. The farm there is asked, not rejected, so a rejects-only tell misses it.
+  - tzampalampa.gr (apex): 768 challenged, nothing solved, rejected or asked. A crowd that never tries leaves no outcome at all.
+- **What #1934 does not fix: the challenge flow in the vhost scorer.**
+  - The edge's own requests (`/__cfm_challenge`, `/__cfm_verify`) as a share of the vhost's requests during each arm (225 arms):
+
+    | Own share | Arms | Duration (median) | Re-armed (streak > 0) | `would_lift_cooled` seen |
+    |---|---|---|---|---|
+    | ≥ 30 % | 38 | 35.5 min | 55 % | 47 % |
+    | 10–30 % | 103 | 35 min | 35 % | 50 % |
+    | < 10 % | 84 | 25.6 min | 8 % | 89 % |
+
+  - Top: www.ekalogeropoulos.gr 75–80 %, antigoni.com 72 %, www.trimel.gr 67 %, techking.gr 43–54 % (streak up to 12).
+  - This is a correlation: a bigger attack also brings more challenges. But when the own share is high, the scorer rarely reads the vhost as cooled. That fits the challenge flow holding the arm up.
+- **`up=cfm_own`:** 1.94 M own-endpoint lines carry `up=cfm_own`, the panel ones their panel upstream, 0 `cfm_apache`.
+- **`challenge_ask_missed`, cfm-web network view** (24 h, 8 322 rows; 10 111 on 12-05):
+  - Deutsche Telekom 1 278 clients (1 120), Vodafone DE 810 (732), Telefonica DE 396 (343), 1&1 283 (235). These grew again.
+  - No ASN 278 (823), Tencent 119, GTT 109 (244), VNPT 101, Comcast 84 (285), DigitalOcean 78.
+  - Top hosts: mail.mathematica.gr, www.mathematica.gr, www.somabed.gr. Top /24: still 146.247.137.0/24 (GlobalConnect, 23 clients). Measure only.
+- **Decisions from this read (proposals for the operator):**
+  - Keep the armed members, C2, C6 and C7.
+  - Keep `would_ask_weak` in shadow.
+  - `fnt_os` / `voices_os` stay `hs_add` members: 0 people, 97 % of the farm's rejects, but the farm's passes have adapted (4.6 %).
+  - **`hid`: a retirement candidate.** Twice the farm's rate on people again (4.9 % vs 2.4 %, 11 days 1.75 % vs 0.7 %). It feeds no member.
+  - **JA4:** a shadow `ua_ja4` contradiction (Safari UA, Chromium cipher hash) is the one JA4 reading worth building. JA4 itself does not separate people.
+  - P3: same picture; to the 2026-12-11 review.
+  - **Own share:** a shadow follow-up that logs the own share on `auto_on` / `would_lift` / `auto_off` before the scorer leaves the challenge flow out.
+  - For the `arm_*` badge (other session): count clients, and count asks as farm (somabed).
+
 ### 2026-12-05 night — the anomaly badge, first 2.5 hours (8 nodes, 21:25–23:57 EET)
 
 `vhost_features` and `vh_anom` (#1928–#1930), read at 23:55. Read only.
