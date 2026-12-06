@@ -92,12 +92,19 @@ local M = {
   -- Challenge POST replay: a challenged POST's body is stashed (shared dict,
   -- base64) and re-applied after the challenge solves, so form content is not
   -- lost. Allowed content-types: urlencoded / json / text/plain / multipart
-  -- (see ct_allows_resume). max_len bounds the stored body — raising it
-  -- trades shared-dict memory for replaying bigger (e.g. attachment-bearing)
-  -- posts; a body over the cap falls back to the old lose-the-form behaviour.
+  -- (see ct_allows_resume). max_len bounds the stored body; a body over the
+  -- cap falls back to the old lose-the-form behaviour. 512 KB since
+  -- 2026-12-07 (was 64 KB): a WHMCS ticket reply with one screenshot attached
+  -- (334 KB) was lost after a solved challenge. A body over small_len (the
+  -- old 64 KB cap) is stored only while the dict keeps min_free bytes free,
+  -- one per client IP (a newer one replaces it), and with safe_set, which
+  -- never evicts another key: a flood of large challenged POSTs must not push
+  -- ban and decision state out of cfm_decisions (store_post_resume).
   post_resume_enable  = (os.getenv("CFM_POST_RESUME_ENABLE") or "1") == "1",
-  post_resume_max_len = tonumber(os.getenv("CFM_POST_RESUME_MAX_LEN") or "65536"),
+  post_resume_max_len = tonumber(os.getenv("CFM_POST_RESUME_MAX_LEN") or "524288"),
   post_resume_ttl_sec = tonumber(os.getenv("CFM_POST_RESUME_TTL_SEC") or "90"),
+  post_resume_small_len = 65536,
+  post_resume_min_free  = 16 * 1024 * 1024,
 
   -- Post-clearance WAF policy. cfm_clearance proves the client passed the
   -- challenge gate, NOT that the payload is safe. So when WAF wants to

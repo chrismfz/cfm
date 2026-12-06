@@ -692,10 +692,10 @@ local function ct_allows_resume(ct)
   -- was lost because only the challenge-server no-replay fallback ran. Replay
   -- is byte-identical (raw body + the original Content-Type keeps the
   -- boundary), so the origin reparses it fine. The post_resume_max_len cap
-  -- (64KB default) still governs: a text-only reply fits; a real attachment
-  -- overflows the cap (or spools to disk, where get_body_data returns nil)
-  -- and falls back to no_replay exactly as before — the shared-dict memory
-  -- posture is unchanged.
+  -- (512KB default since 2026-12-07, 64KB before) still governs: a reply with
+  -- a screenshot fits; a larger attachment overflows the cap (or spools to
+  -- disk, where get_body_data returns nil) and falls back to no_replay. A body
+  -- over 64KB is held to the dict-pressure rules in store_post_resume.
   if has(ct, "multipart/form-data") then return true end
   return false
 end
@@ -717,10 +717,37 @@ local function store_post_resume(ip, host, uri, method)
   local body = ngx.req.get_body_data()
   if not body or #body == 0 or #body > CFG.post_resume_max_len then return nil, "body_size" end
   local token = build_resume_token()
-  SH:set("pr|" .. token, cjson.encode({
+  local value = cjson.encode({
     ip = ip, host = host, uri = uri, method = "POST",
     ctype = ctype, body_b64 = ngx.encode_base64(body), ts = ngx.time(),
-  }), CFG.post_resume_ttl_sec)
+  })
+  if #body <= CFG.post_resume_small_len then
+    SH:set("pr|" .. token, value, CFG.post_resume_ttl_sec)
+    return token, nil
+  end
+  -- A large body (an attachment; ~4/3 of it after base64) shares cfm_decisions
+  -- with the ban and decision state, so it never takes the dict's last
+  -- min_free bytes, never evicts another key (safe_set) and is one per client
+  -- IP: the IP's previous large entry is dropped once the new one is in (so
+  -- a refused store keeps it). The slot spans hosts, so two people behind one
+  -- NAT address replaying large forms within the TTL keep only the newer one.
+  -- Any refusal is the old no_replay fallback, never a lost ban. free_space()
+  -- counts whole free pages only, so a dict that once filled can read low and
+  -- refuse here although expired keys are reclaimable: the WARN below says so.
+  local free = SH.free_space and SH:free_space()
+  local ok
+  if free and free >= CFG.post_resume_min_free then
+    ok = SH:safe_set("pr|" .. token, value, CFG.post_resume_ttl_sec)
+  end
+  if not ok then
+    log_ev(ngx.WARN, "[cfm] post_resume_dict_low ip=", tostring(ip), " host=", tostring(host),
+      " body=", #body, " free=", tostring(free))
+    return nil, "dict_low"
+  end
+  local ik = "pri|" .. tostring(ip)
+  local old = SH:get(ik)
+  if old then SH:delete("pr|" .. old) end
+  SH:safe_set(ik, token, CFG.post_resume_ttl_sec)
   return token, nil
 end
 

@@ -21,6 +21,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Fixed
+- **A challenged form with a screenshot attached is replayed after the challenge, not lost.** The edge kept a
+  challenged POST for replay only up to 64 KB, so a WHMCS ticket reply with one screenshot (334 KB) came back from
+  the solved challenge as a GET and WHMCS answered "invalid csrf token". The cap is 512 KB now
+  (`CFM_POST_RESUME_MAX_LEN`). A body over 64 KB shares the decisions dict with ban state, so it is stored only
+  while the dict has 16 MB free, never evicts another key, and is one per client IP (a newer one replaces it);
+  anything refused falls back to the old behaviour.
 - **GeoIP: a missing database, or one from the other source, is downloaded at the next check.** The updater waited
   `MAXMIND_MIN_AGE` (72 h) after its last download even when the `.mmdb` file was gone, so a node whose files were
   removed ran with no geo/ASN data for up to 3 days. A node that bootstrapped from IPLocate (country-only) and got
