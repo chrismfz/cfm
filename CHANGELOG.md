@@ -21,6 +21,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **The open arm so far on `vhost_features`** (log only): while a vhost is
+  under the automatic challenge, its 5-minute line carries the arm's
+  counters to that moment: `arm_on arm_min arm_ch arm_bot arm_sol arm_rej
+  arm_rejc arm_rejn arm_ask arm_askc arm_clk arm_aud` (challenged clients,
+  of them bot UA, browser solvers, v2 rejects, the clients rejected and
+  those of them that never solved, confirm asks and the clients asked,
+  clicks, the solvers' top country). The client counts are what to read: a
+  farm retries, so its reject events overstate it. The `arm_outcome` line
+  and history row gain the same client counts (`rejected_clients`,
+  `rejected_unsolved`, `asked_clients`).
+  An armed vhost's own readings go thin (the challenge holds its crowd
+  back), while the challenge's outcome is the strong reading
+  (www.ekalogeropoulos.gr on 2026-12-06: 273 solved, 42 554 rejects); the
+  ledger wrote it only when the arm closed. Nothing decides on it yet.
 - **`LOCAL_TOKEN`: the CLI's own admin key, generated per node.** `AUTH_TOKEN` was the node's key at cfm-web,
   cfm-web's admin key to the node AND the CLI's key to its own daemon, so a node kept out of cfm-web still needed
   one or the API server, every daemon-backed CLI command (`cfm webtop`, `cfm status`, …) and `/cfm-admin` did not

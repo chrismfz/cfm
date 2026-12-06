@@ -97,6 +97,11 @@ type armRecord struct {
 	rejects                int
 	asks                   int
 	clicks                 int
+	// rejected / asked: the clients (firewall.CountKey) with a v2 reject /
+	// a confirm ask, at most armLedgerMaxClients each: a farm retries, so
+	// the events overstate it (the challenge session, 2026-12-06), and the
+	// clients are what the open-arm reading reports (vhost_arm_sofar.go).
+	rejected, asked map[string]struct{}
 
 	liftCooled time.Duration // since on; 0 = never read cooled in the holddown
 	liftHumans time.Duration // since on; 0 = never
@@ -337,11 +342,14 @@ func (l *armLedger) noteVerifyCC(host, ip string, kind int, cc string) {
 		return
 	}
 	k := ""
-	if kind == armVerifySolved {
-		if ip == "" {
-			return
-		}
-		k = firewall.CountKey(ip) // outside the lock, as in noteChallenged
+	if kind == armVerifySolved && ip == "" {
+		return
+	}
+	if ip != "" && kind != armVerifyClick {
+		// Outside the lock, as in noteChallenged. Per reject / ask too: once
+		// its guard view is warm CountKey answers from memory (staleGuardView
+		// never waits on nft), and ingest already calls it per request.
+		k = firewall.CountKey(ip)
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -365,11 +373,40 @@ func (l *armLedger) noteVerifyCC(host, ip string, kind int, cc string) {
 		}
 	case armVerifyReject:
 		a.rejects++
+		a.rejected = addArmClient(a.rejected, k)
 	case armVerifyAsk:
 		a.asks++
+		a.asked = addArmClient(a.asked, k)
 	case armVerifyClick:
 		a.clicks++
 	}
+}
+
+// armRejectedUnsolved counts the arm's rejected clients that never solved:
+// the farm reading (a person rejected once who then solves is not one).
+func armRejectedUnsolved(a *armRecord) int {
+	n := 0
+	for k := range a.rejected {
+		if _, ok := a.solved[k]; !ok {
+			n++
+		}
+	}
+	return n
+}
+
+// addArmClient adds client k to set (made on first use), at most
+// armLedgerMaxClients; "" (no address) is not a client.
+func addArmClient(set map[string]struct{}, k string) map[string]struct{} {
+	if k == "" {
+		return set
+	}
+	if set == nil {
+		set = map[string]struct{}{}
+	}
+	if _, ok := set[k]; !ok && len(set) < armLedgerMaxClients {
+		set[k] = struct{}{}
+	}
+	return set
 }
 
 // markCooled records the first time the scorer read the host cooled while
@@ -702,6 +739,7 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 	}
 	dur := armSince(a.on, now)
 	aud, _ := armAud(a.solverCC) // over the whole arm
+	rejUnsolved := armRejectedUnsolved(a)
 	if e.cfg.ChallengeLog {
 		capped := 0
 		if a.chalCapped {
@@ -711,9 +749,10 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 		if a.audAtHumans != "" {
 			humansAud = a.audAtHumans
 		}
-		logging.LogfCHALLENGES("[challenge][vhost] action=arm_outcome host=%s trigger=%s off_reason=%s dur=%s streak=%d challenged=%d challenged_bot=%d solved=%d solve_share=%s rejects=%d asks=%d clicks=%d would_lift_cooled=%s would_lift_humans=%s humans_aud=%s aud=%s capped=%d",
+		logging.LogfCHALLENGES("[challenge][vhost] action=arm_outcome host=%s trigger=%s off_reason=%s dur=%s streak=%d challenged=%d challenged_bot=%d solved=%d solve_share=%s rejects=%d asks=%d clicks=%d would_lift_cooled=%s would_lift_humans=%s humans_aud=%s aud=%s capped=%d rejected_clients=%d rejected_unsolved=%d asked_clients=%d",
 			a.host, a.trigger, offReason, armMinutes(dur), a.streak, len(a.chal), bots, solved, share,
-			a.rejects, a.asks, a.clicks, armMinutes(a.liftCooled), armMinutes(a.liftHumans), humansAud, aud, capped)
+			a.rejects, a.asks, a.clicks, armMinutes(a.liftCooled), armMinutes(a.liftHumans), humansAud, aud, capped,
+			len(a.rejected), rejUnsolved, len(a.asked))
 	}
 	p := map[string]interface{}{
 		"trigger":        a.trigger,
@@ -727,6 +766,11 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 		"rejects":        a.rejects,
 		"asks":           a.asks,
 		"clicks":         a.clicks,
+		// Clients, not events (a farm retries): rejected, of them never
+		// solved, and asked (2026-12-06; absent on older rows).
+		"rejected_clients":  len(a.rejected),
+		"rejected_unsolved": rejUnsolved,
+		"asked_clients":     len(a.asked),
 	}
 	if a.chalCapped {
 		p["capped"] = true
