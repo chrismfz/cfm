@@ -46,9 +46,10 @@ const (
 )
 
 // anomalyTells reads a vhost_features rendering and returns the badge's
-// tells: two or more, one of them a behaviour tell (a single reading never
-// makes the badge), or just "bots" when the crowd is mostly self-declared
-// bots, or nil. The tells read the browser readings (r.b: the addresses with
+// tells: one behaviour tell and one concentration or audience tell at least
+// (a single reading, or behaviour alone, never makes the badge; noasset
+// counts only next to oneshot or a concentration tell), or just "bots" when
+// the crowd is mostly self-declared bots, or nil. The tells read the browser readings (r.b: the addresses with
 // no bot UA, abuse_shadow_anomaly_browser.go) and need anomalyMinClients
 // browser clients; "bots" reads every address.
 func anomalyTells(r vpReadings) []string {
@@ -96,10 +97,51 @@ func anomalyTells(r vpReadings) []string {
 		b.ccTopN*100 <= anomalyCCSpreadMaxTop*b.geoCCKnown {
 		other = append(other, tellCCSpread)
 	}
-	if len(beh) == 0 || len(beh)+len(other) < 2 {
+	// noasset stands only next to oneshot or a concentration tell: a
+	// returning visitor has the assets cached and fetches none, so a crowd
+	// of regulars reads noasset (anefani.gr, 83 % GR, 2026-12-06) until a
+	// returning reading can tell them from a farm.
+	if !hasConcentration(other) && !anomalyHas(beh, tellOneshot) {
+		beh = withoutTell(beh, tellNoasset)
+	}
+	// One behaviour tell and one concentration or audience tell at least,
+	// as the contra rule asks: two behaviour tells alone read a crowd of
+	// people as a farm (polis-hammam.gr, 2026-12-06 18:20, oneshot+noasset,
+	// people solved 35 %).
+	if len(beh) == 0 || len(other) == 0 {
 		return nil
 	}
 	return append(beh, other...)
+}
+
+func anomalyHas(tells []string, t string) bool {
+	for _, x := range tells {
+		if x == t {
+			return true
+		}
+	}
+	return false
+}
+
+func withoutTell(tells []string, t string) []string {
+	out := tells[:0:0]
+	for _, x := range tells {
+		if x != t {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// hasConcentration reports whether tells hold a concentration tell (one UA,
+// one network, one datacenter ASN), not an audience one.
+func hasConcentration(tells []string) bool {
+	for _, t := range tells {
+		if t == tellUATop || t == tellNetTop || t == tellDCASN {
+			return true
+		}
+	}
+	return false
 }
 
 type anomalyMark struct {

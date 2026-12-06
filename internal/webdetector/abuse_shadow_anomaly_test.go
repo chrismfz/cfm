@@ -34,7 +34,20 @@ func TestAnomalyTells(t *testing.T) {
 		{"cloud farm", func(r *vpReadings) { r.b.noassetPct, r.b.asnTopPct, r.b.dcAllPct = 90, 70, 80 }, []string{tellNoasset, tellDCASN}},
 		{"one tell alone never", func(r *vpReadings) { r.b.oneshotPct = 95 }, nil},
 		{"concentration alone never", func(r *vpReadings) { r.b.uaTopPct, r.b.netTopPct, r.b.asnTopPct, r.b.dcAllPct = 90, 60, 90, 90 }, nil},
-		{"two behaviour tells", func(r *vpReadings) { r.b.oneshotPct, r.refIntPct = 95, 2 }, []string{tellOneshot, tellRefNone}},
+		{"two behaviour tells alone never (polis-hammam.gr, people)", func(r *vpReadings) { r.b.oneshotPct, r.refIntPct = 95, 2 }, nil},
+		{"oneshot+noasset alone never", func(r *vpReadings) { r.b.oneshotPct, r.b.noassetPct = 95, 90 }, nil},
+		{"two behaviour tells with a concentration one", func(r *vpReadings) { r.b.oneshotPct, r.refIntPct, r.b.uaTopPct = 95, 2, 60 },
+			[]string{tellOneshot, tellRefNone, tellUATop}},
+		{"noasset needs oneshot or concentration: audience is not enough (anefani.gr)", func(r *vpReadings) {
+			r.b.noassetPct, r.b.ccN, r.b.ccTopN = 90, 14, 62
+		}, nil},
+		{"noasset next to ref_none still needs oneshot or concentration", func(r *vpReadings) {
+			r.b.noassetPct, r.refIntPct, r.b.ccN, r.b.ccTopN = 90, 2, 14, 62
+		}, []string{tellRefNone, tellCCSpread}},
+		{"noasset with a concentration tell", func(r *vpReadings) { r.b.noassetPct, r.b.netTopPct = 90, 40 }, []string{tellNoasset, tellNetTop}},
+		{"noasset next to oneshot, with audience", func(r *vpReadings) {
+			r.b.noassetPct, r.b.oneshotPct, r.b.ccN, r.b.ccTopN = 90, 95, 14, 62
+		}, []string{tellOneshot, tellNoasset, tellCCSpread}},
 		{"asset gate shut: no asset tells", func(r *vpReadings) { r.b.gateOpen, r.b.oneshotPct, r.b.uaTopPct = false, 95, 80 }, nil},
 		{"gate shut, but ref_none still reads", func(r *vpReadings) { r.b.gateOpen, r.refIntPct, r.b.uaTopPct = false, 5, 80 }, []string{tellRefNone, tellUATop}},
 		{"armafabrics: static share 2 %, the browsing visitors keep the gate open", func(r *vpReadings) {

@@ -361,6 +361,69 @@ recorded here, not fixed, so a later session does not trip on them.
 
 ## 6. Entries
 
+### 2026-12-06 evening — P6 daily read: arm ledger, the badge against the arms, replay readiness (8 nodes, 2026-12-05 19:35 → 12-06 ~20:40 EET)
+
+Read only, a script over each node's `cfm.challenges.log*` and
+`cfm.abuse_shadow.log*`. Complements the 24 h read below (asks, JA4, P3,
+the badge before / after #1934), which is not repeated here.
+
+- **Arms:** 246 closed (`cooled` 240, `engine_rebuilt` 6), plus 60
+  `auto_lost` to restarts (qualityweb 22, titan 14, orion 9; 5–6 restarts a
+  node from the day's deploys). Triggers: `uniqip_on` 122, `uniqip_max` 94,
+  `score_on` 30.
+- **Solve share** (browser clients): ≤ 5 % 160 arms, 6–29 % 40, ≥ 30 % 8,
+  under 30 challenged 38.
+- **Humans:** 12 `would_lift reason=humans`, every one with `aud_ok`
+  (GR 67–100 %): polis-hammam ×3, anastasiadi, ligaapola, mirego, vol2,
+  e-vafeiadis. No humans read without `aud_ok`, so no solving farm passed
+  for people today. `backoff=skip_humans`: none (no humans-arm re-armed in
+  its window).
+- **`contra` at the arm:** 65 of 313 `auto_on_ctx`. Its arms solved 0–9 %,
+  two at 23 % and 28 % (vol2.gr, a people arm with `contra=oneshot+net_top`).
+- **The badge at the arm against the outcome** (arms with 30+ challenged):
+
+  | Badge at the arm | Arms | Median solve share | ≤ 5 % | ≥ 30 % |
+  |---|---|---|---|---|
+  | anomaly | 78 | 2 % | 62 | 1 |
+  | none (`-`) | 95 | 1 % | 70 | 6 |
+  | bots | 26 | 1 % | 23 | 0 |
+
+  - Precise, low recall: 1 of 78 badged arms was people; it caught 62 of the
+    160 farm-like arms (39 %).
+  - **The one false positive:** polis-hammam.gr at 18:20, after #1934 and
+    #1936: `anomaly=oneshot+noasset`, people solved it (35 %, `aud`
+    GR:76/49). Two behaviour tells and nothing else.
+  - **`noasset` on Greek crowds:** anefani.gr (never armed) carried
+    `noasset+ua_top` on 21 of 123 lines with a GR:83 % crowd and no bot UA;
+    vol2.gr 7 lines `noasset+…`. A returning visitor with cached assets
+    fetches none: the tell's known blind spot.
+- **Badged, never armed:** 50 vhosts, 148 lines, mostly 1–9 lines each.
+  Farm-like candidates: www.inharmony.gr (SG 69 %, AS45102 47 %),
+  queerdoc.com (US 70 %, `b_oneshot` 97 %), www.margaritari.gr (US 71 %,
+  `ua_top` 78), blancdeblanc.gr, armos.com.gr. None held long enough to
+  matter: the badge mostly sees the crowds the count also arms.
+- **The arm's clients (#1936, 38 closed arms with the counts):** people's
+  arms had few rejected-never-solved and some asks next to many solvers
+  (polis-hammam 0 rejn and 14 asked against 48 solved; mirego 8 / 0
+  against 278). Farms had many rejected-never-solved or many asked
+  against almost no solvers (karol 262 rejn / 9 solved; tzampalampa 66 /
+  6; charakidas-store 1 287 asked / 6; vitolighting 51 asked / 4). Rejects
+  alone miss the farms the ask catches: read `rejn + askc` against
+  `solved`.
+- **`vhost_features`:** 40 087 lines, every hour of 24 on 8 nodes, 978
+  vhosts, 474 lines with `arm_*` (since 16:53). For the replay the bar is
+  the labels, not the lines: 8 people arms in the window against 160 farm-
+  like ones. A week gives ~50 people arms.
+- **Proposed (for the operator):**
+  - the badge needs a concentration or audience tell, never two behaviour
+    tells alone (the polis-hammam false positive; `contra` already
+    requires one of each);
+  - `noasset` stays a tell only next to `oneshot` or a concentration tell
+    until `returning` can tell a cached visitor from a farm;
+  - an `arm_*` reading for the badge while armed: `(rejn + askc)` against
+    `solved`, from these arms' numbers;
+  - the replay on 2026-12-12 (a week of lines and ~50 people arms).
+
 ### 2026-12-06 — 24 h read: the ask, JA4, P3, the badge before / after #1934, `arm_*`, own share (8 nodes, 2026-12-05 19:35 → 12-06 ~19:40 EET)
 
 - **Window and builds:** 2026-12-05 19:35 (the JA4 release) to 2026-12-06 ~19:40 EET.
