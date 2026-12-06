@@ -136,8 +136,9 @@ per-ability tokens.
 
 ## 6. Control plane & operator housekeeping
 
-- **Roll `ADMIN_TOKEN_IP_BINDING = enforce` per node** — [next, operator].
-  Shipped default `off`; rollout + caveats: `docs/security/control-plane.md` §4.
+- **`ADMIN_TOKEN_IP_BINDING = enforce`** — [done 2026-12-06]. All 13 fleet
+  nodes run `enforce`, and it is the default (an unset key = `enforce`);
+  caveats: `docs/security/control-plane.md` §4.
 - **Scoped embed cookie key off `AUTH_TOKEN`** — [next]. The scoped
   `cfm-embed-scope` cookie is still HMAC'd with an HKDF of `AUTH_TOKEN`
   (`embed_bootstrap.go`), so a cfm-web database leak can forge a scoped viewer

@@ -295,8 +295,10 @@ edge health checks ([`docs/edge-health.md`](docs/edge-health.md)), and the
 ## 6. API, web UI and MCP
 
 - **API**: `/api/v1/*` on `127.0.0.1:6060` (plaintext, loopback) and `:6061`
-  (TLS), the same handlers the CLI and cfm-admin use. Bearer `AUTH_TOKEN` for
-  admin; scoped viewer tokens for cPanel users. Recipes:
+  (TLS), the same handlers the CLI and cfm-admin use. Admin bearers: the
+  generated `LOCAL_TOKEN` (`/var/lib/cfm/secrets/local_token`, this host only,
+  what the CLI sends) and `AUTH_TOKEN` (cfm-web's; optional on a node outside
+  the fleet); scoped viewer tokens for cPanel users. Recipes:
   [`docs/webui-api-curl-recipes.md`](docs/webui-api-curl-recipes.md); which
   endpoint a scoped token may call: [`docs/endpoint_scope_inventory.md`](docs/endpoint_scope_inventory.md).
 - **cfm-admin**: `/cfm-admin/` through the edge or `:6061`. The cPanel / WHM

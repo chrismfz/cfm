@@ -140,7 +140,8 @@ func TestMCPArmToken(t *testing.T) {
 		wantTok     string
 	}{
 		{"off kill-switch wins", cfgpkg.APIConfig{AuthToken: "admintok", MCPToken: strong, MCPEnabled: boolPtr(false)}, panicLoader, false, false, ""},
-		{"no auth token", cfgpkg.APIConfig{MCPToken: strong}, panicLoader, false, false, ""},
+		{"no admin token at all", cfgpkg.APIConfig{MCPToken: strong}, panicLoader, false, false, ""},
+		{"local token only (no fleet) arms", cfgpkg.APIConfig{LocalToken: "localtok"}, okLoader, true, true, gen},
 		{"explicit strong token, default on", cfgpkg.APIConfig{AuthToken: "admintok", MCPToken: strong}, panicLoader, true, false, strong},
 		{"explicit on, autogen", cfgpkg.APIConfig{AuthToken: "admintok", MCPEnabled: boolPtr(true)}, okLoader, true, true, gen},
 		{"default on, no mcp token, autogen", cfgpkg.APIConfig{AuthToken: "admintok"}, okLoader, true, true, gen},

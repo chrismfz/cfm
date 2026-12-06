@@ -86,8 +86,9 @@ var mcpTokenStatePath = "/var/lib/cfm/mcp_token"
 // token:
 //
 //   - MCP=off (explicit) always wins → not armed (per-node kill switch).
-//   - AUTH_TOKEN is required (the in-process read dispatch authenticates as
-//     admin); without it there is nothing to dispatch → not armed.
+//   - An admin token is required (the in-process read dispatch authenticates
+//     as admin): LOCAL_TOKEN, which Start creates, or AUTH_TOKEN; with neither
+//     there is nothing to dispatch → not armed.
 //   - If no MCP_TOKEN is configured, auto-generate+persist a DISTINCT one via
 //     loadOrCreate, so /mcp arms fleet-wide without hand-editing every node's
 //     cfm.conf. Distinct-from-AUTH_TOKEN preserves "an MCP leak is not an admin
@@ -102,8 +103,8 @@ func mcpArmToken(cfg *cfgpkg.Config, loadOrCreate func() (string, error)) (tok s
 	if cfg.API.MCPEnabled != nil && !*cfg.API.MCPEnabled {
 		return "", false, false, "disabled by config (MCP=off)"
 	}
-	if strings.TrimSpace(cfg.API.AuthToken) == "" {
-		return "", false, false, "AUTH_TOKEN not set"
+	if strings.TrimSpace(cfg.API.AuthToken) == "" && strings.TrimSpace(cfg.API.LocalToken) == "" {
+		return "", false, false, "no admin token (AUTH_TOKEN / LOCAL_TOKEN) for the in-process dispatch"
 	}
 	mcpTok := strings.TrimSpace(cfg.API.MCPToken)
 	if mcpTok == "" {
@@ -163,8 +164,16 @@ func loadOrCreateMCPToken(path string) (string, error) {
 // trusted fleet gateways may still present the admin token directly at /mcp.
 func registerMCPServer(m *http.ServeMux, cfg *cfgpkg.Config, store *TokenStore, adminIP adminIPPolicy) {
 	adminTok := strings.TrimSpace(cfg.API.AuthToken)
+	// The in-process reads authenticate with the local token when there is
+	// one (always, on a node whose API server started: Start creates it), so
+	// a node outside the fleet arms MCP too; AUTH_TOKEN otherwise. Only
+	// AUTH_TOKEN is accepted as a static bearer at /mcp (the fleet gateway).
+	dispatchTok := strings.TrimSpace(cfg.API.LocalToken)
+	if dispatchTok == "" {
+		dispatchTok = adminTok
+	}
 
-	// Default-ON arming: with AUTH_TOKEN present and no explicit MCP=off, the
+	// Default-ON arming: with an admin token (LOCAL_TOKEN or AUTH_TOKEN) and no explicit MCP=off, the
 	// server arms, auto-generating a distinct MCP_TOKEN if none is configured
 	// (see mcpArmToken). This is what lets the fleet gateway reach every node's
 	// /mcp without hand-editing MCP_TOKEN into ~20 cfm.conf files.
@@ -175,18 +184,18 @@ func registerMCPServer(m *http.ServeMux, cfg *cfgpkg.Config, store *TokenStore, 
 		logging.LogfAPI("[apiserver] mcp: MCP server disabled (%s)", reason)
 		return
 	}
-	if mcpTok == adminTok {
+	if mcpTok == adminTok || mcpTok == dispatchTok {
 		// Not fatal, but it defeats the point of a separate credential: an MCP
 		// token leak would then equal an admin/API token leak. (Auto-generated
 		// tokens are always distinct; this only trips on a hand-set MCP_TOKEN.)
-		logging.LogfAPI("[apiserver] mcp: WARNING MCP_TOKEN equals AUTH_TOKEN — use a distinct MCP_TOKEN so an MCP leak is not an admin-token leak")
+		logging.LogfAPI("[apiserver] mcp: WARNING MCP_TOKEN equals an admin token (AUTH_TOKEN / LOCAL_TOKEN) — use a distinct MCP_TOKEN so an MCP leak is not an admin-token leak")
 	}
 
 	// dispatchHandler authenticates in-process reads as admin without exposing the
 	// admin token to the network. Built once; m is fully populated by call time.
 	// It deliberately wraps ONLY TokenMiddleware (not CSRF/MFA/session): these are
 	// GET reads, CSRF guards mutations, and MFA rollout is session-oriented.
-	dispatchHandler := TokenMiddleware(adminTok, store)(m)
+	dispatchHandler := TokenMiddleware(dispatchTok, store)(m)
 
 	dispatch := func(ctx context.Context, path string, query url.Values) (int, []byte, error) {
 		target := path
@@ -197,7 +206,7 @@ func registerMCPServer(m *http.ServeMux, cfg *cfgpkg.Config, store *TokenStore, 
 		if err != nil {
 			return 0, nil, err
 		}
-		req.Header.Set("Authorization", "Bearer "+adminTok)
+		req.Header.Set("Authorization", "Bearer "+dispatchTok)
 		req = req.WithContext(suppressAuthAudit(req.Context()))
 		req.RemoteAddr = "127.0.0.1:0" // loopback: satisfies trusted-proxy checks
 		rec := &mcpRecorder{status: http.StatusOK, hdr: http.Header{}}
@@ -206,8 +215,10 @@ func registerMCPServer(m *http.ServeMux, cfg *cfgpkg.Config, store *TokenStore, 
 		// Defense-in-depth: the admin token is only ever an in-process request
 		// header, but if any read handler were to echo the inbound Authorization
 		// value into its body, scrub it so it can never surface in a tool result.
-		if bytes.Contains(body, []byte(adminTok)) {
-			body = bytes.ReplaceAll(body, []byte(adminTok), []byte("[redacted]"))
+		for _, secret := range []string{dispatchTok, adminTok} {
+			if secret != "" && bytes.Contains(body, []byte(secret)) {
+				body = bytes.ReplaceAll(body, []byte(secret), []byte("[redacted]"))
+			}
 		}
 		return rec.status, body, nil
 	}

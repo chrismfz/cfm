@@ -64,6 +64,11 @@ const (
 	ChallengeToken    = "CHALLENGE_TOKEN"         // detectors.conf [webdetector]
 	BridgeToken       = "OPENRESTY_TOKEN"         // detectors.conf [webdetector]
 	SSLCollectorToken = "SSLCOLLECTOR_SOCK_TOKEN" // cfm.conf
+	// LocalToken is the node's local admin API key (the CLI, the in-process
+	// MCP dispatch): generated on the API server's first start, accepted only
+	// from this host. It has no config line (legacy is always ""), so a node
+	// needs no AUTH_TOKEN to run the API server, the CLI or /cfm-admin.
+	LocalToken = "LOCAL_TOKEN"
 )
 
 // Sources Resolve reports.
