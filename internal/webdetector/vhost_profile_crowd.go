@@ -24,7 +24,8 @@ type VhostProfileCrowd struct {
 	WindowSec float64 `json:"window_sec"`
 	// Measured: the host had requests in the short window.
 	Measured bool `json:"measured"`
-	// Tells: anomalyTells now (two or more, one a behaviour tell; "bots"
+	// Tells: anomalyTells now (a behaviour tell with a concentration or
+	// audience one; "bots"
 	// alone for a crowd of self-declared bots); empty when none.
 	Tells []string `json:"tells"`
 

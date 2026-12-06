@@ -502,8 +502,15 @@ own path ("operator-armed"); nothing here acts by itself.
   the features that drove it. The tells keep their names, so the screens
   do not change.
 
-**When it shows:** two tells or more, one of them a behaviour tell (the
-`contra` rule's doctrine, wider): a single reading never makes the badge.
+**When it shows:** a behaviour tell together with a concentration or
+audience tell (since 2026-12-06; the `contra` rule's doctrine, wider: it
+takes audience too). A single reading never makes the badge, nor behaviour
+tells alone: `oneshot+noasset` read a crowd of people as a farm
+(polis-hammam.gr, 2026-12-06 18:20, people solved 35 %, `aud` GR:76/49).
+`noasset` counts only next to `oneshot` or a concentration tell: a returning
+visitor has the assets cached and fetches none, so a crowd of regulars reads
+`noasset` (anefani.gr, 83 % GR, no bot UA, 21 lines on 2026-12-06), until a
+`returning` reading can tell them from a farm.
 A crowd of self-declared bots reads `bots` instead: since 2026-12-05 that is
 no pill in the tables (cfm-admin WebTop / Suspicious, `cfm webtop`), only a
 fact on the vhost page's card and in the logs (`anomaly=bots`). Self-declared
@@ -579,7 +586,7 @@ lines before the fix's deploy with that in mind.
 
 **For the replay:** `anomaly=` on `vhost_features`, on the ledger's
 `auto_on_ctx` / `on_ctx` and `vh_anom=` change meaning on 2026-12-06 (the
-browser readings, the asset gate, the 20-client floor). Read the arms and
+browser readings, the asset gate, the 20-client floor; later that day, behaviour tells alone no longer make the badge, and `noasset` stands only next to `oneshot` or a concentration tell). Read the arms and
 lines before and after as two series.
 
 **Where it shows (one source, every surface):**

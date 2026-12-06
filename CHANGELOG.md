@@ -30,6 +30,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   challenge flow can hold its score up; this measures how much before
   anything changes (`docs/vhost-auto-arm.md` §4). Nothing reads it.
 
+### Changed
+- **The anomaly badge needs a concentration or audience tell** (shadow,
+  admin only). Behaviour tells alone (`oneshot+noasset`) read a crowd of
+  people as a farm (polis-hammam.gr, people solved 35 %), and `noasset` now
+  counts only next to `oneshot` or a concentration tell: returning visitors
+  have the assets cached and fetch none (anefani.gr, a Greek crowd). From
+  the 2026-12-06 read: of 78 arms the badge marked, 1 was people, and that
+  one is the case this closes.
+
 ## 2026.12.06
 
 ### Added
