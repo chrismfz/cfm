@@ -29,6 +29,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   still counts them as the site's traffic, so an armed vhost's own
   challenge flow can hold its score up; this measures how much before
   anything changes (`docs/vhost-auto-arm.md` §4). Nothing reads it.
+### Fixed
+- **`edge_error_tail`, `ip_forensics` and the other edge log readers pick the
+  active edge's log.** On a node whose cPanel ea-nginx origin writes
+  `/var/log/nginx/`, the default log was the most recently written one, so it
+  switched between cfm-edge's and the origin's from one call to the next
+  (earth, 2026-12-06: a Lua-error check read ea-nginx's log). The active
+  engine's own logs now come first; with no engine detected the order is
+  by last write, as before. `source=` still picks any listed log.
+
 
 ## 2026.12.06
 

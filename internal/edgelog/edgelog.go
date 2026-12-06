@@ -24,8 +24,10 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"cfm/internal/edgeengine"
@@ -33,17 +35,18 @@ import (
 )
 
 // accessLogCandidates are the known CFM edge access logs. The one selected by
-// default is the most-recently-modified of those that exist (see availableFrom
-// — it tracks the ACTIVE edge, not this list order); this static order is only
-// the tiebreak when mtimes are equal. A caller may name any one from this set.
+// default is the active engine's, else the most-recently-modified of those that
+// exist (see availableFrom); this static order is only the tiebreak when
+// mtimes are equal. A caller may name any one from this set.
 var accessLogCandidates = append(append(
 	edgeengine.LogFileCandidates("access.log"),
 	edgeengine.LogFileCandidates("access.cfm.log")...),
 	"/var/log/nginx/access.log",
 )
 
-// errorLogCandidates are the known CFM edge ERROR logs. Same most-recently-
-// modified default-selection + allow-list discipline as the access candidates
+// errorLogCandidates are the known CFM edge ERROR logs. Same active-engine-
+// then-most-recently-modified default selection + allow-list discipline as the
+// access candidates
 // (this static order is only the equal-mtime tiebreak). This is where the edge
 // Lua writes ngx.log(): panel
 // decision logonly verdicts ([cfm_panel_decision] logonly=would_enforce …),
@@ -99,35 +102,80 @@ type Opts struct {
 	MaxFiles       int    // cap rotated siblings scanned (0 → DefaultRotatedFiles)
 }
 
-// availableFrom returns the candidates that currently exist as regular files,
-// most-recently-modified FIRST.
+// availableFrom returns the candidates that currently exist as regular files:
+// the ACTIVE edge engine's logs first, then the rest, each group
+// most-recently-modified first.
 //
-// The ordering is load-bearing, not cosmetic: a node fronts its traffic with
-// exactly one engine (Angie OR OpenResty), but the OTHER engine's log file
-// often still exists as a stale/empty leftover from a disabled install. A
-// static "OpenResty-first" order would then default-select that wrong-engine
-// empty log (observed live: edge_error_tail read an empty
-// /usr/local/openresty/nginx/logs/error.log on an Angie node). mtime tracks the
-// ACTIVE edge — it is the one actually being written — so most-recent-first
-// makes the default (avail[0]) the live log. Stable sort keeps the original
+// The mtime order is load-bearing: a node fronts its traffic with exactly one
+// engine, but the OTHER engine's log file often still exists as a stale/empty
+// leftover from a disabled install. A static "OpenResty-first" order would
+// then default-select that wrong-engine empty log (observed live:
+// edge_error_tail read an empty /usr/local/openresty/nginx/logs/error.log on an
+// Angie node). mtime alone is not enough either: /var/log/nginx/ is ALSO the
+// log dir of a cPanel ea-nginx origin, which writes as often as the edge, so on
+// earth (2026-12-06) the default flipped between cfm-edge's error log and
+// ea-nginx's from one call to the next. So when the active engine is known
+// (activeLogDir), its own logs come first; when it is not (no systemctl, no
+// edge running), the order is mtime alone, as before. Stable sort keeps the
 // candidate order as the tiebreak when mtimes are equal.
 func availableFrom(candidates []string) []string {
 	type ent struct {
-		path string
-		mod  time.Time
+		path   string
+		mod    time.Time
+		active bool
 	}
+	dir := activeLogDir()
 	ents := make([]ent, 0, len(candidates))
 	for _, p := range candidates {
 		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
-			ents = append(ents, ent{path: p, mod: fi.ModTime()})
+			ents = append(ents, ent{path: p, mod: fi.ModTime(), active: dir != "" && filepath.Dir(p) == dir})
 		}
 	}
-	sort.SliceStable(ents, func(i, j int) bool { return ents[i].mod.After(ents[j].mod) })
+	sort.SliceStable(ents, func(i, j int) bool {
+		if ents[i].active != ents[j].active {
+			return ents[i].active
+		}
+		return ents[i].mod.After(ents[j].mod)
+	})
 	out := make([]string, len(ents))
 	for i, e := range ents {
 		out[i] = e.path
 	}
 	return out
+}
+
+// activeLogDir is the active edge engine's log directory ("" when none is
+// known). A seam: tests replace it. The real one asks systemd (edgeengine.Detect)
+// and keeps the answer for activeEngineTTL, since a handler lists the logs
+// more than once per call.
+var activeLogDir = cachedActiveLogDir
+
+const activeEngineTTL = 30 * time.Second
+
+var activeEngineCache struct {
+	sync.Mutex
+	dir string
+	at  time.Time
+}
+
+func cachedActiveLogDir() string {
+	c := &activeEngineCache
+	c.Lock()
+	defer c.Unlock()
+	if !c.at.IsZero() && time.Since(c.at) < activeEngineTTL {
+		return c.dir
+	}
+	dir := ""
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	name, _, ok := edgeengine.Detect(ctx)
+	cancel()
+	if ok && name != "" {
+		if p, found := edgeengine.Lookup(name); found {
+			dir = p.LogDir
+		}
+	}
+	c.dir, c.at = dir, time.Now()
+	return dir
 }
 
 // resolveFrom picks the log to scan from candidates: if want is non-empty it
