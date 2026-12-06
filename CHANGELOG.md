@@ -20,7 +20,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **The open arm so far on `vhost_features`** (log only): while a vhost is
+  under the automatic challenge, its 5-minute line carries the arm's
+  counters to that moment: `arm_on arm_min arm_ch arm_bot arm_sol arm_rej
+  arm_rejc arm_ask arm_askc arm_clk arm_aud` (challenged clients, of them
+  bot UA, browser solvers, v2 rejects and the clients rejected, confirm asks
+  and the clients asked, clicks, the solvers' top country). The client
+  counts are what to read: a farm retries, so its reject events overstate
+  it.
+  An armed vhost's own readings go thin (the challenge holds its crowd
+  back), while the challenge's outcome is the strong reading
+  (www.ekalogeropoulos.gr on 2026-12-06: 273 solved, 42 554 rejects); the
+  ledger wrote it only when the arm closed. Nothing decides on it yet.
 
 ## 2026.12.06
 

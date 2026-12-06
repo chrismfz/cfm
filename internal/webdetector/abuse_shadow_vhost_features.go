@@ -108,7 +108,7 @@ func (e *Engine) emitAbuseShadowVhostFeatures(now time.Time) {
 		fields, r := e.vhostProfileShortRender(e.vhostProfileShort(row.Host), "-")
 		tells := anomalyTells(r)
 		anomalyMarks.set(row.Host, tells, now) // the anomaly badge (abuse_shadow_anomaly.go)
-		vhostFeaturesLog(e.vhostFeaturesHead(row, now) + fields + vhostFeaturesTail(r) + browserFields(r) + " anomaly=" + anomalyField(tells))
+		vhostFeaturesLog(e.vhostFeaturesHead(row, now) + fields + vhostFeaturesTail(r) + browserFields(r) + vhostArms.soFarField(row.Host, now) + " anomaly=" + anomalyField(tells))
 	}
 }
 

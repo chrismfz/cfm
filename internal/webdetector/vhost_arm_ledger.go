@@ -97,6 +97,11 @@ type armRecord struct {
 	rejects                int
 	asks                   int
 	clicks                 int
+	// rejected / asked: the clients (firewall.CountKey) with a v2 reject /
+	// a confirm ask, at most armLedgerMaxClients each: a farm retries, so
+	// the events overstate it (the challenge session, 2026-12-06), and the
+	// clients are what the open-arm reading reports (vhost_arm_sofar.go).
+	rejected, asked map[string]struct{}
 
 	liftCooled time.Duration // since on; 0 = never read cooled in the holddown
 	liftHumans time.Duration // since on; 0 = never
@@ -337,10 +342,10 @@ func (l *armLedger) noteVerifyCC(host, ip string, kind int, cc string) {
 		return
 	}
 	k := ""
-	if kind == armVerifySolved {
-		if ip == "" {
-			return
-		}
+	if kind == armVerifySolved && ip == "" {
+		return
+	}
+	if ip != "" && kind != armVerifyClick {
 		k = firewall.CountKey(ip) // outside the lock, as in noteChallenged
 	}
 	l.mu.Lock()
@@ -365,11 +370,28 @@ func (l *armLedger) noteVerifyCC(host, ip string, kind int, cc string) {
 		}
 	case armVerifyReject:
 		a.rejects++
+		a.rejected = addArmClient(a.rejected, k)
 	case armVerifyAsk:
 		a.asks++
+		a.asked = addArmClient(a.asked, k)
 	case armVerifyClick:
 		a.clicks++
 	}
+}
+
+// addArmClient adds client k to set (made on first use), at most
+// armLedgerMaxClients; "" (no address) is not a client.
+func addArmClient(set map[string]struct{}, k string) map[string]struct{} {
+	if k == "" {
+		return set
+	}
+	if set == nil {
+		set = map[string]struct{}{}
+	}
+	if _, ok := set[k]; !ok && len(set) < armLedgerMaxClients {
+		set[k] = struct{}{}
+	}
+	return set
 }
 
 // markCooled records the first time the scorer read the host cooled while

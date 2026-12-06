@@ -423,6 +423,29 @@ alone).
      the badge's tells read (§8.5), and `b_gate=<assets>/<browsing>/<1|0>`,
      the asset gate: browser clients with 2+ pages, how many of them loaded
      3+ of the vhost's own assets, and whether the asset tells can be read;
+   - `arm_on arm_min arm_ch arm_bot arm_sol arm_rej arm_rejc arm_ask
+     arm_askc arm_clk arm_aud` (since 2026-12-06, `vhost_arm_sofar.go`): the
+     open arm so far, the arm ledger's counters read at the run instead of
+     only at `arm_outcome` (same meaning: challenged clients, of them bot UA,
+     browser solvers; rejects, asks and clicks are events; `aud` of the
+     solvers), plus the clients rejected (`arm_rejc`) and asked
+     (`arm_askc`). Read the clients, not the events: a farm retries (the
+     42 554 rejects on www.ekalogeropoulos.gr were mostly one farm
+     retrying), and a bot in a retry loop on a site of people would read
+     as a farm. Read rejects and asks together: an ask turns what would be a
+     reject into the Continue step, so a `would_ask` member going live, or a
+     change to the `all` grain or a rescue / the fallback, moves rejects
+     with no change in the crowd (the challenge session tells us when;
+     note the date here). On 11 days of the fleet (2026-11-25 to 12-05) no
+     GR/CY client with real input was rejected.
+     `arm_on` names the arm's host (a `www.` host with no arm of its own
+     books to its apex's, so an apex arm can show on both lines, a `www.`
+     arm only on its own); every field `-` with no open arm in the ledger.
+     The ledger holds this process's automatic arms only: after a daemon
+     restart a vhost still armed reads `chal=auto arm_on=-`, as does a
+     manual or attack arm. An armed vhost's own readings go thin (the
+     challenge holds its crowd back, the asset gate flickers), while the
+     challenge's outcome is the strong reading; nothing decides on it yet;
    - `anomaly=<tells|->` (since the badge, §8.5): the V0 badge's tells.
 
    Not in the first line, each its own change: `returning` (it needs a
