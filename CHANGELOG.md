@@ -20,6 +20,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Changed
+- **WAF rule 10036 (Sneeit Framework callback RCE) blocks.** A Sneeit ajax
+  request whose `callback` names a dangerous PHP/WordPress function now gets
+  a 403 at the edge; generic hook callbacks (`_HOOK`) stay logonly. The
+  mega-menu leg now carries its CVE, CVE-2026-106125
+  (`WAF_CVE:CVE_2026_106125:SNEEIT:MEGA_MENU`, Wordfence, <= 8.7); the
+  pagination leg stays CVE-2025-6389. In its three days logonly the rule
+  recorded 469 hits on 7 nodes, all one-per-vhost sweeps from AWS and
+  Tencent. Every hit also logs the callable it named
+  (`[cfm_waf] evidence rule=10036`), since the body is logged nowhere else.
+  Block tier also denies it on the panel ports. The nft ban is held
+  (`RULE_10036 = 0` in `[waf_security]`; `RULE_10036 = 1` arms it).
+
 ### Added
 - **`own=` on the automatic vhost challenge's lines** (shadow): a
   `suspicious_vhost` `auto_on`, `auto_off` / `would_lift reason=cooled` and

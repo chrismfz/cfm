@@ -84,7 +84,7 @@ get the reason format right.
   (`wafSecurityRuleOverrides`), which reaches configs that predate the rule;
   an operator's `RULE_<id>` in `detectors.conf` still wins. Mention the hold
   in the `[waf_security]` comment block of `configs/detectors.conf`. Held
-  today: **10020, 10022, 10026, 10028, 10031, 10032, 10033, 10034, 10037**.
+  today: **10020, 10022, 10026, 10028, 10031, 10032, 10033, 10034, 10036, 10037**.
 - **A held block rule runs late in `check()`.** The first block hit owns the
   headline `record()` and `goto done` ends evaluation, so a held rule placed
   early would take the ban from an armed rule on the same request. Held CVE
@@ -113,7 +113,7 @@ enforced or not). That is why 10021, 10024, 10027 and 10030 run first in
 ## 2. Rules in code
 
 Every rule below ships at edge default **`block`** (Lua `CFG` and Go
-`DefaultMode` agree), except the logonly 10035, 10036 and 10038 (and the tags 10032 / 10033 / 10037 / 10039 force to logonly, named in their rows). "Armed" = the `WAF_CVE` default applies (6 h nft ban +
+`DefaultMode` agree), except the logonly 10035 and 10038 (and the tags 10032 / 10033 / 10036 (`_HOOK`) / 10037 / 10039 force to logonly, named in their rows). "Armed" = the `WAF_CVE` default applies (6 h nft ban +
 `WAF/CVE-…` alert); "held" = `HoldAutoblock` (403 only).
 
 | Id | `CFG` name | CVE(s) in the reason | Product | Keyed on | Autoblock |
@@ -475,31 +475,43 @@ tested in the `php_upload_progress` files, 10029 in
   Drupalgeddon2's public payload. A first draft (a plain find) blocked 11
   legitimate requests in an FP review; they are negative tests now. Armed:
   the fleet's EOL Drupal sites cannot take the core patch.
-- **10036 Sneeit Framework callback RCE** (CVE-2025-6389, Sneeit Framework
-  <= 8.3, bundled with ThemeForest themes, not on wordpress.org). Sources:
-  the CVE record (`sneeit_articles_pagination_callback()` passes user input
-  to `call_user_func()`) and the fleet's own captures (mars, 2026-11/12: the
-  callable in `callback`, its argument in `args`, on admin-ajax.php; a GET
-  with `action=sneeit_compact_menu_mega_content&callback=wp_update_user`).
-  Imunify360 blocked ~400 such requests on 6 nodes in the 2026-12 census
-  (its rule message gives the mega-menu leg another id, CVE-2026-106125,
-  "before 8.8"; no primary source, so a `MEGA_MENU` reason carries no CVE
-  id and alerts as plain `WAF/CVE`); no CFM WAF rule recorded them as
-  Sneeit (the census read `cfm.waf.log` only, not challenges or edge bans). Keyed on
+- **10036 Sneeit Framework callback RCE** (bundled with ThemeForest themes,
+  not on wordpress.org). Two CVEs, one shape: CVE-2025-6389
+  (`sneeit_articles_pagination_callback()`, <= 8.3, tag `PAGINATION`) and
+  CVE-2026-106125 (`sneeit_compact_menu_mega_content_callback()`, <= 8.7,
+  Wordfence CNA, published 2026-11-27, tag `MEGA_MENU`): a `wp_ajax_nopriv_`
+  handler passes the request's `callback` to `call_user_func()` after a
+  `function_exists()` check, with an argument from `args`. Sources: the two
+  CVE records and the fleet's own captures (mars, 2026-11/12: the callable
+  in `callback`, its argument in `args`, on admin-ajax.php; a GET with
+  `action=sneeit_compact_menu_mega_content&callback=wp_update_user`).
+  Imunify360 blocked ~400 such requests on 6 nodes in the 2026-12 census;
+  no CFM WAF rule recorded them as Sneeit before this one. Keyed on
   the fields (query, urlencoded, multipart; every value), not the path: one
   of the two actions AND a `callback` in a dangerous-function list (command
   and code execution, callback runners, file writes, user / option writes),
   case-folded and with one leading `\` dropped, as PHP resolves it.
-  The check runs ahead of the held late group, so a held decoy in the same
-  request cannot take a block promotion's ban away. Generic hook / render /
+  Generic hook / render /
   dump callbacks a theme might pass itself (`do_shortcode`, `apply_filters`,
   `do_action`, `get_option`, `print_r`, `var_dump`, `file`, …) report as
   `<TAG>_HOOK`, held at logonly in code whatever the rule's mode. Residuals: a callable
   outside the list (it lists the review's bypass finds too: `error_log`,
   `insert_with_markers`, `map_deep`, `update_user_option`, …), a
   `Class::method` string or an array callable, and a `callback` past a body
-  cut at `waf_body_max_len` (as for every field-keyed rule). Logonly burn-in: promote after a fleet read shows the
-  theme's own callbacks never match (a block promotion arms the 6 h ban).
+  cut at `waf_body_max_len` (as for every field-keyed rule), and a chunked
+  or large body (or a renamed ajax path off the read list) that cfm.lua
+  reads in the burn-in pass, where 10036 is not enforced. Every hit, `_HOOK`
+  included, writes the callable as resolved (`[cfm_waf] evidence rule=10036
+  … value="callback=<name>"`, edge error log, one line per IP a minute):
+  the body is logged nowhere else. Logonly 2026-12-03..06: 469 `MEGA_MENU`
+  hits on 7 nodes, one per vhost (221 hits on 221 vhosts on earth), from AWS
+  and Tencent sweeps with one UA, 4 `_HOOK`, one `PAGINATION_HOOK`. Block
+  since 2026-12-06 with the ban held per rule (`HoldAutoblock`,
+  `RULE_10036 = 0`): the operator's decision for these promotions is an edge
+  deny, not a 6 h nft ban. Held, it runs in the late group of
+  `cfm_waf.lua`, after every armed block rule. Block tier also denies it on
+  the panel ports, where cPanel's own requests never carry the Sneeit
+  actions.
 - **10037 Joomla! API access-check bypass** (CVE-2023-23752, core
   4.0.0–4.2.7, fixed 4.2.8; CISA KEV): unauthenticated reads of
   `configuration.php` (DB password) through

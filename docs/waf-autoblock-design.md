@@ -185,7 +185,7 @@ The registry today:
 | `BACKDOOR` | 438, 440 | `RULE_440` | 1 |
 | `PHP_WRAPPER` | 305 | — | 1 |
 | `AUTH_BURST` | 510, 511, 512 | `RULE_511` | 1 |
-| `CVE` | every 10xxx rule (10001-10040; 10035, 10036 and 10038 logonly, and 10037's `SEF` and 10039's `SESSION_OBJECT` / `SESSION_CONFIG`, so they feed no ban, as do 10032's OVERSIZE and 10033's GARBLED_STOP_SMALL / NO_BOUNDARY) | `RULE_10020`, `RULE_10022`, `RULE_10026`, `RULE_10028`, `RULE_10031`, `RULE_10032`, `RULE_10033`, `RULE_10034`, `RULE_10037`, `RULE_10040` | 1 |
+| `CVE` | every 10xxx rule (10001-10040; 10035 and 10038 logonly, and 10036's `_HOOK`, 10037's `SEF` and 10039's `SESSION_OBJECT` / `SESSION_CONFIG`, so they feed no ban, as do 10032's OVERSIZE and 10033's GARBLED_STOP_SMALL / NO_BOUNDARY) | `RULE_10020`, `RULE_10022`, `RULE_10026`, `RULE_10028`, `RULE_10031`, `RULE_10032`, `RULE_10033`, `RULE_10034`, `RULE_10036`, `RULE_10037`, `RULE_10040` | 1 |
 | `JS_PROTO` | 303 | `RULE_303` | 1 |
 | `XXE` | 307 | `RULE_307` | 1 |
 | `PHP_WEBSHELL_BODY` | 416, 417 | `RULE_416`, `RULE_417` | 1 |
@@ -316,10 +316,10 @@ small Lua-side set mirroring `heldAutoblockFamilies`), so armed families
 still short-circuit as today. Held RULES (below) do not trigger this: they
 are placed in the late group like traversal.
 
-The late group, in evaluation order: the TranslatePress / Joomla API / PHP
-multipart / WP Rocket / php-src / Magento PolyShell / PixelYourSite CVE legs
-(10018-10020, 10037, 10040, 10022, 10034, 10031, 10033, 10028, 10026), then 511, 201,
-440, 319, 303, 415,
+The late group, in evaluation order: the TranslatePress / Joomla API /
+SessionReaper / Sneeit / PHP multipart / WP Rocket / php-src / Magento
+PolyShell / PixelYourSite CVE legs (10018-10020, 10037, 10040, 10036, 10022,
+10034, 10031, 10033, 10028, 10026), then 511, 201, 440, 319, 303, 415,
 then traversal 101 / 103 (and the held 417 and 10032 after them). A held
 block rule must go there; an armed rule there is merely late.
 

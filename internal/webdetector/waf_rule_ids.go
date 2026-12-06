@@ -367,11 +367,12 @@ var wafRuleIDs = []WAFRule{
 	// results, the large legitimate beacon's shape (OVERSIZE_RESULTS); logonly.
 	{ID: 10034, Name: "rule_cve_wp_rocket_beacon", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
 	{ID: 10035, Name: "rule_cve_wp_rocket_beacon_unseen", ReasonFamily: "WAF_CVE", DefaultMode: "logonly"},
-	// 10036: CVE-2025-6389, Sneeit Framework <= 8.3 unauth RCE: action
-	// sneeit_articles_pagination / sneeit_compact_menu_mega_content with a
-	// `callback` naming a dangerous PHP/WordPress function (call_user_func).
-	// Logonly burn-in; WAF_CVE is armed, so a promotion to block arms the ban.
-	{ID: 10036, Name: "rule_cve_sneeit_callback", ReasonFamily: "WAF_CVE", DefaultMode: "logonly"},
+	// 10036: Sneeit Framework unauth RCE (call_user_func on the request's
+	// `callback`): action sneeit_articles_pagination (CVE-2025-6389, <= 8.3) or
+	// sneeit_compact_menu_mega_content (CVE-2026-106125, <= 8.7) with a
+	// `callback` naming a dangerous PHP/WordPress function. Blocks since
+	// 2026-12-06, edge 403 only: the ban is held per rule (deny, no autoblock).
+	{ID: 10036, Name: "rule_cve_sneeit_callback", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
 	// 10037: CVE-2023-23752, Joomla! 4.0.0-4.2.7 API access-check bypass: a
 	// `public` query key on /api/index.php/ (INDEX) or a root /api/v1/config|users
 	// path (SEF, logonly in code). INDEX blocks since 2026-12-04, edge 403 only:

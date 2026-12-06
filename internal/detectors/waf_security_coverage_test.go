@@ -170,6 +170,11 @@ func TestWAFSecurityRuleHolds(t *testing.T) {
 	if got, ok := wafSecurityRuleOverrides(KV{})["10028"]; !ok || got != 0 {
 		t.Errorf("RULE_10028 should default to the code hold 0, got %d (present=%v)", got, ok)
 	}
+	// 10036 (Sneeit, CVE-2025-6389 / CVE-2026-106125) blocks since 2026-12-06,
+	// edge 403 only, like 10037.
+	if got, ok := wafSecurityRuleOverrides(KV{})["10036"]; !ok || got != 0 {
+		t.Errorf("RULE_10036 should default to the code hold 0, got %d (present=%v)", got, ok)
+	}
 	// 10037 (Joomla CVE-2023-23752) blocks since 2026-12-04, edge 403 only:
 	// the operator chose a deny without a ban.
 	if got, ok := wafSecurityRuleOverrides(KV{})["10037"]; !ok || got != 0 {
