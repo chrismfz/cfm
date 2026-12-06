@@ -6892,12 +6892,18 @@ function _M.detect_cve_sneeit_callback(method, args, body, headers, _nab, get_fi
     return nil
   end
   -- PHP resolves a function name case-insensitively and drops one leading `\`.
+  -- The third return is the callable as PHP resolves it, for the evidence line.
   local function fn(v) return (lower(v):gsub("^\\", "")) end
-  if any_value(f, "callback", function(v) return SNEEIT_DANGEROUS[fn(v)] == true end) then
-    return tag
+  local name
+  if any_value(f, "callback", function(v)
+    if SNEEIT_DANGEROUS[fn(v)] == true then name = fn(v) return true end
+  end) then
+    return tag, false, name
   end
-  if any_value(f, "callback", function(v) return SNEEIT_GENERIC[fn(v)] == true end) then
-    return tag .. "_HOOK", true
+  if any_value(f, "callback", function(v)
+    if SNEEIT_GENERIC[fn(v)] == true then name = fn(v) return true end
+  end) then
+    return tag .. "_HOOK", true, name
   end
   return nil
 end

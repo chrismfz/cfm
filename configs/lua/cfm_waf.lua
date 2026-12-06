@@ -92,7 +92,7 @@ local CFG = {
                                        -- user's solve still passes — absence
                                        -- never convicts, D5b).
   rule_xss_body        = "logonly",      -- explicit markup in a POST body (attribute breakout `" onmouseover=`, `<script` tag, a tag carrying an event handler; `javascript:` dropped 2026-10-24, it was 99.8% of the hits and all noise), not with a WordPress login cookie or an Authorization header, or on /wp-admin/ (not admin-ajax / admin-post), /administrator/, LHC's /site_admin/ or a cPanel /cpsess<N>/ path on a cpanel./whm./webmail. host. Visibility only: rule 302 reads the path and query, and a stored-XSS payload in a form field (LHC's chat email field, 2026-10-22) passed unseen. Logonly through burn-in; page builders and editors post markup legitimately.
-  rule_shell_write_exec = "logonly",  -- rule 331: a shell command in the args OR body that writes an executable file into the site (wget/curl -O x.php, curl -O of a .php URL, echo|base64 -d|cat … > x.php) or backdates one (touch -d/-t/-r). Rules 310-317 read the query only: the tophair.gr webshell terminal (/?dark&term=1, 2026-10-08) POSTed exactly these and nothing matched. Logonly through burn-in (a tutorial pasted into a comment could carry one); family WAF_RCE.
+  rule_shell_write_exec = "block",  -- rule 331: a shell command in the args OR body that writes an executable file into the site (wget/curl -O x.php, curl -O of a .php URL, echo|base64 -d|cat … > x.php) or backdates one (touch -d/-t/-r). Rules 310-317 read the query only: the tophair.gr webshell terminal (/?dark&term=1, 2026-10-08) POSTed exactly these and nothing matched. Block since 2026-12-06 (logonly 2026-10..12: every hit an exploit from datacenter or proxy IPs, one per site: `{source}<?=`echo` template injection, the WP Project Manager `|system` RCE, pearcmd config-create; none from a Greek ISP). Edge 403 only: the ban is held per rule (HoldAutoblock, RULE_331 = 0; a tutorial pasted into a comment could still carry one), so the check runs in the late group, before 417; family WAF_RCE.
   rule_php_code_args   = "block",    -- rule 332: PHP source in the query string: a call to a file writer / code runner (file_put_contents, fopen, fwrite, eval, system, shell_exec, assert, include, call_user_func, …, or one named from 'pi'.'eces') with something only PHP source carries (<?php / <?=, a superglobal, a decoder such as base64_decode(, `$x=`, `;return`, `'.'`, a chr() chain). The eval-style RCEs of Fabrik (dmkomotinis.gr, 2026-11-12), ThinkPHP, SPIP, Magento, Drupal: 320 reads only shell / jndi markers, and the body scanners never read the query. Promoted logonly→block 2026-11-17 (burn-in: 44 hits / 34 IPs in 7 days on 8 nodes, every one an exploit, 0 FP); family WAF_RCE, armed (6h ban).
   rule_sqli            = "block",      -- cheap SQLi signatures + DBMS-unique blind primitives (promoted challenge→block 2026-07 after a clean 6-server FP review: 24/24 TP, 0 FP)
   rule_sqli_blind_lexical = "block", -- word/method-colliding blind tokens (extractvalue(/updatexml(/benchmark(/…); promoted challenge→block 2026-08-23 after expanded fleet burn-in; prior 188/188 TP, 0 FP review (docs/waf.md)
@@ -282,7 +282,7 @@ local CFG = {
   rule_cve_php_multipart_desync = "block", -- CVE-2026-129289's first leg, for the class of PHP multipart parser desyncs: a multipart POST that leaves bytes PHP never reads. GARBLED_STOP (a part with a Content-Disposition but neither name nor filename ends PHP's parse, checked against PHP 8.3.6, and more than one 5120-byte read buffer of content follows: certainly unread; `:rest=trunc` for a body the edge holds only in part), GARBLED_STOP_SMALL (a smaller rest: PHP may still leave some unread), NO_BOUNDARY (no boundary parameter: PHP parses nothing; mostly broken clients, a noise baseline), BOUNDARY_TOO_LARGE (a boundary PHP refuses, over 5116 bytes). Logonly burn-in 2026-11-21..28 (0 GARBLED_STOP / BOUNDARY_TOO_LARGE on 8 nodes; 108 NO_BOUNDARY, one site's broken client and a scanner), then GARBLED_STOP / BOUNDARY_TOO_LARGE block with the ban held per rule (HoldAutoblock, RULE_10033 = 0); GARBLED_STOP_SMALL and NO_BOUNDARY stay logonly (forced in code). Late, with 10031 and the held rules.
   rule_cve_wp_rocket_beacon = "block", -- CVE-2026-125812 (WP Rocket < 3.24.2): unauthenticated POST action=rocket_beacon (admin-ajax.php; keyed on the fields, not the path, which a security plugin can rename) whose `results` JSON carries a preconnect_external_domain entry that is not a bare origin (NON_ORIGIN). add_data() stored it through sanitize_url() only; the page printed it as a dns-prefetch link that LazyLoad for CSS background images / Host Fonts Locally fetched and wrote to the cache as .php (wp-content/cache/background-css/). The browser sends url.origin only (wpr-beacon.js), and the 3.24.2 fix (OriginTrait::get_origin) keeps only scheme://host[:port], so any other entry is the exploit; so is a cut beacon body that is not the browser's shape (OVERSIZE: no single results starting {" and running to the end of the held body, an extra field, a short field over 4 KB, no body; a large real beacon is cut inside results and is 10035's OVERSIZE_RESULTS). Residuals: padding before action, or inside results. Sources: the CVE record (Patchstack), Patchstack's 2026-11-27 advisory, the wp-rocket v3.24.1..v3.24.2 diff. Also PRELOAD_FONTS: a preload_fonts entry naming fonts.googleapis.com once read as PHP stores it (stored through sanitize_url() only, unchanged in 3.24.2; Host Fonts Locally fetched it from the attacker's host; seen in the wild with the preconnect payload). Edge 403 with the ban held for good (RULE_10034 = 0; = 1 arms it on a node): the 403 alone stops the write, and a false positive on a page every visitor loads would ban them all; late with the other held rules.
   rule_cve_wp_rocket_beacon_unseen = "logonly", -- CVE-2026-125812, a rocket_beacon POST whose results the edge's JSON reader does not decode, where PHP's json_decode might (UNPARSED: naming preconnect, or carrying \u escapes). Also OVERSIZE_RESULTS: a body cut inside results, the shape of a large legitimate beacon (padding inside results looks the same). Logonly: measures how often the read fails.
-  rule_cve_sneeit_callback = "logonly", -- CVE-2025-6389 (Sneeit Framework <= 8.3, bundled with ThemeForest themes): unauthenticated RCE, sneeit_articles_pagination_callback() hands the request's `callback` to call_user_func() with `args`. Fires on action=sneeit_articles_pagination (PAGINATION, reason WAF_CVE:CVE_2025_6389:SNEEIT:…) or sneeit_compact_menu_mega_content (MEGA_MENU, the same shape; the CVE record names only the pagination handler, so its reason is WAF_CVE:SNEEIT:… with no CVE id) with a `callback` naming a dangerous PHP/WordPress function (code/command execution, file writes, user/option writes, callback runners); keyed on the fields (query or body), not the admin-ajax path. Generic hook/render/dump callbacks a theme might pass (do_shortcode, apply_filters, do_action, get_option, print_r, file, …) are tagged `_HOOK` and stay logonly whatever the mode. Fleet 2026-11/12: Imunify blocked ~400 of these on 6 nodes; no CFM WAF rule recorded them as Sneeit. Logonly burn-in; a promotion to block arms the 6h ban (WAF_CVE is armed).
+  rule_cve_sneeit_callback = "block", -- Sneeit Framework (bundled with ThemeForest themes) unauthenticated RCE: a nopriv ajax handler hands the request's `callback` to call_user_func() with `args`. PAGINATION: action=sneeit_articles_pagination, CVE-2025-6389 (sneeit_articles_pagination_callback, <= 8.3; reason WAF_CVE:CVE_2025_6389:SNEEIT:…). MEGA_MENU: action=sneeit_compact_menu_mega_content, CVE-2026-106125 (sneeit_compact_menu_mega_content_callback, <= 8.7, Wordfence CNA 2026-11-27; reason WAF_CVE:CVE_2026_106125:SNEEIT:…). Fires when the `callback` names a dangerous PHP/WordPress function (code/command execution, file writes, user/option writes, callback runners); keyed on the fields (query or body), not the admin-ajax path. Generic hook/render/dump callbacks a theme might pass (do_shortcode, apply_filters, do_action, get_option, print_r, file, …) are tagged `_HOOK` and stay logonly whatever the mode. Every hit logs the callable as a `[cfm_waf] evidence` line. Fleet: logonly 2026-12-03..06 recorded 469 MEGA_MENU hits on 7 nodes, one per vhost, from AWS / Tencent sweeps; Imunify blocks the same requests. Block since 2026-12-06, edge 403 only: the ban is held per rule (HoldAutoblock, RULE_10036 = 0), so the check runs in the late group with the other held rules.
   rule_cve_joomla_api_public = "block", -- CVE-2023-23752 (Joomla! 4.0.0-4.2.7, fixed 4.2.8; KEV): any `public` query key on an API request bypasses the access check (4.2.7 ApiApplication: `$route['vars']['public'] === false`; 4.2.8 ApiRouter drops the key), leaking configuration.php (DB password) via /api/index.php/v1/config/application and the user list via /v1/users. INDEX: `/api/index.php/` anywhere in the path. SEF: a root /api/v1/config/ or /api/v1/users path (the .htaccess rewrite), held at logonly in code whatever the mode (other apps serve /api/v1/users). Sources: the Joomla advisory, the 4.2.7..4.2.8 diff, the Metasploit / Vulhub PoCs, earth 2026-12 (32 x the PoC GET, blocked by Imunify). Block since 2026-12-04 (INDEX; SEF stays logonly): 3 days of edge logs on 8 nodes held only the PoC, from scanners. Edge 403 only: the ban is held per rule (HoldAutoblock, RULE_10037 = 0), so the check runs in the late group with the other held rules.
 
   -- [top-4]  Upload controls
@@ -823,10 +823,10 @@ end
 -- the node MCP's edge_error_tail (grep "[cfm_waf] evidence"). host and value
 -- are client data: cut to EVIDENCE_MAX bytes, every byte outside printable
 -- ASCII, a quote or a backslash replaced, and quoted, so a line can neither
--- be split nor carry a terminal escape or a fake key=. One line per IP per
--- EVIDENCE_EVERY seconds per worker (a client can repeat the request at
--- will). Call it only for a hit record() will keep (not for a rule excluded
--- on this host).
+-- be split nor carry a terminal escape or a fake key=. One line per rule and
+-- IP per EVIDENCE_EVERY seconds per worker (a client can repeat the request
+-- at will; keyed per rule, so one rule's line never hides another's). Call it
+-- only for a hit record() will keep (not for a rule excluded on this host).
 local EVIDENCE_MAX, EVIDENCE_EVERY, EVIDENCE_IPS = 200, 60, 1000
 local evidence_last, evidence_n = {}, 0
 local function evidence_text(v)
@@ -836,7 +836,7 @@ end
 local function log_evidence(rule_id, host, ip, value)
   if type(value) ~= "string" or not (ngx and ngx.log and ngx.WARN) then return end
   local now = ngx.now and ngx.now() or 0
-  local key = tostring(ip)
+  local key = tostring(rule_id) .. "|" .. tostring(ip)
   local last = evidence_last[key]
   if last and now - last < EVIDENCE_EVERY then return end
   if not last then
@@ -2807,22 +2807,8 @@ local function check_impl(ctx, st)
     end
   end
 
-  -- ── 60c) Shell command writing an executable file (331, logonly) ─────────
-  -- Late, beside 330, for the same headline reason: a webshell's terminal
-  -- post also trips the dropper / backdoor scanners above, which keep it.
-  do
-    local mode = rule_mode(CFG.rule_shell_write_exec, "logonly")
-    if mode ~= "disabled" then
-      local tag = det.detect_shell_write_exec(get_norm_ab())
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_RCE:SHELL_" .. tag, ttl, mode, RULE_IDS.rule_shell_write_exec) then goto done end
-      end
-    end
-  end
-
   -- ── 60d) PHP code in the query string (332, block, armed) ──────────────
-  -- Late, beside 331: an eval payload can also carry a marker an armed
+  -- Late, beside 330: an eval payload can also carry a marker an armed
   -- block rule reads (php://, a SQLi breakout), and that rule keeps the
   -- headline. The detector takes the RAW query (to the request-line budget):
   -- it splits it on `&` before decoding, as PHP does, so an encoded `%26`
@@ -2879,27 +2865,6 @@ local function check_impl(ctx, st)
       if tag then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_PHP_WEBSHELL_BODY:BODY_IS_" .. tag, ttl, mode, RULE_IDS.rule_php_file_body) then goto done end
-      end
-    end
-  end
-
-  -- Sneeit Framework callback RCE (CVE-2025-6389, rule 10036): any method,
-  -- query or body (the handler reads $_REQUEST); keyed on the fields. Ahead
-  -- of the late group (held rules): it is not held, and a held TranslatePress
-  -- decoy in the same request must not take a block promotion's ban away.
-  do
-    local mode = rule_mode(CFG.rule_cve_sneeit_callback, "logonly")
-    if mode ~= "disabled" then
-      local tag, generic = det.detect_cve_sneeit_callback(m_lower, args, body, headers, get_norm_ab(), get_php_fields)
-      if tag then
-        -- A generic hook/render callback (`_HOOK`) stays logonly whatever the
-        -- mode. The CVE record covers the pagination handler only, so the
-        -- mega-menu leg's reason carries no CVE id (alert: plain WAF/CVE).
-        if generic then mode = "logonly" end  -- every enforcing mode, challenge included
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        local reason = tag:find("^PAGINATION") and ("WAF_CVE:CVE_2025_6389:SNEEIT:" .. tag)
-                       or ("WAF_CVE:SNEEIT:" .. tag)
-        if record(reason, ttl, mode, RULE_IDS.rule_cve_sneeit_callback) then goto done end
       end
     end
   end
@@ -2970,6 +2935,30 @@ local function check_impl(ctx, st)
       if tag == "OTHER_ROUTE" then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:" .. tag, ttl, mode, RULE_IDS.rule_cve_magento_sessionreaper_elsewhere) then goto done end
+      end
+    end
+  end
+
+  -- Sneeit Framework callback RCE (rule 10036): PAGINATION is CVE-2025-6389
+  -- (sneeit_articles_pagination_callback, <= 8.3), MEGA_MENU CVE-2026-106125
+  -- (sneeit_compact_menu_mega_content_callback, <= 8.7). Any method, query or
+  -- body (the handlers read $_REQUEST); keyed on the fields. Block since
+  -- 2026-12-06 with the ban held per rule (HoldAutoblock, RULE_10036 = 0), so
+  -- here with the other held block rules. Every hit logs the callable it
+  -- named (an evidence line: the body is logged nowhere else).
+  do
+    local mode = rule_mode(CFG.rule_cve_sneeit_callback, "block")
+    if mode ~= "disabled" then
+      local tag, generic, fname = det.detect_cve_sneeit_callback(m_lower, args, body, headers, get_norm_ab(), get_php_fields)
+      if tag then
+        -- A generic hook/render callback (`_HOOK`) stays logonly whatever the mode.
+        if generic then mode = "logonly" end  -- every enforcing mode, challenge included
+        local id = RULE_IDS.rule_cve_sneeit_callback
+        if fname and not (skip_rule_ids and skip_rule_ids[id]) then log_evidence(id, ctx.host, ip, "callback=" .. fname) end
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        local reason = tag:find("^PAGINATION") and ("WAF_CVE:CVE_2025_6389:SNEEIT:" .. tag)
+                       or ("WAF_CVE:CVE_2026_106125:SNEEIT:" .. tag)
+        if record(reason, ttl, mode, id) then goto done end
       end
     end
   end
@@ -3274,6 +3263,23 @@ local function check_impl(ctx, st)
       if tag then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_ADMIN_XSCREEN:" .. tag, ttl, mode, RULE_IDS.rule_wp_admin_cross_screen) then goto done end
+      end
+    end
+  end
+
+  -- ── Shell command writing an executable file (331) — block, ban held, so late
+  -- Block since 2026-12-06 with the ban held per rule (HoldAutoblock,
+  -- RULE_331 = 0): WAF_RCE is armed, so a held hit placed earlier would take
+  -- the headline and the ban from an armed rule on the same request. Still
+  -- after the logonly dropper / backdoor scanners, and before 417, which
+  -- reads the same terminal posts.
+  do
+    local mode = rule_mode(CFG.rule_shell_write_exec, "block")
+    if mode ~= "disabled" then
+      local tag = det.detect_shell_write_exec(get_norm_ab())
+      if tag then
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_RCE:SHELL_" .. tag, ttl, mode, RULE_IDS.rule_shell_write_exec) then goto done end
       end
     end
   end
