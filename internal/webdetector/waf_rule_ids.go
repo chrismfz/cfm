@@ -97,8 +97,9 @@ var wafRuleIDs = []WAFRule{
 	// A shell command in the args or body that writes an executable file
 	// into the site (wget/curl -O x.php, … > x.php) or backdates one
 	// (touch -d): the webshell terminal of tophair.gr, which 310-317 (query
-	// only) never read. Logonly through burn-in.
-	{ID: 331, Name: "rule_shell_write_exec", ReasonFamily: "WAF_RCE", DefaultMode: "logonly"},
+	// only) never read. Blocks since 2026-12-06, edge 403 only: the ban is
+	// held per rule (a tutorial pasted into a comment could carry one).
+	{ID: 331, Name: "rule_shell_write_exec", ReasonFamily: "WAF_RCE", DefaultMode: "block", HoldAutoblock: true},
 	// PHP source in the query string: a call to a file writer or code runner
 	// with something only PHP source carries, in the same parameter (<?php, a superglobal, a
 	// decoder, `$x=`, `;return`, `'.'`, a chr() chain). The eval RCEs of

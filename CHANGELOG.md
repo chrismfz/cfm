@@ -32,6 +32,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (`[cfm_waf] evidence rule=10036`), since the body is logged nowhere else.
   Block tier also denies it on the panel ports. The nft ban is held
   (`RULE_10036 = 0` in `[waf_security]`; `RULE_10036 = 1` arms it).
+- **WAF rule 331 (a shell command writing an executable file) blocks.**
+  `wget -O x.php`, `echo … | base64 -d > x.php`, `touch -d` in the args or
+  body now get a 403 at the edge. Logonly since 2026-10, every hit was an
+  exploit from a datacenter or proxy IP (template injection, the WP Project
+  Manager RCE, pearcmd). A tutorial pasted into a comment can still carry
+  one, so the nft ban is held (`RULE_331 = 0`; `RULE_331 = 1` arms it).
 
 ### Added
 - **`own=` on the automatic vhost challenge's lines** (shadow): a

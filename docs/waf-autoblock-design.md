@@ -62,8 +62,8 @@ every hit whose action is not `block`. So today:
 A family with no block-tier rule is inert in Phase 1 **whatever its
 threshold**: setting `BAD_UA = 40` does nothing until the gate is relaxed.
 The family split is still needed inside one family, because families mix
-tiers (`WAF_RCE`: block 320 / 329 / 332, challenge_v2 322-327, logonly
-331; `WAF_BACKDOOR`: block 438 / 440, challenge_v2 437, logonly the rest of
+tiers (`WAF_RCE`: block 320 / 329 / 331 / 332 (331's ban held),
+challenge_v2 322-327; `WAF_BACKDOOR`: block 438 / 440, challenge_v2 437, logonly the rest of
 430-439): keying on family alone would ban logonly recon. The Lua side keeps
 the tiers apart as well (`should_push`, "Flow").
 
@@ -178,7 +178,7 @@ The registry today:
 | `SQLI` | 301 | — | 1 |
 | `SQLI_LEXICAL` | 309 | — | 1 |
 | `SQLI_UNION_VARIANT` | 319 | `RULE_319` | 1 |
-| `RCE` | 320, 329, 332 | — | 1 |
+| `RCE` | 320, 329, 331, 332 | `RULE_331` | 1 |
 | `UPLOAD_FNAME` | 401, 414 | — | 1 |
 | `UPLOAD_CONTENT` | 402, 415 | `RULE_415` | 1 |
 | `WEBSHELL` | 413 | — | 1 |
@@ -320,7 +320,7 @@ The late group, in evaluation order: the TranslatePress / Joomla API /
 SessionReaper / Sneeit / PHP multipart / WP Rocket / php-src / Magento
 PolyShell / PixelYourSite CVE legs (10018-10020, 10037, 10040, 10036, 10022,
 10034, 10031, 10033, 10028, 10026), then 511, 201, 440, 319, 303, 415,
-then traversal 101 / 103 (and the held 417 and 10032 after them). A held
+then traversal 101 / 103 (and the held 331, 417 and 10032 after them). A held
 block rule must go there; an armed rule there is merely late.
 
 **Rule 201's block joins the late group (2026-10-09).** `WAF_BAD_UA` has no

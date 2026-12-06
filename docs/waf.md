@@ -960,7 +960,7 @@ as far as the edge can tell.
 
 ## Rule 331 — `rule_shell_write_exec` (a webshell terminal writing a dropper)
 
-Family **`WAF_RCE`**, `logonly`, reasons `WAF_RCE:SHELL_FETCH_TO_EXEC`,
+Family **`WAF_RCE`**, `block` with the ban held (`RULE_331 = 0`), reasons `WAF_RCE:SHELL_FETCH_TO_EXEC`,
 `WAF_RCE:SHELL_REDIRECT_TO_EXEC`, `WAF_RCE:SHELL_TOUCH_BACKDATE`.
 
 **Why.** The tophair.gr backdoor (2026-10-08), a WPCode snippet serving a
@@ -987,13 +987,21 @@ Executable names: rule 401's PHP set (`_cve_sfl_has_exec_ext`: `.php`,
 `.php[0-9]*`, `.phtm[l]`, `.pht`, `.phar`) plus `.inc`, `.htaccess`,
 `.user.ini`; only the last extension counts (`x.php.txt` is not).
 
-**Why logonly.** Form values never carry these, but a tutorial in a ticket or
-comment can, and so can staff saving a how-to post. There is deliberately no
-logged-in / `/wp-admin/` exemption: colors.php lives under `/wp-admin/`, and
-its planter holds an admin cookie. Over titan's access-log query strings
-(2026-10-27: 1 263 vhosts, 2.03 M queries) it logged none; bodies are not in
-those logs. `WAF_RCE` is armed for block hits only, so a 331 hit never bans.
-Promote after a clean hit-rate review.
+**Why the ban is held.** Form values never carry these, but a tutorial in a
+ticket or comment can, and so can staff saving a how-to post. There is
+deliberately no logged-in / `/wp-admin/` exemption: colors.php lives under
+`/wp-admin/`, and its planter holds an admin cookie. Over titan's access-log
+query strings (2026-10-27: 1 263 vhosts, 2.03 M queries) it logged none.
+Logonly 2026-10..12, every hit was an exploit from a datacenter or proxy IP,
+mostly one per site: `{source}<?=`echo …`` template injection on
+`/index.php?pXXXX=`, the WP Project Manager `/wp-json/pm/v2/…?id=0|system`
+RCE, pearcmd `config-create` on admin-ajax.php (fleet 2026-12-06: 21 hits by
+id in 7 days; on earth, 13 lines over two weeks, none from a Greek ISP). It
+blocks since 2026-12-06 with the ban held per rule (`HoldAutoblock`;
+`RULE_331 = 1` arms it), so a pasted how-to costs one 403, never a ban. Held,
+it runs in the late group (after traversal, before 417), not beside 330 at
+step 60c; the logonly dropper / backdoor scanners still run before it. Block
+tier also applies on the panel ports, where only the query is read.
 
 **Cost.** Plain finds, judged by the byte before; linear in the body. A body
 naming no executable file reads `touch` only. Bounds: per command 4 KB, 32
@@ -1072,7 +1080,8 @@ they pass the panel gate before the WAF (`cfm_panel_hosts.is_panel_api_or_sso`).
 `$h=fopen(…);fwrite($h,chr(…))` lacks. Reading form bodies needs editor
 exclusions first: planned as a separate logonly rule (form fields, JSON string
 values, cookies). **Order:** runs late, beside 331, so a payload that also
-trips an armed block rule keeps that rule's headline.
+trips an armed block rule keeps that rule's headline (331 now runs later,
+in the held late group).
 
 Tests: `scripts/tests/cfm_waf_php_code_args_test.lua`.
 
