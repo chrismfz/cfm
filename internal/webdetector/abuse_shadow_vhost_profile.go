@@ -35,7 +35,8 @@ import (
 //	bot uad pathd post err     the row's bot-UA ratio, UA / path diversity, POST and error ratios;
 //	                           after bot, exempt / bot_nc / score_nc: the exempt clients' share of
 //	                           the requests, the bot ratio of the rest and the score with it (P3 shadow,
-//	                           docs/vhost-auto-arm.md; vhostProfileNC)
+//	                           docs/vhost-auto-arm.md; vhostProfileNC), then own: the edge's own
+//	                           endpoints' share of the requests, "-" when not read (ownShareField)
 //	farm outl facet cost       the solver-farm mark (0/1), then the rate-outlier, facet and cost
 //	                           badges while those signals fire, "-" otherwise
 //	clients resolvers          distinct clients with a clearance now in the 10-minute window, and those with 3+
