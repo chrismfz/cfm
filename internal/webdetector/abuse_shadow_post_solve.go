@@ -344,3 +344,21 @@ func isCFMOwnPath(p string) bool {
 	return strings.HasPrefix(p, "/__cfm") || strings.HasPrefix(p, "/cfm-admin") ||
 		strings.HasPrefix(p, "/cpanelwebcall") || strings.HasPrefix(p, "/cpsess")
 }
+
+// isEdgeOwnEndpoint reports whether a logged request URI (the raw
+// request_uri, query included) is one of the edge's own exact-match
+// locations: the challenge page, the verify, the admin auth check. The
+// vhost's crowd readings (the per-address page / asset maps, the dynamic
+// Referer and protocol counts, the static share's base: engine.go ingest)
+// never count those as pages of the site. Exact paths only, never a prefix:
+// the URI is the client's, and nginx routes the normalised path, so
+// "/__cfm/../product/1" or "/__cfmx" reach the origin's page and must stay
+// pages (a prefix match would let a farm hide its page views).
+func isEdgeOwnEndpoint(uri string) bool {
+	p, _, _ := strings.Cut(uri, "?")
+	switch p {
+	case verifyPath, challengePath, "/__cfm_admin_auth_check":
+		return true
+	}
+	return false
+}

@@ -317,6 +317,15 @@ type bucketSW struct {
 	// cDynRefInt: dynamic requests whose Referer is the vhost itself (its
 	// apex or www.): navigation inside the site (vhost_features ref_int).
 	cDynRefInt int
+	// The edge's own endpoints (isEdgeOwnEndpoint: the exact challenge page,
+	// verify and admin auth check), counted so the vhost's crowd readings can
+	// leave them out of what they read as the site's traffic: cOwn / cHeadOwn
+	// their logged / HEAD requests, uasOwn their requests per UA, ipsOwn
+	// their requests per address (inside ipsDyn, which Signal C keeps reading
+	// whole). Kept only while some do arrive.
+	cOwn, cHeadOwn int
+	uasOwn         map[string]int
+	ipsOwn         map[string]int
 	cDynProto   int
 	cDynH1      int
 	cProto      int
@@ -1904,6 +1913,27 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		b.c499++
 	}
 
+	// ownPath: one of the edge's own answers (the challenge page, the verify,
+	// the admin auth check: isEdgeOwnEndpoint), never a page of the site. The
+	// vhost's crowd readings (the per-address page / asset maps, the dynamic
+	// Referer and protocol counts, the static share) leave it out: under an
+	// automatic challenge every challenged client sent the challenge page
+	// and the verify, and read as a visitor of two pages with no asset
+	// (www.ekalogeropoulos.gr, 2026-12-06: 27 000 of 32 800 requests).
+	ownPath := isEdgeOwnEndpoint(rec.URI)
+	if ownPath {
+		b.cOwn++
+		if rec.Method == "head" {
+			b.cHeadOwn++
+		}
+		if rec.UA != "" {
+			if b.uasOwn == nil {
+				b.uasOwn = make(map[string]int)
+			}
+			b.uasOwn[rec.UA]++
+		}
+	}
+
 	// Method mix
 	switch rec.Method {
 	case "get":
@@ -1959,6 +1989,12 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 					b.ipsDyn = make(map[string]int)
 				}
 				b.ipsDyn[rec.IP]++
+				if ownPath { // still Signal C's; the crowd readings take it out
+					if b.ipsOwn == nil {
+						b.ipsOwn = make(map[string]int)
+					}
+					b.ipsOwn[rec.IP]++
+				}
 				if origin > 0 {
 					if b.ipsDynOrigin == nil {
 						b.ipsDynOrigin = make(map[string]float64)
@@ -2118,7 +2154,7 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	if proto == "-" {
 		proto = ""
 	}
-	if !isStaticAssetPath(p) {
+	if !isStaticAssetPath(p) && !ownPath {
 		b.cDyn++
 		if direct {
 			b.cDynDirect++
@@ -4020,6 +4056,12 @@ func (e *Engine) InjectObserved(ip, host, uri, method string, status int, reason
 			b.ipsDyn = make(map[string]int)
 		}
 		b.ipsDyn[ip]++
+		if isEdgeOwnEndpoint(uri) { // as in ingest: Signal C's, not the crowd's
+			if b.ipsOwn == nil {
+				b.ipsOwn = make(map[string]int)
+			}
+			b.ipsOwn[ip]++
+		}
 	}
 	if b.ipSample == nil {
 		b.ipSample = make(map[string]string)
