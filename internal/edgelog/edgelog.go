@@ -95,7 +95,7 @@ type Result struct {
 // Opts tunes an IP lookup. The zero value is the historical behaviour: scan only
 // the live access log's tail (no rotated reach).
 type Opts struct {
-	Source         string // which allow-listed access log to treat as live; "" = most-recent
+	Source         string // which allow-listed access log to treat as live; "" = the default (availableFrom)
 	TailLines      int    // live-file tail window (0 → DefaultTailLines)
 	Limit          int    // max matching lines returned (0 → DefaultLimit)
 	IncludeRotated bool   // also scan rotated siblings (.1, .2.gz, -YYYYMMDD.gz, …)
@@ -103,7 +103,7 @@ type Opts struct {
 }
 
 // availableFrom returns the candidates that currently exist as regular files:
-// the ACTIVE edge engine's logs first, then the rest, each group
+// the ACTIVE edge engine's logs first (when exactly one engine is active), then the rest, each group
 // most-recently-modified first.
 //
 // The mtime order is load-bearing: a node fronts its traffic with exactly one
@@ -144,10 +144,13 @@ func availableFrom(candidates []string) []string {
 	return out
 }
 
-// activeLogDir is the active edge engine's log directory ("" when none is
-// known). A seam: tests replace it. The real one asks systemd (edgeengine.Detect)
-// and keeps the answer for activeEngineTTL, since a handler lists the logs
-// more than once per call.
+// activeLogDir is the active edge engine's log directory: "" when no engine,
+// or more than one, is active (a half-done migration with the old unit still
+// up: the repo treats that state as ambiguous, e.g. dnat's
+// panelListenerServiceAmbiguous), or when systemd cannot be asked. A seam:
+// tests replace it. The real one keeps its answer for activeEngineTTL (a
+// handler lists the logs more than once per call); it runs under its own
+// timeout, not the caller's context, and one probe at most per TTL.
 var activeLogDir = cachedActiveLogDir
 
 const activeEngineTTL = 30 * time.Second
@@ -165,23 +168,39 @@ func cachedActiveLogDir() string {
 	if !c.at.IsZero() && time.Since(c.at) < activeEngineTTL {
 		return c.dir
 	}
-	dir := ""
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	name, _, ok := edgeengine.Detect(ctx)
-	cancel()
-	if ok && name != "" {
-		if p, found := edgeengine.Lookup(name); found {
+	c.dir, c.at = probeActiveLogDir(), time.Now()
+	return c.dir
+}
+
+// probeActiveLogDir asks systemd which engine units are active (the same
+// `is-active --quiet` probe as edgeengine.Detect, without its version exec).
+func probeActiveLogDir() string {
+	if _, err := edgeengine.LookPath("systemctl"); err != nil {
+		return ""
+	}
+	dir, active := "", 0
+	for _, name := range edgeengine.Names() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		err := edgeengine.SystemctlRunner(ctx, "is-active", "--quiet", name)
+		cancel()
+		if err != nil {
+			continue
+		}
+		active++
+		if p, ok := edgeengine.Lookup(name); ok {
 			dir = p.LogDir
 		}
 	}
-	c.dir, c.at = dir, time.Now()
+	if active != 1 {
+		return ""
+	}
 	return dir
 }
 
 // resolveFrom picks the log to scan from candidates: if want is non-empty it
 // MUST be one of the allow-listed candidates (basename or full path) and must
-// exist; otherwise the most-recently-modified existing candidate is used (via
-// availableFrom). kind names the log class for error messages ("access" /
+// exist; otherwise the first of availableFrom is used (the one active engine's
+// log, else the most recently modified). kind names the log class for error messages ("access" /
 // "error").
 func resolveFrom(candidates []string, want, kind string) (string, error) {
 	avail := availableFrom(candidates)

@@ -35,8 +35,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `/var/log/nginx/`, the default log was the most recently written one, so it
   switched between cfm-edge's and the origin's from one call to the next
   (earth, 2026-12-06: a Lua-error check read ea-nginx's log). The active
-  engine's own logs now come first; with no engine detected the order is
-  by last write, as before. `source=` still picks any listed log.
+  engine's own logs now come first when exactly one edge engine is active;
+  with none or several the order is by last write, as before. `source=` still picks any listed log.
 
 
 ## 2026.12.06

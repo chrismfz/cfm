@@ -1,10 +1,14 @@
 package edgelog
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"cfm/internal/edgeengine"
 )
 
 // The suite does not depend on which edge (if any) runs on the test host.
@@ -67,5 +71,48 @@ func TestAvailableFrom_ActiveEngineLogFirst(t *testing.T) {
 	got = availableFrom([]string{stale, edge, origin})
 	if got[0] != origin {
 		t.Fatalf("absent active log: availableFrom = %v, want mtime order", got)
+	}
+}
+
+func TestProbeActiveLogDir_ExactlyOneActive(t *testing.T) {
+	origRun, origLook := edgeengine.SystemctlRunner, edgeengine.LookPath
+	t.Cleanup(func() { edgeengine.SystemctlRunner, edgeengine.LookPath = origRun, origLook })
+	edgeengine.LookPath = func(string) (string, error) { return "/bin/systemctl", nil }
+	names := edgeengine.Names()
+	if len(names) < 2 {
+		t.Fatalf("need at least two engines, have %v", names)
+	}
+	run := func(active ...string) func(context.Context, ...string) error {
+		return func(_ context.Context, args ...string) error {
+			unit := args[len(args)-1]
+			for _, a := range active {
+				if a == unit {
+					return nil
+				}
+			}
+			return errors.New("inactive")
+		}
+	}
+	one := names[len(names)-1]
+	p, _ := edgeengine.Lookup(one)
+	cases := []struct {
+		name   string
+		active []string
+		want   string
+	}{
+		{"one active", []string{one}, p.LogDir},
+		{"none active", nil, ""},
+		{"two active", []string{names[0], one}, ""},
+	}
+	for _, tc := range cases {
+		edgeengine.SystemctlRunner = run(tc.active...)
+		if got := probeActiveLogDir(); got != tc.want {
+			t.Errorf("%s: probeActiveLogDir() = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	edgeengine.SystemctlRunner = run(one)
+	edgeengine.LookPath = func(string) (string, error) { return "", errors.New("no systemctl") }
+	if got := probeActiveLogDir(); got != "" {
+		t.Errorf("no systemctl: probeActiveLogDir() = %q, want \"\"", got)
 	}
 }
