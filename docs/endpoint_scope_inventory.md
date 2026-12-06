@@ -365,7 +365,8 @@ acts on its own account only.
 ### MCP server (`internal/mcpserver`, mounted by `registerMCPServer`, `internal/apiserver/mcp_wire.go:164`)
 
 All on `mcpPublicPaths`, so `TokenMiddleware` lets them through and the MCP
-package authenticates. Mounted only when `AUTH_TOKEN` is set, `MCP` is not
+package authenticates. Mounted only when an admin token exists (the generated
+`LOCAL_TOKEN`, which the in-process reads use, or `AUTH_TOKEN`), `MCP` is not
 `off` and an MCP token (configured, or generated and persisted at
 `/var/lib/cfm/mcp_token`) is at least 24 characters. Reached at the edge as
 `/cfm-admin/mcp` and `/cfm-admin/.well-known/…` through the general

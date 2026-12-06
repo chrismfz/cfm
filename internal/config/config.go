@@ -240,7 +240,12 @@ type SystemTweaksConfig struct {
 
 type APIConfig struct {
 	URL       string
-	AuthToken string
+	AuthToken string // AUTH_TOKEN — the node's credential at cfm-web (agent) and cfm-web's admin key to this node
+	// LocalToken is never read from a config file: the API server fills it at
+	// start from hostsecrets (LOCAL_TOKEN, /var/lib/cfm/secrets/local_token,
+	// generated when missing). It is this host's own admin key (the CLI, the
+	// in-process MCP dispatch), accepted only from loopback or a self IP.
+	LocalToken string
 	// ADMIN_TOKEN_IP_BINDING — source-IP gate on the admin-token auth branch:
 	// "off" (default), "logonly" (burn-in: log would-block, still allow), or
 	// "enforce" (403 from any source outside loopback ∪ selfIPs ∪ cfm.allow /

@@ -184,9 +184,14 @@ func apiBaseURL() string {
 	return fmt.Sprintf("http://%s:%d", host, cfg.Debug.Port)
 }
 
-// apiAuthToken reads AUTH_TOKEN from cfm.conf for use by CLI commands.
-// Returns empty string if config cannot be read or token is not set.
+// apiAuthToken is the key CLI commands present to the local daemon: the
+// local admin token the API server created (hostsecrets LOCAL_TOKEN), else
+// AUTH_TOKEN from cfm.conf / cfm.api.conf (a daemon from before LOCAL_TOKEN,
+// on the first start of an upgrade). Empty when neither is there.
 func apiAuthToken() string {
+	if tok := strings.TrimSpace(hostsecrets.Effective(hostsecrets.LocalToken, "")); tok != "" {
+		return tok
+	}
 	dir, _ := cli.ResolveConfigDir("")
 	if dir == "" {
 		return ""

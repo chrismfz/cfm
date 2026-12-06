@@ -63,7 +63,8 @@ func normalizeAdminIPMode(s string) (mode string, recognized bool) {
 
 // tokenMiddlewareConfig carries the optional knobs of TokenMiddleware.
 type tokenMiddlewareConfig struct {
-	adminIP adminIPPolicy
+	adminIP    adminIPPolicy
+	localToken string // LOCAL_TOKEN (WithLocalToken); "" = not accepted
 }
 
 // TokenMiddlewareOption configures optional TokenMiddleware behaviour. Existing

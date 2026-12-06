@@ -59,6 +59,7 @@ import (
 	cfgpkg "cfm/internal/config"
 	mysqlpkg "cfm/internal/detectors/mysql"
 	"cfm/internal/firewall"
+	"cfm/internal/hostsecrets"
 	"cfm/internal/logging"
 	"cfm/internal/panelmap"
 	sslpkg "cfm/internal/sslcollector"
@@ -143,6 +144,9 @@ func Start(
 	gov *mysqlpkg.GovernorLifecycle,
 	ssl *sslpkg.Collector,
 ) {
+	if isAPIServerEnabled(cfg) {
+		ensureLocalToken(cfg)
+	}
 	if err := validateStartupConfig(cfg); err != nil {
 		logging.LogfAPI("[apiserver] fatal startup config error: %v", err)
 		return
@@ -338,7 +342,8 @@ func Start(
 		logging.LogfAPI("[apiserver] admin-token source-IP binding: mode=%s", adminIPMode)
 	}
 	handler = TokenMiddleware(cfg.API.AuthToken, store,
-		WithAdminTokenIPBinding(cfg.API.AdminTokenIPBinding, cfgDir, cfg.API.URL))(handler)
+		WithAdminTokenIPBinding(cfg.API.AdminTokenIPBinding, cfgDir, cfg.API.URL),
+		WithLocalToken(cfg.API.LocalToken))(handler)
 	if Auth != nil {
 		handler = Auth.LoadAndSave(handler)
 		// Session-cookie transport (Step 6) wraps LoadAndSave from OUTSIDE so it can
@@ -509,8 +514,8 @@ func validateStartupConfig(cfg *cfgpkg.Config) error {
 	if !isAPIServerEnabled(cfg) {
 		return nil
 	}
-	if strings.TrimSpace(cfg.API.AuthToken) == "" {
-		return errors.New("AUTH_TOKEN is required when API server is enabled (the reference placeholder counts as unset); set a real AUTH_TOKEN in cfm.api.conf or cfm.conf before startup")
+	if strings.TrimSpace(cfg.API.AuthToken) == "" && strings.TrimSpace(cfg.API.LocalToken) == "" {
+		return errors.New("no admin token: LOCAL_TOKEN could not be created in " + hostsecrets.Path(hostsecrets.LocalToken) + " and AUTH_TOKEN is unset (the reference placeholder counts as unset)")
 	}
 	return nil
 }

@@ -20,12 +20,21 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **`LOCAL_TOKEN`: the CLI's own admin key, generated per node.** `AUTH_TOKEN` was the node's key at cfm-web,
+  cfm-web's admin key to the node AND the CLI's key to its own daemon, so a node kept out of cfm-web still needed
+  one or the API server, every daemon-backed CLI command (`cfm webtop`, `cfm status`, …) and `/cfm-admin` did not
+  start. The API server now generates a local token on its first start (`/var/lib/cfm/secrets/local_token`, 0600,
+  kept across restarts and upgrades; delete it and restart to rotate) and the CLI sends it. It is accepted only from
+  this host (loopback or a self IP; refused through the edge, whatever `ADMIN_TOKEN_IP_BINDING` says) and audited
+  as `token_local`. `AUTH_TOKEN` keeps working exactly as before, for cfm-web and the WHM plugin; nothing to change
+  on a fleet node. On a node outside the fleet, `AUTH_TOKEN` can now stay unset.
+
 ### Security
 - The reference `cfm.conf` placeholders now read as unset. `AUTH_TOKEN = "TOKEN-HERE-FROM-CFM-WEB"` used to be a
   working admin token, the same public string on every node that was never given a real one, so any local process
-  could drive the admin API on 127.0.0.1:6060 with it. A node still on the placeholder now starts without the API
-  server (the firewall runs as before) and logs why; set a real `AUTH_TOKEN`, preferably in `cfm.api.conf`.
-  Every fleet node checked on 2026-12-06 already had its own token.
+  could drive the admin API on 127.0.0.1:6060 with it. It is never accepted now (a placeholder node runs its API
+  server on `LOCAL_TOKEN` alone). Every fleet node checked on 2026-12-06 already had its own token.
 
 ### Fixed
 - `API_URL = "https://cfm.domain.tld"` (the placeholder) no longer starts the agent: a node kept out of cfm-web no

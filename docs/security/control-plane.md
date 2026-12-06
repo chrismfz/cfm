@@ -40,7 +40,8 @@ certificate matches (`tls_fallback.go`), so a fresh or by-IP box is reachable.
 
 | Credential | Presented by | From | Notes |
 |---|---|---|---|
-| **`AUTH_TOKEN`** (admin bearer) | cfm-web; the WHM plugin / `panelauth` | cfm-web's egress (= the `API_URL` A record), loopback | never by a browser. `ADMIN_TOKEN_IP_BINDING` (§4) |
+| **`AUTH_TOKEN`** (admin bearer) | cfm-web; the WHM plugin / `panelauth` | cfm-web's egress (= the `API_URL` A record), loopback | never by a browser. `ADMIN_TOKEN_IP_BINDING` (§4). Optional: unset (or the reference placeholder) on a node kept out of cfm-web |
+| **`LOCAL_TOKEN`** (admin bearer, this host only) | the CLI; the in-process MCP dispatch | loopback or a self IP, always (the forwarded client behind the edge counts, so it is refused through the edge), whatever `ADMIN_TOKEN_IP_BINDING` says | generated on the API server's first start into `/var/lib/cfm/secrets/local_token` (hostsecrets, 0600, never overwritten; delete + restart to rotate); no config line; audited as `token_local` (`local_token.go`) |
 | **Admin SSO code** | minted by an admin-token caller, redeemed by the operator's browser | mint: cfm-web / loopback; redeem: anywhere | 160-bit, single use, 45 s |
 | **`cfm-embed-admin` cookie** | operator browser after SSO | anywhere | HMAC with a **random per-node key** (`/var/lib/cfm/embed-admin-cookie.key`, 0600, never sent to cfm-web), host + UA bound, 10 min with renewal at half-life, `SameSite=Lax`, honoured only under `/cfm-admin` and only without a bearer header |
 | **Scoped viewer token / `cfm-embed-scope` cookie** | cPanel user's browser (iframe) | anywhere | viewer role, vhost/db scope, out of scope → 403. Cookie is `SameSite=None` (cross-site iframe) |

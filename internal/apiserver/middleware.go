@@ -407,7 +407,7 @@ func TokenMiddleware(adminToken string, store *TokenStore, opts ...TokenMiddlewa
 			o(&mwCfg)
 		}
 	}
-	if adminToken == "" {
+	if adminToken == "" && mwCfg.localToken == "" {
 		logging.LogfAPI("[apiserver] auth_reject=server_misconfigured_missing_auth_token")
 		return func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -463,7 +463,7 @@ func TokenMiddleware(adminToken string, store *TokenStore, opts ...TokenMiddlewa
 				return
 			}
 			if tok != "" {
-				if tokenMatch(tok, adminToken) {
+				if adminToken != "" && tokenMatch(tok, adminToken) {
 					// Optional source-IP binding: the admin token is only ever
 					// presented server-to-server (cfm-web at the API_URL host) or
 					// over loopback (WHM plugin). A match from any other IP is a
@@ -482,6 +482,29 @@ func TokenMiddleware(adminToken string, store *TokenStore, opts ...TokenMiddlewa
 					ctx = context.WithValue(ctx, webdet.CtxRoleKey{}, webdet.CtxRoleAdmin)
 					ctx = withAuthnMechanism(ctx, authnMechanismTokenAdmin)
 					ctx = withAuthnSubject(ctx, "admin") // single admin bucket (rate limit, Step 8)
+					next.ServeHTTP(w, r.WithContext(ctx))
+					return
+				}
+				if mwCfg.localToken != "" && tokenMatch(tok, mwCfg.localToken) {
+					// The local token: this host's own key (the CLI). Bound to
+					// this host always, whatever ADMIN_TOKEN_IP_BINDING says.
+					if !localTokenSourceAllowed(r) {
+						auditAuthAttempt(r, authAttemptAudit{Kind: "token", Result: "blocked_source_ip", AuthMech: authnMechLocalAudit, Status: http.StatusForbidden})
+						publishRequestAnomaly(r, "ADMIN_TOKEN_FOREIGN_IP", http.StatusForbidden)
+						logging.LogfAPI("[apiserver] event=api_audit reason=local_token_source_ip src_ip=%s method=%s path=%q status=%d",
+							realIPFromRequest(r), r.Method, r.URL.Path, http.StatusForbidden)
+						setAPIAnomalyReason(w, r, "admin_token_source_ip")
+						setAuthIdentityNoCacheHeaders(w)
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(http.StatusForbidden)
+						_, _ = w.Write(mustJSON(map[string]string{"error": "forbidden: source IP not allowed"}))
+						return
+					}
+					auditAuthAttempt(r, authAttemptAudit{Kind: "token", Result: "success", AuthMech: authnMechLocalAudit, Status: http.StatusOK})
+					ctx := context.WithValue(r.Context(), webdet.CtxAuthnKey{}, true)
+					ctx = context.WithValue(ctx, webdet.CtxRoleKey{}, webdet.CtxRoleAdmin)
+					ctx = withAuthnMechanism(ctx, authnMechanismTokenAdmin)
+					ctx = withAuthnSubject(ctx, "admin")
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
