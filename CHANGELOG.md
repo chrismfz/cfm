@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.06
+
 ### Fixed
 - **A challenged vhost's crowd readings no longer count the challenge as
   pages of the site.** The challenge page and the verify (the edge's own
