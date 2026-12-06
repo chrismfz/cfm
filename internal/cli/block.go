@@ -55,6 +55,13 @@ func LoadConfigWithAPIOverride(cfgDir string, baseBytes []byte) (*cfgpkg.Config,
 		}
 		if s := strings.TrimSpace(api.API.AuthToken); s != "" {
 			cfg.API.AuthToken = s
+			cfg.API.AuthTokenPlaceholder = false // the overlay's real token is the effective one
+		}
+		if api.API.AuthTokenPlaceholder {
+			// The overlay's placeholder used to win over the base token, so
+			// it was the effective one (the MFA key was derived from it).
+			// The base token is used now; the flag keeps that MFA key.
+			cfg.API.AuthTokenPlaceholder = true
 		}
 		if api.API.AutoBlockSend {
 			cfg.API.AutoBlockSend = true

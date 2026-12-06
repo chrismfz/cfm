@@ -25,6 +25,8 @@ import (
 	"cfm/internal/sysctl"
 	"context"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -181,12 +183,24 @@ func apiBaseURL() string {
 		host = "127.0.0.1"
 	}
 
-	return fmt.Sprintf("http://%s:%d", host, cfg.Debug.Port)
+	return "http://" + net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(cfg.Debug.Port))
 }
 
-// apiAuthToken reads AUTH_TOKEN from cfm.conf for use by CLI commands.
-// Returns empty string if config cannot be read or token is not set.
+// apiAuthToken is the key CLI commands present to the local daemon: the
+// local admin token the API server created (hostsecrets LOCAL_TOKEN), else
+// AUTH_TOKEN from cfm.conf / cfm.api.conf (a daemon from before LOCAL_TOKEN,
+// on the first start of an upgrade). Empty when neither is there.
 func apiAuthToken() string {
+	if !apiBaseIsThisHost(apiBaseURL()) {
+		// CFM_API_ADDR names another node: its daemon refuses this host's
+		// local token, and the token must never leave the host.
+	} else if tok := strings.TrimSpace(hostsecrets.Effective(hostsecrets.LocalToken, "")); tok != "" {
+		return tok
+	} else if _, err := os.Lstat(hostsecrets.Path(hostsecrets.LocalToken)); err == nil {
+		// The file is there but holds no usable token: the daemon leaves it
+		// alone and runs one it keeps in memory, which no CLI can read.
+		warnUnusableLocalToken()
+	}
 	dir, _ := cli.ResolveConfigDir("")
 	if dir == "" {
 		return ""
@@ -200,6 +214,51 @@ func apiAuthToken() string {
 		return ""
 	}
 	return strings.TrimSpace(cfg.API.AuthToken)
+}
+
+// apiBaseIsThisHost reports whether base (apiBaseURL) is this host's daemon:
+// its host is loopback, "localhost" or an address of one of this host's
+// interfaces. Anything else (CFM_API_ADDR naming another node, an unparsable
+// URL, a name to resolve) is not, so the local token is not sent there.
+func apiBaseIsThisHost(base string) bool {
+	u, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	host := u.Hostname()
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() {
+		return true
+	}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return false
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.Equal(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+var localTokenWarned bool
+
+// warnUnusableLocalToken tells the operator, once per command, why the CLI
+// may be refused (401/503) when the local token file is unusable.
+func warnUnusableLocalToken() {
+	if localTokenWarned {
+		return
+	}
+	localTokenWarned = true
+	fmt.Fprintf(os.Stderr, "cfm: %s holds no usable token, so the CLI falls back to AUTH_TOKEN; delete it and restart cfm to have a new one created\n",
+		hostsecrets.Path(hostsecrets.LocalToken))
 }
 
 func sslSockDefaults() (string, string) {

@@ -343,18 +343,49 @@ function cfm_admin_token(): string
     // does not need it (it authenticates via the unix-socket assertion flow, and
     // only ever reads this token to log whether it is missing). This keeps the
     // hard scoped/admin boundary: a scoped process never reaches the admin token.
+    //
+    // The reference placeholder (TOKEN-HERE-FROM-CFM-WEB) reads as unset, as in
+    // the daemon (config.PlaceholderAuthToken): it is public and never accepted.
+    // A root caller with no AUTH_TOKEN (a node kept out of cfm-web) uses the
+    // daemon's generated local admin token, which it accepts over loopback.
     if (cfm_running_as_root()) {
         static $overlayToken = null;
         if ($overlayToken === null) {
             $overlay = cfm_parse_conf('/etc/cfm/cfm.api.conf');
-            $overlayToken = trim((string)($overlay['AUTH_TOKEN'] ?? $overlay['TOKEN'] ?? ''));
+            $overlayToken = cfm_unset_if_placeholder((string)($overlay['AUTH_TOKEN'] ?? $overlay['TOKEN'] ?? ''));
         }
         if ($overlayToken !== '') {
             return $overlayToken;
         }
     }
     $cfg = cfm_conf();
-    return trim((string)($cfg['AUTH_TOKEN'] ?? $cfg['TOKEN'] ?? ''));
+    $token = cfm_unset_if_placeholder((string)($cfg['AUTH_TOKEN'] ?? $cfg['TOKEN'] ?? ''));
+    if ($token === '' && cfm_running_as_root()) {
+        $token = cfm_local_admin_token();
+    }
+    return $token;
+}
+
+// The reference cfm.conf placeholder for AUTH_TOKEN; keep equal to
+// config.PlaceholderAuthToken in the daemon.
+const CFM_PLACEHOLDER_AUTH_TOKEN = 'TOKEN-HERE-FROM-CFM-WEB';
+
+function cfm_unset_if_placeholder(string $token): string
+{
+    $token = trim($token);
+    return $token === CFM_PLACEHOLDER_AUTH_TOKEN ? '' : $token;
+}
+
+// The daemon's local admin token (hostsecrets LOCAL_TOKEN), root-only, 0600.
+// Read only by a root caller; '' when absent or unreadable.
+function cfm_local_admin_token(): string
+{
+    $path = '/var/lib/cfm/secrets/local_token';
+    if (is_link($path) || !is_file($path) || !is_readable($path)) {
+        return '';
+    }
+    $raw = @file_get_contents($path, false, null, 0, 4096);
+    return $raw === false ? '' : trim($raw);
 }
 
 function cfm_should_log_auth_token_missing_once(): bool

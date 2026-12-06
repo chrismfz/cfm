@@ -94,7 +94,8 @@ func TestNormalizeAdminIPMode(t *testing.T) {
 		wantMode  string
 		wantKnown bool
 	}{
-		{"", adminIPModeOff, true},
+		{"", adminIPModeEnforce, true}, // unset = enforce since 2026-12-06
+		{"  ", adminIPModeEnforce, true},
 		{"off", adminIPModeOff, true},
 		{"nonsense", adminIPModeOff, false}, // unknown → off, but flagged so we WARN
 		{"enfroce", adminIPModeOff, false},  // the footgun typo must not read as recognized

@@ -140,7 +140,8 @@ Startup lines in the API log (`logging.LogfAPI`):
   with `; armed with an auto-generated MCP_TOKEN persisted at /var/lib/cfm/mcp_token …`
   when the token was generated.
 - When the server is off: `[apiserver] mcp: MCP server disabled (<reason>)`.
-  `<reason>` is one of `disabled by config (MCP=off)`, `AUTH_TOKEN not set`,
+  `<reason>` is one of `disabled by config (MCP=off)`,
+  `no admin token (AUTH_TOKEN / LOCAL_TOKEN) for the in-process dispatch`,
   `MCP_TOKEN not set and auto-generate failed: …` or
   `MCP_TOKEN too weak (need >= 24 chars)`.
 
