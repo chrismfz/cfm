@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.06
+
 ### Changed
 - **WAF rule 10036 (Sneeit Framework callback RCE) blocks.** A Sneeit ajax
   request whose `callback` names a dangerous PHP/WordPress function now gets
@@ -66,8 +70,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   have the assets cached and fetch none (anefani.gr, a Greek crowd). From
   the 2026-12-06 read: of 78 arms the badge marked, 1 was people, and that
   one is the case this closes.
-
-## 2026.12.06
 
 ### Added
 - **The open arm so far on `vhost_features`** (log only): while a vhost is
