@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.06
+
 ### Added
 - **The open arm so far on `vhost_features`** (log only): while a vhost is
   under the automatic challenge, its 5-minute line carries the arm's
@@ -77,8 +81,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - The CLI sends `LOCAL_TOKEN` only to this host's daemon: with `CFM_API_ADDR` naming another node it sends
   `AUTH_TOKEN`, as before.
 - The MCP server arms on a node outside cfm-web too (no `AUTH_TOKEN`): its reads run on `LOCAL_TOKEN`.
-
-## 2026.12.06
 
 ### Fixed
 - **A challenged vhost's crowd readings no longer count the challenge as
