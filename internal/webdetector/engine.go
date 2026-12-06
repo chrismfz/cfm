@@ -2626,7 +2626,7 @@ func (e *Engine) snapshotMiniLocked(now time.Time) map[string]MiniMetrics {
 		uaCounts := map[string]int{}
 		pathsUnion := map[string]struct{}{}
 		var cGET, cPOST, cHEAD, cOTHER int
-		var exemptReq, exemptBot int
+		var exemptReq, exemptBot, ownReq int
 
 		first := hs.buckets[0].from
 		last := hs.buckets[len(hs.buckets)-1].to
@@ -2663,6 +2663,7 @@ func (e *Engine) snapshotMiniLocked(now time.Time) map[string]MiniMetrics {
 			}
 			exemptReq += b.exemptReq
 			exemptBot += b.exemptBot
+			ownReq += b.cOwn
 			for ua, n := range b.uas {
 				uaCounts[ua] += n
 			}
@@ -2747,6 +2748,7 @@ func (e *Engine) snapshotMiniLocked(now time.Time) map[string]MiniMetrics {
 		}
 		m.BotRatioNC = botRatioNoExempt(botHits, tot, exemptBot, exemptReq)
 		m.ExemptFrac = float64(exemptReq) / float64(tot)
+		m.OwnFrac = float64(ownReq) / float64(tot)
 
 		// Path diversity
 		uniquePaths := len(pathsUnion)

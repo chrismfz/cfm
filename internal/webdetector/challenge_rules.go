@@ -1969,8 +1969,8 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
 
                             if e.cfg.ChallengeLog {
                                 logging.LogfCHALLENGES(
-				"[challenge][vhost] action=auto_on host=%s reason=%s score=%.2f on=%.2f off=%.2f uniqIP=%d uniq_on=%d uniq_off=%d uniq_max=%d rps=%.2f reasons=%s hold=%s",
-				host, autoWhy, row.Score, on, off, row.UniqueIPs, uniqOn, uniqOff, uniqMax, row.RPS, strings.Join(row.Reasons, ","), hold.String(),
+				"[challenge][vhost] action=auto_on host=%s reason=%s score=%.2f on=%.2f off=%.2f uniqIP=%d uniq_on=%d uniq_off=%d uniq_max=%d rps=%.2f reasons=%s hold=%s%s",
+				host, autoWhy, row.Score, on, off, row.UniqueIPs, uniqOn, uniqOff, uniqMax, row.RPS, strings.Join(row.Reasons, ","), hold.String(), ownShareField(row),
                                 )
                             }
 
@@ -2018,8 +2018,8 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
 
                             if e.cfg.ChallengeLog {
                                 logging.LogfCHALLENGES(
-                                    "[challenge][vhost] action=auto_on host=%s reason=%s score=%.2f on=%.2f off=%.2f uniqIP=%d uniq_on=%d uniq_off=%d uniq_max=%d rps=%.2f reasons=%s hold=%s",
-                                    host, autoWhy, row.Score, on, off, row.UniqueIPs, uniqOn, uniqOff, uniqMax, row.RPS, strings.Join(row.Reasons, ","), hold.String(),
+                                    "[challenge][vhost] action=auto_on host=%s reason=%s score=%.2f on=%.2f off=%.2f uniqIP=%d uniq_on=%d uniq_off=%d uniq_max=%d rps=%.2f reasons=%s hold=%s%s",
+                                    host, autoWhy, row.Score, on, off, row.UniqueIPs, uniqOn, uniqOff, uniqMax, row.RPS, strings.Join(row.Reasons, ","), hold.String(), ownShareField(row),
                                 )
                             }
 
@@ -2062,8 +2062,8 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
 
                             if e.cfg.ChallengeLog {
                                 logging.LogfCHALLENGES(
-                                    "[challenge][vhost] action=auto_on host=%s reason=%s score=%.2f on=%.2f off=%.2f uniqIP=%d min_uniq=%d uniq_on=%d uniq_off=%d uniq_max=%d rps=%.2f reasons=%s hold=%s",
-                                    host, autoWhy, row.Score, on, off, row.UniqueIPs, minUniq, uniqOn, uniqOff, uniqMax, row.RPS, strings.Join(row.Reasons, ","), hold.String(),
+                                    "[challenge][vhost] action=auto_on host=%s reason=%s score=%.2f on=%.2f off=%.2f uniqIP=%d min_uniq=%d uniq_on=%d uniq_off=%d uniq_max=%d rps=%.2f reasons=%s hold=%s%s",
+                                    host, autoWhy, row.Score, on, off, row.UniqueIPs, minUniq, uniqOn, uniqOff, uniqMax, row.RPS, strings.Join(row.Reasons, ","), hold.String(), ownShareField(row),
                                 )
                             }
 
@@ -2166,8 +2166,8 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
 
                         if e.cfg.ChallengeLog {
                             logging.LogfCHALLENGES(
-                                "[challenge][vhost] action=auto_off host=%s score=%.2f off=%.2f uniqIP=%d rps=%.2f reasons=%s reason=cooled",
-                                host, row.Score, off, row.UniqueIPs, row.RPS, strings.Join(row.Reasons, ","),
+                                "[challenge][vhost] action=auto_off host=%s score=%.2f off=%.2f uniqIP=%d rps=%.2f reasons=%s reason=cooled%s",
+                                host, row.Score, off, row.UniqueIPs, row.RPS, strings.Join(row.Reasons, ","), ownShareField(row),
                             )
                         }
 

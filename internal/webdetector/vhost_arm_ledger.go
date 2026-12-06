@@ -806,8 +806,8 @@ func (e *Engine) armWouldLiftCooled(host string, row SuspiciousRow, now time.Tim
 	if !first || !e.cfg.ChallengeLog {
 		return
 	}
-	logging.LogfCHALLENGES("[challenge][vhost] action=would_lift host=%s reason=cooled after=%s score=%.2f uniqIP=%d",
-		host, armMinutes(since), row.Score, row.UniqueIPs)
+	logging.LogfCHALLENGES("[challenge][vhost] action=would_lift host=%s reason=cooled after=%s score=%.2f uniqIP=%d%s",
+		host, armMinutes(since), row.Score, row.UniqueIPs, ownShareField(row))
 }
 
 // armTick runs once per vhost evaluation: the reconcile of arms this Engine

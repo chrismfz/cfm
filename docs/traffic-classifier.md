@@ -2056,7 +2056,9 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       row), `chal` (manual / auto / attack / none) and `trigger`, `dc`
       (Signal H's badge: the datacenter percent only WHILE the signal fires,
       at 50 % by default, so a vhost below it reads `-`, not its share),
-      `bot uad pathd post err`, `farm outl facet cost` (the solver-farm
+      `bot`, `exempt bot_nc score_nc` (P3) and `own` (the edge's own
+      endpoints' share of the requests, `-` when not read; 2026-12-06,
+      `docs/vhost-auto-arm.md` §4), `uad pathd post err`, `farm outl facet cost` (the solver-farm
       mark 0/1, then the rate-outlier, facet and cost badges, `-` when not
       firing), `clients resolvers` (clients with a clearance now in the
       10-minute window and those with 3+, as the re_solve ledger holds
