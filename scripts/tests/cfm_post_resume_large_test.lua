@@ -58,10 +58,12 @@ local cjson = { encode = function(t) return t end }
 local n = 0
 local function has(s, sub) return s:find(sub, 1, true) ~= nil end
 
-local chunk = "local CFG, SH, cjson, lower, has, build_resume_token = ...\n" .. ct_src .. "\n" .. st_src ..
+local warned = {}
+local function log_ev(_, ...) warned[#warned + 1] = table.concat({ ... }) end
+local chunk = "local CFG, SH, cjson, lower, has, build_resume_token, log_ev = ...\n" .. ct_src .. "\n" .. st_src ..
   "\nreturn store_post_resume"
 local store = assert((loadstring or load)(chunk))(CFG, SH, cjson, string.lower, has,
-  function() n = n + 1; return "tok" .. n end)
+  function() n = n + 1; return "tok" .. n end, log_ev)
 
 local function post(len)
   calls = {}
@@ -70,6 +72,7 @@ local function post(len)
     var = { content_type = "multipart/form-data; boundary=x", content_length = tostring(len) },
     req = { read_body = function() end, get_body_data = function() return body end },
     encode_base64 = function(s) return s end,
+    WARN = 4,
     time = function() return 1000 end,
   }
   return store("198.51.100.7", "myip.gr", "/clients/sysadmin/supporttickets.php", "POST")
@@ -101,13 +104,19 @@ check(t3 == nil and e3 == "size_limit", "a body over 512 KB is not stored (got "
 free = 16 * 1024 * 1024 - 1
 local t4, e4 = post(100000)
 check(t4 == nil and e4 == "dict_low", "a large body is refused below min_free (got " .. tostring(e4) .. ")")
+check(calls[1] == nil, "below min_free nothing is written")
 check(dict["pr|" .. tostring(t2)] ~= nil, "a refused store leaves the IP's entry alone")
 local t5 = post(1000)
 check(t5 ~= nil, "a small body is stored whatever the free space")
 free = 64 * 1024 * 1024
 safe_fail = true
+warned = {}
 local t6, e6 = post(100000)
 check(t6 == nil and e6 == "dict_low", "a safe_set refusal is no_replay (got " .. tostring(e6) .. ")")
+check(dict["pr|" .. tostring(t2)] ~= nil and dict["pri|198.51.100.7"] == t2,
+  "a refused store keeps the IP's pending entry")
+check(warned[1] and warned[1]:find("post_resume_dict_low", 1, true) ~= nil,
+  "a dict_low refusal is logged (got " .. tostring(warned[1]) .. ")")
 safe_fail = false
 
 if fails > 0 then

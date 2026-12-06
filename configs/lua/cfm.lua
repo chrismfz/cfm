@@ -728,15 +728,25 @@ local function store_post_resume(ip, host, uri, method)
   -- A large body (an attachment; ~4/3 of it after base64) shares cfm_decisions
   -- with the ban and decision state, so it never takes the dict's last
   -- min_free bytes, never evicts another key (safe_set) and is one per client
-  -- IP: the IP's previous large entry is dropped first. Any refusal is the
-  -- old no_replay fallback, never a lost ban.
+  -- IP: the IP's previous large entry is dropped once the new one is in (so
+  -- a refused store keeps it). The slot spans hosts, so two people behind one
+  -- NAT address replaying large forms within the TTL keep only the newer one.
+  -- Any refusal is the old no_replay fallback, never a lost ban. free_space()
+  -- counts whole free pages only, so a dict that once filled can read low and
+  -- refuse here although expired keys are reclaimable: the WARN below says so.
   local free = SH.free_space and SH:free_space()
-  if not free or free < CFG.post_resume_min_free then return nil, "dict_low" end
+  local ok
+  if free and free >= CFG.post_resume_min_free then
+    ok = SH:safe_set("pr|" .. token, value, CFG.post_resume_ttl_sec)
+  end
+  if not ok then
+    log_ev(ngx.WARN, "[cfm] post_resume_dict_low ip=", tostring(ip), " host=", tostring(host),
+      " body=", #body, " free=", tostring(free))
+    return nil, "dict_low"
+  end
   local ik = "pri|" .. tostring(ip)
   local old = SH:get(ik)
   if old then SH:delete("pr|" .. old) end
-  local ok = SH:safe_set("pr|" .. token, value, CFG.post_resume_ttl_sec)
-  if not ok then return nil, "dict_low" end
   SH:safe_set(ik, token, CFG.post_resume_ttl_sec)
   return token, nil
 end
