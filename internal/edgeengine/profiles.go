@@ -24,8 +24,8 @@ import "strings"
 // cfm-edge with the old engine still installed, a first-readable list takes
 // the old engine's copy: that is right only while CFM's sidecar deploy
 // refreshes every installed engine's copy, cfm-edge's included (the
-// packaging change that adopts cfm-edge must do it). The logs are picked by
-// mtime.
+// packaging change that adopts cfm-edge must do it). The logs are picked
+// from the one active engine's dir first, else by mtime (edgelog.availableFrom).
 
 // Profile is one in-path edge engine as CFM installs and manages it.
 type Profile struct {
