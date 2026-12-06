@@ -2,6 +2,7 @@ package maxmindupdater
 
 import (
 	"context"
+	"fmt"
 	"os"
 
 	cfgpkg "cfm/internal/config"
@@ -14,6 +15,16 @@ import (
 type Lifecycle struct {
 	cancel  context.CancelFunc
 	started bool
+	applied string // fingerprint of the config the running updater was built from
+}
+
+// fingerprint covers every field New takes, so a change to any of them
+// (credentials added to cfm.api.conf, a new source or edition list) rebuilds
+// the updater at the next config apply instead of waiting for a restart.
+func fingerprint(cfg *cfgpkg.MaxMindConfig) string {
+	return fmt.Sprintf("%v|%s|%s|%s|%v|%s|%s|%s|%s|%v",
+		cfg.Enabled, cfg.Source, cfg.AccountID, cfg.LicenseKey, cfg.Editions,
+		cfg.Dir, cfg.CheckEvery, cfg.MinAgeBetweenDL, cfg.HTTPTimeout, cfg.Permalinks)
 }
 
 // NewLifecycle returns a ready-to-use Lifecycle.
@@ -21,8 +32,8 @@ func NewLifecycle() *Lifecycle {
 	return &Lifecycle{}
 }
 
-// ApplyConfig starts, stops, or does nothing based on cfg.
-// Safe to call on every tick — it only acts when the enabled state changes.
+// ApplyConfig starts, stops, restarts or does nothing based on cfg.
+// Safe to call on every tick — it only acts when the config changes.
 func (l *Lifecycle) ApplyConfig(ctx context.Context, cfg *cfgpkg.MaxMindConfig) {
 	// apply default dir
 	if cfg.Dir == "" {
@@ -31,6 +42,13 @@ func (l *Lifecycle) ApplyConfig(ctx context.Context, cfg *cfgpkg.MaxMindConfig) 
 
 	_ = os.MkdirAll(cfg.Dir, 0o755)
 	_ = os.Chmod(cfg.Dir, 0o755)
+
+	if cfg.Enabled && l.started && fingerprint(cfg) != l.applied {
+		l.cancel()
+		l.cancel = nil
+		l.started = false
+		logging.Logf("[maxmind] config changed; restarting the updater")
+	}
 
 	switch {
 	case cfg.Enabled && !l.started:
@@ -55,6 +73,7 @@ func (l *Lifecycle) ApplyConfig(ctx context.Context, cfg *cfgpkg.MaxMindConfig) 
 		c, cancel := context.WithCancel(ctx)
 		l.cancel = cancel
 		l.started = true
+		l.applied = fingerprint(cfg)
 		go func() {
 			if err := upd.Run(c, func(f string, a ...any) { logging.Logf(f, a...) }); err != nil && c.Err() == nil {
 				logging.Logf("[maxmind] updater stopped: %v", err)
