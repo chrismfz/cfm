@@ -823,10 +823,10 @@ end
 -- the node MCP's edge_error_tail (grep "[cfm_waf] evidence"). host and value
 -- are client data: cut to EVIDENCE_MAX bytes, every byte outside printable
 -- ASCII, a quote or a backslash replaced, and quoted, so a line can neither
--- be split nor carry a terminal escape or a fake key=. One line per IP per
--- EVIDENCE_EVERY seconds per worker (a client can repeat the request at
--- will). Call it only for a hit record() will keep (not for a rule excluded
--- on this host).
+-- be split nor carry a terminal escape or a fake key=. One line per rule and
+-- IP per EVIDENCE_EVERY seconds per worker (a client can repeat the request
+-- at will; keyed per rule, so one rule's line never hides another's). Call it
+-- only for a hit record() will keep (not for a rule excluded on this host).
 local EVIDENCE_MAX, EVIDENCE_EVERY, EVIDENCE_IPS = 200, 60, 1000
 local evidence_last, evidence_n = {}, 0
 local function evidence_text(v)
@@ -836,7 +836,7 @@ end
 local function log_evidence(rule_id, host, ip, value)
   if type(value) ~= "string" or not (ngx and ngx.log and ngx.WARN) then return end
   local now = ngx.now and ngx.now() or 0
-  local key = tostring(ip)
+  local key = tostring(rule_id) .. "|" .. tostring(ip)
   local last = evidence_last[key]
   if last and now - last < EVIDENCE_EVERY then return end
   if not last then
@@ -2808,7 +2808,7 @@ local function check_impl(ctx, st)
   end
 
   -- ── 60d) PHP code in the query string (332, block, armed) ──────────────
-  -- Late, beside 331: an eval payload can also carry a marker an armed
+  -- Late, beside 330: an eval payload can also carry a marker an armed
   -- block rule reads (php://, a SQLi breakout), and that rule keeps the
   -- headline. The detector takes the RAW query (to the request-line budget):
   -- it splits it on `&` before decoding, as PHP does, so an encoded `%26`

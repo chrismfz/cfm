@@ -166,6 +166,9 @@ do
   check(ev and ev:find('value="callback=do_shortcode"', 1, true) ~= nil,
         "a _HOOK hit logs its callable too (got " .. tostring(ev) .. ")")
   logged = {}
+  waf.check(c)  -- the same IP again inside the minute
+  check(last_evidence() == nil, "one line per rule and IP a minute")
+  logged = {}
   waf.check(post(AJAX, "", "action=sneeit_articles_pagination&callback=the_theme_renderer&args=x"))
   check(last_evidence() == nil, "no hit, no evidence line")
 end

@@ -1001,7 +1001,11 @@ blocks since 2026-12-06 with the ban held per rule (`HoldAutoblock`;
 `RULE_331 = 1` arms it), so a pasted how-to costs one 403, never a ban. Held,
 it runs in the late group (after traversal, before 417), not beside 330 at
 step 60c; the logonly dropper / backdoor scanners still run before it. Block
-tier also applies on the panel ports, where only the query is read.
+tier also applies on the panel ports, where only the query is read (0 panel
+hits fleet-wide in the 7 days before). Residual: 331 is not in cfm.lua's
+`BURNIN_ENFORCE_IDS`, so a terminal post whose body is read only in the
+burn-in pass (chunked, past the first-pass read limit, or a path off the
+read list) records a logonly 331 and is not stopped.
 
 **Cost.** Plain finds, judged by the byte before; linear in the body. A body
 naming no executable file reads `touch` only. Bounds: per command 4 KB, 32
@@ -1079,9 +1083,8 @@ they pass the panel gate before the WAF (`cfm_panel_hosts.is_panel_api_or_sso`).
 404 needs a `<?`, `$_`, `eval`, `system` or `exec` marker that
 `$h=fopen(…);fwrite($h,chr(…))` lacks. Reading form bodies needs editor
 exclusions first: planned as a separate logonly rule (form fields, JSON string
-values, cookies). **Order:** runs late, beside 331, so a payload that also
-trips an armed block rule keeps that rule's headline (331 now runs later,
-in the held late group).
+values, cookies). **Order:** runs late, beside 330, so a payload that also
+trips an armed block rule keeps that rule's headline.
 
 Tests: `scripts/tests/cfm_waf_php_code_args_test.lua`.
 
