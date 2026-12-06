@@ -183,7 +183,7 @@ func apiBaseURL() string {
 		host = "127.0.0.1"
 	}
 
-	return fmt.Sprintf("http://%s:%d", host, cfg.Debug.Port)
+	return "http://" + net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(cfg.Debug.Port))
 }
 
 // apiAuthToken is the key CLI commands present to the local daemon: the

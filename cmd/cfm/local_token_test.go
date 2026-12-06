@@ -89,3 +89,20 @@ func TestAPIAuthTokenNeverSendsTheLocalTokenElsewhere(t *testing.T) {
 		}
 	}
 }
+
+// An IPv6 listen address gives a bracketed, parsable URL on this host.
+func TestAPIBaseURLBracketsIPv6(t *testing.T) {
+	conf := t.TempDir()
+	t.Setenv("CFM_CONFIG_DIR", conf)
+	t.Setenv("CFM_API_ADDR", "")
+	if err := os.WriteFile(filepath.Join(conf, "cfm.conf"), []byte("LISTEN_ADDRESS = \"::1\"\nPORT = 6060\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := apiBaseURL()
+	if got != "http://[::1]:6060" {
+		t.Fatalf("apiBaseURL = %q, want http://[::1]:6060", got)
+	}
+	if !apiBaseIsThisHost(got) {
+		t.Fatalf("%q not seen as this host", got)
+	}
+}

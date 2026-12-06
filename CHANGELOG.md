@@ -35,9 +35,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   working admin token, the same public string on every node that was never given a real one, so any local process
   could drive the admin API on 127.0.0.1:6060 with it. It is never accepted now (a placeholder node runs its API
   server on `LOCAL_TOKEN` alone). Every fleet node checked on 2026-12-06 already had its own token.
-  On such a node the MFA secrets stay readable: the key the placeholder derived is kept in
+  On such a node with MFA enrolled, the MFA secrets stay readable: the key the placeholder derived is kept in
   `/var/lib/cfm/auth-mfa.key` (an unused key found there is moved to `auth-mfa.key.pre-placeholder`; re-enrol, or
-  set `AUTH_MFA_ENCRYPTION_KEY`, to move off it), also when only `cfm.api.conf` held the placeholder. The cPanel
+  set `AUTH_MFA_ENCRYPTION_KEY`, to move off it), also when only `cfm.api.conf` held the placeholder. A node with
+  no MFA secret stored (a new one on the reference config) gets a random key instead; the choice is made once and
+  recorded in `auth-mfa.key.decided`. Where only `cfm.api.conf` held the placeholder and `cfm.conf` a real token,
+  that real token is now the node's `AUTH_TOKEN`: open cPanel plugin sessions log in again once. The cPanel
   plugin treats the placeholder as unset too and, run as root, falls back to `LOCAL_TOKEN`; its login and the
   embedded UI need a real `AUTH_TOKEN` there (their keys are no longer derived from the public string), and the
   daemon logs a warning at start saying so.
@@ -56,6 +59,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   longer logs a failed heartbeat, unblock poll and file list, with a DNS lookup each, every 20 seconds.
 - The CLI says once why it fell back to `AUTH_TOKEN` when `/var/lib/cfm/secrets/local_token` holds no usable token
   (delete it and restart cfm to have a new one), instead of failing with a bare `401`.
+- The CLI reaches a daemon listening on an IPv6 address (`http://[::1]:6060`; the brackets were missing).
 - The CLI sends `LOCAL_TOKEN` only to this host's daemon: with `CFM_API_ADDR` naming another node it sends
   `AUTH_TOKEN`, as before.
 - The MCP server arms on a node outside cfm-web too (no `AUTH_TOKEN`): its reads run on `LOCAL_TOKEN`.

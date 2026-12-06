@@ -473,19 +473,7 @@ func resolveMFAEncryptionKey(cfg *cfgpkg.Config) string {
 	}
 	token := strings.TrimSpace(cfg.API.AuthToken)
 	if cfg.API.AuthTokenPlaceholder {
-		// The effective AUTH_TOKEN was the reference placeholder, from which
-		// this node's MFA key was derived, until the placeholder started to
-		// read as unset. Keep that key (persisted, then read from the file)
-		// so enrolled MFA secrets still decrypt.
-		key, note, err := keepPlaceholderMFAKey(mfaKeyStatePath)
-		if err != nil {
-			logging.LogfAPI("[apiserver] MFA key: could not keep the key derived from the placeholder AUTH_TOKEN: %v", err)
-			return deriveMFAKey(cfgpkg.PlaceholderAuthToken)
-		}
-		if note != "" {
-			logging.LogfAPI("[apiserver] WARNING: AUTH_TOKEN is the reference placeholder; %s, so enrolled MFA keeps working. That key can be derived from the public placeholder: have each MFA user re-enroll, or set AUTH_MFA_ENCRYPTION_KEY", note)
-		}
-		return key
+		return placeholderMFAKey(cfg)
 	}
 	if token == "" {
 		key, err := loadOrCreateMFAEncryptionKey(mfaKeyStatePath)
@@ -498,6 +486,59 @@ func resolveMFAEncryptionKey(cfg *cfgpkg.Config) string {
 	}
 	logging.LogfAPI("[apiserver] AUTH_MFA_ENCRYPTION_KEY not set; deriving MFA key from AUTH_TOKEN")
 	return deriveMFAKey(token)
+}
+
+// placeholderMFAKey is the MFA key of a node whose effective AUTH_TOKEN is
+// the reference placeholder. That key used to be derived from it; the
+// placeholder reads as unset now, so the choice is made once, on the first
+// start that sees it, and recorded (mfaKeyDecidedPath): with MFA secrets
+// stored, the placeholder-derived key is kept in the key file so they still
+// decrypt; with none (a new node), the node gets a random key nobody can
+// derive from the public placeholder. Every later start reads the key file.
+func placeholderMFAKey(cfg *cfgpkg.Config) string {
+	decided := mfaKeyStatePath + ".decided"
+	if _, err := os.Stat(decided); err == nil {
+		key, err := loadOrCreateMFAEncryptionKey(mfaKeyStatePath)
+		if err != nil {
+			logging.LogfAPI("[apiserver] MFA key: could not read %s: %v", mfaKeyStatePath, err)
+			return ""
+		}
+		return key
+	}
+	stored, serr := mfaSecretsStored(cfg.Debug.AuthDBPath)
+	if serr != nil {
+		logging.LogfAPI("[apiserver] MFA key: could not tell whether MFA secrets are stored (%v); keeping the key derived from the placeholder AUTH_TOKEN", serr)
+		stored = true
+	}
+	var key, choice string
+	if stored {
+		k, note, err := keepPlaceholderMFAKey(mfaKeyStatePath)
+		if err != nil {
+			logging.LogfAPI("[apiserver] MFA key: could not keep the key derived from the placeholder AUTH_TOKEN: %v", err)
+			return deriveMFAKey(cfgpkg.PlaceholderAuthToken) // decided again next start
+		}
+		if note != "" {
+			logging.LogfAPI("[apiserver] WARNING: AUTH_TOKEN is the reference placeholder; %s, so enrolled MFA keeps working. That key can be derived from the public placeholder: have each MFA user re-enroll, or set AUTH_MFA_ENCRYPTION_KEY", note)
+		}
+		key, choice = k, "placeholder"
+	} else {
+		if moved, err := dropPlaceholderMFAKey(mfaKeyStatePath); err != nil {
+			logging.LogfAPI("[apiserver] MFA key: could not move the placeholder-derived key out of %s: %v", mfaKeyStatePath, err)
+			return deriveMFAKey(cfgpkg.PlaceholderAuthToken)
+		} else if moved {
+			logging.LogfAPI("[apiserver] MFA key: no MFA secret is stored, so the key derived from the placeholder AUTH_TOKEN is retired (moved to %s.placeholder)", mfaKeyStatePath)
+		}
+		k, err := loadOrCreateMFAEncryptionKey(mfaKeyStatePath)
+		if err != nil {
+			logging.LogfAPI("[apiserver] MFA key: no key at %s and none could be created: %v", mfaKeyStatePath, err)
+			return ""
+		}
+		key, choice = k, "own"
+	}
+	if err := os.WriteFile(decided, []byte(choice+"\n"), 0o600); err != nil {
+		logging.LogfAPI("[apiserver] MFA key: could not record the choice in %s: %v (made again next start)", decided, err)
+	}
+	return key
 }
 
 // deriveMFAKey is the MFA key a node without AUTH_MFA_ENCRYPTION_KEY derives

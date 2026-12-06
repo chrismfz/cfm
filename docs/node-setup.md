@@ -62,7 +62,7 @@ Setting them in `cfm.conf` instead works too (older nodes do); then make
 | Key | When |
 |---|---|
 | `NFT_DNAT_PRIORITY = -101` | **Imunify360 nodes.** WebShield DNATs at -100, ahead of CFM's default -99, and a connection is NAT'd once (`docs/imunify360-gap-analysis.md`, "WebShield"). `cfm edge check` `web-dnat-order` confirms it |
-| `ADMIN_TOKEN_IP_BINDING = "enforce"` | as the reference node runs it, if it does; the conf's own comment asks for a canary first on a new kind of node (`docs/security/control-plane.md` §4) |
+| `ADMIN_TOKEN_IP_BINDING = "logonly"` or `"off"` | only where cfm-web cannot reach the node from the address `API_URL`'s host resolves to (an `API_URL` behind Cloudflare or a load balancer): `enforce` is the default since 2026-12-06 and what the reference `cfm.conf` ships (`docs/security/control-plane.md` §4) |
 | `MAIL_RBL_SPAMHAUS_DQS_KEY` | the fleet's Spamhaus DQS key, on mail nodes |
 | `CLAMD_SOCKET` | `/run/nixpal-clamd.sock` with `nixpal-clamav` (the shipped default is `/run/cfm-clamd.sock`) |
 | `SMTP_ALLOWUSER` | only if the node has local accounts that send directly |

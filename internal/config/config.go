@@ -246,10 +246,13 @@ type APIConfig struct {
 	// generated when missing). It is this host's own admin key (the CLI, the
 	// in-process MCP dispatch), accepted only from loopback or a self IP.
 	LocalToken string
-	// AuthTokenPlaceholder: the last AUTH_TOKEN line read was the reference
-	// placeholder (read as unset). Only the MFA key migration reads it
-	// (apiserver resolveMFAEncryptionKey): a node that ran on the placeholder
-	// derived its MFA key from it, and enrolled users must keep working.
+	// AuthTokenPlaceholder: the effective AUTH_TOKEN was the reference
+	// placeholder (read as unset). ParseCFMConf sets it from the file's last
+	// AUTH_TOKEN line; cli.LoadConfigWithAPIOverride makes it follow the
+	// effective token across cfm.conf and cfm.api.conf. Read by the MFA key
+	// migration (apiserver placeholderMFAKey: the node's MFA key was derived
+	// from the placeholder) and by Start's warning that the cPanel plugin and
+	// the embedded UI need a real AUTH_TOKEN.
 	AuthTokenPlaceholder bool
 	// ADMIN_TOKEN_IP_BINDING — source-IP gate on the admin-token auth branch:
 	// "enforce" (the default when unset, since 2026-12-06), "logonly" (burn-in:
