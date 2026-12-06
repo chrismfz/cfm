@@ -40,6 +40,10 @@ type MiniMetrics struct {
 	// ExemptFrac (P3 shadow): the share of the window's requests from those
 	// exempt clients.
 	ExemptFrac float64
+	// OwnFrac (shadow): the share of the window's requests that were the
+	// edge's own challenge flow (isEdgeOwnEndpoint: the challenge page, the
+	// verify), which the scorer still counts as the site's traffic.
+	OwnFrac float64
 }
 
 // SuspiciousRow is the scored long-window output for CLI / API.
@@ -73,6 +77,13 @@ type SuspiciousRow struct {
 	// Rendered as exempt= / bot_nc= / score_nc= on vhost_profile and
 	// auto_on_ctx, and in this row's JSON (/webdet/suspicious, long-top).
 	ExemptFrac float64 `json:"exempt_frac"`
+	// OwnFrac (shadow, docs/vhost-auto-arm.md): the share of the horizon's
+	// requests that were the edge's own challenge flow (the challenge page
+	// and the verify). The scorer still counts them as the site's: an armed
+	// vhost's own challenge traffic is part of the score that keeps it
+	// armed. Rendered as own= on auto_on / auto_off / would_lift and
+	// vhost_profile; read by nothing that decides.
+	OwnFrac    float64 `json:"own_frac"`
 	BotRatioNC float64 `json:"bot_ratio_nc"`
 	ScoreNC    float64 `json:"score_nc"`
 	NCKnown    bool    `json:"nc_known"`
@@ -150,6 +161,9 @@ type bucket struct {
 	// ReqEx: the exempt requests, summed the same way (the exempt share is
 	// ReqEx / (ReqEx + ReqNC), free of Tot's per-tick truncation).
 	ReqNC, BotNC, ReqEx float64
+	// ReqOwn: the edge's own challenge-flow requests, summed the same way
+	// (the own share is ReqOwn / (ReqEx + ReqNC)).
+	ReqOwn float64
 }
 
 
@@ -263,6 +277,7 @@ for host, m := range snap {
         b.ReqNC += nc
         b.BotNC += m.BotRatioNC * nc
         b.ReqEx += all * m.ExemptFrac
+        b.ReqOwn += all * m.OwnFrac
     }
     if m.PathDiversity > b.PathDivMax {
         b.PathDivMax = m.PathDiversity
@@ -329,6 +344,7 @@ func (lw *LongWindow) SumAll() map[string]bucket {
                         agg.ReqNC += b.ReqNC
                         agg.BotNC += b.BotNC
                         agg.ReqEx += b.ReqEx
+                        agg.ReqOwn += b.ReqOwn
                         if b.PathDivMax > agg.PathDivMax {
                                 agg.PathDivMax = b.PathDivMax
                         }
@@ -625,6 +641,7 @@ const ncMinReq = 20
 func (lw *LongWindow) withNC(row SuspiciousRow, sig Signals, b bucket) SuspiciousRow {
 	if all := b.ReqEx + b.ReqNC; all > 0 {
 		row.ExemptFrac = b.ReqEx / all
+		row.OwnFrac = b.ReqOwn / all
 	}
 	if b.ReqNC < ncMinReq {
 		return row

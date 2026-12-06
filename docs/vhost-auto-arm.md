@@ -164,6 +164,20 @@ All lines are in `cfm.challenges.log` under `[challenge][vhost]`, gated on
     request and no static asset.
   - `contra=`: the P1 rule, see §5.
 
+**`own=<pct>` (2026-12-06, shadow): the challenge flow in the score.**
+- On `auto_on`, `auto_off reason=cooled`, `would_lift reason=cooled` and
+  `signal=vhost_profile`, from the long window (pooled over its horizon,
+  like `exempt`).
+- The percent of the vhost's requests that were the edge's own endpoints
+  (the exact challenge page and verify, `isEdgeOwnEndpoint`). #1934 took
+  them out of the crowd readings, but the scorer (RPS, status mix, per-IP
+  rate, UA and path diversity) still counts them as the site's, so an armed
+  vhost's own challenge traffic is part of the score that keeps it armed.
+- The 2026-12-06 read (`docs/abuse-defense-progress.md`): arms at 30 % or
+  more re-armed in 55 % of cases (8 % under 10 %) and read cooled in 47 %
+  (89 %). A correlation; this field is what the decision to leave the
+  challenge flow out of the scorer waits on. Nothing reads it.
+
 **`action=would_lift` (new): at most once per reason per arm.**
 - `reason=cooled after=<m>`: the scorer read the vhost cooled while the
   holddown kept the arm on.

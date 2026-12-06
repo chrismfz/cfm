@@ -121,6 +121,14 @@ func vhostProfileNC(row SuspiciousRow) string {
 		" score_nc=" + strconv.FormatFloat(row.ScoreNC, 'f', 2, 64)
 }
 
+// ownShareField renders SuspiciousRow.OwnFrac as " own=<pct>": the share
+// of the horizon's requests that were the edge's own challenge flow, which
+// the scorer still counts (shadow, docs/vhost-auto-arm.md). Read by nothing
+// that decides.
+func ownShareField(row SuspiciousRow) string {
+	return " own=" + strconv.Itoa(int(row.OwnFrac*100+0.5))
+}
+
 func (e *Engine) vhostProfileLine(host string, row SuspiciousRow, now time.Time) string {
 	chal := e.vhostChalState(host, now)
 	trigger := e.challengeV2VhostTier(host).Trigger
@@ -161,6 +169,7 @@ func (e *Engine) vhostProfileLine(host string, row SuspiciousRow, now time.Time)
 		" dc=" + badge(DCFracShadowPercent(host)) +
 		" bot=" + f2(row.BotRatio) +
 		vhostProfileNC(row) +
+		ownShareField(row) +
 		" uad=" + f2(row.UADiversity) +
 		" pathd=" + f2(row.PathDiversity) +
 		" post=" + f2(row.PostRatio) +
