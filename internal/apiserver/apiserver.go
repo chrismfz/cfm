@@ -510,7 +510,7 @@ func validateStartupConfig(cfg *cfgpkg.Config) error {
 		return nil
 	}
 	if strings.TrimSpace(cfg.API.AuthToken) == "" {
-		return errors.New("AUTH_TOKEN is required when API server is enabled; set AUTH_TOKEN in cfm.conf before startup")
+		return errors.New("AUTH_TOKEN is required when API server is enabled (the reference placeholder counts as unset); set a real AUTH_TOKEN in cfm.api.conf or cfm.conf before startup")
 	}
 	return nil
 }

@@ -9,6 +9,27 @@ import (
 	cfgpkg "cfm/internal/config"
 )
 
+// A node never given a real token (base placeholder, overlay present but
+// empty, as the packaged cfm.api.conf ships) has no AUTH_TOKEN at all: the
+// public placeholder must not reach the CLI or the daemon as a token.
+func TestLoadConfigWithAPIOverride_PlaceholderBaseEmptyOverlay(t *testing.T) {
+	dir := t.TempDir()
+	base := []byte("API_URL = \"" + cfgpkg.PlaceholderAPIURL + "\"\nAUTH_TOKEN = \"" + cfgpkg.PlaceholderAuthToken + "\"\n")
+	if err := os.WriteFile(filepath.Join(dir, "cfm.api.conf"), []byte("API_URL    =\nAUTH_TOKEN =\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfigWithAPIOverride(dir, base)
+	if err != nil {
+		t.Fatalf("LoadConfigWithAPIOverride: %v", err)
+	}
+	if cfg.API.URL != "" || cfg.API.AuthToken != "" {
+		t.Errorf("API.URL = %q, API.AuthToken = %q; want both unset", cfg.API.URL, cfg.API.AuthToken)
+	}
+	if got := cfgpkg.OverlayAPIAuthToken(dir); got != "" {
+		t.Errorf("OverlayAPIAuthToken = %q, want empty", got)
+	}
+}
+
 // TestLoadConfigWithAPIOverride_MaxMindAndAPI verifies that cfm.api.conf overlays
 // both the cfm-web API secrets and the MaxMind account credentials on top of a
 // secret-free base cfm.conf — the "one api.conf holds all per-server secrets"

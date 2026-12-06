@@ -20,7 +20,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Security
+- The reference `cfm.conf` placeholders now read as unset. `AUTH_TOKEN = "TOKEN-HERE-FROM-CFM-WEB"` used to be a
+  working admin token, the same public string on every node that was never given a real one, so any local process
+  could drive the admin API on 127.0.0.1:6060 with it. A node still on the placeholder now starts without the API
+  server (the firewall runs as before) and logs why; set a real `AUTH_TOKEN`, preferably in `cfm.api.conf`.
+  Every fleet node checked on 2026-12-06 already had its own token.
+
+### Fixed
+- `API_URL = "https://cfm.domain.tld"` (the placeholder) no longer starts the agent: a node kept out of cfm-web no
+  longer logs a failed heartbeat, unblock poll and file list, with a DNS lookup each, every 20 seconds.
 
 ## 2026.12.06
 

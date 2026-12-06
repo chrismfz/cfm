@@ -718,9 +718,9 @@ func ParseCFMConf(r io.Reader) (*Config, error) {
 		switch key {
 		// API
 		case "API_URL":
-			cfg.API.URL = val
+			cfg.API.URL = unsetIfPlaceholder(key, val, PlaceholderAPIURL, lineNo)
 		case "AUTH_TOKEN", "TOKEN":
-			cfg.API.AuthToken = val
+			cfg.API.AuthToken = unsetIfPlaceholder(key, val, PlaceholderAuthToken, lineNo)
 		case "ADMIN_TOKEN_IP_BINDING":
 			cfg.API.AdminTokenIPBinding = val
 		case "MCP_TOKEN":
@@ -1573,6 +1573,35 @@ func legacyStripInlineComment(s string) string {
 
 // warnedCutSecret holds the credential keys ParseCFMConf has warned about.
 var warnedCutSecret sync.Map
+
+// The reference cfm.conf ships these two values as fill-in-me placeholders.
+// Read as set, the placeholder token was a working admin token that anyone
+// can read in the public reference config (a local process on a node that
+// was never given a real one had the admin API on 127.0.0.1:6060), and the
+// placeholder URL kept the agent polling a host that does not exist (DNS
+// lookups and "heartbeat failed" every 20s on a node kept out of cfm-web on
+// purpose). Both now read as unset: no agent, and no API server until a real
+// AUTH_TOKEN is set (validateStartupConfig).
+const (
+	PlaceholderAPIURL    = "https://cfm.domain.tld"
+	PlaceholderAuthToken = "TOKEN-HERE-FROM-CFM-WEB"
+)
+
+// warnedPlaceholder holds the keys ParseCFMConf has warned about.
+var warnedPlaceholder sync.Map
+
+// unsetIfPlaceholder returns "" when val is the reference placeholder for key,
+// warning once per key per process (the file is parsed on every reload and by
+// most CLI commands).
+func unsetIfPlaceholder(key, val, placeholder string, lineNo int) string {
+	if val != placeholder {
+		return val
+	}
+	if _, seen := warnedPlaceholder.LoadOrStore(key, true); !seen {
+		log.Printf("config: warning: %s (cfm.conf or cfm.api.conf, line %d) is still the reference placeholder; it is read as unset", key, lineNo)
+	}
+	return ""
+}
 
 func (c *SystemTweaksConfig) SetDefaults() {
 	if c.CTPerGB == 0 {
