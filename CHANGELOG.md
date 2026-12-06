@@ -20,7 +20,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **GeoIP: a missing database, or one from the other source, is downloaded at the next check.** The updater waited
+  `MAXMIND_MIN_AGE` (72 h) after its last download even when the `.mmdb` file was gone, so a node whose files were
+  removed ran with no geo/ASN data for up to 3 days. A node that bootstrapped from IPLocate (country-only) and got
+  MaxMind credentials later kept the IPLocate files just as long. The state (`/var/lib/cfm/maxmind/.state.json`) now
+  records each file's source (read off the file's metadata for a state written by an older version), and the min
+  age only spaces out refreshes of a present file from the configured source.
 
 ## 2026.12.06
 
