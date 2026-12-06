@@ -201,9 +201,35 @@ func TestCheckOnce_BootstrapRecordsIPLocate(t *testing.T) {
 		t.Fatalf("state source = %q, want iplocate", got)
 	}
 
+	// Only the recorded source may trigger this download: the min age is
+	// not yet over.
+	st := readState(t, dir)
+	st.LastDownloaded = recent()
+	writeState(t, dir, *st)
 	newTestUpdater(t, srv, dir, true).checkOnce(context.Background(), noLog)
 	if fs.get("/maxmind/asn") != 1 {
 		t.Fatalf("maxmind GETs = %d, want 1 once the key works", fs.get("/maxmind/asn"))
+	}
+}
+
+// A removed file is bootstrapped from IPLocate while MaxMind refuses, even
+// with another edition's file still in the directory.
+func TestCheckOnce_MissingFileBootstrapsWithOtherFilesPresent(t *testing.T) {
+	srv, fs := newFakeServer(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "GeoLite2-City.mmdb"), fakeMMDB("GeoLite2 City database"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	u := newTestUpdater(t, srv, dir, true)
+	u.cfg.LicenseKey = "revoked"
+
+	u.checkOnce(context.Background(), noLog)
+
+	if fs.get("/iplocate/asn.mmdb") != 1 {
+		t.Fatalf("iplocate GETs = %d, want 1", fs.get("/iplocate/asn.mmdb"))
+	}
+	if !fileExists(asnPath(dir)) {
+		t.Fatal("ASN file still missing")
 	}
 }
 

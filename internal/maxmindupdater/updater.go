@@ -156,7 +156,6 @@ func (u *Updater) Run(ctx context.Context, logf func(string, ...any)) error {
 func (u *Updater) checkOnce(ctx context.Context, logf func(string, ...any)) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	bootstrapNeeded := u.dirHasNoMMDB()
 
 	st, _ := u.loadState()
 	if st == nil {
@@ -172,6 +171,12 @@ func (u *Updater) checkOnce(ctx context.Context, logf func(string, ...any)) {
 	cur := u.currentSource()
 
 	for _, ed := range u.cfg.Editions {
+		path := filepath.Join(u.cfg.Dir, canonicalOutputName(ed))
+		missing := !fileExists(path)
+		// Bootstrap from IPLocate when THIS edition has no file: with the
+		// whole-directory test, a removed City file stayed missing while the
+		// MaxMind HEAD failed, because the ASN file was still there.
+		bootstrapNeeded := missing
 		url := u.sourceURL(ed)
 		if url == "" {
 			logf("[maxmind] no source URL for edition %s; skipping", ed)
@@ -207,8 +212,6 @@ func (u *Updater) checkOnce(ctx context.Context, logf func(string, ...any)) {
 		// MinAgeBetweenDL only spaces out refreshes of a file that is there
 		// (it once left a node with no geo database for up to 72 h after its
 		// files were removed, because the state still held the old lastDL).
-		path := filepath.Join(u.cfg.Dir, canonicalOutputName(ed))
-		missing := !fileExists(path)
 		have := st.Sources[ed]
 		if have == "" && !missing {
 			// State written before Sources existed: read it off the file.
@@ -241,7 +244,6 @@ func (u *Updater) checkOnce(ctx context.Context, logf func(string, ...any)) {
 		}
 		st.LastDownloaded[ed] = time.Now()
 		st.Sources[ed] = cur
-		bootstrapNeeded = false
 	}
 
 	if err := u.saveState(st); err != nil {
@@ -380,22 +382,6 @@ func detectSource(path string) string {
 		return sourceIPLocate
 	}
 	return sourceMaxMind
-}
-
-func (u *Updater) dirHasNoMMDB() bool {
-	ents, err := os.ReadDir(u.cfg.Dir)
-	if err != nil {
-		return true
-	}
-	for _, e := range ents {
-		if e.IsDir() {
-			continue
-		}
-		if strings.HasSuffix(strings.ToLower(e.Name()), ".mmdb") {
-			return false
-		}
-	}
-	return true
 }
 
 func canonicalOutputName(edition string) string {
