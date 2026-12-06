@@ -24,13 +24,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **A challenged vhost's crowd readings no longer count the challenge as
   pages of the site.** The challenge page and the verify (the edge's own
   exact `/__cfm_challenge` / `/__cfm_verify` locations) were counted as dynamic pages in the
-  per-address page / asset maps, the Referer / protocol counts and the
-  static share's base. Under an automatic challenge every challenged client
-  read as a visitor of two pages with no asset (www.ekalogeropoulos.gr: 27 000
-  of 32 800 requests were `/__cfm_challenge` and `/__cfm_verify`), so the
-  anomaly badge, `contra`, `vhost_profile` / `vhost_features` and the
-  rate-outlier signal read the challenge, not the site. Log-only readings;
-  nothing armed on them.
+  per-address page / asset maps, the Referer / protocol counts, the method
+  mix (`ua_top`, `head`, the static share's base). Under an automatic
+  challenge every challenged client read as a visitor of two pages with no
+  asset (www.ekalogeropoulos.gr: 27 000 of 32 800 requests were
+  `/__cfm_challenge` and `/__cfm_verify`), so the anomaly badge, `contra` and
+  `vhost_profile` / `vhost_features` read the challenge, not the site. The
+  rate-outlier signal (Signal C) still counts them, unchanged. Log-only
+  readings; nothing armed on them.
 
 ## 2026.12.05
 

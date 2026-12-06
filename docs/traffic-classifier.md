@@ -2062,9 +2062,9 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       (`abuse_shadow_vhost_profile_short.go`, over WINDOW, 2 minutes by
       default; since 2026-12-06 the edge's own exact endpoints,
       `isEdgeOwnEndpoint`: `/__cfm_challenge`, `/__cfm_verify`, the admin
-      auth check, are never a dynamic page nor in the static share's base, so
-      a challenged client is not read as two pages with no asset; `ua_top`
-      and `head` still count them): `ua_top` (the busiest UA string's share of the logged
+      auth check, are not the site's traffic in any of these readings, the
+      method mix included, so a challenged client is not read as two pages
+      with no asset; Signal C's rate outlier still counts them): `ua_top` (the busiest UA string's share of the logged
       requests) and `net_top` (the busiest /24 (/48) network's share of all
       requests), `asn_top=AS<n>:<pct>` and
       `dc_all` (the busiest ASN among the 200 busiest addresses, and the
