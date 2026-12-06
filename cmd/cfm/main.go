@@ -191,6 +191,10 @@ func apiBaseURL() string {
 func apiAuthToken() string {
 	if tok := strings.TrimSpace(hostsecrets.Effective(hostsecrets.LocalToken, "")); tok != "" {
 		return tok
+	} else if _, err := os.Lstat(hostsecrets.Path(hostsecrets.LocalToken)); err == nil {
+		// The file is there but holds no usable token: the daemon leaves it
+		// alone and runs one it keeps in memory, which no CLI can read.
+		warnUnusableLocalToken()
 	}
 	dir, _ := cli.ResolveConfigDir("")
 	if dir == "" {
@@ -205,6 +209,19 @@ func apiAuthToken() string {
 		return ""
 	}
 	return strings.TrimSpace(cfg.API.AuthToken)
+}
+
+var localTokenWarned bool
+
+// warnUnusableLocalToken tells the operator, once per command, why the CLI
+// may be refused (401/503) when the local token file is unusable.
+func warnUnusableLocalToken() {
+	if localTokenWarned {
+		return
+	}
+	localTokenWarned = true
+	fmt.Fprintf(os.Stderr, "cfm: %s holds no usable token, so the CLI falls back to AUTH_TOKEN; delete it and restart cfm to have a new one created\n",
+		hostsecrets.Path(hostsecrets.LocalToken))
 }
 
 func sslSockDefaults() (string, string) {

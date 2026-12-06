@@ -93,8 +93,9 @@ everything else takes its arguments in the query.
 
 ## 4. Admin-token source-IP binding
 
-`ADMIN_TOKEN_IP_BINDING = off | logonly | enforce` (default `off`,
-`admin_token_ip_binding.go`). Applies **only** to the admin token: the
+`ADMIN_TOKEN_IP_BINDING = off | logonly | enforce` (default `enforce` since
+2026-12-06, when every fleet node already ran it or showed admin-token traffic
+from cfm-web's `API_URL` address alone; `admin_token_ip_binding.go`). Applies **only** to the admin token: the
 `token_admin` branch of `TokenMiddleware` and the `/mcp` bearer gate
 (`mcpStaticBearer`): the presented admin token must come from loopback ∪ this
 host's IPs ∪ `cfm.allow` / `cfm.dyndns` ∪ the `API_URL` host, keyed on the
@@ -106,8 +107,11 @@ carries the admin token (it uses the SSO cookie, a session or a scoped token
 from arbitrary IPs), so binding only the token touches no interactive access.
 
 It covers all three doors, including the edge (where nft cannot help), and
-holds when the firewall is off. Rollout: enforce on one node, test cfm-web SSO
-and API, then the fleet. Caveats:
+holds when the firewall is off. Before setting `enforce` on a node where
+cfm-web reaches it from another address than the `API_URL` host's, add that
+address to `cfm.allow`, or run `logonly` and read `would_block` first.
+`LOCAL_TOKEN` (§2) is bound to this host by its own check, in every mode
+(`LOCAL_TOKEN_FOREIGN_IP` anomaly, reason `local_token_source_ip`). Caveats:
 
 - The `API_URL` host is resolved per request; a DNS failure drops cfm-web out
   of the set until it recovers. Add cfm-web's IP to `cfm.allow` to make

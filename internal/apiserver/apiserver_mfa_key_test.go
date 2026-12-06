@@ -76,3 +76,41 @@ func TestResolveMFAEncryptionKey_UsesPersistedFallbackKey(t *testing.T) {
 		t.Fatalf("expected persisted key, got %q", got)
 	}
 }
+
+// A node that ran on the placeholder AUTH_TOKEN derived its MFA key from it.
+// Now that the placeholder reads as unset, the same key is kept (persisted
+// once), or every enrolled MFA secret would stop decrypting.
+func TestResolveMFAEncryptionKey_KeepsThePlaceholderDerivedKey(t *testing.T) {
+	tmp := filepath.Join(t.TempDir(), "auth-mfa.key")
+	prev := mfaKeyStatePath
+	mfaKeyStatePath = tmp
+	t.Cleanup(func() { mfaKeyStatePath = prev })
+
+	before := resolveMFAEncryptionKey(&cfgpkg.Config{API: cfgpkg.APIConfig{AuthToken: cfgpkg.PlaceholderAuthToken}})
+	cfg, err := cfgpkg.ParseCFMConf(strings.NewReader("AUTH_TOKEN = \"" + cfgpkg.PlaceholderAuthToken + "\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.API.AuthToken != "" || !cfg.API.AuthTokenPlaceholder {
+		t.Fatalf("placeholder parse: token=%q placeholder=%v", cfg.API.AuthToken, cfg.API.AuthTokenPlaceholder)
+	}
+	if got := resolveMFAEncryptionKey(cfg); got != before {
+		t.Fatalf("MFA key changed on the upgrade: %q, want the placeholder-derived %q", got, before)
+	}
+	if got := resolveMFAEncryptionKey(cfg); got != before {
+		t.Fatalf("second start: %q, want %q", got, before)
+	}
+	if raw, _ := os.ReadFile(tmp); strings.TrimSpace(string(raw)) != before {
+		t.Fatalf("persisted %q, want %q", raw, before)
+	}
+
+	// A stored key is never replaced.
+	other := filepath.Join(t.TempDir(), "auth-mfa.key")
+	if err := os.WriteFile(other, []byte("persisted-key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mfaKeyStatePath = other
+	if got := resolveMFAEncryptionKey(cfg); got != "persisted-key" {
+		t.Fatalf("stored key replaced: %q", got)
+	}
+}

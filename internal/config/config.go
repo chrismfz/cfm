@@ -246,14 +246,19 @@ type APIConfig struct {
 	// generated when missing). It is this host's own admin key (the CLI, the
 	// in-process MCP dispatch), accepted only from loopback or a self IP.
 	LocalToken string
+	// AuthTokenPlaceholder: the last AUTH_TOKEN line read was the reference
+	// placeholder (read as unset). Only the MFA key migration reads it
+	// (apiserver resolveMFAEncryptionKey): a node that ran on the placeholder
+	// derived its MFA key from it, and enrolled users must keep working.
+	AuthTokenPlaceholder bool
 	// ADMIN_TOKEN_IP_BINDING — source-IP gate on the admin-token auth branch:
-	// "off" (default), "logonly" (burn-in: log would-block, still allow), or
-	// "enforce" (403 from any source outside loopback ∪ selfIPs ∪ cfm.allow /
-	// cfm.dyndns ∪ the API_URL host). Neutralizes a leaked admin token from a
+	// "enforce" (the default when unset, since 2026-12-06), "logonly" (burn-in:
+	// log would-block, still allow), or "off". enforce: 403 from any source
+	// outside loopback ∪ selfIPs ∪ cfm.allow / cfm.dyndns ∪ the API_URL host. Neutralizes a leaked admin token from a
 	// foreign IP without touching scoped tokens, embed cookies or sessions.
 	AdminTokenIPBinding string
 	MCPToken            string // MCP_TOKEN — client-facing auth for the read-only MCP server; kept separate from AuthToken so the MCP credential is not the admin/API token
-	MCPEnabled          *bool  // MCP / MCP_ENABLED (on/off) kill-switch; nil = unset = default ON (arm when AUTH_TOKEN is present, auto-generating an MCP_TOKEN if none is set)
+	MCPEnabled          *bool  // MCP / MCP_ENABLED (on/off) kill-switch; nil = unset = default ON (arm when an admin token, LOCAL_TOKEN or AUTH_TOKEN, is present, auto-generating an MCP_TOKEN if none is set)
 	AutoBlockSend       bool   // AUTOBLOCK_SEND_TO_API
 	ManualBlockSend     bool   // MANUAL_BLOCK_SEND_TO_API
 	UnblockSend         bool   // UNBLOCK_SEND_TO_API
@@ -726,6 +731,7 @@ func ParseCFMConf(r io.Reader) (*Config, error) {
 			cfg.API.URL = unsetIfPlaceholder(key, val, PlaceholderAPIURL, lineNo)
 		case "AUTH_TOKEN", "TOKEN":
 			cfg.API.AuthToken = unsetIfPlaceholder(key, val, PlaceholderAuthToken, lineNo)
+			cfg.API.AuthTokenPlaceholder = val == PlaceholderAuthToken
 		case "ADMIN_TOKEN_IP_BINDING":
 			cfg.API.AdminTokenIPBinding = val
 		case "MCP_TOKEN":
@@ -1585,8 +1591,10 @@ var warnedCutSecret sync.Map
 // was never given a real one had the admin API on 127.0.0.1:6060), and the
 // placeholder URL kept the agent polling a host that does not exist (DNS
 // lookups and "heartbeat failed" every 20s on a node kept out of cfm-web on
-// purpose). Both now read as unset: no agent, and no API server until a real
-// AUTH_TOKEN is set (validateStartupConfig).
+// purpose). Both now read as unset: no agent, and the placeholder token is
+// never accepted (the API server runs on the generated LOCAL_TOKEN alone).
+// APIConfig.AuthTokenPlaceholder records that the placeholder was there, for
+// the one key derived from it that must not change (the MFA key).
 const (
 	PlaceholderAPIURL    = "https://cfm.domain.tld"
 	PlaceholderAuthToken = "TOKEN-HERE-FROM-CFM-WEB"

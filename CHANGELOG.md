@@ -35,10 +35,22 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   working admin token, the same public string on every node that was never given a real one, so any local process
   could drive the admin API on 127.0.0.1:6060 with it. It is never accepted now (a placeholder node runs its API
   server on `LOCAL_TOKEN` alone). Every fleet node checked on 2026-12-06 already had its own token.
+  On such a node the MFA secrets stay readable: the key the placeholder derived is kept once in
+  `/var/lib/cfm/auth-mfa.key` (re-enrol, or set `AUTH_MFA_ENCRYPTION_KEY`, to move off it). The cPanel plugin
+  treats the placeholder as unset too and, run as root, falls back to `LOCAL_TOKEN`.
+- **`ADMIN_TOKEN_IP_BINDING` defaults to `enforce`.** An unset key now means `enforce` (was `off`), and the
+  reference `cfm.conf` ships `enforce`: `AUTH_TOKEN` is accepted only from loopback, the node's own IPs,
+  `cfm.allow` / `cfm.dyndns` and the `API_URL` host. A live `cfm.conf` keeps its own line; `off` / `logonly` still
+  work. All 13 fleet nodes ran `enforce` on 2026-12-06 with no refused cfm-web call.
+- A `LOCAL_TOKEN` presented from elsewhere is now its own anomaly (`LOCAL_TOKEN_FOREIGN_IP`, reason
+  `local_token_source_ip`), no longer reported as a foreign admin token.
 
 ### Fixed
 - `API_URL = "https://cfm.domain.tld"` (the placeholder) no longer starts the agent: a node kept out of cfm-web no
   longer logs a failed heartbeat, unblock poll and file list, with a DNS lookup each, every 20 seconds.
+- The CLI says once why it fell back to `AUTH_TOKEN` when `/var/lib/cfm/secrets/local_token` holds no usable token
+  (delete it and restart cfm to have a new one), instead of failing with a bare `401`.
+- The MCP server arms on a node outside cfm-web too (no `AUTH_TOKEN`): its reads run on `LOCAL_TOKEN`.
 
 ## 2026.12.06
 

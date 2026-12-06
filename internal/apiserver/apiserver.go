@@ -459,6 +459,18 @@ func resolveMFAEncryptionKey(cfg *cfgpkg.Config) string {
 		return key
 	}
 	token := strings.TrimSpace(cfg.API.AuthToken)
+	if token == "" && cfg.API.AuthTokenPlaceholder {
+		// The node ran on the reference placeholder token, from which its MFA
+		// key was derived, until the placeholder started to read as unset.
+		// Keep that key (persisted once, then read like any stored key) so
+		// enrolled MFA secrets still decrypt.
+		if key, kept, err := keepPlaceholderMFAKey(mfaKeyStatePath); err != nil {
+			logging.LogfAPI("[apiserver] MFA key: could not keep the key derived from the placeholder AUTH_TOKEN: %v", err)
+		} else if kept {
+			logging.LogfAPI("[apiserver] WARNING: AUTH_TOKEN is the reference placeholder; kept the MFA key derived from it in %s so enrolled MFA keeps working. That key can be derived from the public placeholder: have each MFA user re-enroll, or set AUTH_MFA_ENCRYPTION_KEY", mfaKeyStatePath)
+			return key
+		}
+	}
 	if token == "" {
 		key, err := loadOrCreateMFAEncryptionKey(mfaKeyStatePath)
 		if err != nil {
@@ -468,10 +480,39 @@ func resolveMFAEncryptionKey(cfg *cfgpkg.Config) string {
 		logging.LogfAPI("[apiserver] AUTH_MFA_ENCRYPTION_KEY and AUTH_TOKEN not set; using persisted MFA key at %s", mfaKeyStatePath)
 		return key
 	}
-	sum := sha256.Sum256([]byte("cfm/goauth/mfa/v1:" + token))
-	derived := base64.RawStdEncoding.EncodeToString(sum[:]) // 32-byte key when decoded
 	logging.LogfAPI("[apiserver] AUTH_MFA_ENCRYPTION_KEY not set; deriving MFA key from AUTH_TOKEN")
-	return derived
+	return deriveMFAKey(token)
+}
+
+// deriveMFAKey is the MFA key a node without AUTH_MFA_ENCRYPTION_KEY derives
+// from its AUTH_TOKEN (a 32-byte key, base64 without padding).
+func deriveMFAKey(token string) string {
+	sum := sha256.Sum256([]byte("cfm/goauth/mfa/v1:" + token))
+	return base64.RawStdEncoding.EncodeToString(sum[:])
+}
+
+// keepPlaceholderMFAKey persists the key derived from the placeholder
+// AUTH_TOKEN at path, once: kept=false when path already holds a key (it is
+// then the key in use, read by loadOrCreateMFAEncryptionKey as before).
+func keepPlaceholderMFAKey(path string) (key string, kept bool, err error) {
+	if raw, rerr := os.ReadFile(path); rerr == nil && strings.TrimSpace(string(raw)) != "" {
+		return "", false, nil
+	} else if rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+		return "", false, rerr
+	}
+	key = deriveMFAKey(cfgpkg.PlaceholderAuthToken)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", false, err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(key+"\n"), 0o600); err != nil {
+		return "", false, err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return "", false, err
+	}
+	return key, true, nil
 }
 
 func loadOrCreateMFAEncryptionKey(path string) (string, error) {

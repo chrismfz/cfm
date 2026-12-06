@@ -56,6 +56,9 @@ func LoadConfigWithAPIOverride(cfgDir string, baseBytes []byte) (*cfgpkg.Config,
 		if s := strings.TrimSpace(api.API.AuthToken); s != "" {
 			cfg.API.AuthToken = s
 		}
+		if api.API.AuthTokenPlaceholder {
+			cfg.API.AuthTokenPlaceholder = true
+		}
 		if api.API.AutoBlockSend {
 			cfg.API.AutoBlockSend = true
 		}

@@ -490,10 +490,12 @@ func TokenMiddleware(adminToken string, store *TokenStore, opts ...TokenMiddlewa
 					// this host always, whatever ADMIN_TOKEN_IP_BINDING says.
 					if !localTokenSourceAllowed(r) {
 						auditAuthAttempt(r, authAttemptAudit{Kind: "token", Result: "blocked_source_ip", AuthMech: authnMechLocalAudit, Status: http.StatusForbidden})
-						publishRequestAnomaly(r, "ADMIN_TOKEN_FOREIGN_IP", http.StatusForbidden)
+						// Its own anomaly and reason: the key to rotate is the
+						// local token (delete the file, restart), not AUTH_TOKEN.
+						publishRequestAnomaly(r, "LOCAL_TOKEN_FOREIGN_IP", http.StatusForbidden)
 						logging.LogfAPI("[apiserver] event=api_audit reason=local_token_source_ip src_ip=%s method=%s path=%q status=%d",
 							realIPFromRequest(r), r.Method, r.URL.Path, http.StatusForbidden)
-						setAPIAnomalyReason(w, r, "admin_token_source_ip")
+						setAPIAnomalyReason(w, r, "local_token_source_ip")
 						setAuthIdentityNoCacheHeaders(w)
 						w.Header().Set("Content-Type", "application/json")
 						w.WriteHeader(http.StatusForbidden)

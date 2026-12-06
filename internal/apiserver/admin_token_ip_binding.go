@@ -28,9 +28,9 @@ import (
 // so a leak can forge a scoped viewer cookie.
 
 const (
-	adminIPModeOff     = "off"     // default — no source-IP check (behaviour unchanged)
+	adminIPModeOff     = "off"     // no source-IP check
 	adminIPModeLogonly = "logonly" // burn-in — log would-block, still allow
-	adminIPModeEnforce = "enforce" // reject (403) admin-token requests from a foreign source IP
+	adminIPModeEnforce = "enforce" // default (unset) since 2026-12-06 — reject (403) admin-token requests from a foreign source IP
 )
 
 // adminIPPolicy is the resolved source-IP binding policy for the admin token.
@@ -44,13 +44,17 @@ func (p adminIPPolicy) active() bool {
 	return p.mode == adminIPModeLogonly || p.mode == adminIPModeEnforce
 }
 
-// normalizeAdminIPMode maps a config value to a known mode. It fails OPEN on an
+// normalizeAdminIPMode maps a config value to a known mode. Unset is enforce
+// (since 2026-12-06: every fleet node's admin-token traffic came from cfm-web's
+// API_URL address alone, with no would_block line). It fails OPEN on an
 // unrecognized value (a typo must never lock the plane), but returns
 // recognized=false so the caller can WARN — otherwise `ADMIN_TOKEN_IP_BINDING =
 // enfroce` would silently disable the gate.
 func normalizeAdminIPMode(s string) (mode string, recognized bool) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "", "off", "0", "false", "no", "disable", "disabled":
+	case "":
+		return adminIPModeEnforce, true
+	case "off", "0", "false", "no", "disable", "disabled":
 		return adminIPModeOff, true
 	case adminIPModeLogonly, "dryrun", "dry-run", "log", "log-only":
 		return adminIPModeLogonly, true
