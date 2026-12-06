@@ -77,6 +77,7 @@ type vhostShort struct {
 	dynRefInt                            int // dynamic requests referred by the site itself
 	head, proto, h10Browser, h10All      int
 	logged                               int // the method mix: requests the access log carried
+	own                                  int // of them, on CFM's own paths (isCFMOwnPath)
 	h10IPs                               map[string]struct{}
 	botIPs                               map[string]struct{} // ipsBotUA over the window
 	botIPsCapped                         bool                // a bucket's set hit maxBotUAIPsPerBucket
@@ -161,6 +162,7 @@ func (e *Engine) vhostProfileShort(host string) *vhostShort {
 		v.proto += b.cProto
 		v.head += b.cHEAD
 		v.logged += b.cGET + b.cPOST + b.cHEAD + b.cOTHER
+		v.own += b.cOwn
 		v.h10Browser += b.cH10Browser
 		v.h10All += b.cH10
 		for ip := range b.ipsH10 {
@@ -377,7 +379,7 @@ func (e *Engine) vhostProfileShortRender(v *vhostShort, originNH string) (string
 	r.refIntN = v.dyn - v.dynDirect
 	r.uaTopPct = vpPctInt(v.uaTop, v.logged)
 	r.netTopPct = vpPctInt(netTop, v.req)
-	r.staticPct = vpPctInt(v.static, v.logged)
+	r.staticPct = vpPctInt(v.static, v.logged-v.own)
 	r.noassetPct, r.noassetN = v.noassetCounts()
 	r.oneshotPct, r.oneshotN = v.oneshotCounts()
 	r.ips, r.botIPs, r.botCapped = len(v.ips), len(v.botIPs), v.botIPsCapped
@@ -430,7 +432,7 @@ func (v *vhostShort) noasset() string {
 	if pct < 0 {
 		return "-"
 	}
-	return strconv.Itoa(pct) + "/" + strconv.Itoa(n) + "/" + vpPct(v.static, v.logged)
+	return strconv.Itoa(pct) + "/" + strconv.Itoa(n) + "/" + vpPct(v.static, v.logged-v.own)
 }
 
 // noassetCounts is noasset's share (percent, -1 when not measured) and the

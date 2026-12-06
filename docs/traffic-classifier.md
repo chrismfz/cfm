@@ -2060,7 +2060,11 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       them: low past its caps, 2 048 per vhost and 50 000 in all),
       `ask_clk`, then the short-window readings
       (`abuse_shadow_vhost_profile_short.go`, over WINDOW, 2 minutes by
-      default): `ua_top` (the busiest UA string's share of the logged
+      default; since 2026-12-06 the edge's own exact endpoints,
+      `isEdgeOwnEndpoint`: `/__cfm_challenge`, `/__cfm_verify`, the admin
+      auth check, are never a dynamic page nor in the static share's base, so
+      a challenged client is not read as two pages with no asset; `ua_top`
+      and `head` still count them): `ua_top` (the busiest UA string's share of the logged
       requests) and `net_top` (the busiest /24 (/48) network's share of all
       requests), `asn_top=AS<n>:<pct>` and
       `dc_all` (the busiest ASN among the 200 busiest addresses, and the

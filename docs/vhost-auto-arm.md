@@ -517,6 +517,19 @@ Without them those readings are `-` and only `ref_none` can be a behaviour
 tell (qualityweb ran it off until 2026-12-06). It defaults to on since
 2026-12-06, with `ABUSE_SHADOW` and `ABUSE_SHADOW_DATACENTER`.
 
+**CFM's own paths are not pages of the site (fixed 2026-12-06).** Until
+then the challenge page and the verify counted as dynamic pages in every
+crowd reading (`oneshot`, `noasset`, `b_gate`, `direct`, `ref_int`, `h1`,
+the static share's base, Signal C's per-address maps): under an automatic
+challenge a challenged client read as two pages with no asset, so a
+vhost's readings while `chal=auto` described the challenge, not the site
+(www.ekalogeropoulos.gr on 2026-12-06: 27 000 of 32 800 requests were
+`/__cfm_challenge` / `/__cfm_verify`, `b_gate=0/241/1`). `isEdgeOwnEndpoint`
+now keeps them out: the exact paths only, never a prefix, since the URI is
+the client's and `/__cfm/../product/1` reaches the origin's page. `ua_top`
+and `head` still count them. Read the `chal=auto` lines before the fix's
+deploy with that in mind.
+
 **For the replay:** `anomaly=` on `vhost_features`, on the ledger's
 `auto_on_ctx` / `on_ctx` and `vh_anom=` change meaning on 2026-12-06 (the
 browser readings, the asset gate, the 20-client floor). Read the arms and

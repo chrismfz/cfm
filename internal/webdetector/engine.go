@@ -317,6 +317,9 @@ type bucketSW struct {
 	// cDynRefInt: dynamic requests whose Referer is the vhost itself (its
 	// apex or www.): navigation inside the site (vhost_features ref_int).
 	cDynRefInt int
+	// cOwn: logged requests on CFM's own paths (isCFMOwnPath): the challenge
+	// page, the verify, cfm-admin; left out of the static share's base.
+	cOwn int
 	cDynProto   int
 	cDynH1      int
 	cProto      int
@@ -1904,6 +1907,18 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		b.c499++
 	}
 
+	// ownPath: one of the edge's own answers (the challenge page, the verify,
+	// the admin auth check: isEdgeOwnEndpoint), never a page of the site. The
+	// vhost's crowd readings (the per-address page / asset maps, the dynamic
+	// Referer and protocol counts, the static share) leave it out: under an
+	// automatic challenge every challenged client sent the challenge page
+	// and the verify, and read as a visitor of two pages with no asset
+	// (www.ekalogeropoulos.gr, 2026-12-06: 27 000 of 32 800 requests).
+	ownPath := isEdgeOwnEndpoint(rec.URI)
+	if ownPath {
+		b.cOwn++
+	}
+
 	// Method mix
 	switch rec.Method {
 	case "get":
@@ -1940,7 +1955,7 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		// narrow isChallengeExemptEndpoint list) are left out: an integration's
 		// steady sync out-rates a quiet shop's visitors by design (the vol2.gr
 		// e|connect bridge read as a 24-31x outlier every hour, 2026-11-18).
-		if e.cfg.AbuseShadow && e.cfg.AbuseShadowRateOutlier {
+		if e.cfg.AbuseShadow && e.cfg.AbuseShadowRateOutlier && !ownPath {
 			path, _, _ := strings.Cut(rec.URI, "?")
 			origin := originSeconds(rec)
 			b.originSec += origin
@@ -2118,7 +2133,7 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	if proto == "-" {
 		proto = ""
 	}
-	if !isStaticAssetPath(p) {
+	if !isStaticAssetPath(p) && !ownPath {
 		b.cDyn++
 		if direct {
 			b.cDynDirect++
@@ -4015,7 +4030,7 @@ func (e *Engine) InjectObserved(ip, host, uri, method string, status int, reason
 	// Dynamic-only mirror for Signal C (a 403 is a dynamic response; static
 	// assets almost never 403, but gate anyway for parity with the main ingest).
 	// Only maintained when the shadow signal that reads it is enabled.
-	if e.cfg.AbuseShadow && e.cfg.AbuseShadowRateOutlier && countsTowardRateOutlier(uri) {
+	if e.cfg.AbuseShadow && e.cfg.AbuseShadowRateOutlier && countsTowardRateOutlier(uri) && !isEdgeOwnEndpoint(uri) {
 		if b.ipsDyn == nil {
 			b.ipsDyn = make(map[string]int)
 		}
