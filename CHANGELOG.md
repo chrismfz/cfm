@@ -21,13 +21,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
-- **`own=` on the automatic vhost challenge's lines** (log only): `auto_on`,
-  `auto_off reason=cooled`, `would_lift reason=cooled` and `vhost_profile`
-  carry the percent of the vhost's requests that were the edge's own
-  challenge page and verify. The scorer still counts them as the site's
-  traffic, so an armed vhost's own challenge flow can hold its score up;
-  this measures how much before anything changes (`docs/vhost-auto-arm.md`
-  §4).
+- **`own=` on the automatic vhost challenge's lines** (shadow): a
+  `suspicious_vhost` `auto_on`, `auto_off` / `would_lift reason=cooled` and
+  `vhost_profile` carry the percent of the vhost's requests that were the
+  edge's own endpoints (in practice the challenge page and the verify;
+  `own_frac` / `own_known` in the suspicious-vhost API rows). The scorer
+  still counts them as the site's traffic, so an armed vhost's own
+  challenge flow can hold its score up; this measures how much before
+  anything changes (`docs/vhost-auto-arm.md` §4). Nothing reads it.
 
 ## 2026.12.06
 

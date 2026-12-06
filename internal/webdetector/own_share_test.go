@@ -49,8 +49,15 @@ func TestOwnFracLongWindowPooled(t *testing.T) {
 	if got := ownShareField(row); got != " own=43" {
 		t.Fatalf("render %q", got)
 	}
-	if got := ownShareField(SuspiciousRow{}); got != " own=0" {
-		t.Fatalf("zero %q", got)
+	if !row.OwnKnown {
+		t.Fatal("OwnKnown false on a row with requests")
+	}
+	// No row, or a row that summed nothing: not reported, never a zero.
+	if got := ownShareField(SuspiciousRow{Host: "gone.gr"}); got != " own=-" {
+		t.Fatalf("unknown %q", got)
+	}
+	if got := ownShareField(SuspiciousRow{OwnKnown: true}); got != " own=0" {
+		t.Fatalf("measured zero %q", got)
 	}
 	one, _ := lw.One("armed.gr")
 	if one.OwnFrac != row.OwnFrac {

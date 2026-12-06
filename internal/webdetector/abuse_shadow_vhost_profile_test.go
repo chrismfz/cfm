@@ -19,7 +19,7 @@ func TestVhostProfileLine(t *testing.T) {
 	reSolves.record("shop.gr", "198.51.100.10", now)
 	e := &Engine{}
 	row := SuspiciousRow{Host: "shop.gr", UniqueIPs: 120, RPS: 1.5, Score: 0.52, Reasons: []string{"scanner_like_path_diversity"},
-		BotRatio: 0.1, ExemptFrac: 0.3, OwnFrac: 0.426, BotRatioNC: 0.04, ScoreNC: 0.48, NCKnown: true, UADiversity: 0.09, PathDiversity: 0.47, PostRatio: 0.02, ErrRatio: 0.18}
+		BotRatio: 0.1, ExemptFrac: 0.3, OwnFrac: 0.426, OwnKnown: true, BotRatioNC: 0.04, ScoreNC: 0.48, NCKnown: true, UADiversity: 0.09, PathDiversity: 0.47, PostRatio: 0.02, ErrRatio: 0.18}
 	l := e.vhostProfileLine("shop.gr", row, now.Add(time.Minute))
 	for _, want := range []string{
 		"signal=vhost_profile host=shop.gr uniq=120 rps=1.50 score=0.52 reasons=scanner_like_path_diversity chal=none trigger=-",

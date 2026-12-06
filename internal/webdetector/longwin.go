@@ -41,8 +41,8 @@ type MiniMetrics struct {
 	// exempt clients.
 	ExemptFrac float64
 	// OwnFrac (shadow): the share of the window's requests that were the
-	// edge's own challenge flow (isEdgeOwnEndpoint: the challenge page, the
-	// verify), which the scorer still counts as the site's traffic.
+	// edge's own endpoints (isEdgeOwnEndpoint), which the scorer still
+	// counts as the site's traffic.
 	OwnFrac float64
 }
 
@@ -78,12 +78,16 @@ type SuspiciousRow struct {
 	// auto_on_ctx, and in this row's JSON (/webdet/suspicious, long-top).
 	ExemptFrac float64 `json:"exempt_frac"`
 	// OwnFrac (shadow, docs/vhost-auto-arm.md): the share of the horizon's
-	// requests that were the edge's own challenge flow (the challenge page
-	// and the verify). The scorer still counts them as the site's: an armed
-	// vhost's own challenge traffic is part of the score that keeps it
-	// armed. Rendered as own= on auto_on / auto_off / would_lift and
-	// vhost_profile; read by nothing that decides.
+	// requests that were the edge's own endpoints (isEdgeOwnEndpoint: in
+	// practice the challenge page and the verify). The scorer still counts
+	// them as the site's: an armed vhost's own challenge traffic is part of
+	// the score that keeps it armed. OwnKnown is false when the row summed
+	// no request (no long-window row, or an empty one): own= then reads "-",
+	// not a measured zero. Rendered as own= on a suspicious_vhost auto_on,
+	// auto_off / would_lift reason=cooled and vhost_profile; read by
+	// nothing that decides.
 	OwnFrac    float64 `json:"own_frac"`
+	OwnKnown   bool    `json:"own_known"`
 	BotRatioNC float64 `json:"bot_ratio_nc"`
 	ScoreNC    float64 `json:"score_nc"`
 	NCKnown    bool    `json:"nc_known"`
@@ -161,7 +165,7 @@ type bucket struct {
 	// ReqEx: the exempt requests, summed the same way (the exempt share is
 	// ReqEx / (ReqEx + ReqNC), free of Tot's per-tick truncation).
 	ReqNC, BotNC, ReqEx float64
-	// ReqOwn: the edge's own challenge-flow requests, summed the same way
+	// ReqOwn: the edge's own endpoints' requests, summed the same way
 	// (the own share is ReqOwn / (ReqEx + ReqNC)).
 	ReqOwn float64
 }
@@ -642,6 +646,7 @@ func (lw *LongWindow) withNC(row SuspiciousRow, sig Signals, b bucket) Suspiciou
 	if all := b.ReqEx + b.ReqNC; all > 0 {
 		row.ExemptFrac = b.ReqEx / all
 		row.OwnFrac = b.ReqOwn / all
+		row.OwnKnown = true
 	}
 	if b.ReqNC < ncMinReq {
 		return row
