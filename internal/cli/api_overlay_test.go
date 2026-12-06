@@ -136,3 +136,36 @@ func TestAPIOverlayKeysAreTheOnesApplied(t *testing.T) {
 		t.Errorf("MCP in cfm.api.conf was applied; add it to APIOverlayKeys")
 	}
 }
+
+// AuthTokenPlaceholder says whether the EFFECTIVE token was the placeholder
+// (the MFA key was derived from it): the overlay's real token clears the base
+// placeholder, the overlay's placeholder (which used to win) sets it.
+func TestLoadConfigWithAPIOverride_PlaceholderFlagFollowsTheEffectiveToken(t *testing.T) {
+	const real = "real-token-0123456789abcdef"
+	ph := "AUTH_TOKEN = \"" + cfgpkg.PlaceholderAuthToken + "\"\n"
+	rl := "AUTH_TOKEN = \"" + real + "\"\n"
+	for _, tc := range []struct {
+		name, base, overlay string
+		wantTok             string
+		wantFlag            bool
+	}{
+		{"base placeholder, overlay real (the fleet layout)", ph, rl, real, false},
+		{"base placeholder, overlay empty", ph, "AUTH_TOKEN =\n", "", true},
+		{"base real, overlay placeholder", rl, ph, real, true},
+		{"base real, no overlay token", rl, "API_URL =\n", real, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "cfm.api.conf"), []byte(tc.overlay), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := LoadConfigWithAPIOverride(dir, []byte(tc.base))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.API.AuthToken != tc.wantTok || cfg.API.AuthTokenPlaceholder != tc.wantFlag {
+				t.Fatalf("token=%q placeholder=%v, want %q %v", cfg.API.AuthToken, cfg.API.AuthTokenPlaceholder, tc.wantTok, tc.wantFlag)
+			}
+		})
+	}
+}

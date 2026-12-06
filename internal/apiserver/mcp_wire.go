@@ -173,7 +173,7 @@ func registerMCPServer(m *http.ServeMux, cfg *cfgpkg.Config, store *TokenStore, 
 		dispatchTok = adminTok
 	}
 
-	// Default-ON arming: with AUTH_TOKEN present and no explicit MCP=off, the
+	// Default-ON arming: with an admin token (LOCAL_TOKEN or AUTH_TOKEN) and no explicit MCP=off, the
 	// server arms, auto-generating a distinct MCP_TOKEN if none is configured
 	// (see mcpArmToken). This is what lets the fleet gateway reach every node's
 	// /mcp without hand-editing MCP_TOKEN into ~20 cfm.conf files.

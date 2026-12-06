@@ -55,3 +55,37 @@ func TestAPIAuthTokenPrefersTheLocalToken(t *testing.T) {
 		t.Fatalf("weak local token, no AUTH_TOKEN: got %q, want empty", got)
 	}
 }
+
+// The local token goes only to this host's daemon: CFM_API_ADDR naming
+// another node gets AUTH_TOKEN, never the local key.
+func TestAPIAuthTokenNeverSendsTheLocalTokenElsewhere(t *testing.T) {
+	dir := t.TempDir()
+	defer hostsecrets.SetDirForTest(filepath.Join(dir, "secrets"))()
+	conf := filepath.Join(dir, "etc")
+	if err := os.MkdirAll(conf, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CFM_CONFIG_DIR", conf)
+	if err := os.WriteFile(filepath.Join(conf, "cfm.conf"), []byte("AUTH_TOKEN = \"fleet-token-123\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	local := strings.Repeat("d4", 24)
+	if err := os.MkdirAll(hostsecrets.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hostsecrets.Path(hostsecrets.LocalToken), []byte(local+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for addr, want := range map[string]string{
+		"http://127.0.0.1:6060":      local,
+		"http://[::1]:6060":          local,
+		"http://localhost:6060":      local,
+		"https://203.0.113.9:6061":   "fleet-token-123",
+		"https://other.example:6061": "fleet-token-123",
+	} {
+		t.Setenv("CFM_API_ADDR", addr)
+		if got := apiAuthToken(); got != want {
+			t.Errorf("CFM_API_ADDR=%s: got %q, want %q", addr, got, want)
+		}
+	}
+}

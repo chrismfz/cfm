@@ -25,6 +25,8 @@ import (
 	"cfm/internal/sysctl"
 	"context"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -189,7 +191,10 @@ func apiBaseURL() string {
 // AUTH_TOKEN from cfm.conf / cfm.api.conf (a daemon from before LOCAL_TOKEN,
 // on the first start of an upgrade). Empty when neither is there.
 func apiAuthToken() string {
-	if tok := strings.TrimSpace(hostsecrets.Effective(hostsecrets.LocalToken, "")); tok != "" {
+	if !apiBaseIsThisHost(apiBaseURL()) {
+		// CFM_API_ADDR names another node: its daemon refuses this host's
+		// local token, and the token must never leave the host.
+	} else if tok := strings.TrimSpace(hostsecrets.Effective(hostsecrets.LocalToken, "")); tok != "" {
 		return tok
 	} else if _, err := os.Lstat(hostsecrets.Path(hostsecrets.LocalToken)); err == nil {
 		// The file is there but holds no usable token: the daemon leaves it
@@ -209,6 +214,38 @@ func apiAuthToken() string {
 		return ""
 	}
 	return strings.TrimSpace(cfg.API.AuthToken)
+}
+
+// apiBaseIsThisHost reports whether base (apiBaseURL) is this host's daemon:
+// its host is loopback, "localhost" or an address of one of this host's
+// interfaces. Anything else (CFM_API_ADDR naming another node, an unparsable
+// URL, a name to resolve) is not, so the local token is not sent there.
+func apiBaseIsThisHost(base string) bool {
+	u, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	host := u.Hostname()
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() {
+		return true
+	}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return false
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.Equal(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 var localTokenWarned bool

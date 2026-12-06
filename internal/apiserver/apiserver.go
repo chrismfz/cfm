@@ -146,6 +146,12 @@ func Start(
 ) {
 	if isAPIServerEnabled(cfg) {
 		ensureLocalToken(cfg)
+		if cfg.API.AuthTokenPlaceholder && strings.TrimSpace(cfg.API.AuthToken) == "" {
+			// The cPanel plugin's assertion key and the embed cookie key are
+			// derived from AUTH_TOKEN; from the public placeholder anyone
+			// could forge them, so they are not derived any more.
+			logging.LogfAPI("[apiserver] WARNING: AUTH_TOKEN is the reference placeholder (read as unset): the CLI and /cfm-admin run on LOCAL_TOKEN, but the cPanel/WHM plugin login and the embedded UI need a real AUTH_TOKEN in cfm.api.conf (they answer secret_missing until then)")
+		}
 	}
 	if err := validateStartupConfig(cfg); err != nil {
 		logging.LogfAPI("[apiserver] fatal startup config error: %v", err)
@@ -339,7 +345,14 @@ func Start(
 	if adminIPMode, adminIPKnown := normalizeAdminIPMode(cfg.API.AdminTokenIPBinding); !adminIPKnown {
 		logging.LogfAPI("[apiserver] WARNING: unrecognized ADMIN_TOKEN_IP_BINDING=%q — admin-token source-IP binding DISABLED (treated as off)", cfg.API.AdminTokenIPBinding)
 	} else {
-		logging.LogfAPI("[apiserver] admin-token source-IP binding: mode=%s", adminIPMode)
+		if strings.TrimSpace(cfg.API.AdminTokenIPBinding) == "" {
+			// The default changed from off to enforce (2026-12-06): say so, so
+			// a node whose cfm-web egress is not the API_URL host's address
+			// can tell why the admin token is refused (set logonly or off).
+			logging.LogfAPI("[apiserver] admin-token source-IP binding: mode=%s (the default: ADMIN_TOKEN_IP_BINDING is unset; set logonly or off to change it)", adminIPMode)
+		} else {
+			logging.LogfAPI("[apiserver] admin-token source-IP binding: mode=%s", adminIPMode)
+		}
 	}
 	handler = TokenMiddleware(cfg.API.AuthToken, store,
 		WithAdminTokenIPBinding(cfg.API.AdminTokenIPBinding, cfgDir, cfg.API.URL),
@@ -459,17 +472,20 @@ func resolveMFAEncryptionKey(cfg *cfgpkg.Config) string {
 		return key
 	}
 	token := strings.TrimSpace(cfg.API.AuthToken)
-	if token == "" && cfg.API.AuthTokenPlaceholder {
-		// The node ran on the reference placeholder token, from which its MFA
-		// key was derived, until the placeholder started to read as unset.
-		// Keep that key (persisted once, then read like any stored key) so
-		// enrolled MFA secrets still decrypt.
-		if key, kept, err := keepPlaceholderMFAKey(mfaKeyStatePath); err != nil {
+	if cfg.API.AuthTokenPlaceholder {
+		// The effective AUTH_TOKEN was the reference placeholder, from which
+		// this node's MFA key was derived, until the placeholder started to
+		// read as unset. Keep that key (persisted, then read from the file)
+		// so enrolled MFA secrets still decrypt.
+		key, note, err := keepPlaceholderMFAKey(mfaKeyStatePath)
+		if err != nil {
 			logging.LogfAPI("[apiserver] MFA key: could not keep the key derived from the placeholder AUTH_TOKEN: %v", err)
-		} else if kept {
-			logging.LogfAPI("[apiserver] WARNING: AUTH_TOKEN is the reference placeholder; kept the MFA key derived from it in %s so enrolled MFA keeps working. That key can be derived from the public placeholder: have each MFA user re-enroll, or set AUTH_MFA_ENCRYPTION_KEY", mfaKeyStatePath)
-			return key
+			return deriveMFAKey(cfgpkg.PlaceholderAuthToken)
 		}
+		if note != "" {
+			logging.LogfAPI("[apiserver] WARNING: AUTH_TOKEN is the reference placeholder; %s, so enrolled MFA keeps working. That key can be derived from the public placeholder: have each MFA user re-enroll, or set AUTH_MFA_ENCRYPTION_KEY", note)
+		}
+		return key
 	}
 	if token == "" {
 		key, err := loadOrCreateMFAEncryptionKey(mfaKeyStatePath)
@@ -491,28 +507,40 @@ func deriveMFAKey(token string) string {
 	return base64.RawStdEncoding.EncodeToString(sum[:])
 }
 
-// keepPlaceholderMFAKey persists the key derived from the placeholder
-// AUTH_TOKEN at path, once: kept=false when path already holds a key (it is
-// then the key in use, read by loadOrCreateMFAEncryptionKey as before).
-func keepPlaceholderMFAKey(path string) (key string, kept bool, err error) {
-	if raw, rerr := os.ReadFile(path); rerr == nil && strings.TrimSpace(string(raw)) != "" {
-		return "", false, nil
-	} else if rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
-		return "", false, rerr
-	}
+// keepPlaceholderMFAKey makes path hold the key derived from the placeholder
+// AUTH_TOKEN and returns it. A node on the placeholder never read path (its key
+// was derived), so a different key found there is stale: it is moved aside to
+// path.pre-placeholder, never deleted. note says what was done ("" when path
+// already held the key).
+func keepPlaceholderMFAKey(path string) (key, note string, err error) {
 	key = deriveMFAKey(cfgpkg.PlaceholderAuthToken)
+	raw, rerr := os.ReadFile(path)
+	switch {
+	case rerr == nil && strings.TrimSpace(string(raw)) == key:
+		return key, "", nil
+	case rerr != nil && !errors.Is(rerr, os.ErrNotExist):
+		return "", "", rerr
+	}
+	note = "kept the MFA key derived from it in " + path
+	if rerr == nil && strings.TrimSpace(string(raw)) != "" {
+		aside := path + ".pre-placeholder"
+		if err := os.Rename(path, aside); err != nil {
+			return "", "", err
+		}
+		note += " (the key that was there, which this node did not use, is in " + aside + ")"
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return "", false, err
+		return "", "", err
 	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, []byte(key+"\n"), 0o600); err != nil {
-		return "", false, err
+		return "", "", err
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
-		return "", false, err
+		return "", "", err
 	}
-	return key, true, nil
+	return key, note, nil
 }
 
 func loadOrCreateMFAEncryptionKey(path string) (string, error) {

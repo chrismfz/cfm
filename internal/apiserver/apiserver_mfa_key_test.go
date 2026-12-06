@@ -104,13 +104,23 @@ func TestResolveMFAEncryptionKey_KeepsThePlaceholderDerivedKey(t *testing.T) {
 		t.Fatalf("persisted %q, want %q", raw, before)
 	}
 
-	// A stored key is never replaced.
+	// A key file this placeholder node never read is stale: it is moved
+	// aside, never deleted, and the placeholder-derived key takes its place.
 	other := filepath.Join(t.TempDir(), "auth-mfa.key")
 	if err := os.WriteFile(other, []byte("persisted-key\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	mfaKeyStatePath = other
-	if got := resolveMFAEncryptionKey(cfg); got != "persisted-key" {
-		t.Fatalf("stored key replaced: %q", got)
+	if got := resolveMFAEncryptionKey(cfg); got != before {
+		t.Fatalf("stale key file: got %q, want the placeholder-derived %q", got, before)
+	}
+	if raw, _ := os.ReadFile(other + ".pre-placeholder"); strings.TrimSpace(string(raw)) != "persisted-key" {
+		t.Fatalf("stale key not kept aside: %q", raw)
+	}
+
+	// A real AUTH_TOKEN (no placeholder) derives from it, as before.
+	real := &cfgpkg.Config{API: cfgpkg.APIConfig{AuthToken: "real-token-0123456789abcdef"}}
+	if got := resolveMFAEncryptionKey(real); got != deriveMFAKey("real-token-0123456789abcdef") {
+		t.Fatalf("real token: got %q", got)
 	}
 }
