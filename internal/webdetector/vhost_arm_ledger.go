@@ -346,7 +346,10 @@ func (l *armLedger) noteVerifyCC(host, ip string, kind int, cc string) {
 		return
 	}
 	if ip != "" && kind != armVerifyClick {
-		k = firewall.CountKey(ip) // outside the lock, as in noteChallenged
+		// Outside the lock, as in noteChallenged. Per reject / ask too: once
+		// its guard view is warm CountKey answers from memory (staleGuardView
+		// never waits on nft), and ingest already calls it per request.
+		k = firewall.CountKey(ip)
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -377,6 +380,18 @@ func (l *armLedger) noteVerifyCC(host, ip string, kind int, cc string) {
 	case armVerifyClick:
 		a.clicks++
 	}
+}
+
+// armRejectedUnsolved counts the arm's rejected clients that never solved:
+// the farm reading (a person rejected once who then solves is not one).
+func armRejectedUnsolved(a *armRecord) int {
+	n := 0
+	for k := range a.rejected {
+		if _, ok := a.solved[k]; !ok {
+			n++
+		}
+	}
+	return n
 }
 
 // addArmClient adds client k to set (made on first use), at most
@@ -724,6 +739,7 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 	}
 	dur := armSince(a.on, now)
 	aud, _ := armAud(a.solverCC) // over the whole arm
+	rejUnsolved := armRejectedUnsolved(a)
 	if e.cfg.ChallengeLog {
 		capped := 0
 		if a.chalCapped {
@@ -733,9 +749,10 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 		if a.audAtHumans != "" {
 			humansAud = a.audAtHumans
 		}
-		logging.LogfCHALLENGES("[challenge][vhost] action=arm_outcome host=%s trigger=%s off_reason=%s dur=%s streak=%d challenged=%d challenged_bot=%d solved=%d solve_share=%s rejects=%d asks=%d clicks=%d would_lift_cooled=%s would_lift_humans=%s humans_aud=%s aud=%s capped=%d",
+		logging.LogfCHALLENGES("[challenge][vhost] action=arm_outcome host=%s trigger=%s off_reason=%s dur=%s streak=%d challenged=%d challenged_bot=%d solved=%d solve_share=%s rejects=%d asks=%d clicks=%d would_lift_cooled=%s would_lift_humans=%s humans_aud=%s aud=%s capped=%d rejected_clients=%d rejected_unsolved=%d asked_clients=%d",
 			a.host, a.trigger, offReason, armMinutes(dur), a.streak, len(a.chal), bots, solved, share,
-			a.rejects, a.asks, a.clicks, armMinutes(a.liftCooled), armMinutes(a.liftHumans), humansAud, aud, capped)
+			a.rejects, a.asks, a.clicks, armMinutes(a.liftCooled), armMinutes(a.liftHumans), humansAud, aud, capped,
+			len(a.rejected), rejUnsolved, len(a.asked))
 	}
 	p := map[string]interface{}{
 		"trigger":        a.trigger,
@@ -749,6 +766,11 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 		"rejects":        a.rejects,
 		"asks":           a.asks,
 		"clicks":         a.clicks,
+		// Clients, not events (a farm retries): rejected, of them never
+		// solved, and asked (2026-12-06; absent on older rows).
+		"rejected_clients":  len(a.rejected),
+		"rejected_unsolved": rejUnsolved,
+		"asked_clients":     len(a.asked),
 	}
 	if a.chalCapped {
 		p["capped"] = true

@@ -504,6 +504,13 @@ func TestArmOutcome_CarriesAud(t *testing.T) {
 		if i < 12 {
 			vhostArms.noteSolved("aud.gr", ip, "GR")
 		}
+		if i >= 10 && i < 20 { // 2 of them solve too; each retries twice
+			vhostArms.noteVerify("aud.gr", ip, armVerifyReject)
+			vhostArms.noteVerify("aud.gr", ip, armVerifyReject)
+		}
+		if i >= 30 {
+			vhostArms.noteVerify("aud.gr", ip, armVerifyAsk)
+		}
 	}
 	vhostArms.checkHumans(now.Add(5 * time.Minute))
 	e.armClosed("aud.gr", "cooled", now.Add(25*time.Minute))
@@ -517,6 +524,12 @@ func TestArmOutcome_CarriesAud(t *testing.T) {
 	}
 	if _, flat := rows[0].Payload["aud"]; flat {
 		t.Fatalf("aud must sit under shadow, not at the top")
+	}
+	// Clients, not events: 20 rejects from 10 clients, 8 of them never solved.
+	p := rows[0].Payload
+	if p["rejects"] != float64(20) || p["rejected_clients"] != float64(10) || p["rejected_unsolved"] != float64(8) || p["asked_clients"] != float64(10) {
+		t.Fatalf("client counts: rejects=%v rejected_clients=%v rejected_unsolved=%v asked_clients=%v",
+			p["rejects"], p["rejected_clients"], p["rejected_unsolved"], p["asked_clients"])
 	}
 }
 

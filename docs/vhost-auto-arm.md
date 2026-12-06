@@ -200,7 +200,10 @@ All lines are in `cfm.challenges.log` under `[challenge][vhost]`, gated on
     arm was open (per-IP, WAF, malpath and fingerprint-policy challenges
     too), not only the vhost arm's: read `solve_share` with that in mind.
   - `solved` and `solve_share` (over the challenged browser clients);
-  - `rejects`, `asks`, `clicks`;
+  - `rejects`, `asks`, `clicks` (events);
+  - `rejected_clients`, `rejected_unsolved` (of them, never solved: the
+    farm reading) and `asked_clients` (since 2026-12-06; absent on older
+    rows): clients, not events, since a farm retries;
   - the `would_lift` times (under `shadow` in the history payload);
   - `humans_aud` (the `aud` reading when `humans` fired, `-` if it never
     did) and `aud` (over the whole arm), under `shadow` as `humans_aud`,
@@ -428,8 +431,11 @@ alone).
      open arm so far, the arm ledger's counters read at the run instead of
      only at `arm_outcome` (same meaning: challenged clients, of them bot UA,
      browser solvers; rejects, asks and clicks are events; `aud` of the
-     solvers), plus the clients rejected (`arm_rejc`) and asked
-     (`arm_askc`). Read the clients, not the events: a farm retries (the
+     solvers), plus the clients rejected (`arm_rejc`), of them never
+     solved (`arm_rejn`, the farm reading: a person rejected once who then
+     solves is in `arm_rejc` and `arm_sol`, not in `arm_rejn`) and asked
+     (`arm_askc`); `arm_outcome` carries the same three as
+     `rejected_clients`, `rejected_unsolved`, `asked_clients`. Read the clients, not the events: a farm retries (the
      42 554 rejects on www.ekalogeropoulos.gr were mostly one farm
      retrying), and a bot in a retry loop on a site of people would read
      as a farm. Read rejects and asks together: an ask turns what would be a

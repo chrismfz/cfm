@@ -2043,8 +2043,8 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       `b_oneshot b_noasset b_ua_top b_net_top b_asn_top b_dc_all b_cc_top`,
       over the addresses with no bot UA, and `b_gate`, the asset gate read
       on the visitors who browse), the open arm so far (2026-12-06:
-      `arm_on arm_min arm_ch arm_bot arm_sol arm_rej arm_rejc arm_ask
-      arm_askc arm_clk arm_aud`, the arm ledger's counters at the run, the
+      `arm_on arm_min arm_ch arm_bot arm_sol arm_rej arm_rejc arm_rejn
+      arm_ask arm_askc arm_clk arm_aud`, the arm ledger's counters at the run, the
       `c` ones per client, all `-` with no open arm), then `anomaly`. Fields and method:
       `docs/vhost-auto-arm.md` §8.4.
     - `signal=vhost_profile` (2026-12-04, `abuse_shadow_vhost_profile.go`,

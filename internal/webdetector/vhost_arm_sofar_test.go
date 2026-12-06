@@ -11,7 +11,7 @@ import (
 func TestArmSoFarField(t *testing.T) {
 	l := newArmLedger()
 	on := time.Unix(1_800_000_000, 0)
-	if got := l.soFarField("shop.example.gr", on); got != " arm_on=- arm_min=- arm_ch=- arm_bot=- arm_sol=- arm_rej=- arm_rejc=- arm_ask=- arm_askc=- arm_clk=- arm_aud=-" {
+	if got := l.soFarField("shop.example.gr", on); got != " arm_on=- arm_min=- arm_ch=- arm_bot=- arm_sol=- arm_rej=- arm_rejc=- arm_rejn=- arm_ask=- arm_askc=- arm_clk=- arm_aud=-" {
 		t.Fatalf("no arm: %q", got)
 	}
 	l.openArm("shop.example.gr", "uniqip_on", SuspiciousRow{Host: "shop.example.gr", UniqueIPs: 200}, 25*time.Minute, 1, on)
@@ -25,7 +25,7 @@ func TestArmSoFarField(t *testing.T) {
 	l.noteVerifyCC("shop.example.gr", "10.0.0.1", armVerifySolved, "GR")
 	l.noteVerifyCC("shop.example.gr", "10.0.0.2", armVerifyAsk, "")
 	l.noteVerifyCC("shop.example.gr", "10.0.0.2", armVerifyClick, "")
-	want := " arm_on=shop.example.gr arm_min=12 arm_ch=11 arm_bot=1 arm_sol=1 arm_rej=20 arm_rejc=10 arm_ask=1 arm_askc=1 arm_clk=1 arm_aud=GR:100/1"
+	want := " arm_on=shop.example.gr arm_min=12 arm_ch=11 arm_bot=1 arm_sol=1 arm_rej=20 arm_rejc=10 arm_rejn=9 arm_ask=1 arm_askc=1 arm_clk=1 arm_aud=GR:100/1"
 	if got := l.soFarField("shop.example.gr", on.Add(12*time.Minute+30*time.Second)); got != want {
 		t.Fatalf("open arm:\n got %q\nwant %q", got, want)
 	}
