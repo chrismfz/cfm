@@ -264,7 +264,8 @@ fallback), triggered by the under-attack state rather than only by a reject.
     read, and no timer before it appears.
   - If the page is hidden (the visitor is in another tab), it waits for
     `visibilitychange` and shows the control when the tab is visible again.
-    This replaces today's `hid:1` post-while-hidden, for this case only.
+    This replaces today's post-while-hidden (no window size), for this case
+    only.
   - Keyboard (Space / Enter) and screen readers work: a native, labelled
     button.
   - The click posts the verify with the page's existing trajectory readings

@@ -226,12 +226,12 @@ type humanitySignals struct {
 	DJ *float64 `json:"dj"` // inter-event timing jitter: coefficient of variation of the gaps; needs 3 gaps
 	MJ *float64 `json:"mj"` // the largest single-event |movementX|+|movementY|, px
 	PD *float64 `json:"pd"` // ms from the first pointer-move event to the last; needs 2 events
-	// hid (2026-10-22 to 2026-12-07) was a corpus reading, 1 when the page
-	// was hidden at POST time. Retired (entry 2026-12-07 and 12-06 of the
-	// progress journal): it ran at twice the farm's rate on people (4.9 %
+	// hid (sent since 2026-10-22) was a corpus reading, 1 when the page
+	// was hidden at POST time. Retired on 2026-12-07 after the 12-06 read
+	// (progress journal): it ran at twice the farm's rate on people (4.9 %
 	// vs 2.4 %, 11 days 1.75 % vs 0.7 %) and fed nothing. The page still
 	// sends no ow/oh from a hidden page, so outer_zero cannot fire on a
-	// minimized window; a "hid" key from a page served before the change is
+	// minimized window; a "hid" key from a page loaded before the upgrade is
 	// ignored (json.Unmarshal drops unknown keys).
 	// The consistency readings' page side (2026-11-28,
 	// challenge_v2_consistency.go), scored by NOTHING: the Intl time zone,

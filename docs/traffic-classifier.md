@@ -1320,7 +1320,7 @@ not measured, and 0 of ~650 still allows up to ~0.5 % (rule of three), on
 hosts where the exposure has no TTL. The residual it carries:
 the pointer-less Windows Chrome/109 class E4 read 3 found walled (hs 130,
 `outer_zero` on every retry) would be walled on a listed host for good, not
-for an automatic challenge's lifetime. The hidden-page fix (`hid`, #1615,
+for an automatic challenge's lifetime. The hidden-page fix (#1615,
 in the same release) is expected to clear it, since a minimized window no longer
 reports a 0x0 size; if the next read still finds it, that is the α question.
 Counting this arm's rejects: `autoSourceOrder` puts `vhost_config` last, so a

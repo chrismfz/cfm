@@ -87,7 +87,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (4.9 % against 2.4 %; over 11 days 1.75 % against 0.7 %); nothing scored
   it. The fix it came with stays: a page hidden at POST time still sends no
   window size, so a minimized window never reads as a 0x0 `outer_zero`. A
-  `hid` from a page cached before the upgrade is ignored.
+  `hid` from a page loaded before the upgrade is ignored.
 
 ## 2026.12.07
 

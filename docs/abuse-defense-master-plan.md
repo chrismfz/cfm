@@ -856,7 +856,8 @@ already opened.
             policy would land on those humans too (`challenge`) or block
             them (`deny`). Next: candidate 3. qualityweb's `ABUSE_SHADOW`
             set to 1 like the other web nodes.
-          - **`hid` retired (operator, 2026-12-07).** The 12-06 fleet read
+          - **`hid` retired (operator, 2026-12-07; out of date order here, it
+            closes this item).** The 12-06 fleet read
             found people sending it twice as often as the farms (4.9 %
             against 2.4 %; over 11 days 1.75 % against 0.7 %), and it fed
             no member. The page no longer sends it; the fix it came with
