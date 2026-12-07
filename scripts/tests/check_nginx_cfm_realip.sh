@@ -94,9 +94,9 @@ http {
     }
 }
 EOF
-  "$NGINX" -p "$tmp" -c "$tmp/conf/nginx.conf" -t >"$tmp/t.out" 2>&1 ||
+  "$NGINX" -e "$tmp/logs/error.log" -p "$tmp" -c "$tmp/conf/nginx.conf" -t >"$tmp/t.out" 2>&1 ||
     { cat "$tmp/t.out" >&2; fail "nginx -t refused the reference conf"; }
-  "$NGINX" -p "$tmp" -c "$tmp/conf/nginx.conf" >"$tmp/run.out" 2>&1 &
+  "$NGINX" -e "$tmp/logs/error.log" -p "$tmp" -c "$tmp/conf/nginx.conf" >"$tmp/run.out" 2>&1 &
   pid=$!
   local i
   for i in $(seq 1 50); do
@@ -150,8 +150,10 @@ case_ "direct client with an empty X-Real-IP is logged as itself" 127.0.0.2 \
 if [ "$v6" = 1 ]; then
   case_ "edge over IPv6 (::1) X-Real-IP names the visitor" "$VISITOR" \
     -g -H "X-Real-IP: $VISITOR" "http://[::1]:$P"
+elif [ -n "${CI:-}" ]; then
+  fail "no IPv6 loopback on this runner — the ::1 trust would go untested"
 else
-  echo "skip - no IPv6 loopback here: the ::1 case did not run"
+  echo "skip - no IPv6 loopback here: the ::1 case did not run (CI fails instead)"
 fi
 
 P=$((base + 1))
