@@ -190,6 +190,17 @@ The history behind each rule below is in the code comments it names.
   parity pins are `TestEnsureBase_DedupeParity` / `TestApplyBaseInputRules_DedupeParity`
   (one fixture, `bantest.DuplicatedBaseChain`) and live `-run LiveNFTDedupe`
   on both engines.
+- **The IPv6 fragment guard is its own table, before defrag.**
+  `ip6 cfm_frag6_guard` (`internal/firewall/frag6guard`, `FRAG6_GUARD`,
+  default on) drops IPv6 fragments with an extension header in front of the
+  Fragment header at prerouting -450, before `nf_defrag_ipv6` (-400): the
+  CVE-2026-139281 mitigation for unpatched kernels. Every `inet cfm` chain
+  runs after reassembly, so a pre-defrag rule can never live there. The
+  daemon reads it over netlink only; after its first install it never writes
+  on a failed read, and a guard still not current right after a write is
+  left ("stuck") until its state changes, never rewritten every minute. Live:
+  `-run LiveNFTFrag6Guard` (its packet half needs a kernel with IPv6;
+  `docs/frag6-guard.md`).
 - **A change here gets a live run in an isolated netns** (the fleet's kernels,
   4.18 and 5.14, are older than a dev box's):
   `unshare -rn env CFM_NFT_INTEGRATION=1 go test -p 1 ./internal/firewall/... -run 'LiveNFT|ApplyPortsPolicyIsAtomic'`;
@@ -967,6 +978,7 @@ cPanel — every rule here exists because of that. Design + as-built:
 | Vhost lockdown (no client exemption on a manual vhost challenge: crawler storms) | `docs/vhost-lockdown.md` |
 | Automatic vhost challenge: when it arms, whom it covers, when it lifts (the 2026-12-03 measurement, the arm ledger's lines, P1–P5) | `docs/vhost-auto-arm.md` |
 | Proxied-client IP filter (fleet feeds, local bans and allows for clients behind Cloudflare) | `docs/proxied-ipfilter.md` |
+| IPv6 fragment guard (CVE-2026-139281 mitigation without a reboot: `ip6 cfm_frag6_guard`, `FRAG6_GUARD`) | `docs/frag6-guard.md` |
 | Imunify360 vs CFM: what Imunify catches that CFM does not (measured on earth; status of each gap) | `docs/imunify360-gap-analysis.md` (WebShield included) |
 | PHP runtime defense (CFM-managed Snuffleupagus; CFM writes no PHP extension of its own) | `docs/roadmaps/php-runtime-defense.md` |
 | Targeted challenges (audience floor on the automatic vhost challenges + under-attack confirm step) — design; the confirm step built for a manual `attack on` (`CHALLENGE_V2_CONFIRM`) | `docs/targeted-challenge-design.md` |

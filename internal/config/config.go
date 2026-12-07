@@ -205,6 +205,10 @@ type HardeningConfig struct {
 	NewBurst         int  // NEW_BURST (packets)
 	ICMPRate         int  // ICMP_RATE_LIMIT (per-IP echo-request / sec; 0=off)
 	ICMPBurst        int  // ICMP_RATE_BURST
+	// Frag6Guard (FRAG6_GUARD, default on): drop IPv6 fragments behind
+	// extension headers before conntrack reassembly (CVE-2026-139281),
+	// internal/firewall/frag6guard.
+	Frag6Guard bool
 }
 
 type SystemTweaksConfig struct {
@@ -704,6 +708,11 @@ func ParseCFMConf(r io.Reader) (*Config, error) {
 	// blocking is a deliberate operator opt-in, never an upgrade side effect.
 	cfg.Clam.ScanMode = "async"
 	cfg.Clam.InlineTimeout = 3 * time.Second
+	// FRAG6_GUARD defaults ON: it is the CVE-2026-139281 mitigation for nodes
+	// that cannot reboot into a fixed kernel yet, and drops only fragments
+	// with extension headers in front of the Fragment header, which
+	// legitimate traffic does not send. Only an explicit 0 turns it off.
+	cfg.Hardening.Frag6Guard = true
 	outboundDNSDeprecatedSeen := false
 	lineNo := 0
 	for s.Scan() {
@@ -1156,6 +1165,14 @@ func ParseCFMConf(r io.Reader) (*Config, error) {
 		// Hardening
 		case "BLOCK_BAD_TCP_FLAGS":
 			cfg.Hardening.BlockBadTCPFlags = parseBool(val)
+		case "FRAG6_GUARD":
+			// Only an explicit off disables it: a typo keeps the guard.
+			switch strings.ToLower(strings.TrimSpace(val)) {
+			case "0", "false", "no", "off":
+				cfg.Hardening.Frag6Guard = false
+			default:
+				cfg.Hardening.Frag6Guard = true
+			}
 		case "NEW_RATE":
 			cfg.Hardening.NewRate = parseInt(val)
 		case "NEW_BURST":
@@ -1272,7 +1289,7 @@ func IsKnownKey(key string) bool {
 		"DEBUG_CAPTURE_ENABLED", "DEBUG_CAPTURE_DIR", "DEBUG_CAPTURE_COOLDOWN", "DEBUG_CAPTURE_MAX_DURATION", "DEBUG_CAPTURE_RETENTION_COUNT", "DEBUG_CAPTURE_RETENTION_AGE",
 		"MAXMIND_ENABLED", "MAXMIND_SOURCE", "MAXMIND_ACCOUNT_ID", "MAXMIND_LICENSE_KEY", "MAXMIND_EDITIONS", "MAXMIND_DIR", "MAXMIND_CHECK_EVERY", "MAXMIND_MIN_AGE", "MAXMIND_HTTP_TIMEOUT", "MAXMIND_PERMALINKS_JSON",
 		"SSLCOLLECTOR_SOCK_ENABLE", "SSLCOLLECTOR_SOCK_PATH", "SSLCOLLECTOR_SOCK_TOKEN", "SSLCOLLECTOR_SOCK_PEM_TTL", "SSLCOLLECTOR_SOCK_PEM_MAX", "SSLCOLLECTOR_OFFLINE_CACHE",
-		"BLOCK_BAD_TCP_FLAGS", "NEW_RATE", "NEW_BURST", "ICMP_RATE_LIMIT", "ICMP_RATE_BURST",
+		"BLOCK_BAD_TCP_FLAGS", "FRAG6_GUARD", "NEW_RATE", "NEW_BURST", "ICMP_RATE_LIMIT", "ICMP_RATE_BURST",
 		"CLAM_LOG_STDOUT", "CLAM_LOG_FILE", "SOCKET_LOG_STDOUT", "SOCKET_LOG_FILE",
 		"LSM_LOG_STDOUT", "LSM_LOG_FILE",
 		"CLAMD_ENABLED", "CLAMD_NGINX_HOOK_ENABLED", "CLAMD_NETWORK", "CLAMD_SOCKET", "CLAMD_ADDRESS", "CLAMD_TIMEOUT", "CLAMD_MAX_WORKERS", "CLAMD_QUEUE_SIZE",

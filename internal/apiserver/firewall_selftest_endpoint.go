@@ -13,7 +13,11 @@
 // engines add `host_probe` (firewall.HostProbeSnapshot): how many block /
 // allow batches were planned from per-address kernel gets and how many read
 // the whole set, with the last failed probe; a node whose bans keep falling
-// back is paying a full set read per ban again.
+// back is paying a full set read per ban again. Both engines also add
+// `frag6_guard` (frag6guard.DefaultSnapshot): the CVE-2026-139281 guard's
+// wanted state (FRAG6_GUARD), its state at the last minute's check
+// (current / absent / not_current / stuck / unread), its drop count and the
+// last error; absent from the answer when no guard manager runs.
 
 package apiserver
 
@@ -22,6 +26,7 @@ import (
 	"net/http"
 
 	"cfm/internal/firewall"
+	"cfm/internal/firewall/frag6guard"
 )
 
 // RegisterFirewallSelfTest adds GET /api/v1/firewall/selftest.
@@ -49,22 +54,26 @@ func makeFirewallSelfTestHandler(be firewall.Backend) http.HandlerFunc {
 		if m, ok := be.(interface{ Engine() string }); ok {
 			engine = m.Engine()
 		}
-		st, ok := be.(firewall.SelfTester)
-		if !ok {
-			_ = json.NewEncoder(w).Encode(map[string]any{
+		var out map[string]any
+		if st, ok := be.(firewall.SelfTester); ok {
+			out = map[string]any{
+				"ok":         true,
+				"available":  true,
+				"selftest":   st.NftlibSelfTest(),
+				"host_probe": firewall.HostProbeSnapshot(),
+			}
+		} else {
+			out = map[string]any{
 				"ok":         true,
 				"available":  false,
 				"engine":     engine,
 				"note":       "self-test diagnostics are only recorded by the nftlib backend",
 				"host_probe": firewall.HostProbeSnapshot(),
-			})
-			return
+			}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":         true,
-			"available":  true,
-			"selftest":   st.NftlibSelfTest(),
-			"host_probe": firewall.HostProbeSnapshot(),
-		})
+		if g, ok := frag6guard.DefaultSnapshot(); ok {
+			out["frag6_guard"] = g
+		}
+		_ = json.NewEncoder(w).Encode(out)
 	}
 }
