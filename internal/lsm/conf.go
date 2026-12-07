@@ -131,10 +131,10 @@ type Conf struct {
 	// Each entry is an absolute path to a binary whose match should be
 	// treated as legitimate for the policy.
 	//
-	// CFML-CRED-002 merges these into cfm_setuid_inodes alongside the
-	// disk-walked suid-bit binaries so panel daemons (directadmin /
-	// cpanel) that legitimately call setresuid(0,…) without the suid
-	// bit on disk stop firing CRED-002. CFML-EXEC-003 / CFML-EXEC-005
+	// CFML-CRED-002 stat()s these into cfm_setuid_inodes (its only
+	// content; suid-bit binaries are recognised live in BPF) so panel
+	// daemons (directadmin / cpanel) that legitimately call
+	// setresuid(0,…) without the suid bit on disk stop firing CRED-002. CFML-EXEC-003 / CFML-EXEC-005
 	// use the basename of each entry as a userspace post-filter against
 	// the event's bprm filename, so site-specific postfix spawn(8)
 	// inetd-style helper scripts can be excluded from the strict

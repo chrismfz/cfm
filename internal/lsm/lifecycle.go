@@ -277,7 +277,7 @@ func (l *Lifecycle) ApplyConfig(ctx context.Context) {
 	l.mu.Unlock()
 
 	loader.Start(drainCtx)
-	go l.run(loader, conf.PersistencePathsFor(PolicySensitiveWrite))
+	go l.run(loader, conf.PersistencePathsFor(PolicySensitiveWrite), conf.AllowExeFor(PolicyCredEscal))
 
 	attach := loader.Attach()
 	// Partial mode: say which policies did not make it and why (e.g. an
@@ -301,9 +301,9 @@ func (l *Lifecycle) ApplyConfig(ctx context.Context) {
 	// Always refresh the FS-005 + CRED-002 maps from the live host.
 	// On the fresh path this is part of activation; on the adopt
 	// path the pinned maps survived in bpffs but their contents may
-	// be stale (new cPanel/DA accounts, newly-installed setuid
-	// binaries) so refreshing on every daemon start is cheap and
-	// keeps the detector accurate.
+	// be stale (new cPanel/DA accounts, files replaced since) so
+	// refreshing on every daemon start is cheap and keeps the detector
+	// accurate. The inode maps are then re-synced every 60 s by run().
 	uids, inodes, setuid, knobs, perr := PopulateMaps(loader, conf)
 	if perr != nil {
 		logging.LogfLSM("[lsm] partial map population: %v (uids=%d inodes=%d setuid=%d knobs=%d)",
@@ -573,27 +573,23 @@ func (l *Lifecycle) Stop() {
 // forwards them into the CFM notify pipeline. Exits when the
 // context is cancelled or the events channel closes.
 //
-// It also re-syncs cfm_watched_inodes every watchedInodesRefreshEvery
-// (watched_inodes_sync.go): files FS-005 watches are replaced by rename,
-// and a key left from the old file both misses the new one and matches
-// whatever file reuses the old inode number. extraPersistencePaths are
-// the operator's persistence_path entries, read at activation like the
-// rest of the policy set.
-func (l *Lifecycle) run(loader *Loader, extraPersistencePaths []string) {
+// It also re-syncs the inode-keyed maps every inodeMapsRefreshEvery
+// (inode_maps_sync.go): the files they hold are replaced by rename, and a
+// key left from the old file both misses the new one and matches whatever
+// file reuses the old inode number. extraPersistencePaths (FS-005's
+// operator persistence_path entries) and allowExe (CRED-002's allow_exe)
+// are read at activation like the rest of the policy set.
+func (l *Lifecycle) run(loader *Loader, extraPersistencePaths, allowExe []string) {
 	defer close(l.drainDone)
-	refresh := time.NewTicker(watchedInodesRefreshEvery)
+	refresh := time.NewTicker(inodeMapsRefreshEvery)
 	defer refresh.Stop()
 	for {
 		select {
 		case <-refresh.C:
 			res, err := refreshWatchedInodes(loader.WatchedInodesMap(), extraPersistencePaths)
-			if err != nil {
-				logging.LogfLSM("[lsm] watched inodes refresh: %v (added=%d removed=%d)", err, res.added, res.removed)
-			} else if res.added > 0 || res.removed > 0 {
-				// A watched file replaced by rename shows as one added and
-				// one removed key; a path that appeared or vanished as one.
-				logging.LogfLSM("[lsm] watched inodes refreshed: added=%d removed=%d", res.added, res.removed)
-			}
+			logInodeMapRefresh("watched inodes", res, err)
+			res, err = refreshSetuidInodes(loader.SetuidInodesMap(), allowExe)
+			logInodeMapRefresh("setuid inodes", res, err)
 		case ev, ok := <-loader.Events():
 			if !ok {
 				return
@@ -612,6 +608,17 @@ func (l *Lifecycle) run(loader *Loader, extraPersistencePaths []string) {
 			// already exited. Wait for the events channel to close
 			// rather than spinning on the same error.
 		}
+	}
+}
+
+// logInodeMapRefresh writes one lsm.log line for a map sync that failed or
+// changed something. A file replaced by rename shows as one added and one
+// removed key; a path that appeared or vanished as one.
+func logInodeMapRefresh(what string, res syncResult, err error) {
+	if err != nil {
+		logging.LogfLSM("[lsm] %s refresh: %v (added=%d removed=%d)", what, err, res.added, res.removed)
+	} else if res.added > 0 || res.removed > 0 {
+		logging.LogfLSM("[lsm] %s refreshed: added=%d removed=%d", what, res.added, res.removed)
 	}
 }
 

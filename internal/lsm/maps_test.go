@@ -4,6 +4,7 @@ package lsm
 
 import (
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"unsafe"
@@ -110,5 +111,29 @@ func TestFS007SetattrSkipsDirectoriesBeforeEmit(t *testing.T) {
 	emit := strings.Index(body, "cfm_fs007_emit(")
 	if dir < 0 || emit < 0 || dir > emit {
 		t.Fatalf("FS-007 setattr must return on a directory before cfm_fs007_emit (dir check at %d, emit at %d)", dir, emit)
+	}
+}
+
+// cfm_setuid_inodes holds allow_exe only (desiredSetuidInodes): a suid-bit
+// binary gets no key because CRED-002 reads the exe's live mode and returns
+// before the map lookup. Pin that order, or dropping the suid walk would
+// turn every sudo / su call into a CRED-002 event.
+func TestCRED002LiveSuidCheckPrecedesSetuidMap(t *testing.T) {
+	src, err := os.ReadFile("bpf/cfmlsm.bpf.c")
+	if err != nil {
+		t.Fatalf("read BPF source: %v", err)
+	}
+	out := string(src)
+	// Any spelling of the live mode test (04000 or S_ISUID, any spacing or
+	// variable name) must come before the map lookup.
+	liveRe := regexp.MustCompile(`if\s*\(\s*\w+\s*&\s*(04000|S_ISUID)\s*\)`)
+	loc := liveRe.FindStringIndex(out)
+	live := -1
+	if loc != nil {
+		live = loc[0]
+	}
+	lookup := strings.Index(out, "bpf_map_lookup_elem(&cfm_setuid_inodes")
+	if live < 0 || lookup < 0 || live > lookup {
+		t.Fatalf("the live S_ISUID return must precede the cfm_setuid_inodes lookup (live at %d, lookup at %d)", live, lookup)
 	}
 }

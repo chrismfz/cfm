@@ -471,7 +471,8 @@ func (l *Loader) pinAll(pinDir string) error {
 	}
 	// FS-005 / CRED-002 hash maps — pinned so the daemon's
 	// AdoptPinned path can refresh their contents on every start
-	// (new cPanel/DA accounts, newly-installed setuid binaries).
+	// (new cPanel/DA accounts, replaced watched files and allow_exe
+	// binaries; the daemon also re-syncs the inode maps every 60 s).
 	// Without these pins PopulateMaps would hit nil-map on every
 	// daemon adopt and the "refresh on every start" contract from
 	// docs/cfm-lsm.md would be dead.
@@ -1262,10 +1263,10 @@ func (l *Loader) WatchedInodesMap() *ebpf.Map {
 }
 
 // SetuidInodesMap returns the BPF hash map that CFML-CRED-002 consults
-// for the "legitimate setuid binary" allowlist. Keys are cfm_inode_key
-// values (dev + ino) for every file on disk with S_ISUID set; presence
-// means "uid 0 transition through this binary is expected." Populated
-// by the daemon walking standard setuid paths at adoption time.
+// after its live S_ISUID check: the allow_exe binaries that reach euid 0
+// without a suid bit. Keys are cfm_inode_key values (dev + ino); presence
+// means "uid 0 transition through this binary is expected." Populated at
+// adoption and re-synced every 60 s (inode_maps_sync.go).
 func (l *Loader) SetuidInodesMap() *ebpf.Map {
 	return l.objs.cfmlsmMaps.CfmSetuidInodes
 }

@@ -48,7 +48,7 @@ func TestSyncWatchedInodesReplacesARenamedFile(t *testing.T) {
 	}}
 	want := map[inodeKey]uint8{newPasswd: fs005WatchEnforceable, cron: fs005WatchMonitorOnly}
 
-	res, err := syncWatchedInodes(store, want)
+	res, err := syncInodeMap(store, want)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestSyncWatchedInodesReplacesARenamedFile(t *testing.T) {
 	}
 
 	// A second run with nothing changed is quiet.
-	if res, err := syncWatchedInodes(store, want); err != nil || res.added != 0 || res.removed != 0 {
+	if res, err := syncInodeMap(store, want); err != nil || res.added != 0 || res.removed != 0 {
 		t.Fatalf("idempotent sync: %+v err=%v", res, err)
 	}
 }
@@ -74,7 +74,7 @@ func TestSyncWatchedInodesKeysErrorSkipsDeletesOnly(t *testing.T) {
 	stale := inodeKey{Dev: 1, Ino: 1}
 	fresh := inodeKey{Dev: 1, Ino: 2}
 	store := &fakeInodeStore{m: map[inodeKey]uint8{stale: 1}, keysErr: errors.New("iterate: boom")}
-	res, err := syncWatchedInodes(store, map[inodeKey]uint8{fresh: 1})
+	res, err := syncInodeMap(store, map[inodeKey]uint8{fresh: 1})
 	if err == nil {
 		t.Fatal("a failed key read must be reported")
 	}
@@ -88,7 +88,7 @@ func TestSyncWatchedInodesKeysErrorSkipsDeletesOnly(t *testing.T) {
 
 func TestSyncWatchedInodesPutErrorReported(t *testing.T) {
 	store := &fakeInodeStore{m: map[inodeKey]uint8{}, putErr: errors.New("E2BIG")}
-	res, err := syncWatchedInodes(store, map[inodeKey]uint8{{Dev: 1, Ino: 1}: 1})
+	res, err := syncInodeMap(store, map[inodeKey]uint8{{Dev: 1, Ino: 1}: 1})
 	if err == nil {
 		t.Fatal("a failed put must be reported")
 	}
@@ -146,7 +146,7 @@ func TestEBPFInodeKeyStoreOnARealMap(t *testing.T) {
 		t.Fatal(err)
 	}
 	fresh := inodeKey{Dev: 9, Ino: 2}
-	res, err := syncWatchedInodes(store, map[inodeKey]uint8{fresh: 2})
+	res, err := syncInodeMap(store, map[inodeKey]uint8{fresh: 2})
 	if err != nil || res.added != 1 || res.removed != 1 {
 		t.Fatalf("res=%+v err=%v", res, err)
 	}
@@ -156,5 +156,67 @@ func TestEBPFInodeKeyStoreOnARealMap(t *testing.T) {
 	}
 	if err := store.del(stale); err != nil {
 		t.Fatalf("deleting an absent key must not fail: %v", err)
+	}
+}
+
+// cfm_setuid_inodes holds allow_exe only: a suid-bit file is recognised
+// live in BPF and gets no key (a key could only ever match it after it
+// lost the bit, i.e. a stale, reused inode). An allow_exe binary replaced
+// by rename (a panel update) follows to its new inode.
+func TestDesiredSetuidInodesAllowExeOnly(t *testing.T) {
+	dir := t.TempDir()
+	suid := filepath.Join(dir, "sudo")
+	panel := filepath.Join(dir, "directadmin")
+	for _, p := range []string{suid, panel} {
+		if err := os.WriteFile(p, []byte("x"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(suid, 0o4755); err != nil {
+		t.Fatal(err)
+	}
+	want := desiredSetuidInodes(statInodeKey, []string{panel, filepath.Join(dir, "absent")})
+	if len(want) != 1 {
+		t.Fatalf("want only the allow_exe key, got %v", want)
+	}
+	suidKey, _ := statInodeKey(suid)
+	if _, ok := want[suidKey]; ok {
+		t.Fatal("a suid-bit file must not be keyed: BPF reads its live mode")
+	}
+	old, _ := statInodeKey(panel)
+	tmp := panel + ".new"
+	if err := os.WriteFile(tmp, []byte("y"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, panel); err != nil {
+		t.Fatal(err)
+	}
+	after := desiredSetuidInodes(statInodeKey, []string{panel})
+	if _, ok := after[old]; ok {
+		t.Fatal("the upgraded binary's old inode is still trusted")
+	}
+	for _, v := range after {
+		if v != setuidTrustValue {
+			t.Fatalf("value %d, want %d", v, setuidTrustValue)
+		}
+	}
+}
+
+// The upgrade case on a store: keys left from the old suid walk and from
+// the pre-upgrade panel binary are removed, the new binary is trusted.
+func TestSyncSetuidInodesDropsWalkAndStaleKeys(t *testing.T) {
+	walked := inodeKey{Dev: 2430, Ino: 10}   // an old suid-walk key
+	oldPanel := inodeKey{Dev: 2430, Ino: 20} // directadmin before its update
+	newPanel := inodeKey{Dev: 2430, Ino: 30}
+	store := &fakeInodeStore{m: map[inodeKey]uint8{walked: 1, oldPanel: 1}}
+	res, err := syncInodeMap(store, map[inodeKey]uint8{newPanel: setuidTrustValue})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.added != 1 || res.removed != 2 || len(store.m) != 1 {
+		t.Fatalf("res=%+v map=%v", res, store.m)
+	}
+	if _, ok := store.m[newPanel]; !ok {
+		t.Fatal("the updated binary is not trusted")
 	}
 }
