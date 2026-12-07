@@ -1,6 +1,7 @@
 package tlsfp
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -432,5 +433,36 @@ func TestH2FPFieldRejectsAnythingElse(t *testing.T) {
 		if p.H2FP != "" {
 			t.Errorf("%q accepted as H2FP", bad)
 		}
+	}
+}
+
+// The shared fixture (scripts/tests/fixtures/h2fp_field.txt, also run by
+// cfm_tlsfp_test.lua): every field-10 value the edge's encoding produces
+// from a real $cfm_h2fp is one Parse accepts, so the two sides cannot drift.
+func TestH2FPFixture(t *testing.T) {
+	data, err := os.ReadFile("../../scripts/tests/fixtures/h2fp_field.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, line := range strings.Split(string(data), "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		raw, want, ok := strings.Cut(line, "\t")
+		if !ok {
+			t.Fatalf("bad fixture line %q", line)
+		}
+		if want == "" {
+			continue
+		}
+		n++
+		p, ok := Parse(chromeTuple + "|||" + want)
+		if !ok || p.H2FP != want {
+			t.Errorf("%q -> %q: Parse gave H2FP %q (ok=%v)", raw, want, p.H2FP, ok)
+		}
+	}
+	if n < 8 {
+		t.Fatalf("only %d fixture values", n)
 	}
 }

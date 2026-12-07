@@ -148,7 +148,8 @@ end
 --  10 h2fp                   the client's HTTP/2 fingerprint ($cfm_h2fp,
 --                            cfm-edge's patches/nginx/0002, SHADOW), in
 --                            h2_field's encoding; only on an HTTP/2
---                            connection of a cfm-edge carrying that patch.
+--                            connection of a cfm-edge carrying that patch,
+--                            and only in stamp()'s header (value(true)).
 --                            When it is there and the JA4 is not, fields 8
 --                            and 9 are written empty so it keeps its place.
 --
@@ -180,7 +181,7 @@ local function h2_field()
   return v
 end
 
-function M.value()
+function M.value(with_h2)
   local proto = clean(getvar("ssl_protocol"))
   if proto == "" then return nil end
   if via_trusted_proxy() then return nil end
@@ -241,7 +242,10 @@ function M.value()
     with_ja4 = true
   end
   -- 10 the same way: only when known and when it fits, never cutting 1-9.
-  local h2 = h2_field()
+  -- Only for stamp() (the /__cfm_verify header the daemon logs): the
+  -- per-request readers (cfm.lua Step 0c, the WAF push, the panel gate) key
+  -- on fields 1-5 and need no h2fp, so they do not pay for reading it.
+  local h2 = with_h2 and h2_field() or ""
   if h2 ~= "" then
     local pre = with_ja4 and "" or "||"
     if #v + #pre + 1 + #h2 <= MAX_TOTAL then
@@ -264,7 +268,7 @@ end
 -- fingerprint. Clearing first means the daemon sees an edge value or nothing.
 function M.stamp()
   ngx.req.clear_header(HEADER)
-  local v = M.value()
+  local v = M.value(true)
   if v then ngx.req.set_header(HEADER, v) end
 end
 
