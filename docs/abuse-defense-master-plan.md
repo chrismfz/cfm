@@ -965,7 +965,7 @@ already opened.
    `docs/challenge-waf-release-checklist.md`.
 
 7. **Unsolved-challenge hold** (operator, 2026-11-24; built `log`;
-   **`enforce` by default since the 2026-12-08 review**, with
+   **`enforce` by default since the operator's 2026-12-07 decision**, with
    `CHALLENGE_UNSOLVED_HOLD_LOG_REASONS = CHALLENGE_UNIQHOSTS_IP` kept at
    log; the read is the progress journal's entry 2026-12-07). A per-IP challenge that its client loads again and again
    without solving is held, not left to run out
@@ -994,7 +994,7 @@ already opened.
    with real input; (2) the origin pages the would-hold IPs made after
    their challenge ran out (the gain). Outcomes: `enforce` as the shipped
    default / keep `log` / retire.
-   **Decided 2026-12-08 (operator): `enforce`, `CHALLENGE_UNIQHOSTS_IP` at
+   **Decided 2026-12-07 (operator): `enforce`, `CHALLENGE_UNIQHOSTS_IP` at
    log.** The week (8 nodes, 11-30 → 12-07): 8 077 would_hold lines from
    3 683 addresses, 94 % of them never solved, rejected or asked anywhere;
    (1) 7 people's addresses (GR/CY with input), all of which solved later,

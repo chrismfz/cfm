@@ -16,7 +16,10 @@ func resetUnsolvedHold(t *testing.T, mode string) {
 		ConfigureChallengeUnsolvedHold(m, unsolvedHoldDefaultViews, unsolvedHoldDefaultWindow, unsolvedHoldDefaultTTL, unsolvedHoldDefaultMax)
 	}
 	reset(mode)
-	t.Cleanup(func() { reset("log") })
+	t.Cleanup(func() {
+		reset("enforce") // the shipped default
+		ConfigureChallengeUnsolvedHoldLogReasons(UnsolvedHoldDefaultLogReasons)
+	})
 }
 
 func newUnsolvedHoldBridge(t *testing.T) *NginxBridge {
@@ -417,8 +420,8 @@ func TestUnsolvedHold_LogModeShowsTheCap(t *testing.T) {
 // other reason is held.
 func TestUnsolvedHold_LogReasonsStayAtLog(t *testing.T) {
 	resetUnsolvedHold(t, "enforce")
-	ConfigureChallengeUnsolvedHoldLogReasons(unsolvedHoldDefaultLogReasons)
-	t.Cleanup(func() { ConfigureChallengeUnsolvedHoldLogReasons(unsolvedHoldDefaultLogReasons) })
+	ConfigureChallengeUnsolvedHoldLogReasons(UnsolvedHoldDefaultLogReasons)
+	t.Cleanup(func() { ConfigureChallengeUnsolvedHoldLogReasons(UnsolvedHoldDefaultLogReasons) })
 	b := newUnsolvedHoldBridge(t)
 	now := time.Now()
 
@@ -456,5 +459,35 @@ func TestUnsolvedHold_LogReasonsStayAtLog(t *testing.T) {
 	ConfigureChallengeUnsolvedHold("enforce", 20, 10*time.Minute, time.Hour, 24*time.Hour)
 	if !unsolvedHoldCfg.Load().logOnly("CHALLENGE_UNIQHOSTS_IP") {
 		t.Fatal("a reload dropped the log reasons")
+	}
+}
+
+// A reload after a reason family was added to _LOG_REASONS drops that
+// family's stored holds and keeps the others.
+func TestUnsolvedHold_ReloadDropsANewLogReason(t *testing.T) {
+	resetUnsolvedHold(t, "enforce")
+	ConfigureChallengeUnsolvedHoldLogReasons("-")
+	old := newUnsolvedHoldBridge(t)
+	const subnet, paths = "203.0.113.80", "203.0.113.81"
+	old.ChallengeIPWithReason(subnet, 20*time.Minute, "CHALLENGE_SUBNET")
+	old.ChallengeIPWithReason(paths, 20*time.Minute, "CHALLENGE_PATHS")
+	now := time.Now()
+	if !views(old, subnet, now, unsolvedHoldDefaultViews).Held || !views(old, paths, now, unsolvedHoldDefaultViews).Held {
+		t.Fatal("not held under enforce with no log reasons")
+	}
+
+	ConfigureChallengeUnsolvedHoldLogReasons("CHALLENGE_SUBNET")
+	fresh := newUnsolvedHoldBridge(t)
+	if n := fresh.RestoreUnsolvedHolds(); n != 1 {
+		t.Fatalf("restored %d, want 1 (CHALLENGE_PATHS only)", n)
+	}
+	if _, ok := ipEntry(fresh, subnet); ok {
+		t.Fatal("a hold whose reason moved to _LOG_REASONS was restored")
+	}
+	if _, ok := unsolvedHolds.get(subnet, time.Now()); ok {
+		t.Fatal("its stored hold was kept")
+	}
+	if e, ok := ipEntry(fresh, paths); !ok || e.Reason != "CHALLENGE_PATHS" {
+		t.Fatalf("the other hold: %+v", e)
 	}
 }

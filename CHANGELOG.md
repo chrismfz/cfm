@@ -24,9 +24,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **The unsolved-challenge hold is on by default** (`CHALLENGE_UNSOLVED_HOLD
   = enforce`): a per-IP challenge that its client loads 20 times in 10
   minutes without solving is held for an hour (renewed while the loads keep
-  coming, 24 h at most) instead of running out. A solve on the address ends
-  it. The new `CHALLENGE_UNSOLVED_HOLD_LOG_REASONS` (default
-  `CHALLENGE_UNIQHOSTS_IP`) keeps those challenges at log: the week's read
+  coming, 24 h at most) instead of running out; an operator's manual per-IP
+  challenge too. A solve on the address ends it. The new `CHALLENGE_UNSOLVED_HOLD_LOG_REASONS` (default
+  `CHALLENGE_UNIQHOSTS_IP`) keeps those challenges at log (`kept=log_reason`
+  on their lines): the week's read
   found that its only cost to people was one agency address walking its
   clients' sites. `CHALLENGE_UNSOLVED_HOLD = log` restores the old
   behaviour.
