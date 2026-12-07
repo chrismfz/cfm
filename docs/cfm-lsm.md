@@ -435,8 +435,8 @@ fingerprint of an exploit that installed root and pivots through
 `setresuid(0,0,0)`. The program checks the exe inode's live mode
 (`S_ISUID`), which stays correct across package upgrades, then falls
 back to `cfm_setuid_inodes`: the `allow_exe` paths, for daemons that
-reach euid 0 without a suid bit (`directadmin`, `cpanel`, `crond`,
-lvestats). No watched-uid gate.
+reach euid 0 without a suid bit (`directadmin`, `cpanel`, lvestats,
+and any the operator adds). No watched-uid gate.
 
 **The trust map holds `allow_exe` only, re-synced every 60 s**
 (`inode_maps_sync.go`). Until 2026-12 it also held a start-time walk of

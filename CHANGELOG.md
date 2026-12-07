@@ -74,7 +74,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   - Now: the map holds only the `allow_exe` binaries (a suid-bit binary
     is recognised live in the kernel and never needed a key) and is
     re-synced every 60 s, like FS-005's (`setuid inodes refreshed` in
-    `lsm.log` when something changed).
+    `lsm.log` when something changed). The `setuid_inodes=` count in
+    "maps populated" drops accordingly (allow_exe binaries only, not the
+    ~60 suid files it used to count).
 - **The origin nginx's TSV log no longer takes a client's word for its address.** `nginx-cfm.conf` (cPanel
   nginx / nginx+Apache origins) logged the raw `X-Real-IP` header as the visitor whenever one was sent, so a client
   that reached nginx directly (DNAT off, or a port the edge does not front) chose the address the webdetector saw:

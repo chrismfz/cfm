@@ -159,7 +159,8 @@ const setuidTrustValue uint8 = 1
 
 // desiredSetuidInodes stats CRED-002's allow_exe paths: the binaries that
 // legitimately reach euid 0 WITHOUT a suid bit on disk (directadmin,
-// cpanel, lvestats-server.rust, crond, …). A missing path is skipped.
+// cpanel, lvestats-server.rust, plus whatever the operator's lsm.conf
+// adds). A missing path is skipped.
 //
 // This map used to also hold every suid-bit file under /usr/bin, /usr/sbin,
 // /usr/libexec, /bin and /sbin, walked at activation. The BPF program
