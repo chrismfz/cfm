@@ -173,8 +173,9 @@ every allowlist entry. A per-policy `allow_exe` / `allow_comm` under
 them is a parse error.
 
 **The CRED-002 exception.** CRED-002's `allow_exe` paths are also
-`stat()`'d into the BPF map `cfm_setuid_inodes` at adoption. For that
-rule an allowlisted path does gate the kernel-side decision.
+`stat()`'d into the BPF map `cfm_setuid_inodes` at adoption and again
+every 60 s (an updated binary's new inode). For that rule an allowlisted
+path does gate the kernel-side decision.
 
 ## Policy catalogue
 
@@ -433,10 +434,27 @@ in a process whose `mm->exe_file` does not carry the suid bit: the
 fingerprint of an exploit that installed root and pivots through
 `setresuid(0,0,0)`. The program checks the exe inode's live mode
 (`S_ISUID`), which stays correct across package upgrades, then falls
-back to `cfm_setuid_inodes`: the daemon's walk of `/usr/bin`,
-`/usr/sbin`, `/usr/libexec`, `/bin`, `/sbin` plus the operator's
-`allow_exe` paths, for daemons that reach euid 0 without a suid bit
-(`directadmin`, `cpanel`, `crond`, lvestats). No watched-uid gate.
+back to `cfm_setuid_inodes`: the `allow_exe` paths, for daemons that
+reach euid 0 without a suid bit (`directadmin`, `cpanel`, `crond`,
+lvestats). No watched-uid gate.
+
+**The trust map holds `allow_exe` only, re-synced every 60 s**
+(`inode_maps_sync.go`). Until 2026-12 it also held a start-time walk of
+every suid-bit file under `/usr/bin`, `/usr/sbin`, `/usr/libexec`,
+`/bin`, `/sbin`, and it was written only at activation. Both were wrong
+after a package update, which renames a new binary into place:
+
+- a suid binary returns at the live check, so its walked key could only
+  ever match an inode that had LOST the bit — the old sudo / su / exim
+  inode, reused by whatever file the filesystem created next. A dropper
+  that got that number would have reached root through `setresuid(0,…)`
+  with no CRED-002 event;
+- an updated panel binary (`directadmin`, `cpanel`) lost its trust until
+  a restart (false positives), while its old inode stayed trusted.
+
+A change shows in `lsm.log` as `setuid inodes refreshed: added=N
+removed=N`. `TestCRED002LiveSuidCheckPrecedesSetuidMap` pins the order
+the change relies on (live check before the map lookup).
 
 **Hook choice.** `cred_prepare` runs before the caller sets
 `new->euid`, so a non-root → root test there can never match;
@@ -905,7 +923,7 @@ each plus the record header.
 │   ├── cfm_events               # shared ringbuf
 │   ├── cfm_watched_uids         # watched uids
 │   ├── cfm_watched_inodes       # FS-005 / FS-006 (fs, inode) keys
-│   ├── cfm_setuid_inodes        # CRED-002 setuid + allow_exe inodes
+│   ├── cfm_setuid_inodes        # CRED-002 allow_exe inodes
 │   └── cfm_kernel_knob_inodes   # FS-008 knob inodes
 └── links/                       # one per attached program; per policy:
     EXEC-001 cfm_memfd_exec     EXEC-003 cfm_revshell       EXEC-004 cfm_deleted_file_exec

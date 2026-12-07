@@ -112,3 +112,20 @@ func TestFS007SetattrSkipsDirectoriesBeforeEmit(t *testing.T) {
 		t.Fatalf("FS-007 setattr must return on a directory before cfm_fs007_emit (dir check at %d, emit at %d)", dir, emit)
 	}
 }
+
+// cfm_setuid_inodes holds allow_exe only (desiredSetuidInodes): a suid-bit
+// binary gets no key because CRED-002 reads the exe's live mode and returns
+// before the map lookup. Pin that order, or dropping the suid walk would
+// turn every sudo / su call into a CRED-002 event.
+func TestCRED002LiveSuidCheckPrecedesSetuidMap(t *testing.T) {
+	src, err := os.ReadFile("bpf/cfmlsm.bpf.c")
+	if err != nil {
+		t.Fatalf("read BPF source: %v", err)
+	}
+	out := string(src)
+	live := strings.Index(out, "if (exe_mode & 04000) /* S_ISUID */")
+	lookup := strings.Index(out, "bpf_map_lookup_elem(&cfm_setuid_inodes, &key)")
+	if live < 0 || lookup < 0 || live > lookup {
+		t.Fatalf("the live S_ISUID return must precede the cfm_setuid_inodes lookup (live at %d, lookup at %d)", live, lookup)
+	}
+}

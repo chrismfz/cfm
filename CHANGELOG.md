@@ -62,6 +62,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   old behaviour.
 
 ### Security
+- **cfm-lsm CRED-002 no longer trusts a stale inode after a package
+  update.**
+  - What: CRED-002's trust map (binaries allowed to become root) was
+    written once at startup and also held every suid-bit file under
+    `/usr/bin`, `/usr/sbin`, `/usr/libexec`, `/bin` and `/sbin`. An update
+    renames a new sudo, su, exim, directadmin or cpanel binary into place,
+    so the map kept trusting the OLD inode number. A file that reused it
+    could become root through `setresuid(0,…)` without a CRED-002 alert.
+    An updated panel binary also lost its trust until the next restart.
+  - Now: the map holds only the `allow_exe` binaries (a suid-bit binary
+    is recognised live in the kernel and never needed a key) and is
+    re-synced every 60 s, like FS-005's (`setuid inodes refreshed` in
+    `lsm.log` when something changed).
 - **The origin nginx's TSV log no longer takes a client's word for its address.** `nginx-cfm.conf` (cPanel
   nginx / nginx+Apache origins) logged the raw `X-Real-IP` header as the visitor whenever one was sent, so a client
   that reached nginx directly (DNAT off, or a port the edge does not front) chose the address the webdetector saw:

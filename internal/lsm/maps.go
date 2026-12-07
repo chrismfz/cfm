@@ -6,9 +6,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -22,7 +20,6 @@ var (
 	passwdPath            = "/etc/passwd"
 	cpanelUserDomainsTSV  = "/etc/userdomains"
 	directAdminDomainsTSV = "/etc/virtual/domainowners"
-	setuidWalkRoots       = []string{"/usr/bin", "/usr/sbin", "/usr/libexec", "/bin", "/sbin"}
 )
 
 // inodeKey mirrors struct cfm_inode_key in internal/lsm/bpf/common.bpf.h.
@@ -214,14 +211,14 @@ var DefaultKernelKnobPaths = []string{
 //   - cfm_watched_uids:        web-class user uids (from /etc/passwd +
 //                              panel manifests)
 //   - cfm_watched_inodes:      core sensitive keys plus monitor-only persistence keys
-//   - cfm_setuid_inodes:       setuid-binary filesystem+inode keys (walks setuidWalkRoots)
-//                              plus the operator-supplied allow_exe paths from conf for
-//                              CFML-CRED-002.
+//   - cfm_setuid_inodes:       CRED-002's allow_exe binaries (daemons that reach
+//                              euid 0 without a suid bit); suid-bit binaries are
+//                              recognised live in BPF and need no key.
 //   - cfm_kernel_knob_inodes:  the small fixed set of sensitive /proc/sys and
 //                              /sys nodes CFML-FS-008 watches for writes.
 //
-// conf may be nil; in that case the allow_exe merge is skipped and
-// only the disk-walked suid binaries seed cfm_setuid_inodes.
+// conf may be nil; cfm_setuid_inodes then holds the compiled-in
+// allow_exe defaults only.
 func PopulateMaps(l *Loader, conf *Conf) (uidsAdded, inodesAdded, setuidAdded, knobsAdded int, err error) {
 	opts := WatchedUidsOptions{FallbackMin: defaultWatchedUidFallbackMin}
 	if conf != nil {
@@ -242,7 +239,7 @@ func PopulateMaps(l *Loader, conf *Conf) (uidsAdded, inodesAdded, setuidAdded, k
 	if inodesErr != nil {
 		inodesErr = fmt.Errorf("watched inodes: %w", inodesErr)
 	}
-	setuidAdded, err = populateSetuidInodes(l.SetuidInodesMap(), setuidWalkRoots, conf.AllowExeFor(PolicyCredEscal))
+	setuidAdded, err = populateSetuidInodes(l.SetuidInodesMap(), conf.AllowExeFor(PolicyCredEscal))
 	if err != nil {
 		return uidsAdded, inodesAdded, setuidAdded, 0, errors.Join(inodesErr, fmt.Errorf("setuid inodes: %w", err))
 	}
@@ -529,7 +526,7 @@ func panelDomainOwnersToUIDs(path string, nameToUID map[string]uint32) []uint32 
 }
 
 // populateWatchedInodes makes the map hold exactly the keys the configured
-// paths resolve to now (syncWatchedInodes): it puts each one, with a value
+// paths resolve to now (syncInodeMap): it puts each one, with a value
 // recording whether a match may be enforced (stable core path) or must stay
 // monitor-only (persistence / operator additions), and deletes any key left
 // from an earlier population (a pinned map adopted across a restart keeps
@@ -543,7 +540,7 @@ func populateWatchedInodes(m *ebpf.Map, corePaths, persistencePaths, extraPersis
 		return 0, fmt.Errorf("nil map")
 	}
 	want := desiredWatchedInodes(statInodeKey, corePaths, persistencePaths, extraPersistencePaths)
-	res, err := syncWatchedInodes(ebpfInodeKeyStore{m: m}, want)
+	res, err := syncInodeMap(ebpfInodeKeyStore{m: m}, want)
 	return res.written, err
 }
 
@@ -560,77 +557,16 @@ func statInodeKey(path string) (inodeKey, bool) {
 	return inodeKey{Dev: uint64(st.Dev), Ino: uint64(st.Ino)}, true
 }
 
-// populateSetuidInodes walks every directory in `roots`, finds files
-// with the setuid bit set, and writes their filesystem+inode keys to
-// the BPF map. Used by CFML-CRED-002 as a whitelist: a uid→0 transition
-// in a process whose mm->exe_file is in this map is treated as
-// legitimate.
-//
-// allowExe is the operator-supplied list of additional executable
-// paths to whitelist (e.g. /usr/local/directadmin/directadmin). These
-// are not required to have the suid bit on disk — that's the whole
-// point of the list. Each path is stat()d once; entries that fail to
-// resolve are silently skipped (logged by the caller via the count
-// delta).
-//
-// Walk is bounded: roots are short, walks stay on a single
-// filesystem (no symlinked traversal into sibling mounts), and
-// per-entry stat is cheap.
-func populateSetuidInodes(m *ebpf.Map, roots []string, allowExe []string) (int, error) {
+// populateSetuidInodes makes cfm_setuid_inodes hold exactly CRED-002's
+// allow_exe binaries as they are on disk now (syncInodeMap, which also
+// deletes keys left from an earlier population or from the suid-bit walk
+// older builds did; see desiredSetuidInodes for why the walk is gone).
+// Returns the number of keys written. The daemon then re-runs the same sync
+// on a ticker (inode_maps_sync.go).
+func populateSetuidInodes(m *ebpf.Map, allowExe []string) (int, error) {
 	if m == nil {
 		return 0, fmt.Errorf("nil map")
 	}
-	one := uint8(1)
-	count := 0
-
-	for _, root := range roots {
-		if _, err := os.Stat(root); err != nil {
-			// Root doesn't exist (e.g. /usr/libexec on some distros).
-			continue
-		}
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				// Permission denied on a subdir — skip without
-				// failing the whole walk.
-				return nil //nolint:nilerr
-			}
-			if !d.Type().IsRegular() {
-				return nil
-			}
-			info, err := d.Info()
-			if err != nil {
-				return nil
-			}
-			if info.Mode()&os.ModeSetuid == 0 {
-				return nil
-			}
-			key, ok := statInodeKey(path)
-			if !ok {
-				return nil
-			}
-			if perr := m.Put(key, one); perr == nil {
-				count++
-			}
-			return nil
-		})
-		if err != nil {
-			return count, fmt.Errorf("walk %s: %w", root, err)
-		}
-	}
-
-	// Operator-supplied allowlist. Same map, same key shape; the BPF
-	// program does not distinguish suid-walked entries from explicit
-	// allowlist entries. Missing paths are not an error: panels move
-	// between releases and a stale lsm.conf entry should not block
-	// daemon start.
-	for _, p := range allowExe {
-		key, ok := statInodeKey(p)
-		if !ok {
-			continue
-		}
-		if perr := m.Put(key, one); perr == nil {
-			count++
-		}
-	}
-	return count, nil
+	res, err := syncInodeMap(ebpfInodeKeyStore{m: m}, desiredSetuidInodes(statInodeKey, allowExe))
+	return res.written, err
 }
