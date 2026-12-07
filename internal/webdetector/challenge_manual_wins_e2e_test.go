@@ -26,6 +26,10 @@ func newTickTestEngine(t *testing.T) *Engine {
 		// haveVhostAuto → the per-host candidate loop (where the guards live) runs.
 		ChallengeSuspiciousVHost: true,
 	})
+	// NewEngine wires the package-level verify gate to this engine: unwire it
+	// after the test, or a later test's "nothing armed" sees this engine's
+	// manual arms (every manual arm is v2).
+	t.Cleanup(func() { SetChallengeV2HostTier(nil) })
 	if e.nginxBridge == nil {
 		t.Fatal("precondition: expected an nginx bridge in OpenResty mode")
 	}
@@ -62,7 +66,7 @@ func TestEmitIPChallenges_ManualKeptOverExclude(t *testing.T) {
 	if !e.challengeExcludes.Add("host", host, map[string]struct{}{host: {}}) {
 		t.Fatal("add exclude failed")
 	}
-	e.ManualChallengeVhost(host, time.Hour, "manual", "") // pushes apex + www to the bridge
+	e.ManualChallengeVhost(host, time.Hour, "manual") // pushes apex + www to the bridge
 	e.vhostUnderAttack[host] = true
 
 	if !bridgeHasVhost(e, host) {
@@ -111,7 +115,7 @@ func TestEmitIPChallenges_AutoCooldownKeepsManual_NoOffAlert(t *testing.T) {
 	t.Run("manual held → no OFF alert, challenge kept", func(t *testing.T) {
 		e := mk()
 		host := "held.gr"
-		e.ManualChallengeVhost(host, time.Hour, "manual", "")
+		e.ManualChallengeVhost(host, time.Hour, "manual")
 		e.vhostUnderAttack[host] = true // currently ON → offOK path
 
 		out := make(chan core.Alert, 16)

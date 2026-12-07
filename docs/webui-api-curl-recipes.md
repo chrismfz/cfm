@@ -334,9 +334,10 @@ cfm_api "$CFM_API/api/v1/challenge/vhosts?status=active&mode=all&limit=200" | jq
   back to `mode: "auto"` after its manual challenge lapsed. That change does
   not clear `expires_at`, so compute the remaining time only when
   `mode == "manual"`.
-- `rung` is `"v2"` when solves are held to ChallengeV2 and absent for v1;
-  `rung_source` (`manual` / `pin` / `auto`), `rung_trigger`, `rung_pin` and
-  `rung_auto` say where the tier comes from. `lockdown` / `lockdown_until`
+- `rung` is `"v2"` when solves are held to ChallengeV2 through the vhost
+  grain and absent otherwise; `rung_source` (`manual` / `auto`) and
+  `rung_trigger` say where the tier comes from. Every manual challenge is
+  v2. `lockdown` / `lockdown_until`
   appear while a lockdown holds.
 
 ### Status of one vhost
@@ -357,11 +358,6 @@ cfm_api "$CFM_API/api/v1/challenge/vhost/status?host=${HOST}" | jq .
   "rung": "v2",
   "rung_source": "manual",
   "rung_trigger": "",
-  "rung_pin": "",
-  "rung_auto": "",
-  "manual_default_rung": "v2",
-  "rung_pin_locked": false,
-  "rung_unpin_locked": false,
   "lockdown": false,
   "lockdown_until": null,
   "auto_active": false,
@@ -375,21 +371,24 @@ cfm_api "$CFM_API/api/v1/challenge/vhost/status?host=${HOST}" | jq .
 }
 ```
 
-Here `rung` is `""` for v1.
+Here `rung` is `""` when no vhost tier applies (an automatic challenge whose
+source `CHALLENGE_V2_AUTO_VHOST` leaves out, a wildcard manual arm no armed
+automatic source covers, or no challenge).
 
 ### Arm a manual challenge
 
 Query parameters or a JSON body. `ttl` defaults to 30m (a scoped token is
 capped at 24h and the response says `ttl_capped`), `reason` to `manual`.
-`rung` = `v1` | `v2`; left out, it keeps the tier of the manual challenge
-already covering the host, else the node default (`CHALLENGE_V2_MANUAL`).
+Every manual challenge is ChallengeV2, so there is nothing to choose: a
+`rung` from an older script is accepted and changes nothing (`v1` is
+answered with a `rung_note`; an unknown value is `400`).
 
 ```bash
 HOST="example.com"
 cfm_api -X POST "$CFM_API/api/v1/challenge/vhost/add?host=${HOST}&ttl=30m&reason=manual" | jq .
 
 cfm_api -X POST -H 'Content-Type: application/json' \
-  -d "{\"host\":\"${HOST}\",\"ttl\":\"30m\",\"reason\":\"manual\",\"rung\":\"v2\"}" \
+  -d "{\"host\":\"${HOST}\",\"ttl\":\"30m\",\"reason\":\"manual\"}" \
   "$CFM_API/api/v1/challenge/vhost/add" | jq .
 ```
 
@@ -401,40 +400,17 @@ cfm_api -X POST -H 'Content-Type: application/json' \
   "ttl": "30m0s",
   "reason": "manual",
   "rung": "v2",
-  "rung_default": true,
   "tier": { "rung": "v2", "source": "manual", "trigger": "" },
   "lockdown": false
 }
 ```
 
-`tier` is the host's effective tier after the call: a manual v1 challenge
-never lowers an automatic v2 one.
-
-### Switch an armed manual challenge between v1 and v2
-
-Keeps its expiry and reason. `409` when no manual challenge is active: an
-automatic challenge's tier is set with a tier pin (next recipe).
-
-```bash
-HOST="example.com"
-cfm_api -X POST "$CFM_API/api/v1/challenge/vhost/rung?host=${HOST}&rung=v1" | jq .
-```
-
-### Pin an automatic challenge's tier (v1 / v2 / auto)
-
-Automatic vhost challenges run at v2 when their source is in
-`CHALLENGE_V2_AUTO_VHOST`. A pin overrides that per vhost: `v1` drops it back,
-`v2` forces it, `auto` removes the pin. Optional `ttl` (none = until cleared;
-a scoped token's pin is capped at 24h). The pin never creates or clears a
-challenge, and a manual challenge outranks it; the response's `tier` is the
-effective result.
-
-```bash
-HOST="example.com"
-cfm_api -X POST "$CFM_API/api/v1/challenge/vhost/tier?host=${HOST}&rung=v1" | jq .
-cfm_api -X POST "$CFM_API/api/v1/challenge/vhost/tier?host=${HOST}&rung=auto" | jq .
-cfm_api "$CFM_API/api/v1/challenge/vhost/tier" | jq .   # GET: list pins (admin)
-```
+`tier` is the host's effective tier after the call. The tier endpoints
+`vhost/rung` and `vhost/tier` (and `cfm webtop challenge tier`) were removed on
+2026-12-07. To keep a vhost from being challenged: remove a manual arm
+(`/api/v1/challenge/vhost/remove`; `attack` off for an `attack on`), and
+exclude it for an automatic challenge (`/api/v1/challenge/exclude/add`; a
+manual arm wins over an exclude).
 
 ### Lockdown: no client exemption on a vhost's challenge
 

@@ -810,7 +810,6 @@ func init() {
 			ChallengeExcludeStorePath: kvStrClean(kv, "CHALLENGE_EXCLUDE_STORE_PATH", ""),
 			WAFExcludeStorePath:       kvStrClean(kv, "WAF_EXCLUDE_STORE_PATH", ""),
 			ChallengeManualStorePath:  kvStrClean(kv, "CHALLENGE_MANUAL_STORE_PATH", ""),
-			ChallengeTierPinStorePath: kvStrClean(kv, "CHALLENGE_TIER_PIN_STORE_PATH", ""),
 			ChallengeV2AutoVhost:      challengeV2AutoVhost(kv),
 			ChallengeAccessStorePath:  kvStrClean(kv, "CHALLENGE_ACCESS_STORE_PATH", ""),
 			SiteCacheStorePath:        kvStrClean(kv, "SITE_CACHE_STORE_PATH", ""),
@@ -1074,8 +1073,11 @@ func init() {
 		// A web solve no challenge covered (src=-) is scored at v2; default on.
 		webdet.ConfigureChallengeV2Unsolicited(kvBool(kv, "CHALLENGE_V2_UNSOLICITED", true))
 		webdet.ConfigureChallengeV2All(kvBool(kv, "CHALLENGE_V2_ALL", true))
-		// The tier of a manual vhost arm that names none; default v2.
-		webdet.ConfigureChallengeV2Manual(kvBool(kv, "CHALLENGE_V2_MANUAL", true))
+		// CHALLENGE_V2_MANUAL and CHALLENGE_TIER_PIN_STORE_PATH are retired
+		// (2026-12-07: every vhost challenge is v2): say so once per reload.
+		for _, note := range retiredChallengeTierKeys(kv) {
+			logging.Logf("[webdetector] %s", note)
+		}
 		// The malpath challenge also revokes the IP's clearance cookie; default on.
 		webdet.ConfigureClearanceRevoke(kvBool(kv, "CHALLENGE_PATHS_REVOKE", true))
 		// Failed v2 visits from a malpath-marked IP that ban it; 0 = off.
@@ -1397,6 +1399,24 @@ func challengeSolvedLine(s webdet.ChallengeSolve, reason string, wafRuleID int) 
 	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=solved ms=%d solve_ms=%s diff=%d tls_fp=%s ua_family=%s ua=%q%s%s%s%s%s%s%s%s%s%s%s",
 		s.IP, s.Host, webdet.LogURI(s.URI), s.VerifyMS, solveMS, s.Diff, s.TLSFingerprintOrDash(), s.UAFamilyOrDash(), s.UA,
 		s.HumanitySuffix(), uaBad, reasonPart, ridPart, s.GeoSuffix(), s.SrcSuffix(), s.ScopeSuffix(), s.RefSuffix(), s.JA4Suffix(), s.VhAnom, s.LegacyGeoTail())
+}
+
+// retiredChallengeTierKeys returns one log note per retired ChallengeV2 tier
+// key present in the [webdetector] section. Both went with the v1 tier on
+// 2026-12-07: CHALLENGE_V2_MANUAL (the tier of a manual arm that named none;
+// every manual arm is v2 now) and CHALLENGE_TIER_PIN_STORE_PATH (the per-host
+// tier pins' file; nothing reads it any more). Either is ignored.
+func retiredChallengeTierKeys(kv KV) []string {
+	var notes []string
+	if v, ok := kv["CHALLENGE_V2_MANUAL"]; ok {
+		notes = append(notes, "CHALLENGE_V2_MANUAL = "+cleanScalar(v)+
+			" is retired and IGNORED: every manual vhost challenge is ChallengeV2 (node-wide leniency: CHALLENGE_V2_FALLBACK = all; no challenge for one vhost: challenge remove / exclude); remove the key from detectors.conf")
+	}
+	if v, ok := kv["CHALLENGE_TIER_PIN_STORE_PATH"]; ok {
+		notes = append(notes, "CHALLENGE_TIER_PIN_STORE_PATH = "+cleanScalar(v)+
+			" is retired and IGNORED: the challenge tier pins were removed; remove the key from detectors.conf (and the file it names)")
+	}
+	return notes
 }
 
 // readPathListFile reads a MALPATH_FILE / CHALLENGE_PATHS_FILE list: one entry

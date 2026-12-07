@@ -86,7 +86,9 @@ export function challengeTile(p, now = new Date()) {
   const c = (p && p.controls) || {};
   const s = (p && p.challenge) || {};
   const host = str(p && p.host);
-  const tier = str(s.rung) === "v2" ? "v2" : "v1";
+  // The vhost tier: "v2", or none (an automatic source CHALLENGE_V2_AUTO_VHOST
+  // leaves out, a wildcard manual arm). There is no v1 tier since 2026-12-07.
+  const tierPills = str(s.rung) === "v2" ? [pill("v2", "danger")] : [];
   const out = { key: "challenge", title: "Challenge", pills: [], why: "", inherited: false, edit: { label: "Vhost controls", href: editURL("controls", host) } };
 
   if (c.challenge_enabled === false) {
@@ -98,7 +100,7 @@ export function challengeTile(p, now = new Date()) {
     return out;
   }
   if (s.manual_active) {
-    out.pills.push(pill(tier, tier === "v2" ? "danger" : "warn"), pill("manual", "info"));
+    out.pills.push(...tierPills, pill("manual", "info"));
     if (s.lockdown) out.pills.push(pill("lockdown", "danger"));
     const until = fmtWhen(s.expires_at, now);
     const parts = [until ? `Manual challenge until ${until}.` : "Manual challenge."];
@@ -108,16 +110,13 @@ export function challengeTile(p, now = new Date()) {
     }
     out.why = parts.join(" ");
   } else if (s.auto_active) {
-    out.pills.push(pill(tier, tier === "v2" ? "danger" : "warn"), pill("auto", "info"));
+    out.pills.push(...tierPills, pill("auto", "info"));
     const since = fmtWhen(s.auto_since, now);
     const why = triggerLabel(s.rung_trigger);
     out.why = `Automatic${why ? ` (${why})` : ""}${since ? ` since ${since}` : ""}.`;
   } else {
     out.pills.push(pill("Off"));
     out.why = "No vhost challenge armed. Per-IP decisions and the WAF still challenge clients.";
-  }
-  if (str(s.rung_source) === "pin" && str(s.rung_pin)) {
-    out.why += ` Tier pinned to ${str(s.rung_pin)}.`;
   }
   if (c.under_attack) out.pills.push(pill("under attack", "attack"));
   return out;

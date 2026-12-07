@@ -2,17 +2,7 @@
 // TTL picker state, and every Challenge/Unchallenge button handler. Defined
 // once here — previously duplicated across page copies.
 
-import {
-  manualArmBody,
-  tierButtonLabel,
-  tierButtonTitle,
-  tierSuffix,
-  tierSwitchRequests,
-  tierSwitchTarget,
-  tierTitle,
-  tierUnpinRequest,
-  tierUnpinnable,
-} from "./challenge-tier.js";
+import { tierTitle } from "./challenge-tier.js";
 import { lockdownLabel } from "./challenge-lockdown.js";
 
 export const challengeMixin = {
@@ -28,19 +18,6 @@ export const challengeMixin = {
         { value: "2h", label: "2h" },
         { value: "6h", label: "6h" },
         { value: "24h", label: "24h" },
-      ],
-      // Challenge tier applied by the same buttons. v2 = ChallengeV2: the
-      // SAME challenge page is served, but a solve must also pass the passive
-      // humanity check to earn clearance (headless farms solve for nothing).
-      // "" = no rung sent: a NEW arm gets the node default
-      // (CHALLENGE_V2_MANUAL, v2 unless turned off), a re-arm keeps its tier.
-      challengeRung: "",
-      challengeRungChoices: [
-        // The label cannot name the tier: the vhost list carries no node
-        // default, and the action message shows what the arm got.
-        { value: "", label: "node default" },
-        { value: "v1", label: "challenge" },
-        { value: "v2", label: "challenge v2" },
       ],
     };
   },
@@ -63,20 +40,12 @@ export const challengeMixin = {
           mode,
           state: String(row.state || ""),
           // The host's EFFECTIVE ChallengeV2 tier ("v2" or "") and what
-          // decided it (manual arm / operator pin / CHALLENGE_V2_AUTO_VHOST),
-          // decorated by the daemon from the verify gate's own resolver.
-          // Shown in the mode pill so the operator can SEE a host is v2 —
-          // including an automatic challenge — before clicking a Challenge
-          // button whose picker would explicitly re-tier it.
+          // decided it (a manual arm / CHALLENGE_V2_AUTO_VHOST), decorated by
+          // the daemon from the verify gate's own resolver; shown in the
+          // mode pill.
           rung: String(row.rung || ""),
           rung_source: String(row.rung_source || ""),
           rung_trigger: String(row.rung_trigger || ""),
-          rung_pin: String(row.rung_pin || ""),
-          rung_auto: String(row.rung_auto || ""),
-          rung_pin_locked: Boolean(row.rung_pin_locked),
-          rung_unpin_locked: Boolean(row.rung_unpin_locked),
-          // the manual arm's expiry: a companion v1 pin lasts as long
-          expires_at: mode.startsWith("manual") ? row.expires_at : undefined,
           lockdown_until: row.lockdown_until || null,
         };
       }
@@ -91,7 +60,7 @@ export const challengeMixin = {
     },
     challengeModeLabel(host) {
       const s = this.activeChallengeByHost[host] || {};
-      const tier = tierSuffix(s);
+      const tier = s.rung === "v2" ? " · v2" : "";
       const lock = lockdownLabel(s) ? " · LOCKDOWN" : "";
       if (s.manual_active && s.auto_active) return "manual+auto" + tier + lock;
       if (s.manual_active) return "manual" + tier + lock;
@@ -137,10 +106,6 @@ export const challengeMixin = {
           rung: String(status.rung || ""),
           rung_source: String(status.rung_source || ""),
           rung_trigger: String(status.rung_trigger || ""),
-          rung_pin: String(status.rung_pin || ""),
-          rung_auto: String(status.rung_auto || ""),
-          rung_pin_locked: Boolean(status.rung_pin_locked),
-          rung_unpin_locked: Boolean(status.rung_unpin_locked),
           reason: status.reason,
           expires_at: status.expires_at,
           lockdown_until: status.lockdown_until || null,
@@ -163,20 +128,16 @@ export const challengeMixin = {
       this.activeChallengeVhosts = this.extractRows(rows, "rows");
       return this.activeChallengeVhosts;
     },
-    // tier: the Tier-picker value, passed ONLY by call sites that RENDER the
-    // picker (the `suspicious` partial). Every other Challenge button omits it
-    // → no `rung` in the payload → the server PRESERVES an existing v2 arm
-    // (an explicit rung would silently re-tier it — second-review finding).
-    async toggleChallenge(host, tier) {
+    // Every manual arm is ChallengeV2: the body names no tier.
+    async toggleChallenge(host) {
       if (!host) return;
       try {
         if (this.challengeState(host)) {
           await this.postJSON("v1/challenge/vhost/remove", { host });
           this.actionMsg = `Challenge removed for ${host}`;
         } else {
-          const body = manualArmBody(host, this.challengeTTL, "cfm-admin-ui", tier);
-          const res = await this.postJSON("v1/challenge/vhost/add", body);
-          this.actionMsg = `Challenge enabled for ${host} (${this.challengeTTLLabel}, ${res?.rung || body.rung || "?"})` +
+          const res = await this.postJSON("v1/challenge/vhost/add", { host, ttl: this.challengeTTL, reason: "cfm-admin-ui" });
+          this.actionMsg = `Challenge enabled for ${host} (${this.challengeTTLLabel})` +
             (res?.rung_note ? ` — ${res.rung_note}` : "");
         }
         await this.refreshChallengeVhosts();
@@ -185,86 +146,16 @@ export const challengeMixin = {
         console.error("[cfm-admin] challenge action failed", err);
       }
     },
-    async manualChallenge(host, tier) {
+    async manualChallenge(host) {
       if (!host) return;
       try {
-        const body = manualArmBody(host, this.challengeTTL, "cfm-admin-ui-manual", tier);
-        const res = await this.postJSON("v1/challenge/vhost/add", body);
-        this.actionMsg = `Manual challenge enabled for ${host} (${this.challengeTTLLabel}, ${res?.rung || body.rung || "?"})` +
+        const res = await this.postJSON("v1/challenge/vhost/add", { host, ttl: this.challengeTTL, reason: "cfm-admin-ui-manual" });
+        this.actionMsg = `Manual challenge enabled for ${host} (${this.challengeTTLLabel})` +
           (res?.rung_note ? ` — ${res.rung_note}` : "");
         await this.refreshChallengeVhosts();
       } catch (err) {
         this.actionMsg = `Manual challenge failed for ${host}: ${err}`;
         console.error("[cfm-admin] manual challenge failed", err);
-      }
-    },
-    // Tier switch for a vhost that is ALREADY challenged (v1 <-> v2), from
-    // the EFFECTIVE tier (challenge-tier.js):
-    //  - a manual arm is re-tiered in place via v1/challenge/vhost/rung, which
-    //    keeps its expiry and reason (a re-arm through vhost/add would reset
-    //    both);
-    //  - an automatic challenge is PINNED via v1/challenge/vhost/tier — "→ v1"
-    //    is the emergency drop-back from an auto-v2 tier, and "↺ auto" hands
-    //    the tier back to CHALLENGE_V2_AUTO_VHOST. A pin never creates or
-    //    extends a challenge.
-    challengeTierTarget(host) {
-      return tierSwitchTarget(this.activeChallengeByHost[host] || {}, host);
-    },
-    challengeTierButtonLabel(host) {
-      return tierButtonLabel(this.activeChallengeByHost[host] || {}, host);
-    },
-    challengeTierButtonTitle(host) {
-      return tierButtonTitle(this.activeChallengeByHost[host] || {}, host);
-    },
-    challengeTierPinned(host) {
-      return tierUnpinnable(this.activeChallengeByHost[host] || {});
-    },
-    async toggleChallengeTier(host) {
-      const s = this.activeChallengeByHost[host] || {};
-      const to = tierSwitchTarget(s, host);
-      if (!host || !to) return;
-      const reqs = tierSwitchRequests(host, s, to);
-      const req = reqs[0];
-      let done = 0;
-      try {
-        let res = await this.postJSON(req.path, req.body);
-        done++;
-        for (const more of reqs.slice(1)) { res = await this.postJSON(more.path, more.body); done++; }
-        if (reqs.length > 1) {
-          this.actionMsg = `Challenge on ${host} switched to v1 and its automatic tier pinned to v1` +
-            (res?.tier?.rung ? ` — effective tier now ${res.tier.rung}` : "");
-        } else if (req.path.endsWith("/rung")) {
-          this.actionMsg = `Challenge on ${res?.host || host} switched ${res?.from || "?"} → ${res?.rung || to} (expiry kept)` +
-            (res?.tier?.rung && res.tier.rung !== (res?.rung || to)
-              ? ` — still ${res.tier.rung}: an automatic ${res.tier.trigger || "source"} covers it (pin v1 to drop it)`
-              : "");
-        } else {
-          this.actionMsg = `Automatic challenges on ${res?.host || host} pinned to ${res?.pin || to}` +
-            (res?.tier?.rung ? ` — effective tier now ${res.tier.rung}` : "") +
-            (res?.ttl_capped ? " (capped to the 24h customer limit)" : "");
-        }
-        await this.refreshChallengeVhosts();
-      } catch (err) {
-        // The two-step switch is not atomic: say what already applied, and
-        // re-read the real state rather than leave a stale row to retry from.
-        this.actionMsg = done > 0
-          ? `Challenge on ${host} switched to ${to}, but pinning its automatic tier failed: ${err}`
-          : `Tier switch failed for ${host}: ${err}`;
-        console.error("[cfm-admin] challenge tier switch failed", host, err);
-        try { await this.refreshChallengeVhosts(); } catch (_) { /* best effort */ }
-      }
-    },
-    async unpinChallengeTier(host) {
-      if (!host) return;
-      const req = tierUnpinRequest(host);
-      try {
-        const res = await this.postJSON(req.path, req.body);
-        this.actionMsg = `Tier pin removed on ${res?.host || host} — CHALLENGE_V2_AUTO_VHOST decides` +
-          (res?.tier?.rung ? ` (now ${res.tier.rung})` : "");
-        await this.refreshChallengeVhosts();
-      } catch (err) {
-        this.actionMsg = `Unpin failed for ${host}: ${err}`;
-        console.error("[cfm-admin] challenge tier unpin failed", host, err);
       }
     },
     async manualUnchallenge(host) {

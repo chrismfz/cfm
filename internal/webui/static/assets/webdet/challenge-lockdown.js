@@ -61,7 +61,7 @@ export function lockdownLabel(s, now = Date.now()) {
 // lockdownRequest is the ONE place a surface decides the call:
 //   - lift            → vhost/lockdown {lockdown:false};
 //   - armed manually  → vhost/lockdown {lockdown:true, ttl} in place (the
-//                       challenge's expiry, reason and tier are kept);
+//                       challenge's expiry and reason are kept);
 //   - not armed       → vhost/add arming the challenge and the lockdown at
 //                       once, for the lockdown's duration.
 // status is a v1/challenge/vhost/status answer (manual_active).

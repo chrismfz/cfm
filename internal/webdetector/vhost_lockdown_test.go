@@ -42,14 +42,14 @@ func TestManualChalLockdown_StoreSemantics(t *testing.T) {
 	if _, _, ok := s.setLockdown("none.gr", time.Now().Add(time.Hour)); ok {
 		t.Fatal("a lockdown must not create an arm")
 	}
-	s.set("shop.gr", time.Hour, "manual", "")
+	s.set("shop.gr", time.Hour, "manual")
 	_, stored, ok := s.setLockdown("shop.gr", time.Now().Add(3*time.Hour))
 	if !ok || stored.After(time.Now().Add(time.Hour+time.Second)) {
 		t.Fatalf("lockdown must be clamped to the arm's expiry: ok=%v stored=%v", ok, stored)
 	}
 
 	// A re-arm keeps the lockdown, clamped to the new (shorter) expiry.
-	s.set("shop.gr", 10*time.Minute, "manual", "v2")
+	s.set("shop.gr", 10*time.Minute, "manual")
 	lu := s.lockdownUntil("shop.gr")
 	if lu.IsZero() || lu.After(time.Now().Add(10*time.Minute+time.Second)) {
 		t.Fatalf("re-arm lost or did not clamp the lockdown: %v", lu)
@@ -83,7 +83,7 @@ func TestSetManualChallengeLockdownAs(t *testing.T) {
 	if _, _, _, ok := e.SetManualChallengeLockdownAs("shop.gr", time.Hour, "admin"); ok {
 		t.Fatal("no arm: ok must be false")
 	}
-	e.ManualChallengeVhost("shop.gr", 24*time.Hour, "manual", "")
+	e.ManualChallengeVhost("shop.gr", 24*time.Hour, "manual")
 
 	until, capped, changed, ok := e.SetManualChallengeLockdownAs("shop.gr", 10*time.Hour, "scoped")
 	if !ok || !changed || !capped || until.After(time.Now().Add(maxLockdownTTL+time.Second)) {
@@ -112,7 +112,7 @@ func TestSetManualChallengeLockdownAs(t *testing.T) {
 	}
 
 	// The arm ending first caps the lockdown too.
-	e.ManualChallengeVhost("short.gr", 5*time.Minute, "manual", "")
+	e.ManualChallengeVhost("short.gr", 5*time.Minute, "manual")
 	if _, capped, _, _ := e.SetManualChallengeLockdownAs("short.gr", time.Hour, ""); !capped {
 		t.Fatal("a lockdown past the arm must report capped")
 	}
@@ -126,7 +126,7 @@ func TestSetManualChallengeLockdownAs(t *testing.T) {
 
 func TestLockdownFeed(t *testing.T) {
 	e, _ := lockdownTestEngine(t)
-	e.ManualChallengeVhost("shop.gr", time.Hour, "manual", "")
+	e.ManualChallengeVhost("shop.gr", time.Hour, "manual")
 	until, _, _, _ := e.SetManualChallengeLockdownAs("shop.gr", 30*time.Minute, "")
 
 	rr := httptest.NewRecorder()
@@ -291,7 +291,7 @@ func TestLockdownAPI(t *testing.T) {
 	}
 
 	// Scoped: allowed on its own vhost, refused on the apex arm it does not hold.
-	e.ManualChallengeVhost("tenant.gr", time.Hour, "manual", "")
+	e.ManualChallengeVhost("tenant.gr", time.Hour, "manual")
 	if code, _ = post(e.handleChallengeVhostLockdown, "/api/v1/challenge/vhost/lockdown?host=www.tenant.gr&lockdown=1", true); code != http.StatusForbidden {
 		t.Fatalf("scoped lockdown of an apex arm it does not hold: want 403, got %d", code)
 	}
@@ -404,8 +404,8 @@ func TestCLILockdownCommands(t *testing.T) {
 // make — never unlocks it while the apex's holds.
 func TestLockdown_ApexCoversWWWUnion(t *testing.T) {
 	e, _ := lockdownTestEngine(t)
-	e.ManualChallengeVhost("www.shop.gr", time.Hour, "panic-button", "") // armed earlier, no lockdown
-	e.ManualChallengeVhost("shop.gr", time.Hour, "manual", "")
+	e.ManualChallengeVhost("www.shop.gr", time.Hour, "panic-button") // armed earlier, no lockdown
+	e.ManualChallengeVhost("shop.gr", time.Hour, "manual")
 	until, _, _, _ := e.SetManualChallengeLockdownAs("shop.gr", 30*time.Minute, "admin")
 	now := time.Now()
 	if !e.nginxBridge.vhostLockedDown("www.shop.gr", now) || !e.vhostLockdownUntil("www.shop.gr").Equal(until) {

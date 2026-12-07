@@ -25,7 +25,7 @@ import (
 //
 // Now an operator's `attack on`:
 //   - arms a manual vhost challenge when no manual challenge covers the vhost
-//     (reason "under_attack", the node's default tier for a tierless arm);
+//     (reason "under_attack"; like every manual arm, at ChallengeV2);
 //   - holds for a TTL (UNDER_ATTACK_OVERRIDE_TTL, default 6h; a cPanel user
 //     is capped at 24h), and the challenge it armed expires with it;
 //   - is persisted here and restored on the next Engine (the manual challenge
@@ -94,9 +94,9 @@ type attackOverrideStore struct {
 }
 
 // attackOverrideStores shares ONE store per state file across Engine
-// rebuilds, like tierPinStores: a reload builds the new Engine (loading the
-// file) before the API moves over to it, so an `attack on|off` written through
-// the old Engine in between must land in the store the new one reads, or the
+// rebuilds: a reload builds the new Engine (loading the file) before the API
+// moves over to it, so an `attack on|off` written through the old Engine in
+// between must land in the store the new one reads, or the
 // new Engine's next save would overwrite it. Residual: the new Engine's
 // tracker and manual challenges (per Engine, loaded at build) do not see such
 // a write until the next reload; the manual challenges carry the same window.
@@ -320,13 +320,7 @@ func (e *Engine) ForceVhostAttackAs(host string, on bool, ttl time.Duration, act
 	armed = own || !covered
 	var armExp time.Time
 	if armed {
-		rung := e.attackArmRung(host)
-		if own {
-			// A refresh keeps the arm's tier: a pin set since, or a re-tier
-			// of the arm (vhost/rung), is not undone by a second `attack on`.
-			rung = e.manualChal.rung(host)
-		}
-		e.ManualChallengeVhostAs(host, ttl, attackArmReason, rung, actor)
+		e.ManualChallengeVhostAs(host, ttl, attackArmReason, actor)
 		_, armExp, _ = e.manualChal.active(host)
 	} else if coverExp.Before(expires) {
 		expires, ttl = coverExp, coverExp.Sub(now)
@@ -347,24 +341,6 @@ func (e *Engine) ForceVhostAttackAs(host string, on bool, ttl time.Duration, act
 		e.attackOverrides.markAnnounced(host, since)
 	}
 	return armed, expires
-}
-
-// attackArmRung is the tier of the challenge an `attack on` arms: the tier pin
-// on the vhost (or its apex) when one is set, whoever set it (an operator's,
-// or a tenant's own on its vhost), since a manual v2 arm outranks every pin
-// and "the way down is a v1 pin" must hold through the incident toggle too;
-// else the tier-less default (tierlessArmRung: CHALLENGE_V2_MANUAL, v1 on a
-// wildcard host). Read when arming only: a refresh keeps the arm's tier.
-func (e *Engine) attackArmRung(host string) string {
-	pin, _ := e.tierPins.covering(host, time.Now())
-	switch pin.Rung {
-	case "v1":
-		return ""
-	case "v2":
-		return "v2"
-	}
-	rung, _, _ := e.tierlessArmRung(host)
-	return rung
 }
 
 // dropAttackOverride forgets host's persisted override and removes the

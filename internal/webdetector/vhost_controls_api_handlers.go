@@ -31,7 +31,7 @@ type webdetVhostControlRow struct {
 	UnderAttackToggleable bool `json:"under_attack_toggleable"`
 
 	// ChallengeRung is the vhost's effective ChallengeV2 tier ("v2" or "")
-	// with what decided it (manual / pin / auto) and the automatic source —
+	// with what decided it (manual / auto) and the automatic source —
 	// challengeV2VhostTier, the verify gate's own resolver — so an
 	// under-attack row can show it is already strict instead of offering to
 	// arm what the node default already armed.

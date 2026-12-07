@@ -25,7 +25,7 @@ const PROFILE = {
   },
   challenge: {
     auto_active: false, auto_since: "0001-01-01T00:00:00Z", expires_at: "0001-01-01T00:00:00Z", host: "www.example.com",
-    lockdown: false, lockdown_until: null, manual_active: false, manual_default_rung: "v2", rung: "", rung_pin: "",
+    lockdown: false, lockdown_until: null, manual_active: false, rung: "",
     rung_source: "", rung_trigger: "", solver_farm: false, state: "normal",
   },
   waf_excludes: [
@@ -70,6 +70,9 @@ test("challenge tile: off, manual with lockdown, automatic, excluded", () => {
   const auto = challengeTile({ ...PROFILE, controls: { ...PROFILE.controls, under_attack: true }, challenge: { ...PROFILE.challenge, auto_active: true, rung: "v2", rung_source: "auto", rung_trigger: "under_attack", auto_since: "2026-11-24T14:02:00Z" } });
   assert.deepEqual(tileTexts(auto), ["v2", "auto", "under attack"]);
   assert.match(auto.why, /^Automatic \(under attack\) since/);
+  // An automatic source CHALLENGE_V2_AUTO_VHOST leaves out: no tier pill (never "v1").
+  const unarmed = challengeTile({ ...PROFILE, challenge: { ...PROFILE.challenge, auto_active: true, rung: "", rung_source: "auto", rung_trigger: "vhost_config" } });
+  assert.deepEqual(tileTexts(unarmed), ["auto"]);
 
   // An apex exclude decides www: the tile says so and is inherited, and an
   // attack still shows.

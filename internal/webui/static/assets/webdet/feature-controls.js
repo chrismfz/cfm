@@ -2,18 +2,7 @@
 // per-vhost security overview. Traffic rules and API tokens live on their own
 // pages (feature-rules.js, feature-tokens.js).
 
-import {
-  effectiveTier,
-  manualArmBody,
-  tierPinned,
-  tierSwitchIsPin,
-  tierUnpinnable,
-  tierSwitchRequests,
-  tierSourceLabel,
-  tierSwitchTarget,
-  tierTitle,
-  tierUnpinRequest,
-} from "./challenge-tier.js";
+import { tierSourceLabel, tierTitle } from "./challenge-tier.js";
 import {
   LOCKDOWN_HELP,
   LOCKDOWN_TTL_CHOICES,
@@ -59,10 +48,6 @@ export const controlsMixin = {
       // vhost surface (v1/challenge/vhost/status), a single request for the
       // selected host — never a per-row fan-out.
       panicHost: "",
-      // "" = the server's default for a NEW arm (CHALLENGE_V2_MANUAL: strict
-      // v2 unless turned off; a re-arm keeps the arm's tier) | "v1" plain |
-      // "v2" strict (humanity-gated at verify).
-      panicTier: "",
       panicTTL: "1h",  // scoped callers are server-clamped to 24h (ttl_capped)
       panicStatus: null,
       panicMsg: "",
@@ -363,17 +348,13 @@ export const controlsMixin = {
     panicStatusLine() {
       const s = this.panicStatus;
       if (!s) return "";
-      const rung = effectiveTier(s) === "v2" ? "strict (v2)" : "standard (v1)";
       if (s.manual_active) {
         const until = s.expires_at ? new Date(s.expires_at).toLocaleString() : "?";
-        return `Challenge ACTIVE (${rung}) until ${until}`;
+        return `Challenge ACTIVE until ${until}`;
       }
       if (s.auto_active || s.rung_source) {
-        const src = tierSourceLabel(s.rung_trigger);
-        const why = tierPinned(s) ? `pinned; source: ${src}` : `from ${src}`;
-        return `Automatic challenge active (${rung} — ${why}); arming makes it manual.`;
+        return `Automatic challenge active (from ${tierSourceLabel(s.rung_trigger)}); arming makes it manual.`;
       }
-      if (s.rung_pin) return `No challenge active. A ${s.rung_pin} tier pin is parked here for automatic challenges.`;
       return "No manual challenge active.";
     },
     panicStatusTitle() {
@@ -421,89 +402,18 @@ export const controlsMixin = {
       const host = String(this.panicHost || "").trim();
       if (!host) { this.panicMsg = "Pick a vhost first."; return; }
       try {
-        const body = manualArmBody(host, this.panicTTL, "panic-button", this.panicTier);
-        const res = await this.postJSON("v1/challenge/vhost/add", body);
-        const rung = res?.rung === "v2" ? "strict (v2)" : "standard";
-        this.panicMsg = `Challenge armed on ${host} (${rung}, ${res?.ttl || this.panicTTL})` +
+        const res = await this.postJSON("v1/challenge/vhost/add", { host, ttl: this.panicTTL, reason: "panic-button" });
+        this.panicMsg = `Challenge armed on ${host} (${res?.ttl || this.panicTTL})` +
           (res?.ttl_capped ? " — requested duration was capped to the 24h customer limit" : "") +
-          (res?.tier?.rung && res.tier.rung !== res?.rung
-            ? ` — solves are still held to ${res.tier.rung}: an automatic ${res.tier.trigger || "source"} covers it`
-            : "");
+          (res?.rung_note ? ` — ${res.rung_note}` : "");
         await this.refreshPanicStatus();
       } catch (err) {
         this.panicMsg = `Arm failed for ${host}: ${err}`;
         console.error("[cfm-admin] panic arm failed", host, err);
       }
     },
-    // Switch the tier of the challenge on the selected host from its
-    // EFFECTIVE tier (challenge-tier.js): a manual arm in place
-    // (v1/challenge/vhost/rung — expiry and reason kept, unlike re-arming),
-    // an automatic challenge by pinning it (v1/challenge/vhost/tier — "→
-    // Standard (v1)" is the emergency drop-back from an auto-v2 tier).
-    panicSwitchTarget() {
-      return tierSwitchTarget(this.panicStatus || {}, this.panicHost);
-    },
-    panicSwitchIsPin() {
-      return Boolean(this.panicSwitchTarget()) && tierSwitchIsPin(this.panicStatus || {});
-    },
-    // The "Default" option's label: what a new tier-less arm gets on this
-    // node (status manual_default_rung; absent from an older daemon).
-    panicDefaultLabel() {
-      const d = this.panicStatus && this.panicStatus.manual_default_rung;
-      if (d === "v2") return "strict (v2)";
-      if (d === "v1") return "standard";
-      return "server's choice";
-    },
-    panicTierPinned() {
-      return tierUnpinnable(this.panicStatus || {});
-    },
-    async panicSwitchTier() {
-      const host = String(this.panicHost || "").trim();
-      const s = this.panicStatus || {};
-      const to = this.panicSwitchTarget();
-      if (!host || !to) return;
-      const reqs = tierSwitchRequests(host, s, to);
-      const req = reqs[0];
-      let done = 0;
-      try {
-        let res = await this.postJSON(req.path, req.body);
-        done++;
-        for (const more of reqs.slice(1)) { res = await this.postJSON(more.path, more.body); done++; }
-        const label = to === "v2" ? "strict (v2)" : "standard (v1)";
-        this.panicMsg = reqs.length > 1
-          ? `Challenge on ${host} switched to ${label} and its automatic tier pinned to v1 — expiry unchanged`
-          : req.path.endsWith("/rung")
-          ? `Challenge on ${res?.host || host} switched to ${label} — expiry unchanged` +
-            (res?.tier?.rung && res.tier.rung !== to
-              ? ` (still ${res.tier.rung}: an automatic ${res.tier.trigger || "source"} covers it — switch again to pin v1)`
-              : "")
-          : `Automatic challenges on ${res?.host || host} pinned to ${label} — ` +
-            (res?.ttl_capped ? "for 24h (the customer pin limit)" : "until you unpin");
-        await this.refreshPanicStatus();
-      } catch (err) {
-        // Not atomic: say what already applied, and re-read the real state.
-        this.panicMsg = done > 0
-          ? `Challenge on ${host} switched to ${to}, but pinning its automatic tier failed: ${err}`
-          : `Tier switch failed for ${host}: ${err}`;
-        console.error("[cfm-admin] panic tier switch failed", host, err);
-        try { await this.refreshPanicStatus(); } catch (_) { /* best effort */ }
-      }
-    },
-    async panicUnpin() {
-      const host = String(this.panicHost || "").trim();
-      if (!host) return;
-      const req = tierUnpinRequest(host);
-      try {
-        await this.postJSON(req.path, req.body);
-        this.panicMsg = `Tier pin removed on ${host} — the node default (CHALLENGE_V2_AUTO_VHOST) decides again`;
-        await this.refreshPanicStatus();
-      } catch (err) {
-        this.panicMsg = `Unpin failed for ${host}: ${err}`;
-        console.error("[cfm-admin] panic unpin failed", host, err);
-      }
-    },
     // A row's challenge is already strict (v2): point the Emergency card at
-    // it, where its status and the switch back to v1 live.
+    // it, where its status and Disarm live.
     async selectPanicHost(host) {
       this.panicHost = String(host || "").trim();
       await this.refreshPanicStatus();
@@ -513,26 +423,24 @@ export const controlsMixin = {
         " — click to manage it in the Emergency challenge card above.";
     },
     // One-click "Strict v2" from a table row (e.g. a vhost the Under-Attack
-    // alarm flagged): re-tiers an existing manual arm in place, else arms a
-    // manual v2 challenge for the Emergency card's duration. The Emergency
-    // card is pointed at the host afterwards, so its status and Disarm apply.
+    // alarm flagged): arms a manual challenge (every manual arm is v2) for
+    // the Emergency card's duration, unless one is already there. The
+    // Emergency card is pointed at the host afterwards, so its status and
+    // Disarm apply.
     async quickStrict(host) {
       host = String(host || "").trim();
       if (!host) return;
       this.panicHost = host;
       try {
         const st = await this.fetchJSONSafe(`v1/challenge/vhost/status?host=${encodeURIComponent(host)}`, null);
-        if (st && st.manual_active && st.rung_source === "manual" && effectiveTier(st) === "v2") {
-          // Already a manual strict arm. (An AUTOMATIC v2 is not: it ends with
-          // its source, and this click asks for a strict arm that lasts the
-          // Emergency card's duration — so it arms one below.)
+        if (st && st.manual_active) {
+          // Already a manual arm, and every manual arm is v2. (An AUTOMATIC
+          // v2 is not one: it ends with its source, and this click asks for
+          // an arm that lasts the Emergency card's duration.)
           this.panicMsg = `${host} already has a strict (v2) manual challenge`;
-        } else if (st && st.manual_active) {
-          await this.postJSON("v1/challenge/vhost/rung", { host, rung: "v2" });
-          this.panicMsg = `Challenge on ${host} switched to strict (v2) — expiry unchanged`;
         } else {
           const res = await this.postJSON("v1/challenge/vhost/add", {
-            host, ttl: this.panicTTL, rung: "v2", reason: "panic-button",
+            host, ttl: this.panicTTL, reason: "panic-button",
           });
           this.panicMsg = `Strict (v2) challenge armed on ${host} for ${res?.ttl || this.panicTTL}` +
             (res?.ttl_capped ? " — capped to the 24h customer limit" : "");

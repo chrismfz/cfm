@@ -5,6 +5,7 @@ import (
 	"cfm/internal/clihelp"
 	"cfm/internal/clihttp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -92,7 +93,7 @@ func printWebTopHelp() {
 	fmt.Println("  cfm webtop challenge            # active vhost challenge list")
 	fmt.Println("  cfm webtop challenge host <H>   # vhost details + recent events")
 	fmt.Println("  cfm webtop challenge events [N] # last N challenge events")
-	fmt.Println("  cfm webtop challenge add <H> [--ttl 30m] [--rung v1|v2] [--lockdown [--lockdown-ttl 30m]]  # manually challenge a vhost (default v2 = humanity-gated verify; --rung v1 = plain)")
+	fmt.Println("  cfm webtop challenge add <H> [--ttl 30m] [--lockdown [--lockdown-ttl 30m]]  # manually challenge a vhost (ChallengeV2: humanity-gated verify)")
 	fmt.Println("  cfm webtop challenge remove <H>           # remove manual challenge")
 	fmt.Println("  cfm webtop challenge status <H>           # check challenge status (incl. lockdown)")
 	fmt.Println("  cfm webtop challenge lockdown <H> on|off [--ttl 30m]  # LOCKDOWN on a manually challenged vhost (below)")
@@ -101,8 +102,6 @@ func printWebTopHelp() {
 	fmt.Println("      Crawlers cannot solve a challenge, so they are shut out of that vhost; people solve it as usual.")
 	fmt.Println("      Still pass: CDN fetchers (QUIC.cloud), /.well-known/ (SSL), webhook endpoints, the server itself,")
 	fmt.Println("      IGNORE_IPS, clients already cleared. Default 30m, at most 6h (SEO), never past the challenge.")
-	fmt.Println("  cfm webtop challenge tier [list]          # tier pins on automatic challenges")
-	fmt.Println("  cfm webtop challenge tier <H> v1|v2|auto [--ttl 24h]  # pin an automatic challenge's tier (v1 = emergency drop back)")
 	fmt.Println("  cfm webtop challenge exclude list")
 	fmt.Println("  cfm webtop challenge exclude add <host>")
 	fmt.Println("  cfm webtop challenge exclude add <path> --type path --scope <host> [--scope <host> ...]")
@@ -1193,20 +1192,15 @@ type chalVhost struct {
 	QueryCardinality int       `json:"query_cardinality"` // live abuse_shadow facet distinct-URL count
 	CostPressure     int       `json:"cost_pressure"`     // live abuse_shadow 5xx-pressure percent
 	DCFraction       int       `json:"dc_fraction"`       // live abuse_shadow unverified-datacenter percent
-	Rung             string    `json:"rung"`              // effective vhost tier: "v2" or "" (v1)
-	RungSource       string    `json:"rung_source"`       // manual|pin|auto
+	Rung             string    `json:"rung"`              // effective vhost tier: "v2" or "" (none)
+	RungSource       string    `json:"rung_source"`       // manual|auto
 	RungTrigger      string    `json:"rung_trigger"`      // automatic source covering the host
-	RungPin          string    `json:"rung_pin"`          // tier pin (v1|v2), when one exists
 }
 
-// chalTierCol renders the effective vhost tier for the list: v1 / v2, with
-// "/pin" when an operator tier pin decides it.
+// chalTierCol renders the effective vhost tier for the list: v2, or "-"
+// when no vhost tier applies.
 func chalTierCol(h chalVhost) string {
-	rung, source := h.Rung, h.RungSource
-	if source == tierSourcePin {
-		return rungOrV1(rung) + "/pin"
-	}
-	return rungOrV1(rung)
+	return rungOrDash(h.Rung)
 }
 
 // appendFlag joins a flag token onto a comma-separated reasons string.
@@ -1296,7 +1290,7 @@ func runChallengeWebTop(baseURL string, args []string) error {
 		return runChallengeStatus(baseURL, args[1:]) //
 	} //
 	if len(args) > 0 && args[0] == "tier" {
-		return runChallengeTier(baseURL, args[1:])
+		return runChallengeTierRetired(args[1:])
 	}
 	if len(args) > 0 && args[0] == "lockdown" {
 		return runChallengeLockdown(baseURL, args[1:])
@@ -1540,7 +1534,8 @@ func runAttackWebTop(baseURL string, args []string) error {
 			fmt.Println("  the override is cut to that challenge's expiry: to hold it longer, extend the challenge, then run `attack on` again")
 		}
 		if tier, ok := result["tier"].(map[string]interface{}); ok {
-			fmt.Printf("  verify tier: %v (%v)\n", tier["rung"], tier["source"])
+			rung, _ := tier["rung"].(string)
+			fmt.Printf("  verify tier: %s (%v)\n", rungOrDash(rung), tier["source"])
 		}
 		if capped, _ := result["ttl_capped"].(bool); capped {
 			fmt.Println("  ttl capped at 24h (scoped caller)")
@@ -1630,11 +1625,12 @@ func runAttackStatus(baseURL string) error {
 	return nil
 }
 
-// runChallengeAdd handles: cfm webtop challenge add <vhost> [--ttl 30m] [--reason manual] [--rung v1|v2]
-// Without --rung a NEW arm gets the node default (CHALLENGE_V2_MANUAL, v2) and
-// a re-arm keeps the arm's tier; the daemon decides, so no rung is sent.
+// runChallengeAdd handles: cfm webtop challenge add <vhost> [--ttl 30m] [--reason manual]
+// Every manual arm is ChallengeV2. A `--rung X` from an older script is still
+// accepted and passed on: the daemon refuses an unknown spelling and answers
+// a retired v1 with a rung_note, printed below.
 func runChallengeAdd(baseURL string, args []string) error {
-	const usage = "usage: cfm webtop challenge add <vhost> [--ttl 30m] [--reason text] [--rung v1|v2] [--lockdown[=on|off]] [--lockdown-ttl 30m]"
+	const usage = "usage: cfm webtop challenge add <vhost> [--ttl 30m] [--reason text] [--lockdown[=on|off]] [--lockdown-ttl 30m]"
 	if len(args) == 0 {
 		return fmt.Errorf("%s", usage)
 	}
@@ -1662,9 +1658,9 @@ func runChallengeAdd(baseURL string, args []string) error {
 			}
 			reason = args[i+1]
 			i++
-		case "--rung":
+		case "--rung": // retired: every manual arm is v2 (kept for older scripts)
 			if i+1 >= len(args) {
-				return fmt.Errorf("--rung requires a value (v1 or v2)")
+				return fmt.Errorf("--rung requires a value (every vhost challenge is v2: omit it)")
 			}
 			rung = args[i+1]
 			i++
@@ -1724,29 +1720,12 @@ func runChallengeAdd(baseURL string, args []string) error {
 		return fmt.Errorf("challenge add error: %s", errMsg)
 	}
 
-	rungSuffix := ""
-	if result["rung_default"] == true && result["rung"] == "v2" {
-		rungSuffix = " (node default; --rung v1 for plain)"
-	}
-	fmt.Printf("✓ Challenge active for %s  ttl=%s  expires=%s  reason=%s  rung=%v%s\n",
-		result["host"], result["ttl"], result["expires_at"], result["reason"], result["rung"], rungSuffix)
+	fmt.Printf("✓ Challenge active for %s  ttl=%s  expires=%s  reason=%s\n",
+		result["host"], result["ttl"], result["expires_at"], result["reason"])
 	if note, ok := result["rung_note"].(string); ok && note != "" {
 		fmt.Printf("  note: %s\n", note)
 	}
 	printLockdownLine(result)
-	// A manual v1 arm does not downgrade an automatic v2: say what the solves
-	// are actually held to when it differs from the arm's own rung.
-	if tier, ok := result["tier"].(map[string]interface{}); ok {
-		if eff, _ := tier["rung"].(string); eff != "" && eff != fmt.Sprint(result["rung"]) {
-			src, _ := tier["source"].(string)
-			trig, _ := tier["trigger"].(string)
-			fmt.Printf("  effective tier: %s (%s", eff, src)
-			if trig != "" {
-				fmt.Printf(": %s", trig)
-			}
-			fmt.Println(") — `cfm webtop challenge tier <vhost> v1` pins the automatic tier down")
-		}
-	}
 	return nil
 }
 
@@ -1830,8 +1809,7 @@ func runChallengeStatus(baseURL string, args []string) error {
 	rung, _ := result["rung"].(string)
 	source, _ := result["rung_source"].(string)
 	trigger, _ := result["rung_trigger"].(string)
-	pin, _ := result["rung_pin"].(string)
-	fmt.Printf("  tier:    %s\n", tierDescription(rung, source, trigger, pin))
+	fmt.Printf("  tier:    %s\n", tierDescription(rung, source, trigger))
 	printLockdownLine(result)
 	return nil
 }
@@ -1923,151 +1901,39 @@ func runChallengeLockdown(baseURL string, args []string) error {
 	return nil
 }
 
-// tierDescription explains the effective vhost tier in one line: what it is,
-// what decided it, and a parked pin a manual arm (or no challenge) outranks.
-func tierDescription(rung, source, trigger, pin string) string {
-	rung = rungOrV1(rung)
-	var d string
+// tierDescription explains the effective vhost tier in one line: what it is
+// and what decided it.
+func tierDescription(rung, source, trigger string) string {
 	switch source {
 	case tierSourceManual:
-		d = rung + " (manual arm)"
-	case tierSourcePin:
-		d = rung + " (pinned; automatic source: " + trigger + ")"
+		if rung == "" {
+			return "- (manual arm on a wildcard host: the vhost grain matches exact hosts only)"
+		}
+		return rung + " (manual arm)"
 	case tierSourceAuto:
-		d = rung + " (automatic: " + trigger + ", CHALLENGE_V2_AUTO_VHOST)"
-	default:
-		d = "- (no vhost challenge)"
+		if rung == "" {
+			return "- (automatic: " + trigger + ", not in CHALLENGE_V2_AUTO_VHOST)"
+		}
+		return rung + " (automatic: " + trigger + ", CHALLENGE_V2_AUTO_VHOST)"
 	}
-	if pin != "" && source != tierSourcePin {
-		d += "  pin=" + pin + " (inactive: applies to automatic challenges only)"
-	}
-	return d
+	return "- (no vhost challenge)"
 }
 
-// runChallengeTier handles:
-//
-//	cfm webtop challenge tier                         → list tier pins
-//	cfm webtop challenge tier <vhost> v1|v2|auto [--ttl 24h]
-//
-// Pins the tier of AUTOMATIC challenges on a vhost: v1 = never v2 here (the
-// emergency "drop it back to v1"), v2 = always v2, auto = remove the pin so
-// CHALLENGE_V2_AUTO_VHOST decides. A manual arm at v2 stays v2 (switch it with
-// the cfm-admin tier button or /api/v1/challenge/vhost/rung); one at v1 never
-// downgrades an automatic v2.
-func runChallengeTier(baseURL string, args []string) error {
-	base := strings.TrimRight(baseURL, "/")
-	if len(args) == 0 || args[0] == "list" {
-		resp, err := clihttp.Get(base + "/api/v1/challenge/vhost/tier")
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return httpStatusErr(resp)
-		}
-		var out struct {
-			Pins []struct {
-				Host      string    `json:"host"`
-				Rung      string    `json:"rung"`
-				ExpiresAt time.Time `json:"expires_at"`
-				Actor     string    `json:"actor"`
-			} `json:"pins"`
-		}
-		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-			return err
-		}
-		if len(out.Pins) == 0 {
-			fmt.Println("No tier pins: automatic vhost challenges follow CHALLENGE_V2_AUTO_VHOST.")
-		} else {
-			fmt.Printf("%-35s %-4s %-20s %s\n", "HOST", "PIN", "EXPIRES", "ACTOR")
-			for _, p := range out.Pins {
-				exp := "never"
-				if !p.ExpiresAt.IsZero() {
-					exp = p.ExpiresAt.UTC().Format("2006-01-02 15:04Z")
-				}
-				actor := p.Actor
-				if actor == "" {
-					actor = "-"
-				}
-				fmt.Printf("%-35s %-4s %-20s %s\n", p.Host, p.Rung, exp, actor)
-			}
-		}
-		fmt.Println("\nUsage: cfm webtop challenge tier <vhost> v1|v2|auto [--ttl 24h]")
+// challengeTierRetired is the error `cfm webtop challenge tier …` returns: the
+// tier pins and the v1 tier were removed on 2026-12-07.
+const challengeTierRetired = "challenge tier was removed: every vhost challenge is ChallengeV2 " +
+	"(to not challenge a vhost: challenge remove <vhost> for a manual arm, challenge exclude add <vhost> for an automatic one; " +
+	"node-wide leniency: CHALLENGE_V2_FALLBACK = all or CHALLENGE_V2_PASSIVE = 0)"
+
+// runChallengeTierRetired answers the removed `cfm webtop challenge tier …`:
+// its usage for a help word (CLAUDE.md §5: a help word never runs a
+// command), else the error saying what replaced it. It makes no API call.
+func runChallengeTierRetired(args []string) error {
+	if clihelp.Sub(args) {
+		fmt.Println("cfm webtop challenge tier: " + challengeTierRetired)
 		return nil
 	}
-	const usage = "usage: cfm webtop challenge tier <vhost> v1|v2|auto [--ttl 24h]"
-	host, ok, err := cliHostArg(args[0], usage)
-	if !ok {
-		return err
-	}
-	if len(args) < 2 {
-		return fmt.Errorf("%s", usage)
-	}
-	rung, ttl := args[1], ""
-	for i := 2; i < len(args); i++ {
-		switch {
-		case args[i] == "--ttl" || args[i] == "-t":
-			if i+1 >= len(args) {
-				return fmt.Errorf("--ttl requires a value")
-			}
-			ttl = args[i+1]
-			i++
-		case strings.HasPrefix(args[i], "--ttl="):
-			ttl = strings.TrimPrefix(args[i], "--ttl=")
-		default:
-			return fmt.Errorf("unknown argument %q (usage: cfm webtop challenge tier <vhost> v1|v2|auto [--ttl 24h])", args[i])
-		}
-	}
-	if ttl != "" && strings.EqualFold(strings.TrimSpace(rung), "auto") {
-		return fmt.Errorf("--ttl applies to a v1/v2 pin, not to auto (which removes the pin)")
-	}
-	u := fmt.Sprintf("%s/api/v1/challenge/vhost/tier?host=%s&rung=%s&ttl=%s",
-		base, url.QueryEscape(host), url.QueryEscape(rung), url.QueryEscape(ttl))
-	resp, err := clihttp.Post(u, "application/json", nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return httpStatusErr(resp) // carries the API's {"error": ...} body
-	}
-	var result struct {
-		Error     string    `json:"error"`
-		Host      string    `json:"host"`
-		Pin       string    `json:"pin"`
-		From      string    `json:"from"`
-		Changed   bool      `json:"changed"`
-		ExpiresAt time.Time `json:"expires_at"`
-		TTLCapped bool      `json:"ttl_capped"`
-		Tier      struct {
-			Rung    string `json:"rung"`
-			Source  string `json:"source"`
-			Trigger string `json:"trigger"`
-		} `json:"tier"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return err
-	}
-	if result.Error != "" {
-		return fmt.Errorf("challenge tier error: %s", result.Error)
-	}
-	switch {
-	case !result.Changed && result.Pin == "auto":
-		fmt.Printf("= %s has no tier pin (unchanged)\n", result.Host)
-	case !result.Changed:
-		fmt.Printf("= %s already pinned %s (unchanged)\n", result.Host, result.Pin)
-	default:
-		fmt.Printf("✓ %s tier pin %s → %s", result.Host, result.From, result.Pin)
-		if !result.ExpiresAt.IsZero() {
-			fmt.Printf("  expires=%s", result.ExpiresAt.UTC().Format(time.RFC3339))
-		}
-		if result.TTLCapped {
-			fmt.Print(" (capped)")
-		}
-		fmt.Println()
-	}
-	fmt.Printf("  %s now: %s\n", host, tierDescription(result.Tier.Rung, result.Tier.Source, result.Tier.Trigger, ""))
-	return nil
+	return errors.New(challengeTierRetired)
 }
 
 // ingestSourceCLIResponse mirrors the JSON served by /api/v1/webdet/ingest-source.

@@ -598,10 +598,8 @@ type Engine struct {
 	// concurrent lockdown changes cannot leave the older map published.
 	lockdownSync sync.Mutex
 
-	// tierPins: per-host tier pins for AUTOMATIC vhost challenges, and
-	// autoV2Armed: the CHALLENGE_V2_AUTO_VHOST source set — both read by the
-	// one vhost-tier resolver (challengeV2VhostTier, challenge_v2_auto.go).
-	tierPins    *tierPinStore
+	// autoV2Armed: the CHALLENGE_V2_AUTO_VHOST source set, read by the one
+	// vhost-tier resolver (challengeV2VhostTier, challenge_v2_auto.go).
 	autoV2Armed map[string]bool
 	// gatePrev: the verify gate's previous vhost-tier hook (the engine this
 	// one replaces), answered through until this engine's first vhost tick
@@ -801,7 +799,6 @@ func NewEngine(cfg Config) *Engine {
 	// challenges from disk (filtering expired); restoreManualChallenges below
 	// re-pushes the survivors to the bridge once it is wired.
 	e.manualChal.init(cfg.ChallengeManualStorePath)
-	e.tierPins = sharedTierPinStore(cfg.ChallengeTierPinStorePath)
 	e.autoV2Armed = make(map[string]bool, len(cfg.ChallengeV2AutoVhost))
 	for _, src := range cfg.ChallengeV2AutoVhost {
 		e.autoV2Armed[src] = true
@@ -977,15 +974,15 @@ func NewEngine(cfg Config) *Engine {
 	}
 
 	// Vhost-arm lookup for the same verify gate: the resolved vhost tier
-	// (challengeV2VhostTier — a manual arm's own tier, else an automatic
-	// challenge's: a tier pin, else CHALLENGE_V2_AUTO_VHOST) puts solves on
-	// that host (and its www variant) through the Rung-1 humanity check.
+	// (challengeV2VhostTier — a manual arm, else an automatic challenge
+	// whose source CHALLENGE_V2_AUTO_VHOST arms) puts solves on that host
+	// (and its www variant) through the Rung-1 humanity check.
 	// The previous engine's bridge still holds the live automatic sources
 	// until this engine's first tick notes its own; answering from this
 	// engine's still-empty bridge in between would drop every auto-v2 host
-	// to v1 on each config reload. So the gate answers through the previous
-	// hook until then (a manual v2 arm is loaded from disk and the pin store
-	// is shared, so the previous engine gives the same answer for those).
+	// off the vhost grain on each config reload. So the gate answers through
+	// the previous hook until then (a manual arm is loaded from disk, so the
+	// previous engine gives the same answer for those).
 	if prev := challengeV2HostTierHook(); prev != nil {
 		e.gatePrev.Store(&prev)
 	}
@@ -1183,7 +1180,7 @@ func (e *Engine) RecordChallengeV2Reject(s ChallengeSolve) {
 //	hs_nopayload no parseable humanity body arrived (see the doc below)
 //	tells        which tells fired, comma-joined
 //	v2           the arm grain covering the solve, absent when unarmed
-//	v2_via       (v2=vhost) what put the vhost at v2: manual / pin / auto:<source>
+//	v2_via       (v2=vhost) what put the vhost at v2: manual / auto:<source>
 //	v2_waived    (solved) the verified good bot a failing solve was waived for
 //	v2_rescued   (solved, under an arm) what let a failing solve through: input
 //	v2_waiver_miss (reject) why a crawler-looking client was not waived

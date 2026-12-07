@@ -37,7 +37,7 @@ import (
 //     vhost_features line's own render and the badge's rule), and the arm
 //     ledger's outcome rows for the host.
 //
-// Admin only: the profile names operator policy (tier sources, pins, every
+// Admin only: the profile names operator policy (tier sources, every
 // rule and exclude whatever its scope), which scoped callers never see.
 func (e *Engine) handleVhostProfile(w http.ResponseWriter, r *http.Request) {
 	if !RequireAdmin(w, r) {
@@ -120,7 +120,7 @@ func (e *Engine) VhostProfile(host string, now time.Time) VhostProfile {
 		GeneratedAt:       now.UTC(),
 		Site:              vhostProfileSite(host),
 		Controls:          e.vhostControlRow(e.vhostControlInputs(), host),
-		Challenge:         e.vhostChallengeStatus(host, nil),
+		Challenge:         e.vhostChallengeStatus(host),
 		WAFExcludes:       []excludeEntry{},
 		ChallengeExcludes: []excludeEntry{},
 		Rules:             []VhostProfileRule{},

@@ -38,12 +38,6 @@ type manualChalEntry struct {
 	// re-records with the REMAINING window). Zero for an entry loaded from a
 	// snapshot written before TTLs were persisted.
 	TTL time.Duration
-	// Rung is the challenge tier: "" (default, plain challenge) or "v2"
-	// (ChallengeV2 Rung 1 — the SERVE is identical, but at VERIFY a failing
-	// humanity score earns no clearance; master plan "arm surfaces" slice A).
-	// The rung changes nothing at the edge; it is consulted only by the
-	// verify gate via challengeV2HostArmedVia.
-	Rung string
 	// LockdownUntil, while in the future, withdraws every client exemption from
 	// this vhost challenge: the crawler bypass list (cfm.lua Step 0, the "1"
 	// prefixes of challenge_waf_bypass.conf; CDN "2" prefixes keep it), the
@@ -64,8 +58,12 @@ type manualChalPersistEntry struct {
 	// written by an older build has no such key and loads as 0, which callers
 	// treat as "unknown, fall back to the remaining window".
 	TTLSec int `json:"ttl_sec,omitempty"`
-	// Rung persists the challenge tier ("v2" or absent). A snapshot from an
-	// older build has no key and loads as "" — plain challenge, fail-safe.
+	// Rung is written as "v2" and never read: every manual arm is v2 since
+	// 2026-12-07 (challenge_v2_auto.go). It is kept for one release so a
+	// rollback to an older build, which reads an absent rung as v1, keeps
+	// the arms at v2. A wildcard host is written without it: the older
+	// builds refused a wildcard v2 arm (their gate cannot match one).
+	// Remove it once no node can roll back past 2026-12-07.
 	Rung string `json:"rung,omitempty"`
 	// LockdownUntil persists the lockdown expiry (absent = none; an older
 	// build's snapshot has no key).
@@ -94,12 +92,11 @@ func (s *manualChalState) init(path string) {
 	s.load()
 }
 
-// set adds or refreshes a manual challenge for host. rung "" = plain
-// challenge; "v2" = ChallengeV2 (verify-time distinction, see manualChalEntry).
-// A lockdown already on the arm is kept, clamped to the new expiry: a re-arm
-// (a TTL extension, a button that sends no lockdown field) must not quietly
-// lift it; setLockdown is the one place that changes it.
-func (s *manualChalState) set(host string, ttl time.Duration, reason, rung string) {
+// set adds or refreshes a manual challenge for host. A lockdown already on
+// the arm is kept, clamped to the new expiry: a re-arm (a TTL extension, a
+// button that sends no lockdown field) must not quietly lift it; setLockdown
+// is the one place that changes it.
+func (s *manualChalState) set(host string, ttl time.Duration, reason string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
@@ -115,7 +112,6 @@ func (s *manualChalState) set(host string, ttl time.Duration, reason, rung strin
 		ExpiresAt:     exp,
 		Reason:        reason,
 		TTL:           ttl,
-		Rung:          rung,
 		LockdownUntil: lock,
 	}
 	s.saveLocked()
@@ -162,47 +158,14 @@ func (s *manualChalState) setLockdown(host string, until time.Time) (prev, store
 	return prev, until, true
 }
 
-// rung returns the challenge tier of an active (non-expired) manual challenge
-// on host: "v2", or "" for plain / none / expired. Read-only (no expiry
-// delete — active() owns the cleanup).
-func (s *manualChalState) rung(host string) string {
+// activeArm reports whether host has an active (non-expired) manual
+// challenge (exact key). Read-only (no expiry delete — active() owns the
+// cleanup).
+func (s *manualChalState) activeArm(host string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, ok := s.vhosts[host]
-	if !ok || time.Now().After(e.ExpiresAt) {
-		return ""
-	}
-	return e.Rung
-}
-
-// activeRung returns the tier of host's active (non-expired) manual arm and
-// whether there is one, under ONE lock (rung alone cannot tell a v1 arm
-// from none).
-func (s *manualChalState) activeRung(host string) (rung string, active bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	e, ok := s.vhosts[host]
-	if !ok || time.Now().After(e.ExpiresAt) {
-		return "", false
-	}
-	return e.Rung, true
-}
-
-// setRung re-tiers an ACTIVE manual challenge on host, keeping its expiry,
-// granted TTL and reason. Returns the previous rung and ok=false when host has
-// no active (non-expired) entry — re-tiering never creates or extends an arm.
-func (s *manualChalState) setRung(host, rung string) (prev string, ok bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	e, found := s.vhosts[host]
-	if !found || time.Now().After(e.ExpiresAt) {
-		return "", false
-	}
-	prev = e.Rung
-	e.Rung = rung
-	s.vhosts[host] = e
-	s.saveLocked()
-	return prev, true
+	return ok && !time.Now().After(e.ExpiresAt)
 }
 
 // clear removes a manual challenge (returns whether it was present).
@@ -266,11 +229,12 @@ func (s *manualChalState) load() {
 				lock = e.ExpiresAt
 			}
 		}
+		// e.Rung is ignored: every manual arm is v2, whatever an older
+		// build wrote ("", "v2" or no key).
 		s.vhosts[h] = manualChalEntry{
 			ExpiresAt:     e.ExpiresAt,
 			Reason:        reason,
 			TTL:           ttl,
-			Rung:          e.Rung, // older snapshot → "" (plain challenge)
 			LockdownUntil: lock,
 		}
 		restored++
@@ -307,7 +271,9 @@ func (s *manualChalState) saveLocked() {
 			ExpiresAt: e.ExpiresAt,
 			Reason:    e.Reason,
 			TTLSec:    int(e.TTL.Round(time.Second) / time.Second),
-			Rung:      e.Rung,
+		}
+		if !strings.Contains(h, "*") {
+			pe.Rung = "v2" // for a rollback build only (manualChalPersistEntry.Rung)
 		}
 		if e.LockdownUntil.After(now) {
 			lu := e.LockdownUntil
@@ -375,14 +341,14 @@ const defaultManualChallengeTTL = 30 * time.Minute
 // ManualChallengeVhost adds a runtime manual challenge for host with the given
 // TTL — pushed to the edge immediately via the bridge.
 //
-// rung "" = plain challenge; "v2" = ChallengeV2 (same serve, but at verify a
-// failing humanity score earns no clearance — see challengeV2HostArmedVia). The
-// rung never reaches the bridge: enforcement of the tier lives entirely at
-// verify, which is reachable only through the edge proxy (the challenge
-// server binds localhost; the per-IP challenge-DNAT is retired).
+// Every manual arm is ChallengeV2: at verify a failing humanity score earns
+// no clearance (challengeV2HostArmedVia, the vhost grain). The tier never
+// reaches the bridge: it lives entirely at verify, which is reachable only
+// through the edge proxy (the challenge server binds localhost; the per-IP
+// challenge-DNAT is retired).
 //
-// Idempotent — calling again refreshes the TTL (and can change the rung).
-func (e *Engine) ManualChallengeVhost(host string, ttl time.Duration, reason, rung string) {
+// Idempotent — calling again refreshes the TTL.
+func (e *Engine) ManualChallengeVhost(host string, ttl time.Duration, reason string) {
 	if ttl <= 0 {
 		ttl = defaultManualChallengeTTL
 	}
@@ -390,24 +356,23 @@ func (e *Engine) ManualChallengeVhost(host string, ttl time.Duration, reason, ru
 		reason = "manual"
 	}
 
-	e.manualChallengeVhostRecord(host, ttl, reason, rung, "")
+	e.manualChallengeVhostRecord(host, ttl, reason, "")
 }
 
 // ManualChallengeVhostAs is ManualChallengeVhost with the acting principal
 // ("admin" | "scoped"; "" = unknown/legacy caller) recorded in the audit
-// trail. Slice D closed a real gap here: the history event carried neither
-// the actor nor the rung, so "who armed v2 on this vhost" needed a
-// timestamp join of cfm.api.log against the history DB. The API handlers
+// trail. Slice D closed a real gap here: the history event carried no actor,
+// so "who armed this vhost" needed a timestamp join of cfm.api.log against the history DB. The API handlers
 // pass the actor from the request scope; internal callers may use the
 // plain wrapper.
-func (e *Engine) ManualChallengeVhostAs(host string, ttl time.Duration, reason, rung, actor string) {
-	e.manualChallengeVhostRecord(host, ttl, reason, rung, actor)
+func (e *Engine) ManualChallengeVhostAs(host string, ttl time.Duration, reason, actor string) {
+	e.manualChallengeVhostRecord(host, ttl, reason, actor)
 }
 
-func (e *Engine) manualChallengeVhostRecord(host string, ttl time.Duration, reason, rung, actor string) {
+func (e *Engine) manualChallengeVhostRecord(host string, ttl time.Duration, reason, actor string) {
 	// A www. arm under a locked-down apex stays locked without copying
 	// anything: the effective lockdown is the union (vhostLockdownUntil).
-	e.manualChal.set(host, ttl, reason, rung)
+	e.manualChal.set(host, ttl, reason)
 
 	// reason is %q-quoted: it can be attacker-influenced free text (a scoped
 	// customer's API field), and this line IS the audit trail — an unquoted
@@ -415,8 +380,8 @@ func (e *Engine) manualChallengeVhostRecord(host string, ttl time.Duration, reas
 	// key=value pairs (slice-D security review I1). The handler additionally
 	// strips control chars and caps the length at the input boundary.
 	logging.LogfCHALLENGES(
-		"[challenge][vhost] action=manual_on host=%s ttl=%s reason=%q rung=%s actor=%s",
-		host, ttl, reason, rungOrV1(rung), actorOrDash(actor),
+		"[challenge][vhost] action=manual_on host=%s ttl=%s reason=%q actor=%s",
+		host, ttl, reason, actorOrDash(actor),
 	)
 
 	// NginxBridge: push immediately so OpenResty reacts without waiting for a tick.
@@ -435,57 +400,21 @@ func (e *Engine) manualChallengeVhostRecord(host string, ttl time.Duration, reas
 	if e.chalAPI != nil {
 		e.chalAPI.RecordVhostManual(host, true, ttl, reason)
 	}
-	// Rung always recorded (v1 explicit, so absence of the key means an event
-	// from before this field existed, never "v1"); actor only when known; a
-	// lockdown the re-arm kept, with its (possibly clamped) expiry.
-	payload := map[string]interface{}{"rung": rungOrV1(rung)}
+	// Actor only when known; a lockdown the re-arm kept, with its (possibly
+	// clamped) expiry. No rung since 2026-12-07: every manual arm is v2 (an
+	// older row's "rung" says what that build armed).
+	payload := map[string]interface{}{}
 	if lu := e.manualChal.lockdownUntil(host); !lu.IsZero() {
 		payload["lockdown_until"] = lu.Unix()
 	}
 	if actor != "" {
 		payload["actor"] = actor
 	}
-	e.appendHistory(HistoryEvent{TsUnix: time.Now().Unix(), Type: "challenge_vhost_manual_on", Host: host, Mode: "manual", Reason: reason, TTLSec: int(ttl / time.Second), Payload: payload})
-}
-
-// SetManualChallengeRungAs switches the tier (v1 "" / v2) of the manual
-// challenge on target WITHOUT touching its expiry or reason — the "switch an
-// armed vhost between v1 and v2" control. target is the host whose arm is
-// changed, as resolved by manualRungTarget (the caller scope-checks THAT host,
-// not only the one it was asked about). Returns the previous rung, the expiry,
-// whether anything changed, and ok=false when target has no active manual
-// challenge (an automatic challenge's tier is a tier pin's job —
-// setChallengeTierPin / vhost/tier). A no-op switch (already at rung) writes
-// no audit row, no log line and no state file: the trail records only real
-// changes.
-//
-// Nothing reaches the edge: the serve is identical for both tiers and the
-// verify gate reads the rung live (challengeV2HostArmedVia), so the switch takes
-// effect on the very next solve — as the manual arm's tier: a switch to v1
-// does not lift an automatic v2 covering the host (challengeV2VhostTier; a
-// v1 pin does).
-func (e *Engine) SetManualChallengeRungAs(target, rung, actor string) (prev string, expires time.Time, changed, ok bool) {
-	active, exp, _ := e.manualChal.active(target)
-	if !active {
-		return "", time.Time{}, false, false
+	ev := HistoryEvent{TsUnix: time.Now().Unix(), Type: "challenge_vhost_manual_on", Host: host, Mode: "manual", Reason: reason, TTLSec: int(ttl / time.Second)}
+	if len(payload) > 0 {
+		ev.Payload = payload
 	}
-	if cur := e.manualChal.rung(target); cur == rung {
-		return cur, exp, false, true
-	}
-	p, set := e.manualChal.setRung(target, rung)
-	if !set {
-		return "", time.Time{}, false, false // lapsed between the two reads
-	}
-	logging.LogfCHALLENGES(
-		"[challenge][vhost] action=manual_rung host=%s from=%s to=%s actor=%s",
-		target, rungOrV1(p), rungOrV1(rung), actorOrDash(actor),
-	)
-	payload := map[string]interface{}{"from": rungOrV1(p), "rung": rungOrV1(rung)}
-	if actor != "" {
-		payload["actor"] = actor
-	}
-	e.appendHistory(HistoryEvent{TsUnix: time.Now().Unix(), Type: "challenge_vhost_manual_rung", Host: target, Mode: "manual", Payload: payload})
-	return p, exp, true, true
+	e.appendHistory(ev)
 }
 
 // actorOrDash renders the audit actor for log lines ("-" = unknown).
@@ -550,62 +479,27 @@ func (e *Engine) manualChallengeCovering(host string) (bool, time.Time, string) 
 
 // coveringManualArm resolves the manual arm covering host: host itself when it
 // has an active arm, else its apex for a www. host (the bridge expands an apex
-// arm to www, vhostVariantsForBridge). It returns that arm's host and tier,
-// each lookup one locked read. The ONE covering resolver: manualRungTarget
-// (reading and changing the arm's tier) and the tier-less add's preserve rule
-// both go through it.
-func (e *Engine) coveringManualArm(host string) (target, rung string, ok bool) {
-	if r, active := e.manualChal.activeRung(host); active {
-		return host, r, true
+// arm to www, vhostVariantsForBridge). It returns that arm's host, each lookup
+// one locked read. The ONE covering resolver (manualRungTarget).
+func (e *Engine) coveringManualArm(host string) (target string, ok bool) {
+	if e.manualChal.activeArm(host) {
+		return host, true
 	}
 	if apex, found := strings.CutPrefix(host, "www."); found && apex != "" {
-		if r, active := e.manualChal.activeRung(apex); active {
-			return apex, r, true
+		if e.manualChal.activeArm(apex) {
+			return apex, true
 		}
 	}
-	return "", "", false
+	return "", false
 }
 
 // manualRungTarget is the host whose manual arm covers host
-// (coveringManualArm), or "". The resolver for both reading the manual arm's
-// tier (challengeV2VhostTier) and changing it (SetManualChallengeRungAs).
+// (coveringManualArm), or "". The resolver for the vhost tier
+// (challengeV2VhostTier: a covering manual arm is v2) and for the controls
+// that act on the covering arm (vhost/lockdown).
 func (e *Engine) manualRungTarget(host string) string {
-	target, _, _ := e.coveringManualArm(host)
+	target, _ := e.coveringManualArm(host)
 	return target
-}
-
-// tierlessArmRung is the tier a manual arm on host gets when its caller names
-// none: the covering arm's tier when one covers host (a re-arm never re-tiers,
-// and a www. arm never shadows its apex's), else the node default
-// (manualDefaultRungFor; note says why a wildcard host is not at it).
-// defaulted reports that the node default applied. The add handler and the
-// status endpoint's manual_default_rung both answer through it.
-func (e *Engine) tierlessArmRung(host string) (rung, note string, defaulted bool) {
-	if _, r, covered := e.coveringManualArm(host); covered {
-		return r, "", false
-	}
-	rung, note = manualDefaultRungFor(host)
-	return rung, note, note == ""
-}
-
-// manualDefaultRungFor is the tier a NEW tier-less manual arm on host gets:
-// the node default (challengeV2ManualDefaultRung), except v1 on a wildcard
-// host, which the v2 gate cannot match. The add handler and the status
-// endpoint's manual_default_rung both answer through it.
-func manualDefaultRungFor(host string) (rung, note string) {
-	def := challengeV2ManualDefaultRung()
-	if def == "v2" && strings.Contains(host, "*") {
-		return "", "wildcard host: armed at v1 (the v2 gate cannot match a wildcard yet) — arm the concrete vhost(s) for v2"
-	}
-	return def, ""
-}
-
-// rungOrV1 renders a rung for logs/UI: "" reads as "v1".
-func rungOrV1(rung string) string {
-	if rung == "" {
-		return "v1"
-	}
-	return rung
 }
 
 // manualChallengeCoversClear reports whether calling ClearVhost(host) would
@@ -663,8 +557,8 @@ func (e *Engine) restoreManualChallenges() {
 		// PRE-upgrade daemon persisted could carry control chars — quote
 		// so even that transition window cannot forge a log line.
 		logging.LogfCHALLENGES(
-			"[challenge][vhost] action=manual_restore host=%s ttl=%s reason=%q rung=%s",
-			host, rem.Round(time.Second), ent.Reason, rungOrV1(ent.Rung),
+			"[challenge][vhost] action=manual_restore host=%s ttl=%s reason=%q",
+			host, rem.Round(time.Second), ent.Reason,
 		)
 		if e.nginxBridge != nil {
 			e.nginxBridge.ChallengeVhostWithReason(host, rem, "manual") // fixed, as in manualChallengeVhostRecord
