@@ -42,6 +42,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   without `cfm-realip.conf`. Update the node's copy (`/etc/nginx/conf.d/cfm-nginx.conf`, on some nodes `nginx-cfm.conf`) from
   `/usr/share/cfm/configs/nginx-cfm.conf` and reload nginx.
 
+### Fixed
+- **A MaxMind updater restart no longer races the old updater on the same
+  directory.** A config change (credentials added, a new source or edition
+  list), `MAXMIND_ENABLED = 0` and the daemon's exit only cancelled the
+  running updater and returned at once; its check in flight still finished
+  and wrote `.state.json` (through the shared `.state.json.tmp`) while the
+  new updater started on the same directory. The lifecycle now waits for
+  the old updater to exit before it starts the next one or returns.
+
 ## 2026.12.07
 
 ### Security
