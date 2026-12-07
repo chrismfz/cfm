@@ -46,7 +46,8 @@ jobs:
       # step is what makes them able to.
       # nginx: check_package_proxy_config_deploy.sh runs the package-upgrade
       # helper's staged `-T` test against a REAL nginx (unprivileged, scratch
-      # prefix; the service is never used).
+      # prefix; the service is never used). check_nginx_cfm_realip.sh runs a
+      # real nginx on loopback with nginx-cfm.conf (the origin's TSV log).
       # logrotate: check_logrotate_coverage.sh runs logrotate-cfm for real (two
       # forced rotations on a temp tree) and, under CI, fails without it.
       - name: Install luajit + ripgrep + nginx + logrotate (CI check dependencies)
@@ -63,6 +64,8 @@ jobs:
         run: ./scripts/tests/check_origin_ka_config.sh
       - name: Every edge proxy block sends X-CFM-Peer (the edge's TCP peer)
         run: ./scripts/tests/check_edge_peer_header.sh
+      - name: Origin nginx TSV log trusts X-Real-IP only from the edge on loopback
+        run: ./scripts/tests/check_nginx_cfm_realip.sh
       - name: Enforce shared-Lua layout + installer manifest parity
         run: ./scripts/tests/check_shared_lua_layout.sh
       - name: configs/cfm-edge.conf is the current render of openresty.conf

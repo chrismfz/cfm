@@ -20,7 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Security
+- **The origin nginx's TSV log no longer takes a client's word for its address.** `nginx-cfm.conf` (cPanel
+  nginx / nginx+Apache origins) logged the raw `X-Real-IP` header as the visitor whenever one was sent, so a client
+  that reached nginx directly (DNAT off, or a port the edge does not front) chose the address the webdetector saw:
+  it could evade detection or have another address banned. The header is now trusted only when the connection
+  comes from the edge on loopback (127.0.0.1 / ::1); any other client is logged as its own address. Visitors that
+  come through the edge are logged as before, including on ea-nginx vhosts whose `cloudflare.conf` is in place
+  without `cfm-realip.conf`. Update `/etc/nginx/conf.d/cfm-nginx.conf` from the reference file and reload nginx.
 
 ## 2026.12.07
 
