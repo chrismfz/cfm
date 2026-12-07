@@ -13,8 +13,9 @@ import "strings"
 //
 // The hash 8daaf6152771 is sent over TCP by Chrome, by Firefox and by
 // AdGuard's HTTPS filtering (master plan N6: the 2026-12-05 tshark read and
-// the AdGuard-filtered phone, t13d1514h2_8daaf6152771_bc9a4605e104; only the
-// extension part c tells them apart), so the reading says "not Apple's
+// the AdGuard-filtered phone, t13d1514h2_8daaf6152771_bc9a4605e104; part
+// a's extension count differs too, but the extension part c is what tells
+// them apart dependably), so the reading says "not Apple's
 // stack", never which client it was. The key does not contain "ja4=" so a
 // grep for the JA4 value never reads it.
 //
@@ -41,8 +42,8 @@ import "strings"
 //
 // Scored by nothing (CLAUDE.md §6: a corpus-only reading). People who can
 // carry this pair, which the read must count before anything uses it: a
-// Safari user behind a TLS-inspecting filter (AdGuard for Mac re-originates
-// the handshake with this very list), a site owner testing a mobile layout
+// Safari user behind a TLS-inspecting filter (AdGuard's filtering sends this
+// very list, measured on Android; AdGuard for Mac is expected to share it), a site owner testing a mobile layout
 // in Chrome's or Firefox's device emulation or a UA-switcher extension with
 // an iPhone preset (a Safari UA over the desktop browser's TLS), and a
 // Blink-based Chrome on iOS where the EU DMA allows it (CriOS over Chrome's

@@ -106,7 +106,8 @@ func TestUAStackContradiction(t *testing.T) {
 	}
 }
 
-// Every line that carries ja4= carries ua_stack= after it, before vh_anom=.
+// Every line that carries ja4= carries a pinned pair's ua_stack= after it,
+// before vh_anom=, and none for an unpinned one.
 func TestUAStackOnEveryJA4Line(t *testing.T) {
 	s := ChallengeSolve{IP: "192.0.2.1", Host: "farm.gr", URI: "/", Ref: "abcdefgh", UAFamily: "Safari",
 		JA4: "t13d1518h2_8daaf6152771_e2d80978ab2e", JA4N: "t13d1517h2_8daaf6152771_cb7bf5808d99", VhAnom: " vh_anom=-"}

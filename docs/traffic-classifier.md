@@ -2011,8 +2011,9 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       reference, the first 8 characters of its signature, printed in the
       page's footer (`Ref: <id> · <vhost> · <UTC minute>`, the vhost and
       never the node's name; no visitor IP) so a stuck visitor can quote it.
-      The last key=value field of the solved line (and of the `v2_reject` / `v2_confirm` lines) but for `ja4=`/`ja4n=`/`ua_stack=`/`vh_anom=`
-      (before the legacy ` - (AS…)` tail), and of the `v2_reject`, `v2_confirm`, `verify_reject` (the page's
+      The last key=value field of the solved, `v2_reject` and `v2_confirm`
+      lines but for `ja4=`/`ja4n=`/`ua_stack=`/`vh_anom=` (and, on the
+      solved line, the legacy ` - (AS…)` tail), and of the `verify_reject` (the page's
       `X-CFM-Ref` header, else the cookie's own signature), `trap=` and
       `res_orphan=` lines. It labels and never authenticates (a client can
       send any well-formed one); log lines only.
@@ -2044,8 +2045,9 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       fingerprints. A Firefox UA on that hash is Firefox's own list, so it
       is not a pair. An unknown hash is never a contradiction. People who
       can carry the pair, to count before anything uses it: a Safari user
-      behind a TLS-inspecting filter (AdGuard for Mac sends this very list;
-      the caveat above), a site owner testing a mobile layout in Chrome's
+      behind a TLS-inspecting filter (AdGuard's filtering sends this very
+      list, measured on Android; AdGuard for Mac is expected to; the
+      caveat above), a site owner testing a mobile layout in Chrome's
       or Firefox's device emulation or a UA-switcher extension with an
       iPhone preset, and a Blink-based Chrome on iOS where the EU DMA
       allows it. Any use beyond the corpus needs part c too, to tell a

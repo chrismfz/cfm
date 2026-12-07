@@ -551,7 +551,7 @@ the badge before / after #1934), which is not repeated here.
   - 3 323 of 3 383 solves with a `tls_fp` carry `ja4=` (98 %); `ja4n` differs on 209.
   - **`c28caa00`:** 61 455 lines, up to 13 JA4 values per node, but one carries 87 % (`t13d1517h2_8daaf6152771_cb7bf5808d99`), then `…_d8a2da3f94cd` 10 %, `…_806a8c22fdea` 2.5 %, `…_dcad5a053991` 0.6 %. That top JA4 came from 4 171 /24s on orion alone: a population, like the fp.
   - **People:** 128 solves with JA4; 16 (12.5 %) on a JA4 the farm also used. JA4 does not separate the people from the farm.
-  - **UA / JA4 contradiction:** a Safari UA with the Chromium cipher hash (`8daaf6152771`): **1 968 farm lines, 0 people, 0 GR/CY** (every Safari / CriOS solve from GR/CY carries Safari's `a09f3c656075`). A Firefox UA with `8daaf6152771` shows up on people too (30), so only the Safari case is a contradiction.
+  - **UA / JA4 contradiction:** a Safari UA with the Chromium cipher hash (`8daaf6152771`): **1 968 farm lines, 0 people, 0 GR/CY** (every Safari / CriOS solve from GR/CY carries Safari's `a09f3c656075`). A Firefox UA with `8daaf6152771` shows up on people too (30), so only the Safari case is a contradiction. (Later: Chrome, Firefox and AdGuard's filtering all send `8daaf6152771` over TCP, master plan N6, so the reading built from this is `ua_stack=safari/not_apple`, §4.)
   - JA4 seen only without input: `…_dcad5a053991` (titan 99, orion 168, rigel 107) and, on qualityweb, `t13d190900_9dc949149365_…` (546 lines, Chrome UA, no ALPN).
 - **P3 (score_on arms, 33 in the window):**
   - `score_nc` ≥ 0.72 on 8: hellascanyon ×2, dabizasfoods, vranasresort, flavour-factory, eleusisnews, gastronom.gr, gioelle. Below on 24, 1 unread.
