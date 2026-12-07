@@ -2163,10 +2163,11 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       `noasset`'s static share are over the logged requests (`-` with
       none). A share reads 100 only when it is all of them. `-` is "not measured", never a zero; none convicts
       alone (a news site's readers come from a few mobile ASNs, apps send
-      no Referer, a returning visitor has the assets cached). `h10` measured the population
-      of `CHALLENGE_HTTP10` (one HTTP/1.0 request), which never fired (its
-      per-IP counter was never written) and was dropped on 2026-12-07 after
-      `h10` found it near empty; `h10` stays as a reading. Why:
+      no Referer, a returning visitor has the assets cached). `h10`
+      measured the population of `CHALLENGE_HTTP10` (one HTTP/1.0
+      request), which never fired (its per-IP counter was never written)
+      and was dropped on 2026-12-07 after `h10` found it near empty; `h10`
+      stays as a reading. Why:
       at 00:15 on 2026-12-04 the busiest UNARMED vhosts sat at score
       0.4–0.6 with 90–120 addresses (one at 63 % datacenter) while the armed
       ones held readers, AI crawlers and a farm; a read needs them side by
