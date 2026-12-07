@@ -1030,7 +1030,9 @@ already opened.
    Chrome/Safari population of either node is flagged (all 45-105 req/IP,
    85-98% evidence). Not flagged on orion: six old Chrome 86-89 UAs at ~3,000
    IPs and 3.6 req/IP each, 0% evidence, already answered by the edge
-   (origin time 0). Known blind spot: the daemon's ingest carries no "came
+   (origin time 0). Since 2026-12-07 its hourly verdicts are logged
+   (`signal=distributed`, shadow): it had no history, so its weekly read
+   (due 2026-12-02) had nothing to read. Known blind spot: the daemon's ingest carries no "came
    through a CDN" bit, so a population seen only on CDN-fronted vhosts
    (static served by the CDN) reads as no-evidence; a real browser UA spans
    the node's other vhosts too, which is why none was flagged. The edge

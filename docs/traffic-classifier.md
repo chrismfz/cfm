@@ -2047,6 +2047,16 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       arm_ask arm_askc arm_clk arm_aud`, the arm ledger's counters at the run, the
       `c` ones per client, all `-` with no open arm), then `anomaly`. Fields and method:
       `docs/vhost-auto-arm.md` §8.4.
+    - `signal=distributed` (2026-12-07, `abuse_shadow_distributed.go`,
+      `cfm.abuse_shadow.log`, SHADOW, under `ABUSE_SHADOW`): once an hour,
+      one line per browser-UA client the traffic mix's distributed tell
+      flags over the last hour (`distributedTell`), the biggest pools first,
+      20 at most: `ua` (quoted), `ips est_ips req req_per_ip evidence nets
+      origin_s`, `hosts` (host:requests). The tell itself is computed only on
+      the live hour (MCP `traffic_mix`); this line is what a week's read
+      reads. Since the same change the traffic mix labels a UA that names a
+      program inside its `(KHTML, like Gecko; …)` comment a bot
+      (`tmNamedInBrowserComment`: GeedoShop's product finder on virgo).
     - `signal=vhost_profile` (2026-12-04, `abuse_shadow_vhost_profile.go`,
       `cfm.abuse_shadow.log`, SHADOW, under `ABUSE_SHADOW`): every 10
       minutes, one line per vhost whose long-window row counts 50+

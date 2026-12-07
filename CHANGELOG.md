@@ -20,7 +20,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **`signal=distributed` in `cfm.abuse_shadow.log`** (shadow, under
+  `ABUSE_SHADOW`): once an hour, one line per browser-UA population the
+  traffic mix's distributed tell flags (many addresses, a request or two
+  each, no static files): its UA, addresses, estimated pool, requests,
+  evidence share, networks, origin seconds and top vhosts. The tell was
+  computed only on the live hour, so it could not be read over a week.
+
 ### Changed
+- **The traffic mix labels a UA that names a program inside its
+  `(KHTML, like Gecko; …)` comment a bot**, not a human visitor (a product
+  finder from one /24 on virgo was flagged as a distributed population).
+  A label only.
 - **The unsolved-challenge hold is on by default** (`CHALLENGE_UNSOLVED_HOLD
   = enforce`): a per-IP challenge that its client loads 20 times in 10
   minutes without solving is held for an hour (renewed while the loads keep
