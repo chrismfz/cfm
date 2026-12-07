@@ -411,3 +411,50 @@ func TestUnsolvedHold_LogModeShowsTheCap(t *testing.T) {
 		t.Fatalf("log-mode cap: first %+v second %+v, want the second capped", first, second)
 	}
 }
+
+// Under enforce, a reason in CHALLENGE_UNSOLVED_HOLD_LOG_REASONS (default
+// CHALLENGE_UNIQHOSTS_IP) stays at log: counted and logged, never held; any
+// other reason is held.
+func TestUnsolvedHold_LogReasonsStayAtLog(t *testing.T) {
+	resetUnsolvedHold(t, "enforce")
+	ConfigureChallengeUnsolvedHoldLogReasons(unsolvedHoldDefaultLogReasons)
+	t.Cleanup(func() { ConfigureChallengeUnsolvedHoldLogReasons(unsolvedHoldDefaultLogReasons) })
+	b := newUnsolvedHoldBridge(t)
+	now := time.Now()
+
+	const kept = "203.0.113.70"
+	b.ChallengeIPWithReason(kept, 20*time.Minute, "CHALLENGE_UNIQHOSTS_IP")
+	before, _ := ipEntry(b, kept)
+	if r := views(b, kept, now, unsolvedHoldDefaultViews); !r.Hold || r.Held {
+		t.Fatalf("a log reason under enforce: %+v, want hold=true held=false", r)
+	}
+	if after, _ := ipEntry(b, kept); !after.Expires.Equal(before.Expires) || !after.HoldUntil.IsZero() {
+		t.Fatalf("a log reason's entry changed: %+v -> %+v", before, after)
+	}
+
+	const held = "203.0.113.71"
+	b.ChallengeIPWithReason(held, 20*time.Minute, "CHALLENGE_UNIQPATHS_IP")
+	if r := views(b, held, now, unsolvedHoldDefaultViews); !r.Held {
+		t.Fatalf("another reason under enforce: %+v, want held", r)
+	}
+
+	// A reason family is the part before ':', matched without case; "-"
+	// empties the list, so the same reason is then held.
+	ConfigureChallengeUnsolvedHoldLogReasons("waf_webshell, CHALLENGE_UNIQHOSTS_IP")
+	c := unsolvedHoldCfg.Load()
+	if !c.logOnly("WAF_WEBSHELL:PATH:ws.php") || !c.logOnly("challenge_uniqhosts_ip") || c.logOnly("WAF_XSS") {
+		t.Fatalf("log reasons %v", c.LogReasons)
+	}
+	ConfigureChallengeUnsolvedHoldLogReasons("-")
+	const freed = "203.0.113.72"
+	b.ChallengeIPWithReason(freed, 20*time.Minute, "CHALLENGE_UNIQHOSTS_IP")
+	if r := views(b, freed, now, unsolvedHoldDefaultViews); !r.Held {
+		t.Fatalf("with no log reasons: %+v, want held", r)
+	}
+	// ConfigureChallengeUnsolvedHold (every reload) keeps the list.
+	ConfigureChallengeUnsolvedHoldLogReasons("CHALLENGE_UNIQHOSTS_IP")
+	ConfigureChallengeUnsolvedHold("enforce", 20, 10*time.Minute, time.Hour, 24*time.Hour)
+	if !unsolvedHoldCfg.Load().logOnly("CHALLENGE_UNIQHOSTS_IP") {
+		t.Fatal("a reload dropped the log reasons")
+	}
+}

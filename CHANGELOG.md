@@ -20,6 +20,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Changed
+- **The unsolved-challenge hold is on by default** (`CHALLENGE_UNSOLVED_HOLD
+  = enforce`): a per-IP challenge that its client loads 20 times in 10
+  minutes without solving is held for an hour (renewed while the loads keep
+  coming, 24 h at most) instead of running out. A solve on the address ends
+  it. The new `CHALLENGE_UNSOLVED_HOLD_LOG_REASONS` (default
+  `CHALLENGE_UNIQHOSTS_IP`) keeps those challenges at log: the week's read
+  found that its only cost to people was one agency address walking its
+  clients' sites. `CHALLENGE_UNSOLVED_HOLD = log` restores the old
+  behaviour.
+
 ### Security
 - **The origin nginx's TSV log no longer takes a client's word for its address.** `nginx-cfm.conf` (cPanel
   nginx / nginx+Apache origins) logged the raw `X-Real-IP` header as the visitor whenever one was sent, so a client
