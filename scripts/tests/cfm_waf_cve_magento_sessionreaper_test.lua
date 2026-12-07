@@ -1,5 +1,6 @@
 -- Tests for the Magento "SessionReaper" detector (rule 10039, WAF_CVE;
--- CVE-2025-54236). Production tier: logonly (burn-in).
+-- CVE-2025-54236) and its held legs (10040 OTHER_ROUTE, 10041 SESSION_OBJECT /
+-- SESSION_CONFIG). Production tier: block (10039 armed, 10040 / 10041 held).
 --
 -- Stage 1 of the chain (Sansec; Magento 2.3.7 / 2.4.7 source): an
 -- unauthenticated multipart POST to /customer/address_file/upload
@@ -35,8 +36,11 @@ for k, _ in pairs(snap) do
 end
 check(snap.rule_cve_magento_sessionreaper_elsewhere == "block",
   "rule 10040 ships at block (got " .. tostring(snap.rule_cve_magento_sessionreaper_elsewhere) .. ")")
+check(snap.rule_cve_magento_sessionreaper_held == "block",
+  "rule 10041 ships at block (got " .. tostring(snap.rule_cve_magento_sessionreaper_held) .. ")")
 waf.set_rule("rule_cve_magento_sessionreaper", "block")
 waf.set_rule("rule_cve_magento_sessionreaper_elsewhere", "block")
+waf.set_rule("rule_cve_magento_sessionreaper_held", "block")
 
 local UP = "/customer/address_file/upload"
 local IOC = '_|O:31:"GuzzleHttp\\Cookie\\FileCookieJar":0:{}'
@@ -66,10 +70,11 @@ local function fires(ctx, tag, label)
   check(hit == true, label .. " — hit (got " .. tostring(hit) .. ")")
   check(reason == "WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:" .. tag,
     label .. " — reason …:" .. tag .. " (got " .. tostring(reason) .. ")")
-  -- only a `sess_` file upload blocks; every other tag is logonly in code
-  local want = (tag == "SESSION_FILE" or tag == "OVERSIZE" or tag == "OTHER_ROUTE") and "block" or "logonly"
-  check(action == want, label .. " — " .. want .. " (got " .. tostring(action) .. ")")
-  local want_id = (tag == "OTHER_ROUTE") and 10040 or 10039
+  -- every tag blocks: SESSION_FILE / OVERSIZE as 10039 (armed), the rest
+  -- as the held 10040 / 10041
+  check(action == "block", label .. " — block (got " .. tostring(action) .. ")")
+  local want_id = (tag == "OTHER_ROUTE") and 10040
+    or ((tag == "SESSION_OBJECT" or tag == "SESSION_CONFIG") and 10041) or 10039
   if rule_id ~= nil then
     check(tonumber(rule_id) == want_id, label .. " — rule " .. want_id .. " (got " .. tostring(rule_id) .. ")")
   end
@@ -192,25 +197,37 @@ do
   fires(other, "OTHER_ROUTE", "10040, burn-in second pass (early)")
 end
 
--- ── With rule 329 on: logonly 10039 never ends the check, 329 still blocks ─
+-- ── With rule 329 on: logonly 10039 / 10041 never end the check, 329 blocks ─
 waf.set_rule("rule_cve_magento_sessionreaper", "logonly")
+waf.set_rule("rule_cve_magento_sessionreaper_held", "logonly")
 waf.set_rule("rule_php_object_injection", "block")
 do
   local hit, reason, _, action = waf.check(req(UP, multipart("x.png", IOC)))
   check(hit == true and reason == "WAF_RCE:PHP_OBJECT_INJECTION:PLAIN" and action == "block",
-    "rule 329 still blocks the plain upload with 10039 logonly (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
+    "rule 329 still blocks the plain upload with 10041 logonly (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
   -- 10039 alone (no object for 329): logged
   hit, reason, _, action = waf.check(req(UP, multipart("sess_x", "plain")))
   check(reason == "WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:SESSION_FILE" and action == "logonly",
     "10039 logs a sess_ upload (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
 end
 do
-  -- the logonly 10039 is listed with 329's block
+  -- the logonly 10041 is listed with 329's block
   local _, _, _, _, hits, rid = waf.check(req(UP, multipart("x.png", IOC)))
   local also = waf.also_rule_ids(hits, rid)
   local seen = false
-  for _, id in ipairs(also or {}) do if tonumber(id) == 10039 then seen = true end end
-  check(seen, "10039 listed with 329's block (also_rule_ids)")
+  for _, id in ipairs(also or {}) do if tonumber(id) == 10041 then seen = true end end
+  check(seen, "logonly 10041 listed with 329's block (also_rule_ids)")
+end
+waf.set_rule("rule_cve_magento_sessionreaper_held", "block")
+do
+  -- at block, 10041 is deferred: 329 (armed) owns the headline and the ban,
+  -- 10041's block is kept beside it (recorded at ::done::)
+  local _, reason, _, action, hits, rid = waf.check(req(UP, multipart("x.png", IOC)))
+  check(reason == "WAF_RCE:PHP_OBJECT_INJECTION:PLAIN" and action == "block",
+    "armed 329 keeps the headline over the held 10041 (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
+  local seen = false
+  for _, id in ipairs(waf.also_rule_ids(hits, rid) or {}) do if tonumber(id) == 10041 then seen = true end end
+  check(seen, "held 10041 listed with 329's block (also_rule_ids)")
 end
 waf.set_rule("rule_php_object_injection", "disabled")
 
@@ -220,8 +237,8 @@ waf.set_rule("rule_cve_magento_polyshell_unseen", "block")
 waf.set_rule("rule_cve_magento_cosmicsting", "logonly")
 do
   local hit, reason, _, action = waf.check(api("/rest/default/V1/guest-carts/abc/order", PAY, { method = "PUT" }))
-  check(reason == "WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:SESSION_CONFIG" and action == "logonly",
-    "10039 logs stage 2 with 10027/10028/10038 on (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
+  check(reason == "WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:SESSION_CONFIG" and action == "block",
+    "10041 blocks stage 2 with 10027/10028/10038 on (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
   -- 32 KB padding in front of the chain: 10038's OVERSIZE sees the cut
   local full = '{"pad":"' .. string.rep("A", 40000) .. '",' .. PAY:sub(2)
   hit, reason = waf.check(api("/rest/default/V1/guest-carts/abc/order", full:sub(1, 32768),
@@ -247,21 +264,34 @@ do
   hit, reason, _, action = waf.check(c)
   check(action == "block" and reason == "WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:SESSION_FILE",
     "a wordpress_logged_in_ cookie does not skip 10039 (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
-  -- the object under another name stays logonly; 329 blocks it
+  -- the object under another name: 329 (armed) blocks it, 10041 beside it
   hit, reason, _, action = waf.check(req(UP, multipart("x.png", IOC)))
   check(reason == "WAF_RCE:PHP_OBJECT_INJECTION:PLAIN" and action == "block",
-    "SESSION_OBJECT stays logonly under 329's block (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
-  -- challenge mode does not turn the logonly tags into challenges
+    "SESSION_OBJECT under 329's block (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
+  -- 10039's mode does not drive 10041's tags
   waf.set_rule("rule_php_object_injection", "disabled")
   waf.set_rule("rule_cve_magento_sessionreaper", "challenge")
+  local _, rid
+  hit, reason, _, action, _, rid = waf.check(api("/rest/default/V1/guest-carts/abc/order", PAY, { method = "PUT" }))
+  check(action == "block" and tonumber(rid) == 10041,
+    "SESSION_CONFIG is 10041's block with 10039 at challenge (got " .. tostring(action) .. " " .. tostring(rid) .. ")")
+  -- 10041 at a non-block mode records at that mode
+  waf.set_rule("rule_cve_magento_sessionreaper_held", "logonly")
   hit, reason, _, action = waf.check(api("/rest/default/V1/guest-carts/abc/order", PAY, { method = "PUT" }))
-  check(action == "logonly", "SESSION_CONFIG logonly at challenge mode (got " .. tostring(action) .. ")")
+  check(action == "logonly", "SESSION_CONFIG logonly with 10041 logonly (got " .. tostring(action) .. ")")
+  waf.set_rule("rule_cve_magento_sessionreaper_held", "block")
+  waf.set_rule("rule_cve_magento_sessionreaper", "block")
 end
 waf.set_rule("rule_php_object_injection", "disabled")
 
 -- ── Modes ──────────────────────────────────────────────────────────────────
 waf.set_rule("rule_cve_magento_sessionreaper", "disabled")
-clean(req(UP, multipart("sess_x", IOC)), "disabled")
+clean(req(UP, multipart("sess_x", "plain")), "disabled")
+fires(api("/rest/default/V1/guest-carts/abc/order", PAY, { method = "PUT" }), "SESSION_CONFIG",
+  "10041 runs with 10039 disabled")
+waf.set_rule("rule_cve_magento_sessionreaper_held", "disabled")
+clean(api("/rest/default/V1/guest-carts/abc/order", PAY, { method = "PUT" }), "10041 disabled")
+clean(req(UP, multipart("sess_x", IOC)), "10039 and 10041 disabled")
 fires(req("/some/module/upload", multipart("sess_q1", IOC, "file")), "OTHER_ROUTE", "10040 runs with 10039 disabled")
 waf.set_rule("rule_cve_magento_sessionreaper_elsewhere", "disabled")
 clean(req("/some/module/upload", multipart("sess_q1", IOC, "file")), "10040 disabled")

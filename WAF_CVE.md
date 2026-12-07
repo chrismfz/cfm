@@ -155,8 +155,9 @@ Every rule below ships at edge default **`block`** (Lua `CFG` and Go
 | 10036 | `rule_cve_sneeit_callback` | CVE-2025-6389 (`PAGINATION`), CVE-2026-106125 (`MEGA_MENU`) | Sneeit Framework (WP) | `action=sneeit_articles_pagination` (`PAGINATION`) or `sneeit_compact_menu_mega_content` (`MEGA_MENU`) with a `callback` naming a dangerous PHP/WordPress function (query or body); `_HOOK` (a generic hook callback) logonly in code | **held** (`RULE_10036 = 0`; block since 2026-12-06) |
 | 10037 | `rule_cve_joomla_api_public` | CVE-2023-23752 | Joomla! 4.0.0–4.2.7 (core) | a `public` query key (any value) on `/api/index.php/` (`INDEX`), or on a root `/api/v1/config/` / `/api/v1/users` path (`SEF`, logonly in code) | **held** (`RULE_10037 = 0`; block since 2026-12-04, `INDEX`) |
 | 10038 | `rule_cve_magento_cosmicsting` | CVE-2024-34102 ("CosmicSting") | Magento Open Source / Adobe Commerce 2.3.1–2.4.7 | on a web API call (REST by POST / PUT / PATCH, SOAP): a `sourceData` key in the JSON keys, XML names or query / form bracket keys, as Magento reads names (`SOURCE_DATA`); in a REST JSON / XML body, an XML entity declaration (`XML_ENTITY`) or an external DTD (`XML_DTD`); a REST body cut past `waf_body_max_len` on the guest-carts / carts/mine routes (`OVERSIZE`) | **logonly** (burn-in) |
-| 10039 | `rule_cve_magento_sessionreaper` | CVE-2025-54236 ("SessionReaper") | Magento Open Source / Adobe Commerce (2.3.7 and 2.4.x carry the code; Adobe's hotfix is 2.4.x only) | stage 1, the session file upload: on the customer address file upload route, a file part whose stored name starts `sess_` (`SESSION_FILE`), a file part holding a PHP object (`SESSION_OBJECT`), a multipart body cut past `waf_body_max_len` (`OVERSIZE`); stage 2, a `sessionConfig` name in a REST (write) / SOAP call's input (`SESSION_CONFIG`) | **block**, armed, for `SESSION_FILE` / `OVERSIZE` (in `BURNIN_ENFORCE_IDS`); `SESSION_OBJECT` / `SESSION_CONFIG` logonly in code |
+| 10039 | `rule_cve_magento_sessionreaper` | CVE-2025-54236 ("SessionReaper") | Magento Open Source / Adobe Commerce (2.3.7 and 2.4.x carry the code; Adobe's hotfix is 2.4.x only) | stage 1, the session file upload: on the customer address file upload route, a file part whose stored name starts `sess_` (`SESSION_FILE`), a file part holding a PHP object (`SESSION_OBJECT`), a multipart body cut past `waf_body_max_len` (`OVERSIZE`); stage 2, a `sessionConfig` name in a REST (write) / SOAP call's input (`SESSION_CONFIG`) | **block**, armed, for `SESSION_FILE` / `OVERSIZE` (in `BURNIN_ENFORCE_IDS`); `SESSION_OBJECT` / `SESSION_CONFIG` are 10041's |
 | 10040 | `rule_cve_magento_sessionreaper_elsewhere` | CVE-2025-54236 ("SessionReaper") | as 10039 | 10039's stage 1 off the address file upload route: a `sess_` file part holding a PHP object (`OTHER_ROUTE`) | **block**, held (403 only; in `BURNIN_ENFORCE_IDS`) |
+| 10041 | `rule_cve_magento_sessionreaper_held` | CVE-2025-54236 ("SessionReaper") | as 10039 | 10039's `SESSION_OBJECT` (a file part holding a PHP object on the upload route) and `SESSION_CONFIG` (stage 2, a `sessionConfig` name in a web API call) | **block**, held (403 only, since 2026-12-07; in `BURNIN_ENFORCE_IDS`) |
 
 Lua tests: `scripts/tests/cfm_waf_cve_<slug>_test.lua` per product (plus
 `*_e2e_test.lua` for 10021/10022, 10024, 10027/10028, 10030). 10023 is
@@ -672,9 +673,17 @@ tested in the `php_upload_progress` files, 10029 in
     (logonly) a request with a `wordpress_logged_in_` cookie (a Magento
     shop ignores it; it was skipped outright until 2026-12-05). 10040
     blocks with its ban held. `SESSION_OBJECT` and
-    `SESSION_CONFIG` are logonly in code whatever the mode (as 10037's
-    `SEF`) until their burn-in hits are read; a logonly tag is listed with
-    329's block (`also_rule_ids`). 10039 and 10040 are in `cfm.lua`'s
+    `SESSION_CONFIG` were logonly in code until their burn-in hits were
+    read (2026-12-05..07, fleet-wide: 4 `SESSION_CONFIG` hits on one
+    Magento shop, each the second step of a SessionReaper attempt from a
+    datacenter address, or the public PoC's `guest-carts/abc` replay; no
+    `SESSION_OBJECT`, no request that looked legitimate). Since 2026-12-07
+    they are rule 10041's (decided by the operator: deny without a ban):
+    block, ban held (`HoldAutoblock`, `RULE_10041 = 0`), detected in
+    10039's pass and recorded late with the held rules (deferred:
+    `st.sessionreaper_held`; at `::done::` if an earlier block ended the
+    check, so it is listed with 329's block through `also_rule_ids`; early
+    in the burn-in second pass, like 10040). 10039, 10040 and 10041 are in `cfm.lua`'s
     `BURNIN_ENFORCE_IDS`: a chunked or large upload off the read list (a
     renamed route, 10040's case) is in the body burn-in, where an unlisted
     block is only logged. The upload route itself is always read and
@@ -730,8 +739,9 @@ R3 (upload) and R5 (`wp-config` traversal) are covered by the generic rules
   not one CVE. Rather than promote the broad rule 306 (`WAF_SERIALIZE`,
   `challenge_v2`, args only), which would ban legitimate authenticated
   serialized blobs (WooCommerce / Elementor / WPML), 329 enforces on
-  unauthenticated requests only (with a `wordpress_logged_in_` cookie it
-  records logonly, `:WP_LOGGED_IN`, since 2026-12-05) and reads an `O:N:"…"`/`C:N:"…"` marker in args or body (base64 included).
+  unauthenticated requests only (with a `wordpress_logged_in_` cookie the
+  hit is rule 333's, `:WP_LOGGED_IN`: a logonly shadow from 2026-12-05,
+  0 hits in 48 h, then block with its ban held since 2026-12-07) and reads an `O:N:"…"`/`C:N:"…"` marker in args or body (base64 included).
 - **R8 (JetEngine SQLi) → skipped.** Rule 301 (`WAF_SQLI`, armed block)
   already catches the keyword markers; JetEngine's keyword-less operator /
   blind SQLi cannot be signatured without FPing legit filter traffic. The fix

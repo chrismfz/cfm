@@ -4,9 +4,9 @@
 -- A PHP serialized OBJECT marker (O:N:"…" / C:N:"…") in an UNAUTHENTICATED
 -- request is deserialization -> RCE (kirki/jet-engine/woodmart/…). Legit
 -- serialized blobs (WooCommerce/Elementor) ride AUTHENTICATED admin-ajax with
--- the WP logged-in cookie, so with that cookie the hit is only recorded
--- (logonly, `:WP_LOGGED_IN`): the edge cannot check the cookie, so it never
--- skips the scan. Scans args AND body incl. base64.
+-- the WP logged-in cookie, so with that cookie the hit is rule 333's
+-- (`:WP_LOGGED_IN`, block since 2026-12-07, ban held): the edge cannot check
+-- the cookie, so it never skips the scan. Scans args AND body incl. base64.
 
 local B64_OBJECT = "Tzo0OiJFdmlsIjowOnt9"              -- base64 of O:4:"Evil":0:{}
 local B64_ARRAY  = "YToxOntpOjA7czoyOiJoaSI7fQ=="      -- base64 of a:1:{...} (array)
@@ -77,49 +77,53 @@ fires(post("blob=" .. B64_OBJECT),
       "unauth base64'd object (closes 304 logonly gap)", BASE64)
 
 -- ── Negatives ───────────────────────────────────────────────────────────────
--- ── WordPress logged-in cookie: scanned, logonly (shadow), never skipped ──
+-- ── WordPress logged-in cookie: rule 333, never skipped ────────────────────
 -- The edge cannot check the cookie, so it must not be a bypass: the hit is
--- recorded with a `:WP_LOGGED_IN` tag at logonly, whatever the rule's mode.
-local function logged(c, label, want_reason)
-  local hit, reason, _, action = waf.check(c)
+-- rule 333's (`:WP_LOGGED_IN`), block since 2026-12-07 with its ban held,
+-- recorded late so it never takes the headline from an armed block.
+set_only({ rule_php_object_injection = "block", rule_php_object_injection_wp_cookie = "block" })
+local function cookie_hit(c, label, want_reason, want_action)
+  local hit, reason, _, action, _, rid = waf.check(c)
   check(hit == true, label .. " — hit=true (got " .. tostring(hit) .. ")")
   check(reason == want_reason, label .. " — reason=" .. want_reason .. " (got " .. tostring(reason) .. ")")
-  check(action == "logonly", label .. " — logonly (got " .. tostring(action) .. ")")
+  check(action == want_action, label .. " — " .. want_action .. " (got " .. tostring(action) .. ")")
+  if rid ~= nil then check(tonumber(rid) == 333, label .. " — rule 333 (got " .. tostring(rid) .. ")") end
 end
-logged(post('payload=O:8:"Evil_Gadget":1:{s:3:"cmd";s:2:"id";}', WP_COOKIE),
-       "AUTHENTICATED object marker — recorded, not enforced", PLAIN .. ":WP_LOGGED_IN")
-logged(post("blob=" .. B64_OBJECT, "wordpress_logged_in_x=1"),
-       "a junk cookie is no bypass: base64 object recorded", BASE64 .. ":WP_LOGGED_IN")
-logged(get('data=O:4:"Evil":0:{}', "a=1; WORDPRESS_LOGGED_IN_x=1"),
-       "cookie name matched case-insensitively", PLAIN .. ":WP_LOGGED_IN")
+cookie_hit(post('payload=O:8:"Evil_Gadget":1:{s:3:"cmd";s:2:"id";}', WP_COOKIE),
+       "AUTHENTICATED object marker — 333 blocks", PLAIN .. ":WP_LOGGED_IN", "block")
+cookie_hit(post("blob=" .. B64_OBJECT, "wordpress_logged_in_x=1"),
+       "a junk cookie is no bypass: base64 object", BASE64 .. ":WP_LOGGED_IN", "block")
+cookie_hit(get('data=O:4:"Evil":0:{}', "a=1; WORDPRESS_LOGGED_IN_x=1"),
+       "cookie name matched case-insensitively", PLAIN .. ":WP_LOGGED_IN", "block")
 clean(post('data=a:2:{i:0;s:1:"x";i:1;s:1:"y";}', WP_COOKIE),
       "AUTHENTICATED serialized ARRAY — not an object")
-set_only({ rule_php_object_injection = "challenge" })
-logged(post('payload=O:4:"Evil":0:{}', WP_COOKIE),
-       "logonly with the cookie under the challenge mode too", PLAIN .. ":WP_LOGGED_IN")
-fires(post('payload=O:4:"Evil":0:{}'), "no cookie: the rule's own mode", PLAIN)
-set_only({ rule_php_object_injection = "disabled" })
-clean(post('payload=O:4:"Evil":0:{}', WP_COOKIE), "disabled stays disabled with the cookie")
-set_only({ rule_php_object_injection = "block" })
+-- 333's mode, not 329's, drives the cookie case
+set_only({ rule_php_object_injection = "disabled", rule_php_object_injection_wp_cookie = "block" })
+cookie_hit(post('payload=O:4:"Evil":0:{}', WP_COOKIE), "333 runs with 329 disabled", PLAIN .. ":WP_LOGGED_IN", "block")
+clean(post('payload=O:4:"Evil":0:{}'), "no cookie with 329 disabled")
+set_only({ rule_php_object_injection = "block", rule_php_object_injection_wp_cookie = "logonly" })
+cookie_hit(post('payload=O:4:"Evil":0:{}', WP_COOKIE), "333 at logonly records logonly", PLAIN .. ":WP_LOGGED_IN", "logonly")
+fires(post('payload=O:4:"Evil":0:{}'), "no cookie: 329's own mode", PLAIN)
+set_only({ rule_php_object_injection = "block", rule_php_object_injection_wp_cookie = "disabled" })
+clean(post('payload=O:4:"Evil":0:{}', WP_COOKIE), "333 disabled stays disabled with the cookie")
+fires(post('payload=O:4:"Evil":0:{}'), "333 disabled: no cookie still 329", PLAIN)
 
--- The shadow hit never ends evaluation, and never takes the headline from
--- another hit (it is recorded last).
-set_only({ rule_php_object_injection = "block", rule_traversal = "block" })
+-- An armed block keeps the headline (and the ban): 333's block is deferred
+-- to the late group, so an armed block hit ends the check first. Rule 301
+-- (WAF_SQLI, armed) on the same request:
+set_only({ rule_php_object_injection_wp_cookie = "block", rule_sqli = "block" })
 do
-  local hit, reason, _, action, hits = waf.check(get('f=../../../../etc/passwd&d=O:4:"Evil":0:{}', WP_COOKIE))
-  check(hit == true and action == "block" and type(reason) == "string" and reason:find("^WAF_TRAVERSAL") ~= nil,
-    "cookie + object + traversal: 101 still blocks (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
-  local seen = false
-  for _, h in ipairs(hits or {}) do
-    if h.reason == PLAIN .. ":WP_LOGGED_IN" then seen = true end
-  end
-  check(seen, "the shadow hit is still listed next to 101's block")
+  local probe = get("id=1' UNION SELECT username,password FROM wp_users-- -&d=O:4:\"Evil\":0:{}", WP_COOKIE)
+  local _, reason, _, action, _, rid = waf.check(probe)
+  check(reason == "WAF_SQLI" and action == "block" and tonumber(rid) == 301,
+    "an armed block keeps the headline over 333 (got " .. tostring(reason) .. " " .. tostring(rid) .. ")")
 end
-set_only({ rule_php_object_injection = "block", rule_serialize = "logonly" })
+-- A non-block 333 never takes the headline from a later logonly rule.
+set_only({ rule_php_object_injection_wp_cookie = "logonly", rule_serialize = "logonly" })
 do
   local _, reason, _, action = waf.check(get('d=O:4:"Evil":0:{}', WP_COOKIE))
   check(type(reason) == "string" and reason:find("^WAF_SERIALIZE") ~= nil and action == "logonly",
-    "a later logonly rule keeps the headline over the shadow (got " .. tostring(reason) .. ")")
+    "a later logonly rule keeps the headline over a logonly 333 (got " .. tostring(reason) .. ")")
 end
 set_only({ rule_php_object_injection = "block" })
 clean(post('data=a:2:{i:0;s:1:"x";i:1;s:1:"y";}'),

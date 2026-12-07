@@ -1772,13 +1772,14 @@ local BURNIN_SEV = { logonly = 1, challenge = 2, challenge_v2 = 3, block = 4 }
 -- file upload (10039 SESSION_FILE / OVERSIZE on the address file upload,
 -- 10040 OTHER_ROUTE, ban held, run early in the second pass like 10028);
 -- off the read list, a chunked or large upload is in burn-in (a renamed
--- route, `?wc-ajax=` on a clean URL), and 10039's other tags are logonly in
--- code.
--- check() runs the held ones (10028, 10040, 10034, 10031 / 10033) early in the
--- burn-in second pass only.
+-- route, `?wc-ajax=` on a clean URL); 10041 (10039's SESSION_OBJECT /
+-- SESSION_CONFIG, ban held) is the stage-2 cart call, a SOAP body or a large
+-- REST one.
+-- check() runs the held ones (10028, 10040, 10041, 10034, 10031 / 10033)
+-- early in the burn-in second pass only.
 local BURNIN_ENFORCE_IDS = { ["10021"] = true, ["10024"] = true, ["10027"] = true, ["10028"] = true,
                              ["10030"] = true, ["10031"] = true, ["10033"] = true, ["10034"] = true,
-                             ["10039"] = true, ["10040"] = true }
+                             ["10039"] = true, ["10040"] = true, ["10041"] = true }
 
 -- Set by a logonly WAF hit, which records and pushes it, then goes on through
 -- Steps 2b-4 like a clean request (it used to route to the origin there and
