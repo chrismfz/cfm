@@ -419,9 +419,6 @@ func (s *trafficMixStore) observe(rec LogRec, host, nu string, now time.Time) {
 		if len(client) > tmMaxClientLen {
 			client = client[:tmMaxClientLen]
 		}
-		if tmNamedInBrowserComment(rec.UA) {
-			cls = tmBot // a program naming itself inside a browser UA
-		}
 	}
 	ipKey := ""
 	if rec.IP != "" {
@@ -607,12 +604,14 @@ func distributedTell(ips int, sampled, hourReq, hourEv int64) *TrafficMixDistrib
 
 // tmNamedInBrowserComment reports a browser UA whose "(KHTML, like Gecko)"
 // comment carries another token: "(KHTML, like Gecko; GeedoShopProductFinder)"
-// (virgo, 2026-12-07: 129 addresses from one /24, labelled human and flagged
-// by the distributed tell). A browser closes that comment right after
-// "Gecko"; a program that adds its own name there declares itself, so the
-// traffic mix labels it a bot. A crawler NormalizeUA already names
-// ("like Gecko; compatible; bingbot/2.0") never reaches this check. A label
-// only: the traffic mix decides nothing.
+// (virgo, 2026-12-07: 129 addresses from one /24, flagged by the
+// distributed tell). A browser closes that comment right after "Gecko"; a
+// program that adds its own name there declares itself. It stays in the
+// human class on purpose: labelling it a bot would let a farm leave the
+// distributed tell with one token (the Lua hygiene list names crawlers one
+// by one for the same reason), so signal=distributed reports it as
+// self_named=1 instead. A crawler NormalizeUA already names
+// ("like Gecko; compatible; bingbot/2.0") is not a browser-UA client.
 func tmNamedInBrowserComment(ua string) bool {
 	return strings.Contains(strings.ToLower(ua), "like gecko;")
 }
