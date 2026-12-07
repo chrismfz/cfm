@@ -304,6 +304,12 @@ PHP session), raised "sensitive-file modification" alerts for ordinary
 writes (earth: ~50 a day). A change shows in `lsm.log` as `watched
 inodes refreshed: added=N removed=N`.
 
+The match is still on (dev, ino) alone, so between a rename and the next
+sync (at most 60 s) a file that reuses the old inode number matches the
+old key. In monitor mode that is at most one stray event; with FS-005 in
+**enforce**, a write to that unrelated file would be refused for that
+window. Weigh it before enforcing on the core paths.
+
 **Two path classes** (`internal/lsm/maps.go`):
 
 - **Core, enforceable** (`DefaultCoreSensitivePaths`): `/etc/passwd`,

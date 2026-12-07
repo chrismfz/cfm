@@ -93,13 +93,18 @@ func desiredWatchedInodes(statFn func(string) (inodeKey, bool), corePaths, persi
 	return want
 }
 
+// syncResult counts what one sync did: keys written (every successful put),
+// of them added (absent before), and stale keys removed.
+type syncResult struct {
+	written, added, removed int
+}
+
 // syncWatchedInodes makes store hold exactly want: it puts every wanted key
 // (Put is an upsert, so an unchanged key costs one syscall and no change)
-// and deletes every key in the store that want does not hold. It returns
-// how many keys it added (absent before) and removed. A failed key read
-// skips the deletions, never the puts: an unknown map content must not
+// and deletes every key in the store that want does not hold. A failed key
+// read skips the deletions, never the puts: an unknown map content must not
 // read as "nothing stale", and a put is always safe.
-func syncWatchedInodes(store inodeKeyStore, want map[inodeKey]uint8) (added, removed int, err error) {
+func syncWatchedInodes(store inodeKeyStore, want map[inodeKey]uint8) (res syncResult, err error) {
 	have, kerr := store.keys()
 	present := make(map[inodeKey]struct{}, len(have))
 	for _, k := range have {
@@ -111,13 +116,14 @@ func syncWatchedInodes(store inodeKeyStore, want map[inodeKey]uint8) (added, rem
 			errs = append(errs, fmt.Errorf("put %d:%d: %w", k.Dev, k.Ino, perr))
 			continue
 		}
+		res.written++
 		if _, ok := present[k]; !ok {
-			added++
+			res.added++
 		}
 	}
 	if kerr != nil {
 		errs = append(errs, fmt.Errorf("read keys: %w", kerr))
-		return added, removed, errors.Join(errs...)
+		return res, errors.Join(errs...)
 	}
 	for _, k := range have {
 		if _, ok := want[k]; ok {
@@ -127,16 +133,16 @@ func syncWatchedInodes(store inodeKeyStore, want map[inodeKey]uint8) (added, rem
 			errs = append(errs, fmt.Errorf("delete %d:%d: %w", k.Dev, k.Ino, derr))
 			continue
 		}
-		removed++
+		res.removed++
 	}
-	return added, removed, errors.Join(errs...)
+	return res, errors.Join(errs...)
 }
 
 // refreshWatchedInodes re-syncs a loader's cfm_watched_inodes from the
 // FS-005 paths. A nil map (FS-005 not loaded) is a no-op.
-func refreshWatchedInodes(m *ebpf.Map, extraPersistencePaths []string) (added, removed int, err error) {
+func refreshWatchedInodes(m *ebpf.Map, extraPersistencePaths []string) (syncResult, error) {
 	if m == nil {
-		return 0, 0, nil
+		return syncResult{}, nil
 	}
 	want := desiredWatchedInodes(statInodeKey, DefaultCoreSensitivePaths, DefaultPersistencePaths, extraPersistencePaths)
 	return syncWatchedInodes(ebpfInodeKeyStore{m: m}, want)

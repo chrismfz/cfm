@@ -48,12 +48,12 @@ func TestSyncWatchedInodesReplacesARenamedFile(t *testing.T) {
 	}}
 	want := map[inodeKey]uint8{newPasswd: fs005WatchEnforceable, cron: fs005WatchMonitorOnly}
 
-	added, removed, err := syncWatchedInodes(store, want)
+	res, err := syncWatchedInodes(store, want)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if added != 1 || removed != 1 {
-		t.Fatalf("added=%d removed=%d, want 1/1", added, removed)
+	if res.added != 1 || res.removed != 1 || res.written != 2 {
+		t.Fatalf("res=%+v, want written 2, added 1, removed 1", res)
 	}
 	if _, ok := store.m[oldPasswd]; ok {
 		t.Fatal("the replaced file's old inode is still watched")
@@ -63,8 +63,8 @@ func TestSyncWatchedInodesReplacesARenamedFile(t *testing.T) {
 	}
 
 	// A second run with nothing changed is quiet.
-	if a, r, err := syncWatchedInodes(store, want); err != nil || a != 0 || r != 0 {
-		t.Fatalf("idempotent sync: added=%d removed=%d err=%v", a, r, err)
+	if res, err := syncWatchedInodes(store, want); err != nil || res.added != 0 || res.removed != 0 {
+		t.Fatalf("idempotent sync: %+v err=%v", res, err)
 	}
 }
 
@@ -74,12 +74,12 @@ func TestSyncWatchedInodesKeysErrorSkipsDeletesOnly(t *testing.T) {
 	stale := inodeKey{Dev: 1, Ino: 1}
 	fresh := inodeKey{Dev: 1, Ino: 2}
 	store := &fakeInodeStore{m: map[inodeKey]uint8{stale: 1}, keysErr: errors.New("iterate: boom")}
-	_, removed, err := syncWatchedInodes(store, map[inodeKey]uint8{fresh: 1})
+	res, err := syncWatchedInodes(store, map[inodeKey]uint8{fresh: 1})
 	if err == nil {
 		t.Fatal("a failed key read must be reported")
 	}
-	if removed != 0 {
-		t.Fatalf("removed=%d with an unreadable map", removed)
+	if res.removed != 0 {
+		t.Fatalf("removed=%d with an unreadable map", res.removed)
 	}
 	if _, ok := store.m[fresh]; !ok {
 		t.Fatal("the current key was not put")
@@ -88,8 +88,12 @@ func TestSyncWatchedInodesKeysErrorSkipsDeletesOnly(t *testing.T) {
 
 func TestSyncWatchedInodesPutErrorReported(t *testing.T) {
 	store := &fakeInodeStore{m: map[inodeKey]uint8{}, putErr: errors.New("E2BIG")}
-	if _, _, err := syncWatchedInodes(store, map[inodeKey]uint8{{Dev: 1, Ino: 1}: 1}); err == nil {
+	res, err := syncWatchedInodes(store, map[inodeKey]uint8{{Dev: 1, Ino: 1}: 1})
+	if err == nil {
 		t.Fatal("a failed put must be reported")
+	}
+	if res.written != 0 {
+		t.Fatalf("a failed put counted as written: %+v", res)
 	}
 }
 
@@ -142,9 +146,9 @@ func TestEBPFInodeKeyStoreOnARealMap(t *testing.T) {
 		t.Fatal(err)
 	}
 	fresh := inodeKey{Dev: 9, Ino: 2}
-	added, removed, err := syncWatchedInodes(store, map[inodeKey]uint8{fresh: 2})
-	if err != nil || added != 1 || removed != 1 {
-		t.Fatalf("added=%d removed=%d err=%v", added, removed, err)
+	res, err := syncWatchedInodes(store, map[inodeKey]uint8{fresh: 2})
+	if err != nil || res.added != 1 || res.removed != 1 {
+		t.Fatalf("res=%+v err=%v", res, err)
 	}
 	keys, err := store.keys()
 	if err != nil || len(keys) != 1 || keys[0] != fresh {

@@ -212,13 +212,13 @@ var DefaultKernelKnobPaths = []string{
 //
 // The four maps:
 //   - cfm_watched_uids:        web-class user uids (from /etc/passwd +
-//     panel manifests)
+//                              panel manifests)
 //   - cfm_watched_inodes:      core sensitive keys plus monitor-only persistence keys
 //   - cfm_setuid_inodes:       setuid-binary filesystem+inode keys (walks setuidWalkRoots)
-//     plus the operator-supplied allow_exe paths from conf for
-//     CFML-CRED-002.
+//                              plus the operator-supplied allow_exe paths from conf for
+//                              CFML-CRED-002.
 //   - cfm_kernel_knob_inodes:  the small fixed set of sensitive /proc/sys and
-//     /sys nodes CFML-FS-008 watches for writes.
+//                              /sys nodes CFML-FS-008 watches for writes.
 //
 // conf may be nil; in that case the allow_exe merge is skipped and
 // only the disk-walked suid binaries seed cfm_setuid_inodes.
@@ -284,11 +284,11 @@ func populateInodeSet(m *ebpf.Map, paths []string) (int, error) {
 //   - cfg == 0:   skip the fallback entirely.
 //   - cfg >  0:   apply with min=cfg.
 //   - cfg <  0:   deprecated; treated as the shipped default (1000)
-//     with a one-time warning logged at adoption time
-//     (see populateWatchedUids). The historical "auto"
-//     panel-detect heuristic was removed because it
-//     silently skipped the uid-range sweep on panel
-//     hosts, leaving admin accounts unwatched.
+//                 with a one-time warning logged at adoption time
+//                 (see populateWatchedUids). The historical "auto"
+//                 panel-detect heuristic was removed because it
+//                 silently skipped the uid-range sweep on panel
+//                 hosts, leaving admin accounts unwatched.
 func resolveWatchedUidFallback(cfg int) (threshold uint32, apply bool) {
 	switch {
 	case cfg < 0:
@@ -306,10 +306,10 @@ func resolveWatchedUidFallback(cfg int) (threshold uint32, apply bool) {
 // struct so adding future filters (eg. exclude_shell) does not
 // churn every call site.
 type WatchedUidsOptions struct {
-	FallbackMin  int
-	ExcludeUsers []string
-	ExcludeUIDs  []uint32
-	ExcludeGIDs  []uint32
+	FallbackMin   int
+	ExcludeUsers  []string
+	ExcludeUIDs   []uint32
+	ExcludeGIDs   []uint32
 }
 
 // computeWatchedUids is the pure / testable core of populateWatchedUids.
@@ -535,15 +535,16 @@ func panelDomainOwnersToUIDs(path string, nameToUID map[string]uint32) []uint32 
 // from an earlier population (a pinned map adopted across a restart keeps
 // the keys of files replaced since). Missing paths are skipped — panel
 // directories are absent on most hosts. Returns the number of keys the map
-// holds for the paths. The daemon then re-runs the same sync on a ticker
+// written for the paths (a key whose put failed is not counted; the error
+// says why). The daemon then re-runs the same sync on a ticker
 // (watched_inodes_sync.go).
 func populateWatchedInodes(m *ebpf.Map, corePaths, persistencePaths, extraPersistencePaths []string) (int, error) {
 	if m == nil {
 		return 0, fmt.Errorf("nil map")
 	}
 	want := desiredWatchedInodes(statInodeKey, corePaths, persistencePaths, extraPersistencePaths)
-	_, _, err := syncWatchedInodes(ebpfInodeKeyStore{m: m}, want)
-	return len(want), err
+	res, err := syncWatchedInodes(ebpfInodeKeyStore{m: m}, want)
+	return res.written, err
 }
 
 // statInodeKey returns the kernel-visible filesystem identity and inode

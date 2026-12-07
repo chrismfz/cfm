@@ -586,11 +586,13 @@ func (l *Lifecycle) run(loader *Loader, extraPersistencePaths []string) {
 	for {
 		select {
 		case <-refresh.C:
-			added, removed, err := refreshWatchedInodes(loader.WatchedInodesMap(), extraPersistencePaths)
+			res, err := refreshWatchedInodes(loader.WatchedInodesMap(), extraPersistencePaths)
 			if err != nil {
-				logging.LogfLSM("[lsm] watched inodes refresh: %v (added=%d removed=%d)", err, added, removed)
-			} else if added > 0 || removed > 0 {
-				logging.LogfLSM("[lsm] watched inodes refreshed: added=%d removed=%d (a watched file was replaced)", added, removed)
+				logging.LogfLSM("[lsm] watched inodes refresh: %v (added=%d removed=%d)", err, res.added, res.removed)
+			} else if res.added > 0 || res.removed > 0 {
+				// A watched file replaced by rename shows as one added and
+				// one removed key; a path that appeared or vanished as one.
+				logging.LogfLSM("[lsm] watched inodes refreshed: added=%d removed=%d", res.added, res.removed)
 			}
 		case ev, ok := <-loader.Events():
 			if !ok {
