@@ -1356,8 +1356,13 @@ the 8 nodes, every manual arm at v2 and no solve without a v2 grain. With
 manual arm is held to v2 where a v1 arm used to be shadow-only. The lever
 that went is per-vhost leniency: the way out is a Challenge exclude or
 `attack off`, node-wide `CHALLENGE_V2_FALLBACK` or `CHALLENGE_V2_ALL = 0`.
-A wildcard manual arm reports no tier (the gate resolves exact hosts and
-`www.`).
+A wildcard manual arm puts no tier of its own (the gate resolves exact
+hosts and `www.`): its row reads the armed automatic source covering the
+wildcard entry when there is one (the gate holds those hosts at v2 by it),
+else a manual arm with no tier. With `CHALLENGE_V2_PASSIVE = 0` (the
+rung off, no gate) the read surfaces still say `rung: v2` for a manual arm,
+as they already did for an automatic one: the tier names what would hold
+the host, and the gate is what runs it.
 
 The automatic source needs a live bridge vhost entry — the SAME entry and
 matcher `src=vhost:<reason>` reads (`vhostEntryLocked`). The entry's single

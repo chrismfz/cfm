@@ -4,7 +4,8 @@ package webdetector
 //
 // Every vhost challenge is ChallengeV2 (operator decision 2026-12-07: "v1, v2
 // or no version: the same challenge, the one we develop, called v2"). A
-// MANUAL arm is always at v2: an arm is an arm. An AUTOMATIC challenge is at
+// MANUAL arm is always at v2: an arm is an arm (on a concrete host: a
+// wildcard arm puts no tier of its own, challengeV2VhostTierWith). An AUTOMATIC challenge is at
 // v2 when its source is in the node knob CHALLENGE_V2_AUTO_VHOST, which
 // defaults to every source. There is no per-vhost tier any more (the v1 tier,
 // the manual arm's v1 rung and the per-host tier pins were removed on
@@ -183,23 +184,26 @@ func (e *Engine) challengeV2VhostTier(host string) vhostV2Tier {
 // already resolved (the gate's fast path passes it in, so the manual store is
 // consulted once per solve).
 //
-// A manual arm on a WILDCARD host (*.example.com, cpanel.*) is reported as a
-// manual arm with no tier: the verify gate resolves the request's concrete
-// host exactly (+ www → apex), so no solve is ever held to a wildcard arm's
-// vhost grain — such solves fall to the automatic side or the all grain.
+// A manual arm on a WILDCARD host (*.example.com, cpanel.*) puts no tier on
+// its own: the verify gate resolves the request's concrete host exactly
+// (+ www → apex), so no solve is ever held to a wildcard arm's vhost grain.
+// Its hosts are held by an ARMED automatic source when one covers the
+// wildcard entry (the gate answers v2/auto for them), so that answer wins
+// here too and the read surfaces never disagree with the gate (CLAUDE.md §6,
+// ONE resolver); with none, the row reads a manual arm with no tier and its
+// solves fall to the all grain.
 func (e *Engine) challengeV2VhostTierWith(host string, manual bool) vhostV2Tier {
 	t := vhostV2Tier{Trigger: e.autoV2Trigger(host)}
+	armed := t.Trigger != "" && e.autoV2Armed[t.Trigger]
 	switch {
+	case manual && !strings.Contains(host, "*"):
+		t.Source, t.Rung = tierSourceManual, "v2"
+	case armed:
+		t.Source, t.Rung = tierSourceAuto, "v2"
 	case manual:
-		t.Source = tierSourceManual
-		if !strings.Contains(host, "*") {
-			t.Rung = "v2"
-		}
+		t.Source = tierSourceManual // a wildcard arm: no tier of its own
 	case t.Trigger != "":
-		t.Source = tierSourceAuto
-		if e.autoV2Armed[t.Trigger] {
-			t.Rung = "v2"
-		}
+		t.Source = tierSourceAuto // a source CHALLENGE_V2_AUTO_VHOST leaves out
 	}
 	return t
 }
@@ -212,6 +216,8 @@ func (e *Engine) challengeV2GateTier(host string) (bool, string) {
 	if host == "" {
 		return false, ""
 	}
+	// A request host never carries "*"; the check keeps the gate's answer
+	// identical to the read surfaces' for a wildcard entry name.
 	if !strings.Contains(host, "*") && e.manualRungTarget(host) != "" {
 		return true, tierSourceManual
 	}

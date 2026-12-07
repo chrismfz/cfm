@@ -39,7 +39,7 @@ type chalVhostAddResponse struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	TTL       string    `json:"ttl"`
 	Reason    string    `json:"reason"`
-	Rung      string    `json:"rung"` // always "v2": the one vhost challenge
+	Rung      string    `json:"rung"` // always "v2": the one vhost challenge (tier says what holds the host)
 	// RungNote: the caller asked for the retired v1, or armed a wildcard
 	// host, which the vhost grain does not match (challengeV2VhostTierWith).
 	RungNote string `json:"rung_note,omitempty"`
@@ -49,7 +49,8 @@ type chalVhostAddResponse struct {
 	// never silent.
 	TTLCapped bool `json:"ttl_capped,omitempty"`
 	// Tier is the host's EFFECTIVE tier after the arm (challengeV2VhostTier):
-	// v2 from the manual arm, except on a wildcard host.
+	// v2 from the manual arm, except on a wildcard host (v2/auto there only
+	// when an armed automatic source covers the entry).
 	Tier map[string]string `json:"tier"`
 	// Lockdown / LockdownUntil: the arm's lockdown after the call (kept,
 	// set or lifted). LockdownCapped: the requested lockdown TTL was cut to
@@ -301,7 +302,7 @@ func (e *Engine) handleChallengeVhostAdd(w http.ResponseWriter, r *http.Request)
 // (also ?host=&lockdown=1|0&ttl=)
 //
 // Switches the LOCKDOWN (vhost_lockdown.go) of the ACTIVE manual challenge
-// covering host, keeping the arm's expiry, reason and tier — unlike
+// covering host, keeping the arm's expiry and reason — unlike
 // vhost/add, which re-arms. "Covering" is manualRungTarget (the host's own
 // arm, else its apex's for a www. host), and the scope check covers that
 // target too. ttl: default 30m, at most 6h, never past the arm (the response

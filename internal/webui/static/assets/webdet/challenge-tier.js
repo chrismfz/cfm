@@ -12,7 +12,9 @@
 // gate enforces (challengeV2VhostTier, challenge_v2_auto.go):
 //   rung         "v2", or "" when no vhost tier applies
 //   rung_source  "manual" = a manual arm (v2; "" only on a wildcard host,
-//                           which the vhost grain does not match)
+//                           which the vhost grain does not match and no
+//                           armed automatic source covers: an armed one
+//                           reads "auto" there)
 //                "auto"   = CHALLENGE_V2_AUTO_VHOST (rung_trigger names the
 //                           source: suspicious_vhost, uniqpaths_short,
 //                           vhost_config, under_attack)

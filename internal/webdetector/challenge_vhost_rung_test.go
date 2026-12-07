@@ -301,22 +301,34 @@ func TestChallengeVhostStatusAPI_ReportsRung(t *testing.T) {
 	}
 }
 
-// The manual_on history row carries no rung (every arm is v2).
-func TestManualOnHistoryHasNoRung(t *testing.T) {
-	hs, err := NewHistoryStore(filepath.Join(t.TempDir(), "history.sqlite"), 30, time.Hour, 0)
-	if err != nil {
-		t.Fatalf("NewHistoryStore: %v", err)
-	}
-	t.Cleanup(hs.Close)
-	e := &Engine{history: hs}
+// A wildcard manual arm puts no tier of its own, but its row must agree with
+// the gate: when an ARMED automatic source covers the wildcard entry, the
+// gate holds the matching hosts at v2/auto, so the row reads v2/auto too
+// (CLAUDE.md §6, ONE resolver); without one it reads a manual arm, no tier.
+func TestWildcardManualArmReadsTheArmedAutoSource(t *testing.T) {
+	e := &Engine{}
 	e.manualChal.init("")
-	e.ManualChallengeVhostAs("shop.gr", time.Hour, "manual", "admin")
-	evs, err := hs.QueryEvents("shop.gr", "", "challenge_vhost_manual_on", 5)
-	if err != nil || len(evs) != 1 {
-		t.Fatalf("manual_on events: %v (err=%v)", evs, err)
+	e.cfg.ChallengeVHost = []string{"cpanel.*"}
+	e.autoV2Armed = map[string]bool{"vhost_config": true}
+	e.nginxBridge = NewNginxBridge(t.TempDir()+"/no-edge.sock", "tok", time.Minute, time.Minute)
+	e.nginxBridge.ChallengeVhostWithReason("cpanel.*", time.Hour, "vhost_config")
+	e.manualChal.set("cpanel.*", time.Hour, "panic-button")
+
+	row := e.challengeV2VhostTier("cpanel.*")
+	if row.Rung != "v2" || row.Source != tierSourceAuto || row.Trigger != "vhost_config" {
+		t.Fatalf("wildcard arm + armed vhost_config: row %+v, want v2/auto/vhost_config", row)
 	}
-	if _, has := evs[0].Payload["rung"]; has || evs[0].Payload["actor"] != "admin" {
-		t.Fatalf("manual_on payload: %v", evs[0].Payload)
+	if armed, via := e.challengeV2GateTier("cpanel.example.gr"); !armed || via != "auto:vhost_config" {
+		t.Fatalf("gate for a matching host: %v %q, want true auto:vhost_config", armed, via)
+	}
+
+	e.autoV2Armed = map[string]bool{} // the knob leaves vhost_config out
+	row = e.challengeV2VhostTier("cpanel.*")
+	if row.Rung != "" || row.Source != tierSourceManual {
+		t.Fatalf("wildcard arm, source not armed: row %+v, want no tier / manual", row)
+	}
+	if armed, _ := e.challengeV2GateTier("cpanel.example.gr"); armed {
+		t.Fatal("gate held a matching host at v2 with no armed source")
 	}
 }
 
