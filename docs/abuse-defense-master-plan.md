@@ -77,7 +77,7 @@ reviewed PR.
 | 9 | `under_attack` I1 state machine + notify | `under_attack.go` | detect-only (DRYRUN) | alarm value real ("challenge defeated" as an alert) | **KEEP as the alarm.** I1b read-surfaces shipped (`state` field, cfm-admin badge, `cfm webtop attack on\|off`, `POST /api/v1/challenge/vhost/attack`). Since 2026-09-29 it also puts a vhost's automatic challenge at v2 (`CHALLENGE_V2_AUTO_VHOST`), but UNDER_ATTACK has never been entered fleet-wide (no `vhost_under_attack_on` row on any node; leg 3 needs ≥50% origin errors), so that link is dormant until an operator `attack on`. The RT-baseline clause of leg 3 (frozen, `docs/under-attack-mode.md`) would widen it to slow origins only. |
 | 10 | `under_attack` campaign fingerprinter I2 | `under_attack_fingerprint.go` | shadow | no consumer; I3–I5 never built | **FROZEN — operator-ratified 2026-09-22.** Code STAYS as-is (this is a freeze, not a retire: unlike `cfm_pcw` its mechanism is sound, it simply has no consumer). No new predicates, no weight tuning, no sub-signals, no I3–I5. E1–E3 superseded its enforcement path; revisit ONLY if the draft-rule idea (I3) is deliberately picked up, and then with a §4-D3 exit contract. |
 | 11 | `ua_family=` solve-log corpus | `challenge_server.go` | log-first | builds the fp↔UA corpus | **KEEP.** The JA4↔UA coherence tell it was kept for was measured 2026-09-23 and **NOT adopted**: 0 extra farm catch over `mobile_hw_lie`, and the broad forms hit humans (docs/traffic-classifier.md, "UA ↔ TLS coherence tell"). |
-| 12 | Humanity scorer / would_v2 Rung-1 | `challenge_v2.go` | **BUILT + ENFORCING** since 2026-09-19 (E3) | positive-only tells; `hs=`/`tells=`/`sig=`/`v2=` per solve | **KEEP.** Teeth only under an operator arm (D5a) until 2026-11-25; since then on every solve (`CHALLENGE_V2_ALL`, D5 amendment). The knobs are `CHALLENGE_V2_PASSIVE`/`_FAIL_SCORE`/`_DEBUG`/`_HW_TELLS` (a kill switch for the corpus-measured device-claim tells, 2026-09-23)/`_AUTO_VHOST` (the automatic vhost challenges that run at v2, 2026-09-29 — D5 amendment) — the old `HUMANITY_MIN_OBS`/`MINORITY_PCT` keys were never read by any code and are still orphans in live `/etc/cfm/detectors.conf`: **operator cleanup, still outstanding.** |
+| 12 | Humanity scorer / would_v2 Rung-1 | `challenge_v2.go` | **BUILT + ENFORCING** since 2026-09-19 (E3) | positive-only tells; `hs=`/`tells=`/`sig=`/`v2=` per solve | **KEEP.** Teeth only under an operator arm (D5a) until 2026-11-25; since then on every solve (`CHALLENGE_V2_ALL`, D5 amendment). The knobs are `CHALLENGE_V2_PASSIVE`/`_FAIL_SCORE`/`_DEBUG`/`_HW_TELLS` (a kill switch for the corpus-measured device-claim tells, 2026-09-23)/`_AUTO_VHOST` (the automatic vhost challenges that run at v2, 2026-09-29 — D5 amendment) — the old `HUMANITY_MIN_OBS`/`HUMANITY_MINORITY_PCT` keys were never read by any code; **commented out on the 6 nodes that carried them on 2026-12-07** (operator; backups `*.bak-20261207-humanity`). |
 
 Fleet-config cleanup that falls out of the table: remove the orphan
 `HUMANITY_*`/`MINORITY_PCT` keys (row 12); leave `UNDER_ATTACK*`,
@@ -1129,8 +1129,13 @@ entry 2026-11-29):
   most of them click once.
 - **ChallengeV2 everywhere; v1 to be retired.** `CHALLENGE_V2_ALL` has been
   on since 2026-11-25. Removing v1 (the manual v1 arm, the v1 vhost tier
-  and their code paths) is its own later PR. It is not started yet.
+  and their code paths) is its own later PR. **Decided 2026-12-07**
+  (operator): remove it, the per-vhost v1 rollback included; one
+  challenge, called v2. The grain machinery stays (PR C dropped: the
+  grains scope the exemptions). Fleet evidence: progress journal, "Open items".
 - **`CHALLENGE_V2_CONFIRM=auto`, armed from S3, after the 2026-12-01 read.**
+  **Dropped 2026-12-07** (operator): the would_ask ask (#1886) covers it
+  (52 924 of 54 679 confirms in 8 days); never wired.
   It enters automatically on a `solver_farm` finding with out_aud ≥ 80 %,
   not on origin errors (UNDER_ATTACK's leg 3 has never entered fleet-wide;
   the farms that pass v2 break no site). The confirm is one click, never
@@ -1152,7 +1157,10 @@ entry 2026-11-29):
 - **Next: a cluster ledger shadow** (per (device reading, network spread,
   visit shape) rather than per fingerprint). Its design comes after the
   2026-12-01 read, and it needs a doctrine decision on the fingerprint
-  invariant before anything enforces from it.
+  invariant before anything enforces from it. **Doctrine decided
+  2026-12-07** (operator): built as Signal L, it stays log-only and never
+  enforces on its own; it may feed an operator suggestion (P8 S1). 24 %
+  of its week's suspects carried solves with input.
 
 **Frozen, with a condition (not next, do not start):**
 - Track-1 surface-throttle + gate-before-origin, and the frozen shadow
