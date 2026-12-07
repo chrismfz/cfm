@@ -37,14 +37,15 @@ import (
 //	[abuse-shadow] signal=distributed_hour until=… req=R human_req=H flagged=N written=M skipped=-|late
 //
 // req counts every request the traffic mix holds for the hour and human_req
-// the browser-UA ones: an hour the node did not see (the daemon down, a
+// the ones it labels human (browser UA, the automation class excluded): an hour the node did not see (the daemon down, a
 // stalled tailer) reads req=0 or far below its neighbours, never as a quiet
 // hour. flagged counts the populations the tell flagged, written the lines
 // (at most distributedMaxLines); skipped=late an hour read 5 minutes or more
 // after its end (req, human_req, flagged and written are then "-"). An hour
 // with no distributed_hour line was not read (ABUSE_SHADOW off, the daemon
 // down). A restart inside the first distributedLate minutes repeats the hour
-// (keep the first); a clock that was 3 or more hours ahead and came back can
+// (keep the one with the larger req: the later read saw more of the
+// hour); a clock that was 3 or more hours ahead and came back can
 // repeat hours too. A fresh install's first hour covers only the minutes the
 // node saw. A grep for population lines is "signal=distributed " (the
 // trailing space leaves the summaries out).

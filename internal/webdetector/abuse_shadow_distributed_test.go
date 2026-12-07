@@ -41,6 +41,8 @@ func TestAbuseShadowDistributed_LineThrottleGate(t *testing.T) {
 	distributedLog = func(l string) { lines = append(lines, l) }
 	t.Cleanup(func() { distributedLog = orig })
 
+	// One non-browser request: req counts it, human_req does not.
+	tmFeed(trafficMix, tmOrigin("198.51.100.9", "shop1.gr", "GET", "/", "curl/8.0", 200, 0.1), start.Add(time.Minute))
 	// The next bucket opens before the tick: it must not compact the hour's
 	// first bucket away.
 	tmFeed(trafficMix, tmOrigin("198.51.100.1", "other.gr", "GET", "/", tmWin158, 200, 0.1), until.Add(time.Second))
@@ -52,8 +54,7 @@ func TestAbuseShadowDistributed_LineThrottleGate(t *testing.T) {
 
 	e := &Engine{cfg: Config{AbuseShadow: true}}
 	e.emitAbuseShadowDistributed(now)
-	if len(lines) != 2 || !strings.Contains(lines[1], "signal=distributed_hour until="+until.UTC().Format(time.RFC3339)+" req=") ||
-		!strings.HasSuffix(lines[1], " flagged=1 written=1 skipped=-") || strings.Contains(lines[1], " req=0 ") {
+	if len(lines) != 2 || !strings.HasSuffix(lines[1], "signal=distributed_hour until="+until.UTC().Format(time.RFC3339)+" req=1441 human_req=1440 flagged=1 written=1 skipped=-") {
 		t.Fatalf("lines = %q, want the scraper and the hour's summary", lines)
 	}
 	l := lines[0]

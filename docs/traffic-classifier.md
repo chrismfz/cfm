@@ -2062,11 +2062,11 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       week's read reads. Each hour read ends with
       `signal=distributed_hour until= req= human_req= flagged= written=
       skipped=-|late`: `req` / `human_req` are the hour's requests (all /
-      browser UA), so an hour the node did not see reads `req=0`; a run 5
+      the human class: browser UA, automation excluded), so an hour the node did not see reads `req=0`; a run 5
       minutes or more after the boundary (the first after a daemon start)
       writes `skipped=late` and no population; an hour with no
       `distributed_hour` line was not read at all. A restart in the first 5
-      minutes can repeat an hour (keep the first). Grep population lines
+      minutes can repeat an hour (keep the line with the larger `req`). Grep population lines
       with `signal=distributed ` (trailing space), the summaries with
       `signal=distributed_hour`.
     - `signal=vhost_profile` (2026-12-04, `abuse_shadow_vhost_profile.go`,
