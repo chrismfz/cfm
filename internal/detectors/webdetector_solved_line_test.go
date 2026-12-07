@@ -78,7 +78,7 @@ func TestChallengeSolvedLine_UAStack(t *testing.T) {
 		Country: "Greece", CountryISO: "GR", ASN: 6799, ASNName: "OTEnet S.A.",
 		JA4: "t13d1517h2_8daaf6152771_cb7bf5808d99",
 	}
-	const want = ` ja4=t13d1517h2_8daaf6152771_cb7bf5808d99 ua_stack=safari/chrome_firefox - (AS6799 OTEnet S.A., Greece)`
+	const want = ` ja4=t13d1517h2_8daaf6152771_cb7bf5808d99 ua_stack=safari/not_apple - (AS6799 OTEnet S.A., Greece)`
 	if line := challengeSolvedLine(s, "", 0); !strings.HasSuffix(line, want) {
 		t.Fatalf("hook line:\n got %q\nwant suffix %q", line, want)
 	}

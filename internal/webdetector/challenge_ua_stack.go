@@ -8,13 +8,15 @@ import "strings"
 // v2_reject and v2_confirm lines, right after ja4=/ja4n= (JA4Suffix), only
 // for a pair a fleet read pinned:
 //
-//	ua_stack=safari/chrome_firefox   a Safari-engine UA over the cipher list
-//	                                 Chrome and Firefox both send over TCP
+//	ua_stack=safari/not_apple   a Safari-engine UA over a cipher list
+//	                            Apple's stack never sends
 //
-// The hash 8daaf6152771 is Chrome's AND Firefox's over TCP (the 2026-12-05
-// tshark read, master plan N6; the extension part c tells them apart), so
-// the reading says "not Apple's stack", never which browser it was. The key
-// does not contain "ja4=" so a grep for the JA4 value never reads it.
+// The hash 8daaf6152771 is sent over TCP by Chrome, by Firefox and by
+// AdGuard's HTTPS filtering (master plan N6: the 2026-12-05 tshark read and
+// the AdGuard-filtered phone, t13d1514h2_8daaf6152771_bc9a4605e104; only the
+// extension part c tells them apart), so the reading says "not Apple's
+// stack", never which client it was. The key does not contain "ja4=" so a
+// grep for the JA4 value never reads it.
 //
 // Why this pair only: the 2026-12-06 fleet read (8 nodes, 24 h, progress
 // journal) found a Safari UA on 8daaf6152771 on 1 968 farm lines and on no
@@ -39,19 +41,22 @@ import "strings"
 //
 // Scored by nothing (CLAUDE.md §6: a corpus-only reading). People who can
 // carry this pair, which the read must count before anything uses it: a
-// person behind a TLS-inspecting filter (the filter re-originates the
-// handshake), a site owner testing a mobile layout in Chrome's or Firefox's
-// device emulation with an iPhone preset (a Safari UA over the desktop
-// browser's TLS), and a Blink-based Chrome on iOS where the EU DMA allows it
-// (CriOS over Chrome's own stack; uaplausible's iOS note).
+// Safari user behind a TLS-inspecting filter (AdGuard for Mac re-originates
+// the handshake with this very list), a site owner testing a mobile layout
+// in Chrome's or Firefox's device emulation or a UA-switcher extension with
+// an iPhone preset (a Safari UA over the desktop browser's TLS), and a
+// Blink-based Chrome on iOS where the EU DMA allows it (CriOS over Chrome's
+// own stack; uaplausible's iOS note). Before any use beyond the corpus the
+// reading needs part c, to tell a known interceptor from a farm (N6: a
+// known interceptor never counts as a contradiction).
 var uaStackCipherEngine = map[string]string{
-	"8daaf6152771": "chrome_firefox",
+	"8daaf6152771": "not_apple",
 }
 
 // uaStackPairs are the "<ua stack>/<tls stack>" pairs a fleet read pinned
 // (on farms, on no person). Nothing else is written.
 var uaStackPairs = map[string]bool{
-	"safari/chrome_firefox": true,
+	"safari/not_apple": true,
 }
 
 // uaStackUAEngine maps uaplausible's family to the stack a real browser of

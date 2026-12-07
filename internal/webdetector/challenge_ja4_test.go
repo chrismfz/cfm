@@ -81,14 +81,14 @@ func TestJA4OnRejectAndConfirmLines(t *testing.T) {
 }
 
 // ua_stack= is written only for a pair the corpus pinned (a Safari-engine UA
-// over 8daaf6152771, the TCP cipher list Chrome and Firefox share); an unknown hash, an unread family or a
+// over 8daaf6152771, a TCP cipher list Apple never sends); an unknown hash, an unread family or a
 // malformed JA4 writes nothing.
 func TestUAStackContradiction(t *testing.T) {
 	const chromeFF = "t13d1517h2_8daaf6152771_cb7bf5808d99"
 	const safari = "t13d2014h2_a09f3c656075_14788d8d241b"
 	cases := []struct{ family, ja4, want string }{
-		{"Safari", chromeFF, "safari/chrome_firefox"},
-		{"CriOS", chromeFF, "safari/chrome_firefox"},
+		{"Safari", chromeFF, "safari/not_apple"},
+		{"CriOS", chromeFF, "safari/not_apple"},
 		{"Safari", safari, ""},
 		{"CriOS", safari, ""},
 		{"Safari", "t13d1517h2_000000000000_cb7bf5808d99", ""}, // unknown hash: never a contradiction
@@ -110,7 +110,7 @@ func TestUAStackContradiction(t *testing.T) {
 func TestUAStackOnEveryJA4Line(t *testing.T) {
 	s := ChallengeSolve{IP: "192.0.2.1", Host: "farm.gr", URI: "/", Ref: "abcdefgh", UAFamily: "Safari",
 		JA4: "t13d1518h2_8daaf6152771_e2d80978ab2e", JA4N: "t13d1517h2_8daaf6152771_cb7bf5808d99", VhAnom: " vh_anom=-"}
-	want := " ja4=t13d1518h2_8daaf6152771_e2d80978ab2e ja4n=t13d1517h2_8daaf6152771_cb7bf5808d99 ua_stack=safari/chrome_firefox vh_anom=-"
+	want := " ja4=t13d1518h2_8daaf6152771_e2d80978ab2e ja4n=t13d1517h2_8daaf6152771_cb7bf5808d99 ua_stack=safari/not_apple vh_anom=-"
 	for name, l := range map[string]string{"solved": s.SolvedLine(), "reject": s.RejectLine(), "confirm": s.ConfirmLine()} {
 		if !strings.HasSuffix(l, want) {
 			t.Errorf("%s line: %s", name, l)
@@ -124,7 +124,7 @@ func TestUAStackOnEveryJA4Line(t *testing.T) {
 	}
 }
 
-// End to end: an iPhone Safari UA posting over a Chrome / Firefox handshake gets
+// End to end: an iPhone Safari UA posting over a non-Apple handshake gets
 // ua_stack= on its line (the family comes from the verify's own uaplausible
 // read), and the same UA over Safari's handshake does not.
 func TestVerify_UAStackReachesTheLine(t *testing.T) {
@@ -137,11 +137,11 @@ func TestVerify_UAStackReachesTheLine(t *testing.T) {
 		payload = `{"v":1,"ptr":0,"tch":0,"key":0}`
 	)
 	for i, c := range []struct{ ja4, want string }{
-		{"t13d1517h2_8daaf6152771_cb7bf5808d99", " ua_stack=safari/chrome_firefox"},
+		{"t13d1517h2_8daaf6152771_cb7bf5808d99", " ua_stack=safari/not_apple"},
 		{"t13d2014h2_a09f3c656075_14788d8d241b", ""},
 	} {
 		ip := "203.0.113." + strconv.Itoa(i+1)
-		if r := postVerifyCookie(t, base, verifyPath, ip, "uaja4.example.gr", ua, payload, "uaja4cookie"+strconv.Itoa(i),
+		if r := postVerifyCookie(t, base, verifyPath, ip, "uastack.example.gr", ua, payload, "uastackcookie"+strconv.Itoa(i),
 			map[string]string{"X-CFM-TLS": tuple + "|" + c.ja4 + "|" + c.ja4}); r.StatusCode >= 400 {
 			t.Fatalf("verify %d: %d", i, r.StatusCode)
 		}

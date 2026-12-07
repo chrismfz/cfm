@@ -2011,7 +2011,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       reference, the first 8 characters of its signature, printed in the
       page's footer (`Ref: <id> · <vhost> · <UTC minute>`, the vhost and
       never the node's name; no visitor IP) so a stuck visitor can quote it.
-      The last key=value field of the solved line but for `ja4=`/`ja4n=`/`ua_stack=`/`vh_anom=`
+      The last key=value field of the solved line (and of the `v2_reject` / `v2_confirm` lines) but for `ja4=`/`ja4n=`/`ua_stack=`/`vh_anom=`
       (before the legacy ` - (AS…)` tail), and of the `v2_reject`, `v2_confirm`, `verify_reject` (the page's
       `X-CFM-Ref` header, else the cookie's own signature), `trap=` and
       `res_orphan=` lines. It labels and never authenticates (a client can
@@ -2033,20 +2033,23 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       `challenge_ua_stack.go`, SHADOW, scored by nothing): written right
       after `ja4=`/`ja4n=`, only when the UA's stack and the JA4 cipher
       hash's (part b) form a pair the corpus pinned; only pinned pairs are
-      written. One pair today, `safari/chrome_firefox`: a Safari or CriOS UA
+      written. One pair today, `safari/not_apple`: a Safari or CriOS UA
       (uaplausible's families: macOS and iOS Safari, Chrome on iOS, which
-      runs Apple's stack) over `8daaf6152771`, the cipher list Chrome and
-      Firefox both send over TCP (so it says "not Apple's stack", never
-      which browser). The 2026-12-06 read found it on 1 968 farm lines and
+      runs Apple's stack) over `8daaf6152771`, a cipher list Apple's stack
+      never sends: Chrome, Firefox and AdGuard's HTTPS filtering all send it
+      over TCP (master plan N6), so it says "not Apple's stack", never which
+      client. The 2026-12-06 read found it on 1 968 farm lines and
       on no person (Safari and CriOS from GR/CY carried Safari's
       `a09f3c656075`); 12-05 → 12-07, 4 617 lines, all on convicted farm
       fingerprints. A Firefox UA on that hash is Firefox's own list, so it
       is not a pair. An unknown hash is never a contradiction. People who
-      can carry the pair, to count before anything uses it: someone behind
-      a TLS-inspecting filter (the caveat above), a site owner testing a
-      mobile layout in Chrome's or Firefox's device emulation with an
+      can carry the pair, to count before anything uses it: a Safari user
+      behind a TLS-inspecting filter (AdGuard for Mac sends this very list;
+      the caveat above), a site owner testing a mobile layout in Chrome's
+      or Firefox's device emulation or a UA-switcher extension with an
       iPhone preset, and a Blink-based Chrome on iOS where the EU DMA
-      allows it.
+      allows it. Any use beyond the corpus needs part c too, to tell a
+      known interceptor from a farm.
     - `vh_anom=<tells|->` (2026-12-05, `abuse_shadow_anomaly.go`
       `VhAnomSuffix`, log only): the anomaly badge's reading of the vhost at
       verify, on the solved (after `ja4` / `ja4n` / `ua_stack`, before the legacy geo
