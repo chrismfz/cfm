@@ -371,6 +371,53 @@ recorded here, not fixed, so a later session does not trip on them.
 
 ## 6. Entries
 
+### 2026-12-07 night — JA4 part c: interceptors and the `ua_stack` pair (8 nodes, 2026-12-05 19:35 → 12-07 ~23:00 EET)
+
+The read asked whether `ua_stack=safari/not_apple` (#1957) needs JA4 part c
+(the extension hash) to tell a TLS interceptor from a farm before it can be
+used (master plan N6). 119 257 solve / reject / ask lines carried a JA4.
+Groups as in the daily reads: people = GR/CY with input; farm = the
+convicted fps.
+
+- **The `ua_stack` pair is the farm's own Chromium stack, not an
+  interceptor.** All 4 710 Safari / CriOS lines on `8daaf6152771` are farm
+  lines, and their part c is Chromium's own: `d8a2da3f94cd` (4 636),
+  `806a8c22fdea` (56), `cb7bf5808d99`, `dcad5a053991`, `b6f405a00624` (the
+  same values the farm's Chrome-UA lines carry). The AdGuard values measured
+  on the operator's phone (`bc9a4605e104`, resumed `0ece2fe8a3fb`) appear on
+  no line.
+- **Every interceptor seen on people uses its OWN cipher list (part b), so
+  none can write `ua_stack`** (which needs `8daaf6152771`):
+  - `1711a4c0508c`: Chrome, Firefox and Edge UAs on Windows (OTEnet,
+    Vodafone), 73 people lines. A Windows antivirus's HTTPS scanning.
+  - `2ec1d3ef0f25`: HTTP/1.1 under Firefox, Chrome and Safari UAs, all on
+    "Information Society S.A." (the Greek public-sector network's proxy),
+    22 people.
+  - `bd9791dd9fd6`, `5b57614c22b0`, `46e7e9700bed`, `86a278354501`,
+    `897d6c388d83`, `0968ec391e9e` (Cisco OpenDNS / Umbrella): a few
+    people each.
+
+  These are the "known interceptor" lists N6 asks the corpus to name.
+- **Part c alone does not separate people from the farm for Chrome**: the
+  farm's main Chrome values are people's too (`cb7bf5808d99`: farm 87 412,
+  people 25; `806a8c22fdea`: 11 564 / 11; `d8a2da3f94cd`: 13 598 / 3).
+- **A second, small pair: a Firefox UA on a Chromium part c**
+  (`d8a2da3f94cd` / `cb7bf5808d99`): 30 lines, all farm fps (7 passed, 11
+  rejected, 12 asked), no person. Firefox's people carry Firefox's own
+  values (`3cbfd9057e0d` 88, `e6dcd7ae0a9e`, `a54fffd0eb61`, …). Too small
+  to pin yet; the 12-11 decision read counts it again.
+- **A Chrome UA over a non-browser cipher list is the crawlers'
+  renderers**, not a farm: Baidu (`9dc949149365`, 1 146 rejects), Google
+  (`e8a523a41297` 224 rejects, `61a7ad8aa9b6` 67 asks), Meta
+  (`e8f1e7e78f70`, 32 solves), cloud hosts (`f57a46bbacb6`, 42). Not a
+  farm reading.
+- **Decisions proposed for 12-11:**
+  - `ua_stack` needs no part-c guard to stay a shadow: no interceptor
+    shares its cipher list. Before it is used anywhere, add the AdGuard
+    part c values as a cheap guard (they are corpus, measured on a phone).
+  - A `firefox/chromium` part-c pair: only if the 12-11 read keeps it
+    farm-only at a useful size.
+
 ### 2026-12-07 — weekly read: unsolved hold, arm ledger, Signals L / P / S3 / C, v2 health, distributed tell (8 nodes, 2026-11-30 19:30 → 12-07 19:30 EET)
 
 Read only, rotated logs on the 8 nodes, plus MCP `traffic_mix`. People = GR/CY with real input; farm = `c28caa00` / `9e4a75d5` / `95070673`.
