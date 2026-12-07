@@ -29,12 +29,21 @@ import (
 // consecutive hours neither overlap nor leave gaps. The ring keeps an hour's
 // first bucket in full detail one bucket past the hour (bucketLocked), so a
 // run within distributedLate of the boundary reads all of it; a run later
-// than that (the first after a daemon start, a stalled tick) marks the hour
-// done without writing, as part of its detail is gone: at most one line per
-// (until, ua), except a restart inside those minutes, which repeats the
-// hour (keep the first). A fresh install's first hour covers only the
-// minutes the node saw.
+// than that (the first after a daemon start, a stalled tick) does not write
+// the hour's populations, as part of its detail is gone. Every hour a run
+// reaches ends with one signal=distributed_hour line, so a read tells a
+// quiet hour from an unread one:
 //
+//	[abuse-shadow] signal=distributed_hour until=… flagged=N written=M skipped=-|late
+//
+// flagged counts the populations the tell flagged, written the lines (at
+// most distributedMaxLines); skipped=late an hour read too late (flagged and
+// written are then "-"). An hour with no distributed_hour line was not read
+// (ABUSE_SHADOW off, the daemon down). A restart inside the first
+// distributedLate minutes repeats the hour (keep the first); a clock that was
+// more than 2 h ahead and came back can repeat hours too. A fresh install's
+// first hour covers only the minutes the node saw.
+
 // Fields (every value space-free: an abuse_shadow reader splits on spaces):
 //
 //	until                  the window's end, UTC (RFC 3339); it starts an hour earlier
@@ -89,8 +98,11 @@ func (e *Engine) emitAbuseShadowDistributed(now time.Time) {
 	}
 	distributedLastHour = until
 	distributedMu.Unlock()
+	head := "[abuse-shadow] signal=distributed_hour until=" + until.UTC().Format(time.RFC3339)
 	if now.Sub(until) >= distributedLate {
-		return // too late: the hour's first bucket has lost its detail
+		// Too late: the hour's first bucket has lost its detail.
+		distributedLog(head + " flagged=- written=- skipped=late")
+		return
 	}
 
 	m := trafficMix.SnapshotUntil(until, time.Hour, "", false, 0, distributedClientLimit, TrafficMixSortOrigin)
@@ -106,12 +118,14 @@ func (e *Engine) emitAbuseShadowDistributed(now time.Time) {
 		}
 		return rows[i].Client < rows[j].Client
 	})
+	flagged := len(rows)
 	if len(rows) > distributedMaxLines {
 		rows = rows[:distributedMaxLines]
 	}
 	for _, c := range rows {
 		distributedLog(distributedLine(until, c))
 	}
+	distributedLog(head + " flagged=" + strconv.Itoa(flagged) + " written=" + strconv.Itoa(len(rows)) + " skipped=-")
 }
 
 func distributedLine(until time.Time, c TrafficMixClient) string {

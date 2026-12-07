@@ -2059,8 +2059,12 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       cannot take a farm out of the tell), `ips est_ips req req_per_ip
       evidence nets origin_s`, `hosts` (host:requests). The tell itself is
       computed only on the live hour (MCP `traffic_mix`); this line is what a
-      week's read reads. The first run after a daemon start writes the last
-      closed hour again: dedupe on (`until`, `ua`).
+      week's read reads. Each hour read ends with
+      `signal=distributed_hour until= flagged= written= skipped=-|late`: a run
+      more than 5 minutes after the boundary (the first after a daemon
+      start) writes `skipped=late` and no population, and an hour with no
+      `distributed_hour` line was not read at all. A restart in the first 5
+      minutes can repeat an hour (keep the first).
     - `signal=vhost_profile` (2026-12-04, `abuse_shadow_vhost_profile.go`,
       `cfm.abuse_shadow.log`, SHADOW, under `ABUSE_SHADOW`): every 10
       minutes, one line per vhost whose long-window row counts 50+

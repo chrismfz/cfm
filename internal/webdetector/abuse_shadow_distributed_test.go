@@ -17,7 +17,7 @@ func TestAbuseShadowDistributed_LineThrottleGate(t *testing.T) {
 	t.Cleanup(func() { trafficMix = prev; resetDistributedForTest() })
 	resetDistributedForTest()
 
-	until := time.Now().Truncate(time.Hour)
+	until := time.Now().Truncate(time.Hour).Add(-time.Hour) // a past boundary: every record below is in the past
 	start := until.Add(-55 * time.Minute)
 	for i := 0; i < 120; i++ { // the scraper: 120 addresses, two pages each, nothing else
 		ip := fmt.Sprintf("10.%d.%d.1", i/100, i%100)
@@ -52,8 +52,8 @@ func TestAbuseShadowDistributed_LineThrottleGate(t *testing.T) {
 
 	e := &Engine{cfg: Config{AbuseShadow: true}}
 	e.emitAbuseShadowDistributed(now)
-	if len(lines) != 1 {
-		t.Fatalf("lines = %q, want the scraper only", lines)
+	if len(lines) != 2 || !strings.HasSuffix(lines[1], " until="+until.UTC().Format(time.RFC3339)+" flagged=1 written=1 skipped=-") {
+		t.Fatalf("lines = %q, want the scraper and the hour's summary", lines)
 	}
 	l := lines[0]
 	for _, want := range []string{
@@ -70,12 +70,12 @@ func TestAbuseShadowDistributed_LineThrottleGate(t *testing.T) {
 	}
 
 	e.emitAbuseShadowDistributed(now.Add(40 * time.Minute)) // the same closed hour
-	if len(lines) != 1 {
+	if len(lines) != 2 {
 		t.Fatalf("the same hour was written again: %q", lines)
 	}
 	e.emitAbuseShadowDistributed(now.Add(time.Hour)) // the next hour: the scraper is not in it
-	if len(lines) != 1 {
-		t.Fatalf("the next hour carried the scraper: %q", lines)
+	if len(lines) != 3 || !strings.Contains(lines[2], "signal=distributed_hour ") || !strings.HasSuffix(lines[2], " flagged=0 written=0 skipped=-") {
+		t.Fatalf("the next hour: %q, want only its summary", lines)
 	}
 }
 
@@ -88,7 +88,7 @@ func TestAbuseShadowDistributed_FirstBucketAndLateRun(t *testing.T) {
 	t.Cleanup(func() { trafficMix = prev; resetDistributedForTest() })
 	resetDistributedForTest()
 
-	until := time.Now().Truncate(time.Hour)
+	until := time.Now().Truncate(time.Hour).Add(-time.Hour) // a past boundary: every record below is in the past
 	start := until.Add(-time.Hour)
 	for i := 0; i < 150; i++ { // a cron-at-:00 scraper: 150 addresses in the first 4 minutes (a bucket keeps 64: est_ips reads the pool)
 		ip := fmt.Sprintf("10.9.%d.%d", i/200, i%200+1)
@@ -104,16 +104,53 @@ func TestAbuseShadowDistributed_FirstBucketAndLateRun(t *testing.T) {
 	t.Cleanup(func() { distributedLog = orig })
 
 	e := &Engine{cfg: Config{AbuseShadow: true}}
-	e.emitAbuseShadowDistributed(until.Add(6 * time.Minute)) // late: nothing, and the hour is done
+	e.emitAbuseShadowDistributed(until.Add(6 * time.Minute)) // late: only the summary, and the hour is done
 	e.emitAbuseShadowDistributed(until.Add(20 * time.Second))
-	if len(lines) != 0 {
-		t.Fatalf("a late run wrote %q", lines)
+	if len(lines) != 1 || !strings.HasSuffix(lines[0], " flagged=- written=- skipped=late") {
+		t.Fatalf("a late run wrote %q, want its skipped=late summary only", lines)
 	}
 
+	lines = nil
 	resetDistributedForTest()
 	e.emitAbuseShadowDistributed(until.Add(20 * time.Second))
-	if len(lines) != 1 || !strings.Contains(lines[0], " ips=64 est_ips=150 req=300 ") || !strings.Contains(lines[0], " hosts=shop.gr:300") {
+	if len(lines) != 2 || !strings.Contains(lines[0], " ips=64 est_ips=150 req=300 ") || !strings.Contains(lines[0], " hosts=shop.gr:300") {
 		t.Fatalf("lines = %q, want the first-minutes scraper whole", lines)
+	}
+
+	// The second bucket after the hour compacts its first: the detail is kept
+	// one bucket past the hour, not more.
+	first := until.Add(-time.Hour).Unix() / tmBucketSec
+	tmFeed(trafficMix, tmOrigin("198.51.100.2", "other.gr", "GET", "/", tmWin158, 200, 0.1), until.Add(tmBucketSec*time.Second+time.Second))
+	trafficMix.mu.Lock()
+	b := trafficMix.buckets[first%tmBuckets]
+	trafficMix.mu.Unlock()
+	if b.id != first || !b.compact {
+		t.Fatalf("the hour's first bucket after the second next one opened: id %d (want %d) compact %v", b.id, first, b.compact)
+	}
+}
+
+// A clock that was more than 2 h ahead and came back starts writing again;
+// a smaller step back skips the hours it already wrote.
+func TestAbuseShadowDistributed_ClockBack(t *testing.T) {
+	prev := trafficMix
+	trafficMix = newTrafficMixStore()
+	t.Cleanup(func() { trafficMix = prev; resetDistributedForTest() })
+	resetDistributedForTest()
+	var lines []string
+	orig := distributedLog
+	distributedLog = func(l string) { lines = append(lines, l) }
+	t.Cleanup(func() { distributedLog = orig })
+
+	e := &Engine{cfg: Config{AbuseShadow: true}}
+	h := time.Now().Truncate(time.Hour)
+	e.emitAbuseShadowDistributed(h.Add(time.Minute))
+	e.emitAbuseShadowDistributed(h.Add(-time.Hour + time.Minute)) // an hour back: already past it
+	if len(lines) != 1 {
+		t.Fatalf("a step back of an hour wrote again: %q", lines)
+	}
+	e.emitAbuseShadowDistributed(h.Add(-3*time.Hour + time.Minute)) // three hours back: the mark resets
+	if len(lines) != 2 {
+		t.Fatalf("a clock 3 h back stayed silent: %q", lines)
 	}
 }
 
