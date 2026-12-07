@@ -26,9 +26,14 @@ import (
 // read.
 //
 // The window is the closed clock hour [until-1h, until) (SnapshotUntil), so
-// consecutive hours neither overlap nor leave gaps. The first run after a
-// daemon start writes the last closed hour at once, which the previous
-// process may already have written: a reader dedupes on (until, ua).
+// consecutive hours neither overlap nor leave gaps. The ring keeps an hour's
+// first bucket in full detail one bucket past the hour (bucketLocked), so a
+// run within distributedLate of the boundary reads all of it; a run later
+// than that (the first after a daemon start, a stalled tick) marks the hour
+// done without writing, as part of its detail is gone: at most one line per
+// (until, ua), except a restart inside those minutes, which repeats the
+// hour (keep the first). A fresh install's first hour covers only the
+// minutes the node saw.
 //
 // Fields (every value space-free: an abuse_shadow reader splits on spaces):
 //
@@ -45,6 +50,9 @@ import (
 //
 // Log only; gated on ABUSE_SHADOW like the other shadow signals.
 const (
+	// distributedLate: a window read later than this after its end is not
+	// written (one bucket: the next one compacts the hour's first).
+	distributedLate     = tmBucketSec * time.Second
 	distributedMaxLines = 20
 	// distributedClientLimit is the snapshot's client limit: the tell is
 	// computed on every client before the list is cut, but only the kept
@@ -72,12 +80,18 @@ func (e *Engine) emitAbuseShadowDistributed(now time.Time) {
 	}
 	until := now.Truncate(time.Hour)
 	distributedMu.Lock()
+	if distributedLastHour.Sub(until) > 2*time.Hour {
+		distributedLastHour = time.Time{} // the clock was ahead and came back
+	}
 	if !until.After(distributedLastHour) {
 		distributedMu.Unlock()
 		return
 	}
 	distributedLastHour = until
 	distributedMu.Unlock()
+	if now.Sub(until) >= distributedLate {
+		return // too late: the hour's first bucket has lost its detail
+	}
 
 	m := trafficMix.SnapshotUntil(until, time.Hour, "", false, 0, distributedClientLimit, TrafficMixSortOrigin)
 	var rows []TrafficMixClient

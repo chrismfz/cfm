@@ -41,7 +41,10 @@ func TestAbuseShadowDistributed_LineThrottleGate(t *testing.T) {
 	distributedLog = func(l string) { lines = append(lines, l) }
 	t.Cleanup(func() { distributedLog = orig })
 
-	now := until.Add(10 * time.Minute)
+	// The next bucket opens before the tick: it must not compact the hour's
+	// first bucket away.
+	tmFeed(trafficMix, tmOrigin("198.51.100.1", "other.gr", "GET", "/", tmWin158, 200, 0.1), until.Add(time.Second))
+	now := until.Add(30 * time.Second)
 	(&Engine{cfg: Config{AbuseShadow: false}}).emitAbuseShadowDistributed(now)
 	if len(lines) != 0 {
 		t.Fatalf("ABUSE_SHADOW off wrote %q", lines)
@@ -73,6 +76,44 @@ func TestAbuseShadowDistributed_LineThrottleGate(t *testing.T) {
 	e.emitAbuseShadowDistributed(now.Add(time.Hour)) // the next hour: the scraper is not in it
 	if len(lines) != 1 {
 		t.Fatalf("the next hour carried the scraper: %q", lines)
+	}
+}
+
+// A scraper that runs in the hour's first minutes is read in full after the
+// next bucket opened; a run later than one bucket after the boundary (the
+// first after a start) writes nothing for that hour, and never later either.
+func TestAbuseShadowDistributed_FirstBucketAndLateRun(t *testing.T) {
+	prev := trafficMix
+	trafficMix = newTrafficMixStore()
+	t.Cleanup(func() { trafficMix = prev; resetDistributedForTest() })
+	resetDistributedForTest()
+
+	until := time.Now().Truncate(time.Hour)
+	start := until.Add(-time.Hour)
+	for i := 0; i < 150; i++ { // a cron-at-:00 scraper: 150 addresses in the first 4 minutes (a bucket keeps 64: est_ips reads the pool)
+		ip := fmt.Sprintf("10.9.%d.%d", i/200, i%200+1)
+		at := start.Add(time.Duration(i) * time.Second)
+		tmFeed(trafficMix, tmOrigin(ip, "shop.gr", "GET", fmt.Sprintf("/c/%d", i), tmMacChrome136, 200, 1), at)
+		tmFeed(trafficMix, tmOrigin(ip, "shop.gr", "GET", fmt.Sprintf("/d/%d", i), tmMacChrome136, 200, 1), at.Add(90*time.Second))
+	}
+	tmFeed(trafficMix, tmOrigin("198.51.100.1", "other.gr", "GET", "/", tmWin158, 200, 0.1), until.Add(time.Second))
+
+	var lines []string
+	orig := distributedLog
+	distributedLog = func(l string) { lines = append(lines, l) }
+	t.Cleanup(func() { distributedLog = orig })
+
+	e := &Engine{cfg: Config{AbuseShadow: true}}
+	e.emitAbuseShadowDistributed(until.Add(6 * time.Minute)) // late: nothing, and the hour is done
+	e.emitAbuseShadowDistributed(until.Add(20 * time.Second))
+	if len(lines) != 0 {
+		t.Fatalf("a late run wrote %q", lines)
+	}
+
+	resetDistributedForTest()
+	e.emitAbuseShadowDistributed(until.Add(20 * time.Second))
+	if len(lines) != 1 || !strings.Contains(lines[0], " ips=64 est_ips=150 req=300 ") || !strings.Contains(lines[0], " hosts=shop.gr:300") {
+		t.Fatalf("lines = %q, want the first-minutes scraper whole", lines)
 	}
 }
 

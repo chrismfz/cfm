@@ -726,7 +726,11 @@ func (s *trafficMixStore) bucketLocked(id int64) *tmBucket {
 		*b = tmBucket{id: id, hosts: make(map[string]*[tmClasses]tmSmall)}
 		for i := range s.buckets {
 			old := &s.buckets[i]
-			if old.id == 0 || old.id > id-tmIPBuckets || old.compact {
+			// tmIPBuckets+1: the bucket that just closed an hour keeps its
+			// detail one bucket longer, so the closed-hour read right after a
+			// boundary (signal=distributed, ?until=) still has the hour's
+			// first bucket: a new bucket opens on the first request after it.
+			if old.id == 0 || old.id > id-tmIPBuckets-1 || old.compact {
 				continue
 			}
 			compactBucket(old)
