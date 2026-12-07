@@ -3173,15 +3173,15 @@ func challengeHTML() string {
     // from a page someone can see (2026-10-22, E4 read 3). A challenge that
     // loaded in a minimized window most likely read 0x0 (outer_zero), and it
     // was rejected on every auto-retry until the page gave up, so a person
-    // who came back to it found a dead end. A hidden page sends hid:1 (log
-    // only, scored by nothing) and no size: an absent size is never a tell.
+    // who came back to it found a dead end. A hidden page sends no size: an
+    // absent size is never a tell.
     // It posts at once, as before, so a background tab still finishes on its
     // own and no token runs out while it waits.
     try {
       if (document.visibilityState === 'hidden') {
-        HS.hid = 1; delete HS.ow; delete HS.oh;
+        delete HS.ow; delete HS.oh;
       } else if (typeof window.outerWidth === 'number' && typeof window.outerHeight === 'number') {
-        HS.ow = window.outerWidth; HS.oh = window.outerHeight; delete HS.hid;
+        HS.ow = window.outerWidth; HS.oh = window.outerHeight;
       }
     } catch (e) {}
     try {

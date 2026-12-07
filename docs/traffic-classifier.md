@@ -1320,7 +1320,7 @@ not measured, and 0 of ~650 still allows up to ~0.5 % (rule of three), on
 hosts where the exposure has no TTL. The residual it carries:
 the pointer-less Windows Chrome/109 class E4 read 3 found walled (hs 130,
 `outer_zero` on every retry) would be walled on a listed host for good, not
-for an automatic challenge's lifetime. The hidden-page fix (`hid`, #1615,
+for an automatic challenge's lifetime. The hidden-page fix (#1615,
 in the same release) is expected to clear it, since a minimized window no longer
 reports a 0x0 size; if the next read still finds it, that is the α question.
 Counting this arm's rejects: `autoSourceOrder` puts `vhost_config` last, so a
@@ -1448,7 +1448,9 @@ minimized or background windows now sends `hid:1` and escapes `outer_zero`
 hidden only withholds the size, which it can already do (D5b). `hid` is
 scored by nothing; the next read counts it on the walled class's
 fingerprint population AND on the convicted farm fingerprints, and compares
-their `outer_zero` reject counts with read 3.
+their `outer_zero` reject counts with read 3. (`hid` itself was retired on
+2026-12-07: people sent it twice as often as the farms, 4.9 % against
+2.4 %, and it fed nothing. A hidden page still sends no size.)
 
 **Who the deterministic-FP residual is (first read, 2026-09-29, before the
 release).** In a week of `would_v2` lines the likely-human would-rejects under
@@ -1523,8 +1525,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
   rejects it would clear. Finally `sig=` carries the report AS REPORTED —
   `ptr`/`tch`/`key` (event counts), `mv` (accumulated pointer movement, px),
   `hc`, `dm`, `dpr`, then (since 2026-09-29) the trajectory readings
-  `ut`/`co`/`st`/`dj`/`mj`/`pd`, then (since 2026-10-22) `hid` (1 = the page
-  was hidden at POST time and sent no window size), then (since 2026-11-10)
+  `ut`/`co`/`st`/`dj`/`mj`/`pd`, then (since 2026-11-10)
   `rf`, the software-renderer family (`swiftshader`, `angle-swiftshader`,
   `llvmpipe`, `softpipe`, `swrast`, `mesa-offscreen`; present only when
   `sw_renderer` fired, a short enum and never the raw renderer string, a
@@ -1534,9 +1535,14 @@ burn-in and FP triage with no new plumbing and no logrotate change:
   omitting any signal the browser did not report. (`raf`, the average
   requestAnimationFrame delta, rode between `dpr` and `ut` until it was
   retired on 2026-12-04: people and farms overlapped in a 6-node fleet
-  read, so the page no longer sends it; an older page's `raf` is ignored.)
+  read, so the page no longer sends it; an older page's `raf` is ignored.
+  `hid`, 1 when the page was hidden at POST time, rode between the
+  trajectory readings and `rf` from 2026-10-22 until it was retired on
+  2026-12-07: people sent it twice as often as the farms and it fed
+  nothing. A hidden page still sends no window size; an older page's `hid`
+  is ignored.)
   `dm`/`dpr`, the
-  trajectory readings, `hid` and `rf` are scored by nothing; `hc` feeds
+  trajectory readings and `rf` are scored by nothing; `hc` feeds
   `mobile_hw_lie`/`mac_hw_lie` ("Rung-1 hardware tells" above);
   `ptr`/`tch`/`key` are also the `no_input` amplifier's inputs, and
   `ptr`+`mv` decide the real-input rescue (which only ever clears), so logging
@@ -1806,7 +1812,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       with input), `hs_mid` (humanity score from 1 to below the fail
       score; since 2026-12-03 evening not on a phone or tablet UA whose only
       tells are `outer_zero` and/or `no_input`: a visible page reporting a
-      0x0 window, an in-app browser there; a hidden page sends `hid:1`
+      0x0 window, an in-app browser there; a hidden page sends no size
       instead), `res_away` (since 2026-12-01 night: `res_pg=` has an `x`, see
       below), `res_join` (since 2026-12-03: a `signal=ref_join` completed at
       the verify, the page's resources fetched before it from another

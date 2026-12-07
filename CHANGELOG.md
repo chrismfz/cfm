@@ -80,6 +80,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   new updater started on the same directory. The lifecycle now waits for
   the old updater to exit before it starts the next one or returns.
 
+### Removed
+- **The challenge page no longer sends `hid` (`sig=` `hid:1`, "the page was
+  hidden when it posted").** It was a log-only reading, and the 2026-12-06
+  fleet read found people sending it twice as often as the convicted farms
+  (4.9 % against 2.4 %; over 11 days 1.75 % against 0.7 %); nothing scored
+  it. The fix it came with stays: a page hidden at POST time still sends no
+  window size, so a minimized window never reads as a 0x0 `outer_zero`. A
+  `hid` from a page loaded before the upgrade is ignored.
+
 ## 2026.12.07
 
 ### Security

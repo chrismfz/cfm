@@ -84,7 +84,7 @@ func TestTrajectoryReadingsDecideNothing(t *testing.T) {
 func TestHumanityPayloadWorstCaseFitsTheCap(t *testing.T) {
 	num := "-0.0000012345678901234567"
 	keys := []string{"v", "mv", "ptr", "tch", "key", "mtp", "hc", "dm", "ow", "oh", "dpr",
-		"ut", "co", "st", "dj", "mj", "pd", "hid", "uab", "sw", "sh", "saw", "sah", "fnt", "pxv", "pxs", "rsp", "rsw", "vc", "vl"}
+		"ut", "co", "st", "dj", "mj", "pd", "uab", "sw", "sh", "saw", "sah", "fnt", "pxv", "pxs", "rsp", "rsw", "vc", "vl"}
 	var b strings.Builder
 	b.WriteString(`{"wd":false,"glr":"` + strings.Repeat("€", 128) + `"`)
 	// The consistency readings' strings, at the page's slice bounds.
@@ -156,9 +156,9 @@ func TestChallengePageTrajectoryCollector(t *testing.T) {
 			t.Fatalf("ow/oh: %v", m)
 		}
 	})
-	t.Run("a hidden page posts hid:1 and no window size", func(t *testing.T) {
+	t.Run("a hidden page posts no window size and no hid", func(t *testing.T) {
 		m := run(t, "document.visibilityState = 'hidden';")
-		if m["hid"] != float64(1) || hasAny(m, "ow", "oh") {
+		if hasAny(m, "hid", "ow", "oh") {
 			t.Fatalf("hidden page: %v", m)
 		}
 		for _, vs := range []string{"undefined", "'visible'", "'prerender'"} {
