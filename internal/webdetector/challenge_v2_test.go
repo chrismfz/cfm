@@ -466,8 +466,9 @@ func TestMarkStoreFullWarnsOncePerEpisode(t *testing.T) {
 
 // E4 read 3's walled class, Windows Chrome/109 with a software renderer and no
 // input, scored 130 on a 0x0 outer window (most likely a minimized one). Its
-// page now posts hid:1 and no size when hidden: the same machine scores 90,
-// under the fail score, and hid is logged only. hid accepts 1 alone.
+// page posts no size when hidden: the same machine scores 90, under the fail
+// score. The hid reading that went with it is retired (2026-12-07): a "hid"
+// key from an older page changes nothing and is not logged.
 func TestHumanityHiddenPageSendsNoSize(t *testing.T) {
 	const chrome109 = "Mozilla/5.0 (Windows NT 6.1; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/109.0.0.0 Safari/537.36"
 	body := `{"v":1,"wd":false,"glr":"ANGLE (Google, Vulkan 1.1.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",` +
@@ -476,25 +477,19 @@ func TestHumanityHiddenPageSendsNoSize(t *testing.T) {
 	if hs, _ := scoreHumanity(sig, chrome109); hs != tellSWRenderer+tellOuterZero+ampNoInput {
 		t.Fatalf("visible 0x0: hs=%d", hs)
 	}
-	sig = parseHumanityBody([]byte(fmt.Sprintf(body, `,"hid":1`)))
-	hs, tells := scoreHumanity(sig, chrome109)
-	if hs != tellSWRenderer+ampNoInput || strings.Contains(strings.Join(tells, ","), "outer_zero") {
-		t.Fatalf("hidden: hs=%d tells=%v", hs, tells)
+	for _, extra := range []string{``, `,"hid":1`} {
+		sig = parseHumanityBody([]byte(fmt.Sprintf(body, extra)))
+		hs, tells := scoreHumanity(sig, chrome109)
+		if hs != tellSWRenderer+ampNoInput || strings.Contains(strings.Join(tells, ","), "outer_zero") {
+			t.Fatalf("hidden (%q): hs=%d tells=%v", extra, hs, tells)
+		}
+		if got := (ChallengeSolve{sig: sig.sigFields()}).SignalSuffix(); strings.Contains(got, "hid") || !strings.HasSuffix(got, ",rf:angle-swiftshader") {
+			t.Fatalf("hidden (%q): %q, want no hid and rf last", extra, got)
+		}
 	}
-	// hid is followed by rf (the software-renderer family) since 2026-11-10.
-	if got := (ChallengeSolve{sig: sig.sigFields()}).SignalSuffix(); !strings.HasSuffix(got, ",hid:1,rf:angle-swiftshader") {
-		t.Fatalf("hid not retained: %q", got)
-	}
-	// A forged hid gains nothing server-side: with a reported 0x0 the score
-	// and the rescue answer are unchanged.
+	// A stale hid next to a reported 0x0 changes nothing either.
 	sig = parseHumanityBody([]byte(fmt.Sprintf(body, `,"ow":0,"oh":0,"hid":1`)))
 	if hs, _ := scoreHumanity(sig, chrome109); hs != tellSWRenderer+tellOuterZero+ampNoInput {
 		t.Fatalf("hid with a reported 0x0: hs=%d", hs)
-	}
-	for _, v := range []string{"0", "2", "-1"} {
-		sig = parseHumanityBody([]byte(fmt.Sprintf(body, `,"hid":`+v)))
-		if strings.Contains((ChallengeSolve{sig: sig.sigFields()}).SignalSuffix(), "hid") {
-			t.Fatalf("hid:%s must be dropped", v)
-		}
 	}
 }

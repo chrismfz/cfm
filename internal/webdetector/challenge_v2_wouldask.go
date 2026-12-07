@@ -208,7 +208,7 @@ func resCSSAway(s *ChallengeSolve) bool {
 
 // zeroWindowOnlyTells reports tells that name nothing but outer_zero and
 // no_input: a visible page that reported a 0x0 window (a hidden page sends
-// hid:1 and no window size instead) and no input.
+// no window size instead) and no input.
 func zeroWindowOnlyTells(tells string) bool {
 	if tells == "" {
 		return false

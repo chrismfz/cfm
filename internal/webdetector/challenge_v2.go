@@ -226,12 +226,13 @@ type humanitySignals struct {
 	DJ *float64 `json:"dj"` // inter-event timing jitter: coefficient of variation of the gaps; needs 3 gaps
 	MJ *float64 `json:"mj"` // the largest single-event |movementX|+|movementY|, px
 	PD *float64 `json:"pd"` // ms from the first pointer-move event to the last; needs 2 events
-	// HID (2026-10-22, E4 read 3) is 1 when the page was hidden at POST time
-	// (document.visibilityState); such a page sends no ow/oh, so outer_zero
-	// cannot fire on a minimized window. Retained like the readings above
-	// and scored by NOTHING. A client claiming hidden only withholds its
-	// window size, which it can already do by omitting it: the D5b residual.
-	HID *int `json:"hid"`
+	// hid (2026-10-22 to 2026-12-07) was a corpus reading, 1 when the page
+	// was hidden at POST time. Retired (entry 2026-12-07 and 12-06 of the
+	// progress journal): it ran at twice the farm's rate on people (4.9 %
+	// vs 2.4 %, 11 days 1.75 % vs 0.7 %) and fed nothing. The page still
+	// sends no ow/oh from a hidden page, so outer_zero cannot fire on a
+	// minimized window; a "hid" key from a page served before the change is
+	// ignored (json.Unmarshal drops unknown keys).
 	// The consistency readings' page side (2026-11-28,
 	// challenge_v2_consistency.go), scored by NOTHING: the Intl time zone,
 	// the first navigator.languages tag, the userAgentData Chromium major and
@@ -1237,9 +1238,6 @@ func (s *humanitySignals) sanitize() {
 	dropFloat(&s.DJ)
 	dropFloat(&s.MJ)
 	dropFloat(&s.PD)
-	if s.HID != nil && *s.HID != 1 {
-		s.HID = nil
-	}
 }
 
 // uaClaimsMac reports a desktop Mac UA ("Macintosh"; iPadOS in desktop mode
@@ -1560,7 +1558,6 @@ func (s *humanitySignals) sigFields() []sigField {
 	addFloat("dj", s.DJ, 2)
 	addFloat("mj", s.MJ, 1)
 	addFloat("pd", s.PD, 0)
-	addInt("hid", s.HID)
 	// rf (2026-11-10, E4 read 6): the software-renderer FAMILY, present only
 	// when the sw_renderer detection matched (softwareRendererFamily, the
 	// same call the scorer makes) — absent for a hardware or unreported
@@ -1576,7 +1573,7 @@ func (s *humanitySignals) sigFields() []sigField {
 // — the Rung-1 report as REPORTED, before any scoring. Empty when nothing was
 // retained, so a no-payload solve adds no field.
 //
-// Precisely: dm/dpr, the trajectory readings (ut/co/st/dj/mj/pd), hid and
+// Precisely: dm/dpr, the trajectory readings (ut/co/st/dj/mj/pd) and
 // rf (the software-renderer family, an enum) are scored by NOTHING — they are corpus only,
 // logged so a future tell can be written from measured distributions instead
 // of from memory. hc feeds mobile_hw_lie / mac_hw_lie (written exactly that

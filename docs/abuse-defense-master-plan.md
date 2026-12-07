@@ -856,6 +856,12 @@ already opened.
             policy would land on those humans too (`challenge`) or block
             them (`deny`). Next: candidate 3. qualityweb's `ABUSE_SHADOW`
             set to 1 like the other web nodes.
+          - **`hid` retired (operator, 2026-12-07).** The 12-06 fleet read
+            found people sending it twice as often as the farms (4.9 %
+            against 2.4 %; over 11 days 1.75 % against 0.7 %), and it fed
+            no member. The page no longer sends it; the fix it came with
+            stays (a hidden page sends no window size, so `outer_zero`
+            never fires on a minimized window).
           - **Read 6 decision (operator, 2026-11-10): `linux_sw` +20 in the
             device-claim group.** `c28caa00` dropped its device-claim lies
             and passed at exactly `sw_renderer,no_input` = 90 with an X11
