@@ -10,6 +10,7 @@ import (
 	"cfm/internal/edgeban"
 	"cfm/internal/enrich"
 	"cfm/internal/firewall"
+	"cfm/internal/firewall/frag6guard"
 	"cfm/internal/firewall/nft"
 	"cfm/internal/firewall/nftlib"
 	"cfm/internal/logging"
@@ -1369,6 +1370,14 @@ func runDaemon(args []string) {
 	// Outbound Abuse Sentinel lifecycle (phase 1: observe + warn)
 	outboundLc := outbound.NewLifecycle()
 
+	// CVE-2026-139281 guard (internal/firewall/frag6guard): IPv6 fragments
+	// behind extension headers are dropped before conntrack reassembly, in
+	// its own table (inet cfm_frag6_guard), the same for both engines. Each
+	// config load sets FRAG6_GUARD; Run installs, repairs or removes it then
+	// and re-reads it every minute over netlink.
+	frag6 := frag6guard.NewManager(frag6guard.LiveOps(), logging.Logf)
+	go frag6.Run(ctx, frag6guard.CheckInterval)
+
 	// cfm-lsm daemon-side adoption lifecycle. Reads /etc/cfm/lsm.conf
 	// and the operator's pre-pinned BPF state at /sys/fs/bpf/cfm/
 	// (created by `cfm lsm enable`) and drains events into the
@@ -1603,6 +1612,7 @@ func runDaemon(args []string) {
 			logging.Logf("[outbound] observe chain applied (group=%d)", cfg.Outbound.NFLOGGroup)
 		}
 		outboundLc.ApplyConfig(ctx, &cfg.Outbound)
+		frag6.SetEnabled(cfg.Hardening.Frag6Guard)
 
 		// cfm-lsm: adopt pinned BPF state if /sys/fs/bpf/cfm/ exists
 		// AND /etc/cfm/lsm.conf has enabled=true. Start-once; no

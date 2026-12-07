@@ -20,6 +20,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Security
+- **CVE-2026-139281 (IPv6 conntrack firewall bypass) is blocked without a reboot, and without turning IPv6 off.**
+  On an unpatched kernel, a crafted chain of IPv6 extension headers in front of a Fragment header makes conntrack
+  track one port and deliver to another (CVSS 9.1), and CFM's input chain only ever sees the reassembled packet. The
+  daemon now installs `inet cfm_frag6_guard`: a prerouting chain at priority -450, before the IPv6 defrag hook, that
+  drops every IPv6 fragment with an extension header in front of its Fragment header (the only shape that reaches the
+  bug). Ordinary fragments (Fragment header first), unfragmented traffic with extension headers, and IPv6 itself are
+  untouched. On by default on both firewall engines; `FRAG6_GUARD = 0` in `cfm.conf` removes it. The daemon re-checks
+  it every minute and logs how many fragments it dropped. Patch the kernel when you can: see `docs/frag6-guard.md`.
+
 ### Fixed
 - **No more hourly SELinux denial from CFM's log rotation.** The hourly pass (`/etc/cron.hourly/cfm-logrotate`)
   ran logrotate under `flock` with the lock's file descriptor still open, so on an SELinux node every run logged an
