@@ -289,7 +289,7 @@ recorded here, not fixed, so a later session does not trip on them.
 
 - **`CHALLENGE_V2_CONFIRM=auto` "armed from S3" is not wired**: `parseConfirmMode` accepts `auto`, but no `solver_farm` entry exists in `under_attack.go` (S3 only logs). `auto` today covers only the leg-3 origin-error entry, which has never fired.
 - **R0 (IP reputation) is still `- [ ]` in the master plan**, but cfm-web already serves per-IP history and a score (MCP `check_ip` / `ip_reputation`). Update the checkbox from the cfm-web side.
-- **Missed reads**: the distributed tell's weekly read due 2026-12-02 has no entry; the unsolved-hold review (2026-12-08) has no read yet.
+- **Missed reads**: the distributed tell has no history to read (live hour only; entry 2026-12-07); the unsolved-hold review (2026-12-08) has its read (entry 2026-12-07).
 - **This journal's §3 fleet table** still says 2026.11.16, and §2's "Next read: 2026-12-01 (read 9)" never happened under that name.
 - **`traffic-classifier.md` "apply the shadow config on speedhost"** is open though speedhost has run `ABUSE_SHADOW=1` since 09-29.
 - **`roadmaps/php-runtime-defense.md`** says "not started"; its P0 (`cfm php-inventory`) has shipped.
@@ -360,6 +360,77 @@ recorded here, not fixed, so a later session does not trip on them.
   `hc` before calling a reject human.
 
 ## 6. Entries
+
+### 2026-12-07 — weekly read: unsolved hold, arm ledger, Signals L / P / S3 / C, v2 health, distributed tell (8 nodes, 2026-11-30 19:30 → 12-07 19:30 EET)
+
+Read only, rotated logs on the 8 nodes, plus MCP `traffic_mix`. People = GR/CY with real input; farm = `c28caa00` / `9e4a75d5` / `95070673`.
+
+- **(1) Unsolved-challenge hold (`would_hold`, mode `log`), for the 12-08 review:**
+  - 8 077 lines from 3 683 addresses, 186–1 826 a day.
+  - **94 % of the lines (3 461 addresses) came from addresses that never solved, were never rejected and were never asked anywhere in the week.** They loaded the page and left.
+  - Reasons: `CHALLENGE_PATHS` 2 280, `CHALLENGE_UNIQPATHS_IP` 1 894, `CHALLENGE_SUBNET` 1 294, `CHALLENGE_UNIQHOSTS_IP` 963, `WAF_WEBSHELL` 835, `CHALLENGE_ERR_RATIO` 353, `WAF_IP_HOST` 166, `WAF_AUTH_BURST` 121.
+  - Top hosts: www.alexioulighting.gr 891, www.trimel.gr 818, www.naturehealth.gr 236, www.ekalogeropoulos.gr 209, vagoneto.gr 176.
+  - **People's cost: 7 addresses, 27 lines, all of whom later solved.**
+    - 20 of the 27 are one address, 94.67.128.194, on `CHALLENGE_UNIQHOSTS_IP` across ~20 SEO and news sites on earth and virgo (an agency walking its clients' sites).
+    - The rest: 4 `CHALLENGE_PATHS` lines on staff hosts (pcworld.myipservers.gr, chat.myip.gr), 1 `WAF_SSRF`, 1 `WAF_B64_INJECT`, 1 `CHALLENGE_UNIQPATHS_IP`.
+  - Farm: 9 addresses, 12 lines.
+- **(2) Arm ledger, 7 days:**
+
+  | Trigger | Arms | Challenged | Solved (share) | Rejects | Asks | `would_lift_humans` | `would_lift_cooled` |
+  |---|---|---|---|---|---|---|---|
+  | `uniqip_on` | 547 | 254 829 | 6 154 (2.4 %) | 42 443 | 17 457 | 35 | 347 |
+  | `uniqip_max` | 325 | 178 785 | 2 503 (1.4 %) | 77 644 | 6 145 | 18 | 222 |
+  | `score_on` | 139 | 25 244 | 1 044 (4.1 %) | 7 627 | 668 | 13 | 90 |
+
+  - Per-arm solve_share medians are 0–9 %. The exception is `score_on` on mars at 19 %, with 11 humans lifts.
+  - **P2:** 148 `would_skip=score_only` arms against 991 other arms.
+    - A farm-shaped outcome (solve_share < 5 % and 20+ rejects + asks): score-only 16 (11 %), others 369 (37 %).
+    - `would_lift_humans`: score-only 13 (9 %), others 56 (6 %). solve_share ≥ 30 %: 14 vs 65.
+    - So the score alone arms people about as often as the other triggers do, and catches a farm a third as often.
+  - **P1 (`contra`):** 334 lines on armed vhosts (www.naturehealth.gr 142, www.mathematica.gr 47, www.ekalogeropoulos.gr 46) and 262 on unarmed ones (polykarpos-bio.gr 44, whitedecor.gr 17, www.mathematica.gr 17, e-nautilia.gr 14).
+  - **P4:** after a `would_lift reason=cooled`, 167 of 670 arms (25 %) re-armed within an hour of their lift; after `reason=humans`, 30 of 69 (43 %).
+  - `auto_lost`: 113 `daemon_restart`, 25 `engine_rebuilt`.
+- **(3) Signals L, P and S3:**
+  - **L (`cluster_suspect`):** 596 suspect lines, 583 on a farm fp; `why`: `hs_add` 428, `post_solve` 116, both 52. Top hosts: www.ekalogeropoulos.gr 112, mail.mathematica.gr 108, www.ventus.com.gr 55, 365home.gr 45.
+    - Where a suspect shape had solves with input, they were 1–3 of 20–30 per cluster: L does not fall on people's shapes.
+  - **P (`post_solve`)**, per vhost with 5+ farm and 5+ people solves (47 vhosts):
+    - It separates on about half of them, e.g.:
+
+      | Vhost | `only_ref_none`, farm vs people | `last_s` median, farm vs people |
+      |---|---|---|
+      | techking.gr | 0.68 vs 0.08 | 2 s vs 61 s |
+      | malamidis.gr | 0.95 vs 0.33 | 5 s vs 94 s |
+      | motopegasus.com | 0.77 vs 0.12 | 3 s vs 86 s |
+      | www.ekalogeropoulos.gr | 0.93 vs 0.50 | 3 s vs 11 s |
+      | www.charakidas-store.gr | 0.92 vs 0.60 | 1 s vs 71 s |
+
+    - It does not separate where the "farm" fp is the local population: e-nautilia.gr (0.23 vs 0.22, 5 s vs 4 s), www.inharmony.gr, www.trimel.gr, www.lpr.gr. On ioannidis-bros.gr the `c28caa00` solves browse longer than the people do (82 s, 0.03).
+    - Read with `c28caa00` as a population, P is a per-vhost reading, not a per-client tell.
+  - **S3 (`would_enter_under_attack`, `solver_farm`):** 4 055 lines; `would_enter=1` on 2 228, almost all at `out_aud=100`. Top: mail.mathematica.gr 279, www.vitolighting.com 229, mathematica.gr 160.
+- **(4) v2 health:**
+  - **No GR/CY client with input was rejected** in 7 days (2 907 people passes).
+  - **No real-input rescue on a farm fp.**
+  - Farm lines under an arm: 368 573 rejects, 49 649 asks, 77 380 passes: **84 % stopped or asked**.
+  - The `hs=-` share of scored lines is 0.02–0.07 % a day, flat.
+  - Confirm fallback: 22 asks (15 GR/CY without input, 7 farm), **0 clicks**.
+- **(5) Signal C, cost tier, before / after #1912** (`up=cfm_own`, deployed 12-05 01:35):
+  - `tier=cost` lines fell from 981–1 615 a day (12-01..03) to 436–656 (12-04..07), ~1 000 to ~510 a day. All `rate_outlier` lines held at 13–15 k a day.
+  - The origin medians of the remaining cost lines are unchanged (0.5–0.9).
+  - So about half of the cost tier was the challenge's own time read as origin.
+- **(6) The distributed tell (missed 12-02 read):**
+  - It has no history: it is computed on the live hour in `traffic_mix` and written to no log. cfm-web keeps per-class series only. A weekly read is not possible as built.
+  - Snapshot at 19:30:
+    - earth: Mac Chrome 142, 399 addresses at 1.0 request each, 2 % evidence, 604 s of origin in the hour (gastronom.gr, armafabrics.gr, deli-sweet.com).
+    - virgo: the same UA, 330 addresses, 2 % evidence, **9 880 s of origin** (polykarpos-bio.gr, kontopanagiotisjewellers.gr).
+    - virgo: a self-declared product-finder crawler (`geedoshopproductfinder` inside a Chrome UA) from one /24, 83.99.206.0/24, 129 addresses: labelled `human` because the UA carries Chrome.
+  - orion and qualityweb returned no client list.
+- **Proposals:**
+  - (1) Arm the hold for the per-IP reasons except `CHALLENGE_UNIQHOSTS_IP`, which stays in log mode. Its only people cost is one agency address.
+  - (2) P2: stop arming on the score alone; take it to 12-11 with the daily reads.
+  - (4) Keep.
+  - (5) Keep the cost tier; re-read the remaining half's vhosts.
+  - (6) A one-line hourly `signal=distributed` shadow line so the tell can be read over a week, and the crawler-in-Chrome-UA case as a label fix.
+  - Nothing retired.
 
 ### 2026-12-06 evening — P6 daily read: arm ledger, the badge against the arms, replay readiness (8 nodes, 2026-12-05 19:35 → 12-06 ~20:40 EET)
 
