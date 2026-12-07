@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.07
+
 ### Security
 - **CVE-2026-139281 (IPv6 conntrack firewall bypass) is blocked without a reboot, and without turning IPv6 off.**
   On an unpatched kernel, a crafted chain of IPv6 extension headers in front of a Fragment header makes conntrack
