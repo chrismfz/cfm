@@ -1,6 +1,7 @@
 # CFM — PHP Runtime Defense (Snuffleupagus) Roadmap
 
-**Status:** Design — not started. **Revised 2026-07-22** to lead with a
+**Status:** Design. P0a (`cfm php-inventory`, §14) shipped 2026-07-22; the
+rest is not started. **Revised 2026-07-22** to lead with a
 panel-agnostic PHP *inventory* and a **manager / adapter split**, because the
 fleet runs a heterogeneous PHP matrix (cPanel EA4, CloudLinux alt-php,
 DirectAdmin CustomBuild, LiteSpeed lsphp, custom). SP facts verified against

@@ -22,7 +22,8 @@
 > `CHALLENGE_V2_CONFIRM`; the automatic entry is not) shows a confirm
 > step to no-input solves outside the vhost's audience (since
 > 2026-12-01, under `attack on`: every no-input solve) while it is
-> UNDER_ATTACK, with a proposed automatic entry from a `solver_farm` finding.
+> UNDER_ATTACK. The proposed automatic entry from a `solver_farm` finding
+> was dropped 2026-12-07 (the would_ask ask covers it).
 > I3–I5 stay frozen.
 >
 > **2026-11-17 — the operator's override is self-contained:**

@@ -851,7 +851,8 @@ are the edge's.
 - **P7 (JA4):** a JA4 segment is P8's TLS kind. P7's operator path is S1
   for that kind.
 - **The cluster ledger (Signal L)** gives device-shape segments of solving
-  farms. They are a later input, after its doctrine decision.
+  farms. They are a later input; its doctrine (decided 2026-12-07): log-only,
+  never enforcing on its own, an operator suggestion at most.
 - **IP Reputation (cfm-web R0):** never a segment criterion on its own
   (master plan R1).
 
