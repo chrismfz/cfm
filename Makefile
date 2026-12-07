@@ -165,7 +165,7 @@ build: verify-bpf-bindings ## Build the binary into ./bin/
 	GOOS=$(GOOS) GOARCH=$(GOARCH) GOAMD64=$(GOAMD64) CGO_ENABLED=$(CGO_ENABLED) \
 	go build -a \
 		-tags netgo,osusergo \
-		-ldflags "-X 'main.Version=$(RPM_VERSION)' -X 'main.BuildTime=$(BUILD_TIME)'" \
+		-ldflags "-X 'main.Version=$(BUILD_DATE)' -X 'main.BuildTime=$(BUILD_TIME)'" \
 		-o $(BINARY) ./$(MAIN_DIR)
 	@echo "✅ Built: $(BINARY)"
 
