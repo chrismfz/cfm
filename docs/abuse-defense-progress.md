@@ -289,7 +289,7 @@ recorded here, not fixed, so a later session does not trip on them.
 
 - **`CHALLENGE_V2_CONFIRM=auto` "armed from S3" is not wired**: `parseConfirmMode` accepts `auto`, but no `solver_farm` entry exists in `under_attack.go` (S3 only logs). `auto` today covers only the leg-3 origin-error entry, which has never fired.
 - **R0 (IP reputation) is still `- [ ]` in the master plan**, but cfm-web already serves per-IP history and a score (MCP `check_ip` / `ip_reputation`). Update the checkbox from the cfm-web side.
-- **Missed reads**: the distributed tell has no history to read (live hour only; entry 2026-12-07); the unsolved-hold review (2026-12-08) has its read (entry 2026-12-07).
+- **Missed reads**: the distributed tell has no history to read (live hour only; entry 2026-12-07); the unsolved-hold review is decided (above).
 - **This journal's §3 fleet table** still says 2026.11.16, and §2's "Next read: 2026-12-01 (read 9)" never happened under that name.
 - **`traffic-classifier.md` "apply the shadow config on speedhost"** is open though speedhost has run `ABUSE_SHADOW=1` since 09-29.
 - **`roadmaps/php-runtime-defense.md`** says "not started"; its P0 (`cfm php-inventory`) has shipped.

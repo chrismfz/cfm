@@ -41,7 +41,8 @@ package webdetector
 // every live per-IP challenge, an operator's manual one included.
 // CHALLENGE_UNSOLVED_HOLD_LOG_REASONS (default CHALLENGE_UNIQHOSTS_IP) names
 // the challenge reason families that stay at log under enforce: their lines
-// read verdict=would_hold mode=enforce kept=log_reason, and a reload drops
+// read verdict=would_hold (or would_hold_capped) mode=enforce
+// kept=log_reason, and a reload drops
 // their stored holds. The 2026-11-30 → 12-07 week (8 nodes, 8 077 would_hold
 // lines from 3 683 addresses, 94 % of them never solved, rejected or asked
 // anywhere) cost 7 people's addresses, all of which solved later; 20 of
@@ -355,8 +356,8 @@ func (b *NginxBridge) NoteUnsolvedChallengeView(ip, host string, now time.Time) 
 func (b *NginxBridge) holdUnsolvedIPChallenge(ip string, until, now time.Time) (held, extended bool) {
 	b.mu.Lock()
 	cur, ok := b.ipState[ip]
-	if !ok || cur.Action != "challenge" || !cur.Expires.After(now) {
-		b.mu.Unlock()
+	if !ok || cur.Action != "challenge" || !cur.Expires.After(now) || unsolvedHoldCfg.Load().logOnly(cur.Reason) {
+		b.mu.Unlock() // gone, or re-challenged for a reason kept at log
 		return false, false
 	}
 	before := cur.Expires
@@ -440,6 +441,13 @@ func (b *NginxBridge) RestoreUnsolvedHolds() int {
 			if cur.Expires.After(e.Expires) {
 				e.Expires = cur.Expires
 			}
+		}
+		if cfg.logOnly(e.Reason) {
+			// The entry it would land on carries a reason kept at log (a
+			// malpath hold restored first): Note would never hold it.
+			b.mu.Unlock()
+			endUnsolvedHold(ip)
+			continue
 		}
 		b.ipState[ip] = b.withMalpathHoldLocked(ip, e, now)
 		b.mu.Unlock()
