@@ -6,7 +6,7 @@
 > removed both of its legs. Who the automatic vhost challenge covers, and
 > when it arms and lifts, is now `docs/vhost-auto-arm.md` (contradiction
 > inside the crowd, not its origin). S3 and S4 below are built and stay;
-> S5 is open (master plan §5).
+> S5 was dropped 2026-12-07 (master plan §5): the would_ask ask covers it.
 >
 > **Earlier status: design; S4 (the confirm step under a manual `attack on`) built 2026-11-17.** Written 2026-11-17 after E4 read 7, at the
 > operator's request ("challenge what we believe is a farm and let the human
@@ -287,9 +287,13 @@ fallback), triggered by the under-attack state rather than only by a reject.
   - `v2_via=auto:under_attack` or `manual`.
 
   `abandoned` is the human cost. Read it per country / ASN before the
-  automatic entry goes live (S5). As built, `abandoned` has no line of
-  its own: a non-click is a `result=v2_confirm` line with no later
-  solve carrying `v2_confirm=clicked` from the same client.
+  automatic entry goes live (S5, dropped 2026-12-07). As built the keys
+  differ from this list (`result=v2_confirm`, `v2_confirm=clicked`,
+  `v2_confirm_ms`; on a `v2_confirm` line `confirm=` names the ask's
+  source, would_ask or fallback), and `abandoned` has no line of its own:
+  a non-click is a `result=v2_confirm` line with no later solve carrying
+  `v2_confirm=clicked` for the same ip and host (an unclicked would_ask
+  ask also writes a `challenge_ask_missed` history row).
 - **Key-only shadow** (2026-11-28, `confirmKeyOnly`): within an hour of the
   first `attack on` trial, a farm on vagoneto.gr (`c28caa00`, Linux Chrome on
   `angle-swiftshader`, hs 80) passed the step by sending one key event and
@@ -367,7 +371,7 @@ fallback), triggered by the under-attack state rather than only by a reject.
 | S2 | the audience floor live (kill switch, pins) | GR/CY audience skips the automatic challenge | spared solves, let-through rejects |
 | S3 | `would_enter_under_attack` from `solver_farm` (**built** 2026-11-28) | none | how often, on which vhosts, never a Greek audience |
 | S4 (**built** 2026-11-17) | the confirm page under manual `attack on` | the confirm is shown, the click passes | `v2_confirm` lines vs `v2_confirm=clicked` solves, the click corpus |
-| S5 | the automatic entry | the confirm under automatic UNDER_ATTACK | as S4 |
+| S5 | the automatic entry (dropped 2026-12-07) | the confirm under automatic UNDER_ATTACK | as S4 |
 
 Each step is its own small reviewed PR. Every edge-affecting step follows
 `docs/challenge-waf-release-checklist.md`.

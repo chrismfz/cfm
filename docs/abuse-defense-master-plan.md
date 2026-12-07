@@ -74,13 +74,13 @@ reviewed PR.
 | 6 | `abuse_shadow` facet / cost / dc_fraction / fused | `abuse_shadow_{facet,cost,dcfrac,fused}.go` | shadow | thin; no Class-2 flood observed since built | **KEEP-FROZEN**: no new sub-signals, no weight-tuning PRs until the next real Class-2 flood provides data. Review then, with §4-D3 criteria. |
 | 7 | WAF rule 612 `WAF_FETCH_METADATA` (Sec-Fetch tell) | `cfm_waf.lua` | logonly | fires as designed | **KEEP logonly** (evidence). Not promoted alone. **Retire proposed and REVERSED 2026-12-01 (D3a):** its consumer (the B3 seed) was dropped 2026-09-29, but on 4 nodes the top 612 IPs of the week (a comment spammer on titan, a scraper over 13 sites on mars, a forum scraper through Google's proxy on orion, a 15-min poller on earth) had no other WAF hit and no block: 612 is their only signal. Kept; its push window is an hour per (ip, tag) since then (~375 k lines a week before). |
 | 8 | `cfm_pcw` post-clearance nav cadence (B2) | `configs/lua/cfm_pcw.lua` | log-only, **and it fires** | 2 episodes in the live window (rigel, `santorinitours.org`): two separate IPs each reaching 60 navs/60s post-clearance, both `would_deny`. **`rate_outlier` did NOT flag either** — that vhost appears in its output only under `dc_fraction` (50 reqs / 50 distinct DC IPs, the DISTRIBUTED shape). Different shape, not covered elsewhere. | **KEEP — retire REVERSED 2026-09-22.** It was proposed for retirement on "fed no decision in its lifetime", which is trivially true of every log-only signal and was never evidence. A fleet-wide check before deleting it found it alive and non-redundant. It is also the only sensor for the exact failure mode ChallengeV2 exists to address (a farm that SOLVES, then pulls pages). **Exit contract (D3), finally set:** its starting constants (`T1`=30, `T2`=60 navs/60s) were never tuned from real lines — tune them from the `[cfm_pcw]` lines and re-review by 2026-10-20 with promote / keep-as-evidence / retire. **Reviewed 2026-10-22: KEEP as log-only evidence** (37 lines / 28 episodes in a week, 20 of them humans — residential visitors on paginated shop pages and logged-in admin/webmail; 5 from 3 datacenter IPs; no actuator; §5 E4). Known FP risk, unchanged and untested: the key is per-(ip,host), not per-browser, so a shared egress (CGNAT) could pool real users — neither observed episode has that shape. |
-| 9 | `under_attack` I1 state machine + notify | `under_attack.go` | detect-only (DRYRUN) | alarm value real ("challenge defeated" as an alert) | **KEEP as the alarm.** I1b read-surfaces shipped (`state` field, cfm-admin badge, `cfm webtop attack on\|off`, `POST /api/v1/challenge/vhost/attack`). Since 2026-09-29 it also puts a vhost's automatic challenge at v2 (`CHALLENGE_V2_AUTO_VHOST`), but UNDER_ATTACK has never been entered fleet-wide (no `vhost_under_attack_on` row on any node; leg 3 needs ≥50% origin errors), so that link is dormant until an operator `attack on`. The RT-baseline clause of leg 3 (frozen, `docs/under-attack-mode.md`) would widen it to slow origins only. |
+| 9 | `under_attack` I1 state machine + notify | `under_attack.go` | detect-only (DRYRUN) | alarm value real ("challenge defeated" as an alert) | **KEEP as the alarm.** I1b read-surfaces shipped (`state` field, cfm-admin badge, `cfm webtop attack on\|off`, `POST /api/v1/challenge/vhost/attack`). Since 2026-09-29 it also puts a vhost's automatic challenge at v2 (`CHALLENGE_V2_AUTO_VHOST`), but UNDER_ATTACK has never been entered fleet-wide (no `vhost_under_attack_on` row on any node; leg 3 needs ≥50% origin errors), so that link is dormant until an operator `attack on`. **2026-12-07:** the automatic entry did fire, 3 `under_attack=true mode=auto` lines in 11-29 → 12-07 (earth, mars, orion; `UNDER_ATTACK_DRYRUN = 1` on every node, so state and notifications only). The RT-baseline clause of leg 3 (frozen, `docs/under-attack-mode.md`) would widen it to slow origins only. |
 | 10 | `under_attack` campaign fingerprinter I2 | `under_attack_fingerprint.go` | shadow | no consumer; I3–I5 never built | **FROZEN — operator-ratified 2026-09-22.** Code STAYS as-is (this is a freeze, not a retire: unlike `cfm_pcw` its mechanism is sound, it simply has no consumer). No new predicates, no weight tuning, no sub-signals, no I3–I5. E1–E3 superseded its enforcement path; revisit ONLY if the draft-rule idea (I3) is deliberately picked up, and then with a §4-D3 exit contract. |
 | 11 | `ua_family=` solve-log corpus | `challenge_server.go` | log-first | builds the fp↔UA corpus | **KEEP.** The JA4↔UA coherence tell it was kept for was measured 2026-09-23 and **NOT adopted**: 0 extra farm catch over `mobile_hw_lie`, and the broad forms hit humans (docs/traffic-classifier.md, "UA ↔ TLS coherence tell"). |
-| 12 | Humanity scorer / would_v2 Rung-1 | `challenge_v2.go` | **BUILT + ENFORCING** since 2026-09-19 (E3) | positive-only tells; `hs=`/`tells=`/`sig=`/`v2=` per solve | **KEEP.** Teeth only under an operator arm (D5a) until 2026-11-25; since then on every solve (`CHALLENGE_V2_ALL`, D5 amendment). The knobs are `CHALLENGE_V2_PASSIVE`/`_FAIL_SCORE`/`_DEBUG`/`_HW_TELLS` (a kill switch for the corpus-measured device-claim tells, 2026-09-23)/`_AUTO_VHOST` (the automatic vhost challenges that run at v2, 2026-09-29 — D5 amendment) — the old `HUMANITY_MIN_OBS`/`HUMANITY_MINORITY_PCT` keys were never read by any code; **commented out on the 6 nodes that carried them on 2026-12-07** (operator; backups `*.bak-20261207-humanity`). |
+| 12 | Humanity scorer / would_v2 Rung-1 | `challenge_v2.go` | **BUILT + ENFORCING** since 2026-09-19 (E3) | positive-only tells; `hs=`/`tells=`/`sig=`/`v2=` per solve | **KEEP.** Teeth only under an operator arm (D5a) until 2026-11-25; since then on every solve (`CHALLENGE_V2_ALL`, D5 amendment). The knobs are `CHALLENGE_V2_PASSIVE`/`_FAIL_SCORE`/`_DEBUG`/`_HW_TELLS` (a kill switch for the corpus-measured device-claim tells, 2026-09-23)/`_AUTO_VHOST` (the automatic vhost challenges that run at v2, 2026-09-29 — D5 amendment) — the old `HUMANITY_MIN_OBS`/`MINORITY_PCT` keys (`HUMANITY_MINORITY_PCT` in the live files) were never read by any code; **commented out on the 6 nodes that carried them on 2026-12-07** (titan, orion, earth, rigel, virgo, speedhost; operator; backups `*.bak-20261207-humanity`). |
 
 Fleet-config cleanup that falls out of the table: remove the orphan
-`HUMANITY_*`/`MINORITY_PCT` keys (row 12); leave `UNDER_ATTACK*`,
+`HUMANITY_*`/`MINORITY_PCT` keys (row 12; done 2026-12-07); leave `UNDER_ATTACK*`,
 `ABUSE_SHADOW*`, `[challenge_solver_farm]`, `[challenge_cookie_discard]` as
 they are.
 
@@ -1135,10 +1135,12 @@ entry 2026-11-29):
   grains scope the exemptions). Fleet evidence: progress journal, "Open items".
 - **`CHALLENGE_V2_CONFIRM=auto`, armed from S3, after the 2026-12-01 read.**
   **Dropped 2026-12-07** (operator): the would_ask ask (#1886) covers it
-  (52 924 of 54 679 confirms in 8 days); never wired.
-  It enters automatically on a `solver_farm` finding with out_aud ≥ 80 %,
-  not on origin errors (UNDER_ATTACK's leg 3 has never entered fleet-wide;
-  the farms that pass v2 break no site). The confirm is one click, never
+  (52 924 of 54 679 confirms in 8 days). The S3 entry below was never
+  wired; `auto` itself still covers the detector's own (leg-3) entry,
+  which fired 3 times in those 8 days (DRYRUN), and stays parsed and
+  unset. The plan as it was: it would enter automatically on a
+  `solver_farm` finding with out_aud ≥ 80 %, not on origin errors (the
+  farms that pass v2 break no site). The confirm is one click, never
   a block, so its bar may be lower than a ban's. Prerequisite: S3's
   audience per vhost. The 2026-11-29 read had S3 firing on `gastronom.hk`
   and on `webmail.*` hosts, whose foreign visitors are their normal
@@ -1159,8 +1161,9 @@ entry 2026-11-29):
   2026-12-01 read, and it needs a doctrine decision on the fingerprint
   invariant before anything enforces from it. **Doctrine decided
   2026-12-07** (operator): built as Signal L, it stays log-only and never
-  enforces on its own; it may feed an operator suggestion (P8 S1). 24 %
-  of its week's suspects carried solves with input.
+  enforces on its own; it may feed an operator suggestion (P8 S1). 145 of
+  its week's 603 first-qualify `suspect` lines had at least one solve with
+  input.
 
 **Frozen, with a condition (not next, do not start):**
 - Track-1 surface-throttle + gate-before-origin, and the frozen shadow
@@ -1228,7 +1231,12 @@ Shadow first, as always.
     decision on its own.
 
 - [ ] **N4 — Bind the page token to the client's network, not its exact
-      address** (/24 for IPv4, as `networkPrefix` reads it; /64 for IPv6, as
+      address** (2026-12-07: the clearance is bound to the exact address
+      too, `issueClearanceToken` / `cfm_clearance.lua` `ip_mismatch`, so a
+      NAT pool that rotates per connection is re-challenged after a solve;
+      the design must cover both, and must answer CLAUDE.md §5's rule that
+      a clearance cookie is never keyed on `ipkey.Client`. To take up with
+      the cfm-edge session.) (/24 for IPv4, as `networkPrefix` reads it; /64 for IPv6, as
       `ipkey.Client` does).
   - **Why:** a corporate or public-sector NAT pool changes the address per
     connection. On 2026-12-02 several office PCs behind AS35506 (Syzefxis)
@@ -1516,10 +1524,12 @@ everyone.
       automatic last (`docs/vhost-auto-arm.md` §10). Not
       raising `UNIQIP_ON`: it cannot separate people from farms. The
       audience floor (S1 / S2) is retired.
-- [ ] **Decide S5 after the read**: `CHALLENGE_V2_CONFIRM=auto` (the
+- [x] **Decide S5 after the read**: `CHALLENGE_V2_CONFIRM=auto` (the
       automatic under-attack entry from S3) overlaps the would_ask ask,
       which already asks on farm-marked and automatically challenged vhosts
       without UNDER_ATTACK. Keep it only if the read shows a gap it closes.
+      **Dropped 2026-12-07** (operator): no gap; see "Decisions
+      2026-11-28/29" below.
 
 **Queued 2026-12-01 (operator): R — IP Reputation & Signals.** A per-IP
 history and a decaying score in cfm-web, next to the blocklist and not a
