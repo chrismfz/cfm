@@ -4,6 +4,7 @@ package lsm
 
 import (
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"unsafe"
@@ -123,8 +124,15 @@ func TestCRED002LiveSuidCheckPrecedesSetuidMap(t *testing.T) {
 		t.Fatalf("read BPF source: %v", err)
 	}
 	out := string(src)
-	live := strings.Index(out, "if (exe_mode & 04000) /* S_ISUID */")
-	lookup := strings.Index(out, "bpf_map_lookup_elem(&cfm_setuid_inodes, &key)")
+	// Any spelling of the live mode test (04000 or S_ISUID, any spacing or
+	// variable name) must come before the map lookup.
+	liveRe := regexp.MustCompile(`if\s*\(\s*\w+\s*&\s*(04000|S_ISUID)\s*\)`)
+	loc := liveRe.FindStringIndex(out)
+	live := -1
+	if loc != nil {
+		live = loc[0]
+	}
+	lookup := strings.Index(out, "bpf_map_lookup_elem(&cfm_setuid_inodes")
 	if live < 0 || lookup < 0 || live > lookup {
 		t.Fatalf("the live S_ISUID return must precede the cfm_setuid_inodes lookup (live at %d, lookup at %d)", live, lookup)
 	}
