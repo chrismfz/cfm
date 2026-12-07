@@ -715,8 +715,8 @@ func (s *trafficMixStore) browserClassLocked(ipKey string, rec LogRec, now time.
 
 // bucketLocked returns the bucket for id, recycling a stale slot, or nil when
 // the slot already holds a NEWER bucket (an out-of-order record). A new bucket
-// also drops the IP detail of every bucket more than tmIPBuckets+1 buckets
-// old (288 slots, once per 5 minutes): the readers take the last hour's 12,
+// also drops the IP detail of every bucket 13 (tmIPBuckets+1) or more
+// buckets older than it (288 slots, once per 5 minutes): the readers take the last hour's 12,
 // and the 13th keeps a closed hour's first bucket whole for one bucket past
 // the hour. Caller holds s.mu.
 func (s *trafficMixStore) bucketLocked(id int64) *tmBucket {

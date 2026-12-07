@@ -27,8 +27,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (many addresses, a request or two each, no static files): its UA, whether
   the UA names a program inside it (`self_named`), addresses, estimated
   pool, requests, evidence share, networks, origin seconds and top vhosts.
-  The tell was computed only on the live hour, so it could not be read over
-  a week.
+  Each hour read ends with a `signal=distributed_hour` summary (the hour's
+  requests, how many populations were flagged and written, or
+  `skipped=late`), so a quiet hour reads apart from one the node did not
+  see. The tell was computed only on the live hour, so it could not be read
+  over a week.
 
 ### Changed
 - **The unsolved-challenge hold is on by default** (`CHALLENGE_UNSOLVED_HOLD

@@ -34,16 +34,21 @@ import (
 // reaches ends with one signal=distributed_hour line, so a read tells a
 // quiet hour from an unread one:
 //
-//	[abuse-shadow] signal=distributed_hour until=… flagged=N written=M skipped=-|late
+//	[abuse-shadow] signal=distributed_hour until=… req=R human_req=H flagged=N written=M skipped=-|late
 //
-// flagged counts the populations the tell flagged, written the lines (at
-// most distributedMaxLines); skipped=late an hour read too late (flagged and
-// written are then "-"). An hour with no distributed_hour line was not read
-// (ABUSE_SHADOW off, the daemon down). A restart inside the first
-// distributedLate minutes repeats the hour (keep the first); a clock that was
-// more than 2 h ahead and came back can repeat hours too. A fresh install's
-// first hour covers only the minutes the node saw.
-
+// req counts every request the traffic mix holds for the hour and human_req
+// the browser-UA ones: an hour the node did not see (the daemon down, a
+// stalled tailer) reads req=0 or far below its neighbours, never as a quiet
+// hour. flagged counts the populations the tell flagged, written the lines
+// (at most distributedMaxLines); skipped=late an hour read 5 minutes or more
+// after its end (req, human_req, flagged and written are then "-"). An hour
+// with no distributed_hour line was not read (ABUSE_SHADOW off, the daemon
+// down). A restart inside the first distributedLate minutes repeats the hour
+// (keep the first); a clock that was 3 or more hours ahead and came back can
+// repeat hours too. A fresh install's first hour covers only the minutes the
+// node saw. A grep for population lines is "signal=distributed " (the
+// trailing space leaves the summaries out).
+//
 // Fields (every value space-free: an abuse_shadow reader splits on spaces):
 //
 //	until                  the window's end, UTC (RFC 3339); it starts an hour earlier
@@ -101,7 +106,7 @@ func (e *Engine) emitAbuseShadowDistributed(now time.Time) {
 	head := "[abuse-shadow] signal=distributed_hour until=" + until.UTC().Format(time.RFC3339)
 	if now.Sub(until) >= distributedLate {
 		// Too late: the hour's first bucket has lost its detail.
-		distributedLog(head + " flagged=- written=- skipped=late")
+		distributedLog(head + " req=- human_req=- flagged=- written=- skipped=late")
 		return
 	}
 
@@ -125,7 +130,14 @@ func (e *Engine) emitAbuseShadowDistributed(now time.Time) {
 	for _, c := range rows {
 		distributedLog(distributedLine(until, c))
 	}
-	distributedLog(head + " flagged=" + strconv.Itoa(flagged) + " written=" + strconv.Itoa(len(rows)) + " skipped=-")
+	var human int64
+	for _, c := range m.Classes {
+		if c.Key == tmClassKeys[tmHuman] {
+			human = c.Requests
+		}
+	}
+	distributedLog(head + " req=" + strconv.FormatInt(m.Total.Requests, 10) + " human_req=" + strconv.FormatInt(human, 10) +
+		" flagged=" + strconv.Itoa(flagged) + " written=" + strconv.Itoa(len(rows)) + " skipped=-")
 }
 
 func distributedLine(until time.Time, c TrafficMixClient) string {

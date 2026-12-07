@@ -2060,11 +2060,15 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       evidence nets origin_s`, `hosts` (host:requests). The tell itself is
       computed only on the live hour (MCP `traffic_mix`); this line is what a
       week's read reads. Each hour read ends with
-      `signal=distributed_hour until= flagged= written= skipped=-|late`: a run
-      more than 5 minutes after the boundary (the first after a daemon
-      start) writes `skipped=late` and no population, and an hour with no
+      `signal=distributed_hour until= req= human_req= flagged= written=
+      skipped=-|late`: `req` / `human_req` are the hour's requests (all /
+      browser UA), so an hour the node did not see reads `req=0`; a run 5
+      minutes or more after the boundary (the first after a daemon start)
+      writes `skipped=late` and no population; an hour with no
       `distributed_hour` line was not read at all. A restart in the first 5
-      minutes can repeat an hour (keep the first).
+      minutes can repeat an hour (keep the first). Grep population lines
+      with `signal=distributed ` (trailing space), the summaries with
+      `signal=distributed_hour`.
     - `signal=vhost_profile` (2026-12-04, `abuse_shadow_vhost_profile.go`,
       `cfm.abuse_shadow.log`, SHADOW, under `ABUSE_SHADOW`): every 10
       minutes, one line per vhost whose long-window row counts 50+

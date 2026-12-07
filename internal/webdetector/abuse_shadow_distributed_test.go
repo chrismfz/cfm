@@ -9,7 +9,7 @@ import (
 )
 
 // A population the distributed tell flags over a closed clock hour gets one
-// line for that hour, gated on ABUSE_SHADOW; visitors who browse get none,
+// line for that hour, then the hour's distributed_hour summary, gated on ABUSE_SHADOW; visitors who browse get none,
 // and the same hour is never written twice.
 func TestAbuseShadowDistributed_LineThrottleGate(t *testing.T) {
 	prev := trafficMix
@@ -52,7 +52,8 @@ func TestAbuseShadowDistributed_LineThrottleGate(t *testing.T) {
 
 	e := &Engine{cfg: Config{AbuseShadow: true}}
 	e.emitAbuseShadowDistributed(now)
-	if len(lines) != 2 || !strings.HasSuffix(lines[1], " until="+until.UTC().Format(time.RFC3339)+" flagged=1 written=1 skipped=-") {
+	if len(lines) != 2 || !strings.Contains(lines[1], "signal=distributed_hour until="+until.UTC().Format(time.RFC3339)+" req=") ||
+		!strings.HasSuffix(lines[1], " flagged=1 written=1 skipped=-") || strings.Contains(lines[1], " req=0 ") {
 		t.Fatalf("lines = %q, want the scraper and the hour's summary", lines)
 	}
 	l := lines[0]
@@ -74,14 +75,14 @@ func TestAbuseShadowDistributed_LineThrottleGate(t *testing.T) {
 		t.Fatalf("the same hour was written again: %q", lines)
 	}
 	e.emitAbuseShadowDistributed(now.Add(time.Hour)) // the next hour: the scraper is not in it
-	if len(lines) != 3 || !strings.Contains(lines[2], "signal=distributed_hour ") || !strings.HasSuffix(lines[2], " flagged=0 written=0 skipped=-") {
+	if len(lines) != 3 || !strings.Contains(lines[2], "signal=distributed_hour ") || !strings.HasSuffix(lines[2], " req=1 human_req=1 flagged=0 written=0 skipped=-") {
 		t.Fatalf("the next hour: %q, want only its summary", lines)
 	}
 }
 
 // A scraper that runs in the hour's first minutes is read in full after the
 // next bucket opened; a run later than one bucket after the boundary (the
-// first after a start) writes nothing for that hour, and never later either.
+// first after a start) writes only the skipped=late summary for that hour.
 func TestAbuseShadowDistributed_FirstBucketAndLateRun(t *testing.T) {
 	prev := trafficMix
 	trafficMix = newTrafficMixStore()
@@ -106,7 +107,7 @@ func TestAbuseShadowDistributed_FirstBucketAndLateRun(t *testing.T) {
 	e := &Engine{cfg: Config{AbuseShadow: true}}
 	e.emitAbuseShadowDistributed(until.Add(6 * time.Minute)) // late: only the summary, and the hour is done
 	e.emitAbuseShadowDistributed(until.Add(20 * time.Second))
-	if len(lines) != 1 || !strings.HasSuffix(lines[0], " flagged=- written=- skipped=late") {
+	if len(lines) != 1 || !strings.HasSuffix(lines[0], " req=- human_req=- flagged=- written=- skipped=late") {
 		t.Fatalf("a late run wrote %q, want its skipped=late summary only", lines)
 	}
 
@@ -202,5 +203,34 @@ func TestAbuseShadowDistributed_SelfNamed(t *testing.T) {
 	}
 	if tmNamedInBrowserComment(tmMacChrome136) || tmNamedInBrowserComment(tmAndroid157) || tmNamedInBrowserComment(tmWin158) {
 		t.Fatal("a plain browser UA read as self-named")
+	}
+}
+
+// More populations than distributedMaxLines: the summary counts them all and
+// says how many lines were written.
+func TestAbuseShadowDistributed_Cap(t *testing.T) {
+	prev := trafficMix
+	trafficMix = newTrafficMixStore()
+	t.Cleanup(func() { trafficMix = prev; resetDistributedForTest() })
+	resetDistributedForTest()
+	until := time.Now().Truncate(time.Hour).Add(-time.Hour)
+	start := until.Add(-50 * time.Minute)
+	for p := 0; p < distributedMaxLines+2; p++ {
+		ua := fmt.Sprintf("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/%d.0.0.0 Safari/537.36", 100+p)
+		for i := 0; i < 110; i++ { // 220 requests: past the tell's 200
+			ip := fmt.Sprintf("10.%d.%d.1", p, i)
+			at := start.Add(time.Duration(i*25+p) * time.Second)
+			tmFeed(trafficMix, tmOrigin(ip, "shop.gr", "GET", fmt.Sprintf("/c/%d", i), ua, 200, 1), at)
+			tmFeed(trafficMix, tmOrigin(ip, "shop.gr", "GET", fmt.Sprintf("/d/%d", i), ua, 200, 1), at.Add(time.Second))
+		}
+	}
+	var lines []string
+	orig := distributedLog
+	distributedLog = func(l string) { lines = append(lines, l) }
+	t.Cleanup(func() { distributedLog = orig })
+	(&Engine{cfg: Config{AbuseShadow: true}}).emitAbuseShadowDistributed(until.Add(time.Minute))
+	want := fmt.Sprintf(" flagged=%d written=%d skipped=-", distributedMaxLines+2, distributedMaxLines)
+	if len(lines) != distributedMaxLines+1 || !strings.HasSuffix(lines[len(lines)-1], want) {
+		t.Fatalf("%d lines, last %q, want %d populations and %q", len(lines), lines[len(lines)-1], distributedMaxLines, want)
 	}
 }
