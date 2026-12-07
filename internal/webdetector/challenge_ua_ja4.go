@@ -24,9 +24,13 @@ import "strings"
 // The table is the corpus, never memory: a pair goes in only once a fleet
 // read has shown it on farms and not on people. An unknown cipher hash is
 // never a contradiction (a new Safari release changes its list), so the
-// reading names only hashes the read pinned to an engine. iOS browsers
-// (CriOS, EdgiOS, FxiOS…) run Apple's network stack, which is why CriOS and
-// every "Version/… Safari" UA count as Safari here (uaplausible's families).
+// reading names only hashes the read pinned to an engine, and only the
+// pairs in uaJA4Pairs are written: two engines the tables both know are not
+// a contradiction until a read pins their pair. The UA side reads
+// uaplausible's families "Safari" (a "Version/… Safari" UA: macOS and iOS
+// Safari, an iPad in desktop mode) and "CriOS" (Chrome on iOS, which runs
+// Apple's network stack); other iOS browsers (EdgiOS, FxiOS) get no family
+// there and are not read.
 //
 // Scored by nothing (CLAUDE.md §6: a corpus-only reading). Doctrine: a
 // fingerprint is a population, and a TLS-inspecting proxy re-originates the
@@ -34,6 +38,12 @@ import "strings"
 // read counts this line on people before anything uses it.
 var uaJA4CipherEngine = map[string]string{
 	"8daaf6152771": "chromium",
+}
+
+// uaJA4Pairs are the "<ua engine>/<tls engine>" pairs a fleet read pinned
+// (on farms, on no person). Nothing else is written.
+var uaJA4Pairs = map[string]bool{
+	"safari/chromium": true,
 }
 
 // uaJA4UAEngine maps uaplausible's family to the engine whose TLS stack a
@@ -48,7 +58,7 @@ func uaJA4UAEngine(family string) string {
 }
 
 // uaJA4Contradiction returns "<ua engine>/<tls engine>" when the UA family
-// and the JA4 cipher hash name different engines the table knows, else "".
+// and the JA4 cipher hash name a pinned pair (uaJA4Pairs), else "".
 func uaJA4Contradiction(family, ja4 string) string {
 	ua := uaJA4UAEngine(family)
 	if ua == "" || ja4 == "" {
@@ -58,9 +68,9 @@ func uaJA4Contradiction(family, ja4 string) string {
 	if len(parts) != 3 {
 		return ""
 	}
-	tls := uaJA4CipherEngine[parts[1]]
-	if tls == "" || tls == ua {
+	pair := ua + "/" + uaJA4CipherEngine[parts[1]]
+	if !uaJA4Pairs[pair] {
 		return ""
 	}
-	return ua + "/" + tls
+	return pair
 }

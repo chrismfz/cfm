@@ -2011,7 +2011,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       reference, the first 8 characters of its signature, printed in the
       page's footer (`Ref: <id> · <vhost> · <UTC minute>`, the vhost and
       never the node's name; no visitor IP) so a stuck visitor can quote it.
-      The last key=value field of the solved line but for `ja4=`/`ja4n=`
+      The last key=value field of the solved line but for `ja4=`/`ja4n=`/`ua_ja4=`/`vh_anom=`
       (before the legacy ` - (AS…)` tail), and of the `v2_reject`, `v2_confirm`, `verify_reject` (the page's
       `X-CFM-Ref` header, else the cookie's own signature), `trap=` and
       `res_orphan=` lines. It labels and never authenticates (a client can
@@ -2035,7 +2035,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       (part b) disagree on a pair the corpus pinned. One pair today,
       `safari/chromium`: a Safari or CriOS UA (uaplausible's families;
       iOS browsers run Apple's network stack) over the Chromium cipher hash
-      `8daaf6152771`. The 2026-12-06 read found it on 1 968 farm lines and
+      `8daaf6152771`. Only pairs a read pinned are written. The 2026-12-06 read found it on 1 968 farm lines and
       on no person (Safari and CriOS from GR/CY carried Safari's
       `a09f3c656075`); a Firefox UA on the Chromium hash showed up on
       people too, so it is not a pair. An unknown hash is never a
