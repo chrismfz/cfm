@@ -14,6 +14,7 @@ import (
 // after config is parsed. It is a no-op when nothing relevant has changed.
 type Lifecycle struct {
 	cancel  context.CancelFunc
+	done    chan struct{} // closed when the running updater's goroutine has returned
 	started bool
 	applied string // fingerprint of the config the running updater was built from
 }
@@ -44,9 +45,7 @@ func (l *Lifecycle) ApplyConfig(ctx context.Context, cfg *cfgpkg.MaxMindConfig) 
 	_ = os.Chmod(cfg.Dir, 0o755)
 
 	if cfg.Enabled && l.started && fingerprint(cfg) != l.applied {
-		l.cancel()
-		l.cancel = nil
-		l.started = false
+		l.stopAndWait()
 		logging.Logf("[maxmind] config changed; restarting the updater")
 	}
 
@@ -71,10 +70,13 @@ func (l *Lifecycle) ApplyConfig(ctx context.Context, cfg *cfgpkg.MaxMindConfig) 
 			SourceMode:      sourceMode,
 		})
 		c, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
 		l.cancel = cancel
+		l.done = done
 		l.started = true
 		l.applied = fingerprint(cfg)
 		go func() {
+			defer close(done)
 			if err := upd.Run(c, func(f string, a ...any) { logging.Logf(f, a...) }); err != nil && c.Err() == nil {
 				logging.Logf("[maxmind] updater stopped: %v", err)
 			}
@@ -83,18 +85,34 @@ func (l *Lifecycle) ApplyConfig(ctx context.Context, cfg *cfgpkg.MaxMindConfig) 
 			provider, sourceMode, cfg.Editions, cfg.Dir, cfg.CheckEvery, cfg.MinAgeBetweenDL)
 
 	case !cfg.Enabled && l.started:
-		l.cancel()
-		l.cancel = nil
-		l.started = false
+		l.stopAndWait()
 		logging.Logf("[maxmind] updater stopped (disabled)")
 	}
 }
 
-// Stop cleanly shuts down the updater. Call on daemon exit.
+// Stop cleanly shuts down the updater and returns once it has exited. Call on
+// daemon exit.
 func (l *Lifecycle) Stop() {
-	if l.started && l.cancel != nil {
-		l.cancel()
-		l.cancel = nil
-		l.started = false
+	if l.started {
+		l.stopAndWait()
 	}
+}
+
+// stopAndWait cancels the running updater and waits for its goroutine to
+// return. Cancelling alone let the old updater keep writing into its
+// directory after a restart or a disable had returned: the run's first check
+// (and any check in flight) still finished and saved .state.json through the
+// shared .state.json.tmp, so a restart raced two updaters on one directory.
+// The wait is short: every request the updater makes carries its context, so
+// a cancel ends a download, and what is left is a local state write.
+func (l *Lifecycle) stopAndWait() {
+	if l.cancel != nil {
+		l.cancel()
+	}
+	if l.done != nil {
+		<-l.done
+	}
+	l.cancel = nil
+	l.done = nil
+	l.started = false
 }
