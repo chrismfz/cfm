@@ -2023,7 +2023,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       page's footer (`Ref: <id> · <vhost> · <UTC minute>`, the vhost and
       never the node's name; no visitor IP) so a stuck visitor can quote it.
       The last key=value field of the solved, `v2_reject` and `v2_confirm`
-      lines but for `ja4=`/`ja4n=`/`ua_stack=`/`vh_anom=` (and, on the
+      lines but for `ja4=`/`ja4n=`/`ua_stack=`/`h2fp=`/`vh_anom=` (and, on the
       solved line, the legacy ` - (AS…)` tail), and of the `verify_reject` (the page's
       `X-CFM-Ref` header, else the cookie's own signature), `trap=` and
       `res_orphan=` lines. It labels and never authenticates (a client can
@@ -2063,11 +2063,29 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       iPhone preset, and a Blink-based Chrome on iOS where the EU DMA
       allows it. Any use beyond the corpus needs part c too, to tell a
       known interceptor from a farm.
+    - `h2fp=<h2 fingerprint>` (2026-12-07, SHADOW, scored by nothing,
+      master plan N3): the client's HTTP/2 fingerprint, cfm-edge's
+      `$cfm_h2fp` (`patches/nginx/0002`), carried in `X-CFM-TLS` as field 10
+      (`tlsfp.Print.H2FP`, validated to its shape; fields 8 and 9 are sent
+      empty when the edge has no JA4, so it keeps its place) and NOT part of
+      `tls_fp=`. Written after `ja4=`/`ja4n=`/`ua_stack=` on the same three
+      lines, with or without a JA4. Five `/`-separated parts: SETTINGS
+      (`id:value,…`), the first connection WINDOW_UPDATE increment, the
+      PRIORITY frames before the first request (`sid:excl:dep:weight,…`, `0`
+      = none), the pseudo-header order as letters (`m` method, `a`
+      authority, `s` scheme, `p` path, `r` protocol, `x` unknown) and the
+      first HEADERS frame's priority (`excl:dep:weight`, `0` = none); `_`
+      ends a list the edge capped. Chrome:
+      `1:65536,2:0,4:6291456,6:262144/15663105/0/masp/1:0:256`. Absent on
+      HTTP/1.1 and HTTP/3, behind a trusted proxy, and on an edge other than
+      cfm-edge (the confs never name the variable; Lua reads it guarded). A
+      population, never one client, and an HTTPS interceptor replaces it
+      (AdGuard, measured: journal 2026-12-07 night "N3").
     - `vh_anom=<tells|->` (2026-12-05, `abuse_shadow_anomaly.go`
       `VhAnomSuffix`, log only): the anomaly badge's reading of the vhost at
-      verify, on the solved (after `ja4` / `ja4n` / `ua_stack`, before the legacy geo
+      verify, on the solved (after `ja4` / `ja4n` / `ua_stack` / `h2fp`, before the legacy geo
       tail: a positional reader of that tail must allow for it),
-      `v2_reject` and `v2_confirm` lines (after `ja4` / `ja4n` / `ua_stack` there too) of a web-scope verify. `-` = the 5-minute
+      `v2_reject` and `v2_confirm` lines (after `ja4` / `ja4n` / `ua_stack` / `h2fp` there too) of a web-scope verify. `-` = the 5-minute
       `vhost_features` run read the vhost and no badge fired; no key = the
       run did not read it. A crowd reading, never this client's verdict.
       `docs/vhost-auto-arm.md` §8.5.

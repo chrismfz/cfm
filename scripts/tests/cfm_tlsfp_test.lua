@@ -304,6 +304,56 @@ vars.realip_remote_addr = "172.70.1.1"
 check(fp.value() == nil, "proxied: no fingerprint, no JA4")
 package.loaded.cfm_ja4 = nil
 
+-- 11. the HTTP/2 fingerprint ($cfm_h2fp, cfm-edge only, SHADOW) is field 10,
+--     re-encoded into clean()'s characters, and only when it has its shape.
+local CHROME_H2 = "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p|1:0:256"
+local CHROME_F10 = "1:65536,2:0,4:6291456,6:262144/15663105/0/masp/1:0:256"
+reset()
+vars.ssl_protocol = "TLSv1.3"
+vars.ssl_alpn_protocol = "h2"
+vars.cfm_h2fp = CHROME_H2
+check(fp.value() == "1|TLSv1.3|||h2|||||" .. CHROME_F10,
+  "no JA4: fields 8 and 9 are written empty so the h2fp stays field 10")
+package.loaded.cfm_ja4 = ja4_stub
+check(fp.value() == "1|TLSv1.3|||h2||" .. "|" .. J4R .. "|" .. J4 .. "|" .. CHROME_F10,
+  "with a JA4: the h2fp follows it as field 10")
+package.loaded.cfm_ja4 = nil
+
+-- 11b. truncation and unknown pseudo-header marks survive as "_" and "x"
+reset()
+vars.ssl_protocol = "TLSv1.3"
+vars.cfm_h2fp = "3:100;4:65536;~|1|0|m,?,s,p,~|0"
+local t = fp.value()
+check(t == "1|TLSv1.3||||||||3:100,4:65536,_/1/0/mxsp_/0", "~ -> _ and ? -> x: " .. tostring(t))
+
+-- 11c. anything not of the five-part shape is dropped, never guessed
+for _, bad in ipairs({ "1:2|3|0|masp", "a|b|c|d|e|f", "1:2|3|0|m,a|0\r\nX: y",
+                       "1:2|3|0|m a|0", "1:2|3|0|m\"|0", "-", "" }) do
+  reset()
+  vars.ssl_protocol = "TLSv1.3"
+  vars.cfm_h2fp = (bad:gsub("\\r\\n", "\r\n"))
+  check(fp.value() == "1|TLSv1.3|||||", "malformed h2fp dropped: " .. (bad:gsub("%c", "?")))
+end
+reset()
+vars.ssl_protocol = "TLSv1.3"
+vars.cfm_h2fp = string.rep("1:2;", 400) .. "|3|0|masp|0"
+check(fp.value() == "1|TLSv1.3|||||", "an oversized h2fp is dropped, not cut")
+
+-- 11d. an edge without the variable (OpenResty, Angie) raises on the read:
+--      the tuple is the one it was before field 10
+reset()
+vars.ssl_protocol = "TLSv1.3"
+raise_on.cfm_h2fp = true
+check(fp.value() == "1|TLSv1.3|||||", "unknown $cfm_h2fp: the seven-field tuple")
+
+-- 11e. a trusted proxy's connection carries the proxy's h2 too: nothing
+reset()
+vars.ssl_protocol = "TLSv1.3"
+vars.cfm_h2fp = CHROME_H2
+vars.remote_addr = "203.0.113.7"
+vars.realip_remote_addr = "172.70.1.1"
+check(fp.value() == nil, "proxied: no fingerprint, no h2fp")
+
 if failures > 0 then
   print(failures .. " check(s) failed")
   os.exit(1)

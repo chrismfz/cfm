@@ -145,10 +145,41 @@ end
 --                            ssl_client_hello hook, an evicted entry)
 --   9 ja4n                   the same without the session-resumption
 --                            extensions (41, 42): the value for "same stack"
+--  10 h2fp                   the client's HTTP/2 fingerprint ($cfm_h2fp,
+--                            cfm-edge's patches/nginx/0002, SHADOW), in
+--                            h2_field's encoding; only on an HTTP/2
+--                            connection of a cfm-edge carrying that patch.
+--                            When it is there and the JA4 is not, fields 8
+--                            and 9 are written empty so it keeps its place.
 --
--- Fields 8 and 9 are NOT part of the fingerprint id (internal/tlsfp hashes
+-- Fields 8-10 are NOT part of the fingerprint id (internal/tlsfp hashes
 -- fields 1-5, cfm_fppolicy.key_input reads 1-5), so adding them changed no id,
 -- no armed policy and no verdict.
+
+-- h2_field turns $cfm_h2fp into field 10. nginx renders it in Akamai's format
+-- plus a fifth field, SETTINGS|WINDOW_UPDATE|PRIORITY|PSEUDO|HEADERS_PRIO
+-- (e.g. Chrome's "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p|1:0:256"),
+-- but "|" is the tuple's separator and ";", "~" and "?" are outside the
+-- characters clean() lets through. So, without losing anything:
+--   "|" -> "/"   ";" -> ","   the pseudo-header commas dropped ("masp")
+--   "~" (a truncated list) -> "_"   "?" (an unknown pseudo-header) -> "x"
+-- giving "1:65536,2:0,4:6291456,6:262144/15663105/0/masp/1:0:256". Anything
+-- not of that five-part shape is dropped: "", never a guess. The variable
+-- exists only on cfm-edge; elsewhere getvar reads nil, and the confs never
+-- name it (an unknown $variable would stop OpenResty or Angie from starting).
+local function h2_field()
+  local raw = getvar("cfm_h2fp")
+  if raw == nil or raw == "" then return "" end
+  raw = tostring(raw)
+  if #raw > MAX_FIELD then return "" end
+  local s, w, p, ps, hp = raw:match("^([^|]*)|([^|]*)|([^|]*)|([^|]*)|([^|]*)$")
+  if s == nil then return "" end
+  local v = table.concat({ (s:gsub(";", ",")), w, p, (ps:gsub(",", "")), hp }, "/")
+  v = v:gsub("~", "_"):gsub("%?", "x")
+  if v:find("[^%w:,_/]") then return "" end
+  return v
+end
+
 function M.value()
   local proto = clean(getvar("ssl_protocol"))
   if proto == "" then return nil end
@@ -204,8 +235,18 @@ function M.value()
   -- 8 and 9 only when known and when they fit: without them the tuple is
   -- exactly what it was before them, byte for byte (an oversized hello loses
   -- its JA4, never a field of 1-7).
+  local with_ja4 = false
   if ja4 ~= "" and #v + #ja4 + #ja4n + 2 <= MAX_TOTAL then
     v = v .. "|" .. ja4 .. "|" .. ja4n
+    with_ja4 = true
+  end
+  -- 10 the same way: only when known and when it fits, never cutting 1-9.
+  local h2 = h2_field()
+  if h2 ~= "" then
+    local pre = with_ja4 and "" or "||"
+    if #v + #pre + 1 + #h2 <= MAX_TOTAL then
+      v = v .. pre .. "|" .. h2
+    end
   end
   -- Unreachable given the budget above, and kept as a hard backstop for the day
   -- someone adds a field and forgets it. Note what it does NOT do: it does not
