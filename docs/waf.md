@@ -402,7 +402,8 @@ cfm webtop waf exclude remove /wp-admin/admin-ajax.php --type path --rule 402 --
 `--scope <vhost>` pins it to the one site; without it the path+rule exclude
 applies on every vhost. A full-site backup also tends to trip 305
 (`php://input` strings, runs before 402), 301 (a SQL dump) and 329
-(serialized objects): add them to the same temporary exclude
+(serialized objects; a 329 exclude also covers rule 333, the same object
+sent with a WordPress login cookie): add them to the same temporary exclude
 (`--rule 402 --rule 305 --rule 301 --rule 329`) and remove them all after.
 Every other rule, path and vhost keeps full inspection. The cfm-admin WAF
 excludes card does the same add/remove.

@@ -185,6 +185,14 @@ func TestWAFSecurityRuleHolds(t *testing.T) {
 	if got, ok := wafSecurityRuleOverrides(KV{})["10040"]; !ok || got != 0 {
 		t.Errorf("RULE_10040 should default to the code hold 0, got %d (present=%v)", got, ok)
 	}
+	// 10041 (SessionReaper SESSION_OBJECT / SESSION_CONFIG) and 333 (rule
+	// 329's object with a wordpress_logged_in_ cookie) block since
+	// 2026-12-07, edge 403 only.
+	for _, id := range []string{"10041", "333"} {
+		if got, ok := wafSecurityRuleOverrides(KV{})[id]; !ok || got != 0 {
+			t.Errorf("RULE_%s should default to the code hold 0, got %d (present=%v)", id, got, ok)
+		}
+	}
 	// 440: task=run alone is the marker and a page can make a visitor's
 	// browser send it; arming its ban is a decision after the burn-in.
 	// 331 (shell command writing an executable file) blocks since 2026-12-06,

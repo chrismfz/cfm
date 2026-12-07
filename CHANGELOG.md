@@ -21,6 +21,22 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Changed
+- **SessionReaper's stage 2 and rule 329's logged-in case now block at the edge, with no ban.**
+  Two WAF hits that were only logged since 2026-12-05 are refused with a 403. Neither feeds an nft ban
+  (held per rule, `RULE_10041 = 0` / `RULE_333 = 0` in `[waf_security]`; set 1 to arm).
+  - **Rule 10041** (new, `WAF_CVE`): Magento SessionReaper (CVE-2025-54236). It covers the `sessionConfig` key in a
+    REST / SOAP cart call (`SESSION_CONFIG`) and a PHP object in a file uploaded to
+    `/customer/address_file/upload` (`SESSION_OBJECT`). These were rule 10039's logonly tags. The 48 h fleet read
+    saw only attacks on them.
+  - **Rule 333** (new, `WAF_RCE`): a PHP object (`O:N:"…"`) in a request carrying a `wordpress_logged_in_` cookie
+    (`:WP_LOGGED_IN`). Rule 329 blocks the same object without the cookie; with it, it was only logged, and any
+    client can send the cookie. 0 hits in 48 h.
+  - Both are recorded after the armed rules, so an armed block on the same request keeps its ban.
+  - 333 is never stronger than 329: an existing exclude of rule 329 (per vhost, or a site owner's) or a weaker
+    329 mode covers it too.
+  - If a legitimate request is refused: exclude rule 329 for that vhost/path (covers 333), or set
+    `rule_php_object_injection_wp_cookie` / `rule_cve_magento_sessionreaper_held` to `logonly` node-wide
+    (10xxx rules take no per-rule exclude).
 - **The unsolved-challenge hold is on by default** (`CHALLENGE_UNSOLVED_HOLD
   = enforce`): a per-IP challenge that its client loads 20 times in 10
   minutes without solving is held for an hour (renewed while the loads keep

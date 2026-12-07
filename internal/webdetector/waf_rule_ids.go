@@ -145,6 +145,12 @@ var wafRuleIDs = []WAFRule{
 	// syntax a cleared customer can send, in a high-risk armed family.
 	{ID: 328, Name: "rule_log4shell", ReasonFamily: "WAF_CVE", DefaultMode: "challenge_v2"},
 	{ID: 329, Name: "rule_php_object_injection", ReasonFamily: "WAF_RCE", DefaultMode: "block"},
+	// 333: rule 329's object with a wordpress_logged_in_ cookie (tag
+	// :WP_LOGGED_IN). The cookie used to skip 329, a free bypass (any client
+	// can send it); a logonly shadow 2026-12-05..07 saw 0 hits. Block since
+	// 2026-12-07, edge 403 only: the ban is held per rule (a real admin
+	// request is the FP to fear). Deferred to the late group.
+	{ID: 333, Name: "rule_php_object_injection_wp_cookie", ReasonFamily: "WAF_RCE", DefaultMode: "block", HoldAutoblock: true},
 
 	// 4xx upload / malware
 	{ID: 401, Name: "rule_upload_filename", ReasonFamily: "WAF_UPLOAD_FNAME", DefaultMode: "block"},
@@ -392,14 +398,20 @@ var wafRuleIDs = []WAFRule{
 	// object in a file part (SESSION_OBJECT), a cut body (OVERSIZE); a `sess_`
 	// file holding an object on any other route (OTHER_ROUTE, rule 10040's);
 	// stage 2, a sessionConfig key in a web API call (SESSION_CONFIG). Block
-	// (armed) for SESSION_FILE / OVERSIZE, in BURNIN_ENFORCE_IDS; the other
-	// tags are logonly in code whatever the mode. Runs before rule 329.
+	// (armed) for SESSION_FILE / OVERSIZE, in BURNIN_ENFORCE_IDS;
+	// SESSION_OBJECT / SESSION_CONFIG are rule 10041's. Runs before rule 329.
 	{ID: 10039, Name: "rule_cve_magento_sessionreaper", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
 	// 10040: 10039's OTHER_ROUTE (a `sess_` file part holding a PHP object
 	// off the address file upload route). Edge 403 with the ban held per
 	// rule: a host admin moving real session files would match. Late, with
 	// the held rules; in BURNIN_ENFORCE_IDS.
 	{ID: 10040, Name: "rule_cve_magento_sessionreaper_elsewhere", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
+	// 10041: 10039's SESSION_OBJECT / SESSION_CONFIG (an object in a file
+	// part on the upload route; a sessionConfig key in a web API call).
+	// Logonly burn-in 2026-12-05..07, every hit an attack; block since
+	// 2026-12-07, edge 403 only: the ban is held per rule. Detected in
+	// 10039's pass, recorded late with the held rules; in BURNIN_ENFORCE_IDS.
+	{ID: 10041, Name: "rule_cve_magento_sessionreaper_held", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
 }
 
 // wafRuleGroupNames maps the leading digit (id/100) to a human-readable label.

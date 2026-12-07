@@ -178,14 +178,14 @@ The registry today:
 | `SQLI` | 301 | — | 1 |
 | `SQLI_LEXICAL` | 309 | — | 1 |
 | `SQLI_UNION_VARIANT` | 319 | `RULE_319` | 1 |
-| `RCE` | 320, 329, 331, 332 | `RULE_331` | 1 |
+| `RCE` | 320, 329, 331, 332, 333 | `RULE_331`, `RULE_333` | 1 |
 | `UPLOAD_FNAME` | 401, 414 | — | 1 |
 | `UPLOAD_CONTENT` | 402, 415 | `RULE_415` | 1 |
 | `WEBSHELL` | 413 | — | 1 |
 | `BACKDOOR` | 438, 440 | `RULE_440` | 1 |
 | `PHP_WRAPPER` | 305 | — | 1 |
 | `AUTH_BURST` | 510, 511, 512 | `RULE_511` | 1 |
-| `CVE` | every 10xxx rule (10001-10040; 10035 and 10038 logonly, and 10036's `_HOOK`, 10037's `SEF` and 10039's `SESSION_OBJECT` / `SESSION_CONFIG`, so they feed no ban, as do 10032's OVERSIZE and 10033's GARBLED_STOP_SMALL / NO_BOUNDARY) | `RULE_10020`, `RULE_10022`, `RULE_10026`, `RULE_10028`, `RULE_10031`, `RULE_10032`, `RULE_10033`, `RULE_10034`, `RULE_10036`, `RULE_10037`, `RULE_10040` | 1 |
+| `CVE` | every 10xxx rule (10001-10041; 10035 and 10038 logonly, and 10036's `_HOOK` and 10037's `SEF`, so they feed no ban, as do 10032's OVERSIZE and 10033's GARBLED_STOP_SMALL / NO_BOUNDARY) | `RULE_10020`, `RULE_10022`, `RULE_10026`, `RULE_10028`, `RULE_10031`, `RULE_10032`, `RULE_10033`, `RULE_10034`, `RULE_10036`, `RULE_10037`, `RULE_10040`, `RULE_10041` | 1 |
 | `JS_PROTO` | 303 | `RULE_303` | 1 |
 | `XXE` | 307 | `RULE_307` | 1 |
 | `PHP_WEBSHELL_BODY` | 416, 417 | `RULE_416`, `RULE_417` | 1 |
@@ -319,7 +319,9 @@ are placed in the late group like traversal.
 The late group, in evaluation order: the TranslatePress / Joomla API /
 SessionReaper / Sneeit / PHP multipart / WP Rocket / php-src / Magento
 PolyShell / PixelYourSite CVE legs (10018-10020, 10037, 10040, 10036, 10022,
-10034, 10031, 10033, 10028, 10026), then 511, 201, 440, 319, 303, 415,
+10034, 10031, 10033, 10028, 10026), then the deferred 10041 (SessionReaper's
+SESSION_OBJECT / SESSION_CONFIG) and 333 (329's object with a
+`wordpress_logged_in_` cookie), then 511, 201, 440, 319, 303, 415,
 then traversal 101 / 103 (and the held 331, 417 and 10032 after them). A held
 block rule must go there; an armed rule there is merely late.
 

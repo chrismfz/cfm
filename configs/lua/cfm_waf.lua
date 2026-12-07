@@ -150,11 +150,12 @@ local CFG = {
                                        -- (promoted from logonly: serialized blobs in URL args are
                                        --  insecure-deserialization probes; legit apps carry these
                                        --  in cookies/POST bodies, not URL args — 0 hits in 6 weeks)
-  rule_php_object_injection = "block", -- UNAUTH PHP object injection O:N:"…"/C:N:"…" (deserialization->RCE); with a wordpress_logged_in_ cookie: logonly, tag :WP_LOGGED_IN (shadow since 2026-12-05; it used to skip)
+  rule_php_object_injection = "block", -- UNAUTH PHP object injection O:N:"…"/C:N:"…" (deserialization->RCE); with a wordpress_logged_in_ cookie it is rule 333's (below)
                                        -- in args OR body, incl. base64 (Tzo/Qzo). Emits WAF_RCE (armed).
                                        -- Enforced on unauth requests only: legit serialized blobs ride
                                        -- authenticated admin-ajax; rule 306 keeps the auth'd case at
-                                       -- challenge (args), 329 records it logonly.
+                                       -- challenge (args); 333 takes 329's object with the cookie.
+  rule_php_object_injection_wp_cookie = "block", -- rule 329's object with a wordpress_logged_in_ cookie (tag :WP_LOGGED_IN). The cookie used to skip 329 (legit serialized blobs were assumed to ride admin-ajax), which made it a free bypass: the edge cannot check it and any client can send one (the SessionReaper upload, 2026-12-04, Magento). Logonly shadow 2026-12-05..07: 0 hits fleet-wide in 48 h. Block since 2026-12-07, edge 403 only: the ban is held (HoldAutoblock, RULE_333 = 0), since a real admin request is the FP to fear; late, with the held rules (at ::done:: when an earlier block ended the check).
 
   -- Per-tag override modes for cmd payloads.
   -- Empty/nil means: fall back to rule_cmd_payload.
@@ -272,7 +273,8 @@ local CFG = {
   rule_cve_magento_polyshell = "block", -- CVE-2026-48356 "PolyShell": Magento Open Source / Adobe Commerce unauth arbitrary file upload through a cart item's custom option `file_info` (base64 file, attacker's name and extension). Blocks a cart-save request (REST cart-items routes for guest / customer / admin carts, the quote save PUT …/carts/<id>, sync / async / async-bulk, route read from $uri and the raw path; SOAP naming a cart or cart-item repository) carrying custom_options, file_info AND base64_encoded_data in its JSON keys, XML element / attribute names (SOAP is XML whatever its type) or query / form-field bracket keys (a multipart POST reaches Magento's input through $_POST), in any spelling Magento reads as them (it drops `_` and ignores case; FILE_INFO). Source: Sansec, Magento's own code, the 2026-10-29 attack on orion. Armed: no legitimate client sends a file this way.
   rule_cve_magento_polyshell_unseen = "block", -- CVE-2026-48356, the inferences, 403 with the autoblock held per rule (HoldAutoblock, RULE_10028 = 0). On a cart-save request 10027 could not read (late with the other held rules; right after 10027 in cfm.lua's burn-in second pass): a body the edge did not hold whole (OVERSIZE: cut past waf_body_max_len or declared but unread, with custom_options in view or on the guest / customer cart-save routes; on SOAP naming a cart service), an XML entity declaration (XML_ENTITY), or a JSON / XML body the scan cannot read as Magento would (UNREADABLE). Late, logonly: the same three names on a web API request that saves no cart (FILE_INFO_ELSEWHERE: an order an integration writes back can carry them, and no file is written there).
   rule_cve_magento_cosmicsting = "logonly", -- CVE-2024-34102 "CosmicSting" (APSB24-40; Magento 2.3.1 .. 2.4.7; 2.2.x and 2.3.0 build no nested constructor args): unauthenticated XXE through nested deserialization — the web API filled constructor parameters from the input, down to a SimpleXMLElement's `sourceData` (every XXE-capable one in core is named so), whose XML loads a remote DTD and exfiltrates app/etc/env.php (the admin-JWT crypt key). PoC: POST /rest/all/V1/guest-carts/<id>/estimate-shipping-methods, {"address":{"totalsReader":{"collectorList":{"totalCollector":{"sourceData":{"data":"<?xml …<!ENTITY % … SYSTEM …>","options":16}}}}}}. On a REST (write method) or SOAP call: a `sourceData` key in the JSON keys, XML names or query / form bracket keys, as Magento reads them (`_` dropped, case ignored) (SOURCE_DATA); in a REST JSON / XML body, an XML entity declaration (XML_ENTITY) or an external DTD — DOCTYPE SYSTEM, PUBLIC off www.w3.org, UTF-16 XML in a JSON value (XML_DTD); a REST body cut past waf_body_max_len on the guest-carts / carts/mine routes (OVERSIZE). Sources: Assetnote / slcyber write-up, spacewasp CVE-2024-34102.md, Magento's ServiceInputProcessor per tag (2026-12-05). Logonly burn-in (check each hit's host is a Magento shop: any /rest/…/v<n>/ path counts); a promotion to block must add "10038" to cfm.lua's BURNIN_ENFORCE_IDS.
-  rule_cve_magento_sessionreaper = "block", -- CVE-2025-54236 "SessionReaper" (Magento / Adobe Commerce; Adobe's hotfix MCLOUD-14016 ships for 2.4.x, and 2.3.7 has the same ServiceInputProcessor::getConstructorData and upload controller, so an EOL 2.3 shop has no patch): unauthenticated nested deserialization that points the session save path at a PHP session file the attacker uploaded through the customer address file upload (/customer/address_file/upload, `custom_attributes[…]`; Adobe did not patch the upload). Stage 1 only, as PHP and Magento read it: on that route a file part whose stored name (basename, [^a-z0-9_.-] -> `_`) starts `sess_` (SESSION_FILE), a file part holding a PHP object O:N:"/C:N:" (SESSION_OBJECT), a multipart body cut past waf_body_max_len (OVERSIZE: PHP's session decoder takes any padding before `_|O:…`, which hides it from rule 329's scan); stage 2, a `sessionConfig` name in a REST (write) / SOAP call's input, read as 10038 reads `sourceData` (SESSION_CONFIG: the PoC's sink, `context → urlBuilder → session → sessionConfig → savePath`, from guest-carts …/order, …/set-payment-information, …/estimate-shipping-methods). Rule 329 blocked the one upload seen (mars, 2026-12-04), but only records (logonly) a request carrying a wordpress_logged_in_ cookie, which a Magento shop ignores; this one runs first; a logonly tag is listed with 329's block (also_rule_ids). Padding past waf_body_max_len on the cart routes is 10038's OVERSIZE. Sources: Adobe's patch (magento-cloud-patches 7f46bdfe78...38d355d5ce), magento2 2.3.7 / 2.4.7 source, Sansec's SessionReaper write-ups (IOC `_|O:31:"GuzzleHttp\Cookie\FileCookieJar"`), the public PoC alexb616/SessionReaper-CVE-2025-54236, read 2026-12-05. Block since 2026-12-05 for SESSION_FILE and OVERSIZE (a `sess_` file upload has no legitimate use, and padding before it would turn a SESSION_FILE block into an OVERSIZE; no legit request on the route in the fleet's retained edge logs; armed: WAF_CVE's 6 h ban), in cfm.lua's BURNIN_ENFORCE_IDS; SESSION_OBJECT and SESSION_CONFIG stay logonly in code whatever the mode, until their burn-in hits are read. OTHER_ROUTE is rule 10040's.
+  rule_cve_magento_sessionreaper = "block", -- CVE-2025-54236 "SessionReaper" (Magento / Adobe Commerce; Adobe's hotfix MCLOUD-14016 ships for 2.4.x, and 2.3.7 has the same ServiceInputProcessor::getConstructorData and upload controller, so an EOL 2.3 shop has no patch): unauthenticated nested deserialization that points the session save path at a PHP session file the attacker uploaded through the customer address file upload (/customer/address_file/upload, `custom_attributes[…]`; Adobe did not patch the upload). Stage 1 only, as PHP and Magento read it: on that route a file part whose stored name (basename, [^a-z0-9_.-] -> `_`) starts `sess_` (SESSION_FILE), a file part holding a PHP object O:N:"/C:N:" (SESSION_OBJECT), a multipart body cut past waf_body_max_len (OVERSIZE: PHP's session decoder takes any padding before `_|O:…`, which hides it from rule 329's scan); stage 2, a `sessionConfig` name in a REST (write) / SOAP call's input, read as 10038 reads `sourceData` (SESSION_CONFIG: the PoC's sink, `context → urlBuilder → session → sessionConfig → savePath`, from guest-carts …/order, …/set-payment-information, …/estimate-shipping-methods). Rule 329 blocked the one upload seen (mars, 2026-12-04), but only records (logonly) a request carrying a wordpress_logged_in_ cookie, which a Magento shop ignores; this one runs first; a logonly tag is listed with 329's block (also_rule_ids). Padding past waf_body_max_len on the cart routes is 10038's OVERSIZE. Sources: Adobe's patch (magento-cloud-patches 7f46bdfe78...38d355d5ce), magento2 2.3.7 / 2.4.7 source, Sansec's SessionReaper write-ups (IOC `_|O:31:"GuzzleHttp\Cookie\FileCookieJar"`), the public PoC alexb616/SessionReaper-CVE-2025-54236, read 2026-12-05. Block since 2026-12-05 for SESSION_FILE and OVERSIZE (a `sess_` file upload has no legitimate use, and padding before it would turn a SESSION_FILE block into an OVERSIZE; no legit request on the route in the fleet's retained edge logs; armed: WAF_CVE's 6 h ban), in cfm.lua's BURNIN_ENFORCE_IDS; SESSION_OBJECT and SESSION_CONFIG are rule 10041's (block, ban held, since 2026-12-07). OTHER_ROUTE is rule 10040's.
+  rule_cve_magento_sessionreaper_held = "block", -- CVE-2025-54236 "SessionReaper", rule 10039's SESSION_OBJECT (a file part holding a PHP object on the address file upload) and SESSION_CONFIG (a `sessionConfig` name in a REST / SOAP call's input, the chain's stage 2). Logonly burn-in 2026-12-05..07: every hit an attack (4 SESSION_CONFIG on inoxweb.gr, each the second step of a blocked SESSION_FILE upload or a PoC replay; 0 SESSION_OBJECT). Block since 2026-12-07, edge 403 only: the ban is held (HoldAutoblock, RULE_10041 = 0); detected by 10039's pass, recorded late with the held rules (at ::done:: when an earlier block ended the check, early in cfm.lua's burn-in second pass; in BURNIN_ENFORCE_IDS). 10039 disabled leaves it on.
   rule_cve_magento_sessionreaper_elsewhere = "block", -- CVE-2025-54236 "SessionReaper" stage 1 off the address file upload route (rule 10039's route is the one Sansec and the PoC name; Sansec says the upload controller is reachable more than one way): a multipart file part whose stored name starts `sess_` AND holds a PHP object (OTHER_ROUTE). Block since 2026-12-05, edge 403 only: the ban is held per rule (HoldAutoblock, RULE_10040 = 0), since a host admin moving real PHP session files through a file manager would match. Late, with the other held rules (early in cfm.lua's burn-in second pass, like 10028; in BURNIN_ENFORCE_IDS).
   rule_cve_fabrik_listfilter_eval = "block", -- CVE-2026-67282 (Fabrik for Joomla 1.0.0–4.6.7, fixed in 4.7.2 with CVE-2026-66915): unauth RCE through the list filter, which runs `<table>___<element>[value]` as PHP when the element also carries `[eval]` set. Fires on a request field (query, urlencoded or multipart POST) with an `[eval]` index on a Fabrik request (option=com_fabrik, `fabrik` in the path, or the element name's `___`): EVAL_ARG / EVAL_BODY for a set value, EVAL_ZERO (always logonly) for `=0`. Source: the dmkomotinis.gr compromise (earth, 2026-11-12). Fabrik's own filter form posts `[eval]=0` (POST bodies, which the access log does not carry). Promoted logonly→block 2026-11-17 (burn-in: a 14-day read of all 8 nodes' cfm.waf.log found EVAL_ZERO only, 10 hits from Greek users on three Fabrik sites, and EVAL_ARG / EVAL_BODY only from the attacker); WAF_CVE armed, so the first probe (`[value]=1;` with `[eval]=1`) bans, before any payload reaches rule 332.
   rule_cve_drupal_render_callback = "block", -- CVE-2026-108097 (SA-CORE-2026-014, Drupal Field UI, fixed 2026-10-14 in 10.6.19 / 11.3.19 / 11.4.10) and CVE-2018-7600 (Drupalgeddon2): a render-array callback key (#region_callback, #post_render, #pre_render, #lazy_builder, #access_callback) sent as a request-field NAME or a JSON object KEY (JSON body on POST / PUT / PATCH; in a field value that is a JSON document, #region_callback only), or in the query of Drupal 7's `destination` (never the words in a value). Runs right after 10027 and is enforced in the body burn-in (cfm.lua BURNIN_ENFORCE_IDS). Drupal builds those keys server-side, so no legitimate request carries one; a 7-day read of all 8 edge nodes (2026-11-18) found them only in attacks (the lab-route probe, a Drupalgeddon2 payload that got a 200). Block, WAF_CVE armed: three EOL Drupal sites on the fleet (8.6, 9.3) cannot take the core patch.
@@ -666,6 +668,7 @@ local RULE_IDS = {
   rule_coinminer               = 327,
   rule_log4shell               = 328,
   rule_php_object_injection    = 329,
+  rule_php_object_injection_wp_cookie = 333,
 
   -- 4xx upload / malware
   rule_upload_filename         = 401,
@@ -770,6 +773,7 @@ local RULE_IDS = {
   rule_cve_magento_cosmicsting = 10038,
   rule_cve_magento_sessionreaper = 10039,
   rule_cve_magento_sessionreaper_elsewhere = 10040,
+  rule_cve_magento_sessionreaper_held = 10041,
   rule_cve_wp_pagename_traversal = 10017,
   rule_cve_translatepress_reset_preview = 10018,
   rule_cve_translatepress_reset_preview_authed = 10020,
@@ -1236,13 +1240,18 @@ local function check_impl(ctx, st)
   -- (SESSION_CONFIG; shares 10027's per-request context).
   -- SESSION_FILE / OVERSIZE block (armed; in cfm.lua's
   -- BURNIN_ENFORCE_IDS, so its block cannot end the burn-in pass early
-  -- unenforced); SESSION_OBJECT / SESSION_CONFIG are logonly whatever the
-  -- mode, until their burn-in hits are read. OTHER_ROUTE (off the route) is
-  -- rule 10040's, ban held, late with the held rules. It runs before rule 329, which blocks a plain
-  -- upload: a logonly tag is listed with 329's block (also_rule_ids).
+  -- unenforced). SESSION_OBJECT / SESSION_CONFIG are rule 10041's, whose
+  -- ban is held: a held block shadows armed ones (CLAUDE.md §6), so its
+  -- block is deferred to the late group (st.sessionreaper_held; at ::done::
+  -- if an earlier block ended the check, listed with that block through
+  -- also_rule_ids), and recorded here only in the burn-in second pass (that
+  -- pass ends at the first block, as for 10040 below) or at a non-block
+  -- mode. OTHER_ROUTE (off the route) is rule 10040's, ban held, late with
+  -- the held rules. It runs before rule 329, which blocks a plain upload.
   do
     local mode = rule_mode(CFG.rule_cve_magento_sessionreaper, "block")
-    if mode ~= "disabled" then
+    local mode_held = rule_mode(CFG.rule_cve_magento_sessionreaper_held, "block")
+    if mode ~= "disabled" or mode_held ~= "disabled" then
       local unread = ctx.body_unread == true or ctx.body_deferred == true
       local tag = det.detect_cve_magento_sessionreaper(uri, m_lower, body, headers, unread)
       if tag == "OTHER_ROUTE" then tag = nil end  -- rule 10040's
@@ -1250,12 +1259,19 @@ local function check_impl(ctx, st)
         st.polyshell = st.polyshell or {}
         tag = det.detect_cve_magento_sessionreaper_api(uri, raw_uri, m_lower, args, body, headers, unread, st.polyshell)
       end
-      if tag and tag ~= "SESSION_FILE" and tag ~= "OVERSIZE" then
-        mode = "logonly"  -- every enforcing mode, challenge included
-      end
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:" .. tag, ttl, mode, RULE_IDS.rule_cve_magento_sessionreaper) then goto done end
+      local reason = tag and ("WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:" .. tag)
+      if tag == "SESSION_FILE" or tag == "OVERSIZE" then
+        if mode ~= "disabled" then
+          local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+          if record(reason, ttl, mode, RULE_IDS.rule_cve_magento_sessionreaper) then goto done end
+        end
+      elseif tag and mode_held ~= "disabled" then
+        local ttl = (mode_held == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if mode_held == "block" and not ctx.burnin_pass then
+          st.sessionreaper_held = { reason = reason, ttl = ttl }
+        elseif record(reason, ttl, mode_held, RULE_IDS.rule_cve_magento_sessionreaper_held) then
+          goto done
+        end
       end
     end
   end
@@ -2254,11 +2270,13 @@ local function check_impl(ctx, st)
   -- the cookie a free bypass: the edge cannot check it (no WordPress secret),
   -- any client can send one, and a non-WordPress app (Magento: the SessionReaper
   -- upload, 2026-12-04) ignores it. Since 2026-12-05 such a request is scanned
-  -- and recorded LOGONLY, tag suffix `:WP_LOGGED_IN`, whatever the rule's mode
-  -- (shadow), at ::done:: so it never takes the headline from another hit:
-  -- the hits show what logged-in traffic sends before anything is enforced
-  -- on it. A path exemption was rejected: Magento routes extra path
-  -- segments as parameters, so `/wp-admin/` can be appended to any route.
+  -- and is rule 333's, tag suffix `:WP_LOGGED_IN` (a logonly shadow until
+  -- 2026-12-07, 0 hits in 48 h; block since, its ban held). Its block is
+  -- deferred to the late group (st.php_obj_cookie; at ::done:: if an
+  -- earlier block ended the check), so it never takes the headline or the
+  -- ban from an armed hit. A path exemption was rejected: Magento routes
+  -- extra path segments as parameters, so `/wp-admin/` can be appended to
+  -- any route.
   -- Akeeba Restore endpoints (Joomla core update / Akeeba Backup restore) are
   -- excluded: they legitimately POST a base64 serialized `factory` object every
   -- extraction step, indistinguishable by shape from an attack (FP 2026-07-17).
@@ -2267,14 +2285,30 @@ local function check_impl(ctx, st)
   -- not the route (FP 2026-09-21; see is_joomla_autoupdate_request).
   do
     local mode = rule_mode(CFG.rule_php_object_injection, "block")
-    if mode ~= "disabled"
+    local mode_cookie = rule_mode(CFG.rule_php_object_injection_wp_cookie, "block")
+    local wp_cookie = lower(cookie):find("wordpress_logged_in_", 1, true) ~= nil
+    -- 333 is never stronger than 329: an operator's 329 exclude (per vhost,
+    -- a site owner's rule exclude) or a weaker 329 mode silenced the cookie
+    -- case before 333 existed, and must still.
+    if skip_rule_ids and skip_rule_ids[RULE_IDS.rule_php_object_injection] then
+      mode_cookie = "disabled"
+    elseif (ACTION_SEVERITY[mode] or 0) < (ACTION_SEVERITY[mode_cookie] or 0) then
+      mode_cookie = mode
+    end
+    if ((wp_cookie and mode_cookie ~= "disabled") or (not wp_cookie and mode ~= "disabled"))
        and not det.is_akeeba_restore_endpoint(uri)
        and not det.is_joomla_autoupdate_request(uri, args, body, headers) then
       local tag = det.detect_php_object_injection(get_norm_ab(), args, body)
-      if tag and lower(cookie):find("wordpress_logged_in_", 1, true) then
-        -- recorded at ::done::, last: as the first logonly hit it would take
-        -- the headline (and the push) from every later logonly rule
-        st.php_obj_shadow = "WAF_RCE:PHP_OBJECT_INJECTION:" .. tag .. ":WP_LOGGED_IN"
+      if tag and wp_cookie then
+        -- Rule 333. A block is deferred (late group / ::done::); a logonly
+        -- or challenge mode is recorded at ::done::, last: as the first
+        -- logonly hit it would take the headline (and the push) from every
+        -- later logonly rule.
+        st.php_obj_cookie = {
+          reason = "WAF_RCE:PHP_OBJECT_INJECTION:" .. tag .. ":WP_LOGGED_IN",
+          ttl = (mode_cookie == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec,
+          action = mode_cookie,
+        }
         tag = nil
       end
       if tag then
@@ -3086,6 +3120,22 @@ local function check_impl(ctx, st)
     end
   end
 
+  -- ── Held CVE / RCE blocks deferred from earlier steps (10041, 333) ───────
+  -- SessionReaper's SESSION_OBJECT / SESSION_CONFIG (rule 10041, from the
+  -- 10039 pass) and rule 329's object with a wordpress_logged_in_ cookie
+  -- (rule 333, step 31b): blocks whose ban is held, so recorded here, after
+  -- every armed block family.
+  if st.sessionreaper_held then
+    local b = st.sessionreaper_held
+    st.sessionreaper_held = nil
+    if record(b.reason, b.ttl, "block", RULE_IDS.rule_cve_magento_sessionreaper_held) then goto done end
+  end
+  if st.php_obj_cookie and st.php_obj_cookie.action == "block" then
+    local b = st.php_obj_cookie
+    st.php_obj_cookie = nil
+    if record(b.reason, b.ttl, "block", RULE_IDS.rule_php_object_injection_wp_cookie) then goto done end
+  end
+
   -- ── XML-RPC pingback block (rule 511), deferred from step 26 ─────────────
   -- Every pingback.ping blocks (403), but its waf_security ban is held in
   -- code (WAFRule.HoldAutoblock, RULE_511 = 0): WordPress itself sends one
@@ -3391,9 +3441,14 @@ local function check_impl(ctx, st)
   end
 
   ::done::
-  -- An earlier block ended evaluation before a deferred block (511, 201) was
-  -- recorded: keep the hit (it does not take the headline, an equal-severity
-  -- hit is already there).
+  -- An earlier block ended evaluation before a deferred block (10041, 333,
+  -- 511, 201) was recorded: keep the hit (it does not take the headline, an
+  -- equal-severity hit is already there).
+  if st.sessionreaper_held then
+    record(st.sessionreaper_held.reason, st.sessionreaper_held.ttl, "block",
+      RULE_IDS.rule_cve_magento_sessionreaper_held)
+    st.sessionreaper_held = nil
+  end
   if st.xmlrpc_pingback then
     record(st.xmlrpc_pingback.reason, st.xmlrpc_pingback.ttl, "block", RULE_IDS.rule_xmlrpc_pingback)
     st.xmlrpc_pingback = nil
@@ -3402,11 +3457,14 @@ local function check_impl(ctx, st)
     record(st.bad_ua.reason, st.bad_ua.ttl, "block", RULE_IDS.rule_bad_ua)
     st.bad_ua = nil
   end
-  -- Rule 329's shadow hit (a wordpress_logged_in_ cookie, see step 31b):
-  -- logonly, recorded last so it is the headline only when nothing else hit.
-  if st.php_obj_shadow then
-    record(st.php_obj_shadow, CFG.default_ttl_sec, "logonly", RULE_IDS.rule_php_object_injection)
-    st.php_obj_shadow = nil
+  -- Rule 333 (rule 329's object with a wordpress_logged_in_ cookie, see
+  -- step 31b): a block an earlier block cut short, or a logonly / challenge
+  -- mode, recorded last so a non-block hit is the headline only when nothing
+  -- else hit.
+  if st.php_obj_cookie then
+    record(st.php_obj_cookie.reason, st.php_obj_cookie.ttl, st.php_obj_cookie.action,
+      RULE_IDS.rule_php_object_injection_wp_cookie)
+    st.php_obj_cookie = nil
   end
   if final_sev == 0 then
     return false, nil, nil, nil
@@ -3420,9 +3478,9 @@ end
 -- them all first (see "Bad UA block, deferred" and "XML-RPC pingback block,
 -- deferred"), and under fail_open a rule that raised would let the request
 -- through uninspected (cfm.lua's waf_error) where it used to be blocked.
--- Blocked as the deferred rule here instead (511 when both are pending; the
--- request blocks either way); with no deferred block the error goes up as
--- before. A deferred 511 is stored only when 511 is not excluded for the
+-- Blocked as the deferred rule here instead (511, then 10041, 333, 201, the
+-- first one pending; the request blocks either way); with no deferred block
+-- the error goes up as before. A deferred 511 is stored only when 511 is not excluded for the
 -- vhost; 201's is stored regardless, so its exclusion is checked here.
 function _M.check(ctx)
   local st = {}
@@ -3434,7 +3492,17 @@ function _M.check(ctx)
   -- Under critical_only neither deferred block is of a kept family (201 is
   -- WAF_BAD_UA; a deferred 511 is not stored at all).
   if c.critical_only == true then ua = nil end
+  -- The held CVE / RCE blocks deferred to the late group (10041, 333) too,
+  -- honouring the vhost's rule excludes and critical_only as record() does.
+  local sr = st.sessionreaper_held
+  if sr and c.skip_rule_ids and c.skip_rule_ids[RULE_IDS.rule_cve_magento_sessionreaper_held] then sr = nil end
+  local oc = st.php_obj_cookie
+  if oc and oc.action ~= "block" then oc = nil end
+  if oc and c.skip_rule_ids and c.skip_rule_ids[RULE_IDS.rule_php_object_injection_wp_cookie] then oc = nil end
+  if oc and c.critical_only == true then oc = nil end  -- WAF_RCE is not a kept family
   local b, rid = st.xmlrpc_pingback, RULE_IDS.rule_xmlrpc_pingback
+  if not b and sr then b, rid = sr, RULE_IDS.rule_cve_magento_sessionreaper_held end
+  if not b and oc then b, rid = oc, RULE_IDS.rule_php_object_injection_wp_cookie end
   if not b then b, rid = ua, RULE_IDS.rule_bad_ua end
   if not b then error(hit, 0) end
   -- One line a minute per node and rule (a scan sends this request by the
@@ -3499,8 +3567,9 @@ local PUSH_COOLDOWN_FAMILY = {
 -- band first). cfm.lua ships them on the ip_push so a rule that only ever
 -- matches BEHIND a stronger one (a logonly scanner that loses the headline to
 -- a challenge-tier rule) is measurable. A rule placed after a BLOCK never runs
--- on that request (`goto done`), so it cannot appear here — except rule
--- 201's deferred block, appended at ::done:: behind an earlier block. Record-only.
+-- on that request (`goto done`), so it cannot appear here — except the
+-- deferred blocks (10041, 333, 511, 201), appended at ::done:: behind an
+-- earlier block. Record-only.
 local ALSO_RULE_IDS_MAX = 16
 function _M.also_rule_ids(hits, headline_id)
   local out, seen = {}, {}
