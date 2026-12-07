@@ -281,8 +281,7 @@ Kept here so a later session finds them; strike one when it is done or decided.
 - **The armed would_ask ask (#1886)**: first read 2026-12-03 21:00 EET, then 24 h: asks per vhost, clicks per group (farm fps, `5b6cecc9`, GR/CY people), `v2_clk` of farm vs people's clicks, `would_ask_in=key`, verify 403s per CGNAT address. Kill switch `CHALLENGE_V2_CONFIRM_ASK = 0`.
 - **#1886 leftovers (minor, fail-safe)**: a reject that joined, then a pass on the same cookie, does not count its network for `join`; the button's 270 s staleness reads the client's wall clock; the echo store's slack covers a PoW TTL up to ~10 minutes.
 - ~~**Unsolved-challenge hold exit review: by 2026-12-08**~~ — **decided 2026-12-07: `enforce` by default, `CHALLENGE_UNIQHOSTS_IP` kept at log** (`CHALLENGE_UNSOLVED_HOLD_LOG_REASONS`; read: entry 2026-12-07; master plan §5 candidate 7).
-- ~~**N4**~~ — **decided 2026-12-07: not built** (master plan §5 N4; read: entry 2026-12-07 night "N4"). The binding stays on the exact address. Left open, measurement only: a clearance `ip_mismatch` counter that counts only after the HMAC verified, and whether people's `same_ip` `bad_token` rejects are numerous enough to justify a sub-reason.
-- **N3** (HTTP/2 fingerprint at the edge): spike in progress in the cfm-edge session (2026-12-07).
+- **N4** (network-bound page token, the Syzefxis NAT pool's `bad_token` rejects) and **N3** (HTTP/2 fingerprint at the edge): queued, each its own design, to take up with the cfm-edge session (operator, 2026-12-07). Found 2026-12-07: the clearance is bound to the exact address too (`issueClearanceToken`, `cfm_clearance.lua` `ip_mismatch`), so N4's design covers the page token AND the clearance, and must answer CLAUDE.md §5's rule that a clearance cookie is never keyed on `ipkey.Client`; a possible first step is a shadow `would_pass_net` (the exact check failed, the client's /24 or /64 would have passed), log only.
 - **Retired 2026-12-04** (fleet read, 6 nodes, 458 Greek solves with real input, 26 Greek clickers, ~38 900 farm solves; none of them separated people from farms): `pow_khs=`, `ua_lag=` (also off `signal=post_solve`; so "`ua_lag` kept across a daemon restart" is dropped from the queue), `scr_shape=`, `cvw=` and `raf` inside `sig=` (the page no longer measures `cvw` or `raf`).
 - **Retired 2026-12-04: Signal O** (`signal=origin_403_burst`, knobs `ABUSE_SHADOW_ORIGIN403` / `_PER_MIN`): zero lines in 29 days of `cfm.abuse_shadow.log` on earth and qualityweb, none that day on orion; in 8 days of edge logs on titan, earth, orion and speedhost no POST was answered 403 by the origin outside CFM's own paths (the edge WAF refuses them first: titan `cfm_block` POST 403s 4 803 admin-ajax, 5 582 xmlrpc.php, 3 556 wp-login.php), and its case (CVE-2026-19632 TranslatePress) is WAF_CVE block rules 10018/10019/10020.
 - **Not yet in the plan, from the 2026-12 sessions**: the BPF TCP/SYN OS fingerprint PR (an OS claim checked against the TCP stack). Each needs a line in the master plan before it starts.
@@ -371,43 +370,6 @@ recorded here, not fixed, so a later session does not trip on them.
   `hc` before calling a reject human.
 
 ## 6. Entries
-
-### 2026-12-07 night — N4: `bad_token` verify rejects by network (8 nodes, `cfm.challenges.log` 2026-12-06 → 12-08 ~01:00 EET)
-
-The question (master plan N4): would binding the page token to the client's
-/24 (IPv4) or /64 (IPv6) instead of its exact address spare people behind a
-NAT pool? Read-only: each node's current and newest rotated challenges log.
-Each `bad_token` is classed by its closest relation to the other addresses
-that showed the same challenge `ref=` (page, resources, verify): `same_ip`,
-`same64`, `same24`, `same16`, `other`, or `noref` (no other line for it).
-
-| Node | `bad_token` | Distinct IPs | Solved | `same24` | `same_ip` | Top /24 |
-|---|---|---|---|---|---|---|
-| qualityweb | 75 349 | 348 | 934 | 41 447 | 512 | 202.46.61–62 (AS55967 Baidu): 75 071 |
-| titan | 8 361 | 1 837 | 974 | 6 422 | 889 | 116.179.37 (AS4837 Baiduspider-render): 6 069 |
-| orion | 2 259 | 1 683 | 950 | 1 133 | 107 | 43.119.100/104 and 47.82.201/202 (cloud): ~1 000 |
-| earth | 2 084 | 765 | 1 233 | 1 539 | 122 | 116.179.37: 1 497 |
-| rigel | 1 226 | 769 | 737 | 143 | 112 | `noref` from datacenters (Hetzner, Contabo) |
-| mars | 533 | 470 | 854 | 164 | 32 | 43.172 / 43.173 rotating across the /16 |
-| virgo | 12 | 12 | 69 | 3 | 0 | noise |
-
-- **`same24` is bot pools.** Baidu's two ASNs and the cloud /24s rotate the
-  address per request inside one /24; the qualityweb pool (UA
-  Chrome/133.0.6943.141, 206 addresses, mostly www.ekalogeropoulos.gr) also
-  took 19 `v2_reject`. A /24 binding would move them from the token check
-  to the full verify.
-- **People behind NAT are negligible.** Syzefxis AS35506 (84.205.214.0/24,
-  the pool that opened N4): 10 rejects on earth, 6 `same_ip`, 2 `same24`,
-  2 `noref`.
-- **The /16 farms** (43.172 / 43.173, 161.120) would fail a /24 binding too.
-- **`same_ip` rejects exist** (titan: 185.239.246.0/24 248 and
-  185.160.44.0/24 105, almost all `same_ip`, which looks like a bot replaying
-  an old token; also single Greek consumer addresses, e.g. a Cosmote IPv6
-  client). For a person the likely cause is several tabs overwriting
-  `cfm_chal`, or a UA change: a failure the address binding does not cause.
-- Actions: N4 decided, not built (master plan §5 N4). Open, measurement
-  only: the post-HMAC clearance `ip_mismatch` counter and the size of
-  people's `same_ip` rejects.
 
 ### 2026-12-07 night — `verify_fcrdns`: SEO crawlers under a vhost-wide challenge (8 nodes, edge access logs, 2026-12-05 → 12-08 ~00:40 EET)
 
