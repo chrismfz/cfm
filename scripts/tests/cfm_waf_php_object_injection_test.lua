@@ -24,6 +24,7 @@ _G.ngx = {
 
 package.path = "configs/lua/?.lua;" .. package.path
 local waf = require("cfm_waf")
+local DET = require("cfm_waf_detectors")
 
 local fails = 0
 local function check(cond, msg)
@@ -97,10 +98,40 @@ cookie_hit(get('data=O:4:"Evil":0:{}', "a=1; WORDPRESS_LOGGED_IN_x=1"),
        "cookie name matched case-insensitively", PLAIN .. ":WP_LOGGED_IN", "block")
 clean(post('data=a:2:{i:0;s:1:"x";i:1;s:1:"y";}', WP_COOKIE),
       "AUTHENTICATED serialized ARRAY — not an object")
--- 333's mode, not 329's, drives the cookie case
+-- 333 is never stronger than 329: 329 disabled, weaker, or excluded for the
+-- vhost silences (or caps) the cookie case too
 set_only({ rule_php_object_injection = "disabled", rule_php_object_injection_wp_cookie = "block" })
-cookie_hit(post('payload=O:4:"Evil":0:{}', WP_COOKIE), "333 runs with 329 disabled", PLAIN .. ":WP_LOGGED_IN", "block")
+clean(post('payload=O:4:"Evil":0:{}', WP_COOKIE), "333 off with 329 disabled")
 clean(post('payload=O:4:"Evil":0:{}'), "no cookie with 329 disabled")
+set_only({ rule_php_object_injection = "logonly", rule_php_object_injection_wp_cookie = "block" })
+cookie_hit(post('payload=O:4:"Evil":0:{}', WP_COOKIE), "333 capped at 329's logonly", PLAIN .. ":WP_LOGGED_IN", "logonly")
+set_only({ rule_php_object_injection = "block", rule_php_object_injection_wp_cookie = "block" })
+do
+  local c = post('payload=O:4:"Evil":0:{}', WP_COOKIE); c.skip_rule_ids = { [329] = true }
+  clean(c, "a vhost exclude of 329 covers 333")
+  c = post('payload=O:4:"Evil":0:{}', WP_COOKIE); c.skip_rule_ids = { [333] = true }
+  clean(c, "a vhost exclude of 333")
+  c = post('payload=O:4:"Evil":0:{}', WP_COOKIE); c.critical_only = true
+  clean(c, "critical_only drops 333 (WAF_RCE is not kept)")
+end
+-- A rule that raises after 31b: the deferred 333 block still blocks.
+do
+  local orig = DET.detect_cve_pixelyoursite_session_xss
+  if orig then
+    set_only({ rule_php_object_injection = "block", rule_php_object_injection_wp_cookie = "block",
+               rule_cve_pixelyoursite_session_xss = "block" })
+    DET.detect_cve_pixelyoursite_session_xss = function() error("boom") end
+    local hit, reason, _, action, _, rid = waf.check(post('payload=O:4:"Evil":0:{}', WP_COOKIE))
+    check(hit == true and action == "block" and tonumber(rid) == 333 and reason == PLAIN .. ":WP_LOGGED_IN",
+      "a raise after 31b blocks as the deferred 333 (got " .. tostring(reason) .. " " .. tostring(rid) .. ")")
+    local c = post('payload=O:4:"Evil":0:{}', WP_COOKIE); c.skip_rule_ids = { [333] = true }
+    local ok = pcall(waf.check, c)
+    check(not ok, "a raise with 333 excluded goes up as before")
+    DET.detect_cve_pixelyoursite_session_xss = orig
+  else
+    check(false, "test setup: detect_cve_pixelyoursite_session_xss missing")
+  end
+end
 set_only({ rule_php_object_injection = "block", rule_php_object_injection_wp_cookie = "logonly" })
 cookie_hit(post('payload=O:4:"Evil":0:{}', WP_COOKIE), "333 at logonly records logonly", PLAIN .. ":WP_LOGGED_IN", "logonly")
 fires(post('payload=O:4:"Evil":0:{}'), "no cookie: 329's own mode", PLAIN)

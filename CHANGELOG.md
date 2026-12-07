@@ -32,7 +32,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
     (`:WP_LOGGED_IN`). Rule 329 blocks the same object without the cookie; with it, it was only logged, and any
     client can send the cookie. 0 hits in 48 h.
   - Both are recorded after the armed rules, so an armed block on the same request keeps its ban.
-  - If a WordPress admin action is refused, set `rule_php_object_injection_wp_cookie` to `logonly`.
+  - 333 is never stronger than 329: an existing exclude of rule 329 (per vhost, or a site owner's) or a weaker
+    329 mode covers it too.
+  - If a legitimate request is refused: exclude rule 329 for that vhost/path (covers 333), or set
+    `rule_php_object_injection_wp_cookie` / `rule_cve_magento_sessionreaper_held` to `logonly` node-wide
+    (10xxx rules take no per-rule exclude).
 - **The unsolved-challenge hold is on by default** (`CHALLENGE_UNSOLVED_HOLD
   = enforce`): a per-IP challenge that its client loads 20 times in 10
   minutes without solving is held for an hour (renewed while the loads keep

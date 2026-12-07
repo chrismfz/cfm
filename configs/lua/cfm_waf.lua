@@ -154,7 +154,7 @@ local CFG = {
                                        -- in args OR body, incl. base64 (Tzo/Qzo). Emits WAF_RCE (armed).
                                        -- Enforced on unauth requests only: legit serialized blobs ride
                                        -- authenticated admin-ajax; rule 306 keeps the auth'd case at
-                                       -- challenge (args), 329 records it logonly.
+                                       -- challenge (args); 333 takes 329's object with the cookie.
   rule_php_object_injection_wp_cookie = "block", -- rule 329's object with a wordpress_logged_in_ cookie (tag :WP_LOGGED_IN). The cookie used to skip 329 (legit serialized blobs were assumed to ride admin-ajax), which made it a free bypass: the edge cannot check it and any client can send one (the SessionReaper upload, 2026-12-04, Magento). Logonly shadow 2026-12-05..07: 0 hits fleet-wide in 48 h. Block since 2026-12-07, edge 403 only: the ban is held (HoldAutoblock, RULE_333 = 0), since a real admin request is the FP to fear; late, with the held rules (at ::done:: when an earlier block ended the check).
 
   -- Per-tag override modes for cmd payloads.
@@ -2287,6 +2287,14 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_php_object_injection, "block")
     local mode_cookie = rule_mode(CFG.rule_php_object_injection_wp_cookie, "block")
     local wp_cookie = lower(cookie):find("wordpress_logged_in_", 1, true) ~= nil
+    -- 333 is never stronger than 329: an operator's 329 exclude (per vhost,
+    -- a site owner's rule exclude) or a weaker 329 mode silenced the cookie
+    -- case before 333 existed, and must still.
+    if skip_rule_ids and skip_rule_ids[RULE_IDS.rule_php_object_injection] then
+      mode_cookie = "disabled"
+    elseif (ACTION_SEVERITY[mode] or 0) < (ACTION_SEVERITY[mode_cookie] or 0) then
+      mode_cookie = mode
+    end
     if ((wp_cookie and mode_cookie ~= "disabled") or (not wp_cookie and mode ~= "disabled"))
        and not det.is_akeeba_restore_endpoint(uri)
        and not det.is_joomla_autoupdate_request(uri, args, body, headers) then
@@ -3470,9 +3478,9 @@ end
 -- them all first (see "Bad UA block, deferred" and "XML-RPC pingback block,
 -- deferred"), and under fail_open a rule that raised would let the request
 -- through uninspected (cfm.lua's waf_error) where it used to be blocked.
--- Blocked as the deferred rule here instead (511 when both are pending; the
--- request blocks either way); with no deferred block the error goes up as
--- before. A deferred 511 is stored only when 511 is not excluded for the
+-- Blocked as the deferred rule here instead (511, then 10041, 333, 201, the
+-- first one pending; the request blocks either way); with no deferred block
+-- the error goes up as before. A deferred 511 is stored only when 511 is not excluded for the
 -- vhost; 201's is stored regardless, so its exclusion is checked here.
 function _M.check(ctx)
   local st = {}
@@ -3484,7 +3492,17 @@ function _M.check(ctx)
   -- Under critical_only neither deferred block is of a kept family (201 is
   -- WAF_BAD_UA; a deferred 511 is not stored at all).
   if c.critical_only == true then ua = nil end
+  -- The held CVE / RCE blocks deferred to the late group (10041, 333) too,
+  -- honouring the vhost's rule excludes and critical_only as record() does.
+  local sr = st.sessionreaper_held
+  if sr and c.skip_rule_ids and c.skip_rule_ids[RULE_IDS.rule_cve_magento_sessionreaper_held] then sr = nil end
+  local oc = st.php_obj_cookie
+  if oc and oc.action ~= "block" then oc = nil end
+  if oc and c.skip_rule_ids and c.skip_rule_ids[RULE_IDS.rule_php_object_injection_wp_cookie] then oc = nil end
+  if oc and c.critical_only == true then oc = nil end  -- WAF_RCE is not a kept family
   local b, rid = st.xmlrpc_pingback, RULE_IDS.rule_xmlrpc_pingback
+  if not b and sr then b, rid = sr, RULE_IDS.rule_cve_magento_sessionreaper_held end
+  if not b and oc then b, rid = oc, RULE_IDS.rule_php_object_injection_wp_cookie end
   if not b then b, rid = ua, RULE_IDS.rule_bad_ua end
   if not b then error(hit, 0) end
   -- One line a minute per node and rule (a scan sends this request by the
@@ -3549,8 +3567,9 @@ local PUSH_COOLDOWN_FAMILY = {
 -- band first). cfm.lua ships them on the ip_push so a rule that only ever
 -- matches BEHIND a stronger one (a logonly scanner that loses the headline to
 -- a challenge-tier rule) is measurable. A rule placed after a BLOCK never runs
--- on that request (`goto done`), so it cannot appear here — except rule
--- 201's deferred block, appended at ::done:: behind an earlier block. Record-only.
+-- on that request (`goto done`), so it cannot appear here — except the
+-- deferred blocks (10041, 333, 511, 201), appended at ::done:: behind an
+-- earlier block. Record-only.
 local ALSO_RULE_IDS_MAX = 16
 function _M.also_rule_ids(hits, headline_id)
   local out, seen = {}, {}

@@ -284,6 +284,25 @@ do
 end
 waf.set_rule("rule_php_object_injection", "disabled")
 
+-- ── 10041: excludes, critical_only, a later rule that raises ─────────────
+do
+  local c = api("/rest/default/V1/guest-carts/abc/order", PAY, { method = "PUT" }); c.skip_rule_ids = { [10041] = true }
+  clean(c, "a vhost exclude of 10041")
+  c = api("/rest/default/V1/guest-carts/abc/order", PAY, { method = "PUT" }); c.critical_only = true
+  fires(c, "SESSION_CONFIG", "critical_only keeps 10041 (WAF_CVE is kept)")
+  local DET = require("cfm_waf_detectors")
+  local orig = DET.detect_cve_pixelyoursite_session_xss
+  waf.set_rule("rule_cve_pixelyoursite_session_xss", "block")
+  DET.detect_cve_pixelyoursite_session_xss = function() error("boom") end
+  local hit, reason, _, action, _, rid = waf.check(api("/rest/default/V1/guest-carts/abc/order", PAY, { method = "PUT" }))
+  check(hit == true and action == "block" and tonumber(rid) == 10041,
+    "a raise after 10039's pass blocks as the deferred 10041 (got " .. tostring(reason) .. " " .. tostring(rid) .. ")")
+  c = api("/rest/default/V1/guest-carts/abc/order", PAY, { method = "PUT" }); c.skip_rule_ids = { [10041] = true }
+  check(not pcall(waf.check, c), "a raise with 10041 excluded goes up as before")
+  DET.detect_cve_pixelyoursite_session_xss = orig
+  waf.set_rule("rule_cve_pixelyoursite_session_xss", "disabled")
+end
+
 -- ── Modes ──────────────────────────────────────────────────────────────────
 waf.set_rule("rule_cve_magento_sessionreaper", "disabled")
 clean(req(UP, multipart("sess_x", "plain")), "disabled")

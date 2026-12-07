@@ -661,8 +661,9 @@ tested in the `php_upload_progress` files, 10029 in
     match (`HoldAutoblock`, `RULE_10040 = 0`); late with the held rules,
     early in the burn-in second pass like 10028. Rule 329 (armed) runs
     first and blocks and bans the same upload unless a
-    `wordpress_logged_in_` cookie is sent (329 then only records it,
-    logonly), so the hold spares mostly a logged-in WordPress admin.
+    `wordpress_logged_in_` cookie is sent (then it is rule 333's: a block
+    with its ban held, since 2026-12-07), so the hold spares mostly a
+    logged-in WordPress admin.
   - Route: `/customer/address_file/upload` followed by the end or `/`,
     lowercased (Magento's ActionList looks controllers up lowercased); a
     store code or `/index.php` in front still matches.
