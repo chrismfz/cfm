@@ -21,6 +21,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Fixed
+- **No more hourly SELinux denial from CFM's log rotation.** The hourly pass (`/etc/cron.hourly/cfm-logrotate`)
+  ran logrotate under `flock` with the lock's file descriptor still open, so on an SELinux node every run logged an
+  AVC (`logrotate_t` reading `system_cronjob_lock_t`). It now runs `flock -o`: flock alone holds the lock, and
+  rotation is unchanged.
 - **A release built across UTC midnight carries one date everywhere.** The Makefile read the clock separately for
   the rpm Version, its Release, the .deb version, the CHANGELOG date and the binary (the last one minutes later, at
   build time), so a `make release` crossing midnight could pair one day's Version with the next day's `00xxxx`

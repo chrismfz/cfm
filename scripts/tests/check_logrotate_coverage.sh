@@ -188,6 +188,33 @@ cron_edge_conf_selftest() {
 }
 
 # ---------------------------------------------------------------------------
+# The hourly pass runs logrotate under `flock -o`: flock holds the lock, and
+# logrotate must not inherit its fd. With the fd inherited, every hourly run
+# on an SELinux node logged an AVC (logrotate_t reading system_cronjob_lock_t).
+# The fake logrotate lists the files its own fds point at.
+# ---------------------------------------------------------------------------
+cron_lock_fd_selftest() {
+    local cron="$REPO_ROOT/configs/cfm-logrotate.cron" d rc=0
+    command -v flock >/dev/null 2>&1 || { red "FAIL: flock is not installed; cannot check the hourly pass's lock"; return 1; }
+    [ -d /proc/self/fd ] || { red "FAIL: no /proc/self/fd; cannot check the hourly pass's lock"; return 1; }
+    d=$(mktemp -d)
+    mkdir -p "$d/bin"
+    printf '#!/bin/sh\nfor f in /proc/$$/fd/*; do readlink "$f"; done > "%s/fds"\n' "$d" > "$d/bin/logrotate"
+    chmod +x "$d/bin/logrotate"
+    : > "$d/logrotate-cfm"
+    PATH="$d/bin:$PATH" CFM_TSV_LOGS="$d/none.log" CFM_LOGROTATE_CONF="$d/logrotate-cfm" \
+        CFM_EDGE_LOGROTATE_CONF="$d/none" CFM_LOGROTATE_LOCK="$d/lock" sh "$cron" || rc=1
+    if [ ! -s "$d/fds" ]; then
+        red "FAIL: the hourly pass did not run logrotate under its lock"; rc=1
+    elif grep -qx "$d/lock" "$d/fds"; then
+        red "FAIL: logrotate inherits the hourly pass's lock fd (flock needs -o)"; rc=1
+    fi
+    rm -rf "$d"
+    [ "$rc" -eq 0 ] && grn "OK: cfm-logrotate.cron's logrotate does not inherit the lock fd."
+    return "$rc"
+}
+
+# ---------------------------------------------------------------------------
 # Every block in configs/logrotate-cfm names its generations by date, down to
 # the second, in the block itself. EL's /etc/logrotate.conf sets a global
 # `dateext`, which the distro's daily run applies and the hourly pass (this
@@ -355,6 +382,7 @@ repo_mode() {
     grn "OK: every configured CFM log path is rotated."
     cron_tsv_selftest || return 1
     cron_edge_conf_selftest || return 1
+    cron_lock_fd_selftest || return 1
     dateext_static_check || return 1
     dateext_live_check || return 1
     return 0
