@@ -179,9 +179,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   the `rung_default`, `rung_pin`, `rung_auto`, `manual_default_rung`,
   `rung_pin_locked` and `rung_unpin_locked` response fields, the `rung` key
   of the `challenge_vhost_manual_on` history row and the
-  `challenge_vhost_manual_rung` / `challenge_vhost_tier_pin` rows. To keep a
-  vhost from being challenged: `cfm webtop challenge exclude add <vhost>`;
-  node-wide `CHALLENGE_V2_FALLBACK` or `CHALLENGE_V2_ALL = 0`.
+  `challenge_vhost_manual_rung` / `challenge_vhost_tier_pin` rows. The ways
+  out now: for one vhost, `cfm webtop challenge remove <vhost>` (a manual
+  arm; `attack off` for an `attack on`) or `cfm webtop challenge exclude add
+  <vhost>` (an automatic challenge; a manual arm wins over an exclude);
+  node-wide, `CHALLENGE_V2_FALLBACK = all` or `CHALLENGE_V2_PASSIVE = 0`.
+  `CHALLENGE_V2_ALL = 0` drops only the `all` grain: it softens neither a
+  manual arm nor an automatic source `CHALLENGE_V2_AUTO_VHOST` arms.
 
 ## 2026.12.07
 

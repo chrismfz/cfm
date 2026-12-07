@@ -10,9 +10,12 @@ package webdetector
 // defaults to every source. There is no per-vhost tier any more (the v1 tier,
 // the manual arm's v1 rung and the per-host tier pins were removed on
 // 2026-12-07; no node had a pin or a v1 arm). The way out for one vhost is
-// not to challenge it (a Challenge exclude, `attack off`); node-wide it is
-// CHALLENGE_V2_AUTO_VHOST without a source, CHALLENGE_V2_FALLBACK or
-// CHALLENGE_V2_ALL=0.
+// not to challenge it: `challenge remove` for a manual arm (`attack off` for
+// an attack on), a Challenge exclude for an automatic one (a manual arm wins
+// over an exclude). Node-wide leniency is CHALLENGE_V2_FALLBACK = all or
+// CHALLENGE_V2_PASSIVE = 0; CHALLENGE_V2_ALL = 0 drops only the all grain,
+// and CHALLENGE_V2_AUTO_VHOST without a source (with ALL = 0) leaves the
+// automatic challenges unarmed.
 //
 // Why automatic sources default to v2: the Rung-1 week review (2026-09-29,
 // 28 524 solves under the auto suspicious_vhost challenge) measured the arm

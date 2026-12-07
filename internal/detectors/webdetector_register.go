@@ -1410,7 +1410,7 @@ func retiredChallengeTierKeys(kv KV) []string {
 	var notes []string
 	if v, ok := kv["CHALLENGE_V2_MANUAL"]; ok {
 		notes = append(notes, "CHALLENGE_V2_MANUAL = "+cleanScalar(v)+
-			" is retired and IGNORED: every manual vhost challenge is ChallengeV2 (node switch: CHALLENGE_V2_ALL); remove the key from detectors.conf")
+			" is retired and IGNORED: every manual vhost challenge is ChallengeV2 (node-wide leniency: CHALLENGE_V2_FALLBACK = all; no challenge for one vhost: challenge remove / exclude); remove the key from detectors.conf")
 	}
 	if v, ok := kv["CHALLENGE_TIER_PIN_STORE_PATH"]; ok {
 		notes = append(notes, "CHALLENGE_TIER_PIN_STORE_PATH = "+cleanScalar(v)+

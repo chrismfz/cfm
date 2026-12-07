@@ -1922,7 +1922,8 @@ func tierDescription(rung, source, trigger string) string {
 // challengeTierRetired is the error `cfm webtop challenge tier …` returns: the
 // tier pins and the v1 tier were removed on 2026-12-07.
 const challengeTierRetired = "challenge tier was removed: every vhost challenge is ChallengeV2 " +
-	"(node switches CHALLENGE_V2_ALL / CHALLENGE_V2_AUTO_VHOST; to not challenge a vhost: challenge exclude add <vhost>)"
+	"(to not challenge a vhost: challenge remove <vhost> for a manual arm, challenge exclude add <vhost> for an automatic one; " +
+	"node-wide leniency: CHALLENGE_V2_FALLBACK = all or CHALLENGE_V2_PASSIVE = 0)"
 
 // runChallengeTierRetired answers the removed `cfm webtop challenge tier …`:
 // its usage for a help word (CLAUDE.md §5: a help word never runs a

@@ -813,8 +813,10 @@ Knobs `[webdetector] FP_POLICY` (`0` kills all kinds) / `FP_POLICY_ALLOW_FPS`.
   the gate and every surface (`v2_via=manual|auto:<source>`). Every manual
   arm is v2 (an arm is an arm); a `rung` an older caller sends to
   `vhost/add` changes nothing (`v1` is answered with a `rung_note`). The way
-  out for one vhost is not to challenge it (a Challenge exclude, `attack
-  off`), node-wide `CHALLENGE_V2_FALLBACK` / `CHALLENGE_V2_ALL = 0`.
+  out for one vhost is not to challenge it: `challenge remove` (a manual
+  arm, which wins over an exclude) or a Challenge exclude (an automatic
+  one); node-wide `CHALLENGE_V2_FALLBACK = all` / `CHALLENGE_V2_PASSIVE = 0`
+  (`CHALLENGE_V2_ALL = 0` softens neither a manual arm nor an armed source).
 - The malpath challenge also revokes the IP's clearance (the edge must not
   honour, nor the challenge page wave through, a revoked cookie), and its
   failed visits hold, then ban — malpath-marked IPs only: other grains'
