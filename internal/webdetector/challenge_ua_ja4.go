@@ -16,7 +16,10 @@ import "strings"
 // carried Safari's a09f3c656075). A Firefox UA on the same hash showed up on
 // people too (30), so it is not a contradiction and is not written. JA4
 // alone does not separate people from the farm (12.5 % of the people's
-// solves sat on a JA4 the farm also used); only the pair does.
+// solves sat on a JA4 the farm also used); only the pair does. The two days
+// since the JA4 release (12-05 19:35 → 12-07, 8 nodes): 4 617 Safari / CriOS
+// lines on 8daaf6152771, every one a convicted farm fingerprint's, and 0
+// others; Firefox on it: 111 people of 271.
 //
 // The table is the corpus, never memory: a pair goes in only once a fleet
 // read has shown it on farms and not on people. An unknown cipher hash is

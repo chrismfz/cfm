@@ -25,8 +25,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `v2_confirm` lines** (shadow, log only, scored by nothing): written after
   `ja4=` when the UA is Safari or Chrome on iOS but the TLS handshake's JA4
   carries Chromium's cipher list. The 2026-12-06 fleet read found that pair
-  on 1 968 farm lines and on no person; JA4 alone does not separate people
-  from the farm, the pair does. Only pairs a fleet read pinned are written,
+  on 1 968 farm lines and on no person, and the two days since the JA4
+  release on 4 617 lines, every one a convicted farm fingerprint's (74 of
+  them passed solves); JA4 alone does not separate people from the farm,
+  the pair does. Only pairs a fleet read pinned are written,
   and an unknown cipher hash never is.
 - **`signal=distributed` in `cfm.abuse_shadow.log`** (shadow, under
   `ABUSE_SHADOW`): once per clock hour, one line per browser-UA population
