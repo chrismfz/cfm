@@ -41,6 +41,9 @@ import (
 //     held (same process) or the history store shows open (a new process),
 //     which this Engine does not hold. Its arm_outcome reads
 //     off_reason=engine_rebuilt / daemon_restart.
+//   - would_target (P8 S0, 2026-12-07; abuse_shadow_vhost_target.go): one
+//     line after each auto_on_ctx, the segments a targeted arm would have
+//     challenged; the outcome row keeps it as shadow.would_target.
 //
 // It decides nothing: no arm, lift, hold or exemption reads it. The ledger is
 // package state, like the traffic mix, so a detectors.conf save (a new
@@ -113,6 +116,9 @@ type armRecord struct {
 	audAtHumans string
 	audOK       bool
 	onCtx       string // the auto_on_ctx readings
+	// target: the would_target reading at the arm (P8 S0, log only:
+	// abuse_shadow_vhost_target.go), "" when it was not taken.
+	target string
 }
 
 type armLift struct {
@@ -213,6 +219,29 @@ func (l *armLedger) setCtx(host, ctx string) {
 		a.onCtx = ctx
 	}
 	l.mu.Unlock()
+}
+
+// setTarget stores the would_target reading at the arm on the open arm (its
+// arm_outcome row carries it under shadow).
+func (l *armLedger) setTarget(host, target string) {
+	l.mu.Lock()
+	if a := l.open[host]; a != nil {
+		a.target = target
+	}
+	l.mu.Unlock()
+}
+
+// ownArm reads the host's OWN open arm (never its apex's: a www. row does
+// not inherit the apex's arm): its trigger and whole minutes since it
+// opened; ok false with none.
+func (l *armLedger) ownArm(host string, now time.Time) (trigger string, armMin int, ok bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	a := l.open[host]
+	if a == nil {
+		return "", 0, false
+	}
+	return a.trigger, int(armSince(a.on, now).Minutes()), true
 }
 
 // close ends the host's open arm and remembers the lift. ok is false when the
@@ -694,7 +723,16 @@ func (e *Engine) logArmContext(host, trigger string, info armOpenInfo, now time.
 	if !armHostOK(host) {
 		return
 	}
-	fields, rd := e.vhostProfileShortRender(e.vhostProfileShort(host), "-")
+	// With the would_target shadow on, the short window is taken once with
+	// its inputs (vhostProfileShortTarget) and read by both lines.
+	target := e.wouldTargetOn()
+	var v *vhostShort
+	if target {
+		v = e.vhostProfileShortTarget(host)
+	} else {
+		v = e.vhostProfileShort(host)
+	}
+	fields, rd := e.vhostProfileShortRender(v, "-")
 	// The anomaly badge's tells at the arm ride in the context the outcome
 	// row keeps (on_ctx, withheld from scoped callers): why the crowd looked
 	// wrong, readable after the arm is gone.
@@ -716,6 +754,13 @@ func (e *Engine) logArmContext(host, trigger string, info armOpenInfo, now time.
 		}
 		logging.LogfCHALLENGES("[challenge][vhost] action=auto_on_ctx host=%s trigger=%s would_skip=%s rearm_gap=%s streak=%d would_hold=%s backoff=%s%s %s",
 			host, trigger, skip, gap, info.streak, armMinutes(info.wouldHold), backoff, info.nc, ctx)
+	}
+	// P8 S0 (log only): which segments of this crowd a targeted arm would
+	// have challenged; the outcome row keeps it (shadow.would_target).
+	if target {
+		if c := e.logWouldTarget(host, "arm", trigger, 0, v); c != "" {
+			vhostArms.setTarget(host, c)
+		}
 	}
 }
 
@@ -788,6 +833,9 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 	}
 	if aud != "-" {
 		shadow["aud"] = aud
+	}
+	if a.target != "" {
+		shadow["would_target"] = a.target
 	}
 	if len(shadow) > 0 {
 		p["shadow"] = shadow

@@ -1,0 +1,765 @@
+package webdetector
+
+import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"math/rand"
+	"net/url"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+// tClient is one browser client of a test crowd: its address, ASN (0 =
+// unknown), country ("" = unknown) and UA string ("" = several / none).
+type tClient struct {
+	ip  string
+	asn uint
+	cc  string
+	ua  string
+}
+
+// segShort builds a short window and a lookup from a crowd (one address
+// per client, one request each unless repeated).
+func segShort(cs []tClient) (*vhostShort, segLookup) {
+	v := &vhostShort{ips: map[string]int{}, uaOn: true, ipUA: map[string]uint64{}, uaCounts: map[string]int{}}
+	geo := map[string]tClient{}
+	for _, c := range cs {
+		v.ips[c.ip]++
+		geo[c.ip] = c
+		if c.ua != "" {
+			v.ipUA[c.ip] = hash64(c.ua)
+			v.uaCounts[c.ua]++
+		} else {
+			v.ipUA[c.ip] = 0
+		}
+	}
+	v.req = len(cs)
+	return v, func(ip string) (uint, string) { g := geo[ip]; return g.asn, g.cc }
+}
+
+func uaKey(ua string) string { return segUAKey(hash64(ua)) }
+
+func targetLine(t *testing.T, host, at, trigger string, armMin int, v *vhostShort, lookup segLookup, snap segNormalSnap) string {
+	t.Helper()
+	p := pickTargets(segTableFrom(v, lookup), snap)
+	am := "-"
+	if armMin >= 0 {
+		am = fmt.Sprint(armMin)
+	}
+	return "host=" + host + " at=" + at + " trigger=" + trigger + " arm_min=" + am + " " + p.fields() + " ua=" + targetUA(v, p)
+}
+
+func ipN(prefix string, i int) string { return fmt.Sprintf("%s.%d.%d", prefix, i/250, i%250+1) }
+
+// 1. The table: bot-UA addresses out, an IPv6 /64 one client (attributes
+// from its busiest address), unknown ASN / country / UA never a key, and
+// the UA kind unmeasured without ipsUniqUA.
+func TestSegTableFrom(t *testing.T) {
+	v := &vhostShort{
+		ips: map[string]int{
+			"192.0.2.1":       3,
+			"192.0.2.2":       1,
+			"198.51.100.9":    9, // bot UA
+			"2001:db8:1:1::1": 1,
+			"2001:db8:1:1::2": 5, // the /64's busiest
+			"203.0.113.7":     2, // several UAs
+		},
+		botIPs: map[string]struct{}{"198.51.100.9": {}},
+		uaOn:   true,
+		ipUA: map[string]uint64{
+			"192.0.2.1": hash64("ua-a"), "192.0.2.2": hash64("ua-a"),
+			"2001:db8:1:1::1": hash64("ua-x"), "2001:db8:1:1::2": hash64("ua-b"),
+			"203.0.113.7": 0, "198.51.100.9": hash64("googlebot"),
+		},
+	}
+	geo := map[string]struct {
+		asn uint
+		cc  string
+	}{
+		"192.0.2.1": {6799, "gr"}, "192.0.2.2": {0, ""}, "2001:db8:1:1::2": {3329, "GR"},
+		"2001:db8:1:1::1": {9999, "US"}, "203.0.113.7": {6799, "X1"},
+	}
+	lookup := func(ip string) (uint, string) { g := geo[ip]; return g.asn, g.cc }
+	tb := segTableFrom(v, lookup)
+	if tb.n != 4 || tb.all != 4 {
+		t.Fatalf("clients %d/%d, want 4/4 (bot out, the /64 one)", tb.n, tb.all)
+	}
+	if got := len(tb.members[segKindASN]["AS6799"]); got != 2 {
+		t.Fatalf("AS6799 clients %d, want 2", got)
+	}
+	if _, ok := tb.members[segKindASN]["AS9999"]; ok {
+		t.Fatal("the /64's attributes come from its busiest address")
+	}
+	if _, ok := tb.members[segKindASN]["AS0"]; ok || len(tb.members[segKindASN]) != 2 {
+		t.Fatalf("unknown ASN is not a key: %v", tb.members[segKindASN])
+	}
+	if len(tb.members[segKindCC]) != 1 || len(tb.members[segKindCC]["GR"]) != 2 {
+		t.Fatalf("cc: %v (lower case read upper, unknown / malformed out)", tb.members[segKindCC])
+	}
+	if len(tb.members[segKindUA][uaKey("ua-a")]) != 2 || len(tb.members[segKindUA][uaKey("ua-b")]) != 1 || len(tb.members[segKindUA]) != 2 {
+		t.Fatalf("ua: %v (several UAs: no key)", tb.members[segKindUA])
+	}
+	if len(tb.members[segKindNet]["2001:db8:1::/48"]) != 1 || len(tb.members[segKindNet]["192.0.2.0/24"]) != 2 {
+		t.Fatalf("net: %v", tb.members[segKindNet])
+	}
+	// No ipsUniqUA kept (CHALLENGE_UNIQUA_MIN = 0): the UA kind reads "-".
+	v.uaOn, v.ipUA = false, nil
+	tb = segTableFrom(v, lookup)
+	if tb.measured[segKindUA] || len(tb.members[segKindUA]) != 0 {
+		t.Fatal("UA kind measured without ipsUniqUA")
+	}
+	p := pickTargets(tb, segNormalSnap{})
+	for _, x := range p.top {
+		if x.kind == segKindUA {
+			t.Fatalf("a ua token without ipsUniqUA: %v", p.top)
+		}
+	}
+	if got := targetUA(v, p); got != "-" {
+		t.Fatalf("ua= %q, want -", got)
+	}
+	// No enricher: ASN and country unmeasured.
+	tb = segTableFrom(v, nil)
+	if tb.measured[segKindASN] || tb.measured[segKindCC] || !tb.measured[segKindNet] {
+		t.Fatalf("measured %v", tb.measured)
+	}
+}
+
+// 2. www.ekalogeropoulos.gr (2026-12-06): the browsing crowd 96 % AS55967
+// against a normal of 1 %, its people Greek: one ASN segment covers it.
+func TestPickTargets_OneASNFarm(t *testing.T) {
+	var cs []tClient
+	for i := 0; i < 192; i++ {
+		cs = append(cs, tClient{ip: ipN("180.76", i), asn: 55967, cc: "CN"})
+	}
+	for i := 0; i < 8; i++ {
+		cs = append(cs, tClient{ip: ipN("5.55", i*251), asn: 6799, cc: "GR"})
+	}
+	v, lookup := segShort(cs)
+	snap := segNormalSnap{Runs: 300,
+		Q: [segKinds]map[string]float64{
+			segKindASN: {"AS6799": 0.6, "AS3329": 0.2, "AS55967": 0.01},
+			segKindNet: {"5.55.0.0/24": 0.05},
+			segKindCC:  {"GR": 0.9, "CN": 0.01},
+		},
+		Other: [segKinds]float64{segKindASN: 0.1, segKindNet: 0.85, segKindCC: 0.05},
+	}
+	p := pickTargets(segTableFrom(v, lookup), snap)
+	if segTokens(p.segs) != "asn:AS55967:96:96" || p.cover < 80 || p.fallback != "-" || p.why != "-" {
+		t.Fatalf("pick: %s", p.fields())
+	}
+}
+
+// 3. mydigit.gr (2026-12-07): a farm with one UA and two ASNs. The UA is
+// the largest segment; the first ASN is all inside it (skipped), the second
+// adds the rest and the picks stop past 80 %.
+func mydigitCrowd(farmCC string) []tClient {
+	var cs []tClient
+	for i := 0; i < 160; i++ {
+		c := tClient{ip: fmt.Sprintf("24.%d.%d.1", i/250, i%250), cc: farmCC, asn: 6079} // RCN, one /24 each
+		if i >= 90 {
+			c.asn = 22773 // Cox
+		}
+		if i < 100 {
+			c.ua = "mozilla/5.0 (windows nt 10.0; win64; x64) farm/1"
+		} else {
+			c.ua = fmt.Sprintf("mozilla/5.0 rotating/%d", i)
+		}
+		cs = append(cs, c)
+	}
+	for i := 0; i < 40; i++ {
+		c := tClient{ip: ipN("79.0", i*251), asn: 6799, cc: "GR"}
+		if i >= 25 {
+			c.asn = 3329
+		}
+		if i < 20 {
+			c.ua = "mozilla/5.0 (iphone) people"
+		}
+		cs = append(cs, c)
+	}
+	return cs
+}
+
+func mydigitNormal() segNormalSnap {
+	return segNormalSnap{Runs: 200,
+		Q: [segKinds]map[string]float64{
+			segKindASN: {"AS6799": 0.5, "AS3329": 0.3},
+			segKindNet: {"79.0.0.0/24": 0.05},
+			segKindUA:  {uaKey("mozilla/5.0 (iphone) people"): 0.3},
+			segKindCC:  {"GR": 0.9},
+		},
+		Other: [segKinds]float64{segKindASN: 0.1, segKindNet: 0.9, segKindUA: 0.4, segKindCC: 0.05},
+	}
+}
+
+func TestPickTargets_UAAndASNs(t *testing.T) {
+	v, lookup := segShort(mydigitCrowd(""))
+	p := pickTargets(segTableFrom(v, lookup), mydigitNormal())
+	want := "segs=ua:" + uaKey("mozilla/5.0 (windows nt 10.0; win64; x64) farm/1") + ":50:50,asn:AS22773:35:35 cover=100 excess=70 fallback=- why=-"
+	if !strings.Contains(p.fields(), want) {
+		t.Fatalf("pick: %s\nwant: %s", p.fields(), want)
+	}
+	if ua := targetUA(v, p); ua != url.QueryEscape("mozilla/5.0 (windows nt 10.0; win64; x64) farm/1") {
+		t.Fatalf("ua= %q", ua)
+	}
+	// The same farm all from one country: the country is the largest
+	// segment and covers it alone (the plan's order: share first). Pinned as
+	// built; whether a narrower kind should win a near-tie is for the read.
+	v, lookup = segShort(mydigitCrowd("US"))
+	p = pickTargets(segTableFrom(v, lookup), mydigitNormal())
+	if segTokens(p.segs) != "cc:US:80:80" || p.why != "-" {
+		t.Fatalf("one-country farm: %s", p.fields())
+	}
+}
+
+// 4. A farm spread over many ASNs, nets and countries leaves no segment of
+// 25 %: no_set, the whole vhost.
+func TestPickTargets_SpreadFarm(t *testing.T) {
+	var cs []tClient
+	ccs := []string{"US", "BR", "CO", "VN", "IN", "ID", "MX", "TR", "PK", "EG", "NG", "PH", "TH", "AR", "PE"}
+	for i := 0; i < 150; i++ {
+		cs = append(cs, tClient{ip: ipN(fmt.Sprintf("%d.0", 100+i%30), i), asn: uint(60000 + i%30), cc: ccs[i%len(ccs)],
+			ua: fmt.Sprintf("mozilla/5.0 spread/%d", i)})
+	}
+	for i := 0; i < 50; i++ {
+		cs = append(cs, tClient{ip: ipN("5.55", i*251), asn: 6799, cc: "GR"})
+	}
+	v, lookup := segShort(cs)
+	p := pickTargets(segTableFrom(v, lookup), segNormalSnap{Runs: 50,
+		Q:     [segKinds]map[string]float64{segKindASN: {"AS6799": 0.6}, segKindNet: {}, segKindUA: {}, segKindCC: {"GR": 0.9}},
+		Other: [segKinds]float64{segKindASN: 0.3, segKindNet: 0.9, segKindUA: 0.5, segKindCC: 0.05}})
+	if p.why != "no_set" || p.fallback != "vhost" || len(p.segs) != 0 || p.cover != -1 {
+		t.Fatalf("spread farm: %s", p.fields())
+	}
+}
+
+// peopleCrowd draws one run of a site's people: a few Greek ISPs, each over
+// a few /24s, a Zipf-like UA mix with a third unknown.
+func peopleCrowd(r *rand.Rand, n int) []tClient {
+	asns := []uint{6799, 3329, 1241, 25472, 12361}
+	aw := []float64{0.45, 0.25, 0.15, 0.10, 0.05}
+	pick := func(w []float64) int {
+		x := r.Float64()
+		for i, p := range w {
+			if x < p {
+				return i
+			}
+			x -= p
+		}
+		return len(w) - 1
+	}
+	uaw := make([]float64, 20)
+	tot := 0.0
+	for i := range uaw {
+		uaw[i] = 1 / float64(i+1)
+		tot += uaw[i]
+	}
+	for i := range uaw {
+		uaw[i] /= tot
+	}
+	netw := []float64{0.4, 0.25, 0.15, 0.1, 0.1}
+	seen := map[string]bool{}
+	var cs []tClient
+	for len(cs) < n {
+		a := pick(aw)
+		ip := fmt.Sprintf("%d.%d.%d.%d", 80+a, pick(netw), 0, 1+r.Intn(250))
+		if seen[ip] {
+			continue
+		}
+		seen[ip] = true
+		cc := "GR"
+		if x := r.Float64(); x > 0.97 {
+			cc = "DE"
+		} else if x > 0.92 {
+			cc = "CY"
+		}
+		c := tClient{ip: ip, asn: asns[a], cc: cc}
+		if r.Float64() > 0.33 {
+			c.ua = fmt.Sprintf("mozilla/5.0 people/%d", pick(uaw))
+		}
+		cs = append(cs, c)
+	}
+	return cs
+}
+
+// 5. People shaped like their normal: no shift.
+// 6. Under targetMinRuns observed runs: no_normal, lift "-", top printed.
+func TestPickTargets_NoShiftAndNoNormal(t *testing.T) {
+	s := newSegNormalStore()
+	r := rand.New(rand.NewSource(1))
+	at := time.Unix(1_800_000_000, 0)
+	for i := 0; i < 5; i++ {
+		v, lookup := segShort(peopleCrowd(r, 200))
+		if !s.observe("people.gr", segTableFrom(v, lookup), at.Add(time.Duration(i)*5*time.Minute)) {
+			t.Fatal("observe refused")
+		}
+	}
+	v, lookup := segShort(peopleCrowd(r, 200))
+	p := pickTargets(segTableFrom(v, lookup), s.snapshot("people.gr"))
+	f := p.fields()
+	if p.why != "no_normal" || p.fallback != "vhost" || !strings.Contains(f, " normal=5 ") || !strings.Contains(f, " excess=- ") {
+		t.Fatalf("no_normal: %s", f)
+	}
+	if len(p.top) != 4 || !strings.HasPrefix(segTokens(p.top), "asn:AS6799:") {
+		t.Fatalf("top: %s", f)
+	}
+	for _, x := range p.top {
+		if x.lift != -1 {
+			t.Fatalf("a lift without a normal: %s", f)
+		}
+	}
+	for i := 5; i < 40; i++ {
+		v, lookup := segShort(peopleCrowd(r, 200))
+		s.observe("people.gr", segTableFrom(v, lookup), at.Add(time.Duration(i)*5*time.Minute))
+	}
+	// A crowd drawn from its normal: no segment, the whole vhost. Its
+	// excess is sampling noise: on 200 clients a kind of ~25 keys (the
+	// /24s, the UAs) reads 8-16 % by itself (measured on this generator),
+	// so such a crowd reads no_shift or no_set: both mean "no segment".
+	for i := 0; i < 5; i++ {
+		v, lookup = segShort(peopleCrowd(r, 200))
+		p = pickTargets(segTableFrom(v, lookup), s.snapshot("people.gr"))
+		if (p.why != "no_shift" && p.why != "no_set") || p.fallback != "vhost" || len(p.segs) != 0 || p.excess >= 20 {
+			t.Fatalf("people like their normal: %s", p.fields())
+		}
+	}
+	// The same crowd every run: no excess at all, no_shift.
+	same, lookup := segShort(peopleCrowd(r, 200))
+	tb := segTableFrom(same, lookup)
+	for i := 0; i < targetMinRuns; i++ {
+		s.observe("same.gr", tb, at.Add(time.Duration(i)*5*time.Minute))
+	}
+	p = pickTargets(tb, s.snapshot("same.gr"))
+	if p.why != "no_shift" || p.fallback != "vhost" || p.excess != 0 || !strings.Contains(p.fields(), " normal=12 ") {
+		t.Fatalf("the crowd its normal is: %s", p.fields())
+	}
+	for _, x := range p.top {
+		if x.lift != 1 {
+			t.Fatalf("lift of the normal's own crowd: %s", p.fields())
+		}
+	}
+}
+
+// 7. Under targetMinClients clients: few_clients.
+func TestPickTargets_FewClients(t *testing.T) {
+	var cs []tClient
+	for i := 0; i < 19; i++ {
+		cs = append(cs, tClient{ip: ipN("180.76", i), asn: 55967, cc: "CN"})
+	}
+	v, lookup := segShort(cs)
+	p := pickTargets(segTableFrom(v, lookup), segNormalSnap{Runs: 100})
+	if p.why != "few_clients" || p.fallback != "vhost" || !strings.Contains(p.fields(), "clients=19/19 ") {
+		t.Fatalf("few clients: %s", p.fields())
+	}
+}
+
+// 8. Doctrine: the selection reads no datacenter list (a datacenter ASN and
+// an eyeball ASN in the same place read the same) and no country by name (a
+// GR segment with lift 3+ is picked exactly like a CN one).
+func TestPickTargets_Doctrine(t *testing.T) {
+	if !IsDatacenter(16509, "AMAZON-02") || IsDatacenter(6799, "OTENET-GR") {
+		t.Fatal("fixture: AS16509 must be a datacenter ASN, AS6799 not")
+	}
+	crowd := func(asn uint, cc string) string {
+		var cs []tClient
+		for i := 0; i < 120; i++ {
+			cs = append(cs, tClient{ip: ipN("10.1", i), asn: asn, cc: cc})
+		}
+		for i := 0; i < 80; i++ {
+			cs = append(cs, tClient{ip: ipN("10.2", i*251), asn: 1, cc: "ZZ"})
+		}
+		v, lookup := segShort(cs)
+		snap := segNormalSnap{Runs: 100,
+			Q:     [segKinds]map[string]float64{segKindASN: {"AS1": 0.9}, segKindNet: {}, segKindCC: {"ZZ": 0.9}},
+			Other: [segKinds]float64{segKindASN: 0.05, segKindNet: 0.95, segKindCC: 0.05}}
+		f := pickTargets(segTableFrom(v, lookup), snap).fields()
+		f = strings.ReplaceAll(f, fmt.Sprintf("AS%d", asn), "AS<n>")
+		return strings.ReplaceAll(f, ":"+cc+":", ":<cc>:")
+	}
+	if a, b := crowd(16509, "CN"), crowd(6799, "CN"); a != b {
+		t.Fatalf("datacenter read differently:\n%s\n%s", a, b)
+	}
+	gr, cn := crowd(6799, "GR"), crowd(6799, "CN")
+	if gr != cn || !strings.Contains(gr, "segs=asn:AS<n>:60:60 ") {
+		t.Fatalf("GR picked unlike CN:\n%s\n%s", gr, cn)
+	}
+}
+
+// The doctrine in the source: the would_target code calls no IsDatacenter
+// and holds no country code literal.
+func TestWouldTarget_DoctrineSource(t *testing.T) {
+	fs := token.NewFileSet()
+	f, err := parser.ParseFile(fs, filepath.Join(".", "abuse_shadow_vhost_target.go"), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two upper-case letters is a country code; "AS" is the ASN key's
+	// prefix ("AS<n>"), the one such literal allowed.
+	cc := regexp.MustCompile(`^"[A-Z]{2}"$`)
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.Ident:
+			if x.Name == "IsDatacenter" || x.Name == "dcAllPct" || x.Name == "dcFraction" {
+				t.Errorf("%s: the selection must not read a datacenter list (%s)", fs.Position(x.Pos()), x.Name)
+			}
+		case *ast.BasicLit:
+			if x.Kind == token.STRING && cc.MatchString(x.Value) && x.Value != `"AS"` {
+				t.Errorf("%s: a country-shaped literal %s", fs.Position(x.Pos()), x.Value)
+			}
+		}
+		return true
+	})
+}
+
+// 9. The redundant skip and the 3-segment cap: four disjoint ASNs of 25 %
+// each over an empty normal; three picks reach 75 % and stop: no_set.
+func TestPickTargets_RedundantAndCap(t *testing.T) {
+	var cs []tClient
+	for i := 0; i < 200; i++ {
+		cs = append(cs, tClient{ip: ipN(fmt.Sprintf("10.%d", i/50), i), asn: uint(64500 + i/50), cc: "ZZ"})
+	}
+	v, lookup := segShort(cs)
+	p := pickTargets(segTableFrom(v, lookup), segNormalSnap{Runs: 100,
+		Q: [segKinds]map[string]float64{segKindASN: {"AS1": 1}}})
+	if p.why != "no_set" || p.cover != 75 || len(p.segs) != 0 || p.excess != 100 {
+		t.Fatalf("cap: %s", p.fields())
+	}
+	// The same four groups as /24s too, under a net normal: a /24 wholly
+	// inside a picked ASN is skipped, so the picks stay three ASNs.
+	p = pickTargets(segTableFrom(v, lookup), segNormalSnap{Runs: 100,
+		Q: [segKinds]map[string]float64{segKindASN: {"AS1": 1}, segKindNet: {"10.200.0.0/24": 1}}})
+	if p.why != "no_set" || p.cover != 75 {
+		t.Fatalf("redundant: %s", p.fields())
+	}
+}
+
+// 10. The normal store: decay, the key cap, the host LRU, the stale prune,
+// touch, no feed from an empty table, and the snapshot API.
+func TestSegNormals(t *testing.T) {
+	s := newSegNormalStore()
+	t0 := time.Unix(1_800_000_000, 0)
+	one := func(key string) *segTable {
+		tb := &segTable{n: 1}
+		for k := range tb.members {
+			tb.members[k] = map[string][]int{}
+		}
+		tb.measured[segKindASN] = true
+		tb.members[segKindASN][key] = []int{0}
+		return tb
+	}
+	s.observe("a.gr", one("AS1"), t0)
+	s.observe("a.gr", one("AS2"), t0.Add(segNormalHalfLife))
+	sn := s.snapshot("a.gr")
+	if sn.Runs != 2 || fmt.Sprintf("%.4f/%.4f", sn.Q[segKindASN]["AS1"], sn.Q[segKindASN]["AS2"]) != "0.3333/0.6667" {
+		t.Fatalf("decay: %+v", sn)
+	}
+	if sn.Q[segKindCC] != nil {
+		t.Fatal("an unmeasured kind has no normal")
+	}
+	sn.Q[segKindASN]["AS1"] = 9 // a copy
+	if s.snapshot("a.gr").Q[segKindASN]["AS1"] > 1 {
+		t.Fatal("snapshot is not a copy")
+	}
+	// Key cap: 60 keys of equal share, the 48 kept, the rest in "other".
+	tb := &segTable{n: 60}
+	for k := range tb.members {
+		tb.members[k] = map[string][]int{}
+	}
+	tb.measured[segKindNet] = true
+	for i := 0; i < 60; i++ {
+		tb.members[segKindNet][fmt.Sprintf("10.0.%d.0/24", i)] = []int{i}
+	}
+	s.observe("cap.gr", tb, t0)
+	sn = s.snapshot("cap.gr")
+	if len(sn.Q[segKindNet]) != segNormalMaxKeys || fmt.Sprintf("%.2f", sn.Other[segKindNet]) != "0.20" {
+		t.Fatalf("key cap: %d keys, other %.3f", len(sn.Q[segKindNet]), sn.Other[segKindNet])
+	}
+	// No feed from an empty or nil table.
+	if s.observe("empty.gr", &segTable{}, t0) || s.observe("empty.gr", nil, t0) || s.snapshot("empty.gr").Runs != 0 {
+		t.Fatal("fed from an empty table")
+	}
+	// Touch keeps an armed host; the stale ones go; touch makes no normal.
+	s.touch("new.gr", t0)
+	s.touch("a.gr", t0.Add(70*time.Hour))
+	s.prune(t0.Add(80 * time.Hour))
+	if s.snapshot("a.gr").Runs != 2 || s.snapshot("cap.gr").Runs != 0 || s.snapshot("new.gr").Runs != 0 {
+		t.Fatalf("prune/touch: a=%d cap=%d", s.snapshot("a.gr").Runs, s.snapshot("cap.gr").Runs)
+	}
+	// Host LRU: at the cap the least recently updated host goes.
+	s = newSegNormalStore()
+	for i := 0; i < segNormalMaxHosts; i++ {
+		s.observe(fmt.Sprintf("h%04d.gr", i), one("AS1"), t0.Add(time.Duration(i)*time.Second))
+	}
+	s.touch("h0000.gr", t0.Add(time.Hour)) // armed: kept alive
+	s.observe("next.gr", one("AS1"), t0.Add(2*time.Hour))
+	if len(s.hosts) != segNormalMaxHosts || s.snapshot("h0000.gr").Runs != 1 || s.snapshot("h0001.gr").Runs != 0 || s.snapshot("next.gr").Runs != 1 {
+		t.Fatalf("LRU: %d hosts, h0000=%d h0001=%d", len(s.hosts), s.snapshot("h0000.gr").Runs, s.snapshot("h0001.gr").Runs)
+	}
+}
+
+// 11. The run: a quiet unarmed crowd feeds the normal; an anomalous or
+// armed one only touches it; run lines only for chal=auto, at most
+// targetMaxRunLines a run, none with CHALLENGE_LOG off; the trigger and
+// arm_min from the row's OWN ledger arm.
+func TestWouldTarget_Run(t *testing.T) {
+	segNormals.reset()
+	vhostArms.reset()
+	t.Cleanup(segNormals.reset)
+	t.Cleanup(vhostArms.reset)
+	var lines []string
+	orig := wouldTargetLog
+	wouldTargetLog = func(l string) { lines = append(lines, l) }
+	t.Cleanup(func() { wouldTargetLog = orig })
+	now := time.Unix(1_800_000_000, 0)
+	var cs []tClient
+	for i := 0; i < 30; i++ {
+		cs = append(cs, tClient{ip: ipN("10.9", i)})
+	}
+	v, _ := segShort(cs)
+	e := &Engine{cfg: Config{ChallengeLog: true, AbuseShadow: true}}
+	n := 0
+	e.targetRun("quiet.gr", "none", nil, v, &n, now)
+	e.targetRun("quiet.gr", "none", []string{tellBots}, v, &n, now.Add(5*time.Minute))
+	e.targetRun("quiet.gr", "none", []string{tellOneshot, tellUATop}, v, &n, now.Add(10*time.Minute))
+	e.targetRun("quiet.gr", "manual", nil, v, &n, now.Add(15*time.Minute))
+	e.targetRun("quiet.gr", "auto", nil, v, &n, now.Add(20*time.Minute))
+	if got := segNormals.snapshot("quiet.gr").Runs; got != 2 {
+		t.Fatalf("fed %d runs, want 2 (quiet, bots only)", got)
+	}
+	if len(lines) != 1 || !strings.HasPrefix(lines[0], "[challenge][vhost] action=would_target host=quiet.gr at=run trigger=- arm_min=- clients=30/30 normal=2 ") {
+		t.Fatalf("run lines: %v", lines)
+	}
+	// The row's own arm: trigger and arm_min; a www. row does not inherit.
+	vhostArms.openArm("shop.gr", "uniqip_on", SuspiciousRow{}, 25*time.Minute, 1, now)
+	lines = nil
+	e.targetRun("shop.gr", "auto", nil, v, &n, now.Add(7*time.Minute))
+	e.targetRun("www.shop.gr", "auto", nil, v, &n, now.Add(7*time.Minute))
+	if len(lines) != 2 || !strings.Contains(lines[0], " trigger=uniqip_on arm_min=7 ") || !strings.Contains(lines[1], "host=www.shop.gr at=run trigger=- arm_min=- ") {
+		t.Fatalf("arm fields: %v", lines)
+	}
+	// A www. host under its apex's arm reads chal=none: still not fed.
+	e.targetRun("www.shop.gr", "none", nil, v, &n, now.Add(8*time.Minute))
+	if segNormals.snapshot("www.shop.gr").Runs != 0 {
+		t.Fatal("a crowd under its apex's arm fed the normal")
+	}
+	// At most targetMaxRunLines a run.
+	lines, n = nil, 0
+	for i := 0; i < targetMaxRunLines+5; i++ {
+		e.targetRun(fmt.Sprintf("a%02d.gr", i), "auto", nil, v, &n, now)
+	}
+	if len(lines) != targetMaxRunLines {
+		t.Fatalf("%d run lines", len(lines))
+	}
+	// CHALLENGE_LOG off: no line, the normal still fed.
+	lines, n = nil, 0
+	e.cfg.ChallengeLog = false
+	e.targetRun("auto.gr", "auto", nil, v, &n, now)
+	e.targetRun("fed.gr", "none", nil, v, &n, now)
+	if len(lines) != 0 || segNormals.snapshot("fed.gr").Runs != 1 {
+		t.Fatalf("CHALLENGE_LOG off: %v", lines)
+	}
+}
+
+// 11. The emit: the vhost_features line unchanged, the quiet row fed, and
+// nothing at all with ABUSE_SHADOW off.
+func TestWouldTarget_EmitFeedsNormal(t *testing.T) {
+	resetVhostFeaturesForTest()
+	t.Cleanup(resetVhostFeaturesForTest)
+	segNormals.reset()
+	t.Cleanup(segNormals.reset)
+	var fl, tl []string
+	of, ot := vhostFeaturesLog, wouldTargetLog
+	vhostFeaturesLog = func(l string) { fl = append(fl, l) }
+	wouldTargetLog = func(l string) { tl = append(tl, l) }
+	t.Cleanup(func() { vhostFeaturesLog, wouldTargetLog = of, ot })
+	now := time.Now()
+	const host = "quiet.example.gr"
+	run := func(cfg Config) *Engine {
+		e := NewEngine(cfg)
+		ts := float64(now.Unix())
+		for i := 0; i < 30; i++ {
+			e.ingest(LogRec{TS: ts + float64(i)*0.01, IP: ipN("10.7", i*251), Host: host, Method: "get", URI: "/", Proto: "http/2.0",
+				UA: "mozilla/5.0 (windows nt 10.0) chrome/131.0", Status: 200}, "raw")
+		}
+		e.longwin.Tick(now, map[string]MiniMetrics{host: {RPSTotal: 1, UniqueIPs: 30}})
+		e.emitAbuseShadowVhostFeatures(now)
+		return e
+	}
+	run(Config{Every: 5 * time.Second, Window: 2 * time.Minute, AbuseShadow: false, ChallengeLog: true})
+	if len(fl) != 0 || segNormals.snapshot(host).Runs != 0 {
+		t.Fatal("ran with ABUSE_SHADOW off")
+	}
+	e := run(Config{Every: 5 * time.Second, Window: 2 * time.Minute, AbuseShadow: true, ChallengeLog: true, ChallengeIPUniqUAMin: 8})
+	if len(fl) != 1 || segNormals.snapshot(host).Runs != 1 || len(tl) != 0 {
+		t.Fatalf("features %d, normal %d, target lines %v", len(fl), segNormals.snapshot(host).Runs, tl)
+	}
+	// The line is what the plain window renders: the variant adds nothing.
+	fields, r := e.vhostProfileShortRender(e.vhostProfileShort(host), "-")
+	if !strings.Contains(fl[0], " chal=none ") || !strings.Contains(fl[0], fields+vhostFeaturesTail(r)+browserFields(r)) {
+		t.Fatalf("features line changed: %s", fl[0])
+	}
+	sn := segNormals.snapshot(host)
+	if sn.Q[segKindUA][uaKey("mozilla/5.0 (windows nt 10.0) chrome/131.0")] != 1 {
+		t.Fatalf("UA normal: %v", sn.Q[segKindUA])
+	}
+}
+
+// 12. The exact line: an IPv6 net token parses by its first colon and its
+// last two, the UA is query-escaped, a forging host is refused.
+func TestWouldTarget_LineFormat(t *testing.T) {
+	segNormals.reset()
+	t.Cleanup(segNormals.reset)
+	var lines []string
+	orig := wouldTargetLog
+	wouldTargetLog = func(l string) { lines = append(lines, l) }
+	t.Cleanup(func() { wouldTargetLog = orig })
+	var cs []tClient
+	for i := 0; i < 24; i++ {
+		cs = append(cs, tClient{ip: fmt.Sprintf("2001:db8:7:%x::1", i), ua: "mozilla/5.0 (x11; linux) a=b c"})
+	}
+	v, _ := segShort(cs)
+	e := &Engine{cfg: Config{ChallengeLog: true, AbuseShadow: true}}
+	if c := e.logWouldTarget("v6.example.gr", "arm", "uniqip_on", 0, v); c == "" {
+		t.Fatal("no line")
+	}
+	ua := uaKey("mozilla/5.0 (x11; linux) a=b c")
+	want := "[challenge][vhost] action=would_target host=v6.example.gr at=arm trigger=uniqip_on arm_min=0 clients=24/24 normal=- segs=- cover=- excess=- fallback=vhost why=no_normal" +
+		" top=net:2001:db8:7::/48:100:-,ua:" + ua + ":100:- ua=mozilla%2F5.0+%28x11%3B+linux%29+a%3Db+c"
+	if len(lines) != 1 || lines[0] != want {
+		t.Fatalf("line:\n%v\nwant:\n%s", lines, want)
+	}
+	for _, f := range strings.Fields(lines[0]) {
+		if strings.Count(f, "=") > 1 && !strings.HasPrefix(f, "ua=") {
+			t.Fatalf("a value carries '=': %s", f)
+		}
+	}
+	// Parse a token: kind by the first colon, share and lift by the last two.
+	top := strings.TrimPrefix(regexp.MustCompile(`top=\S+`).FindString(lines[0]), "top=")
+	tok := strings.Split(top, ",")[0]
+	kind, rest, _ := strings.Cut(tok, ":")
+	i := strings.LastIndexByte(rest, ':')
+	j := strings.LastIndexByte(rest[:i], ':')
+	if kind != "net" || rest[:j] != "2001:db8:7::/48" || rest[j+1:i] != "100" || rest[i+1:] != "-" {
+		t.Fatalf("token %q parsed as %q %q %q %q", tok, kind, rest[:j], rest[j+1:i], rest[i+1:])
+	}
+	// A forging host writes nothing.
+	lines = nil
+	if c := e.logWouldTarget("x.gr segs=asn:AS1:99:99", "arm", "uniqip_on", 0, v); c != "" || len(lines) != 0 {
+		t.Fatalf("forging host written: %v", lines)
+	}
+	// The UA is cut to targetUAMaxBytes, never inside an escape.
+	long := strings.Repeat("é", 200)
+	v2, _ := segShort([]tClient{{ip: "192.0.2.1", ua: long}})
+	got := targetUA(v2, targetPick{top: []segTok{{kind: segKindUA, key: uaKey(long)}}})
+	if len(got) > targetUAMaxBytes || strings.Contains(got[len(got)-2:], "%") {
+		t.Fatalf("ua cut: %d bytes, tail %q", len(got), got[len(got)-3:])
+	}
+	if _, err := url.QueryUnescape(got); err != nil {
+		t.Fatalf("ua cut inside an escape: %v", err)
+	}
+}
+
+// 13. At the arm: logArmContext writes one at=arm line, the arm's outcome
+// row carries it as shadow.would_target, and a scoped caller never sees it.
+func TestWouldTarget_AtArm(t *testing.T) {
+	vhostArms.reset()
+	segNormals.reset()
+	t.Cleanup(vhostArms.reset)
+	t.Cleanup(segNormals.reset)
+	var lines []string
+	orig := wouldTargetLog
+	wouldTargetLog = func(l string) { lines = append(lines, l) }
+	t.Cleanup(func() { wouldTargetLog = orig })
+	hs, err := NewHistoryStore(filepath.Join(t.TempDir(), "history.sqlite"), 30, time.Hour, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hs.Close)
+	e := NewEngine(Config{Every: 5 * time.Second, Window: 2 * time.Minute, AbuseShadow: true, ChallengeLog: true, ChallengeIPUniqUAMin: 8})
+	e.history = hs
+	now := time.Now()
+	const host = "armed.example.gr"
+	ts := float64(now.Unix())
+	for i := 0; i < 25; i++ {
+		e.ingest(LogRec{TS: ts + float64(i)*0.01, IP: ipN("10.8", i), Host: host, Method: "get", URI: "/p", Proto: "http/2.0",
+			UA: "mozilla/5.0 farm", Status: 200}, "raw")
+	}
+	info, _ := e.armOpened(host, "uniqip_on", SuspiciousRow{UniqueIPs: 160}, 25*time.Minute, now)
+	e.logArmContext(host, "uniqip_on", info, now)
+	if len(lines) != 1 || !strings.HasPrefix(lines[0], "[challenge][vhost] action=would_target host="+host+" at=arm trigger=uniqip_on arm_min=0 clients=25/25 normal=- ") ||
+		!strings.HasSuffix(lines[0], " ua=mozilla%2F5.0+farm") {
+		t.Fatalf("at=arm: %v", lines)
+	}
+	e.armClosed(host, "cooled", now.Add(25*time.Minute))
+	rows, _ := hs.QueryEvents(host, "", "challenge_vhost_arm_outcome", 10)
+	if len(rows) != 1 {
+		t.Fatalf("rows %d", len(rows))
+	}
+	sh, _ := rows[0].Payload["shadow"].(map[string]interface{})
+	wt, _ := sh["would_target"].(string)
+	if !strings.HasPrefix(wt, "clients=25/25 normal=- segs=- ") || strings.Contains(wt, "ua=") {
+		t.Fatalf("shadow.would_target = %q", wt)
+	}
+	// Off with either gate: no line.
+	lines = nil
+	e.cfg.AbuseShadow = false
+	info, _ = e.armOpened("b"+host, "uniqip_on", SuspiciousRow{}, 25*time.Minute, now)
+	e.logArmContext("b"+host, "uniqip_on", info, now)
+	e.logWouldTargetUniqPaths(host)
+	if len(lines) != 0 {
+		t.Fatalf("lines with ABUSE_SHADOW off: %v", lines)
+	}
+	e.cfg.AbuseShadow = true
+	e.logWouldTargetUniqPaths(host)
+	if len(lines) != 1 || !strings.Contains(lines[0], " at=arm trigger=uniqpaths_short arm_min=0 ") {
+		t.Fatalf("uniqpaths_short: %v", lines)
+	}
+}
+
+// 14. The target variant merges ipsUniqUA across buckets (one UA in every
+// bucket keeps it; two read 0); vhostProfileShort carries none of it and
+// renders the same readings.
+func TestVhostProfileShortTarget_MergesUA(t *testing.T) {
+	e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute, ChallengeIPUniqUAMin: 8})
+	now := float64(time.Now().Unix())
+	const host = "ua.example.gr"
+	in := func(ip, ua string, at float64) {
+		e.ingest(LogRec{TS: at, IP: ip, Host: host, Method: "get", URI: "/", Proto: "http/2.0", UA: ua, Status: 200}, "raw")
+	}
+	in("10.0.0.1", "ua-x", now)
+	in("10.0.0.1", "ua-x", now+5) // another bucket, the same UA
+	in("10.0.0.2", "ua-x", now)
+	in("10.0.0.2", "ua-y", now+5) // another bucket, another UA
+	in("10.0.0.3", "ua-x", now)
+	in("10.0.0.3", "ua-y", now) // two UAs in one bucket
+	in("10.0.0.4", "-", now)    // no UA: not kept
+	tv := e.vhostProfileShortTarget(host)
+	if !tv.uaOn || tv.ipUA["10.0.0.1"] != hash64("ua-x") || tv.ipUA["10.0.0.2"] != 0 || tv.ipUA["10.0.0.3"] != 0 {
+		t.Fatalf("ipUA: %v", tv.ipUA)
+	}
+	if _, ok := tv.ipUA["10.0.0.4"]; ok {
+		t.Fatal("an address with no UA has a UA")
+	}
+	if tv.uaCounts["ua-x"] != 4 || tv.uaCounts["ua-y"] != 2 {
+		t.Fatalf("uaCounts: %v", tv.uaCounts)
+	}
+	pv := e.vhostProfileShort(host)
+	if pv.uaOn || pv.ipUA != nil || pv.uaCounts != nil {
+		t.Fatal("vhostProfileShort pays for the target inputs")
+	}
+	a, _ := e.vhostProfileShortRender(pv, "-")
+	b, _ := e.vhostProfileShortRender(tv, "-")
+	if a != b {
+		t.Fatalf("renders differ:\n%s\n%s", a, b)
+	}
+	// Without CHALLENGE_UNIQUA_MIN no bucket keeps ipsUniqUA: the UA kind off.
+	e2 := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute})
+	e2.ingest(LogRec{TS: now, IP: "10.0.0.1", Host: host, Method: "get", URI: "/", UA: "ua-x", Status: 200}, "raw")
+	if v := e2.vhostProfileShortTarget(host); v.uaOn || segTableFrom(v, nil).measured[segKindUA] {
+		t.Fatal("UA kind measured without ipsUniqUA")
+	}
+}

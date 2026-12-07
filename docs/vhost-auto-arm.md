@@ -225,6 +225,8 @@ All lines are in `cfm.challenges.log` under `[challenge][vhost]`, gated on
     farm reading) and `asked_clients` (since 2026-12-06; absent on older
     rows): clients, not events, since a farm retries;
   - the `would_lift` times (under `shadow` in the history payload);
+  - `would_target` (under `shadow`, since 2026-12-07): the `would_target`
+    reading at the arm, from `clients=` to `top=` (§10.3);
   - `humans_aud` (the `aud` reading when `humans` fired, `-` if it never
     did) and `aud` (over the whole arm), under `shadow` as `humans_aud`,
     `humans_aud_ok` and `aud`;
@@ -243,6 +245,15 @@ off too, so no arm stays open in the ledger.
   rows would read as open. The loss counts as a lift for the re-arm streak,
   and the trigger and streak come back from that row's payload.
 - These are the arms that used to vanish without an `auto_off`.
+
+**`action=would_target` (2026-12-07, P8 S0, `abuse_shadow_vhost_target.go`):**
+one line right after each `auto_on_ctx` (`at=arm`), one at a
+`uniqpaths_short` arm (not booked by the ledger), and one per automatically
+armed vhost on each `vhost_features` run (`at=run`): the segments of the
+crowd a targeted arm would have challenged, or `fallback=vhost` and why.
+Gated on `ABUSE_SHADOW` and `CHALLENGE_LOG`. The arm's `arm_outcome` row
+keeps the at-arm reading as `shadow.would_target` (withheld from scoped
+callers with the rest of `shadow`). §10.3 has the line.
 
 **`signal=vhost_profile` (`cfm.abuse_shadow.log`):** also gets `ips_botua`,
 `clients`, `oneshot` and `contra`, and (2026-12-04) `exempt` / `bot_nc` /
@@ -269,7 +280,7 @@ vhost P1 would have armed.
 | **P5** | (a) the www / apex counted together (see below); (b) a restart re-hydrates open arms instead of losing them; (c) the arm scoped to the contradicting cohort (the UA, the /24, the ASN) instead of the whole vhost, narrowing only | `auto_lost` counts the losses; P5c's design is P8 (§10) | P1's read: does the contradiction sit in one cohort the challenge could be narrowed to? |
 | **P6** | Arm and lift on how far the crowd is from the vhost's OWN normal, not on fixed counts: a per-vhost baseline, an explainable anomaly score (HBOS), the audience shift against MaxMind (§8) | Not built: §8 is the design | §8.4: an offline replay against the ledger's labels decides what is built |
 | **P7** | The farm's own client, by its JA4: a challenge on one JA4, on one vhost, for a short while, armed by the operator from a suggestion on the vhost card (§9) | Not built: §9 is the plan; JA4 rides the solve lines since 2026-12-05 | §9.1: does JA4 split `c28caa00` into the farm's client and real Chrome? |
-| **P8** | Challenge the crowd's segments (an ASN, a /24, a UA, a fingerprint) instead of the whole vhost, falling back to the whole vhost when no small set covers the crowd; P5c's design (§10) | Not built: §10 is the design; S0 is a `would_target` shadow line | §10.4: over two weeks, the segments keep 80 % of the farm-shaped outcomes and spare 70 % of the people with input |
+| **P8** | Challenge the crowd's segments (an ASN, a /24, a UA, a fingerprint) instead of the whole vhost, falling back to the whole vhost when no small set covers the crowd; P5c's design (§10) | Shadow (built 2026-12-07): S0, `action=would_target` at each automatic arm and on each run while armed, `shadow.would_target` on `arm_outcome` (§10.3) | §10.4: over two weeks, the segments keep 80 % of the farm-shaped outcomes and spare 70 % of the people with input |
 
 P5a: today `www.X` and `X` are tracked as separate arms. Only the lockdown
 folds them together (`vhost_lockdown.go`).
@@ -321,6 +332,23 @@ blinds them to farms entirely.
 - **P2:** `grep 'action=auto_on_ctx' | grep 'would_skip=score_only'`, joined
   to the arm's `arm_outcome`.
 - **Restart losses:** `grep 'action=auto_lost'`.
+- **P8 (`would_target`):** `grep 'action=would_target'` in
+  `cfm.challenges.log`; `at=arm` once per arm (also in the arm's
+  `arm_outcome` row, `shadow.would_target`), `at=run` every 5 minutes while
+  `chal=auto`. Join an arm's lines with its challenge lines (`ip`, `asn`,
+  `cc` on every solve / reject / ask) by host and time, as §10.4 asks.
+  - `fallback=- segs=…`: a set of at most 3 segments covers 80 %+ of the
+    crowd's excess.
+  - `why=no_set`: segments exist but no small set covers it (a spread farm,
+    or people mixed with it).
+  - `why=no_shift`: the crowd is close to its normal. Read `no_shift` and
+    `no_set` on a people's crowd as one answer ("no segment"): sampling
+    noise alone puts a 200-client crowd's excess near the 10 % bar (§10.8).
+  - `why=no_normal`: fewer than 12 quiet runs since the daemon started (the
+    normal is in memory).
+  - A token is `kind:key:share:lift`: split it on the first colon and the
+    last two (an IPv6 /48 key has colons). A ua key is a hash: the line's
+    `ua=` carries the UA string of the first ua token.
 - The MCP `cfm_log_tail` `grep` is plain text, not a regex: ask for one
   `action=` at a time. Its window is capped on the busy nodes, so count from
   `detection_history`.
@@ -754,7 +782,7 @@ Whole-vhost arms are what people pay for:
   `challenge_ask_missed`) cannot be segmented. P8 narrows; it never widens
   and never leaves a farm unchallenged.
 
-### 10.3 Stage S0: shadow (`would_target`), the first build
+### 10.3 Stage S0: shadow (`would_target`), the first build (built 2026-12-07)
 
 **When.** At every `auto_on` (any trigger) and on each `vhost_features` run
 while an arm is open.
@@ -781,14 +809,95 @@ UAs apart):
 largest first, until they cover ≥ 80 % of the crowd's excess over its
 normal, at most 3. If no such set exists, the shadow reads `fallback=vhost`.
 
-**Line.** In `cfm.challenges.log`:
-
-```
-[challenge][vhost] action=would_target host=… trigger=… segs=asn:AS55967:96,net:1.2.3.0/24:31 cover=88 fallback=-
-```
-
 The bars (25 %, lift 3, 80 %, 3) are starting points written from the
 12-06 / 12-07 reads. The replay below sets them.
+
+**As built (2026-12-07, `abuse_shadow_vhost_target.go`, log only).** It
+decides nothing: no arm, lift, verdict or ban reads it, and the existing
+lines (`auto_on_ctx`, `vhost_features`) are unchanged. Gated on
+`ABUSE_SHADOW` (the normal is fed from the `vhost_features` run) and
+`CHALLENGE_LOG` (the file); no knob of its own (`CHALLENGE_VHOST_TARGET`
+stays reserved for S2).
+
+- **When.** `at=arm`: once per automatic arm, right after `auto_on_ctx`
+  (`uniqip_max`, `uniqip_on`, `score_on`), and at a `uniqpaths_short` arm.
+  `at=run`: on each `vhost_features` run (every 5 minutes, the 60 busiest
+  vhosts with 20+ addresses) for a vhost whose state is `chal=auto`, at most
+  20 lines a run. `trigger` / `arm_min` on a run line come from the ledger
+  arm of the row's own host (a `www.` row does not inherit its apex's arm);
+  `-` with none (an arm lost to a restart or rebuild, a `uniqpaths_short`
+  arm).
+- **The table.** The vhost's short window, per client: the addresses with
+  no bot UA grouped by `firewall.CountKey` (an IPv6 /64 is one client),
+  each with the attributes of its busiest address, sampled by hash of the
+  client key up to 400 (unbiased by request volume). Kinds, in print order:
+  - `asn` (`AS<n>`) and `cc` (ISO code), from MaxMind (`LookupGeoFast`, no
+    DNS; not measured without the databases);
+  - `net` (/24, IPv6 /48);
+  - `ua`, from the ingest's `ipsUniqUA` (kept when `CHALLENGE_UNIQUA_MIN` >
+    0): an address that sent exactly one UA in the window has that UA, one
+    that sent several has none; without `ipsUniqUA` the kind is not
+    measured.
+
+  An unknown is never a key. No TLS / JA4 kind in S0: the ingest does not
+  carry it (it is on the verify lines only).
+- **The normal** (`segNormals`, in memory, operator decision 2026-12-07):
+  - Fed from each `vhost_features` run where the vhost is `chal=none`, no
+    ledger arm covers it (a `www.` host under its apex's arm reads
+    `chal=none`), the badge read no tell (or only `bots`) and the table has
+    20+ clients. Per
+    kind it keeps each key's share of the clients, decayed with a 24 h
+    half-life, and the total known share, so what the key cap drops stays
+    in one "other" bin (the long tail of /24s and UA strings).
+  - Any other run keeps it alive without feeding it: an armed or anomalous
+    crowd never becomes the normal.
+  - Caps: 48 keys per kind per host (keys under 0.1 % of the weight
+    dropped), 1 000 hosts (the least recently updated first), dropped after
+    72 h unseen. Read after 12 runs (an hour).
+  - It is the **shared per-vhost categorical histogram base**: P8 reads it
+    for the lift and the excess, and P6's HBOS (§8.3, the next change:
+    `hbos=` on `vhost_features`) is to read the same histograms through its
+    read API (`snapshot`: per kind the normal shares, the other bin, the
+    runs), with no store of its own. Separate from `vhost_baseline.go`.
+- **The selection** (`pickTargets`, pure: no datacenter list, no country by
+  name, pinned in its tests and by a check of its source):
+  1. under 20 clients: `why=few_clients`;
+  2. under 12 runs of normal: `why=no_normal` (lifts `-`, `top=` still
+     printed);
+  3. per kind, the excess Σ max(0, p − q) over the normal's keys, plus the
+     other bin's (the keys the normal does not hold, against its tail); the
+     crowd's excess is the largest kind's;
+  4. under 10 %: `why=no_shift`;
+  5. candidates: share ≥ 25 % and share ÷ max(normal, 1 %) ≥ 3, the largest
+     first (then kind order, then key);
+  6. greedy, at most 3: a candidate 90 %+ inside the picks is skipped;
+     covered = the picks' clients ÷ n minus their normal shares
+     (conservative), cover = covered ÷ excess, stop at 80 %;
+  7. reached: `segs`, `fallback=-`; else `why=no_set` with the best cover.
+
+  Every `why` but `-` reads `fallback=vhost`.
+- **The line** (every value space-free; `-` is not measured / not
+  applicable):
+
+  ```
+  [challenge][vhost] action=would_target host=<h> at=<arm|run> trigger=<uniqip_max|uniqip_on|score_on|uniqpaths_short|-> arm_min=<m|-> clients=<n>/<all>[+] normal=<runs|-> segs=<tok,…|-> cover=<pct|-> excess=<pct|-> fallback=<-|vhost> why=<-|few_clients|no_normal|no_shift|no_set> top=<tok,…|-> ua=<query-escaped UA|->
+  ```
+
+  - www.ekalogeropoulos.gr's shape (from the tests): `segs=asn:AS55967:96:96
+    cover=100 excess=95 fallback=- why=-`.
+  - A token is `kind:key:share:lift`: share of the sampled clients, lift an
+    integer (`-` with no normal). Split it on its first colon and its last
+    two: an IPv6 /48 key has colons.
+  - A `ua` key is the 16-hex FNV-1a-64 of the lowercased UA. `ua=` is the
+    first ua token's UA string (`segs` first, else `top`), query-escaped,
+    at most 256 bytes.
+  - `top=` is each measured kind's largest key (at most 4).
+    `clients=<sampled>/<all>`, with `+` when a bucket's bot-UA set hit its
+    cap.
+  - A Host that could forge fields is refused (`armHostOK`).
+- **Scope.** The line is in `cfm.challenges.log` (admin / MCP);
+  `shadow.would_target` on the `arm_outcome` row is withheld from scoped
+  callers with the rest of `shadow`.
 
 ### 10.4 The read that decides S1
 
@@ -867,3 +976,20 @@ are the edge's.
   excess is clearly there.
 - **Segments can be dodged** once a farm sees them, by moving to the next
   ASN. The next run follows, but each move buys the farm one window.
+- **S0's own limits (as built):**
+  - The normal is in memory: after a daemon restart a vhost needs 12 quiet
+    runs (an hour) before its lift is read; until then `why=no_normal`.
+  - The `ua` kind needs `CHALLENGE_UNIQUA_MIN` > 0 (all 8 fleet nodes have
+    8); without it the kind is not measured.
+  - No TLS / JA4 kind: the ingest does not carry the handshake.
+  - `www.X` and `X` are counted apart (P5a): each its own table, normal and
+    arm.
+  - The 10 % excess bar sits near sampling noise on a kind of ~25 keys: on
+    a 200-client crowd drawn from its own normal the /24 and UA kinds read
+    8–16 % excess by themselves (measured on the tests' generator), so a
+    people's crowd reads `no_shift` or `no_set` at random. Both mean "no
+    segment"; the replay should read them as one.
+  - The largest share wins first, so a farm from one country is named by
+    its country even when one ASN or UA holds nearly all of it (a country
+    holds its ASNs). Whether a narrower kind should win a near-tie is for
+    the read.

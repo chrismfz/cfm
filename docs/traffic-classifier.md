@@ -2105,6 +2105,18 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       arm_ask arm_askc arm_clk arm_aud`, the arm ledger's counters at the run, the
       `c` ones per client, all `-` with no open arm), then `anomaly`. Fields and method:
       `docs/vhost-auto-arm.md` §8.4.
+    - `action=would_target` (2026-12-07, `abuse_shadow_vhost_target.go`,
+      `cfm.challenges.log`, SHADOW, under `ABUSE_SHADOW` and
+      `CHALLENGE_LOG`): P8 S0. At each automatic vhost arm (`at=arm`, also
+      kept as `shadow.would_target` on the arm's `arm_outcome` row) and on
+      each `vhost_features` run while the vhost is `chal=auto` (`at=run`, 20
+      a run at most): which segments of the crowd (ASN, /24 or /48, exact
+      UA, country; no TLS kind) a targeted arm would have challenged,
+      against the vhost's own in-memory normal (fed by the same run from
+      its quiet, unarmed crowds), or `fallback=vhost` and `why`. Segments
+      are populations: no fingerprint is read, the selection reads no
+      datacenter list and no country by name, and nothing acts on it.
+      Line and method: `docs/vhost-auto-arm.md` §10.3.
     - `signal=distributed` (2026-12-07, `abuse_shadow_distributed.go`,
       `cfm.abuse_shadow.log`, SHADOW, under `ABUSE_SHADOW`): once per clock
       hour, one line per browser-UA client the traffic mix's distributed

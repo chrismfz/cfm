@@ -1556,7 +1556,11 @@ everyone.
       the crowd's segments (ASN, /24, UA, fingerprint), not the whole vhost,
       whole-vhost fallback when no small set covers it; challenge only,
       never deny; shadow `would_target` first, an operator suggestion next,
-      automatic last (`docs/vhost-auto-arm.md` §10). Not
+      automatic last (`docs/vhost-auto-arm.md` §10). **Shadow
+      `would_target` built 2026-12-07 (S0)**: at each automatic arm and on
+      each run while armed, against an in-memory per-vhost categorical
+      normal that P6's HBOS is to share (§10.3); the two-week read (§10.4)
+      decides S1. Not
       raising `UNIQIP_ON`: it cannot separate people from farms. The
       audience floor (S1 / S2) is retired.
 - [x] **Decide S5 after the read**: `CHALLENGE_V2_CONFIRM=auto` (the
