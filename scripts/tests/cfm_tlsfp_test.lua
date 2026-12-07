@@ -304,6 +304,116 @@ vars.realip_remote_addr = "172.70.1.1"
 check(fp.value() == nil, "proxied: no fingerprint, no JA4")
 package.loaded.cfm_ja4 = nil
 
+-- 11. the HTTP/2 fingerprint ($cfm_h2fp, cfm-edge only, SHADOW) is field 10,
+--     re-encoded into clean()'s characters, and only when it has its shape.
+local CHROME_H2 = "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p|1:0:256"
+local CHROME_F10 = "1:65536,2:0,4:6291456,6:262144/15663105/0/masp/1:0:256"
+reset()
+vars.ssl_protocol = "TLSv1.3"
+vars.ssl_alpn_protocol = "h2"
+vars.cfm_h2fp = CHROME_H2
+check(fp.value(true) == "1|TLSv1.3|||h2|||||" .. CHROME_F10,
+  "no JA4: fields 8 and 9 are written empty so the h2fp stays field 10")
+package.loaded.cfm_ja4 = ja4_stub
+check(fp.value(true) == "1|TLSv1.3|||h2||" .. "|" .. J4R .. "|" .. J4 .. "|" .. CHROME_F10,
+  "with a JA4: the h2fp follows it as field 10")
+package.loaded.cfm_ja4 = nil
+
+-- 11b. truncation and unknown pseudo-header marks survive as "_" and "x"
+reset()
+vars.ssl_protocol = "TLSv1.3"
+vars.cfm_h2fp = "3:100;4:65536;~|1|0|m,?,s,p,~|0"
+local t = fp.value(true)
+check(t == "1|TLSv1.3||||||||3:100,4:65536,_/1/0/mxsp_/0", "~ -> _ and ? -> x: " .. tostring(t))
+
+-- 11c. anything not of the five-part shape is dropped, never guessed
+for _, bad in ipairs({ "1:2|3|0|masp", "a|b|c|d|e|f", "1:2|3|0|m,a|0\r\nX: y",
+                       "1:2|3|0|m a|0", "1:2|3|0|m\"|0", "-", "" }) do
+  reset()
+  vars.ssl_protocol = "TLSv1.3"
+  vars.cfm_h2fp = bad
+  check(fp.value(true) == "1|TLSv1.3|||||", "malformed h2fp dropped: " .. (bad:gsub("%c", "?")))
+end
+reset()
+vars.ssl_protocol = "TLSv1.3"
+vars.cfm_h2fp = string.rep("1:2;", 400) .. "|3|0|masp|0"
+check(fp.value(true) == "1|TLSv1.3|||||", "an oversized h2fp is dropped, not cut")
+
+-- 11d. an edge without the variable (OpenResty, Angie) raises on the read:
+--      the tuple is the one it was before field 10
+reset()
+vars.ssl_protocol = "TLSv1.3"
+raise_on.cfm_h2fp = true
+check(fp.value(true) == "1|TLSv1.3|||||", "unknown $cfm_h2fp: the seven-field tuple")
+
+-- 11e. a trusted proxy's connection carries the proxy's h2 too: nothing
+reset()
+vars.ssl_protocol = "TLSv1.3"
+vars.cfm_h2fp = CHROME_H2
+vars.remote_addr = "203.0.113.7"
+vars.realip_remote_addr = "172.70.1.1"
+check(fp.value(true) == nil, "proxied: no fingerprint, no h2fp")
+
+-- 11f. only stamp() (value(true)) carries field 10; the per-request readers'
+--      value() never reads the variable
+reset()
+vars.ssl_protocol = "TLSv1.3"
+vars.cfm_h2fp = CHROME_H2
+check(fp.value() == "1|TLSv1.3|||||", "value(): no field 10")
+fp.stamp()
+check(headers["X-CFM-TLS"] == "1|TLSv1.3||||||||" .. CHROME_F10, "stamp(): field 10 in the header")
+reset()
+vars.ssl_protocol = "TLSv1.3"
+raise_on.cfm_h2fp = true
+check(fp.value() == "1|TLSv1.3|||||", "value(): the variable is not even read")
+
+-- 11g. at the bound: the h2fp is appended when the whole value is exactly
+--      MAX_TOTAL (2048) and dropped one byte over it, never cutting 1-9 and
+--      never losing the whole value; with and without a JA4 pair
+for _, with_ja4 in ipairs({ false, true }) do
+  package.loaded.cfm_ja4 = with_ja4 and ja4_stub or nil
+  local extra = 1 + #CHROME_F10 + (with_ja4 and 0 or 2) -- base0 carries the JA4 pair
+  local function at_len(over)
+    reset()
+    vars.ssl_protocol = "TLSv1.3"
+    vars.ssl_ciphers = string.rep("x", 1000)
+    vars.cfm_h2fp = CHROME_H2
+    local base0 = #fp.value()                -- curves empty (a JA4 included)
+    vars.ssl_curves = string.rep("y", 2048 - extra - base0 + over)
+    return fp.value(), fp.value(true)
+  end
+  local tag = with_ja4 and " (JA4)" or " (no JA4)"
+  local base, full = at_len(0)
+  check(#full == 2048 and full == base .. (with_ja4 and "" or "||") .. "|" .. CHROME_F10,
+    "exactly 2048: the h2fp is appended" .. tag .. ": " .. #full)
+  check(with_ja4 == (base:find(J4, 1, true) ~= nil), "the JA4 pair is where expected" .. tag)
+  local base1, over = at_len(1)
+  check(over ~= nil and over == base1, "2049: the h2fp is dropped, fields 1-9 kept" .. tag)
+end
+package.loaded.cfm_ja4 = nil
+
+-- 11h. the shared fixture (internal/tlsfp reads the same file): every raw
+--      $cfm_h2fp nginx can render maps to the field-10 value on its line
+do
+  local here = (arg and arg[0] or ""):match("^(.*)/[^/]*$") or "."
+  local f = assert(io.open(here .. "/fixtures/h2fp_field.txt"))
+  local n = 0
+  for line in f:lines() do
+    if line ~= "" and line:sub(1, 1) ~= "#" then
+      local raw, want = line:match("^([^\t]*)\t(.*)$")
+      reset()
+      vars.ssl_protocol = "TLSv1.3"
+      vars.cfm_h2fp = raw
+      local got = fp.value(true)
+      local exp = "1|TLSv1.3|||||" .. (want ~= "" and ("|||" .. want) or "")
+      check(got == exp, "fixture: " .. raw .. " -> " .. tostring(got))
+      n = n + 1
+    end
+  end
+  f:close()
+  check(n >= 10, "fixture lines read: " .. n)
+end
+
 if failures > 0 then
   print(failures .. " check(s) failed")
   os.exit(1)

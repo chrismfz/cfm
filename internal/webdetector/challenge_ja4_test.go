@@ -161,3 +161,59 @@ func TestVerify_UAStackReachesTheLine(t *testing.T) {
 		}
 	}
 }
+
+// h2fp= (cfm_tlsfp field 10, SHADOW) comes after the JA4 tokens and is written
+// with or without a JA4; a value outside field 10's characters is quoted.
+func TestH2FPSuffix(t *testing.T) {
+	const h2 = "1:65536,2:0,4:6291456,6:262144/15663105/0/masp/1:0:256"
+	const ja4 = "t13d1516h2_8daaf6152771_bc9a4605e104"
+	cases := []struct {
+		s    ChallengeSolve
+		want string
+	}{
+		{ChallengeSolve{}, ""},
+		{ChallengeSolve{H2FP: h2}, " h2fp=" + h2},
+		{ChallengeSolve{JA4: ja4, JA4N: ja4, H2FP: h2}, " ja4=" + ja4 + " h2fp=" + h2},
+		{ChallengeSolve{H2FP: "x y=1"}, " h2fp=" + strconv.Quote("x y=1")},
+	}
+	for _, c := range cases {
+		if got := c.s.JA4Suffix(); got != c.want {
+			t.Errorf("JA4Suffix() = %q, want %q", got, c.want)
+		}
+	}
+}
+
+// End to end: field 10 reaches the solve and the solved line, after "||"
+// when the edge has no JA4.
+func TestVerify_H2FPReachesTheSolve(t *testing.T) {
+	resetCorpusTrackersForTest()
+	t.Cleanup(resetCorpusTrackersForTest)
+	base, capt := startVerifyServer(t)
+	const (
+		tuple   = "1|TLSv1.3|TLS_AES_128_GCM_SHA256|X25519|h2|HTTP/2.0|"
+		h2      = "1:65536,2:0,4:6291456,6:262144/15663105/0/masp/1:0:256"
+		ip      = "203.0.113.73"
+		host    = "h2fp.example.gr"
+		cookie  = "h2fpcookie73"
+		payload = `{"v":1,"ptr":0,"tch":0,"key":0}`
+	)
+	if r := postVerifyCookie(t, base, verifyPath, ip, host, pixelTestUA, payload, cookie,
+		map[string]string{"X-CFM-TLS": tuple + "|||" + h2}); r.StatusCode >= 400 {
+		t.Fatalf("verify: %d", r.StatusCode)
+	}
+	capt.mu.Lock()
+	defer capt.mu.Unlock()
+	if len(capt.solved) != 1 {
+		t.Fatalf("solves: %d", len(capt.solved))
+	}
+	s := capt.solved[0]
+	if s.H2FP != h2 || s.JA4 != "" {
+		t.Fatalf("H2FP/JA4 = %q/%q", s.H2FP, s.JA4)
+	}
+	if !strings.HasSuffix(s.SolvedLine(), " h2fp="+h2) {
+		t.Fatalf("line: %q", s.SolvedLine())
+	}
+	if strings.Contains(s.TLSRaw, h2) {
+		t.Fatalf("first_seen tuple carries the h2fp: %q", s.TLSRaw)
+	}
+}

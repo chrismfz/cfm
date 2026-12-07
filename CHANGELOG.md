@@ -21,6 +21,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **`h2fp=` on the challenge's solved, `v2_reject` and `v2_confirm` lines**
+  (shadow, log only, scored by nothing): the client's HTTP/2 fingerprint
+  (SETTINGS, the connection window, PRIORITY frames, the pseudo-header order
+  and the first request's priority), read by a cfm-edge built with its
+  `$cfm_h2fp` patch and carried in `X-CFM-TLS` as field 10, outside the
+  `tls_fp` id. It tells HTTP libraries (curl, Go, Python) from browsers,
+  but not headless Chrome from headed, and an HTTPS filter such as AdGuard
+  replaces the browser's value with its own, so it is a reading, never a
+  verdict. Absent on OpenResty, Angie, an older cfm-edge, HTTP/1.1 and
+  HTTP/3; nothing else changes.
 - **`ua_stack=safari/not_apple` on the challenge's solved,
   `v2_reject` and `v2_confirm` lines** (shadow, log only, scored by
   nothing): written after `ja4=` when the UA is Safari (macOS or iOS) or

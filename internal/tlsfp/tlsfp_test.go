@@ -1,6 +1,7 @@
 package tlsfp
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -378,5 +379,90 @@ func TestJA4FieldsRejectAnythingElse(t *testing.T) {
 		if p.JA4 != "" || p.JA4N != "" {
 			t.Errorf("%q accepted as JA4", bad)
 		}
+	}
+}
+
+// Field 10 (cfm-edge's $cfm_h2fp, re-encoded by cfm_tlsfp.lua, SHADOW) is the
+// HTTP/2 fingerprint. Read with or without a JA4 in 8 and 9, validated, and
+// never part of the id.
+func TestH2FPFieldIsReadAndNotInTheID(t *testing.T) {
+	const ja4 = "t13d1514h2_8daaf6152771_bc9a4605e104"
+	for name, h2 := range map[string]string{
+		"chrome":    "1:65536,2:0,4:6291456,6:262144/15663105/0/masp/1:0:256",
+		"firefox":   "1:65536,2:0,4:131072,5:16384/12517377/0/mpas/0:0:42",
+		"curl":      "3:100,4:10485760,2:0/1048510465/0/msap/0",
+		"truncated": "3:100,4:65536,_/1/3:0:0:201,5:1:3:101,_/mxsp_/0",
+		"no-set":    "/0/0//0",
+	} {
+		base, _ := Parse(chromeTuple)
+		for _, mid := range []string{"||", "|" + ja4 + "|" + ja4} {
+			p, ok := Parse(chromeTuple + mid + "|" + h2)
+			if !ok {
+				t.Fatalf("%s: did not parse", name)
+			}
+			if p.H2FP != h2 {
+				t.Errorf("%s%s: H2FP = %q", name, mid, p.H2FP)
+			}
+			if p.ID != base.ID {
+				t.Errorf("%s: ID changed with field 10", name)
+			}
+		}
+	}
+	if p, _ := Parse(chromeTuple); p.H2FP != "" {
+		t.Errorf("seven-field tuple: H2FP = %q", p.H2FP)
+	}
+}
+
+func TestH2FPFieldRejectsAnythingElse(t *testing.T) {
+	for _, bad := range []string{
+		"1:65536,2:0/15663105/0/masp",           // four parts
+		"1:65536,2:0/15663105/0/masp/1:0:256/x", // six parts
+		"1:65536;2:0/15663105/0/masp/0",         // nginx's raw ';' is not field 10
+		"1:65536,2:0/15663105/0/m,a,s,p/0",      // pseudo commas
+		"1:65536,2:0/15663105/0/masq/0",         // unknown letter
+		"1:65536,2:0/15663105/0/masp/2:0:256",   // exclusive is a bit
+		"1:65536,2:0/15663105/0/masp/1:0:2560",  // weight is at most 256
+		"1:65536,2:0/99999999999/0/masp/0",      // more than uint32 digits
+		"1:65536,2:0/15663105/3:0:0/masp/0",     // a PRIORITY frame has four parts
+		"spoofed",
+	} {
+		p, ok := Parse(chromeTuple + "|||" + bad)
+		if !ok {
+			continue // a value Parse refuses whole is refused too
+		}
+		if p.H2FP != "" {
+			t.Errorf("%q accepted as H2FP", bad)
+		}
+	}
+}
+
+// The shared fixture (scripts/tests/fixtures/h2fp_field.txt, also run by
+// cfm_tlsfp_test.lua): every field-10 value the edge's encoding produces
+// from a real $cfm_h2fp is one Parse accepts, so the two sides cannot drift.
+func TestH2FPFixture(t *testing.T) {
+	data, err := os.ReadFile("../../scripts/tests/fixtures/h2fp_field.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, line := range strings.Split(string(data), "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		raw, want, ok := strings.Cut(line, "\t")
+		if !ok {
+			t.Fatalf("bad fixture line %q", line)
+		}
+		if want == "" {
+			continue
+		}
+		n++
+		p, ok := Parse(chromeTuple + "|||" + want)
+		if !ok || p.H2FP != want {
+			t.Errorf("%q -> %q: Parse gave H2FP %q (ok=%v)", raw, want, p.H2FP, ok)
+		}
+	}
+	if n < 8 {
+		t.Fatalf("only %d fixture values", n)
 	}
 }

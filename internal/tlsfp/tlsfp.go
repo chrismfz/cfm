@@ -12,7 +12,8 @@
 // extension list. Enough for a coherence check, and it needs no module or
 // patched edge. See configs/lua/cfm_tlsfp.lua for the producer. An edge with
 // the ssl_client_hello hook also sends the real JA4 (Print.JA4/JA4N, SHADOW,
-// docs/abuse-defense-master-plan.md N6); the id does not include it.
+// docs/abuse-defense-master-plan.md N6), and cfm-edge the HTTP/2 one
+// (Print.H2FP, SHADOW, N3); the id includes neither.
 //
 // The id was log-first through its burn-in, and AUTOMATIC decisions still
 // never key on it (the shadow-first invariant for signals). Since the E3 node
@@ -96,6 +97,34 @@ type Print struct {
 	// none or the value is not JA4-shaped.
 	JA4  string
 	JA4N string
+
+	// H2FP is the client's HTTP/2 fingerprint: cfm-edge's $cfm_h2fp (Akamai's
+	// SETTINGS|WINDOW_UPDATE|PRIORITY|PSEUDO plus the first HEADERS frame's
+	// priority), re-encoded by cfm_tlsfp.lua as field 10 with "/" between the
+	// parts, "," in SETTINGS, the pseudo-headers as letters ("masp") and "_"
+	// for a truncated list. SHADOW: logged, never part of the id, and nothing
+	// decides on it. It describes the client's HTTP/2 stack, which an HTTPS
+	// interceptor (AdGuard on a phone, a corporate proxy) replaces, so it can
+	// never be a reject tell on its own. Empty on HTTP/1.1 and HTTP/3, on an
+	// edge without the variable, and when the value is not of that shape.
+	H2FP string
+}
+
+// h2Shape is field 10: SETTINGS / WINDOW / PRIORITY frames / pseudo-header
+// letters / the first HEADERS frame's priority (each number at most uint32).
+var h2Shape = regexp.MustCompile(`^` +
+	`(?:[0-9]{1,10}:[0-9]{1,10}(?:,[0-9]{1,10}:[0-9]{1,10})*(?:,_)?)?` +
+	`/[0-9]{1,10}` +
+	`/(?:0|[0-9]{1,10}:[01]:[0-9]{1,10}:[0-9]{1,3}(?:,[0-9]{1,10}:[01]:[0-9]{1,10}:[0-9]{1,3})*(?:,_)?)` +
+	`/[masprx]*_?` +
+	`/(?:0|[01]:[0-9]{1,10}:[0-9]{1,3})$`)
+
+// h2Field returns s when it is a field-10 HTTP/2 fingerprint, else "".
+func h2Field(s string) string {
+	if h2Shape.MatchString(s) {
+		return s
+	}
+	return ""
 }
 
 // ja4Shape is JA4's a_b_c: proto (t/q/d) + version + SNI + two counts + ALPN,
@@ -179,6 +208,7 @@ func Parse(header string) (Print, bool) {
 
 		JA4:  ja4Field(at(7)),
 		JA4N: ja4Field(at(8)),
+		H2FP: h2Field(at(9)),
 	}
 	if p.Proto == "" {
 		return Print{}, false

@@ -1228,6 +1228,14 @@ Shadow first, as always.
     solving address), which `res_css_away` cannot see.
 - [ ] **N3 — An HTTP/2 fingerprint at the edge** (the SETTINGS, WINDOW_UPDATE
       and priority frames of the client's connection), next to JA4.
+      **Step 1 built 2026-12-07, SHADOW:** cfm-edge's `patches/nginx/0002`
+      exposes `$cfm_h2fp`; `cfm_tlsfp` carries it as field 10 (outside the
+      id), and the challenge's solved, `v2_reject` and `v2_confirm` lines
+      write `h2fp=`. Nothing decides on it. The browser table and what it
+      showed (libraries stand out, headless Chrome does not, AdGuard
+      replaces the browser's value, Safari unmeasured): journal entry
+      2026-12-07 night "N3". Next: the fleet read once the patched edge is
+      deployed.
   - **Why it is back:** it reopens the dropped "JA4/JA4H edge module" item
     below. That was dropped because it "needs an nginx module we don't
     build for OpenResty/Angie". cfm-edge (`chrismfz/cfm-edge`) is now our

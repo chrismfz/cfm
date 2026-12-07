@@ -582,6 +582,13 @@ type ChallengeSolve struct {
 	// (docs/abuse-defense-master-plan.md N6).
 	JA4  string
 	JA4N string
+	// H2FP is the client's HTTP/2 fingerprint (tlsfp.Print.H2FP, cfm_tlsfp
+	// field 10 from cfm-edge's $cfm_h2fp), empty when the edge sent none.
+	// SHADOW, like the JA4: written as h2fp= by JA4Suffix and nowhere else.
+	// An HTTPS interceptor (AdGuard on a phone) replaces the browser's HTTP/2
+	// stack with its own, so it is never a reject tell on its own
+	// (docs/abuse-defense-master-plan.md N3).
+	H2FP string
 	// HumanityScored says the ChallengeV2 Rung-1 scorer actually ran for this
 	// solve. It is the ONE gate on every humanity field below, on both the
 	// log line and the durable history row, and it exists because the zero
@@ -862,19 +869,40 @@ func (s ChallengeSolve) ScopeSuffix() string {
 // line is exactly what it was before. ja4n is written only when it differs from ja4 (a
 // resumed connection): equal, it would only repeat the value. ua_stack= follows
 // only when the UA's stack and the JA4 cipher hash form a pinned pair
-// (challenge_ua_stack.go, SHADOW).
+// (challenge_ua_stack.go, SHADOW). h2fp= (the HTTP/2 fingerprint, SHADOW)
+// comes last and is written whenever the edge sent one, with or without a
+// JA4: the two come from different patches and a node may carry either.
 func (s ChallengeSolve) JA4Suffix() string {
-	if s.JA4 == "" {
-		return ""
+	out := ""
+	if s.JA4 != "" {
+		out = " ja4=" + logToken(s.JA4)
+		if s.JA4N != "" && s.JA4N != s.JA4 {
+			out += " ja4n=" + logToken(s.JA4N)
+		}
+		if c := uaStackContradiction(s.UAFamily, s.JA4); c != "" {
+			out += " ua_stack=" + c
+		}
 	}
-	out := " ja4=" + logToken(s.JA4)
-	if s.JA4N != "" && s.JA4N != s.JA4 {
-		out += " ja4n=" + logToken(s.JA4N)
-	}
-	if c := uaStackContradiction(s.UAFamily, s.JA4); c != "" {
-		out += " ua_stack=" + c
+	if s.H2FP != "" {
+		out += " h2fp=" + h2fpToken(s.H2FP)
 	}
 	return out
+}
+
+// h2fpToken writes an h2fp value bare when it holds only field 10's
+// characters (tlsfp.Parse already checked its shape), quoted otherwise, so a
+// value set some other way can never add a key=value pair to the line.
+func h2fpToken(v string) string {
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9':
+		case c == ':', c == ',', c == '_', c == '/':
+		default:
+			return strconv.Quote(v)
+		}
+	}
+	return v
 }
 
 // SolvedLine is the result=solved line the challenge server writes itself
@@ -1206,6 +1234,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			TLSRaw:            tlsRawWithoutJA4(fp.Raw),
 			JA4:               fp.JA4,
 			JA4N:              fp.JA4N,
+			H2FP:              fp.H2FP,
 			HumanityScored:    v2On,
 			HumanityScore:     hs,
 			HumanityTells:     hsTells,
