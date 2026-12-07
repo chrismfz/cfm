@@ -282,12 +282,6 @@ type bucketSW struct {
 	ips5xx  map[string]int
 	ipsPOST map[string]int
 	ipsNoUA map[string]int
-	// ipsHTTP10 feeds CHALLENGE_HTTP10, but nothing writes it, so that rule
-	// does not fire (found 2026-12-04). Filling it would turn on a live
-	// per-IP challenge after one HTTP/1.0 request wherever detectors.conf
-	// carries the reference CHALLENGE_HTTP10_MIN = 1 (the code default is
-	// 0); the vhost_profile line's h10= measures that population first.
-	ipsHTTP10 map[string]int
 	// ipsChalExempt: requests the per-IP challenge triggers leave out of the
 	// IP's total (isWooAdminAPIPath), so they set no rate or ratio either.
 	ipsChalExempt map[string]int
@@ -2310,8 +2304,7 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	if rec.IP != "" {
 		if wooAPI && (e.cfg.ChallengeIPRPSMin > 0 || e.cfg.ChallengeIP4xxRPSMin > 0 ||
 			e.cfg.ChallengeIP5xxRPSMin > 0 || e.cfg.ChallengeIPErrRatioMin > 0 ||
-			e.cfg.ChallengeIPPostRatioMin > 0 || e.cfg.ChallengeIPNoUAMin > 0 ||
-			e.cfg.ChallengeIPHTTP10Min > 0) {
+			e.cfg.ChallengeIPPostRatioMin > 0 || e.cfg.ChallengeIPNoUAMin > 0) {
 			if b.ipsChalExempt == nil {
 				b.ipsChalExempt = make(map[string]int)
 			}
