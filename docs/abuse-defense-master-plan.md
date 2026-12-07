@@ -1489,7 +1489,12 @@ everyone.
       `ips_botua` on vhost_profile. Order after the reads: P2 (score-only
       arm to shadow) → P1 (arm on contradiction) → P4 (lift on cooled /
       people, re-arm backoff) → P3 (bot UAs out of the count) → P5 (www and
-      apex counted together, restart re-hydrate, cohort-scoped arm). Not
+      apex counted together, restart re-hydrate, cohort-scoped arm). **P8
+      (2026-12-07, operator): the cohort-scoped arm's design** — challenge
+      the crowd's segments (ASN, /24, UA, fingerprint), not the whole vhost,
+      whole-vhost fallback when no small set covers it; challenge only,
+      never deny; shadow `would_target` first, an operator suggestion next,
+      automatic last (`docs/vhost-auto-arm.md` §10). Not
       raising `UNIQIP_ON`: it cannot separate people from farms. The
       audience floor (S1 / S2) is retired.
 - [ ] **Decide S5 after the read**: `CHALLENGE_V2_CONFIRM=auto` (the

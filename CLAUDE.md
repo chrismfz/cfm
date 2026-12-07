@@ -977,7 +977,7 @@ cPanel — every rule here exists because of that. Design + as-built:
 | Alert log (every notifier event + its delivery outcome → `/var/lib/cfm/alerts.db`, `/api/v1/alerts`, cfm-admin Alerts, MCP `alerts`) | `docs/alerts.md` |
 | Site Cache (per-vhost edge caching): design + as-built / operating it | `docs/site-cache-design.md` · `docs/site-cache-runbook.md` |
 | Vhost lockdown (no client exemption on a manual vhost challenge: crawler storms) | `docs/vhost-lockdown.md` |
-| Automatic vhost challenge: when it arms, whom it covers, when it lifts (the 2026-12-03 measurement, the arm ledger's lines, P1–P5) | `docs/vhost-auto-arm.md` |
+| Automatic vhost challenge: when it arms, whom it covers, when it lifts (the 2026-12-03 measurement, the arm ledger's lines, P1–P8; P8 = segments instead of the whole vhost) | `docs/vhost-auto-arm.md` |
 | Proxied-client IP filter (fleet feeds, local bans and allows for clients behind Cloudflare) | `docs/proxied-ipfilter.md` |
 | IPv6 fragment guard (CVE-2026-139281 mitigation without a reboot: `ip6 cfm_frag6_guard`, `FRAG6_GUARD`) | `docs/frag6-guard.md` |
 | Imunify360 vs CFM: what Imunify catches that CFM does not (measured on earth; status of each gap) | `docs/imunify360-gap-analysis.md` (WebShield included) |

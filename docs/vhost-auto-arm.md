@@ -7,6 +7,9 @@
 >   `signal=vhost_features` (`abuse_shadow_vhost_features.go`, §8.4).
 > - **Next:** read those lines for 1–2 weeks, then decide P2 → P1 → P4 → P3
 >   (§5); P6's offline replay (§8.4) after a week of `vhost_features`.
+> - **Designed, not built (2026-12-07):** P8, a challenge on the crowd's
+>   segments instead of the whole vhost (§10); its first build is the
+>   `would_target` shadow line.
 >
 > This doc replaces the audience floor of `docs/targeted-challenge-design.md`
 > §3 (S1 / S2, never built): §2 says why. The master plan
@@ -263,9 +266,10 @@ vhost P1 would have armed.
 | **P1** | A crowd that contradicts itself arms, also below 150 addresses: one behaviour tell (`oneshot` ≥ 60 % of 50+ clients, or `noasset` ≥ 70 % of 20+) and one concentration tell (`ua_top` ≥ 40 %, `net_top` ≥ 25 %, or one ASN ≥ 50 % with datacenter ≥ 50 %), with 60+ non-bot clients (an IPv6 /64 is one) and the vhost serving its own assets (static ≥ 10 %) | `contra=` on vhost_profile and auto_on_ctx | 2 weeks: `contra` on unarmed vhosts (farms caught early: deli-sweet, charakidas), `contra=-` on armed vhosts that solve like people (the arms it would have spared). The bars are provisional (12-03, 5-minute buckets) and are re-read from these lines first |
 | **P4** | Lift: early when cooled or when people solve (with `aud_ok`: the solvers come from one country); a longer hold on re-arm (25 → 50 → 100 min, max 4 h), except after an arm that people solved | `would_lift` (`aud`, `aud_ok`), `would_hold`, `backoff=skip_humans` | 1 week: the `would_lift` arms' later re-arms (did an early lift let the farm back?); `humans` arms with `aud_ok=0` (farms caught, or people from many countries?) |
 | **P3** | The uniqIP count leaves self-declared bot UAs out | `ips_botua`; the score half: `exempt` / `bot_nc` / `score_nc` on vhost_profile and auto_on_ctx (2026-12-04) | With P2: the arms where uniq minus bot addresses falls under 150, and the `score_on` arms with a high `exempt` (armed by exempt crawlers; `score_nc` shows the bot term's part) |
-| **P5** | (a) the www / apex counted together (see below); (b) a restart re-hydrates open arms instead of losing them; (c) the arm scoped to the contradicting cohort (the UA, the /24, the ASN) instead of the whole vhost, narrowing only | `auto_lost` counts the losses; P5c needs its own design after P1's read | P1's read: does the contradiction sit in one cohort the challenge could be narrowed to? |
+| **P5** | (a) the www / apex counted together (see below); (b) a restart re-hydrates open arms instead of losing them; (c) the arm scoped to the contradicting cohort (the UA, the /24, the ASN) instead of the whole vhost, narrowing only | `auto_lost` counts the losses; P5c's design is P8 (§10) | P1's read: does the contradiction sit in one cohort the challenge could be narrowed to? |
 | **P6** | Arm and lift on how far the crowd is from the vhost's OWN normal, not on fixed counts: a per-vhost baseline, an explainable anomaly score (HBOS), the audience shift against MaxMind (§8) | Not built: §8 is the design | §8.4: an offline replay against the ledger's labels decides what is built |
 | **P7** | The farm's own client, by its JA4: a challenge on one JA4, on one vhost, for a short while, armed by the operator from a suggestion on the vhost card (§9) | Not built: §9 is the plan; JA4 rides the solve lines since 2026-12-05 | §9.1: does JA4 split `c28caa00` into the farm's client and real Chrome? |
+| **P8** | Challenge the crowd's segments (an ASN, a /24, a UA, a fingerprint) instead of the whole vhost, falling back to the whole vhost when no small set covers the crowd; P5c's design (§10) | Not built: §10 is the design; S0 is a `would_target` shadow line | §10.4: over two weeks, the segments keep 80 % of the farm-shaped outcomes and spare 70 % of the people with input |
 
 P5a: today `www.X` and `X` are tracked as separate arms. Only the lockdown
 folds them together (`vhost_lockdown.go`).
@@ -686,3 +690,179 @@ enforcement path stays the operator-armed policy (cfm-web
 4. The per-client score (`pre_hbos=`, reserved) may read the JA4 as one input
    among others, never alone.
 
+## 10. P8: challenge the crowd's segments, not the vhost (design, 2026-12-07)
+
+P8 is the design P5c asked for ("the arm scoped to the contradicting cohort
+… needs its own design"). A whole-vhost challenge treats everyone on the
+site the same. P8 aims to challenge only the parts of the crowd that are
+causing the arm (an ASN, a /24, a UA, a fingerprint), and let the site's
+people through.
+
+### 10.1 Why
+
+Whole-vhost arms are what people pay for:
+
+- **The week of 2026-11-30 → 12-07** (8 nodes, 1 011 arms, progress
+  journal):
+  - Only 1.4–4.1 % of the clients the arms challenged solved.
+  - 66 arms read `would_lift reason=humans`.
+  - 43 % of those re-armed within an hour.
+- **`score_on` alone** (148 `would_skip=score_only` arms) caught a farm a
+  third as often as the other triggers (11 % against 37 %) and fell on
+  people as often (9 % against 6 %).
+- **uniqIP arms on busy days** (www.anastasiadi.gr, polis-hammam.gr,
+  mirego.gr) challenge hundreds of readers because a few hundred addresses
+  came at once.
+- **mydigit.gr (orion, 2026-12-07)** shows both cases. Seven arms
+  (`auto_on_ctx` at each):
+  - Five `uniqip_on` arms had 149–203 browser clients each (bot-UA
+    addresses only 8–24 of 173–227). The crowd was a farm with a browser
+    UA: one UA at 62–89 %, the ASNs RCN and Cox. The badge and `contra` saw
+    it in 6 of the 7 arms.
+  - One `score_on` arm (07:56) had 8 bot addresses of 9 and one browser
+    client. That is P3 (a)'s case: bots in the score, no farm.
+
+  The farm there is exactly a segment (one UA, two ASNs).
+- **The farm is often one segment of a mixed crowd.**
+  - www.ekalogeropoulos.gr (12-06): its browsing crowd was 96 % AS55967
+    (Baidu) and 97 % CN, while its 40 solvers were 77 % GR.
+  - www.somabed.gr: the `c28caa00` farm sat next to Greek buyers.
+
+  A challenge on AS55967 alone would have caught the first farm and let
+  the Greek solvers through. The same goes for one UA on RCN / Cox at
+  mydigit.gr.
+
+### 10.2 The doctrine it keeps
+
+- **A segment is a population, never a client.** An ASN, a /24, a country,
+  a UA or a fingerprint each holds people too, so P8 only ever
+  **challenges** a segment (the v2 tier). It never blocks or bans one: a
+  geo `deny` stays excluded (CLAUDE.md §6).
+- **No single reading arms it.** A segment is chosen only on a vhost the
+  existing trigger (or P1 / P6) would arm anyway, and only because that
+  segment *is* the anomaly there. A datacenter ASN alone never drives it.
+  Origin is never innocence: the vhost's own people's segment can be the
+  farm's too, and then it is challenged with them.
+- **GR/CY is never a criterion** (the audience floor stays retired). A
+  segment's people cost is measured from who solved there with real input,
+  not from where they come from.
+- **Narrow and short.** One vhost (with its www twin, P5a), the arm's hold
+  (25 min, P4's backoff), self-expiring.
+- **Fallback to the whole vhost.** When no small set of segments covers the
+  crowd, the whole vhost is armed as today. A residential pool spread over
+  hundreds of ASNs (the German DT / Vodafone / Telefonica pools,
+  `challenge_ask_missed`) cannot be segmented. P8 narrows; it never widens
+  and never leaves a farm unchallenged.
+
+### 10.3 Stage S0: shadow (`would_target`), the first build
+
+**When.** At every `auto_on` (any trigger) and on each `vhost_features` run
+while an arm is open.
+
+**The segment table.** It is built from the readings the node already has
+for the vhost's browsing clients (the `b_*` side of `vhost_features`, bot
+UAs apart):
+
+| Kind | Key | Already read as |
+|---|---|---|
+| ASN | `AS<n>` | `asn_top`, `b_asn_top` |
+| Network | IPv4 /24, IPv6 /48 | `net_top`, `b_net_top` |
+| Country | ISO code | `cc_top`, `b_cc_top` |
+| UA | exact User-Agent | `ua_top`, `b_ua_top` |
+| TLS | `tls_fp` and, where the edge has it, JA4 | solve / reject lines (`tls_fp=`, `ja4=`) |
+
+**Per segment:**
+- its share of the vhost's clients now;
+- its share in the vhost's own normal (the §8.2 baseline, when built;
+  until then, its share in the vhost's unarmed hours from `vhost_profile`);
+- the lift (now ÷ normal).
+
+**Selection.** Take the segments with share ≥ 25 % and lift ≥ 3, the
+largest first, until they cover ≥ 80 % of the crowd's excess over its
+normal, at most 3. If no such set exists, the shadow reads `fallback=vhost`.
+
+**Line.** In `cfm.challenges.log`:
+
+```
+[challenge][vhost] action=would_target host=… trigger=… segs=asn:AS55967:96,net:1.2.3.0/24:31 cover=88 fallback=-
+```
+
+The bars (25 %, lift 3, 80 %, 3) are starting points written from the
+12-06 / 12-07 reads. The replay below sets them.
+
+### 10.4 The read that decides S1
+
+Per arm, join the arm's challenge lines (`ip`, `asn`, `cc`, `tls_fp`, `ja4`
+are on every solve / reject / ask line, and `arm_*` gives the totals) with
+its `would_target` segments:
+
+- **Farm caught by the segments:** the farm-shaped outcomes inside them
+  (`v2_reject`, unclicked asks, farm fps) over all of the arm's.
+- **People spared:** solves with real input outside the segments, over all
+  of the arm's solves with input.
+- **The fallback share:** how often no segment set existed, and on which
+  crowds.
+
+**S1 needs, over two weeks on the 8 nodes:**
+- the segments keep ≥ 80 % of the farm-shaped outcomes the whole-vhost arm
+  had;
+- they spare ≥ 70 % of the people with input who were challenged;
+- the fallback is the residential pools, not the farms we already know.
+
+If they fail, P8 stays a reading on the vhost card.
+
+### 10.5 Stage S1: a suggestion on the vhost card (operator-armed)
+
+Like P7 (§9.2). The "Who is coming now" card shows the `would_target`
+segments with their numbers ("96 % AS55967, lift 40; challenge only this
+ASN here for 25 min?"). The operator's click arms a segment challenge;
+the system arms nothing by itself.
+
+### 10.6 Stage S2: automatic, replacing the whole-vhost arm
+
+Only after S1's read, with a kill switch (`CHALLENGE_VHOST_TARGET`, off by
+default until decided) and a D3 exit contract.
+
+- The arm challenges the segments.
+- The rest of the vhost is untouched, but still counted: a farm that moves
+  to a new segment shows up in the next run, and the arm widens to the
+  whole vhost if the segments stop covering the excess.
+
+**The enforcement vehicle.** The arm is a traffic rule. It is scoped to the
+host, has action `challenge_v2`, `until` = the arm's end, and is created and
+lifted by the arm ledger. Traffic rules already match `country_in`,
+`ip_any` (CIDRs, ≤ 500) and `ua_any` (`docs/traffic-rules.md`). Missing
+today, each its own change before S2:
+- an `asn_in` match;
+- a `tls_fp_in` / `ja4_in` match (the edge has the handshake-derived
+  `cfm_tlsfp`, and the JA4 since the cfm-edge patch);
+- the ledger booking a segment arm as an arm (`arm_*`, `would_lift`,
+  `arm_outcome` with `target=`).
+
+`Simulate` is the enforcement path (CLAUDE.md §6), so the rule's semantics
+are the edge's.
+
+### 10.7 Inputs from the other work
+
+- **P1 / P6, the anomaly badge, and HBOS when it is built:** they say *when*
+  a vhost's crowd is wrong. P8 says *which part*. The badge's tells
+  (`ua_top`, `net_top`, `asn_top`, `cc_spread`) are already segment
+  readings.
+- **P7 (JA4):** a JA4 segment is P8's TLS kind. P7's operator path is S1
+  for that kind.
+- **The cluster ledger (Signal L)** gives device-shape segments of solving
+  farms. They are a later input, after its doctrine decision.
+- **IP Reputation (cfm-web R0):** never a segment criterion on its own
+  (master plan R1).
+
+### 10.8 Honest limits
+
+- **A farm that spreads over many ASNs and countries leaves no small
+  segment.** P8 falls back to the whole vhost there; it does not solve
+  those farms.
+- **A segment that is the site's own audience** (one Greek ISP for a local
+  shop) cannot be targeted without challenging the people. The read
+  measures that cost, and the bars keep such a segment out unless the
+  excess is clearly there.
+- **Segments can be dodged** once a farm sees them, by moving to the next
+  ASN. The next run follows, but each move buys the farm one window.
