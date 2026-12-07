@@ -2047,6 +2047,28 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       arm_ask arm_askc arm_clk arm_aud`, the arm ledger's counters at the run, the
       `c` ones per client, all `-` with no open arm), then `anomaly`. Fields and method:
       `docs/vhost-auto-arm.md` §8.4.
+    - `signal=distributed` (2026-12-07, `abuse_shadow_distributed.go`,
+      `cfm.abuse_shadow.log`, SHADOW, under `ABUSE_SHADOW`): once per clock
+      hour, one line per browser-UA client the traffic mix's distributed
+      tell flags over the hour that just closed (`distributedTell`), the
+      biggest pools first, 20 at most: `until` (the window's end, UTC),
+      `ua` (query-escaped: no value on an abuse_shadow line carries a
+      space), `self_named` (1 when the UA names a program inside its
+      `(KHTML, like Gecko; …)` comment, `tmNamedInBrowserComment`: GeedoShop's
+      product finder on virgo; it stays a browser-UA client so one token
+      cannot take a farm out of the tell), `ips est_ips req req_per_ip
+      evidence nets origin_s`, `hosts` (host:requests). The tell itself is
+      computed only on the live hour (MCP `traffic_mix`); this line is what a
+      week's read reads. Each hour read ends with
+      `signal=distributed_hour until= req= human_req= flagged= written=
+      skipped=-|late`: `req` / `human_req` are the hour's requests (all /
+      the human class: browser UA, automation excluded), so an hour the node did not see reads `req=0`; a run 5
+      minutes or more after the boundary (the first after a daemon start)
+      writes `skipped=late` and no population; an hour with no
+      `distributed_hour` line was not read at all. A restart in the first 5
+      minutes can repeat an hour (keep the line with the larger `req`). Grep population lines
+      with `signal=distributed ` (trailing space), the summaries with
+      `signal=distributed_hour`.
     - `signal=vhost_profile` (2026-12-04, `abuse_shadow_vhost_profile.go`,
       `cfm.abuse_shadow.log`, SHADOW, under `ABUSE_SHADOW`): every 10
       minutes, one line per vhost whose long-window row counts 50+

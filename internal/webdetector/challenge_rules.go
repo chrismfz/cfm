@@ -2430,6 +2430,9 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
         // numbers of each vhost with 20+ addresses for the offline replay.
         // Log-only.
         e.emitAbuseShadowVhostFeatures(now)
+        // signal=distributed: once an hour, the browser-UA populations the
+        // traffic mix's distributed tell flags. Log-only.
+        e.emitAbuseShadowDistributed(now)
         // Track-2 per-IP challenge-abuse score (Stage 1a): logs where a solver's
         // decaying score would_harden/would_deny. Event-fed (solve stream); this is
         // just the throttled emit. Log-only.

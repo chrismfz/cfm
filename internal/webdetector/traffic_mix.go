@@ -602,6 +602,20 @@ func distributedTell(ips int, sampled, hourReq, hourEv int64) *TrafficMixDistrib
 	return &TrafficMixDistributed{IPs: ips, EstIPs: est, Requests: hourReq, ReqPerIP: perIP, EvidenceShare: ev}
 }
 
+// tmNamedInBrowserComment reports a browser UA whose "(KHTML, like Gecko)"
+// comment carries another token: "(KHTML, like Gecko; GeedoShopProductFinder)"
+// (virgo, 2026-12-07: 129 addresses from one /24, flagged by the
+// distributed tell). A browser closes that comment right after "Gecko"; a
+// program that adds its own name there declares itself. It stays in the
+// human class on purpose: labelling it a bot would let a farm leave the
+// distributed tell with one token (the Lua hygiene list names crawlers one
+// by one for the same reason), so signal=distributed reports it as
+// self_named=1 instead. A crawler NormalizeUA already names
+// ("like Gecko; compatible; bingbot/2.0") is not a browser-UA client.
+func tmNamedInBrowserComment(ua string) bool {
+	return strings.Contains(strings.ToLower(ua), "like gecko;")
+}
+
 // tmNetCount counts the distinct networks of a client's kept addresses: /16
 // for IPv4, /32 for IPv6. For IPv4, a handful means one operator's fleet
 // (GeedoShop's 114 addresses on virgo were one /16) and hundreds a
@@ -701,8 +715,10 @@ func (s *trafficMixStore) browserClassLocked(ipKey string, rec LogRec, now time.
 
 // bucketLocked returns the bucket for id, recycling a stale slot, or nil when
 // the slot already holds a NEWER bucket (an out-of-order record). A new bucket
-// also drops the IP detail of every bucket older than an hour (288 slots, once
-// per 5 minutes). Caller holds s.mu.
+// also drops the IP detail of every bucket 13 (tmIPBuckets+1) or more
+// buckets older than it (288 slots, once per 5 minutes): the readers take the last hour's 12,
+// and the 13th keeps a closed hour's first bucket whole for one bucket past
+// the hour. Caller holds s.mu.
 func (s *trafficMixStore) bucketLocked(id int64) *tmBucket {
 	b := &s.buckets[id%tmBuckets]
 	if b.id > id {
@@ -712,7 +728,11 @@ func (s *trafficMixStore) bucketLocked(id int64) *tmBucket {
 		*b = tmBucket{id: id, hosts: make(map[string]*[tmClasses]tmSmall)}
 		for i := range s.buckets {
 			old := &s.buckets[i]
-			if old.id == 0 || old.id > id-tmIPBuckets || old.compact {
+			// tmIPBuckets+1: the bucket that just closed an hour keeps its
+			// detail one bucket longer, so the closed-hour read right after a
+			// boundary (signal=distributed, ?until=) still has the hour's
+			// first bucket: a new bucket opens on the first request after it.
+			if old.id == 0 || old.id > id-tmIPBuckets-1 || old.compact {
 				continue
 			}
 			compactBucket(old)
@@ -724,10 +744,11 @@ func (s *trafficMixStore) bucketLocked(id int64) *tmBucket {
 // compactBucket trims a bucket that is older than an hour to its top
 // tmOldMaxHosts vhosts and tmOldMaxClients clients per class (by origin time;
 // the rest are merged into "_other", so every total stays exact) and drops its
-// IPs. It bounds the 24 h ring: full detail for the last hour (12 buckets at
-// the per-bucket caps), the top of each older bucket after it. Worst case, all
-// caps full: ~12 x (4096 hosts + 1024 clients) + 276 x (256 + 256), on the
-// order of tens of MB; a typical node is far below it.
+// IPs. It bounds the 24 h ring: full detail for the last hour plus one bucket
+// (13 buckets at the per-bucket caps, bucketLocked), the top of each older
+// bucket after it. Worst case, all caps full: ~13 x (4096 hosts + 1024
+// clients) + 275 x (256 + 256), on the order of tens of MB; a typical node is
+// far below it.
 func compactBucket(b *tmBucket) {
 	b.compact = true
 	if len(b.hosts) > tmOldMaxHosts {
@@ -979,9 +1000,12 @@ func (s *trafficMixStore) SnapshotSorted(now time.Time, window time.Duration, ho
 
 // SnapshotUntil is the window that ENDS at until (a bucket boundary, in the
 // past): every bucket and minute before until, none after it. It answers
-// "what was the hour 09:00-10:00" exactly, as many times as asked (cfm-web's
-// hourly history), where Snapshot's window always ends at a "now" inside a
-// bucket that is still filling.
+// "what was the hour 09:00-10:00" exactly (cfm-web's hourly history), where
+// Snapshot's window always ends at a "now" inside a bucket that is still
+// filling. Its totals stay the same however often it is asked; its addresses,
+// per-client hosts and the distributed tell are whole only while the hour's
+// first bucket keeps its detail (until the second bucket after the hour
+// opens, bucketLocked).
 func (s *trafficMixStore) SnapshotUntil(until time.Time, window time.Duration, host string, mergeWWW bool, hostLimit, clientLimit int, sortBy string) TrafficMix {
 	return s.snapshot(until.Unix(), true, window, host, mergeWWW, hostLimit, clientLimit, sortBy)
 }

@@ -20,6 +20,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **`signal=distributed` in `cfm.abuse_shadow.log`** (shadow, under
+  `ABUSE_SHADOW`): once per clock hour, one line per browser-UA population
+  the traffic mix's distributed tell flagged over the hour that just closed
+  (many addresses, a request or two each, no static files): its UA, whether
+  the UA names a program inside it (`self_named`), addresses, estimated
+  pool, requests, evidence share, networks, origin seconds and top vhosts.
+  Each hour read ends with a `signal=distributed_hour` summary (the hour's
+  requests, how many populations were flagged and written, or
+  `skipped=late`), so a quiet hour reads apart from one the node did not
+  see. The tell was computed only on the live hour, so it could not be read
+  over a week.
+
 ### Changed
 - **SessionReaper's stage 2 and rule 329's logged-in case now block at the edge, with no ban.**
   Two WAF hits that were only logged since 2026-12-05 are refused with a 403. Neither feeds an nft ban
