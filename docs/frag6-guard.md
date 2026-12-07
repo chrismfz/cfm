@@ -182,17 +182,31 @@ unshare -rn env CFM_NFT_INTEGRATION=1 go test ./internal/firewall/frag6guard/ -r
 
 The test does not reproduce the bypass itself. It does the following:
 
-- builds a veth pair and a stand-in firewall table with a conntrack rule, so
-  `nf_defrag_ipv6` runs as it does on a node;
-- sends hand-made frames over AF_PACKET;
-- **guard off:** checks that a normal fragmented UDP datagram and one behind
-  an 8-byte Destination Options header both arrive (the control);
+- builds a veth pair and sends hand-made frames over AF_PACKET;
+- **the control, guard off and no conntrack:** a normal fragmented UDP
+  datagram and one behind an 8-byte Destination Options header both arrive,
+  so the frames are well formed;
+- then adds a stand-in firewall table with a conntrack rule, so
+  `nf_defrag_ipv6` runs as it does on a node, and checks that the normal
+  fragmented datagram still arrives;
 - **guard on, must pass:** the normal fragmented datagram and an unfragmented
   datagram behind a Destination Options header still arrive;
 - **guard on, must drop:** Destination Options (short, and the 264-byte chain
   that puts the rewritten byte past offset 255), Hop-by-Hop, Routing and AH in
   front of the Fragment header are dropped, with the counter rising by 2 for
   each (both fragments).
+
+Last run in full (both halves) on 2026-12-07, in a fresh network namespace:
+EL8 `4.18.0-553.123.2.lve.el8` (virgo) and EL9 `5.14.0-687.26.1.el9_8`
+(titan): pass.
+
+One measurement from those runs: with conntrack loaded and the guard off,
+both kernels already refuse a fragmented datagram that has an 8-byte
+Destination Options header in front of its Fragment header (counted as
+`Ip6InHdrErrors`, not delivered). Without conntrack the same frames are
+delivered. So for that shape the guard drops nothing those kernels would
+have delivered on a node. Longer chains (the CVE's shape) were not tried
+without the guard.
 
 ## When to retire it
 

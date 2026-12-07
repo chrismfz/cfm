@@ -168,11 +168,6 @@ func livePackets(t *testing.T, ctx context.Context) {
 	liveRun(t, "ip", "link", "set", "fgA", "up")
 	liveRun(t, "ip", "link", "set", "fgB", "up")
 	liveRun(t, "ip", "link", "set", "lo", "up")
-
-	// A stand-in for CFM's input chain: a conntrack rule makes the kernel
-	// register nf_defrag_ipv6 in this namespace, as it is on every node.
-	nftScript(t, "table inet fgtest {\n\tchain input {\n\t\ttype filter hook input priority -50; policy accept;\n\t\tct state invalid counter\n\t}\n}\n")
-	t.Cleanup(func() { _ = RunNFT(ctx, "delete table inet fgtest\n") })
 	t.Cleanup(func() { _ = RunNFT(ctx, "add table "+Family+" "+Table+"\n"+RemoveScript()) })
 
 	a, err := net.InterfaceByName("fgA")
@@ -239,15 +234,30 @@ func livePackets(t *testing.T, ctx context.Context) {
 	// Next Header byte reassembly rewrites is past 255 — the CVE's shape.
 	longChain := []extHdr{{typ: 60, body: padN(224)}, {typ: 60, body: padN(40)}}
 
-	// Guard off: the control. An ordinary fragmented datagram and a short
-	// DST-before-Fragment one both arrive.
+	// The control, guard off and no conntrack yet: an ordinary fragmented
+	// datagram and a short DST-before-Fragment one both arrive, so the
+	// frames are well formed (the IPv6 stack's own reassembly takes them).
 	send(t, nil, true, "off-plain")
 	if !received("off-plain") {
-		t.Fatalf("guard off: an ordinary fragmented datagram was not delivered (test setup broken)")
+		t.Fatalf("control: an ordinary fragmented datagram was not delivered (test setup broken)")
 	}
 	send(t, []extHdr{dst8}, true, "off-dst8")
 	if !received("off-dst8") {
-		t.Fatalf("guard off: a fragmented datagram behind an 8-byte DST header was not delivered (test setup broken)")
+		t.Fatalf("control: a fragmented datagram behind an 8-byte DST header was not delivered (test setup broken)")
+	}
+
+	// A stand-in for CFM's input chain: a conntrack rule makes the kernel
+	// register nf_defrag_ipv6 in this namespace, as it is on every node.
+	// From here on a DST-before-Fragment datagram is not delivered with the
+	// guard off either: conntrack's reassembly hands it on in a form the
+	// IPv6 stack rejects (Ip6InHdrErrors; measured 2026-12-07 on EL8
+	// 4.18.0-553 and EL9 5.14.0-687). The drop assertions below therefore
+	// rest on the guard's counter, not on delivery.
+	nftScript(t, "table inet fgtest {\n\tchain input {\n\t\ttype filter hook input priority -50; policy accept;\n\t\tct state invalid counter\n\t}\n}\n")
+	t.Cleanup(func() { _ = RunNFT(ctx, "delete table inet fgtest\n") })
+	send(t, nil, true, "ct-plain")
+	if !received("ct-plain") {
+		t.Fatalf("conntrack on, guard off: an ordinary fragmented datagram was not delivered (test setup broken)")
 	}
 
 	ops := LiveOps()
