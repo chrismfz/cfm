@@ -21,6 +21,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Fixed
+- **A release built across UTC midnight carries one date everywhere.** The Makefile read the clock separately for
+  the rpm Version, its Release, the .deb version, the CHANGELOG date and the binary (the last one minutes later, at
+  build time), so a `make release` crossing midnight could pair one day's Version with the next day's `00xxxx`
+  Release, sorting below the previous build, or stamp `cfm version` a day off its package. One UTC timestamp per
+  run now feeds all of them (`BUILD_TIME=` still overrides it).
 - **A challenged form with a screenshot attached is replayed after the challenge, not lost.** The edge kept a
   challenged POST for replay only up to 64 KB, so a WHMCS ticket reply with one screenshot (334 KB) came back from
   the solved challenge as a GET and WHMCS answered "invalid csrf token". The cap is 512 KB now

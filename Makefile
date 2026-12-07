@@ -1,16 +1,25 @@
 # -------------------------------
 # Project directories & binary
 # -------------------------------
-VERSION      ?= $(shell date -u +%Y.%m.%d)
+# One UTC timestamp per make run, and everything versioned comes from it: the
+# rpm Version/Release, the .deb version, the CHANGELOG/tag date and the
+# binary's -ldflags. Each used to call `date` on its own (the binary's at
+# recipe time, minutes after parse in `make release`), so a run across UTC
+# midnight could pair one day's Version with the next day's 00xxxx Release
+# (sorting below the previous build) or stamp the binary a day off its package.
 BUILD_TIME   ?= $(shell date -u +"%Y-%m-%dT%H:%M:%S")
+BUILD_TIME   := $(BUILD_TIME)
+BUILD_DATE   := $(shell echo "$(BUILD_TIME)" | cut -c1-10 | tr - .)
+BUILD_HMS    := $(shell echo "$(BUILD_TIME)" | cut -c12-19 | tr -d :)
+VERSION      ?= $(BUILD_DATE)
 TAG          ?= v$(VERSION)
 # Release date for the CHANGELOG heading — UTC, date-only, always equal to the
 # date portion of VERSION/TAG (kept separate because VERSION is overridden to
 # carry a -HHMMSS suffix for the .deb below).
-REL_DATE     := $(shell date -u +%Y.%m.%d)
+REL_DATE     := $(BUILD_DATE)
 
 RPM_VERSION  := $(shell echo "$(VERSION)" | sed 's/-.*//; s/[^A-Za-z0-9._+~]/./g')
-RPM_TS       := $(shell echo "$(BUILD_TIME)" | sed 's/.*T//; s/://g')
+RPM_TS       := $(BUILD_HMS)
 RPM_RELEASE  := 1.$(RPM_TS)
 # Top %changelog entry date for the rpm spec, derived from RPM_VERSION so it is
 # Version's date by construction. Empty when Version is not a YYYY.MM.DD date
@@ -30,7 +39,7 @@ ARCH         ?= x86_64
 
 
 override ARCH    := amd64
-override VERSION := $(shell date -u +%Y.%m.%d-%H%M%S)
+override VERSION := $(BUILD_DATE)-$(BUILD_HMS)
 override PKGROOT := build/pkgroot
 override OUTDIR  := build/deb
 BIN := bin/cfm
@@ -156,7 +165,7 @@ build: verify-bpf-bindings ## Build the binary into ./bin/
 	GOOS=$(GOOS) GOARCH=$(GOARCH) GOAMD64=$(GOAMD64) CGO_ENABLED=$(CGO_ENABLED) \
 	go build -a \
 		-tags netgo,osusergo \
-		-ldflags "-X 'main.Version=$(shell date -u +%Y.%m.%d)' -X 'main.BuildTime=$(shell date -u +%Y-%m-%dT%H:%M:%S)'" \
+		-ldflags "-X 'main.Version=$(RPM_VERSION)' -X 'main.BuildTime=$(BUILD_TIME)'" \
 		-o $(BINARY) ./$(MAIN_DIR)
 	@echo "✅ Built: $(BINARY)"
 
