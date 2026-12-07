@@ -367,22 +367,28 @@ vars.ssl_protocol = "TLSv1.3"
 raise_on.cfm_h2fp = true
 check(fp.value() == "1|TLSv1.3|||||", "value(): the variable is not even read")
 
--- 11g. an oversized hello near MAX_TOTAL drops the h2fp, never fields 1-9,
---      and never the whole value
+-- 11g. at the bound: the h2fp is appended when the whole value is exactly
+--      MAX_TOTAL (2048) and dropped one byte over it, never cutting 1-9 and
+--      never losing the whole value; with and without a JA4 pair
 for _, with_ja4 in ipairs({ false, true }) do
   package.loaded.cfm_ja4 = with_ja4 and ja4_stub or nil
-  reset()
-  vars.ssl_protocol = "TLSv1.3"
-  vars.ssl_ciphers = table.concat(many_c, ":")
-  vars.ssl_curves = table.concat(many_g, ":")
-  vars.ssl_alpn_protocol = "h2"
-  vars.server_protocol = "HTTP/2.0"
-  local base = fp.value()
-  vars.cfm_h2fp = CHROME_H2
-  local big = fp.value(true)
-  check(big ~= nil and #big <= 2048, "near MAX_TOTAL with h2fp: a value within the bound")
-  check(big == base or big == base .. (with_ja4 and "" or "||") .. "|" .. CHROME_F10,
-    "near MAX_TOTAL: fields 1-9 unchanged, the h2fp appended whole or not at all")
+  local extra = 1 + #CHROME_F10 + (with_ja4 and 0 or 2) -- base0 carries the JA4 pair
+  local function at_len(over)
+    reset()
+    vars.ssl_protocol = "TLSv1.3"
+    vars.ssl_ciphers = string.rep("x", 1000)
+    vars.cfm_h2fp = CHROME_H2
+    local base0 = #fp.value()                -- curves empty (a JA4 included)
+    vars.ssl_curves = string.rep("y", 2048 - extra - base0 + over)
+    return fp.value(), fp.value(true)
+  end
+  local tag = with_ja4 and " (JA4)" or " (no JA4)"
+  local base, full = at_len(0)
+  check(#full == 2048 and full == base .. (with_ja4 and "" or "||") .. "|" .. CHROME_F10,
+    "exactly 2048: the h2fp is appended" .. tag .. ": " .. #full)
+  check(with_ja4 == (base:find(J4, 1, true) ~= nil), "the JA4 pair is where expected" .. tag)
+  local base1, over = at_len(1)
+  check(over ~= nil and over == base1, "2049: the h2fp is dropped, fields 1-9 kept" .. tag)
 end
 package.loaded.cfm_ja4 = nil
 
