@@ -289,6 +289,27 @@ the cash-in after any privesc, including kernel 0-days that bypass other
 hooks: the attacker still has to write `/etc/shadow`, `/etc/sudoers` or
 `authorized_keys` through the normal syscall path.
 
+**The keys are re-synced every 60 s** (`watched_inodes_sync.go`; the
+same map gates FS-006, which gets the same fix): the
+daemon re-stats the paths, puts every current key and deletes every key
+no path resolves to any more. Most watched files are replaced by rename
+(cPanel rewrites `/etc/passwd`, `/etc/shadow`, `/etc/group` and
+`/etc/gshadow` on every account change; useradd, package managers and
+editors do the same). Until 2026-12 the map was written only at
+activation, so after a rename it kept the OLD inode and lacked the new
+one. The new file went unwatched until the next restart, and the freed
+inode number, reused by the next file created on that filesystem (an
+OPcache `.ZendSem` lock, a WordPress temp file, an nginx cache entry, a
+PHP session), raised "sensitive-file modification" alerts for ordinary
+writes (earth: ~50 a day). A change shows in `lsm.log` as `watched
+inodes refreshed: added=N removed=N`.
+
+The match is still on (dev, ino) alone, so between a rename and the next
+sync (at most 60 s) a file that reuses the old inode number matches the
+old key. In monitor mode that is at most one stray event; with FS-005 in
+**enforce**, a write to that unrelated file would be refused for that
+window. Weigh it before enforcing on the core paths.
+
 **Two path classes** (`internal/lsm/maps.go`):
 
 - **Core, enforceable** (`DefaultCoreSensitivePaths`): `/etc/passwd`,
@@ -375,6 +396,13 @@ writing `security.capability` (`setcap`) on any file. Flags
 `CFM_LSM_F_PRIV_SUID`, `_SGID`, `_FILECAP`. This is the persistence
 install step; CRED-002 catches the later use. There is no watched-inode
 gate: the primitive itself is the signal.
+
+**Directories are skipped** (since 2026-12, in the BPF program).
+`S_ISGID` on a directory only makes new entries inherit its group, and
+the kernel ignores `S_ISUID` on one, so neither is a privilege
+primitive. Every FS-007 event of the 2026-11/12 fleet read was one:
+WordPress's `uploads/YYYY/MM`, LiteSpeed's `lscache/0-f`, TYPO3's cache
+directories, created under an sgid parent.
 
 **Enforce** is safe in principle (no legitimate workflow has a web-class
 uid set suid or file caps); `chmod` / `setxattr` get `-EPERM` and the
@@ -519,6 +547,19 @@ target. The compiled-in comm list covers them (see Allowlist
 semantics); a READ by a listed comm is hidden, an ATTACH never is. Notify
 mail for OBS-004 is keyed on caller identity, so one sweep is one mail
 (see [Event enrichment](#event-enrichment--making-an-alert-actionable)).
+
+**Log-only: an LSAPI worker reading its own parent** (`disposition.go`).
+LiteSpeed's `lsphp` children read `/proc/<ppid>/…` of the `lsphp` that
+spawned them on every request, so every busy PHP site raised OBS-004
+(~4 200 a week from one titan account). Such an event, and only such an
+event, is logged without a notification: read mode, no attach bit,
+same uid, the target is the caller's parent (the kernel-captured
+`real_parent`), and both comms are `lsphp`. It still goes to
+`lsm.log` (`disposition=log_only`), kmsg and the alert log (as `muted`),
+and counts against its own rate bucket, so it can never use up OBS-004's
+cap. It is deliberately NOT dropped: the script in the cmdline of exactly
+such an event (`lsphp:/home/…/sag.php`) is how a web shell on rigel was
+found in 2026-11.
 
 **Monitor-only because** Yama is the block layer, and denying here
 would break operators debugging a tenant's worker with `gdb`.

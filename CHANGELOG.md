@@ -72,6 +72,34 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `/usr/share/cfm/configs/nginx-cfm.conf` and reload nginx.
 
 ### Fixed
+- **cfm-lsm FS-005 no longer reports ordinary files that reuse a watched
+  file's old inode, and watches a replaced `/etc/passwd` again.**
+  - What: the watched-file map was written only when cfm-lsm started.
+    cPanel, useradd and package managers replace `/etc/passwd`, `shadow`,
+    `group` and `gshadow` by rename, so the map kept the old inode and had
+    nothing for the new file. The new file went unwatched until the next
+    restart, and the next file to reuse the old inode number (OPcache
+    `.ZendSem` locks, WordPress temp files, nginx cache entries, PHP
+    sessions) raised "Sensitive-file modification" alerts (earth: ~50 a
+    day).
+  - Now: the daemon re-syncs the map every 60 s, adding the current
+    inodes and removing stale ones (`watched inodes refreshed` in
+    `lsm.log` when something changed). FS-006 reads the same map and
+    watches a replaced `/etc/shadow` again too.
+- **cfm-lsm FS-007 ignores directories.** An sgid bit on a directory only
+  makes new files inherit its group; it grants nothing. Every FS-007 alert
+  of the last weeks was one (WordPress `uploads/YYYY/MM`, LiteSpeed
+  `lscache`, TYPO3 cache directories). The suid/sgid/file-capability check
+  on files is unchanged.
+- **cfm-lsm: no mail for an LSAPI PHP worker reading its own parent.**
+  LiteSpeed's `lsphp` reads the `/proc` entry of the `lsphp` that spawned
+  it on every request, which raised CFML-OBS-004 by the thousand on busy
+  sites. That exact case (read only, same user, target = the caller's
+  parent, both `lsphp`) is now logged to `lsm.log` with
+  `disposition=log_only` and recorded as muted in the alert log, never
+  mailed. It is kept, not dropped: the script it names is how a web shell
+  was found on rigel. An attach, a sibling or another user's process still
+  mails.
 - **A MaxMind updater restart no longer races the old updater on the same
   directory.** A config change (credentials added, a new source or edition
   list), `MAXMIND_ENABLED = 0` and the daemon's exit only cancelled the

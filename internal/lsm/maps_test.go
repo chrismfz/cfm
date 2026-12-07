@@ -86,3 +86,29 @@ func TestFS005PersistencePathsSeparateFromCore(t *testing.T) {
 		}
 	}
 }
+
+// FS-007 must skip a directory target before it emits: S_ISGID on a
+// directory is group inheritance, not a privilege primitive, and every
+// FS-007 event in the 2026-11/12 fleet read was one (uploads/YYYY/MM,
+// lscache/0-f, TYPO3 cache dirs). The program itself cannot be loaded in
+// CI, so this pins the order in the source.
+func TestFS007SetattrSkipsDirectoriesBeforeEmit(t *testing.T) {
+	src, err := os.ReadFile("bpf/cfmlsm.bpf.c")
+	if err != nil {
+		t.Fatalf("read BPF source: %v", err)
+	}
+	out := string(src)
+	start := strings.Index(out, "static __always_inline int cfm_fs007_check_setattr(")
+	if start < 0 {
+		t.Fatal("cfm_fs007_check_setattr not found")
+	}
+	body := out[start:]
+	if end := strings.Index(body, "\n}\n"); end > 0 {
+		body = body[:end]
+	}
+	dir := strings.Index(body, "(target_mode & S_IFMT) == S_IFDIR")
+	emit := strings.Index(body, "cfm_fs007_emit(")
+	if dir < 0 || emit < 0 || dir > emit {
+		t.Fatalf("FS-007 setattr must return on a directory before cfm_fs007_emit (dir check at %d, emit at %d)", dir, emit)
+	}
+}

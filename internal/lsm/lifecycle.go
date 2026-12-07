@@ -277,7 +277,7 @@ func (l *Lifecycle) ApplyConfig(ctx context.Context) {
 	l.mu.Unlock()
 
 	loader.Start(drainCtx)
-	go l.run(loader)
+	go l.run(loader, conf.PersistencePathsFor(PolicySensitiveWrite))
 
 	attach := loader.Attach()
 	// Partial mode: say which policies did not make it and why (e.g. an
@@ -572,10 +572,28 @@ func (l *Lifecycle) Stop() {
 // run is the drain goroutine: pulls events from the loader and
 // forwards them into the CFM notify pipeline. Exits when the
 // context is cancelled or the events channel closes.
-func (l *Lifecycle) run(loader *Loader) {
+//
+// It also re-syncs cfm_watched_inodes every watchedInodesRefreshEvery
+// (watched_inodes_sync.go): files FS-005 watches are replaced by rename,
+// and a key left from the old file both misses the new one and matches
+// whatever file reuses the old inode number. extraPersistencePaths are
+// the operator's persistence_path entries, read at activation like the
+// rest of the policy set.
+func (l *Lifecycle) run(loader *Loader, extraPersistencePaths []string) {
 	defer close(l.drainDone)
+	refresh := time.NewTicker(watchedInodesRefreshEvery)
+	defer refresh.Stop()
 	for {
 		select {
+		case <-refresh.C:
+			res, err := refreshWatchedInodes(loader.WatchedInodesMap(), extraPersistencePaths)
+			if err != nil {
+				logging.LogfLSM("[lsm] watched inodes refresh: %v (added=%d removed=%d)", err, res.added, res.removed)
+			} else if res.added > 0 || res.removed > 0 {
+				// A watched file replaced by rename shows as one added and
+				// one removed key; a path that appeared or vanished as one.
+				logging.LogfLSM("[lsm] watched inodes refreshed: added=%d removed=%d", res.added, res.removed)
+			}
 		case ev, ok := <-loader.Events():
 			if !ok {
 				return
@@ -809,9 +827,10 @@ func buildExtra(ev Event, enr eventEnrichment) map[string]string {
 func emitNotify(ev Event) {
 	KmsgDetect(ev)
 
-	allow, summary := admitDetect(ev.PolicyID)
+	d := dispositionFor(ev)
+	allow, summary := admitDetect(d.rateKey)
 	if summary != "" {
-		emitDetectSummary(summary)
+		emitDetectSummary(summary, d.mute)
 	}
 	if !allow {
 		return
@@ -824,7 +843,12 @@ func emitNotify(ev Event) {
 	// a burst does the work once; a no-op when enrichment is disabled.
 	enr := gatherEnrichment(ev.PID, ev.UID, ev.PPid, eventSinkEnrichCfg(), time.Now())
 	logReason, notifyReason, samples := composeReasons(ev, enr)
-	emitDetect(logReason, notifyReason, buildExtra(ev, enr), samples)
+	extra := buildExtra(ev, enr)
+	logReason += d.logSuffix
+	if d.extraValue != "" {
+		extra["disposition"] = d.extraValue
+	}
+	emitDetect(logReason, notifyReason, extra, samples, d.mute)
 }
 
 // pinnedRingbufIno returns the bpffs inode of the pinned ringbuf

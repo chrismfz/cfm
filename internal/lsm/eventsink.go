@@ -179,7 +179,9 @@ func admitDetect(policyID PolicyID) (allow bool, summary string) {
 }
 
 // emitDetectSummary logs + notifies a window-roll suppression summary.
-func emitDetectSummary(summary string) {
+// mute records it in the alert log without sending it (the summary of a
+// log-only bucket, disposition.go).
+func emitDetectSummary(summary string, mute bool) {
 	logging.LogfLSM("[lsm] %s", summary)
 	_ = notify.Emit(notify.Event{
 		Kind:     "lsm_detect_summary",
@@ -187,6 +189,7 @@ func emitDetectSummary(summary string) {
 		When:     time.Now(),
 		Reason:   summary,
 		Severity: "notice",
+		Mute:     mute,
 	})
 }
 
@@ -201,7 +204,11 @@ func emitDetectSummary(summary string) {
 // targets stay distinct emails. The per-event/target detail, swarm
 // roster, and captured-binary references ride in samples, rendered under
 // "Sample lines:" in the email body.
-func emitDetect(logReason, notifyReason string, extra map[string]string, samples []string) {
+//
+// mute (a log-only disposition, disposition.go) records the event in the
+// alert log as muted and sends nothing; the cfm.log line is written either
+// way.
+func emitDetect(logReason, notifyReason string, extra map[string]string, samples []string, mute bool) {
 	logging.LogfLSM("[lsm] %s", logReason)
 	_ = notify.Emit(notify.Event{
 		Kind:     "lsm_detect",
@@ -211,6 +218,7 @@ func emitDetect(logReason, notifyReason string, extra map[string]string, samples
 		Severity: "warning",
 		Extra:    extra,
 		Samples:  samples,
+		Mute:     mute,
 	})
 }
 
