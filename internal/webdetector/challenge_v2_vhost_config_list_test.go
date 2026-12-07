@@ -44,19 +44,11 @@ func TestAutoV2Trigger_VhostConfigListWithoutNote(t *testing.T) {
 		t.Fatalf("host off the list: trigger %q, want none", got)
 	}
 
-	// Listed, but the knob leaves vhost_config at v1: reported, not armed.
+	// Listed, but the knob leaves vhost_config out: reported, not armed.
 	e.cfg.ChallengeVHost = []string{"webmail.*"}
 	delete(e.autoV2Armed, autoV2VhostConfig)
 	if tr := e.challengeV2VhostTier("webmail.quiet.example"); tr.Rung == "v2" || tr.Trigger != autoV2VhostConfig {
 		t.Fatalf("unarmed source: rung %q trigger %q, want not v2 with trigger %q", tr.Rung, tr.Trigger, autoV2VhostConfig)
 	}
 	e.autoV2Armed[autoV2VhostConfig] = true
-
-	// A v1 pin still decides.
-	if _, _, changed := e.SetChallengeTierPinAs("webmail.quiet.example", "v1", 0, ""); !changed {
-		t.Fatal("pin not set")
-	}
-	if tr := e.challengeV2VhostTier("webmail.quiet.example"); tr.Rung == "v2" {
-		t.Fatal("v1 pin overridden by the list read")
-	}
 }

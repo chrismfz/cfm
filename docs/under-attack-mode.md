@@ -13,8 +13,8 @@
 > **2026-09-29 — one consequence, outside the ladder:** while a vhost is
 > UNDER_ATTACK (incl. an operator `attack on`) its challenge runs at the
 > ChallengeV2 tier — `under_attack` in `[webdetector] CHALLENGE_V2_AUTO_VHOST`,
-> default on, pin v1 per vhost to opt out (`docs/traffic-classifier.md`
-> "Auto-v2"). The I2 freeze is untouched; `UNDER_ATTACK_DRYRUN` still governs
+> default on (`docs/traffic-classifier.md` "Auto-v2"; the per-vhost v1 pin
+> that opted a vhost out was removed on 2026-12-07). The I2 freeze is untouched; `UNDER_ATTACK_DRYRUN` still governs
 > only the unbuilt I3+ ladder.
 >
 > **2026-11-17 — a consumer for the state, still outside the ladder:**
@@ -112,9 +112,8 @@ UNDER_ATTACK_OVERRIDE_TTL   = 6h    ; how long an operator's `attack on` holds (
 Manual override, like manual challenge: `cfm webtop attack on|off <vhost>`.
 - **on** (`[--ttl 6h]`, since 2026-11-17): force the state for the TTL, and
   arm the vhost's challenge for the same window when no manual challenge
-  covers it, at the tier of the vhost's pin if one is set (a pin set later,
-  or a second `on`, does not re-tier the arm: the cfm-admin Tier picker or
-  the `vhost/rung` API does). When your own manual challenge covers it, that
+  covers it (like every manual arm, at ChallengeV2: `v2=vhost
+  v2_via=manual`). When your own manual challenge covers it, that
   challenge stays and the override is cut to its expiry at that moment
   (`ttl_clipped`; extend the challenge, then `on` again, to hold it longer). A wildcard host is
   refused, and so is `on` for a `cfm.allow`-bypassed vhost.

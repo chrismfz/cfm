@@ -11,61 +11,110 @@ import (
 	"time"
 )
 
-// manualChallengeRung is the tier ("v2" or "") of the manual arm covering host
-// (manualRungTarget's resolution) — a TEST helper for the manual store alone.
-// Production never asks this question: "what tier is this vhost at" is
-// challengeV2VhostTier's, which a manual v1 arm does not decide on its own.
-func (e *Engine) manualChallengeRung(host string) string {
-	if target := e.manualRungTarget(host); target != "" {
-		return e.manualChal.rung(target)
+// Every vhost challenge is ChallengeV2 (2026-12-07): a manual arm is always
+// at v2, whatever rung an older caller names, and the verify gate covers its
+// host (and the www variant of an apex arm) through challengeV2VhostTier.
+
+// (a) A manual arm that names no rung is {v2, manual} — for its host and for
+// the www variant of an apex arm — through the resolver and the gate alike.
+func TestManualArm_IsAlwaysV2(t *testing.T) {
+	e := newTestEngineForChallengeHandlers()
+	e.ManualChallengeVhost("shop.gr", time.Hour, "manual")
+	for _, h := range []string{"shop.gr", "www.shop.gr"} {
+		if got := e.challengeV2VhostTier(h); got.Rung != "v2" || got.Source != tierSourceManual || got.via() != "manual" {
+			t.Fatalf("%s: tier %+v via=%q, want {v2 manual} via=manual", h, got, got.via())
+		}
+		if armed, via := e.challengeV2GateTier(h); !armed || via != "manual" {
+			t.Fatalf("%s: gate armed=%v via=%q, want true manual", h, armed, via)
+		}
 	}
-	return ""
+	// A www-only arm does not expand to the apex; nothing covers other hosts.
+	e.ManualChallengeVhost("www.only.gr", time.Hour, "manual")
+	for _, h := range []string{"only.gr", "other.gr", ""} {
+		if armed, _ := e.challengeV2GateTier(h); armed {
+			t.Fatalf("%q: gate armed without a covering arm", h)
+		}
+	}
+	// A wildcard arm is a manual arm with no tier: the gate resolves concrete
+	// hosts exactly, so the surfaces must not claim a v2 it never applies.
+	e.ManualChallengeVhost("*.wild.gr", time.Hour, "manual")
+	if got := e.challengeV2VhostTier("*.wild.gr"); got.Rung != "" || got.Source != tierSourceManual {
+		t.Fatalf("wildcard arm tier %+v, want {\"\" manual}", got)
+	}
+	if armed, _ := e.challengeV2GateTier("a.wild.gr"); armed {
+		t.Fatalf("a wildcard arm armed a concrete host's vhost grain")
+	}
 }
 
-// Per-vhost ChallengeV2 (arm-surfaces slice A): the manual vhost challenge
-// carries a rung ("" plain / "v2"), persisted across restarts, settable via
-// the add API/CLI, surfaced in the status API, and consulted by the verify
-// gate through challengeV2HostArmed with the same apex→www expansion as the
-// challenge itself.
+// (b) A persist file from any earlier build — rung "", "v2" or absent —
+// loads, every arm is v2, and a save writes "rung":"v2" (for a rollback
+// build, which reads an absent rung as v1), except on a wildcard host.
+func TestManualChalPersist_LegacyRungsLoadAsV2(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "manual.json")
+	exp := time.Now().Add(time.Hour).Format(time.RFC3339Nano)
+	legacy := `[
+ {"host":"plain.gr","expires_at":"` + exp + `","reason":"manual","ttl_sec":3600,"rung":""},
+ {"host":"v2shop.gr","expires_at":"` + exp + `","reason":"manual","ttl_sec":3600,"rung":"v2"},
+ {"host":"old.gr","expires_at":"` + exp + `","reason":"manual","ttl_sec":3600}
+]`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatalf("write legacy snapshot: %v", err)
+	}
+	e := &Engine{}
+	e.manualChal.init(path)
+	for _, h := range []string{"plain.gr", "v2shop.gr", "old.gr"} {
+		if ok, _, _ := e.manualChal.active(h); !ok {
+			t.Fatalf("%s not restored", h)
+		}
+		if got := e.challengeV2VhostTier(h); got.Rung != "v2" || got.Source != tierSourceManual {
+			t.Fatalf("%s: tier %+v, want v2 manual", h, got)
+		}
+	}
 
-func TestManualChalRung_PersistRoundTripAndOldSnapshot(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "manual.json")
+	// Any write re-saves every arm with "rung":"v2" (a wildcard without it).
+	e.ManualChallengeVhost("*.wild.gr", time.Hour, "manual")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal(b, &rows); err != nil {
+		t.Fatalf("persist file: %v\n%s", err, b)
+	}
+	if len(rows) != 4 {
+		t.Fatalf("persist rows = %d, want 4:\n%s", len(rows), b)
+	}
+	for _, r := range rows {
+		want := "v2"
+		if strings.Contains(anyStr(r["host"]), "*") {
+			want = "<absent>"
+		}
+		if got := anyStr(r["rung"]); got != want {
+			t.Fatalf("%v: persisted rung %q, want %q", r["host"], got, want)
+		}
+	}
 
-	var s1 manualChalState
-	s1.init(path)
-	s1.set("v2shop.gr", time.Hour, "manual", "v2")
-	s1.set("plain.gr", time.Hour, "manual", "")
-
-	// A fresh store loads the rung back.
+	// And it loads back the same.
 	var s2 manualChalState
 	s2.init(path)
-	if got := s2.rung("v2shop.gr"); got != "v2" {
-		t.Fatalf("rung after reload = %q, want v2", got)
-	}
-	if got := s2.rung("plain.gr"); got != "" {
-		t.Fatalf("plain rung after reload = %q, want empty", got)
-	}
-
-	// A snapshot from an older build (no rung key) loads as plain challenge.
-	old := `[{"host":"old.gr","expires_at":"` + time.Now().Add(time.Hour).Format(time.RFC3339Nano) + `","reason":"manual","ttl_sec":3600}]`
-	oldPath := filepath.Join(dir, "old.json")
-	if err := os.WriteFile(oldPath, []byte(old), 0o600); err != nil {
-		t.Fatalf("write old snapshot: %v", err)
-	}
-	var s3 manualChalState
-	s3.init(oldPath)
-	if ok, _, _ := s3.active("old.gr"); !ok {
-		t.Fatalf("old snapshot entry not restored")
-	}
-	if got := s3.rung("old.gr"); got != "" {
-		t.Fatalf("old snapshot rung = %q, want empty (fail-safe plain)", got)
+	if len(s2.snapshot()) != 4 {
+		t.Fatalf("reload: %v", s2.snapshot())
 	}
 }
 
-func TestHandleChallengeVhostAdd_Rung(t *testing.T) {
-	e := newTestEngineForChallengeHandlers()
+// anyStr renders a decoded JSON string value ("<absent>" for a missing key).
+func anyStr(v any) string {
+	if v == nil {
+		return "<absent>"
+	}
+	s, _ := v.(string)
+	return s
+}
 
+// (c) vhost/add: every accepted rung spelling arms the one challenge and
+// answers rung "v2"; a v1 spelling adds rung_note; a typo is still refused.
+func TestHandleChallengeVhostAdd_RungSpellings(t *testing.T) {
+	e := newTestEngineForChallengeHandlers()
 	add := func(qs string) (*httptest.ResponseRecorder, map[string]any) {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/challenge/vhost/add?"+qs, nil)
 		rr := httptest.NewRecorder()
@@ -74,161 +123,111 @@ func TestHandleChallengeVhostAdd_Rung(t *testing.T) {
 		_ = json.Unmarshal(rr.Body.Bytes(), &m)
 		return rr, m
 	}
-
-	// Default (CHALLENGE_V2_MANUAL on, since 2026-11-14): a NEW tier-less arm
-	// is v2, and the response says the tier was the node default.
-	if rr, m := add("host=a.gr&ttl=1h"); rr.Code != http.StatusOK || m["rung"] != "v2" || m["rung_default"] != true {
-		t.Fatalf("default add: code=%d rung=%v rung_default=%v", rr.Code, m["rung"], m["rung_default"])
-	}
-	if got := e.manualChallengeRung("a.gr"); got != "v2" {
-		t.Fatalf("default add stored rung %q, want v2", got)
-	}
-	// An explicit v1 is honoured on a new arm (`--rung v1`), with no
-	// rung_default.
-	if rr, m := add("host=a1.gr&ttl=1h&rung=v1"); rr.Code != http.StatusOK || m["rung"] != "v1" || m["rung_default"] != nil {
-		t.Fatalf("explicit v1 add: code=%d rung=%v rung_default=%v", rr.Code, m["rung"], m["rung_default"])
-	}
-	if got := e.manualChallengeRung("a1.gr"); got != "" {
-		t.Fatalf("explicit v1 add stored rung %q", got)
-	}
-	// A tier-less RE-arm of that v1 arm keeps it v1: the default applies to
-	// new arms only, never re-tiers one (either way).
-	if _, m := add("host=a1.gr&ttl=2h"); m["rung"] != "v1" || m["rung_default"] != nil {
-		t.Fatalf("tier-less re-arm of a v1 arm: rung=%v rung_default=%v, want preserved v1", m["rung"], m["rung_default"])
-	}
-
-	// v2 (and the challenge_v2 spelling) arms the tier.
-	if rr, m := add("host=b.gr&ttl=1h&rung=v2"); rr.Code != http.StatusOK || m["rung"] != "v2" {
-		t.Fatalf("v2 add: code=%d rung=%v", rr.Code, m["rung"])
-	}
-	if got := e.manualChallengeRung("b.gr"); got != "v2" {
-		t.Fatalf("v2 add stored rung %q", got)
-	}
-	if rr, _ := add("host=c.gr&ttl=1h&rung=challenge_v2"); rr.Code != http.StatusOK {
-		t.Fatalf("challenge_v2 spelling rejected: %d", rr.Code)
-	}
-	if got := e.manualChallengeRung("c.gr"); got != "v2" {
-		t.Fatalf("challenge_v2 spelling stored rung %q", got)
-	}
-
-	// A typo fails closed instead of silently arming the wrong tier.
-	if rr, _ := add("host=d.gr&ttl=1h&rung=v3"); rr.Code != http.StatusBadRequest {
-		t.Fatalf("bad rung accepted: %d", rr.Code)
-	}
-	if got := e.manualChallengeRung("d.gr"); got != "" {
-		t.Fatalf("bad rung stored anyway: %q", got)
-	}
-
-	// A wildcard host cannot be v2-armed (the rung lookup is exact+www, so a
-	// wildcard v2 would serve challenges the gate never checks — fail closed).
-	if rr, _ := add("host=*.wild.gr&ttl=1h&rung=v2"); rr.Code != http.StatusBadRequest {
-		t.Fatalf("wildcard v2 arm accepted: %d", rr.Code)
-	}
-	// ...a tier-less wildcard arm still works: it does NOT take the v2
-	// default (which would 400), it arms v1 and says why.
-	if rr, m := add("host=*.wild.gr&ttl=1h"); rr.Code != http.StatusOK || m["rung"] != "v1" || m["rung_note"] == nil {
-		t.Fatalf("tier-less wildcard challenge: code=%d rung=%v rung_note=%v", rr.Code, m["rung"], m["rung_note"])
-	}
-
-	// A rung-LESS re-add (TTL extension from a rung-unaware surface: live
-	// view, bots drilldown, plain CLI) PRESERVES an existing v2 arm...
-	if _, m := add("host=b.gr&ttl=2h"); m["rung"] != "v2" {
-		t.Fatalf("rung-less re-add reported %v, want preserved v2", m["rung"])
-	}
-	if got := e.manualChallengeRung("b.gr"); got != "v2" {
-		t.Fatalf("rung-less re-add silently disarmed v2: %q", got)
-	}
-
-	// ...while an EXPLICIT v1 downgrades (the operator said so).
-	if _, _ = add("host=b.gr&ttl=1h&rung=v1"); e.manualChallengeRung("b.gr") != "" {
-		t.Fatalf("re-add with v1 did not clear the v2 rung")
-	}
-}
-
-// CHALLENGE_V2_MANUAL = 0 (and the rung itself off) puts a tier-less new arm
-// back at v1; an explicit v2 still arms v2 with the knob off.
-func TestHandleChallengeVhostAdd_ManualDefaultKnob(t *testing.T) {
-	e := newTestEngineForChallengeHandlers()
-	add := func(qs string) map[string]any {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/challenge/vhost/add?"+qs, nil)
-		rr := httptest.NewRecorder()
-		e.handleChallengeVhostAdd(rr, req)
-		if rr.Code != http.StatusOK {
-			t.Fatalf("add %s: code=%d body=%s", qs, rr.Code, rr.Body.String())
+	for i, rung := range []string{"", "v2", "challenge_v2", "V2", "v1", "challenge", " V1 "} {
+		host := "h" + string(rune('a'+i)) + ".gr"
+		qs := "host=" + host + "&ttl=1h"
+		if rung != "" {
+			qs += "&rung=" + strings.ReplaceAll(rung, " ", "%20")
 		}
-		var m map[string]any
-		_ = json.Unmarshal(rr.Body.Bytes(), &m)
-		return m
-	}
-
-	ConfigureChallengeV2Manual(false)
-	t.Cleanup(func() { ConfigureChallengeV2Manual(true) })
-	if m := add("host=off.gr&ttl=1h"); m["rung"] != "v1" {
-		t.Fatalf("knob off: tier-less add rung=%v, want v1", m["rung"])
-	}
-	if got := e.manualChallengeRung("off.gr"); got != "" {
-		t.Fatalf("knob off: stored rung %q", got)
-	}
-	if m := add("host=explicit.gr&ttl=1h&rung=v2"); m["rung"] != "v2" {
-		t.Fatalf("knob off: explicit v2 add rung=%v", m["rung"])
-	}
-	ConfigureChallengeV2Manual(true)
-
-	// The rung off (CHALLENGE_V2_PASSIVE = 0): no v2 default, since a v2 arm
-	// would claim a gate that does not run.
-	challengeV2.mu.Lock()
-	prev := challengeV2.enabled
-	challengeV2.enabled = false
-	challengeV2.mu.Unlock()
-	t.Cleanup(func() { challengeV2.mu.Lock(); challengeV2.enabled = prev; challengeV2.mu.Unlock() })
-	if m := add("host=passive-off.gr&ttl=1h"); m["rung"] != "v1" {
-		t.Fatalf("rung off: tier-less add rung=%v, want v1", m["rung"])
-	}
-}
-
-// A tier-less arm on a www. host keeps the tier of the apex arm covering it,
-// rather than taking the v2 default and shadowing an operator's v1 apex arm
-// (the gate reads the host's own arm first, manualRungTarget).
-func TestHandleChallengeVhostAdd_TierlessWWWKeepsApexTier(t *testing.T) {
-	e := newTestEngineForChallengeHandlers()
-	add := func(qs string) map[string]any {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/challenge/vhost/add?"+qs, nil)
-		rr := httptest.NewRecorder()
-		e.handleChallengeVhostAdd(rr, req)
-		if rr.Code != http.StatusOK {
-			t.Fatalf("add %s: code=%d body=%s", qs, rr.Code, rr.Body.String())
+		rr, m := add(qs)
+		if rr.Code != http.StatusOK || m["rung"] != "v2" {
+			t.Fatalf("rung %q: code=%d body=%v", rung, rr.Code, m)
 		}
-		var m map[string]any
-		_ = json.Unmarshal(rr.Body.Bytes(), &m)
-		return m
+		if tier, _ := m["tier"].(map[string]any); tier["rung"] != "v2" || tier["source"] != "manual" {
+			t.Fatalf("rung %q: tier %v", rung, m["tier"])
+		}
+		if _, has := m["rung_default"]; has {
+			t.Fatalf("rung %q: rung_default is retired: %v", rung, m)
+		}
+		retired := strings.EqualFold(strings.TrimSpace(rung), "v1") || rung == "challenge"
+		if note := anyStr(m["rung_note"]); retired != (note == rungRetiredNote) {
+			t.Fatalf("rung %q: rung_note %q", rung, note)
+		}
+		if got := e.challengeV2VhostTier(host); got.Rung != "v2" {
+			t.Fatalf("rung %q armed %+v, want v2", rung, got)
+		}
 	}
-	add("host=shop.gr&ttl=1h&rung=v1")
-	if m := add("host=www.shop.gr&ttl=1h"); m["rung"] != "v1" || m["rung_default"] != nil {
-		t.Fatalf("tier-less www arm under a v1 apex arm: rung=%v rung_default=%v, want v1 kept", m["rung"], m["rung_default"])
+	// A typo fails closed and arms nothing.
+	if rr, _ := add("host=typo.gr&ttl=1h&rung=v3"); rr.Code != http.StatusBadRequest {
+		t.Fatalf("rung=v3: %d, want 400", rr.Code)
 	}
-	if got := e.manualChallengeRung("www.shop.gr"); got != "" {
-		t.Fatalf("www arm shadows the v1 apex at %q", got)
+	if ok, _, _ := e.manualChal.active("typo.gr"); ok {
+		t.Fatalf("a refused add armed the host")
 	}
-	// With no covering arm, www gets the default like any host.
-	if m := add("host=www.other.gr&ttl=1h"); m["rung"] != "v2" || m["rung_default"] != true {
-		t.Fatalf("uncovered www arm: rung=%v rung_default=%v, want the v2 default", m["rung"], m["rung_default"])
+	// JSON body spelling, same answer.
+	jreq := httptest.NewRequest(http.MethodPost, "/api/v1/challenge/vhost/add",
+		strings.NewReader(`{"host":"json.gr","ttl":"1h","rung":"v1"}`))
+	jreq.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	e.handleChallengeVhostAdd(rr, jreq)
+	var m map[string]any
+	_ = json.Unmarshal(rr.Body.Bytes(), &m)
+	if rr.Code != http.StatusOK || m["rung"] != "v2" || m["rung_note"] != rungRetiredNote {
+		t.Fatalf("json v1 add: %d %v", rr.Code, m)
+	}
+	// A wildcard host is armed (as it always was, at v1 then) and the note
+	// says the vhost grain does not reach the hosts it matches.
+	rr, m = add("host=*.wild.gr&ttl=1h&rung=v2")
+	if rr.Code != http.StatusOK || m["rung"] != "v2" || !strings.Contains(anyStr(m["rung_note"]), "wildcard host") {
+		t.Fatalf("wildcard add: %d %v", rr.Code, m)
+	}
+	if ok, _, _ := e.manualChal.active("*.wild.gr"); !ok {
+		t.Fatalf("wildcard add did not arm")
 	}
 }
 
-// vhost/status names what a tier-less arm would get there (the add handler's
-// own answer, tierlessArmRung): v2 by default, v1 on a wildcard host, and the
-// covering arm's tier on a host an active manual arm covers (own or apex).
-func TestHandleChallengeVhostStatus_ManualDefaultRung(t *testing.T) {
+// (d) The tier endpoints are gone: no route answers vhost/rung or vhost/tier
+// (a POST is neither a re-tier nor a pin), and the arm is untouched.
+func TestTierRoutesRemoved(t *testing.T) {
 	e := newTestEngineForChallengeHandlers()
-	e.ManualChallengeVhost("armed.gr", time.Hour, "manual", "")
-	for host, want := range map[string]string{"plain.gr": "v2", "*.wild.gr": "v1", "armed.gr": "v1", "www.armed.gr": "v1"} {
+	mux := http.NewServeMux()
+	e.RegisterHTTP(mux)
+	e.ManualChallengeVhost("shop.gr", time.Hour, "manual")
+	for _, path := range []string{"/api/v1/challenge/vhost/rung", "/api/v1/challenge/vhost/tier"} {
+		for _, rt := range e.apiRoutes() {
+			if rt.path == path {
+				t.Fatalf("%s is still in the route table", path)
+			}
+		}
+		for _, m := range []string{http.MethodGet, http.MethodPost} {
+			req := httptest.NewRequest(m, path+"?host=shop.gr&rung=v1", nil).WithContext(adminCtx())
+			rr := httptest.NewRecorder()
+			mux.ServeHTTP(rr, req)
+			if rr.Code != http.StatusNotFound {
+				t.Fatalf("%s %s: %d, want 404 (%s)", m, path, rr.Code, rr.Body.String())
+			}
+		}
+	}
+	if got := e.challengeV2VhostTier("shop.gr"); got.Rung != "v2" {
+		t.Fatalf("the arm changed: %+v", got)
+	}
+	// The neighbours are still routed.
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/challenge/vhost/status?host=shop.gr", nil).WithContext(adminCtx())
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("vhost/status: %d", rr.Code)
+	}
+}
+
+// The status body carries the tier (rung / rung_source / rung_trigger) and
+// none of the retired pin and default fields.
+func TestHandleChallengeVhostStatus_NoRetiredTierFields(t *testing.T) {
+	e := newTestEngineForChallengeHandlers()
+	e.ManualChallengeVhost("armed.gr", time.Hour, "manual")
+	for host, want := range map[string][2]string{"armed.gr": {"v2", "manual"}, "www.armed.gr": {"v2", "manual"}, "plain.gr": {"", ""}} {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/challenge/vhost/status?host="+host, nil)
 		rr := httptest.NewRecorder()
 		e.handleChallengeVhostStatus(rr, req)
 		var m map[string]any
 		_ = json.Unmarshal(rr.Body.Bytes(), &m)
-		if m["manual_default_rung"] != want {
-			t.Fatalf("status %s: manual_default_rung=%v, want %s (code=%d)", host, m["manual_default_rung"], want, rr.Code)
+		if m["rung"] != want[0] || m["rung_source"] != want[1] {
+			t.Fatalf("status %s: rung=%v rung_source=%v, want %v", host, m["rung"], m["rung_source"], want)
+		}
+		for _, k := range []string{"rung_pin", "rung_auto", "manual_default_rung", "rung_pin_locked", "rung_unpin_locked"} {
+			if _, has := m[k]; has {
+				t.Fatalf("status %s still carries %s: %v", host, k, m)
+			}
 		}
 	}
 }
@@ -239,23 +238,19 @@ func TestChallengeV2HostArmed_ApexCoversWWWAndWiring(t *testing.T) {
 	SetChallengeV2HostArmed(func(host string) bool { return e.challengeV2VhostTier(host).Rung == "v2" })
 	t.Cleanup(func() { SetChallengeV2HostArmed(nil) })
 
-	// Unarmed / plain-challenge hosts never gate.
-	e.ManualChallengeVhost("plain.gr", time.Hour, "manual", "")
-	if challengeV2HostArmed("plain.gr") || challengeV2HostArmed("nothing.gr") || challengeV2HostArmed("") {
-		t.Fatalf("v2 gate armed without a v2 arm")
+	if challengeV2HostArmed("nothing.gr") || challengeV2HostArmed("") {
+		t.Fatalf("v2 gate armed without an arm")
 	}
-
-	// v2 on the apex covers the www variant (the bridge challenges both).
-	e.ManualChallengeVhost("shop.gr", 2*time.Hour, "attack", "v2")
+	// An arm on the apex covers the www variant (the bridge challenges both).
+	e.ManualChallengeVhost("shop.gr", 2*time.Hour, "attack")
 	if !challengeV2HostArmed("shop.gr") || !challengeV2HostArmed("www.shop.gr") {
-		t.Fatalf("v2 arm on apex must cover apex and www")
+		t.Fatalf("an apex arm must cover apex and www")
 	}
 	// ...but a www-only arm does not expand to the apex (same rule as covering).
-	e.ManualChallengeVhost("www.onlywww.gr", time.Hour, "manual", "v2")
+	e.ManualChallengeVhost("www.onlywww.gr", time.Hour, "manual")
 	if challengeV2HostArmed("onlywww.gr") {
-		t.Fatalf("www-only v2 arm must not cover the apex")
+		t.Fatalf("www-only arm must not cover the apex")
 	}
-
 	// Disarm (remove) drops the gate.
 	e.ClearManualChallengeVhost("shop.gr")
 	if challengeV2HostArmed("shop.gr") {
@@ -278,7 +273,7 @@ func TestNewEngineWiresChallengeV2HostArmed(t *testing.T) {
 		Window:                   time.Minute,
 		ChallengeManualStorePath: filepath.Join(t.TempDir(), "manual.json"),
 	})
-	e.ManualChallengeVhost("wired.gr", time.Hour, "manual", "v2")
+	e.ManualChallengeVhost("wired.gr", time.Hour, "manual")
 	if !challengeV2HostArmed("wired.gr") {
 		t.Fatalf("NewEngine did not wire the v2 vhost gate to its manual store")
 	}
@@ -287,7 +282,7 @@ func TestNewEngineWiresChallengeV2HostArmed(t *testing.T) {
 func TestChallengeVhostStatusAPI_ReportsRung(t *testing.T) {
 	e := newTestEngineForChallengeHandlers()
 	e.chalAPI = NewChallengeAPIStore(100)
-	e.ManualChallengeVhost("v2shop.gr", time.Hour, "manual", "v2")
+	e.ManualChallengeVhost("v2shop.gr", time.Hour, "manual")
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/challenge/vhost?host=v2shop.gr", nil).WithContext(adminCtx())
 	rr := httptest.NewRecorder()
@@ -295,7 +290,51 @@ func TestChallengeVhostStatusAPI_ReportsRung(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
 	}
-	if !strings.Contains(rr.Body.String(), `"rung":"v2"`) {
-		t.Fatalf("single-vhost status missing rung: %s", rr.Body.String())
+	body := rr.Body.String()
+	if !strings.Contains(body, `"rung":"v2"`) || !strings.Contains(body, `"rung_source":"manual"`) {
+		t.Fatalf("single-vhost status missing the tier: %s", body)
+	}
+	for _, k := range []string{"rung_pin", "rung_auto", "rung_pin_locked", "rung_unpin_locked"} {
+		if strings.Contains(body, `"`+k+`"`) {
+			t.Fatalf("single-vhost status still carries %s: %s", k, body)
+		}
+	}
+}
+
+// The manual_on history row carries no rung (every arm is v2).
+func TestManualOnHistoryHasNoRung(t *testing.T) {
+	hs, err := NewHistoryStore(filepath.Join(t.TempDir(), "history.sqlite"), 30, time.Hour, 0)
+	if err != nil {
+		t.Fatalf("NewHistoryStore: %v", err)
+	}
+	t.Cleanup(hs.Close)
+	e := &Engine{history: hs}
+	e.manualChal.init("")
+	e.ManualChallengeVhostAs("shop.gr", time.Hour, "manual", "admin")
+	evs, err := hs.QueryEvents("shop.gr", "", "challenge_vhost_manual_on", 5)
+	if err != nil || len(evs) != 1 {
+		t.Fatalf("manual_on events: %v (err=%v)", evs, err)
+	}
+	if _, has := evs[0].Payload["rung"]; has || evs[0].Payload["actor"] != "admin" {
+		t.Fatalf("manual_on payload: %v", evs[0].Payload)
+	}
+}
+
+// A manual arm reaches the bridge with the fixed reason "manual", never the
+// caller's free text: that is what src=vhost:<reason> reads, and a tenant
+// typing "suspicious_vhost" must not pass for an auto challenge.
+func TestManualChallengeBridgeReasonIsFixed(t *testing.T) {
+	b := NewNginxBridge(t.TempDir()+"/no-edge.sock", "tok", time.Minute, time.Minute)
+	e := &Engine{nginxBridge: b}
+	e.manualChal.init("")
+	e.ManualChallengeVhost("shop.gr", time.Hour, "suspicious_vhost")
+	b.mu.RLock()
+	got := b.vhState["shop.gr"].Reason
+	b.mu.RUnlock()
+	if got != "manual" {
+		t.Fatalf("bridge reason = %q, want manual", got)
+	}
+	if ok, _, reason := e.manualChal.active("shop.gr"); !ok || reason != "suspicious_vhost" {
+		t.Fatalf("the operator's text must stay in the manual store: %v %q", ok, reason)
 	}
 }

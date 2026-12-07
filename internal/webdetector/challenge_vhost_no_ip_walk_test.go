@@ -51,7 +51,7 @@ func vhostWalkCase(t *testing.T, excluded bool) {
 		}
 		return false
 	})
-	e.ManualChallengeVhost(host, time.Hour, "manual", "")
+	e.ManualChallengeVhost(host, time.Hour, "manual")
 	e.vhostUnderAttack[host] = true
 
 	e.emitIPChallenges(time.Now(), make(chan core.Alert, 256))

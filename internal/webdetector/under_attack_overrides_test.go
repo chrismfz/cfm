@@ -54,7 +54,7 @@ func TestForceVhostAttack_ArmsAndDisarmsItsChallenge(t *testing.T) {
 // over, and `attack off` never removes it.
 func TestForceVhostAttack_LeavesAnOperatorsChallenge(t *testing.T) {
 	e := newForceAttackEngine(t, "")
-	e.ManualChallengeVhostAs("shop.example", time.Hour, "manual", "v2", "admin")
+	e.ManualChallengeVhostAs("shop.example", time.Hour, "manual", "admin")
 	if armed, _ := e.ForceVhostAttackAs("shop.example", true, 2*time.Hour, "admin"); armed {
 		t.Fatal("attack on armed over an existing manual challenge")
 	}
@@ -66,7 +66,7 @@ func TestForceVhostAttack_LeavesAnOperatorsChallenge(t *testing.T) {
 	// Armed by `attack on`, then re-armed by hand: `attack off` keeps theirs.
 	e2 := newForceAttackEngine(t, "")
 	e2.ForceVhostAttackAs("b.example", true, time.Hour, "admin")
-	e2.ManualChallengeVhostAs("b.example", time.Hour, "manual", "", "admin")
+	e2.ManualChallengeVhostAs("b.example", time.Hour, "manual", "admin")
 	e2.ForceVhostAttackAs("b.example", false, 0, "admin")
 	if active, reason := manualReason(e2, "b.example"); !active || reason != "manual" {
 		t.Fatalf("attack off removed a hand re-arm: active=%v reason=%q", active, reason)
@@ -76,7 +76,7 @@ func TestForceVhostAttack_LeavesAnOperatorsChallenge(t *testing.T) {
 // A www. host covered by its apex's manual challenge is not armed again.
 func TestForceVhostAttack_ApexArmCoversWWW(t *testing.T) {
 	e := newForceAttackEngine(t, "")
-	e.ManualChallengeVhostAs("shop.example", time.Hour, "manual", "", "admin")
+	e.ManualChallengeVhostAs("shop.example", time.Hour, "manual", "admin")
 	if armed, _ := e.ForceVhostAttackAs("www.shop.example", true, time.Hour, "admin"); armed {
 		t.Error("www. under an apex arm was armed again")
 	}
@@ -108,7 +108,7 @@ func TestForceVhostAttack_SurvivesAReload(t *testing.T) {
 	}
 	// `attack off` on the restored engine still removes the challenge its
 	// `attack on` armed (here re-armed, as restoreManualChallenges would).
-	e2.ManualChallengeVhostAs("shop.example", time.Until(ent.ArmExpiresAt), attackArmReason, "", "admin")
+	e2.ManualChallengeVhostAs("shop.example", time.Until(ent.ArmExpiresAt), attackArmReason, "admin")
 	e2.ForceVhostAttackAs("shop.example", false, 0, "admin")
 	if active, _ := manualReason(e2, "shop.example"); active {
 		t.Error("attack off after a reload left the arm")
@@ -151,7 +151,7 @@ func TestDeescalateDropsThePersistedOverrideAndItsArm(t *testing.T) {
 // nor removed by `attack off`.
 func TestForceVhostAttack_OperatorsUnderAttackArmIsTheirs(t *testing.T) {
 	e := newForceAttackEngine(t, "")
-	e.ManualChallengeVhostAs("shop.example", 168*time.Hour, attackArmReason, "", "admin")
+	e.ManualChallengeVhostAs("shop.example", 168*time.Hour, attackArmReason, "admin")
 	_, before, _ := e.manualChal.active("shop.example")
 	if armed, _ := e.ForceVhostAttackAs("shop.example", true, 0, "tenant"); armed {
 		t.Fatal("attack on took over an operator's under_attack arm")
@@ -165,7 +165,7 @@ func TestForceVhostAttack_OperatorsUnderAttackArmIsTheirs(t *testing.T) {
 	}
 	// Nor with no record at all.
 	e2 := newForceAttackEngine(t, "")
-	e2.ManualChallengeVhostAs("shop.example", time.Hour, attackArmReason, "", "admin")
+	e2.ManualChallengeVhostAs("shop.example", time.Hour, attackArmReason, "admin")
 	e2.ForceVhostAttackAs("shop.example", false, 0, "admin")
 	if active, _ := manualReason(e2, "shop.example"); !active {
 		t.Fatal("attack off with no record removed an under_attack arm")
@@ -187,22 +187,30 @@ func TestForceVhostAttack_RefreshesItsOwnArm(t *testing.T) {
 	}
 }
 
-// An operator's tier pin decides the tier of the arm: a manual v2 arm
-// outranks every pin, so a v1 pin must make it a v1 arm.
-func TestForceVhostAttack_FollowsATierPin(t *testing.T) {
-	def, _ := manualDefaultRungFor("shop.example") // no pin: the node default
-	for _, tc := range []struct{ pin, want string }{{"v1", ""}, {"v2", "v2"}, {"", def}} {
-		e := newForceAttackEngine(t, "")
-		e.tierPins = sharedTierPinStore("")
-		if tc.pin != "" {
-			if _, _, _, refusal, _ := e.tierPins.applyPin("shop.example", tc.pin, time.Hour, "admin", nil, nil); refusal != "" {
-				t.Fatal(refusal)
-			}
+// (g) `attack on` arms the one challenge, with no tier logic: the arm is
+// v2 through the vhost grain (v2_via=manual), a refresh keeps it so, and the
+// API answers rung "v2" with the effective tier.
+func TestForceVhostAttack_ArmsTheOneChallenge(t *testing.T) {
+	e := newForceAttackEngine(t, "")
+	if armed, _ := e.ForceVhostAttackAs("shop.example", true, time.Hour, "admin"); !armed {
+		t.Fatal("attack on did not arm")
+	}
+	for _, h := range []string{"shop.example", "www.shop.example"} {
+		if armed, via := e.challengeV2GateTier(h); !armed || via != "manual" {
+			t.Fatalf("%s: gate %v %q, want the manual arm's v2", h, armed, via)
 		}
-		e.ForceVhostAttackAs("shop.example", true, 0, "admin")
-		if got := e.manualChal.rung("shop.example"); got != tc.want {
-			t.Errorf("pin %q: arm rung %q, want %q", tc.pin, got, tc.want)
-		}
+	}
+	if armed, _ := e.ForceVhostAttackAs("shop.example", true, 2*time.Hour, "admin"); !armed {
+		t.Fatal("the refresh did not keep its own arm")
+	}
+	if tier := e.challengeV2VhostTier("shop.example"); tier.Rung != "v2" || tier.Source != tierSourceManual {
+		t.Fatalf("after the refresh: %+v", tier)
+	}
+
+	resp := attackRequest(t, e, "host=api.example&on=1&ttl=1h", "")
+	tier, _ := resp["tier"].(map[string]interface{})
+	if resp["challenge_armed"] != true || resp["rung"] != "v2" || tier["rung"] != "v2" || tier["source"] != "manual" {
+		t.Fatalf("attack on response: %#v", resp)
 	}
 }
 
@@ -334,7 +342,7 @@ func TestForceVhostAttack_SurvivesARestart(t *testing.T) {
 func TestForceVhostAttack_SecondOnKeepsAHandReArm(t *testing.T) {
 	e := newForceAttackEngine(t, "")
 	e.ForceVhostAttackAs("shop.example", true, time.Hour, "admin")
-	e.ManualChallengeVhostAs("shop.example", 3*time.Hour, "manual", "", "admin")
+	e.ManualChallengeVhostAs("shop.example", 3*time.Hour, "manual", "admin")
 	_, before, _ := e.manualChal.active("shop.example")
 	if armed, _ := e.ForceVhostAttackAs("shop.example", true, time.Hour, "admin"); armed {
 		t.Fatal("the second attack on took over a hand re-arm")
@@ -342,26 +350,6 @@ func TestForceVhostAttack_SecondOnKeepsAHandReArm(t *testing.T) {
 	_, after, reason := e.manualChal.active("shop.example")
 	if reason != "manual" || !after.Equal(before) {
 		t.Fatalf("hand re-arm changed: reason %q, %v -> %v", reason, before, after)
-	}
-}
-
-// A refresh keeps the arm's tier: a pin set after the first `attack on` does
-// not re-tier it.
-func TestForceVhostAttack_RefreshKeepsTheArmsTier(t *testing.T) {
-	e := newForceAttackEngine(t, "")
-	e.tierPins = sharedTierPinStore("")
-	e.ForceVhostAttackAs("shop.example", true, time.Hour, "admin")
-	first := e.manualChal.rung("shop.example")
-	other := "v1"
-	if first == "" {
-		other = "v2"
-	}
-	if _, _, _, refusal, _ := e.tierPins.applyPin("shop.example", other, time.Hour, "admin", nil, nil); refusal != "" {
-		t.Fatal(refusal)
-	}
-	e.ForceVhostAttackAs("shop.example", true, 2*time.Hour, "admin")
-	if got := e.manualChal.rung("shop.example"); got != first {
-		t.Fatalf("refresh re-tiered the arm: %q -> %q", first, got)
 	}
 }
 

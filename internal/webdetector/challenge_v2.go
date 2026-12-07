@@ -19,11 +19,10 @@ package webdetector
 //                    operator-armed `challenge_v2` on SOME grain: the client's
 //                    fingerprint (FingerprintPolicyForID), a fleet-armed
 //                    country/ASN policy (GeoPolicyActionForIP), a v2-tier
-//                    vhost challenge (challengeV2HostArmedVia: a manual arm's
-//                    own tier, or an AUTOMATIC challenge whose source the
-//                    node knob CHALLENGE_V2_AUTO_VHOST arms, overridable per
-//                    host by a tier pin — challenge_v2_auto.go; TTL'd by the
-//                    challenge itself, disarmable per vhost and node-wide), or a
+//                    vhost challenge (challengeV2HostArmedVia: any manual
+//                    arm, or an AUTOMATIC challenge whose source the node
+//                    knob CHALLENGE_V2_AUTO_VHOST arms — challenge_v2_auto.go;
+//                    TTL'd by the challenge itself, disarmable node-wide), or a
 //                    rung mark a v2-tier source wrote when it challenged the
 //                    client (challengeV2MarkCovers): per (ip,host) for a
 //                    traffic rule with action challenge_v2 at decision time
@@ -449,11 +448,6 @@ type challengeV2State struct {
 	// (challengeV2PathsArms): CHALLENGE_V2_PATHS, default on. Off, a
 	// malpath challenge writes no mark and is solved at v1 as before.
 	pathsMark bool
-	// manualV2 is the tier a NEW manual vhost arm gets when the caller names
-	// none (challengeV2ManualDefaultRung): CHALLENGE_V2_MANUAL, default on
-	// since 2026-11-14. Off, a tier-less manual arm is v1 as before. An
-	// explicit rung always wins, and a re-arm without one keeps the arm's.
-	manualV2 bool
 	// unsolicited arms a WEB solve that no challenge covered at verify
 	// (src=-, the unsolicited grain): CHALLENGE_V2_UNSOLICITED, default on.
 	// Off, such a solve earns clearance unscored as before.
@@ -462,9 +456,9 @@ type challengeV2State struct {
 	// CHALLENGE_V2_ALL, default on. "v2 everywhere" (2026-11-25).
 	all bool
 	// hostTier answers "is this host's vhost tier v2" plus what put it there
-	// (manual / pin / auto:<source>, rendered as v2_via=), from ONE
+	// (manual / auto:<source>, rendered as v2_via=), from ONE
 	// resolution — NewEngine wires challengeV2GateTier (challenge_v2_auto.go:
-	// a manual v2 arm, else the automatic side). nil = no vhost arms (tests /
+	// a manual arm, else the automatic side). nil = no vhost arms (tests /
 	// pre-wire), fail-open like the geo resolver.
 	hostTier func(host string) (armed bool, via string)
 	// goodBot names the FCrDNS-verified good bot behind a solving IP ("" =
@@ -482,7 +476,7 @@ type challengeV2State struct {
 	lockdown func(host string) bool
 }
 
-var challengeV2 = challengeV2State{enabled: true, failScore: defaultV2FailScore, hwTells: true, inputRescue: true, pathsMark: true, manualV2: true, unsolicited: true, all: true}
+var challengeV2 = challengeV2State{enabled: true, failScore: defaultV2FailScore, hwTells: true, inputRescue: true, pathsMark: true, unsolicited: true, all: true}
 
 // ConfigureChallengeV2HWTells applies [webdetector] CHALLENGE_V2_HW_TELLS
 // (every reload; see challengeV2State.hwTells).
@@ -508,14 +502,6 @@ func ConfigureChallengeV2Paths(on bool) {
 	challengeV2.mu.Unlock()
 }
 
-// ConfigureChallengeV2Manual applies [webdetector] CHALLENGE_V2_MANUAL (every
-// reload; see challengeV2State.manualV2).
-func ConfigureChallengeV2Manual(on bool) {
-	challengeV2.mu.Lock()
-	challengeV2.manualV2 = on
-	challengeV2.mu.Unlock()
-}
-
 // ConfigureChallengeV2Unsolicited applies [webdetector]
 // CHALLENGE_V2_UNSOLICITED (every reload; see challengeV2State.unsolicited).
 func ConfigureChallengeV2Unsolicited(on bool) {
@@ -534,8 +520,9 @@ func ConfigureChallengeV2All(on bool) {
 
 // challengeV2AllArms reports whether the all grain arms a solve no other
 // grain covers: every scope, every challenge the solve answers (a per-IP
-// detector rule, a plain traffic-rule or WAF challenge, a v1 vhost arm or
-// pin, the panel ports' human-entry challenge). It is checked LAST, so a
+// detector rule, a plain traffic-rule or WAF challenge, an automatic vhost
+// challenge whose source CHALLENGE_V2_AUTO_VHOST leaves out, the panel ports'
+// human-entry challenge). It is checked LAST, so a
 // named grain keeps its name on the line.
 //
 // Why (2026-11-25 fleet read, 8 edge nodes, 19-25 Nov): ~315 000 rejects
@@ -576,25 +563,6 @@ func challengeV2UnsolicitedArms(scope string, s ChallengeSolve) bool {
 	challengeV2.mu.RLock()
 	defer challengeV2.mu.RUnlock()
 	return challengeV2.enabled && challengeV2.unsolicited
-}
-
-// challengeV2ManualDefaultRung is the stored tier ("v2", or "" for v1) of a
-// NEW manual vhost arm whose caller named no tier — the CLI without --rung,
-// the cfm-admin and cPanel pickers on "default", the live view, the bots
-// page. v2 while CHALLENGE_V2_MANUAL and the rung (CHALLENGE_V2_PASSIVE) are
-// on: with the rung off a v2 arm would claim a gate that does not run.
-//
-// Why v2 (2026-11-14 fleet read, 11 729 rejects over 13 nodes): the 76 rejects
-// under a manual v2 arm were all one farm fingerprint (95070673, hc=640), and
-// no reject came from a likely human — the automatic vhost challenges have
-// armed v2 on every source since 2026-10-22, at the same false-reject cost.
-func challengeV2ManualDefaultRung() string {
-	challengeV2.mu.RLock()
-	defer challengeV2.mu.RUnlock()
-	if challengeV2.enabled && challengeV2.manualV2 {
-		return "v2"
-	}
-	return ""
 }
 
 // challengeV2PathsReason is the bridge reason the CHALLENGE_PATHS challenge
@@ -663,7 +631,7 @@ func challengeV2PathsArms(reason string) bool {
 //
 // A per-IP mark (WAF or malpath) arms EVERY web-scope solve from the IP for
 // its lifetime — also
-// one that answers a challenge the WAF did not impose (a v1 vhost or rule
+// one that answers a challenge the WAF did not impose (an unarmed vhost or rule
 // challenge, the fingerprint floor), or comes after the IP's decision was
 // released or expired. So `v2=mark` beside `src=vhost:…` is expected, not a
 // bug. Humans pay nothing for it (D5b).
@@ -880,8 +848,8 @@ const (
 )
 
 // challengeV2HostArmedVia answers "is this host's vhost challenge at the v2
-// tier" for the verify gate — a manual v2 arm, or an automatic challenge the
-// CHALLENGE_V2_AUTO_VHOST node default (or a tier pin) puts at v2 — and what
+// tier" for the verify gate — a manual arm, or an automatic challenge the
+// CHALLENGE_V2_AUTO_VHOST node default puts at v2 — and what
 // put it there (v2_via), from ONE resolution; NewEngine wires it to
 // challengeV2VhostTier (challenge_v2_auto.go). false when unwired or host is
 // empty (fail-open — D5a: teeth only under an arm, operator-set or the
@@ -901,7 +869,7 @@ func challengeV2HostArmedVia(host string) (bool, string) {
 const (
 	v2GrainFP    = "fp"    // an armed challenge_v2 fingerprint policy
 	v2GrainGeo   = "geo"   // a fleet-armed country/ASN policy covering the IP
-	v2GrainVhost = "vhost" // a v2-tier vhost challenge on the host (manual arm, or automatic via CHALLENGE_V2_AUTO_VHOST / a tier pin)
+	v2GrainVhost = "vhost" // a v2-tier vhost challenge on the host (a manual arm, or automatic via CHALLENGE_V2_AUTO_VHOST)
 	v2GrainMark  = "mark"  // a rung mark: per (ip,host) from a traffic rule, per IP from a WAF rule (web scope)
 	// v2GrainUnsolicited: a web solve no challenge covered at verify (src=-):
 	// a failing one gets no cookie and is sent on to next, never refused
@@ -930,10 +898,10 @@ const (
 // the fingerprint and mark grains are map reads, and challengeV2Marked takes
 // only an RLock and never deletes — reading a mark neither consumes nor
 // rewrites it, so the eager read cannot starve the gate below. The vhost
-// grain (challengeV2VhostTier) takes the manual store's mutex (as it always
-// did), one bridge RLock (the same vhost-entry read the src= snapshot does,
-// plus the tick's automatic-source notes — Under-Attack is one of them) and
-// one pin-store RLock. The geo grain costs nothing at all until
+// grain (challengeV2GateTier) takes the manual store's mutex (as it always
+// did) and, when no manual arm covers the host, one bridge RLock (the same
+// vhost-entry read the src= snapshot does, plus the tick's automatic-source
+// notes — Under-Attack is one of them). The geo grain costs nothing at all until
 // a country/ASN policy exists (GeoPolicyActionForIP returns immediately on an
 // empty policy set); once one does, it is one live mmdb read per solve
 // (microseconds, no DNS).

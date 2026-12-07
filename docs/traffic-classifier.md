@@ -1163,7 +1163,9 @@ would_v2 solves in one morning: 1 072 with `src=-`, 140 under
 grain covers is armed by the `all` grain, checked last (a named grain keeps
 its name on the line), in every scope: the per-IP detector challenges
 (`CHALLENGE_SUBNET`, `UNIQHOSTS_IP`, `NO_UA`, …), a plain traffic-rule or WAF
-`challenge`, a vhost noted or pinned at v1, the panel ports' own challenge.
+`challenge`, an automatic vhost challenge `CHALLENGE_V2_AUTO_VHOST` leaves
+out (until 2026-12-07 also a vhost arm or pin at v1), the panel ports' own
+challenge.
 It is rejected like any other (403 `X-CFM-V2: reject`, retry-able), the input
 rescue and the good-bot waiver apply, and `would_v2` shadow lines stop (no
 solve is unarmed). Knob `CHALLENGE_V2_ALL` (`0` = arm-only, as before). The
@@ -1246,6 +1248,10 @@ early.
 
 #### Manual arms default to v2 (2026-11-14)
 
+*Superseded on 2026-12-07: every manual arm is v2 and there is no v1 tier
+("One resolver" below); `CHALLENGE_V2_MANUAL`, `--rung`, the Tier picker,
+`rung_default` and `manual_default_rung` are gone. Kept for the measurement.*
+
 A NEW manual vhost challenge whose caller names no tier is armed at v2:
 `cfm webtop challenge add <vhost>` without `--rung`, the cfm-admin Tier
 picker and the customer panic button on "Default", the live view, the bots
@@ -1301,10 +1307,11 @@ machine who does not move a pointer (keyboard, touch). For them the false
 reject is deterministic per device (a retry fails the same way), so
 what bounds it is the automatic challenge's LIFETIME — while the scorer keeps
 the vhost suspicious (plus holddown) or Under-Attack holds. That is not a
-fixed TTL: a vhost suspicious for days is at v2 for days, and the v1 pin is
-the per-vhost way out. The config list (permanent by nature) was therefore
+fixed TTL: a vhost suspicious for days is at v2 for days; the per-vhost way
+out was the v1 pin until 2026-12-07, and is now not to challenge the vhost (a
+Challenge exclude). The config list (permanent by nature) was therefore
 opt-in; since 2026-10-22 it is in the default too, so on a listed host only
-the pin or the node knob bounds a false reject. The fingerprint/geo policies
+the node knob (or taking the host off the list) bounds a false reject. The fingerprint/geo policies
 stay explicit operator arms.
 
 *vhost_config joins the default (2026-10-22, E4 closed).* The shipped
@@ -1336,15 +1343,21 @@ seven hours on orion and titan.
 at", for the verify gate AND every surface (vhost list/status, controls
 rows, CLI):
 
-1. a manual arm at v2 → v2;
-2. no automatic source covering the host → the manual arm's v1, or no tier;
-3. a **tier pin** on the host (or its apex, for `www.`) → the pinned tier;
-4. the knob: v2 iff the covering source is armed.
+1. a manual arm covering the host (its own, or its apex's for `www.`) → v2;
+2. else the automatic source covering the host: v2 iff the knob arms it;
+3. else no vhost tier.
 
-A manual arm at v1 never DOWNGRADES what 3/4 give: a tier-less "Challenge"
-click or a tenant's panic-button arm must not switch off an auto-v2,
-Under-Attack or operator-pinned-v2 vhost (a review finding: it was a scoped
-bypass of an operator's v2 pin). The way down is a v1 pin.
+Every manual arm is v2 since 2026-12-07 (operator decision: "v1, v2 or no
+version: the same challenge, the one we develop, called v2"). The v1 rung of
+a manual arm, the per-host tier pins and the endpoints, CLI and buttons that
+set them were removed; the fleet read before it found no pin file on any of
+the 8 nodes, every manual arm at v2 and no solve without a v2 grain. With
+`CHALLENGE_V2_ALL` on (the default) only labels changed; with it off, a
+manual arm is held to v2 where a v1 arm used to be shadow-only. The lever
+that went is per-vhost leniency: the way out is a Challenge exclude or
+`attack off`, node-wide `CHALLENGE_V2_FALLBACK` or `CHALLENGE_V2_ALL = 0`.
+A wildcard manual arm reports no tier (the gate resolves exact hosts and
+`www.`).
 
 The automatic source needs a live bridge vhost entry — the SAME entry and
 matcher `src=vhost:<reason>` reads (`vhostEntryLocked`). The entry's single
@@ -1369,7 +1382,7 @@ inherits only while the apex itself has a live challenge. A host suppressed
 from automatic challenges (host bypass, a Challenge exclude, the ignore
 list) has no automatic tier at all — own or inherited — asked at READ time
 (`hostAutoSuppressed`), so it holds however quiet the host is; a manual arm
-on it keeps its own tier. Notes die with
+on it stays v2. Notes die with
 their entry, so the under_attack source alone arms nothing on a host nothing
 challenges (since 2026-11-17 an operator's `attack on` also arms a manual
 challenge there, `under_attack_overrides.go`, and the note applies on top of
@@ -1381,31 +1394,19 @@ carries `tier=` so the log says whether entering the state armed v2.
 **What armed it — `v2_via=`.** `src=` can't say (it reads the entry's
 sticky reason), so every `v2=vhost` solve and reject line — and the
 `challenge_solved` / `challenge_v2_reject` rows (`payload.v2_via`) — carries
-`v2_via=manual|pin|auto:<source>` (right after `v2=` on the solve line,
+`v2_via=manual|auto:<source>` (right after `v2=` on the solve line,
 after `src=` on the reject line). The FP-hunting query
 for the auto arm is `detection_history type=challenge_v2_reject` filtered on
 `v2_via` starting `auto:`. The grain stays `v2=vhost`, so the
-good-bot waiver applies exactly as for a manual v2 arm, and `src=` says
-which vhost source covered the solve.
+good-bot waiver applies exactly as for a manual arm, and `src=` says
+which vhost source covered the solve. Rows written before 2026-12-07 can
+also carry `v2_via=pin` (an operator tier pin, since removed).
 
-**Tier pins** (`POST /api/v1/challenge/vhost/tier`, `cfm webtop challenge
-tier <vhost> v1|v2|auto`, the cfm-admin "→ v1 (pin)" / "↺ auto" buttons):
-`v1` is the emergency drop-back, `v2` arms a source the knob leaves at v1,
-`auto` hands the tier back to the knob. A pin never creates or extends a
-challenge and does nothing while no automatic challenge covers the host.
-Persisted (`webdetector_challenge_tier_pins.json`), because every config
-reload restarts the daemon and a lost v1 pin would silently re-arm the host;
-and one store per state file is shared across Engine rebuilds, so a pin
-written in a reload's window lands where the new Engine's gate reads. In the
-same window the gate answers through the previous Engine until the new one's
-first tick has noted its sources (its bridge starts empty), so a config
-reload never drops an auto-v2 host to v1. A host whose automatic challenge
-the store never records (`uniqpaths_short`) still reads `auto_active` on the
-status read, so its pin control is there when it is needed.
-Scoped tokens may pin their own vhosts, TTL-capped at 24h, and may not
-replace, clear or shadow a pin the operator set (the status read carries
-`rung_pin_locked` so their page hides controls that would 403). Audited as
-`challenge_vhost_tier_pin` (`from`/`rung`/`actor`, a no-op writes nothing).
+**Reload window.** The gate answers through the previous Engine until the
+new one's first tick has noted its sources (its bridge starts empty), so a
+config reload never drops an auto-v2 host off the vhost grain. A host whose
+automatic challenge the store never records (`uniqpaths_short`) still reads
+`auto_active` on the status read.
 
 **Under-Attack's first consequence.** I1 stays detect-only for its action
 ladder; the v2 tier is the one thing UNDER_ATTACK now changes. Caveat from
@@ -1490,7 +1491,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
   `ua_impossible=`): add `hs=<humanity_score>`, `tells=<fired,comma,list>`,
   `fp=<tlsfp>` — the raw grep surface for "which solve, and why" — plus
   `v2=<grain>` naming the arm that covered the solve (`fp` / `geo` / `vhost` /
-  `mark`), absent when unarmed, and for `v2=vhost` also `v2_via=manual|pin|auto:<source>`
+  `mark`), absent when unarmed, and for `v2=vhost` also `v2_via=manual|auto:<source>`
   (what put the vhost at v2 — "Auto-v2" above). The grain is what separates "the tier is live
   and this solve passed it" from "the tier never fired": without it a clean
   armed solve reads exactly like a plain v1 one. `grep 'v2='` is the burn-in

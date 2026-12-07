@@ -135,3 +135,81 @@ func TestCLIHelpWordsMakeNoAPICall(t *testing.T) {
 		}
 	})
 }
+
+// (e) `cfm webtop challenge tier …` was removed with the tier pins
+// (2026-12-07): every form returns the retired error and makes no API call;
+// a help word prints it and returns nil (the {"challenge","tier"} rows above).
+func TestChallengeTierRetired(t *testing.T) {
+	var calls atomic.Int64
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer ts.Close()
+	muteStdout(t, func() {
+		for _, args := range [][]string{
+			{"challenge", "tier"},
+			{"challenge", "tier", "list"},
+			{"challenge", "tier", "example.com", "v1"},
+			{"challenge", "tier", "example.com", "auto", "--ttl", "1h"},
+		} {
+			err := RunWebTop(ts.URL, args)
+			if err == nil || err.Error() != challengeTierRetired {
+				t.Errorf("%v: err=%v, want the retired error", args, err)
+			}
+		}
+		if err := RunWebTop(ts.URL, []string{"challenge", "tier", "--help"}); err != nil {
+			t.Errorf("tier --help: %v", err)
+		}
+	})
+	if n := calls.Load(); n != 0 {
+		t.Fatalf("challenge tier made %d API call(s)", n)
+	}
+}
+
+// (e) `challenge add --rung X` from an older script is consumed, not taken
+// for an unknown argument: the value goes to the daemon (which refuses a
+// typo and answers a v1 with rung_note) and the note is printed.
+func TestChallengeAddConsumesRung(t *testing.T) {
+	var got []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.URL.Query().Get("rung"))
+		_, _ = w.Write([]byte(`{"host":"example.com","status":"active","ttl":"30m0s","reason":"manual","rung":"v2","rung_note":"` + rungRetiredNote + `"}`))
+	}))
+	defer ts.Close()
+	out := captureCLIStdout(t, func() {
+		for _, args := range [][]string{
+			{"challenge", "add", "example.com", "--rung", "v1"},
+			{"challenge", "add", "example.com", "--rung=v1", "--ttl", "1h"},
+		} {
+			if err := RunWebTop(ts.URL, args); err != nil {
+				t.Errorf("%v: %v", args, err)
+			}
+		}
+	})
+	if len(got) != 2 || got[0] != "v1" || got[1] != "v1" {
+		t.Fatalf("rung sent: %q", got)
+	}
+	if strings.Count(out, "note: "+rungRetiredNote) != 2 || strings.Contains(out, "rung=") {
+		t.Fatalf("output: %q", out)
+	}
+}
+
+// captureCLIStdout runs fn and returns what it wrote to os.Stdout.
+func captureCLIStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	old := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf strings.Builder
+	done := make(chan struct{})
+	go func() { _, _ = io.Copy(&buf, r); close(done) }()
+	os.Stdout = w
+	fn()
+	os.Stdout = old
+	w.Close()
+	<-done
+	return buf.String()
+}

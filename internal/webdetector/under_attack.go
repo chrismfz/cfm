@@ -522,7 +522,7 @@ func (e *Engine) emitUnderAttack(now time.Time, host string, on bool, row Suspic
 			e.nginxBridge.DropVhostAutoSource(host, autoV2UnderAttack)
 		}
 	}
-	logging.LogfCHALLENGES("[challenge][vhost] under_attack=%v host=%s mode=%s dryrun=%v tier=%s %s", on, host, mode, e.cfg.UnderAttackDryRun, rungOrV1(e.challengeV2VhostTier(host).Rung), evidence)
+	logging.LogfCHALLENGES("[challenge][vhost] under_attack=%v host=%s mode=%s dryrun=%v tier=%s %s", on, host, mode, e.cfg.UnderAttackDryRun, rungOrDash(e.challengeV2VhostTier(host).Rung), evidence)
 
 	e.appendHistory(HistoryEvent{
 		TsUnix: now.Unix(),

@@ -151,7 +151,8 @@ D3/D4 are the process fix.
   covers a shipped node default — `CHALLENGE_V2_AUTO_VHOST` arms v2 on the
   AUTOMATIC vhost challenges (`suspicious_vhost`, `uniqpaths_short`,
   `under_attack`). It meets (a)'s other terms: TTL'd by the automatic
-  challenge itself, disarmable per vhost (tier pin `v1`) and node-wide
+  challenge itself, disarmable per vhost (tier pin `v1`; removed 2026-12-07,
+  a Challenge exclude since) and node-wide
   (`off`), and it shipped only after its would-reject population was
   measured (36% of convicted-farm solves, ~0.06% of likely humans;
   `docs/traffic-classifier.md` "Auto-v2"). Long-lived arms (manual,
@@ -397,7 +398,9 @@ already opened.
           challenge-tier by construction, so slice D's self-arm largely
           exists already via the existing vhost scope checks), CLI
           `cfm webtop challenge add <host> --rung v2`; `rung` in the
-          status API. Design note: the generic per-(ip,host) rung-mark
+          status API. (*2026-12-07:* the v1 tier went: every manual arm is
+          v2, and the Tier picker and `--rung` are gone; `rung` on
+          `vhost/add` is accepted and changes nothing.) Design note: the generic per-(ip,host) rung-mark
           store originally sketched here was NOT needed for the vhost
           grain and is deferred to slices B/C, where a transient
           per-request source (rules / WAF hits) genuinely requires it.
@@ -539,7 +542,8 @@ already opened.
           (own vhost, audited per re-arm);
           the scoped Tier picker on the
           WebDetector overview page pre-existed via slice A under the
-          same server-side scope checks.
+          same server-side scope checks (removed 2026-12-07 with the v1
+          tier).
         - [x] **E — the malpath challenge at v2 — 2026-10-22.** A third
           mark writer: the per-IP `CHALLENGE_PATHS` challenge (one hit on
           `webdetector_malpaths.txt`: `/.env`, `/.git/config`, wp-config
@@ -710,7 +714,8 @@ already opened.
         convicted-farm solves fail, ~0.06% of likely humans). A per-vhost
         tier pin (`v1`/`v2`/`auto` — API, CLI, cfm-admin) overrides the knob;
         a manual v2 arm stays v2 and a manual v1 arm never downgrades an
-        automatic v2 (a scoped-bypass review finding); one resolver
+        automatic v2 (a scoped-bypass review finding; *2026-12-07:* the pins
+        and the manual v1 arm were removed, every manual arm is v2); one resolver
         (`challengeV2VhostTier`) serves the gate and every surface. NEXT on
         this line: a Rung-2 "confirm you're human" fallback for a Rung-1
         reject under the vhost/geo grains only — it turns the deterministic
@@ -961,7 +966,7 @@ already opened.
    single switch stops the rejects while keeping the telemetry:
    `CHALLENGE_V2_PASSIVE = 0` drops `hs` / `sig`, and a sky-high
    `CHALLENGE_V2_FAIL_SCORE` drops the would-fail visibility (per-arm levers
-   exist: `CHALLENGE_V2_AUTO_VHOST = off`, v1 pins, a WAF rule back at
+   exist: `CHALLENGE_V2_AUTO_VHOST = off`, v1 pins (removed 2026-12-07), a WAF rule back at
    `challenge`, `FP_POLICY = 0`). ENFORCE would turn rejects into `would_v2`
    and keep both.
 6. **A faster in-page PoW solver.** One `await crypto.subtle.digest` per
@@ -1127,12 +1132,15 @@ entry 2026-11-29):
   automatic entry (S5) and the confirm fallback. The cost, accepted: no-input
   was 85 % of the Greek visitors on the sizing week, so under `attack on`
   most of them click once.
-- **ChallengeV2 everywhere; v1 to be retired.** `CHALLENGE_V2_ALL` has been
-  on since 2026-11-25. Removing v1 (the manual v1 arm, the v1 vhost tier
-  and their code paths) is its own later PR. **Decided 2026-12-07**
-  (operator): remove it, the per-vhost v1 rollback included; one
-  challenge, called v2. The grain machinery stays (PR C dropped: the
-  grains scope the exemptions). Fleet evidence: progress journal, "Open items".
+- **ChallengeV2 everywhere; v1 retired — DONE 2026-12-07.** `CHALLENGE_V2_ALL`
+  has been on since 2026-11-25. On 2026-12-07 (operator: "v1, v2 or no
+  version: the same challenge, the one we develop, called v2") the manual v1
+  arm, the v1 vhost tier, the per-host tier pins (`vhost/rung`, `vhost/tier`,
+  `cfm webtop challenge tier`, the cfm-admin tier controls) and
+  `CHALLENGE_V2_MANUAL` were removed: every manual arm is v2. The grain
+  machinery stays (PR C dropped: the grains scope the exemptions). Fleet
+  evidence: progress journal, "Open items". With `CHALLENGE_V2_ALL` on
+  nothing enforced changed. `docs/traffic-classifier.md` "One resolver".
 - **`CHALLENGE_V2_CONFIRM=auto`, armed from S3, after the 2026-12-01 read.**
   **Dropped 2026-12-07** (operator): the would_ask ask (#1886) covers it
   (52 924 of 54 679 confirms in 8 days). The S3 entry below was never

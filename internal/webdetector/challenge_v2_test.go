@@ -185,6 +185,8 @@ func TestChallengeV2ArmGrain(t *testing.T) {
 	resetFPPolicies(t)
 	resetChallengeV2Marks(t)
 	id := fpTestID(t)
+	SetChallengeV2HostTier(nil) // no engine's vhost arms (a test's NewEngine wires one)
+	t.Cleanup(func() { SetChallengeV2HostTier(nil) })
 
 	// Nothing armed anywhere.
 	if got := challengeV2ArmGrain(id, "203.0.113.5", "shop.gr"); got != "" {

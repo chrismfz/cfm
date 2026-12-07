@@ -785,7 +785,9 @@ Knobs `[webdetector] FP_POLICY` (`0` kills all kinds) / `FP_POLICY_ALLOW_FPS`.
   `waf_security`. An OLDER edge maps an unknown WAF mode to `disabled` —
   upgrade before setting the tier (`docs/waf.md`).
 - **Arm grains** (the list also lives in `challenge_v2.go`'s header):
-  fingerprint policy, geo policy, a per-vhost v2 tier, `unsolicited` (a web
+  fingerprint policy, geo policy, a vhost challenge (`vhost`: every manual
+  arm, and an automatic one whose source `CHALLENGE_V2_AUTO_VHOST` arms;
+  there is no v1 tier and no per-vhost tier pin since 2026-12-07), `unsolicited` (a web
   solve no challenge covered: withheld, never refused), `all` (checked last:
   any other solve, every scope, `CHALLENGE_V2_ALL`, default on since
   2026-11-25 — "v2 everywhere"), and rung marks from
@@ -808,9 +810,11 @@ Knobs `[webdetector] FP_POLICY` (`0` kills all kinds) / `FP_POLICY_ALLOW_FPS`.
   (2026-11-25) rejects a failing solve at every challenge anyway, but only
   one that was challenged, and the input rescue still clears.
 - **ONE resolver for "is this vhost v2": `challengeV2VhostTier`**, serving
-  the gate and every surface — never read the manual rung alone. A manual v1
-  arm never downgrades an automatic v2 (that was a scoped bypass of an
-  operator's v2 pin).
+  the gate and every surface (`v2_via=manual|auto:<source>`). Every manual
+  arm is v2 (an arm is an arm); a `rung` an older caller sends to
+  `vhost/add` changes nothing (`v1` is answered with a `rung_note`). The way
+  out for one vhost is not to challenge it (a Challenge exclude, `attack
+  off`), node-wide `CHALLENGE_V2_FALLBACK` / `CHALLENGE_V2_ALL = 0`.
 - The malpath challenge also revokes the IP's clearance (the edge must not
   honour, nor the challenge page wave through, a revoked cookie), and its
   failed visits hold, then ban — malpath-marked IPs only: other grains'

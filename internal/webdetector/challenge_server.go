@@ -623,8 +623,7 @@ type ChallengeSolve struct {
 	// as "the tier never fired" (D5d).
 	V2Grain string
 	// V2Via, for V2Grain "vhost" only, names what put the vhost tier at v2:
-	// "manual" (a manual v2 arm), "pin" (an operator tier pin) or
-	// "auto:<source>" (CHALLENGE_V2_AUTO_VHOST — suspicious_vhost,
+	// "manual" (a manual arm) or "auto:<source>" (CHALLENGE_V2_AUTO_VHOST — suspicious_vhost,
 	// uniqpaths_short, vhost_config, under_attack). src= cannot answer this:
 	// it reads the bridge entry's single sticky reason, which a manual arm or
 	// the config list relabels. Rendered as v2_via= next to v2=.

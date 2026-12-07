@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"cfm/internal/detconf"
 	webdet "cfm/internal/webdetector"
 )
 
@@ -44,3 +45,26 @@ func TestChallengeV2AutoVhostKnob(t *testing.T) {
 }
 
 func strp(s string) *string { return &s }
+
+// (h) CHALLENGE_V2_MANUAL and CHALLENGE_TIER_PIN_STORE_PATH are retired with
+// the v1 tier (2026-12-07): present, each gets one "retired and IGNORED"
+// note per reload (the register logs them); absent, nothing is said.
+func TestRetiredChallengeTierKeys(t *testing.T) {
+	if notes := retiredChallengeTierKeys(KV{"CHALLENGE_V2_ALL": "1"}); len(notes) != 0 {
+		t.Fatalf("no retired key: %q", notes)
+	}
+	notes := retiredChallengeTierKeys(KV{"CHALLENGE_V2_MANUAL": "0 ; v1 please", "CHALLENGE_TIER_PIN_STORE_PATH": "/var/lib/cfm/pins.json"})
+	if len(notes) != 2 {
+		t.Fatalf("notes: %q", notes)
+	}
+	if !strings.HasPrefix(notes[0], "CHALLENGE_V2_MANUAL = 0 is retired and IGNORED") {
+		t.Fatalf("CHALLENGE_V2_MANUAL note: %q", notes[0])
+	}
+	if !strings.HasPrefix(notes[1], "CHALLENGE_TIER_PIN_STORE_PATH = /var/lib/cfm/pins.json is retired and IGNORED") {
+		t.Fatalf("CHALLENGE_TIER_PIN_STORE_PATH note: %q", notes[1])
+	}
+	// The key has no typed reader any more: a save never refuses its value.
+	if _, typed := detconf.KeyTypes["CHALLENGE_V2_MANUAL"]; typed {
+		t.Fatal("CHALLENGE_V2_MANUAL still has a key type")
+	}
+}

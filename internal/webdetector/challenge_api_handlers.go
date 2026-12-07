@@ -89,8 +89,6 @@ func (v *ChallengeVhostState) decorateTier(t vhostV2Tier) {
 	v.Rung = t.Rung
 	v.RungSource = t.Source
 	v.RungTrigger = t.Trigger
-	v.RungPin = t.Pin
-	v.RungAuto = t.AutoRung
 }
 
 func (e *Engine) handleChallengeVhosts(w http.ResponseWriter, r *http.Request) {
@@ -191,12 +189,8 @@ func (e *Engine) handleChallengeVhost(w http.ResponseWriter, r *http.Request) {
 		v.AnomalyTells = AnomalyTells(v.Host)
 	}
 	v.State = e.deriveVhostState(&v, now)
-	tier := e.challengeV2VhostTierForScope(v.Host)
-	v.decorateTier(tier)
+	v.decorateTier(e.challengeV2VhostTier(v.Host))
 	v.decorateLockdown(e.vhostLockdownUntil(v.Host))
-	scope := vhostScopeFromContext(r.Context())
-	v.RungPinLocked = tier.pinLockedFor(scope)
-	v.RungUnpinLocked = tier.unpinLockedFor(scope)
 	writeJSON(w, http.StatusOK, v)
 }
 

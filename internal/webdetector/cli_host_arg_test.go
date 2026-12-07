@@ -85,7 +85,6 @@ func TestWebtopHostArgGuard(t *testing.T) {
 	}
 	cmds := map[string]cmd{
 		"challenge add":            {chal("add"), false},
-		"challenge tier":           {chal("tier", "v1"), false},
 		"challenge lockdown":       {chal("lockdown", "on"), false},
 		"challenge exclude add":    {func(a []string) error { return runChallengeWebTop(ts.URL, append([]string{"exclude", "add"}, a...)) }, false},
 		"attack on":                {attack("on"), false},

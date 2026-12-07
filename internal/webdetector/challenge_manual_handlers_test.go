@@ -47,7 +47,7 @@ func TestHandleChallengeVhostStatus_WWWCoveredByApexManual(t *testing.T) {
 	e := newTestEngineForChallengeHandlers()
 
 	// Operator challenges the apex; the bridge enforces it on apex AND www.
-	e.ManualChallengeVhost("e-vafeiadis.gr", time.Hour, "manual", "")
+	e.ManualChallengeVhost("e-vafeiadis.gr", time.Hour, "manual")
 
 	get := func(host string) map[string]interface{} {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/challenge/vhost/status?host="+host, nil)
@@ -178,13 +178,13 @@ func TestHandleChallengeVhostAdd_ScopedRoleWithoutScopeFailsClosed(t *testing.T)
 	}
 }
 
-// ── Slice D: manual arm/disarm history carries rung + actor ──────────────────
-// "Who armed v2 on this vhost" used to need a timestamp join of cfm.api.log
-// against the history DB; the history event now records both. Rung is always
-// present on manual_on (explicit "v1", so a missing key means a pre-slice-D
-// event, never "plain"); actor comes from the request scope.
+// ── Slice D: manual arm/disarm history carries the actor ─────────────────────
+// "Who armed this vhost" used to need a timestamp join of cfm.api.log against
+// the history DB; the history event now records the actor, from the request
+// scope. No rung since 2026-12-07: every manual arm is v2 (an older row's
+// "rung" says what that build armed).
 
-func TestManualChallengeHistoryCarriesRungAndActor(t *testing.T) {
+func TestManualChallengeHistoryCarriesActor(t *testing.T) {
 	dir := t.TempDir()
 	hs, err := NewHistoryStore(filepath.Join(dir, "history.sqlite"), 30, time.Hour, 0)
 	if err != nil {
@@ -205,8 +205,8 @@ func TestManualChallengeHistoryCarriesRungAndActor(t *testing.T) {
 	if err != nil || len(evs) != 1 {
 		t.Fatalf("manual_on events: %v (err=%v)", evs, err)
 	}
-	if got := evs[0].Payload["rung"]; got != "v2" {
-		t.Fatalf("manual_on payload rung = %#v, want v2", got)
+	if got, has := evs[0].Payload["rung"]; has {
+		t.Fatalf("manual_on payload rung = %#v, want none (every manual arm is v2)", got)
 	}
 	if got := evs[0].Payload["actor"]; got != "scoped" {
 		t.Fatalf("manual_on payload actor = %#v, want scoped", got)
@@ -227,14 +227,14 @@ func TestManualChallengeHistoryCarriesRungAndActor(t *testing.T) {
 		t.Fatalf("manual_off payload actor = %#v, want admin", got)
 	}
 
-	// The legacy wrapper (internal callers) records rung but no actor key.
-	e.ManualChallengeVhost("internal.example.com", time.Hour, "manual", "")
+	// The legacy wrapper (internal callers) records no actor key (and no rung).
+	e.ManualChallengeVhost("internal.example.com", time.Hour, "manual")
 	evs, _ = hs.QueryEvents("internal.example.com", "", "challenge_vhost_manual_on", 5)
 	if len(evs) != 1 {
 		t.Fatalf("wrapper manual_on events: %v", evs)
 	}
-	if got := evs[0].Payload["rung"]; got != "v1" {
-		t.Fatalf("wrapper payload rung = %#v, want explicit v1", got)
+	if got, has := evs[0].Payload["rung"]; has {
+		t.Fatalf("wrapper payload rung = %#v, want none", got)
 	}
 	if _, ok := evs[0].Payload["actor"]; ok {
 		t.Fatalf("wrapper must not fabricate an actor, got %#v", evs[0].Payload["actor"])
@@ -458,7 +458,7 @@ func TestAttackOverrideRefusesWildcardAndBypassed(t *testing.T) {
 func TestAttackOverrideClippedToAShorterOperatorChallenge(t *testing.T) {
 	e := &Engine{cfg: Config{UnderAttack: true}, attack: newUnderAttackTracker(), attackOverrides: newAttackOverrideStore("")}
 	e.manualChal.init("")
-	e.ManualChallengeVhostAs("shop.example.com", 30*time.Minute, "manual", "", "admin")
+	e.ManualChallengeVhostAs("shop.example.com", 30*time.Minute, "manual", "admin")
 	resp := attackRequest(t, e, "host=shop.example.com&on=1&ttl=6h", "")
 	if resp["challenge_armed"] != false || resp["ttl_clipped"] != true || resp["challenge_expires_at"] == nil || resp["tier"] == nil {
 		t.Fatalf("response: %#v", resp)

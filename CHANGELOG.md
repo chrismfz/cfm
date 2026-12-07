@@ -47,6 +47,21 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   over a week.
 
 ### Changed
+- **Every manual vhost challenge is ChallengeV2: the v1 tier is gone.**
+  A manual arm (`cfm webtop challenge add`, the cfm-admin Challenge buttons,
+  the Emergency challenge card, the customer panic button, `attack on`) is
+  always held to the passive humanity check (`v2=vhost v2_via=manual`), and
+  the solve lines and pages read `manual` / `auto:<source>`, never `v1` or
+  `pin`. With `CHALLENGE_V2_ALL` on (the default, every node) nothing
+  enforced changes: those solves were armed by the `all` grain already. With
+  it off, a manual arm is no longer shadow-only. `POST
+  /api/v1/challenge/vhost/add` still takes `rung` from older callers and
+  arms the same challenge whatever it says (`v1` / `challenge` are answered
+  with a `rung_note`; an unknown value is still refused), and answers
+  `rung: "v2"`; a wildcard host is armed with a note (the vhost tier
+  matches exact hosts and `www.` only). `cfm webtop challenge add --rung X`
+  is still accepted. The manual challenges file keeps writing
+  `"rung":"v2"` for one release, so a rollback keeps the arms at v2.
 - **SessionReaper's stage 2 and rule 329's logged-in case now block at the edge, with no ban.**
   Two WAF hits that were only logged since 2026-12-05 are refused with a 403. Neither feeds an nft ban
   (held per rule, `RULE_10041 = 0` / `RULE_333 = 0` in `[waf_security]`; set 1 to arm).
@@ -152,6 +167,21 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   it. The fix it came with stays: a page hidden at POST time still sends no
   window size, so a minimized window never reads as a 0x0 `outer_zero`. A
   `hid` from a page loaded before the upgrade is ignored.
+- **The challenge tier controls: the v1 rung of a manual arm and the
+  per-vhost tier pins** (fleet check first, 8 nodes, 11-29 → 12-07: no pin
+  file on any node, every manual arm at v2). Gone: `POST
+  /api/v1/challenge/vhost/rung`, `GET|POST /api/v1/challenge/vhost/tier`
+  (both `404` now), `cfm webtop challenge tier` (it says what replaced it),
+  the cfm-admin Tier picker, Mode select, "→ v1 (pin)" / "Switch to …" /
+  "↺ auto" buttons, `[webdetector] CHALLENGE_V2_MANUAL` and
+  `CHALLENGE_TIER_PIN_STORE_PATH` (ignored with a log line when still set),
+  `webdetector_challenge_tier_pins.json` (no longer read; safe to delete),
+  the `rung_default`, `rung_pin`, `rung_auto`, `manual_default_rung`,
+  `rung_pin_locked` and `rung_unpin_locked` response fields, the `rung` key
+  of the `challenge_vhost_manual_on` history row and the
+  `challenge_vhost_manual_rung` / `challenge_vhost_tier_pin` rows. To keep a
+  vhost from being challenged: `cfm webtop challenge exclude add <vhost>`;
+  node-wide `CHALLENGE_V2_FALLBACK` or `CHALLENGE_V2_ALL = 0`.
 
 ## 2026.12.07
 
