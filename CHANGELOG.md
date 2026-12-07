@@ -143,7 +143,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `CHALLENGE_HTTP10_MIN = 1`, so fixing the counter would have challenged an
   address after one HTTP/1.0 request fleet-wide, and the `vhost_profile`
   `h10` reading found that population near empty. A `CHALLENGE_HTTP10_MIN`
-  line left in a live `detectors.conf` is read by nothing; `h10` stays.
+  line left in a live `detectors.conf` is read by nothing (`config_drift`
+  lists it under `extra_keys` until it is deleted); `h10` stays.
 - **The challenge page no longer sends `hid` (`sig=` `hid:1`, "the page was
   hidden when it posted").** It was a log-only reading, and the 2026-12-06
   fleet read found people sending it twice as often as the convicted farms

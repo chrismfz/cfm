@@ -44,7 +44,7 @@ import (
 //	            a browser (mozilla/, not a bot UA; no browser speaks HTTP/1.0),
 //	            all HTTP/1.0 requests (monitors, ab, old proxies), and the
 //	            addresses that sent them (at most maxH10IPsPerBucket a bucket;
-//	            an IPv6 /64 counts as one client): the population the
+//	            per address): the population the
 //	            per-IP CHALLENGE_HTTP10 rule would have reached (dropped
 //	            2026-12-07 without ever firing)
 //	origin_s    origin seconds per minute (a rate, over the window: up to one
