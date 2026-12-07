@@ -22,7 +22,8 @@ package webdetector
 //                    vhost challenge (challengeV2HostArmedVia: any manual
 //                    arm, or an AUTOMATIC challenge whose source the node
 //                    knob CHALLENGE_V2_AUTO_VHOST arms — challenge_v2_auto.go;
-//                    TTL'd by the challenge itself, disarmable node-wide), or a
+//                    TTL'd by the challenge itself; per vhost it goes with
+//                    `challenge remove` / an exclude), or a
 //                    rung mark a v2-tier source wrote when it challenged the
 //                    client (challengeV2MarkCovers): per (ip,host) for a
 //                    traffic rule with action challenge_v2 at decision time

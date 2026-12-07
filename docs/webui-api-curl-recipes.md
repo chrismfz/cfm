@@ -372,7 +372,8 @@ cfm_api "$CFM_API/api/v1/challenge/vhost/status?host=${HOST}" | jq .
 ```
 
 Here `rung` is `""` when no vhost tier applies (an automatic challenge whose
-source `CHALLENGE_V2_AUTO_VHOST` leaves out, or no challenge).
+source `CHALLENGE_V2_AUTO_VHOST` leaves out, a wildcard manual arm no armed
+automatic source covers, or no challenge).
 
 ### Arm a manual challenge
 
@@ -406,8 +407,10 @@ cfm_api -X POST -H 'Content-Type: application/json' \
 
 `tier` is the host's effective tier after the call. The tier endpoints
 `vhost/rung` and `vhost/tier` (and `cfm webtop challenge tier`) were removed on
-2026-12-07; to keep a vhost from being challenged, exclude it
-(`/api/v1/challenge/exclude/add`).
+2026-12-07. To keep a vhost from being challenged: remove a manual arm
+(`/api/v1/challenge/vhost/remove`; `attack` off for an `attack on`), and
+exclude it for an automatic challenge (`/api/v1/challenge/exclude/add`; a
+manual arm wins over an exclude).
 
 ### Lockdown: no client exemption on a vhost's challenge
 

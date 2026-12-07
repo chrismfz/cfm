@@ -1354,7 +1354,13 @@ set them were removed; the fleet read before it found no pin file on any of
 the 8 nodes, every manual arm at v2 and no solve without a v2 grain. With
 `CHALLENGE_V2_ALL` on (the default) only labels changed; with it off, a
 manual arm is held to v2 where a v1 arm used to be shadow-only. The lever
-that went is per-vhost leniency. For one vhost: `cfm webtop challenge remove <vhost>` (a manual arm; `attack off` for an `attack on`), `cfm webtop challenge exclude add <vhost>` (an automatic challenge; a manual arm wins over an exclude). Node-wide leniency: `CHALLENGE_V2_FALLBACK = all` (a Continue button instead of a reject) or `CHALLENGE_V2_PASSIVE = 0` (the rung off); `CHALLENGE_V2_ALL = 0` drops only the `all` grain and softens neither a manual arm nor an automatic source `CHALLENGE_V2_AUTO_VHOST` arms.
+that went is per-vhost leniency. For one vhost: `cfm webtop challenge remove
+<vhost>` (a manual arm; `attack off` for an `attack on`), `cfm webtop
+challenge exclude add <vhost>` (an automatic challenge; a manual arm wins
+over an exclude). Node-wide leniency: `CHALLENGE_V2_FALLBACK = all` (a
+Continue button instead of a reject) or `CHALLENGE_V2_PASSIVE = 0` (the rung
+off); `CHALLENGE_V2_ALL = 0` drops only the `all` grain and softens neither
+a manual arm nor an automatic source `CHALLENGE_V2_AUTO_VHOST` arms.
 A wildcard manual arm puts no tier of its own (the gate resolves exact
 hosts and `www.`): its row reads the armed automatic source covering the
 wildcard entry when there is one (the gate holds those hosts at v2 by it),

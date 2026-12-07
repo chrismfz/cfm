@@ -5,7 +5,8 @@ package webdetector
 // Every vhost challenge is ChallengeV2 (operator decision 2026-12-07: "v1, v2
 // or no version: the same challenge, the one we develop, called v2"). A
 // MANUAL arm is always at v2: an arm is an arm (on a concrete host: a
-// wildcard arm puts no tier of its own, challengeV2VhostTierWith). An AUTOMATIC challenge is at
+// wildcard arm puts no tier of its own, challengeV2VhostTierWith). An
+// AUTOMATIC challenge is at
 // v2 when its source is in the node knob CHALLENGE_V2_AUTO_VHOST, which
 // defaults to every source. There is no per-vhost tier any more (the v1 tier,
 // the manual arm's v1 rung and the per-host tier pins were removed on

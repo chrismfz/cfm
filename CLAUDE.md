@@ -786,7 +786,8 @@ Knobs `[webdetector] FP_POLICY` (`0` kills all kinds) / `FP_POLICY_ALLOW_FPS`.
   upgrade before setting the tier (`docs/waf.md`).
 - **Arm grains** (the list also lives in `challenge_v2.go`'s header):
   fingerprint policy, geo policy, a vhost challenge (`vhost`: every manual
-  arm, and an automatic one whose source `CHALLENGE_V2_AUTO_VHOST` arms;
+  arm on a concrete host, and an automatic one whose source
+  `CHALLENGE_V2_AUTO_VHOST` arms;
   there is no v1 tier and no per-vhost tier pin since 2026-12-07), `unsolicited` (a web
   solve no challenge covered: withheld, never refused), `all` (checked last:
   any other solve, every scope, `CHALLENGE_V2_ALL`, default on since
