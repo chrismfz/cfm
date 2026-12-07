@@ -164,6 +164,9 @@ struct linux_binprm {
 #ifndef S_IFSOCK
 #define S_IFSOCK 0140000
 #endif
+#ifndef S_IFDIR
+#define S_IFDIR  0040000
+#endif
 
 #ifndef AF_INET
 #define AF_INET  2

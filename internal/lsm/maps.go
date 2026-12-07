@@ -4,6 +4,7 @@ package lsm
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -211,13 +212,13 @@ var DefaultKernelKnobPaths = []string{
 //
 // The four maps:
 //   - cfm_watched_uids:        web-class user uids (from /etc/passwd +
-//                              panel manifests)
+//     panel manifests)
 //   - cfm_watched_inodes:      core sensitive keys plus monitor-only persistence keys
 //   - cfm_setuid_inodes:       setuid-binary filesystem+inode keys (walks setuidWalkRoots)
-//                              plus the operator-supplied allow_exe paths from conf for
-//                              CFML-CRED-002.
+//     plus the operator-supplied allow_exe paths from conf for
+//     CFML-CRED-002.
 //   - cfm_kernel_knob_inodes:  the small fixed set of sensitive /proc/sys and
-//                              /sys nodes CFML-FS-008 watches for writes.
+//     /sys nodes CFML-FS-008 watches for writes.
 //
 // conf may be nil; in that case the allow_exe merge is skipped and
 // only the disk-walked suid binaries seed cfm_setuid_inodes.
@@ -233,19 +234,23 @@ func PopulateMaps(l *Loader, conf *Conf) (uidsAdded, inodesAdded, setuidAdded, k
 	if err != nil {
 		return uidsAdded, 0, 0, 0, fmt.Errorf("watched uids: %w", err)
 	}
-	inodesAdded, err = populateWatchedInodes(l.WatchedInodesMap(), DefaultCoreSensitivePaths, DefaultPersistencePaths, conf.PersistencePathsFor(PolicySensitiveWrite))
-	if err != nil {
-		return uidsAdded, inodesAdded, 0, 0, fmt.Errorf("watched inodes: %w", err)
+	// A failed put or delete on one watched key must not skip the setuid
+	// and knob maps: the inode sync's error is reported at the end, after
+	// the rest is populated (the put-only code before it never failed).
+	var inodesErr error
+	inodesAdded, inodesErr = populateWatchedInodes(l.WatchedInodesMap(), DefaultCoreSensitivePaths, DefaultPersistencePaths, conf.PersistencePathsFor(PolicySensitiveWrite))
+	if inodesErr != nil {
+		inodesErr = fmt.Errorf("watched inodes: %w", inodesErr)
 	}
 	setuidAdded, err = populateSetuidInodes(l.SetuidInodesMap(), setuidWalkRoots, conf.AllowExeFor(PolicyCredEscal))
 	if err != nil {
-		return uidsAdded, inodesAdded, setuidAdded, 0, fmt.Errorf("setuid inodes: %w", err)
+		return uidsAdded, inodesAdded, setuidAdded, 0, errors.Join(inodesErr, fmt.Errorf("setuid inodes: %w", err))
 	}
 	knobsAdded, err = populateInodeSet(l.KernelKnobInodesMap(), DefaultKernelKnobPaths)
 	if err != nil {
-		return uidsAdded, inodesAdded, setuidAdded, knobsAdded, fmt.Errorf("kernel knob inodes: %w", err)
+		return uidsAdded, inodesAdded, setuidAdded, knobsAdded, errors.Join(inodesErr, fmt.Errorf("kernel knob inodes: %w", err))
 	}
-	return uidsAdded, inodesAdded, setuidAdded, knobsAdded, nil
+	return uidsAdded, inodesAdded, setuidAdded, knobsAdded, inodesErr
 }
 
 // populateInodeSet stat()s each path and inserts its (dev, ino) into m.
@@ -279,11 +284,11 @@ func populateInodeSet(m *ebpf.Map, paths []string) (int, error) {
 //   - cfg == 0:   skip the fallback entirely.
 //   - cfg >  0:   apply with min=cfg.
 //   - cfg <  0:   deprecated; treated as the shipped default (1000)
-//                 with a one-time warning logged at adoption time
-//                 (see populateWatchedUids). The historical "auto"
-//                 panel-detect heuristic was removed because it
-//                 silently skipped the uid-range sweep on panel
-//                 hosts, leaving admin accounts unwatched.
+//     with a one-time warning logged at adoption time
+//     (see populateWatchedUids). The historical "auto"
+//     panel-detect heuristic was removed because it
+//     silently skipped the uid-range sweep on panel
+//     hosts, leaving admin accounts unwatched.
 func resolveWatchedUidFallback(cfg int) (threshold uint32, apply bool) {
 	switch {
 	case cfg < 0:
@@ -301,10 +306,10 @@ func resolveWatchedUidFallback(cfg int) (threshold uint32, apply bool) {
 // struct so adding future filters (eg. exclude_shell) does not
 // churn every call site.
 type WatchedUidsOptions struct {
-	FallbackMin   int
-	ExcludeUsers  []string
-	ExcludeUIDs   []uint32
-	ExcludeGIDs   []uint32
+	FallbackMin  int
+	ExcludeUsers []string
+	ExcludeUIDs  []uint32
+	ExcludeGIDs  []uint32
 }
 
 // computeWatchedUids is the pure / testable core of populateWatchedUids.
@@ -523,35 +528,22 @@ func panelDomainOwnersToUIDs(path string, nameToUID map[string]uint32) []uint32 
 	return uids
 }
 
-// populateWatchedInodes stat()s each configured path, looks up the compound
-// filesystem+inode key, and writes it to the BPF map. The value records whether
-// a match may be enforced (stable core path) or must remain monitor-only
-// (persistence/default operator additions). Paths that don't exist are silently
-// skipped — panel-specific directories are absent on most hosts, and that's fine.
+// populateWatchedInodes makes the map hold exactly the keys the configured
+// paths resolve to now (syncWatchedInodes): it puts each one, with a value
+// recording whether a match may be enforced (stable core path) or must stay
+// monitor-only (persistence / operator additions), and deletes any key left
+// from an earlier population (a pinned map adopted across a restart keeps
+// the keys of files replaced since). Missing paths are skipped — panel
+// directories are absent on most hosts. Returns the number of keys the map
+// holds for the paths. The daemon then re-runs the same sync on a ticker
+// (watched_inodes_sync.go).
 func populateWatchedInodes(m *ebpf.Map, corePaths, persistencePaths, extraPersistencePaths []string) (int, error) {
 	if m == nil {
 		return 0, fmt.Errorf("nil map")
 	}
-	count := 0
-	count += putWatchedInodePaths(m, corePaths, fs005WatchEnforceable)
-	count += putWatchedInodePaths(m, persistencePaths, fs005WatchMonitorOnly)
-	count += putWatchedInodePaths(m, extraPersistencePaths, fs005WatchMonitorOnly)
-	return count, nil
-}
-
-func putWatchedInodePaths(m *ebpf.Map, paths []string, value uint8) int {
-	count := 0
-	for _, p := range paths {
-		key, ok := statInodeKey(p)
-		if !ok {
-			continue
-		}
-		if err := m.Put(key, value); err != nil {
-			continue
-		}
-		count++
-	}
-	return count
+	want := desiredWatchedInodes(statInodeKey, corePaths, persistencePaths, extraPersistencePaths)
+	_, _, err := syncWatchedInodes(ebpfInodeKeyStore{m: m}, want)
+	return len(want), err
 }
 
 // statInodeKey returns the kernel-visible filesystem identity and inode

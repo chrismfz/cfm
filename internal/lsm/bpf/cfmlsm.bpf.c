@@ -2140,6 +2140,20 @@ static __always_inline int cfm_fs007_check_setattr(struct dentry *dentry,
     if (!flags)
         return 0;
 
+    /* A directory is never a privilege primitive. S_ISGID on a
+     * directory only makes new entries inherit its group (what
+     * WordPress's uploads/YYYY/MM, LiteSpeed's lscache/0-f and TYPO3's
+     * cache dirs get when their parent carries it), and the kernel
+     * ignores S_ISUID on a directory. The fleet read of 2026-11/12 had
+     * every FS-007 event on a directory. A dentry with no inode (never
+     * for a setattr) falls through and is reported. */
+    struct inode *target_ino = BPF_CORE_READ(dentry, d_inode);
+    if (target_ino) {
+        __u16 target_mode = BPF_CORE_READ(target_ino, i_mode);
+        if ((target_mode & S_IFMT) == S_IFDIR)
+            return 0;
+    }
+
     __u32 uid = (__u32)(bpf_get_current_uid_gid() & 0xffffffffu);
     if (!cfm_uid_watched(uid))
         return 0;
