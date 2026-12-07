@@ -9,6 +9,9 @@
 # (sorting below the previous build) or stamp the binary a day off its package.
 BUILD_TIME   ?= $(shell date -u +"%Y-%m-%dT%H:%M:%S")
 BUILD_TIME   := $(BUILD_TIME)
+ifeq ($(shell echo '$(BUILD_TIME)' | grep -Ex '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z?'),)
+$(error BUILD_TIME must be YYYY-MM-DDTHH:MM:SS (UTC), got "$(BUILD_TIME)")
+endif
 BUILD_DATE   := $(shell echo "$(BUILD_TIME)" | cut -c1-10 | tr - .)
 BUILD_HMS    := $(shell echo "$(BUILD_TIME)" | cut -c12-19 | tr -d :)
 VERSION      ?= $(BUILD_DATE)
