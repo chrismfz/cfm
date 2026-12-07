@@ -1238,22 +1238,31 @@ Shadow first, as always.
     the operator-armed fingerprint policy and readings, never an automatic
     decision on its own.
 
-- [ ] **N4 — Bind the page token to the client's network, not its exact
-      address** (2026-12-07: the clearance is bound to the exact address
-      too, `issueClearanceToken` / `cfm_clearance.lua` `ip_mismatch`, so a
-      NAT pool that rotates per connection is re-challenged after a solve;
-      the design must cover both, and must answer CLAUDE.md §5's rule that
-      a clearance cookie is never keyed on `ipkey.Client`. To take up with
-      the cfm-edge session.) (/24 for IPv4, as `networkPrefix` reads it; /64 for IPv6, as
-      `ipkey.Client` does).
-  - **Why:** a corporate or public-sector NAT pool changes the address per
-    connection. On 2026-12-02 several office PCs behind AS35506 (Syzefxis)
-    took 7 `bad_token` verify rejects in 5 minutes on olicatessen.gr: each
-    is a retry for a person, and the same happens behind any large egress.
-  - **Care:** the token binds IP, UA and `cfm_chal`; a wider network
-    binding weakens a replay across addresses inside that network. Needs
-    its own design and an adversarial review; the PoW bind and the
-    confirm token stay as they are unless the design says otherwise.
+- [x] **N4 — Bind the page token to the client's network, not its exact
+      address: DECIDED 2026-12-07, not built** (operator, after the fleet
+      read in the journal, entry 2026-12-07 night "N4"). The page token and
+      the clearance stay bound to the exact address; CLAUDE.md §5's rule
+      (never key a clearance cookie on `ipkey.Client`) stands unchanged.
+  - **Why not:** the `bad_token` rejects a /24 (or /64) binding would have
+    let through are almost all bot pools that rotate per request inside one
+    /24: Baidu (AS55967 on qualityweb 75 071 of 75 349; AS4837
+    Baiduspider-render 6 069 on titan, 1 497 on earth) and cloud pools.
+    Today they stop at the cheap token check; bound to the /24 they would
+    reach the full verify. People behind a NAT pool are negligible: the
+    Syzefxis pool (AS35506) that opened the item had 10 rejects on earth,
+    2 of them inside one /24. The farms that rotate across a /16 (43.172 /
+    43.173, 161.120) would not pass a /24 binding anyway.
+  - **Open, measurement only (each its own change if a read justifies it):**
+    1. **A clearance `ip_mismatch` counter** (log only, per /24 and ASN).
+       The edge logs no clearance reason today (only the debug header), and
+       `cfm_clearance.lua` checks the address BEFORE the HMAC, so the
+       counter must count only a cookie whose HMAC verified, or a forged
+       cookie inflates it. A Lua change: the release checklist applies.
+    2. **`bad_token` sub-reason** (ip / ua / cookie). One HMAC cannot be
+       split, so the token would have to carry separate short MACs (a
+       format change). Worth it only if the `same_ip` rejects of people
+       (the likely cause: several tabs overwriting `cfm_chal`, or a UA
+       change) are numerous enough; measure that first.
 - [x] **N5 — The ref join** (`signal=ref_join`, 2026-12-02, shadow): a
       solve whose page's resources were fetched, with its signature, from
       another network (another /24 and another ASN), before or after the
