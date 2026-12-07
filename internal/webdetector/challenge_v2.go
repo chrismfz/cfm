@@ -1706,7 +1706,7 @@ func (s ChallengeSolve) WaiverMissSuffix() string {
 // reading (dev_nets=), the consistency readings (ua_ch= …),
 // the pixel readings (px= … voices_os=), the shadow readings (hs_add= …
 // would_confirm=) and res=, all from CorpusSuffix, ride at the END, then
-// ref= (challenge_ref.go), then ja4=/ja4n= (JA4Suffix: the rejected farm's
+// ref= (challenge_ref.go), then ja4=/ja4n=/ua_stack= (JA4Suffix: the rejected farm's
 // JA4 is the one worth having), so no field a parser already reads moves.
 func (s ChallengeSolve) RejectLine() string {
 	via := ""

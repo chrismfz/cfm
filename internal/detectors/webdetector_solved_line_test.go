@@ -69,3 +69,17 @@ func TestChallengeSolvedLine_JA4AfterRef(t *testing.T) {
 		t.Fatalf("no JA4 must add nothing: %q", line)
 	}
 }
+
+// ua_stack= (SHADOW) rides the hook-written solve line too, after ja4= and
+// before the legacy tail.
+func TestChallengeSolvedLine_UAStack(t *testing.T) {
+	s := webdet.ChallengeSolve{
+		IP: "203.0.113.43", Host: "shop.example.com", URI: "/", UA: "Mozilla/5.0", UAFamily: "Safari",
+		Country: "Greece", CountryISO: "GR", ASN: 6799, ASNName: "OTEnet S.A.",
+		JA4: "t13d1517h2_8daaf6152771_cb7bf5808d99",
+	}
+	const want = ` ja4=t13d1517h2_8daaf6152771_cb7bf5808d99 ua_stack=safari/not_apple - (AS6799 OTEnet S.A., Greece)`
+	if line := challengeSolvedLine(s, "", 0); !strings.HasSuffix(line, want) {
+		t.Fatalf("hook line:\n got %q\nwant suffix %q", line, want)
+	}
+}
