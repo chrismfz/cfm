@@ -289,7 +289,8 @@ the cash-in after any privesc, including kernel 0-days that bypass other
 hooks: the attacker still has to write `/etc/shadow`, `/etc/sudoers` or
 `authorized_keys` through the normal syscall path.
 
-**The keys are re-synced every 60 s** (`watched_inodes_sync.go`): the
+**The keys are re-synced every 60 s** (`watched_inodes_sync.go`; the
+same map gates FS-006, which gets the same fix): the
 daemon re-stats the paths, puts every current key and deletes every key
 no path resolves to any more. Most watched files are replaced by rename
 (cPanel rewrites `/etc/passwd`, `/etc/shadow`, `/etc/group` and

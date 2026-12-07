@@ -84,7 +84,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
     day).
   - Now: the daemon re-syncs the map every 60 s, adding the current
     inodes and removing stale ones (`watched inodes refreshed` in
-    `lsm.log` when something changed).
+    `lsm.log` when something changed). FS-006 reads the same map and
+    watches a replaced `/etc/shadow` again too.
 - **cfm-lsm FS-007 ignores directories.** An sgid bit on a directory only
   makes new files inherit its group; it grants nothing. Every FS-007 alert
   of the last weeks was one (WordPress `uploads/YYYY/MM`, LiteSpeed

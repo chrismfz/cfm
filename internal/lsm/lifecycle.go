@@ -825,14 +825,10 @@ func buildExtra(ev Event, enr eventEnrichment) map[string]string {
 func emitNotify(ev Event) {
 	KmsgDetect(ev)
 
-	logOnly := logOnlyDisposition(ev)
-	rateKey := ev.PolicyID
-	if logOnly {
-		rateKey = logOnlyRateKey(ev.PolicyID)
-	}
-	allow, summary := admitDetect(rateKey)
+	d := dispositionFor(ev)
+	allow, summary := admitDetect(d.rateKey)
 	if summary != "" {
-		emitDetectSummary(summary, logOnly)
+		emitDetectSummary(summary, d.mute)
 	}
 	if !allow {
 		return
@@ -846,11 +842,11 @@ func emitNotify(ev Event) {
 	enr := gatherEnrichment(ev.PID, ev.UID, ev.PPid, eventSinkEnrichCfg(), time.Now())
 	logReason, notifyReason, samples := composeReasons(ev, enr)
 	extra := buildExtra(ev, enr)
-	if logOnly {
-		logReason += " disposition=log_only"
-		extra["disposition"] = "log_only"
+	logReason += d.logSuffix
+	if d.extraValue != "" {
+		extra["disposition"] = d.extraValue
 	}
-	emitDetect(logReason, notifyReason, extra, samples, logOnly)
+	emitDetect(logReason, notifyReason, extra, samples, d.mute)
 }
 
 // pinnedRingbufIno returns the bpffs inode of the pinned ringbuf

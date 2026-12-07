@@ -53,3 +53,21 @@ func TestLogOnlyRateBucketIsSeparate(t *testing.T) {
 		t.Fatal("a notified OBS-004 event was suppressed by log-only traffic")
 	}
 }
+
+func TestDispositionForWiring(t *testing.T) {
+	quiet := Event{
+		PolicyID: PolicyPtraceAccess, Comm: "lsphp", Filename: "lsphp",
+		Flags: EventFlagPtraceRead | EventFlagPtraceSameUid, PPid: 7, AuxPID: 7,
+	}
+	d := dispositionFor(quiet)
+	if !d.mute || d.rateKey != logOnlyRateKey(PolicyPtraceAccess) ||
+		d.logSuffix != " disposition=log_only" || d.extraValue != "log_only" {
+		t.Fatalf("log-only disposition = %+v", d)
+	}
+	loud := quiet
+	loud.Flags |= EventFlagPtraceAttach
+	d = dispositionFor(loud)
+	if d.mute || d.rateKey != PolicyPtraceAccess || d.logSuffix != "" || d.extraValue != "" {
+		t.Fatalf("notified disposition = %+v", d)
+	}
+}

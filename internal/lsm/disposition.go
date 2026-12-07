@@ -50,3 +50,26 @@ func logOnlyDisposition(ev Event) bool {
 func logOnlyRateKey(id PolicyID) PolicyID {
 	return PolicyID(string(id) + "/log-only")
 }
+
+// detectDisposition is everything emitNotify does differently for one
+// event: which rate bucket it counts against, whether its alert (and its
+// bucket's suppression summary) is muted, and what it adds to the log line
+// and the alert's Extra. One function so the wiring is tested in one place.
+type detectDisposition struct {
+	rateKey    PolicyID
+	mute       bool
+	logSuffix  string
+	extraValue string
+}
+
+func dispositionFor(ev Event) detectDisposition {
+	if !logOnlyDisposition(ev) {
+		return detectDisposition{rateKey: ev.PolicyID}
+	}
+	return detectDisposition{
+		rateKey:    logOnlyRateKey(ev.PolicyID),
+		mute:       true,
+		logSuffix:  " disposition=log_only",
+		extraValue: "log_only",
+	}
+}
