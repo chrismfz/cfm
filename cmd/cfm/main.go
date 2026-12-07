@@ -1372,10 +1372,12 @@ func runDaemon(args []string) {
 
 	// CVE-2026-139281 guard (internal/firewall/frag6guard): IPv6 fragments
 	// behind extension headers are dropped before conntrack reassembly, in
-	// its own table (inet cfm_frag6_guard), the same for both engines. Each
+	// its own table (ip6 cfm_frag6_guard), the same for both engines. Each
 	// config load sets FRAG6_GUARD; Run installs, repairs or removes it then
-	// and re-reads it every minute over netlink.
+	// and re-reads it every minute over netlink. With no config load at all
+	// it acts on the default (on) after frag6guard.ConfigWait.
 	frag6 := frag6guard.NewManager(frag6guard.LiveOps(), logging.Logf)
+	frag6guard.SetDefault(frag6) // /api/v1/firewall/selftest frag6_guard
 	go frag6.Run(ctx, frag6guard.CheckInterval)
 
 	// cfm-lsm daemon-side adoption lifecycle. Reads /etc/cfm/lsm.conf

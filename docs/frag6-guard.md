@@ -41,7 +41,7 @@ packet only after reassembly has corrupted it.
 The guard is its own table, which the daemon installs:
 
 ```
-table inet cfm_frag6_guard {
+table ip6 cfm_frag6_guard {
 	counter frag6_drop {
 	}
 	chain pre {
@@ -77,6 +77,25 @@ after the fixed IPv6 header:
 - **Why its own table.** EnsureBase, `cfm reset` and `cfm disable` rebuild or
   empty `inet cfm`; none of them touches this table. It is also the same nft
   text for both firewall engines.
+- **Why `ip6`, not `inet`.** An `ip6` chain is registered for IPv6 only, so
+  IPv4 never passes through it.
+- **What it costs.** Every inbound IPv6 packet (not only fragments) passes the
+  one rule, whose first test is a compare of the base header's next-header
+  byte against a four-value set; ordinary traffic fails it there. This has not
+  been benchmarked on the fleet.
+
+## What it does not cover
+
+The guard runs on the IPv6 PRE_ROUTING hook, in front of `nf_defrag_ipv6`.
+Some paths reassemble on their own, by calling `nf_ct_frag6_gather` directly,
+and the guard never sees their fragments first:
+
+- bridge-family conntrack (`nf_conntrack_bridge`: `bridge` tables with `ct`
+  rules);
+- Open vSwitch with conntrack (`ct()` actions);
+- tc `act_ct`.
+
+A host that uses any of them for IPv6 needs the kernel fix.
 
 ## Lifecycle
 
@@ -95,14 +114,24 @@ after the fixed IPv6 header:
   so a write without a read cannot damage anything, and a node must not stay
   exposed because a read failed. After that, a failed read changes nothing and
   is logged (the same failure once an hour).
+- **A guard that stays wrong.** If the guard is still not current on the read
+  right after the daemon wrote it (a kernel that answers differently, or
+  something that keeps changing the table), the daemon stops rewriting it:
+  it logs `not rewriting it until that changes` (then once an hour), and
+  status surfaces show `stuck`. It writes again once the state read changes.
 - **`FRAG6_GUARD = 0`.** The table is removed on the next config load. Only an
   explicit `0` / `off` / `no` / `false` turns the guard off; a typo keeps it
   on.
+- **No config at all.** The daemon waits for its first config load before it
+  writes anything, so a `cfm.conf` that says `0` never sees the guard
+  installed first. If no config has loaded two minutes after start (a
+  `cfm.conf` that does not parse), it acts on the default (on) and logs it
+  once.
 - **When the daemon stops or the package is removed.** The table stays until
   the next reboot or until it is deleted by hand:
 
   ```bash
-  nft delete table inet cfm_frag6_guard
+  nft delete table ip6 cfm_frag6_guard
   ```
 
 - **Drop log.** When the counter rises, the daemon log says how many fragments
@@ -118,17 +147,29 @@ after the fixed IPv6 header:
 ## Checking a node
 
 ```bash
-nft list table inet cfm_frag6_guard
+cfm firewall status
 ```
 
-The table holds no sets, so this is quick even on EL8.
+The section `IPv6 fragment guard (CVE-2026-139281)` shows what cfm.conf wants
+and what the kernel holds (read over netlink), with a warning when they
+differ. The JSON form (`--json`) has it under `frag6_guard`. The daemon's own
+view (its last check, `stuck`, the last error) is in the `firewall_selftest`
+MCP tool, `/api/v1/firewall/selftest`, under `frag6_guard`.
 
 ```bash
 grep frag6guard /var/log/cfm/cfm.log
 ```
 
 `cfm firewall path` also reports `cfm_priority_drift` if the chain is not at
--450.
+-450. To see the rule itself:
+
+```bash
+nft list table ip6 cfm_frag6_guard
+```
+
+How long that takes on EL8's nft 1.0.4 has not been measured on a fleet node
+(CLAUDE.md §2 lists `list table` among the forms that load every set element
+of the table first); the status surfaces above do not use it.
 
 ## Testing
 
@@ -156,5 +197,5 @@ The test does not reproduce the bypass itself. It does the following:
 ## When to retire it
 
 Once every node runs a fixed kernel (table above), the guard protects nothing
-more. It still costs almost nothing: one rule that only fragments reach. Turn
-it off per node with `FRAG6_GUARD = 0`, or remove the code in its own change.
+more. Turn it off per node with `FRAG6_GUARD = 0`, or remove the code in its
+own change.

@@ -24,14 +24,21 @@
 // headers in front of a Fragment header: ordinary fragments (big UDP DNS
 // answers, tunnels) carry the Fragment header first and pass untouched.
 //
-// It lives in its own table, inet cfm_frag6_guard, so nothing that rebuilds
+// It lives in its own table, ip6 cfm_frag6_guard, so nothing that rebuilds
 // or empties inet cfm (EnsureBase, `cfm reset`, `cfm disable`) touches it, and
-// it is the same nft text for both firewall engines. The daemon installs it
+// it is the same nft text for both firewall engines. The ip6 family (not inet)
+// keeps IPv4 out of it entirely: the hook is registered for IPv6 only, and
+// every inbound IPv6 packet passes one rule whose first test is a byte compare. The daemon installs it
 // at start, re-checks it every minute over netlink (never the nft CLI's list
 // commands, which load every set element on EL8's nft 1.0.4), repairs it when
 // it is missing or not the current version, and removes it when cfm.conf says
 // FRAG6_GUARD = 0. A failed read is never taken for an absent table; the one
 // write without a read is the daemon's first install (Manager.Check).
+//
+// It does not cover reassembly outside the IPv6 PRE_ROUTING defrag hook:
+// bridge-family conntrack (nf_conntrack_bridge), Open vSwitch and tc act_ct
+// call nf_ct_frag6_gather themselves. A host that uses those needs the kernel
+// fix.
 package frag6guard
 
 import (
@@ -42,7 +49,9 @@ import (
 )
 
 const (
-	// Table is the guard's own inet table.
+	// Family is the guard table's nftables family.
+	Family = "ip6"
+	// Table is the guard's own table.
 	Table = "cfm_frag6_guard"
 	// Chain is its one base chain.
 	Chain = "pre"
@@ -59,7 +68,7 @@ const (
 // ruleText is the drop rule. The next-header values are HOPOPT (0),
 // IPv6-Route (43), AH (51) and IPv6-Opts (60); nft prints 0 as "ip" (the
 // /etc/protocols name), the value is the same.
-const ruleText = `meta nfproto ipv6 ip6 nexthdr { 0, 43, 51, 60 } exthdr frag exists counter name "` + Counter + `" drop comment "` + RuleComment + `"`
+const ruleText = `ip6 nexthdr { 0, 43, 51, 60 } exthdr frag exists counter name "` + Counter + `" drop comment "` + RuleComment + `"`
 
 // Script is the whole guard as ONE nft transaction that replaces any old copy
 // of the table: the add-then-delete prologue makes the delete safe on a node
@@ -67,9 +76,9 @@ const ruleText = `meta nfproto ipv6 ip6 nexthdr { 0, 43, 51, 60 } exthdr frag ex
 // changed.
 func Script() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "add table inet %s\n", Table)
-	fmt.Fprintf(&b, "delete table inet %s\n", Table)
-	fmt.Fprintf(&b, "table inet %s {\n", Table)
+	fmt.Fprintf(&b, "add table %s %s\n", Family, Table)
+	fmt.Fprintf(&b, "delete table %s %s\n", Family, Table)
+	fmt.Fprintf(&b, "table %s %s {\n", Family, Table)
 	fmt.Fprintf(&b, "\tcounter %s {\n\t}\n", Counter)
 	fmt.Fprintf(&b, "\tchain %s {\n", Chain)
 	fmt.Fprintf(&b, "\t\ttype filter hook prerouting priority %d; policy accept;\n", Priority)
@@ -80,12 +89,12 @@ func Script() string {
 
 // RemoveScript deletes the guard's table.
 func RemoveScript() string {
-	return fmt.Sprintf("delete table inet %s\n", Table)
+	return fmt.Sprintf("delete table %s %s\n", Family, Table)
 }
 
 // State is what a read of the kernel found.
 type State struct {
-	// TablePresent: inet cfm_frag6_guard exists (it has a chain or a counter).
+	// TablePresent: ip6 cfm_frag6_guard exists (it has a chain or a counter).
 	TablePresent bool
 	// ChainOK: the chain exists as a filter chain on prerouting at Priority.
 	ChainOK bool
@@ -133,17 +142,24 @@ func Ensure(ctx context.Context, ops Ops) (Action, State, error) {
 	if err != nil {
 		return ActionNone, st, fmt.Errorf("%w: %v", ErrUnread, err)
 	}
+	act, err := Apply(ctx, ops, st)
+	return act, st, err
+}
+
+// Apply installs or replaces the guard unless st (a state just read) shows it
+// current.
+func Apply(ctx context.Context, ops Ops, st State) (Action, error) {
 	if st.Current() {
-		return ActionNone, st, nil
+		return ActionNone, nil
 	}
 	act := ActionInstalled
 	if st.TablePresent {
 		act = ActionReplaced
 	}
 	if err := ops.Run(ctx, Script()); err != nil {
-		return ActionNone, st, fmt.Errorf("frag6guard: install: %w", err)
+		return ActionNone, fmt.Errorf("frag6guard: install: %w", err)
 	}
-	return act, st, nil
+	return act, nil
 }
 
 // Remove deletes the guard when the state shows it. An unreadable state

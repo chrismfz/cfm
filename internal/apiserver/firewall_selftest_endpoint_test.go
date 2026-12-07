@@ -1,12 +1,14 @@
 package apiserver
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"cfm/internal/firewall"
+	"cfm/internal/firewall/frag6guard"
 )
 
 // selfTestBackend is a stub that DOES implement firewall.SelfTester (like nftlib).
@@ -103,5 +105,38 @@ func TestFirewallSelfTest_RejectsNonGET(t *testing.T) {
 	h.ServeHTTP(rr, req)
 	if rr.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("expected 405, got %d", rr.Code)
+	}
+}
+
+// The CVE-2026-139281 guard's state rides the selftest on both engines, and
+// only when a guard manager runs in the process.
+func TestFirewallSelfTest_Frag6Guard(t *testing.T) {
+	get := func(be firewall.Backend) map[string]any {
+		rr := httptest.NewRecorder()
+		makeFirewallSelfTestHandler(be).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/v1/firewall/selftest", nil))
+		var body map[string]any
+		if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		return body
+	}
+	frag6guard.SetDefault(nil)
+	if _, has := get(&stubFirewallBackend{})["frag6_guard"]; has {
+		t.Fatal("frag6_guard reported with no manager running")
+	}
+	k := frag6guard.Ops{
+		Read: func(context.Context) (frag6guard.State, error) { return frag6guard.State{}, nil },
+		Run:  func(context.Context, string) error { return nil },
+	}
+	m := frag6guard.NewManager(k, func(string, ...any) {})
+	m.SetEnabled(true)
+	m.Check(context.Background())
+	frag6guard.SetDefault(m)
+	t.Cleanup(func() { frag6guard.SetDefault(nil) })
+	for _, be := range []firewall.Backend{&stubFirewallBackend{}, &selfTestBackend{stubFirewallBackend: &stubFirewallBackend{}}} {
+		g, ok := get(be)["frag6_guard"].(map[string]any)
+		if !ok || g["wanted"] != "on" || g["state"] != "current" {
+			t.Fatalf("frag6_guard on %T: %v", be, g)
+		}
 	}
 }

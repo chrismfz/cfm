@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 type fakeKernel struct {
@@ -13,6 +14,8 @@ type fakeKernel struct {
 	readErr error
 	runErr  error
 	runs    []string
+	// broken: a write "succeeds" but the kernel then reads as this state.
+	broken *State
 }
 
 func (f *fakeKernel) ops() Ops {
@@ -26,6 +29,9 @@ func (f *fakeKernel) ops() Ops {
 			switch s {
 			case Script():
 				f.st = current()
+				if f.broken != nil {
+					f.st = *f.broken
+				}
 			case RemoveScript():
 				f.st = State{}
 			}
@@ -41,10 +47,10 @@ func current() State {
 func TestScript_IsOneReplacingTransactionBeforeDefrag(t *testing.T) {
 	s := Script()
 	for _, want := range []string{
-		"add table inet cfm_frag6_guard\ndelete table inet cfm_frag6_guard\ntable inet cfm_frag6_guard {",
+		"add table ip6 cfm_frag6_guard\ndelete table ip6 cfm_frag6_guard\ntable ip6 cfm_frag6_guard {",
 		"counter frag6_drop {",
 		"type filter hook prerouting priority -450; policy accept;",
-		`ip6 nexthdr { 0, 43, 51, 60 } exthdr frag exists counter name "frag6_drop" drop comment "cfm-frag6-guard v1"`,
+		"\t\tip6 nexthdr { 0, 43, 51, 60 } exthdr frag exists counter name \"frag6_drop\" drop comment \"cfm-frag6-guard v1\"\n",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("script lacks %q:\n%s", want, s)
@@ -55,8 +61,10 @@ func TestScript_IsOneReplacingTransactionBeforeDefrag(t *testing.T) {
 	if Priority >= -400 {
 		t.Fatalf("Priority %d does not run before the IPv6 defrag hook (-400)", Priority)
 	}
-	if strings.Contains(s, "inet cfm ") || strings.Contains(s, "table inet cfm {") {
-		t.Fatalf("the guard must never touch inet cfm:\n%s", s)
+	// ip6, never inet: IPv4 must not pass through the hook, and the guard
+	// must never touch inet cfm.
+	if strings.Contains(s, "inet") {
+		t.Fatalf("the guard must be an ip6 table and never touch inet cfm:\n%s", s)
 	}
 }
 
@@ -196,4 +204,100 @@ func TestManager_UnreadInstallsUntilConfirmed(t *testing.T) {
 	if len(logs) != 1 {
 		t.Fatalf("a repeated failure logged %d times, want 1: %q", len(logs), logs)
 	}
+}
+
+// A kernel that never reads as current right after a write must not get the
+// table deleted and re-added every minute: one write, then "stuck" until the
+// state changes, with one log line (repeated hourly at most).
+func TestManager_NoReplaceLoop(t *testing.T) {
+	broken := State{TablePresent: true, Rules: 1, TaggedRules: 1, CounterPresent: true} // chain never reads ok
+	k := &fakeKernel{broken: &broken}
+	var logs []string
+	m := NewManager(k.ops(), func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) })
+	ctx := context.Background()
+	m.SetEnabled(true)
+	for i := 0; i < 10; i++ {
+		m.Check(ctx)
+	}
+	if len(k.runs) != 1 {
+		t.Fatalf("rewrote %d times, want 1", len(k.runs))
+	}
+	if got := m.Snapshot().State; got != "stuck" {
+		t.Fatalf("snapshot state %q, want stuck", got)
+	}
+	stuckLines := 0
+	for _, l := range logs {
+		if strings.Contains(l, "not rewriting") {
+			stuckLines++
+		}
+	}
+	if stuckLines != 1 {
+		t.Fatalf("stuck logged %d times, want 1: %q", stuckLines, logs)
+	}
+	// The state changes (someone deleted the table): writing resumes.
+	k.broken = nil
+	k.st = State{}
+	m.Check(ctx)
+	if len(k.runs) != 2 || m.Snapshot().State != "current" {
+		t.Fatalf("after the state changed: runs=%d snap=%+v", len(k.runs), m.Snapshot())
+	}
+}
+
+// No config load at all (a cfm.conf that never parses): nothing during
+// ConfigWait, then the default (on), logged once.
+func TestManager_DefaultOnWithoutConfig(t *testing.T) {
+	k := &fakeKernel{}
+	var logs []string
+	m := NewManager(k.ops(), func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) })
+	now := time.Unix(1_000_000, 0)
+	m.now = func() time.Time { return now }
+	ctx := context.Background()
+	m.Check(ctx)
+	now = now.Add(ConfigWait - time.Second)
+	m.Check(ctx)
+	if len(k.runs) != 0 {
+		t.Fatalf("wrote before ConfigWait: %d", len(k.runs))
+	}
+	now = now.Add(2 * time.Second)
+	m.Check(ctx)
+	m.Check(ctx)
+	if len(k.runs) != 1 || k.runs[0] != Script() {
+		t.Fatalf("after ConfigWait: runs=%q", k.runs)
+	}
+	defaults := 0
+	for _, l := range logs {
+		if strings.Contains(l, "default (on)") {
+			defaults++
+		}
+	}
+	if defaults != 1 {
+		t.Fatalf("default logged %d times: %q", defaults, logs)
+	}
+	if w := m.Snapshot().Wanted; !strings.Contains(w, "default") {
+		t.Fatalf("snapshot wanted %q", w)
+	}
+	// A config that arrives later wins, including off.
+	m.SetEnabled(false)
+	m.Check(ctx)
+	if k.st.TablePresent || m.Snapshot().Wanted != "off" {
+		t.Fatalf("config off after default: st=%+v snap=%+v", k.st, m.Snapshot())
+	}
+}
+
+// The log callback runs after the Manager's lock is released: a slow log
+// write must not block SetEnabled (the config-apply path).
+func TestManager_LogsOutsideTheLock(t *testing.T) {
+	k := &fakeKernel{}
+	var m *Manager
+	m = NewManager(k.ops(), func(string, ...any) {
+		done := make(chan struct{})
+		go func() { m.SetEnabled(true); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("SetEnabled blocked while a log line was written")
+		}
+	})
+	m.SetEnabled(true)
+	m.Check(context.Background()) // installs and logs
 }

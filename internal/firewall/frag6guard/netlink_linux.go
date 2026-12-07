@@ -88,7 +88,7 @@ func ReadState(ctx context.Context) (State, error) {
 			st.TaggedRules++
 		}
 	}
-	counters, err := nlcounters.Dump(ctx, Table)
+	counters, err := nlcounters.DumpFamily(ctx, unix.NFPROTO_IPV6, Table)
 	if err != nil {
 		return st, fmt.Errorf("counters: %w", err)
 	}
@@ -137,7 +137,7 @@ func nftMsgType(t int) netlink.HeaderType {
 }
 
 // nfgenmsg: family, version, res_id (big endian).
-func nfgen() []byte { return []byte{unix.NFPROTO_INET, unix.NFNETLINK_V0, 0, 0} }
+func nfgen() []byte { return []byte{unix.NFPROTO_IPV6, unix.NFNETLINK_V0, 0, 0} }
 
 func chainDumpRequest() netlink.Message {
 	return netlink.Message{
@@ -147,12 +147,9 @@ func chainDumpRequest() netlink.Message {
 }
 
 // ruleDumpRequest asks for the guard chain's rules. Kernels that filter a
-// rule dump by table and chain do; decodeRules filters again either way. On
-// a kernel that ignores the filter the dump also carries inet cfm's rules
-// (input included). That is not the read CLAUDE.md §2 forbids: the rule there
-// exists because google/nftables v0.3.0 fails the whole dump decoding a
-// `ct original` expression, and decodeRules reads only each rule's table,
-// chain and userdata, never an expression.
+// rule dump by table and chain do; decodeRules filters again either way. The
+// dump is of the ip6 family only, so it never carries inet cfm's rules
+// (CLAUDE.md §2: nftlib never reads inet cfm input over netlink).
 func ruleDumpRequest() netlink.Message {
 	ae := netlink.NewAttributeEncoder()
 	ae.ByteOrder = binary.BigEndian
@@ -175,7 +172,7 @@ type chainInfo struct {
 func decodeChains(msgs []netlink.Message) []chainInfo {
 	var out []chainInfo
 	for _, m := range msgs {
-		if m.Header.Type != nftMsgType(unix.NFT_MSG_NEWCHAIN) || len(m.Data) < 4 || m.Data[0] != unix.NFPROTO_INET {
+		if m.Header.Type != nftMsgType(unix.NFT_MSG_NEWCHAIN) || len(m.Data) < 4 || m.Data[0] != unix.NFPROTO_IPV6 {
 			continue
 		}
 		ad, err := netlink.NewAttributeDecoder(m.Data[4:])
@@ -222,7 +219,7 @@ type ruleInfo struct {
 func decodeRules(msgs []netlink.Message) []ruleInfo {
 	var out []ruleInfo
 	for _, m := range msgs {
-		if m.Header.Type != nftMsgType(unix.NFT_MSG_NEWRULE) || len(m.Data) < 4 || m.Data[0] != unix.NFPROTO_INET {
+		if m.Header.Type != nftMsgType(unix.NFT_MSG_NEWRULE) || len(m.Data) < 4 || m.Data[0] != unix.NFPROTO_IPV6 {
 			continue
 		}
 		ad, err := netlink.NewAttributeDecoder(m.Data[4:])

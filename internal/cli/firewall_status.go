@@ -147,6 +147,7 @@ type fwReport struct {
 	DNATChecks         map[string]fwDNATCheck        `json:"dnat_checks,omitempty"`
 	CanonicalChecks    fwCanonicalChecks             `json:"canonical_checks"`
 	Unsupported        map[string]bool               `json:"unsupported,omitempty"`
+	Frag6Guard         *fwFrag6Guard                 `json:"frag6_guard,omitempty"`
 	Findings           []fwFinding                   `json:"findings"`
 	Status             string                        `json:"status"`
 	Verbose            bool                          `json:"-"`
@@ -248,7 +249,10 @@ func collectFirewallStatus(be fwDiagBackend, cfgDir, engine, source string, verb
 		}
 	}
 	sort.Strings(r.Capabilities)
-	cfg := loadCfg(cfgDir)
+	cfg, cfgOK := loadCfgOK(cfgDir)
+	g, gf := collectFrag6Guard(!cfgOK || cfg.Hardening.Frag6Guard, cfgOK)
+	r.Frag6Guard = &g
+	r.Findings = append(r.Findings, gf...)
 	r.Features["ports"] = cfg.Ports.TCPIn != nil || cfg.Ports.UDPIn != nil
 	r.Features["connlimit"] = len(cfg.Connlimit.Rules) > 0
 	r.Features["portflood"] = len(cfg.PortFlood.Rules) > 0
@@ -385,18 +389,25 @@ func collectFirewallStatus(be fwDiagBackend, cfgDir, engine, source string, verb
 }
 
 func loadCfg(cfgDir string) *cfgpkg.Config {
+	cfg, _ := loadCfgOK(cfgDir)
+	return cfg
+}
+
+// loadCfgOK is loadCfg that also says whether cfm.conf was read: the empty
+// Config it falls back to holds Go's zero values, not cfm.conf's defaults.
+func loadCfgOK(cfgDir string) (*cfgpkg.Config, bool) {
 	if cfgDir == "" {
-		return &cfgpkg.Config{}
+		return &cfgpkg.Config{}, false
 	}
 	b, err := os.ReadFile(filepath.Join(cfgDir, "cfm.conf"))
 	if err != nil {
-		return &cfgpkg.Config{}
+		return &cfgpkg.Config{}, false
 	}
 	cfg, err := LoadConfigWithAPIOverride(cfgDir, b)
 	if err != nil || cfg == nil {
-		return &cfgpkg.Config{}
+		return &cfgpkg.Config{}, false
 	}
-	return cfg
+	return cfg, true
 }
 
 func loadConfiguredFeeds(cfgDir string) []blocklists.Feed {
@@ -509,6 +520,10 @@ func printFirewallReport(r fwReport) {
 				fmt.Printf("    chain=%s proto=%s ports=%s verdict=%s conditions=%s\n", d.Chain, d.Proto, strings.Join(d.Ports, ","), d.Verdict, strings.Join(d.Conditions, ","))
 			}
 		}
+	}
+	if g := r.Frag6Guard; g != nil {
+		fmt.Println("IPv6 fragment guard (CVE-2026-139281):")
+		fmt.Printf("  wanted=%s state=%s drops=%d\n", g.Wanted, g.State, g.Drops)
 	}
 	if len(r.Findings) > 0 {
 		fmt.Println("Findings:")

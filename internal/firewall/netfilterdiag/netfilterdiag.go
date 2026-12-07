@@ -827,7 +827,7 @@ func evaluate(chains []Chain, rules []NATRule, expected Expected) ([]Finding, bo
 			want, applies = expected.DNATPriority, true
 		case c.Family == "inet" && c.Table == "cfm_panel_redirect" && c.Name == "prerouting":
 			want, applies = expected.PanelDNATPriority, true
-		case c.Family == "inet" && c.Table == frag6guard.Table && c.Name == frag6guard.Chain:
+		case c.Family == frag6guard.Family && c.Table == frag6guard.Table && c.Name == frag6guard.Chain:
 			// Fixed: it must run before nf_defrag_ipv6 (-400).
 			want, applies = frag6guard.Priority, true
 		}

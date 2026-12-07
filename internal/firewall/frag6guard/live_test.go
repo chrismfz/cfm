@@ -86,7 +86,7 @@ func TestLiveNFTFrag6Guard(t *testing.T) {
 
 func liveCycle(t *testing.T, ctx context.Context) {
 	ops := LiveOps()
-	t.Cleanup(func() { _ = RunNFT(ctx, "add table inet "+Table+"\n"+RemoveScript()) })
+	t.Cleanup(func() { _ = RunNFT(ctx, "add table "+Family+" "+Table+"\n"+RemoveScript()) })
 
 	st, err := ReadState(ctx)
 	if err != nil || st.TablePresent {
@@ -109,10 +109,10 @@ func liveCycle(t *testing.T, ctx context.Context) {
 		name, breakIt string
 		want          Action
 	}{
-		{"flushed chain", "flush chain inet " + Table + " " + Chain + "\n", ActionReplaced},
-		{"untagged rule", "flush chain inet " + Table + " " + Chain + "\nadd rule inet " + Table + " " + Chain + ` ip6 nexthdr 60 exthdr frag exists counter name "` + Counter + `" drop` + "\n", ActionReplaced},
-		{"wrong priority", "delete table inet " + Table + "\ntable inet " + Table + " {\n\tcounter " + Counter + " {\n\t}\n\tchain " + Chain + " {\n\t\ttype filter hook prerouting priority -300; policy accept;\n\t\t" + ruleText + "\n\t}\n}\n", ActionReplaced},
-		{"deleted table", "delete table inet " + Table + "\n", ActionInstalled},
+		{"flushed chain", "flush chain " + Family + " " + Table + " " + Chain + "\n", ActionReplaced},
+		{"untagged rule", "flush chain " + Family + " " + Table + " " + Chain + "\nadd rule " + Family + " " + Table + " " + Chain + ` ip6 nexthdr 60 exthdr frag exists counter name "` + Counter + `" drop` + "\n", ActionReplaced},
+		{"wrong priority", "delete table " + Family + " " + Table + "\ntable " + Family + " " + Table + " {\n\tcounter " + Counter + " {\n\t}\n\tchain " + Chain + " {\n\t\ttype filter hook prerouting priority -300; policy accept;\n\t\t" + ruleText + "\n\t}\n}\n", ActionReplaced},
+		{"deleted table", "delete table " + Family + " " + Table + "\n", ActionInstalled},
 	} {
 		nftScript(t, tc.breakIt)
 		if st, _ := ReadState(ctx); st.Current() {
@@ -124,6 +124,16 @@ func liveCycle(t *testing.T, ctx context.Context) {
 		if st, err := ReadState(ctx); err != nil || !st.Current() {
 			t.Fatalf("%s: after repair st=%+v err=%v", tc.name, st, err)
 		}
+	}
+
+	// A same-named table in another family is not the guard.
+	nftScript(t, RemoveScript()+"table inet "+Table+" {\n\tcounter "+Counter+" {\n\t}\n\tchain "+Chain+" {\n\t\ttype filter hook prerouting priority -450; policy accept;\n\t}\n}\n")
+	if st, err := ReadState(ctx); err != nil || st.TablePresent {
+		t.Fatalf("an inet table named %s read as the guard: st=%+v err=%v", Table, st, err)
+	}
+	nftScript(t, "delete table inet "+Table+"\n")
+	if act, _, err := Ensure(ctx, ops); err != nil || act != ActionInstalled {
+		t.Fatalf("reinstall after the family check: act=%s err=%v", act, err)
 	}
 
 	// The guard must not depend on, nor touch, inet cfm.
@@ -163,7 +173,7 @@ func livePackets(t *testing.T, ctx context.Context) {
 	// register nf_defrag_ipv6 in this namespace, as it is on every node.
 	nftScript(t, "table inet fgtest {\n\tchain input {\n\t\ttype filter hook input priority -50; policy accept;\n\t\tct state invalid counter\n\t}\n}\n")
 	t.Cleanup(func() { _ = RunNFT(ctx, "delete table inet fgtest\n") })
-	t.Cleanup(func() { _ = RunNFT(ctx, "add table inet "+Table+"\n"+RemoveScript()) })
+	t.Cleanup(func() { _ = RunNFT(ctx, "add table "+Family+" "+Table+"\n"+RemoveScript()) })
 
 	a, err := net.InterfaceByName("fgA")
 	if err != nil {
