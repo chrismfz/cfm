@@ -299,7 +299,7 @@ recorded here, not fixed, so a later session does not trip on them.
 - ~~**`roadmaps/php-runtime-defense.md`** "not started"~~ fixed 2026-12-07 (P0a shipped).
 - **The score's known weaknesses** (`webdetector-refactor.md` "backlog #62": 499 in `err_ratio`, windowed-MAX ratios, the saturated `ua_diversity` reference) are still in the code and feed `score_on` (see `docs/vhost-auto-arm.md` P2).
 - **Challenge Access-Control entries are not mirrored into the vhost uniqIP count** (`challenge-access-control.md` §2.4 B deferred).
-- **`CHALLENGE_HTTP10` never fires** (its counter is never written) — **decided 2026-12-07: drop the rule** (operator). Every node carries the reference `CHALLENGE_HTTP10_MIN = 1` uncommented, so filling the counter would challenge an IP after one HTTP/1.0 request fleet-wide; `h10` measured the population near empty (one vhost, 4 requests, in the 2026-12-04 evening read). Its own PR; the key stays readable and does nothing.
+- ~~**`CHALLENGE_HTTP10` never fires**~~ (its counter is never written) — **dropped 2026-12-07** (operator; the rule, its counter and its key reader are gone, `h10` stays). Every node carries the reference `CHALLENGE_HTTP10_MIN = 1` uncommented, so filling the counter would challenge an IP after one HTTP/1.0 request fleet-wide; `h10` measured the population near empty (one vhost, 4 requests, in the 2026-12-04 evening read). A `CHALLENGE_HTTP10_MIN` line left in a live file is read by nothing.
 - ~~**`targeted-challenge-design.md` §4** `confirm=abandoned`~~ noted there 2026-12-07: a non-click has no line of its own.
 
 ## 5. Entry template

@@ -53,7 +53,6 @@ var KeyTypes = map[string]KeyType{
 	"CHALLENGE_COOLDOWN":                         KeyDuration,
 	"CHALLENGE_ERR_RATIO_MIN":                    KeyFloat,
 	"CHALLENGE_GOODBOT_EXEMPT":                   KeyBool,
-	"CHALLENGE_HTTP10_MIN":                       KeyInt,
 	"CHALLENGE_IP_UNIQHOSTS_CAP":                 KeyInt,
 	"CHALLENGE_IP_UNIQHOSTS_ENABLED":             KeyBool,
 	"CHALLENGE_IP_UNIQHOSTS_MIN":                 KeyInt,

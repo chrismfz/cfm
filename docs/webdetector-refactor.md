@@ -43,7 +43,7 @@ Grounded in the code (so we don't rebuild what's there):
 - **Per-IP challenge — EXISTS, largely dormant.** `challenge_rules.go` §0/§2
   drive per-IP challenges from a rich set of per-IP thresholds
   (`ChallengeIPRPSMin`, `…4xxRPSMin`, `…5xxRPSMin`, `…ErrRatioMin`,
-  `…PostRatioMin`, `…NoUAMin`, `…HTTP10Min`, `…MalformedMin`, `…UniqUAMin`,
+  `…PostRatioMin`, `…NoUAMin`, `…MalformedMin`, `…UniqUAMin`,
   `ChallengeIPUniqPaths*`). All default **0 = off**. So the *targeting machinery
   already exists* — option (A) is a signals problem, not an enforcement-plumbing
   problem.

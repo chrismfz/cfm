@@ -543,7 +543,7 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
         haveThr := e.cfg.ChallengeIPRPSMin > 0 ||
         e.cfg.ChallengeIP4xxRPSMin > 0 || e.cfg.ChallengeIP5xxRPSMin > 0 ||
         e.cfg.ChallengeIPErrRatioMin > 0 || e.cfg.ChallengeIPPostRatioMin > 0 ||
-        e.cfg.ChallengeIPNoUAMin > 0 || e.cfg.ChallengeIPHTTP10Min > 0
+        e.cfg.ChallengeIPNoUAMin > 0
 
         haveMalformed := e.cfg.ChallengeIPMalformedMin > 0
         haveUniqUA    := e.cfg.ChallengeIPUniqUAMin > 0
@@ -1033,7 +1033,6 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
             c5xx  int
             cPOST int
             cNoUA int
-            cH10  int
             exempt int // isWooAdminAPIPath requests: out of total
         }
         st := make(map[string]*agg2)
@@ -1081,13 +1080,6 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
                             a.cNoUA += n
                         }
                     }
-                    if b.ipsHTTP10 != nil {
-                        for ip, n := range b.ipsHTTP10 {
-                            a := st[ip]
-                            if a == nil { a = &agg2{}; st[ip] = a }
-                            a.cH10 += n
-                        }
-                    }
                     for ip, n := range b.ipsChalExempt {
                         a := st[ip]
                         if a == nil { a = &agg2{}; st[ip] = a }
@@ -1110,7 +1102,6 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
             dst.c5xx += src.c5xx
             dst.cPOST += src.cPOST
             dst.cNoUA += src.cNoUA
-            dst.cH10 += src.cH10
             dst.exempt += src.exempt
         }, func(a *agg2) int { return a.total }, func() *agg2 { return &agg2{} })
         // The WooCommerce exempt requests come off once per client (the loop
@@ -1145,10 +1136,11 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
             // Decide first matching threshold (ordered by "signal strength")
             rule := ""
             limit := ""
-            if e.cfg.ChallengeIPHTTP10Min > 0 && a.cH10 >= e.cfg.ChallengeIPHTTP10Min {
-                rule = "CHALLENGE_HTTP10"
-                limit = fmt.Sprintf("http10(%d/%d)", a.cH10, e.cfg.ChallengeIPHTTP10Min)
-            } else if e.cfg.ChallengeIPNoUAMin > 0 && a.cNoUA >= e.cfg.ChallengeIPNoUAMin {
+            // CHALLENGE_HTTP10 (one HTTP/1.0 request) was dropped on
+            // 2026-12-07: its counter was never written, every node carried
+            // CHALLENGE_HTTP10_MIN = 1, and the vhost_profile h10 reading
+            // found its population near empty (progress journal).
+            if e.cfg.ChallengeIPNoUAMin > 0 && a.cNoUA >= e.cfg.ChallengeIPNoUAMin {
                 rule = "CHALLENGE_NO_UA"
                 limit = fmt.Sprintf("no_ua(%d/%d)", a.cNoUA, e.cfg.ChallengeIPNoUAMin)
             } else if e.cfg.ChallengeIP5xxRPSMin > 0 && rps5 >= e.cfg.ChallengeIP5xxRPSMin {

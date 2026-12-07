@@ -167,7 +167,6 @@ type Config struct {
 	ChallengeIPErrRatioMin  float64 // CHALLENGE_ERR_RATIO_MIN (err/total where err=4xx+5xx)
 	ChallengeIPPostRatioMin float64 // CHALLENGE_POST_RATIO_MIN (POST/total)
 	ChallengeIPNoUAMin      int     // CHALLENGE_NO_UA_MIN (empty/"-" UA hits)
-	ChallengeIPHTTP10Min    int     // CHALLENGE_HTTP10_MIN (proto == http/1.0)
 
 	// Malformed request burst: 400 Bad Request + 414 URI Too Long + 431 Headers Too Large.
 	// High counts indicate header/URI fuzzing or WAF bypass tooling.
