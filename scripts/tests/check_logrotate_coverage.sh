@@ -176,11 +176,11 @@ cron_edge_conf_selftest() {
     chmod +x "$d/bin/logrotate"
     : > "$d/logrotate-cfm"
     PATH="$d/bin:$PATH" CFM_TSV_LOGS="$d/none.log" CFM_LOGROTATE_CONF="$d/logrotate-cfm" \
-        CFM_EDGE_LOGROTATE_CONF="$d/cfm-edge" sh "$cron" || rc=1
+        CFM_EDGE_LOGROTATE_CONF="$d/cfm-edge" CFM_LOGROTATE_LOCK="$d/lock" sh "$cron" || rc=1
     [ "$(cat "$d/args" 2>/dev/null)" = "$d/logrotate-cfm" ] || { red "FAIL: without /etc/logrotate.d/cfm-edge the hourly pass must run logrotate-cfm alone"; rc=1; }
     : > "$d/cfm-edge"
     PATH="$d/bin:$PATH" CFM_TSV_LOGS="$d/none.log" CFM_LOGROTATE_CONF="$d/logrotate-cfm" \
-        CFM_EDGE_LOGROTATE_CONF="$d/cfm-edge" sh "$cron" || rc=1
+        CFM_EDGE_LOGROTATE_CONF="$d/cfm-edge" CFM_LOGROTATE_LOCK="$d/lock" sh "$cron" || rc=1
     [ "$(cat "$d/args" 2>/dev/null)" = "$(printf '%s\n%s' "$d/logrotate-cfm" "$d/cfm-edge")" ] || { red "FAIL: with cfm-edge installed the hourly pass must also run its logrotate config"; rc=1; }
     rm -rf "$d"
     [ "$rc" -eq 0 ] && grn "OK: cfm-logrotate.cron runs cfm-edge's own config hourly when present."
@@ -206,7 +206,7 @@ cron_lock_fd_selftest() {
         CFM_EDGE_LOGROTATE_CONF="$d/none" CFM_LOGROTATE_LOCK="$d/lock" sh "$cron" || rc=1
     if [ ! -s "$d/fds" ]; then
         red "FAIL: the hourly pass did not run logrotate under its lock"; rc=1
-    elif grep -qx "$d/lock" "$d/fds"; then
+    elif grep -qxF -e "$d/lock" -e "$(readlink -f "$d/lock")" "$d/fds"; then
         red "FAIL: logrotate inherits the hourly pass's lock fd (flock needs -o)"; rc=1
     fi
     rm -rf "$d"
