@@ -341,9 +341,13 @@ blinds them to farms entirely.
     crowd's excess.
   - `why=no_set`: segments exist but no small set covers it (a spread farm,
     or people mixed with it).
-  - `why=no_shift`: the crowd is close to its normal. Read `no_shift` and
-    `no_set` on a people's crowd as one answer ("no segment"): sampling
-    noise alone puts a 200-client crowd's excess near the 10 % bar (§10.8).
+  - `why=no_shift`: the crowd is close to its normal.
+  - **`no_shift` and `no_set` both mean "no segment", and the §10.4 read
+    counts them together.** At 100–400 clients sampling noise alone gives a
+    crowd drawn from its own normal 5–20 % excess (about 12–20 % at 100
+    clients, 8–16 % at 200, 5–9 % at 400, on the /24 and UA kinds), around
+    the 10 % bar, so which of the two a people's crowd reads is chance
+    (§10.8). The bar is kept as is for S0 (decided 2026-12-07).
   - `why=no_normal`: fewer than 12 quiet runs since the daemon started (the
     normal is in memory).
   - A token is `kind:key:share:lift`: split it on the first colon and the
@@ -870,12 +874,21 @@ stays reserved for S2).
   4. under 10 %: `why=no_shift`;
   5. candidates: share ≥ 25 % and share ÷ max(normal, 1 %) ≥ 3, the largest
      first (then kind order, then key);
-  6. greedy, at most 3: a candidate 90 %+ inside the picks is skipped;
-     covered = the picks' clients ÷ n minus their normal shares
-     (conservative), cover = covered ÷ excess, stop at 80 %;
+  6. greedy, at most 3, **the narrow kinds first** (`asn`, `net`, `ua`): a
+     candidate 90 %+ inside the picks is skipped; covered = the picks'
+     clients ÷ n minus their normal shares (conservative), cover = covered
+     ÷ excess, stop at 80 %. A `cc` candidate is tried only when the narrow
+     picks cannot reach 80 % on their own and a pick is left under the cap
+     of 3: then one country may be added as the last pick (operator,
+     2026-12-07: P8 narrows, and a country holds that country's people too;
+     since a country holds its ASNs, share-first alone would name the
+     country of any one-country farm). When the narrow picks fill the cap
+     without reaching 80 %, no country is added and the line reads
+     `no_set`;
   7. reached: `segs`, `fallback=-`; else `why=no_set` with the best cover.
 
-  Every `why` but `-` reads `fallback=vhost`.
+  Every `why` but `-` reads `fallback=vhost`. `no_shift` and `no_set` both
+  mean "no segment" (the §10.4 read counts them together: §10.8).
 - **The line** (every value space-free; `-` is not measured / not
   applicable):
 
@@ -984,12 +997,14 @@ are the edge's.
   - No TLS / JA4 kind: the ingest does not carry the handshake.
   - `www.X` and `X` are counted apart (P5a): each its own table, normal and
     arm.
-  - The 10 % excess bar sits near sampling noise on a kind of ~25 keys: on
-    a 200-client crowd drawn from its own normal the /24 and UA kinds read
-    8–16 % excess by themselves (measured on the tests' generator), so a
-    people's crowd reads `no_shift` or `no_set` at random. Both mean "no
-    segment"; the replay should read them as one.
-  - The largest share wins first, so a farm from one country is named by
-    its country even when one ASN or UA holds nearly all of it (a country
-    holds its ASNs). Whether a narrower kind should win a near-tie is for
-    the read.
+  - **The 10 % excess bar sits inside sampling noise.** At 100–400 clients
+    a crowd drawn from its own normal reads 5–20 % excess by itself,
+    depending on n (about 12–20 % at 100 clients, 8–16 % at 200, 5–9 % at
+    400, on the /24 and UA kinds of ~25 keys; measured on the tests'
+    generator). So a people's crowd reads `no_shift` or `no_set` by chance:
+    both mean "no segment", and the §10.4 read counts them together. The
+    bar is not scaled for S0 (decided 2026-12-07).
+  - A country is a segment only after the narrow kinds: when the three
+    narrow picks fall short of 80 % without a slot left, the line reads
+    `no_set` even if the country alone would cover the crowd (the whole
+    vhost, as today).

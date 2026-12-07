@@ -154,17 +154,17 @@ func TestPickTargets_OneASNFarm(t *testing.T) {
 	}
 }
 
-// 3. mydigit.gr (2026-12-07): a farm with one UA and two ASNs. The UA is
-// the largest segment; the first ASN is all inside it (skipped), the second
-// adds the rest and the picks stop past 80 %.
-func mydigitCrowd(farmCC string) []tClient {
+// 3. mydigit.gr (2026-12-07): a farm with one UA and two ASNs (RCN, Cox),
+// all from one country. The narrow kinds are tried first, so the UA / ASN
+// picks name it, not its country.
+func mydigitCrowd(farmCC string, xN int) []tClient {
 	var cs []tClient
 	for i := 0; i < 160; i++ {
 		c := tClient{ip: fmt.Sprintf("24.%d.%d.1", i/250, i%250), cc: farmCC, asn: 6079} // RCN, one /24 each
 		if i >= 90 {
 			c.asn = 22773 // Cox
 		}
-		if i < 100 {
+		if i < xN {
 			c.ua = "mozilla/5.0 (windows nt 10.0; win64; x64) farm/1"
 		} else {
 			c.ua = fmt.Sprintf("mozilla/5.0 rotating/%d", i)
@@ -197,22 +197,55 @@ func mydigitNormal() segNormalSnap {
 }
 
 func TestPickTargets_UAAndASNs(t *testing.T) {
-	v, lookup := segShort(mydigitCrowd(""))
+	const farmUA = "mozilla/5.0 (windows nt 10.0; win64; x64) farm/1"
+	// The real shape: one UA on 75 % of the clients, all US. The UA alone
+	// covers it; the country (80 %, the largest share) is not named.
+	v, lookup := segShort(mydigitCrowd("US", 150))
 	p := pickTargets(segTableFrom(v, lookup), mydigitNormal())
-	want := "segs=ua:" + uaKey("mozilla/5.0 (windows nt 10.0; win64; x64) farm/1") + ":50:50,asn:AS22773:35:35 cover=100 excess=70 fallback=- why=-"
+	want := "segs=ua:" + uaKey(farmUA) + ":75:75 cover=100 excess=75 fallback=- why=-"
 	if !strings.Contains(p.fields(), want) {
 		t.Fatalf("pick: %s\nwant: %s", p.fields(), want)
 	}
-	if ua := targetUA(v, p); ua != url.QueryEscape("mozilla/5.0 (windows nt 10.0; win64; x64) farm/1") {
+	if ua := targetUA(v, p); ua != url.QueryEscape(farmUA) {
 		t.Fatalf("ua= %q", ua)
 	}
-	// The same farm all from one country: the country is the largest
-	// segment and covers it alone (the plan's order: share first). Pinned as
-	// built; whether a narrower kind should win a near-tie is for the read.
-	v, lookup = segShort(mydigitCrowd("US"))
+	// The UA on 50 %: the first ASN is all inside it (skipped), the second
+	// adds the rest and the picks stop past 80 %, still before the country.
+	v, lookup = segShort(mydigitCrowd("US", 100))
 	p = pickTargets(segTableFrom(v, lookup), mydigitNormal())
-	if segTokens(p.segs) != "cc:US:80:80" || p.why != "-" {
-		t.Fatalf("one-country farm: %s", p.fields())
+	want = "segs=ua:" + uaKey(farmUA) + ":50:50,asn:AS22773:35:35 cover=100 excess=75 fallback=- why=-"
+	if !strings.Contains(p.fields(), want) {
+		t.Fatalf("pick: %s\nwant: %s", p.fields(), want)
+	}
+}
+
+// 3b. Only the country reaches the cover: it is picked, as the last pick
+// after the narrow ones that fall short (or alone with none).
+func TestPickTargets_CountryOnlyWhenNarrowFallShort(t *testing.T) {
+	crowd := func(oneASN int) []tClient {
+		var cs []tClient
+		for i := 0; i < 160; i++ {
+			c := tClient{ip: fmt.Sprintf("24.%d.%d.1", i/250, i%250), cc: "US", asn: uint(64600 + i%32),
+				ua: fmt.Sprintf("mozilla/5.0 rotating/%d", i)}
+			if i < oneASN {
+				c.asn = 64500
+			}
+			cs = append(cs, c)
+		}
+		for i := 0; i < 40; i++ {
+			cs = append(cs, tClient{ip: ipN("79.0", i*251), asn: 6799, cc: "GR"})
+		}
+		return cs
+	}
+	v, lookup := segShort(crowd(0))
+	p := pickTargets(segTableFrom(v, lookup), mydigitNormal())
+	if segTokens(p.segs) != "cc:US:80:80" || p.cover != 100 || p.why != "-" {
+		t.Fatalf("country alone: %s", p.fields())
+	}
+	v, lookup = segShort(crowd(60))
+	p = pickTargets(segTableFrom(v, lookup), mydigitNormal())
+	if segTokens(p.segs) != "asn:AS64500:30:30,cc:US:80:80" || p.cover != 100 || p.why != "-" {
+		t.Fatalf("narrow first, country last: %s", p.fields())
 	}
 }
 
@@ -367,7 +400,11 @@ func TestPickTargets_Doctrine(t *testing.T) {
 	crowd := func(asn uint, cc string) string {
 		var cs []tClient
 		for i := 0; i < 120; i++ {
-			cs = append(cs, tClient{ip: ipN("10.1", i), asn: asn, cc: cc})
+			c := tClient{ip: ipN("10.1", i), asn: asn, cc: cc}
+			if asn == 0 { // spread: one ASN and one /24 each, the country the only segment
+				c.ip, c.asn = fmt.Sprintf("10.0.%d.1", i), uint(64600+i)
+			}
+			cs = append(cs, c)
 		}
 		for i := 0; i < 80; i++ {
 			cs = append(cs, tClient{ip: ipN("10.2", i*251), asn: 1, cc: "ZZ"})
@@ -377,7 +414,9 @@ func TestPickTargets_Doctrine(t *testing.T) {
 			Q:     [segKinds]map[string]float64{segKindASN: {"AS1": 0.9}, segKindNet: {}, segKindCC: {"ZZ": 0.9}},
 			Other: [segKinds]float64{segKindASN: 0.05, segKindNet: 0.95, segKindCC: 0.05}}
 		f := pickTargets(segTableFrom(v, lookup), snap).fields()
-		f = strings.ReplaceAll(f, fmt.Sprintf("AS%d", asn), "AS<n>")
+		if asn != 0 {
+			f = strings.ReplaceAll(f, fmt.Sprintf("AS%d", asn), "AS<n>")
+		}
 		return strings.ReplaceAll(f, ":"+cc+":", ":<cc>:")
 	}
 	if a, b := crowd(16509, "CN"), crowd(6799, "CN"); a != b {
@@ -386,6 +425,12 @@ func TestPickTargets_Doctrine(t *testing.T) {
 	gr, cn := crowd(6799, "GR"), crowd(6799, "CN")
 	if gr != cn || !strings.Contains(gr, "segs=asn:AS<n>:60:60 ") {
 		t.Fatalf("GR picked unlike CN:\n%s\n%s", gr, cn)
+	}
+	// The country the only way to cover: a GR segment is picked exactly
+	// like a CN one.
+	gr, cn = crowd(0, "GR"), crowd(0, "CN")
+	if gr != cn || !strings.Contains(gr, "segs=cc:<cc>:60:60 ") || !strings.Contains(gr, " fallback=- why=- ") {
+		t.Fatalf("country-only GR picked unlike CN:\n%s\n%s", gr, cn)
 	}
 }
 

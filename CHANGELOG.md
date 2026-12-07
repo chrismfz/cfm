@@ -45,7 +45,10 @@ _Nothing yet._
   country) that hold the crowd's shift away from the vhost's own normal,
   at most 3 and covering 80 % of that shift, or `fallback=vhost` with a
   reason (`few_clients`, `no_normal`, `no_shift`, `no_set`) when no small
-  set does. The vhost's normal is learned in memory from its quiet,
+  set does. The narrow segments (ASN, network, UA) are tried first; a
+  country is named only when they cannot cover the shift on their own.
+  `no_shift` and `no_set` both mean "no segment": at 100–400 clients
+  sampling noise alone reads 5–20 % shift, around the 10 % bar. The vhost's normal is learned in memory from its quiet,
   unarmed 5-minute runs (an armed or anomalous crowd never feeds it), so
   after a restart each vhost reads `why=no_normal` for about an hour. The
   arm's `arm_outcome` history row keeps the at-arm reading as

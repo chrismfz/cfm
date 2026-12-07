@@ -244,7 +244,10 @@ func (s *segNormalStore) reset() {
 func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 
 // observe feeds one quiet run's table into the host's normal. It refuses an
-// empty table and any non-finite share or decay (false: nothing fed).
+// empty table and any non-finite share or decay (false: nothing fed). The
+// non-finite guard is defensive: shares are counts over n > 0 and the decay
+// is a power of 0.5, so no real input reaches it today; it keeps a future
+// change from writing NaN into a histogram P6's HBOS also reads.
 func (s *segNormalStore) observe(host string, t *segTable, now time.Time) bool {
 	if host == "" || t == nil || t.n <= 0 {
 		return false
@@ -460,10 +463,15 @@ type targetPick struct {
 //  4. E under targetMinExcess: no_shift;
 //  5. candidates: share >= targetMinShare and lift >= targetMinLift, by
 //     share, then kind order, then key;
-//  6. greedy, at most targetMaxSegs: a candidate whose clients are
-//     targetRedundant inside the picks is skipped; covered = the picks'
-//     clients / n minus their normal shares (conservative); cover =
-//     covered / E; stop at targetCoverGoal;
+//  6. greedy, at most targetMaxSegs, the NARROW kinds first (asn, net, ua):
+//     a candidate whose clients are targetRedundant inside the picks is
+//     skipped; covered = the picks' clients / n minus their normal shares
+//     (conservative); cover = covered / E; stop at targetCoverGoal. Only
+//     when they cannot reach it on their own, and a pick is left under the
+//     cap, one country candidate may be added as the last pick (operator
+//     decision 2026-12-07: P8 narrows, and a country holds that country's
+//     people too; a country holds its ASNs, so share-first alone would name
+//     the country whenever a farm comes from one);
 //  7. reached: segs, fallback "-"; else no_set with the best cover reached.
 //
 // Every why but "-" falls back to the whole vhost (fallback=vhost).
@@ -565,7 +573,8 @@ func pickTargets(t *segTable, norm segNormalSnap) targetPick {
 	inN, sumQ, best := 0, 0.0, math.Inf(-1)
 	var picks []segTok
 	reached := false
-	for _, c := range cands {
+	// try adds c unless it is redundant; it reports whether c was picked.
+	try := func(c cand) bool {
 		inside := 0
 		for _, i := range c.members {
 			if in[i] {
@@ -573,7 +582,7 @@ func pickTargets(t *segTable, norm segNormalSnap) targetPick {
 			}
 		}
 		if inN > 0 && float64(inside) >= targetRedundant*float64(len(c.members)) {
-			continue
+			return false
 		}
 		for _, i := range c.members {
 			if !in[i] {
@@ -587,11 +596,24 @@ func pickTargets(t *segTable, norm segNormalSnap) targetPick {
 		if cover > best {
 			best = cover
 		}
-		if cover >= targetCoverGoal {
-			reached = true
+		reached = cover >= targetCoverGoal
+		return true
+	}
+	// The narrow kinds first.
+	for _, c := range cands {
+		if reached || len(picks) >= targetMaxSegs {
 			break
 		}
-		if len(picks) >= targetMaxSegs {
+		if c.tok.kind != segKindCC {
+			try(c)
+		}
+	}
+	// A country only as the last pick, when the narrow ones fall short.
+	for _, c := range cands {
+		if reached || len(picks) >= targetMaxSegs {
+			break
+		}
+		if c.tok.kind == segKindCC && try(c) {
 			break
 		}
 	}
