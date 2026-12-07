@@ -213,16 +213,19 @@ redesigned challenge page (#1877). The rest of this section is as of
 
 ## 3. Fleet state
 
+As of 2026-12-07 (cfm-web `list_nodes`): every web node runs cfm-edge
+(1.31.10, the JA4 build of 2026-12-05) and cfm 2026.12.07.
+
 | Node | Edge | Version | `ABUSE_SHADOW` | History kept | ChallengeV2 knobs |
 |---|---|---|---|---|---|
-| earth | openresty | 2026.11.16 | 1 | 30 d / 1M rows | defaults |
-| mars | openresty | 2026.11.16 | 1 | 30 d / 1M rows | defaults |
-| orion | angie | 2026.11.16 | 1 | 30 d / 1M rows (the 1M cap holds ~6 days) | defaults |
-| qualityweb | angie | 2026.11.16 | 1 (since 2026-11-03) | 30 d / 1M rows | defaults |
-| rigel | openresty | 2026.11.16 | 1 | 30 d / 1M rows | defaults |
-| server.speedhost.gr | openresty | 2026.11.16 | 1 (since 2026-09-29) | **7 d** | defaults |
-| titan | openresty | 2026.11.16 | 1 | 30 d / 1M rows | defaults |
-| virgo | angie | 2026.11.16 | 1 | **7 d** | defaults |
+| earth | cfm-edge | 2026.12.07 | 1 | 30 d / 1M rows | defaults |
+| mars | cfm-edge | 2026.12.07 | 1 | 30 d / 1M rows | defaults |
+| orion | cfm-edge | 2026.12.07 | 1 | 30 d / 1M rows (the 1M cap holds ~6 days) | defaults |
+| qualityweb | cfm-edge | 2026.12.07 | 1 (since 2026-11-03) | 30 d / 1M rows | defaults |
+| rigel | cfm-edge | 2026.12.07 | 1 | 30 d / 1M rows | defaults |
+| server.speedhost.gr | cfm-edge | 2026.12.07 | 1 (since 2026-09-29) | **7 d** | defaults |
+| titan | cfm-edge | 2026.12.07 | 1 | 30 d / 1M rows | defaults |
+| virgo | cfm-edge | 2026.12.07 | 1 | **7 d** | defaults |
 
 `[challenge_solver_farm]` on every web node: `WINDOW = 180s`, `MIN_SUBNETS =
 30`, `MIN_SOLVES = 15` (mars in `detectors.d/50-web.conf`), the shipped
@@ -289,15 +292,15 @@ Found by a read-only sweep of `docs/` while writing `docs/vhost-auto-arm.md`;
 recorded here, not fixed, so a later session does not trip on them.
 
 - **`CHALLENGE_V2_CONFIRM=auto` "armed from S3" is not wired**: `parseConfirmMode` accepts `auto`, but no `solver_farm` entry exists in `under_attack.go` (S3 only logs). `auto` today covers only the leg-3 origin-error entry, which has never fired.
-- **R0 (IP reputation) is still `- [ ]` in the master plan**, but cfm-web already serves per-IP history and a score (MCP `check_ip` / `ip_reputation`). Update the checkbox from the cfm-web side.
+- ~~**R0 (IP reputation) still `- [ ]`**~~ checked 2026-12-07: cfm-web serves the per-IP history and score (MCP `check_ip` / `ip_reputation`).
 - **Missed reads**: the distributed tell is logged hourly since 2026-12-07 (`signal=distributed`); its first week's read follows a week after the deploy. The unsolved-hold review is decided (above).
-- **This journal's §3 fleet table** still says 2026.11.16, and §2's "Next read: 2026-12-01 (read 9)" never happened under that name.
-- **`traffic-classifier.md` "apply the shadow config on speedhost"** is open though speedhost has run `ABUSE_SHADOW=1` since 09-29.
-- **`roadmaps/php-runtime-defense.md`** says "not started"; its P0 (`cfm php-inventory`) has shipped.
+- ~~**This journal's §3 fleet table**~~ updated 2026-12-07. (§2's "Next read: 2026-12-01 (read 9)" never happened under that name: the dated entries since replace the numbered reads.)
+- ~~**`traffic-classifier.md` "apply the shadow config on speedhost"**~~ checked off 2026-12-07.
+- ~~**`roadmaps/php-runtime-defense.md`** "not started"~~ fixed 2026-12-07 (P0a shipped).
 - **The score's known weaknesses** (`webdetector-refactor.md` "backlog #62": 499 in `err_ratio`, windowed-MAX ratios, the saturated `ua_diversity` reference) are still in the code and feed `score_on` (see `docs/vhost-auto-arm.md` P2).
 - **Challenge Access-Control entries are not mirrored into the vhost uniqIP count** (`challenge-access-control.md` §2.4 B deferred).
 - **`CHALLENGE_HTTP10` never fires** (its counter is never written); fix or drop.
-- **`targeted-challenge-design.md` §4** says `confirm=abandoned` is logged; as built a non-click has no line of its own.
+- ~~**`targeted-challenge-design.md` §4** `confirm=abandoned`~~ noted there 2026-12-07: a non-click has no line of its own.
 
 ## 5. Entry template
 

@@ -287,7 +287,9 @@ fallback), triggered by the under-attack state rather than only by a reject.
   - `v2_via=auto:under_attack` or `manual`.
 
   `abandoned` is the human cost. Read it per country / ASN before the
-  automatic entry goes live (S5).
+  automatic entry goes live (S5). As built, `abandoned` has no line of
+  its own: a non-click is a `result=v2_confirm` line with no later
+  solve carrying `v2_confirm=clicked` from the same client.
 - **Key-only shadow** (2026-11-28, `confirmKeyOnly`): within an hour of the
   first `attack on` trial, a farm on vagoneto.gr (`c28caa00`, Linux Chrome on
   `angle-swiftshader`, hs 80) passed the step by sending one key event and

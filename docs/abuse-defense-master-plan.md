@@ -1518,7 +1518,8 @@ history and a decaying score in cfm-web, next to the blocklist and not a
 blocklist (AbuseIPDB's model, fed only by our nodes). Design:
 `cfm-web:docs/ip-reputation.md`.
 
-- [ ] **R0 — Measure.** Ingest these node signals into cfm-web's `ip_events`
+- [x] **R0 — Measure** (built in cfm-web: Explain IP, MCP `check_ip` /
+      `ip_reputation`). Ingest these node signals into cfm-web's `ip_events`
       (`fleet:ingest-ip-signals`) and compute the `ip_reputation_scores`
       rollup:
   - block-tier `waf_trigger` (every rule, with or without a fingerprint);

@@ -2472,7 +2472,7 @@ Class-2 burst.
 
 - [x] Fleet audit → three-class model + separation table (this doc).
 - [x] Confirm verified-crawler + datacenter substrate exists (reuse path found).
-- [ ] Operator: apply the shadow config block above on the 7 web nodes.
+- [x] Operator: apply the shadow config block above on the 7 web nodes.
       *(2026-09-29: done on 6 — `cfm.abuse_shadow.log` is live there;
       `server.speedhost.gr`'s is empty — its `[webdetector]` has no
       `ABUSE_SHADOW` (default off), so set `ABUSE_SHADOW = 1` there; until
