@@ -35,10 +35,20 @@ package webdetector
 // scraper there; the exit contract counts those solves. The cost of a wrong hold is the challenge the address already had,
 // for longer, until someone there solves it.
 //
-// CHALLENGE_UNSOLVED_HOLD = log (default) writes `[challenge] unsolved_hold
-// verdict=would_hold` and extends nothing; enforce holds; off counts nothing.
-// The holds survive a config reload (unsolvedHolds, restored by
-// RestoreUnsolvedHolds), not a daemon restart.
+// CHALLENGE_UNSOLVED_HOLD = enforce (the default, operator decision of
+// 2026-12-07) holds; log writes `[challenge] unsolved_hold
+// verdict=would_hold` and extends nothing; off counts nothing. It applies to
+// every live per-IP challenge, an operator's manual one included.
+// CHALLENGE_UNSOLVED_HOLD_LOG_REASONS (default CHALLENGE_UNIQHOSTS_IP) names
+// the challenge reason families that stay at log under enforce: their lines
+// read verdict=would_hold (or would_hold_capped) mode=enforce
+// kept=log_reason, and a reload drops
+// their stored holds. The 2026-11-30 → 12-07 week (8 nodes, 8 077 would_hold
+// lines from 3 683 addresses, 94 % of them never solved, rejected or asked
+// anywhere) cost 7 people's addresses, all of which solved later; 20 of
+// their 27 lines were one agency address walking its clients' sites on
+// CHALLENGE_UNIQHOSTS_IP. The holds survive a config reload (unsolvedHolds,
+// restored by RestoreUnsolvedHolds), not a daemon restart.
 
 import (
 	"strings"
@@ -62,6 +72,39 @@ type unsolvedHoldConfig struct {
 	Window time.Duration
 	TTL    time.Duration
 	Max    time.Duration
+	// LogReasons: the challenge reason families (the reason up to its first
+	// ':', upper case) held at log under enforce.
+	LogReasons map[string]bool
+}
+
+// UnsolvedHoldDefaultLogReasons is CHALLENGE_UNSOLVED_HOLD_LOG_REASONS's
+// default (the detectors.conf reader uses it too).
+const UnsolvedHoldDefaultLogReasons = "CHALLENGE_UNIQHOSTS_IP"
+
+// parseUnsolvedHoldLogReasons reads a comma / space separated list of reason
+// families; "-" or "none" is the empty list.
+func parseUnsolvedHoldLogReasons(list string) map[string]bool {
+	out := map[string]bool{}
+	for _, f := range strings.FieldsFunc(list, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
+		f = strings.ToUpper(strings.TrimSpace(f))
+		if f == "" || f == "-" || f == "NONE" {
+			continue
+		}
+		out[f] = true
+	}
+	return out
+}
+
+// logOnly reports whether a challenge with this reason stays at log.
+func (c *unsolvedHoldConfig) logOnly(reason string) bool {
+	if c == nil || len(c.LogReasons) == 0 {
+		return false
+	}
+	fam := reason
+	if i := strings.IndexByte(fam, ':'); i >= 0 {
+		fam = fam[:i]
+	}
+	return c.LogReasons[strings.ToUpper(strings.TrimSpace(fam))]
 }
 
 // Defaults, and the bounds ConfigureChallengeUnsolvedHold clamps to.
@@ -81,20 +124,25 @@ var unsolvedHoldCfg atomic.Pointer[unsolvedHoldConfig]
 
 func init() {
 	unsolvedHoldCfg.Store(&unsolvedHoldConfig{
-		Mode:   unsolvedHoldLog,
-		Views:  unsolvedHoldDefaultViews,
-		Window: unsolvedHoldDefaultWindow,
-		TTL:    unsolvedHoldDefaultTTL,
-		Max:    unsolvedHoldDefaultMax,
+		Mode:       unsolvedHoldEnforce,
+		Views:      unsolvedHoldDefaultViews,
+		Window:     unsolvedHoldDefaultWindow,
+		TTL:        unsolvedHoldDefaultTTL,
+		Max:        unsolvedHoldDefaultMax,
+		LogReasons: parseUnsolvedHoldLogReasons(UnsolvedHoldDefaultLogReasons),
 	})
 }
 
 // ConfigureChallengeUnsolvedHold applies [webdetector] CHALLENGE_UNSOLVED_HOLD
 // (off | log | enforce; anything else is log) and its _VIEWS / _WINDOW / _TTL
 // / _MAX knobs (every reload). Out-of-range values are clamped: VIEWS to
-// [5, 10000], WINDOW to [1m, 1h], TTL to [5m, 24h], MAX to [TTL, 7d].
+// [5, 10000], WINDOW to [1m, 1h], TTL to [5m, 24h], MAX to [TTL, 7d]. It
+// keeps the current _LOG_REASONS (ConfigureChallengeUnsolvedHoldLogReasons).
 func ConfigureChallengeUnsolvedHold(mode string, views int, window, ttl, max time.Duration) {
 	c := unsolvedHoldConfig{Mode: unsolvedHoldLog, Views: views, Window: window, TTL: ttl, Max: max}
+	if cur := unsolvedHoldCfg.Load(); cur != nil {
+		c.LogReasons = cur.LogReasons
+	}
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "off", "0", "no", "false":
 		c.Mode = unsolvedHoldOff
@@ -110,6 +158,19 @@ func ConfigureChallengeUnsolvedHold(mode string, views int, window, ttl, max tim
 	c.Window = clampDur(c.Window, time.Minute, time.Hour)
 	c.TTL = clampDur(c.TTL, 5*time.Minute, 24*time.Hour)
 	c.Max = clampDur(c.Max, c.TTL, 7*24*time.Hour)
+	unsolvedHoldCfg.Store(&c)
+}
+
+// ConfigureChallengeUnsolvedHoldLogReasons applies
+// CHALLENGE_UNSOLVED_HOLD_LOG_REASONS: the reason families held at log under
+// enforce ("-" or "none" = none; every reload).
+func ConfigureChallengeUnsolvedHoldLogReasons(list string) {
+	cur := unsolvedHoldCfg.Load()
+	c := unsolvedHoldConfig{Mode: unsolvedHoldLog}
+	if cur != nil {
+		c = *cur
+	}
+	c.LogReasons = parseUnsolvedHoldLogReasons(list)
 	unsolvedHoldCfg.Store(&c)
 }
 
@@ -257,7 +318,13 @@ func (b *NginxBridge) NoteUnsolvedChallengeView(ip, host string, now time.Time) 
 	unsolvedViews.mu.Unlock()
 
 	out.Hold, out.Until = true, until
-	if cfg.Mode == unsolvedHoldEnforce {
+	mode, kept := cfg.Mode, ""
+	if mode == unsolvedHoldEnforce && cfg.logOnly(cur.Reason) {
+		// A reason kept at log (_LOG_REASONS): the line keeps the node's
+		// mode=enforce and says why it did not hold.
+		mode, kept = unsolvedHoldLog, " kept=log_reason"
+	}
+	if mode == unsolvedHoldEnforce {
 		var extended bool
 		out.Held, extended = b.holdUnsolvedIPChallenge(ip, until, now)
 		out.Capped = out.Held && !extended
@@ -266,17 +333,17 @@ func (b *NginxBridge) NoteUnsolvedChallengeView(ip, host string, now time.Time) 
 	}
 	if logIt {
 		verdict := "would_hold"
-		if out.Capped && cfg.Mode != unsolvedHoldEnforce {
+		if out.Capped && mode != unsolvedHoldEnforce {
 			verdict = "would_hold_capped"
 		} else if out.Capped {
 			verdict = "hold_capped" // MAX reached: the hold ends at until
 		} else if out.Held {
 			verdict = "hold"
-		} else if cfg.Mode == unsolvedHoldEnforce {
+		} else if mode == unsolvedHoldEnforce {
 			verdict = "not_held" // the entry changed under us (a solve, a block)
 		}
-		logging.LogfCHALLENGES("[challenge] unsolved_hold verdict=%s mode=%s ip=%s host=%s views=%d window=%s until=%s hold_since=%s reason=%q note=challenge_loaded_not_solved",
-			verdict, unsolvedHoldModeName(cfg.Mode), ip, truncateForLog(host, 120), cfg.Views, cfg.Window,
+		logging.LogfCHALLENGES("[challenge] unsolved_hold verdict=%s mode=%s%s ip=%s host=%s views=%d window=%s until=%s hold_since=%s reason=%q note=challenge_loaded_not_solved",
+			verdict, unsolvedHoldModeName(cfg.Mode), kept, ip, truncateForLog(host, 120), cfg.Views, cfg.Window,
 			until.Format(time.RFC3339), holdStart.Format(time.RFC3339), truncateForLog(cur.Reason, 120))
 	}
 	return out
@@ -289,8 +356,8 @@ func (b *NginxBridge) NoteUnsolvedChallengeView(ip, host string, now time.Time) 
 func (b *NginxBridge) holdUnsolvedIPChallenge(ip string, until, now time.Time) (held, extended bool) {
 	b.mu.Lock()
 	cur, ok := b.ipState[ip]
-	if !ok || cur.Action != "challenge" || !cur.Expires.After(now) {
-		b.mu.Unlock()
+	if !ok || cur.Action != "challenge" || !cur.Expires.After(now) || unsolvedHoldCfg.Load().logOnly(cur.Reason) {
+		b.mu.Unlock() // gone, or re-challenged for a reason kept at log
 		return false, false
 	}
 	before := cur.Expires
@@ -354,6 +421,10 @@ func (b *NginxBridge) RestoreUnsolvedHolds() int {
 			continue
 		}
 		saved, _ := unsolvedHolds.get(ip, now)
+		if cfg.logOnly(saved.Reason) {
+			endUnsolvedHold(ip) // its reason was moved to _LOG_REASONS
+			continue
+		}
 		b.mu.Lock()
 		cur, ok := b.ipState[ip]
 		if ok && cur.Expires.After(now) && cur.Action != "challenge" {
@@ -370,6 +441,13 @@ func (b *NginxBridge) RestoreUnsolvedHolds() int {
 			if cur.Expires.After(e.Expires) {
 				e.Expires = cur.Expires
 			}
+		}
+		if cfg.logOnly(e.Reason) {
+			// The entry it would land on carries a reason kept at log (a
+			// malpath hold restored first): Note would never hold it.
+			b.mu.Unlock()
+			endUnsolvedHold(ip)
+			continue
 		}
 		b.ipState[ip] = b.withMalpathHoldLocked(ip, e, now)
 		b.mu.Unlock()

@@ -1082,9 +1082,12 @@ func init() {
 		// Failed v2 visits from a malpath-marked IP that ban it; 0 = off.
 		webdet.ConfigureChallengeV2PathsRejectBan(kvInt(kv, "CHALLENGE_V2_PATHS_REJECT_BAN", 2))
 		// A per-IP challenge loaded again and again and never solved is held,
-		// not left to run out; default log (would_hold lines only).
+		// not left to run out; default enforce (operator, 2026-12-07), with
+		// the _LOG_REASONS families kept at would_hold lines.
+		webdet.ConfigureChallengeUnsolvedHoldLogReasons(
+			kvStrClean(kv, "CHALLENGE_UNSOLVED_HOLD_LOG_REASONS", webdet.UnsolvedHoldDefaultLogReasons))
 		webdet.ConfigureChallengeUnsolvedHold(
-			kvStrClean(kv, "CHALLENGE_UNSOLVED_HOLD", "log"),
+			kvStrClean(kv, "CHALLENGE_UNSOLVED_HOLD", "enforce"),
 			kvInt(kv, "CHALLENGE_UNSOLVED_HOLD_VIEWS", 20),
 			kvDur(kv, "CHALLENGE_UNSOLVED_HOLD_WINDOW", 10*time.Minute),
 			kvDur(kv, "CHALLENGE_UNSOLVED_HOLD_TTL", time.Hour),

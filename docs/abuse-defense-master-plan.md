@@ -964,8 +964,10 @@ already opened.
    the precondition for the `harden` rung (below). A page change:
    `docs/challenge-waf-release-checklist.md`.
 
-7. **Unsolved-challenge hold** (operator, 2026-11-24; built, `log` by
-   default). A per-IP challenge that its client loads again and again
+7. **Unsolved-challenge hold** (operator, 2026-11-24; built `log`;
+   **`enforce` by default since the operator's 2026-12-07 decision**, with
+   `CHALLENGE_UNSOLVED_HOLD_LOG_REASONS = CHALLENGE_UNIQHOSTS_IP` kept at
+   log; the read is the progress journal's entry 2026-12-07). A per-IP challenge that its client loads again and again
    without solving is held, not left to run out
    (`challenge_unsolved_hold.go`, `CHALLENGE_UNSOLVED_HOLD*`). Why: on titan
    (2026-11-24) a facet scraper on Greek residential and academic IPs
@@ -992,6 +994,14 @@ already opened.
    with real input; (2) the origin pages the would-hold IPs made after
    their challenge ran out (the gain). Outcomes: `enforce` as the shipped
    default / keep `log` / retire.
+   **Decided 2026-12-07 (operator): `enforce`, `CHALLENGE_UNIQHOSTS_IP` at
+   log.** The week (8 nodes, 11-30 → 12-07): 8 077 would_hold lines from
+   3 683 addresses, 94 % of them never solved, rejected or asked anywhere;
+   (1) 7 people's addresses (GR/CY with input), all of which solved later,
+   20 of their 27 lines one agency address on `CHALLENGE_UNIQHOSTS_IP`;
+   (2) the origin pages after the challenge ran out were not measured: the
+   decision rests on (1) and on the hold costing a person only a solve they
+   make anyway.
 
 8. **Traffic mix, reporting only** (2026-11-24, `traffic_mix.go`,
    `/api/v1/webdet/traffic-mix`, MCP `traffic_mix`). A per-request class
