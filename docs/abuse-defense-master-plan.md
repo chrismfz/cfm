@@ -1238,8 +1238,9 @@ Shadow first, as always.
     the operator-armed fingerprint policy and readings, never an automatic
     decision on its own.
 
-- [ ] **N4 — Bind the page token to the client's network, not its exact
-      address** (2026-12-07: the clearance is bound to the exact address
+- [x] **N4 — Bind the page token to the client's network, not its exact
+      address** — **DROPPED 2026-12-07 (operator), measured: the binding
+      stays exact** (below, "Decided"). (2026-12-07: the clearance is bound to the exact address
       too, `issueClearanceToken` / `cfm_clearance.lua` `ip_mismatch`, so a
       NAT pool that rotates per connection is re-challenged after a solve;
       the design must cover both, and must answer CLAUDE.md §5's rule that
@@ -1254,6 +1255,24 @@ Shadow first, as always.
     binding weakens a replay across addresses inside that network. Needs
     its own design and an adversarial review; the PoW bind and the
     confirm token stay as they are unless the design says otherwise.
+  - **Decided (operator, 2026-12-07): no network binding.** The fleet read
+    (progress journal, entry 2026-12-07 night "N4") found the same-/24
+    `bad_token` rejects are bot pools rotating inside one /24: Baidu
+    (AS55967 on qualityweb, 75 071 of 75 349; AS4837 Baiduspider-render on
+    titan and earth) and cloud ranges. Today they stop cheaply at
+    `bad_token`; a /24 binding would let them through to the full verify.
+    People behind a NAT pool were negligible (Syzefxis AS35506: 2 same-/24
+    of 10 on earth), and the farms rotating across a /16 would not be
+    helped. So CLAUDE.md §5's rule on `ipkey.Client` needs no amendment.
+    Kept as shadow candidates, each its own change: a log-only
+    `ip_mismatch` counter in `cfm_clearance.lua` (per /24 and ASN), counted
+    only AFTER the HMAC check on `obj.ip` (the IP check runs first today,
+    so a counter there could be inflated by a forged cookie; a Lua change,
+    so the release checklist applies); and a `bad_token` sub-reason (ip /
+    ua / cookie) for the people's `same_ip` failures (several tabs
+    rewriting `cfm_chal` is the likely cause), which a single HMAC cannot
+    tell apart: it would need per-part MACs in the token, so it is measured
+    before it is built.
 - [x] **N5 — The ref join** (`signal=ref_join`, 2026-12-02, shadow): a
       solve whose page's resources were fetched, with its signature, from
       another network (another /24 and another ASN), before or after the
