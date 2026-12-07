@@ -826,7 +826,7 @@ Knobs `[webdetector] FP_POLICY` (`0` kills all kinds) / `FP_POLICY_ALLOW_FPS`.
   defence in depth only (scoped drilldowns already show a per-IP PTR).
 - **Report what was reported**: absent keys mean not reported, never a
   fabricated zero; humanity keys are omitted when the scorer did not run.
-  Corpus-only readings (`dm`/`dpr`, trajectory, `rf`, `ua_ja4`) are scored
+  Corpus-only readings (`dm`/`dpr`, trajectory, `rf`, `ua_stack`) are scored
   by nothing until the corpus says so; a new tell is written from the corpus,
   never from memory, and a single spoofed device claim never rejects alone.
   The real-input rescue only ever clears. `src=` and `scope=` are log-only,

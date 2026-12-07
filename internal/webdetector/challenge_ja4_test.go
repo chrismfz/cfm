@@ -80,37 +80,37 @@ func TestJA4OnRejectAndConfirmLines(t *testing.T) {
 	}
 }
 
-// ua_ja4= is written only for a pair the corpus pinned (a Safari-engine UA
-// over the Chromium cipher hash); an unknown hash, an unread family or a
+// ua_stack= is written only for a pair the corpus pinned (a Safari-engine UA
+// over 8daaf6152771, the TCP cipher list Chrome and Firefox share); an unknown hash, an unread family or a
 // malformed JA4 writes nothing.
-func TestUAJA4Contradiction(t *testing.T) {
-	const chromium = "t13d1517h2_8daaf6152771_cb7bf5808d99"
+func TestUAStackContradiction(t *testing.T) {
+	const chromeFF = "t13d1517h2_8daaf6152771_cb7bf5808d99"
 	const safari = "t13d2014h2_a09f3c656075_14788d8d241b"
 	cases := []struct{ family, ja4, want string }{
-		{"Safari", chromium, "safari/chromium"},
-		{"CriOS", chromium, "safari/chromium"},
+		{"Safari", chromeFF, "safari/chrome_firefox"},
+		{"CriOS", chromeFF, "safari/chrome_firefox"},
 		{"Safari", safari, ""},
 		{"CriOS", safari, ""},
 		{"Safari", "t13d1517h2_000000000000_cb7bf5808d99", ""}, // unknown hash: never a contradiction
-		{"Chrome", chromium, ""},
-		{"Firefox", chromium, ""}, // seen on people (12-06 read): not a contradiction
-		{"", chromium, ""},
+		{"Chrome", chromeFF, ""},
+		{"Firefox", chromeFF, ""}, // Firefox's own list (people, 12-06 read): not a pair
+		{"", chromeFF, ""},
 		{"Safari", "", ""},
 		{"Safari", "8daaf6152771", ""},
 		{"Safari", "t13d1517h2_8daaf6152771", ""},
 	}
 	for _, c := range cases {
-		if got := uaJA4Contradiction(c.family, c.ja4); got != c.want {
-			t.Errorf("uaJA4Contradiction(%q, %q) = %q, want %q", c.family, c.ja4, got, c.want)
+		if got := uaStackContradiction(c.family, c.ja4); got != c.want {
+			t.Errorf("uaStackContradiction(%q, %q) = %q, want %q", c.family, c.ja4, got, c.want)
 		}
 	}
 }
 
-// Every line that carries ja4= carries ua_ja4= after it, before vh_anom=.
-func TestUAJA4OnEveryJA4Line(t *testing.T) {
+// Every line that carries ja4= carries ua_stack= after it, before vh_anom=.
+func TestUAStackOnEveryJA4Line(t *testing.T) {
 	s := ChallengeSolve{IP: "192.0.2.1", Host: "farm.gr", URI: "/", Ref: "abcdefgh", UAFamily: "Safari",
 		JA4: "t13d1518h2_8daaf6152771_e2d80978ab2e", JA4N: "t13d1517h2_8daaf6152771_cb7bf5808d99", VhAnom: " vh_anom=-"}
-	want := " ja4=t13d1518h2_8daaf6152771_e2d80978ab2e ja4n=t13d1517h2_8daaf6152771_cb7bf5808d99 ua_ja4=safari/chromium vh_anom=-"
+	want := " ja4=t13d1518h2_8daaf6152771_e2d80978ab2e ja4n=t13d1517h2_8daaf6152771_cb7bf5808d99 ua_stack=safari/chrome_firefox vh_anom=-"
 	for name, l := range map[string]string{"solved": s.SolvedLine(), "reject": s.RejectLine(), "confirm": s.ConfirmLine()} {
 		if !strings.HasSuffix(l, want) {
 			t.Errorf("%s line: %s", name, l)
@@ -118,16 +118,16 @@ func TestUAJA4OnEveryJA4Line(t *testing.T) {
 	}
 	s.UAFamily = "Chrome"
 	for name, l := range map[string]string{"solved": s.SolvedLine(), "reject": s.RejectLine(), "confirm": s.ConfirmLine()} {
-		if strings.Contains(l, "ua_ja4") {
+		if strings.Contains(l, "ua_stack") {
 			t.Errorf("%s line with no contradiction: %s", name, l)
 		}
 	}
 }
 
-// End to end: an iPhone Safari UA posting over a Chromium handshake gets
-// ua_ja4= on its line (the family comes from the verify's own uaplausible
+// End to end: an iPhone Safari UA posting over a Chrome / Firefox handshake gets
+// ua_stack= on its line (the family comes from the verify's own uaplausible
 // read), and the same UA over Safari's handshake does not.
-func TestVerify_UAJA4ReachesTheLine(t *testing.T) {
+func TestVerify_UAStackReachesTheLine(t *testing.T) {
 	resetCorpusTrackersForTest()
 	t.Cleanup(resetCorpusTrackersForTest)
 	base, capt := startVerifyServer(t)
@@ -137,7 +137,7 @@ func TestVerify_UAJA4ReachesTheLine(t *testing.T) {
 		payload = `{"v":1,"ptr":0,"tch":0,"key":0}`
 	)
 	for i, c := range []struct{ ja4, want string }{
-		{"t13d1517h2_8daaf6152771_cb7bf5808d99", " ua_ja4=safari/chromium"},
+		{"t13d1517h2_8daaf6152771_cb7bf5808d99", " ua_stack=safari/chrome_firefox"},
 		{"t13d2014h2_a09f3c656075_14788d8d241b", ""},
 	} {
 		ip := "203.0.113." + strconv.Itoa(i+1)

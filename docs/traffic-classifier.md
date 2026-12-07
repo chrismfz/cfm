@@ -2011,7 +2011,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       reference, the first 8 characters of its signature, printed in the
       page's footer (`Ref: <id> · <vhost> · <UTC minute>`, the vhost and
       never the node's name; no visitor IP) so a stuck visitor can quote it.
-      The last key=value field of the solved line but for `ja4=`/`ja4n=`/`ua_ja4=`/`vh_anom=`
+      The last key=value field of the solved line but for `ja4=`/`ja4n=`/`ua_stack=`/`vh_anom=`
       (before the legacy ` - (AS…)` tail), and of the `v2_reject`, `v2_confirm`, `verify_reject` (the page's
       `X-CFM-Ref` header, else the cookie's own signature), `trap=` and
       `res_orphan=` lines. It labels and never authenticates (a client can
@@ -2029,24 +2029,29 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       to JA4's shape) and are NOT part of `tls_fp=`. A population, never
       one client: Brave and Chrome share one, and a TLS interceptor
       (AdGuard's HTTPS filtering, antivirus) speaks for everyone behind it.
-    - `ua_ja4=<ua engine>/<tls engine>` (2026-12-07,
-      `challenge_ua_ja4.go`, SHADOW, scored by nothing): written right after
-      `ja4=`/`ja4n=`, only when the UA's engine and the JA4 cipher hash's
-      (part b) disagree on a pair the corpus pinned. One pair today,
-      `safari/chromium`: a Safari or CriOS UA (uaplausible's families;
-      iOS browsers run Apple's network stack) over the Chromium cipher hash
-      `8daaf6152771`. Only pairs a read pinned are written. The 2026-12-06 read found it on 1 968 farm lines and
+    - `ua_stack=<ua stack>/<tls stack>` (2026-12-07,
+      `challenge_ua_stack.go`, SHADOW, scored by nothing): written right
+      after `ja4=`/`ja4n=`, only when the UA's stack and the JA4 cipher
+      hash's (part b) form a pair the corpus pinned; only pinned pairs are
+      written. One pair today, `safari/chrome_firefox`: a Safari or CriOS UA
+      (uaplausible's families: macOS and iOS Safari, Chrome on iOS, which
+      runs Apple's stack) over `8daaf6152771`, the cipher list Chrome and
+      Firefox both send over TCP (so it says "not Apple's stack", never
+      which browser). The 2026-12-06 read found it on 1 968 farm lines and
       on no person (Safari and CriOS from GR/CY carried Safari's
-      `a09f3c656075`); a Firefox UA on the Chromium hash showed up on
-      people too, so it is not a pair. An unknown hash is never a
-      contradiction. The interceptor caveat above applies: a person whose
-      HTTPS a Chromium-based filter re-originates would carry it, so the
-      read counts it on people before anything uses it.
+      `a09f3c656075`); 12-05 → 12-07, 4 617 lines, all on convicted farm
+      fingerprints. A Firefox UA on that hash is Firefox's own list, so it
+      is not a pair. An unknown hash is never a contradiction. People who
+      can carry the pair, to count before anything uses it: someone behind
+      a TLS-inspecting filter (the caveat above), a site owner testing a
+      mobile layout in Chrome's or Firefox's device emulation with an
+      iPhone preset, and a Blink-based Chrome on iOS where the EU DMA
+      allows it.
     - `vh_anom=<tells|->` (2026-12-05, `abuse_shadow_anomaly.go`
       `VhAnomSuffix`, log only): the anomaly badge's reading of the vhost at
-      verify, on the solved (after `ja4` / `ja4n` / `ua_ja4`, before the legacy geo
+      verify, on the solved (after `ja4` / `ja4n` / `ua_stack`, before the legacy geo
       tail: a positional reader of that tail must allow for it),
-      `v2_reject` and `v2_confirm` lines (after `ja4` / `ja4n` / `ua_ja4` there too) of a web-scope verify. `-` = the 5-minute
+      `v2_reject` and `v2_confirm` lines (after `ja4` / `ja4n` / `ua_stack` there too) of a web-scope verify. `-` = the 5-minute
       `vhost_features` run read the vhost and no badge fired; no key = the
       run did not read it. A crowd reading, never this client's verdict.
       `docs/vhost-auto-arm.md` §8.5.

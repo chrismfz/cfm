@@ -1376,7 +1376,10 @@ Shadow first, as always.
   - **Order.** (1) JA4 in `cfm_tlsfp` as fields 8 and 9, shadow,
     canary first (built 2026-12-05, above). (2) JA4H. (3) N3. (4) After 1–2 weeks of corpus: read
     the stack contradictions and cookie ↔ stack, then decide the
-    question above here. (5) The TCP SYN only if 1–3 fall short on
+    question above here. First stack contradiction built 2026-12-07,
+    shadow: `ua_stack=safari/chrome_firefox` (a Safari / CriOS UA over the
+    TCP cipher list Chrome and Firefox share; `challenge_ua_stack.go`,
+    progress journal §4). (5) The TCP SYN only if 1–3 fall short on
     residential proxies.
 - [x] **Decision 2026-12-03 (operator): arm the automatic confirm by the
       would_ask rule** (`CHALLENGE_V2_CONFIRM_ASK`, default on, 0 per node

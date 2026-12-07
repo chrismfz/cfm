@@ -861,9 +861,9 @@ func (s ChallengeSolve) ScopeSuffix() string {
 // v2_confirm lines, after the reference; "" when the edge sent no JA4 (an
 // older edge, no ssl_client_hello hook, an evicted bridge entry), so such a
 // line is exactly what it was before. ja4n is written only when it differs from ja4 (a
-// resumed connection): equal, it would only repeat the value. ua_ja4= follows
+// resumed connection): equal, it would only repeat the value. ua_stack= follows
 // only when the UA's engine and the JA4 cipher hash's disagree
-// (challenge_ua_ja4.go, SHADOW).
+// (challenge_ua_stack.go, SHADOW).
 func (s ChallengeSolve) JA4Suffix() string {
 	if s.JA4 == "" {
 		return ""
@@ -872,8 +872,8 @@ func (s ChallengeSolve) JA4Suffix() string {
 	if s.JA4N != "" && s.JA4N != s.JA4 {
 		out += " ja4n=" + logToken(s.JA4N)
 	}
-	if c := uaJA4Contradiction(s.UAFamily, s.JA4); c != "" {
-		out += " ua_ja4=" + c
+	if c := uaStackContradiction(s.UAFamily, s.JA4); c != "" {
+		out += " ua_stack=" + c
 	}
 	return out
 }
