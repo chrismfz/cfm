@@ -289,7 +289,7 @@ Kept here so a later session finds them; strike one when it is done or decided.
 - **Drop the manual-challenge persist file's `"rung":"v2"`** (`manualChalPersistEntry.Rung`, kept by the v1 removal so a build older than 2026-12-07 rolled back to reads its arms as v2, not v1): remove it once no node can roll back past that release.
 - **Cluster ledger shadow — doctrine decided 2026-12-07** (operator): Signal L (`signal=cluster_suspect`) stays log-only and never enforces on its own; it may feed an operator suggestion (P8 S1's segments, `docs/vhost-auto-arm.md` §10.7). The week's read (11-29 → 12-07, 8 nodes): 603 first-qualify `suspect` lines, mostly on the farms' vhosts (www.ekalogeropoulos.gr 113, the three mathematica.gr hosts 146, www.ventus.com.gr 55, 365home.gr 45, www.vitolighting.com 42; also who-is.gr, expertnews.gr, doxato.gr, kotionis.com), and 145 of them had at least one solve with input (clusters that qualify only through later visits write a `closed suspect=1` line alone and are not counted): a farm faking input or people inside the shape, which a cluster reading cannot tell apart.
 - ~~**PR C**~~ — **not done (operator, 2026-12-07)**: the grains are live (8 days: `vhost` 420 318 rejects, `unsolicited` 18 107, `all` 4 114, `mark` 225) and scope the exemptions at verify (the FCrDNS waiver, the confirm fallback; the input rescue applies under every grain); they are the logging's and the exemptions' logic now, not leftovers of the arm.
-- **`verify_fcrdns` on a vhost-wide challenge**: a `ptr=… verify_fcrdns=1` exclude rule never lifts one at the edge (`MatchNoDNS` skips it). The goodbot registry covers Google / Bing / Meta; ahrefs, semrush and googlezip.net are covered only on per-IP challenges. Decide when a vhost challenge first hits one. The 2026-12-07 check could not see it: challenge result lines are written only at verify, and a crawler that runs no JS never verifies, so "no AhrefsBot / SemrushBot / googlezip result line" says nothing; the question needs the edge access log (challenge serves by UA on vhost-challenged hosts). The rules are in every node's exclude file. Seen instead: Google-Read-Aloud (a user-triggered accessibility fetch) 937 `v2_reject`, no bypass by doctrine (a fetcher whose URL the user chooses, CLAUDE.md §8), a cost only.
+- ~~**`verify_fcrdns` on a vhost-wide challenge**~~ — **decided 2026-12-07: no change** (operator). A `ptr=… verify_fcrdns=1` exclude rule never lifts a vhost-wide challenge at the edge (`MatchNoDNS` skips the whole rule: no DNS on the hot path), and the bridge's good-bot exemption verifies only Google / Bing / Meta, so Ahrefs, Semrush and googlezip.net are challenged under a vhost arm. The edge read (entry 2026-12-07 night, "verify_fcrdns") found it happening: SemrushBot 9.2 % and AhrefsBot 5.8 % of their requests challenged, almost all on armed farm vhosts. Accepted: the crawlers are not the farm, an arm lasts ~25 min and they retry; the cost falls on a tenant's Semrush / Ahrefs audit report. Reopen on a tenant's complaint, with the option measured here: add the two crawlers (not SiteAuditBot / AhrefsSiteAudit, which a customer points at any site) to `internal/goodbot`'s FCrDNS list.
 - **Inline PTR in the per-IP emits' `isExcluded`** (closed draft chrismfz/cfm#1818): bounded-budget design ready; reopen only if `webdetector run timeout` returns with that stack (0 since #1813).
 
 ### Docs sweep 2026-12-04: stale or contradictory (left for their own changes)
@@ -370,6 +370,43 @@ recorded here, not fixed, so a later session does not trip on them.
   `hc` before calling a reject human.
 
 ## 6. Entries
+
+### 2026-12-07 night — `verify_fcrdns`: SEO crawlers under a vhost-wide challenge (8 nodes, edge access logs, 2026-12-05 → 12-08 ~00:40 EET)
+
+The open item asked when a vhost-wide challenge first hits a crawler that
+only a `ptr=… verify_fcrdns=1` exclude rule covers. The read (read-only, 3
+days of `/var/log/cfm-edge/access.log*`, counted by User-Agent, so an
+impostor counts too) answers: it does, daily.
+
+- **Every node's exclude file carries the same six FCrDNS rules**:
+  `*.googlebot.com`, `rate-limited-proxy-*.google.com`, `*.search.msn.com`,
+  `*.ahrefs.com`, `*.semrush.com`, `*.googlezip.net`. On a vhost-wide
+  challenge `MatchNoDNS` skips each of them whole (no DNS on the hot path);
+  only the bridge's good-bot exemption (Google, Bing, Meta, verified off the
+  path) lifts it.
+- **Challenged (`up=cfm_challenge`) share of each crawler's requests:**
+
+  | Crawler | Requests | Challenged | Distinct IPs challenged |
+  |---|---|---|---|
+  | SemrushBot | 542 897 | 50 180 (9.2 %) | 259 |
+  | AhrefsBot | 306 987 | 17 746 (5.8 %) | 3 613 |
+  | MJ12bot | 15 932 | 2 115 (13 %) | 28 |
+  | YandexBot | 19 130 | 1 193 (6.2 %) | 704 |
+  | Googlebot | 1 696 134 | 1 190 (0.07 %) | 320 |
+  | bingbot | 560 197 | 32 | 9 |
+  | meta-externalagent | 5 247 618 | 11 927 (0.23 %) | 152 |
+
+- **Where:** almost all on hosts with an arm in the window, the farms'
+  vhosts: www.naturehealth.gr (Semrush 21 067), techking.gr (Ahrefs 15 757,
+  Semrush 7 412), mydigit.gr (Semrush 10 145), e-athlos.com, expertnews.gr,
+  www.charakidas-store.gr; meta-externalagent's are malamidis.gr (9 234).
+- **Decision (operator): no change.** The crawlers are not the farm, an arm
+  lasts ~25 minutes and they retry; the people of the site pay nothing. The
+  cost falls on a tenant's Semrush / Ahrefs audit report (302s). Reopen on a
+  tenant's complaint: the option is to add Ahrefs' and Semrush's crawlers to
+  `internal/goodbot` (FCrDNS `*.ahrefs.com` / `*.semrush.com`), never their
+  site-audit bots (SiteAuditBot, AhrefsSiteAudit), which a customer points
+  at any site (CLAUDE.md §8). A lockdown would still hold them.
 
 ### 2026-12-07 night — JA4 part c: interceptors and the `ua_stack` pair (8 nodes, 2026-12-05 19:35 → 12-07 ~23:00 EET)
 
