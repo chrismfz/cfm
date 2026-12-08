@@ -23,15 +23,19 @@
 --       skip_<why>  not read: why is waf_body_gate_reason's answer (ct, nocl,
 --              big), "method" (a body on a method the WAF never reads) or
 --              "other" (cfm_waf_util did not load)
---       wafoff the whole WAF is excluded for this host / path
+--       wafoff the whole WAF is excluded for this host / path, or is off
+--              on the node (or did not load)
 --     plus how many read bodies nginx had spooled to a temp file, and how many
 --     were read only because the location buffers them (burn-in);
 --   * per request that ran waf.check(): its time in microseconds (both passes
 --     when there is a burn-in pass), as a histogram per body class
 --     (nb = no body inspected, sm = a body the rules saw whole, cut);
 --   * per request with a body that never reached the WAF's body decision
---     (log phase): its size bucket as "nowaf" (a bypassed client, a panel
---     port, a location without cfm.lua, a decision taken before the WAF).
+--     (log phase): its size bucket under a "nowaf_<why>" outcome
+--     (nowaf_reason): a crawler / CDN bypass, a panel port, the edge answered
+--     itself before the WAF (a block, a challenge, a rate limit), cfm.lua let
+--     it through to the origin uninspected (an exemption step), or a location
+--     that runs neither cfm.lua nor cfm_panel.lua.
 -- Each worker counts in its own Lua tables (no shared-dict lock per request)
 -- and a per-worker timer (every TICK seconds, started on first use) adds them
 -- to cfm_decisions under "bf|<window>|…" keys (TTL three windows, read back by
@@ -50,6 +54,7 @@ local _M = {}
 local WINDOW      = 600          -- seconds per summary window
 local KEY_TTL     = WINDOW * 3
 local SAMPLE_CAP  = 40           -- sample lines per node per window
+local SMALL_CAP   = 10           -- sample lines of bodies <= 32 KB (SAMPLE_SMALL), counted apart
 local TICK        = 10           -- seconds between a worker's flush + emit
 local GRACE       = 30           -- a window is written this long after it closed (> 2 ticks)
 local URI_MAX     = 160
@@ -94,16 +99,23 @@ function _M.us_bucket(us)
 end
 
 -- The outcomes, in the order the summary prints them.
-local OUTCOMES = { "nowaf", "wafoff", "full", "cut", "empty", "err",
+local OUTCOMES = { "nowaf_bypass", "nowaf_panel", "nowaf_answered", "nowaf_exempt",
+                   "nowaf_nolua", "wafoff", "full", "cut", "empty", "err",
                    "skip_ct", "skip_nocl", "skip_big", "skip_method", "skip_other" }
+_M.OUTCOMES = OUTCOMES
 local TIMING_CLASSES = { "nb", "sm", "cut" }
 
 -- Outcomes worth a sample line: the body was past what the rules see, or was
 -- not read at all. A sample of a small unread body says little, so only one
--- over 32 KB or of unknown size is sampled.
-local SAMPLED = { nowaf = true, wafoff = true, cut = true, err = true,
+-- over 32 KB or of unknown size is sampled, except for the two outcomes whose
+-- "where" is the question (SAMPLE_SMALL): which exemption, which location.
+-- Those get SMALL_CAP lines of their own, so they never crowd out a cut.
+-- nowaf_answered is not sampled: the body never reached an origin.
+local SAMPLED = { nowaf_bypass = true, nowaf_panel = true, nowaf_exempt = true,
+                  nowaf_nolua = true, wafoff = true, cut = true, err = true,
                   skip_ct = true, skip_nocl = true, skip_big = true, skip_method = true,
                   skip_other = true }
+local SAMPLE_SMALL = { nowaf_exempt = true, nowaf_nolua = true }
 
 -- ── monotonic clock (microseconds) ─────────────────────────────────────────
 -- clock_gettime under a name of our own (__asm__ redirect), so a module that
@@ -170,23 +182,54 @@ function _M.has_body(method, cl_header)
   return m == "POST" or m == "PUT" or m == "PATCH", nil
 end
 
-local function maybe_sample(sh, w, f, host, uri, method, port, waf_us)
+-- Small bodies are common (every challenge solve is one), so the small
+-- samples are gated in this worker first: a path it already tried this
+-- window, or a window whose small cap it saw full, costs no shared-dict
+-- operation. Bounded: a path is remembered only after a shared add was tried,
+-- and the tries stop once the cap is full (an add fails only for a path some
+-- worker sampled, at most SMALL_CAP of them a window).
+local small_w, small_tried, small_full = nil, {}, false
+
+local function maybe_sample(sh, w, f, host, uri, method, port, waf_us, status)
   if not SAMPLED[f.o] then return end
-  if f.sz == "le32k" then return end
+  local small = f.sz == "le32k"
+  if small and not SAMPLE_SMALL[f.o] then return end
+  local path = sanitize(uri, URI_MAX)
+  local pk
+  if small then
+    if small_w ~= w then small_w, small_tried, small_full = w, {}, false end
+    if small_full then return end
+    pk = f.o .. "|" .. path
+    if small_tried[pk] then return end
+  end
+  local ck  = small and key(w, "scount_small") or key(w, "scount")
+  local cap = small and SMALL_CAP or SAMPLE_CAP
   -- Cap first: past it, no per-host key is created (Host is the client's).
-  if (sh:get(key(w, "scount")) or 0) >= SAMPLE_CAP then return end
+  if (sh:get(ck) or 0) >= cap then
+    if small then small_full = true end
+    return
+  end
+  if small then small_tried[pk] = true end
   local h = sanitize(host, HOST_MAX)
-  if not sh:add(key(w, "s", f.o, h), 1, KEY_TTL) then return end
-  local n = shd.incr(sh, key(w, "scount"), 1, KEY_TTL)
-  if not n or n > SAMPLE_CAP then return end
+  -- One line per outcome and host; a small one per outcome and path instead,
+  -- since its question is which location (every challenge solve is a small
+  -- POST to /__cfm_verify on its own host, and would fill the cap).
+  local dk = small and key(w, "s", f.o, "s", path) or key(w, "s", f.o, "b", h)
+  if not sh:add(dk, 1, KEY_TTL) then return end
+  local n = shd.incr(sh, ck, 1, KEY_TTL)
+  if not n or n > cap then
+    if small then small_full = true end
+    return
+  end
   ngx.log(ngx.WARN, "[cfm_body_facts] kind=sample o=", f.o,
           " host=", h, " port=", sanitize(port, 8), " m=", sanitize(method, 10),
-          " uri=", sanitize(uri, URI_MAX), " ct=", f.ct or "-",
+          " uri=", path, " ct=", f.ct or "-",
           " cl=", f.cl and string.format("%d", f.cl) or "-",
           " len=", f.len and string.format("%d", f.len) or "-",
           " seen=", f.seen and string.format("%d", f.seen) or "-",
           " spool=", f.spool and "1" or "0", " burnin=", f.burnin and "1" or "0",
-          " waf_us=", waf_us and string.format("%d", waf_us) or "-")
+          " waf_us=", waf_us and string.format("%d", waf_us) or "-",
+          " st=", sanitize(status or "-", 4))
 end
 
 -- ── per-worker accumulation ─────────────────────────────────────────────────
@@ -303,7 +346,7 @@ end
 -- nil when the window counted nothing at all.
 function _M.summary(get, w)
   local any = false
-  local b = { "[cfm_body_facts] kind=bodies v=1 window=" .. WINDOW .. " start=" .. (w * WINDOW) }
+  local b = { "[cfm_body_facts] kind=bodies v=2 window=" .. WINDOW .. " start=" .. (w * WINDOW) }
   local cand = get(key(w, "cand")) or 0
   b[#b + 1] = "cand=" .. string.format("%d", cand)
   if cand > 0 then any = true end
@@ -315,7 +358,7 @@ function _M.summary(get, w)
     local v = get(key(w, k))
     if v and v > 0 then b[#b + 1] = k .. "=" .. string.format("%d", v) end
   end
-  local t = { "[cfm_body_facts] kind=timing v=1 window=" .. WINDOW .. " start=" .. (w * WINDOW)
+  local t = { "[cfm_body_facts] kind=timing v=2 window=" .. WINDOW .. " start=" .. (w * WINDOW)
               .. " clock=" .. (now_us and "mono" or "none") }
   for _, cls in ipairs(TIMING_CLASSES) do
     local hist = list(get, function(bk) return key(w, "t", cls, bk) end, US_NAMES)
@@ -335,9 +378,51 @@ end
 
 -- ── log phase (log-cfm.lua) ─────────────────────────────────────────────────
 
+-- Why a body never reached the WAF's body decision, from what the log phase
+-- can still see:
+--   ran           ngx.ctx.cfm_bf_ran: "web" (cfm.lua ran, set before Step 0),
+--                 "panel" (cfm_panel.lua ran), nil (neither ran, or an
+--                 internal redirect reset ngx.ctx; the micro-cache ngx.exec
+--                 is GET / HEAD only, so it never carries a body)
+--   bypass        $cfm_bypass_ip: "1" crawler, "2" CDN (cfm.lua Step 0; a
+--                 crawler held by a vhost lockdown skips the WAF too). Asked
+--                 only where cfm.lua ran: a bypass-listed client posting to a
+--                 location without it is nolua, like any other client
+--   upstream_addr $upstream_addr: empty when no upstream was contacted
+--   pass          $cfm_pass, read only where cfm.lua ran (its servers declare
+--                 it, `set $cfm_pass ""`): "" on the edge's own answers, the
+--                 origin when cfm.lua sent the request there. An origin-bound
+--                 upload the client dropped mid-body has no upstream either
+--                 (nginx connects after reading it) and logs 400 on HTTP/1.1,
+--                 499 on HTTP/2: the status cannot tell it from an edge
+--                 answer, $cfm_pass can.
+-- Not told apart: nginx's own limit_req / limit_conn reject before the access
+-- phase (nolua), and an internal redirect after cfm.lua (an error_page, the
+-- micro-cache ngx.exec) loses ngx.ctx, so a body the WAF already counted is
+-- counted again as nolua.
+-- The panel ports read no body by design (cpsrvd authenticates; cfm_panel.lua
+-- runs a header / URI WAF only); their challenge locations and the rsync /
+-- dsync transfer tunnel run neither handler and count as nolua (/acctxfer,
+-- /cgi/transfer and the rest inherit cfm_panel.lua: panel).
+-- A fail_open request_failure before Step 2 sends the request to the origin,
+-- so it counts as exempt. The panel is told by the ctx mark,
+-- never by $cfm_panel_origin: a `set` variable read in a server that never
+-- sets it logs "using uninitialized variable" (uninitialized_variable_warn
+-- is on).
+function _M.nowaf_reason(ran, bypass, upstream_addr, pass)
+  if ran == "panel" then return "nowaf_panel" end
+  if ran ~= "web" then return "nowaf_nolua" end
+  if bypass == "1" or bypass == "2" then return "nowaf_bypass" end
+  if (upstream_addr == nil or upstream_addr == "" or upstream_addr == "-")
+     and (pass == nil or pass == "") then
+    return "nowaf_answered"
+  end
+  return "nowaf_exempt"
+end
+
 -- Every request: starts this worker's timer, and counts a body as a
--- candidate, and as "nowaf" when cfm.lua never reached the WAF's body
--- decision for it.
+-- candidate, and under its nowaf_<why> outcome when cfm.lua never reached the
+-- WAF's body decision for it.
 function _M.on_log()
   ensure_timer()
   local var = ngx.var
@@ -346,11 +431,15 @@ function _M.on_log()
   if not hb then return end
   local w = win_of(ngx.now())
   count(key(w, "cand"), 1)
-  if not ngx.ctx.cfm_bf_seen then
-    local f = { o = "nowaf", sz = _M.size_bucket(cl), ct = media_type(var.http_content_type), cl = cl }
-    count(key(w, "o", "nowaf", f.sz), 1)
+  local ctx = ngx.ctx
+  if not ctx.cfm_bf_seen then
+    local ran = ctx.cfm_bf_ran
+    local o = _M.nowaf_reason(ran, var.cfm_bypass_ip, var.upstream_addr,
+                              ran == "web" and var.cfm_pass or nil)
+    local f = { o = o, sz = _M.size_bucket(cl), ct = media_type(var.http_content_type), cl = cl }
+    count(key(w, "o", o, f.sz), 1)
     local sh = dict()
-    if sh then maybe_sample(sh, w, f, var.host, var.uri, method, var.server_port, nil) end
+    if sh then maybe_sample(sh, w, f, var.host, var.uri, method, var.server_port, nil, var.status) end
   end
 end
 

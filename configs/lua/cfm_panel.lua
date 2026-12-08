@@ -1179,6 +1179,9 @@ if os.getenv("CFM_PANEL_SELFTEST_ONLY") == "1" then
 end
 
 local function main()
+-- cfm_body_facts: a body on a panel port counts as nowaf_panel (this handler
+-- never reads one; cfm_body_facts.nowaf_reason).
+ngx.ctx.cfm_bf_ran = "panel"
 local uri = ngx.var.uri or "/"
 local method = ngx.req.get_method()
 local ua = ngx.var.http_user_agent or "-"
