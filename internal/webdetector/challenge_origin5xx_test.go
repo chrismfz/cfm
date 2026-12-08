@@ -290,7 +290,121 @@ func TestAllowListedClientNotChallenged(t *testing.T) {
 	if why := e.challengeSkip(node, "api.example", "", "CHALLENGE_ERR_RATIO"); why != "" {
 		t.Fatalf("a lockdown must withdraw the allow-list exemption: %q", why)
 	}
+	// The triggers sum a client's requests across vhosts: a lockdown on any
+	// vhost the client reached in the window withdraws it, whatever the
+	// sample's host.
+	if why := e.challengeSkip(node, "other.example", "", "CHALLENGE_ERR_RATIO"); why != "" {
+		t.Fatalf("a lockdown on a vhost the client reached must withdraw it: %q", why)
+	}
+	// A lockdown on a vhost the client never reached does not.
+	e.nginxBridge.setVhostLockdowns(map[string]time.Time{"elsewhere.example": time.Now().Add(time.Hour)})
 	if why := e.challengeSkip(node, "other.example", "", "CHALLENGE_ERR_RATIO"); why != "allow:feed:MYALLOW" {
-		t.Fatalf("a lockdown elsewhere must not: %q", why)
+		t.Fatalf("a lockdown on a vhost the client never reached must not: %q", why)
+	}
+}
+
+// A short outage early in the window: once the origin answers again, the
+// 502s a client drew during it stay uncounted, although the window as a
+// whole (now mostly healthy traffic) no longer shows the origin failing.
+func TestOriginRecovered_OutageBucketsStayUncounted(t *testing.T) {
+	e := origin5xxTestEngine()
+	base := float64(time.Now().Unix()) - 110
+	for c := 0; c < 10; c++ {
+		ingest502(e, base, fmt.Sprintf("192.0.2.%d", 10+c), "busy.example", 5)
+	}
+	const visitor = "203.0.113.77"
+	ingest502(e, base+1, visitor, "busy.example", 25)
+	for i := 0; i < 30; i++ {
+		for c := 0; c < 30; c++ {
+			e.ingest(LogRec{TS: base + 20 + float64(i*3), IP: fmt.Sprintf("198.51.100.%d", 100+c), Host: "busy.example",
+				Method: "get", URI: fmt.Sprintf("/p/%d", i), Status: 200, Bytes: 5000, UA: "mozilla",
+				Upstream: true, UpstreamName: "cfm_apache"}, "raw")
+		}
+	}
+	if got := emitPerIP(e); got[visitor] != "" {
+		t.Fatalf("a visitor's 502s from an outage that has since ended counted against it (%s)", got[visitor])
+	}
+}
+
+// Three flooders who drive a small vhost into 508 must not exempt each other:
+// each is heavy next to the vhost's visitors, and a heavy client's 5xx always
+// count.
+func TestOriginOverloadedByCooperatingFlooders_NotExempt(t *testing.T) {
+	e := origin5xxTestEngine()
+	now := float64(time.Now().Unix())
+	flooders := []string{"203.0.113.91", "203.0.113.92", "203.0.113.93"}
+	for _, f := range flooders {
+		for i := 0; i < 80; i++ {
+			e.ingest(LogRec{TS: now, IP: f, Host: "small.example", Method: "get",
+				URI: "/?s=" + fmt.Sprint(i), Status: 508, Bytes: 100, UA: "x",
+				Upstream: true, UpstreamName: "cfm_apache"}, "raw")
+		}
+	}
+	for c := 0; c < 10; c++ {
+		for i := 0; i < 3; i++ {
+			e.ingest(LogRec{TS: now, IP: fmt.Sprintf("198.51.100.%d", 40+c), Host: "small.example", Method: "get",
+				URI: fmt.Sprintf("/p/%d", i), Status: 200, Bytes: 5000, UA: "mozilla",
+				Upstream: true, UpstreamName: "cfm_apache"}, "raw")
+		}
+	}
+	got := emitPerIP(e)
+	for _, f := range flooders {
+		if got[f] != "CHALLENGE_RPS_5XX" {
+			t.Fatalf("cooperating flooder %s exempted: %v", f, got)
+		}
+	}
+}
+
+// The WooCommerce admin API requests the client counts leave out do not make
+// the vhost read as failing either: their 5xx are no other client's.
+func TestOrigin5xx_WooAdminAPINotOthers5xx(t *testing.T) {
+	const woo = "/wp-json/wc/v3/orders"
+	if !isWooAdminAPIPath(woo) {
+		t.Fatalf("%s must be a Woo admin API path", woo)
+	}
+	e := origin5xxTestEngine()
+	now := float64(time.Now().Unix())
+	for c := 0; c < 2; c++ {
+		ip := fmt.Sprintf("198.51.100.%d", 60+c)
+		rec := func(uri string, st int) {
+			e.ingest(LogRec{TS: now, IP: ip, Host: "shop.example", Method: "get",
+				URI: uri, Status: st, Bytes: 100, UA: "WooCommerce/9",
+				Upstream: true, UpstreamName: "cfm_apache"}, "raw")
+		}
+		rec("/cart", 500)
+		for i := 0; i < 20; i++ {
+			rec(fmt.Sprintf("/p/%d", i), 200)
+		}
+		for i := 0; i < 40; i++ {
+			rec(woo, 500)
+		}
+	}
+	const probe = "203.0.113.50"
+	for i := 0; i < 30; i++ {
+		e.ingest(LogRec{TS: now, IP: probe, Host: "shop.example", Method: "post",
+			URI: "/crash.php", Status: 500, Bytes: 100, UA: "x",
+			Upstream: true, UpstreamName: "cfm_apache"}, "raw")
+	}
+	if got := emitPerIP(e); got[probe] != "CHALLENGE_RPS_5XX" {
+		t.Fatalf("Woo admin API 500s made the vhost read as failing: %v", got)
+	}
+}
+
+// Every section records its sample through sampleStatus: an uncounted 5xx is
+// moved to status_uncounted, matched on the normalised host.
+func TestOrigin5xxJudgement_SampleStatus(t *testing.T) {
+	j := &origin5xxJudgement{at: map[string]bool{"192.0.2.1|site.example": true}}
+	extra := map[string]string{}
+	if st := j.sampleStatus("192.0.2.1", " Site.Example ", 502, extra); st != 0 ||
+		extra["status_uncounted"] != "502" || extra["status"] != "" {
+		t.Fatalf("uncounted 502: st=%d extra=%v", st, extra)
+	}
+	extra = map[string]string{}
+	if st := j.sampleStatus("192.0.2.1", "site.example", 404, extra); st != 404 || extra["status"] != "404" {
+		t.Fatalf("404: st=%d extra=%v", st, extra)
+	}
+	extra = map[string]string{}
+	if st := (*origin5xxJudgement)(nil).sampleStatus("192.0.2.1", "site.example", 502, extra); st != 502 || extra["status"] != "502" {
+		t.Fatalf("nil judgement: st=%d extra=%v", st, extra)
 	}
 }

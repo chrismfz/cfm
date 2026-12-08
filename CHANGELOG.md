@@ -61,21 +61,25 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   503/500. Now:
   - a client's 5xx on a vhost do not count toward `CHALLENGE_RPS_5XX` or the
     5xx half of `CHALLENGE_ERR_RATIO` when the vhost's OTHER clients show its
-    origin failing: two or more of them drew 5xx, at least a fifth of their
-    responses, over the window or its last 30 s (so an outage that began
-    seconds ago on a busy vhost counts too). The requests stay in the
-    client's total and its 4xx still count. A client is judged without its
-    own requests, so one that alone drives a vhost into 5xx (a flood hitting
-    the LVE limit, a probe crashing a script) is still challenged, as is the
-    lone consumer of an API vhost. A `[challenge_origin_5xx]` line in
+    origin failing at that time: two or more of them drew 5xx, at least a
+    fifth of their responses, within 30 s of it or over the window (so an
+    outage that began seconds ago on a busy vhost counts too, and 5xx drawn
+    during a short outage stay out after the origin recovers). The requests
+    stay in the client's total and its 4xx still count. A client is judged
+    without its own requests, so one that alone drives a vhost into 5xx (a
+    flood hitting the LVE limit, a probe crashing a script) is still
+    challenged, as is a heavy client (60+ requests and 20x the vhost's
+    lower-quartile client, so cooperating flooders cannot exempt each other)
+    and the lone consumer of an API vhost. A `[challenge_origin_5xx]` line in
     `cfm.challenges.log` marks when a vhost's 5xx start being left out, and
     when it answers non-5xx again; a challenge whose last request was such a
     5xx carries it as `status_uncounted`, not as its `status`;
   - the per-IP challenge triggers never challenge an address on an nft
-    allow source: the fleet whitelist feed (every fleet node is on it),
-    `cfm.allow`, the allow nets and dyndns allows, as they already did for
-    `IGNORE_IPS` / `IGNORE_NETS`; a vhost in lockdown withdraws this, as it
-    does every client exemption. Vhost challenges (manual or automatic), WAF
+    allow source: the fleet whitelist feed (cfm-web's `/whitelist.txt`; a
+    fleet node not on it is still challenged), `cfm.allow`, the allow nets
+    and dyndns allows, as they already did for `IGNORE_IPS` /
+    `IGNORE_NETS`; a lockdown on any vhost the client reached in the window
+    withdraws this, as it does every client exemption. Vhost challenges (manual or automatic), WAF
     challenge tiers and traffic-rule challenges are unchanged: an allow-listed
     client can still meet those (Challenge Access-Control covers it there);
   - a client those triggers skip (IGNORE, allow list, challenge exclude) no

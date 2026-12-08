@@ -2,6 +2,7 @@ package webdetector
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,54 +25,68 @@ import (
 //
 // So a client's 5xx on a vhost leave the per-IP 5xx counts
 // (CHALLENGE_RPS_5XX, the 5xx half of CHALLENGE_ERR_RATIO) when the vhost's
-// OTHER clients show its origin failing: at least originFailingOthers other
-// clients (firewall.CountKey: an IPv6 client rotating in its /64 is one)
-// drew a 5xx there, and their 5xx are at least originFailingSharePct of their
-// responses, over the whole window or over its last originRecentSpan (an
-// outage that began a few seconds ago has not yet reached a fifth of a 120 s
-// window on a busy vhost, while a visitor's page load of 502s already has).
-// The requests stay in the client's total, and its 4xx still count.
+// OTHER clients show its origin failing AT THAT TIME: each bucket's 5xx are
+// judged against the others' requests within originSpan of it (and against
+// the whole window). At least originFailingOthers other clients
+// (firewall.CountKey: an IPv6 client rotating in its /64 is one) drew a 5xx,
+// and their 5xx are at least originFailingSharePct of their responses. Per
+// bucket, so an outage that began seconds ago on a busy vhost already shows,
+// and a 5xx drawn during a short outage stays uncounted after the origin
+// recovers (a window-wide or "last 30 s" verdict brought it back as soon as
+// the recent span looked healthy). The requests stay in the client's total,
+// and its 4xx still count.
 //
 // The client is judged without its own requests on purpose: a client that
 // alone drives a vhost into 5xx (a flood that hits the account's LVE limit, a
 // probe that crashes a script) would otherwise make the vhost read as failing
-// and exempt itself. A sporadic 500 on a busy vhost is far under a fifth. An
-// API vhost with a single consumer has no others: its consumer is still
-// counted (the fleet's own nodes are on the allow list, challengeSkip).
+// and exempt itself. A heavy client (originHeavyFloor requests or more, and
+// originHeavyFactor times the vhost's lower-quartile client) is never
+// exempted: three cooperating flooders would otherwise exempt each other,
+// while an outage's visitors and pollers stay well under it. What remains:
+// flooders who are every client of a vhost look like an outage by status
+// codes alone (CHALLENGE_RPS_TOTAL still applies). A sporadic 500 on a busy
+// vhost is far under a fifth. An API vhost with a single consumer has no
+// others: its consumer is still counted (allow-list it, challengeSkip).
+//
+// The vhost's picture is built from the per-address counters the client
+// counts use (ips, ips5xx, minus ipsChalExempt): the bucket totals include the
+// WooCommerce admin API requests those leave out, whose 5xx would otherwise
+// count as other clients'.
 const (
 	originFailingSharePct = 20
 	originFailingOthers   = 2
-	originRecentSpan      = 30 * time.Second
+	originSpan            = 30 * time.Second
+	originHeavyFactor     = 20
+	originHeavyFloor      = 60
 )
 
-// origin5xxSpan is a vhost's picture over one span (the window, or its
-// recent part): every response, the 5xx, and per client (CountKey) its 5xx
-// and its responses.
+// origin5xxSpan is a vhost's picture over a span of buckets: the responses,
+// the 5xx, and per client (CountKey) its 5xx and its responses.
 type origin5xxSpan struct {
 	total, c5xx int
 	client5xx   map[string]int
 	clientTotal map[string]int
 }
 
-func (s *origin5xxSpan) add(b *bucketSW, keyOf map[string]string) {
-	s.total += b.total
-	s.c5xx += b.c5xx
+func (s *origin5xxSpan) addBucket(b *bucketSW, keyOf map[string]string) {
+	for ip, n := range b.ips {
+		k := keyOf[ip]
+		n -= b.ipsChalExempt[ip]
+		if n <= 0 {
+			continue
+		}
+		s.total += n
+		if s.clientTotal == nil {
+			s.clientTotal = map[string]int{}
+		}
+		s.clientTotal[k] += n
+	}
 	for ip, n := range b.ips5xx {
+		s.c5xx += n
 		if s.client5xx == nil {
 			s.client5xx = map[string]int{}
 		}
 		s.client5xx[keyOf[ip]] += n
-	}
-	// A client's own responses, so it can be judged without them. Only the
-	// addresses that drew a 5xx (an IPv6 /64's other members, which drew none,
-	// stay in the others' total: it only lowers the others' share).
-	for ip, n := range b.ips {
-		if k, ok := keyOf[ip]; ok {
-			if s.clientTotal == nil {
-				s.clientTotal = map[string]int{}
-			}
-			s.clientTotal[k] += n
-		}
 	}
 }
 
@@ -90,51 +105,165 @@ func (s *origin5xxSpan) failingFor(k string) bool {
 	return total > 0 && c5xx > 0 && c5xx*100 >= total*originFailingSharePct
 }
 
-// origin5xx is one vhost's 5xx picture: the window and its recent part.
-type origin5xx struct {
-	window, recent origin5xxSpan
-	keyOf          map[string]string // address that drew a 5xx -> CountKey
-	recentOK       int               // non-5xx responses in the recent span
+// heavyFrom returns the request count from which a client of this span is
+// heavy: originHeavyFactor times its lower-quartile client, at least
+// originHeavyFloor.
+func (s *origin5xxSpan) heavyFrom() int {
+	if len(s.clientTotal) == 0 {
+		return originHeavyFloor
+	}
+	ts := make([]int, 0, len(s.clientTotal))
+	for _, n := range s.clientTotal {
+		ts = append(ts, n)
+	}
+	sort.Ints(ts)
+	h := ts[len(ts)/4] * originHeavyFactor
+	if h < originHeavyFloor {
+		h = originHeavyFloor
+	}
+	return h
 }
 
-// failingFor reports whether client k's 5xx on this vhost are left out.
-func (o *origin5xx) failingFor(k string) bool {
-	return o.window.failingFor(k) || o.recent.failingFor(k)
+// origin5xxJudgement is one pass's verdict on every vhost's 5xx.
+type origin5xxJudgement struct {
+	// skip[host][bucket start][client]: that client's 5xx in that bucket of
+	// that vhost do not count. Keyed by the bucket's start, which ingest's
+	// pruning does not move.
+	skip map[string]map[time.Time]map[string]bool
+	// keyOf[host][address]: the address's client (CountKey).
+	keyOf map[string]map[string]string
+	// at[address|host]: some of the address's 5xx there were left out.
+	at        map[string]bool
+	uncounted map[string]origin5xxUncounted // per vhost, for the log
+	recentOK  map[string]int                // non-5xx in the last originSpan, vhosts of prev
 }
 
-// hostOrigin5xx reads a vhost's buckets (the caller holds e.mu). nil when the
-// vhost drew no 5xx from a counted client in the window.
-func hostOrigin5xx(hs *hostState) *origin5xx {
-	if hs == nil || len(hs.buckets) == 0 {
-		return nil
+// skips reports whether ip's 5xx in bucket b of host do not count.
+func (j *origin5xxJudgement) skips(host string, b *bucketSW, ip string) bool {
+	if j == nil {
+		return false
 	}
-	var keyOf map[string]string
-	for i := range hs.buckets {
-		for ip := range hs.buckets[i].ips5xx {
-			if keyOf == nil {
-				keyOf = map[string]string{}
-			}
-			if _, ok := keyOf[ip]; !ok {
-				keyOf[ip] = firewall.CountKey(ip)
+	bs := j.skip[host]
+	if bs == nil {
+		return false
+	}
+	return bs[b.from][j.keyOf[host][ip]]
+}
+
+// uncountedAt reports whether some of ip's 5xx on host were left out. host
+// is normalised like the e.hosts key (a sample's host is the raw log field).
+func (j *origin5xxJudgement) uncountedAt(ip, host string) bool {
+	return j != nil && j.at[ip+"|"+strings.ToLower(strings.TrimSpace(host))]
+}
+
+// sampleStatus puts a challenge's sample status into extra and returns the
+// status to record. A 5xx left out of ip's counts on host is recorded as
+// status_uncounted and 0: the challenge was not raised by it, and a
+// "status=502" sample read as if it had been.
+func (j *origin5xxJudgement) sampleStatus(ip, host string, status int, extra map[string]string) int {
+	if status/100 == 5 && j.uncountedAt(ip, host) {
+		extra["status_uncounted"] = strconv.Itoa(status)
+		return 0
+	}
+	if status != 0 {
+		extra["status"] = strconv.Itoa(status)
+	}
+	return status
+}
+
+// judgeOrigin5xx judges every vhost's 5xx (the caller holds e.mu). prev is
+// the set of vhosts the last pass left 5xx out on, for recentOK.
+func (e *Engine) judgeOrigin5xx(prev map[string]struct{}) *origin5xxJudgement {
+	j := &origin5xxJudgement{
+		skip:      map[string]map[time.Time]map[string]bool{},
+		keyOf:     map[string]map[string]string{},
+		at:        map[string]bool{},
+		uncounted: map[string]origin5xxUncounted{},
+		recentOK:  map[string]int{},
+	}
+	for host, hs := range e.hosts {
+		if hs == nil || len(hs.buckets) == 0 {
+			continue
+		}
+		bs := hs.buckets
+		if _, was := prev[host]; was {
+			from := bs[len(bs)-1].to.Add(-originSpan)
+			for i := range bs {
+				if bs[i].to.After(from) {
+					j.recentOK[host] += bs[i].total - bs[i].c5xx
+				}
 			}
 		}
-	}
-	if keyOf == nil {
-		return nil
-	}
-	o := &origin5xx{keyOf: keyOf}
-	// The recent span ends at the newest bucket: the buckets carry the log's
-	// own time, not the tick's.
-	from := hs.buckets[len(hs.buckets)-1].to.Add(-originRecentSpan)
-	for i := range hs.buckets {
-		b := &hs.buckets[i]
-		o.window.add(b, keyOf)
-		if b.to.After(from) {
-			o.recent.add(b, keyOf)
-			o.recentOK += b.total - b.c5xx
+		has5xx := false
+		for i := range bs {
+			if len(bs[i].ips5xx) > 0 {
+				has5xx = true
+				break
+			}
+		}
+		if !has5xx {
+			continue
+		}
+		keyOf := map[string]string{}
+		for i := range bs {
+			for ip := range bs[i].ips {
+				if _, ok := keyOf[ip]; !ok {
+					keyOf[ip] = firewall.CountKey(ip)
+				}
+			}
+			for ip := range bs[i].ips5xx {
+				if _, ok := keyOf[ip]; !ok {
+					keyOf[ip] = firewall.CountKey(ip)
+				}
+			}
+		}
+		var win origin5xxSpan
+		for i := range bs {
+			win.addBucket(&bs[i], keyOf)
+		}
+		heavy := win.heavyFrom()
+		var hostSkip map[time.Time]map[string]bool
+		u := origin5xxUncounted{total: win.total}
+		skippedClients := map[string]bool{}
+		for i := range bs {
+			b := &bs[i]
+			if len(b.ips5xx) == 0 {
+				continue
+			}
+			var around origin5xxSpan
+			for x := range bs {
+				if bs[x].to.After(b.from.Add(-originSpan)) && bs[x].from.Before(b.to.Add(originSpan)) {
+					around.addBucket(&bs[x], keyOf)
+				}
+			}
+			for ip, n := range b.ips5xx {
+				k := keyOf[ip]
+				if win.clientTotal[k] >= heavy {
+					continue
+				}
+				if !win.failingFor(k) && !around.failingFor(k) {
+					continue
+				}
+				if hostSkip == nil {
+					hostSkip = map[time.Time]map[string]bool{}
+				}
+				if hostSkip[b.from] == nil {
+					hostSkip[b.from] = map[string]bool{}
+				}
+				hostSkip[b.from][k] = true
+				j.at[ip+"|"+host] = true
+				u.c5xx += n
+				skippedClients[k] = true
+			}
+		}
+		if hostSkip != nil {
+			j.skip[host] = hostSkip
+			j.keyOf[host] = keyOf
+			u.clients = len(skippedClients)
+			j.uncounted[host] = u
 		}
 	}
-	return o
+	return j
 }
 
 // origin5xxUncounted is what a pass left out on one vhost.
@@ -209,11 +338,13 @@ var nftAllowSource = func(ip string) string {
 // when it may:
 //   - "ignore": IGNORE_IPS / IGNORE_NETS;
 //   - "allow:<source>": an nft allow source. Such an address already passes
-//     every nft drop and every edge ban (proxyipfilter: allows first); the
-//     fleet's own nodes are on the fleet allow feed, and an API client cannot
-//     solve a challenge (orion polling mars's controller, 2026-12-08). It is
-//     a client exemption, so a vhost in lockdown withdraws it (CLAUDE.md;
-//     vhost_lockdown.go) for a challenge raised on that vhost;
+//     every nft drop and every edge ban (proxyipfilter: allows first); a
+//     fleet node on the fleet allow feed (cfm-web's whitelist; not every node
+//     is on it) is an API client that cannot solve a challenge (orion
+//     polling mars's controller, 2026-12-08). It is a client exemption, so a vhost in lockdown withdraws it (CLAUDE.md;
+//     vhost_lockdown.go) when the client reached any locked-down vhost in
+//     the window, not only the sample's: the threshold and unique-host
+//     triggers sum a client's requests across vhosts;
 //   - "exclude": a challenge exclude rule (isExcluded).
 //
 // For the per-IP triggers only: a vhost challenge (manual or automatic) keeps
@@ -222,11 +353,38 @@ func (e *Engine) challengeSkip(ip, host, ua, rule string) string {
 	if e.isBypassed(ip) {
 		return "ignore"
 	}
-	if src := nftAllowSource(ip); src != "" && !e.nginxBridge.vhostLockedDown(host, time.Now()) {
+	if src := nftAllowSource(ip); src != "" && !e.clientOnLockedVhost(ip, host) {
 		return "allow:" + src
 	}
 	if e.isExcluded(ip, host, ua, rule) {
 		return "exclude"
 	}
 	return ""
+}
+
+// clientOnLockedVhost reports whether host, or any vhost ip sent requests to
+// in the window, is in lockdown. Lockdowns are rare: with none (the usual
+// case) it costs one read-locked length check. The caller must not hold e.mu.
+func (e *Engine) clientOnLockedVhost(ip, host string) bool {
+	br := e.nginxBridge
+	if !br.hasVhostLockdowns() {
+		return false
+	}
+	now := time.Now()
+	if host != "" && br.vhostLockedDown(host, now) {
+		return true
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	for h, hs := range e.hosts {
+		if hs == nil || !br.vhostLockedDown(h, now) {
+			continue
+		}
+		for i := range hs.buckets {
+			if hs.buckets[i].ips[ip] > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }

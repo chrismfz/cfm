@@ -538,6 +538,19 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
 		return
 	}
 
+	// A client's 5xx drawn while a vhost's origin failed for its other
+	// clients do not count against it (challenge_origin5xx.go). Judged once
+	// per pass, only when a 5xx trigger is on; every section's sample status
+	// reads it.
+	var o5j *origin5xxJudgement
+	if e.cfg.ChallengeIP5xxRPSMin > 0 || e.cfg.ChallengeIPErrRatioMin > 0 {
+		prev := e.origin5xxPrev()
+		e.mu.RLock()
+		o5j = e.judgeOrigin5xx(prev)
+		e.mu.RUnlock()
+		e.noteOrigin5xxFailing(o5j.uncounted, o5j.recentOK)
+	}
+
         // NOTE: We may emit challenges from CHALLENGE_PATHS and/or from threshold rules.
         havePaths := e.cfg.ChallengePathsEnabled && len(e.chalRules) > 0
         haveThr := e.cfg.ChallengeIPRPSMin > 0 ||
@@ -755,7 +768,7 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                 if ctx.Host != "" { extra["host"] = ctx.Host }
                 if ctx.URI != ""  { extra["uri"]  = ctx.URI }
                 if ctx.Method != "" { extra["method"] = ctx.Method }
-                if ctx.Status != 0  { extra["status"] = fmt.Sprintf("%d", ctx.Status) }
+                sampleStatus := o5j.sampleStatus(ipStr, ctx.Host, ctx.Status, extra)
 
                 alet := core.Alert{
                     When:    now,
@@ -776,7 +789,7 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                 // Past the skip gate: only a client that will be challenged counts
                 // against the section's budget.
                 tk.take(clientOf[ipStr])
-                e.RecordIPChallenge(ipStr, ctx.Host, rule, ctx.URI, ctx.Method, ctx.Status, ttl)
+                e.RecordIPChallenge(ipStr, ctx.Host, rule, ctx.URI, ctx.Method, sampleStatus, ttl)
                 alet.Samples = e.ipSamples(ipStr, 8)
                 tk.notify(&alet, clientOf[ipStr])
                 select { case out <- alet: default: }
@@ -993,7 +1006,8 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
 
                                         // NEW: sample method/status if known
                                         if ctx := lastCtx[c.ip]; ctx.Method != "" { extra["method"] = ctx.Method }
-                                        if ctx := lastCtx[c.ip]; ctx.Status != 0 { extra["status"] = fmt.Sprintf("%d", ctx.Status) }
+                                        sampleStatus := 0
+                                        if ctx := lastCtx[c.ip]; ctx.Status != 0 { sampleStatus = o5j.sampleStatus(c.ip, ctx.Host, ctx.Status, extra) }
 
                                         a := core.Alert{
                                                 When:    now,
@@ -1016,7 +1030,7 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                                         tk.take(clientOf[c.ip])
                                         // Recorded only past the gate: an IGNORE'd, allow-listed or excluded
                                         // client is not challenged, so it gets no challenge_issued row either.
-                                        e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Status, ttl)
+                                        e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, sampleStatus, ttl)
 
                                         a.Samples = e.ipSamples(c.ip, maxSamples)
                                         tk.notify(&a, clientOf[c.ip])
@@ -1042,53 +1056,12 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
             exempt int // isWooAdminAPIPath requests: out of total
         }
         st := make(map[string]*agg2)
-        // A client's 5xx on a vhost whose other clients show the origin
-        // failing do not count against it (challenge_origin5xx.go). Only
-        // judged when a 5xx trigger is on.
-        judge5xx := e.cfg.ChallengeIP5xxRPSMin > 0 || e.cfg.ChallengeIPErrRatioMin > 0
-        uncounted5xx := map[string]origin5xxUncounted{} // host -> what was left out
-        uncountedAt := map[string]bool{}                // ip|host whose 5xx were left out
-        var prev5xx map[string]struct{}
-        recentOK := map[string]int{} // for the vhosts left out last pass
-        if judge5xx {
-            prev5xx = e.origin5xxPrev()
-        }
-
         func() {
         e.mu.RLock()
 
             defer e.mu.RUnlock()
             for host, hs := range e.hosts {
                 if hs == nil { continue }
-                var o5 *origin5xx
-                if judge5xx {
-                    o5 = hostOrigin5xx(hs)
-                    if _, was := prev5xx[host]; was && o5 != nil {
-                        recentOK[host] = o5.recentOK
-                    } else if was {
-                        // No 5xx left in the window: any answer counts.
-                        for i := range hs.buckets {
-                            recentOK[host] += hs.buckets[i].total
-                        }
-                    }
-                }
-                // The clients (CountKey) whose 5xx here are left out.
-                var skip5xx map[string]bool
-                if o5 != nil {
-                    for k := range o5.window.client5xx {
-                        if o5.failingFor(k) {
-                            if skip5xx == nil { skip5xx = map[string]bool{} }
-                            skip5xx[k] = true
-                        }
-                    }
-                    if len(skip5xx) > 0 {
-                        u := origin5xxUncounted{clients: len(skip5xx), total: o5.window.total}
-                        for k := range skip5xx {
-                            u.c5xx += o5.window.client5xx[k]
-                        }
-                        uncounted5xx[host] = u
-                    }
-                }
                 for i := range hs.buckets {
                     b := &hs.buckets[i]
                     for ip, n := range b.ips {
@@ -1105,8 +1078,7 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                     }
                     if b.ips5xx != nil {
                         for ip, n := range b.ips5xx {
-                            if skip5xx != nil && skip5xx[o5.keyOf[ip]] {
-                                uncountedAt[ip+"|"+host] = true
+                            if o5j.skips(host, b, ip) {
                                 continue
                             }
                             a := st[ip]
@@ -1141,9 +1113,6 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                 lastCtx[ip] = ctx
             }
         }()
-        if judge5xx {
-            e.noteOrigin5xxFailing(uncounted5xx, recentOK)
-        }
 
         // An IPv6 client counts as its /64 (firewall.CountKey): its addresses'
         // counts add up.
@@ -1270,12 +1239,7 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
             // The sample is the client's last error or POST. A 5xx the origin
             // failing left out of its counts did not trigger this: shown as
             // such, never as the status the rule fired on.
-            sampleStatus := ctx.Status
-            if sampleStatus/100 == 5 && uncountedAt[ipStr+"|"+ctx.Host] {
-                extra["status_uncounted"] = fmt.Sprintf("%d", sampleStatus)
-                sampleStatus = 0
-            }
-            if sampleStatus != 0 { extra["status"] = fmt.Sprintf("%d", sampleStatus) }
+            sampleStatus := o5j.sampleStatus(ipStr, ctx.Host, ctx.Status, extra)
 
             alet := core.Alert{
                 When:    now,
@@ -1382,7 +1346,7 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
             }
             if ctx.Host != "" { extra["host"] = ctx.Host }
             if ctx.URI != ""  { extra["uri"]  = ctx.URI }
-            if ctx.Status != 0 { extra["status"] = fmt.Sprintf("%d", ctx.Status) }
+            sampleStatus := o5j.sampleStatus(ipStr, ctx.Host, ctx.Status, extra)
 
             alet := core.Alert{
                 When:    now,
@@ -1404,7 +1368,7 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
             tk.take(clientOf[ipStr])
             // Recorded only past the gate: an IGNORE'd, allow-listed or excluded
             // client is not challenged, so it gets no challenge_issued row either.
-            e.RecordIPChallenge(ipStr, ctx.Host, "CHALLENGE_MALFORMED", ctx.URI, ctx.Method, ctx.Status, ttl)
+            e.RecordIPChallenge(ipStr, ctx.Host, "CHALLENGE_MALFORMED", ctx.URI, ctx.Method, sampleStatus, ttl)
             alet.Samples = e.ipSamples(ipStr, maxSamples)
             tk.notify(&alet, clientOf[ipStr])
             select { case out <- alet: default: }
@@ -1495,6 +1459,7 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
             }
             if ctx.Host != "" { extra["host"] = ctx.Host }
             if ctx.URI != ""  { extra["uri"]  = ctx.URI }
+            sampleStatus := o5j.sampleStatus(ipStr, ctx.Host, ctx.Status, extra)
 
             alet := core.Alert{
                 When:    now,
@@ -1516,7 +1481,7 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
             tk.take(clientOf[ipStr])
             // Recorded only past the gate: an IGNORE'd, allow-listed or excluded
             // client is not challenged, so it gets no challenge_issued row either.
-            e.RecordIPChallenge(ipStr, ctx.Host, "CHALLENGE_UNIQUA", ctx.URI, ctx.Method, ctx.Status, ttl)
+            e.RecordIPChallenge(ipStr, ctx.Host, "CHALLENGE_UNIQUA", ctx.URI, ctx.Method, sampleStatus, ttl)
             alet.Samples = e.ipSamples(ipStr, maxSamples)
             tk.notify(&alet, clientOf[ipStr])
             select { case out <- alet: default: }
