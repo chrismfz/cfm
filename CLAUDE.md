@@ -747,6 +747,16 @@ decisions, the body burn-in's `BURNIN_ENFORCE_IDS`).
   failure (early bugs: zombie tailers, panics, snapshot-refresh races). An
   unknown must never read as OK: a failed read is an error, not a clean empty
   result.
+- **A failed edge reload is never silent, and never worked around.** The
+  package's reload after an upgrade warns loudly on failure (pinned by
+  `check_package_lua_delivery.sh`), never HUPs the master instead (that hides
+  a unit that cannot reload), and `edge_health` check I
+  (`edge-reload-stale`) warns while the workers predate CFM's Lua or the
+  unit's last reload failed (rigel, 2026-12-08: securetmp vs `PrivateTmp`,
+  8 h of old Lua). In a boot-time script a write that fails (a read-only root
+  for seconds after an unclean shutdown) is an unknown: change nothing and
+  say so, never turn it into a decision such as "IPv4 only"
+  (`cfm-edge-listen-v6.sh` `dir_writable`, `docs/edge-ipv6.md` gotcha 10).
 - **mmap'd readers: the lock must cover the READ, not just the pointer
   load.** `internal/enrich` GeoLite2 readers are mmap'd (`Close` munmaps); a
   lookup that dropped `mu.RLock` before reading crashed the daemon (SIGSEGV)

@@ -538,6 +538,11 @@ func stubEdgeHealth(t *testing.T) func() {
 	oNAT, oWSLog := edgeHealthNATReport, edgeHealthWebShieldLog
 	edgeHealthNATReport = func(context.Context) (netfilterdiag.Report, error) { return netfilterdiag.Report{}, nil }
 	edgeHealthWebShieldLog = filepath.Join(t.TempDir(), "absent.log")
+	oReload := edgeHealthReloadProbe
+	// Check I: a healthy edge (workers newer than the Lua, no failed reload).
+	edgeHealthReloadProbe = func(context.Context, string) edgeReloadProbe {
+		return healthyReloadProbe()
+	}
 	oRealIP := edgeHealthOriginRealIP
 	edgeHealthOriginRealIP = func() (originrealip.Probe, bool) {
 		return originrealip.Probe{Panel: "cpanel", Stack: "apache", Trusted: true, Directive: "RemoteIP{Internal,Trusted}Proxy 127.0.0.1", Source: "/etc/apache2/conf.d/i360.remoteip.conf", Header: "X-Forwarded-For"}, true
@@ -545,6 +550,7 @@ func stubEdgeHealth(t *testing.T) func() {
 	return func() {
 		edgeHealthNATReport, edgeHealthWebShieldLog = oNAT, oWSLog
 		edgeHealthOriginRealIP = oRealIP
+		edgeHealthReloadProbe = oReload
 		edgeHealthDirectBounces, edgeHealthDownloadBounces = oDirect, oDownloads
 		edgeHealthDetect, edgeHealthScanAccess, edgeHealthScanError, edgeHealthBridgeConfigPaths, edgeHealthNow, edgeHealthCDNSuspects, edgeHealthChallengeServing = oDet, oAcc, oErr, oBridge, oNow, oCDN, oServ
 	}
