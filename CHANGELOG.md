@@ -48,6 +48,33 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   burn-in: a `//` path confusion (`BATCH_PATH_CONFUSION`) and a nested batch
   (`BATCH_NESTED`).
 
+### Fixed
+- **A failing origin no longer gets its visitors challenged, and the fleet's
+  own nodes are not challenged at all.** On 2026-12-08, after a power cut,
+  mars's Apache stayed down for ~10 minutes; the edge answered 502 to
+  everything, and `CHALLENGE_ERR_RATIO` challenged orion and two more fleet
+  nodes polling controller.myip.gr's API (an API client cannot solve a
+  challenge, so orion's DNS-server sync failed too). The same rule challenged
+  scanners on virgo's vhosts only because their origin was down, and
+  `CHALLENGE_RPS_5XX` regularly challenged visitors loading images while a
+  site sat at its LVE limit (508) or its PHP answered 503/500. Now:
+  - a vhost whose origin is failing in the window (5xx at least half its
+    responses, or a fifth of them to two or more clients) holds no 5xx
+    against a client: they leave `CHALLENGE_RPS_5XX` and the 5xx half of
+    `CHALLENGE_ERR_RATIO` (the requests stay in the client's total, and its
+    4xx still count). A client that alone draws 5xx from a healthy vhost is
+    still challenged. A `[challenge_origin_5xx]` line in
+    `cfm.challenges.log` marks when a vhost turns failing and when it
+    recovers;
+  - the per-IP challenge triggers never challenge an address on an nft
+    allow source: the fleet whitelist feed (every fleet node is on it),
+    `cfm.allow`, the allow nets and dyndns allows, as they already did for
+    `IGNORE_IPS` / `IGNORE_NETS`. A vhost challenge (manual or automatic)
+    is unchanged;
+  - a client those triggers skip (IGNORE, allow list, challenge exclude) no
+    longer gets a `challenge_issued` row or log line: they were written
+    before the skip, so an exempt client showed as "Challenge served".
+
 ### Changed
 - **WAF promotion policy: a CVE under active exploitation may ship at
   `block` (403) or `challenge` directly** when its detector is keyed on the

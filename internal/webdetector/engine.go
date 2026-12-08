@@ -651,6 +651,9 @@ type Engine struct {
 
 	// Challenge emit cooldown separate from blocks
 	ipLastChalEmit map[string]time.Time
+	// origin5xxFailing: the vhosts whose origin was failing at the last
+	// per-IP threshold pass (challenge_origin5xx.go), under emitMu.
+	origin5xxFailing map[string]struct{}
 
 	// Subnet challenge emit cooldown
 	subnetLastChalEmit map[string]time.Time
