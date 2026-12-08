@@ -108,17 +108,17 @@ func TestUniqueIPsCountsClients(t *testing.T) {
 // A /64 over a per-IP challenge threshold is challenged on each of its
 // addresses; only one of the alerts notifies.
 func TestChallengeFansOutToTheClientsAddresses(t *testing.T) {
-	e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute, ChallengeIPMalformedMin: 3, ChallengeNotify: true})
+	e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute, ChallengeIPNoUAMin: 3, ChallengeNotify: true})
 	now := float64(time.Now().Unix())
 	for i, ip := range []string{"2001:db8:1:2::a", "2001:db8:1:2::b", "2001:db8:1:2::b", "2001:db8:1:2::c"} {
-		e.ingest(LogRec{TS: now + float64(i), IP: ip, Host: "example.com", Method: "get", URI: "/x", Status: 400, UA: "ua"}, "raw")
+		e.ingest(LogRec{TS: now + float64(i), IP: ip, Host: "example.com", Method: "get", URI: "/x", Status: 404, UA: ""}, "raw")
 	}
 	out := make(chan core.Alert, 16)
 	e.emitIPChallenges(time.Now(), out)
 	close(out)
 	got := map[string]string{}
 	for a := range out {
-		if a.Extra["rule"] != "CHALLENGE_MALFORMED" {
+		if a.Extra["rule"] != "CHALLENGE_NO_UA" { // was CHALLENGE_MALFORMED, retired 2026-12-08
 			continue
 		}
 		if a.Extra["client"] != "2001:db8:1:2::/64" {
@@ -167,15 +167,17 @@ func TestEveryPerIPChallengeAggregatorGroupsClients(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(b)
-	if n := strings.Count(src, "groupIPAggs("); n != 5 {
-		t.Fatalf("groupIPAggs calls: %d, want 5", n)
+	// Four per-IP aggregators since CHALLENGE_MALFORMED's retirement
+	// (2026-12-08).
+	if n := strings.Count(src, "groupIPAggs("); n != 4 {
+		t.Fatalf("groupIPAggs calls: %d, want 4", n)
 	}
-	if n := strings.Count(src, "expandClients("); n != 4 { // CHALLENGE_PATHS expands its ranked candidates
-		t.Fatalf("expandClients calls: %d, want 4", n)
+	if n := strings.Count(src, "expandClients("); n != 3 { // CHALLENGE_PATHS expands its ranked candidates
+		t.Fatalf("expandClients calls: %d, want 3", n)
 	}
 	for _, call := range []string{"tk.can(", "tk.take(", "tk.notify("} {
-		if n := strings.Count(src, call); n != 5 {
-			t.Fatalf("%s calls: %d, want 5", call, n)
+		if n := strings.Count(src, call); n != 4 {
+			t.Fatalf("%s calls: %d, want 4", call, n)
 		}
 	}
 }
@@ -217,10 +219,12 @@ func TestEmitIPBlocksOncePerClient(t *testing.T) {
 // address (however busy) is not challenged and shields no neighbour, and
 // the members beyond each client's first are bounded per tick.
 func TestChallengeMembersOwnGatesAndBudget(t *testing.T) {
+	// No-UA requests (CHALLENGE_NO_UA; the rule this test used,
+	// CHALLENGE_MALFORMED, was retired 2026-12-08).
 	malformed := func(e *Engine, ips ...string) {
 		now := float64(time.Now().Unix())
 		for i, ip := range ips {
-			e.ingest(LogRec{TS: now + float64(i), IP: ip, Host: "example.com", Method: "get", URI: "/x", Status: 400, UA: "ua"}, "raw")
+			e.ingest(LogRec{TS: now + float64(i), IP: ip, Host: "example.com", Method: "get", URI: "/x", Status: 404, UA: ""}, "raw")
 		}
 	}
 	drain := func(e *Engine) map[string]core.Alert {
@@ -229,13 +233,13 @@ func TestChallengeMembersOwnGatesAndBudget(t *testing.T) {
 		close(out)
 		got := map[string]core.Alert{}
 		for a := range out {
-			if a.Extra["rule"] == "CHALLENGE_MALFORMED" {
+			if a.Extra["rule"] == "CHALLENGE_NO_UA" {
 				got[a.Key] = a
 			}
 		}
 		return got
 	}
-	cfg := Config{Every: time.Second, Window: 2 * time.Minute, ChallengeIPMalformedMin: 3, ChallengeNotify: true}
+	cfg := Config{Every: time.Second, Window: 2 * time.Minute, ChallengeIPNoUAMin: 3, ChallengeNotify: true}
 
 	e := NewEngine(cfg)
 	e.chalExcludeFunc = func(ip, host, ua, asn, ptr, rule string) (string, bool) {
@@ -368,7 +372,7 @@ func TestPerIPChallengeRulesJudgeTheClient(t *testing.T) {
 	}{
 		{"CHALLENGE_UNIQPATHS_IP", Config{ChallengeIPUniqPathsEnabled: true, ChallengeIPUniqPathsMin: 3}, func(i int) (string, string) { return fmt.Sprintf("/p%d", i), "ua" }},
 		{"CHALLENGE_NO_UA", Config{ChallengeIPNoUAMin: 3}, func(i int) (string, string) { return "/x", "" }},
-		{"CHALLENGE_UNIQUA", Config{ChallengeIPUniqUAMin: 3}, func(i int) (string, string) { return "/x", fmt.Sprintf("ua%d", i) }},
+		{"CHALLENGE_UNIQUA", Config{ChallengeIPUniqUAMin: 3, ChallengeIPUniqUAMode: "enforce"}, func(i int) (string, string) { return "/x", fmt.Sprintf("ua%d", i) }},
 	}
 	for _, c := range cases {
 		t.Run(c.rule, func(t *testing.T) {

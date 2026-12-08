@@ -168,17 +168,15 @@ type Config struct {
 	ChallengeIPPostRatioMin float64 // CHALLENGE_POST_RATIO_MIN (POST/total)
 	ChallengeIPNoUAMin      int     // CHALLENGE_NO_UA_MIN (empty/"-" UA hits)
 
-	// Malformed request burst: 400 Bad Request + 414 URI Too Long + 431 Headers Too Large.
-	// High counts indicate header/URI fuzzing or WAF bypass tooling.
-	// Action: challenge (escalate to block via BLOCK config if repeat offender).
-	ChallengeIPMalformedMin int           // CHALLENGE_MALFORMED_MIN (abs count in window)
-	ChallengeIPMalformedTTL time.Duration // CHALLENGE_MALFORMED_TTL
-
-	// UA churn: an IP rotating too many distinct User-Agent strings in the window.
-	// Tooling tries to evade UA-based heuristics by rotating; real browsers don't.
-	ChallengeIPUniqUAMin int           // CHALLENGE_UNIQUA_MIN
-	ChallengeIPUniqUATTL time.Duration // CHALLENGE_UNIQUA_TTL
-	ChallengeIPUniqUACap int           // CHALLENGE_UNIQUA_CAP (memory safety)
+	// UA churn: a client (firewall.CountKey) with MIN+ distinct User-Agent
+	// strings over the WINDOW, summed across hosts. Tooling rotates UAs; real
+	// browsers do not (though a carrier NAT can look the same). Log-only
+	// unless CHALLENGE_UNIQUA_MODE = enforce (operator, 2026-12-08). The
+	// malformed-burst rule (CHALLENGE_MALFORMED_*) was retired that day.
+	ChallengeIPUniqUAMin  int           // CHALLENGE_UNIQUA_MIN (0 = off)
+	ChallengeIPUniqUATTL  time.Duration // CHALLENGE_UNIQUA_TTL: the challenge's / the would_challenge dedupe's life
+	ChallengeIPUniqUACap  int           // CHALLENGE_UNIQUA_CAP: distinct UAs kept per address per bucket
+	ChallengeIPUniqUAMode string        // CHALLENGE_UNIQUA_MODE: "log" (default) | "enforce"
 
 	// --- VHOST-wide challenge modes ---
 
@@ -685,13 +683,6 @@ func (c *Config) FillDefaults() {
 		}
 		if c.ChallengeSubnetCap <= 0 {
 			c.ChallengeSubnetCap = 2048
-		}
-	}
-
-	// Malformed burst defaults (only if enabled)
-	if c.ChallengeIPMalformedMin > 0 {
-		if c.ChallengeIPMalformedTTL <= 0 {
-			c.ChallengeIPMalformedTTL = 30 * time.Minute
 		}
 	}
 
