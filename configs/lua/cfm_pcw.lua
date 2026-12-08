@@ -8,13 +8,13 @@
 -- edge-local measurement of the "solved the challenge, now scraping page after
 -- page" class, which the in-path decision path cannot act on (Step 2b skips the
 -- /nginx/decision RPC). Read the lines via edge_error_tail. Docs:
--- docs/challenge-score-b2.md, docs/challenge-score.md.
+-- docs/challenge.md §11 (`cfm_pcw` (B2)).
 --
 -- Why cadence, NOT the plan's original "no-asset silence": static assets bypass
 -- cfm.lua entirely (the static-asset location's `access_by_lua_block { return; }`),
 -- so asset fetches are invisible here and every real browser would look "silent";
 -- browser caching breaks it further. Nav cadence is cache-immune and fully
--- observable. (docs/challenge-score-b2.md §2.)
+-- observable. (docs/challenge.md §11.)
 
 local _M = { _VERSION = "1" }
 local shd = require "cfm_shdict" -- counters: never dict:incr(key, n, init) (see cfm_shdict.lua)
@@ -76,7 +76,7 @@ end
 -- per-browser identity, so a shared egress (CGNAT / office NAT) where many real
 -- users are cleared for the SAME host still pools into one counter — a known FP
 -- class this shadow measures and that any consumer must handle NAT-aware before it
--- ever gates traffic (docs/challenge-score-b2.md §6; B3, the designed one, was
+-- ever gates traffic (docs/challenge.md §11; B3, the designed one, was
 -- dropped 2026-09-29). Keying by host (not IP alone) at least
 -- stops cross-host aggregation and matches the "one client hammering one host"
 -- scraper shape.

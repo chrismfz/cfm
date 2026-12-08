@@ -9,7 +9,7 @@ import (
 )
 
 // challenge_score.go — Track-2 Stage 1a: a daemon-side, per-IP, LOG-ONLY
-// "challenge-abuse score" (docs/challenge-score.md). It fuses the daemon-visible
+// "challenge-abuse score" (docs/challenge.md §11). It fuses the daemon-visible
 // challenge-time TELLS CFM already records — a solve carrying a CONVICTED
 // solver-farm FINGERPRINT (the fingerprint-anchored spine, B3), an
 // implausibly-fast solve, a self-contradictory (UA-lie) solve, a solve from a
@@ -67,7 +67,7 @@ const (
 
 	// The fingerprint spine (chalScoreWFarmFP) is the dominant single tell: a
 	// convicted fingerprint is the strongest per-client guilt the fleet produces
-	// (docs/traffic-classifier.md § "Third grain"), and it travels with the client
+	// (docs/challenge.md §11), and it travels with the client
 	// across vhosts and IPs where the vhost mark cannot. It is weighted above the
 	// vhost-farm and UA-lie tells so a client repeatedly solving with a convicted
 	// fingerprint climbs to would_deny while a single solve alone stays under T1.
@@ -76,7 +76,7 @@ const (
 	// what the shadow measures before any enforcement keys on the fingerprint
 	// (a coarse bucket is never denied bare: the one enforcement path is the
 	// operator-armed fingerprint policy, whose challenge_v2 tier is the
-	// interactive answer — docs/abuse-defense-master-plan.md §5; JA4H and the
+	// interactive answer — docs/challenge.md §1.2, D2; JA4H and the
 	// B3 seed map were dropped 2026-09-29).
 
 	// chalScoreFastMS: an issue→submit gap below this is "too fast" — native/GPU
@@ -104,7 +104,7 @@ const (
 	// that an IP is STILL at would_deny, so one durable row per hour per IP keeps the
 	// sqlite lean — a sustained denier writes ≤24 rows/day, not one per log line. The
 	// full fine-grained detail stays in the (rotated) log. See persistDue + the
-	// "Durable capture" note in docs/challenge-score.md.
+	// `challenge_score` row in docs/challenge.md §11.
 	chalScorePersistEvery = time.Hour
 )
 
@@ -341,7 +341,7 @@ func (e *Engine) RecordChallengeScoreSolve(s ChallengeSolve) {
 		return
 	}
 	// Never score an operator-trusted IP (IGNORE_IPS / IGNORE_NETS) — the shared-
-	// egress / NAT guard the design requires (docs/challenge-score.md §7).
+	// egress / NAT guard the design requires (docs/challenge.md §11).
 	if e.isBypassed(s.IP) {
 		return
 	}

@@ -495,7 +495,7 @@ subject: a vhost-wide 403 takes the site down, and the narrow form, a
 UA-cluster traffic rule, is evaded by randomising one header. The actuator
 that fits (raising the vhost's PoW difficulty while flagged) needs per-vhost
 difficulty and a faster browser solver first; see
-`docs/roadmaps/challenge-engine.md`.
+`docs/challenge.md` §3 (the `harden` rung).
 
 `COOLDOWN` (30m) bounds how often the alert is emitted per vhost.
 `NOTIFY_COOLDOWN` (6h) bounds the notifications, on every track: between the
@@ -837,7 +837,7 @@ nothing else (no challenge, store entry, history row, edge push, alert or ban):
   (the old reference value); in log mode that only writes more lines. The
   reference is 12.
 - Its per-address UA map is its own: the would_target / `shift=` UA kind
-  reads a separate map (`docs/vhost-auto-arm.md` §10.3), unchanged by it.
+  reads a separate map (`docs/challenge-arming.md` §5.3), unchanged by it.
 
 **`CHALLENGE_MALFORMED` is retired** (2026-12-08). It challenged a client
 with 15+ responses of 400 / 414 / 431 in the window. It never ran (its keys
@@ -883,7 +883,7 @@ is fixed by holding that rule, not the package. One exception:
 `legacy_edge_on_modern_chrome` (an EdgeHTML `Edge/12`–`18` token beside
 Chrome/80+) is also read by the ChallengeV2 scorer as the tell `ua_lie` (in
 the device-claim group); even there it never fails a solve alone (see
-`docs/traffic-classifier.md`, "ua_lie").
+`docs/challenge.md` §4, "ua_lie").
 
 Checked on every challenge solve, it is surfaced as `ua_impossible=<reasons>`
 in `cfm.challenges.log`, `payload.ua_impossible` on the `challenge_solved`
@@ -1110,7 +1110,7 @@ A `[<section>.leniency]` block gives a section a **softer block policy** for
 sources that match a country or ASN, and can keep those blocks off the shared
 fleet blocklist. Origin is never trusted to skip enforcement: a match only
 *softens* the action (a short ban instead of a permanent one); see
-`webdetector-refactor.md` §4a for why GeoIP / ASN must stay additive-only.
+`challenge.md` §1.1 (invariant 4) for why GeoIP / ASN must stay additive-only.
 
 **Lookup.** Only the exact companion of the running section is read:
 `[ssh_auth]` reads `[ssh_auth.leniency]`, `[custom:x]` reads

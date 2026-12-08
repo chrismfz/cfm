@@ -1042,7 +1042,7 @@ func init() {
 		// Kill switch for the real-input rescue of a failing armed solve;
 		// default on.
 		webdet.ConfigureChallengeV2InputRescue(kvBool(kv, "CHALLENGE_V2_INPUT_RESCUE", true))
-		// The under-attack confirm step (docs/targeted-challenge-design.md §4):
+		// The under-attack confirm step (docs/challenge.md §7.1):
 		// off | manual (default: an operator's `attack on` only) | auto, and the
 		// countries that never see it (default GR,CY; "none" = everyone).
 		webdet.ConfigureChallengeV2Confirm(

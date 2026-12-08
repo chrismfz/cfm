@@ -16,7 +16,7 @@ import (
 )
 
 // challenge_confirm.go — the under-attack confirm step
-// (docs/targeted-challenge-design.md §4, increment B / step S4).
+// (docs/challenge.md §7.1; increment B / step S4).
 //
 // While a vhost is UNDER_ATTACK, a solve that passed Rung 1 but carries no
 // trusted input at all (ptr, tch and key all 0, or no payload) earns no

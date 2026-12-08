@@ -21,8 +21,8 @@ import (
 // bridge are rebuilt; the edge kept serving the challenge until its TTL), and
 // nothing said what an arm cost: how many clients it challenged, how many of
 // them solved (people) and how many were bots. This ledger writes that, and
-// the shadow readings the next decisions need (docs/abuse-defense-master-plan.md
-// §5 V1, docs/targeted-challenge-design.md):
+// the shadow readings the next decisions need (V1; docs/challenge-arming.md
+// §5):
 //
 //   - auto_on_ctx (one line after each auto_on, cfm.challenges.log): the
 //     trigger, would_skip=score_only for an arm the score alone set (P2), the

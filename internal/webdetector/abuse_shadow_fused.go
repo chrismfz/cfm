@@ -7,8 +7,8 @@ import (
 	"cfm/internal/logging"
 )
 
-// abuse_shadow_fused.go — Track-1 score fusion, LOG-ONLY (docs/traffic-classifier.md
-// → "Track-1 shadow fusion"). It measures how often the vhost-level shadow signals
+// abuse_shadow_fused.go — Track-1 score fusion, LOG-ONLY (docs/challenge.md §11,
+// Signals F / G / H / fused). It measures how often the vhost-level shadow signals
 // (facet / cost / dc), fused as weighted contributors on top of the live suspicious
 // score, WOULD newly arm a vhost that the live score alone did not — WITHOUT
 // touching the live arm. It writes one `signal=fused_score … verdict=…` line per

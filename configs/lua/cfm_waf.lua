@@ -195,7 +195,7 @@ local CFG = {
   -- Fires ONLY when a UA CLAIMS a Sec-Fetch-capable browser (Chrome >= 76 /
   -- Firefox >= 90) yet a text/html GET|HEAD navigation carries NO Sec-Fetch-*
   -- AND NO Accept-Language — a stacked weak signal, categorical together, that a
-  -- real browser normally never trips (Track-2 Stage 1b; docs/challenge-score.md).
+  -- real browser normally never trips (Track-2 Stage 1b; docs/challenge.md §11).
   -- Honest curl/wget/python clients never claim a browser, so they never match;
   -- self-declared crawlers and infra paths are skipped in the detector, and the
   -- known real-browser exception (in-app WebViews: social apps such as TikTok,

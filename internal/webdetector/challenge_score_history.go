@@ -13,7 +13,7 @@ import (
 // ledger's SECOND source after solver_farm. Mirrors RecordSolverFarmFinding (the
 // detector/emit path publishes; this subscribes/persists).
 //
-// Deliberately LEAN (docs/challenge-score.md § "Durable capture"), because this is a
+// Deliberately LEAN (docs/challenge.md §11, `challenge_score`), because this is a
 // per-IP shadow signal, not a rare finding:
 //   - only the would_deny (T2) tier is persisted; would_harden stays log-only (grep).
 //   - a per-IP hourly throttle (chalScorePersistEvery, applied via persistDue) caps a

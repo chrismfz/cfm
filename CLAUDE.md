@@ -766,10 +766,12 @@ decisions, the body burn-in's `BURNIN_ENFORCE_IDS`).
   failed the whole record).
 
 ### Traffic classifier / fingerprint reputation ("evidence ledger") — shadow-first signals, operator-armed enforcement
-Read **`docs/abuse-defense-progress.md`** first (where we are), then
-**`docs/abuse-defense-master-plan.md`** (THE plan of record and decision log;
-other docs' phase checklists are frozen). Every tell, line key, measurement and
-the observability contract: `docs/traffic-classifier.md` (§7 lists the rest).
+Read **`docs/abuse-defense-progress.md`** first (where we are, the dated
+measurements), then the plan of record and decision log for each side:
+**`docs/challenge.md`** for the challenge itself (doctrine, the page, PoW, the
+score, grains, confirm and ask, clearance, every tell and log key) and
+**`docs/challenge-arming.md`** for when a vhost or an IP gets challenged and
+when it lifts (the arm ledger, P1–P8).
 
 **The invariant — do not cross it: no SIGNAL keys enforcement on a fingerprint
 automatically.** A fingerprint (TLS/JA4) is a **population, not one client**
@@ -833,8 +835,8 @@ Knobs `[webdetector] FP_POLICY` (`0` kills all kinds) / `FP_POLICY_ALLOW_FPS`.
 - The malpath challenge also revokes the IP's clearance (the edge must not
   honour, nor the challenge page wave through, a revoked cookie), and its
   failed visits hold, then ban — malpath-marked IPs only: other grains'
-  rejects are site owners' own bots and arm-held farms. Detail: master plan
-  §5 slice E.
+  rejects are site owners' own bots and arm-held farms. Detail:
+  `docs/challenge.md`, the per-IP challenges.
 - **A reject writes its own `challenge_v2_reject` history row, never
   `challenge_solved`** (`detection_history type=challenge_v2_reject
   node="all"` is the FP-hunting query).
@@ -963,11 +965,9 @@ cPanel — every rule here exists because of that. Design + as-built:
 | Detectors (incl. leniency §6) | `docs/DETECTORS.md` |
 | Detectors config unification (design: srcresolve / detectors.d overlays / converged defaults) | `docs/detectors-config-unification.md` |
 | `what's_wrong` root-cause engine (contract + roadmap) | `docs/whats-wrong-rootcause.md` |
-| Challenge engine design (PoW/solver/TLS-fp) | `docs/roadmaps/challenge-engine.md` |
-| Abuse defense (challenge / classifier / fingerprint) — **PLAN OF RECORD** | `docs/abuse-defense-master-plan.md` (the one roadmap + decision log, both repos) |
+| The challenge (ChallengeV2: doctrine, page, PoW, score, grains, confirm and ask, clearance, tells, signals, log keys) — **PLAN OF RECORD** + decision log | `docs/challenge.md` · central fingerprint store in **cfm-web** (`cfm-web:docs/fingerprint-reputation.md`) |
+| Challenge arming (when a vhost or an IP gets challenged, who passes, when it lifts; the arm ledger, P1–P8, P8 = segments instead of the whole vhost) — **PLAN OF RECORD** + decision log | `docs/challenge-arming.md` |
 | Abuse defense — **progress journal** (start here: current picture, fleet state, weekly reads) | `docs/abuse-defense-progress.md` |
-| Traffic classifier / fingerprint evidence ledger (node side) — design hub | `docs/traffic-classifier.md` (node design: evidence grains + actuator ladder + ChallengeV2 rung) · per-IP score `docs/challenge-score.md` · central store in **cfm-web** (`cfm-web:docs/fingerprint-reputation.md`) |
-| Web detector abuse-targeting refactor (living) | `docs/webdetector-refactor.md` |
 | Under-Attack Mode (design: escalation state + campaign fingerprinter) | `docs/under-attack-mode.md` |
 | Edge unification & shared Lua (angie/openresty) | `docs/edge-unification-plan.md` |
 | Scope/host-bound clearance model | `docs/security/challenge-scope-mapping.md` |
@@ -996,12 +996,10 @@ cPanel — every rule here exists because of that. Design + as-built:
 | Alert log (every notifier event + its delivery outcome → `/var/lib/cfm/alerts.db`, `/api/v1/alerts`, cfm-admin Alerts, MCP `alerts`) | `docs/alerts.md` |
 | Site Cache (per-vhost edge caching): design + as-built / operating it | `docs/site-cache-design.md` · `docs/site-cache-runbook.md` |
 | Vhost lockdown (no client exemption on a manual vhost challenge: crawler storms) | `docs/vhost-lockdown.md` |
-| Automatic vhost challenge: when it arms, whom it covers, when it lifts (the 2026-12-03 measurement, the arm ledger's lines, P1–P8; P8 = segments instead of the whole vhost) | `docs/vhost-auto-arm.md` |
 | Proxied-client IP filter (fleet feeds, local bans and allows for clients behind Cloudflare) | `docs/proxied-ipfilter.md` |
 | IPv6 fragment guard (CVE-2026-139281 mitigation without a reboot: `ip6 cfm_frag6_guard`, `FRAG6_GUARD`) | `docs/frag6-guard.md` |
 | Imunify360 vs CFM: what Imunify catches that CFM does not (measured on earth; status of each gap) | `docs/imunify360-gap-analysis.md` (WebShield included) |
 | PHP runtime defense (CFM-managed Snuffleupagus; CFM writes no PHP extension of its own) | `docs/roadmaps/php-runtime-defense.md` |
-| Targeted challenges (audience floor on the automatic vhost challenges + under-attack confirm step) — design; the confirm step built for a manual `attack on` (`CHALLENGE_V2_CONFIRM`) | `docs/targeted-challenge-design.md` |
 
 Comments citing "audit Fnn" (Lua, confs, tests) refer to the closed
 2026-07 edge-Lua audit, deleted 2026-11-18: `git log --diff-filter=D --
@@ -1094,7 +1092,7 @@ entry.
   Docs-only / config-comment PRs may skip it; anything with runtime behaviour
   does not. Note in the PR body that the review ran and what it found.
 - **Never retire a signal/detector on reasoning alone — check the fleet
-  first** (`docs/abuse-defense-master-plan.md` §4 D3a). "It fed no decision"
+  first** (`docs/challenge.md` §1.2, D3a). "It fed no decision"
   is not evidence: a log-only signal feeds no decision by construction. Before
   deleting, show two things with the CFM MCP (`edge_error_tail` /
   `cfm_log_tail` / `abuse_shadow`, `node="all"`): that it actually emitted,

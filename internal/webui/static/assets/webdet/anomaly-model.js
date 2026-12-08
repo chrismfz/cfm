@@ -1,6 +1,6 @@
 // /cfm-admin/assets/webdet/anomaly-model.js
 //
-// Pure model for the anomaly badge (P6 V0, docs/vhost-auto-arm.md §8.5): it
+// Pure model for the anomaly badge (P6 V0, docs/challenge-arming.md §2.5): it
 // words the tells the daemon stamps on a row (anomaly_tells, admin rows only;
 // abuse_shadow_anomaly.go) for the pill, its tooltip and the legend. It
 // decides NOTHING: which tells fired, and their bars, are the daemon's. The

@@ -94,7 +94,7 @@ func (m *farmMarks) reset() {
 // farm active on this site", but the strongest per-client guilt is "is THIS
 // solve's fingerprint one the detector convicted" — a signal that travels with
 // the client across vhosts and IPs. The per-IP challenge score reads it as the
-// fingerprint-anchored SPINE (docs/traffic-classifier.md § "Third grain").
+// fingerprint-anchored SPINE (docs/challenge.md §11).
 var solverFarmFPMarks = newFarmMarks()
 
 // MarkSolverFarm records that host is currently being solved by a distributed

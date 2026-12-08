@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// The vhost page's "who is coming now" block (P6 V0, docs/vhost-auto-arm.md
-// §8.5): the numbers behind the anomaly badge's tells for this host's short
+// The vhost page's "who is coming now" block (P6 V0, docs/challenge-arming.md
+// §2.5): the numbers behind the anomaly badge's tells for this host's short
 // window, the tells they make now, and the host's last automatic arms with
 // how each ended. Part of GET /api/v1/webdet/vhost-profile (admin only): the
 // readings and the tells are operator policy.

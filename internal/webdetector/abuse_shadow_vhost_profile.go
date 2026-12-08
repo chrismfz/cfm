@@ -35,7 +35,7 @@ import (
 //	bot uad pathd post err     the row's bot-UA ratio, UA / path diversity, POST and error ratios;
 //	                           after bot, exempt / bot_nc / score_nc: the exempt clients' share of
 //	                           the requests, the bot ratio of the rest and the score with it (P3 shadow,
-//	                           docs/vhost-auto-arm.md; vhostProfileNC), then own: the edge's own
+//	                           docs/challenge-arming.md; vhostProfileNC), then own: the edge's own
 //	                           endpoints' share of the requests, "-" when not read (ownShareField)
 //	farm outl facet cost       the solver-farm mark (0/1), then the rate-outlier, facet and cost
 //	                           badges while those signals fire, "-" otherwise
@@ -125,7 +125,7 @@ func vhostProfileNC(row SuspiciousRow) string {
 // ownShareField renders SuspiciousRow.OwnFrac as " own=<pct>": the share
 // of the horizon's requests that were the edge's own endpoints
 // (isEdgeOwnEndpoint), which the scorer still counts (shadow,
-// docs/vhost-auto-arm.md). " own=-" when the row summed no request: not
+// docs/challenge-arming.md §5.3). " own=-" when the row summed no request: not
 // reported, never a zero. Read by nothing that decides.
 func ownShareField(row SuspiciousRow) string {
 	if !row.OwnKnown {

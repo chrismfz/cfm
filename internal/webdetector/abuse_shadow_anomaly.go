@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// The anomaly badge (P6 V0, docs/vhost-auto-arm.md §8.5): the tells that
+// The anomaly badge (P6 V0, docs/challenge-arming.md §2.5): the tells that
 // fired on a vhost's crowd at its last vhost_features reading, against
 // fixed bars, held anomalyMarkTTL. Like the farm / facet / cost / dc marks
 // it is an external verdict stamped onto the API rows for the operator to

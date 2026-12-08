@@ -65,7 +65,7 @@ type SuspiciousRow struct {
         UADiversity   float64 `json:"ua_diversity"`
         PostRatio     float64 `json:"post_ratio"`
 
-	// P3 shadow (docs/vhost-auto-arm.md), read by nothing that decides:
+	// P3 shadow (docs/challenge-arming.md §5.3), read by nothing that decides:
 	// ExemptFrac, the share of the horizon's requests from the clients the
 	// uniqIP count leaves out (bypass list, verified good bot, exclude file);
 	// BotRatioNC, the bot-UA share of the other requests (pooled over the
@@ -77,7 +77,7 @@ type SuspiciousRow struct {
 	// Rendered as exempt= / bot_nc= / score_nc= on vhost_profile and
 	// auto_on_ctx, and in this row's JSON (/webdet/suspicious, long-top).
 	ExemptFrac float64 `json:"exempt_frac"`
-	// OwnFrac (shadow, docs/vhost-auto-arm.md): the share of the horizon's
+	// OwnFrac (shadow, docs/challenge-arming.md §5.3): the share of the horizon's
 	// requests that were the edge's own endpoints (isEdgeOwnEndpoint: in
 	// practice the challenge page and the verify). The scorer still counts
 	// them as the site's: an armed vhost's own challenge traffic is part of

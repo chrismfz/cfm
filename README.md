@@ -46,7 +46,7 @@ runs with no iptables, no kernel module and no agent.
 
 | Layer | What it does | Doc |
 |---|---|---|
-| **Challenge engine** | Interactive proof-of-work served in-path by the edge; a solve earns a signed, host- and scope-bound clearance cookie. `challenge_v2` also scores the solve for headless-browser tells | [`docs/traffic-classifier.md`](docs/traffic-classifier.md) |
+| **Challenge engine** | Interactive proof-of-work served in-path by the edge; a solve earns a signed, host- and scope-bound clearance cookie. `challenge_v2` also scores the solve for headless-browser tells | [`docs/challenge.md`](docs/challenge.md) |
 | **WAF** | Lua rule pipeline in the edge, per-rule modes `disabled / logonly / challenge / challenge_v2 / block`, per-vhost excludes, block hits feed nft autoblock | [`docs/waf.md`](docs/waf.md) |
 | **Detectors + web detector** | Log-driven detectors (SSH, mail, FTP, cPanel, MySQL, ModSecurity, CFM's own API, health, web traffic) with per-section block policy and TTL bans | [`docs/DETECTORS.md`](docs/DETECTORS.md) |
 | **nftables firewall** | Ports policy, allow/block sets and feeds, connection and rate limits, portscan tracking, edge DNAT | [`docs/cli.md`](docs/cli.md) (`cfm firewall`) |
@@ -201,7 +201,8 @@ a manual `cfm webtop challenge add <vhost>` (with an optional lockdown that
 withdraws every crawler exemption), malicious-path hits per IP, traffic rules,
 WAF rules at challenge tier, operator fingerprint / country / ASN policy from
 cfm-web, and under-attack mode. Verified good bots are let through.
-Plan of record: [`docs/abuse-defense-master-plan.md`](docs/abuse-defense-master-plan.md).
+Plans of record: [`docs/challenge.md`](docs/challenge.md) (the challenge) and
+[`docs/challenge-arming.md`](docs/challenge-arming.md) (when a vhost or an IP gets challenged).
 
 ![Challenge](docs/screenshots/challenge_pc.png)
 

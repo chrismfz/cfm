@@ -7,7 +7,7 @@
 -- a page load. Stacked so honest CLI clients (they don't claim a browser) and
 -- self-declared crawlers (skipped) never match; named in-app browsers (a person
 -- inside TikTok, header-poor by the app's stack) are recorded under their own
--- tag instead of the tell proper. See docs/challenge-score.md.
+-- tag instead of the tell proper. See docs/challenge.md §11.
 
 _G.ngx = {
   now           = function() return 1000 end,

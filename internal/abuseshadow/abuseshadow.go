@@ -1,6 +1,6 @@
 // Package abuseshadow reads and aggregates the LOG-ONLY abuse-shadow log
 // (/var/log/cfm/cfm.abuse_shadow.log) that the web detector's entity-abuse
-// signals write (Signal C rate outliers, …; see docs/webdetector-refactor.md).
+// signals write (Signal C rate outliers, …; see docs/challenge.md §11).
 // It backs the read-only `abuse_shadow` MCP tool: a bounded on-demand tail +
 // pure aggregation that answers "what would the shadow signals have challenged,
 // and how much of it is verified good-bot / datacenter?" during burn-in, before
@@ -343,7 +343,7 @@ type HumanitySummary struct {
 // persisted durably (detection_history → cfm-web), and throttled to one row/hour/IP,
 // so this LOG-derived view is the only place the would_harden population and the raw
 // per-fingerprint / per-IP structure are visible fleet-wide. Nothing here is
-// enforced. See internal/webdetector/challenge_score.go and docs/challenge-score.md.
+// enforced. See internal/webdetector/challenge_score.go and docs/challenge.md §11.
 type ChalScoreSummary struct {
 	Lines       int     `json:"lines"`             // challenge_score DECISION lines in the window
 	WouldHarden int     `json:"would_harden"`      // soft rung (T1) — LOG-ONLY, never persisted

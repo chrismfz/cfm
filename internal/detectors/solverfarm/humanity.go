@@ -9,10 +9,9 @@ import (
 	core "cfm/internal/detectors/core"
 )
 
-// Humanity context on a finding (abuse-defense master plan §5 candidate 3,
-// docs/roadmaps/challenge-engine.md §8.3 leg 1): the ChallengeV2 Rung-1
-// humanity distribution and country split of the PASSED solves of the cluster
-// a finding is about.
+// Humanity context on a finding (candidate 3, docs/challenge.md §11): the
+// ChallengeV2 Rung-1 humanity distribution and country split of the PASSED
+// solves of the cluster a finding is about.
 //
 // EVIDENCE ONLY. Nothing here is read by a threshold, a track or a mark: the
 // readings ride the evidence records (solveRec, xhRec) under the caps those
@@ -164,7 +163,7 @@ type HumanitySummary struct {
 	Countries []KeyCount
 	// QualByCountry counts, per ISO-2 country and over EVERY country (not the
 	// top N), the solves at hs 0 or 60-99: the readings the under-attack
-	// automatic-entry shadow weighs (docs/targeted-challenge-design.md §4, S3).
+	// automatic-entry shadow weighs (S3, docs/challenge.md §11).
 	// Solves with no country are in N only. Not part of the history payload.
 	QualByCountry map[string]int
 }

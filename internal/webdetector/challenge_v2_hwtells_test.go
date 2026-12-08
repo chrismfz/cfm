@@ -9,7 +9,7 @@ import (
 // written from the 2026-09-23 fleet corpus. Every NEGATIVE case below is a
 // real human setup found in that corpus (or a platform fact the tells must
 // respect); every POSITIVE case is a farm shape from it. See
-// docs/traffic-classifier.md, "Rung-1 hardware tells".
+// docs/challenge.md §4, the hardware tells.
 
 const (
 	iphoneUA     = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1"
