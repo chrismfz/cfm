@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"cfm/internal/firewall"
 )
 
 // TestMain points the self-IPs Lua snapshot at a temp dir for the whole
@@ -18,7 +20,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "nft TestMain:", err)
 		os.Exit(1)
 	}
-	selfIPsLuaPath = filepath.Join(dir, "lua", "cfm_self_ips.lua")
+	firewall.SelfIPsLuaPath = filepath.Join(dir, "lua", "cfm_self_ips.lua")
 	// Off by default, so a unit test that reaches a block batch without the
 	// fake-nft helper (which turns it off itself, integration run or not) never
 	// reads the host's own block sets. The live tests keep it, against the

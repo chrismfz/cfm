@@ -437,7 +437,8 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
     build an Engine, as apiserver does);
   - the `kernsec` rollback snapshot paths;
   - the `sslcollector` `defaultCacheDir`;
-  - the `nft` `selfIPsLuaPath` (EnsureBase rewrites the edge's self-IP list);
+  - the `firewall` `SelfIPsLuaPath` (both engines' EnsureBase and self-set sync
+    rewrite the edge's self-IP list; set by the nft and nftlib `TestMain`);
   - the `notify` and `detectorscfg` `systemConfigPath` (via
     `SetSystemConfigPathForTest` from the apiserver `TestMain`; the
     detectors-config code otherwise prefers the live `/etc/cfm/detectors.conf`);

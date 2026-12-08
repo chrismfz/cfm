@@ -83,6 +83,11 @@ func RunSMTPBlockAndSelfSync(t *testing.T, newBackend func() firewall.Backend) {
 	if v4 := nft("list", "set", "inet", "cfm", "self_v4"); !strings.Contains(v4, "192.0.2.20") {
 		t.Fatalf("self_v4 after the sync lacks the new address:\n%s", v4)
 	}
+	// The edge's copy follows on both engines (nftlib never wrote it before
+	// 2026-12). The engine's TestMain points SelfIPsLuaPath at a temp dir.
+	if lua, err := os.ReadFile(firewall.SelfIPsLuaPath); err != nil || !strings.Contains(string(lua), `["192.0.2.20"] = true`) {
+		t.Fatalf("%s after the sync lacks the new address (err=%v):\n%s", firewall.SelfIPsLuaPath, err, lua)
+	}
 	if wrote, _, _ := syncer.SyncSelfSets(); wrote {
 		t.Error("a second SyncSelfSets with no change wrote again")
 	}

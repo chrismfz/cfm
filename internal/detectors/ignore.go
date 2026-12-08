@@ -315,7 +315,7 @@ func (ig *IPIgnore) WriteLuaCache(path string) error {
 }
 
 // ensureCFMGroupRead chowns path to the `cfm` group (uid unchanged). Twin of
-// the nft.Backend.ensureCFMGroupRead helper — duplicated here to avoid a
+// firewall.ChownCFMGroup — duplicated here to avoid a
 // cross-package import (nft depends on detectors via the registration path,
 // not the other way around). Silent no-op if the cfm group doesn't exist.
 func ensureCFMGroupRead(path string) {
