@@ -588,6 +588,19 @@ func TestVerify_AskPtr1NeedsTheClick(t *testing.T) {
 	if resp := post(body, nil); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("ASK_PTR1 off: status %d, want 303", resp.StatusCode)
 	}
+	// ASK_PTR1 off: a no-input solve is asked; its re-post with one
+	// zero-movement pointermove and no click passes as before (the re-post
+	// clause applies only with the switch on).
+	post = verifyPoster(t, base, "203.0.113.152", host, confirmUA, time.Now().UTC())
+	noIn := `{"v":1,"wd":false,"ptr":0,"tch":0,"key":0,"mv":0,"hc":8,"dm":32,"ow":1440,"oh":900}`
+	resp = post(noIn, nil)
+	tok = resp.Header.Get(confirmHeader)
+	if resp.StatusCode != http.StatusForbidden || tok == "" {
+		t.Fatalf("ASK_PTR1 off, no input: status=%d token=%q, want 403 + a token", resp.StatusCode, tok)
+	}
+	if resp := post(body, map[string]string{confirmHeader: tok}); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("ASK_PTR1 off: a ptr1 re-post without the click: status %d, want 303 (as before)", resp.StatusCode)
+	}
 }
 
 // tz_off and dev_nets_desk (2026-12-04): readings on the would_ask line that

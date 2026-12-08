@@ -260,7 +260,7 @@ be lost.
    `would_v2` line.
 5. **Under-attack confirm step.** On a vhost UNDER_ATTACK by an operator's
    `attack on`, a solve with no trusted input gets the button.
-6. **would_ask ask.** A passing web solve with no trusted input (or key-only), on
+6. **would_ask ask.** A passing web solve with no trusted input (or key-only; or one zero-movement pointermove under `CHALLENGE_V2_ASK_PTR1`), on
    a suspect vhost, with at least one member, gets the button (§7). C6 may skip it.
 7. **Clearance.**
    - The `cfm_clearance` cookie is set.
@@ -502,7 +502,8 @@ audience is asked too since then).
 
 **The rule** (operator, 2026-12-03). A passing **web** solve with **no trusted
 input** (an absent reading or no payload counts as none; key-only too, under
-C2), on a **suspect vhost** (`ask_ctx` has `auto`, `farm` or `join`), with **at
+C2; one zero-movement pointermove too, under `CHALLENGE_V2_ASK_PTR1`, off by
+default), on a **suspect vhost** (`ask_ctx` has `auto`, `farm` or `join`), with **at
 least one member**, gets the button. It never reads the country, and never asks a
 verified good bot. An asked solve goes to the withheld stream, so the solver-farm
 detector keeps hearing the farm.

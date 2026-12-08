@@ -53,9 +53,11 @@ import (
 // HONEST LIMITS. It is a speed bump for the farm, not a wall: every input it
 // reads is the client's own report. A farm that sends a pointer or touch
 // count (one key event is asked since 2026-12-04, CHALLENGE_V2_ASK_KEY, and a
-// key-only re-post then needs the click header), or X-CFM-Click with the token on the re-post gets past it;
-// the click readings (v2_clk) and would_ask_in=key are there to see it when
-// it does. A crawler is exempt only verified, and only where the
+// key-only re-post then needs the click header; one zero-movement pointermove
+// only under CHALLENGE_V2_ASK_PTR1, shadow by default), or X-CFM-Click with
+// the token on the re-post gets past it; a second pointermove or one pixel of
+// movement already does. The click readings (v2_clk) and would_ask_in=key /
+// ptr1 are there to see it when it does. A crawler is exempt only verified, and only where the
 // under-attack step would exempt it (not under a vhost lockdown or a rung
 // mark), so a crawler's renderer that solves on a locked-down suspect
 // vhost is asked and stays at the button. On a node without the ASN
@@ -190,10 +192,11 @@ func askCtxQualifies(ctx string) bool {
 
 // confirmAskRequired reports whether the would_ask rule asks this solve:
 // armed, a would_ask line with a member that asks (askMembersQualify), a
-// qualifying ask_ctx, and a key-only reading only with CHALLENGE_V2_ASK_KEY
-// on. The ask_clk skip (C6) is the caller's: it reads the vhost's ledger.
-// would_ask is written only on a passing web solve with
-// no pointer or touch input that is not waived or confirmed
+// qualifying ask_ctx, a key-only reading only with CHALLENGE_V2_ASK_KEY on,
+// and a ptr1 reading (one zero-movement pointermove) only with
+// CHALLENGE_V2_ASK_PTR1 on. The ask_clk skip (C6) is the caller's: it reads
+// the vhost's ledger. would_ask is written only on a passing web solve with
+// no pointer or touch input (ptr1 aside) that is not waived or confirmed
 // (observeWouldAsk), so those are never asked; a crawler is exempt only
 // verified (confirmGoodBot, at the caller).
 func confirmAskRequired(s ChallengeSolve) bool {
