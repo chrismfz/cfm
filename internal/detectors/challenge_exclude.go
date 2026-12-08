@@ -121,7 +121,7 @@ func parseChallengeExcludeRule(line string) challengeExcludeRule {
             r.ptr = v
         case "host", "vhost":
             r.host = v
-        case "nets", "net", "ip", "ips", "cidr":
+        case "nets":
             nets, bad := parseExcludeNets(v)
             if bad != "" {
                 r.badNets = bad
@@ -530,8 +530,13 @@ func registrableDomain(host string) string {
     return strings.Join(labels[len(labels)-2:], ".")
 }
 
-// forwardConfirmPTR verifies FCrDNS: resolve PTR hostname and ensure it maps back to ip.
-func forwardConfirmPTR(ip, ptrName string) bool {
+// forwardConfirmPTR is the FCrDNS check eval and VerifiedGoodBotName use. A
+// var only so a test can run the real evaluator without DNS
+// (TestVerify_RealRuleFile); production never reassigns it.
+var forwardConfirmPTR = forwardConfirmPTRDNS
+
+// forwardConfirmPTRDNS verifies FCrDNS: resolve PTR hostname and ensure it maps back to ip.
+func forwardConfirmPTRDNS(ip, ptrName string) bool {
     ip = strings.TrimSpace(ip)
     ptrName = strings.TrimSuffix(strings.TrimSpace(ptrName), ".")
     if ip == "" || ptrName == "" { return false }

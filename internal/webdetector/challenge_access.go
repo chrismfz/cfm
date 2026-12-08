@@ -8,7 +8,7 @@
 //     — WAF, challenge and autoblock — for an IP/CIDR. Too broad for "let this
 //     crawler reach the product feed but keep the WAF armed".
 //   - webdetector_challenge_exclude.txt (internal/detectors/challenge_exclude.go)
-//     is a file-only, FCrDNS-crawler-oriented list (ua/asn/ptr/host); no path,
+//     is a file-only, FCrDNS-crawler-oriented list (ua/asn/ptr/host/nets); no path,
 //     no country, no per-tenant API.
 //   - The dynamic exclude store (exclude_store.go) is HOST-only for the
 //     challenge (a `path` entry there feeds the WAF, never the challenge).

@@ -5,70 +5,18 @@ import (
 	"testing"
 )
 
-// matchNoFCrDNS is a copy of Match() that skips real DNS resolution — it
-// pretends verify_fcrdns=1 succeeds when the PTR glob matches. Used only
-// for end-to-end verification of rule patterns against the real rule file.
-func (ce *ChallengeExclude) matchNoFCrDNS(ip, host, ua, asn, ptr, ruleName string) (string, string, bool) {
-	hostL := strings.ToLower(strings.TrimSpace(host))
-	uaL := strings.ToLower(strings.TrimSpace(ua))
-	asnL := strings.ToLower(strings.TrimSpace(asn))
-	ptrL := strings.ToLower(strings.TrimSpace(ptr))
-	rn := strings.ToUpper(strings.TrimSpace(ruleName))
-	isVHostWide := rn == "CHALLENGE_VHOST" || rn == "CHALLENGE_SUSPICIOUS_VHOST_SCORE"
-
-	for _, r := range ce.rules {
-		if r.action == "skip_vhost_only" && !isVHostWide {
-			continue
-		}
-		checks, matches := 0, 0
-		if r.host != "" {
-			checks++
-			if globMatch(r.host, hostL) {
-				matches++
-			}
-		}
-		if len(r.nets) > 0 {
-			checks++
-			if netsMatch(r.nets, ip) {
-				matches++
-			}
-		}
-		if r.ua != "" {
-			checks++
-			if globMatch(r.ua, uaL) {
-				matches++
-			}
-		}
-		if r.asn != "" {
-			checks++
-			if globMatch(r.asn, asnL) {
-				matches++
-			}
-		}
-		if r.ptr != "" {
-			checks++
-			if globMatch(r.ptr, ptrL) {
-				matches++ // pretend FCrDNS passes
-			}
-		}
-		if checks == 0 {
-			continue
-		}
-		ok := matches == checks
-		if r.modeAny {
-			ok = matches >= 1
-		}
-		if ok {
-			return r.action, r.raw, true
-		}
-	}
-	return "", "", false
-}
-
 // TestVerify_RealRuleFile loads the actual production rule file and verifies
 // each realistic scenario lands on the rule we expect (or no rule at all).
-// Skipped if the rule file isn't reachable from the test working dir.
+// It runs the REAL evaluator (Match), with the forward-confirm stubbed to
+// pass, so a verify_fcrdns rule is decided by its PTR glob and no DNS is
+// done; a copy of the matcher here had drifted from it (asn= / host= as
+// substrings). Skipped if the rule file isn't reachable from the test
+// working dir.
 func TestVerify_RealRuleFile(t *testing.T) {
+	orig := forwardConfirmPTR
+	forwardConfirmPTR = func(ip, ptr string) bool { return ip != "" && ptr != "" }
+	t.Cleanup(func() { forwardConfirmPTR = orig })
+
 	const path = "../../configs/webdetector_challenge_exclude.txt"
 	ce, err := LoadChallengeExclude(path)
 	if err != nil {
@@ -115,7 +63,7 @@ func TestVerify_RealRuleFile(t *testing.T) {
 	}
 
 	for _, c := range cases {
-		act, rule, ok := ce.matchNoFCrDNS("", c.host, c.ua, c.asn, c.ptr, "CHALLENGE_IP")
+		act, rule, ok := ce.Match("192.0.2.1", c.host, c.ua, c.asn, c.ptr, "CHALLENGE_IP")
 		if ok != c.wantMatch {
 			t.Errorf("[%s] matched=%v action=%q rule=%q  want match=%v",
 				c.name, ok, act, rule, c.wantMatch)
@@ -149,7 +97,7 @@ func TestVerify_RealRuleFile(t *testing.T) {
 		{"62.103.124.4", bp, false},
 		{"139.91.201.41", bp, false},
 	} {
-		_, rule, ok := ce.matchNoFCrDNS(c.ip, "ex.com", c.ua, "as1241", "", "CHALLENGE_IP")
+		_, rule, ok := ce.Match(c.ip, "ex.com", c.ua, "as1241", "", "CHALLENGE_IP")
 		if ok != c.want || (ok && !strings.Contains(rule, "nets=")) {
 			t.Errorf("[BestPrice %s] matched=%v rule=%q want match=%v", c.ip, ok, rule, c.want)
 		}
