@@ -322,6 +322,9 @@ end
 -- for the pure ct_is_inspectable() classifier used by the body-read gate (F07).
 -- If it fails to load, the F07 Content-Type branch fails closed (skips the read).
 local wutil_ok, wutil = pcall(require, "cfm_waf_util")
+-- WAF body coverage measurement (log-only; docs/waf.md "Body coverage
+-- measurement"). Every call into it is pcall'd: it never decides a request.
+local bf_ok, bf = pcall(require, "cfm_body_facts")
 -- cfm_waf_detectors (a dependency of cfm_waf): its Magento SOAP matcher
 -- decides which SOAP bodies waf_should_read_body_or_soap reads.
 local wdet_ok, wdet = pcall(require, "cfm_waf_detectors")
@@ -641,8 +644,51 @@ local function waf_should_read_body_or_soap(uri, method)
   return true
 end
 
+-- Body coverage measurement: this request's body decision, kept in
+-- ngx.ctx.cfm_bf for the count after waf.check() (cfm_body_facts). The
+-- cfm_bf_seen mark tells the log phase the WAF reached the decision.
+local function note_body(o, len, seen, spool)
+  ngx.ctx.cfm_bf_seen = true
+  if not bf_ok then return end
+  local ok, f = pcall(bf.body_decision, o, ngx.req.get_method(), ngx.var.http_content_type,
+                      tonumber(ngx.var.http_content_length or ""), len, seen, spool,
+                      ngx.ctx.cfm_body_burnin)
+  if ok then ngx.ctx.cfm_bf = f end
+end
+
+-- Why waf_should_read_body_or_soap left a body unread, for note_body: the
+-- gate's own reason (cfm_waf_util.waf_body_gate_reason) on the inputs the
+-- gate was given.
+local function body_skip_reason(method)
+  local m = lower(method or "")
+  if m ~= "post" and m ~= "put" and m ~= "patch" then return "skip_method" end
+  if not (wutil_ok and wutil.waf_body_gate_reason) then return "skip_other" end
+  local buffered = m == "post" and ngx.var.cfm_body_buffered == "1"
+  local why = wutil.waf_body_gate_reason(lower(ngx.var.http_content_type or ""),
+                                         tonumber(ngx.var.http_content_length or ""),
+                                         CFG.waf_body_read_max_cl, buffered)
+  return why and ("skip_" .. why) or "skip_other"
+end
+
+local function body_read_outcome(len, max_len)
+  if len == 0 then return "empty" end
+  if len > max_len then return "cut" end
+  return "full"
+end
+
 local function get_req_body_for_waf(uri, method, max_len)
-  if not waf_should_read_body_or_soap(uri, method) then return "" end
+  if not waf_should_read_body_or_soap(uri, method) then
+    if not ngx.ctx.cfm_bf_seen then
+      -- Most requests are a GET without a body: mark them seen, count nothing.
+      local m = lower(method or "")
+      if ngx.var.http_content_length ~= nil or m == "post" or m == "put" or m == "patch" then
+        note_body(body_skip_reason(method))
+      else
+        ngx.ctx.cfm_bf_seen = true
+      end
+    end
+    return ""
+  end
   if ngx.ctx.waf_body ~= nil then return ngx.ctx.waf_body end
   -- pcall: lua-nginx-module raises on a body it cannot read here, e.g. an
   -- HTTP/3 request without Content-Length ("http3 requests are not supported
@@ -659,6 +705,7 @@ local function get_req_body_for_waf(uri, method, max_len)
     if not SH or SH:add("bodyunread|" .. tostring(rip), 1, 60) then
       log_ev(ngx.WARN, "[cfm] waf_body_unread ip=", rip, " uri=", uri, " err=", tostring(read_err))
     end
+    note_body("err")
     ngx.ctx.waf_body = ""; return ""
   end
   -- Read in full here, so nginx sends the origin a real Content-Length even
@@ -667,13 +714,24 @@ local function get_req_body_for_waf(uri, method, max_len)
   local data = ngx.req.get_body_data()
   if data and data ~= "" then
     local result = (#data > max_len) and string.sub(data, 1, max_len) or data
+    note_body(body_read_outcome(#data, max_len), #data, #result, false)
     ngx.ctx.waf_body = result; return result
   end
   local body_file = ngx.req.get_body_file()
   if body_file and body_file ~= "" then
     local f = io.open(body_file, "rb")
-    if f then local chunk = f:read(max_len) or ""; f:close(); ngx.ctx.waf_body = chunk; return chunk end
+    if f then
+      local chunk = f:read(max_len) or ""
+      local size = f:seek("end") -- the whole body's length, for note_body only
+      f:close()
+      size = tonumber(size) or #chunk
+      note_body(body_read_outcome(size, max_len), size, #chunk, true)
+      ngx.ctx.waf_body = chunk; return chunk
+    end
+    note_body("err")
+    ngx.ctx.waf_body = ""; return ""
   end
+  note_body("empty", 0, 0, false)
   ngx.ctx.waf_body = ""; return ""
 end
 
@@ -1803,6 +1861,8 @@ if not lockdown_held and waf_ok and waf and waf.enabled and waf.enabled() then
   local skip_all, skip_rule_ids, waf_critical_only = waf_skip_for(host, uri)
   if skip_all then
     if CFG.debug_headers then ngx.header["X-CFM-WAF-Excluded"] = "1" end
+    note_body("wafoff")
+    if bf_ok then pcall(bf.after_check, ngx.ctx.cfm_bf, nil, host, uri, method, ngx.var.server_port) end
   else
     if CFG.debug_headers and waf_critical_only then ngx.header["X-CFM-WAF-Critical-Only"] = "1" end
     if CFG.debug_headers and skip_rule_ids then
@@ -1872,12 +1932,16 @@ if not lockdown_held and waf_ok and waf and waf.enabled and waf.enabled() then
     -- the request now goes on without the WAF; under fail_closed the check
     -- runs unwrapped, so a raise still reaches that handler (500), as before.
     local waf_ran, hit, reason, ttl, waf_action, waf_hits, waf_rule_id
+    -- check() time for the body coverage measurement (both passes, below).
+    local waf_t0 = bf_ok and bf.now_us and bf.now_us()
     if CFG.fail_open then
       waf_ran, hit, reason, ttl, waf_action, waf_hits, waf_rule_id = xpcall(waf.check, debug.traceback, waf_ctx)
     else
       waf_ran = true
       hit, reason, ttl, waf_action, waf_hits, waf_rule_id = waf.check(waf_ctx)
     end
+    local waf_us = waf_t0 and bf.now_us()
+    if waf_us then waf_us = waf_us - waf_t0 end
     if not waf_ran then
       -- `hit` is the error with the rule's stack (debug.traceback). Logged
       -- per request, as request_failure was.
@@ -1905,7 +1969,10 @@ if not lockdown_held and waf_ok and waf and waf.enabled and waf.enabled() then
         -- this pass only (it ends at the first block, and only
         -- BURNIN_ENFORCE_IDS blocks are enforced).
         waf_ctx.burnin_pass = true
+        local b_t0 = waf_us and bf.now_us()
         local b_ok, b_hit, b_reason, b_ttl, b_action, b_hits, b_rule = pcall(waf.check, waf_ctx)
+        local b_t1 = b_t0 and bf.now_us()
+        if b_t1 then waf_us = waf_us + (b_t1 - b_t0) end
         if not b_ok then
           if not SH or SH:add("bodyburnin|" .. tostring(ip), 1, 60) then
             log_ev(ngx.ERR, "[cfm] waf_body_burnin error ip=", ip, " host=", host, " uri=", uri,
@@ -1941,6 +2008,7 @@ if not lockdown_held and waf_ok and waf and waf.enabled and waf.enabled() then
         end
       end
     end
+    if bf_ok then pcall(bf.after_check, ngx.ctx.cfm_bf, waf_us, host, uri, method, ngx.var.server_port) end
     maybe_flush_waf_insp()
     if hit then
       waf_action = waf_action or "challenge"

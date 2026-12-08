@@ -1,0 +1,224 @@
+-- Tests for cfm_body_facts.lua — the WAF body coverage measurement (log-only).
+-- Pure luajit: ngx.shared.cfm_decisions is a mock dict, ngx.log is captured.
+-- Pins the size / time buckets, the counters an access-phase decision and a
+-- log-phase request move, the sample rate limit, the window summary lines,
+-- and that cfm_waf_util.waf_body_gate is exactly waf_body_gate_reason == nil.
+
+package.path = "configs/lua/?.lua;" .. package.path
+
+local function new_dict()
+  local store = {}
+  return {
+    incr = function(_, k, n, init)
+      if init ~= nil then error("incr with init: use cfm_shdict.incr") end
+      if store[k] == nil then return nil, "not found" end
+      store[k] = store[k] + (n or 1)
+      return store[k]
+    end,
+    add = function(_, k, v)
+      if store[k] ~= nil then return false, "exists" end
+      store[k] = v
+      return true
+    end,
+    get = function(_, k) return store[k] end,
+    set = function(_, k, v) store[k] = v; return true end,
+    get_keys = function() error("get_keys: the summary must read its keys by name") end,
+    _store = store,
+  }
+end
+
+local fails = 0
+local function check(c, m) if c then return end; fails = fails + 1; io.stderr:write("FAIL: " .. m .. "\n") end
+
+local dict = new_dict()
+local logs = {}
+local now = 6000 * 100 + 5 -- inside window 1000 (WINDOW = 600)
+local ctx = {}
+local var = {}
+local timers = {}
+_G.ngx = {
+  timer = { every = function(iv, fn) timers[#timers + 1] = { iv = iv, fn = fn }; return true end },
+  shared = { cfm_decisions = dict },
+  now = function() return now end,
+  ctx = ctx, var = var,
+  WARN = 4, ERR = 3,
+  log = function(_, ...) logs[#logs + 1] = table.concat({ ... }) end,
+}
+
+local bf = require("cfm_body_facts")
+local W = bf.WINDOW
+check(W == 600, "window is 600 s")
+
+-- ── buckets ─────────────────────────────────────────────────────────────────
+check(bf.size_bucket(0) == "le32k", "0 bytes is le32k")
+check(bf.size_bucket(32768) == "le32k", "exactly 32 KB is le32k (the rules see it whole)")
+check(bf.size_bucket(32769) == "le256k", "one byte past 32 KB is le256k")
+check(bf.size_bucket(1048576) == "le1m", "1 MB is le1m")
+check(bf.size_bucket(1048577) == "le8m", "past 1 MB is le8m")
+check(bf.size_bucket(64 * 1048576 + 1) == "gt64m", "past 64 MB is gt64m")
+check(bf.size_bucket(nil) == "nocl", "no size is nocl")
+check(bf.us_bucket(50) == "lt100us", "50 us")
+check(bf.us_bucket(100) == "lt500us", "100 us is not < 100")
+check(bf.us_bucket(999) == "lt1ms", "999 us")
+check(bf.us_bucket(250000) == "ge100ms", "250 ms")
+
+-- ── has_body ────────────────────────────────────────────────────────────────
+check(bf.has_body("GET", nil) == false, "a GET without Content-Length carries nothing")
+check(bf.has_body("GET", "10") == true, "a GET with Content-Length > 0 carries a body")
+check(bf.has_body("POST", "0") == false, "Content-Length: 0 carries nothing")
+check(bf.has_body("post", nil) == true, "a POST without Content-Length may carry one")
+check(bf.has_body("PATCH", nil) == true, "PATCH too")
+
+-- ── clock ──────────────────────────────────────────────────────────────────
+check(type(bf.now_us) == "function", "the monotonic clock loads under luajit on 64-bit Linux")
+if bf.now_us then
+  local a = bf.now_us(); local b = bf.now_us()
+  check(a and b and b >= a, "the clock does not go backwards")
+end
+
+-- ── access phase: decisions and check() time ────────────────────────────────
+local w = math.floor(now / W)
+local function k(...) return bf._key(w, ...) end
+
+check(bf.body_decision("skip_method", "GET", "", nil, nil, nil, false, false) == nil,
+      "a GET without a body has no facts")
+
+local f = bf.body_decision("cut", "POST", "multipart/form-data; boundary=abc", 3145728, 3145728, 32768, true, false)
+check(f.o == "cut" and f.sz == "le8m" and f.ct == "multipart/form-data", "a 3 MB multipart read: cut / le8m, media type only")
+bf.after_check(f, 850, "shop.example", "/wp-admin/admin-ajax.php", "POST", "443")
+check(#timers == 1 and timers[1].iv == 10, "the first count starts one 10 s timer for this worker")
+check(dict:get(k("o", "cut", "le8m")) == nil, "a request touches no shared counter: the worker counts locally")
+local function flushed() bf.tick(true) end -- a premature tick flushes without writing a window
+flushed()
+check(dict:get(k("o", "cut", "le8m")) == 1, "cut counted in its size bucket")
+check(dict:get(k("spool")) == 1, "a spooled body counted")
+check(dict:get(k("t", "cut", "lt1ms")) == 1, "850 us counted in the cut class")
+check(dict:get(k("tsum", "cut")) == 850 and dict:get(k("tmax", "cut")) == 850, "sum and max")
+check(#logs == 1 and logs[1]:find("kind=sample o=cut host=shop.example", 1, true)
+      and logs[1]:find("len=3145728 seen=32768 spool=1", 1, true), "one sample line for the cut body")
+
+-- the same (outcome, host) is not sampled twice in a window
+bf.after_check(f, 2000, "shop.example", "/x", "POST", "443")
+flushed()
+check(#timers == 1, "still one timer")
+check(#logs == 1, "no second sample for the same outcome and host")
+check(dict:get(k("tmax", "cut")) == 2000, "max follows the larger time")
+
+-- a small body read whole: counted, never sampled; a request without a body: nb
+local fs = bf.body_decision("full", "POST", "application/x-www-form-urlencoded", 120, 120, 120, false, true)
+bf.after_check(fs, 40, "a.example", "/wp-login.php", "POST", "443")
+bf.after_check(nil, 30, "a.example", "/", "GET", "443")
+flushed()
+check(dict:get(k("o", "full", "le32k")) == 1 and dict:get(k("burnin")) == 1, "full + burn-in counted")
+check(dict:get(k("t", "sm", "lt100us")) == 1 and dict:get(k("t", "nb", "lt100us")) == 1, "sm and nb classes")
+check(#logs == 1, "no sample for a small body or none")
+
+-- an unread large PUT, an unread chunked POST: sampled, with "-" for unknowns
+local fp = bf.body_decision("skip_big", "PUT", "application/json", 5000000, nil, nil, false, false)
+bf.after_check(fp, 60, "b.example", "/api/x", "PUT", "443")
+local fn = bf.body_decision("skip_nocl", "POST", "", nil, nil, nil, false, false)
+check(fn.sz == "nocl", "an unread body without Content-Length is nocl")
+bf.after_check(fn, 60, "b.example", "/up", "POST", "443")
+check(#logs == 3 and logs[3]:find("o=skip_nocl", 1, true) and logs[3]:find("cl=- len=- seen=-", 1, true),
+      "unread bodies sampled with unknown sizes as '-'")
+
+-- a sample line cannot be forged: control characters and spaces in host / uri are escaped
+local fx = bf.body_decision("skip_ct", "POST", "image/png", 99999, nil, nil, false, false)
+bf.after_check(fx, nil, "evil\n[cfm_body_facts] kind=bodies", "/a b", "POST", "443")
+check(not logs[4]:find("\n", 1, true) and logs[4]:find("host=evil\\x0A[cfm_body_facts]\\x20kind=bodies", 1, true)
+      and logs[4]:find("uri=/a\\x20b", 1, true), "host and uri escaped")
+
+-- ── log phase: candidates and nowaf ─────────────────────────────────────────
+var.request_method = "POST"; var.http_content_length = "2000000"; var.http_content_type = "multipart/form-data"
+var.host = "panel.example"; var.uri = "/cpsess1/upload"; var.server_port = "2083"
+bf.on_log()                               -- never reached the WAF: nowaf
+ctx.cfm_bf_seen = true
+bf.on_log()                               -- reached it: candidate only
+ctx.cfm_bf_seen = nil
+var.request_method = "GET"; var.http_content_length = nil
+bf.on_log()                               -- no body: nothing
+flushed()
+check(dict:get(k("cand")) == 2, "two candidates")
+check(dict:get(k("o", "nowaf", "le8m")) == 1, "one nowaf, in its size bucket")
+check(logs[#logs]:find("o=nowaf host=panel.example port=2083", 1, true), "nowaf sampled with its port")
+
+-- ── the summary of a closed window ──────────────────────────────────────────
+local nlogs = #logs
+now = now + W                             -- window w closed 5 s ago: inside the grace
+bf.tick(false)
+check(#logs == nlogs, "no summary inside the grace (another worker may not have flushed)")
+now = now + bf.GRACE                      -- past the grace: the tick writes window w
+bf.tick(false)
+check(#logs == nlogs + 2, "two summary lines")
+local bodies, timing = logs[nlogs + 1], logs[nlogs + 2]
+check(bodies:find("^%[cfm_body_facts%] kind=bodies v=1 window=600 start=" .. (w * W)), "bodies line header")
+check(bodies:find(" cand=2 ", 1, true), "cand")
+check(bodies:find(" nowaf=le8m:1", 1, true) and bodies:find(" cut=le8m:2", 1, true)
+      and bodies:find(" full=le32k:1", 1, true) and bodies:find(" skip_big=le8m:1", 1, true)
+      and bodies:find(" skip_nocl=nocl:1", 1, true) and bodies:find(" skip_ct=le256k:1", 1, true), "outcomes")
+check(bodies:find(" spool=2 burnin=1", 1, true), "spool and burn-in")
+check(not bodies:find("empty=", 1, true), "an outcome with no count is left out")
+check(timing:find("^%[cfm_body_facts%] kind=timing v=1 window=600 start=" .. (w * W) .. " clock=mono"), "timing header")
+check(timing:find(" cut=n:2,sum_us:2850,max_us:2000,lt1ms:1,lt5ms:1", 1, true), "cut timing")
+check(timing:find(" nb=n:3,sum_us:150,max_us:60,lt100us:3", 1, true), "nb timing")
+check(#bodies < 1900 and #timing < 1900, "each line fits nginx's 2 KB error-log line")
+
+-- emitted once: another worker's tick does not repeat it
+bf.tick(false)
+now = now + 11
+bf.tick(false)
+check(#logs == nlogs + 2, "the window is written once (the emitted mark)")
+
+-- a window with traffic, then a whole idle window: the late tick still writes it
+local wq = math.floor(now / W)
+bf.after_check(nil, 70, "q.example", "/", "GET", "443")
+now = (wq + 2) * W + bf.GRACE + 1         -- no tick ran during window wq+1
+local nq = #logs
+bf.tick(false)
+local found = false
+for i = nq + 1, #logs do
+  if logs[i]:find("kind=timing v=1 window=600 start=" .. (wq * W), 1, true) then found = true end
+end
+check(found, "a window followed by an idle one is still written")
+
+-- a window that counted nothing writes nothing
+local empty_b = bf.summary(function() return nil end, 12345)
+check(empty_b == nil, "an empty window writes no line")
+
+-- the sample cap holds per window
+local w2 = math.floor(now / W)
+local nsampled = #logs
+for i = 1, 60 do
+  bf.after_check(bf.body_decision("cut", "POST", "", 50000, 50000, 32768, false, false), 10,
+                 "h" .. i .. ".example", "/", "POST", "443")
+end
+check(dict:get(bf._key(w2, "scount")) == 40, "past the cap no host is asked (no key per client Host)")
+local samples = 0
+for i = nsampled + 1, #logs do if logs[i]:find("kind=sample", 1, true) then samples = samples + 1 end end
+check(samples == 40, "at most 40 sample lines per window (got " .. samples .. ")")
+
+-- ── the gate and its reason are one truth table ─────────────────────────────
+local ok_u, wutil = pcall(require, "cfm_waf_util")
+check(ok_u, "cfm_waf_util loads: " .. tostring(wutil))
+if ok_u then
+  local cases = {
+    { "image/png", 10, 1048576, false, "ct" },
+    { "application/json", nil, 1048576, false, "nocl" },
+    { "application/json", nil, 1048576, true, nil },
+    { "application/json", 2000000, 1048576, false, "big" },
+    { "application/json", 2000000, 1048576, true, nil },
+    { "", 100, 1048576, false, nil },
+    { "multipart/form-data; boundary=x", 1048576, 1048576, false, nil },
+  }
+  for i, c in ipairs(cases) do
+    local why = wutil.waf_body_gate_reason(c[1], c[2], c[3], c[4])
+    check(why == c[5], "reason case " .. i .. ": " .. tostring(why))
+    check(wutil.waf_body_gate(c[1], c[2], c[3], c[4]) == (why == nil), "gate == (reason == nil), case " .. i)
+  end
+end
+
+if fails > 0 then
+  io.stderr:write(fails .. " failure(s)\n")
+  os.exit(1)
+end
+print("cfm_body_facts_test: ok")
