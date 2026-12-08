@@ -384,6 +384,76 @@ recorded here, not fixed, so a later session does not trip on them.
 
 ## 6. Entries
 
+### 2026-12-08 — 24 h read (8 nodes, 12-07 19:30 → 12-08 ~19:40 EET, read-only)
+
+Three deploys (02:07, 03:16, 16:01), and a power cut that rebooted 7 nodes at 09:22–09:53 (orion did not reboot).
+
+- **Lost arms:** 66 to `daemon_restart` and 36 to `engine_rebuilt`; 31 arms were closed as `engine_rebuilt`. The bursts at ~15:11 and 19:34 are the operator-approved `detectors.conf` edits (`CHALLENGE_UNIQUA_MIN` 8 → 12, then the retired `CHALLENGE_MALFORMED_*` keys removed). A save rebuilds the Engine, and that drops every open automatic arm (a known limit). Live config edits should batch.
+- **The armed ask:**
+  - **People with input asked or rejected: 0.** People had 463 passes and nothing else.
+  - **GR/CY without input:** 37 pairs asked, 21 clicked (12-06: 12 / 7). Mostly `hw`; 3 of them came from HostRoyale, a hosting ASN.
+  - **Farm:** 24 246 pairs asked (12-06: 8 239), with 31 clicks (0.13 %).
+- **Members (farm pairs):**
+
+  | Member | Pairs | Only member |
+  |---|---|---|
+  | `dev_nets_desk` | 22 875 | 1 216 (titan 1 109) |
+  | `hs_add` | 19 177 | 22 |
+  | `tz_off` | 16 299 | 242 |
+  | `hw` | 15 948 | 229 |
+  | `hs_mid` | 6 709 | 18 |
+
+  - GR/CY: `dev_nets_desk` 0; `tz_off` 1, only member.
+  - C2 key-only: farm 6 290 pairs (earth 5 071), 0 clicks. C6: 0. C7: farm 4 pairs, GR/CY without input 5 (3 clicked).
+- **`would_ask_weak`:** farm 578 lines, 567 of them not already asked or rejected. GR/CY without input 5.4 % (4.7 %). People 0.
+- **Baselines (people n = 463):**
+  - `fnt_os` / `voices_os`: 1 / 384 and 1 / 383.
+  - `cv_nets` ≥ 21 desktop: people 0, farm rejects 195 828.
+  - Traps `bound=1`: people 0; farm 89 lines, 50 of them from clients never asked or rejected.
+  - `would_hold` on people: 0.
+  - `hid:1`: absent after the 02:07 deploy, as intended.
+- **JA4:**
+  - The farm's part c on `8daaf6152771`: `cb7b` 91 %.
+  - People on a farm JA4: 15.3 %.
+  - **`ua_stack=safari/not_apple`:** farm 758 rejected, 29 passed. People and GR/CY without input: 0.
+  - Interceptors on people (part b): `1711a4c0508c` 47 lines, `5b57614c22b0` 14, `2ec1d3ef0f25` 5, and others. AdGuard part c: 0.
+  - Firefox-UA / Chromium part-c pair: farm 20, people 0.
+  - **`h2fp`:** the farm's main value is Chrome's, also carried by people, so it does not separate. Two tails, `…:220` and `…:147`, are farm-heavy.
+- **P3:** 6 `score_on` arms reached `score_nc` ≥ 0.72, among them **www.anastasiadi.gr (mars, 15:22), a people's vhost, with 5 people and 62 GR/CY without input under it**. Its 12-06 arms read 0.62 / 0.65. People under below-bar arms: anastasiadi 10, eranistis 5, mountain-house 4.
+- **`vh_anom` badged share:**
+
+  | Group | Badged (12-06) |
+  |---|---|
+  | Farm rejects | 51 % (72 %) |
+  | People | 39 % (27 %) |
+  | GR/CY without input | 45 % (12 %) |
+
+  mars drives the people's rise: anastasiadi carries `bots`.
+- **`arm_*`:**
+  - **Rejected-never-solved + asked, against solvers:** people's vhosts read 22 / 158, 6 / 57 and 2 / 47; farm vhosts read 22 827 / 21 (malamidis), 10 478 / 7 (expertnews) and 7 484 / 1 (tzampalampa).
+  - **Mixed:** c28caa00 from Greek addresses next to real solvers: e-vafeiadis 167 / 154, www.mathematica 453 / 103, olicatessen 137 / 115.
+- **Own share (edge logs, 353 arms):**
+
+  | Own share | Arms | Re-armed | Cooled read seen |
+  |---|---|---|---|
+  | ≥ 30 % | 188 | 37 % | 48 % |
+  | 10–30 % | 138 | 28 % | 73 % |
+  | < 10 % | 27 | 22 % | 81 % |
+
+  The daemon's `own=` on `auto_off` reproduces the gap: a cooled read in 56 % of arms at ≥ 30, against 88 % at < 10.
+- **Farm-pass gap:** 2 423 farm passes with no member firing and no ask, 81 % of farm passes but 1.1 % of farm lines. No single reading covers them. Of these passes, 85 % read `hs=0`, 25 % carry the badge and 16 % have a weak member.
+- **Distributed:** 601 population lines and 162 hour summaries. 15 % of the hours were `skipped=late`, all at daemon starts.
+- **Health:**
+  - Panics 0, `tier=v1` 0, `v2_via=pin` 0.
+  - `ask_miss`: 36 lines on qualityweb, 13:46–15:59, none after the deploy.
+  - The MALFORMED retired notes until 19:34, when the keys were removed.
+  - **UNIQUA after 16:01:** 172 `would_challenge` lines (earth 68, virgo 34, orion 22, rigel 22). Flags: excluded 3, mobile_only 1, impossible_ua 5. Non-`would_challenge` UNIQUA lines: 0.
+- **`challenge_ask_missed` (cfm-web, 24 h):** 22 880 rows (12-06: 8 322). The mix moved from German residential to datacenter and VPN ASNs: GTT 2 366, Datacamp 543, Tencent 534, M247 512. Measure only.
+- **Keep / tune:** the rest stay as they are. Two items to tune:
+  - P3: a people's vhost reached 0.72;
+  - the badge on mars.
+  For the 12-12 replay: the farm-pass gap (badge + `would_ask_weak` are the candidates). Nothing to retire.
+
 ### 2026-12-08 — P6 Tuesday read: the badge's new rule, the arm's clients, mydigit, `would_narrow` (8 nodes, 2026-12-06 22:18 → 12-08 ~12:20 EET)
 
 Read only, a script over each node's `cfm.challenges.log*`,
