@@ -420,7 +420,7 @@ New tells, cheap:
 | Tell | What it reads | Cost |
 |---|---|---|
 | `ref_int` | share of dynamic requests whose referer is the vhost itself (navigation inside the site). A reader clicks through; a one-page farm arrives with none or an outside one | none at the edge: the ingest line already carries `ref` (column 10) |
-| `cc_shift`, `asn_shift` | Jensen–Shannon distance of the window's client country / ASN mix from the vhost's baseline mix (MaxMind, `LookupGeoFast`, one lookup per new client per window) | a lookup per new client; the baseline is a small histogram per vhost |
+| `cc_shift`, `asn_shift` | Jensen–Shannon distance of the window's client country / ASN mix from the vhost's baseline mix (MaxMind, `LookupGeoFast`, one lookup per new client per window). **Built 2026-12-08 as `shift=`** (all four kinds: asn, net, ua, cc), against the S0 normal (§10.3), log only (§8.4) | a lookup per new client; the baseline is a small histogram per vhost |
 | `cc_n`, `asn_n` | how many countries / ASNs the window's clients span (the deli-sweet farm: a dozen countries on a Greek shop) | with the above |
 | `ref_ext` | share of the window's NEW clients whose first dynamic request came from an outside social or search page (a Referer on facebook, instagram, tiktok, google, bing, …) or carried a click id (`fbclid`, `gclid`, `ttclid`, `msclkid`, `utm_source`). A campaign or a viral post arrives this way, a farm usually with none. The Referer and the query are the client's own words: `ref_ext` may only annotate or soften a shadow reading (`explained=campaign`), never exempt a client or keep a vhost from arming (decided 2026-12-08) | none at the edge: the ingest line carries the full URI with its query (column 4) and `ref` (column 10) |
 | `returning` | share of the window's clients seen on this vhost in the last 7 days. Readers come back; a rotating farm is almost all new | a fixed-size sketch: 7 daily Bloom filters keyed on (vhost, client), about 1 MB in all |
@@ -531,6 +531,66 @@ alone).
      challenge holds its crowd back, the asset gate flickers), while the
      challenge's outcome is the strong reading; nothing decides on it yet;
    - `anomaly=<tells|->` (since the badge, §8.5): the V0 badge's tells.
+   - `shift=asn:<d>,net:<d>,ua:<d>,cc:<d>` (since 2026-12-08,
+     `abuse_shadow_vhost_shift.go`): the categorical part the replay cannot
+     rebuild from the lines (they carry only the top key, and the normal
+     lives in memory). Scored by nothing.
+     - **What it reads.** Per kind, the Jensen–Shannon distance (square
+       root of the divergence in bits, 0–1) ×100 of the window's client mix
+       (the S0 table: up to 400 clients, an unknown attribute never a key)
+       from the vhost's S0 normal (§10.3), read BEFORE the run feeds that
+       normal.
+     - **`-`.** A kind reads `-` when it is not measured (no geo databases:
+       asn, cc; no `ipsUniqUA`: ua) or its normal is not ready (effective
+       weight 12). The whole field reads `shift=-` under 5 clients or when
+       no kind is ready: the common case for about an hour after a restart
+       and on any vhost with no normal yet.
+     - **The bins.** Each of the normal's 48 reader keys is a bin, and so
+       is each window key holding 2 %+ of the window and 3+ clients (its q
+       from the normal's whole 192-key working set, 0 when the normal does
+       not hold it). Every other window key collapses into one "other" bin,
+       against the normal's other mass (1 minus the bins' q); unknowns sit
+       in it on both sides. A people's long tail of /24s and UA strings
+       then matches the normal's tail, while a farm concentrated on one new
+       key keeps its own bin: on 2 000 keys (Zipf 1.0, 400 clients) a 30 %
+       farm on one new /24 reads 47 (median; 29 collapsed), 10 % reads 34,
+       against the people's 26 / 28 (median / p95). Its limit: a farm
+       spread thin (each key under the bar, or each in the normal's tail)
+       reads little: 30 % over 120 new single keys reads 29 / 31, inside the
+       people's band. `would_target` does not see that farm either.
+     - **Noise: people drawn from their own normal** (net kind; the normal
+       fed three days of 400-client runs; 200 windows each; median / p95):
+
+       | Crowd | 20 clients | 100 | 400 |
+       |---|---|---|---|
+       | Long tail, 2 000 keys, Zipf 1.0 | 44 / 49 | 32 / 36 | 26 / 28 |
+       | Long tail, 2 000 keys, Zipf 0.8 | 40 / 46 | 32 / 36 | 25 / 27 |
+       | Few keys, 25 keys, Zipf 1.0 | 48 / 56 | 23 / 28 | 10 / 14 |
+
+       The long tail is the /24 and UA case on a real vhost (hundreds to
+       thousands of keys); the few-key case is ASN or country-like. The
+       table is one draw: over seeds 1–8 the long-tail people at 400
+       clients read a median of 26–29 and a p95 of 27–31, the 30 % one-key
+       farm 46–49. It is a **floor**: the generator is stationary, while a real
+       normal blends the day's audience cycle, so a real vhost reads
+       higher. On a long-tail kind **the store adds a per-vhost offset**:
+       against an ideal normal (the true top 48) the same people read 17 /
+       19 at 400 clients, so about 9 points of the 26 come from the
+       Space-Saving sums the store inherits. The replay therefore reads a
+       vhost's shift against that vhost's OWN shift history (HBOS bins are
+       per vhost), never against a fleet-wide bar. Read it against n
+       (`clients`) too: a small window reads high by itself.
+     - **Overlap.** With `WINDOW` ≥ 5 minutes consecutive windows overlap,
+       so the previous run's feed already holds part of this window and the
+       shift reads low.
+     - This is the one histogram the daemon keeps before the replay (the
+       S0 normal, which `would_target` needed anyway); `hbos=` is still
+       not built.
+
+   Fields are appended: `shift=` came after `anomaly=`, which is no longer
+   the last field, and later fields may follow it. Parse the line by key
+   (`key=value`, values space-free), never by position or by "the last
+   field".
 
    Not in the first line, each its own change: `returning` (it needs a
    sketch saved across restarts, or the fleet's restarts would read every
@@ -922,9 +982,12 @@ stays reserved for S2).
   - It is the **categorical part P6 can read**: cc / asn / net / ua
     shift-style features (§8.1's `cc_shift`, `asn_shift`), through its read
     API (`snapshot`: per kind the 48 normal shares, the other bin, the
-    effective weight and runs). P6's numeric features (`oneshot`,
+    effective weight and runs, and `All`, the whole 192-key working set's
+    shares, which only `shift=` reads). P6's numeric features (`oneshot`,
     `noasset`, `ref_int`, …) need their own bins, which this store does not
-    hold. Separate from `vhost_baseline.go`.
+    hold. Separate from `vhost_baseline.go`. Since 2026-12-08 it also
+    serves `shift=` on the `vhost_features` lines (§8.4), read before each
+    run feeds it.
 - **The selection** (`pickTargets`, pure: no datacenter list, no country by
   name, pinned in its tests and by a check of its source):
   1. under 20 clients: `why=few_clients`;

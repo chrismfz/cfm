@@ -483,10 +483,15 @@ func (s *segNormalStore) prune(now time.Time) {
 // segNormalSnap is one host's normal as a reader takes it, per kind: the
 // normal share of the clients for each of the segNormalMaxKeys largest keys
 // (nil: the kind was never measured), the "other" bin (the known share
-// outside those keys: the long tail of /24s and UA strings), the effective
-// weight and the runs that measured it; and the observed runs.
+// outside those keys: the long tail of /24s and UA strings), the shares of
+// the whole working set (All, read only by shift=), the effective weight
+// and the runs that measured it; and the observed runs.
 type segNormalSnap struct {
-	Q        [segKinds]map[string]float64
+	Q [segKinds]map[string]float64
+	// All: the whole working set's normal shares (a superset of Q, up to
+	// segNormalWorkKeys keys): shift= reads it for a concentrated window
+	// key just outside the readers' keys. pickTargets does not read it.
+	All      [segKinds]map[string]float64
 	Other    [segKinds]float64
 	W        [segKinds]float64
 	KindRuns [segKinds]int
@@ -529,6 +534,11 @@ func (s *segNormalStore) snapshot(host string) segNormalSnap {
 			}
 			return all[i].k < all[j].k
 		})
+		full := make(map[string]float64, len(all))
+		for _, x := range all {
+			full[x.k] = x.x / w
+		}
+		out.All[k] = full
 		if len(all) > segNormalMaxKeys {
 			all = all[:segNormalMaxKeys]
 		}
@@ -915,8 +925,9 @@ func targetQuiet(tells []string) bool {
 // Each fails safe: the farm then reads as normal, so no segment is named
 // and the line falls back to the whole vhost. An automatically armed
 // row (chal=auto) writes a run line, at most targetMaxRunLines a run (*lines
-// counts them). The table is built only when it is read.
-func (e *Engine) targetRun(host, chal string, tells []string, v *vhostShort, lines *int, now time.Time) {
+// counts them). t is the row's segment table (the vhost_features run builds
+// it once and reads shift= from it first); nil builds it here.
+func (e *Engine) targetRun(host, chal string, tells []string, v *vhostShort, t *segTable, lines *int, now time.Time) {
 	// A www. host reads chal=none while its apex's automatic arm challenges
 	// its requests (the bridge expands an apex arm): the ledger's arm for
 	// it (its own or its apex's) keeps that crowd out of the normal too.
@@ -926,7 +937,9 @@ func (e *Engine) targetRun(host, chal string, tells []string, v *vhostShort, lin
 		segNormals.touch(host, now)
 		return
 	}
-	t := segTableFrom(v, e.segLookupFor(v))
+	if t == nil {
+		t = segTableFrom(v, e.segLookupFor(v))
+	}
 	if !observe || !segNormals.observe(host, t, now) {
 		segNormals.touch(host, now)
 	}
