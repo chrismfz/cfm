@@ -60,6 +60,38 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   an hour after the upgrade, once the vhost's normal has learned them.
   The UA-churn and malformed-burst challenge rules are unchanged and
   still never run: wiring their keys is a separate decision.
+- **The nftlib engine now writes the edge's list of the server's own
+  addresses** (`/var/lib/cfm/lua/cfm_self_ips.lua`). Only the default nft
+  engine wrote it, so on an nftlib node it held whatever an older run had
+  left (orion's dated from 2026-09-17). An address added since never reached
+  the edge, and the server's own requests from it (WP cron, loopback calls)
+  went through the WAF and the challenge like a visitor's. Both engines now
+  write it together with `self_v4` / `self_v6`, at start and on every change
+  of the local addresses.
+- **SMTP_BLOCK no longer rejects a server's mail to itself after a reboot.**
+  The SMTP_ALLOWLOCAL accept matches the server's addresses through the
+  `self_v4` / `self_v6` sets, which were written only when the daemon
+  started. After the 2026-12-08 power cut, cfm started on titan and
+  speedhost before their NIC had its address. On titan (SMTP_BLOCK = 1) every
+  site's SMTP to the server itself (`mail.<domain>`) was rejected for half an
+  hour. The daemon now re-reads the local addresses every minute and
+  rewrites the sets (and the edge's self-IP file) when they changed. A
+  failed read of the interfaces keeps what the sets hold (it used to read
+  as "no addresses"), and a failed write of unchanged addresses is retried
+  every 10 minutes.
+- **SMTP_BLOCK = 0 now removes the block.** The daemon applied the block
+  only when it was on, so turning it off left the `smtpblock` chain
+  rejecting until a manual `nft delete`. Off now removes the chains, sets
+  and counters the block owns.
+- **SMTP_BLOCK = 1 on the nftlib engine no longer drops every outgoing
+  packet.** That engine installed a bare `drop` on the output hook. Both
+  engines now run one shared plan (allow root, the allowed users and groups
+  and, with SMTP_ALLOWLOCAL, this server; reject the rest on the SMTP ports
+  only) as one nft transaction. A refused transaction changes nothing,
+  where the exec engine used to ignore every failed statement, which could
+  leave the reject in place without its accepts. Redirect mode
+  (SMTP_REDIRECT = 1) works for the first time: its rules named the sets
+  `@cfm:smtp_ports`, which nft refused, so none of them was ever installed.
 
 ### Changed
 - **WAF promotion policy: a CVE under active exploitation may ship at

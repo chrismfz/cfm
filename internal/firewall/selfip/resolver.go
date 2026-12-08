@@ -6,6 +6,7 @@
 package selfip
 
 import (
+	"fmt"
 	"net"
 	"strings"
 	"sync"
@@ -28,7 +29,7 @@ func New() *Resolver {
 // Contains reports whether s is a local IP address: loopback, link-local
 // unicast, or bound to an active network interface.
 func (r *Resolver) Contains(s string) bool {
-	r.once.Do(r.Refresh)
+	r.once.Do(r.firstRefresh)
 	ip := net.ParseIP(strings.TrimSpace(s))
 	if ip == nil {
 		return false
@@ -44,18 +45,28 @@ func (r *Resolver) Contains(s string) bool {
 
 // Refresh re-enumerates local network interfaces and updates the cache.
 // Safe to call from any goroutine; callers serialise externally if needed.
-func (r *Resolver) Refresh() {
-	fresh := collectLocalIPs()
+//
+// A failed read is an error and leaves the cache as it was: read as "no
+// addresses", it emptied self_v4/self_v6 and every never-ban-self guard, and
+// the daemon re-reads the interfaces every minute (firewall.SelfSetSyncer).
+func (r *Resolver) Refresh() error {
+	fresh, err := collect()
+	if err != nil {
+		return err
+	}
 	r.mu.Lock()
 	r.ips = fresh
 	r.mu.Unlock()
+	return nil
 }
+
+func (r *Resolver) firstRefresh() { _ = r.Refresh() }
 
 // LocalIPs returns a snapshot of the current non-loopback, non-link-local
 // IP strings bound to active interfaces. IPv4 addresses are in dotted-quad
 // form (4-byte canonical); IPv6 in compressed form.
 func (r *Resolver) LocalIPs() []string {
-	r.once.Do(r.Refresh)
+	r.once.Do(r.firstRefresh)
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	out := make([]string, 0, len(r.ips))
@@ -65,15 +76,26 @@ func (r *Resolver) LocalIPs() []string {
 	return out
 }
 
-// collectLocalIPs enumerates all non-loopback IPs on active interfaces.
-func collectLocalIPs() map[string]struct{} {
+// collect is collectLocalIPs; tests replace it.
+var collect = collectLocalIPs
+
+// collectLocalIPs enumerates all non-loopback IPs on active interfaces. A
+// failed read of the interface list, or of an up interface's addresses, is
+// an error, never a shorter list.
+func collectLocalIPs() (map[string]struct{}, error) {
 	m := make(map[string]struct{})
-	ifaces, _ := net.Interfaces()
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil, fmt.Errorf("selfip: listing interfaces: %w", err)
+	}
 	for _, ifc := range ifaces {
 		if ifc.Flags&net.FlagUp == 0 {
 			continue
 		}
-		addrs, _ := ifc.Addrs()
+		addrs, err := ifc.Addrs()
+		if err != nil {
+			return nil, fmt.Errorf("selfip: addresses of %s: %w", ifc.Name, err)
+		}
 		for _, a := range addrs {
 			ip, _, err := net.ParseCIDR(a.String())
 			if err != nil || ip == nil || ip.IsLoopback() {
@@ -86,5 +108,5 @@ func collectLocalIPs() map[string]struct{} {
 			}
 		}
 	}
-	return m
+	return m, nil
 }
