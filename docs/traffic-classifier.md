@@ -2102,7 +2102,7 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       over the addresses with no bot UA, and `b_gate`, the asset gate read
       on the visitors who browse), the open arm so far (2026-12-06:
       `arm_on arm_min arm_ch arm_bot arm_sol arm_rej arm_rejc arm_rejn
-      arm_ask arm_askc arm_clk arm_aud`, the arm ledger's counters at the run, the
+      arm_ask arm_askc arm_clk arm_aud arm_farm`, the arm ledger's counters at the run, the
       `c` ones per client, all `-` with no open arm), then `anomaly`, then
       (2026-12-08) `shift=asn:<d>,net:<d>,ua:<d>,cc:<d>`: per kind the
       Jensen–Shannon distance ×100 of the window's client mix from the

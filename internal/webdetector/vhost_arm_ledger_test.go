@@ -530,6 +530,9 @@ func TestArmOutcome_CarriesAud(t *testing.T) {
 	if _, flat := rows[0].Payload["aud"]; flat {
 		t.Fatalf("aud must sit under shadow, not at the top")
 	}
+	if sh["arm_farm"] != false { // f = 8 + 10 = 18 against 12 solved
+		t.Fatalf("arm_farm: %v", sh["arm_farm"])
+	}
 	// Clients, not events: 20 rejects from 10 clients, 8 of them never solved.
 	p := rows[0].Payload
 	if p["rejects"] != float64(20) || p["rejected_clients"] != float64(10) || p["rejected_unsolved"] != float64(8) || p["asked_clients"] != float64(10) {
