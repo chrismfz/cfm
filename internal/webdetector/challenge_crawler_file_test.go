@@ -415,7 +415,13 @@ func TestHandleDecision_CrawlerFileBudgetChargedOnlyWhenLifted(t *testing.T) {
 	for i := 0; i < crawlerFileBudgetPaths+5; i++ {
 		decide("198.51.100.20", "shop.gr", "/t"+strconv.Itoa(i)+"-sitemap.xml")
 	}
-	if got := decide("198.51.100.21", "shop.gr", "/t0-sitemap.xml"); got != "allow" {
+	b.crawlerBudget.mu.Lock()
+	spent := b.crawlerBudget.hosts["shop.gr"]
+	b.crawlerBudget.mu.Unlock()
+	if spent != nil {
+		t.Fatalf("a challenged client opened a budget window with %d names, want none", len(spent.paths))
+	}
+	if got := decide("198.51.100.21", "shop.gr", "/new-sitemap.xml"); got != "allow" {
 		t.Fatalf("a clean client after a challenged one sprayed names: %s, want allow (budget unspent)", got)
 	}
 	// Invented hosts under the wildcard CHALLENGE_VHOST entry open no window.

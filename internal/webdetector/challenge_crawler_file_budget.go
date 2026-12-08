@@ -17,8 +17,9 @@ import (
 // in the window keep passing). One line per vhost per window says so.
 //
 // The free names (crawlerFileBudgetFree: the fixed txt files and the
-// standard root sitemaps) never count and never stop: they are finite, so one client spraying invented names cannot get
-// robots.txt challenged for the rest of the window. The budget bounds the
+// standard root sitemaps) never count and never stop: they are finite, so
+// one client spraying invented names cannot get robots.txt challenged for
+// the rest of the window. The budget bounds the
 // distinct names, not the request volume: a name already lifted keeps passing,
 // and the volume is the per-IP rules' job (they still count these paths).
 const (
