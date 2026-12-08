@@ -28,7 +28,7 @@ Challenge-Recipes, and (4) phases the work into single-concern CFM PRs.
 
 ## 1. What exists today (verified against code)
 
-There are **three** challenge-suppression mechanisms and **none** lets an
+There are **three** operator challenge-suppression mechanisms and **none** lets an
 operator exempt a request from a *still-active vhost challenge* by
 path/UA/country, per-vhost, from the UI.
 
@@ -40,6 +40,7 @@ path/UA/country, per-vhost, from the UI.
 | — | **FCrDNS good-bot downgrade** (`CHALLENGE_GOODBOT_EXEMPT`, default on; `goodBotDowngrade` `nginx_bridge_goodbot.go:553`) | verified crawler (PTR) | Go bridge | Eventual/cache-cold; only the 6 registry crawlers; not operator-extensible per path. Also honoured on the challenge page (`/__cfm_challenge` → `next`, since 2026-10-06) |
 | — | **`isChallengeExemptEndpoint`** (`challenge_rules.go:155`) | **hardcoded** path list (`wp-json/wc/`, webhooks, `/ws_vtrack/`) | Go bridge (`:1801`) | Not operator-editable |
 | — | **`isWooAdminAPIPath`** (`machine_api.go`, since 2026-11-17) | **hardcoded**: WooCommerce's authenticated REST API only (`/wp-json/wc/v1`–`v3`, `/wc-api/v1`–`v3`, root or one install dir; never the Store API `/wp-json/wc/store/`) | Go log-driven: these requests do not count toward the per-IP challenges (UNIQPATHS_IP, ERR_RATIO, RPS_TOTAL, RPS_4XX/5XX, POST_RATIO), the IP's total for them included | Not operator-editable; lifts nothing already on the IP |
+| — | **nft allow source** (`challengeSkip`, `challenge_origin5xx.go`, since 2026-12-08) | IP / CIDR on the fleet allow feed (cfm-web `/whitelist.txt`), `cfm.allow` (`allow_v4/v6`), the allow nets, dyndns allows (`proxyipfilter.Allows`) | Go log-driven: the per-IP challenge triggers (RPS / ERR_RATIO / PATHS / UNIQUA in enforce mode / UNIQPATHS / UNIQHOSTS / SUBNET) skip it, and UNIQUA's log-mode line reads it as `allowed=1`; withdrawn when the client (or its IPv6 /64) reached a vhost in lockdown in the window | Not a vhost challenge exemption: vhost, WAF and traffic-rule challenges still apply (Challenge Access-Control covers those) |
 | — | **Traffic-rule `allow`** (`traffic_rules.go`) | country/ip/ua/path/method | edge rule engine | **Does NOT bypass challenge** — `allow` is only a first-match terminal inside the rule engine; `cfm.lua:1483` OR-guards never consult `rule_action=="allow"` (see `docs/traffic-rules-ux-proposal.md` F1, and the deliberate rejection at that doc §3) |
 
 **Conclusion.** The architecture already *decided* (traffic-rules UX proposal §3)

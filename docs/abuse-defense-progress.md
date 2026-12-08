@@ -271,7 +271,9 @@ week missed is a week lost on virgo and speedhost.
 
 Kept here so a later session finds them; strike one when it is done or decided.
 
-- **CHALLENGE_UNIQUA_* / CHALLENGE_MALFORMED_* are never read** (`webdetector_register.go`), so the UA-churn and malformed-burst challenge rules never ran. A replay from the edge logs is running (2026-12-08). Decide whether to wire them, with which bars, shadow first. Until then the keys in `detectors.conf` do nothing. (Found by the 2026-12-08 post-deploy read: 0 numeric `ua` values fleet-wide; the would_target / `shift=` UA kind now reads its own map, `docs/vhost-auto-arm.md` §10.3.)
+- ~~**CHALLENGE_UNIQUA_* / CHALLENGE_MALFORMED_* are never read**~~ — **decided 2026-12-08** (operator, after the replay, entry below): `CHALLENGE_UNIQUA` is wired **log-only** at a bar of 12 (`would_challenge` lines in `cfm.challenges.log`, `docs/DETECTORS.md`); `CHALLENGE_MALFORMED` is retired. The fleet's live files still say `CHALLENGE_UNIQUA_MIN = 8` (harmless in log mode; the operator's edit to 12 is separate, with approval). Next: read the `would_challenge` lines (people-like shapes: `mobile_only=1`, one ASN of a carrier) and decide the guards before any `enforce`.
+- **Per-IP challenge rules record before they check IGNORE / exclude**: `RecordIPChallenge` (store entry, history row, `challenge_issued` line) runs before `isBypassed` / `isExcluded` in the per-IP rules (`challenge_rules.go`), so an ignored or excluded client is booked as challenged. A separate fix.
+- **The exclude file's UA rules match only the last request's UA** (`chalLast`): a client that rotates UAs (Meta, AS32934, also sends plain Chrome UAs) is excluded or not by whichever UA came last. Matters for any per-IP rule keyed on many requests (UA churn first).
 
 - ~~**Audience floor S1**~~ — **retired 2026-12-04, never built**: no GR/CY as a criterion (2026-11-28/29) and the fingerprint is a population, so the floor had no leg left. Who the automatic vhost challenge covers is now `docs/vhost-auto-arm.md`. If `CONFIRM=auto` (below) is kept, its "foreign" needs its own definition then.
 - **P8, challenge the crowd's segments, not the vhost (`docs/vhost-auto-arm.md` §10, design 2026-12-07)**: the target the operator set (an ASN, a /24, a UA, a fingerprint instead of the whole vhost). **S0 built 2026-12-07**: the `would_target` shadow line (§10.3; row in §4 above) and the per-vhost categorical normal it reads, which P6 can read for its categorical (cc / asn shift) features; its numeric features need their own bins. Next: the two-week read (§10.4). Shared with the pre-challenge session (P1 / P6 say when, P8 says which part).
@@ -282,6 +284,7 @@ Kept here so a later session finds them; strike one when it is done or decided.
   2. **If that reads well: `vol_z` + `nodewide` + `ref_ext` together, as shadow.** `vol_z` (clients against the vhost's own hour of the week, a store on disk) says *when* a crowd is wrong: the operator's awstats view of a 50-visitor site suddenly at 500. `nodewide` tells a season (holidays, Black Friday) or one farm walking every site from one vhost's event. `ref_ext` (a social / search referer or a click id) only annotates a surge as a campaign: the client's own word, never an exemption.
   3. **After the `would_target` two-week read (§10.4, about 2026-12-21): S0b**, starting with per-segment `oneshot=` / `static=` (a segment of one-page, no-asset clients is a farm's shape; one that loads assets and navigates is readers, whatever its ASN) and the `ua+asn` / `ua+cc` combinations (the German residential farm on one UA), then a `path` kind; the per-client `shape=` (GET / POST mix, pages against assets, distinct paths, pacing) as their raw material, never a verdict on one client.
   4. **P7 (an operator-armed JA4 challenge from a vhost-card suggestion) stays low**: the farms run real Chrome (`c28caa00` is shared with people; their `h2fp` is Chrome's, read 2026-12-08), so it catches only farms on their own client (curl, Go, Python, old libraries).
+- **`CHALLENGE_UNIQUA` enforce cost (before it is ever set to `enforce`)**: the log mode runs at most every 30 s; enforce runs its full first pass every tick (about 200 ms every 2 s at 20 000 addresses × 60 buckets, review 2026-12-08). Before enforce: a cadence, per-address distinct counts kept in the ingest, or a read lock taken per host (`docs/DETECTORS.md` "CHALLENGE_UNIQUA").
 - **If P6 works (`docs/vhost-auto-arm.md` §5, decided then, not now)**: (a) self-declared bots out of the suspicious scorer (uniqIP count and bot ratio); (b) `UNIQIP_ON` to 200+ fleet-wide or more, with the anomaly reading arming below it. Both wait for the replay's numbers.
 - **Arm ledger and P1 (`docs/vhost-auto-arm.md`, shadow since its deploy)**: after a week, per node: `arm_outcome` (solve_share, challenged, would_lift times) by trigger; `would_skip=score_only` arms against their outcomes (P2); `contra` on unarmed vhosts (deli-sweet, charakidas, vagoneto) and on armed vhosts whose arms solve like people (P1); re-arms after a `would_lift` (P4); `auto_lost` per node (restarts and saves). Reads: entry 2026-12-04 night (9 h), entry 2026-12-05 evening (31 h); next: the week.
 - ~~**`CHALLENGE_V2_CONFIRM=auto` from S3**~~ — **dropped 2026-12-07** (operator): no node sets `CHALLENGE_V2_CONFIRM`, and of the 8 days' 54 679 confirm lines (11-29 → 12-07, 8 nodes) 52 924 came from the would_ask ask, 22 from the fallback and 1 733 with no source (orion 1 722, rigel 9, virgo 2: each had an operator `attack on` in the window). The ask already covers what an S3-armed confirm would. The `auto` value stays parsed and unset; it covers the detector's own (leg-3) entry, which did fire 3 times in the window (earth, mars, orion, `UNDER_ATTACK_DRYRUN = 1`).
@@ -380,6 +383,89 @@ recorded here, not fixed, so a later session does not trip on them.
   `hc` before calling a reject human.
 
 ## 6. Entries
+
+### 2026-12-08 — P6 Tuesday read: the badge's new rule, the arm's clients, mydigit, `would_narrow` (8 nodes, 2026-12-06 22:18 → 12-08 ~12:20 EET)
+
+Read only, a script over each node's `cfm.challenges.log*`,
+`cfm.abuse_shadow.log*` and the edge access log. Window: from the #1940
+deploy (the badge's new rule). The HBOS and `vol_z` / `ref_ext` replays are in
+the entry above and not repeated.
+
+- **Arms:** 569 closed (`cooled` 549, `engine_rebuilt` 20), plus 94
+  `auto_lost` (titan 32, qualityweb 20, orion 15, rigel 13: the deploys'
+  restarts). `uniqip_on` 321, `uniqip_max` 172, `score_on` 76. Solve share
+  ≤ 5 % 370, 6–29 % 92, ≥ 30 % 34, under 30 challenged 73.
+- **Humans:** 37 `would_lift reason=humans`, all with `aud_ok`; none without.
+  `backoff=skip_humans` fired 23 times (P4 works). `contra` at the arm on 147
+  of 649 `auto_on_ctx`; of its 129 closed arms 1 was people.
+- **The badge with the new rule** (behaviour + concentration / audience;
+  `noasset` only next to `oneshot` or concentration):
+
+  | Badge at the arm | Arms (30+ challenged) | ≤ 5 % | ≥ 30 % |
+  |---|---|---|---|
+  | anomaly | 154 | 120 | 1 |
+  | none (`-`) | 290 | 207 | 29 |
+  | bots | 52 | 43 | 4 |
+
+  - Precise: 1 of 154 badged arms was people, polis-hammam.gr at 35 %
+    (`oneshot+dc_asn`; another at 29 %, `oneshot+cc_spread`). Recall about a
+    third of the farm-like arms (120 of 370), as before the change.
+  - People's sites off-arm: polis-hammam 21 of 411 lines, e-vafeiadis 21 of
+    448 (a mixed crowd), vol2 11 of 377, anefani 16 of 111 (`noasset` next to
+    a concentration tell, still allowed), anastasiadi 2, ioannidis-bros 1.
+- **The arm's clients now separate.** f = `rejected_unsolved +
+  asked_clients`, against `solved` (closed arms with the counts, 30+
+  challenged):
+  - people's arms (≥ 30 %, 34): median f / solved 0.22; f > solved on 1
+    (ioannidis-bros.gr, 22 vs 17);
+  - farm-like arms (≤ 5 %, 370): median 4.97; f > solved on 300.
+  - "f ≥ 2 × solved and f ≥ 5": people 0 of 34, farm-like 229 of 370 (62 %);
+    "f ≥ 3 × solved and f ≥ 10": people 0, farm-like 183.
+  - Caveat: the 34 people's arms are 6 vhosts, 29 of them three
+    (polis-hammam 13, ioannidis-bros 9, anastasiadi 7).
+- **`would_narrow`, offline:** for 101 arms the edge access log still held
+  (296 older ones were before it), a challenge narrowed to the arm crowd's
+  top UA string would have covered a median 22 % of its challenged clients
+  (top /24: 6 %); 5 arms reached 80 %. Only 2 of 101 met "≥ 80 % covered,
+  ≤ 5 % of solvers inside". Where one UA did cover the crowd (malamidis.gr
+  95 %, 85 %), the solvers were inside it too (44 of 45, 21 of 21): the farm
+  solves. The farms rotate UAs across clients (`ua_top` at the arm is a
+  share of requests, 62–89 % on mydigit, not of clients), and residential
+  pools span /24s. A narrow challenge on one UA or one /24 would not have
+  caught these crowds: no `would_narrow=` field.
+- **mydigit.gr:** one arm since 12-07 evening, 23:17 `uniqip_on`, 14 390
+  challenged, 1 solved (8 rejected-never-solved, 2 asked), badge
+  `oneshot+ua_top`. No traffic rule for it on orion (20 rules, none for
+  mydigit). The conclusion agreed with the challenge session on 12-07
+  stands: (a) spares the bot-crowd score arms (07:56, 8 of 9 addresses bot
+  UA), not a browser-UA farm; the badge, `contra` and the arm's client
+  counts read the farm.
+- **The challenge session's week** (chrismfz/cfm#1948, their numbers):
+  score-only arms catch a farm 3× less often (11 % vs 37 %) and hit people
+  as often (≥ 30 % solved: 9 % vs 7 %); 43 % of humans arms re-armed within
+  an hour (P4 now skips 23 of those here); arms with ≥ 30 % own requests
+  re-armed 55 %.
+- **Proposed (for the operator):**
+  - a shadow reading while armed: `arm_farm=1` on `vhost_features` and the
+    ledger when f ≥ 2 × solved and f ≥ 5 (0 of 34 people's arms, 62 % of the
+    farm-like ones here), log only, read over the replay week before
+    anything reads it;
+  - no `would_narrow`: one UA or one /24 does not cover these crowds, and
+    where it does, the farm solves;
+  - P2 (score-only arms) to decide at the 12-12 replay with both sessions'
+    numbers.
+
+### 2026-12-08 — replay of the UA-churn and malformed-burst rules (8 nodes, edge logs 12-01 → 12-07, read-only)
+
+Neither rule ever ran: `webdetector_register.go` read none of their five keys.
+- **`CHALLENGE_UNIQUA`** (a client with N+ distinct UAs in the 120 s `WINDOW`, summed across hosts), about 2 030 clients a day at N = 8:
+  - farms ~990 (AS200373 on rokas.com: one random, often impossible UA per request);
+  - scanners ~630;
+  - exempt ~340 (mostly Meta, AS32934: the exclude file matches only the last request's UA, and Meta also sends plain Chrome UAs);
+  - people-like ~23 (Cosmote mobile carrier NAT during a campaign, OTE office NATs).
+  - At N = 12: people-like ~7, with ~540 farms and scanners kept.
+- **`CHALLENGE_MALFORMED`** (15+ responses 400 / 414 / 431 in `WINDOW`): ~68 real shoppers a day on rigel (mirego.gr's own admin-ajax POST answers 400), almost nothing added on scanners (88 % already handled).
+- **Decided (operator):** `CHALLENGE_UNIQUA` wired log-only at 12 (`CHALLENGE_UNIQUA_MODE = log`); `CHALLENGE_MALFORMED` retired (this replay is the fleet evidence CLAUDE.md §9 asks for). Guards (a crawler ASN exemption, a carrier-NAT guard) wait for the read of the `would_challenge` lines.
 
 ### 2026-12-08 night — first replays: HBOS on `vhost_features`, `vol_z` / `ref_ext` from the edge logs (8 nodes, read-only)
 

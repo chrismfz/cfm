@@ -41,6 +41,9 @@ import (
 //	         change in the crowd (the challenge session, 2026-12-06)
 //	arm_aud  the solvers' top country, its share and how many solvers had a
 //	         country (armAud; "-" with none)
+//	arm_farm 1 when the crowd fails the challenge more than it solves it:
+//	         arm_rejn + arm_askc >= 5 and >= 2 x arm_sol, with 30+
+//	         challenged (armFarm; shadow, nothing reads it), else 0
 //
 // Same counters, same meaning as arm_outcome (rejects, asks and clicks are
 // events, the others clients), plus arm_rejc / arm_rejn / arm_askc, which
@@ -53,7 +56,7 @@ func (l *armLedger) soFarField(host string, now time.Time) string {
 	defer l.mu.Unlock()
 	a := l.armForLocked(host)
 	if a == nil {
-		return " arm_on=- arm_min=- arm_ch=- arm_bot=- arm_sol=- arm_rej=- arm_rejc=- arm_rejn=- arm_ask=- arm_askc=- arm_clk=- arm_aud=-"
+		return " arm_on=- arm_min=- arm_ch=- arm_bot=- arm_sol=- arm_rej=- arm_rejc=- arm_rejn=- arm_ask=- arm_askc=- arm_clk=- arm_aud=- arm_farm=-"
 	}
 	browser, solved := armBrowserSolved(a)
 	ch := strconv.Itoa(len(a.chal))
@@ -61,6 +64,11 @@ func (l *armLedger) soFarField(host string, now time.Time) string {
 		ch += "+"
 	}
 	aud, _ := armAud(a.solverCC)
+	rejn := armRejectedUnsolved(a)
+	farm := "0"
+	if armFarm(a, rejn) {
+		farm = "1"
+	}
 	return " arm_on=" + a.host +
 		" arm_min=" + strconv.Itoa(int(armSince(a.on, now).Minutes())) +
 		" arm_ch=" + ch +
@@ -68,9 +76,10 @@ func (l *armLedger) soFarField(host string, now time.Time) string {
 		" arm_sol=" + strconv.Itoa(solved) +
 		" arm_rej=" + strconv.Itoa(a.rejects) +
 		" arm_rejc=" + strconv.Itoa(len(a.rejected)) +
-		" arm_rejn=" + strconv.Itoa(armRejectedUnsolved(a)) +
+		" arm_rejn=" + strconv.Itoa(rejn) +
 		" arm_ask=" + strconv.Itoa(a.asks) +
 		" arm_askc=" + strconv.Itoa(len(a.asked)) +
 		" arm_clk=" + strconv.Itoa(a.clicks) +
-		" arm_aud=" + aud
+		" arm_aud=" + aud +
+		" arm_farm=" + farm
 }

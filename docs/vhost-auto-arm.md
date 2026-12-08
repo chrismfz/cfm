@@ -224,6 +224,15 @@ All lines are in `cfm.challenges.log` under `[challenge][vhost]`, gated on
   - `rejected_clients`, `rejected_unsolved` (of them, never solved: the
     farm reading) and `asked_clients` (since 2026-12-06; absent on older
     rows): clients, not events, since a farm retries;
+  - `arm_farm=<0|1>` (since 2026-12-08; under `shadow` in the history
+    payload, a boolean): the crowd failed the challenge more than it solved
+    it, `rejected_unsolved + asked_clients >= 5` and `>= 2 x solved`, on
+    arms with 30+ challenged clients, as measured (`armFarm`). On the
+    2026-12-08 read it held on 0 of 34 people's arms and 229 of 370
+    farm-like ones; the 34 were 6 vhosts. `asked_clients` counts a client
+    who clicked Continue and passed too, as the read did, so a `would_ask`
+    member going live moves it with no change in the crowd. Shadow: nothing
+    reads it;
   - the `would_lift` times (under `shadow` in the history payload);
   - `would_target` (under `shadow`, since 2026-12-07): the `would_target`
     reading at the arm, from `clients=` to `top=` (§10.3);
@@ -505,7 +514,8 @@ alone).
      the asset gate: browser clients with 2+ pages, how many of them loaded
      3+ of the vhost's own assets, and whether the asset tells can be read;
    - `arm_on arm_min arm_ch arm_bot arm_sol arm_rej arm_rejc arm_ask
-     arm_askc arm_clk arm_aud` (since 2026-12-06, `vhost_arm_sofar.go`): the
+     arm_askc arm_clk arm_aud arm_farm` (since 2026-12-06, `arm_farm` since
+     2026-12-08, `vhost_arm_sofar.go`; `arm_farm` as on `arm_outcome`): the
      open arm so far, the arm ledger's counters read at the run instead of
      only at `arm_outcome` (same meaning: challenged clients, of them bot UA,
      browser solvers; rejects, asks and clicks are events; `aud` of the
@@ -1147,12 +1157,11 @@ are the edge's.
     the vhost's normal, no segment is named for it, and the line falls back
     to the whole vhost (as today).
   - The `ua` kind reads the shadow's own UA map (`ABUSE_SHADOW`). Before
-    2026-12-08 it depended on `CHALLENGE_UNIQUA_MIN`, which no code reads
-    (the five `CHALLENGE_UNIQUA_*` / `CHALLENGE_MALFORMED_*` keys of
-    `detectors.conf` do nothing), so it never measured on the fleet; its
-    normal starts from zero with the fix's deploy. Whether the UA-churn and
-    malformed-burst rules themselves get wired is a separate decision
-    (`docs/abuse-defense-progress.md`, open items).
+    2026-12-08 it depended on `CHALLENGE_UNIQUA_MIN`, which no code read
+    then, so it never measured on the fleet; its normal starts from zero
+    with the fix's deploy. The UA-churn rule's own map is separate and does
+    not change it: since 2026-12-08 `CHALLENGE_UNIQUA_*` is read (log-only,
+    bar 12, `docs/DETECTORS.md`) and `CHALLENGE_MALFORMED_*` is retired.
   - No TLS / JA4 kind: the ingest does not carry the handshake.
   - `www.X` and `X` are counted apart (P5a): each its own table, normal and
     arm.

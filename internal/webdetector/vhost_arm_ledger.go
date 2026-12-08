@@ -423,6 +423,34 @@ func armRejectedUnsolved(a *armRecord) int {
 	return n
 }
 
+// The arm_farm reading (shadow, 2026-12-08): the arm's crowd fails the
+// challenge more than it solves it. f = rejected_unsolved + asked_clients
+// (clients, not events: a farm retries), against the browser solvers. On
+// the 2026-12-08 read (8 nodes, 404 closed arms with 30+ challenged) "f >=
+// 2 x solved and f >= 5" held on 0 of 34 people's arms (30 %+ solved) and
+// 229 of 370 farm-like ones (5 % or less); it was measured on arms with
+// armFarmMinChallenged+ challenged clients only, so a smaller arm never
+// reads 1. asked_clients counts a client who clicked Continue and passed
+// too (it is also a solver), as the read did; a would_ask member going live
+// raises it with no change in the crowd. Log only: nothing reads it.
+const (
+	armFarmMinClients    = 5
+	armFarmRatio         = 2
+	armFarmMinChallenged = 30
+)
+
+// armFarm reports the arm_farm reading for an arm so far, from its
+// rejected-and-never-solved count (armRejectedUnsolved, passed in so the
+// set is walked once).
+func armFarm(a *armRecord, rejUnsolved int) bool {
+	if len(a.chal) < armFarmMinChallenged {
+		return false
+	}
+	f := rejUnsolved + len(a.asked)
+	_, solved := armBrowserSolved(a)
+	return f >= armFarmMinClients && f >= armFarmRatio*solved
+}
+
 // addArmClient adds client k to set (made on first use), at most
 // armLedgerMaxClients; "" (no address) is not a client.
 func addArmClient(set map[string]struct{}, k string) map[string]struct{} {
@@ -785,6 +813,10 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 	dur := armSince(a.on, now)
 	aud, _ := armAud(a.solverCC) // over the whole arm
 	rejUnsolved := armRejectedUnsolved(a)
+	farm := 0
+	if armFarm(a, rejUnsolved) {
+		farm = 1
+	}
 	if e.cfg.ChallengeLog {
 		capped := 0
 		if a.chalCapped {
@@ -794,10 +826,10 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 		if a.audAtHumans != "" {
 			humansAud = a.audAtHumans
 		}
-		logging.LogfCHALLENGES("[challenge][vhost] action=arm_outcome host=%s trigger=%s off_reason=%s dur=%s streak=%d challenged=%d challenged_bot=%d solved=%d solve_share=%s rejects=%d asks=%d clicks=%d would_lift_cooled=%s would_lift_humans=%s humans_aud=%s aud=%s capped=%d rejected_clients=%d rejected_unsolved=%d asked_clients=%d",
+		logging.LogfCHALLENGES("[challenge][vhost] action=arm_outcome host=%s trigger=%s off_reason=%s dur=%s streak=%d challenged=%d challenged_bot=%d solved=%d solve_share=%s rejects=%d asks=%d clicks=%d would_lift_cooled=%s would_lift_humans=%s humans_aud=%s aud=%s capped=%d rejected_clients=%d rejected_unsolved=%d asked_clients=%d arm_farm=%d",
 			a.host, a.trigger, offReason, armMinutes(dur), a.streak, len(a.chal), bots, solved, share,
 			a.rejects, a.asks, a.clicks, armMinutes(a.liftCooled), armMinutes(a.liftHumans), humansAud, aud, capped,
-			len(a.rejected), rejUnsolved, len(a.asked))
+			len(a.rejected), rejUnsolved, len(a.asked), farm)
 	}
 	p := map[string]interface{}{
 		"trigger":        a.trigger,
@@ -834,6 +866,7 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 	if aud != "-" {
 		shadow["aud"] = aud
 	}
+	shadow["arm_farm"] = farm == 1 // the detection's own reading: operator policy
 	if a.target != "" {
 		shadow["would_target"] = a.target
 	}

@@ -20,6 +20,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **`arm_farm` on the automatic vhost challenge's arms** (shadow, log only):
+  `vhost_features` (while armed) and `arm_outcome` (the log line, and the
+  history row under `shadow`) read whether the arm's crowd failed the
+  challenge more than it solved it: clients rejected and never solved plus
+  clients asked, 5 or more and at least twice the solvers. On the
+  2026-12-08 read it held on none of 34 arms on people's sites and on 229 of
+  370 farm-like arms. Nothing reads it; it is collected for the 2026-12-12
+  replay.
+
 ### Security
 - **WAF rule 10011 (wp2shell, CVE-2026-63030 / CVE-2026-60137) no longer
   misses a padded exploit.** antalaktica.gr (rigel) was taken on 2026-11-15
@@ -49,6 +59,48 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (`BATCH_NESTED`).
 
 ### Fixed
+- **A failing origin no longer gets its visitors challenged, and the
+  per-IP challenge triggers leave the fleet's own nodes alone.** On
+  2026-12-08, after a power cut, mars's Apache stayed down for ~10 minutes;
+  the edge answered 502 to everything, and `CHALLENGE_ERR_RATIO` challenged
+  orion and two more fleet nodes polling controller.myip.gr's API (an API
+  client cannot solve a challenge, so orion's DNS-server sync failed too).
+  The same rule challenged scanners on virgo's vhosts only because their
+  origin was down, and `CHALLENGE_RPS_5XX` regularly challenged visitors
+  loading images while a site sat at its LVE limit (508) or its PHP answered
+  503/500. Now:
+  - a client's 5xx on a vhost do not count toward `CHALLENGE_RPS_5XX` or the
+    5xx half of `CHALLENGE_ERR_RATIO` when the vhost's OTHER clients show its
+    origin failing at that time: two or more of them drew 5xx, at least a
+    fifth of their responses, within 30 s of it or over the window (so an
+    outage that began seconds ago on a busy vhost counts too, and 5xx drawn
+    during a short outage stay out after the origin recovers). The requests
+    stay in the client's total and its 4xx still count. A client is judged
+    without its own requests, so one that alone drives a vhost into 5xx (a
+    flood hitting the LVE limit, a probe crashing a script) is still
+    challenged, as is the lone consumer of an API vhost; the other heavy
+    clients (60+ requests and 20x the vhost's lower-quartile client) are
+    left out of the picture too, so cooperating flooders cannot exempt each
+    other, while a heavy visitor is still exempted when the light clients
+    show the origin failing. A `[challenge_origin_5xx]` line in
+    `cfm.challenges.log` marks when a vhost's 5xx start being left out, and
+    when it answers non-5xx again; a challenge whose last request was such a
+    5xx carries it as `status_uncounted`, not as its `status`;
+  - the per-IP challenge triggers never challenge an address on an nft
+    allow source: the fleet whitelist feed (cfm-web's `/whitelist.txt`; a
+    fleet node not on it is still challenged), `cfm.allow`, the allow nets
+    and dyndns allows, as they already did for `IGNORE_IPS` /
+    `IGNORE_NETS`; a lockdown on any vhost the client reached in the window
+    withdraws this, as it does every client exemption. Vhost challenges
+    (manual or automatic), WAF challenge tiers and traffic-rule challenges
+    are unchanged: an allow-listed client can still meet those (Challenge
+    Access-Control covers it there). The `CHALLENGE_UNIQUA` log-mode
+    `would_challenge` line reads this gate as `allowed=<0|1>`, next to
+    `ignored=` and `excluded=`;
+  - a client those triggers skip (IGNORE, allow list, challenge exclude) no
+    longer gets a `challenge_issued` row or log line, nor uses up the
+    section's per-tick budget: both happened before the skip, so an exempt
+    client showed as "Challenge served".
 - **The UA segments of `would_target` and `shift=` now measure.** They
   read the UA-churn rule's per-address UA sets, which are kept only with
   `CHALLENGE_UNIQUA_MIN` > 0, and that key (like `CHALLENGE_UNIQUA_TTL` /
@@ -58,8 +110,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   read their own per-address UA map, kept with `ABUSE_SHADOW` (one UA
   per address, capped per window bucket). Expect the `ua` values about
   an hour after the upgrade, once the vhost's normal has learned them.
-  The UA-churn and malformed-burst challenge rules are unchanged and
-  still never run: wiring their keys is a separate decision.
+  This UA map is the segments' own: the UA-churn rule's keys are now read
+  (log-only, Changed below) and the malformed-burst rule is retired
+  (Removed below).
 - **The nftlib engine now writes the edge's list of the server's own
   addresses** (`/var/lib/cfm/lua/cfm_self_ips.lua`). Only the default nft
   engine wrote it, so on an nftlib node it held whatever an older run had
@@ -94,6 +147,21 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `@cfm:smtp_ports`, which nft refused, so none of them was ever installed.
 
 ### Changed
+- **`CHALLENGE_UNIQUA` (UA churn) is read for the first time, log-only.**
+  Its keys were never read, so the rule never ran. Now a client with
+  `CHALLENGE_UNIQUA_MIN` or more distinct User-Agents in the detector
+  window (summed across hosts; an IPv6 /64 is one client) writes one
+  `[challenge] would_challenge rule=CHALLENGE_UNIQUA` line per client per
+  `CHALLENGE_UNIQUA_TTL` in `cfm.challenges.log`, with the UA count, the
+  hosts, a `mobile_only` and an `impossible_ua` reading, the ASN and what
+  the IGNORE / exclude gates would have done. Nothing is challenged,
+  recorded or banned: the new `CHALLENGE_UNIQUA_MODE` defaults to `log`,
+  and `enforce` waits for the read of these lines. The reference bar is 12
+  (a week's replay: ~7 people-like clients a day at 12 against ~23 at 8,
+  ~540 farms and scanners kept); a live file that still says 8 only
+  writes more lines. The TTL is how long a challenge (or the line's
+  dedupe) lasts, not a window. In log mode the check runs at most every
+  30 s, so a line can come up to 30 s after a client crosses the bar.
 - **WAF promotion policy: a CVE under active exploitation may ship at
   `block` (403) or `challenge` directly** when its detector is keyed on the
   exploit's own marker; a leg that matches a shape or a size ships with its
@@ -117,6 +185,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   a browser UA). Like every exclude rule it lifts a vhost-wide challenge,
   never a per-IP challenge or a block, never the WAF, and a vhost lockdown
   withdraws it.
+### Removed
+- **The malformed-burst challenge rule (`CHALLENGE_MALFORMED_MIN` /
+  `_TTL`).** It never ran (its keys were never read), and a week's replay
+  of the fleet's edge logs showed it would challenge real shoppers (about
+  68 a day on one node, whose site answers its own admin-ajax POSTs with
+  400) while adding almost nothing on scanners. The keys are ignored, with
+  one "retired and IGNORED" log note per reload while a file carries them.
 
 ## 2026.12.08
 
