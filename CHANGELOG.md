@@ -21,6 +21,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **`shift=` on the `signal=vhost_features` lines** (P6, shadow, log only,
+  scored by nothing): how far a vhost's crowd is from its own usual mix,
+  per kind, as `shift=asn:<d>,net:<d>,ua:<d>,cc:<d>`, the last field. Each
+  `<d>` is 0 (the vhost's usual mix of ASNs, /24s, UAs or countries) to
+  100 (nothing in common), against the per-vhost normal `would_target`
+  learns from the vhost's quiet runs, read before the run feeds it. A
+  kind reads `-` when it is not measured (no geo databases: asn and cc;
+  `CHALLENGE_UNIQUA_MIN` = 0: ua) or its normal is not ready yet, and the
+  field reads `shift=-` under 5 clients. Small windows read high by
+  themselves (people from their own normal: about 18 on asn at 20
+  clients, 4 at 400), so read it next to the client count. It gives the
+  offline replay the crowd mix the lines could not carry. Needs only
+  `ABUSE_SHADOW`. `docs/vhost-auto-arm.md` §8.4.
 - **`action=would_target` in `cfm.challenges.log`: which part of the crowd
   an automatic vhost challenge would have needed to challenge** (P8 S0,
   shadow, log only: no arm, lift, verdict or ban reads it). At each

@@ -2103,7 +2103,12 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       on the visitors who browse), the open arm so far (2026-12-06:
       `arm_on arm_min arm_ch arm_bot arm_sol arm_rej arm_rejc arm_rejn
       arm_ask arm_askc arm_clk arm_aud`, the arm ledger's counters at the run, the
-      `c` ones per client, all `-` with no open arm), then `anomaly`. Fields and method:
+      `c` ones per client, all `-` with no open arm), then `anomaly`, then
+      (2026-12-08) `shift=asn:<d>,net:<d>,ua:<d>,cc:<d>`: per kind the
+      Jensen–Shannon distance ×100 of the window's client mix from the
+      vhost's in-memory normal (the P8 S0 store), read before the run feeds
+      it; `-` for a kind not measured or not ready, `shift=-` under 5
+      clients. A population reading, scored by nothing. Fields and method:
       `docs/vhost-auto-arm.md` §8.4.
     - `action=would_target` (2026-12-07, `abuse_shadow_vhost_target.go`,
       `cfm.challenges.log`, SHADOW, under `ABUSE_SHADOW` and

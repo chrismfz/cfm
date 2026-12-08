@@ -915,8 +915,9 @@ func targetQuiet(tells []string) bool {
 // Each fails safe: the farm then reads as normal, so no segment is named
 // and the line falls back to the whole vhost. An automatically armed
 // row (chal=auto) writes a run line, at most targetMaxRunLines a run (*lines
-// counts them). The table is built only when it is read.
-func (e *Engine) targetRun(host, chal string, tells []string, v *vhostShort, lines *int, now time.Time) {
+// counts them). t is the row's segment table (the vhost_features run builds
+// it once and reads shift= from it first); nil builds it here.
+func (e *Engine) targetRun(host, chal string, tells []string, v *vhostShort, t *segTable, lines *int, now time.Time) {
 	// A www. host reads chal=none while its apex's automatic arm challenges
 	// its requests (the bridge expands an apex arm): the ledger's arm for
 	// it (its own or its apex's) keeps that crowd out of the normal too.
@@ -926,7 +927,9 @@ func (e *Engine) targetRun(host, chal string, tells []string, v *vhostShort, lin
 		segNormals.touch(host, now)
 		return
 	}
-	t := segTableFrom(v, e.segLookupFor(v))
+	if t == nil {
+		t = segTableFrom(v, e.segLookupFor(v))
+	}
 	if !observe || !segNormals.observe(host, t, now) {
 		segNormals.touch(host, now)
 	}
