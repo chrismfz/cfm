@@ -533,7 +533,11 @@ rule-scoped exclude, NOT a code carve-out: an `action`-keyed exemption was
 tried and reverted, because no edge-time keying on admin-ajax's `action` is
 safe (`docs/waf.md` FP case 6). When adding/strengthening a rule, check it
 doesn't trip legitimate panel/app traffic, and promote `logonly` →
-`challenge` → `block`, never straight to block. Reference: `docs/waf.md`
+`challenge` → `block`, never straight to block. The exception is a CVE under
+active exploitation: a detector keyed on the exploit's own marker may ship at
+`block` (403) or `challenge`; a leg keyed on a shape or a size instead ships
+with its nft ban held per rule (`HoldAutoblock`), and the ban is decided
+apart from the 403 (`docs/waf.md` playbook "Exception"). Reference: `docs/waf.md`
 (FP case studies, excludes, the promotion playbook),
 `docs/challenge-waf-release-checklist.md`.
 

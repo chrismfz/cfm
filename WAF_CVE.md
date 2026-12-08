@@ -36,7 +36,7 @@ keeps the rest.)
 - **Grouping:** `Group = id / 100`, and `wafRuleGroupNames[100] = "cve"`.
   `TestWAFRuleIDs_GroupingDigits` accepts ids in `10000–99999` **but also
   requires the group to be in `wafRuleGroupNames`, which only has `100`** — so
-  as the code stands only `10000–10099` pass. The next free id is `10041`; an
+  as the code stands only `10000–10099` pass. The next free id is `10043`; an
   id `>= 10100` needs a `wafRuleGroupNames` change first.
 - **`rule_log4shell` (id `328`)** predates the band, keeps its legacy id and
   also reports the `WAF_CVE` family (default `challenge_v2`, so its hits never
@@ -84,7 +84,14 @@ get the reason format right.
   (`wafSecurityRuleOverrides`), which reaches configs that predate the rule;
   an operator's `RULE_<id>` in `detectors.conf` still wins. Mention the hold
   in the `[waf_security]` comment block of `configs/detectors.conf`. Held
-  today: **10020, 10022, 10026, 10028, 10031, 10032, 10033, 10034, 10036, 10037**.
+  today: **10020, 10022, 10026, 10028, 10031, 10032, 10033, 10034, 10036, 10037, 10040, 10041, 10042**.
+- **A CVE under active exploitation may ship straight at `block` (403) or
+  `challenge`** (`docs/waf.md` playbook, "Exception"), when the detector is
+  keyed on the exploit's own marker. The nft ban is the separate decision: a
+  marker may arm it; a leg that matches a shape or a size rather than the
+  marker (a cut body, a field legitimate traffic also sends) ships with its
+  ban held per rule, so a false positive costs a refused request, not a
+  banned visitor (10042: wp2shell's OVERSIZE, split from the armed 10011).
 - **A held block rule runs late in `check()`.** The first block hit owns the
   headline `record()` and `goto done` ends evaluation, so a held rule placed
   early would take the ban from an armed rule on the same request. Held CVE
@@ -101,12 +108,14 @@ get the reason format right.
 
 A large or chunked body on `location /` is read by cfm.lua in a burn-in pass,
 where only the block rules in `BURNIN_ENFORCE_IDS` (`configs/lua/cfm.lua`)
-are enforced: today **10011, 10021, 10024, 10027, 10028, 10030, 10031, 10033, 10034**. A rule whose
+are enforced: today **10011, 10021, 10024, 10027, 10028, 10030, 10031, 10033, 10034, 10039, 10040, 10041, 10042**. A rule whose
 exploit arrives that way must be in that list and must run before any other
 block rule that the same request can trip (the pass ends at the first block,
 enforced or not). That is why 10021, 10024, 10027, 10011 and 10030 run first in
 `check()`, and why 10028, 10034, then 10031 / 10033 run early in the burn-in second pass
-(`ctx.burnin_pass`, after 10027 and 10030) but late otherwise.
+(`ctx.burnin_pass`, after 10027 and 10030) but late otherwise. The held
+10041 and 10042 are detected in their armed sibling's early pass (10039,
+10011) and recorded there in the second pass, late otherwise.
 
 ---
 
@@ -128,7 +137,7 @@ Every rule below ships at edge default **`block`** (Lua `CFG` and Go
 | 10008 | `rule_cve_fusion_builder` | CVE-2026-6279 (RCE), CVE-2026-8713 (file delete) | Avada / Fusion Builder | `fusion_get_widget_markup` + base64 `render_logics` → dangerous callable; `fusion_form_submit_ajax` + `privacy_expiration_action` | armed |
 | 10009 | `rule_cve_kirki_forgot_password` | CVE-2026-8206 | Kirki | `POST /wp-json/KirkiComponentLibrary/v1/kirki-forgot-password` + `username` & `email` | armed |
 | 10010 | `rule_cve_gf_multi_uploader` | CVE-2025-23921 | Multi Uploader for Gravity Forms | `gf_page=upload` + `gform_unique_id` traversal → `.phtml`/`.php` | armed |
-| 10011 | `rule_cve_wp2shell` | CVE-2026-63030 (desync), CVE-2026-60137 (SQLi) | WordPress core | a POST naming REST `batch/v1` (path, `?rest_route=`, a body `rest_route`, or `_method` / `X-HTTP-Method-Override` POST): `"///"` primer (`DESYNC`); SQL breakout in `author_exclude`/`author_not_in` (`SQLI`), JSON or form; a body cut past `waf_body_max_len` with no login (`OVERSIZE`; a `wordpress_logged_in_*` cookie WITH a REST nonce, `X-WP-Nonce` or `?_wpnonce=`, is `OVERSIZE:WP_LOGGED_IN`, logonly: WordPress treats a cookie without a nonce as anonymous); a GET / PUT under the method override with a body the edge did not hold (`OVERSIZE`); a `//` path confusion (`PATH_CONFUSION`) or a batch nested in a batch (`NESTED`), logonly burn-in. Residuals: a `rest_route` in a form body AFTER 32 KB of padding (the gate never sees the route), a forged login cookie plus a scraped logged-out `wp_rest` nonce; FP risk: a cookie-less REST client (Application Passwords, JWT) or a renamed `LOGGED_IN_COOKIE` sending a batch over 32 KB | armed (in `BURNIN_ENFORCE_IDS`; runs in step 0, before every block rule the burn-in does not enforce) |
+| 10011 | `rule_cve_wp2shell` | CVE-2026-63030 (desync), CVE-2026-60137 (SQLi) | WordPress core | a POST naming REST `batch/v1` (path, `?rest_route=`, a body `rest_route`, or a query `_method=POST` / `X-HTTP-Method-Override: POST`): `"///"` primer (`DESYNC`); SQL breakout in `author_exclude`/`author_not_in` (`SQLI`), JSON or form (`requests[<i>][path]` only); a `//` path confusion (`PATH_CONFUSION`) or a batch nested in a batch (`NESTED`), logonly burn-in. A cut body is 10042's. Residual: a `rest_route` in a form body AFTER 32 KB of padding (the gate never sees the route) | armed (in `BURNIN_ENFORCE_IDS`; runs in step 0, before every block rule the burn-in does not enforce) |
 | 10012 | `rule_cve_woocommerce_payments` | CVE-2023-28121 | WooCommerce Payments | `X-WCPAY-Platform-Checkout-User` header present, all methods | armed |
 | 10013 | `rule_cve_gravity_smtp` | CVE-2026-4020 | Gravity SMTP | unauth `/gravitysmtp/v1/tests/mock-data` (both permalink forms) | armed |
 | 10014 | `rule_cve_sppagebuilder_upload` | CVE-2026-48908 | SP Page Builder (Joomla) | `com_sppagebuilder` + `task=asset.upload*` + php-exec payload | armed |
@@ -158,6 +167,7 @@ Every rule below ships at edge default **`block`** (Lua `CFG` and Go
 | 10039 | `rule_cve_magento_sessionreaper` | CVE-2025-54236 ("SessionReaper") | Magento Open Source / Adobe Commerce (2.3.7 and 2.4.x carry the code; Adobe's hotfix is 2.4.x only) | stage 1, the session file upload: on the customer address file upload route, a file part whose stored name starts `sess_` (`SESSION_FILE`), a file part holding a PHP object (`SESSION_OBJECT`), a multipart body cut past `waf_body_max_len` (`OVERSIZE`); stage 2, a `sessionConfig` name in a REST (write) / SOAP call's input (`SESSION_CONFIG`) | **block**, armed, for `SESSION_FILE` / `OVERSIZE` (in `BURNIN_ENFORCE_IDS`); `SESSION_OBJECT` / `SESSION_CONFIG` are 10041's |
 | 10040 | `rule_cve_magento_sessionreaper_elsewhere` | CVE-2025-54236 ("SessionReaper") | as 10039 | 10039's stage 1 off the address file upload route: a `sess_` file part holding a PHP object (`OTHER_ROUTE`) | **block**, held (403 only; in `BURNIN_ENFORCE_IDS`) |
 | 10041 | `rule_cve_magento_sessionreaper_held` | CVE-2025-54236 ("SessionReaper") | as 10039 | 10039's `SESSION_OBJECT` (a file part holding a PHP object on the upload route) and `SESSION_CONFIG` (stage 2, a `sessionConfig` name in a web API call) | **block**, held (403 only, since 2026-12-07; in `BURNIN_ENFORCE_IDS`) |
+| 10042 | `rule_cve_wp2shell_oversize` | CVE-2026-63030 (wp2shell) | WordPress core | 10011's `OVERSIZE`: a POST (or a GET / PUT under the method override) to the core batch route exactly (rest_route `^/*batch/v1/*$`, or a path ending `/batch/v1`; not a plugin's `acme-batch/v1`, a `/batch/v12` or another app's API) whose body the edge did not hold whole (antalaktica.gr, 2026-11-15: 2.7-3.1 MB of padding put the payload past the read). A `wordpress_logged_in_*` cookie WITH a REST nonce (`X-WP-Nonce` / `?_wpnonce=`) is `OVERSIZE:WP_LOGGED_IN`, logonly (WordPress treats a cookie without a nonce as anonymous). Checked after 10011's markers. Residual: a forged login cookie plus a scraped logged-out `wp_rest` nonce; FP: an editor behind a renamed `LOGGED_IN_COOKIE`, or an Application Password / JWT client, sending a batch over 32 KB (a 403, no ban) | **block**, held (403 only: a size, not a marker; in `BURNIN_ENFORCE_IDS`; recorded late, at once in the burn-in second pass) |
 
 Lua tests: `scripts/tests/cfm_waf_cve_<slug>_test.lua` per product (plus
 `*_e2e_test.lua` for 10021/10022, 10024, 10027/10028, 10030). 10023 is
@@ -843,7 +853,7 @@ are what justified block.
 
 ### Step 1 — Pick the id
 
-Next free id (`10041` today). Never reuse `10015`. An id `>= 10100` needs a
+Next free id (`10043` today). Never reuse `10015`. An id `>= 10100` needs a
 `wafRuleGroupNames` entry first (§1.1).
 
 ### Step 2 — Lua detector (`configs/lua/cfm_waf_detectors.lua`)

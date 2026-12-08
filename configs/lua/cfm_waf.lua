@@ -256,7 +256,8 @@ local CFG = {
   rule_cve_fusion_builder = "block", -- CVE-2026-6279 + CVE-2026-8713: Avada/Fusion Builder unauth admin-ajax. Leg A RCE = action=fusion_get_widget_markup + base64 render_logics decoding to a dangerous callable (call_user_func sink). Leg B file-delete = action=fusion_form_submit_ajax + privacy_expiration_action (server-only field).
   rule_cve_kirki_forgot_password = "block", -- CVE-2026-8206: Kirki (<=6.0.6) unauth account takeover. POST /wp-json/KirkiComponentLibrary/v1/kirki-forgot-password with a target username + attacker email (no email/username cross-check) -> reset link mailed to attacker. Keyed on endpoint + both params.
   rule_cve_gf_multi_uploader = "block", -- CVE-2025-23921: Multi Uploader for Gravity Forms (<=1.1.3) unauth arbitrary upload->RCE. POST gf_page=upload with gform_unique_id set to a ../ traversal ending in .phtml/.php (webshell). php-exec is in the FIELD VALUE not filename=, so rule 401 misses it. Actively exploited.
-  rule_cve_wp2shell = "block", -- CVE-2026-63030 + CVE-2026-60137 ("wp2shell"): WordPress CORE unauth RCE chain (6.9–6.9.4 / 7.0–7.0.1; fixed 6.9.5/7.0.2), public PoC, actively exploited. Gated on a POST (or _method / X-HTTP-Method-Override POST) naming batch/v1 (path, ?rest_route=, or a POST-body rest_route). Tags: the "///" primer (DESYNC) and SQL breakout in author_exclude/author_not_in (SQLI), JSON or form-encoded; a body cut past waf_body_max_len with no login (OVERSIZE: antalaktica.gr 2026-11-15, 2.7-3.1 MB padding put the payload past the read); a login is a wordpress_logged_in_* cookie by name AND a REST nonce (X-WP-Nonce / ?_wpnonce=), which is OVERSIZE:WP_LOGGED_IN, logonly; a GET / PUT under the override with a body the edge did not hold is OVERSIZE too. Runs in step 0 (burn-in order). PATH_CONFUSION (Imunify's //[/:] marker) and NESTED (a batch inside a batch) are logonly burn-in (WP2SHELL_BURNIN). In BURNIN_ENFORCE_IDS.
+  rule_cve_wp2shell = "block", -- CVE-2026-63030 + CVE-2026-60137 ("wp2shell"): WordPress CORE unauth RCE chain (6.9–6.9.4 / 7.0–7.0.1; fixed 6.9.5/7.0.2), public PoC, actively exploited. Gated on a POST (or a query _method=POST / X-HTTP-Method-Override: POST) naming batch/v1 (path, ?rest_route=, or a POST-body rest_route). Tags: the "///" primer (DESYNC) and SQL breakout in author_exclude/author_not_in (SQLI), JSON or form-encoded (`requests[<i>][path]` only). Armed. Runs in step 0 (burn-in order). PATH_CONFUSION (Imunify's //[/:] marker) and NESTED (a batch inside a batch) are logonly burn-in (WP2SHELL_BURNIN). A cut body is rule 10042's (OVERSIZE). In BURNIN_ENFORCE_IDS.
+  rule_cve_wp2shell_oversize = "block", -- CVE-2026-63030 ("wp2shell"), rule 10011's OVERSIZE: a POST (or overridden GET / PUT) to WordPress core's batch route exactly (`^/batch/v1/*$` as rest_route, or a path ending /batch/v1: not a plugin's acme-batch/v1 or a /batch/v12) whose body the edge did not hold whole (antalaktica.gr 2026-11-15: 2.7-3.1 MB padding put the payload past waf_body_max_len). A size, not a marker: block, edge 403 only, the ban held (HoldAutoblock, RULE_10042 = 0), since an editor behind a renamed login cookie or an Application Password client with a large batch would match. A wordpress_logged_in_* cookie by name AND a REST nonce (X-WP-Nonce / ?_wpnonce=) is OVERSIZE:WP_LOGGED_IN, logonly. Detected in 10011's step-0 pass (after its markers), recorded late with the held rules (at ::done:: when an earlier block ended the check, at once in cfm.lua's burn-in second pass); in BURNIN_ENFORCE_IDS. 10011 disabled leaves it on.
   rule_cve_woocommerce_payments = "block", -- CVE-2023-28121: WooCommerce Payments (4.8.0–5.6.1) unauth auth-bypass->privesc. The X-WCPAY-Platform-Checkout-User request header is trusted as the current user id with no validation; an attacker sets it to 1 and mints an admin (POST /wp-json/wp/v2/users roles=administrator). Header is server-set by WooPay only — a client never sends it (near-zero FP); keyed on header presence, all methods. Exempt genuine WooPay source nets via waf_security ALLOW_NETS.
   rule_cve_gravity_smtp = "block", -- CVE-2026-4020: Gravity SMTP (<=2.1.4) unauth sensitive-info exposure. REST route /gravitysmtp/v1/tests/mock-data has permission_callback=true and dumps the full System Report (PHP/DB/server versions, paths, plugins, API keys/tokens). Keyed on the plugin-unique route (both permalink forms) + UNAUTH gate — the only legit caller is the wp-admin settings screen, which carries the logged-in cookie.
   rule_cve_sppagebuilder_upload = "block", -- CVE-2026-48908: Joomla SP Page Builder (com_sppagebuilder) asset.upload* (uploadCustomIcon/uploadImage/uploadFont) — unauth arbitrary file upload->RCE ("ANTONKILL", actively exploited 2026-07). Runs before rules 401/414 for CVE attribution. Keyed on component+task + a php-exec payload (direct filename / php-in-zip / php content); reuses the hardened upload detectors. Near-zero FP (a legit icon/image/font upload never carries PHP). Body-budget caveat: a php entry past waf_body_max_len is ClamAV's backstop.
@@ -774,6 +775,7 @@ local RULE_IDS = {
   rule_cve_magento_sessionreaper = 10039,
   rule_cve_magento_sessionreaper_elsewhere = 10040,
   rule_cve_magento_sessionreaper_held = 10041,
+  rule_cve_wp2shell_oversize = 10042,
   rule_cve_wp_pagename_traversal = 10017,
   rule_cve_translatepress_reset_preview = 10018,
   rule_cve_translatepress_reset_preview_authed = 10020,
@@ -1220,22 +1222,42 @@ local function check_impl(ctx, st)
   -- (path, query or POST-body rest_route; a GET under _method /
   -- X-HTTP-Method-Override is a POST), not body_inspect_ok: a padded body the
   -- edge did not hold whole is the OVERSIZE tag (antalaktica.gr, 2026-11-15,
-  -- 2.7-3.1 MB bodies), and a query-only batch has no body. In cfm.lua's
-  -- BURNIN_ENFORCE_IDS, so a large body read only in the burn-in pass is
-  -- still refused; hence here in step 0, with 10021 / 10024 / 10027: a later
-  -- block hit that is not enforced in the burn-in (10005 on revslider words
-  -- in the padding) would end the pass first and let the exploit through.
+  -- 2.7-3.1 MB bodies), and a query-only batch has no body. 10011 and
+  -- 10042 are in cfm.lua's BURNIN_ENFORCE_IDS, so a large body read only in
+  -- the burn-in pass is still refused; hence here in step 0, with 10021 /
+  -- 10024 / 10027: a later block hit that is not enforced in the burn-in
+  -- (10005 on revslider words in the padding) would end the pass first and
+  -- let the exploit through.
+  -- OVERSIZE (a size on the core route, not a marker) is rule 10042's, whose
+  -- ban is held: a held block shadows armed ones (CLAUDE.md §6), so its block
+  -- is deferred to the late group (st.wp2shell_oversize; at ::done:: if an
+  -- earlier block ended the check), and recorded here only in the burn-in
+  -- second pass (it ends at the first block) or at a non-block mode.
   do
     local mode = rule_mode(CFG.rule_cve_wp2shell, "block")
-    if mode ~= "disabled" and det.wp2shell_batch_request(m_lower, uri, args, body, headers, get_php_fields) then
+    local mode_ov = rule_mode(CFG.rule_cve_wp2shell_oversize, "block")
+    if (mode ~= "disabled" or mode_ov ~= "disabled")
+       and det.wp2shell_batch_request(m_lower, uri, args, body, headers, get_php_fields) then
       local nab = get_norm_ab()
       local tag = det.detect_cve_wp2shell(nab)
         or det.detect_cve_wp2shell_shape(m_lower, args, body, headers, cookie, nab,
-             ctx.body_deferred == true, ctx.body_unread == true)
-      if tag then
-        -- Burn-in tags (PATH_CONFUSION, NESTED) and a cut body with a login
-        -- cookie are recorded, never refused.
-        if det.WP2SHELL_BURNIN[tag] or tag == "OVERSIZE:WP_LOGGED_IN" then mode = "logonly" end
+             ctx.body_deferred == true, ctx.body_unread == true,
+             mode_ov ~= "disabled" and det.wp2shell_core_route(m_lower, uri, args, body, headers, get_php_fields))
+      if tag == "OVERSIZE" or tag == "OVERSIZE:WP_LOGGED_IN" then
+        -- A cut body with a login cookie and a nonce is recorded, never refused.
+        local m = (tag == "OVERSIZE") and mode_ov or "logonly"
+        if mode_ov ~= "disabled" then
+          local ttl = (m == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+          local reason = "WAF_CVE:CVE_2026_63030:WP_CORE:BATCH_" .. tag
+          if m == "block" and not ctx.burnin_pass then
+            st.wp2shell_oversize = { reason = reason, ttl = ttl }
+          elseif record(reason, ttl, m, RULE_IDS.rule_cve_wp2shell_oversize) then
+            goto done
+          end
+        end
+      elseif tag and mode ~= "disabled" then
+        -- Burn-in tags (PATH_CONFUSION, NESTED) are recorded, never refused.
+        if det.WP2SHELL_BURNIN[tag] then mode = "logonly" end
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         local reason = (tag == "SQLI")
           and "WAF_CVE:CVE_2026_60137:WP_CORE:BATCH_SQLI"
@@ -3134,11 +3156,17 @@ local function check_impl(ctx, st)
     end
   end
 
-  -- ── Held CVE / RCE blocks deferred from earlier steps (10041, 333) ───────
+  -- ── Held CVE / RCE blocks deferred from earlier steps (10042, 10041, 333) ─
+  -- wp2shell's OVERSIZE (rule 10042, from the step-0 10011 pass),
   -- SessionReaper's SESSION_OBJECT / SESSION_CONFIG (rule 10041, from the
   -- 10039 pass) and rule 329's object with a wordpress_logged_in_ cookie
   -- (rule 333, step 31b): blocks whose ban is held, so recorded here, after
   -- every armed block family.
+  if st.wp2shell_oversize then
+    local b = st.wp2shell_oversize
+    st.wp2shell_oversize = nil
+    if record(b.reason, b.ttl, "block", RULE_IDS.rule_cve_wp2shell_oversize) then goto done end
+  end
   if st.sessionreaper_held then
     local b = st.sessionreaper_held
     st.sessionreaper_held = nil
@@ -3455,9 +3483,14 @@ local function check_impl(ctx, st)
   end
 
   ::done::
-  -- An earlier block ended evaluation before a deferred block (10041, 333,
-  -- 511, 201) was recorded: keep the hit (it does not take the headline, an
-  -- equal-severity hit is already there).
+  -- An earlier block ended evaluation before a deferred block (10042, 10041,
+  -- 333, 511, 201) was recorded: keep the hit (it does not take the headline,
+  -- an equal-severity hit is already there).
+  if st.wp2shell_oversize then
+    record(st.wp2shell_oversize.reason, st.wp2shell_oversize.ttl, "block",
+      RULE_IDS.rule_cve_wp2shell_oversize)
+    st.wp2shell_oversize = nil
+  end
   if st.sessionreaper_held then
     record(st.sessionreaper_held.reason, st.sessionreaper_held.ttl, "block",
       RULE_IDS.rule_cve_magento_sessionreaper_held)

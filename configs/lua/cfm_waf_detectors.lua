@@ -5215,14 +5215,18 @@ end
 -- (`body[…]requests`), a sub-request path with `//` before `/`, `:` or the end,
 -- and the batch route reached through a POST-body rest_route, `_method=POST`
 -- or X-HTTP-Method-Override.
---   OVERSIZE        a POST to the batch route whose body the edge holds only in
---                   part (body_was_cut), or whose declared length is past the
---                   window on cfm.lua's deferred first pass. Block (the
---                   exploit's own shape). With a wordpress_logged_in_ cookie it
---                   is OVERSIZE:WP_LOGGED_IN and logonly: the block editor's
+--   OVERSIZE        a POST to the core batch route (wp2shell_core_route, not
+--                   any `batch/v1`) whose body the edge holds only in part
+--                   (body_was_cut), or whose declared length is past the
+--                   window on cfm.lua's deferred first pass. Rule 10042's:
+--                   block, edge 403 with the ban held (a size, not a marker).
+--                   With a wordpress_logged_in_ cookie and a REST nonce it is
+--                   OVERSIZE:WP_LOGGED_IN and logonly: the block editor's
 --                   widget save batches can be large, a visitor's never (the
---                   edge cannot check the cookie: a forged one plus padding is
---                   the residual, and that one is recorded).
+--                   edge cannot check the cookie: a forged one plus a nonce
+--                   and padding is the residual, and that one is recorded). A
+--                   renamed login cookie or an Application Password client
+--                   gets the 403, no ban.
 --   DESYNC / SQLI   rule 10011's two markers in a FORM-encoded batch
 --                   (`requests[0][path]=///`: WordPress reads the requests
 --                   param from $_GET / $_POST too), read as PHP reads the fields.
@@ -5258,17 +5262,37 @@ function W2S.names_batch(m_lower, uri, args, body, headers, get_fields)
 end
 
 -- Is this request a POST to the batch route as WordPress serves it? A GET with
--- _method=POST (any spelling PHP registers) or X-HTTP-Method-Override: POST is
--- one (WP_REST_Server honours both).
+-- _method=POST in the QUERY (any spelling PHP registers; WP_REST_Server reads
+-- only $_GET['_method']) or X-HTTP-Method-Override: POST is one.
+W2S.METHOD_WANT = { _method = true }
 function _M.wp2shell_batch_request(m_lower, uri, args, body, headers, get_fields)
   headers = headers or {}
   if not W2S.names_batch(m_lower, uri, args, body, headers, get_fields) then return false end
   if m_lower == "post" then return true end
   local ov = headers["x-http-method-override"] or headers["X-HTTP-Method-Override"]
   if lower(header_string(ov) or "") == "post" then return true end
-  local f = request_fields(m_lower, args, body, headers, get_fields)
+  if not args or args == "" then return false end
+  local f = _M.php_request_fields("get", args, "", {}, W2S.METHOD_WANT)
   for _, v in ipairs(f._method or {}) do
     if lower(v) == "post" then return true end
+  end
+  return false
+end
+
+-- Is the route exactly WordPress core's batch route? The gate above takes any
+-- `batch/v1` (the exploit markers need nothing tighter); a size-only tag
+-- (OVERSIZE) needs the route itself, or it refuses a plugin's
+-- `/wp-json/acme-batch/v1/import`, a `/batch/v12` or another app's API.
+-- WordPress matches `^/batch/v1$` (case-insensitive) on rest_route with its
+-- trailing slashes stripped (untrailingslashit); the path form ends in
+-- `/batch/v1` (`/wp-json/batch/v1`, `/index.php/wp-json/batch/v1`, a
+-- custom rest_url_prefix). Leading slashes are allowed: a superset.
+function _M.wp2shell_core_route(m_lower, uri, args, body, headers, get_fields)
+  if normalize(uri or ""):find("/batch/v1[/\\]*$") then return true end
+  if (not args or args == "") and (m_lower ~= "post" or not body or body == "") then return false end
+  local f = request_fields(m_lower, args, body, headers or {}, get_fields)
+  for _, r in ipairs(f.rest_route or {}) do
+    if normalize(r):find("^[/\\]*batch/v1[/\\]*$") then return true end
   end
   return false
 end
@@ -5304,11 +5328,12 @@ function W2S.json_paths(s, fn)
 end
 
 -- The tag for a batch request (wp2shell_batch_request is true) that
--- detect_cve_wp2shell(nab) did not flag. Block tags first (OVERSIZE without a
--- login cookie, a form-encoded DESYNC / SQLI), then the burn-in ones.
+-- detect_cve_wp2shell(nab) did not flag. The exploit's markers first (a
+-- form-encoded DESYNC / SQLI in what the edge holds), then OVERSIZE (only on
+-- the core route, `core` = wp2shell_core_route), then the burn-in ones.
 -- `deferred`: cfm.lua's first pass over a body it hands the WAF in a second
 -- pass (body is "" here, not cut); `unread`: the edge never read it.
-function _M.detect_cve_wp2shell_shape(m_lower, args, body, headers, cookie, nab, deferred, unread)
+function _M.detect_cve_wp2shell_shape(m_lower, args, body, headers, cookie, nab, deferred, unread, core)
   body, headers, nab = body or "", headers or {}, nab or ""
   -- A login is the logged-in cookie by NAME plus a REST nonce: WordPress
   -- drops cookie auth from a REST request without one (rest_cookie_check_
@@ -5337,7 +5362,6 @@ function _M.detect_cve_wp2shell_shape(m_lower, args, body, headers, cookie, nab,
     local te = headers["transfer-encoding"] or headers["Transfer-Encoding"]
     cut = unread or te ~= nil or (cl ~= nil and cl > #body) or #body >= AUTH_BODY_CUT
   end
-  if cut and not logged_in then return "OVERSIZE" end
 
   -- The requests param as form fields (query, urlencoded or multipart body),
   -- read through the PHP field reader's own walk.
@@ -5345,10 +5369,13 @@ function _M.detect_cve_wp2shell_shape(m_lower, args, body, headers, cookie, nab,
   each_request_field(m_lower, args, body, headers, function(k, v, _, enc)
     if block_tag then return end
     local lk = lower(k):gsub("^ +", "")
-    if lk:sub(1, 8) ~= "requests" then return end
-    if lk:find("[body][requests]", 1, true) then soft_tag = soft_tag or "NESTED" end
-    local e = lk:find("[path]", 1, true)
-    if e and lk:sub(e + 6, e + 6) ~= "[" then
+    -- The requests param itself: PHP's base name `requests`, then `[`.
+    if lk:sub(1, 9) ~= "requests[" then return end
+    if lk:find("^requests%[[^%]]*%]%[body%]%[requests%]") then soft_tag = soft_tag or "NESTED" end
+    -- A sub-request's own path, `requests[<i>][path]`: not a `[path]` deeper
+    -- in its body, and not an array (PHP drops what follows `]` unless `[`).
+    local _, e = lk:find("^requests%[[^%]]*%]%[path%]")
+    if e and lk:sub(e + 1, e + 1) ~= "[" then
       local pv = lower(enc and _form_unescape(v) or v)
       if _wp2shell_sqli_in_author_param(pv) then block_tag = "SQLI"; return end
       local t = W2S.path_tag(pv)
@@ -5357,7 +5384,7 @@ function _M.detect_cve_wp2shell_shape(m_lower, args, body, headers, cookie, nab,
     end
   end)
   if block_tag then return block_tag end
-  if cut then return "OVERSIZE:WP_LOGGED_IN" end
+  if cut and core then return logged_in and "OVERSIZE:WP_LOGGED_IN" or "OVERSIZE" end
   if soft_tag then return soft_tag end
 
   -- JSON: the paths, then a second `"requests":[` (a nested batch, or a

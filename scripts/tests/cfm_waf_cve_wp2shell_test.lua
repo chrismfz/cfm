@@ -46,7 +46,7 @@ local function clean(c, label)
   check(hit ~= true, label .. " — must NOT fire (got hit=" .. tostring(hit) .. ")")
 end
 
-set_only({ rule_cve_wp2shell = "block" })
+set_only({ rule_cve_wp2shell = "block", rule_cve_wp2shell_oversize = "block" })
 
 local SQLI   = "WAF_CVE:CVE_2026_60137:WP_CORE:BATCH_SQLI"
 local DESYNC = "WAF_CVE:CVE_2026_63030:WP_CORE:BATCH_DESYNC"
@@ -168,11 +168,14 @@ local function req(t)
               body_deferred = t.deferred, body_unread = t.unread }
   return c
 end
-local function acts(c, label, want, want_action)
-  local hit, reason, _, action = waf.check(c)
+local function acts(c, label, want, want_action, want_rule)
+  local hit, reason, _, action, _, rule = waf.check(c)
   check(hit == true, label .. " — hit=true (got " .. tostring(hit) .. ")")
   check(reason == want, label .. " — reason=" .. want .. " (got " .. tostring(reason) .. ")")
   check(action == want_action, label .. " — action=" .. want_action .. " (got " .. tostring(action) .. ")")
+  -- OVERSIZE is rule 10042's (ban held); every other tag is 10011's.
+  want_rule = want_rule or ((want == OVERSIZE or want == OVERSIZE_LI) and 10042 or 10011)
+  check(tonumber(rule) == want_rule, label .. " — rule=" .. want_rule .. " (got " .. tostring(rule) .. ")")
 end
 
 -- The exploit's shape: a 3 MB body padded in front, of which the edge holds
@@ -197,12 +200,64 @@ acts(req{ args = "rest_route=/batch/v1", unread = true, headers = json_cut_heade
      "OVERSIZE: unread body", OVERSIZE, "block")
 -- Order: in cfm.lua's body burn-in only BURNIN_ENFORCE_IDS blocks are
 -- enforced and the pass ends at the first block, so padding built to trip an
--- earlier block rule (10005's revslider words) must not shadow 10011.
+-- earlier block rule (10005's revslider words) must not shadow 10042 there.
+-- Outside the burn-in the held 10042 is recorded late: the armed 10005 block
+-- is the headline (a block either way), and 10042 rides along.
 do
-  local body = '{"pad":"action=revslider_ajax_action&client_action=update_plugin ' .. PAD
-  acts(req{ args = "rest_route=/batch/v1", body = body:sub(1, 32768) },
-       "OVERSIZE wins over a revslider block in the padding (burn-in order)", OVERSIZE, "block")
+  set_only({ rule_cve_wp2shell = "block", rule_cve_wp2shell_oversize = "block", rule_cve_revslider = "block" })
+  local body = 'action=revslider_ajax_action&client_action=update_plugin&pad=' .. PAD
+  local FORMH = { ["Content-Type"] = "application/x-www-form-urlencoded", ["Content-Length"] = "3091262" }
+  local c = req{ args = "rest_route=/batch/v1", body = body:sub(1, 32768), headers = FORMH }
+  c.burnin_pass = true
+  acts(c, "OVERSIZE wins over a revslider block in the padding (burn-in second pass)", OVERSIZE, "block")
+  local hit, reason, _, action, hits, rule = waf.check(req{ args = "rest_route=/batch/v1", body = body:sub(1, 32768),
+                                                             headers = FORMH })
+  check(hit == true and action == "block" and tonumber(rule) == 10005,
+        "outside the burn-in the armed revslider block is the headline (got " .. tostring(reason) .. " " .. tostring(rule) .. ")")
+  local seen = false
+  for _, h in ipairs(hits or {}) do if tonumber(h.waf_rule_id) == 10042 then seen = true end end
+  check(seen, "the held 10042 is still recorded after an earlier block (::done::)")
+  set_only({ rule_cve_wp2shell = "block", rule_cve_wp2shell_oversize = "block" })
 end
+-- The size is a fact about the core route only: a plugin's own batch-like
+-- namespace, a /batch/v12 or another app's API with a large body is not it.
+clean(req{ uri = "/wp-json/acme-batch/v1/import", body = PAD, headers = json_cut_headers(900000) },
+      "a plugin's acme-batch/v1 route with a large body")
+clean(req{ uri = "/api/batch/v12/upload", body = PAD, headers = json_cut_headers(900000) },
+      "a /batch/v12 path with a large body")
+clean(req{ uri = "/apis/batch/v1/namespaces/x/jobs", body = PAD, headers = json_cut_headers(900000) },
+      "another app's batch/v1 API with a large body")
+clean(req{ args = "rest_route=/acme-batch/v1/import", body = PAD, headers = json_cut_headers(900000) },
+      "a rest_route naming a plugin's acme-batch/v1 route")
+clean(req{ args = "next=/batch/v1", body = PAD, headers = json_cut_headers(900000) },
+      "batch/v1 in another query parameter")
+-- ... while every spelling WordPress routes to the core batch route is.
+acts(req{ uri = "/wp-json/batch/v1/", body = PAD, headers = json_cut_headers(900000) },
+     "OVERSIZE: /wp-json/batch/v1/ (trailing slash)", OVERSIZE, "block")
+acts(req{ uri = "/index.php/wp-json/batch/v1", body = PAD, headers = json_cut_headers(900000) },
+     "OVERSIZE: /index.php/wp-json/batch/v1", OVERSIZE, "block")
+acts(req{ args = "rest_route=%2FBATCH%2FV1%2F", body = PAD, headers = json_cut_headers(900000) },
+     "OVERSIZE: rest_route encoded, upper case, trailing slash", OVERSIZE, "block")
+acts(req{ args = "rest.route=/batch/v1", body = PAD, headers = json_cut_headers(900000) },
+     "OVERSIZE: rest.route (PHP registers it as rest_route)", OVERSIZE, "block")
+acts(req{ uri = "/", headers = { ["Content-Type"] = "application/x-www-form-urlencoded",
+                                 ["Content-Length"] = "3000000" },
+          body = ("rest_route=%2Fbatch%2Fv1&pad=" .. PAD):sub(1, 32768) },
+     "OVERSIZE: POST-body rest_route, body cut", OVERSIZE, "block")
+-- The markers in what the edge holds come first: a DESYNC in the first 32 KB
+-- of a cut form batch is 10011's armed block, not the held size.
+acts(req{ uri = "/wp-json/batch/v1",
+          headers = { ["Content-Type"] = "application/x-www-form-urlencoded", ["Content-Length"] = "3000000" },
+          body = ("requests[0][path]=%2F%2F%2F&pad=" .. PAD):sub(1, 32768) },
+     "DESYNC in the held part of a cut form batch", DESYNC, "block")
+-- Each rule stands alone.
+set_only({ rule_cve_wp2shell_oversize = "block" })
+acts(req{ uri = "/wp-json/batch/v1", body = PAD, headers = json_cut_headers(2700000) },
+     "OVERSIZE with 10011 disabled", OVERSIZE, "block")
+set_only({ rule_cve_wp2shell = "block" })
+clean(req{ uri = "/wp-json/batch/v1", body = PAD, headers = json_cut_headers(2700000) },
+      "10042 disabled: a cut batch is not refused")
+set_only({ rule_cve_wp2shell = "block", rule_cve_wp2shell_oversize = "block" })
 -- A login cookie (the block editor's widget save can be large): logonly.
 do
   local h = json_cut_headers(90000); h["X-WP-Nonce"] = "0123456789"
@@ -276,6 +331,19 @@ acts(req{ uri = "/wp-json/batch/v1", headers = FORM,
      "NESTED: a batch inside a sub-request body (form)", NESTED, "logonly")
 
 -- Negatives.
+-- A `[path]` deeper in a sub-request's body is not its path, and a key that
+-- only starts with `requests` is not the requests param.
+clean(req{ uri = "/wp-json/batch/v1", headers = FORM,
+           body = "requests[0][path]=/wp/v2/posts&requests[0][body][path]=///" },
+      "form: a body field named path holding ///")
+clean(req{ uri = "/wp-json/batch/v1", headers = FORM, body = "requestsx[0][path]=///" },
+      "form: requestsx is not the requests param")
+-- WordPress reads _method from the query only: a PUT whose body says
+-- _method=POST is a PUT (the batch route answers 404).
+clean(req{ method = "PUT", args = "rest_route=/batch/v1",
+           headers = { ["Content-Type"] = "application/x-www-form-urlencoded", ["Content-Length"] = "200000" },
+           body = ("_method=POST&pad=" .. PAD):sub(1, 2000) },
+      "PUT with _method=POST in the body only")
 clean(req{ uri = "/wp-json/batch/v1", cookie = WP_COOKIE,
            body = '{"validation":"require-all-validate","requests":[{"method":"PUT","path":"/wp/v2/widgets/block-2",'
              .. '"body":{"id":"block-2","sidebar":"sidebar-1","instance":{"raw":{"content":"<p>hi</p>"}}}},'

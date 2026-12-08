@@ -412,6 +412,14 @@ var wafRuleIDs = []WAFRule{
 	// 2026-12-07, edge 403 only: the ban is held per rule. Detected in
 	// 10039's pass, recorded late with the held rules; in BURNIN_ENFORCE_IDS.
 	{ID: 10041, Name: "rule_cve_magento_sessionreaper_held", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
+	// 10042: 10011's OVERSIZE (CVE-2026-63030, wp2shell): a POST to WordPress
+	// core's batch route exactly whose body the edge did not hold whole, the
+	// padding antalaktica.gr was taken with (2026-11-15). A size, not a
+	// marker, so edge 403 only: the ban is held per rule (an editor behind a
+	// renamed login cookie or an Application Password client sending a large
+	// batch would match). Detected in 10011's step-0 pass, recorded late with
+	// the held rules; in BURNIN_ENFORCE_IDS.
+	{ID: 10042, Name: "rule_cve_wp2shell_oversize", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
 }
 
 // wafRuleGroupNames maps the leading digit (id/100) to a human-readable label.
