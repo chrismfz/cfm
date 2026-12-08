@@ -53,7 +53,8 @@ import (
 // set hit its cap (bot addresses past it count as clients). trigger and
 // arm_min on a run line come from the ledger arm of the row's OWN host (a
 // www. row does not inherit its apex's); "-" with none (a lost arm, an
-// arm of another process).
+// arm of another process, a uniqpaths_short arm, which the ledger does not
+// book).
 //
 // Gated on ABUSE_SHADOW (the normal is fed from the vhost_features run) and
 // CHALLENGE_LOG (the file). At most one line per arm and targetMaxRunLines
@@ -240,8 +241,11 @@ func (e *Engine) segLookupFor(v *vhostShort) segLookup {
 // replacement: when it is full, a new key replaces the current minimum
 // (never a heavier key of the same run) and takes over its sum plus its own
 // share, so a key that grows heavy later always gets in. Its sum is then
-// overestimated by the minimum it took over, about 1/segNormalWorkKeys of
-// the weight at most (a q of ~0.5 %, under the 1 % lift floor).
+// overestimated by the key it took over: typically the global minimum,
+// about 1/segNormalWorkKeys of the weight (a q of ~0.5 %, under the 1 %
+// lift floor). Keys of the current run are never evicted, so a run that
+// brings segNormalWorkKeys+ keys of a kind can evict above the global
+// minimum (measured: still under 0.4 %).
 // Readers (snapshot, so pickTargets and P6) see only the segNormalMaxKeys
 // largest; the rest is the "other" bin. The epsilon drops a key under
 // segNormalEpsilon of the weight, never one seen in the latest run. Memory:
@@ -903,8 +907,9 @@ func targetQuiet(tells []string) bool {
 // (segFeedWeight); any other row keeps the normal alive (touch). That keeps
 // most attacks out of the normal, not all: a persistent farm under every
 // bar, a crowd ramping before its arm, a www. host under its apex's
-// uniqpaths_short arm (no ledger arm) or an arm the ledger lost can still
-// feed it. Each fails safe: the farm then reads as normal, so no segment is
+// uniqpaths_short arm (no ledger arm), an arm the ledger lost, or a run
+// under anomalyMinClients browser clients (the badge reads no tell under
+// it, so a small vhost's thin farm runs count as quiet) can still feed it. Each fails safe: the farm then reads as normal, so no segment is
 // named and the line falls back to the whole vhost. An automatically armed
 // row (chal=auto) writes a run line, at most targetMaxRunLines a run (*lines
 // counts them). The table is built only when it is read.

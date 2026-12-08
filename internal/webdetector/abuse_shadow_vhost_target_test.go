@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -845,7 +846,7 @@ func segRunTable(n, heavy, tailKeys int) *segTable {
 	return tb
 }
 
-// Review fix 1 (a): a key that grows heavy after the normal matured gets
+// A key that grows heavy after the normal matured gets
 // in. A day of tail keys (70: the working set has room; 250: it is full and
 // churns), then a key at 30 % of every run. At the 24 h half-life its q is
 // 0.3 x (1 - 2^-d) / (1 - 2^-(d+1)) after d days: 0.20 after one, 0.28
@@ -892,7 +893,7 @@ func TestSegNormals_NewHeavyKeyGetsIn(t *testing.T) {
 	}
 }
 
-// Review fix 1 (b): a key seen in ONE run (a burst) stays small in the
+// A key seen in ONE run (a burst) stays small in the
 // normal, full working set included, and an arm where it holds half the
 // crowd still names it.
 func TestSegNormals_OneRunBurstStaysSmall(t *testing.T) {
@@ -924,7 +925,7 @@ func TestSegNormals_OneRunBurstStaysSmall(t *testing.T) {
 	}
 }
 
-// Review fix 2: a small vhost's thin quiet runs (8 clients) feed its normal
+// A small vhost's thin quiet runs (8 clients) feed its normal
 // at 8/20 of a run each, and it becomes ready once the weight reaches 12.
 func TestSegNormals_SmallVhostBecomesReady(t *testing.T) {
 	s := newSegNormalStore()
@@ -960,7 +961,7 @@ func TestSegNormals_SmallVhostBecomesReady(t *testing.T) {
 	}
 }
 
-// Review fix 3: readiness is per kind. The UA kind measured only from the
+// Readiness is per kind. The UA kind measured only from the
 // last run (CHALLENGE_UNIQUA_MIN turned on later) is not read: its keys
 // read lift "-" and are never candidates, while the ready ASN kind is.
 func TestPickTargets_PerKindReadiness(t *testing.T) {
@@ -1007,7 +1008,7 @@ func TestPickTargets_PerKindReadiness(t *testing.T) {
 	}
 }
 
-// Review fix 6: the sample order is keyed per process: the same seed gives
+// The sample order is keyed per process: the same seed gives
 // the same 400 of a big crowd, another seed another sample.
 func TestSegTableFrom_SampleKeyedPerProcess(t *testing.T) {
 	prev := setSegSampleSeedForTest(1)
@@ -1023,7 +1024,7 @@ func TestSegTableFrom_SampleKeyedPerProcess(t *testing.T) {
 		for net, m := range tb.members[segKindNet] {
 			nets = append(nets, fmt.Sprintf("%s=%d", net, len(m)))
 		}
-		sortStrings(nets)
+		sort.Strings(nets)
 		return fmt.Sprint(tb.n, tb.all, nets)
 	}
 	a := sample()
@@ -1039,15 +1040,7 @@ func TestSegTableFrom_SampleKeyedPerProcess(t *testing.T) {
 	}
 }
 
-func sortStrings(x []string) {
-	for i := 1; i < len(x); i++ {
-		for j := i; j > 0 && x[j] < x[j-1]; j-- {
-			x[j], x[j-1] = x[j-1], x[j]
-		}
-	}
-}
-
-// Review fix 8: the line names only the automatic arms' triggers.
+// The line names only the automatic arms' triggers.
 func TestTargetTriggerOK(t *testing.T) {
 	for _, tr := range []string{"uniqip_max", "uniqip_on", "score_on", "uniqpaths_short"} {
 		if !targetTriggerOK(tr) {

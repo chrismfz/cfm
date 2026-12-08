@@ -20,21 +20,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
-
-## 2026.12.08
-
 ### Added
-- **`h2fp=` on the challenge's solved, `v2_reject` and `v2_confirm` lines**
-  (shadow, log only, scored by nothing): the client's HTTP/2 fingerprint
-  (SETTINGS, the connection window, PRIORITY frames, the pseudo-header order
-  and the first request's priority), read by a cfm-edge built with its
-  `$cfm_h2fp` patch and carried in `X-CFM-TLS` as field 10, outside the
-  `tls_fp` id. It tells HTTP libraries (curl, Go, Python) from browsers,
-  but not headless Chrome from headed, and an HTTPS filter such as AdGuard
-  replaces the browser's value with its own, so it is a reading, never a
-  verdict. Absent on OpenResty, Angie, an older cfm-edge, HTTP/1.1 and
-  HTTP/3; nothing else changes.
 - **`action=would_target` in `cfm.challenges.log`: which part of the crowd
   an automatic vhost challenge would have needed to challenge** (P8 S0,
   shadow, log only: no arm, lift, verdict or ban reads it). At each
@@ -53,13 +39,28 @@ _Nothing yet._
   runs (5+ browser clients; a thin run counts for less), per segment kind.
   `why=no_normal` means it is not ready yet: for about an hour after a
   restart, longer on a vhost whose quiet traffic is too thin to learn
-  yet, and for good on one that is never quiet. The
+  yet or that is not among the 60 busiest vhosts in its quiet hours, and
+  for good on one that is never quiet. The
   arm's `arm_outcome` history row keeps the at-arm reading as
   `shadow.would_target` (withheld from cPanel users, like the rest of
   `shadow`). It needs `ABUSE_SHADOW` and `CHALLENGE_LOG`; the UA segments
   need `CHALLENGE_UNIQUA_MIN` > 0. Segments are populations: the selection
   never reads a datacenter list or a country by name. Line and how to read
   it: `docs/vhost-auto-arm.md` §10.3 and §6.
+
+## 2026.12.08
+
+### Added
+- **`h2fp=` on the challenge's solved, `v2_reject` and `v2_confirm` lines**
+  (shadow, log only, scored by nothing): the client's HTTP/2 fingerprint
+  (SETTINGS, the connection window, PRIORITY frames, the pseudo-header order
+  and the first request's priority), read by a cfm-edge built with its
+  `$cfm_h2fp` patch and carried in `X-CFM-TLS` as field 10, outside the
+  `tls_fp` id. It tells HTTP libraries (curl, Go, Python) from browsers,
+  but not headless Chrome from headed, and an HTTPS filter such as AdGuard
+  replaces the browser's value with its own, so it is a reading, never a
+  verdict. Absent on OpenResty, Angie, an older cfm-edge, HTTP/1.1 and
+  HTTP/3; nothing else changes.
 - **`ua_stack=safari/not_apple` on the challenge's solved,
   `v2_reject` and `v2_confirm` lines** (shadow, log only, scored by
   nothing): written after `ja4=` when the UA is Safari (macOS or iOS) or

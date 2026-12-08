@@ -351,8 +351,9 @@ blinds them to farms entirely.
   - `why=no_normal`: no kind's normal is ready yet. Either the daemon
     started less than about an hour ago (the normal is in memory), or the
     vhost's quiet traffic is too thin to learn yet (a quiet run of n < 20
-    clients weighs n/20, none under 5), or its steady state always trips a
-    badge tell (§10.8).
+    clients weighs n/20, none under 5), or it is not among the 60 busiest
+    vhosts that `vhost_features` reads each run in its quiet hours, or its
+    steady state always trips a badge tell (§10.8).
   - A token is `kind:key:share:lift`: split it on the first colon and the
     last two (an IPv6 /48 key has colons). A ua key is a hash: the line's
     `ua=` carries the UA string of the first ua token.
@@ -862,9 +863,10 @@ stays reserved for S2).
     strings).
   - Decay: a 24 h half-life. A day's cycle of the site's audience is in the
     normal, a change in it (a new ISP, a new browser release) is learned
-    within a day or two (a key at 30 % of every run reads q 0.20 after a
-    day, 0.28 after three), and one burst run weighs about 1/400 of a
-    mature normal.
+    within a day or two (on a mature normal a key at 30 % of every run
+    reads q ≈ 0.30 × (1 − 2^−days): about 0.15 after a day, 0.26 after
+    three; a younger normal learns faster), and one burst run weighs about
+    1/400 of a mature normal.
   - Keys: per kind a working set of 192 with Space-Saving replacement: when
     it is full a new key replaces the smallest (never a heavier key of the
     same run) and takes over its sum, so a key that grows heavy later
@@ -1017,19 +1019,24 @@ are the edge's.
 - **Segments can be dodged** once a farm sees them, by moving to the next
   ASN. The next run follows, but each move buys the farm one window.
 - **S0's own limits (as built):**
-  - **`why=no_normal` has three causes.** The normal is in memory: after a
+  - **`why=no_normal` has four causes.** The normal is in memory: after a
     daemon restart a vhost needs about an hour of quiet runs. A vhost whose
     quiet traffic is thin needs longer (a run of n < 20 clients weighs
     n/20, none under 5: 8 clients a run take about 3 hours), and one with
-    fewer than 5 browser clients in its quiet windows never gets one. A
-    vhost whose steady state always trips a badge tell (or that is always
-    armed) is never fed, so it reads `no_normal` for good.
+    fewer than 5 browser clients in its quiet windows never gets one. The
+    normal is fed only from the `vhost_features` rows, the 60 busiest
+    vhosts with 20+ addresses each run: on a busy node a small shop outside
+    them in its quiet hours is not fed at all. A vhost whose steady state
+    always trips a badge tell (or that is always armed) is never fed, so it
+    reads `no_normal` for good.
   - **An attack can become the normal.** Only quiet runs feed it, which
     keeps most attacks out, not all: a persistent farm under every bar (no
     tell, no arm), a crowd that ramps up before its arm, a `www.` host
     under its apex's `uniqpaths_short` arm (the ledger does not book that
-    arm, so `chal=none` and no ledger arm), and an arm the ledger lost (a
-    restart, an Engine rebuild). Each fails safe: the farm then reads as
+    arm, so `chal=none` and no ledger arm), an arm the ledger lost (a
+    restart, an Engine rebuild), and a run under 20 browser clients, which
+    the badge never checks (its tells need 20), so a small vhost's thin farm
+    runs feed it. Each fails safe: the farm then reads as
     the vhost's normal, no segment is named for it, and the line falls back
     to the whole vhost (as today).
   - The `ua` kind needs `CHALLENGE_UNIQUA_MIN` > 0 (all 8 fleet nodes have
