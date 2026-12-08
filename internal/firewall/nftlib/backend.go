@@ -135,6 +135,9 @@ type Backend struct {
 
 	// selfResolver answers isSelfIP queries via net.Interfaces (no subprocess).
 	selfResolver *selfip.Resolver
+	// selfSets remembers what self_v4/self_v6 were last written with
+	// (refreshSelfSets / SyncSelfSets).
+	selfSets firewall.SelfSetTracker
 
 	// flood rebuild deduplication (same semantics as nft backend).
 	lastFloodHash    uint64

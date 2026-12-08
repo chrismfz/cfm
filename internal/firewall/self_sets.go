@@ -5,6 +5,8 @@ import (
 	"net/netip"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"cfm/internal/firewall/feedutil"
 )
@@ -80,4 +82,67 @@ func canonPrefixes(in []string) ([]string, bool) {
 	}
 	sort.Strings(out)
 	return out, true
+}
+
+// SelfSetSyncInterval is how often the daemon re-reads the local addresses
+// and rewrites self_v4/self_v6 when they changed (SelfSetSyncer).
+const SelfSetSyncInterval = time.Minute
+
+// SelfSetSyncer is a backend that keeps self_v4/self_v6 in step with the
+// local addresses after EnsureBase. Both engines implement it.
+//
+// EnsureBase used to be the only writer, so an address that arrived after the
+// daemon started never reached the sets: after the 2026-12-08 power cut,
+// titan's cfm started before 84.54.49.200 was on its NIC, and with
+// SMTP_BLOCK = 1 every site's SMTP to the server itself was rejected (the
+// SMTP_ALLOWLOCAL accept matches daddr @self_v4) until a restart.
+type SelfSetSyncer interface {
+	// SyncSelfSets re-reads the local addresses and rewrites the sets (and
+	// the edge's self-IP file, where the engine writes it) when they differ
+	// from the ones last written, or when the last write failed. It reports
+	// whether it wrote, and the addresses it found.
+	SyncSelfSets() (wrote bool, local []string)
+}
+
+// SelfSetTracker remembers which local addresses self_v4/self_v6 were last
+// written with, so a periodic sync costs one interface read when nothing
+// changed, and a failed write is retried on the next sync. Its lock also
+// keeps EnsureBase's write and a sync's write from interleaving.
+type SelfSetTracker struct {
+	mu      sync.Mutex
+	written string // SelfSetKey of the last successful write; "" = none
+}
+
+// SelfSetKey is a canonical key for a list of local addresses (order and
+// duplicates do not matter). It is never "".
+func SelfSetKey(local []string) string {
+	cp := append([]string(nil), local...)
+	sort.Strings(cp)
+	out := cp[:0]
+	for i, s := range cp {
+		if i > 0 && s == cp[i-1] {
+			continue
+		}
+		out = append(out, s)
+	}
+	return "self:" + strings.Join(out, ",")
+}
+
+// Write runs write(local) under the tracker's lock when force is set, when
+// local differs from what was last written, or when the last write failed.
+// write reports whether the sets now hold local. Write reports whether
+// write ran.
+func (t *SelfSetTracker) Write(local []string, force bool, write func(local []string) bool) bool {
+	key := SelfSetKey(local)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !force && t.written == key {
+		return false
+	}
+	if write(local) {
+		t.written = key
+	} else {
+		t.written = ""
+	}
+	return true
 }
