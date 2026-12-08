@@ -1342,6 +1342,10 @@ end
 -- MAIN ENFORCEMENT
 -- ─────────────────────────────────────────────────────────────────────────────
 
+-- cfm_body_facts: the log phase tells "cfm.lua ran here" from a location
+-- without it (nowaf_reason). One ngx.ctx field, set before any step can exit.
+ngx.ctx.cfm_bf_ran = "web"
+
 local ip      = real_ip()
 local peer_ip = ngx.var.realip_remote_addr or ""
 local cf_ip   = ngx.var.http_cf_connecting_ip or ""

@@ -269,17 +269,34 @@ a per-worker timer adds the counts to the shared dict every 10 seconds, so a
 request takes no shared-dict lock and a quiet node still writes its windows:
 
 ```
-[cfm_body_facts] kind=bodies v=1 window=600 start=<unix> cand=<n> <outcome>=<size>:<n>,… spool=<n> burnin=<n>
-[cfm_body_facts] kind=timing v=1 window=600 start=<unix> clock=mono nb=n:…,sum_us:…,max_us:…,<bucket>:<n>,… sm=… cut=…
+[cfm_body_facts] kind=bodies v=2 window=600 start=<unix> cand=<n> <outcome>=<size>:<n>,… spool=<n> burnin=<n>
+[cfm_body_facts] kind=timing v=2 window=600 start=<unix> clock=mono nb=n:…,sum_us:…,max_us:…,<bucket>:<n>,… sm=… cut=…
 ```
 
 - `cand`: requests that carry a body (Content-Length > 0, or a POST / PUT /
   PATCH without one), counted in the log phase whatever ran for them.
 - Outcomes, each split by size: `le32k`, `le256k`, `le1m`, `le8m`, `le64m`,
   `gt64m`, `nocl` (unread, no Content-Length).
-  - `nowaf`: the request never reached the WAF's body decision: a bypassed
-    client, a panel port, a location without cfm.lua, a decision before the
-    WAF.
+  - `nowaf_<why>`: the request never reached the WAF's body decision. The
+    log phase tells why (`cfm_body_facts.nowaf_reason`), from a mark that
+    cfm.lua and cfm_panel.lua each set in `ngx.ctx` (`cfm_bf_ran`),
+    `$cfm_bypass_ip` and `$upstream_addr`, in this order:
+    - `nowaf_panel`: a panel port (cfm_panel.lua ran). It reads no body by
+      design: cpsrvd authenticates, and the panel WAF checks headers and
+      URI only.
+    - `nowaf_bypass`: a crawler (`1`) or CDN (`2`) bypass, a crawler held
+      by a vhost lockdown included (it skips the WAF too).
+    - `nowaf_nolua`: a location that runs neither handler (the challenge
+      endpoints, a panel port's transfer tunnel, any location with its own
+      `access_by_lua`).
+    - `nowaf_answered`: cfm.lua ran and the edge answered itself, with no
+      upstream (a block, a challenge, a rate limit). Not a gap: the body
+      never reached an origin.
+    - `nowaf_exempt`: cfm.lua ran and passed the request to the origin
+      without the WAF (an exemption step: `/.well-known/`, the panel proxy
+      subdomains' API, …). The one to read when it is large.
+
+    `v=1` lines (before the split) carry a single `nowaf`.
   - `wafoff`: the whole WAF is excluded for the host / path.
   - `full`: read, the rules saw all of it.
   - `cut`: read, the rules saw only the first 32 KB. **This is the gap.**
@@ -304,14 +321,18 @@ request takes no shared-dict lock and a quiet node still writes its windows:
 
 Up to 40 `kind=sample` lines per node per window, at most one per outcome
 and host, name the host, port, method, path, media type, Content-Length,
-the length read and the bytes the rules saw. Only bodies over 32 KB or of
-unknown size are sampled, and only for `cut`, `err`, `nowaf`, `wafoff` and
-the `skip_*` outcomes.
+the length read, the bytes the rules saw and, from the log phase, the
+response status (`st=`). Only bodies over 32 KB or of unknown size are
+sampled, and only for `cut`, `err`, `wafoff`, the `skip_*` outcomes and the
+`nowaf_*` ones but `nowaf_answered`. `nowaf_exempt` and `nowaf_nolua` are
+sampled at any size, because there the question is which step or location:
+up to 10 more lines a window, under a cap of their own.
 
 ```text
 # MCP, per node: the summaries, then the samples
 edge_error_tail grep="[cfm_body_facts] kind=bodies" lines=200000
 edge_error_tail grep="kind=sample o=cut" lines=200000
+edge_error_tail grep="kind=sample o=nowaf_exempt" lines=200000
 ```
 
 The flushed counters live in `cfm_decisions` under `bf|<window>|…` keys

@@ -42,6 +42,12 @@ for _, l in ipairs(r.logs) do
 end
 check(sampled, "a sample line names the cut body")
 
+-- cfm.lua marks every request it runs on, so the log phase can tell an
+-- exemption (nowaf_exempt / _answered) from a location without it (nolua)
+local seen_ctx
+H.run{ method = "GET", uri = "/", ctx_init = function(c) seen_ctx = c end }
+check(seen_ctx and seen_ctx.cfm_bf_ran == "web", "cfm.lua sets ngx.ctx.cfm_bf_ran = \"web\"")
+
 -- a small one: full
 r = post("/wp-login.php", "log=a&pwd=b", "application/x-www-form-urlencoded")
 check(r.SH:get(key("o", "full", "le32k")) == 1, "a small body read whole: full")
