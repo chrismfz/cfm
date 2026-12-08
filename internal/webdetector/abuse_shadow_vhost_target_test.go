@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"math/rand"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -668,7 +669,7 @@ func TestWouldTarget_EmitFeedsNormal(t *testing.T) {
 	if len(fl) != 0 || segNormals.snapshot(host).Runs != 0 {
 		t.Fatal("ran with ABUSE_SHADOW off")
 	}
-	e := run(Config{Every: 5 * time.Second, Window: 2 * time.Minute, AbuseShadow: true, ChallengeLog: true, ChallengeIPUniqUAMin: 8})
+	e := run(Config{Every: 5 * time.Second, Window: 2 * time.Minute, AbuseShadow: true, ChallengeLog: true})
 	if len(fl) != 1 || segNormals.snapshot(host).Runs != 1 || len(tl) != 0 {
 		t.Fatalf("features %d, normal %d, target lines %v", len(fl), segNormals.snapshot(host).Runs, tl)
 	}
@@ -754,7 +755,7 @@ func TestWouldTarget_AtArm(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(hs.Close)
-	e := NewEngine(Config{Every: 5 * time.Second, Window: 2 * time.Minute, AbuseShadow: true, ChallengeLog: true, ChallengeIPUniqUAMin: 8})
+	e := NewEngine(Config{Every: 5 * time.Second, Window: 2 * time.Minute, AbuseShadow: true, ChallengeLog: true})
 	e.history = hs
 	now := time.Now()
 	const host = "armed.example.gr"
@@ -795,11 +796,16 @@ func TestWouldTarget_AtArm(t *testing.T) {
 	}
 }
 
-// 14. The target variant merges ipsUniqUA across buckets (one UA in every
-// bucket keeps it; two read 0); vhostProfileShort carries none of it and
-// renders the same readings.
+// 14. The target variant merges the shadow's own per-bucket UA map (ipsUA)
+// across buckets (one UA in every bucket keeps it; two read 0), with
+// ABUSE_SHADOW on and CHALLENGE_UNIQUA_MIN at 0 (the fleet's real config:
+// the key is never read); vhostProfileShort carries none of it and renders
+// the same readings.
 func TestVhostProfileShortTarget_MergesUA(t *testing.T) {
-	e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute, ChallengeIPUniqUAMin: 8})
+	e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute, AbuseShadow: true})
+	if e.cfg.ChallengeIPUniqUAMin != 0 {
+		t.Fatal("fixture: the UA-churn rule must be off")
+	}
 	now := float64(time.Now().Unix())
 	const host = "ua.example.gr"
 	in := func(ip, ua string, at float64) {
@@ -811,6 +817,7 @@ func TestVhostProfileShortTarget_MergesUA(t *testing.T) {
 	in("10.0.0.2", "ua-y", now+5) // another bucket, another UA
 	in("10.0.0.3", "ua-x", now)
 	in("10.0.0.3", "ua-y", now) // two UAs in one bucket
+	in("10.0.0.3", "ua-x", now) // ...and back: still several
 	in("10.0.0.4", "-", now)    // no UA: not kept
 	tv := e.vhostProfileShortTarget(host)
 	if !tv.uaOn || tv.ipUA["10.0.0.1"] != hash64("ua-x") || tv.ipUA["10.0.0.2"] != 0 || tv.ipUA["10.0.0.3"] != 0 {
@@ -819,9 +826,26 @@ func TestVhostProfileShortTarget_MergesUA(t *testing.T) {
 	if _, ok := tv.ipUA["10.0.0.4"]; ok {
 		t.Fatal("an address with no UA has a UA")
 	}
-	if tv.uaCounts["ua-x"] != 4 || tv.uaCounts["ua-y"] != 2 {
+	if tv.uaCounts["ua-x"] != 5 || tv.uaCounts["ua-y"] != 2 {
 		t.Fatalf("uaCounts: %v", tv.uaCounts)
 	}
+	// The hash resolves to the UA string the line prints (ua=).
+	tb := segTableFrom(tv, nil)
+	if !tb.measured[segKindUA] || len(tb.members[segKindUA][segUAKey(hash64("ua-x"))]) != 1 {
+		t.Fatalf("UA kind: %v", tb.members[segKindUA])
+	}
+	if got := targetUA(tv, targetPick{top: []segTok{{kind: segKindUA, key: segUAKey(hash64("ua-x"))}}}); got != "ua-x" {
+		t.Fatalf("ua= %q", got)
+	}
+	// The churn rule's map stays empty: its key is 0.
+	e.mu.RLock()
+	for _, b := range e.hosts[host].buckets {
+		if b.ipsUniqUA != nil {
+			e.mu.RUnlock()
+			t.Fatal("ipsUniqUA kept with CHALLENGE_UNIQUA_MIN = 0")
+		}
+	}
+	e.mu.RUnlock()
 	pv := e.vhostProfileShort(host)
 	if pv.uaOn || pv.ipUA != nil || pv.uaCounts != nil {
 		t.Fatal("vhostProfileShort pays for the target inputs")
@@ -831,13 +855,73 @@ func TestVhostProfileShortTarget_MergesUA(t *testing.T) {
 	if a != b {
 		t.Fatalf("renders differ:\n%s\n%s", a, b)
 	}
-	// Without CHALLENGE_UNIQUA_MIN no bucket keeps ipsUniqUA: the UA kind off.
-	e2 := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute})
-	e2.ingest(LogRec{TS: now, IP: "10.0.0.1", Host: host, Method: "get", URI: "/", UA: "ua-x", Status: 200}, "raw")
-	if v := e2.vhostProfileShortTarget(host); v.uaOn || segTableFrom(v, nil).measured[segKindUA] {
-		t.Fatal("UA kind measured without ipsUniqUA")
+	// ABUSE_SHADOW off: no map, no cost, the UA kind not measured, even
+	// with the UA-churn rule configured (its map is not the shadow's).
+	for _, cfg := range []Config{{}, {ChallengeIPUniqUAMin: 8}} {
+		cfg.Every, cfg.Window = time.Second, 2*time.Minute
+		e2 := NewEngine(cfg)
+		e2.ingest(LogRec{TS: now, IP: "10.0.0.1", Host: host, Method: "get", URI: "/", UA: "ua-x", Status: 200}, "raw")
+		e2.mu.RLock()
+		kept := e2.hosts[host].buckets[0].ipsUA != nil
+		e2.mu.RUnlock()
+		if v := e2.vhostProfileShortTarget(host); kept || v.uaOn || v.ipUA != nil || segTableFrom(v, nil).measured[segKindUA] {
+			t.Fatalf("ABUSE_SHADOW off (%+v): map kept %v, UA kind on", cfg.ChallengeIPUniqUAMin, kept)
+		}
 	}
 }
+
+// The shadow UA map's caps: maxUAIPsPerBucket addresses a bucket (past it
+// an address reads no UA), one hash an address (0 once a second arrives,
+// for good).
+func TestNoteBucketUA_Caps(t *testing.T) {
+	var b bucketSW
+	for i := 0; i < maxUAIPsPerBucket+10; i++ {
+		noteBucketUA(&b, fmt.Sprintf("10.%d.%d.%d", i>>16, (i>>8)&255, i&255), 7)
+	}
+	if len(b.ipsUA) != maxUAIPsPerBucket {
+		t.Fatalf("%d addresses kept", len(b.ipsUA))
+	}
+	noteBucketUA(&b, "10.0.0.0", 8)
+	noteBucketUA(&b, "10.0.0.0", 7)
+	if b.ipsUA["10.0.0.0"] != 0 {
+		t.Fatal("several UAs must read 0 for good")
+	}
+	noteBucketUA(&b, "10.0.0.1", 7)
+	if b.ipsUA["10.0.0.1"] != 7 {
+		t.Fatal("the same UA again changed it")
+	}
+}
+
+// The cost of the shadow UA map per ingested record (BenchmarkIngestShadowUA
+// against BenchmarkIngestNoShadowUA: the same records with ABUSE_SHADOW off).
+func benchmarkIngestUA(b *testing.B, shadow bool) {
+	e := NewEngine(Config{Every: 5 * time.Second, Window: 2 * time.Minute, AbuseShadow: shadow})
+	now := float64(time.Now().Unix())
+	recs := make([]LogRec, 2000)
+	for i := range recs {
+		recs[i] = LogRec{TS: now, IP: fmt.Sprintf("10.1.%d.%d", i/250, i%250+1), Host: "bench.gr", Method: "get", URI: "/p",
+			Proto: "http/2.0", UA: fmt.Sprintf("mozilla/5.0 chrome/%d", i%40), Status: 200}
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		e.ingest(recs[i%len(recs)], "raw")
+	}
+}
+
+func BenchmarkNoteBucketUA(b *testing.B) {
+	var bk bucketSW
+	ips := make([]string, 2000)
+	for i := range ips {
+		ips[i] = fmt.Sprintf("10.1.%d.%d", i/250, i%250+1)
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		noteBucketUA(&bk, ips[i%len(ips)], hash64("mozilla/5.0 chrome/131.0"))
+	}
+}
+
+func BenchmarkIngestShadowUA(b *testing.B)   { benchmarkIngestUA(b, true) }
+func BenchmarkIngestNoShadowUA(b *testing.B) { benchmarkIngestUA(b, false) }
 
 // segRunTable is one quiet run of the UA kind: heavy clients on key
 // "heavy" (none at 0) and the rest round-robin over tail keys.
@@ -1062,5 +1146,66 @@ func TestTargetTriggerOK(t *testing.T) {
 		if targetTriggerOK(tr) {
 			t.Errorf("%q accepted", tr)
 		}
+	}
+}
+
+// The UA kind's data depends on no unread key (2026-12-08: the UA kind read
+// the UA-churn rule's map, kept only with CHALLENGE_UNIQUA_MIN, which
+// detectors/webdetector_register.go never reads, so it never measured on
+// the fleet). The ipsUA fill and the variant's uaOn read only
+// cfg.AbuseShadow among the config fields; TestWebdetRegister_ReadsAbuseShadow
+// (detectors) pins that ABUSE_SHADOW is read into it.
+func TestShadowUAKind_GatedOnAbuseShadowOnly(t *testing.T) {
+	cfgFields := func(file, anchor string) map[string]bool {
+		fs := token.NewFileSet()
+		f, err := parser.ParseFile(fs, filepath.Join(".", file), nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]bool{}
+		found := false
+		ast.Inspect(f, func(n ast.Node) bool {
+			stmt, ok := n.(*ast.IfStmt)
+			if !ok {
+				return true
+			}
+			hit := false
+			ast.Inspect(stmt.Body, func(m ast.Node) bool {
+				if id, ok := m.(*ast.Ident); ok && id.Name == anchor {
+					hit = true
+				}
+				return true
+			})
+			if !hit {
+				return true
+			}
+			// Every if around the anchor, the innermost and each enclosing one:
+			// a gate on an unread key anywhere above the fill is the bug class
+			// this pins (the UA kind once rode on CHALLENGE_UNIQUA_MIN).
+			found = true
+			ast.Inspect(stmt.Cond, func(m ast.Node) bool {
+				if sel, ok := m.(*ast.SelectorExpr); ok {
+					if x, ok := sel.X.(*ast.SelectorExpr); ok && x.Sel.Name == "cfg" {
+						got[sel.Sel.Name] = true
+					}
+				}
+				return true
+			})
+			return true
+		})
+		if !found {
+			t.Fatalf("%s: no if around %s", file, anchor)
+		}
+		return got
+	}
+	if got := cfgFields("engine.go", "noteBucketUA"); len(got) != 1 || !got["AbuseShadow"] {
+		t.Fatalf("the ipsUA fill reads %v, want only AbuseShadow", got)
+	}
+	src, err := os.ReadFile("abuse_shadow_vhost_profile_short.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(src), "v.uaOn = e.cfg.AbuseShadow") || strings.Contains(string(src), "ipsUniqUA") {
+		t.Fatal("the variant's UA kind must follow AbuseShadow and never read ipsUniqUA")
 	}
 }
