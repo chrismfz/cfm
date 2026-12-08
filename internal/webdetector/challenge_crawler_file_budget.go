@@ -16,9 +16,8 @@ import (
 // crawlerFileBudgetWindow a NEW name is challenged again (names already lifted
 // in the window keep passing). One line per vhost per window says so.
 //
-// The fixed names (robots.txt, ads.txt, llms.txt, humans.txt and the root
-// sitemap.xml / sitemap_index.xml / wp-sitemap.xml) never count and never
-// stop: they are finite, so one client spraying invented names cannot get
+// The free names (crawlerFileBudgetFree: the fixed txt files and the
+// standard root sitemaps) never count and never stop: they are finite, so one client spraying invented names cannot get
 // robots.txt challenged for the rest of the window. The budget bounds the
 // distinct names, not the request volume: a name already lifted keeps passing,
 // and the volume is the per-IP rules' job (they still count these paths).

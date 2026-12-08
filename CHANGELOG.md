@@ -30,7 +30,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `sitemap-<part>.xml`, `sitemaps.xml`, `<type>-sitemap<N>.xml`,
   `wp-sitemap*.xml`, also `.xml.gz`; at most 64 distinct sitemap names per
   vhost per 10 minutes beyond the standard ones) now passes for a client the
-  challenge has not singled out. A crawler cannot solve the
+  challenge has not singled out. Under a country / ASN / Tor-exit floor alone
+  only the standard names pass. A crawler cannot solve the
   challenge, and these files were 42 % of everything the automatic arms
   challenged that was not a page (fleet read, 2026-12-08). Only exact
   lowercase names at the root, with no query and no encoded or dotted path

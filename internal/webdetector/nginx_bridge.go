@@ -2439,11 +2439,13 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		isCrawlerFileRequest(method, uri, qs) {
 		ipClean := ipAction == "allow" || (geoFloored && ipAction == "challenge")
 		vhOK := vhAction != "challenge" || automaticVhostArmReason(vhReason)
-		// A population floor alone (no vhost arm) lifts only the fixed names:
-		// a budget window is opened only for an armed vhost, so invented Host
-		// headers under a floor cannot fill the budget's host table.
-		budgetOK := crawlerFileBudgetFree[uri] || (vhAction == "challenge" && b.crawlerBudget.allow(host, uri, now))
-		if ipClean && vhOK && b.CrawlerFileLift(host) && budgetOK {
+		// The budget is charged LAST, by a request about to be lifted only: a
+		// challenged client, a manual / CHALLENGE_VHOST host (wildcard entries
+		// match invented Host headers) or a host under attack spends nothing.
+		// A population floor alone (no vhost arm) lifts only the free names,
+		// so no budget window is opened for it.
+		if ipClean && vhOK && b.CrawlerFileLift(host) &&
+			(crawlerFileBudgetFree[uri] || (vhAction == "challenge" && b.crawlerBudget.allow(host, uri, now))) {
 			if vhAction == "challenge" {
 				vhAction = "allow"
 			}

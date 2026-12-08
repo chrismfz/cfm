@@ -384,3 +384,49 @@ func TestCrawlerFileBudget_WindowAndHostCap(t *testing.T) {
 		t.Fatal("expired windows are pruned for a new host")
 	}
 }
+
+// The budget is charged only by a request about to be lifted: a challenged
+// client and an invented host under a wildcard CHALLENGE_VHOST entry spend
+// nothing and open no window.
+func TestHandleDecision_CrawlerFileBudgetChargedOnlyWhenLifted(t *testing.T) {
+	resetFPPolicies(t)
+	e := &Engine{attack: newUnderAttackTracker()}
+	e.cfg.ChallengeCrawlerFiles = true
+	e.cfg.ChallengeVHost = []string{"webmail.*"}
+	e.manualChal.init("")
+	b := NewNginxBridge("/tmp/cfm-test.sock", "tok", time.Minute, time.Minute)
+	b.CrawlerFileLift = e.crawlerFileLiftHook()
+	decide := func(ip, host, uri string) string {
+		q := url.Values{"ip": {ip}, "host": {host}, "uri": {uri}, "qs": {""}, "method": {"GET"}, "plain": {"1"}}
+		rr := httptest.NewRecorder()
+		hr := httptest.NewRequest(http.MethodGet, "/nginx/decision?"+q.Encode(), nil)
+		hr.Header.Set("X-CFM-Token", "tok")
+		b.handleDecision(rr, hr)
+		var m map[string]any
+		_ = json.Unmarshal(rr.Body.Bytes(), &m)
+		v, _ := m["vhost_action"].(string)
+		return v
+	}
+	// A challenged client on an armed vhost spends nothing.
+	b.ChallengeVhostWithReason("shop.gr", time.Hour, "suspicious_vhost")
+	b.mu.Lock()
+	b.ipState["198.51.100.20"] = bridgeIPEntry{Action: "challenge", Expires: time.Now().Add(time.Minute)}
+	b.mu.Unlock()
+	for i := 0; i < crawlerFileBudgetPaths+5; i++ {
+		decide("198.51.100.20", "shop.gr", "/t"+strconv.Itoa(i)+"-sitemap.xml")
+	}
+	if got := decide("198.51.100.21", "shop.gr", "/t0-sitemap.xml"); got != "allow" {
+		t.Fatalf("a clean client after a challenged one sprayed names: %s, want allow (budget unspent)", got)
+	}
+	// Invented hosts under the wildcard CHALLENGE_VHOST entry open no window.
+	b.ChallengeVhostWithReason("webmail.*", time.Hour, "vhost_config")
+	for i := 0; i < 50; i++ {
+		decide("198.51.100.22", "webmail.r"+strconv.Itoa(i)+".gr", "/x-sitemap.xml")
+	}
+	b.crawlerBudget.mu.Lock()
+	n := len(b.crawlerBudget.hosts)
+	b.crawlerBudget.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("budget windows = %d, want 1 (shop.gr only)", n)
+	}
+}
