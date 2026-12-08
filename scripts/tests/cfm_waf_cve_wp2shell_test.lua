@@ -254,6 +254,24 @@ acts(req{ uri = "/wp-json/batch/v1",
 set_only({ rule_cve_wp2shell_oversize = "block" })
 acts(req{ uri = "/wp-json/batch/v1", body = PAD, headers = json_cut_headers(2700000) },
      "OVERSIZE with 10011 disabled", OVERSIZE, "block")
+-- ... also when the held part shows a marker 10011 does not block (10011
+-- disabled or logonly): the marker must not hide the cut body.
+do
+  local cut_desync = req{ uri = "/wp-json/batch/v1",
+    headers = { ["Content-Type"] = "application/x-www-form-urlencoded", ["Content-Length"] = "3000000" },
+    body = ("requests[0][path]=%2F%2F%2F&pad=" .. PAD):sub(1, 32768) }
+  acts(cut_desync, "OVERSIZE with 10011 disabled and a DESYNC in the held part", OVERSIZE, "block")
+  set_only({ rule_cve_wp2shell = "logonly", rule_cve_wp2shell_oversize = "block" })
+  local hit, reason, _, action, hits, rule = waf.check(cut_desync)
+  check(hit == true and action == "block" and tonumber(rule) == 10042,
+        "10011 logonly: 10042 still blocks the cut body (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
+  local seen = false
+  for _, h in ipairs(hits or {}) do if tonumber(h.waf_rule_id) == 10011 then seen = true end end
+  check(seen, "10011 logonly: its DESYNC is still recorded")
+  local c = req{ uri = "/wp-json/batch/v1", headers = cut_desync.headers, body = cut_desync.body }
+  c.burnin_pass = true
+  acts(c, "10011 logonly, burn-in second pass: 10042 still blocks", OVERSIZE, "block")
+end
 set_only({ rule_cve_wp2shell = "block" })
 clean(req{ uri = "/wp-json/batch/v1", body = PAD, headers = json_cut_headers(2700000) },
       "10042 disabled: a cut batch is not refused")

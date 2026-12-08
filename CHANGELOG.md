@@ -27,13 +27,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   sat past the 32 KB the edge reads, and a POST over 1 MB is read only in the
   body burn-in, where 10011 was not enforced. The new rule **10042**
   (`BATCH_OVERSIZE`) answers 403 to a POST to WordPress core's batch route
-  (exactly: not a plugin's `…-batch/v1` or another app's API) whose body was
-  cut or not read, and to a GET / PUT turned into a POST by the method
-  override that carries a body. Its nft ban is held (`RULE_10042 = 0`): it
-  matches a size, not the exploit, so an editor behind a renamed login cookie
-  or an Application Password client with a large batch gets a 403, never a
-  ban. A `wordpress_logged_in_*` cookie with a REST nonce only logs it; a
-  forged cookie without one does not. 10011 and 10042 are in
+  (a path ending in `/batch/v1` or a `rest_route` of `/batch/v1`: not a
+  plugin's `…-batch/v1` or a path that goes on past `batch/v1`) whose body
+  was cut or not read, and to a GET / PUT turned into a POST by the method
+  override that carries a body. Its waf_security ban is held
+  (`RULE_10042 = 0`): it matches a size, not the exploit, so an editor behind
+  a renamed login cookie, an Application Password client or another app's
+  `/…/batch/v1` endpoint with a large body gets a 403, not a waf_security
+  ban (only the 403 flood counter can still ban a client that keeps
+  retrying). A site owner cannot exclude it from cPanel (it is `WAF_CVE`):
+  the remedy is an operator's per-vhost exclude of 10042. A
+  `wordpress_logged_in_*` cookie with a REST nonce only logs it; a forged
+  cookie without one does not. A 10011 marker at a mode that does not block
+  does not hide it. 10011 and 10042 are in
   `BURNIN_ENFORCE_IDS` and 10011 runs first, with 10021 / 10024 / 10027, so
   a padding built to trip another block rule cannot end the burn-in pass
   before them. 10011 also reads a form-encoded batch (`DESYNC`, `SQLI`, in

@@ -257,7 +257,7 @@ local CFG = {
   rule_cve_kirki_forgot_password = "block", -- CVE-2026-8206: Kirki (<=6.0.6) unauth account takeover. POST /wp-json/KirkiComponentLibrary/v1/kirki-forgot-password with a target username + attacker email (no email/username cross-check) -> reset link mailed to attacker. Keyed on endpoint + both params.
   rule_cve_gf_multi_uploader = "block", -- CVE-2025-23921: Multi Uploader for Gravity Forms (<=1.1.3) unauth arbitrary upload->RCE. POST gf_page=upload with gform_unique_id set to a ../ traversal ending in .phtml/.php (webshell). php-exec is in the FIELD VALUE not filename=, so rule 401 misses it. Actively exploited.
   rule_cve_wp2shell = "block", -- CVE-2026-63030 + CVE-2026-60137 ("wp2shell"): WordPress CORE unauth RCE chain (6.9–6.9.4 / 7.0–7.0.1; fixed 6.9.5/7.0.2), public PoC, actively exploited. Gated on a POST (or a query _method=POST / X-HTTP-Method-Override: POST) naming batch/v1 (path, ?rest_route=, or a POST-body rest_route). Tags: the "///" primer (DESYNC) and SQL breakout in author_exclude/author_not_in (SQLI), JSON or form-encoded (`requests[<i>][path]` only). Armed. Runs in step 0 (burn-in order). PATH_CONFUSION (Imunify's //[/:] marker) and NESTED (a batch inside a batch) are logonly burn-in (WP2SHELL_BURNIN). A cut body is rule 10042's (OVERSIZE). In BURNIN_ENFORCE_IDS.
-  rule_cve_wp2shell_oversize = "block", -- CVE-2026-63030 ("wp2shell"), rule 10011's OVERSIZE: a POST (or overridden GET / PUT) to WordPress core's batch route exactly (`^/batch/v1/*$` as rest_route, or a path ending /batch/v1: not a plugin's acme-batch/v1 or a /batch/v12) whose body the edge did not hold whole (antalaktica.gr 2026-11-15: 2.7-3.1 MB padding put the payload past waf_body_max_len). A size, not a marker: block, edge 403 only, the ban held (HoldAutoblock, RULE_10042 = 0), since an editor behind a renamed login cookie or an Application Password client with a large batch would match. A wordpress_logged_in_* cookie by name AND a REST nonce (X-WP-Nonce / ?_wpnonce=) is OVERSIZE:WP_LOGGED_IN, logonly. Detected in 10011's step-0 pass (after its markers), recorded late with the held rules (at ::done:: when an earlier block ended the check, at once in cfm.lua's burn-in second pass); in BURNIN_ENFORCE_IDS. 10011 disabled leaves it on.
+  rule_cve_wp2shell_oversize = "block", -- CVE-2026-63030 ("wp2shell"), rule 10011's OVERSIZE: a POST (or overridden GET / PUT) to WordPress core's batch route exactly (`^/batch/v1/*$` as rest_route, or a path ending /batch/v1: not a plugin's acme-batch/v1, a /batch/v12 or a path going on past it; another app's own /…/batch/v1 does match) whose body the edge did not hold whole (antalaktica.gr 2026-11-15: 2.7-3.1 MB padding put the payload past waf_body_max_len). A size, not a marker: block, edge 403 only, the ban held (HoldAutoblock, RULE_10042 = 0), since an editor behind a renamed login cookie or an Application Password client with a large batch would match (the 403 flood counter still counts the 403s). WAF_CVE, so a site owner's WAF switch keeps it and a tenant cannot exclude it: an operator's per-vhost exclude of 10042 is the remedy. A wordpress_logged_in_* cookie by name AND a REST nonce (X-WP-Nonce / ?_wpnonce=) is OVERSIZE:WP_LOGGED_IN, logonly. Detected in 10011's step-0 pass (after its markers), recorded late with the held rules (at ::done:: when an earlier block ended the check, at once in cfm.lua's burn-in second pass); in BURNIN_ENFORCE_IDS. 10011 disabled, logonly or challenge leaves it on, a marker in the held part included.
   rule_cve_woocommerce_payments = "block", -- CVE-2023-28121: WooCommerce Payments (4.8.0–5.6.1) unauth auth-bypass->privesc. The X-WCPAY-Platform-Checkout-User request header is trusted as the current user id with no validation; an attacker sets it to 1 and mints an admin (POST /wp-json/wp/v2/users roles=administrator). Header is server-set by WooPay only — a client never sends it (near-zero FP); keyed on header presence, all methods. Exempt genuine WooPay source nets via waf_security ALLOW_NETS.
   rule_cve_gravity_smtp = "block", -- CVE-2026-4020: Gravity SMTP (<=2.1.4) unauth sensitive-info exposure. REST route /gravitysmtp/v1/tests/mock-data has permission_callback=true and dumps the full System Report (PHP/DB/server versions, paths, plugins, API keys/tokens). Keyed on the plugin-unique route (both permalink forms) + UNAUTH gate — the only legit caller is the wp-admin settings screen, which carries the logged-in cookie.
   rule_cve_sppagebuilder_upload = "block", -- CVE-2026-48908: Joomla SP Page Builder (com_sppagebuilder) asset.upload* (uploadCustomIcon/uploadImage/uploadFont) — unauth arbitrary file upload->RCE ("ANTONKILL", actively exploited 2026-07). Runs before rules 401/414 for CVE attribution. Keyed on component+task + a php-exec payload (direct filename / php-in-zip / php content); reuses the hardened upload detectors. Near-zero FP (a legit icon/image/font upload never carries PHP). Body-budget caveat: a php entry past waf_body_max_len is ClamAV's backstop.
@@ -1239,23 +1239,19 @@ local function check_impl(ctx, st)
     if (mode ~= "disabled" or mode_ov ~= "disabled")
        and det.wp2shell_batch_request(m_lower, uri, args, body, headers, get_php_fields) then
       local nab = get_norm_ab()
+      local deferred, unread = ctx.body_deferred == true, ctx.body_unread == true
+      local core = mode_ov ~= "disabled" and det.wp2shell_core_route(m_lower, uri, args, body, headers, get_php_fields)
       local tag = det.detect_cve_wp2shell(nab)
-        or det.detect_cve_wp2shell_shape(m_lower, args, body, headers, cookie, nab,
-             ctx.body_deferred == true, ctx.body_unread == true,
-             mode_ov ~= "disabled" and det.wp2shell_core_route(m_lower, uri, args, body, headers, get_php_fields))
+        or det.detect_cve_wp2shell_shape(m_lower, args, body, headers, cookie, nab, deferred, unread, core)
+      local ov
       if tag == "OVERSIZE" or tag == "OVERSIZE:WP_LOGGED_IN" then
-        -- A cut body with a login cookie and a nonce is recorded, never refused.
-        local m = (tag == "OVERSIZE") and mode_ov or "logonly"
-        if mode_ov ~= "disabled" then
-          local ttl = (m == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-          local reason = "WAF_CVE:CVE_2026_63030:WP_CORE:BATCH_" .. tag
-          if m == "block" and not ctx.burnin_pass then
-            st.wp2shell_oversize = { reason = reason, ttl = ttl }
-          elseif record(reason, ttl, m, RULE_IDS.rule_cve_wp2shell_oversize) then
-            goto done
-          end
-        end
-      elseif tag and mode ~= "disabled" then
+        ov, tag = tag, nil
+      elseif tag and core and mode ~= "block" then
+        -- A marker 10011 does not block (disabled, logonly, challenge) must
+        -- not hide 10042's cut body: it stands alone.
+        ov = det.wp2shell_oversize(m_lower, args, body, headers, cookie, deferred, unread)
+      end
+      if tag and mode ~= "disabled" then
         -- Burn-in tags (PATH_CONFUSION, NESTED) are recorded, never refused.
         if det.WP2SHELL_BURNIN[tag] then mode = "logonly" end
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
@@ -1263,6 +1259,17 @@ local function check_impl(ctx, st)
           and "WAF_CVE:CVE_2026_60137:WP_CORE:BATCH_SQLI"
           or  ("WAF_CVE:CVE_2026_63030:WP_CORE:BATCH_" .. tag)
         if record(reason, ttl, mode, RULE_IDS.rule_cve_wp2shell) then goto done end
+      end
+      if ov then
+        -- A cut body with a login cookie and a nonce is recorded, never refused.
+        local m = (ov == "OVERSIZE") and mode_ov or "logonly"
+        local ttl = (m == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        local reason = "WAF_CVE:CVE_2026_63030:WP_CORE:BATCH_" .. ov
+        if m == "block" and not ctx.burnin_pass then
+          st.wp2shell_oversize = { reason = reason, ttl = ttl }
+        elseif record(reason, ttl, m, RULE_IDS.rule_cve_wp2shell_oversize) then
+          goto done
+        end
       end
     end
   end

@@ -5225,8 +5225,9 @@ end
 --                   widget save batches can be large, a visitor's never (the
 --                   edge cannot check the cookie: a forged one plus a nonce
 --                   and padding is the residual, and that one is recorded). A
---                   renamed login cookie or an Application Password client
---                   gets the 403, no ban.
+--                   renamed login cookie, an Application Password client or
+--                   another app's /…/batch/v1 gets the 403, no waf_security
+--                   ban (the 403 flood counter still counts it).
 --   DESYNC / SQLI   rule 10011's two markers in a FORM-encoded batch
 --                   (`requests[0][path]=///`: WordPress reads the requests
 --                   param from $_GET / $_POST too), read as PHP reads the fields.
@@ -5282,7 +5283,9 @@ end
 -- Is the route exactly WordPress core's batch route? The gate above takes any
 -- `batch/v1` (the exploit markers need nothing tighter); a size-only tag
 -- (OVERSIZE) needs the route itself, or it refuses a plugin's
--- `/wp-json/acme-batch/v1/import`, a `/batch/v12` or another app's API.
+-- `/wp-json/acme-batch/v1/import`, a `/batch/v12` or a path that goes on past
+-- it. Another app's own `/…/batch/v1` still matches (a custom prefix cannot
+-- be told from it).
 -- WordPress matches `^/batch/v1$` (case-insensitive) on rest_route with its
 -- trailing slashes stripped (untrailingslashit); the path form ends in
 -- `/batch/v1` (`/wp-json/batch/v1`, `/index.php/wp-json/batch/v1`, a
@@ -5327,14 +5330,14 @@ function W2S.json_paths(s, fn)
   end
 end
 
--- The tag for a batch request (wp2shell_batch_request is true) that
--- detect_cve_wp2shell(nab) did not flag. The exploit's markers first (a
--- form-encoded DESYNC / SQLI in what the edge holds), then OVERSIZE (only on
--- the core route, `core` = wp2shell_core_route), then the burn-in ones.
--- `deferred`: cfm.lua's first pass over a body it hands the WAF in a second
--- pass (body is "" here, not cut); `unread`: the edge never read it.
-function _M.detect_cve_wp2shell_shape(m_lower, args, body, headers, cookie, nab, deferred, unread, core)
-  body, headers, nab = body or "", headers or {}, nab or ""
+-- Rule 10042's tag for a batch request on the core route, or nil: OVERSIZE
+-- when the edge did not hold the body whole, OVERSIZE:WP_LOGGED_IN (logonly)
+-- for a login. `deferred`: cfm.lua's first pass over a body it hands the WAF
+-- in a second pass (body is "" here, not cut); `unread`: the edge never read
+-- it. cfm_waf.lua also asks it when a marker hit 10011 at a mode that does
+-- not block, so 10042 stands alone.
+function _M.wp2shell_oversize(m_lower, args, body, headers, cookie, deferred, unread)
+  body, headers = body or "", headers or {}
   -- A login is the logged-in cookie by NAME plus a REST nonce: WordPress
   -- drops cookie auth from a REST request without one (rest_cookie_check_
   -- errors) and refuses a bad one, and the block / widget editors always send
@@ -5363,6 +5366,20 @@ function _M.detect_cve_wp2shell_shape(m_lower, args, body, headers, cookie, nab,
     cut = unread or te ~= nil or (cl ~= nil and cl > #body) or #body >= AUTH_BODY_CUT
   end
 
+  if not cut then return nil end
+  return logged_in and "OVERSIZE:WP_LOGGED_IN" or "OVERSIZE"
+end
+
+-- The tag for a batch request (wp2shell_batch_request is true) that
+-- detect_cve_wp2shell(nab) did not flag. The exploit's markers first (a
+-- form-encoded DESYNC / SQLI in what the edge holds), then OVERSIZE (only on
+-- the core route, `core` = wp2shell_core_route), then the burn-in ones.
+-- `deferred`: cfm.lua's first pass over a body it hands the WAF in a second
+-- pass (body is "" here, not cut); `unread`: the edge never read it.
+function _M.detect_cve_wp2shell_shape(m_lower, args, body, headers, cookie, nab, deferred, unread, core)
+  body, headers, nab = body or "", headers or {}, nab or ""
+  local ov = core and _M.wp2shell_oversize(m_lower, args, body, headers, cookie, deferred, unread) or nil
+
   -- The requests param as form fields (query, urlencoded or multipart body),
   -- read through the PHP field reader's own walk.
   local block_tag, soft_tag
@@ -5384,7 +5401,7 @@ function _M.detect_cve_wp2shell_shape(m_lower, args, body, headers, cookie, nab,
     end
   end)
   if block_tag then return block_tag end
-  if cut and core then return logged_in and "OVERSIZE:WP_LOGGED_IN" or "OVERSIZE" end
+  if ov then return ov end
   if soft_tag then return soft_tag end
 
   -- JSON: the paths, then a second `"requests":[` (a nested batch, or a
