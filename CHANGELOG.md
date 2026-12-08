@@ -108,7 +108,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (a week's replay: ~7 people-like clients a day at 12 against ~23 at 8,
   ~540 farms and scanners kept); a live file that still says 8 only
   writes more lines. The TTL is how long a challenge (or the line's
-  dedupe) lasts, not a window.
+  dedupe) lasts, not a window. In log mode the check runs at most every
+  30 s, so a line can come up to 30 s after a client crosses the bar.
 - **WAF promotion policy: a CVE under active exploitation may ship at
   `block` (403) or `challenge` directly** when its detector is keyed on the
   exploit's own marker; a leg that matches a shape or a size ships with its

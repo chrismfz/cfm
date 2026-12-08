@@ -41,7 +41,26 @@ import (
 // rules, CHALLENGE_HOST_BYPASS): the read sizes the guards from them.
 const (
 	uniqUAWouldMax = 20000 // clients remembered for the per-TTL dedupe
+	// uniqUALogEvery: in log mode the section runs at most this often
+	// (operator, 2026-12-08: it never ran before, so every millisecond is
+	// new). The WINDOW is 2 minutes, so a client over the bar for this long
+	// is always seen; one whose churn sits inside a single gap between runs
+	// and leaves the window before the next can be missed (a log-only
+	// limit). Enforce runs every tick.
+	uniqUALogEvery = 30 * time.Second
 )
+
+// uniqUALogDue reports (and records) whether the log-mode section runs at
+// now: its first run, or uniqUALogEvery since the last.
+func (e *Engine) uniqUALogDue(now time.Time) bool {
+	e.emitMu.Lock()
+	defer e.emitMu.Unlock()
+	if !e.uniqUALastRun.IsZero() && now.Sub(e.uniqUALastRun) < uniqUALogEvery && !now.Before(e.uniqUALastRun) {
+		return false
+	}
+	e.uniqUALastRun = now
+	return true
+}
 
 // uniqUAWouldLog writes a line (a variable so tests can read it).
 var uniqUAWouldLog = func(line string) { logging.LogfCHALLENGES("%s", line) }

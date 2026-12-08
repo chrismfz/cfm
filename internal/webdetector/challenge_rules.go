@@ -1255,7 +1255,9 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
     // LOG-ONLY by default (CHALLENGE_UNIQUA_MODE = log, operator 2026-12-08):
     // a would_challenge line per client per TTL, nothing else
     // (uniqua_shadow.go). enforce is the original challenge path, unchanged.
-    if haveUniqUA {
+    // In log mode the section runs at most once per uniqUALogEvery
+    // (uniqUALogDue): the ticks in between take no lock and scan nothing.
+    if haveUniqUA && (e.uniqUAEnforce() || e.uniqUALogDue(now)) {
         logOnly := !e.uniqUAEnforce()
         // The count kept per address: the bar to enforce, the CAP to log
         // (the read wants the count past the bar).

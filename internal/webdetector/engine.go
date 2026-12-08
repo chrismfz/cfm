@@ -666,6 +666,9 @@ type Engine struct {
 	// in log mode), one per CHALLENGE_UNIQUA_TTL; under emitMu, at most
 	// uniqUAWouldMax clients.
 	uniqUAWould map[string]time.Time
+	// uniqUALastRun: the last run of the UA-churn section in log mode
+	// (uniqUALogDue); under emitMu.
+	uniqUALastRun time.Time
 
 	// Subnet challenge emit cooldown
 	subnetLastChalEmit map[string]time.Time

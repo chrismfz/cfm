@@ -345,9 +345,13 @@ func benchmarkEmitUniqUA(b *testing.B, min, spread int, mode string) {
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
+	// One tick per EVERY (2 s): log mode's 30 s cadence (uniqUALogEvery)
+	// amortises its runs over the ticks in between.
+	at := time.Now()
 	for i := 0; i < b.N; i++ {
 		out := make(chan core.Alert, 1024)
-		e.emitIPChallenges(time.Now(), out)
+		e.emitIPChallenges(at, out)
+		at = at.Add(2 * time.Second)
 	}
 }
 
@@ -358,6 +362,41 @@ func BenchmarkEmitUniqUAEnforce1(b *testing.B)  { benchmarkEmitUniqUA(b, 8, 1, "
 func BenchmarkEmitUniqUAEnforce12(b *testing.B) { benchmarkEmitUniqUA(b, 8, 12, "enforce") }
 func BenchmarkEmitUniqUAEnforce60(b *testing.B) { benchmarkEmitUniqUA(b, 8, 60, "enforce") }
 func BenchmarkEmitUniqUAOff12(b *testing.B)     { benchmarkEmitUniqUA(b, 0, 12, "log") }
+
+// Log mode runs the section at most once per uniqUALogEvery: a client that
+// crosses the bar between runs is written at the next run, not before;
+// enforce runs every tick.
+func TestUniqUA_LogCadence(t *testing.T) {
+	keys := func(as []core.Alert) map[string]bool {
+		m := map[string]bool{}
+		for _, a := range as {
+			m[a.Key] = true
+		}
+		return m
+	}
+	// Log: the second client waits for the next run.
+	e, lines := uniqUAEngine(t, "log")
+	now := time.Now()
+	churn(e, "203.0.113.5", 15, farmUA)
+	drainUniqUA(e, now)
+	churn(e, "203.0.113.6", 15, farmUA)
+	drainUniqUA(e, now.Add(10*time.Second))
+	mid := len(*lines)
+	drainUniqUA(e, now.Add(31*time.Second))
+	if mid != 1 || len(*lines) != 2 || !strings.Contains((*lines)[1], " ip=203.0.113.6 ") {
+		t.Fatalf("log: %d line(s) at +10 s (want 1: skipped), lines %v", mid, *lines)
+	}
+	// Enforce: every tick.
+	e, _ = uniqUAEngine(t, "enforce")
+	churn(e, "203.0.113.5", 15, farmUA)
+	if !keys(drainUniqUA(e, now))["203.0.113.5"] {
+		t.Fatal("enforce: first tick")
+	}
+	churn(e, "203.0.113.6", 15, farmUA)
+	if !keys(drainUniqUA(e, now.Add(10*time.Second)))["203.0.113.6"] {
+		t.Fatal("enforce: the second client not challenged at +10 s")
+	}
+}
 
 // The first pass counts DISTINCT UAs per address, exactly up to the bar.
 func TestUADistinctUpTo(t *testing.T) {

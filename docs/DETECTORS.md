@@ -802,13 +802,21 @@ nothing else (no challenge, store entry, history row, edge push, alert or ban):
   address's DISTINCT UAs over the window's buckets, exactly up to the bar
   (no map per address), sums them per client (an upper bound of the
   client's distinct UAs, so no client the full aggregation would flag is
-  skipped) and aggregates only the clients that reach the bar. The tick
-  still scans every bucket entry: 20 000 one-UA addresses over 50 hosts,
-  each seen in 1 / 12 / 60 of the window's 2-second buckets, cost about
-  12 / 54 / 190 ms and 5.2 MB a tick in log mode (7 / 43 / 170 ms in
-  enforce), against 4 / 150 / 570 ms and up to 19 MB before this count
-  (2026-12-08). The UA strings for the lines come from one hash index of
-  the due clients' hosts, built only when a line is due. The fleet's live files carry `CHALLENGE_UNIQUA_MIN = 8`
+  skipped) and aggregates only the clients that reach the bar. A run still
+  scans every bucket entry: 20 000 one-UA addresses over 50 hosts, each
+  seen in 1 / 12 / 60 of the window's 2-second buckets, cost about 12 /
+  54 / 190 ms and 5.2 MB a run. **In log mode the section runs at most
+  once per 30 s** (`uniqUALogEvery`; the ticks in between take no lock and
+  scan nothing), so on 2-second ticks that is about 0.7 / 2.6 / 12 ms and
+  0.4 MB a tick, amortised. Enforce runs every tick (8 / 42 / 160 ms).
+  Before the distinct count (2026-12-08) a run cost 4 / 150 / 570 ms and
+  up to 19 MB, every tick. The UA strings for the lines come from one hash
+  index of the due clients' hosts, built only when a line is due.
+- **Log-only limit of the 30 s cadence.** The window is 2 minutes, so a
+  client over the bar for 30 s or more is always seen. A client whose
+  churn sits inside one gap between two runs (at most 30 s), and that
+  leaves the window before the next run, can be missed. Enforce has no
+  such gap. The fleet's live files carry `CHALLENGE_UNIQUA_MIN = 8`
   (the old reference value); in log mode that only writes more lines. The
   reference is 12.
 - Its per-address UA map is its own: the would_target / `shift=` UA kind
