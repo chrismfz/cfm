@@ -128,10 +128,30 @@ bf.after_check(fx, nil, "evil\n[cfm_body_facts] kind=bodies", "/a b", "POST", "4
 check(not logs[4]:find("\n", 1, true) and logs[4]:find("host=evil\\x0A[cfm_body_facts]\\x20kind=bodies", 1, true)
       and logs[4]:find("uri=/a\\x20b", 1, true), "host and uri escaped")
 
--- ── log phase: candidates and nowaf ─────────────────────────────────────────
+-- ── log phase: candidates and nowaf_<why> ───────────────────────────────────
+-- the reason, from what the log phase can still see
+check(bf.nowaf_reason("panel", "1", "127.0.0.1:2083") == "nowaf_panel", "panel first (a crawler on a panel port)")
+check(bf.nowaf_reason("web", "1", "1.2.3.4:443") == "nowaf_bypass", "crawler bypass")
+check(bf.nowaf_reason("web", "2", "1.2.3.4:443") == "nowaf_bypass", "CDN bypass")
+check(bf.nowaf_reason(nil, "2", nil) == "nowaf_nolua", "a bypass-listed client on a location without cfm.lua is nolua")
+check(bf.nowaf_reason(nil, "", "1.2.3.4:443") == "nowaf_nolua", "neither handler ran")
+check(bf.nowaf_reason(nil, nil, nil) == "nowaf_nolua", "no marks at all: nolua")
+check(bf.nowaf_reason("web", "", nil) == "nowaf_answered", "the edge answered itself (no upstream)")
+check(bf.nowaf_reason("web", "0", "") == "nowaf_answered", "empty upstream_addr")
+check(bf.nowaf_reason("web", "", "1.2.3.4:443") == "nowaf_exempt", "cfm.lua ran, origin reached, no WAF")
+check(bf.nowaf_reason("web", "", nil, "https://127.0.0.1:443") == "nowaf_exempt",
+      "origin-bound, no upstream yet (an upload dropped mid-body: 400 / 499): not an edge answer")
+check(bf.nowaf_reason("web", "", nil, "") == "nowaf_answered", "no upstream, no pass: the edge's own answer")
+for _, o in ipairs({ "nowaf_bypass", "nowaf_panel", "nowaf_answered", "nowaf_exempt", "nowaf_nolua" }) do
+  local found = false
+  for _, x in ipairs(bf.OUTCOMES) do if x == o then found = true end end
+  check(found, o .. " is a summary outcome")
+end
+
 var.request_method = "POST"; var.http_content_length = "2000000"; var.http_content_type = "multipart/form-data"
-var.host = "panel.example"; var.uri = "/cpsess1/upload"; var.server_port = "2083"
-bf.on_log()                               -- never reached the WAF: nowaf
+var.host = "panel.example"; var.uri = "/cpsess1/upload"; var.server_port = "2083"; var.status = "200"
+ctx.cfm_bf_ran = "panel"
+bf.on_log()                               -- never reached the WAF: nowaf_panel
 ctx.cfm_bf_seen = true
 bf.on_log()                               -- reached it: candidate only
 ctx.cfm_bf_seen = nil
@@ -139,8 +159,72 @@ var.request_method = "GET"; var.http_content_length = nil
 bf.on_log()                               -- no body: nothing
 flushed()
 check(dict:get(k("cand")) == 2, "two candidates")
-check(dict:get(k("o", "nowaf", "le8m")) == 1, "one nowaf, in its size bucket")
-check(logs[#logs]:find("o=nowaf host=panel.example port=2083", 1, true), "nowaf sampled with its port")
+check(dict:get(k("o", "nowaf_panel", "le8m")) == 1, "one nowaf_panel, in its size bucket")
+check(logs[#logs]:find("o=nowaf_panel host=panel.example port=2083", 1, true), "nowaf sampled with its port")
+check(logs[#logs]:find(" st=200$"), "the sample carries the response status")
+
+-- a small body: sampled only where the location is the question (exempt, nolua)
+local before = #logs
+var.request_method = "POST"; var.http_content_length = "500"; var.host = "small.example"; var.uri = "/x"
+local scount_before = dict:get(k("scount"))
+ctx.cfm_bf_ran = "web"; var.cfm_bypass_ip = "1"; var.upstream_addr = "1.2.3.4:443"
+bf.on_log()                               -- bypass, 500 B: counted, not sampled
+check(#logs == before, "a small bypassed body is not sampled")
+var.cfm_bypass_ip = ""; var.upstream_addr = nil; var.status = "403"
+bf.on_log()                               -- answered by the edge: never sampled
+check(#logs == before, "an edge-answered body is not sampled")
+var.cfm_pass = "https://127.0.0.1:443"; var.status = "400"
+bf.on_log()                               -- origin-bound, dropped mid-upload: exempt, sampled
+check(#logs == before + 1 and logs[#logs]:find("o=nowaf_exempt host=small.example", 1, true)
+      and logs[#logs]:find(" st=400$"), "small exempt sampled, a dropped upload")
+var.cfm_pass = nil
+var.upstream_addr = "1.2.3.4:443"; var.status = "200"
+bf.on_log()                               -- exempt again on the same path: counted, not sampled again
+check(#logs == before + 1, "one small sample per outcome and path")
+ctx.cfm_bf_ran = nil
+bf.on_log()                               -- nolua, 500 B: sampled
+check(#logs == before + 2 and logs[#logs]:find("o=nowaf_nolua host=small.example", 1, true), "small nolua sampled")
+-- small samples: one per outcome and path (not host), so one location on
+-- many hosts (every challenge solve) takes one line, and after the first try
+-- this worker skips the shared dict for that path
+var.uri = "/__cfm_verify"
+local sh_ops = 0
+local real_get, real_add = dict.get, dict.add
+dict.get = function(...) sh_ops = sh_ops + 1; return real_get(...) end
+dict.add = function(...) sh_ops = sh_ops + 1; return real_add(...) end
+for i = 1, 5 do var.host = "v" .. i .. ".example"; bf.on_log() end
+local ops_first = sh_ops
+for i = 6, 50 do var.host = "v" .. i .. ".example"; bf.on_log() end
+dict.get, dict.add = real_get, real_add
+check(#logs == before + 3, "one small nolua sample for a path, whatever the host")
+check(ops_first > 0 and sh_ops == ops_first, "a path this worker already tried costs no shared-dict operation")
+-- and they have a cap of their own, never using the main one
+for i = 1, 30 do var.uri = "/p" .. i; bf.on_log() end
+check(#logs == before + 10, "small samples stop at their own cap of 10")
+-- once this worker has seen the small cap full, a new path costs nothing either
+sh_ops = 0
+dict.get = function(...) sh_ops = sh_ops + 1; return real_get(...) end
+dict.add = function(...) sh_ops = sh_ops + 1; return real_add(...) end
+for i = 31, 40 do var.uri = "/p" .. i; bf.on_log() end
+dict.get, dict.add = real_get, real_add
+check(sh_ops == 0, "past the small cap, no shared-dict operation per request")
+
+-- $cfm_pass is read only where cfm.lua ran (a `set` variable read in a server
+-- that never sets it logs "using uninitialized variable")
+local pass_reads = 0
+setmetatable(var, { __index = function(_, name) if name == "cfm_pass" then pass_reads = pass_reads + 1 end end })
+ctx.cfm_bf_ran = nil; bf.on_log()
+ctx.cfm_bf_ran = "panel"; bf.on_log()
+check(pass_reads == 0, "$cfm_pass is not read outside cfm.lua's servers")
+ctx.cfm_bf_ran = "web"; bf.on_log()
+check(pass_reads == 1, "and is read where cfm.lua ran")
+setmetatable(var, nil); ctx.cfm_bf_ran = nil
+check(dict:get(k("scount")) == scount_before, "the main sample cap is untouched by small samples")
+flushed()
+check(dict:get(k("o", "nowaf_bypass", "le32k")) == 1 and dict:get(k("o", "nowaf_answered", "le32k")) == 1
+      and dict:get(k("o", "nowaf_exempt", "le32k")) == 3 and dict:get(k("o", "nowaf_nolua", "le32k")) == 92,
+      "every small body counted under its reason")
+var.cfm_bypass_ip = nil; var.upstream_addr = nil; var.status = nil; ctx.cfm_bf_ran = nil
 
 -- ── the summary of a closed window ──────────────────────────────────────────
 local nlogs = #logs
@@ -151,14 +235,14 @@ now = now + bf.GRACE                      -- past the grace: the tick writes win
 bf.tick(false)
 check(#logs == nlogs + 2, "two summary lines")
 local bodies, timing = logs[nlogs + 1], logs[nlogs + 2]
-check(bodies:find("^%[cfm_body_facts%] kind=bodies v=1 window=600 start=" .. (w * W)), "bodies line header")
-check(bodies:find(" cand=2 ", 1, true), "cand")
-check(bodies:find(" nowaf=le8m:1", 1, true) and bodies:find(" cut=le8m:2", 1, true)
+check(bodies:find("^%[cfm_body_facts%] kind=bodies v=2 window=600 start=" .. (w * W)), "bodies line header")
+check(bodies:find(" cand=100 ", 1, true), "cand")
+check(bodies:find(" nowaf_panel=le32k:1,le8m:1", 1, true) and bodies:find(" nowaf_nolua=le32k:92", 1, true) and bodies:find(" cut=le8m:2", 1, true)
       and bodies:find(" full=le32k:1", 1, true) and bodies:find(" skip_big=le8m:1", 1, true)
       and bodies:find(" skip_nocl=nocl:1", 1, true) and bodies:find(" skip_ct=le256k:1", 1, true), "outcomes")
 check(bodies:find(" spool=2 burnin=1", 1, true), "spool and burn-in")
 check(not bodies:find("empty=", 1, true), "an outcome with no count is left out")
-check(timing:find("^%[cfm_body_facts%] kind=timing v=1 window=600 start=" .. (w * W) .. " clock=mono"), "timing header")
+check(timing:find("^%[cfm_body_facts%] kind=timing v=2 window=600 start=" .. (w * W) .. " clock=mono"), "timing header")
 check(timing:find(" cut=n:2,sum_us:2850,max_us:2000,lt1ms:1,lt5ms:1", 1, true), "cut timing")
 check(timing:find(" nb=n:3,sum_us:150,max_us:60,lt100us:3", 1, true), "nb timing")
 check(#bodies < 1900 and #timing < 1900, "each line fits nginx's 2 KB error-log line")
@@ -177,7 +261,7 @@ local nq = #logs
 bf.tick(false)
 local found = false
 for i = nq + 1, #logs do
-  if logs[i]:find("kind=timing v=1 window=600 start=" .. (wq * W), 1, true) then found = true end
+  if logs[i]:find("kind=timing v=2 window=600 start=" .. (wq * W), 1, true) then found = true end
 end
 check(found, "a window followed by an idle one is still written")
 

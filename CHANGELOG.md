@@ -42,6 +42,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   them.
   `CHALLENGE_CRAWLER_FILES = 0` turns it off.
 
+- **WAF body coverage measurement: why a body never reached the WAF.** The
+  `[cfm_body_facts]` summary (now `v=2`) splits the old `nowaf` count by
+  reason: `nowaf_bypass` (a crawler / CDN bypass), `nowaf_panel` (a panel
+  port, which reads no body by design), `nowaf_answered` (the edge answered
+  itself before the WAF: an edge ban, a deny, a UA rule; not a gap),
+  `nowaf_exempt` (cfm.lua let it through to the origin uninspected) and
+  `nowaf_nolua` (a location that runs neither cfm.lua nor cfm_panel.lua).
+  On the first day `nowaf` was 22 % of all bodies fleet-wide and 76 % on one
+  node, with no way to tell a gap from a deliberate exemption. Samples of
+  `nowaf_exempt` and `nowaf_nolua` now include bodies under 32 KB (their
+  own cap of 10 a window, one per path) and every sample line carries the
+  response status (`st=`). A node whose WAF is off, or did not load, now
+  counts its bodies as `wafoff`. Log only, as before.
+
 ## 2026.12.08
 
 ### Added
