@@ -610,6 +610,14 @@ func TestWouldTarget_Run(t *testing.T) {
 	if segNormals.snapshot("www.shop.gr").Runs != 0 {
 		t.Fatal("a crowd under its apex's arm fed the normal")
 	}
+	// A window whose bot-UA set hit its cap (the badge reads nothing then)
+	// does not feed the normal.
+	vc, _ := segShort(cs)
+	vc.botIPsCapped = true
+	e.targetRun("capped.gr", "none", nil, vc, &n, now)
+	if segNormals.snapshot("capped.gr").Runs != 0 {
+		t.Fatal("a window with a capped bot-UA set fed the normal")
+	}
 	// At most targetMaxRunLines a run.
 	lines, n = nil, 0
 	for i := 0; i < targetMaxRunLines+5; i++ {

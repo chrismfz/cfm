@@ -855,8 +855,9 @@ stays reserved for S2).
 - **The normal** (`segNormals`, in memory, operator decision 2026-12-07):
   - Fed from each `vhost_features` run where the vhost is `chal=none`, no
     ledger arm covers it (a `www.` host under its apex's arm reads
-    `chal=none`), the badge read no tell (or only `bots`) and the table has
-    5+ clients. A run weighs min(1, n/20): a small shop's thin quiet runs
+    `chal=none`), the badge read no tell (or only `bots`), the window's
+    bot-UA set did not hit its cap (the badge reads nothing then) and the
+    table has 5+ clients. A run weighs min(1, n/20): a small shop's thin quiet runs
     feed it too, slower. Per kind it keeps each key's share of the clients
     times that weight and the total known share, so what the readers do
     not see stays in one "other" bin (the long tail of /24s and UA

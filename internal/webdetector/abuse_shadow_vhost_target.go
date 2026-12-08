@@ -904,20 +904,23 @@ func targetQuiet(tells []string) bool {
 // targetRun is one vhost_features row's part. A quiet crowd (chal=none, no
 // ledger arm covering it, and no badge tell but possibly "bots") with
 // segNormalMinFeed+ clients feeds the normal, weighted by its size
-// (segFeedWeight); any other row keeps the normal alive (touch). That keeps
+// (segFeedWeight); any other row keeps the normal alive (touch). A window
+// whose bot-UA set hit its cap never feeds it (the badge reads no tell then,
+// and bot addresses past the cap count as browser clients). That keeps
 // most attacks out of the normal, not all: a persistent farm under every
 // bar, a crowd ramping before its arm, a www. host under its apex's
 // uniqpaths_short arm (no ledger arm), an arm the ledger lost, or a run
 // under anomalyMinClients browser clients (the badge reads no tell under
-// it, so a small vhost's thin farm runs count as quiet) can still feed it. Each fails safe: the farm then reads as normal, so no segment is
-// named and the line falls back to the whole vhost. An automatically armed
+// it, so a small vhost's thin farm runs count as quiet) can still feed it.
+// Each fails safe: the farm then reads as normal, so no segment is named
+// and the line falls back to the whole vhost. An automatically armed
 // row (chal=auto) writes a run line, at most targetMaxRunLines a run (*lines
 // counts them). The table is built only when it is read.
 func (e *Engine) targetRun(host, chal string, tells []string, v *vhostShort, lines *int, now time.Time) {
 	// A www. host reads chal=none while its apex's automatic arm challenges
 	// its requests (the bridge expands an apex arm): the ledger's arm for
 	// it (its own or its apex's) keeps that crowd out of the normal too.
-	observe := chal == "none" && targetQuiet(tells) && !vhostArms.hasArmFor(host)
+	observe := chal == "none" && targetQuiet(tells) && (v == nil || !v.botIPsCapped) && !vhostArms.hasArmFor(host)
 	runLine := chal == "auto" && e.cfg.ChallengeLog && *lines < targetMaxRunLines
 	if !observe && !runLine {
 		segNormals.touch(host, now)
