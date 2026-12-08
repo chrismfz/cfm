@@ -21,15 +21,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
-- **Shadow reading for a farm that now clicks once.** A ChallengeV2 solve
-  whose only input is a single pointer event with no movement (no touch, no
-  key) is now marked `would_ask_in=ptr1` on its `would_ask` line in
+- **Shadow reading for a farm that now fakes one pointer event.** A
+  ChallengeV2 solve whose only input is a single pointer-move event with no
+  actual movement (no touch, no key) is now marked `would_ask_in=ptr1` on its `would_ask` line in
   `cfm.challenges.log`. On 2026-12-08, 46 of the 54 bot-farm members that got
   through a refusing challenge did exactly this, to dodge the no-input tell.
   Nothing is asked yet: `CHALLENGE_V2_ASK_PTR1 = 1` makes the automatic
   confirm ask them (still only with a would_ask member on a suspect vhost),
   and its re-post then needs the button's click. It is never a score tell,
-  because about one in ten people's solves look the same.
+  because 11 % of people's solves (38 of 341) look the same.
 
 ### Changed
 - **An automatic vhost challenge no longer answers crawlers' site files with

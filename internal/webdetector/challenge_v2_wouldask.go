@@ -35,7 +35,8 @@ import (
 // vhost (ask_ctx auto or farm; dc alone never) and at least one member,
 // never the country. Armed 2026-12-03 with join added to the suspect-vhost
 // test (auto, farm or join; orph and dc never).
-// Never written on a solve with pointer or touch input, a waived good bot,
+// Never written on a solve with pointer or touch input (but see ptr1 below),
+// a waived good bot,
 // a confirmed solve (it already clicked) or a panel solve. The country plays
 // no part. Since 2026-12-03 (it decides the automatic confirm,
 // challenge_confirm_ask.go):
@@ -48,6 +49,13 @@ import (
 //     is how the c28caa00 farm got past the confirm step on 2026-11-28);
 //     since 2026-12-04 it is asked like one (C2, CHALLENGE_V2_ASK_KEY:
 //     challenge_confirm_ask.go).
+//   - since 2026-12-08 a PTR1 solve (exactly one trusted pointermove event,
+//     mv reported 0, no touch, no key: confirmPtr1) is read like a
+//     no-input one too and marked would_ask_in=ptr1 (46 of 54 farm passes
+//     under a refusing grain that day); asked only with
+//     CHALLENGE_V2_ASK_PTR1 (default off: shadow). The marker rides with
+//     ask_ctx / would_ask_weak as well, so a read never counts it as a
+//     no-input pass.
 //
 // Blind spot: where the confirm step already asks (an operator's `attack
 // on`, the automatic entry outside the audience), every no-input pass is a

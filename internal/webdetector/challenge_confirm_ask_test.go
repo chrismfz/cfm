@@ -522,7 +522,7 @@ func TestVerify_AskKeyOnlyNeedsTheClick(t *testing.T) {
 	}
 }
 
-// CHALLENGE_V2_ASK_PTR1: a one-click solve is asked only with the switch on
+// CHALLENGE_V2_ASK_PTR1: a ptr1 solve is asked only with the switch on
 // (shadow by default), still needs a member and a suspect vhost, and its
 // re-post passes only with the button's click.
 func TestConfirmAskRequired_Ptr1(t *testing.T) {
@@ -582,7 +582,7 @@ func TestVerify_AskPtr1NeedsTheClick(t *testing.T) {
 		t.Fatalf("click: status %d, want 303", resp.StatusCode)
 	}
 
-	// ASK_PTR1 off (the default): the one-click solve clears, as before.
+	// ASK_PTR1 off (the default): the ptr1 solve clears, as before.
 	ConfigureChallengeV2AskPtr1(false)
 	post = verifyPoster(t, base, "203.0.113.151", host, confirmUA, time.Now().UTC())
 	if resp := post(body, nil); resp.StatusCode != http.StatusSeeOther {

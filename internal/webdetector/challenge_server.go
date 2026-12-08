@@ -758,7 +758,7 @@ type ChallengeSolve struct {
 	// WouldAskKeyOnly: the would_ask reading of a key-only solve
 	// (would_ask_in=key), asked by the rule with CHALLENGE_V2_ASK_KEY on.
 	WouldAskKeyOnly bool
-	// WouldAskPtr1: the would_ask reading of a one-click, no-movement solve
+	// WouldAskPtr1: the would_ask reading of a one-pointermove, no-movement solve
 	// (would_ask_in=ptr1, confirmPtr1), asked only with CHALLENGE_V2_ASK_PTR1.
 	WouldAskPtr1 bool
 	// ReSolve is the re_solve shadow (challenge_v2_resolve.go): clearances

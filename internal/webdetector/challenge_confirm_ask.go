@@ -146,7 +146,7 @@ func ConfigureChallengeV2AskRules(key, resolve, clkSkip bool) {
 }
 
 // ConfigureChallengeV2AskPtr1 applies CHALLENGE_V2_ASK_PTR1 (every reload):
-// a one-click, no-movement solve (would_ask_in=ptr1) asked like a no-input
+// a one-pointermove, no-movement solve (would_ask_in=ptr1) asked like a no-input
 // one. Off by default: the line is written either way.
 func ConfigureChallengeV2AskPtr1(on bool) { askPtr1On.Store(on) }
 
