@@ -348,8 +348,11 @@ blinds them to farms entirely.
     clients, 8–16 % at 200, 5–9 % at 400, on the /24 and UA kinds), around
     the 10 % bar, so which of the two a people's crowd reads is chance
     (§10.8). The bar is kept as is for S0 (decided 2026-12-07).
-  - `why=no_normal`: fewer than 12 quiet runs since the daemon started (the
-    normal is in memory).
+  - `why=no_normal`: no kind's normal is ready yet. Either the daemon
+    started less than about an hour ago (the normal is in memory), or the
+    vhost's quiet traffic is too thin to learn yet (a quiet run of n < 20
+    clients weighs n/20, none under 5), or its steady state always trips a
+    badge tell (§10.8).
   - A token is `kind:key:share:lift`: split it on the first colon and the
     last two (an IPv6 /48 key has colons). A ua key is a hash: the line's
     `ua=` carries the UA string of the first ua token.
@@ -833,8 +836,11 @@ stays reserved for S2).
   arm).
 - **The table.** The vhost's short window, per client: the addresses with
   no bot UA grouped by `firewall.CountKey` (an IPv6 /64 is one client),
-  each with the attributes of its busiest address, sampled by hash of the
-  client key up to 400 (unbiased by request volume). Kinds, in print order:
+  each with the attributes of its busiest address, sampled by a hash of
+  the client key keyed per process (a seed drawn from `crypto/rand` at
+  start, so a farm cannot pick addresses that fill the sample) up to 400:
+  the lowest-hash clients, not the busiest (unbiased by request volume),
+  at an arm and on a run alike. Kinds, in print order:
   - `asn` (`AS<n>`) and `cc` (ISO code), from MaxMind (`LookupGeoFast`, no
     DNS; not measured without the databases);
   - `net` (/24, IPv6 /48);
@@ -849,25 +855,42 @@ stays reserved for S2).
   - Fed from each `vhost_features` run where the vhost is `chal=none`, no
     ledger arm covers it (a `www.` host under its apex's arm reads
     `chal=none`), the badge read no tell (or only `bots`) and the table has
-    20+ clients. Per
-    kind it keeps each key's share of the clients, decayed with a 24 h
-    half-life, and the total known share, so what the key cap drops stays
-    in one "other" bin (the long tail of /24s and UA strings).
-  - Any other run keeps it alive without feeding it: an armed or anomalous
-    crowd never becomes the normal.
-  - Caps: 48 keys per kind per host (keys under 0.1 % of the weight
-    dropped), 1 000 hosts (the least recently updated first), dropped after
-    72 h unseen. Read after 12 runs (an hour).
-  - It is the **shared per-vhost categorical histogram base**: P8 reads it
-    for the lift and the excess, and P6's HBOS (§8.3, the next change:
-    `hbos=` on `vhost_features`) is to read the same histograms through its
-    read API (`snapshot`: per kind the normal shares, the other bin, the
-    runs), with no store of its own. Separate from `vhost_baseline.go`.
+    5+ clients. A run weighs min(1, n/20): a small shop's thin quiet runs
+    feed it too, slower. Per kind it keeps each key's share of the clients
+    times that weight and the total known share, so what the readers do
+    not see stays in one "other" bin (the long tail of /24s and UA
+    strings).
+  - Decay: a 24 h half-life. A day's cycle of the site's audience is in the
+    normal, a change in it (a new ISP, a new browser release) is learned
+    within a day or two (a key at 30 % of every run reads q 0.20 after a
+    day, 0.28 after three), and one burst run weighs about 1/400 of a
+    mature normal.
+  - Keys: per kind a working set of 192 with Space-Saving replacement: when
+    it is full a new key replaces the smallest (never a heavier key of the
+    same run) and takes over its sum, so a key that grows heavy later
+    always gets in, overestimated by at most about 0.5 %. Readers see the
+    48 largest; keys under 0.1 % of the weight are dropped, never one seen
+    in the latest run. Memory is bounded: 1 000 hosts (the least recently
+    updated first) × 4 kinds × 192 keys at the worst, dropped after 72 h
+    unseen.
+  - Readiness is **per kind**: a kind is read once its effective weight
+    reaches 12 (12 full runs, about an hour); a kind measured later
+    (`CHALLENGE_UNIQUA_MIN` turned on, the geo databases installed) waits
+    for its own weight, and its keys read lift `-` meanwhile.
+  - Any other run keeps it alive without feeding it. That keeps most
+    attacks out of the normal, not all (§10.8); each way in fails safe.
+  - It is the **categorical part P6 can read**: cc / asn / net / ua
+    shift-style features (§8.1's `cc_shift`, `asn_shift`), through its read
+    API (`snapshot`: per kind the 48 normal shares, the other bin, the
+    effective weight and runs). P6's numeric features (`oneshot`,
+    `noasset`, `ref_int`, …) need their own bins, which this store does not
+    hold. Separate from `vhost_baseline.go`.
 - **The selection** (`pickTargets`, pure: no datacenter list, no country by
   name, pinned in its tests and by a check of its source):
   1. under 20 clients: `why=few_clients`;
-  2. under 12 runs of normal: `why=no_normal` (lifts `-`, `top=` still
-     printed);
+  2. no measured kind's normal ready (effective weight 12): `why=no_normal`
+     (lifts `-`, `top=` still printed); an unready kind is left out of
+     every step below, its keys reading lift `-`;
   3. per kind, the excess Σ max(0, p − q) over the normal's keys, plus the
      other bin's (the keys the normal does not hold, against its tail); the
      crowd's excess is the largest kind's;
@@ -885,7 +908,8 @@ stays reserved for S2).
      country of any one-country farm). When the narrow picks fill the cap
      without reaching 80 %, no country is added and the line reads
      `no_set`;
-  7. reached: `segs`, `fallback=-`; else `why=no_set` with the best cover.
+  7. reached: `segs`, `fallback=-`; else `why=no_set` with the best cover
+     (`-` with no candidate).
 
   Every `why` but `-` reads `fallback=vhost`. `no_shift` and `no_set` both
   mean "no segment" (the §10.4 read counts them together: §10.8).
@@ -904,6 +928,9 @@ stays reserved for S2).
   - A `ua` key is the 16-hex FNV-1a-64 of the lowercased UA. `ua=` is the
     first ua token's UA string (`segs` first, else `top`), query-escaped,
     at most 256 bytes.
+  - `normal=` is the runs that fed the normal (`-` with none); readiness is
+    the effective weight per kind, not this count, so a thin vhost can
+    read `normal=30 why=no_normal`.
   - `top=` is each measured kind's largest key (at most 4).
     `clients=<sampled>/<all>`, with `+` when a bucket's bot-UA set hit its
     cap.
@@ -990,8 +1017,21 @@ are the edge's.
 - **Segments can be dodged** once a farm sees them, by moving to the next
   ASN. The next run follows, but each move buys the farm one window.
 - **S0's own limits (as built):**
-  - The normal is in memory: after a daemon restart a vhost needs 12 quiet
-    runs (an hour) before its lift is read; until then `why=no_normal`.
+  - **`why=no_normal` has three causes.** The normal is in memory: after a
+    daemon restart a vhost needs about an hour of quiet runs. A vhost whose
+    quiet traffic is thin needs longer (a run of n < 20 clients weighs
+    n/20, none under 5: 8 clients a run take about 3 hours), and one with
+    fewer than 5 browser clients in its quiet windows never gets one. A
+    vhost whose steady state always trips a badge tell (or that is always
+    armed) is never fed, so it reads `no_normal` for good.
+  - **An attack can become the normal.** Only quiet runs feed it, which
+    keeps most attacks out, not all: a persistent farm under every bar (no
+    tell, no arm), a crowd that ramps up before its arm, a `www.` host
+    under its apex's `uniqpaths_short` arm (the ledger does not book that
+    arm, so `chal=none` and no ledger arm), and an arm the ledger lost (a
+    restart, an Engine rebuild). Each fails safe: the farm then reads as
+    the vhost's normal, no segment is named for it, and the line falls back
+    to the whole vhost (as today).
   - The `ua` kind needs `CHALLENGE_UNIQUA_MIN` > 0 (all 8 fleet nodes have
     8); without it the kind is not measured.
   - No TLS / JA4 kind: the ingest does not carry the handshake.

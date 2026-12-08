@@ -1559,7 +1559,9 @@ everyone.
       automatic last (`docs/vhost-auto-arm.md` §10). **Shadow
       `would_target` built 2026-12-07 (S0)**: at each automatic arm and on
       each run while armed, against an in-memory per-vhost categorical
-      normal that P6's HBOS is to share (§10.3); the two-week read (§10.4)
+      normal (24 h half-life) that P6 can read for its categorical (cc /
+      asn shift) features, its numeric ones needing their own bins
+      (§10.3); the two-week read (§10.4)
       decides S1. Not
       raising `UNIQIP_ON`: it cannot separate people from farms. The
       audience floor (S1 / S2) is retired.

@@ -48,9 +48,12 @@ _Nothing yet._
   set does. The narrow segments (ASN, network, UA) are tried first; a
   country is named only when they cannot cover the shift on their own.
   `no_shift` and `no_set` both mean "no segment": at 100–400 clients
-  sampling noise alone reads 5–20 % shift, around the 10 % bar. The vhost's normal is learned in memory from its quiet,
-  unarmed 5-minute runs (an armed or anomalous crowd never feeds it), so
-  after a restart each vhost reads `why=no_normal` for about an hour. The
+  sampling noise alone reads 5–20 % shift, around the 10 % bar. The
+  vhost's normal is learned in memory from its quiet, unarmed 5-minute
+  runs (5+ browser clients; a thin run counts for less), per segment kind.
+  `why=no_normal` means it is not ready yet: for about an hour after a
+  restart, longer on a vhost whose quiet traffic is too thin to learn
+  yet, and for good on one that is never quiet. The
   arm's `arm_outcome` history row keeps the at-arm reading as
   `shadow.would_target` (withheld from cPanel users, like the rest of
   `shadow`). It needs `ABUSE_SHADOW` and `CHALLENGE_LOG`; the UA segments

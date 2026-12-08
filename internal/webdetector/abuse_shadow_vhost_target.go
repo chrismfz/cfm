@@ -1,12 +1,17 @@
 package webdetector
 
 import (
+	crand "crypto/rand"
+	"encoding/binary"
+	"fmt"
+	"hash/fnv"
 	"math"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"cfm/internal/logging"
@@ -55,8 +60,7 @@ import (
 // run lines per vhost_features run.
 const (
 	targetMinClients  = 20   // browser clients the table needs (few_clients)
-	targetMaxClients  = 400  // clients per table, sampled by hash64(CountKey)
-	targetMinRuns     = 12   // observed runs before the normal is read (no_normal)
+	targetMaxClients  = 400  // clients per table, sampled by segSampleHash(CountKey)
 	targetMinExcess   = 0.10 // the crowd's excess over its normal (no_shift)
 	targetMinShare    = 0.25 // a candidate segment's share of the clients
 	targetMinLift     = 3.0  // ...and its lift over the normal
@@ -85,10 +89,11 @@ var segKindNames = [segKinds]string{"asn", "net", "ua", "cc"}
 type segLookup func(ip string) (asn uint, cc string)
 
 // segTable is one vhost's browser clients (firewall.CountKey of the
-// addresses with no bot UA: an IPv6 /64 is one client), sampled by
-// hash64(key) order up to targetMaxClients (unbiased by request volume),
-// each with the attributes of its busiest address. An unknown attribute is
-// never a key.
+// addresses with no bot UA: an IPv6 /64 is one client), sampled in
+// segSampleHash(key) order up to targetMaxClients (unbiased by request
+// volume, and keyed per process so a farm cannot choose addresses that fill
+// the sample), each with the attributes of its busiest address. An unknown
+// attribute is never a key.
 type segTable struct {
 	n, all   int  // sampled clients, all browser clients
 	capped   bool // a bucket's bot-UA set hit its cap
@@ -98,12 +103,33 @@ type segTable struct {
 }
 
 // segUAKey renders a UA hash as 16 hex digits.
-func segUAKey(h uint64) string {
-	s := strconv.FormatUint(h, 16)
-	if len(s) < 16 {
-		s = strings.Repeat("0", 16-len(s)) + s
+func segUAKey(h uint64) string { return fmt.Sprintf("%016x", h) }
+
+// segSampleSeed keys the table's sample order: drawn once per process from
+// crypto/rand, so the order (which clients fill the 400) cannot be chosen
+// from outside. setSegSampleSeedForTest fixes it.
+var segSampleSeed atomic.Uint64
+
+func init() {
+	var b [8]byte
+	if _, err := crand.Read(b[:]); err != nil {
+		binary.LittleEndian.PutUint64(b[:], uint64(time.Now().UnixNano()))
 	}
-	return s
+	segSampleSeed.Store(binary.LittleEndian.Uint64(b[:]))
+}
+
+// setSegSampleSeedForTest fixes the sample order's key and returns the
+// previous one.
+func setSegSampleSeedForTest(seed uint64) uint64 { return segSampleSeed.Swap(seed) }
+
+// segSampleHash is FNV-1a-64 over the process seed and the client key.
+func segSampleHash(k string) uint64 {
+	var b [8]byte
+	binary.LittleEndian.PutUint64(b[:], segSampleSeed.Load())
+	h := fnv.New64a()
+	_, _ = h.Write(b[:])
+	_, _ = h.Write([]byte(k))
+	return h.Sum64()
 }
 
 // segTableFrom builds the table from a short window. lookup nil (no
@@ -141,7 +167,7 @@ func segTableFrom(v *vhostShort, lookup segLookup) *segTable {
 	}
 	order := make([]hk, 0, len(busiest))
 	for k := range busiest {
-		order = append(order, hk{hash64(k), k})
+		order = append(order, hk{segSampleHash(k), k})
 	}
 	sort.Slice(order, func(i, j int) bool {
 		if order[i].h != order[j].h {
@@ -179,8 +205,10 @@ func segTableFrom(v *vhostShort, lookup segLookup) *segTable {
 	return t
 }
 
-// segLookupFor is the Engine's lookup over v's memoised geo reads (the
-// render already read the busiest addresses), nil without an enricher.
+// segLookupFor is the Engine's lookup over v's memoised geo reads, nil
+// without an enricher. The render memoises at most vhostProfileASNLookups
+// (200) busiest addresses per crowd; the table may look up to
+// targetMaxClients (400) more, its sample being by hash, not by volume.
 func (e *Engine) segLookupFor(v *vhostShort) segLookup {
 	if e.enr == nil || v == nil {
 		return nil
@@ -195,33 +223,67 @@ func (e *Engine) segLookupFor(v *vhostShort) segLookup {
 
 // segNormals is the per-vhost categorical normal: per kind, the decayed
 // share of the clients each key held over the runs the vhost was quiet
-// (unarmed, no anomaly tell). It is the SHARED per-vhost categorical
-// histogram base: P8 (would_target) reads it now for the lift of a segment
-// and the crowd's excess; P6's HBOS (docs/vhost-auto-arm.md §8.3, the next
-// change: hbos= on vhost_features) is to read the same histograms through
-// snapshot, with no store of its own. In memory only (operator decision
-// 2026-12-07): after a restart a vhost needs targetMinRuns quiet runs (an
-// hour at the 5-minute run) before its lift is read. Separate from
-// vhost_baseline.go, and never fed from an armed or anomalous crowd, so an
-// attack never becomes the normal.
+// (chal=none, no ledger arm covering it, and no badge tell but possibly
+// "bots"). P8 (would_target) reads it for the lift of a segment and the
+// crowd's excess. It is the CATEGORICAL part P6 can read (cc / asn / net /
+// ua shift-style features, docs/vhost-auto-arm.md §8.3) through snapshot,
+// with no store of its own; P6's numeric features (oneshot, noasset, ...)
+// need their own bins, which this store does not hold.
+//
+// Decay: a 24 h half-life (segNormalHalfLife), chosen so a day's cycle of a
+// site's audience is in the normal and a change in it (a new ISP, a new
+// browser release) is learned within a day or two, while one burst weighs
+// about 1/400 of a mature normal (one 5-minute run against ~416 of decayed
+// weight).
+//
+// Keys: per kind a working set of segNormalWorkKeys keys with Space-Saving
+// replacement: when it is full, a new key replaces the current minimum
+// (never a heavier key of the same run) and takes over its sum plus its own
+// share, so a key that grows heavy later always gets in. Its sum is then
+// overestimated by the minimum it took over, about 1/segNormalWorkKeys of
+// the weight at most (a q of ~0.5 %, under the 1 % lift floor).
+// Readers (snapshot, so pickTargets and P6) see only the segNormalMaxKeys
+// largest; the rest is the "other" bin. The epsilon drops a key under
+// segNormalEpsilon of the weight, never one seen in the latest run. Memory:
+// at most segNormalMaxHosts hosts x segKinds kinds x segNormalWorkKeys keys
+// (1000 x 4 x 192, ~770k entries at the worst, a few tens of MB), in
+// practice a fraction (most vhosts have a few keys per kind).
+//
+// Readiness is per kind, on the effective weight: a run weighs
+// min(1, n/targetMinClients), so a small vhost's thin quiet runs (5+
+// clients) feed it too, slower; a kind is read once its weight reaches
+// segNormalReadyWeight (12 full runs: an hour at the 5-minute run).
+//
+// In memory only (operator decision 2026-12-07). Separate from
+// vhost_baseline.go. Not fed from a chal=auto / manual / attack crowd or an
+// anomalous one, which keeps most attacks out; it can still learn a
+// persistent farm under every bar, a crowd ramping before its arm, a www.
+// host under its apex's uniqpaths_short arm (not booked by the ledger) or
+// an arm the ledger lost. Each fails safe: the farm reads as normal, so no
+// segment is named and the line reads fallback=vhost (the whole vhost, as
+// today).
 const (
-	segNormalHalfLife = 24 * time.Hour
-	segNormalMaxKeys  = 48   // per kind per host: the largest kept
-	segNormalEpsilon  = 1e-3 // a key under this share of the weight is dropped
-	segNormalMaxHosts = 1000 // the least recently updated host goes first
-	segNormalStale    = 72 * time.Hour
+	segNormalHalfLife    = 24 * time.Hour
+	segNormalMaxKeys     = 48                   // per kind per host: the keys readers see
+	segNormalWorkKeys    = 4 * segNormalMaxKeys // per kind per host: the working set
+	segNormalEpsilon     = 1e-3                 // a key under this share of the weight is dropped
+	segNormalMaxHosts    = 1000                 // the least recently updated host goes first
+	segNormalStale       = 72 * time.Hour
+	segNormalMinFeed     = 5  // browser clients a quiet run needs to feed the normal
+	segNormalReadyWeight = 12 // effective weight (full runs) before a kind is read
 )
 
 type segNormal struct {
 	sum [segKinds]map[string]float64
 	// known: the decayed sum of each run's known share (every key's share
-	// together), so the tail the key cap and the epsilon dropped stays in
-	// the histogram as one "other" bin (segNormalSnap.Other).
-	known   [segKinds]float64
-	weight  [segKinds]float64 // decayed count of the runs that measured the kind
-	runs    int               // observed runs
-	lastObs time.Time         // the last observe (the decay's clock)
-	last    time.Time         // the last observe or touch (stale prune, LRU)
+	// together), so the tail outside the readers' keys stays in the
+	// histogram as one "other" bin (segNormalSnap.Other).
+	known    [segKinds]float64
+	weight   [segKinds]float64 // decayed effective weight of the runs that measured the kind
+	kindRuns [segKinds]int     // runs that measured the kind
+	runs     int               // observed runs
+	lastObs  time.Time         // the last observe (the decay's clock)
+	last     time.Time         // the last observe or touch (stale prune, LRU)
 }
 
 type segNormalStore struct {
@@ -243,30 +305,56 @@ func (s *segNormalStore) reset() {
 
 func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 
-// observe feeds one quiet run's table into the host's normal. It refuses an
-// empty table and any non-finite share or decay (false: nothing fed). The
-// non-finite guard is defensive: shares are counts over n > 0 and the decay
-// is a power of 0.5, so no real input reaches it today; it keeps a future
-// change from writing NaN into a histogram P6's HBOS also reads.
+// segFeedWeight is a quiet run's weight in the normal: a full run from
+// targetMinClients clients, less below it, none under segNormalMinFeed.
+func segFeedWeight(n int) float64 {
+	if n < segNormalMinFeed {
+		return 0
+	}
+	return math.Min(1, float64(n)/float64(targetMinClients))
+}
+
+// observe feeds one quiet run's table into the host's normal, weighted by
+// segFeedWeight. It refuses a table under segNormalMinFeed clients and any
+// non-finite share or decay (false: nothing fed). The non-finite guard is
+// defensive: shares are counts over n > 0 and the decay is a power of 0.5,
+// so no real input reaches it today; it keeps a future change from writing
+// NaN into a histogram P6 can read.
 func (s *segNormalStore) observe(host string, t *segTable, now time.Time) bool {
-	if host == "" || t == nil || t.n <= 0 {
+	if host == "" || t == nil {
 		return false
 	}
-	var add [segKinds]map[string]float64
+	w := segFeedWeight(t.n)
+	if w <= 0 {
+		return false
+	}
+	type kp struct {
+		k string
+		p float64
+	}
+	var add [segKinds][]kp
 	var known [segKinds]float64
 	for k := 0; k < segKinds; k++ {
 		if !t.measured[k] {
 			continue
 		}
-		add[k] = make(map[string]float64, len(t.members[k]))
+		add[k] = make([]kp, 0, len(t.members[k]))
 		for key, m := range t.members[k] {
 			p := float64(len(m)) / float64(t.n)
 			if !finite(p) || p < 0 {
 				return false
 			}
-			add[k][key] = p
-			known[k] += p
+			add[k] = append(add[k], kp{key, p * w})
+			known[k] += p * w
 		}
+		// The heaviest first: a run's light keys never push its heavy
+		// ones out of a full working set.
+		sort.Slice(add[k], func(i, j int) bool {
+			if add[k][i].p != add[k][j].p {
+				return add[k][i].p > add[k][j].p
+			}
+			return add[k][i].k < add[k][j].k
+		})
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -299,47 +387,57 @@ func (s *segNormalStore) observe(host string, t *segTable, now time.Time) bool {
 		if nm.sum[k] == nil {
 			nm.sum[k] = make(map[string]float64, len(add[k]))
 		}
-		for key, p := range add[k] {
-			nm.sum[k][key] += p
+		// done: this run's keys already added (the heavier ones), which
+		// a lighter key of the same run never pushes out.
+		done := make(map[string]struct{}, len(add[k]))
+		for _, x := range add[k] {
+			nm.addKey(k, x.k, x.p, done)
+			done[x.k] = struct{}{}
 		}
 		nm.known[k] += known[k]
-		nm.weight[k]++
-		nm.pruneKind(k)
+		nm.weight[k] += w
+		nm.kindRuns[k]++
+		nm.pruneKind(k, done)
 	}
 	nm.runs++
 	nm.lastObs, nm.last = now, now
 	return true
 }
 
-// pruneKind drops the keys under segNormalEpsilon of the kind's weight and
-// keeps the segNormalMaxKeys largest.
-func (nm *segNormal) pruneKind(k int) {
+// addKey adds p to key's sum. A new key in a full working set replaces the
+// smallest key and takes over its sum (Space-Saving), never a key this run
+// already added (done: heavier, as a run's keys come heaviest first); with
+// none left it goes to the other bin.
+func (nm *segNormal) addKey(k int, key string, p float64, done map[string]struct{}) {
 	m := nm.sum[k]
-	floor := segNormalEpsilon * nm.weight[k]
-	for key, x := range m {
-		if x < floor {
-			delete(m, key)
-		}
-	}
-	if len(m) <= segNormalMaxKeys {
+	if _, ok := m[key]; ok || len(m) < segNormalWorkKeys {
+		m[key] += p
 		return
 	}
-	type kv struct {
-		k string
-		x float64
-	}
-	all := make([]kv, 0, len(m))
-	for key, x := range m {
-		all = append(all, kv{key, x})
-	}
-	sort.Slice(all, func(i, j int) bool {
-		if all[i].x != all[j].x {
-			return all[i].x > all[j].x
+	minK, minX := "", math.Inf(1)
+	for k2, x := range m {
+		if _, now := done[k2]; now {
+			continue
 		}
-		return all[i].k < all[j].k
-	})
-	for _, x := range all[segNormalMaxKeys:] {
-		delete(m, x.k)
+		if x < minX || (x == minX && k2 < minK) {
+			minK, minX = k2, x
+		}
+	}
+	if minK == "" {
+		return
+	}
+	delete(m, minK)
+	m[key] = minX + p
+}
+
+// pruneKind drops the keys under segNormalEpsilon of the kind's weight,
+// never one seen in the latest run.
+func (nm *segNormal) pruneKind(k int, seen map[string]struct{}) {
+	floor := segNormalEpsilon * nm.weight[k]
+	for key, x := range nm.sum[k] {
+		if _, now := seen[key]; !now && x < floor {
+			delete(nm.sum[k], key)
+		}
 	}
 }
 
@@ -378,18 +476,26 @@ func (s *segNormalStore) prune(now time.Time) {
 	s.mu.Unlock()
 }
 
-// segNormalSnap is one host's normal as a reader takes it: per kind the
-// normal share of the clients for each kept key (nil: the kind was never
-// measured), the "other" bin (the known share outside those keys: the long
-// tail of /24s and UA strings the cap keeps out), and the observed runs.
+// segNormalSnap is one host's normal as a reader takes it, per kind: the
+// normal share of the clients for each of the segNormalMaxKeys largest keys
+// (nil: the kind was never measured), the "other" bin (the known share
+// outside those keys: the long tail of /24s and UA strings), the effective
+// weight and the runs that measured it; and the observed runs.
 type segNormalSnap struct {
-	Q     [segKinds]map[string]float64
-	Other [segKinds]float64
-	Runs  int
+	Q        [segKinds]map[string]float64
+	Other    [segKinds]float64
+	W        [segKinds]float64
+	KindRuns [segKinds]int
+	Runs     int
 }
 
-// snapshot is the store's read API (P8 now, P6's HBOS next): a copy, safe to
-// read without the lock.
+// ready: the kind's normal has the weight to be read.
+func (sn segNormalSnap) ready(k int) bool {
+	return sn.Q[k] != nil && sn.W[k] >= segNormalReadyWeight
+}
+
+// snapshot is the store's read API (P8 now, P6's categorical features
+// next): a copy, safe to read without the lock.
 func (s *segNormalStore) snapshot(host string) segNormalSnap {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -401,14 +507,32 @@ func (s *segNormalStore) snapshot(host string) segNormalSnap {
 	out.Runs = nm.runs
 	for k := 0; k < segKinds; k++ {
 		w := nm.weight[k]
+		out.W[k], out.KindRuns[k] = w, nm.kindRuns[k]
 		if w <= 0 || nm.sum[k] == nil {
 			continue
 		}
-		q := make(map[string]float64, len(nm.sum[k]))
-		tot := 0.0
+		type kv struct {
+			k string
+			x float64
+		}
+		all := make([]kv, 0, len(nm.sum[k]))
 		for key, x := range nm.sum[k] {
-			q[key] = x / w
-			tot += x / w
+			all = append(all, kv{key, x})
+		}
+		sort.Slice(all, func(i, j int) bool {
+			if all[i].x != all[j].x {
+				return all[i].x > all[j].x
+			}
+			return all[i].k < all[j].k
+		})
+		if len(all) > segNormalMaxKeys {
+			all = all[:segNormalMaxKeys]
+		}
+		q := make(map[string]float64, len(all))
+		tot := 0.0
+		for _, x := range all {
+			q[x.k] = x.x / w
+			tot += x.x / w
 		}
 		out.Q[k] = q
 		if o := nm.known[k]/w - tot; o > 0 {
@@ -454,8 +578,9 @@ type targetPick struct {
 // datacenter list, no country by name). The steps (docs/vhost-auto-arm.md
 // §10.3):
 //  1. under targetMinClients clients: few_clients;
-//  2. under targetMinRuns observed runs: no_normal (lifts "-", top still
-//     printed);
+//  2. no measured kind whose normal is ready (segNormalReadyWeight of
+//     effective weight): no_normal (lifts "-", top still printed); an
+//     unready kind is left out of every step below (lift "-");
 //  3. per kind, the excess of the shares p over the normal q: the sum of
 //     max(0, p - q) over the normal's keys, plus the "other" bin's (the keys
 //     the normal does not hold, against its tail); the crowd's excess E is
@@ -482,11 +607,18 @@ func pickTargets(t *segTable, norm segNormalSnap) targetPick {
 		return p
 	}
 	p.n, p.all, p.capped = t.n, t.all, t.capped
-	ready := norm.Runs >= targetMinRuns
+	// Readiness is per kind (a kind measured later, or a thin vhost, has
+	// its own weight): an unready kind's keys read lift "-" and are never
+	// candidates; the ready kinds are still read.
+	ready := func(k int) bool { return t.measured[k] && norm.ready(k) }
+	anyReady := false
+	for k := 0; k < segKinds; k++ {
+		anyReady = anyReady || ready(k)
+	}
 	n := float64(t.n)
 	tok := func(kind int, key string, count int) segTok {
 		lift := -1
-		if ready && norm.Q[kind] != nil {
+		if ready(kind) {
 			share := float64(count) / n
 			lift = int(math.Round(share / math.Max(norm.Q[kind][key], targetLiftFloor)))
 		}
@@ -511,14 +643,14 @@ func pickTargets(t *segTable, norm segNormalSnap) targetPick {
 		p.why = "few_clients"
 		return p
 	}
-	if !ready {
+	if !anyReady {
 		p.why = "no_normal"
 		return p
 	}
 	// The crowd's excess over its normal.
 	e := 0.0
 	for k := 0; k < segKinds; k++ {
-		if !t.measured[k] || norm.Q[k] == nil {
+		if !ready(k) {
 			continue
 		}
 		ex, other := 0.0, 0.0
@@ -548,7 +680,7 @@ func pickTargets(t *segTable, norm segNormalSnap) targetPick {
 	}
 	var cands []cand
 	for k := 0; k < segKinds; k++ {
-		if !t.measured[k] || norm.Q[k] == nil {
+		if !ready(k) {
 			continue
 		}
 		for key, m := range t.members[k] {
@@ -725,7 +857,7 @@ func (e *Engine) logWouldTargetTable(host, at, trigger string, armMin int, v *vh
 	if !armHostOK(host) {
 		return ""
 	}
-	if trigger == "" || !armHostOK(trigger) {
+	if !targetTriggerOK(trigger) {
 		trigger = "-"
 	}
 	am := "-"
@@ -739,8 +871,19 @@ func (e *Engine) logWouldTargetTable(host, at, trigger string, armMin int, v *vh
 	return f
 }
 
+// targetTriggerOK: the triggers the line names (the automatic arms').
+func targetTriggerOK(trigger string) bool {
+	switch trigger {
+	case "uniqip_max", "uniqip_on", "score_on", "uniqpaths_short":
+		return true
+	}
+	return false
+}
+
 // logWouldTargetUniqPaths is the at=arm line of a uniqpaths_short arm (no
-// ledger state: that path is not booked).
+// ledger state: that path is not booked). Its table is the vhost's short
+// window like any other: the targetMaxClients lowest-hash clients
+// (segSampleHash), not the busiest ones.
 func (e *Engine) logWouldTargetUniqPaths(host string) {
 	if !e.wouldTargetOn() || !armHostOK(host) {
 		return
@@ -754,11 +897,16 @@ func targetQuiet(tells []string) bool {
 	return len(tells) == 0 || (len(tells) == 1 && tells[0] == tellBots)
 }
 
-// targetRun is one vhost_features row's part: a quiet unarmed crowd
-// (chal=none, no tell, no ledger arm covering it) with targetMinClients
-// clients feeds the normal, any
-// other row keeps it alive (touch), and an automatically armed one
-// (chal=auto) writes a run line, at most targetMaxRunLines a run (*lines
+// targetRun is one vhost_features row's part. A quiet crowd (chal=none, no
+// ledger arm covering it, and no badge tell but possibly "bots") with
+// segNormalMinFeed+ clients feeds the normal, weighted by its size
+// (segFeedWeight); any other row keeps the normal alive (touch). That keeps
+// most attacks out of the normal, not all: a persistent farm under every
+// bar, a crowd ramping before its arm, a www. host under its apex's
+// uniqpaths_short arm (no ledger arm) or an arm the ledger lost can still
+// feed it. Each fails safe: the farm then reads as normal, so no segment is
+// named and the line falls back to the whole vhost. An automatically armed
+// row (chal=auto) writes a run line, at most targetMaxRunLines a run (*lines
 // counts them). The table is built only when it is read.
 func (e *Engine) targetRun(host, chal string, tells []string, v *vhostShort, lines *int, now time.Time) {
 	// A www. host reads chal=none while its apex's automatic arm challenges
@@ -771,7 +919,7 @@ func (e *Engine) targetRun(host, chal string, tells []string, v *vhostShort, lin
 		return
 	}
 	t := segTableFrom(v, e.segLookupFor(v))
-	if !observe || t.n < targetMinClients || !segNormals.observe(host, t, now) {
+	if !observe || !segNormals.observe(host, t, now) {
 		segNormals.touch(host, now)
 	}
 	if !runLine {

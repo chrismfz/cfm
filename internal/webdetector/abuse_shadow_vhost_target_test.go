@@ -44,6 +44,17 @@ func segShort(cs []tClient) (*vhostShort, segLookup) {
 
 func uaKey(ua string) string { return segUAKey(hash64(ua)) }
 
+// mature gives a hand-built normal the weight of its runs on every kind it
+// holds (a normal observed that many full runs, decay aside).
+func mature(sn segNormalSnap) segNormalSnap {
+	for k := 0; k < segKinds; k++ {
+		if sn.Q[k] != nil {
+			sn.W[k], sn.KindRuns[k] = float64(sn.Runs), sn.Runs
+		}
+	}
+	return sn
+}
+
 func targetLine(t *testing.T, host, at, trigger string, armMin int, v *vhostShort, lookup segLookup, snap segNormalSnap) string {
 	t.Helper()
 	p := pickTargets(segTableFrom(v, lookup), snap)
@@ -140,14 +151,14 @@ func TestPickTargets_OneASNFarm(t *testing.T) {
 		cs = append(cs, tClient{ip: ipN("5.55", i*251), asn: 6799, cc: "GR"})
 	}
 	v, lookup := segShort(cs)
-	snap := segNormalSnap{Runs: 300,
+	snap := mature(segNormalSnap{Runs: 300,
 		Q: [segKinds]map[string]float64{
 			segKindASN: {"AS6799": 0.6, "AS3329": 0.2, "AS55967": 0.01},
 			segKindNet: {"5.55.0.0/24": 0.05},
 			segKindCC:  {"GR": 0.9, "CN": 0.01},
 		},
 		Other: [segKinds]float64{segKindASN: 0.1, segKindNet: 0.85, segKindCC: 0.05},
-	}
+	})
 	p := pickTargets(segTableFrom(v, lookup), snap)
 	if segTokens(p.segs) != "asn:AS55967:96:96" || p.cover < 80 || p.fallback != "-" || p.why != "-" {
 		t.Fatalf("pick: %s", p.fields())
@@ -185,7 +196,7 @@ func mydigitCrowd(farmCC string, xN int) []tClient {
 }
 
 func mydigitNormal() segNormalSnap {
-	return segNormalSnap{Runs: 200,
+	return mature(segNormalSnap{Runs: 200,
 		Q: [segKinds]map[string]float64{
 			segKindASN: {"AS6799": 0.5, "AS3329": 0.3},
 			segKindNet: {"79.0.0.0/24": 0.05},
@@ -193,7 +204,7 @@ func mydigitNormal() segNormalSnap {
 			segKindCC:  {"GR": 0.9},
 		},
 		Other: [segKinds]float64{segKindASN: 0.1, segKindNet: 0.9, segKindUA: 0.4, segKindCC: 0.05},
-	}
+	})
 }
 
 func TestPickTargets_UAAndASNs(t *testing.T) {
@@ -262,9 +273,9 @@ func TestPickTargets_SpreadFarm(t *testing.T) {
 		cs = append(cs, tClient{ip: ipN("5.55", i*251), asn: 6799, cc: "GR"})
 	}
 	v, lookup := segShort(cs)
-	p := pickTargets(segTableFrom(v, lookup), segNormalSnap{Runs: 50,
+	p := pickTargets(segTableFrom(v, lookup), mature(segNormalSnap{Runs: 50,
 		Q:     [segKinds]map[string]float64{segKindASN: {"AS6799": 0.6}, segKindNet: {}, segKindUA: {}, segKindCC: {"GR": 0.9}},
-		Other: [segKinds]float64{segKindASN: 0.3, segKindNet: 0.9, segKindUA: 0.5, segKindCC: 0.05}})
+		Other: [segKinds]float64{segKindASN: 0.3, segKindNet: 0.9, segKindUA: 0.5, segKindCC: 0.05}}))
 	if p.why != "no_set" || p.fallback != "vhost" || len(p.segs) != 0 || p.cover != -1 {
 		t.Fatalf("spread farm: %s", p.fields())
 	}
@@ -320,7 +331,7 @@ func peopleCrowd(r *rand.Rand, n int) []tClient {
 }
 
 // 5. People shaped like their normal: no shift.
-// 6. Under targetMinRuns observed runs: no_normal, lift "-", top printed.
+// 6. Under segNormalReadyWeight of normal: no_normal, lift "-", top printed.
 func TestPickTargets_NoShiftAndNoNormal(t *testing.T) {
 	s := newSegNormalStore()
 	r := rand.New(rand.NewSource(1))
@@ -363,11 +374,12 @@ func TestPickTargets_NoShiftAndNoNormal(t *testing.T) {
 	// The same crowd every run: no excess at all, no_shift.
 	same, lookup := segShort(peopleCrowd(r, 200))
 	tb := segTableFrom(same, lookup)
-	for i := 0; i < targetMinRuns; i++ {
+	// 13 runs: 12 of effective weight once the 24 h decay is counted.
+	for i := 0; i < 13; i++ {
 		s.observe("same.gr", tb, at.Add(time.Duration(i)*5*time.Minute))
 	}
 	p = pickTargets(tb, s.snapshot("same.gr"))
-	if p.why != "no_shift" || p.fallback != "vhost" || p.excess != 0 || !strings.Contains(p.fields(), " normal=12 ") {
+	if p.why != "no_shift" || p.fallback != "vhost" || p.excess != 0 || !strings.Contains(p.fields(), " normal=13 ") {
 		t.Fatalf("the crowd its normal is: %s", p.fields())
 	}
 	for _, x := range p.top {
@@ -384,7 +396,7 @@ func TestPickTargets_FewClients(t *testing.T) {
 		cs = append(cs, tClient{ip: ipN("180.76", i), asn: 55967, cc: "CN"})
 	}
 	v, lookup := segShort(cs)
-	p := pickTargets(segTableFrom(v, lookup), segNormalSnap{Runs: 100})
+	p := pickTargets(segTableFrom(v, lookup), mature(segNormalSnap{Runs: 100}))
 	if p.why != "few_clients" || p.fallback != "vhost" || !strings.Contains(p.fields(), "clients=19/19 ") {
 		t.Fatalf("few clients: %s", p.fields())
 	}
@@ -410,9 +422,9 @@ func TestPickTargets_Doctrine(t *testing.T) {
 			cs = append(cs, tClient{ip: ipN("10.2", i*251), asn: 1, cc: "ZZ"})
 		}
 		v, lookup := segShort(cs)
-		snap := segNormalSnap{Runs: 100,
+		snap := mature(segNormalSnap{Runs: 100,
 			Q:     [segKinds]map[string]float64{segKindASN: {"AS1": 0.9}, segKindNet: {}, segKindCC: {"ZZ": 0.9}},
-			Other: [segKinds]float64{segKindASN: 0.05, segKindNet: 0.95, segKindCC: 0.05}}
+			Other: [segKinds]float64{segKindASN: 0.05, segKindNet: 0.95, segKindCC: 0.05}})
 		f := pickTargets(segTableFrom(v, lookup), snap).fields()
 		if asn != 0 {
 			f = strings.ReplaceAll(f, fmt.Sprintf("AS%d", asn), "AS<n>")
@@ -468,15 +480,15 @@ func TestPickTargets_RedundantAndCap(t *testing.T) {
 		cs = append(cs, tClient{ip: ipN(fmt.Sprintf("10.%d", i/50), i), asn: uint(64500 + i/50), cc: "ZZ"})
 	}
 	v, lookup := segShort(cs)
-	p := pickTargets(segTableFrom(v, lookup), segNormalSnap{Runs: 100,
-		Q: [segKinds]map[string]float64{segKindASN: {"AS1": 1}}})
+	p := pickTargets(segTableFrom(v, lookup), mature(segNormalSnap{Runs: 100,
+		Q: [segKinds]map[string]float64{segKindASN: {"AS1": 1}}}))
 	if p.why != "no_set" || p.cover != 75 || len(p.segs) != 0 || p.excess != 100 {
 		t.Fatalf("cap: %s", p.fields())
 	}
 	// The same four groups as /24s too, under a net normal: a /24 wholly
 	// inside a picked ASN is skipped, so the picks stay three ASNs.
-	p = pickTargets(segTableFrom(v, lookup), segNormalSnap{Runs: 100,
-		Q: [segKinds]map[string]float64{segKindASN: {"AS1": 1}, segKindNet: {"10.200.0.0/24": 1}}})
+	p = pickTargets(segTableFrom(v, lookup), mature(segNormalSnap{Runs: 100,
+		Q: [segKinds]map[string]float64{segKindASN: {"AS1": 1}, segKindNet: {"10.200.0.0/24": 1}}}))
 	if p.why != "no_set" || p.cover != 75 {
 		t.Fatalf("redundant: %s", p.fields())
 	}
@@ -488,12 +500,14 @@ func TestSegNormals(t *testing.T) {
 	s := newSegNormalStore()
 	t0 := time.Unix(1_800_000_000, 0)
 	one := func(key string) *segTable {
-		tb := &segTable{n: 1}
+		tb := &segTable{n: targetMinClients}
 		for k := range tb.members {
 			tb.members[k] = map[string][]int{}
 		}
 		tb.measured[segKindASN] = true
-		tb.members[segKindASN][key] = []int{0}
+		for i := 0; i < targetMinClients; i++ {
+			tb.members[segKindASN][key] = append(tb.members[segKindASN][key], i)
+		}
 		return tb
 	}
 	s.observe("a.gr", one("AS1"), t0)
@@ -523,9 +537,13 @@ func TestSegNormals(t *testing.T) {
 	if len(sn.Q[segKindNet]) != segNormalMaxKeys || fmt.Sprintf("%.2f", sn.Other[segKindNet]) != "0.20" {
 		t.Fatalf("key cap: %d keys, other %.3f", len(sn.Q[segKindNet]), sn.Other[segKindNet])
 	}
-	// No feed from an empty or nil table.
-	if s.observe("empty.gr", &segTable{}, t0) || s.observe("empty.gr", nil, t0) || s.snapshot("empty.gr").Runs != 0 {
-		t.Fatal("fed from an empty table")
+	// No feed from an empty or nil table, nor under segNormalMinFeed clients.
+	four := &segTable{n: segNormalMinFeed - 1}
+	four.measured[segKindNet] = true
+	four.members[segKindNet] = map[string][]int{"10.0.0.0/24": {0, 1, 2, 3}}
+	if s.observe("empty.gr", &segTable{}, t0) || s.observe("empty.gr", nil, t0) || s.observe("empty.gr", four, t0) ||
+		s.snapshot("empty.gr").Runs != 0 {
+		t.Fatal("fed from an empty or too small table")
 	}
 	// Touch keeps an armed host; the stale ones go; touch makes no normal.
 	s.touch("new.gr", t0)
@@ -806,5 +824,239 @@ func TestVhostProfileShortTarget_MergesUA(t *testing.T) {
 	e2.ingest(LogRec{TS: now, IP: "10.0.0.1", Host: host, Method: "get", URI: "/", UA: "ua-x", Status: 200}, "raw")
 	if v := e2.vhostProfileShortTarget(host); v.uaOn || segTableFrom(v, nil).measured[segKindUA] {
 		t.Fatal("UA kind measured without ipsUniqUA")
+	}
+}
+
+// segRunTable is one quiet run of the UA kind: heavy clients on key
+// "heavy" (none at 0) and the rest round-robin over tail keys.
+func segRunTable(n, heavy, tailKeys int) *segTable {
+	tb := &segTable{n: n, all: n}
+	for k := range tb.members {
+		tb.members[k] = map[string][]int{}
+	}
+	tb.measured[segKindUA] = true
+	for i := 0; i < n; i++ {
+		key := fmt.Sprintf("tail%03d", i%tailKeys)
+		if i < heavy {
+			key = "heavy"
+		}
+		tb.members[segKindUA][key] = append(tb.members[segKindUA][key], i)
+	}
+	return tb
+}
+
+// Review fix 1 (a): a key that grows heavy after the normal matured gets
+// in. A day of tail keys (70: the working set has room; 250: it is full and
+// churns), then a key at 30 % of every run. At the 24 h half-life its q is
+// 0.3 x (1 - 2^-d) / (1 - 2^-(d+1)) after d days: 0.20 after one, 0.28
+// after three. At an arm where it holds that share it is not named.
+func TestSegNormals_NewHeavyKeyGetsIn(t *testing.T) {
+	for _, tail := range []int{70, 250} {
+		s := newSegNormalStore()
+		t0 := time.Unix(1_800_000_000, 0)
+		quiet, withNew := segRunTable(400, 0, tail), segRunTable(400, 120, tail)
+		run := 0
+		at := func() time.Time { return t0.Add(time.Duration(run) * 5 * time.Minute) }
+		for ; run < 288; run++ {
+			s.observe("v.gr", quiet, at())
+		}
+		for d := 1; d <= 3; d++ {
+			for i := 0; i < 288; i++ {
+				s.observe("v.gr", withNew, at())
+				run++
+			}
+			q := s.snapshot("v.gr").Q[segKindUA]["heavy"]
+			if (d == 1 && q < 0.10) || (d == 3 && q < 0.25) || q > 0.32 {
+				t.Fatalf("tail=%d day %d: q(heavy) = %.4f", tail, d, q)
+			}
+		}
+		sn := s.snapshot("v.gr")
+		if len(sn.Q[segKindUA]) > segNormalMaxKeys {
+			t.Fatalf("tail=%d: readers see %d keys", tail, len(sn.Q[segKindUA]))
+		}
+		s.mu.Lock()
+		work := len(s.hosts["v.gr"].sum[segKindUA])
+		s.mu.Unlock()
+		if work > segNormalWorkKeys {
+			t.Fatalf("tail=%d: working set %d keys", tail, work)
+		}
+		p := pickTargets(withNew, sn)
+		if len(p.segs) != 0 || p.fallback != "vhost" || strings.Contains(p.fields(), "segs=ua:heavy") {
+			t.Fatalf("tail=%d: the learned key named at an arm: %s", tail, p.fields())
+		}
+		for _, x := range p.top {
+			if x.kind == segKindUA && x.key == "heavy" && (x.lift < 0 || x.lift > 1) {
+				t.Fatalf("tail=%d: heavy's lift %d", tail, x.lift)
+			}
+		}
+	}
+}
+
+// Review fix 1 (b): a key seen in ONE run (a burst) stays small in the
+// normal, full working set included, and an arm where it holds half the
+// crowd still names it.
+func TestSegNormals_OneRunBurstStaysSmall(t *testing.T) {
+	for _, tail := range []int{70, 250} {
+		s := newSegNormalStore()
+		t0 := time.Unix(1_800_000_000, 0)
+		quiet := segRunTable(400, 0, tail)
+		run := 0
+		for ; run < 288; run++ {
+			s.observe("v.gr", quiet, t0.Add(time.Duration(run)*5*time.Minute))
+		}
+		burst := segRunTable(400, 200, tail)
+		s.observe("v.gr", burst, t0.Add(time.Duration(run)*5*time.Minute))
+		run++
+		if q := s.snapshot("v.gr").Q[segKindUA]["heavy"]; q >= targetLiftFloor {
+			t.Fatalf("tail=%d: q(burst) = %.4f right after it", tail, q)
+		}
+		for i := 0; i < 12; i++ {
+			s.observe("v.gr", quiet, t0.Add(time.Duration(run)*5*time.Minute))
+			run++
+		}
+		sn := s.snapshot("v.gr")
+		if q := sn.Q[segKindUA]["heavy"]; q >= targetLiftFloor {
+			t.Fatalf("tail=%d: q(burst) = %.4f an hour later", tail, q)
+		}
+		if p := pickTargets(burst, sn); segTokens(p.segs) != "ua:heavy:50:50" {
+			t.Fatalf("tail=%d: the burst not named: %s", tail, p.fields())
+		}
+	}
+}
+
+// Review fix 2: a small vhost's thin quiet runs (8 clients) feed its normal
+// at 8/20 of a run each, and it becomes ready once the weight reaches 12.
+func TestSegNormals_SmallVhostBecomesReady(t *testing.T) {
+	s := newSegNormalStore()
+	t0 := time.Unix(1_800_000_000, 0)
+	small := segRunTable(8, 0, 4)
+	run := 0
+	for ; run < 20; run++ {
+		if !s.observe("small.gr", small, t0.Add(time.Duration(run)*5*time.Minute)) {
+			t.Fatal("a quiet run of 8 clients refused")
+		}
+	}
+	sn := s.snapshot("small.gr")
+	if sn.ready(segKindUA) || sn.W[segKindUA] > 8.01 || sn.W[segKindUA] < 7.5 || sn.KindRuns[segKindUA] != 20 {
+		t.Fatalf("after 20 thin runs: W=%.2f runs=%d", sn.W[segKindUA], sn.KindRuns[segKindUA])
+	}
+	arm := segRunTable(40, 30, 4) // a farm UA at 75 %
+	if p := pickTargets(arm, sn); p.why != "no_normal" {
+		t.Fatalf("not ready yet: %s", p.fields())
+	}
+	for ; run < 40; run++ {
+		s.observe("small.gr", small, t0.Add(time.Duration(run)*5*time.Minute))
+	}
+	sn = s.snapshot("small.gr")
+	if !sn.ready(segKindUA) {
+		t.Fatalf("after 40 thin runs: W=%.2f", sn.W[segKindUA])
+	}
+	if p := pickTargets(arm, sn); segTokens(p.segs) != "ua:heavy:75:75" {
+		t.Fatalf("ready: %s", p.fields())
+	}
+	// The arm's own size bar stays 20 clients.
+	if p := pickTargets(segRunTable(19, 15, 4), sn); p.why != "few_clients" {
+		t.Fatalf("few clients at the arm: %s", p.fields())
+	}
+}
+
+// Review fix 3: readiness is per kind. The UA kind measured only from the
+// last run (CHALLENGE_UNIQUA_MIN turned on later) is not read: its keys
+// read lift "-" and are never candidates, while the ready ASN kind is.
+func TestPickTargets_PerKindReadiness(t *testing.T) {
+	s := newSegNormalStore()
+	t0 := time.Unix(1_800_000_000, 0)
+	var people []tClient
+	for i := 0; i < 100; i++ {
+		people = append(people, tClient{ip: ipN("79.0", i*251), asn: 6799})
+	}
+	v, lookup := segShort(people)
+	tb := segTableFrom(v, lookup)
+	tb.measured[segKindUA] = false
+	for i := 0; i < 30; i++ {
+		s.observe("k.gr", tb, t0.Add(time.Duration(i)*5*time.Minute))
+	}
+	tb.measured[segKindUA] = true
+	s.observe("k.gr", tb, t0.Add(30*5*time.Minute))
+	sn := s.snapshot("k.gr")
+	if sn.KindRuns[segKindUA] != 1 || sn.ready(segKindUA) || !sn.ready(segKindASN) || sn.Runs != 31 {
+		t.Fatalf("readiness: W=%v runs=%v", sn.W, sn.KindRuns)
+	}
+	// The arm: a farm on one ASN with one UA (80 %, never seen).
+	var cs []tClient
+	for i := 0; i < 160; i++ {
+		cs = append(cs, tClient{ip: fmt.Sprintf("24.%d.%d.1", i/250, i%250), asn: 64500, ua: "mozilla/5.0 new"})
+	}
+	for i := 0; i < 40; i++ {
+		cs = append(cs, tClient{ip: ipN("79.0", i*251), asn: 6799})
+	}
+	v, lookup = segShort(cs)
+	p := pickTargets(segTableFrom(v, lookup), sn)
+	if segTokens(p.segs) != "asn:AS64500:80:80" || p.why != "-" {
+		t.Fatalf("pick: %s", p.fields())
+	}
+	for _, x := range p.top {
+		if x.kind == segKindUA && x.lift != -1 {
+			t.Fatalf("an unready kind's lift: %s", p.fields())
+		}
+	}
+	// With only the unready kind holding the farm: no candidate from it.
+	tb2 := segTableFrom(v, nil) // no enricher: asn / cc not measured
+	if p := pickTargets(tb2, sn); strings.Contains(p.fields(), "segs=ua:") {
+		t.Fatalf("an unready kind picked: %s", p.fields())
+	}
+}
+
+// Review fix 6: the sample order is keyed per process: the same seed gives
+// the same 400 of a big crowd, another seed another sample.
+func TestSegTableFrom_SampleKeyedPerProcess(t *testing.T) {
+	prev := setSegSampleSeedForTest(1)
+	t.Cleanup(func() { setSegSampleSeedForTest(prev) })
+	var cs []tClient
+	for i := 0; i < 1000; i++ {
+		cs = append(cs, tClient{ip: ipN("10.3", i)})
+	}
+	v, _ := segShort(cs)
+	sample := func() string {
+		tb := segTableFrom(v, nil)
+		var nets []string
+		for net, m := range tb.members[segKindNet] {
+			nets = append(nets, fmt.Sprintf("%s=%d", net, len(m)))
+		}
+		sortStrings(nets)
+		return fmt.Sprint(tb.n, tb.all, nets)
+	}
+	a := sample()
+	if b := sample(); a != b {
+		t.Fatalf("same seed, another sample")
+	}
+	setSegSampleSeedForTest(2)
+	if c := sample(); c == a {
+		t.Fatalf("another seed, the same sample: %s", c)
+	}
+	if !strings.HasPrefix(a, "400 1000 ") {
+		t.Fatalf("sample size: %s", a)
+	}
+}
+
+func sortStrings(x []string) {
+	for i := 1; i < len(x); i++ {
+		for j := i; j > 0 && x[j] < x[j-1]; j-- {
+			x[j], x[j-1] = x[j-1], x[j]
+		}
+	}
+}
+
+// Review fix 8: the line names only the automatic arms' triggers.
+func TestTargetTriggerOK(t *testing.T) {
+	for _, tr := range []string{"uniqip_max", "uniqip_on", "score_on", "uniqpaths_short"} {
+		if !targetTriggerOK(tr) {
+			t.Errorf("%s refused", tr)
+		}
+	}
+	for _, tr := range []string{"", "-", "manual", "x why=-", "score_on "} {
+		if targetTriggerOK(tr) {
+			t.Errorf("%q accepted", tr)
+		}
 	}
 }
