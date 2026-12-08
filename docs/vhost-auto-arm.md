@@ -422,6 +422,7 @@ New tells, cheap:
 | `ref_int` | share of dynamic requests whose referer is the vhost itself (navigation inside the site). A reader clicks through; a one-page farm arrives with none or an outside one | none at the edge: the ingest line already carries `ref` (column 10) |
 | `cc_shift`, `asn_shift` | Jensen–Shannon distance of the window's client country / ASN mix from the vhost's baseline mix (MaxMind, `LookupGeoFast`, one lookup per new client per window) | a lookup per new client; the baseline is a small histogram per vhost |
 | `cc_n`, `asn_n` | how many countries / ASNs the window's clients span (the deli-sweet farm: a dozen countries on a Greek shop) | with the above |
+| `ref_ext` | share of the window's NEW clients whose first dynamic request came from an outside social or search page (a Referer on facebook, instagram, tiktok, google, bing, …) or carried a click id (`fbclid`, `gclid`, `ttclid`, `msclkid`, `utm_source`). A campaign or a viral post arrives this way, a farm usually with none. The Referer and the query are the client's own words: `ref_ext` may only annotate or soften a shadow reading (`explained=campaign`), never exempt a client or keep a vhost from arming (decided 2026-12-08) | none at the edge: the ingest line carries the full URI with its query (column 4) and `ref` (column 10) |
 | `returning` | share of the window's clients seen on this vhost in the last 7 days. Readers come back; a rotating farm is almost all new | a fixed-size sketch: 7 daily Bloom filters keyed on (vhost, client), about 1 MB in all |
 | `nocookie` | share of dynamic requests that carried no Cookie header at all | a new ingest column (`log-cfm.lua` contract: column 15 for every line, the login `auth` field moves after it, with the daemon reading both layouts during the upgrade, as columns 12–14 did) |
 
@@ -433,10 +434,30 @@ alone).
 ### 8.2 The baseline
 
 - Per vhost, per feature: a decaying histogram (fixed bins, half-life about
-  7 days), fed only from windows when the vhost is NOT armed, so an attack
-  never becomes the normal.
+  7 days), fed only from windows when the vhost is NOT armed, which keeps
+  most attacks out of the normal (§10.8 lists the ways one still gets in).
 - Hour-of-day profiles only where the volume carries them (a small site has
   one profile).
+- **Volume against the same hour of the week** (operator, 2026-12-08: what
+  an operator sees in `cfm webtop`, awstats or goaccess, a site that has
+  0 → 50 visitors over its day and suddenly 500 not from a social link):
+  per vhost 168 hour-of-week buckets of browser clients per window, each a
+  robust centre (median of the last 4 same-hour weeks, MAD for the spread).
+  `vol_z=<z|->` on the `vhost_features` line is the window's clients
+  against its own hour (`-` under 4 weeks of that hour). Weeks of history
+  do not survive a restart in memory, so this store is written to disk
+  (under `/var/lib/cfm`, through a path var the tests redirect, CLAUDE.md
+  §5), unlike S0's categorical normal. A small vhost reads one daily
+  profile until its hours carry volume. Shadow only: a reading, never an
+  arm.
+- **Seasonality is read across vhosts, not per vhost.** A holiday, Black
+  Friday or a sale season lifts many vhosts of a node together, which no
+  hour-of-week profile knows. A `signal=node_features` line per run (the
+  `nodewide` reading) counts how many of the `vhost_features` rows read a
+  high `vol_z` at once and their share of the node's clients: one vhost
+  far above its hour is that vhost's event; a third of the node at once is
+  the season (or a node-wide event, read with `recent_fleet_events`). Shadow
+  only, next to `vol_z`.
 - A vhost with too little history (new, or under a few days of traffic) has
   no baseline and falls back to today's rule.
 - Memory: bounded per vhost (about 15 features × 20 bins), only for vhosts
@@ -516,6 +537,14 @@ alone).
    client as new) and `nocookie` (a new ingest column). The baseline is
    built offline in the replay (step 2) from these lines; the daemon keeps
    no histograms until the replay says which features earn them.
+1b. **Replay from the edge logs first** (offline, no new code): the
+   rotated edge access logs already hold weeks of every vhost's traffic.
+   Build each armed vhost's hour-of-week client curve and its `ref_ext`
+   from them, then ask of the arm ledger's arms: do the farm-shaped arms
+   (`arm_rejn`, rejects with no solve) stand far above their own hour,
+   and do the people's arms (`humans`, GR/CY solvers with input) either
+   sit inside it or carry a high `ref_ext`? That decides whether `vol_z`
+   and `ref_ext` are worth the daemon's code before either is built.
 2. **Replay** (offline, Python, after a week): the labels are the arm
    ledger's outcomes (`solve_share`, `humans` with `aud`, rejects, asks)
    plus the known farms. Compare today's trigger with HBOS over the
@@ -683,6 +712,12 @@ carry `anomaly_tells`.
 - A site whose normal changes (a campaign, a TV mention) reads as an
   anomaly. The behaviour tells (assets, navigation, returning) are what
   keep a real crowd of readers from arming; the replay must show it.
+  `ref_ext` can say why (a social link or an ad click), but it is the
+  client's own word: it annotates or softens, never exempts. A TV mention
+  arrives with no referer at all, so only the behaviour tells cover it.
+- A season (holidays, Black Friday) lifts many vhosts at once; the
+  `nodewide` reading (§8.2) tells it from one vhost's event, the
+  per-vhost profile cannot.
 - The baseline learns slowly on purpose; a farm that ramps slowly over
   weeks could teach it. Windows of an armed vhost never feed it.
 
@@ -1056,3 +1091,27 @@ are the edge's.
     narrow picks fall short of 80 % without a slot left, the line reads
     `no_set` even if the country alone would cover the crowd (the whole
     vhost, as today).
+
+### 10.9 Candidates after S0 (proposals, not decided)
+
+Each is a shadow reading first, decided from the §10.4 read; none arms.
+
+- **S0b, more segment kinds and combinations:**
+  - a `path` kind: the crowd's base path family (the first path segment,
+    or the exact path for a one-page farm), from the short window's path
+    counts;
+  - combinations `ua+cc` and `ua+asn`: one exact UA from one country or
+    one ASN is a much narrower segment than either alone (the German
+    residential farm on one UA is the case, 2026-12-07);
+  - per segment, its behaviour: `oneshot=` (the share of the segment's
+    clients that fetched one page) and `static=` (the share that loaded
+    the vhost's own assets). A segment of one-page, no-asset clients is a
+    farm's shape; a segment that loads assets and navigates is readers,
+    whatever its ASN.
+- **`shape=` per client:** a reading of each challenged client's request
+  shape, GET / POST mix, pages against assets, distinct paths, pacing, on
+  the solve and reject lines. It feeds the per-segment readings above and
+  the §10.4 read; never a verdict on one client by itself.
+- **The `nodewide` reading** (§8.2): a segment that is high on many
+  vhosts of a node at once is the node's event (a season, or one farm
+  walking every site), not one vhost's.

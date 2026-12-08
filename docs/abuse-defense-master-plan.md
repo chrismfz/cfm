@@ -1562,7 +1562,15 @@ everyone.
       normal (24 h half-life) that P6 can read for its categorical (cc /
       asn shift) features, its numeric ones needing their own bins
       (§10.3); the two-week read (§10.4)
-      decides S1. Not
+      decides S1. **Proposals recorded 2026-12-08, not decided** (each a
+      shadow reading first): P6's volume against the vhost's own
+      hour-of-week (`vol_z`, a store on disk), `ref_ext` (a social / search
+      referer or a click id may annotate or soften a reading, never
+      exempt: the client's own word), the `nodewide` reading for seasons,
+      an offline replay from the edge logs before any of them is built
+      (`docs/vhost-auto-arm.md` §8.1, §8.2, §8.4 step 1b, §8.6); and after
+      S0, S0b (a path kind, `ua+cc` / `ua+asn`, per-segment `oneshot=` /
+      `static=`) and a per-client `shape=` (§10.9). Not
       raising `UNIQIP_ON`: it cannot separate people from farms. The
       audience floor (S1 / S2) is retired.
 - [x] **Decide S5 after the read**: `CHALLENGE_V2_CONFIRM=auto` (the
