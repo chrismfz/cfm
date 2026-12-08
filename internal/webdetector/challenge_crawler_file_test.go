@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +40,10 @@ func TestIsCrawlerFileRequest(t *testing.T) {
 		{"GET", "/wp-sitemap-posts-post-1.xml", "", true},
 		{"GET", "/wp-sitemap-taxonomies-category-1.xml", "", true},
 		{"GET", "/wp-sitemap-users-1.xml", "", true},
+		{"GET", "/sitemaps.xml", "", true},        // SEOPress
+		{"GET", "/sitemap-1.xml", "", true},       // Jetpack
+		{"GET", "/sitemap-misc.xml", "", true},    // Google XML Sitemaps
+		{"GET", "/my-type-sitemap.xml", "", true}, // a hyphenated custom type
 
 		{"get", "/robots.txt", "", false}, // the bridge upper-cases; the matcher does not
 		{"GET", "/ROBOTS.TXT", "", false},
@@ -58,7 +63,6 @@ func TestIsCrawlerFileRequest(t *testing.T) {
 		{"GET", "/robots.txt ", "", false},
 		{"GET", "/robots.txt;x", "", false},
 		{"GET", "/xsitemapy.xml", "", false},
-		{"GET", "/sitemaps.xml", "", false},
 		{"GET", "/sitemap.php.xml", "", false},
 		{"GET", "/sitemap.xml.php", "", false},
 		{"GET", "/-sitemap.xml", "", false},
@@ -195,5 +199,173 @@ func TestHandleDecision_MachineEndpointUnderLockdown(t *testing.T) {
 	_ = json.Unmarshal(rr.Body.Bytes(), &m)
 	if m["vhost_action"] != "allow" {
 		t.Fatalf("machine endpoint under a lockdown: %+v, want allow (unchanged)", m)
+	}
+}
+
+// The engine's half (crawlerFileLiftOK / crawlerFileLiftHook): decided from
+// the engine's own state, never the bridge entry's Reason. The two sequences
+// that relabel a live manual arm (a longer automatic push over it; a shorter
+// manual push under a longer automatic entry) must still withhold the lift.
+func TestCrawlerFileLiftOK_EngineState(t *testing.T) {
+	e := &Engine{attack: newUnderAttackTracker()}
+	e.cfg.UnderAttack = true
+	e.cfg.ChallengeCrawlerFiles = true
+	e.manualChal.init("")
+	e.cfg.ChallengeVHost = []string{"webmail.*", "whm.*", "cpanel.*"}
+	now := time.Now()
+
+	if !e.crawlerFileLiftOK("shop.gr") {
+		t.Fatal("a plain host: want the lift allowed")
+	}
+	for _, h := range []string{"webmail.shop.gr", "cpanel.shop.gr", "whm.shop.gr"} {
+		if e.crawlerFileLiftOK(h) {
+			t.Fatalf("%s is on CHALLENGE_VHOST: want no lift", h)
+		}
+	}
+	if e.crawlerFileLiftOK("") {
+		t.Fatal("an empty host: want no lift")
+	}
+
+	// A manual arm on the apex covers the apex and www.
+	e.manualChal.set("shop.gr", 10*time.Minute, "manual")
+	for _, h := range []string{"shop.gr", "www.shop.gr"} {
+		if e.crawlerFileLiftOK(h) {
+			t.Fatalf("%s under a manual arm: want no lift", h)
+		}
+	}
+	e.manualChal.clear("shop.gr")
+	// A wildcard manual arm (the panic button).
+	e.manualChal.set("*.shop.gr", 10*time.Minute, "panic-button")
+	if e.crawlerFileLiftOK("blog.shop.gr") {
+		t.Fatal("under a wildcard manual arm: want no lift")
+	}
+	e.manualChal.clear("*.shop.gr")
+
+	// Under attack: `attack on`, the automatic state, and www. following its apex.
+	e.SetVhostAttackOverride("shop.gr", true, now, 0)
+	for _, h := range []string{"shop.gr", "www.shop.gr"} {
+		if e.crawlerFileLiftOK(h) {
+			t.Fatalf("%s under attack on: want no lift", h)
+		}
+	}
+	e.SetVhostAttackOverride("shop.gr", false, now, 0)
+	e.attack.hosts["auto.gr"] = &attackVhost{on: true}
+	if e.crawlerFileLiftOK("auto.gr") {
+		t.Fatal("automatic under-attack state: want no lift")
+	}
+
+	// The hook: nil with the knob off.
+	if e.crawlerFileLiftHook() == nil {
+		t.Fatal("knob on: want a hook")
+	}
+	e.cfg.ChallengeCrawlerFiles = false
+	if e.crawlerFileLiftHook() != nil {
+		t.Fatal("knob off: want a nil hook (the lift off)")
+	}
+}
+
+// End to end through the bridge: a manual arm whose bridge entry an
+// automatic push relabelled still withholds the lift.
+func TestHandleDecision_CrawlerFileLift_RelabelledManualArm(t *testing.T) {
+	resetFPPolicies(t)
+	e := &Engine{attack: newUnderAttackTracker()}
+	e.cfg.ChallengeCrawlerFiles = true
+	e.manualChal.init("")
+	b := NewNginxBridge("/tmp/cfm-test.sock", "tok", time.Minute, time.Minute)
+	b.CrawlerFileLift = e.crawlerFileLiftHook()
+	const host = "shop.gr"
+	decide := func() map[string]any {
+		q := url.Values{"ip": {"198.51.100.9"}, "host": {host}, "uri": {"/robots.txt"}, "qs": {""}, "method": {"GET"}, "plain": {"1"}}
+		rr := httptest.NewRecorder()
+		hr := httptest.NewRequest(http.MethodGet, "/nginx/decision?"+q.Encode(), nil)
+		hr.Header.Set("X-CFM-Token", "tok")
+		b.handleDecision(rr, hr)
+		var m map[string]any
+		_ = json.Unmarshal(rr.Body.Bytes(), &m)
+		return m
+	}
+	// Sequence 1: a manual arm (10 min), then a longer uniqpaths_short push.
+	e.manualChal.set(host, 10*time.Minute, "manual")
+	b.ChallengeVhostWithReason(host, 10*time.Minute, "manual")
+	b.ChallengeVhostWithReason(host, 20*time.Minute, "uniqpaths_short")
+	if got := decide(); got["vhost_action"] != "challenge" {
+		t.Fatalf("manual arm relabelled uniqpaths_short: %+v, want challenge", got)
+	}
+	// Sequence 2: a long automatic entry, then a shorter manual arm under it.
+	e.manualChal.clear(host)
+	b.ClearVhost(host, "test")
+	b.ChallengeVhostWithReason(host, time.Hour, "suspicious_vhost")
+	e.manualChal.set(host, 30*time.Minute, "manual")
+	b.ChallengeVhostWithReason(host, 30*time.Minute, "manual")
+	if got := decide(); got["vhost_action"] != "challenge" {
+		t.Fatalf("manual arm under a longer automatic entry: %+v, want challenge", got)
+	}
+	// The manual arm gone: the automatic arm lifts again.
+	e.manualChal.clear(host)
+	if got := decide(); got["vhost_action"] != "allow" {
+		t.Fatalf("automatic arm only: %+v, want allow", got)
+	}
+}
+
+// The per-vhost budget of distinct lifted names, and the panel scope.
+func TestHandleDecision_CrawlerFileBudgetAndScope(t *testing.T) {
+	resetFPPolicies(t)
+	b := NewNginxBridge("/tmp/cfm-test.sock", "tok", time.Minute, time.Minute)
+	b.CrawlerFileLift = func(string) bool { return true }
+	const host = "shop.gr"
+	b.ChallengeVhostWithReason(host, time.Hour, "suspicious_vhost")
+	decide := func(uri, scope string) string {
+		q := url.Values{"ip": {"198.51.100.10"}, "host": {host}, "uri": {uri}, "qs": {""}, "method": {"GET"}, "plain": {"1"}}
+		if scope != "" {
+			q.Set("scope", scope)
+		}
+		rr := httptest.NewRecorder()
+		hr := httptest.NewRequest(http.MethodGet, "/nginx/decision?"+q.Encode(), nil)
+		hr.Header.Set("X-CFM-Token", "tok")
+		b.handleDecision(rr, hr)
+		var m map[string]any
+		_ = json.Unmarshal(rr.Body.Bytes(), &m)
+		v, _ := m["vhost_action"].(string)
+		return v
+	}
+	if got := decide("/robots.txt", "panel:2083"); got != "challenge" {
+		t.Fatalf("panel scope: %s, want challenge (web only)", got)
+	}
+	for i := 0; i < crawlerFileBudgetPaths; i++ {
+		if got := decide("/t"+strconv.Itoa(i)+"-sitemap.xml", ""); got != "allow" {
+			t.Fatalf("name %d within the budget: %s, want allow", i, got)
+		}
+	}
+	if got := decide("/zz-sitemap.xml", ""); got != "challenge" {
+		t.Fatalf("a new name past the budget: %s, want challenge", got)
+	}
+	if got := decide("/t0-sitemap.xml", ""); got != "allow" {
+		t.Fatalf("a name already lifted in the window: %s, want allow", got)
+	}
+}
+
+func TestCrawlerFileBudget_WindowAndHostCap(t *testing.T) {
+	var c crawlerFileBudget
+	now := time.Now()
+	for i := 0; i < crawlerFileBudgetPaths; i++ {
+		if !c.allow("a.gr", "/p"+strconv.Itoa(i), now) {
+			t.Fatalf("path %d: want allowed", i)
+		}
+	}
+	if c.allow("a.gr", "/new", now) {
+		t.Fatal("past the budget: want refused")
+	}
+	if !c.allow("a.gr", "/new", now.Add(crawlerFileBudgetWindow)) {
+		t.Fatal("a new window: want allowed")
+	}
+	var d crawlerFileBudget
+	for i := 0; i < crawlerFileBudgetHosts; i++ {
+		d.allow("h"+strconv.Itoa(i)+".gr", "/robots.txt", now)
+	}
+	if d.allow("new.gr", "/robots.txt", now) {
+		t.Fatal("a full host table: a new host lifts nothing (fail closed)")
+	}
+	if !d.allow("new.gr", "/robots.txt", now.Add(crawlerFileBudgetWindow)) {
+		t.Fatal("expired windows are pruned for a new host")
 	}
 }

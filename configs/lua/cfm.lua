@@ -2362,7 +2362,7 @@ local qs_raw    = ngx.var.args or ""
 -- the RAW target upstream, where `/%73earch/x/%2e%2e/%2e%2e/robots.txt` is a
 -- WordPress search (the well_known_plain lesson). It also splits the decision
 -- cache key, so a crafted target never reuses a plain request's allow.
-local plain_target = (qs_raw == "") and (ngx.var.request_uri == uri)
+local plain_target = require("cfm_decision").plain_target(ngx.var.request_uri, uri, qs_raw)
 local d        = decision:get(ip, host, uri, qs_raw, method, scheme, ua_raw, country, clearance_scope, plain_target)
 -- A revoked clearance the daemon has since ended (the client solved): drop the
 -- edge's copy now rather than on the next poll, or the fresh cookie is ignored

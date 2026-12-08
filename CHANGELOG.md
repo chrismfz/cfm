@@ -27,15 +27,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   floor applies, a plain GET / HEAD for `robots.txt`, `llms.txt`,
   `llms-full.txt`, `ads.txt`, `app-ads.txt`, `humans.txt` or a sitemap at
   the site root (`sitemap.xml`, `sitemap_index.xml`, `sitemap<N>.xml`,
-  `<type>-sitemap<N>.xml`, `wp-sitemap*.xml`, also `.xml.gz`) now passes for
-  a client the challenge has not singled out. A crawler cannot solve the
+  `sitemap-<part>.xml`, `sitemaps.xml`, `<type>-sitemap<N>.xml`,
+  `wp-sitemap*.xml`, also `.xml.gz`; at most 64 distinct names per site per
+  10 minutes) now passes for a client the challenge has not singled out. A crawler cannot solve the
   challenge, and these files were 42 % of everything the automatic arms
   challenged that was not a page (fleet read, 2026-12-08). Only exact
   lowercase names at the root, with no query and no encoded or dotted path
   (the edge now tells the daemon when the request target is exactly the
-  decoded path). A manual challenge, `attack on`, the under-attack state,
-  the `webmail.` / `cpanel.` / `whm.` list and a lockdown still challenge
-  them, as do a per-IP challenge or block; the WAF still inspects them.
+  decoded path). A manual challenge (wildcards included), `attack on`, the
+  under-attack state, the `CHALLENGE_VHOST` hosts and a lockdown still
+  challenge them, as do a per-IP challenge or block; the WAF still inspects
+  them.
   `CHALLENGE_CRAWLER_FILES = 0` turns it off.
 
 ## 2026.12.08

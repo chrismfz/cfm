@@ -112,6 +112,8 @@ type NginxBridge struct {
 	// lockdown: the vhosts whose manual challenge is in LOCKDOWN (no client
 	// exemption at all; vhost_lockdown.go). Fed by the engine.
 	lockdown bridgeLockdown
+	// crawlerBudget bounds the distinct crawler-file paths lifted per vhost.
+	crawlerBudget crawlerFileBudget
 
 	// decisionSem caps concurrent in-flight handleDecision goroutines.
 	// Without it, the http.Server is goroutine-per-connection with no
@@ -2425,15 +2427,19 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	// The site-root files crawlers read first (robots.txt, sitemaps, llms.txt,
 	// ads.txt; isCrawlerFileRequest): a crawler cannot solve the challenge.
 	// Lifted only for a plain target (the edge's plain=1: raw == decoded, no
-	// query), only under an AUTOMATIC vhost arm and / or a population floor
-	// (geo policy, LIST_CHALLENGE), only for a client nothing else singles out,
-	// never in lockdown or while the host is under attack, and behind
-	// CHALLENGE_CRAWLER_FILES. The WAF and the per-IP rules still see it.
-	if !locked && b.CrawlerFileLift != nil && r.URL.Query().Get("plain") == "1" &&
-		isCrawlerFileRequest(method, uri, qs) && b.CrawlerFileLift(host) {
+	// query), web scope only, only under an AUTOMATIC vhost arm and / or a
+	// population floor (geo policy, LIST_CHALLENGE), only for a client nothing
+	// else singles out, never in lockdown, on a CHALLENGE_VHOST host, under a
+	// manual arm or while the host is under attack (CrawlerFileLift, the
+	// engine's state: the entry's Reason only screens the common case), behind
+	// CHALLENGE_CRAWLER_FILES, and within the per-vhost budget of distinct
+	// names (crawlerFileBudget). The WAF and the per-IP rules still see it.
+	if (vhAction == "challenge" || (geoFloored && ipAction == "challenge")) && scope == "web" &&
+		!locked && b.CrawlerFileLift != nil && r.URL.Query().Get("plain") == "1" &&
+		isCrawlerFileRequest(method, uri, qs) {
 		ipClean := ipAction == "allow" || (geoFloored && ipAction == "challenge")
 		vhOK := vhAction != "challenge" || automaticVhostArmReason(vhReason)
-		if ipClean && vhOK {
+		if ipClean && vhOK && b.CrawlerFileLift(host) && b.crawlerBudget.allow(host, uri, now) {
 			if vhAction == "challenge" {
 				vhAction = "allow"
 			}

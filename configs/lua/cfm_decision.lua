@@ -198,6 +198,17 @@ end
 -- classify exposed so callers can key retry/log logic on the error class.
 M.classify_bridge_err = classify_bridge_err
 
+-- plain_target: the request target as sent (ngx.var.request_uri) IS the
+-- decoded path (ngx.var.uri) and there is no query (ngx.var.args). The daemon
+-- lifts the crawler files (robots.txt, sitemaps; isCrawlerFileRequest) only
+-- for plain=1: nginx sends the RAW target upstream, where
+-- `/%73earch/x/%2e%2e/%2e%2e/robots.txt` is a WordPress search (the
+-- well_known_plain lesson). An empty `?` reads as not plain (request_uri
+-- keeps it). Client:get also splits the cache key on it.
+function M.plain_target(request_uri, uri, args)
+  return (args == nil or args == "") and request_uri ~= nil and request_uri == uri
+end
+
 -- breaker_should_skip: should this RPC be short-circuited? true only for the
 -- hot-path READ kinds (`decision`, `fppolicy`) while the breaker is OPEN
 -- (BRK_UNTIL in the future) — they are the per-cache-miss blocking paths; the

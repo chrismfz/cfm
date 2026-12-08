@@ -74,6 +74,21 @@ do
   check(cached == nil, "allow+allow with a pending rule_action is NOT cached")
 end
 
+-- ── plain=1 goes to the bridge only for a plain target ───────────────────
+do
+  package.loaded["cjson.safe"]._decoded = { ip_action = "allow", vhost_action = "allow" }
+  local paths = {}
+  local sh = { get = function() return nil end, set = function() end, add = function() return true end }
+  local c = cfm_decision.new({ token = "t" .. string.rep("x", 32), fail_open = true, decision_cache_ttl_ms = 90000 }, { shdict = sh })
+  c.rpc = function(_, _, _, path) paths[#paths + 1] = path; return "BODY", nil end
+  c:get("1.2.3.4", "h", "/robots.txt", "", "GET", "https", "ua", "US", "web", true)
+  c:get("1.2.3.4", "h", "/robots.txt", "", "GET", "https", "ua", "US", "web", false)
+  c:get("1.2.3.4", "h", "/robots.txt", "", "GET", "https", "ua", "US", "web", nil)
+  check(paths[1] and paths[1]:find("&plain=1", 1, true) ~= nil, "plain=true sends &plain=1")
+  check(paths[2] and paths[2]:find("plain=", 1, true) == nil, "plain=false sends no plain")
+  check(paths[3] and paths[3]:find("plain=", 1, true) == nil, "plain=nil (the panel) sends no plain")
+end
+
 if fails > 0 then
   io.stderr:write("\n" .. fails .. " test(s) failed in cfm_decision_test.lua\n")
   os.exit(1)

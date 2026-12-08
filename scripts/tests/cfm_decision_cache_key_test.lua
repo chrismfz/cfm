@@ -120,6 +120,17 @@ check(dkp("/robots.txt", false):sub(-2) == "|r", "non-plain key carries the |r m
 check(dkp("/assets/app.css", false) == dkp("/assets/app.css", true),
       "static coalesce is unaffected by plain")
 
+-- ── plain_target: the edge's plainness test ────────────────────────────────
+local pt = cfm_decision.plain_target
+check(pt("/robots.txt", "/robots.txt", "") == true, "plain_target: raw == decoded, no query")
+check(pt("/robots.txt", "/robots.txt", nil) == true, "plain_target: nil args is no query")
+check(pt("/robots.txt?", "/robots.txt", "") == false, "plain_target: an empty ? is not plain")
+check(pt("/robots.txt?a=1", "/robots.txt", "a=1") == false, "plain_target: a query is not plain")
+check(pt("/%72obots.txt", "/robots.txt", "") == false, "plain_target: an escape is not plain")
+check(pt("/%73earch/x/%2e%2e/%2e%2e/robots.txt", "/robots.txt", "") == false, "plain_target: dot segments are not plain")
+check(pt("//robots.txt", "/robots.txt", "") == false, "plain_target: merged slashes are not plain")
+check(pt(nil, "/robots.txt", "") == false, "plain_target: no request_uri is not plain")
+
 if fails > 0 then
   io.stderr:write("\n" .. fails .. " test(s) failed in cfm_decision_cache_key_test.lua\n")
   os.exit(1)
