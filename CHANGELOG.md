@@ -26,16 +26,18 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   worker started before CFM's packaged Lua last changed (more than 15 min ago), so
   the edge is still running the old Lua. It also warns when the edge unit's
   last reload since it started failed (from the journal). The warning says to
-  restart the edge, not reload it: `cfm edge off`, `systemctl restart <unit>`,
-  `cfm edge on`. `whats_wrong` shows the warning too. On rigel (2026-12-08),
+  test the config first (`cfm-edge -t`): if it fails, fix it and reload, since
+  a restart would fail too. If it passes, restart the edge, not reload it:
+  `cfm edge off`, `systemctl restart <unit>`, `cfm edge on`. `whats_wrong`
+  shows the warning too. On rigel (2026-12-08),
   securetmp had replaced `/tmp` under cfm-edge's `PrivateTmp` after an unclean
   power loss, every reload failed with `status=226/NAMESPACE`, and the
   workers ran the old Lua for 8 hours after the upgrade.
 
 ### Changed
 - **A failed edge reload during a CFM upgrade is now loud.** The deb postinst
-  and the rpm `%post` print a warning block naming the unit, the restart
-  steps, `journalctl -u <unit>` and the check above, where they used to ignore
+  and the rpm `%post` print a warning block naming the unit, the config test
+  to run first, the restart steps, `journalctl -u <unit>` and the check above, where they used to ignore
   the failure (`|| true`). The upgrade itself still succeeds, and nothing
   HUPs the edge as a fallback: that would hide a unit that cannot reload.
 - **An automatic vhost challenge no longer answers crawlers' site files with
@@ -66,7 +68,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   decides nothing and changes nothing, and logs a warning saying which files
   stay. It used to log "IPv4 only" and try to remove the working IPv6 listen
   files; rigel kept IPv6 only because that removal failed too. A removal that
-  fails is reported as one ("the edge still listens on IPv6"). Files that are
+  fails is reported as one ("the edge still listens on IPv6"), on every path
+  that removes them (a failed config test, a failed reload, a reload that
+  did not bring the IPv6 listen up, the package deploy). Files that are
   already right are no longer rewritten at every edge start.
 
 ## 2026.12.08

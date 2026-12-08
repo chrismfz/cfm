@@ -268,8 +268,10 @@ Two signals, either one warns:
   finishing their connections, whose title says "is shutting down") started
   before the newest change of a packaged Lua module, more than 15 min ago.
   Not the newest worker: a worker that crashed is respawned from the master's
-  old cycle with a fresh start time. A change is the file's ctime: rpm and dpkg set
-  the mtime from the package, so the ctime is the install. The packaged
+  old cycle with a fresh start time. A change is the file's ctime, the
+  install on this node; the mtime is never read, because rpm and dpkg set it
+  from the package, i.e. the build host's clock, and a build host ahead of
+  the node would put the Lua after a reload that took. The packaged
   modules are `configs/lua/*.lua` (`edgePackagedLuaModules`, pinned to that
   directory by a test); the files the daemon writes there at run time (tokens,
   `cfm_bridge_config.lua`, the self IPs) are not counted, because the edge
@@ -298,10 +300,15 @@ Severities:
 - the Lua is newer than the workers but by less than 15 min ⇒ `ok` (an
   upgrade's reload under way).
 
-`next` is a restart, never a reload: `cfm edge off` (80/443 straight to the
-origin), `systemctl restart <unit>`, `cfm edge on` (with the panel ports
-through the edge, `cfm edge panel off` / `on` around it too). `journalctl -u
-<unit>` says why the reload failed. The package's own reload prints a loud
+`next` starts with the engine's config test (`cfm-edge -t`, `openresty -t`,
+`angie -t`): a config that fails it is the usual reason a reload fails, and a
+restart would then fail too and leave the edge down, so fix the config and
+reload. Only when the test passes was the failure in the unit's own setup
+(`status=226/NAMESPACE`), which no reload gets past: restart it, never
+reload: `cfm edge off` (80/443 straight to the origin), `systemctl restart
+<unit>`, `cfm edge on` (with the panel ports through the edge, `cfm edge
+panel off` / `on` around it too). `journalctl -u <unit>` says why the reload
+failed. The package's own reload prints a loud
 warning naming this check when it fails (the rpm `%post` and the deb
 postinst), and never HUPs the master instead: that would hide a unit that
 cannot reload.

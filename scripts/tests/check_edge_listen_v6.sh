@@ -951,6 +951,58 @@ run prestart
   && ok "prestart with files already right rewrites neither" || fail "prestart rewrote unchanged files"
 rm -f "$conf_dir"/cfm-listen-v6-*.conf
 
+# Every other path that removes the files says so only when they are gone. A
+# fake rm (on PATH, ahead of the real one) refuses the http file while
+# $tmp/rm.fail exists: a read-only file system or an immutable file after the
+# write. Each path must name the failed removal, never "removed".
+mkdir -p "$tmp/rmbin"
+cat >"$tmp/rmbin/rm" <<EOF_RM
+#!/bin/sh
+if [ -e "$tmp/rm.fail" ]; then
+  for a in "\$@"; do
+    case \$a in *cfm-listen-v6-http.conf) exit 1 ;; esac
+  done
+fi
+exec /bin/rm "\$@"
+EOF_RM
+chmod 0755 "$tmp/rmbin/rm"
+rm_path_saved=$PATH
+PATH="$tmp/rmbin:$PATH"
+no_removed_claim() {
+  grep -q "removed the IPv6 listen files\|removed them" "$tmp/out" && fail "$1: a failed removal must not read as one: $(cat "$tmp/out")"
+  ok "$1: the failed removal is named, not claimed"
+}
+# render: the config test fails with the listens, and they cannot go
+printf 'always' >"$tmp/engine.fail"; : >"$tmp/rm.fail"
+run render
+says "the config test failed with the IPv6 listens, and they could not be removed"
+no_removed_claim "render, config test failed"
+/bin/rm -f "$tmp/rm.fail"; rm -f "$tmp/engine.fail" "$conf_dir"/cfm-listen-v6-*.conf
+# render on a running edge: the reload fails
+: >"$tmp/edge.active"; : >"$tmp/reload.fail"; : >"$tmp/rm.fail"
+run render
+says "failed, and the IPv6 listen files could not be removed"
+no_removed_claim "render, reload failed"
+/bin/rm -f "$tmp/rm.fail"; rm -f "$tmp/reload.fail" "$conf_dir"/cfm-listen-v6-*.conf
+# render on a running edge: it reloads but does not listen on IPv6
+: >"$tmp/rm.fail"; : >"$tmp/edgectl.calls"
+run render
+says "does not listen on IPv6 (a port taken meanwhile?), and the IPv6 listen files could not be removed"
+no_removed_claim "render, no IPv6 listen after the reload"
+[ "$(grep -c reload "$tmp/edgectl.calls")" -eq 1 ] && ok "no reload back when the files are still there" \
+  || fail "reloaded back with the files still there: $(cat "$tmp/edgectl.calls")"
+/bin/rm -f "$tmp/rm.fail"; rm -f "$tmp/edge.active" "$conf_dir"/cfm-listen-v6-*.conf
+# deploy: kept files that now fail the config test
+run render
+expect present "deploy remove failure: the starting state"
+printf 'always' >"$tmp/engine.fail"; : >"$tmp/rm.fail"
+run deploy
+says "the config test fails with the kept IPv6 listens, and they could not be removed"
+no_removed_claim "deploy, config test failed"
+/bin/rm -f "$tmp/rm.fail"; rm -f "$tmp/engine.fail" "$conf_dir"/cfm-listen-v6-*.conf
+PATH=$rm_path_saved
+ss_v6
+
 # --- 3. package deploy hook ----------------------------------------------------
 awk '/^deploy_logrotate_config$/{exit} {print}' scripts/package-proxy-config-deploy.sh >"$tmp/functions.sh"
 grep -q '^deploy_edge_listen_v6()' "$tmp/functions.sh" || fail "deploy_edge_listen_v6 is not defined before the first top-level call"

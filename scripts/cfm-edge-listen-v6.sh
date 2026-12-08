@@ -571,8 +571,11 @@ reload_and_confirm() {
     rc_pre=0
     v6_listening && rc_pre=1
     if ! "$CFM_SYSTEMCTL" reload "$rc_unit" >/dev/null 2>&1; then
-        log "WARNING: $1: systemctl reload $rc_unit failed; removed the IPv6 listen files (IPv4 only from its next successful reload or start)"
-        remove_files "$2"
+        if remove_files "$2" || [ $? -ne 2 ]; then
+            log "WARNING: $1: systemctl reload $rc_unit failed; removed the IPv6 listen files (IPv4 only from its next successful reload or start)"
+        else
+            log "WARNING: $1: systemctl reload $rc_unit failed, and the IPv6 listen files could not be removed: they still apply at its next successful reload or start; once $2 is writable, check it with: cfm edge ipv6 status"
+        fi
         return 0
     fi
     if [ "$rc_pre" -eq 1 ]; then
@@ -588,10 +591,13 @@ reload_and_confirm() {
         rc_i=$((rc_i + 1))
         sleep 1
     done
-    log "WARNING: $1: reloaded $rc_unit but it does not listen on IPv6 (a port taken meanwhile?); removed the IPv6 listen files and reloaded back, IPv4 only"
-    remove_files "$2"
-    "$CFM_SYSTEMCTL" reload "$rc_unit" >/dev/null 2>&1 || true
-    re_reloaded=1
+    if remove_files "$2" || [ $? -ne 2 ]; then
+        log "WARNING: $1: reloaded $rc_unit but it does not listen on IPv6 (a port taken meanwhile?); removed the IPv6 listen files and reloaded back, IPv4 only"
+        "$CFM_SYSTEMCTL" reload "$rc_unit" >/dev/null 2>&1 || true
+        re_reloaded=1
+    else
+        log "WARNING: $1: reloaded $rc_unit but it does not listen on IPv6 (a port taken meanwhile?), and the IPv6 listen files could not be removed: its next reload tries the IPv6 listens again; once $2 is writable, check it with: cfm edge ipv6 status"
+    fi
     return 0
 }
 
@@ -728,8 +734,11 @@ render_engine() {
             log "$re_name: listening on IPv6 too ($re_reason); kept, config test passed"
             return 0
         fi
-        remove_files "$re_dir"
-        log "WARNING: $re_name: the config test fails with the kept IPv6 listens; removed them (applies at the next reload)"
+        if remove_files "$re_dir" || [ $? -ne 2 ]; then
+            log "WARNING: $re_name: the config test fails with the kept IPv6 listens; removed them (applies at the next reload)"
+        else
+            log "WARNING: $re_name: the config test fails with the kept IPv6 listens, and they could not be removed: the edge's next reload or start fails the same way; once $re_dir is writable, check it with: cfm edge ipv6 status"
+        fi
         return 0
     fi
 
@@ -779,7 +788,12 @@ render_engine() {
         fi
         return 0
     fi
-    remove_files "$re_dir"
+    if remove_files "$re_dir" || [ $? -ne 2 ]; then
+        :
+    else
+        log "WARNING: $re_name: the config test failed with the IPv6 listens, and they could not be removed: the edge's next reload or start fails the same way; once $re_dir is writable, check it with: cfm edge ipv6 status"
+        return 0
+    fi
     if engine_test "$re_name" "$re_bin"; then
         log "WARNING: $re_name: the config test failed with the IPv6 listens; removed them, IPv4 only"
     else

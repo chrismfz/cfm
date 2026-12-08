@@ -62,7 +62,7 @@ func TestEdgeReload_RigelWarns(t *testing.T) {
 		}
 	}
 	next := f["next"].(string)
-	for _, want := range []string{"cfm edge off", "systemctl restart cfm-edge.service", "cfm edge on"} {
+	for _, want := range []string{"cfm-edge -t", "cfm edge off", "systemctl restart cfm-edge.service", "cfm edge on"} {
 		if !strings.Contains(next, want) {
 			t.Errorf("next lacks %q: %s", want, next)
 		}
@@ -219,6 +219,14 @@ func TestNewestPackagedLua(t *testing.T) {
 	// rpm and dpkg set the mtime from the package; the ctime is the install.
 	if time.Since(newest) > time.Hour {
 		t.Fatalf("the ctime must win over an old package mtime: %v", newest)
+	}
+	// A build host whose clock ran ahead stamps a FUTURE mtime: it must not
+	// put the Lua after a reload that took (only the ctime counts).
+	future := time.Now().Add(6 * time.Hour)
+	_ = os.Chtimes(filepath.Join(dir, "cfm_waf.lua"), future, future)
+	newest, _, _, err = newestPackagedLua(dir)
+	if err != nil || newest.After(time.Now().Add(time.Minute)) {
+		t.Fatalf("a future package mtime leaked into the newest change: %v err=%v", newest, err)
 	}
 }
 

@@ -182,7 +182,7 @@ func probeEdgeReload(ctx context.Context, engine string) edgeReloadProbe {
 	// One second early: the master starts just before systemd records the job.
 	out, err := edgeHealthJournal(ctx, p.Unit, p.MasterStart.Add(-time.Second))
 	if err != nil {
-		p.JournalErr = errors.New("journalctl -u " + p.Unit + ": " + err.Error())
+		p.JournalErr = errors.New("journalctl _PID=1 UNIT=" + p.Unit + ": " + err.Error())
 		return p
 	}
 	if p.Jobs, err = parseReloadJobs(out); err != nil {
@@ -192,8 +192,9 @@ func probeEdgeReload(ctx context.Context, engine string) edgeReloadProbe {
 }
 
 // newestPackagedLua returns the newest change of a packaged module in dir:
-// its ctime (an upgrade's install time; rpm and dpkg set the mtime from the
-// package), or its mtime if that is newer.
+// its ctime, the time this node installed it. The mtime is never read: rpm
+// and dpkg set it from the package, i.e. the build host's clock, and a build
+// host ahead of the node would put the Lua "after" a reload that took.
 func newestPackagedLua(dir string) (newest time.Time, file string, count int, err error) {
 	for _, name := range edgePackagedLuaModules {
 		fi, serr := os.Stat(filepath.Join(dir, name))
@@ -201,12 +202,11 @@ func newestPackagedLua(dir string) (newest time.Time, file string, count int, er
 			continue
 		}
 		count++
-		t := fi.ModTime()
-		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-			if ct := time.Unix(int64(st.Ctim.Sec), int64(st.Ctim.Nsec)); ct.After(t) {
-				t = ct
-			}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !ok {
+			return time.Time{}, "", 0, errors.New("no ctime for " + filepath.Join(dir, name))
 		}
+		t := time.Unix(int64(st.Ctim.Sec), int64(st.Ctim.Nsec))
 		if t.After(newest) {
 			newest, file = t, name
 		}
@@ -224,8 +224,9 @@ func newestPackagedLua(dir string) (newest time.Time, file string, count int, er
 // systemd's JOB_TYPE=reload with JOB_RESULT, or, where those fields are
 // missing, its "Reloaded <unit>." / "Reload failed for <unit>." text. The
 // last non-job line between a reload's start and its failure is kept as its
-// cause (the unit's "Failed to set up mount namespacing: ..." /
-// "status=226/NAMESPACE").
+// cause (the manager's "Control process exited, code=exited,
+// status=226/NAMESPACE"; the child's own "Failed to set up mount
+// namespacing" line is not in a _PID=1 read).
 // A read that stops early is an error, never a shorter clean answer.
 func parseReloadJobs(out []byte) ([]reloadJob, error) {
 	var jobs []reloadJob
@@ -352,7 +353,11 @@ func edgeReloadFinding(engine string, p edgeReloadProbe, now time.Time, sev *sev
 	stale := behind && now.Sub(p.LuaNewest) >= edgeHealthReloadGrace
 	ev["stale_workers"] = stale
 
-	next := "restart the edge (a reload is not enough: one that failed in the unit's setup, such as `status=226/NAMESPACE` after securetmp replaced /tmp under its PrivateTmp, fails again until the unit restarts): `cfm edge off` (80/443 straight to the origin), `systemctl restart " + p.Unit + "`, `cfm edge on` (with the panel ports through the edge, `cfm edge panel off` / `on` around it too); `journalctl -u " + p.Unit + "` shows why the reload failed"
+	testCmd := engine
+	if prof, ok := edgeengine.Lookup(engine); ok && len(prof.Commands) > 0 {
+		testCmd = prof.Commands[0]
+	}
+	next := "first `" + testCmd + " -t`: a config that fails it is why the reload failed, and a restart would fail too and leave the edge down; fix the config and reload. When it passes, the failure was in the unit's own setup (such as `status=226/NAMESPACE` after securetmp replaced /tmp under its PrivateTmp), which no reload gets past: restart it, `cfm edge off` (80/443 straight to the origin), `systemctl restart " + p.Unit + "`, `cfm edge on` (with the panel ports through the edge, `cfm edge panel off` / `on` around it too); `journalctl -u " + p.Unit + "` shows why the reload failed"
 	var parts []string
 	if stale {
 		parts = append(parts, p.Unit+"'s oldest live worker started "+ts(p.OldestWorker)+", before CFM's Lua changed at "+ts(p.LuaNewest)+" ("+p.LuaFile+", "+ago(p.LuaNewest)+" ago): the edge is running the OLD Lua, the reload after that change did not take")
