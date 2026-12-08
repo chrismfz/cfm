@@ -35,7 +35,7 @@ func exemptPageBridge(t *testing.T) *NginxBridge {
 		}
 		return 6799
 	}
-	b.ChalExcludeHot = func(host, ua string, asn, ptr func() string, rule string) (string, string, bool) {
+	b.ChalExcludeHot = func(ip, host, ua string, asn, ptr func() string, rule string) (string, string, bool) {
 		if rule != "CHALLENGE_VHOST" || !strings.Contains(strings.ToLower(ua), "google-read-aloud") {
 			return "", "", false
 		}

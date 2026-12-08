@@ -220,13 +220,14 @@ type NginxBridge struct {
 
 	// ChalExcludeHot is the operator challenge-exclude file
 	// (webdetector_challenge_exclude.txt) evaluated WITHOUT DNS
-	// (ChallengeExclude.MatchNoDNS): (host, ua, asn "AS<n>", cached ptr,
+	// (ChallengeExclude.MatchNoDNS): (client ip for nets= rules, host, ua,
+	// asn "AS<n>", cached ptr,
 	// rule name) → (action skip|skip_vhost_only, matched); asn / ptr are lazy.
 	// A match lifts the VHOST-WIDE challenge only — never a per-IP challenge,
 	// never a block, never the WAF / traffic rules. nil when no exclude file
 	// is loaded. Set once at startup (SetChalExcludeHotFunc). Read by
 	// handleDecision and by the challenge page (challengePageExempt).
-	ChalExcludeHot func(host, ua string, asn, ptr func() string, rule string) (action, matched string, ok bool)
+	ChalExcludeHot func(ip, host, ua string, asn, ptr func() string, rule string) (action, matched string, ok bool)
 	// chalExcludeASNFn overrides the ASN source for ChalExcludeHot (tests
 	// only; nil = the enricher's mmdb read).
 	chalExcludeASNFn func(ip string) uint32
@@ -2524,7 +2525,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 			return ""
 		}
 		ptrFn := func() string { return lookupGeo().PTR }
-		if _, rule, ok := b.ChalExcludeHot(host, ua, asnFn, ptrFn, "CHALLENGE_VHOST"); ok {
+		if _, rule, ok := b.ChalExcludeHot(ip, host, ua, asnFn, ptrFn, "CHALLENGE_VHOST"); ok {
 			vhAction = "allow"
 			b.noteChalExcludeLift(host, ip, ua, rule, now)
 		}
@@ -2760,7 +2761,7 @@ func (b *NginxBridge) challengePageExempt(ip, host, ua, next string, now time.Ti
 		}
 		return ""
 	}
-	if _, rule, ok := b.ChalExcludeHot(host, ua, asnFn, ptrFn, "CHALLENGE_VHOST"); ok {
+	if _, rule, ok := b.ChalExcludeHot(ip, host, ua, asnFn, ptrFn, "CHALLENGE_VHOST"); ok {
 		return "exclude:" + rule, true
 	}
 	return "", false

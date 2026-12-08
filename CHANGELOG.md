@@ -167,6 +167,24 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   exploit's own marker; a leg that matches a shape or a size ships with its
   nft ban held per rule (docs/waf.md playbook, "Exception").
 
+### Added
+- **BestPrice feeds are no longer challenged, and the challenge exclude
+  file takes client IPs (`nets=`).** BestPrice's feed fetcher
+  (`BestPriceBot`) got the challenge page instead of a shop's product XML
+  whenever the vhost was under a vhost-wide challenge (naturehealth.gr,
+  tzampalampa.gr, e-vafeiadis.gr on 2026-12-08), and BestPrice switched a
+  shop off for it. Its IPs were already in the fleet whitelist, but an nft
+  allow never lifts an edge challenge. BestPrice publishes four static IPs
+  (bestprice.gr/bot.html) and no ranges, ASN or PTR, so no ua / asn / ptr
+  rule could name it. `webdetector_challenge_exclude.txt` now has a
+  `nets=` key (addresses / CIDRs, at most a /16 or IPv6 /32 per entry; a
+  rule with a bad entry is dropped whole and logged), matched on the edge
+  decision, the challenge page, the vhost uniqIP count and the log-driven
+  arming, like the other keys. The shipped file exempts BestPrice's four
+  addresses, with no UA condition (the same IPs fetch the feed's images with
+  a browser UA). Like every exclude rule it lifts a vhost-wide challenge,
+  never a per-IP challenge or a block, never the WAF, and a vhost lockdown
+  withdraws it.
 ### Removed
 - **The malformed-burst challenge rule (`CHALLENGE_MALFORMED_MIN` /
   `_TTL`).** It never ran (its keys were never read), and a week's replay

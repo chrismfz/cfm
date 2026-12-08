@@ -24,7 +24,7 @@ func TestNginxBridgeChalExcludeHotDowngrade(t *testing.T) {
 	var calls []call
 	// Shaped like the shipped rule: asn=as32934; ua=*meta*; action=skip — the
 	// "AS<n>" string the bridge hands over is what the detectors matcher keys on.
-	b.ChalExcludeHot = func(host, ua string, asn, ptr func() string, rule string) (string, string, bool) {
+	b.ChalExcludeHot = func(ip, host, ua string, asn, ptr func() string, rule string) (string, string, bool) {
 		if !strings.Contains(strings.ToLower(ua), "meta") {
 			calls = append(calls, call{host, ua, "", rule})
 			return "", "", false
@@ -93,5 +93,58 @@ func TestNginxBridgeChalExcludeHotDowngrade(t *testing.T) {
 	}
 	if len(calls) != 0 {
 		t.Fatalf("matcher consulted for a blocked IP: %+v", calls)
+	}
+}
+
+// The exclude file's nets= rules match on the client address, so every caller
+// of ChalExcludeHot must hand over the request IP: the edge decision, the
+// challenge page and the vhost uniqIP count. A BestPrice-shaped rule
+// (four static IPs, its image fetches with a browser UA) lifts a vhost-wide
+// challenge for those IPs only.
+func TestChalExcludeHot_PassesTheClientIP(t *testing.T) {
+	const bestPrice = "139.91.201.40"
+	b := NewNginxBridge("/tmp/cfm-test.sock", "tok", time.Minute, time.Minute)
+	b.chalExcludeASNFn = func(string) uint32 { return 0 }
+	var seen []string
+	b.ChalExcludeHot = func(ip, host, ua string, asn, ptr func() string, rule string) (string, string, bool) {
+		seen = append(seen, ip)
+		return "skip", "nets=" + bestPrice + "; action=skip", ip == bestPrice
+	}
+	safari := "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_2) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/13.0.4 Safari/605.1.15"
+	decide := func(ip string) map[string]any {
+		b.mu.Lock()
+		b.vhState["www.naturehealth.gr"] = bridgeVhostEntry{Action: "challenge", Expires: time.Now().Add(time.Minute)}
+		b.mu.Unlock()
+		q := url.Values{"ip": {ip}, "host": {"www.naturehealth.gr"}, "uri": {"/xml_bestprice.php"}, "method": {"GET"}, "ua": {safari}}
+		rr := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/nginx/decision?"+q.Encode(), nil)
+		req.Header.Set("X-CFM-Token", "tok")
+		b.handleDecision(rr, req)
+		var payload map[string]any
+		_ = json.Unmarshal(rr.Body.Bytes(), &payload)
+		return payload
+	}
+	if got := decide(bestPrice); got["vhost_action"] != "allow" {
+		t.Fatalf("nets-excluded client must not be vhost-challenged, got %+v", got)
+	}
+	if got := decide("139.91.201.41"); got["vhost_action"] != "challenge" {
+		t.Fatalf("a neighbour must stay challenged, got %+v", got)
+	}
+	if len(seen) != 2 || seen[0] != bestPrice || seen[1] != "139.91.201.41" {
+		t.Fatalf("decision handed the matcher %q, want the request IPs", seen)
+	}
+
+	now := time.Now()
+	if why, ok := b.challengePageExempt(bestPrice, "www.naturehealth.gr", safari, "/xml_bestprice.php", now); !ok || !strings.HasPrefix(why, "exclude:") {
+		t.Fatalf("challenge page: got (%q, %v), want an exclude redirect", why, ok)
+	}
+	if _, ok := b.challengePageExempt("139.91.201.41", "www.naturehealth.gr", safari, "/xml_bestprice.php", now); ok {
+		t.Fatal("challenge page exempted a neighbour")
+	}
+	if !b.vhostChallengeExemptClient(bestPrice, "www.naturehealth.gr", safari, false, now) {
+		t.Fatal("uniqIP count: nets-excluded client counted")
+	}
+	if b.vhostChallengeExemptClient("139.91.201.41", "www.naturehealth.gr", safari, false, now) {
+		t.Fatal("uniqIP count: neighbour exempted")
 	}
 }

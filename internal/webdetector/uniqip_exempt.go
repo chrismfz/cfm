@@ -99,7 +99,7 @@ func (b *NginxBridge) vhostChallengeExemptClient(ip, host, ua string, bypass boo
 			return ""
 		}
 		noPTR := func() string { return "" }
-		if _, _, ok := b.ChalExcludeHot(host, ua, asnFn, noPTR, "CHALLENGE_VHOST"); ok {
+		if _, _, ok := b.ChalExcludeHot(ip, host, ua, asnFn, noPTR, "CHALLENGE_VHOST"); ok {
 			return true
 		}
 	}
