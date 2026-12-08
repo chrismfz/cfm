@@ -280,7 +280,7 @@ request takes no shared-dict lock and a quiet node still writes its windows:
   - `nowaf_<why>`: the request never reached the WAF's body decision. The
     log phase tells why (`cfm_body_facts.nowaf_reason`), from a mark that
     cfm.lua and cfm_panel.lua each set in `ngx.ctx` (`cfm_bf_ran`),
-    `$cfm_bypass_ip` and `$upstream_addr`, in this order:
+    `$cfm_bypass_ip`, `$upstream_addr` and `$cfm_pass`, in this order:
     - `nowaf_panel`: a panel port (cfm_panel.lua ran). It reads no body by
       design: cpsrvd authenticates, and the panel WAF checks headers and
       URI only.
@@ -288,17 +288,28 @@ request takes no shared-dict lock and a quiet node still writes its windows:
       by a vhost lockdown included (it skips the WAF too).
     - `nowaf_nolua`: a location that runs neither handler (the challenge
       endpoints, a panel port's transfer tunnel, any location with its own
-      `access_by_lua`).
-    - `nowaf_answered`: cfm.lua ran and the edge answered itself, with no
-      upstream (a block, a challenge, a rate limit). Not a gap: the body
-      never reached an origin. A 499 or 408 with no upstream is not counted
-      here but as `nowaf_exempt`: the client gave up, or stalled, while nginx
-      was still reading the body for the origin.
+      `access_by_lua`), and a request nginx itself refused before the access
+      phase (the server-level `limit_req` / `limit_conn`, a panel port's
+      `error_page 497` for plain HTTP).
+    - `nowaf_answered`: cfm.lua ran and the edge answered itself: no
+      upstream, and `$cfm_pass` empty (a block, a challenge, a Lua rate
+      limit). Not a gap: the body never reached an origin.
     - `nowaf_exempt`: cfm.lua ran and passed the request to the origin
       without the WAF (an exemption step: `/.well-known/`, the panel proxy
-      subdomains' API, …). The one to read when it is large.
+      subdomains' API, …). The one to read when it is large. An upload to
+      such a step that the client dropped mid-body counts here too: nginx
+      had not reached the origin yet (no upstream; it logs 400 on HTTP/1.1,
+      499 on HTTP/2), but `$cfm_pass` names it.
 
-    `v=1` lines (before the split) carry a single `nowaf`.
+    `v=1` lines (before the split) carry a single `nowaf`. In the one
+    window that spans the upgrade's reload, an old worker still draining
+    can flush `nowaf` counts that the `v=2` line does not print, so the
+    outcomes add up to less than `cand` there.
+
+    An internal redirect after cfm.lua (an `error_page`, such as
+    cfm-admin's on an upstream 5xx, or the micro-cache `ngx.exec`) loses
+    `ngx.ctx`: a body the WAF already counted is then counted a second time,
+    as `nowaf_nolua`.
   - `wafoff`: the whole WAF is excluded for the host / path, or is off on
     the node (or did not load).
   - `full`: read, the rules saw all of it.

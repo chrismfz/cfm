@@ -57,6 +57,16 @@ r = H.run{ method = "POST", uri = "/wp-login.php", body = "log=a&pwd=b",
 check(r.ok, "cfm.lua ran with the WAF off: " .. tostring(r.err))
 check(r.SH:get(key("o", "wafoff", "le32k")) == 1, "WAF off: the body counts as wafoff")
 
+-- a crawler a vhost lockdown holds skips the WAF on purpose: the log phase
+-- calls it nowaf_bypass, so the access phase must not count it as wafoff
+r = H.run{ method = "POST", uri = "/wp-login.php", body = "log=a&pwd=b", lockdown = { ["example.com"] = true },
+           vars = { http_content_type = "application/x-www-form-urlencoded", http_content_length = "11",
+                    server_port = "443", cfm_body_buffered = "1", cfm_bypass_ip = "1" } }
+check(r.ok, "cfm.lua ran for a held crawler: " .. tostring(r.err))
+local wafoff_keys = 0
+for k in pairs(r.SH.store) do if k:find("^bf|1|o|wafoff|") then wafoff_keys = wafoff_keys + 1 end end
+check(wafoff_keys == 0, "a lockdown-held crawler is not counted as wafoff")
+
 -- a small one: full
 r = post("/wp-login.php", "log=a&pwd=b", "application/x-www-form-urlencoded")
 check(r.SH:get(key("o", "full", "le32k")) == 1, "a small body read whole: full")

@@ -23,7 +23,8 @@
 --       skip_<why>  not read: why is waf_body_gate_reason's answer (ct, nocl,
 --              big), "method" (a body on a method the WAF never reads) or
 --              "other" (cfm_waf_util did not load)
---       wafoff the whole WAF is excluded for this host / path
+--       wafoff the whole WAF is excluded for this host / path, or is off
+--              on the node (or did not load)
 --     plus how many read bodies nginx had spooled to a temp file, and how many
 --     were read only because the location buffers them (burn-in);
 --   * per request that ran waf.check(): its time in microseconds (both passes
@@ -362,23 +363,30 @@ end
 --                 bypass variable, which is why bypass is asked before nolua)
 --   bypass        $cfm_bypass_ip: "1" crawler, "2" CDN (cfm.lua Step 0; a
 --                 crawler held by a vhost lockdown skips the WAF too)
---   upstream_addr $upstream_addr: empty when the edge answered itself
---   status        $status: a 499 / 408 with no upstream is a client that gave
---                 up (or stalled) while nginx was still reading the body for
---                 the origin, not an edge answer: counted as exempt, since a
---                 large upload that times out is a body this measures
+--   upstream_addr $upstream_addr: empty when no upstream was contacted
+--   pass          $cfm_pass, read only where cfm.lua ran (its servers declare
+--                 it, `set $cfm_pass ""`): "" on the edge's own answers, the
+--                 origin when cfm.lua sent the request there. An origin-bound
+--                 upload the client dropped mid-body has no upstream either
+--                 (nginx connects after reading it) and logs 400 on HTTP/1.1,
+--                 499 on HTTP/2: the status cannot tell it from an edge
+--                 answer, $cfm_pass can.
+-- Not told apart: nginx's own limit_req / limit_conn reject before the access
+-- phase (nolua), and an internal redirect after cfm.lua (an error_page, the
+-- micro-cache ngx.exec) loses ngx.ctx, so a body the WAF already counted is
+-- counted again as nolua.
 -- The panel ports read no body by design (cpsrvd authenticates; cfm_panel.lua
 -- runs a header / URI WAF only); their challenge and transfer sub-locations
 -- run neither handler and count as nolua. The panel is told by the ctx mark,
 -- never by $cfm_panel_origin: a `set` variable read in a server that never
 -- sets it logs "using uninitialized variable" (uninitialized_variable_warn
 -- is on).
-function _M.nowaf_reason(ran, bypass, upstream_addr, status)
+function _M.nowaf_reason(ran, bypass, upstream_addr, pass)
   if ran == "panel" then return "nowaf_panel" end
   if bypass == "1" or bypass == "2" then return "nowaf_bypass" end
   if ran ~= "web" then return "nowaf_nolua" end
   if (upstream_addr == nil or upstream_addr == "" or upstream_addr == "-")
-     and status ~= "499" and status ~= "408" then
+     and (pass == nil or pass == "") then
     return "nowaf_answered"
   end
   return "nowaf_exempt"
@@ -397,12 +405,13 @@ function _M.on_log()
   count(key(w, "cand"), 1)
   local ctx = ngx.ctx
   if not ctx.cfm_bf_seen then
-    local status = var.status
-    local o = _M.nowaf_reason(ctx.cfm_bf_ran, var.cfm_bypass_ip, var.upstream_addr, status)
+    local ran = ctx.cfm_bf_ran
+    local o = _M.nowaf_reason(ran, var.cfm_bypass_ip, var.upstream_addr,
+                              ran == "web" and var.cfm_pass or nil)
     local f = { o = o, sz = _M.size_bucket(cl), ct = media_type(var.http_content_type), cl = cl }
     count(key(w, "o", o, f.sz), 1)
     local sh = dict()
-    if sh then maybe_sample(sh, w, f, var.host, var.uri, method, var.server_port, nil, status) end
+    if sh then maybe_sample(sh, w, f, var.host, var.uri, method, var.server_port, nil, var.status) end
   end
 end
 

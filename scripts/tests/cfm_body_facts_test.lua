@@ -139,9 +139,9 @@ check(bf.nowaf_reason(nil, nil, nil) == "nowaf_nolua", "no marks at all: nolua")
 check(bf.nowaf_reason("web", "", nil) == "nowaf_answered", "the edge answered itself (no upstream)")
 check(bf.nowaf_reason("web", "0", "") == "nowaf_answered", "empty upstream_addr")
 check(bf.nowaf_reason("web", "", "1.2.3.4:443") == "nowaf_exempt", "cfm.lua ran, origin reached, no WAF")
-check(bf.nowaf_reason("web", "", nil, "499") == "nowaf_exempt", "a client that gave up mid-upload is not an edge answer")
-check(bf.nowaf_reason("web", "", nil, "408") == "nowaf_exempt", "nor one whose body timed out")
-check(bf.nowaf_reason("web", "", nil, "403") == "nowaf_answered", "a 403 with no upstream is the edge's")
+check(bf.nowaf_reason("web", "", nil, "https://127.0.0.1:443") == "nowaf_exempt",
+      "origin-bound, no upstream yet (an upload dropped mid-body: 400 / 499): not an edge answer")
+check(bf.nowaf_reason("web", "", nil, "") == "nowaf_answered", "no upstream, no pass: the edge's own answer")
 for _, o in ipairs({ "nowaf_bypass", "nowaf_panel", "nowaf_answered", "nowaf_exempt", "nowaf_nolua" }) do
   local found = false
   for _, x in ipairs(bf.OUTCOMES) do if x == o then found = true end end
@@ -166,12 +166,16 @@ check(logs[#logs]:find(" st=200$"), "the sample carries the response status")
 -- a small body: sampled only where the location is the question (exempt, nolua)
 local before = #logs
 var.request_method = "POST"; var.http_content_length = "500"; var.host = "small.example"; var.uri = "/x"
+local scount_before = dict:get(k("scount"))
 ctx.cfm_bf_ran = "web"; var.cfm_bypass_ip = "1"; var.upstream_addr = "1.2.3.4:443"
 bf.on_log()                               -- bypass, 500 B: counted, not sampled
 check(#logs == before, "a small bypassed body is not sampled")
 var.cfm_bypass_ip = ""; var.upstream_addr = nil; var.status = "403"
 bf.on_log()                               -- answered by the edge: never sampled
 check(#logs == before, "an edge-answered body is not sampled")
+var.cfm_pass = "https://127.0.0.1:443"; var.status = "400"
+bf.on_log()                               -- origin-bound, dropped mid-upload: exempt (counted, path already sampled)
+var.cfm_pass = nil
 var.upstream_addr = "1.2.3.4:443"; var.status = "200"
 bf.on_log()                               -- exempt, 500 B: sampled
 check(#logs == before + 1 and logs[#logs]:find("o=nowaf_exempt host=small.example", 1, true), "small exempt sampled")
@@ -186,10 +190,10 @@ check(#logs == before + 3, "one small nolua sample for a path, whatever the host
 -- and they have a cap of their own, never using the main one
 for i = 1, 30 do var.uri = "/p" .. i; bf.on_log() end
 check(#logs == before + 10, "small samples stop at their own cap of 10")
-check((dict:get(k("scount")) or 0) < 40, "the main sample cap is untouched by small samples")
+check(dict:get(k("scount")) == scount_before, "the main sample cap is untouched by small samples")
 flushed()
 check(dict:get(k("o", "nowaf_bypass", "le32k")) == 1 and dict:get(k("o", "nowaf_answered", "le32k")) == 1
-      and dict:get(k("o", "nowaf_exempt", "le32k")) == 1 and dict:get(k("o", "nowaf_nolua", "le32k")) == 36,
+      and dict:get(k("o", "nowaf_exempt", "le32k")) == 2 and dict:get(k("o", "nowaf_nolua", "le32k")) == 36,
       "every small body counted under its reason")
 var.cfm_bypass_ip = nil; var.upstream_addr = nil; var.status = nil; ctx.cfm_bf_ran = nil
 
@@ -203,7 +207,7 @@ bf.tick(false)
 check(#logs == nlogs + 2, "two summary lines")
 local bodies, timing = logs[nlogs + 1], logs[nlogs + 2]
 check(bodies:find("^%[cfm_body_facts%] kind=bodies v=2 window=600 start=" .. (w * W)), "bodies line header")
-check(bodies:find(" cand=41 ", 1, true), "cand")
+check(bodies:find(" cand=42 ", 1, true), "cand")
 check(bodies:find(" nowaf_panel=le8m:1", 1, true) and bodies:find(" nowaf_nolua=le32k:36", 1, true) and bodies:find(" cut=le8m:2", 1, true)
       and bodies:find(" full=le32k:1", 1, true) and bodies:find(" skip_big=le8m:1", 1, true)
       and bodies:find(" skip_nocl=nocl:1", 1, true) and bodies:find(" skip_ct=le256k:1", 1, true), "outcomes")
