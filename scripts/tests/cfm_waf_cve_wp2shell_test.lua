@@ -195,9 +195,44 @@ acts(req{ args = "rest_route=/batch/v1", deferred = true, headers = json_cut_hea
 -- A body the edge never read.
 acts(req{ args = "rest_route=/batch/v1", unread = true, headers = json_cut_headers(3091262) },
      "OVERSIZE: unread body", OVERSIZE, "block")
+-- Order: in cfm.lua's body burn-in only BURNIN_ENFORCE_IDS blocks are
+-- enforced and the pass ends at the first block, so padding built to trip an
+-- earlier block rule (10005's revslider words) must not shadow 10011.
+do
+  local body = '{"pad":"action=revslider_ajax_action&client_action=update_plugin ' .. PAD
+  acts(req{ args = "rest_route=/batch/v1", body = body:sub(1, 32768) },
+       "OVERSIZE wins over a revslider block in the padding (burn-in order)", OVERSIZE, "block")
+end
 -- A login cookie (the block editor's widget save can be large): logonly.
+do
+  local h = json_cut_headers(90000); h["X-WP-Nonce"] = "0123456789"
+  acts(req{ uri = "/wp-json/batch/v1", body = PAD, headers = h, cookie = WP_COOKIE },
+       "OVERSIZE with a WordPress login cookie and a REST nonce: recorded, not refused", OVERSIZE_LI, "logonly")
+end
+acts(req{ uri = "/wp-json/batch/v1", args = "_wpnonce=0123456789", body = PAD, headers = json_cut_headers(90000),
+          cookie = WP_COOKIE },
+     "OVERSIZE with a login cookie and ?_wpnonce=: recorded, not refused", OVERSIZE_LI, "logonly")
+-- A forged cookie alone is anonymous to WordPress (no nonce: cookie auth
+-- dropped), so it does not soften OVERSIZE.
 acts(req{ uri = "/wp-json/batch/v1", body = PAD, headers = json_cut_headers(90000), cookie = WP_COOKIE },
-     "OVERSIZE with a WordPress login cookie: recorded, not refused", OVERSIZE_LI, "logonly")
+     "OVERSIZE: login cookie with no REST nonce", OVERSIZE, "block")
+do
+  local h = json_cut_headers(90000); h["X-WP-Nonce"] = "0123456789"
+  acts(req{ uri = "/wp-json/batch/v1", body = PAD, headers = h, cookie = "x=wordpress_logged_in_abc=1" },
+       "OVERSIZE: the cookie name only inside another cookie's value", OVERSIZE, "block")
+end
+-- A GET / PUT the gate takes as a POST: WordPress reads the body from
+-- php://input whatever the method; the edge reads none of a GET's.
+acts(req{ method = "GET", args = "rest_route=/batch/v1",
+          headers = { ["X-HTTP-Method-Override"] = "POST", ["Content-Type"] = "application/json",
+                      ["Content-Length"] = "4000" } },
+     "OVERSIZE: GET with a body under X-HTTP-Method-Override: POST", OVERSIZE, "block")
+acts(req{ method = "GET", args = "rest_route=/batch/v1&_method=POST",
+          headers = { ["Transfer-Encoding"] = "chunked" } },
+     "OVERSIZE: chunked GET under ?_method=POST", OVERSIZE, "block")
+acts(req{ method = "PUT", args = "rest_route=/batch/v1&_method=POST", body = PAD:sub(1, 2000),
+          headers = json_cut_headers(200000) },
+     "OVERSIZE: PUT under ?_method=POST, body held in part", OVERSIZE, "block")
 
 -- Form-encoded batch: WordPress reads `requests` from $_POST / $_GET too.
 local FORM = { ["Content-Type"] = "application/x-www-form-urlencoded" }
@@ -252,6 +287,8 @@ clean(req{ uri = "/wp-json/batch/v1",
 clean(req{ uri = "/wp-json/batch/v1",
            body = '{"requests":[{"method":"GET","path":"/wp/v2//posts"}]}' },
       "a double slash before a route segment is not the confusion")
+clean(req{ method = "GET", headers = { ["X-HTTP-Method-Override"] = "POST" }, args = "rest_route=/batch/v1" },
+      "query-only GET under the override, no body declared")
 clean(req{ method = "GET", headers = {}, args = "rest_route=/batch/v1&requests[0][path]=///" },
       "plain GET to the batch route (WordPress does not serve it)")
 clean(req{ args = "rest_route=/batch/v1", deferred = true, headers = { ["Content-Type"] = "application/json" } },

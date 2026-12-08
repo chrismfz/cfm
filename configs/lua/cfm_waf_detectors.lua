@@ -5310,15 +5310,32 @@ end
 -- pass (body is "" here, not cut); `unread`: the edge never read it.
 function _M.detect_cve_wp2shell_shape(m_lower, args, body, headers, cookie, nab, deferred, unread)
   body, headers, nab = body or "", headers or {}, nab or ""
-  local logged_in = cookie and cookie:find("wordpress_logged_in_", 1, true) ~= nil
+  -- A login is the logged-in cookie by NAME plus a REST nonce: WordPress
+  -- drops cookie auth from a REST request without one (rest_cookie_check_
+  -- errors) and refuses a bad one, and the block / widget editors always send
+  -- X-WP-Nonce. A forged cookie alone is anonymous to WordPress, so it must
+  -- not turn OVERSIZE into a log line.
+  local logged_in = cookie ~= nil and (";" .. cookie):find(";%s*wordpress_logged_in_[%w]*=") ~= nil
+  if logged_in then
+    local n = header_string(headers["x-wp-nonce"] or headers["X-WP-Nonce"])
+    logged_in = (n ~= nil and n ~= "")
+      or (type(args) == "string" and ("&" .. args):find("&_wpnonce=[^&]") ~= nil)
+  end
+  local cl_raw = headers["content-length"] or headers["Content-Length"]
+  local cl = tonumber(header_string(cl_raw) or "")
   local cut = false
-  if m_lower == "post" then
-    if deferred then
-      local cl = tonumber(header_string(headers["content-length"] or headers["Content-Length"]) or "")
-      cut = cl ~= nil and cl > AUTH_BODY_CUT
-    else
-      cut = unread or body_was_cut(body, headers)
-    end
+  if deferred then
+    cut = cl ~= nil and cl > AUTH_BODY_CUT
+  elseif m_lower == "post" then
+    cut = unread or body_was_cut(body, headers)
+  else
+    -- A GET / PUT / PATCH the gate took as a POST (_method, X-HTTP-Method-
+    -- Override): WordPress reads its body from php://input whatever the
+    -- method, while the edge reads none of a GET's and only part of a PUT's.
+    -- Any declared body the edge did not hold whole is cut; a query-only GET
+    -- (no Content-Length, no Transfer-Encoding) is not.
+    local te = headers["transfer-encoding"] or headers["Transfer-Encoding"]
+    cut = unread or te ~= nil or (cl ~= nil and cl > #body) or #body >= AUTH_BODY_CUT
   end
   if cut and not logged_in then return "OVERSIZE" end
 

@@ -26,9 +26,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   through `POST /?rest_route=/batch/v1` with 2.7–3.1 MB bodies: the payload
   sat past the 32 KB the edge reads, and a POST over 1 MB is read only in the
   body burn-in, where 10011 was not enforced. 10011 now blocks a batch/v1
-  POST whose body was cut (or not read) when the client has no
-  `wordpress_logged_in_` cookie (`BATCH_OVERSIZE`; with the cookie it only
-  logs), is in `BURNIN_ENFORCE_IDS`, also reads a form-encoded batch
+  POST whose body was cut (or not read) when the client is not logged in
+  (`BATCH_OVERSIZE`; a `wordpress_logged_in_*` cookie with a REST nonce only
+  logs, a forged cookie without one does not), and a GET / PUT turned into a
+  POST by the method override that carries a body. It is in
+  `BURNIN_ENFORCE_IDS` and runs first, with 10021 / 10024 / 10027, so a
+  padding built to trip another block rule cannot end the burn-in pass
+  before it. It also reads a form-encoded batch
   (`DESYNC`, `SQLI`), a `rest_route` in the POST body and a POST by
   `_method` / `X-HTTP-Method-Override`, and logs two new shapes in burn-in:
   a `//` path confusion (`BATCH_PATH_CONFUSION`) and a nested batch

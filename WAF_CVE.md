@@ -104,7 +104,7 @@ where only the block rules in `BURNIN_ENFORCE_IDS` (`configs/lua/cfm.lua`)
 are enforced: today **10011, 10021, 10024, 10027, 10028, 10030, 10031, 10033, 10034**. A rule whose
 exploit arrives that way must be in that list and must run before any other
 block rule that the same request can trip (the pass ends at the first block,
-enforced or not). That is why 10021, 10024, 10027 and 10030 run first in
+enforced or not). That is why 10021, 10024, 10027, 10011 and 10030 run first in
 `check()`, and why 10028, 10034, then 10031 / 10033 run early in the burn-in second pass
 (`ctx.burnin_pass`, after 10027 and 10030) but late otherwise.
 
@@ -128,7 +128,7 @@ Every rule below ships at edge default **`block`** (Lua `CFG` and Go
 | 10008 | `rule_cve_fusion_builder` | CVE-2026-6279 (RCE), CVE-2026-8713 (file delete) | Avada / Fusion Builder | `fusion_get_widget_markup` + base64 `render_logics` → dangerous callable; `fusion_form_submit_ajax` + `privacy_expiration_action` | armed |
 | 10009 | `rule_cve_kirki_forgot_password` | CVE-2026-8206 | Kirki | `POST /wp-json/KirkiComponentLibrary/v1/kirki-forgot-password` + `username` & `email` | armed |
 | 10010 | `rule_cve_gf_multi_uploader` | CVE-2025-23921 | Multi Uploader for Gravity Forms | `gf_page=upload` + `gform_unique_id` traversal → `.phtml`/`.php` | armed |
-| 10011 | `rule_cve_wp2shell` | CVE-2026-63030 (desync), CVE-2026-60137 (SQLi) | WordPress core | a POST naming REST `batch/v1` (path, `?rest_route=`, a body `rest_route`, or `_method` / `X-HTTP-Method-Override` POST): `"///"` primer (`DESYNC`); SQL breakout in `author_exclude`/`author_not_in` (`SQLI`), JSON or form; a body cut past `waf_body_max_len` with no `wordpress_logged_in_` cookie (`OVERSIZE`; with the cookie `OVERSIZE:WP_LOGGED_IN`, logonly); a `//` path confusion (`PATH_CONFUSION`) or a batch nested in a batch (`NESTED`), logonly burn-in | armed (in `BURNIN_ENFORCE_IDS`) |
+| 10011 | `rule_cve_wp2shell` | CVE-2026-63030 (desync), CVE-2026-60137 (SQLi) | WordPress core | a POST naming REST `batch/v1` (path, `?rest_route=`, a body `rest_route`, or `_method` / `X-HTTP-Method-Override` POST): `"///"` primer (`DESYNC`); SQL breakout in `author_exclude`/`author_not_in` (`SQLI`), JSON or form; a body cut past `waf_body_max_len` with no login (`OVERSIZE`; a `wordpress_logged_in_*` cookie WITH a REST nonce, `X-WP-Nonce` or `?_wpnonce=`, is `OVERSIZE:WP_LOGGED_IN`, logonly: WordPress treats a cookie without a nonce as anonymous); a GET / PUT under the method override with a body the edge did not hold (`OVERSIZE`); a `//` path confusion (`PATH_CONFUSION`) or a batch nested in a batch (`NESTED`), logonly burn-in. Residuals: a `rest_route` in a form body AFTER 32 KB of padding (the gate never sees the route), a forged login cookie plus a scraped logged-out `wp_rest` nonce; FP risk: a cookie-less REST client (Application Passwords, JWT) or a renamed `LOGGED_IN_COOKIE` sending a batch over 32 KB | armed (in `BURNIN_ENFORCE_IDS`; runs in step 0, before every block rule the burn-in does not enforce) |
 | 10012 | `rule_cve_woocommerce_payments` | CVE-2023-28121 | WooCommerce Payments | `X-WCPAY-Platform-Checkout-User` header present, all methods | armed |
 | 10013 | `rule_cve_gravity_smtp` | CVE-2026-4020 | Gravity SMTP | unauth `/gravitysmtp/v1/tests/mock-data` (both permalink forms) | armed |
 | 10014 | `rule_cve_sppagebuilder_upload` | CVE-2026-48908 | SP Page Builder (Joomla) | `com_sppagebuilder` + `task=asset.upload*` + php-exec payload | armed |
