@@ -305,21 +305,14 @@ Kept here so a later session finds them; strike one when it is done or decided.
 - ~~**`verify_fcrdns` on a vhost-wide challenge**~~ — **decided 2026-12-07: no change** (operator). A `ptr=… verify_fcrdns=1` exclude rule never lifts a vhost-wide challenge at the edge (`MatchNoDNS` skips the whole rule: no DNS on the hot path), and the bridge's good-bot exemption verifies only Google / Bing / Meta, so Ahrefs, Semrush and googlezip.net are challenged under a vhost arm. The edge read (entry 2026-12-07 night, "verify_fcrdns") found it happening: SemrushBot 9.2 % and AhrefsBot 5.8 % of their requests challenged, almost all on armed farm vhosts. Accepted: the crawlers are not the farm, an arm lasts ~25 min and they retry; the cost falls on a tenant's Semrush / Ahrefs audit report. Reopen on a tenant's complaint, with the option measured here: add the two crawlers (not SiteAuditBot / AhrefsSiteAudit, which a customer points at any site) to `internal/goodbot`'s FCrDNS list.
 - **Inline PTR in the per-IP emits' `isExcluded`** (closed draft chrismfz/cfm#1818): bounded-budget design ready; reopen only if `webdetector run timeout` returns with that stack (0 since #1813).
 
-### Docs sweep 2026-12-04: stale or contradictory (left for their own changes)
+### Docs sweep 2026-12-04: still open
 
-Found by a read-only sweep of `docs/` while writing the arming doc (now `docs/challenge-arming.md`);
-recorded here, not fixed, so a later session does not trip on them.
+The rest of that sweep was fixed or folded into `docs/challenge.md` /
+`docs/challenge-arming.md` (2026-12-08 consolidation; the full list is in git history).
 
-- ~~**`CHALLENGE_V2_CONFIRM=auto` "armed from S3" is not wired**~~ — the plan was dropped 2026-12-07 (above).
-- ~~**R0 (IP reputation) still `- [ ]`**~~ checked 2026-12-07: cfm-web serves the per-IP history and score (MCP `check_ip` / `ip_reputation`).
-- **Missed reads**: the distributed tell is logged hourly since 2026-12-07 (`signal=distributed`); its first week's read follows a week after the deploy. The unsolved-hold review is decided (above).
-- ~~**This journal's §3 fleet table**~~ updated 2026-12-07. (§2's "Next read: 2026-12-01 (read 9)" never happened under that name: the dated entries since replace the numbered reads.)
-- ~~**The traffic-classifier doc's "apply the shadow config on speedhost"** (doc since merged into `docs/challenge.md`)~~ checked off 2026-12-07.
-- ~~**`roadmaps/php-runtime-defense.md`** "not started"~~ fixed 2026-12-07 (P0a shipped).
+- **Missed reads**: the distributed tell is logged hourly since 2026-12-07 (`signal=distributed`); its first week's read follows a week after the deploy.
 - **The score's known weaknesses** (backlog #62: 499 in `err_ratio`, windowed-MAX ratios, the saturated `ua_diversity` reference; `docs/challenge-arming.md` §1.2) are still in the code and feed `score_on` (see `docs/challenge-arming.md` P2).
 - **Challenge Access-Control entries are not mirrored into the vhost uniqIP count** (`challenge-access-control.md` §2.4 B deferred).
-- ~~**`CHALLENGE_HTTP10` never fires**~~ (its counter is never written) — **dropped 2026-12-07** (operator; the rule, its counter and its key reader are gone, `h10` stays). Every node carries the reference `CHALLENGE_HTTP10_MIN = 1` uncommented, so filling the counter would challenge an IP after one HTTP/1.0 request fleet-wide; `h10` measured the population near empty (one vhost, 4 requests, in the 2026-12-04 evening read). A `CHALLENGE_HTTP10_MIN` line left in a live file is read by nothing.
-- ~~**The confirm step's `confirm=abandoned`** (now `docs/challenge.md` §7.1)~~ noted there 2026-12-07: a non-click has no line of its own.
 
 ## 5. Entry template
 
