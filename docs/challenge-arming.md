@@ -276,6 +276,8 @@ exclude / `CHALLENGE_VHOST_IGNORE` > automatic arm.
   for solves with no input ([`challenge.md`](challenge.md)). A `www.` host
   follows its apex's state (an operator usually names the apex; visitors
   arrive on `www.`), unless `attack off` was set on the `www.` host itself.
+  That exception touches only the confirm step: the apex's manual challenge
+  still covers `www.` (`coveringManualArm`).
 - **A cPanel tenant's own arm** (the "Emergency challenge" card on the
   Controls page the plugin iframe opens; `challenge/vhost/add|remove` with a
   scoped token, only on the tenant's own vhosts): capped at 24 h
@@ -331,7 +333,8 @@ in brackets when it differs).
   was one agency address). Lines: `[challenge] unsolved_hold
   verdict=hold|would_hold`.
 - **`challenge_cookie_discard`** (its own `[challenge_cookie_discard]`
-  section, alert-only): an address that re-solves many times within
+  section; alert-only unless the operator sets `BLOCK`, and the web nodes
+  run `BLOCK = 24h`, so there it bans): an address that re-solves many times within
   `WINDOW` (10 m, `MIN_SOLVES = 8`) never stores its clearance. On the 23 h
   calibration corpus every `MIN_SOLVES` from 5 to 12 picked the same four
   addresses: if it ever needs to be more aggressive, the lever is `WINDOW`,
@@ -963,7 +966,7 @@ one UA on two ASNs (RCN, Cox).
 
 **The limits the read must keep in mind** (S0 as built):
 - **An attack can become the normal.** Only quiet runs feed it (`chal=none`,
-  no ledger arm, no badge tell, the bot-UA set not capped, 5+ clients),
+  no ledger arm, no badge tell but `bots`, the bot-UA set not capped, 5+ clients),
   which keeps most attacks out, not all. Five ways in: a persistent farm
   under every bar (no tell, no arm); a crowd that ramps up before its arm;
   a `www.` host under its apex's `uniqpaths_short` arm (the ledger does not
@@ -1010,7 +1013,7 @@ one UA on two ASNs (RCN, Cox).
 ### 6.5 The P6 design, if the replay supports it
 
 Kept so a later build does not start from scratch; nothing of it is built
-beyond `vhost_features` and `shift=`.
+beyond `vhost_features`, `shift=` and the anomaly badge (P6 V0, §2.5).
 
 - **The arm rule:** the anomaly AND at least two behaviour or audience tells
   among its top features (the score names them, like `contra=`). A single

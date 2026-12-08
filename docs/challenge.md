@@ -641,7 +641,8 @@ among people with real input):
   answering the image. A CDN that caches the pixel makes a whole vhost read
   `px_end=load` with `px` absent, and a few thousand /64s can fill the budget
   node-wide (every `px` absent). Read `px` with `px_end`: an image blocker reads
-  `px_end=pending`, and `error` is also an edge refusing the image.
+  `px_end=error` (so does an edge refusing the image), while `pending` is a
+  fast solve that beat the image's `onload`, which people produce too.
 - **`voices_os=mismatch`:** Firefox's `resistFingerprinting` sends a Windows UA
   on every OS and may list no voices: a mismatch population with no farm in it.
 - **`ua_ch`:** `none` comes from Chrome before 89, old-Chromium browsers (UC
@@ -847,7 +848,7 @@ tells.
 | open | **The policy id on `ja4n`** | Cheap now that no fingerprint policy was ever armed (operator, 2026-12-05); waits for the shadow to show how often the JA4 is missing (no hook, an evicted entry) |
 | open | **Signal C before any enforcement** | Re-key on `firewall.CountKey`, a reaper for `vhostSuppressLoggedAt`, cancellable good-bot DNS, an IPv6 compare audit (§11) |
 | open | **`cred_stuffing` / `stolen_admin` node detectors** (R0's node side) | Alerts only, separate PRs; the `stolen_admin` prototype read gave ~10 alerts a week out of ~20k admin logins |
-| open | **Backend-cost abuse with little edge traffic** (heavy CPU / DB, `db_web_pressure` `few_hits_high_pressure`) | Detected read-only today; the idea is an alert or enforcement path for it, outside the challenge (backend: alert, LVE, kill, suspend). Lesson: drill both apex and `www.` before calling it edge-invisible (e-vafeiadis, 2026-08-21, was `www.` at 2.74 rps). Not the "Class-2 flood" of §11 |
+| open | **Backend-cost abuse with little edge traffic** (`few_hits_high_pressure`) | Not a challenge item: tracked in [`challenge-arming.md`](challenge-arming.md) §8. Not the "Class-2 flood" of §11 |
 | open | **`solver_farm` `throttle` actuator** | Not built; the documented fallback if a farm needs an actuator (§3) |
 | open | **Unsolved hold on a shared egress** | A solve on the address frees every client there (the Democritus University NAT): keep the entry after a solve on a held address if it matters. The hold's gain (origin pages after the challenge ran out) was never measured |
 | frozen | `harden` rung; the rung-mark store eviction; under_attack I3–I5; Track-1 surface throttle / gate-before-origin and Signals F / G / H | Candidate 6; "mark store full" live; I3 picked up; the next Class-2 flood |
