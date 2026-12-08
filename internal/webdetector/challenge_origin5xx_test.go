@@ -17,25 +17,41 @@ func TestOrigin5xxSpan_FailingFor(t *testing.T) {
 		clientTotal: map[string]int{"a": 30, "b": 10, "c": 10},
 	}
 	// For a: others b, c (2 clients) drew 10 of 70 = 14%: under a fifth.
-	if s.failingFor("a") {
+	if s.failingFor("a", nil) {
 		t.Errorf("a's own 5xx must not make the vhost fail for a")
 	}
 	// For b: others a, c drew 35 of 90 = 39%, from 2 clients.
-	if !s.failingFor("b") {
+	if !s.failingFor("b", nil) {
 		t.Errorf("b: others show the origin failing")
 	}
 	// For d: others a, b, c drew 40 of 100.
-	if !s.failingFor("d") {
+	if !s.failingFor("d", nil) {
 		t.Errorf("d: others show the origin failing")
 	}
 	// One other client is not enough, whatever its share.
 	one := origin5xxSpan{total: 50, c5xx: 50,
 		client5xx: map[string]int{"a": 25, "b": 25}, clientTotal: map[string]int{"a": 25, "b": 25}}
-	if one.failingFor("a") {
+	if one.failingFor("a", nil) {
 		t.Errorf("a single other client must not make the vhost fail")
 	}
-	if (&origin5xxSpan{}).failingFor("a") {
+	if (&origin5xxSpan{}).failingFor("a", nil) {
 		t.Errorf("empty span")
+	}
+}
+
+// Heavy clients are left out of the others: b and c cannot exempt each other.
+func TestOrigin5xxSpan_HeavyOthersLeftOut(t *testing.T) {
+	s := origin5xxSpan{
+		total: 260, c5xx: 240,
+		client5xx:   map[string]int{"b": 80, "c": 80, "d": 80},
+		clientTotal: map[string]int{"b": 80, "c": 80, "d": 80, "v": 20},
+	}
+	heavy := map[string]bool{"b": true, "c": true, "d": true}
+	if s.failingFor("b", heavy) {
+		t.Errorf("heavy others must not make the vhost fail for b")
+	}
+	if !s.failingFor("b", nil) {
+		t.Errorf("without the heavy set the others do show failing")
 	}
 }
 
@@ -296,6 +312,15 @@ func TestAllowListedClientNotChallenged(t *testing.T) {
 	if why := e.challengeSkip(node, "other.example", "", "CHALLENGE_ERR_RATIO"); why != "" {
 		t.Fatalf("a lockdown on a vhost the client reached must withdraw it: %q", why)
 	}
+	// An IPv6 client counts as its /64: a sibling address on a locked-down
+	// vhost withdraws the exemption.
+	const v6a, v6b = "2001:db8:1:2::a", "2001:db8:1:2::b"
+	proxyipfilter.SetFeed("MYALLOW", true, []string{node, "2001:db8:1:2::/64"}, nil)
+	e.ingest(LogRec{TS: now, IP: v6b, Host: "api.example", Method: "get", URI: "/", Status: 200,
+		Bytes: 1, UA: "a", Upstream: true, UpstreamName: "cfm_apache"}, "raw")
+	if why := e.challengeSkip(v6a, "other.example", "", "CHALLENGE_ERR_RATIO"); why != "" {
+		t.Fatalf("a /64 sibling on a locked-down vhost must withdraw it: %q", why)
+	}
 	// A lockdown on a vhost the client never reached does not.
 	e.nginxBridge.setVhostLockdowns(map[string]time.Time{"elsewhere.example": time.Now().Add(time.Hour)})
 	if why := e.challengeSkip(node, "other.example", "", "CHALLENGE_ERR_RATIO"); why != "allow:feed:MYALLOW" {
@@ -323,6 +348,68 @@ func TestOriginRecovered_OutageBucketsStayUncounted(t *testing.T) {
 	}
 	if got := emitPerIP(e); got[visitor] != "" {
 		t.Fatalf("a visitor's 502s from an outage that has since ended counted against it (%s)", got[visitor])
+	}
+	// The origin has answered for 90 s: it is not reported failing, although
+	// the outage's buckets are still skipped.
+	if _, ok := e.origin5xxPrev()["busy.example"]; ok {
+		t.Fatalf("a vhost whose origin answers again is still reported failing")
+	}
+}
+
+// The outage is reported failing while it lasts, and answering again as soon
+// as the last originSpan holds no uncounted 5xx, not when the window ages out.
+func TestOrigin5xxFailing_ReportedWhileItLasts(t *testing.T) {
+	e := origin5xxTestEngine()
+	base := float64(time.Now().Unix()) - 110
+	for c := 0; c < 3; c++ {
+		ingest502(e, base, fmt.Sprintf("192.0.2.%d", 10+c), "x.example", 10)
+	}
+	emitPerIP(e)
+	if _, ok := e.origin5xxPrev()["x.example"]; !ok {
+		t.Fatalf("the outage must be reported failing")
+	}
+	for i := 0; i < 20; i++ {
+		for c := 0; c < 5; c++ {
+			e.ingest(LogRec{TS: base + 40 + float64(i*3), IP: fmt.Sprintf("198.51.100.%d", c), Host: "x.example",
+				Method: "get", URI: "/", Status: 200, Bytes: 1, UA: "m",
+				Upstream: true, UpstreamName: "cfm_apache"}, "raw")
+		}
+	}
+	emitPerIP(e)
+	if _, ok := e.origin5xxPrev()["x.example"]; ok {
+		t.Fatalf("still reported failing 60 s after the origin answered again")
+	}
+}
+
+// With the shipped CHALLENGE_RPS_5XX_MIN = 0.9 (108 5xx in the window) a
+// visitor that reaches it is heavy next to a site's one-hit bots: it is still
+// exempted when those light clients show the origin failing (LVE 508).
+func TestOriginDown_ProductionThreshold_HeavyVisitorExempt(t *testing.T) {
+	e := NewEngine(Config{
+		Every: time.Second, Window: 2 * time.Minute,
+		OpenRestySock:          "/nonexistent/cfm_origin5xx_test.sock",
+		ChallengeIP5xxRPSMin:   0.9,
+		ChallengeIPErrRatioMin: 0.99,
+		ChallengeIP4xxRPSMin:   10,
+	})
+	now := float64(time.Now().Unix())
+	for c := 0; c < 50; c++ {
+		ingest502(e, now, fmt.Sprintf("198.51.100.%d", c), "lve.example", 1)
+	}
+	const visitor = "203.0.113.80"
+	ingest502(e, now, visitor, "lve.example", 120)
+	if got := emitPerIP(e); got[visitor] != "" {
+		t.Fatalf("a visitor of a vhost at its LVE limit was challenged (%s)", got[visitor])
+	}
+	// Control: on a healthy vhost the same visitor is challenged.
+	e2 := NewEngine(Config{
+		Every: time.Second, Window: 2 * time.Minute,
+		OpenRestySock:        "/nonexistent/cfm_origin5xx_test.sock",
+		ChallengeIP5xxRPSMin: 0.9, ChallengeIP4xxRPSMin: 10,
+	})
+	ingest502(e2, now, visitor, "lve.example", 120)
+	if got := emitPerIP(e2); got[visitor] != "CHALLENGE_RPS_5XX" {
+		t.Fatalf("control: %v", got)
 	}
 }
 

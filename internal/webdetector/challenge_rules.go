@@ -1007,7 +1007,13 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                                         // NEW: sample method/status if known
                                         if ctx := lastCtx[c.ip]; ctx.Method != "" { extra["method"] = ctx.Method }
                                         sampleStatus := 0
-                                        if ctx := lastCtx[c.ip]; ctx.Status != 0 { sampleStatus = o5j.sampleStatus(c.ip, ctx.Host, ctx.Status, extra) }
+                                        // The sample may be from another vhost than c.host: only one
+                                        // on c.host is judged as uncounted there.
+                                        if ctx := lastCtx[c.ip]; ctx.Status != 0 {
+                                            j := o5j
+                                            if !strings.EqualFold(strings.TrimSpace(ctx.Host), strings.TrimSpace(c.host)) { j = nil }
+                                            sampleStatus = j.sampleStatus(c.ip, ctx.Host, ctx.Status, extra)
+                                        }
 
                                         a := core.Alert{
                                                 When:    now,

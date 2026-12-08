@@ -39,14 +39,19 @@ import (
 // The client is judged without its own requests on purpose: a client that
 // alone drives a vhost into 5xx (a flood that hits the account's LVE limit, a
 // probe that crashes a script) would otherwise make the vhost read as failing
-// and exempt itself. A heavy client (originHeavyFloor requests or more, and
-// originHeavyFactor times the vhost's lower-quartile client) is never
-// exempted: three cooperating flooders would otherwise exempt each other,
-// while an outage's visitors and pollers stay well under it. What remains:
-// flooders who are every client of a vhost look like an outage by status
-// codes alone (CHALLENGE_RPS_TOTAL still applies). A sporadic 500 on a busy
-// vhost is far under a fifth. An API vhost with a single consumer has no
-// others: its consumer is still counted (allow-list it, challengeSkip).
+// and exempt itself. For the same reason the other HEAVY clients
+// (originHeavyFloor requests or more, and originHeavyFactor times the vhost's
+// lower-quartile client) are left out of the picture too: three cooperating
+// flooders would otherwise exempt each other, and are judged like a single
+// one, against the light clients alone. A heavy client is itself exempted
+// like any other when the light clients show the origin failing: a visitor
+// who draws the 108 5xx CHALLENGE_RPS_5XX_MIN = 0.9 needs in a window is
+// heavy next to a site's one-hit bots, and is exactly whom the exemption is
+// for. What remains: flooders that overload an account until its light
+// clients draw 5xx too look like an outage by status codes alone
+// (CHALLENGE_RPS_TOTAL still applies). A sporadic 500 on a busy vhost is far
+// under a fifth. An API vhost with a single consumer has no others: its
+// consumer is still counted (allow-list it, challengeSkip).
 //
 // The vhost's picture is built from the per-address counters the client
 // counts use (ips, ips5xx, minus ipsChalExempt): the bucket totals include the
@@ -68,58 +73,92 @@ type origin5xxSpan struct {
 	clientTotal map[string]int
 }
 
-func (s *origin5xxSpan) addBucket(b *bucketSW, keyOf map[string]string) {
+// bucketSpan is one bucket's picture, from the per-address counters the
+// client counts use (ips minus ipsChalExempt, ips5xx).
+func bucketSpan(b *bucketSW, keyOf map[string]string) origin5xxSpan {
+	s := origin5xxSpan{clientTotal: map[string]int{}, client5xx: map[string]int{}}
 	for ip, n := range b.ips {
-		k := keyOf[ip]
 		n -= b.ipsChalExempt[ip]
 		if n <= 0 {
 			continue
 		}
 		s.total += n
-		if s.clientTotal == nil {
-			s.clientTotal = map[string]int{}
-		}
-		s.clientTotal[k] += n
+		s.clientTotal[keyOf[ip]] += n
 	}
 	for ip, n := range b.ips5xx {
 		s.c5xx += n
-		if s.client5xx == nil {
-			s.client5xx = map[string]int{}
-		}
 		s.client5xx[keyOf[ip]] += n
+	}
+	return s
+}
+
+// add adds (sign 1) or removes (sign -1) o's counts.
+func (s *origin5xxSpan) add(o *origin5xxSpan, sign int) {
+	if s.clientTotal == nil {
+		s.clientTotal = map[string]int{}
+	}
+	if s.client5xx == nil {
+		s.client5xx = map[string]int{}
+	}
+	s.total += sign * o.total
+	s.c5xx += sign * o.c5xx
+	for k, n := range o.clientTotal {
+		if s.clientTotal[k] += sign * n; s.clientTotal[k] == 0 {
+			delete(s.clientTotal, k)
+		}
+	}
+	for k, n := range o.client5xx {
+		if s.client5xx[k] += sign * n; s.client5xx[k] == 0 {
+			delete(s.client5xx, k)
+		}
 	}
 }
 
-// failingFor reports whether, leaving client k's own requests out, the others
-// show the origin failing over this span.
-func (s *origin5xxSpan) failingFor(k string) bool {
-	others := len(s.client5xx)
-	if _, ok := s.client5xx[k]; ok {
-		others--
+// failingFor reports whether, leaving client k's own requests and the heavy
+// clients' out, the others show the origin failing over this span.
+func (s *origin5xxSpan) failingFor(k string, heavy map[string]bool) bool {
+	others, total, c5xx := 0, s.total, s.c5xx
+	for c, n := range s.client5xx {
+		if c == k || heavy[c] {
+			c5xx -= n
+			continue
+		}
+		others++
+	}
+	for c, n := range s.clientTotal {
+		if c == k || heavy[c] {
+			total -= n
+		}
 	}
 	if others < originFailingOthers {
 		return false
 	}
-	total := s.total - s.clientTotal[k]
-	c5xx := s.c5xx - s.client5xx[k]
 	return total > 0 && c5xx > 0 && c5xx*100 >= total*originFailingSharePct
 }
 
-// heavyFrom returns the request count from which a client of this span is
-// heavy: originHeavyFactor times its lower-quartile client, at least
-// originHeavyFloor.
-func (s *origin5xxSpan) heavyFrom() int {
+// heavyClients returns the clients of this span with originHeavyFloor
+// requests or more and originHeavyFactor times its lower-quartile client.
+func (s *origin5xxSpan) heavyClients() map[string]bool {
 	if len(s.clientTotal) == 0 {
-		return originHeavyFloor
+		return nil
 	}
 	ts := make([]int, 0, len(s.clientTotal))
 	for _, n := range s.clientTotal {
 		ts = append(ts, n)
 	}
 	sort.Ints(ts)
-	h := ts[len(ts)/4] * originHeavyFactor
-	if h < originHeavyFloor {
-		h = originHeavyFloor
+	from := ts[len(ts)/4] * originHeavyFactor
+	if from < originHeavyFloor {
+		from = originHeavyFloor
+	}
+	var h map[string]bool
+	for k, n := range s.clientTotal {
+		if n >= from {
+			if h == nil {
+				h = map[string]bool{}
+			}
+			h[k] = true
+		}
 	}
 	return h
 }
@@ -172,7 +211,9 @@ func (j *origin5xxJudgement) sampleStatus(ip, host string, status int, extra map
 }
 
 // judgeOrigin5xx judges every vhost's 5xx (the caller holds e.mu). prev is
-// the set of vhosts the last pass left 5xx out on, for recentOK.
+// the set of vhosts the last pass reported failing, for recentOK. Each
+// bucket's picture is built once; the span around a bucket is a running sum
+// (buckets are in time order), so a pass is linear in the window.
 func (e *Engine) judgeOrigin5xx(prev map[string]struct{}) *origin5xxJudgement {
 	j := &origin5xxJudgement{
 		skip:      map[string]map[time.Time]map[string]bool{},
@@ -186,10 +227,10 @@ func (e *Engine) judgeOrigin5xx(prev map[string]struct{}) *origin5xxJudgement {
 			continue
 		}
 		bs := hs.buckets
+		recentFrom := bs[len(bs)-1].to.Add(-originSpan)
 		if _, was := prev[host]; was {
-			from := bs[len(bs)-1].to.Add(-originSpan)
 			for i := range bs {
-				if bs[i].to.After(from) {
+				if bs[i].to.After(recentFrom) {
 					j.recentOK[host] += bs[i].total - bs[i].c5xx
 				}
 			}
@@ -217,31 +258,35 @@ func (e *Engine) judgeOrigin5xx(prev map[string]struct{}) *origin5xxJudgement {
 				}
 			}
 		}
+		spans := make([]origin5xxSpan, len(bs))
 		var win origin5xxSpan
 		for i := range bs {
-			win.addBucket(&bs[i], keyOf)
+			spans[i] = bucketSpan(&bs[i], keyOf)
+			win.add(&spans[i], 1)
 		}
-		heavy := win.heavyFrom()
+		heavy := win.heavyClients()
 		var hostSkip map[time.Time]map[string]bool
 		u := origin5xxUncounted{total: win.total}
 		skippedClients := map[string]bool{}
+		current := false // a bucket in the last originSpan had 5xx left out
+		var around origin5xxSpan
+		lo, hi := 0, 0 // around = spans[lo:hi]
 		for i := range bs {
 			b := &bs[i]
+			for hi < len(bs) && bs[hi].from.Before(b.to.Add(originSpan)) {
+				around.add(&spans[hi], 1)
+				hi++
+			}
+			for lo < hi && !bs[lo].to.After(b.from.Add(-originSpan)) {
+				around.add(&spans[lo], -1)
+				lo++
+			}
 			if len(b.ips5xx) == 0 {
 				continue
 			}
-			var around origin5xxSpan
-			for x := range bs {
-				if bs[x].to.After(b.from.Add(-originSpan)) && bs[x].from.Before(b.to.Add(originSpan)) {
-					around.addBucket(&bs[x], keyOf)
-				}
-			}
 			for ip, n := range b.ips5xx {
 				k := keyOf[ip]
-				if win.clientTotal[k] >= heavy {
-					continue
-				}
-				if !win.failingFor(k) && !around.failingFor(k) {
+				if !win.failingFor(k, heavy) && !around.failingFor(k, heavy) {
 					continue
 				}
 				if hostSkip == nil {
@@ -254,11 +299,19 @@ func (e *Engine) judgeOrigin5xx(prev map[string]struct{}) *origin5xxJudgement {
 				j.at[ip+"|"+host] = true
 				u.c5xx += n
 				skippedClients[k] = true
+				if b.to.After(recentFrom) {
+					current = true
+				}
 			}
 		}
 		if hostSkip != nil {
 			j.skip[host] = hostSkip
 			j.keyOf[host] = keyOf
+		}
+		// Reported (noteOrigin5xxFailing) only while the origin is failing
+		// NOW: older outage buckets stay skipped to the window's end, but
+		// must not hold the "answering again" line back that long.
+		if current {
 			u.clients = len(skippedClients)
 			j.uncounted[host] = u
 		}
@@ -275,7 +328,9 @@ type origin5xxUncounted struct {
 
 // noteOrigin5xxFailing logs each vhost whose 5xx started, or stopped, being
 // left out since the last pass: one line per change, not per tick. A vhost
-// leaves the set when its clients' 5xx count again; that is logged as the
+// is in the set while 5xx in its last originSpan are left out (older outage
+// buckets stay skipped to the window's end, but do not keep it there), and
+// leaves it when none are; that is logged as the
 // origin answering only when it did answer non-5xx recently (recentOK), not
 // when its traffic merely stopped or aged out. It returns the vhosts it
 // reports as turned failing and as answering again (sorted).
@@ -362,8 +417,8 @@ func (e *Engine) challengeSkip(ip, host, ua, rule string) string {
 	return ""
 }
 
-// clientOnLockedVhost reports whether host, or any vhost ip sent requests to
-// in the window, is in lockdown. Lockdowns are rare: with none (the usual
+// clientOnLockedVhost reports whether host, or any vhost ip (or an address of
+// its /64) sent requests to in the window, is in lockdown. Lockdowns are rare: with none (the usual
 // case) it costs one read-locked length check. The caller must not hold e.mu.
 func (e *Engine) clientOnLockedVhost(ip, host string) bool {
 	br := e.nginxBridge
@@ -374,6 +429,10 @@ func (e *Engine) clientOnLockedVhost(ip, host string) bool {
 	if host != "" && br.vhostLockedDown(host, now) {
 		return true
 	}
+	// The counts group an IPv6 client by its /64 (firewall.CountKey): a
+	// sibling address on a locked-down vhost counts as the client's.
+	key := firewall.CountKey(ip)
+	grouped := key != ip
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	for h, hs := range e.hosts {
@@ -383,6 +442,14 @@ func (e *Engine) clientOnLockedVhost(ip, host string) bool {
 		for i := range hs.buckets {
 			if hs.buckets[i].ips[ip] > 0 {
 				return true
+			}
+			if !grouped {
+				continue
+			}
+			for a := range hs.buckets[i].ips {
+				if a != ip && firewall.CountKey(a) == key {
+					return true
+				}
 			}
 		}
 	}

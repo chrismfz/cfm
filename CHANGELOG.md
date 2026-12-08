@@ -68,9 +68,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
     stay in the client's total and its 4xx still count. A client is judged
     without its own requests, so one that alone drives a vhost into 5xx (a
     flood hitting the LVE limit, a probe crashing a script) is still
-    challenged, as is a heavy client (60+ requests and 20x the vhost's
-    lower-quartile client, so cooperating flooders cannot exempt each other)
-    and the lone consumer of an API vhost. A `[challenge_origin_5xx]` line in
+    challenged, as is the lone consumer of an API vhost; the other heavy
+    clients (60+ requests and 20x the vhost's lower-quartile client) are
+    left out of the picture too, so cooperating flooders cannot exempt each
+    other, while a heavy visitor is still exempted when the light clients
+    show the origin failing. A `[challenge_origin_5xx]` line in
     `cfm.challenges.log` marks when a vhost's 5xx start being left out, and
     when it answers non-5xx again; a challenge whose last request was such a
     5xx carries it as `status_uncounted`, not as its `status`;
