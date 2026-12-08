@@ -157,7 +157,7 @@ func TestLockdownFeed(t *testing.T) {
 func TestHandleDecision_LockdownWithdrawsLifts(t *testing.T) {
 	b := NewNginxBridge("/tmp/cfm-test.sock", "tok", time.Minute, time.Minute)
 	b.chalExcludeASNFn = func(string) uint32 { return 714 }
-	b.ChalExcludeHot = func(host, ua string, asn, ptr func() string, rule string) (string, string, bool) {
+	b.ChalExcludeHot = func(ip, host, ua string, asn, ptr func() string, rule string) (string, string, bool) {
 		return "skip", "asn=as714; action=skip", asn() == "AS714"
 	}
 	accessCalls := 0

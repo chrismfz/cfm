@@ -20,7 +20,7 @@ func appleExcludeBridge(t *testing.T) *NginxBridge {
 		}
 		return 6799
 	}
-	b.ChalExcludeHot = func(host, ua string, asn, ptr func() string, rule string) (string, string, bool) {
+	b.ChalExcludeHot = func(ip, host, ua string, asn, ptr func() string, rule string) (string, string, bool) {
 		if rule != "CHALLENGE_VHOST" {
 			return "", "", false
 		}
@@ -113,7 +113,7 @@ func TestVhostChallengeExemptClient(t *testing.T) {
 	}
 	// The count side never asks the enricher for a PTR (no reverse lookup):
 	// a ptr= rule cannot match, so its client counts.
-	b.ChalExcludeHot = func(host, ua string, asn, ptr func() string, rule string) (string, string, bool) {
+	b.ChalExcludeHot = func(ip, host, ua string, asn, ptr func() string, rule string) (string, string, bool) {
 		return "skip", "asn=as15169; ptr=*.googlezip.net", ptr() != ""
 	}
 	if b.vhostChallengeExemptClient("66.249.80.1", "shop.gr", "mozilla/5.0", false, now) {

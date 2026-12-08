@@ -24,6 +24,12 @@
 #                     asn=15169 == asn=as15169). Globs allowed: asn=as1516?
 #   ptr=PATTERN       Reverse-DNS hostname glob (e.g. *.googlebot.com)
 #   host=PATTERN      Request vhost glob (e.g. *.example.com)
+#   nets=LIST         Client addresses / CIDRs, separated by commas or spaces
+#                     (a bare address is its /32 or /128). For a partner that
+#                     publishes static IPs and nothing a ua / asn / ptr rule can
+#                     key on. At most a /16 (IPv4) or /32 (IPv6) per entry; a
+#                     rule with an entry that does not parse or is wider is
+#                     dropped WHOLE (logged), never kept without it.
 #   verify_fcrdns=1   After PTR matches, require forward-confirmed rDNS — the
 #                     PTR hostname must resolve back to the request IP. This is
 #                     the spoof-proof check; recommended for all PTR rules.
@@ -179,6 +185,16 @@ asn=as13414; ua=*twitterbot*;          action=skip
 # 5) Skroutz crawler (ASN-only).
 # -----------------------------------------------------------------------------
 asn=as202042; action=skip
+
+# -----------------------------------------------------------------------------
+# 5b) BestPrice feed fetcher (BestPriceBot) — its published static IPs.
+#     https://www.bestprice.gr/bot.html lists exactly these four addresses and
+#     no ranges, ASN or PTR; 139.91.0.0/16 and 62.103.124.0/24 are shared
+#     networks, so neither an asn= rule nor the whole /24 would do. No ua=: the
+#     same IPs fetch the feed's product images with a browser UA. If the page's
+#     list changes, change this line.
+# -----------------------------------------------------------------------------
+nets=139.91.201.40, 139.91.200.222, 62.103.124.3, 62.103.124.5; action=skip
 
 # -----------------------------------------------------------------------------
 # 6) Apple (e.g. WKWebView / Apple Bot ASN).
