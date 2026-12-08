@@ -843,7 +843,7 @@ tells.
 | open | **C5** `challenge_ask_missed` into R0 | The node side is built; the cfm-web signal type, then a read of who leaves asks unclicked on many vhosts |
 | open | **Candidate 5** `CHALLENGE_V2_ENFORCE` | A switch that turns rejects into `would_v2` and keeps the telemetry |
 | open | **Candidate 6** faster in-page PoW solver | Then the `harden` rung, after a measurement |
-| open | **The fallback's GR/CY audience** | Replace it with a pattern trigger (invariant 3) |
+| open | **The fallback's GR/CY audience** | Replace it with a pattern trigger (invariant 3), or turn the fallback off: 30 days to 12-08 gave 28 asks to 17 IPs and 0 clicks (journal, 2026-12-08 evening), so `CHALLENGE_V2_FALLBACK = off` would remove the only use of GR/CY as a criterion at no measured cost. Operator decision pending |
 | open | **`would_confirm` exit** | The `hw` marker's one-week shadow exit was never recorded; it asks since 2026-12-03 (`hs_add`'s exit was decided 2026-12-08: kept, §10). Record keep or retire |
 | open | **`ip_mismatch` counter** in `cfm_clearance.lua` (per /24 and ASN, counted after the HMAC check) and a **`bad_token` sub-reason** (ip / ua / cookie) | Each its own change; the sub-reason needs per-part MACs, so measure first |
 | open bug | **Malpath hit inside another rule's cooldown** sets no mark or revoke | One change on both sides (detector and sink) |

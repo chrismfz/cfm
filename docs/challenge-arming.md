@@ -29,7 +29,7 @@
 
 1. [How arming works today](#1-how-arming-works-today)
 2. [Why was this vhost / IP challenged? — and what to do](#2-why-was-this-vhost--ip-challenged--and-what-to-do)
-3. [PROPOSAL: challenge browser navigations only, during an automatic arm](#3-proposal-challenge-browser-navigations-only-during-an-automatic-arm)
+3. [DECIDED: no "navigations only" carve-out (measured 2026-12-08)](#3-decided-no-navigations-only-carve-out-measured-2026-12-08)
 4. [PROPOSAL: groups — classify the attackers, then act on the group](#4-proposal-groups--classify-the-attackers-then-act-on-the-group)
 5. [The arm ledger and the shadow readings](#5-the-arm-ledger-and-the-shadow-readings)
 6. [P6 / P8 status and the replay plan](#6-p6--p8-status-and-the-replay-plan)
@@ -177,7 +177,10 @@ and "do not raise `UNIQIP_ON`" rest:
   panel proxy subdomains on 80/443 are always challenged; cPanel's own
   `/cpsess<N>/` API passes (edge Step 0d). This is the one shipped arm
   with no TTL; it is the main source of "challenged every time I open
-  webmail" (§2).
+  webmail" (§2). **Reviewed 2026-12-08, kept** (operator): over 14 days no
+  GR / CY address was rejected without a later solve, ~0.5 GR mobile users a
+  day saw Continue and did not pass, and the rejects were farms (HostRoyale,
+  Google, M247, `cdf341f7`); journal entry of that evening.
 - **Under-attack detector** (`UNDER_ATTACK = 1`, `UNDER_ATTACK_DRYRUN =
   1` in the reference conf; the code default of `UNDER_ATTACK` is 0, so a
   node whose file lacks the key runs without it): it escalates a vhost that is **already** challenged and whose
@@ -427,7 +430,8 @@ whose file was edited, add the line by hand (§1.9). The general question
 staff asked ("how do we tell feeds and API calls from page loads without
 allowlisting every BestPrice / Skroutz plugin?") has no answer today: the
 vhost challenge sees the path, the method and the UA, not the request type.
-§3 proposes one.
+§3 records why a request-type carve-out was measured and not built (2.9 % of
+an arm's challenged clients are not page loads).
 
 ### 2.5 Reading the anomaly badge, and what to do by hand
 
@@ -458,150 +462,50 @@ re-reads them).
 
 ---
 
-## 3. PROPOSAL: challenge browser navigations only, during an automatic arm
+## 3. DECIDED: no "navigations only" carve-out (measured 2026-12-08)
 
-> **Status: proposal, approved as such by the operator on 2026-12-08. Nothing
-> is built. First step: measure only.**
+> **Status: measured and not built** (operator, 2026-12-08). Kept as a
+> decision record; the reading is the journal entry "what an automatic arm
+> challenges that is not a page" (2026-12-08 evening).
 
-### 3.1 The idea
+**The idea** (staff's question: "how do we tell feeds and API calls from page
+loads without allowlisting every BestPrice / Skroutz plugin?"): during an
+automatic arm, challenge only browser navigations (`Sec-Fetch-Mode:
+navigate` / `Dest: document`, else an `Accept` with `text/html`) and let
+feeds, APIs, AJAX and webhooks through. Today the vhost challenge sees the
+path, the method and the UA, never the request type, and no log carries
+`Accept` or `Sec-Fetch-*` (`cfm_pcw.lua` `is_nav` is the one classifier, for
+logging).
 
-While a vhost is under an **automatic** arm (`suspicious_vhost`,
-`uniqpaths_short`), challenge only the requests that look like a browser
-navigating to a page:
+**What the measurement found** (2 273 automatic arms, 8 nodes, edge logs
+~12-02 → 12-08, path and UA only):
+- 90.1 % of the challenged clients are page loads with a browser UA, 6.8 %
+  page loads by declared crawlers, and **2.9 % everything else** (2.3 % of
+  the requests). The crawlers load pages, so the carve-out would not release
+  them.
+- Of that 2.9 %, 42 % is crawler files (`robots.txt`, `sitemap*.xml`,
+  `llms.txt`, `ads.txt`), 18 % AJAX and 15 % feeds on a handful of hosts;
+  the rest wp-json / xmlrpc probes, assets, oEmbed.
+- The operator's excludes already hold the partners: no BestPrice, Skroutz,
+  Google Merchant, ERP, payment or courier traffic was challenged. Small
+  integrations still are: Jetpack / WordPress.com, FeedBurner, UptimeRobot
+  and StatusCake (false "down" reports), Storebot-Google, eDiscountBot.
 
-- `Sec-Fetch-Mode: navigate` or `Sec-Fetch-Dest: document` (or `iframe` /
-  `frame`);
-- when the client sent no `Sec-Fetch-*` at all: an `Accept` that contains
-  `text/html`.
+**Why not.** It would reach 2.9 % of the clients for a new request class on
+the decision path, a decision-cache split and a tamper check; the classes
+are the client's own headers, which a scripted farm can set (a page fetch
+labelled `Accept: application/json` passes), so it adds a bypass to defend
+for little relief.
 
-Let other requests through: XML / JSON feeds, API calls, webhooks, and
-assets fetched without a navigation. The manual arm, the lockdown,
-`attack on`, the under-attack state and `vhost_config` keep challenging
-everything.
+**Instead:**
+- a fixed exemption for the crawler files on both sides, like `/.well-known/`
+  (its own change);
+- per-host excludes for the AJAX / feed hosts the read named, and the partner
+  UAs verified by network, never by UA alone (§1.9, §2.3).
 
-### 3.2 Why
-
-- **A non-browser client can never solve a JS challenge.** Challenging it is
-  pure collateral: the feed gets a redirect to an HTML page, the partner
-  switches the shop off.
-- **The farms the arm exists for are headless browsers that navigate to
-  pages** (2026-12-03: one page per address, no asset; `c28caa00` runs real
-  Chrome). A real browser's own navigation always carries
-  `Sec-Fetch-Mode: navigate`, and page script cannot set `Sec-Fetch-*`. They
-  stay covered.
-- **Scripted clients (curl, python) are the per-IP rules' job**, which do
-  not change.
-- **It removes the per-plugin allowlist race** (BestPrice, Skroutz, Google
-  Merchant, ERP syncs, courier webhooks…): each new partner today is a
-  support ticket, then an exclude line or an Access-Control path.
-- **People gain too.** A visitor who loaded the shop before the arm started
-  holds no clearance; under the arm their next add-to-cart or search XHR gets
-  a redirect to the challenge page and the page's script breaks. Under the proposal the XHR passes
-  and their next page load is challenged.
-
-### 3.3 What exists at the edge today (checked 2026-12-08)
-
-- **The vhost challenge is decided in the daemon**
-  (`nginx_bridge.go` `handleDecision`), from what `cfm.lua` Step 3 sends:
-  IP, host, decoded path, query, method, scheme, UA, country, scope. **No
-  other request header reaches the decision** (`Accept`, `Sec-Fetch-*`,
-  `X-Requested-With`, `Content-Type`). There is **no request-type carve-out
-  anywhere**.
-- What exists is by path, location or client:
-  - **static-asset location** (`.css .js .woff .woff2 .ttf .eot .png .jpg
-    .jpeg .gif .webp .ico .map`, not after a `.php/` segment): never runs
-    `cfm.lua`, so never challenged. `.svg`, `.avif`, `.json`, `.xml`,
-    `.txt`, `.csv`, `.pdf` and the media / archive location do run it;
-  - **plain `/.well-known/`** (Step 0a1); **cPanel `/cpsess<N>/` API** on the
-    panel proxy subdomains (Step 0d); own IPs and private peers (Step 0a);
-    the bypass list (Step 0); `/cpanelwebcall` and `/cfm-admin/` locations;
-  - **`isChallengeExemptEndpoint`**: the fixed path list of §1.5 (a
-    substring anywhere in the path), applied to a vhost-wide challenge or a
-    geo / `LIST_CHALLENGE` floor, and only for a clean IP;
-  - **Challenge Access-Control**: per-vhost entries; `methods` is the only
-    request-type-like dimension.
-- **Request-type classifiers already in the edge Lua, none gating the
-  challenge:**
-  - `cfm_pcw.lua` `is_nav`: GET / HEAD, not a prefetch / prerender
-    (`Sec-Purpose`), `Sec-Fetch-Dest: document` when present, else `Accept`
-    containing `text/html`. It feeds the post-clearance cadence log only.
-    This is the piece to reuse;
-  - `cfm_cache.lua` treats `X-Requested-With` / `X-PJAX` / `HX-Request` as a
-    page fragment (micro-cache only);
-  - the WAF reads `Sec-Fetch-*` for the fetch-metadata tell and the PHP
-    upload-progress rule.
-- **No log carries the headers.** The edge access log (`log_format cfm`)
-  has method, URI, status, UA, `up=`; no `Accept`, no `Sec-Fetch-*`, no
-  Referer. The ingest socket carries Referer and UA only. The measurement
-  needs a log change (§3.6 step 2).
-
-### 3.4 Design sketch (for the measurement; not decided)
-
-- **The edge classifies** each request into one of three classes, from an
-  `is_nav`-style function:
-  - `nav`: `Sec-Fetch-Mode: navigate`, or `Sec-Fetch-Dest` `document` /
-    `iframe` / `frame`; with no `Sec-Fetch-*`, an `Accept` containing
-    `text/html`. Prefetch and prerender stay `nav` (nothing to gain);
-  - `sub`: positive evidence of a non-navigation: `Sec-Fetch-*` present and
-    not a navigation, or no `Sec-Fetch-*` and an `Accept` naming only
-    non-HTML types (`application/json`, `application/xml`, `text/xml`,
-    `application/rss+xml`, `application/atom+xml`, `text/csv`, `image/*`,
-    `text/css`, …);
-  - `unk`: everything else: no `Sec-Fetch-*` and no `Accept`, `*/*` alone,
-    or a mix. **Challenged like `nav`.** An edge or daemon that does not
-    know the class reads `unk`.
-- **The daemon lifts only `sub`**, and only when: the vhost's challenge is
-  automatic (no manual, `vhost_config` or `attack on` arm on the host, no
-  lockdown, no under-attack state), and the IP carries no per-IP challenge
-  or block. The WAF still runs; per-IP rules still count the request.
-- **A tamper check.** A `sub` request that the origin answers `200
-  text/html` is a page fetched under a non-navigation label. Count it per
-  client; the option, if it is seen, is to challenge that client for the
-  rest of the arm.
-- **The decision cache** (`cfm.lua`, up to 90 s per IP + host + URL) must
-  not reuse an allow across classes.
-- A kill switch and a D3 exit contract, like every behaviour change here.
-
-### 3.5 Risks
-
-| Risk | Why it matters | Answer in the design |
-|---|---|---|
-| A farm that drops `Sec-Fetch-*` and `Accept` | it would slip if "unsure" passed | unsure is `unk`, challenged |
-| A scripted farm that **labels** page fetches `Accept: application/json` | headers are the client's word; a non-browser can forge both. Today the arm stops a distributed scripted crowd that the per-IP rules miss (one request per address) | the tamper check; the measurement must show how much of an arm's never-solving crowd is non-browser |
-| A headless farm fetching pages with `fetch()` / XHR (`Sec-Fetch-Mode: cors`, `Dest: empty`) | the `cfm_pcw` blind spot: it reads `sub` | the tamper check (the origin answers HTML) |
-| A headless farm hitting an API directly (Store API, search, `?wc-ajax=`) | origin cost with no page load | the uniqIP count still arms on it; the per-IP rules count it; an expensive endpoint can be kept out of the carve-out |
-| `*/*` with no `Sec-Fetch-*` is `unk` | most feed fetchers, curl and python-requests send exactly that, so a strict `unk` may leave the main collateral challenged | the measurement's first question; a loosening is its own decision |
-| The ledger's numbers shift | `challenged` and `solve_share` change meaning on the day it ships | note the date in the journal; read the arms before and after as two series |
-| Manual arm, lockdown | an operator who arms by hand means "everyone" | out of scope: they keep challenging everything |
-
-### 3.6 Steps: measure, shadow, decide
-
-1. **Measure from the edge logs we have (no code).** For the last week's
-   automatic arms (`arm_outcome` rows give host and time), count the
-   `up=cfm_challenge` requests and clients by method, by path kind (page;
-   `.xml` `.json` `.rss` `.csv` `.txt` `.svg`; `/wp-json/`, `/api/`,
-   `admin-ajax.php`, `?wc-ajax=`, `?route=`) and by UA kind (browser,
-   self-declared bot, library: curl, python, Go, Java, okhttp, axios, node,
-   PHP, wget; empty), each client with its outcome on the challenge lines
-   (solved, rejected, asked, never). Report the share that was not a page
-   and who it was. That is an upper bound without the headers.
-2. **Log the headers.** Add `Sec-Fetch-Mode`, `Sec-Fetch-Dest` and `Accept`
-   (or the computed class as `nav=`) to the edge access log (`log_format cfm`
-   in `configs/openresty.conf`, rendered into `cfm-edge.conf`), and read a
-   few days of armed vhosts: the exact `nav` / `sub` / `unk` split of the
-   challenged requests and clients.
-3. **Shadow `would_pass=nonnav`.** The class rides the decision call; the
-   daemon counts, without acting, what the rule would have passed: per arm
-   on `arm_outcome` (`would_pass_nonnav=<clients>/<requests>`), a
-   throttled line per client, and the tamper count.
-4. **The operator decides** on the shadow's read. It must show: (a) the
-   `sub` and `unk` shares of the arms' challenged clients and requests;
-   (b) who `sub` is (known partners, integrations, people's XHR); (c) the
-   leak: `sub` requests from clients the arm reads as farm
-   (`rejected_unsolved`, asked) and the tamper count, which must be near
-   zero; (d) the `unk` collateral left. Outcomes: enforce on automatic
-   arms / keep as a reading / retire. Review at most four weeks after the
-   shadow ships.
+**Revisit** only if a week's read shows the non-page share of an automatic
+arm's challenged clients well above 3 %, or a partner class the excludes
+cannot express.
 
 ---
 
@@ -609,7 +513,7 @@ everything.
 
 > **Status: proposal, approved as such by the operator on 2026-12-08 (a
 > colleague's suggestion). Nothing is built. First step: G0, display only.
-> The operator picks G0 or the §3 navigations measurement as the next step.**
+> G0 is the next step (operator, 2026-12-08, after §3 was measured).**
 
 ### 4.1 The idea
 
@@ -1005,7 +909,8 @@ one UA on two ASNs (RCN, Cox).
   is known only once clients have been challenged, so it can shorten an arm
   on people (P4) or keep one on a farm, not decide the first minutes.
 - **So the near-term relief for people is on the lift side (P4 + `aud`,
-  `arm_farm`) and on who is challenged inside an arm (§3)**, not on a new
+  `arm_farm`) and on the excludes for what an arm challenges that is not a
+  page (§3)**, not on a new
   arming score. The one-attribute segments' weakness is what §4's groups
   address: a signature learned from the arm's own rejects, on a combination
   of readings.
@@ -1082,7 +987,11 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 9. **`CHALLENGE_MALFORMED`** (2026-12-08: ~68 real shoppers a day on rigel,
    almost nothing on scanners) and **`CHALLENGE_HTTP10`** (2026-12-07:
    never fired, the population is near empty).
-10. **A v1 tier or a per-vhost tier pin**: see [`challenge.md`](challenge.md)
+10. **"Challenge browser navigations only" during an automatic arm**
+    (2026-12-08): measured at 2.9 % of the challenged clients, the
+    crawlers load pages anyway, and the class is the client's own header.
+    §3 holds the numbers.
+11. **A v1 tier or a per-vhost tier pin**: see [`challenge.md`](challenge.md)
     §13 (2026-12-07). The way out for one vhost is not to challenge it
     (`challenge remove`, an exclude).
 
@@ -1101,7 +1010,8 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 | **~2026-12-21** | P8 `would_target` two-week read (§6.3) → S1 or not | operator |
 | after ~12-21 | S0b and `shape=` (each a shadow first) | operator |
 | after 12-12, if it reads well | `vol_z` + `nodewide` + `ref_ext` as shadow lines (`vol_z` needs a store on disk) | operator |
-| next, operator picks | **Either** the §3 navigations measurement (step 1, from the edge logs, no code) **or** §4 G0 (the groups view, display only, with each group's path pattern and cost); both proposals approved 2026-12-08 | operator |
+| next | **§4 G0** (the groups view, display only, with each group's path pattern and cost); approved 2026-12-08, picked after §3 was measured and not built | operator |
+| next, small | The crawler-files exemption (§3 "Instead") | a plain change |
 | after G0 | §4 G1 `would_group=` shadow: people caught, what is knowable before the challenge; G2 only if G1 catches no people | operator |
 | open | P5b: re-hydrate open arms after a restart (`auto_lost`: 66 + 36 on 12-08) | a plain fix |
 | open | Leave CFM's own challenge endpoints out of the scorer (`own=`) | needs its own read |
