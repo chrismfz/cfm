@@ -5205,6 +5205,160 @@ function _M.detect_cve_wp2shell(nab)
   return nil
 end
 
+-- wp2shell, the shapes the two markers above miss. antalaktica.gr (rigel,
+-- 2026-11-15) was taken through /?rest_route=/batch/v1 with bodies of
+-- 2.7-3.1 MB: the payload sat past the 32 KB the edge reads
+-- (waf_body_max_len), so neither marker was in view, and WordPress read the
+-- whole body and answered 207. Imunify360's ModSecurity rule (rigel's
+-- 008_i360_wordpress.conf, RSV 9.21, read 2026-12-08) let it through as well.
+-- Its markers are the source for the logonly tags below: a nested batch
+-- (`body[…]requests`), a sub-request path with `//` before `/`, `:` or the end,
+-- and the batch route reached through a POST-body rest_route, `_method=POST`
+-- or X-HTTP-Method-Override.
+--   OVERSIZE        a POST to the batch route whose body the edge holds only in
+--                   part (body_was_cut), or whose declared length is past the
+--                   window on cfm.lua's deferred first pass. Block (the
+--                   exploit's own shape). With a wordpress_logged_in_ cookie it
+--                   is OVERSIZE:WP_LOGGED_IN and logonly: the block editor's
+--                   widget save batches can be large, a visitor's never (the
+--                   edge cannot check the cookie: a forged one plus padding is
+--                   the residual, and that one is recorded).
+--   DESYNC / SQLI   rule 10011's two markers in a FORM-encoded batch
+--                   (`requests[0][path]=///`: WordPress reads the requests
+--                   param from $_GET / $_POST too), read as PHP reads the fields.
+--                   Block, as in JSON.
+--   PATH_CONFUSION  any other sub-request path holding `//` before `/`, `:` or
+--                   the end (before its query); `///` exactly is DESYNC.
+--   NESTED          a batch inside a sub-request body: two `"requests":[` in
+--                   the JSON, or a `requests[…][body][requests]` form field.
+-- PATH_CONFUSION and NESTED are logonly in burn-in (forced in cfm_waf.lua:
+-- WP2SHELL_BURNIN); promote them once the corpus shows no legit batch.
+-- In a block: the chunk is at LuaJIT's 200 locals.
+do
+local W2S = { BURNIN = { PATH_CONFUSION = true, NESTED = true } }
+_M.WP2SHELL_BURNIN = W2S.BURNIN
+
+-- The route WordPress serves: the path / query gate above, or any rest_route
+-- PHP registers from the body (WordPress reads public query vars from $_POST;
+-- the query string is in `args`, which the gate above already reads).
+-- `get_fields` is cfm_waf.check's shared php_request_fields getter
+-- (PHP_FIELDS_WANT holds rest_route and _method).
+function W2S.names_batch(m_lower, uri, args, body, headers, get_fields)
+  if _wp2shell_is_batch_endpoint(uri, args) then return true end
+  if m_lower ~= "post" or not body or body == "" then return false end
+  -- A value is never split, and PHP leaves a multipart value undecoded: the
+  -- word is there raw, or behind a %-escape in a urlencoded body. WordPress
+  -- matches routes case-insensitively.
+  if not (body:find("[bB][aA][tT][cC][hH]") or body:find("%", 1, true)) then return false end
+  local f = request_fields(m_lower, args, body, headers, get_fields)
+  for _, r in ipairs(f.rest_route or {}) do
+    if has(normalize(r), "batch/v1") then return true end
+  end
+  return false
+end
+
+-- Is this request a POST to the batch route as WordPress serves it? A GET with
+-- _method=POST (any spelling PHP registers) or X-HTTP-Method-Override: POST is
+-- one (WP_REST_Server honours both).
+function _M.wp2shell_batch_request(m_lower, uri, args, body, headers, get_fields)
+  headers = headers or {}
+  if not W2S.names_batch(m_lower, uri, args, body, headers, get_fields) then return false end
+  if m_lower == "post" then return true end
+  local ov = headers["x-http-method-override"] or headers["X-HTTP-Method-Override"]
+  if lower(header_string(ov) or "") == "post" then return true end
+  local f = request_fields(m_lower, args, body, headers, get_fields)
+  for _, v in ipairs(f._method or {}) do
+    if lower(v) == "post" then return true end
+  end
+  return false
+end
+
+-- A sub-request path WordPress would route oddly: DESYNC for the PoC's
+-- primer, PATH_CONFUSION for any other `//` before `/`, `:` or the end.
+function W2S.path_tag(p)
+  if p == "///" then return "DESYNC" end
+  local q = p:find("[?#]")
+  local pp = q and p:sub(1, q - 1) or p
+  if pp:find("//[/:]") or pp:sub(-2) == "//" then return "PATH_CONFUSION" end
+  return nil
+end
+
+-- Every JSON `"path": "<value>"` string in s (lowercased, escapes as written:
+-- a `\"` does not end the value), until fn returns a tag. Linear in s.
+function W2S.json_paths(s, fn)
+  local i, n = 1, #s
+  while true do
+    local _, b = s:find('"path"%s*:%s*"', i)
+    if not b then return nil end
+    local k = b + 1
+    while k <= n do
+      local q = s:find('[\\"]', k)
+      if not q then k = n + 1; break end
+      if s:byte(q) == 34 then k = q; break end
+      k = q + 2
+    end
+    local tag = fn(s:sub(b + 1, k - 1))
+    if tag then return tag end
+    i = k + 1
+  end
+end
+
+-- The tag for a batch request (wp2shell_batch_request is true) that
+-- detect_cve_wp2shell(nab) did not flag. Block tags first (OVERSIZE without a
+-- login cookie, a form-encoded DESYNC / SQLI), then the burn-in ones.
+-- `deferred`: cfm.lua's first pass over a body it hands the WAF in a second
+-- pass (body is "" here, not cut); `unread`: the edge never read it.
+function _M.detect_cve_wp2shell_shape(m_lower, args, body, headers, cookie, nab, deferred, unread)
+  body, headers, nab = body or "", headers or {}, nab or ""
+  local logged_in = cookie and cookie:find("wordpress_logged_in_", 1, true) ~= nil
+  local cut = false
+  if m_lower == "post" then
+    if deferred then
+      local cl = tonumber(header_string(headers["content-length"] or headers["Content-Length"]) or "")
+      cut = cl ~= nil and cl > AUTH_BODY_CUT
+    else
+      cut = unread or body_was_cut(body, headers)
+    end
+  end
+  if cut and not logged_in then return "OVERSIZE" end
+
+  -- The requests param as form fields (query, urlencoded or multipart body),
+  -- read through the PHP field reader's own walk.
+  local block_tag, soft_tag
+  each_request_field(m_lower, args, body, headers, function(k, v, _, enc)
+    if block_tag then return end
+    local lk = lower(k):gsub("^ +", "")
+    if lk:sub(1, 8) ~= "requests" then return end
+    if lk:find("[body][requests]", 1, true) then soft_tag = soft_tag or "NESTED" end
+    local e = lk:find("[path]", 1, true)
+    if e and lk:sub(e + 6, e + 6) ~= "[" then
+      local pv = lower(enc and _form_unescape(v) or v)
+      if _wp2shell_sqli_in_author_param(pv) then block_tag = "SQLI"; return end
+      local t = W2S.path_tag(pv)
+      if t == "DESYNC" then block_tag = t
+      elseif t then soft_tag = soft_tag or t end
+    end
+  end)
+  if block_tag then return block_tag end
+  if cut then return "OVERSIZE:WP_LOGGED_IN" end
+  if soft_tag then return soft_tag end
+
+  -- JSON: the paths, then a second `"requests":[` (a nested batch, or a
+  -- duplicate key: PHP's json_decode keeps the last one).
+  local t = W2S.json_paths(nab, function(p)
+    local pt = W2S.path_tag(p)
+    return pt == "PATH_CONFUSION" and pt or nil
+  end)
+  if t then return t end
+  local c = 0
+  for _ in nab:gmatch('"requests"%s*:%s*%[') do
+    c = c + 1
+    if c >= 2 then return "NESTED" end
+  end
+  return nil
+end
+end
+
 -- [CVE] WooCommerce Payments (woocommerce-payments 4.8.0–5.6.1) unauthenticated
 -- authentication bypass -> privilege escalation. CVE-2023-28121 (CVSS 9.8,
 -- mass-exploited since Jul 2023).

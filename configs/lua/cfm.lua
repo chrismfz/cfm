@@ -1775,9 +1775,14 @@ local BURNIN_SEV = { logonly = 1, challenge = 2, challenge_v2 = 3, block = 4 }
 -- route, `?wc-ajax=` on a clean URL); 10041 (10039's SESSION_OBJECT /
 -- SESSION_CONFIG, ban held) is the stage-2 cart call, a SOAP body or a large
 -- REST one.
+-- 10011 (wp2shell, CVE-2026-63030 / -60137) is gated on WordPress's REST batch
+-- route, and its exploit came as a 2.7-3.1 MB POST /?rest_route=/batch/v1
+-- (antalaktica.gr, 2026-11-15): past waf_body_read_max_cl on `location /`,
+-- read only in burn-in. Its block tags (OVERSIZE without a login cookie,
+-- DESYNC, SQLI) are enforced there too.
 -- check() runs the held ones (10028, 10040, 10041, 10034, 10031 / 10033)
 -- early in the burn-in second pass only.
-local BURNIN_ENFORCE_IDS = { ["10021"] = true, ["10024"] = true, ["10027"] = true, ["10028"] = true,
+local BURNIN_ENFORCE_IDS = { ["10011"] = true, ["10021"] = true, ["10024"] = true, ["10027"] = true, ["10028"] = true,
                              ["10030"] = true, ["10031"] = true, ["10033"] = true, ["10034"] = true,
                              ["10039"] = true, ["10040"] = true, ["10041"] = true }
 

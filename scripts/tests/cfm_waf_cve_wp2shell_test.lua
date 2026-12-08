@@ -154,6 +154,116 @@ clean(post("/wp-json/batch/v1", "",
       '{"requests":[{"method":"POST","path":"/wp/v2/comments","body":{"content":"hello"}}]}'),
       "legit nested batch, benign body")
 
+-- ── Shapes the two markers miss (antalaktica.gr, 2026-11-15) ────────────────
+local OVERSIZE = "WAF_CVE:CVE_2026_63030:WP_CORE:BATCH_OVERSIZE"
+local OVERSIZE_LI = "WAF_CVE:CVE_2026_63030:WP_CORE:BATCH_OVERSIZE:WP_LOGGED_IN"
+local PATHC = "WAF_CVE:CVE_2026_63030:WP_CORE:BATCH_PATH_CONFUSION"
+local NESTED = "WAF_CVE:CVE_2026_63030:WP_CORE:BATCH_NESTED"
+local WP_COOKIE = "wordpress_logged_in_0123456789abcdef0123456789abcdef=admin%7C1%7Cx"
+
+local function req(t)
+  local c = { uri = t.uri or "/", args = t.args or "", method = t.method or "POST",
+              ip = "198.51.100.66", headers = t.headers or { ["Content-Type"] = "application/json" },
+              body = t.body or "", cookie = t.cookie or "",
+              body_deferred = t.deferred, body_unread = t.unread }
+  return c
+end
+local function acts(c, label, want, want_action)
+  local hit, reason, _, action = waf.check(c)
+  check(hit == true, label .. " — hit=true (got " .. tostring(hit) .. ")")
+  check(reason == want, label .. " — reason=" .. want .. " (got " .. tostring(reason) .. ")")
+  check(action == want_action, label .. " — action=" .. want_action .. " (got " .. tostring(action) .. ")")
+end
+
+-- The exploit's shape: a 3 MB body padded in front, of which the edge holds
+-- the first 32 KB (Content-Length says more). The payload is out of view.
+local PAD = string.rep("A", 32768)
+local function json_cut_headers(cl)
+  return { ["Content-Type"] = "application/json", ["Content-Length"] = tostring(cl) }
+end
+acts(req{ args = "rest_route=/batch/v1", body = '{"pad":"' .. PAD:sub(1, 32760), headers = json_cut_headers(3091262) },
+     "OVERSIZE: padded batch on ?rest_route=, cut at waf_body_max_len", OVERSIZE, "block")
+acts(req{ uri = "/wp-json/batch/v1", body = PAD, headers = json_cut_headers(2700000) },
+     "OVERSIZE: padded batch on /wp-json/batch/v1", OVERSIZE, "block")
+-- Chunked (no Content-Length): the edge holds exactly waf_body_max_len bytes.
+acts(req{ args = "rest_route=/batch/v1", body = PAD },
+     "OVERSIZE: chunked padded body, window full", OVERSIZE, "block")
+-- cfm.lua's deferred first pass (body read only in the burn-in pass): a
+-- declared length past the window decides there.
+acts(req{ args = "rest_route=/batch/v1", deferred = true, headers = json_cut_headers(3091262) },
+     "OVERSIZE: deferred first pass, Content-Length past the window", OVERSIZE, "block")
+-- A body the edge never read.
+acts(req{ args = "rest_route=/batch/v1", unread = true, headers = json_cut_headers(3091262) },
+     "OVERSIZE: unread body", OVERSIZE, "block")
+-- A login cookie (the block editor's widget save can be large): logonly.
+acts(req{ uri = "/wp-json/batch/v1", body = PAD, headers = json_cut_headers(90000), cookie = WP_COOKIE },
+     "OVERSIZE with a WordPress login cookie: recorded, not refused", OVERSIZE_LI, "logonly")
+
+-- Form-encoded batch: WordPress reads `requests` from $_POST / $_GET too.
+local FORM = { ["Content-Type"] = "application/x-www-form-urlencoded" }
+acts(req{ uri = "/wp-json/batch/v1", headers = FORM,
+          body = "requests%5B0%5D%5Bmethod%5D=POST&requests%5B0%5D%5Bpath%5D=%2F%2F%2F" },
+     "DESYNC in a form-encoded batch", DESYNC, "block")
+-- rest_route in the POST body (WordPress reads public query vars from $_POST).
+acts(req{ uri = "/", headers = FORM,
+          body = "rest_route=%2Fbatch%2Fv1&requests[0][path]=///" },
+     "DESYNC, batch route named by a POST-body rest_route", DESYNC, "block")
+-- A query-only batch under GET ?_method=POST.
+acts(req{ method = "GET", headers = {},
+          args = "rest_route=/batch/v1&_method=POST&requests[0][path]=%2F%2F%2F" },
+     "DESYNC, GET under _method=POST, requests in the query", DESYNC, "block")
+-- ... and under X-HTTP-Method-Override.
+acts(req{ method = "GET", headers = { ["X-HTTP-Method-Override"] = "POST" },
+          args = "rest_route=/batch/v1&requests[0][path]=///" },
+     "DESYNC, GET under X-HTTP-Method-Override: POST", DESYNC, "block")
+-- SQLi in a multipart batch's path field.
+do
+  local bnd = "----x"
+  local mp = "--" .. bnd .. "\r\nContent-Disposition: form-data; name=\"requests[0][path]\"\r\n\r\n"
+    .. "/wp/v2/users?author_exclude=0) OR SLEEP(1)-- -\r\n--" .. bnd .. "--\r\n"
+  acts(req{ uri = "/wp-json/batch/v1", headers = { ["Content-Type"] = "multipart/form-data; boundary=" .. bnd },
+            body = mp },
+       "SQLI in a multipart batch path field", SQLI, "block")
+end
+
+-- Burn-in tags: logonly.
+acts(req{ uri = "/wp-json/batch/v1",
+          body = '{"requests":[{"method":"POST","path":"//:"},{"method":"GET","path":"/wp/v2/posts"}]}' },
+     "PATH_CONFUSION: //: path", PATHC, "logonly")
+acts(req{ uri = "/wp-json/batch/v1",
+          body = '{"requests":[{"method":"POST","path":"/wp/v2/posts////"}]}' },
+     "PATH_CONFUSION: //// at the end of a path", PATHC, "logonly")
+acts(req{ uri = "/wp-json/batch/v1",
+          body = '{"requests":[{"method":"POST","path":"/wp/v2/posts","body":{"requests":[{"path":"/wp/v2/users"}]}}]}' },
+     "NESTED: a batch inside a sub-request body (JSON)", NESTED, "logonly")
+acts(req{ uri = "/wp-json/batch/v1", headers = FORM,
+          body = "requests[0][path]=/wp/v2/posts&requests[0][body][requests][0][path]=/wp/v2/users" },
+     "NESTED: a batch inside a sub-request body (form)", NESTED, "logonly")
+
+-- Negatives.
+clean(req{ uri = "/wp-json/batch/v1", cookie = WP_COOKIE,
+           body = '{"validation":"require-all-validate","requests":[{"method":"PUT","path":"/wp/v2/widgets/block-2",'
+             .. '"body":{"id":"block-2","sidebar":"sidebar-1","instance":{"raw":{"content":"<p>hi</p>"}}}},'
+             .. '{"method":"POST","path":"/wp/v2/sidebars/sidebar-1","body":{"widgets":["block-2"]}}]}' },
+      "legit widget-screen save batch")
+clean(req{ uri = "/wp-json/batch/v1",
+           body = '{"requests":[{"method":"POST","path":"/wp/v2/posts","body":{"meta":{"path":"//cdn.example.com/a.js"}}}]}' },
+      "protocol-relative URL in a sub-request field named path")
+clean(req{ uri = "/wp-json/batch/v1",
+           body = '{"requests":[{"method":"GET","path":"/wp/v2//posts"}]}' },
+      "a double slash before a route segment is not the confusion")
+clean(req{ method = "GET", headers = {}, args = "rest_route=/batch/v1&requests[0][path]=///" },
+      "plain GET to the batch route (WordPress does not serve it)")
+clean(req{ args = "rest_route=/batch/v1", deferred = true, headers = { ["Content-Type"] = "application/json" } },
+      "deferred first pass with no Content-Length: decided in the second pass")
+clean(req{ args = "rest_route=/batch/v1", body = '{"requests":[]}',
+           headers = { ["Content-Type"] = "application/json", ["Content-Length"] = "15" } },
+      "small complete batch body with its Content-Length")
+clean(req{ uri = "/", headers = FORM, body = "rest_route=%2Fwp%2Fv2%2Fposts&s=batch" .. PAD:sub(1, 100) },
+      "POST-body rest_route naming another route")
+clean(req{ uri = "/contact", body = PAD, headers = json_cut_headers(900000) },
+      "a cut body off the batch route is not this rule's")
+
 if fails > 0 then
   io.stderr:write(("cfm_waf wp2shell CVE tests: %d FAILED\n"):format(fails))
   os.exit(1)

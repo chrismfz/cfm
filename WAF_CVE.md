@@ -101,7 +101,7 @@ get the reason format right.
 
 A large or chunked body on `location /` is read by cfm.lua in a burn-in pass,
 where only the block rules in `BURNIN_ENFORCE_IDS` (`configs/lua/cfm.lua`)
-are enforced: today **10021, 10024, 10027, 10028, 10030, 10031, 10033, 10034**. A rule whose
+are enforced: today **10011, 10021, 10024, 10027, 10028, 10030, 10031, 10033, 10034**. A rule whose
 exploit arrives that way must be in that list and must run before any other
 block rule that the same request can trip (the pass ends at the first block,
 enforced or not). That is why 10021, 10024, 10027 and 10030 run first in
@@ -128,7 +128,7 @@ Every rule below ships at edge default **`block`** (Lua `CFG` and Go
 | 10008 | `rule_cve_fusion_builder` | CVE-2026-6279 (RCE), CVE-2026-8713 (file delete) | Avada / Fusion Builder | `fusion_get_widget_markup` + base64 `render_logics` → dangerous callable; `fusion_form_submit_ajax` + `privacy_expiration_action` | armed |
 | 10009 | `rule_cve_kirki_forgot_password` | CVE-2026-8206 | Kirki | `POST /wp-json/KirkiComponentLibrary/v1/kirki-forgot-password` + `username` & `email` | armed |
 | 10010 | `rule_cve_gf_multi_uploader` | CVE-2025-23921 | Multi Uploader for Gravity Forms | `gf_page=upload` + `gform_unique_id` traversal → `.phtml`/`.php` | armed |
-| 10011 | `rule_cve_wp2shell` | CVE-2026-63030 (desync), CVE-2026-60137 (SQLi) | WordPress core | REST `batch/v1` POST: `"///"` primer; SQL breakout in `author_exclude`/`author_not_in` | armed |
+| 10011 | `rule_cve_wp2shell` | CVE-2026-63030 (desync), CVE-2026-60137 (SQLi) | WordPress core | a POST naming REST `batch/v1` (path, `?rest_route=`, a body `rest_route`, or `_method` / `X-HTTP-Method-Override` POST): `"///"` primer (`DESYNC`); SQL breakout in `author_exclude`/`author_not_in` (`SQLI`), JSON or form; a body cut past `waf_body_max_len` with no `wordpress_logged_in_` cookie (`OVERSIZE`; with the cookie `OVERSIZE:WP_LOGGED_IN`, logonly); a `//` path confusion (`PATH_CONFUSION`) or a batch nested in a batch (`NESTED`), logonly burn-in | armed (in `BURNIN_ENFORCE_IDS`) |
 | 10012 | `rule_cve_woocommerce_payments` | CVE-2023-28121 | WooCommerce Payments | `X-WCPAY-Platform-Checkout-User` header present, all methods | armed |
 | 10013 | `rule_cve_gravity_smtp` | CVE-2026-4020 | Gravity SMTP | unauth `/gravitysmtp/v1/tests/mock-data` (both permalink forms) | armed |
 | 10014 | `rule_cve_sppagebuilder_upload` | CVE-2026-48908 | SP Page Builder (Joomla) | `com_sppagebuilder` + `task=asset.upload*` + php-exec payload | armed |
