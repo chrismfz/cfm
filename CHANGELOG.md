@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.08
+
 ### Added
 - **`shift=` on the `signal=vhost_features` lines** (P6, shadow, log only,
   scored by nothing): how far a vhost's crowd is from its own usual mix,
@@ -66,8 +70,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   need `CHALLENGE_UNIQUA_MIN` > 0. Segments are populations: the selection
   never reads a datacenter list or a country by name. Line and how to read
   it: `docs/vhost-auto-arm.md` §10.3 and §6.
-
-## 2026.12.08
 
 ### Added
 - **`h2fp=` on the challenge's solved, `v2_reject` and `v2_confirm` lines**
