@@ -1920,7 +1920,9 @@ func (b *Backend) ResetCFMTable() error {
 // write when the sets already hold the wanted content). SyncSelfSets is the
 // daemon's periodic twin, which writes only when the addresses changed.
 func (b *Backend) refreshSelfSets() {
-	b.selfResolver.Refresh()
+	if err := b.selfResolver.Refresh(); err != nil {
+		logging.Logf("[nft] self sets: %v; writing the addresses last read", err)
+	}
 	b.selfSets.Write(b.selfResolver.LocalIPs(), true, b.writeSelfSets)
 }
 
@@ -1929,10 +1931,12 @@ func (b *Backend) refreshSelfSets() {
 // since the last write, or the last write failed. An address that comes up
 // after the daemon started (a NIC that got its IP late after a power cut)
 // reaches the sets within firewall.SelfSetSyncInterval instead of never.
-func (b *Backend) SyncSelfSets() (bool, []string) {
-	b.selfResolver.Refresh()
+func (b *Backend) SyncSelfSets() (bool, []string, error) {
+	if err := b.selfResolver.Refresh(); err != nil {
+		return false, nil, err
+	}
 	local := b.selfResolver.LocalIPs()
-	return b.selfSets.Write(local, false, b.writeSelfSets), local
+	return b.selfSets.Write(local, false, b.writeSelfSets), local, nil
 }
 
 // writeSelfSets reads both sets (`-j list set <one>`: 3-10 ms on every fleet

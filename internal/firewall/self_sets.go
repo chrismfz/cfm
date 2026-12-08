@@ -88,6 +88,11 @@ func canonPrefixes(in []string) ([]string, bool) {
 // and rewrites self_v4/self_v6 when they changed (SelfSetSyncer).
 const SelfSetSyncInterval = time.Minute
 
+// SelfSetRetryInterval spaces the retries of a failed write of unchanged
+// addresses (the table is gone after `cfm disable`, every write fails and
+// logs). A change of addresses is written at the next sync regardless.
+const SelfSetRetryInterval = 10 * time.Minute
+
 // SelfSetSyncer is a backend that keeps self_v4/self_v6 in step with the
 // local addresses after EnsureBase. Both engines implement it.
 //
@@ -100,8 +105,9 @@ type SelfSetSyncer interface {
 	// SyncSelfSets re-reads the local addresses and rewrites the sets (and
 	// the edge's self-IP file, where the engine writes it) when they differ
 	// from the ones last written, or when the last write failed. It reports
-	// whether it wrote, and the addresses it found.
-	SyncSelfSets() (wrote bool, local []string)
+	// whether it wrote, and the addresses it found. A failed interface read
+	// is an error and writes nothing (the sets keep what they hold).
+	SyncSelfSets() (wrote bool, local []string, err error)
 }
 
 // SelfSetTracker remembers which local addresses self_v4/self_v6 were last
@@ -111,6 +117,11 @@ type SelfSetSyncer interface {
 type SelfSetTracker struct {
 	mu      sync.Mutex
 	written string // SelfSetKey of the last successful write; "" = none
+
+	failedKey string    // SelfSetKey of the last failed write
+	failedAt  time.Time // when it failed
+
+	now func() time.Time // tests; nil = time.Now
 }
 
 // SelfSetKey is a canonical key for a list of local addresses (order and
@@ -129,20 +140,29 @@ func SelfSetKey(local []string) string {
 }
 
 // Write runs write(local) under the tracker's lock when force is set, when
-// local differs from what was last written, or when the last write failed.
-// write reports whether the sets now hold local. Write reports whether
-// write ran.
+// local differs from what was last written, or when the last write failed
+// (the same addresses again: at most every SelfSetRetryInterval). write
+// reports whether the sets now hold local. Write reports whether write ran.
 func (t *SelfSetTracker) Write(local []string, force bool, write func(local []string) bool) bool {
 	key := SelfSetKey(local)
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if !force && t.written == key {
-		return false
+	now := time.Now
+	if t.now != nil {
+		now = t.now
+	}
+	if !force {
+		if t.written == key {
+			return false
+		}
+		if t.failedKey == key && now().Sub(t.failedAt) < SelfSetRetryInterval {
+			return false
+		}
 	}
 	if write(local) {
-		t.written = key
+		t.written, t.failedKey = key, ""
 	} else {
-		t.written = ""
+		t.written, t.failedKey, t.failedAt = "", key, now()
 	}
 	return true
 }

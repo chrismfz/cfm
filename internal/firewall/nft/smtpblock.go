@@ -3,6 +3,7 @@ package nft
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -28,6 +29,10 @@ func (b *Backend) ApplySMTPBlock(cfg *cfgpkg.SMTPBlockConfig) (err error) {
 	return firewall.ApplySMTPBlockScript(cfg, reads, func(script string) error {
 		ctx, cancel := context.WithTimeout(context.Background(), firewall.SMTPBlockNFTTimeout)
 		defer cancel()
-		return b.nftExprCtx(ctx, script)
+		err := b.nftExprCtx(ctx, script)
+		if nftTimedOut(err) && !errors.Is(err, context.DeadlineExceeded) {
+			err = fmt.Errorf("%w: %w", err, context.DeadlineExceeded)
+		}
+		return err
 	})
 }

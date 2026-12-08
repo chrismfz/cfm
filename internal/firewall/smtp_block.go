@@ -2,6 +2,7 @@ package firewall
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -213,10 +214,13 @@ func joinIDs(ids []uint32) string {
 }
 
 // ApplySMTPBlockScript reads the table, plans with SMTPBlockScript and runs
-// the plan as one transaction (exec must bound it by SMTPBlockNFTTimeout). A
-// refused transaction changes nothing, so it is planned again from a fresh
-// read and retried once, like the ports policy. Nothing to do runs nothing:
-// a node that never had the block pays three cheap reads per config load.
+// the plan as one transaction (exec must bound it by SMTPBlockNFTTimeout and
+// mark a run out of time with context.DeadlineExceeded). A refused
+// transaction changes nothing, so it is planned again from a fresh read and
+// retried once, like the ports policy; one that ran out of time is not (a
+// retry waits for the same busy nft, on the config load's path). Nothing to
+// do runs nothing: a node that never had the block pays three cheap reads per
+// config load.
 func ApplySMTPBlockScript(cfg *config.SMTPBlockConfig, reads SMTPBlockReads, exec func(script string) error) error {
 	var last error
 	for attempt := 0; attempt < 2; attempt++ {
@@ -232,6 +236,9 @@ func ApplySMTPBlockScript(cfg *config.SMTPBlockConfig, reads SMTPBlockReads, exe
 			return nil
 		}
 		last = fmt.Errorf("smtp block transaction (attempt %d): %w", attempt+1, last)
+		if errors.Is(last, context.DeadlineExceeded) {
+			return last
+		}
 	}
 	return last
 }

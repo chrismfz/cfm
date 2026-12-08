@@ -272,7 +272,9 @@ func (b *Backend) existingInputChain() (*nftables.Chain, bool) {
 // feed sets each nft process costs over a second (the CLI loads the whole
 // ruleset, set elements included).
 func (b *Backend) refreshSelfSets() {
-	b.selfResolver.Refresh()
+	if err := b.selfResolver.Refresh(); err != nil {
+		logging.Logf("[nftlib] self sets: %v; writing the addresses last read", err)
+	}
 	b.selfSets.Write(b.selfResolver.LocalIPs(), true, b.writeSelfSets)
 }
 
@@ -280,10 +282,12 @@ func (b *Backend) refreshSelfSets() {
 // rewrites self_v4/self_v6 when they changed since the last write, or the
 // last write failed: an address that comes up after the daemon started
 // reaches the sets within firewall.SelfSetSyncInterval.
-func (b *Backend) SyncSelfSets() (bool, []string) {
-	b.selfResolver.Refresh()
+func (b *Backend) SyncSelfSets() (bool, []string, error) {
+	if err := b.selfResolver.Refresh(); err != nil {
+		return false, nil, err
+	}
 	local := b.selfResolver.LocalIPs()
-	return b.selfSets.Write(local, false, b.writeSelfSets), local
+	return b.selfSets.Write(local, false, b.writeSelfSets), local, nil
 }
 
 // writeSelfSets replaces both sets (each in one netlink transaction) and

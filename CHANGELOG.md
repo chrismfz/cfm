@@ -56,8 +56,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   speedhost before their NIC had its address. On titan (SMTP_BLOCK = 1) every
   site's SMTP to the server itself (`mail.<domain>`) was rejected for half an
   hour. The daemon now re-reads the local addresses every minute and
-  rewrites the sets (and the edge's self-IP file) when they changed, or when
-  the last write failed.
+  rewrites the sets (and, on the default nft engine, the edge's self-IP
+  file) when they changed. A failed read of the interfaces keeps what the
+  sets hold (it used to read as "no addresses"), and a failed write of
+  unchanged addresses is retried every 10 minutes.
 - **SMTP_BLOCK = 0 now removes the block.** The daemon applied the block
   only when it was on, so turning it off left the `smtpblock` chain
   rejecting until a manual `nft delete`. Off now removes the chains, sets

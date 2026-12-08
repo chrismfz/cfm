@@ -1,7 +1,9 @@
 package firewall
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -156,10 +158,20 @@ func TestApplySMTPBlockScript_RetriesOnceFromAFreshRead(t *testing.T) {
 	if err == nil || calls != 2 {
 		t.Fatalf("always refused: err=%v calls=%d, want an error after 2", err, calls)
 	}
+	// Out of time: no second 30 s wait on the config load's path.
+	calls = 0
+	err = ApplySMTPBlockScript(&config.SMTPBlockConfig{Enabled: true}, r, func(string) error {
+		calls++
+		return fmt.Errorf("nft -f: signal: killed: %w", context.DeadlineExceeded)
+	})
+	if !errors.Is(err, context.DeadlineExceeded) || calls != 1 {
+		t.Fatalf("timed out: err=%v calls=%d, want the deadline after 1", err, calls)
+	}
 }
 
 func TestSelfSetTracker(t *testing.T) {
-	var tr SelfSetTracker
+	clock := time.Unix(1_800_000_000, 0)
+	tr := SelfSetTracker{now: func() time.Time { return clock }}
 	writes := 0
 	ok := true
 	w := func([]string) bool { writes++; return ok }
@@ -179,12 +191,29 @@ func TestSelfSetTracker(t *testing.T) {
 	if !tr.Write([]string{"192.0.2.1", "192.0.2.200"}, false, w) || writes != 2 {
 		t.Fatal("a new address did not write")
 	}
-	// The write failed: the next sync retries though nothing changed.
+	// The write failed: the same addresses are not retried every minute
+	// (the table is gone after `cfm disable`; each failure logs)...
 	ok = true
-	if !tr.Write([]string{"192.0.2.200", "192.0.2.1"}, false, w) || writes != 3 {
-		t.Fatal("a failed write was not retried")
+	clock = clock.Add(SelfSetSyncInterval)
+	if tr.Write([]string{"192.0.2.200", "192.0.2.1"}, false, w) || writes != 2 {
+		t.Fatal("a failed write was retried a minute later")
 	}
-	if tr.Write([]string{"192.0.2.200", "192.0.2.1"}, false, w) {
+	// ...but EnsureBase's forced write runs,
+	ok = false
+	if !tr.Write([]string{"192.0.2.200", "192.0.2.1"}, true, w) || writes != 3 {
+		t.Fatal("a forced write did not run after a failure")
+	}
+	// a change of addresses is written at once,
+	if !tr.Write([]string{"192.0.2.1", "192.0.2.201"}, false, w) || writes != 4 {
+		t.Fatal("new addresses after a failure were not written")
+	}
+	// and the same ones are retried after SelfSetRetryInterval.
+	ok = true
+	clock = clock.Add(SelfSetRetryInterval)
+	if !tr.Write([]string{"192.0.2.201", "192.0.2.1"}, false, w) || writes != 5 {
+		t.Fatal("a failed write was not retried after the retry interval")
+	}
+	if tr.Write([]string{"192.0.2.201", "192.0.2.1"}, false, w) {
 		t.Fatal("after a good write, an unchanged sync wrote")
 	}
 	if SelfSetKey(nil) == "" {

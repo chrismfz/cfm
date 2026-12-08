@@ -57,7 +57,9 @@ func RunSMTPBlockAndSelfSync(t *testing.T, newBackend func() firewall.Backend) {
 		return string(out)
 	}
 	chains := func() string { return nft("list", "chains", "inet") }
-	sets := func() map[string]bool { return firewall.SetNamesInTable(nft("-t", "list", "sets", "inet"), "inet", "cfm") }
+	sets := func() map[string]bool {
+		return firewall.SetNamesInTable(nft("-t", "list", "sets", "inet"), "inet", "cfm")
+	}
 
 	be := newBackend()
 	if err := be.EnsureBase(); err != nil {
@@ -69,19 +71,19 @@ func RunSMTPBlockAndSelfSync(t *testing.T, newBackend func() firewall.Backend) {
 	if !ok {
 		t.Fatalf("%T does not implement firewall.SelfSetSyncer", be)
 	}
-	if wrote, _ := syncer.SyncSelfSets(); wrote {
-		t.Error("SyncSelfSets right after EnsureBase wrote; want nothing to do")
+	if wrote, _, err := syncer.SyncSelfSets(); err != nil || wrote {
+		t.Errorf("SyncSelfSets right after EnsureBase: wrote=%v err=%v; want nothing to do", wrote, err)
 	}
 	if out, err := exec.Command("ip", "addr", "add", "192.0.2.20/32", "dev", "lo").CombinedOutput(); err != nil {
 		t.Fatalf("ip addr add: %v %s", err, out)
 	}
-	if wrote, local := syncer.SyncSelfSets(); !wrote {
-		t.Fatalf("SyncSelfSets after a new address wrote nothing (local=%v)", local)
+	if wrote, local, err := syncer.SyncSelfSets(); err != nil || !wrote {
+		t.Fatalf("SyncSelfSets after a new address wrote nothing (local=%v err=%v)", local, err)
 	}
 	if v4 := nft("list", "set", "inet", "cfm", "self_v4"); !strings.Contains(v4, "192.0.2.20") {
 		t.Fatalf("self_v4 after the sync lacks the new address:\n%s", v4)
 	}
-	if wrote, _ := syncer.SyncSelfSets(); wrote {
+	if wrote, _, _ := syncer.SyncSelfSets(); wrote {
 		t.Error("a second SyncSelfSets with no change wrote again")
 	}
 
