@@ -569,7 +569,9 @@ alone).
 
        The long tail is the /24 and UA case on a real vhost (hundreds to
        thousands of keys); the few-key case is ASN or country-like. The
-       table is a **floor**: the generator is stationary, while a real
+       table is one draw: over seeds 1–8 the long-tail people at 400
+       clients read a median of 26–29 and a p95 of 27–31, the 30 % one-key
+       farm 46–49. It is a **floor**: the generator is stationary, while a real
        normal blends the day's audience cycle, so a real vhost reads
        higher. On a long-tail kind **the store adds a per-vhost offset**:
        against an ideal normal (the true top 48) the same people read 17 /
@@ -980,7 +982,8 @@ stays reserved for S2).
   - It is the **categorical part P6 can read**: cc / asn / net / ua
     shift-style features (§8.1's `cc_shift`, `asn_shift`), through its read
     API (`snapshot`: per kind the 48 normal shares, the other bin, the
-    effective weight and runs). P6's numeric features (`oneshot`,
+    effective weight and runs, and `All`, the whole 192-key working set's
+    shares, which only `shift=` reads). P6's numeric features (`oneshot`,
     `noasset`, `ref_int`, …) need their own bins, which this store does not
     hold. Separate from `vhost_baseline.go`. Since 2026-12-08 it also
     serves `shift=` on the `vhost_features` lines (§8.4), read before each

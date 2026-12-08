@@ -183,8 +183,10 @@ func TestShift_LongTail(t *testing.T) {
 		one = append(one, shiftKind(zipfTable(r, 400, cum, kind, 120, "farm"), sn, kind))
 		spread = append(spread, shiftKind(zipfTable(r, 400, cum, kind, 120, ""), sn, kind))
 	}
+	// Seeds 1-8 read the people's p95 at 27-31 and the farm's minimum at
+	// 46-47 (review, 2026-12-08): the bound keeps that spread's margin.
 	p95 := pctl(people, 95)
-	if p95 > 30 {
+	if p95 > 33 {
 		t.Fatalf("people's p95 %d (median %d)", p95, pctl(people, 50))
 	}
 	if lo := pctl(one, 0); lo < p95+10 {
@@ -266,8 +268,8 @@ func TestShift_FarmAgainstPeople(t *testing.T) {
 }
 
 // On the line: shift= is appended after anomaly= (today the last field),
-// read against the normal BEFORE the window feeds it. The normal holds another crowd (one /24, one UA);
-// the window's crowd is disjoint, so it reads 100 on both kinds only when
+// read against the normal BEFORE the window feeds it. The normal holds
+// another crowd (one /24, one UA); the window's crowd is disjoint, so it reads 100 on both kinds only when
 // read first (once fed, its own keys are in the normal), and the run then
 // feeds the normal.
 func TestShift_OnTheLineBeforeObserve(t *testing.T) {

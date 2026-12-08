@@ -483,8 +483,9 @@ func (s *segNormalStore) prune(now time.Time) {
 // segNormalSnap is one host's normal as a reader takes it, per kind: the
 // normal share of the clients for each of the segNormalMaxKeys largest keys
 // (nil: the kind was never measured), the "other" bin (the known share
-// outside those keys: the long tail of /24s and UA strings), the effective
-// weight and the runs that measured it; and the observed runs.
+// outside those keys: the long tail of /24s and UA strings), the shares of
+// the whole working set (All, read only by shift=), the effective weight
+// and the runs that measured it; and the observed runs.
 type segNormalSnap struct {
 	Q [segKinds]map[string]float64
 	// All: the whole working set's normal shares (a superset of Q, up to
