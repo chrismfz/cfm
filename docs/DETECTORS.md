@@ -815,6 +815,15 @@ nothing else (no challenge, store entry, history row, edge push, alert or ban):
   holds the engine's read lock for its whole first pass (up to ~190 ms on
   the 60-bucket shape above), so ingest waits that long once per 30 s,
   comparable to the per-IP sections that scan their maps every tick.
+- **Before anyone sets `CHALLENGE_UNIQUA_MODE = enforce`: its cost.** Enforce
+  runs the full first pass every tick (about 200 ms every 2 s on the
+  60-bucket shape: some 10 % of a core and an ingest stall each tick). Run
+  enforce on a cadence, keep the per-address distinct counts in the ingest,
+  or take the read lock per host instead of for the whole pass first (open
+  item in `docs/abuse-defense-progress.md`).
+- **A reload repeats the lines.** The once-per-client-per-TTL dedupe lives
+  in the Engine, so a config reload logs every client still over the bar
+  once more. Count clients by `(client, TTL)` in the read.
   Before the distinct count (2026-12-08) a run cost 4 / 150 / 570 ms and
   up to 19 MB, every tick. The UA strings for the lines come from one hash
   index of the due clients' hosts, built only when a line is due.
