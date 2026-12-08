@@ -394,6 +394,26 @@ func Check(ip string) Verdict {
 	return v
 }
 
+// Allows returns the allow sources ip is on (the allow feeds, the node's
+// allow sets: allow_v4/v6, the allow nets, the dyndns allows), whether or not
+// a block lists it; nil for none. The per-IP challenge triggers ask it
+// (webdetector challengeSkip): an address nft lets through is never
+// challenged by them either.
+func Allows(ip string) []string {
+	a, err := netip.ParseAddr(strings.TrimSpace(ip))
+	if err != nil {
+		return nil
+	}
+	a = a.Unmap()
+	var out []string
+	for _, s := range cur.Load().allows {
+		if s.t.contains(a) {
+			out = append(out, s.label)
+		}
+	}
+	return out
+}
+
 // Decide is the bridge's question for a proxied web request: should it answer
 // block, and is the client on a block list with no allow cancelling it
 // (listed: the bridge then keeps the edge from caching its allow, so every

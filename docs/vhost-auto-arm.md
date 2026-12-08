@@ -1154,12 +1154,11 @@ are the edge's.
     the vhost's normal, no segment is named for it, and the line falls back
     to the whole vhost (as today).
   - The `ua` kind reads the shadow's own UA map (`ABUSE_SHADOW`). Before
-    2026-12-08 it depended on `CHALLENGE_UNIQUA_MIN`, which no code reads
-    (the five `CHALLENGE_UNIQUA_*` / `CHALLENGE_MALFORMED_*` keys of
-    `detectors.conf` do nothing), so it never measured on the fleet; its
-    normal starts from zero with the fix's deploy. Whether the UA-churn and
-    malformed-burst rules themselves get wired is a separate decision
-    (`docs/abuse-defense-progress.md`, open items).
+    2026-12-08 it depended on `CHALLENGE_UNIQUA_MIN`, which no code read
+    then, so it never measured on the fleet; its normal starts from zero
+    with the fix's deploy. The UA-churn rule's own map is separate and does
+    not change it: since 2026-12-08 `CHALLENGE_UNIQUA_*` is read (log-only,
+    bar 12, `docs/DETECTORS.md`) and `CHALLENGE_MALFORMED_*` is retired.
   - No TLS / JA4 kind: the ingest does not carry the handshake.
   - `www.X` and `X` are counted apart (P5a): each its own table, normal and
     arm.
