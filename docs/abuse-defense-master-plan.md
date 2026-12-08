@@ -1570,7 +1570,10 @@ everyone.
       an offline replay from the edge logs before any of them is built
       (`docs/vhost-auto-arm.md` §8.1, §8.2, §8.4 step 1b, §8.6); and after
       S0, S0b (a path kind, `ua+cc` / `ua+asn`, per-segment `oneshot=` /
-      `static=`) and a per-client `shape=` (§10.9). Not
+      `static=`) and a per-client `shape=` (§10.9). Their order (operator,
+      2026-12-08, `docs/abuse-defense-progress.md` open items): the 12-12
+      replay with the edge-log pass; then `vol_z` + `nodewide` + `ref_ext`;
+      after the `would_target` read, S0b; P7 low. Not
       raising `UNIQIP_ON`: it cannot separate people from farms. The
       audience floor (S1 / S2) is retired.
 - [x] **Decide S5 after the read**: `CHALLENGE_V2_CONFIRM=auto` (the

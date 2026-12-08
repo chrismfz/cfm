@@ -20,6 +20,42 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Security
+- **WAF rule 10011 (wp2shell, CVE-2026-63030 / CVE-2026-60137) no longer
+  misses a padded exploit.** antalaktica.gr (rigel) was taken on 2026-11-15
+  through `POST /?rest_route=/batch/v1` with 2.7–3.1 MB bodies: the payload
+  sat past the 32 KB the edge reads, and a POST over 1 MB is read only in the
+  body burn-in, where 10011 was not enforced. The new rule **10042**
+  (`BATCH_OVERSIZE`) answers 403 to a POST to WordPress core's batch route
+  (a path ending in `/batch/v1` or a `rest_route` of `/batch/v1`: not a
+  plugin's `…-batch/v1` or a path that goes on past `batch/v1`) whose body
+  was cut or not read, and to a GET / PUT turned into a POST by the method
+  override that carries a body. Its waf_security ban is held
+  (`RULE_10042 = 0`): it matches a size, not the exploit, so an editor behind
+  a renamed login cookie, an Application Password client or another app's
+  `/…/batch/v1` endpoint with a large body gets a 403, not a waf_security
+  ban (only the 403 flood counter can still ban a client that keeps
+  retrying). A site owner cannot exclude it from cPanel (it is `WAF_CVE`):
+  the remedy is an operator's per-vhost exclude of 10042. A
+  `wordpress_logged_in_*` cookie with a REST nonce only logs it; a forged
+  cookie without one does not. A 10011 marker at a mode that does not block
+  does not hide it. 10011 and 10042 are in
+  `BURNIN_ENFORCE_IDS` and 10011 runs first, with 10021 / 10024 / 10027, so
+  a padding built to trip another block rule cannot end the burn-in pass
+  before them. 10011 also reads a form-encoded batch (`DESYNC`, `SQLI`, in
+  `requests[<i>][path]` only), a `rest_route` in the POST body and a POST by
+  a query `_method` / `X-HTTP-Method-Override`, and logs two new shapes in
+  burn-in: a `//` path confusion (`BATCH_PATH_CONFUSION`) and a nested batch
+  (`BATCH_NESTED`).
+
+### Changed
+- **WAF promotion policy: a CVE under active exploitation may ship at
+  `block` (403) or `challenge` directly** when its detector is keyed on the
+  exploit's own marker; a leg that matches a shape or a size ships with its
+  nft ban held per rule (docs/waf.md playbook, "Exception").
+
+## 2026.12.08
+
 ### Added
 - **WAF body coverage measurement (`[cfm_body_facts]` in the edge error
   log, log only).** The WAF rules see the first 32 KB of a body, and some
@@ -36,6 +72,25 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   enforces on it: it measures whether inspecting the whole body is worth
   building (`docs/waf.md` "Body coverage measurement"). Lua only, in the cfm
   package, with no edge conf change.
+- **`shift=` on the `signal=vhost_features` lines** (P6, shadow, log only,
+  scored by nothing): how far a vhost's crowd is from its own usual mix,
+  per kind, as `shift=asn:<d>,net:<d>,ua:<d>,cc:<d>` (appended after
+  `anomaly=`: parse the line by key). Each `<d>` is 0 (the vhost's usual
+  mix of ASNs, /24s, UAs or countries) to 100 (nothing in common),
+  against the per-vhost normal `would_target` learns from the vhost's
+  quiet runs, read before the run feeds it. A
+  kind reads `-` when it is not measured (no geo databases: asn and cc;
+  `CHALLENGE_UNIQUA_MIN` = 0: ua) or its normal is not ready yet. The
+  whole field reads `shift=-` under 5 clients or when no kind is ready:
+  for about an hour after a restart, and on any vhost with no normal yet.
+  A new /24 or UA holding 2 % and 3 clients of the window is read on its
+  own, so a farm on one new /24 shows; a farm spread thin over many keys
+  does not. People read high by themselves on the /24 and UA kinds
+  (about 26 at 400 clients, 44 at 20, on a long tail) and each vhost has
+  its own offset, so compare a vhost's shift with its own history and
+  its client count, never with a fleet-wide bar. It gives the offline
+  replay the crowd mix the lines could not carry. Needs only
+  `ABUSE_SHADOW`. `docs/vhost-auto-arm.md` §8.4.
 - **`action=would_target` in `cfm.challenges.log`: which part of the crowd
   an automatic vhost challenge would have needed to challenge** (P8 S0,
   shadow, log only: no arm, lift, verdict or ban reads it). At each
@@ -62,8 +117,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   need `CHALLENGE_UNIQUA_MIN` > 0. Segments are populations: the selection
   never reads a datacenter list or a country by name. Line and how to read
   it: `docs/vhost-auto-arm.md` §10.3 and §6.
-
-## 2026.12.08
 
 ### Added
 - **`h2fp=` on the challenge's solved, `v2_reject` and `v2_confirm` lines**

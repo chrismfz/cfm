@@ -46,10 +46,17 @@ import (
 // ABUSE_SHADOW like the other vhost signals. The lines are operator data:
 // cfm.abuse_shadow.log is admin/MCP only.
 //
-// The same run feeds P8's per-vhost normal (a quiet unarmed crowd) and
-// writes the would_target run lines of the automatically armed vhosts in
-// cfm.challenges.log (abuse_shadow_vhost_target.go); this line is unchanged
-// by it.
+// After anomaly= comes shift= (2026-12-08, abuse_shadow_vhost_shift.go;
+// fields are appended, so a reader parses the line by key): per
+// kind, the crowd mix's Jensen-Shannon distance from P8's per-vhost normal,
+// read before this run feeds it. The same run then feeds that normal (a
+// quiet unarmed crowd) and writes the would_target run lines of the
+// automatically armed vhosts in cfm.challenges.log
+// (abuse_shadow_vhost_target.go). The row's segment table is built once and
+// read by both: up to 400 clients, each a memoised geo read (the render
+// memoises at most 200 per crowd), so a run reads at most 60 x 400 more
+// mmdb records; without them the table, the snapshot and the field cost
+// about 0.55 ms a row (BenchmarkShiftRow), the field alone about 9 us.
 const (
 	vhostFeaturesInterval = 5 * time.Minute
 	vhostFeaturesMinIPs   = 20
@@ -118,10 +125,15 @@ func (e *Engine) emitAbuseShadowVhostFeatures(now time.Time) {
 		fields, r := e.vhostProfileShortRender(v, "-")
 		tells := anomalyTells(r)
 		anomalyMarks.set(row.Host, tells, now) // the anomaly badge (abuse_shadow_anomaly.go)
-		vhostFeaturesLog(e.vhostFeaturesHead(row, chal) + fields + vhostFeaturesTail(r) + browserFields(r) + vhostArms.soFarField(row.Host, now) + " anomaly=" + anomalyField(tells))
+		// The segment table, built once per row: shift= reads it against
+		// the normal BEFORE this window feeds it (targetRun), so a window is
+		// never compared with a normal that already holds it.
+		t := segTableFrom(v, e.segLookupFor(v))
+		vhostFeaturesLog(e.vhostFeaturesHead(row, chal) + fields + vhostFeaturesTail(r) + browserFields(r) + vhostArms.soFarField(row.Host, now) + " anomaly=" + anomalyField(tells) +
+			shiftField(t, segNormals.snapshot(row.Host)))
 		// P8 S0 (abuse_shadow_vhost_target.go): a quiet unarmed crowd feeds
 		// the vhost's normal; an automatically armed one writes would_target.
-		e.targetRun(row.Host, chal, tells, v, &targetLines, now)
+		e.targetRun(row.Host, chal, tells, v, t, &targetLines, now)
 	}
 	segNormals.prune(now)
 }

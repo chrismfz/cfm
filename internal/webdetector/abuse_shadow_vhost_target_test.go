@@ -447,30 +447,33 @@ func TestPickTargets_Doctrine(t *testing.T) {
 	}
 }
 
-// The doctrine in the source: the would_target code calls no IsDatacenter
-// and holds no country code literal.
+// The doctrine in the source: the would_target code and shift= (its
+// population reading of the same table) call no IsDatacenter and hold no
+// country code literal.
 func TestWouldTarget_DoctrineSource(t *testing.T) {
-	fs := token.NewFileSet()
-	f, err := parser.ParseFile(fs, filepath.Join(".", "abuse_shadow_vhost_target.go"), nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Two upper-case letters is a country code; "AS" is the ASN key's
-	// prefix ("AS<n>"), the one such literal allowed.
-	cc := regexp.MustCompile(`^"[A-Z]{2}"$`)
-	ast.Inspect(f, func(n ast.Node) bool {
-		switch x := n.(type) {
-		case *ast.Ident:
-			if x.Name == "IsDatacenter" || x.Name == "dcAllPct" || x.Name == "dcFraction" {
-				t.Errorf("%s: the selection must not read a datacenter list (%s)", fs.Position(x.Pos()), x.Name)
-			}
-		case *ast.BasicLit:
-			if x.Kind == token.STRING && cc.MatchString(x.Value) && x.Value != `"AS"` {
-				t.Errorf("%s: a country-shaped literal %s", fs.Position(x.Pos()), x.Value)
-			}
+	for _, file := range []string{"abuse_shadow_vhost_target.go", "abuse_shadow_vhost_shift.go"} {
+		fs := token.NewFileSet()
+		f, err := parser.ParseFile(fs, filepath.Join(".", file), nil, 0)
+		if err != nil {
+			t.Fatal(err)
 		}
-		return true
-	})
+		// Two upper-case letters is a country code; "AS" is the ASN key's
+		// prefix ("AS<n>"), the one such literal allowed.
+		cc := regexp.MustCompile(`^"[A-Z]{2}"$`)
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.Ident:
+				if x.Name == "IsDatacenter" || x.Name == "dcAllPct" || x.Name == "dcFraction" {
+					t.Errorf("%s: no datacenter list may be read (%s)", fs.Position(x.Pos()), x.Name)
+				}
+			case *ast.BasicLit:
+				if x.Kind == token.STRING && cc.MatchString(x.Value) && x.Value != `"AS"` {
+					t.Errorf("%s: a country-shaped literal %s", fs.Position(x.Pos()), x.Value)
+				}
+			}
+			return true
+		})
+	}
 }
 
 // 9. The redundant skip and the 3-segment cap: four disjoint ASNs of 25 %
@@ -586,11 +589,11 @@ func TestWouldTarget_Run(t *testing.T) {
 	v, _ := segShort(cs)
 	e := &Engine{cfg: Config{ChallengeLog: true, AbuseShadow: true}}
 	n := 0
-	e.targetRun("quiet.gr", "none", nil, v, &n, now)
-	e.targetRun("quiet.gr", "none", []string{tellBots}, v, &n, now.Add(5*time.Minute))
-	e.targetRun("quiet.gr", "none", []string{tellOneshot, tellUATop}, v, &n, now.Add(10*time.Minute))
-	e.targetRun("quiet.gr", "manual", nil, v, &n, now.Add(15*time.Minute))
-	e.targetRun("quiet.gr", "auto", nil, v, &n, now.Add(20*time.Minute))
+	e.targetRun("quiet.gr", "none", nil, v, nil, &n, now)
+	e.targetRun("quiet.gr", "none", []string{tellBots}, v, nil, &n, now.Add(5*time.Minute))
+	e.targetRun("quiet.gr", "none", []string{tellOneshot, tellUATop}, v, nil, &n, now.Add(10*time.Minute))
+	e.targetRun("quiet.gr", "manual", nil, v, nil, &n, now.Add(15*time.Minute))
+	e.targetRun("quiet.gr", "auto", nil, v, nil, &n, now.Add(20*time.Minute))
 	if got := segNormals.snapshot("quiet.gr").Runs; got != 2 {
 		t.Fatalf("fed %d runs, want 2 (quiet, bots only)", got)
 	}
@@ -600,13 +603,13 @@ func TestWouldTarget_Run(t *testing.T) {
 	// The row's own arm: trigger and arm_min; a www. row does not inherit.
 	vhostArms.openArm("shop.gr", "uniqip_on", SuspiciousRow{}, 25*time.Minute, 1, now)
 	lines = nil
-	e.targetRun("shop.gr", "auto", nil, v, &n, now.Add(7*time.Minute))
-	e.targetRun("www.shop.gr", "auto", nil, v, &n, now.Add(7*time.Minute))
+	e.targetRun("shop.gr", "auto", nil, v, nil, &n, now.Add(7*time.Minute))
+	e.targetRun("www.shop.gr", "auto", nil, v, nil, &n, now.Add(7*time.Minute))
 	if len(lines) != 2 || !strings.Contains(lines[0], " trigger=uniqip_on arm_min=7 ") || !strings.Contains(lines[1], "host=www.shop.gr at=run trigger=- arm_min=- ") {
 		t.Fatalf("arm fields: %v", lines)
 	}
 	// A www. host under its apex's arm reads chal=none: still not fed.
-	e.targetRun("www.shop.gr", "none", nil, v, &n, now.Add(8*time.Minute))
+	e.targetRun("www.shop.gr", "none", nil, v, nil, &n, now.Add(8*time.Minute))
 	if segNormals.snapshot("www.shop.gr").Runs != 0 {
 		t.Fatal("a crowd under its apex's arm fed the normal")
 	}
@@ -614,14 +617,14 @@ func TestWouldTarget_Run(t *testing.T) {
 	// does not feed the normal.
 	vc, _ := segShort(cs)
 	vc.botIPsCapped = true
-	e.targetRun("capped.gr", "none", nil, vc, &n, now)
+	e.targetRun("capped.gr", "none", nil, vc, nil, &n, now)
 	if segNormals.snapshot("capped.gr").Runs != 0 {
 		t.Fatal("a window with a capped bot-UA set fed the normal")
 	}
 	// At most targetMaxRunLines a run.
 	lines, n = nil, 0
 	for i := 0; i < targetMaxRunLines+5; i++ {
-		e.targetRun(fmt.Sprintf("a%02d.gr", i), "auto", nil, v, &n, now)
+		e.targetRun(fmt.Sprintf("a%02d.gr", i), "auto", nil, v, nil, &n, now)
 	}
 	if len(lines) != targetMaxRunLines {
 		t.Fatalf("%d run lines", len(lines))
@@ -629,8 +632,8 @@ func TestWouldTarget_Run(t *testing.T) {
 	// CHALLENGE_LOG off: no line, the normal still fed.
 	lines, n = nil, 0
 	e.cfg.ChallengeLog = false
-	e.targetRun("auto.gr", "auto", nil, v, &n, now)
-	e.targetRun("fed.gr", "none", nil, v, &n, now)
+	e.targetRun("auto.gr", "auto", nil, v, nil, &n, now)
+	e.targetRun("fed.gr", "none", nil, v, nil, &n, now)
 	if len(lines) != 0 || segNormals.snapshot("fed.gr").Runs != 1 {
 		t.Fatalf("CHALLENGE_LOG off: %v", lines)
 	}

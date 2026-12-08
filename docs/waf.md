@@ -163,9 +163,24 @@ Changing a default for the fleet is a code change (Lua CFG default and the Go
 5. Promote to `block` only if no operator complaints AND
    `promotion_hint == ok_to_promote`. A block promotion can arm the family's
    autoblock: decide that in the same change (CLAUDE.md §6).
-6. Never go `logonly → block` directly.
+6. Never go `logonly → block` directly (outside the exception below).
 7. To switch a rule off on one node: `rule_<name> = "disabled"` in the file
    above.
+
+**Exception: a CVE under active exploitation (a 0-day, an emergency).** The
+playbook is for heuristics. A detector keyed on a named vulnerability's own
+exploit marker (taken from a public PoC, the vendor patch or captured attack
+traffic, never from memory: `WAF_CVE.md`) may ship straight at `block` (a 403)
+or `challenge`, when a week of logonly would leave sites open to a live
+exploit. The nft ban is decided apart from the edge action: an exact marker
+may arm it; a leg that matches a shape or a size instead of the marker (a cut
+body, a field legitimate traffic also sends) ships with the ban held per rule
+(`HoldAutoblock`, `RULE_<id> = 0`), so a false positive costs one refused
+request, not a banned visitor, or ships at `challenge` / `logonly`. Write the
+evidence and the tier in the rule's CFG comment and its `WAF_CVE.md` row, and
+read its hits after the first days as for any promotion. Examples: 10036,
+10037, 10041 (block, ban held), 10011 (markers, armed) with 10042 (its
+OVERSIZE size leg, ban held).
 
 False positives become tuning data: adjust score, context, or family — don't
 just disable the rule. Most of the time the right move is a per-vhost
