@@ -74,7 +74,7 @@ var confirmAskOn atomic.Bool
 func ConfigureChallengeV2ConfirmAsk(on bool) { confirmAskOn.Store(on) }
 
 // The three widenings armed after the 2026-12-04 24 h read (progress
-// journal, 2026-12-04 evening; master plan C2, C6, C7), each with its own
+// journal, 2026-12-04 evening; docs/challenge.md, C2, C6, C7), each with its own
 // kill switch (the package flags start off; the detectors config applies the
 // defaults, on, every reload):
 //
@@ -115,7 +115,7 @@ var (
 	askResolveOn atomic.Bool
 	askClkSkipOn atomic.Bool
 	// tz_off and dev_nets_desk (2026-12-04, the readings re-read: progress
-	// journal 2026-12-04 night; master plan C8): CHALLENGE_V2_ASK_TZ /
+	// journal 2026-12-04 night; docs/challenge.md, C8): CHALLENGE_V2_ASK_TZ /
 	// _DEVNETS. HONEST LIMITS: tz_off fires on a desktop VPN user and on any
 	// browser that reports UTC (Tor, Mullvad, LibreWolf, Firefox's
 	// resistFingerprinting, a UTC Linux or RDP desktop); a phone's mismatch

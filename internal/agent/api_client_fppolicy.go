@@ -1,6 +1,6 @@
 package agent
 
-// Fingerprint-policy feed pull (master plan E3, node slice). cfm-web serves
+// Fingerprint-policy feed pull (docs/challenge.md, E3, node slice). cfm-web serves
 // the ACTIVE, serve-time-gated per-fingerprint enforcement policies at
 // GET /api/fingerprint-policies/fetch (see cfm-web
 // docs/fingerprint-reputation.md §7); this client pulls them on the agent

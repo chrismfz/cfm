@@ -43,7 +43,7 @@ const (
 	// The prerequisite is a synchronous/WASM solver in a Web Worker (~4x measured
 	// for plain sync JS, near-native for WASM); after that, several bits are
 	// available at unchanged user-visible cost. Full workings, and why memory-hard
-	// PoW was measured and rejected: docs/roadmaps/challenge-engine.md.
+	// PoW was measured and rejected: docs/challenge.md §3, §13.
 	defaultPowDifficulty = 16
 
 	defaultPowTTL     = 2 * time.Minute // challenge must be solved quickly

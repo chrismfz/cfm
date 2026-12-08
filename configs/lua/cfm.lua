@@ -1666,7 +1666,7 @@ end
 -- ─────────────────────────────────────────────────────────────────────────────
 local function cfm_enforce()
 
--- ── Step 0c: Fleet-armed fingerprint policy (Phase C, master plan E3) ────────
+-- ── Step 0c: Fleet-armed fingerprint policy (Phase C, docs/challenge.md, E3) ─
 -- The operator arms a per-fingerprint action in cfm-web; the daemon pulls the
 -- list and answers /nginx/fppolicy lookups; cfm_fppolicy caches per distinct
 -- fingerprint so the hot path pays one shdict get. Runs BEFORE clearance on

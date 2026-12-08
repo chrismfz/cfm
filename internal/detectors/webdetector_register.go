@@ -994,7 +994,7 @@ func init() {
 			logging.Logf("[webdetector] ignore-nets lua cache write failed: %v", err)
 		}
 
-		// Fingerprint-policy enforcement posture (master plan E3 node slice):
+		// Fingerprint-policy enforcement posture (docs/challenge.md, E3, node slice):
 		// FP_POLICY (default ON — with nothing armed centrally the store is
 		// empty and every lookup answers ""; arming is the operator's explicit,
 		// permission-gated act in cfm-web) and FP_POLICY_ALLOW_FPS (per-id
@@ -1026,8 +1026,8 @@ func init() {
 			csvKV(kv, "FP_POLICY_ALLOW_FPS"),
 		)
 
-		// ChallengeV2 Rung 1 posture (challenge_v2.go, guardrails D5 in the
-		// master plan): passive humanity scoring on every solve; teeth only for
+		// ChallengeV2 Rung 1 posture (challenge_v2.go, guardrails D5 in
+		// docs/challenge.md §1.2): passive humanity scoring on every solve; teeth only for
 		// operator-armed challenge_v2 fingerprints. The would_v2 shadow lines
 		// ride the ABUSE_SHADOW master like every other shadow signal.
 		webdet.ConfigureChallengeV2(
@@ -1042,7 +1042,7 @@ func init() {
 		// Kill switch for the real-input rescue of a failing armed solve;
 		// default on.
 		webdet.ConfigureChallengeV2InputRescue(kvBool(kv, "CHALLENGE_V2_INPUT_RESCUE", true))
-		// The under-attack confirm step (docs/targeted-challenge-design.md §4):
+		// The under-attack confirm step (docs/challenge.md §7.1):
 		// off | manual (default: an operator's `attack on` only) | auto, and the
 		// countries that never see it (default GR,CY; "none" = everyone).
 		webdet.ConfigureChallengeV2Confirm(

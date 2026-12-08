@@ -11,7 +11,7 @@ import (
 )
 
 // signal=vhost_features (2026-12-05, SHADOW, cfm.abuse_shadow.log): P6's
-// collection step (docs/vhost-auto-arm.md §8.4). Every vhostFeaturesInterval,
+// collection step (docs/challenge-arming.md §5.3, §6). Every vhostFeaturesInterval,
 // one line per vhost whose long-window row counts at least vhostFeaturesMinIPs
 // addresses, the busiest first, at most vhostFeaturesMaxLines a run: the
 // numbers the offline replay builds each vhost's baseline and anomaly score

@@ -12,7 +12,7 @@
 // extension list. Enough for a coherence check, and it needs no module or
 // patched edge. See configs/lua/cfm_tlsfp.lua for the producer. An edge with
 // the ssl_client_hello hook also sends the real JA4 (Print.JA4/JA4N, SHADOW,
-// docs/abuse-defense-master-plan.md N6), and cfm-edge the HTTP/2 one
+// docs/challenge.md §10, N6), and cfm-edge the HTTP/2 one
 // (Print.H2FP, SHADOW, N3); the id includes neither.
 //
 // The id was log-first through its burn-in, and AUTOMATIC decisions still
@@ -42,7 +42,7 @@
 // no header at all: the edge's handshake there is the proxy's, not the
 // client's, and cfm_tlsfp.value() returns nil for it (2026-09-23). Every
 // visitor of a proxied vhost otherwise shared one id, which the solver-farm
-// detector convicted as a farm (docs/traffic-classifier.md).
+// detector convicted as a farm (docs/challenge.md §1.1).
 package tlsfp
 
 import (

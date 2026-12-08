@@ -579,7 +579,7 @@ type ChallengeSolve struct {
 	// (tlsfp.Print, from cfm_ja4.lua), empty when the edge sent none. SHADOW:
 	// written on the solved, v2_reject and v2_confirm lines (JA4Suffix) and
 	// nowhere else; nothing scores or keys on them
-	// (docs/abuse-defense-master-plan.md N6).
+	// (docs/challenge.md §10, the ja4 row; decided as N6).
 	JA4  string
 	JA4N string
 	// H2FP is the client's HTTP/2 fingerprint (tlsfp.Print.H2FP, cfm_tlsfp
@@ -587,7 +587,7 @@ type ChallengeSolve struct {
 	// SHADOW, like the JA4: written as h2fp= by JA4Suffix and nowhere else.
 	// An HTTPS interceptor (AdGuard on a phone) replaces the browser's HTTP/2
 	// stack with its own, so it is never a reject tell on its own
-	// (docs/abuse-defense-master-plan.md N3).
+	// (docs/challenge.md §10, h2fp / N3).
 	H2FP string
 	// HumanityScored says the ChallengeV2 Rung-1 scorer actually ran for this
 	// solve. It is the ONE gate on every humanity field below, on both the
@@ -1463,7 +1463,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		}
 
 		// The under-attack confirm step (challenge_confirm.go,
-		// docs/targeted-challenge-design.md §4): a solve that passed Rung 1
+		// docs/challenge.md §7.1): a solve that passed Rung 1
 		// with no trusted input at all, on a vhost UNDER_ATTACK (under an
 		// operator override from any client; on the automatic entry, auto
 		// mode, only from outside the audience), gets no clearance yet. The 403

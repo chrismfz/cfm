@@ -120,8 +120,8 @@ func actorFromScope(scope map[string]struct{}) string {
 }
 
 // scopedMaxChallengeTTL caps how long a SCOPED (cPanel customer) token may arm
-// a manual challenge on its own vhost (master plan slice D: the panic button
-// is a temporary shield, not a permanent config — a customer who wants a
+// a manual challenge on its own vhost (docs/challenge-arming.md §1.7, a
+// tenant's own emergency arm: the panic button is a temporary shield, not a permanent config — a customer who wants a
 // standing challenge asks the operator). Admin/loopback callers are uncapped.
 // Clamp-and-report, not reject: the panic-button UX must never fail because
 // the customer typed "7d" — the response carries ttl_capped + the effective

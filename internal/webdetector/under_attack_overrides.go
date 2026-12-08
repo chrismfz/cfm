@@ -13,7 +13,7 @@ import (
 )
 
 // under_attack_overrides.go — the operator's `attack on`, made durable and
-// self-protecting (docs/targeted-challenge-design.md §4, docs/under-attack-mode.md).
+// self-protecting (docs/challenge-arming.md §1.7, docs/under-attack-mode.md).
 //
 // `cfm webtop attack on <vhost>` (the cfm-admin Under-Attack toggle, the
 // vhost/attack API) used to set an in-memory override only:

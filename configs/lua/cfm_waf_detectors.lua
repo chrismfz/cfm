@@ -3999,7 +3999,7 @@ local function ua_is_declared_crawler(ua)
 end
 
 -- detect_fetch_metadata_missing: the edge-only "Sec-Fetch tell" (Track-2 Stage 1b,
--- docs/challenge-score.md). A request that CLAIMS a modern Sec-Fetch-capable
+-- docs/challenge.md §11). A request that CLAIMS a modern Sec-Fetch-capable
 -- browser but ships none of the headers such a browser always sends on a page
 -- navigation is an automation stack that only spoofed its User-Agent.
 --

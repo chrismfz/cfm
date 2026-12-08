@@ -12,7 +12,7 @@ import "strings"
 //	                            Apple's stack never sends
 //
 // The hash 8daaf6152771 is sent over TCP by Chrome, by Firefox and by
-// AdGuard's HTTPS filtering (master plan N6: the 2026-12-05 tshark read and
+// AdGuard's HTTPS filtering (docs/challenge.md, N6: the 2026-12-05 tshark read and
 // the AdGuard-filtered phone, t13d1514h2_8daaf6152771_bc9a4605e104; part
 // a's extension count differs too, but the extension part c is what tells
 // them apart dependably), so the reading says "not Apple's

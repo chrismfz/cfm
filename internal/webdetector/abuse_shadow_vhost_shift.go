@@ -10,7 +10,7 @@ import (
 // A window key keeps its own bin when it holds at least this share of the
 // window's clients and this many clients: a concentrated farm on one new
 // /24 or UA then reads as a shift instead of vanishing into a long tail's
-// "other". Measured (docs/vhost-auto-arm.md §8.4; 2 000 keys, Zipf 1.0, 400
+// "other". Measured (docs/challenge-arming.md §5.3; 2 000 keys, Zipf 1.0, 400
 // clients): a farm of 30 % on one new /24 reads 47 (it read 29 with no own
 // bins), 10 % reads 34, while the people's median / p95 stays 26 / 28; 1 %
 // raised the people's p95 to 30, and 3 % or 5 clients changed nothing.
@@ -21,7 +21,7 @@ const (
 
 // shift= on the vhost_features line (P6, 2026-12-08, SHADOW, scored by
 // nothing): how far the window's crowd mix is from the vhost's own normal,
-// per kind, the categorical part of docs/vhost-auto-arm.md §8.1 (cc_shift,
+// per kind, the categorical part of P6 (docs/challenge-arming.md §5.3; cc_shift,
 // asn_shift, and the same for the /24s and the UAs). It reads the S0 normal
 // (segNormals, abuse_shadow_vhost_target.go) and the S0 segment table, so
 // the offline replay gets what the lines cannot rebuild: the lines carry

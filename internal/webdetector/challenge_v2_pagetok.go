@@ -17,7 +17,7 @@ import (
 
 // The page token on the resources (N1) and the orphan resource requests (N2),
 // 2026-12-01, LOG-ONLY like the resources themselves: they decide nothing.
-// docs/abuse-defense-master-plan.md §5 "Queued 2026-12-01".
+// docs/challenge.md §10 (`res_pg`, `res_orphan`).
 //
 // N1, the page token. The stylesheet link carries the page's signature
 // (p=, trapSigOfToken over the page's token: the client's IP, UA and

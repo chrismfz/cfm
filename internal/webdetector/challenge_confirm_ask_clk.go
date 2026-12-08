@@ -54,7 +54,7 @@ const (
 	// least this many wide networks (askClkNet: IPv4 /16, IPv6 /32), so a
 	// farm cannot buy it with a few clicks from one pool, nor with a
 	// residential pool's one address per /24 or a tunnel broker's /48s
-	// (master plan C6's care).
+	// (docs/challenge.md, C6's care).
 	askClkMinNets    = 5
 	askClkMaxPerHost = 2048
 	askClkMaxTotal   = 50000

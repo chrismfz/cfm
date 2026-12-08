@@ -28,7 +28,7 @@ package webdetector
 //   - human:      every other browser-UA request ("likely humans").
 //
 // THE CLASSES ARE LABELS, NEVER AN ACTION: nothing reads them to challenge,
-// throttle or block (docs/abuse-defense-master-plan.md D1/D2; the shadow-first
+// throttle or block (docs/challenge.md §1.2, D1/D2; the shadow-first
 // rule in CLAUDE.md). They feed /api/v1/webdet/traffic-mix (cfm-admin's Web
 // Traffic page, the MCP traffic_mix tool, cfm-web's fleet view) so an operator
 // decides faster.

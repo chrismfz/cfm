@@ -176,12 +176,12 @@ source detection) and `detectors.d` overlays (`detconf` layering).
 
 ## 8. Traffic classifier / abuse defense
 
-**Plan of record: `docs/abuse-defense-master-plan.md`** (the one roadmap +
-decision log for challenge / classifier / fingerprint reputation, both repos;
-its §5 is the only live to-do list). Progress journal:
-`docs/abuse-defense-progress.md`. Design: `docs/traffic-classifier.md`,
-`docs/challenge-score.md`, `docs/under-attack-mode.md`,
-`cfm-web:docs/fingerprint-reputation.md`. This section is only an index.
+**Plans of record: `docs/challenge.md`** (the challenge: doctrine, score,
+grains, decision log; its §14 is the live to-do list) **and
+`docs/challenge-arming.md`** (when a vhost or an IP gets challenged; its §8 is
+the live to-do list). Progress journal: `docs/abuse-defense-progress.md`.
+Design: `docs/under-attack-mode.md`, `cfm-web:docs/fingerprint-reputation.md`.
+This section is only an index.
 
 ## 9. Webshell-drop safety net (cfm-lsm → ClamAV → edge attribution)
 

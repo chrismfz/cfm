@@ -257,7 +257,7 @@ const (
 // or later is neither browser. The Chrome bound is 80, not 71: margin over
 // the last real pairing costs nothing.
 //
-// Measured 2026-09-29 on the fleet (docs/traffic-classifier.md, "ua_lie").
+// Measured 2026-09-29 on the fleet (docs/challenge.md §4, "ua_lie").
 // In WAF hits carrying an Edge/ token (240 h, 7 nodes), the real legacy
 // shapes — Chrome/42 + Edge/12, Chrome/58 + Edge/16, Chrome/70 + Edge/18 —
 // are present and pass. The one string this flags,

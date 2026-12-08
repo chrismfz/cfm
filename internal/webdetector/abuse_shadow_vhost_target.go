@@ -21,10 +21,10 @@ import (
 // segments of an automatically armed vhost's crowd (an ASN, a /24, a UA, a
 // country) a targeted arm would have challenged instead of the whole vhost,
 // or that it would have fallen back to the whole vhost, and why
-// (docs/vhost-auto-arm.md §10.3). It decides nothing: no arm, lift, verdict
+// (docs/challenge-arming.md §5.3). It decides nothing: no arm, lift, verdict
 // or ban reads it, and nothing here changes what the existing lines carry.
 //
-// Doctrine (CLAUDE.md §6, docs/vhost-auto-arm.md §10.2), pinned by
+// Doctrine (CLAUDE.md §6, docs/challenge-arming.md §5.1), pinned by
 // TestWouldTarget_DoctrineSource:
 //   - a segment is a population, never a client; S0 only names it;
 //   - the selection reads the crowd against the vhost's OWN normal, never a
@@ -228,7 +228,7 @@ func (e *Engine) segLookupFor(v *vhostShort) segLookup {
 // (chal=none, no ledger arm covering it, and no badge tell but possibly
 // "bots"). P8 (would_target) reads it for the lift of a segment and the
 // crowd's excess. It is the CATEGORICAL part P6 can read (cc / asn / net /
-// ua shift-style features, docs/vhost-auto-arm.md §8.3) through snapshot,
+// ua shift-style features, docs/challenge-arming.md §5.3) through snapshot,
 // with no store of its own; P6's numeric features (oneshot, noasset, ...)
 // need their own bins, which this store does not hold.
 //
@@ -590,8 +590,8 @@ type targetPick struct {
 }
 
 // pickTargets chooses the segments (pure: no lookup, no lock, no
-// datacenter list, no country by name). The steps (docs/vhost-auto-arm.md
-// §10.3):
+// datacenter list, no country by name). The steps (docs/challenge-arming.md
+// §5.5, "Reading would_target"):
 //  1. under targetMinClients clients: few_clients;
 //  2. no measured kind whose normal is ready (segNormalReadyWeight of
 //     effective weight): no_normal (lifts "-", top still printed); an

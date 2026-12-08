@@ -223,7 +223,7 @@ type bucketSW struct {
 	// only humans would see the challenge it set off. Everything else keeps
 	// reading ips.
 	ipsExempt map[string]int
-	// exemptReq / exemptBot (P3 shadow, docs/vhost-auto-arm.md): of the
+	// exemptReq / exemptBot (P3 shadow, docs/challenge-arming.md §5.3): of the
 	// requests counted in ipsExempt, all of them and those with a bot UA
 	// (isBotUA, main ingest only: the uas map is filled there), so the bot
 	// ratio can be read with the exempt crawlers left out (bot_nc /

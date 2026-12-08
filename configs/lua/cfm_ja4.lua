@@ -1,7 +1,7 @@
 -- cfm_ja4.lua — a real JA4 (FoxIO) from the client's TLS ClientHello, read in
 -- ssl_client_hello_by_lua and handed to the request phase. SHADOW: it is
 -- recorded beside cfm_tlsfp's coarse fingerprint and decides nothing
--- (docs/abuse-defense-master-plan.md N6).
+-- (docs/challenge.md §10, the ja4 row; decided as N6).
 --
 -- WHY
 --

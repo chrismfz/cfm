@@ -2,7 +2,7 @@ package webdetector
 
 import "strconv"
 
-// The anomaly badge's browser readings (docs/vhost-auto-arm.md §8.5,
+// The anomaly badge's browser readings (docs/challenge-arming.md §2.5,
 // 2026-12-06). The badge is for clients that pretend to be people; a
 // self-declared bot (bot UA) is handled elsewhere (ignore, throttle, bypass,
 // rules). On the first night's reads (2026-12-05) a quarter of a badged

@@ -397,8 +397,8 @@ better on correlated features but needs batch training and a model file. It
 is a later option if HBOS's top-N proves useful.
 
 Output: a `behaviour_score` history row for the top N per hour, and an MCP
-listing with the per-feature contributions. Per the master plan's D3a
-discipline: no action, and no retirement of any existing signal, on the
+listing with the per-feature contributions. Per the D3a
+discipline (`docs/challenge.md` §1.2): no action, and no retirement of any existing signal, on the
 score's word until a fleet read shows what it catches.
 
 AI crawlers specifically: per-vhost request share by declared AI crawler

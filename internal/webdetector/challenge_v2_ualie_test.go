@@ -9,7 +9,7 @@ import (
 // browser shipped (uaplausible.LegacyEdgeOnModernChrome). The signals below are
 // the three variants of the one scanner that sends it, as its solves were
 // logged on the fleet (2026-09-22..29, cfm.challenges.log sig=): each passed
-// before this tell existed. See docs/traffic-classifier.md, "ua_lie".
+// before this tell existed. See docs/challenge.md §4, "ua_lie".
 
 const (
 	edgeLieUA    = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.6422.60 Safari/537.36 Edge/12.246"

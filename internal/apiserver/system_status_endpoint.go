@@ -628,7 +628,7 @@ func handleSystemWAFFPHunt(w http.ResponseWriter, r *http.Request) {
 // handleSystemAbuseShadow aggregates the LOG-ONLY abuse-shadow log
 // (GET /api/v1/system/abuse-shadow?lines=N). Read-only, admin-only. Backs the
 // MCP abuse_shadow tool: it tails /var/log/cfm/cfm.abuse_shadow.log (the
-// entity-abuse burn-in lines, docs/webdetector-refactor.md) and returns
+// entity-abuse burn-in lines, docs/challenge.md §11) and returns
 // aggregates — would_challenge vs exempt_goodbot counts, top would-challenge
 // (host,ip) outliers by peak ratio, the datacenter/good-bot splits, the
 // rate_outlier cost tier (would_challenge_cost / top_cost_tier), and per-vhost

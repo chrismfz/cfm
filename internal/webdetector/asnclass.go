@@ -3,7 +3,7 @@ package webdetector
 import "strings"
 
 // asnclass.go — datacenter/hosting ASN classification for the abuse-shadow
-// signals (docs/webdetector-refactor.md §4). Pure/no-I/O so it is unit-tested
+// signals (docs/challenge.md §11). Pure/no-I/O so it is unit-tested
 // in isolation and cheap to call on the per-IP hot path.
 //
 // IMPORTANT: "datacenter" is NOT "malicious". Verified search bots (Googlebot,
@@ -15,7 +15,7 @@ import "strings"
 // The good-bot FCrDNS exemption, allowlists, and log-only burn-in are what make
 // the signal safe to act on — never the ASN flag alone.
 //
-// HARD INVARIANT (docs/webdetector-refactor.md §4a): this is ADDITIVE-ONLY. A
+// HARD INVARIANT (docs/challenge.md §1.1, invariant 4): this is ADDITIVE-ONLY. A
 // "" result means "no cloud-scraper-origin hint" — it must NEVER be read as
 // "trusted", "normal", "safe", or "exempt". Origin is not innocence: the fleet's
 // real abuse is RESIDENTIAL (SQLi from consumer ISPs — Vodafone/OTE/Nova/

@@ -10,8 +10,8 @@ import (
 // vhost_baseline.go — a rolling ROBUST baseline for scalar per-(vhost, feature)
 // values, and the modified robust-z of a value against it.
 //
-// This is the Track-1 fusion substrate (docs/traffic-classifier.md → "Track-1
-// shadow fusion"). The Class-2 abuse we chase is DISTRIBUTIONAL: a vhost's own
+// This is the Track-1 fusion substrate (docs/challenge.md §11, Signals F / G /
+// H / fused). The Class-2 abuse we chase is DISTRIBUTIONAL: a vhost's own
 // feature (facet cardinality, 5xx fraction, unverified-datacenter fraction, …)
 // suddenly departs from ITS OWN recent history. So we score each feature by how
 // far the current value sits from the vhost's own baseline, using a robust
