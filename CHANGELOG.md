@@ -46,7 +46,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `[cfm_body_facts]` summary (now `v=2`) splits the old `nowaf` count by
   reason: `nowaf_bypass` (a crawler / CDN bypass), `nowaf_panel` (a panel
   port, which reads no body by design), `nowaf_answered` (the edge answered
-  itself before the WAF: a block, a challenge, a rate limit; not a gap),
+  itself before the WAF: an edge ban, a deny, a UA rule; not a gap),
   `nowaf_exempt` (cfm.lua let it through to the origin uninspected) and
   `nowaf_nolua` (a location that runs neither cfm.lua nor cfm_panel.lua).
   On the first day `nowaf` was 22 % of all bodies fleet-wide and 76 % on one

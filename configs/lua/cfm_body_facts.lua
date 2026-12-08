@@ -182,25 +182,48 @@ function _M.has_body(method, cl_header)
   return m == "POST" or m == "PUT" or m == "PATCH", nil
 end
 
+-- Small bodies are common (every challenge solve is one), so the small
+-- samples are gated in this worker first: a path it already tried this
+-- window, or a window whose small cap it saw full, costs no shared-dict
+-- operation. Bounded: a path is remembered only after a shared add was tried,
+-- and the tries stop once the cap is full (an add fails only for a path some
+-- worker sampled, at most SMALL_CAP of them a window).
+local small_w, small_tried, small_full = nil, {}, false
+
 local function maybe_sample(sh, w, f, host, uri, method, port, waf_us, status)
   if not SAMPLED[f.o] then return end
   local small = f.sz == "le32k"
   if small and not SAMPLE_SMALL[f.o] then return end
+  local path = sanitize(uri, URI_MAX)
+  local pk
+  if small then
+    if small_w ~= w then small_w, small_tried, small_full = w, {}, false end
+    if small_full then return end
+    pk = f.o .. "|" .. path
+    if small_tried[pk] then return end
+  end
   local ck  = small and key(w, "scount_small") or key(w, "scount")
   local cap = small and SMALL_CAP or SAMPLE_CAP
   -- Cap first: past it, no per-host key is created (Host is the client's).
-  if (sh:get(ck) or 0) >= cap then return end
+  if (sh:get(ck) or 0) >= cap then
+    if small then small_full = true end
+    return
+  end
+  if small then small_tried[pk] = true end
   local h = sanitize(host, HOST_MAX)
   -- One line per outcome and host; a small one per outcome and path instead,
   -- since its question is which location (every challenge solve is a small
   -- POST to /__cfm_verify on its own host, and would fill the cap).
-  local dk = small and key(w, "s", f.o, "s", sanitize(uri, URI_MAX)) or key(w, "s", f.o, "b", h)
+  local dk = small and key(w, "s", f.o, "s", path) or key(w, "s", f.o, "b", h)
   if not sh:add(dk, 1, KEY_TTL) then return end
   local n = shd.incr(sh, ck, 1, KEY_TTL)
-  if not n or n > cap then return end
+  if not n or n > cap then
+    if small then small_full = true end
+    return
+  end
   ngx.log(ngx.WARN, "[cfm_body_facts] kind=sample o=", f.o,
           " host=", h, " port=", sanitize(port, 8), " m=", sanitize(method, 10),
-          " uri=", sanitize(uri, URI_MAX), " ct=", f.ct or "-",
+          " uri=", path, " ct=", f.ct or "-",
           " cl=", f.cl and string.format("%d", f.cl) or "-",
           " len=", f.len and string.format("%d", f.len) or "-",
           " seen=", f.seen and string.format("%d", f.seen) or "-",
@@ -357,12 +380,14 @@ end
 
 -- Why a body never reached the WAF's body decision, from what the log phase
 -- can still see:
---   ran           ngx.ctx.cfm_bf_ran: "web" (cfm.lua ran), "panel"
---                 (cfm_panel.lua ran), nil (neither ran, or an ngx.exec reset
---                 ngx.ctx: the Step 0 crawler micro-cache exec keeps the
---                 bypass variable, which is why bypass is asked before nolua)
+--   ran           ngx.ctx.cfm_bf_ran: "web" (cfm.lua ran, set before Step 0),
+--                 "panel" (cfm_panel.lua ran), nil (neither ran, or an
+--                 internal redirect reset ngx.ctx; the micro-cache ngx.exec
+--                 is GET / HEAD only, so it never carries a body)
 --   bypass        $cfm_bypass_ip: "1" crawler, "2" CDN (cfm.lua Step 0; a
---                 crawler held by a vhost lockdown skips the WAF too)
+--                 crawler held by a vhost lockdown skips the WAF too). Asked
+--                 only where cfm.lua ran: a bypass-listed client posting to a
+--                 location without it is nolua, like any other client
 --   upstream_addr $upstream_addr: empty when no upstream was contacted
 --   pass          $cfm_pass, read only where cfm.lua ran (its servers declare
 --                 it, `set $cfm_pass ""`): "" on the edge's own answers, the
@@ -376,15 +401,18 @@ end
 -- micro-cache ngx.exec) loses ngx.ctx, so a body the WAF already counted is
 -- counted again as nolua.
 -- The panel ports read no body by design (cpsrvd authenticates; cfm_panel.lua
--- runs a header / URI WAF only); their challenge and transfer sub-locations
--- run neither handler and count as nolua. The panel is told by the ctx mark,
+-- runs a header / URI WAF only); their challenge locations and the rsync /
+-- dsync transfer tunnel run neither handler and count as nolua (/acctxfer,
+-- /cgi/transfer and the rest inherit cfm_panel.lua: panel).
+-- A fail_open request_failure before Step 2 sends the request to the origin,
+-- so it counts as exempt. The panel is told by the ctx mark,
 -- never by $cfm_panel_origin: a `set` variable read in a server that never
 -- sets it logs "using uninitialized variable" (uninitialized_variable_warn
 -- is on).
 function _M.nowaf_reason(ran, bypass, upstream_addr, pass)
   if ran == "panel" then return "nowaf_panel" end
-  if bypass == "1" or bypass == "2" then return "nowaf_bypass" end
   if ran ~= "web" then return "nowaf_nolua" end
+  if bypass == "1" or bypass == "2" then return "nowaf_bypass" end
   if (upstream_addr == nil or upstream_addr == "" or upstream_addr == "-")
      and (pass == nil or pass == "") then
     return "nowaf_answered"

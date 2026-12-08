@@ -56,13 +56,23 @@ r = H.run{ method = "POST", uri = "/wp-login.php", body = "log=a&pwd=b",
                     server_port = "443", cfm_body_buffered = "1" } }
 check(r.ok, "cfm.lua ran with the WAF off: " .. tostring(r.err))
 check(r.SH:get(key("o", "wafoff", "le32k")) == 1, "WAF off: the body counts as wafoff")
+-- and a request without a body costs nothing there
+r = H.run{ method = "GET", uri = "/",
+           waf_fake = { enabled = function() return false end, check = function() error("must not run") end } }
+local bf_keys = 0
+for k in pairs(r.SH.store) do if k:find("^bf|") then bf_keys = bf_keys + 1 end end
+check(bf_keys == 0, "WAF off: a GET without a body writes no body-facts key")
 
 -- a crawler a vhost lockdown holds skips the WAF on purpose: the log phase
 -- calls it nowaf_bypass, so the access phase must not count it as wafoff
+local held_checks = 0
 r = H.run{ method = "POST", uri = "/wp-login.php", body = "log=a&pwd=b", lockdown = { ["example.com"] = true },
+           waf_fake = { enabled = function() return true end,
+                        check = function() held_checks = held_checks + 1; return false end },
            vars = { http_content_type = "application/x-www-form-urlencoded", http_content_length = "11",
                     server_port = "443", cfm_body_buffered = "1", cfm_bypass_ip = "1" } }
 check(r.ok, "cfm.lua ran for a held crawler: " .. tostring(r.err))
+check(held_checks == 0, "the crawler was held (the WAF did not run for it)")
 local wafoff_keys = 0
 for k in pairs(r.SH.store) do if k:find("^bf|1|o|wafoff|") then wafoff_keys = wafoff_keys + 1 end end
 check(wafoff_keys == 0, "a lockdown-held crawler is not counted as wafoff")

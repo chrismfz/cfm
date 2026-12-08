@@ -1864,9 +1864,13 @@ local waf_allow_action
 local waf_runs = not lockdown_held and waf_ok and waf and waf.enabled and waf.enabled()
 if not waf_runs and not lockdown_held then
   -- The WAF is off on this node or did not load: cfm_body_facts counts the
-  -- body as wafoff, not as an exemption step (nowaf_exempt).
-  note_body("wafoff")
-  if bf_ok then pcall(bf.after_check, ngx.ctx.cfm_bf, nil, host, uri, method, ngx.var.server_port) end
+  -- body as wafoff, not as an exemption step (nowaf_exempt). A request
+  -- without a body costs nothing here (the log phase skips it as well).
+  local m = lower(method or "")
+  if ngx.var.http_content_length ~= nil or m == "post" or m == "put" or m == "patch" then
+    note_body("wafoff")
+    if bf_ok then pcall(bf.after_check, ngx.ctx.cfm_bf, nil, host, uri, method, ngx.var.server_port) end
+  end
 end
 if waf_runs then
   local skip_all, skip_rule_ids, waf_critical_only = waf_skip_for(host, uri)

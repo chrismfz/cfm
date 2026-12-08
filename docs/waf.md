@@ -284,19 +284,24 @@ request takes no shared-dict lock and a quiet node still writes its windows:
     - `nowaf_panel`: a panel port (cfm_panel.lua ran). It reads no body by
       design: cpsrvd authenticates, and the panel WAF checks headers and
       URI only.
-    - `nowaf_bypass`: a crawler (`1`) or CDN (`2`) bypass, a crawler held
-      by a vhost lockdown included (it skips the WAF too).
     - `nowaf_nolua`: a location that runs neither handler (the challenge
-      endpoints, a panel port's transfer tunnel, any location with its own
-      `access_by_lua`), and a request nginx itself refused before the access
-      phase (the server-level `limit_req` / `limit_conn`, a panel port's
-      `error_page 497` for plain HTTP).
+      endpoints, a panel port's rsync / dsync transfer tunnel, any location
+      with its own `access_by_lua`), and a request nginx itself refused
+      before the access phase (the server-level `limit_req` / `limit_conn`,
+      a panel port's `error_page 497` for plain HTTP). A bypass-listed
+      client there counts here too.
+    - `nowaf_bypass`: cfm.lua ran and the client is on the crawler (`1`) or
+      CDN (`2`) bypass list, a crawler held by a vhost lockdown included
+      (it skips the WAF too).
     - `nowaf_answered`: cfm.lua ran and the edge answered itself: no
-      upstream, and `$cfm_pass` empty (a block, a challenge, a Lua rate
-      limit). Not a gap: the body never reached an origin.
+      upstream, and `$cfm_pass` empty (an edge ban, a fingerprint deny, a
+      UA rule's 444 / 429). Not a gap: the body never reached an origin.
+      (Every challenge comes after the WAF, so a challenged body is counted
+      by the WAF's own outcome.)
     - `nowaf_exempt`: cfm.lua ran and passed the request to the origin
       without the WAF (an exemption step: `/.well-known/`, the panel proxy
-      subdomains' API, …). The one to read when it is large. An upload to
+      subdomains' API, …), or a fail_open error before the WAF sent it to
+      the origin. The one to read when it is large. An upload to
       such a step that the client dropped mid-body counts here too: nginx
       had not reached the origin yet (no upstream; it logs 400 on HTTP/1.1,
       499 on HTTP/2), but `$cfm_pass` names it.
