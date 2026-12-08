@@ -2120,7 +2120,10 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       kept as `shadow.would_target` on the arm's `arm_outcome` row) and on
       each `vhost_features` run while the vhost is `chal=auto` (`at=run`, 20
       a run at most): which segments of the crowd (ASN, /24 or /48, exact
-      UA, country; no TLS kind) a targeted arm would have challenged,
+      UA, country; no TLS kind; the UA from the shadow's own per-bucket UA
+      map since 2026-12-08, before which the UA kind never measured: it
+      read the UA-churn rule's map, whose key is never read) a targeted arm
+      would have challenged,
       against the vhost's own in-memory normal (fed by the same run from
       its quiet, unarmed crowds), or `fallback=vhost` and `why`. Segments
       are populations: no fingerprint is read, the selection reads no

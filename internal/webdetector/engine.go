@@ -331,6 +331,13 @@ type bucketSW struct {
 	// vhost_profile / auto_on ips_botua reading, how much of a vhost's
 	// address count is self-declared bots (vhost_arm_ledger.go, P3).
 	ipsBotUA map[string]struct{}
+	// ipsUA: each address's UA in this bucket for the would_target / shift=
+	// UA kind (abuse_shadow_vhost_target.go): hash64 of the lowercased UA
+	// (the uas keys, which resolve it back), 0 once it sent a second one,
+	// at most maxUAIPsPerBucket addresses. Kept with ABUSE_SHADOW only
+	// (allocated on the first one), apart from the UA-churn rule's
+	// ipsUniqUA, which CHALLENGE_UNIQUA_MIN alone keeps.
+	ipsUA map[string]uint64
 
 	// Facet (Signal F) accounting, maintained ONLY when the abuse-shadow facet
 	// signal is enabled, over ONE consistent universe: dynamic requests with
@@ -1734,6 +1741,9 @@ const (
 	// maxBotUAIPsPerBucket caps ipsBotUA; past it the reading is a lower
 	// bound (vhost_profile marks it with a trailing "+").
 	maxBotUAIPsPerBucket = 4096
+	// maxUAIPsPerBucket caps ipsUA (the shadow UA kind's addresses per
+	// bucket): an address past it reads no UA (never a key).
+	maxUAIPsPerBucket = 4096
 )
 
 // ingest updates per-host buckets with one log record.
@@ -2177,6 +2187,11 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		}
 	}
 
+	// The would_target / shift= UA kind: one UA per address, or 0 (several).
+	if e.cfg.AbuseShadow && rec.IP != "" && rec.UA != "" && rec.UA != "-" {
+		noteBucketUA(b, rec.IP, hash64(rec.UA))
+	}
+
 	// The P3 reading (vhost_arm_ledger.go): addresses with a bot UA.
 	if rec.IP != "" && botUA {
 		if _, ok := b.ipsBotUA[rec.IP]; !ok && len(b.ipsBotUA) < maxBotUAIPsPerBucket {
@@ -2441,6 +2456,25 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	b.sumRT += rec.RT
 	b.sumBytes += rec.Bytes
 
+}
+
+// noteBucketUA records ip's UA hash h in the bucket's ipsUA: the first one,
+// then 0 for good once another arrives (only "exactly one UA" is read).
+func noteBucketUA(b *bucketSW, ip string, h uint64) {
+	cur, ok := b.ipsUA[ip]
+	if !ok {
+		if len(b.ipsUA) >= maxUAIPsPerBucket {
+			return
+		}
+		if b.ipsUA == nil {
+			b.ipsUA = make(map[string]uint64)
+		}
+		b.ipsUA[ip] = h
+		return
+	}
+	if cur != 0 && cur != h {
+		b.ipsUA[ip] = 0
+	}
 }
 
 func newBucketSW(start time.Time, dur time.Duration) bucketSW {

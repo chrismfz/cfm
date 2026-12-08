@@ -32,7 +32,7 @@ const (
 // <d> is the Jensen-Shannon DISTANCE (the square root of the JS divergence
 // in bits, so 0..1) x100, an integer: 0 = the normal's mix, 100 = nothing in
 // common. "-" for a kind not measured in the window (no geo databases: asn
-// and cc; no ipsUniqUA: ua) or whose normal is not ready (the per-kind
+// and cc; ABUSE_SHADOW off, so no shadow UA map: ua) or whose normal is not ready (the per-kind
 // effective weight, segNormalSnap.ready). shift=- under segNormalMinFeed
 // clients or with no kind readable.
 //

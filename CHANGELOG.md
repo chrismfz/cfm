@@ -48,6 +48,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   burn-in: a `//` path confusion (`BATCH_PATH_CONFUSION`) and a nested batch
   (`BATCH_NESTED`).
 
+### Fixed
+- **The UA segments of `would_target` and `shift=` now measure.** They
+  read the UA-churn rule's per-address UA sets, which are kept only with
+  `CHALLENGE_UNIQUA_MIN` > 0, and that key (like `CHALLENGE_UNIQUA_TTL` /
+  `_CAP` and `CHALLENGE_MALFORMED_MIN` / `_TTL`) is never read from
+  `detectors.conf`: the UA kind never measured anything on the fleet
+  (every `shift=` read `ua:-`, and `would_target` named no UA). They now
+  read their own per-address UA map, kept with `ABUSE_SHADOW` (one UA
+  per address, capped per window bucket). Expect the `ua` values about
+  an hour after the upgrade, once the vhost's normal has learned them.
+  The UA-churn and malformed-burst challenge rules are unchanged and
+  still never run: wiring their keys is a separate decision.
+
 ### Changed
 - **WAF promotion policy: a CVE under active exploitation may ship at
   `block` (403) or `challenge` directly** when its detector is keyed on the

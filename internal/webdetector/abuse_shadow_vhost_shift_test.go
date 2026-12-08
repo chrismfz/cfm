@@ -287,7 +287,7 @@ func TestShift_OnTheLineBeforeObserve(t *testing.T) {
 	ing := func(e *Engine, ip, ua string, i int) {
 		e.ingest(LogRec{TS: ts + float64(i)*0.01, IP: ip, Host: host, Method: "get", URI: "/", Proto: "http/2.0", UA: ua, Status: 200}, "raw")
 	}
-	cfg := Config{Every: 5 * time.Second, Window: 2 * time.Minute, AbuseShadow: true, ChallengeIPUniqUAMin: 8}
+	cfg := Config{Every: 5 * time.Second, Window: 2 * time.Minute, AbuseShadow: true}
 	// The normal: another crowd, 13 runs (a ready weight once decayed).
 	other := NewEngine(cfg)
 	for i := 0; i < 30; i++ {

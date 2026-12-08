@@ -135,8 +135,9 @@ func segSampleHash(k string) uint64 {
 
 // segTableFrom builds the table from a short window. lookup nil (no
 // enricher) leaves the ASN and country kinds unmeasured; the UA kind is
-// measured only when the window kept ipsUniqUA (vhostProfileShortTarget,
-// CHALLENGE_UNIQUA_MIN > 0).
+// measured when the window kept its shadow UA map (vhostProfileShortTarget:
+// the per-bucket ipsUA, kept with ABUSE_SHADOW; never the UA-churn rule's
+// ipsUniqUA).
 func segTableFrom(v *vhostShort, lookup segLookup) *segTable {
 	t := &segTable{}
 	for k := range t.members {
