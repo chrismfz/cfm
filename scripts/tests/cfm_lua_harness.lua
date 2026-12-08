@@ -97,9 +97,15 @@ function H.run(req)
     normalize_host = function(h) return h end,
     panel_scope = function() return "web" end,
   }
+  local plain_seen = {}
   package.loaded["cfm_decision"] = {
+    -- the REAL plainness test (one copy: cfm_decision.lua), not a fake
+    plain_target = H.real_decision().plain_target,
     new = function() return {
-      get = function(_, ...) rpcs[#rpcs+1] = "decision"; return req.verdict or { ip_action = "allow", vhost_action = "allow" } end,
+      get = function(_, ip, host, uri, qs, method, scheme, ua, country, scope, plain)
+        rpcs[#rpcs+1] = "decision"; plain_seen[#plain_seen+1] = plain
+        return req.verdict or { ip_action = "allow", vhost_action = "allow" }
+      end,
       rpc = function(_, kind, ...)
         rpcs[#rpcs+1] = kind
         if req.rpc_body then return req.rpc_body(kind, ...) end
@@ -159,8 +165,20 @@ function H.run(req)
     ok = ok, err = err, exited = exited, redirected = redirected, execd = execd,
     upstream = vars.cfm_upstream, pass = vars.cfm_pass, action = headers_out["X-CFM-Action"],
     rpcs = table.concat(rpcs, ","), logs = logs, SH = SH, reads = reads, vars = vars,
-    headers = headers_out,
+    headers = headers_out, plain = plain_seen[1],
   }
+end
+
+-- The real cfm_decision module, loaded once (its free names at load: cjson).
+local REAL_DEC
+function H.real_decision()
+  if not REAL_DEC then
+    local saved = package.loaded["cfm_decision"]
+    package.loaded["cfm_decision"] = nil
+    REAL_DEC = dofile("configs/lua/cfm_decision.lua")
+    package.loaded["cfm_decision"] = saved
+  end
+  return REAL_DEC
 end
 
 -- The real WAF, loaded once (under a minimal ngx) and reused by every run.

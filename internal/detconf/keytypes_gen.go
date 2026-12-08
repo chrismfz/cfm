@@ -51,6 +51,7 @@ var KeyTypes = map[string]KeyType{
 	"CHALLENGE_COOKIE_LIFE":                      KeyDuration,
 	"CHALLENGE_COOKIE_REFRESH":                   KeyBool,
 	"CHALLENGE_COOLDOWN":                         KeyDuration,
+	"CHALLENGE_CRAWLER_FILES":                    KeyBool,
 	"CHALLENGE_ERR_RATIO_MIN":                    KeyFloat,
 	"CHALLENGE_GOODBOT_EXEMPT":                   KeyBool,
 	"CHALLENGE_IP_UNIQHOSTS_CAP":                 KeyInt,

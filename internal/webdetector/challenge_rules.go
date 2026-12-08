@@ -4,6 +4,7 @@ package webdetector
 import (
 	"fmt"
 	"net"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -182,6 +183,80 @@ func isChallengeExemptEndpoint(uri string) bool {
 		return true
 	}
 	return false
+}
+
+// crawlerFileSitemapRe is the sitemap names the generators in use write at
+// the site root: sitemap.xml / sitemap_index.xml / sitemap-index.xml /
+// sitemap<N>.xml / sitemap-<part>.xml (Jetpack sitemap-1, Google XML Sitemaps
+// sitemap-misc), sitemaps.xml (SEOPress), Yoast and Rank Math's
+// <type>-sitemap<N>.xml, and WordPress core's wp-sitemap.xml /
+// wp-sitemap-<a>[-<b>]-<N>.xml. Lowercase only and bounded in length; the
+// count of distinct names a vhost lifts is bounded by crawlerFileBudget.
+var crawlerFileSitemapRe = regexp.MustCompile(
+	`^/(?:sitemaps?(?:_index|-index|[0-9]{1,4}|-[a-z0-9_]{1,32})?|[a-z][a-z0-9_-]{0,31}-sitemap[0-9]{0,4}|wp-sitemap(?:-[a-z0-9_]{1,32}){0,2}(?:-[0-9]{1,4})?)\.xml(?:\.gz)?$`)
+
+// isCrawlerFileRequest reports whether a request fetches one of the
+// site-root files crawlers read before anything else: robots.txt, llms.txt /
+// llms-full.txt, ads.txt / app-ads.txt, humans.txt, or a sitemap
+// (crawlerFileSitemapRe). A crawler cannot solve a JS challenge; these files
+// were 42 % of what the automatic arms challenged that was not a page (fleet
+// read 2026-12-08: docs/challenge-arming.md §3, the journal entry of that
+// evening).
+//
+// It decides on the decoded path the edge sends, so it is only half the test:
+// the caller also requires the edge's plain=1 (the raw request target equals
+// that path byte for byte and there is no query, cfm.lua), because the origin
+// routes on the RAW target — `/%73earch/x/%2e%2e/%2e%2e/robots.txt` decodes to
+// /robots.txt here and is a WordPress search there (the /.well-known/ lesson,
+// well_known_plain). Exact names, case-sensitive, GET / HEAD, no query.
+func isCrawlerFileRequest(method, path, qs string) bool {
+	if qs != "" || (method != "GET" && method != "HEAD") {
+		return false
+	}
+	switch path {
+	case "/robots.txt", "/llms.txt", "/llms-full.txt", "/ads.txt", "/app-ads.txt", "/humans.txt":
+		return true
+	}
+	return crawlerFileSitemapRe.MatchString(path)
+}
+
+// automaticVhostArmReason reports whether a bridge vhost entry's reason is an
+// automatic arm (challenge_rules.go): the only arms the crawler-file lift
+// relaxes. A manual arm (and `attack on`, which arms one), the CHALLENGE_VHOST
+// list and an unlabelled push keep challenging everything
+// (docs/challenge-arming.md §3).
+func automaticVhostArmReason(reason string) bool {
+	return reason == "suspicious_vhost" || reason == "uniqpaths_short"
+}
+
+// crawlerFileLiftHook is the bridge's CrawlerFileLift: nil (the lift off)
+// with CHALLENGE_CRAWLER_FILES = 0, else crawlerFileLiftOK.
+func (e *Engine) crawlerFileLiftHook() func(host string) bool {
+	if !e.cfg.ChallengeCrawlerFiles {
+		return nil
+	}
+	return e.crawlerFileLiftOK
+}
+
+// crawlerFileLiftOK reports whether the crawler-file lift may run on host,
+// from the engine's own state (never the bridge entry's Reason, which the
+// latest push that extends the expiry overwrites: a uniqpaths_short push
+// relabels a live manual arm). No: a host on CHALLENGE_VHOST, a host any
+// active manual arm covers (exact, www → apex, a wildcard; hostMatch also
+// takes every subdomain of an armed apex, which only withholds), and a host
+// under attack, manual or automatic, dry run included (confirmAttackState;
+// withholding fails closed).
+func (e *Engine) crawlerFileLiftOK(host string) bool {
+	if host == "" || hostMatchAny(host, e.cfg.ChallengeVHost) {
+		return false
+	}
+	for pat := range e.manualChal.snapshot() {
+		if hostMatch(host, pat) {
+			return false
+		}
+	}
+	manual, auto := e.confirmAttackState(host)
+	return !manual && !auto
 }
 
 func (e *Engine) hostBypassed(host string) bool {

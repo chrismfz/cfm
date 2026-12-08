@@ -2356,7 +2356,14 @@ end
 local ua_raw   = ngx.var.http_user_agent or ""
 local country  = geo_country_cached(ip)
 local qs_raw    = ngx.var.args or ""
-local d        = decision:get(ip, host, uri, qs_raw, method, scheme, ua_raw, country, clearance_scope)
+-- plain: the raw request target IS the decoded path (no escapes, dot
+-- segments, `//`) and there is no query. The daemon lifts the crawler files
+-- (robots.txt, sitemaps; isCrawlerFileRequest) only for plain=1: nginx sends
+-- the RAW target upstream, where `/%73earch/x/%2e%2e/%2e%2e/robots.txt` is a
+-- WordPress search (the well_known_plain lesson). It also splits the decision
+-- cache key, so a crafted target never reuses a plain request's allow.
+local plain_target = require("cfm_decision").plain_target(ngx.var.request_uri, uri, qs_raw)
+local d        = decision:get(ip, host, uri, qs_raw, method, scheme, ua_raw, country, clearance_scope, plain_target)
 -- A revoked clearance the daemon has since ended (the client solved): drop the
 -- edge's copy now rather than on the next poll, or the fresh cookie is ignored
 -- for up to RV_POLL_SEC. Only an explicit 0 from a live (uncached) decision:

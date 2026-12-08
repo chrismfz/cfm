@@ -56,8 +56,9 @@ import (
 //   - the exclude matcher gets the ASN from the local mmdb and NO PTR: the
 //     enricher has no cache-only PTR read (a miss starts a reverse lookup),
 //     so a ptr= rule never exempts here;
-//   - not mirrored at all: Challenge Access-Control entries and the
-//     challenge-exempt endpoints, which exempt by path, country or method as
+//   - not mirrored at all: Challenge Access-Control entries, the
+//     challenge-exempt endpoints and the crawler-file lift
+//     (isCrawlerFileRequest), which exempt by path, country or method as
 //     well as by client (a client exempt on one path is challenged on others);
 //   - only the socket carries the bypass flag: when the arbiter falls back
 //     to a file tailer, bypass-listed clients count again (the pre-2026-10-27
