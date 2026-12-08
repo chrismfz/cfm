@@ -33,7 +33,7 @@ const blockBatchMaxIPs = 256
 // injected so tests can stub the local-IP set.
 type selfIPChecker interface {
 	Contains(string) bool
-	Refresh()
+	Refresh() error
 }
 
 // blockBatchSelfIPs answers "is this one of the server's own IPs?" for the
@@ -185,7 +185,7 @@ func makeBlockBatchHandler(be firewall.Backend, selfIPs selfIPChecker) http.Hand
 		// Interfaces change rarely and batches are operator-triggered, so a
 		// refresh per request is cheap and keeps the self-IP set current.
 		if selfIPs != nil {
-			selfIPs.Refresh()
+			_ = selfIPs.Refresh() // a failed read keeps the previous addresses
 		}
 
 		entry := func(ip net.IP) firewall.BlockEntry {

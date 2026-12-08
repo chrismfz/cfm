@@ -39,6 +39,10 @@ func (b *Backend) nftExecTimeout(expr string, timeout time.Duration) error {
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			// Marked, so a caller can tell "ran out of time" from "refused".
+			return fmt.Errorf("nftlib nftExec %q: %w: %w: %s", expr, err, ctx.Err(), stderr.String())
+		}
 		return fmt.Errorf("nftlib nftExec %q: %w: %s", expr, err, stderr.String())
 	}
 	return nil

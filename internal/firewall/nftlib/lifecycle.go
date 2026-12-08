@@ -266,15 +266,37 @@ func (b *Backend) existingInputChain() (*nftables.Chain, bool) {
 	return nil, true
 }
 
-// refreshSelfSets loads self_v4/self_v6 over netlink. They used to take one
-// nft process per statement — two flushes, the static ranges, one add per
-// local address — and on a node with large feed sets each nft process costs
-// over a second (the CLI loads the whole ruleset, set elements included).
+// refreshSelfSets loads self_v4/self_v6 over netlink, for EnsureBase (always
+// writes). They used to take one nft process per statement — two flushes,
+// the static ranges, one add per local address — and on a node with large
+// feed sets each nft process costs over a second (the CLI loads the whole
+// ruleset, set elements included).
 func (b *Backend) refreshSelfSets() {
-	b.selfResolver.Refresh()
-	v4, v6 := firewall.SelfSetElems(b.selfResolver.LocalIPs())
-	_ = b.ReplaceSetFlushAdd("self_v4", v4, nil) // logs its own failure
-	_ = b.ReplaceSetFlushAdd("self_v6", v6, nil)
+	if err := b.selfResolver.Refresh(); err != nil {
+		logging.Logf("[nftlib] self sets: %v; writing the addresses last read", err)
+	}
+	b.selfSets.Write(b.selfResolver.LocalIPs(), true, b.writeSelfSets)
+}
+
+// SyncSelfSets (firewall.SelfSetSyncer) re-reads the local addresses and
+// rewrites self_v4/self_v6 when they changed since the last write, or the
+// last write failed: an address that comes up after the daemon started
+// reaches the sets within firewall.SelfSetSyncInterval.
+func (b *Backend) SyncSelfSets() (bool, []string, error) {
+	if err := b.selfResolver.Refresh(); err != nil {
+		return false, nil, err
+	}
+	local := b.selfResolver.LocalIPs()
+	return b.selfSets.Write(local, false, b.writeSelfSets), local, nil
+}
+
+// writeSelfSets replaces both sets (each in one netlink transaction) and
+// reports whether both writes succeeded.
+func (b *Backend) writeSelfSets(local []string) bool {
+	v4, v6 := firewall.SelfSetElems(local)
+	err4 := b.ReplaceSetFlushAdd("self_v4", v4, nil) // logs its own failure
+	err6 := b.ReplaceSetFlushAdd("self_v6", v6, nil)
+	return err4 == nil && err6 == nil
 }
 
 // applyBaseInputRules installs all permanent set-matching rules in the input chain.
