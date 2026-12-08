@@ -541,7 +541,8 @@ alone).
        from the vhost's S0 normal (§10.3), read BEFORE the run feeds that
        normal.
      - **`-`.** A kind reads `-` when it is not measured (no geo databases:
-       asn, cc; no `ipsUniqUA`: ua) or its normal is not ready (effective
+       asn, cc; `ABUSE_SHADOW` off, no shadow UA map: ua; before the
+       2026-12-08 fix ua always read `-`) or its normal is not ready (effective
        weight 12). The whole field reads `shift=-` under 5 clients or when
        no kind is ready: the common case for about an hour after a restart
        and on any vhost with no normal yet.
@@ -942,10 +943,15 @@ stays reserved for S2).
   - `asn` (`AS<n>`) and `cc` (ISO code), from MaxMind (`LookupGeoFast`, no
     DNS; not measured without the databases);
   - `net` (/24, IPv6 /48);
-  - `ua`, from the ingest's `ipsUniqUA` (kept when `CHALLENGE_UNIQUA_MIN` >
-    0): an address that sent exactly one UA in the window has that UA, one
-    that sent several has none; without `ipsUniqUA` the kind is not
-    measured.
+  - `ua`, from the shadow's own per-bucket UA map (`ipsUA`, since
+    2026-12-08: kept with `ABUSE_SHADOW`, at most 4 096 addresses a bucket,
+    one UA hash an address): an address that sent exactly one UA in the
+    window has that UA, one that sent several has none; with
+    `ABUSE_SHADOW` off the kind is not measured. Until 2026-12-08 it read
+    the UA-churn rule's map, kept only with `CHALLENGE_UNIQUA_MIN` > 0, a
+    key `webdetector_register.go` never reads: **the UA kind never
+    measured anything on the fleet before that fix** (every `ua` token was
+    absent, `shift=` read `ua:-`).
 
   An unknown is never a key. No TLS / JA4 kind in S0: the ingest does not
   carry it (it is on the verify lines only).
@@ -975,7 +981,7 @@ stays reserved for S2).
     unseen.
   - Readiness is **per kind**: a kind is read once its effective weight
     reaches 12 (12 full runs, about an hour); a kind measured later
-    (`CHALLENGE_UNIQUA_MIN` turned on, the geo databases installed) waits
+    (the 2026-12-08 UA fix deployed, the geo databases installed) waits
     for its own weight, and its keys read lift `-` meanwhile.
   - Any other run keeps it alive without feeding it. That keeps most
     attacks out of the normal, not all (§10.8); each way in fails safe.
@@ -1140,8 +1146,13 @@ are the edge's.
     runs feed it. Each fails safe: the farm then reads as
     the vhost's normal, no segment is named for it, and the line falls back
     to the whole vhost (as today).
-  - The `ua` kind needs `CHALLENGE_UNIQUA_MIN` > 0 (all 8 fleet nodes have
-    8); without it the kind is not measured.
+  - The `ua` kind reads the shadow's own UA map (`ABUSE_SHADOW`). Before
+    2026-12-08 it depended on `CHALLENGE_UNIQUA_MIN`, which no code reads
+    (the five `CHALLENGE_UNIQUA_*` / `CHALLENGE_MALFORMED_*` keys of
+    `detectors.conf` do nothing), so it never measured on the fleet; its
+    normal starts from zero with the fix's deploy. Whether the UA-churn and
+    malformed-burst rules themselves get wired is a separate decision
+    (`docs/abuse-defense-progress.md`, open items).
   - No TLS / JA4 kind: the ingest does not carry the handshake.
   - `www.X` and `X` are counted apart (P5a): each its own table, normal and
     arm.

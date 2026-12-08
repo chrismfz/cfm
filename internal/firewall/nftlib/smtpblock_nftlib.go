@@ -7,8 +7,12 @@ import (
 	"time"
 
 	"cfm/internal/config"
+	"cfm/internal/firewall"
 )
 
+// ApplySMTPBlock is the nft engine's SMTP_BLOCK, the same transaction
+// (firewall.SMTPBlockScript) run through the nft CLI. It used to install
+// `drop` on the output hook: every packet the host sent.
 func (b *Backend) ApplySMTPBlock(cfg *config.SMTPBlockConfig) (err error) {
 	start := time.Now()
 	enabled := cfg != nil && cfg.Enabled
@@ -20,16 +24,8 @@ func (b *Backend) ApplySMTPBlock(cfg *config.SMTPBlockConfig) (err error) {
 		}
 		b.logPhase("ApplySMTPBlock", st, time.Since(start), err, fmt.Sprintf("enabled=%t", enabled))
 	}()
-	if cfg == nil || !cfg.Enabled {
-		return nil
-	}
-	if !b.chainExistsCLI("smtpblock") {
-		if err := b.nftExec(
-			"add chain inet cfm smtpblock { type filter hook output priority -100; policy accept; }",
-		); err != nil {
-			return err
-		}
-	}
-	_ = b.nftExec("flush chain inet cfm smtpblock")
-	return b.nftExec("add rule inet cfm smtpblock drop")
+	reads := firewall.SMTPBlockReads{Chains: b.cfmChainNames, Read: nftReadPorts, Counters: firewall.CFMCounterNames}
+	return firewall.ApplySMTPBlockScript(cfg, reads, func(script string) error {
+		return b.nftExecTimeout(script, firewall.SMTPBlockNFTTimeout)
+	})
 }

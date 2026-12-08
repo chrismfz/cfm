@@ -1,6 +1,8 @@
 package detectors
 
 import (
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -63,5 +65,19 @@ func TestKVDurOpenRestyOkIPTTL_ExplicitZeroPreserved(t *testing.T) {
 	got := kvDur(kv, "OPENRESTY_OK_IP_TTL", time.Minute)
 	if got != 0 {
 		t.Fatalf("kvDur explicit zero = %v, want 0", got)
+	}
+}
+
+// The would_target / shift= UA kind is gated on ABUSE_SHADOW alone
+// (webdetector TestShadowUAKind_GatedOnAbuseShadowOnly): pin that the
+// register path reads that key into the field, so the kind never again
+// hangs on a key no code reads (CHALLENGE_UNIQUA_MIN, 2026-12-08).
+func TestWebdetRegister_ReadsAbuseShadow(t *testing.T) {
+	src, err := os.ReadFile("webdetector_register.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`AbuseShadow:\s+kvBool\(kv, "ABUSE_SHADOW", `).Match(src) {
+		t.Fatal(`webdetector_register.go must read ABUSE_SHADOW into AbuseShadow`)
 	}
 }

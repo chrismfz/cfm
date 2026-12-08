@@ -1376,6 +1376,16 @@ func runDaemon(args []string) {
 	// config load sets FRAG6_GUARD; Run installs, repairs or removes it then
 	// and re-reads it every minute over netlink. With no config load at all
 	// it acts on the default (on) after frag6guard.ConfigWait.
+	// self_v4/self_v6 (and the edge's self-IP file) follow the local
+	// addresses: EnsureBase writes them at start, this re-reads the
+	// interfaces every minute and rewrites them only on a change. Without
+	// it, a daemon that started before its NIC had its address (the
+	// 2026-12-08 power cut: titan, speedhost) kept the address out of the
+	// sets until a restart, and SMTP_ALLOWLOCAL stopped matching it.
+	if syncer, ok := be.(firewall.SelfSetSyncer); ok {
+		go runSelfSetSync(ctx, syncer, firewall.SelfSetSyncInterval)
+	}
+
 	frag6 := frag6guard.NewManager(frag6guard.LiveOps(), logging.Logf)
 	frag6guard.SetDefault(frag6) // /api/v1/firewall/selftest frag6_guard
 	go frag6.Run(ctx, frag6guard.CheckInterval)
@@ -1583,15 +1593,17 @@ func runDaemon(args []string) {
 			}
 		}
 
-		if cfg.SMTPBlock.Enabled {
-			if err := be.ApplySMTPBlock(&cfg.SMTPBlock); err != nil {
-				fmt.Fprintln(os.Stderr, "smtpblock apply error:", err)
-			} else {
-				logging.Logf("[smtpblock] applied (mode=%s, ports=%v, allow_local=%v, nflog=%d)",
-					map[bool]string{false: "block", true: "redirect"}[cfg.SMTPBlock.Redirect],
-					cfg.SMTPBlock.Ports, cfg.SMTPBlock.AllowLocal, cfg.SMTPBlock.LogNFLOG,
-				)
-			}
+		// Applied on every load, on or off: off removes the chain, sets
+		// and counters a previous SMTP_BLOCK = 1 left (it used to be
+		// called only when on, so turning it off changed nothing).
+		if err := be.ApplySMTPBlock(&cfg.SMTPBlock); err != nil {
+			fmt.Fprintln(os.Stderr, "smtpblock apply error:", err)
+			logging.Logf("[smtpblock] apply failed (enabled=%v), the table keeps its previous state: %v", cfg.SMTPBlock.Enabled, err)
+		} else if cfg.SMTPBlock.Enabled {
+			logging.Logf("[smtpblock] applied (mode=%s, ports=%v, allow_local=%v, nflog=%d)",
+				map[bool]string{false: "block", true: "redirect"}[cfg.SMTPBlock.Redirect],
+				cfg.SMTPBlock.Ports, cfg.SMTPBlock.AllowLocal, cfg.SMTPBlock.LogNFLOG,
+			)
 		}
 		logging.Logf("[daemon] === Finished all nft applies ===")
 

@@ -3,7 +3,6 @@
 package nft
 
 import (
-	"bytes"
 	cfgpkg "cfm/internal/config"
 	enrichpkg "cfm/internal/enrich"
 	"cfm/internal/firewall"
@@ -20,8 +19,6 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"os/user"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -29,12 +26,6 @@ import (
 	"sync"
 	"time"
 )
-
-// selfIPsLuaPath is the edge's snapshot of this server's own IPs (the Lua
-// local-origin bypass reads it). A var, not a const, so a test binary can point
-// it at a temp dir: EnsureBase refreshes it, and a test driving EnsureBase
-// through a fake runner otherwise rewrote the LIVE file with test data.
-var selfIPsLuaPath = "/var/lib/cfm/lua/cfm_self_ips.lua"
 
 const (
 	tableName = "cfm"
@@ -126,6 +117,9 @@ type Backend struct {
 	extAllowV6Nets  []string
 
 	selfResolver *selfip.Resolver
+	// selfSets remembers what self_v4/self_v6 were last written with
+	// (refreshSelfSets / SyncSelfSets).
+	selfSets firewall.SelfSetTracker
 
 	floodDumpMu      sync.Mutex
 	floodDumpRunning bool
@@ -1913,30 +1907,58 @@ func (b *Backend) ResetCFMTable() error {
 }
 
 // refreshSelfSets loads self_v4/self_v6 (loopback, link-local, every local
-// address). It used to run one nft process per statement (two flushes, the
-// three static ranges, one add per local address) on every EnsureBase. Now it
-// reads both sets (`-j list set <one>`: 3-10 ms on every fleet node), writes
-// nothing when they already hold the wanted content (every restart of a node
-// whose addresses did not change), and otherwise replaces both in ONE
-// transaction, so a packet never sees a flushed, half-filled self set. If nft
-// refuses that write, writeSelfSetFallback retries each set on its own, then
-// with loopback and link-local only; a write that ran out of time is not
-// retried (a retry waits for the same busy nft slots).
+// address), for EnsureBase: it always writes (writeSelfSets skips the nft
+// write when the sets already hold the wanted content). SyncSelfSets is the
+// daemon's periodic twin, which writes only when the addresses changed.
 func (b *Backend) refreshSelfSets() {
-	b.selfResolver.Refresh()
-	v4, v6 := firewall.SelfSetElems(b.selfResolver.LocalIPs())
+	if err := b.selfResolver.Refresh(); err != nil {
+		logging.Logf("[nft] self sets: %v; writing the addresses last read", err)
+	}
+	b.selfSets.Write(b.selfResolver.LocalIPs(), true, b.writeSelfSets)
+}
+
+// SyncSelfSets (firewall.SelfSetSyncer) re-reads the local addresses and
+// rewrites self_v4/self_v6 and the edge's self-IP file when they changed
+// since the last write, or the last write failed. An address that comes up
+// after the daemon started (a NIC that got its IP late after a power cut)
+// reaches the sets within firewall.SelfSetSyncInterval instead of never.
+func (b *Backend) SyncSelfSets() (bool, []string, error) {
+	if err := b.selfResolver.Refresh(); err != nil {
+		return false, nil, err
+	}
+	local := b.selfResolver.LocalIPs()
+	return b.selfSets.Write(local, false, b.writeSelfSets), local, nil
+}
+
+// writeSelfSets reads both sets (`-j list set <one>`: 3-10 ms on every fleet
+// node), writes nothing when they already hold the wanted content (every
+// restart of a node whose addresses did not change), and otherwise replaces
+// both in ONE transaction, so a packet never sees a flushed, half-filled
+// self set. If nft refuses that write, writeSelfSetFallback retries each set
+// on its own, then with loopback and link-local only; a write that ran out of
+// time is not retried here (a retry waits for the same busy nft slots; the
+// next SyncSelfSets tries again). It reports whether both sets and the edge's
+// self-IP file now hold local.
+func (b *Backend) writeSelfSets(local []string) bool {
+	v4, v6 := firewall.SelfSetElems(local)
+	ok := true
 	if !b.setHolds("self_v4", v4) || !b.setHolds("self_v6", v6) {
 		script := replaceSetScript("self_v4", v4, "") + replaceSetScript("self_v6", v6, "")
 		if err := b.nftExpr(script); err != nil {
 			if nftTimedOut(err) {
 				logging.Logf("[nft] self sets write timed out, they keep their old content: %v", firstLine(err.Error()))
+				ok = false
 			} else {
 				logging.Logf("[nft] self sets write failed: %v; retrying each set on its own", firstLine(err.Error()))
-				b.writeSelfSetFallback()
+				ok = b.writeSelfSetFallback(local)
 			}
 		}
 	}
-	b.writeSelfIPsLua()
+	if err := firewall.WriteSelfIPsLua(local); err != nil {
+		logging.Logf("[nft] %v", err)
+		ok = false
+	}
+	return ok
 }
 
 // writeSelfSetFallback runs after the one-transaction write was refused: one
@@ -1945,9 +1967,11 @@ func (b *Backend) refreshSelfSets() {
 // Each set is written on its own; a set that still refuses gets the static
 // ranges alone (loopback, link-local), which the old per-statement run always
 // landed. Every step is a single transaction, so a set is never left flushed.
-func (b *Backend) writeSelfSetFallback() {
-	v4, v6 := firewall.SelfSetElems(b.selfResolver.LocalIPs())
+// It reports whether both sets got their full content.
+func (b *Backend) writeSelfSetFallback(local []string) bool {
+	v4, v6 := firewall.SelfSetElems(local)
 	s4, s6 := firewall.SelfSetElems(nil)
+	full := true
 	for _, w := range []struct {
 		name         string
 		full, static []string
@@ -1959,6 +1983,7 @@ func (b *Backend) writeSelfSetFallback() {
 		if err == nil {
 			continue
 		}
+		full = false
 		logging.Logf("[nft] %s write failed: %v; writing loopback and link-local only", w.name, firstLine(err.Error()))
 		if b.setHolds(w.name, w.static) {
 			continue
@@ -1967,6 +1992,7 @@ func (b *Backend) writeSelfSetFallback() {
 			logging.Logf("[nft] %s static write failed, it keeps its old content: %v", w.name, firstLine(err.Error()))
 		}
 	}
+	return full
 }
 
 // nftTimedOut reports whether an nft run failed on its deadline (the slot
@@ -1984,60 +2010,6 @@ func (b *Backend) setHolds(setName string, want []string) bool {
 		return false
 	}
 	return firewall.SameSetElems(have, want)
-}
-
-func (b *Backend) writeSelfIPsLua() {
-	dir := filepath.Dir(selfIPsLuaPath)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		logging.Logf("[nft] self-ip lua mkdir failed path=%s err=%v", filepath.Dir(selfIPsLuaPath), err)
-		return
-	}
-
-	keys := b.selfResolver.LocalIPs()
-	sort.Strings(keys)
-
-	var buf bytes.Buffer
-	buf.WriteString("-- generated by cfm (nft.refreshSelfSets); do not edit\n")
-	buf.WriteString("return {\n")
-	buf.WriteString(fmt.Sprintf("  generated_at = %q,\n", time.Now().UTC().Format(time.RFC3339Nano)))
-	buf.WriteString("  ips = {\n")
-	for _, ip := range keys {
-		buf.WriteString(fmt.Sprintf("    [%q] = true,\n", ip))
-	}
-	buf.WriteString("  },\n")
-	buf.WriteString("}\n")
-
-	tmp := selfIPsLuaPath + ".tmp"
-	if err := os.WriteFile(tmp, buf.Bytes(), 0o640); err != nil {
-		logging.Logf("[nft] self-ip lua write failed path=%s err=%v", tmp, err)
-		return
-	}
-	if err := os.Chmod(tmp, 0o640); err != nil {
-		logging.Logf("[nft] self-ip lua chmod failed path=%s err=%v", tmp, err)
-	}
-	b.ensureCFMGroupRead(tmp)
-	if err := os.Rename(tmp, selfIPsLuaPath); err != nil {
-		_ = os.Remove(tmp)
-		logging.Logf("[nft] self-ip lua rename failed from=%s to=%s err=%v", tmp, selfIPsLuaPath, err)
-		return
-	}
-	if err := os.Chmod(selfIPsLuaPath, 0o640); err != nil {
-		logging.Logf("[nft] self-ip lua chmod failed path=%s err=%v", selfIPsLuaPath, err)
-	}
-	b.ensureCFMGroupRead(selfIPsLuaPath)
-	b.ensureCFMGroupRead(dir)
-}
-
-func (b *Backend) ensureCFMGroupRead(path string) {
-	g, err := user.LookupGroup("cfm")
-	if err != nil || g == nil {
-		return
-	}
-	gid, err := strconv.Atoi(g.Gid)
-	if err != nil {
-		return
-	}
-	_ = os.Chown(path, -1, gid)
 }
 
 func (b *Backend) isSelfIPString(s string) bool {

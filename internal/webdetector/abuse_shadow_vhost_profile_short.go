@@ -101,8 +101,8 @@ type vhostShort struct {
 	// filled by vhostProfileShortTarget only: vhostProfileShort leaves them
 	// nil, so vhost_profile pays nothing for them. ipUA is each address's
 	// one UA over the window (hash64 of the lowercased UA, as the ingest's
-	// ipsUniqUA keeps it; 0 when it sent several); uaOn whether any bucket
-	// kept ipsUniqUA (CHALLENGE_UNIQUA_MIN > 0); uaCounts the logged
+	// shadow's own per-bucket ipsUA keeps it; 0 when it sent several); uaOn
+	// whether that map is kept (ABUSE_SHADOW); uaCounts the logged
 	// requests per UA string, which resolves a hash to its UA for the line.
 	ipUA     map[string]uint64
 	uaOn     bool
@@ -211,8 +211,8 @@ func (e *Engine) vhostProfileShortOf(host string, target bool) *vhostShort {
 		for ip, n := range b.ips {
 			v.ips[ip] += n
 		}
-		if target && b.ipsUniqUA != nil {
-			v.mergeUniqUA(b.ipsUniqUA)
+		if target && b.ipsUA != nil {
+			v.mergeBucketUA(b.ipsUA)
 		}
 		if b.ipsDyn != nil || b.ipsStatic != nil {
 			if v.ipsDyn == nil {
@@ -241,25 +241,21 @@ func (e *Engine) vhostProfileShortOf(host string, target bool) *vhostShort {
 	}
 	if target {
 		v.uaCounts = uas
+		// The UA kind is measured whenever its map is kept (ABUSE_SHADOW),
+		// whatever CHALLENGE_UNIQUA_MIN says.
+		v.uaOn = e.cfg.AbuseShadow
 	}
 	return v
 }
 
-// mergeUniqUA folds one bucket's ipsUniqUA (address -> set of UA hashes)
-// into ipUA: an address keeps its hash while every bucket saw exactly that
-// one, and reads 0 (several UAs) otherwise.
-func (v *vhostShort) mergeUniqUA(m map[string]map[uint64]struct{}) {
-	v.uaOn = true
+// mergeBucketUA folds one bucket's ipsUA (address -> its one UA hash, 0 for
+// several) into ipUA: an address keeps its hash while every bucket saw
+// exactly that one, and reads 0 (several UAs) otherwise.
+func (v *vhostShort) mergeBucketUA(m map[string]uint64) {
 	if v.ipUA == nil {
 		v.ipUA = make(map[string]uint64, len(m))
 	}
-	for ip, set := range m {
-		var h uint64
-		if len(set) == 1 {
-			for x := range set {
-				h = x
-			}
-		}
+	for ip, h := range m {
 		if cur, ok := v.ipUA[ip]; ok && cur != h {
 			h = 0
 		}

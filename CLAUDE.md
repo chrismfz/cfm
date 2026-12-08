@@ -201,6 +201,13 @@ The history behind each rule below is in the code comments it names.
   left ("stuck") until its state changes, never rewritten every minute. Live:
   `-run LiveNFTFrag6Guard` (its packet half needs a kernel with IPv6;
   `docs/frag6-guard.md`).
+- **SMTP_BLOCK is one shared plan, one transaction** (`firewall.SMTPBlockScript`,
+  both engines): off removes what it owns, and the nftlib engine's old bare
+  `drop` (every outgoing packet) is gone. Its SMTP_ALLOWLOCAL accept reads
+  `self_v4`/`self_v6`, which the daemon re-syncs every minute
+  (`firewall.SelfSetSyncer`): written only at start, an address that came up
+  late (the 2026-12-08 power cut) stayed out until a restart. Live:
+  `-run LiveNFTSMTPBlock` (both engines).
 - **A change here gets a live run in an isolated netns** (the fleet's kernels,
   4.18 and 5.14, are older than a dev box's):
   `unshare -rn env CFM_NFT_INTEGRATION=1 go test -p 1 ./internal/firewall/... -run 'LiveNFT|ApplyPortsPolicyIsAtomic'`;
@@ -430,7 +437,8 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
     build an Engine, as apiserver does);
   - the `kernsec` rollback snapshot paths;
   - the `sslcollector` `defaultCacheDir`;
-  - the `nft` `selfIPsLuaPath` (EnsureBase rewrites the edge's self-IP list);
+  - the `firewall` `SelfIPsLuaPath` (both engines' EnsureBase and self-set sync
+    rewrite the edge's self-IP list; set by the nft and nftlib `TestMain`);
   - the `notify` and `detectorscfg` `systemConfigPath` (via
     `SetSystemConfigPathForTest` from the apiserver `TestMain`; the
     detectors-config code otherwise prefers the live `/etc/cfm/detectors.conf`);

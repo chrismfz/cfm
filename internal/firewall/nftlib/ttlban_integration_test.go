@@ -60,3 +60,17 @@ func TestLiveNFTRestoresAPlainDrop(t *testing.T) {
 		return b
 	})
 }
+
+// SMTP_BLOCK on / redirect / off and the self-set sync: the nft backend's
+// TestLiveNFTSMTPBlockAndSelfSync, the same driver.
+//
+//	unshare -rn env CFM_NFT_INTEGRATION=1 go test ./internal/firewall/nftlib/ -run LiveNFTSMTPBlock -v
+func TestLiveNFTSMTPBlockAndSelfSync(t *testing.T) {
+	bantest.RunSMTPBlockAndSelfSync(t, func() firewall.Backend {
+		b, err := New()
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		return b
+	})
+}

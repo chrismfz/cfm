@@ -48,7 +48,7 @@ func (b *blockRecorderBackend) AddBlockBatch(entries []firewall.BlockEntry) (fir
 type stubSelfIPs struct{ ips map[string]bool }
 
 func (s stubSelfIPs) Contains(ip string) bool { return s.ips[ip] }
-func (s stubSelfIPs) Refresh()                {}
+func (s stubSelfIPs) Refresh() error          { return nil }
 
 type batchResp struct {
 	OK      bool                `json:"ok"`
