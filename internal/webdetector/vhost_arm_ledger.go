@@ -425,13 +425,14 @@ func armRejectedUnsolved(a *armRecord) int {
 
 // The arm_farm reading (shadow, 2026-12-08): the arm's crowd fails the
 // challenge more than it solves it. f = rejected_unsolved + asked_clients
-// (clients, not events: a farm retries), against the browser solvers, on
-// arms with 30+ challenged clients. On
+// (clients, not events: a farm retries), against the browser solvers. On
 // the 2026-12-08 read (8 nodes, 404 closed arms with 30+ challenged) "f >=
 // 2 x solved and f >= 5" held on 0 of 34 people's arms (30 %+ solved) and
-// 229 of 370 farm-like ones (5 % or less). Log only: nothing reads it.
-// The rule was measured on arms with armFarmMinChallenged+ challenged
-// clients only; a smaller arm never reads 1.
+// 229 of 370 farm-like ones (5 % or less); it was measured on arms with
+// armFarmMinChallenged+ challenged clients only, so a smaller arm never
+// reads 1. asked_clients counts a client who clicked Continue and passed
+// too (it is also a solver), as the read did; a would_ask member going live
+// raises it with no change in the crowd. Log only: nothing reads it.
 const (
 	armFarmMinClients    = 5
 	armFarmRatio         = 2

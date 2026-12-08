@@ -227,8 +227,11 @@ All lines are in `cfm.challenges.log` under `[challenge][vhost]`, gated on
   - `arm_farm=<0|1>` (since 2026-12-08; under `shadow` in the history
     payload, a boolean): the crowd failed the challenge more than it solved
     it, `rejected_unsolved + asked_clients >= 5` and `>= 2 x solved`, on
-    arms with 30+ challenged clients, as measured (`armFarm`). On the 2026-12-08 read it held on 0 of 34 people's arms
-    and 229 of 370 farm-like ones; the 34 were 6 vhosts. Shadow: nothing
+    arms with 30+ challenged clients, as measured (`armFarm`). On the
+    2026-12-08 read it held on 0 of 34 people's arms and 229 of 370
+    farm-like ones; the 34 were 6 vhosts. `asked_clients` counts a client
+    who clicked Continue and passed too, as the read did, so a `would_ask`
+    member going live moves it with no change in the crowd. Shadow: nothing
     reads it;
   - the `would_lift` times (under `shadow` in the history payload);
   - `would_target` (under `shadow`, since 2026-12-07): the `would_target`
