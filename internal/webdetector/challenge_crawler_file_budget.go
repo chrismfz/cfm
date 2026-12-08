@@ -15,15 +15,30 @@ import (
 // sitemaps at most, so past crawlerFileBudgetPaths distinct names in
 // crawlerFileBudgetWindow a NEW name is challenged again (names already lifted
 // in the window keep passing). One line per vhost per window says so.
+//
+// The fixed names (robots.txt, ads.txt, llms.txt, humans.txt and the root
+// sitemap.xml / sitemap_index.xml / wp-sitemap.xml) never count and never
+// stop: they are finite, so one client spraying invented names cannot get
+// robots.txt challenged for the rest of the window. The budget bounds the
+// distinct names, not the request volume: a name already lifted keeps passing,
+// and the volume is the per-IP rules' job (they still count these paths).
 const (
 	crawlerFileBudgetPaths  = 64
 	crawlerFileBudgetWindow = 10 * time.Minute
-	crawlerFileBudgetHosts  = 2048
+	crawlerFileBudgetHosts  = 8192
 )
 
+// crawlerFileBudgetFree is the finite set of names the budget never counts.
+var crawlerFileBudgetFree = map[string]bool{
+	"/robots.txt": true, "/llms.txt": true, "/llms-full.txt": true, "/ads.txt": true,
+	"/app-ads.txt": true, "/humans.txt": true, "/sitemap.xml": true, "/sitemap_index.xml": true,
+	"/sitemap-index.xml": true, "/sitemaps.xml": true, "/wp-sitemap.xml": true,
+}
+
 type crawlerFileBudget struct {
-	mu    sync.Mutex
-	hosts map[string]*crawlerFileWindow
+	mu         sync.Mutex
+	hosts      map[string]*crawlerFileWindow
+	fullLogged time.Time // the last "host table full" line (one per window)
 }
 
 type crawlerFileWindow struct {
@@ -36,6 +51,9 @@ type crawlerFileWindow struct {
 // closed: a full host table (crawlerFileBudgetHosts live windows) lifts
 // nothing for a host it does not hold yet.
 func (c *crawlerFileBudget) allow(host, path string, now time.Time) bool {
+	if crawlerFileBudgetFree[path] {
+		return true
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.hosts == nil {
@@ -53,6 +71,11 @@ func (c *crawlerFileBudget) allow(host, path string, now time.Time) bool {
 				}
 			}
 			if len(c.hosts) >= crawlerFileBudgetHosts {
+				if now.Sub(c.fullLogged) >= crawlerFileBudgetWindow {
+					c.fullLogged = now
+					logging.LogfCHALLENGES("[challenge][vhost] crawler_files_budget hosts=%d full: new hosts' sitemap names are challenged until a window ends",
+						len(c.hosts))
+				}
 				return false
 			}
 		}

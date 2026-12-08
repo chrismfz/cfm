@@ -2439,7 +2439,11 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		isCrawlerFileRequest(method, uri, qs) {
 		ipClean := ipAction == "allow" || (geoFloored && ipAction == "challenge")
 		vhOK := vhAction != "challenge" || automaticVhostArmReason(vhReason)
-		if ipClean && vhOK && b.CrawlerFileLift(host) && b.crawlerBudget.allow(host, uri, now) {
+		// A population floor alone (no vhost arm) lifts only the fixed names:
+		// a budget window is opened only for an armed vhost, so invented Host
+		// headers under a floor cannot fill the budget's host table.
+		budgetOK := crawlerFileBudgetFree[uri] || (vhAction == "challenge" && b.crawlerBudget.allow(host, uri, now))
+		if ipClean && vhOK && b.CrawlerFileLift(host) && budgetOK {
 			if vhAction == "challenge" {
 				vhAction = "allow"
 			}

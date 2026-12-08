@@ -166,6 +166,8 @@ func TestHandleDecision_CrawlerFileLift(t *testing.T) {
 	reason = "-"
 	want("geo floor alone", geoRobots, "allow", "allow")
 	want("geo floor alone, a page", req{"GET", "/", "", "1", "US"}, "challenge", "allow")
+	want("geo floor alone, a counted sitemap name (no budget window opened)",
+		req{"GET", "/post-sitemap.xml", "", "1", "US"}, "challenge", "allow")
 	want("geo floor alone, not plain", req{"GET", "/robots.txt", "", "", "US"}, "challenge", "allow")
 	reason = "manual"
 	want("geo floor on a manual arm", geoRobots, "challenge", "challenge")
@@ -358,14 +360,27 @@ func TestCrawlerFileBudget_WindowAndHostCap(t *testing.T) {
 	if !c.allow("a.gr", "/new", now.Add(crawlerFileBudgetWindow)) {
 		t.Fatal("a new window: want allowed")
 	}
+	// The fixed names never count and never stop, even with the budget spent.
+	for _, p := range []string{"/robots.txt", "/ads.txt", "/sitemap_index.xml", "/wp-sitemap.xml"} {
+		if !c.allow("a.gr", p, now) {
+			t.Fatalf("%s with the budget spent: want allowed (free name)", p)
+		}
+	}
+	// One host's budget does not touch another's.
+	if !c.allow("b.gr", "/new", now) {
+		t.Fatal("another host: want its own budget")
+	}
 	var d crawlerFileBudget
 	for i := 0; i < crawlerFileBudgetHosts; i++ {
-		d.allow("h"+strconv.Itoa(i)+".gr", "/robots.txt", now)
+		d.allow("h"+strconv.Itoa(i)+".gr", "/x-sitemap.xml", now)
 	}
-	if d.allow("new.gr", "/robots.txt", now) {
-		t.Fatal("a full host table: a new host lifts nothing (fail closed)")
+	if d.allow("new.gr", "/x-sitemap.xml", now) {
+		t.Fatal("a full host table: a new host lifts no counted name (fail closed)")
 	}
-	if !d.allow("new.gr", "/robots.txt", now.Add(crawlerFileBudgetWindow)) {
+	if !d.allow("new.gr", "/robots.txt", now) {
+		t.Fatal("a full host table: a free name still passes")
+	}
+	if !d.allow("new.gr", "/x-sitemap.xml", now.Add(crawlerFileBudgetWindow)) {
 		t.Fatal("expired windows are pruned for a new host")
 	}
 }

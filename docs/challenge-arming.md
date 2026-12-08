@@ -188,7 +188,9 @@ and "do not raise `UNIQIP_ON`" rest:
   in dry run, acts on nothing but the alert and the v2 source note. Its
   automatic (leg-3) entry is rare but not dead: it fired 3 times in
   2026-11-29 → 12-07 (earth, mars, orion; DRYRUN).
-  [`under-attack-mode.md`](under-attack-mode.md).
+  [`under-attack-mode.md`](under-attack-mode.md). While a host is in the
+  under-attack state, dry run included, the crawler-file lift (§1.5) stands
+  down: withholding a lift fails closed.
 
 ### 1.4 Hold, lift, and what drops an arm
 
@@ -227,7 +229,7 @@ arm) withdraws the client exemptions marked "no" in the last column.
 | Exclude-file match: `ua=` / `asn=` / `host=` / `nets=` / a bare `ptr=` against the cached PTR (`ptr=…; verify_fcrdns=1` **never** applies here) | `/etc/cfm/webdetector_challenge_exclude.txt`, `skip` and `skip_vhost_only` alike | no |
 | Challenge Access-Control entry (per vhost: country, path, UA, IP, ASN, method, verified bot, query) | cfm-admin / API (`challenge-access-control.md`) | no |
 | Machine endpoints, when the IP itself is clean: a path containing `/wp-json/wc/`, `/wp-json/wc-`, `/wp-json/wc_`, `/wc-api/`, `/stripe/webhook`, `/paypal/ipn`, `/adyen/`, `/checkout/webhook`, `/payment/callback` or `/ws_vtrack/` | `isChallengeExemptEndpoint`: deliberately narrow, matched anywhere in the path (substring; `..` / `%2e` refused), never the query. It also lifts a geo-policy or `LIST_CHALLENGE` floor challenge | yes |
-| Crawler files at the site root, under an **automatic** arm (`suspicious_vhost`, `uniqpaths_short`) and / or a geo-policy or `LIST_CHALLENGE` floor, for a client nothing else singles out: `robots.txt`, `llms.txt`, `llms-full.txt`, `ads.txt`, `app-ads.txt`, `humans.txt`, and root sitemaps (`sitemap.xml`, `sitemap_index.xml`, `sitemap-index.xml`, `sitemap<N>.xml`, `sitemap-<part>.xml`, `sitemaps.xml`, `<type>-sitemap<N>.xml`, `wp-sitemap*.xml` in WordPress core's shapes, also `.xml.gz`) | `isCrawlerFileRequest` + the edge's `plain=1` (2026-12-08): exact lowercase names, GET / HEAD, no query, web scope, and the raw target equal to the decoded path (the `/.well-known/` lesson: the origin routes on the raw target). At most 64 distinct names per vhost per 10 minutes (`crawler_files_budget` line; a new name past it is challenged). Never on a host under a manual arm (wildcards and www → apex included), `attack on`, the under-attack state (dry run included), `CHALLENGE_VHOST` or a lockdown, read from the engine's state; `CHALLENGE_CRAWLER_FILES = 0` turns it off. The WAF and the per-IP rules still apply, and the per-IP UNIQPATHS / UNIQHOSTS rules still count these paths: a crawler walking 220 paths or 10 hosts in 2 minutes is challenged per IP as before | no |
+| Crawler files at the site root, under an **automatic** arm (`suspicious_vhost`, `uniqpaths_short`) and / or a geo-policy or `LIST_CHALLENGE` floor, for a client nothing else singles out: `robots.txt`, `llms.txt`, `llms-full.txt`, `ads.txt`, `app-ads.txt`, `humans.txt`, and root sitemaps (`sitemap.xml`, `sitemap_index.xml`, `sitemap-index.xml`, `sitemap<N>.xml`, `sitemap-<part>.xml`, `sitemaps.xml`, `<type>-sitemap<N>.xml`, `wp-sitemap*.xml` in WordPress core's shapes, also `.xml.gz`) | `isCrawlerFileRequest` + the edge's `plain=1` (2026-12-08): exact lowercase names, GET / HEAD, no query, web scope, and the raw target equal to the decoded path (the `/.well-known/` lesson: the origin routes on the raw target). Under a population floor alone (no vhost arm) only the fixed names pass. At most 64 distinct non-fixed sitemap names per armed vhost per 10 minutes (`crawler_files_budget` line; a new name past it is challenged; the fixed names never count); the budget bounds names, not volume. Never on a host under a manual arm (wildcards and www → apex included), `attack on`, the under-attack state (dry run included), `CHALLENGE_VHOST` or a lockdown, read from the engine's state; `CHALLENGE_CRAWLER_FILES = 0` turns it off. The WAF and the per-IP rules still apply, and the per-IP UNIQPATHS / UNIQHOSTS rules still count these paths: a crawler walking 220 paths or 10 hosts in 2 minutes is challenged per IP as before | no |
 | Plain `/.well-known/` fetch (GET / HEAD, no query, no script extension) | `cfm.lua` Step 0a1 | yes |
 | Static assets: `.css .js .woff .woff2 .ttf .eot .png .jpg .jpeg .gif .webp .ico .map` (not after a `.php/` path-info segment) | that nginx location never runs `cfm.lua` | yes |
 | The server's own IPs, `IGNORE_IPS` / `IGNORE_NETS` | Step 0a, the bridge's IP bypass | yes |
@@ -500,8 +502,15 @@ labelled `Accept: application/json` passes), so it adds a bypass to defend
 for little relief.
 
 **Instead:**
-- a fixed exemption for the crawler files on both sides, like `/.well-known/`
-  (its own change);
+- a fixed exemption for the crawler files, **built 2026-12-08**
+  (`CHALLENGE_CRAWLER_FILES`, §1.5). Like `/.well-known/` it trusts only a
+  plain target (the edge's `plain=1`: the raw target is the decoded path),
+  but it relaxes the vhost-wide challenge only, never the scoring: the per-IP
+  UNIQPATHS / UNIQHOSTS rules keep counting these paths, so a crawler
+  walking 220 paths or 10 hosts in 2 minutes is still challenged per IP. It
+  is narrower than first written: automatic arms and population floors only,
+  never a manual arm, `attack on`, the under-attack state or
+  `CHALLENGE_VHOST`;
 - per-host excludes for the AJAX / feed hosts the read named, and the partner
   UAs verified by network, never by UA alone (§1.9, §2.3).
 
@@ -1013,7 +1022,7 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 | after ~12-21 | S0b and `shape=` (each a shadow first) | operator |
 | after 12-12, if it reads well | `vol_z` + `nodewide` + `ref_ext` as shadow lines (`vol_z` needs a store on disk) | operator |
 | next | **§4 G0** (the groups view, display only, with each group's path pattern and cost); approved 2026-12-08, picked after §3 was measured and not built | operator |
-| next, small | The crawler-files exemption (§3 "Instead") | a plain change |
+| ~2026-12-15 | The crawler-files exemption's first week: `up=cfm_challenge` on the crawler files under automatic arms should be ~0; `crawler_files_budget` lines and who sends them | operator |
 | after G0 | §4 G1 `would_group=` shadow: people caught, what is knowable before the challenge; G2 only if G1 catches no people | operator |
 | open | P5b: re-hydrate open arms after a restart (`auto_lost`: 66 + 36 on 12-08) | a plain fix |
 | open | Leave CFM's own challenge endpoints out of the scorer (`own=`) | needs its own read |
