@@ -252,7 +252,7 @@ week missed is a week lost on virgo and speedhost.
 | Trajectory readings | `sig=` `ut co st dj mj pd`, humans vs convicted-farm solves | #1529 | A band humans never cross and farms do, stable across reads → a tightening rule |
 | Would-reject sizing | `abuse_shadow` `humanity` (`lines`, `rescued`, `by_src_kind`) | #1525 / #1528 | Sizes any new v2 arm before it is turned on |
 | UA / TLS stack contradiction | `ua_stack=safari/not_apple` on solved / `v2_reject` / `v2_confirm` lines (a Safari or CriOS UA over `8daaf6152771`, a list Apple's stack never sends: Chrome, Firefox and AdGuard's filtering send it over TCP) | 2026-12-07 | Any person with input carrying it argues against using it (the human sources: Safari behind AdGuard for Mac or another TLS-intercepting filter, a site owner's device emulation or UA switcher with an iPhone preset, a Blink-based Chrome on iOS under the EU DMA); any use needs part c to tell a known interceptor from a farm; 0 people and most of the farm's Safari-UA lines → a candidate `would_ask` member, decided by the operator. 12-06 read: 1 968 farm lines, 0 people. 12-05 19:35 → 12-07 ~22:30 (8 nodes): 4 617 Safari / CriOS lines on `8daaf6152771`, every one on a convicted farm fp (4 542 rejects, 74 passed solves, 1 ask), 0 other lines; Safari's `a09f3c656075` carried 824 lines, none farm (36 people). A Firefox UA on `8daaf6152771`: 111 people of 271, so not a pair. |
-| HTTP/2 fingerprint | `h2fp=` on solved / `v2_reject` / `v2_confirm` lines (cfm-edge with `patches/nginx/0002` only) | 2026-12-07 | Per convicted farm fingerprint vs people with input: an h2 value the farm carries and people never do, stable across reads, is a candidate for the operator fingerprint policy or a `would_ask` member, decided by the operator. Never a reject alone: an HTTPS interceptor (AdGuard, measured) replaces the browser's h2 stack. First read 2026-12-08: the farm carries Chrome's exact value (99.96 %); a UA/h2 family mismatch is 3.5 % of its UA-carrying lines, 0 of 137 people; an interceptor stack is on 29 % of people. |
+| HTTP/2 fingerprint | `h2fp=` on solved / `v2_reject` / `v2_confirm` lines (cfm-edge with `patches/nginx/0002` only) | 2026-12-07 | Per convicted farm fingerprint vs people with input: an h2 value the farm carries and people never do, stable across reads, is a candidate for the operator fingerprint policy or a `would_ask` member, decided by the operator. Never a reject alone: an HTTPS interceptor (AdGuard, measured) replaces the browser's h2 stack. First read 2026-12-08: the farm carries Chrome's exact value (99.97 %); a UA/h2 family mismatch is 3.5 % of its UA-carrying lines, 0 of 137 people; an interceptor stack is on 29 % of people. |
 | Payload health | the `hs=-` share of scored solves | — | A jump after a release = the page payload broke (parse / 2 KB cap) |
 | Payload stripping under an arm | `hs=-` solve lines that carry `v2=` (a pass: D5b never fails a missing payload) | read 1 | A rising share on a convicted fp = the farm bypasses the arm by stripping the body → a master-plan decision |
 | Farm catch rate under an arm | farm-fp `result=solved` vs `result=v2_reject` lines carrying `v2=` (per node: `c28caa00`, `95070673`) | read 3 | Sizes how much of a farm the arm stops (read 3: ~39 %; read 6: 14 % fleet-wide, the farm at hs 90; read 7: 52 %, the farm's passes now at hs 0); a falling rate on a convicted fp = the farm scores under the fail score → the operator fingerprint policy (E3), not a harder score |
@@ -396,10 +396,10 @@ The stack is classified from the value. Chrome is `masp` + window
   proxied client has no `tls_fp`, so it has no value either.
 
 **The farm runs real Chrome.**
-- 181 001 farm lines (99.96 %) carry an exact Chrome value:
+- 181 014 farm lines (99.97 %) carry an exact Chrome value:
   `1:65536,2:0,4:6291456,6:262144/15663105/0/masp/1:0:256`, or the same
   with weight 220 / 183 / 147 (Chrome's fetch priorities).
-- A further 35 carry the older Chrome `3:1000` setting, and one carries a
+- A further 36 carry the older Chrome `3:1000` setting, and one carries a
   Chrome GREASE setting (`39498:…`).
 - Outcomes on the Chrome value: 164 129 `v2_reject`, 15 513
   `v2_confirm`, 1 409 solved.
