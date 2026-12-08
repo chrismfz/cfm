@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.08
+
 ### Added
 - **`arm_farm` on the automatic vhost challenge's arms** (shadow, log only):
   `vhost_features` (while armed) and `arm_outcome` (the log line, and the
@@ -192,8 +196,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   68 a day on one node, whose site answers its own admin-ajax POSTs with
   400) while adding almost nothing on scanners. The keys are ignored, with
   one "retired and IGNORED" log note per reload while a file carries them.
-
-## 2026.12.08
 
 ### Added
 - **WAF body coverage measurement (`[cfm_body_facts]` in the edge error
