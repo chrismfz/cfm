@@ -45,6 +45,11 @@ import (
 // country or a datacenter never convicts alone). Log only; gated on
 // ABUSE_SHADOW like the other vhost signals. The lines are operator data:
 // cfm.abuse_shadow.log is admin/MCP only.
+//
+// The same run feeds P8's per-vhost normal (a quiet unarmed crowd) and
+// writes the would_target run lines of the automatically armed vhosts in
+// cfm.challenges.log (abuse_shadow_vhost_target.go); this line is unchanged
+// by it.
 const (
 	vhostFeaturesInterval = 5 * time.Minute
 	vhostFeaturesMinIPs   = 20
@@ -103,13 +108,22 @@ func (e *Engine) emitAbuseShadowVhostFeatures(now time.Time) {
 	// and dropped before the next.
 	rendered := make(map[string]struct{}, len(rows))
 	defer anomalyMarks.keepOnly(rendered)
+	targetLines := 0
 	for _, row := range rows {
 		rendered[row.Host] = struct{}{}
-		fields, r := e.vhostProfileShortRender(e.vhostProfileShort(row.Host), "-")
+		chal := e.vhostChalState(row.Host, now)
+		// The window with the would_target inputs (one pass, the same
+		// readings): the segment table below reads it.
+		v := e.vhostProfileShortTarget(row.Host)
+		fields, r := e.vhostProfileShortRender(v, "-")
 		tells := anomalyTells(r)
 		anomalyMarks.set(row.Host, tells, now) // the anomaly badge (abuse_shadow_anomaly.go)
-		vhostFeaturesLog(e.vhostFeaturesHead(row, now) + fields + vhostFeaturesTail(r) + browserFields(r) + vhostArms.soFarField(row.Host, now) + " anomaly=" + anomalyField(tells))
+		vhostFeaturesLog(e.vhostFeaturesHead(row, chal) + fields + vhostFeaturesTail(r) + browserFields(r) + vhostArms.soFarField(row.Host, now) + " anomaly=" + anomalyField(tells))
+		// P8 S0 (abuse_shadow_vhost_target.go): a quiet unarmed crowd feeds
+		// the vhost's normal; an automatically armed one writes would_target.
+		e.targetRun(row.Host, chal, tells, v, &targetLines, now)
 	}
+	segNormals.prune(now)
 }
 
 // vhostChalState is the vhost's arm state as vhost_profile reports it:
@@ -126,10 +140,12 @@ func (e *Engine) vhostChalState(host string, now time.Time) string {
 	return "none"
 }
 
-func (e *Engine) vhostFeaturesHead(row SuspiciousRow, now time.Time) string {
+// vhostFeaturesHead renders the line's head; chal is vhostChalState, read
+// once per row by the caller (the would_target run reads it too).
+func (e *Engine) vhostFeaturesHead(row SuspiciousRow, chal string) string {
 	f2 := func(f float64) string { return strconv.FormatFloat(f, 'f', 2, 64) }
 	return "[abuse-shadow] signal=vhost_features host=" + row.Host +
-		" chal=" + e.vhostChalState(row.Host, now) +
+		" chal=" + chal +
 		" uniq=" + strconv.Itoa(row.UniqueIPs) +
 		" rps=" + f2(row.RPS) +
 		" score=" + f2(row.Score) +

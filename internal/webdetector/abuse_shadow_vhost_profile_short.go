@@ -97,6 +97,16 @@ type vhostShort struct {
 	// IPv6 guard cache can read nft.
 	keys map[string]string
 	geos map[string]enrich.Result
+	// The would_target segment table's inputs (abuse_shadow_vhost_target.go),
+	// filled by vhostProfileShortTarget only: vhostProfileShort leaves them
+	// nil, so vhost_profile pays nothing for them. ipUA is each address's
+	// one UA over the window (hash64 of the lowercased UA, as the ingest's
+	// ipsUniqUA keeps it; 0 when it sent several); uaOn whether any bucket
+	// kept ipsUniqUA (CHALLENGE_UNIQUA_MIN > 0); uaCounts the logged
+	// requests per UA string, which resolves a hash to its UA for the line.
+	ipUA     map[string]uint64
+	uaOn     bool
+	uaCounts map[string]int
 }
 
 // geo is the enricher's LookupGeoFast, once per address per render (the
@@ -140,6 +150,17 @@ func (e *Engine) vhostProfileShorts(hosts []string) map[string]*vhostShort {
 // vhostProfileShort sums one host's short window (nil with none), under the
 // engine's read lock for that host only: ingest waits on it.
 func (e *Engine) vhostProfileShort(host string) *vhostShort {
+	return e.vhostProfileShortOf(host, false)
+}
+
+// vhostProfileShortTarget is vhostProfileShort plus the would_target inputs
+// (ipUA, uaOn, uaCounts), merged under the same read lock: one pass over the
+// window for the readings and the segment table.
+func (e *Engine) vhostProfileShortTarget(host string) *vhostShort {
+	return e.vhostProfileShortOf(host, true)
+}
+
+func (e *Engine) vhostProfileShortOf(host string, target bool) *vhostShort {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	hs := e.hosts[host]
@@ -190,6 +211,9 @@ func (e *Engine) vhostProfileShort(host string) *vhostShort {
 		for ip, n := range b.ips {
 			v.ips[ip] += n
 		}
+		if target && b.ipsUniqUA != nil {
+			v.mergeUniqUA(b.ipsUniqUA)
+		}
 		if b.ipsDyn != nil || b.ipsStatic != nil {
 			if v.ipsDyn == nil {
 				v.ipsDyn, v.ipsStatic = map[string]int{}, map[string]int{}
@@ -215,7 +239,32 @@ func (e *Engine) vhostProfileShort(host string) *vhostShort {
 			v.uaTopBrowser = n
 		}
 	}
+	if target {
+		v.uaCounts = uas
+	}
 	return v
+}
+
+// mergeUniqUA folds one bucket's ipsUniqUA (address -> set of UA hashes)
+// into ipUA: an address keeps its hash while every bucket saw exactly that
+// one, and reads 0 (several UAs) otherwise.
+func (v *vhostShort) mergeUniqUA(m map[string]map[uint64]struct{}) {
+	v.uaOn = true
+	if v.ipUA == nil {
+		v.ipUA = make(map[string]uint64, len(m))
+	}
+	for ip, set := range m {
+		var h uint64
+		if len(set) == 1 {
+			for x := range set {
+				h = x
+			}
+		}
+		if cur, ok := v.ipUA[ip]; ok && cur != h {
+			h = 0
+		}
+		v.ipUA[ip] = h
+	}
 }
 
 // vhostGeoSpread reads the countries and ASNs of the listed addresses, one

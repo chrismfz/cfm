@@ -1854,6 +1854,13 @@ if doChallenge {
                         logging.LogfCHALLENGES("[challenge][vhost] action=auto_on host=%s reason=uniqpaths_short uniqPaths=%d on=%d off=%d ttl=%s",
                             host, uniq, on, off, ttl.String())
                     }
+                    // P8 S0 (log only): the segments a targeted arm would have
+                    // challenged (abuse_shadow_vhost_target.go). This path is
+                    // not booked by the arm ledger, so the line is all of it.
+                    // No lock is held here (e.mu and vhostMu are released).
+                    if doLogOn {
+                        e.logWouldTargetUniqPaths(host)
+                    }
                     // This cycle skips the rest of the host (the scorer, the
                     // config list, Under-Attack), so their notes are not
                     // re-noted: they keep the expiry their last note gave them

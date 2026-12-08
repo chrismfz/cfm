@@ -225,6 +225,8 @@ All lines are in `cfm.challenges.log` under `[challenge][vhost]`, gated on
     farm reading) and `asked_clients` (since 2026-12-06; absent on older
     rows): clients, not events, since a farm retries;
   - the `would_lift` times (under `shadow` in the history payload);
+  - `would_target` (under `shadow`, since 2026-12-07): the `would_target`
+    reading at the arm, from `clients=` to `top=` (§10.3);
   - `humans_aud` (the `aud` reading when `humans` fired, `-` if it never
     did) and `aud` (over the whole arm), under `shadow` as `humans_aud`,
     `humans_aud_ok` and `aud`;
@@ -243,6 +245,15 @@ off too, so no arm stays open in the ledger.
   rows would read as open. The loss counts as a lift for the re-arm streak,
   and the trigger and streak come back from that row's payload.
 - These are the arms that used to vanish without an `auto_off`.
+
+**`action=would_target` (2026-12-07, P8 S0, `abuse_shadow_vhost_target.go`):**
+one line right after each `auto_on_ctx` (`at=arm`), one at a
+`uniqpaths_short` arm (not booked by the ledger), and one per automatically
+armed vhost on each `vhost_features` run (`at=run`): the segments of the
+crowd a targeted arm would have challenged, or `fallback=vhost` and why.
+Gated on `ABUSE_SHADOW` and `CHALLENGE_LOG`. The arm's `arm_outcome` row
+keeps the at-arm reading as `shadow.would_target` (withheld from scoped
+callers with the rest of `shadow`). §10.3 has the line.
 
 **`signal=vhost_profile` (`cfm.abuse_shadow.log`):** also gets `ips_botua`,
 `clients`, `oneshot` and `contra`, and (2026-12-04) `exempt` / `bot_nc` /
@@ -269,7 +280,7 @@ vhost P1 would have armed.
 | **P5** | (a) the www / apex counted together (see below); (b) a restart re-hydrates open arms instead of losing them; (c) the arm scoped to the contradicting cohort (the UA, the /24, the ASN) instead of the whole vhost, narrowing only | `auto_lost` counts the losses; P5c's design is P8 (§10) | P1's read: does the contradiction sit in one cohort the challenge could be narrowed to? |
 | **P6** | Arm and lift on how far the crowd is from the vhost's OWN normal, not on fixed counts: a per-vhost baseline, an explainable anomaly score (HBOS), the audience shift against MaxMind (§8) | Not built: §8 is the design | §8.4: an offline replay against the ledger's labels decides what is built |
 | **P7** | The farm's own client, by its JA4: a challenge on one JA4, on one vhost, for a short while, armed by the operator from a suggestion on the vhost card (§9) | Not built: §9 is the plan; JA4 rides the solve lines since 2026-12-05 | §9.1: does JA4 split `c28caa00` into the farm's client and real Chrome? |
-| **P8** | Challenge the crowd's segments (an ASN, a /24, a UA, a fingerprint) instead of the whole vhost, falling back to the whole vhost when no small set covers the crowd; P5c's design (§10) | Not built: §10 is the design; S0 is a `would_target` shadow line | §10.4: over two weeks, the segments keep 80 % of the farm-shaped outcomes and spare 70 % of the people with input |
+| **P8** | Challenge the crowd's segments (an ASN, a /24, a UA, a fingerprint) instead of the whole vhost, falling back to the whole vhost when no small set covers the crowd; P5c's design (§10) | Shadow (built 2026-12-07): S0, `action=would_target` at each automatic arm and on each run while armed, `shadow.would_target` on `arm_outcome` (§10.3) | §10.4: over two weeks, the segments keep 80 % of the farm-shaped outcomes and spare 70 % of the people with input |
 
 P5a: today `www.X` and `X` are tracked as separate arms. Only the lockdown
 folds them together (`vhost_lockdown.go`).
@@ -321,6 +332,31 @@ blinds them to farms entirely.
 - **P2:** `grep 'action=auto_on_ctx' | grep 'would_skip=score_only'`, joined
   to the arm's `arm_outcome`.
 - **Restart losses:** `grep 'action=auto_lost'`.
+- **P8 (`would_target`):** `grep 'action=would_target'` in
+  `cfm.challenges.log`; `at=arm` once per arm (also in the arm's
+  `arm_outcome` row, `shadow.would_target`), `at=run` every 5 minutes while
+  `chal=auto`. Join an arm's lines with its challenge lines (`ip`, `asn`,
+  `cc` on every solve / reject / ask) by host and time, as §10.4 asks.
+  - `fallback=- segs=…`: a set of at most 3 segments covers 80 %+ of the
+    crowd's excess.
+  - `why=no_set`: segments exist but no small set covers it (a spread farm,
+    or people mixed with it).
+  - `why=no_shift`: the crowd is close to its normal.
+  - **`no_shift` and `no_set` both mean "no segment", and the §10.4 read
+    counts them together.** At 100–400 clients sampling noise alone gives a
+    crowd drawn from its own normal 5–20 % excess (about 12–20 % at 100
+    clients, 8–16 % at 200, 5–9 % at 400, on the /24 and UA kinds), around
+    the 10 % bar, so which of the two a people's crowd reads is chance
+    (§10.8). The bar is kept as is for S0 (decided 2026-12-07).
+  - `why=no_normal`: no kind's normal is ready yet. Either the daemon
+    started less than about an hour ago (the normal is in memory), or the
+    vhost's quiet traffic is too thin to learn yet (a quiet run of n < 20
+    clients weighs n/20, none under 5), or it is not among the 60 busiest
+    vhosts that `vhost_features` reads each run in its quiet hours, or its
+    steady state always trips a badge tell (§10.8).
+  - A token is `kind:key:share:lift`: split it on the first colon and the
+    last two (an IPv6 /48 key has colons). A ua key is a hash: the line's
+    `ua=` carries the UA string of the first ua token.
 - The MCP `cfm_log_tail` `grep` is plain text, not a regex: ask for one
   `action=` at a time. Its window is capped on the busy nodes, so count from
   `detection_history`.
@@ -386,6 +422,7 @@ New tells, cheap:
 | `ref_int` | share of dynamic requests whose referer is the vhost itself (navigation inside the site). A reader clicks through; a one-page farm arrives with none or an outside one | none at the edge: the ingest line already carries `ref` (column 10) |
 | `cc_shift`, `asn_shift` | Jensen–Shannon distance of the window's client country / ASN mix from the vhost's baseline mix (MaxMind, `LookupGeoFast`, one lookup per new client per window) | a lookup per new client; the baseline is a small histogram per vhost |
 | `cc_n`, `asn_n` | how many countries / ASNs the window's clients span (the deli-sweet farm: a dozen countries on a Greek shop) | with the above |
+| `ref_ext` | share of the window's NEW clients whose first dynamic request came from an outside social or search page (a Referer on facebook, instagram, tiktok, google, bing, …) or carried a click id (`fbclid`, `gclid`, `ttclid`, `msclkid`, `utm_source`). A campaign or a viral post arrives this way, a farm usually with none. The Referer and the query are the client's own words: `ref_ext` may only annotate or soften a shadow reading (`explained=campaign`), never exempt a client or keep a vhost from arming (decided 2026-12-08) | none at the edge: the ingest line carries the full URI with its query (column 4) and `ref` (column 10) |
 | `returning` | share of the window's clients seen on this vhost in the last 7 days. Readers come back; a rotating farm is almost all new | a fixed-size sketch: 7 daily Bloom filters keyed on (vhost, client), about 1 MB in all |
 | `nocookie` | share of dynamic requests that carried no Cookie header at all | a new ingest column (`log-cfm.lua` contract: column 15 for every line, the login `auth` field moves after it, with the daemon reading both layouts during the upgrade, as columns 12–14 did) |
 
@@ -397,10 +434,30 @@ alone).
 ### 8.2 The baseline
 
 - Per vhost, per feature: a decaying histogram (fixed bins, half-life about
-  7 days), fed only from windows when the vhost is NOT armed, so an attack
-  never becomes the normal.
+  7 days), fed only from windows when the vhost is NOT armed, which keeps
+  most attacks out of the normal (§10.8 lists the ways one still gets in).
 - Hour-of-day profiles only where the volume carries them (a small site has
   one profile).
+- **Volume against the same hour of the week** (operator, 2026-12-08: what
+  an operator sees in `cfm webtop`, awstats or goaccess, a site that has
+  0 → 50 visitors over its day and suddenly 500 not from a social link):
+  per vhost 168 hour-of-week buckets of browser clients per window, each a
+  robust centre (median of the last 4 same-hour weeks, MAD for the spread).
+  `vol_z=<z|->` on the `vhost_features` line is the window's clients
+  against its own hour (`-` under 4 weeks of that hour). Weeks of history
+  do not survive a restart in memory, so this store is written to disk
+  (under `/var/lib/cfm`, through a path var the tests redirect, CLAUDE.md
+  §5), unlike S0's categorical normal. A small vhost reads one daily
+  profile until its hours carry volume. Shadow only: a reading, never an
+  arm.
+- **Seasonality is read across vhosts, not per vhost.** A holiday, Black
+  Friday or a sale season lifts many vhosts of a node together, which no
+  hour-of-week profile knows. A `signal=node_features` line per run (the
+  `nodewide` reading) counts how many of the `vhost_features` rows read a
+  high `vol_z` at once and their share of the node's clients: one vhost
+  far above its hour is that vhost's event; a third of the node at once is
+  the season (or a node-wide event, read with `recent_fleet_events`). Shadow
+  only, next to `vol_z`.
 - A vhost with too little history (new, or under a few days of traffic) has
   no baseline and falls back to today's rule.
 - Memory: bounded per vhost (about 15 features × 20 bins), only for vhosts
@@ -480,6 +537,14 @@ alone).
    client as new) and `nocookie` (a new ingest column). The baseline is
    built offline in the replay (step 2) from these lines; the daemon keeps
    no histograms until the replay says which features earn them.
+1b. **Replay from the edge logs first** (offline, no new code): the
+   rotated edge access logs already hold weeks of every vhost's traffic.
+   Build each armed vhost's hour-of-week client curve and its `ref_ext`
+   from them, then ask of the arm ledger's arms: do the farm-shaped arms
+   (`arm_rejn`, rejects with no solve) stand far above their own hour,
+   and do the people's arms (`humans`, GR/CY solvers with input) either
+   sit inside it or carry a high `ref_ext`? That decides whether `vol_z`
+   and `ref_ext` are worth the daemon's code before either is built.
 2. **Replay** (offline, Python, after a week): the labels are the arm
    ledger's outcomes (`solve_share`, `humans` with `aud`, rejects, asks)
    plus the known farms. Compare today's trigger with HBOS over the
@@ -647,6 +712,12 @@ carry `anomaly_tells`.
 - A site whose normal changes (a campaign, a TV mention) reads as an
   anomaly. The behaviour tells (assets, navigation, returning) are what
   keep a real crowd of readers from arming; the replay must show it.
+  `ref_ext` can say why (a social link or an ad click), but it is the
+  client's own word: it annotates or softens, never exempts. A TV mention
+  arrives with no referer at all, so only the behaviour tells cover it.
+- A season (holidays, Black Friday) lifts many vhosts at once; the
+  `nodewide` reading (§8.2) tells it from one vhost's event, the
+  per-vhost profile cannot.
 - The baseline learns slowly on purpose; a farm that ramps slowly over
   weeks could teach it. Windows of an armed vhost never feed it.
 
@@ -754,7 +825,7 @@ Whole-vhost arms are what people pay for:
   `challenge_ask_missed`) cannot be segmented. P8 narrows; it never widens
   and never leaves a farm unchallenged.
 
-### 10.3 Stage S0: shadow (`would_target`), the first build
+### 10.3 Stage S0: shadow (`would_target`), the first build (built 2026-12-07)
 
 **When.** At every `auto_on` (any trigger) and on each `vhost_features` run
 while an arm is open.
@@ -781,14 +852,130 @@ UAs apart):
 largest first, until they cover ≥ 80 % of the crowd's excess over its
 normal, at most 3. If no such set exists, the shadow reads `fallback=vhost`.
 
-**Line.** In `cfm.challenges.log`:
-
-```
-[challenge][vhost] action=would_target host=… trigger=… segs=asn:AS55967:96,net:1.2.3.0/24:31 cover=88 fallback=-
-```
-
 The bars (25 %, lift 3, 80 %, 3) are starting points written from the
 12-06 / 12-07 reads. The replay below sets them.
+
+**As built (2026-12-07, `abuse_shadow_vhost_target.go`, log only).** It
+decides nothing: no arm, lift, verdict or ban reads it, and the existing
+lines (`auto_on_ctx`, `vhost_features`) are unchanged. Gated on
+`ABUSE_SHADOW` (the normal is fed from the `vhost_features` run) and
+`CHALLENGE_LOG` (the file); no knob of its own (`CHALLENGE_VHOST_TARGET`
+stays reserved for S2).
+
+- **When.** `at=arm`: once per automatic arm, right after `auto_on_ctx`
+  (`uniqip_max`, `uniqip_on`, `score_on`), and at a `uniqpaths_short` arm.
+  `at=run`: on each `vhost_features` run (every 5 minutes, the 60 busiest
+  vhosts with 20+ addresses) for a vhost whose state is `chal=auto`, at most
+  20 lines a run. `trigger` / `arm_min` on a run line come from the ledger
+  arm of the row's own host (a `www.` row does not inherit its apex's arm);
+  `-` with none (an arm lost to a restart or rebuild, a `uniqpaths_short`
+  arm).
+- **The table.** The vhost's short window, per client: the addresses with
+  no bot UA grouped by `firewall.CountKey` (an IPv6 /64 is one client),
+  each with the attributes of its busiest address, sampled by a hash of
+  the client key keyed per process (a seed drawn from `crypto/rand` at
+  start, so a farm cannot pick addresses that fill the sample) up to 400:
+  the lowest-hash clients, not the busiest (unbiased by request volume),
+  at an arm and on a run alike. Kinds, in print order:
+  - `asn` (`AS<n>`) and `cc` (ISO code), from MaxMind (`LookupGeoFast`, no
+    DNS; not measured without the databases);
+  - `net` (/24, IPv6 /48);
+  - `ua`, from the ingest's `ipsUniqUA` (kept when `CHALLENGE_UNIQUA_MIN` >
+    0): an address that sent exactly one UA in the window has that UA, one
+    that sent several has none; without `ipsUniqUA` the kind is not
+    measured.
+
+  An unknown is never a key. No TLS / JA4 kind in S0: the ingest does not
+  carry it (it is on the verify lines only).
+- **The normal** (`segNormals`, in memory, operator decision 2026-12-07):
+  - Fed from each `vhost_features` run where the vhost is `chal=none`, no
+    ledger arm covers it (a `www.` host under its apex's arm reads
+    `chal=none`), the badge read no tell (or only `bots`), the window's
+    bot-UA set did not hit its cap (the badge reads nothing then) and the
+    table has 5+ clients. A run weighs min(1, n/20): a small shop's thin quiet runs
+    feed it too, slower. Per kind it keeps each key's share of the clients
+    times that weight and the total known share, so what the readers do
+    not see stays in one "other" bin (the long tail of /24s and UA
+    strings).
+  - Decay: a 24 h half-life. A day's cycle of the site's audience is in the
+    normal, a change in it (a new ISP, a new browser release) is learned
+    within a day or two (on a mature normal a key at 30 % of every run
+    reads q ≈ 0.30 × (1 − 2^−days): about 0.15 after a day, 0.26 after
+    three; a younger normal learns faster), and one burst run weighs about
+    1/400 of a mature normal.
+  - Keys: per kind a working set of 192 with Space-Saving replacement: when
+    it is full a new key replaces the smallest (never a heavier key of the
+    same run) and takes over its sum, so a key that grows heavy later
+    always gets in, overestimated by at most about 0.5 %. Readers see the
+    48 largest; keys under 0.1 % of the weight are dropped, never one seen
+    in the latest run. Memory is bounded: 1 000 hosts (the least recently
+    updated first) × 4 kinds × 192 keys at the worst, dropped after 72 h
+    unseen.
+  - Readiness is **per kind**: a kind is read once its effective weight
+    reaches 12 (12 full runs, about an hour); a kind measured later
+    (`CHALLENGE_UNIQUA_MIN` turned on, the geo databases installed) waits
+    for its own weight, and its keys read lift `-` meanwhile.
+  - Any other run keeps it alive without feeding it. That keeps most
+    attacks out of the normal, not all (§10.8); each way in fails safe.
+  - It is the **categorical part P6 can read**: cc / asn / net / ua
+    shift-style features (§8.1's `cc_shift`, `asn_shift`), through its read
+    API (`snapshot`: per kind the 48 normal shares, the other bin, the
+    effective weight and runs). P6's numeric features (`oneshot`,
+    `noasset`, `ref_int`, …) need their own bins, which this store does not
+    hold. Separate from `vhost_baseline.go`.
+- **The selection** (`pickTargets`, pure: no datacenter list, no country by
+  name, pinned in its tests and by a check of its source):
+  1. under 20 clients: `why=few_clients`;
+  2. no measured kind's normal ready (effective weight 12): `why=no_normal`
+     (lifts `-`, `top=` still printed); an unready kind is left out of
+     every step below, its keys reading lift `-`;
+  3. per kind, the excess Σ max(0, p − q) over the normal's keys, plus the
+     other bin's (the keys the normal does not hold, against its tail); the
+     crowd's excess is the largest kind's;
+  4. under 10 %: `why=no_shift`;
+  5. candidates: share ≥ 25 % and share ÷ max(normal, 1 %) ≥ 3, the largest
+     first (then kind order, then key);
+  6. greedy, at most 3, **the narrow kinds first** (`asn`, `net`, `ua`): a
+     candidate 90 %+ inside the picks is skipped; covered = the picks'
+     clients ÷ n minus their normal shares (conservative), cover = covered
+     ÷ excess, stop at 80 %. A `cc` candidate is tried only when the narrow
+     picks cannot reach 80 % on their own and a pick is left under the cap
+     of 3: then one country may be added as the last pick (operator,
+     2026-12-07: P8 narrows, and a country holds that country's people too;
+     since a country holds its ASNs, share-first alone would name the
+     country of any one-country farm). When the narrow picks fill the cap
+     without reaching 80 %, no country is added and the line reads
+     `no_set`;
+  7. reached: `segs`, `fallback=-`; else `why=no_set` with the best cover
+     (`-` with no candidate).
+
+  Every `why` but `-` reads `fallback=vhost`. `no_shift` and `no_set` both
+  mean "no segment" (the §10.4 read counts them together: §10.8).
+- **The line** (every value space-free; `-` is not measured / not
+  applicable):
+
+  ```
+  [challenge][vhost] action=would_target host=<h> at=<arm|run> trigger=<uniqip_max|uniqip_on|score_on|uniqpaths_short|-> arm_min=<m|-> clients=<n>/<all>[+] normal=<runs|-> segs=<tok,…|-> cover=<pct|-> excess=<pct|-> fallback=<-|vhost> why=<-|few_clients|no_normal|no_shift|no_set> top=<tok,…|-> ua=<query-escaped UA|->
+  ```
+
+  - www.ekalogeropoulos.gr's shape (from the tests): `segs=asn:AS55967:96:96
+    cover=100 excess=95 fallback=- why=-`.
+  - A token is `kind:key:share:lift`: share of the sampled clients, lift an
+    integer (`-` with no normal). Split it on its first colon and its last
+    two: an IPv6 /48 key has colons.
+  - A `ua` key is the 16-hex FNV-1a-64 of the lowercased UA. `ua=` is the
+    first ua token's UA string (`segs` first, else `top`), query-escaped,
+    at most 256 bytes.
+  - `normal=` is the runs that fed the normal (`-` with none); readiness is
+    the effective weight per kind, not this count, so a thin vhost can
+    read `normal=30 why=no_normal`.
+  - `top=` is each measured kind's largest key (at most 4).
+    `clients=<sampled>/<all>`, with `+` when a bucket's bot-UA set hit its
+    cap.
+  - A Host that could forge fields is refused (`armHostOK`).
+- **Scope.** The line is in `cfm.challenges.log` (admin / MCP);
+  `shadow.would_target` on the `arm_outcome` row is withheld from scoped
+  callers with the rest of `shadow`.
 
 ### 10.4 The read that decides S1
 
@@ -867,3 +1054,64 @@ are the edge's.
   excess is clearly there.
 - **Segments can be dodged** once a farm sees them, by moving to the next
   ASN. The next run follows, but each move buys the farm one window.
+- **S0's own limits (as built):**
+  - **`why=no_normal` has four causes.** The normal is in memory: after a
+    daemon restart a vhost needs about an hour of quiet runs. A vhost whose
+    quiet traffic is thin needs longer (a run of n < 20 clients weighs
+    n/20, none under 5: 8 clients a run take about 3 hours), and one with
+    fewer than 5 browser clients in its quiet windows never gets one. The
+    normal is fed only from the `vhost_features` rows, the 60 busiest
+    vhosts with 20+ addresses each run: on a busy node a small shop outside
+    them in its quiet hours is not fed at all. A vhost whose steady state
+    always trips a badge tell (or that is always armed) is never fed, so it
+    reads `no_normal` for good.
+  - **An attack can become the normal.** Only quiet runs feed it, which
+    keeps most attacks out, not all: a persistent farm under every bar (no
+    tell, no arm), a crowd that ramps up before its arm, a `www.` host
+    under its apex's `uniqpaths_short` arm (the ledger does not book that
+    arm, so `chal=none` and no ledger arm), an arm the ledger lost (a
+    restart, an Engine rebuild), and a run under 20 browser clients, which
+    the badge never checks (its tells need 20), so a small vhost's thin farm
+    runs feed it. Each fails safe: the farm then reads as
+    the vhost's normal, no segment is named for it, and the line falls back
+    to the whole vhost (as today).
+  - The `ua` kind needs `CHALLENGE_UNIQUA_MIN` > 0 (all 8 fleet nodes have
+    8); without it the kind is not measured.
+  - No TLS / JA4 kind: the ingest does not carry the handshake.
+  - `www.X` and `X` are counted apart (P5a): each its own table, normal and
+    arm.
+  - **The 10 % excess bar sits inside sampling noise.** At 100–400 clients
+    a crowd drawn from its own normal reads 5–20 % excess by itself,
+    depending on n (about 12–20 % at 100 clients, 8–16 % at 200, 5–9 % at
+    400, on the /24 and UA kinds of ~25 keys; measured on the tests'
+    generator). So a people's crowd reads `no_shift` or `no_set` by chance:
+    both mean "no segment", and the §10.4 read counts them together. The
+    bar is not scaled for S0 (decided 2026-12-07).
+  - A country is a segment only after the narrow kinds: when the three
+    narrow picks fall short of 80 % without a slot left, the line reads
+    `no_set` even if the country alone would cover the crowd (the whole
+    vhost, as today).
+
+### 10.9 Candidates after S0 (proposals, not decided)
+
+Each is a shadow reading first, decided from the §10.4 read; none arms.
+
+- **S0b, more segment kinds and combinations:**
+  - a `path` kind: the crowd's base path family (the first path segment,
+    or the exact path for a one-page farm), from the short window's path
+    counts;
+  - combinations `ua+cc` and `ua+asn`: one exact UA from one country or
+    one ASN is a much narrower segment than either alone (the German
+    residential farm on one UA is the case, 2026-12-07);
+  - per segment, its behaviour: `oneshot=` (the share of the segment's
+    clients that fetched one page) and `static=` (the share that loaded
+    the vhost's own assets). A segment of one-page, no-asset clients is a
+    farm's shape; a segment that loads assets and navigates is readers,
+    whatever its ASN.
+- **`shape=` per client:** a reading of each challenged client's request
+  shape, GET / POST mix, pages against assets, distinct paths, pacing, on
+  the solve and reject lines. It feeds the per-segment readings above and
+  the §10.4 read; never a verdict on one client by itself.
+- **The `nodewide` reading** (§8.2): a segment that is high on many
+  vhosts of a node at once is the node's event (a season, or one farm
+  walking every site), not one vhost's.

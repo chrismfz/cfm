@@ -20,7 +20,33 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **`action=would_target` in `cfm.challenges.log`: which part of the crowd
+  an automatic vhost challenge would have needed to challenge** (P8 S0,
+  shadow, log only: no arm, lift, verdict or ban reads it). At each
+  automatic vhost arm (`at=arm`, right after `auto_on_ctx`, and at a
+  `uniqpaths_short` arm) and every 5 minutes while a vhost is automatically
+  armed (`at=run`, at most 20 lines a run), it names the segments of the
+  vhost's browser clients (an ASN, a /24 or IPv6 /48, an exact UA, a
+  country) that hold the crowd's shift away from the vhost's own normal,
+  at most 3 and covering 80 % of that shift, or `fallback=vhost` with a
+  reason (`few_clients`, `no_normal`, `no_shift`, `no_set`) when no small
+  set does. The narrow segments (ASN, network, UA) are tried first; a
+  country is named only when they cannot cover the shift on their own.
+  `no_shift` and `no_set` both mean "no segment": at 100–400 clients
+  sampling noise alone reads 5–20 % shift, around the 10 % bar. The
+  vhost's normal is learned in memory from its quiet, unarmed 5-minute
+  runs (5+ browser clients; a thin run counts for less), per segment kind.
+  `why=no_normal` means it is not ready yet: for about an hour after a
+  restart, longer on a vhost whose quiet traffic is too thin to learn
+  yet or that is not among the 60 busiest vhosts in its quiet hours, and
+  for good on one that is never quiet. The
+  arm's `arm_outcome` history row keeps the at-arm reading as
+  `shadow.would_target` (withheld from cPanel users, like the rest of
+  `shadow`). It needs `ABUSE_SHADOW` and `CHALLENGE_LOG`; the UA segments
+  need `CHALLENGE_UNIQUA_MIN` > 0. Segments are populations: the selection
+  never reads a datacenter list or a country by name. Line and how to read
+  it: `docs/vhost-auto-arm.md` §10.3 and §6.
 
 ## 2026.12.08
 
