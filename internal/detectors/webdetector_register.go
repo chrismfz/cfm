@@ -716,6 +716,12 @@ func init() {
 			ChallengeIPErrRatioMin:  kvFlt(kv, "CHALLENGE_ERR_RATIO_MIN", 0),
 			ChallengeIPPostRatioMin: kvFlt(kv, "CHALLENGE_POST_RATIO_MIN", 0),
 			ChallengeIPNoUAMin:      kvInt(kv, "CHALLENGE_NO_UA_MIN", 0),
+			// UA churn (2026-12-08: read for the first time, log-only by
+			// default: one would_challenge line per client per TTL; 0 = off).
+			ChallengeIPUniqUAMin:  kvInt(kv, "CHALLENGE_UNIQUA_MIN", 0),
+			ChallengeIPUniqUATTL:  kvDur(kv, "CHALLENGE_UNIQUA_TTL", 20*time.Minute),
+			ChallengeIPUniqUACap:  kvInt(kv, "CHALLENGE_UNIQUA_CAP", 64),
+			ChallengeIPUniqUAMode: kvStrClean(kv, "CHALLENGE_UNIQUA_MODE", "log"),
 
 			// VHOST-wide challenge knobs
 			ChallengeSuspiciousVHost:     kvBool(kv, "CHALLENGE_SUSPICIOUS_VHOST", false),
@@ -1074,8 +1080,9 @@ func init() {
 		webdet.ConfigureChallengeV2Unsolicited(kvBool(kv, "CHALLENGE_V2_UNSOLICITED", true))
 		webdet.ConfigureChallengeV2All(kvBool(kv, "CHALLENGE_V2_ALL", true))
 		// CHALLENGE_V2_MANUAL and CHALLENGE_TIER_PIN_STORE_PATH are retired
-		// (2026-12-07: every vhost challenge is v2): say so once per reload.
-		for _, note := range retiredChallengeTierKeys(kv) {
+		// (2026-12-07: every vhost challenge is v2), CHALLENGE_MALFORMED_MIN /
+		// _TTL too (2026-12-08): say so once per reload.
+		for _, note := range append(retiredChallengeTierKeys(kv), retiredMalformedKeys(kv)...) {
 			logging.Logf("[webdetector] %s", note)
 		}
 		// The malpath challenge also revokes the IP's clearance cookie; default on.
@@ -1415,6 +1422,22 @@ func retiredChallengeTierKeys(kv KV) []string {
 	if v, ok := kv["CHALLENGE_TIER_PIN_STORE_PATH"]; ok {
 		notes = append(notes, "CHALLENGE_TIER_PIN_STORE_PATH = "+cleanScalar(v)+
 			" is retired and IGNORED: the challenge tier pins were removed; remove the key from detectors.conf (and the file it names)")
+	}
+	return notes
+}
+
+// retiredMalformedKeys returns one log note per CHALLENGE_MALFORMED_* key
+// present: the malformed-burst rule was retired on 2026-12-08 (it never ran,
+// its keys were never read, and a replay of the fleet's edge logs showed it
+// challenging real shoppers whose sites answer their own POSTs 400, while
+// adding almost nothing on scanners). Either key is ignored.
+func retiredMalformedKeys(kv KV) []string {
+	var notes []string
+	for _, k := range []string{"CHALLENGE_MALFORMED_MIN", "CHALLENGE_MALFORMED_TTL"} {
+		if v, ok := kv[k]; ok {
+			notes = append(notes, k+" = "+cleanScalar(v)+
+				" is retired and IGNORED: the malformed-burst challenge rule was removed (2026-12-08); remove the key from detectors.conf")
+		}
 	}
 	return notes
 }

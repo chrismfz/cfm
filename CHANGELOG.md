@@ -58,8 +58,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   read their own per-address UA map, kept with `ABUSE_SHADOW` (one UA
   per address, capped per window bucket). Expect the `ua` values about
   an hour after the upgrade, once the vhost's normal has learned them.
-  The UA-churn and malformed-burst challenge rules are unchanged and
-  still never run: wiring their keys is a separate decision.
+  This UA map is the segments' own: the UA-churn rule's keys are now read
+  (log-only, Changed below) and the malformed-burst rule is retired
+  (Removed below).
 - **The nftlib engine now writes the edge's list of the server's own
   addresses** (`/var/lib/cfm/lua/cfm_self_ips.lua`). Only the default nft
   engine wrote it, so on an nftlib node it held whatever an older run had
@@ -94,10 +95,33 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `@cfm:smtp_ports`, which nft refused, so none of them was ever installed.
 
 ### Changed
+- **`CHALLENGE_UNIQUA` (UA churn) is read for the first time, log-only.**
+  Its keys were never read, so the rule never ran. Now a client with
+  `CHALLENGE_UNIQUA_MIN` or more distinct User-Agents in the detector
+  window (summed across hosts; an IPv6 /64 is one client) writes one
+  `[challenge] would_challenge rule=CHALLENGE_UNIQUA` line per client per
+  `CHALLENGE_UNIQUA_TTL` in `cfm.challenges.log`, with the UA count, the
+  hosts, a `mobile_only` and an `impossible_ua` reading, the ASN and what
+  the IGNORE / exclude gates would have done. Nothing is challenged,
+  recorded or banned: the new `CHALLENGE_UNIQUA_MODE` defaults to `log`,
+  and `enforce` waits for the read of these lines. The reference bar is 12
+  (a week's replay: ~7 people-like clients a day at 12 against ~23 at 8,
+  ~540 farms and scanners kept); a live file that still says 8 only
+  writes more lines. The TTL is how long a challenge (or the line's
+  dedupe) lasts, not a window. In log mode the check runs at most every
+  30 s, so a line can come up to 30 s after a client crosses the bar.
 - **WAF promotion policy: a CVE under active exploitation may ship at
   `block` (403) or `challenge` directly** when its detector is keyed on the
   exploit's own marker; a leg that matches a shape or a size ships with its
   nft ban held per rule (docs/waf.md playbook, "Exception").
+
+### Removed
+- **The malformed-burst challenge rule (`CHALLENGE_MALFORMED_MIN` /
+  `_TTL`).** It never ran (its keys were never read), and a week's replay
+  of the fleet's edge logs showed it would challenge real shoppers (about
+  68 a day on one node, whose site answers its own admin-ajax POSTs with
+  400) while adding almost nothing on scanners. The keys are ignored, with
+  one "retired and IGNORED" log note per reload while a file carries them.
 
 ## 2026.12.08
 

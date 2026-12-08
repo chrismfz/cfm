@@ -10,6 +10,7 @@ import (
 	"strconv"
         "cfm/internal/logging"
 	core "cfm/internal/detectors/core"
+	"cfm/internal/firewall"
 
 )
 
@@ -545,7 +546,6 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
         e.cfg.ChallengeIPErrRatioMin > 0 || e.cfg.ChallengeIPPostRatioMin > 0 ||
         e.cfg.ChallengeIPNoUAMin > 0
 
-        haveMalformed := e.cfg.ChallengeIPMalformedMin > 0
         haveUniqUA    := e.cfg.ChallengeIPUniqUAMin > 0
 
 
@@ -562,7 +562,7 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
         // so it runs with the vhost challenge switched off too; then (auto
         // on only) would_lift reason=humans.
         e.armTick(now, haveVhostAuto)
-        if !havePaths && !haveThr && !haveMalformed && !haveUniqUA && !haveUniqPathsIP && !haveUniqHostsIP && !haveUniqPathsVhost && !haveSubnet && !haveVhostManual && !haveVhostAuto && !e.cfg.AbuseShadow { return }
+        if !havePaths && !haveThr && !haveUniqUA && !haveUniqPathsIP && !haveUniqHostsIP && !haveUniqPathsVhost && !haveSubnet && !haveVhostManual && !haveVhostAuto && !e.cfg.AbuseShadow { return }
 
 	const (
 		topN       = 50
@@ -1244,134 +1244,126 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
 
 
 
-    // ---- 2b) Malformed request burst (400 + 414 + 431) ----
-    // Header/URI fuzzing and WAF-bypass tooling produce these in volume.
-    if haveMalformed {
-        stMalf := make(map[string]int)
+    // ---- 2b) (retired 2026-12-08) Malformed request burst ----
+    // CHALLENGE_MALFORMED (400 / 414 / 431 in the window) never ran (its keys
+    // were never read) and, replayed on the fleet's edge logs, challenged
+    // real shoppers (an admin-ajax POST answered 400) while adding almost
+    // nothing on scanners: removed. Its keys are logged as retired.
+
+    // ---- 2c) UA churn (many distinct User-Agent strings from one client) ----
+    // Real browsers don't rotate UAs; tooling does, and so can a carrier NAT.
+    // LOG-ONLY by default (CHALLENGE_UNIQUA_MODE = log, operator 2026-12-08):
+    // a would_challenge line per client per TTL, nothing else
+    // (uniqua_shadow.go). enforce is the original challenge path, unchanged.
+    // In log mode the section runs at most once per uniqUALogEvery
+    // (uniqUALogDue): the ticks in between take no lock and scan nothing.
+    if haveUniqUA && (e.uniqUAEnforce() || e.uniqUALogDue(now)) {
+        logOnly := !e.uniqUAEnforce()
+        // The count kept per address: the bar to enforce, the CAP to log
+        // (the read wants the count past the bar).
+        limitN := e.cfg.ChallengeIPUniqUAMin
+        if logOnly && e.cfg.ChallengeIPUniqUACap > limitN {
+            limitN = e.cfg.ChallengeIPUniqUACap
+        }
+        type uaAgg struct {
+            uniq  map[uint64]struct{}
+            hosts map[string]int // log mode only: requests per host
+        }
+        // A cheap first pass: each address's DISTINCT UAs over buckets and
+        // hosts, counted exactly up to the bar (uaDistinctUpTo: the first
+        // hash inline, a short slice past it, no map per address), then
+        // summed per client (firewall.CountKey, outside the lock: it can
+        // read nft). Counting set sizes per bucket instead read a one-UA
+        // visitor seen in 8+ buckets as over the bar. The per-client sum
+        // is an upper bound of the client's distinct UAs (an address's
+        // count stops at the bar only once it alone reaches it), so a
+        // client under the bar is never aggregated; the result is the same.
+        bar := e.cfg.ChallengeIPUniqUAMin
+        firstPass := make(map[string]uaDistinctUpTo)
         func() {
             e.mu.RLock()
             defer e.mu.RUnlock()
             for _, hs := range e.hosts {
                 if hs == nil { continue }
                 for i := range hs.buckets {
-                    b := &hs.buckets[i]
-                    for ip, n := range b.ipsMalformed {
-                        stMalf[ip] += n
+                    for ip, set := range hs.buckets[i].ipsUniqUA {
+                        d := firstPass[ip]
+                        if d.n >= bar { continue }
+                        n0, l0 := d.n, len(d.more)
+                        for _, h := range set {
+                            d.add(h, bar)
+                        }
+                        // Written back only when it changed (the first time,
+                        // or a new UA): a one-UA address's later buckets
+                        // are a read each.
+                        if d.n != n0 || len(d.more) != l0 {
+                            firstPass[ip] = d
+                        }
                     }
                 }
             }
         }()
-
-        // An IPv6 client counts as its /64 (firewall.CountKey); every member
-        // is judged on the client's count, through its own gates.
-        pmf := make(map[string]*int, len(stMalf))
-        for ip, n := range stMalf {
-            n := n
-            pmf[ip] = &n
+        // Per client: an IPv4 address keys itself (no CountKey call, which
+        // allocates; most addresses are IPv4), an IPv6 one its CountKey,
+        // which unmaps ::ffff:a.b.c.d onto the same a.b.c.d entry, so a
+        // client seen in both forms is one sum here, as in the aggregation.
+        // An address that crosses the bar between this pass and the next
+        // (the lock is released between them) is judged on the next tick,
+        // never lost.
+        wanted := make(map[string]struct{})
+        clientSum := make(map[string]int, len(firstPass))
+        keyOf := make(map[string]string) // IPv6 addresses only
+        for ip, d := range firstPass {
+            k := ip
+            if strings.IndexByte(ip, ':') >= 0 {
+                k = firewall.CountKey(ip)
+                keyOf[ip] = k
+            }
+            clientSum[k] += d.n
         }
-        pmf, groups := groupIPAggs(pmf, func(dst, src *int) { *dst += *src },
-            func(n *int) int { return *n }, func() *int { return new(int) })
-        if lastCtx == nil { // the sections above may not have run
-            lastCtx = e.chalLastSnapshot()
+        for ip := range firstPass {
+            k, ok := keyOf[ip]
+            if !ok {
+                k = ip
+            }
+            if clientSum[k] >= e.cfg.ChallengeIPUniqUAMin {
+                wanted[ip] = struct{}{}
+            }
         }
-        pmf, clientOf := expandClients(pmf, groups, lastCtx)
-        tk = newClientTick() // this section's own budget and notifier
+        agg := make(map[string]*uaAgg, len(wanted))
 
-        for ipStr, cntp := range pmf {
-            cnt := *cntp
-            if cnt < e.cfg.ChallengeIPMalformedMin { continue }
-            ip := net.ParseIP(ipStr)
-            if ip == nil { continue }
-            if isLocalInterfaceIP(ip) || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() { continue }
-
-            if !tk.can(clientOf[ipStr]) {
-                continue // past this section's budget: its gate stays unwritten
-            }
-            skip := func() bool {
-                e.emitMu.Lock()
-                defer e.emitMu.Unlock()
-                last, ok := e.ipLastChalEmit[ipStr]
-                if ok && now.Sub(last) < cooldown { return true }
-                e.ipLastChalEmit[ipStr] = now
-                return false
-            }()
-            if skip { continue }
-
-            ctx := lastCtx[ipStr]
-            if e.hostBypassed(ctx.Host) { continue }
-
-            ttl := e.cfg.ChallengeIPMalformedTTL
-            if ttl <= 0 { ttl = 30 * time.Minute }
-
-            limit := fmt.Sprintf("malformed(%d/%d)", cnt, e.cfg.ChallengeIPMalformedMin)
-            extra := map[string]string{
-                "detector":         "webdetector",
-                "ip":               ipStr,
-                "action":           "challenge",
-                "rule":             "CHALLENGE_MALFORMED",
-                "limit":            limit,
-                "ttl":              ttl.String(),
-                "challenge_log":    boolFlag(e.cfg.ChallengeLog),
-                "challenge_notify": boolFlag(e.cfg.ChallengeNotify),
-                "challenge_log_suppressed": boolFlag(e.cfg.ChallengeLogSuppressed),
-                "challenge_log_expired":    boolFlag(e.cfg.ChallengeLogExpired),
-            }
-            if ctx.Host != "" { extra["host"] = ctx.Host }
-            if ctx.URI != ""  { extra["uri"]  = ctx.URI }
-            if ctx.Status != 0 { extra["status"] = fmt.Sprintf("%d", ctx.Status) }
-
-            tk.take(clientOf[ipStr]) // past its gate: counts against the section's budget
-            alet := core.Alert{
-                When:    now,
-                Kind:    core.AlertKind("WEB/CHALLENGE"),
-                Key:     ipStr,
-                Count:   cnt,
-                Extra:   extra,
-            }
-            e.RecordIPChallenge(ipStr, ctx.Host, "CHALLENGE_MALFORMED", ctx.URI, ctx.Method, ctx.Status, ttl)
-            // Skip IPs in IGNORE_IPS/IGNORE_NETS or matching a chalExclude rule.
-            if e.isBypassed(ipStr) || e.isExcluded(ipStr, ctx.Host, ctx.UA, "CHALLENGE_MALFORMED") {
-                if e.cfg.ChallengeLogSuppressed {
-                    logging.Logf("[challenge_suppressed] ip=%s host=%s rule=CHALLENGE_MALFORMED reason=bypass_or_exclude", ipStr, ctx.Host)
-                }
-                continue
-            }
-            alet.Samples = e.ipSamples(ipStr, maxSamples)
-            tk.notify(&alet, clientOf[ipStr])
-            select { case out <- alet: default: }
-        }
-    }
-
-
-    // ---- 2c) UA churn (many distinct User-Agent strings from one IP) ----
-    // Real browsers don't rotate UAs. Tooling does, to evade AGENT_LIST filters.
-    if haveUniqUA {
-        type uaAgg struct{ uniq map[uint64]struct{} }
-        agg := make(map[string]*uaAgg)
-
+        if len(wanted) > 0 {
         func() {
             e.mu.RLock()
             defer e.mu.RUnlock()
-            for _, hs := range e.hosts {
+            for host, hs := range e.hosts {
                 if hs == nil { continue }
                 for i := range hs.buckets {
                     b := &hs.buckets[i]
                     for ip, set := range b.ipsUniqUA {
+                        if _, ok := wanted[ip]; !ok { continue }
                         a := agg[ip]
                         if a == nil {
                             a = &uaAgg{uniq: make(map[uint64]struct{}, 8)}
                             agg[ip] = a
                         }
-                        if len(a.uniq) < e.cfg.ChallengeIPUniqUAMin {
-                            for h := range set {
+                        if logOnly {
+                            if a.hosts == nil {
+                                a.hosts = make(map[string]int, 2)
+                            }
+                            a.hosts[host] += b.ips[ip]
+                        }
+                        if len(a.uniq) < limitN {
+                            for _, h := range set {
                                 a.uniq[h] = struct{}{}
-                                if len(a.uniq) >= e.cfg.ChallengeIPUniqUAMin { break }
+                                if len(a.uniq) >= limitN { break }
                             }
                         }
                     }
                 }
             }
         }()
+        }
 
         // An IPv6 client counts as its /64 (firewall.CountKey); every member
         // is judged on the client's UAs, through its own gates.
@@ -1379,18 +1371,36 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
             for h := range src.uniq {
                 dst.uniq[h] = struct{}{}
             }
+            for h, n := range src.hosts {
+                if dst.hosts == nil {
+                    dst.hosts = make(map[string]int, len(src.hosts))
+                }
+                dst.hosts[h] += n
+            }
         }, func(a *uaAgg) int { return len(a.uniq) }, func() *uaAgg { return &uaAgg{uniq: make(map[uint64]struct{}, 8)} })
         if lastCtx == nil { // the sections above may not have run
             lastCtx = e.chalLastSnapshot()
         }
         agg, clientOf := expandClients(agg, groups, lastCtx)
         tk = newClientTick() // this section's own budget and notifier
+        // Log mode: the due lines are queued and written after the loop,
+        // their UAs resolved through one index of their own hosts.
+        var pending []uniqUAPending
 
         for ipStr, a := range agg {
             if len(a.uniq) < e.cfg.ChallengeIPUniqUAMin { continue }
             ip := net.ParseIP(ipStr)
             if ip == nil { continue }
             if isLocalInterfaceIP(ip) || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() { continue }
+
+            if logOnly {
+                // No RecordIPChallenge, no store entry, no history row, no
+                // edge push, no alert, no ban, and no shared emit cooldown.
+                if e.uniqUAWouldQueue(ipStr, clientOf[ipStr], now) {
+                    pending = append(pending, uniqUAPending{ip: ipStr, client: clientOf[ipStr], uniq: a.uniq, hosts: a.hosts, ctx: lastCtx[ipStr]})
+                }
+                continue
+            }
 
             if !tk.can(clientOf[ipStr]) {
                 continue // past this section's budget: its gate stays unwritten
@@ -1447,6 +1457,7 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
             tk.notify(&alet, clientOf[ipStr])
             select { case out <- alet: default: }
         }
+        e.uniqUAWouldFlush(pending)
     }
 
 

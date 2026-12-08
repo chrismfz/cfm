@@ -747,6 +747,104 @@ is set (a small burst), while the real target sustains 30+ solves over minutes.
 Greppable as `Challenge/CookieDiscard` in `cfm.detector.log`; notification
 follows the `[detector "*"]` catch-all.
 
+### `CHALLENGE_UNIQUA` — UA churn, log-only (`[webdetector]`)
+
+A client (`firewall.CountKey`: an IPv6 /64 is one) with
+`CHALLENGE_UNIQUA_MIN` or more distinct User-Agent strings over the detector
+`WINDOW` (120 s on the fleet), summed across hosts. **Log-only** since it was
+first wired (2026-12-08; until then `webdetector_register.go` read none of its
+keys, so it never ran): `CHALLENGE_UNIQUA_MODE = log` (the default) writes one
+line per client per `CHALLENGE_UNIQUA_TTL` in `cfm.challenges.log` and does
+nothing else (no challenge, store entry, history row, edge push, alert or ban):
+
+```
+[challenge] would_challenge rule=CHALLENGE_UNIQUA ip=<ip> client=<key> host=<busiest host|-> chal_host=<last-context host|-> uniq=<n>[+] bar=<MIN> hosts=<n> resolved=<n> mobile_only=<0|1|-> impossible_ua=<n> asn=<AS<n>|-> ignored=<0|1> excluded=<0|1> host_bypass=<0|1> ttl=<TTL>
+```
+
+- `host`: the host the client sent the most requests to in the window (a
+  tie goes to the lower name); `-` only when that Host could forge fields
+  on the line.
+- `chal_host`: the host of the client's last challenge context (written
+  only by the 4xx / 5xx / POST / no-UA paths, so `-` for a client that only
+  sent 200 GETs), the host the enforce path's gates read. `excluded` and
+  `host_bypass` read `chal_host` when it is set, else `host`, as enforce
+  would: a client cannot move them by sending more requests to another
+  host.
+- `uniq`: distinct UAs (`+` at the CAP); `hosts`: the hosts it sent them to;
+  `resolved`: of those UAs, the ones the window still holds as strings, which
+  `mobile_only` (every UA a mobile browser: a carrier NAT's shape) and
+  `impossible_ua` (an OS / browser pair that cannot exist: iOS with a desktop
+  `chrome/`, `firefox/`, `edg/` or Blink's WebKit token, Android with desktop
+  `edg/`, two platforms in one UA, Windows with a Safari-only `Version/6+`)
+  read. `asn`: the memoised geo, never a decision. `ignored` / `excluded` /
+  `host_bypass`: what the enforce path's gates would have done. `excluded`
+  runs the same exclude matcher as enforce, fed only the enricher's cached
+  or mmdb data (no fresh reverse DNS on the tick), and its UA input is the
+  last challenge context's UA, as on the enforce path: often empty for a
+  pure 200-GET churner, so a UA-keyed exclude rule may read 0 there.
+- **Why log-only, at 12** (operator, 2026-12-08, from a replay of the 8
+  nodes' edge logs 12-01 → 12-07): at a bar of 8 the rule would catch about
+  2 030 clients a day: farms ~990 (AS200373 on rokas.com, one random, often
+  impossible UA per request), scanners ~630, exempt ~340 (mostly Meta,
+  AS32934: the exclude file matches only the last request's UA, and Meta
+  also sends plain Chrome UAs) and people-like ~23 (Cosmote mobile carrier
+  NAT during a campaign, OTE office NATs). At 12: ~7 people-like, ~540 farms
+  and scanners kept. The read of these lines decides the guards (a crawler
+  ASN exemption, a carrier-NAT guard) before `enforce` is ever set.
+- Keys: `MIN` (0 = off), `TTL` (how long a challenge lasts in enforce, and
+  the would_challenge dedupe in log; the window itself is `WINDOW`), `CAP`
+  (distinct UAs kept per address per window bucket; at most 4 096 addresses
+  a bucket), `MODE`.
+- **Cost.** With `MIN` > 0 (the live files carry 8) the ingest keeps each
+  address's distinct UA hashes per window bucket: up to `CAP` hashes of 8
+  bytes an address (one for almost every address), at most 4 096 addresses
+  a bucket, about 10–15 ns a record. Each tick first counts each
+  address's DISTINCT UAs over the window's buckets, exactly up to the bar
+  (no map per address), sums them per client (an upper bound of the
+  client's distinct UAs, so no client the full aggregation would flag is
+  skipped) and aggregates only the clients that reach the bar. A run still
+  scans every bucket entry: 20 000 one-UA addresses over 50 hosts, each
+  seen in 1 / 12 / 60 of the window's 2-second buckets, cost about 12 /
+  54 / 190 ms and 5.2 MB a run. **In log mode the section runs at most
+  once per 30 s** (`uniqUALogEvery`; the ticks in between take no lock and
+  scan nothing), so on 2-second ticks that is about 0.8 / 3.6 / 13 ms and
+  0.4 MB a tick, amortised. Enforce runs every tick (8 / 42 / 160 ms).
+  These figures assume `EVERY` 2 s and 60 buckets (the registry template's
+  default); with the reference `EVERY = "5s"` the window has 24 buckets,
+  each scan is shorter and a log run falls once per 6 ticks. A log run
+  holds the engine's read lock for its whole first pass (up to ~190 ms on
+  the 60-bucket shape above), so ingest waits that long once per 30 s,
+  comparable to the per-IP sections that scan their maps every tick.
+- **Before anyone sets `CHALLENGE_UNIQUA_MODE = enforce`: its cost.** Enforce
+  runs the full first pass every tick (about 200 ms every 2 s on the
+  60-bucket shape: some 10 % of a core and an ingest stall each tick). Run
+  enforce on a cadence, keep the per-address distinct counts in the ingest,
+  or take the read lock per host instead of for the whole pass first (open
+  item in `docs/abuse-defense-progress.md`).
+- **A reload repeats the lines.** The once-per-client-per-TTL dedupe lives
+  in the Engine, so a config reload logs every client still over the bar
+  once more. Count clients by `(client, TTL)` in the read.
+  Before the distinct count (2026-12-08) a run cost 4 / 150 / 570 ms and
+  up to 19 MB, every tick. The UA strings for the lines come from one hash
+  index of the due clients' hosts, built only when a line is due.
+- **Log-only limit of the 30 s cadence.** The window is 2 minutes, so a
+  client over the bar for 30 s or more is always seen. A client whose
+  churn sits inside one gap between two runs (at most 30 s), and that
+  leaves the window before the next run, can be missed. Enforce has no
+  such gap. The fleet's live files carry `CHALLENGE_UNIQUA_MIN = 8`
+  (the old reference value); in log mode that only writes more lines. The
+  reference is 12.
+- Its per-address UA map is its own: the would_target / `shift=` UA kind
+  reads a separate map (`docs/vhost-auto-arm.md` §10.3), unchanged by it.
+
+**`CHALLENGE_MALFORMED` is retired** (2026-12-08). It challenged a client
+with 15+ responses of 400 / 414 / 431 in the window. It never ran (its keys
+were never read), and the same replay showed it would challenge ~68 real
+shoppers a day on one node (a site whose admin-ajax POST answers 400) while
+adding almost nothing on scanners (88 % already handled). That replay is the
+fleet evidence CLAUDE.md §9 asks for. `CHALLENGE_MALFORMED_MIN` / `_TTL` are
+ignored, with one log note per reload while a file carries them.
+
 ### User-Agent plausibility (`internal/uaplausible`)
 
 Reports whether a UA contradicts *itself*: a combination no shipping browser
