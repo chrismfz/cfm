@@ -1,6 +1,7 @@
 package webdetector
 
 import (
+	"cfm/internal/proxyipfilter"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -85,7 +86,7 @@ func TestUniqUA_LogOnly(t *testing.T) {
 		// host=: the busiest host (8 of the 15 requests), though no 4xx /
 		// POST / no-UA path wrote the client's last context.
 		for _, want := range []string{"[challenge] would_challenge rule=CHALLENGE_UNIQUA ip=203.0.113.5 client=203.0.113.5 host=shop.example.gr ",
-			" uniq=15 bar=12 hosts=2 resolved=15 mobile_only=0 impossible_ua=5 asn=- ignored=0 excluded=0 host_bypass=0 ttl=20m0s"} {
+			" uniq=15 bar=12 hosts=2 resolved=15 mobile_only=0 impossible_ua=5 asn=- ignored=0 allowed=0 excluded=0 host_bypass=0 ttl=20m0s"} {
 			if !strings.Contains(l, want) {
 				t.Fatalf("mode %q: line %q lacks %q", mode, l, want)
 			}
@@ -489,6 +490,34 @@ func TestUniqUA_GatesOnTheEnforceHost(t *testing.T) {
 	drainUniqUA(e, time.Now())
 	if len(*lines) != 1 || !strings.Contains((*lines)[0], " host=busy.example.gr chal_host=bypassed.example.gr ") ||
 		!strings.Contains((*lines)[0], " host_bypass=1 ") {
+		t.Fatalf("lines %v", *lines)
+	}
+}
+
+// An address on an nft allow source (the fleet allow feed here) reads
+// allowed=1: the enforce path's challengeSkip would skip it.
+func TestUniqUA_LogReadsTheAllowList(t *testing.T) {
+	proxyipfilter.ResetForTest()
+	t.Cleanup(proxyipfilter.ResetForTest)
+	proxyipfilter.SetFeed("MYALLOW", true, []string{"203.0.113.71"}, nil)
+	e, lines := uniqUAEngine(t, "log")
+	t0 := float64(time.Now().Add(-30 * time.Second).Unix())
+	for _, ip := range []string{"203.0.113.71", "203.0.113.72"} {
+		for u := 0; u < 13; u++ {
+			e.ingest(LogRec{TS: t0 + float64(u)*0.1, IP: ip, Host: "busy.example.gr", Method: "get", URI: "/p", Status: 200, UA: farmUA(u)}, "raw")
+		}
+	}
+	drainUniqUA(e, time.Now())
+	var allowed, other string
+	for _, l := range *lines {
+		switch {
+		case strings.Contains(l, " ip=203.0.113.71 "):
+			allowed = l
+		case strings.Contains(l, " ip=203.0.113.72 "):
+			other = l
+		}
+	}
+	if !strings.Contains(allowed, " allowed=1 ") || !strings.Contains(other, " allowed=0 ") {
 		t.Fatalf("lines %v", *lines)
 	}
 }

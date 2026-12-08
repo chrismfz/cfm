@@ -25,7 +25,7 @@ import (
 //	[challenge] would_challenge rule=CHALLENGE_UNIQUA ip=<ip> client=<key>
 //	  host=<busiest host|-> chal_host=<last-context host|-> uniq=<n>[+] bar=<MIN> hosts=<n> resolved=<n>
 //	  mobile_only=<0|1|-> impossible_ua=<n> asn=<AS<n>|-> ignored=<0|1>
-//	  excluded=<0|1> host_bypass=<0|1> ttl=<TTL>
+//	  allowed=<0|1> excluded=<0|1> host_bypass=<0|1> ttl=<TTL>
 //
 // host: the host the client sent the most requests to in the window ("-"
 // only for a Host that could forge fields); chal_host: the host of the
@@ -36,9 +36,11 @@ import (
 // string the window still holds (mobile_only and impossible_ua read those):
 // mobile_only=1 when every one is a mobile browser (a carrier NAT's shape),
 // impossible_ua how many cannot exist (uaImpossibleLower). asn is a read of
-// the memoised geo (never a decision). ignored / excluded / host_bypass say
-// what the enforce path's gates would have done (IGNORE_IPS, the exclude
-// rules, CHALLENGE_HOST_BYPASS): the read sizes the guards from them.
+// the memoised geo (never a decision). ignored / allowed / excluded /
+// host_bypass say what the enforce path's gates would have done (IGNORE_IPS,
+// an nft allow source unless the client reached a vhost in lockdown,
+// challengeSkip; the exclude rules; CHALLENGE_HOST_BYPASS): the read sizes
+// the guards from them.
 const (
 	uniqUAWouldMax = 20000 // clients remembered for the per-TTL dedupe
 	// uniqUALogEvery: in log mode the section runs at most this often
@@ -161,6 +163,9 @@ func (e *Engine) uniqUAWouldChallenge(ip, client string, uniq map[uint64]struct{
 		lookup = e.enr.LookupCachedOrGeo
 	}
 	asn, excl := "-", e.isExcludedWith(ip, gateHost, ctx.UA, "CHALLENGE_UNIQUA", lookup)
+	// The allow-list gate challengeSkip applies on the enforce path (the
+	// caller holds no e.mu: clientOnLockedVhost takes it).
+	allowed := nftAllowSource(ip) != "" && !e.clientOnLockedVhost(ip, gateHost)
 	if e.enr != nil {
 		if r := e.enr.LookupCachedOrGeo(ip); r.ASN != 0 { // mmdb only, no DNS
 			asn = "AS" + strconv.FormatUint(uint64(r.ASN), 10)
@@ -176,7 +181,7 @@ func (e *Engine) uniqUAWouldChallenge(ip, client string, uniq map[uint64]struct{
 		" host=" + field(host) + " chal_host=" + field(ctx.Host) + " uniq=" + n + " bar=" + strconv.Itoa(e.cfg.ChallengeIPUniqUAMin) +
 		" hosts=" + strconv.Itoa(len(hosts)) + " resolved=" + strconv.Itoa(len(uas)) +
 		" mobile_only=" + mobile + " impossible_ua=" + strconv.Itoa(impossible) + " asn=" + asn +
-		" ignored=" + b2s(e.isBypassed(ip)) + " excluded=" + b2s(excl) +
+		" ignored=" + b2s(e.isBypassed(ip)) + " allowed=" + b2s(allowed) + " excluded=" + b2s(excl) +
 		" host_bypass=" + b2s(e.hostBypassed(gateHost)) + " ttl=" + ttl.String())
 }
 

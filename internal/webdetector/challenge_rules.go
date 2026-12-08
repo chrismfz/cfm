@@ -538,6 +538,20 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
 	if out == nil {
 		return
 	}
+	defer e.beginLockedClientsPass()()
+
+	// A client's 5xx drawn while a vhost's origin failed for its other
+	// clients do not count against it (challenge_origin5xx.go). Judged once
+	// per pass, only when a 5xx trigger is on; every section's sample status
+	// reads it.
+	var o5j *origin5xxJudgement
+	if e.cfg.ChallengeIP5xxRPSMin > 0 || e.cfg.ChallengeIPErrRatioMin > 0 {
+		prev := e.origin5xxPrev()
+		e.mu.RLock()
+		o5j = e.judgeOrigin5xx(prev)
+		e.mu.RUnlock()
+		e.noteOrigin5xxFailing(o5j.uncounted, o5j.recent)
+	}
 
         // NOTE: We may emit challenges from CHALLENGE_PATHS and/or from threshold rules.
         havePaths := e.cfg.ChallengePathsEnabled && len(e.chalRules) > 0
@@ -755,9 +769,8 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                 if ctx.Host != "" { extra["host"] = ctx.Host }
                 if ctx.URI != ""  { extra["uri"]  = ctx.URI }
                 if ctx.Method != "" { extra["method"] = ctx.Method }
-                if ctx.Status != 0  { extra["status"] = fmt.Sprintf("%d", ctx.Status) }
+                sampleStatus := o5j.sampleStatus(ipStr, ctx.Host, ctx.Status, extra)
 
-                tk.take(clientOf[ipStr]) // past its gate: counts against the section's budget
                 alet := core.Alert{
                     When:    now,
                     Kind:    core.AlertKind("WEB/CHALLENGE"),
@@ -766,14 +779,18 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                     Extra:   extra,
                 }
 
-                // Skip IPs in IGNORE_IPS/IGNORE_NETS or matching a chalExclude rule.
-            if e.isBypassed(ipStr) || e.isExcluded(ipStr, ctx.Host, ctx.UA, rule) {
+                // Skip IPs in IGNORE_IPS/IGNORE_NETS, on an nft allow source or
+            // matching a chalExclude rule (challengeSkip).
+            if why := e.challengeSkip(ipStr, ctx.Host, ctx.UA, rule); why != "" {
                     if e.cfg.ChallengeLogSuppressed {
-                        logging.Logf("[challenge_suppressed] ip=%s host=%s rule=%s reason=bypass_or_exclude", ipStr, ctx.Host, rule)
+                        logging.Logf("[challenge_suppressed] ip=%s host=%s rule=%s reason=%s", ipStr, ctx.Host, rule, why)
                     }
                     continue
                 }
-                e.RecordIPChallenge(ipStr, ctx.Host, rule, ctx.URI, ctx.Method, ctx.Status, ttl)
+                // Past the skip gate: only a client that will be challenged counts
+                // against the section's budget.
+                tk.take(clientOf[ipStr])
+                e.RecordIPChallenge(ipStr, ctx.Host, rule, ctx.URI, ctx.Method, sampleStatus, ttl)
                 alet.Samples = e.ipSamples(ipStr, 8)
                 tk.notify(&alet, clientOf[ipStr])
                 select { case out <- alet: default: }
@@ -990,9 +1007,9 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
 
                                         // NEW: sample method/status if known
                                         if ctx := lastCtx[c.ip]; ctx.Method != "" { extra["method"] = ctx.Method }
-                                        if ctx := lastCtx[c.ip]; ctx.Status != 0 { extra["status"] = fmt.Sprintf("%d", ctx.Status) }
+                                        sampleStatus := 0
+                                        if ctx := lastCtx[c.ip]; ctx.Status != 0 { sampleStatus = o5j.sampleStatus(c.ip, ctx.Host, ctx.Status, extra) }
 
-                                        tk.take(clientOf[c.ip]) // past its gate: counts against the section's budget
                                         a := core.Alert{
                                                 When:    now,
                                                 Kind:    core.AlertKind("WEB/CHALLENGE"),
@@ -1001,16 +1018,20 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                                                 Extra:   extra,
                                         }
 
-            // record to challenge API store (best-effort)
-e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Status, ttl)
-
-                                        // Skip IPs in IGNORE_IPS/IGNORE_NETS or matching a chalExclude rule.
-                                        if e.isBypassed(c.ip) || e.isExcluded(c.ip, c.host, ctx.UA, "CHALLENGE_PATHS") {
+                                        // Skip IPs in IGNORE_IPS/IGNORE_NETS, on an nft allow source or
+                                        // matching a chalExclude rule (challengeSkip).
+                                        if why := e.challengeSkip(c.ip, c.host, ctx.UA, "CHALLENGE_PATHS"); why != "" {
                                             if e.cfg.ChallengeLogSuppressed {
-                                                logging.Logf("[challenge_suppressed] ip=%s host=%s rule=CHALLENGE_PATHS reason=bypass_or_exclude", c.ip, c.host)
+                                                logging.Logf("[challenge_suppressed] ip=%s host=%s rule=CHALLENGE_PATHS reason=%s", c.ip, c.host, why)
                                             }
                                             continue
                                         }
+                                        // Past the skip gate: only a client that will be challenged counts
+                                        // against the section's budget.
+                                        tk.take(clientOf[c.ip])
+                                        // Recorded only past the gate: an IGNORE'd, allow-listed or excluded
+                                        // client is not challenged, so it gets no challenge_issued row either.
+                                        e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, sampleStatus, ttl)
 
                                         a.Samples = e.ipSamples(c.ip, maxSamples)
                                         tk.notify(&a, clientOf[c.ip])
@@ -1036,14 +1057,11 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
             exempt int // isWooAdminAPIPath requests: out of total
         }
         st := make(map[string]*agg2)
-
-
-
         func() {
         e.mu.RLock()
 
             defer e.mu.RUnlock()
-            for _, hs := range e.hosts {
+            for host, hs := range e.hosts {
                 if hs == nil { continue }
                 for i := range hs.buckets {
                     b := &hs.buckets[i]
@@ -1061,6 +1079,9 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
                     }
                     if b.ips5xx != nil {
                         for ip, n := range b.ips5xx {
+                            if o5j.skips(host, b, ip) {
+                                continue
+                            }
                             a := st[ip]
                             if a == nil { a = &agg2{}; st[ip] = a }
                             a.c5xx += n
@@ -1216,9 +1237,11 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
             if ctx.Host != "" { extra["host"] = ctx.Host }
             if ctx.URI != ""  { extra["uri"]  = ctx.URI }
             if ctx.Method != "" { extra["method"] = ctx.Method }
-            if ctx.Status != 0  { extra["status"] = fmt.Sprintf("%d", ctx.Status) }
+            // The sample is the client's last error or POST. A 5xx the origin
+            // failing left out of its counts did not trigger this: shown as
+            // such, never as the status the rule fired on.
+            sampleStatus := o5j.sampleStatus(ipStr, ctx.Host, ctx.Status, extra)
 
-            tk.take(clientOf[ipStr]) // past its gate: counts against the section's budget
             alet := core.Alert{
                 When:    now,
                 Kind:    core.AlertKind("WEB/CHALLENGE"),
@@ -1226,14 +1249,20 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
                 Count:   a.total,
                 Extra:   extra,
             }
-            e.RecordIPChallenge(ipStr, ctx.Host, rule, ctx.URI, ctx.Method, ctx.Status, ttl)
-            // Skip IPs in IGNORE_IPS/IGNORE_NETS or matching a chalExclude rule.
-                if e.isBypassed(ipStr) || e.isExcluded(ipStr, ctx.Host, ctx.UA, rule) {
+            // Skip IPs in IGNORE_IPS/IGNORE_NETS, on an nft allow source or
+                // matching a chalExclude rule (challengeSkip).
+                if why := e.challengeSkip(ipStr, ctx.Host, ctx.UA, rule); why != "" {
                 if e.cfg.ChallengeLogSuppressed {
-                    logging.Logf("[challenge_suppressed] ip=%s host=%s rule=%s reason=bypass_or_exclude", ipStr, ctx.Host, rule)
+                    logging.Logf("[challenge_suppressed] ip=%s host=%s rule=%s reason=%s", ipStr, ctx.Host, rule, why)
                 }
                 continue
             }
+            // Past the skip gate: only a client that will be challenged counts
+            // against the section's budget.
+            tk.take(clientOf[ipStr])
+            // Recorded only past the gate: an IGNORE'd, allow-listed or excluded
+            // client is not challenged, so it gets no challenge_issued row either.
+            e.RecordIPChallenge(ipStr, ctx.Host, rule, ctx.URI, ctx.Method, sampleStatus, ttl)
             alet.Samples = e.ipSamples(ipStr, maxSamples)
             tk.notify(&alet, clientOf[ipStr])
             select { case out <- alet: default: }
@@ -1436,8 +1465,8 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
             }
             if ctx.Host != "" { extra["host"] = ctx.Host }
             if ctx.URI != ""  { extra["uri"]  = ctx.URI }
+            sampleStatus := o5j.sampleStatus(ipStr, ctx.Host, ctx.Status, extra)
 
-            tk.take(clientOf[ipStr]) // past its gate: counts against the section's budget
             alet := core.Alert{
                 When:    now,
                 Kind:    core.AlertKind("WEB/CHALLENGE"),
@@ -1445,14 +1474,20 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
                 Count:   len(a.uniq),
                 Extra:   extra,
             }
-            e.RecordIPChallenge(ipStr, ctx.Host, "CHALLENGE_UNIQUA", ctx.URI, ctx.Method, ctx.Status, ttl)
-            // Skip IPs in IGNORE_IPS/IGNORE_NETS or matching a chalExclude rule.
-            if e.isBypassed(ipStr) || e.isExcluded(ipStr, ctx.Host, ctx.UA, "CHALLENGE_UNIQUA") {
+            // Skip IPs in IGNORE_IPS/IGNORE_NETS, on an nft allow source or
+            // matching a chalExclude rule (challengeSkip).
+            if why := e.challengeSkip(ipStr, ctx.Host, ctx.UA, "CHALLENGE_UNIQUA"); why != "" {
                 if e.cfg.ChallengeLogSuppressed {
-                    logging.Logf("[challenge_suppressed] ip=%s host=%s rule=CHALLENGE_UNIQUA reason=bypass_or_exclude", ipStr, ctx.Host)
+                    logging.Logf("[challenge_suppressed] ip=%s host=%s rule=CHALLENGE_UNIQUA reason=%s", ipStr, ctx.Host, why)
                 }
                 continue
             }
+            // Past the skip gate: only a client that will be challenged counts
+            // against the section's budget.
+            tk.take(clientOf[ipStr])
+            // Recorded only past the gate: an IGNORE'd, allow-listed or excluded
+            // client is not challenged, so it gets no challenge_issued row either.
+            e.RecordIPChallenge(ipStr, ctx.Host, "CHALLENGE_UNIQUA", ctx.URI, ctx.Method, sampleStatus, ttl)
             alet.Samples = e.ipSamples(ipStr, maxSamples)
             tk.notify(&alet, clientOf[ipStr])
             select { case out <- alet: default: }
@@ -2397,6 +2432,8 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
                // (notify/history). The retired per-IP challenge-DNAT redirect
                // was once keyed off these alerts; nothing redirects on them now.
                // Skip IPs in IGNORE_IPS/IGNORE_NETS or matching a chalExclude rule.
+               // (Not challengeSkip: this is a vhost challenge's fan-out, whose
+               // client exemptions a lockdown withdraws; vhost_lockdown.go.)
                if e.isBypassed(ipStr) || e.isExcluded(ipStr, host, "", rule) {
                    if e.cfg.ChallengeLogSuppressed {
                        logging.Logf("[challenge_suppressed] ip=%s host=%s rule=%s reason=bypass_or_exclude", ipStr, host, rule)
@@ -2463,6 +2500,7 @@ func (e *Engine) emitSubnetChallenges(now time.Time, out chan<- core.Alert) {
 	if out == nil || !e.cfg.ChallengeSubnetEnabled {
 		return
 	}
+	defer e.beginLockedClientsPass()()
 
 	type pairAgg struct {
 		sub  string
@@ -2603,9 +2641,9 @@ func (e *Engine) emitSubnetChallenges(now time.Time, out chan<- core.Alert) {
 		rule := "CHALLENGE_SUBNET"
 
 		for ip := range sa.ips {
-			if e.isBypassed(ip) || e.isExcluded(ip, a.host, "", rule) {
+			if why := e.challengeSkip(ip, a.host, "", rule); why != "" {
 				if e.cfg.ChallengeLogSuppressed {
-					logging.Logf("[challenge_suppressed] ip=%s host=%s rule=%s reason=bypass_or_exclude", ip, a.host, rule)
+					logging.Logf("[challenge_suppressed] ip=%s host=%s rule=%s reason=%s", ip, a.host, rule, why)
 				}
 				continue
 			}

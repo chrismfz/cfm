@@ -758,7 +758,7 @@ line per client per `CHALLENGE_UNIQUA_TTL` in `cfm.challenges.log` and does
 nothing else (no challenge, store entry, history row, edge push, alert or ban):
 
 ```
-[challenge] would_challenge rule=CHALLENGE_UNIQUA ip=<ip> client=<key> host=<busiest host|-> chal_host=<last-context host|-> uniq=<n>[+] bar=<MIN> hosts=<n> resolved=<n> mobile_only=<0|1|-> impossible_ua=<n> asn=<AS<n>|-> ignored=<0|1> excluded=<0|1> host_bypass=<0|1> ttl=<TTL>
+[challenge] would_challenge rule=CHALLENGE_UNIQUA ip=<ip> client=<key> host=<busiest host|-> chal_host=<last-context host|-> uniq=<n>[+] bar=<MIN> hosts=<n> resolved=<n> mobile_only=<0|1|-> impossible_ua=<n> asn=<AS<n>|-> ignored=<0|1> allowed=<0|1> excluded=<0|1> host_bypass=<0|1> ttl=<TTL>
 ```
 
 - `host`: the host the client sent the most requests to in the window (a
@@ -776,8 +776,10 @@ nothing else (no challenge, store entry, history row, edge push, alert or ban):
   `impossible_ua` (an OS / browser pair that cannot exist: iOS with a desktop
   `chrome/`, `firefox/`, `edg/` or Blink's WebKit token, Android with desktop
   `edg/`, two platforms in one UA, Windows with a Safari-only `Version/6+`)
-  read. `asn`: the memoised geo, never a decision. `ignored` / `excluded` /
-  `host_bypass`: what the enforce path's gates would have done. `excluded`
+  read. `asn`: the memoised geo, never a decision. `ignored` / `allowed` /
+  `excluded` / `host_bypass`: what the enforce path's gates would have done
+  (`allowed`: an nft allow source, such as the fleet allow feed, unless the
+  client reached a vhost in lockdown). `excluded`
   runs the same exclude matcher as enforce, fed only the enricher's cached
   or mmdb data (no fresh reverse DNS on the tick), and its UA input is the
   last challenge context's UA, as on the enforce path: often empty for a

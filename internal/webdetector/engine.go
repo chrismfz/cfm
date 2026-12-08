@@ -661,6 +661,14 @@ type Engine struct {
 
 	// Challenge emit cooldown separate from blocks
 	ipLastChalEmit map[string]time.Time
+	// origin5xxFailing: the vhosts whose origin was failing at the last
+	// per-IP threshold pass (challenge_origin5xx.go), under emitMu.
+	origin5xxFailing map[string]struct{}
+	// lockedClients: the clients (CountKey) on vhosts in lockdown, cached
+	// for one emit pass (lockedVhostClients).
+	lockedClientsMu   sync.Mutex
+	lockedClients     map[string]bool
+	lockedClientsPass bool
 
 	// uniqUAWould: the last would_challenge line per client (CHALLENGE_UNIQUA
 	// in log mode), one per CHALLENGE_UNIQUA_TTL; under emitMu, at most
