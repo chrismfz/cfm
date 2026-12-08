@@ -363,6 +363,7 @@ type Config struct {
 	ChallengeSubnetSameHost      bool          // CHALLENGE_SUBNET_SAME_HOST
 	ChallengeSubnetGoodBotExempt bool          // CHALLENGE_SUBNET_GOODBOT_EXEMPT (default 1)
 	ChallengeGoodBotExempt       bool          // CHALLENGE_GOODBOT_EXEMPT (default 1): never serve a challenge to an FCrDNS-verified good bot
+	ChallengeCrawlerFiles        bool          // CHALLENGE_CRAWLER_FILES (default 1): robots.txt / sitemaps / llms.txt / ads.txt pass an automatic vhost arm (isCrawlerFileRequest)
 
 	// Historical store (SQLite file; old JSONL file at same path is removed and recreated as SQLite)
 	HistoryEnabled       bool          // HISTORY_ENABLED

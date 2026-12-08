@@ -853,6 +853,8 @@ func NewEngine(cfg Config) *Engine {
 	// challenge to allow for matching requests (never a block, never the WAF).
 	e.nginxBridge.ChallengeAccessExempt = e.challengeAccess.MatchExempt
 	e.nginxBridge.ChallengeAccessNeedsVerifiedBot = e.challengeAccess.NeedsVerifiedBotFor
+	// The crawler-file lift (isCrawlerFileRequest, crawlerFileLiftOK).
+	e.nginxBridge.CrawlerFileLift = e.crawlerFileLiftHook()
 
 	// Re-assert manual vhost challenges that survived a restart (loaded from
 	// disk in manualChal.init above) now that the bridge exists — push each with

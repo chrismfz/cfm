@@ -102,6 +102,35 @@ check(ks1 ~= dk("/assets/app.css", { scope = "panel:2087" }),
 check(ks1 ~= dk("/assets/app.css", { host = "other.com" }),
       "static key varies by host")
 
+-- ── plain: a crafted target never reuses a plain request's allow ──────────
+-- cfm.lua passes plain=true when the raw target IS the decoded path and there
+-- is no query. `/%73earch/x/%2e%2e/%2e%2e/robots.txt` decodes to /robots.txt
+-- but is not plain: it must not hit the plain request's cached allow (the
+-- daemon lifted the crawler file for plain=1 only).
+local function dkp(uri, plain)
+  return client:cache_key(IP, HOST, "GET", "https", uri, "", SCOPE, plain)
+end
+check(dkp("/robots.txt", true) ~= dkp("/robots.txt", false),
+      "plain and non-plain requests for the same decoded path get distinct keys")
+check(dkp("/robots.txt", true) == dk("/robots.txt"),
+      "a plain request keeps the old key (no cache churn for plain traffic)")
+check(dkp("/robots.txt", nil) == dk("/robots.txt"),
+      "a caller that does not say (the panel) keeps the old key")
+check(dkp("/robots.txt", false):sub(-2) == "|r", "non-plain key carries the |r marker")
+check(dkp("/assets/app.css", false) == dkp("/assets/app.css", true),
+      "static coalesce is unaffected by plain")
+
+-- ── plain_target: the edge's plainness test ────────────────────────────────
+local pt = cfm_decision.plain_target
+check(pt("/robots.txt", "/robots.txt", "") == true, "plain_target: raw == decoded, no query")
+check(pt("/robots.txt", "/robots.txt", nil) == true, "plain_target: nil args is no query")
+check(pt("/robots.txt?", "/robots.txt", "") == false, "plain_target: an empty ? is not plain")
+check(pt("/robots.txt?a=1", "/robots.txt", "a=1") == false, "plain_target: a query is not plain")
+check(pt("/%72obots.txt", "/robots.txt", "") == false, "plain_target: an escape is not plain")
+check(pt("/%73earch/x/%2e%2e/%2e%2e/robots.txt", "/robots.txt", "") == false, "plain_target: dot segments are not plain")
+check(pt("//robots.txt", "/robots.txt", "") == false, "plain_target: merged slashes are not plain")
+check(pt(nil, "/robots.txt", "") == false, "plain_target: no request_uri is not plain")
+
 if fails > 0 then
   io.stderr:write("\n" .. fails .. " test(s) failed in cfm_decision_cache_key_test.lua\n")
   os.exit(1)

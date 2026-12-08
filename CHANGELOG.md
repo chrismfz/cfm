@@ -21,6 +21,26 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Changed
+- **An automatic vhost challenge no longer answers crawlers' site files with
+  the challenge page.** While a vhost is under an automatic challenge (the
+  score or uniqIP arm, the unique-paths arm) or a country / ASN / Tor-exit
+  floor applies, a plain GET / HEAD for `robots.txt`, `llms.txt`,
+  `llms-full.txt`, `ads.txt`, `app-ads.txt`, `humans.txt` or a sitemap at
+  the site root (`sitemap.xml`, `sitemap_index.xml`, `sitemap<N>.xml`,
+  `sitemap-<part>.xml`, `sitemaps.xml`, `<type>-sitemap<N>.xml`,
+  `wp-sitemap*.xml`, also `.xml.gz`; at most 64 distinct sitemap names per
+  vhost per 10 minutes beyond the standard ones) now passes for a client the
+  challenge has not singled out. Under a country / ASN / Tor-exit floor alone
+  only the standard names pass. A crawler cannot solve the
+  challenge, and these files were 42 % of everything the automatic arms
+  challenged that was not a page (fleet read, 2026-12-08). Only exact
+  lowercase names at the root, with no query and no encoded or dotted path
+  (the edge now tells the daemon when the request target is exactly the
+  decoded path). A manual challenge (wildcards included), `attack on`, the
+  under-attack state, the `CHALLENGE_VHOST` hosts and a lockdown still
+  challenge them, as do a per-IP challenge or block; the WAF still inspects
+  them.
+  `CHALLENGE_CRAWLER_FILES = 0` turns it off.
 
 - **WAF body coverage measurement: why a body never reached the WAF.** The
   `[cfm_body_facts]` summary (now `v=2`) splits the old `nowaf` count by
