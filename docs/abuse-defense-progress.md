@@ -271,7 +271,9 @@ week missed is a week lost on virgo and speedhost.
 
 Kept here so a later session finds them; strike one when it is done or decided.
 
-- **CHALLENGE_UNIQUA_* / CHALLENGE_MALFORMED_* are never read** (`webdetector_register.go`), so the UA-churn and malformed-burst challenge rules never ran. A replay from the edge logs is running (2026-12-08). Decide whether to wire them, with which bars, shadow first. Until then the keys in `detectors.conf` do nothing. (Found by the 2026-12-08 post-deploy read: 0 numeric `ua` values fleet-wide; the would_target / `shift=` UA kind now reads its own map, `docs/vhost-auto-arm.md` §10.3.)
+- ~~**CHALLENGE_UNIQUA_* / CHALLENGE_MALFORMED_* are never read**~~ — **decided 2026-12-08** (operator, after the replay, entry below): `CHALLENGE_UNIQUA` is wired **log-only** at a bar of 12 (`would_challenge` lines in `cfm.challenges.log`, `docs/DETECTORS.md`); `CHALLENGE_MALFORMED` is retired. The fleet's live files still say `CHALLENGE_UNIQUA_MIN = 8` (harmless in log mode; the operator's edit to 12 is separate, with approval). Next: read the `would_challenge` lines (people-like shapes: `mobile_only=1`, one ASN of a carrier) and decide the guards before any `enforce`.
+- **Per-IP challenge rules record before they check IGNORE / exclude**: `RecordIPChallenge` (store entry, history row, `challenge_issued` line) runs before `isBypassed` / `isExcluded` in the per-IP rules (`challenge_rules.go`), so an ignored or excluded client is booked as challenged. A separate fix.
+- **The exclude file's UA rules match only the last request's UA** (`chalLast`): a client that rotates UAs (Meta, AS32934, also sends plain Chrome UAs) is excluded or not by whichever UA came last. Matters for any per-IP rule keyed on many requests (UA churn first).
 
 - ~~**Audience floor S1**~~ — **retired 2026-12-04, never built**: no GR/CY as a criterion (2026-11-28/29) and the fingerprint is a population, so the floor had no leg left. Who the automatic vhost challenge covers is now `docs/vhost-auto-arm.md`. If `CONFIRM=auto` (below) is kept, its "foreign" needs its own definition then.
 - **P8, challenge the crowd's segments, not the vhost (`docs/vhost-auto-arm.md` §10, design 2026-12-07)**: the target the operator set (an ASN, a /24, a UA, a fingerprint instead of the whole vhost). **S0 built 2026-12-07**: the `would_target` shadow line (§10.3; row in §4 above) and the per-vhost categorical normal it reads, which P6 can read for its categorical (cc / asn shift) features; its numeric features need their own bins. Next: the two-week read (§10.4). Shared with the pre-challenge session (P1 / P6 say when, P8 says which part).
@@ -380,6 +382,18 @@ recorded here, not fixed, so a later session does not trip on them.
   `hc` before calling a reject human.
 
 ## 6. Entries
+
+### 2026-12-08 — replay of the UA-churn and malformed-burst rules (8 nodes, edge logs 12-01 → 12-07, read-only)
+
+Neither rule ever ran: `webdetector_register.go` read none of their five keys.
+- **`CHALLENGE_UNIQUA`** (a client with N+ distinct UAs in the 120 s `WINDOW`, summed across hosts), about 2 030 clients a day at N = 8:
+  - farms ~990 (AS200373 on rokas.com: one random, often impossible UA per request);
+  - scanners ~630;
+  - exempt ~340 (mostly Meta, AS32934: the exclude file matches only the last request's UA, and Meta also sends plain Chrome UAs);
+  - people-like ~23 (Cosmote mobile carrier NAT during a campaign, OTE office NATs).
+  - At N = 12: people-like ~7, with ~540 farms and scanners kept.
+- **`CHALLENGE_MALFORMED`** (15+ responses 400 / 414 / 431 in `WINDOW`): ~68 real shoppers a day on rigel (mirego.gr's own admin-ajax POST answers 400), almost nothing added on scanners (88 % already handled).
+- **Decided (operator):** `CHALLENGE_UNIQUA` wired log-only at 12 (`CHALLENGE_UNIQUA_MODE = log`); `CHALLENGE_MALFORMED` retired (this replay is the fleet evidence CLAUDE.md §9 asks for). Guards (a crawler ASN exemption, a carrier-NAT guard) wait for the read of the `would_challenge` lines.
 
 ### 2026-12-08 night — first replays: HBOS on `vhost_features`, `vol_z` / `ref_ext` from the edge logs (8 nodes, read-only)
 

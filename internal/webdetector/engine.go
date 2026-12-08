@@ -285,8 +285,11 @@ type bucketSW struct {
 	// ipsChalExempt: requests the per-IP challenge triggers leave out of the
 	// IP's total (isWooAdminAPIPath), so they set no rate or ratio either.
 	ipsChalExempt map[string]int
-	ipsMalformed  map[string]int                 // 400+414+431 per IP
-	ipsUniqUA     map[string]map[uint64]struct{} // UA churn: ip -> set(hash(ua))
+	// ipsUniqUA: UA churn (CHALLENGE_UNIQUA): ip -> its distinct UA hashes
+	// (hash64 of the lowercased UA), at most CHALLENGE_UNIQUA_CAP each and
+	// maxUAIPsPerBucket addresses a bucket. A slice, not a set: most
+	// addresses send one UA, and a one-entry map costs several times more.
+	ipsUniqUA map[string][]uint64
 
 	// 40x combo support (403+404) for IP-level detectors
 	ips40x     map[string]int
@@ -658,6 +661,11 @@ type Engine struct {
 
 	// Challenge emit cooldown separate from blocks
 	ipLastChalEmit map[string]time.Time
+
+	// uniqUAWould: the last would_challenge line per client (CHALLENGE_UNIQUA
+	// in log mode), one per CHALLENGE_UNIQUA_TTL; under emitMu, at most
+	// uniqUAWouldMax clients.
+	uniqUAWould map[string]time.Time
 
 	// Subnet challenge emit cooldown
 	subnetLastChalEmit map[string]time.Time
@@ -2188,8 +2196,14 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	}
 
 	// The would_target / shift= UA kind: one UA per address, or 0 (several).
-	if e.cfg.AbuseShadow && rec.IP != "" && rec.UA != "" && rec.UA != "-" {
-		noteBucketUA(b, rec.IP, hash64(rec.UA))
+	// uaHash is computed once a record for both UA maps (this one and the
+	// UA-churn rule's below).
+	var uaHash uint64
+	if rec.UA != "" && rec.UA != "-" && (e.cfg.AbuseShadow || e.cfg.ChallengeIPUniqUAMin > 0) {
+		uaHash = hash64(rec.UA)
+	}
+	if e.cfg.AbuseShadow && rec.IP != "" && uaHash != 0 {
+		noteBucketUA(b, rec.IP, uaHash)
 	}
 
 	// The P3 reading (vhost_arm_ledger.go): addresses with a bot UA.
@@ -2378,22 +2392,11 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 			}
 		}
 
-		// malformed request burst: 400 Bad Request + 414 URI Too Long + 431 Headers Too Large
-		if e.cfg.ChallengeIPMalformedMin > 0 &&
-			(rec.Status == 400 || rec.Status == 414 || rec.Status == 431) {
-			if b.ipsMalformed == nil {
-				b.ipsMalformed = make(map[string]int)
-			}
-			b.ipsMalformed[rec.IP]++
-			e.chalLast[rec.IP] = chalCtx{Host: rec.Host, URI: p, Method: rec.Method, Status: rec.Status, UA: rec.UA, Sub: "malformed", TS: rec.TS}
-		}
-
-		// UA churn: too many distinct User-Agents from the same IP
-		if e.cfg.ChallengeIPUniqUAMin > 0 && rec.UA != "" && rec.UA != "-" {
-			if b.ipsUniqUA == nil {
-				b.ipsUniqUA = make(map[string]map[uint64]struct{})
-			}
-			addHashToSetWithCap(b.ipsUniqUA, rec.IP, hash64(rec.UA), e.cfg.ChallengeIPUniqUACap)
+		// UA churn (CHALLENGE_UNIQUA, log-only by default): the distinct
+		// User-Agents of each address. (The malformed-burst counter that
+		// stood here went with CHALLENGE_MALFORMED, retired 2026-12-08.)
+		if e.cfg.ChallengeIPUniqUAMin > 0 && uaHash != 0 {
+			noteUniqUA(b, rec.IP, uaHash, e.cfg.ChallengeIPUniqUACap)
 		}
 	}
 
@@ -2475,6 +2478,31 @@ func noteBucketUA(b *bucketSW, ip string, h uint64) {
 	if cur != 0 && cur != h {
 		b.ipsUA[ip] = 0
 	}
+}
+
+// noteUniqUA adds h to ip's distinct UA hashes in the bucket: at most capN
+// of them (past it the address is already over any bar), and at most
+// maxUAIPsPerBucket addresses (a new one past it is not counted).
+func noteUniqUA(b *bucketSW, ip string, h uint64, capN int) {
+	if capN <= 0 {
+		capN = 64
+	}
+	set, ok := b.ipsUniqUA[ip]
+	if !ok && len(b.ipsUniqUA) >= maxUAIPsPerBucket {
+		return
+	}
+	if len(set) >= capN {
+		return
+	}
+	for _, x := range set {
+		if x == h {
+			return
+		}
+	}
+	if b.ipsUniqUA == nil {
+		b.ipsUniqUA = make(map[string][]uint64)
+	}
+	b.ipsUniqUA[ip] = append(set, h)
 }
 
 func newBucketSW(start time.Time, dur time.Duration) bucketSW {

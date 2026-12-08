@@ -68,3 +68,21 @@ func TestRetiredChallengeTierKeys(t *testing.T) {
 		t.Fatal("CHALLENGE_V2_MANUAL still has a key type")
 	}
 }
+
+// CHALLENGE_MALFORMED_MIN / _TTL are retired (2026-12-08): each present key
+// gets one "retired and IGNORED" note per reload, and neither has a type.
+func TestRetiredMalformedKeys(t *testing.T) {
+	if notes := retiredMalformedKeys(KV{"CHALLENGE_UNIQUA_MIN": "12"}); len(notes) != 0 {
+		t.Fatalf("no retired key: %q", notes)
+	}
+	notes := retiredMalformedKeys(KV{"CHALLENGE_MALFORMED_MIN": "15 ; old", "CHALLENGE_MALFORMED_TTL": "30m"})
+	if len(notes) != 2 || !strings.HasPrefix(notes[0], "CHALLENGE_MALFORMED_MIN = 15 is retired and IGNORED") ||
+		!strings.HasPrefix(notes[1], "CHALLENGE_MALFORMED_TTL = 30m is retired and IGNORED") {
+		t.Fatalf("notes: %q", notes)
+	}
+	for _, k := range []string{"CHALLENGE_MALFORMED_MIN", "CHALLENGE_MALFORMED_TTL"} {
+		if _, typed := detconf.KeyTypes[k]; typed {
+			t.Fatalf("%s still has a key type", k)
+		}
+	}
+}
