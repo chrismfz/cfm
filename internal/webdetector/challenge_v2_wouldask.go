@@ -288,15 +288,19 @@ func (s *ChallengeSolve) wouldAskCtx() string {
 // the shadow score, the resources and would_confirm it reads.
 func (s *ChallengeSolve) observeWouldAsk(sig *humanitySignals, passed bool) {
 	s.WouldAsk, s.AskCtx, s.WouldAskWeak = "", "", ""
-	s.WouldAskKeyOnly = false
+	s.WouldAskKeyOnly, s.WouldAskPtr1 = false, false
 	if !passed || s.Scope != "web" || s.V2Waived != "" || s.V2Confirm != "" {
 		return
 	}
 	if hasTrustedInput(sig) {
-		if !confirmKeyOnly(sig) {
+		switch {
+		case confirmKeyOnly(sig):
+			s.WouldAskKeyOnly = true
+		case confirmPtr1(sig):
+			s.WouldAskPtr1 = true
+		default:
 			return
 		}
-		s.WouldAskKeyOnly = true
 	}
 	s.AskCtx = s.wouldAskCtx()
 	var by []string

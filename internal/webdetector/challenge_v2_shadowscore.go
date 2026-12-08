@@ -184,6 +184,9 @@ func (s ChallengeSolve) ShadowScoreSuffix() string {
 		if s.WouldAskKeyOnly {
 			out += " would_ask_in=key"
 		}
+		if s.WouldAskPtr1 {
+			out += " would_ask_in=ptr1"
+		}
 	}
 	if s.AskCtx != "" {
 		out += " ask_ctx=" + s.AskCtx

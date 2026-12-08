@@ -289,6 +289,22 @@ func confirmKeyOnly(sig *humanitySignals) bool {
 	return sig != nil && intVal(sig.KEY) > 0 && intVal(sig.PTR) == 0 && intVal(sig.TCH) == 0
 }
 
+// confirmPtr1 reports a solve whose only trusted input is ONE pointer event
+// with no movement: ptr 1, mv 0, no touch, no key. The c28caa00 farm's
+// answer to the no_input tell (2026-12-08: 46 of 54 farm passes under a
+// refusing grain were exactly this, hs 80). Never a score tell: 11 % of
+// people's pointer solves read ptr:1 mv:0 (the 11-29 corpus). It only lets
+// the would_ask rule read the solve as no-input (would_ask_in=ptr1; asked
+// with CHALLENGE_V2_ASK_PTR1 on, shadow by default).
+func confirmPtr1(sig *humanitySignals) bool {
+	if sig == nil || intVal(sig.PTR) != 1 || intVal(sig.TCH) != 0 || intVal(sig.KEY) != 0 {
+		return false
+	}
+	// mv must be reported and 0: an absent mv (an older page) is not read
+	// as "no movement".
+	return sig.MV != nil && *sig.MV == 0
+}
+
 func intVal(p *int) int {
 	if p == nil {
 		return 0

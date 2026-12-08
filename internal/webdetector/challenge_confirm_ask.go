@@ -112,6 +112,7 @@ func ConfigureChallengeV2ConfirmAsk(on bool) { confirmAskOn.Store(on) }
 //     does (ask_skip=clk).
 var (
 	askKeyOn     atomic.Bool
+	askPtr1On    atomic.Bool // CHALLENGE_V2_ASK_PTR1 (default off: shadow)
 	askResolveOn atomic.Bool
 	askClkSkipOn atomic.Bool
 	// tz_off and dev_nets_desk (2026-12-04, the readings re-read: progress
@@ -143,6 +144,11 @@ func ConfigureChallengeV2AskRules(key, resolve, clkSkip bool) {
 	askResolveOn.Store(resolve)
 	askClkSkipOn.Store(clkSkip)
 }
+
+// ConfigureChallengeV2AskPtr1 applies CHALLENGE_V2_ASK_PTR1 (every reload):
+// a one-click, no-movement solve (would_ask_in=ptr1) asked like a no-input
+// one. Off by default: the line is written either way.
+func ConfigureChallengeV2AskPtr1(on bool) { askPtr1On.Store(on) }
 
 // askMembersQualify reports whether the would_ask members ask: any member
 // without a switch of its own, or one whose switch is on (re_solve:
@@ -192,7 +198,8 @@ func askCtxQualifies(ctx string) bool {
 // verified (confirmGoodBot, at the caller).
 func confirmAskRequired(s ChallengeSolve) bool {
 	return confirmAskOn.Load() && s.Scope == "web" && s.V2Confirm == "" &&
-		askMembersQualify(s.WouldAsk) && (!s.WouldAskKeyOnly || askKeyOn.Load()) && askCtxQualifies(s.AskCtx)
+		askMembersQualify(s.WouldAsk) && (!s.WouldAskKeyOnly || askKeyOn.Load()) &&
+		(!s.WouldAskPtr1 || askPtr1On.Load()) && askCtxQualifies(s.AskCtx)
 }
 
 // confirmAsked remembers the (ip, host, PoW) of each would_ask ask that
