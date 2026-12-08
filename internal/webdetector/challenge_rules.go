@@ -757,7 +757,6 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                 if ctx.Method != "" { extra["method"] = ctx.Method }
                 if ctx.Status != 0  { extra["status"] = fmt.Sprintf("%d", ctx.Status) }
 
-                tk.take(clientOf[ipStr]) // past its gate: counts against the section's budget
                 alet := core.Alert{
                     When:    now,
                     Kind:    core.AlertKind("WEB/CHALLENGE"),
@@ -774,6 +773,9 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                     }
                     continue
                 }
+                // Past the skip gate: only a client that will be challenged counts
+                // against the section's budget.
+                tk.take(clientOf[ipStr])
                 e.RecordIPChallenge(ipStr, ctx.Host, rule, ctx.URI, ctx.Method, ctx.Status, ttl)
                 alet.Samples = e.ipSamples(ipStr, 8)
                 tk.notify(&alet, clientOf[ipStr])
@@ -993,7 +995,6 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                                         if ctx := lastCtx[c.ip]; ctx.Method != "" { extra["method"] = ctx.Method }
                                         if ctx := lastCtx[c.ip]; ctx.Status != 0 { extra["status"] = fmt.Sprintf("%d", ctx.Status) }
 
-                                        tk.take(clientOf[c.ip]) // past its gate: counts against the section's budget
                                         a := core.Alert{
                                                 When:    now,
                                                 Kind:    core.AlertKind("WEB/CHALLENGE"),
@@ -1010,6 +1011,9 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                                             }
                                             continue
                                         }
+                                        // Past the skip gate: only a client that will be challenged counts
+                                        // against the section's budget.
+                                        tk.take(clientOf[c.ip])
                                         // Recorded only past the gate: an IGNORE'd, allow-listed or excluded
                                         // client is not challenged, so it gets no challenge_issued row either.
                                         e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Status, ttl)
@@ -1038,9 +1042,17 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
             exempt int // isWooAdminAPIPath requests: out of total
         }
         st := make(map[string]*agg2)
-        // vhosts whose origin is failing in the window: their 5xx do not
-        // count against a client (challenge_origin5xx.go).
-        failing5xx := map[string]origin5xx{}
+        // A client's 5xx on a vhost whose other clients show the origin
+        // failing do not count against it (challenge_origin5xx.go). Only
+        // judged when a 5xx trigger is on.
+        judge5xx := e.cfg.ChallengeIP5xxRPSMin > 0 || e.cfg.ChallengeIPErrRatioMin > 0
+        uncounted5xx := map[string]origin5xxUncounted{} // host -> what was left out
+        uncountedAt := map[string]bool{}                // ip|host whose 5xx were left out
+        var prev5xx map[string]struct{}
+        recentOK := map[string]int{} // for the vhosts left out last pass
+        if judge5xx {
+            prev5xx = e.origin5xxPrev()
+        }
 
         func() {
         e.mu.RLock()
@@ -1048,10 +1060,34 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
             defer e.mu.RUnlock()
             for host, hs := range e.hosts {
                 if hs == nil { continue }
-                count5xx := true
-                if o := hostOrigin5xx(hs); o.failing() {
-                    failing5xx[host] = o
-                    count5xx = false
+                var o5 *origin5xx
+                if judge5xx {
+                    o5 = hostOrigin5xx(hs)
+                    if _, was := prev5xx[host]; was && o5 != nil {
+                        recentOK[host] = o5.recentOK
+                    } else if was {
+                        // No 5xx left in the window: any answer counts.
+                        for i := range hs.buckets {
+                            recentOK[host] += hs.buckets[i].total
+                        }
+                    }
+                }
+                // The clients (CountKey) whose 5xx here are left out.
+                var skip5xx map[string]bool
+                if o5 != nil {
+                    for k := range o5.window.client5xx {
+                        if o5.failingFor(k) {
+                            if skip5xx == nil { skip5xx = map[string]bool{} }
+                            skip5xx[k] = true
+                        }
+                    }
+                    if len(skip5xx) > 0 {
+                        u := origin5xxUncounted{clients: len(skip5xx), total: o5.window.total}
+                        for k := range skip5xx {
+                            u.c5xx += o5.window.client5xx[k]
+                        }
+                        uncounted5xx[host] = u
+                    }
                 }
                 for i := range hs.buckets {
                     b := &hs.buckets[i]
@@ -1067,8 +1103,12 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                             a.c4xx += n
                         }
                     }
-                    if b.ips5xx != nil && count5xx {
+                    if b.ips5xx != nil {
                         for ip, n := range b.ips5xx {
+                            if skip5xx != nil && skip5xx[o5.keyOf[ip]] {
+                                uncountedAt[ip+"|"+host] = true
+                                continue
+                            }
                             a := st[ip]
                             if a == nil { a = &agg2{}; st[ip] = a }
                             a.c5xx += n
@@ -1101,7 +1141,9 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                 lastCtx[ip] = ctx
             }
         }()
-        e.noteOrigin5xxFailing(failing5xx)
+        if judge5xx {
+            e.noteOrigin5xxFailing(uncounted5xx, recentOK)
+        }
 
         // An IPv6 client counts as its /64 (firewall.CountKey): its addresses'
         // counts add up.
@@ -1225,9 +1267,16 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
             if ctx.Host != "" { extra["host"] = ctx.Host }
             if ctx.URI != ""  { extra["uri"]  = ctx.URI }
             if ctx.Method != "" { extra["method"] = ctx.Method }
-            if ctx.Status != 0  { extra["status"] = fmt.Sprintf("%d", ctx.Status) }
+            // The sample is the client's last error or POST. A 5xx the origin
+            // failing left out of its counts did not trigger this: shown as
+            // such, never as the status the rule fired on.
+            sampleStatus := ctx.Status
+            if sampleStatus/100 == 5 && uncountedAt[ipStr+"|"+ctx.Host] {
+                extra["status_uncounted"] = fmt.Sprintf("%d", sampleStatus)
+                sampleStatus = 0
+            }
+            if sampleStatus != 0 { extra["status"] = fmt.Sprintf("%d", sampleStatus) }
 
-            tk.take(clientOf[ipStr]) // past its gate: counts against the section's budget
             alet := core.Alert{
                 When:    now,
                 Kind:    core.AlertKind("WEB/CHALLENGE"),
@@ -1243,9 +1292,12 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                 }
                 continue
             }
+            // Past the skip gate: only a client that will be challenged counts
+            // against the section's budget.
+            tk.take(clientOf[ipStr])
             // Recorded only past the gate: an IGNORE'd, allow-listed or excluded
             // client is not challenged, so it gets no challenge_issued row either.
-            e.RecordIPChallenge(ipStr, ctx.Host, rule, ctx.URI, ctx.Method, ctx.Status, ttl)
+            e.RecordIPChallenge(ipStr, ctx.Host, rule, ctx.URI, ctx.Method, sampleStatus, ttl)
             alet.Samples = e.ipSamples(ipStr, maxSamples)
             tk.notify(&alet, clientOf[ipStr])
             select { case out <- alet: default: }
@@ -1332,7 +1384,6 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
             if ctx.URI != ""  { extra["uri"]  = ctx.URI }
             if ctx.Status != 0 { extra["status"] = fmt.Sprintf("%d", ctx.Status) }
 
-            tk.take(clientOf[ipStr]) // past its gate: counts against the section's budget
             alet := core.Alert{
                 When:    now,
                 Kind:    core.AlertKind("WEB/CHALLENGE"),
@@ -1348,6 +1399,9 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                 }
                 continue
             }
+            // Past the skip gate: only a client that will be challenged counts
+            // against the section's budget.
+            tk.take(clientOf[ipStr])
             // Recorded only past the gate: an IGNORE'd, allow-listed or excluded
             // client is not challenged, so it gets no challenge_issued row either.
             e.RecordIPChallenge(ipStr, ctx.Host, "CHALLENGE_MALFORMED", ctx.URI, ctx.Method, ctx.Status, ttl)
@@ -1442,7 +1496,6 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
             if ctx.Host != "" { extra["host"] = ctx.Host }
             if ctx.URI != ""  { extra["uri"]  = ctx.URI }
 
-            tk.take(clientOf[ipStr]) // past its gate: counts against the section's budget
             alet := core.Alert{
                 When:    now,
                 Kind:    core.AlertKind("WEB/CHALLENGE"),
@@ -1458,6 +1511,9 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                 }
                 continue
             }
+            // Past the skip gate: only a client that will be challenged counts
+            // against the section's budget.
+            tk.take(clientOf[ipStr])
             // Recorded only past the gate: an IGNORE'd, allow-listed or excluded
             // client is not challenged, so it gets no challenge_issued row either.
             e.RecordIPChallenge(ipStr, ctx.Host, "CHALLENGE_UNIQUA", ctx.URI, ctx.Method, ctx.Status, ttl)

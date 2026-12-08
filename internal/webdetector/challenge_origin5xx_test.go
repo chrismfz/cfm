@@ -9,27 +9,33 @@ import (
 	"cfm/internal/proxyipfilter"
 )
 
-func TestOrigin5xxFailing(t *testing.T) {
-	cases := []struct {
-		o    origin5xx
-		want bool
-	}{
-		{origin5xx{}, false},
-		{origin5xx{total: 100}, false},
-		// half the vhost's answers are 5xx: failing, even for one client
-		{origin5xx{total: 30, c5xx: 30, clients: 1}, true},
-		{origin5xx{total: 100, c5xx: 50, clients: 1}, true},
-		{origin5xx{total: 100, c5xx: 49, clients: 1}, false},
-		// a fifth, to two clients or more: failing
-		{origin5xx{total: 100, c5xx: 20, clients: 2}, true},
-		{origin5xx{total: 100, c5xx: 19, clients: 5}, false},
-		// a fifth to one client: that client, not the origin
-		{origin5xx{total: 100, c5xx: 30, clients: 1}, false},
+func TestOrigin5xxSpan_FailingFor(t *testing.T) {
+	// a, b, c drew 5xx; d only 200s.
+	s := origin5xxSpan{
+		total: 100, c5xx: 40,
+		client5xx:   map[string]int{"a": 30, "b": 5, "c": 5},
+		clientTotal: map[string]int{"a": 30, "b": 10, "c": 10},
 	}
-	for _, c := range cases {
-		if got := c.o.failing(); got != c.want {
-			t.Errorf("%+v.failing() = %v, want %v", c.o, got, c.want)
-		}
+	// For a: others b, c (2 clients) drew 10 of 70 = 14%: under a fifth.
+	if s.failingFor("a") {
+		t.Errorf("a's own 5xx must not make the vhost fail for a")
+	}
+	// For b: others a, c drew 35 of 90 = 39%, from 2 clients.
+	if !s.failingFor("b") {
+		t.Errorf("b: others show the origin failing")
+	}
+	// For d: others a, b, c drew 40 of 100.
+	if !s.failingFor("d") {
+		t.Errorf("d: others show the origin failing")
+	}
+	// One other client is not enough, whatever its share.
+	one := origin5xxSpan{total: 50, c5xx: 50,
+		client5xx: map[string]int{"a": 25, "b": 25}, clientTotal: map[string]int{"a": 25, "b": 25}}
+	if one.failingFor("a") {
+		t.Errorf("a single other client must not make the vhost fail")
+	}
+	if (&origin5xxSpan{}).failingFor("a") {
+		t.Errorf("empty span")
 	}
 }
 
@@ -43,39 +49,60 @@ func origin5xxTestEngine() *Engine {
 	})
 }
 
-func emitPerIP(e *Engine) map[string]string {
+func emitPerIPAlerts(e *Engine) map[string]core.Alert {
 	out := make(chan core.Alert, 256)
 	e.emitIPChallenges(time.Now(), out)
 	close(out)
-	got := map[string]string{}
+	got := map[string]core.Alert{}
 	for a := range out {
 		if string(a.Kind) == "WEB/CHALLENGE" {
-			got[a.Key] = a.Extra["rule"]
+			got[a.Key] = a
 		}
 	}
 	return got
 }
 
+func emitPerIP(e *Engine) map[string]string {
+	got := map[string]string{}
+	for k, a := range emitPerIPAlerts(e) {
+		got[k] = a.Extra["rule"]
+	}
+	return got
+}
+
+func ingest502(e *Engine, ts float64, ip, host string, n int) {
+	for i := 0; i < n; i++ {
+		e.ingest(LogRec{TS: ts, IP: ip, Host: host, Method: "get",
+			URI: "/api/zones/agent", Status: 502, Bytes: 150, UA: "agent/1.0",
+			Upstream: true, UpstreamName: "cfm_apache"}, "raw")
+	}
+}
+
 // 2026-12-08: mars's Apache was down, the edge answered 502 to every request
-// for controller.myip.gr, and the fleet nodes polling its API were challenged
-// under CHALLENGE_ERR_RATIO. One client alone on the vhost, or several.
+// for controller.myip.gr, and the three fleet nodes polling its API were
+// challenged under CHALLENGE_ERR_RATIO.
 func TestOriginDown_5xxNotHeldAgainstClients(t *testing.T) {
-	for _, clients := range []int{1, 3} {
-		t.Run(fmt.Sprintf("clients=%d", clients), func(t *testing.T) {
-			e := origin5xxTestEngine()
-			now := float64(time.Now().Unix())
-			for c := 0; c < clients; c++ {
-				ip := fmt.Sprintf("203.0.113.%d", 10+c)
-				for i := 0; i < 30; i++ {
-					e.ingest(LogRec{TS: now, IP: ip, Host: "controller.example", Method: "get",
-						URI: "/api/zones/agent", Status: 502, Bytes: 150, UA: "agent/1.0",
-						Upstream: true, UpstreamName: "cfm_apache"}, "raw")
-				}
-			}
-			if got := emitPerIP(e); len(got) != 0 {
-				t.Fatalf("clients of a vhost whose origin is down were challenged: %v", got)
-			}
-		})
+	e := origin5xxTestEngine()
+	now := float64(time.Now().Unix())
+	for c := 0; c < 3; c++ {
+		ingest502(e, now, fmt.Sprintf("203.0.113.%d", 10+c), "controller.example", 30)
+	}
+	if got := emitPerIP(e); len(got) != 0 {
+		t.Fatalf("clients of a vhost whose origin is down were challenged: %v", got)
+	}
+	if _, ok := e.origin5xxPrev()["controller.example"]; !ok {
+		t.Fatalf("the vhost must be recorded as failing")
+	}
+}
+
+// A vhost with a single consumer has no other client to show the origin
+// failing: that consumer is still judged on its 5xx (a fleet node is
+// exempted by the allow list instead).
+func TestOriginDown_SingleConsumerStillCounted(t *testing.T) {
+	e := origin5xxTestEngine()
+	ingest502(e, float64(time.Now().Unix()), "203.0.113.10", "api.example", 30)
+	if got := emitPerIP(e); got["203.0.113.10"] == "" {
+		t.Fatalf("a lone consumer's 5xx must still count: %v", got)
 	}
 }
 
@@ -105,39 +132,132 @@ func TestHealthyOrigin_Lone5xxClientStillCounts(t *testing.T) {
 	}
 }
 
+// A client that alone drives a small vhost into 5xx (a flood hitting the
+// account's LVE limit) must not exempt itself, even when its 5xx are most
+// of the vhost's answers and a visitor or two drew one too.
+func TestOriginOverloadedByOneClient_NotSelfExempt(t *testing.T) {
+	e := origin5xxTestEngine()
+	now := float64(time.Now().Unix())
+	const flood = "203.0.113.90"
+	for i := 0; i < 60; i++ {
+		e.ingest(LogRec{TS: now, IP: flood, Host: "small.example", Method: "get",
+			URI: "/?s=" + fmt.Sprint(i), Status: 508, Bytes: 100, UA: "x",
+			Upstream: true, UpstreamName: "cfm_apache"}, "raw")
+	}
+	for c := 0; c < 2; c++ {
+		ip := fmt.Sprintf("198.51.100.%d", 40+c)
+		for i := 0; i < 20; i++ {
+			st := 200
+			if i == 0 {
+				st = 508
+			}
+			e.ingest(LogRec{TS: now, IP: ip, Host: "small.example", Method: "get",
+				URI: fmt.Sprintf("/p/%d", i), Status: st, Bytes: 5000, UA: "mozilla",
+				Upstream: true, UpstreamName: "cfm_apache"}, "raw")
+		}
+	}
+	got := emitPerIP(e)
+	if got[flood] != "CHALLENGE_RPS_5XX" {
+		t.Fatalf("the client driving the vhost into 5xx exempted itself: %v", got)
+	}
+}
+
+// On a busy vhost an outage that began seconds ago is far under a fifth of
+// the window, but the recent span shows it: a visitor whose page load all
+// drew 502s is not challenged.
+func TestOriginDown_RecentSpanCatchesOutageStart(t *testing.T) {
+	e := origin5xxTestEngine()
+	base := float64(time.Now().Unix()) - 110
+	// In time order: ingest files a record into the newest bucket.
+	for i := 0; i < 30; i++ {
+		for c := 0; c < 30; c++ {
+			e.ingest(LogRec{TS: base + float64(i*3), IP: fmt.Sprintf("198.51.100.%d", 100+c), Host: "busy.example",
+				Method: "get", URI: fmt.Sprintf("/p/%d", i), Status: 200, Bytes: 5000, UA: "mozilla",
+				Upstream: true, UpstreamName: "cfm_apache"}, "raw")
+		}
+	}
+	outage := base + 100
+	for c := 0; c < 10; c++ {
+		ingest502(e, outage, fmt.Sprintf("192.0.2.%d", 10+c), "busy.example", 5)
+	}
+	const visitor = "203.0.113.77"
+	ingest502(e, outage+5, visitor, "busy.example", 25)
+	if got := emitPerIP(e); got[visitor] != "" {
+		t.Fatalf("a visitor of a vhost whose outage began seconds ago was challenged (%s)", got[visitor])
+	}
+}
+
 // A failing origin hides only the 5xx: a scanner's 404s still count, with the
-// 502s it drew left in its total.
+// 502s it drew left in its total, and its sample does not show a 502 that
+// did not count.
 func TestOriginDown_4xxStillCount(t *testing.T) {
 	e := origin5xxTestEngine()
 	now := float64(time.Now().Unix())
-	const scanner, visitor = "203.0.113.60", "203.0.113.61"
+	const scanner = "203.0.113.60"
 	for i := 0; i < 20; i++ {
 		e.ingest(LogRec{TS: now, IP: scanner, Host: "site.example", Method: "get",
 			URI: fmt.Sprintf("/wp-%d.php", i), Status: 404, Bytes: 100, UA: "x",
 			Upstream: true, UpstreamName: "cfm_apache"}, "raw")
 	}
-	for i := 0; i < 30; i++ {
-		ips := []string{visitor}
-		if i < 10 {
-			ips = append(ips, scanner)
+	visitors := []string{"203.0.113.61", "203.0.113.62"}
+	for _, v := range visitors {
+		ingest502(e, now, v, "site.example", 30)
+	}
+	ingest502(e, now, scanner, "site.example", 10) // its last request: a 502
+	got := emitPerIPAlerts(e)
+	a, ok := got[scanner]
+	if !ok || a.Extra["rule"] != "CHALLENGE_ERR_RATIO" {
+		t.Fatalf("the scanner's 404s must still count: %v", got)
+	}
+	if a.Extra["status"] != "" || a.Extra["status_uncounted"] != "502" {
+		t.Fatalf("the sample must not show the uncounted 502 as the status: status=%q status_uncounted=%q",
+			a.Extra["status"], a.Extra["status_uncounted"])
+	}
+	for _, v := range visitors {
+		if _, ok := got[v]; ok {
+			t.Fatalf("a visitor who only drew the failing origin's 502s was challenged: %v", got)
 		}
-		for _, ip := range ips {
-			e.ingest(LogRec{TS: now, IP: ip, Host: "site.example", Method: "get",
-				URI: "/", Status: 502, Bytes: 100, UA: "mozilla",
+	}
+}
+
+// With both 5xx triggers off, vhosts are not judged at all.
+func TestOrigin5xx_NotJudgedWithout5xxTriggers(t *testing.T) {
+	e := NewEngine(Config{
+		Every: time.Second, Window: 2 * time.Minute,
+		OpenRestySock:        "/nonexistent/cfm_origin5xx_test.sock",
+		ChallengeIP4xxRPSMin: 1,
+	})
+	now := float64(time.Now().Unix())
+	for c := 0; c < 3; c++ {
+		for i := 0; i < 30; i++ {
+			e.ingest(LogRec{TS: now, IP: fmt.Sprintf("203.0.113.%d", 10+c), Host: "x.example",
+				Method: "get", URI: "/", Status: 502, Bytes: 1, UA: "a",
 				Upstream: true, UpstreamName: "cfm_apache"}, "raw")
 		}
 	}
-	got := emitPerIP(e)
-	if got[scanner] != "CHALLENGE_ERR_RATIO" {
-		t.Fatalf("the scanner's 404s must still count: %v", got)
+	emitPerIP(e)
+	if len(e.origin5xxPrev()) != 0 {
+		t.Fatalf("a vhost was judged failing with both 5xx triggers off")
 	}
-	if _, ok := got[visitor]; ok {
-		t.Fatalf("a visitor who only drew the failing origin's 502s was challenged: %v", got)
+}
+
+// "Answering again" is reported only for a vhost that answered non-5xx
+// recently, never for one whose traffic stopped or that was dropped.
+func TestNoteOrigin5xxFailing_RecoveryNeedsAnAnswer(t *testing.T) {
+	e := origin5xxTestEngine()
+	turned, _ := e.noteOrigin5xxFailing(map[string]origin5xxUncounted{"a": {}, "b": {}, "c": {}}, nil)
+	if fmt.Sprint(turned) != "[a b c]" {
+		t.Fatalf("turned = %v", turned)
+	}
+	turned, recovered := e.noteOrigin5xxFailing(map[string]origin5xxUncounted{"c": {}}, map[string]int{"a": 12, "b": 0})
+	if len(turned) != 0 || fmt.Sprint(recovered) != "[a]" {
+		t.Fatalf("turned = %v, recovered = %v (b answered nothing)", turned, recovered)
 	}
 }
 
 // An address on an nft allow source (here the fleet allow feed) is never
-// challenged by the per-IP triggers, and gets no challenge_issued record.
+// challenged by the per-IP triggers, and gets no challenge_issued record;
+// a vhost in lockdown withdraws that exemption.
 func TestAllowListedClientNotChallenged(t *testing.T) {
 	proxyipfilter.ResetForTest()
 	t.Cleanup(proxyipfilter.ResetForTest)
@@ -160,12 +280,17 @@ func TestAllowListedClientNotChallenged(t *testing.T) {
 	if got[other] != "CHALLENGE_ERR_RATIO" {
 		t.Fatalf("the same traffic from an address not on the list must be challenged: %v", got)
 	}
-	if e.chalAPI != nil {
-		if _, ok := e.chalAPI.GetIP(node); ok {
-			t.Fatalf("an allow-listed client got a challenge_issued record")
-		}
+	if _, ok := e.chalAPI.GetIP(node); ok {
+		t.Fatalf("an allow-listed client got a challenge_issued record")
 	}
 	if why := e.challengeSkip(node, "api.example", "", "CHALLENGE_ERR_RATIO"); why != "allow:feed:MYALLOW" {
 		t.Fatalf("challengeSkip(node) = %q", why)
+	}
+	e.nginxBridge.setVhostLockdowns(map[string]time.Time{"api.example": time.Now().Add(time.Hour)})
+	if why := e.challengeSkip(node, "api.example", "", "CHALLENGE_ERR_RATIO"); why != "" {
+		t.Fatalf("a lockdown must withdraw the allow-list exemption: %q", why)
+	}
+	if why := e.challengeSkip(node, "other.example", "", "CHALLENGE_ERR_RATIO"); why != "allow:feed:MYALLOW" {
+		t.Fatalf("a lockdown elsewhere must not: %q", why)
 	}
 }

@@ -49,31 +49,39 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (`BATCH_NESTED`).
 
 ### Fixed
-- **A failing origin no longer gets its visitors challenged, and the fleet's
-  own nodes are not challenged at all.** On 2026-12-08, after a power cut,
-  mars's Apache stayed down for ~10 minutes; the edge answered 502 to
-  everything, and `CHALLENGE_ERR_RATIO` challenged orion and two more fleet
-  nodes polling controller.myip.gr's API (an API client cannot solve a
-  challenge, so orion's DNS-server sync failed too). The same rule challenged
-  scanners on virgo's vhosts only because their origin was down, and
-  `CHALLENGE_RPS_5XX` regularly challenged visitors loading images while a
-  site sat at its LVE limit (508) or its PHP answered 503/500. Now:
-  - a vhost whose origin is failing in the window (5xx at least half its
-    responses, or a fifth of them to two or more clients) holds no 5xx
-    against a client: they leave `CHALLENGE_RPS_5XX` and the 5xx half of
-    `CHALLENGE_ERR_RATIO` (the requests stay in the client's total, and its
-    4xx still count). A client that alone draws 5xx from a healthy vhost is
-    still challenged. A `[challenge_origin_5xx]` line in
-    `cfm.challenges.log` marks when a vhost turns failing and when it
-    recovers;
+- **A failing origin no longer gets its visitors challenged, and the
+  per-IP challenge triggers leave the fleet's own nodes alone.** On
+  2026-12-08, after a power cut, mars's Apache stayed down for ~10 minutes;
+  the edge answered 502 to everything, and `CHALLENGE_ERR_RATIO` challenged
+  orion and two more fleet nodes polling controller.myip.gr's API (an API
+  client cannot solve a challenge, so orion's DNS-server sync failed too).
+  The same rule challenged scanners on virgo's vhosts only because their
+  origin was down, and `CHALLENGE_RPS_5XX` regularly challenged visitors
+  loading images while a site sat at its LVE limit (508) or its PHP answered
+  503/500. Now:
+  - a client's 5xx on a vhost do not count toward `CHALLENGE_RPS_5XX` or the
+    5xx half of `CHALLENGE_ERR_RATIO` when the vhost's OTHER clients show its
+    origin failing: two or more of them drew 5xx, at least a fifth of their
+    responses, over the window or its last 30 s (so an outage that began
+    seconds ago on a busy vhost counts too). The requests stay in the
+    client's total and its 4xx still count. A client is judged without its
+    own requests, so one that alone drives a vhost into 5xx (a flood hitting
+    the LVE limit, a probe crashing a script) is still challenged, as is the
+    lone consumer of an API vhost. A `[challenge_origin_5xx]` line in
+    `cfm.challenges.log` marks when a vhost's 5xx start being left out, and
+    when it answers non-5xx again; a challenge whose last request was such a
+    5xx carries it as `status_uncounted`, not as its `status`;
   - the per-IP challenge triggers never challenge an address on an nft
     allow source: the fleet whitelist feed (every fleet node is on it),
     `cfm.allow`, the allow nets and dyndns allows, as they already did for
-    `IGNORE_IPS` / `IGNORE_NETS`. A vhost challenge (manual or automatic)
-    is unchanged;
+    `IGNORE_IPS` / `IGNORE_NETS`; a vhost in lockdown withdraws this, as it
+    does every client exemption. Vhost challenges (manual or automatic), WAF
+    challenge tiers and traffic-rule challenges are unchanged: an allow-listed
+    client can still meet those (Challenge Access-Control covers it there);
   - a client those triggers skip (IGNORE, allow list, challenge exclude) no
-    longer gets a `challenge_issued` row or log line: they were written
-    before the skip, so an exempt client showed as "Challenge served".
+    longer gets a `challenge_issued` row or log line, nor uses up the
+    section's per-tick budget: both happened before the skip, so an exempt
+    client showed as "Challenge served".
 
 ### Changed
 - **WAF promotion policy: a CVE under active exploitation may ship at
