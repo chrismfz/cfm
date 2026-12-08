@@ -654,6 +654,11 @@ type Engine struct {
 	// origin5xxFailing: the vhosts whose origin was failing at the last
 	// per-IP threshold pass (challenge_origin5xx.go), under emitMu.
 	origin5xxFailing map[string]struct{}
+	// lockedClients: the clients (CountKey) on vhosts in lockdown, cached
+	// for one emit pass (lockedVhostClients).
+	lockedClientsMu   sync.Mutex
+	lockedClients     map[string]bool
+	lockedClientsPass bool
 
 	// Subnet challenge emit cooldown
 	subnetLastChalEmit map[string]time.Time

@@ -537,6 +537,7 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
 	if out == nil {
 		return
 	}
+	defer e.beginLockedClientsPass()()
 
 	// A client's 5xx drawn while a vhost's origin failed for its other
 	// clients do not count against it (challenge_origin5xx.go). Judged once
@@ -548,7 +549,7 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
 		e.mu.RLock()
 		o5j = e.judgeOrigin5xx(prev)
 		e.mu.RUnlock()
-		e.noteOrigin5xxFailing(o5j.uncounted, o5j.recentOK)
+		e.noteOrigin5xxFailing(o5j.uncounted, o5j.recent)
 	}
 
         // NOTE: We may emit challenges from CHALLENGE_PATHS and/or from threshold rules.
@@ -1007,13 +1008,7 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                                         // NEW: sample method/status if known
                                         if ctx := lastCtx[c.ip]; ctx.Method != "" { extra["method"] = ctx.Method }
                                         sampleStatus := 0
-                                        // The sample may be from another vhost than c.host: only one
-                                        // on c.host is judged as uncounted there.
-                                        if ctx := lastCtx[c.ip]; ctx.Status != 0 {
-                                            j := o5j
-                                            if !strings.EqualFold(strings.TrimSpace(ctx.Host), strings.TrimSpace(c.host)) { j = nil }
-                                            sampleStatus = j.sampleStatus(c.ip, ctx.Host, ctx.Status, extra)
-                                        }
+                                        if ctx := lastCtx[c.ip]; ctx.Status != 0 { sampleStatus = o5j.sampleStatus(c.ip, ctx.Host, ctx.Status, extra) }
 
                                         a := core.Alert{
                                                 When:    now,
@@ -2499,6 +2494,7 @@ func (e *Engine) emitSubnetChallenges(now time.Time, out chan<- core.Alert) {
 	if out == nil || !e.cfg.ChallengeSubnetEnabled {
 		return
 	}
+	defer e.beginLockedClientsPass()()
 
 	type pairAgg struct {
 		sub  string

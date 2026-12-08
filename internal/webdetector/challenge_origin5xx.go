@@ -66,11 +66,16 @@ const (
 )
 
 // origin5xxSpan is a vhost's picture over a span of buckets: the responses,
-// the 5xx, and per client (CountKey) its 5xx and its responses.
+// the 5xx, and per client (CountKey) its 5xx and its responses. With a heavy
+// set (setHeavy) it also keeps the heavy clients' sums, so failingFor costs
+// O(1) whatever the vhost's number of clients.
 type origin5xxSpan struct {
 	total, c5xx int
 	client5xx   map[string]int
 	clientTotal map[string]int
+
+	heavy                     map[string]bool
+	hTotal, h5xx, h5xxClients int
 }
 
 // bucketSpan is one bucket's picture, from the per-address counters the
@@ -92,6 +97,18 @@ func bucketSpan(b *bucketSW, keyOf map[string]string) origin5xxSpan {
 	return s
 }
 
+// setHeavy sets the span's heavy clients and their sums.
+func (s *origin5xxSpan) setHeavy(h map[string]bool) {
+	s.heavy, s.hTotal, s.h5xx, s.h5xxClients = h, 0, 0, 0
+	for k := range h {
+		s.hTotal += s.clientTotal[k]
+		if n, ok := s.client5xx[k]; ok {
+			s.h5xx += n
+			s.h5xxClients++
+		}
+	}
+}
+
 // add adds (sign 1) or removes (sign -1) o's counts.
 func (s *origin5xxSpan) add(o *origin5xxSpan, sign int) {
 	if s.clientTotal == nil {
@@ -103,32 +120,42 @@ func (s *origin5xxSpan) add(o *origin5xxSpan, sign int) {
 	s.total += sign * o.total
 	s.c5xx += sign * o.c5xx
 	for k, n := range o.clientTotal {
+		if s.heavy[k] {
+			s.hTotal += sign * n
+		}
 		if s.clientTotal[k] += sign * n; s.clientTotal[k] == 0 {
 			delete(s.clientTotal, k)
 		}
 	}
 	for k, n := range o.client5xx {
+		before := s.client5xx[k]
 		if s.client5xx[k] += sign * n; s.client5xx[k] == 0 {
 			delete(s.client5xx, k)
+		}
+		if s.heavy[k] {
+			s.h5xx += sign * n
+			switch after := s.client5xx[k]; {
+			case before == 0 && after != 0:
+				s.h5xxClients++
+			case before != 0 && after == 0:
+				s.h5xxClients--
+			}
 		}
 	}
 }
 
 // failingFor reports whether, leaving client k's own requests and the heavy
 // clients' out, the others show the origin failing over this span.
-func (s *origin5xxSpan) failingFor(k string, heavy map[string]bool) bool {
-	others, total, c5xx := 0, s.total, s.c5xx
-	for c, n := range s.client5xx {
-		if c == k || heavy[c] {
+func (s *origin5xxSpan) failingFor(k string) bool {
+	others := len(s.client5xx) - s.h5xxClients
+	total := s.total - s.hTotal
+	c5xx := s.c5xx - s.h5xx
+	if !s.heavy[k] {
+		if n, ok := s.client5xx[k]; ok {
+			others--
 			c5xx -= n
-			continue
 		}
-		others++
-	}
-	for c, n := range s.clientTotal {
-		if c == k || heavy[c] {
-			total -= n
-		}
+		total -= s.clientTotal[k]
 	}
 	if others < originFailingOthers {
 		return false
@@ -174,7 +201,7 @@ type origin5xxJudgement struct {
 	// at[address|host]: some of the address's 5xx there were left out.
 	at        map[string]bool
 	uncounted map[string]origin5xxUncounted // per vhost, for the log
-	recentOK  map[string]int                // non-5xx in the last originSpan, vhosts of prev
+	recent    map[string]origin5xxRecent    // the last originSpan's answers, vhosts of prev
 }
 
 // skips reports whether ip's 5xx in bucket b of host do not count.
@@ -211,7 +238,7 @@ func (j *origin5xxJudgement) sampleStatus(ip, host string, status int, extra map
 }
 
 // judgeOrigin5xx judges every vhost's 5xx (the caller holds e.mu). prev is
-// the set of vhosts the last pass reported failing, for recentOK. Each
+// the set of vhosts the last pass reported failing, for recent. Each
 // bucket's picture is built once; the span around a bucket is a running sum
 // (buckets are in time order), so a pass is linear in the window.
 func (e *Engine) judgeOrigin5xx(prev map[string]struct{}) *origin5xxJudgement {
@@ -220,7 +247,7 @@ func (e *Engine) judgeOrigin5xx(prev map[string]struct{}) *origin5xxJudgement {
 		keyOf:     map[string]map[string]string{},
 		at:        map[string]bool{},
 		uncounted: map[string]origin5xxUncounted{},
-		recentOK:  map[string]int{},
+		recent:    map[string]origin5xxRecent{},
 	}
 	for host, hs := range e.hosts {
 		if hs == nil || len(hs.buckets) == 0 {
@@ -229,11 +256,14 @@ func (e *Engine) judgeOrigin5xx(prev map[string]struct{}) *origin5xxJudgement {
 		bs := hs.buckets
 		recentFrom := bs[len(bs)-1].to.Add(-originSpan)
 		if _, was := prev[host]; was {
+			var r origin5xxRecent
 			for i := range bs {
 				if bs[i].to.After(recentFrom) {
-					j.recentOK[host] += bs[i].total - bs[i].c5xx
+					r.ok += bs[i].total - bs[i].c5xx
+					r.c5xx += bs[i].c5xx
 				}
 			}
+			j.recent[host] = r
 		}
 		has5xx := false
 		for i := range bs {
@@ -265,11 +295,14 @@ func (e *Engine) judgeOrigin5xx(prev map[string]struct{}) *origin5xxJudgement {
 			win.add(&spans[i], 1)
 		}
 		heavy := win.heavyClients()
+		win.setHeavy(heavy)
+		winFailing := map[string]bool{} // per client: the window's verdict
 		var hostSkip map[time.Time]map[string]bool
 		u := origin5xxUncounted{total: win.total}
 		skippedClients := map[string]bool{}
 		current := false // a bucket in the last originSpan had 5xx left out
 		var around origin5xxSpan
+		around.setHeavy(heavy)
 		lo, hi := 0, 0 // around = spans[lo:hi]
 		for i := range bs {
 			b := &bs[i]
@@ -286,7 +319,12 @@ func (e *Engine) judgeOrigin5xx(prev map[string]struct{}) *origin5xxJudgement {
 			}
 			for ip, n := range b.ips5xx {
 				k := keyOf[ip]
-				if !win.failingFor(k, heavy) && !around.failingFor(k, heavy) {
+				wf, ok := winFailing[k]
+				if !ok {
+					wf = win.failingFor(k)
+					winFailing[k] = wf
+				}
+				if !wf && !around.failingFor(k) {
 					continue
 				}
 				if hostSkip == nil {
@@ -319,6 +357,16 @@ func (e *Engine) judgeOrigin5xx(prev map[string]struct{}) *origin5xxJudgement {
 	return j
 }
 
+// origin5xxRecent is a vhost's answers over its last originSpan.
+type origin5xxRecent struct{ ok, c5xx int }
+
+// answering reports whether the vhost answered non-5xx, and its 5xx are
+// under originFailingSharePct of its answers: a lone or heavy client's 5xx,
+// which are never left out, do not make a failing origin read as answering.
+func (r origin5xxRecent) answering() bool {
+	return r.ok > 0 && r.c5xx*100 < (r.ok+r.c5xx)*originFailingSharePct
+}
+
 // origin5xxUncounted is what a pass left out on one vhost.
 type origin5xxUncounted struct {
 	c5xx    int // the 5xx left out
@@ -331,10 +379,11 @@ type origin5xxUncounted struct {
 // is in the set while 5xx in its last originSpan are left out (older outage
 // buckets stay skipped to the window's end, but do not keep it there), and
 // leaves it when none are; that is logged as the
-// origin answering only when it did answer non-5xx recently (recentOK), not
-// when its traffic merely stopped or aged out. It returns the vhosts it
+// origin answering only when it did answer recently, mostly non-5xx
+// (origin5xxRecent.answering), not when its traffic merely stopped or aged
+// out. It returns the vhosts it
 // reports as turned failing and as answering again (sorted).
-func (e *Engine) noteOrigin5xxFailing(now map[string]origin5xxUncounted, recentOK map[string]int) (turned, recovered []string) {
+func (e *Engine) noteOrigin5xxFailing(now map[string]origin5xxUncounted, recent map[string]origin5xxRecent) (turned, recovered []string) {
 	e.emitMu.Lock()
 	prev := e.origin5xxFailing
 	e.origin5xxFailing = make(map[string]struct{}, len(now))
@@ -348,7 +397,7 @@ func (e *Engine) noteOrigin5xxFailing(now map[string]origin5xxUncounted, recentO
 		}
 	}
 	for h := range prev {
-		if _, still := now[h]; !still && recentOK[h] > 0 {
+		if _, still := now[h]; !still && recent[h].answering() {
 			recovered = append(recovered, h)
 		}
 	}
@@ -418,8 +467,9 @@ func (e *Engine) challengeSkip(ip, host, ua, rule string) string {
 }
 
 // clientOnLockedVhost reports whether host, or any vhost ip (or an address of
-// its /64) sent requests to in the window, is in lockdown. Lockdowns are rare: with none (the usual
-// case) it costs one read-locked length check. The caller must not hold e.mu.
+// its /64) sent requests to in the window, is in lockdown. Lockdowns are
+// rare: with none (the usual case) it costs one read-locked length check.
+// The caller must not hold e.mu.
 func (e *Engine) clientOnLockedVhost(ip, host string) bool {
 	br := e.nginxBridge
 	if !br.hasVhostLockdowns() {
@@ -431,27 +481,53 @@ func (e *Engine) clientOnLockedVhost(ip, host string) bool {
 	}
 	// The counts group an IPv6 client by its /64 (firewall.CountKey): a
 	// sibling address on a locked-down vhost counts as the client's.
-	key := firewall.CountKey(ip)
-	grouped := key != ip
+	return e.lockedVhostClients(now)[firewall.CountKey(ip)]
+}
+
+// lockedVhostClients returns the clients (CountKey) that sent requests to a
+// vhost in lockdown in the window. Inside an emit pass
+// (beginLockedClientsPass) one scan serves every candidate; outside one it
+// is scanned afresh. The caller must not hold e.mu.
+func (e *Engine) lockedVhostClients(now time.Time) map[string]bool {
+	e.lockedClientsMu.Lock()
+	defer e.lockedClientsMu.Unlock()
+	if e.lockedClientsPass && e.lockedClients != nil {
+		return e.lockedClients
+	}
+	br := e.nginxBridge
+	set := map[string]bool{}
 	e.mu.RLock()
-	defer e.mu.RUnlock()
 	for h, hs := range e.hosts {
 		if hs == nil || !br.vhostLockedDown(h, now) {
 			continue
 		}
 		for i := range hs.buckets {
-			if hs.buckets[i].ips[ip] > 0 {
-				return true
-			}
-			if !grouped {
-				continue
-			}
 			for a := range hs.buckets[i].ips {
-				if a != ip && firewall.CountKey(a) == key {
-					return true
-				}
+				set[firewall.CountKey(a)] = true
 			}
 		}
 	}
-	return false
+	e.mu.RUnlock()
+	if e.lockedClientsPass {
+		e.lockedClients = set
+	}
+	return set
+}
+
+// beginLockedClientsPass starts an emit pass's cache of lockedVhostClients;
+// the returned func ends it. A pass begun inside another (the subnet pass
+// runs inside the per-IP one) keeps the outer pass's cache.
+func (e *Engine) beginLockedClientsPass() func() {
+	e.lockedClientsMu.Lock()
+	if e.lockedClientsPass {
+		e.lockedClientsMu.Unlock()
+		return func() {}
+	}
+	e.lockedClientsPass, e.lockedClients = true, nil
+	e.lockedClientsMu.Unlock()
+	return func() {
+		e.lockedClientsMu.Lock()
+		e.lockedClientsPass, e.lockedClients = false, nil
+		e.lockedClientsMu.Unlock()
+	}
 }

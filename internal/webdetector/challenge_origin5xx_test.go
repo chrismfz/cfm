@@ -17,41 +17,74 @@ func TestOrigin5xxSpan_FailingFor(t *testing.T) {
 		clientTotal: map[string]int{"a": 30, "b": 10, "c": 10},
 	}
 	// For a: others b, c (2 clients) drew 10 of 70 = 14%: under a fifth.
-	if s.failingFor("a", nil) {
+	if s.failingFor("a") {
 		t.Errorf("a's own 5xx must not make the vhost fail for a")
 	}
 	// For b: others a, c drew 35 of 90 = 39%, from 2 clients.
-	if !s.failingFor("b", nil) {
+	if !s.failingFor("b") {
 		t.Errorf("b: others show the origin failing")
 	}
 	// For d: others a, b, c drew 40 of 100.
-	if !s.failingFor("d", nil) {
+	if !s.failingFor("d") {
 		t.Errorf("d: others show the origin failing")
 	}
 	// One other client is not enough, whatever its share.
 	one := origin5xxSpan{total: 50, c5xx: 50,
 		client5xx: map[string]int{"a": 25, "b": 25}, clientTotal: map[string]int{"a": 25, "b": 25}}
-	if one.failingFor("a", nil) {
+	if one.failingFor("a") {
 		t.Errorf("a single other client must not make the vhost fail")
 	}
-	if (&origin5xxSpan{}).failingFor("a", nil) {
+	if (&origin5xxSpan{}).failingFor("a") {
 		t.Errorf("empty span")
 	}
 }
 
 // Heavy clients are left out of the others: b and c cannot exempt each other.
 func TestOrigin5xxSpan_HeavyOthersLeftOut(t *testing.T) {
-	s := origin5xxSpan{
-		total: 260, c5xx: 240,
-		client5xx:   map[string]int{"b": 80, "c": 80, "d": 80},
-		clientTotal: map[string]int{"b": 80, "c": 80, "d": 80, "v": 20},
+	mk := func() origin5xxSpan {
+		return origin5xxSpan{
+			total: 260, c5xx: 240,
+			client5xx:   map[string]int{"b": 80, "c": 80, "d": 80},
+			clientTotal: map[string]int{"b": 80, "c": 80, "d": 80, "v": 20},
+		}
 	}
-	heavy := map[string]bool{"b": true, "c": true, "d": true}
-	if s.failingFor("b", heavy) {
-		t.Errorf("heavy others must not make the vhost fail for b")
+	s := mk()
+	if !s.failingFor("b") {
+		t.Errorf("without a heavy set the others do show failing")
 	}
-	if !s.failingFor("b", nil) {
-		t.Errorf("without the heavy set the others do show failing")
+	s.setHeavy(map[string]bool{"b": true, "c": true, "d": true})
+	if s.failingFor("b") || s.failingFor("v") {
+		t.Errorf("heavy others must not make the vhost fail")
+	}
+}
+
+// The running sums add and remove keep the heavy sums setHeavy computes, so
+// failingFor answers the same as on a span built whole.
+func TestOrigin5xxSpan_RunningHeavySums(t *testing.T) {
+	heavy := map[string]bool{"h": true}
+	b1 := origin5xxSpan{total: 30, c5xx: 25,
+		client5xx: map[string]int{"h": 20, "a": 5}, clientTotal: map[string]int{"h": 20, "a": 10}}
+	b2 := origin5xxSpan{total: 20, c5xx: 10,
+		client5xx: map[string]int{"b": 5, "c": 5}, clientTotal: map[string]int{"b": 10, "c": 10}}
+	var run origin5xxSpan
+	run.setHeavy(heavy)
+	run.add(&b1, 1)
+	run.add(&b2, 1)
+	var whole origin5xxSpan
+	whole.add(&b1, 1)
+	whole.add(&b2, 1)
+	whole.setHeavy(heavy)
+	if run.hTotal != whole.hTotal || run.h5xx != whole.h5xx || run.h5xxClients != whole.h5xxClients {
+		t.Fatalf("running %+v, whole %+v", run, whole)
+	}
+	run.add(&b1, -1)
+	if run.hTotal != 0 || run.h5xx != 0 || run.h5xxClients != 0 {
+		t.Fatalf("after removing b1: %+v", run)
+	}
+	for _, k := range []string{"a", "b", "z"} {
+		if run.failingFor(k) != b2.failingFor(k) {
+			t.Fatalf("failingFor(%s) differs after removal", k)
+		}
 	}
 }
 
@@ -265,9 +298,17 @@ func TestNoteOrigin5xxFailing_RecoveryNeedsAnAnswer(t *testing.T) {
 	if fmt.Sprint(turned) != "[a b c]" {
 		t.Fatalf("turned = %v", turned)
 	}
-	turned, recovered := e.noteOrigin5xxFailing(map[string]origin5xxUncounted{"c": {}}, map[string]int{"a": 12, "b": 0})
+	turned, recovered := e.noteOrigin5xxFailing(map[string]origin5xxUncounted{"c": {}},
+		map[string]origin5xxRecent{"a": {ok: 12, c5xx: 1}, "b": {}, "d": {}})
 	if len(turned) != 0 || fmt.Sprint(recovered) != "[a]" {
 		t.Fatalf("turned = %v, recovered = %v (b answered nothing)", turned, recovered)
+	}
+	// A vhost whose recent answers are still mostly 5xx (a lone or heavy
+	// client's, never left out) is not reported answering.
+	e.noteOrigin5xxFailing(map[string]origin5xxUncounted{"x": {}}, nil)
+	_, recovered = e.noteOrigin5xxFailing(nil, map[string]origin5xxRecent{"x": {ok: 1, c5xx: 30}})
+	if len(recovered) != 0 {
+		t.Fatalf("a vhost still answering 5xx was reported answering: %v", recovered)
 	}
 }
 
@@ -493,5 +534,41 @@ func TestOrigin5xxJudgement_SampleStatus(t *testing.T) {
 	extra = map[string]string{}
 	if st := (*origin5xxJudgement)(nil).sampleStatus("192.0.2.1", "site.example", 502, extra); st != 502 || extra["status"] != "502" {
 		t.Fatalf("nil judgement: st=%d extra=%v", st, extra)
+	}
+}
+
+// CHALLENGE_PATHS records its sample (the client's last error, whose host
+// and URI the alert carries) through sampleStatus too: a 502 left out there
+// is status_uncounted.
+func TestChallengePaths_SampleStatusUncounted(t *testing.T) {
+	e := NewEngine(Config{
+		Every: time.Second, Window: 2 * time.Minute,
+		OpenRestySock:          "/nonexistent/cfm_origin5xx_test.sock",
+		ChallengeIPErrRatioMin: 0.4, ChallengeIP5xxRPSMin: 0.1, ChallengeIP4xxRPSMin: 1,
+		ChallengePathsEnabled: true, ChallengePathsList: []string{"/.env"}, ChallengePathsCount: 1,
+	})
+	now := float64(time.Now().Unix())
+	for c := 0; c < 3; c++ {
+		ingest502(e, now, fmt.Sprintf("192.0.2.%d", 10+c), "down.example", 10)
+	}
+	const scanner = "203.0.113.66"
+	e.ingest(LogRec{TS: now, IP: scanner, Host: "up.example", Method: "get", URI: "/.env",
+		Status: 404, Bytes: 1, UA: "x", Upstream: true, UpstreamName: "cfm_apache"}, "raw")
+	ingest502(e, now, scanner, "down.example", 1) // its last request: an uncounted 502
+	var a core.Alert
+	out := make(chan core.Alert, 64)
+	e.emitIPChallenges(time.Now(), out)
+	close(out)
+	for x := range out {
+		if x.Key == scanner && x.Extra["rule"] == "CHALLENGE_PATHS" {
+			a = x
+		}
+	}
+	if a.Key == "" {
+		t.Fatalf("the scanner was not challenged for its /.env")
+	}
+	if a.Extra["host"] != "down.example" || a.Extra["status_uncounted"] != "502" || a.Extra["status"] != "" {
+		t.Fatalf("the uncounted 502 must be status_uncounted: host=%q status=%q status_uncounted=%q", a.Extra["host"],
+			a.Extra["status"], a.Extra["status_uncounted"])
 	}
 }
