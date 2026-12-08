@@ -378,6 +378,35 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-08 evening — what an automatic arm challenges that is not a page (8 nodes, edge logs ~12-02 → 12-08, read-only)
+
+Step 1 of the "challenge browser navigations only" proposal (`docs/challenge-arming.md` §3): every edge request answered `up=cfm_challenge` on a host while it was under an automatic arm (2 273 arms; `auto_on` → `auto_off`, capped at 2 h), classed by path and UA, joined with each client's outcome on the challenge lines.
+- **Coverage:** the edge logs rotate by size, so 3–7 days per node (rigel 12-05 → 08, earth 12-03 → 08, mars / virgo / speedhost 12-02 → 08); orion's 12-08 is missing (the outcome join hit "argument list too long" at ~50k IPs); the outcome step completed in 17 of 26 runs.
+- **Challenged:** 1 017 323 requests, 447 758 client-host pairs.
+  - page / browser: 67.8 % of requests, 90.1 % of clients;
+  - page / declared crawler (Ahrefs, Amazonbot, Baidu, Amzn-SearchBot, Exa, Semrush, Yandex, the AI crawlers): 29.6 % / 6.8 %;
+  - **everything that is not a page: 2.3 % of requests, 2.9 % of clients** (12 891), half with a browser UA. 89 % never posted to verify, 2.4 % solved.
+- **What the non-page part is** (share of the top paths): 42 % crawler files (`robots.txt`, `sitemap*.xml`, `llms.txt`, `ads.txt`, `security.txt`, on every node); 18 % AJAX on a few hosts (www.anastasiadi.gr admin-ajax the largest, polis-hammam.gr, armafabrics.gr, eranistis.net, eges.gr, megashopgr.gr, e-vafeiadis.gr `web_search.php?ajax`); 15 % feeds (expertnews.gr `/feed`, kalikantzaros.gr, eranistis.net, mygreecetours.org); ~9 % product slugs with a dot (misclassed pages); the rest wp-json / xmlrpc probes, assets, oEmbed fetchers.
+- **Integrations caught, all small:** Jetpack / WordPress.com 38 IPs, FeedBurner 32, Automattic Feed Fetcher 30, UptimeRobot 25 and StatusCake 13 (false "down" reports during an arm), Storebot-Google 13, Google-Apps-Script 3, eDiscountBot (ediscount.gr) 1. **No BestPrice, Skroutz, Google Merchant, ERP, payment or courier traffic**: the operator's excludes hold.
+- **Suspicious:** 168 IPs with a bare "Googlebot-Video" UA on earth (FCrDNS not checked), 351 empty-UA clients, probes for `credentials.json` and `wp-json/wp/v2/users/me`, a malformed font path on mountain-house.gr hit by 72 IPs.
+- **Decided (operator):** "navigations only" is not built: it would reach only that 2.9 %, the crawlers load pages and stay challenged, and header classes are the client's word. Instead: a fixed exemption for the crawler files (its own PR) and per-host excludes for the AJAX / feed hosts. Recorded in `docs/challenge-arming.md` §3 and §7.
+
+### 2026-12-08 evening — the always-on challenge on `webmail.` / `cpanel.` / `whm.` (8 nodes, `cfm.challenges.log` 11-24 → 12-08, read-only)
+
+Asked by the operator: does the `vhost_config` challenge on the panel proxy subdomains (kept since a WHM root hole) hurt people?
+- **Per IP and subdomain (summed per node):** webmail 2 064 solved only / 1 rejected then solved / 461 rejected and never solved / 3 shown Continue only; cpanel 533 / 8 / 684 / 7; whm 37 / 0 / 9 / 0. `verify_reject` only: 157 webmail, 87 cpanel, mostly `bad_token`.
+- **People:** not one GR / CY address among the rejected-never-solved. About 8 GR mobile users (OTE, Vodafone, all on `c28caa00`) saw Continue and never passed: ~0.5 a day fleet-wide, an upper bound (a phone that changed address and passed on the new one counts here), against ~80 GR webmail passes a day.
+- **The rejected are farms:** `cdf341f7` (141 webmail IPs, mostly Google AS15169, mobile UA, `sw_renderer,touch_lie`, never seen solving); HostRoyale ~330, Google + Google Cloud ~200, M247, Datacamp, UAB code200, Amazon; earth's 327-IP `sw_renderer,mobile_hw_lie` mobile-UA farm on its `cpanel.` hosts. It does not stop them all: datacenter IPs also solve on `cpanel.`.
+- **Unresolved:** 74 webmail rejects without a country (the script took geo from the IP's first line, a `verify_reject`), and 367 webmail IPs with `bad_token` only (~86 with a mobile UA): a phone changing network between page and verify, or not people; not classified.
+- **Decided (operator): kept.** Recorded in `docs/challenge-arming.md` §1.
+
+### 2026-12-08 evening — the confirm fallback, 30 days (8 nodes, `cfm.challenges.log` 11-08 → 12-08, read-only)
+
+- **28 asks to 17 IPs, 0 clicks.** The first ask is 11-25 (the day "v2 everywhere" shipped); about one a day, 10 on 12-01. Logs reach 11-08 on seven nodes (11-21 → 11-24 may sit inside one large file), speedhost from 11-26.
+- **Asked:** GR 27, CY 1; Wind / Nova 12 (one desktop on qualityweb: `6baa7207`, `mac_sw`, mostly inharmony.gr), OTE 6, Vodafone 4; 10 mobile asks (`sw_renderer,mobile_hw_lie,no_input`, hs 140), mostly on tenants' own `cpanel.` / `webmail.` hosts; `c28caa00` 12 on five nodes. All under the `vhost` grain, all web.
+- **The click path works:** the code writes `v2_rescued=confirm` on the passing solve (pinned by `challenge_v2_fallback_test.go`), and the same Continue button on the ask is clicked by GR / CY people (21 of 37 on 12-08). So 0 is a real 0: in a month the fallback rescued no one and handed the farm nothing.
+- **Open (operator):** `CHALLENGE_V2_FALLBACK = off` would remove the only use of GR / CY as a criterion with no measured cost (`docs/challenge.md` §14); `all` would offer the button to every farm reject (the farm clicks 0.13 % of asks, ~250 passes a day at ~195 000 rejects). Not decided.
+
 ### 2026-12-08 — 24 h read (8 nodes, 12-07 19:30 → 12-08 ~19:40 EET, read-only)
 
 Three deploys (02:07, 03:16, 16:01), and a power cut that rebooted 7 nodes at 09:22–09:53 (orion did not reboot).
