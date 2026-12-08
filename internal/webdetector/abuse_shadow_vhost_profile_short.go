@@ -66,7 +66,7 @@ import (
 // "not measured", never a zero. A single reading convicts nothing: a news
 // site's readers come from a few mobile ASNs, an app sends no Referer, a
 // returning visitor has the assets cached. They are read side by side to find
-// what separates readers, crawlers and farms (master plan V1).
+// what separates readers, crawlers and farms (docs/challenge-arming.md, V1).
 const (
 	vhostProfileASNLookups    = 200
 	vhostProfileNoassetMinDyn = 3

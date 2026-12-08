@@ -1267,7 +1267,7 @@ if waf_mode ~= "off" and uri ~= decision_uri and uri ~= "/__cfm_verify" then
     end
 end
 
--- 2f) Fleet-armed fingerprint policy (panel-port consult — master plan item).
+-- 2f) Fleet-armed fingerprint policy (panel-port consult — docs/challenge.md §2.4).
 -- The SAME operator-armed per-fingerprint policy the web edge enforces at
 -- cfm.lua Step 0c now covers the panel ports: an armed `deny` 403s the TLS
 -- bucket on :2083/:2087/:2096 too (a farm that solved a web challenge could

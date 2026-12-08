@@ -1,6 +1,6 @@
 package webdetector
 
-// Fingerprint-policy enforcement (master plan E3, node slice — Phase C).
+// Fingerprint-policy enforcement (docs/challenge.md, E3, node slice — Phase C).
 //
 // cfm-web is the fleet's fingerprint-reputation store; an operator arms a
 // per-fingerprint action there (challenge / challenge_v2 / deny) and the node

@@ -85,7 +85,7 @@ redesigned challenge page (#1877). The rest of this section is as of
   no longer refuses in-app browsers as a bad UA).
 
   Releases 2026.11.03 to 2026.11.09 added, in this area: #1637 (humanity
-  context on `solver_farm` findings, master plan candidate 3), #1645 (Meta
+  context on `solver_farm` findings, `docs/challenge.md`, candidate 3), #1645 (Meta
   crawlers get their own image throttle budget) and #1646 (the
   challenge-exclude file skips google-xrawler from Google's own network).
 
@@ -180,10 +180,10 @@ redesigned challenge page (#1877). The rest of this section is as of
   orphan `HUMANITY_*` keys left to an operator cleanup. Read 4
   (2026-10-27) closed the last two: α is closed, not built (the walled class
   has 0 rejects since #1615), and the `solver_farm` defaults are
-  180s / 30 / 15. Master plan §5 E4 holds the record.
+  180s / 30 / 15. `docs/challenge.md` holds the record (E4).
 - **Open decisions** (as proposed in read 3):
   1. **The rescue.** **Decided 2026-10-20: capped at 100** (rescue only
-     `hs ≤ 100`, whatever the fail score; master plan §5 E4). In
+     `hs ≤ 100`, whatever the fail score; `docs/challenge.md`, E4). In
      three weeks it never fired, so the cap costs no measured human. It
      keeps the device-claim farm families (`mobile_hw_lie` /
      `mac_hw_lie`, ~93 000 of read 3's 153 354 rejects) rejected even if
@@ -293,8 +293,8 @@ Kept here so a later session finds them; strike one when it is done or decided.
 - ~~**`ask_clk` shadow (C6)**~~ — **armed 2026-12-04** (`CHALLENGE_V2_ASK_CLK_SKIP`, clicks from 5+ networks too; skipped solves read `ask_skip=clk`). Was: **`ask_clk` shadow (C6)** (24 h read done, entry 2026-12-04 evening): reads 2026-12-04 09:00 and 21:00 EET, and about an hour after its deploy: where `would_skip_clk=1` falls (people's vhosts vs the farm's), together with the hotfix #1891's read.
 - **The armed would_ask ask (#1886)**: first read 2026-12-03 21:00 EET, then 24 h: asks per vhost, clicks per group (farm fps, `5b6cecc9`, GR/CY people), `v2_clk` of farm vs people's clicks, `would_ask_in=key`, verify 403s per CGNAT address. Kill switch `CHALLENGE_V2_CONFIRM_ASK = 0`.
 - **#1886 leftovers (minor, fail-safe)**: a reject that joined, then a pass on the same cookie, does not count its network for `join`; the button's 270 s staleness reads the client's wall clock; the echo store's slack covers a PoW TTL up to ~10 minutes.
-- ~~**Unsolved-challenge hold exit review: by 2026-12-08**~~ — **decided 2026-12-07: `enforce` by default, `CHALLENGE_UNIQHOSTS_IP` kept at log** (`CHALLENGE_UNSOLVED_HOLD_LOG_REASONS`; read: entry 2026-12-07; master plan §5 candidate 7).
-- **N3** (HTTP/2 fingerprint at the edge): built 2026-12-07, SHADOW (cfm-edge `patches/nginx/0002`, `cfm_tlsfp` field 10, `h2fp=` on the challenge lines; browser table: entry 2026-12-07 night "N3"). Open: the first fleet read of `h2fp=` (convicted farm fingerprints against people with input) once the patched cfm-edge is deployed, and Safari's value from a real device. ~~**N4**~~ (network-bound page token and clearance) — **dropped 2026-12-07**: the binding stays exact (entry 2026-12-07 night "N4"; master plan N4).
+- ~~**Unsolved-challenge hold exit review: by 2026-12-08**~~ — **decided 2026-12-07: `enforce` by default, `CHALLENGE_UNIQHOSTS_IP` kept at log** (`CHALLENGE_UNSOLVED_HOLD_LOG_REASONS`; read: entry 2026-12-07; `docs/challenge.md` §9, the unsolved-challenge hold).
+- **N3** (HTTP/2 fingerprint at the edge): built 2026-12-07, SHADOW (cfm-edge `patches/nginx/0002`, `cfm_tlsfp` field 10, `h2fp=` on the challenge lines; browser table: entry 2026-12-07 night "N3"). Open: the first fleet read of `h2fp=` (convicted farm fingerprints against people with input) once the patched cfm-edge is deployed, and Safari's value from a real device. ~~**N4**~~ (network-bound page token and clearance) — **dropped 2026-12-07**: the binding stays exact (entry 2026-12-07 night "N4"; `docs/challenge.md`, N4).
 - **Retired 2026-12-04** (fleet read, 6 nodes, 458 Greek solves with real input, 26 Greek clickers, ~38 900 farm solves; none of them separated people from farms): `pow_khs=`, `ua_lag=` (also off `signal=post_solve`; so "`ua_lag` kept across a daemon restart" is dropped from the queue), `scr_shape=`, `cvw=` and `raf` inside `sig=` (the page no longer measures `cvw` or `raf`).
 - **Retired 2026-12-04: Signal O** (`signal=origin_403_burst`, knobs `ABUSE_SHADOW_ORIGIN403` / `_PER_MIN`): zero lines in 29 days of `cfm.abuse_shadow.log` on earth and qualityweb, none that day on orion; in 8 days of edge logs on titan, earth, orion and speedhost no POST was answered 403 by the origin outside CFM's own paths (the edge WAF refuses them first: titan `cfm_block` POST 403s 4 803 admin-ajax, 5 582 xmlrpc.php, 3 556 wp-login.php), and its case (CVE-2026-19632 TranslatePress) is WAF_CVE block rules 10018/10019/10020.
 - **Not yet in the plan, from the 2026-12 sessions**: the BPF TCP/SYN OS fingerprint PR (an OS claim checked against the TCP stack). Each needs a line in `docs/challenge.md` §14 before it starts.
@@ -2063,7 +2063,7 @@ let GR/CY visitors through unchallenged.
   unchallenged requests (the audience estimate), and how stable it is week
   to week.
 - **Where it sits:** it reuses the E3 country floor's machinery (the geo
-  resolver) at vhost grain. It needs a master-plan entry before code: this
+  resolver) at vhost grain. It needs an entry in `docs/challenge.md` before code: this
   is a D5 amendment (who an automatic arm covers), not a tell.
 
 **(c) Plan order.** (b) as a design note and one more read (read 8) of the
@@ -3101,7 +3101,7 @@ on 2026-09-29/30, and the nodes have run 2026.10.04 since 2026-10-04.
 - **Watch items:**
   1. `hs=-` passes under an arm (227 on orion). This is D5b working as
      designed. If the share grows, it is the farm's way past the arm, and
-     that becomes a master-plan decision.
+     that becomes a decision in `docs/challenge.md`.
   2. Google-Read-Aloud was still served the challenge on rigel after the
      #1539 rule loaded. The rule loaded at 10-04 20:22Z (14 rules). The
      challenge was then served on karol.gr and megashopgr.gr from 10-04

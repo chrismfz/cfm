@@ -38,7 +38,7 @@ func webdetectorBridgeConfig(global, wdKV map[string]string) sslcollector.Webdet
 		PanelWAFMode:      kvStrClean(wdKV, "PANEL_WAF_MODE", "enforce"),
 		PanelDecisionMode: kvStrClean(wdKV, "PANEL_DECISION_MODE", "enforce"),
 		// Panel-port consult of the fleet-armed fingerprint policy
-		// (master plan item): an operator-armed fp `deny` covers the
+		// (docs/challenge.md §2.4): an operator-armed fp `deny` covers the
 		// panel ports too. Same off|logonly|enforce ladder and
 		// enforce default as its siblings; FP_POLICY=0 still kills
 		// the whole consult regardless of this mode.

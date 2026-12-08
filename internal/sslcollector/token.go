@@ -283,8 +283,8 @@ type WebdetectorBridgeConfig struct {
 	PanelDecisionMode string
 	// PanelFPPolicyMode is the panel-port consult mode for the fleet-armed
 	// fingerprint policy ("off"|"logonly"|"enforce"), sourced from
-	// detectors.conf [webdetector] PANEL_FP_POLICY_MODE — the master plan's
-	// "panel-port fp-policy consult": an operator-armed fingerprint `deny`
+	// detectors.conf [webdetector] PANEL_FP_POLICY_MODE — the "panel-port
+	// fp-policy consult" (docs/challenge.md §2.4): an operator-armed fingerprint `deny`
 	// covers :2083/:2087/:2096 too. Same resolution chain and "empty →
 	// enforce" rendering as the other panel modes; the global FPPolicy=false
 	// still kills the consult regardless of this mode.
