@@ -4687,6 +4687,18 @@ func (e *Engine) isBypassed(ip string) bool {
 // It resolves ASN / PTR via the engine's enricher if available.
 // ua is best-effort (callers pass "" when unknown; ua=* rules still match).
 func (e *Engine) isExcluded(ip, host, ua, rule string) bool {
+	var lookup func(string) enrich.Result
+	if e.enr != nil {
+		lookup = e.enr.Lookup
+	}
+	return e.isExcludedWith(ip, host, ua, rule, lookup)
+}
+
+// isExcludedWith is isExcluded with the enricher read given: the one
+// matcher (CLAUDE.md §5), for callers that must not resolve a fresh PTR
+// (the UNIQUA would_challenge line passes LookupCachedOrGeo). lookup nil:
+// no ASN / PTR.
+func (e *Engine) isExcludedWith(ip, host, ua, rule string, lookup func(string) enrich.Result) bool {
 	if e.challengeExcludes != nil && e.challengeExcludes.MatchChallenge(host) {
 		//logging.Logf("[challenge][debug] exclude_store_match ip=%s host=%s ua=%q rule=%s", ip, host, ua, rule)
 		return true
@@ -4696,8 +4708,8 @@ func (e *Engine) isExcluded(ip, host, ua, rule string) bool {
 		return false
 	}
 	asn, ptr := "", ""
-	if e.enr != nil {
-		r := e.enr.Lookup(ip)
+	if lookup != nil {
+		r := lookup(ip)
 		if r.ASN > 0 {
 			asn = fmt.Sprintf("AS%d", r.ASN)
 		}

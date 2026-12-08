@@ -1,13 +1,13 @@
 package webdetector
 
 import (
-	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"cfm/internal/enrich"
 	"cfm/internal/logging"
 )
 
@@ -23,12 +23,15 @@ import (
 // whether enforce is ever set.
 //
 //	[challenge] would_challenge rule=CHALLENGE_UNIQUA ip=<ip> client=<key>
-//	  host=<busiest host|-> uniq=<n>[+] bar=<MIN> hosts=<n> resolved=<n>
+//	  host=<busiest host|-> chal_host=<last-context host|-> uniq=<n>[+] bar=<MIN> hosts=<n> resolved=<n>
 //	  mobile_only=<0|1|-> impossible_ua=<n> asn=<AS<n>|-> ignored=<0|1>
 //	  excluded=<0|1> host_bypass=<0|1> ttl=<TTL>
 //
 // host: the host the client sent the most requests to in the window ("-"
-// only for a Host that could forge fields); uniq: the client's distinct
+// only for a Host that could forge fields); chal_host: the host of the
+// client's last context (chalLast, written by the 4xx / 5xx / POST / no-UA
+// paths; "-" when none), the one the enforce path's gates read; excluded
+// and host_bypass read chal_host when set, else host, as enforce would; uniq: the client's distinct
 // UAs, "+" when the count reached the CAP; hosts: the hosts it sent them to; resolved: of its UAs, those whose
 // string the window still holds (mobile_only and impossible_ua read those):
 // mobile_only=1 when every one is a mobile browser (a carrier NAT's shape),
@@ -48,28 +51,61 @@ func (e *Engine) uniqUAEnforce() bool {
 	return strings.EqualFold(strings.TrimSpace(e.cfg.ChallengeIPUniqUAMode), "enforce")
 }
 
-// uniqUAWouldChallenge writes the would_challenge line for ip (client its
-// group key, "" for a lone address) once per client per TTL. Gated on
-// CHALLENGE_LOG: with it off nothing is written and nothing remembered.
-//
-// hosts holds the client's requests per host; host= is the busiest of them
-// (excluded / host_bypass are read on it). uaIndex is the tick's lazy
-// hash -> UA index (uaIndexOnce).
-func (e *Engine) uniqUAWouldChallenge(ip, client string, uniq map[uint64]struct{}, hosts map[string]int, ctx chalCtx, uaIndex func() map[uint64]string, now time.Time) {
+// uniqUAPending is a client whose would_challenge line is due this tick.
+type uniqUAPending struct {
+	ip, client string
+	uniq       map[uint64]struct{}
+	hosts      map[string]int
+	ctx        chalCtx
+}
+
+// uniqUAWouldQueue reports (and records) whether ip's client (client its
+// group key, "" for a lone address) is due a line: once per client per TTL,
+// and only with CHALLENGE_LOG (off: nothing written, nothing remembered).
+func (e *Engine) uniqUAWouldQueue(ip, client string, now time.Time) bool {
 	if !e.cfg.ChallengeLog {
-		return
+		return false
 	}
 	if client == "" {
 		client = ip
 	}
-	ttl := e.cfg.ChallengeIPUniqUATTL
-	if ttl <= 0 {
-		ttl = 20 * time.Minute
+	return e.uniqUAWouldDue(client, e.uniqUATTL(), now)
+}
+
+func (e *Engine) uniqUATTL() time.Duration {
+	if e.cfg.ChallengeIPUniqUATTL > 0 {
+		return e.cfg.ChallengeIPUniqUATTL
 	}
-	if !e.uniqUAWouldDue(client, ttl, now) {
+	return 20 * time.Minute
+}
+
+// uniqUAWouldFlush writes the tick's due lines, resolving their UAs through
+// one hash -> UA index built from the union of their hosts' windows only.
+func (e *Engine) uniqUAWouldFlush(pending []uniqUAPending) {
+	if len(pending) == 0 {
 		return
 	}
-	uas := uniqUAResolve(uniq, uaIndex())
+	hosts := map[string]struct{}{}
+	for _, p := range pending {
+		for h := range p.hosts {
+			hosts[h] = struct{}{}
+		}
+	}
+	idx := e.uaIndexFor(hosts)
+	for _, p := range pending {
+		e.uniqUAWouldChallenge(p.ip, p.client, p.uniq, p.hosts, p.ctx, idx)
+	}
+}
+
+// uniqUAWouldChallenge writes one would_challenge line (uniqUAWouldQueue
+// said it is due). hosts holds the client's requests per host: host= is
+// the busiest. idx is the tick's hash -> UA index (uniqUAWouldFlush).
+func (e *Engine) uniqUAWouldChallenge(ip, client string, uniq map[uint64]struct{}, hosts map[string]int, ctx chalCtx, idx map[uint64]string) {
+	if client == "" {
+		client = ip
+	}
+	ttl := e.uniqUATTL()
+	uas := uniqUAResolve(uniq, idx)
 	mobile, impossible := "-", 0
 	if len(uas) > 0 {
 		mobile = "1"
@@ -86,23 +122,43 @@ func (e *Engine) uniqUAWouldChallenge(ip, client string, uniq map[uint64]struct{
 	if e.cfg.ChallengeIPUniqUACap > 0 && len(uniq) >= e.cfg.ChallengeIPUniqUACap {
 		n += "+"
 	}
+	// host= is the busiest host; the gates read the host enforce would
+	// (the client's last context when one was written, else the busiest):
+	// a client cannot steer them by sending more requests elsewhere.
 	host := busiestHost(hosts)
-	asn, excl := "-", e.uniqUAExcludedNoDNS(ip, host, ctx.UA)
+	gateHost := ctx.Host
+	if gateHost == "" {
+		gateHost = host
+	}
+	// The exclude rules through the one matcher, fed only what the enricher
+	// already holds (its cache, else the mmdb's ASN), never a fresh reverse
+	// DNS: the full Lookup resolves a cold PTR synchronously (up to 1 s), and
+	// this runs on the tick with no budget. A PTR-keyed rule can read 0 here
+	// for an address whose PTR is not cached yet: a reading, never a gate.
+	// The UA is the last challenge context's (often empty for a pure
+	// 200-GET churner), as on the enforce path.
+	var lookup func(string) enrich.Result
+	if e.enr != nil {
+		lookup = e.enr.LookupCachedOrGeo
+	}
+	asn, excl := "-", e.isExcludedWith(ip, gateHost, ctx.UA, "CHALLENGE_UNIQUA", lookup)
 	if e.enr != nil {
 		if r := e.enr.LookupCachedOrGeo(ip); r.ASN != 0 { // mmdb only, no DNS
 			asn = "AS" + strconv.FormatUint(uint64(r.ASN), 10)
 		}
 	}
-	hostField := host
-	if hostField == "" || !armHostOK(hostField) {
-		hostField = "-"
+	field := func(h string) string {
+		if h == "" || !armHostOK(h) {
+			return "-"
+		}
+		return h
 	}
 	uniqUAWouldLog("[challenge] would_challenge rule=CHALLENGE_UNIQUA ip=" + ip + " client=" + client +
-		" host=" + hostField + " uniq=" + n + " bar=" + strconv.Itoa(e.cfg.ChallengeIPUniqUAMin) +
+		" host=" + field(host) + " chal_host=" + field(ctx.Host) + " uniq=" + n + " bar=" + strconv.Itoa(e.cfg.ChallengeIPUniqUAMin) +
 		" hosts=" + strconv.Itoa(len(hosts)) + " resolved=" + strconv.Itoa(len(uas)) +
 		" mobile_only=" + mobile + " impossible_ua=" + strconv.Itoa(impossible) + " asn=" + asn +
 		" ignored=" + b2s(e.isBypassed(ip)) + " excluded=" + b2s(excl) +
-		" host_bypass=" + b2s(e.hostBypassed(host)) + " ttl=" + ttl.String())
+		" host_bypass=" + b2s(e.hostBypassed(gateHost)) + " ttl=" + ttl.String())
 }
 
 func b2s(b bool) string {
@@ -150,30 +206,24 @@ func busiestHost(hosts map[string]int) string {
 	return best
 }
 
-// uaIndexOnce returns a func that builds, on its first call only, the hash ->
-// UA index of every host's window (the per-bucket UA counts), under the
-// engine's read lock: one pass a tick, taken only when a line is due.
-func (e *Engine) uaIndexOnce() func() map[uint64]string {
-	var idx map[uint64]string
-	return func() map[uint64]string {
-		if idx != nil {
-			return idx
+// uaIndexFor builds the hash -> UA index of the given hosts' windows (their
+// per-bucket UA counts), under the engine's read lock.
+func (e *Engine) uaIndexFor(hosts map[string]struct{}) map[uint64]string {
+	idx := map[uint64]string{}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	for host := range hosts {
+		hs := e.hosts[host]
+		if hs == nil {
+			continue
 		}
-		idx = map[uint64]string{}
-		e.mu.RLock()
-		for _, hs := range e.hosts {
-			if hs == nil {
-				continue
-			}
-			for i := range hs.buckets {
-				for ua := range hs.buckets[i].uas {
-					idx[hash64(ua)] = ua
-				}
+		for i := range hs.buckets {
+			for ua := range hs.buckets[i].uas {
+				idx[hash64(ua)] = ua
 			}
 		}
-		e.mu.RUnlock()
-		return idx
 	}
+	return idx
 }
 
 // uniqUAResolve returns the UA strings of the hashes in uniq that the
@@ -249,28 +299,32 @@ func uaImpossibleLower(ua string) bool {
 	return false
 }
 
-// uniqUAExcludedNoDNS is isExcluded for the would_challenge line: the same
-// exclude rules, fed only what the enricher already holds (its cache, else the
-// mmdb's ASN), never a fresh reverse DNS. isExcluded's full Lookup resolves a
-// cold PTR synchronously (up to 1 s each), and the log path runs on the tick
-// with no budget: a burst of new rotating-proxy addresses would stall it. A
-// PTR-keyed rule can read 0 here for an address whose PTR is not cached yet;
-// the field is a reading for the later guard decision, never a gate.
-func (e *Engine) uniqUAExcludedNoDNS(ip, host, ua string) bool {
-	if e.challengeExcludes != nil && e.challengeExcludes.MatchChallenge(host) {
-		return true
+// uaDistinctUpTo counts one address's distinct UA hashes exactly up to a
+// bar: the first inline, the next ones in a slice linear-checked and capped
+// at the bar, so the common one-UA address costs no allocation.
+type uaDistinctUpTo struct {
+	h0   uint64
+	more []uint64
+	n    int
+}
+
+// add counts h if it is new and the count is under bar.
+func (d *uaDistinctUpTo) add(h uint64, bar int) {
+	if d.n >= bar {
+		return
 	}
-	if e.chalExcludeFunc == nil {
-		return false
+	if d.n == 0 {
+		d.h0, d.n = h, 1
+		return
 	}
-	asn, ptr := "", ""
-	if e.enr != nil {
-		r := e.enr.LookupCachedOrGeo(ip)
-		if r.ASN > 0 {
-			asn = fmt.Sprintf("AS%d", r.ASN)
+	if h == d.h0 {
+		return
+	}
+	for _, x := range d.more {
+		if x == h {
+			return
 		}
-		ptr = r.PTR
 	}
-	_, matched := e.chalExcludeFunc(ip, host, ua, asn, ptr, "CHALLENGE_UNIQUA")
-	return matched
+	d.more = append(d.more, h)
+	d.n++
 }

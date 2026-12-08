@@ -326,18 +326,22 @@ func BenchmarkNoteUniqUA(b *testing.B) {
 	}
 }
 
-// The per-tick cost of the UA-churn section (the review's shape: 20 000
-// addresses over 50 hosts, one UA each, none over the bar).
-func benchmarkEmitUniqUA(b *testing.B, min int, mode string) {
-	e := NewEngine(Config{Every: 5 * time.Second, Window: 2 * time.Minute, AbuseShadow: true, ChallengeLog: true,
+// The per-tick cost of the UA-churn section: 20 000 one-UA addresses over
+// 50 hosts, none over the bar, each seen in `spread` buckets of the window
+// (EVERY 2 s, WINDOW 2 m: 60 buckets), at the live bar of 8.
+func benchmarkEmitUniqUA(b *testing.B, min, spread int, mode string) {
+	e := NewEngine(Config{Every: 2 * time.Second, Window: 2 * time.Minute, AbuseShadow: true, ChallengeLog: true,
 		ChallengeIPUniqUAMin: min, ChallengeIPUniqUACap: 64, ChallengeIPUniqUAMode: mode})
 	orig := uniqUAWouldLog
 	uniqUAWouldLog = func(string) {}
 	b.Cleanup(func() { uniqUAWouldLog = orig })
 	now := float64(time.Now().Unix())
-	for i := 0; i < 20000; i++ {
-		e.ingest(LogRec{TS: now - float64(i%100), IP: fmt.Sprintf("198.%d.%d.%d", 18+(i>>16), (i>>8)&255, (i&255)+1), Host: fmt.Sprintf("h%d.gr", i%50),
-			Method: "get", URI: "/p", Proto: "http/2.0", UA: fmt.Sprintf("mozilla/5.0 chrome/%d", i%40), Status: 200}, "raw")
+	for s := 0; s < spread; s++ {
+		for i := 0; i < 20000; i++ {
+			e.ingest(LogRec{TS: now - 100 + float64(s)*100/float64(spread) + float64(i%7)*0.01,
+				IP: fmt.Sprintf("198.%d.%d.%d", 18+(i>>16), (i>>8)&255, (i&255)+1), Host: fmt.Sprintf("h%d.gr", i%50),
+				Method: "get", URI: "/p", Proto: "http/2.0", UA: fmt.Sprintf("mozilla/5.0 chrome/%d", i%40), Status: 200}, "raw")
+		}
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -347,6 +351,105 @@ func benchmarkEmitUniqUA(b *testing.B, min int, mode string) {
 	}
 }
 
-func BenchmarkEmitUniqUALog(b *testing.B)     { benchmarkEmitUniqUA(b, 12, "log") }
-func BenchmarkEmitUniqUAEnforce(b *testing.B) { benchmarkEmitUniqUA(b, 12, "enforce") }
-func BenchmarkEmitUniqUAOff(b *testing.B)     { benchmarkEmitUniqUA(b, 0, "log") }
+func BenchmarkEmitUniqUALog1(b *testing.B)      { benchmarkEmitUniqUA(b, 8, 1, "log") }
+func BenchmarkEmitUniqUALog12(b *testing.B)     { benchmarkEmitUniqUA(b, 8, 12, "log") }
+func BenchmarkEmitUniqUALog60(b *testing.B)     { benchmarkEmitUniqUA(b, 8, 60, "log") }
+func BenchmarkEmitUniqUAEnforce1(b *testing.B)  { benchmarkEmitUniqUA(b, 8, 1, "enforce") }
+func BenchmarkEmitUniqUAEnforce12(b *testing.B) { benchmarkEmitUniqUA(b, 8, 12, "enforce") }
+func BenchmarkEmitUniqUAEnforce60(b *testing.B) { benchmarkEmitUniqUA(b, 8, 60, "enforce") }
+func BenchmarkEmitUniqUAOff12(b *testing.B)     { benchmarkEmitUniqUA(b, 0, 12, "log") }
+
+// The first pass counts DISTINCT UAs per address, exactly up to the bar.
+func TestUADistinctUpTo(t *testing.T) {
+	var d uaDistinctUpTo
+	for i := 0; i < 60; i++ {
+		d.add(7, 8) // one UA in 60 buckets: one
+	}
+	if d.n != 1 || d.more != nil {
+		t.Fatalf("one UA: %+v", d)
+	}
+	for h := uint64(1); h <= 20; h++ {
+		d.add(h, 8)
+		d.add(h, 8)
+	}
+	if d.n != 8 || len(d.more) != 7 {
+		t.Fatalf("capped at the bar: n=%d more=%d", d.n, len(d.more))
+	}
+}
+
+// The first pass never skips a client the full aggregation flags: the
+// enforce alerts equal the expected set over shapes that stress the bound
+// (an IPv6 /64 split over addresses and hosts, an address repeating one UA
+// over many buckets, the CAP truncating an address's set, the same IPv4
+// seen plain and IPv4-mapped).
+func TestUniqUA_FirstPassNeverSkips(t *testing.T) {
+	e, _ := uniqUAEngine(t, "enforce")
+	e.cfg.ChallengeIPUniqUACap = 5 // truncation below the bar per bucket
+	t0 := float64(time.Now().Add(-100 * time.Second).Unix())
+	in := func(ts float64, ip, host, ua string) {
+		e.ingest(LogRec{TS: ts, IP: ip, Host: host, Method: "get", URI: "/p", Status: 200, UA: ua}, "raw")
+	}
+	// A /64 over 4 addresses and 2 hosts, 3 UAs each: 12 as a client.
+	for a := 0; a < 4; a++ {
+		for u := 0; u < 3; u++ {
+			in(t0+float64(a*3+u), fmt.Sprintf("2001:db8:9:1::%x", a+1), []string{"a.example.gr", "b.example.gr"}[u%2], farmUA(a*3+u))
+		}
+	}
+	// (Timestamps only move forward: a record older than the newest bucket
+	// lands in it.) One UA over 60 buckets: never over the bar.
+	for s := 0; s < 60; s++ {
+		in(t0+12+float64(s), "203.0.113.60", "a.example.gr", "mozilla/5.0 one ua")
+	}
+	// 15 UAs over 3 buckets with the CAP at 5 per bucket: 15 in all.
+	for u := 0; u < 15; u++ {
+		in(t0+72+float64(u/5)*3, "203.0.113.61", "a.example.gr", farmUA(100+u))
+	}
+	// The same IPv4 plain and mapped, 6 UAs each, one bucket per UA.
+	for u := 0; u < 12; u++ {
+		ip := "203.0.113.50"
+		if u%2 == 1 {
+			ip = "::ffff:203.0.113.50"
+		}
+		in(t0+82+float64(u), ip, "a.example.gr", farmUA(200+u))
+	}
+	got := map[string]bool{}
+	for _, a := range drainUniqUA(e, time.Now()) {
+		got[a.Key] = true
+	}
+	for _, want := range []string{"2001:db8:9:1::1", "2001:db8:9:1::2", "2001:db8:9:1::3", "2001:db8:9:1::4", "203.0.113.61"} {
+		if !got[want] {
+			t.Errorf("%s not challenged: %v", want, got)
+		}
+	}
+	if got["203.0.113.60"] {
+		t.Error("a one-UA address challenged")
+	}
+	mapped := 0
+	for k := range got {
+		if strings.Contains(k, "203.0.113.50") {
+			mapped++
+		}
+	}
+	if mapped != 1 {
+		t.Errorf("the plain + mapped client: %d alerts, want 1 (%v)", mapped, got)
+	}
+}
+
+// The log line reads the gates on the host enforce would (the last context's
+// when written, else the busiest), prints that as chal_host=, and host= the
+// busiest: sending more requests elsewhere does not move the gates.
+func TestUniqUA_GatesOnTheEnforceHost(t *testing.T) {
+	e, lines := uniqUAEngine(t, "log")
+	e.cfg.ChallengeIP4xxRPSMin = 1000 // keeps the 4xx context (chalLast), never trips
+	e.cfg.ChallengeHostBypass = []string{"bypassed.example.gr"}
+	t0 := float64(time.Now().Add(-30 * time.Second).Unix())
+	for u := 0; u < 13; u++ {
+		e.ingest(LogRec{TS: t0 + float64(u)*0.1, IP: "203.0.113.70", Host: "busy.example.gr", Method: "get", URI: "/p", Status: 200, UA: farmUA(u)}, "raw")
+	}
+	e.ingest(LogRec{TS: t0 + 2, IP: "203.0.113.70", Host: "bypassed.example.gr", Method: "get", URI: "/x", Status: 404, UA: farmUA(0)}, "raw")
+	drainUniqUA(e, time.Now())
+	if len(*lines) != 1 || !strings.Contains((*lines)[0], " host=busy.example.gr chal_host=bypassed.example.gr ") ||
+		!strings.Contains((*lines)[0], " host_bypass=1 ") {
+		t.Fatalf("lines %v", *lines)
+	}
+}

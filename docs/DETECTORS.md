@@ -758,12 +758,18 @@ line per client per `CHALLENGE_UNIQUA_TTL` in `cfm.challenges.log` and does
 nothing else (no challenge, store entry, history row, edge push, alert or ban):
 
 ```
-[challenge] would_challenge rule=CHALLENGE_UNIQUA ip=<ip> client=<key> host=<busiest host|-> uniq=<n>[+] bar=<MIN> hosts=<n> resolved=<n> mobile_only=<0|1|-> impossible_ua=<n> asn=<AS<n>|-> ignored=<0|1> excluded=<0|1> host_bypass=<0|1> ttl=<TTL>
+[challenge] would_challenge rule=CHALLENGE_UNIQUA ip=<ip> client=<key> host=<busiest host|-> chal_host=<last-context host|-> uniq=<n>[+] bar=<MIN> hosts=<n> resolved=<n> mobile_only=<0|1|-> impossible_ua=<n> asn=<AS<n>|-> ignored=<0|1> excluded=<0|1> host_bypass=<0|1> ttl=<TTL>
 ```
 
 - `host`: the host the client sent the most requests to in the window (a
   tie goes to the lower name); `-` only when that Host could forge fields
-  on the line. `excluded` and `host_bypass` are read on it.
+  on the line.
+- `chal_host`: the host of the client's last challenge context (written
+  only by the 4xx / 5xx / POST / no-UA paths, so `-` for a client that only
+  sent 200 GETs), the host the enforce path's gates read. `excluded` and
+  `host_bypass` read `chal_host` when it is set, else `host`, as enforce
+  would: a client cannot move them by sending more requests to another
+  host.
 - `uniq`: distinct UAs (`+` at the CAP); `hosts`: the hosts it sent them to;
   `resolved`: of those UAs, the ones the window still holds as strings, which
   `mobile_only` (every UA a mobile browser: a carrier NAT's shape) and
@@ -771,7 +777,11 @@ nothing else (no challenge, store entry, history row, edge push, alert or ban):
   `chrome/`, `firefox/`, `edg/` or Blink's WebKit token, Android with desktop
   `edg/`, two platforms in one UA, Windows with a Safari-only `Version/6+`)
   read. `asn`: the memoised geo, never a decision. `ignored` / `excluded` /
-  `host_bypass`: what the enforce path's gates would have done.
+  `host_bypass`: what the enforce path's gates would have done. `excluded`
+  runs the same exclude matcher as enforce, fed only the enricher's cached
+  or mmdb data (no fresh reverse DNS on the tick), and its UA input is the
+  last challenge context's UA, as on the enforce path: often empty for a
+  pure 200-GET churner, so a UA-keyed exclude rule may read 0 there.
 - **Why log-only, at 12** (operator, 2026-12-08, from a replay of the 8
   nodes' edge logs 12-01 → 12-07): at a bar of 8 the rule would catch about
   2 030 clients a day: farms ~990 (AS200373 on rokas.com, one random, often
@@ -788,13 +798,17 @@ nothing else (no challenge, store entry, history row, edge push, alert or ban):
 - **Cost.** With `MIN` > 0 (the live files carry 8) the ingest keeps each
   address's distinct UA hashes per window bucket: up to `CAP` hashes of 8
   bytes an address (one for almost every address), at most 4 096 addresses
-  a bucket, about 10–15 ns a record. Each 5-second tick first sums those
-  entries per client (no per-address maps; an upper bound of its distinct
-  UAs) and aggregates only the clients that reach the bar: on 20 000
-  addresses over 50 hosts that pass costs about 3–4 ms and 1.8 MB a tick
-  (it was 33 ms and 16.8 MB before the first pass, 2026-12-08). The UA
-  strings for the lines come from one hash index built per tick, only
-  when a line is due. The fleet's live files carry `CHALLENGE_UNIQUA_MIN = 8`
+  a bucket, about 10–15 ns a record. Each tick first counts each
+  address's DISTINCT UAs over the window's buckets, exactly up to the bar
+  (no map per address), sums them per client (an upper bound of the
+  client's distinct UAs, so no client the full aggregation would flag is
+  skipped) and aggregates only the clients that reach the bar. The tick
+  still scans every bucket entry: 20 000 one-UA addresses over 50 hosts,
+  each seen in 1 / 12 / 60 of the window's 2-second buckets, cost about
+  12 / 54 / 190 ms and 5.2 MB a tick in log mode (7 / 43 / 170 ms in
+  enforce), against 4 / 150 / 570 ms and up to 19 MB before this count
+  (2026-12-08). The UA strings for the lines come from one hash index of
+  the due clients' hosts, built only when a line is due. The fleet's live files carry `CHALLENGE_UNIQUA_MIN = 8`
   (the old reference value); in log mode that only writes more lines. The
   reference is 12.
 - Its per-address UA map is its own: the would_target / `shift=` UA kind
