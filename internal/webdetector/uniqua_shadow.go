@@ -1,6 +1,7 @@
 package webdetector
 
 import (
+	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
@@ -80,7 +81,7 @@ func (e *Engine) uniqUAWouldChallenge(ip, client string, uniq map[uint64]struct{
 	if e.cfg.ChallengeIPUniqUACap > 0 && len(uniq) >= e.cfg.ChallengeIPUniqUACap {
 		n += "+"
 	}
-	asn := "-"
+	asn, excl := "-", e.uniqUAExcludedNoDNS(ip, ctx.Host, ctx.UA)
 	if e.enr != nil {
 		if r := e.enr.LookupCachedOrGeo(ip); r.ASN != 0 { // mmdb only, no DNS
 			asn = "AS" + strconv.FormatUint(uint64(r.ASN), 10)
@@ -94,7 +95,7 @@ func (e *Engine) uniqUAWouldChallenge(ip, client string, uniq map[uint64]struct{
 		" host=" + host + " uniq=" + n + " bar=" + strconv.Itoa(e.cfg.ChallengeIPUniqUAMin) +
 		" hosts=" + strconv.Itoa(len(hosts)) + " resolved=" + strconv.Itoa(len(uas)) +
 		" mobile_only=" + mobile + " impossible_ua=" + strconv.Itoa(impossible) + " asn=" + asn +
-		" ignored=" + b2s(e.isBypassed(ip)) + " excluded=" + b2s(e.isExcluded(ip, ctx.Host, ctx.UA, "CHALLENGE_UNIQUA")) +
+		" ignored=" + b2s(e.isBypassed(ip)) + " excluded=" + b2s(excl) +
 		" host_bypass=" + b2s(e.hostBypassed(ctx.Host)) + " ttl=" + ttl.String())
 }
 
@@ -219,4 +220,30 @@ func uaImpossibleLower(ua string) bool {
 		}
 	}
 	return false
+}
+
+// uniqUAExcludedNoDNS is isExcluded for the would_challenge line: the same
+// exclude rules, fed only what the enricher already holds (its cache, else the
+// mmdb's ASN), never a fresh reverse DNS. isExcluded's full Lookup resolves a
+// cold PTR synchronously (up to 1 s each), and the log path runs on the tick
+// with no budget: a burst of new rotating-proxy addresses would stall it. A
+// PTR-keyed rule can read 0 here for an address whose PTR is not cached yet;
+// the field is a reading for the later guard decision, never a gate.
+func (e *Engine) uniqUAExcludedNoDNS(ip, host, ua string) bool {
+	if e.challengeExcludes != nil && e.challengeExcludes.MatchChallenge(host) {
+		return true
+	}
+	if e.chalExcludeFunc == nil {
+		return false
+	}
+	asn, ptr := "", ""
+	if e.enr != nil {
+		r := e.enr.LookupCachedOrGeo(ip)
+		if r.ASN > 0 {
+			asn = fmt.Sprintf("AS%d", r.ASN)
+		}
+		ptr = r.PTR
+	}
+	_, matched := e.chalExcludeFunc(ip, host, ua, asn, ptr, "CHALLENGE_UNIQUA")
+	return matched
 }
