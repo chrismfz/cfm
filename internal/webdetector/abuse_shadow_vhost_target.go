@@ -486,7 +486,11 @@ func (s *segNormalStore) prune(now time.Time) {
 // outside those keys: the long tail of /24s and UA strings), the effective
 // weight and the runs that measured it; and the observed runs.
 type segNormalSnap struct {
-	Q        [segKinds]map[string]float64
+	Q [segKinds]map[string]float64
+	// All: the whole working set's normal shares (a superset of Q, up to
+	// segNormalWorkKeys keys): shift= reads it for a concentrated window
+	// key just outside the readers' keys. pickTargets does not read it.
+	All      [segKinds]map[string]float64
 	Other    [segKinds]float64
 	W        [segKinds]float64
 	KindRuns [segKinds]int
@@ -529,6 +533,11 @@ func (s *segNormalStore) snapshot(host string) segNormalSnap {
 			}
 			return all[i].k < all[j].k
 		})
+		full := make(map[string]float64, len(all))
+		for _, x := range all {
+			full[x.k] = x.x / w
+		}
+		out.All[k] = full
 		if len(all) > segNormalMaxKeys {
 			all = all[:segNormalMaxKeys]
 		}

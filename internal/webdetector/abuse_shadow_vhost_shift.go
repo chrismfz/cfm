@@ -2,8 +2,21 @@ package webdetector
 
 import (
 	"math"
+	"sort"
 	"strconv"
 	"strings"
+)
+
+// A window key keeps its own bin when it holds at least this share of the
+// window's clients and this many clients: a concentrated farm on one new
+// /24 or UA then reads as a shift instead of vanishing into a long tail's
+// "other". Measured (docs/vhost-auto-arm.md §8.4; 2 000 keys, Zipf 1.0, 400
+// clients): a farm of 30 % on one new /24 reads 47 (it read 29 with no own
+// bins), 10 % reads 34, while the people's median / p95 stays 26 / 28; 1 %
+// raised the people's p95 to 30, and 3 % or 5 clients changed nothing.
+const (
+	shiftOwnBinMinShare   = 0.02
+	shiftOwnBinMinClients = 3
 )
 
 // shift= on the vhost_features line (P6, 2026-12-08, SHADOW, scored by
@@ -25,15 +38,19 @@ import (
 //
 // The distributions: per kind, the window's shares p of its sampled clients
 // (the same table as would_target; an unknown attribute is never a key)
-// against the normal's reader view q (its segNormalMaxKeys keys). Window
-// keys the normal's reader keys do not hold are COLLAPSED into one "other"
-// bin, compared with the normal's other mass 1 - Σq; both other bins hold
-// the clients with an unknown attribute too. Why: a people's crowd's long
-// tail of /24s and UA strings then matches the normal's tail instead of
-// reading as a shift, while a farm on new keys still moves mass into
-// "other", above the normal's. Its limit: a farm spread over keys that each
-// sit in the normal's tail reads little shift; such keys are what
-// would_target names (by share and lift), not what this reads.
+// against the normal's shares q. Each key of the normal's reader view (its
+// segNormalMaxKeys keys) is a bin, and so is each CONCENTRATED window key
+// (shiftOwnBinMinShare and shiftOwnBinMinClients), with q its share in the
+// normal's whole working set, 0 when the normal does not hold it. Every
+// other window key is COLLAPSED into one "other" bin, compared with the
+// normal's other mass (1 minus the bins' q); both other bins hold the
+// clients with an unknown attribute too. Why: a people's crowd's long tail
+// of /24s and UA strings then matches the normal's tail instead of reading
+// as a shift, while a farm concentrated on a new key reads as one (without
+// its own bin a 30 % farm on one new /24 hid in a long tail's "other",
+// about half of the mass on both sides). Its limit: a farm spread thin over
+// many keys (each under the own-bin bar, or each in the normal's tail)
+// reads little shift; would_target's share and lift do not see it either.
 //
 // Doctrine: a shift is a population reading. It reads no datacenter list
 // and no country by name (TestWouldTarget_DoctrineSource covers this file),
@@ -57,23 +74,48 @@ func jsDistance(p, q []float64) float64 {
 }
 
 // shiftKind is one kind's distance ×100, -1 when it cannot be read.
+//
+// The bins: every key of the normal's reader view (Q), and every window key
+// concentrated enough to stand alone (shiftOwnBinMinShare of the window and
+// shiftOwnBinMinClients clients), whose q is its normal share from the whole
+// working set (All: a people's key just outside the 48 is not read as new)
+// or 0 when the normal does not hold it. Everything else is one "other" bin
+// on each side, 1 minus the bins' mass, so both sides sum to 1. Keys are
+// summed in sorted order (bit-stable rounding).
 func shiftKind(t *segTable, norm segNormalSnap, k int) int {
 	if t == nil || t.n <= 0 || !t.measured[k] || !norm.ready(k) {
 		return -1
 	}
-	q := norm.Q[k]
+	q, all := norm.Q[k], norm.All[k]
 	n := float64(t.n)
-	ps := make([]float64, 0, len(q)+1)
-	qs := make([]float64, 0, len(q)+1)
-	sumP, sumQ := 0.0, 0.0
+	bins := make(map[string]float64, len(q)+8) // key -> its normal share
 	for key, qv := range q {
+		bins[key] = qv
+	}
+	for key, m := range t.members[k] {
+		if _, ok := bins[key]; ok {
+			continue
+		}
+		if len(m) >= shiftOwnBinMinClients && float64(len(m)) >= shiftOwnBinMinShare*n {
+			bins[key] = all[key] // 0 when the normal does not hold it
+		}
+	}
+	keys := make([]string, 0, len(bins))
+	for key := range bins {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	ps := make([]float64, 0, len(keys)+1)
+	qs := make([]float64, 0, len(keys)+1)
+	sumP, sumQ := 0.0, 0.0
+	for _, key := range keys {
 		pv := float64(len(t.members[k][key])) / n
 		ps = append(ps, pv)
-		qs = append(qs, qv)
+		qs = append(qs, bins[key])
 		sumP += pv
-		sumQ += qv
+		sumQ += bins[key]
 	}
-	// Space-Saving can overstate a reader key's sum (abuse_shadow_vhost_target.go):
+	// Space-Saving can overstate a key's sum (abuse_shadow_vhost_target.go):
 	// a view over 1 is scaled back to 1, its other mass 0.
 	if sumQ > 1 {
 		for i := range qs {

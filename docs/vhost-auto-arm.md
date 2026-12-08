@@ -532,28 +532,63 @@ alone).
      challenge's outcome is the strong reading; nothing decides on it yet;
    - `anomaly=<tells|->` (since the badge, §8.5): the V0 badge's tells.
    - `shift=asn:<d>,net:<d>,ua:<d>,cc:<d>` (since 2026-12-08,
-     `abuse_shadow_vhost_shift.go`, the last field): the categorical part
-     the replay cannot rebuild from the lines (they carry only the top key,
-     and the normal lives in memory). Per kind, the Jensen–Shannon distance
-     (square root of the divergence in bits, 0–1) ×100 of the window's
-     client mix (the S0 table: up to 400 clients, an unknown attribute never
-     a key) from the vhost's S0 normal (§10.3), read BEFORE the run feeds
-     that normal. `-` for a kind not measured (no geo databases: asn, cc;
-     no `ipsUniqUA`: ua) or whose normal is not ready (effective weight
-     12); `shift=-` under 5 clients or with nothing readable. Window keys
-     the normal's 48 reader keys do not hold are collapsed into one
-     "other" bin against the normal's other mass (1 − Σq; unknowns sit in
-     it on both sides), so a people's long tail of /24s and UA strings
-     matches the normal's tail. Its limits: a farm spread over keys that
-     each sit in the normal's tail, or a new key that only takes the tail's
-     place, reads little or no shift (`would_target` names such keys by
-     share and lift). Noise, people drawn from their own normal (tests'
-     generator, 200 windows each, median / p95): at 20 clients asn 18/33,
-     net 47/55, ua 42/51, cc 15/20; at 100, 8/14, 22/28, 21/26, 6/13; at
-     400, 4/6, 10/13, 10/12, 2/5. Read it against n (`clients`): a small
-     window reads high by itself. Scored by nothing. This is the one
-     histogram the daemon keeps before the replay (the S0 normal, which
-     would_target needed anyway); `hbos=` is still not built.
+     `abuse_shadow_vhost_shift.go`): the categorical part the replay cannot
+     rebuild from the lines (they carry only the top key, and the normal
+     lives in memory). Scored by nothing.
+     - **What it reads.** Per kind, the Jensen–Shannon distance (square
+       root of the divergence in bits, 0–1) ×100 of the window's client mix
+       (the S0 table: up to 400 clients, an unknown attribute never a key)
+       from the vhost's S0 normal (§10.3), read BEFORE the run feeds that
+       normal.
+     - **`-`.** A kind reads `-` when it is not measured (no geo databases:
+       asn, cc; no `ipsUniqUA`: ua) or its normal is not ready (effective
+       weight 12). The whole field reads `shift=-` under 5 clients or when
+       no kind is ready: the common case for about an hour after a restart
+       and on any vhost with no normal yet.
+     - **The bins.** Each of the normal's 48 reader keys is a bin, and so
+       is each window key holding 2 %+ of the window and 3+ clients (its q
+       from the normal's whole 192-key working set, 0 when the normal does
+       not hold it). Every other window key collapses into one "other" bin,
+       against the normal's other mass (1 minus the bins' q); unknowns sit
+       in it on both sides. A people's long tail of /24s and UA strings
+       then matches the normal's tail, while a farm concentrated on one new
+       key keeps its own bin: on 2 000 keys (Zipf 1.0, 400 clients) a 30 %
+       farm on one new /24 reads 47 (median; 29 collapsed), 10 % reads 34,
+       against the people's 26 / 28 (median / p95). Its limit: a farm
+       spread thin (each key under the bar, or each in the normal's tail)
+       reads little: 30 % over 120 new single keys reads 29 / 31, inside the
+       people's band. `would_target` does not see that farm either.
+     - **Noise: people drawn from their own normal** (net kind; the normal
+       fed three days of 400-client runs; 200 windows each; median / p95):
+
+       | Crowd | 20 clients | 100 | 400 |
+       |---|---|---|---|
+       | Long tail, 2 000 keys, Zipf 1.0 | 44 / 49 | 32 / 36 | 26 / 28 |
+       | Long tail, 2 000 keys, Zipf 0.8 | 40 / 46 | 32 / 36 | 25 / 27 |
+       | Few keys, 25 keys, Zipf 1.0 | 48 / 56 | 23 / 28 | 10 / 14 |
+
+       The long tail is the /24 and UA case on a real vhost (hundreds to
+       thousands of keys); the few-key case is ASN or country-like. The
+       table is a **floor**: the generator is stationary, while a real
+       normal blends the day's audience cycle, so a real vhost reads
+       higher. On a long-tail kind **the store adds a per-vhost offset**:
+       against an ideal normal (the true top 48) the same people read 17 /
+       19 at 400 clients, so about 9 points of the 26 come from the
+       Space-Saving sums the store inherits. The replay therefore reads a
+       vhost's shift against that vhost's OWN shift history (HBOS bins are
+       per vhost), never against a fleet-wide bar. Read it against n
+       (`clients`) too: a small window reads high by itself.
+     - **Overlap.** With `WINDOW` ≥ 5 minutes consecutive windows overlap,
+       so the previous run's feed already holds part of this window and the
+       shift reads low.
+     - This is the one histogram the daemon keeps before the replay (the
+       S0 normal, which `would_target` needed anyway); `hbos=` is still
+       not built.
+
+   Fields are appended: `shift=` came after `anomaly=`, which is no longer
+   the last field, and later fields may follow it. Parse the line by key
+   (`key=value`, values space-free), never by position or by "the last
+   field".
 
    Not in the first line, each its own change: `returning` (it needs a
    sketch saved across restarts, or the fleet's restarts would read every

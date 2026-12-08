@@ -46,7 +46,8 @@ import (
 // ABUSE_SHADOW like the other vhost signals. The lines are operator data:
 // cfm.abuse_shadow.log is admin/MCP only.
 //
-// The line ends with shift= (2026-12-08, abuse_shadow_vhost_shift.go): per
+// After anomaly= comes shift= (2026-12-08, abuse_shadow_vhost_shift.go;
+// fields are appended, so a reader parses the line by key): per
 // kind, the crowd mix's Jensen-Shannon distance from P8's per-vhost normal,
 // read before this run feeds it. The same run then feeds that normal (a
 // quiet unarmed crowd) and writes the would_target run lines of the

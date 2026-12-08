@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -47,7 +48,9 @@ func shiftTable(kind int, counts map[string]int) *segTable {
 }
 
 // Collapse to other: window keys the normal's reader keys do not hold go
-// to one other bin, against the normal's other mass (1 - Σq).
+// to one other bin, against the normal's other mass, unless they are
+// concentrated (shiftOwnBinMinShare and shiftOwnBinMinClients): those keep
+// their own bin.
 func TestShiftKind_CollapseToOther(t *testing.T) {
 	norm := mature(segNormalSnap{Runs: 100, Q: [segKinds]map[string]float64{segKindNet: {"a": 0.5, "b": 0.2}}})
 	// The same mix, its 30 % tail on 60 keys the normal never kept: 0.
@@ -58,19 +61,137 @@ func TestShiftKind_CollapseToOther(t *testing.T) {
 	if d := shiftKind(shiftTable(segKindNet, tail), norm, segKindNet); d != 0 {
 		t.Fatalf("a long tail like the normal's: %d", d)
 	}
-	// A new heavy key (80 %) pushing the known keys down moves mass into other,
-	// above the normal's: a high shift.
-	if d := shiftKind(shiftTable(segKindNet, map[string]int{"new": 320, "a": 60, "b": 20}), norm, segKindNet); d < 30 {
+	// A new heavy key (80 %) pushing the known keys down: a high shift.
+	if d := shiftKind(shiftTable(segKindNet, map[string]int{"new": 320, "a": 60, "b": 20}), norm, segKindNet); d < 60 {
 		t.Fatalf("a new heavy key: %d", d)
 	}
-	// The limit: a new key that only takes the tail's place (the known
-	// keys at their normal share) reads no shift; would_target names it.
-	if d := shiftKind(shiftTable(segKindNet, map[string]int{"new": 120, "a": 200, "b": 80}), norm, segKindNet); d != 0 {
-		t.Fatalf("a new key in the tail's place: %d", d)
+	// A new key taking only the tail's place (30 %, the known keys at their
+	// share) keeps its own bin and reads too (it read 0 when collapsed).
+	if d := shiftKind(shiftTable(segKindNet, map[string]int{"new": 120, "a": 200, "b": 80}), norm, segKindNet); d < 40 {
+		t.Fatalf("a concentrated new key in the tail's place: %d", d)
+	}
+	// Under the own-bin bar (2 of 400 clients each): collapsed, no shift.
+	spread := map[string]int{"a": 200, "b": 80}
+	for i := 0; i < 60; i++ {
+		spread[fmt.Sprintf("farm%02d", i)] = 2
+	}
+	if d := shiftKind(shiftTable(segKindNet, spread), norm, segKindNet); d != 0 {
+		t.Fatalf("a farm spread thin: %d", d)
 	}
 	// Unknown attributes sit in the other bin on both sides.
 	if d := shiftKind(shiftTable(segKindNet, map[string]int{"": 120, "a": 200, "b": 80}), norm, segKindNet); d != 0 {
 		t.Fatalf("unknowns: %d", d)
+	}
+}
+
+// A concentrated window key just outside the readers' 48 keys takes its
+// normal share from the whole working set (All), so a people's key is not
+// read as new; the bins sum to 1 on both sides. Bit-stable across map
+// orders.
+func TestShiftKind_OwnBinFromTheWorkingSet(t *testing.T) {
+	norm := mature(segNormalSnap{Runs: 100, Q: [segKinds]map[string]float64{segKindNet: {"a": 0.5}}})
+	norm.All[segKindNet] = map[string]float64{"a": 0.5, "b": 0.1}
+	win := map[string]int{"a": 200, "b": 40}
+	for i := 0; i < 80; i++ {
+		win[fmt.Sprintf("t%02d", i)] = 2
+	}
+	tb := shiftTable(segKindNet, win)
+	if d := shiftKind(tb, norm, segKindNet); d != 0 {
+		t.Fatalf("a people's key outside the 48: %d", d)
+	}
+	norm.All[segKindNet] = map[string]float64{"a": 0.5}
+	want := shiftKind(tb, norm, segKindNet)
+	if want < 20 {
+		t.Fatalf("the same key unknown to the normal: %d", want)
+	}
+	for i := 0; i < 50; i++ {
+		if d := shiftKind(shiftTable(segKindNet, win), norm, segKindNet); d != want {
+			t.Fatalf("not stable: %d then %d", want, d)
+		}
+	}
+}
+
+// zipfCum is the cumulative Zipf(s) distribution over k keys.
+func zipfCum(k int, s float64) []float64 {
+	w := make([]float64, k)
+	tot := 0.0
+	for i := range w {
+		w[i] = 1 / math.Pow(float64(i+1), s)
+		tot += w[i]
+	}
+	cum := make([]float64, k)
+	acc := 0.0
+	for i := range w {
+		acc += w[i] / tot
+		cum[i] = acc
+	}
+	return cum
+}
+
+// zipfTable draws n clients of one kind from cum (keys "k<i>"); the first
+// farm clients go to farmKey, or one new key each when farmKey is "".
+func zipfTable(r *rand.Rand, n int, cum []float64, kind, farm int, farmKey string) *segTable {
+	tb := &segTable{n: n, all: n}
+	for k := range tb.members {
+		tb.members[k] = map[string][]int{}
+	}
+	tb.measured[kind] = true
+	for i := 0; i < n; i++ {
+		key := ""
+		switch {
+		case i < farm && farmKey != "":
+			key = farmKey
+		case i < farm:
+			key = fmt.Sprintf("f%d", i)
+		default:
+			j := sort.SearchFloat64s(cum, r.Float64())
+			if j >= len(cum) {
+				j = len(cum) - 1
+			}
+			key = fmt.Sprintf("k%d", j)
+		}
+		tb.members[kind][key] = append(tb.members[kind][key], i)
+	}
+	return tb
+}
+
+// pctl is the q-th percentile of xs.
+func pctl(xs []int, q int) int {
+	ys := append([]int(nil), xs...)
+	sort.Ints(ys)
+	return ys[len(ys)*q/100]
+}
+
+// A long-tail kind (2 000 /24s, Zipf 1.0, the normal fed three days of
+// 400-client runs): people read under a measured bound (median / p95 26 /
+// 28 at 400 clients), a farm of 30 % on one new /24 reads clearly above
+// their p95 (47), and 30 % spread over 120 new single keys stays low (the
+// documented limit, 29 / 31).
+func TestShift_LongTail(t *testing.T) {
+	const kind = segKindNet
+	cum := zipfCum(2000, 1.0)
+	r := rand.New(rand.NewSource(7))
+	s := newSegNormalStore()
+	t0 := time.Unix(1_800_000_000, 0)
+	for run := 0; run < 3*288; run++ {
+		s.observe("v.gr", zipfTable(r, 400, cum, kind, 0, ""), t0.Add(time.Duration(run)*5*time.Minute))
+	}
+	sn := s.snapshot("v.gr")
+	var people, one, spread []int
+	for i := 0; i < 100; i++ {
+		people = append(people, shiftKind(zipfTable(r, 400, cum, kind, 0, ""), sn, kind))
+		one = append(one, shiftKind(zipfTable(r, 400, cum, kind, 120, "farm"), sn, kind))
+		spread = append(spread, shiftKind(zipfTable(r, 400, cum, kind, 120, ""), sn, kind))
+	}
+	p95 := pctl(people, 95)
+	if p95 > 30 {
+		t.Fatalf("people's p95 %d (median %d)", p95, pctl(people, 50))
+	}
+	if lo := pctl(one, 0); lo < p95+10 {
+		t.Fatalf("a 30 %% farm on one new /24: min %d against the people's p95 %d", lo, p95)
+	}
+	if m := pctl(spread, 50); m > 33 {
+		t.Fatalf("30 %% over 120 new single keys: median %d", m)
 	}
 }
 
@@ -144,8 +265,8 @@ func TestShift_FarmAgainstPeople(t *testing.T) {
 	}
 }
 
-// On the line: shift= is the last field, read against the normal BEFORE
-// the window feeds it. The normal holds another crowd (one /24, one UA);
+// On the line: shift= is appended after anomaly= (today the last field),
+// read against the normal BEFORE the window feeds it. The normal holds another crowd (one /24, one UA);
 // the window's crowd is disjoint, so it reads 100 on both kinds only when
 // read first (once fed, its own keys are in the normal), and the run then
 // feeds the normal.

@@ -2107,9 +2107,13 @@ burn-in and FP triage with no new plumbing and no logrotate change:
       (2026-12-08) `shift=asn:<d>,net:<d>,ua:<d>,cc:<d>`: per kind the
       Jensen–Shannon distance ×100 of the window's client mix from the
       vhost's in-memory normal (the P8 S0 store), read before the run feeds
-      it; `-` for a kind not measured or not ready, `shift=-` under 5
-      clients. A population reading, scored by nothing. Fields and method:
-      `docs/vhost-auto-arm.md` §8.4.
+      it; `-` for a kind not measured or not ready; the whole field
+      `shift=-` under 5 clients or with no kind ready (about an hour after
+      a restart, and on any vhost with no normal yet). A concentrated new
+      key (2 %+ and 3+ clients) keeps its own bin. A population reading,
+      scored by nothing; read a vhost's shift against its own history (a
+      per-vhost offset on the /24 and UA kinds). Fields are appended: parse
+      the line by key. Fields and method: `docs/vhost-auto-arm.md` §8.4.
     - `action=would_target` (2026-12-07, `abuse_shadow_vhost_target.go`,
       `cfm.challenges.log`, SHADOW, under `ABUSE_SHADOW` and
       `CHALLENGE_LOG`): P8 S0. At each automatic vhost arm (`at=arm`, also
