@@ -252,7 +252,7 @@ week missed is a week lost on virgo and speedhost.
 | Trajectory readings | `sig=` `ut co st dj mj pd`, humans vs convicted-farm solves | #1529 | A band humans never cross and farms do, stable across reads → a tightening rule |
 | Would-reject sizing | `abuse_shadow` `humanity` (`lines`, `rescued`, `by_src_kind`) | #1525 / #1528 | Sizes any new v2 arm before it is turned on |
 | UA / TLS stack contradiction | `ua_stack=safari/not_apple` on solved / `v2_reject` / `v2_confirm` lines (a Safari or CriOS UA over `8daaf6152771`, a list Apple's stack never sends: Chrome, Firefox and AdGuard's filtering send it over TCP) | 2026-12-07 | Any person with input carrying it argues against using it (the human sources: Safari behind AdGuard for Mac or another TLS-intercepting filter, a site owner's device emulation or UA switcher with an iPhone preset, a Blink-based Chrome on iOS under the EU DMA); any use needs part c to tell a known interceptor from a farm; 0 people and most of the farm's Safari-UA lines → a candidate `would_ask` member, decided by the operator. 12-06 read: 1 968 farm lines, 0 people. 12-05 19:35 → 12-07 ~22:30 (8 nodes): 4 617 Safari / CriOS lines on `8daaf6152771`, every one on a convicted farm fp (4 542 rejects, 74 passed solves, 1 ask), 0 other lines; Safari's `a09f3c656075` carried 824 lines, none farm (36 people). A Firefox UA on `8daaf6152771`: 111 people of 271, so not a pair. |
-| HTTP/2 fingerprint | `h2fp=` on solved / `v2_reject` / `v2_confirm` lines (cfm-edge with `patches/nginx/0002` only) | 2026-12-07 | Per convicted farm fingerprint vs people with input: an h2 value the farm carries and people never do, stable across reads, is a candidate for the operator fingerprint policy or a `would_ask` member, decided by the operator. Never a reject alone: an HTTPS interceptor (AdGuard, measured) replaces the browser's h2 stack. |
+| HTTP/2 fingerprint | `h2fp=` on solved / `v2_reject` / `v2_confirm` lines (cfm-edge with `patches/nginx/0002` only) | 2026-12-07 | Per convicted farm fingerprint vs people with input: an h2 value the farm carries and people never do, stable across reads, is a candidate for the operator fingerprint policy or a `would_ask` member, decided by the operator. Never a reject alone: an HTTPS interceptor (AdGuard, measured) replaces the browser's h2 stack. First read 2026-12-08: the farm carries Chrome's exact value (99.96 %); a UA/h2 family mismatch is 3.5 % of its UA-carrying lines, 0 of 137 people; an interceptor stack is on 29 % of people. |
 | Payload health | the `hs=-` share of scored solves | — | A jump after a release = the page payload broke (parse / 2 KB cap) |
 | Payload stripping under an arm | `hs=-` solve lines that carry `v2=` (a pass: D5b never fails a missing payload) | read 1 | A rising share on a convicted fp = the farm bypasses the arm by stripping the body → a master-plan decision |
 | Farm catch rate under an arm | farm-fp `result=solved` vs `result=v2_reject` lines carrying `v2=` (per node: `c28caa00`, `95070673`) | read 3 | Sizes how much of a farm the arm stops (read 3: ~39 %; read 6: 14 % fleet-wide, the farm at hs 90; read 7: 52 %, the farm's passes now at hs 0); a falling rate on a convicted fp = the farm scores under the fail score → the operator fingerprint policy (E3), not a harder score |
@@ -282,7 +282,7 @@ Kept here so a later session finds them; strike one when it is done or decided.
 - **The armed would_ask ask (#1886)**: first read 2026-12-03 21:00 EET, then 24 h: asks per vhost, clicks per group (farm fps, `5b6cecc9`, GR/CY people), `v2_clk` of farm vs people's clicks, `would_ask_in=key`, verify 403s per CGNAT address. Kill switch `CHALLENGE_V2_CONFIRM_ASK = 0`.
 - **#1886 leftovers (minor, fail-safe)**: a reject that joined, then a pass on the same cookie, does not count its network for `join`; the button's 270 s staleness reads the client's wall clock; the echo store's slack covers a PoW TTL up to ~10 minutes.
 - ~~**Unsolved-challenge hold exit review: by 2026-12-08**~~ — **decided 2026-12-07: `enforce` by default, `CHALLENGE_UNIQHOSTS_IP` kept at log** (`CHALLENGE_UNSOLVED_HOLD_LOG_REASONS`; read: entry 2026-12-07; master plan §5 candidate 7).
-- **N3** (HTTP/2 fingerprint at the edge): built 2026-12-07, SHADOW (cfm-edge `patches/nginx/0002`, `cfm_tlsfp` field 10, `h2fp=` on the challenge lines; browser table: entry 2026-12-07 night "N3"). Open: the first fleet read of `h2fp=` (convicted farm fingerprints against people with input) once the patched cfm-edge is deployed, and Safari's value from a real device. ~~**N4**~~ (network-bound page token and clearance) — **dropped 2026-12-07**: the binding stays exact (entry 2026-12-07 night "N4"; master plan N4).
+- **N3** (HTTP/2 fingerprint at the edge): built 2026-12-07, SHADOW (cfm-edge `patches/nginx/0002`, `cfm_tlsfp` field 10, `h2fp=` on the challenge lines; browser table: entry 2026-12-07 night "N3"). First fleet read 2026-12-08 (entry "N3 first fleet read"): the farm runs real Chrome, so the value separates nothing; a UA/h2 family mismatch is on 3.5 % of the farm's UA-carrying lines and 0 of 137 people; Safari measured. Open: the week's read (2026-12-15). ~~**N4**~~ (network-bound page token and clearance) — **dropped 2026-12-07**: the binding stays exact (entry 2026-12-07 night "N4"; master plan N4).
 - **Retired 2026-12-04** (fleet read, 6 nodes, 458 Greek solves with real input, 26 Greek clickers, ~38 900 farm solves; none of them separated people from farms): `pow_khs=`, `ua_lag=` (also off `signal=post_solve`; so "`ua_lag` kept across a daemon restart" is dropped from the queue), `scr_shape=`, `cvw=` and `raf` inside `sig=` (the page no longer measures `cvw` or `raf`).
 - **Retired 2026-12-04: Signal O** (`signal=origin_403_burst`, knobs `ABUSE_SHADOW_ORIGIN403` / `_PER_MIN`): zero lines in 29 days of `cfm.abuse_shadow.log` on earth and qualityweb, none that day on orion; in 8 days of edge logs on titan, earth, orion and speedhost no POST was answered 403 by the origin outside CFM's own paths (the edge WAF refuses them first: titan `cfm_block` POST 403s 4 803 admin-ajax, 5 582 xmlrpc.php, 3 556 wp-login.php), and its case (CVE-2026-19632 TranslatePress) is WAF_CVE block rules 10018/10019/10020.
 - **Not yet in the plan, from the 2026-12 sessions**: the BPF TCP/SYN OS fingerprint PR (an OS claim checked against the TCP stack). Each needs a line in the master plan before it starts.
@@ -371,6 +371,102 @@ recorded here, not fixed, so a later session does not trip on them.
   `hc` before calling a reject human.
 
 ## 6. Entries
+
+### 2026-12-08 — N3 first fleet read: `h2fp=` on the challenge lines (8 edge nodes, 2026-12-08 02:07 → ~14:40 EET)
+
+The question (entry 2026-12-07 night "N3"): is there an HTTP/2 value the
+convicted farm fingerprints carry and people with input do not?
+
+Method: a python script on each node, reading `cfm.challenges.log`
+(solved / `v2_reject` / `v2_confirm` lines) from the first line after
+cfm#1965 reached the node. Groups:
+- **farm**: `tls_fp` is one of the seven convicted fingerprints.
+- **person**: input (`ptr`/`tch`/`key`/`mv` > 0) and `cc` GR/CY.
+- The rest is split by input / no input.
+
+The stack is classified from the value. Chrome is `masp` + window
+15663105. Firefox is `mpas` + 12517377. AdGuard is window 8290305.
+
+**Coverage.**
+- Farm: 181 077 of 181 142 lines carry `h2fp=` (99.96 %). The rest are on
+  speedhost, whose lines before the upgrade carry no JA4.
+- People: 137 of the 165 lines with a `tls_fp` (83 %); 137 of the 149
+  with a JA4 (92 %).
+- The rest are HTTP/1.1 or HTTP/3 verifies, which have no h2 value. A
+  proxied client has no `tls_fp`, so it has no value either.
+
+**The farm runs real Chrome.**
+- 181 001 farm lines (99.96 %) carry an exact Chrome value:
+  `1:65536,2:0,4:6291456,6:262144/15663105/0/masp/1:0:256`, or the same
+  with weight 220 / 183 / 147 (Chrome's fetch priorities).
+- A further 35 carry the older Chrome `3:1000` setting, and one carries a
+  Chrome GREASE setting (`39498:…`).
+- Outcomes on the Chrome value: 164 129 `v2_reject`, 15 513
+  `v2_confirm`, 1 409 solved.
+- So the h2 value alone separates nothing: the same value is the most
+  common one among people (25 of 137).
+
+**Where the farm is not consistent** (all of it on the lines that carry a
+`ua_family`: 1 415 farm lines, mostly solves):
+- Chrome SETTINGS with Firefox's pseudo-header order (`…/15663105/0/mpas/1:0:256`
+  or `…/1:0:220`), Chrome UA: 24 lines (18 of them on qualityweb, all
+  solved). No browser sends that pair; it reads as an impersonation
+  library configured with the wrong order. People: 0.
+- Desktop Chrome h2 under a Safari UA: 19. Under CriOS: 5. Under Firefox: 1.
+  An iOS browser (Safari, CriOS) is WebKit's stack (below), never Chrome's.
+  People: 0.
+- One `msap` line with Chrome's window and `6:32768`, no priority
+  (rigel): a library.
+- In all, 50 of the 1 415 (3.5 %). Too few to change the farm's numbers.
+
+**People with input** (137 lines):
+- Firefox 63: `1:65536,2:0,4:131072,5:16384/12517377/0/mpas/0:0:42`, with
+  variants `0:0:22`, `1:4096,…,4:32768`, and the older PRIORITY-frame
+  form `…/3:0:0:201,5:0:0:101,…/mpas/0:13:42`.
+- Chrome 25.
+- Safari 5.
+- Interceptor 40 (29 %): window 10485760 with SETTINGS empty or only
+  `2:0`, no priority, and the browser's own pseudo order kept (`masp`
+  under a Chrome UA, `mpas` under a Firefox UA).
+  - On rigel the 13 such lines carry JA4 `t13d1611h2_1711a4c0508c_…`,
+    which is not Chrome's.
+  - They come across OTE, Vodafone, Nova and the schools' network.
+  - Read: a TLS-intercepting product on Windows. The farm never carries
+    it; 29 % of the people do. That is the doctrine's "an interceptor
+    replaces the value", measured: never a reject alone.
+- A few one-offs: window 2147418112, 983041 and 2031617.
+
+**Safari, from real devices** (open since the browser table):
+- Safari 17+ / iOS 17+, including CriOS, which runs on WebKit:
+  `2:0,3:100,4:2097152,9:1/10420225/0/msap/0`.
+  - 5 person lines and ~150 no-input lines (Safari / CriOS UA).
+  - Some lines end `0:0:256`.
+- An older iOS (16) form: `4:2097152,3:100/10485760/0/mspa/0:0:255` or
+  `4:4194304,3:100/…/0:0:8`.
+- Note that the empty-SETTINGS interceptor above shares the 10485760 window
+  with iOS 16, but not the SETTINGS or the order.
+
+**Others seen.**
+- curl-like: `3:100,4:65536,2:0/1048510465/0/msap/0` on mars and orion
+  (no UA family).
+- Meta's crawler (`meta-externalagent`, AS32934, `tls_fp=9ca6ad0b`) on
+  titan: `1:4096,2:0,5:16384,6:131072,3:100,4:65536/26148865/0/mspa/0`,
+  with 22 lines (19 solved) across 13 vhosts. It is a crawler's own stack
+  under a Chrome UA; its UA says so.
+- AdGuard (window 8290305): 0 lines on the 8 nodes.
+
+**Conclusion.**
+- The h2 value does not separate the convicted farms from people: the
+  farm runs real Chrome.
+- What it does show is a family mismatch (an iOS or Firefox UA with
+  desktop Chrome h2, Chrome SETTINGS with a non-Chrome order). The farm
+  carries it on 3.5 % of its UA-carrying lines; people with input carry
+  it on 0 of 137.
+- That is a candidate `would_ask` member at most, and only after a week's
+  read confirms 0 among people. Nothing to arm.
+- **Next:** the week's read (2026-12-15) with the same script: the
+  mismatch count among people and among the farm, and whether a new
+  convicted fingerprint brings a different stack.
 
 ### 2026-12-07 night — N3: the HTTP/2 fingerprint, a browser table (ngm-debian test edge, patched nginx 1.31.10)
 
