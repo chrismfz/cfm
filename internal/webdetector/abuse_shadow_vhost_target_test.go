@@ -1179,22 +1179,9 @@ func TestShadowUAKind_GatedOnAbuseShadowOnly(t *testing.T) {
 			if !hit {
 				return true
 			}
-			// The innermost if around the anchor: its condition's cfg fields.
-			inner := false
-			ast.Inspect(stmt.Body, func(m ast.Node) bool {
-				if s2, ok := m.(*ast.IfStmt); ok {
-					ast.Inspect(s2.Body, func(x ast.Node) bool {
-						if id, ok := x.(*ast.Ident); ok && id.Name == anchor {
-							inner = true
-						}
-						return true
-					})
-				}
-				return true
-			})
-			if inner {
-				return true
-			}
+			// Every if around the anchor, the innermost and each enclosing one:
+			// a gate on an unread key anywhere above the fill is the bug class
+			// this pins (the UA kind once rode on CHALLENGE_UNIQUA_MIN).
 			found = true
 			ast.Inspect(stmt.Cond, func(m ast.Node) bool {
 				if sel, ok := m.(*ast.SelectorExpr); ok {
