@@ -190,7 +190,11 @@ local function maybe_sample(sh, w, f, host, uri, method, port, waf_us, status)
   -- Cap first: past it, no per-host key is created (Host is the client's).
   if (sh:get(ck) or 0) >= cap then return end
   local h = sanitize(host, HOST_MAX)
-  if not sh:add(key(w, "s", f.o, small and "s" or "b", h), 1, KEY_TTL) then return end
+  -- One line per outcome and host; a small one per outcome and path instead,
+  -- since its question is which location (every challenge solve is a small
+  -- POST to /__cfm_verify on its own host, and would fill the cap).
+  local dk = small and key(w, "s", f.o, "s", sanitize(uri, URI_MAX)) or key(w, "s", f.o, "b", h)
+  if not sh:add(dk, 1, KEY_TTL) then return end
   local n = shd.incr(sh, ck, 1, KEY_TTL)
   if not n or n > cap then return end
   ngx.log(ngx.WARN, "[cfm_body_facts] kind=sample o=", f.o,
@@ -359,17 +363,22 @@ end
 --   bypass        $cfm_bypass_ip: "1" crawler, "2" CDN (cfm.lua Step 0; a
 --                 crawler held by a vhost lockdown skips the WAF too)
 --   upstream_addr $upstream_addr: empty when the edge answered itself
+--   status        $status: a 499 / 408 with no upstream is a client that gave
+--                 up (or stalled) while nginx was still reading the body for
+--                 the origin, not an edge answer: counted as exempt, since a
+--                 large upload that times out is a body this measures
 -- The panel ports read no body by design (cpsrvd authenticates; cfm_panel.lua
 -- runs a header / URI WAF only); their challenge and transfer sub-locations
 -- run neither handler and count as nolua. The panel is told by the ctx mark,
 -- never by $cfm_panel_origin: a `set` variable read in a server that never
 -- sets it logs "using uninitialized variable" (uninitialized_variable_warn
 -- is on).
-function _M.nowaf_reason(ran, bypass, upstream_addr)
+function _M.nowaf_reason(ran, bypass, upstream_addr, status)
   if ran == "panel" then return "nowaf_panel" end
   if bypass == "1" or bypass == "2" then return "nowaf_bypass" end
   if ran ~= "web" then return "nowaf_nolua" end
-  if upstream_addr == nil or upstream_addr == "" or upstream_addr == "-" then
+  if (upstream_addr == nil or upstream_addr == "" or upstream_addr == "-")
+     and status ~= "499" and status ~= "408" then
     return "nowaf_answered"
   end
   return "nowaf_exempt"
@@ -388,11 +397,12 @@ function _M.on_log()
   count(key(w, "cand"), 1)
   local ctx = ngx.ctx
   if not ctx.cfm_bf_seen then
-    local o = _M.nowaf_reason(ctx.cfm_bf_ran, var.cfm_bypass_ip, var.upstream_addr)
+    local status = var.status
+    local o = _M.nowaf_reason(ctx.cfm_bf_ran, var.cfm_bypass_ip, var.upstream_addr, status)
     local f = { o = o, sz = _M.size_bucket(cl), ct = media_type(var.http_content_type), cl = cl }
     count(key(w, "o", o, f.sz), 1)
     local sh = dict()
-    if sh then maybe_sample(sh, w, f, var.host, var.uri, method, var.server_port, nil, var.status) end
+    if sh then maybe_sample(sh, w, f, var.host, var.uri, method, var.server_port, nil, status) end
   end
 end
 

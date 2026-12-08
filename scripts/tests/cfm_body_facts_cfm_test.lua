@@ -48,6 +48,15 @@ local seen_ctx
 H.run{ method = "GET", uri = "/", ctx_init = function(c) seen_ctx = c end }
 check(seen_ctx and seen_ctx.cfm_bf_ran == "web", "cfm.lua sets ngx.ctx.cfm_bf_ran = \"web\"")
 
+-- the WAF off on the node (or not loaded): the body counts as wafoff, never
+-- as an exemption step (the log phase would otherwise call it nowaf_exempt)
+r = H.run{ method = "POST", uri = "/wp-login.php", body = "log=a&pwd=b",
+           waf_fake = { enabled = function() return false end, check = function() error("must not run") end },
+           vars = { http_content_type = "application/x-www-form-urlencoded", http_content_length = "11",
+                    server_port = "443", cfm_body_buffered = "1" } }
+check(r.ok, "cfm.lua ran with the WAF off: " .. tostring(r.err))
+check(r.SH:get(key("o", "wafoff", "le32k")) == 1, "WAF off: the body counts as wafoff")
+
 -- a small one: full
 r = post("/wp-login.php", "log=a&pwd=b", "application/x-www-form-urlencoded")
 check(r.SH:get(key("o", "full", "le32k")) == 1, "a small body read whole: full")

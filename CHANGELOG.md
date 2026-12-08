@@ -32,8 +32,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   On the first day `nowaf` was 22 % of all bodies fleet-wide and 76 % on one
   node, with no way to tell a gap from a deliberate exemption. Samples of
   `nowaf_exempt` and `nowaf_nolua` now include bodies under 32 KB (their
-  own cap of 10 a window) and every sample line carries the response status
-  (`st=`). Log only, as before.
+  own cap of 10 a window, one per path) and every sample line carries the
+  response status (`st=`). A node whose WAF is off, or did not load, now
+  counts its bodies as `wafoff`. Log only, as before.
 
 ## 2026.12.08
 

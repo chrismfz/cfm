@@ -291,13 +291,16 @@ request takes no shared-dict lock and a quiet node still writes its windows:
       `access_by_lua`).
     - `nowaf_answered`: cfm.lua ran and the edge answered itself, with no
       upstream (a block, a challenge, a rate limit). Not a gap: the body
-      never reached an origin.
+      never reached an origin. A 499 or 408 with no upstream is not counted
+      here but as `nowaf_exempt`: the client gave up, or stalled, while nginx
+      was still reading the body for the origin.
     - `nowaf_exempt`: cfm.lua ran and passed the request to the origin
       without the WAF (an exemption step: `/.well-known/`, the panel proxy
       subdomains' API, …). The one to read when it is large.
 
     `v=1` lines (before the split) carry a single `nowaf`.
-  - `wafoff`: the whole WAF is excluded for the host / path.
+  - `wafoff`: the whole WAF is excluded for the host / path, or is off on
+    the node (or did not load).
   - `full`: read, the rules saw all of it.
   - `cut`: read, the rules saw only the first 32 KB. **This is the gap.**
   - `empty`: read, nothing in it.
@@ -326,7 +329,9 @@ response status (`st=`). Only bodies over 32 KB or of unknown size are
 sampled, and only for `cut`, `err`, `wafoff`, the `skip_*` outcomes and the
 `nowaf_*` ones but `nowaf_answered`. `nowaf_exempt` and `nowaf_nolua` are
 sampled at any size, because there the question is which step or location:
-up to 10 more lines a window, under a cap of their own.
+up to 10 more lines a window, under a cap of their own, one per outcome and
+path rather than per host (every challenge solve is a small POST to
+`/__cfm_verify` on its own host).
 
 ```text
 # MCP, per node: the summaries, then the samples
