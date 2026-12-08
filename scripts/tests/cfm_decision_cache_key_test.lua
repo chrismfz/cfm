@@ -102,6 +102,24 @@ check(ks1 ~= dk("/assets/app.css", { scope = "panel:2087" }),
 check(ks1 ~= dk("/assets/app.css", { host = "other.com" }),
       "static key varies by host")
 
+-- ── plain: a crafted target never reuses a plain request's allow ──────────
+-- cfm.lua passes plain=true when the raw target IS the decoded path and there
+-- is no query. `/%73earch/x/%2e%2e/%2e%2e/robots.txt` decodes to /robots.txt
+-- but is not plain: it must not hit the plain request's cached allow (the
+-- daemon lifted the crawler file for plain=1 only).
+local function dkp(uri, plain)
+  return client:cache_key(IP, HOST, "GET", "https", uri, "", SCOPE, plain)
+end
+check(dkp("/robots.txt", true) ~= dkp("/robots.txt", false),
+      "plain and non-plain requests for the same decoded path get distinct keys")
+check(dkp("/robots.txt", true) == dk("/robots.txt"),
+      "a plain request keeps the old key (no cache churn for plain traffic)")
+check(dkp("/robots.txt", nil) == dk("/robots.txt"),
+      "a caller that does not say (the panel) keeps the old key")
+check(dkp("/robots.txt", false):sub(-2) == "|r", "non-plain key carries the |r marker")
+check(dkp("/assets/app.css", false) == dkp("/assets/app.css", true),
+      "static coalesce is unaffected by plain")
+
 if fails > 0 then
   io.stderr:write("\n" .. fails .. " test(s) failed in cfm_decision_cache_key_test.lua\n")
   os.exit(1)

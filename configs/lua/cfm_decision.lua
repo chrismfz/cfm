@@ -341,7 +341,14 @@ function Client:rpc(kind, method, path, body, req_ctx)
   return resp, err
 end
 
-function Client:cache_key(ip, host, method, scheme, uri, qs, scope)
+-- plain (cfm.lua, optional): true when the raw request target equals the
+-- decoded path byte for byte and there is no query; false when it does not;
+-- nil from a caller that does not say (the panel). A false folds "|r" into the
+-- per-URL key, so a crafted target that decodes to a plain one
+-- (`/%73earch/x/%2e%2e/%2e%2e/robots.txt` is /robots.txt) never reuses the
+-- allow the plain request was answered (the daemon's crawler-file lift trusts
+-- plain=1 only).
+function Client:cache_key(ip, host, method, scheme, uri, qs, scope, plain)
   if self.h.is_static and (method == "GET" or method == "HEAD") and (qs == nil or qs == "")
      and self.h.is_static(uri) then
     -- Static assets coalesce to ONE entry per (ip,host,scope) with the path
@@ -364,7 +371,7 @@ function Client:cache_key(ip, host, method, scheme, uri, qs, scope)
   local h = ngx.md5(uri or "-")
   if qs and qs ~= "" then h = h .. ngx.md5(qs) end
   return "d|" .. ip .. "|" .. host .. "|" .. method .. "|" .. scheme .. "|" ..
-         h .. "|" .. (scope or "web")
+         h .. "|" .. (scope or "web") .. (plain == false and "|r" or "")
 end
 
 function Client:fail(errmsg)
@@ -390,10 +397,10 @@ local function via_trusted_proxy()
   return ""
 end
 
-function Client:get(ip, host, uri, qs, method, scheme, ua, country, scope)
+function Client:get(ip, host, uri, qs, method, scheme, ua, country, scope, plain)
   local cfg = self.cfg
   local SH = self.sh
-  local key = self:cache_key(ip, host, method, scheme, uri, qs, scope)
+  local key = self:cache_key(ip, host, method, scheme, uri, qs, scope, plain)
 
   -- Accepted residual (2026-07 audit round-2): a cache HIT serves the prior
   -- clean-allow for up to decision_cache_ttl_ms (90s) WITHOUT re-consulting the
@@ -448,6 +455,7 @@ function Client:get(ip, host, uri, qs, method, scheme, ua, country, scope)
                "&ua="      .. esc(ua or "")      ..
                "&country=" .. esc(country or "") ..
                "&scope="   .. esc(scope or "web") ..
+               (plain == true and "&plain=1" or "") ..
                via_trusted_proxy()
 
   local body, err = self:rpc("decision", "GET", path, nil, {

@@ -212,6 +212,11 @@ type NginxBridge struct {
 	// traffic-rule engine untouched. asnFn lazily resolves the origin ASN
 	// (invoked only when a candidate entry uses asn_in). Set once at startup.
 	ChallengeAccessExempt func(ChallengeAccessInput, func() uint32) bool
+
+	// CrawlerFileLift reports whether the crawler-file lift may run for host:
+	// CHALLENGE_CRAWLER_FILES on and the host not under attack (manual or
+	// automatic, confirmAttackState). Nil = off.
+	CrawlerFileLift func(host string) bool
 	// ChallengeAccessNeedsVerifiedBot reports whether an enabled challenge-access
 	// entry scoped to host uses verified_bot, so the FCrDNS good-bot cache is
 	// consulted only when an entry for THIS host can use it (same gate as
@@ -2368,8 +2373,10 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		geoFloored = false // a real per-IP entry owns the action now
 	}
 
+	vhReason := ""
 	if h, ok := b.vhostEntryLocked(host, now); ok {
 		vhAction = h.Action
+		vhReason = h.Reason
 	}
 
 	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
@@ -2411,6 +2418,30 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	if vhAction == "challenge" && ipAction == "allow" && isChallengeExemptEndpoint(uri) {
 		vhAction = "allow"
 	}
+	// A vhost in LOCKDOWN (vhost_lockdown.go) has no client exemption: the
+	// crawler-file lift here and the good-bot, Access-Control and exclude-file
+	// lifts below all stand down.
+	locked := b.vhostLockedDown(host, now)
+	// The site-root files crawlers read first (robots.txt, sitemaps, llms.txt,
+	// ads.txt; isCrawlerFileRequest): a crawler cannot solve the challenge.
+	// Lifted only for a plain target (the edge's plain=1: raw == decoded, no
+	// query), only under an AUTOMATIC vhost arm and / or a population floor
+	// (geo policy, LIST_CHALLENGE), only for a client nothing else singles out,
+	// never in lockdown or while the host is under attack, and behind
+	// CHALLENGE_CRAWLER_FILES. The WAF and the per-IP rules still see it.
+	if !locked && b.CrawlerFileLift != nil && r.URL.Query().Get("plain") == "1" &&
+		isCrawlerFileRequest(method, uri, qs) && b.CrawlerFileLift(host) {
+		ipClean := ipAction == "allow" || (geoFloored && ipAction == "challenge")
+		vhOK := vhAction != "challenge" || automaticVhostArmReason(vhReason)
+		if ipClean && vhOK {
+			if vhAction == "challenge" {
+				vhAction = "allow"
+			}
+			if geoFloored && ipAction == "challenge" {
+				ipAction = "allow"
+			}
+		}
+	}
 	// Same carve-out for a GEO-FLOOR-only challenge: the floor is population
 	// suspicion (country/ASN), not per-IP suspicion, so a machine-to-machine
 	// endpoint (payment webhooks, WooCommerce REST, courier callbacks — see
@@ -2444,9 +2475,6 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		}
 		return b.enr.LookupCachedOrAsync(ip).PTR
 	}
-	// A vhost in LOCKDOWN (vhost_lockdown.go) has no client exemption: the
-	// good-bot, Access-Control and exclude-file lifts below all stand down.
-	locked := b.vhostLockedDown(host, now)
 	if !locked && b.goodBotExempt && b.goodBot != nil && ip != "" && b.enr != nil &&
 		ipAction != "block" && (ipAction == "challenge" || vhAction == "challenge") {
 		// Skipped entirely when the IP is already blocked (block wins regardless).

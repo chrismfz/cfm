@@ -707,6 +707,7 @@ among people with real input):
 | `CHALLENGE_V2_HW_TELLS` | 1 | `mobile_hw_lie`, `mac_hw_lie`, `linux_sw`, `mac_sw` |
 | `CHALLENGE_V2_INPUT_RESCUE` | 1 | The real-input rescue |
 | `CHALLENGE_GOODBOT_EXEMPT` | 1 | The good-bot waiver (and the decision-time downgrade) |
+| `CHALLENGE_CRAWLER_FILES` | 1 | `robots.txt`, `llms.txt`, `ads.txt`, `humans.txt` and root sitemaps pass an automatic vhost arm or a population floor for a plain target and a clean client ([`challenge-arming.md`](challenge-arming.md) §1.5); 0 = challenged like any page |
 | `CHALLENGE_V2_FALLBACK` | `audience` | `all` = a Continue button instead of a reject for anyone, still only under the `geo`, `vhost` and `all` grains: never under `fp`, a mark or `unsolicited`, never in a lockdown, never with a certain tell. `off` = no button |
 | `CHALLENGE_V2_CONFIRM_AUDIENCE` | `GR,CY` | The audience set. `none` (or `-`) is the **empty set**: the automatic under-attack confirm (`CHALLENGE_V2_CONFIRM = auto` only, on a host the detector entered), which asks those outside the audience, then asks every client with a resolved country (never one without); the fallback in `audience` mode, which offers the button to those inside it, then offers it to **nobody** (every would-be reject is rejected). It is not a leniency switch; for that use `CHALLENGE_V2_FALLBACK = all` |
 | `CHALLENGE_V2_CONFIRM` | `manual` | The under-attack confirm: `manual` (`attack on` only), `auto`, `off` |
