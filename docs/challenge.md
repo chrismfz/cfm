@@ -24,6 +24,12 @@ challenge side.
   - the knob defaults in `internal/detectors/webdetector_register.go`.
 
   Where this doc and the code disagree, the code wins: fix the doc.
+- **Where a read's outcome goes.** A read that leads to a decision records the
+  DECISION here (§1.2 for doctrine, §13 for a rejected or retired idea, §14 for an
+  open item, the state tables for a promotion), dated, with its one decisive
+  number. The measurement itself goes into
+  [`abuse-defense-progress.md`](abuse-defense-progress.md); arming decisions go
+  into [`challenge-arming.md`](challenge-arming.md) the same way.
 
 **States used below.**
 
@@ -111,7 +117,10 @@ inputs (§1):
    - an allowlist keys on verified identity (FCrDNS good bot, an explicit
      operator opt-in), never on "a consumer ISP".
 5. **Shadow first.** Every new reading or tell is log-only, with a D3 exit
-   contract, before it decides anything.
+   contract, before it decides anything. A new shadow signal writes one
+   `key=value` line per hit (throttled per entity) to `cfm.abuse_shadow.log` (or
+   the challenge lines) so the MCP tools read it without special cases; its
+   promotion is a per-signal switch, never a silent behaviour change.
 6. **A single tell never decides alone** (D5b):
    - absence never convicts;
    - the device-claim group adds its weight once;
@@ -283,7 +292,7 @@ be lost.
 | Raise the difficulty without a faster solver | REJECTED | §13 | 2026-07-28 | — |
 | Memory-hard PoW (Argon2id) | REJECTED | §13 | 2026-07-28 | — |
 | Faster in-page solver (candidate 6) | OPEN | A Web Worker with synchronous SHA-256 (~4× measured), or WASM | §14 | — |
-| `harden` rung (per-vhost difficulty; `solver_farm` `ACTION = harden`) | OPEN, frozen | Waits for candidate 6 and a measurement. Constraint: the PoW TTL must scale with the difficulty in the same change, or it self-DoSes (difficulty 20 already loses a third of mobiles at 2 min) | frozen 2026-09-29 | — |
+| `harden` rung (per-vhost difficulty; a planned `solver_farm` `ACTION = harden`, not in code: today the value is unknown and falls back to `observe` with a warning) | OPEN, frozen | Waits for candidate 6 and a measurement. Constraint: the PoW TTL must scale with the difficulty in the same change, or it self-DoSes (difficulty 20 already loses a third of mobiles at 2 min) | frozen 2026-09-29 | — |
 | `throttle` (rate-limit challenge issuance on a flagged vhost) | OPEN, not built | The documented fallback actuator for `solver_farm`: independent of IP and UA, so it cannot be evaded, but it delays people during an attack | challenge-engine §4 (2026-07) | — |
 
 **Why the difficulty stays at 16.**
@@ -322,7 +331,7 @@ readings ride on that page.
 | `webdriver` | 100 (certain) | `navigator.webdriver === true` | ENFORCING | 2026-09-19 | — |
 | `headless_ua` | 100 (certain) | HeadlessChrome / PhantomJS in the UA | ENFORCING | 2026-09-19 | — |
 | `sw_renderer` | 60 | Software GL (SwiftShader, llvmpipe, …). Passes alone: RDP / VDI people | ENFORCING | 2026-09-19 | — |
-| `outer_zero` | 40 | A 0x0 outer window, read at POST time. A hidden page sends no size (fixed 2026-10-22, #1615) | ENFORCING | 2026-09-19 | — |
+| `outer_zero` | 40 | A 0x0 outer window, read at POST time. A hidden page sends no size (fixed 2026-10-22, #1615). Why it passes alone: 73 of 248 `outer_zero` solves (2026-09-22, 7 nodes) were Google Ads / Shopping clicks on Greek e-shops, 62 of them Android Chrome, all passing | ENFORCING | 2026-09-19 | — |
 | `no_input` | +30 amplifier | No trusted pointer, touch or key events. Never opens a score (D5b). Trusted events only since 2026-09-29 | ENFORCING | 2026-09-19 | — |
 | `touch_lie` | 50, group | A phone UA with 0 touch points | ENFORCING | 2026-09-19 | — |
 | `mobile_hw_lie` | 50, group | A phone or tablet UA with `hardwareConcurrency ≥ 16`. Fired on 0 of 1 217 human mobiles and on 42 % of farm solves | ENFORCING | 2026-09-23 | `CHALLENGE_V2_HW_TELLS` |
@@ -359,7 +368,7 @@ waiver and the fallback). Removing them ("PR C") was rejected on 2026-12-07.
 
 | Grain | Covers | Waiver | Fallback | Rescue | State, since | Knob |
 |---|---|---|---|---|---|---|
-| `fp` | An operator-armed `challenge_v2` fingerprint policy | no | no | yes | ENFORCING, 2026-09-19 | `FP_POLICY`, `FP_POLICY_ALLOW_FPS` |
+| `fp` | An operator-armed `challenge_v2` fingerprint policy. It only scores; a farm that passes under the fail score (`d9d37bc0`: 1 995 solves at hs 90) passes it too, and only `deny` would stop it (D2) | no | no | yes | ENFORCING, 2026-09-19 | `FP_POLICY`, `FP_POLICY_ALLOW_FPS` |
 | `geo` | An operator-armed country / ASN policy at `challenge_v2`. Challenge tiers only: a geo `deny` is refused at arm, serve and ingest. Verify reads the live mmdb (since 2026-09-23) | yes | yes | yes | ENFORCING, 2026-09-20 | `FP_POLICY` |
 | `vhost` | A manual vhost arm (always v2 since 2026-12-07), or an automatic one whose source `CHALLENGE_V2_AUTO_VHOST` arms | yes | yes | yes | ENFORCING, 2026-09-22 / 09-29 | `challenge remove` / exclude per vhost; `CHALLENGE_V2_AUTO_VHOST = off` |
 | `mark` | A rung mark: a traffic rule at `challenge_v2` (per ip+host, TTL 15 m, cap 8 192); a WAF rule at `challenge_v2` (per IP); a malpath challenge (per IP, own store). Web-scope verifies only | no (strict) | no | yes | ENFORCING, 2026-09-22 / 09-29 / 10-22 | per rule; `CHALLENGE_V2_PATHS` |
@@ -426,8 +435,8 @@ store full` shows up live.
 |---|---|---|---|---|
 | Real-input rescue (`v2_rescued=input`) | ENFORCING | A failing score passes when it has ≥ 5 trusted pointer events covering ≥ 100 px, no certain tell, and a score ≤ 100 (`rescueMaxScore` = `sw_renderer` + `outer_zero`, not counting the `linux_sw` / `mac_sw` share). Applies under every grain, the fingerprint policy included | 2026-09-29 (#1528); capped 2026-10-20 (#1605). Fired 0 times in three reads. The cap keeps the 110–150 device-claim farm family rejected if a farm fakes input | `CHALLENGE_V2_INPUT_RESCUE` |
 | Good-bot waiver (`v2_waived=<bot>`) | ENFORCING | An FCrDNS-verified crawler is waived under `geo`, `vhost`, `unsolicited` and `all`. Never under `fp` or a mark, never in a lockdown. An inline, bounded forward-confirm runs only on the about-to-reject path and only for a PTR already known | 2026-09-23 | `CHALLENGE_GOODBOT_EXEMPT` |
-| `v2_waiver_miss=` | SHADOW | Why a crawler-looking PTR was not waived: `grain`, `mark`, `lockdown`, `off`, `spoofed`, `timeout` or `transient` | 2026-09-23 | — |
-| Google user-triggered fetchers (`google-proxy-*`) as a good bot | RETIRED | They fetch any URL a user hands Google. ~440 IPs walked mathematica.gr's forum (~2 M requests). Out of the bypass list, `internal/goodbot` and the exclude file | 2026-11-24 | never re-add |
+| `v2_waiver_miss=` | SHADOW | Why a crawler-looking PTR was not waived: `grain`, `mark`, `lockdown`, `off`, `spoofed`, `timeout` or `transient`. PTR-based only: it never covers a crawler claimed by UA alone | 2026-09-23 | — |
+| Google user-triggered fetchers (`google-proxy-*`) as a good bot | RETIRED | They fetch any URL a user hands Google. ~440 IPs walked mathematica.gr's forum (~2 M requests). Out of the bypass list, `internal/goodbot` (under `.google.com` only `rate-limited-proxy-*` verifies, `onlyPrefixes`) and the exclude file (`goodbot.NotGoodBotPTR`) | 2026-11-24 | never re-add |
 | Confirm fallback (`v2_rescued=confirm`) | ENFORCING | A would-be reject with no certain tell, under `geo`, `vhost` or `all` and no mark, from the audience (GR/CY, never a datacenter ASN), on the web or a panel port, gets the Continue button; the click passes. For the person who scores like a farm and cannot retry out of it (VDI, an old PC, keyboard or touch only) | 2026-11-25 (#1809, #1811). Week to 12-07: 22 asks (15 GR/CY without input, 7 farm), 0 clicks | `CHALLENGE_V2_FALLBACK` (`audience` / `all` / `off`), `CHALLENGE_V2_CONFIRM_AUDIENCE` |
 | Vhost lockdown | ENFORCING | An attribute of a manual vhost arm: no client exemption at all (bypass `1`, good bots, Access-Control, exclude file, the waiver). 30 min by default, 6 h at most | built after the Applebot storm of 2026-10-27 | [`vhost-lockdown.md`](vhost-lockdown.md) |
 | Challenge Access-Control ("Trusted clients") | ENFORCING | Downgrades a challenge to allow only, per vhost, by UA, IP, ASN, country or path. Honoured on the challenge page too. It is decided at the decision point; verify is edge-only (the per-IP challenge DNAT is retired) | Phase 0–2 landed | API / UI, [`challenge-access-control.md`](challenge-access-control.md) |
@@ -475,6 +484,12 @@ store full` shows up live.
   clicked, all with a person's click readings (people sharing the fingerprint);
   306 never clicked.
 - The first trial: 497 asked, 3 clicked.
+
+**Under `attack on`:** a `www.` host follows its apex's state, and `attack off` on
+the `www.` host wins. A GR `v2_rescued=confirm` can also come from an
+under-attack token whose re-post scored as a reject (the fallback branch takes
+it). Key-only shadow reads before and after 2026-12-01 do not compare (the
+audience is asked too since then).
 
 ### 7.2 The would_ask rule (`challenge_v2_wouldask.go`, `challenge_confirm_ask.go`)
 
@@ -545,7 +560,7 @@ A click costs a person little, and whether a client clicks is itself the reading
 
 | Mechanism | State | Meaning | Since / evidence | Knob |
 |---|---|---|---|---|
-| `cfm_clearance` / `cfm_clearance_p<port>` | ENFORCING | HMAC of (exact IP, normalized host, exact scope, expiry). The edge refuses another IP (`ip_mismatch`). Lifetime: `CHALLENGE_COOKIE_LIFE`, **60 m in the reference conf** (what the fleet runs). Without the key it falls back to `CHALLENGE_COOLDOWN` (a different knob: the per-IP re-challenge suppression; code default 30 m, reference conf 45 m), and to 60 m if that is 0. Re-minted on every accepted request (sliding) | `issueClearanceToken`, `cfm_clearance.lua` | `CHALLENGE_COOKIE_LIFE`, `CHALLENGE_COOKIE_REFRESH` |
+| `cfm_clearance` / `cfm_clearance_p<port>` | ENFORCING | HMAC of (exact IP, normalized host, exact scope, expiry). The edge refuses another IP (`ip_mismatch`; not logged, only the `X-CFM-Clearance` debug header shows it). Lifetime: `CHALLENGE_COOKIE_LIFE`, **60 m in the reference conf** (what the fleet runs). Without the key it falls back to `CHALLENGE_COOLDOWN` (a different knob: the per-IP re-challenge suppression; code default 30 m, reference conf 45 m), and to 60 m if that is 0. Re-minted on every accepted request (sliding) | `issueClearanceToken`, `cfm_clearance.lua` | `CHALLENGE_COOKIE_LIFE`, `CHALLENGE_COOKIE_REFRESH` |
 | `cfm_ok` | legacy | A random, non-authoritative marker still set next to the clearance. No edge code reads it; never rely on it | `challenge_server.go` | — |
 | No per-IP grace after a solve | ENFORCING | `OPENRESTY_OK_IP_TTL = 0`: a solve gives the browser a cookie, never the whole IP a pass | fleet 2026-11-25, code default #1825. 1–2 % of pairs re-solve within 45 m (earth 7 %, mostly webmail) | `OPENRESTY_OK_IP_TTL` |
 | Network-bound token / clearance (N4) | REJECTED | §13 | 2026-12-07 | — |
@@ -563,8 +578,8 @@ The scope model and the manual replay checklist are in
 | Mechanism | State | Meaning | Since / evidence | Knob |
 |---|---|---|---|---|
 | Malpath mark | ENFORCING | One hit on `webdetector_malpaths.txt` (`/.env`, `/.git/config`, webshell names, …) challenges the IP and writes a per-IP mark that lives max(decision TTL, 15 m) (`challengeV2MarkTTL`). The shipped decision is `CHALLENGE_PATHS_TTL = 10m` (code default 30 m), so on the fleet the mark lasts 15 m and outlives the decision; a reject extends both (the hold below). `/cpsess<N>/` paths are skipped | 2026-10-22. That day a HeadlessChrome scanner (hs 290) solved the old v1 malpath challenge on chat.myip.gr | `CHALLENGE_V2_PATHS`, `CHALLENGE_PATHS*` |
-| Malpath revocation | ENFORCING | Drops the IP's okState and lists it on `/nginx/clearance/revoked`, which the edge polls every ~5 s; the challenge page refuses a revoked cookie. Web scope only. A solve, an unblock or the challenge running out ends it; a config reload drops the list with the rest of the bridge state | 2026-10-22 | `CHALLENGE_PATHS_REVOKE` |
-| Malpath reject → hold → ban | ENFORCING | A reject from a malpath-marked IP holds the challenge for 1 h. A second failed **visit** (rejects 10+ min apart) asks the sink for a ban (`WEB/CHALLENGE_V2_MALPATH_REJECT`). A visit that goes on for 30 min without a pause counts as a new one. Holds live outside the bridge and are restored after a config reload. A solve ends it | 2026-10-22 | `CHALLENGE_V2_PATHS_REJECT_BAN` (2; 0 = off) |
+| Malpath revocation | ENFORCING | Drops the IP's okState and lists it on `/nginx/clearance/revoked`, which the edge polls every ~5 s; the challenge page refuses a revoked cookie. Web scope only. A solve, an unblock or the challenge running out ends it. A config reload drops a plain malpath challenge's revocation with the rest of the bridge state but restores the v2-reject holds with theirs; a daemon restart (`systemctl reload cfm` is one) drops the list, the holds and the marks: all in memory, failing open | 2026-10-22 | `CHALLENGE_PATHS_REVOKE` |
+| Malpath reject → hold → ban | ENFORCING | A reject from a malpath-marked IP holds the challenge for 1 h. A second failed **visit** (rejects 10+ min apart) asks the sink for a ban (`WEB/CHALLENGE_V2_MALPATH_REJECT`). A visit that goes on for 30 min without a pause counts as a new one. Holds live outside the bridge and survive a config reload (`RestoreMalpathHolds`), not a daemon restart. A solve ends it | 2026-10-22 | `CHALLENGE_V2_PATHS_REJECT_BAN` (2; 0 = off) |
 | An unblock clears the marks | ENFORCING | `ForceUnblock` → `clearChallengeV2Marks` (WAF, malpath and rule marks, the reject count) | 2026-10-22 | — |
 | Malpath hit inside another rule's cooldown | OPEN bug | No mark or revoke is written: the sink's `CHALLENGE_COOLDOWN` returns before `ChallengeIPWithReason`. Fix both sides in one change | found 2026-11-20 (ROADMAP §9c) | — |
 | Unsolved-challenge hold | ENFORCING | A live per-IP challenge reloaded again and again without a solve is extended, never started. It adds no mark; a solve ends it | `log` 2026-11-24; `enforce` 2026-12-07. 8 077 would_hold lines, 94 % from addresses that never solved; people: 7 addresses, all of whom solved later | `CHALLENGE_UNSOLVED_HOLD`, `_LOG_REASONS` (`CHALLENGE_UNIQHOSTS_IP` stays at log) |
@@ -600,14 +615,14 @@ corpus, never from memory.
 | `hs_add`, `hs_add_by` | `hs` plus an additive package: `ua_ch_none` 15, `fnt_os_mismatch` 15, `voices_os_mismatch` 15, `cv_nets_hi` 20, `px_load_nofetch` 10 | SHADOW line; its members feed the `hs_add` ask member | 2026-11-30. The 11-30 simulation moved 0 of 672 human solves. The "one-week shadow" exit was never recorded (§14) |
 | `would_confirm=hw` | A desktop UA with `dm ≥ 32` and no input | feeds member `hw` | 2026-11-30 |
 | `res` | Stylesheet, background image and font: `1` fetched here, `x` by this browser from another client, `0` surely not, `-` unknown | SHADOW (members `res_x`, `res_css_away`; `res_part` weak) | 2026-12-01 |
-| `res_pg`, `res_orphan` | The same fetches keyed on the page signature (N1); resource requests not bound to the requester's page (`nop`, `nocookie`, `othertok`) (N2) | SHADOW (member `res_away`; context `orph`) | 2026-12-01 (#1876) |
+| `res_pg`, `res_orphan` | The same fetches keyed on the page signature (N1); resource requests not bound to the requester's page (`nop`, `nocookie`, `othertok`) (N2) | SHADOW (member `res_away`; context `orph`) | 2026-12-01 (#1876). Operator note: v1 once carried such a page id and it was removed as unused; that was the mistake. Do not remove a binding because nothing reads it yet |
 | `signal=ref_join` | The page's resources fetched with its signature from another /24 **and** another ASN (N5) | SHADOW (member `res_join`, context `join`) | 2026-12-02. 516 joins on mail.mathematica.gr in one night |
 | `ref` | The page reference printed in the footer. A label, never authentication | log | 2026-12-01 (#1877) |
 | `re_solve`, `re_solve_same` | Clearances this client already got on the vhost in 10 min (IPv6: those to the same address) | SHADOW; member `re_solve` | 2026-12-04 |
 | `ask_clk`, `would_skip_clk`, `ask_skip` | The vhost's clicked share of asks over 30 min; the C6 skip | ENFORCING (C6) | 2026-12-03 / 12-04 |
 | `v2_clk` | The click: `t`, `mv`, `hv`, `dn`, `pt`, `dx`/`dy` from the button's centre, `sx`/`sy` | SHADOW (C3: a tell candidate once farms click) | 2026-12-01 |
 | `v2_confirm_shadow` | `key_only` / `no_click` re-posts | SHADOW (superseded for the ask by C2) | 2026-11-28 (#1855) |
-| Traps (`trap=<kind> bound=0\|1`) | `script_ignore`, `comment`, `css_hidden`, `decoy_button`, `hidden_field`: links and controls no person reaches. `bound=0` must never feed a decision | SHADOW | 2026-12-01. 12-08: people 0; farm 89 lines, 50 of them from clients never asked or rejected |
+| Traps (`trap=<kind> bound=0\|1`) | `script_ignore`, `comment`, `css_hidden`, `decoy_button`, `hidden_field`: links and controls no person reaches. Each hit is signed for the browser's challenge (IP, UA, `cfm_chal`). `bound=1` is strong evidence of a bot, **never proof**: same-origin script on the vhost (a tenant page, an XSS) can sign one, and so can software in a person's browser (link scanners, prefetchers, antivirus extensions, autofill on the hidden field, text browsers) with that person's IP and cookie. `bound=0` attributes nothing and must never feed a decision. The decoy stays AFTER the real button and is never a second `<button>`: a second or first one would break Playwright strict locators and `page.click('button')`, an outcome change; only an untrusted click can reach the hidden element | SHADOW | 2026-12-01. 12-08: people 0; farm 89 lines, 50 of them from clients never asked or rejected |
 | `tls_fp`, `ua_family` | The 8-hex "poor man's JA3" (GREASE-stripped ciphers and curves in offered order, ALPN, protocol): the fingerprint-policy key. `first_seen` lines map an id to its tuple (`grease=`, `trunc=`). An id is a TLS-offer shape, not a client: it tells engine families apart (Chromium, Gecko, Apple) but not versions, one id covers the whole Chromium family, two ids can be one browser, and ids differ across nodes (§1.1). `tls_fp=-` on a vhost scope is a real signal (edge misconfiguration, or a direct hit on the challenge server); on the plain-HTTP panel ports it is normal. Readings never to build: §13 | log; policy key | 2026-07-28 / 2026-09-12 |
 | `ja4`, `ja4n` | The real JA4 (FoxIO) from `cfm_ja4.lua`; `ja4n` drops PSK (41) and early_data (42) when they differ. Needs cfm-edge's OpenSSL raw-extensions patch; without it, nothing (never a partial value) | SHADOW (N6 step 1) | 2026-12-05. 98 % of solves carry it; people on a farm JA4: 12.5–15.3 %. Never compare the exact JA4 for "same stack": a browser update changes it, h2 and h3 differ, over QUIC every browser shares the cipher part, and a resumed connection adds 41 (compare `ja4n`). Reference values (tshark, 2026-12-05): Chrome desktop `t13d1518h2_8daaf6152771_a6157d7ae51a` (ALPS 17613, ECH 65037), Firefox desktop `t13d1515h2_8daaf6152771_a54fffd0eb61` (28, 34); AdGuard carries neither pair |
 | `ua_stack=safari/not_apple` | A Safari / CriOS UA over `8daaf6152771`, a TCP cipher list Apple never sends (Chrome, Firefox and AdGuard do) | SHADOW | 2026-12-07. 12-05 → 12-07: 4 617 lines, all farm; 12-08: farm 758 rejected + 29 passed, people 0 |
@@ -618,6 +633,36 @@ corpus, never from memory.
 | `hid` | 1 when the page was hidden at POST | RETIRED 2026-12-07 | People sent it twice as often as farms (4.9 % against 2.4 %). The no-size fix stays |
 | Audio hash, device orientation / motion, media-device counts | — | REJECTED | §13 |
 
+**Reading caveats** (before reading a share as a farm, check the same reading
+among people with real input):
+
+- **`px`:** absent, never 0, when the fetch is unknown: the tracker's cap or
+  budget, the 7 min after a daemon start, another address family, a CDN
+  answering the image. A CDN that caches the pixel makes a whole vhost read
+  `px_end=load` with `px` absent, and a few thousand /64s can fill the budget
+  node-wide (every `px` absent). Read `px` with `px_end`: an image blocker reads
+  `px_end=pending`, and `error` is also an edge refusing the image.
+- **`voices_os=mismatch`:** Firefox's `resistFingerprinting` sends a Windows UA
+  on every OS and may list no voices: a mismatch population with no farm in it.
+- **`ua_ch`:** `none` comes from Chrome before 89, old-Chromium browsers (UC
+  Browser), Android WebViews and in-app browsers that replace the UA, managed
+  Chrome with UA-CH off; `mismatch` from UA-switcher extensions; `engine_lie`
+  from DevTools device emulation and, under the EU DMA, Blink on iOS.
+- **`fnt` / `fnt_os`, `cvh`:** privacy browsers hide fonts and noise or blank
+  the canvas (Brave, Firefox `resistFingerprinting`, Tor Browser).
+- **`dev_nets`, `cv_nets`:** a common hardware profile or a popular phone's
+  canvas comes from many networks: a population size, never a verdict.
+- **`res` / `res_pg` = `x`, a ref join:** a person whose page and stylesheet went
+  over different address families or networks (Wi-Fi to cellular, a VPN, an
+  inline web gateway) reads it too. Read the `away_asn` spread first.
+- **`hs=-` against `hs_nopayload`:** they select different populations. The log
+  shows `hs=-` only when the score is also 0; a HeadlessChrome UA that strips
+  the body logs `hs=100 tells=headless_ua` while its row has
+  `hs_nopayload:true`. Query the row. `sig=` absent is wider still: a client
+  posting `{}` reads `hs=0` with no `sig=`.
+- **`v2_waiver_miss` absent:** a reject with no `ptr=` has no reason, because the
+  PTR was not known at verify. That is not evidence the client is not a crawler.
+
 ---
 
 ## 11. Signals around the challenge
@@ -625,10 +670,10 @@ corpus, never from memory.
 | Signal | State | Meaning | Since / evidence | Knob |
 |---|---|---|---|---|
 | `challenge_solver_farm` | ENFORCING as alert / notify only; KEEP | Subnet spread plus fingerprint concentration per vhost. The cfm-web fingerprint ledger's spine. Findings carry the cluster's humanity summary (hs buckets, tells, countries; candidate 3) | Defaults 180 s / 30 subnets / 15 solves since 2026-10-27 (15 subnets flagged real Greek shop audiences). `ACTION` `deny` / `block` is refused in code | `[challenge_solver_farm]` |
-| `challenge_cookie_discard` | ENFORCING where the operator set `BLOCK` | Re-solve bursts per IP (8 in 10 min). 99.93 % of addresses solve once; thresholds 5–12 select the same 4. Humanity context not built (candidate 3) | Operator `BLOCK = 24h` on the web nodes running it; shipped default unset | `[challenge_cookie_discard]` |
+| `challenge_cookie_discard` | ENFORCING where the operator set `BLOCK` | Re-solve bursts per IP (8 in 10 min). 99.93 % of addresses solve once; thresholds 5–12 select the same 4, so if it ever needs to be stricter the lever is `WINDOW`, not `MIN_SOLVES`. Humanity context not built (candidate 3) | Operator `BLOCK = 24h` on the web nodes running it; shipped default unset | `[challenge_cookie_discard]` |
 | `challenge_score` (Track 2) | SHADOW, evidence | Per-IP decaying score (30 min half-life): openers are UA-lie, solver-farm vhost and the convicted fingerprint (40); a fast solve only amplifies (15–23 % of honest solves are "fast"). `would_deny` is persisted hourly per IP to history (the ledger's second source) | Stage 1a / 1a+. Its promotions (T1 harden, T2 deny, B3 seed) were dropped 2026-09-29 | `ABUSE_SHADOW` |
 | `cfm_pcw` (B2) | SHADOW, KEEP | Post-clearance navigation cadence per (ip, host, scope) at Step 2b; `would_harden` ≥ 30, `would_deny` ≥ 60 navs / 60 s. It does not see the real-browser farm, which solves once per IP. Limits before any promotion: keyed per (ip, host, scope), not per browser, so a CGNAT pools people; it misses pages pulled by fetch / XHR; the thresholds are in-code constants. Lines are in the **edge error log** (`edge_error_tail`) | Kept 2026-10-22: 37 lines, 28 episodes, 20 of them people; no actuator. Retire was reversed 2026-09-22 (D3a) | `POST_CLEARANCE_CADENCE` |
-| WAF rule 612 `WAF_FETCH_METADATA` | SHADOW (logonly) | A UA claiming a Sec-Fetch-capable browser (Chrome ≥ 76 / Firefox ≥ 90; Safari excluded) on a `text/html` GET / HEAD nav with no `Sec-Fetch-*` and no `Accept-Language`. CLI clients, declared crawlers and infra paths never match. Tags: `NO_FETCH_META_IN_APP` (TikTok, Google Mobile Ads WebViews: real people) is clamped to logonly whatever the rule's mode; `NO_FETCH_META_GFE` (a `,gzip(gfe)` Google-front-end UA) is measured apart and NOT clamped, its exemption **undecided** (§14). Not armed in `waf_security`; placed last so it masks no stronger reason; its push is once an hour per (ip, tag) | Retire reversed 2026-12-01 (D3a): the only signal for four nodes' top IPs | WAF mode |
+| WAF rule 612 `WAF_FETCH_METADATA` | SHADOW (logonly) | A UA claiming a Sec-Fetch-capable browser (Chrome ≥ 76 / Firefox ≥ 90; Safari excluded) on a `text/html` GET / HEAD nav with no `Sec-Fetch-*` and no `Accept-Language`. CLI clients, declared crawlers and infra paths never match. Tags: `NO_FETCH_META_IN_APP` (TikTok, Google Mobile Ads WebViews: real people) is clamped to logonly whatever the rule's mode; `NO_FETCH_META_GFE` (a `,gzip(gfe)` Google-front-end UA) is measured apart and NOT clamped, its exemption **undecided** (§14). Not armed in `waf_security`; placed after every rule but 530 (`WAF_CART_CRAWL`, which runs after it; 612 keeps the headline when both match), so it masks no stronger reason; as a logonly hit its push is once an hour per (ip, tag) | Retire reversed 2026-12-01 (D3a): the only signal for four nodes' top IPs | WAF mode |
 | Signal C `rate_outlier` | SHADOW, KEEP | Per-(vhost, IP) rate outlier against the vhost median. Its **cost tier** (`tier=cost`): `static=0` and `origin=` (the IP's origin time, as average concurrent requests) ≥ `ABUSE_SHADOW_RATE_COST`; it logs `origin_busy=` and `host_static=` for a later gate. `static=` is the client's word, so the tier never clears anyone; behind a CDN every visitor reads `static=0`. **Before any enforcement:** re-key on `firewall.CountKey` (IPv6 /64), add a reaper for the throttle map (`vhostSuppressLoggedAt`), make the good-bot DNS lookups cancellable, audit the IPv6 compares | Cost tier: ~half of it was the challenge's own time until `up=cfm_own` (#1912, 12-05) | `ABUSE_SHADOW_RATE_OUTLIER`, `_RATE_COST` (§12) |
 | Signals F / G / H / fused | SHADOW, FROZEN | Facet expansion, 5xx origin cost, unverified-datacenter fraction. Frozen until the next **Class-2 flood**: a distributed flood of expensive surfaces from residential proxies with realistic browser UAs and no declared bot (e-athlos.com, 2026-08-21/22: 544 492 IPs, 93.5 % to filters, 256k HTTP 500s) | Until the next Class-2 flood | `ABUSE_SHADOW_FACET`, `_COST`, `_DCFRAC` |
 | Signal L `cluster_suspect` | SHADOW | Device-shape clusters of no-input solves. Never enforces alone | Doctrine 2026-12-07; 603 suspects in a week, 145 with an input solve | `ABUSE_SHADOW_CLUSTER` |
@@ -636,7 +681,7 @@ corpus, never from memory.
 | S3 `would_enter_under_attack` | SHADOW, no consumer | A solver-farm finding with ≥ 80 % outside the audience. With S5 dropped it needs a D3 outcome (keep as evidence, or retire) (§14) | 2026-11-28 (#1852); S5 dropped 2026-12-07 | `ABUSE_SHADOW` |
 | Signal O `origin_403_burst` | RETIRED 2026-12-04 | 0 lines in 29 days; its case is WAF_CVE rules 10018–10020 | — | — |
 | Under-attack I1 / I2, traffic mix, distributed tell | see [`challenge-arming.md`](challenge-arming.md) | — | — | — |
-| Fleet side (cfm-web), E1 | ENFORCING, manual only | Operator bulk "Block all block-safe" (datacenter members of a farm fingerprint, D1). The auto-run was dropped: datacenter members are ~11–20 % of a farm | 2026-09-29 | cfm-web |
+| Fleet side (cfm-web), E1 | ENFORCING, manual only | Operator bulk "Block all block-safe" (datacenter members of a farm fingerprint, D1). Why it is worth a click: the datacenter members are the stable, reused part of a farm's supply, so a TTL ban there is durable damage; the residential ~85 % is unbannable by nature (one solve per exit, the farm has moved on before a ban lands) and is ChallengeV2's job. The auto-run was dropped: datacenter members are ~11–20 % of a farm | 2026-09-29 | cfm-web |
 | Fleet side (cfm-web), R0 IP reputation | SHADOW | Per-IP history and a decaying score (WAF block / challenge tiers, `challenge_v2_reject`, `challenge_ask_missed`). Nothing reads it | Built. Exit after 4 weeks from 2026-12-01: the score must separate (keys at 60+ re-offend at several times the rate of 1–24) or serve an investigation the blocklist could not; otherwise cut back to history only | cfm-web |
 
 ---
@@ -655,7 +700,7 @@ corpus, never from memory.
 | `CHALLENGE_V2_INPUT_RESCUE` | 1 | The real-input rescue |
 | `CHALLENGE_GOODBOT_EXEMPT` | 1 | The good-bot waiver (and the decision-time downgrade) |
 | `CHALLENGE_V2_FALLBACK` | `audience` | `all` = a Continue button instead of a reject for anyone, still only under the `geo`, `vhost` and `all` grains: never under `fp`, a mark or `unsolicited`, never in a lockdown, never with a certain tell. `off` = no button |
-| `CHALLENGE_V2_CONFIRM_AUDIENCE` | `GR,CY` | The audience set. `none` (or `-`) is the **empty set**: the automatic under-attack confirm, which asks those outside the audience, then asks everyone; the fallback in `audience` mode, which offers the button to those inside it, then offers it to **nobody** (every would-be reject is rejected). It is not a leniency switch; for that use `CHALLENGE_V2_FALLBACK = all` |
+| `CHALLENGE_V2_CONFIRM_AUDIENCE` | `GR,CY` | The audience set. `none` (or `-`) is the **empty set**: the automatic under-attack confirm (`CHALLENGE_V2_CONFIRM = auto` only, on a host the detector entered), which asks those outside the audience, then asks every client with a resolved country (never one without); the fallback in `audience` mode, which offers the button to those inside it, then offers it to **nobody** (every would-be reject is rejected). It is not a leniency switch; for that use `CHALLENGE_V2_FALLBACK = all` |
 | `CHALLENGE_V2_CONFIRM` | `manual` | The under-attack confirm: `manual` (`attack on` only), `auto`, `off` |
 | `CHALLENGE_V2_CONFIRM_ASK` | 1 | The would_ask ask. 0 = the `would_ask` line only |
 | `CHALLENGE_V2_ASK_KEY` / `_RESOLVE` / `_CLK_SKIP` / `_TZ` / `_DEVNETS` | 1 each | C2, C7, C6, `tz_off`, `dev_nets_desk`. Each widens the ask; none acts with the ask off |
@@ -710,6 +755,7 @@ as "use the built-in default", shown here as the reference conf documents it):
 | 2026-07-28 | Empty ALPN with HTTP/1.1 as a bot signal | `c41a0f3f` is Google-Read-Aloud. Each leg of the `c2e09593` conjunction has been seen alone on legitimate traffic; never ship a single leg |
 | 2026-07 / 09 | `solver_farm` `ACTION = deny` / `block` | A vhost 403 takes the site down; at 1.07 solves per IP a ban lands on residential visitors after the farm has moved. Refused in code |
 | 2026-09-12 | v2 as a second on/off axis next to v1 | One challenge control; v2 was a rung, and since 2026-12-07 the only one |
+| 2026-09-22 | Showing the client which rung, grain or tier covers it before verify | The edge serves the same page and presents a plain "challenge" on every rung; `X-CFM-Action` shows `challenge_v2` only under `CFM_DEBUG_HEADERS` (`cfm.lua`). Echoing it would hand a signal-aware farm the exact solves under v2 scrutiny (fabricate a clean report only there, A/B-probe which rules are armed). Keep `v2_via`, `src` and the grain operator-side |
 | 2026-09-23 | Any core-count tell for a Windows / Linux UA (`hc_extreme`) | An RDS / VDI host reports 64+ threads plus a software renderer: identical to a farm box |
 | 2026-09-23 | Mobile `dpr = 1`, `hc ≥ 32`, Mac `dpr = 1`, Chrome lag ≤ 151, `raf` ≈ 16.7 ms, fail score 90 | Each fired on real people (cheap tablets, workstations, old Macs, 14 % of humans, 17 % of humans, RDP / VDI) |
 | 2026-09-23 | `webkit_lie` (iOS UA reporting `deviceMemory`) | 0 extra catch over `mobile_hw_lie`; Blink on iOS under the EU DMA |
@@ -746,13 +792,16 @@ as "use the built-in default", shown here as the reference conf documents it):
 | 2026-12-05 | A two-of `would_ask_weak` rule | `px_fail` + `res_part` are one fact read twice; it asks 3.6 % of GR/CY no-input solves for no gain |
 | 2026-12-07 | `CHALLENGE_V2_CONFIRM = auto` armed from S3 (S5) | The would_ask ask covers it |
 | 2026-12-07 | PR C (remove the grain machinery) | The grains scope the exemptions |
+| 2026-12-07 | The v1 tier, the per-vhost tier pins (`v1` / `v2` / `auto`) and `CHALLENGE_V2_MANUAL` | Retired: "v1, v2 or no version, the same challenge". No pin file on any node, every manual arm already v2, no solve without a grain. The way out for one vhost is not to challenge it |
 | 2026-12-07 | N4: bind the token / clearance to a /24 or /64 | The same-/24 `bad_token` rejects were Baidu (75 071 of 75 349 on qualityweb) and cloud pools; people behind NAT pools were negligible (2 of 10). It would let bots through to the full verify |
-| 2026-12-07 | `verify_fcrdns` exclude rules lifting a vhost-wide challenge | No DNS on the hot path. Semrush / Ahrefs see 6–9 % challenged on armed farm vhosts; reopen on a tenant complaint (add their crawlers to `internal/goodbot`, never their site-audit bots) |
-| 2026-12-08 | `would_narrow` (challenge the arm crowd's top UA or /24) | One UA or /24 covered a median 22 % / 6 % of the crowd; where one did, the farm's solvers were inside it |
+| 2026-12-07 | `verify_fcrdns` exclude rules lifting a vhost-wide challenge | No DNS on the hot path. SemrushBot had 9.2 % and AhrefsBot 5.8 % of their requests challenged (3 days to 12-08), almost all on armed farm vhosts; reopen on a tenant complaint (add their crawlers to `internal/goodbot`, never their site-audit bots) |
 | — | Clamping an out-of-bound `hc` | The corpus keeps values as reported; a farm can post a plausible count anyway |
 | — | A login challenge gate | Customer friction |
 | — | A traffic-rule `challenge_exempt` action | The ordered rule engine is not an allow-list; Access-Control does it |
-| 2026-12-07 | The v1 tier, the per-vhost tier pins (`v1` / `v2` / `auto`) and `CHALLENGE_V2_MANUAL` | Retired: "v1, v2 or no version, the same challenge". No pin file on any node, every manual arm already v2, no solve without a grain. The way out for one vhost is not to challenge it |
+
+Arming-only rejects (`would_narrow`, raising `UNIQIP_ON`, HBOS, isolation
+forest, `ref_ext` as an exemption, …) live in
+[`challenge-arming.md`](challenge-arming.md) §7.
 
 **What the rejected asset tells do NOT cover.** The arming proposals read assets
 too (`noasset`, `oneshot`, the per-segment `static=` of
@@ -798,6 +847,7 @@ tells.
 | open | **The policy id on `ja4n`** | Cheap now that no fingerprint policy was ever armed (operator, 2026-12-05); waits for the shadow to show how often the JA4 is missing (no hook, an evicted entry) |
 | open | **Signal C before any enforcement** | Re-key on `firewall.CountKey`, a reaper for `vhostSuppressLoggedAt`, cancellable good-bot DNS, an IPv6 compare audit (§11) |
 | open | **`cred_stuffing` / `stolen_admin` node detectors** (R0's node side) | Alerts only, separate PRs; the `stolen_admin` prototype read gave ~10 alerts a week out of ~20k admin logins |
+| open | **Backend-cost abuse with little edge traffic** (heavy CPU / DB, `db_web_pressure` `few_hits_high_pressure`) | Detected read-only today; the idea is an alert or enforcement path for it, outside the challenge (backend: alert, LVE, kill, suspend). Lesson: drill both apex and `www.` before calling it edge-invisible (e-vafeiadis, 2026-08-21, was `www.` at 2.74 rps). Not the "Class-2 flood" of §11 |
 | open | **`solver_farm` `throttle` actuator** | Not built; the documented fallback if a farm needs an actuator (§3) |
 | open | **Unsolved hold on a shared egress** | A solve on the address frees every client there (the Democritus University NAT): keep the entry after a solve on a held address if it matters. The hold's gain (origin pages after the challenge ran out) was never measured |
 | frozen | `harden` rung; the rung-mark store eviction; under_attack I3–I5; Track-1 surface throttle / gate-before-origin and Signals F / G / H | Candidate 6; "mark store full" live; I3 picked up; the next Class-2 flood |
@@ -826,7 +876,7 @@ Parse every line by key: fields are appended over time.
 | `[challenge] trap=<kind> bound=<0\|1>` | A trap fetched | `ip host tls_fp ua`; one per client, kind and binding a minute |
 | `res_orphan=<why>` | A resource request not bound to its page | per client / host / reason a minute |
 | `[abuse-shadow] signal=humanity … verdict=would_v2` | An unarmed failing solve (only with `CHALLENGE_V2_ALL = 0`) | `host ip hs tells fp verdict=would_v2`, then `cc asn provider ptr ua_family ua_bot v2_rescued src scope` |
-| `[challenge] ask_miss … not_written= failed= pending_dropped=` | The `challenge_ask_missed` writer hit its hourly cap (3 000) or a full pending list | counts only |
+| `[challenge] ask_miss … not_written= failed= pending_dropped=` | The `challenge_ask_missed` writer went over its hourly budget (3 000), a history append failed, or the pending list was full | `written not_written failed pending_dropped hour_budget` |
 | `[abuse-shadow] signal=ref_join` | A join | `host ref ip asn fp input result away_ip away_asn kind lag_ms` |
 | `challenge_solved` / `challenge_v2_reject` rows | Every clearance / reject | The same payload: `hs tells sig hs_nopayload v2 v2_* src scope country asn ptr …`. **`detection_history type=challenge_v2_reject node="all"`** is the FP-hunting query |
 | `challenge_ask_missed` row | Unclicked would_ask asks, per client and vhost per 30 min | `host ip asked_at v2_ask_ctx v2_would_ask` |
@@ -893,17 +943,28 @@ The humanity suffix, in order:
 **A visitor says they are stuck.**
 
 1. Ask for the `Ref:` in the page footer (8 characters).
-2. `cfm_log_tail which=challenges grep="ref=<ref>"`: read `result=` (`v2_reject`,
-   `v2_confirm`, `verify_reject`), `tells=`, `v2=` / `v2_via=` and, for a crawler,
-   `v2_waiver_miss=`.
+2. `cfm_log_tail which=challenges grep="ref=<ref>"` (or grep the visitor's IP).
+   Read either a verify line's `result=` (`solved`, `v2_reject`, `v2_confirm`)
+   with its `tells=`, `v2=` / `v2_via=` and, for a crawler, `v2_waiver_miss=`; or
+   a separate `[challenge] verify_reject … reason=` line (an early 403 before
+   any scoring).
 3. Pick the remedy:
    - a certain tell (`webdriver`, `headless_ua`): automation, as designed;
-   - a reject with no certain tell: the fallback's button applies under `geo`,
-     `vhost` and `all`; for one vhost, `challenge remove` / an exclude, or a
-     Trusted-clients entry for that client;
-   - `bad_token` / `ip_mismatch`: the address changed between page and verify
-     (a rotating NAT pool), or several tabs rewrote `cfm_chal`;
-   - an unclicked `v2_confirm`: the visitor did not click.
+   - `result=v2_reject` with no certain tell: the fallback's Continue button
+     appears only under `geo`, `vhost` and `all`, and with the default
+     `CHALLENGE_V2_FALLBACK = audience` only for the GR/CY audience (never a
+     datacenter ASN, never in a lockdown). A reject from outside the audience is
+     expected, not a fallback failure. For one vhost: `challenge remove` / an
+     exclude, or a Trusted-clients entry for that client;
+   - `verify_reject reason=bad_token`: the page token binds IP, UA and
+     `cfm_chal`, so the address or the UA changed between page and verify (a
+     rotating NAT pool, a UA switcher), or several tabs rewrote `cfm_chal`;
+   - an unclicked `result=v2_confirm` (no later solve with `v2_confirm=clicked`
+     for that ip and host): the visitor did not click;
+   - `result=solved`, then challenged again on the next page: the clearance is
+     bound to the exact address, and the edge refuses it from another one
+     (`ip_mismatch`, not logged; only the `X-CFM-Clearance` debug header shows
+     it; §8). A NAT pool that rotates per connection does this.
 4. A tell that keeps hitting real people goes to the read, then the knob in §12.
 
 ---
