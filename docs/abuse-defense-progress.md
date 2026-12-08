@@ -381,6 +381,77 @@ recorded here, not fixed, so a later session does not trip on them.
 
 ## 6. Entries
 
+### 2026-12-08 — P6 Tuesday read: the badge's new rule, the arm's clients, mydigit, `would_narrow` (8 nodes, 2026-12-06 22:18 → 12-08 ~12:20 EET)
+
+Read only, a script over each node's `cfm.challenges.log*`,
+`cfm.abuse_shadow.log*` and the edge access log. Window: from the #1940
+deploy (the badge's new rule). The HBOS and `vol_z` / `ref_ext` replays are in
+the entry above and not repeated.
+
+- **Arms:** 569 closed (`cooled` 549, `engine_rebuilt` 20), plus 94
+  `auto_lost` (titan 32, qualityweb 20, orion 15, rigel 13: the deploys'
+  restarts). `uniqip_on` 321, `uniqip_max` 172, `score_on` 76. Solve share
+  ≤ 5 % 370, 6–29 % 92, ≥ 30 % 34, under 30 challenged 73.
+- **Humans:** 37 `would_lift reason=humans`, all with `aud_ok`; none without.
+  `backoff=skip_humans` fired 23 times (P4 works). `contra` at the arm on 147
+  of 649 `auto_on_ctx`; of its 129 closed arms 1 was people.
+- **The badge with the new rule** (behaviour + concentration / audience;
+  `noasset` only next to `oneshot` or concentration):
+
+  | Badge at the arm | Arms (30+ challenged) | ≤ 5 % | ≥ 30 % |
+  |---|---|---|---|
+  | anomaly | 154 | 120 | 1 |
+  | none (`-`) | 290 | 207 | 29 |
+  | bots | 52 | 43 | 4 |
+
+  - Precise: 1 of 154 badged arms was people, polis-hammam.gr at 35 %
+    (`oneshot+dc_asn`; another at 29 %, `oneshot+cc_spread`). Recall about a
+    third of the farm-like arms (120 of 370), as before the change.
+  - People's sites off-arm: polis-hammam 21 of 411 lines, e-vafeiadis 21 of
+    448 (a mixed crowd), vol2 11 of 377, anefani 16 of 111 (`noasset` next to
+    a concentration tell, still allowed), anastasiadi 2, ioannidis-bros 1.
+- **The arm's clients now separate.** f = `rejected_unsolved +
+  asked_clients`, against `solved` (closed arms with the counts, 30+
+  challenged):
+  - people's arms (≥ 30 %, 34): median f / solved 0.22; f > solved on 1
+    (ioannidis-bros.gr, 22 vs 17);
+  - farm-like arms (≤ 5 %, 370): median 4.97; f > solved on 300.
+  - "f ≥ 2 × solved and f ≥ 5": people 0 of 34, farm-like 229 of 370 (62 %);
+    "f ≥ 3 × solved and f ≥ 10": people 0, farm-like 183.
+  - Caveat: the 34 people's arms are 6 vhosts, 29 of them three
+    (polis-hammam 13, ioannidis-bros 9, anastasiadi 7).
+- **`would_narrow`, offline:** for 101 arms the edge access log still held
+  (296 older ones were before it), a challenge narrowed to the arm crowd's
+  top UA string would have covered a median 22 % of its challenged clients
+  (top /24: 6 %); 5 arms reached 80 %. Only 2 of 101 met "≥ 80 % covered,
+  ≤ 5 % of solvers inside". Where one UA did cover the crowd (malamidis.gr
+  95 %, 85 %), the solvers were inside it too (44 of 45, 21 of 21): the farm
+  solves. The farms rotate UAs across clients (`ua_top` at the arm is a
+  share of requests, 62–89 % on mydigit, not of clients), and residential
+  pools span /24s. A narrow challenge on one UA or one /24 would not have
+  caught these crowds: no `would_narrow=` field.
+- **mydigit.gr:** one arm since 12-07 evening, 23:17 `uniqip_on`, 14 390
+  challenged, 1 solved (8 rejected-never-solved, 2 asked), badge
+  `oneshot+ua_top`. No traffic rule for it on orion (20 rules, none for
+  mydigit). The conclusion agreed with the challenge session on 12-07
+  stands: (a) spares the bot-crowd score arms (07:56, 8 of 9 addresses bot
+  UA), not a browser-UA farm; the badge, `contra` and the arm's client
+  counts read the farm.
+- **The challenge session's week** (chrismfz/cfm#1948, their numbers):
+  score-only arms catch a farm 3× less often (11 % vs 37 %) and hit people
+  as often (≥ 30 % solved: 9 % vs 7 %); 43 % of humans arms re-armed within
+  an hour (P4 now skips 23 of those here); arms with ≥ 30 % own requests
+  re-armed 55 %.
+- **Proposed (for the operator):**
+  - a shadow reading while armed: `arm_farm=1` on `vhost_features` and the
+    ledger when f ≥ 2 × solved and f ≥ 5 (0 of 34 people's arms, 62 % of the
+    farm-like ones here), log only, read over the replay week before
+    anything reads it;
+  - no `would_narrow`: one UA or one /24 does not cover these crowds, and
+    where it does, the farm solves;
+  - P2 (score-only arms) to decide at the 12-12 replay with both sessions'
+    numbers.
+
 ### 2026-12-08 night — first replays: HBOS on `vhost_features`, `vol_z` / `ref_ext` from the edge logs (8 nodes, read-only)
 
 Both are early passes, run before the 12-12 replay, and they decide nothing. The scripts and summaries are in the session's scratchpad (`replay_hbos/`, `replay_vol/`).
