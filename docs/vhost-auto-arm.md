@@ -545,7 +545,9 @@ alone).
    and do the people's arms (`humans`, GR/CY solvers with input) either
    sit inside it or carry a high `ref_ext`? That decides whether `vol_z`
    and `ref_ext` are worth the daemon's code before either is built.
-2. **Replay** (offline, Python, after a week): the labels are the arm
+2. **Replay** (offline, Python, after a week; due 2026-12-12, a week of
+   `vhost_features` lines; decided 2026-12-08: no `hbos=` in the daemon
+   before it): the labels are the arm
    ledger's outcomes (`solve_share`, `humans` with `aud`, rejects, asks)
    plus the known farms. Compare today's trigger with HBOS over the
    features: arms it would have spared (people), farms it would have caught
