@@ -188,7 +188,9 @@ func TestWAFSecurityRuleHolds(t *testing.T) {
 	// 10041 (SessionReaper SESSION_OBJECT / SESSION_CONFIG) and 333 (rule
 	// 329's object with a wordpress_logged_in_ cookie) block since
 	// 2026-12-07, edge 403 only.
-	for _, id := range []string{"10041", "333"} {
+	// 10042 (wp2shell's OVERSIZE, a size on the core batch route) blocks
+	// since it was split from 10011, edge 403 only.
+	for _, id := range []string{"10041", "10042", "333"} {
 		if got, ok := wafSecurityRuleOverrides(KV{})[id]; !ok || got != 0 {
 			t.Errorf("RULE_%s should default to the code hold 0, got %d (present=%v)", id, got, ok)
 		}
