@@ -21,6 +21,21 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **WAF body coverage measurement (`[cfm_body_facts]` in the edge error
+  log, log only).** The WAF rules see the first 32 KB of a body, and some
+  bodies are never read. Every 10 minutes each node now logs how many request
+  bodies it received, by size, and what the WAF did with each:
+  - read whole;
+  - cut at 32 KB;
+  - not read, and why;
+  - never reached the WAF.
+
+  It also logs the time of `waf.check()` alone, without the upload that
+  `luams=` includes, as a histogram. Rate-limited sample lines name the
+  hosts and paths of the bodies past 32 KB or left unread. Nothing reads or
+  enforces on it: it measures whether inspecting the whole body is worth
+  building (`docs/waf.md` "Body coverage measurement"). Lua only, in the cfm
+  package, with no edge conf change.
 - **`action=would_target` in `cfm.challenges.log`: which part of the crowd
   an automatic vhost challenge would have needed to challenge** (P8 S0,
   shadow, log only: no arm, lift, verdict or ban reads it). At each

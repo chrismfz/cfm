@@ -235,6 +235,71 @@ grep '"reason":"WAF_DYN_INCLUDE' /var/log/cfm/cfm.waf.log | jq
 grep '"host":"example.com"' /var/log/cfm/cfm.waf.log | jq
 ```
 
+### Body coverage measurement (`[cfm_body_facts]`, log only)
+
+The rules see at most the first `waf_body_max_len` bytes of a body (32 KB),
+and the read gate leaves some bodies unread. Three reasons, the outcomes
+below: an uninspectable Content-Type (`skip_ct`), no Content-Length on a
+location that streams (`skip_nocl`), a PUT / PATCH over
+`waf_body_read_max_cl` (`skip_big`). `cfm_body_facts.lua` measures how
+often that happens and what `check()` costs. It decides nothing. It answers
+whether inspecting more of the body (a whole-body pass in Lua, or C in
+cfm-edge) is worth building, and for which traffic.
+
+Every 10 minutes the edge error log gets two WARN lines per node, written
+by the first request after the window closes:
+
+```
+[cfm_body_facts] kind=bodies v=1 window=600 start=<unix> cand=<n> <outcome>=<size>:<n>,… spool=<n> burnin=<n>
+[cfm_body_facts] kind=timing v=1 window=600 start=<unix> clock=mono nb=n:…,sum_us:…,max_us:…,<bucket>:<n>,… sm=… cut=…
+```
+
+- `cand`: requests that carry a body (Content-Length > 0, or a POST / PUT /
+  PATCH without one), counted in the log phase whatever ran for them.
+- Outcomes, each split by size: `le32k`, `le256k`, `le1m`, `le8m`, `le64m`,
+  `gt64m`, `nocl` (unread, no Content-Length).
+  - `nowaf`: the request never reached the WAF's body decision: a bypassed
+    client, a panel port, a location without cfm.lua, a decision before the
+    WAF.
+  - `wafoff`: the whole WAF is excluded for the host / path.
+  - `full`: read, the rules saw all of it.
+  - `cut`: read, the rules saw only the first 32 KB. **This is the gap.**
+  - `empty`: read, nothing in it.
+  - `err`: the read failed.
+  - `skip_ct` / `skip_nocl` / `skip_big`: not read, for the gate's reason
+    (`cfm_waf_util.waf_body_gate_reason`, the gate's own truth table).
+  - `skip_method`: a body on a method the WAF never reads.
+  - `skip_other`: cfm_waf_util did not load.
+- `spool`: read bodies nginx had written to a temp file (over
+  `client_body_buffer_size`, 1 MB). `burnin`: bodies read only because the
+  location buffers them.
+- `kind=timing`: the time of `waf.check()` alone (both passes when there is
+  a burn-in pass), on the monotonic clock, in microseconds. Unlike `luams=`,
+  it does not include the client's upload. Three classes:
+  - `nb`: no body inspected;
+  - `sm`: a body seen whole;
+  - `cut`.
+
+  Each has its count, sum, max and a histogram (`lt100us` … `ge100ms`).
+  `clock=none` means the clock did not load, and the classes are then empty.
+
+Up to 40 `kind=sample` lines per node per window, at most one per outcome
+and host, name the host, port, method, path, media type, Content-Length,
+the length read and the bytes the rules saw. Only bodies over 32 KB or of
+unknown size are sampled, and only for `cut`, `err`, `nowaf`, `wafoff` and
+the `skip_*` outcomes.
+
+```text
+# MCP, per node: the summaries, then the samples
+edge_error_tail grep="[cfm_body_facts] kind=bodies" lines=200000
+edge_error_tail grep="kind=sample o=cut" lines=200000
+```
+
+The counters live in `cfm_decisions` under `bf|<window>|…` keys (TTL 30
+minutes) and go through `cfm_shdict.incr`. Tests:
+`scripts/tests/cfm_body_facts_test.lua` (the module) and
+`cfm_body_facts_cfm_test.lua` (cfm.lua's hooks, through the harness).
+
 ---
 
 ## False-positive case studies
