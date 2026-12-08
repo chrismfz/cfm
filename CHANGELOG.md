@@ -20,6 +20,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **`arm_farm` on the automatic vhost challenge's arms** (shadow, log only):
+  `vhost_features` (while armed) and `arm_outcome` (the log line, and the
+  history row under `shadow`) read whether the arm's crowd failed the
+  challenge more than it solved it: clients rejected and never solved plus
+  clients asked, 5 or more and at least twice the solvers. On the
+  2026-12-08 read it held on none of 34 arms on people's sites and on 229 of
+  370 farm-like arms. Nothing reads it; it is collected for the 2026-12-12
+  replay.
+
 ### Security
 - **WAF rule 10011 (wp2shell, CVE-2026-63030 / CVE-2026-60137) no longer
   misses a padded exploit.** antalaktica.gr (rigel) was taken on 2026-11-15
