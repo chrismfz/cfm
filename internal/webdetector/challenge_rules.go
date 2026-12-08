@@ -10,6 +10,7 @@ import (
 	"strconv"
         "cfm/internal/logging"
 	core "cfm/internal/detectors/core"
+	"cfm/internal/firewall"
 
 )
 
@@ -1264,10 +1265,51 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
         }
         type uaAgg struct {
             uniq  map[uint64]struct{}
-            hosts map[string]struct{} // log mode only
+            hosts map[string]int // log mode only: requests per host
         }
-        agg := make(map[string]*uaAgg)
+        // A cheap first pass (no per-address maps): each address's UA
+        // entries summed over buckets and hosts, then per client
+        // (firewall.CountKey, outside the lock: it can read nft). The sum
+        // is an upper bound of the client's distinct UAs, so a client
+        // under the bar is never aggregated; the result is the same.
+        sums := make(map[string]int)
+        func() {
+            e.mu.RLock()
+            defer e.mu.RUnlock()
+            for _, hs := range e.hosts {
+                if hs == nil { continue }
+                for i := range hs.buckets {
+                    for ip, set := range hs.buckets[i].ipsUniqUA {
+                        sums[ip] += len(set)
+                    }
+                }
+            }
+        }()
+        // An IPv4 address is its own client: its sum decides alone. Only the
+        // IPv6 addresses are grouped (CountKey allocates; most addresses are
+        // IPv4).
+        wanted := make(map[string]struct{})
+        clientSum := make(map[string]int)
+        keyOf := make(map[string]string)
+        for ip, n := range sums {
+            if strings.IndexByte(ip, ':') < 0 {
+                if n >= e.cfg.ChallengeIPUniqUAMin {
+                    wanted[ip] = struct{}{}
+                }
+                continue
+            }
+            k := firewall.CountKey(ip)
+            keyOf[ip] = k
+            clientSum[k] += n
+        }
+        for ip, k := range keyOf {
+            if clientSum[k] >= e.cfg.ChallengeIPUniqUAMin {
+                wanted[ip] = struct{}{}
+            }
+        }
+        agg := make(map[string]*uaAgg, len(wanted))
 
+        if len(wanted) > 0 {
         func() {
             e.mu.RLock()
             defer e.mu.RUnlock()
@@ -1276,6 +1318,7 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
                 for i := range hs.buckets {
                     b := &hs.buckets[i]
                     for ip, set := range b.ipsUniqUA {
+                        if _, ok := wanted[ip]; !ok { continue }
                         a := agg[ip]
                         if a == nil {
                             a = &uaAgg{uniq: make(map[uint64]struct{}, 8)}
@@ -1283,9 +1326,9 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
                         }
                         if logOnly {
                             if a.hosts == nil {
-                                a.hosts = make(map[string]struct{}, 2)
+                                a.hosts = make(map[string]int, 2)
                             }
-                            a.hosts[host] = struct{}{}
+                            a.hosts[host] += b.ips[ip]
                         }
                         if len(a.uniq) < limitN {
                             for _, h := range set {
@@ -1297,6 +1340,7 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
                 }
             }
         }()
+        }
 
         // An IPv6 client counts as its /64 (firewall.CountKey); every member
         // is judged on the client's UAs, through its own gates.
@@ -1304,11 +1348,11 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
             for h := range src.uniq {
                 dst.uniq[h] = struct{}{}
             }
-            for h := range src.hosts {
+            for h, n := range src.hosts {
                 if dst.hosts == nil {
-                    dst.hosts = make(map[string]struct{}, len(src.hosts))
+                    dst.hosts = make(map[string]int, len(src.hosts))
                 }
-                dst.hosts[h] = struct{}{}
+                dst.hosts[h] += n
             }
         }, func(a *uaAgg) int { return len(a.uniq) }, func() *uaAgg { return &uaAgg{uniq: make(map[uint64]struct{}, 8)} })
         if lastCtx == nil { // the sections above may not have run
@@ -1316,6 +1360,9 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
         }
         agg, clientOf := expandClients(agg, groups, lastCtx)
         tk = newClientTick() // this section's own budget and notifier
+        // The hash -> UA index of the log lines' UA readings: built once a
+        // tick, on the first line due (uaIndexOnce), shared by every line.
+        uaIndex := e.uaIndexOnce()
 
         for ipStr, a := range agg {
             if len(a.uniq) < e.cfg.ChallengeIPUniqUAMin { continue }
@@ -1326,7 +1373,7 @@ e.RecordIPChallenge(c.ip, c.host, "CHALLENGE_PATHS", c.uri, ctx.Method, ctx.Stat
             if logOnly {
                 // No RecordIPChallenge, no store entry, no history row, no
                 // edge push, no alert, no ban, and no shared emit cooldown.
-                e.uniqUAWouldChallenge(ipStr, clientOf[ipStr], a.uniq, a.hosts, lastCtx[ipStr], now)
+                e.uniqUAWouldChallenge(ipStr, clientOf[ipStr], a.uniq, a.hosts, lastCtx[ipStr], uaIndex, now)
                 continue
             }
 

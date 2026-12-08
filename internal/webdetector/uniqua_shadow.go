@@ -23,12 +23,13 @@ import (
 // whether enforce is ever set.
 //
 //	[challenge] would_challenge rule=CHALLENGE_UNIQUA ip=<ip> client=<key>
-//	  host=<last host|-> uniq=<n>[+] bar=<MIN> hosts=<n> resolved=<n>
+//	  host=<busiest host|-> uniq=<n>[+] bar=<MIN> hosts=<n> resolved=<n>
 //	  mobile_only=<0|1|-> impossible_ua=<n> asn=<AS<n>|-> ignored=<0|1>
 //	  excluded=<0|1> host_bypass=<0|1> ttl=<TTL>
 //
-// uniq: the client's distinct UAs, "+" when the count reached the CAP;
-// hosts: the hosts it sent them to; resolved: of its UAs, those whose
+// host: the host the client sent the most requests to in the window ("-"
+// only for a Host that could forge fields); uniq: the client's distinct
+// UAs, "+" when the count reached the CAP; hosts: the hosts it sent them to; resolved: of its UAs, those whose
 // string the window still holds (mobile_only and impossible_ua read those):
 // mobile_only=1 when every one is a mobile browser (a carrier NAT's shape),
 // impossible_ua how many cannot exist (uaImpossibleLower). asn is a read of
@@ -50,7 +51,11 @@ func (e *Engine) uniqUAEnforce() bool {
 // uniqUAWouldChallenge writes the would_challenge line for ip (client its
 // group key, "" for a lone address) once per client per TTL. Gated on
 // CHALLENGE_LOG: with it off nothing is written and nothing remembered.
-func (e *Engine) uniqUAWouldChallenge(ip, client string, uniq map[uint64]struct{}, hosts map[string]struct{}, ctx chalCtx, now time.Time) {
+//
+// hosts holds the client's requests per host; host= is the busiest of them
+// (excluded / host_bypass are read on it). uaIndex is the tick's lazy
+// hash -> UA index (uaIndexOnce).
+func (e *Engine) uniqUAWouldChallenge(ip, client string, uniq map[uint64]struct{}, hosts map[string]int, ctx chalCtx, uaIndex func() map[uint64]string, now time.Time) {
 	if !e.cfg.ChallengeLog {
 		return
 	}
@@ -64,7 +69,7 @@ func (e *Engine) uniqUAWouldChallenge(ip, client string, uniq map[uint64]struct{
 	if !e.uniqUAWouldDue(client, ttl, now) {
 		return
 	}
-	uas := e.uniqUAResolve(uniq, hosts)
+	uas := uniqUAResolve(uniq, uaIndex())
 	mobile, impossible := "-", 0
 	if len(uas) > 0 {
 		mobile = "1"
@@ -81,22 +86,23 @@ func (e *Engine) uniqUAWouldChallenge(ip, client string, uniq map[uint64]struct{
 	if e.cfg.ChallengeIPUniqUACap > 0 && len(uniq) >= e.cfg.ChallengeIPUniqUACap {
 		n += "+"
 	}
-	asn, excl := "-", e.uniqUAExcludedNoDNS(ip, ctx.Host, ctx.UA)
+	host := busiestHost(hosts)
+	asn, excl := "-", e.uniqUAExcludedNoDNS(ip, host, ctx.UA)
 	if e.enr != nil {
 		if r := e.enr.LookupCachedOrGeo(ip); r.ASN != 0 { // mmdb only, no DNS
 			asn = "AS" + strconv.FormatUint(uint64(r.ASN), 10)
 		}
 	}
-	host := ctx.Host
-	if host == "" || !armHostOK(host) {
-		host = "-"
+	hostField := host
+	if hostField == "" || !armHostOK(hostField) {
+		hostField = "-"
 	}
 	uniqUAWouldLog("[challenge] would_challenge rule=CHALLENGE_UNIQUA ip=" + ip + " client=" + client +
-		" host=" + host + " uniq=" + n + " bar=" + strconv.Itoa(e.cfg.ChallengeIPUniqUAMin) +
+		" host=" + hostField + " uniq=" + n + " bar=" + strconv.Itoa(e.cfg.ChallengeIPUniqUAMin) +
 		" hosts=" + strconv.Itoa(len(hosts)) + " resolved=" + strconv.Itoa(len(uas)) +
 		" mobile_only=" + mobile + " impossible_ua=" + strconv.Itoa(impossible) + " asn=" + asn +
 		" ignored=" + b2s(e.isBypassed(ip)) + " excluded=" + b2s(excl) +
-		" host_bypass=" + b2s(e.hostBypassed(ctx.Host)) + " ttl=" + ttl.String())
+		" host_bypass=" + b2s(e.hostBypassed(host)) + " ttl=" + ttl.String())
 }
 
 func b2s(b bool) string {
@@ -132,31 +138,52 @@ func (e *Engine) uniqUAWouldDue(client string, ttl time.Duration, now time.Time)
 	return true
 }
 
-// uniqUAResolve returns the UA strings of the hashes in uniq that the
-// client's hosts' windows still hold (their per-bucket UA counts), sorted.
-func (e *Engine) uniqUAResolve(uniq map[uint64]struct{}, hosts map[string]struct{}) []string {
-	if len(uniq) == 0 || len(hosts) == 0 {
-		return nil
-	}
-	found := map[string]struct{}{}
-	e.mu.RLock()
-	for host := range hosts {
-		hs := e.hosts[host]
-		if hs == nil {
-			continue
+// busiestHost is the host with the most requests ("" with none; a tie goes
+// to the lower name).
+func busiestHost(hosts map[string]int) string {
+	best, bestN := "", -1
+	for h, n := range hosts {
+		if n > bestN || (n == bestN && h < best) {
+			best, bestN = h, n
 		}
-		for i := range hs.buckets {
-			for ua := range hs.buckets[i].uas {
-				if _, ok := uniq[hash64(ua)]; ok {
-					found[ua] = struct{}{}
+	}
+	return best
+}
+
+// uaIndexOnce returns a func that builds, on its first call only, the hash ->
+// UA index of every host's window (the per-bucket UA counts), under the
+// engine's read lock: one pass a tick, taken only when a line is due.
+func (e *Engine) uaIndexOnce() func() map[uint64]string {
+	var idx map[uint64]string
+	return func() map[uint64]string {
+		if idx != nil {
+			return idx
+		}
+		idx = map[uint64]string{}
+		e.mu.RLock()
+		for _, hs := range e.hosts {
+			if hs == nil {
+				continue
+			}
+			for i := range hs.buckets {
+				for ua := range hs.buckets[i].uas {
+					idx[hash64(ua)] = ua
 				}
 			}
 		}
+		e.mu.RUnlock()
+		return idx
 	}
-	e.mu.RUnlock()
-	out := make([]string, 0, len(found))
-	for ua := range found {
-		out = append(out, ua)
+}
+
+// uniqUAResolve returns the UA strings of the hashes in uniq that the
+// index holds, sorted.
+func uniqUAResolve(uniq map[uint64]struct{}, idx map[uint64]string) []string {
+	out := make([]string, 0, len(uniq))
+	for h := range uniq {
+		if ua, ok := idx[h]; ok {
+			out = append(out, ua)
+		}
 	}
 	sort.Strings(out)
 	return out

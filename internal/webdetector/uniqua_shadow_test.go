@@ -82,7 +82,9 @@ func TestUniqUA_LogOnly(t *testing.T) {
 			t.Fatalf("mode %q: lines %v", mode, *lines)
 		}
 		l := (*lines)[0]
-		for _, want := range []string{"[challenge] would_challenge rule=CHALLENGE_UNIQUA ip=203.0.113.5 client=203.0.113.5 ",
+		// host=: the busiest host (8 of the 15 requests), though no 4xx /
+		// POST / no-UA path wrote the client's last context.
+		for _, want := range []string{"[challenge] would_challenge rule=CHALLENGE_UNIQUA ip=203.0.113.5 client=203.0.113.5 host=shop.example.gr ",
 			" uniq=15 bar=12 hosts=2 resolved=15 mobile_only=0 impossible_ua=5 asn=- ignored=0 excluded=0 host_bypass=0 ttl=20m0s"} {
 			if !strings.Contains(l, want) {
 				t.Fatalf("mode %q: line %q lacks %q", mode, l, want)
@@ -104,6 +106,49 @@ func TestUniqUA_LogOnly(t *testing.T) {
 		drainUniqUA(e, now.Add(21*time.Minute))
 		if len(*lines) != 2 {
 			t.Fatalf("mode %q: after the TTL %d lines", mode, len(*lines))
+		}
+	}
+}
+
+// The first pass sums per client, not per address: an IPv6 client whose
+// addresses each stay under the bar (4 addresses x 3 UAs) is over it as a
+// client (12), in log mode and in enforce.
+func TestUniqUA_FirstPassGroupsIPv6Clients(t *testing.T) {
+	for _, mode := range []string{"log", "enforce"} {
+		e, lines := uniqUAEngine(t, mode)
+		t0 := float64(time.Now().Add(-30 * time.Second).Unix())
+		for a := 0; a < 4; a++ {
+			for u := 0; u < 3; u++ {
+				e.ingest(LogRec{TS: t0 + float64(a*3+u)*0.1, IP: fmt.Sprintf("2001:db8:7:1::%x", a+1), Host: "shop.example.gr",
+					Method: "get", URI: "/p", Status: 200, UA: farmUA(a*3 + u)}, "raw")
+			}
+		}
+		// Another client with the same per-address counts but its own /64s:
+		// never over the bar.
+		for a := 0; a < 4; a++ {
+			for u := 0; u < 3; u++ {
+				e.ingest(LogRec{TS: t0 + float64(a*3+u)*0.1, IP: fmt.Sprintf("2001:db8:8:%x::1", a+1), Host: "shop.example.gr",
+					Method: "get", URI: "/p", Status: 200, UA: farmUA(a*3 + u)}, "raw")
+			}
+		}
+		alerts := drainUniqUA(e, time.Now())
+		switch mode {
+		case "log":
+			if len(alerts) != 0 || len(*lines) != 1 || !strings.Contains((*lines)[0], " client=2001:db8:7:1::/64 ") ||
+				!strings.Contains((*lines)[0], " uniq=12 ") {
+				t.Fatalf("log: alerts %d, lines %v", len(alerts), *lines)
+			}
+		case "enforce":
+			got := map[string]bool{}
+			for _, a := range alerts {
+				got[a.Key] = true
+				if strings.HasPrefix(a.Key, "2001:db8:8:") {
+					t.Fatalf("a client under the bar challenged: %s", a.Key)
+				}
+			}
+			if len(got) != 4 || len(*lines) != 0 {
+				t.Fatalf("enforce: challenged %v, lines %v", got, *lines)
+			}
 		}
 	}
 }
@@ -280,3 +325,28 @@ func BenchmarkNoteUniqUA(b *testing.B) {
 		noteUniqUA(&bk, ips[i%len(ips)], uint64(i%3+1), 64)
 	}
 }
+
+// The per-tick cost of the UA-churn section (the review's shape: 20 000
+// addresses over 50 hosts, one UA each, none over the bar).
+func benchmarkEmitUniqUA(b *testing.B, min int, mode string) {
+	e := NewEngine(Config{Every: 5 * time.Second, Window: 2 * time.Minute, AbuseShadow: true, ChallengeLog: true,
+		ChallengeIPUniqUAMin: min, ChallengeIPUniqUACap: 64, ChallengeIPUniqUAMode: mode})
+	orig := uniqUAWouldLog
+	uniqUAWouldLog = func(string) {}
+	b.Cleanup(func() { uniqUAWouldLog = orig })
+	now := float64(time.Now().Unix())
+	for i := 0; i < 20000; i++ {
+		e.ingest(LogRec{TS: now - float64(i%100), IP: fmt.Sprintf("198.%d.%d.%d", 18+(i>>16), (i>>8)&255, (i&255)+1), Host: fmt.Sprintf("h%d.gr", i%50),
+			Method: "get", URI: "/p", Proto: "http/2.0", UA: fmt.Sprintf("mozilla/5.0 chrome/%d", i%40), Status: 200}, "raw")
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		out := make(chan core.Alert, 1024)
+		e.emitIPChallenges(time.Now(), out)
+	}
+}
+
+func BenchmarkEmitUniqUALog(b *testing.B)     { benchmarkEmitUniqUA(b, 12, "log") }
+func BenchmarkEmitUniqUAEnforce(b *testing.B) { benchmarkEmitUniqUA(b, 12, "enforce") }
+func BenchmarkEmitUniqUAOff(b *testing.B)     { benchmarkEmitUniqUA(b, 0, "log") }

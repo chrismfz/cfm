@@ -758,9 +758,12 @@ line per client per `CHALLENGE_UNIQUA_TTL` in `cfm.challenges.log` and does
 nothing else (no challenge, store entry, history row, edge push, alert or ban):
 
 ```
-[challenge] would_challenge rule=CHALLENGE_UNIQUA ip=<ip> client=<key> host=<last host> uniq=<n>[+] bar=<MIN> hosts=<n> resolved=<n> mobile_only=<0|1|-> impossible_ua=<n> asn=<AS<n>|-> ignored=<0|1> excluded=<0|1> host_bypass=<0|1> ttl=<TTL>
+[challenge] would_challenge rule=CHALLENGE_UNIQUA ip=<ip> client=<key> host=<busiest host|-> uniq=<n>[+] bar=<MIN> hosts=<n> resolved=<n> mobile_only=<0|1|-> impossible_ua=<n> asn=<AS<n>|-> ignored=<0|1> excluded=<0|1> host_bypass=<0|1> ttl=<TTL>
 ```
 
+- `host`: the host the client sent the most requests to in the window (a
+  tie goes to the lower name); `-` only when that Host could forge fields
+  on the line. `excluded` and `host_bypass` are read on it.
 - `uniq`: distinct UAs (`+` at the CAP); `hosts`: the hosts it sent them to;
   `resolved`: of those UAs, the ones the window still holds as strings, which
   `mobile_only` (every UA a mobile browser: a carrier NAT's shape) and
@@ -781,7 +784,17 @@ nothing else (no challenge, store entry, history row, edge push, alert or ban):
 - Keys: `MIN` (0 = off), `TTL` (how long a challenge lasts in enforce, and
   the would_challenge dedupe in log; the window itself is `WINDOW`), `CAP`
   (distinct UAs kept per address per window bucket; at most 4 096 addresses
-  a bucket), `MODE`. The fleet's live files carry `CHALLENGE_UNIQUA_MIN = 8`
+  a bucket), `MODE`.
+- **Cost.** With `MIN` > 0 (the live files carry 8) the ingest keeps each
+  address's distinct UA hashes per window bucket: up to `CAP` hashes of 8
+  bytes an address (one for almost every address), at most 4 096 addresses
+  a bucket, about 10–15 ns a record. Each 5-second tick first sums those
+  entries per client (no per-address maps; an upper bound of its distinct
+  UAs) and aggregates only the clients that reach the bar: on 20 000
+  addresses over 50 hosts that pass costs about 3–4 ms and 1.8 MB a tick
+  (it was 33 ms and 16.8 MB before the first pass, 2026-12-08). The UA
+  strings for the lines come from one hash index built per tick, only
+  when a line is due. The fleet's live files carry `CHALLENGE_UNIQUA_MIN = 8`
   (the old reference value); in log mode that only writes more lines. The
   reference is 12.
 - Its per-address UA map is its own: the would_target / `shift=` UA kind
