@@ -5,6 +5,16 @@
 
 local H = dofile("scripts/tests/cfm_lua_harness.lua")
 
+-- The module counts per worker and its timer adds the counts to the shared
+-- dict; the harness has no timer, so each run is flushed by hand, into that
+-- run's dict (a premature tick flushes without writing a window).
+local real_run = H.run
+H.run = function(req)
+  local r = real_run(req)
+  require("cfm_body_facts").tick(true)
+  return r
+end
+
 local fails = 0
 local function check(c, m) if c then return end; fails = fails + 1; io.stderr:write("FAIL: " .. m .. "\n") end
 

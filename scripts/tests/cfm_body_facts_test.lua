@@ -35,7 +35,9 @@ local logs = {}
 local now = 6000 * 100 + 5 -- inside window 1000 (WINDOW = 600)
 local ctx = {}
 local var = {}
+local timers = {}
 _G.ngx = {
+  timer = { every = function(iv, fn) timers[#timers + 1] = { iv = iv, fn = fn }; return true end },
   shared = { cfm_decisions = dict },
   now = function() return now end,
   ctx = ctx, var = var,
@@ -84,6 +86,10 @@ check(bf.body_decision("skip_method", "GET", "", nil, nil, nil, false, false) ==
 local f = bf.body_decision("cut", "POST", "multipart/form-data; boundary=abc", 3145728, 3145728, 32768, true, false)
 check(f.o == "cut" and f.sz == "le8m" and f.ct == "multipart/form-data", "a 3 MB multipart read: cut / le8m, media type only")
 bf.after_check(f, 850, "shop.example", "/wp-admin/admin-ajax.php", "POST", "443")
+check(#timers == 1 and timers[1].iv == 10, "the first count starts one 10 s timer for this worker")
+check(dict:get(k("o", "cut", "le8m")) == nil, "a request touches no shared counter: the worker counts locally")
+local function flushed() bf.tick(true) end -- a premature tick flushes without writing a window
+flushed()
 check(dict:get(k("o", "cut", "le8m")) == 1, "cut counted in its size bucket")
 check(dict:get(k("spool")) == 1, "a spooled body counted")
 check(dict:get(k("t", "cut", "lt1ms")) == 1, "850 us counted in the cut class")
@@ -93,6 +99,8 @@ check(#logs == 1 and logs[1]:find("kind=sample o=cut host=shop.example", 1, true
 
 -- the same (outcome, host) is not sampled twice in a window
 bf.after_check(f, 2000, "shop.example", "/x", "POST", "443")
+flushed()
+check(#timers == 1, "still one timer")
 check(#logs == 1, "no second sample for the same outcome and host")
 check(dict:get(k("tmax", "cut")) == 2000, "max follows the larger time")
 
@@ -100,6 +108,7 @@ check(dict:get(k("tmax", "cut")) == 2000, "max follows the larger time")
 local fs = bf.body_decision("full", "POST", "application/x-www-form-urlencoded", 120, 120, 120, false, true)
 bf.after_check(fs, 40, "a.example", "/wp-login.php", "POST", "443")
 bf.after_check(nil, 30, "a.example", "/", "GET", "443")
+flushed()
 check(dict:get(k("o", "full", "le32k")) == 1 and dict:get(k("burnin")) == 1, "full + burn-in counted")
 check(dict:get(k("t", "sm", "lt100us")) == 1 and dict:get(k("t", "nb", "lt100us")) == 1, "sm and nb classes")
 check(#logs == 1, "no sample for a small body or none")
@@ -128,14 +137,18 @@ bf.on_log()                               -- reached it: candidate only
 ctx.cfm_bf_seen = nil
 var.request_method = "GET"; var.http_content_length = nil
 bf.on_log()                               -- no body: nothing
+flushed()
 check(dict:get(k("cand")) == 2, "two candidates")
 check(dict:get(k("o", "nowaf", "le8m")) == 1, "one nowaf, in its size bucket")
 check(logs[#logs]:find("o=nowaf host=panel.example port=2083", 1, true), "nowaf sampled with its port")
 
 -- ── the summary of a closed window ──────────────────────────────────────────
 local nlogs = #logs
-now = now + W                             -- next window: the first on_log emits window w
-bf.on_log()
+now = now + W                             -- window w closed 5 s ago: inside the grace
+bf.tick(false)
+check(#logs == nlogs, "no summary inside the grace (another worker may not have flushed)")
+now = now + bf.GRACE                      -- past the grace: the tick writes window w
+bf.tick(false)
 check(#logs == nlogs + 2, "two summary lines")
 local bodies, timing = logs[nlogs + 1], logs[nlogs + 2]
 check(bodies:find("^%[cfm_body_facts%] kind=bodies v=1 window=600 start=" .. (w * W)), "bodies line header")
@@ -150,12 +163,23 @@ check(timing:find(" cut=n:2,sum_us:2850,max_us:2000,lt1ms:1,lt5ms:1", 1, true), 
 check(timing:find(" nb=n:3,sum_us:150,max_us:60,lt100us:3", 1, true), "nb timing")
 check(#bodies < 1900 and #timing < 1900, "each line fits nginx's 2 KB error-log line")
 
--- emitted once: another worker (or a later request) does not repeat it
-bf.on_log()
-check(#logs == nlogs + 2, "the window is emitted once (the per-worker throttle)")
+-- emitted once: another worker's tick does not repeat it
+bf.tick(false)
 now = now + 11
-bf.on_log()
-check(#logs == nlogs + 2, "and once across workers (the emitted mark)")
+bf.tick(false)
+check(#logs == nlogs + 2, "the window is written once (the emitted mark)")
+
+-- a window with traffic, then a whole idle window: the late tick still writes it
+local wq = math.floor(now / W)
+bf.after_check(nil, 70, "q.example", "/", "GET", "443")
+now = (wq + 2) * W + bf.GRACE + 1         -- no tick ran during window wq+1
+local nq = #logs
+bf.tick(false)
+local found = false
+for i = nq + 1, #logs do
+  if logs[i]:find("kind=timing v=1 window=600 start=" .. (wq * W), 1, true) then found = true end
+end
+check(found, "a window followed by an idle one is still written")
 
 -- a window that counted nothing writes nothing
 local empty_b = bf.summary(function() return nil end, 12345)
@@ -163,17 +187,17 @@ check(empty_b == nil, "an empty window writes no line")
 
 -- the sample cap holds per window
 local w2 = math.floor(now / W)
+local nsampled = #logs
 for i = 1, 60 do
   bf.after_check(bf.body_decision("cut", "POST", "", 50000, 50000, 32768, false, false), 10,
                  "h" .. i .. ".example", "/", "POST", "443")
 end
 check(dict:get(bf._key(w2, "scount")) == 40, "past the cap no host is asked (no key per client Host)")
 local samples = 0
-for _, l in ipairs(logs) do if l:find("kind=sample", 1, true) and l:find("host=h%d+%.example") then samples = samples + 1 end end
+for i = nsampled + 1, #logs do if logs[i]:find("kind=sample", 1, true) then samples = samples + 1 end end
 check(samples == 40, "at most 40 sample lines per window (got " .. samples .. ")")
 
 -- ── the gate and its reason are one truth table ─────────────────────────────
-_G.ngx.re = nil
 local ok_u, wutil = pcall(require, "cfm_waf_util")
 check(ok_u, "cfm_waf_util loads: " .. tostring(wutil))
 if ok_u then

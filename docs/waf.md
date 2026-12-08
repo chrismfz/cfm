@@ -239,15 +239,19 @@ grep '"host":"example.com"' /var/log/cfm/cfm.waf.log | jq
 
 The rules see at most the first `waf_body_max_len` bytes of a body (32 KB),
 and the read gate leaves some bodies unread. Three reasons, the outcomes
-below: an uninspectable Content-Type (`skip_ct`), no Content-Length on a
-location that streams (`skip_nocl`), a PUT / PATCH over
-`waf_body_read_max_cl` (`skip_big`). `cfm_body_facts.lua` measures how
+below:
+- an uninspectable Content-Type (`skip_ct`);
+- no Content-Length where the location streams (`skip_nocl`);
+- more than `waf_body_read_max_cl` (1 MB) where the location streams
+  (`skip_big`): every PUT / PATCH, and a POST off the read allowlist. `cfm_body_facts.lua` measures how
 often that happens and what `check()` costs. It decides nothing. It answers
 whether inspecting more of the body (a whole-body pass in Lua, or C in
 cfm-edge) is worth building, and for which traffic.
 
 Every 10 minutes the edge error log gets two WARN lines per node, written
-by the first request after the window closes:
+30 seconds after the window closes. Each worker counts in its own memory, and
+a per-worker timer adds the counts to the shared dict every 10 seconds, so a
+request takes no shared-dict lock and a quiet node still writes its windows:
 
 ```
 [cfm_body_facts] kind=bodies v=1 window=600 start=<unix> cand=<n> <outcome>=<size>:<n>,… spool=<n> burnin=<n>
@@ -295,8 +299,9 @@ edge_error_tail grep="[cfm_body_facts] kind=bodies" lines=200000
 edge_error_tail grep="kind=sample o=cut" lines=200000
 ```
 
-The counters live in `cfm_decisions` under `bf|<window>|…` keys (TTL 30
-minutes) and go through `cfm_shdict.incr`. Tests:
+The flushed counters live in `cfm_decisions` under `bf|<window>|…` keys
+(TTL 30 minutes) and go through `cfm_shdict.incr`; the sample rate limit is
+the only shared-dict work done on a request. Tests:
 `scripts/tests/cfm_body_facts_test.lua` (the module) and
 `cfm_body_facts_cfm_test.lua` (cfm.lua's hooks, through the harness).
 
