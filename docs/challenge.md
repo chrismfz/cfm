@@ -612,7 +612,7 @@ corpus, never from memory.
 | `fnt`, `fnt_os` | Six OS fonts; whether a font of the claimed OS is present | SHADOW (`hs_add`) | 2026-11-29. 12-08 people: 1 of 384 |
 | `px`, `px_end` | Whether the page's 1x1 pixel was fetched; how the page saw it at POST | SHADOW (`px_load_nofetch` in `hs_add`; `px_fail` weak). Absent, never 0, when unknown | 2026-11-29 (#1859) |
 | `voices`, `voices_os` | Speech-voice count against the OS claim | SHADOW (`hs_add`) | 2026-11-29. 12-08 people: 1 of 383 |
-| `hs_add`, `hs_add_by` | `hs` plus an additive package: `ua_ch_none` 15, `fnt_os_mismatch` 15, `voices_os_mismatch` 15, `cv_nets_hi` 20, `px_load_nofetch` 10 | SHADOW line; its members feed the `hs_add` ask member | 2026-11-30. The 11-30 simulation moved 0 of 672 human solves. The "one-week shadow" exit was never recorded (§14) |
+| `hs_add`, `hs_add_by` | `hs` plus an additive package: `ua_ch_none` 15, `fnt_os_mismatch` 15, `voices_os_mismatch` 15, `cv_nets_hi` 20, `px_load_nofetch` 10 | SHADOW line; its members feed the `hs_add` ask member | 2026-11-30. **Exit decided 2026-12-08: kept** (operator). Evidence: the 11-30 simulation moved 0 of 672 human solves; in the ask (since 12-03) it joined 3 688 farm pairs on 12-06 and 19 177 on 12-08, as the only member in 13 and 22; people with input were asked or rejected 0 times, and people's passes carried it only on mobile (`cv_nets_hi` 5, `ua_ch_none` 2). The one false-positive class it showed (`cv_nets_hi` on Greek phones, e-nautilia 12-03) was taken out for phones and tablets the same evening. Known gap: an iPad in Safari's desktop mode sends a Mac UA, so `cv_nets_hi` still reads it as a desktop |
 | `would_confirm=hw` | A desktop UA with `dm ≥ 32` and no input | feeds member `hw` | 2026-11-30 |
 | `res` | Stylesheet, background image and font: `1` fetched here, `x` by this browser from another client, `0` surely not, `-` unknown | SHADOW (members `res_x`, `res_css_away`; `res_part` weak) | 2026-12-01 |
 | `res_pg`, `res_orphan` | The same fetches keyed on the page signature (N1); resource requests not bound to the requester's page (`nop`, `nocookie`, `othertok`) (N2) | SHADOW (member `res_away`; context `orph`) | 2026-12-01 (#1876). Operator note: v1 once carried such a page id and it was removed as unused; that was the mistake. Do not remove a binding because nothing reads it yet |
@@ -837,7 +837,7 @@ tells.
 | open | **Candidate 5** `CHALLENGE_V2_ENFORCE` | A switch that turns rejects into `would_v2` and keeps the telemetry |
 | open | **Candidate 6** faster in-page PoW solver | Then the `harden` rung, after a measurement |
 | open | **The fallback's GR/CY audience** | Replace it with a pattern trigger (invariant 3) |
-| open | **`hs_add` / `would_confirm` exit** | The shadow line's one-week exit was never recorded; its members ask since 2026-12-03. Record keep or retire |
+| open | **`would_confirm` exit** | The `hw` marker's one-week shadow exit was never recorded; it asks since 2026-12-03 (`hs_add`'s exit was decided 2026-12-08: kept, §10). Record keep or retire |
 | open | **`ip_mismatch` counter** in `cfm_clearance.lua` (per /24 and ASN, counted after the HMAC check) and a **`bad_token` sub-reason** (ip / ua / cookie) | Each its own change; the sub-reason needs per-part MACs, so measure first |
 | open bug | **Malpath hit inside another rule's cooldown** sets no mark or revoke | One change on both sides (detector and sink) |
 | open | **`cookie_discard` humanity context** (candidate 3, second half) | Build |
