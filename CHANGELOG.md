@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.08
+
 ### Added
 - **`h2fp=` on the challenge's solved, `v2_reject` and `v2_confirm` lines**
   (shadow, log only, scored by nothing): the client's HTTP/2 fingerprint
