@@ -123,7 +123,8 @@ rm -f "$fxdir/cfm.conf"; rmdir "$fxdir"
 
 # --- 2. the decision -----------------------------------------------------------
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+ro_mode=""
+trap 'if [ "$ro_mode" = mount ]; then umount "$conf_dir"; fi; chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
 conf_dir="$tmp/conf"
 mkdir -p "$conf_dir" "$tmp/bin"
 main_conf="$conf_dir/nginx.conf"
@@ -871,6 +872,84 @@ CFM_CONF="$cfm_conf" CFM_V6_PROC_FILE="$proc" CFM_PROC_ROOT="$tmp/proc" CFM_SS="
   CFM_CFMEDGE_LOG_DIR="$cel" CFM_EDGE_ENGINES="Other|$tmp/bin/other-engine|$conf_dir|$main_conf" sh "$SCRIPT" prestart >"$tmp/out" 2>&1 || true
 [ -f "$cel/error.log" ] && ok "another engine's config test leaves the cfm-edge log dir alone" || fail "another engine's test removed a cfm-edge log"
 rm -rf "$cel"; rm -f "$conf_dir"/cfm-listen-v6-*.conf
+
+# A read-only conf dir (rigel, 2026-12-08: the root fs came up read-only for a
+# few seconds after an unclean shutdown, while cfm-edge-listen-v6.service ran):
+# a write failure is an unknown, never "IPv4 only", and the working files stay.
+# Read-only for real: a read-only bind mount as root, a 0555 dir otherwise (CI
+# runs as a user, which a 0555 dir stops; root it does not).
+make_ro() {
+  if [ "$(id -u)" -ne 0 ]; then
+    chmod 0555 "$1" && ro_mode=chmod
+    return
+  fi
+  if mount --bind "$1" "$1" 2>/dev/null; then
+    ro_mode=mount
+    mount -o remount,bind,ro "$1" 2>/dev/null && return 0
+    undo_ro "$1"
+  fi
+  return 1
+}
+undo_ro() {
+  case $ro_mode in
+    chmod) chmod 0755 "$1" ;;
+    mount) umount "$1" ;;
+  esac
+  ro_mode=""
+}
+printf 'EDGE_LISTEN_V6 = on\n' >"$cfm_conf"
+v6_global
+ss_v6
+printf 'trusted' >"$tmp/realip"
+rm -f "$tmp/engine.fail"
+run render
+expect present "read-only: the starting state (a render approved the files)"
+if make_ro "$conf_dir"; then
+  : >"$tmp/edgectl.calls"
+  run prestart
+  expect present "read-only conf dir at boot: prestart keeps the files a render approved"
+  says "cannot write in $conf_dir"
+  says "decided nothing and changed nothing"
+  grep -q "IPv4 only (" "$tmp/out" && fail "read-only: a write failure must never read as IPv4 only: $(cat "$tmp/out")"
+  printf 'EDGE_LISTEN_V6 = off\n' >"$tmp/cfm.conf.off"
+  CFM_CONF="$tmp/cfm.conf.off" CFM_V6_PROC_FILE="$proc" CFM_PROC_ROOT="$tmp/proc" CFM_SS="$tmp/bin/ss" CFM_BIN="$tmp/bin/cfm" \
+    CFM_EDGE_ENGINES="$ENGINES" sh "$SCRIPT" render >"$tmp/out" 2>&1 || fail "render on a read-only dir must exit 0"
+  expect present "read-only conf dir: even a decision to remove changes nothing (it cannot), and says so"
+  says "cannot write in $conf_dir"
+  grep -q reload "$tmp/edgectl.calls" && fail "read-only: nothing changed, so nothing may be reloaded: $(cat "$tmp/edgectl.calls")"
+  undo_ro "$conf_dir"
+  rm -f "$conf_dir"/cfm-listen-v6-*.conf
+  make_ro "$conf_dir" || fail "read-only: could not make the conf dir read-only a second time"
+  run prestart
+  expect absent "read-only conf dir with no files: stays IPv4 only"
+  says "there are no IPv6 listen files"
+  undo_ro "$conf_dir"
+  ls -A "$conf_dir" | grep -q '^\.cfm-listen-v6-probe' && fail "the write probe left a file behind"
+else
+  echo "SKIP - read-only conf dir: running as root and a read-only bind mount is not allowed here (CI runs it as a user)"
+fi
+# A file the decision removes but rm cannot (a directory in its place stands
+# in for a read-only file system or an immutable file): never "removed".
+run render
+expect present "remove failure: the starting state"
+rm -f "$conf_dir/cfm-listen-v6-http.conf"
+mkdir -p "$conf_dir/cfm-listen-v6-http.conf/x"
+printf 'EDGE_LISTEN_V6 = off\n' >"$cfm_conf"
+run render
+says "could not be removed: the edge still listens on IPv6"
+says "cannot remove $conf_dir/cfm-listen-v6-http.conf"
+grep -q "removed the IPv6 listen files" "$tmp/out" && fail "a failed removal must not read as one: $(cat "$tmp/out")"
+ok "a removal that failed is reported as one, not as IPv4 only"
+rm -rf "$conf_dir/cfm-listen-v6-http.conf" "$conf_dir"/cfm-listen-v6-*.conf
+printf 'EDGE_LISTEN_V6 = on\n' >"$cfm_conf"
+# An unchanged file is compared in memory: prestart writes nothing then.
+run render
+expect present "unchanged files: the starting state"
+before=$(ls -i "$conf_dir/cfm-listen-v6-http.conf" "$conf_dir/cfm-listen-v6-https.conf")
+run prestart
+[ "$before" = "$(ls -i "$conf_dir/cfm-listen-v6-http.conf" "$conf_dir/cfm-listen-v6-https.conf")" ] \
+  && ok "prestart with files already right rewrites neither" || fail "prestart rewrote unchanged files"
+rm -f "$conf_dir"/cfm-listen-v6-*.conf
 
 # --- 3. package deploy hook ----------------------------------------------------
 awk '/^deploy_logrotate_config$/{exit} {print}' scripts/package-proxy-config-deploy.sh >"$tmp/functions.sh"

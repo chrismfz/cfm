@@ -20,7 +20,24 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **`cfm edge check` / `edge_health` warn when an edge reload did not take
+  (check I, `edge-reload-stale`).** It warns when the edge's oldest running
+  worker started before CFM's packaged Lua last changed (more than 15 min ago), so
+  the edge is still running the old Lua. It also warns when the edge unit's
+  last reload since it started failed (from the journal). The warning says to
+  restart the edge, not reload it: `cfm edge off`, `systemctl restart <unit>`,
+  `cfm edge on`. `whats_wrong` shows the warning too. On rigel (2026-12-08),
+  securetmp had replaced `/tmp` under cfm-edge's `PrivateTmp` after an unclean
+  power loss, every reload failed with `status=226/NAMESPACE`, and the
+  workers ran the old Lua for 8 hours after the upgrade.
+
 ### Changed
+- **A failed edge reload during a CFM upgrade is now loud.** The deb postinst
+  and the rpm `%post` print a warning block naming the unit, the restart
+  steps, `journalctl -u <unit>` and the check above, where they used to ignore
+  the failure (`|| true`). The upgrade itself still succeeds, and nothing
+  HUPs the edge as a fallback: that would hide a unit that cannot reload.
 - **An automatic vhost challenge no longer answers crawlers' site files with
   the challenge page.** While a vhost is under an automatic challenge (the
   score or uniqIP arm, the unique-paths arm) or a country / ASN / Tor-exit
@@ -41,6 +58,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   challenge them, as do a per-IP challenge or block; the WAF still inspects
   them.
   `CHALLENGE_CRAWLER_FILES = 0` turns it off.
+
+### Fixed
+- **The edge IPv6 listen script no longer reads a write failure as
+  "IPv4 only".** On a read-only conf dir (a root fs read-only for a few
+  seconds at boot, as on rigel on 2026-12-08), `cfm-edge-listen-v6.sh`
+  decides nothing and changes nothing, and logs a warning saying which files
+  stay. It used to log "IPv4 only" and try to remove the working IPv6 listen
+  files; rigel kept IPv6 only because that removal failed too. A removal that
+  fails is reported as one ("the edge still listens on IPv6"). Files that are
+  already right are no longer rewritten at every edge start.
 
 ## 2026.12.08
 

@@ -80,6 +80,7 @@ var edgeHealthCheckTitles = map[string]string{
 	"cdn-cached-challenge":   "CDN caching the challenge",
 	"origin-real-ip":         "origin does not trust the edge's loopback (logs 127.0.0.1 / ::1)",
 	"web-dnat-order":         "web traffic DNAT'd ahead of the edge",
+	"edge-reload-stale":      "edge reload did not take (old Lua, or the unit cannot reload)",
 }
 
 func edgeHealthTitle(check string) string {

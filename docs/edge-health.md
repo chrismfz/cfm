@@ -18,11 +18,13 @@ It exists because of the 2026-08 `421 Misdirected Request` incident
 week while the root cause was the engine version (nginx ≥ 1.29.7 turned native
 upstream keepalive ON by default, SNI-blind), and nothing correlated the two.
 
-Read-only: it reads files and the nft ruleset, and runs the edge binary's `-v`
-for the version. It never runs `-t`, reloads, blocks or changes config.
+Read-only: it reads files, the nft ruleset, `systemctl show` and the edge
+unit's journal, and runs the edge binary's `-v` for the version. It never runs
+`-t`, reloads, blocks or changes config.
 
 Code: `internal/apiserver/edge_health_endpoint.go` (checks A–G),
 `internal/apiserver/edge_health_webshield.go` (check H),
+`internal/apiserver/edge_health_reload.go` (check I),
 `internal/mcpserver/edge_health.go` (the tool),
 `internal/mcpserver/whats_wrong_edge_health.go` (the `whats_wrong` mapping).
 
@@ -52,6 +54,7 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | F | `cdn-cached-challenge` | the challenge server's in-memory counts |
 | G | `origin-real-ip` | the origin's configuration |
 | H | `web-dnat-order` | nft ruleset + WebShield access log |
+| I | `edge-reload-stale` | the edge's processes, `/var/lib/cfm/lua`, the edge unit's journal |
 
 ### A. Engine + version trap (`engine-version-trap`)
 
@@ -245,6 +248,69 @@ or set `NFT_DNAT_PRIORITY` below its priority. For Imunify's:
 first, a client on Imunify's graylist is dropped by Imunify's own filter on the
 edge's ports, not given a WebShield captcha.
 
+### I. A reload that did not take (`edge-reload-stale`)
+
+A CFM upgrade installs its Lua modules under `/var/lib/cfm/lua`, then reloads
+the edge; the new workers load the new Lua. When that reload fails, the
+upgrade still succeeds and the old workers keep running the old Lua (WAF
+rules, challenge, bans). rigel, 2026-12-08: after an unclean power loss
+securetmp mounted a new `/tmp` over the one cfm-edge's `PrivateTmp=` had
+bound, so every `systemctl reload cfm-edge` failed in namespace setup
+(`Failed to set up mount namespacing: /run/systemd/unit-root/var/tmp`,
+`status=226/NAMESPACE`). The 16:00 upgrade's reload failed twice, and the
+workers ran the old Lua until a hand `kill -HUP` at 23:51. Only a restart of
+the unit recreates its private dirs.
+
+Two signals, either one warns:
+
+- **stale workers**: the edge's oldest live worker (a child of the unit's
+  `MainPID`, from `/proc`, skipping the old workers a successful reload leaves
+  finishing their connections, whose title says "is shutting down") started
+  before the newest change of a packaged Lua module, more than 15 min ago.
+  Not the newest worker: a worker that crashed is respawned from the master's
+  old cycle with a fresh start time. A change is the file's ctime: rpm and dpkg set
+  the mtime from the package, so the ctime is the install. The packaged
+  modules are `configs/lua/*.lua` (`edgePackagedLuaModules`, pinned to that
+  directory by a test); the files the daemon writes there at run time (tokens,
+  `cfm_bridge_config.lua`, the self IPs) are not counted, because the edge
+  rereads those itself. The 15 min cover an upgrade, which installs the
+  files and reloads seconds later.
+- **a failed reload**: the newest reload job systemd recorded for the unit
+  since its main process started failed, with no successful one after it
+  (`journalctl _PID=1 UNIT=<unit>`, the manager's own lines, so the edge's
+  stderr cannot push the job out of the 5 000-line read: `JOB_TYPE=reload` /
+  `JOB_RESULT`, or the "Reloaded …" / "Reload failed …" text where those
+  fields are missing). This still warns after a hand HUP or `-s reload` has
+  refreshed the workers: until a `systemctl reload` succeeds, the next
+  upgrade's reload may fail the same way.
+
+Severities:
+
+- no active edge engine ⇒ `ok` (`measured: false`);
+- either signal ⇒ `warn`, with the evidence (`oldest_worker_started`,
+  `lua_newest_change`, `lua_newest_file`, `reloads_failed`,
+  `last_reload_failed_message` with the manager line that preceded it, e.g.
+  the `status=226/NAMESPACE`);
+- the workers, the Lua dir or the journal cannot be read, and no signal fired
+  ⇒ `unknown` (never `ok`). That includes an edge the unit does not track
+  (`MainPID=0`: started by hand, a wrong `PIDFile`): `cfm edge check` then
+  exits 1 until the edge runs under its unit;
+- the Lua is newer than the workers but by less than 15 min ⇒ `ok` (an
+  upgrade's reload under way).
+
+`next` is a restart, never a reload: `cfm edge off` (80/443 straight to the
+origin), `systemctl restart <unit>`, `cfm edge on` (with the panel ports
+through the edge, `cfm edge panel off` / `on` around it too). `journalctl -u
+<unit>` says why the reload failed. The package's own reload prints a loud
+warning naming this check when it fails (the rpm `%post` and the deb
+postinst), and never HUPs the master instead: that would hide a unit that
+cannot reload.
+
+Not changed here: the cfm-edge unit itself (`chrismfz/cfm-edge`).
+`After=securetmp.service`, or `TemporaryFileSystem=` in place of
+`PrivateTmp=`, would keep securetmp from breaking it; both go through that
+repo's canary recipe.
+
 ## Output
 
 ```jsonc
@@ -264,7 +330,7 @@ edge's ports, not given a WebShield captcha.
       "evidence": { "status_421_total": 1204, "warm_reuse_421": 1180, "recent_warm_421": 312, "…": "…" },
       "next": "…"
     }
-    // one finding per check A–C, E–H, most severe first
+    // one finding per check A–C, E–I, most severe first
   ]
 }
 ```
@@ -279,8 +345,8 @@ Each finding has `check`, `severity`, a one-line `summary`, `evidence`, and a
 warning, pointing back at `edge_health`; `ok` and `unknown` emit nothing
 (`unknown` would fire on every node that hides its version string). The section
 is evaluated only when the health snapshot resolves a known edge engine
-(`edgeEngineUnits`: angie, openresty, nginx); otherwise `sources` says it was
-not evaluated.
+(`edgeEngineUnits`: every `edgeengine` engine, so angie, openresty and
+cfm-edge, plus nginx); otherwise `sources` says it was not evaluated.
 
 ## Not checked
 
@@ -290,8 +356,9 @@ not evaluated.
   `proxy_ssl_session_reuse off`, Angie without `keepalive 0`). A's "the class
   applies" stays informative until then.
 - The Apache-side AH02032 421 fingerprint (origin error log), aborted Lua
-  threads, `-t` + reload freshness (conf edited but not reloaded), WAF /
-  challenge Lua errors.
+  threads, `-t` + reload freshness of the CONF (a conf edited but not
+  reloaded; check I covers CFM's Lua and a failed reload), WAF / challenge Lua
+  errors.
 - Latency split (`uct`/`uht`/`luams`/`sslr`), 499 rates, worker respawns,
   cert/SSL edge errors.
 - A notifier alert on a 421 rate.

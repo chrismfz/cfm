@@ -314,7 +314,21 @@ if command -v systemctl >/dev/null 2>&1; then
     for svc in angie.service openresty.service cfm-edge.service; do
         if systemctl is-active --quiet "$svc" 2>/dev/null; then
             echo "CFM: reloading $svc to apply updated config..."
-            systemctl reload "$svc" || true
+            if ! systemctl reload "$svc"; then
+                # Loud, and nothing else: a HUP to the master would hide a
+                # unit that cannot reload (rigel, 2026-12-08: securetmp had
+                # replaced /tmp under the unit's PrivateTmp, every reload
+                # failed with status=226/NAMESPACE, and the edge ran the old
+                # Lua for 8 hours). The upgrade itself stays a success.
+                echo "################################################################"
+                echo "WARNING: CFM: systemctl reload $svc FAILED."
+                echo "WARNING: its workers still run the OLD config and the OLD CFM Lua."
+                echo "WARNING: restart it (a reload fails again until the unit restarts):"
+                echo "WARNING:     cfm edge off; systemctl restart $svc; cfm edge on"
+                echo "WARNING: why: journalctl -u $svc -n 50"
+                echo "WARNING: until then, cfm edge check warns (edge-reload-stale)."
+                echo "################################################################"
+            fi
         fi
     done
 fi

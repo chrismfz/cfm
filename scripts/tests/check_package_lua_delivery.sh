@@ -94,4 +94,23 @@ for f in "$POSTINST" "$SPEC" scripts/package-proxy-config-deploy.sh \
   fi
 done
 
+# ── 7. A failed edge reload after the upgrade is loud, never silent ──────
+# The delivered Lua is live only once the edge reloads. On rigel (2026-12-08)
+# every reload failed (status=226/NAMESPACE) and `systemctl reload … || true`
+# let the upgrade succeed in silence: the edge ran the old Lua for 8 hours.
+# The package's reload names the failure and the check that will keep warning
+# (edge_health edge-reload-stale), and never falls back to a HUP of the master,
+# which would hide a unit that cannot reload.
+for f in "$POSTINST" "$SPEC"; do
+  body="$(uncommented "$f")"
+  grep -qE 'systemctl reload "\$svc"[[:space:]]*\|\|[[:space:]]*true' <<<"$body" \
+    && fail "$f swallows a failed edge reload (systemctl reload ... || true): print the warning instead"
+  grep -qE 'if ! systemctl reload "\$svc"; then' <<<"$body" \
+    || fail "$f must check the edge reload's exit status (if ! systemctl reload \"\$svc\"; then)"
+  grep -qF 'edge-reload-stale' <<<"$body" \
+    || fail "$f's failed-reload warning must name the check that keeps warning (edge-reload-stale)"
+  grep -qE 'kill[[:space:]]+-(HUP|1|s[[:space:]]*HUP)' <<<"$body" \
+    && fail "$f HUPs a process: a failed reload must stay visible, never be worked around"
+done
+
 echo "OK: package Lua delivery invariants hold"
