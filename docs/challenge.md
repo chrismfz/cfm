@@ -80,6 +80,9 @@ inputs (§1):
 1. **No signal keys enforcement on a fingerprint automatically.**
    - The one fingerprint enforcement path is the **operator-armed policy**: cfm-web
      `fingerprint_policies` → node pull → `fppolicy.go` → `cfm.lua` Step 0c.
+     This is **E3** (decided 2026-09-19: the policy channel plus Rung 1); its
+     node side (the feed pull, `fppolicy.go`, Step 0c) is what code comments
+     call the "E3 node slice" or "Phase C".
    - WAF attribution uses the handshake-derived `cfm_tlsfp`, never the client's
      `X-CFM-TLS` header.
    - Behind a trusted proxy (Cloudflare) a request carries no fingerprint (since
@@ -276,6 +279,10 @@ be lost.
   reaches `/json-api/*`, `/xml-api/*`, `/execute/*`, `/session*` and
   `/cpanelwebcall*`. API-credential brute force is not covered; human entry and
   plain `/login` POSTs are. Transfers and the API must never break.
+- **TLS fingerprint on panel solves.** The panel's `/__cfm_verify` stamps the
+  ClientHello (`X-CFM-TLS`) like the web edge, so a panel solve carries a
+  `tls_fp`; before that (edge-unification Phase 2b) the panel scopes were the
+  fingerprint's one structural blind spot.
 - **Marks** never count on a panel verify. A panel solve never releases the IP's
   web decision.
 - **`unsolicited`** is web-only: every panel solve reads `src=-`.
@@ -670,9 +677,9 @@ among people with real input):
 
 | Signal | State | Meaning | Since / evidence | Knob |
 |---|---|---|---|---|
-| `challenge_solver_farm` | ENFORCING as alert / notify only; KEEP | Subnet spread plus fingerprint concentration per vhost. The cfm-web fingerprint ledger's spine. Findings carry the cluster's humanity summary (hs buckets, tells, countries; candidate 3) | Defaults 180 s / 30 subnets / 15 solves since 2026-10-27 (15 subnets flagged real Greek shop audiences). `ACTION` `deny` / `block` is refused in code | `[challenge_solver_farm]` |
+| `challenge_solver_farm` | ENFORCING as alert / notify only; KEEP | Subnet spread plus fingerprint concentration per vhost. The cfm-web fingerprint ledger's spine. Findings carry the cluster's humanity summary (hs buckets, tells, countries; candidate 3). A cross-host track (`XH_TRACK`, default on, `XH_WINDOW` 30 m, `MIN_XH_HOST_SHARE_PCT` 50) groups one fingerprint across hosts; it is log-only through its own burn-in (a cross-host-only finding does not notify), and the fingerprint is a group-by key, never a matched value | Defaults 180 s / 30 subnets / 15 solves since 2026-10-27 (15 subnets flagged real Greek shop audiences). `ACTION` `deny` / `block` is refused in code | `[challenge_solver_farm]` |
 | `challenge_cookie_discard` | ENFORCING where the operator set `BLOCK` | Re-solve bursts per IP (8 in 10 min). 99.93 % of addresses solve once; thresholds 5–12 select the same 4, so if it ever needs to be stricter the lever is `WINDOW`, not `MIN_SOLVES`. Humanity context not built (candidate 3) | Operator `BLOCK = 24h` on the web nodes running it; shipped default unset | `[challenge_cookie_discard]` |
-| `challenge_score` (Track 2) | SHADOW, evidence | Per-IP decaying score (30 min half-life): openers are UA-lie, solver-farm vhost and the convicted fingerprint (40); a fast solve only amplifies (15–23 % of honest solves are "fast"). `would_deny` is persisted hourly per IP to history (the ledger's second source) | Stage 1a / 1a+. Its promotions (T1 harden, T2 deny, B3 seed) were dropped 2026-09-29 | `ABUSE_SHADOW` |
+| `challenge_score` (Track 2) | SHADOW, evidence | Per-IP decaying score (30 min half-life): openers are UA-lie, solver-farm vhost and the convicted fingerprint (40); it never scores an `IGNORE_IPS` / `IGNORE_NETS` address (the shared-egress / NAT guard); a fast solve only amplifies (15–23 % of honest solves are "fast"). `would_deny` is persisted hourly per IP to history (the ledger's second source) | Stage 1a / 1a+. Its promotions (T1 harden, T2 deny, B3 seed) were dropped 2026-09-29 | `ABUSE_SHADOW` |
 | `cfm_pcw` (B2) | SHADOW, KEEP | Post-clearance navigation cadence per (ip, host, scope) at Step 2b; `would_harden` ≥ 30, `would_deny` ≥ 60 navs / 60 s. It does not see the real-browser farm, which solves once per IP. Limits before any promotion: keyed per (ip, host, scope), not per browser, so a CGNAT pools people; it misses pages pulled by fetch / XHR; the thresholds are in-code constants. Lines are in the **edge error log** (`edge_error_tail`) | Kept 2026-10-22: 37 lines, 28 episodes, 20 of them people; no actuator. Retire was reversed 2026-09-22 (D3a) | `POST_CLEARANCE_CADENCE` |
 | WAF rule 612 `WAF_FETCH_METADATA` | SHADOW (logonly) | A UA claiming a Sec-Fetch-capable browser (Chrome ≥ 76 / Firefox ≥ 90; Safari excluded) on a `text/html` GET / HEAD nav with no `Sec-Fetch-*` and no `Accept-Language`. CLI clients, declared crawlers and infra paths never match. Tags: `NO_FETCH_META_IN_APP` (TikTok, Google Mobile Ads WebViews: real people) is clamped to logonly whatever the rule's mode; `NO_FETCH_META_GFE` (a `,gzip(gfe)` Google-front-end UA) is measured apart and NOT clamped, its exemption **undecided** (§14). Not armed in `waf_security`; placed after every rule but 530 (`WAF_CART_CRAWL`, which runs after it; 612 keeps the headline when both match), so it masks no stronger reason; as a logonly hit its push is once an hour per (ip, tag) | Retire reversed 2026-12-01 (D3a): the only signal for four nodes' top IPs | WAF mode |
 | Signal C `rate_outlier` | SHADOW, KEEP | Per-(vhost, IP) rate outlier against the vhost median. Its **cost tier** (`tier=cost`): `static=0` and `origin=` (the IP's origin time, as average concurrent requests) ≥ `ABUSE_SHADOW_RATE_COST`; it logs `origin_busy=` and `host_static=` for a later gate. `static=` is the client's word, so the tier never clears anyone; behind a CDN every visitor reads `static=0`. **Before any enforcement:** re-key on `firewall.CountKey` (IPv6 /64), add a reaper for the throttle map (`vhostSuppressLoggedAt`), make the good-bot DNS lookups cancellable, audit the IPv6 compares | Cost tier: ~half of it was the challenge's own time until `up=cfm_own` (#1912, 12-05) | `ABUSE_SHADOW_RATE_OUTLIER`, `_RATE_COST` (§12) |

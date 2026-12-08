@@ -182,8 +182,8 @@ func TestPanelListenerConfig_DecideRouteIsInternalOnlyWhileChallengeAndVerifySta
 // TestPanelListenerConfig_VerifyStampsTLSFingerprint verifies that every panel
 // /__cfm_verify location stamps the client's TLS ClientHello (X-CFM-TLS) before
 // proxying to the challenge server, so panel solves carry a fingerprint instead
-// of tls_fp=- (edge-unification Phase 2b; the challenge-engine design, now
-// docs/challenge.md, flagged panel scopes as the fingerprint's one structural blind spot). The
+// of tls_fp=- (edge-unification Phase 2b; docs/challenge.md §2.4 records that the panel
+// scopes were the fingerprint's one structural blind spot). The
 // stamp is verify-only, matching the web edge: the /__cfm_challenge location
 // records no solve, so it stays bare — stamping it would be dead work and would
 // diverge from web.

@@ -21,7 +21,7 @@ const (
 
 // shift= on the vhost_features line (P6, 2026-12-08, SHADOW, scored by
 // nothing): how far the window's crowd mix is from the vhost's own normal,
-// per kind, the categorical part of P6 (docs/challenge-arming.md §6.5; cc_shift,
+// per kind, the categorical part of P6 (docs/challenge-arming.md §5.3; cc_shift,
 // asn_shift, and the same for the /24s and the UAs). It reads the S0 normal
 // (segNormals, abuse_shadow_vhost_target.go) and the S0 segment table, so
 // the offline replay gets what the lines cannot rebuild: the lines carry

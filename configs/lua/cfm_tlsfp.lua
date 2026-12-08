@@ -210,7 +210,7 @@ function M.value(with_h2)
   -- unknown groups produced a 2048-byte value carrying THREE separators instead
   -- of six. ALPN, the HTTP version and the resumption flag were gone entirely,
   -- so a reader saw "a client that offered no ALPN" — the exact shape the
-  -- challenge-engine design treated as the suspicious one (docs/challenge.md §13) — and the
+  -- old challenge-engine design treated as the suspicious one (docs/challenge.md §13) — and the
   -- TRUNC marker had itself been cut to "TR", so nothing in the value said it
   -- was incomplete. A client could manufacture that on purpose.
   --

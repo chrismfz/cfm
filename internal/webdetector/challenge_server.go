@@ -579,7 +579,7 @@ type ChallengeSolve struct {
 	// (tlsfp.Print, from cfm_ja4.lua), empty when the edge sent none. SHADOW:
 	// written on the solved, v2_reject and v2_confirm lines (JA4Suffix) and
 	// nowhere else; nothing scores or keys on them
-	// (docs/challenge.md §1.2, N6).
+	// (docs/challenge.md §10, the ja4 row; decided as N6).
 	JA4  string
 	JA4N string
 	// H2FP is the client's HTTP/2 fingerprint (tlsfp.Print.H2FP, cfm_tlsfp
