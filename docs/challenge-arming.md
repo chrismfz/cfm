@@ -814,7 +814,7 @@ States: **LIVE** (acts), **SHADOW** (logged, acts on nothing), **NOT BUILT**,
 | `would_narrow` (one UA / one /24) | REJECTED 12-08 | | §7 | — |
 | HBOS / `hbos=`, `vol_z`, `ref_ext`, `nodewide`, `returning`, `nocookie`, `pre_hbos=` | NOT BUILT | §6 | first replays 12-08 | 12-12 replay |
 
-### 5.4 The plan behind the readings (P1–P8)
+### 5.4 The plan behind the readings (P1–P9)
 
 | Step | What it would change | Shadow | Waits on |
 |---|---|---|---|
@@ -826,6 +826,7 @@ States: **LIVE** (acts), **SHADOW** (logged, acts on nothing), **NOT BUILT**,
 | **P6** | arm and lift on the distance from the vhost's OWN normal | `vhost_features`, the badge, `shift=` | the replay (§6) |
 | **P7** | an operator-armed, one-vhost, short-TTL JA4 challenge from a suggestion on the vhost card | JA4 on the solve lines | low priority: the farms run real Chrome, so a JA4 catches only farms on their own client |
 | **P8** | challenge the crowd's segments, not the whole vhost; the whole vhost when no small set covers it | `would_target` (S0) | ~12-21 read → S1 (a suggestion, operator click) → S2 (automatic, via a traffic rule; needs `asn_in` and `ja4_in` matches and the ledger booking segment arms; kill switch `CHALLENGE_VHOST_TARGET`, reserved, off until decided). §4's G2 is P8 with a learned group as the segment |
+| **P9** | form abuse: a path-scoped challenge on a registration / contact / newsletter endpoint whose POSTs depart from its own near-zero baseline (plan: [`form-abuse.md`](form-abuse.md)) | `signal=form_abuse` (F0, planned) | F0 week read → F1 (a suggestion) → F2 (automatic, path-scoped, `CHALLENGE_V2_AUTO_FORM`, reserved) |
 | **If P6 works** | (a) self-declared bots out of the scorer, both halves; (b) `UNIQIP_ON` to 200+ with the anomaly reading as the arm below it | — | each needs the replay's numbers and its own shadow read |
 
 Then, with P1 and P4 live and read, the `CHALLENGE_VHOST_IGNORE` vhosts can
@@ -1128,6 +1129,7 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 | next | **§4 G0** (the groups view, display only, with each group's path pattern and cost); approved 2026-12-08, picked after §3 was measured and not built | operator |
 | ~2026-12-15 | The crawler-files exemption's first week: `up=cfm_challenge` on the crawler files under automatic arms should be ~0; `crawler_files_budget` lines and who sends them | operator |
 | after G0 | §4 G1 `would_group=` shadow: people caught, what is knowable before the challenge; G2 only if G1 catches no people | operator |
+| next (proposed) | **P9 F0** (`signal=form_abuse`, shadow; [`form-abuse.md`](form-abuse.md)), then a week's read | operator |
 | open | P5b: re-hydrate open arms after a restart (`auto_lost`: 66 + 36 on 12-08) | a plain fix |
 | open | Leave CFM's own challenge endpoints out of the scorer (`own=`) | needs its own read |
 | open | Challenge Access-Control entries are not mirrored into the uniqIP count | deferred |

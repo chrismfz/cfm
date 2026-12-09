@@ -787,7 +787,7 @@ measurements), then the plan of record and decision log for each side:
 **`docs/challenge.md`** for the challenge itself (doctrine, the page, PoW, the
 score, grains, confirm and ask, clearance, every tell and log key) and
 **`docs/challenge-arming.md`** for when a vhost or an IP gets challenged and
-when it lifts (the arm ledger, P1–P8).
+when it lifts (the arm ledger, P1–P9).
 
 **The invariant — do not cross it: no SIGNAL keys enforcement on a fingerprint
 automatically.** A fingerprint (TLS/JA4) is a **population, not one client**
@@ -982,7 +982,8 @@ cPanel — every rule here exists because of that. Design + as-built:
 | Detectors config unification (design: srcresolve / detectors.d overlays / converged defaults) | `docs/detectors-config-unification.md` |
 | `what's_wrong` root-cause engine (contract + roadmap) | `docs/whats-wrong-rootcause.md` |
 | The challenge (ChallengeV2: doctrine, page, PoW, score, grains, confirm and ask, clearance, tells, signals, log keys) — **PLAN OF RECORD** + decision log | `docs/challenge.md` · central fingerprint store in **cfm-web** (`cfm-web:docs/fingerprint-reputation.md`) |
-| Challenge arming (when a vhost or an IP gets challenged, who passes, when it lifts; the arm ledger, P1–P8, P8 = segments instead of the whole vhost) — **PLAN OF RECORD** + decision log | `docs/challenge-arming.md` |
+| Challenge arming (when a vhost or an IP gets challenged, who passes, when it lifts; the arm ledger, P1–P9, P8 = segments instead of the whole vhost, P9 = form endpoints) — **PLAN OF RECORD** + decision log | `docs/challenge-arming.md` |
+| Form abuse (registration / contact / newsletter forms filled with a victim's address; the `form_abuse` signal and the path-scoped arm, P9) — **PLAN** | `docs/form-abuse.md` |
 | Abuse defense — **progress journal** (start here: current picture, fleet state, weekly reads) | `docs/abuse-defense-progress.md` |
 | Under-Attack Mode (design: escalation state + campaign fingerprinter) | `docs/under-attack-mode.md` |
 | Edge unification & shared Lua (angie/openresty) | `docs/edge-unification-plan.md` |
