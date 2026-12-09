@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	webdet "cfm/internal/webdetector"
 )
@@ -51,28 +52,41 @@ func TestWebdetRoutes_NotRunningIsJSON(t *testing.T) {
 	}
 }
 
-// A stopped engine hands its routes back to webdetNotRunning, unless a newer
-// engine has already swapped in its own.
+// An engine's routes go back to webdetNotRunning when its parent context
+// ends (a reload or shutdown, between ticks), unless a newer engine has
+// already swapped in its own.
 func TestWebdetRoutes_StopClearsOnlyItsOwn(t *testing.T) {
 	webdetRoutesMu.RLock()
 	prev := webdetRoutesH
 	webdetRoutesMu.RUnlock()
 	t.Cleanup(func() { setWebdetRoutesHandler(prev) })
 
+	live := func() http.Handler {
+		webdetRoutesMu.RLock()
+		defer webdetRoutesMu.RUnlock()
+		return webdetRoutesH
+	}
 	old, cur := http.NewServeMux(), http.NewServeMux()
 	setWebdetRoutesHandler(old)
 	setWebdetRoutesHandler(cur) // a reload's new engine
 	clearWebdetRoutesHandler(old)
-	webdetRoutesMu.RLock()
-	got := webdetRoutesH
-	webdetRoutesMu.RUnlock()
-	if got != http.Handler(cur) {
+	if live() != http.Handler(cur) {
 		t.Fatal("a stopped engine cleared the newer engine's routes")
 	}
-	clearWebdetRoutesHandler(cur)
+	clearWebdetRoutesHandler(nil) // no panic, no change (not-running is a HandlerFunc)
+
+	// the live engine's context ends with no tick in flight
+	ctx, cancel := context.WithCancel(context.Background())
+	clearWebdetRoutesOnDone(ctx, cur)
+	cancel()
+	deadline := time.Now().Add(2 * time.Second)
+	for live() == http.Handler(cur) && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
 	rec := httptest.NewRecorder()
 	webdetRoutesProxy(rec, withRole(httptest.NewRequest(http.MethodGet, "/api/v1/challenge/groups", nil), webdet.CtxRoleAdmin))
 	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("after the live engine stopped: %d", rec.Code)
+		t.Fatalf("after the live engine's context ended: %d", rec.Code)
 	}
+	clearWebdetRoutesHandler(nil) // with not-running live: still no panic
 }

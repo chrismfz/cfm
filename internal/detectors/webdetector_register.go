@@ -44,9 +44,6 @@ type webdetectorWrapped struct {
 	// Track background servers so hot-reload waits for ports to be free.
 	srvWG    sync.WaitGroup
 	stopOnce sync.Once
-	// routesMux is this engine's route table behind webdetRoutesProxy; a
-	// stop swaps it back to webdetNotRunning while it is still the live one.
-	routesMux http.Handler
 	chalSrv  *webdet.ChallengeServer
 
 	// External alerts coming from background components (e.g. challenge server
@@ -100,13 +97,26 @@ func mountWebdetRoutes(m *http.ServeMux) {
 }
 
 // clearWebdetRoutesHandler swaps a stopped engine's routes back to
-// webdetNotRunning, unless a newer engine has already swapped in its own.
-func clearWebdetRoutesHandler(h http.Handler) {
+// webdetNotRunning, unless a newer engine has already swapped in its own
+// (compared as the mux pointer: a HandlerFunc is not comparable).
+func clearWebdetRoutesHandler(mx *http.ServeMux) {
 	webdetRoutesMu.Lock()
 	defer webdetRoutesMu.Unlock()
-	if h != nil && webdetRoutesH == h {
+	if cur, ok := webdetRoutesH.(*http.ServeMux); ok && mx != nil && cur == mx {
 		webdetRoutesH = webdetNotRunning
 	}
+}
+
+// clearWebdetRoutesOnDone hands mx's routes back when the engine's parent
+// context ends (a reload or shutdown). Not from RunOnce's stop block: that
+// runs only when the cancel lands during a tick, and a 2 s detector is idle
+// almost all the time, so a reload that turned the detector off left the
+// stopped engine answering.
+func clearWebdetRoutesOnDone(ctx context.Context, mx *http.ServeMux) {
+	go func() {
+		<-ctx.Done()
+		clearWebdetRoutesHandler(mx)
+	}()
 }
 
 func setWebdetRoutesHandler(h http.Handler) {
@@ -236,8 +246,10 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 		// still exposing the newest engine state through the shared apiserver.
 		localMux := http.NewServeMux()
 		w.eng.RegisterHTTP(localMux)
-		w.routesMux = localMux
 		setWebdetRoutesHandler(localMux)
+		if p := parentCtxFrom(ctx); p != nil { // never the per-tick ctx
+			clearWebdetRoutesOnDone(p, localMux)
+		}
 
 		registerWebdetRoutes() // normally already done at init
 		logging.Logf("[webdetector] routes handler updated")
@@ -527,9 +539,6 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 
 	if pctx.Err() != nil {
 		w.stopOnce.Do(func() {
-			// a detector turned off by a reload must not keep its routes
-			// serving a stopped engine (a reload's new engine swaps its own)
-			clearWebdetRoutesHandler(w.routesMux)
 			SetNginxBridge(nil) // avoid stale pointer after reload
 			webdet.SetChallengeAbuseHook(nil)
 			if b := w.eng.NginxBridge(); b != nil {
