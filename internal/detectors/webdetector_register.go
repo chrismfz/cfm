@@ -307,7 +307,7 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 					reason = b.GetReason(s.IP)
 					wafRuleID = b.GetWAFRuleID(s.IP)
 				}
-				logging.LogfCHALLENGES("%s", challengeSolvedLine(s, reason, wafRuleID))
+				logChallengeSolved(s, reason, wafRuleID)
 
 				// Record solve in challenge API store (best-effort)
 				w.eng.RecordChallengeSolved(s)
@@ -1065,6 +1065,9 @@ func init() {
 		// A one-pointermove, no-movement solve (would_ask_in=ptr1) asked too:
 		// shadow by default (2026-12-08), the line is written either way.
 		webdet.ConfigureChallengeV2AskPtr1(kvBool(kv, "CHALLENGE_V2_ASK_PTR1", false))
+		// The verify outcomes as JSON Lines next to the challenges log
+		// (cfm.challenges.json.log; default on, 0 = text only).
+		webdet.ConfigureChallengeJSONLog(kvBool(kv, "CHALLENGE_JSON_LOG", true))
 		// Two would_ask members from the readings re-read on 2026-12-04
 		// (default on, each its own kill switch): tz_off, dev_nets_desk.
 		webdet.ConfigureChallengeV2AskMembers(
@@ -1359,6 +1362,14 @@ func challengeV2AutoVhostArmed(kv KV) []string {
 	return armed
 }
 
+// logChallengeSolved writes the hook's solved line: the text line with its
+// legacy free-text geo tail, and the JSON twin of the line without it.
+func logChallengeSolved(s webdet.ChallengeSolve, reason string, wafRuleID int) {
+	line := challengeSolvedLine(s, reason, wafRuleID)
+	logging.LogfCHALLENGES("%s", line+s.LegacyGeoTail())
+	webdet.LogChallengeOutcomeJSON(line)
+}
+
 // challengeSolvedLine renders the result=solved line the solved hook writes,
 // given the bridge's reason / WAF rule id for the IP (read before the release
 // clears them). A pure function so its field order is testable.
@@ -1390,7 +1401,7 @@ func challengeV2AutoVhostArmed(kv KV) []string {
 func challengeSolvedLine(s webdet.ChallengeSolve, reason string, wafRuleID int) string {
 	reasonPart := ""
 	if reason != "" {
-		reasonPart = " reason=" + reason
+		reasonPart = " reason=" + webdet.LogToken(reason)
 	}
 	ridPart := ""
 	if wafRuleID > 0 {
@@ -1407,9 +1418,10 @@ func challengeSolvedLine(s webdet.ChallengeSolve, reason string, wafRuleID int) 
 	}
 	// vh_anom= (the anomaly badge's reading, log only) goes before the
 	// legacy geo tail, which readers take positionally as the line's end.
-	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=solved ms=%d solve_ms=%s diff=%d tls_fp=%s ua_family=%s ua=%q%s%s%s%s%s%s%s%s%s%s%s",
-		s.IP, s.Host, webdet.LogURI(s.URI), s.VerifyMS, solveMS, s.Diff, s.TLSFingerprintOrDash(), s.UAFamilyOrDash(), s.UA,
-		s.HumanitySuffix(), uaBad, reasonPart, ridPart, s.GeoSuffix(), s.SrcSuffix(), s.ScopeSuffix(), s.RefSuffix(), s.JA4Suffix(), s.VhAnom, s.LegacyGeoTail())
+	// The caller appends s.LegacyGeoTail() to the text line only.
+	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=solved ms=%d solve_ms=%s diff=%d tls_fp=%s ua_family=%s ua=%q%s%s%s%s%s%s%s%s%s%s",
+		s.IP, webdet.LogToken(s.Host), webdet.LogURI(s.URI), s.VerifyMS, solveMS, s.Diff, s.TLSFingerprintOrDash(), s.UAFamilyOrDash(), s.UA,
+		s.HumanitySuffix(), uaBad, reasonPart, ridPart, s.GeoSuffix(), s.SrcSuffix(), s.ScopeSuffix(), s.RefSuffix(), s.JA4Suffix(), s.VhAnom)
 }
 
 // retiredChallengeTierKeys returns one log note per retired ChallengeV2 tier

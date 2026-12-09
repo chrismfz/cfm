@@ -1,9 +1,13 @@
 package detectors
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"cfm/internal/logging"
 	webdet "cfm/internal/webdetector"
 )
 
@@ -16,7 +20,7 @@ func TestChallengeSolvedLine_FieldOrder(t *testing.T) {
 		Country: "Greece", CountryISO: "GR", ASN: 6799, ASNName: "OTEnet S.A.", PTR: "ppp.otenet.gr",
 		SrcResolved: true, Scope: "panel:2083", Ref: "AbCd1234",
 	}
-	line := challengeSolvedLine(s, "WAF_IP_HOST", 602)
+	line := challengeSolvedLine(s, "WAF_IP_HOST", 602) + s.LegacyGeoTail()
 	if !strings.HasPrefix(line, "[challenge] ip=203.0.113.40 host=shop.example.com uri=/ result=solved ") {
 		t.Fatalf("head moved: %q", line)
 	}
@@ -54,7 +58,7 @@ func TestChallengeSolvedLine_JA4AfterRef(t *testing.T) {
 		JA4: "t13d1515h2_8daaf6152771_0ece2fe8a3fb", JA4N: "t13d1514h2_8daaf6152771_bc9a4605e104",
 	}
 	const want = ` ref=AbCd1234 ja4=t13d1515h2_8daaf6152771_0ece2fe8a3fb ja4n=t13d1514h2_8daaf6152771_bc9a4605e104`
-	if line := challengeSolvedLine(s, "", 0); !strings.HasSuffix(line, want+" - (AS6799 OTEnet S.A., Greece)") {
+	if line := challengeSolvedLine(s, "", 0) + s.LegacyGeoTail(); !strings.HasSuffix(line, want+" - (AS6799 OTEnet S.A., Greece)") {
 		t.Fatalf("hook line:\n got %q\nwant %q before the legacy tail", line, want)
 	}
 	if line := s.SolvedLine(); !strings.HasSuffix(line, want) {
@@ -79,7 +83,35 @@ func TestChallengeSolvedLine_UAStack(t *testing.T) {
 		JA4: "t13d1517h2_8daaf6152771_cb7bf5808d99",
 	}
 	const want = ` ja4=t13d1517h2_8daaf6152771_cb7bf5808d99 ua_stack=safari/not_apple - (AS6799 OTEnet S.A., Greece)`
-	if line := challengeSolvedLine(s, "", 0); !strings.HasSuffix(line, want) {
+	if line := challengeSolvedLine(s, "", 0) + s.LegacyGeoTail(); !strings.HasSuffix(line, want) {
 		t.Fatalf("hook line:\n got %q\nwant suffix %q", line, want)
+	}
+}
+
+// The hook's solved line reaches the JSON twin without its free-text geo
+// tail (which the parser would read as words, or as a key for an ASN name
+// holding "="), typed, with host and reason quoted when not a token (a
+// forged Host header cannot write a key).
+func TestChallengeSolvedLine_JSONTwin(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "cfm.challenges.json.log")
+	logging.SetChallengeJSONPathForTest(p)
+	logging.EnableChallengeJSON(true)
+	t.Cleanup(func() { logging.EnableChallengeJSON(false); logging.SetChallengeJSONPathForTest("") })
+	s := webdet.ChallengeSolve{
+		IP: "203.0.113.44", Host: `"x result=v2_reject ip=9.9.9.9`, URI: "/", UA: "Mozilla/5.0",
+		Country: "Greece", CountryISO: "GR", ASN: 6799, ASNName: "A=B Telecom",
+	}
+	logChallengeSolved(s, "WAF CVE", 602)
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatalf("%s: %v", b, err)
+	}
+	if m["event"] != "solved" || m["ip"] != "203.0.113.44" || m["dup"] != nil || m["asn_name"] != "A=B Telecom" || m["reason"] != "WAF CVE" ||
+		m["waf_rule_id"] != float64(602) || m["words"] != nil || m["A"] != nil {
+		t.Fatalf("hook line JSON: %v", m)
 	}
 }

@@ -62,6 +62,7 @@ var KeyTypes = map[string]KeyType{
 	"CHALLENGE_IP_UNIQPATHS_ENABLED":             KeyBool,
 	"CHALLENGE_IP_UNIQPATHS_MIN":                 KeyInt,
 	"CHALLENGE_IP_UNIQPATHS_TTL":                 KeyDurationOrOff,
+	"CHALLENGE_JSON_LOG":                         KeyBool,
 	"CHALLENGE_LOG":                              KeyBool,
 	"CHALLENGE_NOTIFICATION":                     KeyBool,
 	"CHALLENGE_NOTIFY":                           KeyBool,

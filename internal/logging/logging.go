@@ -98,6 +98,9 @@ func Init(c *config.LoggingConfig) {
 				fmt.Printf("failed to open socket log file %s: %v\n", socketPath, err)
 			}
 		}
+		challengeJSONMu.Lock()
+		challengeJSONPath = challengeJSONPathFor(challengesPath)
+		challengeJSONMu.Unlock()
 		if challengesPath != "" {
 			if f, err := os.OpenFile(challengesPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600); err == nil {
 				challengesLogFile = f

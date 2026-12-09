@@ -225,12 +225,12 @@ func logVerifyReject(r *http.Request, ip, host, reason, next string) {
 
 // verifyRejectLog writes a verify_reject line (a variable so tests can read
 // it).
-var verifyRejectLog = func(line string) { logging.LogfCHALLENGES("%s", line) }
+var verifyRejectLog = func(line string) { logChallengeOutcome(line) }
 
 // verifyRejectLine is the cfm.challenges.log line of an early verify 403.
 func verifyRejectLine(ip, host, reason, next, ua, ref string) string {
 	return fmt.Sprintf("[challenge] verify_reject ip=%s host=%s reason=%s next=%q ua=%q%s",
-		ip, truncateForLog(host, 120), reason, truncateForLog(next, 220), truncateForLog(ua, 200), refSuffix(ref))
+		ip, logToken(truncateForLog(host, 120)), reason, truncateForLog(next, 220), truncateForLog(ua, 200), refSuffix(ref))
 }
 
 // isSameOriginPath reports whether p (already starting with "/") stays on this
@@ -922,7 +922,7 @@ func (s ChallengeSolve) SolvedLine() string {
 		solveMS = strconv.FormatInt(ms, 10)
 	}
 	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=solved ms=%d solve_ms=%s diff=%d tls_fp=%s ua_family=%s ua=%q%s%s%s%s%s%s%s",
-		s.IP, s.Host, LogURI(s.URI), s.VerifyMS, solveMS, s.Diff, s.TLSFingerprintOrDash(), s.UAFamilyOrDash(), s.UA,
+		s.IP, logToken(s.Host), LogURI(s.URI), s.VerifyMS, solveMS, s.Diff, s.TLSFingerprintOrDash(), s.UAFamilyOrDash(), s.UA,
 		s.HumanitySuffix(), s.GeoSuffix(), s.SrcSuffix(), s.ScopeSuffix(), s.RefSuffix(), s.JA4Suffix(), s.VhAnom)
 }
 
@@ -1410,7 +1410,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					solve.ConfirmFallback = true
 					tok := r.Header.Get(confirmHeader)
 					if !confirmOK {
-						logging.LogfCHALLENGES("%s", solve.ConfirmLine())
+						logChallengeOutcome(solve.ConfirmLine())
 						tok = issueConfirmToken(ipStr, host, scope, powTok, verifyAt)
 						// The arm ledger books the fallback's ask like the
 						// under-attack confirm's, so its click (booked at
@@ -1435,7 +1435,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					}
 					// Corpus readings at the outcome (challenge_v2_corpus.go).
 					solve.observeCorpus(hsSig, false, verifyAt)
-					logging.LogfCHALLENGES("%s", solve.RejectLine())
+					logChallengeOutcome(solve.RejectLine())
 					if solve.Scope == "web" {
 						vhostArms.noteVerify(host, ipStr, armVerifyReject) // arm ledger, log only
 					}
@@ -1515,7 +1515,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				http.Error(w, "confirm", http.StatusForbidden)
 				return
 			case confirmRequired(solve, hsSig) && !confirmGoodBot(r.Context(), solve):
-				logging.LogfCHALLENGES("%s", solve.ConfirmLine())
+				logChallengeOutcome(solve.ConfirmLine())
 				recordConfirmAsked(solve)
 				setNoStore(w.Header())
 				w.Header().Set(confirmHeader, issueConfirmToken(ipStr, host, scope, powTok, verifyAt))
@@ -1562,7 +1562,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				solve.ConfirmByAsk = true
 				solve.AskClk = askClk
 				askClicks.noteAskWith(host, ipStr, solve.AskCtx, solve.WouldAsk, time.Now())
-				logging.LogfCHALLENGES("%s", solve.ConfirmLine())
+				logChallengeOutcome(solve.ConfirmLine())
 				recordConfirmAsked(solve)
 				// The evidence readers (the solver-farm detector, the
 				// challenge score, the cluster) still hear it: the farm's
@@ -1591,7 +1591,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		if challengeSolvedHook != nil {
 			challengeSolvedHook(solve)
 		} else {
-			logging.LogfCHALLENGES("%s", solve.SolvedLine())
+			logChallengeOutcome(solve.SolvedLine())
 		}
 
 		// Release the solved IP. In edge/OpenResty mode this only clears the bridge
