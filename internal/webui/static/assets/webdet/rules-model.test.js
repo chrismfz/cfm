@@ -8,6 +8,8 @@ import {
   PRIORITY_BANDS,
   LIMITS,
   RECIPES,
+  REGISTER_PLATFORMS,
+  REGISTER_ACCOUNT_PAGE_PATHS,
   PROBE_PATHS,
   WRITE_METHODS,
   CRAWLER_AJAX_PATHS,
@@ -193,7 +195,7 @@ test("recipes: every multi recipe is ordered by priority, tagged, and only enabl
       const keyed = r.match.ua_any.length || r.match.path_any.length;
       if (r.action.type === "block" && !keyed) assert.equal(r.enabled, false, `${rcp.key}: catch-all block must start disabled`);
       if (r.action.type === "block" && (r.match.country_in.length || r.match.country_not_in.length)) assert.equal(r.enabled, false, `${rcp.key}: geo block must start disabled`);
-      if (r.action.type === "challenge") assert.equal(r.enabled, false, `${rcp.key}: challenge must start disabled`);
+      if (r.action.type === "challenge" || r.action.type === "challenge_v2") assert.equal(r.enabled, false, `${rcp.key}: challenge must start disabled`);
       if (r.action.type === "block" && r.match.ua_any.includes("-")) assert.equal(r.enabled, false, `${rcp.key}: no-UA block must start disabled (monitors)`);
     }
   }
@@ -615,7 +617,7 @@ test("shadowingRules: an earlier enabled allow or throttle that covers the row's
 });
 
 test("recipe var defaults are the build() fallbacks: an empty required var builds what the form shows", () => {
-  for (const key of ["geo_fence", "geo_fence_admin", "lock_panel_subdomains", "geo_challenge", "throttle_hot_path", "lock_dev_sites", "bots_read_only", "bots_no_qs", "bots_no_ajax"]) {
+  for (const key of ["geo_fence", "geo_fence_admin", "lock_panel_subdomains", "geo_challenge", "throttle_hot_path", "lock_dev_sites", "bots_read_only", "bots_no_qs", "bots_no_ajax", "register_challenge"]) {
     const rcp = recipe(key);
     const withDefaults = rcp.build(recipeVarsDefaults(rcp, { vhosts: "a.com" }));
     const emptied = { ...recipeVarsDefaults(rcp, { vhosts: "a.com" }) };
@@ -782,4 +784,65 @@ test("meta-externalads is a verifiable Meta crawler, never an UNVERIFIABLE (UA-o
   assert.ok(t.match.ua_any.includes("*meta-externalads*"));
   const q = recipe("block_meta_qs").build({ vhosts: "a.com" })[0];
   assert.ok(q.match.ua_any.includes("*meta-externalads*") && q.match.ua_any.includes("*GoogleOther*"));
+});
+
+// ── register_challenge (2026-12-09: a datacenter farm signing up on a shop) ──
+function loadRegisterFixture() {
+  const url = new URL("../../../../../scripts/tests/fixtures/register_challenge.txt", import.meta.url);
+  const patterns = [];
+  const cases = [];
+  readFileSync(url, "utf8").split("\n").forEach((line, i) => {
+    if (!line || line.startsWith("#")) return;
+    const f = line.split("\t");
+    if (f[0] === "pattern" && f.length === 2) patterns.push(f[1]);
+    else if (f[0] === "case" && f.length === 4) cases.push({ n: i + 1, path: f[1], qs: f[2] === "<empty>" ? "" : f[2], want: f[3] });
+    else throw new Error(`register_challenge.txt line ${i + 1}: bad line ${JSON.stringify(line)}`);
+  });
+  return { patterns, cases };
+}
+
+test("register_challenge: the fixture's patterns are what the recipe builds, and every case holds in the page's matcher", () => {
+  const rcp = recipe("register_challenge");
+  const { patterns, cases } = loadRegisterFixture();
+  const built = rcp.build({ ...recipeVarsDefaults(rcp, { vhosts: "a.com" }), account_page: "yes" }).flatMap((r) => r.match.path_any);
+  assert.deepEqual(built, patterns, "regenerate scripts/tests/fixtures/register_challenge.txt's pattern lines from the build (the Go parity test reads them)");
+  assert.ok(cases.length > 40);
+  for (const c of cases) {
+    const got = patterns.some((p) => pathPatternMatches(p, c.path, c.qs)) ? "match" : "nomatch";
+    assert.equal(got, c.want, `line ${c.n}: ${c.path}?${c.qs}`);
+  }
+});
+
+test("register_challenge: disabled v2 challenges of ≤20 patterns, platforms and options honoured", () => {
+  const rcp = recipe("register_challenge");
+  const base = recipeVarsDefaults(rcp, { vhosts: "shop.gr, www.shop.gr" });
+  assert.equal(validateRecipeVars(rcp, base).length, 0);
+  const all = rcp.build(base);
+  assert.ok(all.length >= 2, "every platform needs more than one rule");
+  for (const [i, r] of all.entries()) {
+    assert.equal(r.enabled, false);
+    assert.equal(r.action.type, "challenge_v2");
+    assert.equal(r.priority, 245 + i);
+    assert.ok(r.match.path_any.length <= LIMITS.patternsPerField, r.note);
+    assert.deepEqual(r.match.methods, [], "the form PAGE is matched too, so a visitor is challenged before typing");
+    assert.deepEqual(r.scope.vhosts, ["shop.gr", "www.shop.gr"]);
+    assert.ok(r.priority > 16 && r.priority < 250, "after the allow rules, before the other challenge recipes");
+  }
+  const built = all.flatMap((r) => r.match.path_any);
+  assert.equal(new Set(built).size, built.length, "no pattern twice");
+  assert.deepEqual(built, REGISTER_PLATFORMS.flatMap((p) => p.paths));
+  for (const p of built) assert.ok(!pathPatternMatches(p, "/.well-known/acme-challenge/token") && !pathPatternMatches(p, "/.well-known/pki-validation/x.txt"), p);
+  // the account page is opt-in: it challenges WooCommerce's login too
+  assert.ok(!built.some((p) => pathPatternMatches(p, "/my-account/")));
+  // one platform, plain challenge, an extra path (and one already built in, not sent twice)
+  const wp = rcp.build({ ...base, platforms: "WordPress", action: "challenge", paths: "/join-us/, /*wp-signup.php" });
+  assert.equal(wp.length, 1);
+  assert.equal(wp[0].action.type, "challenge");
+  assert.deepEqual(wp[0].match.path_any, [...REGISTER_PLATFORMS.find((p) => p.key === "wordpress").paths, "/join-us/"]);
+  assert.match(wp[0].note, /wordpress, extra/);
+  const woo = rcp.build({ ...base, platforms: "woocommerce", account_page: "yes" });
+  assert.deepEqual(woo[0].match.path_any.slice(-3), [...REGISTER_ACCOUNT_PAGE_PATHS]);
+  // validation: an unknown platform, a /.well-known/ extra
+  assert.ok(validateRecipeVars(rcp, { ...base, platforms: "wordpress, shopify" }).some((e) => /"shopify" is not a platform/.test(e)));
+  assert.ok(validateRecipeVars(rcp, { ...base, paths: "/.well-known/x" }).some((e) => /well-known/.test(e)));
 });

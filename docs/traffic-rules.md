@@ -27,9 +27,29 @@ See ready-to-use files under `docs/examples/`:
 The cfm-admin **Recipes** tab (Traffic rules → Recipes) builds these and the
 other multi-rule bundles (geo-fence, geo-challenge, tame bots, bots off facet
 URLs, panel-subdomain lock, dev-site lock, xmlrpc lockdown, expensive-endpoint
-throttle) with the right relative priorities; each created rule carries a
+throttle, registration / password-reset challenge) with the right relative priorities; each created rule carries a
 `recipe:<key>` note so the group can be found again. Source of truth:
 `internal/webui/static/assets/webdet/rules-model.js` (`RECIPES`, `BOT_GROUPS`).
+
+**Registration / password-reset challenge** (`register_challenge`): challenge
+(v2 by default) the signup and reset pages of WordPress, WooCommerce, Drupal,
+Joomla, OpenCart, PrestaShop, CS-Cart, Magento, WHMCS, phpBB, Moodle and the
+usual `/register`, `/signup`, `/create-account` slugs; the endpoint table is
+`REGISTER_PLATFORMS`, packed into rules of at most 20 patterns (priorities
+245+), created disabled. Every pattern matches any method, so a visitor is
+challenged on the form page, not on the submit (a challenged POST loses what
+they typed). WooCommerce registers on `/my-account/` next to its login form:
+that page is an opt-in. Not covered: a registration POSTed to a path no
+pattern names (CS-Cart posts `dispatch` in the body), AJAX / REST signups, a
+form page a CDN serves from cache, translated slugs (Extra paths). Both the
+page's matcher and the daemon's run
+`scripts/tests/fixtures/register_challenge.txt`. Built after a datacenter farm
+created 53 WooCommerce accounts on one shop in a day (2026-12-09), each a
+plain GET of `/register/` and a POST a second later, no browser.
+
+A query value in a pattern is matched **exactly** (case-insensitive, after
+URL-decoding), never as a glob: `?rp=/password/reset*` matches only the
+literal value `/password/reset*`. Use a bare key (`?rp`) for any value.
 
 ## Match fields
 

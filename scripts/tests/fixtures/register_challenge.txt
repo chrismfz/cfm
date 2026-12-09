@@ -1,0 +1,144 @@
+# Shared vectors for the cfm-admin "register_challenge" recipe
+# (internal/webui/static/assets/webdet/rules-model.js REGISTER_PLATFORMS).
+# TAB-separated. Two kinds of line:
+#   pattern	<path_any pattern>
+#     every pattern the recipe builds with every platform and the account-page
+#     option on, in build order; rules-model.test.js fails when the build and
+#     this list differ, so the Go side always tests what the page sends;
+#   case	<path>	<query string or <empty>>	<match|nomatch>
+#     a request and whether ANY of the patterns matches it.
+# Read by rules-model.test.js (pathPatternMatches, the page's mirror) and by
+# internal/webdetector/register_challenge_parity_test.go (normalizeMatch +
+# ruleMatchFilters, what the daemon enforces).
+pattern	/register
+pattern	/*/register
+pattern	/*/register/
+pattern	/registration
+pattern	/*/registration
+pattern	/*/registration/
+pattern	/signup
+pattern	/*/signup
+pattern	/*/signup/
+pattern	/sign-up
+pattern	/*/sign-up
+pattern	/*/sign-up/
+pattern	/create-account
+pattern	/*/create-account
+pattern	/*/create-account/
+pattern	/*wp-login.php?action=register
+pattern	/*wp-login.php?action=lostpassword
+pattern	/*wp-login.php?action=rp
+pattern	/*wp-login.php?action=resetpass
+pattern	/*wp-signup.php
+pattern	/*my-account/lost-password
+pattern	/*my-account/lost-password/*
+pattern	/*user/register
+pattern	/*user/password
+pattern	/*index.php?option=com_users&view=registration
+pattern	/*index.php?option=com_users&view=reset
+pattern	/*index.php?option=com_users&task=registration.register
+pattern	/*index.php?option=com_users&task=reset.request
+pattern	/*component/users/registration
+pattern	/*component/users/reset
+pattern	/*component/users*?view=registration
+pattern	/*component/users*?view=reset
+pattern	/*component/users*?task=registration.register
+pattern	/*component/users*?task=reset.request
+pattern	/*index.php?route=account/register
+pattern	/*index.php?route=account/register.register
+pattern	/*index.php?route=account/register|register
+pattern	/*index.php?route=account/forgotten
+pattern	/*index.php?route=account/forgotten.confirm
+pattern	/*index.php?route=account/forgotten|confirm
+pattern	/*index.php?controller=registration
+pattern	/*index.php?controller=authentication&create_account=1
+pattern	/*index.php?controller=password
+pattern	/*login?create_account=1
+pattern	/*password-recovery
+pattern	/*index.php?dispatch=profiles.add
+pattern	/*index.php?dispatch=auth.recover_password
+pattern	/*profiles-add*
+pattern	/*customer/account/create*
+pattern	/*customer/account/forgotpassword*
+pattern	/*register.php
+pattern	/*pwreset.php
+pattern	/*index.php?rp=/password/reset
+pattern	/*password/reset*
+pattern	/*ucp.php?mode=register
+pattern	/*ucp.php?mode=sendpassword
+pattern	/*login/signup.php
+pattern	/*login/forgot_password.php
+pattern	/my-account
+pattern	/*/my-account
+pattern	/*/my-account/*
+#
+# The signup / reset endpoints of each platform.
+case	/register	<empty>	match
+case	/register/	<empty>	match
+case	/el/register/	<empty>	match
+case	/de/registration/	<empty>	match
+case	/signup	<empty>	match
+case	/en/sign-up/	<empty>	match
+case	/create-account/	<empty>	match
+case	/wp-login.php	action=register	match
+case	/wp-login.php	action=REGISTER	match
+case	/wp-login.php	action=%72egister	match
+case	/blog/wp-login.php	action=lostpassword	match
+case	/wp-login.php	action=rp&key=abc&login=x	match
+case	/wp-signup.php	<empty>	match
+case	/my-account/lost-password/	<empty>	match
+case	/el/my-account/lost-password/	<empty>	match
+case	/my-account/	<empty>	match
+case	/el/my-account/	<empty>	match
+case	/my-account/orders/	<empty>	match
+case	/user/register	<empty>	match
+case	/el/user/password	<empty>	match
+case	/index.php	option=com_users&view=registration	match
+case	/index.php	option=com_users&task=registration.register	match
+case	/component/users/registration	<empty>	match
+case	/index.php/component/users/reset	<empty>	match
+case	/component/users/	view=registration&Itemid=101	match
+case	/component/users/	task=registration.register	match
+case	/el/registration	task=registration.register	match
+case	/index.php	route=account/register	match
+case	/shop/index.php	route=account/register.register&language=en-gb	match
+case	/index.php	route=account/forgotten|confirm	match
+case	/index.php	controller=registration	match
+case	/index.php	controller=authentication&create_account=1	match
+case	/el/login	create_account=1	match
+case	/en/password-recovery	<empty>	match
+case	/index.php	dispatch=profiles.add	match
+case	/profiles-add/	<empty>	match
+case	/customer/account/create/	<empty>	match
+case	/customer/account/createpost/	<empty>	match
+case	/el/customer/account/forgotpassword/	<empty>	match
+case	/register.php	<empty>	match
+case	/clients/register.php	<empty>	match
+case	/clients/pwreset.php	<empty>	match
+case	/clients/index.php	rp=/password/reset	match
+case	/clients/password/reset	<empty>	match
+case	/forum/ucp.php	mode=register	match
+case	/ucp.php	mode=sendpassword	match
+case	/login/signup.php	<empty>	match
+case	/moodle/login/forgot_password.php	<empty>	match
+#
+# Pages the recipe must leave alone: the site itself, the login forms, other routes.
+case	/	<empty>	nomatch
+case	/product/caramelized-almonds/	<empty>	nomatch
+case	/wp-login.php	<empty>	nomatch
+case	/wp-login.php	action=logout	nomatch
+case	/wp-admin/admin-ajax.php	<empty>	nomatch
+case	/index.php	route=product/product	nomatch
+case	/index.php	option=com_content	nomatch
+case	/index.php	controller=authentication	nomatch
+case	/login	<empty>	nomatch
+case	/user/login	<empty>	nomatch
+case	/customer/account/login/	<empty>	nomatch
+case	/ucp.php	mode=login	nomatch
+case	/.well-known/acme-challenge/token	<empty>	nomatch
+case	/.well-known/pki-validation/fileauth.txt	<empty>	nomatch
+#
+# Known limits, pinned so a change to them is a decision: a query value is
+# exact (no glob), and path matching is case-sensitive.
+case	/clients/index.php	rp=/password/reset/redeem/abc	nomatch
+case	/Register/	<empty>	nomatch
