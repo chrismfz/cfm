@@ -32,6 +32,21 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   sync. This lets mymail take cfm-web's bank/brand-spoof rules (Config #31,
   #33) instead of a hand-copied file. The rest of that dir (mailcow's
   whitelist maps, `.conf` includes) stays out of reach.
+### Fixed
+- **cfm-lsm: no more CRED-002 and "origin=web" FS-005 alerts from root
+  daemons doing privilege separation.**
+  - What: every CRED-002 alert of the last month (~1 640, all
+    `user=root`) was a root daemon that had switched its effective uid to
+    an account for a moment and switched back: cPanel's `whostmgr` and
+    `cagefs_enter_user`, Passenger, DirectAdmin, `unattended-upgrades`.
+    The same daemons were tagged "web origin" for good, so their ordinary
+    root maintenance in `/etc/pam.d`, `/etc/systemd/system` and
+    `/etc/userdomains` came out as FS-005 `origin=web` alerts.
+  - Now: CRED-002 skips a task whose real or saved uid was already root
+    (taking back a dropped euid is not an escalation), and a task is web
+    origin only when its REAL uid is an account. A tenant's process that
+    gains root after an exploit still alerts, and stays web origin. This
+    replaces per-daemon allowlists: no list was added.
 
 ## 2026.12.09
 

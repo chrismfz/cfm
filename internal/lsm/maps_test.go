@@ -137,3 +137,51 @@ func TestCRED002LiveSuidCheckPrecedesSetuidMap(t *testing.T) {
 		t.Fatalf("the live S_ISUID return must precede the cfm_setuid_inodes lookup (live at %d, lookup at %d)", live, lookup)
 	}
 }
+
+// CRED-002 skips a task that already held root (real or saved uid 0),
+// after marking the transition for CRED-003's dedupe (or CRED-003 would
+// report the same regain as a direct install) and before the exe checks.
+func TestCRED002HeldRootReturnOrder(t *testing.T) {
+	body := bpfFuncBody(t, `int BPF_PROG(cfm_cred002,`)
+	mark := strings.Index(body, "cfm_mark_task_fix_setuid_cred(task, new)")
+	held := regexp.MustCompile(`old_ruid\s*==\s*0\s*\|\|\s*old_suid\s*==\s*0`).FindStringIndex(body)
+	exe := strings.Index(body, "BPF_CORE_READ(task, mm)")
+	if mark < 0 || held == nil || exe < 0 || !(mark < held[0] && held[0] < exe) {
+		t.Fatalf("want mark < held-root return < exe checks (mark=%d held=%v exe=%d)", mark, held, exe)
+	}
+}
+
+// Web origin is the REAL uid only: a root daemon's temporary euid/fsuid
+// switch must not tag it (that tagged cPanel's root maintenance as
+// origin=web FS-005 events).
+func TestWebOriginKeysOnRealUidOnly(t *testing.T) {
+	body := bpfFuncBody(t, "static __always_inline bool cfm_cred_has_watched_uid(")
+	if !strings.Contains(body, "BPF_CORE_READ(cred, uid.val)") {
+		t.Fatal("cfm_cred_has_watched_uid must read the real uid")
+	}
+	for _, f := range []string{"euid.val", "fsuid.val", "suid.val"} {
+		if strings.Contains(body, f) {
+			t.Fatalf("cfm_cred_has_watched_uid must not read %s", f)
+		}
+	}
+}
+
+// bpfFuncBody returns the source of the function starting at sig, up to
+// its closing brace at column 0.
+func bpfFuncBody(t *testing.T, sig string) string {
+	t.Helper()
+	src, err := os.ReadFile("bpf/cfmlsm.bpf.c")
+	if err != nil {
+		t.Fatalf("read BPF source: %v", err)
+	}
+	out := string(src)
+	i := strings.Index(out, sig)
+	if i < 0 {
+		t.Fatalf("%q not found in the BPF source", sig)
+	}
+	body := out[i:]
+	if j := strings.Index(body, "\n}\n"); j > 0 {
+		body = body[:j]
+	}
+	return body
+}
