@@ -9,14 +9,14 @@ import (
 	"testing"
 )
 
-// TestRegisterChallengeRecipeParity runs scripts/tests/fixtures/register_challenge.txt
+// TestFormAbuseChallengeRecipeParity runs scripts/tests/fixtures/form_abuse_challenge.txt
 // through the daemon's matcher. The fixture's pattern lines are what the
-// cfm-admin "register_challenge" recipe builds (rules-model.test.js pins
+// cfm-admin "form_abuse_challenge" recipe builds (rules-model.test.js pins
 // that), so this is the check that the page's mirror (pathPatternMatches) and
-// the enforcement path agree on every signup / reset URL the recipe promises
+// the enforcement path agree on every signup / reset / contact URL the recipe promises
 // to challenge, and on every page it promises to leave alone.
-func TestRegisterChallengeRecipeParity(t *testing.T) {
-	f, err := os.Open(filepath.Join("..", "..", "scripts", "tests", "fixtures", "register_challenge.txt"))
+func TestFormAbuseChallengeRecipeParity(t *testing.T) {
+	f, err := os.Open(filepath.Join("..", "..", "scripts", "tests", "fixtures", "form_abuse_challenge.txt"))
 	if err != nil {
 		t.Fatalf("open fixture: %v", err)
 	}
