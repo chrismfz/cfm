@@ -379,6 +379,89 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-09 — 24 h read (8 nodes, 12-08 19:40 → 12-09 ~19:45 EET, read-only)
+
+Three deploys (17:03, 18:32, 19:41; the last two are G1 and #1995). The challenges log has been JSON Lines since the 17:03 deploy, so the read scripts went through a converter that renders each JSON line back to the text line (`ip=` first). The m26 / s26 / e26 / ja4c outputs were transcribed from the SSH tool's replies by a subagent and checked against their own totals.
+
+- **Lost arms:** 249 arms ended `cooled` and 3 `engine_rebuilt`. The three daemon starts at the deploys dropped open arms (the known limit).
+- **The armed ask:**
+  - **People with input asked: 1, rejected: 0.** It was a GR OTEnet visitor on karagilanis.gr behind a trusted proxy (`tls_fp=-`), whose only input was key events. That is C2 by design (key-only counts as no input). `re_solve` was the only member. It was asked twice, clicked once and passed. People had 585 passes.
+  - **GR/CY without input:** 85 pairs asked, 38 clicked (12-08: 37 / 21). Members: `res_away` / `res_x` 40 / 29 pairs (19 / 14 clicked), `hw` 23, `hs_mid` 9, `re_solve` 7, `tz_off` 5.
+  - **Farm:** 16 946 pairs asked (12-08: 24 246), 34 clicks (0.2 %).
+- **Members (farm pairs):**
+
+  | Member | Pairs | Only member |
+  |---|---|---|
+  | `dev_nets_desk` | 15 981 | 889 |
+  | `hw` | 15 467 | 124 |
+  | `tz_off` | 15 222 | 173 |
+  | `hs_add` | 13 471 | 13 |
+  | `hs_mid` | 413 | 24 |
+
+  - GR/CY: `dev_nets_desk` 0; `tz_off` 5, all as the only member.
+  - C2 key-only: farm 87 pairs (12-08: 6 290), 0 clicks; people 1 (the click above). C6 skips: 0. C7 `re_solve`: farm 4, GR/CY without input 7 (1 clicked), people 1.
+- **`would_ask_weak`:** farm 765 lines, 752 of them not already asked or rejected. GR/CY without input 146 lines (9 % of their lines; 12-08: 5.4 %). People 2.
+- **Baselines (people n = 585):**
+  - `fnt_os` / `voices_os` mismatch: 1 / 542 and 3 / 542.
+  - `cv_nets` ≥ 21 desktop: people 0, farm rejects 17 321.
+  - Traps `bound=1`: people 0; farm 131 lines, 116 of them from clients never asked or rejected (12-08: 89 / 50).
+  - `would_hold` on people: 0. `hid:1`: absent.
+- **JA4:**
+  - The farm's part c on `8daaf6152771`: `cb7b` 50 %, `806a` 33 %, `d8a2` 11 % (12-08: `cb7b` 91 %).
+  - People on a farm JA4: 21 of 218 people lines (10 %; 12-08: 15.3 %).
+  - **`ua_stack=safari/not_apple`:** farm 1 339 rejected, 44 passed, 3 asked. People 0. **GR/CY without input: 2 passes** (12-08: 0), the first on that group.
+  - Interceptors on people (part b): `1711a4c0508c` 52 lines, `5b57614c22b0` 16, `2ec1d3ef0f25` 8, `46e7e9700bed` 4, `86a278354501` 2, plus new ones on Chrome / Edge: `55b375c5d22e` 6, `832bd7ce3ea2` 2, `72303a6ce03a`, `1d37bd780c83`, `8b2139ff7677` 1 each. AdGuard part c: 0.
+  - Firefox-UA / Chromium part-c pair: farm 7, people 0.
+  - **`h2fp`:** unchanged: the farm's main value is Chrome's and people carry it too.
+- **P3:** 38 `score_on` arms. 4 reached `score_nc` ≥ 0.72 (gacbp, dabizasfoods, hellascanyon, armafabrics); none is a people's vhost (12-08: anastasiadi). **People under below-bar arms:**
+  - karagilanis.gr (rigel, 10:30–12:52, armed at 0.73, `score_nc` 0.63): 117 people passed and 100 GR/CY without input, with 19 people and 6 GR/CY clicks on the button.
+  - anastasiadi 27.
+  - tophair, gastronom, visit-pilio: 1 each.
+
+  The bar holds: the people's vhosts read below 0.72.
+- **`vh_anom` badged share:**
+
+  | Group | Badged (12-08) |
+  |---|---|
+  | Farm rejects | 14 % (51 %) |
+  | People | 50 % (39 %) |
+  | GR/CY without input | 44 % (45 %) |
+
+  The badge separates worse than on any read so far: people are badged more often than the farm.
+- **Own share (edge logs, 268 arms):**
+
+  | Own share | Arms | Re-armed | Cooled read seen |
+  |---|---|---|---|
+  | ≥ 30 % | 149 | 27 % | 66 % |
+  | 10–30 % | 87 | 30 % | 72 % |
+  | < 10 % | 32 | 13 % | 81 % |
+
+- **Farm-pass gap:** 2 036 farm passes with no member firing and no ask: 82 % of farm passes and 4.9 % of farm lines (12-08: 1.1 %). Of these passes:
+  - 95 % read `hs=0`, 27 % carry the badge, 18 % have a weak member, 19 carry `safari/not_apple`;
+  - JA4 part c `cb7b` 1 111, `806a` 305, `e2d8` 232.
+
+  As on 12-08, no single reading covers them.
+- **Distributed:** 762 population lines and 211 hour summaries; `skipped=late` 11 hours, all at daemon starts.
+- **Health:**
+  - Panics 0. No retired-key notes, and `tier=v1` / `v2_via=pin` 0.
+  - `ask_miss`: 27 `not_written` lines on qualityweb around 16:59 (12-08: 36), just before the 17:03 deploy.
+  - UNIQUA: 712 `would_challenge` lines (12-08: 172). Flags: excluded 9, mobile_only 3, impossible_ua 61.
+- **G1 (first read, ~1 h after its deploy):** 5 live groups (mars, rigel ×2, titan, orion). `would_group=` appeared on rejects only (90 lines). Of about 65 clients with `would_group_pre` on mars / rigel / titan (some on both rigel groups):
+  - 21 were rejected and 3 asked;
+  - 5 hit `bad_token` (a Firefox UA on Chrome's TLS);
+  - 36 never ran the challenge;
+  - **1 GR OTEnet person on rigel solved clean (hs 0, real input)**: the pre-challenge key knows only tls_fp, device, host and path.
+
+  The operator's bar for G2 is "few", not "none" (challenge-arming.md §4.4).
+- **`challenge_ask_missed` (cfm-web, 24 h):** 17 375 rows (12-08: 22 880). The mix moved back to residential and mobile ASNs: Tencent 534, VNPT 413, Deutsche Telekom 278, Claro 274, Comcast 261. One Greek public-sector /24 (`84.205.214.0/24`, Information Society S.A.) left 19 clients unclicked, which may be people behind a shared NAT. Measure only.
+- **Keep / tune:**
+  - **Tune:** the badge (`vh_anom`), which now badges people more often than farm rejects.
+  - **Watch:**
+    - the farm-pass gap, which grew to 4.9 % of farm lines;
+    - `safari/not_apple` on two GR/CY passes without input, before it becomes a would_ask candidate;
+    - the `res_away` / `res_x` asks on GR/CY.
+  - **Retire:** nothing.
+
 ### 2026-12-08 night — G0a: are the rejects a few groups, and who gets through (8 nodes, `cfm.challenges.log` 12-08 00:00 → ~12-09, read-only)
 
 Step G0a of the groups proposal (`docs/challenge-arming.md` §4), three reads.
