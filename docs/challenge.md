@@ -922,6 +922,7 @@ Parse every line by key: fields are appended over time.
 | `[challenge] tls_fp=… first_seen` | The first solve of a fingerprint | id → `tls=` tuple and `ua` |
 | `[challenge] trap=<kind> bound=<0\|1>` | A trap fetched | `ip host tls_fp ua`; one per client, kind and binding a minute |
 | `res_orphan=<why>` | A resource request not bound to its page | per client / host / reason a minute |
+| `[challenge] would_group_pre=<id>[+<id>…]` | A request of a live reject group's fingerprint, device and host, before any challenge (G1b, needs `FP_POLICY`; `CHALLENGE_GROUP_SHADOW`) | `ip host path tls_fp dev`; each group at most once per client per 10 min (the line lists the groups not yet listed), 600 a minute per node, then one `would_group_pre_suppressed=<n> per_min= min=<the minute counted>` line |
 | `[abuse-shadow] signal=humanity … verdict=would_v2` | An unarmed failing solve (only with `CHALLENGE_V2_ALL = 0`) | `host ip hs tells fp verdict=would_v2`, then `cc asn provider ptr ua_family ua_bot v2_rescued src scope` |
 | `[challenge] ask_miss … not_written= failed= pending_dropped=` | The `challenge_ask_missed` writer went over its hourly budget (3 000), a history append failed, or the pending list was full | `written not_written failed pending_dropped hour_budget` |
 | `[abuse-shadow] signal=ref_join` | A join | `host ref ip asn fp input result away_ip away_asn kind lag_ms` |
@@ -937,7 +938,7 @@ The humanity suffix, in order:
    - `ua_ch tz tz_cc lang lang_hdr scr cvh cv_nets fnt fnt_os`;
    - `px px_end voices voices_os`;
    - `hs_add hs_add_by would_confirm would_ask would_ask_in ask_ctx would_ask_weak`;
-   - `res res_pg re_solve re_solve_same ask_skip`.
+   - `res res_pg re_solve re_solve_same ask_skip would_group`.
 
 ### 15.2 Keys
 
@@ -962,6 +963,7 @@ The humanity suffix, in order:
 | `px`, `px_end`, `voices`, `voices_os` | Pixel and voices | corpus |
 | `res`, `res_pg` | Resource fetches by browser key / by page signature | corpus |
 | `re_solve`, `re_solve_same` | Recent clearances of this client on the vhost | solved, confirm |
+| `would_group` | The live reject group (§4.4 of challenge-arming.md, G1a) this solve's key belongs to; shadow, nothing decides from it | solved, reject, confirm |
 | `tls_fp`, `ua_family`, `ua` | Fingerprint id (`-` behind a trusted proxy), UA family, raw UA | all |
 | `ua_impossible` | A self-contradicting UA (`uaplausible`) | solved |
 | `ms`, `solve_ms`, `diff` | Verify ms, client solve ms (`-` unknown), PoW difficulty | solved |

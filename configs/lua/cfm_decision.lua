@@ -408,6 +408,20 @@ local function via_trusted_proxy()
   return ""
 end
 
+-- tlsfp_arg passes the client's TLS fingerprint tuple to the decision as
+-- fp= (the G1 shadow's pre-challenge group match, challenge_groups_shadow.go;
+-- log only). Only the tuple cfm.lua's Step 0c already computed from the
+-- handshake (ngx.ctx.cfm_tlsfp_raw: unspoofable, charset/length-bounded);
+-- nothing is computed here, and plain HTTP, a trusted-proxy relay or a
+-- skipped Step 0c send none (the panel never stashes the tuple). Guarded:
+-- a missing ngx.ctx (unit tests) sends none.
+local function tlsfp_arg()
+  local ctx = ngx and ngx.ctx
+  local raw = ctx and ctx.cfm_tlsfp_raw
+  if type(raw) ~= "string" or raw == "" then return "" end
+  return "&fp=" .. esc(raw)
+end
+
 function Client:get(ip, host, uri, qs, method, scheme, ua, country, scope, plain)
   local cfg = self.cfg
   local SH = self.sh
@@ -467,7 +481,8 @@ function Client:get(ip, host, uri, qs, method, scheme, ua, country, scope, plain
                "&country=" .. esc(country or "") ..
                "&scope="   .. esc(scope or "web") ..
                (plain == true and "&plain=1" or "") ..
-               via_trusted_proxy()
+               via_trusted_proxy() ..
+               tlsfp_arg()
 
   local body, err = self:rpc("decision", "GET", path, nil, {
     ip = ip, host = host, uri = uri, method = method,

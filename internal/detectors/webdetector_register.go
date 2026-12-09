@@ -1068,6 +1068,9 @@ func init() {
 		// The challenges log as JSON Lines (cfm.challenges.json.log, default
 		// on) and as text (cfm.challenges.log, default OFF since 2026-12-09:
 		// JSON everywhere, as cfm.waf.log; never off while the JSON log is off).
+		// G1 shadow (challenge_groups_shadow.go): would_group= / would_group_pre=
+		// lines, log only (default on).
+		webdet.ConfigureChallengeGroupShadow(kvBool(kv, "CHALLENGE_GROUP_SHADOW", true))
 		logging.ConfigureChallengeLogs(kvBool(kv, "CHALLENGE_TEXT_LOG", false), kvBool(kv, "CHALLENGE_JSON_LOG", true))
 		// Two would_ask members from the readings re-read on 2026-12-04
 		// (default on, each its own kill switch): tz_off, dev_nets_desk.

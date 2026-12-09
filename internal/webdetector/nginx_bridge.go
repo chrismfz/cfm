@@ -2236,9 +2236,12 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ip := strings.TrimSpace(r.URL.Query().Get("ip"))
-	host := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("host")))
-	uri := strings.TrimSpace(r.URL.Query().Get("uri"))
+	// The query is parsed once (the decision RPC carries the client's TLS tuple
+	// as fp= since the G1 shadow; not re-parsed per field).
+	q := r.URL.Query()
+	ip := strings.TrimSpace(q.Get("ip"))
+	host := strings.ToLower(strings.TrimSpace(q.Get("host")))
+	uri := strings.TrimSpace(q.Get("uri"))
 	// Query string transport. The edge (cfm.lua) sends the DECODED path in "uri"
 	// and the raw query in a separate "qs" param — passing them structured
 	// avoids the ambiguity of concatenating and re-splitting on '?' (a decoded
@@ -2247,7 +2250,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	// legacy contract (older edge / other callers embed "?qs" in "uri"): fall
 	// back to splitting on the first '?'.
 	var qs string
-	if qsVals, ok := r.URL.Query()["qs"]; ok {
+	if qsVals, ok := q["qs"]; ok {
 		if len(qsVals) > 0 {
 			qs = qsVals[0]
 		}
@@ -2255,9 +2258,9 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		qs = uri[idx+1:]
 		uri = uri[:idx]
 	}
-	method := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("method")))
-	ua := strings.TrimSpace(r.URL.Query().Get("ua"))
-	country := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("country")))
+	method := strings.ToUpper(strings.TrimSpace(q.Get("method")))
+	ua := strings.TrimSpace(q.Get("ua"))
+	country := strings.ToUpper(strings.TrimSpace(q.Get("country")))
 
 	// Memoized enrich lookup, shared by the country fallback here and the
 	// Challenge Access-Control asn_in check further down, so a challenged fresh
@@ -2324,6 +2327,11 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	}
 	// ──────────────────────────────────────────────────────────────────────────
 
+	// G1 shadow (challenge_groups_shadow.go): would a live challenge group
+	// have caught this client before its challenge? Log only, rate-limited,
+	// from a read-only snapshot; fp is the edge's cfm_tlsfp tuple.
+	noteGroupPreMatch(ip, host, uri, qs, ua, q.Get("fp"), now)
+
 	ipAction := "allow"
 	vhAction := "allow"
 
@@ -2358,7 +2366,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	// set cancels it. In log mode (the default) it only logs, and the allow
 	// below is not cached (rule_action=observe), so every request is counted.
 	// Web scope only: the panel probe is observe-only for challenge tiers.
-	if sc := r.URL.Query().Get("scope"); sc == "" || sc == "web" {
+	if sc := q.Get("scope"); sc == "" || sc == "web" {
 		chalEnforce, chalListed := proxyipfilter.DecideChallenge(ip, host)
 		if chalEnforce && ipAction == "allow" {
 			ipAction = "challenge"
@@ -2381,7 +2389,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		vhReason = h.Reason
 	}
 
-	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
+	scope := strings.TrimSpace(q.Get("scope"))
 	if scope == "" {
 		scope = "web"
 	}
@@ -2435,7 +2443,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	// CHALLENGE_CRAWLER_FILES, and within the per-vhost budget of distinct
 	// names (crawlerFileBudget). The WAF and the per-IP rules still see it.
 	if (vhAction == "challenge" || (geoFloored && ipAction == "challenge")) && scope == "web" &&
-		!locked && b.CrawlerFileLift != nil && r.URL.Query().Get("plain") == "1" &&
+		!locked && b.CrawlerFileLift != nil && q.Get("plain") == "1" &&
 		isCrawlerFileRequest(method, uri, qs) {
 		ipClean := ipAction == "allow" || (geoFloored && ipAction == "challenge")
 		vhOK := vhAction != "challenge" || automaticVhostArmReason(vhReason)

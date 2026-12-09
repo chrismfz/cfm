@@ -813,6 +813,11 @@ type ChallengeSolve struct {
 	// VhAnom: VhAnomSuffix(host) at verify (" vh_anom=…" or ""), written
 	// on the solved, reject and confirm lines. Log only.
 	VhAnom string
+	// WouldGroup is the live challenge group (challenge_groups.go) whose key
+	// this solve shares, "" when none (G1 shadow, challenge_groups_shadow.go):
+	// rendered as would_group= on the solved, reject and confirm lines. Log
+	// only: nothing decides from it.
+	WouldGroup string
 }
 
 // TLSFingerprintOrDash renders TLSFP for a log line. Empty means "not
@@ -1410,6 +1415,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					solve.ConfirmFallback = true
 					tok := r.Header.Get(confirmHeader)
 					if !confirmOK {
+						solve.WouldGroup = wouldGroupOf(solve)
 						logging.LogfCHALLENGES("%s", solve.ConfirmLine())
 						tok = issueConfirmToken(ipStr, host, scope, powTok, verifyAt)
 						// The arm ledger books the fallback's ask like the
@@ -1435,6 +1441,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					}
 					// Corpus readings at the outcome (challenge_v2_corpus.go).
 					solve.observeCorpus(hsSig, false, verifyAt)
+					solve.WouldGroup = wouldGroupOf(solve)
 					logging.LogfCHALLENGES("%s", solve.RejectLine())
 					noteChallengeGroupReject(solve, hsSig, verifyAt) // G0 groups, display only
 					if solve.Scope == "web" {
@@ -1516,6 +1523,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				http.Error(w, "confirm", http.StatusForbidden)
 				return
 			case confirmRequired(solve, hsSig) && !confirmGoodBot(r.Context(), solve):
+				solve.WouldGroup = wouldGroupOf(solve)
 				logging.LogfCHALLENGES("%s", solve.ConfirmLine())
 				recordConfirmAsked(solve)
 				setNoStore(w.Header())
@@ -1563,6 +1571,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				solve.ConfirmByAsk = true
 				solve.AskClk = askClk
 				askClicks.noteAskWith(host, ipStr, solve.AskCtx, solve.WouldAsk, time.Now())
+				solve.WouldGroup = wouldGroupOf(solve)
 				logging.LogfCHALLENGES("%s", solve.ConfirmLine())
 				recordConfirmAsked(solve)
 				// The evidence readers (the solver-farm detector, the
@@ -1587,6 +1596,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				vhostArms.noteVerify(host, ipStr, armVerifyClick)
 			}
 		}
+		solve.WouldGroup = wouldGroupOf(solve) // G1 shadow, before the line is written
 		publishChallengeSolveEvent(solve)
 		noteChallengeGroupSolve(solve, hsSig, verifyAt) // G0 groups, display only
 

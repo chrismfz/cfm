@@ -21,6 +21,30 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **Shadow reading: would a reject group have caught this client (G1, log
+  only).** A solve, reject or confirm line whose key is a live reject group
+  now carries `would_group=<id>`. Before the challenge, a request that
+  matches a live group's pre-challenge signature (TLS fingerprint,
+  mobile/desktop, one of its hosts and paths) writes a
+  `would_group_pre=<id>` line (each group at most once per client per 10
+  minutes), so a read
+  can tell how many of the clients a group would catch turn out to be people.
+  The edge now passes the client's TLS fingerprint (already computed for the
+  fingerprint policy, so only with `FP_POLICY` on) to the daemon's decision
+  for this. Nothing decides from either line.
+  `[webdetector] CHALLENGE_GROUP_SHADOW = 0` turns both off.
+
+### Changed
+- **Reject groups read a path decoded.** A group's path families (cfm-admin
+  Reject groups, `challenge_groups`) are now the percent-decoded path with
+  `//` merged and the challenge's own `cfm_rt` / `cfm_nc` left out, so a
+  Greek slug reads as itself and one page is one family. Groups saved before
+  the upgrade keep their old families until they expire (24 h).
+- **The challenges JSON log leaves out an empty value.** The enforcement
+  lines wrote `fails=` and `escalated=` with nothing after them, which the
+  JSON log carried as `"fails":""`; such a field is now absent (not
+  reported), as everywhere else. A list field keeps `[]` (`tells=`: none
+  fired).
 - **`cfm lsm selftest`: prove that every cfm-lsm policy still fires,
   on a production node.**
   - What: makes each attached policy fire once with a trigger that changes

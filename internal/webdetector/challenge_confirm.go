@@ -396,6 +396,8 @@ func (s ChallengeSolve) ConfirmLine() string {
 	// place its readings are written.
 	if s.ConfirmByAsk {
 		why = " confirm=would_ask" + s.AskClk + s.CorpusSuffix()
+	} else if s.WouldGroup != "" {
+		why += " would_group=" + s.WouldGroup // G1 shadow (CorpusSuffix carries it on an ask)
 	}
 	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=v2_confirm hs=%s tells=%s%s%s tls_fp=%s ua=%q%s%s%s%s%s%s%s%s",
 		s.IP, logToken(s.Host), LogURI(s.URI), hs, tells, s.SignalSuffix(), grain, s.TLSFingerprintOrDash(), s.UA,

@@ -57,6 +57,17 @@ func TestChallengeLineJSON_Shapes(t *testing.T) {
 			map[string]any{"tag": "challenge_origin_5xx", "host": "a", "event": nil, "words": []any{"origin"},
 				"msg": "failing: 3 5xx of 9 clients"}},
 		{`plain text, no tag`, map[string]any{"msg": "plain text, no tag"}},
+		// an empty bare value is not reported: no key
+		{`[challenge] ip=1.1.1.1 rule=R ttl=10m enforced=challenge fails= escalated=`,
+			map[string]any{"tag": "challenge", "ip": "1.1.1.1", "rule": "R", "ttl": "10m", "enforced": "challenge"}},
+		// a value after an empty one is a repeat, never the value
+		{`[challenge] ip=1.1.1.1 fails= fails=9`,
+			map[string]any{"tag": "challenge", "ip": "1.1.1.1", "dup": []any{"fails"}}},
+		// group ids stay strings; the pre list splits on +
+		{`[challenge] would_group_pre=0123456789+abcdef0123 ip=1.1.1.1 dev=d`,
+			map[string]any{"tag": "challenge", "would_group_pre": []any{"0123456789", "abcdef0123"}, "ip": "1.1.1.1", "dev": "d"}},
+		{`[challenge] ip=1.1.1.1 result=solved would_group=1234567890`,
+			map[string]any{"tag": "challenge", "event": "solved", "ip": "1.1.1.1", "result": "solved", "would_group": "1234567890"}},
 		{`[challenge] ip=1 ua="unterminated`, map[string]any{"tag": "challenge", "ip": "1", "msg": `ua="unterminated`}},
 		{`[challenge] ip=1 uri="/x result=solved ua="M"`, map[string]any{"tag": "challenge", "ip": "1", "msg": `uri="/x result=solved ua="M"`}},
 		// a Host header nginx accepts: one bare value, never a forged key
@@ -255,5 +266,25 @@ func TestLogCHALLENGESTail_TextKeepsTheTail(t *testing.T) {
 	ts, err := time.Parse(time.RFC3339, row.TS)
 	if err != nil || len(tb) < 19 || ts.Local().Format("2006-01-02 15:04:05") != string(tb[:19]) {
 		t.Fatalf("not the same second: text %q json %q", tb, row.TS)
+	}
+}
+
+// An empty bare value is not reported (no key), except a list, which is []
+// (none fired); a later value after an empty one is a dup, as first-wins says.
+func TestChallengeLineJSON_EmptyValues(t *testing.T) {
+	m := convLine(t, `[challenge] ip=1.1.1.1 result=v2_reject fails= tells= fails=3`)
+	if _, ok := m["fails"]; ok {
+		t.Errorf("empty fails= reported: %v", m["fails"])
+	}
+	if l, ok := m["tells"].([]any); !ok || len(l) != 0 {
+		t.Errorf("empty tells= want [], got %#v", m["tells"])
+	}
+	if !reflect.DeepEqual(m["dup"], []any{"fails"}) {
+		t.Errorf("later fails=3 after an empty one should be a dup: %#v", m["dup"])
+	}
+	// the converter's own names are never the line's, empty or not
+	m = convLine(t, `[challenge] ip=1.1.1.1 result=solved msg= event= dup=`)
+	if m["event"] != "solved" || !reflect.DeepEqual(m["dup"], []any{"msg", "event", "dup"}) {
+		t.Errorf("empty reserved keys: %#v", m)
 	}
 }

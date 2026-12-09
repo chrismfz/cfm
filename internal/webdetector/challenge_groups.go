@@ -40,6 +40,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -280,14 +281,33 @@ func groupNet(ip string) string {
 	return (&net.IPNet{IP: a.Mask(net.CIDRMask(48, 128)), Mask: net.CIDRMask(48, 128)}).String()
 }
 
-// pathFamily is a URI's shape: its first path segment (with "/.." when more
-// follow) and its sorted query keys (`/3338-zeno?q`, `/index.php/..`,
-// `/product-category?filter_color,filter_size`).
+// pathFamily is a raw URI's shape (the verify side's s.URI, the
+// request_uri carried in next=): the path is percent-decoded and its repeated
+// slashes merged first, as nginx's $uri is, so the family matches the
+// decision side's (familyOf over the decoded path) — `/%CE%B5…` and `/ε…`
+// are one family.
 func pathFamily(uri string) string {
 	if uri == "" || uri == "-" {
 		return "-"
 	}
 	path, query, _ := strings.Cut(uri, "?")
+	if p, err := url.PathUnescape(path); err == nil {
+		path = p
+	}
+	for strings.Contains(path, "//") {
+		path = strings.ReplaceAll(path, "//", "/")
+	}
+	return familyOf(path, query)
+}
+
+// familyOf is a decoded path and a raw query as a family: the first path
+// segment (with "/.." when more follow) and the sorted query keys
+// (`/3338-zeno?q`, `/index.php/..`, `/product-category?filter_color,filter_size`);
+// the challenge's own keys (cfm_rt, cfm_nc) are left out.
+func familyOf(path, query string) string {
+	if path == "" {
+		return "-"
+	}
 	segs := strings.Split(strings.Trim(path, "/"), "/")
 	fam := "/" + segs[0]
 	if len(segs) > 1 {
@@ -298,7 +318,7 @@ func pathFamily(uri string) string {
 		seen := map[string]bool{}
 		for _, kv := range strings.Split(query, "&") {
 			k, _, _ := strings.Cut(kv, "=")
-			if k != "" && !seen[k] {
+			if k != "" && !seen[k] && k != "cfm_rt" && k != "cfm_nc" {
 				seen[k] = true
 				keys = append(keys, k)
 			}
@@ -307,12 +327,11 @@ func pathFamily(uri string) string {
 		if len(keys) > 8 {
 			keys = append(keys[:8], "…")
 		}
-		fam += "?" + strings.Join(keys, ",")
+		if len(keys) > 0 {
+			fam += "?" + strings.Join(keys, ",")
+		}
 	}
-	if len(fam) > 120 {
-		fam = cutUTF8(fam, 120)
-	}
-	return fam
+	return cutUTF8(fam, 120)
 }
 
 // groupObsOf reads one verify outcome. sig may be nil (no payload).
@@ -622,7 +641,7 @@ func (e *groupEntry) view(withMembers bool) ChallengeGroup {
 	}
 	// a solve's path is off the group's family only when none of the group's
 	// rejects used it; with the path set capped that is unknown (not off)
-	paths, pathsCapped := e.Sets["path"], e.SetsDropped["path"] > 0
+	paths := e.Sets["path"]
 	people, farm, undet := solverSideBuilder{}, solverSideBuilder{}, solverSideBuilder{}
 	for _, sv := range e.Solvers {
 		switch {
@@ -632,7 +651,7 @@ func (e *groupEntry) view(withMembers bool) ChallengeGroup {
 			undet.add(sv) // no path recorded: it cannot tell
 		case paths[sv.PathFam] > 0: // one of the group's paths: the farm
 			farm.add(sv)
-		case pathsCapped || len(paths) > groupPathsDiverse:
+		case e.rotatesPaths():
 			// the path set is full, or the group rotates paths: a new path
 			// says nothing (an unknown never reads as people)
 			undet.add(sv)
@@ -641,7 +660,7 @@ func (e *groupEntry) view(withMembers bool) ChallengeGroup {
 		}
 	}
 	g.PeopleLike, g.FarmThrough, g.Undetermined = people.side(), farm.side(), undet.side()
-	g.PathSetCapped = pathsCapped
+	g.PathSetCapped = e.SetsDropped["path"] > 0
 	g.SolversCapped = e.SolversDropped > 0
 	if withMembers {
 		for c := range e.Members {
@@ -677,6 +696,16 @@ func (b *solverSideBuilder) side() GroupSolverSide {
 		s.ByGrain, s.Rescued = map[string]int{}, map[string]int{}
 	}
 	return s
+}
+
+// sortGroupsByRejects orders entries most rejects first, then by id.
+func sortGroupsByRejects(groups []*groupEntry) {
+	sort.Slice(groups, func(i, j int) bool {
+		if groups[i].Rejects != groups[j].Rejects {
+			return groups[i].Rejects > groups[j].Rejects
+		}
+		return groups[i].ID < groups[j].ID
+	})
 }
 
 // List returns the live groups (candidates left out), most rejects first, at
@@ -940,4 +969,11 @@ func sanitizeGroupEntry(e *groupEntry) {
 		sets[name] = cs
 	}
 	e.Sets = sets
+}
+
+// rotatesPaths: the group's path set says nothing about a new path, because
+// it is full (capped) or holds more families than a path-stable group would
+// (the G0 solver split and the G1 pre match read the same answer).
+func (e *groupEntry) rotatesPaths() bool {
+	return e.SetsDropped["path"] > 0 || len(e.Sets["path"]) > groupPathsDiverse
 }

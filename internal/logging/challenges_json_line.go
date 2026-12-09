@@ -16,7 +16,8 @@ import (
 //   - "tag" / "sub": the leading [tag] and [sub] ([challenge][vhost] → tag
 //     challenge, sub vhost; a third bracket joins sub with "/"); a line
 //     without one is {"ts", "msg"};
-//   - key=value pairs become keys; a Go-quoted value is unquoted; a key
+//   - key=value pairs become keys (an empty bare value, `fails=`, is not
+//     reported, so no key); a Go-quoted value is unquoted; a key
 //     repeated on the line keeps its FIRST value and is named in "dup" (the
 //     writers write each key once, and a client-controlled value is quoted or
 //     percent-encoded, so a repeat can only be a forgery);
@@ -58,8 +59,9 @@ func ChallengeLineJSON(msg string, now time.Time) []byte {
 	body := strings.TrimLeft(rest, " ")
 	var words, dups []string
 	sawKey := false
+	empty := map[string]bool{} // keys seen with an empty value
 	set := func(k string, v any) {
-		if _, seen := obj[k]; seen || challengeJSONReserved[k] {
+		if _, seen := obj[k]; seen || empty[k] || challengeJSONReserved[k] {
 			dups = append(dups, k)
 			return
 		}
@@ -122,7 +124,15 @@ func ChallengeLineJSON(msg string, now time.Time) []byte {
 			val = after[:sp]
 		}
 		sawKey = true
-		set(key, challengeJSONValue(key, val))
+		if _, isList := challengeJSONLists[key]; val != "" || isList {
+			set(key, challengeJSONValue(key, val)) // a list's empty value is []
+		} else if _, present := obj[key]; present || empty[key] || challengeJSONReserved[key] {
+			// a repeat after an empty value is still a repeat, and the
+			// converter's own keys are never the line's, empty or not
+			dups = append(dups, key)
+		} else {
+			empty[key] = true // `fails= escalated=`: not reported, so not a key
+		}
 		rest = after[len(val):]
 	}
 	if _, prose := obj["msg"]; prose && !sawKey {
@@ -162,11 +172,13 @@ var challengeJSONIDKeys = map[string]bool{
 	// codes and bucket labels: res=111 (every resource fetched) is a code,
 	// dev_nets / cv_nets read "64+" at the cap
 	"res": true, "res_pg": true, "dev_nets": true, "cv_nets": true,
+	"would_group": true, // a group id (hex)
 }
 
 // challengeJSONLists maps a list-valued key to its separator.
 var challengeJSONLists = map[string]string{
 	"tells": ",", "src": ",", "would_ask": "+", "hs_add_by": "+", "would_ask_weak": "+",
+	"would_group_pre": "+",
 }
 
 func challengeJSONValue(key, val string) any {
