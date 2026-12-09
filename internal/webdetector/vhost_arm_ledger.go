@@ -299,7 +299,8 @@ func (l *armLedger) armForLocked(host string) *armRecord {
 }
 
 // noteChallenged books a request the edge answered with the challenge
-// (upstream cfm_challenge) to the host's open arm. The common case, no open
+// (an upstream cfm_challenge*: cfm_challenge_resume is a challenged POST
+// stored for replay) to the host's open arm. The common case, no open
 // arm, is one map read under the lock.
 func (l *armLedger) noteChallenged(host, ip, ua string) {
 	if host == "" || ip == "" {

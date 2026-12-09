@@ -809,6 +809,17 @@ local function store_post_resume(ip, host, uri, method)
   return token, nil
 end
 
+-- A challenged POST stored for replay is answered here with a 303 to the
+-- challenge: it never reached the origin, so its log line must not say so.
+-- Left at the server's default $cfm_upstream ("cfm_apache") it read as an
+-- origin answer (form-abuse.md §1.1). "cfm_challenge_resume" keeps the
+-- HasPrefix("cfm_challenge") readers (the arm ledger, Signal P) and fails the
+-- HasPrefix("cfm_apache") ones (origin time, the auth corpus); the traffic
+-- mix and the $log_cfm map name it.
+local function set_resume_upstream()
+  ngx.var.cfm_upstream = "cfm_challenge_resume"; ngx.var.cfm_pass = ""
+end
+
 local function try_apply_post_resume(ip, host)
   if not CFG.post_resume_enable or not SH then return false end
   if lower(ngx.req.get_method() or "") ~= "get" then return false end
@@ -2247,6 +2258,7 @@ if waf_runs then
           push_and_log_waf_hit()
           ngx.header["X-CFM-Action"] = "challenge_resume"
           ngx.header["Cache-Control"] = "no-store"
+          set_resume_upstream()
           -- /__cfm_challenge, never "/?next=": a sibling tab may clear this
           -- browser before the redirect is followed, and "/" would then pass
           -- to the site's homepage and drop the stashed POST. The challenge
@@ -2439,6 +2451,7 @@ if ip_action == "challenge" or vh_action == "challenge" or rule_action == "chall
   local rtok, rerr = store_post_resume(ip, host, ngx.var.request_uri or uri, method)
   if rtok then
     ngx.header["X-CFM-Action"] = "challenge_resume"; ngx.header["Cache-Control"] = "no-store"
+    set_resume_upstream()
     -- /__cfm_challenge, not "/?next=" (see the Step 2 challenge_resume redirect).
     return ngx.redirect("/__cfm_challenge?next=" .. esc(with_query_arg((ngx.var.request_uri or uri), "cfm_rt", rtok)), ngx.HTTP_SEE_OTHER)
   end
