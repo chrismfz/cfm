@@ -587,18 +587,28 @@ semantics); a READ by a listed comm is hidden, an ATTACH never is. Notify
 mail for OBS-004 is keyed on caller identity, so one sweep is one mail
 (see [Event enrichment](#event-enrichment--making-an-alert-actionable)).
 
-**Log-only: an LSAPI worker reading its own parent** (`disposition.go`).
-LiteSpeed's `lsphp` children read `/proc/<ppid>/…` of the `lsphp` that
-spawned them on every request, so every busy PHP site raised OBS-004
-(~4 200 a week from one titan account). Such an event, and only such an
-event, is logged without a notification: read mode, no attach bit,
-same uid, the target is the caller's parent (the kernel-captured
-`real_parent`), and both comms are `lsphp`. It still goes to
-`lsm.log` (`disposition=log_only`), kmsg and the alert log (as `muted`),
-and counts against its own rate bucket, so it can never use up OBS-004's
-cap. It is deliberately NOT dropped: the script in the cmdline of exactly
+**Mail only for an attach or a cross-uid read** (`disposition.go`, since
+2026-12). Reading `/proc/<pid>/…` goes through `ptrace_may_access`, so
+every process lister and supervisor fires OBS-004 once per target: `ps`,
+`top`, `w`, `ss`, `killall`, LiteSpeed's `lsphp` checking its parent,
+CloudLinux's `cloudlinux-top` and `redis_reloader`, an IDE's keeper
+(Google Antigravity's `agy-keeper`, ~11 000 a day from one account). The
+fleet's 2026-11/12 month had ~180 000 OBS-004 events and every one was a
+same-uid read: no attach, no cross-uid read. A per-tool comm list could
+not keep up, so the rule changed: a **read of a process of the caller's
+own uid** (read bit, no attach bit, `sameuid=1`) is logged, never mailed.
+It still goes to `lsm.log` (`disposition=log_only`), kmsg and the alert
+log (as `muted`). An attach, a read of another uid's process, or an event
+with neither mode bit still notifies.
+
+Log-only events count against their own rate bucket per caller uid
+(`logOnlyRateKey`): they can never use up OBS-004's notified cap, and
+one account's flood can never use up the log budget of another account.
+They are deliberately NOT dropped: the script in the cmdline of exactly
 such an event (`lsphp:/home/…/sag.php`) is how a web shell on rigel was
-found in 2026-11.
+found in 2026-11. The compiled-in comm list (`DefaultPolicyAllowComm`)
+stays as a log-volume filter for the plain listers, and is frozen: a new
+tool needs no entry.
 
 **Monitor-only because** Yama is the block layer, and denying here
 would break operators debugging a tenant's worker with `gdb`.

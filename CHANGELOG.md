@@ -21,6 +21,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Fixed
+- **cfm-lsm CFML-OBS-004 (ptrace) mails only for an attach or a read of
+  another user's process.**
+  - What: every one of the ~180 000 OBS-004 events of the last month was
+    a user reading its own processes: `ps`, `top`, `w`, `ss`, `killall`,
+    LiteSpeed's `lsphp`, CloudLinux's `cloudlinux-top` and
+    `redis_reloader`, an IDE (Google Antigravity's keeper, ~11 000 a day
+    from one titan account). Each new tool meant a new allowlist entry.
+  - Now: a read of a process of the caller's own uid is logged to
+    `lsm.log` (`disposition=log_only`) and recorded as muted in the alert
+    log, never mailed, whatever the tool. An attach, a read of another
+    user's or root's process, or an event with no mode bit still mails.
+    Log-only events have their own rate budget per user, so one user's
+    flood cannot hide another user's event from the log.
 - **cfm-lsm: no more CRED-002 and "origin=web" FS-005 alerts from root
   daemons doing privilege separation.**
   - What: every CRED-002 alert of the last month (~1 640, all

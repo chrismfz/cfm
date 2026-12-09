@@ -1,29 +1,32 @@
 package lsm
 
+import "fmt"
+
 // Detection disposition: an event is either logged and notified (the
 // default) or logged only. A log-only event still goes to lsm.log, kmsg
 // and the alert log (as "muted", never mailed), and still feeds the
 // operator's reads (lsm_detections, cfm_log_tail): it is never dropped.
 //
-// The one log-only shape today is an LSAPI PHP worker reading its own
-// parent. LiteSpeed's lsphp children read /proc/<ppid>/… of the lsphp that
-// spawned them on every request, which routes through ptrace_may_access, so
-// every busy PHP site raised CFML-OBS-004 (titan stoixima ~4 200 a week). It
-// is not the threat OBS-004 exists for (a worker ATTACHING to a SIBLING), and
-// it must not be dropped either: the cmdline on exactly such an event
+// The log-only shape is a CFML-OBS-004 READ of a process of the caller's
+// own uid. Reading /proc/<pid>/{stat,status,cmdline,…} goes through
+// ptrace_may_access, so every process lister and supervisor fires it once
+// per target: ps, pgrep, top, killall, w, ss, LiteSpeed's lsphp checking
+// its parent, CloudLinux's cloudlinux-top and redis_reloader, an IDE's
+// keeper (Google Antigravity's agy-keeper: ~11 000 a day from one titan
+// account). The fleet's 2026-11/12 month had ~180 000 OBS-004 events and
+// every one was this shape: not one attach, not one cross-uid read. A
+// per-tool comm allowlist could not keep up (a new one every week), so the
+// rule changed instead: such a read is logged, never mailed.
+//
+// It is never dropped: the cmdline on exactly such an event
 // (lsphp:/home/…/sag.php) is how a web shell on rigel was found in 2026-11.
 //
 // Each condition below is required; a miss keeps the event notified:
-//   - CFML-OBS-004, read mode only: an attach always notifies;
-//   - same uid: a cross-tenant read always notifies;
-//   - the target is the caller's parent (the BPF-captured real_parent tgid):
-//     a sibling or any other process always notifies;
-//   - both caller and target comm are "lsphp". comm is spoofable, but
-//     spoofing it only hides a READ of the caller's own parent.
-
-// lsphpParentReadComm is the comm LiteSpeed's PHP SAPI runs under (the
-// cagefs variant's exe, lsphp.cagefs, runs as "lsphp" too).
-const lsphpParentReadComm = "lsphp"
+//   - CFML-OBS-004 with the read bit and no attach bit: an attach (the
+//     sibling-injection shape OBS-004 exists for, and /proc/<pid>/mem)
+//     always notifies, and so does an event carrying neither bit;
+//   - same uid: a read of another tenant's or root's process always
+//     notifies.
 
 // logOnlyDisposition reports whether ev is logged without a notification.
 func logOnlyDisposition(ev Event) bool {
@@ -33,22 +36,17 @@ func logOnlyDisposition(ev Event) bool {
 	if ev.Flags&EventFlagPtraceAttach != 0 || ev.Flags&EventFlagPtraceRead == 0 {
 		return false
 	}
-	if !ev.PtraceSameUid() {
-		return false
-	}
-	target, _, ok := ev.PtraceTarget()
-	if !ok || ev.PPid == 0 || target != ev.PPid {
-		return false
-	}
-	return ev.Comm == lsphpParentReadComm && ev.Filename == lsphpParentReadComm
+	return ev.PtraceSameUid()
 }
 
-// logOnlyRateKey is the rate-cap bucket a log-only event counts against.
-// Kept apart from its policy's own bucket so thousands of quiet events a
-// minute (a busy LSAPI site) can never use up the cap and suppress a
-// notified event of the same policy.
-func logOnlyRateKey(id PolicyID) PolicyID {
-	return PolicyID(string(id) + "/log-only")
+// logOnlyRateKey is the rate-cap bucket a log-only event counts against:
+// its own per policy AND per caller uid. Apart from the policy's notified
+// bucket, so quiet events can never use up the cap and suppress a notified
+// event; per uid, so one account's flood (an IDE keeper's thousands a day)
+// can never use up the log budget and hide another account's single event
+// (the one read that names a web shell). Accounts are a bounded set.
+func logOnlyRateKey(id PolicyID, uid uint32) PolicyID {
+	return PolicyID(fmt.Sprintf("%s/log-only/uid=%d", id, uid))
 }
 
 // detectDisposition is everything emitNotify does differently for one
@@ -67,7 +65,7 @@ func dispositionFor(ev Event) detectDisposition {
 		return detectDisposition{rateKey: ev.PolicyID}
 	}
 	return detectDisposition{
-		rateKey:    logOnlyRateKey(ev.PolicyID),
+		rateKey:    logOnlyRateKey(ev.PolicyID, ev.UID),
 		mute:       true,
 		logSuffix:  " disposition=log_only",
 		extraValue: "log_only",
