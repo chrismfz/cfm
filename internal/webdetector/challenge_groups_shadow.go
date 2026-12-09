@@ -9,8 +9,11 @@ package webdetector
 //     key is a live group carries would_group=<id> (CorpusSuffix);
 //   - before the challenge (G1b): at the bridge's decision, a request whose
 //     pre-challenge signature matches a live group writes one
-//     `[challenge] would_group_pre=<id> ip= host= path= tls_fp= dev=` line
-//     per client and group per groupPreLogEvery. What is knowable then is
+//     `[challenge] would_group_pre=<id>[+<id>…] ip= host= path= tls_fp= dev=`
+//     line per client and pre-key (tls_fp, device, host) per
+//     groupPreLogEvery, listing every group it matches, at most
+//     groupPreLogPerMin lines a minute node-wide (the rest counted on a
+//     would_group_pre_suppressed= line). What is knowable then is
 //     only part of the key: the handshake's tls_fp (the edge sends it as
 //     fp=, the raw cfm_tlsfp tuple), mobile/desktop from the UA, the host
 //     (one of the group's hosts) and the path family (one of the group's
@@ -21,10 +24,13 @@ package webdetector
 //
 // The pre-challenge match reads a read-only snapshot of the groups' pre
 // signatures, rebuilt at most every groupPreRefresh, never the store's lock
-// per request. [webdetector] CHALLENGE_GROUP_SHADOW (default 1) switches
+// per request (one rebuild every groupPreRefresh holds it briefly). With
+// [webdetector] FP_POLICY = 0 the edge's Step 0c computes no tuple, so no
+// fp= arrives and G1b writes nothing. [webdetector] CHALLENGE_GROUP_SHADOW (default 1) switches
 // both off.
 
 import (
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -37,9 +43,10 @@ import (
 
 const (
 	groupPreRefresh   = 10 * time.Second
-	groupPreLogEvery  = 10 * time.Minute // one pre line per client and group
+	groupPreLogEvery  = 10 * time.Minute // one pre line per client and pre-key
 	groupPreLogMax    = 50000            // (client, group) pairs remembered
 	groupPreMaxGroups = 200              // groups in the pre snapshot (most rejects first)
+	groupPreLogPerMin = 600              // pre lines a minute, node-wide (the rest counted)
 )
 
 var challengeGroupShadowOn atomic.Bool
@@ -62,7 +69,8 @@ func wouldGroupOf(s ChallengeSolve) string {
 func (st *challengeGroupStore) liveGroupID(key string) string {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if e := st.keys[key]; e != nil && e.isGroup() {
+	// a group past its TTL is not live, swept or not
+	if e := st.keys[key]; e != nil && e.isGroup() && time.Since(e.Last) <= groupTTL {
 		return e.ID
 	}
 	return ""
@@ -135,6 +143,9 @@ func (st *challengeGroupStore) buildPreSnapshot(now time.Time) *preSnapshot {
 type preLogLimiter struct {
 	mu   sync.Mutex
 	last map[string]time.Time
+	// the node-wide line budget (budget)
+	minute            time.Time
+	spent, suppressed int
 }
 
 var preLog = &preLogLimiter{last: map[string]time.Time{}}
@@ -182,20 +193,50 @@ func noteGroupPreMatch(ip, host, uri, qs, ua, fpRaw string, now time.Time) {
 	if len(cands) == 0 {
 		return
 	}
-	full := uri
-	if qs != "" {
-		full += "?" + qs
-	}
-	fam := pathFamily(full)
-	client := ipkey.Client(ip)
+	// uri is nginx's decoded $uri, qs the raw query: the same family the
+	// verify side builds from its raw request_uri (pathFamily)
+	fam := familyOf(uri, qs)
+	var ids []string
 	for _, g := range cands {
-		if g.paths != nil && !g.paths[fam] {
-			continue
+		if g.paths == nil || g.paths[fam] {
+			ids = append(ids, g.id)
 		}
-		if !preLog.allow(client+"|"+g.id, now) {
-			continue
-		}
-		preLogLine("[challenge] would_group_pre=" + g.id + " ip=" + logToken(ip) + " host=" + logToken(host) +
-			" path=" + LogURI(fam) + " tls_fp=" + logToken(p.ID) + " dev=" + dev)
 	}
+	if len(ids) == 0 {
+		return
+	}
+	// one line per client and pre-key (all the groups it matches, joined by
+	// "+"), at most groupPreLogPerMin lines a minute node-wide
+	if !preLog.allow(ipkey.Client(ip)+"|"+p.ID+"|"+dev+"|"+host, now) {
+		return
+	}
+	if !preLog.budget(now) {
+		return
+	}
+	preLogLine("[challenge] would_group_pre=" + strings.Join(ids, "+") + " ip=" + logToken(ip) + " host=" + logToken(host) +
+		" path=" + LogURI(fam) + " tls_fp=" + logToken(p.ID) + " dev=" + dev)
+}
+
+// budget spends one of the minute's groupPreLogPerMin lines; a minute that
+// ran out writes one would_group_pre_suppressed=<n> line when the next one
+// starts (an unknown never reads as quiet).
+func (l *preLogLimiter) budget(now time.Time) bool {
+	l.mu.Lock()
+	minute := now.Truncate(time.Minute)
+	var suppressed int
+	if !minute.Equal(l.minute) {
+		suppressed, l.suppressed = l.suppressed, 0
+		l.minute, l.spent = minute, 0
+	}
+	ok := l.spent < groupPreLogPerMin
+	if ok {
+		l.spent++
+	} else {
+		l.suppressed++
+	}
+	l.mu.Unlock()
+	if suppressed > 0 {
+		preLogLine("[challenge] would_group_pre_suppressed=" + strconv.Itoa(suppressed) + " per_min=" + strconv.Itoa(groupPreLogPerMin))
+	}
+	return ok
 }

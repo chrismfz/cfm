@@ -182,3 +182,48 @@ func TestHandleDecision_WouldGroupPre(t *testing.T) {
 		t.Fatalf("decision did not reach the pre match: %q", lines)
 	}
 }
+
+// A group built from percent-encoded (Greek) paths matches the decision's
+// decoded $uri; the families agree on both sides.
+func TestWouldGroupPre_EncodedPaths(t *testing.T) {
+	st := withGroupStore(t)
+	now := time.Now().UTC()
+	p, _ := tlsfp.Parse(shadowFPRaw)
+	var s ChallengeSolve
+	for i := 0; i < 25; i++ {
+		s = farmSolve(fmt.Sprintf("198.51.%d.7", i), "America/Chicago")
+		s.TLSFP = p.ID
+		s.URI = "/%CE%B5%CE%BD%CE%B4%CF%85%CF%83%CE%B7?q=" + fmt.Sprint(i) // /ενδυση?q=
+		st.noteReject(groupObsOf(s, nil, now))
+	}
+	if got, want := pathFamily("/%CE%B5%CE%BD%CE%B4%CF%85%CF%83%CE%B7?q=1"), familyOf("/ενδυση", "q=1"); got != want {
+		t.Fatalf("families differ: %q vs %q", got, want)
+	}
+	var lines []string
+	preLogLine = func(l string) { lines = append(lines, l) }
+	noteGroupPreMatch("203.0.113.1", "shop.example.gr", "/ενδυση", "q=x", s.UA, shadowFPRaw, now)
+	if len(lines) != 1 {
+		t.Fatalf("a decoded Greek path did not match: %q", lines)
+	}
+}
+
+// The node-wide budget: past groupPreLogPerMin lines in a minute the rest
+// are counted, and the next minute writes one suppressed= line.
+func TestWouldGroupPre_Budget(t *testing.T) {
+	st := withGroupStore(t)
+	now := time.Now().UTC().Truncate(time.Minute)
+	_, s := seedShadowGroup(t, st, now)
+	var lines []string
+	preLogLine = func(l string) { lines = append(lines, l) }
+	for i := 0; i < groupPreLogPerMin+5; i++ {
+		noteGroupPreMatch(fmt.Sprintf("10.%d.%d.1", i/256, i%256), "shop.example.gr", "/3338-zeno", "q=x", s.UA, shadowFPRaw, now)
+	}
+	if len(lines) != groupPreLogPerMin {
+		t.Fatalf("lines %d want %d", len(lines), groupPreLogPerMin)
+	}
+	lines = nil
+	noteGroupPreMatch("10.200.0.1", "shop.example.gr", "/3338-zeno", "q=x", s.UA, shadowFPRaw, now.Add(time.Minute))
+	if len(lines) != 2 || !strings.Contains(lines[0], "would_group_pre_suppressed=5") {
+		t.Fatalf("next minute: %q", lines)
+	}
+}

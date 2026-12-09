@@ -59,8 +59,9 @@ func ChallengeLineJSON(msg string, now time.Time) []byte {
 	body := strings.TrimLeft(rest, " ")
 	var words, dups []string
 	sawKey := false
+	empty := map[string]bool{} // keys seen with an empty value
 	set := func(k string, v any) {
-		if _, seen := obj[k]; seen || challengeJSONReserved[k] {
+		if _, seen := obj[k]; seen || empty[k] || challengeJSONReserved[k] {
 			dups = append(dups, k)
 			return
 		}
@@ -123,8 +124,12 @@ func ChallengeLineJSON(msg string, now time.Time) []byte {
 			val = after[:sp]
 		}
 		sawKey = true
-		if val != "" { // `fails= escalated=`: not reported, so not a key
+		if val != "" {
 			set(key, challengeJSONValue(key, val))
+		} else if empty[key] || obj[key] != nil {
+			dups = append(dups, key) // a repeat after an empty value is still a repeat
+		} else {
+			empty[key] = true // `fails= escalated=`: not reported, so not a key
 		}
 		rest = after[len(val):]
 	}
@@ -165,11 +170,13 @@ var challengeJSONIDKeys = map[string]bool{
 	// codes and bucket labels: res=111 (every resource fetched) is a code,
 	// dev_nets / cv_nets read "64+" at the cap
 	"res": true, "res_pg": true, "dev_nets": true, "cv_nets": true,
+	"would_group": true, // a group id (hex)
 }
 
 // challengeJSONLists maps a list-valued key to its separator.
 var challengeJSONLists = map[string]string{
 	"tells": ",", "src": ",", "would_ask": "+", "hs_add_by": "+", "would_ask_weak": "+",
+	"would_group_pre": "+",
 }
 
 func challengeJSONValue(key, val string) any {

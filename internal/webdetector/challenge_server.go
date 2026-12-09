@@ -1416,7 +1416,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					tok := r.Header.Get(confirmHeader)
 					if !confirmOK {
 						solve.WouldGroup = wouldGroupOf(solve)
-				logging.LogfCHALLENGES("%s", solve.ConfirmLine())
+						logging.LogfCHALLENGES("%s", solve.ConfirmLine())
 						tok = issueConfirmToken(ipStr, host, scope, powTok, verifyAt)
 						// The arm ledger books the fallback's ask like the
 						// under-attack confirm's, so its click (booked at

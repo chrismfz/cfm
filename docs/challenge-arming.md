@@ -525,7 +525,8 @@ cannot express.
 ## 4. PROPOSAL: groups — classify the attackers, then act on the group
 
 > **Status: proposal, approved as such by the operator on 2026-12-08 (a
-> colleague's suggestion). G0.1 (display only) is built; G1 / G2 are not.
+> colleague's suggestion). G0.1 (display only) and G1 (shadow) are built;
+> G2 is not.
 > G0 is the next step (operator, 2026-12-08, after §3 was measured).
 > **G0.1 built 2026-12-09** (display only, no cost; §4.4 "as built").
 > G0a (the read) done 2026-12-08 night (journal): the rejects are a few
@@ -654,10 +655,15 @@ was this challenged" with a name and a cost instead of a count.
   the UA, one of the group's hosts, and one of its path families (the host
   alone when the group rotates paths, more than 16 families). A group with no
   `tls_fp` is never matched (the rest is the whole vhost's audience). A match
-  writes `[challenge] would_group_pre=<id> ip= host= path= tls_fp= dev=`, once
-  per client and group per 10 minutes. The snapshot holds at most 200 groups
-  (most rejects first) and is rebuilt at most every 10 s; a request never
-  takes the store's lock. A clean-allow cached at the edge (≤ 90 s) skips the
+  writes `[challenge] would_group_pre=<id>[+<id>…] ip= host= path= tls_fp= dev=`
+  (every group it matches), once per client and pre-key per 10 minutes, at
+  most 600 lines a minute node-wide (the rest counted on a
+  `would_group_pre_suppressed=<n>` line). The path family is built the same
+  way on both sides (the verify side's raw request URI percent-decoded and
+  its slashes merged, as nginx's `$uri`), so a Greek slug matches. The
+  snapshot holds at most 200 groups (most rejects first) and is rebuilt at
+  most every 10 s; only that rebuild takes the store's lock. With
+  `FP_POLICY = 0` the edge computes no tuple, so G1b writes nothing. A clean-allow cached at the edge (≤ 90 s) skips the
   decision, so a client's later requests in that window are not seen.
 - **The read:** join `would_group_pre` (by client) to the same client's
   later outcome rows: how many pre-matched clients solved with real input

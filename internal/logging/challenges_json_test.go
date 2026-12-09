@@ -60,6 +60,14 @@ func TestChallengeLineJSON_Shapes(t *testing.T) {
 		// an empty bare value is not reported: no key
 		{`[challenge] ip=1.1.1.1 rule=R ttl=10m enforced=challenge fails= escalated=`,
 			map[string]any{"tag": "challenge", "ip": "1.1.1.1", "rule": "R", "ttl": "10m", "enforced": "challenge"}},
+		// a value after an empty one is a repeat, never the value
+		{`[challenge] ip=1.1.1.1 fails= fails=9`,
+			map[string]any{"tag": "challenge", "ip": "1.1.1.1", "dup": []any{"fails"}}},
+		// group ids stay strings; the pre list splits on +
+		{`[challenge] would_group_pre=0123456789+abcdef0123 ip=1.1.1.1 dev=d`,
+			map[string]any{"tag": "challenge", "would_group_pre": []any{"0123456789", "abcdef0123"}, "ip": "1.1.1.1", "dev": "d"}},
+		{`[challenge] ip=1.1.1.1 result=solved would_group=1234567890`,
+			map[string]any{"tag": "challenge", "event": "solved", "ip": "1.1.1.1", "result": "solved", "would_group": "1234567890"}},
 		{`[challenge] ip=1 ua="unterminated`, map[string]any{"tag": "challenge", "ip": "1", "msg": `ua="unterminated`}},
 		{`[challenge] ip=1 uri="/x result=solved ua="M"`, map[string]any{"tag": "challenge", "ip": "1", "msg": `uri="/x result=solved ua="M"`}},
 		// a Host header nginx accepts: one bare value, never a forged key
