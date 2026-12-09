@@ -415,18 +415,18 @@ func (m *formDocMem) get(client string, atMs int64) (formDocSlot, bool) {
 }
 
 type formLedger struct {
-	mu        sync.Mutex
-	eps       map[string]*formEP // host + "\x00" + key
-	perHost   map[string]int
-	learned   map[string]int // host -> learned endpoints
-	learnNet  map[string]int // host + "\x00" + net -> learned endpoints it created
-	readers   map[string]*formReaders
-	asnCache  map[string]uint // reader network -> ASN
-	tracked   atomic.Pointer[map[string]struct{}]
-	docs      formDocMem
-	asnFn     atomic.Pointer[func(string) uint]
-	emit      atomic.Pointer[func(HistoryEvent)]
-	seed      maphash.Seed
+	mu       sync.Mutex
+	eps      map[string]*formEP // host + "\x00" + key
+	perHost  map[string]int
+	learned  map[string]int // host -> learned endpoints
+	learnNet map[string]int // host + "\x00" + net -> learned endpoints it created
+	readers  map[string]*formReaders
+	asnCache map[string]uint // reader network -> ASN
+	tracked  atomic.Pointer[map[string]struct{}]
+	docs     formDocMem
+	asnFn    atomic.Pointer[func(string) uint]
+	emit     atomic.Pointer[func(HistoryEvent)]
+	seed     maphash.Seed
 	// started is the time of the first request this process observed (rec
 	// time): a day that began more than an hour before it was not wholly
 	// counted (formDay.Partial).
