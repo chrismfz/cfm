@@ -20,6 +20,8 @@ package agent
 //     includes only inside that dir (saContentRefusal).
 //     The other allowed dirs (/etc/cfm, the OpenResty conf and Lua dirs) are
 //     not sandboxed by this file: what lands there is trusted as it always was.
+//     mailcow's rspamd custom dir takes myip-*.cf files only, behind a
+//     configtest (file_sync_rspamd.go).
 //
 // A change under spamassassinDir is also linted before and after the write. A
 // problem the new files introduced (one the lint before the write did not
@@ -74,6 +76,9 @@ var postUpdateActions = map[string]postAction{
 	"systemctl restart spamd":   {actionRestartSpamd, []string{"systemctl", "restart", "spamd"}},
 	"/scripts/restartsrv_spamd": {actionRestartSpamd, []string{"systemctl", "restart", "spamd"}},
 	"systemctl reload spamd":    {actionReloadSpamd, []string{"systemctl", "reload", "spamd"}},
+	// mailcow's rspamd (file_sync_rspamd.go): configtest is run first by
+	// gateRspamd, this is only the restart.
+	rspamdRestartCommand: {actionRestartRspamd, mailcowArgv("restart", rspamdService)},
 }
 
 // actionSupersedes: an action that makes another redundant in the same sync.
@@ -89,6 +94,7 @@ var syncAllowedPrefixes = []string{
 	"/usr/local/openresty/nginx/conf/",
 	"/usr/local/openresty/nginx/lua/",
 	"/etc/mail/spamassassin/",
+	rspamdCustomDir, // myip-*.cf only (rspamdContentRefusal)
 }
 
 // Seams for tests: the SpamAssassin config dir whose files get linted, the
@@ -127,6 +133,9 @@ type fileSyncState struct {
 	// (a node with no spamd at all must not restart-fail every 20 s).
 	pendingActions map[string][]string
 	actionRetryAt  time.Time
+	// rspamdRetryAt: after mailcow's rspamd was down or its configtest could
+	// not run, rspamd files wait until then (file_sync_rspamd.go).
+	rspamdRetryAt time.Time
 }
 
 const actionRetryEvery = 5 * time.Minute
@@ -211,6 +220,13 @@ func (st *fileSyncState) applyUpdates(ctx context.Context, updates []ConfigUpdat
 				continue
 			}
 		}
+		if isRspamdFile(path) {
+			if why := rspamdContentRefusal(path, u.Content); why != "" {
+				logging.LogfAPI("[files] REJECTED %s: %s", path, why)
+				st.parked[path] = u.Hash
+				continue
+			}
+		}
 		w := pendingWrite{u: u, path: path, mode: newFileMode(path), prevMode: newFileMode(path)}
 		prev, err := os.ReadFile(path)
 		switch {
@@ -266,23 +282,32 @@ func (st *fileSyncState) applyUpdates(ctx context.Context, updates []ConfigUpdat
 			delete(actions, redundant)
 		}
 	}
-	var keptSA []pendingWrite
+	var keptSA, keptRS []pendingWrite
 	for _, w := range kept {
-		if isSpamassassinFile(w.path) {
+		switch {
+		case isSpamassassinFile(w.path):
 			keptSA = append(keptSA, w)
+		case isRspamdFile(w.path):
+			keptRS = append(keptRS, w)
 		}
 	}
-	st.runActions(actions, keptSA, &res)
+	// Gated whenever rspamd files changed, whatever command their targets
+	// name, and before any rspamd restart, even one no rspamd file asked for.
+	if _, restart := actions[actionRestartRspamd]; !st.gateRspamd(keptRS, restart, &res) {
+		delete(actions, actionRestartRspamd)
+	}
+	st.runActions(actions, map[string][]pendingWrite{actionRestartSpamd: keptSA, actionReloadSpamd: keptSA, actionRestartRspamd: keptRS}, &res)
 	return res
 }
 
-// runActions runs each action and checks the service came back. A spamd action
-// that leaves spamd down, while this sync wrote SpamAssassin files, rolls those
-// files back (and parks them: lint passed but spamd would not start with
-// them) and restarts spamd again. An action that still fails is kept in
+// runActions runs each action and checks the service came back. An action
+// that leaves its service down (spamd, or mailcow's rspamd), while this sync
+// wrote files for it (written, by action id), rolls those files back (and
+// parks them: lint/configtest passed but the service would not start with
+// them) and restarts the service again. An action that still fails is kept in
 // pendingActions and retried on the next syncs, since the files on disk now
 // match cfm-web and no later update would trigger it again.
-func (st *fileSyncState) runActions(actions map[string][]string, sa []pendingWrite, res *applyResult) {
+func (st *fileSyncState) runActions(actions map[string][]string, written map[string][]pendingWrite, res *applyResult) {
 	ids := make([]string, 0, len(actions))
 	for id := range actions {
 		ids = append(ids, id)
@@ -294,19 +319,22 @@ func (st *fileSyncState) runActions(actions map[string][]string, sa []pendingWri
 			delete(st.pendingActions, id)
 			continue
 		}
-		if isSpamdAction(id) && len(sa) > 0 {
-			paths := make([]string, 0, len(sa))
-			for _, w := range sa {
-				paths = append(paths, w.path)
+		if ws := written[id]; len(ws) > 0 {
+			svc, restartCmd := "spamd", "systemctl restart spamd"
+			if id == actionRestartRspamd {
+				svc, restartCmd = rspamdService, rspamdRestartCommand
 			}
-			logging.LogfAPI("[files] spamd is not running after %s; rolling back %s and restarting it", id, strings.Join(paths, ", "))
-			rollback(sa, res)
-			for _, w := range sa {
-				st.parked[w.path] = w.u.Hash
-				res.Written = without(res.Written, w.path)
+			logging.LogfAPI("[files] %s is not running after %s; rolling back %s and restarting it", svc, id, writtenPaths(ws))
+			st.undo(ws, res, true)
+			// Rolled back once: the restart below, or the service's other
+			// action, must not roll the same files back again.
+			if svc == "spamd" {
+				delete(written, actionRestartSpamd)
+				delete(written, actionReloadSpamd)
+			} else {
+				delete(written, id)
 			}
-			sa = nil
-			restart := postUpdateActions["systemctl restart spamd"]
+			restart := postUpdateActions[restartCmd]
 			if runAction(restart.id, restart.argv) {
 				delete(st.pendingActions, id)
 				continue
@@ -355,6 +383,10 @@ func runAction(id string, argv []string) bool {
 	}
 	if isSpamdAction(id) && !waitActive("spamd") {
 		logging.LogfAPI("[files] post-update %s ran but spamd is not active", id)
+		return false
+	}
+	if id == actionRestartRspamd && !rspamdServingAfterRestart() {
+		logging.LogfAPI("[files] post-update %s ran but %s is not serving", id, rspamdService)
 		return false
 	}
 	logging.LogfAPI("[files] post-update %s done", id)
@@ -512,7 +544,7 @@ func (st *fileSyncState) park(ws []pendingWrite, intro []string, res *applyResul
 // silently unloaded myip.cf and mailfromfilters.cf (all our RBL tests and the
 // DNS server line) fleet-wide.
 func newFileMode(path string) fs.FileMode {
-	if isSpamassassinFile(path) {
+	if mustBeReadable(path) {
 		return 0o644
 	}
 	return 0o600
@@ -522,7 +554,7 @@ func newFileMode(path string) fs.FileMode {
 // SpamAssassin file is always made group/other readable, so one the old agent
 // left at 0600 is repaired by the next sync instead of kept unreadable.
 func keptFileMode(path string, prev fs.FileMode) fs.FileMode {
-	if isSpamassassinFile(path) {
+	if mustBeReadable(path) {
 		return prev | 0o044
 	}
 	return prev
@@ -531,7 +563,7 @@ func keptFileMode(path string, prev fs.FileMode) fs.FileMode {
 // newDirMode is the mode of a directory the sync creates for a target:
 // traversable by spamd under the SpamAssassin dir, private elsewhere.
 func newDirMode(path string) fs.FileMode {
-	if isSpamassassinFile(path) {
+	if mustBeReadable(path) {
 		return 0o755
 	}
 	return 0o750

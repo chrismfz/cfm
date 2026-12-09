@@ -32,7 +32,9 @@ import (
 //
 // syncInodeMap re-stats the paths and makes a map equal to the result:
 // every current key put, every key no path resolves to deleted. The
-// lifecycle runs it for both maps on a ticker (inodeMapsRefreshEvery).
+// lifecycle runs it for both maps on a ticker (inodeMapsRefreshEvery), and
+// for cfm_kernel_knob_inodes, whose /proc and /sys keys never go stale but
+// which a running `cfm lsm selftest` adds a key to.
 
 // inodeMapsRefreshEvery is how often the drain goroutine re-syncs the maps.
 // A recycled inode can only be misattributed between a rename and the next
@@ -150,6 +152,51 @@ func refreshWatchedInodes(m *ebpf.Map, extraPersistencePaths []string) (syncResu
 		return syncResult{}, nil
 	}
 	want := desiredWatchedInodes(statInodeKey, DefaultCoreSensitivePaths, DefaultPersistencePaths, extraPersistencePaths)
+	watched, _ := selftestInjectedKeys()
+	addSelftestKeys(want, watched, fs005WatchMonitorOnly)
+	return syncInodeMap(ebpfInodeKeyStore{m: m}, want)
+}
+
+// addSelftestKeys adds the keys a running `cfm lsm selftest` put into a map
+// for its own temp files (selftest_marker.go), so the re-sync keeps them
+// while the selftest runs and deletes them after. A key that is already
+// wanted keeps its value: a selftest never changes how a real path is
+// watched.
+func addSelftestKeys(want map[inodeKey]uint8, keys []inodeKey, v uint8) {
+	for _, k := range keys {
+		if _, ok := want[k]; !ok {
+			want[k] = v
+		}
+	}
+}
+
+// knobTrustValue is the value every cfm_kernel_knob_inodes key carries (the
+// BPF program tests presence only).
+const knobTrustValue uint8 = 1
+
+// desiredKnobInodes stats CFML-FS-008's kernel knobs. /proc and /sys nodes
+// are never replaced by rename, so the re-sync only matters for the keys a
+// selftest adds and must not leave behind.
+func desiredKnobInodes(statFn func(string) (inodeKey, bool), paths []string) map[inodeKey]uint8 {
+	want := map[inodeKey]uint8{}
+	for _, p := range paths {
+		if k, ok := statFn(p); ok {
+			want[k] = knobTrustValue
+		}
+	}
+	return want
+}
+
+// refreshKnobInodes re-syncs a loader's cfm_kernel_knob_inodes from
+// DefaultKernelKnobPaths plus a running selftest's keys. A nil map is a
+// no-op.
+func refreshKnobInodes(m *ebpf.Map) (syncResult, error) {
+	if m == nil {
+		return syncResult{}, nil
+	}
+	want := desiredKnobInodes(statInodeKey, DefaultKernelKnobPaths)
+	_, knob := selftestInjectedKeys()
+	addSelftestKeys(want, knob, knobTrustValue)
 	return syncInodeMap(ebpfInodeKeyStore{m: m}, want)
 }
 

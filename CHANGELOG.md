@@ -45,6 +45,65 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   JSON log carried as `"fails":""`; such a field is now absent (not
   reported), as everywhere else. A list field keeps `[]` (`tells=`: none
   fired).
+- **`cfm lsm selftest`: prove that every cfm-lsm policy still fires,
+  on a production node.**
+  - What: makes each attached policy fire once with a trigger that changes
+    nothing (run as `nobody`, on the run's own temp files: an exec of a
+    copy of `true` from a memfd, a raw socket the kernel refuses, a suid
+    bit on a non-executable temp file, …) and checks that the daemon
+    logged the event. Prints PASS / FAIL / SKIP per policy and exits 1
+    when one failed. Needs root and a running cfm daemon.
+  - Why: a policy that never fires looks exactly like a broken one. This
+    is the proof needed before a policy goes to enforce or is retired.
+  - The test events are in `lsm.log` as `selftest nonce=…` and are never
+    mailed. The daemon recognises them by process tree, not by name, and
+    the command refuses to run against an older daemon that would mail
+    them.
+  - Also: the daemon now re-syncs the FS-008 kernel-knob map every
+    minute, like the other inode maps.
+
+- **Config sync to mailcow's rspamd.** cfm-web can now send rule files to a
+  mailcow node too: `myip-*.cf` files (only those, directly in the dir) under
+  `/opt/mailcow-dockerized/data/conf/rspamd/custom/`, with the
+  post-update command `mailcow restart rspamd`. Whenever rspamd files change,
+  and before any rspamd restart, the agent checks rspamd answers `rspamc
+  stat` and runs `rspamadm configtest` in its container: "syntax BAD" rolls
+  the files back and parks that version without a restart; rspamd not
+  serving, or a configtest that could not run, puts the files back unparked
+  and waits 5 minutes before trying again. After the restart rspamd must
+  answer `rspamc stat` again, or the files are rolled back and it is
+  restarted on the old ones. (configtest checks rspamd's config; a rule whose
+  regexp does not compile is skipped by rspamd, not fatal.) This lets mymail take cfm-web's bank/brand-spoof rules (Config #31,
+  #33) instead of a hand-copied file. The rest of that dir (mailcow's
+  whitelist maps, `.conf` includes) stays out of reach.
+### Fixed
+- **cfm-lsm CFML-OBS-004 (ptrace) mails only for an attach or a read of
+  another user's process.**
+  - What: every one of the ~180 000 OBS-004 events of the last month was
+    a user reading its own processes: `ps`, `top`, `w`, `ss`, `killall`,
+    LiteSpeed's `lsphp`, CloudLinux's `cloudlinux-top` and
+    `redis_reloader`, an IDE (Google Antigravity's keeper, ~11 000 a day
+    from one titan account). Each new tool meant a new allowlist entry.
+  - Now: a read of a process of the caller's own uid is logged to
+    `lsm.log` (`disposition=log_only`) and recorded as muted in the alert
+    log, never mailed, whatever the tool. An attach, a read of another
+    user's or root's process, or an event with no mode bit still mails.
+    Log-only events have their own rate budget per user, so one user's
+    flood cannot hide another user's event from the log.
+- **cfm-lsm: no more CRED-002 and "origin=web" FS-005 alerts from root
+  daemons doing privilege separation.**
+  - What: every CRED-002 alert of the last month (~1 640, all
+    `user=root`) was a root daemon that had switched its effective uid to
+    an account for a moment and switched back: cPanel's `whostmgr` and
+    `cagefs_enter_user`, Passenger, DirectAdmin, `unattended-upgrades`.
+    The same daemons were tagged "web origin" for good, so their ordinary
+    root maintenance in `/etc/pam.d`, `/etc/systemd/system` and
+    `/etc/userdomains` came out as FS-005 `origin=web` alerts.
+  - Now: CRED-002 skips a task whose real or saved uid was already root
+    (taking back a dropped euid is not an escalation), and a task is web
+    origin only when its REAL uid is an account. A tenant's process that
+    gains root after an exploit still alerts, and stays web origin. This
+    replaces per-daemon allowlists: no list was added.
 
 ## 2026.12.09
 
