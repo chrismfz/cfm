@@ -911,6 +911,7 @@ gated.
 | `cfm lsm disable` | Remove every pin; the kernel detaches the programs. Needs root. |
 | `cfm lsm restart [--yes]` | Disable (no-op if not enabled), then enable. Picks up mode, allowlist, `[events]` and `[kmsg]` changes. Needs root. |
 | `cfm lsm init` | Preflight, enable, status. Requires `/etc/cfm/lsm.conf`. Skips enable when already pinned. |
+| `cfm lsm selftest [--user nobody] [--policy FS-005,…] [--json] [--wait 5s]` (wait at most 1m) | Make every attached policy fire once with a harmless trigger and check the daemon logged it (see [Selftest](#selftest--proving-each-policy-fires)). Exits 1 when a policy failed. Needs root and a running daemon. |
 | `cfm lsm help` | Usage. |
 
 ### Two-process model
@@ -986,6 +987,77 @@ The principle, shared with kernsec: never break the host. An
 unsupported or misconfigured cfm-lsm is a no-op with a clear log line,
 never a crashed daemon.
 
+## Selftest — proving each policy fires
+
+`cfm lsm selftest` (`selftest.go`) makes every attached policy fire once,
+on purpose, on a production node, and checks that the event came through
+the whole chain: BPF program, ringbuf, the daemon's drain, `lsm.log`. A
+detector that never fires looks exactly like one that is broken (a
+verifier change, a hook a kernel stopped calling, a drain that stopped),
+and D3a (`docs/challenge.md`) asks for proof that a signal emits before it
+is judged. Enforce needs the same proof first, and so does retiring a
+policy. The PoC harness under `tests/lsm-poc/` proves the threat models
+on a scratch VM; the selftest is the production-safe counterpart.
+
+**Every trigger changes nothing.** The helpers run as an unprivileged test
+user (default `nobody`, `--user` to change), with no supplementary groups,
+from a work directory under `/var/tmp` (or `/tmp`, `/dev/shm`: the first
+one not mounted `noexec`) that the run deletes:
+
+| Policy | Trigger |
+|---|---|
+| EXEC-001 | exec a copy of `true` from a memfd |
+| EXEC-003 | exec `true` with fds 0-2 on a loopback TCP connection |
+| EXEC-005 | exec `sh -c :` with stdin on a loopback TCP connection |
+| EXEC-004 | exec a copy of `true` through an fd after unlinking it |
+| EXEC-006 | exec a copy of `true` from the work directory |
+| FS-005 | create a file in a work-dir directory watched for the run, **monitor-only** (an enforcing FS-005 refuses nothing) |
+| FS-006 | read a work-dir file through an fd root opened, the file watched for the run |
+| FS-007 | set the suid bit on a non-executable work-dir file |
+| FS-008 | write a work-dir file watched as a kernel knob for the run (no real knob is written) |
+| CRED-002 | start with ambient `CAP_SETUID`; one thread calls `setresuid(-1, 0, -1)`, then the helper exits |
+| CRED-003 | N/A: only a kernel exploit installs creds without `task_fix_setuid` |
+| CRED-004 | start with ambient `CAP_NET_BIND_SERVICE` |
+| EXEC-007 / EXEC-008 | `finit_module` / `kexec_file_load` on `/dev/null`, refused by the kernel |
+| BPF-001 | `bpf(BPF_MAP_CREATE)` of a one-entry array (refused where unprivileged BPF is off) |
+| OBS-004 | `PTRACE_ATTACH` to the helper's own `sleep` child |
+| NET-002 | `socket(AF_INET, SOCK_RAW, ICMP)`, refused by the kernel |
+
+The helpers rename their thread `cfm-selftest` (BPF-001 and FS-008 trust
+the comm `cfm`). The temp files' inode keys go into `cfm_watched_inodes`
+and `cfm_kernel_knob_inodes` for the run only. Root creates, stats and
+opens everything it needs in the work directory while the directory is
+still its own, and hands it to the test user only afterwards: `nobody` is
+the web server's user on some hosts, and a symlink it planted must never
+be followed by a root write, stat or open.
+
+**Never mailed.** The daemon tells the selftest's events from the rest by
+the process tree: the caller's tgid or its parent's tgid (read in the
+kernel) is a pid named in a root-only marker the CLI writes to
+`/run/cfm/lsm-selftest.json` (`selftest_marker.go`). Such an event is
+logged as `[lsm] selftest nonce=… CFML-… (selftest: logged, never
+notified)` and goes nowhere else: no mail, no alert log entry, no kmsg, no
+rate bucket, no allowlist (an allowlist must not hide a selftest). The
+drain announces that it knows this with `/run/cfm/lsm-selftest.ready`;
+without it (the daemon is stopped, not draining, or older than the
+selftest and would mail every test event) the CLI refuses to run. A
+marker expires within 3 minutes; the 60 s inode-map re-sync keeps the
+run's keys only while its marker is in force, so a selftest killed before
+its cleanup leaves no stale key behind (the cleanup removes the marker
+first, then the keys, then the files: a key never outlives its file).
+
+**Reading the result.** `PASS` means the event reached `lsm.log`. `FAIL`
+means the trigger ran and no event came within `--wait`: the policy is
+attached but does not see the action (a kernel or BTF drift, a drain
+problem); the run exits 1. `SKIP` names why a trigger cannot run here: the
+policy is disabled or unavailable on this kernel, the test user is not in
+`cfm_watched_uids` (for the watched-uid policies), every candidate work
+dir is `noexec` (EXEC-004 / EXEC-006), or `kernel.yama.ptrace_scope ≥ 2`
+(Yama refuses the attach before the BPF hook; the kernel block is the
+protection). In enforce mode a trigger is refused with `EPERM` and still
+passes: the event is what is tested. Fleet-wide, the `selftest nonce=`
+lines in `lsm.log` (`cfm_log_tail`) are the evidence D3a asks for.
+
 ## Coexistence
 
 **Imunify360 Proactive Defense.** PD hooks the Zend VM and sees PHP
@@ -1026,7 +1098,10 @@ One PR, shaped like the existing ones:
    iterate `AllPolicies()`.
 7. If the hook may be missing on some kernels, report it as a
    per-policy availability in preflight, not a component FAIL.
-8. A PoC scenario in `tests/lsm-poc/scenarios/`.
+8. A PoC scenario in `tests/lsm-poc/scenarios/`, and a production-safe
+   selftest row in `selftestScenarios` (`selftest.go`, the trigger in
+   `selftest_helper.go`; `TestSelftestCoversEveryPolicy` fails without
+   one, an explicit N/A included).
 9. Budget a tuning pass: new LSM rules ship noisy (CLAUDE.md §6).
 
 `probe`, `enable`, `disable` and the daemon's adopt path iterate

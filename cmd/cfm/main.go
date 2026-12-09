@@ -298,6 +298,12 @@ func main() {
 		return
 	}
 
+	// cfm lsm __selftest-run — the selftest's helper, started by
+	// `cfm lsm selftest` as an unprivileged test user (it refuses root).
+	if len(os.Args) > 2 && os.Args[1] == "lsm" && os.Args[2] == lsm.SelftestHelperArg {
+		os.Exit(lsm.RunCLI(os.Args[2:]))
+	}
+
 	requireRoot()
 
 	if BuildTime == "" {
@@ -595,6 +601,7 @@ Usage:
   cfm lsm probe                   -- briefly attach the BPF programs to verify the kernel accepts them, then detach (needs root)
   cfm lsm enable [--yes]          -- attach + pin BPF programs to /sys/fs/bpf/cfm (survives daemon restart); prompts when any policy is mode=enforce
   cfm lsm disable                 -- unpin + detach BPF programs
+  cfm lsm selftest [--json]       -- make every attached policy fire once, harmlessly, as nobody; check the daemon logged it (never mailed)
   cfm lsm init                    -- one-shot bring-up: preflight + enable + status (needs /etc/cfm/lsm.conf)
 
   cfm clam status                  -- pipeline + hook state, recent infections

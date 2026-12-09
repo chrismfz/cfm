@@ -13,10 +13,11 @@ import (
 // regression cannot attach or detach BPF programs on the test host.
 func TestCLIHelpWordsRunNothing(t *testing.T) {
 	fail := func(name string) { t.Errorf("lsm %s ran on a help word", name) }
-	sInit, sEnable, sDisable, sStatus, sPreview, sProbe := cliInit, cliEnable, cliDisable, cliStatus, cliPreview, cliProbe
+	sInit, sEnable, sDisable, sStatus, sPreview, sProbe, sSelftest := cliInit, cliEnable, cliDisable, cliStatus, cliPreview, cliProbe, cliSelftest
 	defer func() {
-		cliInit, cliEnable, cliDisable, cliStatus, cliPreview, cliProbe = sInit, sEnable, sDisable, sStatus, sPreview, sProbe
+		cliInit, cliEnable, cliDisable, cliStatus, cliPreview, cliProbe, cliSelftest = sInit, sEnable, sDisable, sStatus, sPreview, sProbe, sSelftest
 	}()
+	cliSelftest = func(io.Writer, SelftestOptions) int { fail("selftest"); return 0 }
 	cliInit = func(io.Writer) int { fail("init"); return 0 }
 	cliEnable = func(io.Writer, EnableOptions) int { fail("enable"); return 0 }
 	cliDisable = func(io.Writer) int { fail("disable"); return 0 }
@@ -27,7 +28,7 @@ func TestCLIHelpWordsRunNothing(t *testing.T) {
 	os.Stdout, _ = os.Open(os.DevNull)
 	defer func() { os.Stdout = old }()
 
-	subs := [][]string{{}, {"status"}, {"preview"}, {"probe"}, {"enable"}, {"enable", "--yes"}, {"disable"}, {"restart"}, {"init"}}
+	subs := [][]string{{}, {"status"}, {"preview"}, {"probe"}, {"enable"}, {"enable", "--yes"}, {"disable"}, {"restart"}, {"init"}, {"selftest"}, {"selftest", "--json"}, {SelftestHelperArg}, {SelftestHelperArg, "net002"}}
 	for _, h := range []string{"-h", "--help", "help"} {
 		for _, s := range subs {
 			args := append(append([]string{}, s...), h)
@@ -36,7 +37,7 @@ func TestCLIHelpWordsRunNothing(t *testing.T) {
 			}
 		}
 	}
-	for _, args := range [][]string{{"enable", "now"}, {"init", "x"}, {"disable", "all"}} {
+	for _, args := range [][]string{{"enable", "now"}, {"init", "x"}, {"disable", "all"}, {"selftest", "now"}, {"selftest", "--policy", "FS-999"}} {
 		if rc := RunCLI(args); rc != 2 {
 			t.Errorf("lsm %q: rc=%d, want 2", args, rc)
 		}
