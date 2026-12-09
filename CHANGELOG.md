@@ -77,6 +77,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   #33) instead of a hand-copied file. The rest of that dir (mailcow's
   whitelist maps, `.conf` includes) stays out of reach.
 ### Fixed
+- **A node without the web detector answers its API with JSON.** On a
+  node whose web detector is off (a mail-only node such as mymail), every
+  `/api/v1/challenge/`, `/api/v1/webdet/`, `/api/v1/waf/` … call (and the
+  MCP tools on them, e.g. `challenge_groups`) returned the dashboard's HTML
+  page, because those routes were mounted only when the detector started.
+  They are now mounted at start and answer a JSON 503
+  (`"available": false`) until the detector runs.
 - **cfm-lsm CFML-OBS-004 (ptrace) mails only for an attach or a read of
   another user's process.**
   - What: every one of the ~180 000 OBS-004 events of the last month was

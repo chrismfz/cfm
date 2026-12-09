@@ -684,11 +684,21 @@ is knowable before the challenge** against only after it:
 - after only: the challenge-page tells (`cv_nets`, `dev_nets_desk`,
   `tz_off`, JA4 part c, `h2fp`).
 
-**G2, only if G1 catches no people.** Challenge the group's members instead
+**G2, if G1 catches few people.** Challenge the group's members instead
 of the whole vhost. This is P8 with the group as the segment: P8 today keys
 on one attribute, while farms separate only by the combination. Challenge
 only, never a block or a ban (a group is a population), with a kill switch
 and a D3 exit contract; the whole-vhost arm stays the fallback.
+
+*Decision (2026-12-09, operator):* the bar is "few", not "none". A group
+challenge that also catches a small share of people is accepted, because
+the alternative it replaces, a whole-vhost arm, challenges every visitor.
+The first G1 read (2026-12-09, ~30 min after the deploy) already showed one:
+on rigel, a GR OTEnet visitor on mainstream Chrome's `tls_fp` matched
+`would_group_pre` of a `linux_sw` farm group and solved cleanly (hs 0, real
+input), because before the challenge the key knows only tls_fp, device,
+host and path. G1's read is the share of such clients per group, and G2's
+exit contract is set from it.
 
 ### 4.5 The honest risk
 
