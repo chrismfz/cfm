@@ -450,6 +450,12 @@ Three deploys (17:03, 18:32, 19:41; the last two are G1 and #1995). The challeng
   | `net_top` | 539 | 14 | 68 |
 
   The badge as a whole misses the biggest farm vhosts and badges people's vhosts, mostly through `bots`. Only `ref_none` separates. For the 12-11 decision: the whole badge feeds nothing, and only `ref_none` is worth a shadow look as a member.
+- **`would_ask_in=ptr1` on people** (12-09 follow-up, the JSON log since 17:03, ~3 h, 8 nodes): 21 lines.
+  - 8 are GR people: OTEnet / Nova / Lancom, `el-GR`, Athens time, real desktops. 5 are on karagilanis.gr downloading law PDFs, and 1 each on ioannidis-bros, charakidas-store and eranistis.
+  - 10 are the Opoint media-monitoring crawler on eranistis: GlobalConnect AB, PTR `*.opoint.com`, a 640x480 screen. This is also the `146.247.137.0/24` at the top of the day's `challenge_ask_missed` nets.
+  - 3 look like the farm: `c28caa00` or a time-zone mismatch.
+
+  **`CHALLENGE_V2_ASK_PTR1` must stay off:** armed, it would have asked 8 real visitors in 3 hours, and the farm is the minority of its lines. The 12-08 premise (46 of 54 farm passes under a refusing grain read `ptr:1 mv:0`) holds, but the marker does not separate people from the farm.
 - **Own share (edge logs, 268 arms):**
 
   | Own share | Arms | Re-armed | Cooled read seen |
