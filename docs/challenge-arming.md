@@ -656,9 +656,12 @@ was this challenged" with a name and a cost instead of a count.
   alone when the group rotates paths, more than 16 families). A group with no
   `tls_fp` is never matched (the rest is the whole vhost's audience). A match
   writes `[challenge] would_group_pre=<id>[+<id>…] ip= host= path= tls_fp= dev=`
-  (every group it matches), once per client and pre-key per 10 minutes, at
+  (the groups it matches that this client was not listed under in the last
+  10 minutes: each group once per client per 10 minutes), at
   most 600 lines a minute node-wide (the rest counted on a
-  `would_group_pre_suppressed=<n>` line). The path family is built the same
+  `would_group_pre_suppressed=<n>` line, written when the next minute's first
+  line comes: after a burst with nothing behind it, or a restart, the count is
+  not written). The path family is built the same
   way on both sides (the verify side's raw request URI percent-decoded and
   its slashes merged, as nginx's `$uri`), so a Greek slug matches. The
   snapshot holds at most 200 groups (most rejects first) and is rebuilt at

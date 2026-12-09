@@ -126,8 +126,10 @@ func ChallengeLineJSON(msg string, now time.Time) []byte {
 		sawKey = true
 		if _, isList := challengeJSONLists[key]; val != "" || isList {
 			set(key, challengeJSONValue(key, val)) // a list's empty value is []
-		} else if empty[key] || obj[key] != nil {
-			dups = append(dups, key) // a repeat after an empty value is still a repeat
+		} else if _, present := obj[key]; present || empty[key] || challengeJSONReserved[key] {
+			// a repeat after an empty value is still a repeat, and the
+			// converter's own keys are never the line's, empty or not
+			dups = append(dups, key)
 		} else {
 			empty[key] = true // `fails= escalated=`: not reported, so not a key
 		}

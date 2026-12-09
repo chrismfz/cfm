@@ -282,4 +282,9 @@ func TestChallengeLineJSON_EmptyValues(t *testing.T) {
 	if !reflect.DeepEqual(m["dup"], []any{"fails"}) {
 		t.Errorf("later fails=3 after an empty one should be a dup: %#v", m["dup"])
 	}
+	// the converter's own names are never the line's, empty or not
+	m = convLine(t, `[challenge] ip=1.1.1.1 result=solved msg= event= dup=`)
+	if m["event"] != "solved" || !reflect.DeepEqual(m["dup"], []any{"msg", "event", "dup"}) {
+		t.Errorf("empty reserved keys: %#v", m)
+	}
 }

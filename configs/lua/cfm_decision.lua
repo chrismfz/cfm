@@ -413,8 +413,8 @@ end
 -- log only). Only the tuple cfm.lua's Step 0c already computed from the
 -- handshake (ngx.ctx.cfm_tlsfp_raw: unspoofable, charset/length-bounded);
 -- nothing is computed here, and plain HTTP, a trusted-proxy relay or a
--- skipped Step 0c send none. Guarded: a missing ngx.ctx (unit tests, the
--- panel) sends none.
+-- skipped Step 0c send none (the panel never stashes the tuple). Guarded:
+-- a missing ngx.ctx (unit tests) sends none.
 local function tlsfp_arg()
   local ctx = ngx and ngx.ctx
   local raw = ctx and ctx.cfm_tlsfp_raw

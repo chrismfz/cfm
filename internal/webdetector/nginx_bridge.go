@@ -2237,7 +2237,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The query is parsed once (the decision RPC carries the client's TLS tuple
-	// as fp= since the G1 shadow; re-parsing it per field cost ~30 %).
+	// as fp= since the G1 shadow; not re-parsed per field).
 	q := r.URL.Query()
 	ip := strings.TrimSpace(q.Get("ip"))
 	host := strings.ToLower(strings.TrimSpace(q.Get("host")))

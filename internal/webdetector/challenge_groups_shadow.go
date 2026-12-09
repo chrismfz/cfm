@@ -10,8 +10,9 @@ package webdetector
 //   - before the challenge (G1b): at the bridge's decision, a request whose
 //     pre-challenge signature matches a live group writes one
 //     `[challenge] would_group_pre=<id>[+<id>…] ip= host= path= tls_fp= dev=`
-//     line per client and pre-key (tls_fp, device, host) per
-//     groupPreLogEvery, listing every group it matches, at most
+//     line listing the groups it matches that this client has not been
+//     listed under within groupPreLogEvery (each group once per client per
+//     window), at most
 //     groupPreLogPerMin lines a minute node-wide (the rest counted on a
 //     would_group_pre_suppressed= line). What is knowable then is
 //     only part of the key: the handshake's tls_fp (the edge sends it as
@@ -43,7 +44,7 @@ import (
 
 const (
 	groupPreRefresh   = 10 * time.Second
-	groupPreLogEvery  = 10 * time.Minute // one pre line per client and pre-key
+	groupPreLogEvery  = 10 * time.Minute // each group on a pre line once per client
 	groupPreLogMax    = 50000            // (client, group) pairs remembered
 	groupPreMaxGroups = 200              // groups in the pre snapshot (most rejects first)
 	groupPreLogPerMin = 600              // pre lines a minute, node-wide (the rest counted)
@@ -127,9 +128,9 @@ func (st *challengeGroupStore) buildPreSnapshot(now time.Time) *preSnapshot {
 	}
 	for _, e := range groups {
 		pg := preGroup{id: e.ID}
-		if paths := e.Sets["path"]; len(paths) <= groupPathsDiverse && e.SetsDropped["path"] == 0 {
-			pg.paths = make(map[string]bool, len(paths))
-			for p := range paths {
+		if !e.rotatesPaths() {
+			pg.paths = make(map[string]bool, len(e.Sets["path"]))
+			for p := range e.Sets["path"] {
 				pg.paths[p] = true
 			}
 		}
@@ -142,7 +143,9 @@ func (st *challengeGroupStore) buildPreSnapshot(now time.Time) *preSnapshot {
 	return snap
 }
 
-// preLogLimiter remembers when a (client, group) pair last wrote a pre line.
+// preLogLimiter remembers when a (client, group) pair last appeared on a pre
+// line. A log dedupe, not enforcement: a client is ipkey.Client (an IPv6 /64
+// counts once; ip= shows the address that wrote the line).
 type preLogLimiter struct {
 	mu   sync.Mutex
 	last map[string]time.Time
@@ -153,12 +156,24 @@ type preLogLimiter struct {
 
 var preLog = &preLogLimiter{last: map[string]time.Time{}}
 
-func (l *preLogLimiter) allow(k string, now time.Time) bool {
+// fresh returns the ids this client has not appeared under within
+// groupPreLogEvery and records them.
+func (l *preLogLimiter) fresh(client string, ids []string, now time.Time) []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if t, ok := l.last[k]; ok && now.Sub(t) < groupPreLogEvery {
-		return false
+	var out []string
+	for _, id := range ids {
+		k := client + "|" + id
+		if t, ok := l.last[k]; ok && now.Sub(t) < groupPreLogEvery {
+			continue
+		}
+		l.record(k, now)
+		out = append(out, id)
 	}
+	return out
+}
+
+func (l *preLogLimiter) record(k string, now time.Time) {
 	if len(l.last) >= groupPreLogMax {
 		for c, t := range l.last { // drop the expired; if none, start over
 			if now.Sub(t) >= groupPreLogEvery {
@@ -170,7 +185,6 @@ func (l *preLogLimiter) allow(k string, now time.Time) bool {
 		}
 	}
 	l.last[k] = now
-	return true
 }
 
 // preLogLine is the shadow line (a var so tests read it).
@@ -186,8 +200,8 @@ func noteGroupPreMatch(ip, host, uri, qs, ua, fpRaw string, now time.Time) {
 	if snap == nil || len(snap.idx) == 0 {
 		return
 	}
-	// the host as the verify side stores it (lower case, no trailing dot)
-	host = cutUTF8(strings.TrimSuffix(strings.ToLower(host), "."), groupMaxHost)
+	// the host as the verify side stores it
+	host = cutUTF8(normalizeClearanceHost(host), groupMaxHost)
 	if !snap.hosts[host] {
 		return // no group on this host: skip the fingerprint parse
 	}
@@ -212,9 +226,10 @@ func noteGroupPreMatch(ip, host, uri, qs, ua, fpRaw string, now time.Time) {
 	if len(ids) == 0 {
 		return
 	}
-	// one line per client and pre-key (all the groups it matches, joined by
-	// "+"), at most groupPreLogPerMin lines a minute node-wide
-	if !preLog.allow(ipkey.Client(ip)+"|"+p.ID+"|"+dev+"|"+host, now) {
+	// each group at most once per client per groupPreLogEvery (the groups
+	// not yet logged, joined by "+"), at most groupPreLogPerMin lines a
+	// minute node-wide
+	if ids = preLog.fresh(ipkey.Client(ip), ids, now); len(ids) == 0 {
 		return
 	}
 	if !preLog.budget(now) {
@@ -225,8 +240,9 @@ func noteGroupPreMatch(ip, host, uri, qs, ua, fpRaw string, now time.Time) {
 }
 
 // budget spends one of the minute's groupPreLogPerMin lines; a minute that
-// ran out writes one would_group_pre_suppressed=<n> line when the next one
-// starts (an unknown never reads as quiet).
+// ran out writes one would_group_pre_suppressed=<n> line with the first
+// match of a later minute (a flood is never silent; a burst with no match
+// behind it, or a restart, leaves its last count unwritten — documented).
 func (l *preLogLimiter) budget(now time.Time) bool {
 	l.mu.Lock()
 	minute := now.Truncate(time.Minute)

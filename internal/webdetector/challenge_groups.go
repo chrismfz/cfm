@@ -641,7 +641,7 @@ func (e *groupEntry) view(withMembers bool) ChallengeGroup {
 	}
 	// a solve's path is off the group's family only when none of the group's
 	// rejects used it; with the path set capped that is unknown (not off)
-	paths, pathsCapped := e.Sets["path"], e.SetsDropped["path"] > 0
+	paths := e.Sets["path"]
 	people, farm, undet := solverSideBuilder{}, solverSideBuilder{}, solverSideBuilder{}
 	for _, sv := range e.Solvers {
 		switch {
@@ -651,7 +651,7 @@ func (e *groupEntry) view(withMembers bool) ChallengeGroup {
 			undet.add(sv) // no path recorded: it cannot tell
 		case paths[sv.PathFam] > 0: // one of the group's paths: the farm
 			farm.add(sv)
-		case pathsCapped || len(paths) > groupPathsDiverse:
+		case e.rotatesPaths():
 			// the path set is full, or the group rotates paths: a new path
 			// says nothing (an unknown never reads as people)
 			undet.add(sv)
@@ -660,7 +660,7 @@ func (e *groupEntry) view(withMembers bool) ChallengeGroup {
 		}
 	}
 	g.PeopleLike, g.FarmThrough, g.Undetermined = people.side(), farm.side(), undet.side()
-	g.PathSetCapped = pathsCapped
+	g.PathSetCapped = e.SetsDropped["path"] > 0
 	g.SolversCapped = e.SolversDropped > 0
 	if withMembers {
 		for c := range e.Members {
@@ -969,4 +969,11 @@ func sanitizeGroupEntry(e *groupEntry) {
 		sets[name] = cs
 	}
 	e.Sets = sets
+}
+
+// rotatesPaths: the group's path set says nothing about a new path, because
+// it is full (capped) or holds more families than a path-stable group would
+// (the G0 solver split and the G1 pre match read the same answer).
+func (e *groupEntry) rotatesPaths() bool {
+	return e.SetsDropped["path"] > 0 || len(e.Sets["path"]) > groupPathsDiverse
 }

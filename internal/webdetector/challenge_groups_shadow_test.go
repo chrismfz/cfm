@@ -308,3 +308,34 @@ func TestWouldGroup_NotScoredIsNotTagged(t *testing.T) {
 		t.Fatalf("unscored solve tagged %q", g)
 	}
 }
+
+// Two groups with the same tls_fp, device and host but different paths: a
+// client listed under one is still listed under the other in the same
+// window (the limiter is per group, not per pre-key).
+func TestWouldGroupPre_PerGroupLimiter(t *testing.T) {
+	st := withGroupStore(t)
+	now := time.Now().UTC()
+	idA, s := seedShadowGroup(t, st, now)
+	for i := 0; i < 25; i++ {
+		b := farmSolve(fmt.Sprintf("192.0.%d.7", i), "Europe/Berlin")
+		b.TLSFP, b.URI = s.TLSFP, "/other-page?x="+b.IP
+		st.noteReject(groupObsOf(b, nil, now))
+	}
+	var idB string
+	for _, g := range st.List(now, 0) {
+		if g.ID != idA {
+			idB = g.ID
+		}
+	}
+	if idB == "" {
+		t.Fatal("second group not formed")
+	}
+	var lines []string
+	preLogLine = func(l string) { lines = append(lines, l) }
+	noteGroupPreMatch("203.0.113.1", "shop.example.gr", "/3338-zeno", "q=x", s.UA, shadowFPRaw, now)
+	noteGroupPreMatch("203.0.113.1", "shop.example.gr", "/other-page", "x=1", s.UA, shadowFPRaw, now)
+	noteGroupPreMatch("203.0.113.1", "shop.example.gr", "/other-page", "x=2", s.UA, shadowFPRaw, now) // B again: limited
+	if len(lines) != 2 || !strings.Contains(lines[0], "would_group_pre="+idA+" ") || !strings.Contains(lines[1], "would_group_pre="+idB+" ") {
+		t.Fatalf("pre lines: %q", lines)
+	}
+}

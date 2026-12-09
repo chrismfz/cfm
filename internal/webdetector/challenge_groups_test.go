@@ -208,6 +208,10 @@ func TestPathFamily(t *testing.T) {
 		"/":                      "/",
 		"":                       "-",
 		"/product-category?filter_size=1&filter_color=2": "/product-category?filter_color,filter_size",
+		"//3338-zeno?q=x":                    "/3338-zeno?q",
+		"/3338-zeno?cfm_rt=abc&cfm_nc=1&q=x": "/3338-zeno?q",
+		"/3338-zeno?cfm_nc=1":                "/3338-zeno",
+		"/%CE%BA%CE%B1%CF%86%CE%AD":          "/καφέ",
 	} {
 		if got := pathFamily(in); got != want {
 			t.Errorf("%q: %q want %q", in, got, want)
