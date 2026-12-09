@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
+	"time"
 )
 
 // CLIBuild identifies the cfm binary driving the CLI subcommands. Set
@@ -26,6 +28,9 @@ var (
 	cliStatus  = RunStatus
 	cliPreview = RunPreview
 	cliProbe   = RunProbe
+	// cliSelftest makes every policy fire: a test-host-safe trigger, but a
+	// help word must still never start one.
+	cliSelftest = RunSelftest
 )
 
 // RunCLI is the entry point invoked from cmd/cfm/main.go for `cfm lsm`.
@@ -69,6 +74,16 @@ func RunCLI(args []string) int {
 		return runDisableCmd(args[1:], os.Stdout)
 	case "restart":
 		return runRestartCmd(args[1:], os.Stdout)
+	case "selftest":
+		return runSelftestCmd(args[1:], os.Stdout)
+	case SelftestHelperArg:
+		// Normally started by selftest as the test user, short-circuited
+		// in main before its root check; a help word here prints usage.
+		if clihelp.Any(args[1:]) {
+			printUsage(os.Stdout)
+			return 0
+		}
+		return RunSelftestHelper(args[1:])
 	case "init":
 		// init takes no argument: `lsm init --help` ran the bring-up.
 		fs := flag.NewFlagSet("lsm init", flag.ContinueOnError)
@@ -153,6 +168,56 @@ func runStatusCmd(args []string, w io.Writer) int {
 	return 0
 }
 
+func runSelftestCmd(args []string, w io.Writer) int {
+	fs := flag.NewFlagSet("lsm selftest", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	userName := fs.String("user", "nobody", "unprivileged test user the triggers run as")
+	policies := fs.String("policy", "", "comma-separated policies to test (CFML-FS-005 or FS-005); default all")
+	jsonOut := fs.Bool("json", false, "emit machine-readable JSON")
+	wait := fs.Duration("wait", 5*time.Second, "how long to wait for the daemon to log the events")
+	if rc, done := handleFlagErr("lsm selftest", clihelp.Parse(fs, args), w); done {
+		return rc
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "lsm selftest: unexpected argument %q\n", fs.Arg(0))
+		printUsage(os.Stderr)
+		return 2
+	}
+	ids, err := parseSelftestPolicies(*policies)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "lsm selftest:", err)
+		return 2
+	}
+	return cliSelftest(w, SelftestOptions{User: *userName, Policies: ids, JSON: *jsonOut, Wait: *wait})
+}
+
+// parseSelftestPolicies reads --policy: CFML-FS-005, FS-005 or fs-005.
+func parseSelftestPolicies(s string) ([]PolicyID, error) {
+	if strings.TrimSpace(s) == "" {
+		return nil, nil
+	}
+	known := map[string]PolicyID{}
+	for _, p := range AllPolicies() {
+		known[strings.ToUpper(string(p.ID))] = p.ID
+	}
+	var out []PolicyID
+	for _, f := range strings.Split(s, ",") {
+		f = strings.ToUpper(strings.TrimSpace(f))
+		if f == "" {
+			continue
+		}
+		if !strings.HasPrefix(f, "CFML-") {
+			f = "CFML-" + f
+		}
+		id, ok := known[f]
+		if !ok {
+			return nil, fmt.Errorf("unknown policy %q", f)
+		}
+		out = append(out, id)
+	}
+	return out, nil
+}
+
 func runPreviewCmd(args []string, w io.Writer) int {
 	fs := flag.NewFlagSet("lsm preview", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -219,6 +284,13 @@ Subcommands:
                       enabled) then enable. Picks up changed allow_* lists,
                       [events] / [kmsg] knobs, and per-policy modes.
                       Needs root.
+  selftest [flags]    Make every attached policy fire once with a harmless
+                      trigger, as an unprivileged test user, and check that
+                      the daemon logged the event (lsm.log, "selftest
+                      nonce=..."; never mailed). Exits 1 when a policy
+                      failed. Needs root and a running cfm daemon.
+                      --user NAME (default nobody), --policy FS-005,...,
+                      --json, --wait 5s.
   init                One-shot bring-up: preflight + enable + status.
                       Requires /etc/cfm/lsm.conf to exist already
                       (install via the rpm/deb package or copy

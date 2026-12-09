@@ -581,6 +581,8 @@ func (l *Lifecycle) Stop() {
 // are read at activation like the rest of the policy set.
 func (l *Lifecycle) run(loader *Loader, extraPersistencePaths, allowExe []string) {
 	defer close(l.drainDone)
+	writeSelftestReady()
+	defer removeSelftestReady()
 	refresh := time.NewTicker(inodeMapsRefreshEvery)
 	defer refresh.Stop()
 	for {
@@ -590,9 +592,17 @@ func (l *Lifecycle) run(loader *Loader, extraPersistencePaths, allowExe []string
 			logInodeMapRefresh("watched inodes", res, err)
 			res, err = refreshSetuidInodes(loader.SetuidInodesMap(), allowExe)
 			logInodeMapRefresh("setuid inodes", res, err)
+			res, err = refreshKnobInodes(loader.KernelKnobInodesMap())
+			logInodeMapRefresh("kernel knob inodes", res, err)
 		case ev, ok := <-loader.Events():
 			if !ok {
 				return
+			}
+			// A `cfm lsm selftest` event is logged and nothing else,
+			// before the allowlist filter (it must not hide a selftest)
+			// and before every notify path (selftest_marker.go).
+			if selftestEventFor(ev) {
+				continue
 			}
 			if shouldSuppressEvent(ev) {
 				continue

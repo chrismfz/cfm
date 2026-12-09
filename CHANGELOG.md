@@ -20,6 +20,24 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **`cfm lsm selftest`: prove that every cfm-lsm policy still fires,
+  on a production node.**
+  - What: makes each attached policy fire once with a trigger that changes
+    nothing (run as `nobody`, on the run's own temp files: an exec of a
+    copy of `true` from a memfd, a raw socket the kernel refuses, a suid
+    bit on a non-executable temp file, …) and checks that the daemon
+    logged the event. Prints PASS / FAIL / SKIP per policy and exits 1
+    when one failed. Needs root and a running cfm daemon.
+  - Why: a policy that never fires looks exactly like a broken one. This
+    is the proof needed before a policy goes to enforce or is retired.
+  - The test events are in `lsm.log` as `selftest nonce=…` and are never
+    mailed. The daemon recognises them by process tree, not by name, and
+    the command refuses to run against an older daemon that would mail
+    them.
+  - Also: the daemon now re-syncs the FS-008 kernel-knob map every
+    minute, like the other inode maps.
+
 ### Fixed
 - **cfm-lsm CFML-OBS-004 (ptrace) mails only for an attach or a read of
   another user's process.**

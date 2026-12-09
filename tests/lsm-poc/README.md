@@ -12,6 +12,11 @@ users, BPF map creation from non-trusted comms. They are exactly what
 the LSM is supposed to catch — running them on a test host gives
 you a reproducible baseline of detection.
 
+For a production node, use `cfm lsm selftest` instead: one harmless
+trigger per policy, run as `nobody` on its own temp files, never mailed
+(`docs/cfm-lsm.md`, "Selftest"). This harness proves the threat models;
+the selftest proves the policies still fire.
+
 ## Hard rules — read before running
 
 1. **Test host only.** Never run on production. The harness creates a

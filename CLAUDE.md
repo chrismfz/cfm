@@ -613,7 +613,11 @@ rule's block never escalates into a 403_flood nft ban. Rule semantics live in
 New LSM rules ship noisy (the first burst needed extensive CRED/OBS/FS
 false-positive silencing) — budget for a tuning pass and honour prior LSM
 decisions. BPF bytecode can go stale: `make build` runs `verify-bpf-bindings`
-and `make release` regenerates objects; don't bypass these. Reference:
+and `make release` regenerates objects; don't bypass these. After a BPF or
+drain change reaches a node, `cfm lsm selftest` proves each policy still
+fires (harmless triggers as `nobody`, never mailed); a new policy gets a
+selftest row in the same change (`TestSelftestCoversEveryPolicy`), and a
+selftest PASS is the D3a evidence before enforce or retirement. Reference:
 `docs/cfm-lsm.md`, `docs/kernsec.md`.
 
 ### WAF → autoblock (`waf_security`) — move carefully
