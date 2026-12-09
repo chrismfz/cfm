@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.09
+
 ### Added
 - **Shadow reading: would a reject group have caught this client (G1, log
   only).** A solve, reject or confirm line whose key is a live reject group
@@ -104,8 +108,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
     origin only when its REAL uid is an account. A tenant's process that
     gains root after an exploit still alerts, and stays web origin. This
     replaces per-daemon allowlists: no list was added.
-
-## 2026.12.09
 
 ### Added
 - **Challenge reject groups (G0.1, display only).** The daemon now files
