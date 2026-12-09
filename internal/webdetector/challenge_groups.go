@@ -12,8 +12,9 @@ package webdetector
 // dm, UA major, cc, ASN, lang, voices, h2fp, the JA4 variant) are kept as
 // SETS, never in the key, and ja4 / h2fp separate nothing (stock Chrome, a
 // population). A key becomes a GROUP once it has groupMinRejects rejects from
-// groupMinNets distinct networks within groupTTL; below that it is a
-// candidate. A group lives while it rejects (groupTTL after its last one).
+// groupMinNets distinct networks while it lives; below that it is a
+// candidate. A key lives groupTTL after its last reject (each reject renews
+// it).
 //
 // Solves sharing a live key are kept in two parts, decided at read time:
 // people-like (real input — the input rescue's bar, or touch — or a path
@@ -24,13 +25,18 @@ package webdetector
 // It decides NOTHING: no challenge, ask, ban or score reads it. A group is a
 // population (cvh is a software renderer's hash, the tls_fp stock Chrome's);
 // G1 (would_group=, shadow) is the next step, gated on the people it would
-// catch. Bounded: groupMaxKeys keys, groupMaxMembers members and solvers per
-// group, groupMaxSet values per set; the rest is counted, never kept.
+// catch. Bounded: groupMaxKeys keys (a full store evicts a candidate before a
+// group, then the key with the fewest networks), groupNewKeysPerNet new keys
+// per network an hour (a client field rotated per reject would open a key
+// each time), groupMaxMembers members and solvers per group, groupMaxSet
+// values per set; the rest is counted, never kept. The solver split is an
+// ESTIMATE from client-reported readings, labelled so on every surface.
 
 import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -45,15 +51,19 @@ import (
 )
 
 const (
-	groupMinRejects = 20             // rejects in the TTL before a key is a group
-	groupMinNets    = 5              // distinct /24 (IPv4) or /48 (IPv6) networks
-	groupTTL        = 24 * time.Hour // a group lives this long after its last reject
-	groupMaxKeys    = 5000           // groups and candidates together
-	groupMaxMembers = 2000           // rejected clients kept per group (the rest counted)
-	groupMaxSolvers = 2000           // solving clients kept per group
-	groupMaxSet     = 64             // values kept per set (tz city, ASN, host, …)
-	groupListMax    = 200            // groups returned by a list read
-	groupSweepEvery = time.Minute
+	groupMinRejects    = 20             // rejects while the key lives before it is a group
+	groupMinNets       = 5              // distinct /24 (IPv4) or /48 (IPv6) networks
+	groupTTL           = 24 * time.Hour // a key lives this long after its last reject
+	groupMaxKeys       = 2000           // groups and candidates together
+	groupMaxMembers    = 500            // rejected clients kept per group (the rest counted)
+	groupMaxSolvers    = 500            // solving clients kept per group
+	groupMaxNets       = 500            // networks kept per group (the count stops there)
+	groupMaxSet        = 64             // values kept per set (tz city, ASN, host, …)
+	groupNewKeysPerNet = 20             // new keys one network may open per hour (a key flood)
+	groupListMax       = 200            // groups returned by a list read
+	groupSnapMax       = 200            // groups saved in the snapshot (candidates are not)
+	groupSnapMaxBytes  = 32 << 20       // a snapshot larger than this is not loaded
+	groupSweepEvery    = time.Minute
 )
 
 // ChallengeGroupsPath is the snapshot the daemon saves and restores (a var so
@@ -138,12 +148,17 @@ type challengeGroupStore struct {
 	mu        sync.Mutex
 	keys      map[string]*groupEntry
 	lastSweep time.Time
+	// new keys opened per network in the current hour: rotating a client
+	// field (scr, cvh) opens a new key per reject, so one network may open
+	// at most groupNewKeysPerNet an hour and cannot flood the key slots
+	newKeys      map[string]int
+	newKeysReset time.Time
 }
 
 var challengeGroups = newChallengeGroupStore()
 
 func newChallengeGroupStore() *challengeGroupStore {
-	return &challengeGroupStore{keys: map[string]*groupEntry{}}
+	return &challengeGroupStore{keys: map[string]*groupEntry{}, newKeys: map[string]int{}}
 }
 
 func (e *groupEntry) isGroup() bool {
@@ -319,9 +334,16 @@ func (st *challengeGroupStore) noteReject(o groupObs) {
 	st.sweepLocked(o.at)
 	e := st.keys[o.key]
 	if e == nil {
+		if o.at.Sub(st.newKeysReset) >= time.Hour {
+			st.newKeys, st.newKeysReset = map[string]int{}, o.at
+		}
+		if st.newKeys[o.net] >= groupNewKeysPerNet {
+			return
+		}
 		if len(st.keys) >= groupMaxKeys && !st.evictLocked() {
 			return
 		}
+		st.newKeys[o.net]++
 		e = &groupEntry{
 			ID: groupIDOf(o.key), Parts: o.parts, First: o.at,
 			Members: map[string]*groupMember{}, Nets: map[string]int{},
@@ -346,7 +368,7 @@ func (st *challengeGroupStore) noteReject(o groupObs) {
 	}
 	m.Last = o.at
 	m.N++
-	if _, ok := e.Nets[o.net]; ok || len(e.Nets) < groupMaxMembers {
+	if _, ok := e.Nets[o.net]; ok || len(e.Nets) < groupMaxNets {
 		e.Nets[o.net]++
 	}
 	for k, v := range map[string]string{
@@ -418,28 +440,34 @@ func evictOldestSolver(m map[string]*groupSolver) {
 	delete(m, k)
 }
 
-// evictLocked frees one key slot: the least recently seen candidate, else
-// the least recently seen group. false when the store is empty.
+// evictLocked frees one key slot: a candidate before a group, then the key
+// with the fewest networks, then the fewest rejects, then the least recently
+// seen — so a flood of one-network keys never pushes out a key that many
+// networks share. false when the store is empty.
 func (st *challengeGroupStore) evictLocked() bool {
-	var cand, grp string
-	var ct, gt time.Time
+	var victim string
+	var v *groupEntry
+	worse := func(a, b *groupEntry) bool { // a is a better victim than b
+		if a.isGroup() != b.isGroup() {
+			return !a.isGroup()
+		}
+		if len(a.Nets) != len(b.Nets) {
+			return len(a.Nets) < len(b.Nets)
+		}
+		if a.Rejects != b.Rejects {
+			return a.Rejects < b.Rejects
+		}
+		return a.Last.Before(b.Last)
+	}
 	for k, e := range st.keys {
-		if e.isGroup() {
-			if grp == "" || e.Last.Before(gt) {
-				grp, gt = k, e.Last
-			}
-		} else if cand == "" || e.Last.Before(ct) {
-			cand, ct = k, e.Last
+		if v == nil || worse(e, v) {
+			victim, v = k, e
 		}
 	}
-	switch {
-	case cand != "":
-		delete(st.keys, cand)
-	case grp != "":
-		delete(st.keys, grp)
-	default:
+	if v == nil {
 		return false
 	}
+	delete(st.keys, victim)
 	return true
 }
 
@@ -647,24 +675,78 @@ type groupSnapshot struct {
 	Entries []*groupEntry `json:"entries"`
 }
 
-// SaveChallengeGroups writes the store to ChallengeGroupsPath (atomic:
-// a temp file renamed over it).
+// SaveChallengeGroups writes the live groups (candidates left out, at most
+// groupSnapMax, most rejects first) to ChallengeGroupsPath: copied under the
+// lock, encoded and written outside it, atomically (temp file, fsync,
+// rename), so a save never holds up a verify.
 func SaveChallengeGroups() error { return challengeGroups.saveTo(ChallengeGroupsPath, time.Now()) }
 
-// LoadChallengeGroups restores the store from ChallengeGroupsPath, dropping
-// keys past their TTL; a missing file is an empty store.
+// LoadChallengeGroups restores the groups from ChallengeGroupsPath (start),
+// first removing the temp files of a save the daemon was killed in; a
+// missing file is an empty store.
 func LoadChallengeGroups() (int, error) {
+	removeStaleGroupTemps(ChallengeGroupsPath)
 	return challengeGroups.loadFrom(ChallengeGroupsPath, time.Now())
+}
+
+func removeStaleGroupTemps(path string) {
+	matches, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".challenge_groups-*.json"))
+	for _, m := range matches {
+		_ = os.Remove(m)
+	}
+}
+
+func (e *groupEntry) clone() *groupEntry {
+	c := *e
+	c.Members = make(map[string]*groupMember, len(e.Members))
+	for k, m := range e.Members {
+		mm := *m
+		c.Members[k] = &mm
+	}
+	c.Solvers = make(map[string]*groupSolver, len(e.Solvers))
+	for k, sv := range e.Solvers {
+		ss := *sv
+		c.Solvers[k] = &ss
+	}
+	c.Nets = make(map[string]int, len(e.Nets))
+	for k, n := range e.Nets {
+		c.Nets[k] = n
+	}
+	c.Sets = make(map[string]map[string]int, len(e.Sets))
+	for name, set := range e.Sets {
+		cs := make(map[string]int, len(set))
+		for k, n := range set {
+			cs[k] = n
+		}
+		c.Sets[name] = cs
+	}
+	if e.SetsDropped != nil {
+		c.SetsDropped = make(map[string]int, len(e.SetsDropped))
+		for k, n := range e.SetsDropped {
+			c.SetsDropped[k] = n
+		}
+	}
+	return &c
 }
 
 func (st *challengeGroupStore) saveTo(path string, now time.Time) error {
 	st.mu.Lock()
-	snap := groupSnapshot{Version: 1, Saved: now}
+	var groups []*groupEntry
 	for _, e := range st.keys {
-		snap.Entries = append(snap.Entries, e)
+		if e.isGroup() {
+			groups = append(groups, e)
+		}
 	}
-	b, err := json.Marshal(snap)
+	sort.Slice(groups, func(i, j int) bool { return groups[i].Rejects > groups[j].Rejects })
+	if len(groups) > groupSnapMax {
+		groups = groups[:groupSnapMax]
+	}
+	snap := groupSnapshot{Version: 1, Saved: now}
+	for _, e := range groups {
+		snap.Entries = append(snap.Entries, e.clone())
+	}
 	st.mu.Unlock()
+	b, err := json.Marshal(snap)
 	if err != nil {
 		return err
 	}
@@ -684,17 +766,31 @@ func (st *challengeGroupStore) saveTo(path string, now time.Time) error {
 		_ = tmp.Close()
 		return err
 	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
 	return os.Rename(tmp.Name(), path)
 }
 
+// loadFrom restores a snapshot: past-TTL, malformed (a nil member or solver)
+// or excess entries are dropped, every map is capped as the live store caps
+// it, and a file over groupSnapMaxBytes is refused.
 func (st *challengeGroupStore) loadFrom(path string, now time.Time) (int, error) {
-	b, err := os.ReadFile(path)
+	fi, err := os.Stat(path)
 	if os.IsNotExist(err) {
 		return 0, nil
 	}
+	if err != nil {
+		return 0, err
+	}
+	if fi.Size() > groupSnapMaxBytes {
+		return 0, fmt.Errorf("snapshot %s is %d bytes, over %d: not loaded", path, fi.Size(), groupSnapMaxBytes)
+	}
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return 0, err
 	}
@@ -706,20 +802,11 @@ func (st *challengeGroupStore) loadFrom(path string, now time.Time) (int, error)
 	defer st.mu.Unlock()
 	n := 0
 	for _, e := range snap.Entries {
-		if e == nil || now.Sub(e.Last) > groupTTL || len(st.keys) >= groupMaxKeys {
+		if n >= groupSnapMax || len(st.keys) >= groupMaxKeys {
+			break
+		}
+		if e == nil || now.Sub(e.Last) > groupTTL {
 			continue
-		}
-		if e.Members == nil {
-			e.Members = map[string]*groupMember{}
-		}
-		if e.Nets == nil {
-			e.Nets = map[string]int{}
-		}
-		if e.Sets == nil {
-			e.Sets = map[string]map[string]int{}
-		}
-		if e.Solvers == nil {
-			e.Solvers = map[string]*groupSolver{}
 		}
 		key := strings.Join([]string{e.Parts.TLSFP, e.Parts.Tells, e.Parts.Device, e.Parts.Scr, e.Parts.Fnt, e.Parts.CVH, e.Parts.TZRegion}, "|")
 		if groupIDOf(key) != e.ID {
@@ -728,8 +815,48 @@ func (st *challengeGroupStore) loadFrom(path string, now time.Time) (int, error)
 		if _, ok := st.keys[key]; ok {
 			continue // counted since start: keep the live one
 		}
+		sanitizeGroupEntry(e)
 		st.keys[key] = e
 		n++
 	}
 	return n, nil
+}
+
+// sanitizeGroupEntry drops nil members and solvers and caps every map.
+func sanitizeGroupEntry(e *groupEntry) {
+	members := map[string]*groupMember{}
+	for k, m := range e.Members {
+		if m != nil && len(members) < groupMaxMembers {
+			members[k] = m
+		}
+	}
+	e.Members = members
+	solvers := map[string]*groupSolver{}
+	for k, sv := range e.Solvers {
+		if sv != nil && len(solvers) < groupMaxSolvers {
+			solvers[k] = sv
+		}
+	}
+	e.Solvers = solvers
+	nets := map[string]int{}
+	for k, n := range e.Nets {
+		if len(nets) < groupMaxNets {
+			nets[k] = n
+		}
+	}
+	e.Nets = nets
+	sets := map[string]map[string]int{}
+	for name, set := range e.Sets {
+		if set == nil || len(sets) >= 32 {
+			continue
+		}
+		cs := map[string]int{}
+		for k, n := range set {
+			if len(cs) < groupMaxSet {
+				cs[k] = n
+			}
+		}
+		sets[name] = cs
+	}
+	e.Sets = sets
 }

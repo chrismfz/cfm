@@ -73,7 +73,7 @@ import {
     const n = num(side.clients);
     if (farmStandsOut(g)) {
       const grains = refusingGrains(side).map((r) => r.v + " " + r.n).join(", ");
-      return h("td", { class: "pt-r" }, h("span", { class: "pill danger", title: "farm through under a refusing grain: " + grains }, fmtInt(n)));
+      return h("td", { class: "pt-r" }, h("span", { class: "pill warn", title: "an estimate: solved like the group under a refusing grain (" + grains + ")" }, fmtInt(n)));
     }
     return h("td", { class: "pt-r" + (n ? "" : " muted") }, fmtInt(n));
   }
@@ -151,7 +151,7 @@ import {
     if (!rows.length) return h("span", { class: "muted" }, "-");
     return h("div", { class: "chip-pills" }, rows.map((r) => {
       const mark = markRefusing && r.refusing;
-      return h("span", { class: "pill" + (mark ? " danger" : ""), title: mark ? "a refusing grain" : null }, r.v + " " + fmtInt(r.n));
+      return h("span", { class: "pill" + (mark ? " warn" : ""), title: mark ? "a refusing grain" : null }, r.v + " " + fmtInt(r.n));
     }));
   }
 
@@ -215,7 +215,7 @@ import {
       hoursView(g.hours_utc),
       h("div", { class: "gr-sides" },
         sideView("People-like solvers", g.solvers_people_like, "real input, or a path off the group's top path family"),
-        sideView("Farm through", g.solvers_farm_through, "solved like the group: a grain other than unsolicited is a refusal it got past", true)),
+        sideView("Farm through (estimate)", g.solvers_farm_through, "an estimate from client-reported readings: no real input and the group's path family; a grain other than unsolicited is a refusal it got past", true)),
       h("h3", {}, "Sets (top 5)"),
       setsView(g.sets),
       membersView(g.members));

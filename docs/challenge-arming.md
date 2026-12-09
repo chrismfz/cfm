@@ -597,16 +597,20 @@ was this challenged" with a name and a cost instead of a count.
   ChallengeV2 reject is filed; a solve is filed only under a key that
   exists (it never creates one). The id is a hash of the key, so the same
   farm has the same id on every node.
-- **Bar:** a key is a group at 20+ rejects from 5+ networks (/24, IPv6 /48);
-  below it a candidate. A group lives 24 h after its last reject
-  (conservative, operator). Bounded: 5 000 keys (a candidate is evicted
-  before a group), 2 000 members and 2 000 solvers per group, 64 values per
-  set; the rest is counted.
+- **Bar:** a key is a group at 20+ rejects from 5+ networks (/24, IPv6 /48)
+  while it lives; below it a candidate. A key lives 24 h after its last
+  reject, each reject renewing it (conservative, operator). Bounded: 2 000
+  keys (a full store evicts a candidate before a group, then the key with
+  the fewest networks, then the fewest rejects), 20 new keys per network an
+  hour (every key field but `tls_fp` is client-reported: rotating `scr` per
+  reject would open a key each time), 500 members, 500 solvers and 500
+  networks per group, 64 values per set; the rest is counted.
 - **Shown:** the signature; rejects, clients (an IPv6 /64 is one), networks,
   `tz_mismatch_pct`, UTC hours; the top host and path family (first path
   segment + sorted query keys) with their share; the top-5 sets (host,
   path, cc, asn, tz city, dm, UA major, lang, voices, h2fp, ja4).
-- **Solvers sharing the key, two parts** (decided at read time):
+- **Solvers sharing the key, two parts, an ESTIMATE** (decided at read time,
+  from client-reported readings, labelled so on the page and in the API):
   people-like = real input (the input rescue's bar, `ptr ≥ 5` and
   `mv ≥ 100`, or touch) or a path off the group's top path family; the farm
   that got through = the rest. Each with grains, `v2_rescued` and countries.
@@ -615,10 +619,12 @@ was this challenged" with a name and a cost instead of a count.
   per-client origin seconds the daemon already keeps
   (`abuse_shadow_distributed`).
 - **Where:** `GET /api/v1/challenge/groups` / `group?id=` (admin only), MCP
-  `challenge_groups` (`node="all"` for the fleet), cfm-admin Web Detector →
-  Groups. Saved to `/var/lib/cfm/challenge_groups.json` every 5 minutes and
-  at stop, restored at start (a deploy keeps the last 24 h). Nothing reads
-  it to decide.
+  `challenge_groups` (`node="all"` for the fleet), cfm-admin Web → Reject
+  groups. The groups (at most 200, candidates left out) are saved to
+  `/var/lib/cfm/challenge_groups.json` every 5 minutes and at stop (copied
+  under the lock, written outside it) and restored at start (a deploy keeps
+  the last 24 h); a snapshot over 32 MB is refused. Nothing reads it to
+  decide.
 
 **G1, shadow.** `would_group=<id>` on a new client that matches a live
 group's signature. Measure how many people it would catch (GR/CY with real

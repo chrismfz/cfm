@@ -1,7 +1,9 @@
 package webdetector
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -110,7 +112,7 @@ func TestChallengeGroups_TTLAndCaps(t *testing.T) {
 	// members are capped, the rest counted
 	now := time.Now().UTC()
 	for i := 0; i < groupMaxMembers+10; i++ {
-		ip := fmt.Sprintf("10.%d.%d.%d", i/65536, (i/256)%256, i%256)
+		ip := fmt.Sprintf("10.%d.%d.1", i/256, i%256)
 		st.noteReject(groupObsOf(farmSolve(ip, "America/Chicago"), nil, now))
 	}
 	g := st.List(now, 0)
@@ -123,23 +125,48 @@ func TestChallengeGroups_TTLAndCaps(t *testing.T) {
 	}
 }
 
-// The key slots are bounded: a candidate is evicted before a group.
-func TestChallengeGroups_KeyCap(t *testing.T) {
+// One network opens at most groupNewKeysPerNet keys an hour (a client field
+// rotated per reject opens a key each time).
+func TestChallengeGroups_NewKeysPerNet(t *testing.T) {
 	st := newChallengeGroupStore()
 	now := time.Now().UTC()
-	for i := 0; i < 25; i++ {
+	for i := 0; i < 100; i++ {
+		s := farmSolve("203.0.113.1", "Asia/Tokyo")
+		s.Scr = fmt.Sprintf("%dx1", i)
+		st.noteReject(groupObsOf(s, nil, now))
+	}
+	if len(st.keys) != groupNewKeysPerNet {
+		t.Fatalf("one network opened %d keys", len(st.keys))
+	}
+	st.noteReject(groupObsOf(farmSolve("203.0.113.1", "Asia/Tokyo"), nil, now.Add(61*time.Minute)))
+	if len(st.keys) != groupNewKeysPerNet+1 {
+		t.Fatalf("the cap must reset after an hour: %d", len(st.keys))
+	}
+}
+
+// A full store evicts the key with the fewest networks first: a flood of
+// one-network keys never pushes out a real farm still under the bar, nor a
+// group.
+func TestChallengeGroups_KeyCapEviction(t *testing.T) {
+	st := newChallengeGroupStore()
+	now := time.Now().UTC()
+	for i := 0; i < 25; i++ { // a group
 		st.noteReject(groupObsOf(farmSolve(fmt.Sprintf("198.51.%d.7", i), "America/Chicago"), nil, now))
 	}
-	for i := 0; i < groupMaxKeys+5; i++ {
-		s := farmSolve("203.0.113.1", "Asia/Tokyo")
+	for i := 0; i < 19; i++ { // a real farm just under the bar: 19 networks
+		st.noteReject(groupObsOf(farmSolve(fmt.Sprintf("192.0.%d.7", i), "Europe/Berlin"), nil, now))
+	}
+	for i := 0; i < groupMaxKeys+50; i++ { // the flood: one key per reject, many networks
+		s := farmSolve(fmt.Sprintf("10.%d.%d.1", i/256, i%256), "Asia/Tokyo")
 		s.Scr = fmt.Sprintf("%dx1", i)
 		st.noteReject(groupObsOf(s, nil, now.Add(time.Duration(i)*time.Millisecond)))
 	}
 	if len(st.keys) != groupMaxKeys {
 		t.Fatalf("keys %d", len(st.keys))
 	}
-	if g := st.List(now, 0); len(g) != 1 {
-		t.Fatalf("the group was evicted for a candidate")
+	st.noteReject(groupObsOf(farmSolve("192.0.99.7", "Europe/Berlin"), nil, now.Add(time.Hour)))
+	if g := st.List(now.Add(time.Hour), 0); len(g) != 2 {
+		t.Fatalf("the group or the near-group was evicted by the flood: %d groups", len(g))
 	}
 }
 
@@ -183,5 +210,72 @@ func TestPathFamily(t *testing.T) {
 		if got := pathFamily(in); got != want {
 			t.Errorf("%q: %q want %q", in, got, want)
 		}
+	}
+}
+
+// A corrupt snapshot never panics the verify path, an oversized one is
+// refused, and a killed save's temp files are removed at start.
+func TestChallengeGroups_LoadHardening(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "challenge_groups.json")
+	now := time.Now().UTC()
+	st := newChallengeGroupStore()
+	for i := 0; i < 25; i++ {
+		st.noteReject(groupObsOf(farmSolve(fmt.Sprintf("198.51.%d.7", i), "America/Chicago"), nil, now))
+	}
+	if err := st.saveTo(p, now); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(p)
+	var snap groupSnapshot
+	_ = json.Unmarshal(b, &snap)
+	snap.Entries[0].Members["x"] = nil
+	snap.Entries[0].Solvers = map[string]*groupSolver{"y": nil}
+	snap.Entries = append(snap.Entries, nil)
+	b, _ = json.Marshal(snap)
+	_ = os.WriteFile(p, b, 0o600)
+	st2 := newChallengeGroupStore()
+	if n, err := st2.loadFrom(p, now); err != nil || n != 1 {
+		t.Fatalf("load: %d %v", n, err)
+	}
+	g := st2.List(now, 0) // view() over the loaded solvers
+	if len(g) != 1 {
+		t.Fatalf("groups %d", len(g))
+	}
+	for i := 0; i < groupMaxMembers+5; i++ { // evictOldestMember over the loaded members
+		st2.noteReject(groupObsOf(farmSolve(fmt.Sprintf("10.9.%d.%d", i/256, i%256), "America/Chicago"), nil, now))
+	}
+	_ = os.WriteFile(p, make([]byte, groupSnapMaxBytes+1), 0o600)
+	if _, err := newChallengeGroupStore().loadFrom(p, now); err == nil {
+		t.Fatal("an oversized snapshot was loaded")
+	}
+	tmp := filepath.Join(dir, ".challenge_groups-123.json")
+	_ = os.WriteFile(tmp, []byte("{}"), 0o600)
+	prev := ChallengeGroupsPath
+	ChallengeGroupsPath = filepath.Join(dir, "none.json")
+	defer func() { ChallengeGroupsPath = prev }()
+	if _, err := LoadChallengeGroups(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(tmp); !os.IsNotExist(err) {
+		t.Fatal("a stale temp file was left")
+	}
+}
+
+// The snapshot holds groups only, never candidates.
+func TestChallengeGroups_SnapshotGroupsOnly(t *testing.T) {
+	st := newChallengeGroupStore()
+	now := time.Now().UTC()
+	for i := 0; i < 25; i++ {
+		st.noteReject(groupObsOf(farmSolve(fmt.Sprintf("198.51.%d.7", i), "America/Chicago"), nil, now))
+	}
+	st.noteReject(groupObsOf(farmSolve("203.0.113.9", "Asia/Shanghai"), nil, now))
+	p := filepath.Join(t.TempDir(), "g.json")
+	if err := st.saveTo(p, now); err != nil {
+		t.Fatal(err)
+	}
+	st2 := newChallengeGroupStore()
+	if n, _ := st2.loadFrom(p, now); n != 1 || st2.Candidates() != 0 {
+		t.Fatalf("restored %d, candidates %d", n, st2.Candidates())
 	}
 }

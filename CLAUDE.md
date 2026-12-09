@@ -448,7 +448,9 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
     also clears the per-process token caches, from a `TestMain` or per test
     before resolving a token);
   - the `wafconfig` `SourcePath` / `LuaPath` (set per test; the sync is
-    started only by the daemon, never by the detectors manager).
+    started only by the daemon, never by the detectors manager);
+  - the `webdetector` `ChallengeGroupsPath` (`/var/lib/cfm/challenge_groups.json`,
+    set by the webdetector `TestMain`; saved only by the daemon).
 
   A new default path goes through the same kind of var
   (`TestFillDefaultsPathsFollowTheRedirectableDirs` fails a webdetector store

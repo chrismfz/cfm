@@ -29,11 +29,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   for 24 h after its last reject. Each group shows its signature, clients,
   networks, hours, top host and path family, what the farm rotates (time
   zone, device memory, browser version, ASN, country…), and the solvers
-  that share its key in two parts: people-like (real pointer or touch input,
-  or a different path) and the farm that got through, with the challenge
+  that share its key in two parts, an estimate from what the client reports:
+  people-like (real pointer or touch input, or a different path) and the
+  farm that got through, with the challenge
   grain each passed under, so a leak under a refusing challenge stands out.
   Country is shown, never used to decide. Nothing acts on a group. Read it in
-  cfm-admin (Web Detector → Groups), MCP `challenge_groups` (`node="all"` for
+  cfm-admin (Web → Reject groups), MCP `challenge_groups` (`node="all"` for
   the fleet: the same farm has the same id everywhere) or
   `GET /api/v1/challenge/groups` (admin only). Groups survive a restart
   (`/var/lib/cfm/challenge_groups.json`).
