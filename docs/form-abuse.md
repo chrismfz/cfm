@@ -1,8 +1,9 @@
 # Form abuse (plan)
 
-**Status: PLAN** (2026-12-09). Nothing below is built yet except the manual
-recipe (#1998). This doc is the plan of record for the form-abuse signal and
-its path-scoped arm. In [`challenge-arming.md`](challenge-arming.md) it is P9.
+**Status: PLAN** (2026-12-09, revised after a design review the same day).
+Nothing below is built yet except the manual recipe (#1998). This doc is
+the plan of record for the form-abuse signal and its path-scoped arm. In
+[`challenge-arming.md`](challenge-arming.md) it is P9.
 
 Bots fill a site's registration, contact or newsletter form with someone
 else's email address. The site's own mail then goes to that victim: an
@@ -22,43 +23,54 @@ Mail Monitor's `mail_script_spike`).
 ## 1. What the fleet showed (read-only, 8 nodes, 2026-12-09)
 
 Edge access logs (retained 12-02 / 12-07 → 12-09 by node), exim mainlogs
-(~11-22 → 12-09), and the `mail_script_spike` findings.
+(~11-22 → 12-09), the `mail_script_spike` findings and cfm-web's IP
+reputation.
 
 | Site (node) | Form | Endpoint | Who | What it cost | Seen by the mail alert? |
 |---|---|---|---|---|---|
 | mrrizos.gr (earth) | registration (WooCommerce) | `POST /register/` | 5 IPs, one /24 (Eternity, NL), one UA | 56 "account created" mails, 1:1 with the 302s, in the same second | yes, 93 min after the burst began |
 | freedivegear.gr (titan) | registration | `POST /my-account/` | 76 IPs, 41 /24s, one ASN (AS219329), one UA | 82 mails to targeted addresses (police, charities, universities) | no |
-| joinjewels.com (mars) | registration | `POST /my-account/?action=register` | the RCN farm, below | ~45 mails a day since at least 11-15 | **no**: the steady rate became the baseline |
+| joinjewels.com (mars) | registration | `POST /my-account/?action=register` | RCN, below | ~45 mails a day since at least 11-15 | **no**: the steady rate became the baseline |
 | greekdeli-hk.com (titan) | registration | same | RCN | 560 "account created" in 18 days against 4 orders | **no**: sent through SMTP-auth, which the script detector does not read |
 | seretistravel.gr (titan) | newsletter | `POST /wp-admin/admin-ajax.php?action=tnp&na=s` | RCN | 288 confirm / welcome mails | no (SMTP-auth) |
-| kinesiotherapy.gr, laura-flowers.gr (orion) | contact (CF7) | `POST /επικοινωνία/`, `/epikinonia/`, CF7 REST | RCN, ~200 POSTs a day each | unknown (no local mail: an external SMTP, or dropped) | no |
+| kinesiotherapy.gr, laura-flowers.gr (orion) | contact (CF7) | `POST /επικοινωνία/`, `/epikinonia/`, CF7 REST | RCN, ~200 POSTs a day each | **unknown** (no local mail: an external SMTP, or dropped): not counted as harm | no |
 | jannis.gr (earth) | contact (AJAX) | `POST /wp-admin/admin-ajax.php` (action in the body) | a few datacenter IPs, ~4 a day | ~4 mails a day | no |
 
-**The RCN farm:** AS6079, `74.82.105–107.0/24`, `9.232.112.0/24`,
-`9.232.117.0/24`.
-- One operation hitting at least 13 sites on titan, mars, orion and virgo.
-- A real browser engine: it loads CSS and JS.
-- Antique UAs (MSIE 6, BeOS, Gecko 1.8), a different one almost every POST.
+**The RCN pool (AS6079)** is far bigger than its form POSTs. cfm-web's IP
+reputation over 720 h:
+- 9 266 clients across 349 /24s;
+- 35 hosts on 7 nodes;
+- 10 502 `challenge_v2_reject` rows and 3 338 `waf_block` rows;
+- first seen 2026-12-08, which may only be cfm-web's retention.
 
-**What held in every case:**
-- **The endpoint's own baseline is about zero.** People register or write
-  less than once a day per site, and the abused endpoints had no
-  legitimate POST at all over the retained days. So any sustained POST
-  rate on a form endpoint is the signal.
-- **GET → POST in ≤ 3 s by the same client.** Median 1–5 s against 8 s and
-  65 s for the legitimate controls. The bots load the page (for the form
-  nonce), then post at once.
-- **A fixed, minimal sequence:** GET form → POST → GET (the 302's target)
-  and nothing else, with no browsing.
-- **A few networks:** one or a few /24s, or one ASN.
+It is a residential proxy pool, and it **fails ChallengeV2 wherever it is
+challenged**. Its form POSTs are one slice of it. Its form traffic carries
+antique UAs (MSIE 6, BeOS, Gecko 1.8), a different one almost every POST,
+and it fetches CSS / JS. Fetching assets does not prove that JS runs; the
+v2 rejects are the better evidence.
+
+**What held in the incidents (read during the abuse, so not yet a
+baseline):**
+- **The abused endpoints had no legitimate POST in the retained days.** This
+  was read during the abuse; whether people's forms elsewhere sit near zero
+  is F0's first question (§5).
+- **GET → POST was fast.** The bots load the form page (for its nonce),
+  then post at once. The median was 1–5 s, against 8 s and 65 s for two
+  legitimate controls whose sample is small. The bar is set from F0's
+  distribution, not from these numbers.
+- **The same short sequence of document requests:** GET form → POST → GET
+  (the 302's target), and no other pages. Assets are not counted: RCN loads
+  them.
+- **The posting networks were absent from the site's readers** (§4,
+  `lift`).
 
 **What did not hold:**
 - **"POST without a page load"** is the inverse of the hope. The bots load
   the form page first, while legitimate AJAX POSTs often have no GET of
   the same path.
-- **"No assets", "one UA".** The RCN farm loads assets and rotates UAs.
-  Behind Cloudflare, assets can be served from its cache and never reach
-  the edge.
+- **"No assets", "one UA".** RCN loads assets and rotates UAs. Behind
+  Cloudflare, assets can be served from its cache and never reach the
+  edge.
 - **A volume spike.** The slow farms (45 a day, 4 a day) never spike, which
   is why the mail alert missed them.
 
@@ -73,108 +85,284 @@ Edge access logs (retained 12-02 / 12-07 → 12-09 by node), exim mainlogs
 The doctrine is challenge-arming.md §5.1. For forms it means:
 - **Challenge, never block.** A person filling the form pays one
   challenge, which is the point of the feature.
-- **Path-scoped.** The arm covers the form endpoint (and, for AJAX forms,
-  the page that holds the form), never the whole vhost. Narrowing, never
-  widening.
-- **A single reading never arms.** A behaviour tell (fast GET→POST, the
-  fixed sequence) **and** a concentration tell (few /24s, one ASN, one UA)
-  together, on an endpoint whose own baseline is near zero.
-- **GR/CY is never a criterion.** Country and ASN never arm alone. A
-  network is a population.
-- **Shadow first**, then a suggestion, then automatic, each step with a
-  read, a kill switch and a D3 exit contract.
-- **`admin-ajax.php?action=…` is never an edge key** (`docs/waf.md` FP case
-  6). A form behind admin-ajax or a REST route is armed through the page
-  that holds it, never through the endpoint itself.
+- **Path-scoped, narrowing, never widening.** The arm covers the form
+  endpoint, and a form page only when that page is narrow (§5 F2). Never
+  the whole vhost.
+- **A single reading never arms.** A behaviour tell **and** a
+  concentration tell together. Concentration is measured as **lift**
+  against the site's own readers (§4), never as a raw "top ASN" share. A
+  raw share is a GR/CY criterion in disguise: a Greek site's readers are
+  over half one of three Greek carriers.
+- **GR/CY is never a criterion.** A network is a population: a mobile CGNAT
+  /24 holds many people.
+- **Shadow first**, then a suggestion, then automatic. Each step comes with
+  a read, a kill switch, an exit contract, and the D3a retire rule (a fleet
+  read through the CFM MCP, never reasoning alone).
+- **`admin-ajax.php?action=<x>` as a POST challenge key is allowed;
+  never as an exemption.** `docs/waf.md` FP case 6 rejected an
+  `action`-keyed exemption: an attacker moves `action` into the body and
+  walks through. A challenge keyed on the query `action` only narrows.
+  An attacker can dodge it the same way, but it exempts no one.
+  (Decision 2026-12-09, from the review.)
 
 ## 3. Which paths are form endpoints
 
-A "form endpoint" is a (vhost, path family) that receives POSTs. Two
-sources:
+**The endpoint key is its own, not `familyOf`.**
+- `familyOf` keeps only the first path segment plus query keys. That folds
+  `/el/contact/` into `/el/..`, all `wc-ajax` actions into `/?wc-ajax`, and
+  `wp-login.php?action=register` into `?action=lostpassword`.
+- The key here is the decoded, normalised full path, plus the **values** of
+  a short allowlist of routing query keys: `action`, `na`, `wc-ajax`,
+  `route`, `rest_route`, `option`, `task`, `controller`.
+
+**Two sources:**
 - **Known.** The recipe's table (`REGISTER_PLATFORMS` in `rules-model.js`)
   for registration and password reset, plus a contact / newsletter table
   to add: CF7's REST `…/contact-forms/<id>/feedback`, the Newsletter
-  plugin's `admin-ajax?action=tnp` (as a reading only, see §2), and
-  `contact` / `epikoinonia` / `επικοινωνία` style page slugs.
-- **Learned.** Any path family of a vhost whose POSTs are rare over the
-  long window and whose responses are 200 / 302 to the form's own page.
-  This catches localized slugs (`/ο-λογαριασμός-μου/`) and custom forms.
+  plugin's `admin-ajax?action=tnp`, `contact` / `epikoinonia` /
+  `επικοινωνία` page slugs.
+- **Learned.** Any endpoint of a vhost that receives POSTs whose responses
+  are 200 / 302 and that the known table does not name.
+  - Learned paths are chosen by whoever posts, so they are capped per
+    vhost and per /24, like the auth corpus.
+  - Learned endpoints are readings, never arms, until a read shows what
+    they are.
 
-Learned endpoints are readings until a read shows they do not include
-checkout, cart, login or API traffic. Login is the login ledger's (the
-`login_*` rows), not this.
+**Kinds** are labelled and two are left out:
+- `register`, `reset`, `contact`, `newsletter`, `learned`;
+- `comment` (`wp-comments-post.php`) and `checkout` (`?wc-ajax=checkout`,
+  the store API) are excluded.
 
-The path family is `familyOf` (challenge_groups.go): the decoded path with
-query keys, never values.
+**Login is not this.** It is the login ledger's (`login_*` rows), but the
+ledger reads only paths containing "login" / "admin". WooCommerce
+`/my-account/` carries both the login and the registration form, so the
+edge's form facts (§4) tell them apart.
 
 ## 4. The signal (F0, shadow)
 
-Per (vhost, form endpoint), the daemon keeps:
-- **POSTs** in a 10-minute window, a 24-hour window and the 7-day
-  baseline;
-- **distinct clients** (`ipkey.Client`), **/24s** (IPv6 /48) and **ASNs**;
-- **`fast`**: the share of POSTs whose client GET the form page (the same
-  path, or the page that led to it) ≤ 3 s before. This needs a small
-  per-client "last page GET" memory, bounded and expiring in ~60 s;
-- **`seq`**: the share of clients whose whole visit is GET → POST (→ GET);
-- **the status mix** (200 / 302 / 4xx). A 302 to the account page is a
-  success on WooCommerce registration;
-- **`top_net`**: the share of the top /24 and top ASN.
+### What the edge adds: form facts
 
-The candidate rule:
+The daemon's ingest already has a lot:
+- the client (realip, so behind Cloudflare too);
+- method, path, status, timing;
+- the **Referer** (ingest column 10, `LogRec.Ref`);
+- the Location (`uloc=`);
+- Site Cache hits, since `log_by_lua` runs for them.
 
-| Reading | Proposed bar |
+It lacks what tells a form submit apart. For a POST to a known form
+endpoint, the edge adds one more column the way column 14 (the login
+column) did. An older daemon folds extra columns into the bypass flag
+(log-cfm.lua), so this ships the same way. The column carries:
+- **which body fields are present**, never their values (`register` /
+  `email` vs `login` / `password`), read through `php_request_fields`;
+- **the `wordpress_logged_in_` cookie** set on the response. WooCommerce
+  logs the user in right after registering, so this means **an account
+  was created**: the cost, known instead of inferred;
+- **an AJAX / JSON bit** from Content-Type, `Sec-Fetch-Mode` and
+  `X-Requested-With`. It decides a POST arm against a page arm, and keeps
+  a mobile app's JSON endpoint (which cannot solve a challenge) unarmed.
+
+### What the daemon keeps per (vhost, endpoint)
+
+- **POSTs and successes** (302 to the account page, `logged_in`, 200 with
+  the form's own success page) in a 10-minute window and a 24-hour window.
+- **The baseline: a low percentile (for example the 25th) of the daily
+  counts over 14 days, counting only POSTs that are not suspect.** Not
+  suspect means not `fast`, not from a lifted network, and not on a day
+  that read `would_arm=1`. A mean over all POSTs would learn the drip:
+  joinjewels' 45 a day would become its normal after a week, the same
+  failure the mail alert has.
+- **Distinct clients** (`ipkey.Client`), **/24s** (IPv6 /48) and **ASNs**,
+  each a capped set of 64.
+- **`fast`:** for each POST, the delay since the same client's GET of the
+  POST's Referer page, or of the same path when there is no Referer.
+  - Kept as a distribution, not a share.
+  - The bar is set from F0's read against the site's own non-suspect
+    POSTs.
+- **`seq`:** the share of posting clients whose document requests in the
+  window are only GET form → POST (→ GET target). Assets are not counted.
+- **`lift`:** the posting share of a network (an ASN and a /24) divided by
+  that network's share of the vhost's own document GETs over the same 24 h
+  and the baseline days.
+  - AS6079 on a Greek shop reads close to 100 % of the POSTs against close
+    to 0 % of the readers.
+  - A Greek carrier reads a lift near 1.
+- **The status mix and the AJAX share.**
+
+### Bounds and persistence
+
+- **The "last document GET" memory** is a new per-request hook: abuse_shadow
+  today runs per tick, never per request.
+  - It records document GETs only, one slot per `ipkey.Client` (path +
+    time).
+  - It has an LRU cap (for example 200 000 entries) and a per-/24 cap, and
+    expires after ~10 minutes.
+- **Endpoints** are capped per vhost and per node.
+- **The baseline** is persisted the way `challenge_groups.json` is:
+  - an atomic temp-file-and-rename save every 5 minutes;
+  - a path var that tests point at a temp dir (CLAUDE.md §5 test
+    isolation);
+  - package state, so a `detectors.conf` reload keeps it.
+
+### The candidate rules
+
+These are a starting point for the F0 read, not decided.
+
+| | Rule |
 |---|---|
-| 24 h POSTs | ≥ 10, and ≥ 5 × the 7-day daily baseline (a baseline of 0 counts as 1) |
-| Clients | ≥ 3 distinct |
-| Behaviour (`fast`) | ≥ 60 % |
-| Concentration | top /24 or top ASN ≥ 50 %, or one UA ≥ 80 % |
+| **Relative** | 24 h POSTs ≥ 10 and ≥ 5 × the baseline (a baseline of 0 counts as 1), from ≥ 3 clients, `fast` well below the site's own non-suspect delays, and a network with lift ≥ 10 holding ≥ 50 % of the POSTs |
+| **Absolute** | ≥ N successes a day for D days on an endpoint whose page has a small reader audience, with a lifted network. This catches a drip the relative rule has learned |
+| **Per client** | ≥ 2 successful registrations from one `CountKey` in 24 h on one vhost is not a person: a `would_mark` reading (§5 F2) |
+| **Never arm** | a path that saw a JSON POST, or a non-browser UA, in the window (an app or CRM); `kind=comment` / `checkout` |
 
-The numbers are a starting point for the F0 read, not decided. A 10-minute
-form of the same rule catches a burst, as on mrrizos.
+### The line
 
-**The line.** `cfm.abuse_shadow.log`:
+`cfm.abuse_shadow.log`:
 
 ```
-[abuse-shadow] signal=form_abuse host=<h> path=<family> kind=register|contact|newsletter|learned posts10m= posts24h= base=<per day> clients= nets= asns= fast=<pct> seq=<pct> st=<200:n,302:n,4xx:n> top_net=<cidr>:<pct> top_asn=<asn>:<pct> would_arm=0|1 why=<rule terms>
+[abuse-shadow] signal=form_abuse host=<h> path=<endpoint key> kind=register|reset|contact|newsletter|learned posts10m= posts24h= ok24h= base=<per day> clients= nets= asns= fast_p50=<ms> fast_site_p50=<ms> seq=<pct> ajax=<pct> st=<200:n,302:n,4xx:n> lift_net=<cidr>:<x>:<pct> lift_asn=<asn>:<x>:<pct> would_arm=0|1 rule=relative|absolute why=<terms>
 ```
 
-Written at most once per (host, path) per 10 min. Behind it, a
-`detection_history` row `form_abuse` per (host, path) per day, so the fleet
-read and cfm-web see it.
+- **When it is written:** only above a floor (`posts24h ≥ 10`), so quiet
+  endpoints do not flood the log, and at most once per (host, endpoint)
+  per 10 minutes.
+- **The history row:** a `detection_history` row `form_abuse` per (host,
+  endpoint) per day, so the fleet read and cfm-web see it.
+- **The readings** are also served by the admin-only
+  `/api/v1/webdet/vhost-profile` handler. The `vhost_profile` log line
+  covers only vhosts with ≥ 50 IPs and the top 30, and the abused shops
+  are small.
+- **`abuseshadow.Summarize`** learns the signal.
 
-**Joined with the mail side.** When `mail_script_spike` (or a future
-SMTP-auth twin, §7) fires for a cPanel user, its vhosts' `form_abuse`
-lines of the same 2 h are named in the finding: "the mails follow POSTs to
-`/register/` on mrrizos.gr from 2.26.150.0/24". The finding then points at
-the endpoint, not only the script directory.
+### Scoped callers
+
+The `form_abuse` row lands in `history/events`, which scoped (cPanel)
+callers read. From F0:
+- `top_net`, `top_asn`, `lift_*`, `why`, the thresholds and any cross-vhost
+  field go into `scopedRedactedPayloadKeys`, following the arm ledger.
+- The host, endpoint, counts and armed / since stay visible.
+- `docs/endpoint_scope_inventory.md` is updated in the same change.
+
+### Joined with the mail side
+
+When `mail_script_spike` (or a future SMTP-auth twin, §7) fires for a cPanel
+user, its vhosts' `form_abuse` lines of the same 2 h are named in the
+finding: "the mails follow POSTs to `/register/` on mrrizos.gr from
+2.26.150.0/24". The finding then points at the endpoint, not only the
+script directory. The `mail_*` rows are server-only; a joined line a tenant
+can read never copies recipients or script directories.
 
 ## 5. The steps
 
-- **F0, shadow** (the line, the history row, the surfaces in §6).
-  - Read after a week, on two counts:
-    - the incidents above, which must read `would_arm=1`;
-    - people's forms: GR/CY clients with real input who post to a form
-      endpoint that would arm.
-  - Exit to F1 when the RCN / mrrizos / freedive class read `would_arm=1`
-    and people's forms read 0.
-- **F1, suggestion.** The vhost card in cfm-admin and the `form_abuse`
-  finding offer one click: the #1998 recipe for that vhost's platform, or a
-  path rule for a learned endpoint. The rule is created disabled, per the
-  recipe policy, and enabled by the operator.
-- **F2, automatic, path-scoped.**
-  - **What.** A `challenge_v2` arm on the endpoint. For an AJAX or REST
-    form, the arm goes on the page that holds the form instead, so the
-    visitor has a clearance by the time they submit: a fetch cannot show
-    a challenge page.
-  - **Where it is booked.** In the arm ledger as `source=form_abuse`, a
-    P8 segment whose segment is a path.
-  - **Lifetime.** A TTL of 24 h, renewed while the signal holds, and
-    lifted by the cooled read like the other automatic arms.
-  - **Kill switch.** `CHALLENGE_V2_AUTO_FORM`, reserved and off until the
-    F1 read.
-  - **Scope.** Never the whole vhost, never a block. A Challenge exclude
-    or a manual rule wins.
+### Before F0: does a challenge stop it?
+
+The F2 arm is only worth building if a challenge on the form cuts the mail.
+1. **Run the manual #1998 recipe on 2–3 RCN victim sites** (greekdeli,
+   joinjewels, seretistravel: the operator's call). Count their "account
+   created" / "confirm" mails in the days before and after.
+2. **Read the verify side for RCN's addresses on those sites:**
+   `challenge_solved` against `challenge_v2_reject`, and `v2_rescued`.
+
+If the farm solves, the signal still has value (seeing it, the mail join),
+but F2 needs the per-client mark (below) to matter.
+
+### F0, shadow
+
+The line, the history row, the surfaces in §6. Read after a week, on a
+stated sample:
+- **Every incident in §1** must read `would_arm=1` (the relative or the
+  absolute rule), except the "unknown cost" ones, which are not counted.
+- **People's forms must read 0.** The sample is:
+  - all `/my-account/` and `wp-login.php?action=register` POSTs on every
+    WooCommerce site with real orders;
+  - any endpoint with ≥ 10 POSTs a day that is not abused: events,
+    newsletters, schools, campaigns.
+- **The cost, checked against exim:** the successes counted against the
+  "account created" mails.
+
+Exit to F1 when both hold.
+
+### F1, suggestion
+
+The vhost card in cfm-admin and the `form_abuse` finding offer one click:
+- the #1998 recipe for that vhost's platform;
+- or a path rule for a learned endpoint.
+
+The rule is created disabled, per the recipe policy, and the operator
+enables it.
+
+The fleet view is a measurement at F1. cfm-web reads the `form_abuse` rows
+(and may feed `ip_reputation`). Any fleet action is an operator click:
+there is no path-scoped fleet policy, and the fleet ASN policies cover the
+whole vhost.
+
+### F2, automatic, path-scoped
+
+F2 depends on what does not exist yet, so it is ordered **after P8 S2**:
+automatic segment arms and the ledger booking them.
+
+**Choose one before it is built:**
+- **Auto-written traffic rules:**
+  - `note auto:form_abuse`;
+  - a fixed priority band below the operator's allows (for example
+    240–244);
+  - `match.until` for the TTL, which an older cfm freezes as inert;
+  - a per-vhost cap.
+- **Or** a separate auto-arm store read in the same `Simulate` path.
+
+**The ledger** is LOG-ONLY and holds one open arm per host
+(`vhost_arm_ledger.go`). It becomes multi-arm per host, or gets a form-arm
+ledger of its own.
+
+**Where the arm goes:**
+- **A native form:** the POST only. A challenged POST is stored and
+  replayed after the solve (`store_post_resume` / `cfm_rt`):
+  form-urlencoded, multipart, JSON and text/plain up to 512 KB, within
+  90 s, for the same IP. Only those who submit pay. (The #1998 recipe's
+  warning that a challenged POST loses what was typed is wrong for native
+  forms and gets fixed separately.)
+- **An AJAX / REST form:** the page that holds it, because a fetch cannot
+  show a challenge page. If the form's Referer pages spread across the
+  site (a footer newsletter, a sitewide popup), the "page" is the whole
+  vhost. Then F2 does not arm and only suggests.
+
+**The clearance:**
+- A client holding a valid `cfm_clearance` skips traffic rules at Step 2b,
+  60 minutes by default. A farm that solves once would get an hour of
+  free POSTs.
+- So the form arm is booked as a **v2 rung mark** (as a `challenge_v2`
+  rule does through `MarkChallengeV2`).
+- A client read by the per-client rule (≥ 2 successful registrations in
+  24 h) gets a per-IP v2 mark and its clearance revoked, the way the
+  malpath challenge does.
+- **The arm works against clients that cannot solve.** For RCN that is
+  what §1's rejects suggest, and the "before F0" check confirms it.
+
+**Lift, outcome and switches:**
+- **While armed,** the signal counts attempts, challenged ones included,
+  with the edge's upstream name split out. It does not count only the
+  POSTs that reach the origin, which read "cooled" once armed and would
+  make the arm flap.
+- **An `arm_outcome` row:** challenged, solved with real input, rejected,
+  reached origin, successes.
+- **Lifts:**
+  - when the solves are people (`would_lift=humans`);
+  - flagged `ineffective` when solves keep pace with POSTs;
+  - a re-arm backs off (P4).
+- **The kill switch** `CHALLENGE_V2_AUTO_FORM` (reserved, in
+  `detconf.KeyTypes` when built) also removes live automatic arms, not
+  only new ones.
+- **What wins over it:**
+  - a manual rule wins;
+  - a Challenge exclude wins, as new behaviour F2 builds: today
+    `ChalExcludeHot` covers only the vhost action, never a rule's
+    challenge.
+
+**The tenant:**
+- A cPanel user sees "Form protection on `/register/` (auto)".
+- Removing or disabling the automatic rule writes a tombstone (no re-arm
+  for N days) and notifies the operator, like `tenant_waf_exclude`. A
+  tenant's host-wide Challenge exclude is not the only way out.
 
 ## 6. Where it shows
 
@@ -186,9 +374,11 @@ itself" instead of a whole-vhost arm or a farm-specific one.
   - on the vhost card and the Web traffic page, a "Form arm: `/register/`
     (auto, since 14:02, 54 POSTs from 1 /24)" badge;
   - the arm ledger lists `source=form_abuse` rows with the path.
-- **MCP:** `vhost_profile` carries the form endpoints and their readings.
-  The `form_abuse` history rows come through `detection_history`.
+- **MCP:** the vhost-profile handler carries the form endpoints and their
+  readings. The `form_abuse` history rows come through
+  `detection_history`.
 - **The mail finding:** names the endpoint (§4).
+- **The tenant:** the badge (§5 F2), and the redacted history row (§4).
 
 ## 7. The mail side (a separate track)
 
@@ -210,20 +400,25 @@ These belong in `docs/mail-abuse.md` and are planned there, not here.
 
 ## 8. Honest limits
 
-- **Edge retention is days** (12-02 to 12-07 by node). The baseline needs
-  the daemon's own counters, not a log read.
-- **The edge logs carry no Referer and no body.** "The page that led to
-  the POST" is the same client's last GET; what a 200 meant to the form is
-  inferred, not known.
-- **Behind Cloudflare** the client is the `CF-Connecting-IP` (a trusted
-  proxy), as everywhere else. Assets may never reach the edge.
-- **A farm that waits between GET and POST** defeats `fast`. A farm that
-  spreads over many networks defeats the concentration tell. Then the arm
-  stays off and the mail side is what is left.
+- **Edge log retention is days** (12-02 to 12-07 by node). The baseline
+  comes from the daemon's own persisted counters, not a log read.
+- **No form bodies.** The form facts carry which fields were present,
+  never their values. A 200's meaning is known only where a success page,
+  a 302 or `logged_in` says so.
+- **A page Cloudflare caches never reaches the edge.** Then `fast` finds no
+  GET, and the POST looks like one without a page load.
+- **A farm can defeat the readings.** One that waits between GET and POST
+  defeats `fast`. One that spreads over the site's own reader networks
+  defeats `lift`. Then the arm stays off and the mail side is what is
+  left.
+- **A farm that solves** passes a path arm unless the per-client mark
+  catches it (§5 F2).
 
 ## 9. Now, by hand
 
-The sites on the RCN farm's list (titan, mars, orion, virgo) are
-candidates for the #1998 recipe, or for a rule challenging AS6079 on the
-form paths only. RCN is a US residential ISP, so this is a challenge, not
-a block, and it is the operator's call.
+- **The #1998 recipe** on the RCN victim sites is the "before F0" check
+  (§5). That is the operator's call.
+- **There is no rule for AS6079 on the form paths:** traffic rules have no
+  `asn_in` match yet (P8 S2 lists it). An `ip_any` rule over 349 /24s is
+  not practical.
+- **The recipe's POST warning** (§5 F2) is a small separate fix.
