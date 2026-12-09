@@ -90,17 +90,18 @@ func TestChallengeSolvedLine_UAStack(t *testing.T) {
 
 // The hook's solved line reaches the JSON twin without its free-text geo
 // tail (which the parser would read as words, or as a key for an ASN name
-// holding "="), typed, with reason quoted when it is not a token.
+// holding "="), typed, with host and reason quoted when not a token (a
+// forged Host header cannot write a key).
 func TestChallengeSolvedLine_JSONTwin(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "cfm.challenges.json.log")
 	logging.SetChallengeJSONPathForTest(p)
 	logging.EnableChallengeJSON(true)
 	t.Cleanup(func() { logging.EnableChallengeJSON(false); logging.SetChallengeJSONPathForTest("") })
 	s := webdet.ChallengeSolve{
-		IP: "203.0.113.44", Host: "shop.example.com", URI: "/", UA: "Mozilla/5.0",
+		IP: "203.0.113.44", Host: `"x result=v2_reject ip=9.9.9.9`, URI: "/", UA: "Mozilla/5.0",
 		Country: "Greece", CountryISO: "GR", ASN: 6799, ASNName: "A=B Telecom",
 	}
-	webdet.LogChallengeOutcomeJSON(challengeSolvedLine(s, "WAF CVE", 602))
+	logChallengeSolved(s, "WAF CVE", 602)
 	b, err := os.ReadFile(p)
 	if err != nil {
 		t.Fatal(err)
@@ -109,7 +110,7 @@ func TestChallengeSolvedLine_JSONTwin(t *testing.T) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatalf("%s: %v", b, err)
 	}
-	if m["event"] != "solved" || m["asn_name"] != "A=B Telecom" || m["reason"] != "WAF CVE" ||
+	if m["event"] != "solved" || m["ip"] != "203.0.113.44" || m["dup"] != nil || m["asn_name"] != "A=B Telecom" || m["reason"] != "WAF CVE" ||
 		m["waf_rule_id"] != float64(602) || m["words"] != nil || m["A"] != nil {
 		t.Fatalf("hook line JSON: %v", m)
 	}

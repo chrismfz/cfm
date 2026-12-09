@@ -1917,11 +1917,11 @@ func classifyChallengeLine(ln string) (ip string, enforced, solved, ok bool) {
 }
 
 // reQuotedValue is a token that opens one of the client-chosen quoted values
-// these lines carry (ua="…, next="…). Only those keys: a host written
-// unquoted cannot start such a token (nginx refuses ASCII spaces in Host and
-// the split ignores the others), and a uri cannot either, because every
-// writer percent-encodes its spaces and quotes (webdetector.LogURI).
-var reQuotedValue = regexp.MustCompile(`^(ua|next)="`)
+// these lines carry (ua="…, next="…, and host="… since the verify outcome
+// lines quote a host that is not a plain token, webdetector.logToken). A uri
+// cannot start one, because every writer percent-encodes its spaces and
+// quotes (webdetector.LogURI).
+var reQuotedValue = regexp.MustCompile(`^(ua|next|host)="`)
 
 func readChallengeJournalStats(since string, en *enrich.Enricher) (challenged, solved int, topIPs, topASNs []HitCount) {
 	// Try journald first (if service logs go there)

@@ -307,10 +307,7 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 					reason = b.GetReason(s.IP)
 					wafRuleID = b.GetWAFRuleID(s.IP)
 				}
-				line := challengeSolvedLine(s, reason, wafRuleID)
-				logging.LogfCHALLENGES("%s", line+s.LegacyGeoTail())
-				// The JSON twin takes the line without the free-text tail.
-				webdet.LogChallengeOutcomeJSON(line)
+				logChallengeSolved(s, reason, wafRuleID)
 
 				// Record solve in challenge API store (best-effort)
 				w.eng.RecordChallengeSolved(s)
@@ -1363,6 +1360,14 @@ func challengeV2AutoVhostArmed(kv KV) []string {
 	}
 	armed, _, _ = webdet.ParseChallengeV2AutoVhost(webdet.DefaultChallengeV2AutoVhost)
 	return armed
+}
+
+// logChallengeSolved writes the hook's solved line: the text line with its
+// legacy free-text geo tail, and the JSON twin of the line without it.
+func logChallengeSolved(s webdet.ChallengeSolve, reason string, wafRuleID int) {
+	line := challengeSolvedLine(s, reason, wafRuleID)
+	logging.LogfCHALLENGES("%s", line+s.LegacyGeoTail())
+	webdet.LogChallengeOutcomeJSON(line)
 }
 
 // challengeSolvedLine renders the result=solved line the solved hook writes,

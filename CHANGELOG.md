@@ -24,21 +24,23 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **The challenge results as JSON Lines.** Every verify outcome (solved,
   rejected, asked to confirm, refused before scoring) is now also written to
   `/var/log/cfm/cfm.challenges.json.log`, one JSON object per line, next to
-  the text `cfm.challenges.log`, which is unchanged. It is built from the
-  same text line, so the two always agree, but typed for analysis: the input
-  readings are an object, the tells a list, the score and ASN numbers. That
-  makes a fleet read a few lines of `jq` instead of a regex per field. It is
-  about 30 % larger than the matching text lines, rotates with the other
-  `/var/log/cfm/*.log` files, and never leaves the node.
-  `[webdetector] CHALLENGE_JSON_LOG = 0` turns it off. In the text log, a
-  `host=` that is not a plain hostname (and the solved line's `reason=`) is
-  now quoted like `ua=`, so a forged Host header can no longer add a field
-  to the line.
+  the text `cfm.challenges.log` (unchanged but for the quoting below). It is
+  built from the same text line, so the two always agree, but typed for
+  analysis: the input readings are an object, the tells a list, the score
+  and ASN numbers. That makes a fleet read a few lines of `jq` instead of a
+  regex per field. It is about 30 % larger than the matching text lines,
+  rotates with the other `/var/log/cfm/*.log` files, and never leaves the
+  node.
+  `[webdetector] CHALLENGE_JSON_LOG = 0` turns it off. On these four
+  outcome lines of the text log, a `host=` that is not a plain hostname (and
+  the solved line's `reason=`) is now quoted like `ua=`, so a forged Host
+  header can no longer add a field to them.
 - **Shadow reading for a farm that now fakes one pointer event.** A
   ChallengeV2 solve whose only input is a single pointer-move event with no
   actual movement (no touch, no key) is now marked `would_ask_in=ptr1` on
   its `would_ask` line in `cfm.challenges.log`. On 2026-12-08, 46 of the 54
-  bot-farm members that got through a refusing challenge did exactly this, to dodge the no-input tell.
+  bot-farm members that got through a refusing challenge did exactly this,
+  to dodge the no-input tell.
   Nothing is asked yet: `CHALLENGE_V2_ASK_PTR1 = 1` makes the automatic
   confirm ask them (still only with a would_ask member on a suspect vhost),
   and its re-post then needs the button's click. It is never a score tell,

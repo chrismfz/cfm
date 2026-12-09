@@ -151,6 +151,8 @@ func TestChallengeLineJSON_HostCannotForge(t *testing.T) {
 	for name, line := range map[string]string{
 		"verify_reject": verifyRejectLine("198.51.100.9", evil, "bad_token", "/", "ua", ""),
 		"v2_reject":     ChallengeSolve{IP: "198.51.100.9", Host: evil, HumanityTells: "-", V2Grain: v2GrainVhost}.RejectLine(),
+		"v2_confirm":    ChallengeSolve{IP: "198.51.100.9", Host: evil, HumanityTells: "-", V2Grain: v2GrainVhost}.ConfirmLine(),
+		"solved":        ChallengeSolve{IP: "198.51.100.9", Host: evil}.SolvedLine(),
 	} {
 		b, ok := challengeLineJSON(line, now)
 		if !ok {
@@ -170,5 +172,56 @@ func TestChallengeLineJSON_HostCannotForge(t *testing.T) {
 	}
 	if d, _ := m["dup"].([]any); len(d) != 1 || d[0] != "ip" {
 		t.Fatalf("repeat must be listed: %v", m["dup"])
+	}
+}
+
+// Every numeric and list key, by an independent table (challengeJSONNumeric /
+// challengeJSONLists must not lose one silently).
+func TestChallengeLineJSON_TypeTable(t *testing.T) {
+	line := `[challenge] ip=1.1.1.1 host=a result=solved hs=80 ms=1 solve_ms=2 diff=3 asn=4 hs_add=5 ` +
+		`v2_confirm_ms=6 re_solve=7 re_solve_same=8 waf_rule_id=9 tells=a,b src=c,d would_ask=e+f ` +
+		`hs_add_by=g+h would_ask_weak=i+j tls_fp=0123`
+	b, ok := challengeLineJSON(line, time.Now())
+	if !ok {
+		t.Fatal("not converted")
+	}
+	var m map[string]any
+	_ = json.Unmarshal(b, &m)
+	for k, want := range map[string]float64{"hs": 80, "ms": 1, "solve_ms": 2, "diff": 3, "asn": 4, "hs_add": 5,
+		"v2_confirm_ms": 6, "re_solve": 7, "re_solve_same": 8, "waf_rule_id": 9} {
+		if m[k] != want {
+			t.Errorf("%s: want number %v, got %#v", k, want, m[k])
+		}
+	}
+	for k, want := range map[string][2]string{"tells": {"a", "b"}, "src": {"c", "d"}, "would_ask": {"e", "f"},
+		"hs_add_by": {"g", "h"}, "would_ask_weak": {"i", "j"}} {
+		l, _ := m[k].([]any)
+		if len(l) != 2 || l[0] != want[0] || l[1] != want[1] {
+			t.Errorf("%s: want list %v, got %#v", k, want, m[k])
+		}
+	}
+	if m["tls_fp"] != "0123" || m["dup"] != nil || m["words"] != nil {
+		t.Errorf("tls_fp/dup/words: %v", m)
+	}
+}
+
+// The verify outcome writers in challenge_server.go go through
+// logChallengeOutcome (text + JSON); a bare LogfCHALLENGES of a solve line
+// would drop its JSON twin.
+func TestChallengeOutcomeWritersFeedTheJSON(t *testing.T) {
+	src, err := os.ReadFile("challenge_server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"LogfCHALLENGES(\"%s\", solve.", "LogfCHALLENGES(\"%s\", s."} {
+		if strings.Contains(string(src), bad) {
+			t.Errorf("challenge_server.go writes an outcome line with %q: use logChallengeOutcome", bad)
+		}
+	}
+	for _, m := range []string{"SolvedLine", "RejectLine", "ConfirmLine"} {
+		n := strings.Count(string(src), "solve."+m+"()")
+		if n == 0 || n != strings.Count(string(src), "logChallengeOutcome(solve."+m+"())") {
+			t.Errorf("%s: %d calls, not all through logChallengeOutcome", m, n)
+		}
 	}
 }
