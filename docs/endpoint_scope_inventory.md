@@ -142,8 +142,8 @@ PprofWriteTimeout → SessionCookieTransport → goauth LoadAndSave →
   on this. The shared apiserver reaches the engine mux through
   `webdetRoutesProxy` on the `SharedAPIPrefixes` (`http_api.go:21`;
   mounted at package init by `registerWebdetRoutes`,
-  `internal/detectors/webdetector_register.go`). Until an engine runs (a node
-  with the web detector off, or after a reload turned it off), the proxy's
+  `internal/detectors/webdetector_register.go`). Until an engine has started
+  (a node with the web detector off), the proxy's
   handler is `webdetNotRunning`: an admin or scoped caller gets `503`
   `{"available":false}` (a scoped caller learns only that the detector is
   off), anyone else `403`. That includes `/api/v1/cpanel/user-info`, which

@@ -83,8 +83,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   MCP tools on them, e.g. `challenge_groups`) returned the dashboard's HTML
   page, because those routes were mounted only when the detector started.
   They are now mounted at start and answer a JSON 503
-  (`"available": false`) until the detector runs, and again after a reload
-  turns it off (before, a stopped detector's API kept answering).
+  (`"available": false`) until the detector starts.
 - **cfm-lsm CFML-OBS-004 (ptrace) mails only for an attach or a read of
   another user's process.**
   - What: every one of the ~180 000 OBS-004 events of the last month was

@@ -96,29 +96,6 @@ func mountWebdetRoutes(m *http.ServeMux) {
 	}
 }
 
-// clearWebdetRoutesHandler swaps a stopped engine's routes back to
-// webdetNotRunning, unless a newer engine has already swapped in its own
-// (compared as the mux pointer: a HandlerFunc is not comparable).
-func clearWebdetRoutesHandler(mx *http.ServeMux) {
-	webdetRoutesMu.Lock()
-	defer webdetRoutesMu.Unlock()
-	if cur, ok := webdetRoutesH.(*http.ServeMux); ok && mx != nil && cur == mx {
-		webdetRoutesH = webdetNotRunning
-	}
-}
-
-// clearWebdetRoutesOnDone hands mx's routes back when the engine's parent
-// context ends (a reload or shutdown). Not from RunOnce's stop block: that
-// runs only when the cancel lands during a tick, and a 2 s detector is idle
-// almost all the time, so a reload that turned the detector off left the
-// stopped engine answering.
-func clearWebdetRoutesOnDone(ctx context.Context, mx *http.ServeMux) {
-	go func() {
-		<-ctx.Done()
-		clearWebdetRoutesHandler(mx)
-	}()
-}
-
 func setWebdetRoutesHandler(h http.Handler) {
 	if h == nil {
 		h = webdetNotRunning
@@ -247,9 +224,6 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 		localMux := http.NewServeMux()
 		w.eng.RegisterHTTP(localMux)
 		setWebdetRoutesHandler(localMux)
-		if p := parentCtxFrom(ctx); p != nil { // never the per-tick ctx
-			clearWebdetRoutesOnDone(p, localMux)
-		}
 
 		registerWebdetRoutes() // normally already done at init
 		logging.Logf("[webdetector] routes handler updated")
