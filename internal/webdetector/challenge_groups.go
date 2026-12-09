@@ -16,10 +16,12 @@ package webdetector
 // candidate. A key lives groupTTL after its last reject (each reject renews
 // it).
 //
-// Solves sharing a live key are kept in two parts, decided at read time:
-// people-like (real input — the input rescue's bar, or touch — or a path
-// outside the group's top path family) and the farm that got through (the
-// rest), each with its grain and v2_rescued. The country is shown as a
+// Solves sharing a live key are split at read time, an ESTIMATE from
+// client-reported readings: people-like (real input — the input rescue's
+// bar, or touch — or a path none of the group's rejects used), the farm that
+// got through (no real input, on one of the group's paths) and undetermined
+// (no real input, and the path unknown: none recorded, or the group's path
+// set capped), each with its grain and v2_rescued. The country is shown as a
 // column only, never used to decide (doctrine: GR/CY is never a criterion).
 //
 // It decides NOTHING: no challenge, ask, ban or score reads it. A group is a
@@ -57,6 +59,9 @@ const (
 	groupMaxMembers    = 500            // rejected clients kept per group (the rest counted)
 	groupMaxSolvers    = 500            // solving clients kept per group
 	groupMaxNets       = 500            // networks kept per group (the count stops there)
+	groupCandMax       = 32             // members, solvers and networks kept per CANDIDATE
+	groupMaxHost       = 120            // a host is cut to this (as the path family)
+	groupMaxNewKeyNets = 50000          // networks tracked by the hourly new-key cap
 	groupMaxSet        = 64             // values kept per set (tz city, ASN, host, …)
 	groupNewKeysPerNet = 20             // new keys one network may open per hour (a key flood)
 	groupListMax       = 200            // groups returned by a list read
@@ -233,6 +238,23 @@ func tzRegion(tz string) string {
 	return tz
 }
 
+// cutUTF8 cuts s to at most n bytes without splitting a character.
+func cutUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return strings.ToValidUTF8(s[:n], "")
+}
+
+// groupCap is a per-key map's cap: the full one for a group, a small one for
+// a candidate (most keys never become a group).
+func (e *groupEntry) groupCap(full int) int {
+	if e.isGroup() {
+		return full
+	}
+	return groupCandMax
+}
+
 // groupNet is the client's network for the spread count: /24 or /48.
 func groupNet(ip string) string {
 	a := net.ParseIP(ip)
@@ -275,7 +297,7 @@ func pathFamily(uri string) string {
 		fam += "?" + strings.Join(keys, ",")
 	}
 	if len(fam) > 120 {
-		fam = strings.ToValidUTF8(fam[:120], "")
+		fam = cutUTF8(fam, 120)
 	}
 	return fam
 }
@@ -286,7 +308,7 @@ func groupObsOf(s ChallengeSolve, sig *humanitySignals, at time.Time) groupObs {
 	o := groupObs{
 		key: key, parts: parts,
 		client: ipkey.Client(s.IP), net: groupNet(s.IP),
-		host: orDash(s.Host), pathFam: pathFamily(s.URI),
+		host: orDash(cutUTF8(s.Host, groupMaxHost)), pathFam: pathFamily(s.URI),
 		cc: orDash(s.CountryISO), asn: int(s.ASN),
 		tzCity: orDash(s.TZ), uaMajor: solveUAMajor(s), lang: orDash(s.Lang),
 		voices: orDash(s.Voices), h2fp: orDash(s.H2FP), ja4: orDash(s.JA4),
@@ -334,6 +356,9 @@ func (st *challengeGroupStore) noteReject(o groupObs) {
 		if st.newKeys[o.net] >= groupNewKeysPerNet {
 			return
 		}
+		if _, known := st.newKeys[o.net]; !known && len(st.newKeys) >= groupMaxNewKeyNets {
+			return // a wide flood this hour: no new network opens a key
+		}
 		if len(st.keys) >= groupMaxKeys && !st.evictLocked() {
 			return
 		}
@@ -353,7 +378,7 @@ func (st *challengeGroupStore) noteReject(o groupObs) {
 	e.Hours[o.at.Hour()]++
 	m := e.Members[o.client]
 	if m == nil {
-		if len(e.Members) >= groupMaxMembers {
+		if len(e.Members) >= e.groupCap(groupMaxMembers) {
 			evictOldestMember(e.Members)
 			e.MembersDropped++
 		}
@@ -362,7 +387,7 @@ func (st *challengeGroupStore) noteReject(o groupObs) {
 	}
 	m.Last = o.at
 	m.N++
-	if _, ok := e.Nets[o.net]; ok || len(e.Nets) < groupMaxNets {
+	if _, ok := e.Nets[o.net]; ok || len(e.Nets) < e.groupCap(groupMaxNets) {
 		e.Nets[o.net]++
 	}
 	for k, v := range map[string]string{
@@ -384,7 +409,7 @@ func (st *challengeGroupStore) noteSolve(o groupObs) {
 	}
 	sv := e.Solvers[o.client]
 	if sv == nil {
-		if len(e.Solvers) >= groupMaxSolvers {
+		if len(e.Solvers) >= e.groupCap(groupMaxSolvers) {
 			evictOldestSolver(e.Solvers)
 			e.SolversDropped++
 		}
@@ -501,7 +526,8 @@ type ChallengeGroup struct {
 	Last          time.Time               `json:"last_seen"`
 	Rejects       int                     `json:"rejects"`
 	Clients       int                     `json:"clients"`
-	ClientsCapped bool                    `json:"clients_capped,omitempty"`
+	ClientsCapped bool                    `json:"clients_capped,omitempty"` // clients is a floor (the kept members)
+	NetsCapped    bool                    `json:"nets_capped,omitempty"`    // nets is a floor
 	Nets          int                     `json:"nets"`
 	TZMismatchPct int                     `json:"tz_mismatch_pct"`
 	Hours         [24]int                 `json:"hours_utc"`
@@ -512,6 +538,8 @@ type ChallengeGroup struct {
 	Sets          map[string][]GroupCount `json:"sets"`
 	PeopleLike    GroupSolverSide         `json:"solvers_people_like"`
 	FarmThrough   GroupSolverSide         `json:"solvers_farm_through"`
+	Undetermined  GroupSolverSide         `json:"solvers_undetermined"` // no real input, path unknown
+	PathSetCapped bool                    `json:"path_set_capped,omitempty"`
 	Members       []string                `json:"members,omitempty"`
 }
 
@@ -543,8 +571,9 @@ func groupPct(a, b int) int {
 func (e *groupEntry) view(withMembers bool) ChallengeGroup {
 	g := ChallengeGroup{
 		ID: e.ID, Signature: e.Parts, First: e.First, Last: e.Last,
-		Rejects: e.Rejects, Clients: len(e.Members) + e.MembersDropped,
+		Rejects: e.Rejects, Clients: len(e.Members),
 		ClientsCapped: e.MembersDropped > 0, Nets: len(e.Nets),
+		NetsCapped:    len(e.Nets) >= groupMaxNets,
 		TZMismatchPct: groupPct(e.TZMismatch, e.Rejects), Hours: e.Hours,
 		Sets: map[string][]GroupCount{},
 	}
@@ -560,17 +589,21 @@ func (e *groupEntry) view(withMembers bool) ChallengeGroup {
 	// a solve's path is off the group's family only when none of the group's
 	// rejects used it; with the path set capped that is unknown (not off)
 	paths, pathsCapped := e.Sets["path"], e.SetsDropped["path"] > 0
-	people := solverSideBuilder{}
-	farm := solverSideBuilder{}
+	people, farm, undet := solverSideBuilder{}, solverSideBuilder{}, solverSideBuilder{}
 	for _, sv := range e.Solvers {
-		// people-like: real input, or a path none of the group's rejects used
-		if sv.RealInput || (!pathsCapped && paths[sv.PathFam] == 0) {
+		switch {
+		case sv.RealInput: // people-like: real input
 			people.add(sv)
-		} else {
+		case paths[sv.PathFam] > 0: // one of the group's paths: the farm
 			farm.add(sv)
+		case pathsCapped || sv.PathFam == "-" || sv.PathFam == "":
+			undet.add(sv) // the path cannot tell
+		default: // a path none of the group's rejects used
+			people.add(sv)
 		}
 	}
-	g.PeopleLike, g.FarmThrough = people.side(), farm.side()
+	g.PeopleLike, g.FarmThrough, g.Undetermined = people.side(), farm.side(), undet.side()
+	g.PathSetCapped = pathsCapped
 	if withMembers {
 		for c := range e.Members {
 			g.Members = append(g.Members, c)
@@ -742,6 +775,11 @@ func (st *challengeGroupStore) saveTo(path string, now time.Time) error {
 	}
 	st.mu.Unlock()
 	b, err := json.Marshal(snap)
+	// never write a file the load refuses: drop the smallest groups until it fits
+	for err == nil && len(b) > groupSnapMaxBytes && len(snap.Entries) > 1 {
+		snap.Entries = snap.Entries[:len(snap.Entries)/2]
+		b, err = json.Marshal(snap)
+	}
 	if err != nil {
 		return err
 	}
@@ -803,7 +841,7 @@ func (st *challengeGroupStore) loadFrom(path string, now time.Time) (int, error)
 		if n >= groupSnapMax || len(st.keys) >= groupMaxKeys {
 			break
 		}
-		if e == nil || now.Sub(e.Last) > groupTTL {
+		if e == nil || now.Sub(e.Last) > groupTTL || e.Last.After(now.Add(time.Hour)) {
 			continue
 		}
 		key := strings.Join([]string{e.Parts.TLSFP, e.Parts.Tells, e.Parts.Device, e.Parts.Scr, e.Parts.Fnt, e.Parts.CVH, e.Parts.TZRegion}, "|")

@@ -602,20 +602,25 @@ was this challenged" with a name and a cost instead of a count.
   reject, each reject renewing it (conservative, operator). Bounded: 2 000
   keys (a full store evicts a candidate before a group, then the key with
   the fewest networks, then the fewest rejects), 20 new keys per network an
-  hour (every key field but `tls_fp` is client-reported: rotating `scr` per
+  hour (50 000 networks tracked an hour) (every key field but `tls_fp` is client-reported: rotating `scr` per
   reject would open a key each time), 500 members, 500 solvers and 500
   networks per group, 64 values per set; the rest is counted.
 - **Shown:** the signature; rejects, clients (an IPv6 /64 is one), networks,
   `tz_mismatch_pct`, UTC hours; the top host and path family (first path
   segment + sorted query keys) with their share; the top-5 sets (host,
   path, cc, asn, tz city, dm, UA major, lang, voices, h2fp, ja4).
-- **Solvers sharing the key, two parts, an ESTIMATE** (decided at read time,
-  from client-reported readings, labelled so on the page and in the API):
-  people-like = real input (the input rescue's bar, `ptr ≥ 5` and
-  `mv ≥ 100`, or touch) or a path none of the group's rejects used (unknown,
-  so not off, once the group's path set is capped); the farm that got
-  through = the rest. Each with grains, `v2_rescued` and countries.
-  **The country is a column, never the split** (operator: no GR criterion).
+- **Solvers sharing the key, three parts, an ESTIMATE** (decided at read
+  time, from client-reported readings, labelled so on the page and in the
+  API): people-like = real input (the input rescue's bar, `ptr ≥ 5` and
+  `mv ≥ 100`, or touch) or a path none of the group's rejects used; the farm
+  that got through = no real input, on one of the group's paths;
+  undetermined = no real input and the path cannot tell (none recorded, or
+  the group's path set is full: `path_set_capped`). Each with grains,
+  `v2_rescued` and countries. **The country is a column, never the split**
+  (operator: no GR criterion).
+- **Counts are floors past the caps:** `clients` is the kept members
+  (`clients_capped`), `nets` stops at 500 (`nets_capped`). A candidate keeps
+  at most 32 members, solvers and networks; a host is cut to 120 bytes.
 - **No cost** in G0.1 (operator); G0.2 adds origin time per group from the
   per-client origin seconds the daemon already keeps
   (`abuse_shadow_distributed`).
@@ -624,7 +629,8 @@ was this challenged" with a name and a cost instead of a count.
   groups. The groups (at most 200, candidates left out) are saved to
   `/var/lib/cfm/challenge_groups.json` every 5 minutes and at stop (copied
   under the lock, written outside it) and restored at start (a deploy keeps
-  the last 24 h); a snapshot over 32 MB is refused. Nothing reads it to
+  the last 24 h); a save drops the smallest groups until the file fits the
+  load's 32 MB limit. Nothing reads it to
   decide.
 
 **G1, shadow.** `would_group=<id>` on a new client that matches a live

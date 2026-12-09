@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -117,7 +118,7 @@ func TestChallengeGroups_TTLAndCaps(t *testing.T) {
 		st.noteReject(groupObsOf(farmSolve(ip, "America/Chicago"), nil, now))
 	}
 	g := st.List(now, 0)
-	if len(g) != 1 || g[0].Clients != groupMaxMembers+10 || !g[0].ClientsCapped {
+	if len(g) != 1 || g[0].Clients != groupMaxMembers || !g[0].ClientsCapped { // a floor, never an overcount
 		t.Fatalf("caps: %+v", g)
 	}
 	full, ok := st.Get(g[0].ID, now)
@@ -390,5 +391,36 @@ func TestChallengeGroups_FedByVerify(t *testing.T) {
 	k, _ := groupKeyOf(capt.solved[0])
 	if e := challengeGroups.keys[k]; e == nil || len(e.Solvers) != 1 {
 		t.Fatalf("the solve was not filed under its key: %+v", e)
+	}
+}
+
+// A solve with no path, or past a capped path set, is undetermined, never
+// counted as the farm; a long host is cut; a candidate keeps small maps.
+func TestChallengeGroups_UndeterminedAndCaps(t *testing.T) {
+	st := newChallengeGroupStore()
+	now := time.Now().UTC()
+	for i := 0; i < 25; i++ {
+		st.noteReject(groupObsOf(farmSolve(fmt.Sprintf("198.51.%d.7", i), "America/Chicago"), nil, now))
+	}
+	s := farmSolve("192.0.2.9", "America/Chicago")
+	s.URI = ""
+	st.noteSolve(groupObsOf(s, nil, now))
+	g := st.List(now, 0)
+	if g[0].Undetermined.Clients != 1 || g[0].FarmThrough.Clients != 0 || g[0].PeopleLike.Clients != 0 {
+		t.Fatalf("no path: %+v", g[0])
+	}
+	long := farmSolve("203.0.113.5", "Asia/Tokyo")
+	long.Host = strings.Repeat("a", 5000)
+	if o := groupObsOf(long, nil, now); len(o.host) != groupMaxHost {
+		t.Fatalf("host not cut: %d", len(o.host))
+	}
+	// a candidate (one network) keeps at most groupCandMax members
+	for i := 0; i < 100; i++ {
+		st.noteReject(groupObsOf(farmSolve(fmt.Sprintf("203.0.113.%d", i), "Asia/Tokyo"), nil, now))
+	}
+	for _, e := range st.keys {
+		if !e.isGroup() && len(e.Members) > groupCandMax {
+			t.Fatalf("candidate kept %d members", len(e.Members))
+		}
 	}
 }

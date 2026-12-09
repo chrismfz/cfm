@@ -88,7 +88,7 @@ import {
       sigCell(g),
       h("td", { class: "pt-r" }, fmtInt(g.rejects)),
       h("td", { class: "pt-r" }, fmtInt(g.clients), g.clients_capped ? h("span", { class: "pill warn gr-capped", title: "more clients than the group keeps: the count is a floor" }, "capped") : null),
-      h("td", { class: "pt-r" }, fmtInt(g.nets)),
+      h("td", { class: "pt-r" }, fmtInt(g.nets) + (g.nets_capped ? "+" : "")),
       h("td", { class: "au-text" }, topText(g.top_host, g.top_host_pct)),
       h("td", { class: "au-text gr-mono" }, topText(g.top_path, g.top_path_pct)),
       h("td", { class: "pt-r" }, fmtPct(g.tz_mismatch_pct)),
@@ -210,12 +210,15 @@ import {
     const g = d.data;
     return h("div", { class: "gr-drill" },
       h("p", { class: "muted pt-sub" }, "First seen " + fmtWhen(g.first_seen) + " · last seen " + fmtWhen(g.last_seen) +
-        " · " + fmtInt(g.rejects) + " rejects from " + fmtInt(g.clients) + (g.clients_capped ? "+" : "") + " clients in " + fmtInt(g.nets) + " nets"),
+        " · " + fmtInt(g.rejects) + " rejects from " + fmtInt(g.clients) + (g.clients_capped ? "+" : "") + " clients in " + fmtInt(g.nets) + (g.nets_capped ? "+" : "") + " nets"),
       h("h3", {}, "Rejects per hour (UTC)"),
       hoursView(g.hours_utc),
       h("div", { class: "gr-sides" },
         sideView("People-like solvers", g.solvers_people_like, "an estimate: real input, or a path none of the group's rejects used"),
-        sideView("Farm through (estimate)", g.solvers_farm_through, "an estimate from client-reported readings: no real input and the group's path family; a grain other than unsolicited is a refusal it got past", true)),
+        sideView("Farm through (estimate)", g.solvers_farm_through, "an estimate from client-reported readings: no real input, on one of the group's paths; a grain other than unsolicited is a refusal it got past", true),
+        g.solvers_undetermined && g.solvers_undetermined.clients > 0
+          ? sideView("Undetermined", g.solvers_undetermined, "no real input and the path cannot tell (none recorded" + (g.path_set_capped ? ", or the group's path set is full" : "") + ")")
+          : null),
       h("h3", {}, "Sets (top 5)"),
       setsView(g.sets),
       membersView(g.members));
