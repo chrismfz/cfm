@@ -842,7 +842,13 @@ test("register_challenge: disabled v2 challenges of ≤20 patterns, platforms an
   assert.match(wp[0].note, /wordpress, extra/);
   const woo = rcp.build({ ...base, platforms: "woocommerce", account_page: "yes" });
   assert.deepEqual(woo[0].match.path_any.slice(-3), [...REGISTER_ACCOUNT_PAGE_PATHS]);
+  // the worst case (every platform, the account page, 20 extras) stays in its band
+  const extras = Array.from({ length: LIMITS.patternsPerField }, (_, i) => `/extra-signup-${i}/`).join(", ");
+  const worst = rcp.build({ ...base, account_page: "yes", paths: extras });
+  assert.equal(validateRecipeVars(rcp, { ...base, account_page: "yes", paths: extras }).length, 0);
+  assert.ok(worst.at(-1).priority < 250, `last rule at ${worst.at(-1).priority}: the band 245-249 is full, before geo_fence_admin (250)`);
   // validation: an unknown platform, a /.well-known/ extra
   assert.ok(validateRecipeVars(rcp, { ...base, platforms: "wordpress, shopify" }).some((e) => /"shopify" is not a platform/.test(e)));
   assert.ok(validateRecipeVars(rcp, { ...base, paths: "/.well-known/x" }).some((e) => /well-known/.test(e)));
+  assert.ok(validateRecipeVars(rcp, { ...base, platforms: " , " }).some((e) => /Platforms .* is required/.test(e)), "separators only is not a platform list");
 });

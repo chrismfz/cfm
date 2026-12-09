@@ -39,7 +39,9 @@ usual `/register`, `/signup`, `/create-account` slugs; the endpoint table is
 245+), created disabled. Every pattern matches any method, so a visitor is
 challenged on the form page, not on the submit (a challenged POST loses what
 they typed). WooCommerce registers on `/my-account/` next to its login form:
-that page is an opt-in. Not covered: a registration POSTed to a path no
+that page is an opt-in. The slug patterns match any path ending in
+`/register`, `/signup`…, an app's API route included (a JSON client cannot
+solve a challenge): check the site's API paths first. Not covered: a registration POSTed to a path no
 pattern names (CS-Cart posts `dispatch` in the body), AJAX / REST signups, a
 form page a CDN serves from cache, translated slugs (Extra paths). Both the
 page's matcher and the daemon's run

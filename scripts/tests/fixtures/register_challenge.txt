@@ -44,6 +44,8 @@ pattern	/*component/users*?view=registration
 pattern	/*component/users*?view=reset
 pattern	/*component/users*?task=registration.register
 pattern	/*component/users*?task=reset.request
+pattern	/*?task=registration.register
+pattern	/*?task=reset.request
 pattern	/*index.php?route=account/register
 pattern	/*index.php?route=account/register.register
 pattern	/*index.php?route=account/register|register
@@ -63,7 +65,9 @@ pattern	/*customer/account/forgotpassword*
 pattern	/*register.php
 pattern	/*pwreset.php
 pattern	/*index.php?rp=/password/reset
-pattern	/*password/reset*
+pattern	/password/reset
+pattern	/clients/password/reset
+pattern	/*index.php/password/reset*
 pattern	/*ucp.php?mode=register
 pattern	/*ucp.php?mode=sendpassword
 pattern	/*login/signup.php
@@ -100,6 +104,8 @@ case	/index.php/component/users/reset	<empty>	match
 case	/component/users/	view=registration&Itemid=101	match
 case	/component/users/	task=registration.register	match
 case	/el/registration	task=registration.register	match
+case	/eggrafi	task=registration.register	match
+case	/el/anaktisi	task=reset.request	match
 case	/index.php	route=account/register	match
 case	/shop/index.php	route=account/register.register&language=en-gb	match
 case	/index.php	route=account/forgotten|confirm	match
@@ -116,7 +122,9 @@ case	/register.php	<empty>	match
 case	/clients/register.php	<empty>	match
 case	/clients/pwreset.php	<empty>	match
 case	/clients/index.php	rp=/password/reset	match
+case	/password/reset	<empty>	match
 case	/clients/password/reset	<empty>	match
+case	/clients/index.php/password/reset	<empty>	match
 case	/forum/ucp.php	mode=register	match
 case	/ucp.php	mode=sendpassword	match
 case	/login/signup.php	<empty>	match
@@ -137,6 +145,8 @@ case	/customer/account/login/	<empty>	nomatch
 case	/ucp.php	mode=login	nomatch
 case	/.well-known/acme-challenge/token	<empty>	nomatch
 case	/.well-known/pki-validation/fileauth.txt	<empty>	nomatch
+case	/api/password/reset	<empty>	nomatch
+case	/index.php	task=article.edit	nomatch
 #
 # Known limits, pinned so a change to them is a decision: a query value is
 # exact (no glob), and path matching is case-sensitive.

@@ -1088,6 +1088,10 @@ export const REGISTER_PLATFORMS = Object.freeze([
       "/*component/users*?view=reset",
       "/*component/users*?task=registration.register",
       "/*component/users*?task=reset.request",
+      // A registration menu item with its own alias (/eggrafi) posts to
+      // /eggrafi?task=registration.register: any path carrying the task.
+      "/*?task=registration.register",
+      "/*?task=reset.request",
     ],
   },
   {
@@ -1126,7 +1130,10 @@ export const REGISTER_PLATFORMS = Object.freeze([
   {
     key: "whmcs",
     label: "WHMCS (register.php, password reset)",
-    paths: ["/*register.php", "/*pwreset.php", "/*index.php?rp=/password/reset", "/*password/reset*"],
+    // /password/reset is WHMCS's friendly URL at the root, /index.php/… without
+    // rewriting: never "/*password/reset*", which also takes an app's
+    // /api/password/reset (a JSON client cannot solve a challenge).
+    paths: ["/*register.php", "/*pwreset.php", "/*index.php?rp=/password/reset", "/password/reset", "/clients/password/reset", "/*index.php/password/reset*"],
   },
   {
     key: "phpbb",
@@ -1263,8 +1270,8 @@ export const RECIPES = Object.freeze([
     warnings: [
       "Created DISABLED: run the simulator with the site's real signup URL, then enable. Paths a site does not have cost nothing (only a request for them is challenged), so the default is every platform.",
       "The form PAGE must be matched, not only its POST: a visitor challenged on the POST loses what they typed. Every pattern here matches any method, and a page served from a CDN or full-page cache never reaches the edge — a shop whose signup page Cloudflare caches gets its visitors challenged on the submit. Check with the simulator and the access log.",
-      "Prefix slugs are wide on purpose: /register also matches /registered-users or /register-your-warranty. A challenge, not a block — but narrow the platforms if a content page starts with one of these words.",
-      "WooCommerce registers on /my-account/, together with the login form: the account-page option challenges both (a customer solves once per clearance). Registration through AJAX or the REST API (a theme's popup, a mobile app) is not covered: add its endpoint under Extra paths only if no app uses it.",
+      "Prefix slugs are wide on purpose: /register also matches /registered-users or /register-your-warranty, and the slug patterns match any path that ENDS in /register, /signup… — an app or mobile API such as /api/v1/register or /wp-json/buddypress/v1/signup is challenged too, and a JSON client cannot solve it. Check the site's API paths in the access log, and narrow the platforms (drop \"generic\") if a content page or an API uses these words.",
+      "WooCommerce registers on /my-account/, together with the login form: the account-page option challenges both (a customer solves once per clearance). Registration through admin-ajax.php or a REST route that does not end in one of the slugs (a theme's popup, a mobile app) is not covered: add its endpoint under Extra paths only if no app uses it.",
       "Path matching is case-sensitive and translated slugs (WPML / Polylang) differ per language: add them under Extra paths.",
     ],
     build(vars) {
@@ -1701,6 +1708,8 @@ export function validateRecipeVars(rcp, vars) {
       if (re2Rejects(raw)) errors.push(`${v.label}: lookahead/lookbehind and backreferences are not supported (Go RE2 syntax).`);
     }
     if (v.type === "platforms") {
+      // A value of separators only (",") would build every platform silently.
+      if (v.required && raw && !csvSplit(raw).length) errors.push(`${v.label} is required.`);
       for (const key of csvSplit(raw)) if (!registerPlatform(key.toLowerCase())) errors.push(`"${key}" is not a platform (use ${REGISTER_PLATFORMS.map((p) => p.key).join(", ")}).`);
     }
     if (v.type === "botgroups") {
