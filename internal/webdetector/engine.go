@@ -1324,7 +1324,7 @@ func (e *Engine) RecordIPChallenge(ip, host, rule, uri, method string, status in
 			lmethod = "-"
 		}
 		logging.LogfCHALLENGES("[challenge_issued] ip=%s host=%s rule=%s uri=%s method=%s status=%d ttl=%s",
-			ip, host, rule, luri, lmethod, status, ttl)
+			logToken(ip), logToken(host), logToken(rule), LogURI(luri), logToken(lmethod), status, ttl)
 	}
 }
 

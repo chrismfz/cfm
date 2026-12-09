@@ -16,6 +16,7 @@ import (
 	"cfm/internal/firewall"
 	"cfm/internal/logging"
 	"cfm/internal/notify"
+	webdet "cfm/internal/webdetector"
 
 	"strings"
 )
@@ -291,8 +292,8 @@ func (s *sectionSink) Publish(a core.Alert) {
 							"[challenge] ip=%s rule=%s host=%s uri=%s ttl=%s enforced=%s reason=%s exclude=%s%s",
 							ipStr,
 							firstNonEmpty(out.Extra["rule"], "WEB/CHALLENGE"),
-							out.Extra["host"],
-							out.Extra["uri"],
+							webdet.LogToken(out.Extra["host"]),
+							webdet.LogURI(out.Extra["uri"]),
 							firstNonEmpty(out.Extra["ttl"], defaultChallengeTTL.String()),
 							out.Extra["enforced"],
 							out.Extra["reason"],
@@ -383,8 +384,8 @@ func (s *sectionSink) Publish(a core.Alert) {
 						"[challenge] ip=%s rule=%s host=%s uri=%s ttl=%s enforced=%s cooldown=%s%s",
 						ipStr,
 						firstNonEmpty(out.Extra["rule"], "WEB/CHALLENGE"),
-						out.Extra["host"],
-						out.Extra["uri"],
+						webdet.LogToken(out.Extra["host"]),
+						webdet.LogURI(out.Extra["uri"]),
 						ttl.String(),
 						out.Extra["enforced"],
 						out.Extra["cooldown"],
@@ -409,10 +410,10 @@ func (s *sectionSink) Publish(a core.Alert) {
 						"[challenge] ip=%s rule=%s host=%s suppressed_count=%d first_uri=%s last_uri=%s window=%s%s",
 						ipStr,
 						firstNonEmpty(out.Extra["rule"], "WEB/CHALLENGE"),
-						out.Extra["host"],
+						webdet.LogToken(out.Extra["host"]),
 						st.Suppressed,
-						st.SuppFirstURI,
-						st.SuppLastURI,
+						webdet.LogURI(st.SuppFirstURI),
+						webdet.LogURI(st.SuppLastURI),
 						s.chalCooldown.String(),
 						enrSuffix,
 					)
@@ -557,7 +558,7 @@ func (s *sectionSink) Publish(a core.Alert) {
 					"[challenge] ip=%s rule=%s host=%s subnet=%s subnet_ips=%s subnet_reqs=%s subnet_uniqpaths=%s subnet_uniqhosts=%s ttl=%s enforced=%s fails=%s escalated=%s%s",
 					ipStr,
 					firstNonEmpty(out.Extra["rule"], "WEB/CHALLENGE"),
-					out.Extra["host"],
+					webdet.LogToken(out.Extra["host"]),
 					out.Extra["subnet"],
 					out.Extra["subnet_ips"],
 					out.Extra["subnet_reqs"],
@@ -574,9 +575,9 @@ func (s *sectionSink) Publish(a core.Alert) {
 					"[challenge] ip=%s rule=%s host=%s uri=%s method=%s status=%s ttl=%s enforced=%s fails=%s escalated=%s%s",
 					ipStr,
 					firstNonEmpty(out.Extra["rule"], "WEB/CHALLENGE"),
-					out.Extra["host"],
-					out.Extra["uri"],
-					out.Extra["method"],
+					webdet.LogToken(out.Extra["host"]),
+					webdet.LogURI(out.Extra["uri"]),
+					webdet.LogToken(out.Extra["method"]),
 					out.Extra["status"],
 					ttl.String(),
 					out.Extra["enforced"],

@@ -914,7 +914,7 @@ func handleSystemMySQLLog(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleSystemCFMLog tails one of CFM's own logs (GET /api/v1/system/cfm-log?
-// which=main|error|api|detector|challenges|smtp|mysql|waf|clam|socket|lsm|service|
+// which=main|error|api|detector|challenges|challenges_text|smtp|mysql|waf|clam|socket|lsm|service|
 // abuse_shadow&lines=N&limit=M&grep=SUBSTR&rotated=K). Read-only, admin-only. Backs
 // the MCP cfm_log_tail tool — "what did the daemon/detector/WAF/challenge subsystem
 // log?" without shelling into the box. Bounded tail (window + timeout + capped

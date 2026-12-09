@@ -45,7 +45,7 @@ Scoped (cPanel tenant) tokens may lock down their own vhosts, like any manual ch
 Audit:
 
 - `challenge_vhost_lockdown` history rows (`lockdown`, `until`, `actor`);
-- `action=manual_lockdown` / `action=lockdown_restore` lines in `cfm.challenges.log`;
+- `action=manual_lockdown` / `action=lockdown_restore` rows in the challenges log (`cfm.challenges.json.log`);
 - `lockdown_until` on a `challenge_vhost_manual_on` row whose re-arm kept one.
 
 ## How it works

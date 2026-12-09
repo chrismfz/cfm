@@ -21,20 +21,29 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
-- **The challenge results as JSON Lines.** Every verify outcome (solved,
-  rejected, asked to confirm, refused before scoring) is now also written to
-  `/var/log/cfm/cfm.challenges.json.log`, one JSON object per line, next to
-  the text `cfm.challenges.log` (unchanged but for the quoting below). It is
-  built from the same text line, so the two always agree, but typed for
-  analysis: the input readings are an object, the tells a list, the score
-  and ASN numbers. That makes a fleet read a few lines of `jq` instead of a
-  regex per field. It is about 30 % larger than the matching text lines,
-  rotates with the other `/var/log/cfm/*.log` files, and never leaves the
-  node.
-  `[webdetector] CHALLENGE_JSON_LOG = 0` turns it off. On these four
-  outcome lines of the text log, a `host=` that is not a plain hostname (and
-  the solved line's `reason=`) is now quoted like `ua=`, so a forged Host
-  header can no longer add a field to them.
+- **The challenges log is now JSON Lines.** Every challenges-log line
+  (verify outcomes, arms and lifts, holds, traps, shadows, warnings) is
+  written to `/var/log/cfm/cfm.challenges.json.log`, one JSON object per
+  line, as `cfm.waf.log` already is, and by default the text
+  `cfm.challenges.log` is no longer written (`[webdetector]
+  CHALLENGE_TEXT_LOG = 1` keeps both). Older history stays in the rotated
+  text files. Each object is built from the line the text log would carry,
+  stamped with the same second, but typed for analysis: `tag` / `sub` from
+  the brackets, `event` (the outcome or the line's keyword), the input
+  readings an object, the tells a list, numbers as numbers, free text in
+  `msg`. A fleet read becomes a few lines of `jq` instead of a regex per
+  field. It is about 30 % larger than the text was, rotates with the other
+  `/var/log/cfm/*.log` files, never leaves the node, and `cfm_log_tail
+  which=challenges` now reads it (`challenges_text` reads the text log).
+  `CHALLENGE_JSON_LOG = 0` goes back to the text log alone (the text log is
+  never off while the JSON log is off); `cfm status` counts from whichever is
+  written. On the lines a request writes directly, a value the client
+  controls that was written bare (`host=`, `uri=`, a `CF-Connecting-IP` /
+  `X-Real-IP` `ip=`, `method=`) is now quoted or percent-encoded when it is
+  not a plain token, and neither the JSON converter nor `cfm status` reads a
+  field out of a quoted value (or one glued to it, `Host: "a"result=solved`),
+  so a forged header no longer adds a field. `cfm status` also counts again
+  the enforcement lines whose host is quoted (an IPv6 literal).
 - **Shadow reading for a farm that now fakes one pointer event.** A
   ChallengeV2 solve whose only input is a single pointer-move event with no
   actual movement (no touch, no key) is now marked `would_ask_in=ptr1` on
@@ -62,6 +71,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   workers ran the old Lua for 8 hours after the upgrade.
 
 ### Changed
+- **`cfm.challenges.log` is no longer written by default**: the challenges
+  log is `cfm.challenges.json.log` (see Added). `[webdetector]
+  CHALLENGE_TEXT_LOG = 1` keeps the text file too. Runbook greps change
+  form: `cfm_log_tail which=challenges grep='"ref":"<ref>"'`, and
+  `which=challenges_text` for days before the switch.
 - **A failed edge reload during a CFM upgrade is now loud.** The deb postinst
   and the rpm `%post` print a warning block naming the unit, the config test
   to run first, the restart steps, `journalctl -u <unit>` and the check above, where they used to ignore

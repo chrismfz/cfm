@@ -192,19 +192,39 @@ func LogfDETECTOR(format string, args ...interface{}) {
 	}
 }
 
-// NEW: ξεχωριστό κανάλι για Challenges Logs
+// LogfCHALLENGES writes one line to the challenges log: the text file
+// (cfm.challenges.log, unless CHALLENGE_TEXT_LOG = 0) and its JSON twin
+// (cfm.challenges.json.log, unless CHALLENGE_JSON_LOG = 0), both stamped
+// with the same instant.
 func LogfCHALLENGES(format string, args ...interface{}) {
-	ts := time.Now().Format("2006-01-02 15:04:05")
-	msg := fmt.Sprintf(format, args...)
-	line := fmt.Sprintf("%s %s\n", ts, msg)
+	logChallenges(fmt.Sprintf(format, args...), "")
+}
 
-	if cfg == nil || cfg.CHALLENGESStdout {
-		fmt.Print(line)
+// LogCHALLENGESTail writes msg with textTail appended on the text line only:
+// the solved line's legacy free-text geo tail, which the JSON leaves out
+// (cc / asn / asn_name carry it).
+func LogCHALLENGESTail(msg, textTail string) {
+	logChallenges(msg, textTail)
+}
+
+func logChallenges(msg, textTail string) {
+	now := time.Now()
+	wroteJSON := false
+	if ChallengeJSONEnabled() {
+		wroteJSON = ChallengeJSON(ChallengeLineJSON(msg, now))
 	}
-	if challengesLogFile != nil {
-		_, _ = challengesLogFile.WriteString(line)
-	} else if logFile != nil {
-		_, _ = logFile.WriteString(line)
+	// the text log also takes any line the JSON log could not (an open or
+	// write failure, no path): the challenges log is never lost whole
+	if ChallengeTextEnabled() || !wroteJSON {
+		line := fmt.Sprintf("%s %s%s\n", now.Format("2006-01-02 15:04:05"), msg, textTail)
+		if cfg == nil || cfg.CHALLENGESStdout {
+			fmt.Print(line)
+		}
+		if challengesLogFile != nil {
+			_, _ = challengesLogFile.WriteString(line)
+		} else if logFile != nil {
+			_, _ = logFile.WriteString(line)
+		}
 	}
 }
 

@@ -870,25 +870,43 @@ tells.
 
 **Logs and rows.**
 
-- `cfm.challenges.log`: the solve, reject, confirm, trap, `res_orphan` and
-  `would_target` lines.
+- the challenges log: the solve, reject, confirm, trap, `res_orphan` and
+  `would_target` lines, in `cfm.challenges.json.log` since 2026-12-09 (below;
+  `cfm.challenges.log` before, or where `CHALLENGE_TEXT_LOG = 1`).
 - `cfm.challenges.json.log` (since 2026-12-09, `CHALLENGE_JSON_LOG`, default
-  on): the four verify outcomes (`result=solved` / `v2_reject` /
-  `v2_confirm` and `verify_reject`) as JSON Lines, one object each, built
-  from the same text line (`challengeLineJSON`), so a key absent there is
-  absent here. Typed: `event`, `ts` (RFC 3339), `sig` an object, `tells` /
-  `src` lists, `would_ask` / `hs_add_by` / `would_ask_weak` lists, `hs` /
-  `ms` / `solve_ms` / `diff` / `asn` / `hs_add` / `v2_confirm_ms` /
-  `re_solve*` / `waf_rule_id` numbers when they parse as one (`hs` and
-  `solve_ms` can be the string `"-"`: none reported); a list's `-` is `[]`;
-  every other value a string (`-` kept as written). The solved hook's
-  free-text geo tail is left out (`cc`/`asn`/`asn_name` carry it). A key
-  repeated on the line keeps its first value and is named in `dup`; since
-  the same change `host=` (and the hook's `reason=`) is Go-quoted on the
-  text line too whenever it is not a plain token, so a client's Host header
-  cannot write a key. Not HTML-escaped. About 30 % larger than the text
-  line. Node-local: no API or agent sync reads it. Read it with `jq` or
-  `json.loads` instead of a regex.
+  on): the challenges log as JSON Lines, one object per line; the ONLY
+  challenges log by default (`CHALLENGE_TEXT_LOG = 0`, as `cfm.waf.log`),
+  the text `cfm.challenges.log` only where a node sets it to 1. Every line
+  the text log would carry,
+  built from the same message (`logging.ChallengeLineJSON`) and stamped with
+  the same second, so a key absent there is absent here. Shape:
+  - `ts` (RFC 3339, local offset); `tag` / `sub` from the leading brackets
+    (`[challenge][vhost]` → `challenge`, `vhost`);
+  - `event`: the outcome for `result=solved` / `v2_reject` / `v2_confirm`,
+    else the keyword that opens the line (`verify_reject`, `post-intercept`,
+    `exempt_redirect`, `unsolved_hold`, …); other bare words in `words`;
+  - free text: from the first token that is neither `key=value` nor a plain
+    word, the rest is `msg` (a trailing `(per-host, 1/min)` note); a line
+    whose free text comes before any key is all `msg` (a warning);
+  - types: `sig` an object; `tells` / `src` (`,`) and `would_ask` /
+    `hs_add_by` / `would_ask_weak` (`+`) lists, `-` an empty one; a plain
+    decimal is a number except under the id keys (`tls_fp`, `ja4`, `cvh`,
+    `ref`, `host`, `ip`, the `res` / `res_pg` codes, `dev_nets` /
+    `cv_nets`, … in `challengeJSONIDKeys`), so `hs=-` stays `"-"`; a
+    number of more than 15 digits (fraction included) stays a string;
+  - a key repeated on the line keeps its first value and is named in `dup`.
+  The solved hook's free-text geo tail is left out (`cc` / `asn` /
+  `asn_name` carry it). On the lines a request writes directly a client's
+  value is quoted or percent-encoded (`host=`, `uri=`, `ip=` from a header,
+  `method=`), and a quoted value ends only at a quote followed by a space or
+  the line's end (`host="a"result=solved` is one value), so a Host header
+  cannot write a key. Not HTML-escaped. About 30 % larger than the
+  text line. Node-local: no agent sync ships it; `cfm_log_tail
+  which=challenges` reads it (`challenges_text` the text log). The text log
+  is never off while the JSON log is off; `cfm status` counts from whichever is
+  being written. Reads before 2026-12-09 are in the rotated text files
+  (`cfm.challenges.log*`); a read spanning the switch reads both. Read it
+  with `jq` or `json.loads` instead of a regex.
 - `cfm.abuse_shadow.log`: the `signal=` lines.
 - `detection_history`: durable, fleet-pullable with `node="all"`.
 
@@ -972,11 +990,13 @@ The humanity suffix, in order:
 **A visitor says they are stuck.**
 
 1. Ask for the `Ref:` in the page footer (8 characters).
-2. `cfm_log_tail which=challenges grep="ref=<ref>"` (or grep the visitor's IP).
-   Read either a verify line's `result=` (`solved`, `v2_reject`, `v2_confirm`)
-   with its `tells=`, `v2=` / `v2_via=` and, for a crawler, `v2_waiver_miss=`; or
-   a separate `[challenge] verify_reject … reason=` line (an early 403 before
-   any scoring).
+2. `cfm_log_tail which=challenges grep='"ref":"<ref>"'` (or grep the
+   visitor's IP; the log is JSON Lines since 2026-12-09, add `rotated=N` for
+   older days, and `which=challenges_text` for days before the switch, where
+   the grep is `ref=<ref>`). Read either a verify row's `event` (`solved`,
+   `v2_reject`, `v2_confirm`) with its `tells`, `v2` / `v2_via` and, for a
+   crawler, `v2_waiver_miss`; or a separate `"event":"verify_reject"` row
+   with its `reason` (an early 403 before any scoring).
 3. Pick the remedy:
    - a certain tell (`webdriver`, `headless_ua`): automation, as designed;
    - `result=v2_reject` with no certain tell: the fallback's Continue button

@@ -68,19 +68,49 @@ var (
 // keys); a config-overridden path is intentionally not followed (a read tool
 // missing a relocated log returns found=false, never an error).
 var fileCandidates = map[string][]string{
-	"main":         {"/var/log/cfm/cfm.log", "/var/log/cfm.log"},
-	"error":        {"/var/log/cfm/cfm-error.log"},
-	"api":          {"/var/log/cfm/cfm.api.log", "/var/log/cfm.api.log"},
-	"detector":     {"/var/log/cfm/cfm.detector.log", "/var/log/cfm/detectors.log"},
-	"challenges":   {"/var/log/cfm/cfm.challenges.log", "/var/log/cfm/challenge.access.log"},
-	"smtp":         {"/var/log/cfm/cfm.smtp.log", "/var/log/cfm.smtp.log"},
-	"mysql":        {"/var/log/cfm/cfm.mysql.log"},
-	"waf":          {"/var/log/cfm/cfm.waf.log"},
-	"clam":         {"/var/log/cfm/cfm.clam.log"},
-	"socket":       {"/var/log/cfm/cfm.socket.log"},
-	"lsm":          {"/var/log/cfm/cfm.lsm.log", "/var/log/cfm/lsm.log"},
-	"service":      {"/var/log/cfm/cfm-service.log", "/var/log/cfm-service.log"},
-	"abuse_shadow": {"/var/log/cfm/cfm.abuse_shadow.log"},
+	"main":     {"/var/log/cfm/cfm.log", "/var/log/cfm.log"},
+	"error":    {"/var/log/cfm/cfm-error.log"},
+	"api":      {"/var/log/cfm/cfm.api.log", "/var/log/cfm.api.log"},
+	"detector": {"/var/log/cfm/cfm.detector.log", "/var/log/cfm/detectors.log"},
+	// JSON Lines first (CHALLENGE_TEXT_LOG = 0 is the default since
+	// 2026-12-09); the text log on a node that keeps it with JSON off.
+	"challenges":      {"/var/log/cfm/cfm.challenges.json.log", "/var/log/cfm/cfm.challenges.log", "/var/log/cfm/challenge.access.log"},
+	"challenges_text": {"/var/log/cfm/cfm.challenges.log"},
+	"smtp":            {"/var/log/cfm/cfm.smtp.log", "/var/log/cfm.smtp.log"},
+	"mysql":           {"/var/log/cfm/cfm.mysql.log"},
+	"waf":             {"/var/log/cfm/cfm.waf.log"},
+	"clam":            {"/var/log/cfm/cfm.clam.log"},
+	"socket":          {"/var/log/cfm/cfm.socket.log"},
+	"lsm":             {"/var/log/cfm/cfm.lsm.log", "/var/log/cfm/lsm.log"},
+	"service":         {"/var/log/cfm/cfm-service.log", "/var/log/cfm-service.log"},
+	"abuse_shadow":    {"/var/log/cfm/cfm.abuse_shadow.log"},
+}
+
+// ChallengesLogPath picks the challenges log being written: the JSON Lines
+// file or the text one (CHALLENGE_TEXT_LOG / CHALLENGE_JSON_LOG). Only one
+// exists: that one. Both: the JSON log, unless the text log holds lines
+// and was modified over a minute after it (a node back on
+// CHALLENGE_JSON_LOG = 0, its JSON file left behind). An empty text log
+// never wins: copytruncate refreshes its mtime at every rotation (on a
+// JSON = 0 node the left JSON file is read until the text log's first line
+// after a rotation). Neither: "". cfm status counts from the same choice.
+func ChallengesLogPath(text, jsonPath string) string {
+	jst, jerr := os.Stat(jsonPath)
+	tst, terr := os.Stat(text)
+	switch {
+	case jerr != nil && terr != nil:
+		return ""
+	case jerr != nil:
+		return text
+	case terr != nil, tst.Size() == 0:
+		// no text log, or an empty one (created at start, or emptied by a
+		// rotation that left a quiet JSON log's mtime behind)
+		return jsonPath
+	case tst.ModTime().After(jst.ModTime().Add(time.Minute)):
+		return text
+	default:
+		return jsonPath
+	}
 }
 
 // FileSources returns the sorted set of valid cfm-log keys (for docs/validation).
@@ -200,10 +230,15 @@ func TailFile(ctx context.Context, which string, lines, limit, rotated int, grep
 	lines, limit = clampLinesLimit(lines, limit)
 
 	logFile := ""
+	if which == "challenges" {
+		logFile = ChallengesLogPath(paths[1], paths[0])
+	}
 	for _, p := range paths {
+		if logFile != "" {
+			break
+		}
 		if fileExists(p) {
 			logFile = p
-			break
 		}
 	}
 	res := Result{Kind: which, LogFile: logFile, Lines: make([]string, 0, limit)}

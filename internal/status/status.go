@@ -1,9 +1,10 @@
 package status
 
 import (
-	"cfm/internal/clihelp"
 	"bufio"
 	"bytes"
+	"cfm/internal/cfmlog"
+	"cfm/internal/clihelp"
 	"cfm/internal/detconf"
 	"cfm/internal/detectors"
 	edgediag "cfm/internal/diagnostics/edge"
@@ -1881,10 +1882,10 @@ var (
 // _dryrun; never _suppressed) and whether it is a solve (result=solved).
 // Only the lines the counters are about qualify: "[challenge]" followed
 // directly by ip= (every solve and enforcement writer starts that way; trap,
-// verify_reject and the other keyword lines do not). The tokens are read
-// up to the first client-chosen quoted value (ua="…, next="…): text a
-// client chose must not count, and no quote parity is tracked, so a stray `"`
-// in an unquoted host or uri can neither hide nor forge one.
+// verify_reject and the other keyword lines do not). A Go-quoted value
+// (ua="…, next="…, a host="…" that is not a plain token) is skipped whole,
+// so text a client chose never counts; a quote that does not close before a
+// separator ends the read, and only the first result= counts.
 // ok=false for a line that does not qualify.
 func classifyChallengeLine(ln string) (ip string, enforced, solved, ok bool) {
 	// Split on the ASCII separators the writers use, never on Unicode
@@ -1902,26 +1903,55 @@ func classifyChallengeLine(ln string) (ip string, enforced, solved, ok bool) {
 	if len(m) < 2 || m[0] != toks[i+1] {
 		return "", false, false, false
 	}
-	for _, tok := range toks[i+2:] {
-		if reQuotedValue.MatchString(tok) {
+	// Walk the rest of the line from the ip token on. A key="…" value (the
+	// writers Go-quote every client value that is not a plain token: ua,
+	// next, host, method, reason…) is skipped whole, so text inside it is
+	// never read as a token; one that does not end in a quote followed by a
+	// separator (a stray or unterminated quote) ends the read. Only the
+	// first result= counts.
+	at := strings.Index(ln, toks[i]+" "+toks[i+1])
+	if at < 0 {
+		return m[1], false, false, true
+	}
+	rest := ln[at+len(toks[i])+1+len(toks[i+1]):]
+	sawResult := false
+	for {
+		rest = strings.TrimLeft(rest, " \t")
+		if rest == "" {
 			break
 		}
+		tok := rest
+		if end := strings.IndexAny(rest, " \t"); end >= 0 {
+			tok = rest[:end]
+		}
+		if eq := strings.Index(tok, `="`); eq > 0 && reLogKey.MatchString(tok[:eq]) {
+			q, err := strconv.QuotedPrefix(rest[eq+1:])
+			if err != nil {
+				break
+			}
+			after := rest[eq+1+len(q):]
+			if after != "" && after[0] != ' ' && after[0] != '\t' {
+				break
+			}
+			rest = after
+			continue
+		}
 		switch {
-		case tok == "result=solved":
-			solved = true
+		case strings.HasPrefix(tok, "result="):
+			if !sawResult && tok == "result=solved" {
+				solved = true
+			}
+			sawResult = true
 		case strings.HasPrefix(tok, "enforced=challenge") && tok != "enforced=challenge_suppressed":
 			enforced = true
 		}
+		rest = rest[len(tok):]
 	}
 	return m[1], enforced, solved, true
 }
 
-// reQuotedValue is a token that opens one of the client-chosen quoted values
-// these lines carry (ua="…, next="…, and host="… since the verify outcome
-// lines quote a host that is not a plain token, webdetector.logToken). A uri
-// cannot start one, because every writer percent-encodes its spaces and
-// quotes (webdetector.LogURI).
-var reQuotedValue = regexp.MustCompile(`^(ua|next|host)="`)
+// reLogKey is a key on a challenge line.
+var reLogKey = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 
 func readChallengeJournalStats(since string, en *enrich.Enricher) (challenged, solved int, topIPs, topASNs []HitCount) {
 	// Try journald first (if service logs go there)
@@ -1972,10 +2002,13 @@ func readChallengeJournalStats(since string, en *enrich.Enricher) (challenged, s
 			ipCounts = map[string]int{}
 			asnCounts = map[string]int{}
 			for _, ln := range fileLines {
-				if !strings.Contains(ln, "[challenge]") && !strings.Contains(ln, " [challenge]") {
-					continue
+				var ip string
+				var enforced, solvedLine, ok bool
+				if strings.HasPrefix(ln, "{") {
+					ip, enforced, solvedLine, ok = classifyChallengeJSON(ln)
+				} else if strings.Contains(ln, "[challenge]") {
+					ip, enforced, solvedLine, ok = classifyChallengeLine(ln)
 				}
-				ip, enforced, solvedLine, ok := classifyChallengeLine(ln)
 				if !ok {
 					continue
 				}
@@ -2035,7 +2068,7 @@ func fileChallengeLinesSince(since string) []string {
 
 	paths := []string{
 		"/var/log/cfm-service.log",
-		"/var/log/cfm/cfm.challenges.log",
+		challengesLogPath(challengesTextPath, challengesJSONPath),
 		"/var/log/cfm.log",
 	}
 
@@ -2070,6 +2103,19 @@ func fileChallengeLinesSince(since string) []string {
 func linesSince(lines []string, sinceT time.Time, loc *time.Location) []string {
 	var out []string
 	for _, ln := range lines {
+		if strings.HasPrefix(ln, "{") {
+			// a cfm.challenges.json.log row: its ts is RFC 3339
+			var row struct {
+				TS string `json:"ts"`
+			}
+			if json.Unmarshal([]byte(ln), &row) != nil {
+				continue
+			}
+			if t, err := time.Parse(time.RFC3339, row.TS); err == nil && !t.Before(sinceT) {
+				out = append(out, ln)
+			}
+			continue
+		}
 		if len(ln) < 19 {
 			continue
 		}
@@ -2080,6 +2126,54 @@ func linesSince(lines []string, sinceT time.Time, loc *time.Location) []string {
 		out = append(out, ln)
 	}
 	return out
+}
+
+const (
+	challengesTextPath = "/var/log/cfm/cfm.challenges.log"
+	challengesJSONPath = "/var/log/cfm/cfm.challenges.json.log"
+)
+
+// challengesLogPath picks the challenges log to count from: the one being
+// written, by the same rule as cfm_log_tail (cfmlog.ChallengesLogPath); the
+// text path when neither exists (nothing to read either way).
+func challengesLogPath(text, jsonPath string) string {
+	if p := cfmlog.ChallengesLogPath(text, jsonPath); p != "" {
+		return p
+	}
+	return text
+}
+
+// classifyChallengeJSON is classifyChallengeLine for a cfm.challenges.json.log
+// row: a [challenge] line with no sub-tag that opens with no keyword (event
+// absent, or the outcome itself, and no words), with its ip; enforced from enforced=
+// (challenge, _failed, _dryrun; never _suppressed), solved from
+// result=solved. Keys cannot be forged in a row (a repeat keeps the first
+// value), so no quote rule is needed.
+func classifyChallengeJSON(ln string) (ip string, enforced, solved, ok bool) {
+	var row struct {
+		Tag      string   `json:"tag"`
+		Sub      string   `json:"sub"`
+		Event    string   `json:"event"`
+		IP       string   `json:"ip"`
+		Result   string   `json:"result"`
+		Enforced string   `json:"enforced"`
+		Words    []string `json:"words"`
+		// keyword-keyed lines that carry an ip but are never a solve or a
+		// challenge (the text rule wants ip= first; a row has no order)
+		Trap      json.RawMessage `json:"trap"`
+		ResOrphan json.RawMessage `json:"res_orphan"`
+	}
+	if json.Unmarshal([]byte(ln), &row) != nil || row.Tag != "challenge" || row.Sub != "" || row.IP == "" {
+		return "", false, false, false
+	}
+	if (row.Event != "" && row.Event != row.Result) || len(row.Words) > 0 || row.Trap != nil || row.ResOrphan != nil {
+		return "", false, false, false
+	}
+	if m := reChalIP.FindStringSubmatch("ip=" + row.IP); len(m) < 2 || m[1] != row.IP {
+		return "", false, false, false
+	}
+	enforced = strings.HasPrefix(row.Enforced, "challenge") && row.Enforced != "challenge_suppressed"
+	return row.IP, enforced, row.Result == "solved", true
 }
 
 func topHitCounts(m map[string]int, n int) []HitCount {

@@ -327,12 +327,12 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 				rv := webdet.NoteChallengeV2PathsReject(s, time.Now())
 				if rv.Hold() {
 					if b := w.eng.NginxBridge(); b != nil && b.HoldChallengeIP(s.IP, webdet.ChallengeV2PathsRejectHold) && rv.NewVisit {
-						logging.LogfCHALLENGES("[challenge_v2_malpath_hold] ip=%s host=%s visits=%d hold=%s", s.IP, s.Host, rv.Visits, webdet.ChallengeV2PathsRejectHold)
+						logging.LogfCHALLENGES("[challenge_v2_malpath_hold] ip=%s host=%s visits=%d hold=%s", s.IP, webdet.LogToken(s.Host), rv.Visits, webdet.ChallengeV2PathsRejectHold)
 					}
 				}
 				if rv.Ban {
 					n := rv.Visits
-					sample := fmt.Sprintf("[challenge_v2_malpath_reject] ip=%s host=%s uri=%s visits=%d hs=%d tells=%s", s.IP, s.Host, s.URI, n, s.HumanityScore, s.HumanityTells)
+					sample := fmt.Sprintf("[challenge_v2_malpath_reject] ip=%s host=%s uri=%s visits=%d hs=%d tells=%s", s.IP, webdet.LogToken(s.Host), webdet.LogURI(s.URI), n, s.HumanityScore, s.HumanityTells)
 					logging.LogfCHALLENGES("%s", sample)
 					w.enqueueExternal(core.Alert{
 						Kind:    "WEB/CHALLENGE_V2_MALPATH_REJECT",
@@ -1065,9 +1065,10 @@ func init() {
 		// A one-pointermove, no-movement solve (would_ask_in=ptr1) asked too:
 		// shadow by default (2026-12-08), the line is written either way.
 		webdet.ConfigureChallengeV2AskPtr1(kvBool(kv, "CHALLENGE_V2_ASK_PTR1", false))
-		// The verify outcomes as JSON Lines next to the challenges log
-		// (cfm.challenges.json.log; default on, 0 = text only).
-		webdet.ConfigureChallengeJSONLog(kvBool(kv, "CHALLENGE_JSON_LOG", true))
+		// The challenges log as JSON Lines (cfm.challenges.json.log, default
+		// on) and as text (cfm.challenges.log, default OFF since 2026-12-09:
+		// JSON everywhere, as cfm.waf.log; never off while the JSON log is off).
+		logging.ConfigureChallengeLogs(kvBool(kv, "CHALLENGE_TEXT_LOG", false), kvBool(kv, "CHALLENGE_JSON_LOG", true))
 		// Two would_ask members from the readings re-read on 2026-12-04
 		// (default on, each its own kill switch): tz_off, dev_nets_desk.
 		webdet.ConfigureChallengeV2AskMembers(
@@ -1365,9 +1366,7 @@ func challengeV2AutoVhostArmed(kv KV) []string {
 // logChallengeSolved writes the hook's solved line: the text line with its
 // legacy free-text geo tail, and the JSON twin of the line without it.
 func logChallengeSolved(s webdet.ChallengeSolve, reason string, wafRuleID int) {
-	line := challengeSolvedLine(s, reason, wafRuleID)
-	logging.LogfCHALLENGES("%s", line+s.LegacyGeoTail())
-	webdet.LogChallengeOutcomeJSON(line)
+	logging.LogCHALLENGESTail(challengeSolvedLine(s, reason, wafRuleID), s.LegacyGeoTail())
 }
 
 // challengeSolvedLine renders the result=solved line the solved hook writes,

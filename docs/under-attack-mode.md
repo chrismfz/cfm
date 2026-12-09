@@ -311,7 +311,7 @@ DRYRUN=1 stops after 6.0. Everything below is TTL'd and vhost-scoped.
   coverage/collision logged, nothing enforced. Validate on e-athlos live.
   **Landed** (`under_attack_fingerprint.go`, shadow-only): rolling per-vhost
   baseline + base-path/UA-pool candidates scored `coverage × (1 − collision)`
-  with a would-arm verdict, logged to `cfm.challenges.log`. See the §6.2 as-built
+  with a would-arm verdict, logged to the challenges log (`cfm.challenges.json.log`). See the §6.2 as-built
   note for the three substrate-forced adjustments (baseline-histogram collision
   instead of the non-existent simulate-corpus; tls_fp dropped as a predicate;
   query-shape and conjunction predicates deferred).

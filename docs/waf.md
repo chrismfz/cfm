@@ -66,7 +66,7 @@ locations (`TestVerifyLocations_*`).
   `waf_security` feeds on `action=block` only, so this tier never bans. One
   push per IP and family per minute (`should_push`) covers every web host.
 - **Reading the logs.** `cfm.waf.log` has `"action":"challenge_v2"`; the solve
-  in `cfm.challenges.log` has `hs=<score>` and `v2=mark`. One grain is named,
+  in the challenges log (`cfm.challenges.json.log`) has `"hs":<score>` and `"v2":"mark"`. One grain is named,
   by precedence `fp` > `geo` > `vhost` > `mark`, so the same solve can read
   `v2=vhost` / `v2=fp` / `v2=geo` with identical teeth. `hs=0` is a **pass**
   (no tell fired), not "humanity proved".

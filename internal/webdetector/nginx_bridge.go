@@ -2672,7 +2672,7 @@ func (b *NginxBridge) noteChalExcludeLift(host, ip, ua, rule string, now time.Ti
 		ua = ua[:160] + "..."
 	}
 	logging.LogfCHALLENGES("[challenge][vhost] action=exclude_lift host=%s ip=%s ua=%q rule=%q note=vhost_challenge_lifted_by_exclude_file (per-host, 1/min)",
-		host, ip, ua, rule)
+		logToken(host), ip, ua, rule)
 }
 
 // chalExcludeASN is the request ASN for the challenge-exclude hot matcher: an
@@ -2834,7 +2834,7 @@ func (b *NginxBridge) noteChallengePageExemptRedirect(host, ip, ua, why, next st
 		return
 	}
 	logging.LogfCHALLENGES("[challenge] exempt_redirect ip=%s host=%s why=%q next=%q ua=%q note=sent_to_next (per-host, 1/min)",
-		ip, truncateForLog(host, 120), truncateForLog(why, 160), truncateForLog(next, 220), truncateForLog(ua, 200))
+		ip, logToken(truncateForLog(host, 120)), truncateForLog(why, 160), truncateForLog(next, 220), truncateForLog(ua, 200))
 }
 
 // handleIPPush: cfm (or external tool) pushes a new IP decision.
