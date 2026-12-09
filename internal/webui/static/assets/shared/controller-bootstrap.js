@@ -19,6 +19,7 @@
     '/cfm-admin/webdetector/bots',   // Web Bots — global UA emergency controls
     '/cfm-admin/webdetector/traffic', // Web Traffic — box-wide traffic mix + per-IP / UA actions
     '/cfm-admin/webdetector/tokens', // API tokens — admin-only issuance/revocation
+    '/cfm-admin/webdetector/groups', // Reject groups — every tenant's clients (admin-only endpoints)
     '/cfm-admin/notifier',
     '/cfm-admin/detectors',
     '/cfm-admin/settings',

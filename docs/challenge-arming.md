@@ -525,8 +525,9 @@ cannot express.
 ## 4. PROPOSAL: groups — classify the attackers, then act on the group
 
 > **Status: proposal, approved as such by the operator on 2026-12-08 (a
-> colleague's suggestion). Nothing is built. First step: G0, display only.
+> colleague's suggestion). G0.1 (display only) is built; G1 / G2 are not.
 > G0 is the next step (operator, 2026-12-08, after §3 was measured).
+> **G0.1 built 2026-12-09** (display only, no cost; §4.4 "as built").
 > G0a (the read) done 2026-12-08 night (journal): the rejects are a few
 > groups under K = tls_fp | tells | mobile/desktop | scr, with tz city,
 > `dm` and UA major as sets; `fnt` + `cvh` + the tz region tell the groups
@@ -587,6 +588,56 @@ arms (`arm_farm=1`, `rejected_unsolved`), from data already logged:
 A "Groups" view in cfm-admin (and an MCP read). It decides nothing. It
 answers whether 5 000 IPs really are 2–3 groups, and it answers staff's "why
 was this challenged" with a name and a cost instead of a count.
+
+**G0.1 as built (2026-12-09, operator decisions the same day).**
+`internal/webdetector/challenge_groups.go`, fed at verify (no log re-read):
+
+- **Key:** `tls_fp | tells (no_input left out) | m/d | scr | fnt | cvh |
+  tz region` (the G0b read: one cell per farm image, no split). Every
+  ChallengeV2 reject is filed; a solve is filed only under a key that
+  exists (it never creates one). The id is a hash of the key, so the same
+  farm has the same id on every node.
+- **Bar:** a key is a group at 20+ rejects from 5+ networks (/24, IPv6 /48)
+  while it lives; below it a candidate. A key lives 24 h after its last
+  reject, each reject renewing it (conservative, operator). Bounded: 2 000
+  keys (a full store evicts a candidate before a group, then the key with
+  the fewest networks, then the fewest rejects), 20 new keys per network an
+  hour (50 000 networks tracked an hour) (every key field but `tls_fp` is client-reported: rotating `scr` per
+  reject would open a key each time), 500 members, 500 solvers and 500
+  networks per group, 64 values per set; the rest is counted.
+- **Shown:** the signature; rejects, clients (an IPv6 /64 is one), networks,
+  `tz_mismatch_pct`, UTC hours; the top host and path family (first path
+  segment + sorted query keys) with their share; the top-5 sets (host,
+  path, cc, asn, tz city, dm, UA major, lang, voices, h2fp, ja4).
+- **Solvers sharing the key, three parts, an ESTIMATE** (decided at read
+  time, from client-reported readings, labelled so on the page and in the
+  API): people-like = real input (the input rescue's bar, `ptr ≥ 5` and
+  `mv ≥ 100`, or touch) or a path none of the group's rejects used; the farm
+  that got through = no real input, on one of the group's paths;
+  undetermined = no real input and the path cannot place it (no path, the
+  group's path set full, `path_set_capped`, or a group with more than 16
+  path families: it rotates paths, so a new one says nothing). Each with grains,
+  `v2_rescued` and countries. **The country is a column, never the split**
+  (operator: no GR criterion).
+- **Counts are floors past the caps:** `clients` is the kept members
+  (`clients_capped`), `nets` stops at 500 (`nets_capped`), the solver parts
+  likewise (`solvers_capped`). A candidate keeps at most 32 members, solvers
+  and networks; a host is cut to 120 bytes; the whole store keeps at most
+  100 000 members + solvers (past it a new client replaces its key's oldest);
+  networks and sets stay per-key caps, so the measured worst case (2 000
+  full groups, the budget full) is ~230 MB.
+  A list read picks and sorts the groups before building the ones it returns.
+- **No cost** in G0.1 (operator); G0.2 adds origin time per group from the
+  per-client origin seconds the daemon already keeps
+  (`abuse_shadow_distributed`).
+- **Where:** `GET /api/v1/challenge/groups` / `group?id=` (admin only), MCP
+  `challenge_groups` (`node="all"` for the fleet), cfm-admin Web → Reject
+  groups. The groups (at most 200, candidates left out) are saved to
+  `/var/lib/cfm/challenge_groups.json` every 5 minutes and at stop (copied
+  under the lock, written outside it) and restored at start (a deploy keeps
+  the last 24 h); a save drops the smallest groups until the file fits the
+  load's 32 MB limit. Nothing reads it to
+  decide.
 
 **G1, shadow.** `would_group=<id>` on a new client that matches a live
 group's signature. Measure how many people it would catch (GR/CY with real

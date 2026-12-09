@@ -268,7 +268,7 @@ Orientation:
 - security_overview / system_health: the headline picture.
 - WAF: waf_activity, waf_rules, waf_rule_detail (one rule: hits, hosts, panel
   ports), waf_fp_hunt (false-positive candidates).
-- Challenge engine: challenge_vhosts, challenge_events.
+- Challenge engine: challenge_vhosts, challenge_events, challenge_groups.
 - Web traffic: suspicious_hosts, top_talkers, hot_ips, host_drilldown /
   ip_drilldown, bots_top, edge_access_tail, ip_forensics (one IP across logs),
   host_access_history, auth_corpus (login outcomes), abuse_shadow.

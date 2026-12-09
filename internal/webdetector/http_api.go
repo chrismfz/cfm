@@ -92,10 +92,12 @@ func (e *Engine) apiRoutes() []apiRoute {
 		{"/api/v1/challenge/vhosts", e.handleChallengeVhosts},
 		{"/api/v1/challenge/vhost", e.handleChallengeVhost}, // ?host=
 		{"/api/v1/challenge/ips", e.handleChallengeIPs},
-		{"/api/v1/challenge/ip", e.handleChallengeIP}, // ?ip=
+		{"/api/v1/challenge/ip", e.handleChallengeIP},                           // ?ip=
 		{"/api/v1/challenge/ip/add", requirePOST(e.handleChallengeIPAdd)},       // manual per-IP challenge (Web Traffic page), admin-only
 		{"/api/v1/challenge/ip/remove", requirePOST(e.handleChallengeIPRemove)}, // lift it, admin-only
 		{"/api/v1/challenge/events", e.handleChallengeEvents},
+		{"/api/v1/challenge/groups", e.handleChallengeGroups}, // G0 groups, display only, admin-only
+		{"/api/v1/challenge/group", e.handleChallengeGroup},   // ?id=, admin-only
 		{"/api/v1/challenge/vhost/add", requirePOST(e.handleChallengeVhostAdd)},
 		{"/api/v1/challenge/vhost/remove", requirePOST(e.handleChallengeVhostRemove)},
 		{"/api/v1/challenge/vhost/lockdown", requirePOST(e.handleChallengeVhostLockdown)}, // lockdown on/off on an armed manual challenge (no client exemption)
