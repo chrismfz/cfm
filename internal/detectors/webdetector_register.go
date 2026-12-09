@@ -1110,6 +1110,10 @@ func init() {
 		// Shadow login signals (login_spray / login_spray_net /
 		// login_dirty_success history rows); default on, nothing enforced.
 		webdet.ConfigureLoginSignals(kvBool(kv, "LOGIN_SIGNALS", true))
+		// The shadow form_abuse signal (docs/form-abuse.md §4, P9 F0): a
+		// line and a daily row per form endpoint; default on, nothing
+		// enforced. Needs ABUSE_SHADOW too.
+		webdet.ConfigureFormAbuseShadow(kvBool(kv, "FORM_ABUSE_SHADOW", true))
 		// The malpath (CHALLENGE_PATHS) challenge at the v2 tier; default on.
 		webdet.ConfigureChallengeV2Paths(kvBool(kv, "CHALLENGE_V2_PATHS", true))
 		// A web solve no challenge covered (src=-) is scored at v2; default on.

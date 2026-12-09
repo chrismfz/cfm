@@ -815,6 +815,22 @@ test("form_abuse_challenge: the fixture's patterns are what the recipe builds, a
   }
 });
 
+// The form_abuse shadow signal reads the recipe's own table (P9 F0): its
+// fixture's "recipe" lines are exactly FORM_PLATFORMS + the account page, in
+// build order, with the kind each maps to. internal/webdetector's
+// form_abuse_endpoints_gen.go is generated from the same fixture.
+test("form_abuse signal: form_endpoints.txt's recipe lines are FORM_PLATFORMS + the account page", () => {
+  const url = new URL("../../../../../scripts/tests/fixtures/form_endpoints.txt", import.meta.url);
+  const got = readFileSync(url, "utf8").split("\n").filter((l) => l.startsWith("known\t") && l.endsWith("\trecipe"));
+  const KIND = { signup: "register", reset: "reset", contact: "contact", submit: "contact" };
+  const want = [];
+  const seen = new Set();
+  const add = (kind, pat) => { if (!seen.has(pat)) { seen.add(pat); want.push(`known\t${kind}\t${pat}\trecipe`); } };
+  for (const k of FORM_KINDS) for (const p of FORM_PLATFORMS) for (const pat of p[k.key]) add(KIND[k.key], pat);
+  for (const pat of FORM_ACCOUNT_PAGE_PATHS) add("register", pat);
+  assert.deepEqual(got, want, "regenerate form_endpoints.txt's recipe lines from FORM_PLATFORMS, then the Go table (-update-form-endpoints)");
+});
+
 test("form_abuse_challenge: disabled v2 challenges of ≤20 patterns, kinds, platforms and options honoured", () => {
   const rcp = recipe("form_abuse_challenge");
   const base = recipeVarsDefaults(rcp, { vhosts: "shop.gr, www.shop.gr" });

@@ -48,6 +48,15 @@ type Entry struct {
 	GoodBot  string  `json:"good_bot"`
 	Verdict  string  `json:"verdict"`
 
+	// form_abuse (P9 F0, shadow; webdetector/form_abuse.go): the endpoint,
+	// its kind, its 24 h POSTs and successes, and would_arm=0|1.
+	FormPath string `json:"form_path,omitempty"`
+	FormKind string `json:"form_kind,omitempty"`
+	Posts24h int    `json:"posts24h,omitempty"`
+	OK24h    int    `json:"ok24h,omitempty"`
+	WouldArm bool   `json:"would_arm,omitempty"`
+	FormRule string `json:"form_rule,omitempty"`
+
 	// rate_outlier cost tier (the keys ride on lines from daemons that write
 	// them): Static = the IP's static-asset requests in the window,
 	// HostStatic = the vhost's static share of its requests, Origin = the
@@ -174,6 +183,18 @@ func Parse(line string) (Entry, bool) {
 			e.DCFrac, _ = strconv.ParseFloat(v, 64)
 		case "dc_reqs":
 			e.DCReqs, _ = strconv.Atoi(v)
+		case "path":
+			e.FormPath = v
+		case "kind":
+			e.FormKind = v
+		case "posts24h":
+			e.Posts24h, _ = strconv.Atoi(v)
+		case "ok24h":
+			e.OK24h, _ = strconv.Atoi(v)
+		case "would_arm":
+			e.WouldArm = v == "1"
+		case "rule":
+			e.FormRule = dash(v)
 		case "dc_ips":
 			e.DCIPs, _ = strconv.Atoi(v)
 		case "fp":
@@ -307,6 +328,32 @@ type Summary struct {
 	// who they are (by_provider / by_ptr_domain / ua_bot). Omitted when no
 	// would_v2 line fired in the window. See HumanitySummary.
 	Humanity *HumanitySummary `json:"humanity,omitempty"`
+
+	// FormAbuse: the signal=form_abuse lines (P9 F0, shadow), per (host,
+	// endpoint) at its peak 24 h reading. Omitted when none fired.
+	FormAbuse *FormAbuseSummary `json:"form_abuse,omitempty"`
+}
+
+// FormAbuseSummary aggregates the signal=form_abuse lines. Shadow: a
+// would_arm line challenged nobody.
+type FormAbuseSummary struct {
+	Lines     int       `json:"lines"`
+	WouldArm  int       `json:"would_arm"` // lines reading would_arm=1
+	Endpoints []FormTop `json:"endpoints"` // by peak posts24h, at most 30
+}
+
+// FormTop is one (host, endpoint) of the form_abuse lines: the line with the
+// most 24 h POSTs (one real reading, never fields stitched from two), and
+// how many of its lines read would_arm=1.
+type FormTop struct {
+	Host     string `json:"host"`
+	Path     string `json:"path"`
+	Kind     string `json:"kind"`
+	Lines    int    `json:"lines"`
+	WouldArm int    `json:"would_arm"`
+	Posts24h int    `json:"posts24h"`
+	OK24h    int    `json:"ok24h"`
+	Rule     string `json:"rule,omitempty"`
 }
 
 // HumanitySummary aggregates the signal=humanity verdict=would_v2 lines.
@@ -431,6 +478,9 @@ func Summarize(lines []string) Summary {
 	humPTR := map[string]int{}
 	humScope := map[string]int{}
 
+	var fa FormAbuseSummary
+	faTop := map[string]*FormTop{}
+
 	for _, ln := range lines {
 		e, ok := Parse(ln)
 		if !ok {
@@ -460,6 +510,25 @@ func Summarize(lines []string) Summary {
 		s.Total++
 		bySignal[e.Signal]++
 		byVerdict[e.Verdict]++
+		if e.Signal == "form_abuse" {
+			fa.Lines++
+			if e.WouldArm {
+				fa.WouldArm++
+			}
+			k := e.Host + "|" + e.FormPath
+			t := faTop[k]
+			if t == nil {
+				t = &FormTop{Host: e.Host, Path: e.FormPath, Kind: e.FormKind}
+				faTop[k] = t
+			}
+			t.Lines++
+			if e.WouldArm {
+				t.WouldArm++
+			}
+			if e.Posts24h > t.Posts24h {
+				t.Posts24h, t.OK24h, t.Rule = e.Posts24h, e.OK24h, e.FormRule
+			}
+		}
 		// Signal O was retired 2026-12-04: an old origin_403_burst line in a
 		// rotated log counts in total, by_signal and by_verdict only.
 		if e.Signal == "origin_403_burst" {
@@ -677,6 +746,25 @@ func Summarize(lines []string) Summary {
 		hum.ByPTRDomain = topKV(humPTR, 20)
 		hum.ByScope = topKV(humScope, 10)
 		s.Humanity = &hum
+	}
+	if fa.Lines > 0 {
+		for _, t := range faTop {
+			fa.Endpoints = append(fa.Endpoints, *t)
+		}
+		sort.Slice(fa.Endpoints, func(i, j int) bool {
+			a, b := fa.Endpoints[i], fa.Endpoints[j]
+			if a.Posts24h != b.Posts24h {
+				return a.Posts24h > b.Posts24h
+			}
+			if a.Host != b.Host {
+				return a.Host < b.Host
+			}
+			return a.Path < b.Path
+		})
+		if len(fa.Endpoints) > 30 {
+			fa.Endpoints = fa.Endpoints[:30]
+		}
+		s.FormAbuse = &fa
 	}
 	s.UniqueHosts = len(hosts)
 	s.UniqueIPs = len(ips)

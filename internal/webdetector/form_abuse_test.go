@@ -1,0 +1,409 @@
+package webdetector
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// formTestLedger is a fresh ledger with a fixed ASN table (the /24's third
+// octet is the ASN) and the rows and lines captured.
+func formTestLedger(t *testing.T) (*formLedger, *[]HistoryEvent, *[]string) {
+	t.Helper()
+	l := newFormLedger()
+	var rows []HistoryEvent
+	var lines []string
+	l.configure(func(ip string) uint {
+		var a, b, c, d int
+		if n, _ := fmt.Sscanf(ip, "%d.%d.%d.%d", &a, &b, &c, &d); n == 4 {
+			return uint(1000 + c)
+		}
+		return 0
+	}, func(ev HistoryEvent) { rows = append(rows, ev) })
+	old := formAbuseLogf
+	formAbuseLogf = func(f string, a ...interface{}) { lines = append(lines, fmt.Sprintf(f, a...)) }
+	t.Cleanup(func() { formAbuseLogf = old })
+	return l, &rows, &lines
+}
+
+const formUA = "mozilla/5.0 (windows nt 10.0; win64; x64) applewebkit/537.36 (khtml, like gecko) chrome/131.0.0.0 safari/537.36"
+
+func formGet(l *formLedger, ip, host, uri string, at time.Time) {
+	l.observe(LogRec{IP: ip, Host: host, Method: "GET", URI: uri, Status: 200, UA: formUA,
+		UpstreamName: "cfm_apache", Upstream: true}, host, at, nil)
+}
+
+func formPost(l *formLedger, ip, host, uri, ref, form string, status int, at time.Time) {
+	l.observe(LogRec{IP: ip, Host: host, Method: "POST", URI: uri, Status: status, UA: formUA, Ref: ref,
+		UpstreamName: "cfm_apache", Upstream: true, Form: form}, host, at, nil)
+}
+
+const formRegOK = "b=1;ac=1;aj=0;j=0;f=email,register,woocommerce-register-nonce"
+
+// formReaders gives a host its own readers: 40 networks reading pages.
+func formSeedReaders(l *formLedger, host string, at time.Time) {
+	for n := 0; n < 40; n++ {
+		for i := 0; i < 3; i++ {
+			formGet(l, fmt.Sprintf("62.%d.%d.%d", n, n, 10+i), host, "/product/"+fmt.Sprint(i), at)
+		}
+	}
+}
+
+func TestFormAbuse_IncidentReadsWouldArm(t *testing.T) {
+	l, _, lines := formTestLedger(t)
+	host := "shop.example.gr"
+	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	// The first POST makes the host tracked; its readers come after.
+	formPost(l, "62.0.0.10", host, "/my-account/", "https://shop.example.gr/my-account/", formRegOK, 302, t0)
+	formSeedReaders(l, host, t0.Add(time.Minute))
+	// The drip: 20 registrations from 10 addresses of one /24 (AS1077),
+	// no page read first, each logged in (an account was created).
+	for i := 0; i < 20; i++ {
+		ip := fmt.Sprintf("185.77.77.%d", 10+i%10)
+		formPost(l, ip, host, "/my-account/", "https://shop.example.gr/my-account/", formRegOK, 302, t0.Add(time.Duration(5+i)*time.Minute))
+	}
+	l.tick(t0.Add(30 * time.Minute))
+	if len(*lines) != 1 {
+		t.Fatalf("lines = %d, want 1: %v", len(*lines), *lines)
+	}
+	ln := (*lines)[0]
+	for _, want := range []string{"signal=form_abuse", "verdict=would_arm", "host=shop.example.gr", "path=/my-account", "kind=register",
+		"posts24h=21", "ok24h=21", "would_arm=1", "rule=relative", "lift_net=185.77.77.0/24:", "lift_asn=AS1077:", "seq=", "would_mark=10"} {
+		if !strings.Contains(ln, want) {
+			t.Errorf("line lacks %q: %s", want, ln)
+		}
+	}
+	if !strings.Contains(ln, "why=lift_net,lift_asn,seq,base_young,x_base") {
+		t.Errorf("why: %s", ln)
+	}
+	// throttled: a second tick within 10 minutes writes nothing
+	l.tick(t0.Add(35 * time.Minute))
+	if len(*lines) != 1 {
+		t.Fatalf("throttle: %d lines", len(*lines))
+	}
+}
+
+func TestFormAbuse_PeoplesFormReadsZero(t *testing.T) {
+	l, _, lines := formTestLedger(t)
+	host := "plumber.example.gr"
+	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	formPost(l, "62.0.0.10", host, "/contact/", "", "b=1;ac=0;aj=1;j=0;f=message,your-email,your-name", 200, t0)
+	formSeedReaders(l, host, t0.Add(time.Minute))
+	// 12 people, each from a network that reads the site, each reading the
+	// contact page 40 s before sending.
+	for i := 0; i < 12; i++ {
+		ip := fmt.Sprintf("62.%d.%d.%d", i, i, 10)
+		at := t0.Add(time.Duration(10+i) * time.Minute)
+		formGet(l, ip, host, "/contact/", at)
+		formPost(l, ip, host, "/contact/", "https://plumber.example.gr/contact/", "b=1;ac=0;aj=1;j=0;f=message,your-email,your-name", 200, at.Add(40*time.Second))
+	}
+	l.tick(t0.Add(30 * time.Minute))
+	if len(*lines) != 1 {
+		t.Fatalf("lines = %d: %v", len(*lines), *lines)
+	}
+	ln := (*lines)[0]
+	if !strings.Contains(ln, "would_arm=0") || !strings.Contains(ln, "kind=contact") || !strings.Contains(ln, "fast_p50=60000") {
+		t.Errorf("a people's form: %s", ln)
+	}
+	if strings.Contains(ln, "rule=relative") || strings.Contains(ln, ",fast") {
+		t.Errorf("no rule: %s", ln)
+	}
+}
+
+func TestFormAbuse_Guards(t *testing.T) {
+	for _, tc := range []struct {
+		name, ua, form, guard string
+	}{
+		{"json", formUA, "b=1;ac=1;aj=1;j=1;f=", "!json"},
+		{"non-browser", "okhttp/4.9", formRegOK, "!non_browser"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l, _, lines := formTestLedger(t)
+			host := "app.example.gr"
+			t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+			formPost(l, "62.0.0.10", host, "/register", "", formRegOK, 302, t0)
+			formSeedReaders(l, host, t0.Add(time.Minute))
+			for i := 0; i < 20; i++ {
+				l.observe(LogRec{IP: fmt.Sprintf("185.77.77.%d", 10+i%10), Host: host, Method: "POST", URI: "/register",
+					Status: 302, UA: tc.ua, UpstreamName: "cfm_apache", Upstream: true, Form: tc.form}, host, t0.Add(time.Duration(5+i)*time.Minute), nil)
+			}
+			l.tick(t0.Add(30 * time.Minute))
+			if len(*lines) != 1 || !strings.Contains((*lines)[0], "would_arm=0") || !strings.Contains((*lines)[0], tc.guard) {
+				t.Fatalf("guard %s: %v", tc.guard, *lines)
+			}
+		})
+	}
+}
+
+func TestFormAbuse_KindsAndOutcomes(t *testing.T) {
+	l, _, _ := formTestLedger(t)
+	host := "shop.example.gr"
+	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	// a login on the account page: not this signal's
+	formPost(l, "62.0.0.10", host, "/my-account/", "", "b=1;ac=1;aj=0;j=0;f=login,password,username,woocommerce-login-nonce", 302, t0)
+	if len(l.eps) != 0 {
+		t.Fatalf("a login POST was counted: %d endpoints", len(l.eps))
+	}
+	// the lost-password form: reset
+	formPost(l, "62.0.0.10", host, "/my-account/lost-password/", "", "b=1;ac=0;aj=0;j=0;f=user_login,woocommerce-lost-password-nonce", 302, t0)
+	// facts unknown (b=0) on the account page: counted as the table names it
+	formPost(l, "62.0.0.11", host, "/en/my-account/", "", "b=0;ac=0;aj=0;j=0;f=", 200, t0)
+	// a comment and the checkout: excluded
+	formPost(l, "62.0.0.10", host, "/wp-comments-post.php", "", "", 302, t0)
+	formPost(l, "62.0.0.10", host, "/?wc-ajax=checkout", "", "", 200, t0)
+	// a challenged registration (stored for replay): an attempt, never a success
+	l.observe(LogRec{IP: "62.0.0.12", Host: host, Method: "POST", URI: "/wp-login.php?action=register", Status: 303, UA: formUA,
+		UpstreamName: "cfm_challenge_resume", Form: "b=1;ac=0;aj=0;j=0;f=user_email,user_login"}, host, t0, nil)
+	got := map[string]string{}
+	for _, ep := range l.eps {
+		got[ep.key] = ep.kind
+	}
+	want := map[string]string{
+		"/my-account/lost-password":     "reset",
+		"/en/my-account":                "register",
+		"/wp-login.php?action=register": "register",
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("endpoints %v, want %v", got, want)
+	}
+	r := l.readings(host, t0)
+	for _, x := range r {
+		if x.Path == "/wp-login.php?action=register" && (x.Posts24h != 1 || x.OK24h != 0 || !strings.Contains(x.Status, "chal:1")) {
+			t.Errorf("challenged POST: %+v", x)
+		}
+	}
+}
+
+func TestFormAbuse_LearnedCapsAndNeverArms(t *testing.T) {
+	l, _, lines := formTestLedger(t)
+	host := "site.example.gr"
+	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	// one /24 may create formMaxLearnedPerNet learned endpoints
+	for i := 0; i < 10; i++ {
+		formPost(l, "185.1.1.1", host, fmt.Sprintf("/form-%d", i), "", "", 200, t0)
+	}
+	if l.learned[host] != formMaxLearnedPerNet {
+		t.Fatalf("learned from one /24 = %d, want %d", l.learned[host], formMaxLearnedPerNet)
+	}
+	// not learned: an admin call, a login, a 403, an edge answer
+	formPost(l, "62.1.1.1", host, "/wp-admin/admin-ajax.php?action=heartbeat", "", "", 200, t0)
+	formPost(l, "62.1.1.1", host, "/my-login", "", "", 200, t0)
+	formPost(l, "62.1.1.1", host, "/other", "", "", 403, t0)
+	if l.learned[host] != formMaxLearnedPerNet {
+		t.Fatalf("learned = %d", l.learned[host])
+	}
+	// per host
+	for i := 0; i < 40; i++ {
+		formPost(l, fmt.Sprintf("62.%d.9.1", i), host, fmt.Sprintf("/x-%d", i), "", "", 200, t0)
+	}
+	if l.learned[host] != formMaxLearnedPerHost {
+		t.Fatalf("learned per host = %d, want %d", l.learned[host], formMaxLearnedPerHost)
+	}
+	// a learned endpoint never arms
+	formSeedReaders(l, host, t0.Add(time.Minute))
+	for i := 0; i < 20; i++ {
+		formPost(l, fmt.Sprintf("185.1.1.%d", 10+i%10), host, "/form-0", "", "", 200, t0.Add(time.Duration(5+i)*time.Minute))
+	}
+	l.tick(t0.Add(30 * time.Minute))
+	found := false
+	for _, ln := range *lines {
+		if strings.Contains(ln, "path=/form-0 ") {
+			found = true
+			if !strings.Contains(ln, "would_arm=0") || !strings.Contains(ln, "!learned") || !strings.Contains(ln, "kind=learned") {
+				t.Errorf("learned: %s", ln)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no line for the learned endpoint: %v", *lines)
+	}
+}
+
+func TestFormAbuse_DayCloseBaselineAndPersist(t *testing.T) {
+	l, rows, _ := formTestLedger(t)
+	host := "shop.example.gr"
+	day0 := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	// eight quiet days of 3 people's registrations, then the drip
+	for d := 0; d < 8; d++ {
+		at := day0.Add(time.Duration(d) * 24 * time.Hour)
+		for i := 0; i < 3; i++ {
+			formPost(l, fmt.Sprintf("62.%d.1.1", i), host, "/register", "", formRegOK, 302, at.Add(time.Duration(i)*time.Minute))
+		}
+		l.tick(at.Add(12*time.Hour + time.Minute)) // the next day: closes this one
+	}
+	var ep *formEP
+	for _, x := range l.eps {
+		ep = x
+	}
+	if ep == nil || len(ep.days) != 8 {
+		t.Fatalf("days: %+v", ep)
+	}
+	if b, n := formBaseline(ep.days); b != 3 || n != 8 {
+		t.Fatalf("baseline %d over %d days, want 3 over 8", b, n)
+	}
+	if len(*rows) != 0 {
+		t.Fatalf("a quiet day wrote a row: %v", *rows)
+	}
+	// a day above the floor closes with a row
+	at := day0.Add(8 * 24 * time.Hour)
+	for i := 0; i < 12; i++ {
+		formPost(l, fmt.Sprintf("62.%d.2.1", i), host, "/register", "", formRegOK, 302, at.Add(time.Duration(i)*time.Minute))
+	}
+	l.tick(at.Add(12*time.Hour + time.Minute))
+	if len(*rows) != 1 || (*rows)[0].Type != "form_abuse" || (*rows)[0].Payload["posts"] != 12 || (*rows)[0].Payload["day"] != "2026-12-09" {
+		t.Fatalf("row: %+v", *rows)
+	}
+	for _, k := range []string{"top_net", "top_asn", "lift_net", "lift_asn", "why", "thresholds", "path", "kind", "would_arm"} {
+		if _, ok := (*rows)[0].Payload[k]; !ok {
+			t.Errorf("row lacks %s", k)
+		}
+	}
+
+	path := filepath.Join(t.TempDir(), "form_abuse.json")
+	if err := l.saveTo(path, at.Add(13*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("saved file: %v %v", fi, err)
+	}
+	l2 := newFormLedger()
+	n, err := l2.loadFrom(path, at.Add(13*time.Hour))
+	if err != nil || n != 1 {
+		t.Fatalf("load: %d %v", n, err)
+	}
+	for _, x := range l2.eps {
+		if len(x.days) != 9 || x.kind != "register" || !l2.isTracked(host) {
+			t.Fatalf("restored: %+v", x)
+		}
+	}
+	// an idle endpoint is not restored
+	l3 := newFormLedger()
+	if n, _ := l3.loadFrom(path, at.Add(20*24*time.Hour)); n != 0 {
+		t.Fatalf("an idle endpoint was restored")
+	}
+	// a garbled file is refused, not half-loaded
+	_ = os.WriteFile(path, []byte(`{"version":9}`), 0o600)
+	if _, err := newFormLedger().loadFrom(path, at); err == nil {
+		t.Fatal("a wrong version loaded")
+	}
+}
+
+func TestFormAbuse_DocMemoryCaps(t *testing.T) {
+	var m formDocMem
+	at := int64(1_000_000_000)
+	for i := 0; i < formDocMaxPerNet+50; i++ {
+		m.note(fmt.Sprintf("10.0.0.%d", i), "10.0.0.0/24", 1, 2, at)
+	}
+	if len(m.cur) != formDocMaxPerNet || m.dropped != 50 {
+		t.Fatalf("per-net cap: %d kept, %d dropped", len(m.cur), m.dropped)
+	}
+	m.note("10.0.0.1", "10.0.0.0/24", 1, 3, at+1000)
+	if s, ok := m.get("10.0.0.1", at+2000); !ok || s.docs != 2 || s.path != 3 {
+		t.Fatalf("a second document: %+v %v", s, ok)
+	}
+	// a generation later the slot is in prev; two later it is gone
+	m.note("x", "x/24", 1, 2, at+formDocGen.Milliseconds())
+	if _, ok := m.get("10.0.0.1", at+formDocGen.Milliseconds()); !ok {
+		t.Fatal("prev generation not read")
+	}
+	if _, ok := m.get("10.0.0.1", at+formDocMaxAge.Milliseconds()+5000); ok {
+		t.Fatal("an expired slot was read")
+	}
+}
+
+func TestFormAbuse_OffAndUntracked(t *testing.T) {
+	l, _, _ := formTestLedger(t)
+	ConfigureFormAbuseShadow(false)
+	formPost(l, "62.0.0.10", "a.example", "/register", "", formRegOK, 302, time.Now())
+	ConfigureFormAbuseShadow(true)
+	if len(l.eps) != 0 {
+		t.Fatal("counted with the switch off")
+	}
+	// a GET on an untracked host costs no reader entry
+	formGet(l, "62.0.0.10", "b.example", "/", time.Now())
+	if len(l.readers) != 0 {
+		t.Fatal("an untracked host's GET was counted")
+	}
+	// a bypass client is not counted
+	l.observe(LogRec{IP: "62.0.0.10", Host: "a.example", Method: "POST", URI: "/register", Status: 302, UA: formUA,
+		UpstreamName: "cfm_apache", Upstream: true, Bypass: true}, "a.example", time.Now(), nil)
+	if len(l.eps) != 0 {
+		t.Fatal("a bypass client was counted")
+	}
+}
+
+func TestFormAbuse_RefPath(t *testing.T) {
+	for _, tc := range []struct{ ref, host, want string }{
+		{"https://shop.example.gr/my-account/?x=1", "shop.example.gr", "/my-account"},
+		{"https://shop.example.gr", "shop.example.gr", "/"},
+		{"http://shop.example.gr:8080/%ce%b5%ce%b3%ce%b3%cf%81%ce%b1%cf%86%ce%ae/", "shop.example.gr", "/εγγραφή"},
+		{"https://other.example/my-account/", "shop.example.gr", ""},
+		{"android-app://x", "shop.example.gr", ""},
+	} {
+		got, ok := formRefPath(tc.ref, tc.host)
+		if (tc.want == "") == ok || got != tc.want {
+			t.Errorf("formRefPath(%q) = %q %v, want %q", tc.ref, got, ok, tc.want)
+		}
+	}
+}
+
+func TestFormAbuse_ScopedRedaction(t *testing.T) {
+	row := formHistoryRow(FormAbuseReading{Host: "shop.example.com", Path: "/register", Kind: "register", TopNet: "185.77.77.0/24",
+		TopASN: "AS1", LiftNet: "185.77.77.0/24:40.0:90", LiftASN: "AS1:30.0:90", Why: "lift_net"}, 20000, true, time.Unix(20001*86400, 0))
+	rows := []HistoryEvent{row}
+	redactScopedHistoryRows(httptest.NewRequest(http.MethodGet, "/x", nil).WithContext(scopedCtx("shop.example.com")), rows)
+	for _, k := range []string{"top_net", "top_asn", "lift_net", "lift_asn", "why", "thresholds"} {
+		if _, ok := rows[0].Payload[k]; ok {
+			t.Errorf("scoped row keeps %s", k)
+		}
+	}
+	for _, k := range []string{"path", "kind", "posts", "ok", "would_arm", "base", "clients"} {
+		if _, ok := rows[0].Payload[k]; !ok {
+			t.Errorf("scoped row lost %s", k)
+		}
+	}
+}
+
+// BenchmarkFormAbuse_ObserveGet is the per-request cost on a tracked host
+// (the common case is an untracked host: one map lookup).
+func BenchmarkFormAbuse_ObserveGet(b *testing.B) {
+	l := newFormLedger()
+	host := "shop.example.gr"
+	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	formPost(l, "62.0.0.10", host, "/register", "", formRegOK, 302, t0)
+	recs := make([]LogRec, 1024)
+	for i := range recs {
+		recs[i] = LogRec{IP: fmt.Sprintf("62.%d.%d.%d", i%50, i%7, i%250), Host: host, Method: "GET",
+			URI: fmt.Sprintf("/product/%d?utm=x", i), Status: 200, UA: formUA}
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		l.observe(recs[i%len(recs)], host, t0, nil)
+	}
+}
+
+func BenchmarkFormAbuse_ObserveGetUntracked(b *testing.B) {
+	l := newFormLedger()
+	rec := LogRec{IP: "62.1.2.3", Host: "x.example", Method: "GET", URI: "/p", Status: 200, UA: formUA}
+	t0 := time.Now()
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		l.observe(rec, "x.example", t0, nil)
+	}
+}
+
+func BenchmarkFormAbuse_ObservePost(b *testing.B) {
+	l := newFormLedger()
+	host := "shop.example.gr"
+	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		formPost(l, fmt.Sprintf("62.%d.1.1", i%200), host, "/my-account/", "https://shop.example.gr/my-account/", formRegOK, 302, t0)
+	}
+}

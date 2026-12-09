@@ -450,7 +450,9 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
   - the `wafconfig` `SourcePath` / `LuaPath` (set per test; the sync is
     started only by the daemon, never by the detectors manager);
   - the `webdetector` `ChallengeGroupsPath` (`/var/lib/cfm/challenge_groups.json`,
-    set by the webdetector `TestMain`; saved only by the daemon).
+    set by the webdetector `TestMain`; saved only by the daemon);
+  - the `webdetector` `FormAbusePath` (`/var/lib/cfm/form_abuse.json`, the
+    same way).
 
   A new default path goes through the same kind of var
   (`TestFillDefaultsPathsFollowTheRedirectableDirs` fails a webdetector store

@@ -300,6 +300,60 @@ These are a starting point for the F0 read, not decided.
   are small.
 - **`abuseshadow.Summarize`** learns the signal.
 
+### As built (daemon, 2026-12-09)
+
+`internal/webdetector/form_abuse.go`, package state (a reload keeps it),
+`[webdetector] FORM_ABUSE_SHADOW` (default 1, under `ABUSE_SHADOW`).
+Where it differs from the plan above, or fills it in:
+- **Endpoints.** `formEndpointKey` + `formClassify`
+  (`form_abuse_endpoints.go`): the known table is
+  `scripts/tests/fixtures/form_endpoints.txt` (its `recipe` lines are the
+  recipe's `FORM_PLATFORMS` plus the account page, pinned by
+  `rules-model.test.js`; the `cfm` lines add the Newsletter plugin and
+  `/epikinonia`), matched with the traffic rules' own matcher. On the account
+  page the edge's facts split register (`register` / the register nonce),
+  reset (the lost-password nonce) and login (not counted); unknown facts
+  (`b=0`) count as the table's kind. Caps: 8000 endpoints a node, 32 a vhost,
+  16 learned a vhost, 4 learned created per /24 per vhost; a learned
+  endpoint idle 48 h and a known one idle 15 days are dropped.
+- **Success** is an origin answer (`cfm_apache*`) that set the logged-in
+  cookie or redirected (301-303), or a 200 on a contact, newsletter or
+  learned endpoint. A challenged or blocked POST is an attempt only.
+- **Readers** are a tracked vhost's document GETs (a browser UA, status
+  < 400, no asset, not CFM's own) per /24 (/48), today and yesterday (UTC),
+  256 networks a vhost; a vhost is tracked from its first form POST, so its
+  first readings have no readers (`readers_unknown`, lift `?`) until 20 GETs
+  are counted. The readers' ASNs are looked up per network, cached.
+- **The "last document GET" memory:** two 5-minute generations of one slot
+  per `ipkey.Client` (100 000 a generation, 256 per /24 per generation), only
+  on tracked vhosts. `fast` is the delay from that GET of the POST's Referer
+  page (or the POST's own path with no Referer); `seq` counts a POST whose
+  client made at most one document GET on the vhost (or none in the last
+  10 minutes). Measured: 9 ns for a GET on an untracked vhost, 0.7 µs on a
+  tracked one, 12 µs for a POST (the classifier).
+- **The baseline** is the 25th percentile of each finished UTC day's clean
+  POSTs (not fast, not from a network with lift ≥ 10), over the last 14
+  days that did not read `would_arm=1`; with fewer than 7 it is young
+  (`base_young`) and a baseline of 0 counts as 1. Saved to
+  `/var/lib/cfm/form_abuse.json` every 5 minutes and on stop
+  (`FormAbusePath`); the windows themselves start empty after a restart.
+- **The relative rule's speed leg** is `fast` (the median delay at most
+  half the site's own median, or 3 s with no site reading) **or** `seq`
+  (≥ 80 % of the POSTs from clients that read nothing else, with ≥ 3
+  clients): a bot that never fetched the page has no delay to measure. The
+  lift leg needs a network or an ASN with lift ≥ 10 holding ≥ 50 % of the
+  POSTs. The absolute rule: ≥ 5 successes today and yesterday, a lifted
+  network and under 500 document GETs a day. Guards: a learned endpoint,
+  or ≥ 10 % JSON or non-browser POSTs in 24 h.
+- **The line** carries `verdict=would_arm|would_shadow` (what
+  `abuseshadow.Summarize` counts), `readers=`, `timed=`, `json=`,
+  `non_browser=`, `base_days=`, and `would_mark=` (clients with ≥ 2
+  successful registrations in 24 h); `st=` is `2xx/3xx/4xx/5xx/chal/edge`.
+- **The daily row** is written at the first tick after 00:00 UTC for an
+  endpoint whose day reached the floor or read `would_arm=1`; the vhost
+  profile's `forms` block is the live readings. The mail join (below) is
+  not in F0.
+
 ### Scoped callers
 
 The `form_abuse` row lands in `history/events`, which scoped (cPanel)
