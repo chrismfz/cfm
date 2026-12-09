@@ -333,12 +333,20 @@ persistence_path = /opt/vendor-panel/hooks
 ```
 
 **Web-origin tracking** (`origin_tracking`, default `monitor`) uses
-task-local storage to mark tasks whose real, effective or fs uid is
-watched, refreshes the mark on exec and setuid-family transitions, and
-copies it to children in `task_alloc`. A later sensitive write still
-matches after the process has become uid 0. Origin-only events carry
-`CFM_LSM_F_WEB_ORIGIN` and are never blocked. They are broader: root
-helpers or panel maintenance started from a panel account can show up.
+task-local storage to mark tasks whose **real** uid is watched, refreshes
+the mark on exec and setuid-family transitions, and copies it to children
+in `task_alloc`. A later sensitive write still matches after the process
+has become uid 0. Origin-only events carry `CFM_LSM_F_WEB_ORIGIN` and are
+never blocked.
+
+Only the real uid counts since 2026-12. The effective and fs uid counted
+too before, so a root daemon that switches its euid or fsuid to an account
+for a moment (cPanel's `xml-api`, `cpwrapd`, `taskrun`, DirectAdmin,
+mail delivery) was tagged web origin for good, and its ordinary root
+maintenance in `/etc/pam.d`, `/etc/systemd/system` or `/etc/userdomains`
+came out as `origin=web` events. A web worker, a process a root launcher
+hands to an account for good (`setresuid`), and a web process that later
+becomes root are all still tagged: each had the account as its real uid.
 
 **Auth-helper exemption in enforce mode.** The gate keys on the real
 uid, so a watched admin running `passwd` or `sudo visudo` still matches.
@@ -432,7 +440,13 @@ legitimate writer would fail silently. No allowlist applies.
 **Catches** a setuid-family syscall that takes euid from non-zero to 0
 in a process whose `mm->exe_file` does not carry the suid bit: the
 fingerprint of an exploit that installed root and pivots through
-`setresuid(0,0,0)`. The program checks the exe inode's live mode
+`setresuid(0,0,0)`. A task whose old real or saved uid is 0 is skipped:
+it already held root and is taking back an euid it dropped on purpose
+(privilege separation). Every one of the fleet's ~1 640 CRED-002 events
+of 2026-11/12 was that shape (`whostmgr`, `cagefs_enter_user`,
+Passenger, DirectAdmin, `unattended-upgrades`, all `user=root`); the
+threat, a tenant's real and saved uid gaining euid 0, is not. CRED-003
+skips `old_uid == 0` the same way. The program then checks the exe inode's live mode
 (`S_ISUID`), which stays correct across package upgrades, then falls
 back to `cfm_setuid_inodes`: the `allow_exe` paths, for daemons that
 reach euid 0 without a suid bit (`directadmin`, `cpanel`, lvestats,

@@ -616,18 +616,23 @@ static __always_inline bool cfm_uid_watched(__u32 uid)
     return bpf_map_lookup_elem(&cfm_watched_uids, &uid) != NULL;
 }
 
+/* Web identity is the REAL uid. A web worker (lsphp, php-fpm, a
+ * tenant's shell) runs with its real uid set to the account, and so does
+ * a process a root launcher hands over to the account for good
+ * (setresuid). A root daemon that only switches its euid / fsuid to the
+ * account for a moment (cPanel's xml-api, cpwrapd, taskrun; DirectAdmin;
+ * dovecot / exim delivery) keeps real uid 0 and is not web origin.
+ * Until 2026-12 euid and fsuid counted too, so every such daemon was
+ * tagged web origin for good, and its ordinary root maintenance in
+ * /etc/pam.d, /etc/systemd/system or /etc/userdomains came out as FS-005
+ * "origin=web" events. A web process that later becomes root (an exploit)
+ * keeps its tag: it was tagged while its real uid was the account. */
 static __always_inline bool cfm_cred_has_watched_uid(const struct cred *cred)
 {
     if (!cred)
         return false;
 
     __u32 uid = BPF_CORE_READ(cred, uid.val);
-    if (cfm_uid_watched(uid))
-        return true;
-    uid = BPF_CORE_READ(cred, euid.val);
-    if (cfm_uid_watched(uid))
-        return true;
-    uid = BPF_CORE_READ(cred, fsuid.val);
     return cfm_uid_watched(uid);
 }
 
@@ -1523,6 +1528,8 @@ int BPF_PROG(cfm_fs005_setxattr_idmap, void *idmap_or_ns, struct dentry *dentry,
  * Mechanism: on every setuid-family syscall, compare:
  *   - new cred's euid is 0
  *   - old cred's euid is not 0
+ *   - old cred's real AND saved uid are not 0 (a task that held root and
+ *     dropped its euid on purpose is taking it back, not escalating)
  *   - current task's mm->exe_file does NOT carry the suid bit. This is
  *     decided in two steps: first a LIVE read of exe_file's inode mode
  *     (i_mode & S_ISUID) — self-maintaining and never stale — and only
@@ -1655,8 +1662,25 @@ int BPF_PROG(cfm_cred002, struct cred *new, const struct cred *old,
         return 0;
 
     /* Let CFML-CRED-003 distinguish syscall-mediated setuid-family
-     * transitions from direct commit_creds() installs. */
+     * transitions from direct commit_creds() installs. Marked before the
+     * held-root return below, so CRED-003 never reports such a
+     * transition as a direct install either. */
     cfm_mark_task_fix_setuid_cred(task, new);
+
+    /* A task that already HELD root is not escalating: its real or saved
+     * uid is 0 and it is taking back an euid it dropped on purpose. That
+     * is privilege separation (a root daemon doing seteuid(user), then
+     * seteuid(0): cPanel's whostmgr / cagefs_enter_user, Passenger,
+     * DirectAdmin, unattended-upgrades), and it was every one of the
+     * ~1 640 CRED-002 events of the fleet's 2026-11/12 month. The threat
+     * this rule exists for, a task whose real and saved uid are a
+     * tenant's gaining euid 0 after an exploit, still has both non-zero
+     * and still reaches the checks below. CRED-003 skips old_uid == 0 the
+     * same way. */
+    __u32 old_ruid = BPF_CORE_READ(old, uid.val);
+    __u32 old_suid = BPF_CORE_READ(old, suid.val);
+    if (old_ruid == 0 || old_suid == 0)
+        return 0;
 
     struct mm_struct *mm = BPF_CORE_READ(task, mm);
     if (!mm)
