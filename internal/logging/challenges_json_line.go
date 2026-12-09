@@ -189,9 +189,10 @@ func challengeJSONValue(key, val string) any {
 }
 
 // plainNumber reads a plain decimal: -?(0|[1-9][0-9]*)(\.[0-9]+)?, at most
-// 18 digits, so ids with a leading zero, exponents, inf and NaN stay strings.
+// 15 digits (exact in a float64, so jq reads it back unchanged); ids with a
+// leading zero, longer numbers, exponents, inf and NaN stay strings.
 func plainNumber(s string) (any, bool) {
-	if s == "" || len(s) > 19 {
+	if s == "" {
 		return nil, false
 	}
 	i := 0
@@ -210,7 +211,7 @@ func plainNumber(s string) (any, bool) {
 			return nil, false
 		}
 	}
-	if digits == 0 || dot == len(s)-1 || (s[i] == '0' && len(s) > i+1 && s[i+1] != '.') {
+	if digits == 0 || digits > 15 || dot == len(s)-1 || (s[i] == '0' && len(s) > i+1 && s[i+1] != '.') {
 		return nil, false
 	}
 	if dot < 0 {

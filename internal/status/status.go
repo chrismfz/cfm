@@ -1881,10 +1881,10 @@ var (
 // _dryrun; never _suppressed) and whether it is a solve (result=solved).
 // Only the lines the counters are about qualify: "[challenge]" followed
 // directly by ip= (every solve and enforcement writer starts that way; trap,
-// verify_reject and the other keyword lines do not). The tokens are read
-// up to the first client-chosen quoted value (ua="…, next="…): text a
-// client chose must not count, and no quote parity is tracked, so a stray `"`
-// in an unquoted host or uri can neither hide nor forge one.
+// verify_reject and the other keyword lines do not). A Go-quoted value
+// (ua="…, next="…, a host="…" that is not a plain token) is skipped whole,
+// so text a client chose never counts; a quote that does not close before a
+// separator ends the read, and only the first result= counts.
 // ok=false for a line that does not qualify.
 func classifyChallengeLine(ln string) (ip string, enforced, solved, ok bool) {
 	// Split on the ASCII separators the writers use, never on Unicode
@@ -1902,26 +1902,55 @@ func classifyChallengeLine(ln string) (ip string, enforced, solved, ok bool) {
 	if len(m) < 2 || m[0] != toks[i+1] {
 		return "", false, false, false
 	}
-	for _, tok := range toks[i+2:] {
-		if reQuotedValue.MatchString(tok) {
+	// Walk the rest of the line from the ip token on. A key="…" value (the
+	// writers Go-quote every client value that is not a plain token: ua,
+	// next, host, method, reason…) is skipped whole, so text inside it is
+	// never read as a token; one that does not end in a quote followed by a
+	// separator (a stray or unterminated quote) ends the read. Only the
+	// first result= counts.
+	at := strings.Index(ln, toks[i]+" "+toks[i+1])
+	if at < 0 {
+		return m[1], false, false, true
+	}
+	rest := ln[at+len(toks[i])+1+len(toks[i+1]):]
+	sawResult := false
+	for {
+		rest = strings.TrimLeft(rest, " \t")
+		if rest == "" {
 			break
 		}
+		tok := rest
+		if end := strings.IndexAny(rest, " \t"); end >= 0 {
+			tok = rest[:end]
+		}
+		if eq := strings.Index(tok, `="`); eq > 0 && reLogKey.MatchString(tok[:eq]) {
+			q, err := strconv.QuotedPrefix(rest[eq+1:])
+			if err != nil {
+				break
+			}
+			after := rest[eq+1+len(q):]
+			if after != "" && after[0] != ' ' && after[0] != '\t' {
+				break
+			}
+			rest = after
+			continue
+		}
 		switch {
-		case tok == "result=solved":
-			solved = true
+		case strings.HasPrefix(tok, "result="):
+			if !sawResult && tok == "result=solved" {
+				solved = true
+			}
+			sawResult = true
 		case strings.HasPrefix(tok, "enforced=challenge") && tok != "enforced=challenge_suppressed":
 			enforced = true
 		}
+		rest = rest[len(tok):]
 	}
 	return m[1], enforced, solved, true
 }
 
-// reQuotedValue is a token that opens one of the client-chosen quoted values
-// these lines carry (ua="…, next="…, and host="… since the verify outcome
-// lines quote a host that is not a plain token, webdetector.logToken). A uri
-// cannot start one, because every writer percent-encodes its spaces and
-// quotes (webdetector.LogURI).
-var reQuotedValue = regexp.MustCompile(`^(ua|next|host)="`)
+// reLogKey is a key on a challenge line.
+var reLogKey = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 
 func readChallengeJournalStats(since string, en *enrich.Enricher) (challenged, solved int, topIPs, topASNs []HitCount) {
 	// Try journald first (if service logs go there)

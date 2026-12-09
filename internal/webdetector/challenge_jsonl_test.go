@@ -22,7 +22,7 @@ func conv(t *testing.T, line string, now time.Time) map[string]any {
 }
 
 // Every key=value on a verify outcome line reaches the JSON object, typed as
-// documented (challenge_jsonl.go), for each of the four line builders.
+// documented (logging.ChallengeLineJSON), for each of the four line builders.
 func TestChallengeLineJSON_RoundTrip(t *testing.T) {
 	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 	s := ChallengeSolve{
@@ -124,5 +124,14 @@ func TestVerifyRejectLogReachesJSON(t *testing.T) {
 	var m map[string]any
 	if err := json.Unmarshal(b, &m); err != nil || m["event"] != "verify_reject" || m["reason"] != "missing_cookie" {
 		t.Fatalf("row: %v %v", m, err)
+	}
+}
+
+// The request-fed lines quote a Host header that is not a plain token, so it
+// cannot add a key (a trap URL needs one GET).
+func TestTrapLineQuotesHost(t *testing.T) {
+	m := conv(t, trapLine("comment", false, "198.51.100.3", `"a"result=solved`, "", "ua"), time.Now())
+	if m["host"] != `"a"result=solved` || m["result"] != nil || m["event"] != nil {
+		t.Fatalf("trap row forged: %v", m)
 	}
 }

@@ -219,3 +219,37 @@ func TestLogfCHALLENGES_TextTakesWhatJSONCannot(t *testing.T) {
 		t.Fatalf("text log written while off: %q", b)
 	}
 }
+
+// The solved hook's legacy tail stays on the text line and never reaches the
+// JSON; both carry the same second.
+func TestLogCHALLENGESTail_TextKeepsTheTail(t *testing.T) {
+	dir := t.TempDir()
+	text := filepath.Join(dir, "cfm.challenges.log")
+	f, err := os.OpenFile(text, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := challengesLogFile
+	challengesLogFile = f
+	js := filepath.Join(dir, "cfm.challenges.json.log")
+	SetChallengeJSONPathForTest(js)
+	t.Cleanup(func() {
+		challengesLogFile = prev
+		_ = f.Close()
+		ConfigureChallengeLogs(true, false)
+		SetChallengeJSONPathForTest("")
+	})
+	ConfigureChallengeLogs(true, true)
+	LogCHALLENGESTail("[challenge] ip=1.1.1.4 result=solved", " - (AS1 X, Y)")
+	tb, _ := os.ReadFile(text)
+	jb, _ := os.ReadFile(js)
+	if !strings.HasSuffix(strings.TrimSpace(string(tb)), "result=solved - (AS1 X, Y)") || strings.Contains(string(jb), "AS1") {
+		t.Fatalf("text %q json %q", tb, jb)
+	}
+	var row struct{ TS string }
+	_ = json.Unmarshal(jb, &row)
+	ts, err := time.Parse(time.RFC3339, row.TS)
+	if err != nil || len(tb) < 19 || ts.Local().Format("2006-01-02 15:04:05") != string(tb[:19]) {
+		t.Fatalf("not the same second: text %q json %q", tb, row.TS)
+	}
+}

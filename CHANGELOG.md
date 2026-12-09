@@ -37,10 +37,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   which=challenges` now reads it (`challenges_text` reads the text log).
   `CHALLENGE_JSON_LOG = 0` goes back to the text log alone (the text log is
   never off while the JSON log is); `cfm status` counts from whichever is
-  written. A value a client controls that was written bare on these lines
-  (`host=`, `uri=`, a `CF-Connecting-IP` / `X-Real-IP` `ip=`, `method=`) is
-  now quoted or percent-encoded when it is not a plain token, so a forged
-  header can no longer add a field to a line.
+  written. On the lines a request writes directly, a value the client
+  controls that was written bare (`host=`, `uri=`, a `CF-Connecting-IP` /
+  `X-Real-IP` `ip=`, `method=`) is now quoted or percent-encoded when it is
+  not a plain token, and neither the JSON converter nor `cfm status` reads a
+  field out of a quoted value (or one glued to it, `Host: "a"result=solved`),
+  so a forged header no longer adds a field. `cfm status` also counts again
+  the enforcement lines whose host is quoted (an IPv6 literal).
 - **Shadow reading for a farm that now fakes one pointer event.** A
   ChallengeV2 solve whose only input is a single pointer-move event with no
   actual movement (no touch, no key) is now marked `would_ask_in=ptr1` on

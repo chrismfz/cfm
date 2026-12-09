@@ -893,9 +893,11 @@ tells.
     `ref`, `host`, `ip`, … in `challengeJSONIDKeys`), so `hs=-` stays `"-"`;
   - a key repeated on the line keeps its first value and is named in `dup`.
   The solved hook's free-text geo tail is left out (`cc` / `asn` /
-  `asn_name` carry it). A client's value is quoted or percent-encoded on the
-  text line (`host=`, `uri=`, `ip=` from a header, `method=`), so a Host
-  header cannot write a key. Not HTML-escaped. About 30 % larger than the
+  `asn_name` carry it). On the lines a request writes directly a client's
+  value is quoted or percent-encoded (`host=`, `uri=`, `ip=` from a header,
+  `method=`), and a quoted value ends only at a quote followed by a space or
+  the line's end (`host="a"result=solved` is one value), so a Host header
+  cannot write a key. Not HTML-escaped. About 30 % larger than the
   text line. Node-local: no agent sync ships it; `cfm_log_tail
   which=challenges` reads it (`challenges_text` the text log). The text log
   is never off while the JSON log is; `cfm status` counts from whichever is
