@@ -104,7 +104,6 @@ pattern	/*/contact.php
 pattern	/*memberlist.php?mode=contactadmin
 pattern	/*user/contactsitesupport.php
 pattern	/*wp-json/contact-form-7/v1/contact-forms/*/feedback
-pattern	/*?task=contact.submit
 pattern	/*index.php?route=information/contact.send
 pattern	/*index.php?route=information/contact|send
 #
@@ -176,7 +175,6 @@ case	/el/επικοινωνία/	<empty>	match
 case	/contact/index/post/	<empty>	match
 case	/index.php	option=com_contact&view=contact&id=1	match
 case	/component/contact/contact/1-main	<empty>	match
-case	/talk-to-us	task=contact.submit	match
 case	/index.php	route=information/contact	match
 case	/index.php	route=information/contact.send	match
 case	/index.php	route=information/contact|send	match

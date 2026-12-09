@@ -43,8 +43,8 @@ phpBB, Moodle and the usual `/register`, `/signup`, `/create-account`,
   submits with clearance; a bot that loads the page before posting is stopped
   there;
 - **submit**: a contact form's own endpoint (Contact Form 7's REST route,
-  Joomla's `task=contact.submit`, OpenCart's `information/contact.send`), for
-  bots that post blind. Opt-in, and only with the contact pages: a form shown
+  OpenCart's `information/contact.send`), for bots that post blind (Joomla's
+  form posts `task` in the body, so only its page is covered). Opt-in, and only with the contact pages: a form shown
   on another page (a footer) posts there without clearance and fails.
 
 The patterns are packed into rules of at most 20 (priorities 220+, after
@@ -58,7 +58,7 @@ patterns are wide: a root slug is a prefix (`/contact` also takes
 challenge): check the site's paths first. The edge sends the decoded path, so
 a Greek slug is written as text. Not covered: a form POSTed to a path no
 pattern names (CS-Cart posts `dispatch` in the body; Elementor, WPForms, Fluent
-Forms and Forminator post to `admin-ajax.php`, so only their page is covered,
+Forms and Forminator post to `admin-ajax.php`, as do some themes' signup popups, so only their page is covered,
 and a form on every page is not), CF7's `?rest_route=` form, a form page a CDN
 serves from cache, translated slugs (Extra paths). Both the page's matcher and
 the daemon's run `scripts/tests/fixtures/form_abuse_challenge.txt`. Built on

@@ -1118,8 +1118,9 @@ export const FORM_PLATFORMS = Object.freeze([
       "/*?task=reset.request",
     ],
     contact: ["/*index.php?option=com_contact&view=contact", "/*component/contact/*"],
-    // The form posts back to its own page with the task: blind posts only.
-    submit: ["/*?task=contact.submit"],
+    // The form posts to /index.php with option and task as BODY fields: no
+    // path names its submit, so only the page is challenged.
+    submit: [],
   },
   {
     key: "opencart",
@@ -1223,6 +1224,20 @@ const VAR_FORM_PLATFORMS = Object.freeze({
 // protect_login (210), before the other challenge recipes (250+). Every kind,
 // the account page and 20 extras fill well under 30 rules.
 const FORM_CHALLENGE_PRIORITY = 220;
+// formKindsOn reads the recipe's yes/no options the one way build() and
+// validateRecipeVars both use: signup and reset are on unless "no", the
+// opt-ins only on "yes", and the submit endpoints only with the contact pages.
+function formKindsOn(vars) {
+  const v = (key) => String(vars?.[key] ?? "").trim();
+  const contact = v("contact") === "yes";
+  return {
+    signup: v("signup") !== "no",
+    reset: v("reset") !== "no",
+    contact,
+    submit: contact && v("submit") === "yes",
+    account_page: v("account_page") === "yes",
+  };
+}
 
 export const RECIPES = Object.freeze([
   {
@@ -1319,7 +1334,7 @@ export const RECIPES = Object.freeze([
       { key: "signup", label: "Signup / account-creation forms", type: "select", options: ["yes", "no"], default: "yes" },
       { key: "reset", label: "Password-reset forms", type: "select", options: ["yes", "no"], default: "yes" },
       { key: "contact", label: "Contact form pages (/contact, /epikoinonia, the platforms' contact pages)", type: "select", options: ["no", "yes"], default: "no" },
-      { key: "submit", label: "Also the contact forms' submit endpoints (Contact Form 7's REST route, Joomla, OpenCart): breaks a form shown on other pages for visitors without clearance", type: "select", options: ["no", "yes"], default: "no" },
+      { key: "submit", label: "Also the contact forms' submit endpoints (Contact Form 7's REST route, OpenCart): breaks a form shown on other pages for visitors without clearance", type: "select", options: ["no", "yes"], default: "no" },
       { key: "account_page", label: "Also the whole WooCommerce account page (/my-account/: login + registration)", type: "select", options: ["no", "yes"], default: "no" },
       { key: "action", label: "Action", type: "select", options: ["challenge_v2", "challenge"], default: "challenge_v2" },
       { key: "paths", label: "Extra paths (optional: a translated slug, a custom form page)", type: "paths", placeholder: "/el/λογαριασμός/, /join-us/, /talk-to-us/" },
@@ -1328,8 +1343,8 @@ export const RECIPES = Object.freeze([
       "Created DISABLED: run the simulator with the site's real form URLs, then enable. Paths a site does not have cost nothing (only a request for them is challenged), so the default is every platform.",
       "The form PAGE must be matched, not only its POST: a visitor challenged on the POST loses what they typed. Every pattern here matches any method, and a page served from a CDN or full-page cache never reaches the edge — a site whose form page Cloudflare caches gets its visitors challenged on the submit. Check with the simulator and the access log.",
       "Prefix slugs are wide on purpose: /register also matches /registered-users, /contact also matches /contact-lenses/ (a shop category), and the slug patterns match any path that ENDS in /register, /signup, /contact… — an app or mobile API such as /api/v1/register is challenged too, and a JSON client cannot solve it. Check the site's paths in the access log, and narrow the platforms (drop \"generic\") if a content page or an API uses these words.",
-      "Contact forms are opt-in. Forms that post through admin-ajax.php (Elementor, WPForms, Fluent Forms, Forminator) are covered only through their page: a form on every page (a footer, a popup) is not, and its page cannot be challenged without challenging the whole site.",
-      "The submit-endpoint option challenges Contact Form 7's REST route and the Joomla / OpenCart submit actions, which stops bots that post without loading the page. A visitor who never opened a challenged page (a CF7 form in the footer) has no clearance and their submit fails: enable it only on sites whose forms live on the contact page.",
+      "Contact forms are opt-in. Any form that posts through admin-ajax.php or a REST route no pattern names (Elementor, WPForms, Fluent Forms, Forminator; a theme's signup popup, a mobile app's registration) is covered only through its page: a form on every page (a footer, a popup) is not, and its page cannot be challenged without challenging the whole site.",
+      "The submit-endpoint option challenges Contact Form 7's REST route and OpenCart's contact.send action, which stops bots that post without loading the page. A visitor who never opened a challenged page (a CF7 form in the footer) has no clearance and their submit fails: enable it only on sites whose forms live on the contact page.",
       "WooCommerce registers on /my-account/, together with the login form: the account-page option challenges both (a customer solves once per clearance).",
       "Path matching is case-sensitive and translated slugs (WPML / Polylang) differ per language: add them under Extra paths.",
     ],
@@ -1338,12 +1353,7 @@ export const RECIPES = Object.freeze([
       const k = "form_abuse_challenge";
       const act = vars?.action === "challenge" ? "challenge" : "challenge_v2";
       const platforms = platformsVar(vars, varDefault(VAR_FORM_PLATFORMS));
-      const on = {
-        signup: vars?.signup !== "no",
-        reset: vars?.reset !== "no",
-        contact: vars?.contact === "yes",
-        submit: vars?.contact === "yes" && vars?.submit === "yes",
-      };
+      const on = formKindsOn(vars);
       const seen = new Set();
       // One rule per ≤20 patterns (the daemon's per-field cap), filled kind by
       // kind in table order; the note names the kinds and platforms it carries.
@@ -1365,8 +1375,10 @@ export const RECIPES = Object.freeze([
       for (const kind of FORM_KINDS) {
         if (!on[kind.key]) continue;
         for (const pl of platforms) push(kind.label, pl.key, pl[kind.key]);
-        if (kind.key === "signup" && vars?.account_page === "yes") push(kind.label, "my-account", FORM_ACCOUNT_PAGE_PATHS);
+        if (kind.key === "signup" && on.account_page) push(kind.label, "my-account", FORM_ACCOUNT_PAGE_PATHS);
       }
+      // The account page is its own option: with signup off it still goes in.
+      if (!on.signup && on.account_page) push("account page", "my-account", FORM_ACCOUNT_PAGE_PATHS);
       push("extra", "extra", pathsVar(vars, []));
       return chunks.map((c, i) =>
         rule(k, {
@@ -1795,12 +1807,13 @@ export function validateRecipeVars(rcp, vars) {
     }
   }
   if (rcp?.key === "form_abuse_challenge") {
-    const yes = (key, dflt) => String(vars?.[key] ?? dflt).trim() === "yes";
+    const on = formKindsOn(vars);
     // A submit endpoint without its page challenges a visitor on the POST,
     // who then loses what they typed: the endpoints go with the pages.
-    if (yes("submit", "no") && !yes("contact", "no")) errors.push("The contact submit endpoints go with the contact pages: set the contact form pages to yes too.");
-    const any = yes("signup", "yes") || yes("reset", "yes") || yes("contact", "no") || yes("account_page", "no") || pathsVar(vars, []).length > 0;
-    if (!any) errors.push("Pick at least one kind of form (signup, password reset, contact) or an extra path.");
+    if (String(vars?.submit ?? "").trim() === "yes" && !on.contact) errors.push("The contact submit endpoints go with the contact pages: set the contact form pages to yes too.");
+    // Judge by what would be built, not by the options: a kind the chosen
+    // platforms have no pattern for (Magento's contact page) builds nothing.
+    if (!errors.length && !rcp.build(vars).length) errors.push("Nothing to challenge: the chosen platforms have no pattern for the chosen kinds of form. Pick another kind or platform, or add an extra path.");
   }
   return errors;
 }

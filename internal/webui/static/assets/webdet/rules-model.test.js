@@ -850,7 +850,17 @@ test("form_abuse_challenge: disabled v2 challenges of ≤20 patterns, kinds, pla
   // submit without contact builds nothing of either, and validation says why
   assert.deepEqual(rcp.build({ ...base, signup: "no", reset: "no", submit: "yes", paths: "/x/" }).flatMap((r) => r.match.path_any), ["/x/"]);
   assert.ok(validateRecipeVars(rcp, { ...base, submit: "yes" }).some((e) => /submit endpoints go with the contact pages/.test(e)));
-  assert.ok(validateRecipeVars(rcp, { ...base, signup: "no", reset: "no" }).some((e) => /at least one kind of form/.test(e)));
+  assert.ok(validateRecipeVars(rcp, { ...base, signup: "no", reset: "no" }).some((e) => /Nothing to challenge/.test(e)));
+  // a kind the chosen platforms have no pattern for builds nothing: refused, not an empty preview
+  assert.ok(validateRecipeVars(rcp, { ...base, platforms: "magento", signup: "no", reset: "no", contact: "yes" }).some((e) => /Nothing to challenge/.test(e)));
+  // the account page is its own option: with signup off it is still built (and enough on its own)
+  const acct = rcp.build({ ...base, signup: "no", reset: "no", account_page: "yes" });
+  assert.deepEqual(acct.flatMap((r) => r.match.path_any), [...FORM_ACCOUNT_PAGE_PATHS]);
+  assert.equal(validateRecipeVars(rcp, { ...base, signup: "no", reset: "no", account_page: "yes" }).length, 0);
+  assert.ok(rcp.build({ ...base, signup: "no", account_page: "yes" }).flatMap((r) => r.match.path_any).includes("/my-account"));
+  // an empty option reads the same in build and validation (signup / reset on)
+  assert.deepEqual(rcp.build({ ...base, signup: "", reset: "" }).flatMap((r) => r.match.path_any), kindPaths(["signup", "reset"]));
+  assert.equal(validateRecipeVars(rcp, { ...base, signup: "", reset: "" }).length, 0);
   assert.equal(validateRecipeVars(rcp, { ...base, signup: "no", reset: "no", paths: "/join/" }).length, 0, "an extra path alone is a form");
   // one platform, plain challenge, an extra path (and one already built in, not sent twice)
   const wp = rcp.build({ ...base, platforms: "WordPress", action: "challenge", paths: "/join-us/, /*wp-signup.php" });
