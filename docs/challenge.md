@@ -260,7 +260,7 @@ be lost.
    `would_v2` line.
 5. **Under-attack confirm step.** On a vhost UNDER_ATTACK by an operator's
    `attack on`, a solve with no trusted input gets the button.
-6. **would_ask ask.** A passing web solve with no trusted input (or key-only), on
+6. **would_ask ask.** A passing web solve with no trusted input (or key-only; or one zero-movement pointermove under `CHALLENGE_V2_ASK_PTR1`), on
    a suspect vhost, with at least one member, gets the button (§7). C6 may skip it.
 7. **Clearance.**
    - The `cfm_clearance` cookie is set.
@@ -502,7 +502,8 @@ audience is asked too since then).
 
 **The rule** (operator, 2026-12-03). A passing **web** solve with **no trusted
 input** (an absent reading or no payload counts as none; key-only too, under
-C2), on a **suspect vhost** (`ask_ctx` has `auto`, `farm` or `join`), with **at
+C2; one zero-movement pointermove too, under `CHALLENGE_V2_ASK_PTR1`, off by
+default), on a **suspect vhost** (`ask_ctx` has `auto`, `farm` or `join`), with **at
 least one member**, gets the button. It never reads the country, and never asks a
 verified good bot. An asked solve goes to the withheld stream, so the solver-farm
 detector keeps hearing the farm.
@@ -536,6 +537,7 @@ A click costs a person little, and whether a client clicks is itself the reading
 | `tz_off` (C8) | `tz_cc=utc` on any claim, or `mismatch` on a non-mobile claim | ENFORCING, 2026-12-04 | +52 % of the unasked farm passes, 3 of 1 309 GR | `CHALLENGE_V2_ASK_TZ` |
 | `dev_nets_desk` (C8) | One device shape from 3+ networks, on a desktop claim with `dm` | ENFORCING, 2026-12-04 | +47 %, 1 of 1 309. 12-08: 22 875 farm pairs, 0 GR/CY. It reads a population's spread, never one fingerprint | `CHALLENGE_V2_ASK_DEVNETS` |
 | Key-only counts as no input (C2) | A solve whose only trusted input is key events is asked, and its re-post must carry the click | ENFORCING, 2026-12-04 | 395 of 402 `would_ask_in=key` lines were the farm. The vagoneto farm had passed `attack on` with one key event | `CHALLENGE_V2_ASK_KEY` |
+| One pointermove, no movement counts as no input (`would_ask_in=ptr1`) | A solve whose only trusted input is exactly one pointermove event (`ptr` counts moves, not clicks) with `mv` reported 0 (no touch, no key) is read like a no-input one by the ask; asked, and its re-post must carry the click, only with the switch on. Never a score tell: 38 of 341 people's solves read `ptr:1 mv:0` (11 %, 11-29). The marker rides with `ask_ctx` / `would_ask_weak` too | SHADOW, 2026-12-08 (default off) | 2026-12-08: 46 of the 54 farm members that passed a refusing grain (`vhost` / `all`) were exactly this, hs 80 (`sw_renderer` + `linux_sw`, `no_input` dodged), on suspect vhosts with `hs_add` / `hs_mid` firing; the ask never ran on them. Exit: a day of the line on people (GR/CY `ptr:1 mv:0` on suspect vhosts with a member) before arming, and once armed whether ptr1 asks push a farm vhost's `ask_clk` over the C6 skip | `CHALLENGE_V2_ASK_PTR1` |
 | Click-rate skip (C6, `ask_skip=clk`) | No ask on a vhost where ≥ 20 % of ≥ 20 settled asks in 30 min were clicked, from 5+ networks (IPv4 /16, IPv6 /32) | ENFORCING, 2026-12-04 | Farm vhosts read 0 %; the farm clicked 0.2 %. It has not fired yet | `CHALLENGE_V2_ASK_CLK_SKIP` |
 | `would_ask_weak=` (`px_fail`, `res_part`, `lang_hdr`, `ua_ch_lie`) | The weaker members | SHADOW, 2026-12-04 | A two-of rule would ask 3.6–5.4 % of GR/CY no-input solves (`px_fail` + `res_part` are one fact read twice). Not armed. People: 0 | — |
 | `ua_stack=safari/not_apple` as a member | — | OPEN candidate (§14) | 12-08: farm 787 lines, people 0 | — |
@@ -713,6 +715,7 @@ among people with real input):
 | `CHALLENGE_V2_CONFIRM` | `manual` | The under-attack confirm: `manual` (`attack on` only), `auto`, `off` |
 | `CHALLENGE_V2_CONFIRM_ASK` | 1 | The would_ask ask. 0 = the `would_ask` line only |
 | `CHALLENGE_V2_ASK_KEY` / `_RESOLVE` / `_CLK_SKIP` / `_TZ` / `_DEVNETS` | 1 each | C2, C7, C6, `tz_off`, `dev_nets_desk`. Each widens the ask; none acts with the ask off |
+| `CHALLENGE_V2_ASK_PTR1` | 0 | A one-pointermove, no-movement solve (`would_ask_in=ptr1`) asked like a no-input one; 0 = the line only (shadow) |
 | `CHALLENGE_V2_PATHS` | 1 | Malpath marks |
 | `CHALLENGE_PATHS_REVOKE` | 1 | Malpath clearance revocation |
 | `CHALLENGE_V2_PATHS_REJECT_BAN` | 2 | Failed visits before a malpath ban; 0 = off |
@@ -916,7 +919,7 @@ The humanity suffix, in order:
 | `v2_confirm_shadow` | `key_only` / `no_click` | solved, `post_solve` |
 | `v2_clk` | The click's shape | solved |
 | `confirm` | The ask's source: `fallback` / `would_ask` | confirm |
-| `would_ask`, `would_ask_in=key`, `ask_ctx`, `would_ask_weak` | Members, key-only marker, vhost context, weak members | solved, confirm |
+| `would_ask`, `would_ask_in=key` / `=ptr1`, `ask_ctx`, `would_ask_weak` | Members, key-only / one-pointermove-no-movement marker, vhost context, weak members | solved, confirm |
 | `ask_clk`, `would_skip_clk`, `ask_skip` | Vhost click share; C6 skip | confirm, solved |
 | `hs_add`, `hs_add_by`, `would_confirm` | Shadow score and its members; the hw marker | corpus |
 | `dev_nets`, `cv_nets` | Networks per device reading / canvas hash (`64+` = capped) | corpus |

@@ -181,8 +181,16 @@ func (s ChallengeSolve) ShadowScoreSuffix() string {
 	}
 	if s.WouldAsk != "" {
 		out += " would_ask=" + s.WouldAsk
+	}
+	// The input marker goes with ANY would_ask field (ask_ctx and
+	// would_ask_weak are written with no member too): without it a read
+	// would count a key-only or ptr1 pass as a no-input one.
+	if s.WouldAsk != "" || s.AskCtx != "" || s.WouldAskWeak != "" {
 		if s.WouldAskKeyOnly {
 			out += " would_ask_in=key"
+		}
+		if s.WouldAskPtr1 {
+			out += " would_ask_in=ptr1"
 		}
 	}
 	if s.AskCtx != "" {

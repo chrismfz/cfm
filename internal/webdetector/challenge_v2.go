@@ -1441,8 +1441,10 @@ func sigRound(v float64, prec int) float64 {
 	if r := math.Round(v*p) / p; r != 0 {
 		return r
 	}
-	// A REPORTED non-zero must never become zero. `ptr:1,mv:0` is a shape no
-	// real client produces, and writing it into the corpus is the same
+	// A REPORTED non-zero must never become zero. A rounded-down mv would
+	// turn a real `ptr:1` with a sub-pixel move into `ptr:1,mv:0` (the shape
+	// confirmPtr1 reads; a genuine one exists: one pointermove event with no
+	// movement), and writing that into the corpus is the same
 	// fabricated-zero failure the absent-key rule prevents everywhere else —
 	// a later analyst would read it as "events fired, pointer never moved".
 	// sanitize guarantees a surviving positive is >= sigMinPositive, so

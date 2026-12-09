@@ -522,6 +522,87 @@ func TestVerify_AskKeyOnlyNeedsTheClick(t *testing.T) {
 	}
 }
 
+// CHALLENGE_V2_ASK_PTR1: a ptr1 solve is asked only with the switch on
+// (shadow by default), still needs a member and a suspect vhost, and its
+// re-post passes only with the button's click.
+func TestConfirmAskRequired_Ptr1(t *testing.T) {
+	ConfigureChallengeV2ConfirmAsk(true)
+	t.Cleanup(func() { ConfigureChallengeV2ConfirmAsk(false); ConfigureChallengeV2AskPtr1(false) })
+	p1 := ChallengeSolve{Scope: "web", WouldAsk: "hs_add", AskCtx: "auto", WouldAskPtr1: true}
+	ConfigureChallengeV2AskPtr1(false)
+	if confirmAskRequired(p1) {
+		t.Fatal("ASK_PTR1 off (the default): a ptr1 solve was asked")
+	}
+	ConfigureChallengeV2AskPtr1(true)
+	if !confirmAskRequired(p1) {
+		t.Fatal("ASK_PTR1 on: the ptr1 solve must be asked")
+	}
+	if confirmAskRequired(ChallengeSolve{Scope: "web", WouldAsk: "hs_add", AskCtx: "orph", WouldAskPtr1: true}) {
+		t.Fatal("ASK_PTR1 on: asked on a vhost that is not suspect")
+	}
+	if confirmAskRequired(ChallengeSolve{Scope: "web", AskCtx: "auto", WouldAskPtr1: true}) {
+		t.Fatal("ASK_PTR1 on: asked with no member")
+	}
+}
+
+func TestVerify_AskPtr1NeedsTheClick(t *testing.T) {
+	base, capt := startVerifyServer(t)
+	setSolveEnricher(t, func(ip string) enrich.Result {
+		return enrich.Result{Country: "Greece", CountryISO: "GR", ASN: 6799, ASNName: "OTEnet S.A."}
+	})
+	resetResourcesForTest()
+	t.Cleanup(resetResourcesForTest)
+	ResetSolverFarmMarks()
+	ResetDCFracShadowMarks()
+	askClicks.reset()
+	t.Cleanup(askClicks.reset)
+	const ip, host = "203.0.113.150", "ptr1.example.gr"
+	now := time.Now()
+	for _, c := range []string{"a", "b", "c"} {
+		refJoinHosts.note(host, c, now)
+	}
+	ConfigureChallengeV2ConfirmAsk(true)
+	ConfigureChallengeV2AskPtr1(true)
+	t.Cleanup(func() { ConfigureChallengeV2ConfirmAsk(false); ConfigureChallengeV2AskPtr1(false) })
+	body := `{"v":1,"wd":false,"ptr":1,"tch":0,"key":0,"mv":0,"hc":8,"dm":32,"ow":1440,"oh":900}`
+
+	post := verifyPoster(t, base, ip, host, confirmUA, time.Now().UTC())
+	resp := post(body, nil)
+	tok := resp.Header.Get(confirmHeader)
+	if resp.StatusCode != http.StatusForbidden || tok == "" {
+		t.Fatalf("ptr1 under ASK_PTR1: status=%d token=%q, want 403 + a token", resp.StatusCode, tok)
+	}
+	if resp := post(body, map[string]string{confirmHeader: tok}); resp.StatusCode != http.StatusForbidden || resp.Header.Get(confirmHeader) != tok {
+		t.Fatalf("ptr1 re-post without the click: %d", resp.StatusCode)
+	}
+	if solved, _ := capt.counts(); solved != 0 {
+		t.Fatal("a ptr1 re-post without the click cleared")
+	}
+	if resp := post(body, map[string]string{confirmHeader: tok, clickHeader: "1"}); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("click: status %d, want 303", resp.StatusCode)
+	}
+
+	// ASK_PTR1 off (the default): the ptr1 solve clears, as before.
+	ConfigureChallengeV2AskPtr1(false)
+	post = verifyPoster(t, base, "203.0.113.151", host, confirmUA, time.Now().UTC())
+	if resp := post(body, nil); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("ASK_PTR1 off: status %d, want 303", resp.StatusCode)
+	}
+	// ASK_PTR1 off: a no-input solve is asked; its re-post with one
+	// zero-movement pointermove and no click passes as before (the re-post
+	// clause applies only with the switch on).
+	post = verifyPoster(t, base, "203.0.113.152", host, confirmUA, time.Now().UTC())
+	noIn := `{"v":1,"wd":false,"ptr":0,"tch":0,"key":0,"mv":0,"hc":8,"dm":32,"ow":1440,"oh":900}`
+	resp = post(noIn, nil)
+	tok = resp.Header.Get(confirmHeader)
+	if resp.StatusCode != http.StatusForbidden || tok == "" {
+		t.Fatalf("ASK_PTR1 off, no input: status=%d token=%q, want 403 + a token", resp.StatusCode, tok)
+	}
+	if resp := post(body, map[string]string{confirmHeader: tok}); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("ASK_PTR1 off: a ptr1 re-post without the click: status %d, want 303 (as before)", resp.StatusCode)
+	}
+}
+
 // tz_off and dev_nets_desk (2026-12-04): readings on the would_ask line that
 // ask only with their switches on; the weak shadow members ask nothing.
 func TestWouldAskTZAndDevNetsMembers(t *testing.T) {

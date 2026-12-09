@@ -524,7 +524,14 @@ cannot express.
 
 > **Status: proposal, approved as such by the operator on 2026-12-08 (a
 > colleague's suggestion). Nothing is built. First step: G0, display only.
-> G0 is the next step (operator, 2026-12-08, after §3 was measured).**
+> G0 is the next step (operator, 2026-12-08, after §3 was measured).
+> G0a (the read) done 2026-12-08 night (journal): the rejects are a few
+> groups under K = tls_fp | tells | mobile/desktop | scr, with tz city,
+> `dm` and UA major as sets; `fnt` + `cvh` + the tz region tell the groups
+> apart (the full `ja4` / `h2fp` stack does not). G0b key: K + `fnt` +
+> `cvh` + tz region; columns: host / path family, `tz_cc` share, and a
+> two-part people column (people-like solvers; the farm that got through,
+> with grain and rescue).**
 
 ### 4.1 The idea
 

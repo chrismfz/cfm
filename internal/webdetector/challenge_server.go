@@ -758,6 +758,9 @@ type ChallengeSolve struct {
 	// WouldAskKeyOnly: the would_ask reading of a key-only solve
 	// (would_ask_in=key), asked by the rule with CHALLENGE_V2_ASK_KEY on.
 	WouldAskKeyOnly bool
+	// WouldAskPtr1: the would_ask reading of a one-pointermove, no-movement solve
+	// (would_ask_in=ptr1, confirmPtr1), asked only with CHALLENGE_V2_ASK_PTR1.
+	WouldAskPtr1 bool
 	// ReSolve is the re_solve shadow (challenge_v2_resolve.go): clearances
 	// from a verify this client already got on the vhost within 10 minutes
 	// (recorded at publish); re_solve= on the line's corpus readings when >= 1.
@@ -1480,8 +1483,11 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			// Under CHALLENGE_V2_ASK_KEY (C2) a key-only re-post must carry
 			// the button's click (the page always sends it, Enter included):
 			// otherwise the same key event the ask already saw would pass it.
+			// Likewise under CHALLENGE_V2_ASK_PTR1: the one pointer event the
+			// ask already saw must not pass the re-post without the click.
 			case confirmOK && confirmInput(hsSig, r.Header.Get(clickHeader) == "1") &&
-				!(askKeyOn.Load() && r.Header.Get(clickHeader) != "1" && confirmKeyOnly(hsSig)):
+				!(r.Header.Get(clickHeader) != "1" &&
+					((askKeyOn.Load() && confirmKeyOnly(hsSig)) || (askPtr1On.Load() && confirmPtr1(hsSig)))):
 				solve.V2Confirm = confirmClicked
 				// A would_ask ask already reached the evidence readers on
 				// the withheld stream; the click's solve must not fold the

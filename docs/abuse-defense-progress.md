@@ -378,6 +378,21 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-08 night — G0a: are the rejects a few groups, and who gets through (8 nodes, `cfm.challenges.log` 12-08 00:00 → ~12-09, read-only)
+
+Step G0a of the groups proposal (`docs/challenge-arming.md` §4), three reads.
+- **Concentration.** At tls_fp + tells (`no_input` left out), one group holds 70–99.6 % of the reject IPs on every busy node (earth 36 899 of 37 060, orion 7 724, titan 5 482, rigel 1 025), but that is the rejecting tells themselves. The key that names groups is **K = tls_fp | tells | mobile/desktop | scr**, with the fields a farm rotates kept as sets (tz city, `dm`, UA major): K keeps each farm in one group (titan's, which rotates tz × `dm`, was 10 cells with tz in the key).
+- **The groups:**
+  - A: `c28caa00`, `linux_sw,sw_renderer`, Chrome158 desktop 1920x1080, New_York, `dm` 32; ~45 200 IPs (earth 36 789 on datacenter, orion 7 597 and rigel 811 on US residential: Cox, RCN, Comcast);
+  - B: the same stack, Chrome155, rotating US timezones × `dm` 4/8; ~5 500 IPs on titan (expertnews.gr);
+  - C: a "phone" 375x812 in Asia/Shanghai on datacenter (M247, Datacamp, HostRoyale), ~1 720 IPs on six nodes; its desktop-UA twin ~465 on rigel;
+  - smaller: `outer_zero` A (327), Chrome158 945x1060 Shanghai (156), and the crawlers' renderers (Baidu `c81df626`, Google `cdf341f7`).
+- **The full stack fingerprint does not separate:** `ja4` + `h2fp` is the stock Chrome stack on both sides (`t13d1517h2_8daaf6152771_cb7bf5808d99`, part c `cb7b`; `d8a2` for C). **The image does** (operator's point: one farm image behind proxies in many countries): `fnt` and `cvh` are constant within a group (A `dejavu+roboto` / `bf8a2279`, B `dejavu` / `803839b8`, C `dejavu` / `bf8a2279`), `tz_cc` is 100 % mismatch on C and F, but `cvh` alone is a population (~9 software-render hashes fleet-wide, shared across groups).
+- **The solvers sharing a group's key were the farm, not people:** 117 IPs, 0 GR/CY, the same ASN pools, the same vhost and URL family (tzampalampa.gr `/3338-zeno?q` 40/40, malamidis.gr 31/31, expertnews.gr 40/40), the same image.
+- **54 of them passed a REFUSING grain** (titan 40 `vhost`, orion 7 `all` + 1 `vhost`, earth 5 `vhost`, rigel 1), every one at **hs 80** (`sw_renderer` + `linux_sw`), against ~148 000 group rejects at 110 (98.6 %): they dodged `no_input` with one input event. 46 were `ptr:1 mv:0` (one trusted pointermove event with no movement; `ptr` counts moves, not clicks); orion's 7 were key-only under a traffic-rule arm, whose host carried no qualifying `ask_ctx`. The ask never ran on the 46 (one pointer event counts as input), although `hs_add` / `hs_mid` fired and the vhosts were suspect. Elsewhere the group was asked 6 389 times and clicked 0.
+- **`ptr:1 mv:0` is not a tell:** 38 of 341 people's solves read it (11-29, 11 %).
+- **Decided (operator):** (a) a one-pointermove, no-movement solve is read as no-input by the ask, shadow first (`would_ask_in=ptr1`, `CHALLENGE_V2_ASK_PTR1`, default 0; `docs/challenge.md` §7.2); the G0b key is K + `fnt` + `cvh` + tz region, with host / path family and `tz_cc` as columns and a two-part people column (people-like solvers; farm that got through). Next reads: a day of `would_ask_in=ptr1` on people before arming; a traffic-rule arm as an ask context (b) and the click readings (c) wait on it.
+
 ### 2026-12-08 evening — what an automatic arm challenges that is not a page (8 nodes, edge logs ~12-02 → 12-08, read-only)
 
 Step 1 of the "challenge browser navigations only" proposal (`docs/challenge-arming.md` §3): every edge request answered `up=cfm_challenge` on a host while it was under an automatic arm (2 273 arms; `auto_on` → `auto_off`, capped at 2 h), classed by path and UA, joined with each client's outcome on the challenge lines.

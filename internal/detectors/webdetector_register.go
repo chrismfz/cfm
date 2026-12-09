@@ -1062,6 +1062,9 @@ func init() {
 			kvBool(kv, "CHALLENGE_V2_ASK_RESOLVE", true),
 			kvBool(kv, "CHALLENGE_V2_ASK_CLK_SKIP", true),
 		)
+		// A one-pointermove, no-movement solve (would_ask_in=ptr1) asked too:
+		// shadow by default (2026-12-08), the line is written either way.
+		webdet.ConfigureChallengeV2AskPtr1(kvBool(kv, "CHALLENGE_V2_ASK_PTR1", false))
 		// Two would_ask members from the readings re-read on 2026-12-04
 		// (default on, each its own kill switch): tz_off, dev_nets_desk.
 		webdet.ConfigureChallengeV2AskMembers(

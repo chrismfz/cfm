@@ -107,6 +107,7 @@ var KeyTypes = map[string]KeyType{
 	"CHALLENGE_V2_ASK_CLK_SKIP":                  KeyBool,
 	"CHALLENGE_V2_ASK_DEVNETS":                   KeyBool,
 	"CHALLENGE_V2_ASK_KEY":                       KeyBool,
+	"CHALLENGE_V2_ASK_PTR1":                      KeyBool,
 	"CHALLENGE_V2_ASK_RESOLVE":                   KeyBool,
 	"CHALLENGE_V2_ASK_TZ":                        KeyBool,
 	"CHALLENGE_V2_CONFIRM_ASK":                   KeyBool,

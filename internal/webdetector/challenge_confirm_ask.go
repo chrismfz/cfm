@@ -53,9 +53,11 @@ import (
 // HONEST LIMITS. It is a speed bump for the farm, not a wall: every input it
 // reads is the client's own report. A farm that sends a pointer or touch
 // count (one key event is asked since 2026-12-04, CHALLENGE_V2_ASK_KEY, and a
-// key-only re-post then needs the click header), or X-CFM-Click with the token on the re-post gets past it;
-// the click readings (v2_clk) and would_ask_in=key are there to see it when
-// it does. A crawler is exempt only verified, and only where the
+// key-only re-post then needs the click header; one zero-movement pointermove
+// only under CHALLENGE_V2_ASK_PTR1, shadow by default), or X-CFM-Click with
+// the token on the re-post gets past it; a second pointermove or one pixel of
+// movement already does. The click readings (v2_clk) and would_ask_in=key /
+// ptr1 are there to see it when it does. A crawler is exempt only verified, and only where the
 // under-attack step would exempt it (not under a vhost lockdown or a rung
 // mark), so a crawler's renderer that solves on a locked-down suspect
 // vhost is asked and stays at the button. On a node without the ASN
@@ -112,6 +114,7 @@ func ConfigureChallengeV2ConfirmAsk(on bool) { confirmAskOn.Store(on) }
 //     does (ask_skip=clk).
 var (
 	askKeyOn     atomic.Bool
+	askPtr1On    atomic.Bool // CHALLENGE_V2_ASK_PTR1 (default off: shadow)
 	askResolveOn atomic.Bool
 	askClkSkipOn atomic.Bool
 	// tz_off and dev_nets_desk (2026-12-04, the readings re-read: progress
@@ -143,6 +146,11 @@ func ConfigureChallengeV2AskRules(key, resolve, clkSkip bool) {
 	askResolveOn.Store(resolve)
 	askClkSkipOn.Store(clkSkip)
 }
+
+// ConfigureChallengeV2AskPtr1 applies CHALLENGE_V2_ASK_PTR1 (every reload):
+// a one-pointermove, no-movement solve (would_ask_in=ptr1) asked like a no-input
+// one. Off by default: the line is written either way.
+func ConfigureChallengeV2AskPtr1(on bool) { askPtr1On.Store(on) }
 
 // askMembersQualify reports whether the would_ask members ask: any member
 // without a switch of its own, or one whose switch is on (re_solve:
@@ -184,15 +192,17 @@ func askCtxQualifies(ctx string) bool {
 
 // confirmAskRequired reports whether the would_ask rule asks this solve:
 // armed, a would_ask line with a member that asks (askMembersQualify), a
-// qualifying ask_ctx, and a key-only reading only with CHALLENGE_V2_ASK_KEY
-// on. The ask_clk skip (C6) is the caller's: it reads the vhost's ledger.
-// would_ask is written only on a passing web solve with
-// no pointer or touch input that is not waived or confirmed
+// qualifying ask_ctx, a key-only reading only with CHALLENGE_V2_ASK_KEY on,
+// and a ptr1 reading (one zero-movement pointermove) only with
+// CHALLENGE_V2_ASK_PTR1 on. The ask_clk skip (C6) is the caller's: it reads
+// the vhost's ledger. would_ask is written only on a passing web solve with
+// no pointer or touch input (ptr1 aside) that is not waived or confirmed
 // (observeWouldAsk), so those are never asked; a crawler is exempt only
 // verified (confirmGoodBot, at the caller).
 func confirmAskRequired(s ChallengeSolve) bool {
 	return confirmAskOn.Load() && s.Scope == "web" && s.V2Confirm == "" &&
-		askMembersQualify(s.WouldAsk) && (!s.WouldAskKeyOnly || askKeyOn.Load()) && askCtxQualifies(s.AskCtx)
+		askMembersQualify(s.WouldAsk) && (!s.WouldAskKeyOnly || askKeyOn.Load()) &&
+		(!s.WouldAskPtr1 || askPtr1On.Load()) && askCtxQualifies(s.AskCtx)
 }
 
 // confirmAsked remembers the (ip, host, PoW) of each would_ask ask that
