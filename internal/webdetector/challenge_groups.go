@@ -70,6 +70,11 @@ const (
 	groupSweepEvery    = time.Minute
 )
 
+// groupStoreBudget is the members + solvers kept across the whole store (a
+// var so a test can lower it): with every key a full group the per-key caps
+// alone would allow ~0.75 GB.
+var groupStoreBudget = 100000
+
 // ChallengeGroupsPath is the snapshot the daemon saves and restores (a var so
 // tests point it at a temp dir; CLAUDE.md §5).
 var ChallengeGroupsPath = "/var/lib/cfm/challenge_groups.json"
@@ -157,6 +162,11 @@ type challengeGroupStore struct {
 	// at most groupNewKeysPerNet an hour and cannot flood the key slots
 	newKeys      map[string]int
 	newKeysReset time.Time
+	// kept is the members + solvers held across every key, against
+	// groupStoreBudget: past it a new client replaces the key's oldest (or,
+	// on an empty key, is only counted), so memory is bounded store-wide,
+	// not only per key
+	kept int
 }
 
 var challengeGroups = newChallengeGroupStore()
@@ -350,7 +360,7 @@ func (st *challengeGroupStore) noteReject(o groupObs) {
 	st.sweepLocked(o.at)
 	e := st.keys[o.key]
 	if e == nil {
-		if o.at.Sub(st.newKeysReset) >= time.Hour {
+		if o.at.Sub(st.newKeysReset) >= time.Hour || o.at.Before(st.newKeysReset) {
 			st.newKeys, st.newKeysReset = map[string]int{}, o.at
 		}
 		if st.newKeys[o.net] >= groupNewKeysPerNet {
@@ -378,15 +388,26 @@ func (st *challengeGroupStore) noteReject(o groupObs) {
 	e.Hours[o.at.Hour()]++
 	m := e.Members[o.client]
 	if m == nil {
-		if len(e.Members) >= e.groupCap(groupMaxMembers) {
-			evictOldestMember(e.Members)
+		full := len(e.Members) >= e.groupCap(groupMaxMembers) || st.kept >= groupStoreBudget
+		switch {
+		case !full:
+			st.kept++
+			m = &groupMember{First: o.at, Net: o.net}
+		case len(e.Members) > 0:
+			evictOldestMember(e.Members) // a replacement: kept unchanged
 			e.MembersDropped++
+			m = &groupMember{First: o.at, Net: o.net}
+		default:
+			e.MembersDropped++ // an empty key past the store budget: counted only
 		}
-		m = &groupMember{First: o.at, Net: o.net}
-		e.Members[o.client] = m
+		if m != nil {
+			e.Members[o.client] = m
+		}
 	}
-	m.Last = o.at
-	m.N++
+	if m != nil {
+		m.Last = o.at
+		m.N++
+	}
 	if _, ok := e.Nets[o.net]; ok || len(e.Nets) < e.groupCap(groupMaxNets) {
 		e.Nets[o.net]++
 	}
@@ -409,9 +430,16 @@ func (st *challengeGroupStore) noteSolve(o groupObs) {
 	}
 	sv := e.Solvers[o.client]
 	if sv == nil {
-		if len(e.Solvers) >= e.groupCap(groupMaxSolvers) {
-			evictOldestSolver(e.Solvers)
+		full := len(e.Solvers) >= e.groupCap(groupMaxSolvers) || st.kept >= groupStoreBudget
+		switch {
+		case !full:
+			st.kept++
+		case len(e.Solvers) > 0:
+			evictOldestSolver(e.Solvers) // a replacement: kept unchanged
 			e.SolversDropped++
+		default:
+			e.SolversDropped++ // an empty key past the store budget: counted only
+			return
 		}
 		sv = &groupSolver{}
 		e.Solvers[o.client] = sv
@@ -486,6 +514,7 @@ func (st *challengeGroupStore) evictLocked() bool {
 	if v == nil {
 		return false
 	}
+	st.kept -= len(v.Members) + len(v.Solvers)
 	delete(st.keys, victim)
 	return true
 }
@@ -497,6 +526,7 @@ func (st *challengeGroupStore) sweepLocked(now time.Time) {
 	st.lastSweep = now
 	for k, e := range st.keys {
 		if now.Sub(e.Last) > groupTTL {
+			st.kept -= len(e.Members) + len(e.Solvers)
 			delete(st.keys, k)
 		}
 	}
@@ -540,6 +570,7 @@ type ChallengeGroup struct {
 	FarmThrough   GroupSolverSide         `json:"solvers_farm_through"`
 	Undetermined  GroupSolverSide         `json:"solvers_undetermined"` // no real input, path unknown
 	PathSetCapped bool                    `json:"path_set_capped,omitempty"`
+	SolversCapped bool                    `json:"solvers_capped,omitempty"` // the solver parts are floors
 	Members       []string                `json:"members,omitempty"`
 }
 
@@ -594,16 +625,19 @@ func (e *groupEntry) view(withMembers bool) ChallengeGroup {
 		switch {
 		case sv.RealInput: // people-like: real input
 			people.add(sv)
+		case sv.PathFam == "-" || sv.PathFam == "":
+			undet.add(sv) // no path recorded: it cannot tell
 		case paths[sv.PathFam] > 0: // one of the group's paths: the farm
 			farm.add(sv)
-		case pathsCapped || sv.PathFam == "-" || sv.PathFam == "":
-			undet.add(sv) // the path cannot tell
+		case pathsCapped:
+			undet.add(sv) // the group's path set is full: it cannot tell
 		default: // a path none of the group's rejects used
 			people.add(sv)
 		}
 	}
 	g.PeopleLike, g.FarmThrough, g.Undetermined = people.side(), farm.side(), undet.side()
 	g.PathSetCapped = pathsCapped
+	g.SolversCapped = e.SolversDropped > 0
 	if withMembers {
 		for c := range e.Members {
 			g.Members = append(g.Members, c)
@@ -650,20 +684,25 @@ func (st *challengeGroupStore) List(now time.Time, limit int) []ChallengeGroup {
 	defer st.mu.Unlock()
 	st.lastSweep = time.Time{}
 	st.sweepLocked(now)
-	out := []ChallengeGroup{}
+	// pick the groups first, build views only for the ones returned
+	var groups []*groupEntry
 	for _, e := range st.keys {
 		if e.isGroup() {
-			out = append(out, e.view(false))
+			groups = append(groups, e)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Rejects != out[j].Rejects {
-			return out[i].Rejects > out[j].Rejects
+	sort.Slice(groups, func(i, j int) bool {
+		if groups[i].Rejects != groups[j].Rejects {
+			return groups[i].Rejects > groups[j].Rejects
 		}
-		return out[i].ID < out[j].ID
+		return groups[i].ID < groups[j].ID
 	})
-	if len(out) > limit {
-		out = out[:limit]
+	if len(groups) > limit {
+		groups = groups[:limit]
+	}
+	out := make([]ChallengeGroup, 0, len(groups))
+	for _, e := range groups {
+		out = append(out, e.view(false))
 	}
 	return out
 }
@@ -853,6 +892,7 @@ func (st *challengeGroupStore) loadFrom(path string, now time.Time) (int, error)
 		}
 		sanitizeGroupEntry(e)
 		st.keys[key] = e
+		st.kept += len(e.Members) + len(e.Solvers)
 		n++
 	}
 	return n, nil

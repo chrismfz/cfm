@@ -424,3 +424,44 @@ func TestChallengeGroups_UndeterminedAndCaps(t *testing.T) {
 		}
 	}
 }
+
+// The store-wide budget bounds members + solvers across every key; a key's
+// eviction or expiry gives its share back; the solver parts say when capped.
+func TestChallengeGroups_StoreBudget(t *testing.T) {
+	prev := groupStoreBudget
+	groupStoreBudget = 60
+	t.Cleanup(func() { groupStoreBudget = prev })
+	st := newChallengeGroupStore()
+	now := time.Now().UTC()
+	for i := 0; i < 50; i++ {
+		st.noteReject(groupObsOf(farmSolve(fmt.Sprintf("198.51.%d.7", i), "America/Chicago"), nil, now))
+	}
+	for i := 0; i < 50; i++ {
+		st.noteReject(groupObsOf(farmSolve(fmt.Sprintf("192.0.%d.7", i), "Europe/Berlin"), nil, now))
+	}
+	for i := 0; i < 30; i++ {
+		st.noteSolve(groupObsOf(farmSolve(fmt.Sprintf("203.0.%d.1", i), "America/Chicago"), nil, now))
+	}
+	total := 0
+	for _, e := range st.keys {
+		total += len(e.Members) + len(e.Solvers)
+	}
+	if total > groupStoreBudget || st.kept != total {
+		t.Fatalf("budget: kept %d counted %d budget %d", st.kept, total, groupStoreBudget)
+	}
+	g := st.List(now, 0)
+	capped := false
+	for _, x := range g {
+		capped = capped || x.SolversCapped || x.ClientsCapped
+	}
+	if !capped {
+		t.Fatal("nothing says the counts are floors")
+	}
+	if n := st.List(now, 1); len(n) != 1 {
+		t.Fatalf("limit: %d", len(n))
+	}
+	st.List(now.Add(25*time.Hour), 0) // everything expires
+	if st.kept != 0 {
+		t.Fatalf("expired keys kept %d", st.kept)
+	}
+}

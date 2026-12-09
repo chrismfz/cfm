@@ -71,11 +71,16 @@ import {
   function farmCell(g) {
     const side = g.solvers_farm_through || {};
     const n = num(side.clients);
+    const plus = g.solvers_capped ? "+" : "";
+    const und = num((g.solvers_undetermined || {}).clients);
+    const undNote = und > 0
+      ? h("span", { class: "muted gr-capped", title: "solvers the path cannot place (the group's path set is full, or no path)" }, "+" + fmtInt(und) + " ?")
+      : null;
     if (farmStandsOut(g)) {
       const grains = refusingGrains(side).map((r) => r.v + " " + r.n).join(", ");
-      return h("td", { class: "pt-r" }, h("span", { class: "pill warn", title: "an estimate: solved like the group under a refusing grain (" + grains + ")" }, fmtInt(n)));
+      return h("td", { class: "pt-r" }, h("span", { class: "pill warn", title: "an estimate: solved like the group under a refusing grain (" + grains + ")" }, fmtInt(n) + plus), undNote);
     }
-    return h("td", { class: "pt-r" + (n ? "" : " muted") }, fmtInt(n));
+    return h("td", { class: "pt-r" + (n || und ? "" : " muted") }, fmtInt(n) + plus, undNote);
   }
 
   function groupRow(g, now) {
@@ -87,7 +92,7 @@ import {
       h("td", { class: "gr-mono au-nowrap" }, (open ? "▾ " : "▸ ") + str(g.id)),
       sigCell(g),
       h("td", { class: "pt-r" }, fmtInt(g.rejects)),
-      h("td", { class: "pt-r" }, fmtInt(g.clients), g.clients_capped ? h("span", { class: "pill warn gr-capped", title: "more clients than the group keeps: the count is a floor" }, "capped") : null),
+      h("td", { class: "pt-r" }, fmtInt(g.clients), g.clients_capped ? h("span", { class: "pill warn gr-capped", title: "more clients than were kept: the count is a floor" }, "capped") : null),
       h("td", { class: "pt-r" }, fmtInt(g.nets) + (g.nets_capped ? "+" : "")),
       h("td", { class: "au-text" }, topText(g.top_host, g.top_host_pct)),
       h("td", { class: "au-text gr-mono" }, topText(g.top_path, g.top_path_pct)),
@@ -217,7 +222,7 @@ import {
         sideView("People-like solvers", g.solvers_people_like, "an estimate: real input, or a path none of the group's rejects used"),
         sideView("Farm through (estimate)", g.solvers_farm_through, "an estimate from client-reported readings: no real input, on one of the group's paths; a grain other than unsolicited is a refusal it got past", true),
         g.solvers_undetermined && g.solvers_undetermined.clients > 0
-          ? sideView("Undetermined", g.solvers_undetermined, "no real input and the path cannot tell (none recorded" + (g.path_set_capped ? ", or the group's path set is full" : "") + ")")
+          ? sideView("Undetermined", g.solvers_undetermined, "no real input and the path cannot place it (" + (g.path_set_capped ? "the group's path set is full" : "no path recorded") + ")")
           : null),
       h("h3", {}, "Sets (top 5)"),
       setsView(g.sets),
