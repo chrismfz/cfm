@@ -20,7 +20,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- cfm-admin Traffic rules → Recipes: **"Challenge registration and password-reset forms"** (`register_challenge`). One recipe challenges (v2 by default) the signup and password-reset pages of WordPress, WooCommerce, Drupal, Joomla, OpenCart, PrestaShop, CS-Cart, Magento, WHMCS, phpBB, Moodle and the common `/register` · `/signup` · `/create-account` slugs, with an opt-in for WooCommerce's `/my-account/` page and room for translated slugs. Stops signup bots that make a site mail "your account has been created" to strangers (on 2026-12-09 a datacenter farm created 53 accounts on one shop in a day, each a GET and a POST with no browser behind them). Created disabled, for a simulator run first. The page's matcher and the daemon's are tested against the same URL list.
 
 ## 2026.12.09
 

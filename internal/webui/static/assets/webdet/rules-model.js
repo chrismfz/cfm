@@ -1035,6 +1035,142 @@ export const CRAWLER_AJAX_PATHS = Object.freeze([
 // grid. An empty parameter (a stray "&") is tolerated.
 export const BOT_QS_PASSTHROUGH = "^(?:(?:fbclid|gclid|utm_[a-z]+|page|paged|export|xml|feed|lang)(?:=[^&;]*)?(?:[&;]+|$))+$";
 
+// REGISTER_PLATFORMS: the account-creation and password-reset endpoints of the
+// common platforms, for the "register_challenge" recipe. Pattern semantics are
+// traffic_rules.go's (pathPatternMatches mirrors them): a wildcard-free path is
+// a prefix, a path with '*' is a FULL match and '*' also matches '/', so
+// "/*/register" is any path ending in /register (a language prefix, a
+// subdirectory install) and "/*wp-login.php" is wp-login.php at the root or in
+// a subdirectory. The part after '?' is matched per parameter with an EXACT,
+// case-insensitive value — never a glob — so every route spelling is listed
+// (OpenCart 4.0.0 "account/register|register", 4.0.2+ "account/register.register").
+// A registration POSTed to a path no pattern names (CS-Cart's /index.php with
+// dispatch in the body) is not matched: its form page is, which stops a client
+// that loads the form first, not one that posts blind.
+export const REGISTER_PLATFORMS = Object.freeze([
+  {
+    key: "generic",
+    label: "Common page slugs (/register, /signup, /create-account… — WordPress membership plugins, BuddyPress, custom pages)",
+    paths: ["register", "registration", "signup", "sign-up", "create-account"].flatMap((s) => [`/${s}`, `/*/${s}`, `/*/${s}/`]),
+  },
+  {
+    key: "wordpress",
+    label: "WordPress core (wp-login.php register / lost password, multisite wp-signup.php)",
+    paths: [
+      "/*wp-login.php?action=register",
+      "/*wp-login.php?action=lostpassword",
+      "/*wp-login.php?action=rp",
+      "/*wp-login.php?action=resetpass",
+      "/*wp-signup.php",
+    ],
+  },
+  {
+    key: "woocommerce",
+    label: "WooCommerce lost password (registration itself posts to /my-account/: see the account-page option)",
+    paths: ["/*my-account/lost-password", "/*my-account/lost-password/*"],
+  },
+  {
+    key: "drupal",
+    label: "Drupal (/user/register, /user/password)",
+    paths: ["/*user/register", "/*user/password"],
+  },
+  {
+    key: "joomla",
+    label: "Joomla (com_users registration and reset)",
+    paths: [
+      "/*index.php?option=com_users&view=registration",
+      "/*index.php?option=com_users&view=reset",
+      "/*index.php?option=com_users&task=registration.register",
+      "/*index.php?option=com_users&task=reset.request",
+      "/*component/users/registration",
+      "/*component/users/reset",
+      "/*component/users*?view=registration",
+      "/*component/users*?view=reset",
+      "/*component/users*?task=registration.register",
+      "/*component/users*?task=reset.request",
+      // A registration menu item with its own alias (/eggrafi) posts to
+      // /eggrafi?task=registration.register: any path carrying the task.
+      "/*?task=registration.register",
+      "/*?task=reset.request",
+    ],
+  },
+  {
+    key: "opencart",
+    label: "OpenCart 2–4 (account/register, account/forgotten)",
+    paths: [
+      "/*index.php?route=account/register",
+      "/*index.php?route=account/register.register",
+      "/*index.php?route=account/register|register",
+      "/*index.php?route=account/forgotten",
+      "/*index.php?route=account/forgotten.confirm",
+      "/*index.php?route=account/forgotten|confirm",
+    ],
+  },
+  {
+    key: "prestashop",
+    label: "PrestaShop 1.7 / 8 (registration, create_account, password recovery)",
+    paths: [
+      "/*index.php?controller=registration",
+      "/*index.php?controller=authentication&create_account=1",
+      "/*index.php?controller=password",
+      "/*login?create_account=1",
+      "/*password-recovery",
+    ],
+  },
+  {
+    key: "cscart",
+    label: "CS-Cart (profiles.add, recover password)",
+    paths: ["/*index.php?dispatch=profiles.add", "/*index.php?dispatch=auth.recover_password", "/*profiles-add*"],
+  },
+  {
+    key: "magento",
+    label: "Magento 2 / Adobe Commerce (customer/account/create, forgotpassword)",
+    paths: ["/*customer/account/create*", "/*customer/account/forgotpassword*"],
+  },
+  {
+    key: "whmcs",
+    label: "WHMCS (register.php, password reset)",
+    // /password/reset is WHMCS's friendly URL at the root, /index.php/… without
+    // rewriting: never "/*password/reset*", which also takes an app's
+    // /api/password/reset (a JSON client cannot solve a challenge).
+    paths: ["/*register.php", "/*pwreset.php", "/*index.php?rp=/password/reset", "/password/reset", "/clients/password/reset", "/*index.php/password/reset*"],
+  },
+  {
+    key: "phpbb",
+    label: "phpBB (ucp.php register / send password)",
+    paths: ["/*ucp.php?mode=register", "/*ucp.php?mode=sendpassword"],
+  },
+  {
+    key: "moodle",
+    label: "Moodle (login/signup.php, forgot_password.php)",
+    paths: ["/*login/signup.php", "/*login/forgot_password.php"],
+  },
+]);
+// The WooCommerce account page: its login AND registration forms both live on
+// /my-account/ (the slug is the shop's own; translated slugs go under Extra
+// paths), so challenging registration there challenges login too. Opt-in.
+export const REGISTER_ACCOUNT_PAGE_PATHS = Object.freeze(["/my-account", "/*/my-account", "/*/my-account/*"]);
+export function registerPlatform(key) {
+  return REGISTER_PLATFORMS.find((p) => p.key === key) || null;
+}
+// platformsVar resolves a "platforms" var to REGISTER_PLATFORMS entries in
+// table order, so the built rules are stable whatever order was typed.
+function platformsVar(vars, fallback) {
+  const keys = new Set(csvSplit(vars?.platforms).map((k) => k.toLowerCase()));
+  const want = keys.size ? keys : new Set(fallback);
+  return REGISTER_PLATFORMS.filter((p) => want.has(p.key));
+}
+const VAR_REGISTER_PLATFORMS = Object.freeze({
+  key: "platforms",
+  label: `Platforms (${REGISTER_PLATFORMS.map((p) => p.key).join(", ")})`,
+  type: "platforms",
+  default: REGISTER_PLATFORMS.map((p) => p.key).join(", "),
+  required: true,
+});
+// The priority band of register_challenge: after the allow rules (10-16) so
+// office ranges skip it, before the other challenge recipes (250+).
+const REGISTER_CHALLENGE_PRIORITY = 245;
+
 export const RECIPES = Object.freeze([
   {
     key: "geo_fence",
@@ -1117,6 +1253,66 @@ export const RECIPES = Object.freeze([
         rule(k, { enabled: false, priority: 210, vhosts, match: { path_any: ["/wp-login.php"], methods: ["POST"] }, action: { type: "challenge" }, text: "challenge login POSTs" }),
         rule(k, { enabled: false, priority: 310, vhosts, match: { path_any: ["/xmlrpc.php"], methods: ["POST"] }, action: { type: "block" }, text: "block xmlrpc.php POSTs" }),
       ];
+    },
+  },
+  {
+    key: "register_challenge",
+    kind: "multi",
+    title: "Challenge registration and password-reset forms",
+    description: "Challenge (v2 by default) the account-creation and password-reset pages of the common platforms: WordPress, WooCommerce, Drupal, Joomla, OpenCart, PrestaShop, CS-Cart, Magento, WHMCS, phpBB, Moodle and the usual /register, /signup, /create-account slugs. Stops signup bots that make the site mail its \"your account has been created\" message to thousands of strangers (2026-12-09: a datacenter farm created 53 WooCommerce accounts on one shop in a day, one plain GET + POST per account, no browser). A visitor solves the challenge once on the form page and registers normally.",
+    vars: [
+      VAR_VHOSTS,
+      VAR_REGISTER_PLATFORMS,
+      { key: "account_page", label: "Also challenge the whole WooCommerce account page (/my-account/: login + registration)", type: "select", options: ["no", "yes"], default: "no" },
+      { key: "action", label: "Action", type: "select", options: ["challenge_v2", "challenge"], default: "challenge_v2" },
+      { key: "paths", label: "Extra paths (optional: a translated slug, a custom signup page)", type: "paths", placeholder: "/el/λογαριασμός/, /join-us/" },
+    ],
+    warnings: [
+      "Created DISABLED: run the simulator with the site's real signup URL, then enable. Paths a site does not have cost nothing (only a request for them is challenged), so the default is every platform.",
+      "The form PAGE must be matched, not only its POST: a visitor challenged on the POST loses what they typed. Every pattern here matches any method, and a page served from a CDN or full-page cache never reaches the edge — a shop whose signup page Cloudflare caches gets its visitors challenged on the submit. Check with the simulator and the access log.",
+      "Prefix slugs are wide on purpose: /register also matches /registered-users or /register-your-warranty, and the slug patterns match any path that ENDS in /register, /signup… — an app or mobile API such as /api/v1/register or /wp-json/buddypress/v1/signup is challenged too, and a JSON client cannot solve it. Check the site's API paths in the access log, and narrow the platforms (drop \"generic\") if a content page or an API uses these words.",
+      "WooCommerce registers on /my-account/, together with the login form: the account-page option challenges both (a customer solves once per clearance). Registration through admin-ajax.php or a REST route that does not end in one of the slugs (a theme's popup, a mobile app) is not covered: add its endpoint under Extra paths only if no app uses it.",
+      "Path matching is case-sensitive and translated slugs (WPML / Polylang) differ per language: add them under Extra paths.",
+    ],
+    build(vars) {
+      const vhosts = vhostsVar(vars);
+      const k = "register_challenge";
+      const act = vars?.action === "challenge" ? "challenge" : "challenge_v2";
+      const platforms = platformsVar(vars, varDefault(VAR_REGISTER_PLATFORMS));
+      const seen = new Set();
+      const add = (p) => {
+        if (seen.has(p)) return false;
+        seen.add(p);
+        return true;
+      };
+      // One rule per ≤20 patterns (the daemon's per-field cap), filled in
+      // table order; the note names the platforms each rule carries.
+      const chunks = [];
+      const push = (label, paths) => {
+        for (const p of paths) {
+          if (!add(p)) continue;
+          let cur = chunks[chunks.length - 1];
+          if (!cur || cur.paths.length >= LIMITS.patternsPerField) {
+            cur = { paths: [], labels: [] };
+            chunks.push(cur);
+          }
+          cur.paths.push(p);
+          if (!cur.labels.includes(label)) cur.labels.push(label);
+        }
+      };
+      for (const pl of platforms) push(pl.key, pl.paths);
+      if (vars?.account_page === "yes") push("my-account", REGISTER_ACCOUNT_PAGE_PATHS);
+      push("extra", pathsVar(vars, []));
+      return chunks.map((c, i) =>
+        rule(k, {
+          enabled: false,
+          priority: REGISTER_CHALLENGE_PRIORITY + i,
+          vhosts,
+          match: { path_any: c.paths },
+          action: { type: act },
+          text: `${act} signup / password-reset pages (${c.labels.join(", ")}) — ENABLE after testing`,
+        }),
+      );
     },
   },
   {
@@ -1510,6 +1706,11 @@ export function validateRecipeVars(rcp, vars) {
       // Same RE2-vs-JS split as validateRuleForm: reject what RE2 definitely
       // rejects, let the daemon have the final say on the rest.
       if (re2Rejects(raw)) errors.push(`${v.label}: lookahead/lookbehind and backreferences are not supported (Go RE2 syntax).`);
+    }
+    if (v.type === "platforms") {
+      // A value of separators only (",") would build every platform silently.
+      if (v.required && raw && !csvSplit(raw).length) errors.push(`${v.label} is required.`);
+      for (const key of csvSplit(raw)) if (!registerPlatform(key.toLowerCase())) errors.push(`"${key}" is not a platform (use ${REGISTER_PLATFORMS.map((p) => p.key).join(", ")}).`);
     }
     if (v.type === "botgroups") {
       for (const key of csvSplit(raw)) if (!botGroup(key.toLowerCase())) errors.push(`"${key}" is not a bot group (use ${BOT_GROUPS.map((g) => g.key).join(", ")}).`);
