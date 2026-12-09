@@ -7,23 +7,26 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // rspamdFixture is a syncFixture with mailcow's rspamd custom dir in the temp
-// tree and a scripted `docker compose`: running(n) answers the n-th `ps`
-// (true = the container is up), configtest the `rspamadm configtest`.
+// tree and a scripted `docker compose`: serving(n) answers the n-th `rspamc
+// stat` (true = rspamd answers); configOut/configErr are what `rspamadm
+// configtest` prints and returns.
 type rspamdFixture struct {
 	*syncFixture
-	rsDir      string
-	psCalls    int
-	running    func(n int) bool
-	configtest error
-	steps      []string // "ps", "configtest", "restart", in order
+	rsDir     string
+	statCalls int
+	serving   func(n int) bool
+	configOut string
+	configErr error
+	steps     []string
 }
 
 func newRspamdFixture(t *testing.T) *rspamdFixture {
 	t.Helper()
-	f := &rspamdFixture{syncFixture: newSyncFixture(t)}
+	f := &rspamdFixture{syncFixture: newSyncFixture(t), configOut: "syntax OK\n"}
 	f.rsDir = filepath.Join(f.root, "rspamd-custom") + "/"
 	if err := os.MkdirAll(f.rsDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -37,20 +40,17 @@ func newRspamdFixture(t *testing.T) *rspamdFixture {
 			return saRun(ctx, argv)
 		}
 		switch rest := strings.Join(argv[4:], " "); rest {
-		case "ps -q --status running " + rspamdService:
-			f.steps = append(f.steps, "ps")
-			n := f.psCalls
-			f.psCalls++
-			if f.running == nil || f.running(n) {
-				return []byte("4f2a\n"), nil
+		case "exec -T " + rspamdService + " rspamc -t 5 stat":
+			f.steps = append(f.steps, "stat")
+			n := f.statCalls
+			f.statCalls++
+			if f.serving == nil || f.serving(n) {
+				return []byte("Messages scanned: 1\n"), nil
 			}
-			return nil, nil
+			return []byte("cannot connect"), errors.New("exit status 1")
 		case "exec -T " + rspamdService + " rspamadm configtest":
 			f.steps = append(f.steps, "configtest")
-			if f.configtest != nil {
-				return []byte("syntax error"), f.configtest
-			}
-			return []byte("syntax OK\n"), nil
+			return []byte(f.configOut), f.configErr
 		case "restart " + rspamdService:
 			f.steps = append(f.steps, "restart")
 			return nil, nil
@@ -75,7 +75,7 @@ func (f *rspamdFixture) stepsAre(t *testing.T, want ...string) {
 // Only myip-*.cf directly in the custom dir: the rest of it is mailcow's maps
 // (ip_wl.map whitelists senders) and config includes. A refused version is
 // parked; an accepted rule file is world-readable (rspamd reads it as its own
-// uid inside the container) and gets configtest, then the restart.
+// uid inside the container) and gets stat, configtest, restart, stat.
 func TestRspamdSyncWritesOnlyMyipRuleFiles(t *testing.T) {
 	f := newRspamdFixture(t)
 	var st fileSyncState
@@ -85,10 +85,11 @@ func TestRspamdSyncWritesOnlyMyipRuleFiles(t *testing.T) {
 		f.update(f.rsDir+"sub/myip-a.cf", "score A 1\n", rspamdRestartCommand),
 		f.update(f.rsDir+"other.cf", "score A 1\n", rspamdRestartCommand),
 		f.update(f.rsDir+"myip-inc.cf", "include /etc/shadow\n", rspamdRestartCommand),
+		f.update(f.rsDir+"../rspamd-custom/ip_wl.map", "0.0.0.0/0\n", ""),
 	}
 	res := st.applyUpdates(context.Background(), refused, f.allowed())
-	if len(res.Written) != 0 || len(f.steps) != 0 {
-		t.Fatalf("refused file reached rspamd: %+v steps=%v", res, f.steps)
+	if len(res.Written) != 0 {
+		t.Fatalf("refused file written: %+v", res)
 	}
 	for _, u := range refused {
 		if _, err := os.Stat(u.TargetPath); err == nil {
@@ -99,6 +100,7 @@ func TestRspamdSyncWritesOnlyMyipRuleFiles(t *testing.T) {
 		}
 	}
 
+	f.steps = nil
 	res = st.applyUpdates(context.Background(), []ConfigUpdate{
 		f.update(f.rsDir+"myip-bank-spoof.cf", "score CFM_BANK_SPOOF 6.0\n", rspamdRestartCommand),
 		f.update(f.rsDir+"myip-brand-spoof.cf", "score CFM_BRAND_SPOOF 4.0\n", rspamdRestartCommand),
@@ -106,7 +108,7 @@ func TestRspamdSyncWritesOnlyMyipRuleFiles(t *testing.T) {
 	if len(res.Written) != 2 || len(res.Ran) != 1 || res.Ran[0] != actionRestartRspamd || len(res.Failed) != 0 {
 		t.Fatalf("%+v", res)
 	}
-	f.stepsAre(t, "ps", "configtest", "restart", "ps")
+	f.stepsAre(t, "stat", "configtest", "restart", "stat")
 	if fi, err := os.Stat(f.rsDir + "myip-bank-spoof.cf"); err != nil || fi.Mode().Perm() != 0o644 {
 		t.Fatalf("mode %v %v", fi, err)
 	}
@@ -115,47 +117,89 @@ func TestRspamdSyncWritesOnlyMyipRuleFiles(t *testing.T) {
 	}
 }
 
-// A configtest that fails puts the old file back, parks the new version and
-// does not restart rspamd.
+// configtest that reports the config broken: the old file is put back, the
+// new version parked, rspamd not restarted, nothing pending, no backoff.
 func TestRspamdSyncConfigtestFailureRollsBack(t *testing.T) {
 	f := newRspamdFixture(t)
 	f.seed(t, f.rsDir+"myip-brand-spoof.cf", "old\n", 0o644)
-	f.configtest = errors.New("exit status 1")
+	f.configOut, f.configErr = "syntax BAD\n", errors.New("exit status 1")
 	var st fileSyncState
 	u := f.update(f.rsDir+"myip-brand-spoof.cf", "new\n", rspamdRestartCommand)
 	res := st.applyUpdates(context.Background(), []ConfigUpdate{u}, f.allowed())
 	if readFile(t, u.TargetPath) != "old\n" || !st.isParked(u.TargetPath, u.Hash) {
 		t.Fatal("not rolled back and parked")
 	}
-	if len(res.Written) != 0 || len(res.Ran) != 0 || len(st.pendingActions) != 0 {
-		t.Fatalf("%+v pending=%v", res, st.pendingActions)
+	if len(res.Written) != 0 || len(res.Ran) != 0 || len(st.pendingActions) != 0 || st.rspamdWaiting() {
+		t.Fatalf("%+v pending=%v waiting=%v", res, st.pendingActions, st.rspamdWaiting())
 	}
-	f.stepsAre(t, "ps", "configtest")
+	f.stepsAre(t, "stat", "configtest")
 }
 
-// With the container down nothing can be validated: the new file is put back
-// but not parked, so the next sync tick tries again.
-func TestRspamdSyncContainerDownRetriesLater(t *testing.T) {
+// A configtest that gives no verdict (docker error, no output) is not the
+// file's fault: put back unparked, and rspamd files wait actionRetryEvery,
+// with no docker call during the wait.
+func TestRspamdSyncConfigtestThatDidNotRunIsNotParked(t *testing.T) {
+	for name, set := range map[string]func(*rspamdFixture){
+		"docker error": func(f *rspamdFixture) {
+			f.configOut, f.configErr = "service \"rspamd-mailcow\" is not running\n", errors.New("exit status 1")
+		},
+		"no verdict": func(f *rspamdFixture) { f.configOut = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRspamdFixture(t)
+			set(f)
+			clock := time.Now()
+			prevNow := now
+			now = func() time.Time { return clock }
+			defer func() { now = prevNow }()
+			var st fileSyncState
+			u := f.update(f.rsDir+"myip-bank-spoof.cf", "new\n", rspamdRestartCommand)
+			res := st.applyUpdates(context.Background(), []ConfigUpdate{u}, f.allowed())
+			if _, err := os.Stat(u.TargetPath); err == nil || st.isParked(u.TargetPath, u.Hash) || len(res.Ran) != 0 {
+				t.Fatalf("written/parked/ran: %+v parked=%v", res, st.isParked(u.TargetPath, u.Hash))
+			}
+			if !st.rspamdWaiting() {
+				t.Fatal("no backoff")
+			}
+			f.steps = nil
+			st.applyUpdates(context.Background(), []ConfigUpdate{u}, f.allowed())
+			if len(f.steps) != 0 {
+				t.Fatalf("checked rspamd during the backoff: %v", f.steps)
+			}
+			clock = clock.Add(actionRetryEvery + time.Second)
+			f.configOut, f.configErr = "syntax OK\n", nil
+			res = st.applyUpdates(context.Background(), []ConfigUpdate{u}, f.allowed())
+			if readFile(t, u.TargetPath) != "new\n" || len(res.Ran) != 1 || st.rspamdWaiting() {
+				t.Fatalf("not applied after the backoff: %+v", res)
+			}
+		})
+	}
+}
+
+// rspamd not serving before the change: nothing can be validated. The file
+// is put back unparked after a single check (no polling), and rspamd files
+// wait out the backoff instead of a rewrite and rollback every tick.
+func TestRspamdSyncNotServingBacksOff(t *testing.T) {
 	f := newRspamdFixture(t)
-	f.running = func(int) bool { return false }
+	f.serving = func(int) bool { return false }
 	var st fileSyncState
 	u := f.update(f.rsDir+"myip-bank-spoof.cf", "new\n", rspamdRestartCommand)
 	res := st.applyUpdates(context.Background(), []ConfigUpdate{u}, f.allowed())
 	if _, err := os.Stat(u.TargetPath); err == nil {
 		t.Fatal("new file left in place without a configtest")
 	}
-	if st.isParked(u.TargetPath, u.Hash) || len(res.Written) != 0 || len(res.Ran) != 0 {
-		t.Fatalf("parked=%v %+v", st.isParked(u.TargetPath, u.Hash), res)
+	if st.isParked(u.TargetPath, u.Hash) || len(res.Written) != 0 || len(res.Ran) != 0 || !st.rspamdWaiting() {
+		t.Fatalf("parked=%v waiting=%v %+v", st.isParked(u.TargetPath, u.Hash), st.rspamdWaiting(), res)
 	}
-	f.stepsAre(t, "ps", "ps", "ps")
+	f.stepsAre(t, "stat")
 }
 
-// rspamd that does not come back after the restart: the new files are rolled
-// back and parked and the container is restarted on the old ones.
+// rspamd that does not serve again after the restart: the new files are
+// rolled back and parked and the container is restarted on the old ones.
 func TestRspamdSyncRollsBackWhenRspamdStaysDown(t *testing.T) {
 	f := newRspamdFixture(t)
 	f.seed(t, f.rsDir+"myip-bank-spoof.cf", "old\n", 0o644)
-	f.running = func(n int) bool { return n == 0 || n >= 4 } // up, then down for 3 polls, then up
+	f.serving = func(n int) bool { return n == 0 || n >= 4 } // up, then down for 3 polls, then up
 	var st fileSyncState
 	u := f.update(f.rsDir+"myip-bank-spoof.cf", "new\n", rspamdRestartCommand)
 	res := st.applyUpdates(context.Background(), []ConfigUpdate{u}, f.allowed())
@@ -165,7 +209,49 @@ func TestRspamdSyncRollsBackWhenRspamdStaysDown(t *testing.T) {
 	if len(res.Written) != 0 || len(res.Failed) != 0 || len(st.pendingActions) != 0 {
 		t.Fatalf("%+v pending=%v", res, st.pendingActions)
 	}
-	f.stepsAre(t, "ps", "configtest", "restart", "ps", "ps", "ps", "restart", "ps")
+	f.stepsAre(t, "stat", "configtest", "restart", "stat", "stat", "stat", "restart", "stat")
+}
+
+// A restart on the old files that fails too stays pending and is retried,
+// with its argv, on a later sync.
+func TestRspamdSyncFailedRestartIsRetried(t *testing.T) {
+	f := newRspamdFixture(t)
+	f.seed(t, f.rsDir+"myip-bank-spoof.cf", "old\n", 0o644)
+	f.serving = func(n int) bool { return n == 0 }
+	var st fileSyncState
+	st.applyUpdates(context.Background(), []ConfigUpdate{f.update(f.rsDir+"myip-bank-spoof.cf", "new\n", rspamdRestartCommand)}, f.allowed())
+	argv, ok := st.pendingActions[actionRestartRspamd]
+	if !ok || strings.Join(argv, " ") != strings.Join(mailcowArgv("restart", rspamdService), " ") {
+		t.Fatalf("pending %v", st.pendingActions)
+	}
+	f.serving, f.steps = nil, nil
+	st.actionRetryAt = time.Time{}
+	st.retryPendingActions()
+	f.stepsAre(t, "restart", "stat")
+	if len(st.pendingActions) != 0 {
+		t.Fatalf("pending %v", st.pendingActions)
+	}
+}
+
+// rspamd files are gated whatever command their target names (none
+// included), and an rspamd restart named by some other file still runs the
+// configtest first.
+func TestRspamdSyncGateDoesNotDependOnTheCommand(t *testing.T) {
+	f := newRspamdFixture(t)
+	f.configOut, f.configErr = "syntax BAD\n", errors.New("exit status 1")
+	var st fileSyncState
+	u := f.update(f.rsDir+"myip-bank-spoof.cf", "new\n", "")
+	st.applyUpdates(context.Background(), []ConfigUpdate{u}, f.allowed())
+	if _, err := os.Stat(u.TargetPath); err == nil || !st.isParked(u.TargetPath, u.Hash) {
+		t.Fatal("rspamd file with no command written without configtest")
+	}
+
+	f.steps = nil
+	res := st.applyUpdates(context.Background(), []ConfigUpdate{f.update(f.other+"cfm.conf", "x=1\n", rspamdRestartCommand)}, f.allowed())
+	f.stepsAre(t, "stat", "configtest")
+	if len(res.Ran) != 0 || len(res.Written) != 1 {
+		t.Fatalf("restarted rspamd on a broken config: %+v", res)
+	}
 }
 
 // The spamd and rspamd sides do not touch each other's files: a spamd that

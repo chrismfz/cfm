@@ -133,6 +133,9 @@ type fileSyncState struct {
 	// (a node with no spamd at all must not restart-fail every 20 s).
 	pendingActions map[string][]string
 	actionRetryAt  time.Time
+	// rspamdRetryAt: after mailcow's rspamd was down or its configtest could
+	// not run, rspamd files wait until then (file_sync_rspamd.go).
+	rspamdRetryAt time.Time
 }
 
 const actionRetryEvery = 5 * time.Minute
@@ -288,7 +291,9 @@ func (st *fileSyncState) applyUpdates(ctx context.Context, updates []ConfigUpdat
 			keptRS = append(keptRS, w)
 		}
 	}
-	if _, ok := actions[actionRestartRspamd]; ok && !st.gateRspamd(keptRS, &res) {
+	// Gated whenever rspamd files changed, whatever command their targets
+	// name, and before any rspamd restart, even one no rspamd file asked for.
+	if _, restart := actions[actionRestartRspamd]; !st.gateRspamd(keptRS, restart, &res) {
 		delete(actions, actionRestartRspamd)
 	}
 	st.runActions(actions, map[string][]pendingWrite{actionRestartSpamd: keptSA, actionReloadSpamd: keptSA, actionRestartRspamd: keptRS}, &res)
@@ -380,8 +385,8 @@ func runAction(id string, argv []string) bool {
 		logging.LogfAPI("[files] post-update %s ran but spamd is not active", id)
 		return false
 	}
-	if id == actionRestartRspamd && !rspamdRunning() {
-		logging.LogfAPI("[files] post-update %s ran but %s is not running", id, rspamdService)
+	if id == actionRestartRspamd && !rspamdServingAfterRestart() {
+		logging.LogfAPI("[files] post-update %s ran but %s is not serving", id, rspamdService)
 		return false
 	}
 	logging.LogfAPI("[files] post-update %s done", id)
