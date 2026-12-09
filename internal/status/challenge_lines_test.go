@@ -1,8 +1,12 @@
 package status
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
+
+	"cfm/internal/logging"
 )
 
 // The challenge counters read a qualifying line's own tokens: "[challenge]"
@@ -59,6 +63,68 @@ func TestLinesSinceReadsLocalStamps(t *testing.T) {
 	}
 	got := linesSince(lines, since, eet)
 	if len(got) != 2 || got[0] != lines[2] || got[1] != lines[3] {
+		t.Fatalf("got %q", got)
+	}
+}
+
+// A cfm.challenges.json.log row counts as its text line does: the JSON twin
+// of each case above gives the same enforced / solved verdict (and ip, when
+// the line counts at all).
+func TestClassifyChallengeJSON_Parity(t *testing.T) {
+	for _, c := range []string{
+		`[challenge] ip=203.0.113.5 host=a.gr uri=/ result=solved ms=900 ua="Mozilla/5.0" hs=0`,
+		`[challenge] ip=203.0.113.6 rule=R host=a.gr uri=/ ttl=10m enforced=challenge reason=x exclude=-`,
+		`[challenge] ip=203.0.113.6 rule=R host=a.gr uri=/ ttl=10m enforced=challenge_dryrun reason=x`,
+		`[challenge] ip=203.0.113.6 rule=R host=a.gr uri=/ ttl=10m enforced=challenge_failed reason=x`,
+		`[challenge] ip=203.0.113.6 rule=R host=a.gr uri=/ ttl=10m enforced=challenge_suppressed cooldown=5m`,
+		`[challenge] trap=comment bound=0 ip=198.51.100.1 host=a.gr ua="x result=solved enforced=challenge"`,
+		`[challenge] verify_reject ip=198.51.100.2 host="a\"b" reason=bad_token next="/ result=solved x" ua="q"`,
+		`[challenge] ip=203.0.113.7 host=a.gr uri=/ result=v2_reject hs=110 ua="x" result=solved`,
+		`[challenge] ip=203.0.113.5 host=a.gr uri=/a%20ua=%22b result=solved ua="x"`,
+		`[challenge][vhost] action=auto_on host=a.gr ip=203.0.113.9 enforced=challenge`,
+		`[challenge_suppressed] ip=203.0.113.8 enforced=challenge`,
+		`[challenge] post-intercept ip=203.0.113.8 host=a.gr result=solved`,
+	} {
+		tip, tenf, tsol, tok := classifyChallengeLine(c)
+		jip, jenf, jsol, jok := classifyChallengeJSON(string(logging.ChallengeLineJSON(c, time.Now())))
+		if tenf != jenf || tsol != jsol || ((tenf || tsol) && tip != jip) || (jok && !tok && (jenf || jsol)) {
+			t.Errorf("%q:\n text ip=%q enf=%v sol=%v ok=%v\n json ip=%q enf=%v sol=%v ok=%v", c, tip, tenf, tsol, tok, jip, jenf, jsol, jok)
+		}
+	}
+}
+
+// challengesLogPath counts from the text log while it is written, from the
+// JSON log once the text log is left behind.
+func TestChallengesLogPath(t *testing.T) {
+	dir := t.TempDir()
+	text, js := filepath.Join(dir, "c.log"), filepath.Join(dir, "c.json.log")
+	if got := challengesLogPath(text, js); got != text {
+		t.Fatalf("neither: %s", got)
+	}
+	_ = os.WriteFile(js, []byte("{}\n"), 0o600)
+	if got := challengesLogPath(text, js); got != js {
+		t.Fatalf("json only: %s", got)
+	}
+	_ = os.WriteFile(text, []byte("x\n"), 0o600)
+	if got := challengesLogPath(text, js); got != text {
+		t.Fatalf("both current: %s", got)
+	}
+	old := time.Now().Add(-time.Hour)
+	_ = os.Chtimes(text, old, old)
+	if got := challengesLogPath(text, js); got != js {
+		t.Fatalf("text stale: %s", got)
+	}
+}
+
+// A JSON row is kept by its RFC 3339 ts.
+func TestLinesSinceReadsJSONRows(t *testing.T) {
+	since := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	rows := []string{
+		`{"ts":"2026-12-01T11:59:59+02:00","tag":"challenge"}`, // 09:59:59 UTC: before
+		`{"ts":"2026-12-01T12:00:00+02:00","tag":"challenge"}`,
+		`{"ts":"bad"}`,
+	}
+	if got := linesSince(rows, since, time.UTC); len(got) != 1 || got[0] != rows[1] {
 		t.Fatalf("got %q", got)
 	}
 }

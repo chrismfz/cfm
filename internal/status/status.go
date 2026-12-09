@@ -1,9 +1,9 @@
 package status
 
 import (
-	"cfm/internal/clihelp"
 	"bufio"
 	"bytes"
+	"cfm/internal/clihelp"
 	"cfm/internal/detconf"
 	"cfm/internal/detectors"
 	edgediag "cfm/internal/diagnostics/edge"
@@ -1972,10 +1972,13 @@ func readChallengeJournalStats(since string, en *enrich.Enricher) (challenged, s
 			ipCounts = map[string]int{}
 			asnCounts = map[string]int{}
 			for _, ln := range fileLines {
-				if !strings.Contains(ln, "[challenge]") && !strings.Contains(ln, " [challenge]") {
-					continue
+				var ip string
+				var enforced, solvedLine, ok bool
+				if strings.HasPrefix(ln, "{") {
+					ip, enforced, solvedLine, ok = classifyChallengeJSON(ln)
+				} else if strings.Contains(ln, "[challenge]") {
+					ip, enforced, solvedLine, ok = classifyChallengeLine(ln)
 				}
-				ip, enforced, solvedLine, ok := classifyChallengeLine(ln)
 				if !ok {
 					continue
 				}
@@ -2035,7 +2038,7 @@ func fileChallengeLinesSince(since string) []string {
 
 	paths := []string{
 		"/var/log/cfm-service.log",
-		"/var/log/cfm/cfm.challenges.log",
+		challengesLogPath(challengesTextPath, challengesJSONPath),
 		"/var/log/cfm.log",
 	}
 
@@ -2070,6 +2073,19 @@ func fileChallengeLinesSince(since string) []string {
 func linesSince(lines []string, sinceT time.Time, loc *time.Location) []string {
 	var out []string
 	for _, ln := range lines {
+		if strings.HasPrefix(ln, "{") {
+			// a cfm.challenges.json.log row: its ts is RFC 3339
+			var row struct {
+				TS string `json:"ts"`
+			}
+			if json.Unmarshal([]byte(ln), &row) != nil {
+				continue
+			}
+			if t, err := time.Parse(time.RFC3339, row.TS); err == nil && !t.Before(sinceT) {
+				out = append(out, ln)
+			}
+			continue
+		}
 		if len(ln) < 19 {
 			continue
 		}
@@ -2080,6 +2096,56 @@ func linesSince(lines []string, sinceT time.Time, loc *time.Location) []string {
 		out = append(out, ln)
 	}
 	return out
+}
+
+const (
+	challengesTextPath = "/var/log/cfm/cfm.challenges.log"
+	challengesJSONPath = "/var/log/cfm/cfm.challenges.json.log"
+)
+
+// challengesLogPath picks the challenges log to count from: the text log
+// while it is being written, the JSON Lines twin once CHALLENGE_TEXT_LOG = 0
+// left the text log behind (missing, or last written over a minute before
+// the JSON log; both are written together while both are on).
+func challengesLogPath(text, jsonPath string) string {
+	jst, err := os.Stat(jsonPath)
+	if err != nil {
+		return text
+	}
+	tst, err := os.Stat(text)
+	if err != nil || tst.ModTime().Before(jst.ModTime().Add(-time.Minute)) {
+		return jsonPath
+	}
+	return text
+}
+
+// classifyChallengeJSON is classifyChallengeLine for a cfm.challenges.json.log
+// row: a [challenge] line with no sub-tag that opens with no keyword (event
+// absent, or the outcome itself, and no words), with its ip; enforced from enforced=
+// (challenge, _failed, _dryrun; never _suppressed), solved from
+// result=solved. Keys cannot be forged in a row (a repeat keeps the first
+// value), so no quote rule is needed.
+func classifyChallengeJSON(ln string) (ip string, enforced, solved, ok bool) {
+	var row struct {
+		Tag      string   `json:"tag"`
+		Sub      string   `json:"sub"`
+		Event    string   `json:"event"`
+		IP       string   `json:"ip"`
+		Result   string   `json:"result"`
+		Enforced string   `json:"enforced"`
+		Words    []string `json:"words"`
+	}
+	if json.Unmarshal([]byte(ln), &row) != nil || row.Tag != "challenge" || row.Sub != "" || row.IP == "" {
+		return "", false, false, false
+	}
+	if (row.Event != "" && row.Event != row.Result) || len(row.Words) > 0 {
+		return "", false, false, false
+	}
+	if m := reChalIP.FindStringSubmatch("ip=" + row.IP); len(m) < 2 || m[1] != row.IP {
+		return "", false, false, false
+	}
+	enforced = strings.HasPrefix(row.Enforced, "challenge") && row.Enforced != "challenge_suppressed"
+	return row.IP, enforced, row.Result == "solved", true
 }
 
 func topHitCounts(m map[string]int, n int) []HitCount {

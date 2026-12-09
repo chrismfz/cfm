@@ -21,20 +21,24 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
-- **The challenge results as JSON Lines.** Every verify outcome (solved,
-  rejected, asked to confirm, refused before scoring) is now also written to
-  `/var/log/cfm/cfm.challenges.json.log`, one JSON object per line, next to
-  the text `cfm.challenges.log` (unchanged but for the quoting below). It is
-  built from the same text line, so the two always agree, but typed for
-  analysis: the input readings are an object, the tells a list, the score
-  and ASN numbers. That makes a fleet read a few lines of `jq` instead of a
-  regex per field. It is about 30 % larger than the matching text lines,
-  rotates with the other `/var/log/cfm/*.log` files, and never leaves the
-  node.
-  `[webdetector] CHALLENGE_JSON_LOG = 0` turns it off. On these four
-  outcome lines of the text log, a `host=` that is not a plain hostname (and
-  the solved line's `reason=`) is now quoted like `ua=`, so a forged Host
-  header can no longer add a field to them.
+- **The challenges log as JSON Lines.** Every line of `cfm.challenges.log`
+  (verify outcomes, arms and lifts, holds, traps, shadows, warnings) is now
+  also written to `/var/log/cfm/cfm.challenges.json.log`, one JSON object
+  per line, as `cfm.waf.log` already is. It is built from the same line and
+  stamped with the same second, so the two always agree, but typed for
+  analysis: `tag` / `sub` from the brackets, `event` (the outcome or the
+  line's keyword), the input readings an object, the tells a list, numbers
+  as numbers, free text in `msg`. A fleet read becomes a few lines of `jq`
+  instead of a regex per field. It is about 30 % larger, rotates with the
+  other `/var/log/cfm/*.log` files, never leaves the node, and
+  `cfm_log_tail which=challenges_json` reads it.
+  `[webdetector] CHALLENGE_JSON_LOG = 0` turns it off;
+  `CHALLENGE_TEXT_LOG = 0` turns the text log off instead (ignored while the
+  JSON log is off), and `cfm status` then counts from the JSON log. In the
+  text log, a value a client controls that was written bare (`host=`,
+  `uri=`, a `CF-Connecting-IP` / `X-Real-IP` `ip=`, `method=`) is now quoted
+  or percent-encoded when it is not a plain token, so a forged header can no
+  longer add a field to a line; ordinary values read as before.
 - **Shadow reading for a farm that now fakes one pointer event.** A
   ChallengeV2 solve whose only input is a single pointer-move event with no
   actual movement (no touch, no key) is now marked `would_ask_in=ptr1` on

@@ -68,19 +68,22 @@ var (
 // keys); a config-overridden path is intentionally not followed (a read tool
 // missing a relocated log returns found=false, never an error).
 var fileCandidates = map[string][]string{
-	"main":         {"/var/log/cfm/cfm.log", "/var/log/cfm.log"},
-	"error":        {"/var/log/cfm/cfm-error.log"},
-	"api":          {"/var/log/cfm/cfm.api.log", "/var/log/cfm.api.log"},
-	"detector":     {"/var/log/cfm/cfm.detector.log", "/var/log/cfm/detectors.log"},
-	"challenges":   {"/var/log/cfm/cfm.challenges.log", "/var/log/cfm/challenge.access.log"},
-	"smtp":         {"/var/log/cfm/cfm.smtp.log", "/var/log/cfm.smtp.log"},
-	"mysql":        {"/var/log/cfm/cfm.mysql.log"},
-	"waf":          {"/var/log/cfm/cfm.waf.log"},
-	"clam":         {"/var/log/cfm/cfm.clam.log"},
-	"socket":       {"/var/log/cfm/cfm.socket.log"},
-	"lsm":          {"/var/log/cfm/cfm.lsm.log", "/var/log/cfm/lsm.log"},
-	"service":      {"/var/log/cfm/cfm-service.log", "/var/log/cfm-service.log"},
-	"abuse_shadow": {"/var/log/cfm/cfm.abuse_shadow.log"},
+	"main":       {"/var/log/cfm/cfm.log", "/var/log/cfm.log"},
+	"error":      {"/var/log/cfm/cfm-error.log"},
+	"api":        {"/var/log/cfm/cfm.api.log", "/var/log/cfm.api.log"},
+	"detector":   {"/var/log/cfm/cfm.detector.log", "/var/log/cfm/detectors.log"},
+	"challenges": {"/var/log/cfm/cfm.challenges.log", "/var/log/cfm/challenge.access.log"},
+	// the same lines as JSON Lines (CHALLENGE_JSON_LOG); the only one left
+	// once CHALLENGE_TEXT_LOG = 0
+	"challenges_json": {"/var/log/cfm/cfm.challenges.json.log"},
+	"smtp":            {"/var/log/cfm/cfm.smtp.log", "/var/log/cfm.smtp.log"},
+	"mysql":           {"/var/log/cfm/cfm.mysql.log"},
+	"waf":             {"/var/log/cfm/cfm.waf.log"},
+	"clam":            {"/var/log/cfm/cfm.clam.log"},
+	"socket":          {"/var/log/cfm/cfm.socket.log"},
+	"lsm":             {"/var/log/cfm/cfm.lsm.log", "/var/log/cfm/lsm.log"},
+	"service":         {"/var/log/cfm/cfm-service.log", "/var/log/cfm-service.log"},
+	"abuse_shadow":    {"/var/log/cfm/cfm.abuse_shadow.log"},
 }
 
 // FileSources returns the sorted set of valid cfm-log keys (for docs/validation).

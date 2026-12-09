@@ -225,7 +225,7 @@ func logVerifyReject(r *http.Request, ip, host, reason, next string) {
 
 // verifyRejectLog writes a verify_reject line (a variable so tests can read
 // it).
-var verifyRejectLog = func(line string) { logChallengeOutcome(line) }
+var verifyRejectLog = func(line string) { logging.LogfCHALLENGES("%s", line) }
 
 // verifyRejectLine is the cfm.challenges.log line of an early verify 403.
 func verifyRejectLine(ip, host, reason, next, ua, ref string) string {
@@ -375,11 +375,11 @@ func (s *ChallengeServer) wrapAccessLog(next http.Handler) http.Handler {
 			}
 			if s.accessLog != nil {
 				s.accessLog.logf("[challenge_http] ip=%s host=%s method=%s uri=%s port=%d status=%d bytes=%d ms=%d",
-					ip, host, r.Method, uri, localPort(r), sw.status, sw.bytes, time.Since(start).Milliseconds(),
+					logToken(ip), logToken(host), logToken(r.Method), LogURI(uri), localPort(r), sw.status, sw.bytes, time.Since(start).Milliseconds(),
 				)
 			} else {
 				logging.LogfCHALLENGES("[challenge_http] ip=%s host=%s method=%s uri=%s port=%d status=%d bytes=%d ms=%d",
-					ip, host, r.Method, uri, localPort(r), sw.status, sw.bytes, time.Since(start).Milliseconds(),
+					logToken(ip), logToken(host), logToken(r.Method), LogURI(uri), localPort(r), sw.status, sw.bytes, time.Since(start).Milliseconds(),
 				)
 			}
 
@@ -1410,7 +1410,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					solve.ConfirmFallback = true
 					tok := r.Header.Get(confirmHeader)
 					if !confirmOK {
-						logChallengeOutcome(solve.ConfirmLine())
+						logging.LogfCHALLENGES("%s", solve.ConfirmLine())
 						tok = issueConfirmToken(ipStr, host, scope, powTok, verifyAt)
 						// The arm ledger books the fallback's ask like the
 						// under-attack confirm's, so its click (booked at
@@ -1435,7 +1435,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					}
 					// Corpus readings at the outcome (challenge_v2_corpus.go).
 					solve.observeCorpus(hsSig, false, verifyAt)
-					logChallengeOutcome(solve.RejectLine())
+					logging.LogfCHALLENGES("%s", solve.RejectLine())
 					if solve.Scope == "web" {
 						vhostArms.noteVerify(host, ipStr, armVerifyReject) // arm ledger, log only
 					}
@@ -1515,7 +1515,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				http.Error(w, "confirm", http.StatusForbidden)
 				return
 			case confirmRequired(solve, hsSig) && !confirmGoodBot(r.Context(), solve):
-				logChallengeOutcome(solve.ConfirmLine())
+				logging.LogfCHALLENGES("%s", solve.ConfirmLine())
 				recordConfirmAsked(solve)
 				setNoStore(w.Header())
 				w.Header().Set(confirmHeader, issueConfirmToken(ipStr, host, scope, powTok, verifyAt))
@@ -1562,7 +1562,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				solve.ConfirmByAsk = true
 				solve.AskClk = askClk
 				askClicks.noteAskWith(host, ipStr, solve.AskCtx, solve.WouldAsk, time.Now())
-				logChallengeOutcome(solve.ConfirmLine())
+				logging.LogfCHALLENGES("%s", solve.ConfirmLine())
 				recordConfirmAsked(solve)
 				// The evidence readers (the solver-farm detector, the
 				// challenge score, the cluster) still hear it: the farm's
@@ -1591,7 +1591,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		if challengeSolvedHook != nil {
 			challengeSolvedHook(solve)
 		} else {
-			logChallengeOutcome(solve.SolvedLine())
+			logging.LogfCHALLENGES("%s", solve.SolvedLine())
 		}
 
 		// Release the solved IP. In edge/OpenResty mode this only clears the bridge
@@ -1718,7 +1718,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				logCType := truncateForLog(strings.TrimSpace(r.Header.Get("Content-Type")), 80)
 
 				logging.LogfCHALLENGES("[challenge] post-intercept ip=%s host=%s path=%s uri=%s uri_len=%d ctype=%q clen=%d reason=%s note=no_replay",
-					postIPStr, logHost, logPath, logURI, len(next), logCType, r.ContentLength, postReason,
+					postIPStr, logToken(logHost), LogURI(logPath), LogURI(logURI), len(next), logCType, r.ContentLength, postReason,
 				)
 
 				setNoStore(w.Header())
@@ -1895,7 +1895,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					if busted := cdnBustNext(next); busted != "" {
 						if verifyRejects.putIfAbsent(ip.String()+"|cdn_cached_challenge", struct{}{}, now) {
 							logging.LogfCHALLENGES("[challenge] cdn_cached_challenge ip=%s host=%s scope=%s relayed=%s next=%q note=cleared_bounce_cache_bust",
-								ip.String(), truncateForLog(host, 120), scope, cdnRelayedLogValue(relayed), truncateForLog(next, 220))
+								ip.String(), logToken(truncateForLog(host, 120)), scope, cdnRelayedLogValue(relayed), truncateForLog(next, 220))
 						}
 						setNoStore(w.Header())
 						http.Redirect(w, r, busted, http.StatusSeeOther) // 303
@@ -1904,7 +1904,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				}
 				if verifyRejects.putIfAbsent(ip.String()+"|next_redirect_loop", struct{}{}, now) {
 					logging.LogfCHALLENGES("[challenge] next_redirect_loop ip=%s host=%s scope=%s why=%q next=%q note=serving_page",
-						ip.String(), truncateForLog(host, 120), scope, truncateForLog(why, 160), truncateForLog(next, 220))
+						ip.String(), logToken(truncateForLog(host, 120)), scope, truncateForLog(why, 160), truncateForLog(next, 220))
 				}
 			}
 		}
@@ -2433,7 +2433,7 @@ func (s *ChallengeServer) abuseObserve(ipStr string, host, uri string, status in
 
 	// log to challenges log (high signal)
 	logging.LogfCHALLENGES("[challenge_abuse] ip=%s host=%s bad>=%d window=%s status=%d uri=%s block_ttl=%s cooldown=%s",
-		ipStr, host, badN, win.String(), status, uri, ttl.String(), cd.String(),
+		logToken(ipStr), logToken(host), badN, win.String(), status, LogURI(uri), ttl.String(), cd.String(),
 	)
 }
 
@@ -2515,7 +2515,7 @@ func (s *ChallengeServer) autoSolveAndRelease(w http.ResponseWriter, r *http.Req
 	}
 
 	if s.ignoreLog {
-		logging.LogfCHALLENGES("[challenge_ignore] ip=%s host=%s uri=%s reason=%s", ipStr, host, next, reason)
+		logging.LogfCHALLENGES("[challenge_ignore] ip=%s host=%s uri=%s reason=%s", logToken(ipStr), logToken(host), LogURI(next), logToken(reason))
 	}
 
 	// Release the solved IP (shared with the /verify handler): edge mode only
@@ -2570,7 +2570,7 @@ func logClearanceIssueTrace(r *http.Request, host, scope string, exp time.Time, 
 		reqID = "-"
 	}
 	logging.LogfCHALLENGES("[clearance_trace] phase=verify_success req_id=%s host=%s scope=%s exp=%s set_cookie=%t",
-		reqID, normalizeClearanceHost(host), scope, exp.Format(time.RFC3339), setCookie)
+		logToken(reqID), logToken(normalizeClearanceHost(host)), scope, exp.Format(time.RFC3339), setCookie)
 }
 
 func basicHeaderSanity(w http.ResponseWriter, r *http.Request) bool {

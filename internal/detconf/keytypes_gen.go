@@ -97,6 +97,7 @@ var KeyTypes = map[string]KeyType{
 	"CHALLENGE_SUSPICIOUS_VHOST_UNIQIP_MAX":      KeyInt,
 	"CHALLENGE_SUSPICIOUS_VHOST_UNIQIP_OFF":      KeyInt,
 	"CHALLENGE_SUSPICIOUS_VHOST_UNIQIP_ON":       KeyInt,
+	"CHALLENGE_TEXT_LOG":                         KeyBool,
 	"CHALLENGE_UNIQUA_CAP":                       KeyInt,
 	"CHALLENGE_UNIQUA_MIN":                       KeyInt,
 	"CHALLENGE_UNIQUA_TTL":                       KeyDuration,

@@ -873,22 +873,30 @@ tells.
 - `cfm.challenges.log`: the solve, reject, confirm, trap, `res_orphan` and
   `would_target` lines.
 - `cfm.challenges.json.log` (since 2026-12-09, `CHALLENGE_JSON_LOG`, default
-  on): the four verify outcomes (`result=solved` / `v2_reject` /
-  `v2_confirm` and `verify_reject`) as JSON Lines, one object each, built
-  from the same text line (`challengeLineJSON`), so a key absent there is
-  absent here. Typed: `event`, `ts` (RFC 3339), `sig` an object, `tells` /
-  `src` lists, `would_ask` / `hs_add_by` / `would_ask_weak` lists, `hs` /
-  `ms` / `solve_ms` / `diff` / `asn` / `hs_add` / `v2_confirm_ms` /
-  `re_solve*` / `waf_rule_id` numbers when they parse as one (`hs` and
-  `solve_ms` can be the string `"-"`: none reported); a list's `-` is `[]`;
-  every other value a string (`-` kept as written). The solved hook's
-  free-text geo tail is left out (`cc`/`asn`/`asn_name` carry it). A key
-  repeated on the line keeps its first value and is named in `dup`; since
-  the same change `host=` (and the hook's `reason=`) is Go-quoted on the
-  text line too whenever it is not a plain token, so a client's Host header
-  cannot write a key. Not HTML-escaped. About 30 % larger than the text
-  line. Node-local: no API or agent sync reads it. Read it with `jq` or
-  `json.loads` instead of a regex.
+  on): every line of `cfm.challenges.log` as JSON Lines, one object each,
+  built from the same message (`logging.ChallengeLineJSON`) and stamped with
+  the same second, so a key absent there is absent here. Shape:
+  - `ts` (RFC 3339, local offset); `tag` / `sub` from the leading brackets
+    (`[challenge][vhost]` → `challenge`, `vhost`);
+  - `event`: the outcome for `result=solved` / `v2_reject` / `v2_confirm`,
+    else the keyword that opens the line (`verify_reject`, `post-intercept`,
+    `exempt_redirect`, `unsolved_hold`, …); other bare words in `words`;
+  - free text: from the first token that is neither `key=value` nor a plain
+    word, the rest is `msg` (a trailing `(per-host, 1/min)` note); a line
+    whose free text comes before any key is all `msg` (a warning);
+  - types: `sig` an object; `tells` / `src` (`,`) and `would_ask` /
+    `hs_add_by` / `would_ask_weak` (`+`) lists, `-` an empty one; a plain
+    decimal is a number except under the id keys (`tls_fp`, `ja4`, `cvh`,
+    `ref`, `host`, `ip`, … in `challengeJSONIDKeys`), so `hs=-` stays `"-"`;
+  - a key repeated on the line keeps its first value and is named in `dup`.
+  The solved hook's free-text geo tail is left out (`cc` / `asn` /
+  `asn_name` carry it). A client's value is quoted or percent-encoded on the
+  text line (`host=`, `uri=`, `ip=` from a header, `method=`), so a Host
+  header cannot write a key. Not HTML-escaped. About 30 % larger than the
+  text line. Node-local: no agent sync ships it; `cfm_log_tail
+  which=challenges_json` reads it. `CHALLENGE_TEXT_LOG = 0` stops the text
+  log (never while the JSON log is off); `cfm status` then counts from the
+  JSON log. Read it with `jq` or `json.loads` instead of a regex.
 - `cfm.abuse_shadow.log`: the `signal=` lines.
 - `detection_history`: durable, fleet-pullable with `node="all"`.
 

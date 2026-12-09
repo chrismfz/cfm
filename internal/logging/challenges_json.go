@@ -7,15 +7,17 @@ import (
 	"sync/atomic"
 )
 
-// The challenge verify outcomes as JSON Lines, next to the text log:
+// The challenges log as JSON Lines, next to the text log:
 // <CHALLENGES file minus .log>.json.log (default
 // /var/log/cfm/cfm.challenges.json.log, rotated by the /var/log/cfm/*.log
-// block of configs/logrotate-cfm). One object per solved / v2_reject /
-// v2_confirm / verify_reject line, built from that same text line
-// (webdetector.challengeLineJSON), so the two never drift. Node-local only:
-// no API or agent sync reads it. [webdetector]
-// CHALLENGE_JSON_LOG (default 1) switches it; off, nothing is opened.
+// block of configs/logrotate-cfm). Every line LogfCHALLENGES writes is also
+// one object here, built from that same message (ChallengeLineJSON), so the
+// two never drift. Node-local only: no API or agent sync ships it.
+// [webdetector] CHALLENGE_JSON_LOG (default 1) switches it; off, nothing is
+// opened. [webdetector] CHALLENGE_TEXT_LOG (default 1) switches the text
+// log; it is never off while the JSON log is (ConfigureChallengeLogs).
 var (
+	challengeTextOff  atomic.Bool // zero value: the text log is written
 	challengeJSONOn   atomic.Bool
 	challengeJSONMu   sync.Mutex
 	challengeJSONPath string
@@ -30,6 +32,17 @@ func challengeJSONPathFor(challengesPath string) string {
 	}
 	return strings.TrimSuffix(challengesPath, ".log") + ".json.log"
 }
+
+// ConfigureChallengeLogs applies CHALLENGE_TEXT_LOG and CHALLENGE_JSON_LOG
+// (every reload). With the JSON log off the text log stays on whatever text
+// says: the challenges log is never switched off whole.
+func ConfigureChallengeLogs(text, jsonOn bool) {
+	EnableChallengeJSON(jsonOn)
+	challengeTextOff.Store(jsonOn && !text)
+}
+
+// ChallengeTextEnabled reports whether the text challenges log is written.
+func ChallengeTextEnabled() bool { return !challengeTextOff.Load() }
 
 // EnableChallengeJSON turns the JSON Lines sink on or off (every reload).
 // Turning it off closes the file.
