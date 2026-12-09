@@ -399,7 +399,7 @@ Three deploys (17:03, 18:32, 19:41; the last two are G1 and #1995). The challeng
   | `hs_mid` | 413 | 24 |
 
   - GR/CY: `dev_nets_desk` 0; `tz_off` 5, all as the only member.
-  - C2 key-only: farm 87 pairs (12-08: 6 290), 0 clicks; people 1 (the click above). C6 skips: 0. C7 `re_solve`: farm 4, GR/CY without input 7 (1 clicked), people 1.
+  - C2 key-only: farm 87 pairs (12-08: 6 290), 0 clicks; people 1 (the click above). The drop is real: the 12-08 key-only pairs were earth's farm (5 071), which nearly stopped (68 this window, read from the text log directly). C6 skips: 0. C7 `re_solve`: farm 4, GR/CY without input 7 (1 clicked), people 1.
 - **`would_ask_weak`:** farm 765 lines, 752 of them not already asked or rejected. GR/CY without input 146 lines (9 % of their lines; 12-08: 5.4 %). People 2.
 - **Baselines (people n = 585):**
   - `fnt_os` / `voices_os` mismatch: 1 / 542 and 3 / 542.
@@ -427,7 +427,35 @@ Three deploys (17:03, 18:32, 19:41; the last two are G1 and #1995). The challeng
   | People | 50 % (39 %) |
   | GR/CY without input | 44 % (45 %) |
 
-  The badge separates worse than on any read so far: people are badged more often than the farm.
+  The farm figure is a mix effect, not a broken badge (checked 12-09 by reading the text log directly, no converter): the farm moved. On earth, the 12-07→12-08 farm had 114 595 rejects, 71 % badged; this window it had 1 919, 52 % badged. This window's volume is titan's 16 360 farm rejects, 4 % badged. A per-line share follows whichever farm has the volume, so the badge read should be per vhost, not fleet-wide.
+- **The badge per vhost** (12-09 follow-up, 8 nodes, both logs read directly, 12-08 19:40 → ~21:00). `vh_anom` is a vhost's state, so a line carries it when its vhost was badged at that moment.
+
+  | vhost | Farm badged | People badged | GR/CY no-input badged |
+  |---|---|---|---|
+  | expertnews (titan, the main farm) | 963 / 17 419 | – | – |
+  | charakidas-store (qualityweb) | 0 / 9 959 | – | – |
+  | generalpharmacy (qualityweb) | 0 / 1 602 | – | – |
+  | karagilanis (rigel, people's) | – | 119 / 171 | 163 / 227 |
+  | anastasiadi (mars, people's) | – | 23 / 39 | 127 / 261 |
+
+  Per tag (farm / people / GR/CY without input lines):
+
+  | Tag | Farm | People | GR/CY without input |
+  |---|---|---|---|
+  | `bots` | 2 686 | 194 | 503 |
+  | `ua_top` | 1 731 | 15 | 82 |
+  | `oneshot` | 1 168 | 20 | 105 |
+  | `ref_none` | 1 097 | 4 | 9 |
+  | `cc_spread` | 829 | 14 | 60 |
+  | `net_top` | 539 | 14 | 68 |
+
+  The badge as a whole misses the biggest farm vhosts and badges people's vhosts, mostly through `bots`. Only `ref_none` separates. For the 12-11 decision: the whole badge feeds nothing, and only `ref_none` is worth a shadow look as a member.
+- **`would_ask_in=ptr1` on people** (12-09 follow-up, the JSON log since 17:03, ~3 h, 8 nodes): 21 lines.
+  - 8 are GR people: OTEnet / Nova / Lancom, `el-GR`, Athens time, real desktops. 5 are on karagilanis.gr downloading law PDFs, and 1 each on ioannidis-bros, charakidas-store and eranistis.
+  - 10 are the Opoint media-monitoring crawler on eranistis: GlobalConnect AB, PTR `*.opoint.com`, a 640x480 screen. This is also the `146.247.137.0/24` at the top of the day's `challenge_ask_missed` nets.
+  - 3 look like the farm: `c28caa00` or a time-zone mismatch.
+
+  **`CHALLENGE_V2_ASK_PTR1` must stay off:** armed, it would have asked 8 real visitors in 3 hours, and the farm is the minority of its lines. The 12-08 premise (46 of 54 farm passes under a refusing grain read `ptr:1 mv:0`) holds, but the marker does not separate people from the farm.
 - **Own share (edge logs, 268 arms):**
 
   | Own share | Arms | Re-armed | Cooled read seen |
@@ -436,7 +464,7 @@ Three deploys (17:03, 18:32, 19:41; the last two are G1 and #1995). The challeng
   | 10–30 % | 87 | 30 % | 72 % |
   | < 10 % | 32 | 13 % | 81 % |
 
-- **Farm-pass gap:** 2 036 farm passes with no member firing and no ask: 82 % of farm passes and 4.9 % of farm lines (12-08: 1.1 %). Of these passes:
+- **Farm-pass gap:** 2 036 farm passes with no member firing and no ask (12-08: 2 423): 82 % of farm passes and 4.9 % of farm lines (12-08: 1.1 %, a larger denominator: earth's 114 595 rejects). Of these passes:
   - 95 % read `hs=0`, 27 % carry the badge, 18 % have a weak member, 19 carry `safari/not_apple`;
   - JA4 part c `cb7b` 1 111, `806a` 305, `e2d8` 232.
 
@@ -455,9 +483,9 @@ Three deploys (17:03, 18:32, 19:41; the last two are G1 and #1995). The challeng
   The operator's bar for G2 is "few", not "none" (challenge-arming.md §4.4).
 - **`challenge_ask_missed` (cfm-web, 24 h):** 17 375 rows (12-08: 22 880). The mix moved back to residential and mobile ASNs: Tencent 534, VNPT 413, Deutsche Telekom 278, Claro 274, Comcast 261. One Greek public-sector /24 (`84.205.214.0/24`, Information Society S.A.) left 19 clients unclicked, which may be people behind a shared NAT. Measure only.
 - **Keep / tune:**
-  - **Tune:** the badge (`vh_anom`), which now badges people more often than farm rejects.
+  - **Tune:** read the badge (`vh_anom`) per vhost from the next read on; the fleet-wide farm share follows the farm's volume.
   - **Watch:**
-    - the farm-pass gap, which grew to 4.9 % of farm lines;
+    - the farm-pass gap (about the same count, 2 036 against 2 423);
     - `safari/not_apple` on two GR/CY passes without input, before it becomes a would_ask candidate;
     - the `res_away` / `res_x` asks on GR/CY.
   - **Retire:** nothing.
