@@ -1,0 +1,90 @@
+package logging
+
+import (
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+)
+
+// The challenge verify outcomes as JSON Lines, next to the text log:
+// <CHALLENGES file minus .log>.json.log (default
+// /var/log/cfm/cfm.challenges.json.log, rotated by the /var/log/cfm/*.log
+// block of configs/logrotate-cfm). One object per solved / v2_reject /
+// v2_confirm / verify_reject line, built from that same text line
+// (webdetector.challengeLineJSON), so the two never drift. Node-local only:
+// never exported, never shown to scoped callers. [webdetector]
+// CHALLENGE_JSON_LOG (default 1) switches it; off, nothing is opened.
+var (
+	challengeJSONOn   atomic.Bool
+	challengeJSONMu   sync.Mutex
+	challengeJSONPath string
+	challengeJSONFile *os.File
+	challengeJSONFail bool
+)
+
+// challengeJSONPathFor derives the JSON Lines path from the CHALLENGES path.
+func challengeJSONPathFor(challengesPath string) string {
+	if challengesPath == "" {
+		return ""
+	}
+	return strings.TrimSuffix(challengesPath, ".log") + ".json.log"
+}
+
+// EnableChallengeJSON turns the JSON Lines sink on or off (every reload).
+// Turning it off closes the file.
+func EnableChallengeJSON(on bool) {
+	challengeJSONOn.Store(on)
+	if on {
+		return
+	}
+	challengeJSONMu.Lock()
+	defer challengeJSONMu.Unlock()
+	if challengeJSONFile != nil {
+		_ = challengeJSONFile.Close()
+		challengeJSONFile = nil
+	}
+	challengeJSONFail = false
+}
+
+// ChallengeJSONEnabled reports whether the sink is on (callers skip building
+// the object when it is off).
+func ChallengeJSONEnabled() bool { return challengeJSONOn.Load() }
+
+// SetChallengeJSONPathForTest points the sink at a test path (and resets it).
+func SetChallengeJSONPathForTest(path string) {
+	challengeJSONMu.Lock()
+	defer challengeJSONMu.Unlock()
+	if challengeJSONFile != nil {
+		_ = challengeJSONFile.Close()
+		challengeJSONFile = nil
+	}
+	challengeJSONPath, challengeJSONFail = path, false
+}
+
+// ChallengeJSON appends one JSON object (no trailing newline) when the sink is
+// on and has a path. It opens the file lazily; a failed open is not retried
+// until the sink is switched off and on (or the path reset), so a bad path
+// costs one attempt, not one per solve.
+func ChallengeJSON(obj []byte) {
+	if !challengeJSONOn.Load() || len(obj) == 0 {
+		return
+	}
+	challengeJSONMu.Lock()
+	defer challengeJSONMu.Unlock()
+	if challengeJSONFile == nil {
+		if challengeJSONPath == "" || challengeJSONFail {
+			return
+		}
+		f, err := os.OpenFile(challengeJSONPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+		if err != nil {
+			challengeJSONFail = true
+			Logf("[logging] challenges JSON log open failed: %s: %v", challengeJSONPath, err)
+			return
+		}
+		challengeJSONFile = f
+	}
+	buf := make([]byte, 0, len(obj)+1)
+	buf = append(append(buf, obj...), '\n')
+	_, _ = challengeJSONFile.Write(buf)
+}

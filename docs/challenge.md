@@ -872,6 +872,16 @@ tells.
 
 - `cfm.challenges.log`: the solve, reject, confirm, trap, `res_orphan` and
   `would_target` lines.
+- `cfm.challenges.json.log` (since 2026-12-09, `CHALLENGE_JSON_LOG`, default
+  on): the four verify outcomes (`result=solved` / `v2_reject` /
+  `v2_confirm` and `verify_reject`) as JSON Lines, one object each, built
+  from the same text line (`challengeLineJSON`), so a key absent there is
+  absent here. Typed: `event`, `ts` (RFC 3339), `sig` an object, `tells` /
+  `src` lists, `would_ask` / `hs_add_by` / `would_ask_weak` lists, `hs` /
+  `ms` / `solve_ms` / `diff` / `asn` / `hs_add` / `v2_confirm_ms` /
+  `re_solve*` numbers; every other value a string (`-` kept as written).
+  About 30 % larger than the text line. Node-local: never exported. Read it
+  with `jq` or `json.loads` instead of a regex.
 - `cfm.abuse_shadow.log`: the `signal=` lines.
 - `detection_history`: durable, fleet-pullable with `node="all"`.
 

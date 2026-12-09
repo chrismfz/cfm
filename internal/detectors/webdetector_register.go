@@ -1065,6 +1065,9 @@ func init() {
 		// A one-pointermove, no-movement solve (would_ask_in=ptr1) asked too:
 		// shadow by default (2026-12-08), the line is written either way.
 		webdet.ConfigureChallengeV2AskPtr1(kvBool(kv, "CHALLENGE_V2_ASK_PTR1", false))
+		// The verify outcomes as JSON Lines next to the challenges log
+		// (cfm.challenges.json.log; default on, 0 = text only).
+		webdet.ConfigureChallengeJSONLog(kvBool(kv, "CHALLENGE_JSON_LOG", true))
 		// Two would_ask members from the readings re-read on 2026-12-04
 		// (default on, each its own kill switch): tz_off, dev_nets_desk.
 		webdet.ConfigureChallengeV2AskMembers(

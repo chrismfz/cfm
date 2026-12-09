@@ -1,0 +1,117 @@
+package webdetector
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"cfm/internal/logging"
+)
+
+// Every key=value on a verify outcome line reaches the JSON object, typed as
+// documented (challenge_jsonl.go), for each of the four line builders.
+func TestChallengeLineJSON_RoundTrip(t *testing.T) {
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	s := ChallengeSolve{
+		IP: "198.51.100.7", Host: "shop.gr", URI: "/p?q=1", VerifyMS: 42, Diff: 18,
+		TLSFP: "95070673", UA: `Mozilla/5.0 (X11; Linux "x86_64")`,
+		HumanityScored: true, HumanityScore: 80, HumanityTells: "sw_renderer,linux_sw",
+		V2Grain: v2GrainVhost, V2Via: "auto:suspicious_vhost", CountryISO: "US", ASN: 22773, ASNName: "Cox Communications",
+		WouldAsk: "hs_add+hs_mid", AskCtx: "auto", WouldAskPtr1: true, Scope: "web",
+	}
+	s.sig = (&humanitySignals{PTR: iptr(1), TCH: iptr(0), KEY: iptr(0), MV: fptr(0), DPR: fptr(1.5)}).sigFields()
+
+	cases := map[string]string{
+		"solved":        s.SolvedLine(),
+		"v2_reject":     s.RejectLine(),
+		"v2_confirm":    s.ConfirmLine(),
+		"verify_reject": verifyRejectLine("198.51.100.7", "shop.gr", "bad_token", "/next path", "curl/8", ""),
+	}
+	for ev, line := range cases {
+		b, ok := challengeLineJSON(line, now)
+		if !ok {
+			t.Fatalf("%s: not converted: %q", ev, line)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(b, &m); err != nil {
+			t.Fatalf("%s: bad JSON %s: %v", ev, b, err)
+		}
+		if m["event"] != ev || m["ts"] != "2026-12-09T10:00:00Z" {
+			t.Fatalf("%s: event/ts: %v %v", ev, m["event"], m["ts"])
+		}
+		// Every key on the text line is in the object.
+		for _, tok := range strings.Fields(strings.TrimPrefix(line, "[challenge] ")) {
+			k, _, found := strings.Cut(tok, "=")
+			if !found || strings.ContainsAny(k, `"()`) {
+				continue // a bare word, or a piece of a quoted value
+			}
+			if _, ok := m[k]; !ok {
+				t.Errorf("%s: key %q on the text line is missing from the JSON", ev, k)
+			}
+		}
+		if ev == "verify_reject" {
+			if m["reason"] != "bad_token" || m["next"] != "/next path" || m["ua"] != "curl/8" {
+				t.Errorf("verify_reject fields: %v", m)
+			}
+			continue
+		}
+		if m["ip"] != "198.51.100.7" || m["ua"] != `Mozilla/5.0 (X11; Linux "x86_64")` || m["tls_fp"] != "95070673" {
+			t.Errorf("%s: strings: ip=%v ua=%v tls_fp=%v (a digit-only fingerprint stays a string)", ev, m["ip"], m["ua"], m["tls_fp"])
+		}
+		if m["asn"] != float64(22773) || m["asn_name"] != "Cox Communications" {
+			t.Errorf("%s: asn: %v %v", ev, m["asn"], m["asn_name"])
+		}
+		if ev != "solved" {
+			if m["hs"] != float64(80) {
+				t.Errorf("%s: hs: %#v", ev, m["hs"])
+			}
+			tells, _ := m["tells"].([]any)
+			if len(tells) != 2 || tells[0] != "sw_renderer" {
+				t.Errorf("%s: tells: %#v", ev, m["tells"])
+			}
+			sig, _ := m["sig"].(map[string]any)
+			if sig["ptr"] != float64(1) || sig["mv"] != float64(0) || sig["dpr"] != 1.5 {
+				t.Errorf("%s: sig: %#v", ev, m["sig"])
+			}
+		}
+	}
+	if _, ok := challengeLineJSON("[challenge] tls_fp=abc first_seen grease=true", now); ok {
+		t.Fatal("a non-outcome line was converted")
+	}
+	if _, ok := challengeLineJSON("[challenge] ip=1 result=solved ua=\"unterminated", now); ok {
+		t.Fatal("an unterminated quote was converted")
+	}
+}
+
+// The sink writes nothing when off, one object per line when on, and never
+// touches a live path in tests.
+func TestChallengeJSONSink(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "cfm.challenges.json.log")
+	logging.SetChallengeJSONPathForTest(p)
+	t.Cleanup(func() { logging.EnableChallengeJSON(false); logging.SetChallengeJSONPathForTest("") })
+	line := verifyRejectLine("198.51.100.8", "shop.gr", "missing_cookie", "/", "ua", "")
+
+	logging.EnableChallengeJSON(false)
+	logChallengeOutcome(line)
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Fatalf("sink off: file created (%v)", err)
+	}
+	logging.EnableChallengeJSON(true)
+	logChallengeOutcome(line)
+	logChallengeOutcome(line)
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if len(rows) != 2 {
+		t.Fatalf("want 2 rows, got %d: %q", len(rows), b)
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(rows[0]), &m); err != nil || m["event"] != "verify_reject" || m["reason"] != "missing_cookie" {
+		t.Fatalf("row: %v %v", m, err)
+	}
+}
