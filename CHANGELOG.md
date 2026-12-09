@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.09
+
 ### Added
 - **Challenge reject groups (G0.1, display only).** The daemon now files
   every ChallengeV2 reject under a group key (`tls_fp`, the tells without
