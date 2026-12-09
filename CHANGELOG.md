@@ -20,10 +20,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-### Added
-- cfm-admin Traffic rules → Recipes: **"Form abuse challenge"** (`form_abuse_challenge`). One recipe challenges (v2 by default) the forms bots abuse to make a site send mail, on WordPress, WooCommerce, Drupal, Joomla, OpenCart, PrestaShop, CS-Cart, Magento, WHMCS, phpBB, Moodle and the common `/register` · `/signup` · `/create-account` · `/contact` · `/epikoinonia` slugs: signup and password-reset forms by default; contact form pages, the contact forms' submit endpoints (Contact Form 7's REST route, OpenCart) and WooCommerce's `/my-account/` page as opt-ins; room for translated slugs. Stops signup bots that make a site mail "your account has been created" to strangers (on 2026-12-09 a datacenter farm created 53 accounts on one shop in a day) and contact spammers that load the page and post (the same day, 586 submissions to one contact page in 3 hours). Created disabled, for a simulator run first. The page's matcher and the daemon's are tested against the same URL list.
+_Nothing yet._
 
 ## 2026.12.09
+
+### Added
+- cfm-admin Traffic rules → Recipes: **"Form abuse challenge"** (`form_abuse_challenge`). One recipe challenges (v2 by default) the forms bots abuse to make a site send mail, on WordPress, WooCommerce, Drupal, Joomla, OpenCart, PrestaShop, CS-Cart, Magento, WHMCS, phpBB, Moodle and the common `/register` · `/signup` · `/create-account` · `/contact` · `/epikoinonia` slugs: signup and password-reset forms by default; contact form pages, the contact forms' submit endpoints (Contact Form 7's REST route, OpenCart) and WooCommerce's `/my-account/` page as opt-ins; room for translated slugs. Stops signup bots that make a site mail "your account has been created" to strangers (on 2026-12-09 a datacenter farm created 53 accounts on one shop in a day) and contact spammers that load the page and post (the same day, 586 submissions to one contact page in 3 hours). Created disabled, for a simulator run first. The page's matcher and the daemon's are tested against the same URL list.
 
 ### Added
 - **Shadow reading: would a reject group have caught this client (G1, log
