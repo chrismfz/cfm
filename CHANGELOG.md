@@ -30,7 +30,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   makes a fleet read a few lines of `jq` instead of a regex per field. It is
   about 30 % larger than the matching text lines, rotates with the other
   `/var/log/cfm/*.log` files, and never leaves the node.
-  `[webdetector] CHALLENGE_JSON_LOG = 0` turns it off.
+  `[webdetector] CHALLENGE_JSON_LOG = 0` turns it off. In the text log, a
+  `host=` that is not a plain hostname (and the solved line's `reason=`) is
+  now quoted like `ua=`, so a forged Host header can no longer add a field
+  to the line.
 - **Shadow reading for a farm that now fakes one pointer event.** A
   ChallengeV2 solve whose only input is a single pointer-move event with no
   actual movement (no touch, no key) is now marked `would_ask_in=ptr1` on

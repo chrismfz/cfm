@@ -1,6 +1,7 @@
 package webdetector
 
 import (
+	"bytes"
 	"encoding/json"
 	"strconv"
 	"strings"
@@ -20,9 +21,12 @@ import (
 //   - sig is an object of numbers (sig=ptr:12,tch:0,mv:843 → {"ptr":12,…});
 //   - tells is a list (split on ","), would_ask / hs_add_by / would_ask_weak
 //     on "+", src on ",";
-//   - the keys in challengeJSONNumeric are numbers when they parse as one;
+//   - the keys in challengeJSONNumeric are numbers when they parse as one
+//     (hs and solve_ms read "-" when there is none: that stays a string);
 //     every other value stays a string ("-" included: it means what it means
-//     on the text line, e.g. hs=- is "no payload", tells=- "none fired").
+//     on the text line, e.g. hs=- is "no payload"); a list's "-" (tells=-,
+//     none fired) is an empty list;
+//   - written without HTML escaping, so grep finds a & < > as it was sent.
 //
 // A key absent from the text line is absent here (report what was reported).
 // A bare word other than the event (none today) is kept under "words".
@@ -32,6 +36,7 @@ import (
 var challengeJSONNumeric = map[string]bool{
 	"hs": true, "ms": true, "solve_ms": true, "diff": true, "asn": true,
 	"hs_add": true, "v2_confirm_ms": true, "re_solve": true, "re_solve_same": true,
+	"waf_rule_id": true,
 }
 
 // challengeJSONLists maps a list-valued key to its separator.
@@ -48,7 +53,17 @@ func challengeLineJSON(line string, now time.Time) ([]byte, bool) {
 		return nil, false
 	}
 	obj := map[string]any{"ts": now.Format(time.RFC3339)}
-	var words []string
+	var words, dups []string
+	// set keeps the FIRST value of a key: the builders write each key once,
+	// and a client-controlled value is Go-quoted when it is not a plain token
+	// (logToken), so a repeat can only be a forgery; it is listed in "dup".
+	set := func(k string, v any) {
+		if _, seen := obj[k]; seen {
+			dups = append(dups, k)
+			return
+		}
+		obj[k] = v
+	}
 	for rest != "" {
 		rest = strings.TrimLeft(rest, " ")
 		if rest == "" {
@@ -92,7 +107,7 @@ func challengeLineJSON(line string, now time.Time) ([]byte, bool) {
 			if err != nil {
 				return nil, false
 			}
-			obj[key] = u
+			set(key, u)
 			continue
 		}
 		if sp2 := strings.IndexByte(rest, ' '); sp2 >= 0 {
@@ -100,7 +115,7 @@ func challengeLineJSON(line string, now time.Time) ([]byte, bool) {
 		} else {
 			val, rest = rest, ""
 		}
-		obj[key] = challengeJSONValue(key, val)
+		set(key, challengeJSONValue(key, val))
 	}
 	ev := ""
 	switch r, _ := obj["result"].(string); r {
@@ -122,11 +137,16 @@ func challengeLineJSON(line string, now time.Time) ([]byte, bool) {
 	if len(rem) > 0 {
 		obj["words"] = rem
 	}
-	b, err := json.Marshal(obj)
-	if err != nil {
+	if len(dups) > 0 {
+		obj["dup"] = dups
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(obj); err != nil {
 		return nil, false
 	}
-	return b, true
+	return bytes.TrimRight(buf.Bytes(), "\n"), true
 }
 
 func challengeJSONValue(key, val string) any {
@@ -159,16 +179,23 @@ func challengeJSONValue(key, val string) any {
 	return val
 }
 
-// logChallengeOutcome writes a verify outcome line to the challenges log and,
-// when CHALLENGE_JSON_LOG is on, its JSON twin.
-func logChallengeOutcome(line string) {
-	logging.LogfCHALLENGES("%s", line)
+// LogChallengeOutcomeJSON writes only the JSON twin of a verify outcome line
+// (the detectors layer's solved hook writes its own text line, with a
+// free-text geo tail the JSON leaves out).
+func LogChallengeOutcomeJSON(line string) {
 	if !logging.ChallengeJSONEnabled() {
 		return
 	}
 	if b, ok := challengeLineJSON(line, time.Now()); ok {
 		logging.ChallengeJSON(b)
 	}
+}
+
+// logChallengeOutcome writes a verify outcome line to the challenges log and,
+// when CHALLENGE_JSON_LOG is on, its JSON twin.
+func logChallengeOutcome(line string) {
+	logging.LogfCHALLENGES("%s", line)
+	LogChallengeOutcomeJSON(line)
 }
 
 // ConfigureChallengeJSONLog applies CHALLENGE_JSON_LOG (every reload).

@@ -307,7 +307,10 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 					reason = b.GetReason(s.IP)
 					wafRuleID = b.GetWAFRuleID(s.IP)
 				}
-				logging.LogfCHALLENGES("%s", challengeSolvedLine(s, reason, wafRuleID))
+				line := challengeSolvedLine(s, reason, wafRuleID)
+				logging.LogfCHALLENGES("%s", line+s.LegacyGeoTail())
+				// The JSON twin takes the line without the free-text tail.
+				webdet.LogChallengeOutcomeJSON(line)
 
 				// Record solve in challenge API store (best-effort)
 				w.eng.RecordChallengeSolved(s)
@@ -1393,7 +1396,7 @@ func challengeV2AutoVhostArmed(kv KV) []string {
 func challengeSolvedLine(s webdet.ChallengeSolve, reason string, wafRuleID int) string {
 	reasonPart := ""
 	if reason != "" {
-		reasonPart = " reason=" + reason
+		reasonPart = " reason=" + webdet.LogToken(reason)
 	}
 	ridPart := ""
 	if wafRuleID > 0 {
@@ -1410,9 +1413,10 @@ func challengeSolvedLine(s webdet.ChallengeSolve, reason string, wafRuleID int) 
 	}
 	// vh_anom= (the anomaly badge's reading, log only) goes before the
 	// legacy geo tail, which readers take positionally as the line's end.
-	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=solved ms=%d solve_ms=%s diff=%d tls_fp=%s ua_family=%s ua=%q%s%s%s%s%s%s%s%s%s%s%s",
-		s.IP, s.Host, webdet.LogURI(s.URI), s.VerifyMS, solveMS, s.Diff, s.TLSFingerprintOrDash(), s.UAFamilyOrDash(), s.UA,
-		s.HumanitySuffix(), uaBad, reasonPart, ridPart, s.GeoSuffix(), s.SrcSuffix(), s.ScopeSuffix(), s.RefSuffix(), s.JA4Suffix(), s.VhAnom, s.LegacyGeoTail())
+	// The caller appends s.LegacyGeoTail() to the text line only.
+	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=solved ms=%d solve_ms=%s diff=%d tls_fp=%s ua_family=%s ua=%q%s%s%s%s%s%s%s%s%s%s",
+		s.IP, webdet.LogToken(s.Host), webdet.LogURI(s.URI), s.VerifyMS, solveMS, s.Diff, s.TLSFingerprintOrDash(), s.UAFamilyOrDash(), s.UA,
+		s.HumanitySuffix(), uaBad, reasonPart, ridPart, s.GeoSuffix(), s.SrcSuffix(), s.ScopeSuffix(), s.RefSuffix(), s.JA4Suffix(), s.VhAnom)
 }
 
 // retiredChallengeTierKeys returns one log note per retired ChallengeV2 tier

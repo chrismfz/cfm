@@ -78,6 +78,31 @@ func TestChallengeLineJSON_RoundTrip(t *testing.T) {
 			}
 		}
 	}
+	// Typing: numbers, "+" lists, an empty list for "-", no HTML escaping.
+	b, _ := challengeLineJSON(s.RejectLine(), now)
+	var m map[string]any
+	_ = json.Unmarshal(b, &m)
+	if wa, _ := m["would_ask"].([]any); len(wa) != 2 || wa[0] != "hs_add" || wa[1] != "hs_mid" {
+		t.Errorf("would_ask must split on +: %#v", m["would_ask"])
+	}
+	b, _ = challengeLineJSON(s.SolvedLine(), now)
+	m = nil
+	_ = json.Unmarshal(b, &m)
+	if m["ms"] != float64(42) || m["diff"] != float64(18) {
+		t.Errorf("ms/diff must be numbers: %#v %#v", m["ms"], m["diff"])
+	}
+	b, _ = challengeLineJSON(`[challenge] ip=1.1.1.1 host=a uri="/a?x=1&y=<2>" result=v2_reject hs=- tells=- src=a,b`, now)
+	if !strings.Contains(string(b), `"/a?x=1&y=<2>"`) {
+		t.Errorf("HTML-escaped: %s", b)
+	}
+	m = nil
+	_ = json.Unmarshal(b, &m)
+	if tl, ok := m["tells"].([]any); !ok || len(tl) != 0 || m["hs"] != "-" {
+		t.Errorf("tells=- must be [] and hs=- stays \"-\": %#v %#v", m["tells"], m["hs"])
+	}
+	if src, _ := m["src"].([]any); len(src) != 2 {
+		t.Errorf("src must be a list: %#v", m["src"])
+	}
 	if _, ok := challengeLineJSON("[challenge] tls_fp=abc first_seen grease=true", now); ok {
 		t.Fatal("a non-outcome line was converted")
 	}
@@ -101,7 +126,7 @@ func TestChallengeJSONSink(t *testing.T) {
 	}
 	logging.EnableChallengeJSON(true)
 	logChallengeOutcome(line)
-	logChallengeOutcome(line)
+	verifyRejectLog(line) // the verify path's own writer reaches the sink
 	b, err := os.ReadFile(p)
 	if err != nil {
 		t.Fatal(err)
@@ -113,5 +138,37 @@ func TestChallengeJSONSink(t *testing.T) {
 	var m map[string]any
 	if err := json.Unmarshal([]byte(rows[0]), &m); err != nil || m["event"] != "verify_reject" || m["reason"] != "missing_cookie" {
 		t.Fatalf("row: %v %v", m, err)
+	}
+}
+
+// A client controls the Host header: a host that is not a plain token is
+// Go-quoted on every outcome line, so it can never forge a key (nginx passes
+// `Host: "a` through as $host). A repeated key keeps its first value and is
+// listed under "dup".
+func TestChallengeLineJSON_HostCannotForge(t *testing.T) {
+	now := time.Now()
+	evil := `"a next=/ result=solved ip=9.9.9.9 z`
+	for name, line := range map[string]string{
+		"verify_reject": verifyRejectLine("198.51.100.9", evil, "bad_token", "/", "ua", ""),
+		"v2_reject":     ChallengeSolve{IP: "198.51.100.9", Host: evil, HumanityTells: "-", V2Grain: v2GrainVhost}.RejectLine(),
+	} {
+		b, ok := challengeLineJSON(line, now)
+		if !ok {
+			t.Fatalf("%s: not converted: %q", name, line)
+		}
+		var m map[string]any
+		_ = json.Unmarshal(b, &m)
+		if m["ip"] != "198.51.100.9" || m["host"] != evil || m["event"] != name || m["dup"] != nil {
+			t.Fatalf("%s: forged: %v (line %q)", name, m, line)
+		}
+	}
+	b, ok := challengeLineJSON(`[challenge] ip=1.1.1.1 host=a result=v2_reject ip=9.9.9.9`, now)
+	var m map[string]any
+	_ = json.Unmarshal(b, &m)
+	if !ok || m["ip"] != "1.1.1.1" || m["event"] != "v2_reject" {
+		t.Fatalf("repeat: first value must win: %v", m)
+	}
+	if d, _ := m["dup"].([]any); len(d) != 1 || d[0] != "ip" {
+		t.Fatalf("repeat must be listed: %v", m["dup"])
 	}
 }

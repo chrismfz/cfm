@@ -230,7 +230,7 @@ var verifyRejectLog = func(line string) { logChallengeOutcome(line) }
 // verifyRejectLine is the cfm.challenges.log line of an early verify 403.
 func verifyRejectLine(ip, host, reason, next, ua, ref string) string {
 	return fmt.Sprintf("[challenge] verify_reject ip=%s host=%s reason=%s next=%q ua=%q%s",
-		ip, truncateForLog(host, 120), reason, truncateForLog(next, 220), truncateForLog(ua, 200), refSuffix(ref))
+		ip, logToken(truncateForLog(host, 120)), reason, truncateForLog(next, 220), truncateForLog(ua, 200), refSuffix(ref))
 }
 
 // isSameOriginPath reports whether p (already starting with "/") stays on this
@@ -922,7 +922,7 @@ func (s ChallengeSolve) SolvedLine() string {
 		solveMS = strconv.FormatInt(ms, 10)
 	}
 	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=solved ms=%d solve_ms=%s diff=%d tls_fp=%s ua_family=%s ua=%q%s%s%s%s%s%s%s",
-		s.IP, s.Host, LogURI(s.URI), s.VerifyMS, solveMS, s.Diff, s.TLSFingerprintOrDash(), s.UAFamilyOrDash(), s.UA,
+		s.IP, logToken(s.Host), LogURI(s.URI), s.VerifyMS, solveMS, s.Diff, s.TLSFingerprintOrDash(), s.UAFamilyOrDash(), s.UA,
 		s.HumanitySuffix(), s.GeoSuffix(), s.SrcSuffix(), s.ScopeSuffix(), s.RefSuffix(), s.JA4Suffix(), s.VhAnom)
 }
 

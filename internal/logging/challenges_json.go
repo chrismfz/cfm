@@ -13,7 +13,7 @@ import (
 // block of configs/logrotate-cfm). One object per solved / v2_reject /
 // v2_confirm / verify_reject line, built from that same text line
 // (webdetector.challengeLineJSON), so the two never drift. Node-local only:
-// never exported, never shown to scoped callers. [webdetector]
+// no API or agent sync reads it. [webdetector]
 // CHALLENGE_JSON_LOG (default 1) switches it; off, nothing is opened.
 var (
 	challengeJSONOn   atomic.Bool
@@ -34,12 +34,13 @@ func challengeJSONPathFor(challengesPath string) string {
 // EnableChallengeJSON turns the JSON Lines sink on or off (every reload).
 // Turning it off closes the file.
 func EnableChallengeJSON(on bool) {
-	challengeJSONOn.Store(on)
-	if on {
-		return
-	}
 	challengeJSONMu.Lock()
 	defer challengeJSONMu.Unlock()
+	challengeJSONOn.Store(on)
+	if on {
+		challengeJSONFail = false // a reload retries a failed open
+		return
+	}
 	if challengeJSONFile != nil {
 		_ = challengeJSONFile.Close()
 		challengeJSONFile = nil
@@ -63,15 +64,18 @@ func SetChallengeJSONPathForTest(path string) {
 }
 
 // ChallengeJSON appends one JSON object (no trailing newline) when the sink is
-// on and has a path. It opens the file lazily; a failed open is not retried
-// until the sink is switched off and on (or the path reset), so a bad path
-// costs one attempt, not one per solve.
+// on and has a path. It opens the file lazily; a failed open is retried only
+// on the next EnableChallengeJSON(true) (every config reload) or a path
+// reset, so a bad path costs one attempt per reload, not one per solve.
 func ChallengeJSON(obj []byte) {
 	if !challengeJSONOn.Load() || len(obj) == 0 {
 		return
 	}
 	challengeJSONMu.Lock()
 	defer challengeJSONMu.Unlock()
+	if !challengeJSONOn.Load() {
+		return // switched off while this write waited for the lock
+	}
 	if challengeJSONFile == nil {
 		if challengeJSONPath == "" || challengeJSONFail {
 			return

@@ -180,6 +180,11 @@ func LogURI(u string) string {
 
 // logToken returns s bare when it is a plain token, quoted otherwise, so a
 // value on a key=value line can never smuggle in a space, a quote or a newline.
+// LogToken is logToken for the detectors layer's solved line: a value a
+// client controls (the Host header) is written bare only when it is a plain
+// token, else Go-quoted, so no reader can be fed a forged key=value.
+func LogToken(s string) string { return logToken(s) }
+
 func logToken(s string) string {
 	for _, c := range s {
 		switch {

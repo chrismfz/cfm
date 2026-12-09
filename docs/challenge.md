@@ -879,9 +879,16 @@ tells.
   absent here. Typed: `event`, `ts` (RFC 3339), `sig` an object, `tells` /
   `src` lists, `would_ask` / `hs_add_by` / `would_ask_weak` lists, `hs` /
   `ms` / `solve_ms` / `diff` / `asn` / `hs_add` / `v2_confirm_ms` /
-  `re_solve*` numbers; every other value a string (`-` kept as written).
-  About 30 % larger than the text line. Node-local: never exported. Read it
-  with `jq` or `json.loads` instead of a regex.
+  `re_solve*` / `waf_rule_id` numbers when they parse as one (`hs` and
+  `solve_ms` can be the string `"-"`: none reported); a list's `-` is `[]`;
+  every other value a string (`-` kept as written). The solved hook's
+  free-text geo tail is left out (`cc`/`asn`/`asn_name` carry it). A key
+  repeated on the line keeps its first value and is named in `dup`; since
+  the same change `host=` (and the hook's `reason=`) is Go-quoted on the
+  text line too whenever it is not a plain token, so a client's Host header
+  cannot write a key. Not HTML-escaped. About 30 % larger than the text
+  line. Node-local: no API or agent sync reads it. Read it with `jq` or
+  `json.loads` instead of a regex.
 - `cfm.abuse_shadow.log`: the `signal=` lines.
 - `detection_history`: durable, fleet-pullable with `node="all"`.
 
