@@ -71,6 +71,12 @@ type LogRec struct {
 	// every other line, and on any line from an older module or a file
 	// tailer. Read with parseAuthField.
 	Auth string
+	// Form is the edge's form-facts field (log-cfm.lua column 15, the 16th
+	// field, sent on a POST its form gate takes only): "b=<0|1>;ac=<0|1>;
+	// aj=<0|1>;j=<0|1>;f=<field names>" (docs/form-abuse.md §4). Empty on every other line,
+	// and on any line from an older module or a file tailer. Read with
+	// parseFormField.
+	Form string
 	// Pixel is true on the daemon's own answer to the challenge page's pixel
 	// (isPixelLine), to one of its other sub-resources (isResourceLine,
 	// challenge_v2_resources.go) or to one of its traps (isTrapLine,
@@ -89,16 +95,17 @@ func parseTSV(line string) (LogRec, bool) { return parseTSVCols(line, false) }
 
 // parseSocketTSV reads a line of the edge's ingest socket (log-cfm.lua), which
 // strips TABs from every field and may add a 13th column, the upstream name,
-// taken as written, a 14th, the bypass flag, and on a login POST only a 15th,
-// the login outcome (LogRec.Auth); an edge still on an older module sends 12
-// or 13. The socket hands over newline-terminated records only
+// taken as written, a 14th, the bypass flag, on a login POST a 15th, the
+// login outcome (LogRec.Auth), and on a POST the edge's form gate takes a
+// 16th, the form facts (LogRec.Form; the 15th is then "-" when the POST is
+// not a login); an edge still on an older module sends 12, 13 or 15. The socket hands over newline-terminated records only
 // (serveConn), so a record cut off mid-send never reads as a shorter one.
 func parseSocketTSV(line string) (LogRec, bool) { return parseTSVCols(line, true) }
 
 func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 	n := 12
 	if upstreamCol {
-		n = 15
+		n = 16
 	}
 	f := strings.SplitN(line, "\t", n)
 	if len(f) < 12 {
@@ -110,10 +117,17 @@ func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 	}
 	bypass := len(f) >= 14 && (f[13] == "1" || f[13] == "2")
 	auth := ""
-	if len(f) == 15 {
+	if len(f) >= 15 && f[14] != "-" {
 		auth = f[14]
 		if len(auth) > maxAuthField {
 			auth = auth[:maxAuthField]
+		}
+	}
+	form := ""
+	if len(f) == 16 {
+		form = f[15]
+		if len(form) > maxFormField {
+			form = form[:maxFormField]
 		}
 	}
 	ts, _ := strconv.ParseFloat(f[0], 64)
@@ -145,6 +159,7 @@ func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 		UpstreamName: upName,
 		Bypass:       bypass,
 		Auth:         auth,
+		Form:         form,
 		Pixel:        upstreamCol && isVerifyBeaconLine(f[3], f[4], st, by),
 	}, true
 }

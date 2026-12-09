@@ -31,9 +31,9 @@ func TestParseSocketTSVAuthColumn(t *testing.T) {
 	if rec, _ = parseTSV(authBase + "\t0\tWP_LOGIN;li=1;l=;c="); rec.Auth != "" {
 		t.Fatalf("file TSV read an auth column: %+v", rec)
 	}
-	// A 16th TAB (cannot come from log-cfm, which cleans the field) stays inside Auth.
-	if rec, _ = parseSocketTSV(authBase + "\t0\tWP_LOGIN;li=0;l=;c=\textra"); rec.Auth != "WP_LOGIN;li=0;l=;c=\textra" {
-		t.Fatalf("16th column: %q", rec.Auth)
+	// A 16th column is the form facts (form_facts.go), never part of Auth.
+	if rec, _ = parseSocketTSV(authBase + "\t0\tWP_LOGIN;li=0;l=;c=\textra"); rec.Auth != "WP_LOGIN;li=0;l=;c=" || rec.Form != "extra" {
+		t.Fatalf("16th column: auth %q form %q", rec.Auth, rec.Form)
 	}
 	// A field past maxAuthField is cut to it.
 	if rec, _ = parseSocketTSV(authBase + "\t0\t" + strings.Repeat("x", 800)); len(rec.Auth) != maxAuthField {

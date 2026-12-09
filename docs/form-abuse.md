@@ -214,6 +214,20 @@ column) did. An older daemon folds extra columns into the bypass flag
   `X-Requested-With`. It decides a POST arm against a page arm, and keeps
   a mobile app's JSON endpoint (which cannot solve a challenge) unarmed.
 
+As built (2026-12-09): column 15 of the ingest line,
+`b=<0|1>;ac=<0|1>;aj=<0|1>;j=<0|1>;f=<names>` (log-cfm.lua `form_field`,
+parsed by `parseFormField`). `b=0` means the body was not there to read
+(spooled, a streaming location, over 64 KB, or a truncated header read): the fields are unknown, never "none". The
+edge sends it for a POST its gate takes (`form_gate`: path and query words, a
+superset of the endpoint table, pinned by `cfm_log_form_test.lua` against the
+recipe's fixture); the daemon decides the endpoint and its kind. On such a
+line that is not a login POST, column 14 is `-`.
+Learned endpoints (§3) and a form whose action rides in the body of
+`admin-ajax.php` (jannis.gr, §1) carry no form facts: the gate does not take
+them. Every bit is the client's to set (`j`, `aj` included): a reading, never
+alone a guard, so "never arm a path that saw a JSON POST" needs a share, not
+one POST.
+
 ### What the daemon keeps per (vhost, endpoint)
 
 - **POSTs and successes** (302 to the account page, `logged_in`, 200 with

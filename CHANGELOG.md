@@ -20,6 +20,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **The edge reports form facts for the form-abuse signal (P9 F0, shadow; `docs/form-abuse.md` §4).** On a POST to a registration, password-reset, contact or newsletter endpoint (a cheap path/query gate, wider than the recipe's endpoint table), the edge's log line to the daemon carries one more column: which form fields the body carried (names only, never a value: `register` / `email` against `login` / `password`), whether the answer set a WordPress logged-in cookie (on a WooCommerce registration, an account was created), and whether a page's script or an app sent it (AJAX / JSON). Every other line is unchanged. Nothing reads it yet: the daemon's shadow signal follows. Ship the edge Lua and the daemon together: an older daemon ignores the column on a form-only POST, and on a `wp-login.php` form POST (register, lost password) it reads the login facts with the form facts folded into its cookie names.
+
 ### Fixed
 - **A challenged POST the edge stores for replay no longer logs as if it reached the site.** When a challenge (a traffic rule, a vhost or IP challenge, a WAF challenge) meets a form POST, the edge keeps the POST and answers a 303 to the challenge; the POST is replayed after the solve. That 303 was logged `up=cfm_apache`, the site's origin, so in the access log a bot's blocked registration read as one the site answered (on 2026-12-09 a shop's "3 POSTs after the rule" were these). It is now `up=cfm_challenge_resume`: counted as a challenge in the traffic mix, booked to the vhost's open automatic arm as challenged, written to `access.cfm.log` with the other challenges, and read as a re-challenge by the post-solve signal. The label needs the new edge Lua and the traffic-mix count the new daemon; the `access.cfm.log` routing also needs the new confs (`cfm-edge.conf` / `openresty.conf` / `angie.conf`).
 
