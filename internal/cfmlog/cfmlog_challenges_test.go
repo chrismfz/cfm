@@ -25,6 +25,10 @@ func TestChallengesLogPath(t *testing.T) {
 	}
 	old := time.Now().Add(-2 * time.Hour)
 	_ = os.Chtimes(js, old, old)
+	if got := ChallengesLogPath(text, js); got != js {
+		t.Fatalf("empty text log won: %q", got)
+	}
+	_ = os.WriteFile(text, []byte("x\n"), 0o600)
 	if got := ChallengesLogPath(text, js); got != text {
 		t.Fatalf("JSON left behind: %q", got)
 	}

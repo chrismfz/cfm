@@ -88,12 +88,12 @@ var fileCandidates = map[string][]string{
 
 // ChallengesLogPath picks the challenges log being written: the JSON Lines
 // file or the text one (CHALLENGE_TEXT_LOG / CHALLENGE_JSON_LOG). Only one
-// exists: that one. Both: the JSON log, unless the text log was modified
-// over a minute after it (a node back on CHALLENGE_JSON_LOG = 0, its JSON
-// file left behind). An empty file is not skipped: logrotate's copytruncate
-// empties the live file and refreshes its mtime, so after a rotation the
-// written log stays the newer one. Neither: "". cfm status counts from the
-// same choice.
+// exists: that one. Both: the JSON log, unless the text log holds lines
+// and was modified over a minute after it (a node back on
+// CHALLENGE_JSON_LOG = 0, its JSON file left behind). An empty text log
+// never wins: copytruncate refreshes its mtime at every rotation (on a
+// JSON = 0 node the left JSON file is read until the text log's first line
+// after a rotation). Neither: "". cfm status counts from the same choice.
 func ChallengesLogPath(text, jsonPath string) string {
 	jst, jerr := os.Stat(jsonPath)
 	tst, terr := os.Stat(text)
@@ -102,7 +102,9 @@ func ChallengesLogPath(text, jsonPath string) string {
 		return ""
 	case jerr != nil:
 		return text
-	case terr != nil:
+	case terr != nil, tst.Size() == 0:
+		// no text log, or an empty one (created at start, or emptied by a
+		// rotation that left a quiet JSON log's mtime behind)
 		return jsonPath
 	case tst.ModTime().After(jst.ModTime().Add(time.Minute)):
 		return text

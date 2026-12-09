@@ -93,6 +93,9 @@ func TestClassifyChallengeJSON_Parity(t *testing.T) {
 		// a Host header nginx accepts cannot forge a solve or a challenge
 		`[challenge] trap=comment bound=0 ip=198.51.100.1 host="a"result=solved tls_fp=- ua="x"`,
 		`[challenge] trap=comment bound=0 ip=198.51.100.1 host="a"enforced=challenge tls_fp=- ua="x"`,
+		// keyword-keyed rows never count, whatever they carry
+		`[challenge] trap=x ip=1.1.1.1 result=solved`,
+		`[challenge] res_orphan=x ip=1.1.1.1 enforced=challenge`,
 	} {
 		tip, tenf, tsol, tok := classifyChallengeLine(c)
 		jip, jenf, jsol, jok := classifyChallengeJSON(string(logging.ChallengeLineJSON(c, time.Now())))
@@ -137,10 +140,17 @@ func TestChallengesLogPath(t *testing.T) {
 	if got := challengesLogPath(text, js); got != js {
 		t.Fatalf("both rotated: %s", got)
 	}
-	// a node back on CHALLENGE_JSON_LOG = 0: its text log (even just
-	// rotated, empty) is newer than the JSON file left behind
-	at(js, 48*time.Hour, "{}\n")
+	// the first rotation empties the text history while the JSON log was
+	// quiet: an empty text log never wins
+	at(js, time.Hour, "{}\n")
 	at(text, 0, "")
+	if got := challengesLogPath(text, js); got != js {
+		t.Fatalf("empty text after a rotation: %s", got)
+	}
+	// a node back on CHALLENGE_JSON_LOG = 0: its written text log is newer
+	// than the JSON file left behind
+	at(js, 48*time.Hour, "{}\n")
+	at(text, 0, "x\n")
 	if got := challengesLogPath(text, js); got != text {
 		t.Fatalf("JSON left behind: %s", got)
 	}

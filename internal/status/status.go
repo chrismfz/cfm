@@ -2158,11 +2158,15 @@ func classifyChallengeJSON(ln string) (ip string, enforced, solved, ok bool) {
 		Result   string   `json:"result"`
 		Enforced string   `json:"enforced"`
 		Words    []string `json:"words"`
+		// keyword-keyed lines that carry an ip but are never a solve or a
+		// challenge (the text rule wants ip= first; a row has no order)
+		Trap      json.RawMessage `json:"trap"`
+		ResOrphan json.RawMessage `json:"res_orphan"`
 	}
 	if json.Unmarshal([]byte(ln), &row) != nil || row.Tag != "challenge" || row.Sub != "" || row.IP == "" {
 		return "", false, false, false
 	}
-	if (row.Event != "" && row.Event != row.Result) || len(row.Words) > 0 {
+	if (row.Event != "" && row.Event != row.Result) || len(row.Words) > 0 || row.Trap != nil || row.ResOrphan != nil {
 		return "", false, false, false
 	}
 	if m := reChalIP.FindStringSubmatch("ip=" + row.IP); len(m) < 2 || m[1] != row.IP {

@@ -870,8 +870,9 @@ tells.
 
 **Logs and rows.**
 
-- `cfm.challenges.log`: the solve, reject, confirm, trap, `res_orphan` and
-  `would_target` lines.
+- the challenges log: the solve, reject, confirm, trap, `res_orphan` and
+  `would_target` lines, in `cfm.challenges.json.log` since 2026-12-09 (below;
+  `cfm.challenges.log` before, or where `CHALLENGE_TEXT_LOG = 1`).
 - `cfm.challenges.json.log` (since 2026-12-09, `CHALLENGE_JSON_LOG`, default
   on): the challenges log as JSON Lines, one object per line; the ONLY
   challenges log by default (`CHALLENGE_TEXT_LOG = 0`, as `cfm.waf.log`),
