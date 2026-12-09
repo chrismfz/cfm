@@ -157,34 +157,40 @@ type preLogLimiter struct {
 var preLog = &preLogLimiter{last: map[string]time.Time{}}
 
 // fresh returns the ids this client has not appeared under within
-// groupPreLogEvery and records them.
+// groupPreLogEvery; nothing is recorded (record does, once the line is
+// written, so a line the budget refused never silences its client).
 func (l *preLogLimiter) fresh(client string, ids []string, now time.Time) []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var out []string
 	for _, id := range ids {
-		k := client + "|" + id
-		if t, ok := l.last[k]; ok && now.Sub(t) < groupPreLogEvery {
+		if t, ok := l.last[client+"|"+id]; ok && now.Sub(t) < groupPreLogEvery {
 			continue
 		}
-		l.record(k, now)
 		out = append(out, id)
 	}
 	return out
 }
 
-func (l *preLogLimiter) record(k string, now time.Time) {
-	if len(l.last) >= groupPreLogMax {
-		for c, t := range l.last { // drop the expired; if none, start over
+// record marks the ids written for this client. A full map drops the
+// expired; when that frees under a tenth it starts over, so a sustained
+// churn never pays a whole-map sweep per line.
+func (l *preLogLimiter) record(client string, ids []string, now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.last)+len(ids) > groupPreLogMax {
+		for c, t := range l.last {
 			if now.Sub(t) >= groupPreLogEvery {
 				delete(l.last, c)
 			}
 		}
-		if len(l.last) >= groupPreLogMax {
+		if len(l.last)+len(ids) > groupPreLogMax*9/10 {
 			l.last = map[string]time.Time{}
 		}
 	}
-	l.last[k] = now
+	for _, id := range ids {
+		l.last[client+"|"+id] = now
+	}
 }
 
 // preLogLine is the shadow line (a var so tests read it).
@@ -229,12 +235,14 @@ func noteGroupPreMatch(ip, host, uri, qs, ua, fpRaw string, now time.Time) {
 	// each group at most once per client per groupPreLogEvery (the groups
 	// not yet logged, joined by "+"), at most groupPreLogPerMin lines a
 	// minute node-wide
-	if ids = preLog.fresh(ipkey.Client(ip), ids, now); len(ids) == 0 {
+	client := ipkey.Client(ip)
+	if ids = preLog.fresh(client, ids, now); len(ids) == 0 {
 		return
 	}
 	if !preLog.budget(now) {
 		return
 	}
+	preLog.record(client, ids, now)
 	preLogLine("[challenge] would_group_pre=" + strings.Join(ids, "+") + " ip=" + logToken(ip) + " host=" + logToken(host) +
 		" path=" + LogURI(fam) + " tls_fp=" + logToken(p.ID) + " dev=" + dev)
 }
@@ -247,8 +255,9 @@ func (l *preLogLimiter) budget(now time.Time) bool {
 	l.mu.Lock()
 	minute := now.Truncate(time.Minute)
 	var suppressed int
+	var overMinute time.Time
 	if !minute.Equal(l.minute) {
-		suppressed, l.suppressed = l.suppressed, 0
+		suppressed, l.suppressed, overMinute = l.suppressed, 0, l.minute
 		l.minute, l.spent = minute, 0
 	}
 	ok := l.spent < groupPreLogPerMin
@@ -259,7 +268,8 @@ func (l *preLogLimiter) budget(now time.Time) bool {
 	}
 	l.mu.Unlock()
 	if suppressed > 0 {
-		preLogLine("[challenge] would_group_pre_suppressed=" + strconv.Itoa(suppressed) + " per_min=" + strconv.Itoa(groupPreLogPerMin))
+		preLogLine("[challenge] would_group_pre_suppressed=" + strconv.Itoa(suppressed) + " per_min=" + strconv.Itoa(groupPreLogPerMin) +
+			" min=" + overMinute.UTC().Format(time.RFC3339)) // the minute it counts, not the line's
 	}
 	return ok
 }

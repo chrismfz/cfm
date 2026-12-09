@@ -225,8 +225,33 @@ func TestWouldGroupPre_Budget(t *testing.T) {
 	}
 	lines = nil
 	noteGroupPreMatch("10.200.0.1", "shop.example.gr", "/3338-zeno", "q=x", s.UA, shadowFPRaw, now.Add(time.Minute))
-	if len(lines) != 2 || !strings.Contains(lines[0], "would_group_pre_suppressed=5") {
+	if len(lines) != 2 || !strings.Contains(lines[0], "would_group_pre_suppressed=5") ||
+		!strings.Contains(lines[0], " min="+now.Format(time.RFC3339)) {
 		t.Fatalf("next minute: %q", lines)
+	}
+	// a client the budget refused was never written, so it is not silenced
+	lines = nil
+	last := groupPreLogPerMin + 4
+	noteGroupPreMatch(fmt.Sprintf("10.%d.%d.1", last/256, last%256), "shop.example.gr", "/3338-zeno", "q=x", s.UA, shadowFPRaw, now.Add(time.Minute))
+	if len(lines) != 1 {
+		t.Fatalf("a refused client stayed silent: %q", lines)
+	}
+}
+
+// A full limiter map that a sweep cannot thin starts over instead of
+// sweeping on every line.
+func TestPreLogLimiter_FullMapStartsOver(t *testing.T) {
+	l := &preLogLimiter{last: map[string]time.Time{}}
+	now := time.Now()
+	for i := 0; i < groupPreLogMax; i++ {
+		l.last[fmt.Sprintf("c%d|g", i)] = now
+	}
+	l.record("new", []string{"g"}, now)
+	if len(l.last) != 1 {
+		t.Fatalf("full live map not reset: %d entries", len(l.last))
+	}
+	if got := l.fresh("new", []string{"g", "h"}, now); len(got) != 1 || got[0] != "h" {
+		t.Fatalf("fresh after record: %v", got)
 	}
 }
 
