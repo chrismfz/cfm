@@ -465,3 +465,22 @@ func TestChallengeGroups_StoreBudget(t *testing.T) {
 		t.Fatalf("expired keys kept %d", st.kept)
 	}
 }
+
+// A group that rotates paths (more than groupPathsDiverse families): a
+// solver without input on a new path is undetermined, never people-like.
+func TestChallengeGroups_DiversePathsUndetermined(t *testing.T) {
+	st := newChallengeGroupStore()
+	now := time.Now().UTC()
+	for i := 0; i < 40; i++ {
+		s := farmSolve(fmt.Sprintf("198.51.%d.7", i), "America/Chicago")
+		s.URI = fmt.Sprintf("/slug-%d", i)
+		st.noteReject(groupObsOf(s, nil, now))
+	}
+	s := farmSolve("192.0.2.77", "America/Chicago")
+	s.URI = "/slug-new"
+	st.noteSolve(groupObsOf(s, nil, now))
+	g := st.List(now, 0)
+	if g[0].Undetermined.Clients != 1 || g[0].PeopleLike.Clients != 0 {
+		t.Fatalf("rotating paths: people %+v undetermined %+v", g[0].PeopleLike, g[0].Undetermined)
+	}
+}

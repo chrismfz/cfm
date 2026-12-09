@@ -74,7 +74,7 @@ import {
     const plus = g.solvers_capped ? "+" : "";
     const und = num((g.solvers_undetermined || {}).clients);
     const undNote = und > 0
-      ? h("span", { class: "muted gr-capped", title: "solvers the path cannot place (the group's path set is full, or no path)" }, "+" + fmtInt(und) + " ?")
+      ? h("span", { class: "muted gr-capped", title: "undetermined: no real input, and the path cannot place them (no path, a full path set, or a group that rotates paths)" }, "+" + fmtInt(und) + " ?")
       : null;
     if (farmStandsOut(g)) {
       const grains = refusingGrains(side).map((r) => r.v + " " + r.n).join(", ");
@@ -222,7 +222,7 @@ import {
         sideView("People-like solvers", g.solvers_people_like, "an estimate: real input, or a path none of the group's rejects used"),
         sideView("Farm through (estimate)", g.solvers_farm_through, "an estimate from client-reported readings: no real input, on one of the group's paths; a grain other than unsolicited is a refusal it got past", true),
         g.solvers_undetermined && g.solvers_undetermined.clients > 0
-          ? sideView("Undetermined", g.solvers_undetermined, "no real input and the path cannot place it (" + (g.path_set_capped ? "the group's path set is full" : "no path recorded") + ")")
+          ? sideView("Undetermined", g.solvers_undetermined, "no real input, and the path cannot place it (no path, a full path set" + (g.path_set_capped ? " — this group's is full" : "") + ", or a group that rotates paths)")
           : null),
       h("h3", {}, "Sets (top 5)"),
       setsView(g.sets),

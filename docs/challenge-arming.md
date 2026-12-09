@@ -614,15 +614,18 @@ was this challenged" with a name and a cost instead of a count.
   API): people-like = real input (the input rescue's bar, `ptr ≥ 5` and
   `mv ≥ 100`, or touch) or a path none of the group's rejects used; the farm
   that got through = no real input, on one of the group's paths;
-  undetermined = no real input and the path cannot place it (the group's
-  path set is full, `path_set_capped`; or no path). Each with grains,
+  undetermined = no real input and the path cannot place it (no path, the
+  group's path set full, `path_set_capped`, or a group with more than 16
+  path families: it rotates paths, so a new one says nothing). Each with grains,
   `v2_rescued` and countries. **The country is a column, never the split**
   (operator: no GR criterion).
 - **Counts are floors past the caps:** `clients` is the kept members
   (`clients_capped`), `nets` stops at 500 (`nets_capped`), the solver parts
   likewise (`solvers_capped`). A candidate keeps at most 32 members, solvers
   and networks; a host is cut to 120 bytes; the whole store keeps at most
-  100 000 members + solvers (past it a new client replaces its key's oldest).
+  100 000 members + solvers (past it a new client replaces its key's oldest);
+  networks and sets stay per-key caps, so the measured worst case (2 000
+  full groups, the budget full) is ~230 MB.
   A list read picks and sorts the groups before building the ones it returns.
 - **No cost** in G0.1 (operator); G0.2 adds origin time per group from the
   per-client origin seconds the daemon already keeps

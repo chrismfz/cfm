@@ -62,6 +62,7 @@ const (
 	groupCandMax       = 32             // members, solvers and networks kept per CANDIDATE
 	groupMaxHost       = 120            // a host is cut to this (as the path family)
 	groupMaxNewKeyNets = 50000          // networks tracked by the hourly new-key cap
+	groupPathsDiverse  = 16             // a group with more path families than this rotates paths
 	groupMaxSet        = 64             // values kept per set (tz city, ASN, host, …)
 	groupNewKeysPerNet = 20             // new keys one network may open per hour (a key flood)
 	groupListMax       = 200            // groups returned by a list read
@@ -72,7 +73,9 @@ const (
 
 // groupStoreBudget is the members + solvers kept across the whole store (a
 // var so a test can lower it): with every key a full group the per-key caps
-// alone would allow ~0.75 GB.
+// alone would allow ~0.75 GB. Networks and sets stay per-key caps, so the
+// measured ceiling with 2 000 full groups and the budget full is ~230 MB
+// (2026-12-09 probe); the fleet's farms are a handful of groups.
 var groupStoreBudget = 100000
 
 // ChallengeGroupsPath is the snapshot the daemon saves and restores (a var so
@@ -629,9 +632,11 @@ func (e *groupEntry) view(withMembers bool) ChallengeGroup {
 			undet.add(sv) // no path recorded: it cannot tell
 		case paths[sv.PathFam] > 0: // one of the group's paths: the farm
 			farm.add(sv)
-		case pathsCapped:
-			undet.add(sv) // the group's path set is full: it cannot tell
-		default: // a path none of the group's rejects used
+		case pathsCapped || len(paths) > groupPathsDiverse:
+			// the path set is full, or the group rotates paths: a new path
+			// says nothing (an unknown never reads as people)
+			undet.add(sv)
+		default: // a path none of a path-stable group's rejects used
 			people.add(sv)
 		}
 	}
@@ -877,7 +882,7 @@ func (st *challengeGroupStore) loadFrom(path string, now time.Time) (int, error)
 	defer st.mu.Unlock()
 	n := 0
 	for _, e := range snap.Entries {
-		if n >= groupSnapMax || len(st.keys) >= groupMaxKeys {
+		if n >= groupSnapMax || len(st.keys) >= groupMaxKeys || st.kept >= groupStoreBudget {
 			break
 		}
 		if e == nil || now.Sub(e.Last) > groupTTL || e.Last.After(now.Add(time.Hour)) {
