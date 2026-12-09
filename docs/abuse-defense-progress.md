@@ -428,6 +428,28 @@ Three deploys (17:03, 18:32, 19:41; the last two are G1 and #1995). The challeng
   | GR/CY without input | 44 % (45 %) |
 
   The farm figure is a mix effect, not a broken badge (checked 12-09 by reading the text log directly, no converter): the farm moved. On earth, the 12-07→12-08 farm had 114 595 rejects, 71 % badged; this window it had 1 919, 52 % badged. This window's volume is titan's 16 360 farm rejects, 4 % badged. A per-line share follows whichever farm has the volume, so the badge read should be per vhost, not fleet-wide.
+- **The badge per vhost** (12-09 follow-up, 8 nodes, both logs read directly, 12-08 19:40 → ~21:00). `vh_anom` is a vhost's state, so a line carries it when its vhost was badged at that moment.
+
+  | vhost | Farm badged | People badged | GR/CY no-input badged |
+  |---|---|---|---|
+  | expertnews (titan, the main farm) | 963 / 17 419 | – | – |
+  | charakidas-store (qualityweb) | 0 / 9 959 | – | – |
+  | generalpharmacy (qualityweb) | 0 / 1 602 | – | – |
+  | karagilanis (rigel, people's) | – | 119 / 171 | 163 / 227 |
+  | anastasiadi (mars, people's) | – | 23 / 39 | 127 / 261 |
+
+  Per tag (farm / people / GR/CY without input lines):
+
+  | Tag | Farm | People | GR/CY without input |
+  |---|---|---|---|
+  | `bots` | 2 686 | 194 | 503 |
+  | `ua_top` | 1 731 | 15 | 82 |
+  | `oneshot` | 1 168 | 20 | 105 |
+  | `ref_none` | 1 097 | 4 | 9 |
+  | `cc_spread` | 829 | 14 | 60 |
+  | `net_top` | 539 | 14 | 68 |
+
+  The badge as a whole misses the biggest farm vhosts and badges people's vhosts, mostly through `bots`. Only `ref_none` separates. For the 12-11 decision: the whole badge feeds nothing, and only `ref_none` is worth a shadow look as a member.
 - **Own share (edge logs, 268 arms):**
 
   | Own share | Arms | Re-armed | Cooled read seen |
