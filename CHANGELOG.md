@@ -29,14 +29,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `would_group_pre=<id>` line per client and group per 10 minutes, so a read
   can tell how many of the clients a group would catch turn out to be people.
   The edge now passes the client's TLS fingerprint (already computed for the
-  fingerprint policy) to the daemon's decision for this. Nothing decides from
-  either line. `[webdetector] CHALLENGE_GROUP_SHADOW = 0` turns both off.
+  fingerprint policy, so only with `FP_POLICY` on) to the daemon's decision
+  for this. Nothing decides from either line.
+  `[webdetector] CHALLENGE_GROUP_SHADOW = 0` turns both off.
 
 ### Changed
 - **The challenges JSON log leaves out an empty value.** The enforcement
   lines wrote `fails=` and `escalated=` with nothing after them, which the
   JSON log carried as `"fails":""`; such a field is now absent (not
-  reported), as everywhere else.
+  reported), as everywhere else. A list field keeps `[]` (`tells=`: none
+  fired).
 
 ## 2026.12.09
 

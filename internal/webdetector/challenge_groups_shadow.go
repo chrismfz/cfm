@@ -82,10 +82,12 @@ type preGroup struct {
 	paths map[string]bool // nil: the group rotates paths (host alone)
 }
 
-// preSnapshot indexes the live groups by tls_fp|device|host.
+// preSnapshot indexes the live groups by tls_fp|device|host; hosts lets a
+// request on no group's host skip the fingerprint parse.
 type preSnapshot struct {
 	built time.Time
 	idx   map[string][]preGroup
+	hosts map[string]bool
 }
 
 var (
@@ -110,7 +112,7 @@ func preSnapshotNow(now time.Time) *preSnapshot {
 }
 
 func (st *challengeGroupStore) buildPreSnapshot(now time.Time) *preSnapshot {
-	snap := &preSnapshot{built: now, idx: map[string][]preGroup{}}
+	snap := &preSnapshot{built: now, idx: map[string][]preGroup{}, hosts: map[string]bool{}}
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	var groups []*groupEntry
@@ -134,6 +136,7 @@ func (st *challengeGroupStore) buildPreSnapshot(now time.Time) *preSnapshot {
 		for host := range e.Sets["host"] {
 			k := e.Parts.TLSFP + "|" + e.Parts.Device + "|" + host
 			snap.idx[k] = append(snap.idx[k], pg)
+			snap.hosts[host] = true
 		}
 	}
 	return snap
@@ -183,12 +186,16 @@ func noteGroupPreMatch(ip, host, uri, qs, ua, fpRaw string, now time.Time) {
 	if snap == nil || len(snap.idx) == 0 {
 		return
 	}
+	// the host as the verify side stores it (lower case, no trailing dot)
+	host = cutUTF8(strings.TrimSuffix(strings.ToLower(host), "."), groupMaxHost)
+	if !snap.hosts[host] {
+		return // no group on this host: skip the fingerprint parse
+	}
 	p, ok := tlsfp.Parse(fpRaw)
 	if !ok || p.ID == "" {
 		return
 	}
 	dev := uaDevice(ua)
-	host = cutUTF8(strings.ToLower(host), groupMaxHost)
 	cands := snap.idx[p.ID+"|"+dev+"|"+host]
 	if len(cands) == 0 {
 		return

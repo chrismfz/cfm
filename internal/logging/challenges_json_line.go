@@ -124,8 +124,8 @@ func ChallengeLineJSON(msg string, now time.Time) []byte {
 			val = after[:sp]
 		}
 		sawKey = true
-		if val != "" {
-			set(key, challengeJSONValue(key, val))
+		if _, isList := challengeJSONLists[key]; val != "" || isList {
+			set(key, challengeJSONValue(key, val)) // a list's empty value is []
 		} else if empty[key] || obj[key] != nil {
 			dups = append(dups, key) // a repeat after an empty value is still a repeat
 		} else {

@@ -268,3 +268,18 @@ func TestLogCHALLENGESTail_TextKeepsTheTail(t *testing.T) {
 		t.Fatalf("not the same second: text %q json %q", tb, row.TS)
 	}
 }
+
+// An empty bare value is not reported (no key), except a list, which is []
+// (none fired); a later value after an empty one is a dup, as first-wins says.
+func TestChallengeLineJSON_EmptyValues(t *testing.T) {
+	m := convLine(t, `[challenge] ip=1.1.1.1 result=v2_reject fails= tells= fails=3`)
+	if _, ok := m["fails"]; ok {
+		t.Errorf("empty fails= reported: %v", m["fails"])
+	}
+	if l, ok := m["tells"].([]any); !ok || len(l) != 0 {
+		t.Errorf("empty tells= want [], got %#v", m["tells"])
+	}
+	if !reflect.DeepEqual(m["dup"], []any{"fails"}) {
+		t.Errorf("later fails=3 after an empty one should be a dup: %#v", m["dup"])
+	}
+}

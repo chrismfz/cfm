@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -225,5 +227,84 @@ func TestWouldGroupPre_Budget(t *testing.T) {
 	noteGroupPreMatch("10.200.0.1", "shop.example.gr", "/3338-zeno", "q=x", s.UA, shadowFPRaw, now.Add(time.Minute))
 	if len(lines) != 2 || !strings.Contains(lines[0], "would_group_pre_suppressed=5") {
 		t.Fatalf("next minute: %q", lines)
+	}
+}
+
+// G1a end to end through the real verify handler: rejects from enough
+// networks make a group (noteChallengeGroupReject, after each line), and the
+// next reject of the same key carries would_group=<id>; the earlier ones,
+// written while the key was only a candidate, carry none.
+func TestVerify_WouldGroupOnTheRejectPath(t *testing.T) {
+	st := withGroupStore(t)
+	base, capt := startVerifyServer(t)
+	const (
+		host = "shop.example.com"
+		ua   = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+		body = `{"v":1,"wd":true,"ptr":0,"tch":0,"key":0}`
+	)
+	n := groupMinRejects + 1
+	for i := 0; i < n; i++ {
+		ip := fmt.Sprintf("198.51.%d.9", i)
+		MarkChallengeV2(ip, host)
+		resp := postVerify(t, base, ip, host, ua, body)
+		if resp.Header.Get("X-CFM-V2") != "reject" {
+			t.Fatalf("verify %d: X-CFM-V2=%q, want reject", i, resp.Header.Get("X-CFM-V2"))
+		}
+	}
+	g := st.List(time.Now().UTC(), 0)
+	if len(g) != 1 {
+		t.Fatalf("groups after %d rejects: %d, want 1", n, len(g))
+	}
+	_, rejects := capt.counts()
+	if rejects != n {
+		t.Fatalf("rejects %d want %d", rejects, n)
+	}
+	if w := capt.rejects[0].WouldGroup; w != "" {
+		t.Errorf("first reject (a candidate key) carried would_group=%q", w)
+	}
+	if w := capt.rejects[n-1].WouldGroup; w != g[0].ID {
+		t.Errorf("reject after the group formed: would_group=%q want %q", w, g[0].ID)
+	}
+}
+
+// Every line the verify handler writes (and the solved hook it hands the
+// solve to) is preceded by the would_group assignment: a new outcome path
+// without it would silently drop G1a from its lines.
+func TestVerify_EveryOutcomeLineSetsWouldGroup(t *testing.T) {
+	src, err := os.ReadFile("challenge_server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(src), "\n")
+	writer := regexp.MustCompile(`solve\.(Confirm|Reject|Solved)Line\(\)|challengeSolvedHook\(solve\)`)
+	sites := 0
+	for i, l := range lines {
+		if !writer.MatchString(l) || strings.Contains(l, "func (s ChallengeSolve)") {
+			continue
+		}
+		sites++
+		ok := false
+		for j := i - 1; j >= 0 && j >= i-8; j-- {
+			if strings.Contains(lines[j], "solve.WouldGroup = wouldGroupOf(solve)") {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			t.Errorf("challenge_server.go:%d writes an outcome without would_group set just before: %s", i+1, strings.TrimSpace(l))
+		}
+	}
+	if sites < 6 {
+		t.Fatalf("found %d outcome writers, want at least 6 (3 confirm, reject, solved line, solved hook)", sites)
+	}
+}
+
+// A solve that was never scored has no key: no would_group, whatever the store.
+func TestWouldGroup_NotScoredIsNotTagged(t *testing.T) {
+	st := withGroupStore(t)
+	_, s := seedShadowGroup(t, st, time.Now().UTC())
+	s.HumanityScored = false
+	if g := wouldGroupOf(s); g != "" {
+		t.Fatalf("unscored solve tagged %q", g)
 	}
 }
