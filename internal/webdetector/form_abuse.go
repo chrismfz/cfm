@@ -291,6 +291,10 @@ type formDay struct {
 	// network with lift >= formLiftArm).
 	Clean int  `json:"clean"`
 	Arm   bool `json:"arm,omitempty"` // the day read would_arm=1: never a baseline day
+	// Partial: the windows did not cover the whole day (the daemon started
+	// after its first hour, the close came more than an hour late, or days
+	// were missed): the counts are a part of the day, never a baseline day.
+	Partial bool `json:"partial,omitempty"`
 }
 
 type formEP struct {
@@ -423,7 +427,10 @@ type formLedger struct {
 	asnFn     atomic.Pointer[func(string) uint]
 	emit      atomic.Pointer[func(HistoryEvent)]
 	seed      maphash.Seed
-	lastClose int64
+	// started is the time of the first request this process observed (rec
+	// time): a day that began more than an hour before it was not wholly
+	// counted (formDay.Partial).
+	started atomic.Int64
 }
 
 var formAbuse = newFormLedger()
@@ -513,6 +520,9 @@ func formBrowserUA(ua string) bool {
 func (l *formLedger) observe(rec LogRec, host string, at time.Time, bypassed func(string) bool) {
 	if !formAbuseOn.Load() || rec.Bypass || host == "" {
 		return
+	}
+	if l.started.Load() == 0 {
+		l.started.CompareAndSwap(0, at.Unix())
 	}
 	switch rec.Method {
 	case "GET":
@@ -846,7 +856,7 @@ func formPct(a, b int) int {
 func formBaseline(days []formDay) (base, n int) {
 	var xs []int
 	for _, d := range days {
-		if !d.Arm {
+		if !d.Arm && !d.Partial {
 			xs = append(xs, d.Clean)
 		}
 	}
@@ -1117,11 +1127,17 @@ func (l *formLedger) tick(now time.Time) {
 				clean = 0
 			}
 			arm := ep.armToday || r.WouldArm
-			ep.days = append(ep.days, formDay{Day: ep.day, Posts: r.Posts24h, OK: r.OK24h, Clean: clean, Arm: arm})
+			dayStart := ep.day * 86400
+			started := l.started.Load()
+			stale := ep.day < day-1 || unix > dayStart+86400+3600
+			partial := stale || started == 0 || started > dayStart+3600
+			ep.days = append(ep.days, formDay{Day: ep.day, Posts: r.Posts24h, OK: r.OK24h, Clean: clean, Arm: arm, Partial: partial})
 			if len(ep.days) > formBaseDaysMax {
 				ep.days = ep.days[len(ep.days)-formBaseDaysMax:]
 			}
-			if r.Posts24h >= formFloor24h || arm {
+			// A stale close's readings are the last 24 h, not that day's:
+			// no row.
+			if !stale && (r.Posts24h >= formFloor24h || arm) {
 				rows = append(rows, formHistoryRow(r, ep.day, arm, now))
 			}
 			ep.day, ep.armToday = day, false

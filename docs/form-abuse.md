@@ -333,7 +333,10 @@ Where it differs from the plan above, or fills it in:
   tracked one, 12 µs for a POST (the classifier).
 - **The baseline** is the 25th percentile of each finished UTC day's clean
   POSTs (not fast, not from a network with lift ≥ 10), over the last 14
-  days that did not read `would_arm=1`; with fewer than 7 it is young
+  days that did not read `would_arm=1` and were wholly counted (a day the
+  daemon started more than an hour into, or one closed more than an hour
+  late or after missed days, is `partial`: kept, never a baseline day; a
+  stale close writes no row); with fewer than 7 it is young
   (`base_young`) and a baseline of 0 counts as 1. Saved to
   `/var/lib/cfm/form_abuse.json` every 5 minutes and on stop
   (`FormAbusePath`); the windows themselves start empty after a restart.

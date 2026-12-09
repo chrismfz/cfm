@@ -243,8 +243,12 @@ func TestFormAbuse_DayCloseBaselineAndPersist(t *testing.T) {
 	if ep == nil || len(ep.days) != 8 {
 		t.Fatalf("days: %+v", ep)
 	}
-	if b, n := formBaseline(ep.days); b != 3 || n != 8 {
-		t.Fatalf("baseline %d over %d days, want 3 over 8", b, n)
+	// the first day began before the first request this process saw: partial
+	if !ep.days[0].Partial || ep.days[1].Partial {
+		t.Fatalf("partial days: %+v", ep.days[:2])
+	}
+	if b, n := formBaseline(ep.days); b != 3 || n != 7 {
+		t.Fatalf("baseline %d over %d days, want 3 over 7", b, n)
 	}
 	if len(*rows) != 0 {
 		t.Fatalf("a quiet day wrote a row: %v", *rows)
@@ -290,6 +294,31 @@ func TestFormAbuse_DayCloseBaselineAndPersist(t *testing.T) {
 	_ = os.WriteFile(path, []byte(`{"version":9}`), 0o600)
 	if _, err := newFormLedger().loadFrom(path, at); err == nil {
 		t.Fatal("a wrong version loaded")
+	}
+}
+
+// Days missed (the daemon down, no tick): the close is stale, partial and
+// writes no row; the next whole day counts again.
+func TestFormAbuse_MissedDays(t *testing.T) {
+	l, rows, _ := formTestLedger(t)
+	host := "shop.example.gr"
+	d0 := time.Date(2026, 12, 1, 0, 10, 0, 0, time.UTC)
+	for i := 0; i < 12; i++ {
+		formPost(l, fmt.Sprintf("62.%d.1.1", i), host, "/register", "", formRegOK, 302, d0.Add(time.Duration(i)*time.Minute))
+	}
+	l.tick(d0.Add(3*24*time.Hour + time.Hour)) // three days later
+	var ep *formEP
+	for _, x := range l.eps {
+		ep = x
+	}
+	if len(ep.days) != 1 || !ep.days[0].Partial || len(*rows) != 0 {
+		t.Fatalf("a stale close: %+v rows=%d", ep.days, len(*rows))
+	}
+	if ep.day != d0.Unix()/86400+3 {
+		t.Fatalf("day not advanced: %d", ep.day)
+	}
+	if _, n := formBaseline(ep.days); n != 0 {
+		t.Fatal("a partial day entered the baseline")
 	}
 }
 
