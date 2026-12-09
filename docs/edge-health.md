@@ -161,7 +161,7 @@ before the origin on a plain path). It counts those bounces per host and per
 distinct client (an IPv4 address, an IPv6 /64) over 24 h, in memory
 (`internal/webdetector/challenge_cdn_cache.go`; empty after a daemon restart).
 Each bounce writes a `cdn_cached_challenge … relayed=0|1|-` line to
-`cfm.challenges.log`.
+the challenges log (`cfm.challenges.json.log`).
 
 The edge's `/__cfm_challenge` location sends `X-CFM-Relayed:
 $xfp_trusted_peer` (`1`: the peer is in `trusted_proxies.conf`; `0`: the peer

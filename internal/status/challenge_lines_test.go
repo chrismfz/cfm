@@ -102,26 +102,47 @@ func TestClassifyChallengeJSON_Parity(t *testing.T) {
 	}
 }
 
-// challengesLogPath counts from the text log while it is written, from the
-// JSON log once the text log is left behind.
+// challengesLogPath counts from the log being written: the JSON log unless
+// the text log is clearly newer, empty files included (copytruncate empties
+// the live file and refreshes its mtime).
 func TestChallengesLogPath(t *testing.T) {
 	dir := t.TempDir()
 	text, js := filepath.Join(dir, "c.log"), filepath.Join(dir, "c.json.log")
+	at := func(p string, ago time.Duration, body string) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ts := time.Now().Add(-ago)
+		_ = os.Chtimes(p, ts, ts)
+	}
 	if got := challengesLogPath(text, js); got != text {
 		t.Fatalf("neither: %s", got)
 	}
-	_ = os.WriteFile(js, []byte("{}\n"), 0o600)
+	at(js, 0, "{}\n")
 	if got := challengesLogPath(text, js); got != js {
 		t.Fatalf("json only: %s", got)
 	}
-	_ = os.WriteFile(text, []byte("x\n"), 0o600)
-	if got := challengesLogPath(text, js); got != text {
-		t.Fatalf("both current: %s", got)
-	}
-	old := time.Now().Add(-time.Hour)
-	_ = os.Chtimes(text, old, old)
+	at(text, 0, "x\n")
 	if got := challengesLogPath(text, js); got != js {
-		t.Fatalf("text stale: %s", got)
+		t.Fatalf("both written together: %s", got)
+	}
+	at(text, time.Hour, "x\n")
+	if got := challengesLogPath(text, js); got != js {
+		t.Fatalf("text left behind: %s", got)
+	}
+	// both truncated by the same rotation: still the JSON log
+	at(js, 0, "")
+	at(text, 0, "")
+	if got := challengesLogPath(text, js); got != js {
+		t.Fatalf("both rotated: %s", got)
+	}
+	// a node back on CHALLENGE_JSON_LOG = 0: its text log (even just
+	// rotated, empty) is newer than the JSON file left behind
+	at(js, 48*time.Hour, "{}\n")
+	at(text, 0, "")
+	if got := challengesLogPath(text, js); got != text {
+		t.Fatalf("JSON left behind: %s", got)
 	}
 }
 

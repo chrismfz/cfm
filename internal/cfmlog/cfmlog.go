@@ -86,6 +86,31 @@ var fileCandidates = map[string][]string{
 	"abuse_shadow":    {"/var/log/cfm/cfm.abuse_shadow.log"},
 }
 
+// ChallengesLogPath picks the challenges log being written: the JSON Lines
+// file or the text one (CHALLENGE_TEXT_LOG / CHALLENGE_JSON_LOG). Only one
+// exists: that one. Both: the JSON log, unless the text log was modified
+// over a minute after it (a node back on CHALLENGE_JSON_LOG = 0, its JSON
+// file left behind). An empty file is not skipped: logrotate's copytruncate
+// empties the live file and refreshes its mtime, so after a rotation the
+// written log stays the newer one. Neither: "". cfm status counts from the
+// same choice.
+func ChallengesLogPath(text, jsonPath string) string {
+	jst, jerr := os.Stat(jsonPath)
+	tst, terr := os.Stat(text)
+	switch {
+	case jerr != nil && terr != nil:
+		return ""
+	case jerr != nil:
+		return text
+	case terr != nil:
+		return jsonPath
+	case tst.ModTime().After(jst.ModTime().Add(time.Minute)):
+		return text
+	default:
+		return jsonPath
+	}
+}
+
 // FileSources returns the sorted set of valid cfm-log keys (for docs/validation).
 func FileSources() []string { return sortedKeys(fileCandidates) }
 
@@ -202,21 +227,16 @@ func TailFile(ctx context.Context, which string, lines, limit, rotated int, grep
 	}
 	lines, limit = clampLinesLimit(lines, limit)
 
-	// The first candidate that exists and holds lines; an empty one (a log
-	// no longer written, emptied by logrotate: the JSON challenges log on a
-	// node back on CHALLENGE_JSON_LOG = 0) never hides a later one that is
-	// written. All empty: the first that exists.
 	logFile := ""
+	if which == "challenges" {
+		logFile = ChallengesLogPath(paths[1], paths[0])
+	}
 	for _, p := range paths {
-		if !fileExists(p) {
-			continue
-		}
-		if logFile == "" {
-			logFile = p
-		}
-		if st, err := os.Stat(p); err == nil && st.Size() > 0 {
-			logFile = p
+		if logFile != "" {
 			break
+		}
+		if fileExists(p) {
+			logFile = p
 		}
 	}
 	res := Result{Kind: which, LogFile: logFile, Lines: make([]string, 0, limit)}

@@ -651,7 +651,7 @@ The doctrine is in [`challenge.md`](challenge.md); for arming it means:
 
 ### 5.2 Where the lines are
 
-- `cfm.challenges.log`, under `[challenge][vhost]` (gated on
+- the challenges log (`cfm.challenges.json.log`), tag `challenge` sub `vhost` (`[challenge][vhost]`) (gated on
   `CHALLENGE_LOG`): `auto_on`, `auto_on_ctx`, `would_lift`, `auto_off`,
   `arm_outcome`, `auto_lost`, `exclude_lift`, `suppressed_by_exclude`, and
   `would_target` (gated on `ABUSE_SHADOW` too: its normal is fed by the

@@ -98,8 +98,9 @@ func ChallengeLineJSON(msg string, now time.Time) []byte {
 		// a quoted value ends at its closing quote followed by a space or the
 		// end of the line; anything else (`host="a"result=solved`, a Host
 		// header nginx accepts, or an unterminated quote) ends the read: the
-		// rest is msg, as the status classifier stops there too, so no key
-		// is read out of a value
+		// rest is msg, so no key is read out of a value (cfm status's text
+		// classifier also stops at a malformed quote; parity on real lines
+		// rests on the writers quoting every client value)
 		if strings.HasPrefix(after, `"`) {
 			q, ok := quotedPrefix(after)
 			if !ok || (len(after) > len(q) && after[len(q)] != ' ') {

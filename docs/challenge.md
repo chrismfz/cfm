@@ -891,7 +891,8 @@ tells.
     `hs_add_by` / `would_ask_weak` (`+`) lists, `-` an empty one; a plain
     decimal is a number except under the id keys (`tls_fp`, `ja4`, `cvh`,
     `ref`, `host`, `ip`, the `res` / `res_pg` codes, `dev_nets` /
-    `cv_nets`, … in `challengeJSONIDKeys`), so `hs=-` stays `"-"`;
+    `cv_nets`, … in `challengeJSONIDKeys`), so `hs=-` stays `"-"`; a
+    number of more than 15 digits (fraction included) stays a string;
   - a key repeated on the line keeps its first value and is named in `dup`.
   The solved hook's free-text geo tail is left out (`cc` / `asn` /
   `asn_name` carry it). On the lines a request writes directly a client's

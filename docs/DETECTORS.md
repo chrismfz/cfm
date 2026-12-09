@@ -511,7 +511,7 @@ two the alert is logged without a mail. A farm runs for hours.
 | WebUI → WebDetector | a blue **farm** badge in *WebTop* → Flags and in *Suspicious + challenged vhosts* → Status |
 | `cfm web live` (TUI) | `F` in the leading slot of the `SUP` column |
 | `/var/lib/cfm/notify.log.jsonl` | one JSON record per notification |
-| `cfm.challenges.log` | per solve: `ua=`, `solve_ms=`, `ua_impossible=` |
+| `cfm.challenges.json.log` (the challenges log) | per solve: `ua`, `solve_ms`, `ua_impossible` |
 | WebUI → Protection → Events | `challenge_solved` rows with the UA, a **Solve** latency column, the impossible-UA pill and filter |
 
 Notification is on by default: the section matches the `[detector "*"]`
@@ -754,7 +754,7 @@ A client (`firewall.CountKey`: an IPv6 /64 is one) with
 `WINDOW` (120 s on the fleet), summed across hosts. **Log-only** since it was
 first wired (2026-12-08; until then `webdetector_register.go` read none of its
 keys, so it never ran): `CHALLENGE_UNIQUA_MODE = log` (the default) writes one
-line per client per `CHALLENGE_UNIQUA_TTL` in `cfm.challenges.log` and does
+line per client per `CHALLENGE_UNIQUA_TTL` in the challenges log and does
 nothing else (no challenge, store entry, history row, edge push, alert or ban):
 
 ```
@@ -886,7 +886,7 @@ the device-claim group); even there it never fails a solve alone (see
 `docs/challenge.md` §4, "ua_lie").
 
 Checked on every challenge solve, it is surfaced as `ua_impossible=<reasons>`
-in `cfm.challenges.log`, `payload.ua_impossible` on the `challenge_solved`
+in the challenges log, `payload.ua_impossible` on the `challenge_solved`
 history event, the `impossible_ua` count on solver-farm alerts, and an
 `impossible` pill and **impossible UA only** filter in the Protection page's Events tab.
 Each is written only for an *impossible* verdict: absence means coherent.
