@@ -12,6 +12,7 @@ import (
 
 	"cfm/internal/edgeengine"
 	"cfm/internal/logging"
+	"cfm/internal/procstart"
 )
 
 // NudgeEdgeOnFirstReady runs once per cfm daemon lifetime. It waits for
@@ -87,7 +88,7 @@ var socketReady = func() bool {
 }
 
 // processStartTimeFn is replaced in tests.
-var processStartTimeFn = processStartTime
+var processStartTimeFn = procstart.StartTime
 
 // nowFn returns the current wall-clock time and is replaced in tests so
 // the socket-ready anchor is deterministic.

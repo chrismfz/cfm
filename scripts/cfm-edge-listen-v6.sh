@@ -49,7 +49,9 @@
 # refused package deploy): there they listen nowhere and would only make
 # `cfm realip` demand a ::1 trust nothing uses. It never fails its caller: the
 # exit status is always 0 (the edge must start, on IPv4, whatever happens
-# here). A `render` that writes the files reloads a running edge at once and
+# here). A conf dir it cannot write (a read-only root fs at boot) is an
+# unknown, never a decision: it changes nothing and says so (dir_writable),
+# and a removal that fails is reported as one, never as "IPv4 only". A `render` that writes the files reloads a running edge at once and
 # confirms the IPv6 listen (reload_and_confirm); a `render` that removes files
 # a running edge listens with reloads it too (reload_after_remove). prepare,
 # prestart and deploy never reload.
@@ -370,37 +372,64 @@ https_body() {
 
 # put_file DIR NAME BODYFN: write DIR/NAME atomically if its content differs.
 # Returns 0 when it changed the file, 1 when it was already so, 2 on failure.
+# The comparison is in memory: a file that is already right is never
+# rewritten, so a prestart at every edge start writes nothing (and a
+# read-only /etc at boot cannot fail it).
 put_file() {
     pf_dst=$1/$2
     pf_tmp=$1/.$2.cfm-new.$$
-    "$3" > "$pf_tmp" 2>/dev/null || { rm -f "$pf_tmp"; return 2; }
-    if [ -f "$pf_dst" ] && [ "$(cat "$pf_dst")" = "$(cat "$pf_tmp")" ]; then
-        rm -f "$pf_tmp"
+    if [ -f "$pf_dst" ] && [ "$(cat "$pf_dst" 2>/dev/null)" = "$("$3")" ]; then
         return 1
     fi
+    "$3" > "$pf_tmp" 2>/dev/null || { rm -f "$pf_tmp" 2>/dev/null; return 2; }
     chmod 0644 "$pf_tmp" 2>/dev/null
-    mv -f "$pf_tmp" "$pf_dst" 2>/dev/null || { rm -f "$pf_tmp"; return 2; }
+    mv -f "$pf_tmp" "$pf_dst" 2>/dev/null || { rm -f "$pf_tmp" 2>/dev/null; return 2; }
     return 0
 }
 
-# remove_files DIR: remove both; 0 when something was removed.
+# dir_writable DIR: a file can be created in DIR now. A real create, not
+# `test -w`: root passes `test -w` in some shells on a read-only file system
+# (rigel, 2026-12-08: the root fs came up read-only for a few seconds after
+# an unclean shutdown, while cfm-edge-listen-v6.service ran). The probe's name
+# is no listen file (the confs include cfm-listen-v6-*.con[f] only).
+dir_writable() {
+    dw_probe=$1/.cfm-listen-v6-probe.$$
+    if ( : > "$dw_probe" ) 2>/dev/null; then
+        rm -f "$dw_probe" 2>/dev/null
+        return 0
+    fi
+    return 1
+}
+
+# remove_files DIR: remove both; 0 when something was removed, 1 when there
+# was nothing to remove, 2 when a file is still there (rm failed: a read-only
+# file system, an immutable file), with a WARNING: a removal that did not
+# happen must never read as one.
 remove_files() {
     rf_changed=1
     for rf_name in $V6_HTTP_FILE $V6_HTTPS_FILE; do
         if [ -e "$1/$rf_name" ] || [ -L "$1/$rf_name" ]; then
-            rm -f "$1/$rf_name" && rf_changed=0
+            rm -f "$1/$rf_name" 2>/dev/null
+            if [ -e "$1/$rf_name" ] || [ -L "$1/$rf_name" ]; then
+                log "WARNING: cannot remove $1/$rf_name (read-only file system?); it is still there" >&2
+                rf_changed=2
+            elif [ "$rf_changed" -ne 2 ]; then
+                rf_changed=0
+            fi
         fi
     done
     return $rf_changed
 }
 
-# drop ENGINE DIR WHY: remove the files and say so (or that there were none).
+# drop ENGINE DIR WHY: remove the files and say so (or that there were none,
+# or that they could not be removed: then the edge is NOT IPv4 only).
 drop() {
-    if remove_files "$2"; then
-        log "$1: IPv4 only ($3): removed the IPv6 listen files"
-    else
-        log "$1: IPv4 only ($3)"
-    fi
+    remove_files "$2"
+    case $? in
+        0) log "$1: IPv4 only ($3): removed the IPv6 listen files" ;;
+        1) log "$1: IPv4 only ($3)" ;;
+        *) log "WARNING: $1: wanted IPv4 only ($3), but the IPv6 listen files could not be removed: the edge still listens on IPv6 at its next start or reload; once $2 is writable, check it with: cfm edge ipv6 status" ;;
+    esac
 }
 
 # engine_test NAME BIN: the engine's own config test of its live config.
@@ -542,8 +571,11 @@ reload_and_confirm() {
     rc_pre=0
     v6_listening && rc_pre=1
     if ! "$CFM_SYSTEMCTL" reload "$rc_unit" >/dev/null 2>&1; then
-        log "WARNING: $1: systemctl reload $rc_unit failed; removed the IPv6 listen files (IPv4 only from its next successful reload or start)"
-        remove_files "$2"
+        if remove_files "$2" || [ $? -ne 2 ]; then
+            log "WARNING: $1: systemctl reload $rc_unit failed; removed the IPv6 listen files (IPv4 only from its next successful reload or start)"
+        else
+            log "WARNING: $1: systemctl reload $rc_unit failed, and the IPv6 listen files could not be removed: they still apply at its next successful reload or start; once $2 is writable, check it with: cfm edge ipv6 status"
+        fi
         return 0
     fi
     if [ "$rc_pre" -eq 1 ]; then
@@ -559,10 +591,13 @@ reload_and_confirm() {
         rc_i=$((rc_i + 1))
         sleep 1
     done
-    log "WARNING: $1: reloaded $rc_unit but it does not listen on IPv6 (a port taken meanwhile?); removed the IPv6 listen files and reloaded back, IPv4 only"
-    remove_files "$2"
-    "$CFM_SYSTEMCTL" reload "$rc_unit" >/dev/null 2>&1 || true
-    re_reloaded=1
+    if remove_files "$2" || [ $? -ne 2 ]; then
+        log "WARNING: $1: reloaded $rc_unit but it does not listen on IPv6 (a port taken meanwhile?); removed the IPv6 listen files and reloaded back, IPv4 only"
+        "$CFM_SYSTEMCTL" reload "$rc_unit" >/dev/null 2>&1 || true
+        re_reloaded=1
+    else
+        log "WARNING: $1: reloaded $rc_unit but it does not listen on IPv6 (a port taken meanwhile?), and the IPv6 listen files could not be removed: its next reload tries the IPv6 listens again; once $2 is writable, check it with: cfm edge ipv6 status"
+    fi
     return 0
 }
 
@@ -595,6 +630,21 @@ render_engine() {
 
     if [ ! -d "$re_dir" ]; then
         log "$re_name: config dir $re_dir missing; skipping"
+        return 0
+    fi
+    if ! dir_writable "$re_dir"; then
+        # A write failure is an unknown, never a decision: "cannot write" must
+        # not become "IPv4 only" and remove working files (rigel's
+        # boot-time read-only root, 2026-12-08). Change nothing; the edge
+        # starts with the files a render approved, or without any.
+        if [ -f "$re_dir/$V6_HTTP_FILE" ] && [ -f "$re_dir/$V6_HTTPS_FILE" ]; then
+            re_ro="the IPv6 listen files a render approved are kept: the edge listens on IPv6 too"
+        elif [ -f "$re_dir/$V6_HTTP_FILE" ] || [ -f "$re_dir/$V6_HTTPS_FILE" ]; then
+            re_ro="only one of the IPv6 listen files is there, left as it is"
+        else
+            re_ro="there are no IPv6 listen files: IPv4 only, as before"
+        fi
+        log "WARNING: $re_name: cannot write in $re_dir (read-only file system?); decided nothing and changed nothing ($re_ro); once it is writable, check it with: cfm edge ipv6 status"
         return 0
     fi
     if ! main_includes "$re_main"; then
@@ -684,8 +734,11 @@ render_engine() {
             log "$re_name: listening on IPv6 too ($re_reason); kept, config test passed"
             return 0
         fi
-        remove_files "$re_dir"
-        log "WARNING: $re_name: the config test fails with the kept IPv6 listens; removed them (applies at the next reload)"
+        if remove_files "$re_dir" || [ $? -ne 2 ]; then
+            log "WARNING: $re_name: the config test fails with the kept IPv6 listens; removed them (applies at the next reload)"
+        else
+            log "WARNING: $re_name: the config test fails with the kept IPv6 listens, and they could not be removed: the edge's next reload or start fails the same way; once $re_dir is writable, check it with: cfm edge ipv6 status"
+        fi
         return 0
     fi
 
@@ -709,7 +762,15 @@ render_engine() {
         case $? in
             0) re_changed=1 ;;
             2)
-                drop "$re_name" "$re_dir" "cannot write ${re_pair%% *} in $re_dir"
+                if [ "$re_changed" -eq 1 ]; then
+                    # Half written: never start with an unconfirmed half.
+                    drop "$re_name" "$re_dir" "cannot write ${re_pair%% *} in $re_dir after writing the other file"
+                else
+                    # Nothing written yet: what was there stays (the
+                    # dir_writable probe passed a moment ago, so the file
+                    # system changed under us).
+                    log "WARNING: $re_name: cannot write ${re_pair%% *} in $re_dir; changed nothing, the IPv6 listen files stay as they were; once it is writable, check it with: cfm edge ipv6 status"
+                fi
                 return 0
                 ;;
         esac
@@ -727,7 +788,12 @@ render_engine() {
         fi
         return 0
     fi
-    remove_files "$re_dir"
+    if remove_files "$re_dir" || [ $? -ne 2 ]; then
+        :
+    else
+        log "WARNING: $re_name: the config test failed with the IPv6 listens, and they could not be removed: the edge's next reload or start fails the same way; once $re_dir is writable, check it with: cfm edge ipv6 status"
+        return 0
+    fi
     if engine_test "$re_name" "$re_bin"; then
         log "WARNING: $re_name: the config test failed with the IPv6 listens; removed them, IPv4 only"
     else

@@ -123,6 +123,16 @@ the same reason when it leaves a node on IPv4.
    run `render` (`cfm edge ipv6 off` does both). It removes the files and
    reloads the edge. Do the same
    before downgrading to a cfm without this script.
+10. **A read-only conf dir decides nothing.** When the script cannot create a
+    file in the engine's conf dir (rigel, 2026-12-08: after an unclean
+    shutdown the root fs was read-only for a few seconds while
+    `cfm-edge-listen-v6.service` ran), it changes nothing and logs a WARNING
+    naming the state it leaves: files a render approved stay, so the edge
+    starts on IPv6 as before. A write failure is never read as "IPv4 only".
+    A removal that fails (a read-only fs, an immutable file) logs a WARNING
+    and "the edge still listens on IPv6", never "removed". Before this,
+    rigel's prestart logged "IPv4 only" and kept IPv6 only because its `rm`
+    failed too. Once the fs is writable: `cfm edge ipv6 status`.
 
 ## How it works
 
@@ -195,7 +205,11 @@ definite "the origin does not trust `::1`" from `cfm edge realip` (every IPv6
 visitor would be localhost to the origin). An origin that stops listening on
 IPv6 for good keeps the edge's IPv6 until the next `render` (by hand). The
 package deploy (`deploy`) applies the same keep / remove rules, and never
-writes files that are not there.
+writes files that are not there. Every action but `status` first checks that
+it can create a file in the conf dir (a real create: root passes `test -w` in
+some shells on a read-only fs); when it cannot, it decides and changes nothing
+(gotcha 10). A file already right is compared in memory, never rewritten, so
+an edge start writes nothing.
 
 `prestart` walks **every** engine, whichever edge unit is starting:
 `cfm-edge-listen-v6.service` is pulled in by the drop-in on each edge unit,

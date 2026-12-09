@@ -30,6 +30,8 @@ package apiserver
 //      loopback (internal/originrealip).
 //   H. web DNAT order: another nat chain (Imunify360's WebShield) rewriting web
 //      traffic ahead of CFM's redirect (edge_health_webshield.go).
+//   I. a reload that did not take: the edge's workers older than CFM's Lua, or
+//      the unit's last reload failed (edge_health_reload.go).
 // See docs/edge-health.md for every check and what is not checked yet.
 //
 // Check E was added after a 2026-09 incident on an Angie→Apache node where
@@ -48,7 +50,7 @@ package apiserver
 //
 // Read-only: it only reads files and, for the engine version, runs the edge
 // binary's `-v` (never `-t`/reload) under a short timeout against an allow-listed
-// path. Host-wide edge state → admin-only, same family as the other
+// path; Check I also reads `systemctl show` and the unit's journal. Host-wide edge state → admin-only, same family as the other
 // /api/v1/system/* reads.
 
 import (
@@ -706,6 +708,13 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 
 	// ── Check H: web traffic reaches the edge, not a DNAT ahead of it ──────────
 	findings = append(findings, webDNATOrderFinding(ctx, &sev))
+
+	// ── Check I: the edge runs the Lua it was given (edge_health_reload.go) ────
+	var reload edgeReloadProbe
+	if engine != "" {
+		reload = edgeHealthReloadProbe(ctx, engine)
+	}
+	findings = append(findings, edgeReloadFinding(engine, reload, time.Unix(now, 0), &sev))
 
 	sort.SliceStable(findings, func(i, j int) bool {
 		return sevRank(findings[i]["severity"].(string)) > sevRank(findings[j]["severity"].(string))
