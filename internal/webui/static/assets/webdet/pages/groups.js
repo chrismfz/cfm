@@ -214,7 +214,7 @@ import {
       h("h3", {}, "Rejects per hour (UTC)"),
       hoursView(g.hours_utc),
       h("div", { class: "gr-sides" },
-        sideView("People-like solvers", g.solvers_people_like, "real input, or a path off the group's top path family"),
+        sideView("People-like solvers", g.solvers_people_like, "an estimate: real input, or a path none of the group's rejects used"),
         sideView("Farm through (estimate)", g.solvers_farm_through, "an estimate from client-reported readings: no real input and the group's path family; a grain other than unsolicited is a refusal it got past", true)),
       h("h3", {}, "Sets (top 5)"),
       setsView(g.sets),

@@ -27,7 +27,7 @@ func (e *Engine) handleChallengeGroups(w http.ResponseWriter, r *http.Request) {
 		"rules": map[string]any{
 			"min_rejects": groupMinRejects, "min_nets": groupMinNets,
 			"ttl": groupTTL.String(), "key": "tls_fp|tells(no no_input)|m/d|scr|fnt|cvh|tz_region",
-			"people_like": "an estimate from client-reported readings: real input (the input rescue's bar, or touch) or a path off the group's top path family",
+			"people_like": "an estimate from client-reported readings: real input (the input rescue's bar, or touch) or a path none of the group's rejects used",
 		},
 	})
 }

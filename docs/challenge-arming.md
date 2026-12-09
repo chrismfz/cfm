@@ -525,7 +525,7 @@ cannot express.
 ## 4. PROPOSAL: groups — classify the attackers, then act on the group
 
 > **Status: proposal, approved as such by the operator on 2026-12-08 (a
-> colleague's suggestion). Nothing is built. First step: G0, display only.
+> colleague's suggestion). G0.1 (display only) is built; G1 / G2 are not.
 > G0 is the next step (operator, 2026-12-08, after §3 was measured).
 > **G0.1 built 2026-12-09** (display only, no cost; §4.4 "as built").
 > G0a (the read) done 2026-12-08 night (journal): the rejects are a few
@@ -612,8 +612,9 @@ was this challenged" with a name and a cost instead of a count.
 - **Solvers sharing the key, two parts, an ESTIMATE** (decided at read time,
   from client-reported readings, labelled so on the page and in the API):
   people-like = real input (the input rescue's bar, `ptr ≥ 5` and
-  `mv ≥ 100`, or touch) or a path off the group's top path family; the farm
-  that got through = the rest. Each with grains, `v2_rescued` and countries.
+  `mv ≥ 100`, or touch) or a path none of the group's rejects used (unknown,
+  so not off, once the group's path set is capped); the farm that got
+  through = the rest. Each with grains, `v2_rescued` and countries.
   **The country is a column, never the split** (operator: no GR criterion).
 - **No cost** in G0.1 (operator); G0.2 adds origin time per group from the
   per-client origin seconds the daemon already keeps

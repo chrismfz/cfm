@@ -3,6 +3,7 @@ package webdetector
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -277,5 +278,117 @@ func TestChallengeGroups_SnapshotGroupsOnly(t *testing.T) {
 	st2 := newChallengeGroupStore()
 	if n, _ := st2.loadFrom(p, now); n != 1 || st2.Candidates() != 0 {
 		t.Fatalf("restored %d, candidates %d", n, st2.Candidates())
+	}
+}
+
+// A farm spread over many path families: its solvers on any of the group's
+// paths are the farm, not people; country decides nothing (a GR solver with
+// no input on the group's path is farm-through).
+func TestChallengeGroups_SpreadPathsAndCountry(t *testing.T) {
+	st := newChallengeGroupStore()
+	now := time.Now().UTC()
+	for i := 0; i < 30; i++ {
+		s := farmSolve(fmt.Sprintf("198.51.%d.7", i), "America/Chicago")
+		s.URI = fmt.Sprintf("/product-%d", i%10)
+		st.noteReject(groupObsOf(s, nil, now))
+	}
+	for i := 0; i < 10; i++ {
+		s := farmSolve(fmt.Sprintf("192.0.2.%d", i), "America/Chicago")
+		s.URI = fmt.Sprintf("/product-%d", i)
+		if i == 0 {
+			s.CountryISO = "GR"
+		}
+		st.noteSolve(groupObsOf(s, &humanitySignals{PTR: i32(1), MV: f64(0)}, now))
+	}
+	g := st.List(now, 0)
+	if len(g) != 1 || g[0].FarmThrough.Clients != 10 || g[0].PeopleLike.Clients != 0 {
+		t.Fatalf("spread farm: people %+v farm %+v", g[0].PeopleLike, g[0].FarmThrough)
+	}
+}
+
+// The network bar is exact (5 networks is a group, 4 is not), IPv6 clients
+// group by /48 networks and a /64 is one client, and Get never returns a
+// candidate.
+func TestChallengeGroups_BarIPv6AndGet(t *testing.T) {
+	st := newChallengeGroupStore()
+	now := time.Now().UTC()
+	for i := 0; i < 20; i++ { // 4 /48s, 20 rejects
+		st.noteReject(groupObsOf(farmSolve(fmt.Sprintf("2001:db8:%d::%d", i%4, i), "America/Chicago"), nil, now))
+	}
+	if g := st.List(now, 0); len(g) != 0 {
+		t.Fatalf("4 networks made a group")
+	}
+	var id string
+	for _, e := range st.keys {
+		id = e.ID
+	}
+	if _, ok := st.Get(id, now); ok {
+		t.Fatal("Get returned a candidate")
+	}
+	st.noteReject(groupObsOf(farmSolve("2001:db8:4::1", "America/Chicago"), nil, now))
+	st.noteReject(groupObsOf(farmSolve("2001:db8:4::2", "America/Chicago"), nil, now)) // same /64: one client
+	g := st.List(now, 0)
+	if len(g) != 1 || g[0].Nets != 5 || g[0].Clients != 5 { // one /64 per /48 here
+		t.Fatalf("5 networks: %+v", g)
+	}
+	full, ok := st.Get(id, now)
+	if !ok || full.Members[0] == "" {
+		t.Fatalf("Get: %v %+v", ok, full.Members)
+	}
+	if st.List(now, 1); len(st.List(now, 1)) != 1 {
+		t.Fatal("limit")
+	}
+}
+
+func TestChallengeGroups_DeviceAndUA(t *testing.T) {
+	m := farmSolve("198.51.100.1", "Asia/Shanghai")
+	m.UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) CriOS/131.0 Mobile/15E148"
+	m.UAFamily, m.UAMajor = "Chrome", 131
+	o := groupObsOf(m, nil, time.Now())
+	if o.parts.Device != "m" || o.uaMajor != "Chrome/131" {
+		t.Fatalf("device %q ua %q", o.parts.Device, o.uaMajor)
+	}
+	if o.parts.Tells != "sw_renderer,linux_sw" {
+		t.Fatalf("no_input must leave the key: %q", o.parts.Tells)
+	}
+}
+
+// The verify handler feeds the store: a ChallengeV2 reject opens a key, and
+// a solve under a known key is filed as a solver.
+func TestChallengeGroups_FedByVerify(t *testing.T) {
+	prev := challengeGroups
+	challengeGroups = newChallengeGroupStore()
+	t.Cleanup(func() { challengeGroups = prev })
+	base, capt := startVerifyServer(t)
+	const (
+		ip   = "203.0.113.19"
+		host = "shop.example.com"
+		ua   = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+	)
+	MarkChallengeV2(ip, host)
+	resp := postVerify(t, base, ip, host, ua, `{"v":1,"wd":true,"ptr":0,"tch":0,"key":0}`)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("want a reject, got %d", resp.StatusCode)
+	}
+	if n := len(challengeGroups.keys); n != 1 {
+		t.Fatalf("the reject was not filed: %d keys", n)
+	}
+	resp = postVerify(t, base, ip, host, ua, `{"v":1,"wd":false,"ptr":7,"tch":0,"key":2}`)
+	if resp.StatusCode == http.StatusForbidden {
+		t.Fatal("clean solve refused")
+	}
+	solved, _ := capt.counts()
+	if solved != 1 {
+		t.Fatalf("solved %d", solved)
+	}
+	// open the clean solve's key, then a second clean solve is a solver
+	challengeGroups.noteReject(groupObsOf(capt.solved[0], nil, time.Now().UTC()))
+	resp = postVerify(t, base, ip, host, ua, `{"v":1,"wd":false,"ptr":7,"tch":0,"key":2}`)
+	if resp.StatusCode == http.StatusForbidden {
+		t.Fatal("second clean solve refused")
+	}
+	k, _ := groupKeyOf(capt.solved[0])
+	if e := challengeGroups.keys[k]; e == nil || len(e.Solvers) != 1 {
+		t.Fatalf("the solve was not filed under its key: %+v", e)
 	}
 }

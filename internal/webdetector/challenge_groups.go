@@ -40,7 +40,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -211,14 +210,16 @@ func uaDevice(ua string) string {
 	return "d"
 }
 
-var reUAMajor = regexp.MustCompile(`(Chrome|CriOS|Firefox|FxiOS|Version)/(\d+)`)
-
-func uaMajor(ua string) string {
-	m := reUAMajor.FindStringSubmatch(ua)
-	if m == nil {
+// solveUAMajor is the UA family and major the verify already parsed
+// (UAFamily / UAMajor), never a second UA parser.
+func solveUAMajor(s ChallengeSolve) string {
+	if s.UAFamily == "" {
 		return "-"
 	}
-	return m[1] + "/" + m[2]
+	if s.UAMajor > 0 {
+		return s.UAFamily + "/" + strconv.Itoa(s.UAMajor)
+	}
+	return s.UAFamily
 }
 
 // tzRegion is the IANA zone's area (America/New_York → America).
@@ -228,13 +229,6 @@ func tzRegion(tz string) string {
 	}
 	if i := strings.IndexByte(tz, '/'); i > 0 {
 		return tz[:i]
-	}
-	return tz
-}
-
-func tzCity(tz string) string {
-	if tz == "" {
-		return "-"
 	}
 	return tz
 }
@@ -281,7 +275,7 @@ func pathFamily(uri string) string {
 		fam += "?" + strings.Join(keys, ",")
 	}
 	if len(fam) > 120 {
-		fam = fam[:120]
+		fam = strings.ToValidUTF8(fam[:120], "")
 	}
 	return fam
 }
@@ -294,7 +288,7 @@ func groupObsOf(s ChallengeSolve, sig *humanitySignals, at time.Time) groupObs {
 		client: ipkey.Client(s.IP), net: groupNet(s.IP),
 		host: orDash(s.Host), pathFam: pathFamily(s.URI),
 		cc: orDash(s.CountryISO), asn: int(s.ASN),
-		tzCity: tzCity(s.TZ), uaMajor: uaMajor(s.UA), lang: orDash(s.Lang),
+		tzCity: orDash(s.TZ), uaMajor: solveUAMajor(s), lang: orDash(s.Lang),
 		voices: orDash(s.Voices), h2fp: orDash(s.H2FP), ja4: orDash(s.JA4),
 		tzMis:   s.TZCC == "mismatch",
 		grain:   orDash(s.V2Grain),
@@ -560,16 +554,17 @@ func (e *groupEntry) view(withMembers bool) ChallengeGroup {
 	if t := topN(e.Sets["host"], 1); len(t) == 1 {
 		g.TopHost, g.TopHostPct = t[0], groupPct(t[0].N, e.Rejects)
 	}
-	topPath := ""
 	if t := topN(e.Sets["path"], 1); len(t) == 1 {
 		g.TopPath, g.TopPathPct = t[0], groupPct(t[0].N, e.Rejects)
-		topPath = t[0].V
 	}
+	// a solve's path is off the group's family only when none of the group's
+	// rejects used it; with the path set capped that is unknown (not off)
+	paths, pathsCapped := e.Sets["path"], e.SetsDropped["path"] > 0
 	people := solverSideBuilder{}
 	farm := solverSideBuilder{}
 	for _, sv := range e.Solvers {
-		// people-like: real input, or a path off the group's path family
-		if sv.RealInput || (topPath != "" && sv.PathFam != topPath) {
+		// people-like: real input, or a path none of the group's rejects used
+		if sv.RealInput || (!pathsCapped && paths[sv.PathFam] == 0) {
 			people.add(sv)
 		} else {
 			farm.add(sv)
@@ -797,6 +792,9 @@ func (st *challengeGroupStore) loadFrom(path string, now time.Time) (int, error)
 	var snap groupSnapshot
 	if err := json.Unmarshal(b, &snap); err != nil {
 		return 0, err
+	}
+	if snap.Version != 1 {
+		return 0, fmt.Errorf("snapshot %s is version %d, want 1: not loaded", path, snap.Version)
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
