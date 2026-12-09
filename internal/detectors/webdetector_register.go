@@ -44,6 +44,9 @@ type webdetectorWrapped struct {
 	// Track background servers so hot-reload waits for ports to be free.
 	srvWG    sync.WaitGroup
 	stopOnce sync.Once
+	// routesMux is this engine's route table behind webdetRoutesProxy; a
+	// stop swaps it back to webdetNotRunning while it is still the live one.
+	routesMux http.Handler
 	chalSrv  *webdet.ChallengeServer
 
 	// External alerts coming from background components (e.g. challenge server
@@ -55,9 +58,10 @@ type webdetectorWrapped struct {
 }
 
 var (
-	webdetRoutesOnce sync.Once
-	webdetRoutesMu   sync.RWMutex
-	webdetRoutesH    http.Handler = webdetNotRunning
+	webdetRoutesOnce    sync.Once
+	webdetRoutesMounted bool // set inside the Once (tests: init mounted them)
+	webdetRoutesMu      sync.RWMutex
+	webdetRoutesH       http.Handler = webdetNotRunning
 )
 
 // webdetNotRunning answers the engine's prefixes until an engine has
@@ -79,17 +83,30 @@ var webdetNotRunning = http.HandlerFunc(func(w http.ResponseWriter, r *http.Requ
 // dashboard catch-all.
 func registerWebdetRoutes() {
 	webdetRoutesOnce.Do(func() {
-		apiserver.Register(func(m *http.ServeMux) {
-			// The canonical prefix list lives NEXT TO the engine's route
-			// table (webdet.SharedAPIPrefixes) and a test pairs the two —
-			// a route group missing a proxied prefix falls through to the
-			// dashboard catch-all and callers get HTML instead of JSON
-			// (bit us with /api/v1/http3/ and again with /api/v1/clam/).
-			for _, prefix := range webdet.SharedAPIPrefixes() {
-				m.HandleFunc(prefix, webdetRoutesProxy)
-			}
-		})
+		webdetRoutesMounted = true
+		apiserver.Register(mountWebdetRoutes)
 	})
+}
+
+// mountWebdetRoutes puts the engine's prefixes on m. The canonical prefix
+// list lives NEXT TO the engine's route table (webdet.SharedAPIPrefixes) and
+// a test pairs the two — a route group missing a proxied prefix falls
+// through to the dashboard catch-all and callers get HTML instead of JSON
+// (bit us with /api/v1/http3/ and again with /api/v1/clam/).
+func mountWebdetRoutes(m *http.ServeMux) {
+	for _, prefix := range webdet.SharedAPIPrefixes() {
+		m.HandleFunc(prefix, webdetRoutesProxy)
+	}
+}
+
+// clearWebdetRoutesHandler swaps a stopped engine's routes back to
+// webdetNotRunning, unless a newer engine has already swapped in its own.
+func clearWebdetRoutesHandler(h http.Handler) {
+	webdetRoutesMu.Lock()
+	defer webdetRoutesMu.Unlock()
+	if h != nil && webdetRoutesH == h {
+		webdetRoutesH = webdetNotRunning
+	}
 }
 
 func setWebdetRoutesHandler(h http.Handler) {
@@ -219,6 +236,7 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 		// still exposing the newest engine state through the shared apiserver.
 		localMux := http.NewServeMux()
 		w.eng.RegisterHTTP(localMux)
+		w.routesMux = localMux
 		setWebdetRoutesHandler(localMux)
 
 		registerWebdetRoutes() // normally already done at init
@@ -509,6 +527,9 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 
 	if pctx.Err() != nil {
 		w.stopOnce.Do(func() {
+			// a detector turned off by a reload must not keep its routes
+			// serving a stopped engine (a reload's new engine swaps its own)
+			clearWebdetRoutesHandler(w.routesMux)
 			SetNginxBridge(nil) // avoid stale pointer after reload
 			webdet.SetChallengeAbuseHook(nil)
 			if b := w.eng.NginxBridge(); b != nil {

@@ -141,7 +141,14 @@ PprofWriteTimeout → SessionCookieTransport → goauth LoadAndSave →
   engine mux. Handlers that read "no vhost scope" as the operator's view rely
   on this. The shared apiserver reaches the engine mux through
   `webdetRoutesProxy` on the `SharedAPIPrefixes` (`http_api.go:21`;
-  registration `internal/detectors/webdetector_register.go:198`).
+  mounted at package init by `registerWebdetRoutes`,
+  `internal/detectors/webdetector_register.go`). Until an engine runs (a node
+  with the web detector off, or after a reload turned it off), the proxy's
+  handler is `webdetNotRunning`: an admin or scoped caller gets `503`
+  `{"available":false}` (a scoped caller learns only that the detector is
+  off), anyone else `403`. That includes `/api/v1/cpanel/user-info`, which
+  then answers an assertion-only request `403`: a cPanel plugin node
+  without the web detector has no engine to ask.
 - **CSRF** (`CSRFMiddleware`, `internal/apiserver/csrf_middleware.go:42`):
   POST/PUT/PATCH/DELETE requests authenticated by an ambient browser credential
   — the goauth session, the scoped embed cookie (SameSite=None, for the cPanel
@@ -247,7 +254,7 @@ is what the handler adds on top. Handler files are under `internal/webdetector/`
 
 ### Self-authenticating
 
-- `/api/v1/cpanel/user-info` (`handleCpanelUserInfo`, `cpanel_api_handlers.go:46`), the only engine route without `requireIdentity`. Authenticated by an actor assertion in `X-CFM-Actor-Assertion` only (`authorizePluginAssertion`: HMAC with the plugin assertion key, expiry, single-use nonce); admin and scoped tokens cannot use it, and a bearer-only request gets `401`. `?user=` must equal the assertion's subject (`403 actor mismatch`). Failures are counted per IP and per (IP, user) and briefly denied (`429`). The cPanel plugin calls it server-side over loopback to learn the account's domains (see "What a cPanel scoped token's vhost set holds") and DB users, then mints the scoped token. A `debug` reason is added to an error body only for a direct loopback call with `X-CFM-Debug: 1` and no `X-Real-IP` / `X-Forwarded-For` (`cfmDebugEnabledForRequest`, `:430`; since 2026-11-18): a request relayed by the edge never gets it.
+- `/api/v1/cpanel/user-info` (`handleCpanelUserInfo`, `cpanel_api_handlers.go:46`), the only engine route without `requireIdentity` (while the engine runs; with it off, `webdetNotRunning` answers, see above). Authenticated by an actor assertion in `X-CFM-Actor-Assertion` only (`authorizePluginAssertion`: HMAC with the plugin assertion key, expiry, single-use nonce); admin and scoped tokens cannot use it, and a bearer-only request gets `401`. `?user=` must equal the assertion's subject (`403 actor mismatch`). Failures are counted per IP and per (IP, user) and briefly denied (`429`). The cPanel plugin calls it server-side over loopback to learn the account's domains (see "What a cPanel scoped token's vhost set holds") and DB users, then mints the scoped token. A `debug` reason is added to an error body only for a direct loopback call with `X-CFM-Debug: 1` and no `X-Real-IP` / `X-Forwarded-For` (`cfmDebugEnabledForRequest`, `:430`; since 2026-11-18): a request relayed by the edge never gets it.
 
 ## apiserver routes (`internal/apiserver/`)
 
