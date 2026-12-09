@@ -57,6 +57,10 @@
 --                                         request: "cfm_apache*" = the site's
 --                                         origin, "cfm_challenge" = a request
 --                                         sent to CFM's challenge server,
+--                                         "cfm_challenge_resume" = a
+--                                         challenged POST stored for replay
+--                                         (a 303 to the challenge, since
+--                                         2026-12-09; before, "cfm_apache"),
 --                                         "cfm_own" = the challenge page and
 --                                         the verify themselves (web confs,
 --                                         since 2026-12-04; before, they kept

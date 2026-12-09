@@ -51,7 +51,9 @@ type LogRec struct {
 	Upstream bool
 	// UpstreamName is the edge's $cfm_upstream (log-cfm.lua column 12):
 	// "cfm_apache*" is the site's origin, "cfm_challenge" CFM's own challenge
-	// server (a challenged request HAS an upstream time), "cfm_own" the
+	// server (a challenged request HAS an upstream time),
+	// "cfm_challenge_resume" a challenged POST the edge stored for replay and
+	// answered with a 303 to the challenge (no upstream), "cfm_own" the
 	// challenge page and the verify themselves (web listeners; a panel
 	// listener's keeps its "cfm_panel_<port>"). "-" when the edge
 	// routed nowhere it names; empty when the line had no such column (an

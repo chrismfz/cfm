@@ -2084,7 +2084,7 @@ Key invariants:
 | `block` | Direct WAF block |
 | `block_pc` | challenge converted to block under clearance + high-risk reason |
 | `challenge` | WAF challenge, no clearance |
-| `challenge_resume` | Challenge with POST-resume token |
+| `challenge_resume` | Challenge with POST-resume token (logged `up=cfm_challenge_resume`, never the origin's `cfm_apache`) |
 | `block_replayed` | UNCLEARED POST replay re-triggered a challenge → 403 (a cleared replay is converted / fast-pathed instead) |
 | `challenge_forced` | nginx-marked location forced challenge |
 

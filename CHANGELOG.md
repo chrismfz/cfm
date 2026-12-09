@@ -20,7 +20,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **A challenged POST the edge stores for replay no longer logs as if it reached the site.** When a challenge (a traffic rule, a vhost or IP challenge, a WAF challenge) meets a form POST, the edge keeps the POST and answers a 303 to the challenge; the POST is replayed after the solve. That 303 was logged `up=cfm_apache`, the site's origin, so in the access log a bot's blocked registration read as one the site answered (on 2026-12-09 a shop's "3 POSTs after the rule" were these). It is now `up=cfm_challenge_resume`: counted as a challenge in the traffic mix, booked to the vhost's open automatic arm as challenged, written to `access.cfm.log` with the other challenges, and read as a re-challenge by the post-solve signal. The label needs the new edge Lua and the traffic-mix count the new daemon; the `access.cfm.log` routing also needs the new confs (`cfm-edge.conf` / `openresty.conf` / `angie.conf`).
 
 ## 2026.12.09
 

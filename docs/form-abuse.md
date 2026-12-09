@@ -121,12 +121,13 @@ compares the 2 h before the rules with the 2 h after.
   RCN matches no live reject group. It is a population of its own.
 - **A logging gap, found here.** A challenged POST the edge stores for
   replay (`store_post_resume`, the 303 to `/__cfm_challenge?next=…cfm_rt=…`)
-  is logged `up=cfm_apache`: `cfm.lua` leaves `$cfm_upstream` at its
+  was logged `up=cfm_apache`: `cfm.lua` left `$cfm_upstream` at its
   default on both `challenge_resume` returns (Step 2 and Step 3).
   - In the access log, such a POST reads as one that reached the origin.
     freedivegear's "3 POSTs with 303 after the rule" were these.
-  - F0 must not count them as successes. The fix is to set
-    `cfm_upstream` on those returns: the first, small change before F0.
+  - F0 must not count them as successes. Fixed before F0: both returns
+    now log `up=cfm_challenge_resume` (an older edge still logs
+    `cfm_apache`, §8).
 
 So the "before F0" question in §5 is answered yes: a challenge on the form
 page stops these farms and cuts the mail within the hour.
@@ -455,9 +456,10 @@ These belong in `docs/mail-abuse.md` and are planned there, not here.
 
 - **Edge log retention is days** (12-02 to 12-07 by node). The baseline
   comes from the daemon's own persisted counters, not a log read.
-- **A stored-for-replay POST is logged `up=cfm_apache`** until the §1.1 fix
-  lands. Count it by its 303 to `/__cfm_challenge?…cfm_rt=`, never as an
-  origin answer.
+- **A stored-for-replay POST was logged `up=cfm_apache`** on an edge older
+  than the §1.1 fix (2026-12-09), which labels it `up=cfm_challenge_resume`.
+  On an older edge, count it by its 303 to `/__cfm_challenge?…cfm_rt=`,
+  never as an origin answer.
 - **No form bodies.** The form facts carry which fields were present,
   never their values. A 200's meaning is known only where a success page,
   a 302 or `logged_in` says so.
