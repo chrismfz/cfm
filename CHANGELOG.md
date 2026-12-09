@@ -20,7 +20,18 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **Config sync to mailcow's rspamd.** cfm-web can now send rule files to a
+  mailcow node too: `myip-*.cf` files (only those, directly in the dir) under
+  `/opt/mailcow-dockerized/data/conf/rspamd/custom/`, with the
+  post-update command `mailcow restart rspamd`. The agent runs `rspamadm
+  configtest` in the running container before restarting it: a failing
+  configtest rolls the files back and parks that version without a restart,
+  a container that does not come back is restarted on the old files, and
+  with the container down the files are put back and tried again on the next
+  sync. This lets mymail take cfm-web's bank/brand-spoof rules (Config #31,
+  #33) instead of a hand-copied file. The rest of that dir (mailcow's
+  whitelist maps, `.conf` includes) stays out of reach.
 
 ## 2026.12.09
 
