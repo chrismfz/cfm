@@ -446,11 +446,18 @@ it already held root and is taking back an euid it dropped on purpose
 of 2026-11/12 was that shape (`whostmgr`, `cagefs_enter_user`,
 Passenger, DirectAdmin, `unattended-upgrades`, all `user=root`); the
 threat, a tenant's real and saved uid gaining euid 0, is not. CRED-003
-skips `old_uid == 0` the same way. The program then checks the exe inode's live mode
+skips `old_uid == 0` the same way. The cost: code injected into such a
+privilege-separated root daemon while its euid is an account can take
+root back with `seteuid(0)` unseen by CRED-002 (the kernel lets it, and
+at this hook it is identical to the daemon's own regain); its next step
+is what the EXEC and FS policies watch. The program then checks the exe inode's live mode
 (`S_ISUID`), which stays correct across package upgrades, then falls
-back to `cfm_setuid_inodes`: the `allow_exe` paths, for daemons that
-reach euid 0 without a suid bit (`directadmin`, `cpanel`, lvestats,
-and any the operator adds). No watched-uid gate.
+back to `cfm_setuid_inodes`: the `allow_exe` paths, for a binary that
+reaches euid 0 without a suid bit while its real and saved uid are not
+0. The daemons the list was built for (`directadmin`, `cpanel`,
+lvestats) run with real uid 0 and are now skipped before it, so the map
+is under review for retirement once the fleet shows it suppresses
+nothing. No watched-uid gate.
 
 **The trust map holds `allow_exe` only, re-synced every 60 s**
 (`inode_maps_sync.go`). Until 2026-12 it also held a start-time walk of
