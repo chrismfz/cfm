@@ -80,6 +80,57 @@ baseline):**
 - Fast, assetless AJAX from crawler ranges (`wc-ajax` cart fragments) is
   normal and must never be keyed on.
 
+### 1.1 The manual test: does a challenge stop it? (2026-12-09 night)
+
+The #1998 / #2000 recipe as hand-made `challenge_v2` rules (priority 220)
+on the attacked form paths: greekdeli-hk, freedivegear, ndnodo (titan),
+joinjewels, crystalpepper (mars), kinesiotherapy, laura-flowers (orion).
+sivikat (orion) and mrrizos (earth) already had such a rule. The read
+compares the 2 h before the rules with the 2 h after.
+
+**Form POSTs reaching the origin:**
+
+| Site | Before | After |
+|---|---|---|
+| sivikat | 294 | 0 (462 GETs challenged) |
+| kinesiotherapy | 19 | 2 |
+| laura-flowers | 11 | 1 |
+| crystalpepper | 11 | 0 |
+| ndnodo | 12 | 0 |
+| joinjewels | 6 | 0 |
+| greekdeli-hk | 4 | 0 |
+
+- **Why it works.** The bots load the form page first (for its nonce),
+  meet the challenge there and never post.
+- **The mail stopped.** "Account created" mails in exim, before → after:
+  - joinjewels 4 → 0;
+  - freedivegear 4 → 0;
+  - crystalpepper 7 → 0;
+  - greekdeli-hk 1 → 0;
+  - mrrizos 2 → 0.
+- **Nobody passed.** Every challenge outcome on these hosts (20) was a
+  `v2_reject` from RCN, `tls_fp c28caa00`, with tells **`webdriver`** +
+  `sw_renderer` + `no_input`. There was no solve and no confirm.
+  - RCN is a driven browser (Selenium / Puppeteer) that fetches assets and
+    declares itself.
+  - freedivegear's AS219329 bot (Chrome/145, one UA) never even posted a
+    verify: a plain HTTP client.
+- **No people met it.** No GR/CY client was challenged in the window, but
+  it was night. The cost to people is the next daily read's.
+- **Groups.** No `would_group` / `would_group_pre` line on these hosts:
+  RCN matches no live reject group. It is a population of its own.
+- **A logging gap, found here.** A challenged POST the edge stores for
+  replay (`store_post_resume`, the 303 to `/__cfm_challenge?next=…cfm_rt=…`)
+  is logged `up=cfm_apache`: `cfm.lua` leaves `$cfm_upstream` at its
+  default on both `challenge_resume` returns (Step 2 and Step 3).
+  - In the access log, such a POST reads as one that reached the origin.
+    freedivegear's "3 POSTs with 303 after the rule" were these.
+  - F0 must not count them as successes. The fix is to set
+    `cfm_upstream` on those returns: the first, small change before F0.
+
+So the "before F0" question in §5 is answered yes: a challenge on the form
+page stops these farms and cuts the mail within the hour.
+
 ## 2. The rules this plan keeps
 
 The doctrine is challenge-arming.md §5.1. For forms it means:
@@ -254,9 +305,11 @@ can read never copies recipients or script directories.
 
 ## 5. The steps
 
-### Before F0: does a challenge stop it?
+### Before F0: does a challenge stop it? (answered yes, §1.1)
 
 The F2 arm is only worth building if a challenge on the form cuts the mail.
+The 2026-12-09 manual test (§1.1) answered it for RCN and the AS219329 bot.
+The people's cost is still to read in daylight.
 1. **Run the manual #1998 recipe on 2–3 RCN victim sites** (greekdeli,
    joinjewels, seretistravel: the operator's call). Count their "account
    created" / "confirm" mails in the days before and after.
@@ -402,6 +455,9 @@ These belong in `docs/mail-abuse.md` and are planned there, not here.
 
 - **Edge log retention is days** (12-02 to 12-07 by node). The baseline
   comes from the daemon's own persisted counters, not a log read.
+- **A stored-for-replay POST is logged `up=cfm_apache`** until the §1.1 fix
+  lands. Count it by its 303 to `/__cfm_challenge?…cfm_rt=`, never as an
+  origin answer.
 - **No form bodies.** The form facts carry which fields were present,
   never their values. A 200's meaning is known only where a success page,
   a 302 or `logged_in` says so.
