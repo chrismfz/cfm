@@ -55,14 +55,50 @@ type webdetectorWrapped struct {
 }
 
 var (
-	webdetRoutesOnce sync.Once
-	webdetRoutesMu   sync.RWMutex
-	webdetRoutesH    http.Handler = http.NotFoundHandler()
+	webdetRoutesOnce    sync.Once
+	webdetRoutesMounted bool // set inside the Once (tests: init mounted them)
+	webdetRoutesMu      sync.RWMutex
+	webdetRoutesH       http.Handler = webdetNotRunning
 )
+
+// webdetNotRunning answers the engine's prefixes until an engine has
+// started (a node with the web detector off, such as a mail-only node): a
+// JSON 503, never the dashboard HTML the catch-all would serve, and only to
+// an authenticated caller, as the engine's own routes.
+var webdetNotRunning = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	if !webdet.RequireScopedOrAdmin(w, r) {
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = w.Write([]byte(`{"error":"the web detector is not running on this node ([webdetector] disabled or not started)","available":false}` + "\n"))
+})
+
+// registerWebdetRoutes mounts the engine's prefixes on the shared apiserver
+// once, at package init: a node whose web detector never starts still
+// answers them (webdetNotRunning) instead of falling through to the
+// dashboard catch-all.
+func registerWebdetRoutes() {
+	webdetRoutesOnce.Do(func() {
+		webdetRoutesMounted = true
+		apiserver.Register(mountWebdetRoutes)
+	})
+}
+
+// mountWebdetRoutes puts the engine's prefixes on m. The canonical prefix
+// list lives NEXT TO the engine's route table (webdet.SharedAPIPrefixes) and
+// a test pairs the two — a route group missing a proxied prefix falls
+// through to the dashboard catch-all and callers get HTML instead of JSON
+// (bit us with /api/v1/http3/ and again with /api/v1/clam/).
+func mountWebdetRoutes(m *http.ServeMux) {
+	for _, prefix := range webdet.SharedAPIPrefixes() {
+		m.HandleFunc(prefix, webdetRoutesProxy)
+	}
+}
 
 func setWebdetRoutesHandler(h http.Handler) {
 	if h == nil {
-		h = http.NotFoundHandler()
+		h = webdetNotRunning
 	}
 	webdetRoutesMu.Lock()
 	webdetRoutesH = h
@@ -189,19 +225,7 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 		w.eng.RegisterHTTP(localMux)
 		setWebdetRoutesHandler(localMux)
 
-		webdetRoutesOnce.Do(func() {
-			apiserver.Register(func(m *http.ServeMux) {
-				// The canonical prefix list lives NEXT TO the engine's route
-				// table (webdet.SharedAPIPrefixes) and a test pairs the two —
-				// a route group missing a proxied prefix falls through to the
-				// dashboard catch-all and callers get HTML instead of JSON
-				// (bit us with /api/v1/http3/ and again with /api/v1/clam/).
-				for _, prefix := range webdet.SharedAPIPrefixes() {
-					m.HandleFunc(prefix, webdetRoutesProxy)
-				}
-			})
-			logging.Logf("[webdetector] routes registered on shared apiserver")
-		})
+		registerWebdetRoutes() // normally already done at init
 		logging.Logf("[webdetector] routes handler updated")
 
 		if strings.TrimSpace(w.cfg.APIListen) != "" {
@@ -576,6 +600,7 @@ func scanFolderSourceForDebug(dir, glob string, recursive bool, st *core.State, 
 }
 
 func init() {
+	registerWebdetRoutes()
 	meta.Register(meta.DetectorMeta{
 		TypeKey:          "webdetector",
 		Title:            "Web detector",
