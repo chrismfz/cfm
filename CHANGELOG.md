@@ -38,6 +38,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   - Also: the daemon now re-syncs the FS-008 kernel-knob map every
     minute, like the other inode maps.
 
+- **Config sync to mailcow's rspamd.** cfm-web can now send rule files to a
+  mailcow node too: `myip-*.cf` files (only those, directly in the dir) under
+  `/opt/mailcow-dockerized/data/conf/rspamd/custom/`, with the
+  post-update command `mailcow restart rspamd`. Whenever rspamd files change,
+  and before any rspamd restart, the agent checks rspamd answers `rspamc
+  stat` and runs `rspamadm configtest` in its container: "syntax BAD" rolls
+  the files back and parks that version without a restart; rspamd not
+  serving, or a configtest that could not run, puts the files back unparked
+  and waits 5 minutes before trying again. After the restart rspamd must
+  answer `rspamc stat` again, or the files are rolled back and it is
+  restarted on the old ones. (configtest checks rspamd's config; a rule whose
+  regexp does not compile is skipped by rspamd, not fatal.) This lets mymail take cfm-web's bank/brand-spoof rules (Config #31,
+  #33) instead of a hand-copied file. The rest of that dir (mailcow's
+  whitelist maps, `.conf` includes) stays out of reach.
 ### Fixed
 - **cfm-lsm CFML-OBS-004 (ptrace) mails only for an attach or a read of
   another user's process.**
