@@ -57,6 +57,9 @@ func TestChallengeLineJSON_Shapes(t *testing.T) {
 			map[string]any{"tag": "challenge_origin_5xx", "host": "a", "event": nil, "words": []any{"origin"},
 				"msg": "failing: 3 5xx of 9 clients"}},
 		{`plain text, no tag`, map[string]any{"msg": "plain text, no tag"}},
+		// an empty bare value is not reported: no key
+		{`[challenge] ip=1.1.1.1 rule=R ttl=10m enforced=challenge fails= escalated=`,
+			map[string]any{"tag": "challenge", "ip": "1.1.1.1", "rule": "R", "ttl": "10m", "enforced": "challenge"}},
 		{`[challenge] ip=1 ua="unterminated`, map[string]any{"tag": "challenge", "ip": "1", "msg": `ua="unterminated`}},
 		{`[challenge] ip=1 uri="/x result=solved ua="M"`, map[string]any{"tag": "challenge", "ip": "1", "msg": `uri="/x result=solved ua="M"`}},
 		// a Host header nginx accepts: one bare value, never a forged key

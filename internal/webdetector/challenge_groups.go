@@ -679,6 +679,16 @@ func (b *solverSideBuilder) side() GroupSolverSide {
 	return s
 }
 
+// sortGroupsByRejects orders entries most rejects first, then by id.
+func sortGroupsByRejects(groups []*groupEntry) {
+	sort.Slice(groups, func(i, j int) bool {
+		if groups[i].Rejects != groups[j].Rejects {
+			return groups[i].Rejects > groups[j].Rejects
+		}
+		return groups[i].ID < groups[j].ID
+	})
+}
+
 // List returns the live groups (candidates left out), most rejects first, at
 // most limit (groupListMax when 0 or above it).
 func (st *challengeGroupStore) List(now time.Time, limit int) []ChallengeGroup {

@@ -16,7 +16,8 @@ import (
 //   - "tag" / "sub": the leading [tag] and [sub] ([challenge][vhost] → tag
 //     challenge, sub vhost; a third bracket joins sub with "/"); a line
 //     without one is {"ts", "msg"};
-//   - key=value pairs become keys; a Go-quoted value is unquoted; a key
+//   - key=value pairs become keys (an empty bare value, `fails=`, is not
+//     reported, so no key); a Go-quoted value is unquoted; a key
 //     repeated on the line keeps its FIRST value and is named in "dup" (the
 //     writers write each key once, and a client-controlled value is quoted or
 //     percent-encoded, so a repeat can only be a forgery);
@@ -122,7 +123,9 @@ func ChallengeLineJSON(msg string, now time.Time) []byte {
 			val = after[:sp]
 		}
 		sawKey = true
-		set(key, challengeJSONValue(key, val))
+		if val != "" { // `fails= escalated=`: not reported, so not a key
+			set(key, challengeJSONValue(key, val))
+		}
 		rest = after[len(val):]
 	}
 	if _, prose := obj["msg"]; prose && !sawKey {

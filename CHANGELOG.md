@@ -20,7 +20,23 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **Shadow reading: would a reject group have caught this client (G1, log
+  only).** A solve, reject or confirm line whose key is a live reject group
+  now carries `would_group=<id>`. Before the challenge, a request that
+  matches a live group's pre-challenge signature (TLS fingerprint,
+  mobile/desktop, one of its hosts and paths) writes one
+  `would_group_pre=<id>` line per client and group per 10 minutes, so a read
+  can tell how many of the clients a group would catch turn out to be people.
+  The edge now passes the client's TLS fingerprint (already computed for the
+  fingerprint policy) to the daemon's decision for this. Nothing decides from
+  either line. `[webdetector] CHALLENGE_GROUP_SHADOW = 0` turns both off.
+
+### Changed
+- **The challenges JSON log leaves out an empty value.** The enforcement
+  lines wrote `fails=` and `escalated=` with nothing after them, which the
+  JSON log carried as `"fails":""`; such a field is now absent (not
+  reported), as everywhere else.
 
 ## 2026.12.09
 

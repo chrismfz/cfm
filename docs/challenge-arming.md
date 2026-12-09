@@ -639,6 +639,31 @@ was this challenged" with a name and a cost instead of a count.
   load's 32 MB limit. Nothing reads it to
   decide.
 
+**G1 as built (2026-12-09, shadow; `challenge_groups_shadow.go`,
+`CHALLENGE_GROUP_SHADOW`, default on). Log only: nothing decides from it.**
+
+- **After the challenge (G1a):** every solved / reject / confirm line whose
+  key is a live group carries `would_group=<id>`. A people count is a read of
+  these lines: the solves with real input, the grains they passed under, the
+  countries (a column, never the split).
+- **Before the challenge (G1b):** the bridge's decision gets the client's TLS
+  tuple from the edge (`fp=`, the tuple `cfm.lua` Step 0c already computed,
+  `cfm_decision.lua` `tlsfp_arg`; none on plain HTTP, a trusted-proxy relay
+  or with Step 0c skipped) and matches it against a read-only snapshot of
+  the live groups' pre-challenge signature: `tls_fp`, mobile/desktop from
+  the UA, one of the group's hosts, and one of its path families (the host
+  alone when the group rotates paths, more than 16 families). A group with no
+  `tls_fp` is never matched (the rest is the whole vhost's audience). A match
+  writes `[challenge] would_group_pre=<id> ip= host= path= tls_fp= dev=`, once
+  per client and group per 10 minutes. The snapshot holds at most 200 groups
+  (most rejects first) and is rebuilt at most every 10 s; a request never
+  takes the store's lock. A clean-allow cached at the edge (≤ 90 s) skips the
+  decision, so a client's later requests in that window are not seen.
+- **The read:** join `would_group_pre` (by client) to the same client's
+  later outcome rows: how many pre-matched clients solved with real input
+  (people the group's pre signature would catch), how many were rejected
+  (the farm), how many never came back.
+
 **G1, shadow.** `would_group=<id>` on a new client that matches a live
 group's signature. Measure how many people it would catch (GR/CY with real
 input, solvers, the people's arms' clients), and **how much of the signature
