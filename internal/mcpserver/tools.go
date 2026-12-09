@@ -43,6 +43,7 @@ func registerTools(srv *mcp.Server, d Deps) {
 	registerWAFRuleDetail(srv, d)
 	registerChallengeVhosts(srv, d)
 	registerChallengeEvents(srv, d)
+	registerChallengeGroups(srv, d)
 	registerSuspiciousHosts(srv, d)
 	registerTopTalkers(srv, d)
 	registerHotIPs(srv, d)
@@ -330,6 +331,27 @@ func registerChallengeEvents(srv *mcp.Server, d Deps) {
 		setInt(q, "limit", in.Limit)
 		setStr(q, "host", in.Host)
 		return dispatchJSON(ctx, d, "/api/v1/challenge/events", q)
+	})
+}
+
+type challengeGroupsInput struct {
+	ID    string `json:"id,omitempty" jsonschema:"one group's id (from the list) to drill into, with its member clients; omit to list"`
+	Limit int    `json:"limit,omitempty" jsonschema:"max groups to list (most rejects first); default and cap 200"`
+}
+
+func registerChallengeGroups(srv *mcp.Server, d Deps) {
+	mcp.AddTool(srv, &mcp.Tool{
+		Annotations: readOnly,
+		Name:        "challenge_groups",
+		Description: "The challenge's live reject GROUPS (G0, display only — nothing reads them to decide): ChallengeV2 rejects filed under one key, tls_fp | tells (no_input left out) | mobile/desktop | scr | fnt | cvh | tz region, which keeps each bot-farm image in one group while the fields a farm rotates (tz city, dm, UA major, lang, voices, h2fp, ja4, cc, ASN) are shown as sets. A key is a group once it has 20+ rejects from 5+ networks (/24, IPv6 /48) and lives 24 h after its last reject. Per group: the signature, rejects, clients (an IPv6 /64 is one), networks, tz_mismatch_pct, UTC hours, the top host and path family with their share, the top-5 sets, and the solvers sharing the key in two parts: solvers_people_like (real input — the input rescue's bar or touch — or a path off the group's path family) and solvers_farm_through (the rest: the farm that got through), each with its grains, v2_rescued and countries (a column only, never a criterion). A group is a population (cvh is a software renderer's hash, the tls_fp stock Chrome's), never one client. Omit id to list; pass id for one group with its member clients. node=\"all\" gives the fleet: the same farm has the same id on every node. Answers \"are these thousands of rejects a few groups, which, where, and did any of them get through?\"",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in challengeGroupsInput) (*mcp.CallToolResult, any, error) {
+		q := url.Values{}
+		if in.ID != "" {
+			setStr(q, "id", in.ID)
+			return dispatchJSON(ctx, d, "/api/v1/challenge/group", q)
+		}
+		setInt(q, "limit", in.Limit)
+		return dispatchJSON(ctx, d, "/api/v1/challenge/groups", q)
 	})
 }
 

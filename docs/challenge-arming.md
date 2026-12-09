@@ -527,6 +527,7 @@ cannot express.
 > **Status: proposal, approved as such by the operator on 2026-12-08 (a
 > colleague's suggestion). Nothing is built. First step: G0, display only.
 > G0 is the next step (operator, 2026-12-08, after §3 was measured).
+> **G0.1 built 2026-12-09** (display only, no cost; §4.4 "as built").
 > G0a (the read) done 2026-12-08 night (journal): the rejects are a few
 > groups under K = tls_fp | tells | mobile/desktop | scr, with tz city,
 > `dm` and UA major as sets; `fnt` + `cvh` + the tz region tell the groups
@@ -587,6 +588,37 @@ arms (`arm_farm=1`, `rejected_unsolved`), from data already logged:
 A "Groups" view in cfm-admin (and an MCP read). It decides nothing. It
 answers whether 5 000 IPs really are 2–3 groups, and it answers staff's "why
 was this challenged" with a name and a cost instead of a count.
+
+**G0.1 as built (2026-12-09, operator decisions the same day).**
+`internal/webdetector/challenge_groups.go`, fed at verify (no log re-read):
+
+- **Key:** `tls_fp | tells (no_input left out) | m/d | scr | fnt | cvh |
+  tz region` (the G0b read: one cell per farm image, no split). Every
+  ChallengeV2 reject is filed; a solve is filed only under a key that
+  exists (it never creates one). The id is a hash of the key, so the same
+  farm has the same id on every node.
+- **Bar:** a key is a group at 20+ rejects from 5+ networks (/24, IPv6 /48);
+  below it a candidate. A group lives 24 h after its last reject
+  (conservative, operator). Bounded: 5 000 keys (a candidate is evicted
+  before a group), 2 000 members and 2 000 solvers per group, 64 values per
+  set; the rest is counted.
+- **Shown:** the signature; rejects, clients (an IPv6 /64 is one), networks,
+  `tz_mismatch_pct`, UTC hours; the top host and path family (first path
+  segment + sorted query keys) with their share; the top-5 sets (host,
+  path, cc, asn, tz city, dm, UA major, lang, voices, h2fp, ja4).
+- **Solvers sharing the key, two parts** (decided at read time):
+  people-like = real input (the input rescue's bar, `ptr ≥ 5` and
+  `mv ≥ 100`, or touch) or a path off the group's top path family; the farm
+  that got through = the rest. Each with grains, `v2_rescued` and countries.
+  **The country is a column, never the split** (operator: no GR criterion).
+- **No cost** in G0.1 (operator); G0.2 adds origin time per group from the
+  per-client origin seconds the daemon already keeps
+  (`abuse_shadow_distributed`).
+- **Where:** `GET /api/v1/challenge/groups` / `group?id=` (admin only), MCP
+  `challenge_groups` (`node="all"` for the fleet), cfm-admin Web Detector →
+  Groups. Saved to `/var/lib/cfm/challenge_groups.json` every 5 minutes and
+  at stop, restored at start (a deploy keeps the last 24 h). Nothing reads
+  it to decide.
 
 **G1, shadow.** `would_group=<id>` on a new client that matches a live
 group's signature. Measure how many people it would catch (GR/CY with real

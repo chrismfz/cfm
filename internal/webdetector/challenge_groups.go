@@ -1,0 +1,735 @@
+package webdetector
+
+// Challenge groups (G0.1, display only; docs/challenge-arming.md §4.4).
+//
+// Every ChallengeV2 reject is filed under a group key built from what the
+// verify already read:
+//
+//	tls_fp | tells (no_input left out) | m/d | scr | fnt | cvh | tz region
+//
+// The fleet read of 2026-12-08 (G0a / G0b) found this key keeps each farm
+// image in one cell without splitting it: the fields a farm rotates (tz city,
+// dm, UA major, cc, ASN, lang, voices, h2fp, the JA4 variant) are kept as
+// SETS, never in the key, and ja4 / h2fp separate nothing (stock Chrome, a
+// population). A key becomes a GROUP once it has groupMinRejects rejects from
+// groupMinNets distinct networks within groupTTL; below that it is a
+// candidate. A group lives while it rejects (groupTTL after its last one).
+//
+// Solves sharing a live key are kept in two parts, decided at read time:
+// people-like (real input — the input rescue's bar, or touch — or a path
+// outside the group's top path family) and the farm that got through (the
+// rest), each with its grain and v2_rescued. The country is shown as a
+// column only, never used to decide (doctrine: GR/CY is never a criterion).
+//
+// It decides NOTHING: no challenge, ask, ban or score reads it. A group is a
+// population (cvh is a software renderer's hash, the tls_fp stock Chrome's);
+// G1 (would_group=, shadow) is the next step, gated on the people it would
+// catch. Bounded: groupMaxKeys keys, groupMaxMembers members and solvers per
+// group, groupMaxSet values per set; the rest is counted, never kept.
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"cfm/internal/ipkey"
+)
+
+const (
+	groupMinRejects = 20             // rejects in the TTL before a key is a group
+	groupMinNets    = 5              // distinct /24 (IPv4) or /48 (IPv6) networks
+	groupTTL        = 24 * time.Hour // a group lives this long after its last reject
+	groupMaxKeys    = 5000           // groups and candidates together
+	groupMaxMembers = 2000           // rejected clients kept per group (the rest counted)
+	groupMaxSolvers = 2000           // solving clients kept per group
+	groupMaxSet     = 64             // values kept per set (tz city, ASN, host, …)
+	groupListMax    = 200            // groups returned by a list read
+	groupSweepEvery = time.Minute
+)
+
+// ChallengeGroupsPath is the snapshot the daemon saves and restores (a var so
+// tests point it at a temp dir; CLAUDE.md §5).
+var ChallengeGroupsPath = "/var/lib/cfm/challenge_groups.json"
+
+// ChallengeGroupsSaveEvery is the periodic save's interval.
+const ChallengeGroupsSaveEvery = 5 * time.Minute
+
+// groupObs is one verify outcome's reading, everything the store needs.
+type groupObs struct {
+	key       string
+	parts     GroupKeyParts
+	client    string // ipkey.Client: an IPv6 client is its /64
+	net       string // /24 or /48
+	host      string
+	pathFam   string
+	cc        string
+	asn       int
+	tzCity    string
+	dm        string
+	uaMajor   string
+	lang      string
+	voices    string
+	h2fp      string
+	ja4       string
+	tzMis     bool
+	realInput bool
+	grain     string
+	rescued   string
+	at        time.Time
+}
+
+// GroupKeyParts are the group key's fields, shown as the signature.
+type GroupKeyParts struct {
+	TLSFP    string `json:"tls_fp"`
+	Tells    string `json:"tells"`
+	Device   string `json:"device"` // m (mobile UA) / d
+	Scr      string `json:"scr"`
+	Fnt      string `json:"fnt"`
+	CVH      string `json:"cvh"`
+	TZRegion string `json:"tz_region"`
+}
+
+type groupMember struct {
+	First time.Time `json:"first"`
+	Last  time.Time `json:"last"`
+	N     int       `json:"n"`
+	Net   string    `json:"net"`
+}
+
+type groupSolver struct {
+	Last      time.Time `json:"last"`
+	N         int       `json:"n"`
+	RealInput bool      `json:"real_input,omitempty"`
+	PathFam   string    `json:"path_fam"`
+	Grain     string    `json:"grain"`
+	Rescued   string    `json:"rescued,omitempty"`
+	CC        string    `json:"cc,omitempty"`
+	Host      string    `json:"host"`
+}
+
+// groupEntry is one key's state; JSON for the snapshot.
+type groupEntry struct {
+	ID             string                    `json:"id"`
+	Parts          GroupKeyParts             `json:"parts"`
+	First          time.Time                 `json:"first"`
+	Last           time.Time                 `json:"last"`
+	Rejects        int                       `json:"rejects"`
+	TZMismatch     int                       `json:"tz_mismatch"`
+	Members        map[string]*groupMember   `json:"members"`
+	MembersDropped int                       `json:"members_dropped"`
+	Nets           map[string]int            `json:"nets"`
+	Hours          [24]int                   `json:"hours"` // UTC
+	Sets           map[string]map[string]int `json:"sets"`
+	SetsDropped    map[string]int            `json:"sets_dropped,omitempty"`
+	Solvers        map[string]*groupSolver   `json:"solvers"`
+	SolversDropped int                       `json:"solvers_dropped"`
+}
+
+type challengeGroupStore struct {
+	mu        sync.Mutex
+	keys      map[string]*groupEntry
+	lastSweep time.Time
+}
+
+var challengeGroups = newChallengeGroupStore()
+
+func newChallengeGroupStore() *challengeGroupStore {
+	return &challengeGroupStore{keys: map[string]*groupEntry{}}
+}
+
+func (e *groupEntry) isGroup() bool {
+	return e.Rejects >= groupMinRejects && len(e.Nets) >= groupMinNets
+}
+
+// groupKeyOf builds the key and its id from a solve.
+func groupKeyOf(s ChallengeSolve) (string, GroupKeyParts) {
+	p := GroupKeyParts{
+		TLSFP:    orDash(s.TLSFP),
+		Tells:    tellsWithoutNoInput(s.HumanityTells),
+		Device:   uaDevice(s.UA),
+		Scr:      orDash(s.Scr),
+		Fnt:      orDash(s.Fnt),
+		CVH:      orDash(s.CVH),
+		TZRegion: tzRegion(s.TZ),
+	}
+	k := strings.Join([]string{p.TLSFP, p.Tells, p.Device, p.Scr, p.Fnt, p.CVH, p.TZRegion}, "|")
+	return k, p
+}
+
+func groupIDOf(key string) string {
+	h := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(h[:5])
+}
+
+func tellsWithoutNoInput(tells string) string {
+	if tells == "" || tells == "-" {
+		return "-"
+	}
+	var out []string
+	for _, t := range strings.Split(tells, ",") {
+		if t != "" && t != "no_input" {
+			out = append(out, t)
+		}
+	}
+	if len(out) == 0 {
+		return "-"
+	}
+	return strings.Join(out, ",")
+}
+
+func uaDevice(ua string) string {
+	u := strings.ToLower(ua)
+	for _, m := range []string{"mobi", "iphone", "android", "ipad"} {
+		if strings.Contains(u, m) {
+			return "m"
+		}
+	}
+	return "d"
+}
+
+var reUAMajor = regexp.MustCompile(`(Chrome|CriOS|Firefox|FxiOS|Version)/(\d+)`)
+
+func uaMajor(ua string) string {
+	m := reUAMajor.FindStringSubmatch(ua)
+	if m == nil {
+		return "-"
+	}
+	return m[1] + "/" + m[2]
+}
+
+// tzRegion is the IANA zone's area (America/New_York → America).
+func tzRegion(tz string) string {
+	if tz == "" || tz == "-" {
+		return "-"
+	}
+	if i := strings.IndexByte(tz, '/'); i > 0 {
+		return tz[:i]
+	}
+	return tz
+}
+
+func tzCity(tz string) string {
+	if tz == "" {
+		return "-"
+	}
+	return tz
+}
+
+// groupNet is the client's network for the spread count: /24 or /48.
+func groupNet(ip string) string {
+	a := net.ParseIP(ip)
+	if a == nil {
+		return "-"
+	}
+	if v4 := a.To4(); v4 != nil {
+		return (&net.IPNet{IP: v4.Mask(net.CIDRMask(24, 32)), Mask: net.CIDRMask(24, 32)}).String()
+	}
+	return (&net.IPNet{IP: a.Mask(net.CIDRMask(48, 128)), Mask: net.CIDRMask(48, 128)}).String()
+}
+
+// pathFamily is a URI's shape: its first path segment (with "/.." when more
+// follow) and its sorted query keys (`/3338-zeno?q`, `/index.php/..`,
+// `/product-category?filter_color,filter_size`).
+func pathFamily(uri string) string {
+	if uri == "" || uri == "-" {
+		return "-"
+	}
+	path, query, _ := strings.Cut(uri, "?")
+	segs := strings.Split(strings.Trim(path, "/"), "/")
+	fam := "/" + segs[0]
+	if len(segs) > 1 {
+		fam += "/.."
+	}
+	if query != "" {
+		var keys []string
+		seen := map[string]bool{}
+		for _, kv := range strings.Split(query, "&") {
+			k, _, _ := strings.Cut(kv, "=")
+			if k != "" && !seen[k] {
+				seen[k] = true
+				keys = append(keys, k)
+			}
+		}
+		sort.Strings(keys)
+		if len(keys) > 8 {
+			keys = append(keys[:8], "…")
+		}
+		fam += "?" + strings.Join(keys, ",")
+	}
+	if len(fam) > 120 {
+		fam = fam[:120]
+	}
+	return fam
+}
+
+// groupObsOf reads one verify outcome. sig may be nil (no payload).
+func groupObsOf(s ChallengeSolve, sig *humanitySignals, at time.Time) groupObs {
+	key, parts := groupKeyOf(s)
+	o := groupObs{
+		key: key, parts: parts,
+		client: ipkey.Client(s.IP), net: groupNet(s.IP),
+		host: orDash(s.Host), pathFam: pathFamily(s.URI),
+		cc: orDash(s.CountryISO), asn: int(s.ASN),
+		tzCity: tzCity(s.TZ), uaMajor: uaMajor(s.UA), lang: orDash(s.Lang),
+		voices: orDash(s.Voices), h2fp: orDash(s.H2FP), ja4: orDash(s.JA4),
+		tzMis:   s.TZCC == "mismatch",
+		grain:   orDash(s.V2Grain),
+		rescued: s.V2Rescued,
+		dm:      "-",
+		at:      at,
+	}
+	if sig != nil {
+		o.realInput = hasRealPointerInput(sig) || (sig.TCH != nil && *sig.TCH > 0)
+		if sig.DM != nil {
+			o.dm = strconv.FormatFloat(*sig.DM, 'f', -1, 64)
+		}
+	}
+	return o
+}
+
+// noteChallengeGroupReject files a ChallengeV2 reject (the verify path).
+func noteChallengeGroupReject(s ChallengeSolve, sig *humanitySignals, at time.Time) {
+	if !s.HumanityScored {
+		return
+	}
+	challengeGroups.noteReject(groupObsOf(s, sig, at))
+}
+
+// noteChallengeGroupSolve files a solve under its key when the key is known
+// (a group or a candidate); a solve never creates a key.
+func noteChallengeGroupSolve(s ChallengeSolve, sig *humanitySignals, at time.Time) {
+	if !s.HumanityScored {
+		return
+	}
+	challengeGroups.noteSolve(groupObsOf(s, sig, at))
+}
+
+func (st *challengeGroupStore) noteReject(o groupObs) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.sweepLocked(o.at)
+	e := st.keys[o.key]
+	if e == nil {
+		if len(st.keys) >= groupMaxKeys && !st.evictLocked() {
+			return
+		}
+		e = &groupEntry{
+			ID: groupIDOf(o.key), Parts: o.parts, First: o.at,
+			Members: map[string]*groupMember{}, Nets: map[string]int{},
+			Sets: map[string]map[string]int{}, Solvers: map[string]*groupSolver{},
+		}
+		st.keys[o.key] = e
+	}
+	e.Last = o.at
+	e.Rejects++
+	if o.tzMis {
+		e.TZMismatch++
+	}
+	e.Hours[o.at.Hour()]++
+	m := e.Members[o.client]
+	if m == nil {
+		if len(e.Members) >= groupMaxMembers {
+			evictOldestMember(e.Members)
+			e.MembersDropped++
+		}
+		m = &groupMember{First: o.at, Net: o.net}
+		e.Members[o.client] = m
+	}
+	m.Last = o.at
+	m.N++
+	if _, ok := e.Nets[o.net]; ok || len(e.Nets) < groupMaxMembers {
+		e.Nets[o.net]++
+	}
+	for k, v := range map[string]string{
+		"host": o.host, "path": o.pathFam, "cc": o.cc, "asn": strconv.Itoa(o.asn),
+		"tz": o.tzCity, "dm": o.dm, "ua": o.uaMajor, "lang": o.lang,
+		"voices": o.voices, "h2fp": o.h2fp, "ja4": o.ja4,
+	} {
+		e.addSet(k, v)
+	}
+}
+
+func (st *challengeGroupStore) noteSolve(o groupObs) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.sweepLocked(o.at)
+	e := st.keys[o.key]
+	if e == nil {
+		return
+	}
+	sv := e.Solvers[o.client]
+	if sv == nil {
+		if len(e.Solvers) >= groupMaxSolvers {
+			evictOldestSolver(e.Solvers)
+			e.SolversDropped++
+		}
+		sv = &groupSolver{}
+		e.Solvers[o.client] = sv
+	}
+	sv.Last, sv.N = o.at, sv.N+1
+	sv.RealInput = sv.RealInput || o.realInput
+	sv.PathFam, sv.Grain, sv.Rescued, sv.CC, sv.Host = o.pathFam, o.grain, o.rescued, o.cc, o.host
+}
+
+func (e *groupEntry) addSet(name, v string) {
+	s := e.Sets[name]
+	if s == nil {
+		s = map[string]int{}
+		e.Sets[name] = s
+	}
+	if _, ok := s[v]; ok || len(s) < groupMaxSet {
+		s[v]++
+		return
+	}
+	if e.SetsDropped == nil {
+		e.SetsDropped = map[string]int{}
+	}
+	e.SetsDropped[name]++
+}
+
+func evictOldestMember(m map[string]*groupMember) {
+	var k string
+	var t time.Time
+	for c, v := range m {
+		if k == "" || v.Last.Before(t) {
+			k, t = c, v.Last
+		}
+	}
+	delete(m, k)
+}
+
+func evictOldestSolver(m map[string]*groupSolver) {
+	var k string
+	var t time.Time
+	for c, v := range m {
+		if k == "" || v.Last.Before(t) {
+			k, t = c, v.Last
+		}
+	}
+	delete(m, k)
+}
+
+// evictLocked frees one key slot: the least recently seen candidate, else
+// the least recently seen group. false when the store is empty.
+func (st *challengeGroupStore) evictLocked() bool {
+	var cand, grp string
+	var ct, gt time.Time
+	for k, e := range st.keys {
+		if e.isGroup() {
+			if grp == "" || e.Last.Before(gt) {
+				grp, gt = k, e.Last
+			}
+		} else if cand == "" || e.Last.Before(ct) {
+			cand, ct = k, e.Last
+		}
+	}
+	switch {
+	case cand != "":
+		delete(st.keys, cand)
+	case grp != "":
+		delete(st.keys, grp)
+	default:
+		return false
+	}
+	return true
+}
+
+func (st *challengeGroupStore) sweepLocked(now time.Time) {
+	if now.Sub(st.lastSweep) < groupSweepEvery {
+		return
+	}
+	st.lastSweep = now
+	for k, e := range st.keys {
+		if now.Sub(e.Last) > groupTTL {
+			delete(st.keys, k)
+		}
+	}
+}
+
+// ── reads ───────────────────────────────────────────────────────────────────
+
+// GroupCount is one value of a set with its count.
+type GroupCount struct {
+	V string `json:"v"`
+	N int    `json:"n"`
+}
+
+// GroupSolverSide is one part of the solver column.
+type GroupSolverSide struct {
+	Clients int            `json:"clients"`
+	ByGrain map[string]int `json:"by_grain"`
+	Rescued map[string]int `json:"rescued"`
+	CC      []GroupCount   `json:"cc"`
+}
+
+// ChallengeGroup is one group as the API shows it.
+type ChallengeGroup struct {
+	ID            string                  `json:"id"`
+	Signature     GroupKeyParts           `json:"signature"`
+	First         time.Time               `json:"first_seen"`
+	Last          time.Time               `json:"last_seen"`
+	Rejects       int                     `json:"rejects"`
+	Clients       int                     `json:"clients"`
+	ClientsCapped bool                    `json:"clients_capped,omitempty"`
+	Nets          int                     `json:"nets"`
+	TZMismatchPct int                     `json:"tz_mismatch_pct"`
+	Hours         [24]int                 `json:"hours_utc"`
+	TopHost       GroupCount              `json:"top_host"`
+	TopHostPct    int                     `json:"top_host_pct"`
+	TopPath       GroupCount              `json:"top_path"`
+	TopPathPct    int                     `json:"top_path_pct"`
+	Sets          map[string][]GroupCount `json:"sets"`
+	PeopleLike    GroupSolverSide         `json:"solvers_people_like"`
+	FarmThrough   GroupSolverSide         `json:"solvers_farm_through"`
+	Members       []string                `json:"members,omitempty"`
+}
+
+// topN sorts a set by count, most first, then by value.
+func topN(m map[string]int, n int) []GroupCount {
+	out := make([]GroupCount, 0, len(m))
+	for v, c := range m {
+		out = append(out, GroupCount{V: v, N: c})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].N != out[j].N {
+			return out[i].N > out[j].N
+		}
+		return out[i].V < out[j].V
+	})
+	if n > 0 && len(out) > n {
+		out = out[:n]
+	}
+	return out
+}
+
+func groupPct(a, b int) int {
+	if b <= 0 {
+		return 0
+	}
+	return a * 100 / b
+}
+
+func (e *groupEntry) view(withMembers bool) ChallengeGroup {
+	g := ChallengeGroup{
+		ID: e.ID, Signature: e.Parts, First: e.First, Last: e.Last,
+		Rejects: e.Rejects, Clients: len(e.Members) + e.MembersDropped,
+		ClientsCapped: e.MembersDropped > 0, Nets: len(e.Nets),
+		TZMismatchPct: groupPct(e.TZMismatch, e.Rejects), Hours: e.Hours,
+		Sets: map[string][]GroupCount{},
+	}
+	for name, s := range e.Sets {
+		g.Sets[name] = topN(s, 5)
+	}
+	if t := topN(e.Sets["host"], 1); len(t) == 1 {
+		g.TopHost, g.TopHostPct = t[0], groupPct(t[0].N, e.Rejects)
+	}
+	topPath := ""
+	if t := topN(e.Sets["path"], 1); len(t) == 1 {
+		g.TopPath, g.TopPathPct = t[0], groupPct(t[0].N, e.Rejects)
+		topPath = t[0].V
+	}
+	people := solverSideBuilder{}
+	farm := solverSideBuilder{}
+	for _, sv := range e.Solvers {
+		// people-like: real input, or a path off the group's path family
+		if sv.RealInput || (topPath != "" && sv.PathFam != topPath) {
+			people.add(sv)
+		} else {
+			farm.add(sv)
+		}
+	}
+	g.PeopleLike, g.FarmThrough = people.side(), farm.side()
+	if withMembers {
+		for c := range e.Members {
+			g.Members = append(g.Members, c)
+		}
+		sort.Strings(g.Members)
+	}
+	return g
+}
+
+type solverSideBuilder struct {
+	n       int
+	grain   map[string]int
+	rescued map[string]int
+	cc      map[string]int
+}
+
+func (b *solverSideBuilder) add(sv *groupSolver) {
+	if b.grain == nil {
+		b.grain, b.rescued, b.cc = map[string]int{}, map[string]int{}, map[string]int{}
+	}
+	b.n++
+	b.grain[sv.Grain]++
+	if sv.Rescued != "" {
+		b.rescued[sv.Rescued]++
+	}
+	b.cc[orDash(sv.CC)]++
+}
+
+func (b *solverSideBuilder) side() GroupSolverSide {
+	s := GroupSolverSide{Clients: b.n, ByGrain: b.grain, Rescued: b.rescued, CC: topN(b.cc, 5)}
+	if s.ByGrain == nil {
+		s.ByGrain, s.Rescued = map[string]int{}, map[string]int{}
+	}
+	return s
+}
+
+// List returns the live groups (candidates left out), most rejects first, at
+// most limit (groupListMax when 0 or above it).
+func (st *challengeGroupStore) List(now time.Time, limit int) []ChallengeGroup {
+	if limit <= 0 || limit > groupListMax {
+		limit = groupListMax
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.lastSweep = time.Time{}
+	st.sweepLocked(now)
+	out := []ChallengeGroup{}
+	for _, e := range st.keys {
+		if e.isGroup() {
+			out = append(out, e.view(false))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Rejects != out[j].Rejects {
+			return out[i].Rejects > out[j].Rejects
+		}
+		return out[i].ID < out[j].ID
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out
+}
+
+// Get returns one live group by id, with its member clients.
+func (st *challengeGroupStore) Get(id string, now time.Time) (ChallengeGroup, bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.lastSweep = time.Time{}
+	st.sweepLocked(now)
+	for _, e := range st.keys {
+		if e.ID == id && e.isGroup() {
+			return e.view(true), true
+		}
+	}
+	return ChallengeGroup{}, false
+}
+
+// Candidates is the number of keys below the group bar (shown as a count).
+func (st *challengeGroupStore) Candidates() int {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	n := 0
+	for _, e := range st.keys {
+		if !e.isGroup() {
+			n++
+		}
+	}
+	return n
+}
+
+// ── persistence (the daemon: cmd/cfm/challenge_groups_persist.go) ──────────
+
+type groupSnapshot struct {
+	Version int           `json:"version"`
+	Saved   time.Time     `json:"saved"`
+	Entries []*groupEntry `json:"entries"`
+}
+
+// SaveChallengeGroups writes the store to ChallengeGroupsPath (atomic:
+// a temp file renamed over it).
+func SaveChallengeGroups() error { return challengeGroups.saveTo(ChallengeGroupsPath, time.Now()) }
+
+// LoadChallengeGroups restores the store from ChallengeGroupsPath, dropping
+// keys past their TTL; a missing file is an empty store.
+func LoadChallengeGroups() (int, error) {
+	return challengeGroups.loadFrom(ChallengeGroupsPath, time.Now())
+}
+
+func (st *challengeGroupStore) saveTo(path string, now time.Time) error {
+	st.mu.Lock()
+	snap := groupSnapshot{Version: 1, Saved: now}
+	for _, e := range st.keys {
+		snap.Entries = append(snap.Entries, e)
+	}
+	b, err := json.Marshal(snap)
+	st.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".challenge_groups-*.json")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(b); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+func (st *challengeGroupStore) loadFrom(path string, now time.Time) (int, error) {
+	b, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var snap groupSnapshot
+	if err := json.Unmarshal(b, &snap); err != nil {
+		return 0, err
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	n := 0
+	for _, e := range snap.Entries {
+		if e == nil || now.Sub(e.Last) > groupTTL || len(st.keys) >= groupMaxKeys {
+			continue
+		}
+		if e.Members == nil {
+			e.Members = map[string]*groupMember{}
+		}
+		if e.Nets == nil {
+			e.Nets = map[string]int{}
+		}
+		if e.Sets == nil {
+			e.Sets = map[string]map[string]int{}
+		}
+		if e.Solvers == nil {
+			e.Solvers = map[string]*groupSolver{}
+		}
+		key := strings.Join([]string{e.Parts.TLSFP, e.Parts.Tells, e.Parts.Device, e.Parts.Scr, e.Parts.Fnt, e.Parts.CVH, e.Parts.TZRegion}, "|")
+		if groupIDOf(key) != e.ID {
+			continue // a snapshot from another key layout
+		}
+		if _, ok := st.keys[key]; ok {
+			continue // counted since start: keep the live one
+		}
+		st.keys[key] = e
+		n++
+	}
+	return n, nil
+}

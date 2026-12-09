@@ -21,6 +21,22 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **Challenge reject groups (G0.1, display only).** The daemon now files
+  every ChallengeV2 reject under a group key (`tls_fp`, the tells without
+  `no_input`, mobile/desktop, screen, fonts, canvas hash, time-zone region),
+  which on 2026-12-08 kept each bot farm in one group across tens of
+  thousands of addresses. A key with 20+ rejects from 5+ networks is a group
+  for 24 h after its last reject. Each group shows its signature, clients,
+  networks, hours, top host and path family, what the farm rotates (time
+  zone, device memory, browser version, ASN, country…), and the solvers
+  that share its key in two parts: people-like (real pointer or touch input,
+  or a different path) and the farm that got through, with the challenge
+  grain each passed under, so a leak under a refusing challenge stands out.
+  Country is shown, never used to decide. Nothing acts on a group. Read it in
+  cfm-admin (Web Detector → Groups), MCP `challenge_groups` (`node="all"` for
+  the fleet: the same farm has the same id everywhere) or
+  `GET /api/v1/challenge/groups` (admin only). Groups survive a restart
+  (`/var/lib/cfm/challenge_groups.json`).
 - **The challenges log is now JSON Lines.** Every challenges-log line
   (verify outcomes, arms and lifts, holds, traps, shadows, warnings) is
   written to `/var/log/cfm/cfm.challenges.json.log`, one JSON object per

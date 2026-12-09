@@ -971,6 +971,8 @@ func runDaemon(args []string) {
 	// the log tailers count anything, then saved every 5 minutes and on
 	// shutdown (watchTTLBanShutdown).
 	startTrafficMixPersist(ctx)
+	// The challenge groups (G0, display only) survive a restart the same way.
+	startChallengeGroupsPersist(ctx)
 	go func() {
 		waitTTLBanRestore(ttlRestored)
 		runEdgeBanReconcile(edgeStore, be)

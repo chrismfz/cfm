@@ -21,6 +21,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	defaultStateDir, defaultLogDir = dir, dir
+	ChallengeGroupsPath = dir + "/challenge_groups.json"
 	// A poll's rebuild of the edge ban list runs in the poll in the tests
 	// (TestEdgeBanRebuildBesideThePoll covers the production path).
 	edgeBanRebuildAsync = false

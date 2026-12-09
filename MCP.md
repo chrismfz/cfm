@@ -346,6 +346,7 @@ Conventions in the tables:
 |---|---|---|---|
 | `challenge_vhosts` | Vhosts under a challenge, manual or auto, with state. `lockdown=true` / `lockdown_until` marks a manual challenge with no client exemption | `challenge/vhosts` | `status` string (e.g. `active`; omit for all), `mode` string (`manual`/`auto`/`all`, default all), `limit` int |
 | `challenge_events` | Recent arm/pass/fail events, newest first | `challenge/events` | `limit` int, `host` string |
+| `challenge_groups` | The live ChallengeV2 reject groups (G0, display only): key `tls_fp\|tells\|m/d\|scr\|fnt\|cvh\|tz region`, 20+ rejects from 5+ networks, 24 h TTL; signature, sets, top host / path family, solvers split people-like / farm-through | `challenge/groups`, `challenge/group` | `id` string (one group, with members), `limit` int |
 
 ### 4.4 Web traffic & request evidence
 

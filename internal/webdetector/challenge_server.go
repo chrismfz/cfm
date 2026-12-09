@@ -1436,6 +1436,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					// Corpus readings at the outcome (challenge_v2_corpus.go).
 					solve.observeCorpus(hsSig, false, verifyAt)
 					logging.LogfCHALLENGES("%s", solve.RejectLine())
+					noteChallengeGroupReject(solve, hsSig, verifyAt) // G0 groups, display only
 					if solve.Scope == "web" {
 						vhostArms.noteVerify(host, ipStr, armVerifyReject) // arm ledger, log only
 					}
@@ -1587,6 +1588,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			}
 		}
 		publishChallengeSolveEvent(solve)
+		noteChallengeGroupSolve(solve, hsSig, verifyAt) // G0 groups, display only
 
 		if challengeSolvedHook != nil {
 			challengeSolvedHook(solve)
