@@ -202,9 +202,19 @@ func TailFile(ctx context.Context, which string, lines, limit, rotated int, grep
 	}
 	lines, limit = clampLinesLimit(lines, limit)
 
+	// The first candidate that exists and holds lines; an empty one (a log
+	// no longer written, emptied by logrotate: the JSON challenges log on a
+	// node back on CHALLENGE_JSON_LOG = 0) never hides a later one that is
+	// written. All empty: the first that exists.
 	logFile := ""
 	for _, p := range paths {
-		if fileExists(p) {
+		if !fileExists(p) {
+			continue
+		}
+		if logFile == "" {
+			logFile = p
+		}
+		if st, err := os.Stat(p); err == nil && st.Size() > 0 {
 			logFile = p
 			break
 		}

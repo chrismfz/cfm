@@ -130,8 +130,10 @@ func TestVerifyRejectLogReachesJSON(t *testing.T) {
 // The request-fed lines quote a Host header that is not a plain token, so it
 // cannot add a key (a trap URL needs one GET).
 func TestTrapLineQuotesHost(t *testing.T) {
-	m := conv(t, trapLine("comment", false, "198.51.100.3", `"a"result=solved`, "", "ua"), time.Now())
-	if m["host"] != `"a"result=solved` || m["result"] != nil || m["event"] != nil {
-		t.Fatalf("trap row forged: %v", m)
+	for _, h := range []string{`"a"result=solved`, `a result=solved enforced=challenge`} {
+		m := conv(t, trapLine("comment", false, "198.51.100.3", h, "", "ua"), time.Now())
+		if m["host"] != h || m["result"] != nil || m["enforced"] != nil || m["msg"] != nil {
+			t.Fatalf("trap row forged by %q: %v", h, m)
+		}
 	}
 }

@@ -36,7 +36,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `/var/log/cfm/*.log` files, never leaves the node, and `cfm_log_tail
   which=challenges` now reads it (`challenges_text` reads the text log).
   `CHALLENGE_JSON_LOG = 0` goes back to the text log alone (the text log is
-  never off while the JSON log is); `cfm status` counts from whichever is
+  never off while the JSON log is off); `cfm status` counts from whichever is
   written. On the lines a request writes directly, a value the client
   controls that was written bare (`host=`, `uri=`, a `CF-Connecting-IP` /
   `X-Real-IP` `ip=`, `method=`) is now quoted or percent-encoded when it is
@@ -71,6 +71,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   workers ran the old Lua for 8 hours after the upgrade.
 
 ### Changed
+- **`cfm.challenges.log` is no longer written by default**: the challenges
+  log is `cfm.challenges.json.log` (see Added). `[webdetector]
+  CHALLENGE_TEXT_LOG = 1` keeps the text file too. Runbook greps change
+  form: `cfm_log_tail which=challenges grep='"ref":"<ref>"'`, and
+  `which=challenges_text` for days before the switch.
 - **A failed edge reload during a CFM upgrade is now loud.** The deb postinst
   and the rpm `%post` print a warning block naming the unit, the config test
   to run first, the restart steps, `journalctl -u <unit>` and the check above, where they used to ignore

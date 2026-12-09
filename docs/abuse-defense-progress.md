@@ -347,8 +347,9 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 - Log lines carry node-local time (Athens: UTC+3 until 10-25, UTC+2
   after). History `ts_utc` is UTC.
 - **Read 2 onwards: parse the nodes' own logs over SSH (read-only)** when
-  the operator's SSH access is available. Use `cfm.challenges.log*`,
-  `cfm.abuse_shadow.log*`, `challenge.access.log*` and the edge's
+  the operator's SSH access is available. Use `cfm.challenges.json.log*`
+  (JSON Lines from the 2026-12-09 deploy on; `cfm.challenges.log*` before
+  it, so a read across the deploy reads both), `cfm.abuse_shadow.log*`, `challenge.access.log*` and the edge's
   `access.cfm.log*`, with a python script fed on stdin. Nothing is written
   on the node. This covers the full week on every node, with no relay cap.
   - Pool trajectory percentiles from per-node 5 % quantiles.

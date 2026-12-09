@@ -96,9 +96,16 @@ func ChallengeLineJSON(msg string, now time.Time) []byte {
 		}
 		after := rest[eq+1:]
 		// a quoted value ends at its closing quote followed by a space or the
-		// end of the line; `host="a"result=solved` (a Host header nginx
-		// accepts) is one bare value, never host=a plus a forged key
-		if q, ok := quotedPrefix(after); ok && (len(after) == len(q) || after[len(q)] == ' ') {
+		// end of the line; anything else (`host="a"result=solved`, a Host
+		// header nginx accepts, or an unterminated quote) ends the read: the
+		// rest is msg, as the status classifier stops there too, so no key
+		// is read out of a value
+		if strings.HasPrefix(after, `"`) {
+			q, ok := quotedPrefix(after)
+			if !ok || (len(after) > len(q) && after[len(q)] != ' ') {
+				obj["msg"] = rest
+				break
+			}
 			u, err := strconv.Unquote(q)
 			if err != nil {
 				obj["msg"] = rest
@@ -151,6 +158,9 @@ var challengeJSONIDKeys = map[string]bool{
 	"ref": true, "req_id": true, "host": true, "ip": true, "first": true, "subnet": true,
 	"uri": true, "next": true, "path": true, "ua": true, "ptr": true, "asn_name": true,
 	"rule": true, "reason": true, "token": true, "scope": true, "cc": true, "tz": true,
+	// codes and bucket labels: res=111 (every resource fetched) is a code,
+	// dev_nets / cv_nets read "64+" at the cap
+	"res": true, "res_pg": true, "dev_nets": true, "cv_nets": true,
 }
 
 // challengeJSONLists maps a list-valued key to its separator.

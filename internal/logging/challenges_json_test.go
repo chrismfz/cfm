@@ -57,13 +57,17 @@ func TestChallengeLineJSON_Shapes(t *testing.T) {
 			map[string]any{"tag": "challenge_origin_5xx", "host": "a", "event": nil, "words": []any{"origin"},
 				"msg": "failing: 3 5xx of 9 clients"}},
 		{`plain text, no tag`, map[string]any{"msg": "plain text, no tag"}},
-		{`[challenge] ip=1 ua="unterminated`, map[string]any{"tag": "challenge", "ip": "1", "ua": `"unterminated`}},
+		{`[challenge] ip=1 ua="unterminated`, map[string]any{"tag": "challenge", "ip": "1", "msg": `ua="unterminated`}},
+		{`[challenge] ip=1 uri="/x result=solved ua="M"`, map[string]any{"tag": "challenge", "ip": "1", "msg": `uri="/x result=solved ua="M"`}},
 		// a Host header nginx accepts: one bare value, never a forged key
 		{`[challenge] trap=comment bound=0 ip=1.1.1.1 host="a"result=solved tls_fp=- ua="x"`,
 			map[string]any{"tag": "challenge", "trap": "comment", "bound": float64(0), "ip": "1.1.1.1",
-				"host": `"a"result=solved`, "tls_fp": "-", "ua": "x"}},
+				"msg": `host="a"result=solved tls_fp=- ua="x"`}},
 		{`[challenge] ip=1.1.1.1 host="a"enforced=challenge ttl=1m`,
-			map[string]any{"tag": "challenge", "ip": "1.1.1.1", "host": `"a"enforced=challenge`, "ttl": "1m"}},
+			map[string]any{"tag": "challenge", "ip": "1.1.1.1", "msg": `host="a"enforced=challenge ttl=1m`}},
+		// codes stay strings
+		{`[challenge] ip=1 res=111 res_pg=101 dev_nets=5 cv_nets=64+`,
+			map[string]any{"tag": "challenge", "ip": "1", "res": "111", "res_pg": "101", "dev_nets": "5", "cv_nets": "64+"}},
 		// the legacy " - (AS…, CC)" tail is free text, never a word
 		{`[challenge] ip=1.1.1.1 rule=R host=a uri=/ ttl=10m enforced=challenge reason=x - (AS6799 OTEnet S.A., GR)`,
 			map[string]any{"tag": "challenge", "ip": "1.1.1.1", "rule": "R", "host": "a", "uri": "/", "ttl": "10m",

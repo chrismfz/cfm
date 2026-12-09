@@ -890,7 +890,8 @@ tells.
   - types: `sig` an object; `tells` / `src` (`,`) and `would_ask` /
     `hs_add_by` / `would_ask_weak` (`+`) lists, `-` an empty one; a plain
     decimal is a number except under the id keys (`tls_fp`, `ja4`, `cvh`,
-    `ref`, `host`, `ip`, … in `challengeJSONIDKeys`), so `hs=-` stays `"-"`;
+    `ref`, `host`, `ip`, the `res` / `res_pg` codes, `dev_nets` /
+    `cv_nets`, … in `challengeJSONIDKeys`), so `hs=-` stays `"-"`;
   - a key repeated on the line keeps its first value and is named in `dup`.
   The solved hook's free-text geo tail is left out (`cc` / `asn` /
   `asn_name` carry it). On the lines a request writes directly a client's
@@ -900,7 +901,7 @@ tells.
   cannot write a key. Not HTML-escaped. About 30 % larger than the
   text line. Node-local: no agent sync ships it; `cfm_log_tail
   which=challenges` reads it (`challenges_text` the text log). The text log
-  is never off while the JSON log is; `cfm status` counts from whichever is
+  is never off while the JSON log is off; `cfm status` counts from whichever is
   being written. Reads before 2026-12-09 are in the rotated text files
   (`cfm.challenges.log*`); a read spanning the switch reads both. Read it
   with `jq` or `json.loads` instead of a regex.
@@ -987,11 +988,13 @@ The humanity suffix, in order:
 **A visitor says they are stuck.**
 
 1. Ask for the `Ref:` in the page footer (8 characters).
-2. `cfm_log_tail which=challenges grep="ref=<ref>"` (or grep the visitor's IP).
-   Read either a verify line's `result=` (`solved`, `v2_reject`, `v2_confirm`)
-   with its `tells=`, `v2=` / `v2_via=` and, for a crawler, `v2_waiver_miss=`; or
-   a separate `[challenge] verify_reject … reason=` line (an early 403 before
-   any scoring).
+2. `cfm_log_tail which=challenges grep='"ref":"<ref>"'` (or grep the
+   visitor's IP; the log is JSON Lines since 2026-12-09, add `rotated=N` for
+   older days, and `which=challenges_text` for days before the switch, where
+   the grep is `ref=<ref>`). Read either a verify row's `event` (`solved`,
+   `v2_reject`, `v2_confirm`) with its `tells`, `v2` / `v2_via` and, for a
+   crawler, `v2_waiver_miss`; or a separate `"event":"verify_reject"` row
+   with its `reason` (an early 403 before any scoring).
 3. Pick the remedy:
    - a certain tell (`webdriver`, `headless_ua`): automation, as designed;
    - `result=v2_reject` with no certain tell: the fallback's Continue button

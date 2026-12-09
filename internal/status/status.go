@@ -2134,15 +2134,16 @@ const (
 
 // challengesLogPath picks the challenges log to count from: the text log
 // while it is being written, the JSON Lines twin once CHALLENGE_TEXT_LOG = 0
-// left the text log behind (missing, or last written over a minute before
-// the JSON log; both are written together while both are on).
+// left the text log behind (missing, empty — created or rotated but not
+// written — or last written over a minute before the JSON log; both are
+// written together while both are on).
 func challengesLogPath(text, jsonPath string) string {
 	jst, err := os.Stat(jsonPath)
 	if err != nil {
 		return text
 	}
 	tst, err := os.Stat(text)
-	if err != nil || tst.ModTime().Before(jst.ModTime().Add(-time.Minute)) {
+	if err != nil || tst.Size() == 0 || tst.ModTime().Before(jst.ModTime().Add(-time.Minute)) {
 		return jsonPath
 	}
 	return text
