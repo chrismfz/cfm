@@ -873,7 +873,10 @@ tells.
 - `cfm.challenges.log`: the solve, reject, confirm, trap, `res_orphan` and
   `would_target` lines.
 - `cfm.challenges.json.log` (since 2026-12-09, `CHALLENGE_JSON_LOG`, default
-  on): every line of `cfm.challenges.log` as JSON Lines, one object each,
+  on): the challenges log as JSON Lines, one object per line; the ONLY
+  challenges log by default (`CHALLENGE_TEXT_LOG = 0`, as `cfm.waf.log`),
+  the text `cfm.challenges.log` only where a node sets it to 1. Every line
+  the text log would carry,
   built from the same message (`logging.ChallengeLineJSON`) and stamped with
   the same second, so a key absent there is absent here. Shape:
   - `ts` (RFC 3339, local offset); `tag` / `sub` from the leading brackets
@@ -894,9 +897,11 @@ tells.
   text line (`host=`, `uri=`, `ip=` from a header, `method=`), so a Host
   header cannot write a key. Not HTML-escaped. About 30 % larger than the
   text line. Node-local: no agent sync ships it; `cfm_log_tail
-  which=challenges_json` reads it. `CHALLENGE_TEXT_LOG = 0` stops the text
-  log (never while the JSON log is off); `cfm status` then counts from the
-  JSON log. Read it with `jq` or `json.loads` instead of a regex.
+  which=challenges` reads it (`challenges_text` the text log). The text log
+  is never off while the JSON log is; `cfm status` counts from whichever is
+  being written. Reads before 2026-12-09 are in the rotated text files
+  (`cfm.challenges.log*`); a read spanning the switch reads both. Read it
+  with `jq` or `json.loads` instead of a regex.
 - `cfm.abuse_shadow.log`: the `signal=` lines.
 - `detection_history`: durable, fleet-pullable with `node="all"`.
 

@@ -84,6 +84,12 @@ func TestClassifyChallengeJSON_Parity(t *testing.T) {
 		`[challenge][vhost] action=auto_on host=a.gr ip=203.0.113.9 enforced=challenge`,
 		`[challenge_suppressed] ip=203.0.113.8 enforced=challenge`,
 		`[challenge] post-intercept ip=203.0.113.8 host=a.gr result=solved`,
+		// the sink's enforcement lines carry the legacy geo tail
+		`[challenge] ip=203.0.113.6 rule=R host=a.gr uri=/ ttl=10m enforced=challenge reason=x exclude=- - (AS6799 OTEnet S.A., GR)`,
+		`[challenge] ip=203.0.113.6 rule=R host=a.gr uri=/ method=GET status=403 ttl=10m enforced=challenge fails=1 escalated=0 - (AS6799 OTEnet S.A., GR)`,
+		// a Host header nginx accepts cannot forge a solve or a challenge
+		`[challenge] trap=comment bound=0 ip=198.51.100.1 host="a"result=solved tls_fp=- ua="x"`,
+		`[challenge] trap=comment bound=0 ip=198.51.100.1 host="a"enforced=challenge tls_fp=- ua="x"`,
 	} {
 		tip, tenf, tsol, tok := classifyChallengeLine(c)
 		jip, jenf, jsol, jok := classifyChallengeJSON(string(logging.ChallengeLineJSON(c, time.Now())))

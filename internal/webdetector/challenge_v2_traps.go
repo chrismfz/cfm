@@ -243,6 +243,6 @@ func trapLine(kind string, bound bool, ip, host, fp, ua string) string {
 	if fp == "" {
 		fp = "-"
 	}
-	return "[challenge] trap=" + kind + " bound=" + b + " ip=" + ip + " host=" + truncateForLog(host, 120) +
+	return "[challenge] trap=" + kind + " bound=" + b + " ip=" + ip + " host=" + logToken(truncateForLog(host, 120)) +
 		" tls_fp=" + fp + " ua=" + strconv.Quote(truncateForLog(ua, 200))
 }

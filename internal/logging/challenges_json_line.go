@@ -25,7 +25,7 @@ import (
 //     post-intercept, exempt_redirect, unsolved_hold, …); the other bare
 //     words are kept in "words";
 //   - free text: from the first token that is neither key=value nor a plain
-//     word (a parenthesis, a colon, a quoted phrase…), the rest of the line
+//     word (a parenthesis, a colon, a quoted phrase, a lone "-"), the rest of the line
 //     is "msg" (`note=x (per-host, 1/min)` → note plus msg); a line that
 //     reaches free text before any key is all "msg" (a warning);
 //   - types: sig is an object of numbers; tells / src (",") and would_ask /
@@ -76,7 +76,8 @@ func ChallengeLineJSON(msg string, now time.Time) []byte {
 		}
 		eq := strings.IndexByte(tok, '=')
 		if eq < 0 {
-			if !plainWord(tok) {
+			if !plainWord(tok) || tok == "-" {
+				// free text; a lone "-" opens the legacy " - (AS…, CC)" tail
 				obj["msg"] = rest
 				break
 			}
@@ -94,12 +95,10 @@ func ChallengeLineJSON(msg string, now time.Time) []byte {
 			break
 		}
 		after := rest[eq+1:]
-		if strings.HasPrefix(after, `"`) {
-			q, ok := quotedPrefix(after)
-			if !ok {
-				obj["msg"] = rest
-				break
-			}
+		// a quoted value ends at its closing quote followed by a space or the
+		// end of the line; `host="a"result=solved` (a Host header nginx
+		// accepts) is one bare value, never host=a plus a forged key
+		if q, ok := quotedPrefix(after); ok && (len(after) == len(q) || after[len(q)] == ' ') {
 			u, err := strconv.Unquote(q)
 			if err != nil {
 				obj["msg"] = rest

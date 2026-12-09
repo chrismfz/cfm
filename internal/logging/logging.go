@@ -209,7 +209,13 @@ func LogCHALLENGESTail(msg, textTail string) {
 
 func logChallenges(msg, textTail string) {
 	now := time.Now()
-	if ChallengeTextEnabled() {
+	wroteJSON := false
+	if ChallengeJSONEnabled() {
+		wroteJSON = ChallengeJSON(ChallengeLineJSON(msg, now))
+	}
+	// the text log also takes any line the JSON log could not (an open or
+	// write failure, no path): the challenges log is never lost whole
+	if ChallengeTextEnabled() || !wroteJSON {
 		line := fmt.Sprintf("%s %s%s\n", now.Format("2006-01-02 15:04:05"), msg, textTail)
 		if cfg == nil || cfg.CHALLENGESStdout {
 			fmt.Print(line)
@@ -219,9 +225,6 @@ func logChallenges(msg, textTail string) {
 		} else if logFile != nil {
 			_, _ = logFile.WriteString(line)
 		}
-	}
-	if ChallengeJSONEnabled() {
-		ChallengeJSON(ChallengeLineJSON(msg, now))
 	}
 }
 

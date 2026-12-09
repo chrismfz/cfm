@@ -1066,9 +1066,9 @@ func init() {
 		// shadow by default (2026-12-08), the line is written either way.
 		webdet.ConfigureChallengeV2AskPtr1(kvBool(kv, "CHALLENGE_V2_ASK_PTR1", false))
 		// The challenges log as JSON Lines (cfm.challenges.json.log, default
-		// on) and as text (cfm.challenges.log, default on; never off while
-		// the JSON log is).
-		logging.ConfigureChallengeLogs(kvBool(kv, "CHALLENGE_TEXT_LOG", true), kvBool(kv, "CHALLENGE_JSON_LOG", true))
+		// on) and as text (cfm.challenges.log, default OFF since 2026-12-09:
+		// JSON everywhere, as cfm.waf.log; never off while the JSON log is).
+		logging.ConfigureChallengeLogs(kvBool(kv, "CHALLENGE_TEXT_LOG", false), kvBool(kv, "CHALLENGE_JSON_LOG", true))
 		// Two would_ask members from the readings re-read on 2026-12-04
 		// (default on, each its own kill switch): tz_off, dev_nets_desk.
 		webdet.ConfigureChallengeV2AskMembers(

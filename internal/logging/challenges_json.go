@@ -14,8 +14,10 @@ import (
 // one object here, built from that same message (ChallengeLineJSON), so the
 // two never drift. Node-local only: no API or agent sync ships it.
 // [webdetector] CHALLENGE_JSON_LOG (default 1) switches it; off, nothing is
-// opened. [webdetector] CHALLENGE_TEXT_LOG (default 1) switches the text
-// log; it is never off while the JSON log is (ConfigureChallengeLogs).
+// opened. [webdetector] CHALLENGE_TEXT_LOG (default 0 in the daemon's
+// config: JSON only) switches the text log; it is never off while the JSON
+// log is (ConfigureChallengeLogs). Until a config is applied (the one-shot
+// CLI, tests) the text log is written.
 var (
 	challengeTextOff  atomic.Bool // zero value: the text log is written
 	challengeJSONOn   atomic.Bool
@@ -37,8 +39,15 @@ func challengeJSONPathFor(challengesPath string) string {
 // (every reload). With the JSON log off the text log stays on whatever text
 // says: the challenges log is never switched off whole.
 func ConfigureChallengeLogs(text, jsonOn bool) {
-	EnableChallengeJSON(jsonOn)
-	challengeTextOff.Store(jsonOn && !text)
+	if !jsonOn {
+		// text back on BEFORE the JSON log closes: no line between the two
+		// stores may find both off
+		challengeTextOff.Store(false)
+		EnableChallengeJSON(false)
+		return
+	}
+	EnableChallengeJSON(true)
+	challengeTextOff.Store(!text)
 }
 
 // ChallengeTextEnabled reports whether the text challenges log is written.
@@ -80,28 +89,31 @@ func SetChallengeJSONPathForTest(path string) {
 // on and has a path. It opens the file lazily; a failed open is retried only
 // on the next EnableChallengeJSON(true) (every config reload) or a path
 // reset, so a bad path costs one attempt per reload, not one per solve.
-func ChallengeJSON(obj []byte) {
+// It reports whether the line was written, so the caller can fall back to
+// the text log (the challenges log is never lost whole).
+func ChallengeJSON(obj []byte) bool {
 	if !challengeJSONOn.Load() || len(obj) == 0 {
-		return
+		return false
 	}
 	challengeJSONMu.Lock()
 	defer challengeJSONMu.Unlock()
 	if !challengeJSONOn.Load() {
-		return // switched off while this write waited for the lock
+		return false // switched off while this write waited for the lock
 	}
 	if challengeJSONFile == nil {
 		if challengeJSONPath == "" || challengeJSONFail {
-			return
+			return false
 		}
 		f, err := os.OpenFile(challengeJSONPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 		if err != nil {
 			challengeJSONFail = true
-			Logf("[logging] challenges JSON log open failed: %s: %v", challengeJSONPath, err)
-			return
+			Logf("[logging] challenges JSON log open failed: %s: %v (the text challenges log is written meanwhile)", challengeJSONPath, err)
+			return false
 		}
 		challengeJSONFile = f
 	}
 	buf := make([]byte, 0, len(obj)+1)
 	buf = append(append(buf, obj...), '\n')
-	_, _ = challengeJSONFile.Write(buf)
+	_, err := challengeJSONFile.Write(buf)
+	return err == nil
 }

@@ -57,7 +57,17 @@ func TestChallengeLineJSON_Shapes(t *testing.T) {
 			map[string]any{"tag": "challenge_origin_5xx", "host": "a", "event": nil, "words": []any{"origin"},
 				"msg": "failing: 3 5xx of 9 clients"}},
 		{`plain text, no tag`, map[string]any{"msg": "plain text, no tag"}},
-		{`[challenge] ip=1 ua="unterminated`, map[string]any{"tag": "challenge", "ip": "1", "msg": `ua="unterminated`}},
+		{`[challenge] ip=1 ua="unterminated`, map[string]any{"tag": "challenge", "ip": "1", "ua": `"unterminated`}},
+		// a Host header nginx accepts: one bare value, never a forged key
+		{`[challenge] trap=comment bound=0 ip=1.1.1.1 host="a"result=solved tls_fp=- ua="x"`,
+			map[string]any{"tag": "challenge", "trap": "comment", "bound": float64(0), "ip": "1.1.1.1",
+				"host": `"a"result=solved`, "tls_fp": "-", "ua": "x"}},
+		{`[challenge] ip=1.1.1.1 host="a"enforced=challenge ttl=1m`,
+			map[string]any{"tag": "challenge", "ip": "1.1.1.1", "host": `"a"enforced=challenge`, "ttl": "1m"}},
+		// the legacy " - (AS…, CC)" tail is free text, never a word
+		{`[challenge] ip=1.1.1.1 rule=R host=a uri=/ ttl=10m enforced=challenge reason=x - (AS6799 OTEnet S.A., GR)`,
+			map[string]any{"tag": "challenge", "ip": "1.1.1.1", "rule": "R", "host": "a", "uri": "/", "ttl": "10m",
+				"enforced": "challenge", "reason": "x", "msg": "- (AS6799 OTEnet S.A., GR)"}},
 	} {
 		got := convLine(t, c.line)
 		for k, v := range c.want {
@@ -175,5 +185,37 @@ func TestChallengeJSON_RetryOnReload(t *testing.T) {
 	ChallengeJSON([]byte(`{"a":3}`))
 	if b, err := os.ReadFile(p); err != nil || strings.TrimSpace(string(b)) != `{"a":3}` {
 		t.Fatalf("after reload: %q %v", b, err)
+	}
+}
+
+// With the text log off, a line the JSON log cannot take goes to the text
+// log: the challenges log is never lost whole.
+func TestLogfCHALLENGES_TextTakesWhatJSONCannot(t *testing.T) {
+	dir := t.TempDir()
+	text := filepath.Join(dir, "cfm.challenges.log")
+	f, err := os.OpenFile(text, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := challengesLogFile
+	challengesLogFile = f
+	SetChallengeJSONPathForTest(filepath.Join(dir, "missing", "x.json.log"))
+	t.Cleanup(func() {
+		challengesLogFile = prev
+		_ = f.Close()
+		ConfigureChallengeLogs(true, false)
+		SetChallengeJSONPathForTest("")
+	})
+	ConfigureChallengeLogs(false, true)
+	LogfCHALLENGES("[challenge] ip=%s result=solved", "1.1.1.9")
+	if b, _ := os.ReadFile(text); !strings.Contains(string(b), "ip=1.1.1.9") {
+		t.Fatalf("a line the JSON log could not take was lost: %q", b)
+	}
+	// and with a working JSON log the text log stays off
+	SetChallengeJSONPathForTest(filepath.Join(dir, "ok.json.log"))
+	ConfigureChallengeLogs(false, true)
+	LogfCHALLENGES("[challenge] ip=%s result=solved", "1.1.1.10")
+	if b, _ := os.ReadFile(text); strings.Contains(string(b), "ip=1.1.1.10") {
+		t.Fatalf("text log written while off: %q", b)
 	}
 }
