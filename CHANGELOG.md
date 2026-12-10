@@ -20,6 +20,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Changed
+- **Shadow signal `form_abuse`: the learned endpoints an older build saved are dropped once on restart** (`docs/form-abuse.md` §3). The saved state now marks every learned endpoint a browser created, and one without the mark is not restored. The old file did not record who created an endpoint, so every learned endpoint it holds goes, and a real form is learned again at its next browser POST. Before, a learned endpoint that an app, a licence check or a crawler created stayed for good, because it was still being posted to and never went idle. Known endpoints and every decision are unchanged (learned endpoints never arm).
+
 ### Fixed
 - **Challenge loop on sites with a cookie-consent plugin.** A plugin that
   deletes, server-side, every cookie the visitor sent that it does not know
