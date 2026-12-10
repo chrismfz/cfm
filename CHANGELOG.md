@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.10
+
 ### Changed
 - **Shadow signal `form_abuse`: the learned endpoints an older build saved are dropped once on restart** (`docs/form-abuse.md` §3). The saved state now marks every learned endpoint a browser created, and one without the mark is not restored. The old file did not record who created an endpoint, so every learned endpoint it holds goes, and a real form is learned again at its next browser POST. Before, a learned endpoint that an app, a licence check or a crawler created stayed for good, because it was still being posted to and never went idle. Known endpoints and every decision are unchanged (learned endpoints never arm).
 - **Shadow signal `form_abuse`: an endpoint learned from a vhost's own POSTs
@@ -56,8 +60,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   challenge's own answers and the edge's refreshed clearance are untouched;
   the site's other cookies are delivered as sent. The call lives in the edge
   conf, which the package deploys on upgrade; an older conf runs as before.
-
-## 2026.12.10
 
 ### Changed
 - **Shadow signal `form_abuse`: endpoints that are not forms are no longer learned** (`docs/form-abuse.md` §3). The first fleet read after the deploy showed the learned endpoints filled with POSTs nobody types: LiteSpeed Cache's `guest.vary.php` (every visitor posts it), TranslatePress' `trp-ajax.php`, `/api/` calls, licence checks and device data. A POST under `/wp-content/` or `/wp-includes/` or to an `/api/` path is no longer learned, and only a browser's POST creates a learned endpoint (once created, a script's POSTs to it still count), so the 16 learned slots a vhost has and the shadow log go to real forms. The known endpoints and every decision are unchanged (learned endpoints never arm).
