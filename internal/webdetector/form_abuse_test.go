@@ -199,8 +199,30 @@ func TestFormAbuse_LearnedCapsAndNeverArms(t *testing.T) {
 	formPost(l, "62.1.1.1", host, "/wp-admin/admin-ajax.php?action=heartbeat", "", "", 200, t0)
 	formPost(l, "62.1.1.1", host, "/my-login", "", "", 200, t0)
 	formPost(l, "62.1.1.1", host, "/other", "", "", 403, t0)
+	// not forms (the first fleet read): a plugin's own script, an API, a
+	// client that is not a browser
+	formPost(l, "62.1.1.1", host, "/wp-content/plugins/litespeed-cache/guest.vary.php", "", "", 200, t0)
+	formPost(l, "62.1.1.1", host, "/wp-content/plugins/translatepress-multilingual/includes/trp-ajax.php", "", "", 200, t0)
+	formPost(l, "62.1.1.1", host, "/api/servers/send-dns-server-type", "", "", 200, t0)
+	formPost(l, "62.1.1.1", host, "/v2/api", "", "", 200, t0)
+	l.observe(LogRec{IP: "62.1.1.1", Host: host, Method: "post", URI: "/licensing/v1/check", Status: 200, UA: "curl/8.5.0",
+		UpstreamName: "cfm_apache", Upstream: true}, host, t0, nil)
+	l.observe(LogRec{IP: "62.1.1.1", Host: host, Method: "post", URI: "/data.php", Status: 200, UA: "",
+		UpstreamName: "cfm_apache", Upstream: true}, host, t0, nil)
 	if l.learned[host] != formMaxLearnedPerNet {
 		t.Fatalf("learned = %d", l.learned[host])
+	}
+	// once a browser has created a learned endpoint, a script's POSTs to it
+	// count too (a farm posting with curl is what the signal must see)
+	l.observe(LogRec{IP: "185.1.1.1", Host: host, Method: "post", URI: "/form-1", Status: 200, UA: "python-requests/2.31",
+		UpstreamName: "cfm_apache", Upstream: true}, host, t0, nil)
+	if ep := l.eps[host+"\x00/form-1"]; ep == nil || len(ep.clients) == 0 {
+		t.Fatalf("form-1: %+v", ep)
+	}
+	for _, x := range l.readings(host, t0) {
+		if x.Path == "/form-1" && x.Posts24h != 2 {
+			t.Errorf("script POST to a learned endpoint not counted: %+v", x)
+		}
 	}
 	// per host
 	for i := 0; i < 40; i++ {
@@ -811,15 +833,25 @@ func TestFormAbuse_LoadOrdersAndCapsDays(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "fa.json")
 	body := `{"version":1,"endpoints":[{"host":"shop.example.gr","key":"/register","kind":"register","day":20796,"last_seen":1796778000,` +
 		`"days":[{"day":20795,"posts":5,"ok":1,"clean":5},{"day":20793,"posts":3,"ok":0,"clean":3},{"day":20795,"posts":7,"ok":2,"clean":7},` +
-		`{"day":20794,"posts":2000000000,"ok":0,"clean":2000000000}]}]}`
+		`{"day":20794,"posts":2000000000,"ok":0,"clean":2000000000}]},` +
+		// learned by an older build: a plugin's script is dropped, a form kept
+		`{"host":"shop.example.gr","key":"/wp-content/plugins/litespeed-cache/guest.vary.php","kind":"learned","learned":true,"day":20796,"last_seen":1796778000},` +
+		`{"host":"shop.example.gr","key":"/v2/api?x=1","kind":"learned","learned":true,"day":20796,"last_seen":1796778000},` +
+		`{"host":"shop.example.gr","key":"/send-form","kind":"learned","learned":true,"day":20796,"last_seen":1796778000}]}`
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	l, _, _ := formTestLedger(t)
-	if n, err := l.loadFrom(path, time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)); err != nil || n != 1 {
+	if n, err := l.loadFrom(path, time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)); err != nil || n != 2 {
 		t.Fatalf("load: %d %v", n, err)
 	}
+	if l.eps["shop.example.gr\x00/send-form"] == nil || l.learned["shop.example.gr"] != 1 {
+		t.Fatalf("learned after load: %d", l.learned["shop.example.gr"])
+	}
 	for _, ep := range l.eps {
+		if ep.learned {
+			continue
+		}
 		if len(ep.days) != 2 || ep.days[0].Day != 20793 || ep.days[1].Day != 20795 || ep.days[1].Posts != 7 {
 			t.Fatalf("days: %+v", ep.days)
 		}

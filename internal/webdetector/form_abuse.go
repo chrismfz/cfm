@@ -815,10 +815,28 @@ func formLearnable(rec LogRec, path string) bool {
 	if strings.Contains(rec.URI, "wc-ajax=") || strings.Contains(rec.URI, "rest_route=") {
 		return false
 	}
+	// (A client that is not a browser creates no learned endpoint either:
+	// observePost.)
+	if formScriptPath(path) {
+		return false
+	}
 	if !formFromOrigin(rec) {
 		return false
 	}
 	return rec.Status == 200 || (rec.Status >= 301 && rec.Status <= 303)
+}
+
+// formScriptPath reports a path that is not a form a person fills: a
+// plugin's or WordPress's own script (LiteSpeed Cache's guest.vary.php,
+// which every visitor posts; TranslatePress' trp-ajax.php) or an API. The
+// first fleet read (2026-12-10) filled the learned slots with them.
+func formScriptPath(path string) bool {
+	for _, w := range [...]string{"/wp-content/", "/wp-includes/", "/api/"} {
+		if strings.Contains(path, w) {
+			return true
+		}
+	}
+	return strings.HasSuffix(path, "/api")
 }
 
 func formFromOrigin(rec LogRec) bool {
@@ -927,6 +945,13 @@ func (l *formLedger) observePost(rec LogRec, host string, at time.Time) {
 			return
 		}
 		if kind == "learned" && (l.learned[host] >= formMaxLearnedPerHost || l.learnNet[nk] >= formMaxLearnedPerNet) {
+			return
+		}
+		// Only a browser creates a learned endpoint: an app, a device, a
+		// licence check or the site's own cron posting to a script is not
+		// a form (the 2026-12-10 fleet read). Once a browser has created
+		// it, every client's POST counts, scripted ones included.
+		if kind == "learned" && !formBrowserUA(rec.UA) {
 			return
 		}
 		if l.perHost[host] >= formMaxEndpointsPerHost && !l.evictOrFullLocked(host, unix) {
@@ -1875,6 +1900,11 @@ func (l *formLedger) loadFrom(path string, now time.Time) (int, error) {
 			continue
 		}
 		if s.Learned && l.learned[host] >= formMaxLearnedPerHost {
+			continue
+		}
+		// a learned endpoint an older build kept that is no form (a
+		// snapshot from before the 2026-12-10 excludes) takes no slot
+		if p, _, _ := strings.Cut(s.Key, "?"); s.Learned && formScriptPath(p) {
 			continue
 		}
 		var days []formDay

@@ -20,7 +20,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **Shadow signal `form_abuse`: endpoints that are not forms are no longer learned** (`docs/form-abuse.md` §3). The first fleet read after the deploy showed the learned endpoints filled with POSTs nobody types: LiteSpeed Cache's `guest.vary.php` (every visitor posts it), TranslatePress' `trp-ajax.php`, `/api/` calls, licence checks and device data. A POST under `/wp-content/` or `/wp-includes/` or to an `/api/` path is no longer learned, and only a browser's POST creates a learned endpoint (once created, a script's POSTs to it still count), so the 16 learned slots a vhost has and the shadow log go to real forms. The known endpoints and every decision are unchanged (learned endpoints never arm).
 
 ## 2026.12.10
 

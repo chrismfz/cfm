@@ -179,6 +179,19 @@ The doctrine is challenge-arming.md §5.1. For forms it means:
     vhost and per /24, like the auth corpus.
   - Learned endpoints are readings, never arms, until a read shows what
     they are.
+  - Not learned (since the first fleet read, 2026-12-10, where they
+    filled the slots): anything under `/wp-content/` or `/wp-includes/`
+    (LiteSpeed Cache's `guest.vary.php`, which every visitor posts;
+    TranslatePress' `trp-ajax.php`) and an `/api/` path; and only a
+    browser's POST creates a learned endpoint (not an app, a device, a
+    licence check or the site's own cron). Once a browser has created it,
+    every client's POST to it counts, scripted ones included. The cost: a
+    theme's own handler under `/wp-content/` (`sendmail.php`,
+    `contact-process.php`), a classic spam-relay target, is not seen
+    unless a known line names it. A learned endpoint such a path had in
+    `/var/lib/cfm/form_abuse.json` before the upgrade is dropped at load;
+    one a non-browser created before it stays until it goes idle (48 h)
+    or is evicted (the file keeps no UA).
 
 **Kinds** are labelled and two are left out:
 - `register`, `reset`, `contact`, `newsletter`, `learned`;
