@@ -547,9 +547,10 @@ func (m *formDocMem) note(client, net string, host, path uint64, atMs int64) {
 		m.rotateLocked(atMs)
 	}
 	if s, ok := m.cur[client]; ok {
-		if atMs < s.at {
+		if atMs < s.at && s.at-atMs <= formDocMaxAge.Milliseconds() {
 			return // a late GET: the slot keeps the newer read
 		}
+		// (much older: the clock stepped back; the new read wins)
 		if s.host == host {
 			if s.docs < formDocMaxPrevSeen {
 				s.docs++
@@ -1456,6 +1457,7 @@ func (l *formLedger) tick(now time.Time) {
 			// the clock stepped back after running ahead: the windows
 			// hold a future no record will reach; start them anew
 			ep.resetAheadLocked(unix)
+			l.started.Store(unix) // today was not wholly counted: partial
 		}
 		idle := formKnownIdle
 		if ep.learned {

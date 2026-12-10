@@ -404,8 +404,9 @@ Where it differs from the plan above, or fills it in:
   clock, or one more than two days older than the newest seen, is dropped
   (unless the clock stepped back after running ahead: then the ledger
   trusts the clock again and starts the windows of the endpoints written
-  in that future anew). A late one (read after midnight's tick) counts
-  into yesterday's readers and day counts, and never moves an endpoint's
+  in that future anew, and the day is `partial`). A late one (read after midnight's tick) counts
+  into yesterday's readers (and day counts, which the row has already
+  read), and never moves an endpoint's
   last-seen or a client's last document GET back. Coverage (`started`) restarts after an hour with no request on the
   whole node, so a quiet hour on a quiet node makes that day `partial`
   too, not only a daemon stop. The day counts, the day's armed rule and
