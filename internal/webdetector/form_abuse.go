@@ -620,6 +620,9 @@ type formLedger struct {
 	// one scan a minute, not one a POST)
 	fullUntil map[string]int64
 	readers   map[string]*formReaders
+	// formPages: host + "\x00" + a known endpoint's page path -> endpoints
+	// on it. A GET of that page is not a read of the site (formPageKey).
+	formPages map[string]int
 	asnCache  map[string]uint // reader network -> ASN (current generation)
 	asnPrev   map[string]uint
 	tracked   atomic.Pointer[map[string]struct{}]
@@ -666,6 +669,7 @@ func newFormLedger() *formLedger {
 		learnNet:   map[string]int{},
 		fullUntil:  map[string]int64{},
 		readers:    map[string]*formReaders{},
+		formPages:  map[string]int{},
 		asnCache:   map[string]uint{},
 		trackSince: map[string]int64{},
 		seed:       maphash.MakeSeed(),
@@ -800,9 +804,16 @@ func (l *formLedger) observeGet(rec LogRec, host string, at time.Time) {
 	if !ok {
 		return
 	}
-	l.docs.note(client, network, l.hash(host), l.hash(formNormPath(p)), at.UnixMilli())
+	np := formNormPath(p)
+	l.docs.note(client, network, l.hash(host), l.hash(np), at.UnixMilli())
 	day := at.Unix() / 86400
 	l.mu.Lock()
+	if l.formPages[host+"\x00"+np] > 0 {
+		// the form's own page: the pool that posts to it fetches it first,
+		// and counted as a reader it made itself the site's audience
+		l.mu.Unlock()
+		return
+	}
 	r := l.readers[host]
 	if r == nil {
 		r = &formReaders{}
@@ -980,6 +991,7 @@ func (l *formLedger) observePost(rec LogRec, host string, at time.Time) {
 			clients: formSet{}, nets: formSet{}, asns: formSet{}, day: unix / 86400}
 		l.eps[ek] = ep
 		l.perHost[host]++
+		l.pageAddLocked(ep, 1)
 		if l.perHost[host] == 1 {
 			l.trackSince[host] = atMs
 			l.retrackLocked()
@@ -1666,6 +1678,7 @@ func (l *formLedger) tick(now time.Time) {
 
 func (l *formLedger) dropLocked(ek string, ep *formEP) {
 	delete(l.eps, ek)
+	l.pageAddLocked(ep, -1)
 	if ep.creator != "" {
 		if l.learnNet[ep.creator]--; l.learnNet[ep.creator] <= 0 {
 			delete(l.learnNet, ep.creator)
@@ -1690,6 +1703,31 @@ func (l *formLedger) dropLocked(ek string, ep *formEP) {
 				delete(l.learnNet, k)
 			}
 		}
+	}
+}
+
+// formPageKey is the page a known endpoint's form is on: the key's path. A
+// learned endpoint has none (its path may be any page, "/" included: its
+// readers would vanish), nor has an endpoint on "/".
+func formPageKey(ep *formEP) (string, bool) {
+	if ep.learned {
+		return "", false
+	}
+	p, _, _ := strings.Cut(ep.key, "?")
+	if p == "" || p == "/" {
+		return "", false
+	}
+	return ep.host + "\x00" + p, true
+}
+
+// pageAddLocked counts ep's page in or out of formPages.
+func (l *formLedger) pageAddLocked(ep *formEP, d int) {
+	k, ok := formPageKey(ep)
+	if !ok {
+		return
+	}
+	if l.formPages[k] += d; l.formPages[k] <= 0 {
+		delete(l.formPages, k)
 	}
 }
 
@@ -1847,17 +1885,24 @@ type formSnapEP struct {
 	DCPrev   [3]uint32 `json:"dc_prev,omitempty"`
 	LastSeen int64     `json:"last_seen"`
 	Days     []formDay `json:"days"`
+	// Win: the 24 h windows (form_abuse_win24.go); absent in a file from
+	// before 2026-12-10, whose load starts them empty as before
+	Win *formSnapWin `json:"win,omitempty"`
 }
 
 type formSnapshot struct {
 	Version   int          `json:"version"`
 	Saved     time.Time    `json:"saved"`
 	Endpoints []formSnapEP `json:"endpoints"`
+	// Readers: the tracked vhosts' readers (the lift's denominator)
+	Readers []formSnapReaders `json:"readers,omitempty"`
 }
 
-// SaveFormAbuse writes every endpoint's identity and finished days (the
-// baseline) to FormAbusePath, atomically (temp file, fsync, rename). The
-// rings are not saved: a restart starts the windows empty.
+// SaveFormAbuse writes every endpoint's identity, finished days (the
+// baseline) and 24 h windows, and the vhosts' readers, to FormAbusePath,
+// atomically (temp file, fsync, rename). A restart restores the windows, so
+// an endpoint does not fall under the floor after every deploy; should the
+// windows push the file past its cap, the baseline is saved without them.
 // Before LoadFormAbuse has run it saves nothing: a stop signal caught while
 // the daemon starts must not write an empty ledger over the baseline.
 func SaveFormAbuse() error {
@@ -1884,14 +1929,16 @@ func LoadFormAbuse() (int, error) {
 func (l *formLedger) saveTo(path string, now time.Time) error {
 	l.mu.Lock()
 	snap := formSnapshot{Version: formSnapVersion, Saved: now}
+	hour := now.Unix() / 3600
 	for _, ep := range l.eps {
 		// Browser: only a browser's POST creates a learned endpoint
 		// (observePost), and loadFrom keeps only those
 		snap.Endpoints = append(snap.Endpoints, formSnapEP{Host: ep.host, Key: ep.key, Kind: ep.kind,
 			Learned: ep.learned, Browser: ep.learned, Day: ep.day, ArmToday: ep.armToday, ArmRule: ep.armRule, ArmWhy: ep.armWhy,
 			DCDay: ep.dc.day, DCCur: ep.dc.cur, DCPrev: ep.dc.prev, LastSeen: ep.lastSeen,
-			Days: append([]formDay(nil), ep.days...)})
+			Days: append([]formDay(nil), ep.days...), Win: ep.snapWindowsLocked(hour)})
 	}
+	snap.Readers = l.snapReadersLocked()
 	l.mu.Unlock()
 	sort.Slice(snap.Endpoints, func(i, j int) bool {
 		a, b := snap.Endpoints[i], snap.Endpoints[j]
@@ -1903,6 +1950,16 @@ func (l *formLedger) saveTo(path string, now time.Time) error {
 	b, err := json.Marshal(snap)
 	if err != nil {
 		return err
+	}
+	if len(b) > formSnapMaxBytes {
+		// the windows never cost the baseline: save it without them
+		for i := range snap.Endpoints {
+			snap.Endpoints[i].Win = nil
+		}
+		snap.Readers = nil
+		if b, err = json.Marshal(snap); err != nil {
+			return err
+		}
 	}
 	if len(b) > formSnapMaxBytes {
 		return fmt.Errorf("form_abuse snapshot is %d bytes, over %d", len(b), formSnapMaxBytes)
@@ -2044,8 +2101,10 @@ func (l *formLedger) loadFrom(path string, now time.Time) (int, error) {
 			s.DCCur[1] <= s.DCCur[0] && s.DCCur[2] <= s.DCCur[0] && s.DCPrev[1] <= s.DCPrev[0] && s.DCPrev[2] <= s.DCPrev[0] {
 			ep.dc = formDayCounts{day: s.DCDay, cur: s.DCCur, prev: s.DCPrev}
 		}
+		ep.restoreWindows(s.Win, unix/3600, unix/86400)
 		l.eps[ek] = ep
 		l.perHost[host]++
+		l.pageAddLocked(ep, 1)
 		if l.perHost[host] == 1 {
 			l.trackSince[host] = now.UnixMilli() // the document memory starts empty
 		}
@@ -2054,6 +2113,7 @@ func (l *formLedger) loadFrom(path string, now time.Time) (int, error) {
 		}
 		n++
 	}
+	l.restoreReadersLocked(snap.Readers, unix/86400)
 	l.retrackLocked()
 	return n, nil
 }

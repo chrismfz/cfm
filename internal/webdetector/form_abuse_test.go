@@ -840,8 +840,15 @@ func TestFormAbuse_RowRuleAndDayCountsPersist(t *testing.T) {
 		t.Fatalf("day counts not restored: %d %d", p, ok)
 	}
 	l2.tick(t0.Add(14*time.Hour + 10*time.Minute))
-	if len(*rows) != 0 || len(*rows2) != 1 {
+	// the day row, then (the clients restored with the windows) the
+	// form_abuse_client rows of the ten addresses that registered twice
+	if len(*rows) != 0 || len(*rows2) != 11 {
 		t.Fatalf("rows %d / %d", len(*rows), len(*rows2))
+	}
+	for _, r := range (*rows2)[1:] {
+		if r.Type != "form_abuse_client" {
+			t.Fatalf("client row: %+v", r)
+		}
 	}
 	pl := (*rows2)[0].Payload
 	if pl["would_arm"] != 1 || pl["rule"] != "relative" || pl["posts"] != 21 || !strings.Contains(fmt.Sprint(pl["why"]), "lift_net") {
