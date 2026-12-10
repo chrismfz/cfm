@@ -469,7 +469,8 @@ function _M._revoke_reset() rv_next = 0 end
 -- (cfm_own, cfm_challenge, cfm_challenge_resume) set and revoke these cookies
 -- themselves and are never touched; nor is a line the edge added to an origin
 -- response (cfm.lua append_set_cookie, the Step 2b clearance refresh, recorded
--- exactly in $cfm_edge_sc: an origin cannot guess a freshly minted value).
+-- exactly in $cfm_edge_sc; only a byte-identical line is exempt, and the
+-- edge's own line is a fresh mint or the visitor's own valid value).
 -- The /cfm-admin and other daemon locations keep the server's default
 -- cfm_apache, but the daemon never sets these names there.
 --
@@ -477,7 +478,8 @@ function _M._revoke_reset() rv_next = 0 end
 -- servers (a location-level one would replace it), BEFORE
 -- cfm_cache.micro_setcookie_filter, so a removed line never counts toward
 -- "may this micro response be stored". It also runs on a micro HIT: a stored
--- copy keeps the origin's headers. Returns the number of lines removed.
+-- copy keeps the origin's headers. Returns the number of lines removed (0 also
+-- when the header list could not be read whole and was left as sent).
 local ORIGIN_UPSTREAMS = {
   cfm_apache = true, cfm_apache_static = true, cfm_apache_micro = true,
 }
@@ -490,7 +492,10 @@ _M.is_challenge_cookie = is_challenge_cookie
 
 -- setcookie_name: the cookie name of one Set-Cookie value (RFC 6265 §5.2:
 -- before the first ';', before the first '=', whitespace trimmed as the
--- browser trims it). nil when the pair has no '='.
+-- browser trims it). nil when the pair has no '='. Looser on purpose than
+-- cfm_cache's setcookie_name (which refuses a ',' or an odd character so a
+-- line is never STORED on a guess): here a line is only ever REMOVED, and a
+-- browser reads "cfm_clearance=deleted, x=y" as cfm_clearance.
 local function setcookie_name(line)
   if type(line) ~= "string" then return nil end
   local semi = line:find(";", 1, true)
@@ -501,22 +506,24 @@ local function setcookie_name(line)
 end
 _M.setcookie_name = setcookie_name
 
--- One warning per host per worker per WARN_EVERY seconds: a site that deletes
--- the clearance does it on every page a cleared visitor opens.
+-- One warning per host per worker per WARN_EVERY seconds (a site that deletes
+-- the clearance does it on every page a cleared visitor opens), and at most
+-- WARN_MAX per worker per window whatever the hosts: the host is the client's
+-- Host header, so random ones must not turn this into a line per request.
 local WARN_EVERY = 600
-local WARN_HOSTS_MAX = 1000
-local warned, warned_n = {}, 0
+local WARN_MAX = 50
+local warned, warn_win, warn_n = {}, nil, 0
 
 local function warn_once(N, host, name)
   local now = N.now and N.now() or 0
-  host = tostring(host or "-")
-  local last = warned[host]
-  if last and now - last < WARN_EVERY then return end
-  if not last then
-    if warned_n >= WARN_HOSTS_MAX then warned, warned_n = {}, 0 end
-    warned_n = warned_n + 1
+  if not warn_win or now - warn_win >= WARN_EVERY then
+    warned, warn_win, warn_n = {}, now, 0
   end
-  warned[host] = now
+  -- the client's Host header: keep it one readable token in the log
+  host = tostring(host or "-"):gsub("[^%w%.%-:%[%]_]", "?"):sub(1, 128)
+  if warned[host] or warn_n >= WARN_MAX then return end
+  warned[host] = true
+  warn_n = warn_n + 1
   if N.log then
     N.log(N.WARN, "[cfm_clearance] origin Set-Cookie for ", tostring(name),
       " removed (the site may not set or delete the challenge's cookies; a",
@@ -529,6 +536,20 @@ function _M.origin_setcookie_filter()
   if not N then return 0 end
   local v = N.var
   if not ORIGIN_UPSTREAMS[v.cfm_upstream or ""] then return 0 end
+  -- Most responses carry no Set-Cookie, or none naming cfm_: a cheap read
+  -- first, the full one only when a line may match. (A list of 100+ values
+  -- from this read may be truncated: then the full read decides.)
+  local pre = N.header["Set-Cookie"]
+  if pre == nil then return 0 end
+  if type(pre) == "string" then
+    if not pre:find("cfm_", 1, true) then return 0 end
+  elseif type(pre) == "table" and #pre < 100 then
+    local any = false
+    for _, l in ipairs(pre) do
+      if type(l) == "string" and l:find("cfm_", 1, true) then any = true; break end
+    end
+    if not any then return 0 end
+  end
   -- ngx.resp.get_headers(0) reads every line; an ngx.header read stops at 100
   -- values (lua-resty-core MAX_HEADER_VALUES) and assigning a truncated list
   -- back would drop the rest, so such a list is left alone.
@@ -568,6 +589,6 @@ function _M.origin_setcookie_filter()
 end
 
 -- _warn_reset clears the per-worker warning throttle (tests).
-function _M._warn_reset() warned, warned_n = {}, 0 end
+function _M._warn_reset() warned, warn_win, warn_n = {}, nil, 0 end
 
 return _M

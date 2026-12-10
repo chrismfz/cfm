@@ -28,7 +28,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   back to the challenge again and again (earth, 2026-12-10). The edge now
   removes an origin's Set-Cookie for the challenge's own cookies
   (`cfm_clearance`, `cfm_clearance_p<port>`, `cfm_ok`, `cfm_chal`) on the HTTP
-  and HTTPS servers, and logs one warning per host every 10 minutes. The
+  and HTTPS servers, and logs one warning per host every 10 minutes (per worker, at most 50). The
   challenge's own answers and the edge's refreshed clearance are untouched;
   the site's other cookies are delivered as sent. The call lives in the edge
   conf, which the package deploys on upgrade; an older conf runs as before.

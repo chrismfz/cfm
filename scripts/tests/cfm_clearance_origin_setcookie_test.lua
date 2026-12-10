@@ -65,6 +65,25 @@ do
   check(#logs == 3, "the same host logs again after the window")
 end
 
+-- the global cap: random Host headers cannot make it a line per request
+do
+  clr._warn_reset()
+  local before = #logs
+  for k = 1, 80 do
+    mock({ cfm_upstream = "cfm_apache", host = "spray" .. k .. ".x key=v" }, DEL, { now = 5000 })
+    clr.origin_setcookie_filter()
+  end
+  check(#logs - before == 50, "at most 50 warnings per window: " .. (#logs - before))
+  check(logs[#logs]:find("key=v", 1, true) == nil, "the host is sanitised: " .. logs[#logs])
+  clr._warn_reset()
+end
+
+-- a tab-padded name and a comma-joined line read as the browser reads them
+do
+  local N = mock({ cfm_upstream = "cfm_apache", host = "h" }, { "\tcfm_clearance\t=x", "cfm_clearance=deleted, foo=bar", SESS })
+  check(clr.origin_setcookie_filter() == 2 and N.header["Set-Cookie"] == SESS, "tab-trimmed and comma-joined lines removed")
+end
+
 -- every challenge-owned name, every origin upstream; a single string header
 for _, up in ipairs({ "cfm_apache", "cfm_apache_static", "cfm_apache_micro" }) do
   for _, line in ipairs({ "cfm_clearance=x; Path=/", "cfm_ok=x", "cfm_chal=x; Path=/",
@@ -127,13 +146,22 @@ end
 
 clr._warn_reset()
 
--- conf: the HTTP (9080) and HTTPS (9043) servers each run the filter in their
--- server-level header_filter_by_lua_block, and on HTTPS before the micro filter
+-- conf: the HTTP (9080) and HTTPS (9043) servers each run the filter, first,
+-- unconditionally, in their server-level header_filter_by_lua_block, and no
+-- location in them has a header filter of its own (it would REPLACE the
+-- server-level block for that location: the filter would silently stop).
 local function server_body(conf, listen)
   local i = conf:find(listen, 1, true)
   if not i then return nil end
   local j = conf:find("\n    server {", i, true) or #conf
   return conf:sub(i, j)
+end
+local function strip_comments(block)
+  local out = {}
+  for line in block:gmatch("[^\n]*") do
+    out[#out + 1] = (line:gsub("%-%-.*$", ""):gsub("#.*$", ""))
+  end
+  return table.concat(out, "\n")
 end
 for _, f in ipairs({ "configs/openresty.conf", "configs/angie.conf", "configs/cfm-edge.conf" }) do
   local fh = io.open(f, "r")
@@ -144,17 +172,61 @@ for _, f in ipairs({ "configs/openresty.conf", "configs/angie.conf", "configs/cf
       local body = server_body(conf, listen)
       check(body ~= nil, f .. ": " .. listen .. " server found")
       if body then
-        local hf = body:find("\n        header_filter_by_lua_block {", 1, true)
-        check(hf ~= nil, f .. " " .. listen .. ": server-level header_filter_by_lua_block")
-        local call = body:find("clr.origin_setcookie_filter", 1, true)
-        check(call ~= nil and hf ~= nil and call > hf, f .. " " .. listen .. ": calls origin_setcookie_filter in it")
-        local micro = body:find("cache.micro_setcookie_filter", 1, true)
-        if micro then
-          check(call ~= nil and call < micro, f .. " " .. listen .. ": before micro_setcookie_filter")
+        local where = f .. " " .. listen .. ": "
+        -- every header_filter_by_lua* line in this server, by indentation:
+        -- exactly one, at server level (8 spaces)
+        local n_server, n_other = 0, 0
+        for line in body:gmatch("[^\n]+") do
+          local ind, rest = line:match("^(%s*)(header_filter_by_lua[%w_]*)")
+          if rest then
+            if ind == "        " and rest == "header_filter_by_lua_block" then n_server = n_server + 1
+            else n_other = n_other + 1 end
+          end
+        end
+        check(n_server == 1, where .. "one server-level header_filter_by_lua_block, got " .. n_server)
+        check(n_other == 0, where .. "no other header_filter_by_lua* (a location-level one replaces the server's), got " .. n_other)
+        -- the block itself, to its closing brace at server indentation
+        local hs = body:find("\n        header_filter_by_lua_block {\n", 1, true)
+        local he = hs and body:find("\n        }\n", hs + 1, true)
+        check(hs ~= nil and he ~= nil, where .. "block found")
+        if hs and he then
+          local block = strip_comments(body:sub(hs, he))
+          local req = block:find('local okk, clr = pcall(require, "cfm_clearance")', 1, true)
+          local call = block:find("local okf, errf = pcall(clr.origin_setcookie_filter)", 1, true)
+          check(req ~= nil and call ~= nil and req < call, where .. "requires cfm_clearance and calls origin_setcookie_filter (uncommented)")
+          -- first: nothing in the block runs before it
+          local before = req and block:sub(1, req - 1):gsub("header_filter_by_lua_block {", ""):gsub("%s", "") or "x"
+          check(before == "", where .. "the filter is the first statement in the block: " .. before:sub(1, 60))
+          local micro = block:find("cache.micro_setcookie_filter", 1, true)
+          if micro then check(call ~= nil and call < micro, where .. "before micro_setcookie_filter") end
         end
       end
     end
   end
+end
+
+-- the names are exactly the ones the challenge sets: Go's literals and
+-- clearanceCookieName, and the panel's scoped name
+do
+  local fh = io.open("internal/webdetector/challenge_server.go", "r")
+  check(fh ~= nil, "challenge_server.go readable")
+  if fh then
+    local go = fh:read("*a"); fh:close()
+    local seen = 0
+    for name in go:gmatch('Name:%s+"(cfm_[%w_]+)"') do
+      seen = seen + 1
+      check(clr.is_challenge_cookie(name), "Go sets " .. name .. ": the filter must own it")
+    end
+    check(seen >= 2, "found Go's literal cookie names (cfm_ok, cfm_chal): " .. seen)
+    check(go:find('return "cfm_clearance"', 1, true) ~= nil and go:find('return "cfm_clearance_p" + port', 1, true) ~= nil,
+      "clearanceCookieName still returns cfm_clearance / cfm_clearance_p<port>")
+  end
+  local fp = io.open("configs/lua/cfm_panel.lua", "r")
+  if fp then
+    local p = fp:read("*a"); fp:close()
+    check(p:find('return "cfm_clearance_p" .. port', 1, true) ~= nil, "cfm_panel.lua scoped name unchanged")
+  end
+  check(clr.is_challenge_cookie("cfm_clearance_p2083") and clr.is_challenge_cookie("cfm_clearance_p443"), "panel names owned")
 end
 
 if fails > 0 then
