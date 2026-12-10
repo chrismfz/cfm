@@ -539,7 +539,7 @@ end
 -- suspect: a Set-Cookie value that may name a challenge cookie and is not a
 -- line the edge added itself (e = $cfm_edge_sc, "\n"-joined exact lines).
 local function suspect(l, e)
-  if type(l) ~= "string" or not l:lower():find("cfm_", 1, true) then return false end
+  if type(l) ~= "string" or not l:find("[Cc][Ff][Mm]_") then return false end
   if type(e) == "string" and e ~= "" then
     for el in e:gmatch("[^\n]+") do
       if el == l then return false end

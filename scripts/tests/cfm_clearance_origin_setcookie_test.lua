@@ -146,6 +146,17 @@ do
   check(full == 0, "edge-only cfm_ line: no full header read (" .. full .. ")")
 end
 
+-- a line only NEARLY equal to the edge's (another case, an extra attribute)
+-- is the origin's and goes: the edge exemption is byte-exact
+do
+  local EDGE = "cfm_clearance=minted; Path=/; HttpOnly"
+  for _, other in ipairs({ EDGE:upper(), EDGE .. "; Domain=.x.gr", "cfm_clearance=minted" }) do
+    local N = mock({ cfm_upstream = "cfm_apache", host = "h", cfm_edge_sc = EDGE }, { EDGE, other })
+    local n = clr.origin_setcookie_filter()
+    check(n == 1 and N.header["Set-Cookie"] == EDGE, "near-copy of the edge line removed: '" .. other .. "'")
+  end
+end
+
 -- an ngx.header read stops at 100 values: a deletion at position 101 must
 -- still be found by the full read
 do
