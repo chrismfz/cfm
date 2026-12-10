@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"cfm/internal/ipkey"
 	"cfm/internal/logging"
@@ -50,11 +51,14 @@ func init() { formAbuseOn.Store(true) }
 func ConfigureFormAbuseShadow(on bool) { formAbuseOn.Store(on) }
 
 const (
-	formMaxEndpoints        = 8000 // per node
+	formMaxEndpoints        = 2000 // per node
 	formMaxEndpointsPerHost = 32
 	formMaxLearnedPerHost   = 16
-	formMaxLearnedPerNet    = 4 // learned endpoints one /24 (/48) may create on one vhost
-	formSetCap              = 64
+	formMaxLearnedPerNet    = 4 // endpoints one /24 (/48) may create on one vhost while it may still create a learned one
+	formMaxCreatePerNet     = 8 // endpoints of any kind one /24 (/48) may create on one vhost
+	formMaxCreateKeys       = 50000
+	formSetCap              = 64 // clients of an endpoint
+	formNetSetCap           = 16 // networks and ASNs of an endpoint (the top and a count)
 	formBaseDaysMax         = 14
 	formBaseDaysYoung       = 7 // fewer clean days: the baseline is young (base_young)
 	formFloor24h            = 10
@@ -95,9 +99,10 @@ const (
 const (
 	fcPosts = iota
 	fcOK
-	fcTimed // a matching document GET before the POST (delay known)
-	fcFast  // timed and under the fast bar
-	fcSeq   // the client's only document request on the host was the form page (or none)
+	fcTimed    // a matching document GET before the POST (delay known)
+	fcFast     // timed and under the fast bar
+	fcSeq      // the client's only document request on the host was the form page (or none)
+	fcSeqKnown // the client's document requests were known (seq's base)
 	fcAJAX
 	fcJSON
 	fcNonBrowser
@@ -149,6 +154,20 @@ func (r *formHourRing) slot(h int64) int {
 func (r *formHourRing) valid(i, h int64) bool {
 	hr := r.at - i
 	return hr > h-24 && hr <= h
+}
+
+// posts is the POSTs of the 24 h ending at hour h (the cheap read).
+func (r *formHourRing) posts(h int64) int {
+	n := 0
+	for i := int64(0); i < 24; i++ {
+		if !r.valid(i, h) {
+			continue
+		}
+		if s := (r.at - i) % 24; s >= 0 {
+			n += int(r.c[s][fcPosts])
+		}
+	}
+	return n
 }
 
 func (r *formHourRing) sum(h int64) (c [fcN]int, d [2][formDelayBins]int) {
@@ -219,6 +238,85 @@ type formMember struct {
 	at   int64
 	n    [24][2]uint16
 	last int64
+	d    formDayPair
+}
+
+// formDayPair is a member's posts and second count for the UTC day being
+// counted and the one before: a day's own numbers at its close (the hourly
+// ring's window ends at the close, so it misses the day's first hour).
+type formDayPair struct {
+	day       int64
+	cur, prev [2]uint16
+}
+
+func (p *formDayPair) add(day int64, second bool) {
+	if day > p.day {
+		if day == p.day+1 {
+			p.prev = p.cur
+		} else {
+			p.prev = [2]uint16{}
+		}
+		p.cur, p.day = [2]uint16{}, day
+	}
+	if day != p.day {
+		return
+	}
+	if p.cur[0] < 0xffff {
+		p.cur[0]++
+	}
+	if second && p.cur[1] < 0xffff {
+		p.cur[1]++
+	}
+}
+
+// of is day's counts (zero when it is neither the current day nor the one
+// before).
+func (p *formDayPair) of(day int64) (a, b int) {
+	switch day {
+	case p.day:
+		return int(p.cur[0]), int(p.cur[1])
+	case p.day - 1:
+		return int(p.prev[0]), int(p.prev[1])
+	}
+	return 0, 0
+}
+
+// formDayCounts is an endpoint's posts, successes and fast POSTs for the UTC
+// day being counted and the one before.
+type formDayCounts struct {
+	day       int64
+	cur, prev [3]uint32
+}
+
+func (c *formDayCounts) add(day int64, ok, fast bool) {
+	if day > c.day {
+		if day == c.day+1 {
+			c.prev = c.cur
+		} else {
+			c.prev = [3]uint32{}
+		}
+		c.cur, c.day = [3]uint32{}, day
+	}
+	if day != c.day {
+		return
+	}
+	c.cur[0]++
+	if ok {
+		c.cur[1]++
+	}
+	if fast {
+		c.cur[2]++
+	}
+}
+
+func (c *formDayCounts) of(day int64) (posts, ok, fast int) {
+	switch day {
+	case c.day:
+		return int(c.cur[0]), int(c.cur[1]), int(c.cur[2])
+	case c.day - 1:
+		return int(c.prev[0]), int(c.prev[1]), int(c.prev[2])
+	}
+	return 0, 0, 0
 }
 
 func (m *formMember) add(h int64, second bool) {
@@ -261,10 +359,11 @@ func (m *formMember) sum(h int64) (a, b int) {
 // fewest posts in the last 24 h (the oldest on a tie) makes room.
 type formSet map[string]*formMember
 
-func (s formSet) add(key string, h, unix int64, second bool) {
+func (s formSet) add(key string, h, unix int64, second bool, max int) {
+	day := unix / 86400
 	m := s[key]
 	if m == nil {
-		if len(s) >= formSetCap {
+		if len(s) >= max {
 			var vk string
 			vn, vl := -1, int64(0)
 			for k, x := range s {
@@ -280,6 +379,31 @@ func (s formSet) add(key string, h, unix int64, second bool) {
 	}
 	m.last = unix
 	m.add(h, second)
+	m.d.add(day, second)
+}
+
+// prune drops the members with nothing in the last 24 h nor today or
+// yesterday (the day counters): sets shrink as an attack ends.
+func (s formSet) prune(h, day int64) {
+	for k, m := range s {
+		if a, _ := m.sum(h); a > 0 {
+			continue
+		}
+		if a, _ := m.d.of(day); a > 0 {
+			continue
+		}
+		if a, _ := m.d.of(day - 1); a > 0 {
+			continue
+		}
+		delete(s, k)
+	}
+}
+
+func (ep *formEP) prune(unix int64) {
+	h, day := unix/3600, unix/86400
+	ep.clients.prune(h, day)
+	ep.nets.prune(h, day)
+	ep.asns.prune(h, day)
 }
 
 // formDay is one finished day of an endpoint (the baseline's input).
@@ -306,6 +430,7 @@ type formEP struct {
 	nets            formSet
 	asns            formSet
 	days            []formDay
+	dc              formDayCounts
 	day             int64 // the UTC day being accumulated
 	armToday        bool
 	lastLine        int64
@@ -346,7 +471,12 @@ func (r *formReaders) add(net string) {
 }
 
 func (r *formReaders) of(net string) int { return int(r.cur[net] + r.prev[net]) }
-func (r *formReaders) total() int        { return int(r.curTot + r.prevTot) }
+
+// overflow reports whether some networks' reads were counted only in the
+// total (past formReaderNetsPerHost): a network or an ASN read as 0 is then
+// unknown, never "never read the site".
+func (r *formReaders) overflow() bool { return r.curOther+r.prevOt > 0 }
+func (r *formReaders) total() int     { return int(r.curTot + r.prevTot) }
 
 // formDocSlot is one client's last document GET: which host and page (hashes),
 // when (unix ms), and how many document GETs it made on that host.
@@ -357,18 +487,22 @@ type formDocSlot struct {
 }
 
 type formDocMem struct {
-	mu        sync.Mutex
-	cur, prev map[string]formDocSlot
-	curNets   map[string]uint16
-	rotated   int64 // unix ms
-	dropped   uint64
+	mu                sync.Mutex
+	cur, prev         map[string]formDocSlot
+	curNets, prevNets map[string]uint16
+	rotated           int64 // unix ms: the current generation's start
+	prevStart         int64 // the previous generation's start
+	dropped           uint64
 }
 
 func (m *formDocMem) rotateLocked(nowMs int64) {
-	m.prev = m.cur
+	m.prev, m.prevNets = m.cur, m.curNets
 	m.cur = make(map[string]formDocSlot, 1024)
 	m.curNets = make(map[string]uint16, 256)
-	m.rotated = nowMs
+	m.prevStart, m.rotated = m.rotated, nowMs
+	if m.prev == nil {
+		m.prevStart = nowMs
+	}
 }
 
 func (m *formDocMem) note(client, net string, host, path uint64, atMs int64) {
@@ -401,17 +535,27 @@ func (m *formDocMem) note(client, net string, host, path uint64, atMs int64) {
 	m.curNets[strings.Clone(net)]++
 }
 
-func (m *formDocMem) get(client string, atMs int64) (formDocSlot, bool) {
+// get is a client's last document GET. known=false when its absence means
+// nothing: the client's network reached the per-network cap, or the
+// previous generation is shorter than formDocGen (the start, or a rotation
+// forced by the per-generation cap under load), so the memory may cover less
+// than formDocGen. Known, an absence means no document GET in the last
+// 5-10 minutes.
+func (m *formDocMem) get(client, net string, atMs int64) (s formDocSlot, found, known bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s, ok := m.cur[client]
 	if !ok {
 		s, ok = m.prev[client]
 	}
-	if !ok || atMs-s.at > formDocMaxAge.Milliseconds() || s.at > atMs+1000 {
-		return formDocSlot{}, false
+	if ok && atMs-s.at <= formDocMaxAge.Milliseconds() && s.at <= atMs+1000 {
+		return s, true, true
 	}
-	return s, true
+	if m.cur == nil || m.curNets[net] >= formDocMaxPerNet || m.prevNets[net] >= formDocMaxPerNet ||
+		m.rotated-m.prevStart < formDocGen.Milliseconds() {
+		return formDocSlot{}, false, false
+	}
+	return formDocSlot{}, false, true
 }
 
 type formLedger struct {
@@ -421,7 +565,8 @@ type formLedger struct {
 	learned  map[string]int // host -> learned endpoints
 	learnNet map[string]int // host + "\x00" + net -> learned endpoints it created
 	readers  map[string]*formReaders
-	asnCache map[string]uint // reader network -> ASN
+	asnCache map[string]uint // reader network -> ASN (current generation)
+	asnPrev  map[string]uint
 	tracked  atomic.Pointer[map[string]struct{}]
 	docs     formDocMem
 	asnFn    atomic.Pointer[func(string) uint]
@@ -431,19 +576,25 @@ type formLedger struct {
 	// time): a day that began more than an hour before it was not wholly
 	// counted (formDay.Partial).
 	started atomic.Int64
+	lastAt  atomic.Int64
+	// trackSince: when each tracked host's document GETs began to be
+	// remembered (unix ms); before formDocMaxAge of it, a POST with no GET
+	// remembered is unknown, not "read nothing".
+	trackSince map[string]int64
 }
 
 var formAbuse = newFormLedger()
 
 func newFormLedger() *formLedger {
 	l := &formLedger{
-		eps:      map[string]*formEP{},
-		perHost:  map[string]int{},
-		learned:  map[string]int{},
-		learnNet: map[string]int{},
-		readers:  map[string]*formReaders{},
-		asnCache: map[string]uint{},
-		seed:     maphash.MakeSeed(),
+		eps:        map[string]*formEP{},
+		perHost:    map[string]int{},
+		learned:    map[string]int{},
+		learnNet:   map[string]int{},
+		readers:    map[string]*formReaders{},
+		asnCache:   map[string]uint{},
+		trackSince: map[string]int64{},
+		seed:       maphash.MakeSeed(),
 	}
 	empty := map[string]struct{}{}
 	l.tracked.Store(&empty)
@@ -466,7 +617,7 @@ func (l *formLedger) configure(asn func(string) uint, emit func(HistoryEvent)) {
 }
 
 func (l *formLedger) asnOf(ip string) uint {
-	if f := l.asnFn.Load(); f != nil {
+	if f := l.asnFn.Load(); f != nil && *f != nil {
 		return (*f)(ip)
 	}
 	return 0
@@ -521,13 +672,18 @@ func (l *formLedger) observe(rec LogRec, host string, at time.Time, bypassed fun
 	if !formAbuseOn.Load() || rec.Bypass || host == "" {
 		return
 	}
-	if l.started.Load() == 0 {
-		l.started.CompareAndSwap(0, at.Unix())
+	// Coverage: a first request, or one after more than an hour with none
+	// observed (the daemon or a switch was off), starts it anew, so a day
+	// that began before it is partial (formDay.Partial).
+	unix := at.Unix()
+	if prev := l.lastAt.Swap(unix); prev == 0 || unix-prev > 3600 {
+		l.started.Store(unix)
 	}
-	switch rec.Method {
-	case "GET":
+	// The parsers lowercase the method (parseTSVCols, the log adapter).
+	switch strings.ToLower(rec.Method) {
+	case "get":
 		l.observeGet(rec, host, at)
-	case "POST":
+	case "post":
 		if bypassed != nil && bypassed(rec.IP) {
 			return
 		}
@@ -587,38 +743,51 @@ func formFromOrigin(rec LogRec) bool {
 
 // formKindOf is a POST's kind: the known table's, the account page's split by
 // the edge's form facts, or "learned"; ok=false when it is not counted.
-func formKindOf(rec LogRec, path, rawQuery string, ff formField, hasFF bool) (string, bool) {
+//
+// pathOnly: a known line whose pattern names no query keys the endpoint on
+// its path alone, so a client cannot split one form into many keys by
+// changing a routing value (/register?action=x0, x1, …).
+func formKindOf(rec LogRec, path, rawQuery string, ff formField, hasFF bool) (kind string, pathOnly, ok bool) {
 	line, known := formClassify(path, rawQuery)
 	if known {
 		if line.Exclude {
-			return "", false
+			return "", false, false
 		}
+		pathOnly = !strings.Contains(line.Pattern, "?")
 		if formAccountPage(line.Pattern) && hasFF && ff.BodyRead {
 			switch {
 			case ff.has("woocommerce-lost-password-nonce"):
-				return "reset", true
+				return "reset", pathOnly, true
 			case ff.has("register") || ff.has("woocommerce-register-nonce"):
-				return "register", true
+				return "register", pathOnly, true
 			default:
 				// a login (or any other form) on the account page: the
 				// login ledger's, not this signal's
-				return "", false
+				return "", false, false
 			}
 		}
-		return line.Kind, true
+		if formAccountPage(line.Pattern) {
+			// The account page carries the login form too: with no facts
+			// (b=0, an older edge) the POST is unknown, never a registration.
+			return "", false, false
+		}
+		return line.Kind, pathOnly, true
 	}
 	if formLearnable(rec, path) {
-		return "learned", true
+		return "learned", false, true
 	}
-	return "", false
+	return "", false, false
 }
 
 func (l *formLedger) observePost(rec LogRec, host string, at time.Time) {
 	key, path, q := formEndpointKey(rec.URI)
 	ff, hasFF := parseFormField(rec.Form)
-	kind, ok := formKindOf(rec, path, q, ff, hasFF)
+	kind, pathOnly, ok := formKindOf(rec, path, q, ff, hasFF)
 	if !ok {
 		return
+	}
+	if pathOnly {
+		key = path
 	}
 	client, network, ok := formClientNet(rec.IP)
 	if !ok {
@@ -633,8 +802,13 @@ func (l *formLedger) observePost(rec LogRec, host string, at time.Time) {
 	// The delay since the client's GET of the page the POST was sent from:
 	// its Referer's path on this host, or the POST's own path without one.
 	delay := -1
-	seq := true
-	if s, ok := l.docs.get(client, atMs); ok && s.host == hostH {
+	slot, found, docsKnown := l.docs.get(client, network, atMs)
+	seq := !found // no document GET remembered: read nothing (when known)
+	if found && slot.host != hostH {
+		found, seq = false, true // its last read was another vhost
+	}
+	if found {
+		s := slot
 		seq = s.docs <= 1
 		want := uint64(0)
 		if rp, ok := formRefPath(rec.Ref, host); ok {
@@ -658,26 +832,40 @@ func (l *formLedger) observePost(rec LogRec, host string, at time.Time) {
 	ek := host + "\x00" + key
 	ep := l.eps[ek]
 	if ep == nil {
-		if len(l.eps) >= formMaxEndpoints || l.perHost[host] >= formMaxEndpointsPerHost {
+		// Only an answer the site (or the challenge) gave creates an
+		// endpoint: an edge block or an origin 4xx/5xx to a path nobody
+		// serves (POST /x0/register) takes no slot.
+		if !(chal || (origin && rec.Status < 400)) {
+			return
+		}
+		nk := host + "\x00" + network
+		if l.learnNet[nk] >= formMaxCreatePerNet || (l.learnNet[nk] == 0 && len(l.learnNet) >= formMaxCreateKeys) {
+			return
+		}
+		if kind == "learned" && (l.learned[host] >= formMaxLearnedPerHost || l.learnNet[nk] >= formMaxLearnedPerNet) {
+			return
+		}
+		if l.perHost[host] >= formMaxEndpointsPerHost && !l.evictLocked(host, unix) {
+			return
+		}
+		if len(l.eps) >= formMaxEndpoints && !l.evictLocked("", unix) {
 			return
 		}
 		if kind == "learned" {
-			nk := host + "\x00" + network
-			if l.learned[host] >= formMaxLearnedPerHost || l.learnNet[nk] >= formMaxLearnedPerNet {
-				return
-			}
 			l.learned[host]++
-			l.learnNet[nk]++
 		}
+		l.learnNet[nk]++
 		ep = &formEP{host: host, key: key, kind: kind, learned: kind == "learned",
 			clients: formSet{}, nets: formSet{}, asns: formSet{}, day: unix / 86400}
 		l.eps[ek] = ep
-		if l.perHost[host] == 0 {
-			l.perHost[host]++
+		l.perHost[host]++
+		if l.perHost[host] == 1 {
+			l.trackSince[host] = atMs
 			l.retrackLocked()
-		} else {
-			l.perHost[host]++
 		}
+	}
+	if since, ok := l.trackSince[host]; !ok || atMs-since < formDocMaxAge.Milliseconds() {
+		docsKnown = found // before the memory covered this host, an absence is unknown
 	}
 	// One key, one endpoint: the account page's register and reset POSTs
 	// (/my-account and /my-account/lost-password are two keys) never share
@@ -689,6 +877,7 @@ func (l *formLedger) observePost(rec LogRec, host string, at time.Time) {
 	}
 	c := &ep.hr.c[s]
 	c[fcPosts]++
+	ep.dc.add(unix/86400, success, delay >= 0 && delay < formFastBarMs)
 	ep.min.add(unix/60, success)
 	if success {
 		c[fcOK]++
@@ -712,8 +901,11 @@ func (l *formLedger) observePost(rec LogRec, host string, at time.Time) {
 			c[fcFast]++
 		}
 	}
-	if seq {
-		c[fcSeq]++
+	if docsKnown {
+		c[fcSeqKnown]++
+		if seq {
+			c[fcSeq]++
+		}
 	}
 	if hasFF && ff.AJAX {
 		c[fcAJAX]++
@@ -740,10 +932,10 @@ func (l *formLedger) observePost(rec LogRec, host string, at time.Time) {
 	default:
 		c[fcStOther]++
 	}
-	ep.clients.add(client, hour, unix, success)
-	ep.nets.add(network, hour, unix, fast)
+	ep.clients.add(client, hour, unix, success, formSetCap)
+	ep.nets.add(network, hour, unix, fast, formNetSetCap)
 	if asn != 0 {
-		ep.asns.add(strconv.FormatUint(uint64(asn), 10), hour, unix, success)
+		ep.asns.add(strconv.FormatUint(uint64(asn), 10), hour, unix, success, formNetSetCap)
 	}
 }
 
@@ -825,7 +1017,8 @@ type FormAbuseReading struct {
 	Timed       int    `json:"timed"`
 	FastP50     int    `json:"fast_p50_ms"`      // -1 unknown
 	FastSiteP50 int    `json:"fast_site_p50_ms"` // -1 unknown
-	SeqPct      int    `json:"seq_pct"`
+	SeqPct      int    `json:"seq_pct"`          // of SeqKnown
+	SeqKnown    int    `json:"seq_known"`        // POSTs whose client's document GETs were known
 	AJAXPct     int    `json:"ajax_pct"`
 	JSONPct     int    `json:"json_pct"`
 	NonBrowser  int    `json:"non_browser_pct"`
@@ -839,9 +1032,6 @@ type FormAbuseReading struct {
 	Rule        string `json:"rule,omitempty"`
 	Why         string `json:"why"`
 	WouldMark   int    `json:"would_mark"` // clients with formMarkOK+ successes in 24 h (register)
-
-	liftedPosts, liftedFast int // posts (and fast ones) from networks with lift >= formLiftArm
-	posts24Fast             int
 }
 
 func formPct(a, b int) int {
@@ -879,12 +1069,12 @@ func (l *formLedger) readLocked(ep *formEP, now time.Time, readerASN func(string
 	r := FormAbuseReading{Host: ep.host, Path: ep.key, Kind: ep.kind}
 	r.Posts10m, r.OK10m = ep.min.sum(unix / 60)
 	r.Posts24h, r.OK24h = c[fcPosts], c[fcOK]
-	r.posts24Fast = c[fcFast]
 	r.Base, r.BaseDays = formBaseline(ep.days)
 	r.Timed = c[fcTimed]
 	r.FastP50 = formHistP50(d[0])
 	r.FastSiteP50 = formHistP50(d[1])
-	r.SeqPct = formPct(c[fcSeq], c[fcPosts])
+	r.SeqPct = formPct(c[fcSeq], c[fcSeqKnown])
+	r.SeqKnown = c[fcSeqKnown]
 	r.AJAXPct = formPct(c[fcAJAX], c[fcPosts])
 	r.JSONPct = formPct(c[fcJSON], c[fcPosts])
 	r.NonBrowser = formPct(c[fcNonBrowser], c[fcPosts])
@@ -898,29 +1088,11 @@ func (l *formLedger) readLocked(ep *formEP, now time.Time, readerASN func(string
 			}
 		}
 	}
-	rd := l.readers[ep.host]
-	if rd != nil {
-		rd.roll(unix / 86400)
-		r.Readers = rd.total()
-	}
-	readersKnown := r.Readers >= formReadersMin
-	lift := func(posts, readers int) float64 {
-		share := float64(posts) / float64(r.Posts24h)
-		rs := float64(readers)
-		if rs < 0.5 {
-			rs = 0.5
-		}
-		return share / (rs / float64(r.Readers))
-	}
-	liftStr := func(key string, posts, readers int) string {
-		if !readersKnown || r.Posts24h == 0 {
-			return key + ":?:" + strconv.Itoa(formPct(posts, r.Posts24h))
-		}
-		return fmt.Sprintf("%s:%.1f:%d", key, lift(posts, readers), formPct(posts, r.Posts24h))
-	}
+	lv := l.liftViewLocked(ep.host, unix/86400, readerASN)
+	r.Readers = lv.total
 	topN, topNPosts := "", 0
 	for k, m := range ep.nets {
-		a, f := m.sum(hour)
+		a, _ := m.sum(hour)
 		if a == 0 {
 			continue
 		}
@@ -928,18 +1100,6 @@ func (l *formLedger) readLocked(ep *formEP, now time.Time, readerASN func(string
 		if a > topNPosts || (a == topNPosts && k < topN) {
 			topN, topNPosts = k, a
 		}
-		if readersKnown && r.Posts24h > 0 && lift(a, rd.of(k)) >= formLiftArm {
-			r.liftedPosts += a
-			r.liftedFast += f
-		}
-	}
-	if topN != "" {
-		nr := 0
-		if rd != nil {
-			nr = rd.of(topN)
-		}
-		r.TopNet = topN
-		r.LiftNet = liftStr(topN, topNPosts, nr)
 	}
 	topA, topAPosts := "", 0
 	for k, m := range ep.asns {
@@ -952,42 +1112,95 @@ func (l *formLedger) readLocked(ep *formEP, now time.Time, readerASN func(string
 			topA, topAPosts = k, a
 		}
 	}
-	if topA != "" {
-		ar := 0
-		if readersKnown && readerASN != nil {
-			ar = readerASN(ep.host)[topA]
-		}
-		r.TopASN = "AS" + topA
-		r.LiftASN = liftStr("AS"+topA, topAPosts, ar)
-	}
-	l.rulesLocked(ep, &r, readersKnown, topNPosts, topAPosts, rd, readerASN, topN, topA)
-	return r
-}
-
-// rulesLocked applies the candidate rules (§4) to a reading.
-func (l *formLedger) rulesLocked(ep *formEP, r *FormAbuseReading, readersKnown bool, topNPosts, topAPosts int, rd *formReaders, readerASN func(string) map[string]int, topN, topA string) {
 	var why []string
 	lifted := false
-	if readersKnown && r.Posts24h > 0 {
-		share := func(p int) int { return formPct(p, r.Posts24h) }
-		lf := func(posts, readers int) float64 {
-			rs := float64(readers)
-			if rs < 0.5 {
-				rs = 0.5
-			}
-			return (float64(posts) / float64(r.Posts24h)) / (rs / float64(r.Readers))
-		}
-		if topN != "" && share(topNPosts) >= formLiftSharePct && lf(topNPosts, rd.of(topN)) >= formLiftArm {
+	if topN != "" {
+		x, known := lv.net(topN, topNPosts, r.Posts24h)
+		r.TopNet = topN
+		r.LiftNet = formLiftStr(topN, x, known, topNPosts, r.Posts24h)
+		if known && x >= formLiftArm && formPct(topNPosts, r.Posts24h) >= formLiftSharePct {
 			lifted = true
 			why = append(why, "lift_net")
 		}
-		if topA != "" && readerASN != nil && share(topAPosts) >= formLiftSharePct && lf(topAPosts, readerASN(ep.host)[topA]) >= formLiftArm {
+	}
+	if topA != "" {
+		x, known := lv.asn(topA, topAPosts, r.Posts24h)
+		r.TopASN = "AS" + topA
+		r.LiftASN = formLiftStr("AS"+topA, x, known, topAPosts, r.Posts24h)
+		if known && x >= formLiftArm && formPct(topAPosts, r.Posts24h) >= formLiftSharePct {
 			lifted = true
 			why = append(why, "lift_asn")
 		}
-	} else {
+	}
+	if !lv.known() {
 		why = append(why, "readers_unknown")
 	}
+	l.rulesLocked(ep, &r, lifted, lv, why)
+	return r
+}
+
+// formLiftView is a vhost's readers as the lift reads them.
+type formLiftView struct {
+	rd       *formReaders
+	total    int
+	asnReads map[string]int
+	overflow bool // some networks were counted only in the total
+}
+
+func (l *formLedger) liftViewLocked(host string, day int64, readerASN func(string) map[string]int) formLiftView {
+	v := formLiftView{rd: l.readers[host]}
+	if v.rd != nil {
+		v.rd.roll(day)
+		v.total = v.rd.total()
+		v.overflow = v.rd.overflow()
+		if readerASN != nil && v.known() {
+			v.asnReads = readerASN(host)
+		}
+	}
+	return v
+}
+
+func (v formLiftView) known() bool { return v.total >= formReadersMin }
+
+// formLift is a network's (or ASN's) share of the POSTs over its share of
+// the readers. known=false with too few readers, or when the readers it
+// would be compared against were not all counted (past the network cap, or
+// an ASN some reader networks could not be resolved for) and it read as 0:
+// an unknown never reads as "never read the site".
+func formLift(posts, postsTotal, reads, readsTotal int, partial bool) (float64, bool) {
+	if postsTotal == 0 || readsTotal < formReadersMin || (reads == 0 && partial) {
+		return 0, false
+	}
+	rs := float64(reads)
+	if rs < 0.5 {
+		rs = 0.5
+	}
+	return (float64(posts) / float64(postsTotal)) / (rs / float64(readsTotal)), true
+}
+
+func (v formLiftView) net(net string, posts, postsTotal int) (float64, bool) {
+	if v.rd == nil {
+		return 0, false
+	}
+	return formLift(posts, postsTotal, v.rd.of(net), v.total, v.overflow)
+}
+
+func (v formLiftView) asn(asn string, posts, postsTotal int) (float64, bool) {
+	if v.asnReads == nil {
+		return 0, false
+	}
+	return formLift(posts, postsTotal, v.asnReads[asn], v.total, v.overflow || v.asnReads[""] > 0)
+}
+
+func formLiftStr(key string, x float64, known bool, posts, total int) string {
+	if !known {
+		return key + ":?:" + strconv.Itoa(formPct(posts, total))
+	}
+	return fmt.Sprintf("%s:%.1f:%d", key, x, formPct(posts, total))
+}
+
+// rulesLocked applies the candidate rules (§4) to a reading.
+func (l *formLedger) rulesLocked(ep *formEP, r *FormAbuseReading, lifted bool, lv formLiftView, why []string) {
 	fastBar := formFastBarMs
 	if r.FastSiteP50 > 0 {
 		fastBar = r.FastSiteP50 / 2
@@ -996,7 +1209,7 @@ func (l *formLedger) rulesLocked(ep *formEP, r *FormAbuseReading, readersKnown b
 	if fast {
 		why = append(why, "fast")
 	}
-	seq := r.Clients >= formMinClients && r.SeqPct >= formSeqPct
+	seq := r.Clients >= formMinClients && r.SeqKnown >= formMinClients && r.SeqPct >= formSeqPct
 	if seq {
 		why = append(why, "seq")
 	}
@@ -1006,11 +1219,11 @@ func (l *formLedger) rulesLocked(ep *formEP, r *FormAbuseReading, readersKnown b
 	rel := r.Posts24h >= formFloor24h && r.Posts24h >= formRelMult*r.Base &&
 		r.Clients >= formMinClients && (fast || seq) && lifted
 	prevOK := -1
-	if n := len(ep.days); n > 0 && ep.days[n-1].Day == ep.day-1 {
+	if n := len(ep.days); n > 0 && ep.days[n-1].Day == ep.day-1 && !ep.days[n-1].Partial {
 		prevOK = ep.days[n-1].OK
 	}
 	abs := r.OK24h >= formAbsOK && prevOK >= formAbsOK && lifted &&
-		readersKnown && r.Readers/2 < formAbsReadersDay
+		lv.known() && r.Readers/2 < formAbsReadersDay
 	switch {
 	case rel:
 		r.Rule = "relative"
@@ -1039,6 +1252,31 @@ func (l *formLedger) rulesLocked(ep *formEP, r *FormAbuseReading, readersKnown b
 	r.Why = strings.Join(why, ",")
 }
 
+// closeDayLocked is a finished day's numbers from the day counters (the
+// hourly ring's window ends at the close, so it would miss the day's first
+// hour): its POSTs, successes, and the clean ones (not fast, not from a
+// network whose lift is known and >= formLiftArm).
+func (l *formLedger) closeDayLocked(ep *formEP, day int64, now time.Time, readerASN func(string) map[string]int) (posts, ok, clean int) {
+	posts, ok, fast := ep.dc.of(day)
+	lv := l.liftViewLocked(ep.host, now.Unix()/86400, readerASN)
+	liftedPosts, liftedFast := 0, 0
+	for k, m := range ep.nets {
+		a, f := m.d.of(day)
+		if a == 0 {
+			continue
+		}
+		if x, known := lv.net(k, a, posts); known && x >= formLiftArm {
+			liftedPosts += a
+			liftedFast += f
+		}
+	}
+	clean = posts - fast - (liftedPosts - liftedFast)
+	if clean < 0 {
+		clean = 0
+	}
+	return posts, ok, clean
+}
+
 // formThresholds is the rules' thresholds, carried in every row (operator
 // policy: withheld from scoped callers).
 func formThresholds() string {
@@ -1048,6 +1286,34 @@ func formThresholds() string {
 
 // readerASNFn returns a per-tick memo of a host's document GETs per ASN (the
 // reader networks' ASNs, cached node-wide), l.mu held.
+// netASNLocked is a reader network's ASN from a two-generation cache (a
+// full generation is moved aside, never wiped with the one in use); 0, an
+// unresolved lookup (no mmdb), is not cached.
+func (l *formLedger) netASNLocked(net string) uint {
+	if asn, ok := l.asnCache[net]; ok {
+		return asn
+	}
+	if asn, ok := l.asnPrev[net]; ok {
+		l.asnPutLocked(net, asn)
+		return asn
+	}
+	var asn uint
+	if p, err := netip.ParsePrefix(net); err == nil {
+		asn = l.asnOf(p.Addr().Next().String())
+	}
+	if asn != 0 {
+		l.asnPutLocked(net, asn)
+	}
+	return asn
+}
+
+func (l *formLedger) asnPutLocked(net string, asn uint) {
+	if len(l.asnCache) >= formASNCacheMax/2 {
+		l.asnPrev, l.asnCache = l.asnCache, map[string]uint{}
+	}
+	l.asnCache[net] = asn
+}
+
 func (l *formLedger) readerASNFn() func(string) map[string]int {
 	memo := map[string]map[string]int{}
 	return func(host string) map[string]int {
@@ -1058,19 +1324,12 @@ func (l *formLedger) readerASNFn() func(string) map[string]int {
 		if rd := l.readers[host]; rd != nil {
 			for _, mp := range []map[string]uint32{rd.cur, rd.prev} {
 				for net, n := range mp {
-					asn, ok := l.asnCache[net]
-					if !ok {
-						if p, err := netip.ParsePrefix(net); err == nil {
-							asn = l.asnOf(p.Addr().Next().String())
-						}
-						if len(l.asnCache) >= formASNCacheMax {
-							l.asnCache = map[string]uint{}
-						}
-						l.asnCache[net] = asn
+					asn := l.netASNLocked(net)
+					if asn == 0 {
+						m[""] += int(n) // unresolved: an ASN read as 0 is then unknown
+						continue
 					}
-					if asn != 0 {
-						m[strconv.FormatUint(uint64(asn), 10)] += int(n)
-					}
+					m[strconv.FormatUint(uint64(asn), 10)] += int(n)
 				}
 			}
 		}
@@ -1121,37 +1380,41 @@ func (l *formLedger) tick(now time.Time) {
 			ep.day = day
 		}
 		if ep.day < day {
+			posts, ok, clean := l.closeDayLocked(ep, ep.day, now, ra)
 			r := l.readLocked(ep, now, ra)
-			clean := r.Posts24h - r.posts24Fast - (r.liftedPosts - r.liftedFast)
-			if clean < 0 {
-				clean = 0
-			}
-			arm := ep.armToday || r.WouldArm
+			arm := ep.armToday
 			dayStart := ep.day * 86400
 			started := l.started.Load()
-			stale := ep.day < day-1 || unix > dayStart+86400+3600
-			partial := stale || started == 0 || started > dayStart+3600
-			ep.days = append(ep.days, formDay{Day: ep.day, Posts: r.Posts24h, OK: r.OK24h, Clean: clean, Arm: arm, Partial: partial})
+			// late: the close came more than an hour into the next day (the
+			// row's other readings are then not that day's); lost: the day
+			// counters no longer hold it.
+			late := unix > dayStart+86400+3600
+			lost := ep.dc.day > ep.day+1
+			partial := late || lost || started == 0 || started > dayStart+3600
+			if lost {
+				posts, ok, clean = 0, 0, 0
+			}
+			ep.days = append(ep.days, formDay{Day: ep.day, Posts: posts, OK: ok, Clean: clean, Arm: arm, Partial: partial})
 			if len(ep.days) > formBaseDaysMax {
 				ep.days = ep.days[len(ep.days)-formBaseDaysMax:]
 			}
-			// A stale close's readings are the last 24 h, not that day's:
-			// no row.
-			if !stale && (r.Posts24h >= formFloor24h || arm) {
+			if !late && !lost && (posts >= formFloor24h || arm) {
+				r.Posts24h, r.OK24h = posts, ok
 				rows = append(rows, formHistoryRow(r, ep.day, arm, now))
 			}
 			ep.day, ep.armToday = day, false
+			ep.prune(unix)
 		}
-		if ep.hr.at < unix/3600-24 {
+		hour := unix / 3600
+		if ep.hr.at < hour-24 || unix-ep.lastLine < int64(formLineEvery/time.Second) {
 			continue
 		}
-		if unix-ep.lastLine < int64(formLineEvery/time.Second) {
+		// the cheap read first: most endpoints are under the floor
+		if ep.hr.posts(hour) < formFloor24h {
 			continue
 		}
+		ep.prune(unix)
 		r := l.readLocked(ep, now, ra)
-		if r.Posts24h < formFloor24h {
-			continue
-		}
 		ep.lastLine = unix
 		if r.WouldArm {
 			ep.armToday = true
@@ -1172,24 +1435,55 @@ func (l *formLedger) tick(now time.Time) {
 
 func (l *formLedger) dropLocked(ek string, ep *formEP) {
 	delete(l.eps, ek)
-	if l.perHost[ep.host]--; l.perHost[ep.host] <= 0 {
-		delete(l.perHost, ep.host)
-	}
 	if ep.learned {
 		if l.learned[ep.host]--; l.learned[ep.host] <= 0 {
 			delete(l.learned, ep.host)
 		}
-		// learnNet is a lifetime count per (host, network): cleared with
-		// the host's last learned endpoint
-		if l.learned[ep.host] == 0 {
-			pfx := ep.host + "\x00"
-			for k := range l.learnNet {
-				if strings.HasPrefix(k, pfx) {
-					delete(l.learnNet, k)
-				}
+	}
+	if l.perHost[ep.host]--; l.perHost[ep.host] <= 0 {
+		delete(l.perHost, ep.host)
+		delete(l.trackSince, ep.host)
+		delete(l.readers, ep.host)
+		// learnNet is a count per (host, network) of the endpoints it
+		// created: cleared with the host's last endpoint
+		pfx := ep.host + "\x00"
+		for k := range l.learnNet {
+			if strings.HasPrefix(k, pfx) {
+				delete(l.learnNet, k)
 			}
 		}
 	}
+}
+
+// evictLocked makes room for a new endpoint, on host (or node-wide when host
+// is ""): it drops the endpoint with the fewest POSTs in the last 24 h, if
+// that one is under the floor and was not posted to in the last hour. An
+// active endpoint is never evicted: at the cap, the new one is not counted.
+func (l *formLedger) evictLocked(host string, unix int64) bool {
+	h := unix / 3600
+	var vk string
+	var vep *formEP
+	vn := -1
+	for k, ep := range l.eps {
+		if host != "" && ep.host != host {
+			continue
+		}
+		if unix-ep.lastSeen < 3600 {
+			continue
+		}
+		n := ep.hr.posts(h)
+		if n >= formFloor24h {
+			continue
+		}
+		if vn < 0 || n < vn || (n == vn && ep.lastSeen < vep.lastSeen) {
+			vk, vep, vn = k, ep, n
+		}
+	}
+	if vep == nil {
+		return false
+	}
+	l.dropLocked(vk, vep)
+	return true
 }
 
 func b01(b bool) int {
@@ -1206,8 +1500,10 @@ func formLine(r FormAbuseReading) string {
 		if s == "" {
 			return "-"
 		}
+		// every space and non-printable rune (strings.Fields also splits on
+		// \v, \f, U+0085, U+00A0): a decoded path never adds a field
 		return strings.Map(func(c rune) rune {
-			if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+			if unicode.IsSpace(c) || !unicode.IsPrint(c) {
 				return '_'
 			}
 			return c
@@ -1247,6 +1543,9 @@ func formHistoryRow(r FormAbuseReading, day int64, arm bool, now time.Time) Hist
 // readings returns a host's endpoint readings (the vhost-profile), sorted by
 // posts.
 func (l *formLedger) readings(host string, now time.Time) []FormAbuseReading {
+	if !formAbuseOn.Load() {
+		return []FormAbuseReading{}
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	ra := l.readerASNFn()
@@ -1350,7 +1649,15 @@ func (l *formLedger) saveTo(path string, now time.Time) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	// the rename itself, durable
+	if d, err := os.Open(filepath.Dir(path)); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	return nil
 }
 
 func (l *formLedger) loadFrom(path string, now time.Time) (int, error) {
@@ -1389,6 +1696,17 @@ func (l *formLedger) loadFrom(path string, now time.Time) (int, error) {
 		default:
 			continue
 		}
+		if s.Learned != (s.Kind == "learned") || s.Day <= 0 || s.LastSeen <= 0 {
+			continue
+		}
+		// a time ahead of now (a clock step back) would never close the day
+		// nor let the endpoint go idle
+		if s.LastSeen > unix {
+			s.LastSeen = unix
+		}
+		if s.Day > unix/86400 {
+			s.Day = unix / 86400
+		}
 		idle := formKnownIdle
 		if s.Learned {
 			idle = formLearnedIdle
@@ -1403,7 +1721,13 @@ func (l *formLedger) loadFrom(path string, now time.Time) (int, error) {
 		if s.Learned && l.learned[host] >= formMaxLearnedPerHost {
 			continue
 		}
-		days := s.Days
+		var days []formDay
+		for _, d := range s.Days {
+			if d.Day <= 0 || d.Day >= s.Day || d.Posts < 0 || d.OK < 0 || d.Clean < 0 || d.Clean > d.Posts {
+				continue
+			}
+			days = append(days, d)
+		}
 		if len(days) > formBaseDaysMax {
 			days = days[len(days)-formBaseDaysMax:]
 		}
@@ -1412,6 +1736,9 @@ func (l *formLedger) loadFrom(path string, now time.Time) (int, error) {
 			days: append([]formDay(nil), days...), day: s.Day, armToday: s.ArmToday, lastSeen: s.LastSeen}
 		l.eps[ek] = ep
 		l.perHost[host]++
+		if l.perHost[host] == 1 {
+			l.trackSince[host] = now.UnixMilli() // the document memory starts empty
+		}
 		if s.Learned {
 			l.learned[host]++
 		}

@@ -310,27 +310,49 @@ Where it differs from the plan above, or fills it in:
   `scripts/tests/fixtures/form_endpoints.txt` (its `recipe` lines are the
   recipe's `FORM_PLATFORMS` plus the account page, pinned by
   `rules-model.test.js`; the `cfm` lines add the Newsletter plugin and
-  `/epikinonia`), matched with the traffic rules' own matcher. On the account
-  page the edge's facts split register (`register` / the register nonce),
-  reset (the lost-password nonce) and login (not counted); unknown facts
-  (`b=0`) count as the table's kind. Caps: 8000 endpoints a node, 32 a vhost,
-  16 learned a vhost, 4 learned created per /24 per vhost; a learned
-  endpoint idle 48 h and a known one idle 15 days are dropped.
+  `/epikinonia`), matched with the traffic rules' own matcher (a pattern
+  with no wildcard is a prefix). A known pattern with no `?` keys on the
+  path alone (a routing value cannot make new endpoints of it). On the
+  account page the edge's facts split register (`register` / the register
+  nonce), reset (the lost-password nonce) and login (not counted); with no
+  facts (`b=0`, an older edge) an account-page POST is not counted, since
+  it may be a login. Other known endpoints with `b=0` count as the
+  table's kind.
+- **Creating an endpoint** needs a POST the origin answered below 400, or
+  one CFM challenged (a 404 flood creates nothing), and at most 8
+  endpoints created per /24 (/48) per vhost; learned ones at most 4 per
+  /24 per vhost. Caps: 2000 endpoints a node, 32 a vhost, 16 learned a
+  vhost; at a cap the endpoint with no POST in the last hour and under the
+  floor, with the fewest POSTs, makes room, and none is taken while every one is busy. A learned
+  endpoint idle 48 h and a known one idle 15 days are dropped. Per
+  endpoint the client set keeps 64 members, the network and ASN sets 16
+  (at a cap the member with the fewest POSTs in 24 h goes).
 - **Success** is an origin answer (`cfm_apache*`) that set the logged-in
   cookie or redirected (301-303), or a 200 on a contact, newsletter or
   learned endpoint. A challenged or blocked POST is an attempt only.
 - **Readers** are a tracked vhost's document GETs (a browser UA, status
   < 400, no asset, not CFM's own) per /24 (/48), today and yesterday (UTC),
-  256 networks a vhost; a vhost is tracked from its first form POST, so its
-  first readings have no readers (`readers_unknown`, lift `?`) until 20 GETs
-  are counted. The readers' ASNs are looked up per network, cached.
+  256 networks a vhost plus an "other" count; a vhost is tracked from its
+  first form POST, so its first readings have no readers
+  (`readers_unknown`, lift `?`) until 20 GETs are counted. The readers'
+  ASNs are looked up per network, in a two-generation cache (an
+  unresolved ASN is never cached). A lift is unknown (`net:?:pct`), never
+  large, when the readers overflowed the 256 networks or an ASN could not
+  be resolved and the network or ASN reads 0.
 - **The "last document GET" memory:** two 5-minute generations of one slot
   per `ipkey.Client` (100 000 a generation, 256 per /24 per generation), only
   on tracked vhosts. `fast` is the delay from that GET of the POST's Referer
-  page (or the POST's own path with no Referer); `seq` counts a POST whose
-  client made at most one document GET on the vhost (or none in the last
-  10 minutes). Measured: 9 ns for a GET on an untracked vhost, 0.7 µs on a
-  tracked one, 12 µs for a POST (the classifier).
+  page (or the POST's own path with no Referer). `seq` counts a POST whose
+  client made at most one document GET on the vhost in the last 5–10
+  minutes (or none, or its last one was on another vhost), and only when
+  that memory is known: not while the vhost has been tracked under
+  10 minutes, not in the first 5 minutes after a start, and not for a
+  network past its 256 slots. `seq_pct` is a share of those known POSTs
+  (`seq_known`). Measured: 9 ns for a GET on an untracked vhost, 0.7 µs
+  on a tracked one, 12 µs for a POST (the classifier).
+- **The day counts** (POSTs, successes, fast POSTs of the UTC day, per
+  endpoint and per member) are kept apart from the 24-hour ring, so the
+  day's close reads the whole day, hour 0 included.
 - **The baseline** is the 25th percentile of each finished UTC day's clean
   POSTs (not fast, not from a network with lift ≥ 10), over the last 14
   days that did not read `would_arm=1` and were wholly counted (a day the
@@ -339,23 +361,33 @@ Where it differs from the plan above, or fills it in:
   stale close writes no row); with fewer than 7 it is young
   (`base_young`) and a baseline of 0 counts as 1. Saved to
   `/var/lib/cfm/form_abuse.json` every 5 minutes and on stop
-  (`FormAbusePath`); the windows themselves start empty after a restart.
+  (`FormAbusePath`, 0600, atomic, at most 16 MiB; a load clamps dates to
+  now and drops what fails the caps); the windows themselves start empty
+  after a restart.
 - **The relative rule's speed leg** is `fast` (the median delay at most
   half the site's own median, or 3 s with no site reading) **or** `seq`
-  (≥ 80 % of the POSTs from clients that read nothing else, with ≥ 3
-  clients): a bot that never fetched the page has no delay to measure. The
-  lift leg needs a network or an ASN with lift ≥ 10 holding ≥ 50 % of the
-  POSTs. The absolute rule: ≥ 5 successes today and yesterday, a lifted
-  network and under 500 document GETs a day. Guards: a learned endpoint,
-  or ≥ 10 % JSON or non-browser POSTs in 24 h.
+  (≥ 80 % of the known POSTs from clients that read nothing else, with ≥ 3
+  clients and ≥ 3 known POSTs): a bot that never fetched the page has no
+  delay to measure. The lift leg needs a network or an ASN with a known
+  lift ≥ 10 holding ≥ 50 % of the POSTs. The absolute rule: ≥ 5 successes
+  today and on the previous wholly counted day, a lifted network, and
+  known readers under 500 document GETs a day. Guards: a learned
+  endpoint, or ≥ 10 % JSON or non-browser POSTs in 24 h.
 - **The line** carries `verdict=would_arm|would_shadow` (what
   `abuseshadow.Summarize` counts), `readers=`, `timed=`, `json=`,
   `non_browser=`, `base_days=`, and `would_mark=` (clients with ≥ 2
   successful registrations in 24 h); `st=` is `2xx/3xx/4xx/5xx/chal/edge`.
+  Every value is stripped of spaces and unprintable runes (a path cannot
+  add a field). A 10-minute throttle per endpoint, and an endpoint under
+  the floor costs one ring read.
 - **The daily row** is written at the first tick after 00:00 UTC for an
-  endpoint whose day reached the floor or read `would_arm=1`; the vhost
-  profile's `forms` block is the live readings. The mail join (below) is
-  not in F0.
+  endpoint whose day reached the floor or read `would_arm=1`, with the
+  day's own counts; the vhost profile's `forms` block is the live
+  readings. The mail join (below) is not in F0.
+- **A known hole:** a bot that reads pages first makes its own network a
+  reader, which lowers its lift and raises the site's own delay. The week's
+  read says how often the incidents did that; the speed and `seq` legs
+  are what remains then.
 
 ### Scoped callers
 

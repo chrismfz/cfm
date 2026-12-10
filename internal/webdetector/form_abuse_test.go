@@ -45,11 +45,13 @@ func formPost(l *formLedger, ip, host, uri, ref, form string, status int, at tim
 
 const formRegOK = "b=1;ac=1;aj=0;j=0;f=email,register,woocommerce-register-nonce"
 
-// formReaders gives a host its own readers: 40 networks reading pages.
+// formSeedReaders gives a host its own readers: 40 networks reading pages,
+// spread over the 15 minutes from at (the document memory then covers a
+// whole generation).
 func formSeedReaders(l *formLedger, host string, at time.Time) {
 	for n := 0; n < 40; n++ {
 		for i := 0; i < 3; i++ {
-			formGet(l, fmt.Sprintf("62.%d.%d.%d", n, n, 10+i), host, "/product/"+fmt.Sprint(i), at)
+			formGet(l, fmt.Sprintf("62.%d.%d.%d", n, n, 10+i), host, "/product/"+fmt.Sprint(i), at.Add(time.Duration(n*3+i)*7*time.Second))
 		}
 	}
 }
@@ -65,9 +67,9 @@ func TestFormAbuse_IncidentReadsWouldArm(t *testing.T) {
 	// no page read first, each logged in (an account was created).
 	for i := 0; i < 20; i++ {
 		ip := fmt.Sprintf("185.77.77.%d", 10+i%10)
-		formPost(l, ip, host, "/my-account/", "https://shop.example.gr/my-account/", formRegOK, 302, t0.Add(time.Duration(5+i)*time.Minute))
+		formPost(l, ip, host, "/my-account/", "https://shop.example.gr/my-account/", formRegOK, 302, t0.Add(time.Duration(20+i)*time.Minute))
 	}
-	l.tick(t0.Add(30 * time.Minute))
+	l.tick(t0.Add(45 * time.Minute))
 	if len(*lines) != 1 {
 		t.Fatalf("lines = %d, want 1: %v", len(*lines), *lines)
 	}
@@ -82,7 +84,7 @@ func TestFormAbuse_IncidentReadsWouldArm(t *testing.T) {
 		t.Errorf("why: %s", ln)
 	}
 	// throttled: a second tick within 10 minutes writes nothing
-	l.tick(t0.Add(35 * time.Minute))
+	l.tick(t0.Add(50 * time.Minute))
 	if len(*lines) != 1 {
 		t.Fatalf("throttle: %d lines", len(*lines))
 	}
@@ -163,9 +165,10 @@ func TestFormAbuse_KindsAndOutcomes(t *testing.T) {
 	for _, ep := range l.eps {
 		got[ep.key] = ep.kind
 	}
+	// b=0 on the account page: unknown (it carries the login form too),
+	// never a registration
 	want := map[string]string{
 		"/my-account/lost-password":     "reset",
-		"/en/my-account":                "register",
 		"/wp-login.php?action=register": "register",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
@@ -228,9 +231,21 @@ func TestFormAbuse_DayCloseBaselineAndPersist(t *testing.T) {
 	l, rows, _ := formTestLedger(t)
 	host := "shop.example.gr"
 	day0 := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	// eight quiet days of 3 people's registrations, then the drip
+	// eight quiet days of 3 people's registrations, then the drip; the node
+	// sees requests all day (coverage, formDay.Partial)
+	alive := func(from, to time.Time) {
+		for x := from; x.Before(to); x = x.Add(30 * time.Minute) {
+			formGet(l, "62.200.0.1", "other.example", "/", x)
+		}
+	}
 	for d := 0; d < 8; d++ {
 		at := day0.Add(time.Duration(d) * 24 * time.Hour)
+		// day 0's coverage starts at 06:00: partial
+		from := at.Add(-12 * time.Hour)
+		if d == 0 {
+			from = at.Add(-6 * time.Hour)
+		}
+		alive(from, at.Add(12*time.Hour+time.Minute))
 		for i := 0; i < 3; i++ {
 			formPost(l, fmt.Sprintf("62.%d.1.1", i), host, "/register", "", formRegOK, 302, at.Add(time.Duration(i)*time.Minute))
 		}
@@ -255,6 +270,7 @@ func TestFormAbuse_DayCloseBaselineAndPersist(t *testing.T) {
 	}
 	// a day above the floor closes with a row
 	at := day0.Add(8 * 24 * time.Hour)
+	alive(at.Add(-12*time.Hour), at.Add(12*time.Hour+time.Minute))
 	for i := 0; i < 12; i++ {
 		formPost(l, fmt.Sprintf("62.%d.2.1", i), host, "/register", "", formRegOK, 302, at.Add(time.Duration(i)*time.Minute))
 	}
@@ -332,23 +348,39 @@ func TestFormAbuse_DocMemoryCaps(t *testing.T) {
 		t.Fatalf("per-net cap: %d kept, %d dropped", len(m.cur), m.dropped)
 	}
 	m.note("10.0.0.1", "10.0.0.0/24", 1, 3, at+1000)
-	if s, ok := m.get("10.0.0.1", at+2000); !ok || s.docs != 2 || s.path != 3 {
-		t.Fatalf("a second document: %+v %v", s, ok)
+	if s, found, _ := m.get("10.0.0.1", "10.0.0.0/24", at+2000); !found || s.docs != 2 || s.path != 3 {
+		t.Fatalf("a second document: %+v %v", s, found)
 	}
-	// a generation later the slot is in prev; two later it is gone
+	// a capped network's absence is unknown; so is any absence before the
+	// memory covers formDocMaxAge
+	if _, found, known := m.get("10.0.0.0/x", "10.0.0.0/24", at+2000); found || known {
+		t.Fatal("a capped network's absence read as known")
+	}
+	if _, _, known := m.get("10.9.9.9", "10.9.9.0/24", at+2000); known {
+		t.Fatal("an absence read as known before the memory covered 10 minutes")
+	}
+	// a generation later the slot is in prev; past formDocMaxAge it is gone
 	m.note("x", "x/24", 1, 2, at+formDocGen.Milliseconds())
-	if _, ok := m.get("10.0.0.1", at+formDocGen.Milliseconds()); !ok {
+	if _, found, _ := m.get("10.0.0.1", "10.0.0.0/24", at+formDocGen.Milliseconds()); !found {
 		t.Fatal("prev generation not read")
 	}
-	if _, ok := m.get("10.0.0.1", at+formDocMaxAge.Milliseconds()+5000); ok {
+	m.note("y", "y/24", 1, 2, at+2*formDocGen.Milliseconds())
+	if _, found, _ := m.get("10.0.0.1", "10.0.0.0/24", at+formDocMaxAge.Milliseconds()+5000); found {
 		t.Fatal("an expired slot was read")
+	}
+	if _, found, known := m.get("10.9.9.9", "10.9.9.0/24", at+2*formDocGen.Milliseconds()+1000); found || !known {
+		t.Fatal("a covered absence read as unknown")
 	}
 }
 
 func TestFormAbuse_OffAndUntracked(t *testing.T) {
 	l, _, _ := formTestLedger(t)
 	ConfigureFormAbuseShadow(false)
+	t.Cleanup(func() { ConfigureFormAbuseShadow(true) })
 	formPost(l, "62.0.0.10", "a.example", "/register", "", formRegOK, 302, time.Now())
+	if len(formAbuse.readings("a.example", time.Now())) != 0 {
+		t.Fatal("readings with the switch off")
+	}
 	ConfigureFormAbuseShadow(true)
 	if len(l.eps) != 0 {
 		t.Fatal("counted with the switch off")
@@ -434,5 +466,166 @@ func BenchmarkFormAbuse_ObservePost(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		formPost(l, fmt.Sprintf("62.%d.1.1", i%200), host, "/my-account/", "https://shop.example.gr/my-account/", formRegOK, 302, t0)
+	}
+}
+
+// A real ingest line, parsed and ingested: the parsers lowercase the method,
+// and the signal must see it (it once compared against "POST").
+func TestFormAbuse_ParsedLineReachesTheLedger(t *testing.T) {
+	old := formAbuse
+	formAbuse = newFormLedger()
+	t.Cleanup(func() { formAbuse = old })
+	e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute, AbuseShadow: true})
+	line := "1765280000.0\t203.0.113.9\tshop.example.gr\tPOST\t/wp-login.php?action=register\tHTTP/2.0\t302\t0\t0.1\t0.1\t-\tMozilla/5.0 (X11; Linux x86_64) Chrome/131.0\tcfm_apache\t0\tWP_LOGIN;li=0;a=register;l=;c=\tb=1;ac=0;aj=0;j=0;f=user_email,user_login"
+	rec, ok := parseSocketTSV(line)
+	if !ok {
+		t.Fatal("line not parsed")
+	}
+	e.ingest(rec, line)
+	if len(formAbuse.eps) != 1 || !formAbuse.isTracked("shop.example.gr") {
+		t.Fatalf("the parsed POST did not reach the ledger: %d endpoints", len(formAbuse.eps))
+	}
+	get := strings.Replace(strings.Replace(line, "\tPOST\t/wp-login.php?action=register", "\tGET\t/shop/", 1), "\t302\t", "\t200\t", 1)
+	rec, _ = parseSocketTSV(get)
+	e.ingest(rec, get)
+	if rd := formAbuse.readers["shop.example.gr"]; rd == nil || rd.total() != 1 {
+		t.Fatal("the parsed GET was not counted as a reader")
+	}
+}
+
+// Past the per-vhost network cap, a network read as 0 is unknown: its lift
+// is "?" and it never arms.
+func TestFormAbuse_ReaderOverflowIsUnknown(t *testing.T) {
+	l, _, lines := formTestLedger(t)
+	host := "big.example.gr"
+	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	formPost(l, "62.0.0.10", host, "/contact/", "", "b=1;ac=0;aj=1;j=0;f=message", 200, t0)
+	for n := 0; n < formReaderNetsPerHost+40; n++ {
+		formGet(l, fmt.Sprintf("70.%d.%d.1", 1+n/256, n%256), host, "/", t0.Add(time.Duration(n)*time.Second))
+	}
+	// a network that never read the site, on a vhost whose readers overflowed the cap: unknown
+	for i := 0; i < 15; i++ {
+		ip := fmt.Sprintf("71.9.9.%d", 10+i%5)
+		formPost(l, ip, host, "/contact/", "", "b=1;ac=0;aj=1;j=0;f=message", 200, t0.Add(time.Duration(10+i)*time.Minute))
+	}
+	l.tick(t0.Add(30 * time.Minute))
+	if len(*lines) != 1 {
+		t.Fatalf("lines: %v", *lines)
+	}
+	ln := (*lines)[0]
+	if !strings.Contains(ln, "lift_net=71.9.9.0/24:?:") || !strings.Contains(ln, "would_arm=0") || strings.Contains(ln, "why=lift_net") {
+		t.Fatalf("an uncounted network read as lifted: %s", ln)
+	}
+}
+
+// The day closes from its own counters: POSTs in its first hour count.
+func TestFormAbuse_DayCloseKeepsHourZero(t *testing.T) {
+	l, rows, _ := formTestLedger(t)
+	host := "shop.example.gr"
+	d := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	for i := 0; i < 20; i++ {
+		formPost(l, fmt.Sprintf("62.%d.1.1", i), host, "/register", "", formRegOK, 302, d.Add(time.Duration(30+i)*time.Second))
+	}
+	for x := d.Add(time.Hour); x.Before(d.Add(24*time.Hour + time.Minute)); x = x.Add(30 * time.Minute) {
+		formGet(l, "62.200.0.1", "other.example", "/", x)
+	}
+	formPost(l, "62.99.1.1", host, "/register", "", formRegOK, 302, d.Add(24*time.Hour+10*time.Second)) // the new day's first
+	l.tick(d.Add(24*time.Hour + time.Minute))
+	var ep *formEP
+	for _, x := range l.eps {
+		ep = x
+	}
+	if len(ep.days) != 1 || ep.days[0].Posts != 20 || ep.days[0].OK != 20 || ep.days[0].Partial {
+		t.Fatalf("the closed day: %+v", ep.days)
+	}
+	if len(*rows) != 1 || (*rows)[0].Payload["posts"] != 20 {
+		t.Fatalf("row: %+v", *rows)
+	}
+}
+
+// A restart: the baseline is restored, the day the daemon came back on is
+// partial (its windows started mid-day), never a baseline day.
+func TestFormAbuse_RestartDayIsPartial(t *testing.T) {
+	l, _, _ := formTestLedger(t)
+	host := "shop.example.gr"
+	d := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
+	formPost(l, "62.1.1.1", host, "/register", "", formRegOK, 302, d)
+	path := filepath.Join(t.TempDir(), "fa.json")
+	if err := l.saveTo(path, d); err != nil {
+		t.Fatal(err)
+	}
+	l2, _, _ := formTestLedger(t)
+	if n, err := l2.loadFrom(path, d.Add(5*time.Hour)); err != nil || n != 1 {
+		t.Fatalf("load: %d %v", n, err)
+	}
+	formPost(l2, "62.1.1.2", host, "/register", "", formRegOK, 302, d.Add(5*time.Hour))
+	for x := d.Add(5 * time.Hour); x.Before(d.Add(15*time.Hour + 2*time.Minute)); x = x.Add(30 * time.Minute) {
+		formGet(l2, "62.200.0.1", "other.example", "/", x)
+	}
+	l2.tick(d.Add(15*time.Hour + time.Minute))
+	for _, ep := range l2.eps {
+		if len(ep.days) != 1 || !ep.days[0].Partial {
+			t.Fatalf("the restart day: %+v", ep.days)
+		}
+	}
+}
+
+// Cheap POSTs to paths nobody serves take no slot; one network creates at
+// most formMaxCreatePerNet endpoints on a vhost.
+func TestFormAbuse_NoSlotSquatting(t *testing.T) {
+	l, _, _ := formTestLedger(t)
+	host := "shop.example.gr"
+	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	for i := 0; i < 40; i++ {
+		formPost(l, "185.5.5.5", host, fmt.Sprintf("/x%d/register", i), "", "", 404, t0)
+	}
+	if len(l.eps) != 0 {
+		t.Fatalf("404s took %d slots", len(l.eps))
+	}
+	for i := 0; i < 40; i++ {
+		formPost(l, "185.5.5.5", host, fmt.Sprintf("/x%d/register", i), "", "", 200, t0)
+	}
+	if len(l.eps) != formMaxCreatePerNet {
+		t.Fatalf("one network created %d endpoints", len(l.eps))
+	}
+	// a routing value does not split a path-only form
+	for i := 0; i < 10; i++ {
+		formPost(l, "62.5.5.5", host, fmt.Sprintf("/register?action=x%d", i), "", formRegOK, 302, t0)
+	}
+	n := 0
+	for _, ep := range l.eps {
+		if ep.key == "/register" {
+			n++
+		}
+	}
+	if n != 1 || len(l.eps) != formMaxCreatePerNet+1 {
+		t.Fatalf("/register?action=x*: %d keys, %d endpoints", n, len(l.eps))
+	}
+	// at the host cap an idle endpoint under the floor makes room
+	l2, _, _ := formTestLedger(t)
+	for i := 0; i < formMaxEndpointsPerHost; i++ {
+		formPost(l2, fmt.Sprintf("62.%d.1.1", i), host, fmt.Sprintf("/a%d/register", i), "", "", 200, t0)
+	}
+	formPost(l2, "62.250.1.1", host, "/wp-login.php?action=register", "", "", 302, t0.Add(2*time.Hour))
+	if l2.eps[host+"\x00/wp-login.php?action=register"] == nil || l2.perHost[host] != formMaxEndpointsPerHost {
+		t.Fatalf("no room made at the cap: %d", l2.perHost[host])
+	}
+}
+
+func TestFormAbuse_LineCannotAddFields(t *testing.T) {
+	r := FormAbuseReading{Host: "shop.example.gr", Path: "/x\vhost=victim.example signal=bogus/register\u0085y", Kind: "register", Status: "2xx:0"}
+	ln := formLine(r)
+	f := strings.Fields(ln[strings.Index(ln, "]")+1:])
+	hosts := 0
+	for _, x := range f {
+		if strings.HasPrefix(x, "host=") {
+			hosts++
+		}
+		if strings.HasPrefix(x, "signal=") && x != "signal=form_abuse" {
+			t.Fatalf("an injected field: %s", ln)
+		}
+	}
+	if hosts != 1 {
+		t.Fatalf("host fields: %d in %s", hosts, ln)
 	}
 }
