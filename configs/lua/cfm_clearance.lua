@@ -444,4 +444,130 @@ _M.RV_POLL_SEC = RV_POLL_SEC
 -- _revoke_reset clears the per-worker state (tests).
 function _M._revoke_reset() rv_next = 0 end
 
+-- ---------------------------------------------------------------------------
+-- origin_setcookie_filter: the origin may not set, nor delete, a cookie the
+-- challenge owns.
+--
+-- Why: a site's own cookie-consent plugin deletes, server-side, every cookie
+-- the visitor sent that is not on its list until the visitor accepts (Joomla
+-- Cookies CK: setcookie($name, '', time()-3600) for each one in $_COOKIE). The
+-- edge passes cfm_clearance through to the origin, so the first page after a
+-- solve answered "cfm_clearance=deleted; expires=1970", the browser dropped the
+-- clearance and the next request was challenged again: a challenge loop for
+-- every visitor of an armed vhost (earth, www.eydamth.gr, 2026-12-10). Any
+-- plugin that "clears unknown cookies" does the same, so the fix is the edge's,
+-- not a per-plugin allow-list.
+--
+-- The names are exactly the ones the challenge sets (challenge_server.go:
+-- clearanceCookieName, cfm_ok, cfm_chal; cfm_panel.lua
+-- scoped_clearance_cookie_name), case-sensitive like the browser's cookie jar,
+-- never a "cfm_" prefix: a site's own cookie that happens to start with cfm_
+-- is the site's business.
+--
+-- Acts only on a response the ORIGIN produced ($cfm_upstream cfm_apache /
+-- cfm_apache_static / cfm_apache_micro). The challenge server's answers
+-- (cfm_own, cfm_challenge, cfm_challenge_resume) set and revoke these cookies
+-- themselves and are never touched; nor is a line the edge added to an origin
+-- response (cfm.lua append_set_cookie, the Step 2b clearance refresh, recorded
+-- exactly in $cfm_edge_sc: an origin cannot guess a freshly minted value).
+-- The /cfm-admin and other daemon locations keep the server's default
+-- cfm_apache, but the daemon never sets these names there.
+--
+-- Runs in the server-level header_filter_by_lua_block of the HTTP and HTTPS
+-- servers (a location-level one would replace it), BEFORE
+-- cfm_cache.micro_setcookie_filter, so a removed line never counts toward
+-- "may this micro response be stored". It also runs on a micro HIT: a stored
+-- copy keeps the origin's headers. Returns the number of lines removed.
+local ORIGIN_UPSTREAMS = {
+  cfm_apache = true, cfm_apache_static = true, cfm_apache_micro = true,
+}
+
+local function is_challenge_cookie(name)
+  return name == "cfm_clearance" or name == "cfm_ok" or name == "cfm_chal"
+      or name:match("^cfm_clearance_p%d+$") ~= nil
+end
+_M.is_challenge_cookie = is_challenge_cookie
+
+-- setcookie_name: the cookie name of one Set-Cookie value (RFC 6265 §5.2:
+-- before the first ';', before the first '=', whitespace trimmed as the
+-- browser trims it). nil when the pair has no '='.
+local function setcookie_name(line)
+  if type(line) ~= "string" then return nil end
+  local semi = line:find(";", 1, true)
+  local pair = semi and line:sub(1, semi - 1) or line
+  local eq = pair:find("=", 1, true)
+  if not eq then return nil end
+  return (pair:sub(1, eq - 1):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+_M.setcookie_name = setcookie_name
+
+-- One warning per host per worker per WARN_EVERY seconds: a site that deletes
+-- the clearance does it on every page a cleared visitor opens.
+local WARN_EVERY = 600
+local WARN_HOSTS_MAX = 1000
+local warned, warned_n = {}, 0
+
+local function warn_once(N, host, name)
+  local now = N.now and N.now() or 0
+  host = tostring(host or "-")
+  local last = warned[host]
+  if last and now - last < WARN_EVERY then return end
+  if not last then
+    if warned_n >= WARN_HOSTS_MAX then warned, warned_n = {}, 0 end
+    warned_n = warned_n + 1
+  end
+  warned[host] = now
+  if N.log then
+    N.log(N.WARN, "[cfm_clearance] origin Set-Cookie for ", tostring(name),
+      " removed (the site may not set or delete the challenge's cookies; a",
+      " cookie-consent plugin that clears unknown cookies does) host=", host)
+  end
+end
+
+function _M.origin_setcookie_filter()
+  local N = _G.ngx
+  if not N then return 0 end
+  local v = N.var
+  if not ORIGIN_UPSTREAMS[v.cfm_upstream or ""] then return 0 end
+  -- ngx.resp.get_headers(0) reads every line; an ngx.header read stops at 100
+  -- values (lua-resty-core MAX_HEADER_VALUES) and assigning a truncated list
+  -- back would drop the rest, so such a list is left alone.
+  local sc, complete
+  if N.resp and N.resp.get_headers then
+    local h = N.resp.get_headers(0)
+    if type(h) ~= "table" then return 0 end
+    sc, complete = h["set-cookie"], true
+  else
+    sc = N.header["Set-Cookie"]
+    complete = not (type(sc) == "table" and #sc >= 100)
+  end
+  if sc == nil then return 0 end
+  local lines = type(sc) == "table" and sc or { sc }
+  local edge
+  local e = v.cfm_edge_sc
+  if type(e) == "string" and e ~= "" then
+    edge = {}
+    for l in e:gmatch("[^\n]+") do edge[l] = true end
+  end
+  local keep, removed, first = {}, 0, nil
+  for _, l in ipairs(lines) do
+    local name = setcookie_name(l)
+    if name and is_challenge_cookie(name) and not (edge and edge[l]) then
+      removed = removed + 1
+      first = first or name
+    else
+      keep[#keep + 1] = l
+    end
+  end
+  if removed == 0 or not complete then return 0 end
+  if #keep == 0 then N.header["Set-Cookie"] = nil
+  elseif #keep == 1 then N.header["Set-Cookie"] = keep[1]
+  else N.header["Set-Cookie"] = keep end
+  warn_once(N, v.host, first)
+  return removed
+end
+
+-- _warn_reset clears the per-worker warning throttle (tests).
+function _M._warn_reset() warned, warned_n = {}, 0 end
+
 return _M
