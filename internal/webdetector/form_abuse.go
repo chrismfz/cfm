@@ -258,14 +258,19 @@ func (p *formDayPair) add(day int64, second bool) {
 		}
 		p.cur, p.day = [2]uint16{}, day
 	}
-	if day != p.day {
+	t := &p.cur
+	switch day {
+	case p.day:
+	case p.day - 1:
+		t = &p.prev // a late record from yesterday
+	default:
 		return
 	}
-	if p.cur[0] < 0xffff {
-		p.cur[0]++
+	if t[0] < 0xffff {
+		t[0]++
 	}
-	if second && p.cur[1] < 0xffff {
-		p.cur[1]++
+	if second && t[1] < 0xffff {
+		t[1]++
 	}
 }
 
@@ -297,15 +302,20 @@ func (c *formDayCounts) add(day int64, ok, fast bool) {
 		}
 		c.cur, c.day = [3]uint32{}, day
 	}
-	if day != c.day {
+	t := &c.cur
+	switch day {
+	case c.day:
+	case c.day - 1:
+		t = &c.prev // a late record from yesterday
+	default:
 		return
 	}
-	c.cur[0]++
+	t[0]++
 	if ok {
-		c.cur[1]++
+		t[1]++
 	}
 	if fast {
-		c.cur[2]++
+		t[2]++
 	}
 }
 
@@ -537,6 +547,9 @@ func (m *formDocMem) note(client, net string, host, path uint64, atMs int64) {
 		m.rotateLocked(atMs)
 	}
 	if s, ok := m.cur[client]; ok {
+		if atMs < s.at {
+			return // a late GET: the slot keeps the newer read
+		}
 		if s.host == host {
 			if s.docs < formDocMaxPrevSeen {
 				s.docs++
@@ -606,6 +619,9 @@ type formLedger struct {
 	// counted (formDay.Partial).
 	started atomic.Int64
 	lastAt  atomic.Int64
+	// clock caches formNow's second: a record is checked against it, and
+	// the wall clock is read again only when a record looks ahead of it
+	clock atomic.Int64
 	// trackSince: when each tracked host's document GETs began to be
 	// remembered (unix ms); before formDocMaxAge of it, a POST with no GET
 	// remembered is unknown, not "read nothing".
@@ -614,8 +630,20 @@ type formLedger struct {
 
 var formAbuse = newFormLedger()
 
-// formNow is the wall clock a record's time is checked against (tests pin it).
+// formNow is the wall clock a record's time is checked against
+// (formTestLedger pins it).
 var formNow = time.Now
+
+// aheadOfClock reports whether unix is more than an hour ahead of the wall
+// clock, reading the clock only when the cached second says so.
+func (l *formLedger) aheadOfClock(unix int64) bool {
+	if unix <= l.clock.Load()+3600 {
+		return false
+	}
+	now := formNow().Unix()
+	l.clock.Store(now)
+	return unix > now+3600
+}
 
 func newFormLedger() *formLedger {
 	l := &formLedger{
@@ -709,12 +737,22 @@ func (l *formLedger) observe(rec LogRec, host string, at time.Time, bypassed fun
 	// observed (the daemon or a switch was off), starts it anew, so a day
 	// that began before it is partial (formDay.Partial).
 	unix := at.Unix()
-	if unix <= 0 || unix > formNow().Unix()+3600 {
+	if unix <= 0 || l.aheadOfClock(unix) {
 		return // no time, or one ahead of the clock: never counted
 	}
 	prev := l.lastAt.Load()
 	if prev != 0 && unix < prev-2*86400 {
-		return // a record from days ago (a backlog): not this ledger's days
+		// Days older than the newest record: a backlog, or the clock
+		// stepped back after running ahead. The wall clock tells them
+		// apart (read only here): after a step back the newest is trusted
+		// no more, or every record would read as days old until a restart.
+		now := formNow().Unix()
+		l.clock.Store(now)
+		if prev <= now+3600 {
+			return // a backlog record: not this ledger's days
+		}
+		l.lastAt.CompareAndSwap(prev, 0)
+		prev = l.lastAt.Load()
 	}
 	for unix > prev {
 		if l.lastAt.CompareAndSwap(prev, unix) {
@@ -1125,7 +1163,7 @@ func (l *formLedger) readLocked(ep *formEP, now time.Time, readerASN func(string
 	r.AJAXPct = formPct(c[fcAJAX], c[fcPosts])
 	r.JSONPct = formPct(c[fcJSON], c[fcPosts])
 	r.NonBrowser = formPct(c[fcNonBrowser], c[fcPosts])
-	r.Status = fmt.Sprintf("2xx:%d,3xx:%d,4xx:%d,5xx:%d,chal:%d,edge:%d", c[fcSt200], c[fcSt3xx], c[fcSt4xx], c[fcSt5xx], c[fcChal], c[fcEdge])
+	r.Status = fmt.Sprintf("2xx:%d,3xx:%d,4xx:%d,5xx:%d,other:%d,chal:%d,edge:%d", c[fcSt200], c[fcSt3xx], c[fcSt4xx], c[fcSt5xx], c[fcStOther], c[fcChal], c[fcEdge])
 
 	for _, m := range ep.clients {
 		if a, ok := m.sum(hour); a > 0 {
@@ -1331,8 +1369,6 @@ func formThresholds() string {
 		formFloor24h, formRelMult, formMinClients, formFastBarMs, formLiftArm, formLiftSharePct, formSeqPct, formAbsOK, formAbsReadersDay, formGuardPct, formMarkOK)
 }
 
-// readerASNFn returns a per-tick memo of a host's document GETs per ASN (the
-// reader networks' ASNs, cached node-wide), l.mu held.
 // netASNLocked is a reader network's ASN from a two-generation cache (a
 // full generation is moved aside, never wiped with the one in use); 0, an
 // unresolved lookup (no mmdb), is not cached.
@@ -1361,6 +1397,8 @@ func (l *formLedger) asnPutLocked(net string, asn uint) {
 	l.asnCache[net] = asn
 }
 
+// readerASNFn returns a per-tick memo of a host's document GETs per ASN (the
+// reader networks' ASNs, cached node-wide), l.mu held.
 func (l *formLedger) readerASNFn() func(string) map[string]int {
 	memo := map[string]map[string]int{}
 	return func(host string) map[string]int {
@@ -1414,6 +1452,11 @@ func (l *formLedger) tick(now time.Time) {
 	ra := l.readerASNFn()
 	removed := false
 	for ek, ep := range l.eps {
+		if ep.lastSeen > unix+3600 {
+			// the clock stepped back after running ahead: the windows
+			// hold a future no record will reach; start them anew
+			ep.resetAheadLocked(unix)
+		}
 		idle := formKnownIdle
 		if ep.learned {
 			idle = formLearnedIdle
@@ -1482,6 +1525,9 @@ func (l *formLedger) tick(now time.Time) {
 			delete(l.readers, h)
 			continue
 		}
+		if rd.day > day {
+			*rd = formReaders{} // the clock stepped back after running ahead
+		}
 		rd.roll(day)
 	}
 }
@@ -1515,10 +1561,6 @@ func (l *formLedger) dropLocked(ek string, ep *formEP) {
 	}
 }
 
-// evictLocked makes room for a new endpoint, on host (or node-wide when host
-// is ""): it drops the endpoint with the fewest POSTs in the last 24 h, if
-// that one is under the floor and was not posted to in the last hour. An
-// active endpoint is never evicted: at the cap, the new one is not counted.
 // evictOrFullLocked evicts for host ("" = the node), at most one failed
 // scan a minute.
 func (l *formLedger) evictOrFullLocked(host string, unix int64) bool {
@@ -1535,6 +1577,10 @@ func (l *formLedger) evictOrFullLocked(host string, unix int64) bool {
 	return false
 }
 
+// evictLocked makes room for a new endpoint, on host (or node-wide when host
+// is ""): it drops the endpoint with the fewest POSTs in the last 24 h, if
+// that one is under the floor and was not posted to in the last hour. An
+// active endpoint is never evicted: at the cap, the new one is not counted.
 func (l *formLedger) evictLocked(host string, unix int64) bool {
 	h := unix / 3600
 	var vk string
@@ -1645,6 +1691,7 @@ func (l *formLedger) readings(host string, now time.Time) []FormAbuseReading {
 const (
 	formSnapVersion  = 1
 	formSnapMaxBytes = 16 << 20
+	formSnapMaxCount = 1 << 30 // a day's count past it is not this ledger's
 )
 
 type formSnapEP struct {
@@ -1656,7 +1703,8 @@ type formSnapEP struct {
 	ArmToday bool   `json:"arm_today,omitempty"`
 	ArmRule  string `json:"arm_rule,omitempty"`
 	ArmWhy   string `json:"arm_why,omitempty"`
-	// the day counts, so a restart early in a day loses none of its POSTs
+	// the day counts: the day's row keeps the POSTs counted before a restart
+	// (the day itself is partial unless the start was in its first hour)
 	DCDay    int64     `json:"dc_day,omitempty"`
 	DCCur    [3]uint32 `json:"dc_cur,omitempty"`
 	DCPrev   [3]uint32 `json:"dc_prev,omitempty"`
@@ -1817,11 +1865,24 @@ func (l *formLedger) loadFrom(path string, now time.Time) (int, error) {
 		}
 		var days []formDay
 		for _, d := range s.Days {
-			if d.Day <= 0 || d.Day >= s.Day || d.Posts < 0 || d.OK < 0 || d.Clean < 0 || d.Clean > d.Posts {
+			if d.Day <= 0 || d.Day >= s.Day || d.Posts < 0 || d.OK < 0 || d.Clean < 0 || d.Clean > d.Posts ||
+				d.Posts > formSnapMaxCount || d.OK > formSnapMaxCount {
 				continue
 			}
 			days = append(days, d)
 		}
+		// in day order, one entry a day (a hand-edited file): the rules
+		// read the last one as yesterday
+		sort.SliceStable(days, func(i, j int) bool { return days[i].Day < days[j].Day })
+		uniq := days[:0]
+		for _, d := range days {
+			if len(uniq) > 0 && uniq[len(uniq)-1].Day == d.Day {
+				uniq[len(uniq)-1] = d
+				continue
+			}
+			uniq = append(uniq, d)
+		}
+		days = uniq
 		if len(days) > formBaseDaysMax {
 			days = days[len(days)-formBaseDaysMax:]
 		}
@@ -1864,4 +1925,24 @@ func formSnapWord(v string) string {
 		}
 	}
 	return v
+}
+
+// resetAheadLocked empties an endpoint's windows, sets and day counts after
+// the clock stepped back (they were written at a time still ahead), keeping
+// the finished days before today.
+func (ep *formEP) resetAheadLocked(unix int64) {
+	day := unix / 86400
+	ep.hr, ep.min, ep.dc = formHourRing{}, formMinRing{}, formDayCounts{}
+	ep.clients, ep.nets, ep.asns = formSet{}, formSet{}, formSet{}
+	kept := ep.days[:0]
+	for _, d := range ep.days {
+		if d.Day < day {
+			kept = append(kept, d)
+		}
+	}
+	ep.days = kept
+	if ep.day > day {
+		ep.day, ep.armToday, ep.armRule, ep.armWhy = day, false, "", ""
+	}
+	ep.lastSeen, ep.lastLine = unix, 0
 }

@@ -322,7 +322,8 @@ Where it differs from the plan above, or fills it in:
   one CFM challenged (a 404 flood creates nothing), and a /24 (/48)
   holding at most 8 live endpoints it created on the vhost (4 for a
   learned one: a network holding 4 creates no learned endpoint; an
-  endpoint that goes frees its count). Caps: 2000 endpoints a node, 32 a vhost, 16 learned a
+  endpoint that goes frees its count; an endpoint restored from disk
+  counts to no network, so after a restart every network starts at 0). Caps: 2000 endpoints a node, 32 a vhost, 16 learned a
   vhost; at a cap the endpoint with no POST in the last hour and under the
   floor, with the fewest POSTs, makes room; when none can, the vhost (or
   the node) is not scanned again for a minute. A learned
@@ -351,8 +352,8 @@ Where it differs from the plan above, or fills it in:
   that memory is known: not while the vhost has been tracked under
   10 minutes, not in the first 5 minutes after a start, and not for a
   network past its 256 slots. `seq_pct` is a share of those known POSTs
-  (`seq_known`). Measured: 9 ns for a GET on an untracked vhost, 0.7 µs
-  on a tracked one, 12 µs for a POST (the classifier).
+  (`seq_known`). Measured: 14 ns for a GET on an untracked vhost, 0.75 µs
+  on a tracked one, 11 µs for a POST (the classifier).
 - **The day counts** (POSTs, successes, fast POSTs of the UTC day, per
   endpoint and per member) are kept apart from the 24-hour ring, so the
   day's close reads the whole day, hour 0 included.
@@ -373,7 +374,7 @@ Where it differs from the plan above, or fills it in:
   clients and ≥ 3 known POSTs): a bot that never fetched the page has no
   delay to measure. The lift leg needs a network or an ASN with a known
   lift ≥ 10 holding ≥ 50 % of the POSTs. The absolute rule: ≥ 5 successes
-  in the last 24 h and ≥ 5 on the previous wholly counted day, a lifted
+  in the last 24 h and ≥ 5 yesterday, if yesterday was wholly counted, a lifted
   network, and
   known readers under 500 document GETs a day. Guards: a learned
   endpoint, or ≥ 10 % JSON or non-browser POSTs in 24 h.
@@ -381,7 +382,7 @@ Where it differs from the plan above, or fills it in:
   `abuseshadow.Summarize` counts), `readers=`, `timed=`, `json=`,
   `non_browser=`, `base_days=`, and `would_mark=` (clients with ≥ 2
   successful registrations in 24 h); `st=` is
-  `2xx:N,3xx:N,4xx:N,5xx:N,chal:N,edge:N`.
+  `2xx:N,3xx:N,4xx:N,5xx:N,other:N,chal:N,edge:N` (`other`: below 200).
   Every value is stripped of spaces and unprintable runes (a path cannot
   add a field). A 10-minute throttle per endpoint, and an endpoint under
   the floor costs one ring read.
@@ -391,17 +392,21 @@ Where it differs from the plan above, or fills it in:
   reading's (empty on a day that never read it); the vhost profile's `forms` block is the live
   readings. The mail join (below) is not in F0.
 - **A known hole:** a bot that reads pages first makes its own network a
-  reader, which lowers its lift; and once its network has 3 timed POSTs it
-  counts as the site's own, so the site's median delay is the bot's own and
+  reader, which lowers its lift; and once its network has 3 document GETs
+  on the vhost, its timed POSTs count as the site's own, so the site's
+  median delay is the bot's own and
   `fast` can never fire for it. Against such a bot only `seq` (and the
   absolute rule) remain. The week's read says how often the incidents did
   that; taking the site's delay from the baseline days is the fix if they
   did.
-- **Time:** a record is counted at its own log time. One with no time, one
-  more than an hour ahead of the clock, or one more than two days older
-  than the newest seen is dropped; a late one (read after midnight's tick)
-  counts into yesterday's readers and never moves an endpoint's last-seen
-  back. Coverage (`started`) restarts after an hour with no request on the
+- **Time:** a record is counted at its own log time; a line with no time
+  is counted at the time it is read. One more than an hour ahead of the
+  clock, or one more than two days older than the newest seen, is dropped
+  (unless the clock stepped back after running ahead: then the ledger
+  trusts the clock again and starts the windows of the endpoints written
+  in that future anew). A late one (read after midnight's tick) counts
+  into yesterday's readers and day counts, and never moves an endpoint's
+  last-seen or a client's last document GET back. Coverage (`started`) restarts after an hour with no request on the
   whole node, so a quiet hour on a quiet node makes that day `partial`
   too, not only a daemon stop. The day counts, the day's armed rule and
   the finished days are saved; the windows, sets and readers are not.

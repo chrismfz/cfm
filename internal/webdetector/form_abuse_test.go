@@ -27,19 +27,21 @@ func formTestLedger(t *testing.T) (*formLedger, *[]HistoryEvent, *[]string) {
 	}, func(ev HistoryEvent) { rows = append(rows, ev) })
 	old := formAbuseLogf
 	formAbuseLogf = func(f string, a ...interface{}) { lines = append(lines, fmt.Sprintf(f, a...)) }
-	t.Cleanup(func() { formAbuseLogf = old })
+	oldNow := formNow
+	formNow = func() time.Time { return time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC) }
+	t.Cleanup(func() { formAbuseLogf, formNow = old, oldNow })
 	return l, &rows, &lines
 }
 
 const formUA = "mozilla/5.0 (windows nt 10.0; win64; x64) applewebkit/537.36 (khtml, like gecko) chrome/131.0.0.0 safari/537.36"
 
 func formGet(l *formLedger, ip, host, uri string, at time.Time) {
-	l.observe(LogRec{IP: ip, Host: host, Method: "GET", URI: uri, Status: 200, UA: formUA,
+	l.observe(LogRec{IP: ip, Host: host, Method: "get", URI: uri, Status: 200, UA: formUA,
 		UpstreamName: "cfm_apache", Upstream: true}, host, at, nil)
 }
 
 func formPost(l *formLedger, ip, host, uri, ref, form string, status int, at time.Time) {
-	l.observe(LogRec{IP: ip, Host: host, Method: "POST", URI: uri, Status: status, UA: formUA, Ref: ref,
+	l.observe(LogRec{IP: ip, Host: host, Method: "post", URI: uri, Status: status, UA: formUA, Ref: ref,
 		UpstreamName: "cfm_apache", Upstream: true, Form: form}, host, at, nil)
 }
 
@@ -131,7 +133,7 @@ func TestFormAbuse_Guards(t *testing.T) {
 			formPost(l, "62.0.0.10", host, "/register", "", formRegOK, 302, t0)
 			formSeedReaders(l, host, t0.Add(time.Minute))
 			for i := 0; i < 20; i++ {
-				l.observe(LogRec{IP: fmt.Sprintf("185.77.77.%d", 10+i%10), Host: host, Method: "POST", URI: "/register",
+				l.observe(LogRec{IP: fmt.Sprintf("185.77.77.%d", 10+i%10), Host: host, Method: "post", URI: "/register",
 					Status: 302, UA: tc.ua, UpstreamName: "cfm_apache", Upstream: true, Form: tc.form}, host, t0.Add(time.Duration(5+i)*time.Minute), nil)
 			}
 			l.tick(t0.Add(30 * time.Minute))
@@ -159,7 +161,7 @@ func TestFormAbuse_KindsAndOutcomes(t *testing.T) {
 	formPost(l, "62.0.0.10", host, "/wp-comments-post.php", "", "", 302, t0)
 	formPost(l, "62.0.0.10", host, "/?wc-ajax=checkout", "", "", 200, t0)
 	// a challenged registration (stored for replay): an attempt, never a success
-	l.observe(LogRec{IP: "62.0.0.12", Host: host, Method: "POST", URI: "/wp-login.php?action=register", Status: 303, UA: formUA,
+	l.observe(LogRec{IP: "62.0.0.12", Host: host, Method: "post", URI: "/wp-login.php?action=register", Status: 303, UA: formUA,
 		UpstreamName: "cfm_challenge_resume", Form: "b=1;ac=0;aj=0;j=0;f=user_email,user_login"}, host, t0, nil)
 	got := map[string]string{}
 	for _, ep := range l.eps {
@@ -391,7 +393,7 @@ func TestFormAbuse_OffAndUntracked(t *testing.T) {
 		t.Fatal("an untracked host's GET was counted")
 	}
 	// a bypass client is not counted
-	l.observe(LogRec{IP: "62.0.0.10", Host: "a.example", Method: "POST", URI: "/register", Status: 302, UA: formUA,
+	l.observe(LogRec{IP: "62.0.0.10", Host: "a.example", Method: "post", URI: "/register", Status: 302, UA: formUA,
 		UpstreamName: "cfm_apache", Upstream: true, Bypass: true}, "a.example", time.Now(), nil)
 	if len(l.eps) != 0 {
 		t.Fatal("a bypass client was counted")
@@ -439,7 +441,7 @@ func BenchmarkFormAbuse_ObserveGet(b *testing.B) {
 	formPost(l, "62.0.0.10", host, "/register", "", formRegOK, 302, t0)
 	recs := make([]LogRec, 1024)
 	for i := range recs {
-		recs[i] = LogRec{IP: fmt.Sprintf("62.%d.%d.%d", i%50, i%7, i%250), Host: host, Method: "GET",
+		recs[i] = LogRec{IP: fmt.Sprintf("62.%d.%d.%d", i%50, i%7, i%250), Host: host, Method: "get",
 			URI: fmt.Sprintf("/product/%d?utm=x", i), Status: 200, UA: formUA}
 	}
 	b.ReportAllocs()
@@ -451,7 +453,7 @@ func BenchmarkFormAbuse_ObserveGet(b *testing.B) {
 
 func BenchmarkFormAbuse_ObserveGetUntracked(b *testing.B) {
 	l := newFormLedger()
-	rec := LogRec{IP: "62.1.2.3", Host: "x.example", Method: "GET", URI: "/p", Status: 200, UA: formUA}
+	rec := LogRec{IP: "62.1.2.3", Host: "x.example", Method: "get", URI: "/p", Status: 200, UA: formUA}
 	t0 := time.Now()
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
@@ -646,14 +648,17 @@ func TestFormAbuse_LateReadKeepsTheReaders(t *testing.T) {
 	if r.total() != before+2 || r.of("62.90.0.0/24") != 1 || r.prevTot != uint32(before+1) {
 		t.Fatalf("readers after a late GET: total %d (was %d), prev %d", r.total(), before, r.prevTot)
 	}
-	// a record from days before is dropped, not counted into today
+	// a record from days before is dropped, not counted into today: one
+	// two days back reaches the readers' own check, three the backlog's
+	formGet(l, "62.93.0.1", host, "/old", mid.Add(-47*time.Hour))
 	formGet(l, "62.92.0.1", host, "/old", mid.Add(-3*24*time.Hour))
 	if r.total() != before+2 {
 		t.Fatalf("an old GET was counted: %d", r.total())
 	}
 }
 
-// A record with no time (TS 0) or one ahead of the clock changes nothing;
+// A zero time handed to the ledger (the engine counts a line with no time
+// at the time it is read) or one ahead of the clock changes nothing;
 // a late one never moves an endpoint's last-seen back.
 func TestFormAbuse_BadTimesChangeNothing(t *testing.T) {
 	l, _, _ := formTestLedger(t)
@@ -686,32 +691,71 @@ func TestFormAbuse_FullHostAndCreatorCount(t *testing.T) {
 	l, _, _ := formTestLedger(t)
 	host := "shop.example.gr"
 	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	const contact = "b=1;ac=0;aj=0;j=0;f=email,message"
 	for i := 0; i < formMaxEndpointsPerHost; i++ {
 		ip := fmt.Sprintf("62.%d.0.1", i) // a network each: under the per-net cap
-		for j := 0; j < formFloor24h; j++ {
-			formPost(l, ip, host, fmt.Sprintf("/contact-%d", i), "", "b=1;ac=0;aj=0;j=0;f=email,message", 200, t0)
+		n := formFloor24h
+		if i == 0 {
+			n = 1 // the one that can make room, once idle
+		}
+		for j := 0; j < n; j++ {
+			formPost(l, ip, host, fmt.Sprintf("/contact-%d", i), "", contact, 200, t0)
 		}
 	}
 	if l.perHost[host] != formMaxEndpointsPerHost {
 		t.Fatalf("endpoints = %d", l.perHost[host])
 	}
-	formPost(l, "70.0.0.1", host, "/contact-x", "", "b=1;ac=0;aj=0;j=0;f=email,message", 200, t0.Add(2*time.Hour))
-	if until, ok := l.fullUntil[host]; !ok || until != t0.Add(2*time.Hour).Unix()+60 {
-		t.Fatalf("fullUntil = %v %v", until, ok)
+	// nothing to evict (the small one was posted to within the hour): full
+	t1 := t0.Add(30 * time.Minute)
+	formPost(l, "70.0.0.1", host, "/contact-x", "", contact, 200, t1)
+	if until := l.fullUntil[host]; until != t1.Unix()+60 || l.eps[host+"\x00/contact-x"] != nil {
+		t.Fatalf("fullUntil = %d, new endpoint %v", until, l.eps[host+"\x00/contact-x"] != nil)
 	}
-	// every endpoint idle and under the floor a day later: one goes, and
-	// the network that created it may create again
-	k := host + "\x00" + "62.0.0.0/24"
-	if l.learnNet[k] != 1 {
-		t.Fatalf("learnNet %s = %d", k, l.learnNet[k])
+	// within the minute: no new scan (fullUntil stays)
+	formPost(l, "70.0.0.2", host, "/contact-y", "", contact, 200, t1.Add(30*time.Second))
+	if until := l.fullUntil[host]; until != t1.Unix()+60 {
+		t.Fatalf("rescanned within the minute: fullUntil = %d", until)
 	}
-	for ek, ep := range l.eps {
-		if ep.creator == k {
-			l.dropLocked(ek, ep)
-		}
+	// later, the small endpoint idle and under the floor makes room; its
+	// creator's count is freed and the new one is counted to its own
+	k0 := host + "\x00" + "62.0.0.0/24"
+	if l.learnNet[k0] != 1 {
+		t.Fatalf("learnNet %s = %d", k0, l.learnNet[k0])
 	}
-	if _, ok := l.learnNet[k]; ok {
-		t.Fatal("a dropped endpoint kept its creator's count")
+	formPost(l, "70.0.0.1", host, "/contact-x", "", contact, 200, t0.Add(2*time.Hour))
+	if l.eps[host+"\x00/contact-x"] == nil || l.eps[host+"\x00/contact-0"] != nil || l.perHost[host] != formMaxEndpointsPerHost {
+		t.Fatalf("eviction: endpoints %d", l.perHost[host])
+	}
+	if _, ok := l.learnNet[k0]; ok || l.learnNet[host+"\x00"+"70.0.0.0/24"] != 1 {
+		t.Fatalf("creator counts: %v", l.learnNet)
+	}
+	if _, ok := l.fullUntil[host]; ok {
+		t.Fatal("fullUntil kept after a successful eviction")
+	}
+}
+
+// A clock that ran days ahead, then stepped back, does not blind the ledger.
+func TestFormAbuse_ClockStepBack(t *testing.T) {
+	l, _, _ := formTestLedger(t)
+	host := "shop.example.gr"
+	ahead := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	real := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
+	formNow = func() time.Time { return ahead }
+	formPost(l, "62.0.0.10", host, "/register", "", formRegOK, 302, ahead)
+	formGet(l, "62.1.0.1", host, "/", ahead)
+	formNow = func() time.Time { return real }
+	l.tick(real)
+	formPost(l, "62.0.0.11", host, "/register", "", formRegOK, 302, real)
+	formGet(l, "62.2.0.1", host, "/", real)
+	var ep *formEP
+	for _, e := range l.eps {
+		ep = e
+	}
+	if ep == nil || ep.hr.posts(real.Unix()/3600) != 1 || ep.lastSeen != real.Unix() || l.lastAt.Load() != real.Unix() {
+		t.Fatalf("after the step back: %+v lastAt=%d", ep, l.lastAt.Load())
+	}
+	if r := l.readers[host]; r == nil || r.of("62.2.0.0/24") != 1 {
+		t.Fatalf("readers after the step back: %+v", r)
 	}
 }
 
@@ -757,5 +801,26 @@ func TestFormAbuse_RowRuleAndDayCountsPersist(t *testing.T) {
 	// a hand-edited rule never reaches a row
 	if formSnapWord("relative x") != "" || formSnapWord("lift_net,!json") != "lift_net,!json" {
 		t.Fatal("formSnapWord")
+	}
+}
+
+// A hand-edited file: days out of order, a duplicate and a huge count are
+// put right or dropped on load.
+func TestFormAbuse_LoadOrdersAndCapsDays(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fa.json")
+	body := `{"version":1,"endpoints":[{"host":"shop.example.gr","key":"/register","kind":"register","day":20796,"last_seen":1796778000,` +
+		`"days":[{"day":20795,"posts":5,"ok":1,"clean":5},{"day":20793,"posts":3,"ok":0,"clean":3},{"day":20795,"posts":7,"ok":2,"clean":7},` +
+		`{"day":20794,"posts":2000000000,"ok":0,"clean":2000000000}]}]}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, _, _ := formTestLedger(t)
+	if n, err := l.loadFrom(path, time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)); err != nil || n != 1 {
+		t.Fatalf("load: %d %v", n, err)
+	}
+	for _, ep := range l.eps {
+		if len(ep.days) != 2 || ep.days[0].Day != 20793 || ep.days[1].Day != 20795 || ep.days[1].Posts != 7 {
+			t.Fatalf("days: %+v", ep.days)
+		}
 	}
 }
