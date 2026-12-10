@@ -317,24 +317,33 @@ These are a starting point for the F0 read, not decided.
   form the known table lacks.
 - **The client row** (since 2026-12-10): `form_abuse_client`, one per
   client of a known endpoint per closed day, written with that endpoint's
-  row, so the fleet's per-IP reputation (cfm-web `ip_reputation`) can
+  row (so only on a day the endpoint reached the floor, 10 POSTs, or read
+  would_arm), so the fleet's per-IP reputation (cfm-web `ip_reputation`) can
   collect form abuse. Evidence, never a verdict: the site's answer is a
   field (`ok`), not a filter (a run of refused registrations is as much
   material as accepted ones), and nothing acts on it. A client gets one
   when any of these holds that day (`why=`):
-  - `lift_net` / `lift_asn`: its /24 (IPv6 /48) or its ASN posted 2+
-    times and read lifted (≥ 10) against the vhost's readers, the test
-    the day's clean count uses. One POST from a fresh network is no
-    pattern (a phone that read the page over another carrier address);
+  - `lift_net` / `lift_asn`: its /24 (IPv6 /48) or its ASN had 2+
+    posting clients that day and read lifted (≥ 10) against the vhost's
+    readers, the test the day's clean count uses. One visitor posting
+    twice, or a phone that read the page over another carrier address, is
+    no pattern. The network's and ASN's POSTs are summed from the client
+    set (64), not the 16-member network and ASN sets a drip over many
+    networks churns; past the client cap a sum is a lower bound, so a lift
+    can only read low;
   - `posts`: 5+ POSTs to that endpoint (a person sends a form once or
     twice, a few more past a validation error);
-  - `mark`: 2+ successful registrations (the would_mark reading).
+  - `mark`: 2+ successful registrations that UTC day (would_mark reads the
+    same over the last 24 h).
 
-  Fields: `ip` (the client's last address; a client is an IPv6 /64),
+  Fields: `ip` (the client's last address, which for an IPv6 /64 can be
+  one from after midnight),
   `path`, `kind`, `day`, `posts`, `ok`, `endpoint_posts`, `asn`,
   `lift_net`, `lift_asn`, `why`, `partial` (the daemon did not see the
   whole day). At most 64 a day per endpoint (the client set's cap: past
-  it, the fewest-posting clients were evicted). Learned endpoints write
+  it, the fewest-posting clients were evicted, and one evicted and seen
+  again counts from 0, so `posts` / `ok` can read low with `partial=0`).
+  Learned endpoints write
   none. cfm-web should take the type at weight 0 until a fleet read of
   the rows shows what they hold (separate repository).
 - **The readings** are also served by the admin-only

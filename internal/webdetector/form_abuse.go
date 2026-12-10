@@ -96,11 +96,11 @@ const (
 	// form_abuse_client row on their own (a person sends a form once or
 	// twice, or a few more times past a validation error)
 	formClientRowPosts = 5
-	// a network's or ASN's posts that day before its lift counts for a
-	// client row (one POST from a fresh network, a phone that read over
-	// another carrier address, is not a pattern)
-	formClientRowNetPosts = 2
-	formSiteReaderMin     = 3 // a network with this many document GETs is the site's own
+	// posting clients a network or an ASN needs that day before its lift
+	// counts for a client row (one visitor posting twice, or a phone that
+	// read the page over another carrier address, is not a pattern)
+	formClientRowNetClients = 2
+	formSiteReaderMin       = 3 // a network with this many document GETs is the site's own
 )
 
 // The per-hour counters of an endpoint.
@@ -247,8 +247,12 @@ type formMember struct {
 	n    [24][2]uint16
 	last int64
 	d    formDayPair
-	// a client's last address and its ASN (a client is an IPv6 /64, a
-	// row names a real address); empty for a network or an ASN
+	// cm: a client's last address and ASN (a client is an IPv6 /64, a row
+	// names a real address); nil for a network or an ASN
+	cm *formClientMeta
+}
+
+type formClientMeta struct {
 	ip  string
 	asn uint32
 }
@@ -1056,8 +1060,8 @@ func (l *formLedger) observePost(rec LogRec, host string, at time.Time) {
 		c[fcStOther]++
 	}
 	ep.clients.add(client, hour, unix, success, formSetCap)
-	if m := ep.clients[client]; m != nil && m.ip != rec.IP {
-		m.ip, m.asn = strings.Clone(rec.IP), uint32(asn)
+	if m := ep.clients[client]; m != nil && (m.cm == nil || m.cm.ip != rec.IP) {
+		m.cm = &formClientMeta{ip: strings.Clone(rec.IP), asn: uint32(asn)}
 	}
 	ep.nets.add(network, hour, unix, fast, formNetSetCap)
 	if asn != 0 {
@@ -1404,68 +1408,94 @@ func (l *formLedger) closeDayLocked(ep *formEP, day int64, now time.Time, reader
 }
 
 // clientRowsLocked is a known endpoint's form_abuse_client rows for a closed
-// day: one per client (at most formSetCap) whose network or ASN (with
-// formClientRowNetPosts+ posts that day) read lifted against the vhost's
-// readers (lift >= formLiftArm, as the day's clean count reads it), or that
-// posted formClientRowPosts+
-// times, or (register) succeeded formMarkOK+ times. Evidence for the fleet's
-// per-IP reputation, never a verdict: the site's answer is a field (ok), not
-// a filter, and nothing here acts on it.
+// day: one per client (at most formSetCap) that posted that day and
+//   - whose network (/24, IPv6 /48) or ASN had formClientRowNetClients+
+//     posting clients that day and read lifted against the vhost's readers
+//     (lift >= formLiftArm, the test the day's clean count uses), or
+//   - that posted formClientRowPosts+ times, or
+//   - (register) succeeded formMarkOK+ times that day.
+//
+// A network's and an ASN's posts and clients are summed from the client
+// set itself (64), not read from the 16-member network and ASN sets, which
+// a drip spread over many networks churns. Past the client cap the sums are
+// a lower bound, so a lift can only read low. Evidence for the fleet's
+// per-IP reputation, never a verdict: the site's answer is a field (ok),
+// not a filter, and nothing here acts on it.
 func (l *formLedger) clientRowsLocked(ep *formEP, day int64, dayPosts int, partial bool, now time.Time, readerASN func(string) map[string]int) []HistoryEvent {
 	if dayPosts <= 0 {
 		return nil
 	}
-	lv := l.liftViewLocked(ep.host, now.Unix()/86400, readerASN)
-	var out []HistoryEvent
+	type agg struct{ posts, clients int }
+	type cl struct {
+		m        *formMember
+		p, ok    int
+		net, asn string
+	}
+	var cs []cl
+	nets, asns := map[string]*agg{}, map[string]*agg{}
+	bump := func(t map[string]*agg, k string, p int) {
+		a := t[k]
+		if a == nil {
+			a = &agg{}
+			t[k] = a
+		}
+		a.posts += p
+		a.clients++
+	}
 	for _, m := range ep.clients {
 		p, ok := m.d.of(day)
-		if p == 0 || m.ip == "" {
+		if p == 0 || m.cm == nil {
 			continue
 		}
-		var why []string
-		_, network, valid := formClientNet(m.ip)
+		_, network, valid := formClientNet(m.cm.ip)
 		if !valid {
 			continue
 		}
-		liftNet, liftASN := "-", "-"
-		if n := ep.nets[network]; n != nil {
-			if a, _ := n.d.of(day); a >= formClientRowNetPosts {
-				x, known := lv.net(network, a, dayPosts)
-				liftNet = formLiftStr(network, x, known, a, dayPosts)
+		c := cl{m: m, p: p, ok: ok, net: network}
+		bump(nets, network, p)
+		if m.cm.asn != 0 {
+			c.asn = strconv.FormatUint(uint64(m.cm.asn), 10)
+			bump(asns, c.asn, p)
+		}
+		cs = append(cs, c)
+	}
+	lv := l.liftViewLocked(ep.host, now.Unix()/86400, readerASN)
+	var out []HistoryEvent
+	for _, c := range cs {
+		var why []string
+		liftNet, liftASN, asn := "-", "-", ""
+		if a := nets[c.net]; a.clients >= formClientRowNetClients {
+			x, known := lv.net(c.net, a.posts, dayPosts)
+			liftNet = formLiftStr(c.net, x, known, a.posts, dayPosts)
+			if known && x >= formLiftArm {
+				why = append(why, "lift_net")
+			}
+		}
+		if c.asn != "" {
+			asn = "AS" + c.asn
+			if a := asns[c.asn]; a.clients >= formClientRowNetClients {
+				x, known := lv.asn(c.asn, a.posts, dayPosts)
+				liftASN = formLiftStr(asn, x, known, a.posts, dayPosts)
 				if known && x >= formLiftArm {
-					why = append(why, "lift_net")
+					why = append(why, "lift_asn")
 				}
 			}
 		}
-		asn := ""
-		if m.asn != 0 {
-			k := strconv.FormatUint(uint64(m.asn), 10)
-			asn = "AS" + k
-			if n := ep.asns[k]; n != nil {
-				if a, _ := n.d.of(day); a >= formClientRowNetPosts {
-					x, known := lv.asn(k, a, dayPosts)
-					liftASN = formLiftStr(asn, x, known, a, dayPosts)
-					if known && x >= formLiftArm {
-						why = append(why, "lift_asn")
-					}
-				}
-			}
-		}
-		if p >= formClientRowPosts {
+		if c.p >= formClientRowPosts {
 			why = append(why, "posts")
 		}
-		if ep.kind == "register" && ok >= formMarkOK {
+		if ep.kind == "register" && c.ok >= formMarkOK {
 			why = append(why, "mark")
 		}
 		if len(why) == 0 {
 			continue
 		}
 		out = append(out, HistoryEvent{
-			TsUnix: now.Unix(), Type: "form_abuse_client", IP: m.ip, Host: ep.host, Mode: "shadow",
+			TsUnix: now.Unix(), Type: "form_abuse_client", IP: c.m.cm.ip, Host: ep.host, Mode: "shadow",
 			Reason: ep.kind,
 			Payload: map[string]interface{}{
 				"path": ep.key, "kind": ep.kind, "day": time.Unix(day*86400, 0).UTC().Format("2006-01-02"),
-				"posts": p, "ok": ok, "endpoint_posts": dayPosts, "asn": asn,
+				"posts": c.p, "ok": c.ok, "endpoint_posts": dayPosts, "asn": asn,
 				"lift_net": liftNet, "lift_asn": liftASN, "why": strings.Join(why, ","),
 				"partial": b01(partial),
 			},

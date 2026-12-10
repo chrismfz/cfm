@@ -1026,3 +1026,60 @@ func TestFormAbuse_ClientRowsOnePostIsNoPattern(t *testing.T) {
 		t.Fatalf("endpoint rows = %d", n)
 	}
 }
+
+// A drip spread over more networks than the 16-member network set holds
+// still reads lifted per network (the sums come from the client set), and
+// one ASN across separate /24s reads lifted per ASN.
+func TestFormAbuse_ClientRowsSpreadDrip(t *testing.T) {
+	l, rows, _ := formTestLedger(t)
+	host := "shop.example.gr"
+	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	ref := "https://shop.example.gr/my-account/"
+	formPost(l, "62.0.0.10", host, "/my-account/", ref, formRegOK, 302, t0)
+	// twice the readers (240 reads), so one /24's 2 POSTs of 51 still lift
+	formSeedReaders(l, host, t0.Add(time.Minute))
+	formSeedReaders(l, host, t0.Add(16*time.Minute))
+	at := t0.Add(35 * time.Minute)
+	// 20 /24s (each its own ASN), two clients each, round-robin
+	for i := 0; i < 2; i++ {
+		for n := 0; n < 20; n++ {
+			formPost(l, fmt.Sprintf("185.%d.%d.%d", 100+n, 100+n, 10+i), host, "/my-account/", ref, formRegRefused, 200, at)
+			at = at.Add(10 * time.Second)
+		}
+	}
+	// one ASN (AS1077) across 8 separate /24s, one client each
+	for n := 0; n < 8; n++ {
+		formPost(l, fmt.Sprintf("193.%d.77.10", n), host, "/my-account/", ref, formRegRefused, 200, at)
+		at = at.Add(10 * time.Second)
+	}
+	// an ordinary visitor of a reader network posting twice: no row
+	formPost(l, "62.7.7.50", host, "/my-account/", ref, formRegRefused, 200, at)
+	formPost(l, "62.7.7.50", host, "/my-account/", ref, formRegOK, 302, at.Add(time.Minute))
+	l.tick(at.Add(5 * time.Minute))
+	*rows = nil
+	l.tick(time.Date(2026, 12, 10, 0, 5, 0, 0, time.UTC))
+	got := map[string]HistoryEvent{}
+	for _, ev := range *rows {
+		if ev.Type == "form_abuse_client" {
+			got[ev.IP] = ev
+		}
+	}
+	if len(got) != 48 {
+		t.Fatalf("client rows = %d", len(got))
+	}
+	for n := 0; n < 20; n++ {
+		ev := got[fmt.Sprintf("185.%d.%d.10", 100+n, 100+n)]
+		if !strings.Contains(fmt.Sprint(ev.Payload["why"]), "lift_net") {
+			t.Errorf("spread drip row: %+v", ev)
+		}
+	}
+	for n := 0; n < 8; n++ {
+		ev := got[fmt.Sprintf("193.%d.77.10", n)]
+		if ev.Payload["why"] != "lift_asn" || ev.Payload["lift_net"] != "-" {
+			t.Errorf("one-ASN row: %+v", ev)
+		}
+	}
+	if _, ok := got["62.7.7.50"]; ok {
+		t.Errorf("ordinary visitor posting twice: %+v", got["62.7.7.50"])
+	}
+}

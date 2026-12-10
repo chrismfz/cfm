@@ -243,7 +243,10 @@ func hasScopedRedactedKey(p map[string]interface{}) bool {
 // networks are other people's (a network is a population), the terms and
 // thresholds operator policy. The host, the endpoint (path, kind) and its
 // counts (posts, ok, clients, nets, base, would_arm) stay: the tenant's own
-// form and its own visitors' numbers.
+// form and its own visitors' numbers. The per-client form_abuse_client row
+// (2026-12-10) carries lift_net / lift_asn / why the same way (withheld);
+// its address, endpoint, counts, asn (as enrich=1 gives it) and partial
+// stay: one of the tenant's own visitors.
 //
 // The payload map is copied rather than edited so the caller's own map is
 // never mutated, but note the LIMIT of that: the slice element is reassigned
