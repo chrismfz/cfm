@@ -447,8 +447,8 @@ callers read. From F0:
 ### Joined with the mail side
 
 When `mail_script_spike` (or a future SMTP-auth twin, §7) fires for a cPanel
-user, its vhosts' `form_abuse` lines of the same 2 h are named in the
-finding: "the mails follow POSTs to `/register/` on mrrizos.gr from
+user, its vhosts' `form_abuse` readings of the same 2 h (the ledger's, not the
+log's: a learned endpoint writes no line) are named in the finding: "the mails follow POSTs to `/register/` on mrrizos.gr from
 2.26.150.0/24". The finding then points at the endpoint, not only the
 script directory. The `mail_*` rows are server-only; a joined line a tenant
 can read never copies recipients or script directories.
@@ -479,7 +479,8 @@ stated sample:
   - all `/my-account/` and `wp-login.php?action=register` POSTs on every
     WooCommerce site with real orders;
   - any endpoint with ≥ 10 POSTs a day that is not abused: events,
-    newsletters, schools, campaigns.
+    newsletters, schools, campaigns (a learned one is read from its daily
+    row or the vhost profile: it writes no line).
 - **The cost, checked against exim:** the successes counted against the
   "account created" mails.
 

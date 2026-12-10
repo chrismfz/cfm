@@ -238,10 +238,8 @@ func TestFormAbuse_LearnedCapsAndNeverArms(t *testing.T) {
 	}
 	l.tick(t0.Add(30 * time.Minute))
 	// it writes no line; its readings stay in the vhost profile
-	for _, ln := range *lines {
-		if strings.Contains(ln, "kind=learned") {
-			t.Errorf("a learned endpoint wrote a line: %s", ln)
-		}
+	if len(*lines) != 0 {
+		t.Errorf("a learned endpoint wrote a line: %v", *lines)
 	}
 	found := false
 	for _, r := range l.readings(host, t0.Add(30*time.Minute)) {
