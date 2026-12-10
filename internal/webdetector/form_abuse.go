@@ -1734,10 +1734,15 @@ const (
 )
 
 type formSnapEP struct {
-	Host     string `json:"host"`
-	Key      string `json:"key"`
-	Kind     string `json:"kind"`
-	Learned  bool   `json:"learned,omitempty"`
+	Host    string `json:"host"`
+	Key     string `json:"key"`
+	Kind    string `json:"kind"`
+	Learned bool   `json:"learned,omitempty"`
+	// Browser: a learned endpoint a browser's POST created. A learned
+	// entry without it is from a build before 2026-12-10, when any client
+	// created one (an app, a licence check, a crawler posting to /): it is
+	// dropped at load, since one still being posted to never goes idle.
+	Browser  bool   `json:"browser,omitempty"`
 	Day      int64  `json:"day"`
 	ArmToday bool   `json:"arm_today,omitempty"`
 	ArmRule  string `json:"arm_rule,omitempty"`
@@ -1787,8 +1792,10 @@ func (l *formLedger) saveTo(path string, now time.Time) error {
 	l.mu.Lock()
 	snap := formSnapshot{Version: formSnapVersion, Saved: now}
 	for _, ep := range l.eps {
+		// Browser: only a browser's POST creates a learned endpoint
+		// (observePost), and loadFrom keeps only those
 		snap.Endpoints = append(snap.Endpoints, formSnapEP{Host: ep.host, Key: ep.key, Kind: ep.kind,
-			Learned: ep.learned, Day: ep.day, ArmToday: ep.armToday, ArmRule: ep.armRule, ArmWhy: ep.armWhy,
+			Learned: ep.learned, Browser: ep.learned, Day: ep.day, ArmToday: ep.armToday, ArmRule: ep.armRule, ArmWhy: ep.armWhy,
 			DCDay: ep.dc.day, DCCur: ep.dc.cur, DCPrev: ep.dc.prev, LastSeen: ep.lastSeen,
 			Days: append([]formDay(nil), ep.days...)})
 	}
@@ -1903,8 +1910,9 @@ func (l *formLedger) loadFrom(path string, now time.Time) (int, error) {
 			continue
 		}
 		// a learned endpoint an older build kept that is no form (a
-		// snapshot from before the 2026-12-10 excludes) takes no slot
-		if p, _, _ := strings.Cut(s.Key, "?"); s.Learned && formScriptPath(p) {
+		// snapshot from before the 2026-12-10 excludes), or that a client
+		// that is not a browser created, takes no slot
+		if p, _, _ := strings.Cut(s.Key, "?"); s.Learned && (!s.Browser || formScriptPath(p)) {
 			continue
 		}
 		var days []formDay

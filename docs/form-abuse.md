@@ -188,10 +188,12 @@ The doctrine is challenge-arming.md §5.1. For forms it means:
     every client's POST to it counts, scripted ones included. The cost: a
     theme's own handler under `/wp-content/` (`sendmail.php`,
     `contact-process.php`), a classic spam-relay target, is not seen
-    unless a known line names it. A learned endpoint such a path had in
-    `/var/lib/cfm/form_abuse.json` before the upgrade is dropped at load;
-    one a non-browser created before it stays until it goes idle (48 h)
-    or is evicted (the file keeps no UA).
+    unless a known line names it. `/var/lib/cfm/form_abuse.json` marks
+    each learned endpoint a browser created (`browser`); one without the
+    mark (an older build's, from any client) or with such a path is
+    dropped at load. An app or a crawler still posting to it would
+    otherwise keep it from ever going idle (2026-12-10: AS4837 posting
+    `/` on several shops, a licence check).
 
 **Kinds** are labelled and two are left out:
 - `register`, `reset`, `contact`, `newsletter`, `learned`;

@@ -308,6 +308,8 @@ func TestFormAbuse_DayCloseBaselineAndPersist(t *testing.T) {
 		}
 	}
 
+	// a learned endpoint a browser created survives a save and a load
+	formPost(l, "62.50.1.1", host, "/send-form", "", "", 200, at.Add(12*time.Hour+2*time.Minute))
 	path := filepath.Join(t.TempDir(), "form_abuse.json")
 	if err := l.saveTo(path, at.Add(13*time.Hour)); err != nil {
 		t.Fatal(err)
@@ -317,10 +319,16 @@ func TestFormAbuse_DayCloseBaselineAndPersist(t *testing.T) {
 	}
 	l2 := newFormLedger()
 	n, err := l2.loadFrom(path, at.Add(13*time.Hour))
-	if err != nil || n != 1 {
+	if err != nil || n != 2 {
 		t.Fatalf("load: %d %v", n, err)
 	}
+	if x := l2.eps[host+"\x00/send-form"]; x == nil || !x.learned {
+		t.Fatalf("learned after a round trip: %+v", x)
+	}
 	for _, x := range l2.eps {
+		if x.learned {
+			continue
+		}
 		if len(x.days) != 9 || x.kind != "register" || !l2.isTracked(host) {
 			t.Fatalf("restored: %+v", x)
 		}
@@ -837,7 +845,9 @@ func TestFormAbuse_LoadOrdersAndCapsDays(t *testing.T) {
 		// learned by an older build: a plugin's script is dropped, a form kept
 		`{"host":"shop.example.gr","key":"/wp-content/plugins/litespeed-cache/guest.vary.php","kind":"learned","learned":true,"day":20796,"last_seen":1796778000},` +
 		`{"host":"shop.example.gr","key":"/v2/api?x=1","kind":"learned","learned":true,"day":20796,"last_seen":1796778000},` +
-		`{"host":"shop.example.gr","key":"/send-form","kind":"learned","learned":true,"day":20796,"last_seen":1796778000}]}`
+		`{"host":"shop.example.gr","key":"/send-form","kind":"learned","learned":true,"browser":true,"day":20796,"last_seen":1796778000},` +
+		// learned by an older build from a client that is not a browser: dropped
+		`{"host":"shop.example.gr","key":"/licensing/v1/check","kind":"learned","learned":true,"day":20796,"last_seen":1796778000}]}`
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
