@@ -185,7 +185,7 @@ func TestFormAbuse_KindsAndOutcomes(t *testing.T) {
 }
 
 func TestFormAbuse_LearnedCapsAndNeverArms(t *testing.T) {
-	l, _, lines := formTestLedger(t)
+	l, rows, lines := formTestLedger(t)
 	host := "site.example.gr"
 	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 	// one /24 may create formMaxLearnedPerNet learned endpoints
@@ -237,17 +237,34 @@ func TestFormAbuse_LearnedCapsAndNeverArms(t *testing.T) {
 		formPost(l, fmt.Sprintf("185.1.1.%d", 10+i%10), host, "/form-0", "", "", 200, t0.Add(time.Duration(5+i)*time.Minute))
 	}
 	l.tick(t0.Add(30 * time.Minute))
-	found := false
+	// it writes no line; its readings stay in the vhost profile
 	for _, ln := range *lines {
-		if strings.Contains(ln, "path=/form-0 ") {
+		if strings.Contains(ln, "kind=learned") {
+			t.Errorf("a learned endpoint wrote a line: %s", ln)
+		}
+	}
+	found := false
+	for _, r := range l.readings(host, t0.Add(30*time.Minute)) {
+		if r.Path == "/form-0" {
 			found = true
-			if !strings.Contains(ln, "would_arm=0") || !strings.Contains(ln, "!learned") || !strings.Contains(ln, "kind=learned") {
-				t.Errorf("learned: %s", ln)
+			if r.WouldArm || r.Kind != "learned" || r.Posts24h < 20 || !strings.Contains(r.Why, "!learned") {
+				t.Errorf("learned: %+v", r)
 			}
 		}
 	}
 	if !found {
-		t.Fatalf("no line for the learned endpoint: %v", *lines)
+		t.Fatal("no reading for the learned endpoint")
+	}
+	// its daily row is kept (the fleet's way to find a form the table lacks)
+	l.tick(time.Date(2026, 12, 10, 0, 5, 0, 0, time.UTC))
+	found = false
+	for _, ev := range *rows {
+		if ev.Reason == "learned" && ev.Payload["path"] == "/form-0" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no daily row for the learned endpoint: %+v", *rows)
 	}
 }
 

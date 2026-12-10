@@ -1540,6 +1540,12 @@ func (l *formLedger) tick(now time.Time) {
 			ep.day, ep.armToday, ep.armRule, ep.armWhy = day, false, "", ""
 			ep.prune(unix)
 		}
+		// a learned endpoint writes no line (2026-12-10: a quarter to half
+		// of the log was apps' and panels' own POSTs); it never arms, its
+		// readings stay in the vhost profile and its daily row is kept
+		if ep.learned {
+			continue
+		}
 		hour := unix / 3600
 		if ep.hr.at < hour-24 || unix-ep.lastLine < int64(formLineEvery/time.Second) {
 			continue

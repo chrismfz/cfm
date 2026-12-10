@@ -178,7 +178,9 @@ The doctrine is challenge-arming.md §5.1. For forms it means:
   - Learned paths are chosen by whoever posts, so they are capped per
     vhost and per /24, like the auth corpus.
   - Learned endpoints are readings, never arms, until a read shows what
-    they are.
+    they are. Since 2026-12-10 they write no line (they were a quarter to
+    half of the log: an ERP, Livewire, socket.io, admin panels, carts);
+    their readings stay in the vhost profile and their daily row is kept.
   - Not learned (since the first fleet read, 2026-12-10, where they
     filled the slots): anything under `/wp-content/` or `/wp-includes/`
     (LiteSpeed Cache's `guest.vary.php`, which every visitor posts;
@@ -301,14 +303,18 @@ These are a starting point for the F0 read, not decided.
 `cfm.abuse_shadow.log`:
 
 ```
-[abuse-shadow] signal=form_abuse host=<h> path=<endpoint key> kind=register|reset|contact|newsletter|learned posts10m= posts24h= ok24h= base=<per day> clients= nets= asns= fast_p50=<ms> fast_site_p50=<ms> seq=<pct> ajax=<pct> st=<200:n,302:n,4xx:n> lift_net=<cidr>:<x>:<pct> lift_asn=<asn>:<x>:<pct> would_arm=0|1 rule=relative|absolute why=<terms>
+[abuse-shadow] signal=form_abuse host=<h> path=<endpoint key> kind=register|reset|contact|newsletter posts10m= posts24h= ok24h= base=<per day> clients= nets= asns= fast_p50=<ms> fast_site_p50=<ms> seq=<pct> ajax=<pct> st=<200:n,302:n,4xx:n> lift_net=<cidr>:<x>:<pct> lift_asn=<asn>:<x>:<pct> would_arm=0|1 rule=relative|absolute why=<terms>
 ```
 
 - **When it is written:** only above a floor (`posts24h ≥ 10`), so quiet
   endpoints do not flood the log, and at most once per (host, endpoint)
   per 10 minutes.
+- **Known endpoints only:** a learned endpoint writes no line (a line
+  from an older build reads `kind=learned`).
 - **The history row:** a `detection_history` row `form_abuse` per (host,
-  endpoint) per day, so the fleet read and cfm-web see it.
+  endpoint) per day, so the fleet read and cfm-web see it. A learned
+  endpoint keeps its row (`reason=learned`): it is how the fleet finds a
+  form the known table lacks.
 - **The readings** are also served by the admin-only
   `/api/v1/webdet/vhost-profile` handler. The `vhost_profile` log line
   covers only vhosts with ≥ 50 IPs and the top 30, and the abused shops
