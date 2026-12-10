@@ -260,6 +260,9 @@ func TestFormAbuse_LearnedCapsAndNeverArms(t *testing.T) {
 		if ev.Reason == "learned" && ev.Payload["path"] == "/form-0" {
 			found = true
 		}
+		if ev.Type == "form_abuse_client" {
+			t.Errorf("a learned endpoint wrote a client row: %+v", ev)
+		}
 	}
 	if !found {
 		t.Fatalf("no daily row for the learned endpoint: %+v", *rows)
@@ -916,5 +919,110 @@ func TestFormAbuse_LateRecordsBeforeTheClose(t *testing.T) {
 	slot, found, _ := l.docs.get("62.5.0.1", "62.5.0.0/24", at.UnixMilli())
 	if !found || slot.at != at.UnixMilli() || slot.path != l.hash("/new") {
 		t.Fatalf("slot moved back: %+v %v", slot, found)
+	}
+}
+
+// formRegRefused is a registration the site refused (no account logged in).
+const formRegRefused = "b=1;ac=0;aj=0;j=0;f=email,register,woocommerce-register-nonce"
+
+func TestFormAbuse_ClientRows(t *testing.T) {
+	l, rows, _ := formTestLedger(t)
+	host := "shop.example.gr"
+	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	ref := "https://shop.example.gr/my-account/"
+	formPost(l, "62.0.0.10", host, "/my-account/", ref, formRegOK, 302, t0)
+	formSeedReaders(l, host, t0.Add(time.Minute))
+	// a drip from one /24 no reader came from: two each
+	for i := 0; i < 20; i++ {
+		formPost(l, fmt.Sprintf("185.77.77.%d", 10+i%10), host, "/my-account/", ref, formRegOK, 302, t0.Add(time.Duration(20+i)*time.Minute))
+	}
+	// a reader's network posting six times, every one refused: a row,
+	// whatever the site answered
+	for i := 0; i < 6; i++ {
+		formPost(l, "62.5.5.50", host, "/my-account/", ref, formRegRefused, 200, t0.Add(time.Duration(50+i)*time.Minute))
+	}
+	// an IPv6 client: its row names the address, not the /64
+	for i := 0; i < 5; i++ {
+		formPost(l, "2a02:587:1:2::10", host, "/my-account/", ref, formRegRefused, 200, t0.Add(time.Duration(60+i)*time.Minute))
+	}
+	// one POST from a fresh network: no row
+	formPost(l, "91.9.9.9", host, "/my-account/", ref, formRegOK, 302, t0.Add(70*time.Minute))
+	l.tick(t0.Add(75 * time.Minute))
+	*rows = nil
+	l.tick(time.Date(2026, 12, 10, 0, 5, 0, 0, time.UTC))
+	got := map[string]HistoryEvent{}
+	endpointRows := 0
+	for _, ev := range *rows {
+		switch ev.Type {
+		case "form_abuse_client":
+			got[ev.IP] = ev
+		case "form_abuse":
+			endpointRows++
+		}
+	}
+	if endpointRows != 1 {
+		t.Fatalf("endpoint rows = %d: %+v", endpointRows, *rows)
+	}
+	if len(got) != 12 {
+		t.Fatalf("client rows = %d: %+v", len(got), got)
+	}
+	for i := 10; i < 20; i++ {
+		ev, ok := got[fmt.Sprintf("185.77.77.%d", i)]
+		if !ok {
+			t.Fatalf("no row for 185.77.77.%d", i)
+		}
+		p := ev.Payload
+		if ev.Host != host || ev.Mode != "shadow" || ev.Reason != "register" || p["path"] != "/my-account" ||
+			p["posts"] != 2 || p["ok"] != 2 || p["day"] != "2026-12-09" || p["asn"] != "AS1077" ||
+			!strings.Contains(p["why"].(string), "lift_net") || !strings.Contains(p["why"].(string), "mark") ||
+			!strings.HasPrefix(p["lift_net"].(string), "185.77.77.0/24:") {
+			t.Errorf("drip row: %+v", ev)
+		}
+	}
+	if ev := got["62.5.5.50"]; ev.Payload["why"] != "posts" || ev.Payload["posts"] != 6 || ev.Payload["ok"] != 0 {
+		t.Errorf("refused client row: %+v", ev)
+	}
+	if ev, ok := got["2a02:587:1:2::10"]; !ok || ev.Payload["posts"] != 5 {
+		t.Errorf("IPv6 client row: %+v", got)
+	}
+	for _, ip := range []string{"62.0.0.10", "91.9.9.9"} {
+		if _, ok := got[ip]; ok {
+			t.Errorf("row for %s: %+v", ip, got[ip])
+		}
+	}
+}
+
+// One POST from a network no reader came from reads lifted on a quiet
+// endpoint (1 of 12 POSTs against half a read of 120), but one POST is not
+// a pattern: no row (a phone that read the page over another carrier
+// address).
+func TestFormAbuse_ClientRowsOnePostIsNoPattern(t *testing.T) {
+	l, rows, _ := formTestLedger(t)
+	host := "shop.example.gr"
+	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	ref := "https://shop.example.gr/my-account/"
+	formPost(l, "62.0.0.10", host, "/my-account/", ref, formRegOK, 302, t0)
+	formSeedReaders(l, host, t0.Add(time.Minute))
+	for i := 1; i <= 10; i++ {
+		formPost(l, fmt.Sprintf("62.%d.%d.10", i, i), host, "/my-account/", ref, formRegOK, 302, t0.Add(time.Duration(20+i)*time.Minute))
+	}
+	formPost(l, "91.9.9.9", host, "/my-account/", ref, formRegOK, 302, t0.Add(40*time.Minute))
+	l.tick(t0.Add(45 * time.Minute))
+	*rows = nil
+	l.tick(time.Date(2026, 12, 10, 0, 5, 0, 0, time.UTC))
+	n := 0
+	for _, ev := range *rows {
+		switch ev.Type {
+		case "form_abuse":
+			n++
+			if ev.Payload["posts"] != 12 {
+				t.Fatalf("endpoint row: %+v", ev)
+			}
+		case "form_abuse_client":
+			t.Errorf("client row: %+v", ev)
+		}
+	}
+	if n != 1 {
+		t.Fatalf("endpoint rows = %d", n)
 	}
 }

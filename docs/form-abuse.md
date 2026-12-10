@@ -315,6 +315,28 @@ These are a starting point for the F0 read, not decided.
   endpoint) per day, so the fleet read and cfm-web see it. A learned
   endpoint keeps its row (`reason=learned`): it is how the fleet finds a
   form the known table lacks.
+- **The client row** (since 2026-12-10): `form_abuse_client`, one per
+  client of a known endpoint per closed day, written with that endpoint's
+  row, so the fleet's per-IP reputation (cfm-web `ip_reputation`) can
+  collect form abuse. Evidence, never a verdict: the site's answer is a
+  field (`ok`), not a filter (a run of refused registrations is as much
+  material as accepted ones), and nothing acts on it. A client gets one
+  when any of these holds that day (`why=`):
+  - `lift_net` / `lift_asn`: its /24 (IPv6 /48) or its ASN posted 2+
+    times and read lifted (≥ 10) against the vhost's readers, the test
+    the day's clean count uses. One POST from a fresh network is no
+    pattern (a phone that read the page over another carrier address);
+  - `posts`: 5+ POSTs to that endpoint (a person sends a form once or
+    twice, a few more past a validation error);
+  - `mark`: 2+ successful registrations (the would_mark reading).
+
+  Fields: `ip` (the client's last address; a client is an IPv6 /64),
+  `path`, `kind`, `day`, `posts`, `ok`, `endpoint_posts`, `asn`,
+  `lift_net`, `lift_asn`, `why`, `partial` (the daemon did not see the
+  whole day). At most 64 a day per endpoint (the client set's cap: past
+  it, the fewest-posting clients were evicted). Learned endpoints write
+  none. cfm-web should take the type at weight 0 until a fleet read of
+  the rows shows what they hold (separate repository).
 - **The readings** are also served by the admin-only
   `/api/v1/webdet/vhost-profile` handler. The `vhost_profile` log line
   covers only vhosts with ≥ 50 IPs and the top 30, and the abused shops
@@ -442,6 +464,9 @@ callers read. From F0:
 - `top_net`, `top_asn`, `lift_*`, `why`, the thresholds and any cross-vhost
   field go into `scopedRedactedPayloadKeys`, following the arm ledger.
 - The host, endpoint, counts and armed / since stay visible.
+- The `form_abuse_client` row withholds `lift_net`, `lift_asn` and `why`
+  the same way; the address, the endpoint and its counts stay visible (the
+  tenant's own visitor).
 - `docs/endpoint_scope_inventory.md` is updated in the same change.
 
 ### Joined with the mail side

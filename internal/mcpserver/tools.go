@@ -971,7 +971,7 @@ func registerIPDrilldown(srv *mcp.Server, d Deps) {
 
 type detectionHistoryInput struct {
 	Limit int    `json:"limit,omitempty" jsonschema:"max event rows to return; default server-side"`
-	Type  string `json:"type,omitempty" jsonschema:"filter by event type, e.g. waf_trigger, challenge_issued, challenge_solved, challenge_v2_reject, challenge_ask_missed (a would_ask click prompt left unclicked), clam_infected, hardware_ecc, login_spray, login_spray_net, login_dirty_success (shadow login brute-force signals), form_abuse (one row a day per form endpoint: shadow, would_arm); omit for all"`
+	Type  string `json:"type,omitempty" jsonschema:"filter by event type, e.g. waf_trigger, challenge_issued, challenge_solved, challenge_v2_reject, challenge_ask_missed (a would_ask click prompt left unclicked), clam_infected, hardware_ecc, login_spray, login_spray_net, login_dirty_success (shadow login brute-force signals), form_abuse (one row a day per form endpoint: shadow, would_arm), form_abuse_client (since 2026-12-10, one row a day per client of a known form endpoint whose network or ASN read lifted, or with 5+ POSTs, or 2+ registrations: per-IP evidence, shadow); omit for all"`
 	Host  string `json:"host,omitempty" jsonschema:"restrict to one vhost; omit for all"`
 	IP    string `json:"ip,omitempty" jsonschema:"restrict to ONE source IP — the events CFM recorded for it (WAF hits, challenge, autoblock), i.e. WHO/WHY this IP was acted on; omit for all. Detector/WAF/challenge bans appear here; manual/blocklist bans do not."`
 }
