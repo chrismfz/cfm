@@ -1027,60 +1027,52 @@ func TestFormAbuse_ClientRowsOnePostIsNoPattern(t *testing.T) {
 	}
 }
 
-// A drip spread over more networks than the 16-member network set holds
-// still reads lifted per network (the sums come from the client set), and
-// one ASN across separate /24s reads lifted per ASN.
+// A drip spread over many networks, two clients each, and one ASN across
+// separate /24s under half of the POSTs: no network or ASN dominated the
+// endpoint, so no client is named for its network (a known limit: only the
+// 5+ POSTs and 2+ registrations rules see a spread drip). Three unrelated
+// visitors of one office /24, and an ordinary visitor posting twice, never
+// get a row either.
 func TestFormAbuse_ClientRowsSpreadDrip(t *testing.T) {
 	l, rows, _ := formTestLedger(t)
 	host := "shop.example.gr"
 	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 	ref := "https://shop.example.gr/my-account/"
 	formPost(l, "62.0.0.10", host, "/my-account/", ref, formRegOK, 302, t0)
-	// twice the readers (240 reads), so one /24's 2 POSTs of 51 still lift
 	formSeedReaders(l, host, t0.Add(time.Minute))
 	formSeedReaders(l, host, t0.Add(16*time.Minute))
 	at := t0.Add(35 * time.Minute)
-	// 20 /24s (each its own ASN), two clients each, round-robin
 	for i := 0; i < 2; i++ {
 		for n := 0; n < 20; n++ {
 			formPost(l, fmt.Sprintf("185.%d.%d.%d", 100+n, 100+n, 10+i), host, "/my-account/", ref, formRegRefused, 200, at)
 			at = at.Add(10 * time.Second)
 		}
 	}
-	// one ASN (AS1077) across 8 separate /24s, one client each
 	for n := 0; n < 8; n++ {
 		formPost(l, fmt.Sprintf("193.%d.77.10", n), host, "/my-account/", ref, formRegRefused, 200, at)
 		at = at.Add(10 * time.Second)
 	}
-	// an ordinary visitor of a reader network posting twice: no row
+	// an office /24 no other reader comes from: three people, one each
+	for i := 0; i < 3; i++ {
+		formPost(l, fmt.Sprintf("94.66.201.%d", 10+i), host, "/my-account/", ref, formRegOK, 302, at)
+		at = at.Add(time.Minute)
+	}
 	formPost(l, "62.7.7.50", host, "/my-account/", ref, formRegRefused, 200, at)
 	formPost(l, "62.7.7.50", host, "/my-account/", ref, formRegOK, 302, at.Add(time.Minute))
 	l.tick(at.Add(5 * time.Minute))
 	*rows = nil
 	l.tick(time.Date(2026, 12, 10, 0, 5, 0, 0, time.UTC))
-	got := map[string]HistoryEvent{}
+	n := 0
 	for _, ev := range *rows {
-		if ev.Type == "form_abuse_client" {
-			got[ev.IP] = ev
+		switch ev.Type {
+		case "form_abuse":
+			n++
+		case "form_abuse_client":
+			t.Errorf("client row: %+v", ev)
 		}
 	}
-	if len(got) != 48 {
-		t.Fatalf("client rows = %d", len(got))
-	}
-	for n := 0; n < 20; n++ {
-		ev := got[fmt.Sprintf("185.%d.%d.10", 100+n, 100+n)]
-		if !strings.Contains(fmt.Sprint(ev.Payload["why"]), "lift_net") {
-			t.Errorf("spread drip row: %+v", ev)
-		}
-	}
-	for n := 0; n < 8; n++ {
-		ev := got[fmt.Sprintf("193.%d.77.10", n)]
-		if ev.Payload["why"] != "lift_asn" || ev.Payload["lift_net"] != "-" {
-			t.Errorf("one-ASN row: %+v", ev)
-		}
-	}
-	if _, ok := got["62.7.7.50"]; ok {
-		t.Errorf("ordinary visitor posting twice: %+v", got["62.7.7.50"])
+	if n != 1 {
+		t.Fatalf("endpoint rows = %d", n)
 	}
 }
 
@@ -1097,8 +1089,8 @@ func TestFormAbuse_ClientRowsTwoAddressesOneNet(t *testing.T) {
 	for i := 1; i <= 10; i++ {
 		formPost(l, fmt.Sprintf("62.%d.%d.10", i, i), host, "/my-account/", ref, formRegOK, 302, t0.Add(time.Duration(20+i)*time.Minute))
 	}
-	formPost(l, "46.103.5.10", host, "/my-account/", ref, formRegRefused, 200, t0.Add(40*time.Minute))
-	formPost(l, "46.103.5.77", host, "/my-account/", ref, formRegOK, 302, t0.Add(45*time.Minute))
+	formPost(l, "46.103.201.10", host, "/my-account/", ref, formRegRefused, 200, t0.Add(40*time.Minute))
+	formPost(l, "46.103.201.77", host, "/my-account/", ref, formRegOK, 302, t0.Add(45*time.Minute))
 	l.tick(t0.Add(50 * time.Minute))
 	*rows = nil
 	l.tick(time.Date(2026, 12, 10, 0, 5, 0, 0, time.UTC))
