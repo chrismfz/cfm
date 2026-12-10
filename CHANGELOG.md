@@ -22,6 +22,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Changed
 - **Shadow signal `form_abuse`: the learned endpoints an older build saved are dropped once on restart** (`docs/form-abuse.md` §3). The saved state now marks every learned endpoint a browser created, and one without the mark is not restored. The old file did not record who created an endpoint, so every learned endpoint it holds goes, and a real form is learned again at its next browser POST. Before, a learned endpoint that an app, a licence check or a crawler created stayed for good, because it was still being posted to and never went idle. Known endpoints and every decision are unchanged (learned endpoints never arm).
+- **Shadow signal `form_abuse`: an endpoint learned from a vhost's own POSTs
+  no longer writes a line to `cfm.abuse_shadow.log`.** A quarter to half of
+  the signal's lines were apps' and panels' own POSTs (an ERP, Livewire,
+  socket.io, admin panels, carts), which crowded the known forms out of the
+  log. A learned endpoint never arms; its readings stay in the vhost profile
+  and its daily `detection_history` row (`reason=learned`) is kept.
 
 ### Fixed
 - **Challenge loop on sites with a cookie-consent plugin.** A plugin that
