@@ -97,9 +97,16 @@ for _, up in ipairs({ "cfm_apache", "cfm_apache_static", "cfm_apache_micro" }) d
   check(N.header["Set-Cookie"] == SESS, up .. ": one line left is a plain string")
 end
 
--- not challenge-owned: a site cookie that starts with cfm_, other cases,
--- a name only containing the word
-for _, line in ipairs({ "cfm_mine=1", "CFM_CLEARANCE=1", "Cfm_ok=1", "cfm_clearance_px=1",
+-- any letter case: nginx's $cookie_cfm_clearance ignores case, so a
+-- differently cased copy could shadow the real one
+for _, line in ipairs({ "CFM_CLEARANCE=1; Domain=.x.gr", "Cfm_ok=1", "cfm_CHAL=1", "CFM_clearance_P2083=1" }) do
+  local N = mock({ cfm_upstream = "cfm_apache", host = "h" }, line)
+  check(clr.origin_setcookie_filter() == 1 and N.header["Set-Cookie"] == nil, "removed in any case: '" .. line .. "'")
+end
+
+-- not challenge-owned: a site cookie that starts with cfm_, a name only
+-- containing the word
+for _, line in ipairs({ "cfm_mine=1", "CFM_MINE=1", "cfm_clearance_px=1",
                         "cfm_clearance_p=1", "xcfm_clearance=1", "a=cfm_clearance=1", "nopair" }) do
   local N = mock({ cfm_upstream = "cfm_apache", host = "h" }, line)
   local n = clr.origin_setcookie_filter()
@@ -123,6 +130,35 @@ do
   local h = N.header["Set-Cookie"]
   check(n == 1 and type(h) == "table" and #h == 2 and h[1] == SESS and h[2] == EDGE,
     "edge line kept, origin deletion removed")
+end
+
+-- a cleared visitor's response: the only cfm_ line is the edge's own, so the
+-- cheap read decides and the full read never runs
+do
+  local EDGE = "cfm_clearance=minted; Path=/; HttpOnly"
+  local full = 0
+  for _, sc in ipairs({ EDGE, { SESS, EDGE } }) do
+    local N = mock({ cfm_upstream = "cfm_apache", host = "h", cfm_edge_sc = EDGE }, sc)
+    local real = N.resp.get_headers
+    N.resp.get_headers = function(n) full = full + 1; return real(n) end
+    check(clr.origin_setcookie_filter() == 0, "edge-only cfm_ line: nothing removed")
+  end
+  check(full == 0, "edge-only cfm_ line: no full header read (" .. full .. ")")
+end
+
+-- an ngx.header read stops at 100 values: a deletion at position 101 must
+-- still be found by the full read
+do
+  local all = {}
+  for i = 1, 120 do all[i] = "c" .. i .. "=1" end
+  all[110] = DEL
+  local first100 = {}
+  for i = 1, 100 do first100[i] = all[i] end
+  local N = mock({ cfm_upstream = "cfm_apache", host = "h" }, first100)
+  N.resp.get_headers = function() return { ["set-cookie"] = all } end
+  local n = clr.origin_setcookie_filter()
+  local h = N.header["Set-Cookie"]
+  check(n == 1 and type(h) == "table" and #h == 119, "a deletion past the 100th value is removed: " .. tostring(n))
 end
 
 -- nothing to do

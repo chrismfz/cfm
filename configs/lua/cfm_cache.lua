@@ -801,7 +801,7 @@ end
 -- Google's _ga/_ga_<ID>/_gid/_gat/_gcl_{au,aw,dc,gb,gf,ha,gs}. It is NOT the request
 -- ignore-list above (cfm_* and consent cookies are not here: an origin that
 -- sets one of those is telling the visitor something per visitor). The
--- challenge's own cookies (cfm_clearance, cfm_ok, cfm_chal) never get this far
+-- challenge's own cookies (cfm_clearance[_p<port>], cfm_ok, cfm_chal) never get this far
 -- from an origin: cfm_clearance.origin_setcookie_filter removes those lines
 -- first, in the same header filter, on every response, HIT included.
 -- Matched on the name AS THE BROWSER STORES IT: case-sensitive (a cookie

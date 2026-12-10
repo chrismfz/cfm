@@ -460,7 +460,7 @@ function _M._revoke_reset() rv_next = 0 end
 --
 -- The names are exactly the ones the challenge sets (challenge_server.go:
 -- clearanceCookieName, cfm_ok, cfm_chal; cfm_panel.lua
--- scoped_clearance_cookie_name), case-sensitive like the browser's cookie jar,
+-- scoped_clearance_cookie_name), in any letter case (see is_challenge_cookie),
 -- never a "cfm_" prefix: a site's own cookie that happens to start with cfm_
 -- is the site's business.
 --
@@ -484,7 +484,12 @@ local ORIGIN_UPSTREAMS = {
   cfm_apache = true, cfm_apache_static = true, cfm_apache_micro = true,
 }
 
+-- Matched case-INSENSITIVELY, like the edge reads the cookie: nginx's
+-- $cookie_<name> (cfm.lua Step 1) compares names ignoring case and takes the
+-- first match, so an origin's CFM_CLEARANCE=x stored next to the real one
+-- could shadow it and loop the visitor all the same.
 local function is_challenge_cookie(name)
+  name = string.lower(name)
   return name == "cfm_clearance" or name == "cfm_ok" or name == "cfm_chal"
       or name:match("^cfm_clearance_p%d+$") ~= nil
 end
@@ -531,6 +536,18 @@ local function warn_once(N, host, name)
   end
 end
 
+-- suspect: a Set-Cookie value that may name a challenge cookie and is not a
+-- line the edge added itself (e = $cfm_edge_sc, "\n"-joined exact lines).
+local function suspect(l, e)
+  if type(l) ~= "string" or not l:lower():find("cfm_", 1, true) then return false end
+  if type(e) == "string" and e ~= "" then
+    for el in e:gmatch("[^\n]+") do
+      if el == l then return false end
+    end
+  end
+  return true
+end
+
 function _M.origin_setcookie_filter()
   local N = _G.ngx
   if not N then return 0 end
@@ -539,14 +556,17 @@ function _M.origin_setcookie_filter()
   -- Most responses carry no Set-Cookie, or none naming cfm_: a cheap read
   -- first, the full one only when a line may match. (A list of 100+ values
   -- from this read may be truncated: then the full read decides.)
+  -- A line the edge added itself (the cleared visitor's refreshed clearance,
+  -- on nearly every response to one) does not count either.
   local pre = N.header["Set-Cookie"]
   if pre == nil then return 0 end
+  local e = v.cfm_edge_sc
   if type(pre) == "string" then
-    if not pre:find("cfm_", 1, true) then return 0 end
+    if not suspect(pre, e) then return 0 end
   elseif type(pre) == "table" and #pre < 100 then
     local any = false
     for _, l in ipairs(pre) do
-      if type(l) == "string" and l:find("cfm_", 1, true) then any = true; break end
+      if suspect(l, e) then any = true; break end
     end
     if not any then return 0 end
   end
@@ -565,7 +585,6 @@ function _M.origin_setcookie_filter()
   if sc == nil then return 0 end
   local lines = type(sc) == "table" and sc or { sc }
   local edge
-  local e = v.cfm_edge_sc
   if type(e) == "string" and e ~= "" then
     edge = {}
     for l in e:gmatch("[^\n]+") do edge[l] = true end
