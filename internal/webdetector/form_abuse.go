@@ -547,10 +547,10 @@ func (m *formDocMem) note(client, net string, host, path uint64, atMs int64) {
 		m.rotateLocked(atMs)
 	}
 	if s, ok := m.cur[client]; ok {
-		if atMs < s.at && s.at-atMs <= formDocMaxAge.Milliseconds() {
+		if atMs < s.at && s.at-atMs <= time.Hour.Milliseconds() {
 			return // a late GET: the slot keeps the newer read
 		}
-		// (much older: the clock stepped back; the new read wins)
+		// (over an hour older: the clock stepped back; the new read wins)
 		if s.host == host {
 			if s.docs < formDocMaxPrevSeen {
 				s.docs++
@@ -1458,12 +1458,18 @@ func (l *formLedger) tick(now time.Time) {
 		l.lastAt.Store(0)
 		l.clock.Store(unix)
 	}
+	// the clock stepped back after running ahead: the windows written in
+	// that future start anew, and the day is partial for every endpoint
+	// (decided before the loop, whatever order the map gives)
+	for _, ep := range l.eps {
+		if ep.lastSeen > unix+3600 {
+			l.started.Store(unix)
+			break
+		}
+	}
 	for ek, ep := range l.eps {
 		if ep.lastSeen > unix+3600 {
-			// the clock stepped back after running ahead: the windows
-			// hold a future no record will reach; start them anew
 			ep.resetAheadLocked(unix)
-			l.started.Store(unix) // today was not wholly counted: partial
 		}
 		idle := formKnownIdle
 		if ep.learned {
