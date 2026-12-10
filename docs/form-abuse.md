@@ -374,7 +374,8 @@ Where it differs from the plan above, or fills it in:
   clients and ≥ 3 known POSTs): a bot that never fetched the page has no
   delay to measure. The lift leg needs a network or an ASN with a known
   lift ≥ 10 holding ≥ 50 % of the POSTs. The absolute rule: ≥ 5 successes
-  in the last 24 h and ≥ 5 yesterday, if yesterday was wholly counted, a lifted
+  in the last 24 h and ≥ 5 yesterday (wholly counted: a missing or
+  partial yesterday never meets it), a lifted
   network, and
   known readers under 500 document GETs a day. Guards: a learned
   endpoint, or ≥ 10 % JSON or non-browser POSTs in 24 h.
@@ -402,11 +403,12 @@ Where it differs from the plan above, or fills it in:
 - **Time:** a record is counted at its own log time; a line with no time
   is counted at the time it is read. One more than an hour ahead of the
   clock, or one more than two days older than the newest seen, is dropped
-  (unless the clock stepped back after running ahead: then the ledger
+  (unless the clock stepped back after running ahead: then, at the next
+  tick, the ledger
   trusts the clock again and starts the windows of the endpoints written
-  in that future anew, and the day is `partial`). A late one (read after midnight's tick) counts
-  into yesterday's readers (and day counts, which the row has already
-  read), and never moves an endpoint's
+  in that future anew, and the day is `partial`). A late one counts into yesterday's readers, and into
+  yesterday's day counts while the day is not closed yet (after
+  midnight's tick the row has read them), and never moves an endpoint's
   last-seen or a client's last document GET back. Coverage (`started`) restarts after an hour with no request on the
   whole node, so a quiet hour on a quiet node makes that day `partial`
   too, not only a daemon stop. The day counts, the day's armed rule and

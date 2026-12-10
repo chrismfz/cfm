@@ -377,10 +377,11 @@ func TestFormAbuse_DocMemoryCaps(t *testing.T) {
 
 func TestFormAbuse_OffAndUntracked(t *testing.T) {
 	l, _, _ := formTestLedger(t)
+	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 	ConfigureFormAbuseShadow(false)
 	t.Cleanup(func() { ConfigureFormAbuseShadow(true) })
-	formPost(l, "62.0.0.10", "a.example", "/register", "", formRegOK, 302, time.Now())
-	if len(l.readings("a.example", time.Now())) != 0 {
+	formPost(l, "62.0.0.10", "a.example", "/register", "", formRegOK, 302, t0)
+	if len(l.readings("a.example", t0)) != 0 {
 		t.Fatal("readings with the switch off")
 	}
 	ConfigureFormAbuseShadow(true)
@@ -388,13 +389,13 @@ func TestFormAbuse_OffAndUntracked(t *testing.T) {
 		t.Fatal("counted with the switch off")
 	}
 	// a GET on an untracked host costs no reader entry
-	formGet(l, "62.0.0.10", "b.example", "/", time.Now())
+	formGet(l, "62.0.0.10", "b.example", "/", t0)
 	if len(l.readers) != 0 {
 		t.Fatal("an untracked host's GET was counted")
 	}
 	// a bypass client is not counted
 	l.observe(LogRec{IP: "62.0.0.10", Host: "a.example", Method: "post", URI: "/register", Status: 302, UA: formUA,
-		UpstreamName: "cfm_apache", Upstream: true, Bypass: true}, "a.example", time.Now(), nil)
+		UpstreamName: "cfm_apache", Upstream: true, Bypass: true}, "a.example", t0, nil)
 	if len(l.eps) != 0 {
 		t.Fatal("a bypass client was counted")
 	}
@@ -822,5 +823,41 @@ func TestFormAbuse_LoadOrdersAndCapsDays(t *testing.T) {
 		if len(ep.days) != 2 || ep.days[0].Day != 20793 || ep.days[1].Day != 20795 || ep.days[1].Posts != 7 {
 			t.Fatalf("days: %+v", ep.days)
 		}
+	}
+}
+
+// A late POST from yesterday, read after today's first one but before the
+// midnight tick, still counts in yesterday's closed day; a late document
+// GET never moves a client's slot back.
+func TestFormAbuse_LateRecordsBeforeTheClose(t *testing.T) {
+	l, rows, _ := formTestLedger(t)
+	host := "shop.example.gr"
+	mid := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	for i := 0; i < formFloor24h; i++ {
+		formPost(l, fmt.Sprintf("62.0.0.%d", 10+i), host, "/register", "", formRegOK, 302, mid.Add(-time.Hour))
+	}
+	formPost(l, "62.0.1.1", host, "/register", "", formRegOK, 302, mid.Add(5*time.Second))
+	formPost(l, "62.0.1.2", host, "/register", "", formRegOK, 302, mid.Add(-5*time.Second)) // late, same /24
+	l.tick(mid.Add(time.Minute))
+	var ep *formEP
+	for _, e := range l.eps {
+		ep = e
+	}
+	if len(ep.days) != 1 || ep.days[0].Posts != formFloor24h+1 || ep.days[0].OK != formFloor24h+1 {
+		t.Fatalf("closed day: %+v", ep.days)
+	}
+	if len(*rows) != 1 || (*rows)[0].Payload["posts"] != formFloor24h+1 {
+		t.Fatalf("row: %v", *rows)
+	}
+	if m := ep.nets["62.0.1.0/24"]; m == nil || m.d.cur[0] != 1 || m.d.prev[0] != 1 {
+		t.Fatalf("the late network's day count: %+v", m)
+	}
+	// the document memory: a newer read is kept against a late one
+	at := mid.Add(10 * time.Minute)
+	formGet(l, "62.5.0.1", host, "/new", at)
+	formGet(l, "62.5.0.1", host, "/old", at.Add(-30*time.Second))
+	slot, found, _ := l.docs.get("62.5.0.1", "62.5.0.0/24", at.UnixMilli())
+	if !found || slot.at != at.UnixMilli() || slot.path != l.hash("/new") {
+		t.Fatalf("slot moved back: %+v %v", slot, found)
 	}
 }

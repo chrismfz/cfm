@@ -1452,6 +1452,12 @@ func (l *formLedger) tick(now time.Time) {
 	day := unix / 86400
 	ra := l.readerASNFn()
 	removed := false
+	if l.lastAt.Load() > unix+3600 {
+		// the clock stepped back after running ahead (by any amount): the
+		// newest time and the cached clock are trusted no more
+		l.lastAt.Store(0)
+		l.clock.Store(unix)
+	}
 	for ek, ep := range l.eps {
 		if ep.lastSeen > unix+3600 {
 			// the clock stepped back after running ahead: the windows
@@ -1897,6 +1903,7 @@ func (l *formLedger) loadFrom(path string, now time.Time) (int, error) {
 		// the day counts only for the day being accumulated (or the one
 		// before it) and never past the day's own POSTs
 		if (s.DCDay == s.Day || s.DCDay == s.Day+1) && s.DCDay <= unix/86400 &&
+			s.DCCur[0] <= formSnapMaxCount && s.DCPrev[0] <= formSnapMaxCount &&
 			s.DCCur[1] <= s.DCCur[0] && s.DCCur[2] <= s.DCCur[0] && s.DCPrev[1] <= s.DCPrev[0] && s.DCPrev[2] <= s.DCPrev[0] {
 			ep.dc = formDayCounts{day: s.DCDay, cur: s.DCCur, prev: s.DCPrev}
 		}
