@@ -500,32 +500,33 @@ func TestSummarizeRetiredOrigin403(t *testing.T) {
 	}
 }
 
-// form_abuse lines: the shape of webdetector formLine (form_abuse.go).
+// form_abuse lines: verbatim from webdetector formLine (form_abuse.go, the
+// incident test's scenario); lineForm1 and lineForm4 change only values.
 const (
-	lineForm1 = `2026-12-09 12:00:00 [abuse-shadow] signal=form_abuse verdict=would_shadow host=shop.example.gr path=/my-account/ kind=register posts10m=4 posts24h=30 ok24h=3 base=2 base_days=3 clients=20 nets=12 asns=8 fast_p50=-1 fast_site_p50=-1 timed=0 seq=90 ajax=0 json=0 non_browser=0 st=1/2/0/0/0/0 readers=40 lift_net=203.0.113.0/24:?:60 lift_asn=64500:?:60 would_arm=0 would_mark=0 rule=- why=readers_unknown,seq,base_young`
-	lineForm2 = `2026-12-09 12:10:00 [abuse-shadow] signal=form_abuse verdict=would_arm host=shop.example.gr path=/my-account/ kind=register posts10m=40 posts24h=90 ok24h=50 base=2 base_days=3 clients=60 nets=12 asns=8 fast_p50=-1 fast_site_p50=-1 timed=0 seq=95 ajax=0 json=0 non_browser=0 st=1/2/0/0/0/0 readers=800 lift_net=203.0.113.0/24:40.0:70 lift_asn=64500:30.0:80 would_arm=1 would_mark=4 rule=relative why=lift_net,lift_asn,seq,base_young,x_base`
-	lineForm3 = `2026-12-09 12:20:00 [abuse-shadow] signal=form_abuse verdict=would_shadow host=shop.example.gr path=/my-account/ kind=register posts10m=1 posts24h=85 ok24h=48 base=2 base_days=3 clients=60 nets=12 asns=8 fast_p50=-1 fast_site_p50=-1 timed=0 seq=95 ajax=0 json=0 non_browser=0 st=1/2/0/0/0/0 readers=800 lift_net=203.0.113.0/24:40.0:70 lift_asn=64500:30.0:80 would_arm=0 would_mark=4 rule=- why=lift_net`
-	lineForm4 = `2026-12-09 12:20:00 [abuse-shadow] signal=form_abuse verdict=would_shadow host=blog.example.gr path=/contact/ kind=contact posts10m=1 posts24h=12 ok24h=12 base=10 base_days=14 clients=11 nets=10 asns=9 fast_p50=9000 fast_site_p50=8000 timed=12 seq=10 ajax=0 json=0 non_browser=0 st=12/0/0/0/0/0 readers=900 lift_net=-:0.0:0 lift_asn=-:0.0:0 would_arm=0 would_mark=0 rule=- why=-`
+	lineForm1 = `2026-12-09 10:20:00 [abuse-shadow] signal=form_abuse verdict=would_shadow host=shop.example.gr path=/my-account kind=register posts10m=4 posts24h=12 ok24h=3 base=1 base_days=0 clients=11 nets=2 asns=2 fast_p50=-1 fast_site_p50=-1 timed=0 seq=100 ajax=0 json=0 non_browser=0 st=2xx:0,3xx:12,4xx:0,5xx:0,chal:0,edge:0 readers=12 lift_net=185.77.77.0/24:?:95 lift_asn=AS1077:?:95 would_arm=0 would_mark=1 rule=- why=readers_unknown,seq,base_young`
+	lineForm2 = `2026-12-09 10:45:00 [abuse-shadow] signal=form_abuse verdict=would_arm host=shop.example.gr path=/my-account kind=register posts10m=4 posts24h=21 ok24h=21 base=1 base_days=0 clients=11 nets=2 asns=2 fast_p50=-1 fast_site_p50=-1 timed=0 seq=100 ajax=0 json=0 non_browser=0 st=2xx:0,3xx:21,4xx:0,5xx:0,chal:0,edge:0 readers=120 lift_net=185.77.77.0/24:228.6:95 lift_asn=AS1077:228.6:95 would_arm=1 would_mark=10 rule=relative why=lift_net,lift_asn,seq,base_young,x_base`
+	lineForm3 = `2026-12-09 11:00:00 [abuse-shadow] signal=form_abuse verdict=would_arm host=shop.example.gr path=/my-account kind=register posts10m=0 posts24h=20 ok24h=20 base=1 base_days=0 clients=11 nets=2 asns=2 fast_p50=-1 fast_site_p50=-1 timed=0 seq=100 ajax=0 json=0 non_browser=0 st=2xx:0,3xx:21,4xx:0,5xx:0,chal:0,edge:0 readers=130 lift_net=185.77.77.0/24:247.6:95 lift_asn=AS1077:247.6:95 would_arm=1 would_mark=10 rule=relative why=lift_net,lift_asn,seq,base_young,x_base`
+	lineForm4 = `2026-12-09 11:00:00 [abuse-shadow] signal=form_abuse verdict=would_shadow host=blog.example.gr path=/contact kind=contact posts10m=0 posts24h=10 ok24h=10 base=9 base_days=14 clients=10 nets=9 asns=8 fast_p50=10000 fast_site_p50=10000 timed=10 seq=10 ajax=0 json=0 non_browser=0 st=2xx:10,3xx:0,4xx:0,5xx:0,chal:0,edge:0 readers=900 lift_net=62.5.5.0/24:1.0:20 lift_asn=AS1005:1.0:20 would_arm=0 would_mark=0 rule=- why=-`
 )
 
 func TestSummarizeFormAbuse(t *testing.T) {
 	e, ok := Parse(lineForm2)
-	if !ok || e.Signal != "form_abuse" || e.Host != "shop.example.gr" || e.FormPath != "/my-account/" ||
-		e.FormKind != "register" || e.Posts24h != 90 || e.OK24h != 50 || !e.WouldArm || e.FormRule != "relative" {
+	if !ok || e.Signal != "form_abuse" || e.Host != "shop.example.gr" || e.FormPath != "/my-account" ||
+		e.FormKind != "register" || e.Posts24h != 21 || e.OK24h != 21 || !e.WouldArm || e.FormRule != "relative" {
 		t.Fatalf("parse: ok=%v %+v", ok, e)
 	}
 	s := Summarize([]string{lineForm1, lineForm2, lineForm3, lineForm4, lineNoise})
 	fa := s.FormAbuse
-	if fa == nil || fa.Lines != 4 || fa.WouldArm != 1 || len(fa.Endpoints) != 2 {
+	if fa == nil || fa.Lines != 4 || fa.WouldArm != 2 || len(fa.Endpoints) != 2 {
 		t.Fatalf("summary: %+v", fa)
 	}
 	top := fa.Endpoints[0]
-	// the peak line's own reading (90 POSTs, 50 ok, relative), never stitched
-	if top.Host != "shop.example.gr" || top.Path != "/my-account/" || top.Lines != 3 || top.WouldArm != 1 ||
-		top.Posts24h != 90 || top.OK24h != 50 || top.Rule != "relative" {
+	// the peak line's own reading (21 POSTs, 21 ok, relative), never stitched
+	if top.Host != "shop.example.gr" || top.Path != "/my-account" || top.Lines != 3 || top.WouldArm != 2 ||
+		top.Posts24h != 21 || top.OK24h != 21 || top.Rule != "relative" {
 		t.Fatalf("top: %+v", top)
 	}
-	if fa.Endpoints[1].Path != "/contact/" || fa.Endpoints[1].WouldArm != 0 {
+	if fa.Endpoints[1].Path != "/contact" || fa.Endpoints[1].WouldArm != 0 {
 		t.Fatalf("second: %+v", fa.Endpoints[1])
 	}
 	if len(s.BySignal) != 1 || s.BySignal[0].Key != "form_abuse" || s.BySignal[0].Count != 4 {

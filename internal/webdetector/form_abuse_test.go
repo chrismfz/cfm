@@ -153,7 +153,7 @@ func TestFormAbuse_KindsAndOutcomes(t *testing.T) {
 	}
 	// the lost-password form: reset
 	formPost(l, "62.0.0.10", host, "/my-account/lost-password/", "", "b=1;ac=0;aj=0;j=0;f=user_login,woocommerce-lost-password-nonce", 302, t0)
-	// facts unknown (b=0) on the account page: counted as the table names it
+	// facts unknown (b=0) on the account page: not counted (asserted below)
 	formPost(l, "62.0.0.11", host, "/en/my-account/", "", "b=0;ac=0;aj=0;j=0;f=", 200, t0)
 	// a comment and the checkout: excluded
 	formPost(l, "62.0.0.10", host, "/wp-comments-post.php", "", "", 302, t0)
@@ -378,7 +378,7 @@ func TestFormAbuse_OffAndUntracked(t *testing.T) {
 	ConfigureFormAbuseShadow(false)
 	t.Cleanup(func() { ConfigureFormAbuseShadow(true) })
 	formPost(l, "62.0.0.10", "a.example", "/register", "", formRegOK, 302, time.Now())
-	if len(formAbuse.readings("a.example", time.Now())) != 0 {
+	if len(l.readings("a.example", time.Now())) != 0 {
 		t.Fatal("readings with the switch off")
 	}
 	ConfigureFormAbuseShadow(true)
@@ -627,5 +627,135 @@ func TestFormAbuse_LineCannotAddFields(t *testing.T) {
 	}
 	if hosts != 1 {
 		t.Fatalf("host fields: %d in %s", hosts, ln)
+	}
+}
+
+// A late record (a log line read after the midnight tick rolled) counts
+// into yesterday, never wipes the readers.
+func TestFormAbuse_LateReadKeepsTheReaders(t *testing.T) {
+	l, _, _ := formTestLedger(t)
+	host := "shop.example.gr"
+	mid := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	formPost(l, "62.0.0.10", host, "/register", "", formRegOK, 302, mid.Add(-time.Hour))
+	formSeedReaders(l, host, mid.Add(-50*time.Minute))
+	before := l.readers[host].total()
+	l.tick(mid.Add(5 * time.Second))
+	formGet(l, "62.90.0.1", host, "/late", mid.Add(-10*time.Second))
+	formGet(l, "62.91.0.1", host, "/now", mid.Add(10*time.Second))
+	r := l.readers[host]
+	if r.total() != before+2 || r.of("62.90.0.0/24") != 1 || r.prevTot != uint32(before+1) {
+		t.Fatalf("readers after a late GET: total %d (was %d), prev %d", r.total(), before, r.prevTot)
+	}
+	// a record from days before is dropped, not counted into today
+	formGet(l, "62.92.0.1", host, "/old", mid.Add(-3*24*time.Hour))
+	if r.total() != before+2 {
+		t.Fatalf("an old GET was counted: %d", r.total())
+	}
+}
+
+// A record with no time (TS 0) or one ahead of the clock changes nothing;
+// a late one never moves an endpoint's last-seen back.
+func TestFormAbuse_BadTimesChangeNothing(t *testing.T) {
+	l, _, _ := formTestLedger(t)
+	host := "shop.example.gr"
+	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	formPost(l, "62.0.0.10", host, "/register", "", formRegOK, 302, t0)
+	started := l.started.Load()
+	formPost(l, "62.0.0.11", host, "/register", "", formRegOK, 302, time.Unix(0, 0))
+	formPost(l, "62.0.0.12", host, "/register", "", formRegOK, 302, formNow().Add(48*time.Hour))
+	formPost(l, "62.0.0.13", host, "/register", "", formRegOK, 302, t0.Add(-30*time.Minute))
+	var ep *formEP
+	for _, e := range l.eps {
+		ep = e
+	}
+	if ep == nil || ep.lastSeen != t0.Unix() || l.lastAt.Load() != t0.Unix() || l.started.Load() != started {
+		t.Fatalf("bad times moved the ledger: %+v lastAt=%d", ep, l.lastAt.Load())
+	}
+	if p := ep.hr.posts(t0.Unix() / 3600); p != 2 {
+		t.Fatalf("posts = %d, want 2 (the on-time and the late one)", p)
+	}
+	l.tick(t0.Add(time.Minute))
+	if len(l.eps) != 1 {
+		t.Fatal("the endpoint was dropped as idle")
+	}
+}
+
+// A vhost at its endpoint cap with nothing to evict is scanned at most once
+// a minute; an endpoint that goes frees its creator's count.
+func TestFormAbuse_FullHostAndCreatorCount(t *testing.T) {
+	l, _, _ := formTestLedger(t)
+	host := "shop.example.gr"
+	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	for i := 0; i < formMaxEndpointsPerHost; i++ {
+		ip := fmt.Sprintf("62.%d.0.1", i) // a network each: under the per-net cap
+		for j := 0; j < formFloor24h; j++ {
+			formPost(l, ip, host, fmt.Sprintf("/contact-%d", i), "", "b=1;ac=0;aj=0;j=0;f=email,message", 200, t0)
+		}
+	}
+	if l.perHost[host] != formMaxEndpointsPerHost {
+		t.Fatalf("endpoints = %d", l.perHost[host])
+	}
+	formPost(l, "70.0.0.1", host, "/contact-x", "", "b=1;ac=0;aj=0;j=0;f=email,message", 200, t0.Add(2*time.Hour))
+	if until, ok := l.fullUntil[host]; !ok || until != t0.Add(2*time.Hour).Unix()+60 {
+		t.Fatalf("fullUntil = %v %v", until, ok)
+	}
+	// every endpoint idle and under the floor a day later: one goes, and
+	// the network that created it may create again
+	k := host + "\x00" + "62.0.0.0/24"
+	if l.learnNet[k] != 1 {
+		t.Fatalf("learnNet %s = %d", k, l.learnNet[k])
+	}
+	for ek, ep := range l.eps {
+		if ep.creator == k {
+			l.dropLocked(ek, ep)
+		}
+	}
+	if _, ok := l.learnNet[k]; ok {
+		t.Fatal("a dropped endpoint kept its creator's count")
+	}
+}
+
+// The daily row's verdict, rule and terms are one reading's (the day's
+// first would_arm), and the day counts and the armed rule survive a restart.
+func TestFormAbuse_RowRuleAndDayCountsPersist(t *testing.T) {
+	l, rows, _ := formTestLedger(t)
+	host := "shop.example.gr"
+	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	formPost(l, "62.0.0.10", host, "/my-account/", "https://shop.example.gr/my-account/", formRegOK, 302, t0)
+	formSeedReaders(l, host, t0.Add(time.Minute))
+	for i := 0; i < 20; i++ {
+		ip := fmt.Sprintf("185.77.77.%d", 10+i%10)
+		formPost(l, ip, host, "/my-account/", "https://shop.example.gr/my-account/", formRegOK, 302, t0.Add(time.Duration(20+i)*time.Minute))
+	}
+	l.tick(t0.Add(45 * time.Minute))
+	path := filepath.Join(t.TempDir(), "fa.json")
+	if err := l.saveTo(path, t0.Add(46*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	l2, rows2, _ := formTestLedger(t)
+	if n, err := l2.loadFrom(path, t0.Add(50*time.Minute)); err != nil || n != 1 {
+		t.Fatalf("load: %d %v", n, err)
+	}
+	var ep *formEP
+	for _, e := range l2.eps {
+		ep = e
+	}
+	if !ep.armToday || ep.armRule != "relative" || !strings.Contains(ep.armWhy, "lift_net") {
+		t.Fatalf("armed rule not restored: %+v", ep)
+	}
+	if p, ok, _ := ep.dc.of(t0.Unix() / 86400); p != 21 || ok != 21 {
+		t.Fatalf("day counts not restored: %d %d", p, ok)
+	}
+	l2.tick(t0.Add(14*time.Hour + 10*time.Minute))
+	if len(*rows) != 0 || len(*rows2) != 1 {
+		t.Fatalf("rows %d / %d", len(*rows), len(*rows2))
+	}
+	pl := (*rows2)[0].Payload
+	if pl["would_arm"] != 1 || pl["rule"] != "relative" || pl["posts"] != 21 || !strings.Contains(fmt.Sprint(pl["why"]), "lift_net") {
+		t.Fatalf("row: %v", pl)
+	}
+	// a hand-edited rule never reaches a row
+	if formSnapWord("relative x") != "" || formSnapWord("lift_net,!json") != "lift_net,!json" {
+		t.Fatal("formSnapWord")
 	}
 }

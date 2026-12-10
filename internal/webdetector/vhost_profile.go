@@ -132,7 +132,10 @@ func (e *Engine) VhostProfile(host string, now time.Time) VhostProfile {
 	}
 	p.RelatedHosts, p.RelatedTruncated = e.vhostProfileRelated(host, p.Site)
 	p.Crowd = e.vhostProfileCrowd(host)
-	p.Forms = formAbuse.readings(host, now)
+	p.Forms = []FormAbuseReading{}
+	if e.cfg.AbuseShadow {
+		p.Forms = formAbuse.readings(host, now)
+	}
 
 	if got := e.wafExcludes.WAFEntriesForHost(host); got != nil {
 		p.WAFExcludes = got

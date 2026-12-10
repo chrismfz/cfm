@@ -433,6 +433,9 @@ type formEP struct {
 	dc              formDayCounts
 	day             int64 // the UTC day being accumulated
 	armToday        bool
+	armRule         string // the rule and terms of the day's first would_arm reading
+	armWhy          string
+	creator         string // the learnNet key that created it ("" after a load)
 	lastLine        int64
 	lastSeen        int64
 }
@@ -445,7 +448,9 @@ type formReaders struct {
 }
 
 func (r *formReaders) roll(day int64) {
-	if r.day == day {
+	// never back: a late record (a lagging log line read after the
+	// midnight tick rolled) must not wipe the readers (addAt)
+	if day <= r.day {
 		return
 	}
 	if r.day == day-1 {
@@ -458,16 +463,36 @@ func (r *formReaders) roll(day int64) {
 }
 
 func (r *formReaders) add(net string) {
+	r.cur, r.curOther = formReaderAdd(r.cur, r.curOther, net)
 	r.curTot++
-	if n, ok := r.cur[net]; ok {
-		r.cur[net] = n + 1
-		return
+}
+
+// addAt counts a read of day: today's, or yesterday's for a record that
+// arrives after the roll; an older one is dropped.
+func (r *formReaders) addAt(net string, day int64) {
+	switch {
+	case day >= r.day:
+		r.roll(day)
+		r.add(net)
+	case day == r.day-1:
+		r.prev, r.prevOt = formReaderAdd(r.prev, r.prevOt, net)
+		r.prevTot++
 	}
-	if len(r.cur) >= formReaderNetsPerHost {
-		r.curOther++
-		return
+}
+
+func formReaderAdd(m map[string]uint32, other uint32, net string) (map[string]uint32, uint32) {
+	if m == nil {
+		m = map[string]uint32{}
 	}
-	r.cur[strings.Clone(net)] = 1
+	if n, ok := m[net]; ok {
+		m[net] = n + 1
+		return m, other
+	}
+	if len(m) >= formReaderNetsPerHost {
+		return m, other + 1
+	}
+	m[strings.Clone(net)] = 1
+	return m, other
 }
 
 func (r *formReaders) of(net string) int { return int(r.cur[net] + r.prev[net]) }
@@ -563,15 +588,19 @@ type formLedger struct {
 	eps      map[string]*formEP // host + "\x00" + key
 	perHost  map[string]int
 	learned  map[string]int // host -> learned endpoints
-	learnNet map[string]int // host + "\x00" + net -> learned endpoints it created
-	readers  map[string]*formReaders
-	asnCache map[string]uint // reader network -> ASN (current generation)
-	asnPrev  map[string]uint
-	tracked  atomic.Pointer[map[string]struct{}]
-	docs     formDocMem
-	asnFn    atomic.Pointer[func(string) uint]
-	emit     atomic.Pointer[func(HistoryEvent)]
-	seed     maphash.Seed
+	learnNet map[string]int // host + "\x00" + net -> live endpoints (any kind) it created
+	// fullUntil: a host ("" = the node) at its endpoint cap with nothing to
+	// evict is not scanned again before this time (an endpoint flood costs
+	// one scan a minute, not one a POST)
+	fullUntil map[string]int64
+	readers   map[string]*formReaders
+	asnCache  map[string]uint // reader network -> ASN (current generation)
+	asnPrev   map[string]uint
+	tracked   atomic.Pointer[map[string]struct{}]
+	docs      formDocMem
+	asnFn     atomic.Pointer[func(string) uint]
+	emit      atomic.Pointer[func(HistoryEvent)]
+	seed      maphash.Seed
 	// started is the time of the first request this process observed (rec
 	// time): a day that began more than an hour before it was not wholly
 	// counted (formDay.Partial).
@@ -585,12 +614,16 @@ type formLedger struct {
 
 var formAbuse = newFormLedger()
 
+// formNow is the wall clock a record's time is checked against (tests pin it).
+var formNow = time.Now
+
 func newFormLedger() *formLedger {
 	l := &formLedger{
 		eps:        map[string]*formEP{},
 		perHost:    map[string]int{},
 		learned:    map[string]int{},
 		learnNet:   map[string]int{},
+		fullUntil:  map[string]int64{},
 		readers:    map[string]*formReaders{},
 		asnCache:   map[string]uint{},
 		trackSince: map[string]int64{},
@@ -676,8 +709,21 @@ func (l *formLedger) observe(rec LogRec, host string, at time.Time, bypassed fun
 	// observed (the daemon or a switch was off), starts it anew, so a day
 	// that began before it is partial (formDay.Partial).
 	unix := at.Unix()
-	if prev := l.lastAt.Swap(unix); prev == 0 || unix-prev > 3600 {
-		l.started.Store(unix)
+	if unix <= 0 || unix > formNow().Unix()+3600 {
+		return // no time, or one ahead of the clock: never counted
+	}
+	prev := l.lastAt.Load()
+	if prev != 0 && unix < prev-2*86400 {
+		return // a record from days ago (a backlog): not this ledger's days
+	}
+	for unix > prev {
+		if l.lastAt.CompareAndSwap(prev, unix) {
+			if prev == 0 || unix-prev > 3600 {
+				l.started.Store(unix)
+			}
+			break
+		}
+		prev = l.lastAt.Load()
 	}
 	// The parsers lowercase the method (parseTSVCols, the log adapter).
 	switch strings.ToLower(rec.Method) {
@@ -711,8 +757,7 @@ func (l *formLedger) observeGet(rec LogRec, host string, at time.Time) {
 		r = &formReaders{}
 		l.readers[host] = r
 	}
-	r.roll(day)
-	r.add(network)
+	r.addAt(network, day)
 	l.mu.Unlock()
 }
 
@@ -845,17 +890,17 @@ func (l *formLedger) observePost(rec LogRec, host string, at time.Time) {
 		if kind == "learned" && (l.learned[host] >= formMaxLearnedPerHost || l.learnNet[nk] >= formMaxLearnedPerNet) {
 			return
 		}
-		if l.perHost[host] >= formMaxEndpointsPerHost && !l.evictLocked(host, unix) {
+		if l.perHost[host] >= formMaxEndpointsPerHost && !l.evictOrFullLocked(host, unix) {
 			return
 		}
-		if len(l.eps) >= formMaxEndpoints && !l.evictLocked("", unix) {
+		if len(l.eps) >= formMaxEndpoints && !l.evictOrFullLocked("", unix) {
 			return
 		}
 		if kind == "learned" {
 			l.learned[host]++
 		}
 		l.learnNet[nk]++
-		ep = &formEP{host: host, key: key, kind: kind, learned: kind == "learned",
+		ep = &formEP{host: host, key: key, kind: kind, learned: kind == "learned", creator: nk,
 			clients: formSet{}, nets: formSet{}, asns: formSet{}, day: unix / 86400}
 		l.eps[ek] = ep
 		l.perHost[host]++
@@ -870,7 +915,9 @@ func (l *formLedger) observePost(rec LogRec, host string, at time.Time) {
 	// One key, one endpoint: the account page's register and reset POSTs
 	// (/my-account and /my-account/lost-password are two keys) never share
 	// one, so the first kind names it.
-	ep.lastSeen = unix
+	if unix > ep.lastSeen {
+		ep.lastSeen = unix // a late record never moves it back
+	}
 	s := ep.hr.slot(hour)
 	if s < 0 {
 		return
@@ -1381,7 +1428,6 @@ func (l *formLedger) tick(now time.Time) {
 		}
 		if ep.day < day {
 			posts, ok, clean := l.closeDayLocked(ep, ep.day, now, ra)
-			r := l.readLocked(ep, now, ra)
 			arm := ep.armToday
 			dayStart := ep.day * 86400
 			started := l.started.Load()
@@ -1399,10 +1445,17 @@ func (l *formLedger) tick(now time.Time) {
 				ep.days = ep.days[len(ep.days)-formBaseDaysMax:]
 			}
 			if !late && !lost && (posts >= formFloor24h || arm) {
+				// the row's readings are the close's; its verdict, rule and
+				// terms are the day's first would_arm reading's, never mixed
+				r := l.readLocked(ep, now, ra)
 				r.Posts24h, r.OK24h = posts, ok
+				r.Rule, r.Why = "", ""
+				if arm {
+					r.Rule, r.Why = ep.armRule, ep.armWhy
+				}
 				rows = append(rows, formHistoryRow(r, ep.day, arm, now))
 			}
-			ep.day, ep.armToday = day, false
+			ep.day, ep.armToday, ep.armRule, ep.armWhy = day, false, "", ""
 			ep.prune(unix)
 		}
 		hour := unix / 3600
@@ -1416,8 +1469,8 @@ func (l *formLedger) tick(now time.Time) {
 		ep.prune(unix)
 		r := l.readLocked(ep, now, ra)
 		ep.lastLine = unix
-		if r.WouldArm {
-			ep.armToday = true
+		if r.WouldArm && !ep.armToday {
+			ep.armToday, ep.armRule, ep.armWhy = true, r.Rule, r.Why
 		}
 		formAbuseLogf("%s", formLine(r))
 	}
@@ -1435,6 +1488,11 @@ func (l *formLedger) tick(now time.Time) {
 
 func (l *formLedger) dropLocked(ek string, ep *formEP) {
 	delete(l.eps, ek)
+	if ep.creator != "" {
+		if l.learnNet[ep.creator]--; l.learnNet[ep.creator] <= 0 {
+			delete(l.learnNet, ep.creator)
+		}
+	}
 	if ep.learned {
 		if l.learned[ep.host]--; l.learned[ep.host] <= 0 {
 			delete(l.learned, ep.host)
@@ -1444,8 +1502,10 @@ func (l *formLedger) dropLocked(ek string, ep *formEP) {
 		delete(l.perHost, ep.host)
 		delete(l.trackSince, ep.host)
 		delete(l.readers, ep.host)
-		// learnNet is a count per (host, network) of the endpoints it
-		// created: cleared with the host's last endpoint
+		delete(l.fullUntil, ep.host)
+		// learnNet is a count per (host, network) of the live endpoints it
+		// created (an endpoint restored from disk has no creator): cleared
+		// with the host's last endpoint
 		pfx := ep.host + "\x00"
 		for k := range l.learnNet {
 			if strings.HasPrefix(k, pfx) {
@@ -1459,6 +1519,22 @@ func (l *formLedger) dropLocked(ek string, ep *formEP) {
 // is ""): it drops the endpoint with the fewest POSTs in the last 24 h, if
 // that one is under the floor and was not posted to in the last hour. An
 // active endpoint is never evicted: at the cap, the new one is not counted.
+// evictOrFullLocked evicts for host ("" = the node), at most one failed
+// scan a minute.
+func (l *formLedger) evictOrFullLocked(host string, unix int64) bool {
+	if t, ok := l.fullUntil[host]; ok {
+		if unix < t {
+			return false
+		}
+		delete(l.fullUntil, host)
+	}
+	if l.evictLocked(host, unix) {
+		return true
+	}
+	l.fullUntil[host] = unix + 60
+	return false
+}
+
 func (l *formLedger) evictLocked(host string, unix int64) bool {
 	h := unix / 3600
 	var vk string
@@ -1572,12 +1648,18 @@ const (
 )
 
 type formSnapEP struct {
-	Host     string    `json:"host"`
-	Key      string    `json:"key"`
-	Kind     string    `json:"kind"`
-	Learned  bool      `json:"learned,omitempty"`
-	Day      int64     `json:"day"`
-	ArmToday bool      `json:"arm_today,omitempty"`
+	Host     string `json:"host"`
+	Key      string `json:"key"`
+	Kind     string `json:"kind"`
+	Learned  bool   `json:"learned,omitempty"`
+	Day      int64  `json:"day"`
+	ArmToday bool   `json:"arm_today,omitempty"`
+	ArmRule  string `json:"arm_rule,omitempty"`
+	ArmWhy   string `json:"arm_why,omitempty"`
+	// the day counts, so a restart early in a day loses none of its POSTs
+	DCDay    int64     `json:"dc_day,omitempty"`
+	DCCur    [3]uint32 `json:"dc_cur,omitempty"`
+	DCPrev   [3]uint32 `json:"dc_prev,omitempty"`
 	LastSeen int64     `json:"last_seen"`
 	Days     []formDay `json:"days"`
 }
@@ -1591,7 +1673,17 @@ type formSnapshot struct {
 // SaveFormAbuse writes every endpoint's identity and finished days (the
 // baseline) to FormAbusePath, atomically (temp file, fsync, rename). The
 // rings are not saved: a restart starts the windows empty.
-func SaveFormAbuse() error { return formAbuse.saveTo(FormAbusePath, time.Now()) }
+// Before LoadFormAbuse has run it saves nothing: a stop signal caught while
+// the daemon starts must not write an empty ledger over the baseline.
+func SaveFormAbuse() error {
+	if !formAbuseLoaded.Load() {
+		return nil
+	}
+	return formAbuse.saveTo(FormAbusePath, time.Now())
+}
+
+// formAbuseLoaded: LoadFormAbuse has run (whatever it found).
+var formAbuseLoaded atomic.Bool
 
 // LoadFormAbuse restores the baseline from FormAbusePath (start), first
 // removing a killed save's temp files; a missing file is an empty ledger.
@@ -1600,6 +1692,7 @@ func LoadFormAbuse() (int, error) {
 	for _, m := range matches {
 		_ = os.Remove(m)
 	}
+	defer formAbuseLoaded.Store(true)
 	return formAbuse.loadFrom(FormAbusePath, time.Now())
 }
 
@@ -1608,7 +1701,8 @@ func (l *formLedger) saveTo(path string, now time.Time) error {
 	snap := formSnapshot{Version: formSnapVersion, Saved: now}
 	for _, ep := range l.eps {
 		snap.Endpoints = append(snap.Endpoints, formSnapEP{Host: ep.host, Key: ep.key, Kind: ep.kind,
-			Learned: ep.learned, Day: ep.day, ArmToday: ep.armToday, LastSeen: ep.lastSeen,
+			Learned: ep.learned, Day: ep.day, ArmToday: ep.armToday, ArmRule: ep.armRule, ArmWhy: ep.armWhy,
+			DCDay: ep.dc.day, DCCur: ep.dc.cur, DCPrev: ep.dc.prev, LastSeen: ep.lastSeen,
 			Days: append([]formDay(nil), ep.days...)})
 	}
 	l.mu.Unlock()
@@ -1734,6 +1828,15 @@ func (l *formLedger) loadFrom(path string, now time.Time) (int, error) {
 		ep := &formEP{host: host, key: s.Key, kind: s.Kind, learned: s.Learned,
 			clients: formSet{}, nets: formSet{}, asns: formSet{},
 			days: append([]formDay(nil), days...), day: s.Day, armToday: s.ArmToday, lastSeen: s.LastSeen}
+		if s.ArmToday {
+			ep.armRule, ep.armWhy = formSnapWord(s.ArmRule), formSnapWord(s.ArmWhy)
+		}
+		// the day counts only for the day being accumulated (or the one
+		// before it) and never past the day's own POSTs
+		if (s.DCDay == s.Day || s.DCDay == s.Day+1) && s.DCDay <= unix/86400 &&
+			s.DCCur[1] <= s.DCCur[0] && s.DCCur[2] <= s.DCCur[0] && s.DCPrev[1] <= s.DCPrev[0] && s.DCPrev[2] <= s.DCPrev[0] {
+			ep.dc = formDayCounts{day: s.DCDay, cur: s.DCCur, prev: s.DCPrev}
+		}
 		l.eps[ek] = ep
 		l.perHost[host]++
 		if l.perHost[host] == 1 {
@@ -1746,4 +1849,19 @@ func (l *formLedger) loadFrom(path string, now time.Time) (int, error) {
 	}
 	l.retrackLocked()
 	return n, nil
+}
+
+// formSnapWord keeps a restored rule or terms list only when it is the
+// ledger's own shape (lowercase words, "_", ",", "!" and "-"; at most 200
+// bytes): a hand-edited file cannot put other text in a row.
+func formSnapWord(v string) string {
+	if len(v) > 200 {
+		return ""
+	}
+	for _, c := range v {
+		if !(c >= 'a' && c <= 'z' || c == '_' || c == ',' || c == '!' || c == '-') {
+			return ""
+		}
+	}
+	return v
 }

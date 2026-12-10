@@ -19,7 +19,7 @@ const formAbuseShutdownBudget = 3 * time.Second
 func startFormAbusePersist(ctx context.Context) {
 	n, err := webdet.LoadFormAbuse()
 	if err != nil {
-		logging.Logf("[form_abuse] restore failed, starting empty: %v", err)
+		logging.Logf("[form_abuse] restore failed, starting empty (the first save, in %s, replaces the file): %v", webdet.FormAbuseSaveEvery, err)
 	} else if n > 0 {
 		logging.Logf("[form_abuse] restored %d endpoints", n)
 	}

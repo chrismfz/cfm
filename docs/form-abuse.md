@@ -319,14 +319,17 @@ Where it differs from the plan above, or fills it in:
   it may be a login. Other known endpoints with `b=0` count as the
   table's kind.
 - **Creating an endpoint** needs a POST the origin answered below 400, or
-  one CFM challenged (a 404 flood creates nothing), and at most 8
-  endpoints created per /24 (/48) per vhost; learned ones at most 4 per
-  /24 per vhost. Caps: 2000 endpoints a node, 32 a vhost, 16 learned a
+  one CFM challenged (a 404 flood creates nothing), and a /24 (/48)
+  holding at most 8 live endpoints it created on the vhost (4 for a
+  learned one: a network holding 4 creates no learned endpoint; an
+  endpoint that goes frees its count). Caps: 2000 endpoints a node, 32 a vhost, 16 learned a
   vhost; at a cap the endpoint with no POST in the last hour and under the
-  floor, with the fewest POSTs, makes room, and none is taken while every one is busy. A learned
+  floor, with the fewest POSTs, makes room; when none can, the vhost (or
+  the node) is not scanned again for a minute. A learned
   endpoint idle 48 h and a known one idle 15 days are dropped. Per
   endpoint the client set keeps 64 members, the network and ASN sets 16
-  (at a cap the member with the fewest POSTs in 24 h goes).
+  (at a cap the member with the fewest POSTs in 24 h goes), so `clients=`,
+  `nets=` and `asns=` read at most 64, 16 and 16.
 - **Success** is an origin answer (`cfm_apache*`) that set the logged-in
   cookie or redirected (301-303), or a 200 on a contact, newsletter or
   learned endpoint. A challenged or blocked POST is an attempt only.
@@ -370,24 +373,38 @@ Where it differs from the plan above, or fills it in:
   clients and ≥ 3 known POSTs): a bot that never fetched the page has no
   delay to measure. The lift leg needs a network or an ASN with a known
   lift ≥ 10 holding ≥ 50 % of the POSTs. The absolute rule: ≥ 5 successes
-  today and on the previous wholly counted day, a lifted network, and
+  in the last 24 h and ≥ 5 on the previous wholly counted day, a lifted
+  network, and
   known readers under 500 document GETs a day. Guards: a learned
   endpoint, or ≥ 10 % JSON or non-browser POSTs in 24 h.
 - **The line** carries `verdict=would_arm|would_shadow` (what
   `abuseshadow.Summarize` counts), `readers=`, `timed=`, `json=`,
   `non_browser=`, `base_days=`, and `would_mark=` (clients with ≥ 2
-  successful registrations in 24 h); `st=` is `2xx/3xx/4xx/5xx/chal/edge`.
+  successful registrations in 24 h); `st=` is
+  `2xx:N,3xx:N,4xx:N,5xx:N,chal:N,edge:N`.
   Every value is stripped of spaces and unprintable runes (a path cannot
   add a field). A 10-minute throttle per endpoint, and an endpoint under
   the floor costs one ring read.
 - **The daily row** is written at the first tick after 00:00 UTC for an
   endpoint whose day reached the floor or read `would_arm=1`, with the
-  day's own counts; the vhost profile's `forms` block is the live
+  day's own counts; its `rule` and `why` are the day's first `would_arm`
+  reading's (empty on a day that never read it); the vhost profile's `forms` block is the live
   readings. The mail join (below) is not in F0.
 - **A known hole:** a bot that reads pages first makes its own network a
-  reader, which lowers its lift and raises the site's own delay. The week's
-  read says how often the incidents did that; the speed and `seq` legs
-  are what remains then.
+  reader, which lowers its lift; and once its network has 3 timed POSTs it
+  counts as the site's own, so the site's median delay is the bot's own and
+  `fast` can never fire for it. Against such a bot only `seq` (and the
+  absolute rule) remain. The week's read says how often the incidents did
+  that; taking the site's delay from the baseline days is the fix if they
+  did.
+- **Time:** a record is counted at its own log time. One with no time, one
+  more than an hour ahead of the clock, or one more than two days older
+  than the newest seen is dropped; a late one (read after midnight's tick)
+  counts into yesterday's readers and never moves an endpoint's last-seen
+  back. Coverage (`started`) restarts after an hour with no request on the
+  whole node, so a quiet hour on a quiet node makes that day `partial`
+  too, not only a daemon stop. The day counts, the day's armed rule and
+  the finished days are saved; the windows, sets and readers are not.
 
 ### Scoped callers
 

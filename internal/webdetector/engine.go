@@ -1860,9 +1860,10 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	// The form_abuse signal (form_abuse.go, shadow): a POST to a form
 	// endpoint, and a tracked vhost's document GETs. Own lock.
 	if e.cfg.AbuseShadow {
-		at := tsToTime(rec.TS)
-		if at.IsZero() {
-			at = time.Now()
+		// no time on the line (an unparsed TS reads 0): now
+		at := time.Now()
+		if rec.TS > 0 {
+			at = tsToTime(rec.TS)
 		}
 		formAbuse.observe(rec, normalizeHost(host), at, e.isBypassed)
 	}
