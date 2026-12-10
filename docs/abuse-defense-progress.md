@@ -379,6 +379,48 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-10 evening — form_abuse after the #2011 deploy: the restart, the noise, and the vhost arm (8 nodes, 12-10 03:00 → ~21:50 EET, read-only)
+
+A second read of the same day as the 24 h read below. It was taken after the #2011 deploy (21:26: the windows survive a restart, the form's own page is no read, newsletter = subscription only). It asks one question the 24 h read did not: does `form_abuse` overlap the automatic vhost arm?
+
+The reader, per (host, endpoint), joins:
+- the `form_abuse` lines;
+- the `auto_on_ctx` / `arm_outcome` of the same vhost;
+- the `mail_*_spike` rows, through `/etc/userdomains`;
+- the `form_abuse_client` rows.
+
+mymail wrote no `form_abuse` line, and its history DB did not open read-only.
+
+- **The restart (not verified yet):**
+  - On orion, cnm-topography read `posts24h=181` at 21:24. After the 21:26:44 start of the #2011 build it read 15 (21:39).
+  - This is expected. The new binary restored the snapshot the old one had written (`[form_abuse] restored 170 endpoints`), and that snapshot held no windows.
+  - The `form_abuse.json` saved at 21:51 carries a `win` (hours and clients) per endpoint, so the next restart is the test: read `posts24h` before and after.
+  - The earlier starts show the old loss: b2bnodo 114 → 10, epiplotexan 28 → 10, seretistravel 47 → 10.
+- **Volume:**
+  - Since the 16:34 deploy, learned endpoints write no line. Before it they were 85–95 % of the lines: Pegasus ERP, Livewire, socket.io, chat widgets.
+  - What is left is 5–6 lines an hour per node, on recipe form endpoints only.
+- **`would_arm`:** the same six endpoints as the 24 h read. Five are right: seretistravel, epiplotexan and b2bnodo (RCN); enateam and milosadvisor (AS48282).
+  - cnm-topography's Joomla registration (AS22773, 306 POSTs, all 4xx) reached `would_arm` at 20:04 and 21:49.
+  - divramis `na=ocu` last wrote at 16:32. Under #2011 it is no longer a form endpoint.
+  - `would_mark` / `form_abuse_client`: 0 everywhere.
+- **Overlap with the automatic vhost arm:** 3 of the 6 endpoints were on a vhost that also had an automatic arm in the window:
+
+  | Endpoint | Vhost arms | `arm_farm` |
+  |---|---|---|
+  | seretistravel | 2 | one 1, one 0 |
+  | epiplotexan | 1 | 1 |
+  | cnm-topography | 1 | 0 |
+
+  RCN is the farm that reaches both signals. The AS48282 contact spam and AS22773 never come near the vhost triggers. The two signals are mostly complementary: the form signal sees small sites below 150 uniqIP, and the vhost arm cannot.
+- **The mail side is not a label for forms:**
+  - None of the six endpoints had a `mail_script_spike`: the origin refused (4xx), or the successes stayed under the spike bar.
+  - The day's two script spikes, lpr.gr (13:40) and e-vafeiadis (11:56), were not on form endpoints.
+- **For the Friday read (12-12):**
+  - the first restart after #2011 (do the 24 h counts hold?);
+  - the first days with a baseline (`base_young` off): does the relative rule stay off people's forms?;
+  - `would_mark`;
+  - the vhost-arm overlap again, with the arm's own times.
+
 ### 2026-12-10 — 24 h read (8 nodes, 12-09 19:45 → 12-10 ~19:45 EET, read-only)
 
 Deploys: four daemon starts on every node (22:27, 02:43, 03:13 and the 2026.12.10-1.140826 deploy at ~16:34; earth also 11:29), the last one carrying the origin cookie filter (#2006) and the form-abuse fixes (#2005). The read scripts' JSON-to-text converter missed the `[challenge][vhost]`, trap and UNIQUA lines (they rendered with a space, or with `ip=` before the key the parser looks for); fixed and re-run, so the arms, traps and UNIQUA flags below come from the second run.
