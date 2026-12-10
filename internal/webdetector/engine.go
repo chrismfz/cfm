@@ -1013,9 +1013,16 @@ func NewEngine(cfg Config) *Engine {
 			asn, _ := enr.LookupASNFast(ip)
 			return asn
 		})
+		// form_abuse: the posting address's ASN and the readers' (the live
+		// mmdb read, never a reverse lookup); its rows go to this Engine.
+		formAbuse.configure(func(ip string) uint {
+			asn, _ := enr.LookupASNFast(ip)
+			return asn
+		}, e.appendHistory)
 	} else {
 		SetChallengeSolveEnricher(nil)
 		ConfigureRefJoin(e.cfg.AbuseShadow && e.cfg.AbuseShadowRefJoin, nil)
+		formAbuse.configure(nil, e.appendHistory)
 	}
 
 	// Vhost-arm lookup for the same verify gate: the resolved vhost tier
@@ -1849,6 +1856,16 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 				e.loginLedger.observeForm(rec, host, af.Tag, outcome, authFormFail(af))
 			}
 		}
+	}
+	// The form_abuse signal (form_abuse.go, shadow): a POST to a form
+	// endpoint, and a tracked vhost's document GETs. Own lock.
+	if e.cfg.AbuseShadow {
+		// no time on the line (an unparsed TS reads 0): now
+		at := time.Now()
+		if rec.TS > 0 {
+			at = tsToTime(rec.TS)
+		}
+		formAbuse.observe(rec, normalizeHost(host), at, e.isBypassed)
 	}
 
 	// cPanel's own session API on a proxy subdomain (File Manager save/upload,

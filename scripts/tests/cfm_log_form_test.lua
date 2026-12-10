@@ -54,6 +54,21 @@ for line in fx:lines() do
 end
 fx:close()
 check(npat > 50, "read the fixture's patterns (" .. npat .. ")")
+-- Every "known" line of the daemon's endpoint table (form_abuse_endpoints.go;
+-- the recipe lines plus CFM's newsletter / contact additions): a POST the
+-- daemon would count must carry the facts.
+local fe = assert(io.open("scripts/tests/fixtures/form_endpoints.txt", "r"))
+local nknown = 0
+for line in fe:lines() do
+  local p = line:match("^known\t[^\t]+\t([^\t]+)\t")
+  if p then
+    nknown = nknown + 1
+    local url = p:gsub("%*", "")
+    check(gate(url), "the form gate misses the endpoint table's " .. p .. " (" .. url .. ")")
+  end
+end
+fe:close()
+check(nknown > 90, "read the endpoint table's known lines (" .. nknown .. ")")
 -- The endpoint table's additions beyond the recipe (form_abuse.go).
 for _, url in ipairs({
   "/wp-admin/admin-ajax.php?action=tnp&na=s", "/?na=s", "/?na=ajaxsub", "/wp-json/contact-form-7/v1/contact-forms/12/feedback",

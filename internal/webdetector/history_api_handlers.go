@@ -75,6 +75,17 @@ var scopedRedactedPayloadKeys = map[string]struct{}{
 	"thresholds": {},
 	"shadow":     {},
 	"on_ctx":     {},
+	// The form_abuse row's (form_abuse.go, P9 F0, 2026-12-09) networks and
+	// rule terms — the tenth entry: the posting network and ASN and their
+	// lift against the vhost's readers name other people's networks, and
+	// why= with the thresholds (above) is operator policy. The host, the
+	// endpoint, its counts and would_arm stay visible. Generic names,
+	// withheld on every row type.
+	"top_net":  {},
+	"top_asn":  {},
+	"lift_net": {},
+	"lift_asn": {},
+	"why":      {},
 }
 
 // scopedRedactedPayloadPrefix strips every v2_* key (v2_via, v2_waived,
@@ -224,6 +235,15 @@ func hasScopedRedactedKey(p map[string]interface{}) bool {
 // thresholds and the detection's tells are operator policy, as v2 is. The
 // rest stays: the trigger (the row's own reason), the arm's duration and the
 // counts of the tenant's own challenged and verifying visitors.
+//
+// The tenth is the shadow form_abuse row (2026-12-09, form_abuse.go):
+// payload.top_net / top_asn (the network and ASN posting most to the form),
+// lift_net / lift_asn (their share of the POSTs against their share of the
+// vhost's readers), why (the rule terms met) and thresholds (above). The
+// networks are other people's (a network is a population), the terms and
+// thresholds operator policy. The host, the endpoint (path, kind) and its
+// counts (posts, ok, clients, nets, base, would_arm) stay: the tenant's own
+// form and its own visitors' numbers.
 //
 // The payload map is copied rather than edited so the caller's own map is
 // never mutated, but note the LIMIT of that: the slice element is reassigned

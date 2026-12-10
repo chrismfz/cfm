@@ -152,6 +152,7 @@ var KeyTypes = map[string]KeyType{
 	"ESTABLISHED_ABS":                            KeyInt,
 	"ESTABLISHED_MIN":                            KeyInt,
 	"EVERY":                                      KeyDuration,
+	"FORM_ABUSE_SHADOW":                          KeyBool,
 	"FP_POLICY":                                  KeyBool,
 	"FP_TRACK":                                   KeyBool,
 	"HISTORY_ENABLED":                            KeyBool,

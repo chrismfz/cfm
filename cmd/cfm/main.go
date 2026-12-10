@@ -980,6 +980,8 @@ func runDaemon(args []string) {
 	startTrafficMixPersist(ctx)
 	// The challenge groups (G0, display only) survive a restart the same way.
 	startChallengeGroupsPersist(ctx)
+	// The form_abuse baseline (a shadow signal's 14 days) the same way.
+	startFormAbusePersist(ctx)
 	go func() {
 		waitTTLBanRestore(ttlRestored)
 		runEdgeBanReconcile(edgeStore, be)

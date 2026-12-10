@@ -199,6 +199,7 @@ func watchTTLBanShutdown(s *ttlban.Store, be firewall.Backend) {
 		// the stop signals): after the bans, bounded.
 		saveTrafficMixOnShutdown(sig.String())
 		saveChallengeGroupsOnShutdown(sig.String())
+		saveFormAbuseOnShutdown(sig.String())
 		if ss, ok := sig.(syscall.Signal); ok {
 			_ = syscall.Kill(os.Getpid(), ss)
 		}
