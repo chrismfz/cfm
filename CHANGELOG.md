@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.10
+
 ### Fixed
 - **`form_abuse` shadow signal (P9 F0): three fixes from its first day on the fleet.**
   - A deploy no longer blinds it: each endpoint's 24-hour windows (hourly
@@ -36,8 +40,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
     `na=ajaxsub`): its one-click unsubscribe (`na=ocu`, POSTed by Gmail
     for the user, RFC 8058) read `would_arm=1` from Google's addresses.
     Shadow only: nothing was challenged.
-
-## 2026.12.10
 
 ### Changed
 - **Shadow signal `form_abuse`: the learned endpoints an older build saved are dropped once on restart** (`docs/form-abuse.md` §3). The saved state now marks every learned endpoint a browser created, and one without the mark is not restored. The old file did not record who created an endpoint, so every learned endpoint it holds goes, and a real form is learned again at its next browser POST. Before, a learned endpoint that an app, a licence check or a crawler created stayed for good, because it was still being posted to and never went idle. Known endpoints and every decision are unchanged (learned endpoints never arm).
