@@ -20,10 +20,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-### Changed
-- **Shadow signal `form_abuse`: endpoints that are not forms are no longer learned** (`docs/form-abuse.md` §3). The first fleet read after the deploy showed the learned endpoints filled with POSTs nobody types: LiteSpeed Cache's `guest.vary.php` (every visitor posts it), TranslatePress' `trp-ajax.php`, `/api/` calls, licence checks and device data. A POST under `/wp-content/` or `/wp-includes/` or to an `/api/` path is no longer learned, and only a browser's POST creates a learned endpoint (once created, a script's POSTs to it still count), so the 16 learned slots a vhost has and the shadow log go to real forms. The known endpoints and every decision are unchanged (learned endpoints never arm).
+_Nothing yet._
 
 ## 2026.12.10
+
+### Changed
+- **Shadow signal `form_abuse`: endpoints that are not forms are no longer learned** (`docs/form-abuse.md` §3). The first fleet read after the deploy showed the learned endpoints filled with POSTs nobody types: LiteSpeed Cache's `guest.vary.php` (every visitor posts it), TranslatePress' `trp-ajax.php`, `/api/` calls, licence checks and device data. A POST under `/wp-content/` or `/wp-includes/` or to an `/api/` path is no longer learned, and only a browser's POST creates a learned endpoint (once created, a script's POSTs to it still count), so the 16 learned slots a vhost has and the shadow log go to real forms. The known endpoints and every decision are unchanged (learned endpoints never arm).
 
 ### Added
 - **The edge reports form facts for the form-abuse signal (P9 F0, shadow; `docs/form-abuse.md` §4).** On a POST to a registration, password-reset, contact or newsletter endpoint (a cheap path/query gate, wider than the recipe's endpoint table), the edge's log line to the daemon carries one more column: which form fields the body carried (names only, never a value: `register` / `email` against `login` / `password`), whether the answer set a WordPress logged-in cookie (on a WooCommerce registration, an account was created), and whether a page's script or an app sent it (AJAX / JSON). Every other line is unchanged. Nothing reads it yet: the daemon's shadow signal follows. Ship the edge Lua and the daemon together: an older daemon ignores the column on a form-only POST, and on a `wp-login.php` form POST (register, lost password) it reads the login facts with the form facts folded into its cookie names.
