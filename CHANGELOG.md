@@ -27,8 +27,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
     in `/var/lib/cfm/form_abuse.json` with the baseline and restored at
     start. Before, every restart put each endpoint at 0 POSTs and under
     the 10-a-day floor for up to a day.
-  - A GET of the form's own page no longer counts as a reader of the
-    site. A pool that fetches the form before posting made itself a
+  - A GET of the form's own page (a path-only endpoint such as
+    `/my-account`) no longer counts as a reader of the site. A pool that fetches the form before posting made itself a
     quarter of a small shop's readers and kept its lift at ~4 (21
     accounts created on one shop, never `would_arm`).
   - The Newsletter plugin's endpoint is its subscription only (`na=s`,

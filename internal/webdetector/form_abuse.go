@@ -446,20 +446,24 @@ type formDay struct {
 type formEP struct {
 	host, key, kind string
 	learned         bool
-	hr              formHourRing
-	min             formMinRing
-	clients         formSet
-	nets            formSet
-	asns            formSet
-	days            []formDay
-	dc              formDayCounts
-	day             int64 // the UTC day being accumulated
-	armToday        bool
-	armRule         string // the rule and terms of the day's first would_arm reading
-	armWhy          string
-	creator         string // the learnNet key that created it ("" after a load)
-	lastLine        int64
-	lastSeen        int64
+	// page: matched by a known line with no query (key == path): the key
+	// is the form's page. A query-routed or learned endpoint has none (its
+	// path is a front controller, or any page: /index.php?route=…, /?na=s)
+	page     bool
+	hr       formHourRing
+	min      formMinRing
+	clients  formSet
+	nets     formSet
+	asns     formSet
+	days     []formDay
+	dc       formDayCounts
+	day      int64 // the UTC day being accumulated
+	armToday bool
+	armRule  string // the rule and terms of the day's first would_arm reading
+	armWhy   string
+	creator  string // the learnNet key that created it ("" after a load)
+	lastLine int64
+	lastSeen int64
 }
 
 type formReaders struct {
@@ -988,6 +992,7 @@ func (l *formLedger) observePost(rec LogRec, host string, at time.Time) {
 		}
 		l.learnNet[nk]++
 		ep = &formEP{host: host, key: key, kind: kind, learned: kind == "learned", creator: nk,
+			page:    kind != "learned" && pathOnly && !strings.Contains(key, "?"),
 			clients: formSet{}, nets: formSet{}, asns: formSet{}, day: unix / 86400}
 		l.eps[ek] = ep
 		l.perHost[host]++
@@ -1706,18 +1711,27 @@ func (l *formLedger) dropLocked(ek string, ep *formEP) {
 	}
 }
 
-// formPageKey is the page a known endpoint's form is on: the key's path. A
-// learned endpoint has none (its path may be any page, "/" included: its
-// readers would vanish), nor has an endpoint on "/".
+// formPageKey is the page a known endpoint's form is on: its key, for an
+// endpoint a path-only line matched (ep.page). A query-routed one has none
+// (/index.php?route=account/register: the page is the shop's front
+// controller, every page of a shop without friendly URLs), nor has one a
+// line matches on any path (/?na=s: one POST to /shop/?na=s would take
+// /shop's readers away), a learned one (any page) or one on "/".
 func formPageKey(ep *formEP) (string, bool) {
-	if ep.learned {
+	if !ep.page || ep.learned || ep.key == "" || ep.key == "/" || strings.Contains(ep.key, "?") {
 		return "", false
 	}
-	p, _, _ := strings.Cut(ep.key, "?")
-	if p == "" || p == "/" {
-		return "", false
+	return ep.host + "\x00" + ep.key, true
+}
+
+// formKeyIsPage reports whether a restored key is a path-only known
+// endpoint's (what observePost marks page): its own line has no query.
+func formKeyIsPage(key string, learned bool) bool {
+	if learned || strings.Contains(key, "?") {
+		return false
 	}
-	return ep.host + "\x00" + p, true
+	line, ok := formClassify(key, "")
+	return ok && !line.Exclude && !strings.Contains(line.Pattern, "?")
 }
 
 // pageAddLocked counts ep's page in or out of formPages.
@@ -1953,6 +1967,7 @@ func (l *formLedger) saveTo(path string, now time.Time) error {
 	}
 	if len(b) > formSnapMaxBytes {
 		// the windows never cost the baseline: save it without them
+		formAbuseLogf("[abuse-shadow] signal=form_abuse_save windows=dropped bytes=%d max=%d", len(b), formSnapMaxBytes)
 		for i := range snap.Endpoints {
 			snap.Endpoints[i].Win = nil
 		}
@@ -2101,6 +2116,7 @@ func (l *formLedger) loadFrom(path string, now time.Time) (int, error) {
 			s.DCCur[1] <= s.DCCur[0] && s.DCCur[2] <= s.DCCur[0] && s.DCPrev[1] <= s.DCPrev[0] && s.DCPrev[2] <= s.DCPrev[0] {
 			ep.dc = formDayCounts{day: s.DCDay, cur: s.DCCur, prev: s.DCPrev}
 		}
+		ep.page = formKeyIsPage(s.Key, s.Learned)
 		ep.restoreWindows(s.Win, unix/3600, unix/86400)
 		l.eps[ek] = ep
 		l.perHost[host]++

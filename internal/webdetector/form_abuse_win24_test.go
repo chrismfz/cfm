@@ -170,3 +170,79 @@ func TestFormAbuse_TheFormsOwnPageIsNotARead(t *testing.T) {
 		t.Fatalf("formPages kept after the drop: %v", l.formPages)
 	}
 }
+
+// Only a path-only endpoint's key is its form's page. A query-routed one
+// (/index.php?route=information/contact) is on the shop's front controller,
+// every page of a shop without friendly URLs; a line that matches any path
+// (/?na=s) would let one POST to /shop/?na=s take /shop's readers away.
+func TestFormAbuse_QueryRoutedEndpointsHaveNoPage(t *testing.T) {
+	l, _, _ := formTestLedger(t)
+	host := "shop.example.gr"
+	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	formPost(l, "62.0.0.10", host, "/index.php?route=information/contact", "", "b=1;ac=0;aj=0;j=0;f=email,enquiry", 200, t0)
+	formPost(l, "62.0.0.11", host, "/shop/?na=s", "", "b=1;ac=0;aj=0;j=0;f=ne", 200, t0.Add(time.Second))
+	if len(l.eps) != 2 {
+		t.Fatalf("endpoints: %d", len(l.eps))
+	}
+	if len(l.formPages) != 0 {
+		t.Fatalf("a query-routed endpoint took a page: %v", l.formPages)
+	}
+	for n := 0; n < 10; n++ {
+		formGet(l, fmt.Sprintf("62.%d.%d.10", n, n), host, "/index.php?route=product/product&product_id=4"+fmt.Sprint(n), t0.Add(time.Duration(n)*time.Minute))
+		formGet(l, fmt.Sprintf("62.%d.%d.11", n, n), host, "/shop/", t0.Add(time.Duration(n)*time.Minute+time.Second))
+	}
+	if rd := l.readers[host]; rd == nil || rd.total() != 20 {
+		t.Fatalf("the front controller's or /shop's reads were dropped: %+v", rd)
+	}
+}
+
+// A restored endpoint's page is out of the readers at once, and a restored
+// query-routed one still has none.
+func TestFormAbuse_RestoredEndpointKeepsItsPage(t *testing.T) {
+	l, _, _ := formTestLedger(t)
+	host := "shop.example.gr"
+	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	formPost(l, "62.0.0.10", host, "/my-account/", "https://shop.example.gr/my-account/", formRegOK, 302, t0)
+	formPost(l, "62.0.0.11", host, "/index.php?route=information/contact", "", "b=1;ac=0;aj=0;j=0;f=email,enquiry", 200, t0)
+	path := filepath.Join(t.TempDir(), "fa.json")
+	if err := l.saveTo(path, t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	l2, _, _ := formTestLedger(t)
+	if n, err := l2.loadFrom(path, t0.Add(time.Hour)); err != nil || n != 2 {
+		t.Fatalf("load: %d %v", n, err)
+	}
+	if len(l2.formPages) != 1 || l2.formPages[host+"\x00/my-account"] != 1 {
+		t.Fatalf("restored pages: %v", l2.formPages)
+	}
+	formGet(l2, "62.1.1.10", host, "/my-account/", t0.Add(time.Hour))
+	formGet(l2, "62.1.1.11", host, "/index.php?route=common/home", t0.Add(time.Hour))
+	if rd := l2.readers[host]; rd == nil || rd.total() != 1 {
+		t.Fatalf("readers after the load: %+v", rd)
+	}
+}
+
+// An hour ahead of the load's clock, with counts a ledger could write, is
+// not restored: put in the ring it would count once the clock got there.
+func TestFormAbuse_WindowsFutureHourDropped(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	h, day := now.Unix()/3600, now.Unix()/86400
+	var c [fcN]uint32
+	c[fcPosts], c[fcOK] = 30, 30
+	body := fmt.Sprintf(`{"version":1,"endpoints":[{"host":"shop.example.gr","key":"/register","kind":"register","day":%d,"last_seen":%d,"days":[],`+
+		`"win":{"hours":[{"h":%d,"c":%s,"d":[[0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0]]}]}}]}`,
+		day, now.Unix(), h+2, formJSONArr(c))
+	path := filepath.Join(t.TempDir(), "fa.json")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, _, _ := formTestLedger(t)
+	if n, err := l.loadFrom(path, now); err != nil || n != 1 {
+		t.Fatalf("load: %d %v", n, err)
+	}
+	for _, at := range []time.Time{now, now.Add(2 * time.Hour), now.Add(3 * time.Hour)} {
+		if r := formReadingOf(t, l, "shop.example.gr", "/register", at); r.Posts24h != 0 {
+			t.Fatalf("a future hour was restored (%s): %+v", at, r)
+		}
+	}
+}

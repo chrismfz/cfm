@@ -1,6 +1,9 @@
 package webdetector
 
-import "strings"
+import (
+	"sort"
+	"strings"
+)
 
 // The 24 h windows of the form_abuse ledger in its snapshot (2026-12-10).
 //
@@ -32,8 +35,8 @@ type formSnapMember struct {
 	N    [][3]int64 `json:"n,omitempty"` // [hour, posts, second]
 	Last int64      `json:"last"`
 	DD   int64      `json:"dd,omitempty"`
-	DC   [2]uint16  `json:"dc,omitempty"`
-	DP   [2]uint16  `json:"dp,omitempty"`
+	DC   [2]uint16  `json:"dc"`
+	DP   [2]uint16  `json:"dp"`
 	IP   string     `json:"ip,omitempty"`
 	ASN  uint32     `json:"asn,omitempty"`
 }
@@ -107,6 +110,7 @@ func snapSet(s formSet, h int64) []formSnapMember {
 		}
 		out = append(out, sm)
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].K < out[j].K })
 	return out
 }
 
@@ -127,11 +131,15 @@ func (ep *formEP) restoreWindows(w *formSnapWin, h, day int64) {
 				bad = true
 			}
 		}
-		// a class count past the POSTs is no ring this ledger wrote
+		// a class count past the POSTs, a fast count past the timed ones or
+		// a seq count past its base is no ring this ledger wrote
 		for k := fcOK; k < fcN; k++ {
 			if x.C[k] > x.C[fcPosts] {
 				bad = true
 			}
+		}
+		if x.C[fcFast] > x.C[fcTimed] || x.C[fcSeq] > x.C[fcSeqKnown] {
+			bad = true
 		}
 		if bad {
 			continue
@@ -203,6 +211,7 @@ func (l *formLedger) snapReadersLocked() []formSnapReaders {
 			Cur: copyReaderMap(r.cur), Prev: copyReaderMap(r.prev),
 			CurOther: r.curOther, PrevOt: r.prevOt, CurTot: r.curTot, PrevTot: r.prevTot})
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Host < out[j].Host })
 	return out
 }
 

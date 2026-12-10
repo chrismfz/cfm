@@ -407,11 +407,17 @@ Where it differs from the plan above, or fills it in:
   256 networks a vhost plus an "other" count; a vhost is tracked from its
   first form POST, so its first readings have no readers
   (`readers_unknown`, lift `?`) until 20 GETs are counted. A GET of a
-  known endpoint's own page (the key's path; not a learned endpoint's, nor
-  `/`) is not a read: a pool fetches the form before posting to it, and
-  on a small shop those fetches were a quarter of the readers, which held
-  its lift at ~4 (AS219329 on mak-xyl.gr, 21 accounts in 22 POSTs, 2026-12-10
-  read). A person who sends the form reads other pages too. The readers'
+  known endpoint's own page is not a read: a pool fetches the form before
+  posting to it, and on a small shop those fetches were a quarter of the
+  readers, which held its lift at ~4 (AS219329 on mak-xyl.gr, 21 accounts
+  in 22 POSTs, 2026-12-10 read). A person who sends the form reads other
+  pages too. Only an endpoint matched by a path-only line has a page (its
+  key, e.g. `/my-account`): a query-routed one sits on a front controller
+  (`/index.php?route=account/register` is every page of a shop without
+  friendly URLs), a line such as `/?na=s` matches any path, and a learned
+  endpoint or one on `/` could be any page; none of them takes readers
+  away. The cost: a customer who only opens the account page to log in
+  is not counted as a reader either. The readers'
   ASNs are looked up per network, in a two-generation cache (an
   unresolved ASN is never cached). A lift is unknown (`net:?:pct`), never
   large, when the readers overflowed the 256 networks or an ASN could not
