@@ -315,6 +315,47 @@ These are a starting point for the F0 read, not decided.
   endpoint) per day, so the fleet read and cfm-web see it. A learned
   endpoint keeps its row (`reason=learned`): it is how the fleet finds a
   form the known table lacks.
+- **The client row** (since 2026-12-10): `form_abuse_client`, one per
+  client of a known endpoint per closed day, written with that endpoint's
+  row (so none for a day whose close came over an hour late or was lost,
+  and only on a day the endpoint reached the floor, 10 POSTs, or read
+  would_arm), so the fleet's per-IP reputation (cfm-web `ip_reputation`) can
+  collect form abuse. Evidence, never a verdict: the site's answer is a
+  field (`ok`), not a filter (a run of refused registrations is as much
+  material as accepted ones), and nothing acts on it. A client gets one
+  when any of these holds that day (`why=`):
+  - `lift_net` / `lift_asn`: it is in the network (/24, IPv6 /48) or
+    the ASN the endpoint's own reading at the close read lifted (its
+    `lift_net` / `lift_asn` term: lift ≥ 10 with half the POSTs). A network
+    is a population: a client is named for its network only when that
+    network, as a whole, dominated the endpoint. A per-network lift alone
+    was tried in review and read people (three visitors of one office /24,
+    a phone moving inside its carrier's /24): a network whose only readers
+    are its posters reads lifted on any vhost with ~100 reads a post.
+    The cost: an audience that registers through one mailed link from one
+    small ASN (a school, a company) dominates too, and each of its clients
+    is named, one POST each. The lift is the close's reading (the ring's
+    last 24 h); the endpoint row's `why` is its verdict's, so on an arm day
+    the two can differ;
+  - `posts`: 5+ POSTs to that endpoint (a person sends a form once or
+    twice, a few more past a validation error). Refused and challenged
+    POSTs count: a visitor retrying past a WAF false positive gets one, and
+    so can an address shared behind a CGNAT or an office NAT (`mark` too);
+  - `mark`: 2+ successful registrations that UTC day (would_mark reads the
+    same over the last 24 h).
+
+  Fields: `ip` (the client's last address, which for an IPv6 /64 can be
+  one from after midnight),
+  `path`, `kind`, `day`, `posts`, `ok`, `endpoint_posts`, `asn`,
+  `lift_net`, `lift_asn`, `why`, `partial` (the daemon did not see the
+  whole day). At most 64 a day per endpoint (the client set's cap: past
+  it, the fewest-posting clients were evicted, and one evicted and seen
+  again counts from 0, so `posts` / `ok` can read low with `partial=0`).
+  Not seen: a drip spread over many networks and ASNs, none of them half
+  the POSTs, whose clients post under five times each (a proxy pool), so
+  no rows is not "no abuse". Learned endpoints write
+  none. cfm-web should take the type at weight 0 until a fleet read of
+  the rows shows what they hold (separate repository).
 - **The readings** are also served by the admin-only
   `/api/v1/webdet/vhost-profile` handler. The `vhost_profile` log line
   covers only vhosts with ≥ 50 IPs and the top 30, and the abused shops
@@ -442,6 +483,9 @@ callers read. From F0:
 - `top_net`, `top_asn`, `lift_*`, `why`, the thresholds and any cross-vhost
   field go into `scopedRedactedPayloadKeys`, following the arm ledger.
 - The host, endpoint, counts and armed / since stay visible.
+- The `form_abuse_client` row withholds `lift_net`, `lift_asn` and `why`
+  the same way; the address, the endpoint and its counts stay visible (the
+  tenant's own visitor).
 - `docs/endpoint_scope_inventory.md` is updated in the same change.
 
 ### Joined with the mail side

@@ -29,6 +29,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   log. A learned endpoint never arms; its readings stay in the vhost profile
   and its daily `detection_history` row (`reason=learned`) is kept.
 
+### Added
+- **Shadow signal `form_abuse`: a per-IP `detection_history` row,
+  `form_abuse_client`.** At each day's close, one row per client of a known
+  form endpoint (registration, password reset, contact, newsletter) that
+  reached 10 POSTs that day (or read would_arm): a client in the network or ASN
+  the endpoint itself read lifted that day (half its POSTs, against the
+  vhost's readers), or that posted 5+ times, or registered successfully twice
+  or more.
+  The site's answer is a field, not a filter, so refused runs are collected
+  too. It is material for the fleet's per-IP reputation (cfm-web
+  `ip_reputation`), shadow only: nothing acts on it. At most 64 a day per
+  endpoint; scoped callers see the row without its network lift and rule
+  terms.
+
 ### Fixed
 - **Challenge loop on sites with a cookie-consent plugin.** A plugin that
   deletes, server-side, every cookie the visitor sent that it does not know

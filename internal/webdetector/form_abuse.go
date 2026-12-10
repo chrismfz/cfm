@@ -92,7 +92,11 @@ const (
 	formAbsReadersDay = 500 // a "small reader audience": fewer document GETs a day
 	formGuardPct      = 10  // JSON / non-browser share that keeps an endpoint unarmed
 	formMarkOK        = 2   // successes from one client in 24 h: would_mark
-	formSiteReaderMin = 3   // a network with this many document GETs is the site's own
+	// posts to one known endpoint from one client in a day that write a
+	// form_abuse_client row on their own (a person sends a form once or
+	// twice, or a few more times past a validation error)
+	formClientRowPosts = 5
+	formSiteReaderMin  = 3 // a network with this many document GETs is the site's own
 )
 
 // The per-hour counters of an endpoint.
@@ -239,6 +243,14 @@ type formMember struct {
 	n    [24][2]uint16
 	last int64
 	d    formDayPair
+	// cm: a client's last address and ASN (a client is an IPv6 /64, a row
+	// names a real address); nil for a network or an ASN
+	cm *formClientMeta
+}
+
+type formClientMeta struct {
+	ip  string
+	asn uint32
 }
 
 // formDayPair is a member's posts and second count for the UTC day being
@@ -1044,6 +1056,9 @@ func (l *formLedger) observePost(rec LogRec, host string, at time.Time) {
 		c[fcStOther]++
 	}
 	ep.clients.add(client, hour, unix, success, formSetCap)
+	if m := ep.clients[client]; m != nil && (m.cm == nil || m.cm.ip != rec.IP) {
+		m.cm = &formClientMeta{ip: strings.Clone(rec.IP), asn: uint32(asn)}
+	}
 	ep.nets.add(network, hour, unix, fast, formNetSetCap)
 	if asn != 0 {
 		ep.asns.add(strconv.FormatUint(uint64(asn), 10), hour, unix, success, formNetSetCap)
@@ -1139,10 +1154,13 @@ type FormAbuseReading struct {
 	LiftNet     string `json:"lift_net,omitempty"` // <net>:<lift>:<pct of posts>; lift "?" unknown
 	TopASN      string `json:"top_asn,omitempty"`
 	LiftASN     string `json:"lift_asn,omitempty"`
-	WouldArm    bool   `json:"would_arm"`
-	Rule        string `json:"rule,omitempty"`
-	Why         string `json:"why"`
-	WouldMark   int    `json:"would_mark"` // clients with formMarkOK+ successes in 24 h (register)
+	// the top network (ASN) read lifted: lift >= formLiftArm with
+	// formLiftSharePct of the POSTs (its lift_net / lift_asn term)
+	liftedNet, liftedASN bool
+	WouldArm             bool   `json:"would_arm"`
+	Rule                 string `json:"rule,omitempty"`
+	Why                  string `json:"why"`
+	WouldMark            int    `json:"would_mark"` // clients with formMarkOK+ successes in 24 h (register)
 }
 
 func formPct(a, b int) int {
@@ -1230,7 +1248,7 @@ func (l *formLedger) readLocked(ep *formEP, now time.Time, readerASN func(string
 		r.TopNet = topN
 		r.LiftNet = formLiftStr(topN, x, known, topNPosts, r.Posts24h)
 		if known && x >= formLiftArm && formPct(topNPosts, r.Posts24h) >= formLiftSharePct {
-			lifted = true
+			lifted, r.liftedNet = true, true
 			why = append(why, "lift_net")
 		}
 	}
@@ -1239,7 +1257,7 @@ func (l *formLedger) readLocked(ep *formEP, now time.Time, readerASN func(string
 		r.TopASN = "AS" + topA
 		r.LiftASN = formLiftStr("AS"+topA, x, known, topAPosts, r.Posts24h)
 		if known && x >= formLiftArm && formPct(topAPosts, r.Posts24h) >= formLiftSharePct {
-			lifted = true
+			lifted, r.liftedASN = true, true
 			why = append(why, "lift_asn")
 		}
 	}
@@ -1386,6 +1404,72 @@ func (l *formLedger) closeDayLocked(ep *formEP, day int64, now time.Time, reader
 		clean = 0
 	}
 	return posts, ok, clean
+}
+
+// clientRowsLocked is a known endpoint's form_abuse_client rows for a closed
+// day: one per client (at most formSetCap) that posted that day and
+//   - is in the network (/24, IPv6 /48) or ASN the endpoint's own reading
+//     at the close read lifted (r: the top one, lift >= formLiftArm with
+//     formLiftSharePct of the POSTs, its lift_net / lift_asn term), or
+//   - posted formClientRowPosts+ times, or
+//   - (register) succeeded formMarkOK+ times that day.
+//
+// A network is a population: a client is named for its network only when
+// that network, as a whole, dominated the endpoint. A per-network lift
+// alone was tried and read people (three visitors of one office /24, a
+// phone moving inside its carrier's /24): a network whose only readers are
+// its posters reads lifted on any vhost with ~100 reads a post. Evidence
+// for the fleet's per-IP reputation, never a verdict: the site's answer is
+// a field (ok), not a filter, and nothing here acts on it.
+func (l *formLedger) clientRowsLocked(ep *formEP, day int64, dayPosts int, partial bool, r FormAbuseReading, now time.Time) []HistoryEvent {
+	if dayPosts <= 0 {
+		return nil
+	}
+	var out []HistoryEvent
+	for _, m := range ep.clients {
+		p, ok := m.d.of(day)
+		if p == 0 || m.cm == nil {
+			continue
+		}
+		_, network, valid := formClientNet(m.cm.ip)
+		if !valid {
+			continue
+		}
+		var why []string
+		liftNet, liftASN, asn := "-", "-", ""
+		if r.liftedNet && network == r.TopNet {
+			liftNet = r.LiftNet
+			why = append(why, "lift_net")
+		}
+		if m.cm.asn != 0 {
+			asn = "AS" + strconv.FormatUint(uint64(m.cm.asn), 10)
+			if r.liftedASN && asn == r.TopASN {
+				liftASN = r.LiftASN
+				why = append(why, "lift_asn")
+			}
+		}
+		if p >= formClientRowPosts {
+			why = append(why, "posts")
+		}
+		if ep.kind == "register" && ok >= formMarkOK {
+			why = append(why, "mark")
+		}
+		if len(why) == 0 {
+			continue
+		}
+		out = append(out, HistoryEvent{
+			TsUnix: now.Unix(), Type: "form_abuse_client", IP: m.cm.ip, Host: ep.host, Mode: "shadow",
+			Reason: ep.kind,
+			Payload: map[string]interface{}{
+				"path": ep.key, "kind": ep.kind, "day": time.Unix(day*86400, 0).UTC().Format("2006-01-02"),
+				"posts": p, "ok": ok, "endpoint_posts": dayPosts, "asn": asn,
+				"lift_net": liftNet, "lift_asn": liftASN, "why": strings.Join(why, ","),
+				"partial": b01(partial),
+			},
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].IP < out[j].IP })
+	return out
 }
 
 // formThresholds is the rules' thresholds, carried in every row (operator
@@ -1536,6 +1620,9 @@ func (l *formLedger) tick(now time.Time) {
 					r.Rule, r.Why = ep.armRule, ep.armWhy
 				}
 				rows = append(rows, formHistoryRow(r, ep.day, arm, now))
+				if !ep.learned {
+					rows = append(rows, l.clientRowsLocked(ep, ep.day, posts, partial, r, now)...)
+				}
 			}
 			ep.day, ep.armToday, ep.armRule, ep.armWhy = day, false, "", ""
 			ep.prune(unix)
