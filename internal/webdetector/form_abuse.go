@@ -1724,8 +1724,15 @@ func formPageKey(ep *formEP) (string, bool) {
 	return ep.host + "\x00" + ep.key, true
 }
 
+// formWindowsDropped: the last save left the windows out (logged once per
+// transition, in the daemon log).
+var formWindowsDropped atomic.Bool
+
 // formKeyIsPage reports whether a restored key is a path-only known
-// endpoint's (what observePost marks page): its own line has no query.
+// endpoint's (what observePost marks page): its own line has no query. A
+// key whose POST matched a query line may, alone, match a path-only line
+// (/el/my-account/login from ?create_account=1): it then gets a page after
+// a restart that it had not before; the page is still that key's own path.
 func formKeyIsPage(key string, learned bool) bool {
 	if learned || strings.Contains(key, "?") {
 		return false
@@ -1965,9 +1972,12 @@ func (l *formLedger) saveTo(path string, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	if len(b) > formSnapMaxBytes {
+	dropped := len(b) > formSnapMaxBytes
+	if dropped {
 		// the windows never cost the baseline: save it without them
-		formAbuseLogf("[abuse-shadow] signal=form_abuse_save windows=dropped bytes=%d max=%d", len(b), formSnapMaxBytes)
+		if !formWindowsDropped.Swap(true) {
+			logging.Logf("[form_abuse] snapshot %d bytes, over %d: saving the baseline without the 24 h windows (a restart starts them empty)", len(b), formSnapMaxBytes)
+		}
 		for i := range snap.Endpoints {
 			snap.Endpoints[i].Win = nil
 		}
@@ -1978,6 +1988,9 @@ func (l *formLedger) saveTo(path string, now time.Time) error {
 	}
 	if len(b) > formSnapMaxBytes {
 		return fmt.Errorf("form_abuse snapshot is %d bytes, over %d", len(b), formSnapMaxBytes)
+	}
+	if !dropped {
+		formWindowsDropped.Store(false) // logged again on the next transition
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err

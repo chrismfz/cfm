@@ -246,3 +246,30 @@ func TestFormAbuse_WindowsFutureHourDropped(t *testing.T) {
 		}
 	}
 }
+
+// A key with no query whose POST matched a query line (WHMCS
+// /index.php?rp=/password/reset: rp is no routing key, the key is
+// /index.php) has no page, live or restored: /index.php is the whole client
+// area.
+func TestFormAbuse_QueryLineWithAPathKeyHasNoPage(t *testing.T) {
+	l, _, _ := formTestLedger(t)
+	host := "billing.example.gr"
+	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	formPost(l, "62.0.0.10", host, "/index.php?rp=/password/reset", "", "b=1;ac=0;aj=0;j=0;f=email", 200, t0)
+	if _, ok := l.eps[host+"\x00/index.php"]; !ok || len(l.formPages) != 0 {
+		t.Fatalf("eps %v pages %v", len(l.eps), l.formPages)
+	}
+	formGet(l, "62.1.1.10", host, "/index.php?rp=/clientarea", t0.Add(time.Minute))
+	path := filepath.Join(t.TempDir(), "fa.json")
+	if err := l.saveTo(path, t0.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	l2, _, _ := formTestLedger(t)
+	if n, err := l2.loadFrom(path, t0.Add(time.Hour)); err != nil || n != 1 || len(l2.formPages) != 0 {
+		t.Fatalf("load: %d %v pages %v", n, err, l2.formPages)
+	}
+	formGet(l2, "62.2.2.10", host, "/index.php?rp=/clientarea", t0.Add(time.Hour))
+	if rd := l2.readers[host]; rd == nil || rd.total() != 2 {
+		t.Fatalf("the client area's reads were dropped: %+v", rd)
+	}
+}
