@@ -379,6 +379,78 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-10 — 24 h read (8 nodes, 12-09 19:45 → 12-10 ~19:45 EET, read-only)
+
+Deploys: four daemon starts on every node (22:27, 02:43, 03:13 and the 2026.12.10-1.140826 deploy at ~16:34; earth also 11:29), the last one carrying the origin cookie filter (#2006) and the form-abuse fixes (#2005). The read scripts' JSON-to-text converter missed the `[challenge][vhost]`, trap and UNIQUA lines (they rendered with a space, or with `ip=` before the key the parser looks for); fixed and re-run, so the arms, traps and UNIQUA flags below come from the second run.
+
+- **Arms:** 260 (`uniqip_on` 163, `uniqip_max` 59, `score_on` 38), 258 ended `cooled`, 2 `engine_rebuilt`. `would_lift`: humans 13, cooled 182.
+- **The armed ask:**
+  - **People with input asked: 0, rejected: 0.** People had 697 passes. Two people passes on below-bar arms (anastasiadi, tophair) followed a click on the ask, asked while they had no input yet.
+  - **GR/CY without input:** 187 pairs asked, 52 clicked (12-09: 85 / 38). Clicks come through `res_away` / `res_x` (31 / 25). The jump is `tz_off` as the only member, 107 pairs and 1 click: almost all of it is HostRoyale (a datacenter with Greek-geolocated addresses) on karagilanis.gr (rigel), not people.
+  - **Farm:** 2 931 pairs asked (12-09: 16 946), 40 clicks.
+- **Members (farm pairs):**
+
+  | Member | Pairs | Only member |
+  |---|---|---|
+  | `tz_off` | 2 287 | 169 |
+  | `dev_nets_desk` | 1 867 | 166 |
+  | `hw` | 1 342 | 98 |
+  | `hs_add` | 1 072 | 6 |
+  | `hs_mid` | 432 | 130 |
+
+  - C2 key-only: farm 27, other 16, 0 clicks; people 0. C7 `re_solve`: farm 9 (7 clicked), GR/CY without input 6 (5 clicked).
+- **`would_ask_weak`:** farm 894 lines, 886 of them not already asked or rejected. GR/CY without input 174 lines (10 % of their lines; 12-09: 9 %). People 8.
+- **Baselines (people n = 697):**
+  - `fnt_os` / `voices_os` mismatch: 2 and 1.
+  - `cv_nets` ≥ 21 desktop: people 0, farm rejects 1 372.
+  - Traps `bound=1`: people 0; farm 105 lines, 77 of them from clients never asked or rejected (12-09: 131 / 116).
+  - `would_hold` on people: 0. `hid:1`: absent.
+- **JA4:**
+  - The farm's part c on `8daaf6152771`: `cb7b` 48 %, `d8a2` 35 %, `806a` 11 % (12-09: 50 / 11 / 33).
+  - People on a farm JA4: 29 of 219 people lines (13 %; 12-09: 10 %).
+  - **`ua_stack=safari/not_apple`:** farm 447 rejected, 55 passed, 99 asked. People 0. GR/CY without input: 1 pass (12-09: 2), on part c `e5627efa2ab1`, a part c people also carry (8 lines).
+  - Interceptors on people (part b): `1711a4c0508c` 38, `5b57614c22b0` 14, `46e7e9700bed` 14, `2ec1d3ef0f25` 3, `55b375c5d22e` 5 (QUIC), and one line each of `7b0dd6935c8a`, `a82acfd0e804`, `df98b6d6dfe4`, `f98f5dc5c741`, `bd9791dd9fd6`, `f57a46bbacb6`. AdGuard part c: 0.
+  - Firefox-UA / Chromium part-c pair: farm 188 (166 asked), people 0.
+- **P3:** 43 `score_on` arms; 4 reached `score_nc` ≥ 0.72: womangr, thegreenspot, koumpiconcept and **tospitakimou (orion), a people's vhost: 3 people and 6 GR/CY without input passed under it**, the first people's vhost above the bar. People under below-bar arms: anastasiadi 6 people and 39 GR/CY without input, tophair 9 and 34 over three arms, olivenflower 3 / 19, alexandras 2 / 5. The bar mostly holds; one people's vhost crossed it once.
+- **`vh_anom` badged share:** farm rejects 69 % (12-09: 14 %), people 48 % (50 %), GR/CY without input 41 % (44 %). As noted on 12-09, a fleet-wide share follows whichever farm has the volume; no per-vhost re-read this time.
+- **Own share (edge logs, 251 arms):**
+
+  | Own share | Arms | Re-armed | Cooled read seen |
+  |---|---|---|---|
+  | ≥ 30 % | 134 | 39 % | 55 % |
+  | 10–30 % | 89 | 24 % | 75 % |
+  | < 10 % | 27 | 15 % | 85 % |
+
+  Same shape as 12-09, sharper: arms that mostly challenge the vhost's own readers re-arm more and cool less.
+- **Farm-pass gap:** 1 773 farm passes with no member firing and no ask (12-09: 2 036): 74 % of farm passes, 19.5 % of farm lines. Of these: 99.5 % `hs=0`, 31 % badged, 19 % with a weak member, 40 `safari/not_apple`; JA4 part c `cb7b` 965, `806a` 277, `e2d8` 217. No single reading covers them, as before.
+- **Distributed:** 729 population lines, 226 hour summaries; `skipped=late` 34 hours, all at the four daemon starts.
+- **Health:** panics 0, `ask_miss` 0, `tier=v1` / `v2_via=pin` 0. UNIQUA 950 `would_challenge` (12-09: 712); flags excluded 103, mobile_only 33, impossible_ua 65.
+- **`challenge_ask_missed` (cfm-web, 24 h):** 4 139 rows (12-09: 17 375). Datacenter ASNs lead again: HostRoyale 156 clients, Tencent 105, Alibaba 99, DigitalOcean 98, M247 94, Comcast 86. The Opoint crawler (GlobalConnect, eranistis) 50 clients / 138 rows. Measure only.
+- **The origin cookie filter (#2006)**, after the 16:34 deploy: on earth an edge request with a dummy `cfm_clearance` to www.eydamth.gr no longer gets `cfm_clearance=deleted` back (the site's other deletions still pass) and logs one `origin Set-Cookie … removed host=www.eydamth.gr` warning; mars, titan, orion, virgo and rigel run it with 0 `origin_setcookie_filter failed`. No other site has deleted the clearance yet. mymail is still on 2026.12.09 (no filter).
+- **Form abuse (P9 F0, first day; `docs/form-abuse.md`):**
+  - **Step 0 / form facts:** 15 237 stored-for-replay POSTs logged `up=cfm_challenge_resume`, mostly webmail logins under the always-on webmail challenge. A 303 to the origin on a form path appears only as sites' own post/redirect/get (anastasiadi 87, nuovasartoria 24, eydamth 21), not as stored POSTs. `form_abuse_client` rows in cfm-web: 0 (no `would_mark`).
+  - **Volume:** 10 690 `signal=form_abuse` lines on 321 endpoints. Until #2005 most were learned endpoints that are not forms (chat widgets, Livewire, shop admin and checkout pages, `/mcp`); none has written a line since the 16:34 deploy.
+  - **`would_arm`:** 146 lines on 6 endpoints:
+
+    | Endpoint (node) | Who posts | Verdict |
+    |---|---|---|
+    | seretistravel `tnp&na=s` (titan) | RCN AS6079, 47 / 24 h | right |
+    | epiplotexan `/contact-us` (virgo) | RCN, 25 / 24 h | right |
+    | b2bnodo `/my-account` (titan) | RCN, 2 lines of 88 | right, mostly missed |
+    | enateam `/contact_us` (rigel) | AS48282 78 %, 14 / 24 h | right |
+    | milosadvisor `/epikinonia` (virgo) | AS48282 57 %, 14 / 24 h | right |
+    | **divramis `tnp&na=ocu` (earth)** | **Google 66.102.8.0/24** | **wrong** |
+
+    `na=ocu` is the newsletter plugin's one-click unsubscribe: a mail provider POSTs it for the user (RFC 8058 `List-Unsubscribe-Post`), from Google's own addresses. Challenging it would break unsubscribes. It must not be a form endpoint (open item below).
+  - **Missed:** AS219329 creating accounts on WooCommerce sites with `lift_asn` 3.7–4.2: mak-xyl 21 accounts in 22 posts, huntingmold 14 / 14, xsportswear 12 / 12 (`lift_asn` 49, still `would_shadow`), freedivegear (0 accounts, manually armed). Also lipogen (RCN, origin 403) and cnm-topography's Joomla registration (168 posts, 0 accounts, AS22773 60 %). `base_young` is on every line (first day), so the baseline leg never fired.
+  - **People:** no `would_arm` endpoint had Greek residential posters; all six are one or two hosting / proxy ASNs, Google aside.
+  - **A daemon restart restarts the 24 h counts:** b2bnodo read `posts24h=114` at 16:31 and 10 at 17:44, after the 16:34 deploy; only the baseline is in `/var/lib/cfm/form_abuse.json`. An endpoint drops below the 10-a-day bar after every deploy, for up to a day.
+  - **Manual `challenge_v2` rules (12-09):** under them, rejects on greekdeli-hk 18, ndnodo 15, joinjewels 14, crystalpepper 10, kinesiotherapy 32, laura-flowers 49 (plus 12 `verify_reject`), all from outside GR/CY; GR/CY: 7 passes (5 with input), 0 rejects or asks.
+- **Keep / tune:**
+  - **Fix (form abuse):** the one-click unsubscribe (`tnp` `na=ocu`, and any RFC 8058 endpoint) out of the form endpoints; persist the 24 h counts across a restart; look at why AS219329's account creation reads `lift_asn` 3.7–4.2 (its readers are counted too?).
+  - **Watch:** tospitakimou crossing 0.72 with people under it; `tz_off` alone on Greek-geolocated datacenter addresses (HostRoyale), which also catches a GR person now and then; the farm-pass gap (1 773).
+  - **Retire:** nothing.
+
 ### 2026-12-09 — 24 h read (8 nodes, 12-08 19:40 → 12-09 ~19:45 EET, read-only)
 
 Three deploys (17:03, 18:32, 19:41; the last two are G1 and #1995). The challenges log has been JSON Lines since the 17:03 deploy, so the read scripts went through a converter that renders each JSON line back to the text line (`ip=` first). The m26 / s26 / e26 / ja4c outputs were transcribed from the SSH tool's replies by a subagent and checked against their own totals.
