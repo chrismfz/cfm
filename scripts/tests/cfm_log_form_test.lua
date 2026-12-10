@@ -1,0 +1,186 @@
+-- Tests for log-cfm.lua's form-facts column (idx 15; docs/form-abuse.md §4,
+-- P9 F0, shadow): the gate is a superset of the endpoint table, the body's
+-- field NAMES (never values) are read as PHP reads them, li / aj / j, and the
+-- line keeps its old shape for every other request.
+
+package.path = "configs/lua/?.lua;" .. package.path
+
+local fails = 0
+local function check(cond, msg)
+  if cond then return end
+  fails = fails + 1
+  io.stderr:write("FAIL: " .. tostring(msg) .. "\n")
+end
+
+local sent, timers = {}, {}
+local function unesc(x) return (x:gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end)) end
+_G.ngx = {
+  now = function() return 1000 end, log = function() end,
+  WARN = 1, ERR = 0, INFO = 2, DEBUG = 3,
+  var = {}, header = {}, shared = {},
+  timer = { at = function(_, cb, kind) timers[#timers + 1] = { cb = cb, kind = kind }; return true end },
+  socket = { tcp = function()
+    return {
+      settimeouts = function() end, connect = function() return true end,
+      send = function(_, p) sent[#sent + 1] = p; return true end,
+      setkeepalive = function() return true end, close = function() end,
+    }
+  end },
+  unescape_uri = unesc,
+  decode_base64 = function() return nil end,
+  re = { find = function() return nil end, match = function() return nil end, gsub = function(s) return s end },
+}
+ngx.req = {
+  get_uri_args = function() return {} end,
+  get_headers = function() return ngx._headers or {} end,
+  get_body_data = function() return ngx._body end,
+}
+
+local m = require("log-cfm")
+local gate, ff = m._form_gate, m._form_field
+
+-- ── The gate takes every pattern of the endpoint table ───────────────────────
+-- A pattern's '*' stands for any text (traffic_rules.go wildcardMatch); the
+-- gate must take the shortest URL each pattern matches, so it takes them all.
+local fx = assert(io.open("scripts/tests/fixtures/form_abuse_challenge.txt", "r"))
+local npat = 0
+for line in fx:lines() do
+  local p = line:match("^pattern\t(.+)$")
+  if p then
+    npat = npat + 1
+    local url = p:gsub("%*", "")
+    check(gate(url), "the form gate misses the recipe pattern " .. p .. " (" .. url .. ")")
+  end
+end
+fx:close()
+check(npat > 50, "read the fixture's patterns (" .. npat .. ")")
+-- The endpoint table's additions beyond the recipe (form_abuse.go).
+for _, url in ipairs({
+  "/wp-admin/admin-ajax.php?action=tnp&na=s", "/?na=s", "/?na=ajaxsub", "/wp-json/contact-form-7/v1/contact-forms/12/feedback",
+  "/my-account/", "/my-account/?action=register", "/%CE%BF-%CE%BB%CE%BF%CE%B3%CE%B1%CF%81%CE%B9%CE%B1%CF%83%CE%BC%CF%8C%CF%82-%CE%BC%CE%BF%CF%85/",
+  "/%CE%B5%CF%80%CE%B9%CE%BA%CE%BF%CE%B9%CE%BD%CF%89%CE%BD%CE%AF%CE%B1/", "/epikinonia/", "/REGISTER/",
+  "/wp-login.php?action=rp&key=x", "/wp-login.php?action=resetpass", "/eggrafi", "/%CE%B5%CE%B3%CE%B3%CF%81%CE%B1%CF%86%CE%AE/",
+}) do
+  check(gate(url), "the form gate misses " .. url)
+end
+-- Most POSTs stop at the gate.
+for _, url in ipairs({
+  "/wp-admin/admin-ajax.php?action=heartbeat", "/?wc-ajax=get_refreshed_fragments", "/wp-comments-post.php",
+  "/wp-login.php", "/xmlrpc.php", "/wp-cron.php?doing_wp_cron=1", "/cart/", "/?wc-ajax=checkout",
+}) do
+  check(not gate(url), "the form gate should not take " .. url)
+end
+
+-- ── The value ────────────────────────────────────────────────────────────────
+local LI = "wordpress_logged_in_0123abcd=bob%7C1790000000%7CtOkEn%7Chm4c; path=/; secure; HttpOnly"
+local function run(method, uri, body, headers, resp)
+  ngx._headers = headers or {}
+  ngx._body = body
+  ngx.header = resp or {}
+  return ff({ request_method = method, request_uri = uri })
+end
+local FORM = { ["content-type"] = "application/x-www-form-urlencoded", ["sec-fetch-mode"] = "navigate" }
+
+check(run("GET", "/my-account/", nil, FORM) == nil, "a GET has no form column")
+check(run("POST", "/wp-comments-post.php", "a=b", FORM) == nil, "a POST the gate refuses has none")
+
+local v = run("POST", "/my-account/?action=register",
+  "email=victim%40x.gr&woocommerce-register-nonce=abc&_wp_http_referer=%2Fmy-account%2F&register=Register", FORM,
+  { ["Set-Cookie"] = { LI } })
+check(v == "b=1;ac=1;aj=0;j=0;f=email,register,woocommerce-register-nonce",
+  "a WooCommerce registration that created an account: " .. tostring(v))
+check(not v:find("victim", 1, true), "never a value")
+
+v = run("POST", "/my-account/", "username=bob&password=x&woocommerce-login-nonce=n&login=Log+in", FORM, {})
+check(v == "b=1;ac=0;aj=0;j=0;f=login,password,username,woocommerce-login-nonce", "the login form on the same page: " .. tostring(v))
+
+v = run("POST", "/my-account/?email=q", "a=b", FORM, {})
+check(v == "b=1;ac=0;aj=0;j=0;f=", "a query field is not read (no args string is passed): " .. tostring(v))
+
+v = run("POST", "/my-account/", "email=a%40b.c&" .. string.rep("x", 65536), FORM, {})
+check(v == "b=0;ac=0;aj=0;j=0;f=", "a body over FORM_BODY_MAX is not read: b=0 (" .. tostring(v) .. ")")
+
+v = run("POST", "/my-account/", nil, FORM, {})
+check(v == "b=0;ac=0;aj=0;j=0;f=", "no body to read: b=0 (unknown), never an empty form: " .. tostring(v))
+
+v = run("POST", "/wp-admin/admin-ajax.php?action=tnp&na=s", "ne=a%40b.c&nn=Bob",
+  { ["content-type"] = "application/x-www-form-urlencoded", ["x-requested-with"] = "XMLHttpRequest" }, {})
+check(v == "b=1;ac=0;aj=1;j=0;f=ne,nn", "a newsletter AJAX subscribe: " .. tostring(v))
+
+v = run("POST", "/wp-json/contact-form-7/v1/contact-forms/7/feedback",
+  "--XX\r\nContent-Disposition: form-data; name=\"your-email\"\r\n\r\na@b.c\r\n--XX\r\nContent-Disposition: form-data; name=\"your-message\"\r\n\r\nhi\r\n--XX--\r\n",
+  { ["content-type"] = "multipart/form-data; boundary=XX", ["sec-fetch-mode"] = "cors" }, {})
+check(v == "b=1;ac=0;aj=1;j=0;f=your-email,your-message", "a CF7 REST submit (multipart, fetch): " .. tostring(v))
+
+v = run("POST", "/register", '{"email":"a@b.c"}', { ["content-type"] = "application/json" }, {})
+check(v == "b=1;ac=0;aj=1;j=1;f=", "a JSON body: j=1, aj=1, no form fields: " .. tostring(v))
+
+-- A header read cut at 1000 lines is an unknown, never "no fields".
+do
+  local saved = ngx.req.get_headers
+  ngx.req.get_headers = function() return FORM, "truncated" end
+  v = run("POST", "/register", "email=a%40b.c", FORM, {})
+  check(v == "b=0;ac=0;aj=0;j=0;f=", "truncated headers: b=0 (" .. tostring(v) .. ")")
+  ngx.req.get_headers = saved
+end
+-- "json" inside a multipart boundary is not a JSON body.
+v = run("POST", "/register",
+  "--json\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\na\r\n--json--\r\n",
+  { ["content-type"] = "multipart/form-data; boundary=json", ["sec-fetch-mode"] = "navigate" }, {})
+check(v == "b=1;ac=0;aj=0;j=0;f=email", "a boundary named json: j=0 (" .. tostring(v) .. ")")
+v = run("POST", "/register", '{"a":1}', { ["content-type"] = "application/vnd.api+json" }, {})
+check(v:find(";j=1;", 1, true), "a +json media type is JSON (" .. tostring(v) .. ")")
+-- Every field name present: the value still fits FORM_MAX (the flags come
+-- first, so a cut could only lose names).
+do
+  local parts = {}
+  for _, n in ipairs({ "register", "login", "email", "user_email", "username", "user_login", "password", "pwd",
+    "log", "user_pass", "woocommerce-register-nonce", "woocommerce-login-nonce", "woocommerce-lost-password-nonce",
+    "your-email", "your-name", "your-message", "message", "subject", "ne", "nn" }) do
+    parts[#parts + 1] = n .. "=1"
+  end
+  v = run("POST", "/register", table.concat(parts, "&"), FORM, {})
+  check(v:find("^b=1;ac=0;aj=0;j=0;f=") ~= nil, "flags first (" .. v .. ")")
+  check(select(2, v:gsub(",", ",")) == 19 and v:sub(-9) == "your-name",
+        "all 20 names fit FORM_MAX (" .. #v .. " bytes: " .. v .. ")")
+end
+
+-- ── The line ─────────────────────────────────────────────────────────────────
+local function line_for(var, body, headers, resp)
+  ngx._headers, ngx._body, ngx.header = headers or {}, body, resp or {}
+  ngx.var = var
+  local before = #sent
+  m.log()
+  for _, t in ipairs(timers) do t.cb(false, t.kind) end
+  timers = {}
+  return sent[#sent] ~= nil and #sent > before and sent[#sent] or nil
+end
+local base = { msec = "1000.000", remote_addr = "203.0.113.9", host = "x.gr", server_protocol = "HTTP/2.0",
+  status = "302", body_bytes_sent = "0", request_time = "0.1", upstream_response_time = "0.1",
+  cfm_upstream = "cfm_apache", cfm_bypass_ip = "0", scheme = "https" }
+local function var(method, uri)
+  local t = {}
+  for k, x in pairs(base) do t[k] = x end
+  t.request_method, t.request_uri = method, uri
+  return t
+end
+local function cols(l) local t = {} for c in (l:gsub("\n$", "") .. "\t"):gmatch("([^\t]*)\t") do t[#t + 1] = c end return t end
+
+local l = line_for(var("POST", "/my-account/?action=register"), "email=a%40b.c&register=1", FORM, {})
+local c = cols(l)
+check(#c == 16 and c[15] == "-" and c[16] == "b=1;ac=0;aj=0;j=0;f=email,register",
+  "a form POST that is not a login: the login column (0-based 14) is '-', the form column (0-based 15) the facts (" .. l .. ")")
+
+l = line_for(var("POST", "/wp-login.php?action=register"), "user_login=bob&user_email=a%40b.c", FORM, {})
+c = cols(l)
+check(#c == 16 and c[15]:find("^WP_LOGIN;") and c[16] == "b=1;ac=0;aj=0;j=0;f=user_email,user_login",
+  "wp-login.php?action=register carries both columns (" .. l .. ")")
+
+l = line_for(var("GET", "/my-account/"), nil, FORM, {})
+check(#cols(l) == 14, "every other line keeps 14 columns (" .. l .. ")")
+
+if fails > 0 then
+  io.stderr:write(fails .. " failure(s)\n")
+  os.exit(1)
+end
+print("cfm_log_form_test: OK")
