@@ -113,7 +113,8 @@ known	contact	/*index.php?route=information/contact|send	recipe
 known	register	/my-account	recipe
 known	register	/*/my-account	recipe
 known	register	/*/my-account/*	recipe
-known	newsletter	/*wp-admin/admin-ajax.php?action=tnp	cfm
+known	newsletter	/*wp-admin/admin-ajax.php?action=tnp&na=s	cfm
+known	newsletter	/*wp-admin/admin-ajax.php?action=tnp&na=ajaxsub	cfm
 known	newsletter	/?na=s	cfm
 known	newsletter	/?na=ajaxsub	cfm
 known	contact	/epikinonia	cfm
@@ -133,6 +134,11 @@ case	/epikoinonia	<empty>	contact
 case	/wp-json/contact-form-7/v1/contact-forms/12/feedback	<empty>	contact
 case	/wp-admin/admin-ajax.php	action=tnp&na=s	newsletter
 case	/	na=s	newsletter
+case	/wp-admin/admin-ajax.php	action=tnp&na=ajaxsub	newsletter
+case	/wp-admin/admin-ajax.php	action=tnp&na=ocu	none
+case	/wp-admin/admin-ajax.php	action=tnp&na=uc	none
+case	/	na=ocu	none
+case	/	na=u	none
 case	/wp-admin/admin-ajax.php	action=heartbeat	none
 case	/wp-comments-post.php	<empty>	excluded
 case	/	wc-ajax=checkout	excluded

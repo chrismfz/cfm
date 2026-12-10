@@ -20,7 +20,22 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **`form_abuse` shadow signal (P9 F0): three fixes from its first day on the fleet.**
+  - A deploy no longer blinds it: each endpoint's 24-hour windows (hourly
+    counts, clients, networks, ASNs) and each vhost's readers are saved
+    in `/var/lib/cfm/form_abuse.json` with the baseline and restored at
+    start. Before, every restart put each endpoint at 0 POSTs and under
+    the 10-a-day floor for up to a day.
+  - A GET of the form's own page (a path-only endpoint such as
+    `/my-account`) no longer counts as a reader of the site. A pool
+    that fetches the form before posting made itself a quarter of a
+    small shop's readers and kept its lift at ~4 (21 accounts created on
+    one shop, never `would_arm`).
+  - The Newsletter plugin's endpoint is its subscription only (`na=s`,
+    `na=ajaxsub`): its one-click unsubscribe (`na=ocu`, POSTed by Gmail
+    for the user, RFC 8058) read `would_arm=1` from Google's addresses.
+    Shadow only: nothing was challenged.
 
 ## 2026.12.10
 

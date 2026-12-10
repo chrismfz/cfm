@@ -171,8 +171,14 @@ The doctrine is challenge-arming.md §5.1. For forms it means:
 - **Known.** The recipe's table (`REGISTER_PLATFORMS` in `rules-model.js`)
   for registration and password reset, plus a contact / newsletter table
   to add: CF7's REST `…/contact-forms/<id>/feedback`, the Newsletter
-  plugin's `admin-ajax?action=tnp`, `contact` / `epikoinonia` /
-  `επικοινωνία` page slugs.
+  plugin's subscription (`admin-ajax?action=tnp` with `na=s` or
+  `na=ajaxsub`, and `/?na=s`, `/?na=ajaxsub`), `contact` / `epikoinonia` /
+  `επικοινωνία` page slugs. Only the subscription: the plugin's other
+  actions on the same URL are not forms. `na=ocu` is its one-click
+  unsubscribe, which a mail provider POSTs for the user (RFC 8058
+  `List-Unsubscribe-Post`, from Google's own addresses for Gmail); the
+  2026-12-10 read had it at `would_arm=1` on divramis.gr, and a challenge
+  there would break unsubscribing.
 - **Learned.** Any endpoint of a vhost that receives POSTs whose responses
   are 200 / 302 and that the known table does not name.
   - Learned paths are chosen by whoever posts, so they are capped per
@@ -400,7 +406,18 @@ Where it differs from the plan above, or fills it in:
   < 400, no asset, not CFM's own) per /24 (/48), today and yesterday (UTC),
   256 networks a vhost plus an "other" count; a vhost is tracked from its
   first form POST, so its first readings have no readers
-  (`readers_unknown`, lift `?`) until 20 GETs are counted. The readers'
+  (`readers_unknown`, lift `?`) until 20 GETs are counted. A GET of a
+  known endpoint's own page is not a read: a pool fetches the form before
+  posting to it, and on a small shop those fetches were a quarter of the
+  readers, which held its lift at ~4 (AS219329 on mak-xyl.gr, 21 accounts
+  in 22 POSTs, 2026-12-10 read). A person who sends the form reads other
+  pages too. Only an endpoint matched by a path-only line has a page (its
+  key, e.g. `/my-account`): a query-routed one sits on a front controller
+  (`/index.php?route=account/register` is every page of a shop without
+  friendly URLs), a line such as `/?na=s` matches any path, and a learned
+  endpoint or one on `/` could be any page; none of them takes readers
+  away. The cost: a customer who only opens the account page to log in
+  is not counted as a reader either. The readers'
   ASNs are looked up per network, in a two-generation cache (an
   unresolved ASN is never cached). A lift is unknown (`net:?:pct`), never
   large, when the readers overflowed the 256 networks or an ASN could not
@@ -428,8 +445,16 @@ Where it differs from the plan above, or fills it in:
   (`base_young`) and a baseline of 0 counts as 1. Saved to
   `/var/lib/cfm/form_abuse.json` every 5 minutes and on stop
   (`FormAbusePath`, 0600, atomic, at most 16 MiB; a load clamps dates to
-  now and drops what fails the caps); the windows themselves start empty
-  after a restart.
+  now and drops what fails the caps). The 24 h windows go into the same
+  file: each endpoint's counted hours, its clients (with a client's last
+  address and ASN), networks and ASNs, and each tracked vhost's readers;
+  a load keeps only what is still inside the 24 h by its own clock and
+  drops what no ledger could have written. Before 2026-12-10 they started
+  empty, so every deploy put each endpoint under the 10-a-day floor for up
+  to a day (b2bnodo: 114 POSTs at 16:31, 10 at 17:44 after the 16:34
+  deploy). The minute ring (`posts10m`) and the document-GET memory are not
+  saved. Should the windows push the file past 16 MiB, the baseline is
+  saved without them.
 - **The relative rule's speed leg** is `fast` (the median delay at most
   half the site's own median, or 3 s with no site reading) **or** `seq`
   (≥ 80 % of the known POSTs from clients that read nothing else, with ≥ 3
