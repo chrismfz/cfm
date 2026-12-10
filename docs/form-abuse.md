@@ -317,7 +317,8 @@ These are a starting point for the F0 read, not decided.
   form the known table lacks.
 - **The client row** (since 2026-12-10): `form_abuse_client`, one per
   client of a known endpoint per closed day, written with that endpoint's
-  row (so only on a day the endpoint reached the floor, 10 POSTs, or read
+  row (so none for a day whose close came over an hour late or was lost,
+  and only on a day the endpoint reached the floor, 10 POSTs, or read
   would_arm), so the fleet's per-IP reputation (cfm-web `ip_reputation`) can
   collect form abuse. Evidence, never a verdict: the site's answer is a
   field (`ok`), not a filter (a run of refused registrations is as much
@@ -330,9 +331,16 @@ These are a starting point for the F0 read, not decided.
     network, as a whole, dominated the endpoint. A per-network lift alone
     was tried in review and read people (three visitors of one office /24,
     a phone moving inside its carrier's /24): a network whose only readers
-    are its posters reads lifted on any vhost with ~100 reads a post;
+    are its posters reads lifted on any vhost with ~100 reads a post.
+    The cost: an audience that registers through one mailed link from one
+    small ASN (a school, a company) dominates too, and each of its clients
+    is named, one POST each. The lift is the close's reading (the ring's
+    last 24 h); the endpoint row's `why` is its verdict's, so on an arm day
+    the two can differ;
   - `posts`: 5+ POSTs to that endpoint (a person sends a form once or
-    twice, a few more past a validation error);
+    twice, a few more past a validation error). Refused and challenged
+    POSTs count: a visitor retrying past a WAF false positive gets one, and
+    so can an address shared behind a CGNAT or an office NAT (`mark` too);
   - `mark`: 2+ successful registrations that UTC day (would_mark reads the
     same over the last 24 h).
 

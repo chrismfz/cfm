@@ -974,7 +974,7 @@ func TestFormAbuse_ClientRows(t *testing.T) {
 		p := ev.Payload
 		if ev.Host != host || ev.Mode != "shadow" || ev.Reason != "register" || p["path"] != "/my-account" ||
 			p["posts"] != 2 || p["ok"] != 2 || p["day"] != "2026-12-09" || p["asn"] != "AS1077" ||
-			!strings.Contains(p["why"].(string), "lift_net") || !strings.Contains(p["why"].(string), "mark") ||
+			p["why"] != "lift_net,lift_asn,mark" || !strings.HasPrefix(p["lift_asn"].(string), "AS1077:") ||
 			!strings.HasPrefix(p["lift_net"].(string), "185.77.77.0/24:") {
 			t.Errorf("drip row: %+v", ev)
 		}
@@ -992,10 +992,8 @@ func TestFormAbuse_ClientRows(t *testing.T) {
 	}
 }
 
-// One POST from a network no reader came from reads lifted on a quiet
-// endpoint (1 of 12 POSTs against half a read of 120), but one POST is not
-// a pattern: no row (a phone that read the page over another carrier
-// address).
+// One POST from a network no reader came from: the network did not
+// dominate the endpoint (1 of 12 POSTs), so its client is not named.
 func TestFormAbuse_ClientRowsOnePostIsNoPattern(t *testing.T) {
 	l, rows, _ := formTestLedger(t)
 	host := "shop.example.gr"
@@ -1077,8 +1075,8 @@ func TestFormAbuse_ClientRowsSpreadDrip(t *testing.T) {
 }
 
 // One person whose phone changed address inside its carrier's /24 between
-// two submits is two clients of a lifted network, but no pattern: a
-// network needs three posting clients alone, or two among three lifted.
+// two submits: two clients of a network no reader came from, but 2 of 13
+// POSTs is no network dominating the endpoint, so neither is named.
 func TestFormAbuse_ClientRowsTwoAddressesOneNet(t *testing.T) {
 	l, rows, _ := formTestLedger(t)
 	host := "shop.example.gr"
@@ -1098,5 +1096,37 @@ func TestFormAbuse_ClientRowsTwoAddressesOneNet(t *testing.T) {
 		if ev.Type == "form_abuse_client" {
 			t.Errorf("client row: %+v", ev)
 		}
+	}
+}
+
+// One ASN spread over separate /24s with most of the POSTs: its clients are
+// named for the ASN, none for a network (each /24 is 2 of 13).
+func TestFormAbuse_ClientRowsDominantASN(t *testing.T) {
+	l, rows, _ := formTestLedger(t)
+	host := "shop.example.gr"
+	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	ref := "https://shop.example.gr/my-account/"
+	formPost(l, "62.0.0.10", host, "/my-account/", ref, formRegOK, 302, t0)
+	formSeedReaders(l, host, t0.Add(time.Minute))
+	for i := 0; i < 2; i++ {
+		for n := 0; n < 6; n++ {
+			formPost(l, fmt.Sprintf("193.%d.77.10", n), host, "/my-account/", ref, formRegRefused, 200, t0.Add(time.Duration(20+i*6+n)*time.Minute))
+		}
+	}
+	l.tick(t0.Add(45 * time.Minute))
+	*rows = nil
+	l.tick(time.Date(2026, 12, 10, 0, 5, 0, 0, time.UTC))
+	n := 0
+	for _, ev := range *rows {
+		if ev.Type != "form_abuse_client" {
+			continue
+		}
+		n++
+		if ev.Payload["why"] != "lift_asn" || ev.Payload["lift_net"] != "-" || ev.Payload["posts"] != 2 {
+			t.Errorf("ASN row: %+v", ev)
+		}
+	}
+	if n != 6 {
+		t.Fatalf("client rows = %d", n)
 	}
 }
