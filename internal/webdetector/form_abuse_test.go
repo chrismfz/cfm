@@ -1083,3 +1083,28 @@ func TestFormAbuse_ClientRowsSpreadDrip(t *testing.T) {
 		t.Errorf("ordinary visitor posting twice: %+v", got["62.7.7.50"])
 	}
 }
+
+// One person whose phone changed address inside its carrier's /24 between
+// two submits is two clients of a lifted network, but no pattern: a
+// network needs three posting clients alone, or two among three lifted.
+func TestFormAbuse_ClientRowsTwoAddressesOneNet(t *testing.T) {
+	l, rows, _ := formTestLedger(t)
+	host := "shop.example.gr"
+	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	ref := "https://shop.example.gr/my-account/"
+	formPost(l, "62.0.0.10", host, "/my-account/", ref, formRegOK, 302, t0)
+	formSeedReaders(l, host, t0.Add(time.Minute))
+	for i := 1; i <= 10; i++ {
+		formPost(l, fmt.Sprintf("62.%d.%d.10", i, i), host, "/my-account/", ref, formRegOK, 302, t0.Add(time.Duration(20+i)*time.Minute))
+	}
+	formPost(l, "46.103.5.10", host, "/my-account/", ref, formRegRefused, 200, t0.Add(40*time.Minute))
+	formPost(l, "46.103.5.77", host, "/my-account/", ref, formRegOK, 302, t0.Add(45*time.Minute))
+	l.tick(t0.Add(50 * time.Minute))
+	*rows = nil
+	l.tick(time.Date(2026, 12, 10, 0, 5, 0, 0, time.UTC))
+	for _, ev := range *rows {
+		if ev.Type == "form_abuse_client" {
+			t.Errorf("client row: %+v", ev)
+		}
+	}
+}

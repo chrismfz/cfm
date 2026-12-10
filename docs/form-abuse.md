@@ -323,11 +323,12 @@ These are a starting point for the F0 read, not decided.
   field (`ok`), not a filter (a run of refused registrations is as much
   material as accepted ones), and nothing acts on it. A client gets one
   when any of these holds that day (`why=`):
-  - `lift_net` / `lift_asn`: its /24 (IPv6 /48) or its ASN had 2+
-    posting clients that day and read lifted (≥ 10) against the vhost's
-    readers, the test the day's clean count uses. One visitor posting
-    twice, or a phone that read the page over another carrier address, is
-    no pattern. The network's and ASN's POSTs are summed from the client
+  - `lift_net` / `lift_asn`: its /24 (IPv6 /48) or its ASN read lifted
+    (≥ 10) against the vhost's readers, the test the day's clean count
+    uses, with 3+ posting clients that day, or with 2+ when 3+ networks
+    (ASNs) lifted on the endpoint that day. One visitor posting twice, a
+    phone that moved inside its carrier's /24 between two submits, or two
+    neighbours, is no pattern. The network's and ASN's POSTs are summed from the client
     set (64), not the 16-member network and ASN sets a drip over many
     networks churns; past the client cap a sum is a lower bound, so a lift
     can only read low;
@@ -343,7 +344,9 @@ These are a starting point for the F0 read, not decided.
   whole day). At most 64 a day per endpoint (the client set's cap: past
   it, the fewest-posting clients were evicted, and one evicted and seen
   again counts from 0, so `posts` / `ok` can read low with `partial=0`).
-  Learned endpoints write
+  Not seen: a farm posting once from each address, one address per /24
+  and per ASN (no network or ASN has two clients, no client five POSTs),
+  so no rows is not "no abuse". Learned endpoints write
   none. cfm-web should take the type at weight 0 until a fleet read of
   the rows shows what they hold (separate repository).
 - **The readings** are also served by the admin-only

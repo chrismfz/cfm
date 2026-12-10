@@ -33,9 +33,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **Shadow signal `form_abuse`: a per-IP `detection_history` row,
   `form_abuse_client`.** At each day's close, one row per client of a known
   form endpoint (registration, password reset, contact, newsletter) that
-  reached 10 POSTs that day: a client whose network or ASN had two or more
-  posting clients and read lifted against the vhost's readers, or that posted
-  5+ times, or registered successfully twice or more.
+  reached 10 POSTs that day (or read would_arm): a client whose network or ASN
+  read lifted against the vhost's readers with three or more posting clients
+  (two, when three networks lifted that day), or that posted 5+ times, or
+  registered successfully twice or more.
   The site's answer is a field, not a filter, so refused runs are collected
   too. It is material for the fleet's per-IP reputation (cfm-web
   `ip_reputation`), shadow only: nothing acts on it. At most 64 a day per

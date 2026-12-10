@@ -100,6 +100,10 @@ const (
 	// counts for a client row (one visitor posting twice, or a phone that
 	// read the page over another carrier address, is not a pattern)
 	formClientRowNetClients = 2
+	// ... and it counts alone with this many, or with this many lifted
+	// networks (ASNs) on the endpoint that day
+	formClientRowNetAlone   = 3
+	formClientRowNetsLifted = 3
 	formSiteReaderMin       = 3 // a network with this many document GETs is the site's own
 )
 
@@ -1409,9 +1413,11 @@ func (l *formLedger) closeDayLocked(ep *formEP, day int64, now time.Time, reader
 
 // clientRowsLocked is a known endpoint's form_abuse_client rows for a closed
 // day: one per client (at most formSetCap) that posted that day and
-//   - whose network (/24, IPv6 /48) or ASN had formClientRowNetClients+
-//     posting clients that day and read lifted against the vhost's readers
-//     (lift >= formLiftArm, the test the day's clean count uses), or
+//   - whose network (/24, IPv6 /48) or ASN read lifted against the vhost's
+//     readers (lift >= formLiftArm, the test the day's clean count uses)
+//     with formClientRowNetAlone+ posting clients that day, or with
+//     formClientRowNetClients+ when formClientRowNetsLifted+ networks
+//     (ASNs) lifted that day, or
 //   - that posted formClientRowPosts+ times, or
 //   - (register) succeeded formMarkOK+ times that day.
 //
@@ -1460,23 +1466,48 @@ func (l *formLedger) clientRowsLocked(ep *formEP, day int64, dayPosts int, parti
 		cs = append(cs, c)
 	}
 	lv := l.liftViewLocked(ep.host, now.Unix()/86400, readerASN)
+	// a network's (an ASN's) lift: its label, and whether it counts. Two
+	// posting clients are not enough alone (a phone moving inside its
+	// carrier's /24, two neighbours): it counts with formClientRowNetAlone
+	// clients, or when formClientRowNetsLifted networks (ASNs) lifted that
+	// day (a drip spread over many).
+	lift := func(t map[string]*agg, f func(string, int, int) (float64, bool), label func(string) string) map[string]string {
+		strs, lifted := map[string]string{}, map[string]bool{}
+		for k, a := range t {
+			if a.clients < formClientRowNetClients {
+				continue
+			}
+			x, known := f(k, a.posts, dayPosts)
+			strs[k] = formLiftStr(label(k), x, known, a.posts, dayPosts)
+			if known && x >= formLiftArm {
+				lifted[k] = true
+			}
+		}
+		spread := len(lifted) >= formClientRowNetsLifted
+		for k := range lifted {
+			if spread || t[k].clients >= formClientRowNetAlone {
+				strs[k] = "+" + strs[k]
+			}
+		}
+		return strs
+	}
+	netLift := lift(nets, lv.net, func(k string) string { return k })
+	asnLift := lift(asns, lv.asn, func(k string) string { return "AS" + k })
 	var out []HistoryEvent
 	for _, c := range cs {
 		var why []string
 		liftNet, liftASN, asn := "-", "-", ""
-		if a := nets[c.net]; a.clients >= formClientRowNetClients {
-			x, known := lv.net(c.net, a.posts, dayPosts)
-			liftNet = formLiftStr(c.net, x, known, a.posts, dayPosts)
-			if known && x >= formLiftArm {
+		if s, ok := netLift[c.net]; ok {
+			liftNet = strings.TrimPrefix(s, "+")
+			if s != liftNet {
 				why = append(why, "lift_net")
 			}
 		}
 		if c.asn != "" {
 			asn = "AS" + c.asn
-			if a := asns[c.asn]; a.clients >= formClientRowNetClients {
-				x, known := lv.asn(c.asn, a.posts, dayPosts)
-				liftASN = formLiftStr(asn, x, known, a.posts, dayPosts)
-				if known && x >= formLiftArm {
+			if s, ok := asnLift[c.asn]; ok {
+				liftASN = strings.TrimPrefix(s, "+")
+				if s != liftASN {
 					why = append(why, "lift_asn")
 				}
 			}
