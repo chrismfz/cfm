@@ -76,6 +76,7 @@ type formArmState struct {
 	// mine: the automatic rules seen, ident → until (a rule gone before its
 	// until was removed by an operator)
 	mine   map[string]time.Time
+	ids    map[string]string    // ident → the rule's id (a removal vs an edit)
 	tomb   map[string]time.Time // ident → no re-arm before
 	logged map[string]time.Time // ident+reason → last skip line
 	// arms: how many times this daemon armed an endpoint (auto_on), the
@@ -86,7 +87,7 @@ type formArmState struct {
 var formArms = newFormArmState()
 
 func newFormArmState() *formArmState {
-	return &formArmState{mine: map[string]time.Time{}, tomb: map[string]time.Time{}, logged: map[string]time.Time{}, arms: map[string]int{}}
+	return &formArmState{mine: map[string]time.Time{}, ids: map[string]string{}, tomb: map[string]time.Time{}, logged: map[string]time.Time{}, arms: map[string]int{}}
 }
 
 func formArmIdent(host, path string) string { return host + "\x00" + path }
@@ -165,10 +166,22 @@ func formArmRulePath(key string) (string, bool) {
 // challenge page, whatever share of its POSTs the attack makes.
 func formArmAJAXPath(key string) bool {
 	k := strings.ToLower(key)
-	for _, m := range []string{"wp-json", "ajax", "rest_route", "/api/", "graphql"} {
+	for _, m := range []string{"wp-json", "wc-ajax", "ajaxsub", "rest_route", "/api/", "graphql"} {
 		if strings.Contains(k, m) {
 			return true
 		}
+	}
+	if strings.Contains(k, "admin-ajax") {
+		// admin-ajax is a fetch endpoint, except the Newsletter plugin's
+		// subscribe form (action=tnp&na=s), a native form submit (the
+		// seretistravel incident); its facts still guard it
+		_, q, _ := strings.Cut(k, "?")
+		for _, kv := range strings.Split(q, "&") {
+			if kv == "na=s" {
+				return false
+			}
+		}
+		return true
 	}
 	return false
 }
@@ -247,19 +260,26 @@ func (e *Engine) applyFormArms(now time.Time, arms []FormAbuseReading) {
 			host, formArmLogPath(path), reason, extra)
 	}
 
-	// A rule this node wrote, gone before its until: an operator removed it.
+	// A rule this node wrote, gone before its until: an operator removed it,
+	// or edited it out of the automatic shape (it is then the operator's).
 	for ident, until := range fa.mine {
 		if _, ok := auto[ident]; ok {
 			continue
 		}
+		id := fa.ids[ident]
 		delete(fa.mine, ident)
+		delete(fa.ids, ident)
 		if now.Before(until) {
 			fa.tomb[ident] = now.Add(formArmTombstone)
 			host, path, _ := strings.Cut(ident, "\x00")
-			rows = append(rows, formArmRow(now, "removed_by_operator", host, path, "", time.Time{}, nil, 0))
+			act := "removed_by_operator"
+			if _, still := st.Get(id); id != "" && still {
+				act = "changed_by_operator"
+			}
+			rows = append(rows, formArmRow(now, act, host, path, id, time.Time{}, nil, 0))
 			if logOn {
-				logging.LogfCHALLENGES("[challenge][form] action=removed_by_operator host=%s path=%s no_rearm_for=%s",
-					host, formArmLogPath(path), formArmTombstone)
+				logging.LogfCHALLENGES("[challenge][form] action=%s host=%s path=%s rule_id=%s no_rearm_for=%s",
+					act, host, formArmLogPath(path), id, formArmTombstone)
 			}
 		}
 	}
@@ -279,10 +299,12 @@ func (e *Engine) applyFormArms(now time.Time, arms []FormAbuseReading) {
 		if why == "" || !r.Enabled {
 			// a disabled one stays: it is the operator's "keep it off"
 			fa.mine[ident] = r.Match.untilAt
+			fa.ids[ident] = r.ID
 			continue
 		}
 		if st.Remove(r.ID) {
 			delete(fa.mine, ident)
+			delete(fa.ids, ident)
 			delete(auto, ident)
 			if !r.Match.Expired(now) {
 				live--
@@ -307,7 +329,7 @@ func (e *Engine) applyFormArms(now time.Time, arms []FormAbuseReading) {
 		}
 		ident := formArmIdent(host, path)
 		if t, ok := fa.tomb[ident]; ok && now.Before(t) {
-			skip(host, path, "removed_by_operator", "")
+			skip(host, path, "operator_tombstone", "")
 			continue
 		}
 		// AJAX: by its path, by its share, or by any count at all (the
@@ -354,10 +376,12 @@ func (e *Engine) applyFormArms(now time.Time, arms []FormAbuseReading) {
 			if nr.Match.untilAt.IsZero() {
 				// an operator removed its until: theirs to keep, nothing to refresh
 				fa.mine[ident] = time.Time{}
+				fa.ids[ident] = nr.ID
 				continue
 			}
 			until = nr.Match.untilAt
 			fa.mine[ident] = until
+			fa.ids[ident] = nr.ID
 			auto[ident] = nr
 			act := "auto_refresh"
 			if !wasLive {
@@ -399,6 +423,7 @@ func (e *Engine) applyFormArms(now time.Time, arms []FormAbuseReading) {
 			continue
 		}
 		fa.mine[ident] = until
+		fa.ids[ident] = nr.ID
 		auto[ident] = nr
 		live++
 		perHost[host]++

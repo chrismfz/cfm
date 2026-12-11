@@ -468,3 +468,44 @@ func TestFormAutoArm_ExpiredRearmRespectsTheCap(t *testing.T) {
 		t.Fatalf("live = %d, want the cap %d", live, formArmMaxHost)
 	}
 }
+
+func TestFormAutoArm_AJAXPaths(t *testing.T) {
+	for k, want := range map[string]bool{
+		"/wp-json/contact-form-7/v1/contact-forms/5/feedback": true,
+		"/?na=ajaxsub":                             true,
+		"/?wc-ajax=add_to_cart":                    true,
+		"/wp-admin/admin-ajax.php?action=x":        true,
+		"/wp-admin/admin-ajax.php?action=tnp&na=s": false, // Newsletter's native subscribe form
+		"/?na=s":    false,
+		"/register": false,
+	} {
+		if got := formArmAJAXPath(k); got != want {
+			t.Errorf("formArmAJAXPath(%q) = %v, want %v", k, got, want)
+		}
+	}
+}
+
+// An operator who edits the node's rule out of its shape gets a
+// changed_by_operator row, not a removal.
+func TestFormAutoArm_EditIsNotARemoval(t *testing.T) {
+	e, logs := formArmTestEngine(t)
+	now := time.Now()
+	in := []FormAbuseReading{formArmReading("a.gr", "/register")}
+	e.applyFormArms(now, in)
+	r := formAutoRules(e)[0]
+	r.Action.Type = TrafficActionBlock
+	if _, err := e.TrafficRuleUpdate(r.ID, r); err != nil {
+		t.Fatal(err)
+	}
+	e.applyFormArms(now.Add(time.Minute), in)
+	l := logs()
+	if !strings.Contains(l, `"changed_by_operator"`) || strings.Contains(l, `"removed_by_operator"`) {
+		t.Fatalf("lines: %s", l)
+	}
+	if got, _ := e.trafficRules.Get(r.ID); got.Action.Type != TrafficActionBlock {
+		t.Fatalf("the operator's edit was touched: %+v", got)
+	}
+	if n := len(formAutoRules(e)); n != 0 {
+		t.Fatalf("re-armed next to the operator's rule: %d", n)
+	}
+}

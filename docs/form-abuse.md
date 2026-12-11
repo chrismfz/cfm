@@ -595,8 +595,9 @@ auto-written traffic rule.
   with that note AND its shape (one vhost, one path, POST, `challenge_v2`,
   priority 9000). Without that, a tenant could fill the node cap with
   look-alike rules on its own vhost.
-- **Never:** an AJAX form: by its path (`wp-json`, `ajax`, `rest_route`,
-  `/api/`, `graphql`), by its share (≥ 10 % of its POSTs) or by any 2 AJAX
+- **Never:** an AJAX form: by its path (`wp-json`, `wc-ajax`, `ajaxsub`,
+  `rest_route`, `/api/`, `graphql`, and `admin-ajax` except the Newsletter
+  subscribe form `action=tnp&na=s`, a native submit), by its share (≥ 10 % of its POSTs) or by any 2 AJAX
   POSTs in 24 h (the attack's own POSTs dilute the share; a fetch cannot
   show a challenge page). An endpoint where under 90 % of the POSTs carried
   the edge's form facts (the AJAX reading is then unknown, never 0). A key
@@ -611,7 +612,7 @@ auto-written traffic rule.
   arms nothing new and removes the live automatic rules at the next tick
   (a disabled one stays).
 - **Lines:** `[challenge][form] action=auto_on|auto_refresh|auto_off|
-  removed_by_operator|would_arm_skipped host= path= …` in the challenges
+  removed_by_operator|changed_by_operator|would_arm_skipped host= path= …` in the challenges
   log, and a `challenge_form_arm` detection_history row per arm
   (`auto_on`), take-down (`auto_off:<why>`) and operator removal, never per
   refresh: the endpoint, the rule id and until, the counts, the top network
@@ -625,7 +626,11 @@ auto-written traffic rule.
   lift), the per-client mark and clearance revoke (a farm that solves once
   posts freely for the clearance's life), the tenant badge and the tenant
   tombstone, the cfm-admin badge.
-- **Known gaps:** only a host-wide Challenge exclude stops the arm; an
+- **Known gaps:** a farm that sends two AJAX-looking POSTs a day (an
+  `X-Requested-With` header) keeps the arm off, and one driving real
+  browsers through fetch never arms it; after the upgrade that added the
+  facts counter an endpoint reads `no_form_facts` until its 24 h window
+  holds mostly new POSTs (up to a day); only a host-wide Challenge exclude stops the arm; an
   exclude-file entry for an IP, UA, ASN or path on the host (a monitor, an
   integration posting to the form) does not, since the bridge's hot exclude
   lifts the vhost challenge, never a rule's (to spare one, add an operator
