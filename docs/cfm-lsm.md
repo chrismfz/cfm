@@ -318,7 +318,11 @@ ioctl, such as tmpfs or procfs, the selftest's own keys, or a pin set
 from before this change) still matches on (dev, ino) alone, as before.
 What is left: a watched path replaced by a file whose number and
 generation are both new is not watched until the next sync (at most
-60 s), as before.
+60 s), as before. The generation is read through an open fd, so the daemon
+opens each watched path read-only (nothing is read) once a minute: an
+audit rule with `r` on `/etc/shadow`, an `IN_OPEN` inotify watcher or an
+on-access scanner sees those opens from `cfm`. A selftest drops the
+generation of its own temp files' keys, which can equal a stale key.
 
 **Two path classes** (`internal/lsm/maps.go`):
 

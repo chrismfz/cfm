@@ -147,6 +147,7 @@ type selftestEnv struct {
 	watchedDir  string
 	fs006       *os.File // opened by root before the dir was handed over
 	watchedMap  *ebpf.Map
+	gensMap     *ebpf.Map // cfm_watched_inode_gens; nil on older pins
 	knobMap     *ebpf.Map
 	injWatched  []inodeKey
 	injKnob     []inodeKey
@@ -488,6 +489,9 @@ func (e *selftestEnv) prepare() error {
 			}
 			e.injWatched = append(e.injWatched, k)
 		}
+		if g, err := ebpf.LoadPinnedMap(filepath.Join(DefaultPinDir, pinSubdirMaps, pinFileMapWatchedInodeGens), nil); err == nil {
+			e.gensMap = g
+		}
 	}
 	if m, err := ebpf.LoadPinnedMap(filepath.Join(DefaultPinDir, pinSubdirMaps, pinFileMapKernelKnobInodes), nil); err == nil {
 		e.knobMap = m
@@ -539,11 +543,27 @@ func (e *selftestEnv) inject() {
 			_ = e.watchedMap.Update(k, &v, ebpf.UpdateNoExist)
 		}
 	}
+	if e.gensMap != nil {
+		forgetInjectedGens(ebpfInodeKeyStore[uint32]{m: e.gensMap}, e.injWatched)
+	}
 	if e.knobMap != nil {
 		v := knobTrustValue
 		for _, k := range e.injKnob {
 			_ = e.knobMap.Update(k, &v, ebpf.UpdateNoExist)
 		}
+	}
+}
+
+// forgetInjectedGens drops any generation recorded for the run's watched
+// keys. A temp file can get the inode number a watched file freed by a
+// rename less than a sync ago; its key is then the stale watched key, and
+// the stale key's generation (the old file's) would make FS-005/FS-006
+// skip the trigger. Without an entry the key matches on (dev, ino) alone.
+// The re-sync never writes one back: it reads generations from the
+// watched paths only, and none of them resolves to the temp file.
+func forgetInjectedGens(store inodeKeyStore[uint32], keys []inodeKey) {
+	for _, k := range keys {
+		_ = store.del(k)
 	}
 }
 
@@ -568,6 +588,9 @@ func (e *selftestEnv) doCleanup() {
 			_ = e.watchedMap.Delete(k)
 		}
 		e.watchedMap.Close()
+	}
+	if e.gensMap != nil {
+		e.gensMap.Close()
 	}
 	if e.knobMap != nil {
 		for _, k := range e.injKnob {

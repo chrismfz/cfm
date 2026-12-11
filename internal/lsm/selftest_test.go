@@ -421,3 +421,30 @@ func TestKnobRefreshLogsOnlyAChange(t *testing.T) {
 		}
 	}
 }
+
+type fakeGenStore struct{ m map[inodeKey]uint32 }
+
+func (f *fakeGenStore) keys() ([]inodeKey, error) {
+	var out []inodeKey
+	for k := range f.m {
+		out = append(out, k)
+	}
+	return out, nil
+}
+func (f *fakeGenStore) put(k inodeKey, v uint32) error { f.m[k] = v; return nil }
+func (f *fakeGenStore) del(k inodeKey) error           { delete(f.m, k); return nil }
+
+// A selftest temp file that reuses a freed watched number shares the stale
+// key; the old file's generation must not hide the trigger.
+func TestSelftestForgetsGensOfItsKeys(t *testing.T) {
+	stale := inodeKey{Dev: 2049, Ino: 1234}
+	other := inodeKey{Dev: 2049, Ino: 99}
+	st := &fakeGenStore{m: map[inodeKey]uint32{stale: 7, other: 8}}
+	forgetInjectedGens(st, []inodeKey{stale, {Dev: 2049, Ino: 5}})
+	if _, ok := st.m[stale]; ok {
+		t.Fatal("the injected key kept the stale generation")
+	}
+	if st.m[other] != 8 {
+		t.Fatal("a real watched key lost its generation")
+	}
+}
