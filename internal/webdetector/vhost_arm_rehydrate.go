@@ -41,7 +41,11 @@ import (
 //     excluded or put on CHALLENGE_VHOST_IGNORE meanwhile, and an arm whose
 //     trigger the new config no longer arms (score_on with
 //     CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM = 0, a uniqip trigger with
-//     CHALLENGE_SUSPICIOUS_VHOST_UNIQIP = 0).
+//     CHALLENGE_SUSPICIOUS_VHOST_UNIQIP = 0, uniqip_max with
+//     CHALLENGE_SUSPICIOUS_VHOST_UNIQIP_MAX = 0).
+//   - Until the adopting Engine's window is full (one horizon), the P4
+//     reading would_lift reason=cooled is not taken (an empty window would
+//     read cooled).
 //
 // An adopted arm keeps its on time (the outcome's duration and the arms
 // page read it), and is held until the later of its own holddown and one
@@ -118,7 +122,11 @@ func rehydratePlan(on, first, prevUntil, now time.Time, hold, horizon time.Durat
 		first = now
 	}
 	w := now.Add(horizon)
-	if c := first.Add(armRehydrateMaxExtend); w.After(c) {
+	maxExt := armRehydrateMaxExtend
+	if horizon > maxExt { // a horizon over an hour (LONG_FACTOR x WINDOW): one full window
+		maxExt = horizon
+	}
+	if c := first.Add(maxExt); w.After(c) {
 		w = c
 	}
 	until := on.Add(hold)
@@ -300,6 +308,7 @@ func (l *armLedger) adopt(engine uint64, held map[string]bool, ok func(host, tri
 		a.engine = engine
 		a.rehydrated++
 		a.rehydFirst, a.rehydUntil = first, until
+		a.rehydWarm = now.Add(horizon)
 		out = append(out, vhostArmSnap{Host: host, Trigger: a.trigger, On: a.on, RehydFirst: first, RehydUntil: until})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Host < out[j].Host })
@@ -323,7 +332,7 @@ func (l *armLedger) restore(a vhostArmSnap, engine uint64, now time.Time, hold, 
 	l.open[a.Host] = &armRecord{
 		host: a.Host, trigger: a.Trigger, on: a.On, score: a.Score, uniq: a.Uniq,
 		streak: a.Streak, steps: a.Steps, engine: engine, rehydrated: a.Rehyd + 1,
-		rehydFirst: first, rehydUntil: until,
+		rehydFirst: first, rehydUntil: until, rehydWarm: now.Add(horizon),
 		chal: map[string]bool{}, solved: map[string]struct{}{},
 	}
 	return until, true

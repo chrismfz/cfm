@@ -125,6 +125,9 @@ type armRecord struct {
 	// rehydFirst / rehydUntil: the first adoption of its current burst and
 	// the hold the last adoption gave it (rehydratePlan).
 	rehydFirst, rehydUntil time.Time
+	// rehydWarm: until then the adopting Engine's window is not full, so
+	// would_lift reason=cooled is not read (markCooled).
+	rehydWarm time.Time
 	onCtx       string // the auto_on_ctx readings
 	// target: the would_target reading at the arm (P8 S0, log only:
 	// abuse_shadow_vhost_target.go), "" when it was not taken.
@@ -487,7 +490,7 @@ func (l *armLedger) markCooled(host string, now time.Time) (since time.Duration,
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	a := l.open[host]
-	if a == nil || a.liftCooled > 0 {
+	if a == nil || a.liftCooled > 0 || now.Before(a.rehydWarm) {
 		return 0, false
 	}
 	a.liftCooled = armSince(a.on, now)

@@ -356,3 +356,46 @@ func TestRehydrate_SnapshotGuards(t *testing.T) {
 		t.Fatal("freshness bound")
 	}
 }
+
+// An adopted arm does not record P4's would_lift reason=cooled until its
+// new window is full: the empty row reads cooled.
+func TestRehydrate_NoCooledReadOnTheEmptyWindow(t *testing.T) {
+	vhostArms.reset()
+	t.Cleanup(vhostArms.reset)
+	now := time.Now()
+	vhostArms.mu.Lock()
+	vhostArms.restoredHistory = true
+	vhostArms.mu.Unlock()
+	e := rehydrateEngine(t, nil)
+	e.vhostUnderAttack["a.gr"] = true
+	e.armOpened("a.gr", "uniqip_on", SuspiciousRow{}, 25*time.Minute, now)
+	at := now.Add(40 * time.Minute)
+	vhostArms.noteEval(at.Add(-time.Minute))
+	e2 := rehydrateEngine(t, nil)
+	e2.armTick(at, true)
+	if !e2.vhostUnderAttack["a.gr"] {
+		t.Fatal("setup: not adopted")
+	}
+	e2.armWouldLiftCooled("a.gr", SuspiciousRow{Host: "a.gr"}, at)
+	vhostArms.mu.Lock()
+	lc := vhostArms.open["a.gr"].liftCooled
+	vhostArms.mu.Unlock()
+	if lc != 0 {
+		t.Fatalf("cooled read on the empty window: %v", lc)
+	}
+	e2.armWouldLiftCooled("a.gr", SuspiciousRow{Host: "a.gr"}, at.Add(11*time.Minute))
+	vhostArms.mu.Lock()
+	lc = vhostArms.open["a.gr"].liftCooled
+	vhostArms.mu.Unlock()
+	if lc == 0 {
+		t.Fatal("no cooled read once the window is full")
+	}
+}
+
+// A horizon over an hour still adopts: the cap is one full window.
+func TestRehydratePlan_LongHorizon(t *testing.T) {
+	now := time.Now()
+	if _, u, ok := rehydratePlan(now.Add(-time.Minute), time.Time{}, time.Time{}, now, 25*time.Minute, 100*time.Minute); !ok || !u.Equal(now.Add(100*time.Minute)) {
+		t.Fatalf("100 min horizon: %v %v", u, ok)
+	}
+}

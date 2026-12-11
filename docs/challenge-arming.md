@@ -61,7 +61,9 @@ HOLD   : 25 min minimum (HOLDDOWN). LIFT after that when score <= 0.60 AND uniqI
          (every 2-minute snapshot of the last 20 min at or under 120).
          No re-arm backoff: a vhost that trips again re-arms at once.
 DROPPED: CHALLENGE_HOST_BYPASS / a Challenge exclude / CHALLENGE_VHOST_IGNORE on the host.
-KEPT   : across a detectors.conf save and a restart under HOLDDOWN + 2 min (P5b, auto_rehydrated).
+KEPT   : across a detectors.conf save and a restart under HOLDDOWN + 2 min (P5b, auto_rehydrated),
+         unless the host was excluded / ignored / bypassed or its trigger switched off meanwhile,
+         or saves minutes apart have extended it by an hour already.
 
 PASSES AN ARMED VHOST: bypass-list crawlers and CDNs, FCrDNS-verified good bots, an
   exclude-file match (ua / asn / host / nets / cached ptr), a Challenge Access-Control entry,
@@ -233,7 +235,9 @@ and "do not raise `UNIQIP_ON`" rest:
   lifts as usual. A burst of saves (each before the last adoption's hold
   ended) extends an arm by at most one hour from the burst's start; past it
   a save drops the arm (`auto_lost`) rather than adopt it with a hold too
-  short for a full window. Not adopted: a host bypassed, excluded or ignored meanwhile, or
+  short for a full window (the hour is one horizon when the horizon is
+  longer). Until the new window is full, `would_lift reason=cooled` is not
+  read (P4's data must not record an empty window). Not adopted: a host bypassed, excluded or ignored meanwhile, or
   an arm whose trigger the new config no longer arms (`score_on` with
   `…_SCORE_ARM = 0`). A restored arm's outcome counts only what followed the
   restart (`rehydrated=<n>`); an arm lifted in the ≤ 30 s between the last
