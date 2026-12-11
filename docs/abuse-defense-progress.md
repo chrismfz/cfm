@@ -379,6 +379,35 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-11 evening — the G1 read (5 nodes with groups, 12-09 ~17:00 → 12-11 ~21:30 EET, ~52 h, read-only)
+
+Read from `cfm.challenges.json.log*`: each `would_group_pre` joined to the
+same client's next outcome on the same host within 30 minutes, and every
+outcome line carrying `would_group=`. "People" = a solve with pointer or
+touch input, hs ≤ 40, no `linux_sw` / `sw_renderer`. qualityweb, virgo and
+speedhost had no live group.
+- **Before the challenge (G1b):** 54 494 client matches; 46 853 (86 %)
+  never reached the challenge; of the rest 3 260 rejected, 3 160 asked, 842
+  farm-shaped solves, **379 people (5 %, 97 % GR/CY)**. Every group but one
+  matched on `tls_fp=c28caa00`: e-vafeiadis.gr (rigel, three groups of
+  4 500-6 500 clients each), mathematica.gr (orion). The pre key is the
+  vhost's own audience. **No for a pre-challenge G2 on this key.**
+- **The full JA4 in the same groups:** `t13d1516h2_8daaf6152771_d8a2da3f94cd`
+  carried 0 people and most rejects (rigel 444 / 623 / 545 per group, titan
+  195, mars 109 plus 224 farm passes); `…_cb7bf5808d99` holds the people
+  (orion 95, rigel 82 / 77 / 56) and part of the farm (orion 367, earth 321
+  rejects). `h2fp` is Chrome's for everyone. → G1b with the JA4 in its key,
+  shadow.
+- **After the challenge (G1a):** ~59 400 outcomes under a group's key:
+  58 701 rejected, 396 asked, **307 passed, 0 people**. The 307: hs 80,
+  `linux_sw` + `sw_renderer`, US 249 / GB / DE / FR / SG (GTT, RCN, FDC,
+  Level 3, Comcast); 251 with one synthetic pointer event (`ptr:1 mv:0`,
+  `angle-swiftshader`: the ptr1 hole, ASK_PTR1 off), 56 key-only on the
+  `unsolicited` grain (no ask_ctx). rigel karagilanis.gr alone: 239.
+- **Decision (operator, same evening):** G2 = the `group` would_ask member
+  (an ask, never a reject; any vhost; the C6 skip never spares it),
+  `CHALLENGE_V2_ASK_GROUP`, built the same day. Then G1b with the JA4.
+
 ### 2026-12-11 — 24 h read and the 12-05 → 12-11 decisions (8 nodes, 12-10 19:45 → 12-11 ~19:45 EET, read-only)
 
 One daemon start on every node (the 2026.12.10-1.191502 deploy, ~21:26: #2011); speedhost also restarted cleanly at 05:26 (a `systemctl` stop / start, not a crash). Panics 0.

@@ -1493,9 +1493,12 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			// otherwise the same key event the ask already saw would pass it.
 			// Likewise under CHALLENGE_V2_ASK_PTR1: the one pointer event the
 			// ask already saw must not pass the re-post without the click.
+			// The group member (G2) asks a key-only or ptr1 solve whatever
+			// those two switches say, so its re-post needs the click too.
 			case confirmOK && confirmInput(hsSig, r.Header.Get(clickHeader) == "1") &&
 				!(r.Header.Get(clickHeader) != "1" &&
-					((askKeyOn.Load() && confirmKeyOnly(hsSig)) || (askPtr1On.Load() && confirmPtr1(hsSig)))):
+					((askKeyOn.Load() && confirmKeyOnly(hsSig)) || (askPtr1On.Load() && confirmPtr1(hsSig)) ||
+						(askGroupOn.Load() && (confirmKeyOnly(hsSig) || confirmPtr1(hsSig)) && wouldAskGroup(&solve)))):
 				solve.V2Confirm = confirmClicked
 				// A would_ask ask already reached the evidence readers on
 				// the withheld stream; the click's solve must not fold the
@@ -1565,7 +1568,9 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			if askRequired {
 				askClk, askClkAtSkip = askClkSuffix(host, time.Now())
 			}
-			if askRequired && askClkAtSkip && askClkSkipOn.Load() {
+			// The group member (G2) is never skipped by C6: the farm's
+			// group must not pass on a people's vhost whose asks are clicked.
+			if askRequired && askClkAtSkip && askClkSkipOn.Load() && !confirmAskByGroup(solve) {
 				solve.AskSkip = askSkipClk + askClk
 			} else if askRequired && !confirmGoodBot(r.Context(), solve) {
 				solve.ConfirmByAsk = true

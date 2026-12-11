@@ -130,7 +130,39 @@ var (
 	// profile is many people), gated as Signal L gates it.
 	askTZOn      atomic.Bool
 	askDevNetsOn atomic.Bool
+	// group (G2, 2026-12-11): CHALLENGE_V2_ASK_GROUP (default on). See
+	// confirmAskByGroup.
+	askGroupOn atomic.Bool
 )
+
+// ConfigureChallengeV2AskGroup applies CHALLENGE_V2_ASK_GROUP (every
+// reload): the group member asks (G2, docs/challenge-arming.md §4.4).
+func ConfigureChallengeV2AskGroup(on bool) { askGroupOn.Store(on) }
+
+// confirmAskByGroup reports whether the group member asks this solve (G2):
+// armed (CHALLENGE_V2_CONFIRM_ASK and CHALLENGE_V2_ASK_GROUP), a web solve not
+// already confirmed, and group among its would_ask members. Unlike the other
+// members it reads no ask_ctx (the group, not the vhost, is the suspect: a
+// farm's group asks on a people's vhost too), and it asks a key-only or
+// ptr1 solve whatever CHALLENGE_V2_ASK_KEY / _PTR1 say (251 of the 307
+// group passes in the G1 read were one synthetic pointer event). The ask_clk
+// skip (C6) does not apply to it either (the caller): a people's vhost whose
+// asks are clicked is exactly where a farm group's member must not pass
+// unasked. Still never a reject (D5b): the click passes.
+func confirmAskByGroup(s ChallengeSolve) bool {
+	return confirmAskOn.Load() && askGroupOn.Load() && s.Scope == "web" && s.V2Confirm == "" &&
+		hasAskMember(s.WouldAsk, wouldAskGroupMember)
+}
+
+// hasAskMember reports whether a would_ask value names the member.
+func hasAskMember(wouldAsk, member string) bool {
+	for _, m := range strings.Split(wouldAsk, "+") {
+		if m == member {
+			return true
+		}
+	}
+	return false
+}
 
 // ConfigureChallengeV2AskMembers applies CHALLENGE_V2_ASK_TZ and
 // CHALLENGE_V2_ASK_DEVNETS (every reload).
@@ -171,6 +203,9 @@ func askMembersQualify(wouldAsk string) bool {
 			if askDevNetsOn.Load() {
 				return true
 			}
+		case wouldAskGroupMember:
+			// asks only through confirmAskByGroup (its own rule: no
+			// ask_ctx); as one of the ordinary members it qualifies nothing
 		default:
 			return true
 		}
@@ -200,6 +235,9 @@ func askCtxQualifies(ctx string) bool {
 // (observeWouldAsk), so those are never asked; a crawler is exempt only
 // verified (confirmGoodBot, at the caller).
 func confirmAskRequired(s ChallengeSolve) bool {
+	if confirmAskByGroup(s) {
+		return true
+	}
 	return confirmAskOn.Load() && s.Scope == "web" && s.V2Confirm == "" &&
 		askMembersQualify(s.WouldAsk) && (!s.WouldAskKeyOnly || askKeyOn.Load()) &&
 		(!s.WouldAskPtr1 || askPtr1On.Load()) && askCtxQualifies(s.AskCtx)
