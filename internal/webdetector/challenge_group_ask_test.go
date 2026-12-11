@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -187,5 +188,36 @@ func TestVerify_GroupAsk(t *testing.T) {
 	}
 	if after, _ := capt.counts(); after != before+1 {
 		t.Fatal("the click did not clear")
+	}
+
+	// 4. A suspect vhost (join), an ordinary member firing too, the C6 skip
+	// on: the ask is the group's alone (C6 would have spared the ordinary
+	// one), so it stays out of the ledger as well.
+	for _, c := range []string{"a", "b", "c"} {
+		refJoinHosts.note(host, c, time.Now())
+	}
+	ConfigureChallengeV2AskPtr1(true) // the ptr1 solve is then an ordinary ask too
+	t.Cleanup(func() { ConfigureChallengeV2AskPtr1(false) })
+	var asked []ChallengeSolve
+	var amu sync.Mutex
+	SubscribeChallengeWithheldEvents(func(s ChallengeSolve) { amu.Lock(); asked = append(asked, s); amu.Unlock() })
+	withheldOnce.resetForTest()
+	t.Cleanup(func() { ResetChallengeSolveSubscribers(); withheldOnce.resetForTest() })
+	post = verifyPoster(t, base, "203.0.113.163", host, ua, time.Now().UTC())
+	if resp := post(body, nil); resp.StatusCode != http.StatusForbidden || resp.Header.Get(confirmHeader) == "" {
+		t.Fatalf("suspect vhost: status %d, want 403 + a token", resp.StatusCode)
+	}
+	amu.Lock()
+	n := len(asked)
+	var last ChallengeSolve
+	if n > 0 {
+		last = asked[n-1]
+	}
+	amu.Unlock()
+	if n == 0 || !confirmAskOrdinary(last) || !confirmAskByGroup(last) {
+		t.Fatalf("setup: the ask must be both ordinary and the group's (would_ask %q ctx %q)", last.WouldAsk, last.AskCtx)
+	}
+	if _, n := askClicks.share(host, time.Now().Add(confirmTokenTTL+time.Second)); n != 30 {
+		t.Fatalf("an ask the C6 skip would have spared was booked: %d asks", n)
 	}
 }

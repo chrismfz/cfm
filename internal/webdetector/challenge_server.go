@@ -1576,10 +1576,11 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			} else if askRequired && !confirmGoodBot(r.Context(), solve) {
 				solve.ConfirmByAsk = true
 				solve.AskClk = askClk
-				// An ask only the group member makes stays out of the vhost's
-				// ask_clk ledger (confirmAskOrdinary); its re-post needs the
-				// click (groupAsked).
-				if confirmAskOrdinary(solve) {
+				// An ask the ordinary members would not have made here (none
+				// fired on a suspect vhost, or the C6 skip would have spared
+				// it) stays out of the vhost's ask_clk ledger: only the group
+				// asked it. Its re-post needs the click (groupAsked).
+				if confirmAskOrdinary(solve) && !(askClkAtSkip && askClkSkipOn.Load()) {
 					askClicks.noteAskWith(host, ipStr, solve.AskCtx, solve.WouldAsk, time.Now())
 				}
 				if confirmAskByGroup(solve) {
