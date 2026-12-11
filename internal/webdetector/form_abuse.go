@@ -85,7 +85,7 @@ const (
 	formRelMult       = 5
 	formMinClients    = 3
 	formFastBarMs     = 3000 // provisional `fast` bar with no site reading
-	formLiftArm       = 10.0
+	formLiftArm       = 8.0
 	formLiftSharePct  = 50
 	formSeqPct        = 80
 	formAbsOK         = 5
@@ -1554,9 +1554,12 @@ var formAbuseLogf = logging.LogfABUSESHADOW
 
 // tick is the AbuseShadow block's emitter: closes finished days (the daily
 // row and the baseline), writes the lines, drops idle endpoints.
-func (l *formLedger) tick(now time.Time) {
+// tick returns the readings that read would_arm=1 this pass (a line was
+// written for them), for the automatic form arm (form_arm.go). A learned
+// endpoint is never among them.
+func (l *formLedger) tick(now time.Time) (arms []FormAbuseReading) {
 	if !formAbuseOn.Load() {
-		return
+		return nil
 	}
 	var emit func(HistoryEvent)
 	if f := l.emit.Load(); f != nil {
@@ -1664,6 +1667,9 @@ func (l *formLedger) tick(now time.Time) {
 		if r.WouldArm && !ep.armToday {
 			ep.armToday, ep.armRule, ep.armWhy = true, r.Rule, r.Why
 		}
+		if r.WouldArm {
+			arms = append(arms, r)
+		}
 		formAbuseLogf("%s", formLine(r))
 	}
 	if removed {
@@ -1679,6 +1685,7 @@ func (l *formLedger) tick(now time.Time) {
 		}
 		rd.roll(day)
 	}
+	return arms
 }
 
 func (l *formLedger) dropLocked(ek string, ep *formEP) {

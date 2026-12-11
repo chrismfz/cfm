@@ -71,9 +71,13 @@ func TestFormAbuse_IncidentReadsWouldArm(t *testing.T) {
 		ip := fmt.Sprintf("185.77.77.%d", 10+i%10)
 		formPost(l, ip, host, "/my-account/", "https://shop.example.gr/my-account/", formRegOK, 302, t0.Add(time.Duration(20+i)*time.Minute))
 	}
-	l.tick(t0.Add(45 * time.Minute))
+	arms := l.tick(t0.Add(45 * time.Minute))
 	if len(*lines) != 1 {
 		t.Fatalf("lines = %d, want 1: %v", len(*lines), *lines)
+	}
+	// the automatic form arm's input: the would_arm reading (form_autoarm.go)
+	if len(arms) != 1 || !arms[0].WouldArm || arms[0].Host != host || arms[0].Path != "/my-account" {
+		t.Fatalf("tick's arms: %+v", arms)
 	}
 	ln := (*lines)[0]
 	for _, want := range []string{"signal=form_abuse", "verdict=would_arm", "host=shop.example.gr", "path=/my-account", "kind=register",
@@ -86,7 +90,9 @@ func TestFormAbuse_IncidentReadsWouldArm(t *testing.T) {
 		t.Errorf("why: %s", ln)
 	}
 	// throttled: a second tick within 10 minutes writes nothing
-	l.tick(t0.Add(50 * time.Minute))
+	if arms := l.tick(t0.Add(50 * time.Minute)); len(arms) != 0 {
+		t.Fatalf("a throttled tick armed: %+v", arms)
+	}
 	if len(*lines) != 1 {
 		t.Fatalf("throttle: %d lines", len(*lines))
 	}

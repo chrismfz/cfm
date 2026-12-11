@@ -20,6 +20,28 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **Abused form endpoints are challenged automatically (form abuse, P9).**
+  When a registration / reset / contact / newsletter endpoint's
+  `form_abuse` line reads `would_arm=1`, the node writes a traffic rule
+  (note `auto:form_abuse`) that challenges that endpoint's POSTs at the v2
+  tier for 24 hours, refreshed while the abuse goes on. GETs are never
+  touched and a challenged POST is replayed after the solve, so only those
+  who submit the form pay. Never on an AJAX form, a host in the Challenge
+  excludes, or a rule the operator disabled or removed; at most 20 per node
+  and 2 per vhost; an operator rule on the same request wins. Logged as
+  `[challenge][form] action=auto_on|auto_refresh|auto_off|would_arm_skipped`,
+  and each arm / take-down is a `challenge_form_arm` detection_history row
+  (endpoint, rule, the posting network and ASN, how often it armed).
+  Kill switch: `[webdetector] CHALLENGE_V2_AUTO_FORM = 0` (also removes the
+  live automatic rules).
+
+### Changed
+- **`form_abuse`: the lift bar is 8 (was 10).** A network now counts as
+  lifted on a form at 8 times its share of the site's readers (still with
+  half the POSTs). On the 2026-12-11 fleet read it changes one endpoint
+  (www.eydamth.gr's Joomla registration, lift 8.1, 34 accounts in a day).
+
 ### Fixed
 - **`cfm mysqltop`: the per-user CPU / pressure columns and the four-panel
   layout are back.** The Bubble Tea rewrite merged the termui UI's four
