@@ -20,6 +20,7 @@
     '/cfm-admin/webdetector/traffic', // Web Traffic — box-wide traffic mix + per-IP / UA actions
     '/cfm-admin/webdetector/tokens', // API tokens — admin-only issuance/revocation
     '/cfm-admin/webdetector/groups', // Reject groups — every tenant's clients (admin-only endpoints)
+    '/cfm-admin/webdetector/arms',   // Challenge arms — every tenant's vhosts + the node's arm policy
     '/cfm-admin/notifier',
     '/cfm-admin/detectors',
     '/cfm-admin/settings',

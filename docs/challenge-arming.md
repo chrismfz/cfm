@@ -381,6 +381,7 @@ in brackets when it differs).
 
 | Question | Where |
 |---|---|
+| Which vhosts and form endpoints armed, how often, why, and who met it? | cfm-admin **Web → Challenge arms** (`/cfm-admin/webdetector/arms/`, since 2026-12-11): every automatic (vhost, form) and manual arm in 24 h / 7 d / 30 d, armed-now first, with trigger, top network / ASN, the lifts' challenged / solved / rejected; a row's click lists the countries, ASNs and addresses rejected or solved (a form arm: its own rule's challenges only). Read from the history rows below |
 | Is the vhost armed now, by what, until when? | `cfm webtop challenge status <vhost>`; cfm-admin vhost page, "Who is coming now" (the readings, the last 10 automatic arms and how each ended); MCP `challenge_vhosts` |
 | Why did it arm? | the challenges log (`cfm.challenges.json.log`, JSON Lines since 2026-12-09; `cfm.challenges.log` before): the `"action":"auto_on"` row (`host`, `reason` = the trigger, `score`, `uniqIP`, …, `own`); then `"action":"auto_on_ctx"` (the crowd at the arm: `trigger`, `exempt`, `bot_nc`, `score_nc`, `ips_botua`, `clients`, `oneshot`, `contra`, `anomaly`) |
 | What did the arm cost? | `action=arm_outcome` (or `detection_history type=challenge_vhost_arm_outcome node=all`): `challenged`, `solved`, `solve_share`, `rejected_unsolved`, `asked_clients`, `arm_farm`, `off_reason` |

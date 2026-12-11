@@ -15,6 +15,7 @@
 //   /webdetector/rules/      → static/webdetector/rules/index.html
 //   /webdetector/site-cache/ → static/webdetector/site-cache/index.html
 //   /webdetector/groups/     → static/webdetector/groups/index.html (reject groups, display only)
+//   /webdetector/arms/       → static/webdetector/arms/index.html (challenge arms, display only)
 //   /governor/               → static/governor/index.html
 //   /mail/                   → static/mail/index.html
 //   /mailmon/                → a page that moved: a stub that forwards to /mail/
