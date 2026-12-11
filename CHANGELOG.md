@@ -21,6 +21,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **ChallengeV2: a Safari / iPhone-Chrome UA on a non-Apple TLS stack is a
+  would_ask member, shadow first (`ua_stack`).** A passing solve with no
+  real input whose UA claims Safari or Chrome on iOS while its handshake
+  sends a cipher list Apple's stack never sends (`ua_stack=safari/not_apple`)
+  now shows `ua_stack` in its `would_ask=` reading. A known TLS-intercepting
+  filter (AdGuard, by its JA4 extension hash) is left out. Nothing is asked
+  until `[webdetector] CHALLENGE_V2_ASK_UA_STACK = 1`; armed, the member asks
+  on any vhost (the Continue button, never a reject), like the group member.
+  In the 2026-12-07..11 reads no person with input carried it, while the
+  farm's passes on it grew from 29 to 256 a day.
 - **ChallengeV2: a solve that matches a known farm group is asked (G2).**
   A solve whose challenge-time readings match a live challenge group (the
   Reject groups page; one with a tell such as `linux_sw`) and that carries

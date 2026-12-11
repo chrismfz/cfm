@@ -40,16 +40,18 @@ import "strings"
 // Apple's network stack); other iOS browsers (EdgiOS, FxiOS) get no family
 // there and are not read.
 //
-// Scored by nothing (CLAUDE.md §6: a corpus-only reading). People who can
+// Scored by nothing (CLAUDE.md §6: a corpus-only reading); since 2026-12-11
+// it feeds the would_ask member ua_stack (wouldAskUAStack below, shadow
+// until CHALLENGE_V2_ASK_UA_STACK). People who can
 // carry this pair, which the read must count before anything uses it: a
 // Safari user behind a TLS-inspecting filter (AdGuard's filtering sends this
 // very list, measured on Android; AdGuard for Mac is expected to share it), a site owner testing a mobile layout
 // in Chrome's or Firefox's device emulation or a UA-switcher extension with
 // an iPhone preset (a Safari UA over the desktop browser's TLS), and a
 // Blink-based Chrome on iOS where the EU DMA allows it (CriOS over Chrome's
-// own stack; uaplausible's iOS note). Before any use beyond the corpus the
-// reading needs part c, to tell a known interceptor from a farm (N6: a
-// known interceptor never counts as a contradiction).
+// own stack; uaplausible's iOS note). The member reads part c to tell a
+// known interceptor from a farm (N6: a known interceptor never counts as a
+// contradiction; uaStackInterceptorPartC). The line keeps the reading.
 var uaStackCipherEngine = map[string]string{
 	"8daaf6152771": "not_apple",
 }
@@ -86,4 +88,39 @@ func uaStackContradiction(family, ja4 string) string {
 		return ""
 	}
 	return pair
+}
+
+// uaStackInterceptorPartC holds the JA4 part c (the extension hash) of the
+// known TLS-intercepting filters that send a cipher list Apple's stack never
+// sends: AdGuard's HTTPS filtering, measured on the operator's phone
+// (2026-12-05, tshark): bc9a4605e104, and 0ece2fe8a3fb on a resumed
+// connection (PSK, 41). A Safari user behind such a filter carries
+// ua_stack=safari/not_apple on the line, but the would_ask member never
+// fires for it (N6: a known interceptor never counts as a contradiction).
+// The fleet reads 2026-12-07 → 12-11 found these values on no line; the
+// guard is cheap. A new interceptor goes in only from a measured value,
+// never from memory.
+var uaStackInterceptorPartC = map[string]bool{
+	"bc9a4605e104": true,
+	"0ece2fe8a3fb": true,
+}
+
+// ja4InterceptorPartC reports a JA4 whose part c is a known interceptor's.
+func ja4InterceptorPartC(ja4 string) bool {
+	parts := strings.Split(ja4, "_")
+	return len(parts) == 3 && uaStackInterceptorPartC[parts[2]]
+}
+
+// wouldAskUAStack is the ua_stack would_ask member (2026-12-11): the solve's
+// UA and JA4 form a pinned pair (uaStackContradiction) and neither its JA4
+// nor its session-free JA4N carries a known interceptor's part c. Reads
+// 2026-12-07 → 12-11 (8 nodes, daily): people with input 0 in every read,
+// GR/CY no-input passes 0, 0, 2, 1, 0, farm passes on it 29 → 44 → 55 → 256
+// as the farm moved to it. Asks with CHALLENGE_V2_ASK_UA_STACK on
+// (confirmAskByUAStack); off (the default), a reading on the would_ask line.
+func wouldAskUAStack(s *ChallengeSolve) bool {
+	if uaStackContradiction(s.UAFamily, s.JA4) == "" {
+		return false
+	}
+	return !ja4InterceptorPartC(s.JA4) && !ja4InterceptorPartC(s.JA4N)
 }
