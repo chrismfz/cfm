@@ -20,7 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **cfm-lsm BPF-001 now fires on EL9 (it never had).** The program read
+  bpf()'s command through the raw `sys_enter` tracepoint's layout, which
+  RHEL 9's kernel shifts by 8 bytes (an extra `preempt_lazy_count` in
+  `trace_entry`), so on EL9 it read the `uattr` pointer, matched no call
+  and stayed silent (speedhost, rigel, titan: no events, a selftest
+  FAIL). It now reads it through the per-syscall tracepoint's own
+  struct; verified on speedhost's kernel with a probe.
 
 ## 2026.12.11
 
