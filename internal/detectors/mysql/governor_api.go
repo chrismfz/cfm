@@ -28,12 +28,14 @@ import (
 //	  /api/v1/mysql/history/truncate  — delete all durable history
 //	  /api/v1/mysql/history/timeline  — timeline-style event stream
 //	  /api/v1/mysql/cpu          — per-user CPU / query deltas
+//	  /api/v1/mysql/digests      — top statement digests of the last minute, every schema
 //
 //	Scoped-token endpoints (Guard 2: scoped or admin, via scopedMySQLFilterHandler):
 //	  /api/v1/mysql/user-summary  — filtered snapshot (user= / db= params)
 //	  /api/v1/mysql/user-kills    — filtered kill history
 //	  /api/v1/mysql/user-history  — filtered long-window history
 //	  /api/v1/mysql/user-kill     — POST: KILL one in-scope connection/query
+//	  /api/v1/mysql/user-digests  — top statement digests of the caller's own schemas
 func (g *Governor) RegisterHTTP(mux *http.ServeMux) {
 	g.RegisterHTTPAdmin(mux)
 	g.RegisterHTTPScoped(mux)
@@ -54,6 +56,7 @@ func (g *Governor) RegisterHTTPAdmin(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/mysql/history/truncate", g.handleHistoryTruncate)
 	mux.HandleFunc("/api/v1/mysql/history/timeline", g.handleHistoryTimeline)
 	mux.HandleFunc("/api/v1/mysql/cpu", g.handleCPU)
+	mux.HandleFunc("/api/v1/mysql/digests", g.handleDigests)
 }
 
 // RegisterHTTPScoped registers user/db-filtered MySQL governor routes that are
@@ -73,6 +76,7 @@ func (g *Governor) RegisterHTTPScoped(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/mysql/user-kills", g.handleUserKills)
 	mux.HandleFunc("/api/v1/mysql/user-history", g.handleUserHistory)
 	mux.HandleFunc("/api/v1/mysql/user-kill", g.handleUserKill)
+	mux.HandleFunc("/api/v1/mysql/user-digests", g.handleUserDigests)
 }
 
 // ── existing admin handlers (unchanged) ──────────────────────────────────────

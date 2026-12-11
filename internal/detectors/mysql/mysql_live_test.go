@@ -39,6 +39,10 @@ func liveFixture() liveDataMsg {
 		}},
 		hist:   &liveHistoryResp{Users: []UserHistoryStat{{User: "alice_wp", PeakConns: 120}}},
 		status: liveStatusResp{Current: &g, Series: []liveGlobalStatus{{}, g, g}},
+		digests: &liveDigestsResp{WindowSec: 60, Available: true, ReadOK: true, Digests: []DigestStat{
+			{Schema: "alice_wp", Digest: "d1", Text: "SELECT * FROM `wp_options` WHERE `autoload` = ?", Calls: 600, TotalMs: 9000, AvgMs: 15, RowsExamined: 600000, RowsSent: 600, NoIndexUsed: 600},
+			{Schema: "bob_shop", Digest: "d2", Text: "UPDATE `oc_cart` SET `qty` = ?", Calls: 50, TotalMs: 100, AvgMs: 2},
+		}},
 	}
 }
 
@@ -87,7 +91,7 @@ func assertScreen(t *testing.T, out string, w, h int) string {
 func TestLive_OverviewFitsEveryView(t *testing.T) {
 	for _, size := range [][2]int{{80, 24}, {120, 40}, {200, 60}, {60, 15}} {
 		m := newTestLive(t, size[0], size[1])
-		for _, view := range []string{"1", "2", "3"} {
+		for _, view := range []string{"1", "2", "3", "4"} {
 			press(m, view)
 			assertScreen(t, m.render(), size[0], size[1])
 		}
@@ -251,6 +255,32 @@ func TestBuildKillRows_StableIDs(t *testing.T) {
 	after := buildKillRows([]KillRecord{b, c}) // the ring dropped a, appended c
 	if before[0].ID != after[1].ID {
 		t.Fatalf("the same action must keep its row id across a shift: %q vs %q", before[0].ID, after[1].ID)
+	}
+}
+
+func TestLive_DigestsView(t *testing.T) {
+	m := newTestLive(t, 140, 30)
+	press(m, "4")
+	s := assertScreen(t, m.render(), 140, 30)
+	for _, want := range []string{"Top statements (2) last 60s", "alice_wp", "wp_options", "9000"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("digests view is missing %q:\n%s", want, s)
+		}
+	}
+	press(m, "enter")
+	if s = ansi.Strip(m.render()); !strings.Contains(s, "1000 examined per row sent") || !strings.Contains(s, "literals are shown as ?") {
+		t.Fatalf("digest modal:\n%s", s)
+	}
+}
+
+func TestLive_DigestsUnavailableSaysWhy(t *testing.T) {
+	m := newTestLive(t, 140, 30)
+	d := liveFixture()
+	d.digests = &liveDigestsResp{Available: false}
+	m.Update(d)
+	press(m, "4")
+	if s := ansi.Strip(m.render()); !strings.Contains(s, "performance_schema off") {
+		t.Fatalf("unavailable digests:\n%s", s)
 	}
 }
 
