@@ -301,6 +301,9 @@ func (e *Engine) hostChallengeExcluded(host string) bool {
 // attack however botty its ratios look. In log-only mode (the default while the
 // floor is 0, or when MinRPSEnforce=false) the base decision stands unchanged;
 // the caller emits the would_suppress telemetry so the floor can be tuned first.
+// On top of both, P2: a score_on trip arms only with
+// CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM on (default off), so by default only the
+// uniqIP triggers arm and the score is logged as would_arm_score_only.
 func (e *Engine) tripReason(row SuspiciousRow) string {
     reason := e.tripReasonBase(row)
     // The floor gates ONLY the score path. The uniqIP modes (uniqip_max /
@@ -308,6 +311,12 @@ func (e *Engine) tripReason(row SuspiciousRow) string {
     // at low per-vhost RPS — so an RPS floor must never veto them, or it would
     // defeat the very mode built for that shape.
     if reason == "score_on" && e.cfg.ChallengeSuspiciousMinRPSEnforce && e.belowChallengeRPSFloor(row) {
+        return ""
+    }
+    // P2 (2026-12-11): the score alone arms nothing unless
+    // CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM is on; the scorer logs the would-be
+    // arm (action=would_arm_score_only) so the score stays a reading.
+    if reason == "score_on" && !e.cfg.ChallengeSuspiciousScoreArm {
         return ""
     }
     return reason
@@ -369,6 +378,19 @@ func (e *Engine) shouldLogVhostSuppress(host string, now time.Time) bool {
     }
     e.vhostMu.Lock()
     defer e.vhostMu.Unlock()
+    return e.shouldLogVhostSuppressLocked(host, now, win)
+}
+
+// shouldLogVhostSuppressLocked is shouldLogVhostSuppress for a caller that
+// already holds e.vhostMu (the auto-arm closure): taking it again there
+// would deadlock, the mutex not being reentrant.
+func (e *Engine) shouldLogVhostSuppressLocked(host string, now time.Time, win time.Duration) bool {
+    if win <= 0 {
+        win = e.cfg.ChallengeSuspiciousHolddown
+    }
+    if win <= 0 {
+        win = 15 * time.Minute
+    }
     if e.vhostSuppressLoggedAt == nil {
         e.vhostSuppressLoggedAt = make(map[string]time.Time)
     }
@@ -2069,9 +2091,12 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
 			// Throttled per host so a candidate can't spam the log. This is what
 			// lets the floor be tuned from real numbers before it enforces (mirrors
 			// the WAF logonly→enforce discipline).
-			if e.cfg.ChallengeSuspiciousMinRPS > 0 && e.belowChallengeRPSFloor(row) &&
+			// With P2's switch off the score arms nothing whatever the floor
+			// says, so the floor's line would only shadow would_arm_score_only.
+			if e.cfg.ChallengeSuspiciousScoreArm &&
+				e.cfg.ChallengeSuspiciousMinRPS > 0 && e.belowChallengeRPSFloor(row) &&
 				e.tripReasonBase(row) == "score_on" && e.cfg.ChallengeLog &&
-				e.shouldLogVhostSuppress("rpsfloor:"+host, now) {
+				e.shouldLogVhostSuppressLocked("rpsfloor:"+host, now, 0) {
 				act := "would_suppress_below_rps_floor"
 				if e.cfg.ChallengeSuspiciousMinRPSEnforce {
 					act = "suppressed_below_rps_floor"
@@ -2079,6 +2104,16 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
 				logging.LogfCHALLENGES(
 					"[challenge][vhost] action=%s host=%s rps=%.2f floor=%.2f base_reason=score_on score=%.2f uniqIP=%d reasons=%s",
 					act, host, row.RPS, e.cfg.ChallengeSuspiciousMinRPS, row.Score, row.UniqueIPs, strings.Join(row.Reasons, ","),
+				)
+			}
+
+			// P2: a score-only trip the switch keeps from arming, logged so the
+			// score stays a reading (throttled per host like the floor's line).
+			if autoWhy == "" && !e.cfg.ChallengeSuspiciousScoreArm && e.tripReasonBase(row) == "score_on" &&
+				e.cfg.ChallengeLog && e.shouldLogVhostSuppressLocked("scoreonly:"+host, now, 0) {
+				logging.LogfCHALLENGES(
+					"[challenge][vhost] action=would_arm_score_only host=%s score=%.2f on=%.2f uniqIP=%d rps=%.2f reasons=%s%s",
+					host, row.Score, on, row.UniqueIPs, row.RPS, strings.Join(row.Reasons, ","), ownShareField(row),
 				)
 			}
 

@@ -758,6 +758,8 @@ func init() {
 			// Volume floor (request-rate). 0 disables; enforce=false = log-only burn-in.
 			ChallengeSuspiciousMinRPS:        kvFlt(kv, "CHALLENGE_SUSPICIOUS_VHOST_MIN_RPS", 0),
 			ChallengeSuspiciousMinRPSEnforce: kvBool(kv, "CHALLENGE_SUSPICIOUS_VHOST_MIN_RPS_ENFORCE", false),
+			// P2: the score alone arms nothing unless this is on (2026-12-11).
+			ChallengeSuspiciousScoreArm: kvBool(kv, "CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM", false),
 
 			// Abuse-shadow (log-only entity signals). Master + Signal C off by default; good-bot exempt on.
 			AbuseShadow:              kvBool(kv, "ABUSE_SHADOW", true),

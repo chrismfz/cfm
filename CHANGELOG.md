@@ -47,6 +47,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   the digest table (PDO's default emulated prepares do appear).
 
 ### Changed
+- **The vhost score alone no longer arms a challenge (P2).** A vhost whose
+  suspicious score crosses `SCORE_ON` while the unique-IP triggers stay quiet
+  is not challenged any more; the would-be arm is logged as
+  `action=would_arm_score_only` in the challenges log (once per holddown per
+  host). The unique-IP triggers (`uniqip_on`, `uniqip_max`) arm as before.
+  In the 12-05 → 12-11 daily reads people passed under a score-only arm in
+  every read, and people's vhosts read over the bar even with the exempt
+  crawlers left out. `[webdetector] CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM = 1`
+  restores the old behaviour. A node with `CHALLENGE_SUSPICIOUS_VHOST_UNIQIP
+  = 0` has no automatic vhost arm left after this change; set `SCORE_ARM = 1`
+  there (every fleet node ran `UNIQIP = 1` on 2026-12-11). While the switch
+  is off the RPS floor's `would_suppress_below_rps_floor` line is not
+  written either (the score arms nothing whatever the floor says).
 - **`cfm mysqltop` live UI rewritten on Bubble Tea** (the first TUI off
   gizak/termui, through the new shared `internal/tui`). `enter` shows a
   connection's full statement (and its lock role), a user's summary or a
@@ -58,6 +71,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   queries under a "scope" header).
   Still a pure client of the governor's 5 s poll: no extra MySQL load per
   window.
+
+### Fixed
+- **A latent hang in the vhost scorer:** its below-RPS-floor log line took a
+  mutex the scorer already held, so the first trip under
+  `CHALLENGE_SUSPICIOUS_VHOST_MIN_RPS` (off on every node today) would have
+  stopped the scorer for good.
 
 ## 2026.12.10
 
