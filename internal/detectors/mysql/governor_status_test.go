@@ -2,6 +2,7 @@ package mysql
 
 import (
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -66,17 +67,38 @@ func TestGlobalStatusTracker_RestartAndFlushResetTheBaseline(t *testing.T) {
 	}
 }
 
+// A quick restart while reads were failing: Uptime ends up a little above
+// the old value, but it did not grow by the time between the samples.
+func TestGlobalStatusTracker_QuickRestartIsARestart(t *testing.T) {
+	var tr globalStatusTracker
+	t0 := time.Unix(1_700_000_000, 0)
+	tr.observe(t0, statusSample(30, 9000, 0, 0, 0))
+	// 60 s later (reads failed meanwhile); the server restarted 40 s ago.
+	gs := tr.observe(t0.Add(60*time.Second), statusSample(40, 9100, 0, 0, 0))
+	if gs.IntervalSec != 0 || gs.QPS != 0 {
+		t.Fatalf("uptime grew 10 s in 60 s: a restart, no rates: %+v", gs)
+	}
+	for grew, dt := range map[int64]float64{5: 5, 4: 5, 6: 5, 61: 60} {
+		if !uptimeConsistent(grew, dt) {
+			t.Errorf("uptimeConsistent(%d, %v) = false", grew, dt)
+		}
+	}
+	if uptimeConsistent(-1, 5) || uptimeConsistent(20, 5) {
+		t.Error("uptime going down or jumping ahead is not consistent")
+	}
+}
+
 func TestGlobalStatusTracker_SeriesIsBounded(t *testing.T) {
 	var tr globalStatusTracker
 	t0 := time.Unix(1_700_000_000, 0)
 	for i := 0; i < globalStatusSeriesLen+30; i++ {
-		tr.observe(t0.Add(time.Duration(i)*5*time.Second), statusSample(int64(i), int64(i*10), 0, 0, 0))
+		tr.observe(t0.Add(time.Duration(i)*5*time.Second), statusSample(int64(i*5), int64(i*10), 0, 0, 0))
 	}
 	all := tr.seriesTail(0)
 	if len(all) != globalStatusSeriesLen {
 		t.Fatalf("series len = %d, want %d", len(all), globalStatusSeriesLen)
 	}
-	if all[len(all)-1].UptimeSec != int64(globalStatusSeriesLen+29) {
+	if all[len(all)-1].UptimeSec != int64((globalStatusSeriesLen+29)*5) {
 		t.Fatalf("series must keep the newest samples, last uptime=%d", all[len(all)-1].UptimeSec)
 	}
 	if got := tr.seriesTail(7); len(got) != 7 || got[6].UptimeSec != all[len(all)-1].UptimeSec {
@@ -104,7 +126,7 @@ func TestFilterGovernorState_DropsGlobalStatus(t *testing.T) {
 
 func TestHandleStatus(t *testing.T) {
 	g := &Governor{cfg: GovernorConfig{PollEvery: 5 * time.Second}}
-	t0 := time.Unix(1_700_000_000, 0)
+	t0 := time.Now().Add(-5 * time.Second)
 	g.globalStatus.observe(t0, statusSample(1, 10, 0, 0, 0))
 	gs := g.globalStatus.observe(t0.Add(5*time.Second), statusSample(6, 60, 0, 0, 0))
 	g.state.Global = &gs
@@ -131,5 +153,46 @@ func TestHandleStatus(t *testing.T) {
 	g.handleStatus(rec, httptest.NewRequest(http.MethodGet, "/api/v1/mysql/status?n=-1", nil))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("n=-1: HTTP %d, want 400", rec.Code)
+	}
+}
+
+// MySQL down: poll() stops before the status read, so the published Global
+// ages. /status must not serve it as current.
+func TestHandleStatus_NeverServesAStaleSampleAsCurrent(t *testing.T) {
+	g := &Governor{cfg: GovernorConfig{PollEvery: 5 * time.Second}}
+	now := time.Now()
+	g.globalStatus.observe(now.Add(-time.Minute), statusSample(1, 10, 0, 0, 0))
+	gs := g.globalStatus.observe(now.Add(-55*time.Second), statusSample(6, 60, 0, 0, 0))
+	g.state.Global = &gs
+
+	get := func() (cur *GlobalStatus, errText string) {
+		rec := httptest.NewRecorder()
+		g.handleStatus(rec, httptest.NewRequest(http.MethodGet, "/api/v1/mysql/status", nil))
+		var body struct {
+			Current *GlobalStatus `json:"current"`
+			Error   string        `json:"error"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		return body.Current, body.Error
+	}
+
+	// Older than 3 ticks: stale.
+	if cur, e := get(); cur != nil || e == "" {
+		t.Fatalf("55 s old sample: current=%v error=%q", cur, e)
+	}
+
+	// Fresh sample but the poll failed since: the error, no current.
+	gs.Ts = now
+	g.globalStatus.setErr(errors.New("poll failed: dial tcp: connection refused"))
+	if cur, e := get(); cur != nil || e != "poll failed: dial tcp: connection refused" {
+		t.Fatalf("failed poll: current=%v error=%q", cur, e)
+	}
+
+	// A good read clears it.
+	g.globalStatus.setErr(nil)
+	if cur, e := get(); cur == nil || e != "" {
+		t.Fatalf("after a good read: current=%v error=%q", cur, e)
 	}
 }

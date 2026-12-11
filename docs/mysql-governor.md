@@ -246,10 +246,15 @@ out, aborted connects and clients, on-disk temporary tables, InnoDB row lock
 waits and the buffer pool hit ratio over the interval, plus `Threads_running`
 and `Threads_connected`. Viewers only read the published result, so any number
 of open `cfm mysqltop` windows still cost the database one small query per
-tick. A restart (`Uptime` went down) or `FLUSH STATUS` (a counter went down)
-resets the baseline: that tick carries no rates (`interval_sec` 0) instead of
-negative ones. A failed read publishes no numbers (`Global` is null) rather
-than stale ones.
+tick. A restart (`Uptime` did not grow by the time between the two samples,
+which also catches a quick restart during failed reads) or `FLUSH STATUS` (a
+counter went down) resets the baseline: that tick carries no rates
+(`interval_sec` 0, and a reader drawing the series skips it) instead of
+negative or wrong ones. A failed read publishes no numbers (`Global` is null)
+rather than stale ones, and so does a read without `Uptime`. When the whole
+poll fails (MySQL down: the processlist read fails first), `/status` answers
+`current: null` with that error, and it never serves a sample older than 3
+poll ticks as current.
 
 The rates are in `GovernorState.Global` (`/api/v1/mysql/state`) and, with the
 last ~10 minutes of samples, in `/api/v1/mysql/status`. They are server-wide,

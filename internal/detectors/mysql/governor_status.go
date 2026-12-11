@@ -4,6 +4,8 @@ package mysql
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -128,9 +130,12 @@ func (t *globalStatusTracker) observe(ts time.Time, raw map[string]int64) Global
 
 	prev := t.last
 	dt := ts.Sub(t.lastTs).Seconds()
-	// A restart (Uptime went down) or FLUSH STATUS (a counter went down)
-	// resets the baseline: no rates for this tick rather than negative ones.
-	ok := prev != nil && dt > 0 && raw["Uptime"] >= prev["Uptime"]
+	// A restart or FLUSH STATUS resets the baseline: no rates for this tick
+	// rather than negative or wrong ones. A restart shows as Uptime not
+	// having grown by the time between the samples (it went down, or a
+	// quick restart during failed reads left it a little above the old
+	// value); FLUSH STATUS as a counter going down.
+	ok := prev != nil && dt > 0 && uptimeConsistent(raw["Uptime"]-prev["Uptime"], dt)
 	if ok {
 		for _, k := range []string{"Questions", "Com_select", "Com_insert", "Com_update",
 			"Com_delete", "Slow_queries", "Bytes_received", "Bytes_sent"} {
@@ -177,6 +182,15 @@ func (t *globalStatusTracker) observe(ts time.Time, raw map[string]int64) Global
 	return gs
 }
 
+// uptimeConsistent reports whether Uptime grew by about the wall-clock time
+// between two samples (whole seconds, so a tolerance of 2 s + 10%).
+func uptimeConsistent(grew int64, dt float64) bool {
+	if grew < 0 {
+		return false
+	}
+	return math.Abs(float64(grew)-dt) <= 2+dt*0.1
+}
+
 // seriesTail returns a copy of the last n samples, oldest first (n <= 0: all).
 func (t *globalStatusTracker) seriesTail(n int) []GlobalStatus {
 	t.mu.RLock()
@@ -216,6 +230,11 @@ func fetchGlobalStatus(ctx context.Context, db *sql.DB) (map[string]int64, error
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	// Uptime always exists: without it the read returned nothing usable,
+	// and an all-zero sample would read as an idle server.
+	if _, ok := out["Uptime"]; !ok {
+		return nil, fmt.Errorf("SHOW GLOBAL STATUS returned no Uptime (%d of %d variables)", len(out), len(globalStatusVars))
+	}
 	return out, nil
 }
 
@@ -229,6 +248,10 @@ func canonicalStatusName(name string) string {
 	}
 	return name
 }
+
+// globalStatusStaleAfter is how many poll ticks a published sample may age
+// before /status stops calling it current (the poll failed since).
+const globalStatusStaleAfter = 3
 
 // pollGlobalStatus runs on the poll goroutine. It returns nil when the read
 // failed, so the published state carries no stale numbers.

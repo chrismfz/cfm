@@ -336,6 +336,9 @@ func (g *Governor) poll(ctx context.Context) {
 	procs, err := g.fetchProcesslist(ctx)
 	if err != nil {
 		logging.LogfMYSQLGOVERNOR("[mysql/governor] processlist error: %v", err)
+		// The poll stops here, so the published Global ages; /status reports
+		// this error and stops serving it as current (handleStatus).
+		g.globalStatus.setErr(fmt.Errorf("poll failed: %w", err))
 		return
 	}
 

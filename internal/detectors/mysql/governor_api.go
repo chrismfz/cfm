@@ -3,6 +3,7 @@ package mysql
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -215,14 +216,27 @@ func (g *Governor) handleStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		n = parsed
 	}
+	now := time.Now()
+	cur := g.State().Global
+	errText := g.globalStatus.lastErr()
+	// Never serve an old sample as current: when the poll has failed since
+	// (MySQL down: poll() stops before the status read), or the sample is
+	// older than a few ticks for any reason, current is null with a reason.
+	if cur != nil && errText != "" {
+		cur = nil
+	}
+	if cur != nil && g.cfg.PollEvery > 0 && now.Sub(cur.Ts) > globalStatusStaleAfter*g.cfg.PollEvery {
+		errText = fmt.Sprintf("stale: last sample %s ago", now.Sub(cur.Ts).Round(time.Second))
+		cur = nil
+	}
 	resp := map[string]any{
-		"ts":       time.Now(),
+		"ts":       now,
 		"poll_sec": g.cfg.PollEvery.Seconds(),
-		"current":  g.State().Global,
+		"current":  cur,
 		"series":   g.globalStatus.seriesTail(n),
 	}
-	if e := g.globalStatus.lastErr(); e != "" {
-		resp["error"] = e
+	if errText != "" {
+		resp["error"] = errText
 	}
 	writeGovernorJSON(w, http.StatusOK, resp)
 }
