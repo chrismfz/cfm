@@ -27,10 +27,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (`CHALLENGE_PATHS`) inside that rule's `CHALLENGE_COOLDOWN`, the malpath
   challenge was dropped on both sides: the detector hid the hit behind the
   other rule's emit, and the sink returned before recording the decision.
-  So the address kept its clearance cookie and solved at the lighter tier.
-  Now the malpath rule has its own emit gate, and the sink still records the
-  malpath decision (its v2 mark, clearance revoke and hold) once, without a
-  second alert.
+  So the address kept its clearance cookie and escaped the malpath mark (no
+  good-bot waiver, failed visits held and then banned). Now the malpath rule
+  has its own emit gate, and the sink still records the malpath decision
+  (its v2 mark, clearance revoke and hold) once, without a second alert; a
+  live block on the address is left alone.
 - **cfm-lsm BPF-001 now fires on EL9 (it never had).** The program read
   bpf()'s command through the raw `sys_enter` tracepoint's layout, which
   RHEL 9's kernel shifts by 8 bytes (an extra `preempt_lazy_count` in
