@@ -336,6 +336,7 @@ func scopeLiveState(s GovernorState, user, db string) GovernorState {
 		return s
 	}
 	out := filterGovernorStateText(s, users, dbs, true)
+	out.Global = s.Global // server-wide, like MaxConn
 	if len(users) == 0 {
 		inScope := map[string]bool{}
 		for _, p := range s.Processes {

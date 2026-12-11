@@ -786,6 +786,7 @@ var mysqlAdminRoutes = []string{
 	"/api/v1/mysql/history/truncate",
 	"/api/v1/mysql/history/timeline",
 	"/api/v1/mysql/cpu",
+	"/api/v1/mysql/status",
 }
 
 var mysqlScopedRoutes = []string{
