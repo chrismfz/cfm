@@ -347,3 +347,77 @@ func TestParseSelftestPolicies(t *testing.T) {
 		t.Errorf("empty: %v, %v", ids, err)
 	}
 }
+
+// An event counts for a trigger only when it is the helper's own and,
+// unless the trigger fires at the helper's start, carries the renamed
+// comm: the cfm binary's own start-up (qualityweb, 2026-12-09: a
+// BPF_MAP_CREATE per helper under the comm "cfm") must never pass a
+// policy whose trigger did not fire.
+func TestSelftestEventMatches(t *testing.T) {
+	cases := []struct {
+		name    string
+		e       selftestEventRecord
+		policy  PolicyID
+		atStart bool
+		want    bool
+	}{
+		{"renamed helper", selftestEventRecord{Policy: PolicyUnexpectedBPF, TGID: 42, Comm: selftestComm}, PolicyUnexpectedBPF, false, true},
+		{"start-up probe before the rename", selftestEventRecord{Policy: PolicyUnexpectedBPF, TGID: 42, Comm: "cfm"}, PolicyUnexpectedBPF, false, false},
+		{"another process", selftestEventRecord{Policy: PolicyUnexpectedBPF, TGID: 43, Comm: selftestComm}, PolicyUnexpectedBPF, false, false},
+		{"another policy", selftestEventRecord{Policy: PolicyRawSocket, TGID: 42, Comm: selftestComm}, PolicyUnexpectedBPF, false, false},
+		{"start trigger keeps the comm cfm", selftestEventRecord{Policy: PolicyCapRaise, TGID: 42, Comm: "cfm"}, PolicyCapRaise, true, true},
+		{"start trigger, another process", selftestEventRecord{Policy: PolicyCapRaise, TGID: 43, Comm: "cfm"}, PolicyCapRaise, true, false},
+	}
+	for _, c := range cases {
+		if got := selftestEventMatches(c.e, c.policy, 42, c.atStart); got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// Only CRED-004's trigger is the helper's start (its ambient capability
+// is raised by the exec that starts it, before the rename).
+func TestSelftestOnlyCapRaiseFiresAtStart(t *testing.T) {
+	for _, sc := range selftestScenarios {
+		if want := sc.Policy == PolicyCapRaise; sc.AtStart != want {
+			t.Errorf("%s: AtStart = %v, want %v", sc.Policy, sc.AtStart, want)
+		}
+	}
+}
+
+// OBS-004 is never skipped for Yama: where the kernel refuses the attach
+// first (ptrace_scope=2, CloudLinux kernel.user_ptrace=0), the helper
+// proves the hook with a READ, which neither refuses.
+func TestSelftestOBS004NotSkippedForYama(t *testing.T) {
+	for _, sc := range selftestScenarios {
+		if sc.Policy != PolicyPtraceAccess {
+			continue
+		}
+		e := &selftestEnv{execOK: true}
+		pinned := PinnedState{Links: []PolicyID{PolicyPtraceAccess}}
+		if note := e.precheck(sc, pinned, nil, true, nil); note != "" {
+			t.Errorf("OBS-004 precheck skips: %q", note)
+		}
+	}
+}
+
+// A knob re-sync that swaps keys one for one is procfs renumbering its
+// inodes, not news: logKnobMapRefresh stays quiet for it.
+func TestKnobRefreshLogsOnlyAChange(t *testing.T) {
+	cases := []struct {
+		res  syncResult
+		err  error
+		want bool
+	}{
+		{syncResult{added: 1, removed: 1}, nil, false},
+		{syncResult{}, nil, false},
+		{syncResult{added: 1}, nil, true},
+		{syncResult{removed: 2, added: 1}, nil, true},
+		{syncResult{added: 1, removed: 1}, os.ErrPermission, true},
+	}
+	for _, c := range cases {
+		if got := knobRefreshWorthLogging(c.res, c.err); got != c.want {
+			t.Errorf("%+v err=%v: logged=%v, want %v", c.res, c.err, got, c.want)
+		}
+	}
+}

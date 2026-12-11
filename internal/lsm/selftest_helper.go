@@ -331,13 +331,26 @@ func runSelftestScenario(name, work string) (string, error) {
 			_ = cmd.Process.Kill()
 			_ = cmd.Wait()
 		}()
-		if err := unix.PtraceAttach(pid); err != nil {
-			return refusedNote("ptrace attach", err), nil
+		aerr := unix.PtraceAttach(pid)
+		if aerr == nil {
+			var ws unix.WaitStatus
+			_, _ = unix.Wait4(pid, &ws, unix.WALL, nil)
+			_ = unix.PtraceDetach(pid)
+			return "", nil
 		}
-		var ws unix.WaitStatus
-		_, _ = unix.Wait4(pid, &ws, unix.WALL, nil)
-		_ = unix.PtraceDetach(pid)
-		return "", nil
+		// The attach can be refused BEFORE the BPF hook: Yama at
+		// ptrace_scope=2, CloudLinux's kernel.user_ptrace=0. That is
+		// the kernel blocking it, not a blind OBS-004, so prove the
+		// hook with a PTRACE_MODE_READ access instead: opening
+		// /proc/<child>/environ goes through ptrace_may_access, which
+		// neither of those refuses (Yama gates attach only).
+		note := refusedNote("ptrace attach", aerr)
+		f, rerr := os.Open(fmt.Sprintf("/proc/%d/environ", pid))
+		if rerr != nil {
+			return note + "; /proc/<child>/environ: " + rerr.Error(), nil
+		}
+		_ = f.Close()
+		return note + "; read /proc/<child>/environ instead (PTRACE_MODE_READ)", nil
 
 	case "net002": // CFML-NET-002
 		fd, err := unix.Socket(unix.AF_INET, unix.SOCK_RAW, unix.IPPROTO_ICMP)

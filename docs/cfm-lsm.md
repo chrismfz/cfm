@@ -578,7 +578,10 @@ the target's pid and euid (`target_pid=` / `target_uid=`).
 `bpf` merge appends it). On `ptrace_scope ≤ 1` hosts OBS-004 sees every
 attempt. With kernsec's `ptrace_scope=2` applied, Yama denies first and
 OBS-004 never sees those attempts; the kernel block is the protection
-there.
+there. CloudLinux's `kernel.user_ptrace=0` does the same for a non-root
+`PTRACE_ATTACH`: the kernel refuses it before any LSM hook runs. Neither
+refuses a `PTRACE_MODE_READ` access (a `/proc/<pid>/environ` read), so
+OBS-004 still sees every read on those hosts.
 
 **FP sources.** Reading `/proc/<pid>/{stat,exe,status}` goes through
 `ptrace_may_access`, so every process lister trips the hook once per
@@ -1051,11 +1054,23 @@ means the trigger ran and no event came within `--wait`: the policy is
 attached but does not see the action (a kernel or BTF drift, a drain
 problem); the run exits 1. `SKIP` names why a trigger cannot run here: the
 policy is disabled or unavailable on this kernel, the test user is not in
-`cfm_watched_uids` (for the watched-uid policies), every candidate work
-dir is `noexec` (EXEC-004 / EXEC-006), or `kernel.yama.ptrace_scope ≥ 2`
-(Yama refuses the attach before the BPF hook; the kernel block is the
-protection). In enforce mode a trigger is refused with `EPERM` and still
-passes: the event is what is tested. Fleet-wide, the `selftest nonce=`
+`cfm_watched_uids` (for the watched-uid policies), or every candidate
+work dir is `noexec` (EXEC-004 / EXEC-006). In enforce mode a trigger is
+refused with `EPERM` and still passes: the event is what is tested.
+
+An event counts for a trigger only when it comes from that helper's
+process and carries the helper's renamed comm `cfm-selftest`. The helper
+is the cfm binary, whose own start-up can trip a policy under the comm
+`cfm` (on qualityweb every helper's start made a `BPF_MAP_CREATE` that
+BPF-001 logged), and such an event must never pass a trigger that did not
+fire. The one exception is CRED-004, whose trigger is the helper's start.
+
+OBS-004's trigger is a `PTRACE_ATTACH` to the helper's own child. Where
+the kernel refuses the attach before the BPF hook (Yama `ptrace_scope=2`,
+or CloudLinux's `kernel.user_ptrace=0`, which earth, mars, orion, rigel
+and titan run), the helper reads the child's `/proc/<pid>/environ`
+instead: a `PTRACE_MODE_READ` access that neither of them refuses. The
+report's note says which one ran. Fleet-wide, the `selftest nonce=`
 lines in `lsm.log` (`cfm_log_tail`) are the evidence D3a asks for.
 
 ## Coexistence

@@ -190,8 +190,11 @@ var DefaultSensitivePaths = append(append([]string{}, DefaultCoreSensitivePaths.
 //
 // Note: these paths are stat()'d as ordinary files; the daemon reads
 // their procfs/sysfs inode and stores it in cfm_kernel_knob_inodes.
-// procfs / sysfs inodes are stable for the kernel-boot's lifetime,
-// which matches the daemon's adopt-on-start contract.
+// A procfs inode is NOT stable for the boot: /proc/sys nodes get a new
+// inode number when they are looked up again after their dentry was
+// reclaimed (on earth, 2026-12, the knob map's keys swapped one for one
+// about every 13 minutes). The daemon's 60 s re-sync (refreshKnobInodes)
+// follows it; a key written once at start goes stale within minutes.
 var DefaultKernelKnobPaths = []string{
 	"/proc/sys/kernel/core_pattern",
 	"/proc/sys/kernel/modprobe_path",

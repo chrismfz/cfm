@@ -593,7 +593,7 @@ func (l *Lifecycle) run(loader *Loader, extraPersistencePaths, allowExe []string
 			res, err = refreshSetuidInodes(loader.SetuidInodesMap(), allowExe)
 			logInodeMapRefresh("setuid inodes", res, err)
 			res, err = refreshKnobInodes(loader.KernelKnobInodesMap())
-			logInodeMapRefresh("kernel knob inodes", res, err)
+			logKnobMapRefresh(res, err)
 		case ev, ok := <-loader.Events():
 			if !ok {
 				return
@@ -630,6 +630,23 @@ func logInodeMapRefresh(what string, res syncResult, err error) {
 	} else if res.added > 0 || res.removed > 0 {
 		logging.LogfLSM("[lsm] %s refreshed: added=%d removed=%d", what, res.added, res.removed)
 	}
+}
+
+// logKnobMapRefresh is logInodeMapRefresh for cfm_kernel_knob_inodes,
+// minus the routine case. A /proc/sys node's inode number is not stable:
+// procfs allocates a new one each time the node is looked up again after
+// its dentry was reclaimed, so a refresh that swaps keys one for one is
+// the re-sync doing its job (earth logged 210 such lines in two days).
+// A change in the number of keys (a knob that appeared or went away) and
+// an error are still logged.
+func logKnobMapRefresh(res syncResult, err error) {
+	if knobRefreshWorthLogging(res, err) {
+		logInodeMapRefresh("kernel knob inodes", res, err)
+	}
+}
+
+func knobRefreshWorthLogging(res syncResult, err error) bool {
+	return err != nil || res.added != res.removed
 }
 
 // anyEnabled reports whether any policy in conf has a non-disabled
