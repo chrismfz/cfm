@@ -235,7 +235,7 @@ func TestHelpBarFitsTheWidth(t *testing.T) {
 	if ansi.StringWidth(out) != 14 {
 		t.Fatalf("width %d", ansi.StringWidth(out))
 	}
-	if s := ansi.Strip(out); !strings.Contains(s, "q quit") || strings.Contains(s, "sort") {
+	if s := ansi.Strip(out); !strings.Contains(s, " q  quit") || strings.Contains(s, "sort") {
 		t.Fatalf("help bar = %q", s)
 	}
 }

@@ -38,6 +38,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   rules API refuses it on a new rule and an import rewrites it.
 
 ### Changed
+- **`cfm mysqltop` looks modern.** Same layout and keys, new look: an app
+  bar (host, server, governor mode badge, live / paused), the connection
+  gauge as a stacked bar (active, locked, sleeping, free) with the share as
+  a coloured badge, risk and lock waits as badges instead of whole red rows,
+  syntax-highlighted statements, zebra rows, smooth bars, a 1h trend per
+  user in History, and view tabs with key caps. The palette follows the
+  terminal (dark or light, asked over the terminal itself) in xterm-256
+  colours only, so it reads the same over SSH and in tmux. View 2 is now
+  **Trends**: charts with axes in braille (`b` switches to blocks for fonts
+  without braille) and the lock graph as a tree, blocker over its waiters.
+  `/api/v1/mysql/history` gains a per-user `trend` (30 slices of the window).
 - **`form_abuse`: the lift bar is 8 (was 10).** A network now counts as
   lifted on a form at 8 times its share of the site's readers (still with
   half the POSTs). On the 2026-12-11 fleet read it changes one endpoint

@@ -319,26 +319,42 @@ cfm mysqltop help                   # usage summary
 It reads only what the governor's poll already published (`/state`, `/cpu`,
 `/history`, `/status`), so open windows add no load on MySQL.
 
-- Every view: a server line (QPS + trend, statement mix, slow/s,
-  `Threads_running`, buffer pool hit, bytes; "n/a" against a daemon without
-  `/api/v1/mysql/status`) and the **Connection pressure** gauge (share of
-  `max_connections`, coloured by level, with active / sleeping / locked).
+- Every view: an app bar (the host when the daemon is local, the server
+  flavour, the governor mode as a badge, live / `PAUSED`, the last update),
+  a server line (QPS + trend, statement mix, slow/s, `Threads_running`,
+  buffer pool hit, bytes; "n/a" against a daemon without
+  `/api/v1/mysql/status`) and the **Connection pressure** gauge: a stacked
+  bar of `max_connections` (active, locked, sleeping, other, free), the share
+  in use as a badge coloured by level (warn ≥ 70 %, crit ≥ 85 %), the counts
+  and the blockers. A footer shows the four views as tabs and the keys.
+- Look: xterm-256 colours only (no truecolor, no Nerd Font glyphs, no emoji),
+  the terminal's own text colour, rounded panels with the row count in the
+  title. The UI asks the terminal for its background colour and switches to
+  a dark or light palette (zebra rows on both); a terminal that does not
+  answer keeps a palette that reads on either. Risk and lock waits are
+  badges, latency and idle times are coloured by threshold, statements are
+  syntax-highlighted.
 - **1 overview**: four panels, as in the termui UI: **Connections** (per user:
   total, active, sleeping, locked, longest idle, risk) and **Running
   queries** on top; **CPU / queries** (per user over the last perf window:
   CPU seconds, `WAIT%` = the share of busy time not on CPU, i.e. I/O and
   locks, queries, average ms and a `LOAD` bar: CPU seconds, 1 s full, or
   queries against the busiest user where the server has no CPU timer) and
-  **History (1h)** (peak and average connections, active and locked, and a
-  `SAT` bar against the busiest user) below. `tab` / `shift+tab` walk the
+  **History** (1h: peak and average connections, active and locked, a
+  `SAT` bar against the busiest user and a `1h TREND` sparkline of the
+  user's connections, from the `trend` of `/api/v1/mysql/history`) below. `tab` / `shift+tab` walk the
   panels; the CPU panel says why it is empty (`performance_schema` off, or
   no window yet). A narrow Running queries panel drops `STATE`, then `DB`,
   so the statement keeps at least 25 cells (`enter` shows them all).
   `WAIT%` needs CPU time: on a MariaDB `userstat` that reports none it
   reads `-` and `LOAD` is the queries bar.
-- **2 charts** (`x` too): sparklines of connections, the per-window queries,
-  average latency and CPU seconds (from the per-user deltas), the server
-  rates, and the lock graph.
+- **2 trends** (`x` too): four charts with axes, min / max and the current
+  value (queries/s, connections against `max_connections`, threads running,
+  row lock waits/s), drawn in braille (2×4 dots per cell); `b` switches them
+  to `▁…█` blocks for a terminal font without braille (an old PuTTY or
+  Windows console font). Under them the other server rates and the
+  per-window queries, latency and CPU seconds as sparklines, and the **lock
+  graph as a tree**: each blocker with its statement, its waiters under it.
 - **3 governor actions**: recent kills and reaps.
 - **4 top statements**: the digests of the last minute by time spent
   (calls, total/avg ms, rows examined, no-index count; `enter` shows the whole
@@ -391,7 +407,7 @@ On the daemon's API (`:6060` loopback, `:6061` TLS; see
 | `GET /api/v1/mysql/top` | Per-user connection counts + server flavor/mode |
 | `GET /api/v1/mysql/locks` | Lock graph (blockers → waiters) |
 | `GET /api/v1/mysql/kills` | Recent kill records (last 100) |
-| `GET /api/v1/mysql/history?window=1h&top=20` | Historical per-user aggregates |
+| `GET /api/v1/mysql/history?window=1h&top=20` | Historical per-user aggregates (each user's `trend`: average connections in 30 slices of the window, oldest first, `-1` = no poll in that slice) |
 | `GET /api/v1/mysql/history/{events,summary,timeline}` | History store reads |
 | `POST /api/v1/mysql/history/{prune,truncate}` | History maintenance |
 | `GET /api/v1/mysql/cpu` | Per-user CPU/query deltas + perf_schema status flags |

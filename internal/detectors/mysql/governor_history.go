@@ -31,7 +31,15 @@ type UserHistoryStat struct {
 	AvgActive  float64 `json:"avg_active"`
 	PeakLocked int     `json:"peak_locked"`
 	Samples    int     `json:"samples"` // how many poll ticks the user was seen
+	// Trend is the user's average connections in historyTrendBuckets equal
+	// slices of the window, oldest first; -1 marks a slice with no poll at
+	// all (the daemon was down), 0 a slice where the user had none.
+	Trend []float64 `json:"trend,omitempty"`
 }
+
+// historyTrendBuckets is the length of UserHistoryStat.Trend: what a
+// sparkline of the window draws.
+const historyTrendBuckets = 30
 
 // pushHistory appends one snapshot to the history ring buffer and prunes
 // entries older than 24 h.  At the default 5 s poll interval this caps out at
@@ -83,7 +91,19 @@ func (g *Governor) TopUserHistory(window time.Duration, topN int) []UserHistoryS
 	copy(snap, g.historySamples[start:])
 	g.historyMu.Unlock()
 
+	// The trend: per slice of the window, the polls in it and each user's
+	// connection sum (a poll without the user counts as 0 for them).
+	bucketOf := func(ts time.Time) int {
+		b := int(float64(ts.Sub(cutoff)) / float64(window) * historyTrendBuckets)
+		return min(max(b, 0), historyTrendBuckets-1)
+	}
+	var polls [historyTrendBuckets]int
+	for _, s := range snap {
+		polls[bucketOf(s.Ts)]++
+	}
+
 	type acc struct {
+		trend      [historyTrendBuckets]float64
 		peakConns  int
 		sumConns   int64
 		peakActive int
@@ -101,6 +121,7 @@ func (g *Governor) TopUserHistory(window time.Duration, topN int) []UserHistoryS
 				agg[u.User] = a
 			}
 			a.count++
+			a.trend[bucketOf(s.Ts)] += float64(u.Total)
 			a.sumConns += int64(u.Total)
 			if u.Total > a.peakConns {
 				a.peakConns = u.Total
@@ -123,6 +144,14 @@ func (g *Governor) TopUserHistory(window time.Duration, topN int) []UserHistoryS
 			PeakActive: a.peakActive,
 			PeakLocked: a.peakLocked,
 			Samples:    a.count,
+		}
+		stat.Trend = make([]float64, historyTrendBuckets)
+		for i, n := range polls {
+			if n == 0 {
+				stat.Trend[i] = -1
+			} else {
+				stat.Trend[i] = a.trend[i] / float64(n)
+			}
 		}
 		if a.count > 0 {
 			stat.AvgConns = float64(a.sumConns) / float64(a.count)

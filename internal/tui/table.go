@@ -4,6 +4,8 @@ import (
 	"math"
 	"sort"
 	"strings"
+
+	"charm.land/lipgloss/v2"
 )
 
 // Align is a column's text alignment.
@@ -34,11 +36,46 @@ type Column struct {
 // Row is one table row. ID keeps the cursor on the same row across a refresh
 // (a connection id, a user name). Num holds the numeric sort key of each
 // Numeric column (same index as Cells; NaN or a short slice sorts last).
+//
+// Cells are the text the filter and the sort read. Draw, when set, draws a
+// cell its own way (a badge, a bar, colours); a nil entry, or a short
+// slice, draws the plain text. Level colours a row whose Draw is nil; a
+// row that draws its own cells shows its level through them.
 type Row struct {
 	ID    string
 	Cells []string
 	Num   []float64
 	Level Level
+	Draw  []CellFunc
+}
+
+// Cell is what a CellFunc gets: the cell's text as given (cleaned) and as
+// aligned to the column, its width, the row's base style (the zebra or
+// cursor background, the row's foreground) and the theme.
+type Cell struct {
+	Raw   string
+	Text  string
+	Width int
+	Base  lipgloss.Style
+	Theme Theme
+}
+
+// CellFunc draws one cell. It must return exactly c.Width cells and draw
+// every part on c.Base's background (start from c.Base, set a foreground).
+type CellFunc func(c Cell) string
+
+// Styled draws the aligned text with fg (and bold) on the row's background.
+func Styled(fg func(Theme) lipgloss.Style) CellFunc {
+	return func(c Cell) string { return fg(c.Theme).Inherit(c.Base).Render(c.Text) }
+}
+
+// Pad fills what a drawn cell left of its width with the row's background.
+func (c Cell) Pad(s string) string {
+	w := lipgloss.Width(s)
+	if w > c.Width {
+		return Fit(s, c.Width)
+	}
+	return s + c.Base.Render(strings.Repeat(" ", c.Width-w))
 }
 
 // Table is a sortable, filterable, scrollable table with a cursor. It is a
@@ -356,7 +393,7 @@ func (t *Table) View(th Theme, width, height int, focused bool) string {
 	if height <= 0 || width <= 0 {
 		return ""
 	}
-	ws := t.widths(width)
+	ws := t.widths(width - 1)
 	var lines []string
 
 	// Heading, with the sort marker on the sort column.
@@ -375,7 +412,7 @@ func (t *Table) View(th Theme, width, height int, focused bool) string {
 		}
 		head = append(head, t.align(title, ws[i], c.Align))
 	}
-	lines = append(lines, th.ColHead.Render(Fit(strings.Join(head, " "), width)))
+	lines = append(lines, th.ColHead.Render(Fit(" "+strings.Join(head, " "), width)))
 
 	t.height = max(height-1, 1)
 	if t.cursor < t.offset {
@@ -399,23 +436,65 @@ func (t *Table) View(th Theme, width, height int, focused bool) string {
 		lines = append(lines, th.LevelStyle(LevelDim).Render(Fit(msg, width)))
 	}
 	for i := t.offset; i < len(t.visible) && len(lines) < height; i++ {
-		r := t.visible[i]
-		cells := make([]string, 0, len(t.cols))
-		for j, c := range t.cols {
-			if ws[j] == 0 {
-				continue
-			}
-			cells = append(cells, t.align(cellAt(r, j), ws[j], c.Align))
-		}
-		line := Fit(strings.Join(cells, " "), width)
-		if focused && i == t.cursor {
-			line = th.Selected().Render(line)
-		} else {
-			line = th.LevelStyle(r.Level).Render(line)
-		}
-		lines = append(lines, line)
+		lines = append(lines, t.drawRow(th, t.visible[i], ws, width, i, focused && i == t.cursor))
 	}
 	return Block(strings.Join(lines, "\n"), width, height)
+}
+
+// drawRow draws one row: a one-cell lead (the cursor's ▌), then the cells.
+// The cursor row is on SelBG, odd rows on the theme's Zebra when it has one.
+func (t *Table) drawRow(th Theme, r Row, ws []int, width, idx int, cursor bool) string {
+	base := lipgloss.NewStyle()
+	switch {
+	case cursor:
+		base = base.Background(th.SelBG).Foreground(th.SelFG)
+	case th.Zebra != nil && idx%2 == 1:
+		base = base.Background(th.Zebra)
+	}
+	plain := base
+	if r.Draw == nil && !cursor {
+		plain = th.LevelStyle(r.Level).Inherit(base)
+	}
+	if cursor {
+		plain = plain.Bold(true)
+	}
+	var b strings.Builder
+	if cursor {
+		b.WriteString(Fg(th.Accent).Background(th.SelBG).Render("▌"))
+	} else {
+		b.WriteString(base.Render(" "))
+	}
+	used := 1
+	first := true
+	for j, c := range t.cols {
+		w := ws[j]
+		if w == 0 {
+			continue
+		}
+		if !first {
+			b.WriteString(base.Render(" "))
+			used++
+		}
+		first = false
+		if used+w > width {
+			w = width - used
+		}
+		if w <= 0 {
+			break
+		}
+		raw := cellAt(r, j)
+		text := t.align(raw, w, c.Align)
+		if j < len(r.Draw) && r.Draw[j] != nil {
+			b.WriteString(Fit(r.Draw[j](Cell{Raw: raw, Text: text, Width: w, Base: base, Theme: th}), w))
+		} else {
+			b.WriteString(plain.Render(text))
+		}
+		used += w
+	}
+	if used < width {
+		b.WriteString(base.Render(strings.Repeat(" ", width-used)))
+	}
+	return Fit(b.String(), width)
 }
 
 func (t *Table) align(s string, w int, a Align) string {
