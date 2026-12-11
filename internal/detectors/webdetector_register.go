@@ -1116,6 +1116,9 @@ func init() {
 		// line and a daily row per form endpoint; default on, nothing
 		// enforced. Needs ABUSE_SHADOW too.
 		webdet.ConfigureFormAbuseShadow(kvBool(kv, "FORM_ABUSE_SHADOW", true))
+		// The automatic form arm (P9): a would_arm form endpoint gets a 24 h
+		// POST challenge_v2 rule; 0 also removes the live ones. Default on.
+		webdet.ConfigureChallengeV2AutoForm(kvBool(kv, "CHALLENGE_V2_AUTO_FORM", true))
 		// The malpath (CHALLENGE_PATHS) challenge at the v2 tier; default on.
 		webdet.ConfigureChallengeV2Paths(kvBool(kv, "CHALLENGE_V2_PATHS", true))
 		// A web solve no challenge covered (src=-) is scored at v2; default on.

@@ -247,6 +247,9 @@ func hasScopedRedactedKey(p map[string]interface{}) bool {
 // (2026-12-10) carries lift_net / lift_asn / why the same way (withheld);
 // its address, endpoint, counts, asn (as enrich=1 gives it) and partial
 // stay: one of the tenant's own visitors.
+// The challenge_form_arm row (2026-12-11, form_autoarm.go) carries the same
+// network keys and why, withheld the same way; its endpoint, action, rule id,
+// until and counts stay: the challenge on the tenant's own form.
 //
 // The payload map is copied rather than edited so the caller's own map is
 // never mutated, but note the LIMIT of that: the slice element is reassigned

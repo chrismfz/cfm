@@ -2566,6 +2566,7 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
     }
 
     // ---- log-only entity-abuse shadow signals (never challenges/blocks) ----
+    var formArmsNow []FormAbuseReading
     if e.cfg.AbuseShadow {
         e.emitAbuseShadowRateOutliers(now)
         e.emitAbuseShadowFacetOutliers(now)
@@ -2593,12 +2594,17 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
         // signal=form_abuse (P9 F0): form endpoints' POSTs against their
         // baseline and readers; a line per endpoint above the floor every
         // 10 minutes, a daily row. Log-only (form_abuse.go).
-        formAbuse.tick(now)
+        formArmsNow = formAbuse.tick(now)
         // Track-2 per-IP challenge-abuse score (Stage 1a): logs where a solver's
         // decaying score would_harden/would_deny. Event-fed (solve stream); this is
         // just the throttled emit. Log-only.
         e.emitChallengeScoreShadow(now)
     }
+    // The automatic form arm (P9, form_autoarm.go): the would_arm readings above
+    // become 24 h POST challenges on their endpoint. Run every tick, readings
+    // or not, so CHALLENGE_V2_AUTO_FORM = 0 and a new exclude take the live
+    // rules down.
+    e.applyFormArms(now, formArmsNow)
 
     // ---- Under-Attack Mode campaign fingerprinter (I2, shadow-only) ----
     // Maintains per-vhost baselines and logs candidate deny predicates for

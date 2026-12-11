@@ -1,7 +1,9 @@
 # Form abuse (plan)
 
-**Status: PLAN** (2026-12-09, revised after a design review the same day).
-Nothing below is built yet except the manual recipe (#1998). This doc is
+**Status: F0 shadow and the automatic arm built** (plan 2026-12-09; F0
+shipped 2026-12-10; the automatic arm, §5 F2 "As built", 2026-12-11, ahead
+of F1 and of P8 S2, on the operator's call to stop shadowing a signal whose
+incidents had all read `would_arm=1`). The manual recipe is #1998. This doc is
 the plan of record for the form-abuse signal and its path-scoped arm. In
 [`challenge-arming.md`](challenge-arming.md) it is P9.
 
@@ -299,7 +301,7 @@ These are a starting point for the F0 read, not decided.
 
 | | Rule |
 |---|---|
-| **Relative** | 24 h POSTs ≥ 10 and ≥ 5 × the baseline (a baseline of 0 counts as 1), from ≥ 3 clients, `fast` well below the site's own non-suspect delays, and a network with lift ≥ 10 holding ≥ 50 % of the POSTs |
+| **Relative** | 24 h POSTs ≥ 10 and ≥ 5 × the baseline (a baseline of 0 counts as 1), from ≥ 3 clients, `fast` well below the site's own non-suspect delays, and a network with lift ≥ 8 (10 until 2026-12-11) holding ≥ 50 % of the POSTs |
 | **Absolute** | ≥ N successes a day for D days on an endpoint whose page has a small reader audience, with a lifted network. This catches a drip the relative rule has learned |
 | **Per client** | ≥ 2 successful registrations from one `CountKey` in 24 h on one vhost is not a person: a `would_mark` reading (§5 F2) |
 | **Never arm** | a path that saw a JSON POST, or a non-browser UA, in the window (an app or CRM); `kind=comment` / `checkout` |
@@ -332,7 +334,7 @@ These are a starting point for the F0 read, not decided.
   when any of these holds that day (`why=`):
   - `lift_net` / `lift_asn`: it is in the network (/24, IPv6 /48) or
     the ASN the endpoint's own reading at the close read lifted (its
-    `lift_net` / `lift_asn` term: lift ≥ 10 with half the POSTs). A network
+    `lift_net` / `lift_asn` term: lift ≥ 8 with half the POSTs). A network
     is a population: a client is named for its network only when that
     network, as a whole, dominated the endpoint. A per-network lift alone
     was tried in review and read people (three visitors of one office /24,
@@ -437,7 +439,7 @@ Where it differs from the plan above, or fills it in:
   endpoint and per member) are kept apart from the 24-hour ring, so the
   day's close reads the whole day, hour 0 included.
 - **The baseline** is the 25th percentile of each finished UTC day's clean
-  POSTs (not fast, not from a network with lift ≥ 10), over the last 14
+  POSTs (not fast, not from a network with lift ≥ 8), over the last 14
   days that did not read `would_arm=1` and were wholly counted (a day the
   daemon started more than an hour into, or one closed more than an hour
   late or after missed days, is `partial`: kept, never a baseline day; a
@@ -460,7 +462,7 @@ Where it differs from the plan above, or fills it in:
   (≥ 80 % of the known POSTs from clients that read nothing else, with ≥ 3
   clients and ≥ 3 known POSTs): a bot that never fetched the page has no
   delay to measure. The lift leg needs a network or an ASN with a known
-  lift ≥ 10 holding ≥ 50 % of the POSTs. The absolute rule: ≥ 5 successes
+  lift ≥ 8 holding ≥ 50 % of the POSTs. The absolute rule: ≥ 5 successes
   in the last 24 h and ≥ 5 yesterday (wholly counted: a missing or
   partial yesterday never meets it), a lifted
   network, and
@@ -571,10 +573,74 @@ whole vhost.
 
 ### F2, automatic, path-scoped
 
-F2 depends on what does not exist yet, so it is ordered **after P8 S2**:
-automatic segment arms and the ledger booking them.
+**As built (2026-12-11, `internal/webdetector/form_autoarm.go`).** Built
+ahead of P8 S2 and of F1, as the first of the two options below: an
+auto-written traffic rule.
+- **When:** an endpoint's `signal=form_abuse` line reads `would_arm=1`
+  (the relative or the absolute rule; the lift bar is 8 since 2026-12-11,
+  10 before). A learned endpoint never arms.
+- **The rule:** one vhost, `path_any` = the endpoint key (its decoded,
+  lowercased path plus its routing query keys, matched per parameter),
+  `methods` POST, action `challenge_v2`, `match.until` = now + 24 h,
+  priority 9000 (after every operator rule, default 1000: an operator rule
+  on the same request wins), note `auto:form_abuse kind= rule=` (never the
+  terms: a scoped caller reads the note, and `why` is withheld from it).
+  Each further `would_arm` line pushes the until out to now + 24 h, never
+  shorter than the until it has, and never on a rule whose until an
+  operator removed.
+- **The note prefix is reserved:** the rules API refuses a new
+  `auto:form_abuse` note (an update may keep it only on a rule that already
+  carries it, as the cfm-admin toggle resends it), an import rewrites it to
+  `imported auto:form_abuse …`, and the node counts as its own only a rule
+  with that note AND its shape (one vhost, one path, POST, `challenge_v2`,
+  priority 9000). Without that, a tenant could fill the node cap with
+  look-alike rules on its own vhost.
+- **Never:** an AJAX form: by its path (`wp-json`, `wc-ajax`, `ajaxsub`,
+  `rest_route`, `/api/`, `graphql`, and `admin-ajax` except the Newsletter
+  subscribe form `action=tnp&na=s`, a native submit), by its share (≥ 10 % of its POSTs) or by any 2 AJAX
+  POSTs in 24 h (the attack's own POSTs dilute the share; a fetch cannot
+  show a challenge page). An endpoint where under 90 % of the POSTs carried
+  the edge's form facts (the AJAX reading is then unknown, never 0). A key
+  with whitespace or a control character, or a routing value cut at its
+  64-byte cap (the rule would not be the endpoint). A bare `/` path, a host in the Challenge excludes or
+  `CHALLENGE_HOST_BYPASS` (a host that becomes excluded loses its rule at
+  the next tick), a rule the operator disabled (kept off for good) or
+  removed (no re-arm for 7 days; remembered in memory only, so a restart
+  forgets it: disable to keep one off), past 20 live rules per node or 2
+  per vhost.
+- **Kill switch:** `[webdetector] CHALLENGE_V2_AUTO_FORM` (default 1); 0
+  arms nothing new and removes the live automatic rules at the next tick
+  (a disabled one stays).
+- **Lines:** `[challenge][form] action=auto_on|auto_refresh|auto_off|
+  removed_by_operator|changed_by_operator|would_arm_skipped host= path= …` in the challenges
+  log, and a `challenge_form_arm` detection_history row per arm
+  (`auto_on`), take-down (`auto_off:<why>`) and operator removal, never per
+  refresh: the endpoint, the rule id and until, the counts, the top network
+  and ASN with their lift, the rule terms and `arm_count` (how often this
+  daemon armed the endpoint). Query: `detection_history
+  type=challenge_form_arm node="all"`.
+- **Not built yet (below):** the arm's `arm_outcome` (challenged, solved,
+  rejected),
+  the counting of challenged attempts as a separate reading, the
+  `would_lift=humans` lift and the re-arm backoff (the 24 h until is the
+  lift), the per-client mark and clearance revoke (a farm that solves once
+  posts freely for the clearance's life), the tenant badge and the tenant
+  tombstone, the cfm-admin badge.
+- **Known gaps:** a farm that sends two AJAX-looking POSTs a day (an
+  `X-Requested-With` header) keeps the arm off, and one driving real
+  browsers through fetch never arms it; after the upgrade that added the
+  facts counter an endpoint reads `no_form_facts` until its 24 h window
+  holds mostly new POSTs (up to a day); only a host-wide Challenge exclude stops the arm; an
+  exclude-file entry for an IP, UA, ASN or path on the host (a monitor, an
+  integration posting to the form) does not, since the bridge's hot exclude
+  lifts the vhost challenge, never a rule's (to spare one, add an operator
+  `allow` rule for it, which wins); the path match is a prefix and case-sensitive (a
+  `/Register` form is not matched by `/register`); the WooCommerce
+  account page is one path for its register, login and account forms, so
+  an arm there challenges every POST to `/my-account*` (people solve once,
+  then hold a clearance).
 
-**Choose one before it is built:**
+**The options as planned (the first was built):**
 - **Auto-written traffic rules:**
   - `note auto:form_abuse`;
   - a fixed priority band below the operator's allows (for example

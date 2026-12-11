@@ -152,6 +152,23 @@ curl -sS -X POST "$CFM_API/api/v1/webdet/rules/add" -H "Authorization: Bearer $T
   "action":{"type":"throttle_total","rate_rps":5,"per":"node"},"note":"incident: Meta load"}' | jq
 ```
 
+## Rules the node writes itself
+
+One kind today: **`auto:form_abuse`** (the automatic form arm,
+[`form-abuse.md`](form-abuse.md) §5 F2). When a form endpoint reads
+`would_arm=1`, the node adds a rule with priority 9000, one vhost,
+`path_any` = the endpoint, `methods` POST, action `challenge_v2` and a
+24 h `until`. It is an ordinary rule: it is listed and simulated like
+yours, and any of your rules on the same request wins (lower priority
+number). To keep one off, **disable** it: a disabled automatic rule is
+never re-enabled. Deleting it stops the node from re-arming that endpoint
+for 7 days (until the next restart). `CHALLENGE_V2_AUTO_FORM = 0` removes
+the live ones. The `auto:form_abuse` note prefix is reserved: adding a rule
+with it is refused, an import rewrites it to `imported auto:form_abuse …`,
+and an edit that changes the rule's action, methods, priority, scope or
+path makes it your rule (the node stops refreshing it and will not re-arm
+that endpoint for 7 days).
+
 ## API
 
 Endpoints (admin, or scoped to the token's vhosts): `GET /api/v1/webdet/rules`,
