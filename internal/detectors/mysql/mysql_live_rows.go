@@ -2,6 +2,7 @@ package mysql
 
 import (
 	"fmt"
+	"image/color"
 	"math"
 	"strconv"
 	"strings"
@@ -18,19 +19,19 @@ import (
 
 func connColumns() []tui.Column {
 	return []tui.Column{
-		{Title: "USER", Flex: true, MinWidth: 12},
-		{Title: "TOT", Width: 5, Align: tui.AlignRight, Numeric: true},
-		{Title: "ACT", Width: 5, Align: tui.AlignRight, Numeric: true},
-		{Title: "SLP", Width: 5, Align: tui.AlignRight, Numeric: true},
-		{Title: "LCK", Width: 5, Align: tui.AlignRight, Numeric: true},
+		{Title: "USER", Flex: true, MinWidth: 10},
+		{Title: "TOT", Width: 4, Align: tui.AlignRight, Numeric: true},
+		{Title: "ACT", Width: 4, Align: tui.AlignRight, Numeric: true},
+		{Title: "SLP", Width: 4, Align: tui.AlignRight, Numeric: true},
+		{Title: "LCK", Width: 4, Align: tui.AlignRight, Numeric: true},
 		{Title: "IDLE", Width: 6, Align: tui.AlignRight, Numeric: true},
-		{Title: "RISK", Width: 6},
+		{Title: "RISK", Width: 8},
 	}
 }
 
 func cpuColumns() []tui.Column {
 	return []tui.Column{
-		{Title: "USER", Flex: true, MinWidth: 12},
+		{Title: "USER", Flex: true, MinWidth: 10},
 		{Title: "CPU_S", Width: 7, Align: tui.AlignRight, Numeric: true},
 		{Title: "WAIT%", Width: 6, Align: tui.AlignRight, Numeric: true},
 		{Title: "QRYS", Width: 7, Align: tui.AlignRight, Numeric: true},
@@ -41,13 +42,14 @@ func cpuColumns() []tui.Column {
 
 func histColumns() []tui.Column {
 	return []tui.Column{
-		{Title: "USER", Flex: true, MinWidth: 12},
+		{Title: "USER", Flex: true, MinWidth: 10},
 		{Title: "PEAK", Width: 5, Align: tui.AlignRight, Numeric: true},
-		{Title: "AVG", Width: 6, Align: tui.AlignRight, Numeric: true},
+		{Title: "AVG", Width: 5, Align: tui.AlignRight, Numeric: true},
 		{Title: "P_ACT", Width: 5, Align: tui.AlignRight, Numeric: true},
-		{Title: "A_ACT", Width: 6, Align: tui.AlignRight, Numeric: true},
+		{Title: "A_ACT", Width: 5, Align: tui.AlignRight, Numeric: true},
 		{Title: "P_LCK", Width: 5, Align: tui.AlignRight, Numeric: true},
-		{Title: "SAT", Width: 10, Numeric: true},
+		{Title: "SAT", Width: 8, Numeric: true},
+		{Title: "1h TREND", Width: 12, Optional: true},
 	}
 }
 
@@ -93,6 +95,40 @@ func userRisk(u UserStat) (string, tui.Level) {
 	return "ok", tui.LevelNormal
 }
 
+// riskCell: LOCKED / STALE as badges, BUSY in warn, ok as a faint dot.
+func riskCell(risk string, l tui.Level) tui.CellFunc {
+	switch {
+	case l == tui.LevelCrit || risk == "STALE":
+		return badgeCell(l)
+	case l == tui.LevelWarn:
+		return warnCell
+	}
+	return func(c tui.Cell) string { return tui.Fg(c.Theme.Faint).Inherit(c.Base).Render(tui.Fit(" ·", c.Width)) }
+}
+
+// zeroFaint shows a zero count faint, anything else as plain text.
+func zeroFaint(n int) tui.CellFunc {
+	if n == 0 {
+		return faintCell
+	}
+	return nil
+}
+
+// countCell: a zero faint, a positive count in the level's colour.
+func countCell(n int, l tui.Level) tui.CellFunc {
+	if n == 0 {
+		return faintCell
+	}
+	return levelCell(l)
+}
+
+func pick(cond bool, a, b tui.CellFunc) tui.CellFunc {
+	if cond {
+		return a
+	}
+	return b
+}
+
 // buildConnRows is one row per user with connections now.
 func buildConnRows(s GovernorState) []tui.Row {
 	nan := math.NaN()
@@ -106,6 +142,8 @@ func buildConnRows(s GovernorState) []tui.Row {
 			Num: []float64{nan, float64(u.Total), float64(u.Active), float64(u.Sleeping),
 				float64(u.Locked), float64(u.MaxSleepSec), nan},
 			Level: lvl,
+			Draw: []tui.CellFunc{boldCell, nil, zeroFaint(u.Active), mutedCell, countCell(u.Locked, tui.LevelCrit),
+				pick(u.MaxSleepSec > 300, warnCell, mutedCell), riskCell(risk, lvl)},
 		})
 	}
 	return rows
@@ -186,9 +224,35 @@ func buildCPURows(s GovernorState, cpu liveCPUResp) []tui.Row {
 				fmt.Sprintf("%.1f", u.AvgQueryMsec), tui.Bar(load, 8)},
 			Num:   []float64{nan, u.CPUSec, waitNum, float64(u.QueryCount), u.AvgQueryMsec, load},
 			Level: lvl,
+			Draw: []tui.CellFunc{boldCell, nil, pick(waitNum != waitNum, faintCell, levelCell(lvl)), mutedCell,
+				latencyCell(u.AvgQueryMsec), meterCell(load/100, func(th tui.Theme) color.Color { return th.Accent2 })},
 		})
 	}
 	return rows
+}
+
+// latencyCell colours an average statement time: >= 100 ms warn, >= 1 s crit.
+func latencyCell(ms float64) tui.CellFunc {
+	switch {
+	case ms >= 1000:
+		return critCell
+	case ms >= 100:
+		return warnCell
+	}
+	return nil
+}
+
+// trendValues is a history trend for a sparkline: a slice with no poll
+// (-1) is a gap.
+func trendValues(t []float64) []float64 {
+	out := make([]float64, len(t))
+	for i, v := range t {
+		if v < 0 {
+			v = math.NaN()
+		}
+		out[i] = v
+	}
+	return out
 }
 
 // buildHistRows is the last hour per user from the governor's history:
@@ -230,12 +294,33 @@ func buildHistRows(s GovernorState, hist liveHistoryResp) []tui.Row {
 		rows = append(rows, tui.Row{
 			ID: user,
 			Cells: []string{user, strconv.Itoa(u.PeakConns), fmt.Sprintf("%.1f", u.AvgConns), strconv.Itoa(u.PeakActive),
-				fmt.Sprintf("%.1f", u.AvgActive), strconv.Itoa(u.PeakLocked), tui.Bar(sat, 10)},
-			Num:   []float64{nan, float64(u.PeakConns), u.AvgConns, float64(u.PeakActive), u.AvgActive, float64(u.PeakLocked), sat},
+				fmt.Sprintf("%.1f", u.AvgActive), strconv.Itoa(u.PeakLocked), tui.Bar(sat, 10), ""},
+			Num:   []float64{nan, float64(u.PeakConns), u.AvgConns, float64(u.PeakActive), u.AvgActive, float64(u.PeakLocked), sat, nan},
 			Level: lvl,
+			Draw: []tui.CellFunc{boldCell, nil, mutedCell, nil, mutedCell, countCell(u.PeakLocked, tui.LevelCrit),
+				meterCell(sat/100, func(th tui.Theme) color.Color { return th.Accent }), sparkCell(trendValues(u.Trend))},
 		})
 	}
 	return rows
+}
+
+// lockStateCell shows a lock wait as a LOCK WAIT badge (the full state is
+// the cell's text, for the filter and the detail view).
+func lockStateCell(c tui.Cell) string { return c.Pad(c.Theme.Badge("LOCK WAIT", tui.LevelCrit)) }
+
+// queryCellMax caps the statement kept in a running-queries row: the cell
+// is cleaned, filtered and aligned on every tick and key, and a processlist
+// INFO can be a multi-MB extended INSERT. enter shows the whole statement
+// (the modal reads the governor state, not the row); the filter matches
+// within the first queryCellMax bytes.
+const queryCellMax = 4096
+
+// capText cuts s to at most n bytes on a rune boundary.
+func capText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return strings.ToValidUTF8(s[:n], "")
 }
 
 // buildQueryRows lists the running (active + waiting) connections. The query
@@ -250,7 +335,7 @@ func buildQueryRows(s GovernorState) []tui.Row {
 		case p.TimeSec >= 10:
 			lvl = tui.LevelWarn
 		}
-		q := oneLine(p.Info)
+		q := oneLine(capText(p.Info, queryCellMax))
 		if q == "" {
 			q = "-"
 		}
@@ -263,6 +348,8 @@ func buildQueryRows(s GovernorState) []tui.Row {
 			Cells: []string{strconv.FormatInt(p.ID, 10), p.User, db, formatAge(p.TimeSec), p.State, q},
 			Num:   []float64{float64(p.ID), math.NaN(), math.NaN(), float64(p.TimeSec)},
 			Level: lvl,
+			Draw: []tui.CellFunc{mutedCell, nil, mutedCell, levelCell(lvl),
+				pick(isLockState(p.State), lockStateCell, mutedCell), sqlCell},
 		})
 	}
 	return rows
@@ -387,21 +474,6 @@ func killDetail(k KillRecord) string {
 	return b.String()
 }
 
-func lockGraphText(groups []LockGroup) string {
-	if len(groups) == 0 {
-		return "(no locks)"
-	}
-	var b strings.Builder
-	for _, g := range groups {
-		fmt.Fprintf(&b, "⚡ pid %d  %s  db=%s  %s  %s\n", g.Blocker.ID, g.Blocker.User, dash(g.Blocker.DB),
-			formatAge(g.Blocker.TimeSec), oneLine(g.Blocker.Info))
-		for _, w := range g.Waiters {
-			fmt.Fprintf(&b, "   └ 🔒 pid %d  %s  %s  %s\n", w.ID, w.User, formatAge(w.TimeSec), oneLine(w.Info))
-		}
-	}
-	return strings.TrimRight(b.String(), "\n")
-}
-
 func dash(s string) string {
 	if strings.TrimSpace(s) == "" {
 		return "-"
@@ -472,6 +544,8 @@ func buildDigestRows(ds []DigestStat) []tui.Row {
 				oneLine(d.Text)},
 			Num:   []float64{nan, float64(d.Calls), d.TotalMs, d.AvgMs, float64(d.RowsExamined), float64(d.NoIndexUsed)},
 			Level: lvl,
+			Draw: []tui.CellFunc{pick(d.Errors > 0, critCell, boldCell), nil, nil, latencyCell(d.AvgMs), mutedCell, countCell(int(min(d.NoIndexUsed, 1)), tui.LevelWarn),
+				sqlCell},
 		})
 	}
 	return rows

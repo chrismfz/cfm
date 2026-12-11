@@ -106,7 +106,7 @@ func TestLive_OverviewShowsTheData(t *testing.T) {
 	m := newTestLive(t, 160, 40)
 	s := assertScreen(t, m.render(), 160, 40)
 	for _, want := range []string{"10.11.7-MariaDB", "150/200", "QPS 1.2k", "bp hit 99.5%", "alice_wp", "carol_idle", "LOCKED", "Sending data", "1 blocker(s)",
-		"Connection pressure", "Connections", "CPU / queries", "History (1h)", "WAIT%", "LOAD", "P_LCK", "SAT", "2.500"} {
+		"Connection pressure", "Connections", "CPU / queries", "History 1 · 1h", "1h TREND", "WAIT%", "LOAD", "P_LCK", "SAT", "2.500"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("overview is missing %q", want)
 		}
@@ -175,7 +175,7 @@ func TestLive_HelpAndPause(t *testing.T) {
 	}
 	press(m, "?")
 	press(m, "p")
-	if !m.paused || !strings.Contains(ansi.Strip(m.render()), "[PAUSED]") {
+	if !m.paused || !strings.Contains(ansi.Strip(m.render()), "PAUSED") {
 		t.Fatal("p must pause and say so")
 	}
 	// A paused UI does not fetch on the tick.
@@ -267,7 +267,7 @@ func TestLive_DigestsView(t *testing.T) {
 	m := newTestLive(t, 140, 30)
 	press(m, "4")
 	s := assertScreen(t, m.render(), 140, 30)
-	for _, want := range []string{"Top statements (2) last 60s", "alice_wp", "wp_options", "9000"} {
+	for _, want := range []string{"Top statements 2 · last 60s", "alice_wp", "wp_options", "9000"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("digests view is missing %q:\n%s", want, s)
 		}
