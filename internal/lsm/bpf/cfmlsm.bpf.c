@@ -1846,6 +1846,31 @@ struct trace_event_raw_sys_enter {
     unsigned long args[6];
 } ___NCO;
 
+/* The context of a syscalls/sys_enter_<name> tracepoint is NOT
+ * trace_event_raw_sys_enter (that is raw_syscalls/sys_enter's): it is
+ * struct syscall_trace_enter, an int nr and then the arguments. The two
+ * put args[0] at the same offset (16) only while struct trace_entry is
+ * 8 bytes. RHEL 9's kernel adds preempt_lazy_count to trace_entry (12
+ * bytes): raw sys_enter's args move to 24 while a per-syscall
+ * tracepoint's first argument stays at 16, so a CO-RE read through
+ * trace_event_raw_sys_enter read bpf()'s uattr pointer as the command
+ * and BPF-001 never fired on EL9 (speedhost, 2026-12-11). Relocated
+ * against the right struct, args[0] is the first argument everywhere. */
+struct syscall_trace_enter {
+    int nr;
+    unsigned long args[6];
+} ___NCO;
+
+/* The first syscall argument of a syscalls/sys_enter_<name> context.
+ * A kernel whose BTF lacks syscall_trace_enter keeps the old read (its
+ * trace_entry is the upstream 8 bytes, where the two layouts agree). */
+static __always_inline unsigned long cfm_sys_enter_arg0(void *ctx)
+{
+    if (bpf_core_type_exists(struct syscall_trace_enter))
+        return ((struct syscall_trace_enter *)ctx)->args[0];
+    return ((struct trace_event_raw_sys_enter *)ctx)->args[0];
+}
+
 static __always_inline bool cfm_comm_is_trusted_bpf_agent(const char *comm)
 {
     if (!comm)
@@ -1919,7 +1944,7 @@ static __always_inline void cfm_bpf001_emit(__u8 op, __u8 flags, const char *com
 SEC("tracepoint/syscalls/sys_enter_bpf")
 int cfm_bpf001(struct trace_event_raw_sys_enter *ctx)
 {
-    __u32 cmd = (__u32)ctx->args[0];
+    __u32 cmd = (__u32)cfm_sys_enter_arg0(ctx);
     __u8 op = CFM_OP_NONE;
 
     if (cmd == BPF_MAP_CREATE) {

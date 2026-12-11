@@ -212,3 +212,31 @@ func TestWatchedInodeGensWiring(t *testing.T) {
 		t.Fatalf("pinFileMapWatchedInodeGens appears %d times in loader.go, want 3 (const, pin, adopt)", n)
 	}
 }
+
+// A syscalls/sys_enter_<name> context is struct syscall_trace_enter, not
+// trace_event_raw_sys_enter (raw_syscalls/sys_enter's). On RHEL 9 the
+// two put the first argument 8 bytes apart, and BPF-001 read bpf()'s
+// uattr pointer as its command (2026-12-11). No program may read an
+// argument through trace_event_raw_sys_enter outside the fallback.
+func TestSysEnterArgsReadThroughSyscallTraceEnter(t *testing.T) {
+	src, err := os.ReadFile("bpf/cfmlsm.bpf.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(src)
+	if n := strings.Count(out, "->args["); n != 2 {
+		t.Fatalf("%d ->args[ reads in cfmlsm.bpf.c, want 2 (both inside cfm_sys_enter_arg0)", n)
+	}
+	body := out[strings.Index(out, "static __always_inline unsigned long cfm_sys_enter_arg0"):]
+	body = body[:strings.Index(body, "\n}\n")]
+	if !strings.Contains(body, "bpf_core_type_exists(struct syscall_trace_enter)") ||
+		!strings.Contains(body, "((struct syscall_trace_enter *)ctx)->args[0]") {
+		t.Fatal("cfm_sys_enter_arg0 must read args[0] through struct syscall_trace_enter when the kernel has it")
+	}
+	if strings.Count(body, "->args[") != 2 {
+		t.Fatal("the ->args[ reads must be the two in cfm_sys_enter_arg0")
+	}
+	if !strings.Contains(out, "__u32 cmd = (__u32)cfm_sys_enter_arg0(ctx);") {
+		t.Fatal("BPF-001 must take its command from cfm_sys_enter_arg0")
+	}
+}

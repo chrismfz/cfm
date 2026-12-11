@@ -577,6 +577,19 @@ runtime comms. Silence others with `allow_comm`. Broad unprivileged-BPF
 reduction is kernsec's job (`kernel.unprivileged_bpf_disabled`, JIT
 hardening).
 
+**The command is read through `struct syscall_trace_enter`** (CO-RE),
+the context of a per-syscall tracepoint. Until 2026-12-11 it was read
+through `trace_event_raw_sys_enter`, the context of
+`raw_syscalls/sys_enter`. The two agree only while `struct trace_entry`
+is 8 bytes: RHEL 9's kernel adds `preempt_lazy_count` to it, so on EL9
+the read returned bpf()'s `uattr` pointer, no call matched, and BPF-001
+never fired (speedhost, rigel, titan: zero events, and a selftest FAIL).
+Measured on speedhost (5.14.0-741) with a probe on the same tracepoint:
+the old read gave a user pointer, the new one the real command (0 for
+`BPF_MAP_CREATE`, 5 for `BPF_PROG_LOAD`). Any new code that reads a
+`sys_enter_<name>` argument must use `cfm_sys_enter_arg0` or the same
+struct, never `trace_event_raw_sys_enter`.
+
 ### `CFML-OBS-004` — ptrace from web-class user
 
 **Hook** `ptrace_access_check` · **Enforce** monitor-only · **Gate** watched uid; target ≠ self
