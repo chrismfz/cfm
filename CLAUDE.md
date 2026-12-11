@@ -452,6 +452,8 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
   - the `webdetector` `ChallengeGroupsPath` (`/var/lib/cfm/challenge_groups.json`,
     set by the webdetector `TestMain`; saved only by the daemon);
   - the `webdetector` `FormAbusePath` (`/var/lib/cfm/form_abuse.json`, the
+    same way);
+  - the `webdetector` `VhostArmsPath` (`/var/lib/cfm/vhost_arms.json`, the
     same way).
 
   A new default path goes through the same kind of var

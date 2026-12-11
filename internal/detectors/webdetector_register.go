@@ -1113,6 +1113,9 @@ func init() {
 		// Apple never sends, not via a known interceptor, asked on any vhost.
 		// Default off (SHADOW: the member is a reading on the would_ask line).
 		webdet.ConfigureChallengeV2AskUAStack(kvBool(kv, "CHALLENGE_V2_ASK_UA_STACK", false))
+		// P5b (2026-12-11): an open automatic vhost arm survives a config
+		// save and a restart shorter than HOLDDOWN + 2 min. Default on.
+		webdet.ConfigureChallengeVhostRehydrate(kvBool(kv, "CHALLENGE_VHOST_REHYDRATE", true))
 		// The confirm fallback for a Rung-1 reject with no certain tell:
 		// off | audience (default: CHALLENGE_V2_CONFIRM_AUDIENCE, never a
 		// datacenter ASN) | all.
