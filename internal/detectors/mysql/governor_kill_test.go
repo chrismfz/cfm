@@ -87,3 +87,44 @@ func TestUserKill_AdminCanTargetAnyButStillNotFound(t *testing.T) {
 		t.Fatalf("expected 404 for admin unknown pid, got %d body=%s", rr.Code, rr.Body.String())
 	}
 }
+
+// expect_user: an id that now belongs to another user is refused (409), so
+// cfm mysqltop never kills a reused id the operator did not look at.
+func TestUserKill_ExpectUserMismatchConflicts(t *testing.T) {
+	rr := postKill(newKillTestGovernor(), "id=2&expect_user=chris_wp")
+	if rr.Code != http.StatusConflict {
+		t.Fatalf("expected 409 for an id owned by another user, got %d body=%s", rr.Code, rr.Body.String())
+	}
+	// MySQL user names are case-sensitive: CHRIS_WP is not chris_wp.
+	rr = postKill(newKillTestGovernor(), "id=1&expect_user=CHRIS_WP")
+	if rr.Code != http.StatusConflict {
+		t.Fatalf("expect_user compares exactly, got %d body=%s", rr.Code, rr.Body.String())
+	}
+	// Matching user passes the gate and reaches the kill.
+	rr = postKill(newKillTestGovernor(), "id=1&expect_user=chris_wp")
+	if rr.Code == http.StatusConflict || rr.Code == http.StatusForbidden {
+		t.Fatalf("matching expect_user must reach the kill, got %d body=%s", rr.Code, rr.Body.String())
+	}
+	// A scoped caller gets 403 (scope first), never a 409 that would reveal
+	// whom an out-of-scope id belongs to.
+	rr = postKill(newKillTestGovernor(), "id=2&user=chris_wp&expect_user=nobody")
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("out-of-scope + expect_user: got %d, want 403", rr.Code)
+	}
+}
+
+// expect_min_time: the screen showed a statement running 20 s; the live row
+// says 3 s, so the connection runs a newer statement. Refuse, never kill it.
+func TestUserKill_ExpectMinTimeRefusesANewerStatement(t *testing.T) {
+	g := newKillTestGovernor()
+	g.state.Processes[0].TimeSec = 3
+	if rr := postKill(g, "id=1&expect_user=chris_wp&expect_min_time=20"); rr.Code != http.StatusConflict {
+		t.Fatalf("newer statement: got %d, want 409 body=%s", rr.Code, rr.Body.String())
+	}
+	if rr := postKill(g, "id=1&expect_min_time=2"); rr.Code == http.StatusConflict {
+		t.Fatalf("same statement (TIME grew): got 409 body=%s", rr.Body.String())
+	}
+	if rr := postKill(g, "id=1&expect_min_time=x"); rr.Code != http.StatusBadRequest {
+		t.Fatalf("bad expect_min_time: got %d", rr.Code)
+	}
+}

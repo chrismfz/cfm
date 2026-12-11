@@ -153,6 +153,25 @@ const (
 
 type liveTickMsg time.Time
 
+// liveKillMsg is the answer to a kill the operator confirmed.
+type liveKillMsg struct {
+	pid    int64
+	user   string
+	action string
+	err    error
+}
+
+// liveKillFunc posts the kill; a var so tests can observe it.
+var liveKillFunc = func(baseURL string, p Process, connection bool, users, dbs []string) (userKillResp, error) {
+	typ := "query"
+	if connection {
+		typ = "connection"
+	}
+	return postUserKill(baseURL, strconv.FormatInt(p.ID, 10), typ, p.User, p.TimeSec, users, dbs)
+}
+
+const liveFlashFor = 8 * time.Second
+
 // liveDataMsg is one fetch round. hist is nil when history was not due.
 type liveDataMsg struct {
 	at        time.Time
@@ -184,9 +203,14 @@ type liveModel struct {
 	kills   *tui.Table
 	digest  *tui.Table
 
-	modal  *tui.Modal
-	input  tui.LineInput
-	inputT *tui.Table // the table the filter prompt edits
+	modal *tui.Modal
+	// confirmKill is the connection the open confirm modal asks about.
+	confirmKill *Process
+	flash       string
+	flashLvl    tui.Level
+	flashAt     time.Time
+	input       tui.LineInput
+	inputT      *tui.Table // the table the filter prompt edits
 
 	state      GovernorState
 	cpu        liveCPUResp
@@ -313,6 +337,19 @@ func (m *liveModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyData(msg)
 		return m, nil
 
+	case liveKillMsg:
+		m.flashAt = time.Now()
+		if msg.err != nil {
+			m.flash, m.flashLvl = fmt.Sprintf("%s pid %d (%s) failed: %v", msg.action, msg.pid, msg.user, msg.err), tui.LevelCrit
+		} else {
+			m.flash, m.flashLvl = fmt.Sprintf("%s pid %d (%s): OK", msg.action, msg.pid, msg.user), tui.LevelOK
+		}
+		if !m.inflight {
+			m.inflight = true
+			return m, m.fetchCmd(false, false)
+		}
+		return m, nil
+
 	case tea.KeyPressMsg:
 		return m, m.handleKey(msg)
 	}
@@ -393,6 +430,35 @@ func (m *liveModel) handleKey(k tea.KeyPressMsg) tea.Cmd {
 		if m.inputT != nil {
 			m.inputT.SetFilter(m.input.Value)
 		}
+		return nil
+	}
+
+	// The kill confirmation: y kills the statement, C the connection, any
+	// other key cancels. Nothing is killed without one of those two keys.
+	if m.confirmKill != nil {
+		switch key { // reading the statement first is allowed
+		case "up":
+			m.modal.Scroll(-1)
+			return nil
+		case "down":
+			m.modal.Scroll(1)
+			return nil
+		case "pgup":
+			m.modal.PageUp()
+			return nil
+		case "pgdown":
+			m.modal.PageDown()
+			return nil
+		}
+		p := *m.confirmKill
+		m.confirmKill, m.modal = nil, nil
+		switch key {
+		case "y":
+			return m.killCmd(p, false)
+		case "C":
+			return m.killCmd(p, true)
+		}
+		m.flash, m.flashLvl, m.flashAt = "kill cancelled", tui.LevelDim, time.Now()
 		return nil
 	}
 
@@ -504,8 +570,78 @@ func (m *liveModel) handleKey(k tea.KeyPressMsg) tea.Cmd {
 		}
 	case "enter":
 		m.openDetail()
+	case "K":
+		m.askKill()
 	}
 	return nil
+}
+
+// askKill opens the confirmation for the connection under the cursor
+// (running queries panel only).
+func (m *liveModel) askKill() {
+	if m.view != viewOverview || m.focus != panelQueries {
+		m.flash, m.flashLvl, m.flashAt = "K kills from the running queries panel (tab to it)", tui.LevelDim, time.Now()
+		return
+	}
+	r, ok := m.queries.Selected()
+	if !ok {
+		return
+	}
+	pid, _ := strconv.ParseInt(r.ID, 10, 64)
+	for _, p := range m.state.Running {
+		if p.ID != pid {
+			continue
+		}
+		p := p
+		var b strings.Builder
+		fmt.Fprintf(&b, "pid %d  user %s  db %s  running %s  state %s\n\n", p.ID, p.User, dash(p.DB), formatAge(p.TimeSec), dash(p.State))
+		if IsExemptUser(p.User) {
+			b.WriteString("WARNING: " + p.User + " is a panel/system account the governor never kills.\n\n")
+		}
+		if n := m.waitersOf(p.ID); n > 0 {
+			fmt.Fprintf(&b, "It blocks %d waiting connection(s).\n\n", n)
+		}
+		b.WriteString(strings.TrimSpace(p.Info))
+		b.WriteString("\n\ny = KILL QUERY (the statement stops, the connection stays)\n")
+		b.WriteString("C = KILL CONNECTION (drops the whole connection)\n")
+		b.WriteString("any other key cancels")
+		m.confirmKill = &p
+		m.modal = tui.NewModal(fmt.Sprintf("Kill connection %d?", p.ID), b.String())
+		m.modal.Footer = "y kill query  C kill connection  ↑/↓ read  other key: cancel"
+		return
+	}
+}
+
+func (m *liveModel) waitersOf(pid int64) int {
+	for _, lg := range m.state.LockGraph {
+		if lg.Blocker.ID == pid {
+			return len(lg.Waiters)
+		}
+	}
+	return 0
+}
+
+// killCmd posts the kill through the daemon (ManualKill: audited in the
+// governor's kill ring and history like any other action). The daemon
+// re-reads the connection live and refuses it if it now belongs to another
+// user or runs a statement younger than the one on screen.
+func (m *liveModel) killCmd(p Process, connection bool) tea.Cmd {
+	var users, dbs []string
+	if m.filterUser != "" {
+		users = []string{m.filterUser}
+	}
+	if m.filterDB != "" {
+		dbs = []string{m.filterDB}
+	}
+	baseURL := m.baseURL
+	action := "KILL QUERY"
+	if connection {
+		action = "KILL CONNECTION"
+	}
+	return func() tea.Msg {
+		_, err := liveKillFunc(baseURL, p, connection, users, dbs)
+		return liveKillMsg{pid: p.ID, user: p.User, action: action, err: err}
+	}
 }
 
 func (m *liveModel) openDetail() {
@@ -669,6 +805,9 @@ func (m *liveModel) headerLine(w int) string {
 	if m.lastErr != "" {
 		parts = append(parts, m.th.LevelStyle(tui.LevelCrit).Render("err: "+tui.Clean(m.lastErr)))
 	}
+	if m.flash != "" && time.Since(m.flashAt) < liveFlashFor {
+		parts = append(parts, m.th.LevelStyle(m.flashLvl).Render(tui.Clean(m.flash)))
+	}
 	return tui.Fit(strings.Join(parts, "  "), w)
 }
 
@@ -788,7 +927,8 @@ func liveHelpBar(v liveView) []tui.Binding {
 	switch v {
 	case viewOverview:
 		bs = append(bs, tui.Binding{Keys: "tab", Desc: "panel"}, tui.Binding{Keys: "enter", Desc: "details"},
-			tui.Binding{Keys: "/", Desc: "filter"}, tui.Binding{Keys: "s/S", Desc: "sort"}, tui.Binding{Keys: "u", Desc: "user's queries"})
+			tui.Binding{Keys: "/", Desc: "filter"}, tui.Binding{Keys: "s/S", Desc: "sort"}, tui.Binding{Keys: "u", Desc: "user's queries"},
+			tui.Binding{Keys: "K", Desc: "kill"})
 	case viewKills, viewDigests:
 		bs = append(bs, tui.Binding{Keys: "enter", Desc: "details"}, tui.Binding{Keys: "/", Desc: "filter"}, tui.Binding{Keys: "s/S", Desc: "sort"})
 	}
@@ -815,6 +955,14 @@ func liveHelpSections() []tui.HelpSection {
 			{Keys: "S", Desc: "reverse the sort"},
 			{Keys: "u", Desc: "on a user: show only that user's queries"},
 		}},
+		{Title: "Kill (running queries panel)", Bindings: []tui.Binding{
+			{Keys: "K", Desc: "ask to kill the connection under the cursor"},
+			{Keys: "  y", Desc: "KILL QUERY: the statement stops, the connection stays"},
+			{Keys: "  C", Desc: "KILL CONNECTION: drops the connection"},
+			{Keys: "", Desc: "↑/↓ scroll the statement; any other key cancels. The daemon re-reads the"},
+			{Keys: "", Desc: "connection and refuses if another user or a newer statement holds it now."},
+			{Keys: "", Desc: "Every kill is audited in view 3."},
+		}},
 		{Title: "Other", Bindings: []tui.Binding{
 			{Keys: "p / space", Desc: "pause / resume"},
 			{Keys: "r", Desc: "refresh now"},
@@ -823,7 +971,7 @@ func liveHelpSections() []tui.HelpSection {
 		}},
 		{Title: "Data", Bindings: []tui.Binding{
 			{Keys: "", Desc: "Everything shown is what the daemon's governor last polled (every 5 s);"},
-			{Keys: "", Desc: "this window never queries MySQL itself."},
+			{Keys: "", Desc: "this window never queries MySQL itself (a kill goes through the daemon)."},
 		}},
 	}
 }

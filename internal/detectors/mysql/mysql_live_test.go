@@ -283,3 +283,75 @@ func TestLive_DigestsUnavailableSaysWhy(t *testing.T) {
 		t.Fatalf("unavailable digests:\n%s", s)
 	}
 }
+
+func TestLive_KillNeedsConfirmationAndGoesThroughTheDaemon(t *testing.T) {
+	var got []string
+	old := liveKillFunc
+	liveKillFunc = func(_ string, p Process, connection bool, _, _ []string) (userKillResp, error) {
+		got = append(got, p.User+"/"+map[bool]string{false: "query", true: "connection"}[connection])
+		return userKillResp{OK: true}, nil
+	}
+	t.Cleanup(func() { liveKillFunc = old })
+
+	run := func(m *liveModel, cmd tea.Cmd) {
+		if cmd != nil {
+			m.Update(cmd())
+		}
+	}
+	m := newTestLive(t, 120, 40)
+
+	// Cancel: any key but y / C.
+	press(m, "K")
+	if m.confirmKill == nil || !strings.Contains(ansi.Strip(m.render()), "Kill connection 101?") {
+		t.Fatal("K must ask first")
+	}
+	// Scrolling to read the statement does not cancel.
+	press(m, "down")
+	if m.confirmKill == nil {
+		t.Fatal("↓ must scroll the confirmation, not cancel it")
+	}
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 'n', Text: "n"})
+	if cmd != nil || len(got) != 0 || m.confirmKill != nil {
+		t.Fatalf("n must cancel without killing: got=%v", got)
+	}
+
+	// y = KILL QUERY on the selected row.
+	press(m, "K")
+	_, cmd = m.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	run(m, cmd)
+	if len(got) != 1 || got[0] != "alice_wp/query" {
+		t.Fatalf("y: %v", got)
+	}
+	if !strings.Contains(ansi.Strip(m.render()), "KILL QUERY pid 101 (alice_wp): OK") {
+		t.Fatal("the outcome must be shown")
+	}
+
+	// C = KILL CONNECTION.
+	press(m, "K")
+	_, cmd = m.Update(tea.KeyPressMsg{Code: 'C', Text: "C"})
+	run(m, cmd)
+	if len(got) != 2 || got[1] != "alice_wp/connection" {
+		t.Fatalf("C: %v", got)
+	}
+
+	// Not from the users panel.
+	press(m, "tab", "K")
+	if m.confirmKill != nil {
+		t.Fatal("K on the users panel must not offer a kill")
+	}
+}
+
+func TestLive_KillFailureIsShown(t *testing.T) {
+	old := liveKillFunc
+	liveKillFunc = func(string, Process, bool, []string, []string) (userKillResp, error) {
+		return userKillResp{}, errString("user-kill failed: connection id now belongs to another user; refresh and retry")
+	}
+	t.Cleanup(func() { liveKillFunc = old })
+	m := newTestLive(t, 160, 40)
+	press(m, "K")
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	m.Update(cmd())
+	if s := ansi.Strip(m.render()); !strings.Contains(s, "failed: user-kill failed: connection id now belongs") {
+		t.Fatalf("failure not shown:\n%s", s)
+	}
+}
