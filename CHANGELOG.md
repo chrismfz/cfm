@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.11
+
 ### Added
 - **Vhost challenge: the scorer's score without CFM's own challenge traffic,
   shadow (`score_no_own=`).** Under a vhost challenge every challenged client
@@ -63,8 +67,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (earth: 210 `kernel knob inodes refreshed: added=1 removed=1` lines in
   two days). A one-for-one swap is no longer logged; a key added or
   removed and an error still are.
-
-## 2026.12.11
 
 ### Added
 - **ChallengeV2: a Safari / iPhone-Chrome UA on a non-Apple TLS stack is a
