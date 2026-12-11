@@ -276,6 +276,10 @@ It reads only what the governor's poll already published (`/state`, `/cpu`,
 - `/` filters the focused table (words AND-ed, any column; `esc` clears),
   `s` sorts by the next column, `S` reverses, `u` on a user shows only that
   user's queries, `p` pauses, `r` refreshes, `?` lists every key.
+- `--user` / `--db` (comma lists, globs allowed) scope every panel, not only
+  CPU and history: users, queries, the lock graph and the governor actions.
+  With `--db` alone a user is shown when one of its connections is in a
+  matching database.
 
 **`cfm mysqltop text` (and a non-TTY `cfm mysqltop`) shows:**
 - Server flavor + mode (monitor/enforce)

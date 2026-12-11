@@ -297,7 +297,7 @@ func (m *liveModel) applyData(d liveDataMsg) {
 		m.lastErr = d.stateErr.Error()
 		return
 	}
-	m.state = d.state
+	m.state = scopeLiveState(d.state, m.filterUser, m.filterDB)
 	if d.cpuErr != nil {
 		m.lastErr = "cpu: " + d.cpuErr.Error()
 	} else {
@@ -319,6 +319,57 @@ func (m *liveModel) applyData(d liveDataMsg) {
 	m.rbTotal.push(float64(m.state.TotalConn))
 	m.rbActive.push(float64(m.state.ActiveConn))
 	m.rebuildTables()
+}
+
+// scopeLiveState applies --user/--db to the admin's unfiltered /state, so the
+// panels show what the header's "scope" says (the /cpu and /history reads
+// already take the filter). Query text is kept: this is the admin's own
+// terminal. The values are the CLI's comma lists, read like the daemon's
+// parseMultiParam (trimmed, lower-cased, globs allowed).
+//
+// The daemon's scoped filter matches a user row on the user name alone, so a
+// --db-only scope would show no users; here a user is kept when one of its
+// connections is in a matching database.
+func scopeLiveState(s GovernorState, user, db string) GovernorState {
+	users, dbs := splitLiveFilter(user), splitLiveFilter(db)
+	if len(users) == 0 && len(dbs) == 0 {
+		return s
+	}
+	out := filterGovernorStateText(s, users, dbs, true)
+	if len(users) == 0 {
+		inScope := map[string]bool{}
+		for _, p := range s.Processes {
+			if userDBMatch(p.User, p.DB, nil, dbs) {
+				inScope[p.User] = true
+			}
+		}
+		out.TotalConn, out.ActiveConn, out.SleepConn, out.LockedConn = 0, 0, 0, 0
+		out.PerUser = nil
+		for _, u := range s.PerUser {
+			if inScope[u.User] {
+				out.PerUser = append(out.PerUser, u)
+				out.TotalConn += u.Total
+				out.ActiveConn += u.Active
+				out.SleepConn += u.Sleeping
+				out.LockedConn += u.Locked
+			}
+		}
+		out.ConnPct = 0
+		if out.MaxConn > 0 {
+			out.ConnPct = float64(out.TotalConn) / float64(out.MaxConn) * 100
+		}
+	}
+	return out
+}
+
+func splitLiveFilter(v string) []string {
+	var out []string
+	for _, part := range strings.Split(v, ",") {
+		if s := strings.TrimSpace(strings.ToLower(part)); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func (m *liveModel) rebuildTables() {
