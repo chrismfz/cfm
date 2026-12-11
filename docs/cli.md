@@ -65,6 +65,15 @@ The `--last` / `-last` duration uses Go-style duration strings, such as `30m`, `
 
 **Sort keys:** `rps`, `2xx`, `3xx`, `4xx`, `5xx`, `uniq`, `err`, `rt`, `bot`, `ua_div`, `score`
 
+**The live screen** (`cfm webtop`, `cfm webtop <vhost>`; `?` lists every
+key). List: `↑/↓` vhost, `enter` its drilldown, `x` lower panel (Top IPs /
+Suspicious + challenged), `j/k` move in it, `s` sort, `/` filter. Drilldown:
+`↑/↓` IP, `tab` Paths / Agents / Referrers, `g` charts in braille or blocks,
+`esc` back (quits when started as `cfm webtop <vhost>`). Both: `b` blocks the
+IP under the cursor after a `y`, `l` shows the IP's detail (`b` there blocks
+it), `c` arms or removes a manual 30m challenge, `L` LOCKDOWN (press twice),
+`p` pause, `r` refresh, `q` quit.
+
 ## `cfm bots`: box-wide User-Agent emergency rules
 
 Box-wide UA emergency control surface. Where `cfm webtop` is keyed on

@@ -28,6 +28,32 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   and stayed silent (speedhost, rigel, titan: no events, a selftest
   FAIL). It now reads it through the per-syscall tracepoint's own
   struct; verified on speedhost's kernel with a probe.
+- **`cfm webtop`: what the old screen got wrong.** The response-time title
+  showed raw markup (`cur=[241ms](fg:magenta)`); the drilldown title was cut
+  at 120 columns, losing the unique IPs, bot share and reasons; the help
+  line wrapped and pushed the SUP/SIG legend off a 36-row screen; 3xx was
+  collected but never drawn; the Top IPs Score column was always `-` (no
+  feed carries a per-IP score, so the column is gone). A host, path or PTR
+  with escape sequences can no longer reach the terminal.
+
+### Changed
+- **`cfm webtop` and `cfm webtop <vhost>` rewritten on Bubble Tea**, in the
+  same look as `cfm mysqltop` (`internal/tui`; the palette follows the
+  terminal, xterm-256 colours only). The list keeps its layout: vhosts on
+  top, and `x` switches the lower panel between Top IPs (now with how many
+  vhosts each IP hits) and Suspicious + challenged, as tabs; a node totals
+  strip (rps, 4xx/5xx, challenged, lockdowns, suspects) under the header;
+  `s` sort, `/` filter, `?` help. The drilldown has a **Now** panel (threat
+  score with its reasons, error / bot / direct / POST share, the status mix
+  with 3xx and 401/403/404/499, requests, unique IPs / paths / UAs,
+  response time, signals), stacked braille charts (traffic by status, bots
+  against humans, response time; `g` switches to blocks), Top IPs, and
+  Paths / Agents / Referrers as tabs. `esc` goes back to the list
+  (`cfm webtop <vhost>` quits). Two keys changed: **`b` now asks first**
+  (`y` blocks, any other key cancels; it used to block at once), and **`l`
+  opens the IP's detail inside the screen** (short and 1h windows, its
+  vhosts; `b` there blocks it) instead of leaving the UI. The drilldown's
+  Top IPs show on a node without the geo databases too.
 
 ## 2026.12.11
 
