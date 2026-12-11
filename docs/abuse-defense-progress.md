@@ -379,6 +379,54 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-11 — 24 h read and the 12-05 → 12-11 decisions (8 nodes, 12-10 19:45 → 12-11 ~19:45 EET, read-only)
+
+One daemon start on every node (the 2026.12.10-1.191502 deploy, ~21:26: #2011); speedhost also restarted cleanly at 05:26 (a `systemctl` stop / start, not a crash). Panics 0.
+
+- **Arms:** 279 (`uniqip_on` 175, `uniqip_max` 73, `score_on` 31), 276 `cooled`, 3 `engine_rebuilt`. `would_lift`: humans 7, cooled 178.
+- **The armed ask:**
+  - **People with input asked: 0, rejected: 0** (334 passes).
+  - **GR/CY without input:** 29 pairs asked, 12 clicked (12-10: 187 / 52; the HostRoyale `tz_off` pairs are gone). One GR/CY reject: a HeadlessChrome with `webdriver` on mydigit.gr from a Greek ISP (Medianet), not a person.
+  - **Farm:** 5 902 pairs asked, 43 clicks.
+- **Members (farm pairs):** `tz_off` 4 509 (192 only), `dev_nets_desk` 4 347 (229), `hw` 3 005 (107), `hs_add` 2 121 (14), `hs_mid` 1 182 (302). C2 key-only: farm 329, 0 clicks; people 0. C7 `re_solve`: farm 5 (2 clicked), GR/CY without input 7 (4 clicked).
+- **`would_ask_weak`:** farm 1 330 lines, 1 316 not already asked or rejected. GR/CY without input 103 lines (9 %). People 3.
+- **Baselines (people n = 334):** `fnt_os` mismatch 0, `voices_os` 1; `cv_nets` ≥ 21 desktop 0; traps `bound=1` 0 (farm 55, 32 never asked or rejected); `would_hold` 0; `hid:1` absent.
+- **JA4:** the farm's part c on `8daaf6152771`: `cb7b` 70 %, `d8a2` 20 %, `806a` 7 %. People on a farm JA4: 28 of 223 (13 %). Interceptors on people as before (`1711a4c0508c` 39, `2ec1d3ef0f25` 8, `5b57614c22b0` 7), plus single lines of `832bd7ce3ea2`, `e8f1e7e78f70`, `df98b6d6dfe4`, `f57a46bbacb6`; AdGuard part c 0.
+  - **`ua_stack=safari/not_apple`:** farm 256 passed, 271 asked, 3 rejected. People 0, GR/CY 0.
+  - Firefox-UA / Chromium part-c pair: farm 287 (273 asked), people 0.
+- **P3:** 32 `score_on` arms, 5 at `score_nc` ≥ 0.72 (elgrecocosmetics, mitrou, gacbp, begreen, dabizasfoods), none a people's vhost. People under below-bar arms: tophair 3 people and 24 GR/CY without input over three arms, raptopoulos-stores 2 / 4, alexandras 1 / 4, melanaki-shop 1.
+- **`vh_anom` badged share:** farm rejects 24 %, people 39 %, GR/CY without input 37 %.
+- **Own share (edge logs, 276 arms):**
+
+  | Own share | Arms | Re-armed | Cooled read seen |
+  |---|---|---|---|
+  | ≥ 30 % | 129 | 45 % | 50 % |
+  | 10–30 % | 97 | 24 % | 70 % |
+  | < 10 % | 50 | 18 % | 82 % |
+
+- **Farm-pass gap:** 1 982 farm passes with no member and no ask: 65 % of farm passes, 10.8 % of farm lines. 99 % `hs=0`, 24 % badged, 20 % with a weak member, 22 `safari/not_apple`; part c `cb7b` 1 116, `806a` 305, `e2d8` 245.
+- **Distributed:** 703 population lines, 201 hour summaries. **Health:** `ask_miss` 0, `tier=v1` / `v2_via=pin` 0. UNIQUA 4 692 `would_challenge` (12-10: 950; earth 1 448, virgo 773).
+- **`challenge_ask_missed` (cfm-web, 24 h):** 6 754 rows. Tencent 317 clients, M247 205, DigitalOcean 185, Datacamp 177, Alibaba 172, Comcast 162, Byteplus 157, HostRoyale 116. Measure only.
+- **Form abuse after #2011 (first full day with the three fixes):**
+  - **The form page is no read:** the AS219329 shops now lift: mak-xyl `lift_asn` 482 and freedivegear 572, both `would_arm=1`; huntingmold 1 250 and xsportswear 158 lift too, but post without `fast` or `seq`, so they stay `would_shadow` (no speed leg).
+  - **would_arm on every RCN target:** e-athlos `/contact-us` (241 POSTs / 24 h), epiplotexan (191), b2bnodo (140), seretistravel `tnp&na=s` (72), lipogen (79); milosadvisor (Limestone) 18 lines.
+  - **divramis `na=ocu`:** no line (not a form any more). Learned endpoints: no line.
+  - **Windows kept:** this deploy's stop was the old binary's (no windows), so the counts restarted once; the snapshots now carry the windows (titan 18 endpoints, readers on 60 vhosts at 21:36).
+  - **The first day close** wrote 146 `form_abuse_client` rows: RCN 117 (e-athlos, epiplotexan, lipogen, seretistravel), AS219329 19 (huntingmold, xsportswear, freedivegear, mak-xyl), cnm-topography 5, and **2 on tiefagasimero.com from OTEnet** (its password-reset form: GR clients who sent it twice). Weight 0, measure only.
+  - **Watch: Greek networks now lift on small forms** (the form page no longer dilutes the readers): tiefagasimero reset `lift_asn` OTEnet 13.1, mformama reset `lift_net` 65 on an OTEnet /24, geekbox contact Forthnet 1 049 (3 clients). All `would_shadow` (no speed leg, or under 3 clients), but the lift leg alone no longer keeps people out.
+  - **eydamth.gr** Joomla registration: 35 POSTs, 34 accounts from 31 clients, Cox (AS22773) 51 % at lift 8.1, `fast`, 64 `would_mark` lines. Just under the arm (lift < 10): worth a look by hand.
+  - Manual rules: greekdeli-hk asked 8 and rejected 17, kinesiotherapy 48 rejects, laura-flowers 32, crystalpepper 17, joinjewels 11, ndnodo 12; GR/CY: 8 passes, 0 rejects.
+
+#### Decisions, 12-05 → 12-11 (proposals for the operator)
+
+- **P2 / P3 (`score_on`):** `score_on` arms with `score_nc` ≥ 0.72 per read: 0 (12-05), 8 (12-06), 6 (12-08), 4 (12-09), 4 (12-10), 5 (12-11). Twice the bar was crossed on a people's vhost (anastasiadi 12-08, tospitakimou 12-10). Below the bar, people passed under a score arm in every read: karagilanis 117 (12-09), anastasiadi, tophair, olivenflower. Taking the exempt crawlers out (P3's `score_nc`) does not spare people's vhosts. **Proposal: P2 — a `score_on` arm stops arming; the score stays a reading** (the uniqIP triggers keep arming). `challenge-arming.md` puts the switch at the 12-12 replay; these reads are its input. `SUSPICIOUS_VHOST_MIN_RPS`: not measured in these reads, no change.
+- **`ua_stack=safari/not_apple` as a would_ask member:** people 0 in every read (12-07 → 12-11); GR/CY without input 0, 0, 2, 1, 0 passes (12-10's on part c `e5627efa2ab1`, which people also carry); farm passes on it 29 → 44 → 55 → 256 as the farm moved to it. An ask gives a person the Continue button, never a reject. **Proposal: yes, as an ask member (shadow `would_ask_in=ua_stack` first), with the AdGuard part c (`bc9a4605e104` / `0ece2fe8a3fb`) as a guard before it acts.**
+- **Firefox-UA / Chromium part-c pair:** 20, 7, 188, 287 farm lines, people 0, but 95 % of them are already asked by the armed members. **Proposal: do not pin it** (nothing left for it to catch); keep it as a reading.
+- **The farm-pass gap:** 2 423, 2 036, 1 773, 1 982 farm passes with no member and no ask; 95–99 % read `hs=0`, a quarter badged, a fifth with a weak member. No single reading closes it, and the badge and the weak pair also fire on people. **Proposal: no new member for it;** the remaining gap is the farm passing as a clean browser, which is the fingerprint policy's and the challenge groups' job (G1 `would_group`), not the scorer's.
+- **Own share (the challenge flow in the vhost scorer):** six reads, the same shape: arms at ≥ 30 % own share re-arm 39–55 % of the time against 8–18 % at < 10 %, and read cooled 47–55 % against 81–89 %. **Proposal: the scorer leaves the edge's own requests (`up=cfm_own`: `/__cfm_challenge`, `/__cfm_verify`) out of a vhost's score inputs**, first as a shadow score beside the live one, then switched after one read.
+- **Form abuse:** the three fixes hold; next, watch Greek networks reaching lift on small forms before any F1/F2 step.
+- The daily reads end here; this task is disabled.
+
 ### 2026-12-10 evening — form_abuse after the #2011 deploy: the restart, the noise, and the vhost arm (8 nodes, 12-10 03:00 → ~21:50 EET, read-only)
 
 A second read of the same day as the 24 h read below. It was taken after the #2011 deploy (21:26: the windows survive a restart, the form's own page is no read, newsletter = subscription only). It asks one question the 24 h read did not: does `form_abuse` overlap the automatic vhost arm?
