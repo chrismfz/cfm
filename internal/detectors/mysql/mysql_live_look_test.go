@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -164,5 +165,24 @@ func TestSQLHighlight_HugeStatementIsCheap(t *testing.T) {
 	}
 	if d := time.Since(start); d > 2*time.Second {
 		t.Fatalf("50 draws of a 4 MB statement took %s", d)
+	}
+}
+
+func TestLive_FooterKeepsKillAt120(t *testing.T) {
+	m := newTestLive(t, 120, 36)
+	lines := strings.Split(assertScreen(t, m.render(), 120, 36), "\n")
+	foot := lines[len(lines)-1]
+	for _, want := range []string{"1 Overview", " K  kill", " u  user's queries"} {
+		if !strings.Contains(foot, want) {
+			t.Fatalf("footer at 120 cols is missing %q: %q", want, foot)
+		}
+	}
+}
+
+func TestBuildQueryRows_CapsAHugeStatement(t *testing.T) {
+	big := "INSERT INTO t VALUES " + strings.Repeat("(1,'é'),", 1<<17)
+	rows := buildQueryRows(GovernorState{Running: []Process{{ID: 1, User: "u", Info: big}}})
+	if q := rows[0].Cells[5]; len(q) > queryCellMax || !strings.HasPrefix(q, "INSERT INTO t VALUES") || !utf8.ValidString(q) {
+		t.Fatalf("query cell is %d bytes (valid utf8: %v)", len(q), utf8.ValidString(q))
 	}
 }

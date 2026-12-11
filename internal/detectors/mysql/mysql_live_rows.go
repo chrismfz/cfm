@@ -308,6 +308,21 @@ func buildHistRows(s GovernorState, hist liveHistoryResp) []tui.Row {
 // the cell's text, for the filter and the detail view).
 func lockStateCell(c tui.Cell) string { return c.Pad(c.Theme.Badge("LOCK WAIT", tui.LevelCrit)) }
 
+// queryCellMax caps the statement kept in a running-queries row: the cell
+// is cleaned, filtered and aligned on every tick and key, and a processlist
+// INFO can be a multi-MB extended INSERT. enter shows the whole statement
+// (the modal reads the governor state, not the row); the filter matches
+// within the first queryCellMax bytes.
+const queryCellMax = 4096
+
+// capText cuts s to at most n bytes on a rune boundary.
+func capText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return strings.ToValidUTF8(s[:n], "")
+}
+
 // buildQueryRows lists the running (active + waiting) connections. The query
 // cell is the statement on one line; enter shows it whole.
 func buildQueryRows(s GovernorState) []tui.Row {
@@ -320,7 +335,7 @@ func buildQueryRows(s GovernorState) []tui.Row {
 		case p.TimeSec >= 10:
 			lvl = tui.LevelWarn
 		}
-		q := oneLine(p.Info)
+		q := oneLine(capText(p.Info, queryCellMax))
 		if q == "" {
 			q = "-"
 		}

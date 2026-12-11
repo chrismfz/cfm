@@ -1297,19 +1297,21 @@ func statusSeries(series []liveGlobalStatus, f func(liveGlobalStatus) float64) [
 // Help
 // --------------------------------------------------------------------------
 
+// liveHelpBar is the footer's keys, most needed first: the bar drops what
+// does not fit from the end (q and ? are in the help overlay, which ? opens).
 func liveHelpBar(v liveView) []tui.Binding {
-	bs := []tui.Binding{{Keys: "q", Desc: "quit"}, {Keys: "?", Desc: "help"}}
+	var bs []tui.Binding
 	switch v {
 	case viewOverview:
-		bs = append(bs, tui.Binding{Keys: "tab", Desc: "panel"}, tui.Binding{Keys: "⏎", Desc: "details"},
-			tui.Binding{Keys: "/", Desc: "filter"}, tui.Binding{Keys: "s", Desc: "sort"}, tui.Binding{Keys: "u", Desc: "user's queries"},
-			tui.Binding{Keys: "K", Desc: "kill"})
+		bs = []tui.Binding{{Keys: "K", Desc: "kill"}, {Keys: "⏎", Desc: "details"}, {Keys: "tab", Desc: "panel"},
+			{Keys: "u", Desc: "user's queries"}, {Keys: "/", Desc: "filter"}, {Keys: "s", Desc: "sort"}}
 	case viewCharts:
-		bs = append(bs, tui.Binding{Keys: "b", Desc: "braille/blocks"})
+		bs = []tui.Binding{{Keys: "b", Desc: "braille/blocks"}}
 	case viewKills, viewDigests:
-		bs = append(bs, tui.Binding{Keys: "⏎", Desc: "details"}, tui.Binding{Keys: "/", Desc: "filter"}, tui.Binding{Keys: "s", Desc: "sort"})
+		bs = []tui.Binding{{Keys: "⏎", Desc: "details"}, {Keys: "/", Desc: "filter"}, {Keys: "s", Desc: "sort"}}
 	}
-	return append(bs, tui.Binding{Keys: "p", Desc: "pause"}, tui.Binding{Keys: "r", Desc: "refresh"})
+	return append(bs, tui.Binding{Keys: "?", Desc: "help"}, tui.Binding{Keys: "p", Desc: "pause"},
+		tui.Binding{Keys: "r", Desc: "refresh"}, tui.Binding{Keys: "q", Desc: "quit"})
 }
 
 func liveHelpSections() []tui.HelpSection {
