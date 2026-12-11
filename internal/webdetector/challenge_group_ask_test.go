@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -102,10 +103,14 @@ func TestVerify_GroupAsk(t *testing.T) {
 	ResetDCFracShadowMarks()
 	askClicks.reset()
 	reSolves.reset()
-	t.Cleanup(func() { askClicks.reset(); reSolves.reset() })
+	groupAsked.resetForTest()
+	t.Cleanup(func() { askClicks.reset(); reSolves.reset(); groupAsked.resetForTest() })
 	const host = "group.example.gr"
 	ua := "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36"
-	body := `{"v":1,"wd":false,"ptr":1,"tch":0,"key":0,"mv":0,"hc":8,"dm":32,"ow":1440,"oh":900,"glr":"ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"}`
+	body := `{"v":1,"wd":false,"ptr":1,"tch":0,"key":0,"mv":0,"hc":8,"dm":32,"ow":1440,"oh":900,"sw":1440,"sh":900,"tz":"America/New_York","cvh":"abcd1234","fnt":12,"glr":"ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"}`
+	// the same client changing its time zone on the re-post (another
+	// region: another group key)
+	bodyTZ := strings.Replace(body, "America/New_York", "Asia/Tokyo", 1)
 	ConfigureChallengeV2ConfirmAsk(true)
 	ConfigureChallengeV2AskPtr1(false)
 	ConfigureChallengeV2AskRules(false, false, true) // the ask_clk skip on
@@ -127,6 +132,9 @@ func TestVerify_GroupAsk(t *testing.T) {
 	seed := capt.solved[0]
 	if seed.HumanityTells == "" || tellsWithoutNoInput(seed.HumanityTells) == "-" {
 		t.Fatalf("setup: the solve carries no tell (%q)", seed.HumanityTells)
+	}
+	if seed.Scr == "" || seed.TZ == "" || seed.CVH == "" {
+		t.Fatalf("setup: the key's readings are not filled (scr %q tz %q cvh %q)", seed.Scr, seed.TZ, seed.CVH)
 	}
 	now := time.Now()
 	for i := 0; i < 25; i++ {
@@ -165,6 +173,13 @@ func TestVerify_GroupAsk(t *testing.T) {
 	}
 	if resp := post(body, map[string]string{confirmHeader: tok}); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("re-post without the click: status %d, want 403", resp.StatusCode)
+	}
+	if resp := post(bodyTZ, map[string]string{confirmHeader: tok}); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("re-post leaving the group (another tz) without the click: status %d, want 403", resp.StatusCode)
+	}
+	// a group-only ask is not booked in the vhost's ask_clk ledger
+	if _, n := askClicks.share(host, time.Now().Add(confirmTokenTTL+time.Second)); n != 30 {
+		t.Fatalf("the group ask was booked in the ask_clk ledger: %d asks", n)
 	}
 	before, _ := capt.counts()
 	if resp := post(body, map[string]string{confirmHeader: tok, clickHeader: "1"}); resp.StatusCode != http.StatusSeeOther {

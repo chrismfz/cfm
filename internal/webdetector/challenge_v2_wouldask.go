@@ -216,8 +216,11 @@ func wouldAskDevNetsDesk(s *ChallengeSolve) bool {
 // it never asks on that alone. The tells are what put the farm's groups
 // apart in the G1 read (linux_sw, sw_renderer on every member).
 func wouldAskGroup(s *ChallengeSolve) bool {
+	if !challengeGroupShadowOn.Load() || !s.HumanityScored {
+		return false
+	}
 	key, parts := groupKeyOf(*s)
-	if parts.Tells == "" || parts.Tells == "-" || !challengeGroupShadowOn.Load() || !s.HumanityScored {
+	if parts.Tells == "" || parts.Tells == "-" {
 		return false
 	}
 	return challengeGroups.liveGroupID(key) != ""

@@ -235,12 +235,43 @@ func askCtxQualifies(ctx string) bool {
 // (observeWouldAsk), so those are never asked; a crawler is exempt only
 // verified (confirmGoodBot, at the caller).
 func confirmAskRequired(s ChallengeSolve) bool {
-	if confirmAskByGroup(s) {
-		return true
-	}
+	return confirmAskByGroup(s) || confirmAskOrdinary(s)
+}
+
+// confirmAskOrdinary is the would_ask rule without the group member: the
+// ordinary members on a suspect vhost. An ask only the group member makes
+// is not booked in the vhost's ask_clk ledger (the caller): a farm group's
+// unclicked asks on a people's vhost must not drain the click share the C6
+// skip reads for everyone else.
+func confirmAskOrdinary(s ChallengeSolve) bool {
 	return confirmAskOn.Load() && s.Scope == "web" && s.V2Confirm == "" &&
 		askMembersQualify(s.WouldAsk) && (!s.WouldAskKeyOnly || askKeyOn.Load()) &&
 		(!s.WouldAskPtr1 || askPtr1On.Load()) && askCtxQualifies(s.AskCtx)
+}
+
+// groupAsked remembers the (ip, host, PoW) of each ask the group member
+// made, for as long as its re-post can come: that re-post must carry the
+// button's click (X-CFM-Click), whatever input it reports. The group is not
+// recomputed on the re-post: its key reads fields (screen, fonts, canvas,
+// time zone) filled only later in the verify, and a client could change
+// them on the re-post to leave the group. Full store: an ask not remembered
+// has its re-post read as an ordinary ask's (as before G2), logged once.
+var groupAsked = pairTTLStore[struct{}]{
+	m:          map[string]time.Time{},
+	ttl:        confirmTokenTTL + confirmAskPowSlack,
+	maxKeys:    50000,
+	sweepEvery: 5 * time.Second,
+	fullMsg:    "[challenge] group ask store full (%d): a group ask's re-post is read as an ordinary ask's",
+}
+
+func noteGroupAsked(ip, host, powTok string) {
+	groupAsked.put(confirmAskedKey(ip, host, powTok), struct{}{}, time.Now())
+}
+
+// wasGroupAsked reports whether this PoW's ask was the group member's.
+func wasGroupAsked(ip, host, powTok string) bool {
+	_, ok := groupAsked.get(confirmAskedKey(ip, host, powTok), time.Now())
+	return ok
 }
 
 // confirmAsked remembers the (ip, host, PoW) of each would_ask ask that

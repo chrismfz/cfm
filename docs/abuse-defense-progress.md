@@ -404,6 +404,10 @@ speedhost had no live group.
   Level 3, Comcast); 251 with one synthetic pointer event (`ptr:1 mv:0`,
   `angle-swiftshader`: the ptr1 hole, ASK_PTR1 off), 56 key-only on the
   `unsolicited` grain (no ask_ctx). rigel karagilanis.gr alone: 239.
+- **What "people" could not see:** the definition excludes `linux_sw` /
+  `sw_renderer`, the tells the asking groups carry, so a real Linux desktop
+  on a software renderer under a farm's key would not be counted. A click
+  passes; watch the group asks' clicks.
 - **Decision (operator, same evening):** G2 = the `group` would_ask member
   (an ask, never a reject; any vhost; the C6 skip never spares it),
   `CHALLENGE_V2_ASK_GROUP`, built the same day. Then G1b with the JA4.
