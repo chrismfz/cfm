@@ -1,0 +1,199 @@
+package webdetector
+
+import (
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func rehydrateEngine(t *testing.T, hs *HistoryStore) *Engine {
+	t.Helper()
+	e := &Engine{
+		history:          hs,
+		vhostUnderAttack: map[string]bool{},
+		vhostLastChange:  map[string]time.Time{},
+		chalAPI:          NewChallengeAPIStore(100),
+		longwin:          NewLongWindow(10*time.Minute, time.Minute, NewScorer()),
+	}
+	e.cfg.ChallengeSuspiciousHolddown = 25 * time.Minute
+	e.cfg.ChallengeSuspiciousScoreOn, e.cfg.ChallengeSuspiciousScoreOff = 0.7, 0.6
+	return e
+}
+
+// A config save (a new Engine in the same process) adopts the open arm: no
+// auto_lost and no outcome row, the counts and on time kept, the new Engine
+// holds it until the later of its holddown and one long-window horizon, and
+// the challenge list shows it active since its start. Switched off, the arm
+// is lost as before.
+func TestRehydrate_EngineRebuilt(t *testing.T) {
+	vhostArms.reset()
+	t.Cleanup(vhostArms.reset)
+	hs, err := NewHistoryStore(filepath.Join(t.TempDir(), "history.sqlite"), 30, time.Hour, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hs.Close)
+	now := time.Now()
+	vhostArms.mu.Lock()
+	vhostArms.restoredHistory = true // same process
+	vhostArms.mu.Unlock()
+
+	e1 := rehydrateEngine(t, hs)
+	e1.vhostUnderAttack["b.gr"] = true
+	e1.armOpened("b.gr", "uniqip_on", SuspiciousRow{UniqueIPs: 160}, 25*time.Minute, now)
+	vhostArms.noteChallenged("b.gr", "192.0.2.1", "mozilla/5.0")
+
+	// Rebuilt 40 minutes into the arm: its own holddown is over, so the
+	// horizon (10 min from now) holds it.
+	at := now.Add(40 * time.Minute)
+	e2 := rehydrateEngine(t, hs)
+	e2.armReconciled = true
+	e2.armTick(at, true)
+	if rows, _ := hs.QueryEvents("b.gr", "", "challenge_vhost_arm_outcome", 10); len(rows) != 0 {
+		t.Fatalf("an adopted arm wrote an outcome: %+v", rows)
+	}
+	if !e2.vhostUnderAttack["b.gr"] {
+		t.Fatal("not held by the new Engine")
+	}
+	if got, want := e2.vhostLastChange["b.gr"].Add(25*time.Minute), at.Add(10*time.Minute); !got.Equal(want) {
+		t.Fatalf("held until %v, want %v (one horizon)", got, want)
+	}
+	vhostArms.mu.Lock()
+	a := vhostArms.open["b.gr"]
+	vhostArms.mu.Unlock()
+	if a == nil || a.engine != e2.armEngineID() || len(a.chal) != 1 || !a.on.Equal(now) || a.rehydrated != 1 {
+		t.Fatalf("ledger arm: %+v", a)
+	}
+	if st, ok := e2.chalAPI.GetVhost("b.gr"); !ok || st.Status != "active" || !st.Since.Equal(now) || st.LastAction != "auto_rehydrated" {
+		t.Fatalf("challenge list: %+v", st)
+	}
+	// The outcome, when it comes, says it was handed on.
+	e2.armClosed("b.gr", "cooled", at.Add(11*time.Minute))
+	rows, _ := hs.QueryEvents("b.gr", "", "challenge_vhost_arm_outcome", 10)
+	if len(rows) != 1 || rows[0].Payload["rehydrated"] != float64(1) || rows[0].Payload["challenged"] != float64(1) {
+		t.Fatalf("outcome: %+v", rows)
+	}
+
+	// Rebuilt soon after the arm: its own holddown is the later.
+	e3 := rehydrateEngine(t, hs)
+	e3.vhostUnderAttack["c.gr"] = true
+	e3.armOpened("c.gr", "uniqip_on", SuspiciousRow{UniqueIPs: 160}, 25*time.Minute, now)
+	e4 := rehydrateEngine(t, hs)
+	e4.armTick(now.Add(time.Minute), true)
+	if !e4.vhostLastChange["c.gr"].Equal(now) {
+		t.Fatalf("early rebuild: held from %v, want the arm's start", e4.vhostLastChange["c.gr"])
+	}
+
+	// Off: lost, as before P5b.
+	ConfigureChallengeVhostRehydrate(false)
+	t.Cleanup(func() { ConfigureChallengeVhostRehydrate(true) })
+	e5 := rehydrateEngine(t, hs)
+	e5.armTick(now.Add(2*time.Minute), true)
+	if e5.vhostUnderAttack["c.gr"] {
+		t.Fatal("rehydrate off: adopted")
+	}
+	if rows, _ := hs.QueryEvents("c.gr", "", "challenge_vhost_arm_outcome", 10); len(rows) != 1 || rows[0].Reason != "engine_rebuilt" {
+		t.Fatalf("rehydrate off: %+v", rows)
+	}
+	// The automatic challenge off: never adopted.
+	ConfigureChallengeVhostRehydrate(true)
+	e6 := rehydrateEngine(t, hs)
+	e6.vhostUnderAttack["d.gr"] = true
+	e6.armOpened("d.gr", "uniqip_on", SuspiciousRow{UniqueIPs: 160}, 25*time.Minute, now)
+	e7 := rehydrateEngine(t, hs)
+	e7.armTick(now.Add(time.Minute), false)
+	if e7.vhostUnderAttack["d.gr"] {
+		t.Fatal("auto off: adopted")
+	}
+}
+
+// A restart adopts the snapshot's arms while the edge was still serving
+// their challenge (saved < HOLDDOWN + 2 min ago); the history store's open
+// row then writes no daemon_restart. A stale snapshot, or an arm only the
+// history store shows, is lost as before. The snapshot is read once.
+func TestRehydrate_DaemonRestart(t *testing.T) {
+	vhostArms.reset()
+	t.Cleanup(vhostArms.reset)
+	hs, err := NewHistoryStore(filepath.Join(t.TempDir(), "history.sqlite"), 30, time.Hour, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hs.Close)
+	now := time.Now().Truncate(time.Second)
+	lp := map[string]interface{}{"trigger": "uniqip_max", "shadow": map[string]interface{}{"streak": 1}}
+
+	run := func(saved time.Time) *Engine {
+		t.Helper()
+		vhostArms.reset()
+		// The previous process: two open arms, one only in the history store.
+		vhostArms.restore(vhostArmSnap{Host: "a.gr", Trigger: "uniqip_max", On: now.Add(-time.Hour), Streak: 1}, 1)
+		if err := vhostArms.saveTo(VhostArmsPath, saved); err != nil {
+			t.Fatal(err)
+		}
+		vhostArms.reset()
+		if n, err := LoadVhostArms(); err != nil || n != 1 {
+			t.Fatalf("load: %d %v", n, err)
+		}
+		e := rehydrateEngine(t, hs)
+		e.armTick(now, true)
+		return e
+	}
+	hs.Append(HistoryEvent{TsUnix: now.Add(-time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "a.gr", Payload: lp})
+	hs.Append(HistoryEvent{TsUnix: now.Add(-time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "h.gr", Payload: lp})
+
+	e := run(now.Add(-time.Minute))
+	if !e.vhostUnderAttack["a.gr"] {
+		t.Fatal("a fresh snapshot's arm was not adopted")
+	}
+	if rows, _ := hs.QueryEvents("a.gr", "", "challenge_vhost_arm_outcome", 10); len(rows) != 0 {
+		t.Fatalf("adopted arm reported lost: %+v", rows)
+	}
+	if rows, _ := hs.QueryEvents("h.gr", "", "challenge_vhost_arm_outcome", 10); len(rows) != 1 || rows[0].Reason != "daemon_restart" {
+		t.Fatalf("history-only arm: %+v", rows)
+	}
+	vhostArms.mu.Lock()
+	a := vhostArms.open["a.gr"]
+	vhostArms.mu.Unlock()
+	if a == nil || !a.on.Equal(now.Add(-time.Hour)) || a.trigger != "uniqip_max" || a.streak != 1 || a.rehydrated != 2 { // the setup's restore counted one
+		t.Fatalf("restored arm: %+v", a)
+	}
+	// Read once: a second Engine in this process does not adopt again.
+	if _, m := takeRestoredArms(); m != nil {
+		t.Fatal("snapshot not taken")
+	}
+
+	// A stale snapshot (the edge's entry had run out): lost from history.
+	hs2, err := NewHistoryStore(filepath.Join(t.TempDir(), "history.sqlite"), 30, time.Hour, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hs2.Close)
+	hs2.Append(HistoryEvent{TsUnix: now.Add(-time.Hour).Unix(), Type: "challenge_vhost_auto_on", Host: "a.gr", Payload: lp})
+	hs = hs2
+	e = run(now.Add(-30 * time.Minute))
+	if e.vhostUnderAttack["a.gr"] {
+		t.Fatal("a stale snapshot's arm was adopted")
+	}
+	if rows, _ := hs2.QueryEvents("a.gr", "", "challenge_vhost_arm_outcome", 10); len(rows) != 1 || rows[0].Reason != "daemon_restart" {
+		t.Fatalf("stale: %+v", rows)
+	}
+}
+
+// No snapshot (the first start with P5b): nothing read, no error; a save
+// before the load writes nothing.
+func TestRehydrate_NoSnapshot(t *testing.T) {
+	restoredArms.loaded.Store(false)
+	t.Cleanup(func() { restoredArms.loaded.Store(false) })
+	prev := VhostArmsPath
+	VhostArmsPath = filepath.Join(t.TempDir(), "vhost_arms.json")
+	t.Cleanup(func() { VhostArmsPath = prev })
+	if err := SaveVhostArms(); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := LoadVhostArms(); n != 0 || err != nil {
+		t.Fatalf("missing file: %d %v", n, err)
+	}
+	if _, m := takeRestoredArms(); m != nil {
+		t.Fatalf("missing file left arms: %v", m)
+	}
+}

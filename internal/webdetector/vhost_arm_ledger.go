@@ -116,6 +116,10 @@ type armRecord struct {
 	// never fired), audOK whether it passed the bar.
 	audAtHumans string
 	audOK       bool
+	// rehydrated: how many times a restart or a rebuild handed this arm on
+	// (P5b, vhost_arm_rehydrate.go); a restored arm's counts start after
+	// the last restart.
+	rehydrated int
 	onCtx       string // the auto_on_ctx readings
 	// target: the would_target reading at the arm (P8 S0, log only:
 	// abuse_shadow_vhost_target.go), "" when it was not taken.
@@ -828,10 +832,10 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 		if a.audAtHumans != "" {
 			humansAud = a.audAtHumans
 		}
-		logging.LogfCHALLENGES("[challenge][vhost] action=arm_outcome host=%s trigger=%s off_reason=%s dur=%s streak=%d challenged=%d challenged_bot=%d solved=%d solve_share=%s rejects=%d asks=%d clicks=%d would_lift_cooled=%s would_lift_humans=%s humans_aud=%s aud=%s capped=%d rejected_clients=%d rejected_unsolved=%d asked_clients=%d arm_farm=%d",
+		logging.LogfCHALLENGES("[challenge][vhost] action=arm_outcome host=%s trigger=%s off_reason=%s dur=%s streak=%d challenged=%d challenged_bot=%d solved=%d solve_share=%s rejects=%d asks=%d clicks=%d would_lift_cooled=%s would_lift_humans=%s humans_aud=%s aud=%s capped=%d rejected_clients=%d rejected_unsolved=%d asked_clients=%d arm_farm=%d rehydrated=%d",
 			a.host, a.trigger, offReason, armMinutes(dur), a.streak, len(a.chal), bots, solved, share,
 			a.rejects, a.asks, a.clicks, armMinutes(a.liftCooled), armMinutes(a.liftHumans), humansAud, aud, capped,
-			len(a.rejected), rejUnsolved, len(a.asked), farm)
+			len(a.rejected), rejUnsolved, len(a.asked), farm, a.rehydrated)
 	}
 	p := map[string]interface{}{
 		"trigger":        a.trigger,
@@ -853,6 +857,11 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 	}
 	if a.chalCapped {
 		p["capped"] = true
+	}
+	// P5b: handed on by a restart / rebuild; after a restart the counts
+	// cover only what followed it.
+	if a.rehydrated > 0 {
+		p["rehydrated"] = a.rehydrated
 	}
 	// The shadow readings and the readings at the arm (contra= names the
 	// detection's tells) are operator policy: withheld from scoped callers.
@@ -899,7 +908,7 @@ func (e *Engine) armTick(now time.Time, autoOn bool) {
 	// Every tick, auto on or off: an arm the previous Engine booked after
 	// this Engine's first look, or every arm once the automatic challenge
 	// is switched off, would otherwise stay open and keep booking.
-	e.armReconcile(now)
+	e.armReconcile(now, autoOn)
 	if !autoOn {
 		return
 	}
@@ -924,7 +933,7 @@ const armHistoryLookback = 24 * time.Hour
 // armReconcile closes, with an auto_lost line, the arms this Engine does not
 // hold: the previous Engine's (same process: engine_rebuilt) and, once per
 // process, the history store's still-open ones (daemon_restart).
-func (e *Engine) armReconcile(now time.Time) {
+func (e *Engine) armReconcile(now time.Time, autoOn bool) {
 	e.vhostMu.Lock()
 	held := make(map[string]bool, len(e.vhostUnderAttack))
 	for h, on := range e.vhostUnderAttack {
@@ -933,6 +942,13 @@ func (e *Engine) armReconcile(now time.Time) {
 		}
 	}
 	e.vhostMu.Unlock()
+	// P5b: the previous Engine's arms are adopted, not lost.
+	if e.canRehydrate(autoOn) {
+		for _, a := range vhostArms.adopt(e.armEngineID(), held) {
+			e.rehydrateArm(a.host, a.trigger, "engine_rebuilt", a.on, now)
+			held[a.host] = true
+		}
+	}
 	for _, a := range vhostArms.lostTo(e.armEngineID(), held, now) {
 		e.logArmLost(a.host, a.trigger, a.on, "engine_rebuilt")
 		e.writeArmOutcome(a, "engine_rebuilt", now)
@@ -946,7 +962,29 @@ func (e *Engine) armReconcile(now time.Time) {
 	first := !vhostArms.restoredHistory
 	vhostArms.restoredHistory = true
 	vhostArms.mu.Unlock()
-	if !first || e.history == nil {
+	if !first {
+		return
+	}
+	// P5b: the snapshot's arms whose challenge the edge was still serving.
+	saved, snap := takeRestoredArms()
+	if e.canRehydrate(autoOn) && e.snapFresh(saved, now) {
+		hosts := make([]string, 0, len(snap))
+		for h := range snap {
+			hosts = append(hosts, h)
+		}
+		sort.Strings(hosts)
+		for _, h := range hosts {
+			a := snap[h]
+			if held[h] || !armHostOK(h) || now.Sub(a.On) > armHistoryLookback || a.On.After(now) {
+				continue
+			}
+			if vhostArms.restore(a, e.armEngineID()) {
+				e.rehydrateArm(h, a.Trigger, "daemon_restart", a.On, now)
+				held[h] = true
+			}
+		}
+	}
+	if e.history == nil {
 		return
 	}
 	for host, o := range e.openArmsFromHistory(now) {

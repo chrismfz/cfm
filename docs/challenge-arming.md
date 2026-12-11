@@ -214,8 +214,19 @@ and "do not raise `UNIQIP_ON`" rest:
 - **Lifted by an operator setting** (each writes `auto_off reason=…` and an
   `arm_outcome`): `CHALLENGE_HOST_BYPASS` (`host_bypass`), a Challenge
   exclude on the host (`excluded`), `CHALLENGE_VHOST_IGNORE` (`ignored`).
-- **Lost, not lifted** (`auto_lost`): a daemon restart (`daemon_restart`),
-  or an Engine rebuild (`engine_rebuilt`). **Any `detectors.conf` save
+- **Handed on, not lifted** (P5b, 2026-12-11, `action=auto_rehydrated`):
+  an Engine rebuild adopts the previous Engine's open arms, and a restart
+  adopts those in `/var/lib/cfm/vhost_arms.json` (saved every 30 s and on
+  stop) whose challenge the edge was still serving (saved less than
+  HOLDDOWN + 2 min ago). The arm keeps its start time and is held until the
+  later of its holddown and one long-window horizon (the new scorer starts
+  empty and must not read an empty window as cooled), then lifts as usual.
+  A restored arm's outcome counts only what followed the restart
+  (`rehydrated=<n>`). Kill switch `CHALLENGE_VHOST_REHYDRATE = 0`.
+- **Lost, not lifted** (`auto_lost`): with the switch off, after a downtime
+  longer than the edge entry's TTL, or for an open arm only the history
+  store shows (no snapshot: the downtime is unknown), a daemon restart
+  (`daemon_restart`) or an Engine rebuild (`engine_rebuilt`). **Any `detectors.conf` save
   rebuilds the Engine** (the manager reloads on the file's mtime, size or
   inode, a drop-in, or the rotation of a tailed log) and drops every open
   automatic arm on the node. The challenge the edge is already serving runs
@@ -409,7 +420,7 @@ on `which=challenges_text` for days before 2026-12-09); count from
 | **SEO crawlers** (Semrush 9.2 %, Ahrefs 5.8 % of their requests on 12-05→08) | challenged on armed farm vhosts | Accepted (2026-12-07); reopen on a tenant's complaint |
 | **Panel subdomains** (`webmail.*` / `cpanel.*` / `whm.*` on 443) | always challenged (`vhost_config`); a webmail user solves again whenever the clearance (`CHALLENGE_COOKIE_LIFE`, 60 m in the reference conf, sliding) is gone | By design. The panel ports `:2096` / `:2083` are not under this arm: they have their own gate (`cfm_panel.lua`, [`challenge.md`](challenge.md) §2.4) |
 | **An address change** on an armed vhost (a phone between networks, IPv6 privacy addresses) | a cleared visitor is challenged again | By design: the clearance stays bound to the exact address (N4, a network-bound clearance, was rejected 2026-12-07; [`challenge.md`](challenge.md) §13) |
-| **A restart or a config save** | `auto_lost`; the edge goes on challenging until its entry expires, then a re-arm | Batch config edits. P5b (re-hydrate) is open |
+| **A restart or a config save** | `auto_rehydrated` (P5b, 2026-12-11): the arm continues; `auto_lost` only after a downtime longer than the edge entry's TTL | Nothing to do. Batching config edits no longer matters for the arms |
 
 ### 2.3 The remedies compared
 
@@ -830,7 +841,7 @@ States: **LIVE** (acts), **SHADOW** (logged, acts on nothing), **NOT BUILT**,
 |---|---|---|---|---|
 | `auto_on_ctx` | SHADOW (12-04) | the trigger and the crowd at each arm | — | input |
 | `arm_outcome` | SHADOW (12-04) | per lift: duration, `challenged` (every challenge on the host while armed, per-IP ones too), `solved`, `solve_share`, `rejects`, `asks`, `clicks`, `rejected_unsolved`, `asked_clients`, `off_reason` | 12-08 read: 569 arms; solve share ≤ 5 % on 370, ≥ 30 % on 34 | the replay's labels |
-| `auto_lost` | SHADOW (12-04) | an arm lost to a restart or a rebuild | 138 in the week to 12-07; 66 + 36 on 12-08 (power cut, deploys, two config saves) | P5b re-hydrate, open |
+| `auto_lost` | SHADOW (12-04) | an arm lost to a restart or a rebuild | 138 in the week to 12-07; 66 + 36 on 12-08 (power cut, deploys, two config saves) | P5b built 2026-12-11: `auto_rehydrated` instead; `auto_lost` remains for a long downtime |
 | `would_lift reason=cooled` (P4) | SHADOW | the scorer read the vhost cooled inside the holddown | most arms ~20 min; 25 % of those re-armed within an hour | P4 |
 | `would_lift reason=humans` + `aud` / `aud_ok` (P4) | SHADOW (aud 12-05) | ≥ 30 browser clients challenged, ≥ 30 % solved; `aud_ok`: ≥ 8 solvers with a country, ≥ 60 % one country | 12-08: 37, all `aud_ok`; a solving farm (deli-sweet) fooled the bare share on 12-04, which is why `aud` exists; 43 % of humans arms re-armed within an hour | P4 |
 | `would_hold`, `streak`, `rearm_gap`, `backoff=skip_humans` (P4) | SHADOW | the backoff: 25 → 50 → 100 min, max 4 h, for a re-arm within 60 min of the last lift; no doubling after a humans + `aud_ok` arm | `skip_humans` fired 23 times (12-08). A restart forgets the humans reading | P4 |
@@ -864,7 +875,7 @@ States: **LIVE** (acts), **SHADOW** (logged, acts on nothing), **NOT BUILT**,
 | **P2** | a `score_on` arm stops arming; the score stays a reading | `action=would_arm_score_only` | **done 2026-12-11** (operator, on the 12-05 → 12-11 reads): `CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM = 0` |
 | **P3** | self-declared bot UAs out of the uniqIP count (and of the score's bot ratio) | `ips_botua`, `exempt` / `bot_nc` / `score_nc` | the uniqIP half only (the score arms nothing since P2); the 12-12 replay |
 | **P4** | early lift when cooled or when people solve (`aud_ok`); a longer hold on a quick re-arm, except after people solved | `would_lift`, `would_hold`, `backoff=skip_humans` | a read of the re-arms after a `would_lift` |
-| **P5** | (a) www and apex counted together (only lockdown folds them today); (b) a restart re-hydrates open arms; (c) the arm scoped to the cohort → P8 | `auto_lost` counts (b) | (b) is a plain fix, open |
+| **P5** | (a) www and apex counted together (only lockdown folds them today); (b) a restart re-hydrates open arms; (c) the arm scoped to the cohort → P8 | `auto_lost` counts (b) | (b) built 2026-12-11 (`auto_rehydrated`, `CHALLENGE_VHOST_REHYDRATE`) |
 | **P6** | arm and lift on the distance from the vhost's OWN normal | `vhost_features`, the badge, `shift=` | the replay (§6) |
 | **P7** | an operator-armed, one-vhost, short-TTL JA4 challenge from a suggestion on the vhost card | JA4 on the solve lines | low priority: the farms run real Chrome, so a JA4 catches only farms on their own client |
 | **P8** | challenge the crowd's segments, not the whole vhost; the whole vhost when no small set covers it | `would_target` (S0) | ~12-21 read → S1 (a suggestion, operator click) → S2 (automatic, via a traffic rule; needs `asn_in` and `ja4_in` matches and the ledger booking segment arms; kill switch `CHALLENGE_VHOST_TARGET`, reserved, off until decided). §4's G2 is P8 with a learned group as the segment |
@@ -884,8 +895,9 @@ leave that list.
 [challenge][vhost] action=would_lift host=<h> reason=cooled after=<m> score= uniqIP= own= score_no_own= uniq_no_own=
 [challenge][vhost] action=would_lift host=<h> reason=humans after=<m> trigger= challenged_browser= solved= solve_share= aud=<cc>:<pct>/<n> aud_ok=<0|1>
 [challenge][vhost] action=auto_off host=<h> … reason=<cooled|host_bypass|excluded|ignored> [own= score_no_own= uniq_no_own= on cooled]
-[challenge][vhost] action=arm_outcome host=<h> trigger= off_reason= dur= streak= challenged= challenged_bot= solved= solve_share= rejects= asks= clicks= would_lift_cooled= would_lift_humans= humans_aud= aud= capped= rejected_clients= rejected_unsolved= asked_clients= arm_farm=<0|1>
+[challenge][vhost] action=arm_outcome host=<h> trigger= off_reason= dur= streak= challenged= challenged_bot= solved= solve_share= rejects= asks= clicks= would_lift_cooled= would_lift_humans= humans_aud= aud= capped= rejected_clients= rejected_unsolved= asked_clients= arm_farm=<0|1> rehydrated=<n>
 [challenge][vhost] action=auto_lost host=<h> reason=<engine_rebuilt|daemon_restart> trigger= on_since= note=no_auto_off_was_written
+[challenge][vhost] action=auto_rehydrated host=<h> reason=<engine_rebuilt|daemon_restart> trigger= on_since= held_until=   (P5b)
 [challenge][vhost] action=would_target host=<h> at=<arm|run> trigger= arm_min= clients=<n>/<all>[+] normal= segs=<kind:key:share:lift,…|-> cover= excess= fallback=<-|vhost> why=<-|few_clients|no_normal|no_shift|no_set> top= ua=
 [challenge] would_challenge rule=CHALLENGE_UNIQUA ip= client= host= chal_host= uniq= bar= hosts= resolved= mobile_only= impossible_ua= asn= ignored= allowed= excluded= host_bypass= ttl=
 [abuse-shadow] signal=vhost_profile host=<h> uniq= rps= score= reasons= chal= trigger= dc= bot= exempt= bot_nc= score_nc= own= score_no_own= uniq_no_own= uad= pathd= post= err= farm= outl= facet= cost= clients= resolvers= ask_clk= <short-window fields>
@@ -1173,7 +1185,6 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 | ~2026-12-15 | The crawler-files exemption's first week: `up=cfm_challenge` on the crawler files under automatic arms should be ~0; `crawler_files_budget` lines and who sends them | operator |
 | after G0 | §4 G1 `would_group=` shadow: people caught, what is knowable before the challenge; G2 only if G1 catches no people | operator |
 | next (proposed) | **P9**: the #1998 recipe on 2–3 RCN victim sites (does it cut the mail?), then F0 (`signal=form_abuse`, shadow; [`form-abuse.md`](form-abuse.md)) and a week's read | operator |
-| open | P5b: re-hydrate open arms after a restart (`auto_lost`: 66 + 36 on 12-08) | a plain fix |
 | open | Leave CFM's own challenge endpoints out of the scorer (`own=`) | `score_no_own=` shadow since 2026-12-11; switch after one read |
 | open | Challenge Access-Control entries are not mirrored into the uniqIP count | deferred |
 | open (no date) | **Edge-invisible backend cost.** Some abuse barely shows at the edge but loads PHP / MySQL (`db_web_pressure` flags it as `few_hits_high_pressure`; read-only today, relying on LVE throttling and manual action). The idea: turn `few_hits_high_pressure` into an alert or enforcement path, parallel to the edge work. Lesson from e-vafeiadis (2026-08-21): drill both apex and `www.` before calling it edge-invisible (its `www.` host was the edge-visible driver) | operator |
