@@ -27,7 +27,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   rows examined, no-index use). Admin `/api/v1/mysql/digests`; scoped
   `/api/v1/mysql/user-digests` returns only the caller's own schemas. In
   `cfm mysqltop`, view `4`. Literals are `?` in the server's digest text, so
-  no values are shown.
+  no values are shown. MariaDB leaves server-side prepared statements out of
+  the digest table (PDO's default emulated prepares do appear).
 
 ### Changed
 - **`cfm mysqltop` live UI rewritten on Bubble Tea** (the first TUI off

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 )
@@ -188,6 +189,15 @@ func TestHandleDigests_AdminSeesEverySchema(t *testing.T) {
 	g.handleDigests(rec, httptest.NewRequest(http.MethodGet, "/api/v1/mysql/digests?schema=other_wp&top=5", nil))
 	if body := decodeDigests(t, rec); len(body.Digests) != 1 || body.Digests[0].Schema != "other_wp" {
 		t.Fatalf("schema filter = %+v", body.Digests)
+	}
+	// mysqltop --db passes its patterns as they are: globs and comma lists
+	// match like ?db= elsewhere (an exact compare emptied the tab).
+	for q, want := range map[string]int{"*_wp": 2, "Chris_*": 1, "chris_wp,other_wp": 2, "nope_*": 0} {
+		rec = httptest.NewRecorder()
+		g.handleDigests(rec, httptest.NewRequest(http.MethodGet, "/api/v1/mysql/digests?schema="+url.QueryEscape(q), nil))
+		if body := decodeDigests(t, rec); len(body.Digests) != want {
+			t.Fatalf("schema=%s: %d digests, want %d", q, len(body.Digests), want)
+		}
 	}
 	rec = httptest.NewRecorder()
 	g.handleDigests(rec, httptest.NewRequest(http.MethodGet, "/api/v1/mysql/digests?top=x", nil))
