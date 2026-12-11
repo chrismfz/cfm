@@ -63,7 +63,7 @@ HOLD   : 25 min minimum (HOLDDOWN). LIFT after that when score <= 0.60 AND uniqI
 DROPPED: CHALLENGE_HOST_BYPASS / a Challenge exclude / CHALLENGE_VHOST_IGNORE on the host.
 KEPT   : across a detectors.conf save and a restart under HOLDDOWN + 2 min (P5b, auto_rehydrated),
          unless the host was excluded / ignored / bypassed or its trigger switched off meanwhile,
-         or saves minutes apart have extended it by an hour already.
+         or saves / restarts minutes apart have extended it by an hour (one horizon if longer) already.
 
 PASSES AN ARMED VHOST: bypass-list crawlers and CDNs, FCrDNS-verified good bots, an
   exclude-file match (ua / asn / host / nets / cached ptr), a Challenge Access-Control entry,

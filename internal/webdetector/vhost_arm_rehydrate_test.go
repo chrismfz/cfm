@@ -399,3 +399,21 @@ func TestRehydratePlan_LongHorizon(t *testing.T) {
 		t.Fatalf("100 min horizon: %v %v", u, ok)
 	}
 }
+
+// The restart path too: a restored arm takes no cooled read until its new
+// window is full.
+func TestRehydrate_RestoreNoCooledReadOnTheEmptyWindow(t *testing.T) {
+	vhostArms.reset()
+	t.Cleanup(vhostArms.reset)
+	now := time.Now()
+	until, ok := vhostArms.restore(vhostArmSnap{Host: "a.gr", Trigger: "uniqip_on", On: now.Add(-40 * time.Minute)}, 1, now, 25*time.Minute, 10*time.Minute)
+	if !ok || !until.Equal(now.Add(10*time.Minute)) {
+		t.Fatalf("restore: %v %v", until, ok)
+	}
+	if _, first := vhostArms.markCooled("a.gr", now); first {
+		t.Fatal("cooled read on the empty window after a restart")
+	}
+	if _, first := vhostArms.markCooled("a.gr", now.Add(10*time.Minute)); !first {
+		t.Fatal("no cooled read once the window is full")
+	}
+}

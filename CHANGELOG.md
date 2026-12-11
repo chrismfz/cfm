@@ -33,7 +33,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   until the new scorer has a full window to read before it can lift
   (`action=auto_rehydrated`). A host excluded or ignored meanwhile, or an
   arm whose trigger the new config switched off, is not picked up, and saves
-  minutes apart extend an arm by at most an hour. Switch it off with `[webdetector]
+  or restarts minutes apart extend an arm by at most an hour (one full
+  scorer window when that is longer). Switch it off with `[webdetector]
   CHALLENGE_VHOST_REHYDRATE = 0`.
 - **Vhost challenge: the scorer's score without CFM's own challenge traffic,
   shadow (`score_no_own=`).** Under a vhost challenge every challenged client
