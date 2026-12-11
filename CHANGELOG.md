@@ -31,11 +31,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   - what the lifts said (clients challenged, solved, rejected; farm-shaped
     arms).
 
-  Clicking a row shows its events and who met the arm: the countries,
-  ASNs and addresses rejected or solved in the window. A form arm counts
-  only its own rule's challenges and lists the addresses that posted to
-  the form. Read from the detection history; admin-only; nothing is
-  decided from the page.
+  Clicking a row shows its events and the countries, ASNs and addresses
+  rejected or solved in the window: for a vhost, its vhost-wide challenges;
+  for a form arm, only its own rule's challenges, with the addresses that
+  posted to the form. The counts come from the detection history; "armed
+  now" comes from the live challenge list and the automatic form rules.
+  Admin-only; nothing is decided from the page.
 - **Abused form endpoints are challenged automatically (form abuse, P9).**
   When a registration / reset / contact / newsletter endpoint's
   `form_abuse` line reads `would_arm=1`, the node writes a traffic rule

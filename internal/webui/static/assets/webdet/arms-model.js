@@ -5,12 +5,18 @@
 //   challenge_vhost_auto_on / _auto_off / _arm_outcome   the automatic vhost
 //       challenge (suspicious_vhost) and its arm ledger (vhost_arm_ledger.go)
 //   challenge_vhost_manual_on / _manual_off              an operator's arm
-//   challenge_vhost_attack_override                      `attack on|off`
+//   (challenge_vhost_attack_override is not read as an arm: `attack on`
+//   writes its own manual_on when it arms, and `attack off` on an arm it
+//   does not own changes nothing)
 //   challenge_form_arm                                   the automatic form
 //       arm (form_autoarm.go): auto_on, auto_off:<why>, removed_by_operator,
 //       changed_by_operator
 //
-// and, per vhost on request, who met it: the challenge_v2_reject /
+// Whether an arm is on NOW is never read from the history (a form arm is
+// refreshed without a row, an old auto_on may never have been closed): it
+// comes from the live sources, the challenged vhosts
+// (/api/v1/challenge/vhosts) and the automatic form rules
+// (/api/v1/webdet/rules). And, per vhost on request, who met it: the challenge_v2_reject /
 // challenge_solved rows (enrich=1 gives each address its country and ASN)
 // and the form_abuse_client rows. Display only: nothing is decided from this
 // page. Every string came from a log or a client (hosts, paths, networks):
@@ -26,7 +32,49 @@ export const PAGE_LIMIT = 5000;
 // pages read per type before the page stops (and says the window was cut)
 export const MAX_PAGES = 6;
 
-export const KIND_LABELS = { vhost: "Vhost (auto)", form: "Form (auto)", manual: "Manual", attack: "Under attack" };
+export const KIND_LABELS = { vhost: "Vhost (auto)", form: "Form (auto)", manual: "Manual" };
+
+export const VHOSTS_PATH = "/v1/challenge/vhosts?status=active&mode=all&limit=2000";
+export const RULES_PATH = "/v1/webdet/rules";
+
+// liveVhosts reads the challenged-vhost list: host → {mode, until} for every
+// vhost whose challenge is in effect (state challenged / under_attack).
+export function liveVhosts(rows, nowUnix) {
+  const m = new Map();
+  for (const v of Array.isArray(rows) ? rows : []) {
+    if (!v || !v.host) continue;
+    const state = str(v.state);
+    if (state !== "challenged" && state !== "under_attack") continue;
+    const exp = v.expires_at ? Math.floor(Date.parse(str(v.expires_at)) / 1000) || 0 : 0;
+    m.set(str(v.host), { mode: str(v.mode) || "auto", until: str(v.mode) === "manual" && exp > nowUnix ? exp : 0 });
+  }
+  return m;
+}
+
+// isAutoFormRule mirrors form_autoarm.go isFormArmRule: the reserved note
+// AND the automatic shape.
+export function isAutoFormRule(r) {
+  if (!r || r.unsupported) return false;
+  const m = r.match || {};
+  return str(r.note).trim().startsWith("auto:form_abuse") &&
+    Array.isArray(r.scope && r.scope.vhosts) && r.scope.vhosts.length === 1 &&
+    Array.isArray(m.path_any) && m.path_any.length === 1 &&
+    Array.isArray(m.methods) && m.methods.length === 1 && m.methods[0] === "POST" &&
+    r.action && r.action.type === "challenge_v2" && num(r.priority) === 9000;
+}
+
+// liveForms reads the rule list: host\0path → until (0 = no expiry) for
+// every automatic form rule that is enabled and not past its until.
+export function liveForms(rows, nowUnix) {
+  const m = new Map();
+  for (const r of Array.isArray(rows) ? rows : []) {
+    if (!isAutoFormRule(r) || !r.enabled) continue;
+    const until = r.match.until ? Math.floor(Date.parse(str(r.match.until)) / 1000) || 0 : 0;
+    if (until && until <= nowUnix) continue;
+    m.set(str(r.scope.vhosts[0]) + "\u0000" + str(r.match.path_any[0]), { until, id: str(r.id) });
+  }
+  return m;
+}
 
 export function num(v) {
   const n = Number(v);
@@ -83,8 +131,8 @@ export function parseKV(s) {
   return out;
 }
 
-// armEvent normalises one history row: kind (vhost | form | manual |
-// attack), phase (on | off | outcome), the trigger or reason, and the
+// armEvent normalises one history row: kind (vhost | form |
+// manual), phase (on | off | outcome), the trigger or reason, and the
 // readings each kind carries. A row of another type reads null.
 export function armEvent(row) {
   if (!row || typeof row !== "object") return null;
@@ -101,7 +149,7 @@ export function armEvent(row) {
       return {
         ...base, kind: "vhost", phase: "outcome", trigger: str(p.trigger) || "-",
         reason: str(p.off_reason) || str(row.reason) || "-", durSec: num(p.dur_sec), onUnix: num(p.on_unix),
-        challenged: num(p.challenged), solved: num(p.solved), rejects: num(p.rejects),
+        challenged: num(p.challenged), challengedBot: num(p.challenged_bot), solved: num(p.solved), rejects: num(p.rejects),
         rejectedClients: num(p.rejected_clients), asks: num(p.asks), clicks: num(p.clicks),
         farm: shadow.arm_farm === true,
         net: str(ctx.net_top), asn: str(ctx.asn_top), ua: str(ctx.ua_top),
@@ -111,8 +159,6 @@ export function armEvent(row) {
       return { ...base, kind: "manual", phase: "on", trigger: str(row.reason) || "manual", ttlSec: num(row.ttl_sec) };
     case "challenge_vhost_manual_off":
       return { ...base, kind: "manual", phase: "off", reason: str(row.reason) || "manual_off" };
-    case "challenge_vhost_attack_override":
-      return { ...base, kind: "attack", phase: p.on === true ? "on" : "off", trigger: "attack " + (p.on === true ? "on" : "off"), reason: str(p.actor) || "-" };
     case "challenge_form_arm": {
       const act = str(p.action) || str(row.reason);
       const on = act === "auto_on";
@@ -145,89 +191,110 @@ export function topText(m, limit = 3) {
 }
 
 // summarize groups the window's arm events per (kind, host, path): how many
-// times it armed, by what, the last arm and lift, whether it is live now,
-// what the lifts said (the vhost outcome: challenged, solved, rejected), and
-// who the readings named (the top network / ASN at each arm).
-export function summarize(rows, nowUnix, windowSec) {
+// times it armed, by what, the last arm and lift, what the lifts said (the
+// vhost outcome: challenged, solved, rejected), and who the readings named
+// (the top network / ASN at each arm). Whether it is armed NOW comes from
+// live ({vhosts, forms}, liveVhosts / liveForms), never from the history; a
+// live source that could not be read is null and its groups read live
+// "unknown" (null). An arm on now with no row in the window is listed too.
+export function summarize(rows, nowUnix, windowSec, live = {}) {
   const since = nowUnix - windowSec;
   const evs = [];
   for (const r of rows || []) {
     const e = armEvent(r);
-    if (e && e.host) evs.push(e);
+    if (e && e.host && e.ts >= since) evs.push(e);
   }
   evs.sort((a, b) => a.ts - b.ts || a.id - b.id);
   const groups = new Map();
-  const group = (e) => {
-    const kind = e.kind === "attack" ? "manual" : e.kind;
-    const key = kind + "\u0000" + e.host + "\u0000" + e.path;
+  const group = (kind, host, path) => {
+    const key = kind + "\u0000" + host + "\u0000" + path;
     let g = groups.get(key);
     if (!g) {
       g = {
-        key, kind, host: e.host, path: e.path, arms: 0, lifts: 0, lastOn: 0, lastOff: 0, liveUntil: 0, on: false,
+        key, kind, host, path, arms: 0, lifts: 0, lastOn: 0, lastOff: 0, liveUntil: 0, live: false,
         triggers: {}, offReasons: {}, nets: {}, asns: {}, durSec: 0, outcomes: 0,
-        challenged: 0, solved: 0, rejects: 0, rejectedClients: 0, farmArms: 0, posts: 0, why: "", rule: "", armCount: 0,
-        ruleID: "", events: [],
+        challenged: 0, challengedBot: 0, solved: 0, rejects: 0, rejectedClients: 0, farmArms: 0,
+        posts: 0, why: "", rule: "", armCount: 0, ruleID: "", events: [],
       };
       groups.set(key, g);
     }
     return g;
   };
+  // An auto_off and its outcome are one lift (written within a second or
+  // two of each other, the auto_off first); either order is read as one.
+  const lastOffTs = new Map(), lastOutcomeLiftTs = new Map();
+  const near = (m, k, ts) => m.has(k) && Math.abs(m.get(k) - ts) <= 2;
   for (const e of evs) {
-    const g = group(e);
-    // the state machine reads every event (an arm opened before the window
-    // is live in it); the counts read the window only
-    const inWin = e.ts >= since;
+    const g = group(e.kind, e.host, e.path);
+    g.events.push(e);
     if (e.phase === "on") {
-      g.on = true;
-      g.liveUntil = e.kind === "form" ? e.untilUnix : (e.kind === "manual" && e.ttlSec > 0 ? e.ts + e.ttlSec : 0);
+      g.arms++;
+      g.lastOn = e.ts;
+      bump(g.triggers, e.trigger);
+      bump(g.nets, e.net);
+      bump(g.asns, e.asn);
       if (e.ruleID) g.ruleID = e.ruleID;
-      if (inWin) {
-        g.arms++;
-        g.lastOn = e.ts;
-        bump(g.triggers, e.trigger);
-        bump(g.nets, e.net);
-        bump(g.asns, e.asn);
-        if (e.kind === "form") {
-          g.posts = Math.max(g.posts, e.posts);
-          g.why = e.why;
-          g.rule = e.rule;
-          g.armCount = Math.max(g.armCount, e.armCount);
-        }
+      if (e.kind === "form") {
+        g.posts = Math.max(g.posts, e.posts);
+        g.why = e.why;
+        g.rule = e.rule;
+        g.armCount = Math.max(g.armCount, e.armCount);
       }
-    } else {
-      // an outcome is the vhost arm's lift (it follows the auto_off)
-      if (e.phase === "off" || (e.phase === "outcome" && g.on)) {
-        g.on = false;
-        g.liveUntil = 0;
-      }
-      if (inWin) {
-        if (e.phase === "off") {
-          g.lifts++;
-          g.lastOff = e.ts;
-          bump(g.offReasons, e.reason);
-        } else {
-          g.outcomes++;
-          g.durSec += e.durSec;
-          g.challenged += e.challenged;
-          g.solved += e.solved;
-          g.rejects += e.rejects;
-          g.rejectedClients += e.rejectedClients;
-          if (e.farm) g.farmArms++;
-          bump(g.nets, e.net);
-          bump(g.asns, e.asn);
-          if (!g.lastOff) g.lastOff = e.ts;
-        }
-      }
+      continue;
     }
-    if (inWin) g.events.push(e);
+    if (e.phase === "off") {
+      if (!near(lastOutcomeLiftTs, g.key, e.ts)) {
+        g.lifts++;
+        bump(g.offReasons, e.reason);
+      }
+      g.lastOff = Math.max(g.lastOff, e.ts);
+      lastOffTs.set(g.key, e.ts);
+      continue;
+    }
+    // outcome: the vhost arm's lift. One written with no auto_off (a
+    // rebuild, a restart, a manual arm taking over) is a lift of its own.
+    if (!near(lastOffTs, g.key, e.ts)) {
+      g.lifts++;
+      bump(g.offReasons, e.reason);
+      lastOutcomeLiftTs.set(g.key, e.ts);
+    }
+    g.lastOff = Math.max(g.lastOff, e.ts);
+    g.outcomes++;
+    g.durSec += e.durSec;
+    g.challenged += e.challenged;
+    g.challengedBot += e.challengedBot;
+    g.solved += e.solved;
+    g.rejects += e.rejects;
+    g.rejectedClients += e.rejectedClients;
+    if (e.farm) g.farmArms++;
+    bump(g.nets, e.net);
+    bump(g.asns, e.asn);
+  }
+  // Armed now, from the live sources.
+  const vh = live.vhosts, fm = live.forms;
+  if (vh) {
+    for (const [host, v] of vh) {
+      const g = group(v.mode === "manual" ? "manual" : "vhost", host, "");
+      g.live = true;
+      g.liveUntil = v.until;
+    }
+  }
+  if (fm) {
+    for (const [k, v] of fm) {
+      const [host, path] = k.split("\u0000");
+      const g = group("form", host, path);
+      g.live = true;
+      g.liveUntil = v.until;
+      if (!g.ruleID) g.ruleID = v.id;
+    }
   }
   const out = [];
   for (const g of groups.values()) {
-    g.live = g.on && (g.liveUntil === 0 || g.liveUntil > nowUnix);
-    if (g.arms === 0 && !g.live && g.events.length === 0) continue;
+    if (!g.live) g.live = (g.kind === "form" ? fm : vh) ? false : null;
     out.push(g);
   }
-  out.sort((a, b) => (b.live - a.live) || (b.arms - a.arms) || (b.lastOn - a.lastOn) || (a.key < b.key ? -1 : 1));
+  const lv = (g) => (g.live === true ? 1 : 0);
+  out.sort((a, b) => (lv(b) - lv(a)) || (b.arms - a.arms) || (b.lastOn - a.lastOn) || (a.key < b.key ? -1 : 1));
   return out;
 }
 
@@ -236,17 +303,25 @@ export function totals(groups) {
   const t = { arms: 0, live: 0, vhosts: new Set(), byKind: {} };
   for (const g of groups || []) {
     t.arms += g.arms;
-    if (g.live) t.live++;
+    if (g.live === true) t.live++;
     if (g.arms > 0) t.vhosts.add(g.host);
     bump(t.byKind, g.kind, g.arms);
   }
   return { arms: t.arms, live: t.live, vhosts: t.vhosts.size, byKind: t.byKind };
 }
 
-// solveShare is solved / challenged as a whole percentage ("-" with no
-// challenged client: unknown, never 0).
+// solveShare is the ledger's solve_share: solved browser clients over the
+// challenged browser clients (challenged minus bot UAs), a whole percentage
+// ("-" with no browser client challenged: unknown, never 0).
 export function solveShare(g) {
-  return g.challenged > 0 ? Math.round((100 * g.solved) / g.challenged) + "%" : "-";
+  const b = g.challenged - g.challengedBot;
+  return b > 0 ? Math.round((100 * g.solved) / b) + "%" : "-";
+}
+
+// srcHasVhost reports whether a solve or reject's src= names a vhost-wide
+// challenge (vhost or vhost:<reason>).
+export function srcHasVhost(src) {
+  return str(src).split(",").some((s) => { s = s.trim(); return s === "vhost" || s.startsWith("vhost:"); });
 }
 
 // srcHasRule reports whether a solve or reject's src= names this traffic
@@ -258,7 +333,8 @@ export function srcHasRule(src, ruleID) {
 
 // whoMet sums the clients that met an arm from the host's reject / solve
 // rows (enrich=1): per country, ASN and address, rejects and solves apart.
-// For a form arm (ruleID set) only the rows whose src names its rule count.
+// A form arm (ruleID set) counts only the rows whose src names its rule; a
+// vhost arm only those whose src names a vhost-wide challenge (ruleID "").
 export function whoMet(rows, sinceUnix, ruleID = "") {
   const side = () => ({ n: 0, cc: {}, asn: {}, ip: {} });
   const res = { rejects: side(), solved: side() };
@@ -267,7 +343,7 @@ export function whoMet(rows, sinceUnix, ruleID = "") {
     const s = r.event_type === "challenge_v2_reject" ? res.rejects : r.event_type === "challenge_solved" ? res.solved : null;
     if (!s) continue;
     const p = (r.payload && typeof r.payload === "object") ? r.payload : {};
-    if (ruleID && !srcHasRule(p.src, ruleID)) continue;
+    if (ruleID ? !srcHasRule(p.src, ruleID) : !srcHasVhost(p.src)) continue;
     s.n++;
     bump(s.cc, str(r.country) || str(p.country) || "?");
     const asn = num(r.asn) || num(p.asn);

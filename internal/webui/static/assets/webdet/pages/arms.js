@@ -8,7 +8,8 @@
 // (ADMIN_ONLY_NAV_PATHS): the readings name other tenants' visitors and the
 // node's policy; a scoped viewer gets a note and no read.
 import {
-  WINDOWS, MAX_PAGES, KIND_LABELS, ARM_READS, historyPath, pageDone, summarize, totals, topList, topText,
+  WINDOWS, MAX_PAGES, KIND_LABELS, ARM_READS, VHOSTS_PATH, RULES_PATH, liveVhosts, liveForms,
+  historyPath, pageDone, summarize, totals, topList, topText,
   solveShare, whoMet, formClients, fmtInt, fmtDur, relTime, fmtWhen, errorText, str,
 } from "../arms-model.js";
 
@@ -73,10 +74,17 @@ import {
     const since = nowUnix() - st.win.sec;
     let next;
     try {
-      const parts = await Promise.all(ARM_READS.map((r) => readAll(r, since)));
-      next = { state: "ok", rows: parts.flatMap((p) => p.rows), cut: parts.some((p) => p.cut), at: Date.now() };
+      // armed now: the live sources, each read on its own (a failed one
+      // reads "unknown", never "not armed")
+      const liveRead = (path, fn) => api(path).then((d) => fn(Array.isArray(d) ? d : (d && Array.isArray(d.rows) ? d.rows : []), nowUnix()), () => null);
+      const [parts, vhosts, forms] = await Promise.all([
+        Promise.all(ARM_READS.map((r) => readAll(r, since))),
+        liveRead(VHOSTS_PATH, liveVhosts),
+        liveRead(RULES_PATH, liveForms),
+      ]);
+      next = { state: "ok", rows: parts.flatMap((p) => p.rows), cut: parts.some((p) => p.cut), live: { vhosts, forms }, at: Date.now() };
     } catch (err) {
-      next = { state: "error", error: errorText(err), rows: st.list.rows, at: st.list.at };
+      next = { state: "error", error: errorText(err), rows: st.list.rows, live: st.list.live, at: st.list.at };
     } finally {
       if (seq === st.seq) el.refreshBtn.disabled = false;
     }
@@ -92,7 +100,8 @@ import {
 
   function kindCell(g) {
     return h("td", { class: "au-nowrap" }, KIND_LABELS[g.kind] || g.kind,
-      g.live ? h("span", { class: "pill warn gr-capped", title: "armed now" }, "on") : null);
+      g.live === true ? h("span", { class: "pill warn gr-capped", title: "armed now" }, "on")
+        : g.live === null ? h("span", { class: "muted gr-capped", title: "the live state could not be read" }, "?") : null);
   }
 
   function whereCell(g, open) {
@@ -117,7 +126,7 @@ import {
   function metCell(g) {
     if (g.kind === "form") return h("td", { class: "pt-r" }, g.posts ? fmtInt(g.posts) + " POSTs/24h" : "-");
     if (!g.challenged) return h("td", { class: "pt-r muted" }, "-");
-    return h("td", { class: "pt-r", title: "challenged clients / solved / rejected clients, summed over the lifts in the window" },
+    return h("td", { class: "pt-r", title: "challenged clients / solved browser clients / rejected clients, summed over the lifts in the window; solved % is of the challenged browser clients (the ledger's solve_share)" },
       fmtInt(g.challenged) + " / " + fmtInt(g.solved) + " / " + fmtInt(g.rejectedClients),
       h("div", { class: "muted" }, "solved " + solveShare(g) + (g.farmArms ? " · farm-shaped " + g.farmArms : "")));
   }
@@ -134,7 +143,7 @@ import {
       h("td", { class: "au-nowrap" }, topText(g.asns, 2)),
       metCell(g),
       liftCell(g),
-      h("td", { class: "au-nowrap", title: fmtWhen(g.lastOff) }, g.live ? (g.liveUntil ? "until " + relTime(g.liveUntil, now).replace(/^in /, "+") : "on") : relTime(g.lastOff, now)),
+      h("td", { class: "au-nowrap", title: fmtWhen(g.lastOff) }, g.live === true ? (g.liveUntil ? "until " + relTime(g.liveUntil, now).replace(/^in /, "+") : "on") : relTime(g.lastOff, now)),
     );
   }
 
@@ -150,11 +159,12 @@ import {
     if (src.state === "loading") setNote("Loading…", false);
     else if (src.state === "error") setNote("Could not read the history (" + src.error + ")" + (src.rows ? "; showing the last read." : "."), true);
     else if (src.cut) setNote("The window holds more rows than one read takes: the oldest part of it is not shown.", true);
+    else if (src.live && (!src.live.vhosts || !src.live.forms)) setNote("The live state could not be read" + (!src.live.vhosts ? " (challenged vhosts)" : "") + (!src.live.forms ? " (traffic rules)" : "") + ": \"armed now\" reads ? there.", true);
     else setNote("", false);
     if (!src.rows) { el.table.replaceChildren(); return; }
 
     const now = nowUnix();
-    const groups = summarize(src.rows, now, st.win.sec);
+    const groups = summarize(src.rows, now, st.win.sec, src.live || {});
     const t = totals(groups);
     el.head.replaceChildren(
       h("span", {}, "In the last " + st.win.label + ": ", h("strong", {}, fmtInt(t.arms)), " arms on ", h("strong", {}, fmtInt(t.vhosts)), " vhosts"),
@@ -191,7 +201,7 @@ import {
 
   function timeline(g, now) {
     const evs = g.events.slice(-20).reverse();
-    if (!evs.length) return h("p", { class: "muted" }, "No event in the window (the arm opened before it).");
+    if (!evs.length) return h("p", { class: "muted" }, "No event in the window: the arm is on now, opened before it.");
     return h("table", { class: "mini-table" }, h("tbody", {}, evs.map((e) => h("tr", {},
       h("td", { class: "au-nowrap", title: fmtWhen(e.ts) }, relTime(e.ts, now)),
       h("td", {}, e.phase),
@@ -209,7 +219,7 @@ import {
     else if (d.state === "error") parts.push(h("p", { class: "ml-note bad" }, "Could not read who met it: " + d.error));
     else {
       const w = d.who;
-      const scope = g.kind === "form" ? "challenges by this endpoint's rule (src=rule:" + (g.ruleID || "?") + ")" : "every challenge on the vhost";
+      const scope = g.kind === "form" ? "challenges by this endpoint's rule (src=rule:" + (g.ruleID || "?") + ")" : "the vhost-wide challenges on this exact host (src=vhost…; a www. host is its own row)";
       parts.push(h("p", { class: "muted pt-sub" }, "Who met it in the window, " + scope + ": " + fmtInt(w.rejects.n) + " rejects, " + fmtInt(w.solved.n) + " solves" + (d.capped ? " (the most recent rows only)" : "") + "."));
       parts.push(h("div", { class: "gr-sides" },
         countCard("Rejected: countries", w.rejects.cc),
@@ -226,7 +236,7 @@ import {
   const DETAIL_LIMIT = 2000;
 
   async function loadDetail(key) {
-    const g = summarize(st.list.rows || [], nowUnix(), st.win.sec).find((x) => x.key === key);
+    const g = summarize(st.list.rows || [], nowUnix(), st.win.sec, st.list.live || {}).find((x) => x.key === key);
     if (!g) return;
     const seq = ++st.detailSeq;
     st.detail = { key, state: "loading" };
@@ -245,7 +255,7 @@ import {
         key, state: "ok",
         who: whoMet(rows(res[0]).concat(rows(res[1])), since, g.kind === "form" ? g.ruleID : ""),
         posters: g.kind === "form" ? formClients(rows(res[2]), since, g.path) : null,
-        capped: res.slice(0, 2).some((r) => r && r.next),
+        capped: res.some((r) => r && r.next && Array.isArray(r.rows) && r.rows.length && r.rows[r.rows.length - 1].ts_unix >= since),
       };
     } catch (err) {
       next = { key, state: "error", error: errorText(err) };
