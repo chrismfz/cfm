@@ -21,6 +21,22 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **cfm-admin: a Challenge arms page (Web → Challenge arms).** Every
+  challenge arm the node made in the last 24 hours, 7 or 30 days, in one
+  table: the automatic vhost arms, the automatic form arms and the manual
+  ones. For each vhost or form endpoint it shows:
+  - how many times it armed, by what trigger and rule terms, and whether
+    it is armed now;
+  - the top network and ASN the readings named;
+  - what the lifts said (clients challenged, solved, rejected; farm-shaped
+    arms).
+
+  Clicking a row shows its events and the countries, ASNs and addresses
+  rejected or solved in the window: for a vhost, its vhost-wide challenges;
+  for a form arm, only its own rule's challenges, with the addresses that
+  posted to the form. The counts come from the detection history; "armed
+  now" comes from the live challenge list and the automatic form rules.
+  Admin-only; nothing is decided from the page.
 - **Abused form endpoints are challenged automatically (form abuse, P9).**
   When a registration / reset / contact / newsletter endpoint's
   `form_abuse` line reads `would_arm=1`, the node writes a traffic rule

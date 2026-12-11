@@ -618,7 +618,8 @@ auto-written traffic rule.
   refresh: the endpoint, the rule id and until, the counts, the top network
   and ASN with their lift, the rule terms and `arm_count` (how often this
   daemon armed the endpoint). Query: `detection_history
-  type=challenge_form_arm node="all"`.
+  type=challenge_form_arm node="all"`; cfm-admin **Web → Challenge arms**
+  shows them with the vhost arms, and who met each one.
 - **Not built yet (below):** the arm's `arm_outcome` (challenged, solved,
   rejected),
   the counting of challenged attempts as a separate reading, the
