@@ -711,11 +711,17 @@ and a D3 exit contract; the whole-vhost arm stays the fallback.
   most rejects, while `…_cb7bf5808d99` holds the people and part of the farm;
   `h2fp` is Chrome's for everyone. G1b with the JA4 (built 2026-12-11,
   shadow): the `would_group_pre` line also carries the client's `ja4=` and
-  `would_group_pre_ja4=<ids>`, the matched groups whose reject JA4s (each
-  ≥ 10 % of the group's rejects) hold it. Its read: the people among
-  `would_group_pre_ja4` clients (joined to their outcome as in G1), about
-  2-3 days after the deploy; only a near-zero count opens a pre-challenge
-  ask.
+  `ja4n=` and `would_group_pre_ja4n=<ids>`, the matched groups whose reject
+  JA4Ns (each ≥ 10 % of the group's rejects with a known JA4N, among the
+  values it kept) hold the client's. JA4N, not JA4: one browser has a fresh
+  and a resumed JA4 (extension 41) and a proxy-pool farm always handshakes
+  fresh, so a JA4 key could split by resumption. Checked on rigel
+  2026-12-11: the farm's `…d8a2da3f94cd` is a fresh stack of its own (its
+  resumed form `…b6f405a00624`), the people's fresh one is
+  `…cb7bf5808d99` (resumed `…e2d80978ab2e`); 0 people had the farm's JA4N.
+  Its read: the people among `would_group_pre_ja4n` clients (joined to
+  their outcome as in G1), about 2-3 days after the deploy; only a
+  near-zero count opens a pre-challenge ask.
 - **After the challenge, yes.** ~59 400 outcomes under a live group's key:
   58 701 rejected, 396 asked, **307 passed, 0 people** (all hs 80 with
   `linux_sw` + `sw_renderer`; 251 through one synthetic pointer event).

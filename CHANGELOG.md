@@ -65,9 +65,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Changed
 - **Challenge groups (G1b, log only): the pre-challenge match reads the
   JA4 too.** The `would_group_pre` line in the challenges log now carries
-  the client's full JA4 (`ja4=`, `-` when the edge has none). It also
-  names the matched groups whose own rejects used that JA4
-  (`would_group_pre_ja4=`).
+  the client's full JA4 and its JA4N, the JA4 without the TLS resumption
+  extensions (`ja4=`, `ja4n=`, `-` when the edge has none). It also names
+  the matched groups whose own rejects used that JA4N
+  (`would_group_pre_ja4n=`). JA4N rather than JA4 because one browser shows
+  a different JA4 on a fresh and on a resumed connection. Each group now
+  also lists its rejects' JA4Ns on the Reject groups page.
 
   The 2026-12-11 read showed the old key (the coarse TLS fingerprint,
   device, host, path) is a vhost's own audience: 5 % of the matched clients

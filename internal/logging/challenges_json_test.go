@@ -66,6 +66,8 @@ func TestChallengeLineJSON_Shapes(t *testing.T) {
 		// group ids stay strings; the pre list splits on +
 		{`[challenge] would_group_pre=0123456789+abcdef0123 ip=1.1.1.1 dev=d`,
 			map[string]any{"tag": "challenge", "would_group_pre": []any{"0123456789", "abcdef0123"}, "ip": "1.1.1.1", "dev": "d"}},
+		{`[challenge] would_group_pre=0123456789 would_group_pre_ja4n=0123456789+abcdef0123 ip=1.1.1.1`,
+			map[string]any{"tag": "challenge", "would_group_pre": []any{"0123456789"}, "would_group_pre_ja4n": []any{"0123456789", "abcdef0123"}, "ip": "1.1.1.1"}},
 		{`[challenge] ip=1.1.1.1 result=solved would_group=1234567890`,
 			map[string]any{"tag": "challenge", "event": "solved", "ip": "1.1.1.1", "result": "solved", "would_group": "1234567890"}},
 		{`[challenge] ip=1 ua="unterminated`, map[string]any{"tag": "challenge", "ip": "1", "msg": `ua="unterminated`}},

@@ -14,12 +14,12 @@ export const DEFAULT_LIMIT = 200;
 
 // The order the drilldown lists a group's sets in; a set the daemon adds
 // later is shown after these, by name.
-export const SET_ORDER = ["host", "path", "cc", "asn", "tz", "dm", "ua", "lang", "voices", "h2fp", "ja4"];
+export const SET_ORDER = ["host", "path", "cc", "asn", "tz", "dm", "ua", "lang", "voices", "h2fp", "ja4", "ja4n"];
 
 export const SET_LABELS = {
   host: "Host", path: "Path family", cc: "Country", asn: "ASN", tz: "Time zone",
   dm: "Device memory", ua: "User agent", lang: "Language", voices: "Voices",
-  h2fp: "HTTP/2 fingerprint", ja4: "JA4",
+  h2fp: "HTTP/2 fingerprint", ja4: "JA4", ja4n: "JA4 (no resumption)",
 };
 
 export function num(v) {
