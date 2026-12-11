@@ -271,7 +271,7 @@ calls; handler files are under `internal/apiserver/` unless noted.
 
 ### Admin-only
 
-- `/api/v1/mysql/state|processlist|top|locks|kills|history|history/events|history/summary|history/prune|history/truncate|history/timeline|cpu` via `adminOnlyHandler` (`mysqlAdminRoutes`, `apiserver.go:661`).
+- `/api/v1/mysql/state|processlist|top|locks|kills|history|history/events|history/summary|history/prune|history/truncate|history/timeline|cpu|status` via `adminOnlyHandler` (`mysqlAdminRoutes`, `apiserver.go:661`).
 - `/api/v1/auth/token` (POST, issue a scoped token; `token_store.go:402`, `RequireAdmin`), `/api/v1/tokens/list` (GET, `token_api.go:25`, `RequireAdmin`), `/api/v1/tokens/revoke` (POST, `token_api.go:38`, `RequireAdmin`).
 - `/api/v1/embed/admin-code` (GET, `embed_admin_bootstrap.go:131`): not a public path, and the handler also requires the admin role in the context, so a scoped token or scoped embed cookie cannot mint an admin SSO code. Mints the one-time code `/api/v1/embed/admin-bootstrap` redeems; rate-limited; `no-store`.
 - `/api/v1/firewall/block` via `adminOnlyHandler` (`block_endpoint.go:55`, handler `:59`; global IP block).

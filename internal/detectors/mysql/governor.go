@@ -102,6 +102,7 @@ type GovernorState struct {
 	LockGraph   []LockGroup // blocker -> waiters
 	RecentKills []KillRecord
 	PerfDeltas  []UserPerfDelta // per-user CPU/query stats from performance_schema (nil if unavailable)
+	Global      *GlobalStatus   // server-wide SHOW GLOBAL STATUS rates (nil if the read failed); admin-only
 	Flavor      string          // "10.11.7-MariaDB" | "8.0.36"
 	Mode        string          // "monitor" | "enforce" — copied from GovernorConfig each poll
 }
@@ -209,6 +210,9 @@ type Governor struct {
 	// connNotifyCooldown) so a persistently-over-limit user doesn't flood the log.
 	connNotifyLast map[string]time.Time
 	connNotifyMu   sync.Mutex
+
+	// SHOW GLOBAL STATUS rates, read once per poll tick (governor_status.go).
+	globalStatus globalStatusTracker
 }
 
 type killEntry struct {
@@ -368,6 +372,9 @@ func (g *Governor) poll(ctx context.Context) {
 	} else {
 		state.PerfDeltas = g.PerfDeltas()
 	}
+
+	// Server-wide rates: one SHOW GLOBAL STATUS per tick, shared by every viewer.
+	state.Global = g.pollGlobalStatus(ctx)
 
 	// Notify on connection pressure
 	g.checkConnPressure(state)
