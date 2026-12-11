@@ -589,6 +589,23 @@ struct {
     __type(value, __u8);
 } cfm_watched_inodes SEC(".maps");
 
+/* The inode generation of each watched key, where the filesystem gives
+ * one (FS_IOC_GETVERSION: ext4, xfs, btrfs). A filesystem reuses a freed
+ * inode NUMBER: when /etc/shadow is replaced by rename, its old number
+ * can go to the next file created on that filesystem (earth, 2026-12: a
+ * caged user's OPcache .ZendSem lock, whose /tmp lives on the same ext4
+ * as /etc), and until the daemon's 60 s re-sync drops the old key that
+ * file read as /etc/shadow. A reused number comes with a new generation,
+ * so a key whose generation is known matches only the file it was read
+ * from. A key with no entry here (tmpfs, procfs, a selftest's key)
+ * matches on (dev, ino) alone, as before. */
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, 4096);
+    __type(key, struct cfm_inode_key);
+    __type(value, __u32);
+} cfm_watched_inode_gens SEC(".maps");
+
 volatile const __u8 cfm_enforce_sensitive_write = 0;
 
 #define CFM_FS005_WATCH_ENFORCEABLE 1
@@ -1121,6 +1138,18 @@ static __always_inline bool cfm_inode_key_from_inode(struct inode *inode,
  * NULL dentry / NULL inode are both treated as "no match" (the dentry
  * passed at create-time has no inode yet — the caller must pass d_parent in
  * that case). */
+/* Is inode the file the watched key was read from? False only when the
+ * daemon recorded the key's generation and inode carries another one:
+ * the number was freed and reused (see cfm_watched_inode_gens). */
+static __always_inline bool cfm_watched_gen_ok(struct inode *inode,
+                                               const struct cfm_inode_key *key)
+{
+    __u32 *gen = bpf_map_lookup_elem(&cfm_watched_inode_gens, key);
+    if (!gen)
+        return true;
+    return BPF_CORE_READ(inode, i_generation) == *gen;
+}
+
 static __always_inline __u8 cfm_fs005_inode_watch_mode(struct dentry *d)
 {
     if (!d)
@@ -1132,6 +1161,8 @@ static __always_inline __u8 cfm_fs005_inode_watch_mode(struct dentry *d)
         return 0;
     __u8 *mode = bpf_map_lookup_elem(&cfm_watched_inodes, &key);
     if (!mode)
+        return 0;
+    if (!cfm_watched_gen_ok(ino, &key))
         return 0;
     return *mode;
 }
@@ -2052,6 +2083,8 @@ int BPF_PROG(cfm_fs006, struct file *file, int mask, int ret)
     if (!cfm_inode_key_from_inode(inode, &key))
         return ret;
     if (!bpf_map_lookup_elem(&cfm_watched_inodes, &key))
+        return ret;
+    if (!cfm_watched_gen_ok(inode, &key))
         return ret;
 
     cfm_fs006_emit(file);

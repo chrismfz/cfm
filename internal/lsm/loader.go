@@ -54,6 +54,7 @@ const (
 	pinFileMapWatchedInodes       = "cfm_watched_inodes"
 	pinFileMapSetuidInodes        = "cfm_setuid_inodes"
 	pinFileMapKernelKnobInodes    = "cfm_kernel_knob_inodes"
+	pinFileMapWatchedInodeGens    = "cfm_watched_inode_gens"
 	pinFileLinkMemfd              = "cfm_memfd_exec"
 	pinFileLinkRevshell           = "cfm_revshell"
 	pinFileLinkInterpNetStdio     = "cfm_interp_net_stdio"
@@ -484,6 +485,7 @@ func (l *Loader) pinAll(pinDir string) error {
 		{l.objs.cfmlsmMaps.CfmWatchedInodes, pinFileMapWatchedInodes},
 		{l.objs.cfmlsmMaps.CfmSetuidInodes, pinFileMapSetuidInodes},
 		{l.objs.cfmlsmMaps.CfmKernelKnobInodes, pinFileMapKernelKnobInodes},
+		{l.objs.cfmlsmMaps.CfmWatchedInodeGens, pinFileMapWatchedInodeGens},
 	} {
 		path := filepath.Join(mapsDir, p.name)
 		if err := p.m.Pin(path); err != nil {
@@ -800,6 +802,7 @@ func AdoptPinned(pinDir string, opts LoaderOptions) (*Loader, error) {
 		{pinFileMapWatchedInodes, func(mp *ebpf.Map) { l.objs.cfmlsmMaps.CfmWatchedInodes = mp }},
 		{pinFileMapSetuidInodes, func(mp *ebpf.Map) { l.objs.cfmlsmMaps.CfmSetuidInodes = mp }},
 		{pinFileMapKernelKnobInodes, func(mp *ebpf.Map) { l.objs.cfmlsmMaps.CfmKernelKnobInodes = mp }},
+		{pinFileMapWatchedInodeGens, func(mp *ebpf.Map) { l.objs.cfmlsmMaps.CfmWatchedInodeGens = mp }},
 	} {
 		path := filepath.Join(mapsDir, p.name)
 		if _, statErr := os.Stat(path); statErr != nil {
@@ -1260,6 +1263,13 @@ func (l *Loader) WatchedUidsMap() *ebpf.Map {
 // sensitive-paths list at adoption time.
 func (l *Loader) WatchedInodesMap() *ebpf.Map {
 	return l.objs.cfmlsmMaps.CfmWatchedInodes
+}
+
+// WatchedInodeGensMap returns cfm_watched_inode_gens: the inode generation
+// of each watched key whose filesystem gives one, so a reused inode number
+// does not match (inode_maps_sync.go). Nil on pins from a build before it.
+func (l *Loader) WatchedInodeGensMap() *ebpf.Map {
+	return l.objs.cfmlsmMaps.CfmWatchedInodeGens
 }
 
 // SetuidInodesMap returns the BPF hash map that CFML-CRED-002 consults

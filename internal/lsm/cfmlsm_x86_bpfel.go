@@ -37,6 +37,7 @@ const (
 	cfmlsmMapCfmEvents                 = "cfm_events"
 	cfmlsmMapCfmKernelKnobInodes       = "cfm_kernel_knob_inodes"
 	cfmlsmMapCfmSetuidInodes           = "cfm_setuid_inodes"
+	cfmlsmMapCfmWatchedInodeGens       = "cfm_watched_inode_gens"
 	cfmlsmMapCfmWatchedInodes          = "cfm_watched_inodes"
 	cfmlsmMapCfmWatchedUids            = "cfm_watched_uids"
 	cfmlsmMapCfmWebOriginTasks         = "cfm_web_origin_tasks"
@@ -167,6 +168,7 @@ type cfmlsmMapSpecs struct {
 	CfmEvents              *ebpf.MapSpec `ebpf:"cfm_events"`
 	CfmKernelKnobInodes    *ebpf.MapSpec `ebpf:"cfm_kernel_knob_inodes"`
 	CfmSetuidInodes        *ebpf.MapSpec `ebpf:"cfm_setuid_inodes"`
+	CfmWatchedInodeGens    *ebpf.MapSpec `ebpf:"cfm_watched_inode_gens"`
 	CfmWatchedInodes       *ebpf.MapSpec `ebpf:"cfm_watched_inodes"`
 	CfmWatchedUids         *ebpf.MapSpec `ebpf:"cfm_watched_uids"`
 	CfmWebOriginTasks      *ebpf.MapSpec `ebpf:"cfm_web_origin_tasks"`
@@ -211,6 +213,7 @@ type cfmlsmMaps struct {
 	CfmEvents              *ebpf.Map `ebpf:"cfm_events"`
 	CfmKernelKnobInodes    *ebpf.Map `ebpf:"cfm_kernel_knob_inodes"`
 	CfmSetuidInodes        *ebpf.Map `ebpf:"cfm_setuid_inodes"`
+	CfmWatchedInodeGens    *ebpf.Map `ebpf:"cfm_watched_inode_gens"`
 	CfmWatchedInodes       *ebpf.Map `ebpf:"cfm_watched_inodes"`
 	CfmWatchedUids         *ebpf.Map `ebpf:"cfm_watched_uids"`
 	CfmWebOriginTasks      *ebpf.Map `ebpf:"cfm_web_origin_tasks"`
@@ -222,6 +225,7 @@ func (m *cfmlsmMaps) Close() error {
 		m.CfmEvents,
 		m.CfmKernelKnobInodes,
 		m.CfmSetuidInodes,
+		m.CfmWatchedInodeGens,
 		m.CfmWatchedInodes,
 		m.CfmWatchedUids,
 		m.CfmWebOriginTasks,

@@ -124,6 +124,9 @@ struct inode {
     unsigned int           __i_nlink;
     unsigned long          i_ino;
     struct super_block    *i_sb;
+    /* CFML-FS-005 / FS-006 compare it against the generation the daemon
+     * read for a watched key (cfm_watched_inode_gens). */
+    __u32                  i_generation;
 } ___NCO;
 
 struct file {

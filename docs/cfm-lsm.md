@@ -290,7 +290,7 @@ the cash-in after any privesc, including kernel 0-days that bypass other
 hooks: the attacker still has to write `/etc/shadow`, `/etc/sudoers` or
 `authorized_keys` through the normal syscall path.
 
-**The keys are re-synced every 60 s** (`watched_inodes_sync.go`; the
+**The keys are re-synced every 60 s** (`inode_maps_sync.go`; the
 same map gates FS-006, which gets the same fix): the
 daemon re-stats the paths, puts every current key and deletes every key
 no path resolves to any more. Most watched files are replaced by rename
@@ -305,11 +305,24 @@ PHP session), raised "sensitive-file modification" alerts for ordinary
 writes (earth: ~50 a day). A change shows in `lsm.log` as `watched
 inodes refreshed: added=N removed=N`.
 
-The match is still on (dev, ino) alone, so between a rename and the next
-sync (at most 60 s) a file that reuses the old inode number matches the
-old key. In monitor mode that is at most one stray event; with FS-005 in
-**enforce**, a write to that unrelated file would be refused for that
-window. Weigh it before enforcing on the core paths.
+**A reused inode number is told apart by its generation** (2026-12-11).
+Between a rename and the next sync a file that reuses the old number
+matched the old key (earth, 2026-12-10: a CageFS user's `/tmp` sits on
+the same ext4 as `/etc`, and an OPcache `.ZendSem` lock took the number
+`/etc/shadow` had freed). The sync now also records each watched file's
+`i_generation` (read with `FS_IOC_GETVERSION`) in
+`cfm_watched_inode_gens`, and FS-005/FS-006 skip a (dev, ino) match
+whose live generation differs. ext4 and XFS give a reused number a new
+generation. A key with no generation entry (a filesystem without the
+ioctl, such as tmpfs or procfs, the selftest's own keys, or a pin set
+from before this change) still matches on (dev, ino) alone, as before.
+What is left: a watched path replaced by a file whose number and
+generation are both new is not watched until the next sync (at most
+60 s), as before. The generation is read through an open fd, so the daemon
+opens each watched path read-only (nothing is read) once a minute: an
+audit rule with `r` on `/etc/shadow`, an `IN_OPEN` inotify watcher or an
+on-access scanner sees those opens from `cfm`. A selftest drops the
+generation of its own temp files' keys, which can equal a stale key.
 
 **Two path classes** (`internal/lsm/maps.go`):
 
@@ -578,7 +591,10 @@ the target's pid and euid (`target_pid=` / `target_uid=`).
 `bpf` merge appends it). On `ptrace_scope ≤ 1` hosts OBS-004 sees every
 attempt. With kernsec's `ptrace_scope=2` applied, Yama denies first and
 OBS-004 never sees those attempts; the kernel block is the protection
-there.
+there. CloudLinux's `kernel.user_ptrace=0` does the same for a non-root
+`PTRACE_ATTACH`: the kernel refuses it before any LSM hook runs. Neither
+refuses a `PTRACE_MODE_READ` access (a `/proc/<pid>/environ` read), so
+OBS-004 still sees every read on those hosts.
 
 **FP sources.** Reading `/proc/<pid>/{stat,exe,status}` goes through
 `ptrace_may_access`, so every process lister trips the hook once per
@@ -955,6 +971,7 @@ each plus the record header.
 │   ├── cfm_events               # shared ringbuf
 │   ├── cfm_watched_uids         # watched uids
 │   ├── cfm_watched_inodes       # FS-005 / FS-006 (fs, inode) keys
+│   ├── cfm_watched_inode_gens   # i_generation per watched key (reused-inode guard)
 │   ├── cfm_setuid_inodes        # CRED-002 allow_exe inodes
 │   └── cfm_kernel_knob_inodes   # FS-008 knob inodes
 └── links/                       # one per attached program; per policy:
@@ -1051,11 +1068,23 @@ means the trigger ran and no event came within `--wait`: the policy is
 attached but does not see the action (a kernel or BTF drift, a drain
 problem); the run exits 1. `SKIP` names why a trigger cannot run here: the
 policy is disabled or unavailable on this kernel, the test user is not in
-`cfm_watched_uids` (for the watched-uid policies), every candidate work
-dir is `noexec` (EXEC-004 / EXEC-006), or `kernel.yama.ptrace_scope ≥ 2`
-(Yama refuses the attach before the BPF hook; the kernel block is the
-protection). In enforce mode a trigger is refused with `EPERM` and still
-passes: the event is what is tested. Fleet-wide, the `selftest nonce=`
+`cfm_watched_uids` (for the watched-uid policies), or every candidate
+work dir is `noexec` (EXEC-004 / EXEC-006). In enforce mode a trigger is
+refused with `EPERM` and still passes: the event is what is tested.
+
+An event counts for a trigger only when it comes from that helper's
+process and carries the helper's renamed comm `cfm-selftest`. The helper
+is the cfm binary, whose own start-up can trip a policy under the comm
+`cfm` (on qualityweb every helper's start made a `BPF_MAP_CREATE` that
+BPF-001 logged), and such an event must never pass a trigger that did not
+fire. The one exception is CRED-004, whose trigger is the helper's start.
+
+OBS-004's trigger is a `PTRACE_ATTACH` to the helper's own child. Where
+the kernel refuses the attach before the BPF hook (Yama `ptrace_scope=2`,
+or CloudLinux's `kernel.user_ptrace=0`, which earth, mars, orion, rigel
+and titan run), the helper reads the child's `/proc/<pid>/environ`
+instead: a `PTRACE_MODE_READ` access that neither of them refuses. The
+report's note says which one ran. Fleet-wide, the `selftest nonce=`
 lines in `lsm.log` (`cfm_log_tail`) are the evidence D3a asks for.
 
 ## Coexistence
