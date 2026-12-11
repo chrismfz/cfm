@@ -838,7 +838,8 @@ States: **LIVE** (acts), **SHADOW** (logged, acts on nothing), **NOT BUILT**,
 | `ips_botua`, `clients`, `oneshot` (P3) | SHADOW (12-04) | bot-UA addresses, browser clients, one-page share | crawler-only arms (blackpedals 1/206, candlerieboutique 1/166) | P3 with P2 |
 | `exempt`, `bot_nc`, `score_nc` (P3 score half) | SHADOW (12-04) | the score with the exempt crawlers' bot term out | 12-08: 6 `score_on` arms still ≥ 0.72 by `score_nc`, one of them **www.anastasiadi.gr, a people's vhost**. So taking the exempt crawlers out of the score does not spare all people's score arms | P2 done 12-11 (the score arms nothing); P3's uniqIP half at the 12-12 replay |
 | `contra=` (P1) | SHADOW (12-04) | behaviour tell + concentration tell, ≥ 60 browser clients, static ≥ 10 % | precise, low recall: 1 of 129 closed `contra` arms was people; it misses farms that rotate UAs | P1: two-week read |
-| `own=` | SHADOW (12-06) | share of the vhost's requests that were CFM's own challenge page and verify, which the scorer still counts | 12-08 (353 arms): ≥ 30 % own re-armed 37 %, < 10 % re-armed 22 %; cooled read 48 % vs 81 % | leave the challenge flow out of the scorer: open |
+| `own=` | SHADOW (12-06) | share of the vhost's requests that were CFM's own challenge page and verify, which the scorer still counts | 12-08 (353 arms): ≥ 30 % own re-armed 37 %, < 10 % re-armed 22 %; cooled read 48 % vs 81 %. 12-05 → 12-11 (six reads): ≥ 30 % re-armed 39–55 % vs 8–18 % at < 10 %; cooled 47–55 % vs 81–89 % | leave the challenge flow out of the scorer: `score_no_own=` first |
+| `score_no_own=`, `uniq_no_own=` | SHADOW (12-11) | the scorer's score, and the address count, with the own endpoints (`isEdgeOwnEndpoint`: challenge page, verify, admin auth check) left out of every input (rate, status mix, addresses and their exempt requests, UAs, paths, POSTs, bytes), summed over the horizon like the live ones; written right after `own=` wherever it is; `-` when the horizon held nothing else (or under one request after the long window's rate rounding). No rate without them is written, so a replay cannot apply the `MIN_RPS` floor to the score without them (moot while P2 has the score arm nothing). A uniqIP arm and its cool-down read the count (`uniqIP` against `uniq_on` / `uniq_off`), a score arm the score, so the read takes both. JSON `score_no_own` / `uniq_no_own` / `no_own_known` on the scorer rows | — | one read beside the live readings (how many arms, `would_lift reason=cooled` and re-arms they would have changed), then the switch: operator |
 | `arm_farm` | SHADOW (12-08) | f = `rejected_unsolved + asked_clients`; 1 when f ≥ 5 and f ≥ 2 × solved, on arms with ≥ 30 challenged | 0 of 34 people's arms, 229 of 370 farm-like. Median f / solved 0.22 on people's arms, 4.97 on farms. The 34 are 6 vhosts | read over the replay week; nothing reads it |
 | `arm_*` on `vhost_features` | SHADOW (12-06; `arm_farm` 12-08) | the open arm's counters at each run | somabed: the farm was asked, not rejected → read asks with rejects | input |
 | `signal=vhost_profile` (V1) | SHADOW (12-04) | readings of every vhost with 50+ addresses, armed or not | — | input |
@@ -876,18 +877,18 @@ leave that list.
 ### 5.5 The lines, short form
 
 ```
-[challenge][vhost] action=auto_on host=<h> reason=<uniqip_max|uniqip_on|score_on> score= on= off= uniqIP= [min_uniq=] uniq_on= uniq_off= uniq_max= rps= reasons= hold= own=
+[challenge][vhost] action=auto_on host=<h> reason=<uniqip_max|uniqip_on|score_on> score= on= off= uniqIP= [min_uniq=] uniq_on= uniq_off= uniq_max= rps= reasons= hold= own= score_no_own= uniq_no_own=
 [challenge][vhost] action=auto_on host=<h> reason=uniqpaths_short uniqPaths= on= off= ttl=
-[challenge][vhost] action=would_arm_score_only host=<h> score= on= uniqIP= rps= reasons= own=   (P2: once per holddown per host)
+[challenge][vhost] action=would_arm_score_only host=<h> score= on= uniqIP= rps= reasons= own= score_no_own= uniq_no_own=   (P2: once per holddown per host)
 [challenge][vhost] action=auto_on_ctx host=<h> trigger= would_skip=<score_only (only with SCORE_ARM = 1)|-> rearm_gap= streak= would_hold= backoff=<skip_humans|-> exempt= bot_nc= score_nc= ua_top= net_top= asn_top= dc_all= noasset= direct= head= h1= h10= origin_s= origin_nh= ips_botua= clients= oneshot= contra= anomaly=
-[challenge][vhost] action=would_lift host=<h> reason=cooled after=<m> score= uniqIP= own=
+[challenge][vhost] action=would_lift host=<h> reason=cooled after=<m> score= uniqIP= own= score_no_own= uniq_no_own=
 [challenge][vhost] action=would_lift host=<h> reason=humans after=<m> trigger= challenged_browser= solved= solve_share= aud=<cc>:<pct>/<n> aud_ok=<0|1>
-[challenge][vhost] action=auto_off host=<h> … reason=<cooled|host_bypass|excluded|ignored> [own= on cooled]
+[challenge][vhost] action=auto_off host=<h> … reason=<cooled|host_bypass|excluded|ignored> [own= score_no_own= uniq_no_own= on cooled]
 [challenge][vhost] action=arm_outcome host=<h> trigger= off_reason= dur= streak= challenged= challenged_bot= solved= solve_share= rejects= asks= clicks= would_lift_cooled= would_lift_humans= humans_aud= aud= capped= rejected_clients= rejected_unsolved= asked_clients= arm_farm=<0|1>
 [challenge][vhost] action=auto_lost host=<h> reason=<engine_rebuilt|daemon_restart> trigger= on_since= note=no_auto_off_was_written
 [challenge][vhost] action=would_target host=<h> at=<arm|run> trigger= arm_min= clients=<n>/<all>[+] normal= segs=<kind:key:share:lift,…|-> cover= excess= fallback=<-|vhost> why=<-|few_clients|no_normal|no_shift|no_set> top= ua=
 [challenge] would_challenge rule=CHALLENGE_UNIQUA ip= client= host= chal_host= uniq= bar= hosts= resolved= mobile_only= impossible_ua= asn= ignored= allowed= excluded= host_bypass= ttl=
-[abuse-shadow] signal=vhost_profile host=<h> uniq= rps= score= reasons= chal= trigger= dc= bot= exempt= bot_nc= score_nc= own= uad= pathd= post= err= farm= outl= facet= cost= clients= resolvers= ask_clk= <short-window fields>
+[abuse-shadow] signal=vhost_profile host=<h> uniq= rps= score= reasons= chal= trigger= dc= bot= exempt= bot_nc= score_nc= own= score_no_own= uniq_no_own= uad= pathd= post= err= farm= outl= facet= cost= clients= resolvers= ask_clk= <short-window fields>
 [abuse-shadow] signal=vhost_features host=<h> chal= uniq= rps= score= bot= exempt= bot_nc= score_nc= <short-window fields> ref_int= cc_n= asn_n= cc_top= b_oneshot= b_noasset= b_ua_top= b_net_top= b_asn_top= b_dc_all= b_cc_top= b_gate= arm_on= arm_min= arm_ch= arm_bot= arm_sol= arm_rej= arm_rejc= arm_rejn= arm_ask= arm_askc= arm_clk= arm_aud= arm_farm= anomaly= shift=asn:<d>,net:<d>,ua:<d>,cc:<d>
   <short-window fields> = ua_top= net_top= asn_top= dc_all= noasset= direct= head= h1= h10= origin_s= origin_nh= ips_botua= clients= oneshot= contra=
 ```
@@ -1173,7 +1174,7 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 | after G0 | §4 G1 `would_group=` shadow: people caught, what is knowable before the challenge; G2 only if G1 catches no people | operator |
 | next (proposed) | **P9**: the #1998 recipe on 2–3 RCN victim sites (does it cut the mail?), then F0 (`signal=form_abuse`, shadow; [`form-abuse.md`](form-abuse.md)) and a week's read | operator |
 | open | P5b: re-hydrate open arms after a restart (`auto_lost`: 66 + 36 on 12-08) | a plain fix |
-| open | Leave CFM's own challenge endpoints out of the scorer (`own=`) | needs its own read |
+| open | Leave CFM's own challenge endpoints out of the scorer (`own=`) | `score_no_own=` shadow since 2026-12-11; switch after one read |
 | open | Challenge Access-Control entries are not mirrored into the uniqIP count | deferred |
 | open (no date) | **Edge-invisible backend cost.** Some abuse barely shows at the edge but loads PHP / MySQL (`db_web_pressure` flags it as `few_hits_high_pressure`; read-only today, relying on LVE throttling and manual action). The idea: turn `few_hits_high_pressure` into an alert or enforcement path, parallel to the edge work. Lesson from e-vafeiadis (2026-08-21): drill both apex and `www.` before calling it edge-invisible (its `www.` host was the edge-visible driver) | operator |
 | open | The exclude file's UA rules match only a client's last UA (`chalLast`); matters for UNIQUA's exempt count (Meta also sends plain Chrome UAs) | before UNIQUA enforce |

@@ -36,7 +36,9 @@ import (
 //	                           after bot, exempt / bot_nc / score_nc: the exempt clients' share of
 //	                           the requests, the bot ratio of the rest and the score with it (P3 shadow,
 //	                           docs/challenge-arming.md; vhostProfileNC), then own: the edge's own
-//	                           endpoints' share of the requests, "-" when not read (ownShareField)
+//	                           endpoints' share of the requests, "-" when not read (ownShareField),
+//	                           then score_no_own / uniq_no_own: the score and the address count
+//	                           with them left out (shadow, scoreNoOwnField)
 //	farm outl facet cost       the solver-farm mark (0/1), then the rate-outlier, facet and cost
 //	                           badges while those signals fire, "-" otherwise
 //	clients resolvers          distinct clients with a clearance now in the 10-minute window, and those with 3+
@@ -126,12 +128,15 @@ func vhostProfileNC(row SuspiciousRow) string {
 // of the horizon's requests that were the edge's own endpoints
 // (isEdgeOwnEndpoint), which the scorer still counts (shadow,
 // docs/challenge-arming.md §5.3). " own=-" when the row summed no request: not
-// reported, never a zero. Read by nothing that decides.
+// reported, never a zero. Followed by score_no_own= (scoreNoOwnField), the
+// score without them, so every line that says how much of the traffic was
+// the challenge flow also says what the score would be without it. Read by
+// nothing that decides.
 func ownShareField(row SuspiciousRow) string {
 	if !row.OwnKnown {
-		return " own=-"
+		return " own=-" + scoreNoOwnField(row)
 	}
-	return " own=" + strconv.Itoa(int(row.OwnFrac*100+0.5))
+	return " own=" + strconv.Itoa(int(row.OwnFrac*100+0.5)) + scoreNoOwnField(row)
 }
 
 func (e *Engine) vhostProfileLine(host string, row SuspiciousRow, now time.Time) string {

@@ -340,6 +340,9 @@ type bucketSW struct {
 	cOwn, cHeadOwn int
 	uasOwn         map[string]int
 	ipsOwn         map[string]int
+	// own: the own requests' status, method, bytes, addresses and paths,
+	// which the scorer's shadow score_no_own takes out (own_score_shadow.go).
+	own *ownTally
 	cDynProto   int
 	cDynH1      int
 	cProto      int
@@ -1982,6 +1985,11 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		if rec.Method == "head" {
 			b.cHeadOwn++
 		}
+		if b.own == nil {
+			b.own = &ownTally{}
+		}
+		ownKey, _, _ := strings.Cut(rec.URI, "?") // the paths key (p below)
+		b.own.note(rec.Status, rec.Method, rec.IP, ownKey, rec.Bytes, exempt)
 		if rec.UA != "" {
 			if b.uasOwn == nil {
 				b.uasOwn = make(map[string]int)
@@ -2708,7 +2716,10 @@ func (e *Engine) pruneEmitMaps(now time.Time) {
 
 // snapshotMiniLocked builds MiniMetrics per host from current short-window buckets.
 // Προϋποθέτει ότι ο caller κρατά ήδη e.mu.RLock ή Lock.
-func (e *Engine) snapshotMiniLocked(now time.Time) map[string]MiniMetrics {
+// noOwn builds MiniMetrics.NoOwn (score_no_own, own_score_shadow.go): only
+// the long-window feed reads it, and a snapshot built without it must never
+// feed the long window (a nil NoOwn with own requests reads "only own").
+func (e *Engine) snapshotMiniLocked(now time.Time, noOwn bool) map[string]MiniMetrics {
 	out := make(map[string]MiniMetrics, len(e.hosts))
 	for host, hs := range e.hosts {
 		if len(hs.buckets) == 0 {
@@ -2726,6 +2737,8 @@ func (e *Engine) snapshotMiniLocked(now time.Time) map[string]MiniMetrics {
 		pathsUnion := map[string]struct{}{}
 		var cGET, cPOST, cHEAD, cOTHER int
 		var exemptReq, exemptBot, ownReq int
+		var own *ownTally         // summed own tallies (score_no_own)
+		var ownUAs map[string]int // summed uasOwn
 
 		first := hs.buckets[0].from
 		last := hs.buckets[len(hs.buckets)-1].to
@@ -2763,6 +2776,18 @@ func (e *Engine) snapshotMiniLocked(now time.Time) map[string]MiniMetrics {
 			exemptReq += b.exemptReq
 			exemptBot += b.exemptBot
 			ownReq += b.cOwn
+			if b.own != nil {
+				if own == nil {
+					own = &ownTally{}
+				}
+				own.add(b.own)
+			}
+			for ua, n := range b.uasOwn {
+				if ownUAs == nil {
+					ownUAs = make(map[string]int)
+				}
+				ownUAs[ua] += n
+			}
 			for ua, n := range b.uas {
 				uaCounts[ua] += n
 			}
@@ -2860,16 +2885,28 @@ func (e *Engine) snapshotMiniLocked(now time.Time) map[string]MiniMetrics {
 			m.PostRatio = float64(cPOST) / float64(tot)
 		}
 
+		// score_no_own (shadow): the same inputs without the own requests;
+		// with none, nil (the long window then sums the row's own metrics).
+		if noOwn && ownReq > 0 {
+			m.NoOwn = miniNoOwn(miniInputs{
+				tot: tot, c2: c2, c3: c3, c4: c4, c5: c5, c401: c401, c403: c403, c404: c404,
+				c499: c499, c50x: c50x, c504: c504, post: cPOST, sumBytes: sumBytes, winSec: winSec,
+				ipCounts: ipCounts, exemptCounts: exemptCounts, uaCounts: uaCounts,
+				uniquePaths: uniquePaths,
+			}, own, ownReq, ownUAs)
+		}
+
 		out[host] = m
 	}
 	return out
 }
 
-// snapshotMini είναι safe wrapper για callers που δεν κρατούν το mutex.
+// snapshotMini είναι safe wrapper για callers που δεν κρατούν το mutex: the
+// long-window feed, so it builds NoOwn.
 func (e *Engine) snapshotMini(now time.Time) map[string]MiniMetrics {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	return e.snapshotMiniLocked(now)
+	return e.snapshotMiniLocked(now, true)
 }
 
 // updateIPLong ανανεώνει το EMA-based long window για IPs,
@@ -2978,7 +3015,7 @@ func (e *Engine) TopShort(limit int) []ShortRow {
 
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	snap := e.snapshotMiniLocked(now)
+	snap := e.snapshotMiniLocked(now, false)
 
 	rows := make([]ShortRow, 0, len(snap))
 	for host, m := range snap {

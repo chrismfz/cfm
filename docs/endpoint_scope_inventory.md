@@ -193,8 +193,10 @@ is what the handler adds on top. Handler files are under `internal/webdetector/`
   `/api/v1/challenge/vhost` (scoped or admin) only for an admin caller.
   The rows' plain readings stay visible to a scoped caller on its own
   vhosts, no scope change: `exempt_frac` / `bot_ratio_nc` / `score_nc`
-  (2026-12-04) and `own_frac` / `own_known` (2026-12-06, the share of the
-  vhost's requests that were the edge's own endpoints) describe the
+  (2026-12-04), `own_frac` / `own_known` (2026-12-06, the share of the
+  vhost's requests that were the edge's own endpoints) and `score_no_own` /
+  `uniq_no_own` / `no_own_known` (2026-12-11, the score and address count
+  without them) describe the
   tenant's own traffic, not an operator decision.
   `/api/v1/webdet/vhost-profile` (admin-only) adds a `crowd` block the same
   day: the short-window readings behind the tells, the tells now and the

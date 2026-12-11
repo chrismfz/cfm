@@ -20,6 +20,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **Vhost challenge: the scorer's score without CFM's own challenge traffic,
+  shadow (`score_no_own=`).** Under a vhost challenge every challenged client
+  loads the challenge page and posts the verify, and the scorer counts those
+  requests as the site's: they raise the rate, the address count and the
+  POST / 403 shares, which keeps an armed vhost looking busy. The vhost
+  lines that already show `own=` (the challenge flow's share) now also show
+  `score_no_own=` and `uniq_no_own=`, the score and the address count with
+  those requests left out. Nothing decides
+  on it yet. One read beside the live score decides whether the scorer
+  switches to it.
 ### Fixed
 - **cfm-lsm FS-005 / FS-006: a file that reuses a watched file's freed
   inode number is no longer reported as that file.** The 60 s re-sync left
