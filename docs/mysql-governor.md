@@ -319,13 +319,23 @@ cfm mysqltop help                   # usage summary
 It reads only what the governor's poll already published (`/state`, `/cpu`,
 `/history`, `/status`), so open windows add no load on MySQL.
 
-- **1 overview**: the connection gauge, a server line (QPS + trend, statement
-  mix, slow/s, `Threads_running`, buffer pool hit, bytes; "n/a" against a
-  daemon without `/api/v1/mysql/status`), then two panels: **Users**
-  (connections merged with CPU/queries/avg ms and the 1h peak) and **Running
-  queries**. `tab` switches the panel.
-- **2 charts** (`x` too): sparklines of connections and the server rates, and
-  the lock graph.
+- Every view: a server line (QPS + trend, statement mix, slow/s,
+  `Threads_running`, buffer pool hit, bytes; "n/a" against a daemon without
+  `/api/v1/mysql/status`) and the **Connection pressure** gauge (share of
+  `max_connections`, coloured by level, with active / sleeping / locked).
+- **1 overview**: four panels, as in the termui UI: **Connections** (per user:
+  total, active, sleeping, locked, longest idle, risk) and **Running
+  queries** on top; **CPU / queries** (per user over the last perf window:
+  CPU seconds, `WAIT%` = the share of busy time not on CPU, i.e. I/O and
+  locks, queries, average ms and a `LOAD` bar: CPU seconds, 1 s full, or
+  queries against the busiest user where the server has no CPU timer) and
+  **History (1h)** (peak and average connections, active and locked, and a
+  `SAT` bar against the busiest user) below. `tab` / `shift+tab` walk the
+  panels; the CPU panel says why it is empty (`performance_schema` off, or
+  no window yet).
+- **2 charts** (`x` too): sparklines of connections, the per-window queries,
+  average latency and CPU seconds (from the per-user deltas), the server
+  rates, and the lock graph.
 - **3 governor actions**: recent kills and reaps.
 - **4 top statements**: the digests of the last minute by time spent
   (calls, total/avg ms, rows examined, no-index count; `enter` shows the whole

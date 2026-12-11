@@ -7,6 +7,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"cfm/internal/tui"
 )
 
 func liveFixture() liveDataMsg {
@@ -64,6 +66,8 @@ func press(m *liveModel, keys ...string) {
 			msg = tea.KeyPressMsg{Code: tea.KeyEscape}
 		case "tab":
 			msg = tea.KeyPressMsg{Code: tea.KeyTab}
+		case "shift+tab":
+			msg = tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
 		case "down":
 			msg = tea.KeyPressMsg{Code: tea.KeyDown}
 		default:
@@ -101,7 +105,8 @@ func TestLive_OverviewFitsEveryView(t *testing.T) {
 func TestLive_OverviewShowsTheData(t *testing.T) {
 	m := newTestLive(t, 160, 40)
 	s := assertScreen(t, m.render(), 160, 40)
-	for _, want := range []string{"10.11.7-MariaDB", "150/200", "QPS 1.2k", "bp hit 99.5%", "alice_wp", "carol_idle", "LOCKED", "Sending data", "1 blocker(s)"} {
+	for _, want := range []string{"10.11.7-MariaDB", "150/200", "QPS 1.2k", "bp hit 99.5%", "alice_wp", "carol_idle", "LOCKED", "Sending data", "1 blocker(s)",
+		"Connection pressure", "Connections", "CPU / queries", "History (1h)", "WAIT%", "LOAD", "P_LCK", "SAT", "2.500"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("overview is missing %q", want)
 		}
@@ -145,9 +150,9 @@ func TestLive_FilterSortAndUserDrilldown(t *testing.T) {
 		t.Fatalf("sort by pid desc: first=%s selected=%s", m.queries.Rows()[0].ID, r.ID)
 	}
 	// Drill down from a user to its queries.
-	press(m, "tab")
-	if m.focus != panelUsers {
-		t.Fatal("tab must move the focus to the users panel")
+	press(m, "shift+tab")
+	if m.focus != panelConns {
+		t.Fatal("shift+tab must move the focus back to the connections panel")
 	}
 	press(m, "down", "u") // bob_shop
 	if m.focus != panelQueries || m.queries.ColumnFilter(queryColUser) != "bob_shop" || m.queries.Len() != 1 {
@@ -390,5 +395,101 @@ func TestScopeLiveState(t *testing.T) {
 	m.applyData(liveFixture())
 	if v := ansi.Strip(m.View().Content); strings.Contains(v, "wp_options") {
 		t.Fatalf("a --user scope still shows another user's query:\n%s", v)
+	}
+}
+
+// The overview is the termui UI's four panels again; tab walks them and a
+// user row in any of the three user panels drills down or opens the user.
+func TestLive_FourPanelsAndTheirKeys(t *testing.T) {
+	m := newTestLive(t, 160, 40)
+	order := []livePanel{panelCPU, panelHist, panelConns, panelQueries}
+	for _, want := range order {
+		press(m, "tab")
+		if m.focus != want {
+			t.Fatalf("tab: focus %v, want %v", m.focus, want)
+		}
+	}
+	press(m, "tab") // CPU / queries
+	if r, ok := m.cpuT.Selected(); !ok || r.ID != "alice_wp" {
+		t.Fatalf("cpu panel first row: %+v", r)
+	}
+	press(m, "u")
+	if m.focus != panelQueries || m.queries.ColumnFilter(queryColUser) != "alice_wp" {
+		t.Fatalf("u from the CPU panel: focus=%v user=%q", m.focus, m.queries.ColumnFilter(queryColUser))
+	}
+	press(m, "esc", "tab", "tab", "enter") // History (1h)
+	if m.modal == nil || !strings.Contains(ansi.Strip(m.render()), "User alice_wp") {
+		t.Fatal("enter on a history row must open the user summary")
+	}
+}
+
+func TestBuildCPURows(t *testing.T) {
+	st := GovernorState{PerUser: []UserStat{{User: "b"}, {User: "a"}}}
+	cpu := liveCPUResp{PerfSchemaOK: true, PerfHasCPU: true, Users: []UserPerfDelta{
+		{User: "a", CPUSec: 0.5, BusySec: 5, QueryCount: 10, AvgQueryMsec: 2},
+		{User: "b", CPUSec: 2, BusySec: 2.5, QueryCount: 40, AvgQueryMsec: 1},
+		{User: "c", QueryCount: 1},
+	}}
+	rows := buildCPURows(st, cpu)
+	if len(rows) != 3 || rows[0].ID != "b" || rows[1].ID != "a" || rows[2].ID != "c" {
+		t.Fatalf("order (connections first): %+v", rows)
+	}
+	if rows[1].Cells[2] != "90%" || rows[1].Level != tui.LevelCrit {
+		t.Fatalf("wait%% of a (busy 5 s, cpu 0.5 s): %q level %v", rows[1].Cells[2], rows[1].Level)
+	}
+	if rows[2].Cells[2] != "-" {
+		t.Fatalf("no busy time: wait %q", rows[2].Cells[2])
+	}
+	if rows[0].Num[5] != 100 || rows[1].Num[5] != 50 {
+		t.Fatalf("LOAD = cpu seconds (1 s full): %v %v", rows[0].Num[5], rows[1].Num[5])
+	}
+	// MariaDB without a CPU timer: LOAD is queries against the busiest user.
+	noCPU := liveCPUResp{PerfSchemaOK: true, Users: []UserPerfDelta{{User: "a", QueryCount: 10}, {User: "b", QueryCount: 40}}}
+	if r := buildCPURows(GovernorState{}, noCPU); r[0].Num[5] != 25 || r[1].Num[5] != 100 {
+		t.Fatalf("query LOAD: %v %v", r[0].Num[5], r[1].Num[5])
+	}
+	if buildCPURows(st, liveCPUResp{}) != nil || cpuNote(liveCPUResp{}) == "" {
+		t.Fatal("performance_schema off: no rows, and the panel says why")
+	}
+}
+
+func TestBuildHistRows(t *testing.T) {
+	st := GovernorState{PerUser: []UserStat{{User: "b"}}}
+	hist := liveHistoryResp{Users: []UserHistoryStat{
+		{User: "a", PeakConns: 40, AvgConns: 10, PeakLocked: 2},
+		{User: "b", PeakConns: 10, AvgConns: 2.5},
+	}}
+	rows := buildHistRows(st, hist)
+	if len(rows) != 2 || rows[0].ID != "b" || rows[1].ID != "a" {
+		t.Fatalf("order: %+v", rows)
+	}
+	if rows[0].Num[6] != 25 || rows[1].Num[6] != 100 || rows[1].Level != tui.LevelCrit {
+		t.Fatalf("SAT / locked level: %+v", rows)
+	}
+}
+
+// The CPU panel says why it is empty; the charts get a point per perf window.
+func TestLive_CPUPanelNoteAndCharts(t *testing.T) {
+	m := newTestLive(t, 160, 40)
+	d := liveFixture()
+	d.cpu = liveCPUResp{}
+	m.Update(d)
+	if s := ansi.Strip(m.render()); !strings.Contains(s, "performance_schema is off") {
+		t.Fatalf("perf off note missing:\n%s", s)
+	}
+
+	m = newTestLive(t, 160, 40)
+	for i := 0; i < 3; i++ {
+		d := liveFixture()
+		d.state.Ts = time.Unix(int64(1000+i*5), 0) // one governor poll each
+		m.Update(d)
+		m.Update(d) // the same window again: no second point
+	}
+	if m.rbQueries.size != 4 { // newTestLive's poll + 3
+		t.Fatalf("one point per perf window: %d", m.rbQueries.size)
+	}
+	press(m, "2")
+	if s := ansi.Strip(m.render()); !strings.Contains(s, "qrys/win") || !strings.Contains(s, "avg ms") {
+		t.Fatalf("charts lack the perf series:\n%s", s)
 	}
 }

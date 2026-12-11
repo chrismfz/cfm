@@ -146,10 +146,17 @@ const (
 
 type livePanel int
 
+// The overview's four panels, in tab order.
 const (
-	panelUsers livePanel = iota
+	panelConns livePanel = iota
 	panelQueries
+	panelCPU
+	panelHist
+	livePanels
 )
+
+// userPanel: the panel's rows are users (enter = user summary, u = queries).
+func (p livePanel) userPanel() bool { return p == panelConns || p == panelCPU || p == panelHist }
 
 type liveTickMsg time.Time
 
@@ -198,8 +205,10 @@ type liveModel struct {
 	view  liveView
 	focus livePanel
 
-	users   *tui.Table
+	conns   *tui.Table
 	queries *tui.Table
+	cpuT    *tui.Table
+	histT   *tui.Table
 	kills   *tui.Table
 	digest  *tui.Table
 
@@ -227,6 +236,10 @@ type liveModel struct {
 	inflight   bool
 
 	rbTotal, rbActive uiRing
+	// Per perf window (the /cpu deltas): queries, average latency and CPU
+	// seconds summed over the users, as the termui UI charted them.
+	rbQueries, rbLat, rbCPU uiRing
+	cpuAt                   time.Time
 }
 
 func newLiveModel(baseURL, filterUser, filterDB string) *liveModel {
@@ -237,8 +250,10 @@ func newLiveModel(baseURL, filterUser, filterDB string) *liveModel {
 		th:         tui.DefaultTheme(),
 		w:          120,
 		h:          40,
-		users:      tui.NewTable(userColumns()...),
+		conns:      tui.NewTable(connColumns()...),
 		queries:    tui.NewTable(queryColumns()...),
+		cpuT:       tui.NewTable(cpuColumns()...),
+		histT:      tui.NewTable(histColumns()...),
 		kills:      tui.NewTable(killColumns()...),
 		digest:     tui.NewTable(digestColumns()...),
 		focus:      panelQueries,
@@ -368,6 +383,26 @@ func (m *liveModel) applyData(d liveDataMsg) {
 		m.lastErr = "cpu: " + d.cpuErr.Error()
 	} else {
 		m.cpu = d.cpu
+		// One chart point per governor poll (the perf window), not per UI
+		// tick: the governor polls every 5 s, this window every 2 s. /cpu's
+		// own ts is the time of the request, so the poll's is the key.
+		if d.cpu.PerfSchemaOK && len(d.cpu.Users) > 0 && !d.state.Ts.IsZero() && !d.state.Ts.Equal(m.cpuAt) {
+			m.cpuAt = d.state.Ts
+			var q int64
+			var cpuS, weighted float64
+			for _, u := range d.cpu.Users {
+				q += u.QueryCount
+				cpuS += u.CPUSec
+				weighted += float64(u.QueryCount) * u.AvgQueryMsec
+			}
+			m.rbQueries.push(float64(q))
+			m.rbCPU.push(cpuS)
+			if q > 0 {
+				m.rbLat.push(weighted / float64(q))
+			} else {
+				m.rbLat.push(0)
+			}
+		}
 	}
 	if d.hist != nil {
 		m.hist = *d.hist
@@ -448,8 +483,10 @@ func splitLiveFilter(v string) []string {
 }
 
 func (m *liveModel) rebuildTables() {
-	m.users.SetRows(buildUserRows(m.state, m.cpu, m.hist))
+	m.conns.SetRows(buildConnRows(m.state))
 	m.queries.SetRows(buildQueryRows(m.state))
+	m.cpuT.SetRows(buildCPURows(m.state, m.cpu))
+	m.histT.SetRows(buildHistRows(m.state, m.hist))
 	m.kills.SetRows(buildKillRows(m.state.RecentKills))
 	m.digest.SetRows(buildDigestRows(m.digests.Digests))
 }
@@ -462,12 +499,21 @@ func (m *liveModel) activeTable() *tui.Table {
 	case viewDigests:
 		return m.digest
 	case viewOverview:
-		if m.focus == panelUsers {
-			return m.users
-		}
-		return m.queries
+		return m.panelTable(m.focus)
 	}
 	return nil
+}
+
+func (m *liveModel) panelTable(p livePanel) *tui.Table {
+	switch p {
+	case panelConns:
+		return m.conns
+	case panelCPU:
+		return m.cpuT
+	case panelHist:
+		return m.histT
+	}
+	return m.queries
 }
 
 func (m *liveModel) handleKey(k tea.KeyPressMsg) tea.Cmd {
@@ -550,13 +596,13 @@ func (m *liveModel) handleKey(k tea.KeyPressMsg) tea.Cmd {
 		m.view = viewKills
 	case "4":
 		m.view = viewDigests
-	case "tab", "shift+tab":
+	case "tab":
 		if m.view == viewOverview {
-			if m.focus == panelUsers {
-				m.focus = panelQueries
-			} else {
-				m.focus = panelUsers
-			}
+			m.focus = (m.focus + 1) % livePanels
+		}
+	case "shift+tab":
+		if m.view == viewOverview {
+			m.focus = (m.focus + livePanels - 1) % livePanels
 		}
 	case "p", "space":
 		m.paused = !m.paused
@@ -613,8 +659,8 @@ func (m *liveModel) handleKey(k tea.KeyPressMsg) tea.Cmd {
 		}
 	case "u":
 		// On a user row: show only that user's queries.
-		if m.view == viewOverview && m.focus == panelUsers {
-			if r, ok := m.users.Selected(); ok {
+		if m.view == viewOverview && m.focus.userPanel() {
+			if r, ok := m.panelTable(m.focus).Selected(); ok {
 				m.queries.ClearFilters()
 				m.queries.SetColumnFilter(queryColUser, r.ID) // exact: chris is not chris_wp
 				m.focus = panelQueries
@@ -726,8 +772,8 @@ func (m *liveModel) openDetail() {
 				}
 			}
 		}
-	case m.view == viewOverview && m.focus == panelUsers:
-		if r, ok := m.users.Selected(); ok {
+	case m.view == viewOverview && m.focus.userPanel():
+		if r, ok := m.panelTable(m.focus).Selected(); ok {
 			m.modal = tui.NewModal("User "+r.ID, userDetail(r.ID, m.state, m.cpu, m.hist))
 		}
 	}
@@ -753,14 +799,14 @@ func (m *liveModel) render() string {
 		return tui.Block(fmt.Sprintf("terminal too small (%dx%d, need 60x15) — q quits", w, h), w, h)
 	}
 
-	top := []string{m.headerLine(w), m.connLine(w), m.statusLine(w)}
+	top := []string{m.headerLine(w), m.statusLine(w), m.gauge(w)}
 	var bottom string
 	if m.input.Active {
 		bottom = m.input.View(m.th, w)
 	} else {
 		bottom = tui.HelpBar(m.th, w, liveHelpBar(m.view))
 	}
-	bodyH := h - len(top) - 1
+	bodyH := h - lipgloss.Height(strings.Join(top, "\n")) - 1
 
 	var body string
 	switch m.view {
@@ -782,13 +828,7 @@ func (m *liveModel) render() string {
 	case viewKills:
 		body = tui.Panel(m.th, m.panelTitle("Governor actions", m.kills), m.kills.View(m.th, w-2, bodyH-2, true), w, bodyH, true)
 	default:
-		usersH := max(bodyH*2/5, 5)
-		queriesH := bodyH - usersH
-		uf, qf := m.focus == panelUsers, m.focus == panelQueries
-		body = lipgloss.JoinVertical(lipgloss.Left,
-			tui.Panel(m.th, m.panelTitle("Users", m.users), m.users.View(m.th, w-2, usersH-2, uf), w, usersH, uf),
-			tui.Panel(m.th, m.panelTitle("Running queries", m.queries), m.queries.View(m.th, w-2, queriesH-2, qf), w, queriesH, qf),
-		)
+		body = m.overview(w, bodyH)
 	}
 
 	screen := strings.Join(append(top, body, bottom), "\n")
@@ -863,20 +903,52 @@ func (m *liveModel) headerLine(w int) string {
 	return tui.Fit(strings.Join(parts, "  "), w)
 }
 
-func (m *liveModel) connLine(w int) string {
+// gauge is the connection pressure panel (all views): the share of
+// max_connections in use, coloured by level, and the counts behind it.
+func (m *liveModel) gauge(w int) string {
 	s := m.state
 	lvl := tui.PctLevel(s.ConnPct)
-	bar := m.th.LevelStyle(lvl).Render(tui.Bar(s.ConnPct, 20))
-	locked := fmt.Sprintf("locked %d", s.LockedConn)
-	if s.LockedConn > 0 {
-		locked = m.th.LevelStyle(tui.LevelCrit).Render(locked)
-	}
-	line := fmt.Sprintf("Conn %s %d/%d %.0f%%  active %d  sleep %d  %s",
-		bar, s.TotalConn, s.MaxConn, s.ConnPct, s.ActiveConn, s.SleepConn, locked)
+	label := fmt.Sprintf(" %d/%d %.0f%%  active %d  sleep %d  locked %d", s.TotalConn, s.MaxConn, s.ConnPct, s.ActiveConn, s.SleepConn, s.LockedConn)
 	if n := len(s.LockGraph); n > 0 {
-		line += m.th.LevelStyle(tui.LevelCrit).Render(fmt.Sprintf("  %d blocker(s)", n))
+		label += fmt.Sprintf("  %d blocker(s)", n)
 	}
-	return tui.Fit(line, w)
+	barW := max(w-2-len(label), 10)
+	line := m.th.LevelStyle(lvl).Render(tui.Bar(s.ConnPct, barW))
+	if s.LockedConn > 0 || len(s.LockGraph) > 0 {
+		label = m.th.LevelStyle(tui.LevelCrit).Render(label)
+	}
+	return tui.Panel(m.th, "Connection pressure", tui.Fit(line+label, w-2), w, 3, false)
+}
+
+// overview is the four panels of the termui UI: connections and running
+// queries on top, CPU / queries and the 1h history below; the left column
+// takes 38%, or up to half the screen when that is what its columns need.
+func (m *liveModel) overview(w, h int) string {
+	leftW := min(max(w*38/100, min(54, w/2)), w-20)
+	rightW := w - leftW
+	topH := max(h/2, 6)
+	botH := h - topH
+	panel := func(p livePanel, name string, pw, ph int) string {
+		t := m.panelTable(p)
+		f := m.focus == p
+		content := t.View(m.th, pw-2, ph-2, f)
+		if p == panelCPU {
+			if why := cpuNote(m.cpu); why != "" {
+				content = m.th.LevelStyle(tui.LevelDim).Render(strings.Join(tui.Wrap(why, pw-2), "\n"))
+			}
+		}
+		return tui.Panel(m.th, m.panelTitle(name, t), content, pw, ph, f)
+	}
+	top := lipgloss.JoinHorizontal(lipgloss.Top,
+		panel(panelConns, "Connections", leftW, topH),
+		panel(panelQueries, "Running queries", rightW, topH))
+	if botH < 3 {
+		return top
+	}
+	bottom := lipgloss.JoinHorizontal(lipgloss.Top,
+		panel(panelCPU, "CPU / queries", leftW, botH),
+		panel(panelHist, "History (1h)", rightW, botH))
+	return lipgloss.JoinVertical(lipgloss.Left, top, bottom)
 }
 
 func (m *liveModel) statusLine(w int) string {
@@ -931,6 +1003,17 @@ func (m *liveModel) chartsView(w, h int) string {
 		row("conns", tot, last(tot, num)),
 		row("active", act, last(act, num)),
 		"",
+	}
+	// Per perf window, from the per-user deltas (no /status needed).
+	if q := m.rbQueries.slice(sw); len(q) > 0 {
+		lat, cpuS := m.rbLat.slice(sw), m.rbCPU.slice(sw)
+		lines = append(lines,
+			row("qrys/win", q, last(q, num)),
+			row("avg ms", lat, last(lat, func(v float64) string { return fmt.Sprintf("%.1f", v) })),
+			row("cpu s/win", cpuS, last(cpuS, func(v float64) string { return fmt.Sprintf("%.2f", v) })),
+			"")
+	} else if why := cpuNote(m.cpu); why != "" {
+		lines = append(lines, m.th.LevelStyle(tui.LevelDim).Render(tui.Fit(why, leftW-2)), "")
 	}
 	if len(m.status.Series) > 0 {
 		for _, s := range []struct {
@@ -990,11 +1073,11 @@ func liveHelpBar(v liveView) []tui.Binding {
 func liveHelpSections() []tui.HelpSection {
 	return []tui.HelpSection{
 		{Title: "Views", Bindings: []tui.Binding{
-			{Keys: "1", Desc: "overview: users + running queries"},
+			{Keys: "1", Desc: "overview: connections, running queries, CPU / queries, history (1h)"},
 			{Keys: "2 / x", Desc: "charts: trends + lock graph"},
 			{Keys: "3", Desc: "governor actions (kills, reaps)"},
 			{Keys: "4", Desc: "top statements (digests) of the last minute, by time spent"},
-			{Keys: "tab", Desc: "switch panel (overview)"},
+			{Keys: "tab / shift+tab", Desc: "next / previous panel (overview)"},
 		}},
 		{Title: "Tables", Bindings: []tui.Binding{
 			{Keys: "↑/↓ j/k", Desc: "move"},
@@ -1005,7 +1088,7 @@ func liveHelpSections() []tui.HelpSection {
 			{Keys: "esc", Desc: "clear the filter"},
 			{Keys: "s", Desc: "sort by the next column"},
 			{Keys: "S", Desc: "reverse the sort"},
-			{Keys: "u", Desc: "on a user: show only that user's queries"},
+			{Keys: "u", Desc: "on a user (connections, CPU, history): show only that user's queries"},
 		}},
 		{Title: "Kill (running queries panel)", Bindings: []tui.Binding{
 			{Keys: "K", Desc: "ask to kill the connection under the cursor"},
