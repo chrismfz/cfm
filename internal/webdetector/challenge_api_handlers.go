@@ -35,7 +35,8 @@ func (e *Engine) handleChallengeSummary(w http.ResponseWriter, r *http.Request) 
 // deriveVhostState places a vhost on the escalation ladder for the API `state`
 // field: under_attack (the under-attack tracker has escalated it, incl. an
 // operator override) > challenged (a challenge is effectively armed) >
-// suspicious (score crossed the arm threshold but not yet armed) > normal.
+// suspicious (score crossed SCORE_ON; since P2 that arms only through the
+// uniqIP triggers or with CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM = 1) > normal.
 // Effectiveness is recomputed from the row (Status/Mode/ExpiresAt) via
 // vhostEffectivelyActive, so the helper works on a raw stored row and does not
 // depend on the caller pre-folding Status. Single-sourced on purpose — every

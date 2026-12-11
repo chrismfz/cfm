@@ -85,7 +85,11 @@ the RPS floor and P2's gate, which keeps a `score_on` from arming unless
 `suppressed_by_exclude` audit line). Since P2 (2026-12-11) only the uniqIP
 triggers arm, so **with `CHALLENGE_SUSPICIOUS_VHOST_UNIQIP = 0` the
 automatic arm is off**: such a node sets `…_SCORE_ARM = 1` to keep the score
-arming (every fleet node ran `UNIQIP = 1` on 2026-12-11).
+arming (every fleet node ran `UNIQIP = 1` on 2026-12-11). P2 stops the score from
+opening an arm, not from holding one: the lift still needs score ≤ OFF as
+well as uniqIP ≤ UNIQIP_OFF, so a crawler-heavy vhost armed by a crowd can
+stay challenged on its score after the crowd has gone (unchanged by P2; the
+P4 `would_lift` shadow reads it, and it is P4's to decide).
 
 **What "uniqIP" and "score" are.** Once per `WINDOW` (120 s) the detector
 takes a snapshot of the vhost's short window (its distinct clients, its
