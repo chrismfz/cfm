@@ -364,3 +364,64 @@ func TestWouldGroupPre_PerGroupLimiter(t *testing.T) {
 		t.Fatalf("pre lines: %q", lines)
 	}
 }
+
+// G1b with the JA4 (shadow): the line carries the client's JA4 and
+// would_group_pre_ja4= names only the matched groups whose reject JA4s hold
+// it (at groupPreJA4MinPct % or more); an unknown JA4 matches none.
+func TestWouldGroupPre_JA4(t *testing.T) {
+	st := withGroupStore(t)
+	now := time.Now().UTC()
+	p, _ := tlsfp.Parse(shadowFPRaw)
+	const farmJA4 = "t13d1516h2_8daaf6152771_d8a2da3f94cd"
+	const rareJA4 = "t13d1517h2_8daaf6152771_cb7bf5808d99"
+	var s ChallengeSolve
+	for i := 0; i < 40; i++ {
+		s = farmSolve(fmt.Sprintf("198.51.%d.7", i), "America/Chicago")
+		s.TLSFP = p.ID
+		s.JA4 = farmJA4
+		if i == 0 {
+			s.JA4 = rareJA4 // 1 of 40: under the share
+		}
+		st.noteReject(groupObsOf(s, nil, now))
+	}
+	id := st.List(now, 0)[0].ID
+	var lines []string
+	preLogLine = func(l string) { lines = append(lines, l) }
+	withJA4 := func(ja4 string) string { return shadowFPRaw + "|" + ja4 + "|" + ja4 }
+	if p2, ok := tlsfp.Parse(withJA4(farmJA4)); !ok || p2.ID != p.ID || p2.JA4 != farmJA4 {
+		t.Fatalf("fixture: the tuple with a JA4 parses to %+v", p2)
+	}
+	noteGroupPreMatch("203.0.113.1", "shop.example.gr", "/3338-zeno", "q=x", s.UA, withJA4(farmJA4), now)
+	noteGroupPreMatch("203.0.113.2", "shop.example.gr", "/3338-zeno", "q=x", s.UA, withJA4(rareJA4), now)
+	noteGroupPreMatch("203.0.113.3", "shop.example.gr", "/3338-zeno", "q=x", s.UA, shadowFPRaw, now)
+	if len(lines) != 3 {
+		t.Fatalf("lines: %q", lines)
+	}
+	if !strings.Contains(lines[0], " ja4="+farmJA4) || !strings.Contains(lines[0], " would_group_pre_ja4="+id) {
+		t.Errorf("the group's JA4: %q", lines[0])
+	}
+	if !strings.Contains(lines[1], " ja4="+rareJA4) || strings.Contains(lines[1], "would_group_pre_ja4") {
+		t.Errorf("a JA4 under the share matched: %q", lines[1])
+	}
+	if !strings.Contains(lines[2], " ja4=-") || strings.Contains(lines[2], "would_group_pre_ja4") {
+		t.Errorf("an unknown JA4 matched: %q", lines[2])
+	}
+	for _, l := range lines {
+		if !strings.Contains(l, "would_group_pre="+id) {
+			t.Errorf("the tls_fp match is unchanged: %q", l)
+		}
+	}
+}
+
+func TestPreGroupJA4s(t *testing.T) {
+	got := preGroupJA4s(map[string]int{"a": 90, "b": 9, "c": 1, "-": 500})
+	if len(got) != 1 || !got["a"] {
+		t.Fatalf("got %v", got)
+	}
+	if got := preGroupJA4s(map[string]int{"-": 3}); got != nil {
+		t.Fatalf("unknown only: %v", got)
+	}
+	if got := preGroupJA4s(map[string]int{"a": 10, "b": 90}); !got["a"] || !got["b"] {
+		t.Fatalf("10 %% is in: %v", got)
+	}
+}

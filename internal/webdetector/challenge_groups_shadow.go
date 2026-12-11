@@ -9,8 +9,8 @@ package webdetector
 //     key is a live group carries would_group=<id> (CorpusSuffix);
 //   - before the challenge (G1b): at the bridge's decision, a request whose
 //     pre-challenge signature matches a live group writes one
-//     `[challenge] would_group_pre=<id>[+<id>…] ip= host= path= tls_fp= dev=`
-//     line listing the groups it matches that this client has not been
+//     `[challenge] would_group_pre=<id>[+<id>…] ip= host= path= tls_fp= dev=
+//     ja4= [would_group_pre_ja4=<id>[+<id>…]]` line listing the groups it matches that this client has not been
 //     listed under within groupPreLogEvery (each group once per client per
 //     window), at most
 //     groupPreLogPerMin lines a minute node-wide (the rest counted on a
@@ -22,6 +22,14 @@ package webdetector
 //     cvh and the time zone come only from the challenge page. A client
 //     with no tls_fp (plain HTTP, a trusted-proxy relay) is never matched:
 //     with the fingerprint gone the rest is the whole vhost's audience.
+//   - G1b with the JA4 (2026-12-11, shadow): the G1 read showed the tls_fp
+//     key is the vhost's audience (5 % people), while the full JA4 split the
+//     groups in part (one farm JA4 carried 0 people). The line adds the
+//     client's JA4 (the tuple's field 8, from the edge's ssl_client_hello
+//     hook; ja4=- unknown) and would_group_pre_ja4=, the matched groups whose
+//     reject JA4s (each at groupPreJA4MinPct % or more of the group's
+//     rejects) hold it. The read: the people among would_group_pre_ja4
+//     clients. An unknown JA4 never matches.
 //
 // The pre-challenge match reads a read-only snapshot of the groups' pre
 // signatures, rebuilt at most every groupPreRefresh, never the store's lock
@@ -48,6 +56,9 @@ const (
 	groupPreLogMax    = 50000            // (client, group) pairs remembered
 	groupPreMaxGroups = 200              // groups in the pre snapshot (most rejects first)
 	groupPreLogPerMin = 600              // pre lines a minute, node-wide (the rest counted)
+	// groupPreJA4MinPct: a JA4 is one of a group's when it carried at least
+	// this share of the group's rejects (G1b with the JA4, shadow).
+	groupPreJA4MinPct = 10
 )
 
 var challengeGroupShadowOn atomic.Bool
@@ -81,6 +92,31 @@ func (st *challengeGroupStore) liveGroupID(key string) string {
 type preGroup struct {
 	id    string
 	paths map[string]bool // nil: the group rotates paths (host alone)
+	// ja4: the JA4s that carried groupPreJA4MinPct % or more of the group's
+	// rejects (G1b with the JA4, 2026-12-11, shadow). Empty: no JA4 known
+	// (an edge without the ssl_client_hello hook), never a match.
+	ja4 map[string]bool
+}
+
+// preGroupJA4s is a group's JA4 set: the reject JA4s at or above
+// groupPreJA4MinPct of the known ones ("-", unknown, never counts).
+func preGroupJA4s(set map[string]int) map[string]bool {
+	total := 0
+	for k, n := range set {
+		if k != "-" && k != "" {
+			total += n
+		}
+	}
+	if total == 0 {
+		return nil
+	}
+	out := map[string]bool{}
+	for k, n := range set {
+		if k != "-" && k != "" && n*100 >= total*groupPreJA4MinPct {
+			out[k] = true
+		}
+	}
+	return out
 }
 
 // preSnapshot indexes the live groups by tls_fp|device|host; hosts lets a
@@ -127,7 +163,7 @@ func (st *challengeGroupStore) buildPreSnapshot(now time.Time) *preSnapshot {
 		groups = groups[:groupPreMaxGroups]
 	}
 	for _, e := range groups {
-		pg := preGroup{id: e.ID}
+		pg := preGroup{id: e.ID, ja4: preGroupJA4s(e.Sets["ja4"])}
 		if !e.rotatesPaths() {
 			pg.paths = make(map[string]bool, len(e.Sets["path"]))
 			for p := range e.Sets["path"] {
@@ -224,9 +260,13 @@ func noteGroupPreMatch(ip, host, uri, qs, ua, fpRaw string, now time.Time) {
 	// verify side builds from its raw request_uri (pathFamily)
 	fam := familyOf(uri, qs)
 	var ids []string
+	ja4Of := map[string]bool{} // the matched groups whose JA4 set holds the client's
 	for _, g := range cands {
 		if g.paths == nil || g.paths[fam] {
 			ids = append(ids, g.id)
+			if p.JA4 != "" && g.ja4[p.JA4] {
+				ja4Of[g.id] = true
+			}
 		}
 	}
 	if len(ids) == 0 {
@@ -243,8 +283,25 @@ func noteGroupPreMatch(ip, host, uri, qs, ua, fpRaw string, now time.Time) {
 		return
 	}
 	preLog.record(client, ids, now)
-	preLogLine("[challenge] would_group_pre=" + strings.Join(ids, "+") + " ip=" + logToken(ip) + " host=" + logToken(host) +
-		" path=" + LogURI(fam) + " tls_fp=" + logToken(p.ID) + " dev=" + dev)
+	// G1b with the JA4 (shadow): the client's JA4 (fields 8 of the tuple,
+	// "-" unknown) and the groups among ids whose JA4 set holds it. The read
+	// is how many people this narrower key still catches.
+	var jids []string
+	for _, id := range ids {
+		if ja4Of[id] {
+			jids = append(jids, id)
+		}
+	}
+	ja4 := "-"
+	if p.JA4 != "" {
+		ja4 = p.JA4
+	}
+	line := "[challenge] would_group_pre=" + strings.Join(ids, "+") + " ip=" + logToken(ip) + " host=" + logToken(host) +
+		" path=" + LogURI(fam) + " tls_fp=" + logToken(p.ID) + " dev=" + dev + " ja4=" + logToken(ja4)
+	if len(jids) > 0 {
+		line += " would_group_pre_ja4=" + strings.Join(jids, "+")
+	}
+	preLogLine(line)
 }
 
 // budget spends one of the minute's groupPreLogPerMin lines; a minute that

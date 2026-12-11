@@ -63,6 +63,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   rules API refuses it on a new rule and an import rewrites it.
 
 ### Changed
+- **Challenge groups (G1b, log only): the pre-challenge match reads the
+  JA4 too.** The `would_group_pre` line in the challenges log now carries
+  the client's full JA4 (`ja4=`, `-` when the edge has none). It also
+  names the matched groups whose own rejects used that JA4
+  (`would_group_pre_ja4=`).
+
+  The 2026-12-11 read showed the old key (the coarse TLS fingerprint,
+  device, host, path) is a vhost's own audience: 5 % of the matched clients
+  who reached the challenge were people. The JA4 split the groups in part
+  (one farm JA4 carried no person). Nothing acts on it yet: the next read
+  decides.
 - **`cfm mysqltop` looks modern.** Same layout and keys, new look: an app
   bar (host, server, governor mode badge, live / paused), the connection
   gauge as a stacked bar (active, locked, sleeping, free) with the share as

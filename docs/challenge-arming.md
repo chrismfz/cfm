@@ -709,7 +709,13 @@ and a D3 exit contract; the whole-vhost arm stays the fallback.
   audience. The full JA4 (tuple field 8, already in the edge's `fp=`) splits
   it in part: `t13d1516h2_8daaf6152771_d8a2da3f94cd` carried 0 people and
   most rejects, while `…_cb7bf5808d99` holds the people and part of the farm;
-  `h2fp` is Chrome's for everyone. Next: G1b with the JA4 in its key, shadow.
+  `h2fp` is Chrome's for everyone. G1b with the JA4 (built 2026-12-11,
+  shadow): the `would_group_pre` line also carries the client's `ja4=` and
+  `would_group_pre_ja4=<ids>`, the matched groups whose reject JA4s (each
+  ≥ 10 % of the group's rejects) hold it. Its read: the people among
+  `would_group_pre_ja4` clients (joined to their outcome as in G1), about
+  2-3 days after the deploy; only a near-zero count opens a pre-challenge
+  ask.
 - **After the challenge, yes.** ~59 400 outcomes under a live group's key:
   58 701 rejected, 396 asked, **307 passed, 0 people** (all hs 80 with
   `linux_sw` + `sw_renderer`; 251 through one synthetic pointer event).
