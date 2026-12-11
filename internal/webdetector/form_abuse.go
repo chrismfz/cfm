@@ -117,6 +117,11 @@ const (
 	fcSt4xx
 	fcSt5xx
 	fcStOther
+	// fcFacts: POSTs that carried the edge's form facts (log-cfm.lua column
+	// 15); the automatic form arm needs them to know the AJAX share. Last,
+	// so a snapshot from before it loads (a shorter array) and an older
+	// daemon reads a newer one (the extra element is dropped).
+	fcFacts
 	fcN
 )
 
@@ -1047,6 +1052,9 @@ func (l *formLedger) observePost(rec LogRec, host string, at time.Time) {
 			c[fcSeq]++
 		}
 	}
+	if hasFF {
+		c[fcFacts]++
+	}
 	if hasFF && ff.AJAX {
 		c[fcAJAX]++
 	}
@@ -1174,10 +1182,13 @@ type FormAbuseReading struct {
 	// the top network (ASN) read lifted: lift >= formLiftArm with
 	// formLiftSharePct of the POSTs (its lift_net / lift_asn term)
 	liftedNet, liftedASN bool
-	WouldArm             bool   `json:"would_arm"`
-	Rule                 string `json:"rule,omitempty"`
-	Why                  string `json:"why"`
-	WouldMark            int    `json:"would_mark"` // clients with formMarkOK+ successes in 24 h (register)
+	// the AJAX POSTs and the POSTs that carried form facts in 24 h (the
+	// automatic form arm's guards, form_autoarm.go)
+	ajaxPosts, factsPosts int
+	WouldArm              bool   `json:"would_arm"`
+	Rule                  string `json:"rule,omitempty"`
+	Why                   string `json:"why"`
+	WouldMark             int    `json:"would_mark"` // clients with formMarkOK+ successes in 24 h (register)
 }
 
 func formPct(a, b int) int {
@@ -1222,6 +1233,7 @@ func (l *formLedger) readLocked(ep *formEP, now time.Time, readerASN func(string
 	r.SeqPct = formPct(c[fcSeq], c[fcSeqKnown])
 	r.SeqKnown = c[fcSeqKnown]
 	r.AJAXPct = formPct(c[fcAJAX], c[fcPosts])
+	r.ajaxPosts, r.factsPosts = c[fcAJAX], c[fcFacts]
 	r.JSONPct = formPct(c[fcJSON], c[fcPosts])
 	r.NonBrowser = formPct(c[fcNonBrowser], c[fcPosts])
 	r.Status = fmt.Sprintf("2xx:%d,3xx:%d,4xx:%d,5xx:%d,other:%d,chal:%d,edge:%d", c[fcSt200], c[fcSt3xx], c[fcSt4xx], c[fcSt5xx], c[fcStOther], c[fcChal], c[fcEdge])
@@ -1555,7 +1567,7 @@ var formAbuseLogf = logging.LogfABUSESHADOW
 // tick is the AbuseShadow block's emitter: closes finished days (the daily
 // row and the baseline), writes the lines, drops idle endpoints.
 // tick returns the readings that read would_arm=1 this pass (a line was
-// written for them), for the automatic form arm (form_arm.go). A learned
+// written for them), for the automatic form arm (form_autoarm.go). A learned
 // endpoint is never among them.
 func (l *formLedger) tick(now time.Time) (arms []FormAbuseReading) {
 	if !formAbuseOn.Load() {

@@ -34,7 +34,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   and each arm / take-down is a `challenge_form_arm` detection_history row
   (endpoint, rule, the posting network and ASN, how often it armed).
   Kill switch: `[webdetector] CHALLENGE_V2_AUTO_FORM = 0` (also removes the
-  live automatic rules).
+  live automatic rules). The `auto:form_abuse` rule note is reserved: the
+  rules API refuses it on a new rule and an import rewrites it.
 
 ### Changed
 - **`form_abuse`: the lift bar is 8 (was 10).** A network now counts as

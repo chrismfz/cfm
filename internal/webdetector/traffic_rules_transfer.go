@@ -458,6 +458,10 @@ func (e *Engine) TrafficRuleAddMany(rules []TrafficRule) ([]TrafficRule, error) 
 	if e == nil || e.trafficRules == nil {
 		return nil, fmt.Errorf("traffic rules store unavailable")
 	}
+	// An imported automatic rule (another node's export) is the importer's.
+	for i := range rules {
+		rules[i].Note = formArmImportNote(rules[i].Note)
+	}
 	return e.trafficRules.AddMany(rules)
 }
 

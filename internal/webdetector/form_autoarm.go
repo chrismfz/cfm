@@ -1,11 +1,13 @@
 package webdetector
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"cfm/internal/logging"
 )
@@ -51,8 +53,11 @@ const (
 	formArmMaxNode    = 20 // live automatic form rules per node
 	formArmMaxHost    = 2  // per vhost
 	formArmAJAXMax    = 10 // AJAX share (pct) of the POSTs at which no arm is written
-	formArmTombstone  = 7 * 24 * time.Hour
-	formArmLogEvery   = time.Hour // a skip line per endpoint and reason
+	// AJAX POSTs in 24 h at which no arm is written, whatever their share
+	formArmAJAXMaxPosts = 2
+	formArmFactsMinPct  = 90 // POSTs that carried the form facts (pct)
+	formArmTombstone    = 7 * 24 * time.Hour
+	formArmLogEvery     = time.Hour // a skip line per endpoint and reason
 )
 
 // formArmOn is [webdetector] CHALLENGE_V2_AUTO_FORM (default on; every
@@ -86,23 +91,86 @@ func newFormArmState() *formArmState {
 
 func formArmIdent(host, path string) string { return host + "\x00" + path }
 
-// isFormArmRule reports whether r is an automatic form rule (its note, one
-// vhost, one path).
+// isFormArmRule reports whether r is an automatic form rule: the reserved
+// note (no API writer can create one: formArmNoteReserved), one vhost, one
+// path, POST only, challenge_v2 at formArmPriority. A rule an operator
+// edited away from that shape is the operator's from then on.
 func isFormArmRule(r TrafficRule) bool {
-	return !r.Unsupported && strings.HasPrefix(r.Note, formArmNotePrefix) &&
-		len(r.Scope.Vhosts) == 1 && len(r.Match.PathAny) == 1
+	return !r.Unsupported && formArmNoteReserved(r.Note) &&
+		len(r.Scope.Vhosts) == 1 && len(r.Match.PathAny) == 1 &&
+		len(r.Match.Methods) == 1 && r.Match.Methods[0] == "POST" &&
+		r.Action.Type == TrafficActionChallengeV2 && r.Priority == formArmPriority
+}
+
+// formArmNoteReserved reports whether a note carries the automatic form
+// arm's prefix, which only the node writes.
+func formArmNoteReserved(note string) bool {
+	return strings.HasPrefix(strings.TrimSpace(note), formArmNotePrefix)
+}
+
+// formArmCheckNote refuses an API writer's note that would make its rule
+// read as an automatic one (a tenant filling the node cap with them, or the
+// node refreshing and removing a rule it did not write). An update that
+// keeps the note of a rule that already carries it is allowed (the cfm-admin
+// toggle resends the whole row).
+func formArmCheckNote(note, current string) error {
+	if formArmNoteReserved(note) && !formArmNoteReserved(current) {
+		return fmt.Errorf("the note prefix %q is reserved for the rules the node writes", formArmNotePrefix)
+	}
+	return nil
+}
+
+// formArmImportNote rewrites an imported rule's reserved note so it is the
+// importer's rule (an export of another node's automatic rule).
+func formArmImportNote(note string) string {
+	if !formArmNoteReserved(note) {
+		return note
+	}
+	n := "imported " + strings.TrimSpace(note)
+	if len(n) > maxRuleNoteLen {
+		n = n[:maxRuleNoteLen]
+	}
+	return n
 }
 
 // formArmRulePath is the rule's path pattern for an endpoint key: the key
 // itself (its decoded, lowercased path plus its routing query keys, which
-// the rule matcher reads per parameter). "/" alone would be every POST on
-// the vhost.
+// the rule matcher reads per parameter). Refused: "/" alone (every POST on
+// the vhost), a key with whitespace or a control character (the store trims
+// and the matcher splits on what a decoded key may carry, so the rule would
+// not be the endpoint), and a routing value cut at formKeyMaxValue (an exact
+// per-parameter match could never match it).
 func formArmRulePath(key string) (string, bool) {
-	p, _, hasQ := strings.Cut(key, "?")
+	p, q, hasQ := strings.Cut(key, "?")
 	if p == "" || !strings.HasPrefix(p, "/") || (p == "/" && !hasQ) {
 		return "", false
 	}
+	for _, ch := range key {
+		if unicode.IsSpace(ch) || unicode.IsControl(ch) {
+			return "", false
+		}
+	}
+	if hasQ {
+		for _, kv := range strings.Split(q, "&") {
+			if _, v, _ := strings.Cut(kv, "="); len(v) >= formKeyMaxValue {
+				return "", false
+			}
+		}
+	}
 	return key, true
+}
+
+// formArmAJAXPath reports an endpoint whose POSTs are AJAX by nature (a REST
+// route, admin-ajax, wc-ajax, a newsletter's ajaxsub): a fetch cannot show a
+// challenge page, whatever share of its POSTs the attack makes.
+func formArmAJAXPath(key string) bool {
+	k := strings.ToLower(key)
+	for _, m := range []string{"wp-json", "ajax", "rest_route", "/api/", "graphql"} {
+		if strings.Contains(k, m) {
+			return true
+		}
+	}
+	return false
 }
 
 // formArmLogPath keeps a decoded path one token on the log line.
@@ -110,8 +178,11 @@ func formArmLogPath(p string) string {
 	return strings.Join(strings.Fields(p), "%20")
 }
 
+// formArmNote is the rule's note: the prefix, the kind and the rule. Never
+// the terms (why=): a scoped caller reads the rule's note, and the history
+// API withholds why from it as operator policy.
 func formArmNote(a FormAbuseReading) string {
-	n := formArmNotePrefix + " kind=" + a.Kind + " rule=" + a.Rule + " why=" + a.Why
+	n := formArmNotePrefix + " kind=" + a.Kind + " rule=" + a.Rule
 	if len(n) > maxRuleNoteLen {
 		n = n[:maxRuleNoteLen]
 	}
@@ -239,8 +310,16 @@ func (e *Engine) applyFormArms(now time.Time, arms []FormAbuseReading) {
 			skip(host, path, "removed_by_operator", "")
 			continue
 		}
-		if a.AJAXPct >= formArmAJAXMax {
-			skip(host, path, "ajax", " ajax_pct="+strconv.Itoa(a.AJAXPct))
+		// AJAX: by its path, by its share, or by any count at all (the
+		// attack's own POSTs dilute the share: a farm posting 500 with
+		// aj=0 would hide the people's 10 fetch submits).
+		if formArmAJAXPath(path) || a.AJAXPct >= formArmAJAXMax || a.ajaxPosts >= formArmAJAXMaxPosts {
+			skip(host, path, "ajax", " ajax_pct="+strconv.Itoa(a.AJAXPct)+" ajax_posts="+strconv.Itoa(a.ajaxPosts))
+			continue
+		}
+		// Without the edge's form facts the AJAX share is unknown, never 0.
+		if a.Posts24h <= 0 || a.factsPosts*100 < a.Posts24h*formArmFactsMinPct {
+			skip(host, path, "no_form_facts", " facts="+strconv.Itoa(a.factsPosts)+" posts24h="+strconv.Itoa(a.Posts24h))
 			continue
 		}
 		if e.hostChallengeExcluded(host) {
@@ -262,14 +341,22 @@ func (e *Engine) applyFormArms(now time.Time, arms []FormAbuseReading) {
 				skip(host, path, "cap", "")
 				continue
 			}
-			upd := r
-			upd.Match.Until = until.Format(time.RFC3339)
-			upd.Note = formArmNote(a)
-			nr, err := st.Update(r.ID, upd)
+			nr, err := st.extendFormArm(r.ID, until)
 			if err != nil {
 				skip(host, path, "store_error", " err="+formArmLogPath(err.Error()))
 				continue
 			}
+			if !nr.Enabled || !isFormArmRule(nr) {
+				// changed by an operator since the tick's snapshot
+				skip(host, path, "changed_by_operator", " rule_id="+r.ID)
+				continue
+			}
+			if nr.Match.untilAt.IsZero() {
+				// an operator removed its until: theirs to keep, nothing to refresh
+				fa.mine[ident] = time.Time{}
+				continue
+			}
+			until = nr.Match.untilAt
 			fa.mine[ident] = until
 			auto[ident] = nr
 			act := "auto_refresh"
@@ -357,4 +444,29 @@ func formArmRow(now time.Time, action, host, path, ruleID string, until time.Tim
 		ev.TTLSec = int(until.Sub(now).Seconds())
 	}
 	return ev
+}
+
+// extendFormArm pushes an automatic rule's until out to until, under the
+// store's lock and on the rule as it is NOW (not the tick's snapshot): never
+// shorter than the until it has, never on a rule with no until (an operator
+// made it permanent), and it changes nothing else, so an operator's edit in
+// between (disabled, retyped) is kept and returned for the caller to see.
+func (s *trafficRuleStore) extendFormArm(id string, until time.Time) (TrafficRule, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.rules[id]
+	if !ok {
+		return TrafficRule{}, fmt.Errorf("rule not found")
+	}
+	if !r.Enabled || !isFormArmRule(r) || r.Match.untilAt.IsZero() || !until.After(r.Match.untilAt) {
+		return r, nil
+	}
+	r.Match.Until = until.UTC().Format(time.RFC3339)
+	r.Match.untilAt = until.UTC()
+	r.UpdatedAt = time.Now().UTC()
+	s.rules[id] = r
+	if err := s.saveLocked(); err != nil {
+		return TrafficRule{}, err
+	}
+	return r, nil
 }

@@ -583,10 +583,25 @@ auto-written traffic rule.
   lowercased path plus its routing query keys, matched per parameter),
   `methods` POST, action `challenge_v2`, `match.until` = now + 24 h,
   priority 9000 (after every operator rule, default 1000: an operator rule
-  on the same request wins), note `auto:form_abuse kind= rule= why=`. Each
-  further `would_arm` line pushes the until out another 24 h.
-- **Never:** an AJAX form (≥ 10 % of its POSTs: a fetch cannot show a
-  challenge page), a bare `/` path, a host in the Challenge excludes or
+  on the same request wins), note `auto:form_abuse kind= rule=` (never the
+  terms: a scoped caller reads the note, and `why` is withheld from it).
+  Each further `would_arm` line pushes the until out to now + 24 h, never
+  shorter than the until it has, and never on a rule whose until an
+  operator removed.
+- **The note prefix is reserved:** the rules API refuses a new
+  `auto:form_abuse` note (an update may keep it only on a rule that already
+  carries it, as the cfm-admin toggle resends it), an import rewrites it to
+  `imported auto:form_abuse …`, and the node counts as its own only a rule
+  with that note AND its shape (one vhost, one path, POST, `challenge_v2`,
+  priority 9000). Without that, a tenant could fill the node cap with
+  look-alike rules on its own vhost.
+- **Never:** an AJAX form: by its path (`wp-json`, `ajax`, `rest_route`,
+  `/api/`, `graphql`), by its share (≥ 10 % of its POSTs) or by any 2 AJAX
+  POSTs in 24 h (the attack's own POSTs dilute the share; a fetch cannot
+  show a challenge page). An endpoint where under 90 % of the POSTs carried
+  the edge's form facts (the AJAX reading is then unknown, never 0). A key
+  with whitespace or a control character, or a routing value cut at its
+  64-byte cap (the rule would not be the endpoint). A bare `/` path, a host in the Challenge excludes or
   `CHALLENGE_HOST_BYPASS` (a host that becomes excluded loses its rule at
   the next tick), a rule the operator disabled (kept off for good) or
   removed (no re-arm for 7 days; remembered in memory only, so a restart
@@ -610,7 +625,11 @@ auto-written traffic rule.
   lift), the per-client mark and clearance revoke (a farm that solves once
   posts freely for the clearance's life), the tenant badge and the tenant
   tombstone, the cfm-admin badge.
-- **Known gaps:** the path match is a prefix and case-sensitive (a
+- **Known gaps:** only a host-wide Challenge exclude stops the arm; an
+  exclude-file entry for an IP, UA, ASN or path on the host (a monitor, an
+  integration posting to the form) does not, since the bridge's hot exclude
+  lifts the vhost challenge, never a rule's (to spare one, add an operator
+  `allow` rule for it, which wins); the path match is a prefix and case-sensitive (a
   `/Register` form is not matched by `/register`); the WooCommerce
   account page is one path for its register, login and account forms, so
   an arm there challenges every POST to `/my-account*` (people solve once,

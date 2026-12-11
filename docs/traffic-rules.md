@@ -163,7 +163,11 @@ yours, and any of your rules on the same request wins (lower priority
 number). To keep one off, **disable** it: a disabled automatic rule is
 never re-enabled. Deleting it stops the node from re-arming that endpoint
 for 7 days (until the next restart). `CHALLENGE_V2_AUTO_FORM = 0` removes
-the live ones.
+the live ones. The `auto:form_abuse` note prefix is reserved: adding a rule
+with it is refused, an import rewrites it to `imported auto:form_abuse …`,
+and an edit that changes the rule's action, methods, priority, scope or
+path makes it your rule (the node stops refreshing it and will not re-arm
+that endpoint for 7 days).
 
 ## API
 

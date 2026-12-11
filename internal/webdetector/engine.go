@@ -5155,12 +5155,19 @@ func (e *Engine) TrafficRuleAdd(rule TrafficRule) (TrafficRule, error) {
 	if e == nil || e.trafficRules == nil {
 		return TrafficRule{}, fmt.Errorf("traffic rules store unavailable")
 	}
+	if err := formArmCheckNote(rule.Note, ""); err != nil {
+		return TrafficRule{}, err
+	}
 	return e.trafficRules.Add(rule)
 }
 
 func (e *Engine) TrafficRuleUpdate(id string, rule TrafficRule) (TrafficRule, error) {
 	if e == nil || e.trafficRules == nil {
 		return TrafficRule{}, fmt.Errorf("traffic rules store unavailable")
+	}
+	cur, _ := e.trafficRules.Get(id)
+	if err := formArmCheckNote(rule.Note, cur.Note); err != nil {
+		return TrafficRule{}, err
 	}
 	return e.trafficRules.Update(id, rule)
 }

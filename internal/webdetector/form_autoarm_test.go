@@ -41,7 +41,7 @@ func formArmTestEngine(t *testing.T) (*Engine, func() string) {
 
 func formArmReading(host, path string) FormAbuseReading {
 	return FormAbuseReading{Host: host, Path: path, Kind: "register", Posts24h: 40, Clients: 12,
-		WouldArm: true, Rule: "relative", Why: "lift_net,seq,x_base"}
+		WouldArm: true, Rule: "relative", Why: "lift_net,seq,x_base", factsPosts: 40}
 }
 
 func formAutoRules(e *Engine) []TrafficRule {
@@ -327,5 +327,144 @@ func TestFormAutoArm_HistoryRows(t *testing.T) {
 		if _, ok := scoped[0].Payload[k]; !ok {
 			t.Errorf("scoped row lost %s", k)
 		}
+	}
+}
+
+// The AJAX guards (review: the attack dilutes the share) and the form-facts
+// coverage: no arm on an AJAX route, on any 2 AJAX POSTs whatever their
+// share, or without the facts that tell.
+func TestFormAutoArm_AJAXAndFactsGuards(t *testing.T) {
+	e, logs := formArmTestEngine(t)
+	route := formArmReading("a.gr", "/wp-json/contact-form-7/v1/contact-forms/5/feedback")
+	diluted := formArmReading("b.gr", "/contact")
+	diluted.Posts24h, diluted.factsPosts, diluted.ajaxPosts, diluted.AJAXPct = 500, 500, 10, 2
+	nofacts := formArmReading("c.gr", "/register")
+	nofacts.factsPosts = 20 // half the POSTs carried no facts (an older edge)
+	ajaxsub := formArmReading("d.gr", "/?na=ajaxsub")
+	e.applyFormArms(time.Now(), []FormAbuseReading{route, diluted, nofacts, ajaxsub})
+	if rs := formAutoRules(e); len(rs) != 0 {
+		t.Fatalf("armed: %+v", rs)
+	}
+	l := logs()
+	if strings.Count(l, `"reason":"ajax"`) != 3 || !strings.Contains(l, `"reason":"no_form_facts"`) {
+		t.Fatalf("skip lines: %s", l)
+	}
+}
+
+// A key the rule would not reproduce is refused.
+func TestFormAutoArm_RulePathRefusals(t *testing.T) {
+	for _, k := range []string{"/", "", "contact", "/contact ", "/con\ttact", "/x.php?action=" + strings.Repeat("a", formKeyMaxValue)} {
+		if _, ok := formArmRulePath(k); ok {
+			t.Errorf("%q accepted", k)
+		}
+	}
+	for _, k := range []string{"/register", "/?na=s", "/wp-login.php?action=register", "/επικοινωνία"} {
+		if p, ok := formArmRulePath(k); !ok || p != k {
+			t.Errorf("%q refused", k)
+		}
+	}
+}
+
+// No API writer can make a rule that reads as automatic: add refuses the
+// note, an update may keep it only on a rule that already has it, an import
+// rewrites it. The node's own shape check holds too.
+func TestFormAutoArm_ReservedNote(t *testing.T) {
+	e, _ := formArmTestEngine(t)
+	fake := TrafficRule{Enabled: true, Priority: formArmPriority, Scope: TrafficRuleScope{Vhosts: []string{"t.gr"}},
+		Match:  TrafficRuleMatch{PathAny: []string{"/x"}, Methods: []string{"POST"}},
+		Action: TrafficRuleAction{Type: TrafficActionChallengeV2}, Note: formArmNotePrefix + " kind=register"}
+	if _, err := e.TrafficRuleAdd(fake); err == nil {
+		t.Fatal("an API add with the reserved note was accepted")
+	}
+	added, err := e.TrafficRuleAddMany([]TrafficRule{fake})
+	if err != nil || len(added) != 1 || isFormArmRule(added[0]) || !strings.HasPrefix(added[0].Note, "imported ") {
+		t.Fatalf("import: %+v %v", added, err)
+	}
+	// An operator's own rule cannot be renamed into one.
+	own := fake
+	own.Note = "mine"
+	r, err := e.TrafficRuleAdd(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Note = formArmNotePrefix
+	if _, err := e.TrafficRuleUpdate(r.ID, r); err == nil {
+		t.Fatal("an update into the reserved note was accepted")
+	}
+	// The node's rule can be disabled through the API with its note resent.
+	e.applyFormArms(time.Now(), []FormAbuseReading{formArmReading("a.gr", "/register")})
+	auto := formAutoRules(e)
+	if len(auto) != 1 {
+		t.Fatalf("setup: %+v", auto)
+	}
+	auto[0].Enabled = false
+	if _, err := e.TrafficRuleUpdate(auto[0].ID, auto[0]); err != nil {
+		t.Fatalf("toggle of an automatic rule: %v", err)
+	}
+	// A rule with the note but another action is not the node's.
+	allow := auto[0]
+	allow.Action.Type = TrafficActionAllow
+	if isFormArmRule(allow) {
+		t.Fatal("an allow read as an automatic rule")
+	}
+}
+
+// A refresh never shortens the until an operator set, never puts one back
+// on a rule an operator made permanent, and never re-enables a rule
+// disabled since the tick's snapshot.
+func TestFormAutoArm_RefreshKeepsOperatorChanges(t *testing.T) {
+	e, _ := formArmTestEngine(t)
+	now := time.Now()
+	in := []FormAbuseReading{formArmReading("a.gr", "/register")}
+	e.applyFormArms(now, in)
+	r := formAutoRules(e)[0]
+	week := now.Add(7 * 24 * time.Hour).UTC().Truncate(time.Second)
+	r.Match.Until = week.Format(time.RFC3339)
+	if _, err := e.TrafficRuleUpdate(r.ID, r); err != nil {
+		t.Fatal(err)
+	}
+	e.applyFormArms(now.Add(10*time.Minute), in)
+	if got, _ := e.trafficRules.Get(r.ID); !got.Match.untilAt.Equal(week) {
+		t.Fatalf("the operator's until was shortened: %s", got.Match.Until)
+	}
+	r, _ = e.trafficRules.Get(r.ID)
+	r.Match.Until = ""
+	if _, err := e.TrafficRuleUpdate(r.ID, r); err != nil {
+		t.Fatal(err)
+	}
+	e.applyFormArms(now.Add(20*time.Minute), in)
+	if got, _ := e.trafficRules.Get(r.ID); got.Match.Until != "" {
+		t.Fatalf("a permanent rule got an until back: %s", got.Match.Until)
+	}
+	// disabled between the snapshot and the write: extendFormArm reads it now
+	r, _ = e.trafficRules.Get(r.ID)
+	r.Enabled = false
+	r.Match.Until = now.Add(time.Hour).UTC().Format(time.RFC3339)
+	if _, err := e.TrafficRuleUpdate(r.ID, r); err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.trafficRules.extendFormArm(r.ID, now.Add(48*time.Hour))
+	if err != nil || got.Enabled || got.Match.untilAt.After(now.Add(2*time.Hour)) {
+		t.Fatalf("extend touched a disabled rule: %+v %v", got, err)
+	}
+}
+
+// An expired rule is not re-armed past the cap.
+func TestFormAutoArm_ExpiredRearmRespectsTheCap(t *testing.T) {
+	e, _ := formArmTestEngine(t)
+	now := time.Now()
+	e.applyFormArms(now, []FormAbuseReading{formArmReading("a.gr", "/register")})
+	later := now.Add(formArmTTL + time.Hour)
+	// two fresh ones on a.gr fill its cap while the first is expired
+	e.applyFormArms(later, []FormAbuseReading{formArmReading("a.gr", "/contact"), formArmReading("a.gr", "/signup")})
+	e.applyFormArms(later, []FormAbuseReading{formArmReading("a.gr", "/register")})
+	live := 0
+	for _, r := range formAutoRules(e) {
+		if !r.Match.Expired(later) {
+			live++
+		}
+	}
+	if live != formArmMaxHost {
+		t.Fatalf("live = %d, want the cap %d", live, formArmMaxHost)
 	}
 }
