@@ -312,6 +312,19 @@ It reads only what the governor's poll already published (`/state`, `/cpu`,
 - `/` filters the focused table (words AND-ed, any column; `esc` clears),
   `s` sorts by the next column, `S` reverses, `u` on a user shows only that
   user's queries, `p` pauses, `r` refreshes, `?` lists every key.
+- `K` on a running query asks to kill it (`↑/↓` scroll the statement): `y`
+  sends `KILL QUERY` (the statement stops, the connection stays), `C`
+  (capital) `KILL CONNECTION`; any other key cancels. The kill goes through
+  the daemon (`/api/v1/mysql/user-kill`, `ManualKill`), so it is audited in
+  the kill ring and history (view 3) like the governor's own. The daemon
+  re-reads the connection live and refuses (409) when it now belongs to
+  another user than the one on screen (`expect_user`, exact) or runs a
+  statement younger than the one on screen (`expect_min_time`: its `TIME` is
+  below what was shown) or another statement text (`expect_info`, a short
+  hash of the text on screen; it catches a short query replaced by the same
+  user's next one, which `TIME` alone lets through), so a refresh between
+  looking and pressing `y` cannot turn the kill onto a different statement.
+  The same statement run again on that connection still matches.
 - `--user` / `--db` (comma lists, globs allowed) scope every panel, not only
   CPU and history: users, queries, the lock graph and the governor actions.
   With `--db` alone a user is shown when one of its connections is in a
@@ -348,6 +361,6 @@ On the daemon's API (`:6060` loopback, `:6061` TLS; see
 | `GET /api/v1/mysql/digests?top=50&schema=` | Top statement digests of the last minute, every schema (`schema`: patterns, as `db`) |
 | `GET /api/v1/mysql/user-{summary,kills,history}` | **Scoped**: filtered to the caller's own users/databases |
 | `GET /api/v1/mysql/user-digests?top=50` | **Scoped**: top statement digests of the caller's own schemas |
-| `POST /api/v1/mysql/user-kill?id=<pid>` | **Scoped**: kill one connection; a scoped caller only within its own (user, db) |
+| `POST /api/v1/mysql/user-kill?id=<pid>[&type=query\|connection][&expect_user=<u>][&expect_min_time=<s>][&expect_info=<hash>]` | **Scoped**: kill one connection; a scoped caller only within its own (user, db); `expect_user` / `expect_min_time` / `expect_info` refuse (409) a connection now held by another user or another statement |
 
 Scope rules: `docs/endpoint_scope_inventory.md`.

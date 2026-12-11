@@ -1196,9 +1196,45 @@ func runMySQLUserKill(baseURL string, args []string) error {
 		return fmt.Errorf("user-kill: --type must be query or connection")
 	}
 
+	r, err := postUserKill(baseURL, id, typ, "", -1, "", users, dbs)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("[mysqltop user-kill] %s pid=%d user=%s db=%s -> OK\n", r.Action, r.ID, r.User, r.DB)
+	return nil
+}
+
+// userKillResp is the /api/v1/mysql/user-kill answer.
+type userKillResp struct {
+	OK     bool   `json:"ok"`
+	ID     int64  `json:"id"`
+	Action string `json:"action"`
+	User   string `json:"user"`
+	DB     string `json:"db"`
+	Result string `json:"result"`
+	Error  string `json:"error"`
+}
+
+// postUserKill POSTs /api/v1/mysql/user-kill. typ is "", "query" or
+// "connection". expectUser / expectMinTime (>= 0) / expectInfo (a
+// statementHash), when set, make the daemon refuse (409) if the connection
+// now belongs to another user or runs another statement than the one the
+// caller saw. A refused or failed kill is
+// an error carrying the server's message.
+func postUserKill(baseURL, id, typ, expectUser string, expectMinTime int64, expectInfo string, users, dbs []string) (userKillResp, error) {
+	var r userKillResp
 	path := "/api/v1/mysql/user-kill?id=" + url.QueryEscape(id)
 	if typ != "" {
 		path += "&type=" + url.QueryEscape(typ)
+	}
+	if expectUser != "" {
+		path += "&expect_user=" + url.QueryEscape(expectUser)
+	}
+	if expectMinTime >= 0 {
+		path += "&expect_min_time=" + strconv.FormatInt(expectMinTime, 10)
+	}
+	if expectInfo != "" {
+		path += "&expect_info=" + url.QueryEscape(expectInfo)
 	}
 	for _, u := range users {
 		path += "&user=" + url.QueryEscape(u)
@@ -1210,39 +1246,30 @@ func runMySQLUserKill(baseURL string, args []string) error {
 	target := strings.TrimRight(baseURL, "/") + path
 	req, err := http.NewRequest(http.MethodPost, target, nil)
 	if err != nil {
-		return err
+		return r, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := clihttp.Do(req)
 	if err != nil {
-		return fmt.Errorf("mysqltop: cannot reach daemon: %w\n(is cfm running?)", err)
+		return r, fmt.Errorf("mysqltop: cannot reach daemon: %w\n(is cfm running?)", err)
 	}
 	defer resp.Body.Close()
-
-	var r struct {
-		OK     bool   `json:"ok"`
-		ID     int64  `json:"id"`
-		Action string `json:"action"`
-		User   string `json:"user"`
-		DB     string `json:"db"`
-		Result string `json:"result"`
-		Error  string `json:"error"`
-	}
 	_ = json.NewDecoder(resp.Body).Decode(&r)
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		msg := r.Error
 		if msg == "" {
+			msg = r.Result
+		}
+		if msg == "" {
 			msg = fmt.Sprintf("HTTP %d", resp.StatusCode)
 		}
-		return fmt.Errorf("user-kill failed: %s", msg)
+		return r, fmt.Errorf("user-kill failed: %s", msg)
 	}
 	if !r.OK {
-		return fmt.Errorf("user-kill: %s pid=%s -> %s", r.Action, id, r.Result)
+		return r, fmt.Errorf("user-kill: %s pid=%s -> %s", r.Action, id, r.Result)
 	}
-
-	fmt.Printf("[mysqltop user-kill] %s pid=%d user=%s db=%s -> OK\n", r.Action, r.ID, r.User, r.DB)
-	return nil
+	return r, nil
 }
 
 // runMySQLUserHistory implements `cfm mysqltop user-history --user=X [--window=6h] [--top=N]`.

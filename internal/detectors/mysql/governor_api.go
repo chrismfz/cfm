@@ -2,6 +2,8 @@
 package mysql
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"path/filepath"
@@ -430,7 +432,7 @@ func (g *Governor) handleUserHistory(w http.ResponseWriter, r *http.Request) {
 // handleUserKill terminates a single MySQL connection/query by id, restricted
 // to the caller's own users/databases.
 //
-//	POST /api/v1/mysql/user-kill?id=<pid>&type=query|connection
+//	POST /api/v1/mysql/user-kill?id=<pid>&type=query|connection[&expect_user=<user>][&expect_min_time=<sec>][&expect_info=<hash>]
 //
 // Guard level: Guard 2 (scoped or admin) — registered behind
 // scopedMySQLFilterHandler, which injects/validates the caller's user/db
@@ -439,6 +441,10 @@ func (g *Governor) handleUserHistory(w http.ResponseWriter, r *http.Request) {
 //
 // type=query (default) issues KILL QUERY (statement dies, connection survives);
 // type=connection issues KILL (drops the connection).
+// expect_user=<user> refuses (409) when the id now belongs to another user;
+// expect_min_time=<sec> when its statement TIME is below what the caller saw;
+// expect_info=<hash> when its statement text is not the one the caller saw
+// (statementHash of the Info it read from /state).
 func (g *Governor) handleUserKill(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeGovernorJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed (use POST)"})
@@ -497,6 +503,37 @@ func (g *Governor) handleUserKill(w http.ResponseWriter, r *http.Request) {
 
 	if scoped && !userDBMatch(target.User, target.DB, users, dbs) {
 		writeGovernorJSON(w, http.StatusForbidden, map[string]string{"error": "connection is outside your scope"})
+		return
+	}
+
+	// What the caller (cfm mysqltop) saw, checked against the live row after
+	// the scope check (a scoped caller learns nothing about out-of-scope
+	// connections). expect_user: the id now belongs to another user (MySQL
+	// user names are case-sensitive). expect_min_time: the statement's TIME
+	// is lower than the caller saw, so another statement started since the
+	// screen refreshed. Either way refuse (409) rather than kill something
+	// the operator did not look at.
+	if eu := r.URL.Query().Get("expect_user"); eu != "" && eu != target.User {
+		writeGovernorJSON(w, http.StatusConflict, map[string]string{"error": "connection id now belongs to another user; refresh and retry"})
+		return
+	}
+	if et := strings.TrimSpace(r.URL.Query().Get("expect_min_time")); et != "" {
+		seen, err := strconv.ParseInt(et, 10, 64)
+		if err != nil || seen < 0 {
+			writeGovernorJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid ?expect_min_time= (seconds)"})
+			return
+		}
+		if target.TimeSec < seen {
+			writeGovernorJSON(w, http.StatusConflict, map[string]string{"error": "the connection is running another statement now; refresh and retry"})
+			return
+		}
+	}
+	// expect_info: the statement text itself. expect_min_time alone lets a
+	// short statement through (seen at 0-2 s, a new one of the same user on
+	// the same id is soon as old); the text catches that unless it is the
+	// very same statement again.
+	if ei := strings.TrimSpace(r.URL.Query().Get("expect_info")); ei != "" && !strings.EqualFold(ei, statementHash(target.Info)) {
+		writeGovernorJSON(w, http.StatusConflict, map[string]string{"error": "the connection is running another statement now; refresh and retry"})
 		return
 	}
 
@@ -706,4 +743,21 @@ func writeGovernorJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("X-Source", "cfm-mysql-governor")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// statementHash is the short hash of a statement's text that user-kill's
+// expect_info compares. The text is first put through a JSON round trip, the
+// way the caller received it from /state: encoding/json turns each invalid
+// UTF-8 byte into U+FFFD, so a statement carrying binary bytes would never
+// match its raw self. The round trip is a no-op on text that already made it
+// (valid UTF-8), so both sides can apply it.
+func statementHash(info string) string {
+	if b, err := json.Marshal(info); err == nil {
+		var back string
+		if json.Unmarshal(b, &back) == nil {
+			info = back
+		}
+	}
+	sum := sha256.Sum256([]byte(info))
+	return hex.EncodeToString(sum[:8])
 }
