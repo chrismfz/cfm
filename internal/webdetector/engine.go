@@ -340,6 +340,9 @@ type bucketSW struct {
 	cOwn, cHeadOwn int
 	uasOwn         map[string]int
 	ipsOwn         map[string]int
+	// own: the own requests' status, method, bytes, addresses and paths,
+	// which the scorer's shadow score_no_own takes out (own_score_shadow.go).
+	own *ownTally
 	cDynProto   int
 	cDynH1      int
 	cProto      int
@@ -1982,6 +1985,11 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		if rec.Method == "head" {
 			b.cHeadOwn++
 		}
+		if b.own == nil {
+			b.own = &ownTally{}
+		}
+		ownKey, _, _ := strings.Cut(rec.URI, "?") // the paths key (p below)
+		b.own.note(rec.Status, rec.Method, rec.IP, ownKey, rec.Bytes)
 		if rec.UA != "" {
 			if b.uasOwn == nil {
 				b.uasOwn = make(map[string]int)
@@ -2726,6 +2734,8 @@ func (e *Engine) snapshotMiniLocked(now time.Time) map[string]MiniMetrics {
 		pathsUnion := map[string]struct{}{}
 		var cGET, cPOST, cHEAD, cOTHER int
 		var exemptReq, exemptBot, ownReq int
+		var own *ownTally         // summed own tallies (score_no_own)
+		var ownUAs map[string]int // summed uasOwn
 
 		first := hs.buckets[0].from
 		last := hs.buckets[len(hs.buckets)-1].to
@@ -2763,6 +2773,18 @@ func (e *Engine) snapshotMiniLocked(now time.Time) map[string]MiniMetrics {
 			exemptReq += b.exemptReq
 			exemptBot += b.exemptBot
 			ownReq += b.cOwn
+			if b.own != nil {
+				if own == nil {
+					own = &ownTally{}
+				}
+				own.add(b.own)
+			}
+			for ua, n := range b.uasOwn {
+				if ownUAs == nil {
+					ownUAs = make(map[string]int)
+				}
+				ownUAs[ua] += n
+			}
 			for ua, n := range b.uas {
 				uaCounts[ua] += n
 			}
@@ -2858,6 +2880,20 @@ func (e *Engine) snapshotMiniLocked(now time.Time) map[string]MiniMetrics {
 		// POST ratio (method mix)
 		if tot > 0 {
 			m.PostRatio = float64(cPOST) / float64(tot)
+		}
+
+		// score_no_own (shadow): the same inputs without the own requests;
+		// with none, the row's own metrics.
+		if ownReq > 0 {
+			m.NoOwn = miniNoOwn(miniInputs{
+				tot: tot, c2: c2, c3: c3, c4: c4, c5: c5, c401: c401, c403: c403, c404: c404,
+				c499: c499, c50x: c50x, c504: c504, post: cPOST, sumBytes: sumBytes, winSec: winSec,
+				ipCounts: ipCounts, exemptCounts: exemptCounts, uaCounts: uaCounts,
+				uniquePaths: uniquePaths,
+			}, own, ownReq, ownUAs)
+		} else {
+			cp := m
+			m.NoOwn = &cp
 		}
 
 		out[host] = m

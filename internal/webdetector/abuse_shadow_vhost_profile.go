@@ -126,12 +126,15 @@ func vhostProfileNC(row SuspiciousRow) string {
 // of the horizon's requests that were the edge's own endpoints
 // (isEdgeOwnEndpoint), which the scorer still counts (shadow,
 // docs/challenge-arming.md §5.3). " own=-" when the row summed no request: not
-// reported, never a zero. Read by nothing that decides.
+// reported, never a zero. Followed by score_no_own= (scoreNoOwnField), the
+// score without them, so every line that says how much of the traffic was
+// the challenge flow also says what the score would be without it. Read by
+// nothing that decides.
 func ownShareField(row SuspiciousRow) string {
 	if !row.OwnKnown {
-		return " own=-"
+		return " own=-" + scoreNoOwnField(row)
 	}
-	return " own=" + strconv.Itoa(int(row.OwnFrac*100+0.5))
+	return " own=" + strconv.Itoa(int(row.OwnFrac*100+0.5)) + scoreNoOwnField(row)
 }
 
 func (e *Engine) vhostProfileLine(host string, row SuspiciousRow, now time.Time) string {

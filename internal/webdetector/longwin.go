@@ -44,6 +44,10 @@ type MiniMetrics struct {
 	// edge's own endpoints (isEdgeOwnEndpoint), which the scorer still
 	// counts as the site's traffic.
 	OwnFrac float64
+	// NoOwn (shadow, own_score_shadow.go): these metrics with the own
+	// requests left out of every input (the same metrics when there were
+	// none; nil when nothing else was left). Its own NoOwn is nil.
+	NoOwn *MiniMetrics
 }
 
 // SuspiciousRow is the scored long-window output for CLI / API.
@@ -91,6 +95,13 @@ type SuspiciousRow struct {
 	BotRatioNC float64 `json:"bot_ratio_nc"`
 	ScoreNC    float64 `json:"score_nc"`
 	NCKnown    bool    `json:"nc_known"`
+	// ScoreNoOwn (shadow, own_score_shadow.go): the score with the edge's own
+	// endpoints left out of every input, summed over the horizon like the
+	// live one. NoOwnKnown is false when the horizon held nothing else (or
+	// no row): score_no_own= then reads "-". Rendered beside own=; read by
+	// nothing that decides.
+	ScoreNoOwn float64 `json:"score_no_own"`
+	NoOwnKnown bool    `json:"no_own_known"`
 
 	// SolverFarm is true while challenge_solver_farm currently sees a
 	// distributed solver farm on this vhost. Stamped by the API handlers, not
@@ -168,6 +179,9 @@ type bucket struct {
 	// ReqOwn: the edge's own endpoints' requests, summed the same way
 	// (the own share is ReqOwn / (ReqEx + ReqNC)).
 	ReqOwn float64
+	// NoOwn: the same bucket built from MiniMetrics.NoOwn (score_no_own,
+	// shadow); nil while no tick carried one.
+	NoOwn *bucket
 }
 
 
@@ -244,6 +258,21 @@ for host, m := range snap {
         b = &bucket{}
         slot[host] = b
     }
+    b.add(m, sec)
+    if m.NoOwn != nil {
+        if b.NoOwn == nil {
+            b.NoOwn = &bucket{}
+        }
+        b.NoOwn.add(*m.NoOwn, sec)
+    }
+}
+
+
+
+}
+
+// add folds one tick's MiniMetrics into the slot bucket.
+func (b *bucket) add(m MiniMetrics, sec float64) {
     b.Tot  += int(m.RPSTotal * sec)
     b.C3   += int(m.RPS3xx * sec)
     b.C4   += int(m.RPS4xx * sec)
@@ -292,11 +321,6 @@ for host, m := range snap {
     if m.PostRatio > b.PostRatioMax {
         b.PostRatioMax = m.PostRatio
     }
-
-}
-
-
-
 }
 
 func (lw *LongWindow) horizonSec() float64 {
@@ -314,6 +338,15 @@ func (lw *LongWindow) SumAll() map[string]bucket {
 	for _, slot := range lw.slots {
 		for h, b := range slot {
 			agg := out[h]
+			agg.merge(b)
+			out[h] = agg
+		}
+	}
+	return out
+}
+
+// merge sums a slot's bucket into the horizon's (SumAll), its NoOwn too.
+func (agg *bucket) merge(b *bucket) {
 			agg.Tot += b.Tot
 			agg.C3  += b.C3
 			agg.C4  += b.C4
@@ -349,6 +382,12 @@ func (lw *LongWindow) SumAll() map[string]bucket {
                         agg.BotNC += b.BotNC
                         agg.ReqEx += b.ReqEx
                         agg.ReqOwn += b.ReqOwn
+                        if b.NoOwn != nil {
+                                if agg.NoOwn == nil {
+                                        agg.NoOwn = &bucket{}
+                                }
+                                agg.NoOwn.merge(b.NoOwn)
+                        }
                         if b.PathDivMax > agg.PathDivMax {
                                 agg.PathDivMax = b.PathDivMax
                         }
@@ -358,10 +397,6 @@ func (lw *LongWindow) SumAll() map[string]bucket {
                         if b.PostRatioMax > agg.PostRatioMax {
                                 agg.PostRatioMax = b.PostRatioMax
                         }
-			out[h] = agg
-		}
-	}
-	return out
 }
 
 // SuspiciousTop returns top suspicious hosts over the long window.
@@ -647,6 +682,10 @@ func (lw *LongWindow) withNC(row SuspiciousRow, sig Signals, b bucket) Suspiciou
 		row.ExemptFrac = b.ReqEx / all
 		row.OwnFrac = b.ReqOwn / all
 		row.OwnKnown = true
+	}
+	if b.NoOwn != nil && b.NoOwn.Tot > 0 {
+		row.NoOwnKnown = true
+		row.ScoreNoOwn = lw.scorer.Score(bucketSignals(*b.NoOwn, lw.horizonSec())).Score
 	}
 	if b.ReqNC < ncMinReq {
 		return row
