@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.11
+
 ### Fixed
 - **`cfm mysqltop`: the per-user CPU / pressure columns and the four-panel
   layout are back.** The Bubble Tea rewrite merged the termui UI's four
@@ -31,8 +35,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (one point per perf window). A narrow queries panel drops `STATE`, then
   `DB`, to keep the statement visible; on a MariaDB that reports busy time
   but no CPU time, `LOAD` counts queries and `WAIT%` is not shown.
-
-## 2026.12.11
 
 ### Added
 - **MySQL governor: server-wide rates from `SHOW GLOBAL STATUS`.** On its
