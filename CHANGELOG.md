@@ -21,6 +21,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **MySQL governor: server-wide rates from `SHOW GLOBAL STATUS`.** On its
+  existing 5 s poll the governor now reads one `SHOW GLOBAL STATUS` and
+  publishes per-second rates (QPS, SELECT/INSERT/UPDATE/DELETE mix, slow
+  queries, bytes in/out, aborted connects, on-disk temp tables, InnoDB row
+  lock waits, buffer pool hit ratio) plus `Threads_running`. They are in
+  `/api/v1/mysql/state` (`Global`) and, with the last ~10 minutes, in the new
+  admin-only `/api/v1/mysql/status`. One query per tick whoever is watching;
+  a restart or `FLUSH STATUS` resets the baseline instead of showing negative
+  rates. Scoped (cPanel user) answers never carry them.
 - **`cfm mysqltop`: kill from the live UI.** `K` on a running query asks
   first: `y` = `KILL QUERY`, `C` = `KILL CONNECTION`, any other key cancels.
   It goes through the daemon's existing manual kill (audited in the kill ring
