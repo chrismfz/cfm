@@ -1109,6 +1109,10 @@ func init() {
 		// a tell) is asked on any vhost. Default on; needs
 		// CHALLENGE_GROUP_SHADOW and CHALLENGE_V2_CONFIRM_ASK.
 		webdet.ConfigureChallengeV2AskGroup(kvBool(kv, "CHALLENGE_V2_ASK_GROUP", true))
+		// ua_stack (2026-12-11): a Safari / CriOS UA over a cipher list
+		// Apple never sends, not via a known interceptor, asked on any vhost.
+		// Default off (SHADOW: the member is a reading on the would_ask line).
+		webdet.ConfigureChallengeV2AskUAStack(kvBool(kv, "CHALLENGE_V2_ASK_UA_STACK", false))
 		// The confirm fallback for a Rung-1 reject with no certain tell:
 		// off | audience (default: CHALLENGE_V2_CONFIRM_AUDIENCE, never a
 		// datacenter ASN) | all.

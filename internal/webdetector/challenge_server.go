@@ -1494,12 +1494,13 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			// Likewise under CHALLENGE_V2_ASK_PTR1: the one pointer event the
 			// ask already saw must not pass the re-post without the click.
 			// The group member's ask (G2) is remembered per PoW at the ask
-			// (groupAsked): its re-post needs the click, whatever input it
-			// reports.
+			// (groupAsked), and so is the ua_stack member's (uaStackAsked):
+			// its re-post needs the click, whatever input it reports.
 			case confirmOK && confirmInput(hsSig, r.Header.Get(clickHeader) == "1") &&
 				!(r.Header.Get(clickHeader) != "1" &&
 					((askKeyOn.Load() && confirmKeyOnly(hsSig)) || (askPtr1On.Load() && confirmPtr1(hsSig)) ||
-						(askGroupOn.Load() && wasGroupAsked(ipStr, host, powTok)))):
+						(askGroupOn.Load() && wasGroupAsked(ipStr, host, powTok)) ||
+						(askUAStackOn.Load() && wasUAStackAsked(ipStr, host, powTok)))):
 				solve.V2Confirm = confirmClicked
 				// A would_ask ask already reached the evidence readers on
 				// the withheld stream; the click's solve must not fold the
@@ -1569,9 +1570,10 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			if askRequired {
 				askClk, askClkAtSkip = askClkSuffix(host, time.Now())
 			}
-			// The group member (G2) is never skipped by C6: the farm's
-			// group must not pass on a people's vhost whose asks are clicked.
-			if askRequired && askClkAtSkip && askClkSkipOn.Load() && !confirmAskByGroup(solve) {
+			// The group (G2) and ua_stack members are never skipped by C6:
+			// the farm must not pass on a people's vhost whose asks are
+			// clicked.
+			if askRequired && askClkAtSkip && askClkSkipOn.Load() && !confirmAskCtxFree(solve) {
 				solve.AskSkip = askSkipClk + askClk
 			} else if askRequired && !confirmGoodBot(r.Context(), solve) {
 				solve.ConfirmByAsk = true
@@ -1579,12 +1581,16 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				// An ask the ordinary members would not have made here (none
 				// fired on a suspect vhost, or the C6 skip would have spared
 				// it) stays out of the vhost's ask_clk ledger: only the group
-				// asked it. Its re-post needs the click (groupAsked).
+				// or ua_stack member asked it. Its re-post needs the click
+				// (groupAsked, uaStackAsked).
 				if confirmAskOrdinary(solve) && !(askClkAtSkip && askClkSkipOn.Load()) {
 					askClicks.noteAskWith(host, ipStr, solve.AskCtx, solve.WouldAsk, time.Now())
 				}
 				if confirmAskByGroup(solve) {
 					noteGroupAsked(ipStr, host, powTok)
+				}
+				if confirmAskByUAStack(solve) {
+					noteUAStackAsked(ipStr, host, powTok)
 				}
 				solve.WouldGroup = wouldGroupOf(solve)
 				logging.LogfCHALLENGES("%s", solve.ConfirmLine())

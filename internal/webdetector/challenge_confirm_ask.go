@@ -133,7 +133,34 @@ var (
 	// group (G2, 2026-12-11): CHALLENGE_V2_ASK_GROUP (default on). See
 	// confirmAskByGroup.
 	askGroupOn atomic.Bool
+	// ua_stack (2026-12-11): CHALLENGE_V2_ASK_UA_STACK (default off: SHADOW).
+	// See confirmAskByUAStack.
+	askUAStackOn atomic.Bool
 )
+
+// ConfigureChallengeV2AskUAStack applies CHALLENGE_V2_ASK_UA_STACK (every
+// reload): the ua_stack member asks (challenge_ua_stack.go).
+func ConfigureChallengeV2AskUAStack(on bool) { askUAStackOn.Store(on) }
+
+// confirmAskByUAStack reports whether the ua_stack member asks this solve:
+// armed (CHALLENGE_V2_CONFIRM_ASK and CHALLENGE_V2_ASK_UA_STACK), a web solve
+// not already confirmed, and ua_stack among its would_ask members. Its own
+// rule, like group's: the pair, not the vhost, is the suspect (the farm's
+// Safari-UA passes came on people's vhosts and on the unsolicited grain,
+// which carry no ask_ctx), a key-only or ptr1 solve is asked whatever C2 /
+// _PTR1 say, the C6 skip never spares it, an ask only it makes is not
+// booked in the vhost's ask_clk ledger, and its re-post needs the button's click (uaStackAsked).
+// Still never a reject (D5b): the click passes.
+func confirmAskByUAStack(s ChallengeSolve) bool {
+	return confirmAskOn.Load() && askUAStackOn.Load() && s.Scope == "web" && s.V2Confirm == "" &&
+		hasAskMember(s.WouldAsk, wouldAskUAStackMember)
+}
+
+// confirmAskCtxFree reports an ask by a member with its own rule (no
+// ask_ctx): group or ua_stack.
+func confirmAskCtxFree(s ChallengeSolve) bool {
+	return confirmAskByGroup(s) || confirmAskByUAStack(s)
+}
 
 // ConfigureChallengeV2AskGroup applies CHALLENGE_V2_ASK_GROUP (every
 // reload): the group member asks (G2, docs/challenge-arming.md §4.4).
@@ -203,9 +230,10 @@ func askMembersQualify(wouldAsk string) bool {
 			if askDevNetsOn.Load() {
 				return true
 			}
-		case wouldAskGroupMember:
-			// asks only through confirmAskByGroup (its own rule: no
-			// ask_ctx); as one of the ordinary members it qualifies nothing
+		case wouldAskGroupMember, wouldAskUAStackMember:
+			// ask only through their own rules (confirmAskByGroup,
+			// confirmAskByUAStack: no ask_ctx); as ordinary members they
+			// qualify nothing
 		default:
 			return true
 		}
@@ -235,11 +263,11 @@ func askCtxQualifies(ctx string) bool {
 // (observeWouldAsk), so those are never asked; a crawler is exempt only
 // verified (confirmGoodBot, at the caller).
 func confirmAskRequired(s ChallengeSolve) bool {
-	return confirmAskByGroup(s) || confirmAskOrdinary(s)
+	return confirmAskCtxFree(s) || confirmAskOrdinary(s)
 }
 
-// confirmAskOrdinary is the would_ask rule without the group member: the
-// ordinary members on a suspect vhost. An ask only the group member makes
+// confirmAskOrdinary is the would_ask rule without the group and ua_stack
+// members: the ordinary members on a suspect vhost. An ask only those make
 // is not booked in the vhost's ask_clk ledger (the caller): a farm group's
 // unclicked asks on a people's vhost must not drain the click share the C6
 // skip reads for everyone else.
@@ -262,6 +290,27 @@ var groupAsked = pairTTLStore[struct{}]{
 	maxKeys:    50000,
 	sweepEvery: 5 * time.Second,
 	fullMsg:    "[challenge] group ask store full (%d): a group ask's re-post is read as an ordinary ask's",
+}
+
+// uaStackAsked is groupAsked for the ua_stack member: its re-post needs the
+// click whatever input it reports (a new connection could carry another
+// JA4).
+var uaStackAsked = pairTTLStore[struct{}]{
+	m:          map[string]time.Time{},
+	ttl:        confirmTokenTTL + confirmAskPowSlack,
+	maxKeys:    50000,
+	sweepEvery: 5 * time.Second,
+	fullMsg:    "[challenge] ua_stack ask store full (%d): a ua_stack ask's re-post is read as an ordinary ask's",
+}
+
+func noteUAStackAsked(ip, host, powTok string) {
+	uaStackAsked.put(confirmAskedKey(ip, host, powTok), struct{}{}, time.Now())
+}
+
+// wasUAStackAsked reports whether this PoW's ask was the ua_stack member's.
+func wasUAStackAsked(ip, host, powTok string) bool {
+	_, ok := uaStackAsked.get(confirmAskedKey(ip, host, powTok), time.Now())
+	return ok
 }
 
 func noteGroupAsked(ip, host, powTok string) {

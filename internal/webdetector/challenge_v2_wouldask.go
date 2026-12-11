@@ -148,6 +148,14 @@ var wouldAskMembers = []struct {
 	// whatever their own switches say (confirmAskByGroup). A solve with
 	// real input never reaches would_ask, so is never asked by it.
 	{wouldAskGroupMember, wouldAskGroup},
+	// ua_stack (2026-12-11, challenge_ua_stack.go): a Safari / CriOS UA over
+	// a TLS cipher list Apple's stack never sends (ua_stack=safari/not_apple),
+	// not through a known interceptor (AdGuard's part c). People with input
+	// carried it in no read; the farm's passes moved onto it. Asks with
+	// CHALLENGE_V2_ASK_UA_STACK on (default off: SHADOW), by its own rule
+	// like group: on any vhost, a key-only or ptr1 solve too
+	// (confirmAskByUAStack).
+	{wouldAskUAStackMember, wouldAskUAStack},
 }
 
 // wouldAskWeakMembers (2026-12-04, SHADOW, would_ask_weak=): readings that
@@ -179,6 +187,7 @@ const (
 	wouldAskDevNetsMin    = 3
 	wouldAskReSolveMember = "re_solve"
 	wouldAskGroupMember   = "group"
+	wouldAskUAStackMember = "ua_stack"
 	// wouldAskReSolveMin: two clearances already on the vhost in
 	// reSolveWindow, so this verify would be the third.
 	wouldAskReSolveMin = 2
