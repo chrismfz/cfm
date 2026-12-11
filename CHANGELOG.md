@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.11
+
 ### Added
 - **ChallengeV2: a solve that matches a known farm group is asked (G2).**
   A solve whose challenge-time readings match a live challenge group (the
@@ -93,8 +97,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   half the POSTs). On the 2026-12-11 fleet read it changes one endpoint
   (www.eydamth.gr's Joomla registration, lift 8.1, 34 accounts in a day).
 _Nothing yet._
-
-## 2026.12.11
 
 ### Fixed
 - **`cfm mysqltop`: the per-user CPU / pressure columns and the four-panel
