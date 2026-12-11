@@ -320,8 +320,11 @@ It reads only what the governor's poll already published (`/state`, `/cpu`,
   re-reads the connection live and refuses (409) when it now belongs to
   another user than the one on screen (`expect_user`, exact) or runs a
   statement younger than the one on screen (`expect_min_time`: its `TIME` is
-  below what was shown), so a refresh between looking and pressing `y` cannot
-  turn the kill onto a different statement.
+  below what was shown) or another statement text (`expect_info`, a short
+  hash of the text on screen; it catches a short query replaced by the same
+  user's next one, which `TIME` alone lets through), so a refresh between
+  looking and pressing `y` cannot turn the kill onto a different statement.
+  The same statement run again on that connection still matches.
 - `--user` / `--db` (comma lists, globs allowed) scope every panel, not only
   CPU and history: users, queries, the lock graph and the governor actions.
   With `--db` alone a user is shown when one of its connections is in a
@@ -358,6 +361,6 @@ On the daemon's API (`:6060` loopback, `:6061` TLS; see
 | `GET /api/v1/mysql/digests?top=50&schema=` | Top statement digests of the last minute, every schema (`schema`: patterns, as `db`) |
 | `GET /api/v1/mysql/user-{summary,kills,history}` | **Scoped**: filtered to the caller's own users/databases |
 | `GET /api/v1/mysql/user-digests?top=50` | **Scoped**: top statement digests of the caller's own schemas |
-| `POST /api/v1/mysql/user-kill?id=<pid>[&type=query\|connection][&expect_user=<u>][&expect_min_time=<s>]` | **Scoped**: kill one connection; a scoped caller only within its own (user, db); `expect_user` / `expect_min_time` refuse (409) a connection now held by another user or a newer statement |
+| `POST /api/v1/mysql/user-kill?id=<pid>[&type=query\|connection][&expect_user=<u>][&expect_min_time=<s>][&expect_info=<hash>]` | **Scoped**: kill one connection; a scoped caller only within its own (user, db); `expect_user` / `expect_min_time` / `expect_info` refuse (409) a connection now held by another user or another statement |
 
 Scope rules: `docs/endpoint_scope_inventory.md`.

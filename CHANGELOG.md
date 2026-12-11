@@ -25,8 +25,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   first: `y` = `KILL QUERY`, `C` = `KILL CONNECTION`, any other key cancels.
   It goes through the daemon's existing manual kill (audited in the kill ring
   and history), and `/api/v1/mysql/user-kill` takes new `expect_user=` /
-  `expect_min_time=` checks: a connection that another user or a newer
-  statement holds since the screen refreshed is refused (409), not killed.
+  `expect_min_time=` / `expect_info=` checks: a connection that another user
+  or another statement (time or text) holds since the screen refreshed is
+  refused (409), not killed.
 - **MySQL governor: top statement digests.** With `performance_schema` on,
   the governor reads the digest summary once a minute and keeps the last
   window's heaviest normalised statements per schema (calls, total/avg time,

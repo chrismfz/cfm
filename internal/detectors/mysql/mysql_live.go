@@ -167,7 +167,7 @@ var liveKillFunc = func(baseURL string, p Process, connection bool, users, dbs [
 	if connection {
 		typ = "connection"
 	}
-	return postUserKill(baseURL, strconv.FormatInt(p.ID, 10), typ, p.User, p.TimeSec, users, dbs)
+	return postUserKill(baseURL, strconv.FormatInt(p.ID, 10), typ, p.User, p.TimeSec, statementHash(p.Info), users, dbs)
 }
 
 const liveFlashFor = 8 * time.Second

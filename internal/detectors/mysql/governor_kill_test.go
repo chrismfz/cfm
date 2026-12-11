@@ -128,3 +128,73 @@ func TestUserKill_ExpectMinTimeRefusesANewerStatement(t *testing.T) {
 		t.Fatalf("bad expect_min_time: got %d", rr.Code)
 	}
 }
+
+// expect_info: the screen showed a 1 s statement; the same user's next
+// statement on that id is soon as old, so expect_min_time passes it. The
+// statement text does not.
+func TestUserKill_ExpectInfoRefusesAnotherStatement(t *testing.T) {
+	g := newKillTestGovernor()
+	g.state.Processes[0].Info = "UPDATE wp_options SET option_value = 'b'"
+	g.state.Processes[0].TimeSec = 1
+	seen := statementHash("SELECT * FROM wp_posts")
+	if rr := postKill(g, "id=1&expect_user=chris_wp&expect_min_time=1&expect_info="+seen); rr.Code != http.StatusConflict {
+		t.Fatalf("another statement: got %d, want 409 body=%s", rr.Code, rr.Body.String())
+	}
+	same := statementHash(g.state.Processes[0].Info)
+	if rr := postKill(g, "id=1&expect_user=chris_wp&expect_min_time=1&expect_info="+strings.ToUpper(same)); rr.Code == http.StatusConflict {
+		t.Fatalf("same statement: got 409 body=%s", rr.Body.String())
+	}
+	// Scope first: an out-of-scope id is 403 whatever expect_info says.
+	if rr := postKill(g, "id=2&user=chris_wp&expect_info="+seen); rr.Code != http.StatusForbidden {
+		t.Fatalf("out of scope + expect_info: got %d, want 403", rr.Code)
+	}
+}
+
+// The caller hashes the Info it decoded from /state's JSON, the daemon the
+// raw processlist text: a statement with invalid UTF-8 (a binary literal)
+// must hash the same on both sides.
+func TestStatementHash_SurvivesTheJSONRoundTrip(t *testing.T) {
+	raw := "INSERT INTO t VALUES ('\xff\xfe" + "abc')"
+	b, err := json.Marshal(Process{Info: raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen Process
+	if err := json.Unmarshal(b, &seen); err != nil {
+		t.Fatal(err)
+	}
+	if seen.Info == raw {
+		t.Fatal("fixture: the round trip should have changed the text")
+	}
+	if statementHash(seen.Info) != statementHash(raw) {
+		t.Fatalf("hash differs across the JSON round trip: %q vs %q", seen.Info, raw)
+	}
+	if statementHash("SELECT 1") == statementHash("SELECT 2") {
+		t.Fatal("different statements hash the same")
+	}
+}
+
+// The TUI's own kill call (liveKillFunc, the real one) sends what the screen
+// showed, and the daemon refuses when the id now runs another statement.
+func TestLiveKill_SendsWhatTheScreenShowed(t *testing.T) {
+	g := newKillTestGovernor()
+	g.state.Processes[0].Info = "UPDATE wp_options SET option_value = 'b'"
+	g.state.Processes[0].TimeSec = 1
+	var q string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q = r.URL.RawQuery
+		g.handleUserKill(w, r)
+	}))
+	defer ts.Close()
+
+	shown := Process{ID: 1, User: "chris_wp", DB: "chris_wp", TimeSec: 1, Info: "SELECT * FROM wp_posts"}
+	_, err := liveKillFunc(ts.URL, shown, false, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "another statement") {
+		t.Fatalf("kill of a replaced statement: err=%v (query %s)", err, q)
+	}
+	for _, want := range []string{"expect_user=chris_wp", "expect_min_time=1", "expect_info=" + statementHash(shown.Info)} {
+		if !strings.Contains(q, want) {
+			t.Fatalf("kill request %q lacks %q", q, want)
+		}
+	}
+}

@@ -1196,7 +1196,7 @@ func runMySQLUserKill(baseURL string, args []string) error {
 		return fmt.Errorf("user-kill: --type must be query or connection")
 	}
 
-	r, err := postUserKill(baseURL, id, typ, "", -1, users, dbs)
+	r, err := postUserKill(baseURL, id, typ, "", -1, "", users, dbs)
 	if err != nil {
 		return err
 	}
@@ -1216,11 +1216,12 @@ type userKillResp struct {
 }
 
 // postUserKill POSTs /api/v1/mysql/user-kill. typ is "", "query" or
-// "connection". expectUser / expectMinTime (>= 0), when set, make the daemon
-// refuse (409) if the connection now belongs to another user or runs a
-// statement younger than the one the caller saw. A refused or failed kill is
+// "connection". expectUser / expectMinTime (>= 0) / expectInfo (a
+// statementHash), when set, make the daemon refuse (409) if the connection
+// now belongs to another user or runs another statement than the one the
+// caller saw. A refused or failed kill is
 // an error carrying the server's message.
-func postUserKill(baseURL, id, typ, expectUser string, expectMinTime int64, users, dbs []string) (userKillResp, error) {
+func postUserKill(baseURL, id, typ, expectUser string, expectMinTime int64, expectInfo string, users, dbs []string) (userKillResp, error) {
 	var r userKillResp
 	path := "/api/v1/mysql/user-kill?id=" + url.QueryEscape(id)
 	if typ != "" {
@@ -1231,6 +1232,9 @@ func postUserKill(baseURL, id, typ, expectUser string, expectMinTime int64, user
 	}
 	if expectMinTime >= 0 {
 		path += "&expect_min_time=" + strconv.FormatInt(expectMinTime, 10)
+	}
+	if expectInfo != "" {
+		path += "&expect_info=" + url.QueryEscape(expectInfo)
 	}
 	for _, u := range users {
 		path += "&user=" + url.QueryEscape(u)
