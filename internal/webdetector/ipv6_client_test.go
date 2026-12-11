@@ -481,3 +481,30 @@ func noUAChallenged(t *testing.T, uris []string, status int) bool {
 	}
 	return false
 }
+
+// A malpath hit is emitted even when another rule emitted for the same IP
+// after it (the shared last-emit map once hid it: the hit was not newer than
+// that emit, so no CHALLENGE_PATHS decision, mark or revoke was ever set).
+func TestChallengePathsNotHiddenByAnotherRulesEmit(t *testing.T) {
+	e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute, ChallengePathsEnabled: true, ChallengePathsList: []string{"2:/.env"}, ChallengePathsCount: 2})
+	t0 := float64(time.Now().Add(-30 * time.Second).Unix())
+	const ip = "203.0.113.50"
+	for i := 0; i < 2; i++ {
+		e.ingest(LogRec{TS: t0 + float64(i), IP: ip, Host: "example.com", Method: "get", URI: "/.env", Status: 404, UA: "ua"}, "raw")
+	}
+	// Another rule (an error-ratio threshold) emitted for the IP after the
+	// malpath hits.
+	e.emitMu.Lock()
+	e.ipLastChalEmit[ip] = time.Now().Add(-10 * time.Second)
+	e.emitMu.Unlock()
+	out := make(chan core.Alert, 8)
+	e.emitIPChallenges(time.Now(), out)
+	close(out)
+	found := false
+	for a := range out {
+		found = found || (a.Extra["rule"] == "CHALLENGE_PATHS" && a.Key == ip)
+	}
+	if !found {
+		t.Fatal("the malpath hit was hidden by another rule's later emit")
+	}
+}

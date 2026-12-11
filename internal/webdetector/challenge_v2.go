@@ -569,6 +569,10 @@ func challengeV2UnsolicitedArms(scope string, s ChallengeSolve) bool {
 // carries (the section sink passes the alert's Extra["rule"]).
 const challengeV2PathsReason = "CHALLENGE_PATHS"
 
+// ChallengePathsRule is the malpath challenge's rule name (Extra["rule"] on
+// its alert, the bridge reason), for the section sink.
+const ChallengePathsRule = challengeV2PathsReason
+
 // challengeV2PathsArms reports whether a per-IP bridge challenge with this
 // reason writes a per-IP v2 mark: the malpath challenge (CHALLENGE_PATHS),
 // while CHALLENGE_V2_PATHS is on and the rung is enabled.

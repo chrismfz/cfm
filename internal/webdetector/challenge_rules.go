@@ -1052,14 +1052,21 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                                         skip := func() bool {
                                                 e.emitMu.Lock()
                                                 defer e.emitMu.Unlock()
-                                                last, ok := e.ipLastChalEmit[c.ip]
+                                                // The malpath rule's own last emit (ipLastPathsEmit), not
+                                                // any rule's: another rule's emit after this hit must not
+                                                // hide it.
+                                                if e.ipLastPathsEmit == nil {
+                                                        e.ipLastPathsEmit = make(map[string]time.Time)
+                                                }
+                                                last, ok := e.ipLastPathsEmit[c.ip]
                                                 if ok && !matchAt.After(last) {
                                                         return true
                                                 }
                                                 if ok && now.Sub(last) < cooldown {
                                                         return true
                                                 }
-                                                e.ipLastChalEmit[c.ip] = now
+                                                e.ipLastPathsEmit[c.ip] = now
+                                                e.ipLastChalEmit[c.ip] = now // the other rules' 5 s burst gate, as before
                                                 return false
                                         }()
                                         if skip {

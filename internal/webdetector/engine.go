@@ -681,6 +681,11 @@ type Engine struct {
 
 	// Challenge emit cooldown separate from blocks
 	ipLastChalEmit map[string]time.Time
+	// ipLastPathsEmit: the malpath challenge's own last emit per IP
+	// (CHALLENGE_PATHS). Sharing ipLastChalEmit, another rule's emit after a
+	// malpath hit kept that hit from ever being emitted (it was not newer
+	// than the last emit), so no mark, revoke or hold was set.
+	ipLastPathsEmit map[string]time.Time
 	// origin5xxFailing: the vhosts whose origin was failing at the last
 	// per-IP threshold pass (challenge_origin5xx.go), under emitMu.
 	origin5xxFailing map[string]struct{}
@@ -900,6 +905,7 @@ func NewEngine(cfg Config) *Engine {
 	}
 
 	e.ipLastChalEmit = make(map[string]time.Time)
+	e.ipLastPathsEmit = make(map[string]time.Time)
 	e.subnetLastChalEmit = make(map[string]time.Time)
 	e.subnetIPLastChalEmit = make(map[string]time.Time)
 	e.chalLast = make(map[string]chalCtx)
@@ -2638,6 +2644,11 @@ func (e *Engine) pruneEmitMaps(now time.Time) {
 			if t.Before(cutoff) {
 				delete(e.ipLastChalEmit, ip)
 			}
+		}
+	}
+	for ip, t := range e.ipLastPathsEmit {
+		if t.Before(cutoff) {
+			delete(e.ipLastPathsEmit, ip)
 		}
 	}
 	if e.subnetLastChalEmit != nil {

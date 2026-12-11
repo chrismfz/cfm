@@ -266,7 +266,12 @@ binds `::1`.
   Revisit only if the burn-in shows a client rotating its /64 there.
 
 - **A malpath hit inside another rule's challenge cooldown sets no v2 mark**
-  — [open]. Found by the /64 counters review (2026-11-20), pre-existing
+  — [done 2026-12-12]. Both sides in one change: the detector's malpath
+  rule has its own emit gate (`ipLastPathsEmit`), and the sink, inside
+  another rule's cooldown, still sets the malpath decision once
+  (`ChallengeIPWithReason` with `CHALLENGE_PATHS`: mark, revoke, hold) while
+  keeping the alert suppressed; inside the malpath rule's own cooldown
+  nothing changes. Found by the /64 counters review (2026-11-20), pre-existing
   and IPv4 too: the webdetector's per-IP challenge rules share one emit gate
   per address (5 s), and the sink's `CHALLENGE_COOLDOWN` (45 m shipped)
   returns before `ChallengeIPWithReason`, where the `CHALLENGE_PATHS` v2

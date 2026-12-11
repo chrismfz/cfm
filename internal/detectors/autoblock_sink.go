@@ -50,6 +50,9 @@ type sectionSink struct {
 type challengeState struct {
 	Count    int
 	LastSeen time.Time
+	// LastRule: the rule whose challenge stamped LastSeen (or, past it, the
+	// malpath decision set inside its cooldown).
+	LastRule string
 
 	// Suppressed re-triggers within cooldown (for summary only)
 	Suppressed   int
@@ -379,6 +382,29 @@ func (s *sectionSink) Publish(a core.Alert) {
 			}()
 
 			if suppressed {
+				// A malpath hit inside ANOTHER rule's cooldown still sets the
+				// malpath decision (its v2 mark, clearance revoke and hold:
+				// ChallengeIPWithReason with webdet.ChallengePathsRule). The
+				// cooldown spares the IP a second challenge alert, not the
+				// malpath consequences; before 2026-12-12 it returned first
+				// and a scanner already challenged by another rule kept its
+				// clearance. Inside the malpath rule's own cooldown nothing
+				// changes (challenge_v2.go: a client that waits out the
+				// decision is not re-challenged while the cooldown holds).
+				if out.Extra["rule"] == webdet.ChallengePathsRule && s.pol.Mode != "dryrun" && nginxBridge != nil {
+					s.chalMu.Lock()
+					st := s.chalState[ipStr]
+					other := st.LastRule != webdet.ChallengePathsRule
+					if other {
+						st.LastRule = webdet.ChallengePathsRule
+						s.chalState[ipStr] = st
+					}
+					s.chalMu.Unlock()
+					if other {
+						nginxBridge.ChallengeIPWithReason(ipStr, ttl, webdet.ChallengePathsRule)
+						out.Extra["malpath_marked"] = "1"
+					}
+				}
 				if out.Extra["challenge_log"] != "0" && out.Extra["challenge_log_suppressed"] == "1" {
 					logging.LogfCHALLENGES(
 						"[challenge] ip=%s rule=%s host=%s uri=%s ttl=%s enforced=%s cooldown=%s%s",
@@ -458,6 +484,7 @@ func (s *sectionSink) Publish(a core.Alert) {
 			defer s.chalMu.Unlock()
 			st := s.chalState[ipStr]
 			st.LastSeen = now
+			st.LastRule = out.Extra["rule"]
 			s.chalState[ipStr] = st
 		}
 
