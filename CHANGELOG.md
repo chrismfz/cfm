@@ -33,7 +33,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   rows examined, no-index use). Admin `/api/v1/mysql/digests`; scoped
   `/api/v1/mysql/user-digests` returns only the caller's own schemas. In
   `cfm mysqltop`, view `4`. Literals are `?` in the server's digest text, so
-  no values are shown.
+  no values are shown. MariaDB leaves server-side prepared statements out of
+  the digest table (PDO's default emulated prepares do appear).
 
 ### Changed
 - **`cfm mysqltop` live UI rewritten on Bubble Tea** (the first TUI off
@@ -43,6 +44,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `u` narrows the queries to one user, `?` lists the keys. Users now merge
   connections, CPU/queries and the 1h peak in one table; views: `1` overview,
   `2` charts + lock graph, `3` governor actions. Pause moved from `s` to `p`.
+  `--user`/`--db` now scope every panel (the old UI showed the whole server's
+  queries under a "scope" header).
   Still a pure client of the governor's 5 s poll: no extra MySQL load per
   window.
 

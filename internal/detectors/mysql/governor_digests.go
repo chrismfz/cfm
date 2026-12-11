@@ -308,7 +308,9 @@ func digestResponse(snap digestSnapshot) map[string]any {
 //
 //	GET /api/v1/mysql/digests?top=20[&schema=chris_wp]
 //
-// top: how many (default 50, 0 = all kept); schema: one schema, exact.
+// top: how many (default 50, 0 = all kept); schema: the schemas to keep, a
+// comma list (or repeated) with the same globs as ?db= elsewhere (chris_*),
+// so mysqltop --db reads the same set here as in its other panels.
 func (g *Governor) handleDigests(w http.ResponseWriter, r *http.Request) {
 	top, ok := parseTopParam(r, 50)
 	if !ok {
@@ -316,8 +318,8 @@ func (g *Governor) handleDigests(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var keep func(DigestStat) bool
-	if s := strings.TrimSpace(r.URL.Query().Get("schema")); s != "" {
-		keep = func(d DigestStat) bool { return strings.EqualFold(d.Schema, s) }
+	if schemas := parseMultiParam(r, "schema"); len(schemas) > 0 {
+		keep = func(d DigestStat) bool { return digestSchemaInScope(d.Schema, nil, schemas) }
 	}
 	writeGovernorJSON(w, http.StatusOK, digestResponse(g.digests.snapshot(keep, top)))
 }

@@ -254,13 +254,20 @@ false; `available` false when `performance_schema` is off).
 
 `DIGEST_TEXT` is the server's normalised statement: every literal is `?`, so
 it carries the shape and the table names, never values. The admin endpoint
-`/api/v1/mysql/digests` lists every schema; the scoped
+`/api/v1/mysql/digests` lists every schema (`?schema=` narrows it, globs and
+comma lists as `?db=` elsewhere); the scoped
 `/api/v1/mysql/user-digests` only the caller's own schemas: the scope filter
 injects the token's database patterns (its DB scope, or its cPanel owners as
 `<owner>` and `<owner>_*`), never only its MySQL user names, and a token with
 no database scope gets 403. A digest with no default schema is never returned
 to a scoped caller (it cannot be attributed to an account). Nothing
 queries MySQL on a viewer's request.
+
+MariaDB does not show server-side prepared statements (`COM_STMT_PREPARE` /
+`EXECUTE`, the binary protocol) in the digest table at all (measured on
+10.11). PHP's PDO with emulated prepares (its default, what WordPress and
+most PHP apps send) and mysqli's plain queries are text statements and do
+appear; an app that uses native prepares is missing from this view.
 
 ## CLI Reference — cfm mysqltop
 
@@ -315,6 +322,10 @@ It reads only what the governor's poll already published (`/state`, `/cpu`,
   statement younger than the one on screen (`expect_min_time`: its `TIME` is
   below what was shown), so a refresh between looking and pressing `y` cannot
   turn the kill onto a different statement.
+- `--user` / `--db` (comma lists, globs allowed) scope every panel, not only
+  CPU and history: users, queries, the lock graph and the governor actions.
+  With `--db` alone a user is shown when one of its connections is in a
+  matching database.
 
 **`cfm mysqltop text` (and a non-TTY `cfm mysqltop`) shows:**
 - Server flavor + mode (monitor/enforce)
@@ -344,7 +355,7 @@ On the daemon's API (`:6060` loopback, `:6061` TLS; see
 | `GET /api/v1/mysql/history/{events,summary,timeline}` | History store reads |
 | `POST /api/v1/mysql/history/{prune,truncate}` | History maintenance |
 | `GET /api/v1/mysql/cpu` | Per-user CPU/query deltas + perf_schema status flags |
-| `GET /api/v1/mysql/digests?top=50&schema=` | Top statement digests of the last minute, every schema |
+| `GET /api/v1/mysql/digests?top=50&schema=` | Top statement digests of the last minute, every schema (`schema`: patterns, as `db`) |
 | `GET /api/v1/mysql/user-{summary,kills,history}` | **Scoped**: filtered to the caller's own users/databases |
 | `GET /api/v1/mysql/user-digests?top=50` | **Scoped**: top statement digests of the caller's own schemas |
 | `POST /api/v1/mysql/user-kill?id=<pid>[&type=query\|connection][&expect_user=<u>][&expect_min_time=<s>]` | **Scoped**: kill one connection; a scoped caller only within its own (user, db); `expect_user` / `expect_min_time` refuse (409) a connection now held by another user or a newer statement |

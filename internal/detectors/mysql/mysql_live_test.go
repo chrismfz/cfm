@@ -355,3 +355,40 @@ func TestLive_KillFailureIsShown(t *testing.T) {
 		t.Fatalf("failure not shown:\n%s", s)
 	}
 }
+
+// --user/--db scope the panels too, not only the header and /cpu, /history.
+func TestScopeLiveState(t *testing.T) {
+	st := liveFixture().state
+	st.Processes = append([]Process{{ID: 300, User: "bob_shop", DB: "bob_shop", Command: "Sleep"}}, st.Running...)
+	st.LockGraph[0].Waiters[0].DB = "alice_wp"
+
+	if got := scopeLiveState(st, "", ""); len(got.Running) != 3 || len(got.PerUser) != 2 {
+		t.Fatalf("no scope must keep everything: %+v", got)
+	}
+
+	u := scopeLiveState(st, " Bob_Shop ", "")
+	if len(u.Running) != 1 || u.Running[0].ID != 201 || u.Running[0].Info == "" {
+		t.Fatalf("user scope: running %+v (query text must stay on the admin's terminal)", u.Running)
+	}
+	if len(u.PerUser) != 1 || u.PerUser[0].User != "bob_shop" || u.TotalConn != 50 {
+		t.Fatalf("user scope: per-user %+v total %d", u.PerUser, u.TotalConn)
+	}
+	if len(u.LockGraph) != 0 || len(u.RecentKills) != 1 || u.RecentKills[0].Reason == "" {
+		t.Fatalf("user scope: locks %+v kills %+v", u.LockGraph, u.RecentKills)
+	}
+
+	d := scopeLiveState(st, "", "alice_*")
+	if len(d.Running) != 2 || len(d.PerUser) != 1 || d.PerUser[0].User != "alice_wp" || d.TotalConn != 100 {
+		t.Fatalf("db scope: running %d per-user %+v total %d", len(d.Running), d.PerUser, d.TotalConn)
+	}
+	if len(d.LockGraph) != 1 || d.LockGraph[0].Blocker.Info != st.LockGraph[0].Blocker.Info {
+		t.Fatalf("db scope: lock graph %+v", d.LockGraph)
+	}
+
+	m := newLiveModel("http://x", "bob_shop", "")
+	m.w, m.h = 140, 40
+	m.applyData(liveFixture())
+	if v := ansi.Strip(m.View().Content); strings.Contains(v, "wp_options") {
+		t.Fatalf("a --user scope still shows another user's query:\n%s", v)
+	}
+}

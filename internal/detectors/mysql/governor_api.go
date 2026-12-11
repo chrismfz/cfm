@@ -633,6 +633,14 @@ func userDBMatch(user, db string, users, dbs []string) bool {
 // from the returned state.  These endpoints are intended for scoped plugin
 // use where the end-user should see counts and timings, not raw SQL.
 func filterGovernorState(s GovernorState, users, dbs []string) GovernorState {
+	return filterGovernorStateText(s, users, dbs, false)
+}
+
+// filterGovernorStateText is filterGovernorState with a choice about query
+// text. Only the admin's own terminal (mysqltop --user/--db, which read the
+// unfiltered /state) passes keepText=true; every scoped handler goes through
+// filterGovernorState, which strips it.
+func filterGovernorStateText(s GovernorState, users, dbs []string, keepText bool) GovernorState {
 	out := GovernorState{
 		Ts:      s.Ts,
 		Flavor:  s.Flavor,
@@ -658,7 +666,9 @@ func filterGovernorState(s GovernorState, users, dbs []string) GovernorState {
 	for _, p := range s.Running {
 		if userDBMatch(p.User, p.DB, users, dbs) {
 			safe := p
-			safe.Info = "" // strip query text — privacy
+			if !keepText {
+				safe.Info = "" // strip query text — privacy
+			}
 			out.Running = append(out.Running, safe)
 		}
 	}
@@ -674,13 +684,17 @@ func filterGovernorState(s GovernorState, users, dbs []string) GovernorState {
 			continue
 		}
 		safeLG := LockGroup{Blocker: lg.Blocker}
-		safeLG.Blocker.Info = "" // strip
+		if !keepText {
+			safeLG.Blocker.Info = "" // strip
+		}
 		for _, w := range lg.Waiters {
 			if !userDBMatch(w.User, w.DB, users, dbs) {
 				continue
 			}
 			sw := w
-			sw.Info = "" // strip
+			if !keepText {
+				sw.Info = "" // strip
+			}
 			safeLG.Waiters = append(safeLG.Waiters, sw)
 		}
 		if len(safeLG.Waiters) == 0 {
@@ -693,7 +707,9 @@ func filterGovernorState(s GovernorState, users, dbs []string) GovernorState {
 	for _, k := range s.RecentKills {
 		if userDBMatch(k.User, k.DB, users, dbs) {
 			safe := k
-			safe.Query = "" // strip query text — privacy
+			if !keepText {
+				safe.Query = "" // strip query text — privacy
+			}
 			out.RecentKills = append(out.RecentKills, safe)
 		}
 	}
