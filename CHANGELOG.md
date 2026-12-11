@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.11
+
 ### Added
 - **MySQL governor: server-wide rates from `SHOW GLOBAL STATUS`.** On its
   existing 5 s poll the governor now reads one `SHOW GLOBAL STATUS` and
