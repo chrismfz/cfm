@@ -30,6 +30,34 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   admin-only `/api/v1/mysql/status`. One query per tick whoever is watching;
   a restart or `FLUSH STATUS` resets the baseline instead of showing negative
   rates. Scoped (cPanel user) answers never carry them.
+- **`cfm mysqltop`: kill from the live UI.** `K` on a running query asks
+  first: `y` = `KILL QUERY`, `C` = `KILL CONNECTION`, any other key cancels.
+  It goes through the daemon's existing manual kill (audited in the kill ring
+  and history), and `/api/v1/mysql/user-kill` takes new `expect_user=` /
+  `expect_min_time=` / `expect_info=` checks: a connection that another user
+  or another statement (time or text) holds since the screen refreshed is
+  refused (409), not killed.
+- **MySQL governor: top statement digests.** With `performance_schema` on,
+  the governor reads the digest summary once a minute and keeps the last
+  window's heaviest normalised statements per schema (calls, total/avg time,
+  rows examined, no-index use). Admin `/api/v1/mysql/digests`; scoped
+  `/api/v1/mysql/user-digests` returns only the caller's own schemas. In
+  `cfm mysqltop`, view `4`. Literals are `?` in the server's digest text, so
+  no values are shown. MariaDB leaves server-side prepared statements out of
+  the digest table (PDO's default emulated prepares do appear).
+
+### Changed
+- **`cfm mysqltop` live UI rewritten on Bubble Tea** (the first TUI off
+  gizak/termui, through the new shared `internal/tui`). `enter` shows a
+  connection's full statement (and its lock role), a user's summary or a
+  governor action; `/` filters the focused table, `s`/`S` sort by any column,
+  `u` narrows the queries to one user, `?` lists the keys. Users now merge
+  connections, CPU/queries and the 1h peak in one table; views: `1` overview,
+  `2` charts + lock graph, `3` governor actions. Pause moved from `s` to `p`.
+  `--user`/`--db` now scope every panel (the old UI showed the whole server's
+  queries under a "scope" header).
+  Still a pure client of the governor's 5 s poll: no extra MySQL load per
+  window.
 
 ## 2026.12.10
 

@@ -213,6 +213,10 @@ type Governor struct {
 
 	// SHOW GLOBAL STATUS rates, read once per poll tick (governor_status.go).
 	globalStatus globalStatusTracker
+	// Top statement digests, read every digestPollEvery (governor_digests.go).
+	// lastDigestPoll is poll-goroutine only.
+	digests        digestTracker
+	lastDigestPoll time.Time
 }
 
 type killEntry struct {
@@ -378,6 +382,8 @@ func (g *Governor) poll(ctx context.Context) {
 
 	// Server-wide rates: one SHOW GLOBAL STATUS per tick, shared by every viewer.
 	state.Global = g.pollGlobalStatus(ctx)
+	// Statement digests: a slow cadence of its own (once a minute).
+	g.pollDigests(ctx)
 
 	// Notify on connection pressure
 	g.checkConnPressure(state)

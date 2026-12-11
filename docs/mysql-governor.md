@@ -260,6 +260,39 @@ The rates are in `GovernorState.Global` (`/api/v1/mysql/state`) and, with the
 last ~10 minutes of samples, in `/api/v1/mysql/status`. They are server-wide,
 so they are admin-only: the scoped answers never carry them.
 
+## Top statement digests
+
+When `performance_schema` is on, the governor reads
+`performance_schema.events_statements_summary_by_digest` once a minute (the
+digests that ran in the last 3 minutes, `LAST_SEEN`, heaviest 1000 first) and
+keeps the deltas of the last window: per (schema, digest) the calls, total and
+average time, rows examined and sent, statements that used no index, errors;
+the 100 that spent the most time are kept. A delta is taken against the
+previous read only. A digest the previous read did not return counts from zero
+when the server first saw it within the window (`FIRST_SEEN`); otherwise it
+only sets a baseline. A counter that went down (the summary table truncated, a
+restart) resets it. The `SUM_*` columns are read unsigned (the timer passes
+2^63 ps after ~107 days of one statement's time). A failed read drops the
+window rather than serving a stale one, and the answer says so (`read_ok`
+false; `available` false when `performance_schema` is off).
+
+`DIGEST_TEXT` is the server's normalised statement: every literal is `?`, so
+it carries the shape and the table names, never values. The admin endpoint
+`/api/v1/mysql/digests` lists every schema (`?schema=` narrows it, globs and
+comma lists as `?db=` elsewhere); the scoped
+`/api/v1/mysql/user-digests` only the caller's own schemas: the scope filter
+injects the token's database patterns (its DB scope, or its cPanel owners as
+`<owner>` and `<owner>_*`), never only its MySQL user names, and a token with
+no database scope gets 403. A digest with no default schema is never returned
+to a scoped caller (it cannot be attributed to an account). Nothing
+queries MySQL on a viewer's request.
+
+MariaDB does not show server-side prepared statements (`COM_STMT_PREPARE` /
+`EXECUTE`, the binary protocol) in the digest table at all (measured on
+10.11). PHP's PDO with emulated prepares (its default, what WordPress and
+most PHP apps send) and mysqli's plain queries are text statements and do
+appear; an app that uses native prepares is missing from this view.
+
 ## CLI Reference — cfm mysqltop
 
 ## 🖥️ Terminal UI
@@ -282,7 +315,46 @@ cfm mysqltop help                   # usage summary
 
 
 
-**`cfm mysqltop` (default view) shows:**
+**`cfm mysqltop` on a terminal** opens the live UI (Bubble Tea, `internal/tui`).
+It reads only what the governor's poll already published (`/state`, `/cpu`,
+`/history`, `/status`), so open windows add no load on MySQL.
+
+- **1 overview**: the connection gauge, a server line (QPS + trend, statement
+  mix, slow/s, `Threads_running`, buffer pool hit, bytes; "n/a" against a
+  daemon without `/api/v1/mysql/status`), then two panels: **Users**
+  (connections merged with CPU/queries/avg ms and the 1h peak) and **Running
+  queries**. `tab` switches the panel.
+- **2 charts** (`x` too): sparklines of connections and the server rates, and
+  the lock graph.
+- **3 governor actions**: recent kills and reaps.
+- **4 top statements**: the digests of the last minute by time spent
+  (calls, total/avg ms, rows examined, no-index count; `enter` shows the whole
+  normalised statement and rows examined per row sent).
+- `enter` opens the details: the **full statement** of a connection (with its
+  host, command, state and lock role), a user's summary with its running
+  queries, or a governor action. `↑/↓` scroll, `esc` closes.
+- `/` filters the focused table (words AND-ed, any column; `esc` clears),
+  `s` sorts by the next column, `S` reverses, `u` on a user shows only that
+  user's queries, `p` pauses, `r` refreshes, `?` lists every key.
+- `K` on a running query asks to kill it (`↑/↓` scroll the statement): `y`
+  sends `KILL QUERY` (the statement stops, the connection stays), `C`
+  (capital) `KILL CONNECTION`; any other key cancels. The kill goes through
+  the daemon (`/api/v1/mysql/user-kill`, `ManualKill`), so it is audited in
+  the kill ring and history (view 3) like the governor's own. The daemon
+  re-reads the connection live and refuses (409) when it now belongs to
+  another user than the one on screen (`expect_user`, exact) or runs a
+  statement younger than the one on screen (`expect_min_time`: its `TIME` is
+  below what was shown) or another statement text (`expect_info`, a short
+  hash of the text on screen; it catches a short query replaced by the same
+  user's next one, which `TIME` alone lets through), so a refresh between
+  looking and pressing `y` cannot turn the kill onto a different statement.
+  The same statement run again on that connection still matches.
+- `--user` / `--db` (comma lists, globs allowed) scope every panel, not only
+  CPU and history: users, queries, the lock graph and the governor actions.
+  With `--db` alone a user is shown when one of its connections is in a
+  matching database.
+
+**`cfm mysqltop text` (and a non-TTY `cfm mysqltop`) shows:**
 - Server flavor + mode (monitor/enforce)
 - Connection summary: total/max/pct, active/sleeping/locked with risk icons (🟢🟡🔴)
 - Per-user table: connections, active, sleeping, locked, max idle age, risk
@@ -311,7 +383,9 @@ On the daemon's API (`:6060` loopback, `:6061` TLS; see
 | `POST /api/v1/mysql/history/{prune,truncate}` | History maintenance |
 | `GET /api/v1/mysql/cpu` | Per-user CPU/query deltas + perf_schema status flags |
 | `GET /api/v1/mysql/status?n=60` | Server-wide SHOW GLOBAL STATUS rates (`current`) + the last samples (`series`, ~10 min kept) |
+| `GET /api/v1/mysql/digests?top=50&schema=` | Top statement digests of the last minute, every schema (`schema`: patterns, as `db`) |
 | `GET /api/v1/mysql/user-{summary,kills,history}` | **Scoped**: filtered to the caller's own users/databases |
-| `POST /api/v1/mysql/user-kill?id=<pid>` | **Scoped**: kill one connection; a scoped caller only within its own (user, db) |
+| `GET /api/v1/mysql/user-digests?top=50` | **Scoped**: top statement digests of the caller's own schemas |
+| `POST /api/v1/mysql/user-kill?id=<pid>[&type=query\|connection][&expect_user=<u>][&expect_min_time=<s>][&expect_info=<hash>]` | **Scoped**: kill one connection; a scoped caller only within its own (user, db); `expect_user` / `expect_min_time` / `expect_info` refuse (409) a connection now held by another user or another statement |
 
 Scope rules: `docs/endpoint_scope_inventory.md`.
