@@ -481,9 +481,12 @@ func TestLive_CPUPanelNoteAndCharts(t *testing.T) {
 	m = newTestLive(t, 160, 40)
 	for i := 0; i < 3; i++ {
 		d := liveFixture()
-		d.state.Ts = time.Unix(int64(1000+i*5), 0) // one governor poll each
+		d.cpu.Users = append(d.cpu.Users, UserPerfDelta{User: "w", QueryCount: int64(i + 1)}) // a new window each
 		m.Update(d)
 		m.Update(d) // the same window again: no second point
+		d2 := d
+		d2.state.Ts = d.state.Ts.Add(5 * time.Second)
+		m.Update(d2) // a governor poll that republished the same deltas: none either
 	}
 	if m.rbQueries.size != 4 { // newTestLive's poll + 3
 		t.Fatalf("one point per perf window: %d", m.rbQueries.size)
@@ -491,5 +494,30 @@ func TestLive_CPUPanelNoteAndCharts(t *testing.T) {
 	press(m, "2")
 	if s := ansi.Strip(m.render()); !strings.Contains(s, "qrys/win") || !strings.Contains(s, "avg ms") {
 		t.Fatalf("charts lack the perf series:\n%s", s)
+	}
+}
+
+// MariaDB userstat: CPU_TIME 0 with BUSY_TIME > 0 is no CPU timer. LOAD
+// falls back to queries and WAIT% is not computed (it would read 100%).
+func TestBuildCPURows_BusyWithoutCPUTime(t *testing.T) {
+	cpu := liveCPUResp{PerfSchemaOK: true, Users: []UserPerfDelta{
+		{User: "a", BusySec: 3, QueryCount: 10},
+		{User: "b", BusySec: 9, QueryCount: 40},
+	}}
+	rows := buildCPURows(GovernorState{}, cpu)
+	if rows[0].Num[5] != 25 || rows[1].Num[5] != 100 {
+		t.Fatalf("LOAD must fall back to queries: %v %v", rows[0].Num[5], rows[1].Num[5])
+	}
+	if rows[0].Cells[2] != "-" || rows[0].Level != tui.LevelNormal {
+		t.Fatalf("WAIT%% without a CPU timer: %q level %v", rows[0].Cells[2], rows[0].Level)
+	}
+}
+
+// At 120 columns the running queries panel still shows the statement.
+func TestLive_StatementVisibleAt120(t *testing.T) {
+	m := newTestLive(t, 120, 40)
+	s := assertScreen(t, m.render(), 120, 40)
+	if !strings.Contains(s, "UPDATE oc_cart SET qty=1") {
+		t.Fatalf("the statement must show in a 120-column overview:\n%s", s)
 	}
 }

@@ -239,7 +239,17 @@ type liveModel struct {
 	// Per perf window (the /cpu deltas): queries, average latency and CPU
 	// seconds summed over the users, as the termui UI charted them.
 	rbQueries, rbLat, rbCPU uiRing
-	cpuAt                   time.Time
+	cpuSig                  string
+}
+
+// perfSignature identifies one perf window by its deltas. Two windows with
+// exactly the same numbers for every user would merge into one point.
+func perfSignature(c liveCPUResp) string {
+	var b strings.Builder
+	for _, u := range c.Users {
+		fmt.Fprintf(&b, "%s|%g|%g|%d|%g;", u.User, u.CPUSec, u.BusySec, u.QueryCount, u.AvgQueryMsec)
+	}
+	return b.String()
 }
 
 func newLiveModel(baseURL, filterUser, filterDB string) *liveModel {
@@ -383,11 +393,12 @@ func (m *liveModel) applyData(d liveDataMsg) {
 		m.lastErr = "cpu: " + d.cpuErr.Error()
 	} else {
 		m.cpu = d.cpu
-		// One chart point per governor poll (the perf window), not per UI
-		// tick: the governor polls every 5 s, this window every 2 s. /cpu's
-		// own ts is the time of the request, so the poll's is the key.
-		if d.cpu.PerfSchemaOK && len(d.cpu.Users) > 0 && !d.state.Ts.IsZero() && !d.state.Ts.Equal(m.cpuAt) {
-			m.cpuAt = d.state.Ts
+		// One chart point per perf window, not per UI tick or governor poll:
+		// the governor recomputes the deltas every few polls and republishes
+		// them in between, and /cpu's ts is the time of the request. So the
+		// key is the deltas themselves.
+		if sig := perfSignature(d.cpu); d.cpu.PerfSchemaOK && len(d.cpu.Users) > 0 && sig != m.cpuSig {
+			m.cpuSig = sig
 			var q int64
 			var cpuS, weighted float64
 			for _, u := range d.cpu.Users {

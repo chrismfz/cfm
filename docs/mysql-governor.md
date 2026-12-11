@@ -332,7 +332,10 @@ It reads only what the governor's poll already published (`/state`, `/cpu`,
   **History (1h)** (peak and average connections, active and locked, and a
   `SAT` bar against the busiest user) below. `tab` / `shift+tab` walk the
   panels; the CPU panel says why it is empty (`performance_schema` off, or
-  no window yet).
+  no window yet). A narrow Running queries panel drops `STATE`, then `DB`,
+  so the statement keeps at least 25 cells (`enter` shows them all).
+  `WAIT%` needs CPU time: on a MariaDB `userstat` that reports none it
+  reads `-` and `LOAD` is the queries bar.
 - **2 charts** (`x` too): sparklines of connections, the per-window queries,
   average latency and CPU seconds (from the per-user deltas), the server
   rates, and the lock graph.

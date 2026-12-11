@@ -58,10 +58,12 @@ func queryColumns() []tui.Column {
 	return []tui.Column{
 		{Title: "PID", Width: 8, Align: tui.AlignRight, Numeric: true},
 		{Title: "USER", Width: 14},
-		{Title: "DB", Width: 14},
+		{Title: "DB", Width: 14, Optional: true},
 		{Title: "TIME", Width: 5, Align: tui.AlignRight, Numeric: true},
-		{Title: "STATE", Width: 14},
-		{Title: "QUERY", Flex: true, MinWidth: 10},
+		{Title: "STATE", Width: 14, Optional: true},
+		// A narrow panel drops STATE, then DB, so the statement keeps 25
+		// cells (enter shows all of it, and the hidden columns).
+		{Title: "QUERY", Flex: true, MinWidth: 25},
 	}
 }
 
@@ -133,15 +135,17 @@ func buildCPURows(s GovernorState, cpu liveCPUResp) []tui.Row {
 	nan := math.NaN()
 	byUser := make(map[string]UserPerfDelta, len(cpu.Users))
 	var topQ int64
-	hasCPU := false
+	// Busy time alone is not CPU time: MariaDB's userstat often reports
+	// CPU_TIME 0 with BUSY_TIME > 0, and then LOAD falls back to queries and
+	// WAIT% (busy minus CPU) means nothing.
+	hasCPU := cpu.PerfHasCPU
 	for _, u := range cpu.Users {
 		byUser[u.User] = u
 		topQ = max(topQ, u.QueryCount)
-		if u.CPUSec > 0 || u.BusySec > 0 {
+		if u.CPUSec > 0 {
 			hasCPU = true
 		}
 	}
-	hasCPU = hasCPU || cpu.PerfHasCPU
 	var order []string
 	seen := map[string]bool{}
 	for _, u := range s.PerUser {
@@ -160,7 +164,7 @@ func buildCPURows(s GovernorState, cpu liveCPUResp) []tui.Row {
 	for _, user := range order {
 		u := byUser[user]
 		wait, waitNum, lvl := "-", nan, tui.LevelNormal
-		if u.BusySec > 0 {
+		if hasCPU && u.BusySec > 0 {
 			w := max((u.BusySec-u.CPUSec)/u.BusySec*100, 0)
 			wait, waitNum = fmt.Sprintf("%.0f%%", w), w
 			switch {

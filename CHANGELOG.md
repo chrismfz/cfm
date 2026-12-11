@@ -27,7 +27,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   averages and locked peak, the `SAT` bar and the per-window queries /
   latency charts. The overview is again Connections and Running queries on
   top, CPU / queries and History (1h) below, under a Connection pressure
-  gauge; view `2` charts queries, average ms and CPU seconds per window again.
+  gauge; view `2` charts queries, average ms and CPU seconds per window again
+  (one point per perf window). A narrow queries panel drops `STATE`, then
+  `DB`, to keep the statement visible; on a MariaDB that reports busy time
+  but no CPU time, `LOAD` counts queries and `WAIT%` is not shown.
 
 ## 2026.12.11
 
