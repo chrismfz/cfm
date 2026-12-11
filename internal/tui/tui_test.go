@@ -282,3 +282,31 @@ func TestTable_ColumnFilterIsExact(t *testing.T) {
 		t.Fatal("ClearFilters removes both")
 	}
 }
+
+// A narrow table drops its Optional columns, the last first, so the flex
+// column keeps its MinWidth; the cells stay in the rows for the filter.
+func TestTable_OptionalColumnsDropWhenNarrow(t *testing.T) {
+	tb := NewTable(
+		Column{Title: "ID", Width: 4},
+		Column{Title: "AAA", Width: 10, Optional: true},
+		Column{Title: "BBB", Width: 10, Optional: true},
+		Column{Title: "TEXT", Flex: true, MinWidth: 20},
+	)
+	tb.SetRows([]Row{{ID: "1", Cells: []string{"1", "aaa", "bbb", "hello"}}})
+	wide := ansi.Strip(tb.View(DefaultTheme(), 60, 3, false))
+	if !strings.Contains(wide, "AAA") || !strings.Contains(wide, "BBB") {
+		t.Fatalf("wide table lost a column:\n%s", wide)
+	}
+	mid := ansi.Strip(tb.View(DefaultTheme(), 40, 3, false))
+	if !strings.Contains(mid, "AAA") || strings.Contains(mid, "BBB") {
+		t.Fatalf("40 cells: BBB (the last optional) goes first:\n%s", mid)
+	}
+	narrow := ansi.Strip(tb.View(DefaultTheme(), 26, 3, false))
+	if strings.Contains(narrow, "AAA") || !strings.Contains(narrow, "hello") {
+		t.Fatalf("26 cells: both optional columns go, the text stays:\n%s", narrow)
+	}
+	tb.SetFilter("bbb")
+	if tb.Len() != 1 {
+		t.Fatal("a dropped column's cells still match the filter")
+	}
+}

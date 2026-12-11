@@ -17,7 +17,10 @@ const (
 // Column describes one table column. Width is its fixed width in cells; a
 // column with Flex shares whatever width the fixed columns leave (at least
 // MinWidth). Numeric columns sort by the row's Num value and default to a
-// descending sort (the biggest first, as in top).
+// descending sort (the biggest first, as in top). An Optional column is
+// dropped from the view (the last one first) while the flex columns would
+// get less than their MinWidth; its cells stay in the rows, for the filter
+// and the sort.
 type Column struct {
 	Title    string
 	Width    int
@@ -25,6 +28,7 @@ type Column struct {
 	Flex     bool
 	Align    Align
 	Numeric  bool
+	Optional bool
 }
 
 // Row is one table row. ID keeps the cursor on the same row across a refresh
@@ -280,13 +284,47 @@ func cellAt(r Row, i int) string {
 }
 
 // widths lays the columns out in width cells, one space between columns.
+// A dropped Optional column gets width 0 and is not drawn.
 func (t *Table) widths(width int) []int {
-	ws := make([]int, len(t.cols))
-	if len(t.cols) == 0 {
-		return ws
+	hidden := make([]bool, len(t.cols))
+	for {
+		ws, fits := t.layout(width, hidden)
+		if fits {
+			return ws
+		}
+		drop := -1
+		for i := len(t.cols) - 1; i >= 0; i-- {
+			if t.cols[i].Optional && !hidden[i] {
+				drop = i
+				break
+			}
+		}
+		if drop < 0 {
+			return ws
+		}
+		hidden[drop] = true
 	}
-	fixed, flex := len(t.cols)-1, 0 // separators
+}
+
+// layout sizes the visible columns; fits is false when a flex column gets
+// less than its MinWidth.
+func (t *Table) layout(width int, hidden []bool) (ws []int, fits bool) {
+	ws = make([]int, len(t.cols))
+	fits = true
+	visible := 0
+	for i := range t.cols {
+		if !hidden[i] {
+			visible++
+		}
+	}
+	if visible == 0 {
+		return ws, true
+	}
+	fixed, flex := visible-1, 0 // separators
 	for i, c := range t.cols {
+		if hidden[i] {
+			continue
+		}
 		if c.Flex {
 			flex++
 			continue
@@ -297,17 +335,18 @@ func (t *Table) widths(width int) []int {
 	if flex > 0 {
 		left := width - fixed
 		for i, c := range t.cols {
-			if !c.Flex {
+			if hidden[i] || !c.Flex {
 				continue
 			}
 			w := left / flex
 			if w < c.MinWidth {
+				fits = false
 				w = c.MinWidth
 			}
 			ws[i] = max(w, 1)
 		}
 	}
-	return ws
+	return ws, fits
 }
 
 // View draws the heading and as many rows as fit in height lines, keeping
@@ -321,8 +360,11 @@ func (t *Table) View(th Theme, width, height int, focused bool) string {
 	var lines []string
 
 	// Heading, with the sort marker on the sort column.
-	head := make([]string, len(t.cols))
+	var head []string
 	for i, c := range t.cols {
+		if ws[i] == 0 {
+			continue // a dropped Optional column
+		}
 		title := c.Title
 		if i == t.sortCol {
 			if t.desc {
@@ -331,7 +373,7 @@ func (t *Table) View(th Theme, width, height int, focused bool) string {
 				title += "▲"
 			}
 		}
-		head[i] = t.align(title, ws[i], c.Align)
+		head = append(head, t.align(title, ws[i], c.Align))
 	}
 	lines = append(lines, th.ColHead.Render(Fit(strings.Join(head, " "), width)))
 
@@ -358,9 +400,12 @@ func (t *Table) View(th Theme, width, height int, focused bool) string {
 	}
 	for i := t.offset; i < len(t.visible) && len(lines) < height; i++ {
 		r := t.visible[i]
-		cells := make([]string, len(t.cols))
+		cells := make([]string, 0, len(t.cols))
 		for j, c := range t.cols {
-			cells[j] = t.align(cellAt(r, j), ws[j], c.Align)
+			if ws[j] == 0 {
+				continue
+			}
+			cells = append(cells, t.align(cellAt(r, j), ws[j], c.Align))
 		}
 		line := Fit(strings.Join(cells, " "), width)
 		if focused && i == t.cursor {

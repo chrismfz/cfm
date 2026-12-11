@@ -13,7 +13,10 @@ import (
 // Pure builders for the mysqltop live UI: governor data in, table rows and
 // modal text out. No I/O, so they are tested without a terminal.
 
-func userColumns() []tui.Column {
+// The overview is four panels, as in the termui UI it replaced: connections
+// and running queries on top, CPU / queries and the 1h history below.
+
+func connColumns() []tui.Column {
 	return []tui.Column{
 		{Title: "USER", Flex: true, MinWidth: 12},
 		{Title: "TOT", Width: 5, Align: tui.AlignRight, Numeric: true},
@@ -21,11 +24,30 @@ func userColumns() []tui.Column {
 		{Title: "SLP", Width: 5, Align: tui.AlignRight, Numeric: true},
 		{Title: "LCK", Width: 5, Align: tui.AlignRight, Numeric: true},
 		{Title: "IDLE", Width: 6, Align: tui.AlignRight, Numeric: true},
+		{Title: "RISK", Width: 6},
+	}
+}
+
+func cpuColumns() []tui.Column {
+	return []tui.Column{
+		{Title: "USER", Flex: true, MinWidth: 12},
 		{Title: "CPU_S", Width: 7, Align: tui.AlignRight, Numeric: true},
+		{Title: "WAIT%", Width: 6, Align: tui.AlignRight, Numeric: true},
 		{Title: "QRYS", Width: 7, Align: tui.AlignRight, Numeric: true},
-		{Title: "AVG_MS", Width: 8, Align: tui.AlignRight, Numeric: true},
-		{Title: "PEAK1H", Width: 7, Align: tui.AlignRight, Numeric: true},
-		{Title: "RISK", Width: 7},
+		{Title: "AVG_MS", Width: 7, Align: tui.AlignRight, Numeric: true},
+		{Title: "LOAD", Width: 8, Numeric: true},
+	}
+}
+
+func histColumns() []tui.Column {
+	return []tui.Column{
+		{Title: "USER", Flex: true, MinWidth: 12},
+		{Title: "PEAK", Width: 5, Align: tui.AlignRight, Numeric: true},
+		{Title: "AVG", Width: 6, Align: tui.AlignRight, Numeric: true},
+		{Title: "P_ACT", Width: 5, Align: tui.AlignRight, Numeric: true},
+		{Title: "A_ACT", Width: 6, Align: tui.AlignRight, Numeric: true},
+		{Title: "P_LCK", Width: 5, Align: tui.AlignRight, Numeric: true},
+		{Title: "SAT", Width: 10, Numeric: true},
 	}
 }
 
@@ -34,12 +56,14 @@ const queryColUser = 1
 
 func queryColumns() []tui.Column {
 	return []tui.Column{
-		{Title: "PID", Width: 9, Align: tui.AlignRight, Numeric: true},
-		{Title: "USER", Width: 16},
-		{Title: "DB", Width: 16},
-		{Title: "TIME", Width: 6, Align: tui.AlignRight, Numeric: true},
-		{Title: "STATE", Width: 20},
-		{Title: "QUERY", Flex: true, MinWidth: 10},
+		{Title: "PID", Width: 8, Align: tui.AlignRight, Numeric: true},
+		{Title: "USER", Width: 14},
+		{Title: "DB", Width: 14, Optional: true},
+		{Title: "TIME", Width: 5, Align: tui.AlignRight, Numeric: true},
+		{Title: "STATE", Width: 14, Optional: true},
+		// A narrow panel drops STATE, then DB, so the statement keeps 25
+		// cells (enter shows all of it, and the hidden columns).
+		{Title: "QUERY", Flex: true, MinWidth: 25},
 	}
 }
 
@@ -69,71 +93,147 @@ func userRisk(u UserStat) (string, tui.Level) {
 	return "ok", tui.LevelNormal
 }
 
-// buildUserRows merges the per-user connection counts, CPU/query deltas and
-// 1h history into one row per user. Users seen only in CPU or history (no
-// connection right now) are listed too, dimmed.
-func buildUserRows(s GovernorState, cpu liveCPUResp, hist liveHistoryResp) []tui.Row {
-	perf := make(map[string]UserPerfDelta, len(cpu.Users))
-	for _, u := range cpu.Users {
-		perf[u.User] = u
-	}
-	peak := make(map[string]UserHistoryStat, len(hist.Users))
-	for _, u := range hist.Users {
-		peak[u.User] = u
-	}
+// buildConnRows is one row per user with connections now.
+func buildConnRows(s GovernorState) []tui.Row {
 	nan := math.NaN()
-	perfCells := func(user string) (cells []string, nums []float64) {
-		p, ok := perf[user]
-		if !ok || !cpu.PerfSchemaOK {
-			return []string{"-", "-", "-"}, []float64{nan, nan, nan}
-		}
-		return []string{fmt.Sprintf("%.2f", p.CPUSec), strconv.FormatInt(p.QueryCount, 10), fmt.Sprintf("%.1f", p.AvgQueryMsec)},
-			[]float64{p.CPUSec, float64(p.QueryCount), p.AvgQueryMsec}
-	}
-	peakCell := func(user string) (string, float64) {
-		if h, ok := peak[user]; ok {
-			return strconv.Itoa(h.PeakConns), float64(h.PeakConns)
-		}
-		return "-", nan
-	}
-
-	var rows []tui.Row
-	seen := map[string]bool{}
+	rows := make([]tui.Row, 0, len(s.PerUser))
 	for _, u := range s.PerUser {
-		seen[u.User] = true
 		risk, lvl := userRisk(u)
-		pc, pn := perfCells(u.User)
-		hc, hn := peakCell(u.User)
 		rows = append(rows, tui.Row{
 			ID: u.User,
-			Cells: append(append([]string{u.User,
-				strconv.Itoa(u.Total), strconv.Itoa(u.Active), strconv.Itoa(u.Sleeping), strconv.Itoa(u.Locked),
-				formatAge(u.MaxSleepSec)}, pc...), hc, risk),
-			Num: append(append([]float64{nan,
-				float64(u.Total), float64(u.Active), float64(u.Sleeping), float64(u.Locked),
-				float64(u.MaxSleepSec)}, pn...), hn, nan),
+			Cells: []string{u.User, strconv.Itoa(u.Total), strconv.Itoa(u.Active), strconv.Itoa(u.Sleeping),
+				strconv.Itoa(u.Locked), formatAge(u.MaxSleepSec), risk},
+			Num: []float64{nan, float64(u.Total), float64(u.Active), float64(u.Sleeping),
+				float64(u.Locked), float64(u.MaxSleepSec), nan},
 			Level: lvl,
 		})
 	}
-	extra := func(user string) {
-		if seen[user] {
-			return
+	return rows
+}
+
+// cpuNote explains an empty CPU panel; "" when there is data to show.
+func cpuNote(cpu liveCPUResp) string {
+	switch {
+	case !cpu.PerfSchemaOK:
+		return "performance_schema is off: no per-user CPU or query counts (cfm mysqltop cpu shows how to enable it)"
+	case len(cpu.Users) == 0:
+		return "no data yet (the first CPU window needs two governor polls)"
+	}
+	return ""
+}
+
+// buildCPURows is the last perf window per user: CPU seconds, the share of
+// busy time spent waiting (I/O, locks: busy minus CPU), queries, average
+// latency and a LOAD bar. LOAD is CPU seconds (1 s = full) where the server
+// reports CPU time, otherwise queries relative to the busiest user (MariaDB
+// without a CPU timer). Users with connections come first, in the
+// connections panel's order.
+func buildCPURows(s GovernorState, cpu liveCPUResp) []tui.Row {
+	if !cpu.PerfSchemaOK {
+		return nil
+	}
+	nan := math.NaN()
+	byUser := make(map[string]UserPerfDelta, len(cpu.Users))
+	var topQ int64
+	// Busy time alone is not CPU time: MariaDB's userstat often reports
+	// CPU_TIME 0 with BUSY_TIME > 0, and then LOAD falls back to queries and
+	// WAIT% (busy minus CPU) means nothing.
+	hasCPU := cpu.PerfHasCPU
+	for _, u := range cpu.Users {
+		byUser[u.User] = u
+		topQ = max(topQ, u.QueryCount)
+		if u.CPUSec > 0 {
+			hasCPU = true
 		}
-		seen[user] = true
-		pc, pn := perfCells(user)
-		hc, hn := peakCell(user)
-		rows = append(rows, tui.Row{
-			ID:    user,
-			Cells: append(append([]string{user, "0", "0", "0", "0", "-"}, pc...), hc, ""),
-			Num:   append(append([]float64{nan, 0, 0, 0, 0, nan}, pn...), hn, nan),
-			Level: tui.LevelDim,
-		})
+	}
+	var order []string
+	seen := map[string]bool{}
+	for _, u := range s.PerUser {
+		if _, ok := byUser[u.User]; ok && !seen[u.User] {
+			order = append(order, u.User)
+			seen[u.User] = true
+		}
 	}
 	for _, u := range cpu.Users {
-		extra(u.User)
+		if !seen[u.User] {
+			order = append(order, u.User)
+			seen[u.User] = true
+		}
+	}
+	rows := make([]tui.Row, 0, len(order))
+	for _, user := range order {
+		u := byUser[user]
+		wait, waitNum, lvl := "-", nan, tui.LevelNormal
+		if hasCPU && u.BusySec > 0 {
+			w := max((u.BusySec-u.CPUSec)/u.BusySec*100, 0)
+			wait, waitNum = fmt.Sprintf("%.0f%%", w), w
+			switch {
+			case w >= 80:
+				lvl = tui.LevelCrit
+			case w >= 50:
+				lvl = tui.LevelWarn
+			}
+		}
+		var load float64
+		if hasCPU {
+			load = min(u.CPUSec*100, 100)
+		} else if topQ > 0 {
+			load = float64(u.QueryCount) / float64(topQ) * 100
+		}
+		rows = append(rows, tui.Row{
+			ID: user,
+			Cells: []string{user, fmt.Sprintf("%.3f", u.CPUSec), wait, strconv.FormatInt(u.QueryCount, 10),
+				fmt.Sprintf("%.1f", u.AvgQueryMsec), tui.Bar(load, 8)},
+			Num:   []float64{nan, u.CPUSec, waitNum, float64(u.QueryCount), u.AvgQueryMsec, load},
+			Level: lvl,
+		})
+	}
+	return rows
+}
+
+// buildHistRows is the last hour per user from the governor's history:
+// peak and average connections, active and locked, and a SAT bar (the peak
+// against the busiest user's). Users with connections come first.
+func buildHistRows(s GovernorState, hist liveHistoryResp) []tui.Row {
+	nan := math.NaN()
+	byUser := make(map[string]UserHistoryStat, len(hist.Users))
+	top := 0
+	for _, u := range hist.Users {
+		byUser[u.User] = u
+		top = max(top, u.PeakConns)
+	}
+	var order []string
+	seen := map[string]bool{}
+	for _, u := range s.PerUser {
+		if _, ok := byUser[u.User]; ok && !seen[u.User] {
+			order = append(order, u.User)
+			seen[u.User] = true
+		}
 	}
 	for _, u := range hist.Users {
-		extra(u.User)
+		if !seen[u.User] {
+			order = append(order, u.User)
+			seen[u.User] = true
+		}
+	}
+	rows := make([]tui.Row, 0, len(order))
+	for _, user := range order {
+		u := byUser[user]
+		sat := 0.0
+		if top > 0 {
+			sat = float64(u.PeakConns) / float64(top) * 100
+		}
+		lvl := tui.LevelNormal
+		if u.PeakLocked > 0 {
+			lvl = tui.LevelCrit
+		}
+		rows = append(rows, tui.Row{
+			ID: user,
+			Cells: []string{user, strconv.Itoa(u.PeakConns), fmt.Sprintf("%.1f", u.AvgConns), strconv.Itoa(u.PeakActive),
+				fmt.Sprintf("%.1f", u.AvgActive), strconv.Itoa(u.PeakLocked), tui.Bar(sat, 10)},
+			Num:   []float64{nan, float64(u.PeakConns), u.AvgConns, float64(u.PeakActive), u.AvgActive, float64(u.PeakLocked), sat},
+			Level: lvl,
+		})
 	}
 	return rows
 }
