@@ -177,7 +177,7 @@ var challengeJSONIDKeys = map[string]bool{
 
 // challengeJSONLists maps a list-valued key to its separator.
 var challengeJSONLists = map[string]string{
-	"tells": ",", "src": ",", "would_ask": "+", "hs_add_by": "+", "would_ask_weak": "+",
+	"tells": ",", "src": ",", "would_ask": "+", "ask_by": "+", "hs_add_by": "+", "would_ask_weak": "+",
 	"would_group_pre":      "+",
 	"would_group_pre_ja4n": "+",
 }

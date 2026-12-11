@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"cfm/internal/abuseshadow"
+	"cfm/internal/challengeasks"
 	"cfm/internal/cfmlog"
 	"cfm/internal/cputhrottle"
 	"cfm/internal/edgelog"
@@ -241,6 +242,7 @@ func RegisterSystemStatus(m *http.ServeMux, backend firewall.Backend) {
 	m.HandleFunc("/api/v1/system/edge-error-log", handleSystemEdgeErrorLog)
 	m.HandleFunc("/api/v1/system/waf-fp-hunt", handleSystemWAFFPHunt)
 	m.HandleFunc("/api/v1/system/abuse-shadow", handleSystemAbuseShadow)
+	m.HandleFunc("/api/v1/system/challenge-asks", handleSystemChallengeAsks)
 	m.HandleFunc("/api/v1/system/lsm-detections", handleSystemLSMDetections)
 	m.HandleFunc("/api/v1/system/lsm-status", handleSystemLSMStatus)
 	m.HandleFunc("/api/v1/system/config-drift", handleSystemConfigDrift)
@@ -678,6 +680,49 @@ func handleSystemAbuseShadow(w http.ResponseWriter, r *http.Request) {
 		"collected":     len(collected),
 		"truncated":     truncated,
 		"summary":       abuseshadow.Summarize(collected),
+	})
+}
+
+// handleSystemChallengeAsks sums the confirm step's asks from the tail of
+// the challenges log as JSON Lines (GET /api/v1/system/challenge-asks?lines=N;
+// C4, internal/challengeasks): the asks by step, by the rule that asked
+// (ask_by), by would_ask member, input and ask_ctx, by country / ASN / host,
+// the click share over settled asks, who clicked, the C6 skips, and the
+// would_ask members read on the passes nothing asked (the shadow members).
+// Read-only, admin-only: node-wide operator policy (the members, the rules,
+// the contexts). Backs the MCP challenge_asks tool. A missing JSON log
+// (CHALLENGE_JSON_LOG = 0) returns an empty summary with log_file "".
+func handleSystemChallengeAsks(w http.ResponseWriter, r *http.Request) {
+	if !webdet.RequireAdmin(w, r) {
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "method not allowed"})
+		return
+	}
+	lines := 0
+	if v := strings.TrimSpace(r.URL.Query().Get("lines")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			lines = n
+		}
+	}
+	var collected []string
+	logFile, scanned, err := challengeasks.ScanTail(r.Context(), lines, func(line string) {
+		collected = append(collected, line)
+	})
+	if err != nil {
+		w.WriteHeader(http.StatusBadGateway)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":            true,
+		"schema":        "system.challenge_asks.v1",
+		"log_file":      logFile,
+		"lines_scanned": scanned,
+		"summary":       challengeasks.Summarize(collected, time.Now()),
 	})
 }
 

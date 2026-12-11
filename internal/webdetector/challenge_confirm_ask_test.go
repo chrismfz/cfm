@@ -182,7 +182,7 @@ func TestVerify_AskClkSkipClears(t *testing.T) {
 		t.Fatalf("asked solve: %d withheld, want 1", len(withheld))
 	}
 	if withheld[0].AskClk != " ask_clk=40/30 would_skip_clk=1" ||
-		!strings.Contains(withheld[0].ConfirmLine(), " confirm=would_ask ask_clk=40/30 would_skip_clk=1") {
+		!strings.Contains(withheld[0].ConfirmLine(), " confirm=would_ask ask_by=ordinary ask_clk=40/30 would_skip_clk=1") {
 		t.Fatalf("asked solve: ask_clk %q", withheld[0].AskClk)
 	}
 }
