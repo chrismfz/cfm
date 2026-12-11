@@ -159,7 +159,9 @@ package webdetector
 //     a WAF challenge_v2 hit on a cleared client is still downgraded at the
 //     edge (post_clearance_action), never revoked. A rejected client that
 //     waits out the malpath decision (CHALLENGE_PATHS_TTL, 10m shipped) is
-//     not re-challenged while the sink's CHALLENGE_COOLDOWN holds — except
+//     not re-challenged while the sink's CHALLENGE_COOLDOWN holds (a malpath
+//     hit inside ANOTHER rule's cooldown still sets the malpath decision
+//     once: the sink's SetMalpathDecision, 2026-12-11) — except
 //     that a failed visit holds the challenge for an hour and a second one
 //     bans (CHALLENGE_V2_PATHS_REJECT_BAN, challenge_v2_paths_ban.go): a
 //     client that never fails a verify (it stops at the challenge page)
@@ -568,6 +570,10 @@ func challengeV2UnsolicitedArms(scope string, s ChallengeSolve) bool {
 // challengeV2PathsReason is the bridge reason the CHALLENGE_PATHS challenge
 // carries (the section sink passes the alert's Extra["rule"]).
 const challengeV2PathsReason = "CHALLENGE_PATHS"
+
+// ChallengePathsRule is the malpath challenge's rule name (Extra["rule"] on
+// its alert, the bridge reason), for the section sink.
+const ChallengePathsRule = challengeV2PathsReason
 
 // challengeV2PathsArms reports whether a per-IP bridge challenge with this
 // reason writes a per-IP v2 mark: the malpath challenge (CHALLENGE_PATHS),

@@ -50,6 +50,9 @@ type sectionSink struct {
 type challengeState struct {
 	Count    int
 	LastSeen time.Time
+	// LastRule: the rule whose challenge stamped LastSeen (or, past it, the
+	// malpath decision set inside its cooldown).
+	LastRule string
 
 	// Suppressed re-triggers within cooldown (for summary only)
 	Suppressed   int
@@ -379,9 +382,32 @@ func (s *sectionSink) Publish(a core.Alert) {
 			}()
 
 			if suppressed {
+				// A malpath hit inside ANOTHER rule's cooldown still sets the
+				// malpath decision once (SetMalpathDecision: the v2 path mark,
+				// the clearance revoke and the malpath hold; a live block is
+				// left alone and a longer live challenge is never shortened).
+				// The cooldown spares the IP a second challenge alert, not
+				// the malpath consequences; until 2026-12-11 it returned
+				// first and a scanner already challenged by another rule kept
+				// its clearance. Inside the malpath rule's own cooldown
+				// nothing changes (challenge_v2.go: a client that waits out
+				// the decision is not re-challenged while the cooldown holds).
+				if out.Extra["rule"] == webdet.ChallengePathsRule && s.pol.Mode != "dryrun" && nginxBridge != nil {
+					s.chalMu.Lock()
+					other := s.chalState[ipStr].LastRule != webdet.ChallengePathsRule
+					s.chalMu.Unlock()
+					if other && nginxBridge.SetMalpathDecision(ipStr, ttl) {
+						s.chalMu.Lock()
+						st := s.chalState[ipStr]
+						st.LastRule = webdet.ChallengePathsRule
+						s.chalState[ipStr] = st
+						s.chalMu.Unlock()
+						out.Extra["malpath_decision"] = "1"
+					}
+				}
 				if out.Extra["challenge_log"] != "0" && out.Extra["challenge_log_suppressed"] == "1" {
 					logging.LogfCHALLENGES(
-						"[challenge] ip=%s rule=%s host=%s uri=%s ttl=%s enforced=%s cooldown=%s%s",
+						"[challenge] ip=%s rule=%s host=%s uri=%s ttl=%s enforced=%s cooldown=%s%s%s",
 						ipStr,
 						firstNonEmpty(out.Extra["rule"], "WEB/CHALLENGE"),
 						webdet.LogToken(out.Extra["host"]),
@@ -390,6 +416,7 @@ func (s *sectionSink) Publish(a core.Alert) {
 						out.Extra["enforced"],
 						out.Extra["cooldown"],
 						enrSuffix,
+						malpathDecisionField(out.Extra),
 					)
 				}
 				if s.inner != nil {
@@ -458,6 +485,7 @@ func (s *sectionSink) Publish(a core.Alert) {
 			defer s.chalMu.Unlock()
 			st := s.chalState[ipStr]
 			st.LastSeen = now
+			st.LastRule = out.Extra["rule"]
 			s.chalState[ipStr] = st
 		}
 
@@ -1266,4 +1294,13 @@ func maxBlockTTL(extra map[string]string) time.Duration {
 		return 0
 	}
 	return d
+}
+
+// malpathDecisionField renders " malpath_decision=1" for a suppressed
+// malpath alert that still set the decision (the challenges log line).
+func malpathDecisionField(extra map[string]string) string {
+	if extra["malpath_decision"] == "1" {
+		return " malpath_decision=1"
+	}
+	return ""
 }
