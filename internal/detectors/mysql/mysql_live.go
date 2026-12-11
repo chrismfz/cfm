@@ -1,16 +1,26 @@
 package mysql
 
 import (
-	"cfm/internal/clihttp"
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
-	ui "github.com/gizak/termui/v3"
-	"github.com/gizak/termui/v3/widgets"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+
+	"cfm/internal/clihttp"
+	"cfm/internal/tui"
 )
+
+// `cfm mysqltop` live UI (Bubble Tea v2, internal/tui).
+//
+// The UI is a client of the daemon's governor: it only reads what the
+// governor's own poll published (/state, /cpu, /history, /status), so any
+// number of open windows add no load on the database. Nothing here queries
+// MySQL directly.
 
 // --------------------------------------------------------------------------
 // API response types
@@ -33,6 +43,32 @@ type liveHistoryResp struct {
 	Users       []UserHistoryStat `json:"users"`
 }
 
+// liveGlobalStatus mirrors the governor's GlobalStatus JSON (/api/v1/mysql/status).
+// It is decoded into a local type so the CLI also runs against a daemon that
+// predates the endpoint (the status line then reads "n/a").
+type liveGlobalStatus struct {
+	IntervalSec      float64 `json:"interval_sec"`
+	ThreadsConnected int64   `json:"threads_connected"`
+	ThreadsRunning   int64   `json:"threads_running"`
+	QPS              float64 `json:"qps"`
+	SelectPS         float64 `json:"select_ps"`
+	InsertPS         float64 `json:"insert_ps"`
+	UpdatePS         float64 `json:"update_ps"`
+	DeletePS         float64 `json:"delete_ps"`
+	SlowPS           float64 `json:"slow_ps"`
+	BytesInPS        float64 `json:"bytes_in_ps"`
+	BytesOutPS       float64 `json:"bytes_out_ps"`
+	TmpDiskTablesPS  float64 `json:"tmp_disk_tables_ps"`
+	RowLockWaitsPS   float64 `json:"row_lock_waits_ps"`
+	BufferPoolHitPct float64 `json:"buffer_pool_hit_pct"`
+}
+
+type liveStatusResp struct {
+	Current *liveGlobalStatus  `json:"current"`
+	Series  []liveGlobalStatus `json:"series"`
+	Error   string             `json:"error"`
+}
+
 func fetchLiveJSON(url string, v any) error {
 	resp, err := clihttp.Get(url)
 	if err != nil {
@@ -46,7 +82,7 @@ func fetchLiveJSON(url string, v any) error {
 }
 
 // --------------------------------------------------------------------------
-// UI-local ring buffer
+// UI-local ring buffer (connection trend; the server series comes from /status)
 // --------------------------------------------------------------------------
 
 const trendLen = 150 // ~5 min at 2 s ticks
@@ -66,13 +102,12 @@ func (r *uiRing) push(v float64) {
 }
 
 // slice returns the last n values in chronological order.
-// Always returns >=2 elements so termui Plot never panics.
 func (r *uiRing) slice(n int) []float64 {
 	if n > r.size {
 		n = r.size
 	}
-	if n < 2 {
-		return []float64{0, 0}
+	if n < 0 {
+		n = 0
 	}
 	out := make([]float64, n)
 	for i := 0; i < n; i++ {
@@ -83,772 +118,679 @@ func (r *uiRing) slice(n int) []float64 {
 }
 
 // --------------------------------------------------------------------------
-// liveTreeLabel — plain string satisfying fmt.Stringer for TreeNode.Value
+// Model
 // --------------------------------------------------------------------------
 
-type liveTreeLabel string
+const (
+	liveTick         = 2 * time.Second
+	liveHistoryEvery = 30 * time.Second // the 1h history moves slowly
+)
 
-func (l liveTreeLabel) String() string { return string(l) }
+type liveView int
 
-// --------------------------------------------------------------------------
-// Main live UI
-// --------------------------------------------------------------------------
+const (
+	viewOverview liveView = iota
+	viewCharts
+	viewKills
+)
+
+type livePanel int
+
+const (
+	panelUsers livePanel = iota
+	panelQueries
+)
+
+type liveTickMsg time.Time
+
+// liveDataMsg is one fetch round. hist is nil when history was not due.
+type liveDataMsg struct {
+	at        time.Time
+	state     GovernorState
+	stateErr  error
+	cpu       liveCPUResp
+	cpuErr    error
+	hist      *liveHistoryResp
+	histErr   error
+	status    liveStatusResp
+	statusErr error
+}
+
+type liveModel struct {
+	baseURL    string
+	filterUser string
+	filterDB   string
+
+	th   tui.Theme
+	w, h int
+
+	view  liveView
+	focus livePanel
+
+	users   *tui.Table
+	queries *tui.Table
+	kills   *tui.Table
+
+	modal  *tui.Modal
+	input  tui.LineInput
+	inputT *tui.Table // the table the filter prompt edits
+
+	state      GovernorState
+	cpu        liveCPUResp
+	hist       liveHistoryResp
+	histAt     time.Time
+	status     liveStatusResp
+	statusErr  string
+	lastErr    string
+	lastUpdate time.Time
+	paused     bool
+	inflight   bool
+
+	rbTotal, rbActive uiRing
+}
+
+func newLiveModel(baseURL, filterUser, filterDB string) *liveModel {
+	return &liveModel{
+		baseURL:    baseURL,
+		filterUser: filterUser,
+		filterDB:   filterDB,
+		th:         tui.DefaultTheme(),
+		w:          120,
+		h:          40,
+		users:      tui.NewTable(userColumns()...),
+		queries:    tui.NewTable(queryColumns()...),
+		kills:      tui.NewTable(killColumns()...),
+		focus:      panelQueries,
+		input:      tui.LineInput{Prompt: "filter: "},
+	}
+}
 
 func mysqlLiveUI(baseURL, filterUser, filterDB string) error {
-	if err := ui.Init(); err != nil {
-		return err
+	_, err := tea.NewProgram(newLiveModel(baseURL, filterUser, filterDB)).Run()
+	return err
+}
+
+func (m *liveModel) Init() tea.Cmd {
+	m.inflight = true
+	return tea.Batch(m.fetchCmd(true), liveTickCmd())
+}
+
+func liveTickCmd() tea.Cmd {
+	return tea.Tick(liveTick, func(t time.Time) tea.Msg { return liveTickMsg(t) })
+}
+
+func (m *liveModel) liveURL(path string) string {
+	q := url.Values{}
+	if m.filterUser != "" {
+		q.Set("user", m.filterUser)
 	}
-	defer ui.Close()
-
-	liveURL := func(path string) string {
-		q := url.Values{}
-		if filterUser != "" {
-			q.Set("user", filterUser)
-		}
-		if filterDB != "" {
-			q.Set("db", filterDB)
-		}
-
-		full := strings.TrimRight(baseURL, "/") + path
-		if enc := q.Encode(); enc != "" {
-			if strings.Contains(full, "?") {
-				return full + "&" + enc
-			}
-			return full + "?" + enc
-		}
-		return full
+	if m.filterDB != "" {
+		q.Set("db", m.filterDB)
 	}
-
-	// -----------------------------------------------------------------------
-	// Widgets
-	// -----------------------------------------------------------------------
-
-	header := widgets.NewParagraph()
-	header.Border = false
-	header.PaddingTop = 0
-	header.PaddingBottom = 0
-
-	helpBar := widgets.NewParagraph()
-	helpBar.Border = false
-	helpBar.PaddingTop = 0
-	helpBar.PaddingBottom = 0
-
-	// ---- View A: classic tables ----
-
-	connTable := widgets.NewTable()
-	connTable.Title = " MySQL Connections "
-	connTable.RowSeparator = false
-	connTable.FillRow = true
-	connTable.BorderStyle = ui.NewStyle(ui.ColorCyan)
-
-	queryTable := widgets.NewTable()
-	queryTable.Title = " Running Queries "
-	queryTable.RowSeparator = false
-	queryTable.FillRow = true
-	queryTable.BorderStyle = ui.NewStyle(ui.ColorMagenta)
-
-	cpuTable := widgets.NewTable()
-	cpuTable.Title = " CPU / Queries "
-	cpuTable.RowSeparator = false
-	cpuTable.FillRow = true
-	cpuTable.BorderStyle = ui.NewStyle(ui.ColorYellow)
-
-	histTable := widgets.NewTable()
-	histTable.Title = " History (1h) "
-	histTable.RowSeparator = false
-	histTable.FillRow = true
-	histTable.BorderStyle = ui.NewStyle(ui.ColorGreen)
-
-	// ---- View B: charts ----
-
-	connGauge := widgets.NewGauge()
-	connGauge.Title = " Connection Pressure "
-	connGauge.BarColor = ui.ColorGreen
-	connGauge.BorderStyle = ui.NewStyle(ui.ColorWhite)
-	connGauge.LabelStyle = ui.NewStyle(ui.ColorWhite, ui.ColorClear, ui.ModifierBold)
-
-	// Trend plot: total conns (cyan) + active conns (yellow)
-	trendPlot := widgets.NewPlot()
-	trendPlot.Title = " Conn Trend  [cyan=total  yellow=active] "
-	trendPlot.Data = [][]float64{{0, 0}, {0, 0}}
-	trendPlot.LineColors = []ui.Color{ui.ColorCyan, ui.ColorYellow}
-	trendPlot.DrawDirection = widgets.DrawLeft
-	trendPlot.AxesColor = ui.ColorWhite
-	trendPlot.HorizontalScale = 1
-
-	// QPS plot
-	qpsPlot := widgets.NewPlot()
-	qpsPlot.Title = " Queries / poll "
-	qpsPlot.Data = [][]float64{{0, 0}}
-	qpsPlot.LineColors = []ui.Color{ui.ColorCyan}
-	qpsPlot.DrawDirection = widgets.DrawLeft
-	qpsPlot.AxesColor = ui.ColorWhite
-	qpsPlot.HorizontalScale = 1
-
-	// Avg latency plot
-	latPlot := widgets.NewPlot()
-	latPlot.Title = " Avg Latency ms "
-	latPlot.Data = [][]float64{{0, 0}}
-	latPlot.LineColors = []ui.Color{ui.ColorYellow}
-	latPlot.DrawDirection = widgets.DrawLeft
-	latPlot.AxesColor = ui.ColorWhite
-	latPlot.HorizontalScale = 1
-
-	// Lock tree (replaces qps+lat when locks are active, in both views)
-	lockTree := widgets.NewTree()
-	lockTree.Title = " Lock Graph "
-	lockTree.TextStyle = ui.NewStyle(ui.ColorWhite)
-	lockTree.SelectedRowStyle = ui.NewStyle(ui.ColorBlack, ui.ColorRed)
-	lockTree.WrapText = false
-
-	// -----------------------------------------------------------------------
-	// Layout
-	// -----------------------------------------------------------------------
-
-	var W, H int
-	var plotPts int // data points that fit in a chart panel
-
-	const headerH = 1
-	const helpH = 1
-	const gaugeH = 3
-	const chrome = headerH + helpH // rows consumed by header+help in both views
-
-	chartView := false // false = View A (tables), true = View B (charts)
-
-	doLayout := func() {
-		W, H = ui.TerminalDimensions()
-
-		usable := H - chrome // rows available below header+help
-
-		// ---- View A layout ------------------------------------------------
-		// gauge (full width, gaugeH rows)
-		// Top half of remaining: connTable (left 38%) | queryTable (right 62%)
-		// Bottom half:           cpuTable  (left 38%) | histTable  (right 62%)
-		aTableY0 := chrome + gaugeH
-		aUsable := usable - gaugeH
-		topH := aUsable / 2
-		if topH < 6 {
-			topH = 6
+	full := strings.TrimRight(m.baseURL, "/") + path
+	if enc := q.Encode(); enc != "" {
+		if strings.Contains(full, "?") {
+			return full + "&" + enc
 		}
-		aTopY1 := aTableY0 + topH
-
-		aCol0W := W * 38 / 100
-		if aCol0W < 28 {
-			aCol0W = 28
-		}
-
-		connGauge.SetRect(0, chrome, W, chrome+gaugeH)
-		connTable.SetRect(0, aTableY0, aCol0W, aTopY1)
-		queryTable.SetRect(aCol0W, aTableY0, W, aTopY1)
-		cpuTable.SetRect(0, aTopY1, aCol0W, H)
-		histTable.SetRect(aCol0W, aTopY1, W, H)
-
-		// ---- View B layout ------------------------------------------------
-		// Row 0-chrome:  header + help (shared)
-		// Row chrome:    gauge (gaugeH rows, full width) — same widget, same rect
-		// Row chrome+gaugeH … H: trendPlot (left 50%) | right panel (50%)
-		//    right panel = qpsPlot (top 55%) + latPlot (bottom 45%)
-		//                  OR lockTree (full right) when locks active
-		bChartY0 := chrome + gaugeH
-		bChartH := H - bChartY0
-		if bChartH < 6 {
-			bChartH = 6
-		}
-		bMidX := W / 2
-
-		qpsH := bChartH * 55 / 100
-		if qpsH < 4 {
-			qpsH = 4
-		}
-
-		plotPts = bMidX - 4
-		if plotPts < 10 {
-			plotPts = 10
-		}
-		if plotPts > trendLen {
-			plotPts = trendLen
-		}
-
-		trendPlot.SetRect(0, bChartY0, bMidX, H)
-		qpsPlot.SetRect(bMidX, bChartY0, W, bChartY0+qpsH)
-		latPlot.SetRect(bMidX, bChartY0+qpsH, W, H)
-		lockTree.SetRect(bMidX, bChartY0, W, H)
-
-		// header/help always full width
-		header.SetRect(0, 0, W, headerH)
-		helpBar.SetRect(0, headerH, W, chrome)
+		return full + "?" + enc
 	}
-	doLayout()
+	return full
+}
 
-	// -----------------------------------------------------------------------
-	// Ring buffers
-	// -----------------------------------------------------------------------
-
-	var rbTotal, rbActive, rbQPS, rbLat uiRing
-
-	// -----------------------------------------------------------------------
-	// Runtime state
-	// -----------------------------------------------------------------------
-
-	selected := 0
-	paused := false
-	lastErr := ""
-	lastUpdate := time.Time{}
-
-	var state GovernorState
-	var cpu liveCPUResp
-	var hist liveHistoryResp
-
-	// -----------------------------------------------------------------------
-	// Column-width helper
-	// -----------------------------------------------------------------------
-
-	userColW := func() int {
-		switch {
-		case W >= 200:
-			return 28
-		case W >= 160:
-			return 22
-		case W >= 120:
-			return 18
-		default:
-			return 14
+// fetchCmd reads the governor's published state. Runs off the UI goroutine.
+func (m *liveModel) fetchCmd(withHistory bool) tea.Cmd {
+	stateURL := m.liveURL("/api/v1/mysql/state")
+	cpuURL := m.liveURL("/api/v1/mysql/cpu")
+	histURL := m.liveURL("/api/v1/mysql/history?window=1h&top=50")
+	statusURL := strings.TrimRight(m.baseURL, "/") + "/api/v1/mysql/status?n=120"
+	return func() tea.Msg {
+		d := liveDataMsg{at: time.Now()}
+		d.stateErr = fetchLiveJSON(stateURL, &d.state)
+		if d.stateErr != nil {
+			return d
 		}
-	}
-
-	// -----------------------------------------------------------------------
-	// Build functions — View A
-	// -----------------------------------------------------------------------
-
-	buildConnRows := func() {
-		uw := userColW()
-		rows := [][]string{{"USER", "TOT", "ACT", "SLP", "LCK", "MAX_IDLE", "RISK"}}
-		styles := map[int]ui.Style{0: ui.NewStyle(ui.ColorBlack, ui.ColorCyan)}
-		for i, u := range state.PerUser {
-			name := truncStr(u.User, uw)
-			risk, rowStyle := liveRiskRow(u)
-			if i == selected {
-				name = "▶ " + name
-				rowStyle = ui.NewStyle(ui.ColorBlack, ui.ColorCyan, ui.ModifierBold)
-			}
-			rows = append(rows, []string{
-				name,
-				fmt.Sprintf("%d", u.Total),
-				fmt.Sprintf("%d", u.Active),
-				fmt.Sprintf("%d", u.Sleeping),
-				fmt.Sprintf("%d", u.Locked),
-				formatAge(u.MaxSleepSec),
-				risk,
-			})
-			styles[i+1] = rowStyle
-		}
-		connTable.Rows = rows
-		connTable.RowStyles = styles
-		connTable.ColumnWidths = []int{uw + 2, 5, 5, 5, 5, 9, 8}
-	}
-
-	buildQueryRows := func() {
-		aCol0W := W * 38 / 100
-		if aCol0W < 28 {
-			aCol0W = 28
-		}
-		panelW := W - aCol0W - 2
-		const pidW, userW, dbW, timeW, stateW, sep = 8, 16, 14, 6, 18, 6
-		queryW := panelW - pidW - userW - dbW - timeW - stateW - sep
-		if queryW < 20 {
-			queryW = 20
-		}
-
-		rows := [][]string{{"PID", "USER", "DB", "TIME", "STATE", "QUERY"}}
-		styles := map[int]ui.Style{0: ui.NewStyle(ui.ColorBlack, ui.ColorMagenta)}
-		procs := state.Running
-		if len(procs) > 12 {
-			procs = procs[:12]
-		}
-		if len(procs) == 0 {
-			rows = append(rows, []string{"(none)", "", "", "", "", ""})
-		}
-		for i, p := range procs {
-			q := truncStr(strings.TrimSpace(p.Info), queryW)
-			if q == "" {
-				q = "-"
-			}
-			rows = append(rows, []string{
-				fmt.Sprintf("%d", p.ID),
-				truncStr(p.User, userW),
-				truncStr(p.DB, dbW),
-				formatAge(p.TimeSec),
-				truncStr(p.State, stateW),
-				q,
-			})
-			if isLockState(p.State) {
-				styles[i+1] = ui.NewStyle(ui.ColorRed)
-			} else if p.TimeSec >= 10 {
-				styles[i+1] = ui.NewStyle(ui.ColorYellow)
+		d.cpuErr = fetchLiveJSON(cpuURL, &d.cpu)
+		d.statusErr = fetchLiveJSON(statusURL, &d.status)
+		if withHistory {
+			var h liveHistoryResp
+			if d.histErr = fetchLiveJSON(histURL, &h); d.histErr == nil {
+				d.hist = &h
 			}
 		}
-		queryTable.Rows = rows
-		queryTable.RowStyles = styles
-		queryTable.ColumnWidths = []int{pidW, userW, dbW, timeW, stateW, queryW}
-	}
-
-	buildCPURows := func() {
-		uw := userColW() - 2
-		rows := [][]string{{"USER", "CPU_S", "WAIT%", "QRYS", "AVG_MS", "LOAD"}}
-		styles := map[int]ui.Style{0: ui.NewStyle(ui.ColorBlack, ui.ColorYellow)}
-		switch {
-		case !cpu.PerfSchemaOK:
-			rows = append(rows, []string{"(perf_schema OFF)", "", "", "", "", ""})
-		case len(cpu.Users) == 0:
-			rows = append(rows, []string{"(no data yet)", "", "", "", "", ""})
-		default:
-			byUser := make(map[string]UserPerfDelta, len(cpu.Users))
-			for _, u := range cpu.Users {
-				byUser[u.User] = u
-			}
-			for i, user := range orderedUsersFromStateOrCPU(&state, cpu.Users) {
-				u := byUser[user]
-				name := truncStr(user, uw)
-				if i == selected {
-					name = "▶ " + name
-					styles[i+1] = ui.NewStyle(ui.ColorBlack, ui.ColorCyan, ui.ModifierBold)
-				}
-				rows = append(rows, []string{
-					name,
-					fmt.Sprintf("%.3f", u.CPUSec),
-					waitPct(u.CPUSec, u.BusySec),
-					fmt.Sprintf("%d", u.QueryCount),
-					fmt.Sprintf("%.1f", u.AvgQueryMsec),
-					cpuBar(u.CPUSec),
-				})
-			}
-		}
-		cpuTable.Rows = rows
-		cpuTable.RowStyles = styles
-		cpuTable.ColumnWidths = []int{uw + 2, 7, 7, 6, 7, 12}
-	}
-
-	buildHistRows := func() {
-		uw := userColW() - 2
-		rows := [][]string{{"USER", "PEAK", "AVG", "P_ACT", "A_ACT", "P_LCK", "SAT"}}
-		styles := map[int]ui.Style{0: ui.NewStyle(ui.ColorBlack, ui.ColorGreen)}
-		byUser := make(map[string]UserHistoryStat, len(hist.Users))
-		for _, u := range hist.Users {
-			byUser[u.User] = u
-		}
-		seen := map[string]bool{}
-		var ordered []string
-		for _, u := range state.PerUser {
-			if _, ok := byUser[u.User]; ok {
-				ordered = append(ordered, u.User)
-				seen[u.User] = true
-			}
-		}
-		for _, u := range hist.Users {
-			if !seen[u.User] {
-				ordered = append(ordered, u.User)
-			}
-		}
-		for i, user := range ordered {
-			u := byUser[user]
-			name := truncStr(user, uw)
-			if i == selected {
-				name = "▶ " + name
-				styles[i+1] = ui.NewStyle(ui.ColorBlack, ui.ColorCyan, ui.ModifierBold)
-			} else if u.PeakLocked > 0 {
-				styles[i+1] = ui.NewStyle(ui.ColorRed)
-			}
-			rows = append(rows, []string{
-				name,
-				fmt.Sprintf("%d", u.PeakConns),
-				fmt.Sprintf("%.1f", u.AvgConns),
-				fmt.Sprintf("%d", u.PeakActive),
-				fmt.Sprintf("%.1f", u.AvgActive),
-				fmt.Sprintf("%d", u.PeakLocked),
-				histBar(u.PeakConns, hist.Users),
-			})
-		}
-		if len(rows) == 1 {
-			rows = append(rows, []string{"(no data)", "", "", "", "", "", ""})
-		}
-		histTable.Rows = rows
-		histTable.RowStyles = styles
-		histTable.ColumnWidths = []int{uw + 2, 5, 5, 6, 6, 6, 12}
-	}
-
-	// -----------------------------------------------------------------------
-	// Build functions — View B
-	// -----------------------------------------------------------------------
-
-	buildGauge := func() {
-		pct := int(state.ConnPct)
-		if pct < 0 {
-			pct = 0
-		}
-		if pct > 100 {
-			pct = 100
-		}
-		connGauge.Percent = pct
-		connGauge.Label = fmt.Sprintf(
-			"%d / %d  (%.0f%%)   active=%d   sleep=%d   locked=%d",
-			state.TotalConn, state.MaxConn, state.ConnPct,
-			state.ActiveConn, state.SleepConn, state.LockedConn,
-		)
-		switch {
-		case state.ConnPct >= 85:
-			connGauge.BarColor = ui.ColorRed
-		case state.ConnPct >= 70:
-			connGauge.BarColor = ui.ColorYellow
-		default:
-			connGauge.BarColor = ui.ColorGreen
-		}
-	}
-
-	buildTrendPlot := func() {
-		trendPlot.Data = [][]float64{
-			rbTotal.slice(plotPts),
-			rbActive.slice(plotPts),
-		}
-	}
-
-	buildQPSPlots := func() {
-		qpsPlot.Data = [][]float64{rbQPS.slice(plotPts)}
-		latPlot.Data = [][]float64{rbLat.slice(plotPts)}
-	}
-
-	buildLockTree := func() {
-		if len(state.LockGraph) == 0 {
-			lockTree.SetNodes([]*widgets.TreeNode{
-				{Value: liveTreeLabel("  (no locks)")},
-			})
-			return
-		}
-		roots := make([]*widgets.TreeNode, 0, len(state.LockGraph))
-		for _, g := range state.LockGraph {
-			node := &widgets.TreeNode{
-				Value: liveTreeLabel(fmt.Sprintf(
-					"⚡ pid=%-7d  %-16s  db=%-12s  %s  %s",
-					g.Blocker.ID, g.Blocker.User, g.Blocker.DB,
-					formatAge(g.Blocker.TimeSec),
-					truncStr(g.Blocker.Info, 55),
-				)),
-			}
-			for _, w := range g.Waiters {
-				node.Nodes = append(node.Nodes, &widgets.TreeNode{
-					Value: liveTreeLabel(fmt.Sprintf(
-						"  🔒 pid=%-7d  %-16s  %s  %s",
-						w.ID, w.User,
-						formatAge(w.TimeSec),
-						truncStr(w.Info, 45),
-					)),
-				})
-			}
-			roots = append(roots, node)
-		}
-		lockTree.SetNodes(roots)
-		lockTree.ExpandAll()
-	}
-
-	// -----------------------------------------------------------------------
-	// Shared header + help bar
-	// -----------------------------------------------------------------------
-
-	buildHeader := func() {
-		pausedTag := ""
-		if paused {
-			pausedTag = "  [PAUSED]"
-		}
-		errSuffix := ""
-		if lastErr != "" {
-			errSuffix = "  err=" + truncStr(lastErr, 55)
-		}
-		ts := ""
-		if !lastUpdate.IsZero() {
-			ts = "  updated=" + lastUpdate.Format("15:04:05")
-		}
-
-		viewTag := "tables"
-		if chartView {
-			viewTag = "charts"
-		}
-
-		header.Text = fmt.Sprintf(
-			" LIVE mysql%s  flavor=%s  mode=%s  view=%s%s%s",
-			pausedTag, state.Flavor, state.Mode, viewTag, ts, errSuffix,
-		)
-	}
-
-	buildHelp := func() {
-		pauseHint := ""
-		if paused {
-			pauseHint = "  [PAUSED — s/r to resume]"
-		}
-
-		scope := "all"
-		if filterUser != "" || filterDB != "" {
-			scope = fmt.Sprintf("user=%q db=%q", filterUser, filterDB)
-		}
-
-		if chartView {
-			helpBar.Text = fmt.Sprintf(
-				" q quit  x tables  s pause  r refresh%s  │  scope: %s  │  left: conn trend  right: qps+lat  (lock tree when locks active)",
-				pauseHint, scope,
-			)
-		} else {
-			helpBar.Text = fmt.Sprintf(
-				" q quit x charts ↑/↓ nav s pause r refresh%s | scope: %s",
-				pauseHint, scope,
-			)
-		}
-	}
-
-	// -----------------------------------------------------------------------
-	// Ring-buffer sample push (every fetch)
-	// -----------------------------------------------------------------------
-
-	pushSamples := func() {
-		rbTotal.push(float64(state.TotalConn))
-		rbActive.push(float64(state.ActiveConn))
-		var totalQ int64
-		var totalW float64
-		for _, u := range cpu.Users {
-			totalQ += u.QueryCount
-			totalW += float64(u.QueryCount) * u.AvgQueryMsec
-		}
-		rbQPS.push(float64(totalQ))
-		if totalQ > 0 {
-			rbLat.push(totalW / float64(totalQ))
-		} else {
-			rbLat.push(0)
-		}
-	}
-
-	// -----------------------------------------------------------------------
-	// Render — picks the right drawable set based on chartView
-	// -----------------------------------------------------------------------
-
-	render := func() {
-		buildHeader()
-		buildHelp()
-
-		var drawable []ui.Drawable
-		drawable = append(drawable, header, helpBar)
-
-		if chartView {
-			// View B — gauge + trend plot + qps/lat or lock tree
-			buildGauge()
-			buildTrendPlot()
-			buildQPSPlots()
-			buildLockTree()
-
-			drawable = append(drawable, connGauge, trendPlot)
-			if len(state.LockGraph) > 0 {
-				lockTree.Title = fmt.Sprintf(" Lock Graph (%d blocker(s)) ", len(state.LockGraph))
-				drawable = append(drawable, lockTree)
-			} else {
-				drawable = append(drawable, qpsPlot, latPlot)
-			}
-		} else {
-			// View A — gauge + four tables
-			buildGauge()
-			buildConnRows()
-			buildQueryRows()
-			buildCPURows()
-			buildHistRows()
-			drawable = append(drawable, connGauge, connTable, queryTable, cpuTable, histTable)
-		}
-
-		ui.Clear()
-		ui.Render(drawable...)
-	}
-
-	// -----------------------------------------------------------------------
-	// Fetch
-	// -----------------------------------------------------------------------
-
-	refreshAll := func() {
-		lastErr = ""
-		if err := fetchLiveJSON(liveURL("/api/v1/mysql/state"), &state); err != nil {
-			lastErr = err.Error()
-		} else {
-			if err2 := fetchLiveJSON(liveURL("/api/v1/mysql/cpu"), &cpu); err2 != nil {
-				lastErr = "cpu:" + err2.Error()
-			}
-			if err3 := fetchLiveJSON(liveURL("/api/v1/mysql/history?window=1h&top=50"), &hist); err3 != nil && lastErr == "" {
-				lastErr = "hist:" + err3.Error()
-			}
-			if selected >= len(state.PerUser) && len(state.PerUser) > 0 {
-				selected = len(state.PerUser) - 1
-			}
-		}
-		pushSamples()
-		lastUpdate = time.Now()
-		render()
-	}
-
-	refreshAll()
-
-	ticker := time.NewTicker(2 * time.Second)
-	defer ticker.Stop()
-	uiEvents := ui.PollEvents()
-
-	for {
-		select {
-		case e := <-uiEvents:
-			switch e.ID {
-			case "q", "<C-c>":
-				return nil
-
-			case "x", "X":
-				chartView = !chartView
-				doLayout() // recalculate rects for the new view
-				render()
-
-			case "j", "<Down>":
-				if !chartView && selected < len(state.PerUser)-1 {
-					selected++
-				}
-				render()
-
-			case "k", "<Up>":
-				if !chartView && selected > 0 {
-					selected--
-				}
-				render()
-
-			case "r":
-				paused = false
-				refreshAll()
-
-			case "s":
-				paused = !paused
-				render()
-
-			case "<Resize>":
-				doLayout()
-				render()
-			}
-
-		case <-ticker.C:
-			if !paused {
-				refreshAll()
-			}
-		}
+		return d
 	}
 }
 
 // --------------------------------------------------------------------------
-// Risk helpers
+// Update
 // --------------------------------------------------------------------------
 
-func connRisk(pct float64) string {
-	switch {
-	case pct >= 85:
-		return "🔴"
-	case pct >= 70:
-		return "🟡"
-	default:
-		return "🟢"
-	}
-}
+func (m *liveModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.w, m.h = msg.Width, msg.Height
+		return m, nil
 
-func liveRiskRow(u UserStat) (label string, style ui.Style) {
-	switch {
-	case u.Locked > 0:
-		return "LOCKED", ui.NewStyle(ui.ColorRed, ui.ColorClear, ui.ModifierBold)
-	case u.MaxSleepSec > 300:
-		return "STALE", ui.NewStyle(ui.ColorYellow)
-	case u.Active >= 3:
-		return "BUSY", ui.NewStyle(ui.ColorYellow)
-	default:
-		return "ok", ui.NewStyle(ui.ColorWhite)
-	}
-}
-
-// --------------------------------------------------------------------------
-// Display helpers
-// --------------------------------------------------------------------------
-
-func saturationText(state GovernorState, hist *liveHistoryResp) string {
-	if state.MaxConn <= 0 {
-		return "sat=-"
-	}
-	nowBar := percentBar(state.ConnPct)
-	if hist == nil || len(hist.Users) == 0 {
-		return "sat=" + nowBar
-	}
-	return fmt.Sprintf("sat=%s  hist_users=%d", nowBar, len(hist.Users))
-}
-
-func percentBar(pct float64) string {
-	const maxBar = 10
-	n := int((pct / 100.0) * maxBar)
-	if n < 0 {
-		n = 0
-	}
-	if n > maxBar {
-		n = maxBar
-	}
-	return "[" + strings.Repeat("█", n) + strings.Repeat("░", maxBar-n) + "]"
-}
-
-func histBar(peak int, all []UserHistoryStat) string {
-	const maxBar = 10
-	if len(all) == 0 || all[0].PeakConns == 0 {
-		return "[" + strings.Repeat("░", maxBar) + "]"
-	}
-	top := all[0].PeakConns
-	n := int(float64(peak) / float64(top) * maxBar)
-	if n < 0 {
-		n = 0
-	}
-	if n > maxBar {
-		n = maxBar
-	}
-	return "[" + strings.Repeat("█", n) + strings.Repeat("░", maxBar-n) + "]"
-}
-
-// --------------------------------------------------------------------------
-// Table ordering
-// --------------------------------------------------------------------------
-
-func orderedUsersFromStateOrCPU(state *GovernorState, cpu []UserPerfDelta) []string {
-	var out []string
-	seen := map[string]bool{}
-	if state != nil {
-		for _, u := range state.PerUser {
-			out = append(out, u.User)
-			seen[u.User] = true
+	case liveTickMsg:
+		cmds := []tea.Cmd{liveTickCmd()}
+		if !m.paused && !m.inflight {
+			m.inflight = true
+			cmds = append(cmds, m.fetchCmd(time.Since(m.histAt) >= liveHistoryEvery))
 		}
+		return m, tea.Batch(cmds...)
+
+	case liveDataMsg:
+		m.inflight = false
+		m.applyData(msg)
+		return m, nil
+
+	case tea.KeyPressMsg:
+		return m, m.handleKey(msg)
 	}
-	for _, u := range cpu {
-		if !seen[u.User] {
-			out = append(out, u.User)
+	return m, nil
+}
+
+func (m *liveModel) applyData(d liveDataMsg) {
+	m.lastUpdate = d.at
+	m.lastErr = ""
+	if d.stateErr != nil {
+		m.lastErr = d.stateErr.Error()
+		return
+	}
+	m.state = scopeLiveState(d.state, m.filterUser, m.filterDB)
+	if d.cpuErr != nil {
+		m.lastErr = "cpu: " + d.cpuErr.Error()
+	} else {
+		m.cpu = d.cpu
+	}
+	if d.hist != nil {
+		m.hist = *d.hist
+		m.histAt = d.at
+	} else if d.histErr != nil && m.lastErr == "" {
+		m.lastErr = "history: " + d.histErr.Error()
+	}
+	if d.statusErr != nil {
+		m.status = liveStatusResp{}
+		m.statusErr = d.statusErr.Error()
+	} else {
+		m.status = d.status
+		m.statusErr = d.status.Error
+	}
+	m.rbTotal.push(float64(m.state.TotalConn))
+	m.rbActive.push(float64(m.state.ActiveConn))
+	m.rebuildTables()
+}
+
+// scopeLiveState applies --user/--db to the admin's unfiltered /state, so the
+// panels show what the header's "scope" says (the /cpu and /history reads
+// already take the filter). Query text is kept: this is the admin's own
+// terminal. The values are the CLI's comma lists, read like the daemon's
+// parseMultiParam (trimmed, lower-cased, globs allowed).
+//
+// The daemon's scoped filter matches a user row on the user name alone, so a
+// --db-only scope would show no users; here a user is kept when one of its
+// connections is in a matching database.
+func scopeLiveState(s GovernorState, user, db string) GovernorState {
+	users, dbs := splitLiveFilter(user), splitLiveFilter(db)
+	if len(users) == 0 && len(dbs) == 0 {
+		return s
+	}
+	out := filterGovernorStateText(s, users, dbs, true)
+	if len(users) == 0 {
+		inScope := map[string]bool{}
+		for _, p := range s.Processes {
+			if userDBMatch(p.User, p.DB, nil, dbs) {
+				inScope[p.User] = true
+			}
+		}
+		out.TotalConn, out.ActiveConn, out.SleepConn, out.LockedConn = 0, 0, 0, 0
+		out.PerUser = nil
+		for _, u := range s.PerUser {
+			if inScope[u.User] {
+				out.PerUser = append(out.PerUser, u)
+				out.TotalConn += u.Total
+				out.ActiveConn += u.Active
+				out.SleepConn += u.Sleeping
+				out.LockedConn += u.Locked
+			}
+		}
+		out.ConnPct = 0
+		if out.MaxConn > 0 {
+			out.ConnPct = float64(out.TotalConn) / float64(out.MaxConn) * 100
 		}
 	}
 	return out
 }
 
-// --------------------------------------------------------------------------
-// String utilities
-// --------------------------------------------------------------------------
-
-func truncStr(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
+func splitLiveFilter(v string) []string {
+	var out []string
+	for _, part := range strings.Split(v, ",") {
+		if s := strings.TrimSpace(strings.ToLower(part)); s != "" {
+			out = append(out, s)
+		}
 	}
-	if n <= 2 {
-		return string(r[:n])
-	}
-	return string(r[:n-2]) + ".."
+	return out
 }
 
-// intMax returns the larger of a and b.
-// Named intMax to avoid conflicting with the Go 1.21+ builtin max.
-func intMax(a, b int) int {
-	if a > b {
-		return a
+func (m *liveModel) rebuildTables() {
+	m.users.SetRows(buildUserRows(m.state, m.cpu, m.hist))
+	m.queries.SetRows(buildQueryRows(m.state))
+	m.kills.SetRows(buildKillRows(m.state.RecentKills))
+}
+
+// activeTable is the table the cursor keys act on.
+func (m *liveModel) activeTable() *tui.Table {
+	switch m.view {
+	case viewKills:
+		return m.kills
+	case viewOverview:
+		if m.focus == panelUsers {
+			return m.users
+		}
+		return m.queries
 	}
-	return b
+	return nil
+}
+
+func (m *liveModel) handleKey(k tea.KeyPressMsg) tea.Cmd {
+	key := k.String()
+	if key == "ctrl+c" {
+		return tea.Quit
+	}
+
+	// Filter prompt owns the keyboard while active; the table follows each key.
+	if m.input.Active {
+		m.input.HandleKey(k)
+		if m.inputT != nil {
+			m.inputT.SetFilter(m.input.Value)
+		}
+		return nil
+	}
+
+	// A modal owns the keyboard while open.
+	if m.modal != nil {
+		switch key {
+		case "esc", "q", "enter", "?":
+			m.modal = nil
+		case "up", "k":
+			m.modal.Scroll(-1)
+		case "down", "j":
+			m.modal.Scroll(1)
+		case "pgup", "b":
+			m.modal.PageUp()
+		case "pgdown", "space", "f":
+			m.modal.PageDown()
+		}
+		return nil
+	}
+
+	t := m.activeTable()
+	switch key {
+	case "q":
+		return tea.Quit
+	case "?", "h":
+		m.modal = tui.NewModal("cfm mysqltop — keys", tui.HelpText(liveHelpSections()))
+		m.modal.Footer = "esc close"
+	case "1":
+		m.view = viewOverview
+	case "2", "x":
+		if m.view == viewCharts {
+			m.view = viewOverview
+		} else {
+			m.view = viewCharts
+		}
+	case "3":
+		m.view = viewKills
+	case "tab", "shift+tab":
+		if m.view == viewOverview {
+			if m.focus == panelUsers {
+				m.focus = panelQueries
+			} else {
+				m.focus = panelUsers
+			}
+		}
+	case "p", "space":
+		m.paused = !m.paused
+	case "r":
+		m.paused = false
+		if !m.inflight {
+			m.inflight = true
+			return m.fetchCmd(true)
+		}
+	case "up", "k":
+		if t != nil {
+			t.Move(-1)
+		}
+	case "down", "j":
+		if t != nil {
+			t.Move(1)
+		}
+	case "pgup":
+		if t != nil {
+			t.PageUp()
+		}
+	case "pgdown":
+		if t != nil {
+			t.PageDown()
+		}
+	case "home", "g":
+		if t != nil {
+			t.Home()
+		}
+	case "end", "G":
+		if t != nil {
+			t.End()
+		}
+	case "s", ">":
+		if t != nil {
+			t.NextSort()
+		}
+	case "S", "<":
+		if t != nil {
+			c, _ := t.Sort()
+			if c >= 0 {
+				t.SortBy(c) // same column again flips the direction
+			}
+		}
+	case "/":
+		if t != nil {
+			m.inputT = t
+			m.input.Value = t.Filter()
+			m.input.Start()
+		}
+	case "esc":
+		if t != nil && t.Filtered() {
+			t.ClearFilters()
+		}
+	case "u":
+		// On a user row: show only that user's queries.
+		if m.view == viewOverview && m.focus == panelUsers {
+			if r, ok := m.users.Selected(); ok {
+				m.queries.ClearFilters()
+				m.queries.SetColumnFilter(queryColUser, r.ID) // exact: chris is not chris_wp
+				m.focus = panelQueries
+			}
+		}
+	case "enter":
+		m.openDetail()
+	}
+	return nil
+}
+
+func (m *liveModel) openDetail() {
+	switch {
+	case m.view == viewKills:
+		if r, ok := m.kills.Selected(); ok {
+			for _, k := range m.state.RecentKills {
+				if killRowID(k) == r.ID {
+					m.modal = tui.NewModal("Governor action", killDetail(k))
+					break
+				}
+			}
+		}
+	case m.view == viewOverview && m.focus == panelQueries:
+		if r, ok := m.queries.Selected(); ok {
+			pid, _ := strconv.ParseInt(r.ID, 10, 64)
+			for _, p := range m.state.Running {
+				if p.ID == pid {
+					m.modal = tui.NewModal(fmt.Sprintf("Connection %d", p.ID), processDetail(p, m.state))
+					break
+				}
+			}
+		}
+	case m.view == viewOverview && m.focus == panelUsers:
+		if r, ok := m.users.Selected(); ok {
+			m.modal = tui.NewModal("User "+r.ID, userDetail(r.ID, m.state, m.cpu, m.hist))
+		}
+	}
+	if m.modal != nil {
+		m.modal.Footer = "↑/↓ scroll  esc close"
+	}
+}
+
+// --------------------------------------------------------------------------
+// View
+// --------------------------------------------------------------------------
+
+func (m *liveModel) View() tea.View {
+	v := tea.NewView(m.render())
+	v.AltScreen = true
+	v.WindowTitle = "cfm mysqltop"
+	return v
+}
+
+func (m *liveModel) render() string {
+	w, h := m.w, m.h
+	if w < 60 || h < 15 {
+		return tui.Block(fmt.Sprintf("terminal too small (%dx%d, need 60x15) — q quits", w, h), w, h)
+	}
+
+	top := []string{m.headerLine(w), m.connLine(w), m.statusLine(w)}
+	var bottom string
+	if m.input.Active {
+		bottom = m.input.View(m.th, w)
+	} else {
+		bottom = tui.HelpBar(m.th, w, liveHelpBar(m.view))
+	}
+	bodyH := h - len(top) - 1
+
+	var body string
+	switch m.view {
+	case viewCharts:
+		body = m.chartsView(w, bodyH)
+	case viewKills:
+		body = tui.Panel(m.th, m.panelTitle("Governor actions", m.kills), m.kills.View(m.th, w-2, bodyH-2, true), w, bodyH, true)
+	default:
+		usersH := max(bodyH*2/5, 5)
+		queriesH := bodyH - usersH
+		uf, qf := m.focus == panelUsers, m.focus == panelQueries
+		body = lipgloss.JoinVertical(lipgloss.Left,
+			tui.Panel(m.th, m.panelTitle("Users", m.users), m.users.View(m.th, w-2, usersH-2, uf), w, usersH, uf),
+			tui.Panel(m.th, m.panelTitle("Running queries", m.queries), m.queries.View(m.th, w-2, queriesH-2, qf), w, queriesH, qf),
+		)
+	}
+
+	screen := strings.Join(append(top, body, bottom), "\n")
+	if m.modal != nil {
+		return m.modal.View(m.th, w, h)
+	}
+	return screen
+}
+
+func (m *liveModel) panelTitle(name string, t *tui.Table) string {
+	if !t.Filtered() {
+		return fmt.Sprintf("%s (%d)", name, t.Len())
+	}
+	s := fmt.Sprintf("%s (%d/%d)", name, t.Len(), t.Total())
+	if t == m.queries {
+		if u := t.ColumnFilter(queryColUser); u != "" {
+			s += fmt.Sprintf(" user=%q", u)
+		}
+	}
+	if f := t.Filter(); f != "" {
+		s += fmt.Sprintf(" filter=%q", f)
+	}
+	return tui.Clean(s)
+}
+
+func (m *liveModel) headerLine(w int) string {
+	parts := []string{m.th.Header.Render("cfm mysqltop")}
+	if m.state.Flavor != "" {
+		parts = append(parts, tui.Clean(m.state.Flavor))
+	}
+	if m.state.Mode != "" {
+		mode := m.state.Mode
+		if mode == "enforce" {
+			mode = m.th.LevelStyle(tui.LevelWarn).Render(mode)
+		}
+		parts = append(parts, "mode="+mode)
+	}
+	if m.filterUser != "" || m.filterDB != "" {
+		parts = append(parts, fmt.Sprintf("scope user=%q db=%q", m.filterUser, m.filterDB))
+	}
+	if !m.lastUpdate.IsZero() {
+		parts = append(parts, "updated "+m.lastUpdate.Format("15:04:05"))
+	}
+	if m.paused {
+		parts = append(parts, m.th.LevelStyle(tui.LevelWarn).Render("[PAUSED]"))
+	}
+	if m.lastErr != "" {
+		parts = append(parts, m.th.LevelStyle(tui.LevelCrit).Render("err: "+tui.Clean(m.lastErr)))
+	}
+	return tui.Fit(strings.Join(parts, "  "), w)
+}
+
+func (m *liveModel) connLine(w int) string {
+	s := m.state
+	lvl := tui.PctLevel(s.ConnPct)
+	bar := m.th.LevelStyle(lvl).Render(tui.Bar(s.ConnPct, 20))
+	locked := fmt.Sprintf("locked %d", s.LockedConn)
+	if s.LockedConn > 0 {
+		locked = m.th.LevelStyle(tui.LevelCrit).Render(locked)
+	}
+	line := fmt.Sprintf("Conn %s %d/%d %.0f%%  active %d  sleep %d  %s",
+		bar, s.TotalConn, s.MaxConn, s.ConnPct, s.ActiveConn, s.SleepConn, locked)
+	if n := len(s.LockGraph); n > 0 {
+		line += m.th.LevelStyle(tui.LevelCrit).Render(fmt.Sprintf("  %d blocker(s)", n))
+	}
+	return tui.Fit(line, w)
+}
+
+func (m *liveModel) statusLine(w int) string {
+	g := m.status.Current
+	if g == nil {
+		why := "n/a"
+		if m.statusErr != "" {
+			why = "n/a (" + tui.Clean(m.statusErr) + ")"
+		}
+		return m.th.LevelStyle(tui.LevelDim).Render(tui.Fit("Server "+why, w))
+	}
+	if g.IntervalSec == 0 {
+		return m.th.LevelStyle(tui.LevelDim).Render(tui.Fit(
+			fmt.Sprintf("Server running %d  (rates after the next governor poll)", g.ThreadsRunning), w))
+	}
+	slow := fmt.Sprintf("slow %.2f/s", g.SlowPS)
+	if g.SlowPS > 0 {
+		slow = m.th.LevelStyle(tui.LevelWarn).Render(slow)
+	}
+	hit := "-"
+	if g.BufferPoolHitPct >= 0 {
+		hit = fmt.Sprintf("%.1f%%", g.BufferPoolHitPct)
+		if g.BufferPoolHitPct < 95 {
+			hit = m.th.LevelStyle(tui.LevelWarn).Render(hit)
+		}
+	}
+	line := fmt.Sprintf("QPS %s %s  sel %s ins %s upd %s del %s  %s  running %d  bp hit %s  in %s/s out %s/s",
+		fmtRate(g.QPS), m.th.LevelStyle(tui.LevelOK).Render(tui.Sparkline(statusSeries(m.status.Series, func(s liveGlobalStatus) float64 { return s.QPS }), 12)),
+		fmtRate(g.SelectPS), fmtRate(g.InsertPS), fmtRate(g.UpdatePS), fmtRate(g.DeletePS),
+		slow, g.ThreadsRunning, hit, fmtBytes(g.BytesInPS), fmtBytes(g.BytesOutPS))
+	return tui.Fit(line, w)
+}
+
+func (m *liveModel) chartsView(w, h int) string {
+	leftW := w / 2
+	rightW := w - leftW
+	sw := max(leftW-26, 10)
+	row := func(label string, vals []float64, cur string) string {
+		return tui.Fit(label, 10) + " " + tui.Fit(cur, 10) + " " + m.th.LevelStyle(tui.LevelOK).Render(tui.Sparkline(vals, sw))
+	}
+	pick := func(f func(liveGlobalStatus) float64) []float64 { return statusSeries(m.status.Series, f) }
+	last := func(vals []float64, f func(float64) string) string {
+		if len(vals) == 0 {
+			return "-"
+		}
+		return f(vals[len(vals)-1])
+	}
+	num := func(v float64) string { return strconv.FormatFloat(v, 'f', 0, 64) }
+
+	tot, act := m.rbTotal.slice(sw), m.rbActive.slice(sw)
+	lines := []string{
+		row("conns", tot, last(tot, num)),
+		row("active", act, last(act, num)),
+		"",
+	}
+	if len(m.status.Series) > 0 {
+		for _, s := range []struct {
+			label string
+			f     func(liveGlobalStatus) float64
+			fmt   func(float64) string
+		}{
+			{"qps", func(g liveGlobalStatus) float64 { return g.QPS }, fmtRate},
+			{"select/s", func(g liveGlobalStatus) float64 { return g.SelectPS }, fmtRate},
+			{"write/s", func(g liveGlobalStatus) float64 { return g.InsertPS + g.UpdatePS + g.DeletePS }, fmtRate},
+			{"slow/s", func(g liveGlobalStatus) float64 { return g.SlowPS }, func(v float64) string { return fmt.Sprintf("%.2f", v) }},
+			{"running", func(g liveGlobalStatus) float64 { return float64(g.ThreadsRunning) }, num},
+			{"lockwait/s", func(g liveGlobalStatus) float64 { return g.RowLockWaitsPS }, func(v float64) string { return fmt.Sprintf("%.2f", v) }},
+			{"tmpdisk/s", func(g liveGlobalStatus) float64 { return g.TmpDiskTablesPS }, func(v float64) string { return fmt.Sprintf("%.2f", v) }},
+			{"out B/s", func(g liveGlobalStatus) float64 { return g.BytesOutPS }, fmtBytes},
+		} {
+			vals := pick(s.f)
+			lines = append(lines, row(s.label, vals, last(vals, s.fmt)))
+		}
+		lines = append(lines, "", m.th.Desc.Render(fmt.Sprintf("server series: last %d governor polls", len(m.status.Series))))
+	} else {
+		lines = append(lines, m.th.LevelStyle(tui.LevelDim).Render("server rates n/a (daemon without /api/v1/mysql/status)"))
+	}
+	left := tui.Panel(m.th, "Trends", strings.Join(lines, "\n"), leftW, h, false)
+	right := tui.Panel(m.th, fmt.Sprintf("Lock graph (%d)", len(m.state.LockGraph)), tui.Clean(lockGraphText(m.state.LockGraph)), rightW, h, false)
+	return lipgloss.JoinHorizontal(lipgloss.Top, left, right)
+}
+
+func statusSeries(series []liveGlobalStatus, f func(liveGlobalStatus) float64) []float64 {
+	out := make([]float64, 0, len(series))
+	for _, s := range series {
+		if s.IntervalSec == 0 {
+			continue // first sample / after a restart: no rates
+		}
+		out = append(out, f(s))
+	}
+	return out
+}
+
+// --------------------------------------------------------------------------
+// Help
+// --------------------------------------------------------------------------
+
+func liveHelpBar(v liveView) []tui.Binding {
+	bs := []tui.Binding{{Keys: "q", Desc: "quit"}, {Keys: "?", Desc: "help"}}
+	switch v {
+	case viewOverview:
+		bs = append(bs, tui.Binding{Keys: "tab", Desc: "panel"}, tui.Binding{Keys: "enter", Desc: "details"},
+			tui.Binding{Keys: "/", Desc: "filter"}, tui.Binding{Keys: "s/S", Desc: "sort"}, tui.Binding{Keys: "u", Desc: "user's queries"})
+	case viewKills:
+		bs = append(bs, tui.Binding{Keys: "enter", Desc: "details"}, tui.Binding{Keys: "/", Desc: "filter"}, tui.Binding{Keys: "s/S", Desc: "sort"})
+	}
+	return append(bs, tui.Binding{Keys: "1/2/3", Desc: "overview/charts/actions"}, tui.Binding{Keys: "p", Desc: "pause"}, tui.Binding{Keys: "r", Desc: "refresh"})
+}
+
+func liveHelpSections() []tui.HelpSection {
+	return []tui.HelpSection{
+		{Title: "Views", Bindings: []tui.Binding{
+			{Keys: "1", Desc: "overview: users + running queries"},
+			{Keys: "2 / x", Desc: "charts: trends + lock graph"},
+			{Keys: "3", Desc: "governor actions (kills, reaps)"},
+			{Keys: "tab", Desc: "switch panel (overview)"},
+		}},
+		{Title: "Tables", Bindings: []tui.Binding{
+			{Keys: "↑/↓ j/k", Desc: "move"},
+			{Keys: "pgup/pgdn", Desc: "page"},
+			{Keys: "g / G", Desc: "first / last row"},
+			{Keys: "enter", Desc: "details: full query text, user summary, action"},
+			{Keys: "/", Desc: "filter rows (words AND-ed, any column); enter keeps, esc cancels"},
+			{Keys: "esc", Desc: "clear the filter"},
+			{Keys: "s", Desc: "sort by the next column"},
+			{Keys: "S", Desc: "reverse the sort"},
+			{Keys: "u", Desc: "on a user: show only that user's queries"},
+		}},
+		{Title: "Other", Bindings: []tui.Binding{
+			{Keys: "p / space", Desc: "pause / resume"},
+			{Keys: "r", Desc: "refresh now"},
+			{Keys: "? / h", Desc: "this help"},
+			{Keys: "q", Desc: "quit"},
+		}},
+		{Title: "Data", Bindings: []tui.Binding{
+			{Keys: "", Desc: "Everything shown is what the daemon's governor last polled (every 5 s);"},
+			{Keys: "", Desc: "this window never queries MySQL itself."},
+		}},
+	}
 }

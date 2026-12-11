@@ -258,7 +258,30 @@ cfm mysqltop help                   # usage summary
 
 
 
-**`cfm mysqltop` (default view) shows:**
+**`cfm mysqltop` on a terminal** opens the live UI (Bubble Tea, `internal/tui`).
+It reads only what the governor's poll already published (`/state`, `/cpu`,
+`/history`, `/status`), so open windows add no load on MySQL.
+
+- **1 overview**: the connection gauge, a server line (QPS + trend, statement
+  mix, slow/s, `Threads_running`, buffer pool hit, bytes; "n/a" against a
+  daemon without `/api/v1/mysql/status`), then two panels: **Users**
+  (connections merged with CPU/queries/avg ms and the 1h peak) and **Running
+  queries**. `tab` switches the panel.
+- **2 charts** (`x` too): sparklines of connections and the server rates, and
+  the lock graph.
+- **3 governor actions**: recent kills and reaps.
+- `enter` opens the details: the **full statement** of a connection (with its
+  host, command, state and lock role), a user's summary with its running
+  queries, or a governor action. `↑/↓` scroll, `esc` closes.
+- `/` filters the focused table (words AND-ed, any column; `esc` clears),
+  `s` sorts by the next column, `S` reverses, `u` on a user shows only that
+  user's queries, `p` pauses, `r` refreshes, `?` lists every key.
+- `--user` / `--db` (comma lists, globs allowed) scope every panel, not only
+  CPU and history: users, queries, the lock graph and the governor actions.
+  With `--db` alone a user is shown when one of its connections is in a
+  matching database.
+
+**`cfm mysqltop text` (and a non-TTY `cfm mysqltop`) shows:**
 - Server flavor + mode (monitor/enforce)
 - Connection summary: total/max/pct, active/sleeping/locked with risk icons (🟢🟡🔴)
 - Per-user table: connections, active, sleeping, locked, max idle age, risk
