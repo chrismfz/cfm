@@ -37,6 +37,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `u` narrows the queries to one user, `?` lists the keys. Users now merge
   connections, CPU/queries and the 1h peak in one table; views: `1` overview,
   `2` charts + lock graph, `3` governor actions. Pause moved from `s` to `p`.
+  `--user`/`--db` now scope every panel (the old UI showed the whole server's
+  queries under a "scope" header).
   Still a pure client of the governor's 5 s poll: no extra MySQL load per
   window.
 
