@@ -269,3 +269,43 @@ func newScopedMySQLRequestWithDatabaseScope(t *testing.T, rawURL string, databas
 	})
 	return req.WithContext(ctx)
 }
+
+// user-digests are keyed by schema: the filter injects the token's database
+// patterns (never only user names), whether or not the caller passed ?user=.
+func TestScopedMySQLFilterHandler_UserDigestsGetTheDatabaseScope(t *testing.T) {
+	writeScopedMySQLOwnerFixture(t)
+
+	var gotDBs []string
+	h := scopedMySQLFilterHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotDBs = r.URL.Query()["db"]
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	for _, path := range []string{"/api/v1/mysql/user-digests", "/api/v1/mysql/user-digests?user=own"} {
+		gotDBs = nil
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, newScopedMySQLRequest(t, path))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("%s: HTTP %d %s", path, rr.Code, rr.Body)
+		}
+		if want := []string{"own", "own_*"}; !reflect.DeepEqual(gotDBs, want) {
+			t.Fatalf("%s: injected dbs=%v want %v", path, gotDBs, want)
+		}
+	}
+
+	// A token whose DB scope names databases: those, not its user names.
+	gotDBs = nil
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, newScopedMySQLRequestWithDatabaseScope(t, "/api/v1/mysql/user-digests", map[string]struct{}{"chris_appdb": {}}))
+	if rr.Code != http.StatusOK || !reflect.DeepEqual(gotDBs, []string{"chris_appdb"}) {
+		t.Fatalf("database scope: HTTP %d dbs=%v", rr.Code, gotDBs)
+	}
+
+	// Other scoped routes are unchanged: no db injection.
+	gotDBs = nil
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, newScopedMySQLRequest(t, "/api/v1/mysql/user-summary"))
+	if len(gotDBs) != 0 {
+		t.Fatalf("user-summary got dbs injected: %v", gotDBs)
+	}
+}

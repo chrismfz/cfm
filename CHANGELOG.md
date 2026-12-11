@@ -20,6 +20,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **MySQL governor: top statement digests.** With `performance_schema` on,
+  the governor reads the digest summary once a minute and keeps the last
+  window's heaviest normalised statements per schema (calls, total/avg time,
+  rows examined, no-index use). Admin `/api/v1/mysql/digests`; scoped
+  `/api/v1/mysql/user-digests` returns only the caller's own schemas. In
+  `cfm mysqltop`, view `4`. Literals are `?` in the server's digest text, so
+  no values are shown.
+
 ### Changed
 - **`cfm mysqltop` live UI rewritten on Bubble Tea** (the first TUI off
   gizak/termui, through the new shared `internal/tui`). `enter` shows a

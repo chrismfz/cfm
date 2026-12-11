@@ -209,6 +209,11 @@ type Governor struct {
 	// connNotifyCooldown) so a persistently-over-limit user doesn't flood the log.
 	connNotifyLast map[string]time.Time
 	connNotifyMu   sync.Mutex
+
+	// Top statement digests, read every digestPollEvery (governor_digests.go).
+	// lastDigestPoll is poll-goroutine only.
+	digests        digestTracker
+	lastDigestPoll time.Time
 }
 
 type killEntry struct {
@@ -368,6 +373,9 @@ func (g *Governor) poll(ctx context.Context) {
 	} else {
 		state.PerfDeltas = g.PerfDeltas()
 	}
+
+	// Statement digests: a slow cadence of its own (once a minute).
+	g.pollDigests(ctx)
 
 	// Notify on connection pressure
 	g.checkConnPressure(state)

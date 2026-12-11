@@ -69,6 +69,14 @@ type liveStatusResp struct {
 	Error   string             `json:"error"`
 }
 
+type liveDigestsResp struct {
+	WindowSec float64      `json:"window_sec"`
+	Available bool         `json:"available"`
+	ReadOK    bool         `json:"read_ok"`
+	Digests   []DigestStat `json:"digests"`
+	Error     string       `json:"error"`
+}
+
 func fetchLiveJSON(url string, v any) error {
 	resp, err := clihttp.Get(url)
 	if err != nil {
@@ -124,6 +132,7 @@ func (r *uiRing) slice(n int) []float64 {
 const (
 	liveTick         = 2 * time.Second
 	liveHistoryEvery = 30 * time.Second // the 1h history moves slowly
+	liveDigestsEvery = 30 * time.Second // the governor refreshes digests once a minute
 )
 
 type liveView int
@@ -132,6 +141,7 @@ const (
 	viewOverview liveView = iota
 	viewCharts
 	viewKills
+	viewDigests
 )
 
 type livePanel int
@@ -154,6 +164,8 @@ type liveDataMsg struct {
 	histErr   error
 	status    liveStatusResp
 	statusErr error
+	digests   *liveDigestsResp // nil when not due
+	digestErr error
 }
 
 type liveModel struct {
@@ -170,6 +182,7 @@ type liveModel struct {
 	users   *tui.Table
 	queries *tui.Table
 	kills   *tui.Table
+	digest  *tui.Table
 
 	modal  *tui.Modal
 	input  tui.LineInput
@@ -181,6 +194,9 @@ type liveModel struct {
 	histAt     time.Time
 	status     liveStatusResp
 	statusErr  string
+	digests    liveDigestsResp
+	digestsAt  time.Time
+	digestErr  string
 	lastErr    string
 	lastUpdate time.Time
 	paused     bool
@@ -200,6 +216,7 @@ func newLiveModel(baseURL, filterUser, filterDB string) *liveModel {
 		users:      tui.NewTable(userColumns()...),
 		queries:    tui.NewTable(queryColumns()...),
 		kills:      tui.NewTable(killColumns()...),
+		digest:     tui.NewTable(digestColumns()...),
 		focus:      panelQueries,
 		input:      tui.LineInput{Prompt: "filter: "},
 	}
@@ -212,7 +229,7 @@ func mysqlLiveUI(baseURL, filterUser, filterDB string) error {
 
 func (m *liveModel) Init() tea.Cmd {
 	m.inflight = true
-	return tea.Batch(m.fetchCmd(true), liveTickCmd())
+	return tea.Batch(m.fetchCmd(true, true), liveTickCmd())
 }
 
 func liveTickCmd() tea.Cmd {
@@ -238,11 +255,17 @@ func (m *liveModel) liveURL(path string) string {
 }
 
 // fetchCmd reads the governor's published state. Runs off the UI goroutine.
-func (m *liveModel) fetchCmd(withHistory bool) tea.Cmd {
+func (m *liveModel) fetchCmd(withHistory, withDigests bool) tea.Cmd {
 	stateURL := m.liveURL("/api/v1/mysql/state")
 	cpuURL := m.liveURL("/api/v1/mysql/cpu")
 	histURL := m.liveURL("/api/v1/mysql/history?window=1h&top=50")
 	statusURL := strings.TrimRight(m.baseURL, "/") + "/api/v1/mysql/status?n=120"
+	// Digests are keyed by schema, not by user: --db narrows them to that
+	// schema, --user cannot (the view then says it shows every schema).
+	digestURL := strings.TrimRight(m.baseURL, "/") + "/api/v1/mysql/digests?top=100"
+	if m.filterDB != "" {
+		digestURL += "&schema=" + url.QueryEscape(m.filterDB)
+	}
 	return func() tea.Msg {
 		d := liveDataMsg{at: time.Now()}
 		d.stateErr = fetchLiveJSON(stateURL, &d.state)
@@ -251,6 +274,12 @@ func (m *liveModel) fetchCmd(withHistory bool) tea.Cmd {
 		}
 		d.cpuErr = fetchLiveJSON(cpuURL, &d.cpu)
 		d.statusErr = fetchLiveJSON(statusURL, &d.status)
+		if withDigests {
+			var dg liveDigestsResp
+			if d.digestErr = fetchLiveJSON(digestURL, &dg); d.digestErr == nil {
+				d.digests = &dg
+			}
+		}
 		if withHistory {
 			var h liveHistoryResp
 			if d.histErr = fetchLiveJSON(histURL, &h); d.histErr == nil {
@@ -275,7 +304,7 @@ func (m *liveModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds := []tea.Cmd{liveTickCmd()}
 		if !m.paused && !m.inflight {
 			m.inflight = true
-			cmds = append(cmds, m.fetchCmd(time.Since(m.histAt) >= liveHistoryEvery))
+			cmds = append(cmds, m.fetchCmd(time.Since(m.histAt) >= liveHistoryEvery, time.Since(m.digestsAt) >= liveDigestsEvery))
 		}
 		return m, tea.Batch(cmds...)
 
@@ -316,6 +345,14 @@ func (m *liveModel) applyData(d liveDataMsg) {
 		m.status = d.status
 		m.statusErr = d.status.Error
 	}
+	if d.digests != nil {
+		m.digests = *d.digests
+		m.digestsAt = d.at
+		m.digestErr = d.digests.Error
+	} else if d.digestErr != nil {
+		m.digestErr = d.digestErr.Error()
+		m.digestsAt = d.at // retry on the normal cadence, not every tick
+	}
 	m.rbTotal.push(float64(m.state.TotalConn))
 	m.rbActive.push(float64(m.state.ActiveConn))
 	m.rebuildTables()
@@ -325,6 +362,7 @@ func (m *liveModel) rebuildTables() {
 	m.users.SetRows(buildUserRows(m.state, m.cpu, m.hist))
 	m.queries.SetRows(buildQueryRows(m.state))
 	m.kills.SetRows(buildKillRows(m.state.RecentKills))
+	m.digest.SetRows(buildDigestRows(m.digests.Digests))
 }
 
 // activeTable is the table the cursor keys act on.
@@ -332,6 +370,8 @@ func (m *liveModel) activeTable() *tui.Table {
 	switch m.view {
 	case viewKills:
 		return m.kills
+	case viewDigests:
+		return m.digest
 	case viewOverview:
 		if m.focus == panelUsers {
 			return m.users
@@ -390,6 +430,8 @@ func (m *liveModel) handleKey(k tea.KeyPressMsg) tea.Cmd {
 		}
 	case "3":
 		m.view = viewKills
+	case "4":
+		m.view = viewDigests
 	case "tab", "shift+tab":
 		if m.view == viewOverview {
 			if m.focus == panelUsers {
@@ -404,7 +446,7 @@ func (m *liveModel) handleKey(k tea.KeyPressMsg) tea.Cmd {
 		m.paused = false
 		if !m.inflight {
 			m.inflight = true
-			return m.fetchCmd(true)
+			return m.fetchCmd(true, true)
 		}
 	case "up", "k":
 		if t != nil {
@@ -477,6 +519,15 @@ func (m *liveModel) openDetail() {
 				}
 			}
 		}
+	case m.view == viewDigests:
+		if r, ok := m.digest.Selected(); ok {
+			for _, d := range m.digests.Digests {
+				if digestRowID(d) == r.ID {
+					m.modal = tui.NewModal("Statement digest", digestDetail(d, m.digests.WindowSec))
+					break
+				}
+			}
+		}
 	case m.view == viewOverview && m.focus == panelQueries:
 		if r, ok := m.queries.Selected(); ok {
 			pid, _ := strconv.ParseInt(r.ID, 10, 64)
@@ -527,6 +578,19 @@ func (m *liveModel) render() string {
 	switch m.view {
 	case viewCharts:
 		body = m.chartsView(w, bodyH)
+	case viewDigests:
+		title := m.panelTitle("Top statements", m.digest)
+		if m.digests.WindowSec > 0 {
+			title += fmt.Sprintf(" last %.0fs", m.digests.WindowSec)
+		}
+		if m.filterUser != "" && m.filterDB == "" {
+			title += " (every schema: digests have no user)"
+		}
+		content := m.digest.View(m.th, w-2, bodyH-2, true)
+		if why := m.digestNote(); why != "" {
+			content = m.th.LevelStyle(tui.LevelDim).Render(why)
+		}
+		body = tui.Panel(m.th, title, content, w, bodyH, true)
 	case viewKills:
 		body = tui.Panel(m.th, m.panelTitle("Governor actions", m.kills), m.kills.View(m.th, w-2, bodyH-2, true), w, bodyH, true)
 	default:
@@ -544,6 +608,25 @@ func (m *liveModel) render() string {
 		return m.modal.View(m.th, w, h)
 	}
 	return screen
+}
+
+// digestNote explains an empty digests view; "" when there is data to show.
+func (m *liveModel) digestNote() string {
+	switch {
+	case len(m.digests.Digests) > 0:
+		return ""
+	case m.digestErr != "":
+		return "statement digests n/a: " + tui.Clean(m.digestErr)
+	case m.digestsAt.IsZero():
+		return "loading…"
+	case !m.digests.Available:
+		return "statement digests n/a (performance_schema off on this server)"
+	case !m.digests.ReadOK:
+		return "the governor's last digest read failed; retrying next minute"
+	case m.digests.WindowSec == 0:
+		return "the governor reads digests once a minute: the first window is ready after its second read"
+	}
+	return "no statement ran in the last window"
 }
 
 func (m *liveModel) panelTitle(name string, t *tui.Table) string {
@@ -706,10 +789,10 @@ func liveHelpBar(v liveView) []tui.Binding {
 	case viewOverview:
 		bs = append(bs, tui.Binding{Keys: "tab", Desc: "panel"}, tui.Binding{Keys: "enter", Desc: "details"},
 			tui.Binding{Keys: "/", Desc: "filter"}, tui.Binding{Keys: "s/S", Desc: "sort"}, tui.Binding{Keys: "u", Desc: "user's queries"})
-	case viewKills:
+	case viewKills, viewDigests:
 		bs = append(bs, tui.Binding{Keys: "enter", Desc: "details"}, tui.Binding{Keys: "/", Desc: "filter"}, tui.Binding{Keys: "s/S", Desc: "sort"})
 	}
-	return append(bs, tui.Binding{Keys: "1/2/3", Desc: "overview/charts/actions"}, tui.Binding{Keys: "p", Desc: "pause"}, tui.Binding{Keys: "r", Desc: "refresh"})
+	return append(bs, tui.Binding{Keys: "1-4", Desc: "overview/charts/actions/statements"}, tui.Binding{Keys: "p", Desc: "pause"}, tui.Binding{Keys: "r", Desc: "refresh"})
 }
 
 func liveHelpSections() []tui.HelpSection {
@@ -718,6 +801,7 @@ func liveHelpSections() []tui.HelpSection {
 			{Keys: "1", Desc: "overview: users + running queries"},
 			{Keys: "2 / x", Desc: "charts: trends + lock graph"},
 			{Keys: "3", Desc: "governor actions (kills, reaps)"},
+			{Keys: "4", Desc: "top statements (digests) of the last minute, by time spent"},
 			{Keys: "tab", Desc: "switch panel (overview)"},
 		}},
 		{Title: "Tables", Bindings: []tui.Binding{

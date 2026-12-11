@@ -337,3 +337,66 @@ func fmtBytes(v float64) string {
 	}
 	return fmt.Sprintf("%.1f%s", v, units[i])
 }
+
+func digestColumns() []tui.Column {
+	return []tui.Column{
+		{Title: "SCHEMA", Width: 18},
+		{Title: "CALLS", Width: 8, Align: tui.AlignRight, Numeric: true},
+		{Title: "TOTAL_MS", Width: 10, Align: tui.AlignRight, Numeric: true},
+		{Title: "AVG_MS", Width: 9, Align: tui.AlignRight, Numeric: true},
+		{Title: "ROWS_EX", Width: 9, Align: tui.AlignRight, Numeric: true},
+		{Title: "NOIDX", Width: 6, Align: tui.AlignRight, Numeric: true},
+		{Title: "STATEMENT", Flex: true, MinWidth: 10},
+	}
+}
+
+func digestRowID(d DigestStat) string { return d.Schema + "\x00" + d.Digest }
+
+// buildDigestRows lists the governor's top digests (already ordered by time
+// spent). A digest that used no index is flagged in warn colour.
+func buildDigestRows(ds []DigestStat) []tui.Row {
+	rows := make([]tui.Row, 0, len(ds))
+	nan := math.NaN()
+	for _, d := range ds {
+		lvl := tui.LevelNormal
+		if d.NoIndexUsed > 0 {
+			lvl = tui.LevelWarn
+		}
+		if d.Errors > 0 {
+			lvl = tui.LevelCrit
+		}
+		rows = append(rows, tui.Row{
+			ID: digestRowID(d),
+			Cells: []string{dash(d.Schema), strconv.FormatInt(d.Calls, 10), fmt.Sprintf("%.0f", d.TotalMs),
+				fmt.Sprintf("%.2f", d.AvgMs), strconv.FormatInt(d.RowsExamined, 10), strconv.FormatInt(d.NoIndexUsed, 10),
+				oneLine(d.Text)},
+			Num:   []float64{nan, float64(d.Calls), d.TotalMs, d.AvgMs, float64(d.RowsExamined), float64(d.NoIndexUsed)},
+			Level: lvl,
+		})
+	}
+	return rows
+}
+
+func digestDetail(d DigestStat, windowSec float64) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "schema         %s\n", dash(d.Schema))
+	fmt.Fprintf(&b, "digest         %s\n", d.Digest)
+	fmt.Fprintf(&b, "window         %.0fs\n", windowSec)
+	fmt.Fprintf(&b, "calls          %d", d.Calls)
+	if windowSec > 0 {
+		fmt.Fprintf(&b, " (%.2f/s)", float64(d.Calls)/windowSec)
+	}
+	fmt.Fprintf(&b, "\ntime           %.0f ms total, %.2f ms avg\n", d.TotalMs, d.AvgMs)
+	fmt.Fprintf(&b, "rows           %d examined, %d sent", d.RowsExamined, d.RowsSent)
+	if d.RowsSent > 0 {
+		fmt.Fprintf(&b, " (%.0f examined per row sent)", float64(d.RowsExamined)/float64(d.RowsSent))
+	}
+	fmt.Fprintf(&b, "\nno index used  %d\n", d.NoIndexUsed)
+	if d.Errors > 0 {
+		fmt.Fprintf(&b, "errors         %d\n", d.Errors)
+	}
+	b.WriteString("\n")
+	b.WriteString(dash(d.Text))
+	b.WriteString("\n\n(normalised by the server: literals are shown as ?)")
+	return b.String()
+}

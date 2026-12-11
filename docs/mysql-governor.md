@@ -236,6 +236,32 @@ UPDATE performance_schema.setup_consumers  SET ENABLED='YES'               WHERE
 
 CPU data is visible via `cfm mysqltop cpu` and the `/api/v1/mysql/cpu` endpoint.
 
+## Top statement digests
+
+When `performance_schema` is on, the governor reads
+`performance_schema.events_statements_summary_by_digest` once a minute (the
+digests that ran in the last 3 minutes, `LAST_SEEN`, heaviest 1000 first) and
+keeps the deltas of the last window: per (schema, digest) the calls, total and
+average time, rows examined and sent, statements that used no index, errors;
+the 100 that spent the most time are kept. A delta is taken against the
+previous read only. A digest the previous read did not return counts from zero
+when the server first saw it within the window (`FIRST_SEEN`); otherwise it
+only sets a baseline. A counter that went down (the summary table truncated, a
+restart) resets it. The `SUM_*` columns are read unsigned (the timer passes
+2^63 ps after ~107 days of one statement's time). A failed read drops the
+window rather than serving a stale one, and the answer says so (`read_ok`
+false; `available` false when `performance_schema` is off).
+
+`DIGEST_TEXT` is the server's normalised statement: every literal is `?`, so
+it carries the shape and the table names, never values. The admin endpoint
+`/api/v1/mysql/digests` lists every schema; the scoped
+`/api/v1/mysql/user-digests` only the caller's own schemas: the scope filter
+injects the token's database patterns (its DB scope, or its cPanel owners as
+`<owner>` and `<owner>_*`), never only its MySQL user names, and a token with
+no database scope gets 403. A digest with no default schema is never returned
+to a scoped caller (it cannot be attributed to an account). Nothing
+queries MySQL on a viewer's request.
+
 ## CLI Reference — cfm mysqltop
 
 ## 🖥️ Terminal UI
@@ -270,6 +296,9 @@ It reads only what the governor's poll already published (`/state`, `/cpu`,
 - **2 charts** (`x` too): sparklines of connections and the server rates, and
   the lock graph.
 - **3 governor actions**: recent kills and reaps.
+- **4 top statements**: the digests of the last minute by time spent
+  (calls, total/avg ms, rows examined, no-index count; `enter` shows the whole
+  normalised statement and rows examined per row sent).
 - `enter` opens the details: the **full statement** of a connection (with its
   host, command, state and lock role), a user's summary with its running
   queries, or a governor action. `↑/↓` scroll, `esc` closes.
@@ -305,7 +334,9 @@ On the daemon's API (`:6060` loopback, `:6061` TLS; see
 | `GET /api/v1/mysql/history/{events,summary,timeline}` | History store reads |
 | `POST /api/v1/mysql/history/{prune,truncate}` | History maintenance |
 | `GET /api/v1/mysql/cpu` | Per-user CPU/query deltas + perf_schema status flags |
+| `GET /api/v1/mysql/digests?top=50&schema=` | Top statement digests of the last minute, every schema |
 | `GET /api/v1/mysql/user-{summary,kills,history}` | **Scoped**: filtered to the caller's own users/databases |
+| `GET /api/v1/mysql/user-digests?top=50` | **Scoped**: top statement digests of the caller's own schemas |
 | `POST /api/v1/mysql/user-kill?id=<pid>` | **Scoped**: kill one connection; a scoped caller only within its own (user, db) |
 
 Scope rules: `docs/endpoint_scope_inventory.md`.
