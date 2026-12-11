@@ -245,7 +245,8 @@ func bucketSignals(b bucket, hor float64) Signals {
 
 // scoreNoOwnField renders SuspiciousRow.ScoreNoOwn and UniqNoOwn as
 // " score_no_own=<f> uniq_no_own=<n>", "-" for both when the horizon held
-// no request but the own ones (or no row).
+// no request but the own ones (or under one after the rate rounding of
+// bucket.add), or no row.
 func scoreNoOwnField(row SuspiciousRow) string {
 	if !row.NoOwnKnown {
 		return " score_no_own=- uniq_no_own=-"

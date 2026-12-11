@@ -163,7 +163,7 @@ func TestScoreNoOwnLongWindow(t *testing.T) {
 // out leaves its exempt ones out with them, so the address count without the
 // own requests equals the site alone.
 func TestMiniNoOwnExemptClient(t *testing.T) {
-	in := miniInputs{tot: 5, c2: 5, winSec: 1,
+	in := miniInputs{tot: 6, c2: 6, winSec: 1,
 		ipCounts:     map[string]int{"A": 5, "B": 1},
 		exemptCounts: map[string]int{"A": 3},
 		uaCounts:     map[string]int{"ua": 6}, uniquePaths: 3}
