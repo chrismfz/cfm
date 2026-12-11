@@ -148,8 +148,8 @@ func ConfigureChallengeV2AskUAStack(on bool) { askUAStackOn.Store(on) }
 // rule, like group's: the pair, not the vhost, is the suspect (the farm's
 // Safari-UA passes came on people's vhosts and on the unsolicited grain,
 // which carry no ask_ctx), a key-only or ptr1 solve is asked whatever C2 /
-// _PTR1 say, the C6 skip never spares it, its ask stays out of the vhost's
-// ask_clk ledger, and its re-post needs the button's click (uaStackAsked).
+// _PTR1 say, the C6 skip never spares it, an ask only it makes is not
+// booked in the vhost's ask_clk ledger, and its re-post needs the button's click (uaStackAsked).
 // Still never a reject (D5b): the click passes.
 func confirmAskByUAStack(s ChallengeSolve) bool {
 	return confirmAskOn.Load() && askUAStackOn.Load() && s.Scope == "web" && s.V2Confirm == "" &&
