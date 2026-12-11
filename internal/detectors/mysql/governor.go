@@ -102,6 +102,7 @@ type GovernorState struct {
 	LockGraph   []LockGroup // blocker -> waiters
 	RecentKills []KillRecord
 	PerfDeltas  []UserPerfDelta // per-user CPU/query stats from performance_schema (nil if unavailable)
+	Global      *GlobalStatus   // server-wide SHOW GLOBAL STATUS rates (nil if the read failed); admin-only
 	Flavor      string          // "10.11.7-MariaDB" | "8.0.36"
 	Mode        string          // "monitor" | "enforce" — copied from GovernorConfig each poll
 }
@@ -210,6 +211,8 @@ type Governor struct {
 	connNotifyLast map[string]time.Time
 	connNotifyMu   sync.Mutex
 
+	// SHOW GLOBAL STATUS rates, read once per poll tick (governor_status.go).
+	globalStatus globalStatusTracker
 	// Top statement digests, read every digestPollEvery (governor_digests.go).
 	// lastDigestPoll is poll-goroutine only.
 	digests        digestTracker
@@ -337,6 +340,9 @@ func (g *Governor) poll(ctx context.Context) {
 	procs, err := g.fetchProcesslist(ctx)
 	if err != nil {
 		logging.LogfMYSQLGOVERNOR("[mysql/governor] processlist error: %v", err)
+		// The poll stops here, so the published Global ages; /status reports
+		// this error and stops serving it as current (handleStatus).
+		g.globalStatus.setErr(fmt.Errorf("poll failed: %w", err))
 		return
 	}
 
@@ -374,6 +380,8 @@ func (g *Governor) poll(ctx context.Context) {
 		state.PerfDeltas = g.PerfDeltas()
 	}
 
+	// Server-wide rates: one SHOW GLOBAL STATUS per tick, shared by every viewer.
+	state.Global = g.pollGlobalStatus(ctx)
 	// Statement digests: a slow cadence of its own (once a minute).
 	g.pollDigests(ctx)
 
