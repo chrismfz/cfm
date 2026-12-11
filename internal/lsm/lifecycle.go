@@ -588,7 +588,7 @@ func (l *Lifecycle) run(loader *Loader, extraPersistencePaths, allowExe []string
 	for {
 		select {
 		case <-refresh.C:
-			res, err := refreshWatchedInodes(loader.WatchedInodesMap(), extraPersistencePaths)
+			res, err := refreshWatchedInodes(loader.WatchedInodesMap(), loader.WatchedInodeGensMap(), extraPersistencePaths)
 			logInodeMapRefresh("watched inodes", res, err)
 			res, err = refreshSetuidInodes(loader.SetuidInodesMap(), allowExe)
 			logInodeMapRefresh("setuid inodes", res, err)

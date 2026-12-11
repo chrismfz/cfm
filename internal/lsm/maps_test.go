@@ -21,7 +21,7 @@ func TestInodeMapsUseCompoundKeys(t *testing.T) {
 	}
 	out := string(src)
 
-	for _, name := range []string{"cfm_watched_inodes", "cfm_setuid_inodes", "cfm_kernel_knob_inodes"} {
+	for _, name := range []string{"cfm_watched_inodes", "cfm_setuid_inodes", "cfm_kernel_knob_inodes", "cfm_watched_inode_gens"} {
 		idx := strings.Index(out, "} "+name+" SEC(\".maps\");")
 		if idx < 0 {
 			t.Fatalf("BPF source missing map %q", name)
@@ -184,4 +184,31 @@ func bpfFuncBody(t *testing.T, sig string) string {
 		body = body[:j]
 	}
 	return body
+}
+
+// Every lookup of cfm_watched_inodes goes through the generation check
+// (FS-005's watch mode and FS-006), the generation map holds a __u32, and
+// the loader pins and adopts it like the other inode maps.
+func TestWatchedInodeGensWiring(t *testing.T) {
+	src, err := os.ReadFile("bpf/cfmlsm.bpf.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(src)
+	idx := strings.Index(out, "} cfm_watched_inode_gens SEC(\".maps\");")
+	if idx < 0 || !strings.Contains(out[strings.LastIndex(out[:idx], "struct {"):idx], "__type(value, __u32);") {
+		t.Fatal("cfm_watched_inode_gens must be a map of __u32 generations")
+	}
+	lookups := strings.Count(out, "bpf_map_lookup_elem(&cfm_watched_inodes,")
+	checks := strings.Count(out, "cfm_watched_gen_ok(")
+	if lookups != 2 || checks != 3 { // two call sites + the definition
+		t.Fatalf("cfm_watched_inodes lookups=%d, cfm_watched_gen_ok mentions=%d: every lookup needs the generation check", lookups, checks)
+	}
+	ld, err := os.ReadFile("loader.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(ld), "pinFileMapWatchedInodeGens"); n != 3 { // const, pin, adopt
+		t.Fatalf("pinFileMapWatchedInodeGens appears %d times in loader.go, want 3 (const, pin, adopt)", n)
+	}
 }

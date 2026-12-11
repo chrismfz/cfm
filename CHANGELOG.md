@@ -21,6 +21,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Fixed
+- **cfm-lsm FS-005 / FS-006: a file that reuses a watched file's freed
+  inode number is no longer reported as that file.** The 60 s re-sync left
+  a window after every rename of `/etc/shadow` & co. in which the next file
+  to get the old number matched (earth, 2026-12-10: a CageFS user's OPcache
+  `.ZendSem` lock, a notified "sensitive-file modification"). The daemon
+  now records each watched file's inode generation (`FS_IOC_GETVERSION`)
+  in a new map, `cfm_watched_inode_gens`, and the hooks skip a match whose
+  generation differs. Filesystems without generations (tmpfs, procfs)
+  match as before. The new map is created on the first enable after the
+  upgrade (the build change refreshes the pins).
 - **`cfm lsm selftest`: OBS-004 no longer FAILs on CloudLinux nodes.**
   There `kernel.user_ptrace=0` refuses a non-root `PTRACE_ATTACH` before
   the BPF hook runs, so the attach trigger never reached OBS-004 and the

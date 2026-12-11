@@ -290,7 +290,7 @@ the cash-in after any privesc, including kernel 0-days that bypass other
 hooks: the attacker still has to write `/etc/shadow`, `/etc/sudoers` or
 `authorized_keys` through the normal syscall path.
 
-**The keys are re-synced every 60 s** (`watched_inodes_sync.go`; the
+**The keys are re-synced every 60 s** (`inode_maps_sync.go`; the
 same map gates FS-006, which gets the same fix): the
 daemon re-stats the paths, puts every current key and deletes every key
 no path resolves to any more. Most watched files are replaced by rename
@@ -305,11 +305,20 @@ PHP session), raised "sensitive-file modification" alerts for ordinary
 writes (earth: ~50 a day). A change shows in `lsm.log` as `watched
 inodes refreshed: added=N removed=N`.
 
-The match is still on (dev, ino) alone, so between a rename and the next
-sync (at most 60 s) a file that reuses the old inode number matches the
-old key. In monitor mode that is at most one stray event; with FS-005 in
-**enforce**, a write to that unrelated file would be refused for that
-window. Weigh it before enforcing on the core paths.
+**A reused inode number is told apart by its generation** (2026-12-11).
+Between a rename and the next sync a file that reuses the old number
+matched the old key (earth, 2026-12-10: a CageFS user's `/tmp` sits on
+the same ext4 as `/etc`, and an OPcache `.ZendSem` lock took the number
+`/etc/shadow` had freed). The sync now also records each watched file's
+`i_generation` (read with `FS_IOC_GETVERSION`) in
+`cfm_watched_inode_gens`, and FS-005/FS-006 skip a (dev, ino) match
+whose live generation differs. ext4 and XFS give a reused number a new
+generation. A key with no generation entry (a filesystem without the
+ioctl, such as tmpfs or procfs, the selftest's own keys, or a pin set
+from before this change) still matches on (dev, ino) alone, as before.
+What is left: a watched path replaced by a file whose number and
+generation are both new is not watched until the next sync (at most
+60 s), as before.
 
 **Two path classes** (`internal/lsm/maps.go`):
 
@@ -958,6 +967,7 @@ each plus the record header.
 │   ├── cfm_events               # shared ringbuf
 │   ├── cfm_watched_uids         # watched uids
 │   ├── cfm_watched_inodes       # FS-005 / FS-006 (fs, inode) keys
+│   ├── cfm_watched_inode_gens   # i_generation per watched key (reused-inode guard)
 │   ├── cfm_setuid_inodes        # CRED-002 allow_exe inodes
 │   └── cfm_kernel_knob_inodes   # FS-008 knob inodes
 └── links/                       # one per attached program; per policy:
