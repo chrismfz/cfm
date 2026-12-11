@@ -136,6 +136,18 @@ var wouldAskMembers = []struct {
 	// click (D5b), on a suspect vhost only (operator, 2026-12-04: master
 	// plan C8).
 	{wouldAskDevNetsMember, wouldAskDevNetsDesk},
+	// group (G2, 2026-12-11; challenge_groups.go): the solve's key is a live
+	// challenge group's (would_group=) and the key carries a tell
+	// (wouldAskGroup). Measured 2026-12-09..11 (G1, 5 nodes, ~52 h): of
+	// ~59 400 outcomes under a live group's key, 0 were a person (pointer
+	// or touch input, hs <= 40, no linux_sw / sw_renderer); 58 701 were
+	// rejected and 307 passed, all hs 80 with linux_sw + sw_renderer from
+	// US / GB / DE datacenter and cable ASNs, 251 of them through one
+	// synthetic pointer event (ptr1). Asks with CHALLENGE_V2_ASK_GROUP on,
+	// on any vhost (ask_ctx is not read) and on a key-only or ptr1 solve
+	// whatever their own switches say (confirmAskByGroup). A solve with
+	// real input never reaches would_ask, so is never asked by it.
+	{wouldAskGroupMember, wouldAskGroup},
 }
 
 // wouldAskWeakMembers (2026-12-04, SHADOW, would_ask_weak=): readings that
@@ -166,6 +178,7 @@ const (
 	// wouldAskDevNetsMin: the networks one desktop device shape came from.
 	wouldAskDevNetsMin    = 3
 	wouldAskReSolveMember = "re_solve"
+	wouldAskGroupMember   = "group"
 	// wouldAskReSolveMin: two clearances already on the vhost in
 	// reSolveWindow, so this verify would be the third.
 	wouldAskReSolveMin = 2
@@ -193,6 +206,24 @@ func wouldAskDevNetsDesk(s *ChallengeSolve) bool {
 	}
 	_, _, hasDM := s.solveSig("dm")
 	return hasDM
+}
+
+// wouldAskGroup reports a solve whose key is a live challenge group's
+// (wouldGroupOf: CHALLENGE_GROUP_SHADOW on, the humanity scorer ran) AND
+// whose key names at least one tell besides no_input. A group is a
+// population: a key with no tell is a device shape (fingerprint, screen,
+// fonts, canvas, time-zone region) that a site's own audience can share, so
+// it never asks on that alone. The tells are what put the farm's groups
+// apart in the G1 read (linux_sw, sw_renderer on every member).
+func wouldAskGroup(s *ChallengeSolve) bool {
+	if !challengeGroupShadowOn.Load() || !s.HumanityScored {
+		return false
+	}
+	key, parts := groupKeyOf(*s)
+	if parts.Tells == "" || parts.Tells == "-" {
+		return false
+	}
+	return challengeGroups.liveGroupID(key) != ""
 }
 
 // wouldAskReSolve reports re_solve >= wouldAskReSolveMin. For an IPv6

@@ -21,6 +21,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **ChallengeV2: a solve that matches a known farm group is asked (G2).**
+  A solve whose challenge-time readings match a live challenge group (the
+  Reject groups page; one with a tell such as `linux_sw`) and that carries
+  no real input (none, key events only, or one zero-movement pointer
+  event) now gets the confirm step's Continue button instead of clearance,
+  on any vhost. It is never a reject: a click passes. In the 2026-12-09..11
+  read, ~59 400 outcomes matched such a group: 0 were people, and 307 farm
+  solves passed. Those are what this closes. Kill switch: `[webdetector]
+  CHALLENGE_V2_ASK_GROUP = 0`.
 - **cfm-admin: a Challenge arms page (Web → Challenge arms).** Every
   challenge arm the node made in the last 24 hours, 7 or 30 days, in one
   table: the automatic vhost arms, the automatic form arms and the manual

@@ -700,6 +700,25 @@ on one attribute, while farms separate only by the combination. Challenge
 only, never a block or a ban (a group is a population), with a kill switch
 and a D3 exit contract; the whole-vhost arm stays the fallback.
 
+**G1 read (2026-12-09..11, 5 nodes with groups, ~52 h) and G2 as built
+(2026-12-11).**
+- **Before the challenge, no.** Every pre-matched group but one keyed on
+  `tls_fp=c28caa00` (mainstream Chrome): 54 494 client matches, 86 % never
+  challenged; of those that reached an outcome 5 % were people (379, 97 %
+  GR/CY: e-vafeiadis.gr, mathematica.gr readers). The pre key is the vhost's
+  audience. The full JA4 (tuple field 8, already in the edge's `fp=`) splits
+  it in part: `t13d1516h2_8daaf6152771_d8a2da3f94cd` carried 0 people and
+  most rejects, while `…_cb7bf5808d99` holds the people and part of the farm;
+  `h2fp` is Chrome's for everyone. Next: G1b with the JA4 in its key, shadow.
+- **After the challenge, yes.** ~59 400 outcomes under a live group's key:
+  58 701 rejected, 396 asked, **307 passed, 0 people** (all hs 80 with
+  `linux_sw` + `sw_renderer`; 251 through one synthetic pointer event).
+- **G2 (built 2026-12-11):** the `group` would_ask member (docs/challenge.md
+  §7.2, `CHALLENGE_V2_ASK_GROUP`): such a solve gets the Continue button on
+  any vhost, never a reject; a tell-less group key never asks. Not the
+  segment challenge planned above (P8 with the group as segment): that needs
+  a pre-challenge key that is not the audience.
+
 *Decision (2026-12-09, operator):* the bar is "few", not "none". A group
 challenge that also catches a small share of people is accepted, because
 the alternative it replaces, a whole-vhost arm, challenges every visitor.

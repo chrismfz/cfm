@@ -130,7 +130,39 @@ var (
 	// profile is many people), gated as Signal L gates it.
 	askTZOn      atomic.Bool
 	askDevNetsOn atomic.Bool
+	// group (G2, 2026-12-11): CHALLENGE_V2_ASK_GROUP (default on). See
+	// confirmAskByGroup.
+	askGroupOn atomic.Bool
 )
+
+// ConfigureChallengeV2AskGroup applies CHALLENGE_V2_ASK_GROUP (every
+// reload): the group member asks (G2, docs/challenge-arming.md §4.4).
+func ConfigureChallengeV2AskGroup(on bool) { askGroupOn.Store(on) }
+
+// confirmAskByGroup reports whether the group member asks this solve (G2):
+// armed (CHALLENGE_V2_CONFIRM_ASK and CHALLENGE_V2_ASK_GROUP), a web solve not
+// already confirmed, and group among its would_ask members. Unlike the other
+// members it reads no ask_ctx (the group, not the vhost, is the suspect: a
+// farm's group asks on a people's vhost too), and it asks a key-only or
+// ptr1 solve whatever CHALLENGE_V2_ASK_KEY / _PTR1 say (251 of the 307
+// group passes in the G1 read were one synthetic pointer event). The ask_clk
+// skip (C6) does not apply to it either (the caller): a people's vhost whose
+// asks are clicked is exactly where a farm group's member must not pass
+// unasked. Still never a reject (D5b): the click passes.
+func confirmAskByGroup(s ChallengeSolve) bool {
+	return confirmAskOn.Load() && askGroupOn.Load() && s.Scope == "web" && s.V2Confirm == "" &&
+		hasAskMember(s.WouldAsk, wouldAskGroupMember)
+}
+
+// hasAskMember reports whether a would_ask value names the member.
+func hasAskMember(wouldAsk, member string) bool {
+	for _, m := range strings.Split(wouldAsk, "+") {
+		if m == member {
+			return true
+		}
+	}
+	return false
+}
 
 // ConfigureChallengeV2AskMembers applies CHALLENGE_V2_ASK_TZ and
 // CHALLENGE_V2_ASK_DEVNETS (every reload).
@@ -171,6 +203,9 @@ func askMembersQualify(wouldAsk string) bool {
 			if askDevNetsOn.Load() {
 				return true
 			}
+		case wouldAskGroupMember:
+			// asks only through confirmAskByGroup (its own rule: no
+			// ask_ctx); as one of the ordinary members it qualifies nothing
 		default:
 			return true
 		}
@@ -200,9 +235,43 @@ func askCtxQualifies(ctx string) bool {
 // (observeWouldAsk), so those are never asked; a crawler is exempt only
 // verified (confirmGoodBot, at the caller).
 func confirmAskRequired(s ChallengeSolve) bool {
+	return confirmAskByGroup(s) || confirmAskOrdinary(s)
+}
+
+// confirmAskOrdinary is the would_ask rule without the group member: the
+// ordinary members on a suspect vhost. An ask only the group member makes
+// is not booked in the vhost's ask_clk ledger (the caller): a farm group's
+// unclicked asks on a people's vhost must not drain the click share the C6
+// skip reads for everyone else.
+func confirmAskOrdinary(s ChallengeSolve) bool {
 	return confirmAskOn.Load() && s.Scope == "web" && s.V2Confirm == "" &&
 		askMembersQualify(s.WouldAsk) && (!s.WouldAskKeyOnly || askKeyOn.Load()) &&
 		(!s.WouldAskPtr1 || askPtr1On.Load()) && askCtxQualifies(s.AskCtx)
+}
+
+// groupAsked remembers the (ip, host, PoW) of each ask the group member
+// made, for as long as its re-post can come: that re-post must carry the
+// button's click (X-CFM-Click), whatever input it reports. The group is not
+// recomputed on the re-post: its key reads fields (screen, fonts, canvas,
+// time zone) filled only later in the verify, and a client could change
+// them on the re-post to leave the group. Full store: an ask not remembered
+// has its re-post read as an ordinary ask's (as before G2), logged once.
+var groupAsked = pairTTLStore[struct{}]{
+	m:          map[string]time.Time{},
+	ttl:        confirmTokenTTL + confirmAskPowSlack,
+	maxKeys:    50000,
+	sweepEvery: 5 * time.Second,
+	fullMsg:    "[challenge] group ask store full (%d): a group ask's re-post is read as an ordinary ask's",
+}
+
+func noteGroupAsked(ip, host, powTok string) {
+	groupAsked.put(confirmAskedKey(ip, host, powTok), struct{}{}, time.Now())
+}
+
+// wasGroupAsked reports whether this PoW's ask was the group member's.
+func wasGroupAsked(ip, host, powTok string) bool {
+	_, ok := groupAsked.get(confirmAskedKey(ip, host, powTok), time.Now())
+	return ok
 }
 
 // confirmAsked remembers the (ip, host, PoW) of each would_ask ask that

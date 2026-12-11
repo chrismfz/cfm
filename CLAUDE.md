@@ -879,7 +879,7 @@ Knobs `[webdetector] FP_POLICY` (`0` kills all kinds) / `FP_POLICY_ALLOW_FPS`.
   `CHALLENGE_V2_PATHS_REJECT_BAN`; the automatic would_ask ask
   (`challenge_confirm_ask.go`): `CHALLENGE_V2_CONFIRM_ASK` (the whole ask)
   and its widenings `CHALLENGE_V2_ASK_KEY`, `_RESOLVE`, `_CLK_SKIP`, `_TZ`,
-  `_DEVNETS` (each a member or rule; none acts with the ask off). The client-authored humanity report stays
+  `_DEVNETS`, `_GROUP` (each a member or rule; none acts with the ask off). The client-authored humanity report stays
   spoofable by a signal-aware farm (the HONEST LIMITS block of `challenge_v2.go`); a farm
   running real browsers is the operator fingerprint / geo policy's job.
 
