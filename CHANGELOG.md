@@ -20,7 +20,38 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **cfm-lsm FS-005 / FS-006: a file that reuses a watched file's freed
+  inode number is no longer reported as that file.** The 60 s re-sync left
+  a window after every rename of `/etc/shadow` & co. in which the next file
+  to get the old number matched (earth, 2026-12-10: a CageFS user's OPcache
+  `.ZendSem` lock, a notified "sensitive-file modification"). The daemon
+  now records each watched file's inode generation (`FS_IOC_GETVERSION`)
+  in a new map, `cfm_watched_inode_gens`, and the hooks skip a match whose
+  generation differs. Filesystems without generations (tmpfs, procfs)
+  match as before. The new map is created on the first enable after the
+  upgrade (the build change refreshes the pins).
+- **`cfm lsm selftest`: OBS-004 no longer FAILs on CloudLinux nodes.**
+  There `kernel.user_ptrace=0` refuses a non-root `PTRACE_ATTACH` before
+  the BPF hook runs, so the attach trigger never reached OBS-004 and the
+  run failed on earth, mars, orion, rigel and titan. When the attach is
+  refused, the helper now reads its child's `/proc/<pid>/environ` (a
+  `PTRACE_MODE_READ` access, which reaches the hook there and under Yama
+  `ptrace_scope=2`). Yama `ptrace_scope=2` hosts such as virgo therefore
+  get a real result instead of a SKIP.
+- **`cfm lsm selftest`: an event passes a trigger only under the helper's
+  renamed comm.** The helper is the cfm binary, and its own start-up can
+  trip a policy: on qualityweb each helper's start made a
+  `BPF_MAP_CREATE` that BPF-001 logged under the comm `cfm`. Matched on
+  the pid alone, that event could pass BPF-001 even with the trigger
+  blind. Only CRED-004, whose trigger is the helper's start, still
+  accepts the comm `cfm`.
+- **cfm-lsm: `lsm.log` no longer logs routine kernel-knob re-syncs.**
+  procfs gives a `/proc/sys` node a new inode number after its dentry is
+  reclaimed, so FS-008's 60 s re-sync swaps a key about every 13 minutes
+  (earth: 210 `kernel knob inodes refreshed: added=1 removed=1` lines in
+  two days). A one-for-one swap is no longer logged; a key added or
+  removed and an error still are.
 
 ## 2026.12.11
 

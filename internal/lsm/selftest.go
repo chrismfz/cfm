@@ -72,6 +72,13 @@ type selftestScenario struct {
 	Exec bool
 	// Ambient: capability the helper starts with (CRED-002 / CRED-004).
 	Ambient []uintptr
+	// AtStart: the event fires while the helper process starts, before
+	// it renames itself, so it carries the comm "cfm". Every other
+	// trigger runs after the rename and must carry selftestComm: the
+	// helper is the cfm binary, whose own start-up can trip a policy
+	// (a BPF feature probe reaches BPF-001), and that event must never
+	// stand in for the trigger.
+	AtStart bool
 	What    string // one line for the report
 }
 
@@ -94,12 +101,23 @@ var selftestScenarios = []selftestScenario{
 	{Policy: PolicyKernelKnobWrite, Name: "fs008", What: "write a temp file watched as a kernel knob for the run"},
 	{Policy: PolicyCredEscal, Name: "cred002", Ambient: []uintptr{capSetuid}, What: "one thread: setresuid(-1, 0, -1) with CAP_SETUID, no suid exe"},
 	{Policy: PolicyDirectCredInstall, Name: "", What: "no userland trigger (a kernel exploit's commit_creds)"},
-	{Policy: PolicyCapRaise, Name: "cred004", Watched: true, Ambient: []uintptr{capNetBindService}, What: "start with ambient CAP_NET_BIND_SERVICE"},
+	{Policy: PolicyCapRaise, Name: "cred004", Watched: true, Ambient: []uintptr{capNetBindService}, AtStart: true, What: "start with ambient CAP_NET_BIND_SERVICE"},
 	{Policy: PolicyKernelModuleLoad, Name: "exec007", What: "finit_module(/dev/null), refused"},
 	{Policy: PolicyKexecLoad, Name: "exec008", What: "kexec_file_load(/dev/null), refused"},
 	{Policy: PolicyUnexpectedBPF, Name: "bpf001", What: "bpf(BPF_MAP_CREATE) of a one-entry array"},
-	{Policy: PolicyPtraceAccess, Name: "obs004", Watched: true, What: "PTRACE_ATTACH to the helper's own sleep child"},
+	{Policy: PolicyPtraceAccess, Name: "obs004", Watched: true, What: "PTRACE_ATTACH to the helper's own sleep child (a READ of its /proc environ where the kernel refuses the attach first)"},
 	{Policy: PolicyRawSocket, Name: "net002", Watched: true, What: "socket(AF_INET, SOCK_RAW, ICMP), refused"},
+}
+
+// selftestEventMatches reports whether a logged selftest event is the
+// trigger of the helper with pid: the policy, the helper's own process
+// and, unless the trigger fires at the helper's start, the helper's
+// renamed comm.
+func selftestEventMatches(e selftestEventRecord, policy PolicyID, pid int, atStart bool) bool {
+	if e.Policy != policy || int(e.TGID) != pid {
+		return false
+	}
+	return atStart || e.Comm == selftestComm
 }
 
 // selftestResult is one row of the report.
@@ -129,6 +147,7 @@ type selftestEnv struct {
 	watchedDir  string
 	fs006       *os.File // opened by root before the dir was handed over
 	watchedMap  *ebpf.Map
+	gensMap     *ebpf.Map // cfm_watched_inode_gens; nil on older pins
 	knobMap     *ebpf.Map
 	injWatched  []inodeKey
 	injKnob     []inodeKey
@@ -242,9 +261,10 @@ func RunSelftest(w io.Writer, opts SelftestOptions) int {
 
 	rep := selftestReport{Nonce: nonce, User: opts.User, UID: uid, Watched: watched, WorkDir: env.work}
 	type ran struct {
-		idx  int
-		pid  int
-		note string
+		idx     int
+		pid     int
+		note    string
+		atStart bool
 	}
 	var running []ran
 	for _, sc := range selftestScenarios {
@@ -280,7 +300,7 @@ func RunSelftest(w io.Writer, opts SelftestOptions) int {
 			continue
 		}
 		rep.Results = append(rep.Results, res)
-		running = append(running, ran{idx: len(rep.Results) - 1, pid: pid, note: note})
+		running = append(running, ran{idx: len(rep.Results) - 1, pid: pid, note: note, atStart: sc.AtStart})
 	}
 
 	// Wait for the daemon to log each trigger's event, with the marker
@@ -295,7 +315,7 @@ func RunSelftest(w io.Writer, opts SelftestOptions) int {
 			res := &rep.Results[r.idx]
 			n := 0
 			for _, e := range evs {
-				if e.Policy == res.Policy && int(e.TGID) == r.pid {
+				if selftestEventMatches(e, res.Policy, r.pid, r.atStart) {
 					n++
 				}
 			}
@@ -388,12 +408,6 @@ func (e *selftestEnv) precheck(sc selftestScenario, pinned PinnedState, conf *Co
 		if e.knobMap == nil {
 			return "cfm_kernel_knob_inodes is not pinned"
 		}
-	case PolicyPtraceAccess:
-		if b, err := os.ReadFile("/proc/sys/kernel/yama/ptrace_scope"); err == nil {
-			if n, _ := strconv.Atoi(strings.TrimSpace(string(b))); n >= 2 {
-				return fmt.Sprintf("kernel.yama.ptrace_scope=%d: Yama refuses the attach before the BPF hook (the kernel block is the protection)", n)
-			}
-		}
 	}
 	return ""
 }
@@ -475,6 +489,9 @@ func (e *selftestEnv) prepare() error {
 			}
 			e.injWatched = append(e.injWatched, k)
 		}
+		if g, err := ebpf.LoadPinnedMap(filepath.Join(DefaultPinDir, pinSubdirMaps, pinFileMapWatchedInodeGens), nil); err == nil {
+			e.gensMap = g
+		}
 	}
 	if m, err := ebpf.LoadPinnedMap(filepath.Join(DefaultPinDir, pinSubdirMaps, pinFileMapKernelKnobInodes), nil); err == nil {
 		e.knobMap = m
@@ -526,11 +543,27 @@ func (e *selftestEnv) inject() {
 			_ = e.watchedMap.Update(k, &v, ebpf.UpdateNoExist)
 		}
 	}
+	if e.gensMap != nil {
+		forgetInjectedGens(ebpfInodeKeyStore[uint32]{m: e.gensMap}, e.injWatched)
+	}
 	if e.knobMap != nil {
 		v := knobTrustValue
 		for _, k := range e.injKnob {
 			_ = e.knobMap.Update(k, &v, ebpf.UpdateNoExist)
 		}
+	}
+}
+
+// forgetInjectedGens drops any generation recorded for the run's watched
+// keys. A temp file can get the inode number a watched file freed by a
+// rename less than a sync ago; its key is then the stale watched key, and
+// the stale key's generation (the old file's) would make FS-005/FS-006
+// skip the trigger. Without an entry the key matches on (dev, ino) alone.
+// The re-sync never writes one back: it reads generations from the
+// watched paths only, and none of them resolves to the temp file.
+func forgetInjectedGens(store inodeKeyStore[uint32], keys []inodeKey) {
+	for _, k := range keys {
+		_ = store.del(k)
 	}
 }
 
@@ -555,6 +588,9 @@ func (e *selftestEnv) doCleanup() {
 			_ = e.watchedMap.Delete(k)
 		}
 		e.watchedMap.Close()
+	}
+	if e.gensMap != nil {
+		e.gensMap.Close()
 	}
 	if e.knobMap != nil {
 		for _, k := range e.injKnob {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"unsafe"
 
 	"github.com/cilium/ebpf"
 )
@@ -140,7 +141,7 @@ func TestEBPFInodeKeyStoreOnARealMap(t *testing.T) {
 		t.Skipf("cannot create a BPF map here: %v", err)
 	}
 	defer m.Close()
-	store := ebpfInodeKeyStore{m: m}
+	store := ebpfInodeKeyStore[uint8]{m: m}
 	stale := inodeKey{Dev: 9, Ino: 1}
 	if err := store.put(stale, 1); err != nil {
 		t.Fatal(err)
@@ -218,5 +219,109 @@ func TestSyncSetuidInodesDropsWalkAndStaleKeys(t *testing.T) {
 	}
 	if _, ok := store.m[newPanel]; !ok {
 		t.Fatal("the updated binary is not trusted")
+	}
+}
+
+// The generation is read for watched keys only, from the fd whose fstat
+// gives the key, and a path whose filesystem has none gets no entry (its
+// key keeps matching on (dev, ino) alone).
+func TestDesiredWatchedGens(t *testing.T) {
+	shadow := inodeKey{Dev: 1, Ino: 10}
+	cron := inodeKey{Dev: 1, Ino: 20}
+	tmpfs := inodeKey{Dev: 2, Ino: 30}
+	selftestKey := inodeKey{Dev: 1, Ino: 99}
+	want := map[inodeKey]uint8{shadow: fs005WatchEnforceable, cron: fs005WatchMonitorOnly, tmpfs: fs005WatchMonitorOnly, selftestKey: fs005WatchMonitorOnly}
+	genFn := func(p string) (inodeKey, uint32, bool) {
+		switch p {
+		case "/etc/shadow":
+			return shadow, 0xabc, true
+		case "/etc/cron.d":
+			return cron, 0, true // a zero generation is a generation
+		case "/run/tmpfs-file":
+			return tmpfs, 0, false // no FS_IOC_GETVERSION
+		case "/etc/replaced":
+			// renamed over between the stat and the open: the fd's key
+			// is the new file's, which want does not hold
+			return inodeKey{Dev: 1, Ino: 77}, 5, true
+		}
+		return inodeKey{}, 0, false
+	}
+	got := desiredWatchedGens(genFn, want, []string{"/etc/shadow", "/etc/replaced"}, []string{"/etc/cron.d", "/run/tmpfs-file", "/missing"})
+	if len(got) != 2 || got[shadow] != 0xabc {
+		t.Fatalf("gens = %v", got)
+	}
+	if g, ok := got[cron]; !ok || g != 0 {
+		t.Errorf("cron.d: %v %v, want a zero generation kept", g, ok)
+	}
+	for _, k := range []inodeKey{tmpfs, selftestKey, {Dev: 1, Ino: 77}} {
+		if _, ok := got[k]; ok {
+			t.Errorf("%v must have no generation", k)
+		}
+	}
+}
+
+// FS_IOC_GETVERSION is _IOR('v', 1, long) on the fleet's 64-bit arches.
+func TestFsIocGetVersionNumber(t *testing.T) {
+	if unsafe.Sizeof(uintptr(0)) == 8 && fsIocGetVersion != 0x80087601 {
+		t.Fatalf("fsIocGetVersion = %#x, want 0x80087601", fsIocGetVersion)
+	}
+}
+
+// On a filesystem with generations (ext4, xfs) inodeGen's key is
+// statInodeKey's, and a freed inode number handed to a new file comes back
+// with another generation: the case cfm_watched_inode_gens exists for
+// (earth's .ZendSem lock taking /etc/shadow's old number).
+func TestInodeGenTellsAReusedNumberApart(t *testing.T) {
+	dir := t.TempDir()
+	first := filepath.Join(dir, "shadow")
+	if err := os.WriteFile(first, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	k, gen, ok := inodeGen(first)
+	if !ok {
+		t.Skip("no FS_IOC_GETVERSION on this filesystem")
+	}
+	if sk, _ := statInodeKey(first); sk != k {
+		t.Fatalf("inodeGen key %v, statInodeKey %v", k, sk)
+	}
+	if err := os.Remove(first); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 200; i++ {
+		p := filepath.Join(dir, "zendsem")
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		k2, gen2, ok := inodeGen(p)
+		if ok && k2 == k {
+			if gen2 == gen {
+				t.Fatalf("reused inode %v kept generation %#x", k, gen)
+			}
+			return
+		}
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Skip("the filesystem did not reuse the inode number within 200 tries")
+}
+
+func TestEBPFInodeGenStoreOnARealMap(t *testing.T) {
+	m, err := ebpf.NewMap(&ebpf.MapSpec{Type: ebpf.Hash, KeySize: 16, ValueSize: 4, MaxEntries: 8})
+	if err != nil {
+		t.Skipf("cannot create a BPF map here: %v", err)
+	}
+	defer m.Close()
+	store := ebpfInodeKeyStore[uint32]{m: m}
+	k := inodeKey{Dev: 9, Ino: 1}
+	if _, err := syncInodeMap(store, map[inodeKey]uint32{k: 0xdeadbeef}); err != nil {
+		t.Fatal(err)
+	}
+	var v uint32
+	if err := m.Lookup(k, &v); err != nil || v != 0xdeadbeef {
+		t.Fatalf("lookup: %#x %v", v, err)
+	}
+	if res, err := syncInodeMap(store, map[inodeKey]uint32{}); err != nil || res.removed != 1 {
+		t.Fatalf("res=%+v err=%v", res, err)
 	}
 }

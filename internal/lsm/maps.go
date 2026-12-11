@@ -10,8 +10,10 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"unsafe"
 
 	"github.com/cilium/ebpf"
+	"golang.org/x/sys/unix"
 )
 
 // Map populator paths. Declared as vars so tests can redirect them
@@ -190,8 +192,11 @@ var DefaultSensitivePaths = append(append([]string{}, DefaultCoreSensitivePaths.
 //
 // Note: these paths are stat()'d as ordinary files; the daemon reads
 // their procfs/sysfs inode and stores it in cfm_kernel_knob_inodes.
-// procfs / sysfs inodes are stable for the kernel-boot's lifetime,
-// which matches the daemon's adopt-on-start contract.
+// A procfs inode is NOT stable for the boot: /proc/sys nodes get a new
+// inode number when they are looked up again after their dentry was
+// reclaimed (on earth, 2026-12, the knob map's keys swapped one for one
+// about every 13 minutes). The daemon's 60 s re-sync (refreshKnobInodes)
+// follows it; a key written once at start goes stale within minutes.
 var DefaultKernelKnobPaths = []string{
 	"/proc/sys/kernel/core_pattern",
 	"/proc/sys/kernel/modprobe_path",
@@ -235,7 +240,7 @@ func PopulateMaps(l *Loader, conf *Conf) (uidsAdded, inodesAdded, setuidAdded, k
 	// and knob maps: the inode sync's error is reported at the end, after
 	// the rest is populated (the put-only code before it never failed).
 	var inodesErr error
-	inodesAdded, inodesErr = populateWatchedInodes(l.WatchedInodesMap(), DefaultCoreSensitivePaths, DefaultPersistencePaths, conf.PersistencePathsFor(PolicySensitiveWrite))
+	inodesAdded, inodesErr = populateWatchedInodes(l.WatchedInodesMap(), l.WatchedInodeGensMap(), DefaultCoreSensitivePaths, DefaultPersistencePaths, conf.PersistencePathsFor(PolicySensitiveWrite))
 	if inodesErr != nil {
 		inodesErr = fmt.Errorf("watched inodes: %w", inodesErr)
 	}
@@ -534,13 +539,13 @@ func panelDomainOwnersToUIDs(path string, nameToUID map[string]uint32) []uint32 
 // directories are absent on most hosts. Returns the number of keys the map
 // written for the paths (a key whose put failed is not counted; the error
 // says why). The daemon then re-runs the same sync on a ticker
-// (watched_inodes_sync.go).
-func populateWatchedInodes(m *ebpf.Map, corePaths, persistencePaths, extraPersistencePaths []string) (int, error) {
+// (inode_maps_sync.go).
+func populateWatchedInodes(m, gens *ebpf.Map, corePaths, persistencePaths, extraPersistencePaths []string) (int, error) {
 	if m == nil {
 		return 0, fmt.Errorf("nil map")
 	}
 	want := desiredWatchedInodes(statInodeKey, corePaths, persistencePaths, extraPersistencePaths)
-	res, err := syncInodeMap(ebpfInodeKeyStore{m: m}, want)
+	res, err := syncWatchedInodes(m, gens, want, corePaths, persistencePaths, extraPersistencePaths)
 	return res.written, err
 }
 
@@ -557,6 +562,34 @@ func statInodeKey(path string) (inodeKey, bool) {
 	return inodeKey{Dev: uint64(st.Dev), Ino: uint64(st.Ino)}, true
 }
 
+// fsIocGetVersion is FS_IOC_GETVERSION, _IOR('v', 1, long), which
+// golang.org/x/sys/unix does not define. ext4, xfs and btrfs answer it with
+// the inode's i_generation, written as a 32-bit int.
+const fsIocGetVersion = 2<<30 | uint(unsafe.Sizeof(uintptr(0)))<<16 | 'v'<<8 | 1
+
+// inodeGen returns path's (dev, ino) key and inode generation, both read
+// through one open fd (fstat + FS_IOC_GETVERSION), so they belong to the
+// same inode. ok is false when the path cannot be opened or its
+// filesystem has no generation (tmpfs, procfs: the ioctl fails). The open
+// is O_NONBLOCK, which makes a FIFO open return at once, and reads
+// nothing: FS-005 hooks no open and FS-006 fires only on a read or write.
+func inodeGen(path string) (inodeKey, uint32, bool) {
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC|unix.O_NOCTTY, 0)
+	if err != nil {
+		return inodeKey{}, 0, false
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return inodeKey{}, 0, false
+	}
+	gen, err := unix.IoctlGetUint32(fd, fsIocGetVersion)
+	if err != nil {
+		return inodeKey{}, 0, false
+	}
+	return inodeKey{Dev: uint64(st.Dev), Ino: uint64(st.Ino)}, gen, true
+}
+
 // populateSetuidInodes makes cfm_setuid_inodes hold exactly CRED-002's
 // allow_exe binaries as they are on disk now (syncInodeMap, which also
 // deletes keys left from an earlier population or from the suid-bit walk
@@ -567,6 +600,6 @@ func populateSetuidInodes(m *ebpf.Map, allowExe []string) (int, error) {
 	if m == nil {
 		return 0, fmt.Errorf("nil map")
 	}
-	res, err := syncInodeMap(ebpfInodeKeyStore{m: m}, desiredSetuidInodes(statInodeKey, allowExe))
+	res, err := syncInodeMap(ebpfInodeKeyStore[uint8]{m: m}, desiredSetuidInodes(statInodeKey, allowExe))
 	return res.written, err
 }
