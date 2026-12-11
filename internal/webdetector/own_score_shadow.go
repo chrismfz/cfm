@@ -27,14 +27,16 @@ type ownTally struct {
 	post                                               int
 	bytes                                              int64
 	// ips: the own requests per address (every one, unlike ipsOwn, which
-	// only the rate-outlier signal keeps); paths: the own path keys seen
+	// only the rate-outlier signal keeps); exIPs: those of them from an
+	// exempt client (ipsExempt's share); paths: the own path keys seen
 	// (the bucket's paths keys, at most the three endpoints).
 	ips   map[string]int
+	exIPs map[string]int
 	paths map[string]struct{}
 }
 
 // note counts one own-endpoint request.
-func (o *ownTally) note(status int, method, ip, path string, bytes int64) {
+func (o *ownTally) note(status int, method, ip, path string, bytes int64, exempt bool) {
 	switch status / 100 {
 	case 2:
 		o.c2++
@@ -71,6 +73,12 @@ func (o *ownTally) note(status int, method, ip, path string, bytes int64) {
 			o.ips = make(map[string]int)
 		}
 		o.ips[ip]++
+		if exempt {
+			if o.exIPs == nil {
+				o.exIPs = make(map[string]int)
+			}
+			o.exIPs[ip]++
+		}
 	}
 	if o.paths == nil {
 		o.paths = make(map[string]struct{}, 2)
@@ -101,6 +109,12 @@ func (o *ownTally) add(x *ownTally) {
 		}
 		o.ips[ip] += n
 	}
+	for ip, n := range x.exIPs {
+		if o.exIPs == nil {
+			o.exIPs = make(map[string]int)
+		}
+		o.exIPs[ip] += n
+	}
 	for p := range x.paths {
 		if o.paths == nil {
 			o.paths = make(map[string]struct{}, 2)
@@ -121,8 +135,7 @@ type miniInputs struct {
 
 // miniNoOwn returns the host's MiniMetrics with the own requests (own, ownN
 // of them; ownUAs per UA) left out of every input, or nil when nothing else
-// is left. An exempt client's own requests stay in exemptCounts (the
-// uniqIP exemption is per address; a crawler rarely reaches the challenge).
+// is left. An exempt client's own requests leave its exempt count too.
 func miniNoOwn(in miniInputs, own *ownTally, ownN int, ownUAs map[string]int) *MiniMetrics {
 	if own == nil {
 		own = &ownTally{}
@@ -165,8 +178,17 @@ func miniNoOwn(in miniInputs, own *ownTally, ownN int, ownUAs map[string]int) *M
 			ips[ip] = n
 		}
 	}
+	exempt := in.exemptCounts
+	if len(own.exIPs) > 0 {
+		exempt = make(map[string]int, len(in.exemptCounts))
+		for ip, n := range in.exemptCounts {
+			if n -= own.exIPs[ip]; n > 0 {
+				exempt[ip] = n
+			}
+		}
+	}
 	if len(ips) > 0 {
-		m.UniqueIPs = countedUniqueIPs(ips, in.exemptCounts)
+		m.UniqueIPs = countedUniqueIPs(ips, exempt)
 		vals := make([]float64, 0, len(ips))
 		hot := 0
 		for _, n := range ips {
@@ -221,11 +243,13 @@ func bucketSignals(b bucket, hor float64) Signals {
 	}
 }
 
-// scoreNoOwnField renders SuspiciousRow.ScoreNoOwn as " score_no_own=<f>",
-// "-" when the horizon held no request but the own ones (or no row).
+// scoreNoOwnField renders SuspiciousRow.ScoreNoOwn and UniqNoOwn as
+// " score_no_own=<f> uniq_no_own=<n>", "-" for both when the horizon held
+// no request but the own ones (or no row).
 func scoreNoOwnField(row SuspiciousRow) string {
 	if !row.NoOwnKnown {
-		return " score_no_own=-"
+		return " score_no_own=- uniq_no_own=-"
 	}
-	return " score_no_own=" + strconv.FormatFloat(row.ScoreNoOwn, 'f', 2, 64)
+	return " score_no_own=" + strconv.FormatFloat(row.ScoreNoOwn, 'f', 2, 64) +
+		" uniq_no_own=" + strconv.Itoa(row.UniqNoOwn)
 }

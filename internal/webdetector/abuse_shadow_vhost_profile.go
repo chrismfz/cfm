@@ -36,7 +36,9 @@ import (
 //	                           after bot, exempt / bot_nc / score_nc: the exempt clients' share of
 //	                           the requests, the bot ratio of the rest and the score with it (P3 shadow,
 //	                           docs/challenge-arming.md; vhostProfileNC), then own: the edge's own
-//	                           endpoints' share of the requests, "-" when not read (ownShareField)
+//	                           endpoints' share of the requests, "-" when not read (ownShareField),
+//	                           then score_no_own / uniq_no_own: the score and the address count
+//	                           with them left out (shadow, scoreNoOwnField)
 //	farm outl facet cost       the solver-farm mark (0/1), then the rate-outlier, facet and cost
 //	                           badges while those signals fire, "-" otherwise
 //	clients resolvers          distinct clients with a clearance now in the 10-minute window, and those with 3+

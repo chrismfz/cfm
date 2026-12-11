@@ -45,8 +45,9 @@ type MiniMetrics struct {
 	// counts as the site's traffic.
 	OwnFrac float64
 	// NoOwn (shadow, own_score_shadow.go): these metrics with the own
-	// requests left out of every input (the same metrics when there were
-	// none; nil when nothing else was left). Its own NoOwn is nil.
+	// requests left out (nil when there were none: the long window then
+	// sums these metrics; nil too when nothing else was left, OwnFrac 1).
+	// Built only for the long-window feed (snapshotMiniLocked's noOwn).
 	NoOwn *MiniMetrics
 }
 
@@ -100,7 +101,11 @@ type SuspiciousRow struct {
 	// live one. NoOwnKnown is false when the horizon held nothing else (or
 	// no row): score_no_own= then reads "-". Rendered beside own=; read by
 	// nothing that decides.
+	// UniqNoOwn: the address count without the addresses whose only
+	// requests were the own ones (a uniqIP arm and its cool-down read the
+	// count, not the score).
 	ScoreNoOwn float64 `json:"score_no_own"`
+	UniqNoOwn  int     `json:"uniq_no_own"`
 	NoOwnKnown bool    `json:"no_own_known"`
 
 	// SolverFarm is true while challenge_solver_farm currently sees a
@@ -259,11 +264,17 @@ for host, m := range snap {
         slot[host] = b
     }
     b.add(m, sec)
-    if m.NoOwn != nil {
+    // score_no_own (shadow): the metrics without the own requests; with
+    // none (OwnFrac 0) the row's own; nil with some is "only own" (nothing).
+    no := m.NoOwn
+    if no == nil && m.OwnFrac == 0 {
+        no = &m
+    }
+    if no != nil {
         if b.NoOwn == nil {
             b.NoOwn = &bucket{}
         }
-        b.NoOwn.add(*m.NoOwn, sec)
+        b.NoOwn.add(*no, sec)
     }
 }
 
@@ -686,6 +697,7 @@ func (lw *LongWindow) withNC(row SuspiciousRow, sig Signals, b bucket) Suspiciou
 	if b.NoOwn != nil && b.NoOwn.Tot > 0 {
 		row.NoOwnKnown = true
 		row.ScoreNoOwn = lw.scorer.Score(bucketSignals(*b.NoOwn, lw.horizonSec())).Score
+		row.UniqNoOwn = b.NoOwn.Uniq
 	}
 	if b.ReqNC < ncMinReq {
 		return row

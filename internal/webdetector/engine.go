@@ -1989,7 +1989,7 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 			b.own = &ownTally{}
 		}
 		ownKey, _, _ := strings.Cut(rec.URI, "?") // the paths key (p below)
-		b.own.note(rec.Status, rec.Method, rec.IP, ownKey, rec.Bytes)
+		b.own.note(rec.Status, rec.Method, rec.IP, ownKey, rec.Bytes, exempt)
 		if rec.UA != "" {
 			if b.uasOwn == nil {
 				b.uasOwn = make(map[string]int)
@@ -2716,7 +2716,10 @@ func (e *Engine) pruneEmitMaps(now time.Time) {
 
 // snapshotMiniLocked builds MiniMetrics per host from current short-window buckets.
 // Προϋποθέτει ότι ο caller κρατά ήδη e.mu.RLock ή Lock.
-func (e *Engine) snapshotMiniLocked(now time.Time) map[string]MiniMetrics {
+// noOwn builds MiniMetrics.NoOwn (score_no_own, own_score_shadow.go): only
+// the long-window feed reads it, and a snapshot built without it must never
+// feed the long window (a nil NoOwn with own requests reads "only own").
+func (e *Engine) snapshotMiniLocked(now time.Time, noOwn bool) map[string]MiniMetrics {
 	out := make(map[string]MiniMetrics, len(e.hosts))
 	for host, hs := range e.hosts {
 		if len(hs.buckets) == 0 {
@@ -2883,17 +2886,14 @@ func (e *Engine) snapshotMiniLocked(now time.Time) map[string]MiniMetrics {
 		}
 
 		// score_no_own (shadow): the same inputs without the own requests;
-		// with none, the row's own metrics.
-		if ownReq > 0 {
+		// with none, nil (the long window then sums the row's own metrics).
+		if noOwn && ownReq > 0 {
 			m.NoOwn = miniNoOwn(miniInputs{
 				tot: tot, c2: c2, c3: c3, c4: c4, c5: c5, c401: c401, c403: c403, c404: c404,
 				c499: c499, c50x: c50x, c504: c504, post: cPOST, sumBytes: sumBytes, winSec: winSec,
 				ipCounts: ipCounts, exemptCounts: exemptCounts, uaCounts: uaCounts,
 				uniquePaths: uniquePaths,
 			}, own, ownReq, ownUAs)
-		} else {
-			cp := m
-			m.NoOwn = &cp
 		}
 
 		out[host] = m
@@ -2901,11 +2901,12 @@ func (e *Engine) snapshotMiniLocked(now time.Time) map[string]MiniMetrics {
 	return out
 }
 
-// snapshotMini είναι safe wrapper για callers που δεν κρατούν το mutex.
+// snapshotMini είναι safe wrapper για callers που δεν κρατούν το mutex: the
+// long-window feed, so it builds NoOwn.
 func (e *Engine) snapshotMini(now time.Time) map[string]MiniMetrics {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	return e.snapshotMiniLocked(now)
+	return e.snapshotMiniLocked(now, true)
 }
 
 // updateIPLong ανανεώνει το EMA-based long window για IPs,
@@ -3014,7 +3015,7 @@ func (e *Engine) TopShort(limit int) []ShortRow {
 
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	snap := e.snapshotMiniLocked(now)
+	snap := e.snapshotMiniLocked(now, false)
 
 	rows := make([]ShortRow, 0, len(snap))
 	for host, m := range snap {

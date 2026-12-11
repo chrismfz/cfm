@@ -27,7 +27,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   requests as the site's: they raise the rate, the address count and the
   POST / 403 shares, which keeps an armed vhost looking busy. The vhost
   lines that already show `own=` (the challenge flow's share) now also show
-  `score_no_own=`, the score with those requests left out. Nothing decides
+  `score_no_own=` and `uniq_no_own=`, the score and the address count with
+  those requests left out. Nothing decides
   on it yet. One read beside the live score decides whether the scorer
   switches to it.
 

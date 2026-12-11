@@ -24,6 +24,10 @@ func TestMiniNoOwnEqualsTheSiteAlone(t *testing.T) {
 		rec("79.129.88.4", "get", "/wp-login.php", 404, "curl/8.0", 100),
 		rec("79.129.88.5", "get", "/", 200, "googlebot/2.1", 9000),
 		rec("79.129.88.2", "get", "/product/1", 200, browser, 5000),
+		rec("79.129.88.6", "post", "/wp-login.php", 401, browser, 100),
+		rec("79.129.88.6", "get", "/slow", 504, browser, 100),
+		rec("79.129.88.7", "get", "/err", 502, browser, 100),
+		rec("79.129.88.7", "get", "/gone", 499, browser, 0),
 	}
 	own := []LogRec{
 		// the challenged clients: page, verify (303 / 403), and one client
@@ -33,6 +37,7 @@ func TestMiniNoOwnEqualsTheSiteAlone(t *testing.T) {
 		rec("203.0.113.9", "get", "/__cfm_challenge", 403, "mozilla/5.0 (x11; linux x86_64) farm", 4000),
 		rec("203.0.113.9", "post", "/__cfm_verify", 403, "mozilla/5.0 (x11; linux x86_64) farm", 200),
 		rec("203.0.113.10", "post", "/__cfm_verify?x=1", 403, "googlebot/2.1", 200),
+		rec("79.129.88.7", "get", "/__cfm_challenge", 502, browser, 100),
 	}
 	mk := func(recs ...[]LogRec) MiniMetrics {
 		e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute})
@@ -43,10 +48,23 @@ func TestMiniNoOwnEqualsTheSiteAlone(t *testing.T) {
 		}
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		return e.snapshotMiniLocked(time.Now())["shop.gr"]
+		return e.snapshotMiniLocked(time.Now(), true)["shop.gr"]
 	}
 	alone := mk(site)
 	both := mk(site, own)
+	// Not built when not asked for (TopShort's snapshot).
+	{
+		e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute})
+		for _, r := range append(append([]LogRec{}, site...), own...) {
+			e.ingest(r, "raw")
+		}
+		e.mu.Lock()
+		m := e.snapshotMiniLocked(time.Now(), false)["shop.gr"]
+		e.mu.Unlock()
+		if m.NoOwn != nil {
+			t.Fatal("NoOwn built without noOwn")
+		}
+	}
 	if both.NoOwn == nil {
 		t.Fatal("no NoOwn")
 	}
@@ -56,13 +74,12 @@ func TestMiniNoOwnEqualsTheSiteAlone(t *testing.T) {
 	x := *both.NoOwn
 	a := alone
 	a.NoOwn, x.NoOwn = nil, nil
-	a.BotRatioNC, a.ExemptFrac, a.OwnFrac, a.RPS2xx = 0, 0, 0, 0
-	x.RPS2xx = 0
+	a.BotRatioNC, a.ExemptFrac, a.OwnFrac = 0, 0, 0
 	if !sameMini(a, x) {
 		t.Fatalf("NoOwn differs from the site alone:\n got %+v\nwant %+v", x, a)
 	}
-	// No own request: NoOwn is the row's own metrics.
-	if alone.NoOwn == nil || alone.NoOwn.RPSTotal != alone.RPSTotal || alone.NoOwn.UniqueIPs != alone.UniqueIPs {
+	// No own request: nil (the long window sums the row's own metrics).
+	if alone.NoOwn != nil {
 		t.Fatalf("no own requests: NoOwn %+v", alone.NoOwn)
 	}
 	// Only own requests: nothing left, nil.
@@ -73,7 +90,7 @@ func TestMiniNoOwnEqualsTheSiteAlone(t *testing.T) {
 
 func sameMini(a, b MiniMetrics) bool {
 	f := func(x, y float64) bool { return math.Abs(x-y) < 1e-9 }
-	return f(a.RPSTotal, b.RPSTotal) && f(a.RPS3xx, b.RPS3xx) && f(a.RPS4xx, b.RPS4xx) && f(a.RPS5xx, b.RPS5xx) &&
+	return f(a.RPSTotal, b.RPSTotal) && f(a.RPS2xx, b.RPS2xx) && f(a.RPS3xx, b.RPS3xx) && f(a.RPS4xx, b.RPS4xx) && f(a.RPS5xx, b.RPS5xx) &&
 		f(a.RPS50x, b.RPS50x) && f(a.RPS504, b.RPS504) && f(a.RPS401, b.RPS401) && f(a.RPS403, b.RPS403) &&
 		f(a.RPS404, b.RPS404) && f(a.RPS499, b.RPS499) && f(a.ErrRatio, b.ErrRatio) && f(a.Auth401Ratio, b.Auth401Ratio) &&
 		a.UniqueIPs == b.UniqueIPs && f(a.MedianPerIPRPS, b.MedianPerIPRPS) && f(a.BytesRPS, b.BytesRPS) &&
@@ -118,17 +135,53 @@ func TestScoreNoOwnLongWindow(t *testing.T) {
 	if len(top) != 1 || top[0].ScoreNoOwn != row.ScoreNoOwn {
 		t.Fatalf("SuspiciousTop: %+v", top)
 	}
-	if got, w := ownShareField(row), " own=66 score_no_own="+strconv.FormatFloat(want.Score, 'f', 2, 64); got != w {
+	if row.UniqNoOwn != site.UniqueIPs {
+		t.Fatalf("uniq_no_own %d, want %d", row.UniqNoOwn, site.UniqueIPs)
+	}
+	if got, w := ownShareField(row), " own=66 score_no_own="+strconv.FormatFloat(want.Score, 'f', 2, 64)+" uniq_no_own=40"; got != w {
 		t.Fatalf("render %q, want %q", got, w)
 	}
-	// A tick with no NoOwn (an older snapshot): not reported.
+	// Only own requests (OwnFrac 1, no NoOwn): not reported.
 	old := NewLongWindow(10*time.Minute, time.Minute, NewScorer())
-	old.Tick(now, map[string]MiniMetrics{"armed.gr": {RPSTotal: 5}})
-	if r, _ := old.One("armed.gr"); r.NoOwnKnown {
-		t.Fatal("score_no_own known with no NoOwn")
+	old.Tick(now, map[string]MiniMetrics{"armed.gr": {RPSTotal: 5, OwnFrac: 1}})
+	if r, _ := old.One("armed.gr"); r.NoOwnKnown || ownShareField(r) != " own=100 score_no_own=- uniq_no_own=-" {
+		t.Fatalf("only own: known %v %q", r.NoOwnKnown, ownShareField(r))
+	}
+	// No own request (OwnFrac 0, no NoOwn): the live metrics.
+	plain := NewLongWindow(10*time.Minute, time.Minute, NewScorer())
+	plain.Tick(now, map[string]MiniMetrics{"armed.gr": site})
+	if r, _ := plain.One("armed.gr"); !r.NoOwnKnown || r.ScoreNoOwn != r.Score || r.UniqNoOwn != r.UniqueIPs {
+		t.Fatalf("no own: %+v", r)
 	}
 	// Summing does not alias the slot's bucket: a second SumAll reads the same.
 	if r2, _ := lw.OneFromCache(lw.SumAll(), "armed.gr"); r2.ScoreNoOwn != row.ScoreNoOwn {
 		t.Fatal("SumAll changed the slots")
+	}
+}
+
+// An exempt client (the uniqIP exemption) whose own requests are exempt too: leaving its own requests
+// out leaves its exempt ones out with them, so the address count without the
+// own requests equals the site alone.
+func TestMiniNoOwnExemptClient(t *testing.T) {
+	in := miniInputs{tot: 5, c2: 5, winSec: 1,
+		ipCounts:     map[string]int{"A": 5, "B": 1},
+		exemptCounts: map[string]int{"A": 3},
+		uaCounts:     map[string]int{"ua": 6}, uniquePaths: 3}
+	own := &ownTally{}
+	for i := 0; i < 3; i++ {
+		own.note(200, "get", "A", "/__cfm_challenge", 0, true)
+	}
+	m := miniNoOwn(in, own, 3, map[string]int{"ua": 3})
+	// A: 2 site requests, 0 of them exempt; B: 1. Both count.
+	if m == nil || m.UniqueIPs != 2 {
+		t.Fatalf("UniqueIPs %v", m)
+	}
+	// Not exempt own requests: A's 3 exempt site requests cover its 2 left.
+	own2 := &ownTally{}
+	for i := 0; i < 3; i++ {
+		own2.note(200, "get", "A", "/__cfm_challenge", 0, false)
+	}
+	if m := miniNoOwn(in, own2, 3, nil); m.UniqueIPs != 1 {
+		t.Fatalf("UniqueIPs %d, want 1 (A exempt)", m.UniqueIPs)
 	}
 }
