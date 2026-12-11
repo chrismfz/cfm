@@ -28,9 +28,11 @@ import (
 //     previous Engine's open arms are still there; the new Engine adopts
 //     them (rehydrateArm) in place of writing auto_lost.
 //   - Daemon restart: the ledger's open arms are saved to VhostArmsPath every
-//     VhostArmsSaveEvery and on a stop signal (cmd/cfm). At the first
-//     evaluation, the arms of a snapshot saved less than HOLDDOWN + 2 min
-//     ago are adopted: a downtime bound (the arm would still have been held
+//     VhostArmsSaveEvery and on a stop signal (cmd/cfm), stamped with the
+//     last time an Engine evaluated them. At the first evaluation, the arms
+//     of a snapshot whose Engine evaluated them less than HOLDDOWN + 2 min
+//     ago are adopted (an Engine rebuild needs the same of the previous
+//     Engine): a downtime bound (the arm would still have been held
 //     had the daemon run on). After a longer downtime, or for an open arm the
 //     history store shows but no snapshot has (the downtime is unknown), they
 //     are auto_lost as before. An arm lifted in the <= 30 s between the last
@@ -45,10 +47,12 @@ import (
 // page read it), and is held until the later of its own holddown and one
 // long-window horizon from now: the new Engine's scorer starts empty, and an
 // empty window must never read as cooled (CLAUDE.md §6: an unknown never
-// reads as OK). After that the usual cool-down lifts it. The horizon's
-// extension is capped at armRehydrateMaxExtend from the arm's first
-// adoption, so a run of config saves cannot hold a vhost forever (past the
-// cap a later save's window may be partial when it is read). Kill switch:
+// reads as OK). After that the usual cool-down lifts it. A burst of
+// adoptions (each before the last one's hold ended) extends an arm by at
+// most armRehydrateMaxExtend from the burst's start, so a run of config
+// saves cannot hold a vhost forever; an adoption whose hold could not cover
+// a full horizon is refused (auto_lost), never lifted on an empty window
+// (rehydratePlan). Kill switch:
 // CHALLENGE_VHOST_REHYDRATE = 0 (the auto_lost behaviour). Each adoption
 // writes one line:
 //
@@ -90,13 +94,43 @@ type vhostArmSnap struct {
 	Streak  int       `json:"streak"`
 	Steps   int       `json:"steps"`
 	Rehyd   int       `json:"rehydrated,omitempty"`
-	// RehydFirst: the arm's first adoption (the extension cap's start).
+	// RehydFirst: the first adoption of the arm's current burst of
+	// adoptions (the extension cap's start); RehydUntil: the hold the last
+	// adoption gave it.
 	RehydFirst time.Time `json:"rehydrated_first,omitempty"`
+	RehydUntil time.Time `json:"rehydrated_until,omitempty"`
 }
 
-// armRehydrateMaxExtend caps how far past its own holddown adoptions may
-// hold an arm, from its first adoption.
+// armRehydrateMaxExtend caps how far past its own holddown a burst of
+// adoptions (saves or restarts, each before the last one's hold ended) may
+// hold an arm, from the burst's first adoption.
 const armRehydrateMaxExtend = time.Hour
+
+// rehydratePlan decides an adoption at now: the burst's first adoption
+// (a new burst when there was none or the last adoption's hold has ended:
+// that Engine read a full window) and the hold, the later of the arm's own
+// holddown and one horizon from now, the horizon capped at
+// armRehydrateMaxExtend from the burst's start. ok is false when that hold
+// ends before one full horizon from now: the arm would be read cooled on a
+// partly empty window, so it is not adopted (auto_lost, as before P5b).
+func rehydratePlan(on, first, prevUntil, now time.Time, hold, horizon time.Duration) (time.Time, time.Time, bool) {
+	if first.IsZero() || prevUntil.IsZero() || !now.Before(prevUntil) {
+		first = now
+	}
+	w := now.Add(horizon)
+	if c := first.Add(armRehydrateMaxExtend); w.After(c) {
+		w = c
+	}
+	until := on.Add(hold)
+	if w.After(until) {
+		until = w
+	}
+	return first, until, !until.Before(now.Add(horizon))
+}
+
+// rehydrateFreshFor is the downtime bound: the arms of a ledger whose
+// Engine last evaluated less than HOLDDOWN + 2 min ago may be adopted.
+func rehydrateFreshFor(hold time.Duration) time.Duration { return hold + 2*time.Minute }
 
 // restoredArms holds the snapshot LoadVhostArms read until the first
 // evaluation takes it (once per process).
@@ -176,10 +210,13 @@ func removeStaleTemps(path, pattern string) {
 
 func (l *armLedger) saveTo(path string, now time.Time) error {
 	l.mu.Lock()
-	snap := vhostArmsSnap{Version: vhostArmsSnapVersion, Saved: now, Arms: make([]vhostArmSnap, 0, len(l.open))}
+	// Saved is when an Engine last evaluated the arms (lastEval), not now:
+	// arms no Engine held for hours are not fresh however often they are
+	// saved (the webdetector switched off, a slow first evaluation).
+	snap := vhostArmsSnap{Version: vhostArmsSnapVersion, Saved: l.lastEval, Arms: make([]vhostArmSnap, 0, len(l.open))}
 	for _, a := range l.open {
 		snap.Arms = append(snap.Arms, vhostArmSnap{Host: a.host, Trigger: a.trigger, On: a.on, Score: a.score,
-			Uniq: a.uniq, Streak: a.streak, Steps: a.steps, Rehyd: a.rehydrated, RehydFirst: a.rehydFirst})
+			Uniq: a.uniq, Streak: a.streak, Steps: a.steps, Rehyd: a.rehydrated, RehydFirst: a.rehydFirst, RehydUntil: a.rehydUntil})
 	}
 	l.mu.Unlock()
 	sort.Slice(snap.Arms, func(i, j int) bool { return snap.Arms[i].Host < snap.Arms[j].Host })
@@ -220,65 +257,91 @@ func writeFileAtomic(path, pattern string, b []byte) error {
 }
 
 // adopt hands the open arms another Engine holds (not engine, not held) to
-// engine when ok says so: they keep their counts and on time (Engine
-// rebuild, P5b). The rest are left for lostTo. Returned as copies (the
-// records stay the ledger's).
-func (l *armLedger) adopt(engine uint64, held map[string]bool, ok func(host, trigger string) bool, now time.Time) []vhostArmSnap {
+// engine when ok says so and rehydratePlan allows it: they keep their counts
+// and on time (Engine rebuild, P5b). Nothing is adopted when the previous
+// Engine last evaluated longer than the downtime bound ago. The rest are
+// left for lostTo. ok runs with the ledger unlocked (it reads the operator's
+// lists; no ledger work waits on it). Returned as copies.
+func (l *armLedger) adopt(engine uint64, held map[string]bool, ok func(host, trigger string) bool, now time.Time, hold, horizon time.Duration) []vhostArmSnap {
+	type cand struct{ host, trigger string }
+	l.mu.Lock()
+	if l.lastEval.IsZero() || now.Sub(l.lastEval) >= rehydrateFreshFor(hold) || now.Before(l.lastEval) {
+		l.mu.Unlock()
+		return nil
+	}
+	var cands []cand
+	for host, a := range l.open {
+		if a.engine != engine && !held[host] {
+			cands = append(cands, cand{host, a.trigger})
+		}
+	}
+	l.mu.Unlock()
+	allowed := make(map[string]bool, len(cands))
+	for _, c := range cands {
+		if ok(c.host, c.trigger) {
+			allowed[c.host] = true
+		}
+	}
+	if len(allowed) == 0 {
+		return nil
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var out []vhostArmSnap
-	for host, a := range l.open {
-		if a.engine == engine || held[host] || !ok(host, a.trigger) {
+	for host := range allowed {
+		a := l.open[host]
+		if a == nil || a.engine == engine { // lifted or taken meanwhile
+			continue
+		}
+		first, until, fits := rehydratePlan(a.on, a.rehydFirst, a.rehydUntil, now, hold, horizon)
+		if !fits {
 			continue
 		}
 		a.engine = engine
 		a.rehydrated++
-		if a.rehydFirst.IsZero() {
-			a.rehydFirst = now
-		}
-		out = append(out, vhostArmSnap{Host: host, Trigger: a.trigger, On: a.on, RehydFirst: a.rehydFirst})
+		a.rehydFirst, a.rehydUntil = first, until
+		out = append(out, vhostArmSnap{Host: host, Trigger: a.trigger, On: a.on, RehydFirst: first, RehydUntil: until})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Host < out[j].Host })
 	return out
 }
 
 // restore books a snapshot's arm as open for engine (daemon restart, P5b),
-// with its on time and streak; its counts start empty. False when the
-// ledger is full or already holds the host.
-func (l *armLedger) restore(a vhostArmSnap, engine uint64, now time.Time) bool {
+// with its on time and streak (its counts start empty), when rehydratePlan
+// allows it; it answers the hold. False when the plan refuses, the ledger
+// is full or already holds the host.
+func (l *armLedger) restore(a vhostArmSnap, engine uint64, now time.Time, hold, horizon time.Duration) (time.Time, bool) {
+	first, until, fits := rehydratePlan(a.On, a.RehydFirst, a.RehydUntil, now, hold, horizon)
+	if !fits {
+		return time.Time{}, false
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if _, ok := l.open[a.Host]; ok || len(l.open) >= armLedgerMaxOpen {
-		return false
+		return time.Time{}, false
 	}
 	l.open[a.Host] = &armRecord{
 		host: a.Host, trigger: a.Trigger, on: a.On, score: a.Score, uniq: a.Uniq,
-		streak: a.Streak, steps: a.Steps, engine: engine, rehydrated: a.Rehyd + 1, rehydFirst: a.RehydFirst,
+		streak: a.Streak, steps: a.Steps, engine: engine, rehydrated: a.Rehyd + 1,
+		rehydFirst: first, rehydUntil: until,
 		chal: map[string]bool{}, solved: map[string]struct{}{},
 	}
-	if l.open[a.Host].rehydFirst.IsZero() {
-		l.open[a.Host].rehydFirst = now
-	}
-	return true
+	return until, true
 }
 
-// rehydrateHeldUntil is when an adopted arm may first be read cooled: the
-// later of its own holddown and one long-window horizon from now, the
-// horizon capped at armRehydrateMaxExtend from its first adoption.
-func (e *Engine) rehydrateHeldUntil(on, first, now time.Time) time.Time {
-	until := on.Add(e.cfg.ChallengeSuspiciousHolddown)
-	if e.longwin != nil {
-		w := now.Add(time.Duration(e.longwin.horizonSec() * float64(time.Second)))
-		if !first.IsZero() {
-			if c := first.Add(armRehydrateMaxExtend); w.After(c) {
-				w = c
-			}
-		}
-		if w.After(until) {
-			until = w
-		}
+// noteEval stamps an Engine's evaluation of the arms (armTick).
+func (l *armLedger) noteEval(now time.Time) {
+	l.mu.Lock()
+	l.lastEval = now
+	l.mu.Unlock()
+}
+
+// rehydrateHorizon is the long window's horizon (0 without one).
+func (e *Engine) rehydrateHorizon() time.Duration {
+	if e.longwin == nil {
+		return 0
 	}
-	return until
+	return time.Duration(e.longwin.horizonSec() * float64(time.Second))
 }
 
 // rehydrateAllowed reports whether the new config still arms this host on
@@ -293,19 +356,20 @@ func (e *Engine) rehydrateAllowed(host, trigger string) bool {
 	switch trigger {
 	case "score_on":
 		return e.cfg.ChallengeSuspiciousScoreArm
-	case "uniqip_on", "uniqip_max":
+	case "uniqip_on":
 		return e.cfg.ChallengeSuspiciousUniqIP
+	case "uniqip_max":
+		return e.cfg.ChallengeSuspiciousUniqIP && e.cfg.ChallengeSuspiciousUniqIPMax > 0
 	}
 	return true
 }
 
 // rehydrateArm makes this Engine hold host's arm again: armed, held until
-// rehydrateHeldUntil (vhostLastChange is set so the holddown ends then), and
-// listed active since on. The host loop of the same tick pushes the edge
-// entry and the v2 source note.
-func (e *Engine) rehydrateArm(host, trigger, why string, on, first, now time.Time) {
+// until (rehydratePlan; vhostLastChange is set so the holddown ends then),
+// and listed active since on. The host loop of the same tick pushes the
+// edge entry and the v2 source note.
+func (e *Engine) rehydrateArm(host, trigger, why string, on, until time.Time) {
 	hold := e.cfg.ChallengeSuspiciousHolddown
-	until := e.rehydrateHeldUntil(on, first, now)
 	e.vhostMu.Lock()
 	e.vhostUnderAttack[host] = true
 	e.vhostLastChange[host] = until.Add(-hold)
@@ -328,12 +392,12 @@ func (e *Engine) canRehydrate(autoOn bool) bool {
 	return autoOn && rehydrateOn.Load() && e.cfg.ChallengeSuspiciousHolddown > 0
 }
 
-// snapFresh reports a snapshot saved less than HOLDDOWN + 2 min ago (the
-// downtime bound). One dated after now (a clock behind at boot, before NTP)
-// is not fresh: an unknown downtime.
+// snapFresh reports a snapshot whose arms an Engine evaluated less than
+// HOLDDOWN + 2 min ago (the downtime bound). One dated after now (a clock
+// behind at boot, before NTP) is not fresh: an unknown downtime.
 func (e *Engine) snapFresh(saved, now time.Time) bool {
 	d := now.Sub(saved)
-	return !saved.IsZero() && d >= 0 && d < e.cfg.ChallengeSuspiciousHolddown+2*time.Minute
+	return !saved.IsZero() && d >= 0 && d < rehydrateFreshFor(e.cfg.ChallengeSuspiciousHolddown)
 }
 
 // recordVhostRehydrated lists an adopted automatic arm as active since on

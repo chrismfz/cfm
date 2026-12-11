@@ -223,14 +223,17 @@ and "do not raise `UNIQIP_ON`" rest:
   armed again only once the new scorer had refilled its window (on
   2026-12-08 two approved edits lost 36 arms). Now the new Engine adopts the
   previous one's open arms, and a restart adopts those in
-  `/var/lib/cfm/vhost_arms.json` (saved every 30 s and on stop) when the
-  snapshot is less than HOLDDOWN + 2 min old: a downtime bound (the arm would
-  still have been held). The challenge is back on the first evaluation. The
-  arm keeps its start time and is held until the later of its holddown and
-  one long-window horizon (the new scorer starts empty and must not read an
-  empty window as cooled), the horizon's extension capped at one hour from
-  its first adoption (a run of saves cannot hold it forever); then it lifts
-  as usual. Not adopted: a host bypassed, excluded or ignored meanwhile, or
+  `/var/lib/cfm/vhost_arms.json` (saved every 30 s and on stop, stamped
+  with the last evaluation) when an Engine evaluated them less than
+  HOLDDOWN + 2 min ago: a downtime bound (the arm would still have been
+  held); a rebuild needs the same of the previous Engine. The challenge is
+  back on the first evaluation. The arm keeps its start time and is held
+  until the later of its holddown and one long-window horizon (the new
+  scorer starts empty and must not read an empty window as cooled); then it
+  lifts as usual. A burst of saves (each before the last adoption's hold
+  ended) extends an arm by at most one hour from the burst's start; past it
+  a save drops the arm (`auto_lost`) rather than adopt it with a hold too
+  short for a full window. Not adopted: a host bypassed, excluded or ignored meanwhile, or
   an arm whose trigger the new config no longer arms (`score_on` with
   `…_SCORE_ARM = 0`). A restored arm's outcome counts only what followed the
   restart (`rehydrated=<n>`); an arm lifted in the ≤ 30 s between the last
@@ -425,7 +428,7 @@ on `which=challenges_text` for days before 2026-12-09); count from
 | **SEO crawlers** (Semrush 9.2 %, Ahrefs 5.8 % of their requests on 12-05→08) | challenged on armed farm vhosts | Accepted (2026-12-07); reopen on a tenant's complaint |
 | **Panel subdomains** (`webmail.*` / `cpanel.*` / `whm.*` on 443) | always challenged (`vhost_config`); a webmail user solves again whenever the clearance (`CHALLENGE_COOKIE_LIFE`, 60 m in the reference conf, sliding) is gone | By design. The panel ports `:2096` / `:2083` are not under this arm: they have their own gate (`cfm_panel.lua`, [`challenge.md`](challenge.md) §2.4) |
 | **An address change** on an armed vhost (a phone between networks, IPv6 privacy addresses) | a cleared visitor is challenged again | By design: the clearance stays bound to the exact address (N4, a network-bound clearance, was rejected 2026-12-07; [`challenge.md`](challenge.md) §13) |
-| **A restart or a config save** | `auto_rehydrated` (P5b, 2026-12-11): the arm is re-imposed on the first evaluation; `auto_lost` after a downtime of HOLDDOWN + 2 min or more | Nothing to do. Batching config edits no longer matters for the arms |
+| **A restart or a config save** | `auto_rehydrated` (P5b, 2026-12-11): the arm is re-imposed on the first evaluation; `auto_lost` after a downtime of HOLDDOWN + 2 min or more, or past an hour of back-to-back saves | Nothing to do for occasional saves; a long run of edits saved minutes apart still drops the arms after an hour |
 
 ### 2.3 The remedies compared
 

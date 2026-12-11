@@ -122,8 +122,9 @@ type armRecord struct {
 	// (P5b, vhost_arm_rehydrate.go); a restored arm's counts start after
 	// the last restart.
 	rehydrated int
-	// rehydFirst: its first adoption (rehydrateHeldUntil's cap).
-	rehydFirst time.Time
+	// rehydFirst / rehydUntil: the first adoption of its current burst and
+	// the hold the last adoption gave it (rehydratePlan).
+	rehydFirst, rehydUntil time.Time
 	onCtx       string // the auto_on_ctx readings
 	// target: the would_target reading at the arm (P8 S0, log only:
 	// abuse_shadow_vhost_target.go), "" when it was not taken.
@@ -146,6 +147,9 @@ type armLedger struct {
 	// restoredHistory: the history store was read for open arms once in this
 	// process (auto_lost reason=daemon_restart is a once-per-process check).
 	restoredHistory bool
+	// lastEval: when an Engine last evaluated the arms with the automatic
+	// challenge on (armTick; P5b's downtime bound).
+	lastEval time.Time
 }
 
 var vhostArms = newArmLedger()
@@ -159,6 +163,7 @@ func (l *armLedger) reset() {
 	l.open = map[string]*armRecord{}
 	l.lifts = map[string]armLift{}
 	l.restoredHistory = false
+	l.lastEval = time.Time{}
 	l.mu.Unlock()
 }
 
@@ -916,6 +921,7 @@ func (e *Engine) armTick(now time.Time, autoOn bool) {
 	if !autoOn {
 		return
 	}
+	vhostArms.noteEval(now) // after the reconcile, which reads the previous one
 	// The humans reading runs whatever the log switch: the outcome row and
 	// the next re-arm's backoff read it. Only the line needs CHALLENGE_LOG.
 	hits := vhostArms.checkHumans(now)
@@ -948,8 +954,9 @@ func (e *Engine) armReconcile(now time.Time, autoOn bool) {
 	e.vhostMu.Unlock()
 	// P5b: the previous Engine's arms are adopted, not lost.
 	if e.canRehydrate(autoOn) {
-		for _, a := range vhostArms.adopt(e.armEngineID(), held, e.rehydrateAllowed, now) {
-			e.rehydrateArm(a.Host, a.Trigger, "engine_rebuilt", a.On, a.RehydFirst, now)
+		for _, a := range vhostArms.adopt(e.armEngineID(), held, e.rehydrateAllowed, now,
+			e.cfg.ChallengeSuspiciousHolddown, e.rehydrateHorizon()) {
+			e.rehydrateArm(a.Host, a.Trigger, "engine_rebuilt", a.On, a.RehydUntil)
 			held[a.Host] = true
 		}
 	}
@@ -969,7 +976,7 @@ func (e *Engine) armReconcile(now time.Time, autoOn bool) {
 	if !first {
 		return
 	}
-	// P5b: the snapshot's arms whose challenge the edge was still serving.
+	// P5b: the snapshot's arms, within the downtime bound.
 	saved, snap := takeRestoredArms()
 	if e.canRehydrate(autoOn) && e.snapFresh(saved, now) {
 		hosts := make([]string, 0, len(snap))
@@ -982,11 +989,8 @@ func (e *Engine) armReconcile(now time.Time, autoOn bool) {
 			if held[h] || !armHostOK(h) || a.On.After(now) || !e.rehydrateAllowed(h, a.Trigger) {
 				continue
 			}
-			if vhostArms.restore(a, e.armEngineID(), now) {
-				vhostArms.mu.Lock()
-				first := vhostArms.open[h].rehydFirst
-				vhostArms.mu.Unlock()
-				e.rehydrateArm(h, a.Trigger, "daemon_restart", a.On, first, now)
+			if until, ok := vhostArms.restore(a, e.armEngineID(), now, e.cfg.ChallengeSuspiciousHolddown, e.rehydrateHorizon()); ok {
+				e.rehydrateArm(h, a.Trigger, "daemon_restart", a.On, until)
 				held[h] = true
 			}
 		}

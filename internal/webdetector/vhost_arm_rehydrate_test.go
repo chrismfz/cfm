@@ -49,6 +49,7 @@ func TestRehydrate_EngineRebuilt(t *testing.T) {
 	at := now.Add(40 * time.Minute)
 	e2 := rehydrateEngine(t, hs)
 	e2.armReconciled = true
+	vhostArms.noteEval(at.Add(-time.Minute)) // the old Engine's last tick
 	e2.armTick(at, true)
 	if rows, _ := hs.QueryEvents("b.gr", "", "challenge_vhost_arm_outcome", 10); len(rows) != 0 {
 		t.Fatalf("an adopted arm wrote an outcome: %+v", rows)
@@ -80,6 +81,7 @@ func TestRehydrate_EngineRebuilt(t *testing.T) {
 	e3.vhostUnderAttack["c.gr"] = true
 	e3.armOpened("c.gr", "uniqip_on", SuspiciousRow{UniqueIPs: 160}, 25*time.Minute, now)
 	e4 := rehydrateEngine(t, hs)
+	vhostArms.noteEval(now)
 	e4.armTick(now.Add(time.Minute), true)
 	if !e4.vhostLastChange["c.gr"].Equal(now) {
 		t.Fatalf("early rebuild: held from %v, want the arm's start", e4.vhostLastChange["c.gr"])
@@ -108,8 +110,8 @@ func TestRehydrate_EngineRebuilt(t *testing.T) {
 	}
 }
 
-// A restart adopts the snapshot's arms while the edge was still serving
-// their challenge (saved < HOLDDOWN + 2 min ago); the history store's open
+// A restart adopts the snapshot's arms within the downtime bound (their
+// last evaluation < HOLDDOWN + 2 min ago); the history store's open
 // row then writes no daemon_restart. A stale snapshot, or an arm only the
 // history store shows, is lost as before. The snapshot is read once.
 func TestRehydrate_DaemonRestart(t *testing.T) {
@@ -127,8 +129,9 @@ func TestRehydrate_DaemonRestart(t *testing.T) {
 		t.Helper()
 		vhostArms.reset()
 		// The previous process: two open arms, one only in the history store.
-		vhostArms.restore(vhostArmSnap{Host: "a.gr", Trigger: "uniqip_max", On: now.Add(-time.Hour), Streak: 1}, 1, saved)
-		if err := vhostArms.saveTo(VhostArmsPath, saved); err != nil {
+		vhostArms.restore(vhostArmSnap{Host: "a.gr", Trigger: "uniqip_max", On: now.Add(-time.Hour), Streak: 1}, 1, saved, 25*time.Minute, 10*time.Minute)
+		vhostArms.noteEval(saved) // the snapshot is stamped with the last evaluation
+		if err := vhostArms.saveTo(VhostArmsPath, now); err != nil {
 			t.Fatal(err)
 		}
 		vhostArms.reset()
@@ -136,6 +139,7 @@ func TestRehydrate_DaemonRestart(t *testing.T) {
 			t.Fatalf("load: %d %v", n, err)
 		}
 		e := rehydrateEngine(t, hs)
+		e.cfg.ChallengeSuspiciousUniqIPMax = 400
 		e.armTick(now, true)
 		return e
 	}
@@ -223,6 +227,7 @@ func TestRehydrate_NotAdoptedWhenTheConfigSaysNo(t *testing.T) {
 	e1.armOpened("ok.gr", "uniqip_on", SuspiciousRow{}, 25*time.Minute, now)
 	e2 := rehydrateEngine(t, hs)
 	e2.cfg.ChallengeVHostIgnore = []string{"ign.gr"}
+	vhostArms.noteEval(now)
 	e2.armTick(now.Add(time.Minute), true)
 	for host, want := range map[string]bool{"ign.gr": false, "score.gr": false, "ok.gr": true} {
 		if e2.vhostUnderAttack[host] != want {
@@ -238,8 +243,10 @@ func TestRehydrate_NotAdoptedWhenTheConfigSaysNo(t *testing.T) {
 	}
 }
 
-// A run of config saves extends an arm by at most armRehydrateMaxExtend
-// from its first adoption: past it the arm is held only by its own holddown.
+// A burst of config saves (each before the last adoption's hold ended)
+// extends an arm by at most armRehydrateMaxExtend from the burst's start;
+// past it a save is refused (auto_lost), never adopted with a hold shorter
+// than a full horizon (an empty window read as cooled).
 func TestRehydrate_SavesCannotHoldForever(t *testing.T) {
 	vhostArms.reset()
 	t.Cleanup(vhostArms.reset)
@@ -250,16 +257,72 @@ func TestRehydrate_SavesCannotHoldForever(t *testing.T) {
 	e := rehydrateEngine(t, nil)
 	e.vhostUnderAttack["a.gr"] = true
 	e.armOpened("a.gr", "uniqip_on", SuspiciousRow{}, 25*time.Minute, now)
-	var last time.Time
-	for i := 1; i <= 12; i++ {
+	vhostArms.noteEval(now)
+	first := now.Add(9 * time.Minute)
+	adopted, refused := 0, false
+	for i := 1; i <= 12 && !refused; i++ {
 		at := now.Add(time.Duration(i) * 9 * time.Minute)
 		e = rehydrateEngine(t, nil)
 		e.armTick(at, true)
-		last = e.vhostLastChange["a.gr"].Add(25 * time.Minute)
+		if !e.vhostUnderAttack["a.gr"] {
+			refused = true
+			break
+		}
+		adopted++
+		until := e.vhostLastChange["a.gr"].Add(25 * time.Minute)
+		if until.Before(at.Add(10 * time.Minute)) {
+			t.Fatalf("save %d: held until %v, under a full horizon from %v", i, until, at)
+		}
+		if until.After(first.Add(armRehydrateMaxExtend)) {
+			t.Fatalf("save %d: held until %v, past the cap", i, until)
+		}
 	}
-	first := now.Add(9 * time.Minute)
-	if cap := first.Add(armRehydrateMaxExtend); last.After(cap) {
-		t.Fatalf("held until %v, past the cap %v", last, cap)
+	if !refused || adopted == 0 {
+		t.Fatalf("adopted %d, refused %v", adopted, refused)
+	}
+}
+
+// A new burst starts once the last adoption's hold has ended (that Engine
+// read a full window): a save an hour after the first adoption, with the
+// arm held by the Engine in between, is adopted with a full horizon.
+func TestRehydratePlan(t *testing.T) {
+	on := time.Now()
+	h, hz := 25*time.Minute, 10*time.Minute
+	// first adoption 10 min in
+	f, u, ok := rehydratePlan(on, time.Time{}, time.Time{}, on.Add(10*time.Minute), h, hz)
+	if !ok || !f.Equal(on.Add(10*time.Minute)) || !u.Equal(on.Add(25*time.Minute)) {
+		t.Fatalf("first: %v %v %v", f, u, ok)
+	}
+	// 90 min in, the last hold long over: a new burst, a full horizon
+	at := on.Add(90 * time.Minute)
+	f2, u2, ok := rehydratePlan(on, f, u, at, h, hz)
+	if !ok || !f2.Equal(at) || !u2.Equal(at.Add(hz)) {
+		t.Fatalf("new burst: %v %v %v", f2, u2, ok)
+	}
+	// inside a burst past the cap: refused
+	_, _, ok = rehydratePlan(on, on, on.Add(80*time.Minute), on.Add(70*time.Minute), h, hz)
+	if ok {
+		t.Fatal("past the cap: adopted with a partial window")
+	}
+}
+
+// The previous Engine must have evaluated the arms within the downtime
+// bound: arms no Engine held for longer are not adopted (lost).
+func TestRehydrate_StaleLedgerNotAdopted(t *testing.T) {
+	vhostArms.reset()
+	t.Cleanup(vhostArms.reset)
+	now := time.Now()
+	vhostArms.mu.Lock()
+	vhostArms.restoredHistory = true
+	vhostArms.mu.Unlock()
+	e := rehydrateEngine(t, nil)
+	e.vhostUnderAttack["a.gr"] = true
+	e.armOpened("a.gr", "uniqip_on", SuspiciousRow{}, 25*time.Minute, now)
+	vhostArms.noteEval(now)
+	e2 := rehydrateEngine(t, nil)
+	e2.armTick(now.Add(3*time.Hour), true)
+	if e2.vhostUnderAttack["a.gr"] {
+		t.Fatal("adopted after 3 h with no Engine")
 	}
 }
 
@@ -269,7 +332,8 @@ func TestRehydrate_SnapshotGuards(t *testing.T) {
 	vhostArms.reset()
 	t.Cleanup(vhostArms.reset)
 	now := time.Now()
-	vhostArms.restore(vhostArmSnap{Host: "a.gr", Trigger: "uniqip_on", On: now.Add(-time.Minute)}, 1, now)
+	vhostArms.restore(vhostArmSnap{Host: "a.gr", Trigger: "uniqip_on", On: now.Add(-time.Minute)}, 1, now, 25*time.Minute, 10*time.Minute)
+	vhostArms.noteEval(now)
 	if err := vhostArms.saveTo(VhostArmsPath, now); err != nil {
 		t.Fatal(err)
 	}
