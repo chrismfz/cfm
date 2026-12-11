@@ -103,6 +103,7 @@ type groupObs struct {
 	voices    string
 	h2fp      string
 	ja4       string
+	ja4n      string // JA4 without the resumption extensions: the same stack fresh or resumed
 	tzMis     bool
 	realInput bool
 	grain     string
@@ -343,7 +344,7 @@ func groupObsOf(s ChallengeSolve, sig *humanitySignals, at time.Time) groupObs {
 		host: orDash(cutUTF8(s.Host, groupMaxHost)), pathFam: pathFamily(s.URI),
 		cc: orDash(s.CountryISO), asn: int(s.ASN),
 		tzCity: orDash(s.TZ), uaMajor: solveUAMajor(s), lang: orDash(s.Lang),
-		voices: orDash(s.Voices), h2fp: orDash(s.H2FP), ja4: orDash(s.JA4),
+		voices: orDash(s.Voices), h2fp: orDash(s.H2FP), ja4: orDash(s.JA4), ja4n: orDash(s.JA4N),
 		tzMis:   s.TZCC == "mismatch",
 		grain:   orDash(s.V2Grain),
 		rescued: s.V2Rescued,
@@ -436,7 +437,7 @@ func (st *challengeGroupStore) noteReject(o groupObs) {
 	for k, v := range map[string]string{
 		"host": o.host, "path": o.pathFam, "cc": o.cc, "asn": strconv.Itoa(o.asn),
 		"tz": o.tzCity, "dm": o.dm, "ua": o.uaMajor, "lang": o.lang,
-		"voices": o.voices, "h2fp": o.h2fp, "ja4": o.ja4,
+		"voices": o.voices, "h2fp": o.h2fp, "ja4": o.ja4, "ja4n": o.ja4n,
 	} {
 		e.addSet(k, v)
 	}

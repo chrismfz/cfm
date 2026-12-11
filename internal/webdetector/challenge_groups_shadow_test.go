@@ -364,3 +364,68 @@ func TestWouldGroupPre_PerGroupLimiter(t *testing.T) {
 		t.Fatalf("pre lines: %q", lines)
 	}
 }
+
+// G1b with the JA4 (shadow): the line carries the client's JA4 and JA4N, and
+// would_group_pre_ja4n= names only the matched groups whose reject JA4Ns
+// hold the client's (at groupPreJA4MinPct % or more). JA4N, not JA4: a
+// resumed handshake (another JA4, the same JA4N) of the farm's stack still
+// matches; an unknown JA4N matches none.
+func TestWouldGroupPre_JA4N(t *testing.T) {
+	st := withGroupStore(t)
+	now := time.Now().UTC()
+	p, _ := tlsfp.Parse(shadowFPRaw)
+	const farmJA4 = "t13d1516h2_8daaf6152771_d8a2da3f94cd"
+	const farmResumed = "t13d1517h2_8daaf6152771_b6f405a00624" // JA4N = farmJA4
+	const rareJA4 = "t13d1517h2_8daaf6152771_cb7bf5808d99"
+	var s ChallengeSolve
+	for i := 0; i < 40; i++ {
+		s = farmSolve(fmt.Sprintf("198.51.%d.7", i), "America/Chicago")
+		s.TLSFP = p.ID
+		s.JA4, s.JA4N = farmJA4, farmJA4
+		if i == 0 {
+			s.JA4, s.JA4N = rareJA4, rareJA4 // 1 of 40: under the share
+		}
+		st.noteReject(groupObsOf(s, nil, now))
+	}
+	id := st.List(now, 0)[0].ID
+	var lines []string
+	preLogLine = func(l string) { lines = append(lines, l) }
+	tuple := func(ja4, ja4n string) string { return shadowFPRaw + "|" + ja4 + "|" + ja4n }
+	if p2, ok := tlsfp.Parse(tuple(farmResumed, farmJA4)); !ok || p2.ID != p.ID || p2.JA4 != farmResumed || p2.JA4N != farmJA4 {
+		t.Fatalf("fixture: the tuple parses to %+v", p2)
+	}
+	noteGroupPreMatch("203.0.113.1", "shop.example.gr", "/3338-zeno", "q=x", s.UA, tuple(farmJA4, farmJA4), now)
+	noteGroupPreMatch("203.0.113.2", "shop.example.gr", "/3338-zeno", "q=x", s.UA, tuple(farmResumed, farmJA4), now)
+	noteGroupPreMatch("203.0.113.3", "shop.example.gr", "/3338-zeno", "q=x", s.UA, tuple(rareJA4, rareJA4), now)
+	noteGroupPreMatch("203.0.113.4", "shop.example.gr", "/3338-zeno", "q=x", s.UA, shadowFPRaw, now)
+	if len(lines) != 4 {
+		t.Fatalf("lines: %q", lines)
+	}
+	for i, want := range []bool{true, true, false, false} {
+		if got := strings.Contains(lines[i], " would_group_pre_ja4n="+id); got != want {
+			t.Errorf("line %d: would_group_pre_ja4n %v, want %v: %q", i, got, want, lines[i])
+		}
+		if !strings.Contains(lines[i], "would_group_pre="+id) {
+			t.Errorf("line %d: the tls_fp match changed: %q", i, lines[i])
+		}
+	}
+	if !strings.Contains(lines[1], " ja4="+farmResumed+" ja4n="+farmJA4) {
+		t.Errorf("the resumed line: %q", lines[1])
+	}
+	if !strings.Contains(lines[3], " ja4=- ja4n=-") {
+		t.Errorf("the unknown line: %q", lines[3])
+	}
+}
+
+func TestPreGroupJA4s(t *testing.T) {
+	got := preGroupJA4s(map[string]int{"a": 90, "b": 9, "c": 1, "-": 500})
+	if len(got) != 1 || !got["a"] {
+		t.Fatalf("got %v", got)
+	}
+	if got := preGroupJA4s(map[string]int{"-": 3}); got != nil {
+		t.Fatalf("unknown only: %v", got)
+	}
+	if got := preGroupJA4s(map[string]int{"a": 10, "b": 90}); !got["a"] || !got["b"] {
+		t.Fatalf("10 %% is in: %v", got)
+	}
+}
