@@ -219,7 +219,7 @@ import {
     else if (d.state === "error") parts.push(h("p", { class: "ml-note bad" }, "Could not read who met it: " + d.error));
     else {
       const w = d.who;
-      const scope = g.kind === "form" ? "challenges by this endpoint's rule (src=rule:" + (g.ruleID || "?") + ")" : "the vhost-wide challenges on this exact host (src=vhost…; a www. host is its own row)";
+      const scope = g.kind === "form" ? "challenges by this endpoint's rule (src=rule:" + (g.ruleID || "?") + ")" : "the vhost-wide challenges on this host and its www. host (src=vhost…)";
       parts.push(h("p", { class: "muted pt-sub" }, "Who met it in the window, " + scope + ": " + fmtInt(w.rejects.n) + " rejects, " + fmtInt(w.solved.n) + " solves" + (d.capped ? " (the most recent rows only)" : "") + "."));
       parts.push(h("div", { class: "gr-sides" },
         countCard("Rejected: countries", w.rejects.cc),
@@ -244,17 +244,21 @@ import {
     const since = nowUnix() - st.win.sec;
     let next;
     try {
-      const reads = [
-        api(historyPath({ type: "challenge_v2_reject", host: g.host, limit: DETAIL_LIMIT, enrich: true })),
-        api(historyPath({ type: "challenge_solved", host: g.host, limit: DETAIL_LIMIT, enrich: true })),
-      ];
+      // A vhost arm on an apex covers its www. host too (the bridge expands
+      // it), whose solves and rejects are stored under www.: read both.
+      const hosts = g.kind !== "form" && !g.host.startsWith("www.") ? [g.host, "www." + g.host] : [g.host];
+      const reads = hosts.flatMap((hh) => [
+        api(historyPath({ type: "challenge_v2_reject", host: hh, limit: DETAIL_LIMIT, enrich: true })),
+        api(historyPath({ type: "challenge_solved", host: hh, limit: DETAIL_LIMIT, enrich: true })),
+      ]);
+      const nWho = reads.length;
       if (g.kind === "form") reads.push(api(historyPath({ type: "form_abuse_client", host: g.host, limit: DETAIL_LIMIT })));
       const res = await Promise.all(reads);
       const rows = (r) => (r && Array.isArray(r.rows)) ? r.rows : [];
       next = {
         key, state: "ok",
-        who: whoMet(rows(res[0]).concat(rows(res[1])), since, g.kind === "form" ? g.ruleID : ""),
-        posters: g.kind === "form" ? formClients(rows(res[2]), since, g.path) : null,
+        who: whoMet(res.slice(0, nWho).flatMap(rows), since, g.kind === "form" ? g.ruleID : ""),
+        posters: g.kind === "form" ? formClients(rows(res[nWho]), since, g.path) : null,
         capped: res.some((r) => r && r.next && Array.isArray(r.rows) && r.rows.length && r.rows[r.rows.length - 1].ts_unix >= since),
       };
     } catch (err) {
