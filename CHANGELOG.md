@@ -23,14 +23,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Added
 - **Automatic vhost challenges survive a restart and a config save (P5b).**
   Until now every deploy, `detectors.conf` save or power cut dropped every
-  open automatic vhost challenge (`auto_lost`; 102 on 2026-12-08): the edge
-  kept challenging until its entry ran out, and the vhost armed again from
-  scratch if it still tripped. Now a config save hands the open arms to the
-  new engine, and a restart picks them up from
-  `/var/lib/cfm/vhost_arms.json` (saved every 30 s and on stop) when the
-  edge was still serving their challenge. The arm keeps its start time and
-  is held until the new scorer has a full window to read before it can lift
-  (`action=auto_rehydrated`). Switch it off with `[webdetector]
+  open automatic vhost challenge (`auto_lost`; 102 on 2026-12-08): the
+  challenge stopped at once, and the vhost armed again only once the
+  scorer had refilled its window and the vhost still tripped. Now a config
+  save hands the open arms to the new engine, and a restart picks them up
+  from `/var/lib/cfm/vhost_arms.json` (saved every 30 s and on stop) when
+  the daemon was down less than the holddown plus 2 minutes. The challenge
+  is back on the first evaluation; the arm keeps its start time and is held
+  until the new scorer has a full window to read before it can lift
+  (`action=auto_rehydrated`). A host excluded or ignored meanwhile, or an
+  arm whose trigger the new config switched off, is not picked up. Switch it off with `[webdetector]
   CHALLENGE_VHOST_REHYDRATE = 0`.
 - **Vhost challenge: the scorer's score without CFM's own challenge traffic,
   shadow (`score_no_own=`).** Under a vhost challenge every challenged client

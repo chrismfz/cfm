@@ -46,7 +46,9 @@ import (
 //     line after each auto_on_ctx, the segments a targeted arm would have
 //     challenged; the outcome row keeps it as shadow.would_target.
 //
-// It decides nothing: no arm, lift, hold or exemption reads it. The ledger is
+// It decides nothing, with one exception: P5b (vhost_arm_rehydrate.go)
+// re-arms its open arms after an Engine rebuild or a restart. No lift, hold
+// or exemption reads it otherwise. The ledger is
 // package state, like the traffic mix, so a detectors.conf save (a new
 // Engine) does not lose the arms it is recording. Bounded: armLedgerMaxOpen
 // open arms, armLedgerMaxClients clients per set per arm, armLedgerMaxLifts
@@ -120,6 +122,8 @@ type armRecord struct {
 	// (P5b, vhost_arm_rehydrate.go); a restored arm's counts start after
 	// the last restart.
 	rehydrated int
+	// rehydFirst: its first adoption (rehydrateHeldUntil's cap).
+	rehydFirst time.Time
 	onCtx       string // the auto_on_ctx readings
 	// target: the would_target reading at the arm (P8 S0, log only:
 	// abuse_shadow_vhost_target.go), "" when it was not taken.
@@ -944,9 +948,9 @@ func (e *Engine) armReconcile(now time.Time, autoOn bool) {
 	e.vhostMu.Unlock()
 	// P5b: the previous Engine's arms are adopted, not lost.
 	if e.canRehydrate(autoOn) {
-		for _, a := range vhostArms.adopt(e.armEngineID(), held) {
-			e.rehydrateArm(a.host, a.trigger, "engine_rebuilt", a.on, now)
-			held[a.host] = true
+		for _, a := range vhostArms.adopt(e.armEngineID(), held, e.rehydrateAllowed, now) {
+			e.rehydrateArm(a.Host, a.Trigger, "engine_rebuilt", a.On, a.RehydFirst, now)
+			held[a.Host] = true
 		}
 	}
 	for _, a := range vhostArms.lostTo(e.armEngineID(), held, now) {
@@ -975,11 +979,14 @@ func (e *Engine) armReconcile(now time.Time, autoOn bool) {
 		sort.Strings(hosts)
 		for _, h := range hosts {
 			a := snap[h]
-			if held[h] || !armHostOK(h) || now.Sub(a.On) > armHistoryLookback || a.On.After(now) {
+			if held[h] || !armHostOK(h) || a.On.After(now) || !e.rehydrateAllowed(h, a.Trigger) {
 				continue
 			}
-			if vhostArms.restore(a, e.armEngineID()) {
-				e.rehydrateArm(h, a.Trigger, "daemon_restart", a.On, now)
+			if vhostArms.restore(a, e.armEngineID(), now) {
+				vhostArms.mu.Lock()
+				first := vhostArms.open[h].rehydFirst
+				vhostArms.mu.Unlock()
+				e.rehydrateArm(h, a.Trigger, "daemon_restart", a.On, first, now)
 				held[h] = true
 			}
 		}

@@ -60,8 +60,8 @@ WHOLE VHOST, by hand: cfm webtop challenge add <vhost> [--ttl 30m] [--lockdown];
 HOLD   : 25 min minimum (HOLDDOWN). LIFT after that when score <= 0.60 AND uniqIP <= 120
          (every 2-minute snapshot of the last 20 min at or under 120).
          No re-arm backoff: a vhost that trips again re-arms at once.
-DROPPED: CHALLENGE_HOST_BYPASS / a Challenge exclude / CHALLENGE_VHOST_IGNORE on the host;
-         a daemon restart or ANY detectors.conf save (the Engine is rebuilt) loses the arm.
+DROPPED: CHALLENGE_HOST_BYPASS / a Challenge exclude / CHALLENGE_VHOST_IGNORE on the host.
+KEPT   : across a detectors.conf save and a restart under HOLDDOWN + 2 min (P5b, auto_rehydrated).
 
 PASSES AN ARMED VHOST: bypass-list crawlers and CDNs, FCrDNS-verified good bots, an
   exclude-file match (ua / asn / host / nets / cached ptr), a Challenge Access-Control entry,
@@ -214,26 +214,31 @@ and "do not raise `UNIQIP_ON`" rest:
 - **Lifted by an operator setting** (each writes `auto_off reason=…` and an
   `arm_outcome`): `CHALLENGE_HOST_BYPASS` (`host_bypass`), a Challenge
   exclude on the host (`excluded`), `CHALLENGE_VHOST_IGNORE` (`ignored`).
-- **Handed on, not lifted** (P5b, 2026-12-11, `action=auto_rehydrated`):
-  an Engine rebuild adopts the previous Engine's open arms, and a restart
-  adopts those in `/var/lib/cfm/vhost_arms.json` (saved every 30 s and on
-  stop) whose challenge the edge was still serving (saved less than
-  HOLDDOWN + 2 min ago). The arm keeps its start time and is held until the
-  later of its holddown and one long-window horizon (the new scorer starts
-  empty and must not read an empty window as cooled), then lifts as usual.
-  A restored arm's outcome counts only what followed the restart
-  (`rehydrated=<n>`). Kill switch `CHALLENGE_VHOST_REHYDRATE = 0`.
-- **Lost, not lifted** (`auto_lost`): with the switch off, after a downtime
-  longer than the edge entry's TTL, or for an open arm only the history
-  store shows (no snapshot: the downtime is unknown), a daemon restart
-  (`daemon_restart`) or an Engine rebuild (`engine_rebuilt`). **Any `detectors.conf` save
-  rebuilds the Engine** (the manager reloads on the file's mtime, size or
-  inode, a drop-in, or the rotation of a tailed log) and drops every open
-  automatic arm on the node. The challenge the edge is already serving runs
-  out on its own; the vhost re-arms if it still trips. On 2026-12-08 the two
-  approved edits (`CHALLENGE_UNIQUA_MIN` 8 → 12, then removing the retired
-  `CHALLENGE_MALFORMED_*` keys) lost 36 arms that way. **Batch live config
-  edits.**
+- **Handed on, not lifted** (P5b, 2026-12-11, `action=auto_rehydrated`).
+  The vhost challenge lives only in the daemon (the Engine's bridge; the
+  edge asks per request), so a restart or an Engine rebuild stops it at
+  once. **Any `detectors.conf` save rebuilds the Engine** (the manager
+  reloads on the file's mtime, size or inode, a drop-in, or the rotation of
+  a tailed log). Before P5b every open arm was then dropped and the vhost
+  armed again only once the new scorer had refilled its window (on
+  2026-12-08 two approved edits lost 36 arms). Now the new Engine adopts the
+  previous one's open arms, and a restart adopts those in
+  `/var/lib/cfm/vhost_arms.json` (saved every 30 s and on stop) when the
+  snapshot is less than HOLDDOWN + 2 min old: a downtime bound (the arm would
+  still have been held). The challenge is back on the first evaluation. The
+  arm keeps its start time and is held until the later of its holddown and
+  one long-window horizon (the new scorer starts empty and must not read an
+  empty window as cooled), the horizon's extension capped at one hour from
+  its first adoption (a run of saves cannot hold it forever); then it lifts
+  as usual. Not adopted: a host bypassed, excluded or ignored meanwhile, or
+  an arm whose trigger the new config no longer arms (`score_on` with
+  `…_SCORE_ARM = 0`). A restored arm's outcome counts only what followed the
+  restart (`rehydrated=<n>`); an arm lifted in the ≤ 30 s between the last
+  save and a crash is re-imposed. Kill switch `CHALLENGE_VHOST_REHYDRATE = 0`.
+- **Lost, not lifted** (`auto_lost`): with the switch off, after a longer
+  downtime, for an open arm only the history store shows (no snapshot: the
+  downtime is unknown), or for an arm not adopted (above): a daemon restart
+  (`daemon_restart`) or an Engine rebuild (`engine_rebuilt`).
 
 ### 1.5 Who passes an armed vhost
 
@@ -420,7 +425,7 @@ on `which=challenges_text` for days before 2026-12-09); count from
 | **SEO crawlers** (Semrush 9.2 %, Ahrefs 5.8 % of their requests on 12-05→08) | challenged on armed farm vhosts | Accepted (2026-12-07); reopen on a tenant's complaint |
 | **Panel subdomains** (`webmail.*` / `cpanel.*` / `whm.*` on 443) | always challenged (`vhost_config`); a webmail user solves again whenever the clearance (`CHALLENGE_COOKIE_LIFE`, 60 m in the reference conf, sliding) is gone | By design. The panel ports `:2096` / `:2083` are not under this arm: they have their own gate (`cfm_panel.lua`, [`challenge.md`](challenge.md) §2.4) |
 | **An address change** on an armed vhost (a phone between networks, IPv6 privacy addresses) | a cleared visitor is challenged again | By design: the clearance stays bound to the exact address (N4, a network-bound clearance, was rejected 2026-12-07; [`challenge.md`](challenge.md) §13) |
-| **A restart or a config save** | `auto_rehydrated` (P5b, 2026-12-11): the arm continues; `auto_lost` only after a downtime longer than the edge entry's TTL | Nothing to do. Batching config edits no longer matters for the arms |
+| **A restart or a config save** | `auto_rehydrated` (P5b, 2026-12-11): the arm is re-imposed on the first evaluation; `auto_lost` after a downtime of HOLDDOWN + 2 min or more | Nothing to do. Batching config edits no longer matters for the arms |
 
 ### 2.3 The remedies compared
 

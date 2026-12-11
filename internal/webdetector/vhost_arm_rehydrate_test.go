@@ -17,6 +17,7 @@ func rehydrateEngine(t *testing.T, hs *HistoryStore) *Engine {
 	}
 	e.cfg.ChallengeSuspiciousHolddown = 25 * time.Minute
 	e.cfg.ChallengeSuspiciousScoreOn, e.cfg.ChallengeSuspiciousScoreOff = 0.7, 0.6
+	e.cfg.ChallengeSuspiciousUniqIP = true
 	return e
 }
 
@@ -126,7 +127,7 @@ func TestRehydrate_DaemonRestart(t *testing.T) {
 		t.Helper()
 		vhostArms.reset()
 		// The previous process: two open arms, one only in the history store.
-		vhostArms.restore(vhostArmSnap{Host: "a.gr", Trigger: "uniqip_max", On: now.Add(-time.Hour), Streak: 1}, 1)
+		vhostArms.restore(vhostArmSnap{Host: "a.gr", Trigger: "uniqip_max", On: now.Add(-time.Hour), Streak: 1}, 1, saved)
 		if err := vhostArms.saveTo(VhostArmsPath, saved); err != nil {
 			t.Fatal(err)
 		}
@@ -195,5 +196,99 @@ func TestRehydrate_NoSnapshot(t *testing.T) {
 	}
 	if _, m := takeRestoredArms(); m != nil {
 		t.Fatalf("missing file left arms: %v", m)
+	}
+}
+
+// Not adopted: a host the new config ignores, and an arm whose trigger the
+// new config no longer arms (score_on with P2's switch off). Both are lost
+// as before (engine_rebuilt), so the challenge list holds no active row.
+func TestRehydrate_NotAdoptedWhenTheConfigSaysNo(t *testing.T) {
+	vhostArms.reset()
+	t.Cleanup(vhostArms.reset)
+	hs, err := NewHistoryStore(filepath.Join(t.TempDir(), "history.sqlite"), 30, time.Hour, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hs.Close)
+	now := time.Now()
+	vhostArms.mu.Lock()
+	vhostArms.restoredHistory = true
+	vhostArms.mu.Unlock()
+	e1 := rehydrateEngine(t, hs)
+	e1.vhostUnderAttack["ign.gr"] = true
+	e1.vhostUnderAttack["score.gr"] = true
+	e1.vhostUnderAttack["ok.gr"] = true
+	e1.armOpened("ign.gr", "uniqip_on", SuspiciousRow{}, 25*time.Minute, now)
+	e1.armOpened("score.gr", "score_on", SuspiciousRow{}, 25*time.Minute, now)
+	e1.armOpened("ok.gr", "uniqip_on", SuspiciousRow{}, 25*time.Minute, now)
+	e2 := rehydrateEngine(t, hs)
+	e2.cfg.ChallengeVHostIgnore = []string{"ign.gr"}
+	e2.armTick(now.Add(time.Minute), true)
+	for host, want := range map[string]bool{"ign.gr": false, "score.gr": false, "ok.gr": true} {
+		if e2.vhostUnderAttack[host] != want {
+			t.Errorf("%s: adopted %v, want %v", host, e2.vhostUnderAttack[host], want)
+		}
+		if _, listed := e2.chalAPI.GetVhost(host); listed != want {
+			t.Errorf("%s: listed %v", host, listed)
+		}
+		rows, _ := hs.QueryEvents(host, "", "challenge_vhost_arm_outcome", 10)
+		if !want && (len(rows) != 1 || rows[0].Reason != "engine_rebuilt") {
+			t.Errorf("%s: not lost: %+v", host, rows)
+		}
+	}
+}
+
+// A run of config saves extends an arm by at most armRehydrateMaxExtend
+// from its first adoption: past it the arm is held only by its own holddown.
+func TestRehydrate_SavesCannotHoldForever(t *testing.T) {
+	vhostArms.reset()
+	t.Cleanup(vhostArms.reset)
+	now := time.Now()
+	vhostArms.mu.Lock()
+	vhostArms.restoredHistory = true
+	vhostArms.mu.Unlock()
+	e := rehydrateEngine(t, nil)
+	e.vhostUnderAttack["a.gr"] = true
+	e.armOpened("a.gr", "uniqip_on", SuspiciousRow{}, 25*time.Minute, now)
+	var last time.Time
+	for i := 1; i <= 12; i++ {
+		at := now.Add(time.Duration(i) * 9 * time.Minute)
+		e = rehydrateEngine(t, nil)
+		e.armTick(at, true)
+		last = e.vhostLastChange["a.gr"].Add(25 * time.Minute)
+	}
+	first := now.Add(9 * time.Minute)
+	if cap := first.Add(armRehydrateMaxExtend); last.After(cap) {
+		t.Fatalf("held until %v, past the cap %v", last, cap)
+	}
+}
+
+// The snapshot is not overwritten while it waits for the first evaluation;
+// one dated after now (a clock behind at boot) is not fresh.
+func TestRehydrate_SnapshotGuards(t *testing.T) {
+	vhostArms.reset()
+	t.Cleanup(vhostArms.reset)
+	now := time.Now()
+	vhostArms.restore(vhostArmSnap{Host: "a.gr", Trigger: "uniqip_on", On: now.Add(-time.Minute)}, 1, now)
+	if err := vhostArms.saveTo(VhostArmsPath, now); err != nil {
+		t.Fatal(err)
+	}
+	vhostArms.reset()
+	if n, err := LoadVhostArms(); n != 1 || err != nil {
+		t.Fatalf("load %d %v", n, err)
+	}
+	if err := SaveVhostArms(); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := LoadVhostArms(); n != 1 || err != nil {
+		t.Fatalf("the empty ledger was saved over the pending snapshot: %d %v", n, err)
+	}
+	takeRestoredArms()
+	e := rehydrateEngine(t, nil)
+	if e.snapFresh(now.Add(time.Minute), now) {
+		t.Fatal("a snapshot dated after now read fresh")
+	}
+	if !e.snapFresh(now.Add(-time.Minute), now) || e.snapFresh(now.Add(-28*time.Minute), now) {
+		t.Fatal("freshness bound")
 	}
 }
