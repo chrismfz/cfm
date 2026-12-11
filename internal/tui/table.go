@@ -1,0 +1,381 @@
+package tui
+
+import (
+	"math"
+	"sort"
+	"strings"
+)
+
+// Align is a column's text alignment.
+type Align int
+
+const (
+	AlignLeft Align = iota
+	AlignRight
+)
+
+// Column describes one table column. Width is its fixed width in cells; a
+// column with Flex shares whatever width the fixed columns leave (at least
+// MinWidth). Numeric columns sort by the row's Num value and default to a
+// descending sort (the biggest first, as in top).
+type Column struct {
+	Title    string
+	Width    int
+	MinWidth int
+	Flex     bool
+	Align    Align
+	Numeric  bool
+}
+
+// Row is one table row. ID keeps the cursor on the same row across a refresh
+// (a connection id, a user name). Num holds the numeric sort key of each
+// Numeric column (same index as Cells; NaN or a short slice sorts last).
+type Row struct {
+	ID    string
+	Cells []string
+	Num   []float64
+	Level Level
+}
+
+// Table is a sortable, filterable, scrollable table with a cursor. It is a
+// plain value with no I/O: feed it rows with SetRows and draw it with View.
+type Table struct {
+	cols    []Column
+	rows    []Row // as given
+	visible []Row // filtered + sorted
+
+	filter  string
+	colFilt map[int]string // exact per-column match (SetColumnFilter)
+	sortCol int            // -1: keep the given order
+	desc    bool
+
+	cursor int
+	offset int
+	height int // rows that fit, from the last View (for paging)
+}
+
+// NewTable returns a table with the given columns, unsorted.
+func NewTable(cols ...Column) *Table {
+	return &Table{cols: cols, sortCol: -1, height: 10}
+}
+
+// Columns returns the table's columns.
+func (t *Table) Columns() []Column { return t.cols }
+
+// SetRows replaces the data. The cursor stays on the row with the same ID
+// when it is still visible, otherwise on the same position. Every cell is
+// passed through Clean: a cell never carries a terminal control sequence.
+func (t *Table) SetRows(rows []Row) {
+	keep := ""
+	if r, ok := t.Selected(); ok {
+		keep = r.ID
+	}
+	for i := range rows {
+		for j, c := range rows[i].Cells {
+			rows[i].Cells[j] = Clean(c)
+		}
+	}
+	t.rows = rows
+	t.rebuild(keep)
+}
+
+// SetFilter keeps only rows whose cells contain every space-separated term
+// of f (case-insensitive). "" shows every row.
+func (t *Table) SetFilter(f string) {
+	keep := ""
+	if r, ok := t.Selected(); ok {
+		keep = r.ID
+	}
+	t.filter = strings.TrimSpace(f)
+	t.rebuild(keep)
+}
+
+// Filter returns the active filter.
+func (t *Table) Filter() string { return t.filter }
+
+// SetColumnFilter keeps only rows whose cell in column col equals value
+// exactly (case-sensitive: MySQL user names are). "" removes it. It applies
+// on top of the free-text filter.
+func (t *Table) SetColumnFilter(col int, value string) {
+	keep := ""
+	if r, ok := t.Selected(); ok {
+		keep = r.ID
+	}
+	if t.colFilt == nil {
+		t.colFilt = map[int]string{}
+	}
+	if value == "" {
+		delete(t.colFilt, col)
+	} else {
+		t.colFilt[col] = value
+	}
+	t.rebuild(keep)
+}
+
+// ColumnFilter returns the exact filter on column col ("" = none).
+func (t *Table) ColumnFilter(col int) string { return t.colFilt[col] }
+
+// ClearFilters removes the free-text and every column filter.
+func (t *Table) ClearFilters() {
+	t.colFilt = nil
+	t.SetFilter("")
+}
+
+// Filtered reports whether any filter is active.
+func (t *Table) Filtered() bool { return t.filter != "" || len(t.colFilt) > 0 }
+
+// SortBy sorts by column col. Choosing the active column again flips the
+// direction; a new numeric column starts descending, a text one ascending.
+// col < 0 restores the given order.
+func (t *Table) SortBy(col int) {
+	if col >= len(t.cols) {
+		return
+	}
+	if col == t.sortCol && col >= 0 {
+		t.desc = !t.desc
+	} else {
+		t.sortCol = col
+		t.desc = col >= 0 && t.cols[col].Numeric
+	}
+	keep := ""
+	if r, ok := t.Selected(); ok {
+		keep = r.ID
+	}
+	t.rebuild(keep)
+}
+
+// NextSort moves the sort to the next column (wrapping to "given order").
+func (t *Table) NextSort() {
+	next := t.sortCol + 1
+	if next >= len(t.cols) {
+		next = -1
+	}
+	t.sortCol = -2 // force SortBy to take it as a new column
+	t.SortBy(next)
+}
+
+// Sort returns the sort column (-1: given order) and whether it is descending.
+func (t *Table) Sort() (col int, desc bool) { return t.sortCol, t.desc }
+
+// Len is the number of visible (filtered) rows; Total the number given.
+func (t *Table) Len() int   { return len(t.visible) }
+func (t *Table) Total() int { return len(t.rows) }
+
+// Rows returns the visible rows in display order.
+func (t *Table) Rows() []Row { return t.visible }
+
+// Selected returns the row under the cursor.
+func (t *Table) Selected() (Row, bool) {
+	if t.cursor < 0 || t.cursor >= len(t.visible) {
+		return Row{}, false
+	}
+	return t.visible[t.cursor], true
+}
+
+// Cursor returns the cursor's index among the visible rows.
+func (t *Table) Cursor() int { return t.cursor }
+
+// Move moves the cursor by delta rows, clamped.
+func (t *Table) Move(delta int) {
+	t.cursor += delta
+	t.clamp()
+}
+
+// PageDown / PageUp move by one screen; Home / End jump to the ends.
+func (t *Table) PageDown() { t.Move(max(t.height-1, 1)) }
+func (t *Table) PageUp()   { t.Move(-max(t.height-1, 1)) }
+func (t *Table) Home()     { t.cursor = 0; t.clamp() }
+func (t *Table) End()      { t.cursor = len(t.visible) - 1; t.clamp() }
+
+func (t *Table) clamp() {
+	if t.cursor >= len(t.visible) {
+		t.cursor = len(t.visible) - 1
+	}
+	if t.cursor < 0 {
+		t.cursor = 0
+	}
+}
+
+func (t *Table) rebuild(keepID string) {
+	prev := t.cursor
+	t.visible = t.visible[:0]
+	terms := strings.Fields(strings.ToLower(t.filter))
+	for _, r := range t.rows {
+		if matchAll(r, terms) && t.matchCols(r) {
+			t.visible = append(t.visible, r)
+		}
+	}
+	if t.sortCol >= 0 && t.sortCol < len(t.cols) {
+		c, numeric, desc := t.sortCol, t.cols[t.sortCol].Numeric, t.desc
+		sort.SliceStable(t.visible, func(i, j int) bool {
+			a, b := t.visible[i], t.visible[j]
+			if numeric {
+				x, y := numAt(a, c), numAt(b, c)
+				switch {
+				case math.IsNaN(x) && math.IsNaN(y):
+					return false
+				case math.IsNaN(x):
+					return false // missing values last, either direction
+				case math.IsNaN(y):
+					return true
+				}
+				if desc {
+					return x > y
+				}
+				return x < y
+			}
+			x, y := strings.ToLower(cellAt(a, c)), strings.ToLower(cellAt(b, c))
+			if desc {
+				return x > y
+			}
+			return x < y
+		})
+	}
+	t.cursor = prev
+	if keepID != "" {
+		for i, r := range t.visible {
+			if r.ID == keepID {
+				t.cursor = i
+				break
+			}
+		}
+	}
+	t.clamp()
+}
+
+func (t *Table) matchCols(r Row) bool {
+	for c, v := range t.colFilt {
+		if cellAt(r, c) != v {
+			return false
+		}
+	}
+	return true
+}
+
+func matchAll(r Row, terms []string) bool {
+	if len(terms) == 0 {
+		return true
+	}
+	hay := strings.ToLower(strings.Join(r.Cells, "\x00"))
+	for _, term := range terms {
+		if !strings.Contains(hay, term) {
+			return false
+		}
+	}
+	return true
+}
+
+func numAt(r Row, i int) float64 {
+	if i < len(r.Num) {
+		return r.Num[i]
+	}
+	return math.NaN()
+}
+
+func cellAt(r Row, i int) string {
+	if i < len(r.Cells) {
+		return r.Cells[i]
+	}
+	return ""
+}
+
+// widths lays the columns out in width cells, one space between columns.
+func (t *Table) widths(width int) []int {
+	ws := make([]int, len(t.cols))
+	if len(t.cols) == 0 {
+		return ws
+	}
+	fixed, flex := len(t.cols)-1, 0 // separators
+	for i, c := range t.cols {
+		if c.Flex {
+			flex++
+			continue
+		}
+		ws[i] = c.Width
+		fixed += c.Width
+	}
+	if flex > 0 {
+		left := width - fixed
+		for i, c := range t.cols {
+			if !c.Flex {
+				continue
+			}
+			w := left / flex
+			if w < c.MinWidth {
+				w = c.MinWidth
+			}
+			ws[i] = max(w, 1)
+		}
+	}
+	return ws
+}
+
+// View draws the heading and as many rows as fit in height lines, keeping
+// the cursor in view. focused draws the cursor row highlighted; an unfocused
+// table shows no cursor. The result is exactly height lines of width cells.
+func (t *Table) View(th Theme, width, height int, focused bool) string {
+	if height <= 0 || width <= 0 {
+		return ""
+	}
+	ws := t.widths(width)
+	var lines []string
+
+	// Heading, with the sort marker on the sort column.
+	head := make([]string, len(t.cols))
+	for i, c := range t.cols {
+		title := c.Title
+		if i == t.sortCol {
+			if t.desc {
+				title += "▼"
+			} else {
+				title += "▲"
+			}
+		}
+		head[i] = t.align(title, ws[i], c.Align)
+	}
+	lines = append(lines, th.ColHead.Render(Fit(strings.Join(head, " "), width)))
+
+	t.height = max(height-1, 1)
+	if t.cursor < t.offset {
+		t.offset = t.cursor
+	}
+	if t.cursor >= t.offset+t.height {
+		t.offset = t.cursor - t.height + 1
+	}
+	if maxOff := max(len(t.visible)-t.height, 0); t.offset > maxOff {
+		t.offset = maxOff
+	}
+	if t.offset < 0 {
+		t.offset = 0
+	}
+
+	if len(t.visible) == 0 {
+		msg := "(no rows)"
+		if t.Filtered() && len(t.rows) > 0 {
+			msg = "(no rows match the filter)"
+		}
+		lines = append(lines, th.LevelStyle(LevelDim).Render(Fit(msg, width)))
+	}
+	for i := t.offset; i < len(t.visible) && len(lines) < height; i++ {
+		r := t.visible[i]
+		cells := make([]string, len(t.cols))
+		for j, c := range t.cols {
+			cells[j] = t.align(cellAt(r, j), ws[j], c.Align)
+		}
+		line := Fit(strings.Join(cells, " "), width)
+		if focused && i == t.cursor {
+			line = th.Selected().Render(line)
+		} else {
+			line = th.LevelStyle(r.Level).Render(line)
+		}
+		lines = append(lines, line)
+	}
+	return Block(strings.Join(lines, "\n"), width, height)
+}
+
+func (t *Table) align(s string, w int, a Align) string {
+	if a == AlignRight {
+		return FitRight(s, w)
+	}
+	return Fit(s, w)
+}
