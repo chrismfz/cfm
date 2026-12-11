@@ -3,6 +3,7 @@ package mysql
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -28,6 +29,7 @@ import (
 //	  /api/v1/mysql/history/truncate  — delete all durable history
 //	  /api/v1/mysql/history/timeline  — timeline-style event stream
 //	  /api/v1/mysql/cpu          — per-user CPU / query deltas
+//	  /api/v1/mysql/status       — server-wide SHOW GLOBAL STATUS rates + short series
 //
 //	Scoped-token endpoints (Guard 2: scoped or admin, via scopedMySQLFilterHandler):
 //	  /api/v1/mysql/user-summary  — filtered snapshot (user= / db= params)
@@ -54,6 +56,7 @@ func (g *Governor) RegisterHTTPAdmin(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/mysql/history/truncate", g.handleHistoryTruncate)
 	mux.HandleFunc("/api/v1/mysql/history/timeline", g.handleHistoryTimeline)
 	mux.HandleFunc("/api/v1/mysql/cpu", g.handleCPU)
+	mux.HandleFunc("/api/v1/mysql/status", g.handleStatus)
 }
 
 // RegisterHTTPScoped registers user/db-filtered MySQL governor routes that are
@@ -188,6 +191,54 @@ func (g *Governor) handleCPU(w http.ResponseWriter, r *http.Request) {
 		"userstat_off":    g.userstatsOff.Load(),
 		"users":           deltas,
 	})
+}
+
+// handleStatus returns the server-wide SHOW GLOBAL STATUS rates the poll loop
+// computed (QPS, statement mix, slow queries, bytes, buffer pool hit ratio)
+// and the last samples for a trend. Reading it never queries the database:
+// the governor reads the status once per poll tick, whoever is watching.
+//
+// Query params:
+//
+//	n — how many samples of the series to return (default all kept, ~10 min)
+//
+// Admin-only (server-global numbers). "current" is null while the last read
+// failed; "error" then says why.
+//
+// Example:  GET /api/v1/mysql/status?n=60
+func (g *Governor) handleStatus(w http.ResponseWriter, r *http.Request) {
+	n := 0
+	if v := strings.TrimSpace(r.URL.Query().Get("n")); v != "" {
+		parsed, err := strconv.Atoi(v)
+		if err != nil || parsed < 0 {
+			writeGovernorJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid ?n= (non-negative integer)"})
+			return
+		}
+		n = parsed
+	}
+	now := time.Now()
+	cur := g.State().Global
+	errText := g.globalStatus.lastErr()
+	// Never serve an old sample as current: when the poll has failed since
+	// (MySQL down: poll() stops before the status read), or the sample is
+	// older than a few ticks for any reason, current is null with a reason.
+	if cur != nil && errText != "" {
+		cur = nil
+	}
+	if cur != nil && g.cfg.PollEvery > 0 && now.Sub(cur.Ts) > globalStatusStaleAfter*g.cfg.PollEvery {
+		errText = fmt.Sprintf("stale: last sample %s ago", now.Sub(cur.Ts).Round(time.Second))
+		cur = nil
+	}
+	resp := map[string]any{
+		"ts":       now,
+		"poll_sec": g.cfg.PollEvery.Seconds(),
+		"current":  cur,
+		"series":   g.globalStatus.seriesTail(n),
+	}
+	if errText != "" {
+		resp["error"] = errText
+	}
+	writeGovernorJSON(w, http.StatusOK, resp)
 }
 
 func (g *Governor) handleHistoryEvents(w http.ResponseWriter, r *http.Request) {
