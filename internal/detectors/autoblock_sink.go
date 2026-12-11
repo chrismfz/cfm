@@ -383,7 +383,7 @@ func (s *sectionSink) Publish(a core.Alert) {
 
 			if suppressed {
 				// A malpath hit inside ANOTHER rule's cooldown still sets the
-				// malpath decision once (HoldChallengeIP: the v2 path mark,
+				// malpath decision once (SetMalpathDecision: the v2 path mark,
 				// the clearance revoke and the malpath hold; a live block is
 				// left alone and a longer live challenge is never shortened).
 				// The cooldown spares the IP a second challenge alert, not
@@ -396,7 +396,7 @@ func (s *sectionSink) Publish(a core.Alert) {
 					s.chalMu.Lock()
 					other := s.chalState[ipStr].LastRule != webdet.ChallengePathsRule
 					s.chalMu.Unlock()
-					if other && nginxBridge.HoldChallengeIP(ipStr, ttl) {
+					if other && nginxBridge.SetMalpathDecision(ipStr, ttl) {
 						s.chalMu.Lock()
 						st := s.chalState[ipStr]
 						st.LastRule = webdet.ChallengePathsRule
@@ -407,7 +407,7 @@ func (s *sectionSink) Publish(a core.Alert) {
 				}
 				if out.Extra["challenge_log"] != "0" && out.Extra["challenge_log_suppressed"] == "1" {
 					logging.LogfCHALLENGES(
-						"[challenge] ip=%s rule=%s host=%s uri=%s ttl=%s enforced=%s cooldown=%s%s",
+						"[challenge] ip=%s rule=%s host=%s uri=%s ttl=%s enforced=%s cooldown=%s%s%s",
 						ipStr,
 						firstNonEmpty(out.Extra["rule"], "WEB/CHALLENGE"),
 						webdet.LogToken(out.Extra["host"]),
@@ -416,6 +416,7 @@ func (s *sectionSink) Publish(a core.Alert) {
 						out.Extra["enforced"],
 						out.Extra["cooldown"],
 						enrSuffix,
+						malpathDecisionField(out.Extra),
 					)
 				}
 				if s.inner != nil {
@@ -1293,4 +1294,13 @@ func maxBlockTTL(extra map[string]string) time.Duration {
 		return 0
 	}
 	return d
+}
+
+// malpathDecisionField renders " malpath_decision=1" for a suppressed
+// malpath alert that still set the decision (the challenges log line).
+func malpathDecisionField(extra map[string]string) string {
+	if extra["malpath_decision"] == "1" {
+		return " malpath_decision=1"
+	}
+	return ""
 }

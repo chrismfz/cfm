@@ -161,7 +161,7 @@ package webdetector
 //     waits out the malpath decision (CHALLENGE_PATHS_TTL, 10m shipped) is
 //     not re-challenged while the sink's CHALLENGE_COOLDOWN holds (a malpath
 //     hit inside ANOTHER rule's cooldown still sets the malpath decision
-//     once: the sink's HoldChallengeIP, 2026-12-11) — except
+//     once: the sink's SetMalpathDecision, 2026-12-11) — except
 //     that a failed visit holds the challenge for an hour and a second one
 //     bans (CHALLENGE_V2_PATHS_REJECT_BAN, challenge_v2_paths_ban.go): a
 //     client that never fails a verify (it stops at the challenge page)

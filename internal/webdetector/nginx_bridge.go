@@ -1230,8 +1230,23 @@ func (b *NginxBridge) withMalpathHoldLocked(ip string, e bridgeIPEntry, now time
 // v2-reject hold, challenge_v2_paths_ban.go): the per-IP challenge, its v2
 // mark and its clearance revocation, never shortened. A live block is left
 // alone (a reject must not weaken it). No self-post: the decision lives in
-// ipState, which this writes. It answers whether it held.
+// ipState, which this writes. It answers whether it held. A live
+// challenge's reason is kept (what challenged the client).
 func (b *NginxBridge) HoldChallengeIP(ip string, ttl time.Duration) bool {
+	return b.holdMalpath(ip, ttl, false)
+}
+
+// SetMalpathDecision is HoldChallengeIP for a malpath hit the section sink
+// receives inside another rule's challenge cooldown (2026-12-11): the same
+// hold, mark and revocation, and the entry's reason becomes CHALLENGE_PATHS
+// (the solve's src=ip:CHALLENGE_PATHS, the unsolved hold's reason test), as
+// the normal malpath path writes it. Like a reject hold, it is restored
+// after a config reload (malpathHolds).
+func (b *NginxBridge) SetMalpathDecision(ip string, ttl time.Duration) bool {
+	return b.holdMalpath(ip, ttl, true)
+}
+
+func (b *NginxBridge) holdMalpath(ip string, ttl time.Duration, setReason bool) bool {
 	ip = strings.TrimSpace(ip)
 	if b == nil || !b.cfg.Enabled || ip == "" || ttl <= 0 {
 		return false
@@ -1251,7 +1266,7 @@ func (b *NginxBridge) HoldChallengeIP(ip string, ttl time.Duration) bool {
 	// reason / rule id) when it is a live challenge; the hold only floors it.
 	e := bridgeIPEntry{Action: "challenge", Expires: now.Add(ttl), Reason: challengeV2PathsReason, HoldUntil: now.Add(ttl)}
 	if live && cur.Action == "challenge" {
-		if cur.Reason != "" || cur.WAFRuleID != 0 {
+		if !setReason && (cur.Reason != "" || cur.WAFRuleID != 0) {
 			e.Reason, e.WAFRuleID = cur.Reason, cur.WAFRuleID
 		}
 		if cur.Expires.After(e.Expires) {
@@ -1290,8 +1305,9 @@ func endMalpathHold(ip string) {
 	challengeV2PathMarks.delete(ip)
 }
 
-// malpathHolds remembers the live v2-reject holds by IP, outside any one
-// bridge: a config reload builds a new Engine and bridge with an empty
+// malpathHolds remembers the live v2-reject holds (and the malpath
+// decisions the sink sets inside another rule's cooldown, SetMalpathDecision)
+// by IP, outside any one bridge: a config reload builds a new Engine and bridge with an empty
 // ipState, and the hold ("cannot be waited out") must survive it. The
 // store's TTL is only the floor of a hold written through putFor.
 var malpathHolds = pairTTLStore[struct{}]{

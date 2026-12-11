@@ -41,8 +41,8 @@ func TestSink_MalpathInsideAnotherRulesCooldown(t *testing.T) {
 	if !b.ClearanceRevoked(ip) {
 		t.Fatal("malpath inside another rule's cooldown: no clearance revoke")
 	}
-	if action, _ := b.GetIPDecision(ip); action != "challenge" {
-		t.Fatalf("decision %q", action)
+	if action, reason := b.GetIPDecision(ip); action != "challenge" || reason != webdet.ChallengePathsRule {
+		t.Fatalf("decision %q reason %q, want challenge / %s", action, reason, webdet.ChallengePathsRule)
 	}
 	last := cap.got[len(cap.got)-1]
 	if last.Extra["enforced"] != "challenge_suppressed" || last.Extra["malpath_decision"] != "1" {
