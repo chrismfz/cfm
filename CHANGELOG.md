@@ -20,7 +20,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **`cfm mysqltop` live UI rewritten on Bubble Tea** (the first TUI off
+  gizak/termui, through the new shared `internal/tui`). `enter` shows a
+  connection's full statement (and its lock role), a user's summary or a
+  governor action; `/` filters the focused table, `s`/`S` sort by any column,
+  `u` narrows the queries to one user, `?` lists the keys. Users now merge
+  connections, CPU/queries and the 1h peak in one table; views: `1` overview,
+  `2` charts + lock graph, `3` governor actions. Pause moved from `s` to `p`.
+  Still a pure client of the governor's 5 s poll: no extra MySQL load per
+  window.
 
 ## 2026.12.10
 

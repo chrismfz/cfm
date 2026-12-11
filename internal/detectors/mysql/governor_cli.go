@@ -123,7 +123,7 @@ func isTTY() bool {
 	return term.IsTerminal(int(os.Stdout.Fd()))
 }
 
-// runMySQLLive starts the termui live dashboard.
+// runMySQLLive starts the live dashboard (Bubble Tea, internal/tui).
 func runMySQLLive(baseURL string, args []string) error {
 	user, db, _, _ := parseMySQLFilters(args)
 	return mysqlLiveUI(baseURL, user, db)
