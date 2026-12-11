@@ -216,6 +216,16 @@ type Config struct {
 	ChallengeSuspiciousMinRPS        float64 // CHALLENGE_SUSPICIOUS_VHOST_MIN_RPS (0=off)
 	ChallengeSuspiciousMinRPSEnforce bool    // CHALLENGE_SUSPICIOUS_VHOST_MIN_RPS_ENFORCE (false=logonly)
 
+	// P2 (docs/challenge-arming.md §5.4; decided 2026-12-11): the score alone
+	// no longer arms a vhost. Off (the default), a score_on trip arms nothing
+	// and is logged as action=would_arm_score_only; the uniqIP triggers arm
+	// as before. Why: in six daily reads (12-05 to 12-11) people passed under
+	// a score-only arm in every read (karagilanis 117 on 12-09), and twice a
+	// people's vhost read over the bar even without the exempt crawlers
+	// (anastasiadi 12-08, tospitakimou 12-10), so P3's score_nc does not spare
+	// them. On restores the score_on arm.
+	ChallengeSuspiciousScoreArm bool // CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM (default false)
+
 	// Abuse-shadow: LOG-ONLY entity-level abuse signals (docs/webdetector-
 	// refactor.md). Nothing here challenges/blocks — it writes structured lines to
 	// /var/log/cfm/cfm.abuse_shadow.log for burn-in, so thresholds can be tuned

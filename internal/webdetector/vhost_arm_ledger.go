@@ -25,7 +25,8 @@ import (
 // §5):
 //
 //   - auto_on_ctx (one line after each auto_on, cfm.challenges.log): the
-//     trigger, would_skip=score_only for an arm the score alone set (P2), the
+//     trigger, would_skip=score_only for an arm the score alone set (seen
+//     only with CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM = 1 since P2), the
 //     re-arm gap and streak with the hold a doubling backoff would give
 //     (would_hold, P4), and the vhost's short-window readings (who the crowd
 //     is: ips_botua for P3, oneshot / noasset / ua_top / net_top / asn_top and

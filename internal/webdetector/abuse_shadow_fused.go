@@ -141,7 +141,9 @@ func fusedDelta(zf, zc, zd, zs float64) float64 {
 // vhost clears the live arm's uniqIP floor. It returns the delta, the fused score,
 // and the verdict: "" (nothing to report), "would_arm" (fused crosses `on`, live
 // base did not), or "confirm" (both cross — fusion agrees with an arm the live
-// score already makes).
+// score already makes). Since P2 (2026-12-11) the score arms only with
+// CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM on: the line carries score_arm=0|1, and
+// with 0 both verdicts name a score crossing, not an arm that happens.
 func fusedVhostVerdict(base float64, facet, cost, dc, uniqIP, minUniq int, zf, zc, zd, zs, on float64) (corrob int, delta, fused float64, verdict string) {
 	corrob = corroboratingSignals(facet, cost, dc)
 	fused = clamp01(base)
@@ -239,8 +241,8 @@ func (e *Engine) emitAbuseShadowFusedScore(now time.Time) {
 			continue
 		}
 		logging.LogfABUSESHADOW(
-			"[abuse-shadow] signal=fused_score host=%s base=%.3f fused=%.3f delta=%.3f zf=%.1f zc=%.1f zd=%.1f zs=%.1f corrob=%d uniq=%d verdict=%s",
-			host, row.Score, fused, delta, zf, zc, zd, zs, corrob, row.UniqueIPs, verdict,
+			"[abuse-shadow] signal=fused_score host=%s base=%.3f fused=%.3f delta=%.3f zf=%.1f zc=%.1f zd=%.1f zs=%.1f corrob=%d uniq=%d verdict=%s score_arm=%d",
+			host, row.Score, fused, delta, zf, zc, zd, zs, corrob, row.UniqueIPs, verdict, b2i(e.cfg.ChallengeSuspiciousScoreArm),
 		)
 	}
 
