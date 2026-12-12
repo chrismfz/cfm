@@ -288,7 +288,7 @@ Kept here so a later session finds them; strike one when it is done or decided.
   4. **P7 (an operator-armed JA4 challenge from a vhost-card suggestion) stays low**: the farms run real Chrome (`c28caa00` is shared with people; their `h2fp` is Chrome's, read 2026-12-08), so it catches only farms on their own client (curl, Go, Python, old libraries).
 - **`CHALLENGE_UNIQUA` enforce cost (before it is ever set to `enforce`)**: the log mode runs at most every 30 s; enforce runs its full first pass every tick (about 200 ms every 2 s at 20 000 addresses × 60 buckets, review 2026-12-08). Before enforce: a cadence, per-address distinct counts kept in the ingest, or a read lock taken per host (`docs/DETECTORS.md` "CHALLENGE_UNIQUA").
 - **If P6 works (`docs/challenge-arming.md` §5.4, decided then, not now)**: (a) self-declared bots out of the suspicious scorer (uniqIP count and bot ratio); (b) `UNIQIP_ON` to 200+ fleet-wide or more, with the anomaly reading arming below it. Both wait for the replay's numbers.
-- **Arm ledger and P1 (`docs/challenge-arming.md` §5, shadow since its deploy)**: after a week, per node: `arm_outcome` (solve_share, challenged, would_lift times) by trigger; `would_skip=score_only` arms against their outcomes (P2); `contra` on unarmed vhosts (deli-sweet, charakidas, vagoneto) and on armed vhosts whose arms solve like people (P1); re-arms after a `would_lift` (P4); `auto_lost` per node (restarts and saves). Reads: entry 2026-12-04 night (9 h), entry 2026-12-05 evening (31 h); next: the week.
+- **Arm ledger and P1 (`docs/challenge-arming.md` §5, shadow since its deploy)**: after a week, per node: `arm_outcome` (solve_share, challenged, would_lift times) by trigger; `would_skip=score_only` arms against their outcomes (P2); `contra` on unarmed vhosts (deli-sweet, charakidas, vagoneto) and on armed vhosts whose arms solve like people (P1); re-arms after a `would_lift` (P4: read 2026-12-12, entry "2026-12-12 late"); `auto_lost` per node (restarts and saves). Reads: entry 2026-12-04 night (9 h), entry 2026-12-05 evening (31 h); next: the week.
 - ~~**`CHALLENGE_V2_CONFIRM=auto` from S3**~~ — **dropped 2026-12-07** (operator): no node sets `CHALLENGE_V2_CONFIRM`, and of the 8 days' 54 679 confirm lines (11-29 → 12-07, 8 nodes) 52 924 came from the would_ask ask, 22 from the fallback and 1 733 with no source (orion 1 722, rigel 9, virgo 2: each had an operator `attack on` in the window). The ask already covers what an S3-armed confirm would. The `auto` value stays parsed and unset; it covers the detector's own (leg-3) entry, which did fire 3 times in the window (earth, mars, orion, `UNDER_ATTACK_DRYRUN = 1`).
 - ~~**Key-only as input**~~ — **armed 2026-12-04** (C2, `CHALLENGE_V2_ASK_KEY`): 395 of 402 key-only lines were the farm (entry 2026-12-04 evening). Was: **Key-only as input**: shadow until a normal-traffic read shows `v2_confirm_shadow=key_only` farm-only. Since #1886 also `would_ask_in=key`; the read decides C2 (ask key-only under the would_ask rule).
 - **`re_solve` and `vhost_profile` (C7, V1)**: `re_solve` **armed 2026-12-04** as a would_ask member (C7, `CHALLENGE_V2_ASK_RESOLVE`); V1 now reads through the arm ledger and P3's `score_nc`. Was: **`re_solve` and `vhost_profile` (C7, V1)**: shadow since 2026-12-04 ~01:00 EET; in the 09:00 and 21:00 reads: `re_solve` on people (touch and mouse input) vs farms, and the unarmed high-traffic vhosts' profiles next to the armed ones (vagoneto, ventus, e-vafeiadis, ekalogeropoulos, e-nautilia).
@@ -379,6 +379,74 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
   `hc` before calling a reject human.
 
 ## 6. Entries
+
+### 2026-12-12 late — the 22:00 read, noctx armed, and the P4 read (8 nodes, read-only; one config write)
+
+**The 22:00 read.** All 8 on `2026.12.12-1.153518` (17:37 EET), 0 panics. Labels as
+decided on 12-12: GR/CY with input, GR/CY without input, foreign, never "farm"
+from `tls_fp` alone. Keys new in the 16:25 build read from 16:25 (~5.5 h, a
+Saturday evening); the rest from 12-11 23:43.
+- **noctx (`ask_noctx=would`):** 242 passes, all foreign without input; **0 of
+  108 GR/CY passes with input and 0 of 673 without**. That is 54 % of the 447
+  foreign no-input passes under `unsolicited` / `all`. Family pairs:
+  `hs+tz_off` 129, `hw+tz_off` 41, `hs+hw+tz_off` 31, `dev_nets+hw+tz_off` 23,
+  `dev_nets+tz_off` 11 (the overlapping pairs `hs+dev_nets` / `hw+dev_nets`
+  never alone). Hosts: www.tophair.gr 103, www.achro.gr 31, motopegasus.com 26,
+  sousouro-streetwear.gr 23. ASNs: Tencent 83, Alibaba 33, Byteplus 33,
+  DigitalOcean 31.
+- **`vol_z` / `ref_ext`:** `vol_n` filled on ~96 % of `vhost_features` lines,
+  `ref_ext` on ~88 %; `vol_z` has no value yet (two days of history, ~12-14).
+  `vhost_volume.json.gz` saved every 5 min on all 8 (11–85 KB). 32
+  `auto_rehydrated` from the 17:37 restart.
+- **Own share:** 8 arms at own ≥ 30 % (6 re-armed within 60 min) against ~220
+  below; `uniq_no_own` under `uniq_on` on 21 of ~230 uniqIP arms (www.fex.org.gr
+  177 → 89). On `vhost_profile` lines at own ≥ 30 %: the score crossed 0.72
+  only with the own requests on 20 (rigel 8, qualityweb 5). One more read
+  before the `score_no_own` switch.
+- **`ua_stack`:** the member fired on foreign no-input clients only (287 passes,
+  249 asks); the two with `ptr1` are Amazon and EGIHosting (one `swiftshader`).
+  GR/CY 0. No AdGuard part c seen.
+- **Group asks:** 43 (`group` 19, `ordinary+group` 24), all foreign, 0 clicks.
+- **G1b:** clients matched by `would_group_pre_ja4n` that later solved: GR/CY
+  with input 59 (orion 35, rigel 21), GR/CY without input 72, foreign 59;
+  ~18 000 never solved. The JA4N narrows the match but still catches people:
+  no G2.
+- **Form:** 7 `auto_on` (titan 5, mars 1, virgo 1), 61 `auto_refresh`;
+  `would_arm_skipped` 164 `no_form_facts`, 11 `ajax`; no operator change.
+- `would_arm_score_only` 32.
+
+**noctx armed (operator, 23:10 EET).** `CHALLENGE_V2_ASK_NOCTX = 1` in
+`/etc/cfm/detectors.d/72-ask-noctx.conf` on the 8 nodes (the code default stays
+off). The save rebuilt the Engine and kept the open arms
+(`auto_rehydrated reason=engine_rebuilt`); the first `ask_by=noctx` asks on
+titan within two minutes, on www.tophair.gr (Tencent DE, Alibaba MY), no
+panic. Next read: asks and clicks per label, GR/CY asked, and whether the
+foreign no-input passes drop.
+
+**P4: the re-arms after a `would_lift`** (12-05 → 12-12, the arm ledger, labels
+as in the P3 entry: 1 519 farm, 95 people, 25 people-weak, 7 mixed, 80 no
+browser client, 550 unlabelled, 443 open). Arms run a median 25–35 min.
+- **Early lift on `cooled`:** fires on 898 farm arms and 70 people's alike.
+  It would lift a median 5 min early (15 on one node): 724 people-minutes
+  spared against 7 264 farm-minutes freed. Re-arm within 60 min of the lift:
+  farm 30 %, people 33 %. It does not tell them apart and saves little.
+  **Proposal: no.**
+- **Early lift on `humans` with `aud_ok`:** fires on 82 of 95 people's arms and
+  on 7 mixed arms (farm evidence as well), never on a farm-only arm; 11
+  people-weak and 1 farm arm without `aud_ok` are left alone (the `aud` gate
+  works). Median ~17 min sooner, 1 729 people-minutes a week. 24 of the 82
+  re-armed within an hour: people's crowds persist, and the backoff's
+  `skip_humans` keeps the next hold short. The people label is partly built
+  from the same reading, so the 0 on farm-only arms is weaker than it looks;
+  the mixed 7 are the honest cost. **Proposal: build it behind a switch.**
+- **The backoff (`would_hold`, 25 → 50 → 100 min on a re-arm within 60 min):**
+  re-arms at streak ≥ 2: farm 381, people 22. `skip_humans` spared 14 of the 22
+  people's re-arms and no farm re-arm; 8 people's re-arms a week would be held
+  longer. **Proposal: build it with the humans lift, behind a switch;** the 8
+  are the cost.
+- **Limits:** the re-arm read cannot see what a farm does in the minutes an
+  early lift frees, only that it came back; the labels are thin on people
+  (95) and come from a few vhosts.
 
 ### 2026-12-12 night — P3: bots out of the uniqIP count, rejected (8 nodes, 12-05 → 12-12, read-only)
 
