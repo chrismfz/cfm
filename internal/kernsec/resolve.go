@@ -226,11 +226,15 @@ func decideMount(r MountRule, conf *Conf, profile HostProfile) ResolvedRule {
 // (wouldSkipReason) is populated only on step 1 when the host-profile
 // would have blocked the rule absent the force; it lets apply refuse
 // the unsafe-force case by default.
+// reasonForcedByConf is the Reason of a rule kernsec.conf forces (the TUI's
+// u reads it to offer the override's removal).
+const reasonForcedByConf = "forced by conf"
+
 func decide(id string, tier Tier, group string, conf *Conf, profile HostProfile) (Decision, string, string) {
 	if conf != nil {
 		switch conf.Overrides[id] {
 		case OverrideForce:
-			return Apply, "forced by conf", profile.SkipReason(group)
+			return Apply, reasonForcedByConf, profile.SkipReason(group)
 		case OverrideSkip:
 			return SkipByConf, "skip = state in conf", ""
 		}
