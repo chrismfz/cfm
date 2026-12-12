@@ -15,11 +15,14 @@
 //     names the rules that asked it since 2026-12-11, absent before),
 //     confirm=fallback (the Rung-1 reject fallback), no confirm key (the
 //     under-attack step);
-//   - one ask per (ip, host, ref): a re-post without the confirm token is
-//     asked again and writes another confirm line (counted as reasked);
-//   - a click: event=solved with v2_confirm=clicked, paired with its ask by
-//     the page reference (ref=), else the latest ask of the same (ip, host)
-//     in the window (a click whose ask fell before the window:
+//   - a re-post without the confirm token is asked again and writes another
+//     confirm line: one ask per browser (ip, host and ref=, the browser's
+//     challenge-cookie reference, not one page) while it is unclicked and
+//     its token alive (reasked counts the extra lines); past that, a new
+//     ask;
+//   - a click: event=solved with v2_confirm=clicked, paired with its
+//     browser's ask by ref=, else the latest ask of the same (ip, host)
+//     that carries no ref (a click whose ask fell before the window:
 //     clicked_unpaired; a second click line on a clicked ask:
 //     clicked_repeat);
 //   - the C6 skip: a solved line carrying ask_skip;
@@ -27,7 +30,7 @@
 //     members the solve read with nothing asking.
 //
 // An ask is "settled" once its confirm token can no longer be clicked
-// (confirmSettle after it, as the line's ts reads); the click share is over
+// (confirmSettle after its latest confirm line, as the line's ts reads); the click share is over
 // settled asks only, so the newest asks never read as unclicked.
 package challengeasks
 
@@ -99,8 +102,12 @@ type KeyN struct {
 
 // Summary is the read.
 type Summary struct {
-	Lines     int    `json:"lines"`
-	Parsed    int    `json:"parsed"` // the ask and solve lines read (the others are skipped unparsed)
+	Lines  int `json:"lines"`
+	Parsed int `json:"parsed"` // the ask and solve lines read (the others are skipped unparsed)
+	// Undecoded: lines that looked like an ask or a solve and did not decode
+	// (a format drift reads here, never as an empty window).
+	Undecoded int    `json:"undecoded"`
+	Warning   string `json:"warning,omitempty"`
 	FirstTS   string `json:"first_ts,omitempty"`
 	LastTS    string `json:"last_ts,omitempty"`
 	SettledTo string `json:"settled_to,omitempty"` // asks up to this time are settled
@@ -152,6 +159,8 @@ func (c counter) top(n int) []KeyN {
 
 type ask struct {
 	at                 time.Time
+	last               time.Time // its latest confirm line (a re-ask's): settled from it
+	ref                string
 	confirm            string
 	rules, members     []string
 	input, ctx, cc, as string
@@ -281,6 +290,7 @@ func (z *Summarizer) Add(raw string) {
 	}
 	l, ok := parse(raw)
 	if !ok {
+		z.sum.Undecoded++
 		return
 	}
 	z.sum.Parsed++
@@ -301,11 +311,14 @@ func (z *Summarizer) Add(raw string) {
 	}
 	switch string(l.Event) {
 	case "v2_confirm":
-		// One ask per (ip, host, page reference): a re-post without the
-		// token writes another confirm line for the same ask.
+		// A re-post without the token writes another confirm line for the
+		// same ask: the same browser (ip, host and ref, which is the
+		// browser's challenge cookie, not one page) while that ask is
+		// unclicked and its token alive. Past that, a new ask.
 		if refKey != "" {
-			if a := z.byRef[refKey]; a != nil {
+			if a := z.byRef[refKey]; a != nil && !a.clicked && !t.IsZero() && t.Sub(a.last) < confirmSettle {
 				z.sum.Reasked++
+				a.last = t
 				z.lastAsk[key] = a
 				return
 			}
@@ -314,7 +327,7 @@ func (z *Summarizer) Add(raw string) {
 		if confirm == "" {
 			confirm = "attack" // the under-attack step writes no confirm=
 		}
-		a := &ask{at: t, confirm: confirm, input: string(l.WouldIn), ctx: string(l.AskCtx), cc: orDash(string(l.CC)),
+		a := &ask{at: t, last: t, ref: refKey, confirm: confirm, input: string(l.WouldIn), ctx: string(l.AskCtx), cc: orDash(string(l.CC)),
 			as: orDash(string(l.ASNName)), host: host, client: ip, members: l.WouldAsk, rules: l.AskBy}
 		z.asks = append(z.asks, a)
 		z.lastAsk[key] = a
@@ -323,11 +336,15 @@ func (z *Summarizer) Add(raw string) {
 		}
 	case "solved":
 		if string(l.V2Confirm) == "clicked" {
-			// The click's own ask by its page reference, else the
-			// latest ask of the (ip, host).
+			// The click's own ask by its browser reference, else the
+			// latest ask of the (ip, host) when that ask carries no
+			// reference (another browser behind the same address never
+			// takes it).
 			a := z.byRef[refKey]
 			if a == nil {
-				a = z.lastAsk[key]
+				if b := z.lastAsk[key]; b != nil && (refKey == "" || b.ref == "") {
+					a = b
+				}
 			}
 			switch {
 			case a == nil:
@@ -370,6 +387,9 @@ func (z *Summarizer) Add(raw string) {
 // Result is the summary as of now.
 func (z *Summarizer) Result(now time.Time) Summary {
 	sum := z.sum
+	if sum.Lines > 0 && sum.Parsed == 0 && sum.Undecoded > 0 {
+		sum.Warning = "no ask or solve line decoded: the log format may have changed"
+	}
 	if !z.first.IsZero() {
 		sum.FirstTS, sum.LastTS = z.first.Format(time.RFC3339), z.last.Format(time.RFC3339)
 	}
@@ -390,7 +410,7 @@ func (z *Summarizer) Result(now time.Time) Summary {
 		}
 		c.Asked++
 		c.clients[a.client] = struct{}{}
-		if !a.at.IsZero() && !a.at.After(settledTo) {
+		if !a.last.IsZero() && !a.last.After(settledTo) {
 			c.Settled++
 			if a.clicked {
 				c.SettledClicked++
@@ -519,6 +539,9 @@ func ScanTail(ctx context.Context, lines int, fn func(string)) (logFile string, 
 	}
 	_, _ = io.Copy(io.Discard, stdout)
 	waitErr := cmd.Wait()
+	if ctx.Err() != nil {
+		return path, scanned, ctx.Err() // the caller went away
+	}
 	if cctx.Err() != nil {
 		return path, scanned, fmt.Errorf("scan timed out after %s", scanTimeout)
 	}
