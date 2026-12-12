@@ -32,7 +32,7 @@
 3. [DECIDED: no "navigations only" carve-out (measured 2026-12-08)](#3-decided-no-navigations-only-carve-out-measured-2026-12-08)
 4. [PROPOSAL: groups — classify the attackers, then act on the group](#4-proposal-groups--classify-the-attackers-then-act-on-the-group)
 5. [The arm ledger and the shadow readings](#5-the-arm-ledger-and-the-shadow-readings)
-6. [P6 / P8 status and the replay plan](#6-p6--p8-status-and-the-replay-plan)
+6. [P6 / P8 / P10 status and the replay plan](#6-p6--p8--p10-status-and-the-replay-plan)
 7. [Rejected and why — do not reopen without new data](#7-rejected-and-why--do-not-reopen-without-new-data)
 8. [Open items with dates](#8-open-items-with-dates)
 
@@ -882,7 +882,7 @@ States: **LIVE** (acts), **SHADOW** (logged, acts on nothing), **NOT BUILT**,
 | HBOS / `hbos=`, `pre_hbos=` | REJECTED 12-12 | | §6.2, §7 | — |
 | `nodewide`, `returning`, `nocookie` | NOT BUILT | §6 | — | — |
 
-### 5.4 The plan behind the readings (P1–P9)
+### 5.4 The plan behind the readings (P1–P10)
 
 | Step | What it would change | Shadow | Waits on |
 |---|---|---|---|
@@ -891,10 +891,11 @@ States: **LIVE** (acts), **SHADOW** (logged, acts on nothing), **NOT BUILT**,
 | **P3** | self-declared bot UAs out of the uniqIP count (and of the score's bot ratio) | `ips_botua`, `exempt` / `bot_nc` / `score_nc` | the uniqIP half only (the score arms nothing since P2); the 12-12 replay |
 | **P4** | early lift when cooled or when people solve (`aud_ok`); a longer hold on a quick re-arm, except after people solved | `would_lift`, `would_hold`, `backoff=skip_humans` | a read of the re-arms after a `would_lift` |
 | **P5** | (a) www and apex counted together (only lockdown folds them today); (b) a restart re-hydrates open arms; (c) the arm scoped to the cohort → P8 | `auto_lost` counts (b) | (b) built 2026-12-11 (`auto_rehydrated`, `CHALLENGE_VHOST_REHYDRATE`) |
-| **P6** | arm and lift on the distance from the vhost's OWN normal | `vhost_features`, the badge, `shift=` | the replay (§6) |
+| **P6** | arm and lift on the distance from the vhost's OWN normal | `vhost_features`, the badge, `shift=`, `vol_z=` / `ref_ext=` (12-12) | replay done 12-12: no `hbos=`; `vol_z` + `ref_ext` read ~12-19 (§6.2) |
 | **P7** | an operator-armed, one-vhost, short-TTL JA4 challenge from a suggestion on the vhost card | JA4 on the solve lines | low priority: the farms run real Chrome, so a JA4 catches only farms on their own client |
 | **P8** | challenge the crowd's segments, not the whole vhost; the whole vhost when no small set covers it | `would_target` (S0) | ~12-21 read → S1 (a suggestion, operator click) → S2 (automatic, via a traffic rule; needs `asn_in` and `ja4_in` matches and the ledger booking segment arms; kill switch `CHALLENGE_VHOST_TARGET`, reserved, off until decided). §4's G2 is P8 with a learned group as the segment |
 | **P9** | form abuse: a path-scoped challenge on a registration / contact / newsletter endpoint whose POSTs depart from its own near-zero baseline (plan: [`form-abuse.md`](form-abuse.md)) | `signal=form_abuse` (F0, 2026-12-10); `[challenge][form] action=auto_on` | **the automatic arm ENFORCING 2026-12-11** (operator): a `would_arm=1` endpoint gets a 24 h POST `challenge_v2` traffic rule (`auto:form_abuse`, caps 20/node and 2/vhost, `CHALLENGE_V2_AUTO_FORM`). Built before P8 S2 and F1; its ledger rows, outcome and per-client mark are still to build ([`form-abuse.md`](form-abuse.md) §5 F2 "As built") |
+| **P10** | a tiered per-ASN reputation, learnt from challenge outcomes across the fleet, as one more tell on a crowd (it never arms alone) and as a key that narrows a challenge group (fingerprint × ASN) (proposal 2026-12-12, §6.6) | none yet: the measurement comes first | the ~12-19 measurement (§6.6), then a shadow `asn_rep=` |
 | **If P6 works** | (a) self-declared bots out of the scorer, both halves; (b) `UNIQIP_ON` to 200+ with the anomaly reading as the arm below it | — | each needs the replay's numbers and its own shadow read |
 
 Then, with P1 and P4 live and read, the `CHALLENGE_VHOST_IGNORE` vhosts can
@@ -995,7 +996,7 @@ a thin vhost; never on a vhost that is always armed or always badged).
 
 ---
 
-## 6. P6 / P8 status and the replay plan
+## 6. P6 / P8 / P10 status and the replay plan
 
 ### 6.1 What the first replays said (2026-12-08 night)
 
@@ -1145,6 +1146,74 @@ beyond `vhost_features`, `shift=` and the anomaly badge (P6 V0, §2.5).
 
 ---
 
+### 6.6 P10: ASN reputation (proposal, operator 2026-12-12)
+
+**The question.** The reads keep finding the same networks behind the farms
+(RCN, Cox, GTT, Level 3, FDC, Comcast; Baidu AS55967 on
+www.ekalogeropoulos.gr). cfm-web holds the fleet's IP reputation (about
+650 000 addresses, `ip_reputation`): too many to carry to every edge, and an
+address is one client of a pool anyway. An ASN list is a few hundred lines,
+and the feed that carries operator policies (`fppolicy`) already reaches
+every node. Imunify360 runs a graylist the same way (a list that is
+challenged whatever the site). Can a per-ASN reputation help the arm?
+
+**What exists.** The `geo` grain (`docs/challenge.md`): an operator-armed
+ASN policy at a challenge tier is already a floor for every uncleared client
+of that ASN on every vhost. A graylist, set by hand.
+
+**What it may not become** (§3, §7 item 6). An ASN is a population, like a
+fingerprint: the residential networks the farms rent are also where people
+live. No automatic arm and no per-client challenge keys on an ASN alone; a
+per-client automatic graylist would reopen §7 item 6 and needs this
+section's numbers to argue for it.
+
+**The proposal.**
+- **A tiered score per ASN, from outcomes, not volume.** Per ASN, over the
+  fleet, with a decay (about 14 days) and a minimum volume:
+  - strong farm signals: `v2_reject`, a confirm ask never clicked, a solve
+    by a convicted fingerprint;
+  - a weak farm signal: a challenged client that never tried (no verify
+    POST). People close the tab too, and link previews, prefetches and
+    crawlers never try, so per client it proves nothing; per ASN, as a
+    ratio over enough clients, it separates;
+  - people: a solve with pointer or touch input, a clicked ask.
+
+  The tier is the farm share among the ASN's challenged clients (0 = no
+  evidence or mostly people … 3 = almost only farm). A ratio keeps the
+  audience's own ISPs low by themselves: no country enters it (GR/CY is
+  never a criterion).
+- **No feedback loop.** The score counts outcomes per challenged client,
+  never how often the ASN was challenged: an ASN armed often must not gain
+  reputation just because it meets more challenges.
+- **Where it may act** (each a shadow first):
+  - on a crowd: `asn_rep=` on `vhost_features`, the share of the window's
+    clients in tier 2–3 ASNs, one more audience tell beside `contra` (a
+    tell, never the arm);
+  - on a group (§4, G0–G2): the group's key narrowed to fingerprint × its
+    ASNs where 3–4 ASNs carry it, so the people on the same Chrome in other
+    networks drop out of the group;
+  - for the operator: cfm-web lists the tier 3 ASNs with the people they
+    would cost (solves with input in that ASN), so arming a `geo` policy
+    with a TTL is one click. The arm stays the operator's.
+- **What to expect.** It helps on hosting and proxy networks (AS55967, FDC,
+  GTT), little on residential pools (Comcast, Cox, RCN), where people and
+  farm share the network: there it helps only next to the fingerprint.
+
+**The measurement (~2026-12-19, with the `vol_z` read).**
+1. cfm-web: the score per ASN over two weeks, and its stability week over
+   week (do the same ASNs stay bad, or do the farms change proxy provider?).
+2. A replay on the arms: the share of each arm's crowd in tier 2–3 ASNs
+   against the farm / people labels (an AUC, as for `vol_z`).
+3. The groups: the share of each group's members in tier 2–3 ASNs, and the
+   people with input who would leave the group if it narrowed to its ASNs.
+4. Needed first: the "challenged, never tried" count per ASN and /24. The
+   ledger knows who was challenged (`noteChallenged`); a shadow summary per
+   ASN to cfm-web is its own step.
+
+If 2 separates on both vhost sizes and 1 is stable, the next step is the
+shadow `asn_rep=`; if not, the operator list (the last bullet above) is
+still worth having on its own.
+
 ## 7. Rejected and why — do not reopen without new data
 
 Arming rejects. The challenge-side and cross-cutting ones live in
@@ -1212,6 +1281,7 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 | ~2026-12-18 | P1 `contra`: the two-week read since 12-04 | operator |
 | **~2026-12-21** | P8 `would_target` two-week read (§6.3) → S1 or not | operator |
 | after ~12-21 | S0b and `shape=` (each a shadow first) | operator |
+| ~2026-12-19 | P10 ASN reputation: the measurement (§6.6 steps 1–3), with the `vol_z` read; then a shadow `asn_rep=` or the operator list | operator |
 | ~2026-12-19 | `vol_z=` / `ref_ext=` (shadow since 12-12): the first read once a week of history exists, per arm label and size class, against the replay (§5.3); `nodewide` after it | operator |
 | next | **§4 G0** (the groups view, display only, with each group's path pattern and cost); approved 2026-12-08, picked after §3 was measured and not built | operator |
 | ~2026-12-15 | The crawler-files exemption's first week: `up=cfm_challenge` on the crawler files under automatic arms should be ~0; `crawler_files_budget` lines and who sends them | operator |
