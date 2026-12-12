@@ -22,6 +22,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Fixed
 
+- **MCP `abuse_shadow`: the description no longer says nothing is
+  enforced.** Since 2026.12.11 a `form_abuse` line reading `would_arm=1`
+  also writes the automatic form arm (a 24 h POST challenge on that
+  endpoint); the description said "NOTHING here is enforced" and that a
+  challenge only "WOULD be proposed". It now names the arm, its kill switch
+  and where its arms are recorded; every other signal there stays
+  log-only.
+
 - **form_abuse: the `fast` bar never goes above 3 s.** It was half the
   site's own median form-fill delay with no ceiling, so a slow site median
   loosened it: on 2026-12-11 a 30 s median made 10 s "fast", and people
