@@ -68,8 +68,11 @@ nothing, challenges nothing and lowers no score. The decisions live elsewhere:
   `74.82.107.0/24` 83 clients, `9.232.112.0/24` 59, `9.232.117.0/24` 41,
   `74.82.105.0/24` 22, `74.82.106.0/24` 8. Each /24 posted to all 5 of the
   latest vhosts, across 3 nodes. One address per request or nearly
-  (`clients` ≈ `ips`). TLS fingerprint `c28caa00` (the top convicted one,
-  below). Antique UAs (MSIE 6, BeOS, Gecko 1.8), a different one almost
+  (`clients` ≈ `ips`). JA4 on its rejects (titan, 2026-12-12):
+  `t13d1516h2_8daaf6152771_d8a2da3f94cd`, a Chrome-shaped stack that people
+  also carry (21 solves on titan's same log, mostly GR), so it names the
+  stack, not the farm. Its coarse TLS id is `c28caa00` (see "Which
+  fingerprint" below). Antique UAs (MSIE 6, BeOS, Gecko 1.8), a different one almost
   every POST. On the challenge: tells `webdriver` + `sw_renderer` +
   `no_input`, every outcome a `v2_reject` in the 2026-12-09 manual test: a
   driven browser (Selenium / Puppeteer) that fetches assets and declares
@@ -144,6 +147,28 @@ The farms that complete or attempt the challenge itself. Convicted TLS
 fingerprints are in cfm-web's fingerprint store (`fingerprints`), their
 rejects in `ip_reputation signal=challenge_v2_reject`.
 
+### Which fingerprint: the coarse TLS id and JA4N
+
+Two fingerprints exist, and they are not the same population:
+- **The coarse TLS id** (`tls_fp`, 8 hex, `cfm_tlsfp.lua`): the one the
+  solver-farm detector groups by, cfm-web's fingerprint store convicts, the
+  fingerprint policy (`fppolicy.go`) keys on and the WAF hits carry. It is
+  a wide bucket: on titan's challenges log of 2026-12-12, `c28caa00` held
+  5 JA4s and its 228 solves came mostly from Greek home lines (OTE 95, Nova
+  41, Vodafone 33): the farm and the people of one browser family.
+- **JA4 / JA4N** (`cfm_ja4.lua`, since 2026-12-05, needs cfm-edge's OpenSSL
+  patch): on every challenge outcome line (`ja4`, and `ja4n` when it
+  differs; the JSON log omits `ja4n` then), and read by the challenge
+  groups (G1b) and the `ua_stack` member. It is SHADOW: nothing convicts,
+  policies or bans on it, and the store does not record it.
+
+Moving the store, the detector and the policy to `ja4n` is the open item
+"The policy id on `ja4n`" in `challenge.md` §14, which waits on how often a
+line has no JA4. Until then an entry names both: the coarse id because the
+store convicts on it, the JA4 because it splits the population better. Even
+a JA4 is shared by every client of one browser build: it narrows, never
+identifies.
+
 ### Convicted fingerprints (solver farm)
 
 - 2026-12-12, `fingerprints min_verdict=farm active_hours=336`:
@@ -154,6 +179,8 @@ rejects in `ip_reputation signal=challenge_v2_reject`.
     countries, 47,238 WAF-block IPs.
   - `19877aeb`: 2026-09-13 – 2026-12-07, 12 vhosts, peak 179 IPs / 48
     countries.
+- These are coarse TLS ids (above): `c28caa00`'s numbers cover people
+  as well as farms.
 - A fingerprint is a population too: these are enforced only through the
   operator-armed fingerprint policy (`challenge.md`), never because they are
   listed here.
@@ -193,10 +220,11 @@ residential proxies, where a /24 ban would catch nothing.
 ## Automation browsers (Playwright, Puppeteer, headless Chrome)
 
 One entry so far, kept under form farms: the RCN farm is a driven browser
-(`webdriver` + `sw_renderer` + `no_input`, `c28caa00`). What names one is a
+(`webdriver` + `sw_renderer` + `no_input`, JA4
+`t13d1516h2_8daaf6152771_d8a2da3f94cd`). What names one is a
 certain tell (`webdriver`, a headless
 UA; `challenge.md`), which a reject's row carries. A sample goes here when it is a client or a network we keep seeing,
-with the UA, the tells, the fingerprint and what it was after (a form, a
+with the UA, the tells, the JA4 / JA4N and the coarse TLS id, and what it was after (a form, a
 login, a scrape). Remember the measured caveat in `challenge.md`: unarmed,
 most webdriver / headless solves are site owners' own tools, so an entry
 needs the target and the behaviour, not the tell alone.
