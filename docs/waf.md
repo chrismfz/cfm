@@ -360,7 +360,10 @@ table counts once, under its own name, with the inner call's time included.
 util helpers it binds as locals at load (`normalize`, `cap`, `scan_str`,
 `lower`, `strip_data_uri`, `header_string` and two upload checks), which
 therefore never appear by name; a util helper a detector uses counts in that
-detector's time. A call that raised is not counted. The wrappers add a
+detector's time. It also holds time in other modules a rule calls
+(`cfm_shdict`, …) and the wrappers' clock reads. A call that raised is not
+counted, nor are the calls after it in that pass, so a check where a rule
+raised has an inflated `rest_us` (no line marks it). The wrappers add a
 clock read per call, so a profiled `waf_us` reads slightly high.
 
 ```text
