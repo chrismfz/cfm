@@ -3,6 +3,8 @@ package webdetector
 import (
 	"strconv"
 	"strings"
+
+	core "cfm/internal/detectors/core"
 )
 
 // Shadow score and shadow confirm: two log-only readings on the ChallengeV2
@@ -85,6 +87,24 @@ var shadowAddMembers = []struct {
 func reportedNoInput(sig *humanitySignals) bool {
 	return sig != nil && sig.PTR != nil && sig.TCH != nil && sig.KEY != nil &&
 		*sig.PTR == 0 && *sig.TCH == 0 && *sig.KEY == 0
+}
+
+// inputReading is core.Humanity.Input for a payload: some input when a
+// trusted pointer, touch or key count is above 0, none when all three were
+// reported 0, unknown otherwise (no payload, or a count not reported).
+func inputReading(sig *humanitySignals) int8 {
+	if sig == nil {
+		return core.HumanityInputUnknown
+	}
+	for _, p := range []*int{sig.PTR, sig.TCH, sig.KEY} {
+		if p != nil && *p > 0 {
+			return core.HumanityInputSome
+		}
+	}
+	if reportedNoInput(sig) {
+		return core.HumanityInputNone
+	}
+	return core.HumanityInputUnknown
 }
 
 // hasTell reports whether name is one of the comma-joined tells.

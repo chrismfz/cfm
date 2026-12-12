@@ -324,6 +324,7 @@ type solveRec struct {
 	hb      hsBucket
 	tells   string
 	country string
+	input   int8 // core.Humanity.Input
 }
 
 type hostState struct {
@@ -414,6 +415,7 @@ type xhRec struct {
 	hb        hsBucket
 	tells     string
 	evCountry string
+	input     int8 // core.Humanity.Input
 }
 
 // xhAgg is the per-fingerprint cross-host tally, folded from the pre-gated hosts
@@ -542,6 +544,9 @@ type Detector struct {
 	// fingerprint is convicted" the way onFarm marks the vhost. Empty fingerprint
 	// (subnet-spread-only finding, or no X-CFM-TLS) is never passed.
 	onFarmFP func(fp string, ttl time.Duration)
+
+	// The JA4N shadow (shadow.go): the twin on a primary, the sink on a twin.
+	shadowFields
 }
 
 // SetFarmHook installs a callback invoked on every evaluation where a vhost is
@@ -689,6 +694,10 @@ func (d *Detector) SetEnricher(e *enrich.Enricher) {
 	d.countryFn = func(ip string) string {
 		return strings.ToUpper(strings.TrimSpace(e.LookupGeoFast(ip).CountryISO))
 	}
+	d.setEnricherShadow(e)
+	if d.twin != nil {
+		d.twin.SetEnricher(e)
+	}
 }
 
 func (d *Detector) SetName(name string) { d.name = name }
@@ -704,7 +713,7 @@ func (d *Detector) Enqueue(ev core.InputEvent) {
 	if ev.When.IsZero() {
 		ev.When = d.nowFn()
 	}
-	if ev.Scope == "" || ev.SrcIP == "" || d.allowed(ev) {
+	if !d.Accepts(ev) {
 		return
 	}
 	d.mu.Lock()
@@ -715,6 +724,19 @@ func (d *Detector) Enqueue(ev core.InputEvent) {
 	}
 	d.events = append(d.events, ev)
 	d.mu.Unlock()
+}
+
+// Accepts reports whether Enqueue would queue ev: it names a vhost and an
+// address, and no ALLOW_HOSTS / ALLOW_IPS / ALLOW_NETS / ALLOW_UA_CONTAINS
+// entry exempts it.
+func (d *Detector) Accepts(ev core.InputEvent) bool {
+	return ev.Scope != "" && ev.SrcIP != "" && !d.allowed(ev)
+}
+
+// FPAllowed reports whether fp is an ALLOW_FPS fingerprint.
+func (d *Detector) FPAllowed(fp string) bool {
+	_, ok := d.allowFPs[strings.ToLower(strings.TrimSpace(fp))]
+	return ok
 }
 
 func (d *Detector) allowed(ev core.InputEvent) bool {
@@ -764,8 +786,8 @@ func (d *Detector) RunOnce(ctx context.Context, out chan<- core.Alert) error {
 	d.mu.Unlock()
 
 	if dropped > 0 {
-		logging.Logf("[challenge_solver_farm] ingest queue full: dropped %d solve events (MAX_QUEUE=%d)",
-			dropped, d.cfg.MaxQueue)
+		logging.Logf("[%s] ingest queue full: dropped %d solve events (MAX_QUEUE=%d)",
+			d.Name(), dropped, d.cfg.MaxQueue)
 	}
 
 	now := d.nowFn()
@@ -819,7 +841,7 @@ func (d *Detector) RunOnce(ctx context.Context, out chan<- core.Alert) error {
 		fpKey := strings.ToLower(strings.TrimSpace(ev.Fingerprint))
 		// The event's own country only: a missing one is resolved lazily, for
 		// the records of a firing cluster (humanityFor), never per solve here.
-		hb, tells := bucketOf(ev.Humanity), d.internTells(tellsOf(ev.Humanity))
+		hb, tells, input := bucketOf(ev.Humanity), d.internTells(tellsOf(ev.Humanity)), inputOf(ev.Humanity)
 		evCC := strings.ToUpper(strings.TrimSpace(ev.CountryISO))
 		// Fingerprint tracks — per-host concentration (FPTrack) and cross-host
 		// (XHTrack). Both group usable fingerprints and need the client's country,
@@ -870,7 +892,7 @@ func (d *Detector) RunOnce(ctx context.Context, out chan<- core.Alert) error {
 					if d.cfg.XHTrack {
 						if len(d.xhRecs) < d.xhCap {
 							d.xhRecs = append(d.xhRecs, xhRec{when: ev.When, host: host, fp: fp, subnet: sn, ip: ev.SrcIP, country: cc,
-								hb: hb, tells: tells, evCountry: evCC})
+								hb: hb, tells: tells, evCountry: evCC, input: input})
 						} else {
 							d.xhDropped++
 							if ev.When.After(d.xhDroppedAt) {
@@ -889,7 +911,7 @@ func (d *Detector) RunOnce(ctx context.Context, out chan<- core.Alert) error {
 			continue
 		}
 		st.recs = append(st.recs, solveRec{when: ev.When, subnet: sn, ip: ev.SrcIP, ua: ev.UserAgent, uaBad: ev.Signal,
-			fp: fpKey, hb: hb, tells: tells, country: evCC})
+			fp: fpKey, hb: hb, tells: tells, country: evCC, input: input})
 	}
 
 	// Cross-host track: fold the node-level buffer once, up front, so the per-host
@@ -923,6 +945,11 @@ func (d *Detector) RunOnce(ctx context.Context, out chan<- core.Alert) error {
 		// high-rate subnet spread, the per-host low-rate fingerprint concentration,
 		// and (attached here when present) the cross-host concentration.
 		hiRate := solves >= d.cfg.MinSolves && len(st.subnets) >= d.cfg.MinSubnets
+		if d.shadowFn != nil {
+			// The twin reports its fingerprint tracks only: subnet spread needs
+			// no fingerprint, so it would repeat the primary's verdict.
+			hiRate = false
+		}
 		loFP, loFPSubs, loFPCcs := d.topConcentratedFP(st)
 		xh, hasXH := xhVerdicts[host]
 		if !hiRate && loFP == "" && !hasXH {
@@ -995,6 +1022,7 @@ func (d *Detector) RunOnce(ctx context.Context, out chan<- core.Alert) error {
 		if d.onFarmFP != nil && xh.fp != "" {
 			d.onFarmFP(xh.fp, d.markTTL())
 		}
+		alerted[host] = true
 		if !st.lastAlert.IsZero() && now.Sub(st.lastAlert) < d.cfg.Cooldown {
 			continue
 		}
@@ -1003,7 +1031,9 @@ func (d *Detector) RunOnce(ctx context.Context, out chan<- core.Alert) error {
 			return ctx.Err()
 		}
 	}
-	return nil
+	// The JA4N shadow twin (shadow.go) runs last, told which vhosts this pass
+	// flagged, so its lines can say whether the coarse key saw the same.
+	return d.runTwin(ctx, alerted)
 }
 
 // Finding is the durable, structured record of one EMITTED solver-farm alert —
@@ -1092,6 +1122,14 @@ func (d *Detector) emit(ctx context.Context, out chan<- core.Alert, now time.Tim
 	host string, solves, truncated int, setsCapped bool, uas map[string]int, impossibleUA int,
 	hiRate bool, loFP string, loFPSubs, loFPCcs int, xh *xhVerdict, xhOnly bool) error {
 
+	if d.shadowFn != nil {
+		// A twin never alerts: its finding goes to the shadow sink, and the
+		// cooldown is stamped so a running farm writes one line per Cooldown.
+		_, finding := d.buildAlert(now, host, st, solves, truncated, setsCapped, uas, impossibleUA, hiRate, loFP, loFPSubs, loFPCcs, xh, true)
+		st.lastAlert = now
+		d.shadowFn(ShadowFinding{Finding: finding, PrimaryFlagged: d.primaryFlagged[host]})
+		return nil
+	}
 	suppressNotify := xhOnly || d.cfg.Action == ActionLogonly
 	if !suppressNotify && !st.lastNotify.IsZero() && now.Sub(st.lastNotify) < d.cfg.NotifyCooldown {
 		suppressNotify = true
@@ -1106,6 +1144,10 @@ func (d *Detector) emit(ctx context.Context, out chan<- core.Alert, now time.Tim
 			st.lastNotify = now
 		}
 		publishFinding(finding)
+		if d.twin != nil {
+			// The tls_fp side of the JA4N shadow's comparison (shadow.go).
+			shadowLogf("%s", d.primaryLine(finding))
+		}
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
@@ -1572,20 +1614,20 @@ func (d *Detector) humanityFor(now time.Time, host string, st *hostState, loFP s
 				if cc == "" {
 					cc = r.country
 				}
-				acc.add(r.hb, r.tells, cc)
+				acc.add(r.hb, r.tells, cc, r.input)
 			}
 		}
 		return acc.summary("cross_host", xh.fp, d.cfg.XHWindow, d.xhDroppedAt.After(cutoff))
 	case loFP != "":
 		for _, r := range st.recs {
 			if r.fp == loFP {
-				acc.add(r.hb, r.tells, countryOf(r))
+				acc.add(r.hb, r.tells, countryOf(r), r.input)
 			}
 		}
 		return acc.summary("fp_concentration", loFP, d.cfg.Window, st.evDroppedAt.After(now.Add(-d.cfg.Window)))
 	default:
 		for _, r := range st.recs {
-			acc.add(r.hb, r.tells, countryOf(r))
+			acc.add(r.hb, r.tells, countryOf(r), r.input)
 		}
 		return acc.summary("subnet_spread", "", d.cfg.Window, st.evDroppedAt.After(now.Add(-d.cfg.Window)))
 	}

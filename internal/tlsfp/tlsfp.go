@@ -93,7 +93,8 @@ type Print struct {
 	// JA4 and JA4N are the connection's real JA4 (FoxIO) and the same without
 	// the session extensions 41/42, read by the edge in ssl_client_hello
 	// (configs/lua/cfm_ja4.lua, fields 8 and 9). SHADOW: logged beside the id,
-	// never part of it, and nothing decides on them. Empty when the edge sent
+	// never part of it, and nothing decides on them (the solver-farm JA4N
+	// shadow groups by JA4N, log-only). Empty when the edge sent
 	// none or the value is not JA4-shaped.
 	JA4  string
 	JA4N string

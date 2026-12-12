@@ -38,6 +38,7 @@ func (s ChallengeSolve) InputEvent() core.InputEvent {
 			Score:     s.HumanityScore,
 			Tells:     s.HumanityTells,
 			NoPayload: s.HumanityNoPayload,
+			Input:     s.HumanityInput,
 		}
 	}
 	return core.InputEvent{
