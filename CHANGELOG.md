@@ -20,6 +20,22 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Changed
+
+- **`cfm health live` rewritten on Bubble Tea**, in the look of `cfm
+  mysqltop` and `cfm webtop` (`internal/tui`; dark or light palette from the
+  terminal). Everything the termui screen showed is still there: the CPU,
+  RAM, disk (fullest mount) and network charts over a 1m / 5m / 15m window
+  (`w`), the disk mounts, the runtime (cfm daemon, DNAT), the service states
+  and the SMART devices. New: the charts are braille (`g` for blocks), a
+  window wider than the chart shows the highest reading per dot instead of
+  only its first minutes, a strip with load, the CPU split, memory, swap,
+  conntrack and the mail queue, the edge path's states under Runtime, every
+  table scrolls (`tab` picks one; the SMART list was cut at 8 disks) and
+  `enter` shows a row whole (a service's last error, a disk's probe error).
+  `--no-color` turns the colours off. Keys: `q` quit, `p` / space pause,
+  `r` refresh, `?` help.
+
 ### Fixed
 
 - **form_abuse: the `fast` bar never goes above 3 s.** It was half the
