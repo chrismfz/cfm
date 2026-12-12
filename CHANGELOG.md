@@ -20,7 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+
+- **form_abuse (shadow): the `fast` bar never goes above 3 s.** It was half
+  the site's own median form-fill delay with no ceiling, so a slow site
+  median loosened it: on 2026-12-11 a 30 s median made 10 s "fast", and
+  people filling tiefagasimero.com's password-reset form armed the
+  relative rule for 1.5 h (`would_arm`, shadow only: nothing was
+  challenged). The bar is now half the site's median, at most 3 s.
 
 ## 2026.12.12
 

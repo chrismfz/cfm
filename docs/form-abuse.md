@@ -458,7 +458,9 @@ Where it differs from the plan above, or fills it in:
   saved. Should the windows push the file past 16 MiB, the baseline is
   saved without them.
 - **The relative rule's speed leg** is `fast` (the median delay at most
-  half the site's own median, or 3 s with no site reading) **or** `seq`
+  half the site's own median, or 3 s with no site reading, and never a bar
+  above 3 s: uncapped, a site median of 30 s on 2026-12-11 made 10 s
+  "fast" and armed tiefagasimero.com's reset form on people) **or** `seq`
   (≥ 80 % of the known POSTs from clients that read nothing else, with ≥ 3
   clients and ≥ 3 known POSTs): a bot that never fetched the page has no
   delay to measure. The lift leg needs a network or an ASN with a known

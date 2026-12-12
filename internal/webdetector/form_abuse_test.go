@@ -1143,3 +1143,31 @@ func TestFormAbuse_ClientRowsDominantASN(t *testing.T) {
 		t.Fatalf("client rows = %d", n)
 	}
 }
+
+// TestFormAbuse_FastBarCapped pins the `fast` bar: half the site's median,
+// never above formFastBarMs. The medians are histogram bin bounds.
+func TestFormAbuse_FastBarCapped(t *testing.T) {
+	cases := []struct {
+		name      string
+		p50, site int
+		want      bool
+	}{
+		{"no site reading, 3 s", 3000, -1, true},
+		{"no site reading, 5 s", 5000, -1, false},
+		{"unknown median", -1, 5000, false},
+		{"site 5 s: bar 2.5 s, 2 s is fast", 2000, 5000, true},
+		{"site 5 s: bar 2.5 s, 3 s is not", 3000, 5000, false},
+		// tiefagasimero.com 2026-12-11 20:30: site median 30 s, posters'
+		// median 10 s; uncapped the bar was 15 s and people read fast
+		{"site 30 s: capped at 3 s, 10 s is not", 10000, 30000, false},
+		{"site 30 s: capped at 3 s, 3 s is", 3000, 30000, true},
+		{"site open bin: capped, 60 s is not", 60000, 300001, false},
+		{"site 1 s: bar 0.5 s", 1000, 1000, false},
+		{"site 1 s: 0.5 s is fast", 500, 1000, true},
+	}
+	for _, c := range cases {
+		if got := formIsFast(c.p50, c.site); got != c.want {
+			t.Errorf("%s: formIsFast(%d, %d) = %v, want %v (bar %d)", c.name, c.p50, c.site, got, c.want, formFastBar(c.site))
+		}
+	}
+}
