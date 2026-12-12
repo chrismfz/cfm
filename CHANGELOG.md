@@ -27,13 +27,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   active emergency rules) and the same keys, plus: a per-UA req/s trend,
   totals (UAs, req/s, rules by action, whether IP tracking is on), a bar of
   each rule's TTL left, sort (`s`), filter (`/`) and pause (`p`). Two keys
-  changed: **`t` and `b` now ask first** (`y` confirms; the question names
-  the UA, the action and the TTL), and a verified Google crawler the API
-  refuses is asked about again with the confirm instead of a hint to press
-  `T`. **`d` (or `enter`) opens the drilldown inside the screen** instead of
+  changed: **`t`, `b` and `u` now ask first** (`y` confirms; the question
+  names the UA, the action and the TTL or the rule), and a verified Google
+  crawler is said so in that question and sent with the API's confirm (`T`
+  is now the same as `b`). Both tables show their cursor (the old `j`/`k`
+  cursor in the rules was the one `u` acts on). Under 70x16 the screen
+  takes no key but `q`. **`d` (or `enter`) opens the drilldown inside the screen** instead of
   leaving it: the source IPs with country, ASN and PTR, vhosts, raw UA
   variants and paths; `t` / `b` there act on that UA. A failed rules read
-  keeps the last list (marked) instead of showing none.
+  keeps the last list (marked) instead of showing none, and "IP tracking"
+  says on for the 10 minutes a drilldown turns it on.
 
 ### Fixed
 

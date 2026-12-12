@@ -130,6 +130,13 @@ func TestBotsLive_KeepsTheOldPanels(t *testing.T) {
 			t.Errorf("screen lacks %q", want)
 		}
 	}
+	var by []string
+	for _, r := range m.rules.Rows() {
+		by = append(by, r.Cells[1]+"/"+r.Cells[4]+"/"+r.Cells[3])
+	}
+	if strings.Join(by, " ") != "throttle/admin/18234 block/token:ops/99" {
+		t.Errorf("rules cells = %v", by)
+	}
 	if strings.Contains(m.render(), "\x1b]0;pwn") {
 		t.Error("a UA's escape sequence reached the screen")
 	}
@@ -150,30 +157,90 @@ func TestBotsLive_ActionsAsk(t *testing.T) {
 		t.Fatalf("installs = %v", calls.installs)
 	}
 
-	// googlebot: the API asks for the confirm, the screen asks again.
+	// googlebot: a verified Google crawler is said so and sent with the
+	// API's confirm from the first question.
 	botsRun(m, "s", "s", "s", "up", "up", "up", "up", "up") // VHOSTS: googlebot first
 	if ua := m.selectedUA(); ua != "googlebot" {
 		t.Fatalf("selected %q after sorting by vhosts", ua)
 	}
-	botsRun(m, "b", "y")
-	if m.pending == nil || !m.pending.confirm {
-		t.Fatal("a refused Google crawler must open the confirm question")
+	botsRun(m, "b")
+	if m.pending == nil || !m.pending.confirm || !strings.Contains(m.modal.Title, "verified Google crawler") {
+		t.Fatal("blocking googlebot must ask with the Google warning")
 	}
 	botsRun(m, "y")
 	if last := calls.installs[len(calls.installs)-1]; last != "block googlebot 5m0s confirm" {
 		t.Errorf("last install %q", last)
 	}
-	// T asks too, with confirm.
-	botsRun(m, "T")
-	if m.pending == nil || !m.pending.confirm || m.pending.action != "block" {
-		t.Error("T must ask a confirmed block")
+	// T on a UA that is not Google's is a plain block: no Google claim.
+	botsRun(m, "down", "T")
+	if m.pending == nil || m.pending.confirm || strings.Contains(m.modal.Title, "Google") {
+		t.Error("T called a non-Google UA a verified Google crawler")
 	}
 	botsRun(m, "esc")
 }
 
+// The API refuses a Google crawler (a list newer than the client's): the
+// screen asks again with the confirm and the TTL that was confirmed, and
+// waits for an open modal to close first.
+func TestBotsLive_GoogleReask(t *testing.T) {
+	m, _ := newTestBots(t, 120, 36)
+	m.Update(botsActionMsg{googleUA: "newgooglebot", googleAction: "throttle", ttl: 15 * time.Minute})
+	if m.pending == nil || !m.pending.confirm || m.pending.ttl != 15*time.Minute || m.pending.action != "throttle" {
+		t.Fatalf("re-ask = %+v", m.pending)
+	}
+	botsRun(m, "n")
+	botsRun(m, "?") // help open
+	m.Update(botsActionMsg{googleUA: "newgooglebot", googleAction: "block", ttl: 5 * time.Minute})
+	if m.pending != nil {
+		t.Fatal("a re-ask replaced the open help")
+	}
+	botsRun(m, "esc")
+	if m.pending == nil || m.pending.ua != "newgooglebot" || m.pending.action != "block" {
+		t.Fatal("the deferred re-ask did not open when the help closed")
+	}
+}
+
+// The question keeps the UA it was asked about when a refresh reorders the
+// rows before y.
+func TestBotsLive_ConfirmKeepsItsUA(t *testing.T) {
+	m, calls := newTestBots(t, 120, 36)
+	botsRun(m, "down", "b") // meta-externalagent
+	d := botsFixture(50)
+	d.rows[0], d.rows[1] = d.rows[1], d.rows[0]
+	d.rows = append(d.rows[:1], d.rows[2:]...) // meta-externalagent leaves the top
+	m.Update(d)
+	botsRun(m, "y")
+	if len(calls.installs) != 1 || calls.installs[0] != "block meta-externalagent 30m0s" {
+		t.Errorf("installs = %v", calls.installs)
+	}
+}
+
+// Under the minimum size nothing is on screen, so no key acts.
+func TestBotsLive_TooSmallTakesNoKey(t *testing.T) {
+	m, calls := newTestBots(t, 120, 36)
+	botsRun(m, "b")
+	m.Update(tea.WindowSizeMsg{Width: 60, Height: 12})
+	if m.pending != nil || m.modal != nil {
+		t.Error("a question stayed open on a screen too small to show it")
+	}
+	botsRun(m, "b", "y", "j", "u", "y")
+	if len(calls.installs)+len(calls.removes) != 0 {
+		t.Errorf("keys acted on a too-small screen: %v %v", calls.installs, calls.removes)
+	}
+}
+
 func TestBotsLive_UndoAndDrill(t *testing.T) {
 	m, calls := newTestBots(t, 120, 36)
-	botsRun(m, "j", "u")
+	before := m.render()
+	botsRun(m, "j")
+	if m.render() == before {
+		t.Error("j does not show where the rules cursor went")
+	}
+	botsRun(m, "u")
+	if m.pending == nil || m.pending.action != "undo" || len(calls.removes) != 0 {
+		t.Fatal("u must ask first")
+	}
+	botsRun(m, "y")
 	if len(calls.removes) != 1 || calls.removes[0] != "meta-externalagent" {
 		t.Errorf("removes = %v", calls.removes)
 	}
@@ -187,6 +254,9 @@ func TestBotsLive_UndoAndDrill(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("drilldown lacks %q", want)
 		}
+	}
+	if !strings.Contains(ansi.Strip(m.totalsLineForTest()), "on") {
+		t.Error("IP tracking is not on after a drilldown")
 	}
 	// b in the drilldown asks to block that UA.
 	botsRun(m, "b")
@@ -254,3 +324,5 @@ func TestBotsLive_Shots(t *testing.T) {
 		write("drill")
 	}
 }
+
+func (m *botsModel) totalsLineForTest() string { return m.totalsLine(200) }

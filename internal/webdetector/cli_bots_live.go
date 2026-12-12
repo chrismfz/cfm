@@ -11,8 +11,9 @@
 //	↑/↓        move in the UA top (pgup/pgdn, home/end)
 //	j/k        move in the active rules
 //	t/b        throttle / block the selected UA (asks; y confirms)
-//	T          block a verified Google crawler (the API's confirm; asks)
-//	u          undo the rule selected in the rules table
+//	T          as b (a verified Google crawler gets its warning and the
+//	           API's confirm from t and b too)
+//	u          undo the rule selected in the rules table (asks; y confirms)
 //	d / enter  the UA's drilldown (top IPs, vhosts, raw UA variants, paths)
 //	1/2/3/4    TTL preset 5m / 15m / 30m / 60m (default 30m)
 //	s, /       sort, filter the UA top
@@ -37,6 +38,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	clihttp "cfm/internal/clihttp"
 	"cfm/internal/tui"
@@ -79,9 +81,11 @@ type botsActionMsg struct {
 	text    string
 	lvl     tui.Level
 	refresh bool
-	// googleUA / googleAction: the API refused a verified Google crawler
-	// without confirm; the screen asks again with confirm.
+	// googleUA / googleAction / ttl: the API refused a verified Google
+	// crawler without confirm; the screen asks again with confirm, with
+	// the TTL the operator confirmed (not the preset of the moment).
 	googleUA, googleAction string
+	ttl                    time.Duration
 }
 
 type botsDrillMsg struct {
@@ -90,11 +94,13 @@ type botsDrillMsg struct {
 	err error
 }
 
-// botsPending is the action the open confirmation asks about.
+// botsPending is the action the open confirmation asks about: throttle,
+// block or undo (remove the UA's rule).
 type botsPending struct {
 	ua, action string
 	confirm    bool
 	ttl        time.Duration
+	rule       UAEmergencyRule // undo: the rule as it was asked about
 }
 
 type botsModel struct {
@@ -122,10 +128,14 @@ type botsModel struct {
 	flashLvl tui.Level
 	flashAt  time.Time
 
-	modal   *tui.Modal
-	pending *botsPending // the open confirmation
-	drillUA string       // the UA whose drilldown the open modal shows
-	input   tui.LineInput
+	modal    *tui.Modal
+	pending  *botsPending // the open confirmation
+	deferred *botsPending // a Google re-ask that came while a modal was open
+	// drillUntil: a drilldown turned the daemon's IP tracking on until then
+	// (UAObserveTTL).
+	drillUntil time.Time
+	drillUA    string // the UA whose drilldown the open modal shows
+	input      tui.LineInput
 
 	// The API calls, replaceable in tests.
 	fetch   func() botsDataMsg
@@ -193,13 +203,18 @@ func (m *botsModel) refresh() tea.Cmd {
 }
 
 func (m *botsModel) setFlash(s string, l tui.Level) {
-	m.flash, m.flashLvl, m.flashAt = tui.Clean(s), l, time.Now()
+	m.flash, m.flashLvl, m.flashAt = botsOneLine(s), l, time.Now()
 }
 
 func (m *botsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
+		if m.tooSmall() {
+			// The screen cannot show a question: drop it, never answer it
+			// blind.
+			m.pending, m.deferred, m.modal, m.drillUA = nil, nil, nil, ""
+		}
 	case tea.BackgroundColorMsg:
 		m.th = tui.ThemeFor(msg.IsDark())
 	case botsTickMsg:
@@ -213,11 +228,15 @@ func (m *botsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.apply(msg)
 	case botsActionMsg:
 		if msg.googleUA != "" {
-			if m.modal != nil || m.input.Active {
-				m.setFlash(fmt.Sprintf("%q is a verified Google crawler: press T to block it anyway", msg.googleUA), tui.LevelWarn)
+			p := botsPending{ua: msg.googleUA, action: msg.googleAction, confirm: true, ttl: msg.ttl}
+			if m.modal != nil || m.input.Active || m.tooSmall() {
+				// Never replace a question under the operator's hands:
+				// ask when the open one closes.
+				m.deferred = &p
+				m.setFlash(msg.googleUA+" is a verified Google crawler: asking again when this closes", tui.LevelWarn)
 				return m, nil
 			}
-			m.ask(botsPending{ua: msg.googleUA, action: msg.googleAction, confirm: true, ttl: botsTTLPresets[m.ttlIdx]})
+			m.ask(p)
 			return m, nil
 		}
 		m.setFlash(msg.text, msg.lvl)
@@ -229,12 +248,13 @@ func (m *botsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setFlash("drill "+msg.ua+": "+msg.err.Error(), tui.LevelCrit)
 			return m, nil
 		}
+		m.drillUntil = time.Now().Add(UAObserveTTL) // the read armed it
 		if m.modal != nil || m.input.Active {
-			m.setFlash("drill "+msg.ua+": ready, press d again", tui.LevelDim)
+			m.setFlash("drill "+msg.ua+": ready, close this and press d", tui.LevelDim)
 			return m, nil
 		}
 		m.modal = tui.NewModal("UA "+msg.ua, uaDrillText(msg.d))
-		m.modal.Footer = "t throttle  b block  ↑/↓ scroll  esc close"
+		m.modal.Footer = "t throttle  b block  T google-confirm  ↑/↓ scroll  esc close"
 		m.drillUA = msg.ua
 	case tea.KeyPressMsg:
 		return m, m.handleKey(msg)
@@ -309,17 +329,31 @@ func (m *botsModel) selectedUA() string {
 	return ""
 }
 
+func (m *botsModel) tooSmall() bool { return m.w < 70 || m.h < 16 }
+
+// ask opens the confirmation of p. A verified Google crawler (the API's
+// list, IsGoogleVerifiedBot, or a 409 from the API, which sets confirm) is
+// said so and asked with the API's confirm, whichever key asked; any other
+// UA is never called one.
 func (m *botsModel) ask(p botsPending) {
+	p.confirm = p.action != "undo" && (p.confirm || IsGoogleVerifiedBot(p.ua))
 	m.pending = &p
-	what := map[string]string{
-		"throttle": "box-wide token bucket (10 r/s, burst 20) for this UA on every vhost",
-		"block":    "every request with this UA is dropped (444) on every vhost",
-	}[p.action]
-	body := fmt.Sprintf("UA:      %s\nAction:  %s — %s\nTTL:     %s (the preset; 1-4 before t/b change it)\n", p.ua, p.action, what, ttlText(p.ttl))
-	title := strings.ToUpper(p.action[:1]) + p.action[1:] + " " + p.ua + "?"
-	if p.confirm {
-		body += "\n⚠ This is a verified Google crawler: acting on it affects search indexing.\n"
-		title += " (verified Google crawler)"
+	var title, body string
+	if p.action == "undo" {
+		title = "Undo the rule on " + p.ua + "?"
+		body = fmt.Sprintf("UA:      %s\nRule:    %s, %s left, %d hits\n\nIts requests are served again on every vhost.\n",
+			p.ua, p.rule.Action, leftDuration(p.rule.ExpiresAt), p.rule.Hits)
+	} else {
+		what := map[string]string{
+			"throttle": "box-wide token bucket (10 r/s, burst 20) for this UA on every vhost",
+			"block":    "every request with this UA is dropped (444) on every vhost",
+		}[p.action]
+		body = fmt.Sprintf("UA:      %s\nAction:  %s — %s\nTTL:     %s (the preset; 1-4 before t/b change it)\n", p.ua, p.action, what, ttlText(p.ttl))
+		title = strings.ToUpper(p.action[:1]) + p.action[1:] + " " + p.ua + "?"
+		if p.confirm {
+			body += "\n⚠ This is a verified Google crawler: acting on it affects search indexing.\n"
+			title += " (verified Google crawler)"
+		}
 	}
 	body += "\ny = " + p.action + "\nany other key cancels"
 	m.modal = tui.NewModal(title, body)
@@ -327,33 +361,58 @@ func (m *botsModel) ask(p botsPending) {
 	m.drillUA = ""
 }
 
+// closeModal closes the open modal and asks a deferred question.
+func (m *botsModel) closeModal() {
+	m.modal, m.drillUA = nil, ""
+	if p := m.deferred; p != nil && !m.input.Active {
+		m.deferred = nil
+		m.ask(*p)
+	}
+}
+
 func (m *botsModel) handleKey(k tea.KeyPressMsg) tea.Cmd {
 	key := k.String()
 	if key == "ctrl+c" {
 		return tea.Quit
 	}
+	if m.tooSmall() {
+		// Nothing is on screen: no key may act blind.
+		if key == "q" {
+			return tea.Quit
+		}
+		return nil
+	}
 
 	if m.input.Active {
-		m.input.HandleKey(k)
+		if m.input.HandleKey(k) != tui.InputEditing && m.deferred != nil && m.modal == nil {
+			p := m.deferred
+			m.deferred = nil
+			m.ask(*p)
+		}
 		m.top.SetFilter(m.input.Value)
 		return nil
 	}
 
 	// The confirmation: y acts, any other key cancels.
 	if p := m.pending; p != nil {
-		m.pending, m.modal = nil, nil
-		if key == "y" {
-			inst := m.install
-			return func() tea.Msg { return inst(p.ua, p.action, p.ttl, p.confirm) }
+		m.pending = nil
+		m.closeModal()
+		if key != "y" {
+			m.setFlash(p.action+" cancelled", tui.LevelDim)
+			return nil
 		}
-		m.setFlash(p.action+" cancelled", tui.LevelDim)
-		return nil
+		if p.action == "undo" {
+			rm := m.remove
+			return func() tea.Msg { return rm(p.ua) }
+		}
+		inst := m.install
+		return func() tea.Msg { return inst(p.ua, p.action, p.ttl, p.confirm) }
 	}
 
 	if m.modal != nil {
 		switch key {
 		case "esc", "q", "enter", "?", "d":
-			m.modal, m.drillUA = nil, ""
+			m.closeModal()
 		case "up", "k":
 			m.modal.Scroll(-1)
 		case "down", "j":
@@ -362,9 +421,9 @@ func (m *botsModel) handleKey(k tea.KeyPressMsg) tea.Cmd {
 			m.modal.PageUp()
 		case "pgdown", "space":
 			m.modal.PageDown()
-		case "t", "b":
+		case "t", "b", "T":
 			if ua := m.drillUA; ua != "" {
-				m.ask(botsPending{ua: ua, action: map[string]string{"t": "throttle", "b": "block"}[key], ttl: botsTTLPresets[m.ttlIdx]})
+				m.ask(botsPending{ua: ua, action: map[string]string{"t": "throttle", "b": "block", "T": "block"}[key], ttl: botsTTLPresets[m.ttlIdx]})
 			}
 		}
 		return nil
@@ -402,15 +461,14 @@ func (m *botsModel) handleKey(k tea.KeyPressMsg) tea.Cmd {
 		if key != "t" {
 			action = "block"
 		}
-		m.ask(botsPending{ua: ua, action: action, confirm: key == "T", ttl: botsTTLPresets[m.ttlIdx]})
+		m.ask(botsPending{ua: ua, action: action, ttl: botsTTLPresets[m.ttlIdx]})
 	case "u":
 		r, ok := m.rules.Selected()
 		if !ok {
 			m.setFlash("select an active rule first (j/k)", tui.LevelDim)
 			return nil
 		}
-		rm, ua := m.remove, r.ID
-		return func() tea.Msg { return rm(ua) }
+		m.ask(botsPending{ua: r.ID, action: "undo", rule: m.ruleByUA[r.ID]})
 	case "d", "enter":
 		ua := m.selectedUA()
 		if ua == "" {
@@ -463,7 +521,7 @@ func botsInstall(baseURL, ua, action string, ttl time.Duration, confirm bool) bo
 		var errBody map[string]any
 		_ = json.NewDecoder(resp.Body).Decode(&errBody)
 		if errBody["error"] == "google_verified_bot_requires_confirm" {
-			return botsActionMsg{googleUA: ua, googleAction: action}
+			return botsActionMsg{googleUA: ua, googleAction: action, ttl: ttl}
 		}
 		return botsActionMsg{text: "✖ " + action + " " + ua + ": conflict", lvl: tui.LevelCrit}
 	}
@@ -615,6 +673,10 @@ func buildUARuleRows(rules []UAEmergencyRule) []tui.Row {
 	return out
 }
 
+// botsOneLine is outside text for one screen line: control characters
+// cleaned, newlines folded.
+func botsOneLine(s string) string { return strings.Join(strings.Fields(tui.Clean(s)), " ") }
+
 // ttlText is a TTL preset as typed: 30m, 1h.
 func ttlText(d time.Duration) string {
 	s := d.String()
@@ -638,9 +700,10 @@ func nonEmpty(s, def string) string {
 // daemon has them.
 func uaDrillText(d UADetail) string {
 	var b strings.Builder
+	fmt.Fprintf(&b, "UA: %s\n", d.UA)
 	fmt.Fprintf(&b, "window %.0fs   reqs %d   rps %.2f   unique IPs %d   vhosts %d\n", d.WindowSec, d.Reqs, d.RPS, d.UniqueIPs, d.Vhosts)
 	if !d.IPTrackingActive {
-		b.WriteString("\nIP tracking was off: this drilldown turned it on for 10 minutes,\nso the IPs and paths fill in over the next reads (press d again).\n")
+		b.WriteString("\nIP tracking was off: this drilldown turned it on for 10 minutes,\nso the IPs and paths fill in over the next reads (close this and press d).\n")
 	}
 	if len(d.TopIPInfo) > 0 {
 		b.WriteString("\nTop IPs\n")
@@ -717,7 +780,7 @@ func (m *botsModel) render() string {
 	if m.top.Filtered() {
 		tf.Badge = fmt.Sprintf("%d/%d · sort %s ▼ · filter=%q", m.top.Len(), m.top.Total(), botsSortNames[m.sortIdx], m.top.Filter())
 	}
-	if len(m.ruleList) == 0 {
+	if m.trackingState() == "off" {
 		tf.Hint = "IPS stays 0 until a rule or a drilldown (d) turns IP tracking on"
 	} else {
 		tf.Hint = "↑↓ · t throttle · b block · d drill"
@@ -738,11 +801,11 @@ func (m *botsModel) render() string {
 		var rb string
 		switch {
 		case m.rulesErr != "" && len(m.ruleList) == 0:
-			rb = th.LevelStyle(tui.LevelCrit).Render("rules not read: " + tui.Clean(m.rulesErr))
+			rb = th.LevelStyle(tui.LevelCrit).Render("rules not read: " + botsOneLine(m.rulesErr))
 		case len(m.ruleList) == 0:
 			rb = th.LevelStyle(tui.LevelDim).Render("no active rules")
 		default:
-			rb = m.rules.View(th, w-2, botH-2, false)
+			rb = m.rules.View(th, w-2, botH-2, true) // j/k's cursor must show: u acts on it
 		}
 		if m.rulesErr != "" && len(m.ruleList) > 0 {
 			rf.Hint = "last read failed: showing the previous list"
@@ -757,14 +820,32 @@ func (m *botsModel) render() string {
 	return tui.Block(strings.Join(parts, "\n"), w, h)
 }
 
+// trackingState is whether the daemon tracks the UAs' IPs: on while a rule
+// is active or for UAObserveTTL after a drilldown; "?" when the rules
+// were not read.
+func (m *botsModel) trackingState() string {
+	switch {
+	case len(m.ruleList) > 0 && m.rulesErr == "":
+		return "on"
+	case time.Now().Before(m.drillUntil):
+		return "on (drilldown, " + time.Until(m.drillUntil).Round(time.Minute).String() + " left)"
+	case m.rulesErr != "":
+		return "?"
+	}
+	return "off"
+}
+
 func (m *botsModel) headerRight() string {
 	th := m.th
 	var right []string
+	// Capped, so the TTL, the state and the time stay on the line.
+	capW := max(m.w/3, 12)
 	if m.flash != "" && time.Since(m.flashAt) < liveFlashFor {
-		right = append(right, th.LevelStyle(m.flashLvl).Render(m.flash))
+		right = append(right, th.LevelStyle(m.flashLvl).Render(tui.Fit(m.flash, min(lipgloss.Width(m.flash), capW))))
 	}
 	if m.lastErr != "" {
-		right = append(right, th.LevelStyle(tui.LevelCrit).Render("err: "+tui.Clean(m.lastErr)))
+		e := "err: " + botsOneLine(m.lastErr)
+		right = append(right, th.LevelStyle(tui.LevelCrit).Render(tui.Fit(e, min(lipgloss.Width(e), capW))))
 	}
 	switch {
 	case m.paused:
@@ -802,9 +883,14 @@ func (m *botsModel) totalsLine(w int) string {
 		}
 		return th.LevelStyle(l).Render(strconv.Itoa(n))
 	}
-	tracking := tui.Fg(th.Faint).Render("off")
-	if len(m.ruleList) > 0 {
-		tracking = tui.Fg(th.OK).Render("on")
+	var tracking string
+	switch st := m.trackingState(); {
+	case st == "?":
+		tracking = th.LevelStyle(tui.LevelWarn).Render("? (rules not read)")
+	case st == "off":
+		tracking = tui.Fg(th.Faint).Render("off")
+	default:
+		tracking = tui.Fg(th.OK).Render(st)
 	}
 	sep := tui.Fg(th.Border).Render(" │ ")
 	line := strings.Join([]string{
@@ -835,10 +921,10 @@ func botsHelpSections() []tui.HelpSection {
 		{Title: "Rules (box-wide, every vhost)", Bindings: []tui.Binding{
 			{Keys: "t", Desc: "throttle the UA (10 r/s, burst 20): asks first, y confirms"},
 			{Keys: "b", Desc: "block the UA (444): asks first, y confirms"},
-			{Keys: "T", Desc: "block a verified Google crawler (the API requires the confirm)"},
+			{Keys: "T", Desc: "same as b (kept from the old screen): a verified Google crawler is asked with its warning and the API's confirm by t and b too"},
 			{Keys: "1 2 3 4", Desc: "TTL of the next rule: 5m 15m 30m 60m"},
 			{Keys: "j/k", Desc: "move in the active rules"},
-			{Keys: "u", Desc: "undo the selected rule"},
+			{Keys: "u", Desc: "undo the selected rule: asks first, y confirms"},
 		}},
 		{Title: "Columns", Bindings: []tui.Binding{
 			{Keys: "IPS", Desc: "0 until IP tracking is on: an active rule, or a drilldown (10 minutes)"},

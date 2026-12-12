@@ -104,8 +104,9 @@ cfm bots remove   <ua>
 
 In the live screen, `↑/↓` move in the UA top and `j/k` in the rules; `t`
 throttles and `b` blocks the selected UA after a `y` (the TTL is the preset
-in the header, `1`–`4` = 5m / 15m / 30m / 60m), `T` blocks a verified
-Google crawler (with the confirm), `u` undoes the selected rule, and `d`
+in the header, `1`–`4` = 5m / 15m / 30m / 60m; a verified Google crawler is
+named as one in the question and sent with `--confirm`), `u` undoes the
+selected rule after a `y`, and `d`
 opens the UA's drilldown in the screen (`t` / `b` act on it there). `s`
 sorts, `/` filters, `p` pauses, `?` lists the keys.
 
