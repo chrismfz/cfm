@@ -134,6 +134,11 @@ local CFG = {
   -- only; docs/waf.md "Body coverage measurement"). false turns it off: no
   -- function is wrapped. Read by cfm.lua through body_prof_enabled() below.
   body_prof = true,
+  -- Shadow scan of a body past 32 KB for attack markers beyond what the rules
+  -- see (cfm_body_facts kind=markers, log only; docs/waf.md "Body coverage
+  -- measurement"). false turns it off. Read by cfm.lua through
+  -- body_markers_enabled() below.
+  body_markers = true,
   rule_xmlrpc_multicall   = "block", -- system.multicall in XML-RPC body
   rule_xmlrpc_pingback    = "block", -- pingback.ping in XML-RPC body. Edge 403 only: autoblock held in code (RULE_511 = 0), WordPress's own pingback client sends it. Recorded late, after the armed families.
   rule_xmlrpc_post_burst  = "block", -- generic repeated POST /xmlrpc.php
@@ -3811,6 +3816,13 @@ end
 -- function? Off only with body_prof = false in cfm_waf_config.lua.
 function _M.body_prof_enabled()
   return CFG.body_prof ~= false
+end
+
+-- cfm.lua's question after reading a body past 32 KB: may cfm_body_facts scan
+-- it for markers past the window? Off only with body_markers = false in
+-- cfm_waf_config.lua.
+function _M.body_markers_enabled()
+  return CFG.body_markers ~= false
 end
 
 -- cfm.lua's question after a logonly verdict: should this request get rule

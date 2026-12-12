@@ -676,6 +676,17 @@ local function body_read_outcome(len, max_len)
   return "full"
 end
 
+-- Shadow marker scan of a cut body (cfm_body_facts kind=markers): which
+-- attack markers sit past waf_body_max_len, where the rules never look, and
+-- what one pass over the whole body costs. Log only, under pcall; off with
+-- body_markers = false in cfm_waf_config.lua (waf.body_markers_enabled).
+local function note_markers(body, path, max_len)
+  local f = ngx.ctx.cfm_bf
+  if not (bf_ok and bf.markers and f and f.o == "cut") then return end
+  if not waf_ok or (waf.body_markers_enabled and not waf.body_markers_enabled()) then return end
+  pcall(bf.markers, f, body, path, max_len)
+end
+
 local function get_req_body_for_waf(uri, method, max_len)
   if not waf_should_read_body_or_soap(uri, method) then
     if not ngx.ctx.cfm_bf_seen then
@@ -715,6 +726,7 @@ local function get_req_body_for_waf(uri, method, max_len)
   if data and data ~= "" then
     local result = (#data > max_len) and string.sub(data, 1, max_len) or data
     note_body(body_read_outcome(#data, max_len), #data, #result, false)
+    note_markers(data, nil, max_len)
     ngx.ctx.waf_body = result; return result
   end
   local body_file = ngx.req.get_body_file()
@@ -726,6 +738,7 @@ local function get_req_body_for_waf(uri, method, max_len)
       f:close()
       size = tonumber(size) or #chunk
       note_body(body_read_outcome(size, max_len), size, #chunk, true)
+      note_markers(nil, body_file, max_len)
       ngx.ctx.waf_body = chunk; return chunk
     end
     note_body("err")
