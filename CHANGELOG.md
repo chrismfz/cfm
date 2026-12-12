@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.12
+
 ### Added
 - WAF body coverage measurement: where the WAF's time goes on a body past
   32 KB. The check of each such body is timed per detector function, and the
@@ -41,8 +45,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   out base64-wrapped payloads; 1 of 141 benign texts challenged. Developer
   tool only, nothing changes on a node. `docs/waf.md` "Evasion corpus
   (GoTestWAF)".
-
-## 2026.12.12
 
 ### Added
 
