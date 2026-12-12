@@ -380,6 +380,42 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-12 night — P3: bots out of the uniqIP count, rejected (8 nodes, 12-05 → 12-12, read-only)
+
+Read from the arm ledger (`cfm.challenges.log*` up to 12-09, then
+`cfm.challenges.json.log*`): every `auto_on` with reason `uniqip_on` or
+`uniqip_max`, its `auto_on_ctx` (`ips_botua` = bot-UA addresses / addresses)
+and its `arm_outcome`. Labels: people = humans solved and the lift's
+`aud_ok`, or a solve share ≥ 30 % with ≥ 10 browser clients and a
+concentrated GR/CY audience; farm = `arm_farm`, or ≥ 30 browser clients
+with a solve share ≤ 5 %, or mostly unsolved rejects.
+- **Arms:** 2 237: farm 1 376, people 80, people-weak 16, mixed 6, no
+  browser client 48, unlabelled 407, still open 288.
+- **Without the bots** (uniqIP × the non-bot share, against the arm's own
+  threshold):
+
+  | | Farm | People |
+  |---|---|---|
+  | still arms | 966 | 53 |
+  | arms on `uniqip_on` instead of `uniqip_max` | 48 | 5 |
+  | **does not arm** | **362 (26 %)** | **22 (28 %)** |
+
+  With every bot address subtracted (a lower bound): 418 and 27.
+- **No separation.** ~16 farm arms lost for each people's arm spared; the
+  farm arms it loses: techking.gr 41, www.e-vafeiadis.gr 29,
+  www.mathematica.gr 21, olicatessen.gr 14. Where bots are ≥ 50 % of the
+  addresses: 82 farm arms for 8 people's. Of the 48 arms with no browser
+  client, 6 would drop. The people's arms it spares are crawler storms at
+  ~90 % bots (ksilokosmos, tospitakimou, toolpoint, margaritari): a handful.
+- **Limits:** `ips_botua` is the short window's, the arm the long window's,
+  so these are estimates; a farm that misses an arm may arm minutes later,
+  which the numbers do not count.
+- **Decision (operator, same day):** P3 rejected
+  (`docs/challenge-arming.md` §7 item 12). `ips_botua`, `exempt`, `bot_nc`
+  and `score_nc` stay as readings. A crawler storm on a people's vhost is
+  met by the bypass list or an exclude for the known crawler, and P4's
+  early lift when people solve.
+
 ### 2026-12-12 evening — the farm-pass gap re-read: a label error, and the real gap (8 nodes, 12-09 12:00 → 12-12 ~15:30 EET, read-only)
 
 Read from `cfm.challenges.json.log*`. Each passing solve without a click was
