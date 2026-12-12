@@ -989,6 +989,7 @@ cPanel — every rule here exists because of that. Design + as-built:
 | `what's_wrong` root-cause engine (contract + roadmap) | `docs/whats-wrong-rootcause.md` |
 | The challenge (ChallengeV2: doctrine, page, PoW, score, grains, confirm and ask, clearance, tells, signals, log keys) — **PLAN OF RECORD** + decision log | `docs/challenge.md` · central fingerprint store in **cfm-web** (`cfm-web:docs/fingerprint-reputation.md`) |
 | Challenge arming (when a vhost or an IP gets challenged, who passes, when it lifts; the arm ledger, P1–P10, P8 = segments instead of the whole vhost, P9 = form endpoints, P10 = ASN reputation) — **PLAN OF RECORD** + decision log | `docs/challenge-arming.md` |
+| Challenge abuse samples (form farms, solver farms, automation browsers kept unbanned on purpose to see whether the defences catch them; a ledger, read by no code) | `docs/challenge-abuse.md` |
 | Form abuse (registration / contact / newsletter forms filled with a victim's address; the `form_abuse` signal and the path-scoped arm, P9) — **PLAN** | `docs/form-abuse.md` |
 | Abuse defense — **progress journal** (start here: current picture, fleet state, weekly reads) | `docs/abuse-defense-progress.md` |
 | Under-Attack Mode (design: escalation state + campaign fingerprinter) | `docs/under-attack-mode.md` |
