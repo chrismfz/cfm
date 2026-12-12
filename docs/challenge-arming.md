@@ -898,7 +898,7 @@ States: **LIVE** (acts), **SHADOW** (logged, acts on nothing), **NOT BUILT**,
 | **P1** | arm on a contradicting crowd, also below uniqIP 150 (the farms the count misses: deli-sweet, charakidas, vagoneto, ventus, §1.2) | `contra=` | two weeks of `contra` on unarmed vhosts (farms caught early) and on armed people's vhosts (arms spared) |
 | **P2** | a `score_on` arm stops arming; the score stays a reading | `action=would_arm_score_only` | **done 2026-12-11** (operator, on the 12-05 → 12-11 reads): `CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM = 0` |
 | **P3** | self-declared bot UAs out of the uniqIP count (and of the score's bot ratio) | `ips_botua`, `exempt` / `bot_nc` / `score_nc` | **rejected 2026-12-12** (§7): it spares people's arms and farm arms at the same rate. The readings stay |
-| **P4** | early lift when cooled or when people solve (`aud_ok`); a longer hold on a quick re-arm, except after people solved | `would_lift`, `would_hold`, `backoff=skip_humans` | a read of the re-arms after a `would_lift` |
+| **P4** | early lift when cooled or when people solve (`aud_ok`); a longer hold on a quick re-arm, except after people solved | `would_lift`, `would_hold`, `backoff=skip_humans` | read done 2026-12-12 (progress journal): the humans lift and the backoff proposed, the cooled lift not; operator |
 | **P5** | (a) www and apex counted together (only lockdown folds them today); (b) a restart re-hydrates open arms; (c) the arm scoped to the cohort → P8 | `auto_lost` counts (b) | (b) built 2026-12-11 (`auto_rehydrated`, `CHALLENGE_VHOST_REHYDRATE`) |
 | **P6** | arm and lift on the distance from the vhost's OWN normal | `vhost_features`, the badge, `shift=`, `vol_z=` / `ref_ext=` (12-12) | replay done 12-12: no `hbos=`; `vol_z` + `ref_ext` read ~12-19 (§6.2) |
 | **P7** | an operator-armed, one-vhost, short-TTL JA4 challenge from a suggestion on the vhost card | JA4 on the solve lines | low priority: the farms run real Chrome, so a JA4 catches only farms on their own client |
@@ -1299,7 +1299,7 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 | Date | Item | Who decides |
 |---|---|---|
 | **2026-12-12** | ~~The replay (§6.2)~~ done 12-12: no `hbos=`, `vol_z` + `ref_ext` as shadow. Still open from it: `arm_farm` over the week. Done the same day: the farm-pass gap (the noctx rule, shadow) and the P3 decision (rejected, §7 item 12) | operator |
-| 2026-12-12 | P4 (early lift, backoff with `skip_humans`): read the re-arms after a `would_lift` with the replay's week (no date was set before; proposed) | operator |
+| 2026-12-12 | P4: read done 12-12 (journal "2026-12-12 late"). Proposed: build the humans lift (`aud_ok`) and the backoff with `skip_humans`, each behind a switch; no early lift on `cooled` (it saves ~5 min and frees farms and people alike). Decision | operator |
 | ~2026-12-14 | `signal=distributed`: first week read (logged since 12-07) | read |
 | **2026-12-22** | D3 review of the traffic mix's `automation` class and the distributed tell (§5.3): keep as a label / feed a would-challenge shadow / retune / retire | operator |
 | ~2026-12-15 (proposed) | UNIQUA `would_challenge` lines, a week at bar 12: people-like shapes (`mobile_only=1`, one carrier ASN), then the guards (crawler ASN, carrier NAT) and the enforce cost (~200 ms per tick at 20 000 addresses) before any `enforce` | operator |
@@ -1317,7 +1317,7 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 | open (no date) | **Edge-invisible backend cost.** Some abuse barely shows at the edge but loads PHP / MySQL (`db_web_pressure` flags it as `few_hits_high_pressure`; read-only today, relying on LVE throttling and manual action). The idea: turn `few_hits_high_pressure` into an alert or enforcement path, parallel to the edge work. Lesson from e-vafeiadis (2026-08-21): drill both apex and `www.` before calling it edge-invisible (its `www.` host was the edge-visible driver) | operator |
 | open | The exclude file's UA rules match only a client's last UA (`chalLast`); matters for UNIQUA's exempt count (Meta also sends plain Chrome UAs) | before UNIQUA enforce |
 | open | Fleet check: the BestPrice `nets=` line in every node's live exclude file (an edited file did not get it) | staff |
-| standing | Batch `detectors.conf` edits: each save drops every open automatic arm | staff |
+| standing | Batch `detectors.conf` edits: since P5b a save keeps the open arms (`auto_rehydrated reason=engine_rebuilt`, seen on the 12-12 noctx overlay), but a run of saves over an hour still drops them | staff |
 | on complaint | Semrush / Ahrefs FCrDNS crawlers into `internal/goodbot` | operator |
 | low | P7 (JA4 operator challenge) | operator |
 | after cfm-edge #37 ships | Relay readings (`$cfm_tls_rtt`, `$cfm_tcpfp`, §4.3): device readings on the test edge, then `tls_rtt=` / `tcpfp=` as shadow keys on the challenge lines and a week's read (farm rejects against people with input) before any group or arm use | operator |

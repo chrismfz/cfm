@@ -387,11 +387,77 @@ edge_error_tail grep="kind=sample o=nowaf_exempt" lines=200000
 edge_error_tail grep="[cfm_body_facts] kind=prof" lines=200000   # the window lines and the per-body ones
 ```
 
+**Attack markers past the window** (`kind=markers`, shadow). Padding puts a
+payload past the 32 KB the rules read (wp2shell, 2026-11-15: 2.7–3.1 MB of
+it; PHP's session decoder skips any padding before `_|O:`), and today only
+per-CVE size rules (the `OVERSIZE` legs of 10042, 10028, 10039) answer it.
+Every `cut` body is scanned once, right after the edge reads it: its first
+1 MB (from memory, or from nginx's temp file for a spooled body) is
+lowercased and searched with plain `string.find` for a short list of
+high-signal markers, in the forms PHP and the apps decode:
+
+- PHP tags, raw, %-encoded and JSON `\u`-escaped;
+- PHP calls a shell or dropper uses (`eval(`, `base64_decode`, `system(`,
+  `file_put_contents`, …);
+- a serialized object (`O:<n>:"`, `C:<n>:"`) and a session object (`_|O:`);
+- `${jndi` (raw and %-encoded);
+- the `gopher://`, `phar://`, `php://` and `expect://` wrappers;
+- `UNION SELECT` (three spellings) and `information_schema`;
+- well-known webshell names;
+- in multipart only, a file part whose stored name (the basename of
+  `filename=`, double-quoted, single-quoted or bare, close to how PHP reads
+  it) has a PHP-executable extension (`fn_php`) or starts with `sess_` (`fn_sess`).
+
+Each marker is recorded as `head` when it lies inside the first 32 KB (what
+the rules see) and as `past` at the offset of its first occurrence that does
+not. One straddling the boundary counts as past. Nothing decides on it. The
+`past` counts are the padding question: how often, where, and which markers.
+The `head` counts are what a later speed gate (skip a detector whose markers
+are absent) would need. In the harness (Xeon 2.3 GHz) the scan costs, per
+MB: 1–5 ms for binary data, about 12 ms for text or base64, and up to about
+25 ms for a body built against it (one byte repeated, the first byte of many
+needles: `pppp…`, `uuuu…`). It grows linearly with the body; `us_sum` /
+`us_max` and the histogram `t=` measure it on the node. Three bounds keep a
+body built against the scan from costing more:
+
+- a verified needle (`o:`, `c:`) gives up after 4096 hits that fail the
+  check (`cap_v`);
+- the 257th `filename=` is not looked at (`cap_fn`). A filename value ends
+  at its quote or the line end, and only its last 255 bytes are read, with
+  byte loops (no pattern on the client's value). File part names are
+  scanned first, outside the time budget, so a loaded node never skips
+  them on a big upload;
+- the needle loop stops between markers once the scan has run 30 ms
+  (`over`): a safety net for a slow or loaded node, since nothing found in
+  the harness reaches it.
+
+Either way the body still counts, with what was found until then. It also
+costs memory: a lowercase copy of up to 1 MB per cut body, plus the 1 MB
+read from the temp file for a spooled one (page cache in practice). Only
+cut bodies pay any of it.
+
+```text
+[cfm_body_facts] kind=markers v=1 window=600 start=<unix> n=<bodies> bytes=<scanned> trunc=<over 1 MB> cap_v=<n> cap_fn=<n> over=<n> us_sum=<us> us_max=<us> t=<us buckets> past_bodies=<n> past=<marker>:<bodies>,… head=<marker>:<bodies>,…
+[cfm_body_facts] kind=marker_req host=<host> uri=<path> ct=<media type> len=<bytes> scanned=<bytes> trunc=0|1 cap_v=0|1 cap_fn=0|1 over=0|1 past=<marker>@<offset>,… head=<marker>,…|-
+```
+
+Up to 20 `kind=marker_req` lines per node per window name a body with a
+marker past the window. It is on by default; `body_markers = false` in
+`/etc/cfm/cfm_waf_config.lua` turns it off (reload the edge). Markers past
+1 MB, and bodies the edge streams unread (`skip_*`), are not scanned: those
+are C's case (a body filter in cfm-edge), not this pass's.
+
+```text
+edge_error_tail grep="[cfm_body_facts] kind=marker" lines=200000   # the window lines and the per-body ones
+```
+
 The flushed counters live in `cfm_decisions` under `bf|<window>|…` keys
-(TTL 30 minutes) and go through `cfm_shdict.incr`; the sample and
-`kind=prof_req` rate limits are the only shared-dict work done on a request.
+(TTL 30 minutes) and go through `cfm_shdict.incr`; the sample,
+`kind=prof_req` and `kind=marker_req` rate limits are the only shared-dict
+work done on a request.
 Tests: `scripts/tests/cfm_body_facts_test.lua` (the module),
-`cfm_body_facts_prof_test.lua` (the per-function timing) and
+`cfm_body_facts_prof_test.lua` (the per-function timing),
+`cfm_body_facts_markers_test.lua` (the marker scan) and
 `cfm_body_facts_cfm_test.lua` (cfm.lua's hooks, through the harness).
 
 ---

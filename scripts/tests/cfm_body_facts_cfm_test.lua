@@ -140,6 +140,60 @@ check(wrapped_left() == nil, "request_failure put every det function back: " .. 
 -- a small body is not profiled
 r = post("/wp-login.php", "log=a&pwd=b", "application/x-www-form-urlencoded")
 check(r.SH:get(key("o", "full", "le32k")) == 1 and r.SH:get(key("pn")) == nil, "a body the rules saw whole is not profiled")
+check(r.SH:get(key("mn")) == nil, "a body the rules saw whole is not marker-scanned")
+
+-- The shadow marker scan: every cut body is scanned once, in the access
+-- phase, from memory or from nginx's temp file; a marker past 32 KB is
+-- counted and named on a kind=marker_req line.
+r = post("/wp-login.php", "a=" .. string.rep("x", 40 * 1024), "application/x-www-form-urlencoded")
+check(r.SH:get(key("mn")) == 1 and r.SH:get(key("mpast")) == nil, "a clean cut body: scanned, nothing past")
+local padded = "a=" .. string.rep("x", 40 * 1024) .. "&c=<?php eval($_POST[1]);"
+r = post("/wp-login.php", padded, "application/x-www-form-urlencoded")
+check(r.SH:get(key("mn")) == 1 and r.SH:get(key("mp", "php_tag")) == 1 and r.SH:get(key("mp", "eval")) == 1,
+      "a padded body: php_tag and eval past the window")
+local named = false
+for _, l in ipairs(r.logs) do
+  if l:find("kind=marker_req", 1, true) and l:find("uri=/wp-login.php", 1, true)
+     and l:find("past=php_tag@" .. (2 + 40 * 1024 + 3), 1, true) then named = true end
+end
+check(named, "a kind=marker_req line names the padded body and the offset")
+local tmp = os.tmpname()
+local tf = assert(io.open(tmp, "wb")); tf:write(padded); tf:close()
+r = H.run{ method = "POST", uri = "/wp-login.php", body_file = tmp,
+           vars = { http_content_type = "application/x-www-form-urlencoded", http_content_length = tostring(#padded),
+                    server_port = "443", cfm_body_buffered = "1" } }
+os.remove(tmp)
+check(r.SH:get(key("o", "cut", "le256k")) == 1 and r.SH:get(key("spool")) == 1, "a spooled body: cut, spool")
+check(r.SH:get(key("mn")) == 1 and r.SH:get(key("mp", "php_tag")) == 1, "a spooled body is scanned from its temp file")
+
+-- A scan that raises changes nothing: same answer, same body to the WAF.
+local function outcome(rr) return tostring(rr.ok) .. "|" .. tostring(rr.exited) .. "|" .. tostring(rr.action)
+  .. "|" .. tostring(rr.upstream) .. "|" .. tostring(rr.pass) end
+local probe = "a=" .. string.rep("x", 40 * 1024) .. "&q=1' union select 1,2-- " .. string.rep("y", 10)
+                .. "&s=" .. "<script>alert(1)</script>"
+local seen_body = {}
+local function body_waf(tag)
+  local real = H.real_waf()
+  return setmetatable({ check = function(...)
+    seen_body[tag] = tostring(ngx.ctx.waf_body)
+    return real.check(...)
+  end }, { __index = real })
+end
+local function run_probe(tag)
+  return H.run{ method = "POST", uri = "/wp-login.php", body = "z=<?php eval(1);&" .. probe, waf_fake = body_waf(tag),
+                vars = { http_content_type = "application/x-www-form-urlencoded",
+                         http_content_length = tostring(#probe + 17), server_port = "443", cfm_body_buffered = "1" } }
+end
+local base = run_probe("base")
+local real_markers = bfm.markers
+bfm.markers = function() error("scan boom") end
+local raised = run_probe("raised")
+bfm.markers = real_markers
+check(base.ok and raised.ok, "a raising scan: cfm.lua still ran: " .. tostring(raised.err))
+check(outcome(base) == outcome(raised), "a raising scan leaves the answer: " .. outcome(base) .. " vs " .. outcome(raised))
+check(seen_body.base and #seen_body.base == 32768 and seen_body.base == seen_body.raised,
+      "a raising scan leaves the WAF's body (32 KB, unchanged)")
+check(raised.SH:get(key("mn")) == nil, "a raising scan counts nothing")
 
 -- cfm.lua marks every request it runs on, so the log phase can tell an
 -- exemption (nowaf_exempt / _answered) from a location without it (nolua)
@@ -216,17 +270,19 @@ for k, v in pairs(r.SH.store) do
 end
 check(nb == 1 and bodies == 0, "a GET: one nb time, no body outcome")
 
--- The switch: body_prof = false in cfm_waf_config.lua, through a fresh load
--- of the real cfm_waf (as cfm_waf_cart_crawl_test does), wraps nothing.
+-- The switches: body_prof = false and body_markers = false in
+-- cfm_waf_config.lua, through a fresh load of the real cfm_waf (as
+-- cfm_waf_cart_crawl_test does): nothing is wrapped, nothing scanned.
 -- LAST in this file: a fresh load re-runs det.init / util.init on the shared
 -- detector modules with its own CFG, which the harness's cached cfm_waf
 -- (H.real_waf) does not see, so no test may run on that one after this.
 do
   local saved_cfg = package.loaded["cfm_waf_config"]
   package.loaded["cfm_waf"] = nil
-  package.loaded["cfm_waf_config"] = { body_prof = false }
+  package.loaded["cfm_waf_config"] = { body_prof = false, body_markers = false }
   local off_waf = require("cfm_waf")
   check(off_waf.body_prof_enabled() == false, "body_prof = false: body_prof_enabled() is false")
+  check(off_waf.body_markers_enabled() == false, "body_markers = false: body_markers_enabled() is false")
   last_prof = nil
   local sb = "a=" .. string.rep("x", 40 * 1024)
   local rs = H.run{ method = "POST", uri = "/wp-login.php", body = sb, waf_fake = off_waf,
@@ -234,9 +290,12 @@ do
                              http_content_length = tostring(#sb), server_port = "443", cfm_body_buffered = "1" } }
   check(rs.ok and rs.SH:get(key("o", "cut", "le256k")) == 1, "switched off, the cut body is still counted")
   check(last_prof == nil and rs.SH:get(key("pn")) == nil, "switched off, the cut body is not profiled")
+  check(rs.SH:get(key("mn")) == nil, "switched off, the cut body is not marker-scanned")
   package.loaded["cfm_waf"] = nil
   package.loaded["cfm_waf_config"] = {}
-  check(require("cfm_waf").body_prof_enabled() == true, "the default (no key) is on")
+  local def_waf = require("cfm_waf")
+  check(def_waf.body_prof_enabled() == true, "the default (no key) is on")
+  check(def_waf.body_markers_enabled() == true, "body_markers: the default (no key) is on")
   package.loaded["cfm_waf_config"] = saved_cfg
 end
 
