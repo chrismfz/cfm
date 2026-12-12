@@ -20,6 +20,21 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Changed
+
+- **`cfm bots` rewritten on Bubble Tea**, in the look of `cfm mysqltop` and
+  `cfm webtop` (`internal/tui`). Same two tables (the live UA top and the
+  active emergency rules) and the same keys, plus: a per-UA req/s trend,
+  totals (UAs, req/s, rules by action, whether IP tracking is on), a bar of
+  each rule's TTL left, sort (`s`), filter (`/`) and pause (`p`). Two keys
+  changed: **`t` and `b` now ask first** (`y` confirms; the question names
+  the UA, the action and the TTL), and a verified Google crawler the API
+  refuses is asked about again with the confirm instead of a hint to press
+  `T`. **`d` (or `enter`) opens the drilldown inside the screen** instead of
+  leaving it: the source IPs with country, ASN and PTR, vhosts, raw UA
+  variants and paths; `t` / `b` there act on that UA. A failed rules read
+  keeps the last list (marked) instead of showing none.
+
 ### Fixed
 
 - **form_abuse: the `fast` bar never goes above 3 s.** It was half the
