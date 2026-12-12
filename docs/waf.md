@@ -356,8 +356,11 @@ swapped back right after (the log phase swaps back a check that raised).
 No other request pays anything, and no rule code changed for it. Only the
 outermost call is timed: a detector that calls another through the module
 table counts once, under its own name, with the inner call's time included.
-`rest_us` is the time in no wrapped function: cfm_waf's inline rules and its
-body normalisation. A call that raised is not counted. The wrappers add a
+`rest_us` is the time in no wrapped function: cfm_waf's inline rules and the
+util helpers it binds as locals at load (`normalize`, `cap`, `scan_str`,
+`lower`, `strip_data_uri`, `header_string` and two upload checks), which
+therefore never appear by name; a util helper a detector uses counts in that
+detector's time. A call that raised is not counted. The wrappers add a
 clock read per call, so a profiled `waf_us` reads slightly high.
 
 ```text
@@ -374,7 +377,7 @@ body each, with its top 6.
 edge_error_tail grep="[cfm_body_facts] kind=bodies" lines=200000
 edge_error_tail grep="kind=sample o=cut" lines=200000
 edge_error_tail grep="kind=sample o=nowaf_exempt" lines=200000
-edge_error_tail grep="[cfm_body_facts] kind=prof" lines=200000
+edge_error_tail grep="[cfm_body_facts] kind=prof" lines=200000   # the window lines and the per-body ones
 ```
 
 The flushed counters live in `cfm_decisions` under `bf|<window>|…` keys

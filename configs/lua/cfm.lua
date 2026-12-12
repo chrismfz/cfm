@@ -2518,6 +2518,10 @@ end
 
 local ok, err = xpcall(main, debug.traceback)
 if not ok then
+  -- A raise between bf.prof_begin and bf.prof_end (outside waf.check, which
+  -- is xpcall'd): put the detector functions back now, not at the log phase,
+  -- which for a proxied upload under fail_open can be minutes away.
+  if bf_ok and bf.prof_end then pcall(bf.prof_end) end
   local req_id = ngx.var.request_id or "-"
   local client = ngx.var.remote_addr or "-"
   -- host/uri are client-controlled and ngx.var.uri is percent-decoded (can

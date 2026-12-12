@@ -297,16 +297,21 @@ end
 -- cfm_waf_util is swapped for a timed wrapper (prof_begin), and swapped back
 -- after it (prof_end; on_log too, for a check that raised). No rule code
 -- changes and no other request pays anything: the wrappers are in place only
--- for the duration of one cut body's check. cfm_waf reads det.<fn> / util.<fn>
--- at each call, so it reaches the wrappers.
+-- for the duration of one cut body's check. cfm_waf reads det.<fn> at each
+-- call, so every detector reaches its wrapper. Not every util function does:
+-- cfm_waf binds lower, cap, normalize, scan_str, strip_data_uri,
+-- header_string and two upload checks as locals at load, so their time (and
+-- util's inside a detector, which det.init binds the same way) is not named:
+-- cfm_waf's goes to "rest", a detector's to the detector.
 --
 -- Only the OUTERMOST wrapped call is timed: a detector calling another through
 -- the module table counts once, under the one cfm_waf called (inclusive time).
 -- The time in no wrapped function (cfm_waf's own inline rules and body
 -- normalisation) is "rest". A call that raised is not counted, and the calls
 -- after it in the same pass are not either (no pcall per call: the error
--- keeps its traceback); cfm_waf calls no det / util function under pcall, so
--- a raise there ends the check anyway. The wrappers
+-- keeps its traceback, though its top frame then reads as the wrapper's
+-- "fn" with the detector's file:line); cfm_waf calls no det / util function
+-- under pcall, so a raise there ends the check anyway. The wrappers
 -- add a clock read per outermost call (vDSO, well under a microsecond), so
 -- a profiled check reads a little slower than it is.
 --

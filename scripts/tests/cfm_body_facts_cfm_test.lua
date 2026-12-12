@@ -18,6 +18,12 @@ end
 local fails = 0
 local function check(c, m) if c then return end; fails = fails + 1; io.stderr:write("FAIL: " .. m .. "\n") end
 
+-- Keep the last profile cfm.lua started, to read its calls.
+local bfm = require("cfm_body_facts")
+local real_begin = bfm.prof_begin
+local last_prof
+bfm.prof_begin = function(f) local p = real_begin(f); if p then last_prof = p end; return p end
+
 -- the harness clock is 1000 s: window 1 of 600 s
 local function key(...) return "bf|1|" .. table.concat({ ... }, "|") end
 
@@ -59,6 +65,34 @@ for name, fn in pairs(det or {}) do
   end
 end
 check(ok_restored, "after the check every det function is the module's own again")
+
+-- The profiler never changes the WAF's answer: the same cut bodies, with
+-- an attack in the part the rules see, give the same result with the
+-- functions wrapped and without.
+local function outcome(rr)
+  local hit = {}
+  for _, l in ipairs(rr.logs) do
+    local m = l:match("waf_rule_id=(%d+)") or l:match("reason=(WAF_[%w_:]+)")
+    if m then hit[#hit + 1] = m end
+  end
+  return table.concat({ tostring(rr.ok), tostring(rr.exited), tostring(rr.action), tostring(rr.upstream),
+                        tostring(rr.pass), table.concat(hit, ",") }, "|")
+end
+for _, attack in ipairs({ "q=1' union select password from wp_users-- -&x=",
+                          "cmd=;cat /etc/passwd&x=",
+                          "c=<?php eval(base64_decode($_POST['z'])); ?>&x=" }) do
+  local b = attack .. string.rep("x", 40 * 1024)
+  last_prof = nil
+  local on = post("/wp-login.php", b, "application/x-www-form-urlencoded")
+  local was_profiled = last_prof ~= nil and next(last_prof.calls) ~= nil
+  bfm.prof_begin = function() return nil end
+  local off = post("/wp-login.php", b, "application/x-www-form-urlencoded")
+  bfm.prof_begin = function(f) local p = real_begin(f); if p then last_prof = p end; return p end
+  check(was_profiled, "the attack body was profiled: " .. attack)
+  check(outcome(on) == outcome(off), "same WAF result with and without the profiler for " .. attack
+        .. ": " .. outcome(on) .. " vs " .. outcome(off))
+  check(outcome(on):find("WAF_", 1, true) or outcome(on):find("%d"), "the attack was seen: " .. outcome(on))
+end
 
 -- a small body is not profiled
 r = post("/wp-login.php", "log=a&pwd=b", "application/x-www-form-urlencoded")
@@ -121,6 +155,9 @@ local bt = 0
 for k, v in pairs(r.SH.store) do if k:find("^bf|1|t|cut|") then bt = bt + v end end
 check(bt == 1, "both passes are one check() time")
 check(r.SH:get(key("pn")) == 1, "both passes are one profile")
+check(last_prof and last_prof.calls["det.detect_rce"] == 2,
+      "the burn-in pass is timed too: detect_rce counted in both passes, got "
+      .. tostring(last_prof and last_prof.calls["det.detect_rce"]))
 
 -- a large PUT: why = big
 r = H.run{ method = "PUT", uri = "/api/thing", vars = { http_content_type = "application/json",
