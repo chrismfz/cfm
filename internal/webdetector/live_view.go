@@ -915,7 +915,7 @@ func (m *liveModel) nowLines(width int) []string {
 	score := s.Score()
 	out = append(out, row("Threat score", th.Gradient(score, meterW)+" "+th.LevelStyle(scoreLevel(score)).Render(fmt.Sprintf("%.2f", score))))
 	if rs := s.Reasons(); len(rs) > 0 {
-		for _, l := range tui.Wrap(strings.ReplaceAll(joinReasons(rs), ",", ", "), width-labW) {
+		for _, l := range tui.Wrap(tui.Clean(strings.ReplaceAll(joinReasons(rs), ",", ", ")), width-labW) {
 			out = append(out, strings.Repeat(" ", labW)+mu.Render(l))
 		}
 	}

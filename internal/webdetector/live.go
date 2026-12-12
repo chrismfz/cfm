@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -438,6 +439,16 @@ func liveChallengeToggle(baseURL, host string, manual bool) (string, error) {
 		return "", fmt.Errorf("http %s", resp.Status)
 	}
 	return did, nil
+}
+
+// blockableIP: ip is an address or a prefix (an IPv6 client's /64), the
+// only things b hands to `cfm block`.
+func blockableIP(ip string) bool {
+	if _, err := netip.ParseAddr(ip); err == nil {
+		return true
+	}
+	_, err := netip.ParsePrefix(ip)
+	return err == nil
 }
 
 // blockIPFunc runs `cfm block <ip>` (the same path as the command: nft,
@@ -1065,6 +1076,10 @@ func (m *liveModel) drillKey(key string) tea.Cmd {
 }
 
 func (m *liveModel) askBlock(ip string) {
+	if !blockableIP(ip) {
+		m.setFlash("not an IP address: "+ip, tui.LevelWarn)
+		return
+	}
 	m.confirmBlock = ip
 	m.modal = tui.NewModal("Block "+ip+"?",
 		"Runs `cfm block "+ip+"`: the same ban as the command (nft, and the edge ban for clients behind a proxy).\n\n"+

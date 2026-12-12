@@ -2,6 +2,7 @@ package webdetector
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -97,12 +98,15 @@ func wtScreen(t *testing.T, out string, w, h int) string {
 			t.Fatalf("line %d is %d wide (> %d): %q", i, got, w, ansi.Strip(l))
 		}
 	}
-	plain := ansi.Strip(out)
-	if strings.ContainsAny(plain, "\x1b\x07") {
-		t.Fatalf("a control character reached the screen: %q", plain)
+	// Only colour (SGR) may reach the terminal: anything else left after
+	// removing it is a sequence a host, path or PTR smuggled in.
+	if rest := sgrRE.ReplaceAllString(out, ""); strings.ContainsAny(rest, "\x1b\x07\u009b\u009d\u0090") {
+		t.Fatalf("a control sequence reached the screen: %q", rest)
 	}
-	return plain
+	return ansi.Strip(out)
 }
+
+var sgrRE = regexp.MustCompile("\x1b\\[[0-9;:]*m")
 
 func isQuit(cmd tea.Cmd) bool {
 	if cmd == nil {
@@ -451,5 +455,37 @@ func TestWebtop_SelectedHostIsTheRealHost(t *testing.T) {
 	wtPress(m, "end")
 	if h := m.selectedHost(); !strings.Contains(h, "\x1b") {
 		t.Fatalf("selectedHost = %q, want the host as the daemon sent it", h)
+	}
+}
+
+// Every field the daemon sends is cleaned before it reaches the terminal,
+// the drilldown's reasons included.
+func TestWebtop_EscapesNeverReachTheTerminal(t *testing.T) {
+	bad := "x\x1b]52;c;cHduZWQ=\x07\x1b[2J\u009b31m"
+	m := newTestWebtop(t, 120, 36)
+	wtPress(m, "enter")
+	d := webtopDrillFixture("shop.example.gr")
+	d.snap.Row.Reasons = []string{"high_rps", bad}
+	d.snap.Detail.TopAgents = []TopKV{{Key: bad, Count: 3}}
+	d.snap.Detail.TopReferrers = []TopKV{{Key: bad, Count: 2}}
+	d.snap.Detail.EnrichedTopIPs = []map[string]string{{"ip": "203.0.113.7", "count": "4", "ptr": bad, "asn_name": bad, "country": bad}}
+	d.snap.ChallengeExpiry = bad
+	wtDrill(m, d)
+	for range tabCount {
+		wtScreen(t, m.render(), 120, 36)
+		wtPress(m, "tab")
+	}
+}
+
+func TestWebtop_BlockOnlyAnAddress(t *testing.T) {
+	m := newTestWebtop(t, 120, 36)
+	m.askBlock("-rf")
+	if m.confirmBlock != "" {
+		t.Fatalf("a non-address must never reach cfm block")
+	}
+	for _, ok := range []string{"203.0.113.7", "2001:db8::1", "2001:db8::/64"} {
+		if !blockableIP(ok) {
+			t.Fatalf("%s must be blockable", ok)
+		}
 	}
 }
