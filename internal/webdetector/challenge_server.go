@@ -806,6 +806,9 @@ type ChallengeSolve struct {
 	// ConfirmByAsk marks a confirm asked by the would_ask rule
 	// (challenge_confirm_ask.go, CHALLENGE_V2_CONFIRM_ASK): confirm=would_ask.
 	ConfirmByAsk bool
+	// AskBy names the rules that asked it (askByOf, ask_by= on the confirm
+	// line, log only): ordinary, group, ua_stack.
+	AskBy string
 	// Ref is the page's reference (challenge_ref.go: the first refLen
 	// characters of pageSig), rendered as ref= on the solve, reject and
 	// confirm lines. Log lines only.
@@ -1577,6 +1580,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				solve.AskSkip = askSkipClk + askClk
 			} else if askRequired && !confirmGoodBot(r.Context(), solve) {
 				solve.ConfirmByAsk = true
+				solve.AskBy = askByOf(solve, askClkAtSkip && askClkSkipOn.Load())
 				solve.AskClk = askClk
 				// An ask the ordinary members would not have made here (none
 				// fired on a suspect vhost, or the C6 skip would have spared

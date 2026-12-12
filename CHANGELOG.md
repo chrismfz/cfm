@@ -20,6 +20,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **MCP `challenge_asks`: the confirm step's asks at a glance (C4).** Who
+  the would_ask rule asked, which rule asked (the ordinary members, the
+  challenge group, the Safari-stack member; a new `ask_by=` on the ask's
+  line), with which members, inputs and vhost contexts, from which
+  countries / networks / hosts, how many clicked (over asks old enough to
+  have been clicked) and who; the asks the click-rate skip spared; and what
+  each member read on the passes nothing asked (the read before arming a
+  shadow member such as `ua_stack`). Admin-only endpoint
+  `/api/v1/system/challenge-asks`.
+
 ### Fixed
 - **A scanner already challenged by another rule now gets the malpath
   challenge's consequences too.** When an address was challenged by one

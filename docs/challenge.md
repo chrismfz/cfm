@@ -631,6 +631,7 @@ corpus, never from memory.
 | `ref` | The page reference printed in the footer. A label, never authentication | log | 2026-12-01 (#1877) |
 | `re_solve`, `re_solve_same` | Clearances this client already got on the vhost in 10 min (IPv6: those to the same address) | SHADOW; member `re_solve` | 2026-12-04 |
 | `ask_clk`, `would_skip_clk`, `ask_skip` | The vhost's clicked share of asks over 30 min; the C6 skip | ENFORCING (C6) | 2026-12-03 / 12-04 |
+| `ask_by` | On a `confirm=would_ask` line: the rules that asked (`ordinary`: the members on a suspect vhost; `group`; `ua_stack`), `+`-joined. Summed with the asks' clicks, members, inputs, contexts and the shadow members by the MCP tool `challenge_asks` (C4) | log | 2026-12-11 |
 | `v2_clk` | The click: `t`, `mv`, `hv`, `dn`, `pt`, `dx`/`dy` from the button's centre, `sx`/`sy` | SHADOW (C3: a tell candidate once farms click) | 2026-12-01 |
 | `v2_confirm_shadow` | `key_only` / `no_click` re-posts | SHADOW (superseded for the ask by C2) | 2026-11-28 (#1855) |
 | Traps (`trap=<kind> bound=0\|1`) | `script_ignore`, `comment`, `css_hidden`, `decoy_button`, `hidden_field`: links and controls no person reaches. Each hit is signed for the browser's challenge (IP, UA, `cfm_chal`). `bound=1` is strong evidence of a bot, **never proof**: same-origin script on the vhost (a tenant page, an XSS) can sign one, and so can software in a person's browser (link scanners, prefetchers, antivirus extensions, autofill on the hidden field, text browsers) with that person's IP and cookie. `bound=0` attributes nothing and must never feed a decision. The decoy stays AFTER the real button and is never a second `<button>`: a second or first one would break Playwright strict locators and `page.click('button')`, an outcome change; only an untrusted click can reach the hidden element | SHADOW | 2026-12-01. 12-08: people 0; farm 89 lines, 50 of them from clients never asked or rejected |
@@ -845,7 +846,6 @@ tells.
 | open | **R2** edge 403 for a corroborated datacenter key (≥ 2 nodes) | A clean month of R1 |
 | open | **C1** `confirm` action in the fingerprint policy | For one farm fingerprint (c28caa00, and the `5b6cecc9` bot fingerprint that no member covers). Scope care: `c28caa00` is also Greek Android Chrome (3 206 e-nautilia.gr readers asked in 4 h); it needs desktop-only or named vhosts |
 | open | **C3** the click's shape (`v2_clk`) as a tell | Once farms click: farm clicks against people's; never alone |
-| open | **C4** confirm stats in the MCP | Build |
 | open | **C5** `challenge_ask_missed` into R0 | The node side is built; the cfm-web signal type, then a read of who leaves asks unclicked on many vhosts |
 | open | **Candidate 5** `CHALLENGE_V2_ENFORCE` | A switch that turns rejects into `would_v2` and keeps the telemetry |
 | open | **Candidate 6** faster in-page PoW solver | Then the `harden` rung, after a measurement |
@@ -890,7 +890,7 @@ tells.
     word, the rest is `msg` (a trailing `(per-host, 1/min)` note); a line
     whose free text comes before any key is all `msg` (a warning);
   - types: `sig` an object; `tells` / `src` (`,`) and `would_ask` /
-    `hs_add_by` / `would_ask_weak` (`+`) lists, `-` an empty one; a plain
+    `ask_by` / `hs_add_by` / `would_ask_weak` (`+`) lists, `-` an empty one; a plain
     decimal is a number except under the id keys (`tls_fp`, `ja4`, `cvh`,
     `ref`, `host`, `ip`, the `res` / `res_pg` codes, `dev_nets` /
     `cv_nets`, … in `challengeJSONIDKeys`), so `hs=-` stays `"-"`; a
@@ -958,6 +958,7 @@ The humanity suffix, in order:
 | `confirm` | The ask's source: `fallback` / `would_ask` | confirm |
 | `would_ask`, `would_ask_in=key` / `=ptr1`, `ask_ctx`, `would_ask_weak` | Members, key-only / one-pointermove-no-movement marker, vhost context, weak members | solved, confirm |
 | `ask_clk`, `would_skip_clk`, `ask_skip` | Vhost click share; C6 skip | confirm, solved |
+| `ask_by` | The rules that asked (ordinary / group / ua_stack) | confirm |
 | `hs_add`, `hs_add_by`, `would_confirm` | Shadow score and its members; the hw marker | corpus |
 | `dev_nets`, `cv_nets` | Networks per device reading / canvas hash (`64+` = capped) | corpus |
 | `ua_ch`, `tz`, `tz_cc`, `lang`, `lang_hdr`, `scr`, `cvh`, `fnt`, `fnt_os` | Consistency readings (§10) | corpus (node log only for `cvh` / `fnt`) |

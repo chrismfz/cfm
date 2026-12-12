@@ -156,6 +156,23 @@ func confirmAskByUAStack(s ChallengeSolve) bool {
 		hasAskMember(s.WouldAsk, wouldAskUAStackMember)
 }
 
+// askByOf names the rules that ask this solve, "+"-joined (ask_by=, log
+// only; the C4 read, challengeasks): ordinary (the members on a suspect
+// vhost, unless the C6 skip spared it: clkSkip), group, ua_stack.
+func askByOf(s ChallengeSolve, clkSkip bool) string {
+	var by []string
+	if confirmAskOrdinary(s) && !clkSkip {
+		by = append(by, "ordinary")
+	}
+	if confirmAskByGroup(s) {
+		by = append(by, wouldAskGroupMember)
+	}
+	if confirmAskByUAStack(s) {
+		by = append(by, wouldAskUAStackMember)
+	}
+	return strings.Join(by, "+")
+}
+
 // confirmAskCtxFree reports an ask by a member with its own rule (no
 // ask_ctx): group or ua_stack.
 func confirmAskCtxFree(s ChallengeSolve) bool {

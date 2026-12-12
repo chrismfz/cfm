@@ -200,3 +200,25 @@ func TestVerify_UAStackAsk(t *testing.T) {
 		t.Fatalf("AdGuard: status %d, want 303", resp.StatusCode)
 	}
 }
+
+// ask_by names every rule that asks (C4's read).
+func TestAskByOf(t *testing.T) {
+	ConfigureChallengeV2ConfirmAsk(true)
+	ConfigureChallengeV2AskGroup(true)
+	ConfigureChallengeV2AskUAStack(true)
+	t.Cleanup(func() {
+		ConfigureChallengeV2ConfirmAsk(false)
+		ConfigureChallengeV2AskGroup(false)
+		ConfigureChallengeV2AskUAStack(false)
+	})
+	s := ChallengeSolve{Scope: "web", WouldAsk: "hw+group+ua_stack", AskCtx: "farm"}
+	if got := askByOf(s, false); got != "ordinary+group+ua_stack" {
+		t.Fatalf("all: %q", got)
+	}
+	if got := askByOf(s, true); got != "group+ua_stack" {
+		t.Fatalf("C6 skip: %q", got)
+	}
+	if got := askByOf(ChallengeSolve{Scope: "web", WouldAsk: "hw"}, false); got != "" {
+		t.Fatalf("no ctx: %q", got)
+	}
+}

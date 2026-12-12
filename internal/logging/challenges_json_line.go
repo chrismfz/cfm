@@ -30,7 +30,7 @@ import (
 //     is "msg" (`note=x (per-host, 1/min)` → note plus msg); a line that
 //     reaches free text before any key is all "msg" (a warning);
 //   - types: sig is an object of numbers; tells / src (",") and would_ask /
-//     hs_add_by / would_ask_weak ("+") are lists, "-" an empty one; a value
+//     ask_by / hs_add_by / would_ask_weak ("+") are lists, "-" an empty one; a value
 //     that is a plain decimal number (no leading zero, no exponent) is a
 //     number, except under the identifier keys (challengeJSONIDKeys); every
 //     other value is a string, "-" included (hs=- means no payload).
@@ -177,7 +177,7 @@ var challengeJSONIDKeys = map[string]bool{
 
 // challengeJSONLists maps a list-valued key to its separator.
 var challengeJSONLists = map[string]string{
-	"tells": ",", "src": ",", "would_ask": "+", "hs_add_by": "+", "would_ask_weak": "+",
+	"tells": ",", "src": ",", "would_ask": "+", "ask_by": "+", "hs_add_by": "+", "would_ask_weak": "+",
 	"would_group_pre":      "+",
 	"would_group_pre_ja4n": "+",
 }

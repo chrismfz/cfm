@@ -395,7 +395,11 @@ func (s ChallengeSolve) ConfirmLine() string {
 	// ask_ctx= among them): a farm never clicks, so this line is the only
 	// place its readings are written.
 	if s.ConfirmByAsk {
-		why = " confirm=would_ask" + s.AskClk + s.CorpusSuffix()
+		why = " confirm=would_ask"
+		if s.AskBy != "" {
+			why += " ask_by=" + s.AskBy
+		}
+		why += s.AskClk + s.CorpusSuffix()
 	} else if s.WouldGroup != "" {
 		why += " would_group=" + s.WouldGroup // G1 shadow (CorpusSuffix carries it on an ask)
 	}
