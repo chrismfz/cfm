@@ -226,10 +226,12 @@ type Config struct {
 	// them. On restores the score_on arm.
 	ChallengeSuspiciousScoreArm bool // CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM (default false)
 
-	// Abuse-shadow: LOG-ONLY entity-level abuse signals (docs/webdetector-
-	// refactor.md). Nothing here challenges/blocks — it writes structured lines to
-	// /var/log/cfm/cfm.abuse_shadow.log for burn-in, so thresholds can be tuned
-	// from real data before promoting to a real per-IP challenge.
+	// Abuse-shadow: entity-level abuse signals (docs/challenge.md §11). They
+	// write structured lines to /var/log/cfm/cfm.abuse_shadow.log for burn-in,
+	// so thresholds can be tuned from real data before promoting to a real
+	// challenge. Log-only but for two: form_abuse's would_arm can write the
+	// automatic form arm (form_autoarm.go), and ref_join feeds the confirm ask
+	// (challenge_confirm_ask.go).
 	AbuseShadow              bool // ABUSE_SHADOW (master; default on since 2026-12-06)
 	AbuseShadowRateOutlier   bool // ABUSE_SHADOW_RATE_OUTLIER (Signal C + the per-IP page/asset maps; default on)
 	AbuseShadowDatacenter    bool // ABUSE_SHADOW_DATACENTER (log the DC-ASN feature alongside; default on)

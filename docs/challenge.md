@@ -735,7 +735,7 @@ among people with real input):
 | `CFM_PANEL_FP_POLICY` (environment, edge) | — | Env kill switch for the panel fingerprint consult; wins over `PANEL_FP_POLICY_MODE`. Declared with `env CFM_PANEL_FP_POLICY;` in the edge confs (nginx scrubs undeclared env) |
 | `CHALLENGE_VHOST_TARGET` | not in code | The planned kill switch of the segment-scoped arm (P8 S2), off by default until decided ([`challenge-arming.md`](challenge-arming.md)) |
 
-**Shadow-signal knobs** (`[webdetector]`, all log-only; the numeric ones read 0
+**Shadow-signal knobs** (`[webdetector]`, log-only but for `ref_join`, which feeds the confirm ask, and `form_abuse`, whose `would_arm` can write the automatic form arm; the numeric ones read 0
 as "use the built-in default", shown here as the reference conf documents it):
 
 | Knob | Default | What it gates |

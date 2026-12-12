@@ -2572,7 +2572,8 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
         e.emitSubnetChallenges(now, out)
     }
 
-    // ---- log-only entity-abuse shadow signals (never challenges/blocks) ----
+    // ---- entity-abuse shadow signals: log-only, but for form_abuse (the
+    // automatic form arm below) and ref_join (the confirm ask) ----
     var formArmsNow []FormAbuseReading
     if e.cfg.AbuseShadow {
         e.emitAbuseShadowRateOutliers(now)
@@ -2600,7 +2601,8 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
         e.emitAbuseShadowDistributed(now)
         // signal=form_abuse (P9 F0): form endpoints' POSTs against their
         // baseline and readers; a line per endpoint above the floor every
-        // 10 minutes, a daily row. Log-only (form_abuse.go).
+        // 10 minutes, a daily row (form_abuse.go). Its would_arm readings
+        // feed the automatic form arm below.
         formArmsNow = formAbuse.tick(now)
         // Track-2 per-IP challenge-abuse score (Stage 1a): logs where a solver's
         // decaying score would_harden/would_deny. Event-fed (solve stream); this is

@@ -19,12 +19,14 @@ import (
 	"cfm/internal/logging"
 )
 
-// The form_abuse signal (docs/form-abuse.md §4, P9 F0): SHADOW ONLY. It reads
+// The form_abuse signal (docs/form-abuse.md §4, P9 F0). It reads
 // the POSTs a vhost's form endpoints receive (registration, password reset,
 // contact, newsletter; form_abuse_endpoints.go names them) and writes where an
 // arm WOULD be proposed: a [abuse-shadow] signal=form_abuse line, a daily
 // form_abuse detection_history row, and the readings in the admin-only
-// vhost-profile. It decides, challenges and blocks nothing.
+// vhost-profile. The signal itself challenges nothing; since 2026-12-11 the
+// would_arm readings tick() returns feed the automatic form arm
+// (form_autoarm.go, applyFormArms; kill switch CHALLENGE_V2_AUTO_FORM = 0).
 //
 // Package state (formAbuse), not the Engine's: a detectors.conf reload builds
 // a new Engine and must not lose the 14-day baseline, which is also saved to
