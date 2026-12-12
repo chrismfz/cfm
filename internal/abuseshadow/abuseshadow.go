@@ -336,8 +336,9 @@ type Summary struct {
 	FormAbuse *FormAbuseSummary `json:"form_abuse,omitempty"`
 }
 
-// FormAbuseSummary aggregates the signal=form_abuse lines. Shadow: a
-// would_arm line challenged nobody.
+// FormAbuseSummary aggregates the signal=form_abuse lines. A would_arm line
+// may have armed the automatic form arm (detection_history
+// type=challenge_form_arm says which did); this summary counts readings only.
 type FormAbuseSummary struct {
 	Lines     int       `json:"lines"`
 	WouldArm  int       `json:"would_arm"` // lines reading would_arm=1

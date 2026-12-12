@@ -23,7 +23,7 @@ var (
 	cfg                *config.LoggingConfig
 	clamLogFile        *os.File
 	lsmLogFile         *os.File // cfm-lsm DETECT + lifecycle lines
-	abuseShadowLogFile *os.File // log-only entity-abuse shadow signals (Signal C, …)
+	abuseShadowLogFile *os.File // entity-abuse shadow signals (Signal C, …; form_abuse and ref_join also feed live decisions)
 )
 
 var debugEnabled = os.Getenv("CFM_DEBUG") == "1"
