@@ -1358,12 +1358,15 @@ func formLiftStr(key string, x float64, known bool, posts, total int) string {
 }
 
 // formFastBar is the `fast` bar (ms): half the site's own median delay,
-// never above formFastBarMs. Uncapped, a slow site median loosened it with
-// it: on 2026-12-11 tiefagasimero.com's site median read 30 s, the bar
+// never above formFastBarMs. The medians are histogram bin upper bounds
+// (formHistP50), compared against it as such. Uncapped, a slow site median
+// loosened it: on 2026-12-11 tiefagasimero.com's site median read 30 s, the bar
 // 15 s, and people filling its reset form in 5–10 s read `fast` and armed
-// the relative rule for 1.5 h. A form filled in more than 3 s is a person's
-// pace whatever the site's median; a bot posting from the page's GET is
-// under it.
+// the relative rule for 1.5 h, and a would_arm line now writes the
+// automatic form arm (form_autoarm.go). A form filled in more than 3 s is
+// taken as a person's pace whatever the site's median; a farm slower than
+// that is left to `seq` and the lift (in the fleet's logs to 2026-12-12 the
+// one farm that read fast above 3 s also armed on seq).
 func formFastBar(siteP50 int) int {
 	if siteP50 > 0 && siteP50/2 < formFastBarMs {
 		return siteP50 / 2

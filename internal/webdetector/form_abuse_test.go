@@ -120,7 +120,7 @@ func TestFormAbuse_PeoplesFormReadsZero(t *testing.T) {
 	if !strings.Contains(ln, "would_arm=0") || !strings.Contains(ln, "kind=contact") || !strings.Contains(ln, "fast_p50=60000") {
 		t.Errorf("a people's form: %s", ln)
 	}
-	if strings.Contains(ln, "rule=relative") || strings.Contains(ln, ",fast") {
+	if strings.Contains(ln, "rule=relative") || formWhyHas(ln, "fast") {
 		t.Errorf("no rule: %s", ln)
 	}
 }
@@ -1161,6 +1161,8 @@ func TestFormAbuse_FastBarCapped(t *testing.T) {
 		// median 10 s; uncapped the bar was 15 s and people read fast
 		{"site 30 s: capped at 3 s, 10 s is not", 10000, 30000, false},
 		{"site 30 s: capped at 3 s, 3 s is", 3000, 30000, true},
+		// uncapped the bar would be 5 s: pins where the cap sits
+		{"site 10 s: capped at 3 s, 5 s is not", 5000, 10000, false},
 		{"site open bin: capped, 60 s is not", 60000, 300001, false},
 		{"site 1 s: bar 0.5 s", 1000, 1000, false},
 		{"site 1 s: 0.5 s is fast", 500, 1000, true},
@@ -1169,5 +1171,71 @@ func TestFormAbuse_FastBarCapped(t *testing.T) {
 		if got := formIsFast(c.p50, c.site); got != c.want {
 			t.Errorf("%s: formIsFast(%d, %d) = %v, want %v (bar %d)", c.name, c.p50, c.site, got, c.want, formFastBar(c.site))
 		}
+	}
+}
+
+// formWhyHas reports whether a form_abuse line's why= list holds tag.
+func formWhyHas(ln, tag string) bool {
+	i := strings.Index(ln, " why=")
+	if i < 0 {
+		return false
+	}
+	why := ln[i+len(" why="):]
+	if j := strings.IndexByte(why, ' '); j >= 0 {
+		why = why[:j]
+	}
+	for _, w := range strings.Split(why, ",") {
+		if w == tag {
+			return true
+		}
+	}
+	return false
+}
+
+// The 2026-12-11 shape through the ledger: the site's own people take 25 s
+// on the form (site median bin 30 s), a lifted network takes 8 s (median
+// bin 10 s). Uncapped, the bar was 15 s and 10 s read fast; capped, it is
+// not. The twin at 1 s still reads fast.
+func TestFormAbuse_FastCapThroughTheLedger(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		delay time.Duration
+		fast  bool
+	}{
+		{"8 s: a person's pace under a slow site median", 8 * time.Second, false},
+		{"1 s: fast whatever the site's median", time.Second, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l, _, lines := formTestLedger(t)
+			host := "reset.example.gr"
+			uri := "/my-account/lost-password/"
+			ref := "https://reset.example.gr" + uri
+			form := "b=1;ac=0;aj=0;j=0;f=user_login,woocommerce-lost-password-nonce"
+			t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+			formPost(l, "62.0.0.10", host, uri, ref, form, 302, t0)
+			formSeedReaders(l, host, t0.Add(time.Minute))
+			at := t0.Add(20 * time.Minute)
+			for i := 0; i < 10; i++ { // the site's own readers, 25 s on the form
+				ip := fmt.Sprintf("62.%d.%d.10", i, i)
+				formGet(l, ip, host, uri, at.Add(time.Duration(i)*time.Minute))
+				formPost(l, ip, host, uri, ref, form, 302, at.Add(time.Duration(i)*time.Minute+25*time.Second))
+			}
+			for i := 0; i < 12; i++ { // one /24, faster
+				ip := fmt.Sprintf("185.77.77.%d", 10+i)
+				formGet(l, ip, host, uri, at.Add(time.Duration(i)*time.Minute+30*time.Second))
+				formPost(l, ip, host, uri, ref, form, 302, at.Add(time.Duration(i)*time.Minute+30*time.Second+tc.delay))
+			}
+			l.tick(t0.Add(45 * time.Minute))
+			if len(*lines) != 1 {
+				t.Fatalf("lines = %d: %v", len(*lines), *lines)
+			}
+			ln := (*lines)[0]
+			if !strings.Contains(ln, "fast_site_p50=30000") {
+				t.Fatalf("site median: %s", ln)
+			}
+			if got := formWhyHas(ln, "fast"); got != tc.fast {
+				t.Errorf("fast = %v, want %v: %s", got, tc.fast, ln)
+			}
+		})
 	}
 }
