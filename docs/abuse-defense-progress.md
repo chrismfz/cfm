@@ -380,6 +380,53 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-12 night — N7: the handshake's two round trips, a relay table (ngm-debian test edge, patched nginx 1.31.11)
+
+The question: can the edge tell a client that talks to it from its own
+address from one whose TCP connection a relay carries (a CONNECT or SOCKS
+proxy, the residential pools solver farms rent)? A relay terminates TCP
+but not TLS, so during the same handshake the kernel's smoothed RTT is a
+round trip to the relay, while the TLS round trip (the server's last
+flight to the client's answer) reaches the real client. cfm-edge's
+`patches/nginx/0003` adds `$cfm_tls_rtt` = `tls_us/tcp_srtt_us/tcp_rttvar_us/retrans`,
+taken once per connection. Read on a test edge (ngm-debian, port 50443, a
+real certificate).
+
+| Client | TLS | TCP | TLS − TCP |
+|---|---|---|---|
+| avgerinos (Hetzner DE), curl `-k`, direct | 38.9 ms | 37.1 ms | ~2 ms |
+| stykas (Hetzner FI), curl `-k`, direct | 61.6 ms | 59.5 ms | ~2 ms |
+| stykas → TCP relay on avgerinos → edge, TLS 1.2 and 1.3 | 74–75 ms | 37.2 ms | **~37 ms** (the client-to-relay leg) |
+| loopback: resumed / full without verify / openssl verify / curl loading its CA bundle | 1 / 4 / 10 / 38 ms | 0.05 ms | the client's own work |
+
+- **The relay shows as the leg the TCP figure cannot see.** A real VPN
+  (IP tunnel: WireGuard and the like) does not: TCP reaches the client.
+  Expected to show, not yet measured: iCloud Private Relay (MASQUE, TCP
+  ends at the egress), browser "VPNs" that are HTTPS proxies, corporate
+  explicit proxies; mobile carriers' split-TCP optimisers may show a
+  small gap.
+- **The noise is the client, not the network.** The TLS figure includes
+  the client's own handshake work: a CLI tool loading a CA bundle adds
+  ~38 ms, and a busy worker or a server flight larger than the initial
+  congestion window adds to it too. So the TLS figure is never read alone,
+  only against the TCP one, with a margin. Browsers are not measured yet:
+  the table above is CLI clients only.
+- Every handshake shape measures: TLS 1.2 full and resumed (session ID
+  and ticket), TLS 1.3 full and PSK, after a HelloRetryRequest, HTTP/1.1
+  and HTTP/2. HTTP/3 reads empty, and so does a request served from 0-RTT
+  early data.
+- **The review found an evasion, fixed before anything shipped:** TLS
+  1.3's dummy ChangeCipherSpec may be sent right after the ClientHello, so
+  counting it ended the measurement at once and a client behind a relay
+  read ~0.1 ms (reviewer's relay matrix, 40 ms relay: 110 µs before the
+  fix, 43 212 µs after). In TLS 1.3 only a handshake record ends it now.
+- Actions: none on the fleet yet. Next: real browsers (desktop, mobile
+  on 4G and WiFi, iCloud Private Relay) on the test edge, then the patch
+  in a cfm-edge release, a `tls_rtt=` key on the challenge lines (SHADOW),
+  and a fleet read of convicted farm fingerprints against people with
+  input. Never a reject alone: a person behind a corporate proxy or
+  Private Relay carries the same gap.
+
 ### 2026-12-12 night — P3: bots out of the uniqIP count, rejected (8 nodes, 12-05 → 12-12, read-only)
 
 Read from the arm ledger (`cfm.challenges.log*` up to 12-09, then
