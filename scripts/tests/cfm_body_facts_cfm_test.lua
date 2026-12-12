@@ -137,27 +137,6 @@ H.run{ method = "POST", uri = "/wp-login.php", body = rb, waf_fake = raising, fa
 check(last_prof ~= nil, "the raising check was profiled")
 check(wrapped_left() == nil, "request_failure put every det function back: " .. tostring((wrapped_left())))
 
--- The switch: body_prof = false in cfm_waf_config.lua, through a fresh load
--- of the real cfm_waf (as cfm_waf_cart_crawl_test does), wraps nothing.
-do
-  local saved_waf, saved_cfg = package.loaded["cfm_waf"], package.loaded["cfm_waf_config"]
-  package.loaded["cfm_waf"] = nil
-  package.loaded["cfm_waf_config"] = { body_prof = false }
-  local off_waf = require("cfm_waf")
-  check(off_waf.body_prof_enabled() == false, "body_prof = false: body_prof_enabled() is false")
-  last_prof = nil
-  local sb = "a=" .. string.rep("x", 40 * 1024)
-  local rs = H.run{ method = "POST", uri = "/wp-login.php", body = sb, waf_fake = off_waf,
-                    vars = { http_content_type = "application/x-www-form-urlencoded",
-                             http_content_length = tostring(#sb), server_port = "443", cfm_body_buffered = "1" } }
-  check(rs.ok and rs.SH:get(key("o", "cut", "le256k")) == 1, "switched off, the cut body is still counted")
-  check(last_prof == nil and rs.SH:get(key("pn")) == nil, "switched off, the cut body is not profiled")
-  package.loaded["cfm_waf"] = nil
-  package.loaded["cfm_waf_config"] = {}
-  check(require("cfm_waf").body_prof_enabled() == true, "the default (no key) is on")
-  package.loaded["cfm_waf"], package.loaded["cfm_waf_config"] = saved_waf, saved_cfg
-end
-
 -- a small body is not profiled
 r = post("/wp-login.php", "log=a&pwd=b", "application/x-www-form-urlencoded")
 check(r.SH:get(key("o", "full", "le32k")) == 1 and r.SH:get(key("pn")) == nil, "a body the rules saw whole is not profiled")
@@ -236,6 +215,30 @@ for k, v in pairs(r.SH.store) do
   if k:find("^bf|1|o|") then bodies = bodies + v end
 end
 check(nb == 1 and bodies == 0, "a GET: one nb time, no body outcome")
+
+-- The switch: body_prof = false in cfm_waf_config.lua, through a fresh load
+-- of the real cfm_waf (as cfm_waf_cart_crawl_test does), wraps nothing.
+-- LAST in this file: a fresh load re-runs det.init / util.init on the shared
+-- detector modules with its own CFG, which the harness's cached cfm_waf
+-- (H.real_waf) does not see, so no test may run on that one after this.
+do
+  local saved_cfg = package.loaded["cfm_waf_config"]
+  package.loaded["cfm_waf"] = nil
+  package.loaded["cfm_waf_config"] = { body_prof = false }
+  local off_waf = require("cfm_waf")
+  check(off_waf.body_prof_enabled() == false, "body_prof = false: body_prof_enabled() is false")
+  last_prof = nil
+  local sb = "a=" .. string.rep("x", 40 * 1024)
+  local rs = H.run{ method = "POST", uri = "/wp-login.php", body = sb, waf_fake = off_waf,
+                    vars = { http_content_type = "application/x-www-form-urlencoded",
+                             http_content_length = tostring(#sb), server_port = "443", cfm_body_buffered = "1" } }
+  check(rs.ok and rs.SH:get(key("o", "cut", "le256k")) == 1, "switched off, the cut body is still counted")
+  check(last_prof == nil and rs.SH:get(key("pn")) == nil, "switched off, the cut body is not profiled")
+  package.loaded["cfm_waf"] = nil
+  package.loaded["cfm_waf_config"] = {}
+  check(require("cfm_waf").body_prof_enabled() == true, "the default (no key) is on")
+  package.loaded["cfm_waf_config"] = saved_cfg
+end
 
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")

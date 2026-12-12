@@ -3807,15 +3807,15 @@ end
 -- This exposes the full CFG table (rule modes + tuning values) to cfm_stats.lua
 -- without copying data or adding any runtime overhead to the hot path.
  
--- cfm.lua's question after a logonly verdict: should this request get rule
--- 530's crawler redirect? True when the hit list carries 530 with its
--- CRAWLER tag, the rule is not disabled and the redirect is on.
 -- cfm.lua's question before a body's check: may cfm_body_facts time it per
 -- function? Off only with body_prof = false in cfm_waf_config.lua.
 function _M.body_prof_enabled()
   return CFG.body_prof ~= false
 end
 
+-- cfm.lua's question after a logonly verdict: should this request get rule
+-- 530's crawler redirect? True when the hit list carries 530 with its
+-- CRAWLER tag, the rule is not disabled and the redirect is on.
 function _M.cart_crawl_redirect(hits)
   if CFG.wc_cart_crawl_redirect == false then return false end
   if rule_mode(CFG.rule_wc_cart_get_crawl, "logonly") == "disabled" then return false end
