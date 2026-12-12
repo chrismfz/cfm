@@ -415,7 +415,16 @@ func TestKernsecLive_ApplyRunning(t *testing.T) {
 	ksRun(m, "tab", "e")
 	m.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
 	_, cmd := m.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
-	for _, k := range []tea.KeyPressMsg{{Code: 'q', Text: "q"}, {Code: 't', Text: "t"}, {Code: 'c', Mod: tea.ModCtrl}, {Code: 'r', Text: "r"}} {
+	ksRun(m, "?") // a modal open when the refusal comes back
+	ksRun(m, "esc")
+	m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	for _, k := range []tea.KeyPressMsg{{Code: 'c', Mod: tea.ModCtrl}} {
+		if _, c := m.Update(k); c != nil {
+			t.Fatal("the first ctrl+c during an apply returned a command")
+		}
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	for _, k := range []tea.KeyPressMsg{{Code: 'q', Text: "q"}, {Code: 't', Text: "t"}, {Code: 'r', Text: "r"}} {
 		if _, c := m.Update(k); c != nil {
 			t.Fatalf("%q during an apply returned a command", k.String())
 		}
@@ -423,6 +432,7 @@ func TestKernsecLive_ApplyRunning(t *testing.T) {
 	if m.toText {
 		t.Fatal("t left during an apply")
 	}
+	m.Update(tea.KeyPressMsg{Code: '?', Text: "?"}) // help open when the refusal lands
 	m.Update(cmd())
 	if m.applying || m.modal == nil || !strings.Contains(m.modal.Body, "--force-unsafe") {
 		t.Fatalf("failed apply: applying %v modal %v", m.applying, m.modal != nil)
@@ -518,5 +528,31 @@ func TestKernsecLive_Shots(t *testing.T) {
 		write("confirm")
 		ksRun(m, "n", "m")
 		write("modules")
+	}
+}
+
+// A second ctrl+c within 3 s leaves even during an apply; a refusal that
+// lands on a too-small screen is shown once the screen is big again.
+func TestKernsecLive_ApplyEscapeAndLateFailure(t *testing.T) {
+	m, _ := newTestKernsec(t, 120, 36)
+	m.applying = true
+	ctrlC := tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
+	if _, c := m.Update(ctrlC); c != nil {
+		t.Fatal("first ctrl+c left during an apply")
+	}
+	if _, c := m.Update(ctrlC); c == nil {
+		t.Fatal("second ctrl+c did not leave")
+	}
+
+	m, _ = newTestKernsec(t, 120, 36)
+	m.applying = true
+	m.Update(tea.WindowSizeMsg{Width: 50, Height: 10})
+	m.Update(kernsecApplyMsg{text: "apply failed (rc=1)", lvl: tui.LevelCrit, output: "refused: reason"})
+	if m.modal != nil {
+		t.Fatal("a modal on a too-small screen")
+	}
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
+	if m.modal == nil || !strings.Contains(m.modal.Body, "refused: reason") {
+		t.Fatal("the refusal was lost")
 	}
 }

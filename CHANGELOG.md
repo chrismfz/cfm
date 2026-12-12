@@ -36,8 +36,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   colour its legend always had (the row was white). **`a` now asks first**
   (the batch, each rule's state now and what the apply does; `y`
   confirms; the arrows scroll a long batch) and the apply runs without
-  freezing the screen: it takes the same lock as `cfm kernsec apply`, `q` /
-  `t` / ctrl+c wait for it, a change queued while it runs stays queued, and a
+  freezing the screen: it takes the same lock as `cfm kernsec apply`, `q`
+  and `t` are refused while it runs (ctrl+c twice within 3 s still leaves),
+  a change queued while it runs stays queued, and a
   refused apply shows its output (the reason) instead of only its exit code.
   `u` on a rule with nothing queued queues `PEND-DEF` when kernsec.conf
   overrides it (the legend listed it, no key made it). The reads run off the
