@@ -183,6 +183,12 @@ the live to-do list). Progress journal: `docs/abuse-defense-progress.md`.
 Design: `docs/under-attack-mode.md`, `cfm-web:docs/fingerprint-reputation.md`.
 This section is only an index.
 
+- **An in-daemon HBOS anomaly score (`hbos=`, P6)** — [decided] 2026-12-12,
+  not built: two replays (AUC 0.50, then 0.66 one-sided) showed it detects
+  spread and volume, which `vol_z` reads directly and better; its
+  categorical twin `shift=` points the wrong way. `docs/challenge-arming.md`
+  §6.2 and §7.
+
 ## 9. Webshell-drop safety net (cfm-lsm → ClamAV → edge attribution)
 
 Design: `docs/lsm-php-drop-detection.md` (after the 2026-11-12 dmkomotinis.gr
