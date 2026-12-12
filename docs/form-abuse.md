@@ -743,6 +743,8 @@ itself" instead of a whole-vhost arm or a farm-specific one.
   `detection_history`.
 - **The mail finding:** names the endpoint (§4).
 - **The tenant:** the badge (§5 F2), and the redacted history row (§4).
+- **The samples:** the farms kept unbanned to see whether the form arm
+  catches them are in [`challenge-abuse.md`](challenge-abuse.md).
 
 ## 7. The mail side (a separate track)
 
