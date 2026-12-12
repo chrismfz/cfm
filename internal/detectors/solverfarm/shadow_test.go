@@ -104,15 +104,15 @@ func TestJA4NShadowSkipsSubnetSpreadAndMissingJA4N(t *testing.T) {
 	for i := 0; i < 12; i++ { // a concentrated farm with no JA4 at all
 		th.solveBoth("other.example", fmt.Sprintf("203.0.%d.2", i), "aaaa0000", "", core.HumanityInputNone)
 	}
+	if th.twin.covTotal != 52 || th.twin.covWith != 40 {
+		t.Fatalf("coverage = %d/%d, want 40 with a JA4N of 52", th.twin.covWith, th.twin.covTotal)
+	}
 	alerts := th.run(t)
 	if len(alerts) != 2 {
 		t.Fatalf("primary alerts = %d, want 2 (big.example spread, other.example fp)", len(alerts))
 	}
 	if len(th.lines) != 0 {
 		t.Fatalf("twin lines = %+v, want none", th.lines)
-	}
-	if th.twin.covTotal != 52 || th.twin.covWith != 40 {
-		t.Fatalf("coverage = %d/%d, want 40 with a JA4N of 52", th.twin.covWith, th.twin.covTotal)
 	}
 }
 
@@ -160,6 +160,120 @@ func TestShadowLineTokens(t *testing.T) {
 	d := New(Config{})
 	line := d.ShadowLine(ShadowFinding{Finding: Finding{Host: "a b=c", Fingerprint: "", Tracks: "cross_host"}})
 	if !strings.Contains(line, "host=a_b_c ") || !strings.Contains(line, "ja4n=- ") || !strings.Contains(line, " n=0") {
+		t.Fatalf("line = %q", line)
+	}
+}
+
+// captureShadowLog collects the lines shadowLogf writes during one test.
+func captureShadowLog(t *testing.T) *[]string {
+	t.Helper()
+	var got []string
+	prev := shadowLogf
+	shadowLogf = func(format string, args ...interface{}) { got = append(got, fmt.Sprintf(format, args...)) }
+	t.Cleanup(func() { shadowLogf = prev })
+	return &got
+}
+
+// The twin marks nothing: the primary's vhost and fingerprint hooks fire for
+// the primary's verdict only, never with a JA4N; the primary's own finding
+// is written as the farm_tlsfp line (the other side of the comparison), with
+// the input split, unknown readings in neither count.
+func TestJA4NShadowMarksNothingAndWritesThePrimaryLine(t *testing.T) {
+	th := newTwinHarness(t, Config{FPTrack: true, MinFPSubnets: 8, MinFPCountries: 6})
+	logged := captureShadowLog(t)
+	var hostMarks int
+	var fpMarks []string
+	th.d.SetFarmHook(func(string, time.Duration) { hostMarks++ })
+	th.d.SetFarmFPHook(func(fp string, _ time.Duration) { fpMarks = append(fpMarks, fp) })
+	for i := 0; i < 12; i++ {
+		input := core.HumanityInputNone
+		if i == 0 {
+			input = core.HumanityInputUnknown
+		}
+		th.solveBoth("shop.example", fmt.Sprintf("203.0.%d.1", i), "c28caa00", "t13d1516h2_farm", input)
+	}
+	alerts := th.run(t)
+	if len(alerts) != 1 || len(th.lines) != 1 {
+		t.Fatalf("alerts = %d, twin lines = %d, want 1 and 1", len(alerts), len(th.lines))
+	}
+	for _, fp := range fpMarks {
+		if fp != "c28caa00" {
+			t.Fatalf("fingerprint marks = %v, want only the primary's c28caa00", fpMarks)
+		}
+	}
+	if hostMarks != 1 {
+		t.Fatalf("vhost marks = %d, want 1 (the primary's)", hostMarks)
+	}
+	var primary string
+	for _, l := range *logged {
+		if strings.Contains(l, "signal=farm_tlsfp") {
+			primary = l
+		}
+	}
+	for _, want := range []string{"host=shop.example ", "tls_fp=c28caa00 ", "tracks=fp_concentration ", "share=- ", " input=0 ", " input_none=11 "} {
+		if !strings.Contains(primary, want) {
+			t.Fatalf("farm_tlsfp line %q lacks %q", primary, want)
+		}
+	}
+	if strings.Contains(primary, "tlsfp_flag") {
+		t.Fatalf("farm_tlsfp line %q carries the twin's flag", primary)
+	}
+}
+
+// The coverage line: the first pass starts the clock (and drops what came
+// before it), then one line per hour with the solves since.
+func TestJA4NShadowCoverageLine(t *testing.T) {
+	th := newTwinHarness(t, Config{FPTrack: true, MinFPSubnets: 8, MinFPCountries: 6})
+	logged := captureShadowLog(t)
+	cov := func() []string {
+		var out []string
+		for _, l := range *logged {
+			if strings.Contains(l, "signal=farm_ja4n_cov") {
+				out = append(out, l)
+			}
+		}
+		return out
+	}
+	th.solveBoth("a.example", "203.0.1.1", "x", "j1", core.HumanityInputSome) // before the first pass: dropped
+	th.run(t)
+	th.solveBoth("a.example", "203.0.1.2", "x", "j1", core.HumanityInputSome)
+	th.solveBoth("a.example", "203.0.1.3", "x", "", core.HumanityInputSome)
+	th.clock = th.clock.Add(30 * time.Minute)
+	th.run(t)
+	if n := len(cov()); n != 0 {
+		t.Fatalf("coverage lines before the hour = %d, want 0", n)
+	}
+	th.clock = th.clock.Add(31 * time.Minute)
+	th.run(t)
+	lines := cov()
+	if len(lines) != 1 || !strings.Contains(lines[0], "solves=2 ja4n=1 missing=1") {
+		t.Fatalf("coverage lines = %q, want one with solves=2 ja4n=1 missing=1", lines)
+	}
+}
+
+// Input, none and unknown are three counts: an unknown reading is neither.
+func TestHumanityInputNoneCount(t *testing.T) {
+	a := newHumanityAcc()
+	a.add(hs0, "", "GR", core.HumanityInputNone)
+	a.add(hs0, "", "GR", core.HumanityInputUnknown)
+	a.add(hs0, "", "GR", core.HumanityInputSome)
+	s := a.summary("fp_concentration", "x", time.Minute, false)
+	if s.Input != 1 || s.InputNone != 1 || s.N != 3 {
+		t.Fatalf("input=%d none=%d n=%d, want 1, 1, 3", s.Input, s.InputNone, s.N)
+	}
+}
+
+// An address with no AS reads AS?, never AS0 counted like a real one.
+func TestShadowLineUnknownASN(t *testing.T) {
+	d := New(Config{})
+	d.asnFn = func(ip string) uint {
+		if ip == "203.0.113.1" {
+			return 6079
+		}
+		return 0
+	}
+	line := d.ShadowLine(ShadowFinding{Finding: Finding{Host: "h", Tracks: "fp_concentration", IPs: []string{"203.0.113.1", "198.51.100.1"}}})
+	if !strings.Contains(line, "AS6079:1") || !strings.Contains(line, "AS?:1") || strings.Contains(line, "AS0") {
 		t.Fatalf("line = %q", line)
 	}
 }

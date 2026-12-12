@@ -29,9 +29,17 @@ import (
 //     fingerprint, so it would repeat the primary's);
 //   - one [abuse-shadow] signal=farm_ja4n line per finding, with the cooldown
 //     the primary has, carrying the evidence to compare the two keys: the
-//     cluster's humanity split, the solves that had input (in GR/CY apart),
-//     the top ASNs of its address sample, and whether the primary flagged the
-//     same vhost this pass (tlsfp_flag).
+//     cluster's humanity split, the solves that had input (in GR/CY apart)
+//     and those that reported none, the top ASNs of its address sample, and
+//     whether the primary flagged the same vhost this pass (tlsfp_flag, any
+//     track, subnet spread included).
+//
+// The other side of the comparison: while a twin is attached, every finding
+// the primary hands off also writes the same line as signal=farm_tlsfp (key
+// tls_fp=, no flag), so a read sets the two keys' clusters side by side.
+//
+// The twin reads the solves the primary would count: the primary's ALLOW_*
+// filters, and no solve whose tls_fp the operator exempted (ALLOW_FPS).
 //
 // A JA4N is a population too (every client of one browser build): the
 // shadow measures whether it separates better, nothing more. Solves with no
@@ -48,6 +56,10 @@ type ShadowFinding struct {
 
 // shadowCovEvery is how often the twin writes its coverage line.
 const shadowCovEvery = time.Hour
+
+// shadowLogf writes the shadow's own lines (the primary's farm_tlsfp line
+// and the twin's coverage line); a var so tests can read them.
+var shadowLogf = logging.LogfABUSESHADOW
 
 // SetShadow makes d a twin: emit reports through fn instead of sending an
 // alert, and the subnet-spread verdict is never reported. Call before use.
@@ -73,9 +85,9 @@ func (d *Detector) CountCoverage(hasJA4N bool) {
 	d.covMu.Unlock()
 }
 
-// runTwin runs the twin's pass with the primary's flagged vhosts. A twin
-// error other than cancellation is logged, never returned: the shadow must
-// not cost the primary its pass.
+// runTwin runs the twin's pass, after the primary's, with the primary's
+// flagged vhosts. A twin's emit never fails, so its RunOnce returns only a
+// cancellation, which is returned (the primary has emitted by then).
 func (d *Detector) runTwin(ctx context.Context, flagged map[string]bool) error {
 	t := d.twin
 	if t == nil {
@@ -94,6 +106,11 @@ func (d *Detector) runTwin(ctx context.Context, flagged map[string]bool) error {
 func (d *Detector) writeCoverage() {
 	now := d.nowFn()
 	if d.covAt.IsZero() {
+		// The first pass starts the clock; what came before it is dropped so
+		// a line never counts solves older than its since=.
+		d.covMu.Lock()
+		d.covTotal, d.covWith = 0, 0
+		d.covMu.Unlock()
 		d.covAt = now
 		return
 	}
@@ -104,18 +121,20 @@ func (d *Detector) writeCoverage() {
 	total, with := d.covTotal, d.covWith
 	d.covTotal, d.covWith = 0, 0
 	d.covMu.Unlock()
-	logging.LogfABUSESHADOW("[abuse-shadow] signal=farm_ja4n_cov since=%s solves=%d ja4n=%d missing=%d",
+	shadowLogf("[abuse-shadow] signal=farm_ja4n_cov since=%s solves=%d ja4n=%d missing=%d",
 		d.covAt.Format(time.RFC3339), total, with, total-with)
 	d.covAt = now
 }
 
-// asnLabel names one address's AS ("AS0" when the database has none).
+// asnLabel names one address's AS ("AS?" when the database has none).
 func (d *Detector) asnLabel(ip string) string {
 	if d.asnFn == nil {
 		return ""
 	}
-	n := d.asnFn(ip)
-	return fmt.Sprintf("AS%d", n)
+	if n := d.asnFn(ip); n != 0 {
+		return fmt.Sprintf("AS%d", n)
+	}
+	return "AS?"
 }
 
 // setEnricherShadow wires the AS lookup the shadow line reports.
@@ -123,15 +142,33 @@ func (d *Detector) setEnricherShadow(e *enrich.Enricher) {
 	d.asnFn = func(ip string) uint { return e.LookupGeoFast(ip).ASN }
 }
 
-// shadowLine renders one finding as its signal=farm_ja4n line. Every value
-// is a token: hosts and fingerprints are lowercased log tokens, lists are
-// comma-joined key:count pairs.
+// ShadowLine renders a twin's finding as its signal=farm_ja4n line.
 func (d *Detector) ShadowLine(sf ShadowFinding) string {
+	return d.shadowLine("farm_ja4n", "ja4n", true, sf)
+}
+
+// primaryLine renders a primary finding as its signal=farm_tlsfp line.
+func (d *Detector) primaryLine(f Finding) string {
+	return d.shadowLine("farm_tlsfp", "tls_fp", false, ShadowFinding{Finding: f})
+}
+
+// shadowLine renders one finding. Values are made space- and '='-free
+// (token); lists are comma-joined key:count pairs. A reading that was not
+// measured is "-": share= outside the cross-host track, asn_top= without
+// GeoIP.
+func (d *Detector) shadowLine(signal, key string, withFlag bool, sf ShadowFinding) string {
 	f := sf.Finding
 	var b strings.Builder
-	fmt.Fprintf(&b, "[abuse-shadow] signal=farm_ja4n host=%s ja4n=%s tracks=%s solves=%d ips=%d subnets=%d countries=%d hosts=%d share=%.0f spi=%.2f tlsfp_flag=%d",
-		token(f.Host), token(f.Fingerprint), token(f.Tracks), f.Solves, f.DistinctIPs, f.Subnets, f.Countries, f.Hosts,
-		f.HostShare*100, f.SolvesPerIP, b2i(sf.PrimaryFlagged))
+	share := "-"
+	if strings.Contains(f.Tracks, "cross_host") {
+		share = fmt.Sprintf("%.0f", f.HostShare*100)
+	}
+	fmt.Fprintf(&b, "[abuse-shadow] signal=%s host=%s %s=%s tracks=%s solves=%d ips=%d subnets=%d countries=%d hosts=%d share=%s spi=%.2f",
+		signal, token(f.Host), key, token(f.Fingerprint), token(f.Tracks), f.Solves, f.DistinctIPs, f.Subnets, f.Countries, f.Hosts,
+		share, f.SolvesPerIP)
+	if withFlag {
+		fmt.Fprintf(&b, " tlsfp_flag=%d", b2i(sf.PrimaryFlagged))
+	}
 	// The top ASNs of the finding's address sample (at most maxFindingIPs
 	// addresses, counted once each).
 	if d.asnFn != nil && len(f.IPs) > 0 {
@@ -155,8 +192,8 @@ func (d *Detector) ShadowLine(sf ShadowFinding) string {
 		}
 	}
 	inGRCY := h.InputByCountry["GR"] + h.InputByCountry["CY"]
-	fmt.Fprintf(&b, " cluster=%s n=%d hs=%s input=%d input_grcy=%d cc_top=%s truncated=%d",
-		token(h.Cluster), h.N, joinKC(hs), h.Input, inGRCY, joinKC(h.Countries), b2i(h.Truncated))
+	fmt.Fprintf(&b, " cluster=%s n=%d hs=%s input=%d input_grcy=%d input_none=%d cc_top=%s truncated=%d",
+		token(h.Cluster), h.N, joinKC(hs), h.Input, inGRCY, h.InputNone, joinKC(h.Countries), b2i(h.Truncated))
 	return b.String()
 }
 

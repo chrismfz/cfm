@@ -116,6 +116,12 @@ func init() {
 			if twin == nil {
 				return
 			}
+			// Only what the primary would count: its filters, and not a
+			// tls_fp the operator exempted (ALLOW_FPS, the twin has no list
+			// of its own), so both keys read the same solves.
+			if !d.Accepts(ev) || d.FPAllowed(ev.Fingerprint) {
+				return
+			}
 			ja4n = strings.ToLower(strings.TrimSpace(ja4n))
 			twin.CountCoverage(ja4n != "")
 			if ja4n == "" {
@@ -136,9 +142,8 @@ func init() {
 		// detector convicts. Until 2026-11-18 those solves reached it as plain
 		// unarmed solves; withholding their cookie must not hide them from it.
 		webdetector.SubscribeChallengeWithheldEvents(func(s webdetector.ChallengeSolve) {
-			ev := s.WithheldInputEvent()
-			d.Enqueue(ev)
-			feedTwin(ev, s.JA4N)
+			d.Enqueue(s.WithheldInputEvent())
+			feedTwin(s.WithheldInputEvent(), s.JA4N)
 		})
 		return d, nil
 	})

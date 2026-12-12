@@ -577,9 +577,10 @@ type ChallengeSolve struct {
 	TLSRaw string
 	// JA4 and JA4N are the connection's real JA4 and its session-free form
 	// (tlsfp.Print, from cfm_ja4.lua), empty when the edge sent none. SHADOW:
-	// written on the solved, v2_reject and v2_confirm lines (JA4Suffix) and
-	// nowhere else; nothing scores or keys on them
-	// (docs/challenge.md §10, the ja4 row; decided as N6).
+	// written on the solved, v2_reject and v2_confirm lines (JA4Suffix);
+	// nothing scores or decides on them (docs/challenge.md §10, the ja4 row;
+	// decided as N6). The solver-farm JA4N shadow groups by JA4N, log-only
+	// (§11).
 	JA4  string
 	JA4N string
 	// H2FP is the client's HTTP/2 fingerprint (tlsfp.Print.H2FP, cfm_tlsfp

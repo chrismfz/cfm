@@ -713,7 +713,7 @@ func (d *Detector) Enqueue(ev core.InputEvent) {
 	if ev.When.IsZero() {
 		ev.When = d.nowFn()
 	}
-	if ev.Scope == "" || ev.SrcIP == "" || d.allowed(ev) {
+	if !d.Accepts(ev) {
 		return
 	}
 	d.mu.Lock()
@@ -724,6 +724,19 @@ func (d *Detector) Enqueue(ev core.InputEvent) {
 	}
 	d.events = append(d.events, ev)
 	d.mu.Unlock()
+}
+
+// Accepts reports whether Enqueue would queue ev: it names a vhost and an
+// address, and no ALLOW_HOSTS / ALLOW_IPS / ALLOW_NETS / ALLOW_UA_CONTAINS
+// entry exempts it.
+func (d *Detector) Accepts(ev core.InputEvent) bool {
+	return ev.Scope != "" && ev.SrcIP != "" && !d.allowed(ev)
+}
+
+// FPAllowed reports whether fp is an ALLOW_FPS fingerprint.
+func (d *Detector) FPAllowed(fp string) bool {
+	_, ok := d.allowFPs[strings.ToLower(strings.TrimSpace(fp))]
+	return ok
 }
 
 func (d *Detector) allowed(ev core.InputEvent) bool {
@@ -1131,6 +1144,10 @@ func (d *Detector) emit(ctx context.Context, out chan<- core.Alert, now time.Tim
 			st.lastNotify = now
 		}
 		publishFinding(finding)
+		if d.twin != nil {
+			// The tls_fp side of the JA4N shadow's comparison (shadow.go).
+			shadowLogf("%s", d.primaryLine(finding))
+		}
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()

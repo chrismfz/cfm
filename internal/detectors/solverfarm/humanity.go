@@ -177,8 +177,11 @@ type HumanitySummary struct {
 	// Input counts the solves that reported trusted input (pointer, touch or
 	// key above 0, core.HumanityInputSome); InputByCountry splits them per
 	// ISO-2 country (no country: in Input only). Read by the JA4N shadow
-	// line (shadow.go). Not part of the history payload.
+	// line (shadow.go). InputNone counts the solves that reported all three
+	// at 0 (core.HumanityInputNone); N - Input - InputNone did not say, and
+	// is never "no input". Not part of the history payload.
 	Input          int
+	InputNone      int
 	InputByCountry map[string]int
 }
 
@@ -190,6 +193,7 @@ type humanityAcc struct {
 	countries map[string]int
 	qual      map[string]int
 	input     int
+	inputNone int
 	inputCC   map[string]int
 }
 
@@ -200,11 +204,14 @@ func newHumanityAcc() *humanityAcc {
 func (a *humanityAcc) add(b hsBucket, tells, cc string, input int8) {
 	a.n++
 	a.buckets[b]++
-	if input == core.HumanityInputSome {
+	switch input {
+	case core.HumanityInputSome:
 		a.input++
 		if cc != "" {
 			a.inputCC[cc]++
 		}
+	case core.HumanityInputNone:
+		a.inputNone++
 	}
 	if tells != "" {
 		a.tells[tells]++
@@ -234,6 +241,7 @@ func (a *humanityAcc) summary(cluster, fp string, window time.Duration, truncate
 		Countries:      topKeys(a.countries, humanityTopN),
 		QualByCountry:  a.qual, // the accumulator is not reused after summary
 		Input:          a.input,
+		InputNone:      a.inputNone,
 		InputByCountry: a.inputCC,
 	}
 }
