@@ -74,6 +74,13 @@ func (d *Detector) SetTwin(t *Detector) {
 	}
 }
 
+// Coverage is the twin's coverage counts since its last line (tests).
+func (d *Detector) Coverage() (total, withJA4N int) {
+	d.covMu.Lock()
+	defer d.covMu.Unlock()
+	return d.covTotal, d.covWith
+}
+
 // CountCoverage records, on the twin, whether one solve carried a JA4N (the
 // twin's input). Called by the register for every solve it publishes.
 func (d *Detector) CountCoverage(hasJA4N bool) {
@@ -121,8 +128,10 @@ func (d *Detector) writeCoverage() {
 	total, with := d.covTotal, d.covWith
 	d.covTotal, d.covWith = 0, 0
 	d.covMu.Unlock()
-	shadowLogf("[abuse-shadow] signal=farm_ja4n_cov since=%s solves=%d ja4n=%d missing=%d",
-		d.covAt.Format(time.RFC3339), total, with, total-with)
+	// geo=0: no GeoIP, so neither detector's fingerprint tracks can run and
+	// no farm_ja4n line can come, whatever the coverage.
+	shadowLogf("[abuse-shadow] signal=farm_ja4n_cov since=%s solves=%d ja4n=%d missing=%d geo=%d",
+		d.covAt.Format(time.RFC3339), total, with, total-with, b2i(d.countryFn != nil))
 	d.covAt = now
 }
 

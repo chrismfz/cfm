@@ -26,6 +26,8 @@ func TestChallengeSolveInputEventHumanityGate(t *testing.T) {
 			&core.Humanity{Score: 120, Tells: "sw_renderer,no_input"}},
 		{"no payload", ChallengeSolve{IP: "203.0.113.9", Host: "h", HumanityScored: true, HumanityNoPayload: true},
 			&core.Humanity{NoPayload: true}},
+		{"input reading carried", ChallengeSolve{IP: "203.0.113.9", Host: "h", HumanityScored: true, HumanityInput: core.HumanityInputSome},
+			&core.Humanity{Input: core.HumanityInputSome}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

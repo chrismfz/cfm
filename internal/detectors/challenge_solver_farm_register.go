@@ -102,34 +102,9 @@ func init() {
 		// mark, no finding to the fleet store. JA4N_SHADOW = 0 turns it off.
 		var twin *solverfarm.Detector
 		if kvBool(kv, "JA4N_SHADOW", true) {
-			tcfg := cfg
-			tcfg.Action = solverfarm.ActionLogonly
-			tcfg.AllowFPs = nil // tls_fp ids: they name no JA4N
-			twin = solverfarm.New(tcfg)
-			twin.SetName(section + "/ja4n_shadow")
-			twin.SetShadow(func(sf solverfarm.ShadowFinding) {
-				logging.LogfABUSESHADOW("%s", twin.ShadowLine(sf))
-			})
-			d.SetTwin(twin)
+			twin = newJA4NTwin(d, cfg, section, func(line string) { logging.LogfABUSESHADOW("%s", line) })
 		}
-		feedTwin := func(ev core.InputEvent, ja4n string) {
-			if twin == nil {
-				return
-			}
-			// Only what the primary would count: its filters, and not a
-			// tls_fp the operator exempted (ALLOW_FPS, the twin has no list
-			// of its own), so both keys read the same solves.
-			if !d.Accepts(ev) || d.FPAllowed(ev.Fingerprint) {
-				return
-			}
-			ja4n = strings.ToLower(strings.TrimSpace(ja4n))
-			twin.CountCoverage(ja4n != "")
-			if ja4n == "" {
-				return
-			}
-			ev.Fingerprint = ja4n
-			twin.Enqueue(ev)
-		}
+		feedTwin := ja4nTwinFeed(d, twin)
 
 		webdetector.SubscribeChallengeSolveEvents(func(s webdetector.ChallengeSolve) {
 			ev := s.InputEvent()
@@ -194,5 +169,42 @@ func solverFarmConfig(section string, kv KV, global KV) solverfarm.Config {
 		MinXHHosts:     kvInt(kv, "MIN_XH_HOSTS", 4),
 		MinXHCountries: kvInt(kv, "MIN_XH_COUNTRIES", 12),
 		MinXHSubnets:   kvInt(kv, "MIN_XH_SUBNETS", 30),
+	}
+}
+
+// newJA4NTwin builds the JA4N shadow twin of d and attaches it: the same
+// config, log-only, without ALLOW_FPS (tls_fp ids name no JA4N), each finding
+// written through logLine.
+func newJA4NTwin(d *solverfarm.Detector, cfg solverfarm.Config, section string, logLine func(string)) *solverfarm.Detector {
+	tcfg := cfg
+	tcfg.Action = solverfarm.ActionLogonly
+	tcfg.AllowFPs = nil
+	twin := solverfarm.New(tcfg)
+	twin.SetName(section + "/ja4n_shadow")
+	twin.SetShadow(func(sf solverfarm.ShadowFinding) { logLine(twin.ShadowLine(sf)) })
+	d.SetTwin(twin)
+	return twin
+}
+
+// ja4nTwinFeed returns what feeds one solve or withheld solve to the twin
+// (a no-op without one). Only what the primary would count: its filters,
+// and not a tls_fp the operator exempted (ALLOW_FPS; the twin has no list of
+// its own), so both keys read the same solves. A solve with no JA4N is
+// counted for coverage and goes no further.
+func ja4nTwinFeed(d, twin *solverfarm.Detector) func(core.InputEvent, string) {
+	return func(ev core.InputEvent, ja4n string) {
+		if twin == nil {
+			return
+		}
+		if !d.Accepts(ev) || d.FPAllowed(ev.Fingerprint) {
+			return
+		}
+		ja4n = strings.ToLower(strings.TrimSpace(ja4n))
+		twin.CountCoverage(ja4n != "")
+		if ja4n == "" {
+			return
+		}
+		ev.Fingerprint = ja4n
+		twin.Enqueue(ev)
 	}
 }
