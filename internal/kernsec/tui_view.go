@@ -52,7 +52,7 @@ func tonePill(th tui.Theme, label string, t tone) string {
 func groupColumns() []tui.Column {
 	return []tui.Column{
 		{Title: "TIER", Width: 4},
-		{Title: "KIND", Width: 6},
+		{Title: "KIND", Width: 6, Optional: true},
 		{Title: "GROUP", Flex: true, MinWidth: 8},
 		{Title: "N", Width: 3, Align: tui.AlignRight},
 	}
@@ -293,8 +293,11 @@ func (m *kernsecModel) render() string {
 	df := tui.Frame{Title: "Detail"}
 	dBody := th.LevelStyle(tui.LevelDim).Render("no rule selected")
 	if r, ok := m.selectedRule(); ok {
-		df.Hint = "enter: whole"
-		dBody = wrapped(th, detailText(th, r), dw-2, bodyH-2, "… enter shows the rest")
+		more := "… enter (in Rules) shows the rest"
+		if m.focus == focusRules {
+			df.Hint, more = "enter: whole", "… enter shows the rest"
+		}
+		dBody = wrapped(th, detailText(th, r), dw-2, bodyH-2, more)
 	}
 	detail := tui.FramedPanel(th, df, dBody, dw, bodyH, false)
 
@@ -413,7 +416,7 @@ func kernsecHelpSections() []tui.HelpSection {
 		{Title: "Queue and apply (written to kernsec.conf only on apply)", Bindings: []tui.Binding{
 			{Keys: "e", Desc: "queue enable (force) of the selected rule"},
 			{Keys: "d", Desc: "queue disable (skip) of the selected rule"},
-			{Keys: "u", Desc: "undo the selected rule's queued change"},
+			{Keys: "u", Desc: "undo the selected rule's queued change; with none, queue the removal of its kernsec.conf override (PEND-DEF)"},
 			{Keys: "a", Desc: "apply the queued changes (root): asks first, y confirms"},
 			{Keys: "x", Desc: "discard every queued change"},
 		}},

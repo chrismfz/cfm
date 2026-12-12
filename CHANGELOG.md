@@ -35,9 +35,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   keys with the state legend, and a `LOADED` rule is drawn in the warning
   colour its legend always had (the row was white). **`a` now asks first**
   (the batch, each rule's state now and what the apply does; `y`
-  confirms) and the apply runs without freezing the screen; a change queued
-  while it runs stays queued. The reads run off the screen (every 5 s, and
-  modinfo for the modules screen). Under 70x16 it takes no key but `q`.
+  confirms; the arrows scroll a long batch) and the apply runs without
+  freezing the screen: it takes the same lock as `cfm kernsec apply`, `q` /
+  `t` / ctrl+c wait for it, a change queued while it runs stays queued, and a
+  refused apply shows its output (the reason) instead of only its exit code.
+  `u` on a rule with nothing queued queues `PEND-DEF` when kernsec.conf
+  overrides it (the legend listed it, no key made it). The reads run off the
+  screen (every 5 s, and modinfo for the modules screen). Under 70x16 it
+  takes no key but `q`.
 - **`cfm bots` rewritten on Bubble Tea**, in the look of `cfm mysqltop` and
   `cfm webtop` (`internal/tui`). Same two tables (the live UA top and the
   active emergency rules) and the same keys, plus: a per-UA req/s trend,

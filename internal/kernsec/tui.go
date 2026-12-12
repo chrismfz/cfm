@@ -69,8 +69,10 @@ func (g groupKey) id() string { return fmt.Sprintf("%d|%s|%s", g.Tier, g.Kind, g
 type kernsecTickMsg time.Time
 
 type kernsecRowsMsg struct {
+	seq  int // the read's number: an older read never replaces a newer one
 	at   time.Time
 	rows []AuditRow
+	note string // flash when it lands ("refreshed")
 }
 
 type kernsecApplyMsg struct {
@@ -78,9 +80,14 @@ type kernsecApplyMsg struct {
 	text    string
 	lvl     tui.Level
 	ok      bool
+	output  string // applyCore's output, shown when the apply failed
 }
 
-type kernsecModulesMsg struct{ audit *ModuleAudit }
+type kernsecModulesMsg struct {
+	screen *modulesScreen // the screen that asked: a closed one's read is dropped
+	audit  *ModuleAudit
+	note   string
+}
 
 type kernsecModel struct {
 	th   tui.Theme
@@ -112,6 +119,7 @@ type kernsecModel struct {
 	confirmApply map[string]RuleOverride // the batch the open question asks about
 	applying     bool
 	loading      bool
+	readSeq      int // the newest read started
 	updated      time.Time
 	toText       bool
 
@@ -165,13 +173,16 @@ func kernsecTickCmd() tea.Cmd {
 	return tea.Tick(kernsecTick, func(t time.Time) tea.Msg { return kernsecTickMsg(t) })
 }
 
-func (m *kernsecModel) loadCmd() tea.Cmd {
-	if m.loading {
+// loadCmd starts a read unless one is in flight; force starts one anyway
+// (after an apply), and the read in flight is then dropped when it lands.
+func (m *kernsecModel) loadCmd(force bool, note string) tea.Cmd {
+	if m.loading && !force {
 		return nil
 	}
 	m.loading = true
-	load := m.load
-	return func() tea.Msg { return kernsecRowsMsg{at: time.Now(), rows: load()} }
+	m.readSeq++
+	seq, load := m.readSeq, m.load
+	return func() tea.Msg { return kernsecRowsMsg{seq: seq, at: time.Now(), rows: load(), note: note} }
 }
 
 func (m *kernsecModel) setFlash(s string, l tui.Level) {
@@ -194,29 +205,42 @@ func (m *kernsecModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case kernsecTickMsg:
 		cmds := []tea.Cmd{kernsecTickCmd()}
 		if !m.applying {
-			cmds = append(cmds, m.loadCmd())
+			cmds = append(cmds, m.loadCmd(false, ""))
 		}
 		return m, tea.Batch(cmds...)
 	case kernsecRowsMsg:
+		if msg.seq != m.readSeq {
+			return m, nil // an older read (one in flight during an apply)
+		}
 		m.loading = false
 		m.setRows(msg.rows, msg.at)
+		if msg.note != "" {
+			m.setFlash(msg.note, tui.LevelDim)
+		}
 	case kernsecApplyMsg:
 		m.applying = false
 		m.setFlash(msg.text, msg.lvl)
-		if msg.ok {
-			// Drop what was committed; a change queued while it ran stays.
-			for id, ov := range msg.applied {
-				if cur, ok := m.pending[id]; ok && cur == ov {
-					delete(m.pending, id)
-				}
+		if !msg.ok {
+			if msg.output != "" && !m.tooSmall() && m.modal == nil {
+				m.modal = tui.NewModal("Apply failed", msg.text+"\n\n"+msg.output)
+				m.modal.Footer = "↑/↓ scroll  esc close"
 			}
-			m.rebuild()
-			m.loading = false
-			return m, m.loadCmd()
+			return m, m.loadCmd(true, "") // the conf may be written: read it back
 		}
+		// Drop what was committed; a change queued while it ran stays.
+		for id, ov := range msg.applied {
+			if cur, ok := m.pending[id]; ok && cur == ov {
+				delete(m.pending, id)
+			}
+		}
+		m.rebuild()
+		return m, m.loadCmd(true, "")
 	case kernsecModulesMsg:
-		if m.mods != nil {
+		if m.mods != nil && m.mods == msg.screen {
 			m.mods.setAudit(msg.audit)
+			if msg.note != "" {
+				m.setFlash(msg.note, tui.LevelDim)
+			}
 		}
 	case tea.KeyPressMsg:
 		return m, m.handleKey(msg)
@@ -287,18 +311,42 @@ func (m *kernsecModel) selectedRule() (AuditRow, bool) {
 	return m.inGroup[i], true
 }
 
-// queue stages ov for the selected rule (OverrideDefault via u = unqueue).
-func (m *kernsecModel) queue(ov RuleOverride, unqueue bool) {
+// queue stages ov for the selected rule.
+func (m *kernsecModel) queue(ov RuleOverride) {
 	r, ok := m.selectedRule()
 	if !ok {
 		return
 	}
-	if unqueue {
+	m.pending[r.ID] = ov
+	m.rebuild()
+}
+
+// undo is u: it drops the selected rule's queued change; with none queued,
+// a rule kernsec.conf overrides (force or skip) gets PEND-DEF queued, the
+// override's removal (it follows the tier default again).
+func (m *kernsecModel) undo() {
+	r, ok := m.selectedRule()
+	if !ok {
+		return
+	}
+	switch {
+	case hasPending(m.pending, r.ID):
 		delete(m.pending, r.ID)
-	} else {
-		m.pending[r.ID] = ov
+	case confOverridden(r):
+		m.pending[r.ID] = OverrideDefault
+	default:
+		m.setFlash("nothing to undo: no queued change and no override in kernsec.conf", tui.LevelDim)
+		return
 	}
 	m.rebuild()
+}
+
+func hasPending(p map[string]RuleOverride, id string) bool { _, ok := p[id]; return ok }
+
+// confOverridden reports whether kernsec.conf carries a per-rule override
+// (state = force / skip) for r, from the resolver's decision.
+func confOverridden(r AuditRow) bool {
+	return r.Decision == SkipByConf || (r.Decision == Apply && r.Reason == "forced by conf")
 }
 
 // askApply opens the question for the queued batch.
@@ -350,8 +398,8 @@ func applyQuestion(batch map[string]RuleOverride, rows []AuditRow) string {
 		}
 		fmt.Fprintf(&b, "%-8s %s\n         %s  →  %s\n", state, name, id, what)
 	}
-	b.WriteString("\nWrites /etc/cfm/kernsec.conf, then runs the same apply as\n`cfm kernsec apply --yes` (sysctl file, modprobe blacklist,\nbootloader cmdline, runtime sysctls, module unload pass).\n")
-	b.WriteString("\ny = apply\nany other key cancels")
+	fmt.Fprintf(&b, "\nWrites %s, then runs the same apply as\n`cfm kernsec apply --yes` (sysctl file, modprobe blacklist,\nbootloader cmdline, runtime sysctls, module unload pass).\n", ConfPath)
+	b.WriteString("\ny = apply   ↑/↓ pgup/pgdn scroll\nany other key cancels")
 	return b.String()
 }
 
@@ -361,6 +409,13 @@ func applyQuestion(batch map[string]RuleOverride, rows []AuditRow) string {
 // never reaches the screen; the operator gets a flash with rc + count.
 func commitOverrides(batch map[string]RuleOverride) kernsecApplyMsg {
 	fail := func(s string) kernsecApplyMsg { return kernsecApplyMsg{text: s, lvl: tui.LevelCrit} }
+	// The same lock `cfm kernsec apply` / `disable` take: never two
+	// writers of kernsec.conf and the bootloader at once.
+	release, err := acquireKernsecLock()
+	if err != nil {
+		return fail("apply: " + err.Error())
+	}
+	defer release()
 	conf, lerr := LoadConf(true)
 	if lerr != nil {
 		return fail("apply: load conf: " + lerr.Error())
@@ -381,9 +436,11 @@ func commitOverrides(batch map[string]RuleOverride) kernsecApplyMsg {
 	var buf bytes.Buffer
 	rc := applyCore(&buf, conf, ApplyOptions{AssumeYes: true}, "APPLY")
 	if rc != 0 {
-		// The conf is written: the batch is no longer pending in the
-		// file's eyes, but the apply did not finish, so it stays queued.
-		return fail(fmt.Sprintf("apply failed (rc=%d) — conf saved; re-run `cfm kernsec apply` from shell", rc))
+		// The conf is written but the apply did not finish: the batch
+		// stays queued, and the output (the refusal's reason) is shown.
+		f := fail(fmt.Sprintf("apply failed (rc=%d) — conf saved; see the output, then `cfm kernsec apply` from the shell", rc))
+		f.output = tui.Clean(strings.TrimSpace(buf.String()))
+		return f
 	}
 	msg := fmt.Sprintf("applied %d change(s)", len(batch))
 	if summary := unloadSummaryLine(buf.String()); summary != "" {
@@ -394,19 +451,40 @@ func commitOverrides(batch map[string]RuleOverride) kernsecApplyMsg {
 
 func (m *kernsecModel) handleKey(k tea.KeyPressMsg) tea.Cmd {
 	key := k.String()
-	if key == "ctrl+c" {
+	if key == "ctrl+c" && !m.applying {
 		return tea.Quit
 	}
 	if m.tooSmall() {
 		// Nothing is on screen: no key may act blind.
-		if key == "q" {
+		if key == "q" && !m.applying {
 			return tea.Quit
 		}
 		return nil
 	}
 
-	// The apply question: y applies, any other key cancels.
+	// While an apply runs, nothing may end the process under it.
+	if m.applying && (key == "ctrl+c" || (!m.input.Active && m.modal == nil && (key == "q" || key == "t"))) {
+		m.setFlash("an apply is running: wait for it to finish", tui.LevelWarn)
+		return nil
+	}
+
+	// The apply question: y applies, the scroll keys scroll, any other
+	// key cancels.
 	if batch := m.confirmApply; batch != nil {
+		switch key {
+		case "up", "k":
+			m.modal.Scroll(-1)
+			return nil
+		case "down", "j":
+			m.modal.Scroll(1)
+			return nil
+		case "pgup":
+			m.modal.PageUp()
+			return nil
+		case "pgdown", "space":
+			m.modal.PageDown()
+			return nil
+		}
 		m.confirmApply, m.modal = nil, nil
 		if key != "y" {
 			m.setFlash("apply cancelled", tui.LevelDim)
@@ -489,17 +567,20 @@ func (m *kernsecModel) handleKey(k tea.KeyPressMsg) tea.Cmd {
 	case "pgdown":
 		move(t.PageDown)
 	case "r":
-		m.setFlash("refreshed", tui.LevelDim)
-		return m.loadCmd()
+		if m.applying {
+			m.setFlash("an apply is running: it reads again when it ends", tui.LevelDim)
+			return nil
+		}
+		return m.loadCmd(false, "refreshed")
 	case "t":
 		m.toText = true
 		return tea.Quit
 	case "e":
-		m.queue(OverrideForce, false)
+		m.queue(OverrideForce)
 	case "d":
-		m.queue(OverrideSkip, false)
+		m.queue(OverrideSkip)
 	case "u":
-		m.queue(OverrideDefault, true)
+		m.undo()
 	case "a":
 		m.askApply()
 	case "x":
@@ -521,7 +602,7 @@ func (m *kernsecModel) handleKey(k tea.KeyPressMsg) tea.Cmd {
 		m.modal.Footer = "↑/↓ scroll  esc close"
 	case "m":
 		m.mods = newModulesScreen()
-		return m.modulesLoadCmd()
+		return m.modulesLoadCmd("")
 	}
 	return nil
 }

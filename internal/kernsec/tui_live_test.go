@@ -3,6 +3,7 @@ package kernsec
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -382,24 +383,114 @@ func TestKernsecLive_ModulesScreen(t *testing.T) {
 	}
 }
 
-// The tick reads again; a read in flight is not doubled.
+// The tick reads again; a read in flight is not doubled, and an older read
+// never replaces a newer one.
 func TestKernsecLive_TickRefreshes(t *testing.T) {
 	m, _ := newTestKernsec(t, 120, 36)
-	reads := 0
-	m.load = func() []AuditRow { reads++; return ksFixtureRows()[:2] }
+	m.load = func() []AuditRow { return ksFixtureRows()[:2] }
 	_, cmd := m.Update(kernsecTickMsg(time.Now()))
 	if cmd == nil {
 		t.Fatal("tick returned no command")
 	}
-	if c := m.loadCmd(); c != nil {
+	if c := m.loadCmd(false, ""); c != nil {
 		t.Fatal("a second read started while one is in flight")
 	}
-	msg := m.load()
-	m.Update(kernsecRowsMsg{at: time.Now(), rows: msg})
+	stale := kernsecRowsMsg{seq: m.readSeq, at: time.Now(), rows: ksFixtureRows()[:1]}
+	fresh := m.loadCmd(true, "")() // forced (after an apply)
+	m.Update(fresh)
+	m.Update(stale)
 	if len(m.rows) != 2 || m.loading {
-		t.Fatalf("rows %d loading %v", len(m.rows), m.loading)
+		t.Fatalf("rows %d loading %v: the older read won", len(m.rows), m.loading)
 	}
-	_ = reads
+}
+
+// While an apply runs nothing ends the process under it, r does not read
+// half-written state, and a failed apply shows applyCore's output.
+func TestKernsecLive_ApplyRunning(t *testing.T) {
+	m, _ := newTestKernsec(t, 120, 36)
+	m.commit = func(batch map[string]RuleOverride) kernsecApplyMsg {
+		return kernsecApplyMsg{text: "apply failed (rc=1)", lvl: tui.LevelCrit,
+			output: "kernsec apply: refusing to force llc on a container host (--force-unsafe)"}
+	}
+	ksRun(m, "tab", "e")
+	m.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	for _, k := range []tea.KeyPressMsg{{Code: 'q', Text: "q"}, {Code: 't', Text: "t"}, {Code: 'c', Mod: tea.ModCtrl}, {Code: 'r', Text: "r"}} {
+		if _, c := m.Update(k); c != nil {
+			t.Fatalf("%q during an apply returned a command", k.String())
+		}
+	}
+	if m.toText {
+		t.Fatal("t left during an apply")
+	}
+	m.Update(cmd())
+	if m.applying || m.modal == nil || !strings.Contains(m.modal.Body, "--force-unsafe") {
+		t.Fatalf("failed apply: applying %v modal %v", m.applying, m.modal != nil)
+	}
+	if len(m.pending) != 1 {
+		t.Fatal("a failed apply dropped the queue")
+	}
+}
+
+// u with nothing queued removes kernsec.conf's override (PEND-DEF).
+func TestKernsecLive_UndoQueuesTheDefault(t *testing.T) {
+	m, _ := newTestKernsec(t, 120, 36)
+	rows := ksFixtureRows()
+	rows[0].Decision, rows[0].Reason = Apply, "forced by conf"
+	m.setRows(rows, time.Now())
+	ksRun(m, "tab", "u")
+	if ov, ok := m.pending["KSEC-SCT-net-001"]; !ok || ov != OverrideDefault {
+		t.Fatalf("pending = %v", m.pending)
+	}
+	if out := ansi.Strip(m.render()); !strings.Contains(out, "PEND-DEF") {
+		t.Error("PEND-DEF not shown")
+	}
+	ksRun(m, "u")
+	if len(m.pending) != 0 {
+		t.Fatal("u did not drop the queued PEND-DEF")
+	}
+	ksRun(m, "down", "u") // net-002: no override, nothing queued
+	if len(m.pending) != 0 || !strings.Contains(m.flash, "nothing to undo") {
+		t.Fatalf("pending %v flash %q", m.pending, m.flash)
+	}
+}
+
+// The apply question scrolls; only another key cancels it.
+func TestKernsecLive_ApplyQuestionScrolls(t *testing.T) {
+	m, calls := newTestKernsec(t, 80, 24)
+	for _, r := range ksFixtureRows() {
+		m.pending[r.ID] = OverrideForce
+	}
+	m.rebuild()
+	ksRun(m, "a", "down", "down", "y")
+	if len(calls.commits) != 1 || len(calls.commits[0]) != 7 {
+		t.Fatalf("commits = %v", calls.commits)
+	}
+}
+
+// At 80 columns the groups keep their count (KIND gives way).
+func TestKernsecLive_GroupsAt80(t *testing.T) {
+	m, _ := newTestKernsec(t, 80, 24)
+	out := ansi.Strip(m.render())
+	if !strings.Contains(out, "TIER GROUP") || !strings.Contains(out, "net.ipv4") {
+		t.Errorf("groups at 80:\n%s", out)
+	}
+	if !regexp.MustCompile(`T1 +net\.ipv4 +2│`).MatchString(out) {
+		t.Errorf("net.ipv4's count lost at 80 columns:\n%s", out)
+	}
+}
+
+// A read from a modules screen that was closed never fills a new one.
+func TestKernsecLive_ModulesStaleRead(t *testing.T) {
+	m, _ := newTestKernsec(t, 120, 36)
+	m.Update(tea.KeyPressMsg{Code: 'm', Text: "m"}) // its read not delivered
+	first := m.mods
+	ksRun(m, "esc")
+	m.Update(tea.KeyPressMsg{Code: 'm', Text: "m"})
+	m.Update(kernsecModulesMsg{screen: first, audit: ksFixtureModules()})
+	if m.mods.audit != nil {
+		t.Fatal("a closed screen's read filled the new one")
+	}
 }
 
 // CFM_TUI_SHOTS=<dir> writes the screens as ANSI files; off by default.

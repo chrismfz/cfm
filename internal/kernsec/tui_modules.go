@@ -119,14 +119,14 @@ func (s *modulesScreen) selected() (ModuleAuditEntry, bool) {
 	return s.entries[i], true
 }
 
-func (m *kernsecModel) modulesLoadCmd() tea.Cmd {
+func (m *kernsecModel) modulesLoadCmd(note string) tea.Cmd {
 	s := m.mods
 	if s == nil || s.loading {
 		return nil
 	}
 	s.loading = true
 	load := m.loadModules
-	return func() tea.Msg { return kernsecModulesMsg{audit: load()} }
+	return func() tea.Msg { return kernsecModulesMsg{screen: s, audit: load(), note: note} }
 }
 
 func (m *kernsecModel) modulesKey(key string) tea.Cmd {
@@ -173,8 +173,7 @@ func (m *kernsecModel) modulesKey(key string) tea.Cmd {
 	case "pgdown":
 		move(t.PageDown)
 	case "r":
-		m.setFlash("refreshed", tui.LevelDim)
-		return m.modulesLoadCmd()
+		return m.modulesLoadCmd("refreshed")
 	case "?":
 		m.modal = tui.NewModal("cfm kernsec modules — keys", tui.HelpText(modulesHelpSections()))
 		m.modal.Footer = "esc close"
