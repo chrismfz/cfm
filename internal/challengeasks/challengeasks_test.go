@@ -182,3 +182,17 @@ func TestSummarizeSettleAndNAT(t *testing.T) {
 		t.Fatal("no warning with nothing decoded")
 	}
 }
+
+// A browser that keeps coming back unclicked is a new ask every
+// confirmSettle from the first line, not one ask forever.
+func TestSummarizeReaskBounded(t *testing.T) {
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	var lines []string
+	for i := 50; i >= 0; i -= 5 {
+		lines = append(lines, `{"ts":"`+now.Add(-time.Duration(i)*time.Minute).Format(time.RFC3339)+`","event":"v2_confirm","ip":"203.0.113.1","host":"a.gr","confirm":"would_ask","ref":"R"}`)
+	}
+	s := Summarize(lines, now)
+	if c, _ := find(s.ByConfirm, "would_ask"); c.Asked < 5 {
+		t.Fatalf("an unclicked browser chained into %d asks (reasked %d)", c.Asked, s.Reasked)
+	}
+}

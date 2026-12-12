@@ -15,11 +15,12 @@
 //     names the rules that asked it since 2026-12-11, absent before),
 //     confirm=fallback (the Rung-1 reject fallback), no confirm key (the
 //     under-attack step);
-//   - a re-post without the confirm token is asked again and writes another
-//     confirm line: one ask per browser (ip, host and ref=, the browser's
-//     challenge-cookie reference, not one page) while it is unclicked and
-//     its token alive (reasked counts the extra lines); past that, a new
-//     ask;
+//   - a new verify of the same browser (a reload, a second tab) writes
+//     another confirm line: one ask per browser (ip, host and ref=, the
+//     browser's challenge-cookie reference, not one page) while it is
+//     unclicked and within confirmSettle of its first line (reasked counts
+//     the extra lines); past that, a new ask. A click goes to the browser's
+//     newest ask (a replay of an older token cannot be told apart);
 //   - a click: event=solved with v2_confirm=clicked, paired with its
 //     browser's ask by ref=, else the latest ask of the same (ip, host)
 //     that carries no ref (a click whose ask fell before the window:
@@ -105,7 +106,8 @@ type Summary struct {
 	Lines  int `json:"lines"`
 	Parsed int `json:"parsed"` // the ask and solve lines read (the others are skipped unparsed)
 	// Undecoded: lines that looked like an ask or a solve and did not decode
-	// (a format drift reads here, never as an empty window).
+	// (a drift in the values reads here; a renamed event key is not caught:
+	// parsed then reads 0).
 	Undecoded int    `json:"undecoded"`
 	Warning   string `json:"warning,omitempty"`
 	FirstTS   string `json:"first_ts,omitempty"`
@@ -128,8 +130,9 @@ type Summary struct {
 	// ClickedRepeat: a second click line on an ask already clicked (a
 	// replayed re-post).
 	ClickedRepeat int `json:"clicked_repeat"`
-	// Reasked: confirm lines of an ask already counted (the same ip, host
-	// and page reference: a re-post without the token is asked again).
+	// Reasked: confirm lines of an ask already counted (the same browser:
+	// ip, host and ref, unclicked, within confirmSettle of its first line; a
+	// reload or a second tab).
 	Reasked int `json:"reasked"`
 	// SkippedClk: solves the C6 skip cleared (ask_skip=clk), by host.
 	SkippedClk      int    `json:"skipped_clk"`
@@ -311,14 +314,18 @@ func (z *Summarizer) Add(raw string) {
 	}
 	switch string(l.Event) {
 	case "v2_confirm":
-		// A re-post without the token writes another confirm line for the
-		// same ask: the same browser (ip, host and ref, which is the
-		// browser's challenge cookie, not one page) while that ask is
-		// unclicked and its token alive. Past that, a new ask.
+		// A new verify of the same browser (ip, host and ref, which is the
+		// browser's challenge-cookie reference, not one page: a reload, a
+		// second tab) writes another confirm line: the same ask while it is
+		// unclicked and within confirmSettle of its FIRST line (bounded, so
+		// a client that keeps coming back unclicked is not one ask forever).
+		// Past that, a new ask.
 		if refKey != "" {
-			if a := z.byRef[refKey]; a != nil && !a.clicked && !t.IsZero() && t.Sub(a.last) < confirmSettle {
+			if a := z.byRef[refKey]; a != nil && !a.clicked && !t.IsZero() && t.Sub(a.at) < confirmSettle {
 				z.sum.Reasked++
-				a.last = t
+				if t.After(a.last) {
+					a.last = t
+				}
 				z.lastAsk[key] = a
 				return
 			}
