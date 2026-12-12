@@ -1441,6 +1441,12 @@ func runDaemon(args []string) {
 		// Mail abuse knobs follow a cfm.conf edit without a restart.
 		mailtraffic.SetAbuseAlert(!cfg.MailAbuseAlertOff)
 		mailtraffic.SetSpamhausDQSKey(cfg.MailRBLSpamhausDQSKey)
+		mailtraffic.SetRepConfig(mailtraffic.RepConfig{
+			BlockMin:         cfg.MailRep.BlockMin,
+			ThrottlePerHour:  cfg.MailRep.ThrottlePerHour,
+			ThrottleMsgs24h:  cfg.MailRep.ThrottleMsgs24h,
+			BackscatterStuck: cfg.MailRep.BackscatterStuck,
+		})
 
 		// The persistence audit follows PERSIST_AUDIT without a restart.
 		if cfg.PersistAuditOff {
