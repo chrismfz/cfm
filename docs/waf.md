@@ -371,6 +371,10 @@ clock read per call, so a profiled `waf_us` reads slightly high.
 [cfm_body_facts] kind=prof_req host=<host> uri=<path> ct=<media type> len=<bytes> waf_us=<us> rest_us=<us> top=det.<fn>:<us>:<calls>,…
 ```
 
+It is on by default. `body_prof = false` in `/etc/cfm/cfm_waf_config.lua`
+turns it off: then no function is wrapped and no `kind=prof` line is written.
+Reload the edge to apply it, as for any `cfm_waf_config.lua` change.
+
 The window line lists the 15 functions with the most time over every
 profiled body. Up to 10 `kind=prof_req` lines per node per window give one
 body each, with its top 6.

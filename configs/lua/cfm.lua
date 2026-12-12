@@ -1961,8 +1961,9 @@ if waf_runs then
     -- check() time for the body coverage measurement (both passes, below).
     -- A cut body's check is also timed per detector function (bf.prof_begin
     -- swaps in timed wrappers until bf.prof_end; log-only, cfm_body_facts).
+    -- Off with body_prof = false in cfm_waf_config.lua (waf.body_prof_enabled).
     local bf_prof
-    if bf_ok and bf.prof_begin then
+    if bf_ok and bf.prof_begin and not (waf.body_prof_enabled and not waf.body_prof_enabled()) then
       local okp, p = pcall(bf.prof_begin, ngx.ctx.cfm_bf)
       if okp then bf_prof = p end
     end

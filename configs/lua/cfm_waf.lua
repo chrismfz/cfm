@@ -130,6 +130,10 @@ local CFG = {
   -- ignores Cache-Control could serve the 301 to shoppers on the same URL.
   -- false turns it off (cfm_waf_config.lua, applied at the next edge reload).
   wc_cart_crawl_redirect = true,
+  -- Per-function timing of a body past 32 KB (cfm_body_facts kind=prof, log
+  -- only; docs/waf.md "Body coverage measurement"). false turns it off: no
+  -- function is wrapped. Read by cfm.lua through body_prof_enabled() below.
+  body_prof = true,
   rule_xmlrpc_multicall   = "block", -- system.multicall in XML-RPC body
   rule_xmlrpc_pingback    = "block", -- pingback.ping in XML-RPC body. Edge 403 only: autoblock held in code (RULE_511 = 0), WordPress's own pingback client sends it. Recorded late, after the armed families.
   rule_xmlrpc_post_burst  = "block", -- generic repeated POST /xmlrpc.php
@@ -3806,6 +3810,12 @@ end
 -- cfm.lua's question after a logonly verdict: should this request get rule
 -- 530's crawler redirect? True when the hit list carries 530 with its
 -- CRAWLER tag, the rule is not disabled and the redirect is on.
+-- cfm.lua's question before a body's check: may cfm_body_facts time it per
+-- function? Off only with body_prof = false in cfm_waf_config.lua.
+function _M.body_prof_enabled()
+  return CFG.body_prof ~= false
+end
+
 function _M.cart_crawl_redirect(hits)
   if CFG.wc_cart_crawl_redirect == false then return false end
   if rule_mode(CFG.rule_wc_cart_get_crawl, "logonly") == "disabled" then return false end

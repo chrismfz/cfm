@@ -27,7 +27,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   took the most time) plus up to 10 `kind=prof_req` lines (one body each).
   It is log only: nothing is decided on it, and no other request pays for it.
   It tells which rules to make cheaper before the WAF reads more of a body
-  (`docs/waf.md` "Body coverage measurement").
+  (`docs/waf.md` "Body coverage measurement"). On by default;
+  `body_prof = false` in `/etc/cfm/cfm_waf_config.lua` turns it off (reload
+  the edge).
 
 ## 2026.12.12
 
