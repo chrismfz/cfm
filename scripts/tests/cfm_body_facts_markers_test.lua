@@ -85,6 +85,26 @@ check(r.head.php_obj and r.past.php_obj == 40020, "php_obj in head and again pas
 r = bf.marker_scan(pad(WIN - 4) .. 'O:12345:"x"', nil, WIN, "text/plain")
 check(r.past.php_obj == WIN - 4, "a verified match starting in the window and ending past it is past")
 
+-- C:<n>:" (a Serializable object, still built by PHP 8) and a JSON body
+-- escaping both characters of the tag
+r = bf.marker_scan(pad(40000) .. 'C:3:"Foo":0:{} {"x":"\\u003C\\u003Fphp"}', nil, WIN, "application/json")
+check(r.past.php_cobj == 40000 and r.past.php_tag_json2, "C:<n>:\" and \\u003c\\u003fphp past")
+
+-- a body of decoys for a verified needle stops after MARK_VERIFY_MAX failed
+-- verifications and says so (o:o:o:… cost a pattern call per two bytes)
+r = bf.marker_scan(string.rep("o:", 200000) .. 'O:1:"x"', nil, WIN, "text/plain")
+check(r.cap and not r.past.php_obj, "verify cap: marked cap, the rest not looked at")
+r = bf.marker_scan(string.rep("o:", bf.MARK_VERIFY_MAX - 2) .. 'O:1:"x"', nil, WIN, "text/plain")
+check(not r.cap and r.head.php_obj, "under the verify cap a real object is still found")
+
+-- the time budget: the scan stops between markers once past it, and says so
+bf._set_mark_budget_us(0)
+r = bf.marker_scan(pad(40000) .. "<?php ${jndi:x}", nil, WIN, "text/plain")
+check(r.over and r.past.php_tag and not r.past.jndi, "over budget: stopped after the first marker, marked over")
+bf._set_mark_budget_us(15000)
+r = bf.marker_scan(pad(40000) .. "<?php ${jndi:x}", nil, WIN, "text/plain")
+check(not r.over and r.past.jndi, "within budget: every marker scanned")
+
 -- multipart filenames: only in multipart, basename as PHP stores it
 local function part(fname, body)
   return '--b\r\nContent-Disposition: form-data; name="f"; filename="' .. fname .. '"\r\n\r\n' .. body .. "\r\n"
@@ -96,6 +116,18 @@ r = bf.marker_scan(part("x.php.jpg", "y") .. part("sess.php", pad(40000)), nil, 
 check(not r.past.fn_php and r.head.fn_php and not r.head.fn_sess, "x.php.jpg is no php name; sess.php in the head is fn_php only")
 r = bf.marker_scan(mp, nil, WIN, "application/json")
 check(not r.past.fn_php and not r.past.fn_sess, "filename= is looked at only in multipart")
+-- single-quoted and unquoted, as PHP's rfc1867 parser reads them
+local mpq = '--b\r\nContent-Disposition: form-data; name="a"; filename=a.jpg\r\n\r\n' .. pad(40000)
+  .. "\r\n--b\r\nContent-Disposition: form-data; name='f'; filename='x.php'\r\n\r\ny\r\n"
+  .. "--b\r\nContent-Disposition: form-data; name=g; filename=sess_q\r\n\r\nz\r\n--b--"
+r = bf.marker_scan(mpq, nil, WIN, "multipart/form-data")
+check(r.past.fn_php and r.past.fn_sess and not r.head.fn_php, "single-quoted and unquoted filenames past")
+-- decoy filename= in the head beyond MARK_FN_MAX: the rest is not looked at, cap says so
+local decoys = string.rep('filename="a.jpg" ', bf.MARK_FN_MAX)
+r = bf.marker_scan(decoys .. pad(40000) .. part("shell.php", "x"), nil, WIN, "multipart/form-data")
+check(r.cap and not r.past.fn_php, "filename cap: marked cap")
+r = bf.marker_scan(string.rep('filename="a.jpg" ', bf.MARK_FN_MAX - 1) .. pad(40000) .. part("shell.php", "x"), nil, WIN, "multipart/form-data")
+check(not r.cap and r.past.fn_php, "under the filename cap the part past the window is found")
 
 -- MARK_MAX: the scan stops there, and says so
 local huge = pad(bf.MARK_MAX + 10) .. "<?php"
@@ -134,17 +166,21 @@ bf.after_check(fc, 1000, "clean.example", "/api", "POST", "443")
 local fh2 = bf.body_decision("cut", "POST", "text/plain", #attack, #attack, WIN, false, false)
 bf.markers(fh2, "<?php " .. pad(40000), nil, WIN)
 bf.after_check(fh2, 1000, "head.example", "/h", "POST", "443")
+local capped = string.rep("o:", 20000)
+local fcap = bf.body_decision("cut", "POST", "text/plain", #capped, #capped, WIN, false, false)
+bf.markers(fcap, capped, nil, WIN)
+bf.after_check(fcap, 1000, "head.example", "/c", "POST", "443")
 for i = 1, 25 do
   local f = bf.body_decision("cut", "POST", "text/plain", #attack, #attack, WIN, false, false)
   bf.markers(f, attack, nil, WIN)
   bf.after_check(f, 1000, "h" .. i .. ".example", "/up.php", "POST", "443")
 end
 bf.tick(true)
-check(dict:get(k("mn")) == 27, "27 scanned bodies counted: " .. tostring(dict:get(k("mn"))))
+check(dict:get(k("mn")) == 28, "28 scanned bodies counted: " .. tostring(dict:get(k("mn"))))
 check(dict:get(k("mpast")) == 25, "25 with a marker past the window")
 check(dict:get(k("mp", "php_tag")) == 25 and dict:get(k("mp", "eval")) == 25, "per-marker past counts")
 check(dict:get(k("mh", "php_tag")) == 1, "the head-only body counts as head")
-check((dict:get(k("mbytes")) or 0) == 25 * #attack + #clean + #("<?php " .. pad(40000)), "bytes scanned")
+check((dict:get(k("mbytes")) or 0) == 25 * #attack + #clean + #("<?php " .. pad(40000)) + #capped, "bytes scanned")
 local req_lines = 0
 for _, l in ipairs(logs) do
   if l:find("[cfm_body_facts] kind=marker_req ", 1, true) then
@@ -163,7 +199,8 @@ local line
 for _, l in ipairs(logs) do if l:find("[cfm_body_facts] kind=markers ", 1, true) then line = l end end
 check(line ~= nil, "a kind=markers window line")
 if line then
-  check(line:find(" n=27 ", 1, true) and line:find(" past_bodies=25 ", 1, true), "window line counts: " .. line)
+  check(line:find(" n=28 ", 1, true) and line:find(" past_bodies=25 ", 1, true), "window line counts: " .. line)
+  check(line:find(" cap=1 over=0 ", 1, true), "window line cap / over: " .. line)
   check(line:find(" past=php_tag:25,eval:25 ", 1, true), "window line past list: " .. line)
   check(line:find(" head=php_tag:1", 1, true), "window line head list: " .. line)
   check(line:find(" us_sum=%d+ us_max=%d+ t=lt") ~= nil, "window line timing: " .. line)

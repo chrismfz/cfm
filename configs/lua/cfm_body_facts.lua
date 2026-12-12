@@ -513,7 +513,9 @@ end
 
 local MARK_MAX     = 1024 * 1024  -- bytes scanned per body (waf_body_read_max_cl's default)
 local MARK_REQ_CAP = 20           -- marker_req lines per node per window
-local MARK_FN_MAX  = 64           -- multipart filename= occurrences looked at per body
+local MARK_FN_MAX  = 256          -- multipart filename= occurrences looked at per body
+local MARK_VERIFY_MAX = 256       -- unverified needle hits per verified marker per body
+local MARK_BUDGET_US  = 15000     -- the scan stops after the marker that crossed this
 
 -- { name, needle [, verify = pattern] }: needles are lowercase (the body is
 -- lowercased first) and found plain; a `verify` pattern, anchored at the
@@ -525,6 +527,7 @@ local MARKERS = {
   { "php_tag_pct",   "%3c%3fphp" },
   { "php_echo_pct",  "%3c%3f%3d" },
   { "php_tag_json",  "\\u003c?php" },
+  { "php_tag_json2", "\\u003c\\u003fphp" },
   { "eval",          "eval(" },
   { "assert",        "assert(" },
   { "b64_decode",    "base64_decode" },
@@ -538,6 +541,7 @@ local MARKERS = {
   { "fput_contents", "file_put_contents" },
   { "move_upload",   "move_uploaded_file" },
   { "php_obj",       "o:", verify = '^o:%d+:"' },
+  { "php_cobj",      "c:", verify = '^c:%d+:"' },
   { "sess_obj",      "_|o:" },
   { "jndi",          "${jndi" },
   { "jndi_pct",      "%24%7bjndi" },
@@ -564,6 +568,9 @@ MARK_NAMES[#MARK_NAMES + 1] = "fn_php"
 MARK_NAMES[#MARK_NAMES + 1] = "fn_sess"
 _M.MARK_NAMES = MARK_NAMES
 _M.MARK_MAX = MARK_MAX
+_M.MARK_FN_MAX = MARK_FN_MAX
+_M.MARK_VERIFY_MAX = MARK_VERIFY_MAX
+function _M._set_mark_budget_us(us) MARK_BUDGET_US = us end -- tests only
 
 -- A PHP-executable extension as Apache / php-fpm handlers map them.
 local PHP_EXT = { php = true, php3 = true, php4 = true, php5 = true, php7 = true,
@@ -578,14 +585,20 @@ local function mark_at(r, name, s, e, win)
   end
 end
 
--- The next occurrence of marker m at or after `from`: start, end.
-local function next_hit(lb, m, from)
+-- The next occurrence of marker m at or after `from`: start, end. A
+-- verified marker gives up after MARK_VERIFY_MAX needle hits that failed
+-- verification in this body (r.vtries; a body of `o:o:o:…` would otherwise
+-- cost a pattern call per two bytes) and marks r.cap.
+local function next_hit(r, lb, m, from)
   local needle, verify = m[2], m.verify
   while true do
     local s, e = string.find(lb, needle, from, true)
     if not s or not verify then return s, e end
     local vs, ve = string.find(lb, verify, s)
     if vs then return vs, ve end
+    local n = (r.vtries[m[1]] or 0) + 1
+    r.vtries[m[1]] = n
+    if n >= MARK_VERIFY_MAX then r.cap = true; return nil end
     from = s + 1
   end
 end
@@ -596,14 +609,14 @@ end
 -- needle, so it is searched from the needle's start instead). Each a
 -- linear scan.
 local function scan_needle(r, lb, m, win)
-  local s, e = next_hit(lb, m, 1)
+  local s, e = next_hit(r, lb, m, 1)
   if not s then return end
   mark_at(r, m[1], s, e, win)
   if e <= win and #lb > win then
     local from = m.verify and (s + 1) or (win - #m[2] + 2)
     if from < s + 1 then from = s + 1 end
     while true do
-      local s2, e2 = next_hit(lb, m, from)
+      local s2, e2 = next_hit(r, lb, m, from)
       if not s2 then return end
       if e2 > win then mark_at(r, m[1], s2, e2, win); return end
       from = s2 + 1
@@ -611,18 +624,32 @@ local function scan_needle(r, lb, m, win)
   end
 end
 
--- multipart: the stored names of the file parts (filename="…"), as PHP
--- keeps them (the basename after the last / or \).
+-- multipart: the stored names of the file parts (filename="…", '…' or
+-- unquoted up to ; or the line end, as PHP's rfc1867 parser reads the
+-- parameter), as PHP keeps them (the basename after the last / or \). Past
+-- MARK_FN_MAX occurrences (decoys in the head would hide a part past the
+-- window) the rest is not looked at, and r.cap says so.
 local function scan_filenames(r, lb, win)
   local from, seen = 1, 0
-  while seen < MARK_FN_MAX do
-    local s, e = string.find(lb, 'filename="', from, true)
+  while true do
+    local s, e = string.find(lb, "filename=", from, true)
     if not s then return end
+    if seen >= MARK_FN_MAX then r.cap = true; return end
     seen = seen + 1
-    local q = string.find(lb, '"', e + 1, true)
-    if not q then return end
-    local name = string.sub(lb, e + 1, q - 1)
+    local c = string.sub(lb, e + 1, e + 1)
+    local vs, q
+    if c == '"' or c == "'" then
+      vs = e + 2
+      q = string.find(lb, c, vs, true)
+      if not q then return end
+    else
+      vs = e + 1
+      local stop = string.find(lb, "[;\r\n]", vs)
+      q = stop or (#lb + 1)
+    end
+    local name = string.sub(lb, vs, q - 1)
     local base = name:match("([^/\\]*)$") or name
+    base = base:match("^%s*(.-)%s*$") or base
     local ext = base:match("%.([%w]+)$")
     if ext and PHP_EXT[ext] then mark_at(r, "fn_php", s, q, win) end
     if base:sub(1, 5) == "sess_" then mark_at(r, "fn_sess", s, q, win) end
@@ -647,9 +674,16 @@ function _M.marker_scan(body, path, win, mt)
   end
   if #body > MARK_MAX then body = string.sub(body, 1, MARK_MAX); trunc = true end
   local lb = string.lower(body)
-  local r = { head = {}, past = {}, bytes = #lb, trunc = trunc }
-  for i = 1, #MARKERS do scan_needle(r, lb, MARKERS[i], win) end
-  if mt == "multipart/form-data" then scan_filenames(r, lb, win) end
+  local r = { head = {}, past = {}, bytes = #lb, trunc = trunc, vtries = {} }
+  for i = 1, #MARKERS do
+    scan_needle(r, lb, MARKERS[i], win)
+    -- A time budget: a body made of a needle's first byte (`eeee…`) makes
+    -- every find compare at every byte. Checked between markers, so it
+    -- bounds the scan to the budget plus one marker's pass.
+    if t0 and i < #MARKERS and now_us() - t0 > MARK_BUDGET_US then r.over = true; break end
+  end
+  if mt == "multipart/form-data" and not r.over then scan_filenames(r, lb, win) end
+  r.vtries = nil
   local t1 = t0 and now_us()
   r.us = (t0 and t1) and (t1 - t0) or nil
   return r
@@ -679,6 +713,7 @@ local function marker_req_line(sh, w, r, host, uri, f)
           " uri=", sanitize(uri, URI_MAX), " ct=", f.ct or "-",
           " len=", f.len and string.format("%d", f.len) or "-",
           " scanned=", string.format("%d", r.bytes), " trunc=", r.trunc and "1" or "0",
+          " cap=", r.cap and "1" or "0", " over=", r.over and "1" or "0",
           " past=", table.concat(past, ","),
           " head=", #head > 0 and table.concat(head, ",") or "-")
 end
@@ -688,6 +723,8 @@ local function marker_count(sh, w, r, host, uri, f)
   count(key(w, "mn"), 1)
   count(key(w, "mbytes"), r.bytes)
   if r.trunc then count(key(w, "mtrunc"), 1) end
+  if r.cap then count(key(w, "mcap"), 1) end
+  if r.over then count(key(w, "mover"), 1) end
   if r.us then
     local us = math.floor(r.us + 0.5)
     count(key(w, "mt", _M.us_bucket(r.us)), 1)
@@ -725,6 +762,8 @@ function _M.marker_summary(get, w)
       .. " n=" .. string.format("%d", n)
       .. " bytes=" .. string.format("%d", get(key(w, "mbytes")) or 0)
       .. " trunc=" .. string.format("%d", get(key(w, "mtrunc")) or 0)
+      .. " cap=" .. string.format("%d", get(key(w, "mcap")) or 0)
+      .. " over=" .. string.format("%d", get(key(w, "mover")) or 0)
       .. " us_sum=" .. string.format("%d", get(key(w, "mus")) or 0)
       .. " us_max=" .. string.format("%d", get(key(w, "mmax")) or 0)
       .. " t=" .. (#hist > 0 and table.concat(hist, ",") or "-")

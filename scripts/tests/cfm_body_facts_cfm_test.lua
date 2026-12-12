@@ -166,6 +166,35 @@ os.remove(tmp)
 check(r.SH:get(key("o", "cut", "le256k")) == 1 and r.SH:get(key("spool")) == 1, "a spooled body: cut, spool")
 check(r.SH:get(key("mn")) == 1 and r.SH:get(key("mp", "php_tag")) == 1, "a spooled body is scanned from its temp file")
 
+-- A scan that raises changes nothing: same answer, same body to the WAF.
+local function outcome(rr) return tostring(rr.ok) .. "|" .. tostring(rr.exited) .. "|" .. tostring(rr.action)
+  .. "|" .. tostring(rr.upstream) .. "|" .. tostring(rr.pass) end
+local probe = "a=" .. string.rep("x", 40 * 1024) .. "&q=1' union select 1,2-- " .. string.rep("y", 10)
+                .. "&s=" .. "<script>alert(1)</script>"
+local seen_body = {}
+local function body_waf(tag)
+  local real = H.real_waf()
+  return setmetatable({ check = function(...)
+    seen_body[tag] = tostring(ngx.ctx.waf_body)
+    return real.check(...)
+  end }, { __index = real })
+end
+local function run_probe(tag)
+  return H.run{ method = "POST", uri = "/wp-login.php", body = "z=<?php eval(1);&" .. probe, waf_fake = body_waf(tag),
+                vars = { http_content_type = "application/x-www-form-urlencoded",
+                         http_content_length = tostring(#probe + 17), server_port = "443", cfm_body_buffered = "1" } }
+end
+local base = run_probe("base")
+local real_markers = bfm.markers
+bfm.markers = function() error("scan boom") end
+local raised = run_probe("raised")
+bfm.markers = real_markers
+check(base.ok and raised.ok, "a raising scan: cfm.lua still ran: " .. tostring(raised.err))
+check(outcome(base) == outcome(raised), "a raising scan leaves the answer: " .. outcome(base) .. " vs " .. outcome(raised))
+check(seen_body.base and #seen_body.base == 32768 and seen_body.base == seen_body.raised,
+      "a raising scan leaves the WAF's body (32 KB, unchanged)")
+check(raised.SH:get(key("mn")) == nil, "a raising scan counts nothing")
+
 -- cfm.lua marks every request it runs on, so the log phase can tell an
 -- exemption (nowaf_exempt / _answered) from a location without it (nolua)
 local seen_ctx
