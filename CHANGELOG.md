@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.12
+
 ### Added
 
 - **ChallengeV2: the confirm ask without a suspect vhost (`noctx`, shadow).**
@@ -47,8 +51,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   an hourly `signal=farm_ja4n_cov` line counts the solves with and without a
   JA4N. It alerts, marks, publishes and notifies nothing; the
   read decides whether the farm key moves to JA4N (`docs/challenge.md` §11).
-
-## 2026.12.12
 
 ### Added
 
