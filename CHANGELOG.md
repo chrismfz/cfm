@@ -22,13 +22,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Fixed
 
-- **MCP `abuse_shadow`: the description no longer says nothing is
-  enforced.** Since 2026.12.11 a `form_abuse` line reading `would_arm=1`
-  also writes the automatic form arm (a 24 h POST challenge on that
-  endpoint); the description said "NOTHING here is enforced" and that a
-  challenge only "WOULD be proposed". It now names the arm, its kill switch
-  and where its arms are recorded, and that `ref_join` feeds the automatic
-  confirm ask (since 2026-12-03); every other signal there is log-only.
+- **The abuse-shadow signals are no longer described as all log-only.**
+  Since 2026.12.11 a `form_abuse` line reading `would_arm=1` can also write
+  the automatic form arm (a 24 h POST challenge on that endpoint), and since
+  2026.12.03 `ref_join` feeds the automatic confirm ask. The MCP
+  `abuse_shadow` and `cfm_log_tail` descriptions, `MCP.md`, the reference
+  `detectors.conf` comment above `ABUSE_SHADOW` and the code comments said
+  nothing there is enforced. They now name both, the form arm's switches
+  (`CHALLENGE_V2_AUTO_FORM = 0` removes the live rules; `ABUSE_SHADOW = 0`
+  or `FORM_ABUSE_SHADOW = 0` only stops new ones) and where its arms are
+  recorded; every other signal is log-only.
 
 - **form_abuse: the `fast` bar never goes above 3 s.** It was half the
   site's own median form-fill delay with no ceiling, so a slow site median

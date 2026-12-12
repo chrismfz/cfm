@@ -117,7 +117,7 @@ func Init(c *config.LoggingConfig) {
 			fmt.Printf("failed to open waf log file %s: %v\n", wafPath, err)
 		}
 
-		// Abuse-shadow log (log-only entity-abuse signals; Signal C, …).
+		// Abuse-shadow log (entity-abuse signals; Signal C, …).
 		abuseShadowPath := "/var/log/cfm/cfm.abuse_shadow.log"
 		if f, err := os.OpenFile(abuseShadowPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600); err == nil {
 			abuseShadowLogFile = f
@@ -228,7 +228,7 @@ func logChallenges(msg, textTail string) {
 	}
 }
 
-// LogfABUSESHADOW writes log-only entity-abuse shadow lines to
+// LogfABUSESHADOW writes the entity-abuse shadow lines to
 // /var/log/cfm/cfm.abuse_shadow.log (Signal C rate outliers, …). Never stdout —
 // it can be chatty during burn-in; falls back to the main log if the dedicated
 // file could not be opened.

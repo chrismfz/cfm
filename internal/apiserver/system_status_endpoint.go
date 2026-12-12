@@ -627,7 +627,9 @@ func handleSystemWAFFPHunt(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleSystemAbuseShadow aggregates the LOG-ONLY abuse-shadow log
+// handleSystemAbuseShadow aggregates the abuse-shadow log (log-only but for
+// form_abuse's would_arm, which can write the automatic form arm, and
+// ref_join, which feeds the confirm ask)
 // (GET /api/v1/system/abuse-shadow?lines=N). Read-only, admin-only. Backs the
 // MCP abuse_shadow tool: it tails /var/log/cfm/cfm.abuse_shadow.log (the
 // entity-abuse burn-in lines, docs/challenge.md §11) and returns
