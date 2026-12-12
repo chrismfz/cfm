@@ -877,7 +877,9 @@ States: **LIVE** (acts), **SHADOW** (logged, acts on nothing), **NOT BUILT**,
 | Signal L `cluster_suspect` | SHADOW | device-shape solve clusters | 145 of 603 had a solve with input | never enforces; may feed P8 S1 |
 | MIN_RPS floor | built, off | vetoes a `score_on` below a rate; moot since P2 unless `…_SCORE_ARM = 1` | — | none |
 | `would_narrow` (one UA / one /24) | REJECTED 12-08 | | §7 | — |
-| HBOS / `hbos=`, `vol_z`, `ref_ext`, `nodewide`, `returning`, `nocookie`, `pre_hbos=` | NOT BUILT | §6 | first replays 12-08 | 12-12 replay |
+| HBOS / `hbos=`, `pre_hbos=` | REJECTED 12-12 | | §6.2, §7 | — |
+| `vol_z`, `ref_ext` | NOT BUILT, next (shadow; decided 12-12) | §6.2 | replays 12-08 and 12-12 | the shadow lines' first read |
+| `nodewide`, `returning`, `nocookie` | NOT BUILT | §6 | — | — |
 
 ### 5.4 The plan behind the readings (P1–P9)
 
@@ -1031,6 +1033,17 @@ The other session's reads of the same day:
 - **Labels are the limit**: 40–59 people's arms, most from two or three
   vhosts.
 
+**What it said** (2026-12-12, `docs/abuse-defense-progress.md` entry "2026-12-12 —
+the P6 replay"; 744 farm and 70 people's arms for HBOS, 258 and 28 for
+`vol_z`):
+
+| Reading | Result | Verdict |
+|---|---|---|
+| HBOS, one-sided, 11 features | AUC 0.66 (big vhosts 0.74, small 0.55). At q ≥ 0.99: 26 % of farm arms, 0 of 70 people's (8 at 0.985–0.989), 0.07 two-in-a-row crossings per unarmed vhost-day; 22 % of farm arms crossed in the 30 min before their arm. Carried by `asn_n`, `h1`, `clients` | no `hbos=` (§7) |
+| `shift=` (max kind, against the vhost's own history) | AUC 0.40, inverted: people's arms shift more (median 74 vs 65) | a reading only; never a farm-ward score |
+| `vol_z` | AUC 0.87: 0.91 under 5 clients per 5 min, 0.94 at 5–20, 0.79 above. Unarmed bins cross z ≥ 5 4–6 times per vhost-day | shadow, never an arm alone (decided 12-12) |
+| `ref_ext` | AUC 0.96 (19 people's arms); people median 36 %, farm 0 %; "z ≥ 5 unless ref_ext ≥ 20 %" keeps 191 of 258 farm arms, 3 of 28 people's | shadow annotation, never an exemption |
+
 ### 6.3 The ~12-21 `would_target` read (decides P8 S1)
 
 Per arm, join the challenge lines (`ip`, `asn`, `cc`, `tls_fp`, `ja4` on
@@ -1145,9 +1158,13 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 2. **`would_narrow`: a challenge narrowed to one UA or one /24**
    (2026-12-08). Median cover 22 % / 6 %; 2 of 101 arms qualify; farms
    rotate UAs, and where one UA covered the crowd the farm solved too.
-3. **An in-daemon `hbos=` now** (2026-12-08). AUC 0.50 on the first pass;
-   the daemon keeps no histograms until a replay says which features earn
-   them.
+3. **An in-daemon `hbos=`** (2026-12-08; again, for good, 2026-12-12).
+   AUC 0.50 on the first pass. The week's replay, one-sided and one feature
+   per family, reached 0.66: it is carried by `asn_n`, `h1` and `clients`
+   (spread and volume above the vhost's own normal), which `vol_z` measures
+   directly and better (0.87). Its categorical twin `shift=` read inverted
+   (0.40): a real crowd is new against the normal, a returning farm is the
+   normal (§6.2).
 4. **An isolation forest for the vhost's normal** (P6 design, 2026-12-05).
    It needs batch training and rebuilds, has no graceful online decay, is
    heavier in the daemon and explains itself poorly; HBOS (and an ensemble
@@ -1184,7 +1201,7 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 
 | Date | Item | Who decides |
 |---|---|---|
-| **2026-12-12** | The replay (§6.2): HBOS redone, `vol_z` by size, `ref_ext`, `shift=`, `arm_farm`, the farm-pass gap; **P3 decision** (bots out of the uniqIP count; P2 was decided 2026-12-11) | operator |
+| **2026-12-12** | ~~The replay (§6.2)~~ done 12-12: no `hbos=`, `vol_z` + `ref_ext` as shadow. Still open from it: `arm_farm` over the week, the farm-pass gap; **P3 decision** (bots out of the uniqIP count; P2 was decided 2026-12-11) | operator |
 | 2026-12-12 | P4 (early lift, backoff with `skip_humans`): read the re-arms after a `would_lift` with the replay's week (no date was set before; proposed) | operator |
 | ~2026-12-14 | `signal=distributed`: first week read (logged since 12-07) | read |
 | **2026-12-22** | D3 review of the traffic mix's `automation` class and the distributed tell (§5.3): keep as a label / feed a would-challenge shadow / retune / retire | operator |
@@ -1192,7 +1209,7 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 | ~2026-12-18 | P1 `contra`: the two-week read since 12-04 | operator |
 | **~2026-12-21** | P8 `would_target` two-week read (§6.3) → S1 or not | operator |
 | after ~12-21 | S0b and `shape=` (each a shadow first) | operator |
-| after 12-12, if it reads well | `vol_z` + `nodewide` + `ref_ext` as shadow lines (`vol_z` needs a store on disk) | operator |
+| next (decided 12-12) | `vol_z` + `ref_ext` as shadow lines (`vol_z` needs a store on disk; `ref_ext` the ingest's `ref` column); `nodewide` later | build |
 | next | **§4 G0** (the groups view, display only, with each group's path pattern and cost); approved 2026-12-08, picked after §3 was measured and not built | operator |
 | ~2026-12-15 | The crawler-files exemption's first week: `up=cfm_challenge` on the crawler files under automatic arms should be ~0; `crawler_files_budget` lines and who sends them | operator |
 | after G0 | §4 G1 `would_group=` shadow: people caught, what is knowable before the challenge; G2 only if G1 catches no people | operator |

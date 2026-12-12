@@ -240,6 +240,13 @@ Expected output semantics:
 - `cfm health json` is stable machine-readable output for scripts/integration.
 - `cfm health watch` emits a banner with effective interval, then one line per sample.
 - `cfm health live` requires a TTY; otherwise it safely degrades to watch output.
+- `cfm health live [--interval 2s]` draws CPU, RAM, the fullest mount and
+  network (in/out) over a 1m / 5m / 15m window (`w`; a dot is the highest
+  reading it covers), then the disk mounts, the runtime, the service states
+  and the SMART devices. `tab` picks a table, `enter` shows its row whole (a
+  service's last error, a disk's probe error), `g` draws the charts in
+  blocks for a font without braille, `p` pauses, `?` lists the keys. It
+  needs 70x20; a narrow terminal hides some columns (`enter` shows them all).
 
 ## `cfm edge`
 

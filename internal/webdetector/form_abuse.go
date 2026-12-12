@@ -19,12 +19,14 @@ import (
 	"cfm/internal/logging"
 )
 
-// The form_abuse signal (docs/form-abuse.md §4, P9 F0): SHADOW ONLY. It reads
+// The form_abuse signal (docs/form-abuse.md §4, P9 F0). It reads
 // the POSTs a vhost's form endpoints receive (registration, password reset,
 // contact, newsletter; form_abuse_endpoints.go names them) and writes where an
 // arm WOULD be proposed: a [abuse-shadow] signal=form_abuse line, a daily
 // form_abuse detection_history row, and the readings in the admin-only
-// vhost-profile. It decides, challenges and blocks nothing.
+// vhost-profile. The signal itself challenges nothing; since 2026-12-11 the
+// would_arm readings tick() returns feed the automatic form arm
+// (form_autoarm.go, applyFormArms; kill switch CHALLENGE_V2_AUTO_FORM = 0).
 //
 // Package state (formAbuse), not the Engine's: a detectors.conf reload builds
 // a new Engine and must not lose the 14-day baseline, which is also saved to
@@ -888,6 +890,20 @@ func formKindOf(rec LogRec, path, rawQuery string, ff formField, hasFF bool) (ki
 			return "", false, false
 		}
 		pathOnly = !strings.Contains(line.Pattern, "?")
+		if line.Kind == "reset" && formResetTwoStep(line.Pattern) && hasFF && ff.BodyRead && len(ff.Fields) == 0 {
+			// A reset flow posts twice to the same endpoint: the request
+			// (user_login, and WooCommerce's nonce: the mail goes out) and,
+			// from the mailed link, the new password (reset_key, password_1,
+			// pass1, rp_key, …, none of them a FORM_FIELDS name; WooCommerce's
+			// action=newaccount too). Only the request can mail anyone;
+			// counting both read every person twice (tiefagasimero.com
+			// 2026-12-11: ~8 people, 16 POSTs). The step is a body carrying
+			// no form-field name at all: a registration, contact or
+			// newsletter body posted to the reset URL (their handlers run on
+			// any URL) still counts when it carries a FORM_FIELDS name, and so does a POST with no facts (b=0).
+			// Never keyed on the query: PHP acts on the last `action=`.
+			return "", false, false
+		}
 		if formAccountPage(line.Pattern) && hasFF && ff.BodyRead {
 			switch {
 			case ff.has("woocommerce-lost-password-nonce"):

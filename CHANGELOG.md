@@ -37,8 +37,34 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   variants and paths; `t` / `b` there act on that UA. A failed rules read
   keeps the last list (marked) instead of showing none, and "IP tracking"
   says on for the 10 minutes a drilldown turns it on.
+- **`cfm health live` rewritten on Bubble Tea**, in the look of `cfm
+  mysqltop` and `cfm webtop` (`internal/tui`; dark or light palette from the
+  terminal). Everything the termui screen showed is still there: the CPU,
+  RAM, disk (fullest mount) and network charts over a 1m / 5m / 15m window
+  (`w`), the disk mounts, the runtime (cfm daemon, DNAT), the service states
+  and the SMART devices. New: the charts are braille (`g` for blocks), a
+  window wider than the chart shows the highest reading per dot instead of
+  only its first minutes, a strip with load, the CPU split, memory, swap,
+  conntrack and the mail queue, the edge path's states under Runtime, every
+  table scrolls (`tab` picks one; the SMART list was cut at 8 disks) and
+  `enter` shows a row whole (a service's last error, a disk's probe error).
+  A read that does not come back in 10 s (or three intervals) is an error,
+  and the header says NO ANSWER instead of live while one is late.
+  `--no-color` turns the colours off. It needs 70x20 (the old screen drew
+  at any size). Keys: `q` quit, `p` / space pause, `r` refresh, `?` help.
 
 ### Fixed
+
+- **The abuse-shadow signals are no longer described as all log-only.**
+  Since 2026.12.11 a `form_abuse` line reading `would_arm=1` can also write
+  the automatic form arm (a 24 h POST challenge on that endpoint), and since
+  2026.12.03 `ref_join` feeds the automatic confirm ask. The MCP
+  `abuse_shadow` and `cfm_log_tail` descriptions, `MCP.md`, the reference
+  `detectors.conf` comment above `ABUSE_SHADOW` and the code comments said
+  nothing there is enforced. They now name both, the form arm's switches
+  (`CHALLENGE_V2_AUTO_FORM = 0` removes the live rules; `ABUSE_SHADOW = 0`
+  or `FORM_ABUSE_SHADOW = 0` only stops new ones) and where its arms are
+  recorded; every other signal is log-only.
 
 - **form_abuse: the `fast` bar never goes above 3 s.** It was half the
   site's own median form-fill delay with no ceiling, so a slow site median
@@ -50,6 +76,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   and nothing was challenged. The bar is now half the site's median, at
   most 3 s. Across the fleet's logs, the only farm that read `fast` above
   3 s also armed on `seq`, 1 h 45 m later.
+
+- **form_abuse: a password reset counts its request only.** A reset posts
+  twice to the same endpoint: the request (the mail goes out) and, from the
+  mailed link, the new password. Both counted, so every person read as two
+  POSTs (tiefagasimero.com, 2026-12-11: ~8 people, 16 POSTs), which matters
+  because a `would_arm` reading now writes the automatic form arm. On
+  WooCommerce's `/my-account/lost-password/` and WordPress's
+  `wp-login.php?action=rp` / `resetpass`, a POST whose body carries no
+  form-field name the edge reads is no longer counted. A POST with no facts
+  still counts.
 
 ## 2026.12.12
 

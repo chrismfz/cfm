@@ -208,7 +208,19 @@ The doctrine is challenge-arming.md §5.1. For forms it means:
 **Kinds** are labelled and two are left out:
 - `register`, `reset`, `contact`, `newsletter`, `learned`;
 - `comment` (`wp-comments-post.php`) and `checkout` (`?wc-ajax=checkout`,
-  the store API) are excluded.
+  the store API) are excluded;
+- so is a reset flow's second step, setting the new password from the
+  mailed link, on WooCommerce's `/my-account/lost-password/` and WordPress's
+  `wp-login.php?action=rp` / `resetpass`: a POST there whose body carries no
+  form-field name at all (the step posts `password_1`, `pass1`, `rp_key`, …). Only the request mails
+  anyone; counting both read every person twice (tiefagasimero.com,
+  2026-12-11: ~8 people, 16 POSTs). It is told apart by the facts, never
+  by the query (PHP acts on the last `action=`); a registration, contact or
+  newsletter body posted to those URLs (their handlers run on any URL)
+  still counts when its fields are ones the edge reads, and so does a POST with no facts (`b=0`). An automatic form arm on the
+  endpoint still challenges the second step, which the AJAX guard no longer
+  sees (WooCommerce and WordPress post it as a plain form, which the
+  challenge stores and replays).
 
 **Login is not this.** It is the login ledger's (`login_*` rows), but the
 ledger reads only paths containing "login" / "admin". WooCommerce
@@ -386,8 +398,10 @@ Where it differs from the plan above, or fills it in:
   account page the edge's facts split register (`register` / the register
   nonce), reset (the lost-password nonce) and login (not counted); with no
   facts (`b=0`, an older edge) an account-page POST is not counted, since
-  it may be a login. Other known endpoints with `b=0` count as the
-  table's kind.
+  it may be a login. On the reset lines that share their endpoint with
+  the new-password step, a POST whose facts hold no form-field name is
+  that step and is not counted (§3). Other known endpoints with `b=0`
+  count as the table's kind.
 - **Creating an endpoint** needs a POST the origin answered below 400, or
   one CFM challenged (a 404 flood creates nothing), and a /24 (/48)
   holding at most 8 live endpoints it created on the vhost (4 for a

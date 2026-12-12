@@ -522,6 +522,11 @@ _M._auth_field = auth_field -- exposed for scripts/tests/cfm_log_auth_test.lua
 -- line that is not a login POST, column 14 is "-": an older daemon (which
 -- reads 15 columns) then sees "-\t<facts>" as its login column, which it
 -- refuses (the tag holds "="), and ships with this module anyway.
+-- The daemon reads a b=1 body with none of these names on a reset line that
+-- shares its endpoint with the new-password step (WooCommerce lost-password,
+-- wp-login rp/resetpass) as that step, and does not count it
+-- (form_abuse.go formKindOf): adding a name that step posts (password_1,
+-- pass1, rp_key, reset_key, …) would count every reset twice again.
 local FORM_FIELDS = {
   register = true, login = true, email = true, user_email = true, username = true,
   user_login = true, password = true, pwd = true, log = true, user_pass = true,
