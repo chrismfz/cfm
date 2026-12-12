@@ -6,7 +6,6 @@ import (
 	"image/color"
 	"math"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -284,21 +283,8 @@ func mysqlLiveUI(baseURL, filterUser, filterDB string) error {
 	return err
 }
 
-// localHostname is this machine's name when baseURL is the local daemon
-// (the header shows which server you are looking at); "" otherwise.
-func localHostname(baseURL string) string {
-	u, err := url.Parse(baseURL)
-	if err != nil {
-		return ""
-	}
-	switch u.Hostname() {
-	case "127.0.0.1", "localhost", "::1":
-		if h, err := os.Hostname(); err == nil {
-			return h
-		}
-	}
-	return ""
-}
+// localHostname is this machine's name when baseURL is the local daemon.
+func localHostname(baseURL string) string { return tui.LocalHostname(baseURL) }
 
 func (m *liveModel) Init() tea.Cmd {
 	m.inflight = true
