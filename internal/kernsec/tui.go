@@ -1,3 +1,19 @@
+// `cfm kernsec live`: the interactive kernsec audit, on Bubble Tea in the
+// look of the other CFM TUIs (internal/tui). Three panes: the rule groups,
+// the rules of the selected group, and the selected rule's detail. `m`
+// switches to the loaded-modules signature audit (tui_modules.go).
+//
+// Key bindings (rules screen):
+//
+//	←/→ tab h/l   pane (groups / rules)
+//	↑/↓ j/k       move (pgup/pgdn, home/end, g/G)
+//	enter         groups: go to the rules; rules: the rule's detail, whole
+//	e / d / u     queue enable / disable / undo the selected rule
+//	a             apply the queued changes (asks; y confirms)
+//	x             discard the queued changes
+//	/ c           filter (rule, group or id) / clear it
+//	m             the loaded-modules signature audit
+//	r t ? q       refresh, text mode, help + state legend, quit
 package kernsec
 
 import (
@@ -8,9 +24,10 @@ import (
 	"strings"
 	"time"
 
-	ui "github.com/gizak/termui/v3"
-	"github.com/gizak/termui/v3/widgets"
+	tea "charm.land/bubbletea/v2"
 	"golang.org/x/term"
+
+	"cfm/internal/tui"
 )
 
 // IsTTY reports whether stdout is attached to a terminal. Used by the
@@ -28,6 +45,13 @@ const (
 	focusRules  = 1
 )
 
+const (
+	kernsecTick     = 5 * time.Second
+	kernsecFlashFor = 3 * time.Second
+	kernsecMinW     = 70
+	kernsecMinH     = 16
+)
+
 // groupKey is one row in the LEFT pane: a (Tier, Kind, Group) tuple
 // from the audit set, with the count of rules that share it. Used for
 // hierarchical navigation — operator picks a group on the left, sees
@@ -40,706 +64,466 @@ type groupKey struct {
 	Count int
 }
 
+func (g groupKey) id() string { return fmt.Sprintf("%d|%s|%s", g.Tier, g.Kind, g.Group) }
+
+type kernsecTickMsg time.Time
+
+type kernsecRowsMsg struct {
+	at   time.Time
+	rows []AuditRow
+}
+
+type kernsecApplyMsg struct {
+	applied map[string]RuleOverride // what was committed
+	text    string
+	lvl     tui.Level
+	ok      bool
+}
+
+type kernsecModulesMsg struct{ audit *ModuleAudit }
+
+type kernsecModel struct {
+	th   tui.Theme
+	w, h int
+	host string
+
+	bootMode string
+	allRows  []AuditRow // as read, sorted by tier
+	rows     []AuditRow // after the filter
+	groups   []groupKey
+	inGroup  []AuditRow // rules of the selected group
+
+	groupsT, rulesT *tui.Table
+	focus           int
+
+	// pending maps rule ID -> queued RuleOverride. The user stages
+	// enable/disable with e/d/u and commits the batch with `a`. Held
+	// only in TUI memory until apply; `x` discards.
+	pending map[string]RuleOverride
+
+	input  tui.LineInput
+	filter string
+
+	flash    string
+	flashLvl tui.Level
+	flashAt  time.Time
+
+	modal        *tui.Modal
+	confirmApply map[string]RuleOverride // the batch the open question asks about
+	applying     bool
+	loading      bool
+	updated      time.Time
+	toText       bool
+
+	mods *modulesScreen // non-nil while the modules screen is up
+
+	// The I/O, replaceable in tests.
+	load        func() []AuditRow
+	loadModules func() *ModuleAudit
+	isRoot      func() bool
+	commit      func(batch map[string]RuleOverride) kernsecApplyMsg
+}
+
+func newKernsecModel() *kernsecModel {
+	m := &kernsecModel{
+		th:          tui.DefaultTheme(),
+		w:           120,
+		h:           36,
+		groupsT:     tui.NewTable(groupColumns()...),
+		rulesT:      tui.NewTable(ruleColumns()...),
+		pending:     map[string]RuleOverride{},
+		input:       tui.LineInput{Prompt: "filter: "},
+		load:        buildAuditRowsForTUI,
+		loadModules: CollectModuleAudit,
+		isRoot:      func() bool { return os.Geteuid() == 0 },
+		commit:      commitOverrides,
+	}
+	return m
+}
+
 // RunTUI launches the interactive kernsec audit. switchToText is set
 // when the user pressed 't' to drop to plain-text mode; the caller
 // should run RunStatus afterwards.
 func RunTUI() (switchToText bool, err error) {
-	if initErr := ui.Init(); initErr != nil {
-		return false, fmt.Errorf("termui init: %w", initErr)
+	m := newKernsecModel()
+	m.bootMode = DetectBackend(RealFS{}).Label()
+	if h, herr := os.Hostname(); herr == nil {
+		m.host = tui.Clean(h)
 	}
-	defer ui.Close()
-
-	bootMode := DetectBackend(RealFS{}).Label()
-
-	header := widgets.NewParagraph()
-	header.Border = false
-	header.PaddingLeft = 1
-
-	// LEFT pane — distinct groups with rule counts.
-	groupsTable := widgets.NewTable()
-	groupsTable.Title = " Groups "
-	groupsTable.RowSeparator = false
-	groupsTable.FillRow = false
-	// TIER | KIND | GROUP | COUNT
-	groupsTable.ColumnWidths = []int{4, 8, 24, 4}
-	groupsTable.TextAlignment = ui.AlignLeft
-
-	// MIDDLE pane — rules belonging to the currently-selected group.
-	rulesTable := widgets.NewTable()
-	rulesTable.Title = " Rules "
-	rulesTable.RowSeparator = false
-	rulesTable.FillRow = false
-	// STATE | RULE (RULE width is computed each render from panel Dx).
-	rulesTable.ColumnWidths = []int{9, 30}
-	rulesTable.TextAlignment = ui.AlignLeft
-
-	// RIGHT pane — detail for the selected rule.
-	detail := widgets.NewParagraph()
-	detail.Title = " Detail "
-	detail.WrapText = true
-	detail.PaddingLeft = 1
-	detail.PaddingRight = 1
-
-	footer := widgets.NewParagraph()
-	footer.Border = false
-	footer.PaddingLeft = 1
-
-	grid := ui.NewGrid()
-	layout := func() {
-		w, h := ui.TerminalDimensions()
-		grid.SetRect(0, 0, w, h)
-		grid.Set(
-			ui.NewRow(0.08, ui.NewCol(1.0, header)),
-			ui.NewRow(0.84,
-				ui.NewCol(0.25, groupsTable),
-				ui.NewCol(0.30, rulesTable),
-				ui.NewCol(0.45, detail),
-			),
-			ui.NewRow(0.08, ui.NewCol(1.0, footer)),
-		)
+	m.setRows(m.load(), time.Now())
+	if _, err := tea.NewProgram(m).Run(); err != nil {
+		return false, err
 	}
-	layout()
+	return m.toText, nil
+}
 
-	allRows := buildAuditRowsForTUI()
-	sort.SliceStable(allRows, func(i, j int) bool {
-		return allRows[i].Tier < allRows[j].Tier
-	})
-	rows := allRows
-	var groups []groupKey
-	var rulesInGroup []AuditRow
-	groupCursor, groupOffset := 0, 0
-	ruleCursor, ruleOffset := 0, 0
-	focus := focusGroups
-	// pending maps rule ID -> queued RuleOverride. The user stages
-	// enable/disable with e/d/u and commits the batch with `a`. Held
-	// only in TUI memory until apply; `x` discards.
-	pending := map[string]RuleOverride{}
-	statusMsg := ""
-	statusUntil := time.Time{}
-	showHelp := false
-	filterEditing := false
-	filterBuf := ""
-	activeFilter := ""
+func (m *kernsecModel) Init() tea.Cmd {
+	return tea.Batch(kernsecTickCmd(), tea.RequestBackgroundColor)
+}
 
-	recomputeRulesInGroup := func() {
-		rulesInGroup = rulesInGroup[:0]
-		if groupCursor < 0 || groupCursor >= len(groups) {
-			ruleCursor, ruleOffset = 0, 0
-			return
+func kernsecTickCmd() tea.Cmd {
+	return tea.Tick(kernsecTick, func(t time.Time) tea.Msg { return kernsecTickMsg(t) })
+}
+
+func (m *kernsecModel) loadCmd() tea.Cmd {
+	if m.loading {
+		return nil
+	}
+	m.loading = true
+	load := m.load
+	return func() tea.Msg { return kernsecRowsMsg{at: time.Now(), rows: load()} }
+}
+
+func (m *kernsecModel) setFlash(s string, l tui.Level) {
+	m.flash, m.flashLvl, m.flashAt = strings.Join(strings.Fields(tui.Clean(s)), " "), l, time.Now()
+}
+
+func (m *kernsecModel) tooSmall() bool { return m.w < kernsecMinW || m.h < kernsecMinH }
+
+func (m *kernsecModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.w, m.h = msg.Width, msg.Height
+		if m.tooSmall() {
+			// The screen cannot show a question: drop it, never answer
+			// it blind.
+			m.modal, m.confirmApply = nil, nil
 		}
-		g := groups[groupCursor]
-		for _, r := range rows {
+	case tea.BackgroundColorMsg:
+		m.th = tui.ThemeFor(msg.IsDark())
+	case kernsecTickMsg:
+		cmds := []tea.Cmd{kernsecTickCmd()}
+		if !m.applying {
+			cmds = append(cmds, m.loadCmd())
+		}
+		return m, tea.Batch(cmds...)
+	case kernsecRowsMsg:
+		m.loading = false
+		m.setRows(msg.rows, msg.at)
+	case kernsecApplyMsg:
+		m.applying = false
+		m.setFlash(msg.text, msg.lvl)
+		if msg.ok {
+			// Drop what was committed; a change queued while it ran stays.
+			for id, ov := range msg.applied {
+				if cur, ok := m.pending[id]; ok && cur == ov {
+					delete(m.pending, id)
+				}
+			}
+			m.rebuild()
+			m.loading = false
+			return m, m.loadCmd()
+		}
+	case kernsecModulesMsg:
+		if m.mods != nil {
+			m.mods.setAudit(msg.audit)
+		}
+	case tea.KeyPressMsg:
+		return m, m.handleKey(msg)
+	}
+	return m, nil
+}
+
+// setRows takes one read of the audit rows.
+func (m *kernsecModel) setRows(rows []AuditRow, at time.Time) {
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Tier < rows[j].Tier })
+	m.allRows = rows
+	m.updated = at
+	m.applyFilter()
+}
+
+// applyFilter keeps the rows whose rule, group or id contains the filter
+// (case-insensitive), then rebuilds the panes.
+func (m *kernsecModel) applyFilter() {
+	if m.filter == "" {
+		m.rows = m.allRows
+	} else {
+		needle := strings.ToLower(m.filter)
+		m.rows = nil
+		for _, r := range m.allRows {
+			if strings.Contains(strings.ToLower(r.Display), needle) ||
+				strings.Contains(strings.ToLower(r.Group), needle) ||
+				strings.Contains(strings.ToLower(r.ID), needle) {
+				m.rows = append(m.rows, r)
+			}
+		}
+	}
+	m.rebuild()
+}
+
+// rebuild refills both tables from m.rows; the cursors stay on the same
+// group and rule (by id) when they are still there.
+func (m *kernsecModel) rebuild() {
+	m.groups = buildGroupList(m.rows)
+	m.groupsT.SetRows(buildGroupRows(m.rows, m.groups, m.pending))
+	m.rebuildRules()
+}
+
+func (m *kernsecModel) rebuildRules() {
+	m.inGroup = m.inGroup[:0]
+	if g, ok := m.selectedGroup(); ok {
+		for _, r := range m.rows {
 			if r.Tier == g.Tier && r.Kind == g.Kind && r.Group == g.Group {
-				rulesInGroup = append(rulesInGroup, r)
+				m.inGroup = append(m.inGroup, r)
 			}
 		}
-		if ruleCursor >= len(rulesInGroup) {
-			ruleCursor = len(rulesInGroup) - 1
-		}
-		if ruleCursor < 0 {
-			ruleCursor = 0
-		}
-		ruleOffset = 0
 	}
-
-	recomputeGroups := func() {
-		groups = buildGroupList(rows)
-		if groupCursor >= len(groups) {
-			groupCursor = len(groups) - 1
-		}
-		if groupCursor < 0 {
-			groupCursor = 0
-		}
-		groupOffset = 0
-		recomputeRulesInGroup()
-	}
-
-	applyFilter := func() {
-		if activeFilter == "" {
-			rows = allRows
-		} else {
-			needle := strings.ToLower(activeFilter)
-			rows = rows[:0]
-			for _, r := range allRows {
-				if strings.Contains(strings.ToLower(r.Display), needle) ||
-					strings.Contains(strings.ToLower(r.Group), needle) ||
-					strings.Contains(strings.ToLower(r.ID), needle) {
-					rows = append(rows, r)
-				}
-			}
-		}
-		recomputeGroups()
-	}
-
-	// pageSizeOf computes how many data rows fit in a Table's inner
-	// viewport (minus 1 for the sticky header). On first render the
-	// Grid hasn't called Draw yet (gizak/termui/v3 grid.go:154 is what
-	// sets child Rects), so t.Inner.Dy() is 0. Fall back to the
-	// terminal-height fraction the layout assigns to the middle row.
-	pageSizeOf := func(t *widgets.Table) int {
-		n := t.Inner.Dy() - 1
-		if n < 1 {
-			_, h := ui.TerminalDimensions()
-			n = int(float64(h)*0.84) - 3
-		}
-		if n < 1 {
-			n = 1
-		}
-		return n
-	}
-	groupsPageSize := func() int { return pageSizeOf(groupsTable) }
-	rulesPageSize := func() int { return pageSizeOf(rulesTable) }
-
-	clampOffset := func(cursor, length, page int, offset *int) {
-		if cursor < *offset {
-			*offset = cursor
-		}
-		if cursor >= *offset+page {
-			*offset = cursor - page + 1
-		}
-		max := length - page
-		if max < 0 {
-			max = 0
-		}
-		if *offset > max {
-			*offset = max
-		}
-		if *offset < 0 {
-			*offset = 0
-		}
-	}
-
-	rebuildGroupsTable := func() {
-		clampOffset(groupCursor, len(groups), groupsPageSize(), &groupOffset)
-		ps := groupsPageSize()
-		end := groupOffset + ps
-		if end > len(groups) {
-			end = len(groups)
-		}
-		visible := groups[groupOffset:end]
-
-		rs := make([][]string, 0, len(visible)+1)
-		rs = append(rs, []string{"TIER", "KIND", "GROUP", "N"})
-		for _, g := range visible {
-			rs = append(rs, []string{
-				"T" + g.Tier.label(),
-				string(g.Kind),
-				g.Group,
-				fmt.Sprintf("%d", g.Count),
-			})
-		}
-		groupsTable.Rows = rs
-		groupsTable.RowStyles = make(map[int]ui.Style, len(visible)+1)
-		groupsTable.RowStyles[0] = ui.NewStyle(ui.ColorCyan, ui.ColorClear, ui.ModifierBold)
-		for i, g := range visible {
-			groupsTable.RowStyles[i+1] = ui.NewStyle(groupWorstColor(rows, g, pending))
-		}
-		if groupCursor >= groupOffset && groupCursor < end {
-			sel := groupCursor - groupOffset + 1
-			selColor := groupWorstColor(rows, groups[groupCursor], pending)
-			if focus == focusGroups {
-				groupsTable.RowStyles[sel] = ui.NewStyle(ui.ColorBlack, selColor)
-			} else {
-				groupsTable.RowStyles[sel] = ui.NewStyle(selColor, ui.ColorClear, ui.ModifierBold)
-			}
-		}
-		groupsTable.BorderStyle = paneBorderStyle(focus == focusGroups)
-		groupsTable.TitleStyle = paneTitleStyle(focus == focusGroups)
-	}
-
-	rebuildRulesTable := func() {
-		clampOffset(ruleCursor, len(rulesInGroup), rulesPageSize(), &ruleOffset)
-		ps := rulesPageSize()
-		end := ruleOffset + ps
-		if end > len(rulesInGroup) {
-			end = len(rulesInGroup)
-		}
-		visible := rulesInGroup[ruleOffset:end]
-
-		// Fill the RULE column with whatever's left in the panel after
-		// the STATE column. termui doesn't auto-size a "0" width column
-		// (widgets/table.go:51 uses the slice verbatim), so we recompute
-		// each render. Falls back to terminal-dim on the first frame
-		// when Inner.Dx() is still zero — see pageSizeOf rationale.
-		ruleW := rulesTable.Inner.Dx() - 9 - 1
-		if ruleW <= 0 {
-			w, _ := ui.TerminalDimensions()
-			ruleW = int(float64(w)*0.30) - 9 - 2
-		}
-		if ruleW < 8 {
-			ruleW = 8
-		}
-		rulesTable.ColumnWidths = []int{9, ruleW}
-
-		rs := make([][]string, 0, len(visible)+1)
-		rs = append(rs, []string{"STATE", "RULE"})
-		for _, r := range visible {
-			rs = append(rs, []string{
-				stateCell(r, pending),
-				r.Display,
-			})
-		}
-		rulesTable.Rows = rs
-		rulesTable.RowStyles = make(map[int]ui.Style, len(visible)+1)
-		rulesTable.RowStyles[0] = ui.NewStyle(ui.ColorCyan, ui.ColorClear, ui.ModifierBold)
-		for i, r := range visible {
-			rulesTable.RowStyles[i+1] = ui.NewStyle(rowColor(r, pending))
-		}
-		if ruleCursor >= ruleOffset && ruleCursor < end {
-			sel := ruleCursor - ruleOffset + 1
-			selColor := rowColor(rulesInGroup[ruleCursor], pending)
-			if focus == focusRules {
-				rulesTable.RowStyles[sel] = ui.NewStyle(ui.ColorBlack, selColor)
-			} else {
-				rulesTable.RowStyles[sel] = ui.NewStyle(selColor, ui.ColorClear, ui.ModifierBold)
-			}
-		}
-		rulesTable.BorderStyle = paneBorderStyle(focus == focusRules)
-		rulesTable.TitleStyle = paneTitleStyle(focus == focusRules)
-		// Title gains the current group so the operator always knows
-		// which group's rules are listed.
-		if len(groups) > 0 && groupCursor < len(groups) {
-			rulesTable.Title = fmt.Sprintf(" Rules — %s (%d) ",
-				groups[groupCursor].Group, len(rulesInGroup))
-		} else {
-			rulesTable.Title = " Rules "
-		}
-	}
-
-	renderHeader := func() {
-		warns := 0
-		for _, r := range rows {
-			if r.State != StateOK && r.State != StateSKIP && r.State != StateOFF && r.State != StateEXT {
-				warns++
-			}
-		}
-		header.Text = fmt.Sprintf(
-			"[cfm kernsec](fg:cyan,mod:bold)  •  boot mode: [%s](fg:white,mod:bold)  •  rules: %d  •  warnings: [%d](fg:%s)  •  updated: %s",
-			bootMode, len(rows), warns, warnsColorName(warns), time.Now().Format("15:04:05"),
-		)
-		if msg := bootDivergenceMsg(rows); msg != "" {
-			header.Text += fmt.Sprintf("  •  [BOOT: %s](fg:yellow,mod:bold)", msg)
-		}
-	}
-
-	renderDetail := func() {
-		if showHelp {
-			detail.Text = legendText()
-			return
-		}
-		if ruleCursor < 0 || ruleCursor >= len(rulesInGroup) {
-			detail.Text = ""
-			return
-		}
-		r := rulesInGroup[ruleCursor]
-		var b strings.Builder
-		fmt.Fprintf(&b, "[Selected:](fg:cyan,mod:bold) %s\n\n", r.Display)
-		fmt.Fprintf(&b, "[State:](fg:cyan)  [%s](fg:%s,mod:bold)\n", r.State, StateColorName(r.State))
-		if explanation := stateExplanation(r.State, r.Kind); explanation != "" {
-			fmt.Fprintf(&b, "        %s\n", explanation)
-		}
-		if r.Reason != "" {
-			fmt.Fprintf(&b, "[Reason:](fg:cyan) %s\n", r.Reason)
-		}
-		for _, note := range r.Advisories {
-			fmt.Fprintf(&b, "[Note:](fg:yellow,mod:bold) %s\n", note)
-		}
-		fmt.Fprintf(&b, "\n[Description:](fg:cyan)\n  %s\n\n", r.Description)
-		fmt.Fprintf(&b, "[Affects:](fg:cyan)\n  %s\n\n", r.Affects)
-		fmt.Fprintf(&b, "[Live state:](fg:cyan)\n")
-		switch r.Kind {
-		case KindSysctl:
-			switch r.State {
-			case StateSKIP:
-				fmt.Fprintln(&b, "  /proc/sys: missing on this kernel")
-			case StateOK:
-				fmt.Fprintf(&b, "  /proc/sys: %s\n", r.LiveValue)
-			case StateEXT:
-				owner := "another cfm component"
-				if r.Reason != "" {
-					owner = r.Reason
-				}
-				if r.LiveValue == "" {
-					fmt.Fprintf(&b, "  /proc/sys: not exposed by this kernel  (%s)\n", owner)
-				} else {
-					fmt.Fprintf(&b, "  /proc/sys: %s  (%s; kernsec audits but does not enforce)\n",
-						r.LiveValue, owner)
-				}
-			default:
-				fmt.Fprintf(&b, "  /proc/sys: %s  (expected %s)\n", r.LiveValue, r.ExpectedValue)
-			}
-		case KindBoot:
-			fmt.Fprintf(&b, "  /proc/cmdline:    %s\n", presence(r.InCurrent))
-			switch {
-			case r.NextBootKnown:
-				fmt.Fprintf(&b, "  next-boot config: %s\n", presence(r.InNextBoot))
-			case r.Error != "":
-				fmt.Fprintf(&b, "  next-boot config: [unreadable](fg:yellow)\n")
-				fmt.Fprintf(&b, "  bootloader error: %s\n", r.Error)
-			default:
-				fmt.Fprintln(&b, "  next-boot config: unknown (could not read bootloader)")
-			}
-		case KindModule:
-			fmt.Fprintf(&b, "  blacklisted in modprobe.d: %s\n", presence(r.BlacklistedInFile))
-			fmt.Fprintf(&b, "  currently loaded:          %s\n", presence(r.Loaded))
-			fmt.Fprintf(&b, "  built into this kernel:    %s\n", presence(r.PresentOnKernel))
-			if r.State == StateLOADED {
-				fmt.Fprintln(&b, "")
-				fmt.Fprintln(&b, "  [Note:](fg:yellow,mod:bold) blacklist active but module still loaded.")
-				fmt.Fprintln(&b, "  Reboot or `rmmod` for the blacklist to take effect.")
-			}
-		case KindMount:
-			fmt.Fprintf(&b, "  mount point:        %s\n", r.MountPoint)
-			fmt.Fprintf(&b, "  recommended:        %s\n", r.RecommendedOptions)
-			if r.CurrentOptions == "" {
-				fmt.Fprintln(&b, "  current /proc/mounts: not separately mounted")
-			} else {
-				fmt.Fprintf(&b, "  current /proc/mounts: %s\n", r.CurrentOptions)
-			}
-			// Bind sibling: surface the inheritance explicitly so an
-			// operator looking at /var/tmp can see at a glance why
-			// it's green ("inherits from /tmp") rather than wonder
-			// whether the audit was correctly evaluating it.
-			if r.BindPrimaryPath != "" {
-				if r.State == StateOK {
-					fmt.Fprintf(&b, "  bind of:            %s  (inherits hardening)\n", r.BindPrimaryPath)
-				} else {
-					fmt.Fprintf(&b, "  bind of:            %s  (fix the primary row to inherit)\n", r.BindPrimaryPath)
-				}
-			}
-			fmt.Fprintln(&b, "")
-			if r.State == StatePEND {
-				fmt.Fprintln(&b, "  [Note:](fg:yellow,mod:bold) hardening persisted but live remount pending.")
-				fmt.Fprintln(&b, "  Reboot to converge — services with PrivateTmp=yes make a live remount unsafe.")
-			} else {
-				fmt.Fprintln(&b, "  [Note:](fg:cyan,mod:bold) kernsec edits /etc/fstab or systemd drop-ins only on Enable.")
-			}
-			// Render a one-line tip summary; the full copy-pasteable
-			// guide lives in `cfm kernsec status` text output where
-			// it isn't subject to TUI line-truncation.
-			for _, mr := range Tier1Mounts {
-				if mr.ID != r.ID {
-					continue
-				}
-				if tip := BuildMountTip(mr); tip.Headline != "" {
-					fmt.Fprintln(&b, "")
-					fmt.Fprintf(&b, "  [Tip:](fg:yellow,mod:bold) %s\n", tip.Headline)
-					fmt.Fprintln(&b, "  Run `cfm kernsec status` for the full copy-pasteable guide.")
-				}
-				break
-			}
-		}
-		detail.Text = b.String()
-	}
-
-	renderFooter := func() {
-		if filterEditing {
-			footer.Text = fmt.Sprintf("[filter:](fg:cyan,mod:bold) %s_   [Enter](fg:cyan) apply  [Esc](fg:cyan) cancel  [Backspace](fg:cyan) erase", filterBuf)
-			return
-		}
-		if showHelp {
-			footer.Text = "[legend](fg:cyan,mod:bold)  State meanings shown in the right pane. Audit-only TUI — run [cfm kernsec apply](fg:cyan)/[disable](fg:cyan) from the shell to mutate state. Press [?](fg:cyan) to dismiss."
-			return
-		}
-		if statusMsg != "" && time.Now().Before(statusUntil) {
-			footer.Text = fmt.Sprintf("[%s](fg:yellow)", statusMsg)
-			return
-		}
-		base := "[q](fg:cyan)uit  [←/→/Tab](fg:cyan) pane  [↑/↓](fg:cyan) nav  [r](fg:cyan)efresh  [t](fg:cyan)ext  [m](fg:cyan)odules  [e](fg:cyan)nable  [d](fg:cyan)isable  [u](fg:cyan)ndo  [a](fg:cyan)pply  [x](fg:cyan) discard  [/](fg:cyan) filter  [?](fg:cyan) help"
-		if len(pending) > 0 {
-			base += fmt.Sprintf("  •  [pending: %d](fg:magenta,mod:bold)", len(pending))
-		}
-		if activeFilter != "" {
-			base += fmt.Sprintf("  •  [filter:](fg:cyan) %s  [c](fg:cyan)lear", activeFilter)
-		}
-		footer.Text = base
-	}
-
-	flash := func(msg string) {
-		statusMsg = msg
-		statusUntil = time.Now().Add(3 * time.Second)
-	}
-
-	render := func() {
-		renderHeader()
-		rebuildGroupsTable()
-		rebuildRulesTable()
-		renderDetail()
-		renderFooter()
-		ui.Render(grid)
-	}
-
-	refresh := func() {
-		allRows = buildAuditRowsForTUI()
-		sort.SliceStable(allRows, func(i, j int) bool {
-			return allRows[i].Tier < allRows[j].Tier
-		})
-		applyFilter()
-	}
-
-	// applyPending commits the queued overrides: merges them into the
-	// on-disk conf, then runs the full applier (sysctl file + modprobe
-	// file + bootloader cmdline + runtime sysctl -w). Output from
-	// applyCore is captured into a buffer so it doesn't shatter the
-	// TUI; the operator just sees a flash with rc + count.
-	applyPending := func() {
-		if len(pending) == 0 {
-			flash("no pending changes")
-			return
-		}
-		if os.Geteuid() != 0 {
-			flash("apply: must run as root")
-			return
-		}
-		conf, lerr := LoadConf(true)
-		if lerr != nil {
-			flash("apply: load conf: " + lerr.Error())
-			return
-		}
-		if conf.Overrides == nil {
-			conf.Overrides = map[string]RuleOverride{}
-		}
-		for id, ov := range pending {
-			if ov == OverrideDefault {
-				delete(conf.Overrides, id)
-			} else {
-				conf.Overrides[id] = ov
-			}
-		}
-		if werr := WriteConf(conf); werr != nil {
-			flash("apply: write conf: " + werr.Error())
-			return
-		}
-		var buf bytes.Buffer
-		rc := applyCore(&buf, conf, ApplyOptions{AssumeYes: true}, "APPLY")
-		count := len(pending)
-		if rc != 0 {
-			flash(fmt.Sprintf("apply failed (rc=%d) — conf saved; re-run `cfm kernsec apply` from shell", rc))
-			return
-		}
-		pending = map[string]RuleOverride{}
-		refresh()
-		msg := fmt.Sprintf("applied %d change(s)", count)
-		if summary := unloadSummaryLine(buf.String()); summary != "" {
-			msg += " — " + summary
-		}
-		flash(msg)
-	}
-
-	applyFilter()
-	render()
-
-	tick := time.NewTicker(5 * time.Second)
-	defer tick.Stop()
-
-	events := ui.PollEvents()
-	for {
-		select {
-		case e := <-events:
-			if filterEditing {
-				switch e.ID {
-				case "<Enter>":
-					activeFilter = filterBuf
-					filterEditing = false
-					applyFilter()
-				case "<Escape>":
-					filterEditing = false
-					filterBuf = ""
-				case "<Backspace>", "<C-8>":
-					if len(filterBuf) > 0 {
-						filterBuf = filterBuf[:len(filterBuf)-1]
-					}
-				case "<Space>":
-					filterBuf += " "
-				default:
-					if len(e.ID) == 1 {
-						r := e.ID[0]
-						if (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') ||
-							(r >= 'A' && r <= 'Z') || r == '.' || r == '_' || r == '-' {
-							filterBuf += e.ID
-						}
-					}
-				}
-				render()
-				continue
-			}
-			switch e.ID {
-			case "q", "<C-c>":
-				return false, nil
-			case "<Tab>", "<Right>", "l":
-				if focus == focusGroups {
-					focus = focusRules
-				}
-				render()
-			case "<Left>", "h":
-				if focus == focusRules {
-					focus = focusGroups
-				}
-				render()
-			case "<Enter>":
-				if focus == focusGroups && len(rulesInGroup) > 0 {
-					focus = focusRules
-				}
-				render()
-			case "<Up>", "k":
-				if focus == focusGroups {
-					if groupCursor > 0 {
-						groupCursor--
-						recomputeRulesInGroup()
-					}
-				} else if ruleCursor > 0 {
-					ruleCursor--
-				}
-				render()
-			case "<Down>", "j":
-				if focus == focusGroups {
-					if groupCursor < len(groups)-1 {
-						groupCursor++
-						recomputeRulesInGroup()
-					}
-				} else if ruleCursor < len(rulesInGroup)-1 {
-					ruleCursor++
-				}
-				render()
-			case "<Home>", "g":
-				if focus == focusGroups {
-					if groupCursor != 0 {
-						groupCursor = 0
-						recomputeRulesInGroup()
-					}
-				} else {
-					ruleCursor = 0
-				}
-				render()
-			case "<End>", "G":
-				if focus == focusGroups {
-					if last := len(groups) - 1; last >= 0 && groupCursor != last {
-						groupCursor = last
-						recomputeRulesInGroup()
-					}
-				} else if len(rulesInGroup) > 0 {
-					ruleCursor = len(rulesInGroup) - 1
-				}
-				render()
-			case "<PageUp>":
-				if focus == focusGroups {
-					groupCursor -= groupsPageSize()
-					if groupCursor < 0 {
-						groupCursor = 0
-					}
-					recomputeRulesInGroup()
-				} else {
-					ruleCursor -= rulesPageSize()
-					if ruleCursor < 0 {
-						ruleCursor = 0
-					}
-				}
-				render()
-			case "<PageDown>":
-				if focus == focusGroups {
-					groupCursor += groupsPageSize()
-					if groupCursor >= len(groups) {
-						groupCursor = len(groups) - 1
-					}
-					recomputeRulesInGroup()
-				} else {
-					ruleCursor += rulesPageSize()
-					if ruleCursor >= len(rulesInGroup) {
-						ruleCursor = len(rulesInGroup) - 1
-					}
-				}
-				render()
-			case "r":
-				refresh()
-				flash("refreshed")
-				render()
-			case "t":
-				return true, nil
-			case "e":
-				if ruleCursor >= 0 && ruleCursor < len(rulesInGroup) {
-					pending[rulesInGroup[ruleCursor].ID] = OverrideForce
-				}
-				render()
-			case "d":
-				if ruleCursor >= 0 && ruleCursor < len(rulesInGroup) {
-					pending[rulesInGroup[ruleCursor].ID] = OverrideSkip
-				}
-				render()
-			case "u":
-				if ruleCursor >= 0 && ruleCursor < len(rulesInGroup) {
-					delete(pending, rulesInGroup[ruleCursor].ID)
-				}
-				render()
-			case "a":
-				applyPending()
-				render()
-			case "x":
-				if len(pending) > 0 {
-					n := len(pending)
-					pending = map[string]RuleOverride{}
-					flash(fmt.Sprintf("discarded %d pending change(s)", n))
-				}
-				render()
-			case "/":
-				filterEditing = true
-				filterBuf = activeFilter
-				render()
-			case "c":
-				if activeFilter != "" {
-					activeFilter = ""
-					filterBuf = ""
-					applyFilter()
-					render()
-				}
-			case "?":
-				showHelp = !showHelp
-				render()
-			case "m":
-				if runModulesScreen() {
-					return false, nil
-				}
-				layout()
-				render()
-			case "<Resize>":
-				layout()
-				render()
-			}
-		case <-tick.C:
-			refresh()
-			render()
-		}
-	}
+	m.rulesT.SetRows(buildRuleRows(m.inGroup, m.pending))
 }
 
-// StateColor maps a RuleState to a termui color for table row styling.
-func StateColor(s RuleState) ui.Color {
-	switch s {
-	case StateOK:
-		return ui.ColorGreen
-	case StateSKIP, StateOFF, StateEXT:
-		return ui.ColorWhite
-	case StateDIFF, StateWARN, StateMISSING, StatePEND:
-		return ui.ColorYellow
-	case StateDRIFT:
-		return ui.ColorRed
+func (m *kernsecModel) selectedGroup() (groupKey, bool) {
+	i := m.groupsT.Cursor()
+	if i < 0 || i >= len(m.groups) || m.groupsT.Len() == 0 {
+		return groupKey{}, false
 	}
-	return ui.ColorWhite
+	return m.groups[i], true
 }
 
-// StateColorName is the same mapping but as the lowercase color name termui
-// markup expects in `[text](fg:NAME)` annotations.
-func StateColorName(s RuleState) string {
-	switch s {
-	case StateOK:
-		return "green"
-	case StateSKIP, StateOFF, StateEXT:
-		return "white"
-	case StateDIFF, StateWARN, StateMISSING, StatePEND:
-		return "yellow"
-	case StateDRIFT:
-		return "red"
+func (m *kernsecModel) selectedRule() (AuditRow, bool) {
+	i := m.rulesT.Cursor()
+	if i < 0 || i >= len(m.inGroup) || m.rulesT.Len() == 0 {
+		return AuditRow{}, false
 	}
-	return "white"
+	return m.inGroup[i], true
+}
+
+// queue stages ov for the selected rule (OverrideDefault via u = unqueue).
+func (m *kernsecModel) queue(ov RuleOverride, unqueue bool) {
+	r, ok := m.selectedRule()
+	if !ok {
+		return
+	}
+	if unqueue {
+		delete(m.pending, r.ID)
+	} else {
+		m.pending[r.ID] = ov
+	}
+	m.rebuild()
+}
+
+// askApply opens the question for the queued batch.
+func (m *kernsecModel) askApply() {
+	switch {
+	case m.applying:
+		m.setFlash("an apply is already running", tui.LevelDim)
+		return
+	case len(m.pending) == 0:
+		m.setFlash("no pending changes", tui.LevelDim)
+		return
+	case !m.isRoot():
+		m.setFlash("apply: must run as root", tui.LevelCrit)
+		return
+	}
+	batch := make(map[string]RuleOverride, len(m.pending))
+	for id, ov := range m.pending {
+		batch[id] = ov
+	}
+	m.confirmApply = batch
+	m.modal = tui.NewModal(fmt.Sprintf("Apply %d change(s)?", len(batch)), applyQuestion(batch, m.allRows))
+	m.modal.Footer = "y apply  other key: cancel"
+}
+
+// applyQuestion lists the batch: each rule, its state now and what the
+// apply does to it.
+func applyQuestion(batch map[string]RuleOverride, rows []AuditRow) string {
+	byID := make(map[string]AuditRow, len(rows))
+	for _, r := range rows {
+		byID[r.ID] = r
+	}
+	ids := make([]string, 0, len(batch))
+	for id := range batch {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var b strings.Builder
+	for _, id := range ids {
+		what := "follow the tier default"
+		switch batch[id] {
+		case OverrideForce:
+			what = "enable (force)"
+		case OverrideSkip:
+			what = "disable (skip)"
+		}
+		name, state := id, "?"
+		if r, ok := byID[id]; ok {
+			name, state = r.Display, string(r.State)
+		}
+		fmt.Fprintf(&b, "%-8s %s\n         %s  →  %s\n", state, name, id, what)
+	}
+	b.WriteString("\nWrites /etc/cfm/kernsec.conf, then runs the same apply as\n`cfm kernsec apply --yes` (sysctl file, modprobe blacklist,\nbootloader cmdline, runtime sysctls, module unload pass).\n")
+	b.WriteString("\ny = apply\nany other key cancels")
+	return b.String()
+}
+
+// commitOverrides merges the batch into the on-disk conf, then runs the
+// full applier (sysctl file + modprobe file + bootloader cmdline +
+// runtime sysctl -w). applyCore's output is captured into a buffer so it
+// never reaches the screen; the operator gets a flash with rc + count.
+func commitOverrides(batch map[string]RuleOverride) kernsecApplyMsg {
+	fail := func(s string) kernsecApplyMsg { return kernsecApplyMsg{text: s, lvl: tui.LevelCrit} }
+	conf, lerr := LoadConf(true)
+	if lerr != nil {
+		return fail("apply: load conf: " + lerr.Error())
+	}
+	if conf.Overrides == nil {
+		conf.Overrides = map[string]RuleOverride{}
+	}
+	for id, ov := range batch {
+		if ov == OverrideDefault {
+			delete(conf.Overrides, id)
+		} else {
+			conf.Overrides[id] = ov
+		}
+	}
+	if werr := WriteConf(conf); werr != nil {
+		return fail("apply: write conf: " + werr.Error())
+	}
+	var buf bytes.Buffer
+	rc := applyCore(&buf, conf, ApplyOptions{AssumeYes: true}, "APPLY")
+	if rc != 0 {
+		// The conf is written: the batch is no longer pending in the
+		// file's eyes, but the apply did not finish, so it stays queued.
+		return fail(fmt.Sprintf("apply failed (rc=%d) — conf saved; re-run `cfm kernsec apply` from shell", rc))
+	}
+	msg := fmt.Sprintf("applied %d change(s)", len(batch))
+	if summary := unloadSummaryLine(buf.String()); summary != "" {
+		msg += " — " + summary
+	}
+	return kernsecApplyMsg{applied: batch, text: msg, lvl: tui.LevelOK, ok: true}
+}
+
+func (m *kernsecModel) handleKey(k tea.KeyPressMsg) tea.Cmd {
+	key := k.String()
+	if key == "ctrl+c" {
+		return tea.Quit
+	}
+	if m.tooSmall() {
+		// Nothing is on screen: no key may act blind.
+		if key == "q" {
+			return tea.Quit
+		}
+		return nil
+	}
+
+	// The apply question: y applies, any other key cancels.
+	if batch := m.confirmApply; batch != nil {
+		m.confirmApply, m.modal = nil, nil
+		if key != "y" {
+			m.setFlash("apply cancelled", tui.LevelDim)
+			return nil
+		}
+		m.applying = true
+		m.setFlash(fmt.Sprintf("applying %d change(s)…", len(batch)), tui.LevelWarn)
+		commit := m.commit
+		return func() tea.Msg { return commit(batch) }
+	}
+
+	if m.modal != nil {
+		switch key {
+		case "esc", "q", "enter", "?":
+			m.modal = nil
+		case "up", "k":
+			m.modal.Scroll(-1)
+		case "down", "j":
+			m.modal.Scroll(1)
+		case "pgup":
+			m.modal.PageUp()
+		case "pgdown", "space":
+			m.modal.PageDown()
+		}
+		return nil
+	}
+
+	if m.mods != nil {
+		return m.modulesKey(key)
+	}
+
+	if m.input.Active {
+		switch m.input.HandleKey(k) {
+		case tui.InputAccepted:
+			m.filter = strings.TrimSpace(m.input.Value)
+			m.applyFilter()
+		case tui.InputCanceled:
+			m.input.Value = m.filter
+		}
+		return nil
+	}
+
+	t := m.rulesT
+	onGroups := m.focus == focusGroups
+	if onGroups {
+		t = m.groupsT
+	}
+	move := func(f func()) {
+		f()
+		if onGroups {
+			m.rebuildRules()
+		}
+	}
+	switch key {
+	case "q":
+		return tea.Quit
+	case "tab", "right", "l":
+		m.focus = focusRules
+	case "shift+tab", "left", "h":
+		m.focus = focusGroups
+	case "enter":
+		if onGroups {
+			if len(m.inGroup) > 0 {
+				m.focus = focusRules
+			}
+		} else if r, ok := m.selectedRule(); ok {
+			m.modal = tui.NewModal(r.Display, plainDetail(m.th, r))
+			m.modal.Footer = "↑/↓ scroll  esc close"
+		}
+	case "up", "k":
+		move(func() { t.Move(-1) })
+	case "down", "j":
+		move(func() { t.Move(1) })
+	case "home", "g":
+		move(t.Home)
+	case "end", "G":
+		move(t.End)
+	case "pgup":
+		move(t.PageUp)
+	case "pgdown":
+		move(t.PageDown)
+	case "r":
+		m.setFlash("refreshed", tui.LevelDim)
+		return m.loadCmd()
+	case "t":
+		m.toText = true
+		return tea.Quit
+	case "e":
+		m.queue(OverrideForce, false)
+	case "d":
+		m.queue(OverrideSkip, false)
+	case "u":
+		m.queue(OverrideDefault, true)
+	case "a":
+		m.askApply()
+	case "x":
+		if n := len(m.pending); n > 0 {
+			m.pending = map[string]RuleOverride{}
+			m.rebuild()
+			m.setFlash(fmt.Sprintf("discarded %d pending change(s)", n), tui.LevelDim)
+		}
+	case "/":
+		m.input.Value = m.filter
+		m.input.Start()
+	case "c", "esc":
+		if m.filter != "" {
+			m.filter, m.input.Value = "", ""
+			m.applyFilter()
+		}
+	case "?":
+		m.modal = tui.NewModal("cfm kernsec — keys and states", tui.HelpText(kernsecHelpSections())+"\n\n"+legendText())
+		m.modal.Footer = "↑/↓ scroll  esc close"
+	case "m":
+		m.mods = newModulesScreen()
+		return m.modulesLoadCmd()
+	}
+	return nil
 }
 
 // stateExplanation returns a short plain-English line explaining what a
@@ -804,30 +588,26 @@ func stateExplanation(state RuleState, kind RuleKind) string {
 	return ""
 }
 
-// legendText returns the multi-line state legend rendered in the detail
-// pane when the operator presses `?`. Co-located with stateExplanation
-// so updates stay in sync.
+// legendText is the state legend of the help page (`?`). Co-located with
+// stateExplanation so updates stay in sync.
 func legendText() string {
 	return strings.Join([]string{
-		"[State legend](fg:cyan,mod:bold)",
+		"State legend",
+		"  OK        compliant — live state matches the recommendation",
+		"  WARN      configured for next boot, not yet active — reboot to activate",
+		"  DIFF      sysctl present with the wrong value",
+		"  MISSING   expected configuration absent — run `cfm kernsec apply`",
+		"  DRIFT     active in cmdline now but missing from next-boot config — will be lost on reboot",
+		"  LOADED    module blacklisted but still loaded — reboot or `rmmod`",
+		"  PEND      persisted (e.g. fstab) — live remount pending",
+		"  SKIP      not applicable on this host (kernel doesn't expose it, or host profile blocks it)",
+		"  OFF       operator-disabled, or rule tier above the configured tier",
+		"  EXT       managed by another cfm component — kernsec audits but does not enforce",
 		"",
-		"[OK](fg:green,mod:bold)        compliant — live state matches the recommendation",
-		"[WARN](fg:yellow,mod:bold)      configured for next boot, not yet active — reboot to activate",
-		"[DIFF](fg:yellow,mod:bold)      sysctl present with the wrong value",
-		"[MISSING](fg:yellow,mod:bold)   expected configuration absent — run `cfm kernsec apply`",
-		"[DRIFT](fg:red,mod:bold)     active in cmdline now but missing from next-boot config — will be lost on reboot",
-		"[LOADED](fg:yellow,mod:bold)    module blacklisted but still loaded — reboot or `rmmod`",
-		"[PEND](fg:yellow,mod:bold)      persisted (e.g. fstab) — live remount pending",
-		"[SKIP](fg:white,mod:bold)      not applicable on this host (kernel doesn't expose it, or host profile blocks it)",
-		"[OFF](fg:white,mod:bold)       operator-disabled, or rule tier above the configured tier",
-		"[EXT](fg:white,mod:bold)       managed by another cfm component — kernsec audits but does not enforce",
-		"",
-		"[Queued changes (commit with `a`):](fg:cyan,mod:bold)",
-		"[PEND-ON](fg:magenta,mod:bold)   enable queued — will be forced on the next apply",
-		"[PEND-OFF](fg:magenta,mod:bold)  disable queued — will be skipped on the next apply",
-		"[PEND-DEF](fg:magenta,mod:bold)  override removed — will follow the tier default",
-		"",
-		"Press [?](fg:cyan) to return to the rule view.",
+		"Queued changes (commit with `a`)",
+		"  PEND-ON   enable queued — will be forced on the next apply",
+		"  PEND-OFF  disable queued — will be skipped on the next apply",
+		"  PEND-DEF  override removed — will follow the tier default",
 	}, "\n")
 }
 
@@ -842,13 +622,6 @@ func buildAuditRowsForTUI() []AuditRow {
 	}
 	profile := DetectHostProfile()
 	return BuildAuditRows(conf, profile)
-}
-
-func warnsColorName(n int) string {
-	if n == 0 {
-		return "green"
-	}
-	return "yellow"
 }
 
 func presence(b bool) string {
@@ -874,15 +647,6 @@ func stateCell(r AuditRow, pending map[string]RuleOverride) string {
 	return string(r.State)
 }
 
-// rowColor returns the table row color, using magenta for pending rows
-// so queued changes pop visually against the State palette.
-func rowColor(r AuditRow, pending map[string]RuleOverride) ui.Color {
-	if _, ok := pending[r.ID]; ok {
-		return ui.ColorMagenta
-	}
-	return StateColor(r.State)
-}
-
 // bootDivergenceMsg surfaces bootloader-read failures in the TUI
 // header. BuildAuditRows attaches the bootloader error to every
 // boot-arg row's Error field; all such rows share the same message,
@@ -902,60 +666,79 @@ func bootDivergenceMsg(rows []AuditRow) string {
 
 // buildGroupList returns the distinct (Tier, Kind, Group) tuples in
 // the same stable order as `rows`, with a count of rules per tuple.
-// Sorted upstream by Tier (in RunTUI), so groups inherit that order:
+// Sorted upstream by Tier (setRows), so groups inherit that order:
 // all T1 groups before T2.
 func buildGroupList(rows []AuditRow) []groupKey {
 	seen := map[string]int{}
 	var groups []groupKey
 	for _, r := range rows {
-		key := fmt.Sprintf("%d|%s|%s", r.Tier, r.Kind, r.Group)
+		g := groupKey{Tier: r.Tier, Kind: r.Kind, Group: r.Group, Count: 1}
+		key := g.id()
 		if idx, ok := seen[key]; ok {
 			groups[idx].Count++
 			continue
 		}
 		seen[key] = len(groups)
-		groups = append(groups, groupKey{
-			Tier:  r.Tier,
-			Kind:  r.Kind,
-			Group: r.Group,
-			Count: 1,
-		})
+		groups = append(groups, g)
 	}
 	return groups
 }
 
-// groupWorstColor returns the worst state color across all rules in a
-// group, so the LEFT pane's row color flags any group that contains a
+// tone is the colour a state, rule or group is drawn in.
+type tone int
+
+const (
+	toneNeutral tone = iota // SKIP / OFF / EXT: nothing to act on
+	toneOK
+	toneWarn
+	toneCrit
+	tonePending // a queued, uncommitted change
+)
+
+// stateTone maps a RuleState to its tone.
+func stateTone(s RuleState) tone {
+	switch s {
+	case StateOK:
+		return toneOK
+	case StateDIFF, StateWARN, StateMISSING, StatePEND, StateLOADED:
+		return toneWarn
+	case StateDRIFT:
+		return toneCrit
+	}
+	return toneNeutral
+}
+
+// rowTone is the rule row's tone: pending wins, so queued changes pop
+// against the state palette.
+func rowTone(r AuditRow, pending map[string]RuleOverride) tone {
+	if _, ok := pending[r.ID]; ok {
+		return tonePending
+	}
+	return stateTone(r.State)
+}
+
+// groupWorstTone returns the worst state tone across all rules in a
+// group, so the LEFT pane's row flags any group that contains a
 // drifted/diff/missing rule. Pending overrides anywhere in the group
-// promote the row to magenta, matching the rule-pane convention.
+// promote the row to the pending tone, matching the rule-pane convention.
 //
 // SKIP / OFF / EXT-with-mismatched-live contribute *nothing* to the
 // rollup — they are neutral. A group with one rule OK and a sibling
 // rule SKIP (e.g. tier2.namespace-001 universal + tier2.namespace-002
 // Debian-only with the kernel.unprivileged_userns_clone key absent on
-// RHEL family) therefore renders GREEN: the surface is covered by the
+// RHEL family) therefore renders OK: the surface is covered by the
 // kernel-applicable rule and the operator doesn't need to mentally
-// reconcile "why is half this group white". EXT rules contribute green
+// reconcile "why is half this group neutral". EXT rules contribute OK
 // only when their live value matches what kernsec would write — the
 // other component is enforcing the same target, so the surface is
 // effectively protected.
 //
 // Groups whose rules are entirely neutral (all SKIP / OFF / EXT-
-// mismatched) keep the previous WHITE rendering: nothing is enforced
-// for the operator to anchor "green" on.
-func groupWorstColor(rows []AuditRow, g groupKey, pending map[string]RuleOverride) ui.Color {
-	rank := func(c ui.Color) int {
-		switch c {
-		case ui.ColorRed:
-			return 4
-		case ui.ColorYellow:
-			return 3
-		case ui.ColorGreen:
-			return 1
-		}
-		return 0
-	}
-	worst := ui.ColorGreen
+// mismatched) stay neutral: nothing is enforced for the operator to
+// anchor "OK" on.
+func groupWorstTone(rows []AuditRow, g groupKey, pending map[string]RuleOverride) tone {
+	rank := map[tone]int{toneCrit: 4, toneWarn: 3, toneOK: 1}
+	worst := toneOK
 	hasNonNeutral := false
 	hasPending := false
 	for _, r := range rows {
@@ -965,67 +748,48 @@ func groupWorstColor(rows []AuditRow, g groupKey, pending map[string]RuleOverrid
 		if _, p := pending[r.ID]; p {
 			hasPending = true
 		}
-		c, neutral := groupContribColor(r)
+		c, neutral := groupContribTone(r)
 		if neutral {
 			continue
 		}
 		hasNonNeutral = true
-		if rank(c) > rank(worst) {
+		if rank[c] > rank[worst] {
 			worst = c
 		}
 	}
 	if hasPending {
-		return ui.ColorMagenta
+		return tonePending
 	}
 	if !hasNonNeutral {
-		return ui.ColorWhite
+		return toneNeutral
 	}
 	return worst
 }
 
-// groupContribColor maps an audit row to the colour it contributes to
-// its group's left-pane rollup. The second return is true when the row
-// is neutral (SKIP / OFF / EXT-with-mismatch) and shouldn't pull the
-// group toward white when other rules are green.
-func groupContribColor(r AuditRow) (ui.Color, bool) {
+// groupContribTone maps an audit row to the tone it contributes to its
+// group's left-pane rollup. The second return is true when the row is
+// neutral (SKIP / OFF / EXT-with-mismatch) and shouldn't pull the group
+// toward neutral when other rules are OK.
+func groupContribTone(r AuditRow) (tone, bool) {
 	switch r.State {
 	case StateOK:
-		return ui.ColorGreen, false
+		return toneOK, false
 	case StateEXT:
-		// Another cfm component owns the key. Count as green when
-		// its live value matches what kernsec would write — the
-		// surface is protected regardless of who applied it. A
-		// mismatch is neutral: the rule row still surfaces the
-		// divergence in its LiveValue column for operators who drill
-		// in, but the group glance shouldn't go green on a wrong
-		// value.
+		// Another cfm component owns the key. Count as OK when its
+		// live value matches what kernsec would write — the surface is
+		// protected regardless of who applied it. A mismatch is
+		// neutral: the rule's detail still surfaces the divergence,
+		// but the group glance shouldn't go green on a wrong value.
 		if r.LiveValue != "" && r.LiveValue == r.ExpectedValue {
-			return ui.ColorGreen, false
+			return toneOK, false
 		}
-		return 0, true
+		return toneNeutral, true
 	case StateSKIP, StateOFF:
-		return 0, true
-	case StateDIFF, StateWARN, StateMISSING, StatePEND:
-		return ui.ColorYellow, false
+		return toneNeutral, true
+	case StateDIFF, StateWARN, StateMISSING, StatePEND, StateLOADED:
+		return toneWarn, false
 	case StateDRIFT:
-		return ui.ColorRed, false
+		return toneCrit, false
 	}
-	return 0, true
-}
-
-// paneBorderStyle / paneTitleStyle make the focused pane's border and
-// title pop in bold cyan so the operator can see at a glance which
-// pane consumes ↑/↓ and apply-queue keys.
-func paneBorderStyle(focused bool) ui.Style {
-	if focused {
-		return ui.NewStyle(ui.ColorCyan, ui.ColorClear, ui.ModifierBold)
-	}
-	return ui.NewStyle(ui.ColorWhite)
-}
-
-func paneTitleStyle(focused bool) ui.Style {
-	if focused {
-		return ui.NewStyle(ui.ColorCyan, ui.ColorClear, ui.ModifierBold)
-	}
-	return ui.NewStyle(ui.ColorWhite)
+	return toneNeutral, true
 }

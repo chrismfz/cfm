@@ -3,8 +3,6 @@ package kernsec
 import (
 	"strings"
 	"testing"
-
-	ui "github.com/gizak/termui/v3"
 )
 
 func TestBootRowState(t *testing.T) {
@@ -37,21 +35,25 @@ func TestBootRowState(t *testing.T) {
 	}
 }
 
-func TestStateColorName(t *testing.T) {
+func TestStateTone(t *testing.T) {
 	tests := []struct {
 		state RuleState
-		want  string
+		want  tone
 	}{
-		{StateOK, "green"},
-		{StateSKIP, "white"},
-		{StateDIFF, "yellow"},
-		{StateWARN, "yellow"},
-		{StateMISSING, "yellow"},
-		{StateDRIFT, "red"},
+		{StateOK, toneOK},
+		{StateSKIP, toneNeutral},
+		{StateOFF, toneNeutral},
+		{StateEXT, toneNeutral},
+		{StateDIFF, toneWarn},
+		{StateWARN, toneWarn},
+		{StateMISSING, toneWarn},
+		{StatePEND, toneWarn},
+		{StateLOADED, toneWarn}, // the legend's colour (the termui row drew it white)
+		{StateDRIFT, toneCrit},
 	}
 	for _, tc := range tests {
-		if got := StateColorName(tc.state); got != tc.want {
-			t.Errorf("StateColorName(%q) = %q, want %q", tc.state, got, tc.want)
+		if got := stateTone(tc.state); got != tc.want {
+			t.Errorf("stateTone(%q) = %v, want %v", tc.state, got, tc.want)
 		}
 	}
 }
@@ -308,7 +310,7 @@ func TestBuildAuditRows_ForceOverrideReasonVisibleAgainstHostingPanelGate(t *tes
 	t.Fatal("namespace audit row not found")
 }
 
-func TestGroupWorstColor_SkipAndOffAreNeutralAlongsideOK(t *testing.T) {
+func TestGroupWorstTone_SkipAndOffAreNeutralAlongsideOK(t *testing.T) {
 	g := groupKey{Tier: Tier2, Kind: KindSysctl, Group: "tier2.namespace"}
 	rows := []AuditRow{
 		// universal rule applied OK
@@ -316,7 +318,7 @@ func TestGroupWorstColor_SkipAndOffAreNeutralAlongsideOK(t *testing.T) {
 		// Debian-only sibling that doesn't exist on this kernel
 		{ID: "b", Tier: Tier2, Kind: KindSysctl, Group: "tier2.namespace", State: StateSKIP},
 	}
-	if got := groupWorstColor(rows, g, nil); got != ui.ColorGreen {
+	if got := groupWorstTone(rows, g, nil); got != toneOK {
 		t.Errorf("group with OK + SKIP sibling should render GREEN, got %v", got)
 	}
 
@@ -326,7 +328,7 @@ func TestGroupWorstColor_SkipAndOffAreNeutralAlongsideOK(t *testing.T) {
 		{ID: "a", Tier: Tier2, Kind: KindSysctl, Group: "tier2.namespace", State: StateSKIP},
 		{ID: "b", Tier: Tier2, Kind: KindSysctl, Group: "tier2.namespace", State: StateOFF},
 	}
-	if got := groupWorstColor(allNeutral, g, nil); got != ui.ColorWhite {
+	if got := groupWorstTone(allNeutral, g, nil); got != toneNeutral {
 		t.Errorf("group with all SKIP/OFF should stay WHITE, got %v", got)
 	}
 
@@ -336,7 +338,7 @@ func TestGroupWorstColor_SkipAndOffAreNeutralAlongsideOK(t *testing.T) {
 		{ID: "a", Tier: Tier2, Kind: KindSysctl, Group: "tier2.namespace", State: StateOK},
 		{ID: "b", Tier: Tier2, Kind: KindSysctl, Group: "tier2.namespace", State: StateDIFF},
 	}
-	if got := groupWorstColor(withYellow, g, nil); got != ui.ColorYellow {
+	if got := groupWorstTone(withYellow, g, nil); got != toneWarn {
 		t.Errorf("group with DIFF should be YELLOW, got %v", got)
 	}
 
@@ -344,19 +346,19 @@ func TestGroupWorstColor_SkipAndOffAreNeutralAlongsideOK(t *testing.T) {
 		{ID: "a", Tier: Tier2, Kind: KindSysctl, Group: "tier2.namespace", State: StateOK},
 		{ID: "b", Tier: Tier2, Kind: KindSysctl, Group: "tier2.namespace", State: StateDRIFT},
 	}
-	if got := groupWorstColor(withDrift, g, nil); got != ui.ColorRed {
+	if got := groupWorstTone(withDrift, g, nil); got != toneCrit {
 		t.Errorf("group with DRIFT should be RED, got %v", got)
 	}
 }
 
-func TestGroupWorstColor_EXTGreensWhenLiveValueMatches(t *testing.T) {
+func TestGroupWorstTone_EXTGreensWhenLiveValueMatches(t *testing.T) {
 	g := groupKey{Tier: Tier1, Kind: KindSysctl, Group: "net.ipv4"}
 	// EXT row with matching live value contributes green.
 	rows := []AuditRow{
 		{ID: "a", Tier: Tier1, Kind: KindSysctl, Group: "net.ipv4",
 			State: StateEXT, LiveValue: "1", ExpectedValue: "1"},
 	}
-	if got := groupWorstColor(rows, g, nil); got != ui.ColorGreen {
+	if got := groupWorstTone(rows, g, nil); got != toneOK {
 		t.Errorf("EXT with matching value should render GREEN at group level, got %v", got)
 	}
 
@@ -367,18 +369,18 @@ func TestGroupWorstColor_EXTGreensWhenLiveValueMatches(t *testing.T) {
 		{ID: "a", Tier: Tier1, Kind: KindSysctl, Group: "net.ipv4",
 			State: StateEXT, LiveValue: "0", ExpectedValue: "1"},
 	}
-	if got := groupWorstColor(mismatch, g, nil); got != ui.ColorWhite {
+	if got := groupWorstTone(mismatch, g, nil); got != toneNeutral {
 		t.Errorf("EXT with mismatched value alone should be WHITE, got %v", got)
 	}
 }
 
-func TestGroupWorstColor_PendingStillMagenta(t *testing.T) {
+func TestGroupWorstTone_PendingStillMagenta(t *testing.T) {
 	g := groupKey{Tier: Tier2, Kind: KindSysctl, Group: "tier2.namespace"}
 	rows := []AuditRow{
 		{ID: "a", Tier: Tier2, Kind: KindSysctl, Group: "tier2.namespace", State: StateOK},
 	}
 	pending := map[string]RuleOverride{"a": OverrideForce}
-	if got := groupWorstColor(rows, g, pending); got != ui.ColorMagenta {
+	if got := groupWorstTone(rows, g, pending); got != tonePending {
 		t.Errorf("pending override should override group color to magenta, got %v", got)
 	}
 }

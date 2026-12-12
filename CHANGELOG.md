@@ -22,6 +22,22 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Changed
 
+- **`cfm kernsec live` rewritten on Bubble Tea**, in the look of `cfm
+  mysqltop`, `cfm webtop`, `cfm health live` and `cfm bots`
+  (`internal/tui`; dark or light palette from the terminal). The last
+  termui screen: **CFM no longer depends on gizak/termui** (nor termbox).
+  Everything the old screen showed is still there: boot mode, rule and
+  warning counts, the BOOT divergence warning, the Groups / Rules / Detail
+  panes with every field of each rule kind, the queued `PEND-*` badges and
+  the loaded-modules signature audit (`m`) with its buckets, taint bit and
+  modinfo warnings. New: a line with the rules per state and the pending
+  count, `enter` shows a rule's (or a module's) detail whole, `?` shows the
+  keys with the state legend, and a `LOADED` rule is drawn in the warning
+  colour its legend always had (the row was white). **`a` now asks first**
+  (the batch, each rule's state now and what the apply does; `y`
+  confirms) and the apply runs without freezing the screen; a change queued
+  while it runs stays queued. The reads run off the screen (every 5 s, and
+  modinfo for the modules screen). Under 70x16 it takes no key but `q`.
 - **`cfm bots` rewritten on Bubble Tea**, in the look of `cfm mysqltop` and
   `cfm webtop` (`internal/tui`). Same two tables (the live UA top and the
   active emergency rules) and the same keys, plus: a per-UA req/s trend,
