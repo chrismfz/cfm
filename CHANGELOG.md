@@ -20,7 +20,18 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+
+- **`make waf-corpus-gotestwaf`: how much of the WAF an encoded or relocated
+  payload gets past.** It runs GoTestWAF's cases through the in-path WAF, the
+  way `make waf-corpus` runs BlazeHTTP's. Each payload is sent through
+  GoTestWAF's encoders (base64, URL, JS unicode, XML entity) and placeholders
+  (query, path, headers, form, multipart, JSON, XML, SOAP, GraphQL). This is
+  the measurement to take before changing how the WAF decodes or normalises
+  input. First baseline: 82 of 678 attacks enforced (12.1%), 18.3% leaving
+  out base64-wrapped payloads; 1 of 141 benign texts challenged. Developer
+  tool only, nothing changes on a node. `docs/waf.md` "Evasion corpus
+  (GoTestWAF)".
 
 ## 2026.12.12
 

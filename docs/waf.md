@@ -1939,6 +1939,81 @@ These are the numbers a rule change is measured against: re-run with
 `--baseline` and read the changed samples. After the 2026-11-18 SQLi fixes:
 block 114 (17.4%), block + challenge tiers 212 (32.3%), benign unchanged.
 
+### Evasion corpus (GoTestWAF)
+
+```bash
+make waf-corpus-gotestwaf                                # fetch, export once, run
+make waf-corpus-gotestwaf ARGS="--out /tmp/before.tsv"   # same options as above
+```
+
+BlazeHTTP mostly sends each attack once, plain. [GoTestWAF](https://github.com/wallarm/gotestwaf)
+(MIT) sends each payload through **encoders** (`Base64Flat`, `URL`, `Plain`,
+`JSUnicode`, `XMLEntity`) and **placeholders** (URL path / param, header,
+User-Agent, urlencoded form, multipart, JSON, SOAP, XML, GraphQL, raw
+requests). That is the question the [next] "Decoding / normalization
+transforms" item (`docs/ROADMAP.md` §1) needs answered before a normalisation
+changes.
+
+`scripts/waf_corpus/gotestwaf.sh` fetches it at a pinned commit into
+`~/.cache/cfm/`. It copies `scripts/waf_corpus/gotestwaf_export.go` (a
+`//go:build ignore` file, outside CFM's build) into that checkout and runs it
+with `go run`. The exporter builds every request with GoTestWAF's own encoders,
+placeholders and `config.yaml` headers, as its Go client would, and writes each
+one as a raw `.black` / `.white` file (`false-pos` = benign) plus a
+`manifest.tsv` (file → set, case, placeholder, encoder, payload). Nothing is
+sent over the network. Then `run.lua` runs on the files as on BlazeHTTP, so
+everything under "What it measures" above holds here too. `go run` downloads
+GoTestWAF's Go dependencies, which its `go.sum` verifies. gRPC cases are left
+out (not HTTP/1.x).
+
+**Exported once.** GoTestWAF picks a random parameter name for every request,
+so the export is kept in the cache, keyed by the GoTestWAF commit and the
+exporter's hash; `--baseline` compares like with like only within one export.
+
+**Read it as a detection corpus.** Its benign side is 141 short texts
+(`testcases/false-pos`); BlazeHTTP and the fleet logs decide false positives.
+
+#### Baseline: 2026-12-12, GoTestWAF `5daeba07`
+
+820 requests: 679 attacks and 141 benign. The WAF saw 678 of the attacks (one
+is nginx's 400) and all 141 benign.
+
+| | attack (678) | benign (141) |
+|---|---|---|
+| block | 27 (4.0%) | 0 |
+| block + challenge tiers | 82 (12.1%) | 1 (0.7%) |
+| any, incl. logonly | 154 (22.7%) | 1 (0.7%) |
+
+- **`Base64Flat` is 235 of the attacks, and 1 is detected.** Most of those
+  misses are by design: a parameter holding a base64 blob is not an attack
+  on an app that does not decode it, and decoding every value as base64
+  would raise false positives everywhere. Without it, the enforcing rate is
+  81 of 443 (18.3%).
+- **By placeholder**, attacks detected (block or a challenge tier) of those
+  sent:
+
+  | Placeholder | Detected / sent |
+  |---|---|
+  | URL param | 46 / 145 |
+  | URL path | 14 / 106 |
+  | XML body | 6 / 9 |
+  | urlencoded form | 5 / 160 |
+  | multipart | 4 / 145 |
+  | JSON | 4 / 78 |
+  | User-Agent | 3 / 9 |
+  | header | 0 / 11 |
+  | raw request | 0 / 7 |
+  | SOAP | 0 / 5 |
+  | GraphQL | 0 / 4 |
+
+  The body gap is mostly XSS: `rule_xss_body` (330) is `logonly` and
+  matched 72 attacks.
+- **Families with no enforcing hit:** NoSQL (50), LDAP (24), mail (24),
+  SSI (24) and SSTI (24) injection, CRLF (7), and the `community-*kb`
+  padded bodies. Those bodies are cut at `waf_body_max_len`, as on the edge.
+- **The one benign hit** is 302 (`rule_xss`) on `JavaScript: Basics of
+  JavaScript Language` in a URL parameter.
+
 ---
 
 ## Hit-rate measurement

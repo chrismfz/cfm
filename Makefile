@@ -77,7 +77,7 @@ CGO_ENABLED ?= 0
 # -------------------------------
 # Phony targets
 # -------------------------------
-.PHONY: help setup update build run clean git clean-deb clean-rpm distclean check-cli-transport lua test-lua test-js waf-corpus verify-bpf-bindings cfm-edge-conf
+.PHONY: help setup update build run clean git clean-deb clean-rpm distclean check-cli-transport lua test-lua test-js waf-corpus waf-corpus-gotestwaf verify-bpf-bindings cfm-edge-conf
 
 # -------------------------------
 # Help
@@ -140,6 +140,9 @@ test-lua: ## Run Lua unit tests under scripts/tests/*_test.lua
 
 waf-corpus: ## Run BlazeHTTP's labelled corpus through the in-path WAF (fetches it; ARGS="--out f.tsv --baseline g.tsv")
 	@scripts/waf_corpus/blazehttp.sh $(ARGS)
+
+waf-corpus-gotestwaf: ## Run GoTestWAF's evasion cases (encoders x placeholders) through the in-path WAF (fetches + exports once; needs go)
+	@scripts/waf_corpus/gotestwaf.sh $(ARGS)
 
 update: ## Update all dependencies
 	@echo "🔍 Checking for module updates..."

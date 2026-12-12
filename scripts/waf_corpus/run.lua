@@ -7,7 +7,8 @@
 -- A sample is one file holding one raw HTTP/1.x request (request line,
 -- header lines, blank line, body). Its label is its extension: `.black` is an
 -- attack, `.white` is benign (BlazeHTTP's layout); any other file is skipped.
--- scripts/waf_corpus/blazehttp.sh fetches BlazeHTTP and runs this on it.
+-- scripts/waf_corpus/blazehttp.sh fetches BlazeHTTP and runs this on it;
+-- scripts/waf_corpus/gotestwaf.sh exports GoTestWAF's cases in the same layout.
 --
 -- What it measures: the ENGINE, cfm_waf.check(), given what the edge would
 -- hand it. cfm.lua is not run, so these are NOT modelled: the bypass lists,
