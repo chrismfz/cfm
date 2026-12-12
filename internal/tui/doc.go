@@ -2,8 +2,8 @@
 // and Lip Gloss v2: a sortable, filterable table, a scrollable modal, a
 // help overlay, a one-line input, panels, sparklines and the colour theme.
 //
-// It replaces gizak/termui (last release 2019) one TUI at a time;
-// `cfm mysqltop` is the first user. The pieces hold no I/O and no timers:
+// It replaced gizak/termui (last release 2019), which CFM no longer uses:
+// every CFM TUI (mysqltop, webtop, health live, bots, kernsec) draws with it. The pieces hold no I/O and no timers:
 // a TUI's model owns its data fetching and feeds plain rows and strings in,
 // so every piece is testable without a terminal.
 //
