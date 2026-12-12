@@ -21,6 +21,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- WAF body coverage measurement: where the WAF's time goes on a body past
+  32 KB. The check of each such body is timed per detector function, and the
+  edge log gets a `kind=prof` line per 10-minute window (the functions that
+  took the most time) plus up to 10 `kind=prof_req` lines (one body each).
+  It is log only: nothing is decided on it, and no other request pays for it.
+  It tells which rules to make cheaper before the WAF reads more of a body
+  (`docs/waf.md` "Body coverage measurement"). On by default;
+  `body_prof = false` in `/etc/cfm/cfm_waf_config.lua` turns it off (reload
+  the edge).
 
 - **`make waf-corpus-gotestwaf`: how much of the WAF an encoded or relocated
   payload gets past.** It runs GoTestWAF's cases through the in-path WAF, the

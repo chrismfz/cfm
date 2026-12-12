@@ -162,6 +162,12 @@ Two fingerprints exist, and they are not the same population:
   groups (G1b) and the `ua_stack` member. It is SHADOW: nothing convicts,
   policies or bans on it, and the store does not record it.
 
+- **The HTTP/2 value** (`h2fp=`, cfm-edge `patches/nginx/0002`, since
+  2026-12-08): SHADOW too, on the same lines. The convicted ids carry
+  Chrome's exact value, as people do, so it names a stack, never a farm;
+  29 % of people with input carry an interceptor's value instead
+  (`abuse-defense-progress.md`, entry "N3 first fleet read").
+
 Moving the store, the detector and the policy to `ja4n` is the open item
 "The policy id on `ja4n`" in `challenge.md` §14, which waits on how often a
 line has no JA4. Until then an entry names both: the coarse id because the
@@ -186,6 +192,35 @@ identifies.
   listed here.
 - Read it again: `fingerprints fingerprint=<id>` (its `ip_intel`,
   `ua_breakdown`, `waf_intel`).
+
+### iPhone UA over a Chrome stack, webmail logins (solver farm)
+
+- Seen: 2026-12-08 – 2026-12-09 (the first lines with `h2fp=`), orion. 26
+  solves in all, on 14 webmail hosts (`mail.mathematica.gr` 8,
+  `www.mathematica.gr` 4, `mail.citycore.gr`, `mail.tzampalampa.gr`, …).
+  None after 2026-12-09.
+- Where from: AWS (AS14618) 13, GTT (AS3257) 5, NTT (AS2914) 2, Tencent
+  (AS132203) 2; US 19, CN 3, JP 2. One client per /24 (`54.82.26.0/24`,
+  `43.159.194.0/24`, …), so a /24 ban catches nothing. Coarse id
+  `c28caa00`; JA4 `t13d1516h2_8daaf6152771_806a8c22fdea` (13),
+  `…_d8a2da3f94cd` (8), `t13d1517h2_8daaf6152771_dcad5a053991` (5): Chrome's.
+  h2fp: desktop Chrome's (`…/15663105/0/masp/1:0:256`). UA: iPhone Safari
+  (iOS 18, "Version/26.0" 13 times) and CriOS 147 / 148. Tells: 13 carry
+  `touch_lie,mobile_hw_lie,no_input`; every line `ptr:0`.
+- What it does: solves the challenge in front of a webmail login, with no
+  input, one address per solve. What it posted after the solve is not read
+  yet.
+- Should be stopped by: the `ua_stack=safari/not_apple` `would_ask` member
+  (armed since 2026-12-11, `CHALLENGE_V2_CONFIRM_ASK`).
+- Caught looks like: the same UA / JA4 pair on a `v2_confirm` line with
+  `would_ask_in=` naming `ua_stack`, and no `solved` without a click.
+- Read it again: on orion,
+  `grep -a 'ua_stack=safari/not_apple' /var/log/cfm/cfm.challenges.log | grep -a ' host=mail\.'`
+  (all rotations).
+- Checks:
+  - 2026-12-12: 26 solves 12-08 / 12-09, none since; the member was armed
+    on 12-11, so whether it caught the sample is not shown yet.
+- Decision: kept as a sample.
 
 ### ChallengeV2 rejects by ASN, 2026-12-08 – 12-12
 

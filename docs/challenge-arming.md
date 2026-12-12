@@ -426,7 +426,7 @@ on `which=challenges_text` for days before 2026-12-09); count from
 | **People's crowds over the uniqIP bar** (a news peak, a sale, a TV mention): anastasiadi, polis-hammam, mirego, 365home | `arm_outcome solve_share` 30–60 %, `would_lift reason=humans aud_ok=1` | For the event: `cfm webtop challenge exclude add <vhost>`, removed afterwards. `CHALLENGE_VHOST_IGNORE` only as the last resort (blind for good) |
 | **A campaign** (an ad, a viral post, an SMS or push burst), often mobile | as above, with many carrier addresses; social referers | as above; schedule the exclude for the campaign and remove it after. `ref_ext=` annotates it (shadow, §5.3) |
 | **CGNAT, carrier and office NAT** | per-IP: UNIQUA `would_challenge` (log only), `CHALLENGE_UNIQHOSTS_IP` (an agency walking its clients' sites), an unsolved hold on a shared egress | Exclude `nets=` for a known office or partner egress; `IGNORE_NETS` for our own. Never exclude a carrier's range. A vhost arm counts a NAT as one client |
-| **Crawler-driven arms** (a crowd of self-declared bots: blackpedals 1 browser client in 206 addresses) | `ips_botua` high, `bots` badge, few browser clients challenged | A real search engine goes on the bypass list (release-managed); a known crawler gets an exclude rule (`ua=` + `asn=` or `ptr=`). P3 measures leaving self-declared bots out of the count (§5) |
+| **Crawler-driven arms** (a crowd of self-declared bots: blackpedals 1 browser client in 206 addresses) | `ips_botua` high, `bots` badge, few browser clients challenged | A real search engine goes on the bypass list (release-managed); a known crawler gets an exclude rule (`ua=` + `asn=` or `ptr=`). Leaving self-declared bots out of the count (P3) was measured and rejected (§7 item 12) |
 | **Score-only arms on people** (exempt crawlers lift the bot ratio to 0.72) | `action=would_arm_score_only` (the trip P2 holds back); before 2026-12-11 `reason=score_on`, `would_skip=score_only` | Gone since P2 (2026-12-11): the score alone arms nothing (`CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM = 0`). A uniqIP arm on people is the rows above |
 | **Re-arm churn** ("challenge all the time" on one site) | repeated `auto_on` within the hour; `own=` ≥ 30 % on the `auto_on` line | Nothing automatic yet (P4 shadow). An exclude for the day if the arms are people's |
 | **SEO crawlers** (Semrush 9.2 %, Ahrefs 5.8 % of their requests on 12-05→08) | challenged on armed farm vhosts | Accepted (2026-12-07); reopen on a tenant's complaint |
@@ -858,8 +858,8 @@ States: **LIVE** (acts), **SHADOW** (logged, acts on nothing), **NOT BUILT**,
 | `would_lift reason=humans` + `aud` / `aud_ok` (P4) | SHADOW (aud 12-05) | ≥ 30 browser clients challenged, ≥ 30 % solved; `aud_ok`: ≥ 8 solvers with a country, ≥ 60 % one country | 12-08: 37, all `aud_ok`; a solving farm (deli-sweet) fooled the bare share on 12-04, which is why `aud` exists; 43 % of humans arms re-armed within an hour | P4 |
 | `would_hold`, `streak`, `rearm_gap`, `backoff=skip_humans` (P4) | SHADOW | the backoff: 25 → 50 → 100 min, max 4 h, for a re-arm within 60 min of the last lift; no doubling after a humans + `aud_ok` arm | `skip_humans` fired 23 times (12-08). A restart forgets the humans reading | P4 |
 | `would_skip=score_only` (P2) → `action=would_arm_score_only` | ENFORCING (2026-12-11): the score alone arms nothing; the would-be arm is logged once per holddown per host | week to 12-07: farm-shaped outcome 11 % vs 37 % for the other triggers; people (≥ 30 % solved) 9 % vs 6 %. 12-05 → 12-11 daily reads: people passed under a score-only arm in every read; two people's vhosts read ≥ 0.72 even by `score_nc` (anastasiadi 12-08, tospitakimou 12-10) | `CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM` (0) |
-| `ips_botua`, `clients`, `oneshot` (P3) | SHADOW (12-04) | bot-UA addresses, browser clients, one-page share | crawler-only arms (blackpedals 1/206, candlerieboutique 1/166) | P3 with P2 |
-| `exempt`, `bot_nc`, `score_nc` (P3 score half) | SHADOW (12-04) | the score with the exempt crawlers' bot term out | 12-08: 6 `score_on` arms still ≥ 0.72 by `score_nc`, one of them **www.anastasiadi.gr, a people's vhost**. So taking the exempt crawlers out of the score does not spare all people's score arms | P2 done 12-11 (the score arms nothing); P3's uniqIP half at the 12-12 replay |
+| `ips_botua`, `clients`, `oneshot` (P3) | SHADOW (12-04) | bot-UA addresses, browser clients, one-page share | crawler-only arms (blackpedals 1/206, candlerieboutique 1/166) | P3 rejected 12-12 (§7 item 12); kept as readings for the crawler storms |
+| `exempt`, `bot_nc`, `score_nc` (P3 score half) | SHADOW (12-04) | the score with the exempt crawlers' bot term out | 12-08: 6 `score_on` arms still ≥ 0.72 by `score_nc`, one of them **www.anastasiadi.gr, a people's vhost**. So taking the exempt crawlers out of the score does not spare all people's score arms | P2 done 12-11 (the score arms nothing); P3 rejected 12-12 (§7 item 12) |
 | `contra=` (P1) | SHADOW (12-04) | behaviour tell + concentration tell, ≥ 60 browser clients, static ≥ 10 % | precise, low recall: 1 of 129 closed `contra` arms was people; it misses farms that rotate UAs | P1: two-week read |
 | `own=` | SHADOW (12-06) | share of the vhost's requests that were CFM's own challenge page and verify, which the scorer still counts | 12-08 (353 arms): ≥ 30 % own re-armed 37 %, < 10 % re-armed 22 %; cooled read 48 % vs 81 %. 12-05 → 12-11 (six reads): ≥ 30 % re-armed 39–55 % vs 8–18 % at < 10 %; cooled 47–55 % vs 81–89 % | leave the challenge flow out of the scorer: `score_no_own=` first |
 | `score_no_own=`, `uniq_no_own=` | SHADOW (12-11) | the scorer's score, and the address count, with the own endpoints (`isEdgeOwnEndpoint`: challenge page, verify, admin auth check) left out of every input (rate, status mix, addresses and their exempt requests, UAs, paths, POSTs, bytes), summed over the horizon like the live ones; written right after `own=` wherever it is; `-` when the horizon held nothing else (or under one request after the long window's rate rounding). No rate without them is written, so a replay cannot apply the `MIN_RPS` floor to the score without them (moot while P2 has the score arm nothing). A uniqIP arm and its cool-down read the count (`uniqIP` against `uniq_on` / `uniq_off`), a score arm the score, so the read takes both. JSON `score_no_own` / `uniq_no_own` / `no_own_known` on the scorer rows | — | one read beside the live readings (how many arms, `would_lift reason=cooled` and re-arms they would have changed), then the switch: operator |
@@ -888,7 +888,7 @@ States: **LIVE** (acts), **SHADOW** (logged, acts on nothing), **NOT BUILT**,
 |---|---|---|---|
 | **P1** | arm on a contradicting crowd, also below uniqIP 150 (the farms the count misses: deli-sweet, charakidas, vagoneto, ventus, §1.2) | `contra=` | two weeks of `contra` on unarmed vhosts (farms caught early) and on armed people's vhosts (arms spared) |
 | **P2** | a `score_on` arm stops arming; the score stays a reading | `action=would_arm_score_only` | **done 2026-12-11** (operator, on the 12-05 → 12-11 reads): `CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM = 0` |
-| **P3** | self-declared bot UAs out of the uniqIP count (and of the score's bot ratio) | `ips_botua`, `exempt` / `bot_nc` / `score_nc` | the uniqIP half only (the score arms nothing since P2); the 12-12 replay |
+| **P3** | self-declared bot UAs out of the uniqIP count (and of the score's bot ratio) | `ips_botua`, `exempt` / `bot_nc` / `score_nc` | **rejected 2026-12-12** (§7): it spares people's arms and farm arms at the same rate. The readings stay |
 | **P4** | early lift when cooled or when people solve (`aud_ok`); a longer hold on a quick re-arm, except after people solved | `would_lift`, `would_hold`, `backoff=skip_humans` | a read of the re-arms after a `would_lift` |
 | **P5** | (a) www and apex counted together (only lockdown folds them today); (b) a restart re-hydrates open arms; (c) the arm scoped to the cohort → P8 | `auto_lost` counts (b) | (b) built 2026-12-11 (`auto_rehydrated`, `CHALLENGE_VHOST_REHYDRATE`) |
 | **P6** | arm and lift on the distance from the vhost's OWN normal | `vhost_features`, the badge, `shift=`, `vol_z=` / `ref_ext=` (12-12) | replay done 12-12: no `hbos=`; `vol_z` + `ref_ext` read ~12-19 (§6.2) |
@@ -1028,7 +1028,8 @@ The other session's reads of the same day:
 - **`ref_ext`** as an annotation only.
 - **`shift=`** per vhost against its own shift history, never a fleet bar.
 - **P3**: bots out of the uniqIP count, against outcomes (P2, the score
-  arming alone, was switched off on 2026-12-11).
+  arming alone, was switched off on 2026-12-11). Done 12-12: rejected (§7
+  item 12).
 - **`arm_farm`** over the week, as a label and as a reading.
 - **The farm-pass gap** (2 423 farm passes on 12-08 with no member and no
   ask): the badge and `would_ask_weak` as candidates.
@@ -1266,6 +1267,21 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 11. **A v1 tier or a per-vhost tier pin**: see [`challenge.md`](challenge.md)
     §13 (2026-12-07). The way out for one vhost is not to challenge it
     (`challenge remove`, an exclude).
+12. **P3: self-declared bot UAs out of the uniqIP count** (2026-12-12).
+    Measured on 2 237 uniqIP arms on 8 nodes (12-05 → 12-12), each arm's
+    `ips_botua` against its threshold and its outcome label. Without the
+    bots (proportional estimate) 362 of 1 376 farm arms (26 %) and 22 of 80
+    people's (28 %) would not have armed; with every bot address subtracted,
+    418 and 27. It spares people and farms at the same rate: ~16 farm arms
+    lost for each people's arm spared (techking 41, e-vafeiadis 29,
+    mathematica 21). Even where bots are ≥ 50 % of the addresses it loses
+    82 farm arms for 8 people's. Of the 48 arms with no browser client, 6
+    would drop. Limits: `ips_botua` comes from the short window, the arm
+    from the long one, and a farm that misses an arm may arm a little later
+    (that cost is not in the numbers). The crawler storms it would spare
+    (~90 % bots: ksilokosmos, tospitakimou, toolpoint, margaritari) are a
+    handful, and have their own remedies: the bypass list or an exclude for
+    a known crawler, and P4's early lift when people solve.
 
 ---
 
@@ -1273,7 +1289,7 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 
 | Date | Item | Who decides |
 |---|---|---|
-| **2026-12-12** | ~~The replay (§6.2)~~ done 12-12: no `hbos=`, `vol_z` + `ref_ext` as shadow. Still open from it: `arm_farm` over the week, the farm-pass gap; **P3 decision** (bots out of the uniqIP count; P2 was decided 2026-12-11) | operator |
+| **2026-12-12** | ~~The replay (§6.2)~~ done 12-12: no `hbos=`, `vol_z` + `ref_ext` as shadow. Still open from it: `arm_farm` over the week. Done the same day: the farm-pass gap (the noctx rule, shadow) and the P3 decision (rejected, §7 item 12) | operator |
 | 2026-12-12 | P4 (early lift, backoff with `skip_humans`): read the re-arms after a `would_lift` with the replay's week (no date was set before; proposed) | operator |
 | ~2026-12-14 | `signal=distributed`: first week read (logged since 12-07) | read |
 | **2026-12-22** | D3 review of the traffic mix's `automation` class and the distributed tell (§5.3): keep as a label / feed a would-challenge shadow / retune / retire | operator |

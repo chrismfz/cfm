@@ -189,6 +189,10 @@ This section is only an index.
   spread and volume, which `vol_z` reads directly and better; its
   categorical twin `shift=` points the wrong way. `docs/challenge-arming.md`
   §6.2 and §7.
+- **Self-declared bots out of the uniqIP count (P3)** — [decided]
+  2026-12-12, not built: on a week of 2 237 arms it would have spared 28 %
+  of people's arms and 26 % of farm arms (~16 farm arms lost per people's
+  arm spared). `docs/challenge-arming.md` §7 item 12.
 
 ## 9. Webshell-drop safety net (cfm-lsm → ClamAV → edge attribution)
 
