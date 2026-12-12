@@ -469,13 +469,15 @@ Where it differs from the plan above, or fills it in:
   network, and
   known readers under 500 document GETs a day. Guards: a learned
   endpoint, or ≥ 10 % JSON or non-browser POSTs in 24 h.
-  The medians are histogram bin upper bounds, compared as such (a 3 s bin
-  is fast, a 5 s bin is not). The 3 s ceiling dates from 2026-12-12:
-  uncapped, a site median of 30 s on 2026-12-11 made 10 s "fast", and
-  tiefagasimero.com's password-reset form read `would_arm=1` on people for
-  1.5 h (before the automatic form arm reached that node, so nothing was
-  challenged). In the fleet's logs up to then, the one farm that read
-  `fast` above 3 s (a registration form, 0 successes) also armed on `seq`.
+  The medians are histogram bin upper bounds, compared as such (at the
+  3 s ceiling a 3 s bin is fast and a 5 s bin is not). The 3 s ceiling
+  dates from 2026-12-12: uncapped, a site median of 30 s on 2026-12-11 made
+  10 s "fast", and tiefagasimero.com's password-reset form read
+  `would_arm=1` on people for 80 minutes (before the automatic form arm
+  reached that node, so nothing was challenged). In the fleet's logs up to
+  then, the one farm that read `fast` above 3 s (a registration form, 0
+  successes) also armed on `seq`, 1 h 45 m later. A farm that reads the
+  form page (no `seq`) and waits over 3 s is left to the absolute rule.
 - **The line** carries `verdict=would_arm|would_shadow` (what
   `abuseshadow.Summarize` counts), `readers=`, `timed=`, `json=`,
   `non_browser=`, `base_days=`, and `would_mark=` (clients with ≥ 2

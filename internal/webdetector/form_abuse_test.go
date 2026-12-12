@@ -1194,8 +1194,10 @@ func formWhyHas(ln, tag string) bool {
 
 // The 2026-12-11 shape through the ledger: the site's own people take 25 s
 // on the form (site median bin 30 s), a lifted network takes 8 s (median
-// bin 10 s). Uncapped, the bar was 15 s and 10 s read fast; capped, it is
-// not. The twin at 1 s still reads fast.
+// bin 10 s); the people read a page before the form, so seq stays under
+// its bar. Uncapped,
+// the bar was 15 s, 10 s read fast and the endpoint armed; capped, it does
+// not. The twin at 1 s still reads fast and arms.
 func TestFormAbuse_FastCapThroughTheLedger(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -1217,11 +1219,15 @@ func TestFormAbuse_FastCapThroughTheLedger(t *testing.T) {
 			at := t0.Add(20 * time.Minute)
 			for i := 0; i < 10; i++ { // the site's own readers, 25 s on the form
 				ip := fmt.Sprintf("62.%d.%d.10", i, i)
+				formGet(l, ip, host, "/product/1", at.Add(time.Duration(i)*time.Minute-10*time.Second))
 				formGet(l, ip, host, uri, at.Add(time.Duration(i)*time.Minute))
 				formPost(l, ip, host, uri, ref, form, 302, at.Add(time.Duration(i)*time.Minute+25*time.Second))
 			}
-			for i := 0; i < 12; i++ { // one /24, faster
+			for i := 0; i < 12; i++ { // one /24, faster (two of them read a page too)
 				ip := fmt.Sprintf("185.77.77.%d", 10+i)
+				if i < 2 {
+					formGet(l, ip, host, "/product/0", at.Add(time.Duration(i)*time.Minute+20*time.Second))
+				}
 				formGet(l, ip, host, uri, at.Add(time.Duration(i)*time.Minute+30*time.Second))
 				formPost(l, ip, host, uri, ref, form, 302, at.Add(time.Duration(i)*time.Minute+30*time.Second+tc.delay))
 			}
@@ -1235,6 +1241,18 @@ func TestFormAbuse_FastCapThroughTheLedger(t *testing.T) {
 			}
 			if got := formWhyHas(ln, "fast"); got != tc.fast {
 				t.Errorf("fast = %v, want %v: %s", got, tc.fast, ln)
+			}
+			// the outcome that reaches the automatic form arm: with no seq,
+			// the speed leg is fast alone
+			if formWhyHas(ln, "seq") {
+				t.Fatalf("seq: %s", ln)
+			}
+			want := "would_arm=0"
+			if tc.fast {
+				want = "would_arm=1"
+			}
+			if !strings.Contains(ln, want) {
+				t.Errorf("want %s: %s", want, ln)
 			}
 		})
 	}
