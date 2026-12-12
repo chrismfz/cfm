@@ -44,6 +44,7 @@ type Collector struct {
 	ab       *tracker
 	pub      *publisher
 	rbl      *rblChecker
+	rep      *repTracker // reputation.go: attempt ↔ message joins, samples
 	lastEval time.Time
 	ctx      context.Context // cancelled when the collector stops
 	cancel   context.CancelFunc
@@ -51,14 +52,18 @@ type Collector struct {
 
 func newCollector(st *Store, abuseStatePath string) *Collector {
 	ctx, cancel := context.WithCancel(context.Background())
+	rep := newRepTracker()
+	ab := newTracker()
+	ab.rep = rep
 	return &Collector{
+		rep:    rep,
 		ctx:    ctx,
 		cancel: cancel,
 		st:     st,
 		corr:   map[string]*mailmeter.Correlator{},
 		stop:   make(chan struct{}),
 		done:   make(chan struct{}),
-		ab:     newTracker(),
+		ab:     ab,
 		pub:    &publisher{path: abuseStatePath},
 		rbl:    &rblChecker{},
 	}
@@ -81,12 +86,23 @@ func (c *Collector) run() {
 
 type parseDeliveryFn func(string) (mailmeter.Delivery, bool)
 
+// repParsers are one log format's reputation readers (reputation.go).
+type repParsers struct {
+	attempt func(string) (mailmeter.Attempt, bool)
+	origin  func(string) (mailmeter.Origin, bool)
+}
+
+var (
+	eximRep    = repParsers{mailmeter.ParseEximAttempt, mailmeter.ParseEximOrigin}
+	postfixRep = repParsers{mailmeter.ParsePostfixAttempt, mailmeter.ParsePostfixOrigin}
+)
+
 func (c *Collector) pollOnce(now time.Time) {
 	if p := firstExisting(eximPaths); p != "" {
-		c.pollFile(now, p, mailmeter.ParseEximLine, mailmeter.ParseEximDelivery, c.ab.observeExim)
+		c.pollFile(now, p, mailmeter.ParseEximLine, mailmeter.ParseEximDelivery, c.ab.observeExim, eximRep)
 	}
 	if p := firstExisting(maillogPaths); p != "" {
-		c.pollFile(now, p, mailmeter.ParseMaillogLine, mailmeter.ParsePostfixDelivery, c.ab.observeMaillog)
+		c.pollFile(now, p, mailmeter.ParseMaillogLine, mailmeter.ParsePostfixDelivery, c.ab.observeMaillog, postfixRep)
 	}
 	c.evalAbuse(now)
 }
@@ -119,7 +135,7 @@ func (c *Collector) evalAbuse(now time.Time) {
 // double-counted; the chunk is re-read next poll and the QID→sender map may have
 // already advanced past a freed QID, undercounting at most the sends whose
 // submission was in an earlier already-persisted poll — acceptable here.
-func (c *Collector) pollFile(now time.Time, path string, parse parseFn, parseDeliv parseDeliveryFn, observe func(string, time.Time)) {
+func (c *Collector) pollFile(now time.Time, path string, parse parseFn, parseDeliv parseDeliveryFn, observe func(string, time.Time), rp repParsers) {
 	fi, err := os.Stat(path)
 	if err != nil {
 		return
@@ -159,6 +175,7 @@ func (c *Collector) pollFile(now time.Time, path string, parse parseFn, parseDel
 	}
 	r := mailmeter.NewReport()
 	deliv := map[DeliveryKey]int64{}
+	rep := newRepDelta()
 
 	rd := bufio.NewReaderSize(f, 256<<10)
 	var consumed int64
@@ -175,12 +192,22 @@ func (c *Collector) pollFile(now time.Time, path string, parse parseFn, parseDel
 		if d, ok := parseDeliv(line); ok {
 			deliv[DeliveryKey{Provider: d.Provider, Outcome: int(d.Outcome), Reason: d.Reason}]++
 		}
+		// The reputation tracker's distinct-message set is in memory: a chunk
+		// re-read after a failed flush counts its attempts again (they never
+		// landed) but not its messages, an undercount, never a double count.
+		if c.rep != nil && rp.attempt != nil {
+			if a, ok := rp.attempt(line); ok {
+				c.rep.observeAttempt(a, rep, now)
+			} else if o, ok := rp.origin(line); ok {
+				c.rep.observeOrigin(o, now)
+			}
+		}
 	}
 
 	// Per-mailbox counters, remote-delivery counters, and the new offset commit
 	// together (Flush is one transaction); on error none land, so the chunk is
 	// simply re-read next poll — never double-counted.
-	if err := c.st.Flush(now, r, deliv, path, inode, offset+consumed); err != nil {
+	if err := c.st.FlushWith(now, r, deliv, rep, path, inode, offset+consumed); err != nil {
 		logging.Logf("[mailtraffic] flush failed for %s: %v", path, err)
 	}
 }

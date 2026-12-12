@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"cfm/internal/abuseshadow"
+	"cfm/internal/challengeasks"
 	"cfm/internal/cfmlog"
 	"cfm/internal/cputhrottle"
 	"cfm/internal/edgelog"
@@ -241,6 +242,7 @@ func RegisterSystemStatus(m *http.ServeMux, backend firewall.Backend) {
 	m.HandleFunc("/api/v1/system/edge-error-log", handleSystemEdgeErrorLog)
 	m.HandleFunc("/api/v1/system/waf-fp-hunt", handleSystemWAFFPHunt)
 	m.HandleFunc("/api/v1/system/abuse-shadow", handleSystemAbuseShadow)
+	m.HandleFunc("/api/v1/system/challenge-asks", handleSystemChallengeAsks)
 	m.HandleFunc("/api/v1/system/lsm-detections", handleSystemLSMDetections)
 	m.HandleFunc("/api/v1/system/lsm-status", handleSystemLSMStatus)
 	m.HandleFunc("/api/v1/system/config-drift", handleSystemConfigDrift)
@@ -625,10 +627,12 @@ func handleSystemWAFFPHunt(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleSystemAbuseShadow aggregates the LOG-ONLY abuse-shadow log
+// handleSystemAbuseShadow aggregates the abuse-shadow log (log-only but for
+// form_abuse's would_arm, which can write the automatic form arm, and
+// ref_join, which feeds the confirm ask)
 // (GET /api/v1/system/abuse-shadow?lines=N). Read-only, admin-only. Backs the
 // MCP abuse_shadow tool: it tails /var/log/cfm/cfm.abuse_shadow.log (the
-// entity-abuse burn-in lines, docs/webdetector-refactor.md) and returns
+// entity-abuse burn-in lines, docs/challenge.md §11) and returns
 // aggregates — would_challenge vs exempt_goodbot counts, top would-challenge
 // (host,ip) outliers by peak ratio, the datacenter/good-bot splits, the
 // rate_outlier cost tier (would_challenge_cost / top_cost_tier), and per-vhost
@@ -678,6 +682,48 @@ func handleSystemAbuseShadow(w http.ResponseWriter, r *http.Request) {
 		"collected":     len(collected),
 		"truncated":     truncated,
 		"summary":       abuseshadow.Summarize(collected),
+	})
+}
+
+// handleSystemChallengeAsks sums the confirm step's asks from the tail of
+// the challenges log as JSON Lines (GET /api/v1/system/challenge-asks?lines=N;
+// C4, internal/challengeasks): the asks by step, by the rule that asked
+// (ask_by), by would_ask member, input and ask_ctx, by country / ASN / host,
+// the click share over settled asks, who clicked, the C6 skips, and the
+// would_ask members read on the passes nothing asked (the shadow members).
+// Read-only, admin-only: node-wide operator policy (the members, the rules,
+// the contexts). Backs the MCP challenge_asks tool. A missing JSON log
+// (CHALLENGE_JSON_LOG = 0) returns an empty summary with log_file "".
+func handleSystemChallengeAsks(w http.ResponseWriter, r *http.Request) {
+	if !webdet.RequireAdmin(w, r) {
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "method not allowed"})
+		return
+	}
+	lines := 0
+	if v := strings.TrimSpace(r.URL.Query().Get("lines")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			lines = n
+		}
+	}
+	// Summed as read: no line is kept (a busy node writes 100k+ a day).
+	z := challengeasks.NewSummarizer()
+	logFile, scanned, err := challengeasks.ScanTail(r.Context(), lines, z.Add)
+	if err != nil {
+		w.WriteHeader(http.StatusBadGateway)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":            true,
+		"schema":        "system.challenge_asks.v1",
+		"log_file":      logFile,
+		"lines_scanned": scanned,
+		"summary":       z.Result(time.Now()),
 	})
 }
 
@@ -914,7 +960,7 @@ func handleSystemMySQLLog(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleSystemCFMLog tails one of CFM's own logs (GET /api/v1/system/cfm-log?
-// which=main|error|api|detector|challenges|smtp|mysql|waf|clam|socket|lsm|service|
+// which=main|error|api|detector|challenges|challenges_text|smtp|mysql|waf|clam|socket|lsm|service|
 // abuse_shadow&lines=N&limit=M&grep=SUBSTR&rotated=K). Read-only, admin-only. Backs
 // the MCP cfm_log_tail tool — "what did the daemon/detector/WAF/challenge subsystem
 // log?" without shelling into the box. Bounded tail (window + timeout + capped

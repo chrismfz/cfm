@@ -29,7 +29,7 @@ import (
 // closed the tab); the same address leaving asks unclicked on many vhosts,
 // across nodes, says more, and only the fleet sees that. The rows are for
 // cfm-web's IP Reputation ledger (measure only), whose history ingest
-// (SecurityActivityIngestor) is to page them next (master plan C5).
+// (SecurityActivityIngestor) is to page them next (docs/challenge.md, C5).
 //
 // The row: written at the time it is found (the history pages by time and
 // id), host, ip (the first ask's address), Payload asked_at (the first ask,

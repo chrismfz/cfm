@@ -53,9 +53,11 @@ import (
 // HONEST LIMITS. It is a speed bump for the farm, not a wall: every input it
 // reads is the client's own report. A farm that sends a pointer or touch
 // count (one key event is asked since 2026-12-04, CHALLENGE_V2_ASK_KEY, and a
-// key-only re-post then needs the click header), or X-CFM-Click with the token on the re-post gets past it;
-// the click readings (v2_clk) and would_ask_in=key are there to see it when
-// it does. A crawler is exempt only verified, and only where the
+// key-only re-post then needs the click header; one zero-movement pointermove
+// only under CHALLENGE_V2_ASK_PTR1, shadow by default), or X-CFM-Click with
+// the token on the re-post gets past it; a second pointermove or one pixel of
+// movement already does. The click readings (v2_clk) and would_ask_in=key /
+// ptr1 are there to see it when it does. A crawler is exempt only verified, and only where the
 // under-attack step would exempt it (not under a vhost lockdown or a rung
 // mark), so a crawler's renderer that solves on a locked-down suspect
 // vhost is asked and stays at the button. On a node without the ASN
@@ -74,7 +76,7 @@ var confirmAskOn atomic.Bool
 func ConfigureChallengeV2ConfirmAsk(on bool) { confirmAskOn.Store(on) }
 
 // The three widenings armed after the 2026-12-04 24 h read (progress
-// journal, 2026-12-04 evening; master plan C2, C6, C7), each with its own
+// journal, 2026-12-04 evening; docs/challenge.md, C2, C6, C7), each with its own
 // kill switch (the package flags start off; the detectors config applies the
 // defaults, on, every reload):
 //
@@ -112,10 +114,11 @@ func ConfigureChallengeV2ConfirmAsk(on bool) { confirmAskOn.Store(on) }
 //     does (ask_skip=clk).
 var (
 	askKeyOn     atomic.Bool
+	askPtr1On    atomic.Bool // CHALLENGE_V2_ASK_PTR1 (default off: shadow)
 	askResolveOn atomic.Bool
 	askClkSkipOn atomic.Bool
 	// tz_off and dev_nets_desk (2026-12-04, the readings re-read: progress
-	// journal 2026-12-04 night; master plan C8): CHALLENGE_V2_ASK_TZ /
+	// journal 2026-12-04 night; docs/challenge.md, C8): CHALLENGE_V2_ASK_TZ /
 	// _DEVNETS. HONEST LIMITS: tz_off fires on a desktop VPN user and on any
 	// browser that reports UTC (Tor, Mullvad, LibreWolf, Firefox's
 	// resistFingerprinting, a UTC Linux or RDP desktop); a phone's mismatch
@@ -127,7 +130,181 @@ var (
 	// profile is many people), gated as Signal L gates it.
 	askTZOn      atomic.Bool
 	askDevNetsOn atomic.Bool
+	// group (G2, 2026-12-11): CHALLENGE_V2_ASK_GROUP (default on). See
+	// confirmAskByGroup.
+	askGroupOn atomic.Bool
+	// ua_stack (2026-12-11): CHALLENGE_V2_ASK_UA_STACK (default off: SHADOW).
+	// See confirmAskByUAStack.
+	askUAStackOn atomic.Bool
+	// noctx (2026-12-12): CHALLENGE_V2_ASK_NOCTX (default off: SHADOW). See
+	// confirmAskByNoCtx.
+	askNoCtxOn atomic.Bool
 )
+
+// ConfigureChallengeV2AskNoCtx applies CHALLENGE_V2_ASK_NOCTX (every
+// reload): the noctx rule asks (confirmAskByNoCtx).
+func ConfigureChallengeV2AskNoCtx(on bool) { askNoCtxOn.Store(on) }
+
+// The noctx rule (2026-12-12, operator's decision; SHADOW by default).
+//
+// The ordinary rule asks only on a suspect vhost (ask_ctx auto, farm or
+// join), which protects a quiet vhost's own visitors from a lone member.
+// But a farm's passes under the `unsolicited` and `all` grains come on
+// vhosts no arm marks, so they carry no ask_ctx: on 8 nodes, 12-09 12:00 to
+// 12-12 15:30, 2 626 passes of the convicted fingerprints from outside
+// GR/CY had a would_ask member and were not asked, 2 055 of them for want of
+// ask_ctx, 1 889 under those two grains (kialasiatrika.gr alone 845). In the
+// same days a member fired on 3 of 1 138 GR/CY passes with real input and
+// on 55 of 3 382 GR/CY no-input passes (progress journal, 2026-12-12). The
+// operator chose the click for a few people over the farm passing.
+//
+// The rule: a web solve under the unsolicited or all grain, with no
+// qualifying ask_ctx, whose qualifying members (askMembersQualify's switches)
+// come from at least askNoCtxMinFamilies families. hs_add and hs_mid both
+// read the humanity scorer, and res_x, res_css_away, res_away and res_join all
+// read the page's resources, so each group counts once: two readings of
+// one source are not two signals. Like the ordinary rule it follows C2 /
+// _PTR1 for key-only and ptr1 solves, the C6 skip spares it on a vhost whose
+// asks are clicked, and its asks are booked in the ask_clk ledger. Off, the
+// pass it would have asked carries ask_noctx=would (the read before arming);
+// on, its ask reads ask_by=noctx. Still never a reject (D5b): the click
+// passes. The shadow marker is set only where the armed rule would ask: not
+// on a vhost the C6 skip spares, not for a verified good bot.
+const askNoCtxMinFamilies = 2
+
+// askMemberFamilies maps each would_ask member to the source it reads, for
+// the noctx rule's two-family test. A member missing here counts for no
+// family (TestAskMemberFamiliesCoverEveryMember fails until it is added): a
+// new member must never widen the rule silently. group and ua_stack ask by
+// their own rules and are left out.
+var askMemberFamilies = map[string]string{
+	"hw":                  "hw",
+	"hs_add":              "hs",
+	"hs_mid":              "hs",
+	"res_x":               "res",
+	"res_css_away":        "res",
+	"res_away":            "res",
+	"res_join":            "res",
+	wouldAskReSolveMember: "re_solve",
+	wouldAskTZOffMember:   "tz_off",
+	wouldAskDevNetsMember: "dev_nets",
+}
+
+// askQualifyingFamilies counts the families of the members that qualify
+// (askMembersQualify's switches; group and ua_stack, which ask by their own
+// rules, never count).
+func askQualifyingFamilies(wouldAsk string) int {
+	fam := map[string]bool{}
+	for _, m := range strings.Split(wouldAsk, "+") {
+		f, ok := askMemberFamilies[m]
+		if ok && askMembersQualify(m) {
+			fam[f] = true
+		}
+	}
+	return len(fam)
+}
+
+// noCtxRuleFires reports whether the noctx rule's reading holds, whatever
+// CHALLENGE_V2_ASK_NOCTX says (the shadow marker reads it too).
+func noCtxRuleFires(s ChallengeSolve) bool {
+	return confirmAskOn.Load() && s.Scope == "web" && s.V2Confirm == "" &&
+		(s.V2Grain == v2GrainUnsolicited || s.V2Grain == v2GrainAll) &&
+		!askCtxQualifies(s.AskCtx) && askQualifyingFamilies(s.WouldAsk) >= askNoCtxMinFamilies &&
+		(!s.WouldAskKeyOnly || askKeyOn.Load()) && (!s.WouldAskPtr1 || askPtr1On.Load())
+}
+
+// confirmAskByNoCtx reports whether the noctx rule asks this solve: armed
+// (CHALLENGE_V2_ASK_NOCTX) and its reading holds (noCtxRuleFires).
+func confirmAskByNoCtx(s ChallengeSolve) bool {
+	return askNoCtxOn.Load() && noCtxRuleFires(s)
+}
+
+// askNoCtxWould is the ask_noctx= value of a pass the noctx rule would have
+// asked with CHALLENGE_V2_ASK_NOCTX on.
+const askNoCtxWould = "would"
+
+// AskNoCtxSuffix renders " ask_noctx=would" on a pass the noctx rule would
+// have asked, "" otherwise.
+func (s ChallengeSolve) AskNoCtxSuffix() string {
+	if s.AskNoCtx == "" {
+		return ""
+	}
+	return " ask_noctx=" + s.AskNoCtx
+}
+
+// ConfigureChallengeV2AskUAStack applies CHALLENGE_V2_ASK_UA_STACK (every
+// reload): the ua_stack member asks (challenge_ua_stack.go).
+func ConfigureChallengeV2AskUAStack(on bool) { askUAStackOn.Store(on) }
+
+// confirmAskByUAStack reports whether the ua_stack member asks this solve:
+// armed (CHALLENGE_V2_CONFIRM_ASK and CHALLENGE_V2_ASK_UA_STACK), a web solve
+// not already confirmed, and ua_stack among its would_ask members. Its own
+// rule, like group's: the pair, not the vhost, is the suspect (the farm's
+// Safari-UA passes came on people's vhosts and on the unsolicited grain,
+// which carry no ask_ctx), a key-only or ptr1 solve is asked whatever C2 /
+// _PTR1 say, the C6 skip never spares it, an ask only it makes is not
+// booked in the vhost's ask_clk ledger, and its re-post needs the button's click (uaStackAsked).
+// Still never a reject (D5b): the click passes.
+func confirmAskByUAStack(s ChallengeSolve) bool {
+	return confirmAskOn.Load() && askUAStackOn.Load() && s.Scope == "web" && s.V2Confirm == "" &&
+		hasAskMember(s.WouldAsk, wouldAskUAStackMember)
+}
+
+// askByOf names the rules that ask this solve, "+"-joined (ask_by=, log
+// only; the C4 read, challengeasks): ordinary (the members on a suspect
+// vhost), noctx (the members with no ask_ctx, confirmAskByNoCtx), each
+// unless the C6 skip spared it (clkSkip); group, ua_stack.
+func askByOf(s ChallengeSolve, clkSkip bool) string {
+	var by []string
+	if confirmAskOrdinaryCtx(s) && !clkSkip {
+		by = append(by, "ordinary")
+	}
+	if confirmAskByNoCtx(s) && !clkSkip {
+		by = append(by, "noctx")
+	}
+	if confirmAskByGroup(s) {
+		by = append(by, wouldAskGroupMember)
+	}
+	if confirmAskByUAStack(s) {
+		by = append(by, wouldAskUAStackMember)
+	}
+	return strings.Join(by, "+")
+}
+
+// confirmAskCtxFree reports an ask by a member with its own rule (no
+// ask_ctx): group or ua_stack.
+func confirmAskCtxFree(s ChallengeSolve) bool {
+	return confirmAskByGroup(s) || confirmAskByUAStack(s)
+}
+
+// ConfigureChallengeV2AskGroup applies CHALLENGE_V2_ASK_GROUP (every
+// reload): the group member asks (G2, docs/challenge-arming.md §4.4).
+func ConfigureChallengeV2AskGroup(on bool) { askGroupOn.Store(on) }
+
+// confirmAskByGroup reports whether the group member asks this solve (G2):
+// armed (CHALLENGE_V2_CONFIRM_ASK and CHALLENGE_V2_ASK_GROUP), a web solve not
+// already confirmed, and group among its would_ask members. Unlike the other
+// members it reads no ask_ctx (the group, not the vhost, is the suspect: a
+// farm's group asks on a people's vhost too), and it asks a key-only or
+// ptr1 solve whatever CHALLENGE_V2_ASK_KEY / _PTR1 say (251 of the 307
+// group passes in the G1 read were one synthetic pointer event). The ask_clk
+// skip (C6) does not apply to it either (the caller): a people's vhost whose
+// asks are clicked is exactly where a farm group's member must not pass
+// unasked. Still never a reject (D5b): the click passes.
+func confirmAskByGroup(s ChallengeSolve) bool {
+	return confirmAskOn.Load() && askGroupOn.Load() && s.Scope == "web" && s.V2Confirm == "" &&
+		hasAskMember(s.WouldAsk, wouldAskGroupMember)
+}
+
+// hasAskMember reports whether a would_ask value names the member.
+func hasAskMember(wouldAsk, member string) bool {
+	for _, m := range strings.Split(wouldAsk, "+") {
+		if m == member {
+			return true
+		}
+	}
+	return false
+}
 
 // ConfigureChallengeV2AskMembers applies CHALLENGE_V2_ASK_TZ and
 // CHALLENGE_V2_ASK_DEVNETS (every reload).
@@ -143,6 +320,11 @@ func ConfigureChallengeV2AskRules(key, resolve, clkSkip bool) {
 	askResolveOn.Store(resolve)
 	askClkSkipOn.Store(clkSkip)
 }
+
+// ConfigureChallengeV2AskPtr1 applies CHALLENGE_V2_ASK_PTR1 (every reload):
+// a one-pointermove, no-movement solve (would_ask_in=ptr1) asked like a no-input
+// one. Off by default: the line is written either way.
+func ConfigureChallengeV2AskPtr1(on bool) { askPtr1On.Store(on) }
 
 // askMembersQualify reports whether the would_ask members ask: any member
 // without a switch of its own, or one whose switch is on (re_solve:
@@ -163,6 +345,10 @@ func askMembersQualify(wouldAsk string) bool {
 			if askDevNetsOn.Load() {
 				return true
 			}
+		case wouldAskGroupMember, wouldAskUAStackMember:
+			// ask only through their own rules (confirmAskByGroup,
+			// confirmAskByUAStack: no ask_ctx); as ordinary members they
+			// qualify nothing
 		default:
 			return true
 		}
@@ -184,15 +370,79 @@ func askCtxQualifies(ctx string) bool {
 
 // confirmAskRequired reports whether the would_ask rule asks this solve:
 // armed, a would_ask line with a member that asks (askMembersQualify), a
-// qualifying ask_ctx, and a key-only reading only with CHALLENGE_V2_ASK_KEY
-// on. The ask_clk skip (C6) is the caller's: it reads the vhost's ledger.
-// would_ask is written only on a passing web solve with
-// no pointer or touch input that is not waived or confirmed
+// qualifying ask_ctx, a key-only reading only with CHALLENGE_V2_ASK_KEY on,
+// and a ptr1 reading (one zero-movement pointermove) only with
+// CHALLENGE_V2_ASK_PTR1 on. The ask_clk skip (C6) is the caller's: it reads
+// the vhost's ledger. would_ask is written only on a passing web solve with
+// no pointer or touch input (ptr1 aside) that is not waived or confirmed
 // (observeWouldAsk), so those are never asked; a crawler is exempt only
 // verified (confirmGoodBot, at the caller).
 func confirmAskRequired(s ChallengeSolve) bool {
+	return confirmAskCtxFree(s) || confirmAskOrdinary(s)
+}
+
+// confirmAskOrdinary is the would_ask rule without the group and ua_stack
+// members: the ordinary members on a suspect vhost (confirmAskOrdinaryCtx),
+// or, with CHALLENGE_V2_ASK_NOCTX, from two families with no ask_ctx under
+// the unsolicited or all grain (confirmAskByNoCtx). An ask only the group or
+// ua_stack member makes is not booked in the vhost's ask_clk ledger (the
+// caller): a farm group's unclicked asks on a people's vhost must not drain
+// the click share the C6 skip reads for everyone else.
+func confirmAskOrdinary(s ChallengeSolve) bool {
+	return confirmAskOrdinaryCtx(s) || confirmAskByNoCtx(s)
+}
+
+// confirmAskOrdinaryCtx is the ordinary members on a suspect vhost.
+func confirmAskOrdinaryCtx(s ChallengeSolve) bool {
 	return confirmAskOn.Load() && s.Scope == "web" && s.V2Confirm == "" &&
-		askMembersQualify(s.WouldAsk) && (!s.WouldAskKeyOnly || askKeyOn.Load()) && askCtxQualifies(s.AskCtx)
+		askMembersQualify(s.WouldAsk) && (!s.WouldAskKeyOnly || askKeyOn.Load()) &&
+		(!s.WouldAskPtr1 || askPtr1On.Load()) && askCtxQualifies(s.AskCtx)
+}
+
+// groupAsked remembers the (ip, host, PoW) of each ask the group member
+// made, for as long as its re-post can come: that re-post must carry the
+// button's click (X-CFM-Click), whatever input it reports. The group is not
+// recomputed on the re-post: its key reads fields (screen, fonts, canvas,
+// time zone) filled only later in the verify, and a client could change
+// them on the re-post to leave the group. Full store: an ask not remembered
+// has its re-post read as an ordinary ask's (as before G2), logged once.
+var groupAsked = pairTTLStore[struct{}]{
+	m:          map[string]time.Time{},
+	ttl:        confirmTokenTTL + confirmAskPowSlack,
+	maxKeys:    50000,
+	sweepEvery: 5 * time.Second,
+	fullMsg:    "[challenge] group ask store full (%d): a group ask's re-post is read as an ordinary ask's",
+}
+
+// uaStackAsked is groupAsked for the ua_stack member: its re-post needs the
+// click whatever input it reports (a new connection could carry another
+// JA4).
+var uaStackAsked = pairTTLStore[struct{}]{
+	m:          map[string]time.Time{},
+	ttl:        confirmTokenTTL + confirmAskPowSlack,
+	maxKeys:    50000,
+	sweepEvery: 5 * time.Second,
+	fullMsg:    "[challenge] ua_stack ask store full (%d): a ua_stack ask's re-post is read as an ordinary ask's",
+}
+
+func noteUAStackAsked(ip, host, powTok string) {
+	uaStackAsked.put(confirmAskedKey(ip, host, powTok), struct{}{}, time.Now())
+}
+
+// wasUAStackAsked reports whether this PoW's ask was the ua_stack member's.
+func wasUAStackAsked(ip, host, powTok string) bool {
+	_, ok := uaStackAsked.get(confirmAskedKey(ip, host, powTok), time.Now())
+	return ok
+}
+
+func noteGroupAsked(ip, host, powTok string) {
+	groupAsked.put(confirmAskedKey(ip, host, powTok), struct{}{}, time.Now())
+}
+
+// wasGroupAsked reports whether this PoW's ask was the group member's.
+func wasGroupAsked(ip, host, powTok string) bool {
+	_, ok := groupAsked.get(confirmAskedKey(ip, host, powTok), time.Now())
+	return ok
 }
 
 // confirmAsked remembers the (ip, host, PoW) of each would_ask ask that

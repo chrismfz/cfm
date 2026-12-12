@@ -1179,6 +1179,9 @@ if os.getenv("CFM_PANEL_SELFTEST_ONLY") == "1" then
 end
 
 local function main()
+-- cfm_body_facts: a body on a panel port counts as nowaf_panel (this handler
+-- never reads one; cfm_body_facts.nowaf_reason).
+ngx.ctx.cfm_bf_ran = "panel"
 local uri = ngx.var.uri or "/"
 local method = ngx.req.get_method()
 local ua = ngx.var.http_user_agent or "-"
@@ -1267,7 +1270,7 @@ if waf_mode ~= "off" and uri ~= decision_uri and uri ~= "/__cfm_verify" then
     end
 end
 
--- 2f) Fleet-armed fingerprint policy (panel-port consult — master plan item).
+-- 2f) Fleet-armed fingerprint policy (panel-port consult — docs/challenge.md §2.4).
 -- The SAME operator-armed per-fingerprint policy the web edge enforces at
 -- cfm.lua Step 0c now covers the panel ports: an armed `deny` 403s the TLS
 -- bucket on :2083/:2087/:2096 too (a farm that solved a web challenge could

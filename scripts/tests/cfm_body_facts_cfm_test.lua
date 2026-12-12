@@ -1,0 +1,120 @@
+-- cfm.lua's hooks into cfm_body_facts (the WAF body coverage measurement).
+-- Runs the real cfm.lua and cfm_waf under the shared harness and reads the
+-- counters back: every hook is pcall'd, so only this test shows that the
+-- access phase actually records the body decision and the check() time.
+
+local H = dofile("scripts/tests/cfm_lua_harness.lua")
+
+-- The module counts per worker and its timer adds the counts to the shared
+-- dict; the harness has no timer, so each run is flushed by hand, into that
+-- run's dict (a premature tick flushes without writing a window).
+local real_run = H.run
+H.run = function(req)
+  local r = real_run(req)
+  require("cfm_body_facts").tick(true)
+  return r
+end
+
+local fails = 0
+local function check(c, m) if c then return end; fails = fails + 1; io.stderr:write("FAIL: " .. m .. "\n") end
+
+-- the harness clock is 1000 s: window 1 of 600 s
+local function key(...) return "bf|1|" .. table.concat({ ... }, "|") end
+
+local function post(uri, body, ct, extra)
+  local vars = { http_content_type = ct, http_content_length = body and tostring(#body) or nil,
+                 server_port = "443", cfm_body_buffered = "1" }
+  for k, v in pairs(extra or {}) do vars[k] = v end
+  return H.run{ method = "POST", uri = uri, body = body, vars = vars }
+end
+
+-- a 40 KB form POST to an allowlisted route: read, the rules see 32 KB of it
+local big = "a=" .. string.rep("x", 40 * 1024)
+local r = post("/wp-login.php", big, "application/x-www-form-urlencoded")
+check(r.ok, "cfm.lua ran: " .. tostring(r.err))
+check(r.SH:get(key("o", "cut", "le256k")) == 1, "a 40 KB body read: cut / le256k")
+local timed = 0
+for k, v in pairs(r.SH.store) do if k:find("^bf|1|t|cut|") then timed = timed + v end end
+check(timed == 1, "its check() time counted in the cut class")
+local sampled = false
+for _, l in ipairs(r.logs) do
+  if l:find("kind=sample o=cut", 1, true) and l:find("len=" .. #big .. " seen=32768", 1, true) then sampled = true end
+end
+check(sampled, "a sample line names the cut body")
+
+-- cfm.lua marks every request it runs on, so the log phase can tell an
+-- exemption (nowaf_exempt / _answered) from a location without it (nolua)
+local seen_ctx
+H.run{ method = "GET", uri = "/", ctx_init = function(c) seen_ctx = c end }
+check(seen_ctx and seen_ctx.cfm_bf_ran == "web", "cfm.lua sets ngx.ctx.cfm_bf_ran = \"web\"")
+
+-- the WAF off on the node (or not loaded): the body counts as wafoff, never
+-- as an exemption step (the log phase would otherwise call it nowaf_exempt)
+r = H.run{ method = "POST", uri = "/wp-login.php", body = "log=a&pwd=b",
+           waf_fake = { enabled = function() return false end, check = function() error("must not run") end },
+           vars = { http_content_type = "application/x-www-form-urlencoded", http_content_length = "11",
+                    server_port = "443", cfm_body_buffered = "1" } }
+check(r.ok, "cfm.lua ran with the WAF off: " .. tostring(r.err))
+check(r.SH:get(key("o", "wafoff", "le32k")) == 1, "WAF off: the body counts as wafoff")
+-- and a request without a body costs nothing there
+r = H.run{ method = "GET", uri = "/",
+           waf_fake = { enabled = function() return false end, check = function() error("must not run") end } }
+local bf_keys = 0
+for k in pairs(r.SH.store) do if k:find("^bf|") then bf_keys = bf_keys + 1 end end
+check(bf_keys == 0, "WAF off: a GET without a body writes no body-facts key")
+
+-- a crawler a vhost lockdown holds skips the WAF on purpose: the log phase
+-- calls it nowaf_bypass, so the access phase must not count it as wafoff
+local held_checks = 0
+r = H.run{ method = "POST", uri = "/wp-login.php", body = "log=a&pwd=b", lockdown = { ["example.com"] = true },
+           waf_fake = { enabled = function() return true end,
+                        check = function() held_checks = held_checks + 1; return false end },
+           vars = { http_content_type = "application/x-www-form-urlencoded", http_content_length = "11",
+                    server_port = "443", cfm_body_buffered = "1", cfm_bypass_ip = "1" } }
+check(r.ok, "cfm.lua ran for a held crawler: " .. tostring(r.err))
+check(held_checks == 0, "the crawler was held (the WAF did not run for it)")
+local wafoff_keys = 0
+for k in pairs(r.SH.store) do if k:find("^bf|1|o|wafoff|") then wafoff_keys = wafoff_keys + 1 end end
+check(wafoff_keys == 0, "a lockdown-held crawler is not counted as wafoff")
+
+-- a small one: full
+r = post("/wp-login.php", "log=a&pwd=b", "application/x-www-form-urlencoded")
+check(r.SH:get(key("o", "full", "le32k")) == 1, "a small body read whole: full")
+
+-- an image POST to a clean route on a streaming location: not read, why = ct
+r = post("/gallery", string.rep("\0", 50000), "image/png", { cfm_body_buffered = "" })
+check(r.SH:get(key("o", "skip_ct", "le256k")) == 1, "an uninspectable body: skip_ct")
+
+-- a chunked POST to a clean route on a streaming location: why = nocl
+r = post("/gallery", nil, "application/json", { cfm_body_buffered = "", http_content_length = nil })
+check(r.SH:get(key("o", "skip_nocl", "nocl")) == 1, "no Content-Length on a streaming location: skip_nocl")
+
+-- a chunked 50 KB JSON POST to a clean route on `location /`: read only
+-- because the location buffers it (burn-in, two check() passes, one time)
+r = H.run{ method = "POST", uri = "/checkout", body = '{"a":"' .. string.rep("y", 50000) .. '"}',
+           vars = { http_content_type = "application/json", server_port = "443", cfm_body_buffered = "1" } }
+check(r.ok, "burn-in run: " .. tostring(r.err))
+check(r.SH:get(key("o", "cut", "le256k")) == 1 and r.SH:get(key("burnin")) == 1, "a buffered chunked body: cut + burnin")
+local bt = 0
+for k, v in pairs(r.SH.store) do if k:find("^bf|1|t|cut|") then bt = bt + v end end
+check(bt == 1, "both passes are one check() time")
+
+-- a large PUT: why = big
+r = H.run{ method = "PUT", uri = "/api/thing", vars = { http_content_type = "application/json",
+           http_content_length = "5000000", server_port = "443" } }
+check(r.SH:get(key("o", "skip_big", "le8m")) == 1, "a 5 MB PUT: skip_big")
+
+-- a GET: no body facts, but a check() time in the nb class, and marked seen
+r = H.run{ method = "GET", uri = "/" }
+local nb, bodies = 0, 0
+for k, v in pairs(r.SH.store) do
+  if k:find("^bf|1|t|nb|") then nb = nb + v end
+  if k:find("^bf|1|o|") then bodies = bodies + v end
+end
+check(nb == 1 and bodies == 0, "a GET: one nb time, no body outcome")
+
+if fails > 0 then
+  io.stderr:write(fails .. " failure(s)\n")
+  os.exit(1)
+end
+print("cfm_body_facts_cfm_test: ok")

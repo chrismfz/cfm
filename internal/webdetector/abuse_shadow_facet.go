@@ -7,7 +7,7 @@ import (
 )
 
 // abuse_shadow_facet.go — Signal F: LOG-ONLY vhost-level facet / query-cardinality
-// expansion (docs/traffic-classifier.md, Phase 1). It exists to make visible the
+// expansion (docs/challenge.md §11, Signals F / G / H). It exists to make visible the
 // one shape PathDiversity is structurally blind to.
 //
 // PathDiversity = distinct BASE paths / total_req. The ingest strips the query

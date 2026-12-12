@@ -7,7 +7,7 @@ import (
 )
 
 // abuse_shadow_cost.go — Signal G: LOG-ONLY vhost-level origin cost pressure
-// (docs/traffic-classifier.md, Phase 1). Where facet (Signal F) sees the
+// (docs/challenge.md §11, Signals F / G / H). Where facet (Signal F) sees the
 // request-shape CAUSE of a flood, Signal G sees its SYMPTOM: the origin buckling.
 // The malicious flood's damage is the 256k×500 origin collapse — a vhost whose
 // backend starts returning 5xx under load. This flags a vhost whose 5xx fraction

@@ -28,7 +28,7 @@ package webdetector
 //   - human:      every other browser-UA request ("likely humans").
 //
 // THE CLASSES ARE LABELS, NEVER AN ACTION: nothing reads them to challenge,
-// throttle or block (docs/abuse-defense-master-plan.md D1/D2; the shadow-first
+// throttle or block (docs/challenge.md §1.2, D1/D2; the shadow-first
 // rule in CLAUDE.md). They feed /api/v1/webdet/traffic-mix (cfm-admin's Web
 // Traffic page, the MCP traffic_mix tool, cfm-web's fleet view) so an operator
 // decides faster.
@@ -227,7 +227,9 @@ func tmOutcome(rec LogRec) int {
 		return tmOutOtherEdge
 	}
 	switch rec.UpstreamName {
-	case "cfm_challenge":
+	case "cfm_challenge", "cfm_challenge_resume":
+		// cfm_challenge_resume: a challenged POST stored for replay and
+		// answered with a 303 to the challenge (cfm.lua set_resume_upstream).
 		return tmOutChallenge
 	case "cfm_block":
 		if rec.Status == 429 {
@@ -249,8 +251,8 @@ func tmOutcome(rec LogRec) int {
 		// 200s only; 206 / 304 are served from them), a 429 is the edge's own
 		// limits (limit_req, the crawler limits, a UA emergency throttle), a
 		// 403 / 444 a refusal (a UA emergency block closes with 444), and the
-		// rest (a challenge_resume 303, a 499 before the upstream answered)
-		// is some other edge answer.
+		// rest (an older edge's challenge_resume 303, a 499 before the
+		// upstream answered) is some other edge answer.
 		switch rec.Status {
 		case 200, 206, 304:
 			return tmOutCached

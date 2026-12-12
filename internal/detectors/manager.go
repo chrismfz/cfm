@@ -390,9 +390,10 @@ func (m *manager) maybeReload(parent context.Context) {
 		default:
 			chalExclude = ce
 			for i, r := range chalExclude.rules {
-				logging.Logf("[detectors] challenge exclude rule[%d]: host=%q ua=%q asn=%q ptr=%q verify_fcrdns=%t action=%q",
+				logging.Logf("[detectors] challenge exclude rule[%d]: host=%q nets=%v ua=%q asn=%q ptr=%q verify_fcrdns=%t action=%q",
 					i,
 					strings.TrimSpace(r.host),
+					r.nets,
 					strings.TrimSpace(r.ua),
 					strings.TrimSpace(r.asn),
 					strings.TrimSpace(r.ptr),
@@ -680,7 +681,7 @@ func (m *manager) maybeReload(parent context.Context) {
 		// verify them) — the file rules were only consulted by the log-driven
 		// per-IP emits.
 		type chalExcludeHotSetter interface {
-			SetChalExcludeHotFunc(func(host, ua string, asn, ptr func() string, rule string) (action, matched string, ok bool))
+			SetChalExcludeHotFunc(func(ip, host, ua string, asn, ptr func() string, rule string) (action, matched string, ok bool))
 		}
 		if hs, ok := det.(chalExcludeHotSetter); ok {
 			if secExclude != nil {

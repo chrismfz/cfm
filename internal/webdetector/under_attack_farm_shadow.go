@@ -10,7 +10,7 @@ import (
 )
 
 // The automatic-entry shadow for the under-attack confirm step
-// (docs/targeted-challenge-design.md §4 "Entry" 2, increment S3). SHADOW ONLY:
+// (increment S3; docs/challenge.md §11, the S3 row). SHADOW ONLY:
 // it logs what an automatic entry from a solver_farm finding would do and
 // changes nothing. No state is entered, no challenge is armed, nothing is read
 // back by a decision.

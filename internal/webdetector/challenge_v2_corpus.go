@@ -234,5 +234,9 @@ func (s ChallengeSolve) CorpusSuffix() string {
 			out += " dev_nets=" + strconv.Itoa(s.DevNets)
 		}
 	}
-	return out + s.ConsistencySuffix() + s.PixelSuffix() + s.ShadowScoreSuffix() + s.ResourcesSuffix() + s.ReSolveSuffix() + s.AskSkipSuffix()
+	out += s.ConsistencySuffix() + s.PixelSuffix() + s.ShadowScoreSuffix() + s.ResourcesSuffix() + s.ReSolveSuffix() + s.AskSkipSuffix() + s.AskNoCtxSuffix()
+	if s.WouldGroup != "" { // G1 shadow (challenge_groups_shadow.go)
+		out += " would_group=" + s.WouldGroup
+	}
+	return out
 }

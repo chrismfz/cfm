@@ -198,6 +198,17 @@ end
 -- classify exposed so callers can key retry/log logic on the error class.
 M.classify_bridge_err = classify_bridge_err
 
+-- plain_target: the request target as sent (ngx.var.request_uri) IS the
+-- decoded path (ngx.var.uri) and there is no query (ngx.var.args). The daemon
+-- lifts the crawler files (robots.txt, sitemaps; isCrawlerFileRequest) only
+-- for plain=1: nginx sends the RAW target upstream, where
+-- `/%73earch/x/%2e%2e/%2e%2e/robots.txt` is a WordPress search (the
+-- well_known_plain lesson). An empty `?` reads as not plain (request_uri
+-- keeps it). Client:get also splits the cache key on it.
+function M.plain_target(request_uri, uri, args)
+  return (args == nil or args == "") and request_uri ~= nil and request_uri == uri
+end
+
 -- breaker_should_skip: should this RPC be short-circuited? true only for the
 -- hot-path READ kinds (`decision`, `fppolicy`) while the breaker is OPEN
 -- (BRK_UNTIL in the future) — they are the per-cache-miss blocking paths; the
@@ -341,7 +352,14 @@ function Client:rpc(kind, method, path, body, req_ctx)
   return resp, err
 end
 
-function Client:cache_key(ip, host, method, scheme, uri, qs, scope)
+-- plain (cfm.lua, optional): true when the raw request target equals the
+-- decoded path byte for byte and there is no query; false when it does not;
+-- nil from a caller that does not say (the panel). A false folds "|r" into the
+-- per-URL key, so a crafted target that decodes to a plain one
+-- (`/%73earch/x/%2e%2e/%2e%2e/robots.txt` is /robots.txt) never reuses the
+-- allow the plain request was answered (the daemon's crawler-file lift trusts
+-- plain=1 only).
+function Client:cache_key(ip, host, method, scheme, uri, qs, scope, plain)
   if self.h.is_static and (method == "GET" or method == "HEAD") and (qs == nil or qs == "")
      and self.h.is_static(uri) then
     -- Static assets coalesce to ONE entry per (ip,host,scope) with the path
@@ -364,7 +382,7 @@ function Client:cache_key(ip, host, method, scheme, uri, qs, scope)
   local h = ngx.md5(uri or "-")
   if qs and qs ~= "" then h = h .. ngx.md5(qs) end
   return "d|" .. ip .. "|" .. host .. "|" .. method .. "|" .. scheme .. "|" ..
-         h .. "|" .. (scope or "web")
+         h .. "|" .. (scope or "web") .. (plain == false and "|r" or "")
 end
 
 function Client:fail(errmsg)
@@ -390,10 +408,24 @@ local function via_trusted_proxy()
   return ""
 end
 
-function Client:get(ip, host, uri, qs, method, scheme, ua, country, scope)
+-- tlsfp_arg passes the client's TLS fingerprint tuple to the decision as
+-- fp= (the G1 shadow's pre-challenge group match, challenge_groups_shadow.go;
+-- log only). Only the tuple cfm.lua's Step 0c already computed from the
+-- handshake (ngx.ctx.cfm_tlsfp_raw: unspoofable, charset/length-bounded);
+-- nothing is computed here, and plain HTTP, a trusted-proxy relay or a
+-- skipped Step 0c send none (the panel never stashes the tuple). Guarded:
+-- a missing ngx.ctx (unit tests) sends none.
+local function tlsfp_arg()
+  local ctx = ngx and ngx.ctx
+  local raw = ctx and ctx.cfm_tlsfp_raw
+  if type(raw) ~= "string" or raw == "" then return "" end
+  return "&fp=" .. esc(raw)
+end
+
+function Client:get(ip, host, uri, qs, method, scheme, ua, country, scope, plain)
   local cfg = self.cfg
   local SH = self.sh
-  local key = self:cache_key(ip, host, method, scheme, uri, qs, scope)
+  local key = self:cache_key(ip, host, method, scheme, uri, qs, scope, plain)
 
   -- Accepted residual (2026-07 audit round-2): a cache HIT serves the prior
   -- clean-allow for up to decision_cache_ttl_ms (90s) WITHOUT re-consulting the
@@ -448,7 +480,9 @@ function Client:get(ip, host, uri, qs, method, scheme, ua, country, scope)
                "&ua="      .. esc(ua or "")      ..
                "&country=" .. esc(country or "") ..
                "&scope="   .. esc(scope or "web") ..
-               via_trusted_proxy()
+               (plain == true and "&plain=1" or "") ..
+               via_trusted_proxy() ..
+               tlsfp_arg()
 
   local body, err = self:rpc("decision", "GET", path, nil, {
     ip = ip, host = host, uri = uri, method = method,

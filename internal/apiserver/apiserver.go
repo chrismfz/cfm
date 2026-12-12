@@ -786,12 +786,15 @@ var mysqlAdminRoutes = []string{
 	"/api/v1/mysql/history/truncate",
 	"/api/v1/mysql/history/timeline",
 	"/api/v1/mysql/cpu",
+	"/api/v1/mysql/status",
+	"/api/v1/mysql/digests",
 }
 
 var mysqlScopedRoutes = []string{
 	"/api/v1/mysql/user-summary",
 	"/api/v1/mysql/user-kills",
 	"/api/v1/mysql/user-history",
+	"/api/v1/mysql/user-digests",
 	"/api/v1/mysql/user-kill",
 }
 
@@ -866,6 +869,23 @@ func scopedMySQLFilterHandler(next http.Handler) http.Handler {
 				http.Error(w, `{"error":"requested db filter is outside token scope"}`, http.StatusForbidden)
 				return
 			}
+		}
+
+		// user-digests are keyed by SCHEMA, not by MySQL user: match them
+		// against the token's databases (injected here), never against its
+		// user names. A token with no derivable database scope gets none.
+		if r.URL.Path == "/api/v1/mysql/user-digests" && !hasExplicitDBFilter(r) {
+			if len(dbs) == 0 {
+				w.Header().Set("Content-Type", "application/json")
+				http.Error(w, `{"error":"no database scope for this token"}`, http.StatusForbidden)
+				return
+			}
+			r = r.Clone(r.Context())
+			q := r.URL.Query()
+			for _, d := range dbs {
+				q.Add("db", d)
+			}
+			r.URL.RawQuery = q.Encode()
 		}
 
 		if hasExplicitUserFilter(r) {

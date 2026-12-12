@@ -3,7 +3,7 @@
 // `cfm bots` — box-wide UA emergency control surface.
 //
 // Subcommands:
-//   cfm bots                         live two-pane termui (default)
+//   cfm bots                         live two-pane TUI (default)
 //   cfm bots top   [N]               static top-N snapshot
 //   cfm bots list                    active emergency rules
 //   cfm bots drill <ua>              drilldown for one normalized UA

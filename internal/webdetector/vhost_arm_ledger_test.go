@@ -325,7 +325,9 @@ func TestArmLedgerPayload_RedactedForScopedCallers(t *testing.T) {
 			{Type: "challenge_vhost_arm_outcome", Host: "shop.example.com", Payload: map[string]interface{}{
 				"trigger": "uniqip_on", "challenged": 40,
 				"on_ctx": "contra=oneshot+ua_top",
-				"shadow": map[string]interface{}{"would_lift_cooled_sec": 600},
+				"shadow": map[string]interface{}{"would_lift_cooled_sec": 600,
+					// P8 S0: the segments a targeted arm would have challenged.
+					"would_target": "clients=200/200 normal=40 segs=asn:AS55967:96:96 cover=100 excess=95 fallback=- why=- top=asn:AS55967:96:96"},
 			}},
 		}
 	}
@@ -348,6 +350,9 @@ func TestArmLedgerPayload_RedactedForScopedCallers(t *testing.T) {
 	redactScopedHistoryRows(httptest.NewRequest(http.MethodGet, "/x", nil).WithContext(adminCtx()), admin)
 	if admin[0].Payload["thresholds"] == nil || admin[1].Payload["on_ctx"] == nil {
 		t.Errorf("admin keeps the arm ledger's readings")
+	}
+	if sh, _ := admin[1].Payload["shadow"].(map[string]interface{}); sh["would_target"] == nil {
+		t.Errorf("admin keeps shadow.would_target")
 	}
 }
 
@@ -524,6 +529,9 @@ func TestArmOutcome_CarriesAud(t *testing.T) {
 	}
 	if _, flat := rows[0].Payload["aud"]; flat {
 		t.Fatalf("aud must sit under shadow, not at the top")
+	}
+	if sh["arm_farm"] != false { // f = 8 + 10 = 18 against 12 solved
+		t.Fatalf("arm_farm: %v", sh["arm_farm"])
 	}
 	// Clients, not events: 20 rejects from 10 clients, 8 of them never solved.
 	p := rows[0].Payload

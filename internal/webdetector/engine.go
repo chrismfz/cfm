@@ -51,7 +51,9 @@ type LogRec struct {
 	Upstream bool
 	// UpstreamName is the edge's $cfm_upstream (log-cfm.lua column 12):
 	// "cfm_apache*" is the site's origin, "cfm_challenge" CFM's own challenge
-	// server (a challenged request HAS an upstream time), "cfm_own" the
+	// server (a challenged request HAS an upstream time),
+	// "cfm_challenge_resume" a challenged POST the edge stored for replay and
+	// answered with a 303 to the challenge (no upstream), "cfm_own" the
 	// challenge page and the verify themselves (web listeners; a panel
 	// listener's keeps its "cfm_panel_<port>"). "-" when the edge
 	// routed nowhere it names; empty when the line had no such column (an
@@ -69,6 +71,12 @@ type LogRec struct {
 	// every other line, and on any line from an older module or a file
 	// tailer. Read with parseAuthField.
 	Auth string
+	// Form is the edge's form-facts field (log-cfm.lua column 15, the 16th
+	// field, sent on a POST its form gate takes only): "b=<0|1>;ac=<0|1>;
+	// aj=<0|1>;j=<0|1>;f=<field names>" (docs/form-abuse.md §4). Empty on every other line,
+	// and on any line from an older module or a file tailer. Read with
+	// parseFormField.
+	Form string
 	// Pixel is true on the daemon's own answer to the challenge page's pixel
 	// (isPixelLine), to one of its other sub-resources (isResourceLine,
 	// challenge_v2_resources.go) or to one of its traps (isTrapLine,
@@ -87,16 +95,17 @@ func parseTSV(line string) (LogRec, bool) { return parseTSVCols(line, false) }
 
 // parseSocketTSV reads a line of the edge's ingest socket (log-cfm.lua), which
 // strips TABs from every field and may add a 13th column, the upstream name,
-// taken as written, a 14th, the bypass flag, and on a login POST only a 15th,
-// the login outcome (LogRec.Auth); an edge still on an older module sends 12
-// or 13. The socket hands over newline-terminated records only
+// taken as written, a 14th, the bypass flag, on a login POST a 15th, the
+// login outcome (LogRec.Auth), and on a POST the edge's form gate takes a
+// 16th, the form facts (LogRec.Form; the 15th is then "-" when the POST is
+// not a login); an edge still on an older module sends 12, 13 or 15. The socket hands over newline-terminated records only
 // (serveConn), so a record cut off mid-send never reads as a shorter one.
 func parseSocketTSV(line string) (LogRec, bool) { return parseTSVCols(line, true) }
 
 func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 	n := 12
 	if upstreamCol {
-		n = 15
+		n = 16
 	}
 	f := strings.SplitN(line, "\t", n)
 	if len(f) < 12 {
@@ -108,10 +117,17 @@ func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 	}
 	bypass := len(f) >= 14 && (f[13] == "1" || f[13] == "2")
 	auth := ""
-	if len(f) == 15 {
+	if len(f) >= 15 && f[14] != "-" {
 		auth = f[14]
 		if len(auth) > maxAuthField {
 			auth = auth[:maxAuthField]
+		}
+	}
+	form := ""
+	if len(f) == 16 {
+		form = f[15]
+		if len(form) > maxFormField {
+			form = form[:maxFormField]
 		}
 	}
 	ts, _ := strconv.ParseFloat(f[0], 64)
@@ -143,6 +159,7 @@ func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 		UpstreamName: upName,
 		Bypass:       bypass,
 		Auth:         auth,
+		Form:         form,
 		Pixel:        upstreamCol && isVerifyBeaconLine(f[3], f[4], st, by),
 	}, true
 }
@@ -223,7 +240,7 @@ type bucketSW struct {
 	// only humans would see the challenge it set off. Everything else keeps
 	// reading ips.
 	ipsExempt map[string]int
-	// exemptReq / exemptBot (P3 shadow, docs/vhost-auto-arm.md): of the
+	// exemptReq / exemptBot (P3 shadow, docs/challenge-arming.md §5.3): of the
 	// requests counted in ipsExempt, all of them and those with a bot UA
 	// (isBotUA, main ingest only: the uas map is filled there), so the bot
 	// ratio can be read with the exempt crawlers left out (bot_nc /
@@ -285,8 +302,11 @@ type bucketSW struct {
 	// ipsChalExempt: requests the per-IP challenge triggers leave out of the
 	// IP's total (isWooAdminAPIPath), so they set no rate or ratio either.
 	ipsChalExempt map[string]int
-	ipsMalformed  map[string]int                 // 400+414+431 per IP
-	ipsUniqUA     map[string]map[uint64]struct{} // UA churn: ip -> set(hash(ua))
+	// ipsUniqUA: UA churn (CHALLENGE_UNIQUA): ip -> its distinct UA hashes
+	// (hash64 of the lowercased UA), at most CHALLENGE_UNIQUA_CAP each and
+	// maxUAIPsPerBucket addresses a bucket. A slice, not a set: most
+	// addresses send one UA, and a one-entry map costs several times more.
+	ipsUniqUA map[string][]uint64
 
 	// 40x combo support (403+404) for IP-level detectors
 	ips40x     map[string]int
@@ -320,6 +340,9 @@ type bucketSW struct {
 	cOwn, cHeadOwn int
 	uasOwn         map[string]int
 	ipsOwn         map[string]int
+	// own: the own requests' status, method, bytes, addresses and paths,
+	// which the scorer's shadow score_no_own takes out (own_score_shadow.go).
+	own *ownTally
 	cDynProto   int
 	cDynH1      int
 	cProto      int
@@ -331,6 +354,13 @@ type bucketSW struct {
 	// vhost_profile / auto_on ips_botua reading, how much of a vhost's
 	// address count is self-declared bots (vhost_arm_ledger.go, P3).
 	ipsBotUA map[string]struct{}
+	// ipsUA: each address's UA in this bucket for the would_target / shift=
+	// UA kind (abuse_shadow_vhost_target.go): hash64 of the lowercased UA
+	// (the uas keys, which resolve it back), 0 once it sent a second one,
+	// at most maxUAIPsPerBucket addresses. Kept with ABUSE_SHADOW only
+	// (allocated on the first one), apart from the UA-churn rule's
+	// ipsUniqUA, which CHALLENGE_UNIQUA_MIN alone keeps.
+	ipsUA map[string]uint64
 
 	// Facet (Signal F) accounting, maintained ONLY when the abuse-shadow facet
 	// signal is enabled, over ONE consistent universe: dynamic requests with
@@ -651,6 +681,27 @@ type Engine struct {
 
 	// Challenge emit cooldown separate from blocks
 	ipLastChalEmit map[string]time.Time
+	// ipLastPathsEmit: the malpath challenge's own last emit per IP
+	// (CHALLENGE_PATHS). Sharing ipLastChalEmit, another rule's emit after a
+	// malpath hit kept that hit from ever being emitted (it was not newer
+	// than the last emit), so no mark, revoke or hold was set.
+	ipLastPathsEmit map[string]time.Time
+	// origin5xxFailing: the vhosts whose origin was failing at the last
+	// per-IP threshold pass (challenge_origin5xx.go), under emitMu.
+	origin5xxFailing map[string]struct{}
+	// lockedClients: the clients (CountKey) on vhosts in lockdown, cached
+	// for one emit pass (lockedVhostClients).
+	lockedClientsMu   sync.Mutex
+	lockedClients     map[string]bool
+	lockedClientsPass bool
+
+	// uniqUAWould: the last would_challenge line per client (CHALLENGE_UNIQUA
+	// in log mode), one per CHALLENGE_UNIQUA_TTL; under emitMu, at most
+	// uniqUAWouldMax clients.
+	uniqUAWould map[string]time.Time
+	// uniqUALastRun: the last run of the UA-churn section in log mode
+	// (uniqUALogDue); under emitMu.
+	uniqUALastRun time.Time
 
 	// Subnet challenge emit cooldown
 	subnetLastChalEmit map[string]time.Time
@@ -827,6 +878,8 @@ func NewEngine(cfg Config) *Engine {
 	// challenge to allow for matching requests (never a block, never the WAF).
 	e.nginxBridge.ChallengeAccessExempt = e.challengeAccess.MatchExempt
 	e.nginxBridge.ChallengeAccessNeedsVerifiedBot = e.challengeAccess.NeedsVerifiedBotFor
+	// The crawler-file lift (isCrawlerFileRequest, crawlerFileLiftOK).
+	e.nginxBridge.CrawlerFileLift = e.crawlerFileLiftHook()
 
 	// Re-assert manual vhost challenges that survived a restart (loaded from
 	// disk in manualChal.init above) now that the bridge exists — push each with
@@ -852,6 +905,7 @@ func NewEngine(cfg Config) *Engine {
 	}
 
 	e.ipLastChalEmit = make(map[string]time.Time)
+	e.ipLastPathsEmit = make(map[string]time.Time)
 	e.subnetLastChalEmit = make(map[string]time.Time)
 	e.subnetIPLastChalEmit = make(map[string]time.Time)
 	e.chalLast = make(map[string]chalCtx)
@@ -968,9 +1022,16 @@ func NewEngine(cfg Config) *Engine {
 			asn, _ := enr.LookupASNFast(ip)
 			return asn
 		})
+		// form_abuse: the posting address's ASN and the readers' (the live
+		// mmdb read, never a reverse lookup); its rows go to this Engine.
+		formAbuse.configure(func(ip string) uint {
+			asn, _ := enr.LookupASNFast(ip)
+			return asn
+		}, e.appendHistory)
 	} else {
 		SetChallengeSolveEnricher(nil)
 		ConfigureRefJoin(e.cfg.AbuseShadow && e.cfg.AbuseShadowRefJoin, nil)
+		formAbuse.configure(nil, e.appendHistory)
 	}
 
 	// Vhost-arm lookup for the same verify gate: the resolved vhost tier
@@ -1296,7 +1357,7 @@ func (e *Engine) RecordIPChallenge(ip, host, rule, uri, method string, status in
 			lmethod = "-"
 		}
 		logging.LogfCHALLENGES("[challenge_issued] ip=%s host=%s rule=%s uri=%s method=%s status=%d ttl=%s",
-			ip, host, rule, luri, lmethod, status, ttl)
+			logToken(ip), logToken(host), logToken(rule), LogURI(luri), logToken(lmethod), status, ttl)
 	}
 }
 
@@ -1734,6 +1795,9 @@ const (
 	// maxBotUAIPsPerBucket caps ipsBotUA; past it the reading is a lower
 	// bound (vhost_profile marks it with a trailing "+").
 	maxBotUAIPsPerBucket = 4096
+	// maxUAIPsPerBucket caps ipsUA (the shadow UA kind's addresses per
+	// bucket): an address past it reads no UA (never a key).
+	maxUAIPsPerBucket = 4096
 )
 
 // ingest updates per-host buckets with one log record.
@@ -1801,6 +1865,19 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 				e.loginLedger.observeForm(rec, host, af.Tag, outcome, authFormFail(af))
 			}
 		}
+	}
+	// The form_abuse signal (form_abuse.go, shadow): a POST to a form
+	// endpoint, and a tracked vhost's document GETs. Own lock.
+	if e.cfg.AbuseShadow {
+		// no time on the line (an unparsed TS reads 0): now
+		at := time.Now()
+		if rec.TS > 0 {
+			at = tsToTime(rec.TS)
+		}
+		formAbuse.observe(rec, normalizeHost(host), at, e.isBypassed)
+		// vol_z / ref_ext (vhost_volume.go, shadow): the vhost's browser
+		// clients per 5 minutes. Own lock.
+		vhostVol.observe(rec, host, at)
 	}
 
 	// cPanel's own session API on a proxy subdomain (File Manager save/upload,
@@ -1917,6 +1994,11 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		if rec.Method == "head" {
 			b.cHeadOwn++
 		}
+		if b.own == nil {
+			b.own = &ownTally{}
+		}
+		ownKey, _, _ := strings.Cut(rec.URI, "?") // the paths key (p below)
+		b.own.note(rec.Status, rec.Method, rec.IP, ownKey, rec.Bytes, exempt)
 		if rec.UA != "" {
 			if b.uasOwn == nil {
 				b.uasOwn = make(map[string]int)
@@ -2177,6 +2259,17 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		}
 	}
 
+	// The would_target / shift= UA kind: one UA per address, or 0 (several).
+	// uaHash is computed once a record for both UA maps (this one and the
+	// UA-churn rule's below).
+	var uaHash uint64
+	if rec.UA != "" && rec.UA != "-" && (e.cfg.AbuseShadow || e.cfg.ChallengeIPUniqUAMin > 0) {
+		uaHash = hash64(rec.UA)
+	}
+	if e.cfg.AbuseShadow && rec.IP != "" && uaHash != 0 {
+		noteBucketUA(b, rec.IP, uaHash)
+	}
+
 	// The P3 reading (vhost_arm_ledger.go): addresses with a bot UA.
 	if rec.IP != "" && botUA {
 		if _, ok := b.ipsBotUA[rec.IP]; !ok && len(b.ipsBotUA) < maxBotUAIPsPerBucket {
@@ -2363,22 +2456,11 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 			}
 		}
 
-		// malformed request burst: 400 Bad Request + 414 URI Too Long + 431 Headers Too Large
-		if e.cfg.ChallengeIPMalformedMin > 0 &&
-			(rec.Status == 400 || rec.Status == 414 || rec.Status == 431) {
-			if b.ipsMalformed == nil {
-				b.ipsMalformed = make(map[string]int)
-			}
-			b.ipsMalformed[rec.IP]++
-			e.chalLast[rec.IP] = chalCtx{Host: rec.Host, URI: p, Method: rec.Method, Status: rec.Status, UA: rec.UA, Sub: "malformed", TS: rec.TS}
-		}
-
-		// UA churn: too many distinct User-Agents from the same IP
-		if e.cfg.ChallengeIPUniqUAMin > 0 && rec.UA != "" && rec.UA != "-" {
-			if b.ipsUniqUA == nil {
-				b.ipsUniqUA = make(map[string]map[uint64]struct{})
-			}
-			addHashToSetWithCap(b.ipsUniqUA, rec.IP, hash64(rec.UA), e.cfg.ChallengeIPUniqUACap)
+		// UA churn (CHALLENGE_UNIQUA, log-only by default): the distinct
+		// User-Agents of each address. (The malformed-burst counter that
+		// stood here went with CHALLENGE_MALFORMED, retired 2026-12-08.)
+		if e.cfg.ChallengeIPUniqUAMin > 0 && uaHash != 0 {
+			noteUniqUA(b, rec.IP, uaHash, e.cfg.ChallengeIPUniqUACap)
 		}
 	}
 
@@ -2441,6 +2523,50 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	b.sumRT += rec.RT
 	b.sumBytes += rec.Bytes
 
+}
+
+// noteBucketUA records ip's UA hash h in the bucket's ipsUA: the first one,
+// then 0 for good once another arrives (only "exactly one UA" is read).
+func noteBucketUA(b *bucketSW, ip string, h uint64) {
+	cur, ok := b.ipsUA[ip]
+	if !ok {
+		if len(b.ipsUA) >= maxUAIPsPerBucket {
+			return
+		}
+		if b.ipsUA == nil {
+			b.ipsUA = make(map[string]uint64)
+		}
+		b.ipsUA[ip] = h
+		return
+	}
+	if cur != 0 && cur != h {
+		b.ipsUA[ip] = 0
+	}
+}
+
+// noteUniqUA adds h to ip's distinct UA hashes in the bucket: at most capN
+// of them (past it the address is already over any bar), and at most
+// maxUAIPsPerBucket addresses (a new one past it is not counted).
+func noteUniqUA(b *bucketSW, ip string, h uint64, capN int) {
+	if capN <= 0 {
+		capN = 64
+	}
+	set, ok := b.ipsUniqUA[ip]
+	if !ok && len(b.ipsUniqUA) >= maxUAIPsPerBucket {
+		return
+	}
+	if len(set) >= capN {
+		return
+	}
+	for _, x := range set {
+		if x == h {
+			return
+		}
+	}
+	if b.ipsUniqUA == nil {
+		b.ipsUniqUA = make(map[string][]uint64)
+	}
+	b.ipsUniqUA[ip] = append(set, h)
 }
 
 func newBucketSW(start time.Time, dur time.Duration) bucketSW {
@@ -2523,6 +2649,11 @@ func (e *Engine) pruneEmitMaps(now time.Time) {
 			}
 		}
 	}
+	for ip, t := range e.ipLastPathsEmit {
+		if t.Before(cutoff) {
+			delete(e.ipLastPathsEmit, ip)
+		}
+	}
 	if e.subnetLastChalEmit != nil {
 		for subnet, t := range e.subnetLastChalEmit {
 			if t.Before(cutoff) {
@@ -2599,7 +2730,10 @@ func (e *Engine) pruneEmitMaps(now time.Time) {
 
 // snapshotMiniLocked builds MiniMetrics per host from current short-window buckets.
 // Προϋποθέτει ότι ο caller κρατά ήδη e.mu.RLock ή Lock.
-func (e *Engine) snapshotMiniLocked(now time.Time) map[string]MiniMetrics {
+// noOwn builds MiniMetrics.NoOwn (score_no_own, own_score_shadow.go): only
+// the long-window feed reads it, and a snapshot built without it must never
+// feed the long window (a nil NoOwn with own requests reads "only own").
+func (e *Engine) snapshotMiniLocked(now time.Time, noOwn bool) map[string]MiniMetrics {
 	out := make(map[string]MiniMetrics, len(e.hosts))
 	for host, hs := range e.hosts {
 		if len(hs.buckets) == 0 {
@@ -2617,6 +2751,8 @@ func (e *Engine) snapshotMiniLocked(now time.Time) map[string]MiniMetrics {
 		pathsUnion := map[string]struct{}{}
 		var cGET, cPOST, cHEAD, cOTHER int
 		var exemptReq, exemptBot, ownReq int
+		var own *ownTally         // summed own tallies (score_no_own)
+		var ownUAs map[string]int // summed uasOwn
 
 		first := hs.buckets[0].from
 		last := hs.buckets[len(hs.buckets)-1].to
@@ -2654,6 +2790,18 @@ func (e *Engine) snapshotMiniLocked(now time.Time) map[string]MiniMetrics {
 			exemptReq += b.exemptReq
 			exemptBot += b.exemptBot
 			ownReq += b.cOwn
+			if b.own != nil {
+				if own == nil {
+					own = &ownTally{}
+				}
+				own.add(b.own)
+			}
+			for ua, n := range b.uasOwn {
+				if ownUAs == nil {
+					ownUAs = make(map[string]int)
+				}
+				ownUAs[ua] += n
+			}
 			for ua, n := range b.uas {
 				uaCounts[ua] += n
 			}
@@ -2751,16 +2899,28 @@ func (e *Engine) snapshotMiniLocked(now time.Time) map[string]MiniMetrics {
 			m.PostRatio = float64(cPOST) / float64(tot)
 		}
 
+		// score_no_own (shadow): the same inputs without the own requests;
+		// with none, nil (the long window then sums the row's own metrics).
+		if noOwn && ownReq > 0 {
+			m.NoOwn = miniNoOwn(miniInputs{
+				tot: tot, c2: c2, c3: c3, c4: c4, c5: c5, c401: c401, c403: c403, c404: c404,
+				c499: c499, c50x: c50x, c504: c504, post: cPOST, sumBytes: sumBytes, winSec: winSec,
+				ipCounts: ipCounts, exemptCounts: exemptCounts, uaCounts: uaCounts,
+				uniquePaths: uniquePaths,
+			}, own, ownReq, ownUAs)
+		}
+
 		out[host] = m
 	}
 	return out
 }
 
-// snapshotMini είναι safe wrapper για callers που δεν κρατούν το mutex.
+// snapshotMini είναι safe wrapper για callers που δεν κρατούν το mutex: the
+// long-window feed, so it builds NoOwn.
 func (e *Engine) snapshotMini(now time.Time) map[string]MiniMetrics {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	return e.snapshotMiniLocked(now)
+	return e.snapshotMiniLocked(now, true)
 }
 
 // updateIPLong ανανεώνει το EMA-based long window για IPs,
@@ -2869,7 +3029,7 @@ func (e *Engine) TopShort(limit int) []ShortRow {
 
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	snap := e.snapshotMiniLocked(now)
+	snap := e.snapshotMiniLocked(now, false)
 
 	rows := make([]ShortRow, 0, len(snap))
 	for host, m := range snap {
@@ -4602,7 +4762,7 @@ func (e *Engine) SetChalExcludeFunc(fn func(ip, host, ua, asn, ptr, rule string)
 // not only from the log-driven per-IP emits (isExcluded) — and into the
 // challenge page (challengePageExempt). Must be called before RunOnce and
 // before the challenge server starts (both read the field without a lock).
-func (e *Engine) SetChalExcludeHotFunc(fn func(host, ua string, asn, ptr func() string, rule string) (action, matched string, ok bool)) {
+func (e *Engine) SetChalExcludeHotFunc(fn func(ip, host, ua string, asn, ptr func() string, rule string) (action, matched string, ok bool)) {
 	if e == nil || e.nginxBridge == nil {
 		return
 	}
@@ -4625,6 +4785,18 @@ func (e *Engine) isBypassed(ip string) bool {
 // It resolves ASN / PTR via the engine's enricher if available.
 // ua is best-effort (callers pass "" when unknown; ua=* rules still match).
 func (e *Engine) isExcluded(ip, host, ua, rule string) bool {
+	var lookup func(string) enrich.Result
+	if e.enr != nil {
+		lookup = e.enr.Lookup
+	}
+	return e.isExcludedWith(ip, host, ua, rule, lookup)
+}
+
+// isExcludedWith is isExcluded with the enricher read given: the one
+// matcher (CLAUDE.md §5), for callers that must not resolve a fresh PTR
+// (the UNIQUA would_challenge line passes LookupCachedOrGeo). lookup nil:
+// no ASN / PTR.
+func (e *Engine) isExcludedWith(ip, host, ua, rule string, lookup func(string) enrich.Result) bool {
 	if e.challengeExcludes != nil && e.challengeExcludes.MatchChallenge(host) {
 		//logging.Logf("[challenge][debug] exclude_store_match ip=%s host=%s ua=%q rule=%s", ip, host, ua, rule)
 		return true
@@ -4634,8 +4806,8 @@ func (e *Engine) isExcluded(ip, host, ua, rule string) bool {
 		return false
 	}
 	asn, ptr := "", ""
-	if e.enr != nil {
-		r := e.enr.Lookup(ip)
+	if lookup != nil {
+		r := lookup(ip)
 		if r.ASN > 0 {
 			asn = fmt.Sprintf("AS%d", r.ASN)
 		}
@@ -5034,12 +5206,19 @@ func (e *Engine) TrafficRuleAdd(rule TrafficRule) (TrafficRule, error) {
 	if e == nil || e.trafficRules == nil {
 		return TrafficRule{}, fmt.Errorf("traffic rules store unavailable")
 	}
+	if err := formArmCheckNote(rule.Note, ""); err != nil {
+		return TrafficRule{}, err
+	}
 	return e.trafficRules.Add(rule)
 }
 
 func (e *Engine) TrafficRuleUpdate(id string, rule TrafficRule) (TrafficRule, error) {
 	if e == nil || e.trafficRules == nil {
 		return TrafficRule{}, fmt.Errorf("traffic rules store unavailable")
+	}
+	cur, _ := e.trafficRules.Get(id)
+	if err := formArmCheckNote(rule.Note, cur.Note); err != nil {
+		return TrafficRule{}, err
 	}
 	return e.trafficRules.Update(id, rule)
 }

@@ -589,6 +589,23 @@ struct {
     __type(value, __u8);
 } cfm_watched_inodes SEC(".maps");
 
+/* The inode generation of each watched key, where the filesystem gives
+ * one (FS_IOC_GETVERSION: ext4, xfs, btrfs). A filesystem reuses a freed
+ * inode NUMBER: when /etc/shadow is replaced by rename, its old number
+ * can go to the next file created on that filesystem (earth, 2026-12: a
+ * caged user's OPcache .ZendSem lock, whose /tmp lives on the same ext4
+ * as /etc), and until the daemon's 60 s re-sync drops the old key that
+ * file read as /etc/shadow. A reused number comes with a new generation,
+ * so a key whose generation is known matches only the file it was read
+ * from. A key with no entry here (tmpfs, procfs, a selftest's key)
+ * matches on (dev, ino) alone, as before. */
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, 4096);
+    __type(key, struct cfm_inode_key);
+    __type(value, __u32);
+} cfm_watched_inode_gens SEC(".maps");
+
 volatile const __u8 cfm_enforce_sensitive_write = 0;
 
 #define CFM_FS005_WATCH_ENFORCEABLE 1
@@ -616,18 +633,23 @@ static __always_inline bool cfm_uid_watched(__u32 uid)
     return bpf_map_lookup_elem(&cfm_watched_uids, &uid) != NULL;
 }
 
+/* Web identity is the REAL uid. A web worker (lsphp, php-fpm, a
+ * tenant's shell) runs with its real uid set to the account, and so does
+ * a process a root launcher hands over to the account for good
+ * (setresuid). A root daemon that only switches its euid / fsuid to the
+ * account for a moment (cPanel's xml-api, cpwrapd, taskrun; DirectAdmin;
+ * dovecot / exim delivery) keeps real uid 0 and is not web origin.
+ * Until 2026-12 euid and fsuid counted too, so every such daemon was
+ * tagged web origin for good, and its ordinary root maintenance in
+ * /etc/pam.d, /etc/systemd/system or /etc/userdomains came out as FS-005
+ * "origin=web" events. A web process that later becomes root (an exploit)
+ * keeps its tag: it was tagged while its real uid was the account. */
 static __always_inline bool cfm_cred_has_watched_uid(const struct cred *cred)
 {
     if (!cred)
         return false;
 
     __u32 uid = BPF_CORE_READ(cred, uid.val);
-    if (cfm_uid_watched(uid))
-        return true;
-    uid = BPF_CORE_READ(cred, euid.val);
-    if (cfm_uid_watched(uid))
-        return true;
-    uid = BPF_CORE_READ(cred, fsuid.val);
     return cfm_uid_watched(uid);
 }
 
@@ -1116,6 +1138,18 @@ static __always_inline bool cfm_inode_key_from_inode(struct inode *inode,
  * NULL dentry / NULL inode are both treated as "no match" (the dentry
  * passed at create-time has no inode yet — the caller must pass d_parent in
  * that case). */
+/* Is inode the file the watched key was read from? False only when the
+ * daemon recorded the key's generation and inode carries another one:
+ * the number was freed and reused (see cfm_watched_inode_gens). */
+static __always_inline bool cfm_watched_gen_ok(struct inode *inode,
+                                               const struct cfm_inode_key *key)
+{
+    __u32 *gen = bpf_map_lookup_elem(&cfm_watched_inode_gens, key);
+    if (!gen)
+        return true;
+    return BPF_CORE_READ(inode, i_generation) == *gen;
+}
+
 static __always_inline __u8 cfm_fs005_inode_watch_mode(struct dentry *d)
 {
     if (!d)
@@ -1127,6 +1161,8 @@ static __always_inline __u8 cfm_fs005_inode_watch_mode(struct dentry *d)
         return 0;
     __u8 *mode = bpf_map_lookup_elem(&cfm_watched_inodes, &key);
     if (!mode)
+        return 0;
+    if (!cfm_watched_gen_ok(ino, &key))
         return 0;
     return *mode;
 }
@@ -1523,6 +1559,8 @@ int BPF_PROG(cfm_fs005_setxattr_idmap, void *idmap_or_ns, struct dentry *dentry,
  * Mechanism: on every setuid-family syscall, compare:
  *   - new cred's euid is 0
  *   - old cred's euid is not 0
+ *   - old cred's real AND saved uid are not 0 (a task that held root and
+ *     dropped its euid on purpose is taking it back, not escalating)
  *   - current task's mm->exe_file does NOT carry the suid bit. This is
  *     decided in two steps: first a LIVE read of exe_file's inode mode
  *     (i_mode & S_ISUID) — self-maintaining and never stale — and only
@@ -1655,8 +1693,25 @@ int BPF_PROG(cfm_cred002, struct cred *new, const struct cred *old,
         return 0;
 
     /* Let CFML-CRED-003 distinguish syscall-mediated setuid-family
-     * transitions from direct commit_creds() installs. */
+     * transitions from direct commit_creds() installs. Marked before the
+     * held-root return below, so CRED-003 never reports such a
+     * transition as a direct install either. */
     cfm_mark_task_fix_setuid_cred(task, new);
+
+    /* A task that already HELD root is not escalating: its real or saved
+     * uid is 0 and it is taking back an euid it dropped on purpose. That
+     * is privilege separation (a root daemon doing seteuid(user), then
+     * seteuid(0): cPanel's whostmgr / cagefs_enter_user, Passenger,
+     * DirectAdmin, unattended-upgrades), and it was every one of the
+     * ~1 640 CRED-002 events of the fleet's 2026-11/12 month. The threat
+     * this rule exists for, a task whose real and saved uid are a
+     * tenant's gaining euid 0 after an exploit, still has both non-zero
+     * and still reaches the checks below. CRED-003 skips old_uid == 0 the
+     * same way. */
+    __u32 old_ruid = BPF_CORE_READ(old, uid.val);
+    __u32 old_suid = BPF_CORE_READ(old, suid.val);
+    if (old_ruid == 0 || old_suid == 0)
+        return 0;
 
     struct mm_struct *mm = BPF_CORE_READ(task, mm);
     if (!mm)
@@ -1791,6 +1846,31 @@ struct trace_event_raw_sys_enter {
     unsigned long args[6];
 } ___NCO;
 
+/* The context of a syscalls/sys_enter_<name> tracepoint is NOT
+ * trace_event_raw_sys_enter (that is raw_syscalls/sys_enter's): it is
+ * struct syscall_trace_enter, an int nr and then the arguments. The two
+ * put args[0] at the same offset (16) only while struct trace_entry is
+ * 8 bytes. RHEL 9's kernel adds preempt_lazy_count to trace_entry (12
+ * bytes): raw sys_enter's args move to 24 while a per-syscall
+ * tracepoint's first argument stays at 16, so a CO-RE read through
+ * trace_event_raw_sys_enter read bpf()'s uattr pointer as the command
+ * and BPF-001 never fired on EL9 (speedhost, 2026-12-11). Relocated
+ * against the right struct, args[0] is the first argument everywhere. */
+struct syscall_trace_enter {
+    int nr;
+    unsigned long args[6];
+} ___NCO;
+
+/* The first syscall argument of a syscalls/sys_enter_<name> context.
+ * A kernel whose BTF lacks syscall_trace_enter keeps the old read (its
+ * trace_entry is the upstream 8 bytes, where the two layouts agree). */
+static __always_inline unsigned long cfm_sys_enter_arg0(void *ctx)
+{
+    if (bpf_core_type_exists(struct syscall_trace_enter))
+        return ((struct syscall_trace_enter *)ctx)->args[0];
+    return ((struct trace_event_raw_sys_enter *)ctx)->args[0];
+}
+
 static __always_inline bool cfm_comm_is_trusted_bpf_agent(const char *comm)
 {
     if (!comm)
@@ -1864,7 +1944,7 @@ static __always_inline void cfm_bpf001_emit(__u8 op, __u8 flags, const char *com
 SEC("tracepoint/syscalls/sys_enter_bpf")
 int cfm_bpf001(struct trace_event_raw_sys_enter *ctx)
 {
-    __u32 cmd = (__u32)ctx->args[0];
+    __u32 cmd = (__u32)cfm_sys_enter_arg0(ctx);
     __u8 op = CFM_OP_NONE;
 
     if (cmd == BPF_MAP_CREATE) {
@@ -2028,6 +2108,8 @@ int BPF_PROG(cfm_fs006, struct file *file, int mask, int ret)
     if (!cfm_inode_key_from_inode(inode, &key))
         return ret;
     if (!bpf_map_lookup_elem(&cfm_watched_inodes, &key))
+        return ret;
+    if (!cfm_watched_gen_ok(inode, &key))
         return ret;
 
     cfm_fs006_emit(file);

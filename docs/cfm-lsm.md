@@ -290,7 +290,7 @@ the cash-in after any privesc, including kernel 0-days that bypass other
 hooks: the attacker still has to write `/etc/shadow`, `/etc/sudoers` or
 `authorized_keys` through the normal syscall path.
 
-**The keys are re-synced every 60 s** (`watched_inodes_sync.go`; the
+**The keys are re-synced every 60 s** (`inode_maps_sync.go`; the
 same map gates FS-006, which gets the same fix): the
 daemon re-stats the paths, puts every current key and deletes every key
 no path resolves to any more. Most watched files are replaced by rename
@@ -305,11 +305,24 @@ PHP session), raised "sensitive-file modification" alerts for ordinary
 writes (earth: ~50 a day). A change shows in `lsm.log` as `watched
 inodes refreshed: added=N removed=N`.
 
-The match is still on (dev, ino) alone, so between a rename and the next
-sync (at most 60 s) a file that reuses the old inode number matches the
-old key. In monitor mode that is at most one stray event; with FS-005 in
-**enforce**, a write to that unrelated file would be refused for that
-window. Weigh it before enforcing on the core paths.
+**A reused inode number is told apart by its generation** (2026-12-11).
+Between a rename and the next sync a file that reuses the old number
+matched the old key (earth, 2026-12-10: a CageFS user's `/tmp` sits on
+the same ext4 as `/etc`, and an OPcache `.ZendSem` lock took the number
+`/etc/shadow` had freed). The sync now also records each watched file's
+`i_generation` (read with `FS_IOC_GETVERSION`) in
+`cfm_watched_inode_gens`, and FS-005/FS-006 skip a (dev, ino) match
+whose live generation differs. ext4 and XFS give a reused number a new
+generation. A key with no generation entry (a filesystem without the
+ioctl, such as tmpfs or procfs, the selftest's own keys, or a pin set
+from before this change) still matches on (dev, ino) alone, as before.
+What is left: a watched path replaced by a file whose number and
+generation are both new is not watched until the next sync (at most
+60 s), as before. The generation is read through an open fd, so the daemon
+opens each watched path read-only (nothing is read) once a minute: an
+audit rule with `r` on `/etc/shadow`, an `IN_OPEN` inotify watcher or an
+on-access scanner sees those opens from `cfm`. A selftest drops the
+generation of its own temp files' keys, which can equal a stale key.
 
 **Two path classes** (`internal/lsm/maps.go`):
 
@@ -333,12 +346,20 @@ persistence_path = /opt/vendor-panel/hooks
 ```
 
 **Web-origin tracking** (`origin_tracking`, default `monitor`) uses
-task-local storage to mark tasks whose real, effective or fs uid is
-watched, refreshes the mark on exec and setuid-family transitions, and
-copies it to children in `task_alloc`. A later sensitive write still
-matches after the process has become uid 0. Origin-only events carry
-`CFM_LSM_F_WEB_ORIGIN` and are never blocked. They are broader: root
-helpers or panel maintenance started from a panel account can show up.
+task-local storage to mark tasks whose **real** uid is watched, refreshes
+the mark on exec and setuid-family transitions, and copies it to children
+in `task_alloc`. A later sensitive write still matches after the process
+has become uid 0. Origin-only events carry `CFM_LSM_F_WEB_ORIGIN` and are
+never blocked.
+
+Only the real uid counts since 2026-12. The effective and fs uid counted
+too before, so a root daemon that switches its euid or fsuid to an account
+for a moment (cPanel's `xml-api`, `cpwrapd`, `taskrun`, DirectAdmin,
+mail delivery) was tagged web origin for good, and its ordinary root
+maintenance in `/etc/pam.d`, `/etc/systemd/system` or `/etc/userdomains`
+came out as `origin=web` events. A web worker, a process a root launcher
+hands to an account for good (`setresuid`), and a web process that later
+becomes root are all still tagged: each had the account as its real uid.
 
 **Auth-helper exemption in enforce mode.** The gate keys on the real
 uid, so a watched admin running `passwd` or `sudo visudo` still matches.
@@ -432,11 +453,24 @@ legitimate writer would fail silently. No allowlist applies.
 **Catches** a setuid-family syscall that takes euid from non-zero to 0
 in a process whose `mm->exe_file` does not carry the suid bit: the
 fingerprint of an exploit that installed root and pivots through
-`setresuid(0,0,0)`. The program checks the exe inode's live mode
+`setresuid(0,0,0)`. A task whose old real or saved uid is 0 is skipped:
+it already held root and is taking back an euid it dropped on purpose
+(privilege separation). Every one of the fleet's ~1 640 CRED-002 events
+of 2026-11/12 was that shape (`whostmgr`, `cagefs_enter_user`,
+Passenger, DirectAdmin, `unattended-upgrades`, all `user=root`); the
+threat, a tenant's real and saved uid gaining euid 0, is not. CRED-003
+skips `old_uid == 0` the same way. The cost: code injected into such a
+privilege-separated root daemon while its euid is an account can take
+root back with `seteuid(0)` unseen by CRED-002 (the kernel lets it, and
+at this hook it is identical to the daemon's own regain); its next step
+is what the EXEC and FS policies watch. The program then checks the exe inode's live mode
 (`S_ISUID`), which stays correct across package upgrades, then falls
-back to `cfm_setuid_inodes`: the `allow_exe` paths, for daemons that
-reach euid 0 without a suid bit (`directadmin`, `cpanel`, lvestats,
-and any the operator adds). No watched-uid gate.
+back to `cfm_setuid_inodes`: the `allow_exe` paths, for a binary that
+reaches euid 0 without a suid bit while its real and saved uid are not
+0. The daemons the list was built for (`directadmin`, `cpanel`,
+lvestats) run with real uid 0 and are now skipped before it, so the map
+is under review for retirement once the fleet shows it suppresses
+nothing. No watched-uid gate.
 
 **The trust map holds `allow_exe` only, re-synced every 60 s**
 (`inode_maps_sync.go`). Until 2026-12 it also held a start-time walk of
@@ -543,6 +577,19 @@ runtime comms. Silence others with `allow_comm`. Broad unprivileged-BPF
 reduction is kernsec's job (`kernel.unprivileged_bpf_disabled`, JIT
 hardening).
 
+**The command is read through `struct syscall_trace_enter`** (CO-RE),
+the context of a per-syscall tracepoint. Until 2026-12-11 it was read
+through `trace_event_raw_sys_enter`, the context of
+`raw_syscalls/sys_enter`. The two agree only while `struct trace_entry`
+is 8 bytes: RHEL 9's kernel adds `preempt_lazy_count` to it, so on EL9
+the read returned bpf()'s `uattr` pointer, no call matched, and BPF-001
+never fired (speedhost, rigel, titan: zero events, and a selftest FAIL).
+Measured on speedhost (5.14.0-741) with a probe on the same tracepoint:
+the old read gave a user pointer, the new one the real command (0 for
+`BPF_MAP_CREATE`, 5 for `BPF_PROG_LOAD`). Any new code that reads a
+`sys_enter_<name>` argument must use `cfm_sys_enter_arg0` or the same
+struct, never `trace_event_raw_sys_enter`.
+
 ### `CFML-OBS-004` — ptrace from web-class user
 
 **Hook** `ptrace_access_check` · **Enforce** monitor-only · **Gate** watched uid; target ≠ self
@@ -557,7 +604,10 @@ the target's pid and euid (`target_pid=` / `target_uid=`).
 `bpf` merge appends it). On `ptrace_scope ≤ 1` hosts OBS-004 sees every
 attempt. With kernsec's `ptrace_scope=2` applied, Yama denies first and
 OBS-004 never sees those attempts; the kernel block is the protection
-there.
+there. CloudLinux's `kernel.user_ptrace=0` does the same for a non-root
+`PTRACE_ATTACH`: the kernel refuses it before any LSM hook runs. Neither
+refuses a `PTRACE_MODE_READ` access (a `/proc/<pid>/environ` read), so
+OBS-004 still sees every read on those hosts.
 
 **FP sources.** Reading `/proc/<pid>/{stat,exe,status}` goes through
 `ptrace_may_access`, so every process lister trips the hook once per
@@ -566,18 +616,28 @@ semantics); a READ by a listed comm is hidden, an ATTACH never is. Notify
 mail for OBS-004 is keyed on caller identity, so one sweep is one mail
 (see [Event enrichment](#event-enrichment--making-an-alert-actionable)).
 
-**Log-only: an LSAPI worker reading its own parent** (`disposition.go`).
-LiteSpeed's `lsphp` children read `/proc/<ppid>/…` of the `lsphp` that
-spawned them on every request, so every busy PHP site raised OBS-004
-(~4 200 a week from one titan account). Such an event, and only such an
-event, is logged without a notification: read mode, no attach bit,
-same uid, the target is the caller's parent (the kernel-captured
-`real_parent`), and both comms are `lsphp`. It still goes to
-`lsm.log` (`disposition=log_only`), kmsg and the alert log (as `muted`),
-and counts against its own rate bucket, so it can never use up OBS-004's
-cap. It is deliberately NOT dropped: the script in the cmdline of exactly
+**Mail only for an attach or a cross-uid read** (`disposition.go`, since
+2026-12). Reading `/proc/<pid>/…` goes through `ptrace_may_access`, so
+every process lister and supervisor fires OBS-004 once per target: `ps`,
+`top`, `w`, `ss`, `killall`, LiteSpeed's `lsphp` checking its parent,
+CloudLinux's `cloudlinux-top` and `redis_reloader`, an IDE's keeper
+(Google Antigravity's `agy-keeper`, ~11 000 a day from one account). The
+fleet's 2026-11/12 month had ~180 000 OBS-004 events and every one was a
+same-uid read: no attach, no cross-uid read. A per-tool comm list could
+not keep up, so the rule changed: a **read of a process of the caller's
+own uid** (read bit, no attach bit, `sameuid=1`) is logged, never mailed.
+It still goes to `lsm.log` (`disposition=log_only`), kmsg and the alert
+log (as `muted`). An attach, a read of another uid's process, or an event
+with neither mode bit still notifies.
+
+Log-only events count against their own rate bucket per caller uid
+(`logOnlyRateKey`): they can never use up OBS-004's notified cap, and
+one account's flood can never use up the log budget of another account.
+They are deliberately NOT dropped: the script in the cmdline of exactly
 such an event (`lsphp:/home/…/sag.php`) is how a web shell on rigel was
-found in 2026-11.
+found in 2026-11. The compiled-in comm list (`DefaultPolicyAllowComm`)
+stays as a log-volume filter for the plain listers, and is frozen: a new
+tool needs no entry.
 
 **Monitor-only because** Yama is the block layer, and denying here
 would break operators debugging a tenant's worker with `gdb`.
@@ -880,6 +940,7 @@ gated.
 | `cfm lsm disable` | Remove every pin; the kernel detaches the programs. Needs root. |
 | `cfm lsm restart [--yes]` | Disable (no-op if not enabled), then enable. Picks up mode, allowlist, `[events]` and `[kmsg]` changes. Needs root. |
 | `cfm lsm init` | Preflight, enable, status. Requires `/etc/cfm/lsm.conf`. Skips enable when already pinned. |
+| `cfm lsm selftest [--user nobody] [--policy FS-005,…] [--json] [--wait 5s]` (wait at most 1m) | Make every attached policy fire once with a harmless trigger and check the daemon logged it (see [Selftest](#selftest--proving-each-policy-fires)). Exits 1 when a policy failed. Needs root and a running daemon. |
 | `cfm lsm help` | Usage. |
 
 ### Two-process model
@@ -923,6 +984,7 @@ each plus the record header.
 │   ├── cfm_events               # shared ringbuf
 │   ├── cfm_watched_uids         # watched uids
 │   ├── cfm_watched_inodes       # FS-005 / FS-006 (fs, inode) keys
+│   ├── cfm_watched_inode_gens   # i_generation per watched key (reused-inode guard)
 │   ├── cfm_setuid_inodes        # CRED-002 allow_exe inodes
 │   └── cfm_kernel_knob_inodes   # FS-008 knob inodes
 └── links/                       # one per attached program; per policy:
@@ -954,6 +1016,89 @@ file detaches that program once the last reference drops. Inspect with
 The principle, shared with kernsec: never break the host. An
 unsupported or misconfigured cfm-lsm is a no-op with a clear log line,
 never a crashed daemon.
+
+## Selftest — proving each policy fires
+
+`cfm lsm selftest` (`selftest.go`) makes every attached policy fire once,
+on purpose, on a production node, and checks that the event came through
+the whole chain: BPF program, ringbuf, the daemon's drain, `lsm.log`. A
+detector that never fires looks exactly like one that is broken (a
+verifier change, a hook a kernel stopped calling, a drain that stopped),
+and D3a (`docs/challenge.md`) asks for proof that a signal emits before it
+is judged. Enforce needs the same proof first, and so does retiring a
+policy. The PoC harness under `tests/lsm-poc/` proves the threat models
+on a scratch VM; the selftest is the production-safe counterpart.
+
+**Every trigger changes nothing.** The helpers run as an unprivileged test
+user (default `nobody`, `--user` to change), with no supplementary groups,
+from a work directory under `/var/tmp` (or `/tmp`, `/dev/shm`: the first
+one not mounted `noexec`) that the run deletes:
+
+| Policy | Trigger |
+|---|---|
+| EXEC-001 | exec a copy of `true` from a memfd |
+| EXEC-003 | exec `true` with fds 0-2 on a loopback TCP connection |
+| EXEC-005 | exec `sh -c :` with stdin on a loopback TCP connection |
+| EXEC-004 | exec a copy of `true` through an fd after unlinking it |
+| EXEC-006 | exec a copy of `true` from the work directory |
+| FS-005 | create a file in a work-dir directory watched for the run, **monitor-only** (an enforcing FS-005 refuses nothing) |
+| FS-006 | read a work-dir file through an fd root opened, the file watched for the run |
+| FS-007 | set the suid bit on a non-executable work-dir file |
+| FS-008 | write a work-dir file watched as a kernel knob for the run (no real knob is written) |
+| CRED-002 | start with ambient `CAP_SETUID`; one thread calls `setresuid(-1, 0, -1)`, then the helper exits |
+| CRED-003 | N/A: only a kernel exploit installs creds without `task_fix_setuid` |
+| CRED-004 | start with ambient `CAP_NET_BIND_SERVICE` |
+| EXEC-007 / EXEC-008 | `finit_module` / `kexec_file_load` on `/dev/null`, refused by the kernel |
+| BPF-001 | `bpf(BPF_MAP_CREATE)` of a one-entry array (refused where unprivileged BPF is off) |
+| OBS-004 | `PTRACE_ATTACH` to the helper's own `sleep` child |
+| NET-002 | `socket(AF_INET, SOCK_RAW, ICMP)`, refused by the kernel |
+
+The helpers rename their thread `cfm-selftest` (BPF-001 and FS-008 trust
+the comm `cfm`). The temp files' inode keys go into `cfm_watched_inodes`
+and `cfm_kernel_knob_inodes` for the run only. Root creates, stats and
+opens everything it needs in the work directory while the directory is
+still its own, and hands it to the test user only afterwards: `nobody` is
+the web server's user on some hosts, and a symlink it planted must never
+be followed by a root write, stat or open.
+
+**Never mailed.** The daemon tells the selftest's events from the rest by
+the process tree: the caller's tgid or its parent's tgid (read in the
+kernel) is a pid named in a root-only marker the CLI writes to
+`/run/cfm/lsm-selftest.json` (`selftest_marker.go`). Such an event is
+logged as `[lsm] selftest nonce=… CFML-… (selftest: logged, never
+notified)` and goes nowhere else: no mail, no alert log entry, no kmsg, no
+rate bucket, no allowlist (an allowlist must not hide a selftest). The
+drain announces that it knows this with `/run/cfm/lsm-selftest.ready`;
+without it (the daemon is stopped, not draining, or older than the
+selftest and would mail every test event) the CLI refuses to run. A
+marker expires within 3 minutes; the 60 s inode-map re-sync keeps the
+run's keys only while its marker is in force, so a selftest killed before
+its cleanup leaves no stale key behind (the cleanup removes the marker
+first, then the keys, then the files: a key never outlives its file).
+
+**Reading the result.** `PASS` means the event reached `lsm.log`. `FAIL`
+means the trigger ran and no event came within `--wait`: the policy is
+attached but does not see the action (a kernel or BTF drift, a drain
+problem); the run exits 1. `SKIP` names why a trigger cannot run here: the
+policy is disabled or unavailable on this kernel, the test user is not in
+`cfm_watched_uids` (for the watched-uid policies), or every candidate
+work dir is `noexec` (EXEC-004 / EXEC-006). In enforce mode a trigger is
+refused with `EPERM` and still passes: the event is what is tested.
+
+An event counts for a trigger only when it comes from that helper's
+process and carries the helper's renamed comm `cfm-selftest`. The helper
+is the cfm binary, whose own start-up can trip a policy under the comm
+`cfm` (on qualityweb every helper's start made a `BPF_MAP_CREATE` that
+BPF-001 logged), and such an event must never pass a trigger that did not
+fire. The one exception is CRED-004, whose trigger is the helper's start.
+
+OBS-004's trigger is a `PTRACE_ATTACH` to the helper's own child. Where
+the kernel refuses the attach before the BPF hook (Yama `ptrace_scope=2`,
+or CloudLinux's `kernel.user_ptrace=0`, which earth, mars, orion, rigel
+and titan run), the helper reads the child's `/proc/<pid>/environ`
+instead: a `PTRACE_MODE_READ` access that neither of them refuses. The
+report's note says which one ran. Fleet-wide, the `selftest nonce=`
+lines in `lsm.log` (`cfm_log_tail`) are the evidence D3a asks for.
 
 ## Coexistence
 
@@ -995,7 +1140,10 @@ One PR, shaped like the existing ones:
    iterate `AllPolicies()`.
 7. If the hook may be missing on some kernels, report it as a
    per-policy availability in preflight, not a component FAIL.
-8. A PoC scenario in `tests/lsm-poc/scenarios/`.
+8. A PoC scenario in `tests/lsm-poc/scenarios/`, and a production-safe
+   selftest row in `selftestScenarios` (`selftest.go`, the trigger in
+   `selftest_helper.go`; `TestSelftestCoversEveryPolicy` fails without
+   one, an explicit N/A included).
 9. Budget a tuning pass: new LSM rules ship noisy (CLAUDE.md §6).
 
 `probe`, `enable`, `disable` and the daemon's adopt path iterate

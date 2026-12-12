@@ -230,7 +230,7 @@ var verifyRejectLog = func(line string) { logging.LogfCHALLENGES("%s", line) }
 // verifyRejectLine is the cfm.challenges.log line of an early verify 403.
 func verifyRejectLine(ip, host, reason, next, ua, ref string) string {
 	return fmt.Sprintf("[challenge] verify_reject ip=%s host=%s reason=%s next=%q ua=%q%s",
-		ip, truncateForLog(host, 120), reason, truncateForLog(next, 220), truncateForLog(ua, 200), refSuffix(ref))
+		ip, logToken(truncateForLog(host, 120)), reason, truncateForLog(next, 220), truncateForLog(ua, 200), refSuffix(ref))
 }
 
 // isSameOriginPath reports whether p (already starting with "/") stays on this
@@ -375,11 +375,11 @@ func (s *ChallengeServer) wrapAccessLog(next http.Handler) http.Handler {
 			}
 			if s.accessLog != nil {
 				s.accessLog.logf("[challenge_http] ip=%s host=%s method=%s uri=%s port=%d status=%d bytes=%d ms=%d",
-					ip, host, r.Method, uri, localPort(r), sw.status, sw.bytes, time.Since(start).Milliseconds(),
+					logToken(ip), logToken(host), logToken(r.Method), LogURI(uri), localPort(r), sw.status, sw.bytes, time.Since(start).Milliseconds(),
 				)
 			} else {
 				logging.LogfCHALLENGES("[challenge_http] ip=%s host=%s method=%s uri=%s port=%d status=%d bytes=%d ms=%d",
-					ip, host, r.Method, uri, localPort(r), sw.status, sw.bytes, time.Since(start).Milliseconds(),
+					logToken(ip), logToken(host), logToken(r.Method), LogURI(uri), localPort(r), sw.status, sw.bytes, time.Since(start).Milliseconds(),
 				)
 			}
 
@@ -577,9 +577,10 @@ type ChallengeSolve struct {
 	TLSRaw string
 	// JA4 and JA4N are the connection's real JA4 and its session-free form
 	// (tlsfp.Print, from cfm_ja4.lua), empty when the edge sent none. SHADOW:
-	// written on the solved, v2_reject and v2_confirm lines (JA4Suffix) and
-	// nowhere else; nothing scores or keys on them
-	// (docs/abuse-defense-master-plan.md N6).
+	// written on the solved, v2_reject and v2_confirm lines (JA4Suffix);
+	// nothing scores or decides on them (docs/challenge.md §10, the ja4 row;
+	// decided as N6). The solver-farm JA4N shadow groups by JA4N, log-only
+	// (§11).
 	JA4  string
 	JA4N string
 	// H2FP is the client's HTTP/2 fingerprint (tlsfp.Print.H2FP, cfm_tlsfp
@@ -587,7 +588,7 @@ type ChallengeSolve struct {
 	// SHADOW, like the JA4: written as h2fp= by JA4Suffix and nowhere else.
 	// An HTTPS interceptor (AdGuard on a phone) replaces the browser's HTTP/2
 	// stack with its own, so it is never a reject tell on its own
-	// (docs/abuse-defense-master-plan.md N3).
+	// (docs/challenge.md §10, h2fp / N3).
 	H2FP string
 	// HumanityScored says the ChallengeV2 Rung-1 scorer actually ran for this
 	// solve. It is the ONE gate on every humanity field below, on both the
@@ -614,6 +615,9 @@ type ChallengeSolve struct {
 	// distinguishable — a fleet-wide hs=- is a regression or an evading farm,
 	// and either must be visible (D5d), never disguised as hs=0.
 	HumanityNoPayload bool
+	// HumanityInput is core.Humanity.Input for this solve (inputReading):
+	// evidence for the solver-farm finding only, never scored.
+	HumanityInput int8
 	// sig holds the retained Rung-1 readings, already rounded — resolved ONCE
 	// at verify (humanitySignals.sigFields) so the solve line and the history
 	// row render the same numbers from one slice rather than each rebuilding
@@ -758,6 +762,9 @@ type ChallengeSolve struct {
 	// WouldAskKeyOnly: the would_ask reading of a key-only solve
 	// (would_ask_in=key), asked by the rule with CHALLENGE_V2_ASK_KEY on.
 	WouldAskKeyOnly bool
+	// WouldAskPtr1: the would_ask reading of a one-pointermove, no-movement solve
+	// (would_ask_in=ptr1, confirmPtr1), asked only with CHALLENGE_V2_ASK_PTR1.
+	WouldAskPtr1 bool
 	// ReSolve is the re_solve shadow (challenge_v2_resolve.go): clearances
 	// from a verify this client already got on the vhost within 10 minutes
 	// (recorded at publish); re_solve= on the line's corpus readings when >= 1.
@@ -773,6 +780,10 @@ type ChallengeSolve struct {
 	// (C6, CHALLENGE_V2_ASK_CLK_SKIP) let the solve clear instead:
 	// "clk" + AskClk, rendered last on the corpus readings as ask_skip=.
 	AskSkip string
+	// AskNoCtx: "would" on a pass the noctx rule (challenge_confirm_ask.go,
+	// CHALLENGE_V2_ASK_NOCTX off) would have asked; rendered after ask_skip=
+	// as ask_noctx=. Log only.
+	AskNoCtx string
 	// askEchoed: the click of a would_ask ask whose asked solve the
 	// withheld stream already carried (confirmAskEchoed); the per-solve
 	// folds (challenge score, Signal L) skip it. Never rendered.
@@ -803,6 +814,9 @@ type ChallengeSolve struct {
 	// ConfirmByAsk marks a confirm asked by the would_ask rule
 	// (challenge_confirm_ask.go, CHALLENGE_V2_CONFIRM_ASK): confirm=would_ask.
 	ConfirmByAsk bool
+	// AskBy names the rules that asked it (askByOf, ask_by= on the confirm
+	// line, log only): ordinary, group, ua_stack.
+	AskBy string
 	// Ref is the page's reference (challenge_ref.go: the first refLen
 	// characters of pageSig), rendered as ref= on the solve, reject and
 	// confirm lines. Log lines only.
@@ -810,6 +824,11 @@ type ChallengeSolve struct {
 	// VhAnom: VhAnomSuffix(host) at verify (" vh_anom=…" or ""), written
 	// on the solved, reject and confirm lines. Log only.
 	VhAnom string
+	// WouldGroup is the live challenge group (challenge_groups.go) whose key
+	// this solve shares, "" when none (G1 shadow, challenge_groups_shadow.go):
+	// rendered as would_group= on the solved, reject and confirm lines. Log
+	// only: nothing decides from it.
+	WouldGroup string
 }
 
 // TLSFingerprintOrDash renders TLSFP for a log line. Empty means "not
@@ -919,7 +938,7 @@ func (s ChallengeSolve) SolvedLine() string {
 		solveMS = strconv.FormatInt(ms, 10)
 	}
 	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=solved ms=%d solve_ms=%s diff=%d tls_fp=%s ua_family=%s ua=%q%s%s%s%s%s%s%s",
-		s.IP, s.Host, LogURI(s.URI), s.VerifyMS, solveMS, s.Diff, s.TLSFingerprintOrDash(), s.UAFamilyOrDash(), s.UA,
+		s.IP, logToken(s.Host), LogURI(s.URI), s.VerifyMS, solveMS, s.Diff, s.TLSFingerprintOrDash(), s.UAFamilyOrDash(), s.UA,
 		s.HumanitySuffix(), s.GeoSuffix(), s.SrcSuffix(), s.ScopeSuffix(), s.RefSuffix(), s.JA4Suffix(), s.VhAnom)
 }
 
@@ -1239,6 +1258,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			HumanityScore:     hs,
 			HumanityTells:     hsTells,
 			HumanityNoPayload: hsNoPayload,
+			HumanityInput:     inputReading(hsSig),
 			sig:               hsSig.sigFields(),
 			V2Grain:           v2Grain,
 			V2Via:             v2Via,
@@ -1407,6 +1427,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					solve.ConfirmFallback = true
 					tok := r.Header.Get(confirmHeader)
 					if !confirmOK {
+						solve.WouldGroup = wouldGroupOf(solve)
 						logging.LogfCHALLENGES("%s", solve.ConfirmLine())
 						tok = issueConfirmToken(ipStr, host, scope, powTok, verifyAt)
 						// The arm ledger books the fallback's ask like the
@@ -1432,7 +1453,9 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					}
 					// Corpus readings at the outcome (challenge_v2_corpus.go).
 					solve.observeCorpus(hsSig, false, verifyAt)
+					solve.WouldGroup = wouldGroupOf(solve)
 					logging.LogfCHALLENGES("%s", solve.RejectLine())
+					noteChallengeGroupReject(solve, hsSig, verifyAt) // G0 groups, display only
 					if solve.Scope == "web" {
 						vhostArms.noteVerify(host, ipStr, armVerifyReject) // arm ledger, log only
 					}
@@ -1463,7 +1486,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		}
 
 		// The under-attack confirm step (challenge_confirm.go,
-		// docs/targeted-challenge-design.md §4): a solve that passed Rung 1
+		// docs/challenge.md §7.1): a solve that passed Rung 1
 		// with no trusted input at all, on a vhost UNDER_ATTACK (under an
 		// operator override from any client; on the automatic entry, auto
 		// mode, only from outside the audience), gets no clearance yet. The 403
@@ -1480,8 +1503,16 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			// Under CHALLENGE_V2_ASK_KEY (C2) a key-only re-post must carry
 			// the button's click (the page always sends it, Enter included):
 			// otherwise the same key event the ask already saw would pass it.
+			// Likewise under CHALLENGE_V2_ASK_PTR1: the one pointer event the
+			// ask already saw must not pass the re-post without the click.
+			// The group member's ask (G2) is remembered per PoW at the ask
+			// (groupAsked), and so is the ua_stack member's (uaStackAsked):
+			// its re-post needs the click, whatever input it reports.
 			case confirmOK && confirmInput(hsSig, r.Header.Get(clickHeader) == "1") &&
-				!(askKeyOn.Load() && r.Header.Get(clickHeader) != "1" && confirmKeyOnly(hsSig)):
+				!(r.Header.Get(clickHeader) != "1" &&
+					((askKeyOn.Load() && confirmKeyOnly(hsSig)) || (askPtr1On.Load() && confirmPtr1(hsSig)) ||
+						(askGroupOn.Load() && wasGroupAsked(ipStr, host, powTok)) ||
+						(askUAStackOn.Load() && wasUAStackAsked(ipStr, host, powTok)))):
 				solve.V2Confirm = confirmClicked
 				// A would_ask ask already reached the evidence readers on
 				// the withheld stream; the click's solve must not fold the
@@ -1509,6 +1540,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				http.Error(w, "confirm", http.StatusForbidden)
 				return
 			case confirmRequired(solve, hsSig) && !confirmGoodBot(r.Context(), solve):
+				solve.WouldGroup = wouldGroupOf(solve)
 				logging.LogfCHALLENGES("%s", solve.ConfirmLine())
 				recordConfirmAsked(solve)
 				setNoStore(w.Header())
@@ -1546,16 +1578,43 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			// C6 (CHALLENGE_V2_ASK_CLK_SKIP): no ask on a vhost whose
 			// recent asks are clicked; the solve clears, ask_skip=clk.
 			askRequired := confirmAskRequired(solve)
+			// The noctx rule's shadow (CHALLENGE_V2_ASK_NOCTX off): the pass
+			// the armed rule would have asked says so, ask_noctx=would (not
+			// where the C6 skip would spare it, nor a verified good bot).
+			if !askRequired && !askNoCtxOn.Load() && noCtxRuleFires(solve) {
+				_, atSkip := askClkSuffix(host, time.Now())
+				if !(atSkip && askClkSkipOn.Load()) && !confirmGoodBot(r.Context(), solve) {
+					solve.AskNoCtx = askNoCtxWould
+				}
+			}
 			askClk, askClkAtSkip := "", false
 			if askRequired {
 				askClk, askClkAtSkip = askClkSuffix(host, time.Now())
 			}
-			if askRequired && askClkAtSkip && askClkSkipOn.Load() {
+			// The group (G2) and ua_stack members are never skipped by C6:
+			// the farm must not pass on a people's vhost whose asks are
+			// clicked.
+			if askRequired && askClkAtSkip && askClkSkipOn.Load() && !confirmAskCtxFree(solve) {
 				solve.AskSkip = askSkipClk + askClk
 			} else if askRequired && !confirmGoodBot(r.Context(), solve) {
 				solve.ConfirmByAsk = true
+				solve.AskBy = askByOf(solve, askClkAtSkip && askClkSkipOn.Load())
 				solve.AskClk = askClk
-				askClicks.noteAskWith(host, ipStr, solve.AskCtx, solve.WouldAsk, time.Now())
+				// An ask the ordinary members would not have made here (none
+				// fired on a suspect vhost, or the C6 skip would have spared
+				// it) stays out of the vhost's ask_clk ledger: only the group
+				// or ua_stack member asked it. Its re-post needs the click
+				// (groupAsked, uaStackAsked).
+				if confirmAskOrdinary(solve) && !(askClkAtSkip && askClkSkipOn.Load()) {
+					askClicks.noteAskWith(host, ipStr, solve.AskCtx, solve.WouldAsk, time.Now())
+				}
+				if confirmAskByGroup(solve) {
+					noteGroupAsked(ipStr, host, powTok)
+				}
+				if confirmAskByUAStack(solve) {
+					noteUAStackAsked(ipStr, host, powTok)
+				}
+				solve.WouldGroup = wouldGroupOf(solve)
 				logging.LogfCHALLENGES("%s", solve.ConfirmLine())
 				recordConfirmAsked(solve)
 				// The evidence readers (the solver-farm detector, the
@@ -1580,7 +1639,9 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				vhostArms.noteVerify(host, ipStr, armVerifyClick)
 			}
 		}
+		solve.WouldGroup = wouldGroupOf(solve) // G1 shadow, before the line is written
 		publishChallengeSolveEvent(solve)
+		noteChallengeGroupSolve(solve, hsSig, verifyAt) // G0 groups, display only
 
 		if challengeSolvedHook != nil {
 			challengeSolvedHook(solve)
@@ -1712,7 +1773,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				logCType := truncateForLog(strings.TrimSpace(r.Header.Get("Content-Type")), 80)
 
 				logging.LogfCHALLENGES("[challenge] post-intercept ip=%s host=%s path=%s uri=%s uri_len=%d ctype=%q clen=%d reason=%s note=no_replay",
-					postIPStr, logHost, logPath, logURI, len(next), logCType, r.ContentLength, postReason,
+					postIPStr, logToken(logHost), LogURI(logPath), LogURI(logURI), len(next), logCType, r.ContentLength, postReason,
 				)
 
 				setNoStore(w.Header())
@@ -1889,7 +1950,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					if busted := cdnBustNext(next); busted != "" {
 						if verifyRejects.putIfAbsent(ip.String()+"|cdn_cached_challenge", struct{}{}, now) {
 							logging.LogfCHALLENGES("[challenge] cdn_cached_challenge ip=%s host=%s scope=%s relayed=%s next=%q note=cleared_bounce_cache_bust",
-								ip.String(), truncateForLog(host, 120), scope, cdnRelayedLogValue(relayed), truncateForLog(next, 220))
+								ip.String(), logToken(truncateForLog(host, 120)), scope, cdnRelayedLogValue(relayed), truncateForLog(next, 220))
 						}
 						setNoStore(w.Header())
 						http.Redirect(w, r, busted, http.StatusSeeOther) // 303
@@ -1898,7 +1959,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				}
 				if verifyRejects.putIfAbsent(ip.String()+"|next_redirect_loop", struct{}{}, now) {
 					logging.LogfCHALLENGES("[challenge] next_redirect_loop ip=%s host=%s scope=%s why=%q next=%q note=serving_page",
-						ip.String(), truncateForLog(host, 120), scope, truncateForLog(why, 160), truncateForLog(next, 220))
+						ip.String(), logToken(truncateForLog(host, 120)), scope, truncateForLog(why, 160), truncateForLog(next, 220))
 				}
 			}
 		}
@@ -2427,7 +2488,7 @@ func (s *ChallengeServer) abuseObserve(ipStr string, host, uri string, status in
 
 	// log to challenges log (high signal)
 	logging.LogfCHALLENGES("[challenge_abuse] ip=%s host=%s bad>=%d window=%s status=%d uri=%s block_ttl=%s cooldown=%s",
-		ipStr, host, badN, win.String(), status, uri, ttl.String(), cd.String(),
+		logToken(ipStr), logToken(host), badN, win.String(), status, LogURI(uri), ttl.String(), cd.String(),
 	)
 }
 
@@ -2509,7 +2570,7 @@ func (s *ChallengeServer) autoSolveAndRelease(w http.ResponseWriter, r *http.Req
 	}
 
 	if s.ignoreLog {
-		logging.LogfCHALLENGES("[challenge_ignore] ip=%s host=%s uri=%s reason=%s", ipStr, host, next, reason)
+		logging.LogfCHALLENGES("[challenge_ignore] ip=%s host=%s uri=%s reason=%s", logToken(ipStr), logToken(host), LogURI(next), logToken(reason))
 	}
 
 	// Release the solved IP (shared with the /verify handler): edge mode only
@@ -2564,7 +2625,7 @@ func logClearanceIssueTrace(r *http.Request, host, scope string, exp time.Time, 
 		reqID = "-"
 	}
 	logging.LogfCHALLENGES("[clearance_trace] phase=verify_success req_id=%s host=%s scope=%s exp=%s set_cookie=%t",
-		reqID, normalizeClearanceHost(host), scope, exp.Format(time.RFC3339), setCookie)
+		logToken(reqID), logToken(normalizeClearanceHost(host)), scope, exp.Format(time.RFC3339), setCookie)
 }
 
 func basicHeaderSanity(w http.ResponseWriter, r *http.Request) bool {

@@ -8,6 +8,9 @@ import {
   PRIORITY_BANDS,
   LIMITS,
   RECIPES,
+  FORM_PLATFORMS,
+  FORM_KINDS,
+  FORM_ACCOUNT_PAGE_PATHS,
   PROBE_PATHS,
   WRITE_METHODS,
   CRAWLER_AJAX_PATHS,
@@ -193,7 +196,7 @@ test("recipes: every multi recipe is ordered by priority, tagged, and only enabl
       const keyed = r.match.ua_any.length || r.match.path_any.length;
       if (r.action.type === "block" && !keyed) assert.equal(r.enabled, false, `${rcp.key}: catch-all block must start disabled`);
       if (r.action.type === "block" && (r.match.country_in.length || r.match.country_not_in.length)) assert.equal(r.enabled, false, `${rcp.key}: geo block must start disabled`);
-      if (r.action.type === "challenge") assert.equal(r.enabled, false, `${rcp.key}: challenge must start disabled`);
+      if (r.action.type === "challenge" || r.action.type === "challenge_v2") assert.equal(r.enabled, false, `${rcp.key}: challenge must start disabled`);
       if (r.action.type === "block" && r.match.ua_any.includes("-")) assert.equal(r.enabled, false, `${rcp.key}: no-UA block must start disabled (monitors)`);
     }
   }
@@ -615,7 +618,7 @@ test("shadowingRules: an earlier enabled allow or throttle that covers the row's
 });
 
 test("recipe var defaults are the build() fallbacks: an empty required var builds what the form shows", () => {
-  for (const key of ["geo_fence", "geo_fence_admin", "lock_panel_subdomains", "geo_challenge", "throttle_hot_path", "lock_dev_sites", "bots_read_only", "bots_no_qs", "bots_no_ajax"]) {
+  for (const key of ["geo_fence", "geo_fence_admin", "lock_panel_subdomains", "geo_challenge", "throttle_hot_path", "lock_dev_sites", "bots_read_only", "bots_no_qs", "bots_no_ajax", "form_abuse_challenge"]) {
     const rcp = recipe(key);
     const withDefaults = rcp.build(recipeVarsDefaults(rcp, { vhosts: "a.com" }));
     const emptied = { ...recipeVarsDefaults(rcp, { vhosts: "a.com" }) };
@@ -782,4 +785,115 @@ test("meta-externalads is a verifiable Meta crawler, never an UNVERIFIABLE (UA-o
   assert.ok(t.match.ua_any.includes("*meta-externalads*"));
   const q = recipe("block_meta_qs").build({ vhosts: "a.com" })[0];
   assert.ok(q.match.ua_any.includes("*meta-externalads*") && q.match.ua_any.includes("*GoogleOther*"));
+});
+
+// ── form_abuse_challenge (2026-12-09: a signup farm on a shop, a contact spammer on a site) ──
+function loadFormFixture() {
+  const url = new URL("../../../../../scripts/tests/fixtures/form_abuse_challenge.txt", import.meta.url);
+  const patterns = [];
+  const cases = [];
+  readFileSync(url, "utf8").split("\n").forEach((line, i) => {
+    if (!line || line.startsWith("#")) return;
+    const f = line.split("\t");
+    if (f[0] === "pattern" && f.length === 2) patterns.push(f[1]);
+    else if (f[0] === "case" && f.length === 4) cases.push({ n: i + 1, path: f[1], qs: f[2] === "<empty>" ? "" : f[2], want: f[3] });
+    else throw new Error(`form_abuse_challenge.txt line ${i + 1}: bad line ${JSON.stringify(line)}`);
+  });
+  return { patterns, cases };
+}
+const ALL_FORMS = Object.freeze({ contact: "yes", submit: "yes", account_page: "yes" });
+
+test("form_abuse_challenge: the fixture's patterns are what the recipe builds, and every case holds in the page's matcher", () => {
+  const rcp = recipe("form_abuse_challenge");
+  const { patterns, cases } = loadFormFixture();
+  const built = rcp.build({ ...recipeVarsDefaults(rcp, { vhosts: "a.com" }), ...ALL_FORMS }).flatMap((r) => r.match.path_any);
+  assert.deepEqual(built, patterns, "regenerate scripts/tests/fixtures/form_abuse_challenge.txt's pattern lines from the build (the Go parity test reads them)");
+  assert.ok(cases.length > 70);
+  for (const c of cases) {
+    const got = patterns.some((p) => pathPatternMatches(p, c.path, c.qs)) ? "match" : "nomatch";
+    assert.equal(got, c.want, `line ${c.n}: ${c.path}?${c.qs}`);
+  }
+});
+
+// The form_abuse shadow signal reads the recipe's own table (P9 F0): its
+// fixture's "recipe" lines are exactly FORM_PLATFORMS + the account page, in
+// build order, with the kind each maps to. internal/webdetector's
+// form_abuse_endpoints_gen.go is generated from the same fixture.
+test("form_abuse signal: form_endpoints.txt's recipe lines are FORM_PLATFORMS + the account page", () => {
+  const url = new URL("../../../../../scripts/tests/fixtures/form_endpoints.txt", import.meta.url);
+  const got = readFileSync(url, "utf8").split("\n").filter((l) => l.startsWith("known\t") && l.endsWith("\trecipe"));
+  const KIND = { signup: "register", reset: "reset", contact: "contact", submit: "contact" };
+  const want = [];
+  const seen = new Set();
+  const add = (kind, pat) => { if (!seen.has(pat)) { seen.add(pat); want.push(`known\t${kind}\t${pat}\trecipe`); } };
+  for (const k of FORM_KINDS) for (const p of FORM_PLATFORMS) for (const pat of p[k.key]) add(KIND[k.key], pat);
+  for (const pat of FORM_ACCOUNT_PAGE_PATHS) add("register", pat);
+  assert.deepEqual(got, want, "regenerate form_endpoints.txt's recipe lines from FORM_PLATFORMS, then the Go table (-update-form-endpoints)");
+});
+
+test("form_abuse_challenge: disabled v2 challenges of ≤20 patterns, kinds, platforms and options honoured", () => {
+  const rcp = recipe("form_abuse_challenge");
+  const base = recipeVarsDefaults(rcp, { vhosts: "shop.gr, www.shop.gr" });
+  assert.equal(validateRecipeVars(rcp, base).length, 0);
+  const kindPaths = (kinds, platforms = FORM_PLATFORMS) => kinds.flatMap((k) => platforms.flatMap((p) => p[k]));
+  const all = rcp.build(base);
+  assert.ok(all.length >= 2, "every platform needs more than one rule");
+  for (const [i, r] of all.entries()) {
+    assert.equal(r.enabled, false);
+    assert.equal(r.action.type, "challenge_v2");
+    assert.equal(r.priority, 220 + i);
+    assert.ok(r.match.path_any.length <= LIMITS.patternsPerField, r.note);
+    assert.deepEqual(r.match.methods, [], "the form PAGE is matched too, so a visitor is challenged before typing");
+    assert.deepEqual(r.scope.vhosts, ["shop.gr", "www.shop.gr"]);
+    assert.match(r.note, /^recipe:form_abuse_challenge /);
+  }
+  const built = all.flatMap((r) => r.match.path_any);
+  assert.equal(new Set(built).size, built.length, "no pattern twice");
+  // the default is signup + reset, in kind order then table order
+  assert.deepEqual(built, kindPaths(["signup", "reset"]));
+  assert.deepEqual(FORM_KINDS.map((k) => k.key), ["signup", "reset", "contact", "submit"]);
+  for (const p of built) assert.ok(!pathPatternMatches(p, "/.well-known/acme-challenge/token") && !pathPatternMatches(p, "/.well-known/pki-validation/x.txt"), p);
+  // contact pages, the account page and the submit endpoints are opt-in
+  for (const path of ["/my-account/", "/contact-us/", "/epikoinonia", "/wp-json/contact-form-7/v1/contact-forms/1/feedback"]) {
+    assert.ok(!built.some((p) => pathPatternMatches(p, path, "")), path);
+  }
+  // contact only: the pages, then (with submit) the endpoints, nothing else
+  const contact = rcp.build({ ...base, signup: "no", reset: "no", contact: "yes" }).flatMap((r) => r.match.path_any);
+  assert.deepEqual(contact, kindPaths(["contact"]));
+  const submit = rcp.build({ ...base, signup: "no", reset: "no", contact: "yes", submit: "yes" }).flatMap((r) => r.match.path_any);
+  assert.deepEqual(submit, kindPaths(["contact", "submit"]));
+  assert.ok(submit.some((p) => pathPatternMatches(p, "/wp-json/contact-form-7/v1/contact-forms/1781/feedback", "")));
+  // submit without contact builds nothing of either, and validation says why
+  assert.deepEqual(rcp.build({ ...base, signup: "no", reset: "no", submit: "yes", paths: "/x/" }).flatMap((r) => r.match.path_any), ["/x/"]);
+  assert.ok(validateRecipeVars(rcp, { ...base, submit: "yes" }).some((e) => /submit endpoints go with the contact pages/.test(e)));
+  assert.ok(validateRecipeVars(rcp, { ...base, signup: "no", reset: "no" }).some((e) => /Nothing to challenge/.test(e)));
+  // a kind the chosen platforms have no pattern for builds nothing: refused, not an empty preview
+  assert.ok(validateRecipeVars(rcp, { ...base, platforms: "magento", signup: "no", reset: "no", contact: "yes" }).some((e) => /Nothing to challenge/.test(e)));
+  // the account page is its own option: with signup off it is still built (and enough on its own)
+  const acct = rcp.build({ ...base, signup: "no", reset: "no", account_page: "yes" });
+  assert.deepEqual(acct.flatMap((r) => r.match.path_any), [...FORM_ACCOUNT_PAGE_PATHS]);
+  assert.equal(validateRecipeVars(rcp, { ...base, signup: "no", reset: "no", account_page: "yes" }).length, 0);
+  assert.ok(rcp.build({ ...base, signup: "no", account_page: "yes" }).flatMap((r) => r.match.path_any).includes("/my-account"));
+  // an empty option reads the same in build and validation (signup / reset on)
+  assert.deepEqual(rcp.build({ ...base, signup: "", reset: "" }).flatMap((r) => r.match.path_any), kindPaths(["signup", "reset"]));
+  assert.equal(validateRecipeVars(rcp, { ...base, signup: "", reset: "" }).length, 0);
+  assert.equal(validateRecipeVars(rcp, { ...base, signup: "no", reset: "no", paths: "/join/" }).length, 0, "an extra path alone is a form");
+  // one platform, plain challenge, an extra path (and one already built in, not sent twice)
+  const wp = rcp.build({ ...base, platforms: "WordPress", action: "challenge", paths: "/join-us/, /*wp-signup.php" });
+  assert.equal(wp.length, 1);
+  assert.equal(wp[0].action.type, "challenge");
+  const wpRow = FORM_PLATFORMS.find((p) => p.key === "wordpress");
+  assert.deepEqual(wp[0].match.path_any, [...wpRow.signup, ...wpRow.reset, "/join-us/"]);
+  assert.match(wp[0].note, /signup \+ reset \+ extra forms \(wordpress, extra\)/);
+  const woo = rcp.build({ ...base, platforms: "woocommerce", account_page: "yes" });
+  assert.deepEqual(woo[0].match.path_any.slice(0, 3), [...FORM_ACCOUNT_PAGE_PATHS], "the account page is signup: before the reset paths");
+  // the worst case (every kind, the account page, 20 extras) stays in its band
+  const extras = Array.from({ length: LIMITS.patternsPerField }, (_, i) => `/extra-form-${i}/`).join(", ");
+  const worst = rcp.build({ ...base, ...ALL_FORMS, paths: extras });
+  assert.equal(validateRecipeVars(rcp, { ...base, ...ALL_FORMS, paths: extras }).length, 0);
+  assert.ok(worst[0].priority > 210 && worst.at(-1).priority < 250, `rules at ${worst[0].priority}-${worst.at(-1).priority}: after protect_login (210), before geo_fence_admin (250)`);
+  // validation: an unknown platform, a /.well-known/ extra, separators only
+  assert.ok(validateRecipeVars(rcp, { ...base, platforms: "wordpress, shopify" }).some((e) => /"shopify" is not a platform/.test(e)));
+  assert.ok(validateRecipeVars(rcp, { ...base, paths: "/.well-known/x" }).some((e) => /well-known/.test(e)));
+  assert.ok(validateRecipeVars(rcp, { ...base, platforms: " , " }).some((e) => /Platforms .* is required/.test(e)), "separators only is not a platform list");
 });

@@ -23,7 +23,7 @@ var (
 	cfg                *config.LoggingConfig
 	clamLogFile        *os.File
 	lsmLogFile         *os.File // cfm-lsm DETECT + lifecycle lines
-	abuseShadowLogFile *os.File // log-only entity-abuse shadow signals (Signal C, …)
+	abuseShadowLogFile *os.File // entity-abuse shadow signals (Signal C, …; form_abuse and ref_join also feed live decisions)
 )
 
 var debugEnabled = os.Getenv("CFM_DEBUG") == "1"
@@ -98,6 +98,9 @@ func Init(c *config.LoggingConfig) {
 				fmt.Printf("failed to open socket log file %s: %v\n", socketPath, err)
 			}
 		}
+		challengeJSONMu.Lock()
+		challengeJSONPath = challengeJSONPathFor(challengesPath)
+		challengeJSONMu.Unlock()
 		if challengesPath != "" {
 			if f, err := os.OpenFile(challengesPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600); err == nil {
 				challengesLogFile = f
@@ -114,7 +117,7 @@ func Init(c *config.LoggingConfig) {
 			fmt.Printf("failed to open waf log file %s: %v\n", wafPath, err)
 		}
 
-		// Abuse-shadow log (log-only entity-abuse signals; Signal C, …).
+		// Abuse-shadow log (entity-abuse signals; Signal C, …).
 		abuseShadowPath := "/var/log/cfm/cfm.abuse_shadow.log"
 		if f, err := os.OpenFile(abuseShadowPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600); err == nil {
 			abuseShadowLogFile = f
@@ -189,23 +192,43 @@ func LogfDETECTOR(format string, args ...interface{}) {
 	}
 }
 
-// NEW: ξεχωριστό κανάλι για Challenges Logs
+// LogfCHALLENGES writes one line to the challenges log: the text file
+// (cfm.challenges.log, unless CHALLENGE_TEXT_LOG = 0) and its JSON twin
+// (cfm.challenges.json.log, unless CHALLENGE_JSON_LOG = 0), both stamped
+// with the same instant.
 func LogfCHALLENGES(format string, args ...interface{}) {
-	ts := time.Now().Format("2006-01-02 15:04:05")
-	msg := fmt.Sprintf(format, args...)
-	line := fmt.Sprintf("%s %s\n", ts, msg)
+	logChallenges(fmt.Sprintf(format, args...), "")
+}
 
-	if cfg == nil || cfg.CHALLENGESStdout {
-		fmt.Print(line)
+// LogCHALLENGESTail writes msg with textTail appended on the text line only:
+// the solved line's legacy free-text geo tail, which the JSON leaves out
+// (cc / asn / asn_name carry it).
+func LogCHALLENGESTail(msg, textTail string) {
+	logChallenges(msg, textTail)
+}
+
+func logChallenges(msg, textTail string) {
+	now := time.Now()
+	wroteJSON := false
+	if ChallengeJSONEnabled() {
+		wroteJSON = ChallengeJSON(ChallengeLineJSON(msg, now))
 	}
-	if challengesLogFile != nil {
-		_, _ = challengesLogFile.WriteString(line)
-	} else if logFile != nil {
-		_, _ = logFile.WriteString(line)
+	// the text log also takes any line the JSON log could not (an open or
+	// write failure, no path): the challenges log is never lost whole
+	if ChallengeTextEnabled() || !wroteJSON {
+		line := fmt.Sprintf("%s %s%s\n", now.Format("2006-01-02 15:04:05"), msg, textTail)
+		if cfg == nil || cfg.CHALLENGESStdout {
+			fmt.Print(line)
+		}
+		if challengesLogFile != nil {
+			_, _ = challengesLogFile.WriteString(line)
+		} else if logFile != nil {
+			_, _ = logFile.WriteString(line)
+		}
 	}
 }
 
-// LogfABUSESHADOW writes log-only entity-abuse shadow lines to
+// LogfABUSESHADOW writes the entity-abuse shadow lines to
 // /var/log/cfm/cfm.abuse_shadow.log (Signal C rate outliers, …). Never stdout —
 // it can be chatty during burn-in; falls back to the main log if the dedicated
 // file could not be opened.

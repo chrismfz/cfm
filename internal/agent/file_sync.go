@@ -163,6 +163,9 @@ func (r *Runner) syncConfigs(ctx context.Context) {
 		if isSpamassassinFile(filepath.Clean(path)) && r.files.lintWaiting() {
 			continue // would only be deferred again until the lint backoff ends
 		}
+		if isRspamdFile(filepath.Clean(path)) && r.files.rspamdWaiting() {
+			continue // rspamd was down or unchecked; written and put back again otherwise
+		}
 		need = append(need, path)
 	}
 	if len(need) == 0 {

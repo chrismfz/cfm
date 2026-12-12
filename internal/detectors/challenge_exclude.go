@@ -5,11 +5,13 @@ import (
     "bufio"
     "context"
     "net"
+    "net/netip"
     "os"
     "strings"
     "time"
 
     "cfm/internal/goodbot"
+    "cfm/internal/logging"
 )
 
 // ChallengeExclude: suppress challenges for known-good/verified crawlers or trusted partners.
@@ -19,14 +21,22 @@ import (
 //   asn=32934; ua=meta*; action=skip
 //   asn=AS8874; action=skip_vhost_only
 //
-// Supported keys: ua, asn, ptr, host, verify_fcrdns, action, mode
+//   nets=139.91.201.40,62.103.124.0/28; action=skip
+//
+// Supported keys: ua, asn, ptr, host, nets, verify_fcrdns, action, mode
 //   - action: skip | skip_vhost_only
 //   - mode:   all | any   (default all)
 //   - verify_fcrdns=1: require forward-confirmed reverse DNS for ptr match
 //
 // Matching is case-insensitive. Values are glob patterns using '*' and '?';
 // without a wildcard ua= / ptr= are substring matches, asn= is exact and host=
-// matches the host and its subdomains (asnMatch / hostMatch).
+// matches the host and its subdomains (asnMatch / hostMatch). nets= is a
+// comma-separated list of client addresses / CIDRs (a bare address is its
+// /32 or /128), for a partner that publishes its static IPs and nothing a
+// ua / asn / ptr rule could key on (BestPrice: four IPs, no PTR, on shared
+// networks). A rule with an entry that does not parse, or one wider than
+// minNetsBitsV4 / minNetsBitsV6, is dropped whole: ignoring just that entry
+// would turn `nets=typo; ua=*x*` into a ua-only rule.
 type ChallengeExclude struct {
     rules []challengeExcludeRule
 }
@@ -37,6 +47,8 @@ type challengeExcludeRule struct {
     asn    string
     ptr    string
     host   string
+    nets   []netip.Prefix
+    badNets string // the nets= entry that made the rule invalid (dropped at load)
     modeAny bool
     verifyFcrdns bool
     action string // skip | skip_vhost_only
@@ -64,7 +76,12 @@ func LoadChallengeExclude(path string) (*ChallengeExclude, error) {
         if r.action == "" {
             r.action = "skip"
         }
-        if r.ua == "" && r.asn == "" && r.ptr == "" && r.host == "" {
+        if r.badNets != "" {
+            logging.Logf("[detectors] challenge exclude %q: rule dropped, nets entry %q is not an address/CIDR or is wider than /%d (IPv4) or /%d (IPv6): %s",
+                path, r.badNets, minNetsBitsV4, minNetsBitsV6, ln)
+            continue
+        }
+        if r.ua == "" && r.asn == "" && r.ptr == "" && r.host == "" && len(r.nets) == 0 {
             continue
         }
         ce.rules = append(ce.rules, r)
@@ -104,6 +121,12 @@ func parseChallengeExcludeRule(line string) challengeExcludeRule {
             r.ptr = v
         case "host", "vhost":
             r.host = v
+        case "nets":
+            nets, bad := parseExcludeNets(v)
+            if bad != "" {
+                r.badNets = bad
+            }
+            r.nets = append(r.nets, nets...)
         case "mode":
             if v == "any" { r.modeAny = true }
         case "verify_fcrdns", "fcrdns":
@@ -117,6 +140,69 @@ func parseChallengeExcludeRule(line string) challengeExcludeRule {
         }
     }
     return r
+}
+
+// minNetsBitsV4 / minNetsBitsV6 bound how wide one nets= entry may be. The
+// file names partners' fetchers, not networks: a /8 typo, or a whole
+// provider's range, would lift every vhost-wide challenge for everyone in it.
+const (
+    minNetsBitsV4 = 16
+    minNetsBitsV6 = 32
+)
+
+// parseExcludeNets parses a nets= value: addresses or CIDRs separated by
+// commas or spaces. It returns the prefixes (masked, IPv4-mapped IPv6
+// unmapped) and the first entry it refused ("" when every entry parsed).
+func parseExcludeNets(v string) ([]netip.Prefix, string) {
+    var out []netip.Prefix
+    for _, f := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
+        var pfx netip.Prefix
+        if strings.Contains(f, "/") {
+            p, err := netip.ParsePrefix(f)
+            if err != nil {
+                return nil, f
+            }
+            if p.Addr().Is4In6() {
+                bits := p.Bits() - 96
+                if bits < 0 {
+                    return nil, f
+                }
+                p = netip.PrefixFrom(p.Addr().Unmap(), bits)
+            }
+            pfx = p.Masked()
+        } else {
+            a, err := netip.ParseAddr(f)
+            if err != nil || a.Zone() != "" {
+                return nil, f
+            }
+            a = a.Unmap()
+            pfx = netip.PrefixFrom(a, a.BitLen())
+        }
+        if (pfx.Addr().Is4() && pfx.Bits() < minNetsBitsV4) || (pfx.Addr().Is6() && pfx.Bits() < minNetsBitsV6) {
+            return nil, f
+        }
+        out = append(out, pfx)
+    }
+    if len(out) == 0 {
+        return nil, "(empty)"
+    }
+    return out, ""
+}
+
+// netsMatch reports whether ip falls in one of nets. An empty or unparsable
+// ip never matches.
+func netsMatch(nets []netip.Prefix, ip string) bool {
+    a, err := netip.ParseAddr(strings.TrimSpace(ip))
+    if err != nil {
+        return false
+    }
+    a = a.Unmap().WithZone("")
+    for _, p := range nets {
+        if p.Contains(a) {
+            return true
+        }
+    }
+    return false
 }
 
 func allDigits(s string) bool {
@@ -161,10 +247,12 @@ func (ce *ChallengeExclude) Match(ip, host, ua, asn, ptr, ruleName string) (stri
 // This is what lets an `asn=as32934; ua=*meta*` rule exempt Meta's link-preview
 // crawlers (IPv6 2a03:2880::/32, no PTR at all, so FCrDNS can never verify
 // them) from a vhost-wide challenge.
+// ip is the client address, for nets= rules only (no DNS is done with it
+// here; "" matches no nets= condition).
 // It returns the matched rule's action and its raw text (for the caller's log).
-func (ce *ChallengeExclude) MatchNoDNS(host, ua string, asnFn, ptrFn func() string, ruleName string) (action, rule string, ok bool) {
+func (ce *ChallengeExclude) MatchNoDNS(ip, host, ua string, asnFn, ptrFn func() string, ruleName string) (action, rule string, ok bool) {
     lz := excludeLookup{asnFn: asnFn, ptrFn: ptrFn}
-    r, ok := ce.eval("", host, ua, &lz, ruleName, true)
+    r, ok := ce.eval(ip, host, ua, &lz, ruleName, true)
     if !ok {
         return "", "", false
     }
@@ -204,7 +292,7 @@ func (l *excludeLookup) ptr() string {
 
 // eval is THE rule evaluator behind Match and MatchNoDNS (one copy, so the log
 // path and the serve path can never read the same file differently). It
-// checks host, ua, asn, ptr in that order and stops as soon as the rule is
+// checks host, nets, ua, asn, ptr in that order and stops as soon as the rule is
 // decided (mode=all: first failed condition; mode=any: first match), so the
 // ASN / PTR lookups and any forward-confirm run only when they can matter.
 func (ce *ChallengeExclude) eval(ip, host, ua string, lz *excludeLookup, ruleName string, noDNS bool) (*challengeExcludeRule, bool) {
@@ -244,6 +332,9 @@ func (ce *ChallengeExclude) eval(ip, host, ua string, lz *excludeLookup, ruleNam
         if r.host != "" {
             decided = step(hostMatch(r.host, hostL))
         }
+        if !decided && len(r.nets) > 0 {
+            decided = step(netsMatch(r.nets, ip))
+        }
         if !decided && r.ua != "" {
             decided = step(globMatch(r.ua, uaL))
         }
@@ -265,7 +356,7 @@ func (ce *ChallengeExclude) eval(ip, host, ua string, lz *excludeLookup, ruleNam
             continue
         }
         if (r.modeAny && matched) || (!r.modeAny && !failed) {
-            // A rule that names a CLIENT (any ua / asn / ptr condition, even
+            // A rule that names a CLIENT (any ua / asn / ptr / nets condition, even
             // in mode=any) never exempts one of Google's user-triggered
             // fetchers (goodbot.NotGoodBotPTR): they fetch whatever URL a
             // user hands Google, with the user's own UA, from Google's own
@@ -279,7 +370,7 @@ func (ce *ChallengeExclude) eval(ip, host, ua string, lz *excludeLookup, ruleNam
             // (its first request or two; the cache fills in the background),
             // and none on the vhost uniqIP count, which passes no PTR by
             // design (vhostChallengeExemptClient: no DNS, no cache reads).
-            if (r.ua != "" || r.asn != "" || r.ptr != "") && (r.ptr != "" || lz.asn() == "as15169") && goodbot.NotGoodBotPTR(lz.ptr()) {
+            if (r.ua != "" || r.asn != "" || r.ptr != "" || len(r.nets) > 0) && (r.ptr != "" || lz.asn() == "as15169") && goodbot.NotGoodBotPTR(lz.ptr()) {
                 continue
             }
             return r, true
@@ -439,8 +530,13 @@ func registrableDomain(host string) string {
     return strings.Join(labels[len(labels)-2:], ".")
 }
 
-// forwardConfirmPTR verifies FCrDNS: resolve PTR hostname and ensure it maps back to ip.
-func forwardConfirmPTR(ip, ptrName string) bool {
+// forwardConfirmPTR is the FCrDNS check eval and VerifiedGoodBotName use. A
+// var only so a test can run the real evaluator without DNS
+// (TestVerify_RealRuleFile); production never reassigns it.
+var forwardConfirmPTR = forwardConfirmPTRDNS
+
+// forwardConfirmPTRDNS verifies FCrDNS: resolve PTR hostname and ensure it maps back to ip.
+func forwardConfirmPTRDNS(ip, ptrName string) bool {
     ip = strings.TrimSpace(ip)
     ptrName = strings.TrimSuffix(strings.TrimSpace(ptrName), ".")
     if ip == "" || ptrName == "" { return false }

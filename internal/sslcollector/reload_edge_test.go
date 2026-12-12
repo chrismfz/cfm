@@ -3,7 +3,6 @@ package sslcollector
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -311,27 +310,5 @@ func TestNudgeEdge_SocketNotReadyHoldsOffReload(t *testing.T) {
 		if strings.HasPrefix(c, "reload ") {
 			t.Fatalf("did not expect reload when socket never came up; calls=%v", stub.calls)
 		}
-	}
-}
-
-func TestProcessStartTime_ReadsOurOwnPid(t *testing.T) {
-	got, err := processStartTime(0)
-	if err == nil {
-		t.Fatalf("expected error for pid 0, got %v", got)
-	}
-	if _, err := processStartTime(99999999); err == nil {
-		t.Fatalf("expected error for non-existent pid")
-	}
-	// Our own pid must parse and yield a time in the past (within the
-	// last few hours).
-	t0, err := processStartTime(os.Getpid())
-	if err != nil {
-		t.Fatalf("unexpected error reading our own pid: %v", err)
-	}
-	if t0.IsZero() {
-		t.Fatalf("expected non-zero start time")
-	}
-	if time.Since(t0) < 0 || time.Since(t0) > 24*time.Hour {
-		t.Fatalf("start time looks wrong: %v (now=%v)", t0, time.Now())
 	}
 }

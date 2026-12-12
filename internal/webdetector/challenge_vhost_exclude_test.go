@@ -111,6 +111,7 @@ func TestManualKeepSelfVsSiblingCoverage(t *testing.T) {
 // line — it must mirror the auto-suspicious scorer's trip conditions.
 func TestTripReason(t *testing.T) {
 	e := &Engine{}
+	e.cfg.ChallengeSuspiciousScoreArm = true // the score path as armed (P2 off)
 	e.cfg.ChallengeSuspiciousUniqIP = true
 	e.cfg.ChallengeSuspiciousUniqIPOn = 150
 	e.cfg.ChallengeSuspiciousUniqIPMax = 260
@@ -142,6 +143,7 @@ func TestTripReason(t *testing.T) {
 
 func TestTripReason_RPSFloor(t *testing.T) {
 	e := &Engine{}
+	e.cfg.ChallengeSuspiciousScoreArm = true // the score path as armed (P2 off)
 	e.cfg.ChallengeSuspiciousUniqIP = false
 	e.cfg.ChallengeSuspiciousScoreOn = 0.70
 	e.cfg.ChallengeSuspiciousMinUniqIP = 20

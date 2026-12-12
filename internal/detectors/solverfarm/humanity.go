@@ -9,10 +9,9 @@ import (
 	core "cfm/internal/detectors/core"
 )
 
-// Humanity context on a finding (abuse-defense master plan §5 candidate 3,
-// docs/roadmaps/challenge-engine.md §8.3 leg 1): the ChallengeV2 Rung-1
-// humanity distribution and country split of the PASSED solves of the cluster
-// a finding is about.
+// Humanity context on a finding (candidate 3, docs/challenge.md §11): the
+// ChallengeV2 Rung-1 humanity distribution and country split of the PASSED
+// solves of the cluster a finding is about.
 //
 // EVIDENCE ONLY. Nothing here is read by a threshold, a track or a mark: the
 // readings ride the evidence records (solveRec, xhRec) under the caps those
@@ -95,6 +94,14 @@ func bucketOf(h *core.Humanity) hsBucket {
 // tests can pin the buckets to its solve line (HumanitySuffix).
 func BucketName(h *core.Humanity) string { return hsBucketNames[bucketOf(h)] }
 
+// inputOf is the reading's Input (unknown for a nil reading).
+func inputOf(h *core.Humanity) int8 {
+	if h == nil {
+		return core.HumanityInputUnknown
+	}
+	return h.Input
+}
+
 // tellsOf is the exact tells string a record keeps: none for an unscored or
 // no-report (hs=-) reading, which the solve line renders without tells.
 func tellsOf(h *core.Humanity) string {
@@ -164,9 +171,18 @@ type HumanitySummary struct {
 	Countries []KeyCount
 	// QualByCountry counts, per ISO-2 country and over EVERY country (not the
 	// top N), the solves at hs 0 or 60-99: the readings the under-attack
-	// automatic-entry shadow weighs (docs/targeted-challenge-design.md §4, S3).
+	// automatic-entry shadow weighs (S3, docs/challenge.md §11).
 	// Solves with no country are in N only. Not part of the history payload.
 	QualByCountry map[string]int
+	// Input counts the solves that reported trusted input (pointer, touch or
+	// key above 0, core.HumanityInputSome); InputByCountry splits them per
+	// ISO-2 country (no country: in Input only). Read by the JA4N shadow
+	// line (shadow.go). InputNone counts the solves that reported all three
+	// at 0 (core.HumanityInputNone); N - Input - InputNone did not say, and
+	// is never "no input". Not part of the history payload.
+	Input          int
+	InputNone      int
+	InputByCountry map[string]int
 }
 
 // humanityAcc folds evidence records into a summary.
@@ -176,15 +192,27 @@ type humanityAcc struct {
 	tells     map[string]int
 	countries map[string]int
 	qual      map[string]int
+	input     int
+	inputNone int
+	inputCC   map[string]int
 }
 
 func newHumanityAcc() *humanityAcc {
-	return &humanityAcc{tells: map[string]int{}, countries: map[string]int{}, qual: map[string]int{}}
+	return &humanityAcc{tells: map[string]int{}, countries: map[string]int{}, qual: map[string]int{}, inputCC: map[string]int{}}
 }
 
-func (a *humanityAcc) add(b hsBucket, tells, cc string) {
+func (a *humanityAcc) add(b hsBucket, tells, cc string, input int8) {
 	a.n++
 	a.buckets[b]++
+	switch input {
+	case core.HumanityInputSome:
+		a.input++
+		if cc != "" {
+			a.inputCC[cc]++
+		}
+	case core.HumanityInputNone:
+		a.inputNone++
+	}
 	if tells != "" {
 		a.tells[tells]++
 	}
@@ -209,9 +237,12 @@ func (a *humanityAcc) summary(cluster, fp string, window time.Duration, truncate
 	return &HumanitySummary{
 		Cluster: cluster, Fingerprint: fp, Window: window,
 		N: a.n, Truncated: truncated, Buckets: b,
-		Tells:         topKeys(a.tells, humanityTopN),
-		Countries:     topKeys(a.countries, humanityTopN),
-		QualByCountry: a.qual, // the accumulator is not reused after summary
+		Tells:          topKeys(a.tells, humanityTopN),
+		Countries:      topKeys(a.countries, humanityTopN),
+		QualByCountry:  a.qual, // the accumulator is not reused after summary
+		Input:          a.input,
+		InputNone:      a.inputNone,
+		InputByCountry: a.inputCC,
 	}
 }
 

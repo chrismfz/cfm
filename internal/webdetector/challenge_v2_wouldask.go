@@ -35,7 +35,8 @@ import (
 // vhost (ask_ctx auto or farm; dc alone never) and at least one member,
 // never the country. Armed 2026-12-03 with join added to the suspect-vhost
 // test (auto, farm or join; orph and dc never).
-// Never written on a solve with pointer or touch input, a waived good bot,
+// Never written on a solve with pointer or touch input (but see ptr1 below),
+// a waived good bot,
 // a confirmed solve (it already clicked) or a panel solve. The country plays
 // no part. Since 2026-12-03 (it decides the automatic confirm,
 // challenge_confirm_ask.go):
@@ -48,6 +49,13 @@ import (
 //     is how the c28caa00 farm got past the confirm step on 2026-11-28);
 //     since 2026-12-04 it is asked like one (C2, CHALLENGE_V2_ASK_KEY:
 //     challenge_confirm_ask.go).
+//   - since 2026-12-08 a PTR1 solve (exactly one trusted pointermove event,
+//     mv reported 0, no touch, no key: confirmPtr1) is read like a
+//     no-input one too and marked would_ask_in=ptr1 (46 of 54 farm passes
+//     under a refusing grain that day); asked only with
+//     CHALLENGE_V2_ASK_PTR1 (default off: shadow). The marker rides with
+//     ask_ctx / would_ask_weak as well, so a read never counts it as a
+//     no-input pass.
 //
 // Blind spot: where the confirm step already asks (an operator's `attack
 // on`, the automatic entry outside the audience), every no-input pass is a
@@ -128,6 +136,26 @@ var wouldAskMembers = []struct {
 	// click (D5b), on a suspect vhost only (operator, 2026-12-04: master
 	// plan C8).
 	{wouldAskDevNetsMember, wouldAskDevNetsDesk},
+	// group (G2, 2026-12-11; challenge_groups.go): the solve's key is a live
+	// challenge group's (would_group=) and the key carries a tell
+	// (wouldAskGroup). Measured 2026-12-09..11 (G1, 5 nodes, ~52 h): of
+	// ~59 400 outcomes under a live group's key, 0 were a person (pointer
+	// or touch input, hs <= 40, no linux_sw / sw_renderer); 58 701 were
+	// rejected and 307 passed, all hs 80 with linux_sw + sw_renderer from
+	// US / GB / DE datacenter and cable ASNs, 251 of them through one
+	// synthetic pointer event (ptr1). Asks with CHALLENGE_V2_ASK_GROUP on,
+	// on any vhost (ask_ctx is not read) and on a key-only or ptr1 solve
+	// whatever their own switches say (confirmAskByGroup). A solve with
+	// real input never reaches would_ask, so is never asked by it.
+	{wouldAskGroupMember, wouldAskGroup},
+	// ua_stack (2026-12-11, challenge_ua_stack.go): a Safari / CriOS UA over
+	// a TLS cipher list Apple's stack never sends (ua_stack=safari/not_apple),
+	// not through a known interceptor (AdGuard's part c). People with input
+	// carried it in no read; the farm's passes moved onto it. Asks with
+	// CHALLENGE_V2_ASK_UA_STACK on (default off: SHADOW), by its own rule
+	// like group: on any vhost, a key-only or ptr1 solve too
+	// (confirmAskByUAStack).
+	{wouldAskUAStackMember, wouldAskUAStack},
 }
 
 // wouldAskWeakMembers (2026-12-04, SHADOW, would_ask_weak=): readings that
@@ -158,6 +186,8 @@ const (
 	// wouldAskDevNetsMin: the networks one desktop device shape came from.
 	wouldAskDevNetsMin    = 3
 	wouldAskReSolveMember = "re_solve"
+	wouldAskGroupMember   = "group"
+	wouldAskUAStackMember = "ua_stack"
 	// wouldAskReSolveMin: two clearances already on the vhost in
 	// reSolveWindow, so this verify would be the third.
 	wouldAskReSolveMin = 2
@@ -185,6 +215,24 @@ func wouldAskDevNetsDesk(s *ChallengeSolve) bool {
 	}
 	_, _, hasDM := s.solveSig("dm")
 	return hasDM
+}
+
+// wouldAskGroup reports a solve whose key is a live challenge group's
+// (wouldGroupOf: CHALLENGE_GROUP_SHADOW on, the humanity scorer ran) AND
+// whose key names at least one tell besides no_input. A group is a
+// population: a key with no tell is a device shape (fingerprint, screen,
+// fonts, canvas, time-zone region) that a site's own audience can share, so
+// it never asks on that alone. The tells are what put the farm's groups
+// apart in the G1 read (linux_sw, sw_renderer on every member).
+func wouldAskGroup(s *ChallengeSolve) bool {
+	if !challengeGroupShadowOn.Load() || !s.HumanityScored {
+		return false
+	}
+	key, parts := groupKeyOf(*s)
+	if parts.Tells == "" || parts.Tells == "-" {
+		return false
+	}
+	return challengeGroups.liveGroupID(key) != ""
 }
 
 // wouldAskReSolve reports re_solve >= wouldAskReSolveMin. For an IPv6
@@ -288,15 +336,19 @@ func (s *ChallengeSolve) wouldAskCtx() string {
 // the shadow score, the resources and would_confirm it reads.
 func (s *ChallengeSolve) observeWouldAsk(sig *humanitySignals, passed bool) {
 	s.WouldAsk, s.AskCtx, s.WouldAskWeak = "", "", ""
-	s.WouldAskKeyOnly = false
+	s.WouldAskKeyOnly, s.WouldAskPtr1 = false, false
 	if !passed || s.Scope != "web" || s.V2Waived != "" || s.V2Confirm != "" {
 		return
 	}
 	if hasTrustedInput(sig) {
-		if !confirmKeyOnly(sig) {
+		switch {
+		case confirmKeyOnly(sig):
+			s.WouldAskKeyOnly = true
+		case confirmPtr1(sig):
+			s.WouldAskPtr1 = true
+		default:
 			return
 		}
-		s.WouldAskKeyOnly = true
 	}
 	s.AskCtx = s.wouldAskCtx()
 	var by []string

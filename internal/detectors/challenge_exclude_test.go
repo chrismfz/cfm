@@ -1,6 +1,7 @@
 package detectors
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -106,13 +107,13 @@ func TestChallengeExclude_MatchNoDNS(t *testing.T) {
 		{"verify_fcrdns without ptr= still applies", "shop.gr", "meta-externalagent/1.1", "AS32935", "", "CHALLENGE_VHOST", true, "skip"},
 	}
 	for _, c := range cases {
-		act, _, ok := ce.MatchNoDNS(c.host, c.ua, str(c.asn), str(c.ptr), c.rule)
+		act, _, ok := ce.MatchNoDNS("", c.host, c.ua, str(c.asn), str(c.ptr), c.rule)
 		if ok != c.want || act != c.act {
 			t.Errorf("%s: MatchNoDNS = (%q, %v), want (%q, %v)", c.name, act, ok, c.act, c.want)
 		}
 	}
 	var nilCE *ChallengeExclude
-	if _, _, ok := nilCE.MatchNoDNS("h", "meta", str("AS32934"), nil, ""); ok {
+	if _, _, ok := nilCE.MatchNoDNS("", "h", "meta", str("AS32934"), nil, ""); ok {
 		t.Error("nil ChallengeExclude must not match")
 	}
 }
@@ -130,13 +131,13 @@ func TestChallengeExclude_MatchNoDNSLazy(t *testing.T) {
 	asnCalls, ptrCalls := 0, 0
 	asnFn := func() string { asnCalls++; return "AS32934" }
 	ptrFn := func() string { ptrCalls++; return "" }
-	if _, _, ok := ce.MatchNoDNS("shop.gr", "Mozilla/5.0 Chrome/150", asnFn, ptrFn, "CHALLENGE_VHOST"); ok {
+	if _, _, ok := ce.MatchNoDNS("", "shop.gr", "Mozilla/5.0 Chrome/150", asnFn, ptrFn, "CHALLENGE_VHOST"); ok {
 		t.Fatal("browser UA must not match")
 	}
 	if asnCalls != 0 || ptrCalls != 0 {
 		t.Fatalf("lookups ran for a UA no rule accepts: asn=%d ptr=%d", asnCalls, ptrCalls)
 	}
-	if _, rule, ok := ce.MatchNoDNS("shop.gr", "meta-externalads/1.1", asnFn, ptrFn, "CHALLENGE_VHOST"); !ok || rule != "ua=*meta*; asn=as32934; action=skip" {
+	if _, rule, ok := ce.MatchNoDNS("", "shop.gr", "meta-externalads/1.1", asnFn, ptrFn, "CHALLENGE_VHOST"); !ok || rule != "ua=*meta*; asn=as32934; action=skip" {
 		t.Fatalf("meta UA from AS32934 must match and name its rule, got ok=%v rule=%q", ok, rule)
 	}
 	if false {
@@ -202,7 +203,7 @@ func TestChallengeExclude_MatchAndMatchNoDNSAgree(t *testing.T) {
 		{"x.gr", "x", "AS64500", "", "CHALLENGE_IP"},
 	} {
 		a1, _, ok1 := ce.Match("192.0.2.1", c.host, c.ua, c.asn, c.ptr, c.rule)
-		a2, _, ok2 := ce.MatchNoDNS(c.host, c.ua, func() string { return c.asn }, func() string { return c.ptr }, c.rule)
+		a2, _, ok2 := ce.MatchNoDNS("", c.host, c.ua, func() string { return c.asn }, func() string { return c.ptr }, c.rule)
 		if ok1 != ok2 || a1 != a2 {
 			t.Errorf("%+v: Match=(%q,%v) MatchNoDNS=(%q,%v)", c, a1, ok1, a2, ok2)
 		}
@@ -229,14 +230,14 @@ func TestChallengeExclude_MatchNoDNSNoAllocs(t *testing.T) {
 	ptrFn := func() string { return "" }
 	ua := "mozilla/5.0 (windows nt 10.0; win64; x64) chrome/150.0.0.0 safari/537.36"
 	if n := testing.AllocsPerRun(200, func() {
-		_, _, _ = ce.MatchNoDNS("shop.gr", ua, asnFn, ptrFn, "CHALLENGE_VHOST")
+		_, _, _ = ce.MatchNoDNS("", "shop.gr", ua, asnFn, ptrFn, "CHALLENGE_VHOST")
 	}); n > 1 {
 		t.Fatalf("MatchNoDNS allocates %.1f times per call, want <= 1", n)
 	}
 	// A request no rule gets as far as the ASN for: zero.
 	ce2 := &ChallengeExclude{rules: []challengeExcludeRule{parseChallengeExcludeRule("asn=as32934; ua=*meta*; action=skip")}}
 	if n := testing.AllocsPerRun(200, func() {
-		_, _, _ = ce2.MatchNoDNS("shop.gr", ua, asnFn, ptrFn, "CHALLENGE_VHOST")
+		_, _, _ = ce2.MatchNoDNS("", "shop.gr", ua, asnFn, ptrFn, "CHALLENGE_VHOST")
 	}); n != 0 {
 		t.Fatalf("MatchNoDNS allocates %.1f times for a UA-rejected request, want 0", n)
 	}
@@ -252,7 +253,7 @@ func BenchmarkMatchNoDNSShippedRules(b *testing.B) {
 	ua := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/150.0.0.0 Safari/537.36"
 	b.ReportAllocs()
 	for b.Loop() {
-		_, _, _ = ce.MatchNoDNS("shop.gr", ua, asnFn, ptrFn, "CHALLENGE_VHOST")
+		_, _, _ = ce.MatchNoDNS("", "shop.gr", ua, asnFn, ptrFn, "CHALLENGE_VHOST")
 	}
 }
 
@@ -275,18 +276,18 @@ func TestShippedExcludeFile_MetaCrawlers(t *testing.T) {
 		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36 (compatible; meta-externalagent/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler))",
 	}
 	for _, ua := range uas {
-		if act, _, ok := ce.MatchNoDNS("shop.gr", ua, str("AS32934"), nil, "CHALLENGE_VHOST"); !ok || act != "skip" {
+		if act, _, ok := ce.MatchNoDNS("", "shop.gr", ua, str("AS32934"), nil, "CHALLENGE_VHOST"); !ok || act != "skip" {
 			t.Errorf("Meta crawler from AS32934 not exempt: %q (ok=%v act=%q)", ua, ok, act)
 		}
 		for _, asn := range []string{"AS396982", "AS6799", ""} {
-			if _, _, ok := ce.MatchNoDNS("shop.gr", ua, str(asn), nil, "CHALLENGE_VHOST"); ok {
+			if _, _, ok := ce.MatchNoDNS("", "shop.gr", ua, str(asn), nil, "CHALLENGE_VHOST"); ok {
 				t.Errorf("Meta UA %q exempt from non-Meta ASN %q", ua, asn)
 			}
 		}
 	}
 	// A browser on a Meta-owned network is not a crawler: still challenged.
 	browser := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
-	if _, _, ok := ce.MatchNoDNS("shop.gr", browser, str("AS32934"), nil, "CHALLENGE_VHOST"); ok {
+	if _, _, ok := ce.MatchNoDNS("", "shop.gr", browser, str("AS32934"), nil, "CHALLENGE_VHOST"); ok {
 		t.Error("plain browser UA from AS32934 must not be exempt")
 	}
 }
@@ -330,7 +331,7 @@ func TestShippedExcludeFile_PreviewFetchers(t *testing.T) {
 		{"google-xrawler spoof from Hetzner", "google-xrawler", "AS24940", false},
 		{"google-xrawler, ASN unknown", "google-xrawler", "", false},
 	} {
-		_, _, ok := ce.MatchNoDNS("shop.gr", c.ua, str(c.asn), nil, "CHALLENGE_VHOST")
+		_, _, ok := ce.MatchNoDNS("", "shop.gr", c.ua, str(c.asn), nil, "CHALLENGE_VHOST")
 		if ok != c.want {
 			t.Errorf("%s: exempt=%v, want %v", c.name, ok, c.want)
 		}
@@ -351,7 +352,7 @@ func TestExcludeRefusesGoogleUserTriggeredFetchers(t *testing.T) {
 	}}
 	readAloud := "Mozilla/5.0 (Linux; Android 10; K) (compatible; Google-Read-Aloud)"
 	for _, ua := range []string{readAloud, "google-xrawler"} {
-		if _, _, ok := old.MatchNoDNS("shop.gr", ua, str("AS15169"), str(proxyPTR), "CHALLENGE_VHOST"); ok {
+		if _, _, ok := old.MatchNoDNS("", "shop.gr", ua, str("AS15169"), str(proxyPTR), "CHALLENGE_VHOST"); ok {
 			t.Errorf("serve path: %q through a google-proxy PTR must not be exempt", ua)
 		}
 		if _, _, ok := old.Match("66.249.82.238", "shop.gr", ua, "AS15169", proxyPTR, "CHALLENGE_IP"); ok {
@@ -359,7 +360,7 @@ func TestExcludeRefusesGoogleUserTriggeredFetchers(t *testing.T) {
 		}
 	}
 	// The feed fetcher itself has no PTR: still exempt.
-	if _, _, ok := old.MatchNoDNS("shop.gr", "google-xrawler", str("AS15169"), str(""), "CHALLENGE_VHOST"); !ok {
+	if _, _, ok := old.MatchNoDNS("", "shop.gr", "google-xrawler", str("AS15169"), str(""), "CHALLENGE_VHOST"); !ok {
 		t.Error("google-xrawler with no PTR must stay exempt")
 	}
 	// The ptr rule never even reaches a forward-confirm for such a PTR.
@@ -368,7 +369,7 @@ func TestExcludeRefusesGoogleUserTriggeredFetchers(t *testing.T) {
 	}
 	// A host-only rule is about the site, not the client.
 	hostOnly := &ChallengeExclude{rules: []challengeExcludeRule{{host: "status.example.com", action: "skip"}}}
-	if _, _, ok := hostOnly.MatchNoDNS("status.example.com", readAloud, str("AS15169"), str(proxyPTR), "CHALLENGE_VHOST"); !ok {
+	if _, _, ok := hostOnly.MatchNoDNS("", "status.example.com", readAloud, str("AS15169"), str(proxyPTR), "CHALLENGE_VHOST"); !ok {
 		t.Error("a host-only rule must still apply")
 	}
 	// The SHIPPED file carries no rule that could cover them by PTR glob.
@@ -384,4 +385,97 @@ func TestExcludeRefusesGoogleUserTriggeredFetchers(t *testing.T) {
 			t.Errorf("shipped rule %q exempts Read-Aloud by UA", r.raw)
 		}
 	}
+}
+
+// nets= exempts a partner's published static IPs (BestPrice: four addresses,
+// no PTR, on shared networks, so no ua / asn / ptr rule can name them), on both
+// the log path (Match) and the edge path (MatchNoDNS). Its image fetches come
+// with a browser UA from the same IPs, so a nets-only rule needs no ua=.
+func TestChallengeExclude_Nets(t *testing.T) {
+	ce := loadExcludeText(t, `
+# BestPrice
+nets=139.91.201.40,139.91.200.222, 62.103.124.3/32 62.103.124.5; action=skip
+nets=2001:db8:1::/48; ua=*partnerbot*; action=skip
+nets=198.51.100.0/24; action=skip_vhost_only
+`)
+	bp := "Mozilla/5.0 (compatible; BestPriceBot/2.1; +http://www.bestprice.gr/bot.html)"
+	safari := "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_2) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/13.0.4 Safari/605.1.15"
+	cases := []struct {
+		ip, ua, rule string
+		want         bool
+	}{
+		{"139.91.201.40", bp, "CHALLENGE_VHOST", true},
+		{"139.91.200.222", bp, "CHALLENGE_VHOST", true},
+		{"62.103.124.5", safari, "CHALLENGE_VHOST", true}, // its image fetcher
+		{"::ffff:62.103.124.3", bp, "CHALLENGE_VHOST", true},
+		{"139.91.201.40", bp, "CHALLENGE_IP", true}, // skip: per-IP rules too
+		// the rest of the shared networks are not BestPrice
+		{"139.91.201.41", bp, "CHALLENGE_VHOST", false},
+		{"62.103.124.4", bp, "CHALLENGE_VHOST", false},
+		{"", bp, "CHALLENGE_VHOST", false},
+		{"not-an-ip", bp, "CHALLENGE_VHOST", false},
+		// mode=all: nets AND ua
+		{"2001:db8:1:5::7", "PartnerBot/1.0", "CHALLENGE_VHOST", true},
+		{"2001:db8:1:5::7", safari, "CHALLENGE_VHOST", false},
+		{"2001:db8:2::7", "PartnerBot/1.0", "CHALLENGE_VHOST", false},
+		// skip_vhost_only
+		{"198.51.100.9", safari, "CHALLENGE_VHOST", true},
+		{"198.51.100.9", safari, "CHALLENGE_IP", false},
+	}
+	for _, c := range cases {
+		_, _, ok := ce.Match(c.ip, "shop.gr", c.ua, "as1241", "", c.rule)
+		_, _, ok2 := ce.MatchNoDNS(c.ip, "shop.gr", c.ua, func() string { return "AS1241" }, nil, c.rule)
+		if ok != c.want || ok2 != c.want {
+			t.Errorf("ip=%q ua=%q rule=%s: Match=%v MatchNoDNS=%v, want %v", c.ip, c.ua, c.rule, ok, ok2, c.want)
+		}
+	}
+}
+
+// A rule with a nets= entry that does not parse, or that is too wide, is
+// dropped WHOLE: keeping the rest would turn `nets=typo; ua=*x*` into a ua-only
+// rule that exempts anyone sending that UA.
+func TestChallengeExclude_NetsInvalidDropsTheRule(t *testing.T) {
+	for _, line := range []string{
+		"nets=139.91.201.400; ua=*bestpricebot*; action=skip",
+		"nets=139.91.201.40,bogus; ua=*bestpricebot*; action=skip",
+		"nets=139.91.0.0/8; action=skip",
+		"nets=0.0.0.0/0; action=skip",
+		"nets=2001:db8::/16; action=skip",
+		"nets=::ffff:0.0.0.0/96; action=skip",
+		"nets=fe80::1%eth0; action=skip",
+		"nets=; ua=*bestpricebot*; action=skip",
+	} {
+		ce, err := LoadChallengeExclude(writeExcludeFile(t, line+"\n"))
+		if err != nil {
+			t.Fatalf("%q: %v", line, err)
+		}
+		if ce != nil {
+			t.Errorf("%q: loaded %d rule(s), want the rule dropped", line, len(ce.rules))
+		}
+	}
+	// The widest accepted entries load.
+	ce := loadExcludeText(t, "nets=139.91.0.0/16, 2001:db8::/32, ::ffff:62.103.124.0/120; action=skip\n")
+	for _, ip := range []string{"139.91.7.7", "2001:db8:ffff::1", "62.103.124.200"} {
+		if _, _, ok := ce.MatchNoDNS(ip, "shop.gr", "x", nil, nil, "CHALLENGE_VHOST"); !ok {
+			t.Errorf("%s: want a match", ip)
+		}
+	}
+}
+
+func writeExcludeFile(t *testing.T, text string) string {
+	t.Helper()
+	p := t.TempDir() + "/webdetector_challenge_exclude.txt"
+	if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func loadExcludeText(t *testing.T, text string) *ChallengeExclude {
+	t.Helper()
+	ce, err := LoadChallengeExclude(writeExcludeFile(t, text))
+	if err != nil || ce == nil {
+		t.Fatalf("load: ce=%v err=%v", ce, err)
+	}
+	return ce
 }

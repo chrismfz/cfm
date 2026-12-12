@@ -66,7 +66,7 @@ locations (`TestVerifyLocations_*`).
   `waf_security` feeds on `action=block` only, so this tier never bans. One
   push per IP and family per minute (`should_push`) covers every web host.
 - **Reading the logs.** `cfm.waf.log` has `"action":"challenge_v2"`; the solve
-  in `cfm.challenges.log` has `hs=<score>` and `v2=mark`. One grain is named,
+  in the challenges log (`cfm.challenges.json.log`) has `"hs":<score>` and `"v2":"mark"`. One grain is named,
   by precedence `fp` > `geo` > `vhost` > `mark`, so the same solve can read
   `v2=vhost` / `v2=fp` / `v2=geo` with identical teeth. `hs=0` is a **pass**
   (no tell fired), not "humanity proved".
@@ -163,9 +163,24 @@ Changing a default for the fleet is a code change (Lua CFG default and the Go
 5. Promote to `block` only if no operator complaints AND
    `promotion_hint == ok_to_promote`. A block promotion can arm the family's
    autoblock: decide that in the same change (CLAUDE.md §6).
-6. Never go `logonly → block` directly.
+6. Never go `logonly → block` directly (outside the exception below).
 7. To switch a rule off on one node: `rule_<name> = "disabled"` in the file
    above.
+
+**Exception: a CVE under active exploitation (a 0-day, an emergency).** The
+playbook is for heuristics. A detector keyed on a named vulnerability's own
+exploit marker (taken from a public PoC, the vendor patch or captured attack
+traffic, never from memory: `WAF_CVE.md`) may ship straight at `block` (a 403)
+or `challenge`, when a week of logonly would leave sites open to a live
+exploit. The nft ban is decided apart from the edge action: an exact marker
+may arm it; a leg that matches a shape or a size instead of the marker (a cut
+body, a field legitimate traffic also sends) ships with the ban held per rule
+(`HoldAutoblock`, `RULE_<id> = 0`), so a false positive costs one refused
+request, not a banned visitor, or ships at `challenge` / `logonly`. Write the
+evidence and the tier in the rule's CFG comment and its `WAF_CVE.md` row, and
+read its hits after the first days as for any promotion. Examples: 10036,
+10037, 10041 (block, ban held), 10011 (markers, armed) with 10042 (its
+OVERSIZE size leg, ban held).
 
 False positives become tuning data: adjust score, context, or family — don't
 just disable the rule. Most of the time the right move is a per-vhost
@@ -234,6 +249,118 @@ grep '"reason":"WAF_DYN_INCLUDE' /var/log/cfm/cfm.waf.log | jq
 # Last 24h of hits on a specific vhost
 grep '"host":"example.com"' /var/log/cfm/cfm.waf.log | jq
 ```
+
+### Body coverage measurement (`[cfm_body_facts]`, log only)
+
+The rules see at most the first `waf_body_max_len` bytes of a body (32 KB),
+and the read gate leaves some bodies unread. Three reasons, the outcomes
+below:
+- an uninspectable Content-Type (`skip_ct`);
+- no Content-Length where the location streams (`skip_nocl`);
+- more than `waf_body_read_max_cl` (1 MB) where the location streams
+  (`skip_big`): every PUT / PATCH, and a POST off the read allowlist. `cfm_body_facts.lua` measures how
+often that happens and what `check()` costs. It decides nothing. It answers
+whether inspecting more of the body (a whole-body pass in Lua, or C in
+cfm-edge) is worth building, and for which traffic.
+
+Every 10 minutes the edge error log gets two WARN lines per node, written
+30 seconds after the window closes. Each worker counts in its own memory, and
+a per-worker timer adds the counts to the shared dict every 10 seconds, so a
+request takes no shared-dict lock and a quiet node still writes its windows:
+
+```
+[cfm_body_facts] kind=bodies v=2 window=600 start=<unix> cand=<n> <outcome>=<size>:<n>,… spool=<n> burnin=<n>
+[cfm_body_facts] kind=timing v=2 window=600 start=<unix> clock=mono nb=n:…,sum_us:…,max_us:…,<bucket>:<n>,… sm=… cut=…
+```
+
+- `cand`: requests that carry a body (Content-Length > 0, or a POST / PUT /
+  PATCH without one), counted in the log phase whatever ran for them.
+- Outcomes, each split by size: `le32k`, `le256k`, `le1m`, `le8m`, `le64m`,
+  `gt64m`, `nocl` (unread, no Content-Length).
+  - `nowaf_<why>`: the request never reached the WAF's body decision. The
+    log phase tells why (`cfm_body_facts.nowaf_reason`), from a mark that
+    cfm.lua and cfm_panel.lua each set in `ngx.ctx` (`cfm_bf_ran`),
+    `$cfm_bypass_ip`, `$upstream_addr` and `$cfm_pass`, in this order:
+    - `nowaf_panel`: a panel port (cfm_panel.lua ran). It reads no body by
+      design: cpsrvd authenticates, and the panel WAF checks headers and
+      URI only.
+    - `nowaf_nolua`: a location that runs neither handler (the challenge
+      endpoints, a panel port's rsync / dsync transfer tunnel, any location
+      with its own `access_by_lua`), and a request nginx itself refused
+      before the access phase (the server-level `limit_req` / `limit_conn`,
+      a panel port's `error_page 497` for plain HTTP). A bypass-listed
+      client there counts here too.
+    - `nowaf_bypass`: cfm.lua ran and the client is on the crawler (`1`) or
+      CDN (`2`) bypass list, a crawler held by a vhost lockdown included
+      (it skips the WAF too).
+    - `nowaf_answered`: cfm.lua ran and the edge answered itself: no
+      upstream, and `$cfm_pass` empty (an edge ban, a fingerprint deny, a
+      UA rule's 444 / 429). Not a gap: the body never reached an origin.
+      (Every challenge comes after the WAF, so a challenged body is counted
+      by the WAF's own outcome.)
+    - `nowaf_exempt`: cfm.lua ran and passed the request to the origin
+      without the WAF (an exemption step: `/.well-known/`, the panel proxy
+      subdomains' API, …), or a fail_open error before the WAF sent it to
+      the origin. The one to read when it is large. An upload to
+      such a step that the client dropped mid-body counts here too: nginx
+      had not reached the origin yet (no upstream; it logs 400 on HTTP/1.1,
+      499 on HTTP/2), but `$cfm_pass` names it.
+
+    `v=1` lines (before the split) carry a single `nowaf`. In the one
+    window that spans the upgrade's reload, an old worker still draining
+    can flush `nowaf` counts that the `v=2` line does not print, so the
+    outcomes add up to less than `cand` there.
+
+    An internal redirect after cfm.lua (an `error_page`, such as
+    cfm-admin's on an upstream 5xx, or the micro-cache `ngx.exec`) loses
+    `ngx.ctx`: a body the WAF already counted is then counted a second time,
+    as `nowaf_nolua`.
+  - `wafoff`: the whole WAF is excluded for the host / path, or is off on
+    the node (or did not load).
+  - `full`: read, the rules saw all of it.
+  - `cut`: read, the rules saw only the first 32 KB. **This is the gap.**
+  - `empty`: read, nothing in it.
+  - `err`: the read failed.
+  - `skip_ct` / `skip_nocl` / `skip_big`: not read, for the gate's reason
+    (`cfm_waf_util.waf_body_gate_reason`, the gate's own truth table).
+  - `skip_method`: a body on a method the WAF never reads.
+  - `skip_other`: cfm_waf_util did not load.
+- `spool`: read bodies nginx had written to a temp file (over
+  `client_body_buffer_size`, 1 MB). `burnin`: bodies read only because the
+  location buffers them.
+- `kind=timing`: the time of `waf.check()` alone (both passes when there is
+  a burn-in pass), on the monotonic clock, in microseconds. Unlike `luams=`,
+  it does not include the client's upload. Three classes:
+  - `nb`: no body inspected;
+  - `sm`: a body seen whole;
+  - `cut`.
+
+  Each has its count, sum, max and a histogram (`lt100us` … `ge100ms`).
+  `clock=none` means the clock did not load, and the classes are then empty.
+
+Up to 40 `kind=sample` lines per node per window, at most one per outcome
+and host, name the host, port, method, path, media type, Content-Length,
+the length read, the bytes the rules saw and, from the log phase, the
+response status (`st=`). Only bodies over 32 KB or of unknown size are
+sampled, and only for `cut`, `err`, `wafoff`, the `skip_*` outcomes and the
+`nowaf_*` ones but `nowaf_answered`. `nowaf_exempt` and `nowaf_nolua` are
+sampled at any size, because there the question is which step or location:
+up to 10 more lines a window, under a cap of their own, one per outcome and
+path rather than per host (every challenge solve is a small POST to
+`/__cfm_verify` on its own host).
+
+```text
+# MCP, per node: the summaries, then the samples
+edge_error_tail grep="[cfm_body_facts] kind=bodies" lines=200000
+edge_error_tail grep="kind=sample o=cut" lines=200000
+edge_error_tail grep="kind=sample o=nowaf_exempt" lines=200000
+```
+
+The flushed counters live in `cfm_decisions` under `bf|<window>|…` keys
+(TTL 30 minutes) and go through `cfm_shdict.incr`; the sample rate limit is
+the only shared-dict work done on a request. Tests:
+`scripts/tests/cfm_body_facts_test.lua` (the module) and
+`cfm_body_facts_cfm_test.lua` (cfm.lua's hooks, through the harness).
 
 ---
 
@@ -1957,7 +2084,7 @@ Key invariants:
 | `block` | Direct WAF block |
 | `block_pc` | challenge converted to block under clearance + high-risk reason |
 | `challenge` | WAF challenge, no clearance |
-| `challenge_resume` | Challenge with POST-resume token |
+| `challenge_resume` | Challenge with POST-resume token (logged `up=cfm_challenge_resume`, never the origin's `cfm_apache`) |
 | `block_replayed` | UNCLEARED POST replay re-triggered a challenge → 403 (a cleared replay is converted / fast-pathed instead) |
 | `challenge_forced` | nginx-marked location forced challenge |
 

@@ -20,7 +20,7 @@ func appleExcludeBridge(t *testing.T) *NginxBridge {
 		}
 		return 6799
 	}
-	b.ChalExcludeHot = func(host, ua string, asn, ptr func() string, rule string) (string, string, bool) {
+	b.ChalExcludeHot = func(ip, host, ua string, asn, ptr func() string, rule string) (string, string, bool) {
 		if rule != "CHALLENGE_VHOST" {
 			return "", "", false
 		}
@@ -113,7 +113,7 @@ func TestVhostChallengeExemptClient(t *testing.T) {
 	}
 	// The count side never asks the enricher for a PTR (no reverse lookup):
 	// a ptr= rule cannot match, so its client counts.
-	b.ChalExcludeHot = func(host, ua string, asn, ptr func() string, rule string) (string, string, bool) {
+	b.ChalExcludeHot = func(ip, host, ua string, asn, ptr func() string, rule string) (string, string, bool) {
 		return "skip", "asn=as15169; ptr=*.googlezip.net", ptr() != ""
 	}
 	if b.vhostChallengeExemptClient("66.249.80.1", "shop.gr", "mozilla/5.0", false, now) {
@@ -179,7 +179,7 @@ func TestUniqIPExemptCount(t *testing.T) {
 		e.ingest(rec("17.166.0.1", "mozilla/5.0 (macintosh)", false), "raw")
 
 		e.mu.Lock()
-		m := e.snapshotMiniLocked(time.Now())["www.trimel.gr"]
+		m := e.snapshotMiniLocked(time.Now(), false)["www.trimel.gr"]
 		e.mu.Unlock()
 		want := 391
 		if on {
@@ -310,7 +310,7 @@ func TestUniqIPExemptInjectObserved(t *testing.T) {
 	e.InjectObserved("79.129.88.110", "shop.gr", "/?x=<script>", "GET", 403, "WAF_XSS", 302, "Mozilla/5.0")
 
 	e.mu.Lock()
-	m := e.snapshotMiniLocked(time.Now())["shop.gr"]
+	m := e.snapshotMiniLocked(time.Now(), false)["shop.gr"]
 	e.mu.Unlock()
 	if m.UniqueIPs != 1 {
 		t.Errorf("UniqueIPs = %d, want 1 (the human; Apple stays exempt through its WAF hit)", m.UniqueIPs)

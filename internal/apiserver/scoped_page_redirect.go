@@ -32,6 +32,8 @@ var scopedAdminOnlyPages = map[string]struct{}{
 	"/webdetector/bots":    {},
 	"/webdetector/traffic": {},
 	"/webdetector/tokens":  {},
+	"/webdetector/groups":  {},
+	"/webdetector/arms":    {},
 	"/notifier":            {},
 	"/detectors":           {},
 	"/settings":            {},

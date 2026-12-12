@@ -343,7 +343,7 @@ func (b *NginxBridge) NoteUnsolvedChallengeView(ip, host string, now time.Time) 
 			verdict = "not_held" // the entry changed under us (a solve, a block)
 		}
 		logging.LogfCHALLENGES("[challenge] unsolved_hold verdict=%s mode=%s%s ip=%s host=%s views=%d window=%s until=%s hold_since=%s reason=%q note=challenge_loaded_not_solved",
-			verdict, unsolvedHoldModeName(cfg.Mode), kept, ip, truncateForLog(host, 120), cfg.Views, cfg.Window,
+			verdict, unsolvedHoldModeName(cfg.Mode), kept, ip, logToken(truncateForLog(host, 120)), cfg.Views, cfg.Window,
 			until.Format(time.RFC3339), holdStart.Format(time.RFC3339), truncateForLog(cur.Reason, 120))
 	}
 	return out

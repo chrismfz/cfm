@@ -112,6 +112,8 @@ type NginxBridge struct {
 	// lockdown: the vhosts whose manual challenge is in LOCKDOWN (no client
 	// exemption at all; vhost_lockdown.go). Fed by the engine.
 	lockdown bridgeLockdown
+	// crawlerBudget bounds the distinct crawler-file paths lifted per vhost.
+	crawlerBudget crawlerFileBudget
 
 	// decisionSem caps concurrent in-flight handleDecision goroutines.
 	// Without it, the http.Server is goroutine-per-connection with no
@@ -212,6 +214,11 @@ type NginxBridge struct {
 	// traffic-rule engine untouched. asnFn lazily resolves the origin ASN
 	// (invoked only when a candidate entry uses asn_in). Set once at startup.
 	ChallengeAccessExempt func(ChallengeAccessInput, func() uint32) bool
+
+	// CrawlerFileLift reports whether the crawler-file lift may run for host:
+	// CHALLENGE_CRAWLER_FILES on and the host not under attack (manual or
+	// automatic, confirmAttackState). Nil = off.
+	CrawlerFileLift func(host string) bool
 	// ChallengeAccessNeedsVerifiedBot reports whether an enabled challenge-access
 	// entry scoped to host uses verified_bot, so the FCrDNS good-bot cache is
 	// consulted only when an entry for THIS host can use it (same gate as
@@ -220,13 +227,14 @@ type NginxBridge struct {
 
 	// ChalExcludeHot is the operator challenge-exclude file
 	// (webdetector_challenge_exclude.txt) evaluated WITHOUT DNS
-	// (ChallengeExclude.MatchNoDNS): (host, ua, asn "AS<n>", cached ptr,
+	// (ChallengeExclude.MatchNoDNS): (client ip for nets= rules, host, ua,
+	// asn "AS<n>", cached ptr,
 	// rule name) → (action skip|skip_vhost_only, matched); asn / ptr are lazy.
 	// A match lifts the VHOST-WIDE challenge only — never a per-IP challenge,
 	// never a block, never the WAF / traffic rules. nil when no exclude file
 	// is loaded. Set once at startup (SetChalExcludeHotFunc). Read by
 	// handleDecision and by the challenge page (challengePageExempt).
-	ChalExcludeHot func(host, ua string, asn, ptr func() string, rule string) (action, matched string, ok bool)
+	ChalExcludeHot func(ip, host, ua string, asn, ptr func() string, rule string) (action, matched string, ok bool)
 	// chalExcludeASNFn overrides the ASN source for ChalExcludeHot (tests
 	// only; nil = the enricher's mmdb read).
 	chalExcludeASNFn func(ip string) uint32
@@ -1222,8 +1230,23 @@ func (b *NginxBridge) withMalpathHoldLocked(ip string, e bridgeIPEntry, now time
 // v2-reject hold, challenge_v2_paths_ban.go): the per-IP challenge, its v2
 // mark and its clearance revocation, never shortened. A live block is left
 // alone (a reject must not weaken it). No self-post: the decision lives in
-// ipState, which this writes. It answers whether it held.
+// ipState, which this writes. It answers whether it held. A live
+// challenge's reason is kept (what challenged the client).
 func (b *NginxBridge) HoldChallengeIP(ip string, ttl time.Duration) bool {
+	return b.holdMalpath(ip, ttl, false)
+}
+
+// SetMalpathDecision is HoldChallengeIP for a malpath hit the section sink
+// receives inside another rule's challenge cooldown (2026-12-11): the same
+// hold, mark and revocation, and the entry's reason becomes CHALLENGE_PATHS
+// (the solve's src=ip:CHALLENGE_PATHS, the unsolved hold's reason test), as
+// the normal malpath path writes it. Like a reject hold, it is restored
+// after a config reload (malpathHolds).
+func (b *NginxBridge) SetMalpathDecision(ip string, ttl time.Duration) bool {
+	return b.holdMalpath(ip, ttl, true)
+}
+
+func (b *NginxBridge) holdMalpath(ip string, ttl time.Duration, setReason bool) bool {
 	ip = strings.TrimSpace(ip)
 	if b == nil || !b.cfg.Enabled || ip == "" || ttl <= 0 {
 		return false
@@ -1243,7 +1266,7 @@ func (b *NginxBridge) HoldChallengeIP(ip string, ttl time.Duration) bool {
 	// reason / rule id) when it is a live challenge; the hold only floors it.
 	e := bridgeIPEntry{Action: "challenge", Expires: now.Add(ttl), Reason: challengeV2PathsReason, HoldUntil: now.Add(ttl)}
 	if live && cur.Action == "challenge" {
-		if cur.Reason != "" || cur.WAFRuleID != 0 {
+		if !setReason && (cur.Reason != "" || cur.WAFRuleID != 0) {
 			e.Reason, e.WAFRuleID = cur.Reason, cur.WAFRuleID
 		}
 		if cur.Expires.After(e.Expires) {
@@ -1282,8 +1305,9 @@ func endMalpathHold(ip string) {
 	challengeV2PathMarks.delete(ip)
 }
 
-// malpathHolds remembers the live v2-reject holds by IP, outside any one
-// bridge: a config reload builds a new Engine and bridge with an empty
+// malpathHolds remembers the live v2-reject holds (and the malpath
+// decisions the sink sets inside another rule's cooldown, SetMalpathDecision)
+// by IP, outside any one bridge: a config reload builds a new Engine and bridge with an empty
 // ipState, and the hold ("cannot be waited out") must survive it. The
 // store's TTL is only the floor of a hold written through putFor.
 var malpathHolds = pairTTLStore[struct{}]{
@@ -2228,9 +2252,12 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ip := strings.TrimSpace(r.URL.Query().Get("ip"))
-	host := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("host")))
-	uri := strings.TrimSpace(r.URL.Query().Get("uri"))
+	// The query is parsed once (the decision RPC carries the client's TLS tuple
+	// as fp= since the G1 shadow; not re-parsed per field).
+	q := r.URL.Query()
+	ip := strings.TrimSpace(q.Get("ip"))
+	host := strings.ToLower(strings.TrimSpace(q.Get("host")))
+	uri := strings.TrimSpace(q.Get("uri"))
 	// Query string transport. The edge (cfm.lua) sends the DECODED path in "uri"
 	// and the raw query in a separate "qs" param — passing them structured
 	// avoids the ambiguity of concatenating and re-splitting on '?' (a decoded
@@ -2239,7 +2266,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	// legacy contract (older edge / other callers embed "?qs" in "uri"): fall
 	// back to splitting on the first '?'.
 	var qs string
-	if qsVals, ok := r.URL.Query()["qs"]; ok {
+	if qsVals, ok := q["qs"]; ok {
 		if len(qsVals) > 0 {
 			qs = qsVals[0]
 		}
@@ -2247,9 +2274,9 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		qs = uri[idx+1:]
 		uri = uri[:idx]
 	}
-	method := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("method")))
-	ua := strings.TrimSpace(r.URL.Query().Get("ua"))
-	country := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("country")))
+	method := strings.ToUpper(strings.TrimSpace(q.Get("method")))
+	ua := strings.TrimSpace(q.Get("ua"))
+	country := strings.ToUpper(strings.TrimSpace(q.Get("country")))
 
 	// Memoized enrich lookup, shared by the country fallback here and the
 	// Challenge Access-Control asn_in check further down, so a challenged fresh
@@ -2316,6 +2343,11 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	}
 	// ──────────────────────────────────────────────────────────────────────────
 
+	// G1 shadow (challenge_groups_shadow.go): would a live challenge group
+	// have caught this client before its challenge? Log only, rate-limited,
+	// from a read-only snapshot; fp is the edge's cfm_tlsfp tuple.
+	noteGroupPreMatch(ip, host, uri, qs, ua, q.Get("fp"), now)
+
 	ipAction := "allow"
 	vhAction := "allow"
 
@@ -2350,7 +2382,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	// set cancels it. In log mode (the default) it only logs, and the allow
 	// below is not cached (rule_action=observe), so every request is counted.
 	// Web scope only: the panel probe is observe-only for challenge tiers.
-	if sc := r.URL.Query().Get("scope"); sc == "" || sc == "web" {
+	if sc := q.Get("scope"); sc == "" || sc == "web" {
 		chalEnforce, chalListed := proxyipfilter.DecideChallenge(ip, host)
 		if chalEnforce && ipAction == "allow" {
 			ipAction = "challenge"
@@ -2367,11 +2399,13 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		geoFloored = false // a real per-IP entry owns the action now
 	}
 
+	vhReason := ""
 	if h, ok := b.vhostEntryLocked(host, now); ok {
 		vhAction = h.Action
+		vhReason = h.Reason
 	}
 
-	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
+	scope := strings.TrimSpace(q.Get("scope"))
 	if scope == "" {
 		scope = "web"
 	}
@@ -2410,6 +2444,40 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	if vhAction == "challenge" && ipAction == "allow" && isChallengeExemptEndpoint(uri) {
 		vhAction = "allow"
 	}
+	// A vhost in LOCKDOWN (vhost_lockdown.go) has no client exemption: the
+	// crawler-file lift here and the good-bot, Access-Control and exclude-file
+	// lifts below all stand down.
+	locked := b.vhostLockedDown(host, now)
+	// The site-root files crawlers read first (robots.txt, sitemaps, llms.txt,
+	// ads.txt; isCrawlerFileRequest): a crawler cannot solve the challenge.
+	// Lifted only for a plain target (the edge's plain=1: raw == decoded, no
+	// query), web scope only, only under an AUTOMATIC vhost arm and / or a
+	// population floor (geo policy, LIST_CHALLENGE), only for a client nothing
+	// else singles out, never in lockdown, on a CHALLENGE_VHOST host, under a
+	// manual arm or while the host is under attack (CrawlerFileLift, the
+	// engine's state: the entry's Reason only screens the common case), behind
+	// CHALLENGE_CRAWLER_FILES, and within the per-vhost budget of distinct
+	// names (crawlerFileBudget). The WAF and the per-IP rules still see it.
+	if (vhAction == "challenge" || (geoFloored && ipAction == "challenge")) && scope == "web" &&
+		!locked && b.CrawlerFileLift != nil && q.Get("plain") == "1" &&
+		isCrawlerFileRequest(method, uri, qs) {
+		ipClean := ipAction == "allow" || (geoFloored && ipAction == "challenge")
+		vhOK := vhAction != "challenge" || automaticVhostArmReason(vhReason)
+		// The budget is charged LAST, by a request about to be lifted only: a
+		// challenged client, a manual / CHALLENGE_VHOST host (wildcard entries
+		// match invented Host headers) or a host under attack spends nothing.
+		// A population floor alone (no vhost arm) lifts only the free names,
+		// so no budget window is opened for it.
+		if ipClean && vhOK && b.CrawlerFileLift(host) &&
+			(crawlerFileBudgetFree[uri] || (vhAction == "challenge" && b.crawlerBudget.allow(host, uri, now))) {
+			if vhAction == "challenge" {
+				vhAction = "allow"
+			}
+			if geoFloored && ipAction == "challenge" {
+				ipAction = "allow"
+			}
+		}
+	}
 	// Same carve-out for a GEO-FLOOR-only challenge: the floor is population
 	// suspicion (country/ASN), not per-IP suspicion, so a machine-to-machine
 	// endpoint (payment webhooks, WooCommerce REST, courier callbacks — see
@@ -2443,9 +2511,6 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		}
 		return b.enr.LookupCachedOrAsync(ip).PTR
 	}
-	// A vhost in LOCKDOWN (vhost_lockdown.go) has no client exemption: the
-	// good-bot, Access-Control and exclude-file lifts below all stand down.
-	locked := b.vhostLockedDown(host, now)
 	if !locked && b.goodBotExempt && b.goodBot != nil && ip != "" && b.enr != nil &&
 		ipAction != "block" && (ipAction == "challenge" || vhAction == "challenge") {
 		// Skipped entirely when the IP is already blocked (block wins regardless).
@@ -2524,7 +2589,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 			return ""
 		}
 		ptrFn := func() string { return lookupGeo().PTR }
-		if _, rule, ok := b.ChalExcludeHot(host, ua, asnFn, ptrFn, "CHALLENGE_VHOST"); ok {
+		if _, rule, ok := b.ChalExcludeHot(ip, host, ua, asnFn, ptrFn, "CHALLENGE_VHOST"); ok {
 			vhAction = "allow"
 			b.noteChalExcludeLift(host, ip, ua, rule, now)
 		}
@@ -2631,7 +2696,7 @@ func (b *NginxBridge) noteChalExcludeLift(host, ip, ua, rule string, now time.Ti
 		ua = ua[:160] + "..."
 	}
 	logging.LogfCHALLENGES("[challenge][vhost] action=exclude_lift host=%s ip=%s ua=%q rule=%q note=vhost_challenge_lifted_by_exclude_file (per-host, 1/min)",
-		host, ip, ua, rule)
+		logToken(host), ip, ua, rule)
 }
 
 // chalExcludeASN is the request ASN for the challenge-exclude hot matcher: an
@@ -2760,7 +2825,7 @@ func (b *NginxBridge) challengePageExempt(ip, host, ua, next string, now time.Ti
 		}
 		return ""
 	}
-	if _, rule, ok := b.ChalExcludeHot(host, ua, asnFn, ptrFn, "CHALLENGE_VHOST"); ok {
+	if _, rule, ok := b.ChalExcludeHot(ip, host, ua, asnFn, ptrFn, "CHALLENGE_VHOST"); ok {
 		return "exclude:" + rule, true
 	}
 	return "", false
@@ -2793,7 +2858,7 @@ func (b *NginxBridge) noteChallengePageExemptRedirect(host, ip, ua, why, next st
 		return
 	}
 	logging.LogfCHALLENGES("[challenge] exempt_redirect ip=%s host=%s why=%q next=%q ua=%q note=sent_to_next (per-host, 1/min)",
-		ip, truncateForLog(host, 120), truncateForLog(why, 160), truncateForLog(next, 220), truncateForLog(ua, 200))
+		ip, logToken(truncateForLog(host, 120)), truncateForLog(why, 160), truncateForLog(next, 220), truncateForLog(ua, 200))
 }
 
 // handleIPPush: cfm (or external tool) pushes a new IP decision.

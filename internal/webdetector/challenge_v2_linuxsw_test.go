@@ -15,7 +15,7 @@ import (
 // c28caa00 passed at exactly sw_renderer,no_input = 90 with an X11 Linux
 // Chrome UA; with this tell that profile scores 110 and is rejected, while
 // Linux + a software renderer ALONE (a real person on a Linux VM / RDP) is 80
-// and still passes (D5b). See docs/traffic-classifier.md, "linux_sw".
+// and still passes (D5b). See docs/challenge.md §4, "linux_sw".
 
 const (
 	linuxChromeUA  = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36"

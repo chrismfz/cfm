@@ -27,9 +27,49 @@ See ready-to-use files under `docs/examples/`:
 The cfm-admin **Recipes** tab (Traffic rules → Recipes) builds these and the
 other multi-rule bundles (geo-fence, geo-challenge, tame bots, bots off facet
 URLs, panel-subdomain lock, dev-site lock, xmlrpc lockdown, expensive-endpoint
-throttle) with the right relative priorities; each created rule carries a
+throttle, form abuse challenge) with the right relative priorities; each created rule carries a
 `recipe:<key>` note so the group can be found again. Source of truth:
 `internal/webui/static/assets/webdet/rules-model.js` (`RECIPES`, `BOT_GROUPS`).
+
+**Form abuse challenge** (`form_abuse_challenge`): challenge (v2 by
+default) the forms bots abuse to make a site send mail, on WordPress,
+WooCommerce, Drupal, Joomla, OpenCart, PrestaShop, CS-Cart, Magento, WHMCS,
+phpBB, Moodle and the usual `/register`, `/signup`, `/create-account`,
+`/contact`, `/epikoinonia`, `/επικοινωνία` slugs. The endpoint table is
+`FORM_PLATFORMS`, one list per kind of form:
+
+- **signup** and **password reset**: on by default;
+- **contact**: the contact form PAGE, opt-in. A visitor solves once there and
+  submits with clearance; a bot that loads the page before posting is stopped
+  there;
+- **submit**: a contact form's own endpoint (Contact Form 7's REST route,
+  OpenCart's `information/contact.send`), for bots that post blind (Joomla's
+  form posts `task` in the body, so only its page is covered). Opt-in, and only with the contact pages: a form shown
+  on another page (a footer) posts there without clearance and fails.
+
+The patterns are packed into rules of at most 20 (priorities 220+, after
+`protect_login`, before the other challenge recipes), created disabled. Every
+pattern matches any method, so a visitor is challenged on the form page, not
+on the submit (a challenged POST loses what they typed). WooCommerce registers
+on `/my-account/` next to its login form: that page is an opt-in. The slug
+patterns are wide: a root slug is a prefix (`/contact` also takes
+`/contact-lenses/`) and the others match any path ending in `/register`,
+`/contact`…, an app's API route included (a JSON client cannot solve a
+challenge): check the site's paths first. The edge sends the decoded path, so
+a Greek slug is written as text. Not covered: a form POSTed to a path no
+pattern names (CS-Cart posts `dispatch` in the body; Elementor, WPForms, Fluent
+Forms and Forminator post to `admin-ajax.php`, as do some themes' signup popups, so only their page is covered,
+and a form on every page is not), CF7's `?rest_route=` form, a form page a CDN
+serves from cache, translated slugs (Extra paths). Both the page's matcher and
+the daemon's run `scripts/tests/fixtures/form_abuse_challenge.txt`. Built on
+2026-12-09 after a datacenter farm created 53 WooCommerce accounts on one shop
+in a day (each a plain GET of `/register/` and a POST a second later, no
+browser), and a fleet read found one contact page taking 586 submissions in
+3 hours from 3 addresses (a GET of the page, then a POST).
+
+A query value in a pattern is matched **exactly** (case-insensitive, after
+URL-decoding), never as a glob: `?rp=/password/reset*` matches only the
+literal value `/password/reset*`. Use a bare key (`?rp`) for any value.
 
 ## Match fields
 
@@ -111,6 +151,23 @@ curl -sS -X POST "$CFM_API/api/v1/webdet/rules/add" -H "Authorization: Bearer $T
   "match":{"ua_any":["*meta-externalagent*"],"until":"'"$UNTIL"'"},
   "action":{"type":"throttle_total","rate_rps":5,"per":"node"},"note":"incident: Meta load"}' | jq
 ```
+
+## Rules the node writes itself
+
+One kind today: **`auto:form_abuse`** (the automatic form arm,
+[`form-abuse.md`](form-abuse.md) §5 F2). When a form endpoint reads
+`would_arm=1`, the node adds a rule with priority 9000, one vhost,
+`path_any` = the endpoint, `methods` POST, action `challenge_v2` and a
+24 h `until`. It is an ordinary rule: it is listed and simulated like
+yours, and any of your rules on the same request wins (lower priority
+number). To keep one off, **disable** it: a disabled automatic rule is
+never re-enabled. Deleting it stops the node from re-arming that endpoint
+for 7 days (until the next restart). `CHALLENGE_V2_AUTO_FORM = 0` removes
+the live ones. The `auto:form_abuse` note prefix is reserved: adding a rule
+with it is refused, an import rewrites it to `imported auto:form_abuse …`,
+and an edit that changes the rule's action, methods, priority, scope or
+path makes it your rule (the node stops refreshing it and will not re-arm
+that endpoint for 7 days).
 
 ## API
 

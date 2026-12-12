@@ -88,6 +88,7 @@ func BuildPostfixReport(out string, now time.Time, total, top int) Report {
 	r.TopSenders = topSenders(msgs, top)
 	r.TopRecipientDomains = topDomains(recipDom, top)
 	r.Oldest = oldestN(msgs, top)
+	r.Bounces = bounceStat(msgs, top)
 	r.DeferReasons = aggregateReasons(hits, top)
 	return r
 }

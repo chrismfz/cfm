@@ -126,7 +126,7 @@ func registerWhatsWrong(srv *mcp.Server, d Deps) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Annotations: readOnly,
 		Name:        "whats_wrong",
-		Description: "Triage in one call: pulls host health, memory ECC/hardware errors, process-health anomalies, systemd services, netfilter priority diagnostics, MySQL saturation, mail/runtime anomalies, API abuse, panel burn-in, the persistence audit (an SSH key or cron line planted or changed with a flag, or a key added for root, in the last 24 h; an audit failing, stuck or partial), and the edge→origin hop and the edge's front (edge_health: origin premature-closes/gateway 5xx, cross-SNI 421 reuse, origin-keepalive degradation, a CDN caching CFM's challenge) together, then returns a SEVERITY-RANKED list of concrete problems with the drill-down tool. Catches the class where the edge and every daemon are 'up' but the ORIGIN is dropping requests — 502s no host metric shows. Deliberately conservative: it flags equal-priority netfilter ambiguity and CFM runtime/config priority drift, but not intentional ordered Imunify/CFM overlap or routine WAF/firewall activity. `status:\"ok\"` means no problems among readable signals; `sources` shows unavailable/degraded/error inputs.",
+		Description: "Triage in one call: pulls host health, memory ECC/hardware errors, process-health anomalies, systemd services, netfilter priority diagnostics, MySQL saturation, mail/runtime anomalies, API abuse, panel burn-in, the persistence audit (an SSH key or cron line planted or changed with a flag, or a key added for root, in the last 24 h; an audit failing, stuck or partial), and the edge→origin hop and the edge's front (edge_health: origin premature-closes/gateway 5xx, cross-SNI 421 reuse, origin-keepalive degradation, a CDN caching CFM's challenge, the origin not seeing the real client IP, an earlier nat chain redirecting web traffic past the edge, an edge reload that did not take: old Lua, or a unit that cannot reload) together, then returns a SEVERITY-RANKED list of concrete problems with the drill-down tool. Catches the class where the edge and every daemon are 'up' but the ORIGIN is dropping requests — 502s no host metric shows. Deliberately conservative: it flags equal-priority netfilter ambiguity and CFM runtime/config priority drift, but not intentional ordered Imunify/CFM overlap or routine WAF/firewall activity. `status:\"ok\"` means no problems among readable signals; `sources` shows unavailable/degraded/error inputs.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, any, error) {
 		secs := []struct {
 			key, path string
@@ -750,6 +750,10 @@ var mailAbuseTitles = map[string]string{
 	"mail_bounce_spike":   "sender's mail bouncing in bulk (harvested / made-up addresses)",
 	"mail_queue_hog":      "one sender holding most of the mail queue",
 	"mail_rbl_listed":     "server IP on a mail blocklist (RBL)",
+	// docs/mail-deliverability.md
+	"mail_provider_blocked":   "a mail provider refuses this server (block list)",
+	"mail_provider_throttled": "a mail provider is rate-limiting this server (reputation)",
+	"mail_backscatter":        "bounces to forged senders piling up in the queue (backscatter)",
 }
 
 func evalMailAbuse(views []mailAbuseView) []finding {

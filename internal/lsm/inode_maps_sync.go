@@ -32,7 +32,16 @@ import (
 //
 // syncInodeMap re-stats the paths and makes a map equal to the result:
 // every current key put, every key no path resolves to deleted. The
-// lifecycle runs it for both maps on a ticker (inodeMapsRefreshEvery).
+// lifecycle runs it for both maps on a ticker (inodeMapsRefreshEvery), and
+// for cfm_kernel_knob_inodes, whose /proc and /sys keys never go stale but
+// which a running `cfm lsm selftest` adds a key to.
+//
+// cfm_watched_inode_gens closes the window between a rename and the next
+// sync: it holds each watched key's i_generation (FS_IOC_GETVERSION), and
+// FS-005/FS-006 skip a (dev, ino) match whose live generation differs, so
+// a file that reuses a freed number (earth, 2026-12-10: a CageFS user's
+// OPcache .ZendSem lock on /etc/shadow's old number) is not a watched
+// file. A key without a generation entry matches on (dev, ino) alone.
 
 // inodeMapsRefreshEvery is how often the drain goroutine re-syncs the maps.
 // A recycled inode can only be misattributed between a rename and the next
@@ -43,19 +52,21 @@ const inodeMapsRefreshEvery = 60 * time.Second
 
 // inodeKeyStore is the part of a BPF hash map syncInodeMap needs.
 // Tests substitute a plain map.
-type inodeKeyStore interface {
+// V is the map's value type: uint8 for the key sets, uint32 for
+// cfm_watched_inode_gens.
+type inodeKeyStore[V any] interface {
 	keys() ([]inodeKey, error)
-	put(k inodeKey, v uint8) error
+	put(k inodeKey, v V) error
 	del(k inodeKey) error
 }
 
-type ebpfInodeKeyStore struct{ m *ebpf.Map }
+type ebpfInodeKeyStore[V any] struct{ m *ebpf.Map }
 
-func (s ebpfInodeKeyStore) keys() ([]inodeKey, error) {
+func (s ebpfInodeKeyStore[V]) keys() ([]inodeKey, error) {
 	var (
 		out []inodeKey
 		k   inodeKey
-		v   uint8
+		v   V
 	)
 	it := s.m.Iterate()
 	for it.Next(&k, &v) {
@@ -67,9 +78,9 @@ func (s ebpfInodeKeyStore) keys() ([]inodeKey, error) {
 	return out, nil
 }
 
-func (s ebpfInodeKeyStore) put(k inodeKey, v uint8) error { return s.m.Put(k, v) }
+func (s ebpfInodeKeyStore[V]) put(k inodeKey, v V) error { return s.m.Put(k, v) }
 
-func (s ebpfInodeKeyStore) del(k inodeKey) error {
+func (s ebpfInodeKeyStore[V]) del(k inodeKey) error {
 	if err := s.m.Delete(k); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) {
 		return err
 	}
@@ -109,7 +120,7 @@ type syncResult struct {
 // and deletes every key in the store that want does not hold. A failed key
 // read skips the deletions, never the puts: an unknown map content must not
 // read as "nothing stale", and a put is always safe.
-func syncInodeMap(store inodeKeyStore, want map[inodeKey]uint8) (res syncResult, err error) {
+func syncInodeMap[V any](store inodeKeyStore[V], want map[inodeKey]V) (res syncResult, err error) {
 	have, kerr := store.keys()
 	present := make(map[inodeKey]struct{}, len(have))
 	for _, k := range have {
@@ -144,13 +155,103 @@ func syncInodeMap(store inodeKeyStore, want map[inodeKey]uint8) (res syncResult,
 }
 
 // refreshWatchedInodes re-syncs a loader's cfm_watched_inodes from the
-// FS-005 paths. A nil map is a no-op.
-func refreshWatchedInodes(m *ebpf.Map, extraPersistencePaths []string) (syncResult, error) {
+// FS-005 paths, then cfm_watched_inode_gens from the same paths. A nil
+// watched map is a no-op; a nil gens map (pins from a build before it)
+// leaves every key matching on (dev, ino) alone. The result counts the
+// watched keys only; an error of either sync is returned.
+func refreshWatchedInodes(m, gens *ebpf.Map, extraPersistencePaths []string) (syncResult, error) {
 	if m == nil {
 		return syncResult{}, nil
 	}
 	want := desiredWatchedInodes(statInodeKey, DefaultCoreSensitivePaths, DefaultPersistencePaths, extraPersistencePaths)
-	return syncInodeMap(ebpfInodeKeyStore{m: m}, want)
+	watched, _ := selftestInjectedKeys()
+	addSelftestKeys(want, watched, fs005WatchMonitorOnly)
+	return syncWatchedInodes(m, gens, want, DefaultCoreSensitivePaths, DefaultPersistencePaths, extraPersistencePaths)
+}
+
+// syncWatchedInodes makes cfm_watched_inodes hold want, then
+// cfm_watched_inode_gens the generations of want's keys read from
+// pathSets (the paths want was stat()ed from). The watched keys go in
+// first: a key whose generation is not written yet matches on (dev, ino)
+// alone, as before, never the other way round.
+func syncWatchedInodes(m, gens *ebpf.Map, want map[inodeKey]uint8, pathSets ...[]string) (syncResult, error) {
+	res, err := syncInodeMap[uint8](ebpfInodeKeyStore[uint8]{m: m}, want)
+	if gens != nil {
+		wantGens := desiredWatchedGens(inodeGen, want, pathSets...)
+		if _, gerr := syncInodeMap[uint32](ebpfInodeKeyStore[uint32]{m: gens}, wantGens); gerr != nil {
+			err = errors.Join(err, fmt.Errorf("generations: %w", gerr))
+		}
+	}
+	return res, err
+}
+
+// desiredWatchedGens reads the inode generation of every watched path and
+// returns it for the keys want holds (cfm_watched_inode_gens; the BPF side
+// says why). A path whose filesystem has no generation (tmpfs, procfs:
+// FS_IOC_GETVERSION fails) gets no entry, and its key matches on (dev, ino)
+// alone, as before. The generation is read through an open fd and keyed by
+// that fd's fstat, so a file replaced between the stat and the open never
+// lends its generation to the other inode: the new inode's key is not in
+// want, and the old key goes without an entry until the next sync. A
+// selftest's keys are never read here (their files are the test user's).
+// genFn is inodeGen outside tests.
+func desiredWatchedGens(genFn func(string) (inodeKey, uint32, bool), want map[inodeKey]uint8, pathSets ...[]string) map[inodeKey]uint32 {
+	gens := map[inodeKey]uint32{}
+	for _, paths := range pathSets {
+		for _, p := range paths {
+			k, g, ok := genFn(p)
+			if !ok {
+				continue
+			}
+			if _, watched := want[k]; watched {
+				gens[k] = g
+			}
+		}
+	}
+	return gens
+}
+
+// addSelftestKeys adds the keys a running `cfm lsm selftest` put into a map
+// for its own temp files (selftest_marker.go), so the re-sync keeps them
+// while the selftest runs and deletes them after. A key that is already
+// wanted keeps its value: a selftest never changes how a real path is
+// watched.
+func addSelftestKeys(want map[inodeKey]uint8, keys []inodeKey, v uint8) {
+	for _, k := range keys {
+		if _, ok := want[k]; !ok {
+			want[k] = v
+		}
+	}
+}
+
+// knobTrustValue is the value every cfm_kernel_knob_inodes key carries (the
+// BPF program tests presence only).
+const knobTrustValue uint8 = 1
+
+// desiredKnobInodes stats CFML-FS-008's kernel knobs. /proc and /sys nodes
+// are never replaced by rename, so the re-sync only matters for the keys a
+// selftest adds and must not leave behind.
+func desiredKnobInodes(statFn func(string) (inodeKey, bool), paths []string) map[inodeKey]uint8 {
+	want := map[inodeKey]uint8{}
+	for _, p := range paths {
+		if k, ok := statFn(p); ok {
+			want[k] = knobTrustValue
+		}
+	}
+	return want
+}
+
+// refreshKnobInodes re-syncs a loader's cfm_kernel_knob_inodes from
+// DefaultKernelKnobPaths plus a running selftest's keys. A nil map is a
+// no-op.
+func refreshKnobInodes(m *ebpf.Map) (syncResult, error) {
+	if m == nil {
+		return syncResult{}, nil
+	}
+	want := desiredKnobInodes(statInodeKey, DefaultKernelKnobPaths)
+	_, knob := selftestInjectedKeys()
+	addSelftestKeys(want, knob, knobTrustValue)
+	return syncInodeMap(ebpfInodeKeyStore[uint8]{m: m}, want)
 }
 
 // setuidTrustValue is the value every cfm_setuid_inodes key carries (the
@@ -186,5 +287,5 @@ func refreshSetuidInodes(m *ebpf.Map, allowExe []string) (syncResult, error) {
 	if m == nil {
 		return syncResult{}, nil
 	}
-	return syncInodeMap(ebpfInodeKeyStore{m: m}, desiredSetuidInodes(statInodeKey, allowExe))
+	return syncInodeMap(ebpfInodeKeyStore[uint8]{m: m}, desiredSetuidInodes(statInodeKey, allowExe))
 }

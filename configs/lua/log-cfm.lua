@@ -57,6 +57,10 @@
 --                                         request: "cfm_apache*" = the site's
 --                                         origin, "cfm_challenge" = a request
 --                                         sent to CFM's challenge server,
+--                                         "cfm_challenge_resume" = a
+--                                         challenged POST stored for replay
+--                                         (a 303 to the challenge, since
+--                                         2026-12-09; before, "cfm_apache"),
 --                                         "cfm_own" = the challenge page and
 --                                         the verify themselves (web confs,
 --                                         since 2026-12-04; before, they kept
@@ -89,6 +93,15 @@
 --                                         outcome. Added 2026-11-04;
 --                                         every other line keeps 14 columns
 --                                         (why: auth_field's comment).
+--   15   form    form_field() below       ONLY on a POST the form gate
+--                                         takes: which form fields the body
+--                                         carries (names, never values), the
+--                                         logged-in cookie, the AJAX / JSON
+--                                         bits. Column 14 is "-" on such a
+--                                         line when it is not a login POST.
+--                                         Added 2026-12-09 (form-abuse.md
+--                                         §4); every other line keeps 14 or
+--                                         15 columns.
 --
 -- Connection reuse: setkeepalive(10000, 100) gives us up to 100 pooled
 -- cosockets per worker, idle timeout 10s. First timer per worker pays
@@ -300,6 +313,45 @@ local AUTH_MAX_NAME    = 48
 local AUTH_MAX_LOC     = 96
 local WP_LI            = "wordpress_logged_in_"
 
+local function as_list(v)
+  if v == nil then return {} end
+  if type(v) == "table" then return v end
+  return { v }
+end
+
+-- wp_logged_in(hdr): did the answer set a wordpress_logged_in_* cookie with a
+-- real value (logged_in), or set one and clear it in the same answer
+-- (set_cleared: a 2FA plugin's password step)? A real logged-in value is
+-- "user|expiration|token|hmac"; a logout's expired cookie carries " " (sent
+-- as "+"), "deleted" or nothing. The LAST Set-Cookie of a name is what the
+-- browser keeps: a 2FA plugin (Two Factor, WP 2FA) lets wp_signon set the
+-- real cookie, then clears it in the same answer and shows its second-factor
+-- form. Over every Set-Cookie (no names cap): the daemon counts a login
+-- failure only on an answer wp-login.php wrote, which carries it. Read by
+-- the login column (li) and the form column (li: WooCommerce logs a new
+-- customer in right after registering).
+local function wp_logged_in(hdr)
+  local li_last, li_real = {}, {}
+  for _, sc in ipairs(as_list(hdr and hdr["Set-Cookie"])) do
+    if type(sc) == "string" then
+      local name, value = sc:match("^%s*([^=;%s]+)=([^;]*)")
+      if name and name:sub(1, #WP_LI) == WP_LI then
+        li_last[name] = #value >= 20
+        if #value >= 20 then li_real[name] = true end
+      end
+    end
+  end
+  local logged_in, set_cleared = false, false
+  for name, real in pairs(li_last) do
+    if real then
+      logged_in = true
+    elseif li_real[name] then
+      set_cleared = true
+    end
+  end
+  return logged_in, set_cleared
+end
+
 local auth_tag_fn -- nil = not resolved yet, false = unavailable
 local function auth_tag(uri)
   if auth_tag_fn == nil then
@@ -313,12 +365,6 @@ local function auth_tag(uri)
   local ok, tag = pcall(auth_tag_fn, uri, "post")
   if ok and type(tag) == "string" then return tag end
   return nil
-end
-
-local function as_list(v)
-  if v == nil then return {} end
-  if type(v) == "table" then return v end
-  return { v }
 end
 
 local function auth_field(var)
@@ -343,38 +389,20 @@ local function auth_field(var)
   tag = tag:gsub("^AUTH_", "")
 
   local hdr = ngx.header
-  local names, li_last, li_real = {}, {}, {}
+  local names = {}
   local test_cookie = false
   for _, sc in ipairs(as_list(hdr and hdr["Set-Cookie"])) do
     if type(sc) == "string" then
-      local name, value = sc:match("^%s*([^=;%s]+)=([^;]*)")
+      local name = sc:match("^%s*([^=;%s]+)=")
       if name then
         if #names < AUTH_MAX_COOKIES then
           names[#names + 1] = name:gsub("[^%w%-%._]", "_"):sub(1, AUTH_MAX_NAME)
         end
-        -- A real logged-in value is "user|expiration|token|hmac"; a logout's
-        -- expired cookie carries " " (sent as "+"), "deleted" or nothing.
-        -- The LAST Set-Cookie of a name is what the browser keeps: a 2FA
-        -- plugin (Two Factor, WP 2FA) lets wp_signon set the real cookie,
-        -- then clears it in the same answer and shows its second-factor form.
-        -- Over every Set-Cookie, past the names cap: the daemon counts a
-        -- failure only on an answer wp-login.php wrote, which carries it.
         if name == "wordpress_test_cookie" then test_cookie = true end
-        if name:sub(1, #WP_LI) == WP_LI then
-          li_last[name] = #value >= 20
-          if #value >= 20 then li_real[name] = true end
-        end
       end
     end
   end
-  local logged_in, set_cleared = false, false
-  for name, real in pairs(li_last) do
-    if real then
-      logged_in = true
-    elseif li_real[name] then
-      set_cleared = true
-    end
-  end
+  local logged_in, set_cleared = wp_logged_in(hdr)
 
   -- The ORIGIN's Location ($upstream_http_location, what the file log's
   -- uloc= shows). ngx.header["Location"] is empty here for an HTTP/2 or
@@ -454,12 +482,182 @@ local function auth_field(var)
 end
 _M._auth_field = auth_field -- exposed for scripts/tests/cfm_log_auth_test.lua
 
+-- ── Column 15: the form facts (docs/form-abuse.md §4, P9 F0, shadow) ───────
+-- Bots fill registration, contact and newsletter forms with a victim's
+-- address; the site then mails the victim. The daemon's form_abuse signal
+-- counts the POSTs per (vhost, endpoint) and needs to tell a registration
+-- from the login on the same page (WooCommerce /my-account/ carries both),
+-- a success from a failure, and a page's form from an app's JSON call. The
+-- edge reports facts only, for a POST that passes the cheap form gate below;
+-- the daemon decides the endpoint and its kind (form_abuse.go), so a gate
+-- wider than the endpoint table costs a column, never a reading.
+--
+-- Value: "b=<0|1>;ac=<0|1>;aj=<0|1>;j=<0|1>;f=<names>"
+--   b   1 when the request body was there to read (the WAF buffered it);
+--       0 = unknown (a body spooled to disk, a streaming location, a header
+--       read cut at 1000 lines): f is then empty and means nothing.
+--   f   which of FORM_FIELDS the BODY carries ($_POST, read as PHP reads it:
+--       php_request_fields), lowercased, sorted, comma-joined. Names only,
+--       NEVER a value.
+--   ac  1 = the answer set a real wordpress_logged_in_* cookie: WooCommerce
+--       logs a new customer in right after registering, so on a register
+--       POST this is an account created. Not "li": a daemon one release
+--       older reads a login line's two columns as one, and its last li=
+--       wins there.
+--   aj  1 = sent by a page's script, not a form submit: Sec-Fetch-Mode is
+--       there and not "navigate", or X-Requested-With is there, or the body
+--       is JSON.
+--   j   1 = a JSON body by its media type (application/json, */*+json): an
+--       app's call, which can never solve a challenge. Client-controlled
+--       like every bit here: a reading, never alone a guard.
+--   f   last, so FORM_MAX cuts names, never a flag.
+-- Cost: only on a gated POST. The field read is php_request_fields with a
+-- want-list; on a urlencoded body over 4 KB its prefilter rarely prunes (the
+-- short names "ne", "nn", "log"), so the body is split pair by pair here;
+-- a body over FORM_BODY_MAX (or one nginx spilled to a file) is not read and
+-- reads b=0 (unknown). Learned endpoints (form-abuse.md §3) and a form
+-- whose action rides in the body of admin-ajax.php carry no facts: the gate
+-- does not take them.
+-- Like column 14, the line is unchanged for every other request. On a form
+-- line that is not a login POST, column 14 is "-": an older daemon (which
+-- reads 15 columns) then sees "-\t<facts>" as its login column, which it
+-- refuses (the tag holds "="), and ships with this module anyway.
+-- The daemon reads a b=1 body with none of these names on a reset line that
+-- shares its endpoint with the new-password step (WooCommerce lost-password,
+-- wp-login rp/resetpass) as that step, and does not count it
+-- (form_abuse.go formKindOf): adding a name that step posts (password_1,
+-- pass1, rp_key, reset_key, …) would count every reset twice again.
+local FORM_FIELDS = {
+  register = true, login = true, email = true, user_email = true, username = true,
+  user_login = true, password = true, pwd = true, log = true, user_pass = true,
+  ["woocommerce-register-nonce"] = true, ["woocommerce-login-nonce"] = true,
+  ["woocommerce-lost-password-nonce"] = true,
+  ["your-email"] = true, ["your-name"] = true, ["your-message"] = true,
+  message = true, subject = true, ne = true, nn = true,
+}
+-- The gate: a POST whose decoded, lowercased path holds one of FORM_PATH_WORDS,
+-- or whose lowercased query (its first FORM_QUERY_MAX bytes) holds one of
+-- FORM_QUERY_WORDS. It is a superset of the endpoint table's patterns (the
+-- form_abuse_challenge recipe's FORM_PLATFORMS and the newsletter /
+-- contact-submit additions): scripts/tests/cfm_log_form_test.lua runs every
+-- fixture pattern through it. Plain finds on the short path, so most POSTs
+-- (admin-ajax heartbeats, cart fragments, comments) stop here.
+local FORM_PATH_WORDS = {
+  "regist", "signup", "sign-up", "account", "password", "forgot", "pwreset",
+  "contact", "kontakt", "epikoinonia", "epikinonia", "επικοινωνία", "λογαριασμ",
+  "feedback", "profiles-add", "reset", "eggrafi", "εγγραφ",
+}
+local FORM_QUERY_WORDS = {
+  "regist", "account", "password", "forgotten", "recover", "contact",
+  "profiles.add", "action=tnp", "na=s", "na=ajaxsub", "action=rp", "reset",
+}
+local FORM_QUERY_MAX = 512
+local FORM_MAX = 240
+local FORM_BODY_MAX = 65536
+
+local function form_gate(uri)
+  local path = uri:match("^[^?#]*") or ""
+  if path:find("%", 1, true) then path = ngx.unescape_uri(path) end
+  path = path:lower()
+  for i = 1, #FORM_PATH_WORDS do
+    if path:find(FORM_PATH_WORDS[i], 1, true) then return true end
+  end
+  local q = uri:match("%?([^#]*)")
+  if not q or q == "" then return false end
+  q = q:sub(1, FORM_QUERY_MAX)
+  if q:find("%", 1, true) then q = ngx.unescape_uri(q) end
+  q = q:lower()
+  for i = 1, #FORM_QUERY_WORDS do
+    if q:find(FORM_QUERY_WORDS[i], 1, true) then return true end
+  end
+  return false
+end
+_M._form_gate = form_gate -- exposed for scripts/tests/cfm_log_form_test.lua
+
+local det_fields_fn -- nil = not resolved yet, false = unavailable
+local function php_fields()
+  if det_fields_fn == nil then
+    local ok, d = pcall(require, "cfm_waf_detectors")
+    det_fields_fn = (ok and type(d) == "table" and type(d.php_request_fields) == "function")
+      and d.php_request_fields or false
+  end
+  return det_fields_fn or nil
+end
+
+local function hdr1(h, name)
+  local v = h and h[name]
+  if type(v) == "table" then v = v[1] end
+  if type(v) == "string" then return v end
+  return nil
+end
+
+local function form_field(var)
+  if var.request_method ~= "POST" then return nil end
+  local uri = var.request_uri
+  if not uri or uri == "" or not form_gate(uri) then return nil end
+  -- As many header lines as the WAF reads (cfm_waf_util): a Content-Type
+  -- past a shorter cap would leave the body unparsed and read as a body
+  -- with no form fields. A truncated read is an unknown (b=0).
+  local okh, headers, herr = pcall(ngx.req.get_headers, 1000)
+  local hdr_ok = okh and type(headers) == "table" and herr ~= "truncated"
+  if not okh or type(headers) ~= "table" then headers = {} end
+  -- The media type, parsed: "json" elsewhere in the header (a boundary)
+  -- is not a JSON body.
+  local mt = ((hdr1(headers, "content-type") or ""):match("^%s*([^;%s]*)") or ""):lower()
+  local json = mt == "application/json" or mt:sub(-5) == "+json"
+  local sfm = hdr1(headers, "sec-fetch-mode")
+  local ajax = json or hdr1(headers, "x-requested-with") ~= nil
+    or (sfm ~= nil and sfm ~= "" and sfm:lower() ~= "navigate")
+
+  local b, names = "0", {}
+  local okb, body = pcall(ngx.req.get_body_data)
+  local fn = php_fields()
+  if hdr_ok and okb and type(body) == "string" and body ~= ""
+    and #body <= FORM_BODY_MAX and fn then
+    -- No args string: every name read is a body field (the query's are not).
+    local okf, f = pcall(fn, "post", "", body, headers, FORM_FIELDS)
+    if okf and type(f) == "table" then
+      b = "1"
+      for name in pairs(f) do names[#names + 1] = name end
+      table.sort(names)
+    end
+  end
+  local li = wp_logged_in(ngx.header)
+  -- The flags first, the names last: a cut field loses names, never a flag.
+  local v = "b=" .. b .. ";ac=" .. (li and "1" or "0")
+    .. ";aj=" .. (ajax and "1" or "0") .. ";j=" .. (json and "1" or "0") .. ";f=" .. table.concat(names, ",")
+  return v:sub(1, FORM_MAX)
+end
+_M._form_field = form_field -- exposed for scripts/tests/cfm_log_form_test.lua
+
+-- WAF body coverage measurement (cfm_body_facts, log-only): counts bodies the
+-- WAF never reached and writes its window summary. Loaded once per worker;
+-- a failure there never touches the ingest line below.
+local bf_mod, bf_err_logged
+local function body_facts()
+  if bf_mod == nil then
+    local ok, m = pcall(require, "cfm_body_facts")
+    bf_mod = (ok and type(m) == "table" and m.on_log) and m or false
+  end
+  if bf_mod then
+    local ok, err = pcall(bf_mod.on_log)
+    -- Once per worker: a fault here would otherwise repeat on every request.
+    if not ok and not bf_err_logged then
+      bf_err_logged = true
+      ngx.log(ngx.ERR, "[cfm_body_facts] on_log failed (logged once per worker): ", tostring(err))
+    end
+  end
+end
+
 function _M.log()
+  body_facts()
   local var = ngx.var
-  local af
+  local af, ff
   do
     local ok, v = pcall(auth_field, var)
     if ok then af = v end
+    ok, v = pcall(form_field, var)
+    if ok then ff = v end
   end
   local line = table.concat({
     nz(var.msec),
@@ -477,7 +675,8 @@ function _M.log()
     nz(var.cfm_upstream),
     nz(var.cfm_bypass_ip),
   }, "\t")
-  if af then line = line .. "\t" .. clean(af) end
+  if af or ff then line = line .. "\t" .. clean(af or "-") end
+  if ff then line = line .. "\t" .. clean(ff) end
   line = line .. "\n"
 
   buf_n     = buf_n + 1

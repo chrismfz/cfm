@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -37,7 +38,11 @@ func TestAuthorizePluginAssertionAcceptsDerivedKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("derive key: %v", err)
 	}
-	token := signedAssertionForTest(t, "alice", "nonce-accept-1", derivedKey, time.Now().UTC())
+	// The replay cache (isReplayNonce) is process-wide and rightly refuses a
+	// nonce it has seen, so a fixed nonce failed the second run of this test
+	// in one process (-count=2): each run signs a nonce of its own.
+	nonce := "nonce-accept-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	token := signedAssertionForTest(t, "alice", nonce, derivedKey, time.Now().UTC())
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/cpanel/user-info", nil)
 	req.Header.Set("X-CFM-Actor-Assertion", token)

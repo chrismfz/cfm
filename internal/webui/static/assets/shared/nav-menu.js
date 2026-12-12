@@ -30,6 +30,8 @@ export const MENU_GROUPS = [
     { label: "Protection", href: "/cfm-admin/webdetector/protection/", icon: "shield", aka: ["WAF log", "WAF engine", "Forensics"] },
     { label: "Vhosts", href: "/cfm-admin/webdetector/vhost/", icon: "globe", aka: ["Vhost live"] },
     { label: "WebDetector", href: "/cfm-admin/webdetector/", icon: "radar" },
+    { label: "Reject groups", href: "/cfm-admin/webdetector/groups/", icon: "cluster", aka: ["Challenge groups", "Farm groups"] },
+    { label: "Challenge arms", href: "/cfm-admin/webdetector/arms/", icon: "shield", aka: ["Arms", "Form arms", "Auto challenge"] },
   ]},
   { title: "Policy", items: [
     { label: "Vhost controls", href: "/cfm-admin/webdetector/controls/", icon: "sliders" },

@@ -298,6 +298,12 @@ func main() {
 		return
 	}
 
+	// cfm lsm __selftest-run — the selftest's helper, started by
+	// `cfm lsm selftest` as an unprivileged test user (it refuses root).
+	if len(os.Args) > 2 && os.Args[1] == "lsm" && os.Args[2] == lsm.SelftestHelperArg {
+		os.Exit(lsm.RunCLI(os.Args[2:]))
+	}
+
 	requireRoot()
 
 	if BuildTime == "" {
@@ -595,6 +601,7 @@ Usage:
   cfm lsm probe                   -- briefly attach the BPF programs to verify the kernel accepts them, then detach (needs root)
   cfm lsm enable [--yes]          -- attach + pin BPF programs to /sys/fs/bpf/cfm (survives daemon restart); prompts when any policy is mode=enforce
   cfm lsm disable                 -- unpin + detach BPF programs
+  cfm lsm selftest [--json]       -- make every attached policy fire once, harmlessly, as nobody; check the daemon logged it (never mailed)
   cfm lsm init                    -- one-shot bring-up: preflight + enable + status (needs /etc/cfm/lsm.conf)
 
   cfm clam status                  -- pipeline + hook state, recent infections
@@ -971,6 +978,15 @@ func runDaemon(args []string) {
 	// the log tailers count anything, then saved every 5 minutes and on
 	// shutdown (watchTTLBanShutdown).
 	startTrafficMixPersist(ctx)
+	// The challenge groups (G0, display only) survive a restart the same way.
+	startChallengeGroupsPersist(ctx)
+	// The form_abuse baseline (a shadow signal's 14 days) the same way.
+	startFormAbusePersist(ctx)
+	// The open automatic vhost arms (P5b): read for the first evaluation to
+	// adopt, saved every 30 s and on shutdown.
+	startVhostArmsPersist(ctx)
+	// The vol_z store (shadow): each vhost's client counts over 8 days.
+	startVhostVolumePersist(ctx)
 	go func() {
 		waitTTLBanRestore(ttlRestored)
 		runEdgeBanReconcile(edgeStore, be)
@@ -1315,8 +1331,8 @@ func runDaemon(args []string) {
 	// agent
 	agLc := agentpkg.NewLifecycle(Version, be, cfgDir)
 	defer agLc.Stop()
-	// Fingerprint-policy pull → webdetector enforcement store (master plan E3
-	// node slice): the agent Runner pulls the armed per-fingerprint policies
+	// Fingerprint-policy pull → webdetector enforcement store (docs/challenge.md,
+	// E3, node slice): the agent Runner pulls the armed per-fingerprint policies
 	// from cfm-web (same channel/creds as the heartbeat) and this sink swaps
 	// the snapshot into the package-level store the /nginx/fppolicy bridge
 	// lookup answers from. Enforcement posture (FP_POLICY / FP_POLICY_ALLOW_FPS)
@@ -1376,6 +1392,16 @@ func runDaemon(args []string) {
 	// config load sets FRAG6_GUARD; Run installs, repairs or removes it then
 	// and re-reads it every minute over netlink. With no config load at all
 	// it acts on the default (on) after frag6guard.ConfigWait.
+	// self_v4/self_v6 (and the edge's self-IP file) follow the local
+	// addresses: EnsureBase writes them at start, this re-reads the
+	// interfaces every minute and rewrites them only on a change. Without
+	// it, a daemon that started before its NIC had its address (the
+	// 2026-12-08 power cut: titan, speedhost) kept the address out of the
+	// sets until a restart, and SMTP_ALLOWLOCAL stopped matching it.
+	if syncer, ok := be.(firewall.SelfSetSyncer); ok {
+		go runSelfSetSync(ctx, syncer, firewall.SelfSetSyncInterval)
+	}
+
 	frag6 := frag6guard.NewManager(frag6guard.LiveOps(), logging.Logf)
 	frag6guard.SetDefault(frag6) // /api/v1/firewall/selftest frag6_guard
 	go frag6.Run(ctx, frag6guard.CheckInterval)
@@ -1415,6 +1441,12 @@ func runDaemon(args []string) {
 		// Mail abuse knobs follow a cfm.conf edit without a restart.
 		mailtraffic.SetAbuseAlert(!cfg.MailAbuseAlertOff)
 		mailtraffic.SetSpamhausDQSKey(cfg.MailRBLSpamhausDQSKey)
+		mailtraffic.SetRepConfig(mailtraffic.RepConfig{
+			BlockMin:         cfg.MailRep.BlockMin,
+			ThrottlePerHour:  cfg.MailRep.ThrottlePerHour,
+			ThrottleMsgs24h:  cfg.MailRep.ThrottleMsgs24h,
+			BackscatterStuck: cfg.MailRep.BackscatterStuck,
+		})
 
 		// The persistence audit follows PERSIST_AUDIT without a restart.
 		if cfg.PersistAuditOff {
@@ -1583,15 +1615,17 @@ func runDaemon(args []string) {
 			}
 		}
 
-		if cfg.SMTPBlock.Enabled {
-			if err := be.ApplySMTPBlock(&cfg.SMTPBlock); err != nil {
-				fmt.Fprintln(os.Stderr, "smtpblock apply error:", err)
-			} else {
-				logging.Logf("[smtpblock] applied (mode=%s, ports=%v, allow_local=%v, nflog=%d)",
-					map[bool]string{false: "block", true: "redirect"}[cfg.SMTPBlock.Redirect],
-					cfg.SMTPBlock.Ports, cfg.SMTPBlock.AllowLocal, cfg.SMTPBlock.LogNFLOG,
-				)
-			}
+		// Applied on every load, on or off: off removes the chain, sets
+		// and counters a previous SMTP_BLOCK = 1 left (it used to be
+		// called only when on, so turning it off changed nothing).
+		if err := be.ApplySMTPBlock(&cfg.SMTPBlock); err != nil {
+			fmt.Fprintln(os.Stderr, "smtpblock apply error:", err)
+			logging.Logf("[smtpblock] apply failed (enabled=%v), the table keeps its previous state: %v", cfg.SMTPBlock.Enabled, err)
+		} else if cfg.SMTPBlock.Enabled {
+			logging.Logf("[smtpblock] applied (mode=%s, ports=%v, allow_local=%v, nflog=%d)",
+				map[bool]string{false: "block", true: "redirect"}[cfg.SMTPBlock.Redirect],
+				cfg.SMTPBlock.Ports, cfg.SMTPBlock.AllowLocal, cfg.SMTPBlock.LogNFLOG,
+			)
 		}
 		logging.Logf("[daemon] === Finished all nft applies ===")
 

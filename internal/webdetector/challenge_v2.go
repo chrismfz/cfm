@@ -1,8 +1,7 @@
 package webdetector
 
-// ChallengeV2 Rung 1 — the passive humanity check (master plan E3, decision
-// record docs/traffic-classifier.md § "The ChallengeV2 rung"; guardrails D5
-// in docs/abuse-defense-master-plan.md §4).
+// ChallengeV2 Rung 1 — the passive humanity check (E3; decision record
+// docs/challenge.md §4; guardrails D5 in docs/challenge.md §1.2).
 //
 // The v1 PoW is pure CPU and the live solver farms SOLVE it. Rung 1 makes the
 // same invisible challenge page also report passive environment/behaviour
@@ -85,7 +84,7 @@ package webdetector
 //     adapts, or runs real browsers on real hardware, scores clean by
 //     construction: the lever there is its post-clearance behaviour
 //     (cfm_pcw) and operator arms, not a harder check — the visible puzzle
-//     was dropped 2026-09-29 (docs/abuse-defense-master-plan.md §5), and the
+//     was dropped 2026-09-29 (docs/challenge.md §13), and the
 //     Rung-2 "confirm you're human" candidate is a fallback for a Rung-1
 //     REJECT only.
 //   - The armed gate's inputs (X-CFM-TLS for the fingerprint grain, the
@@ -160,7 +159,9 @@ package webdetector
 //     a WAF challenge_v2 hit on a cleared client is still downgraded at the
 //     edge (post_clearance_action), never revoked. A rejected client that
 //     waits out the malpath decision (CHALLENGE_PATHS_TTL, 10m shipped) is
-//     not re-challenged while the sink's CHALLENGE_COOLDOWN holds — except
+//     not re-challenged while the sink's CHALLENGE_COOLDOWN holds (a malpath
+//     hit inside ANOTHER rule's cooldown still sets the malpath decision
+//     once: the sink's SetMalpathDecision, 2026-12-11) — except
 //     that a failed visit holds the challenge for an hour and a second one
 //     bans (CHALLENGE_V2_PATHS_REJECT_BAN, challenge_v2_paths_ban.go): a
 //     client that never fails a verify (it stops at the challenge page)
@@ -326,8 +327,8 @@ const (
 	ampNoInput     = 30  // zero pointer+touch+key events: AMPLIFIER only, never opens (D5b)
 
 	// Device-claim contradictions written from the 2026-09-23 fleet corpus
-	// (13 299 solves with sig, 7 nodes; docs/traffic-classifier.md, "Rung-1
-	// hardware tells"). Labels independent of the tells: ~2 000 likely-human
+	// (13 299 solves with sig, 7 nodes; docs/challenge.md §4, the hardware
+	// tells). Labels independent of the tells: ~2 000 likely-human
 	// solves (GR/CY consumer ISPs, non-bot UA, 195 vhosts) vs ~6 700 farm
 	// solves (convicted fingerprint, non-GR, farm-shaped vhost). Each fired on
 	// ZERO human solves. Weighted like touch_lie (the same class: the report
@@ -338,7 +339,7 @@ const (
 	// The UA contradicts ITSELF: a legacy (EdgeHTML) Edge/12-18 token beside
 	// Chrome/80+, a pairing no browser ever shipped
 	// (uaplausible.LegacyEdgeOnModernChrome — the same matcher the verdict
-	// uses). Measured 2026-09-29 (docs/traffic-classifier.md, "ua_lie"): every
+	// uses). Measured 2026-09-29 (docs/challenge.md §4, "ua_lie"): every
 	// such UA on the fleet, in WAF hits and in ~10 days of challenge solves, was
 	// one Google Cloud scanner that solved at hs 0/70/90 and passed. A device
 	// claim like the three above, so a UA switcher set to that string still
@@ -569,6 +570,10 @@ func challengeV2UnsolicitedArms(scope string, s ChallengeSolve) bool {
 // challengeV2PathsReason is the bridge reason the CHALLENGE_PATHS challenge
 // carries (the section sink passes the alert's Extra["rule"]).
 const challengeV2PathsReason = "CHALLENGE_PATHS"
+
+// ChallengePathsRule is the malpath challenge's rule name (Extra["rule"] on
+// its alert, the bridge reason), for the section sink.
+const ChallengePathsRule = challengeV2PathsReason
 
 // challengeV2PathsArms reports whether a per-IP bridge challenge with this
 // reason writes a per-IP v2 mark: the malpath challenge (CHALLENGE_PATHS),
@@ -935,7 +940,7 @@ func challengeV2ArmGrainVia(fpID, ip, host, scope string) (grain, via string) {
 // no CERTAIN tell fired, and it has a score of at most rescueMaxScore (100),
 // not counting linux_sw's / mac_sw's share (so at most 120 for a desktop
 // Linux or Mac solve) (the cap, below). The first E4 read
-// (docs/abuse-defense-master-plan.md §5, E4) found who the automatic v2 arm
+// (E4, docs/challenge.md §16) found who the automatic v2 arm
 // would reject: Windows Chrome/109 (the last Chrome for Windows 7/8.1) on old
 // hardware, reporting a software renderer AND no window size — exactly the
 // fail score — while the person moved the mouse (41 events / 714 px, 7 / 729,
@@ -1442,8 +1447,10 @@ func sigRound(v float64, prec int) float64 {
 	if r := math.Round(v*p) / p; r != 0 {
 		return r
 	}
-	// A REPORTED non-zero must never become zero. `ptr:1,mv:0` is a shape no
-	// real client produces, and writing it into the corpus is the same
+	// A REPORTED non-zero must never become zero. A rounded-down mv would
+	// turn a real `ptr:1` with a sub-pixel move into `ptr:1,mv:0` (the shape
+	// confirmPtr1 reads; a genuine one exists: one pointermove event with no
+	// movement), and writing that into the corpus is the same
 	// fabricated-zero failure the absent-key rule prevents everywhere else —
 	// a later analyst would read it as "events fired, pointer never moved".
 	// sanitize guarantees a surviving positive is >= sigMinPositive, so
@@ -1683,5 +1690,5 @@ func (s ChallengeSolve) RejectLine() string {
 		via = " v2_via=" + s.V2Via
 	}
 	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=v2_reject hs=%d tells=%s%s v2=%s tls_fp=%s ua=%q%s%s%s%s%s%s%s%s%s",
-		s.IP, s.Host, LogURI(s.URI), s.HumanityScore, s.HumanityTells, s.SignalSuffix(), s.V2Grain, s.TLSFingerprintOrDash(), s.UA, s.GeoSuffix(), s.WaiverMissSuffix(), s.SrcSuffix(), via, s.ScopeSuffix(), s.CorpusSuffix(), s.RefSuffix(), s.JA4Suffix(), s.VhAnom)
+		s.IP, logToken(s.Host), LogURI(s.URI), s.HumanityScore, s.HumanityTells, s.SignalSuffix(), s.V2Grain, s.TLSFingerprintOrDash(), s.UA, s.GeoSuffix(), s.WaiverMissSuffix(), s.SrcSuffix(), via, s.ScopeSuffix(), s.CorpusSuffix(), s.RefSuffix(), s.JA4Suffix(), s.VhAnom)
 }

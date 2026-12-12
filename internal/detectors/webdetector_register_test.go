@@ -1,6 +1,9 @@
 package detectors
 
 import (
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -63,5 +66,64 @@ func TestKVDurOpenRestyOkIPTTL_ExplicitZeroPreserved(t *testing.T) {
 	got := kvDur(kv, "OPENRESTY_OK_IP_TTL", time.Minute)
 	if got != 0 {
 		t.Fatalf("kvDur explicit zero = %v, want 0", got)
+	}
+}
+
+// The would_target / shift= UA kind is gated on ABUSE_SHADOW alone
+// (webdetector TestShadowUAKind_GatedOnAbuseShadowOnly): pin that the
+// register path reads that key into the field, so the kind never again
+// hangs on a key no code reads (CHALLENGE_UNIQUA_MIN, 2026-12-08).
+func TestWebdetRegister_ReadsAbuseShadow(t *testing.T) {
+	src, err := os.ReadFile("webdetector_register.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`AbuseShadow:\s+kvBool\(kv, "ABUSE_SHADOW", `).Match(src) {
+		t.Fatal(`webdetector_register.go must read ABUSE_SHADOW into AbuseShadow`)
+	}
+}
+
+// CHALLENGE_UNIQUA is read (2026-12-08; until then no code read its keys):
+// MIN, TTL and CAP through the typed readers, the mode as a string with
+// "log" the default.
+func TestWebdetRegister_ReadsUniqUAKeys(t *testing.T) {
+	src, err := os.ReadFile("webdetector_register.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, re := range []string{
+		`ChallengeIPUniqUAMin:\s+kvInt\(kv, "CHALLENGE_UNIQUA_MIN", 0\)`,
+		`ChallengeIPUniqUATTL:\s+kvDur\(kv, "CHALLENGE_UNIQUA_TTL", `,
+		`ChallengeIPUniqUACap:\s+kvInt\(kv, "CHALLENGE_UNIQUA_CAP", `,
+		`ChallengeIPUniqUAMode:\s+kvStrClean\(kv, "CHALLENGE_UNIQUA_MODE", "log"\)`,
+	} {
+		if !regexp.MustCompile(re).Match(src) {
+			t.Errorf("webdetector_register.go does not read %s", re)
+		}
+	}
+	if strings.Contains(string(src), "ChallengeIPMalformed") {
+		t.Error("the retired CHALLENGE_MALFORMED rule is still configured")
+	}
+}
+
+// The reference config ships CHALLENGE_UNIQUA in its safe state: log mode
+// at the operator's bar of 12, and no CHALLENGE_MALFORMED key.
+func TestReferenceUniqUAIsLogOnly(t *testing.T) {
+	path := filepath.Join("..", "..", "configs", "detectors.conf")
+	secs, err := ReadSectionsFile(path)
+	if err != nil {
+		t.Fatalf("ReadSectionsFile: %v", err)
+	}
+	wd := secs.ByName["webdetector"]
+	if got := kvStrClean(wd, "CHALLENGE_UNIQUA_MODE", ""); got != "log" {
+		t.Errorf("CHALLENGE_UNIQUA_MODE = %q, want log", got)
+	}
+	if got := kvInt(wd, "CHALLENGE_UNIQUA_MIN", -1); got != 12 {
+		t.Errorf("CHALLENGE_UNIQUA_MIN = %d, want 12", got)
+	}
+	for _, k := range []string{"CHALLENGE_MALFORMED_MIN", "CHALLENGE_MALFORMED_TTL"} {
+		if _, ok := wd[k]; ok {
+			t.Errorf("the reference still carries the retired %s", k)
+		}
 	}
 }

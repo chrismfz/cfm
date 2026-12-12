@@ -2,20 +2,21 @@
 
 > **Start here.** This file is the running record of what the fleet actually
 > shows, one entry per read. It answers "where are we, on which version, and
-> what did the data say". The PLAN and every DECISION live in
-> `docs/abuse-defense-master-plan.md`; the design and the meaning of every log
-> field live in `docs/traffic-classifier.md`. A read records numbers here; when
-> a read leads to a decision, the decision goes into the master plan and the
-> entry links to it. Newest entry first.
+> what did the data say". The PLAN and every DECISION, the design and the
+> meaning of every log field live in `docs/challenge.md` (the challenge) and
+> `docs/challenge-arming.md` (arming). A read records numbers here; when a read
+> leads to a decision, the decision goes into one of those two and the entry
+> links to it. Newest entry first.
 
 ## 1. Where everything lives
 
 | Question | Doc |
 |---|---|
-| What is planned, decided, frozen, dropped (D1–D5, §5 candidates, E4) | `docs/abuse-defense-master-plan.md` |
-| What a tell / reading / log field means; ChallengeV2 Rung 1 design; the rescue; the trajectory readings | `docs/traffic-classifier.md` (Auto-v2; "Who the deterministic-FP residual is"; Observability contract) |
+| What is planned, decided, frozen, dropped (D1–D5, candidates, E4) | `docs/challenge.md` (§1.2, §13, §14); arming: `docs/challenge-arming.md` (§7, §8) |
+| When a vhost or an IP gets challenged, who passes, when it lifts; the arm ledger and its shadow readings; P6 / P8 and the replay | `docs/challenge-arming.md` (§1 how arming works, §5 ledger and readings, §6 P6 / P8) |
+| What a tell / reading / log field means; ChallengeV2 Rung 1 design; the rescue; the trajectory readings | `docs/challenge.md` (§4 score, §6 rescues, §10 readings, §15 log keys) |
 | The condensed hard-won rules for this area | `CLAUDE.md` §6 "Traffic classifier / fingerprint reputation" |
-| Per-IP `challenge_score`; the PoW / solver roadmap | `docs/challenge-score.md` · `docs/roadmaps/challenge-engine.md` |
+| Per-IP `challenge_score`; the PoW / solver roadmap | `docs/challenge.md` (§11, §3) |
 | The WAF `challenge_v2` tier (per-IP rung mark) | `docs/waf.md` "The `challenge_v2` tier" |
 | Under-Attack Mode | `docs/under-attack-mode.md` |
 | What a cPanel (scoped) user can see of all this | `docs/endpoint_scope_inventory.md` (history payload redaction) |
@@ -85,7 +86,7 @@ redesigned challenge page (#1877). The rest of this section is as of
   no longer refuses in-app browsers as a bad UA).
 
   Releases 2026.11.03 to 2026.11.09 added, in this area: #1637 (humanity
-  context on `solver_farm` findings, master plan candidate 3), #1645 (Meta
+  context on `solver_farm` findings, `docs/challenge.md`, candidate 3), #1645 (Meta
   crawlers get their own image throttle budget) and #1646 (the
   challenge-exclude file skips google-xrawler from Google's own network).
 
@@ -180,10 +181,10 @@ redesigned challenge page (#1877). The rest of this section is as of
   orphan `HUMANITY_*` keys left to an operator cleanup. Read 4
   (2026-10-27) closed the last two: α is closed, not built (the walled class
   has 0 rejects since #1615), and the `solver_farm` defaults are
-  180s / 30 / 15. Master plan §5 E4 holds the record.
+  180s / 30 / 15. `docs/challenge.md` holds the record (E4).
 - **Open decisions** (as proposed in read 3):
   1. **The rescue.** **Decided 2026-10-20: capped at 100** (rescue only
-     `hs ≤ 100`, whatever the fail score; master plan §5 E4). In
+     `hs ≤ 100`, whatever the fail score; `docs/challenge.md`, E4). In
      three weeks it never fired, so the cap costs no measured human. It
      keeps the device-claim farm families (`mobile_hw_lie` /
      `mac_hw_lie`, ~93 000 of read 3's 153 354 rejects) rejected even if
@@ -252,9 +253,10 @@ week missed is a week lost on virgo and speedhost.
 | Trajectory readings | `sig=` `ut co st dj mj pd`, humans vs convicted-farm solves | #1529 | A band humans never cross and farms do, stable across reads → a tightening rule |
 | Would-reject sizing | `abuse_shadow` `humanity` (`lines`, `rescued`, `by_src_kind`) | #1525 / #1528 | Sizes any new v2 arm before it is turned on |
 | UA / TLS stack contradiction | `ua_stack=safari/not_apple` on solved / `v2_reject` / `v2_confirm` lines (a Safari or CriOS UA over `8daaf6152771`, a list Apple's stack never sends: Chrome, Firefox and AdGuard's filtering send it over TCP) | 2026-12-07 | Any person with input carrying it argues against using it (the human sources: Safari behind AdGuard for Mac or another TLS-intercepting filter, a site owner's device emulation or UA switcher with an iPhone preset, a Blink-based Chrome on iOS under the EU DMA); any use needs part c to tell a known interceptor from a farm; 0 people and most of the farm's Safari-UA lines → a candidate `would_ask` member, decided by the operator. 12-06 read: 1 968 farm lines, 0 people. 12-05 19:35 → 12-07 ~22:30 (8 nodes): 4 617 Safari / CriOS lines on `8daaf6152771`, every one on a convicted farm fp (4 542 rejects, 74 passed solves, 1 ask), 0 other lines; Safari's `a09f3c656075` carried 824 lines, none farm (36 people). A Firefox UA on `8daaf6152771`: 111 people of 271, so not a pair. |
-| HTTP/2 fingerprint | `h2fp=` on solved / `v2_reject` / `v2_confirm` lines (cfm-edge with `patches/nginx/0002` only) | 2026-12-07 | Per convicted farm fingerprint vs people with input: an h2 value the farm carries and people never do, stable across reads, is a candidate for the operator fingerprint policy or a `would_ask` member, decided by the operator. Never a reject alone: an HTTPS interceptor (AdGuard, measured) replaces the browser's h2 stack. First read 2026-12-08: the farm carries Chrome's exact value (99.97 %); a UA/h2 family mismatch is 3.5 % of its UA-carrying lines, 0 of 137 people; an interceptor stack is on 29 % of people. |
+| HTTP/2 fingerprint | `h2fp=` on solved / `v2_reject` / `v2_confirm` lines (cfm-edge with `patches/nginx/0002` only) | 2026-12-07 | Per convicted farm fingerprint vs people with input: an h2 value the farm carries and people never do, stable across reads, is a candidate for the operator fingerprint policy or a `would_ask` member, decided by the operator. Never a reject alone: an HTTPS interceptor (AdGuard, measured) replaces the browser's h2 stack. First read 2026-12-08 (entry "N3 first fleet read", corrected 12-12): the convicted ids carry Chrome's exact value, as people do; the only consistent mismatch (a Safari / CriOS UA over Chrome h2) is what `ua_stack=safari/not_apple` already marks; an interceptor stack is on 29 % of people. |
+| Volume against the vhost's own hour; arrivals from search / social | `vol_z=` / `vol_n=` / `vol_med=` / `vol_days=` and `ref_ext=` on `signal=vhost_features` and `auto_on_ctx` lines (`docs/challenge-arming.md` §5.3) | 2026-12-12 (z after 2 days of history) | First read ~12-19, per arm label and vhost size, against the 12-12 replay (`vol_z` AUC 0.87, `ref_ext` 0.96); a gate or annotation is decided then, never an arm alone |
 | Payload health | the `hs=-` share of scored solves | — | A jump after a release = the page payload broke (parse / 2 KB cap) |
-| Payload stripping under an arm | `hs=-` solve lines that carry `v2=` (a pass: D5b never fails a missing payload) | read 1 | A rising share on a convicted fp = the farm bypasses the arm by stripping the body → a master-plan decision |
+| Payload stripping under an arm | `hs=-` solve lines that carry `v2=` (a pass: D5b never fails a missing payload) | read 1 | A rising share on a convicted fp = the farm bypasses the arm by stripping the body → a decision in `docs/challenge.md` |
 | Farm catch rate under an arm | farm-fp `result=solved` vs `result=v2_reject` lines carrying `v2=` (per node: `c28caa00`, `95070673`) | read 3 | Sizes how much of a farm the arm stops (read 3: ~39 %; read 6: 14 % fleet-wide, the farm at hs 90; read 7: 52 %, the farm's passes now at hs 0); a falling rate on a convicted fp = the farm scores under the fail score → the operator fingerprint policy (E3), not a harder score |
 | `OPENRESTY_OK_IP_TTL = 0` cost | `okstate mode=would` lines in `cfm.challenges.log` (solves are recorded since #1825); 2+ solves of one (ip, host) within 45m | 2026-11-25 (fleet at 0), #1825 (code default 0) | Day-one read (2026-11-26): 1-2 % of solving pairs solved again within 45m, earth 7 % (mostly `webmail.*`), no loop. A host or client class paying far more → a narrower grace for it, never a whole-IP one again |
 | Panel proxy subdomains: logins or wanderers | `webmail.*` / `cpanel.*` / `whm.*` … on 443: `/cpsess<N>/` 200 = a session, `POST /login/` = a try, the rest challenged without either | 2026-11-26 (24h and 48h reads scheduled for 11-27 / 11-28) | earth sample: 813 challenge page loads vs 38 login POSTs on `webmail.*`. Mostly wanderers → a stronger treatment for them; real users re-challenged → a path-scoped grace |
@@ -265,49 +267,54 @@ week missed is a week lost on virgo and speedhost.
 | Pixel / voices (2026-11-29) | solve / reject lines: `px` (only on pages that carry the pixel) / `px_end`, `voices` / `voices_os`; humans = GR/CY with real input | #1859 | `px=0` / a `px_end=pending` or `error` share (read together: `error` is also an edge refusing the image) or `voices_os=mismatch` with ~0 human hits and a farm share, stable across reads → a confirm / per-IP trigger candidate (D5b: never alone). `pow_khs` **retired 2026-12-04**: medians overlap (people 25-40, farms 27-66 kH/s) |
 | Shadow score, shadow confirm, traps, resources (2026-11-30/12-01) | solve / reject lines: `hs_add=` / `hs_add_by=`, `would_confirm=hw`, `would_ask=` on a passing no-input solve (hw / hs_add / res_x / res_css_away / res_away / res_join / hs_mid / re_solve, tz_off and dev_nets_desk since 2026-12-04, and `would_ask_weak=` (shadow) since 2026-12-04 night: who the automatic confirm asks) with `ask_ctx=` (auto / farm / join / orph / dc: the vhost suspect; orph and dc are context only; ARMED 2026-12-03, `CHALLENGE_V2_CONFIRM_ASK`, default on: a suspect vhost (auto, farm or join) and at least one member); `v2_clk=` on a confirmed solve (the button's click: t, mv, hv, dn, pt, dx/dy from the centre, sx/sy); `res=` (css, bg, font: `1`/`x`/`0`/`-`; `x` = the same browser fetched it from another client: a farm's per-request proxy rotation, or a person's address-family or network change, so never alone); `cfm.challenges.log` `[challenge] trap=<kind> bound=<0|1>` lines; humans = GR/CY with real input | #1863, #1864, resources PR | `hs_add` with no human at or over 100 and `would_confirm=hw` with a small human share → the confirm-unification design; a trap kind with `bound=1` hits and none from humans → a named bot class; a `res=` pattern (e.g. `000` with `px` absent) with ~0 human hits → a tell candidate (D5b: never alone). Humans who block remote fonts read a font `0` (a blocked request: the uBlock option) or `-` (a browser that never loads document fonts: Lockdown Mode, Tor safer levels) |
 | `mac_sw` (+20) | `tells=` containing `mac_sw` by result; GR/CY with real input among its rejects | #1857 | Any GR/CY human rejected with it and no other opener → retune or the kill switch (`CHALLENGE_V2_HW_TELLS`) |
+| P8 S0 `would_target`: which segments a targeted arm would challenge | `cfm.challenges.log` `action=would_target` (`at=arm` per automatic arm, `at=run` every 5 minutes while `chal=auto`); `detection_history type=challenge_vhost_arm_outcome` `shadow.would_target`; `docs/challenge-arming.md` §5.3 | 2026-12-07 (in-memory normal: `why=no_normal` for about an hour after each restart, longer on a vhost whose quiet traffic is too thin to learn yet, for good on one never quiet) | `docs/challenge-arming.md` §6.3, over two weeks, 8 nodes: the segments keep ≥ 80 % of the farm-shaped outcomes (`v2_reject`, unclicked asks, farm fps) and spare ≥ 70 % of the people with input; the fallback falls on the residential pools, not the known farms. `why=no_shift` and `no_set` both mean "no segment" and are counted together (sampling noise alone reads 5–20 % excess at 100–400 clients, around the 10 % bar). A country is a segment only when the narrow kinds (ASN, /24, UA) cannot cover. Fail → P8 stays a reading on the vhost card |
 
 ### Open items (waiting on time or data)
 
 Kept here so a later session finds them; strike one when it is done or decided.
 
-- ~~**Audience floor S1**~~ — **retired 2026-12-04, never built**: no GR/CY as a criterion (2026-11-28/29) and the fingerprint is a population, so the floor had no leg left. Who the automatic vhost challenge covers is now `docs/vhost-auto-arm.md`. If `CONFIRM=auto` (below) is kept, its "foreign" needs its own definition then.
-- **P8, challenge the crowd's segments, not the vhost (`docs/vhost-auto-arm.md` §10, design 2026-12-07)**: the target the operator set (an ASN, a /24, a UA, a fingerprint instead of the whole vhost). First build: the `would_target` shadow line (S0), then the two-week read (§10.4). Shared with the pre-challenge session (P1 / P6 say when, P8 says which part).
-- **P7, the farm's client by its JA4 (`docs/vhost-auto-arm.md` §9)**: first measure whether JA4 splits `c28caa00` (deli-sweet's farm vs ioannidis-bros' Greek solvers) and which JA4s are farm-only; then an operator-armed, one-vhost, short-TTL JA4 challenge offered as a suggestion on the vhost card. The farm also solves on vhosts reading `vh_anom=-` (somabed, malamidis, 2026-12-05 night): a crowd reading misses a farm that is a minority.
-- **If P6 works (`docs/vhost-auto-arm.md` §5, decided then, not now)**: (a) self-declared bots out of the suspicious scorer (uniqIP count and bot ratio); (b) `UNIQIP_ON` to 200+ fleet-wide or more, with the anomaly reading arming below it. Both wait for the replay's numbers.
-- **Arm ledger and P1 (`docs/vhost-auto-arm.md`, shadow since its deploy)**: after a week, per node: `arm_outcome` (solve_share, challenged, would_lift times) by trigger; `would_skip=score_only` arms against their outcomes (P2); `contra` on unarmed vhosts (deli-sweet, charakidas, vagoneto) and on armed vhosts whose arms solve like people (P1); re-arms after a `would_lift` (P4); `auto_lost` per node (restarts and saves). Reads: entry 2026-12-04 night (9 h), entry 2026-12-05 evening (31 h); next: the week.
+- ~~**CHALLENGE_UNIQUA_* / CHALLENGE_MALFORMED_* are never read**~~ — **decided 2026-12-08** (operator, after the replay, entry below): `CHALLENGE_UNIQUA` is wired **log-only** at a bar of 12 (`would_challenge` lines in `cfm.challenges.log`, `docs/DETECTORS.md`); `CHALLENGE_MALFORMED` is retired. The fleet's live files still say `CHALLENGE_UNIQUA_MIN = 8` (harmless in log mode; the operator's edit to 12 is separate, with approval). Next: read the `would_challenge` lines (people-like shapes: `mobile_only=1`, one ASN of a carrier) and decide the guards before any `enforce`.
+- **Per-IP challenge rules record before they check IGNORE / exclude**: `RecordIPChallenge` (store entry, history row, `challenge_issued` line) runs before `isBypassed` / `isExcluded` in the per-IP rules (`challenge_rules.go`), so an ignored or excluded client is booked as challenged. A separate fix.
+- **The exclude file's UA rules match only the last request's UA** (`chalLast`): a client that rotates UAs (Meta, AS32934, also sends plain Chrome UAs) is excluded or not by whichever UA came last. Matters for any per-IP rule keyed on many requests (UA churn first).
+
+- ~~**Audience floor S1**~~ — **retired 2026-12-04, never built**: no GR/CY as a criterion (2026-11-28/29) and the fingerprint is a population, so the floor had no leg left. Who the automatic vhost challenge covers is now `docs/challenge-arming.md`. If `CONFIRM=auto` (below) is kept, its "foreign" needs its own definition then.
+- **P8, challenge the crowd's segments, not the vhost (`docs/challenge-arming.md`, P8 in §5.4 and §6.3, design 2026-12-07)**: the target the operator set (an ASN, a /24, a UA, a fingerprint instead of the whole vhost). **S0 built 2026-12-07**: the `would_target` shadow line (row in §4 above) and the per-vhost categorical normal it reads, which P6 can read for its categorical (cc / asn shift) features; its numeric features need their own bins. Next: the two-week read (`docs/challenge-arming.md` §6.3). Shared with the pre-challenge session (P1 / P6 say when, P8 says which part).
+- **P7, the farm's client by its JA4 (`docs/challenge-arming.md` §5.4)**: first measure whether JA4 splits `c28caa00` (deli-sweet's farm vs ioannidis-bros' Greek solvers) and which JA4s are farm-only; then an operator-armed, one-vhost, short-TTL JA4 challenge offered as a suggestion on the vhost card. The farm also solves on vhosts reading `vh_anom=-` (somabed, malamidis, 2026-12-05 night): a crowd reading misses a farm that is a minority.
+- **P6 HBOS: collect, then decide (operator, 2026-12-08)**: no `hbos=` in the daemon before the replay (`docs/challenge-arming.md` §6: the daemon keeps no histograms until the replay says which features earn them). **Replay on 2026-12-12** (a week of `signal=vhost_features` lines since 12-05/12-06, 8 nodes; a first pass on 3 days may run earlier): HBOS over the lines' numeric features (`oneshot`, `noasset`, `ref_int`, `cc_n`, `asn_n`, the `b_*` readings, …) against the arm ledger's labels (`arm_outcome` solve share, `humans` with `aud`, `arm_rejn`, the known farms). It answers: the arms HBOS would have spared (people), the farms it would have caught below today's counts, its false arms on quiet vhosts, and which features carry it. That decides whether an in-daemon `hbos=` is built and on which features. In parallel, the categorical part the replay cannot rebuild offline (the lines carry only the top key, not the mix): a log-only `shift=` (Jensen–Shannon distance per kind against the S0 normal) on the `vhost_features` lines, proposed 2026-12-08, **built 2026-12-08** (`shift=asn:<d>,net:<d>,ua:<d>,cc:<d>`, appended after `anomaly=` (parse by key); `docs/challenge-arming.md` §5.3). Read it against `clients` and against the vhost's OWN shift history, never a fleet-wide bar: people drawn from their own normal read 26 / 28 (median / p95) on a long-tail kind (2 000 /24s, Zipf 1.0) at 400 clients and 44 / 49 at 20, about 9 points of it a per-vhost store offset, and the table is a floor (a stationary generator); a 30 % farm on one new /24 reads 47, a farm spread thin does not show (`docs/challenge-arming.md` §5.3). The edge-log replay of `vol_z` / `ref_ext` (`docs/challenge-arming.md` §6) can run in the same pass. **First passes 2026-12-08** (entry "2026-12-08 night — first replays"): HBOS AUC 0.50, no separation; `vol_z` AUC 0.62, useful only on small vhosts; `ref_ext` AUC 0.93, but the people labels are thin and some farms send it. **The 12-12 replay** (entry "2026-12-12 — the P6 replay"): HBOS one-sided AUC 0.66 (0 of 70 people's arms at q ≥ 0.99, 26 % of farm arms, 0.07 two-in-a-row crossings per unarmed vhost-day), carried by `asn_n` / `h1` / `clients`; `shift=` inverted (0.40); `vol_z` AUC 0.87 (0.91–0.94 on vhosts under 20 clients per 5 min, 0.79 on big ones); `ref_ext` 0.96. **Decided 12-12: no `hbos=`; `vol_z` + `ref_ext` as shadow next.**
+- **Order of the P6 / P8 proposals (operator, 2026-12-08)** (each a shadow reading first, none arms; the proposals: `docs/challenge-arming.md` §5.4 and §6):
+  1. **2026-12-12: the HBOS replay** (item above), and in the same pass the replay from the rotated edge logs (`docs/challenge-arming.md` §6, no code): each armed vhost's hour-of-week client curve and its `ref_ext`, against the arm ledger's farm and people arms.
+  2. **If that reads well: `vol_z` + `nodewide` + `ref_ext` together, as shadow.** `vol_z` (clients against the vhost's own hour of the week, a store on disk) says *when* a crowd is wrong: the operator's awstats view of a 50-visitor site suddenly at 500. `nodewide` tells a season (holidays, Black Friday) or one farm walking every site from one vhost's event. `ref_ext` (a social / search referer or a click id) only annotates a surge as a campaign: the client's own word, never an exemption.
+  3. **After the `would_target` two-week read (`docs/challenge-arming.md` §6.3, about 2026-12-21): S0b**, starting with per-segment `oneshot=` / `static=` (a segment of one-page, no-asset clients is a farm's shape; one that loads assets and navigates is readers, whatever its ASN) and the `ua+asn` / `ua+cc` combinations (the German residential farm on one UA), then a `path` kind; the per-client `shape=` (GET / POST mix, pages against assets, distinct paths, pacing) as their raw material, never a verdict on one client.
+  4. **P7 (an operator-armed JA4 challenge from a vhost-card suggestion) stays low**: the farms run real Chrome (`c28caa00` is shared with people; their `h2fp` is Chrome's, read 2026-12-08), so it catches only farms on their own client (curl, Go, Python, old libraries).
+- **`CHALLENGE_UNIQUA` enforce cost (before it is ever set to `enforce`)**: the log mode runs at most every 30 s; enforce runs its full first pass every tick (about 200 ms every 2 s at 20 000 addresses × 60 buckets, review 2026-12-08). Before enforce: a cadence, per-address distinct counts kept in the ingest, or a read lock taken per host (`docs/DETECTORS.md` "CHALLENGE_UNIQUA").
+- **If P6 works (`docs/challenge-arming.md` §5.4, decided then, not now)**: (a) self-declared bots out of the suspicious scorer (uniqIP count and bot ratio); (b) `UNIQIP_ON` to 200+ fleet-wide or more, with the anomaly reading arming below it. Both wait for the replay's numbers.
+- **Arm ledger and P1 (`docs/challenge-arming.md` §5, shadow since its deploy)**: after a week, per node: `arm_outcome` (solve_share, challenged, would_lift times) by trigger; `would_skip=score_only` arms against their outcomes (P2); `contra` on unarmed vhosts (deli-sweet, charakidas, vagoneto) and on armed vhosts whose arms solve like people (P1); re-arms after a `would_lift` (P4); `auto_lost` per node (restarts and saves). Reads: entry 2026-12-04 night (9 h), entry 2026-12-05 evening (31 h); next: the week.
 - ~~**`CHALLENGE_V2_CONFIRM=auto` from S3**~~ — **dropped 2026-12-07** (operator): no node sets `CHALLENGE_V2_CONFIRM`, and of the 8 days' 54 679 confirm lines (11-29 → 12-07, 8 nodes) 52 924 came from the would_ask ask, 22 from the fallback and 1 733 with no source (orion 1 722, rigel 9, virgo 2: each had an operator `attack on` in the window). The ask already covers what an S3-armed confirm would. The `auto` value stays parsed and unset; it covers the detector's own (leg-3) entry, which did fire 3 times in the window (earth, mars, orion, `UNDER_ATTACK_DRYRUN = 1`).
 - ~~**Key-only as input**~~ — **armed 2026-12-04** (C2, `CHALLENGE_V2_ASK_KEY`): 395 of 402 key-only lines were the farm (entry 2026-12-04 evening). Was: **Key-only as input**: shadow until a normal-traffic read shows `v2_confirm_shadow=key_only` farm-only. Since #1886 also `would_ask_in=key`; the read decides C2 (ask key-only under the would_ask rule).
 - **`re_solve` and `vhost_profile` (C7, V1)**: `re_solve` **armed 2026-12-04** as a would_ask member (C7, `CHALLENGE_V2_ASK_RESOLVE`); V1 now reads through the arm ledger and P3's `score_nc`. Was: **`re_solve` and `vhost_profile` (C7, V1)**: shadow since 2026-12-04 ~01:00 EET; in the 09:00 and 21:00 reads: `re_solve` on people (touch and mouse input) vs farms, and the unarmed high-traffic vhosts' profiles next to the armed ones (vagoneto, ventus, e-vafeiadis, ekalogeropoulos, e-nautilia).
 - ~~**`ask_clk` shadow (C6)**~~ — **armed 2026-12-04** (`CHALLENGE_V2_ASK_CLK_SKIP`, clicks from 5+ networks too; skipped solves read `ask_skip=clk`). Was: **`ask_clk` shadow (C6)** (24 h read done, entry 2026-12-04 evening): reads 2026-12-04 09:00 and 21:00 EET, and about an hour after its deploy: where `would_skip_clk=1` falls (people's vhosts vs the farm's), together with the hotfix #1891's read.
 - **The armed would_ask ask (#1886)**: first read 2026-12-03 21:00 EET, then 24 h: asks per vhost, clicks per group (farm fps, `5b6cecc9`, GR/CY people), `v2_clk` of farm vs people's clicks, `would_ask_in=key`, verify 403s per CGNAT address. Kill switch `CHALLENGE_V2_CONFIRM_ASK = 0`.
 - **#1886 leftovers (minor, fail-safe)**: a reject that joined, then a pass on the same cookie, does not count its network for `join`; the button's 270 s staleness reads the client's wall clock; the echo store's slack covers a PoW TTL up to ~10 minutes.
-- ~~**Unsolved-challenge hold exit review: by 2026-12-08**~~ — **decided 2026-12-07: `enforce` by default, `CHALLENGE_UNIQHOSTS_IP` kept at log** (`CHALLENGE_UNSOLVED_HOLD_LOG_REASONS`; read: entry 2026-12-07; master plan §5 candidate 7).
-- **N3** (HTTP/2 fingerprint at the edge): built 2026-12-07, SHADOW (cfm-edge `patches/nginx/0002`, `cfm_tlsfp` field 10, `h2fp=` on the challenge lines; browser table: entry 2026-12-07 night "N3"). First fleet read 2026-12-08 (entry "N3 first fleet read"): the farm runs real Chrome, so the value separates nothing; a UA/h2 family mismatch is on 3.5 % of the farm's UA-carrying lines and 0 of 137 people; Safari measured. Open: the week's read (2026-12-15). ~~**N4**~~ (network-bound page token and clearance) — **dropped 2026-12-07**: the binding stays exact (entry 2026-12-07 night "N4"; master plan N4).
+- ~~**Unsolved-challenge hold exit review: by 2026-12-08**~~ — **decided 2026-12-07: `enforce` by default, `CHALLENGE_UNIQHOSTS_IP` kept at log** (`CHALLENGE_UNSOLVED_HOLD_LOG_REASONS`; read: entry 2026-12-07; `docs/challenge.md` §9, the unsolved-challenge hold).
+- **N3** (HTTP/2 fingerprint at the edge): built 2026-12-07, SHADOW (cfm-edge `patches/nginx/0002`, `cfm_tlsfp` field 10, `h2fp=` on the challenge lines; browser table: entry 2026-12-07 night "N3"). First fleet read 2026-12-08 (entry "N3 first fleet read", corrected 12-12): the value separates nothing the JA4 and `ua_stack` do not already; Safari measured. Open: a week's read only if a new convicted stack appears. ~~**N4**~~ (network-bound page token and clearance) — **dropped 2026-12-07**: the binding stays exact (entry 2026-12-07 night "N4"; `docs/challenge.md`, N4).
 - **Retired 2026-12-04** (fleet read, 6 nodes, 458 Greek solves with real input, 26 Greek clickers, ~38 900 farm solves; none of them separated people from farms): `pow_khs=`, `ua_lag=` (also off `signal=post_solve`; so "`ua_lag` kept across a daemon restart" is dropped from the queue), `scr_shape=`, `cvw=` and `raf` inside `sig=` (the page no longer measures `cvw` or `raf`).
 - **Retired 2026-12-04: Signal O** (`signal=origin_403_burst`, knobs `ABUSE_SHADOW_ORIGIN403` / `_PER_MIN`): zero lines in 29 days of `cfm.abuse_shadow.log` on earth and qualityweb, none that day on orion; in 8 days of edge logs on titan, earth, orion and speedhost no POST was answered 403 by the origin outside CFM's own paths (the edge WAF refuses them first: titan `cfm_block` POST 403s 4 803 admin-ajax, 5 582 xmlrpc.php, 3 556 wp-login.php), and its case (CVE-2026-19632 TranslatePress) is WAF_CVE block rules 10018/10019/10020.
-- **Not yet in the plan, from the 2026-12 sessions**: the BPF TCP/SYN OS fingerprint PR (an OS claim checked against the TCP stack). Each needs a line in the master plan before it starts.
+- **Not yet in the plan, from the 2026-12 sessions**: the BPF TCP/SYN OS fingerprint PR (an OS claim checked against the TCP stack). Each needs a line in `docs/challenge.md` §14 before it starts.
 - ~~**v1 retirement**~~ — **done 2026-12-07** (operator: "v1, v2 or no version: the same challenge, the one we develop, called v2"): every manual arm is v2; the v1 rung, the tier pins (`vhost/rung`, `vhost/tier`, `cfm webtop challenge tier`, the cfm-admin tier controls) and `CHALLENGE_V2_MANUAL` are gone; the per-vhost escape is `challenge remove` (a manual arm) or an exclude (an automatic one), the node-wide leniency `CHALLENGE_V2_FALLBACK = all` or `CHALLENGE_V2_PASSIVE = 0` (`CHALLENGE_V2_ALL = 0` softens neither). Fleet check (8 nodes): no solve without a v2 grain (11-29 → 12-07); the manual-challenge state files hold 48 entries, all `rung: v2`; no tier-pin file on any node; in 30 days of logs 5 `manual_on … rung=v1`, all before `v2=all` (titan 11-24: three panic-button wildcard arms, `cpanel.*` / `cpcalendars.*`, where v2 was refused; virgo 11-14: one host and its www).
 - **Drop the manual-challenge persist file's `"rung":"v2"`** (`manualChalPersistEntry.Rung`, kept by the v1 removal so a build older than 2026-12-07 rolled back to reads its arms as v2, not v1): remove it once no node can roll back past that release.
-- **Cluster ledger shadow — doctrine decided 2026-12-07** (operator): Signal L (`signal=cluster_suspect`) stays log-only and never enforces on its own; it may feed an operator suggestion (P8 S1's segments, `docs/vhost-auto-arm.md` §10.7). The week's read (11-29 → 12-07, 8 nodes): 603 first-qualify `suspect` lines, mostly on the farms' vhosts (www.ekalogeropoulos.gr 113, the three mathematica.gr hosts 146, www.ventus.com.gr 55, 365home.gr 45, www.vitolighting.com 42; also who-is.gr, expertnews.gr, doxato.gr, kotionis.com), and 145 of them had at least one solve with input (clusters that qualify only through later visits write a `closed suspect=1` line alone and are not counted): a farm faking input or people inside the shape, which a cluster reading cannot tell apart.
+- **Cluster ledger shadow — doctrine decided 2026-12-07** (operator): Signal L (`signal=cluster_suspect`) stays log-only and never enforces on its own; it may feed an operator suggestion (P8 S1's segments, `docs/challenge-arming.md` §5.3). The week's read (11-29 → 12-07, 8 nodes): 603 first-qualify `suspect` lines, mostly on the farms' vhosts (www.ekalogeropoulos.gr 113, the three mathematica.gr hosts 146, www.ventus.com.gr 55, 365home.gr 45, www.vitolighting.com 42; also who-is.gr, expertnews.gr, doxato.gr, kotionis.com), and 145 of them had at least one solve with input (clusters that qualify only through later visits write a `closed suspect=1` line alone and are not counted): a farm faking input or people inside the shape, which a cluster reading cannot tell apart.
 - ~~**PR C**~~ — **not done (operator, 2026-12-07)**: the grains are live (8 days: `vhost` 420 318 rejects, `unsolicited` 18 107, `all` 4 114, `mark` 225) and scope the exemptions at verify (the FCrDNS waiver, the confirm fallback; the input rescue applies under every grain); they are the logging's and the exemptions' logic now, not leftovers of the arm.
 - ~~**`verify_fcrdns` on a vhost-wide challenge**~~ — **decided 2026-12-07: no change** (operator). A `ptr=… verify_fcrdns=1` exclude rule never lifts a vhost-wide challenge at the edge (`MatchNoDNS` skips the whole rule: no DNS on the hot path), and the bridge's good-bot exemption verifies only Google / Bing / Meta, so Ahrefs, Semrush and googlezip.net are challenged under a vhost arm. The edge read (entry 2026-12-07 night, "verify_fcrdns") found it happening: SemrushBot 9.2 % and AhrefsBot 5.8 % of their requests challenged, almost all on armed farm vhosts. Accepted: the crawlers are not the farm, an arm lasts ~25 min and they retry; the cost falls on a tenant's Semrush / Ahrefs audit report. Reopen on a tenant's complaint, with the option measured here: add the two crawlers (not SiteAuditBot / AhrefsSiteAudit, which a customer points at any site) to `internal/goodbot`'s FCrDNS list.
 - **Inline PTR in the per-IP emits' `isExcluded`** (closed draft chrismfz/cfm#1818): bounded-budget design ready; reopen only if `webdetector run timeout` returns with that stack (0 since #1813).
 
-### Docs sweep 2026-12-04: stale or contradictory (left for their own changes)
+### Docs sweep 2026-12-04: still open
 
-Found by a read-only sweep of `docs/` while writing `docs/vhost-auto-arm.md`;
-recorded here, not fixed, so a later session does not trip on them.
+The rest of that sweep was fixed or folded into `docs/challenge.md` /
+`docs/challenge-arming.md` (2026-12-08 consolidation; the full list is in git history).
 
-- ~~**`CHALLENGE_V2_CONFIRM=auto` "armed from S3" is not wired**~~ — the plan was dropped 2026-12-07 (above).
-- ~~**R0 (IP reputation) still `- [ ]`**~~ checked 2026-12-07: cfm-web serves the per-IP history and score (MCP `check_ip` / `ip_reputation`).
-- **Missed reads**: the distributed tell is logged hourly since 2026-12-07 (`signal=distributed`); its first week's read follows a week after the deploy. The unsolved-hold review is decided (above).
-- ~~**This journal's §3 fleet table**~~ updated 2026-12-07. (§2's "Next read: 2026-12-01 (read 9)" never happened under that name: the dated entries since replace the numbered reads.)
-- ~~**`traffic-classifier.md` "apply the shadow config on speedhost"**~~ checked off 2026-12-07.
-- ~~**`roadmaps/php-runtime-defense.md`** "not started"~~ fixed 2026-12-07 (P0a shipped).
-- **The score's known weaknesses** (`webdetector-refactor.md` "backlog #62": 499 in `err_ratio`, windowed-MAX ratios, the saturated `ua_diversity` reference) are still in the code and feed `score_on` (see `docs/vhost-auto-arm.md` P2).
+- **Missed reads**: the distributed tell is logged hourly since 2026-12-07 (`signal=distributed`); its first week's read follows a week after the deploy.
+- **The score's known weaknesses** (backlog #62: 499 in `err_ratio`, windowed-MAX ratios, the saturated `ua_diversity` reference; `docs/challenge-arming.md` §1.2) are still in the code and feed `score_on` (see `docs/challenge-arming.md` P2).
 - **Challenge Access-Control entries are not mirrored into the vhost uniqIP count** (`challenge-access-control.md` §2.4 B deferred).
-- ~~**`CHALLENGE_HTTP10` never fires**~~ (its counter is never written) — **dropped 2026-12-07** (operator; the rule, its counter and its key reader are gone, `h10` stays). Every node carries the reference `CHALLENGE_HTTP10_MIN = 1` uncommented, so filling the counter would challenge an IP after one HTTP/1.0 request fleet-wide; `h10` measured the population near empty (one vhost, 4 requests, in the 2026-12-04 evening read). A `CHALLENGE_HTTP10_MIN` line left in a live file is read by nothing.
-- ~~**`targeted-challenge-design.md` §4** `confirm=abandoned`~~ noted there 2026-12-07: a non-click has no line of its own.
 
 ## 5. Entry template
 
@@ -322,7 +329,7 @@ recorded here, not fixed, so a later session does not trip on them.
 - Trajectory: humans vs farms — median / p10 / p90 of ut, co/ptr, st, dj,
   mj, pd; farm solves at ptr>=5 and mv>=100.
 - Since last read: what moved.
-- Actions: none / what was done (link the master-plan decision if any).
+- Actions: none / what was done (link the decision in `docs/challenge.md` or `docs/challenge-arming.md`, if any).
 ```
 
 **Method notes** (learned in read 1; they decide what a read can reach):
@@ -341,8 +348,9 @@ recorded here, not fixed, so a later session does not trip on them.
 - Log lines carry node-local time (Athens: UTC+3 until 10-25, UTC+2
   after). History `ts_utc` is UTC.
 - **Read 2 onwards: parse the nodes' own logs over SSH (read-only)** when
-  the operator's SSH access is available. Use `cfm.challenges.log*`,
-  `cfm.abuse_shadow.log*`, `challenge.access.log*` and the edge's
+  the operator's SSH access is available. Use `cfm.challenges.json.log*`
+  (JSON Lines from the 2026-12-09 deploy on; `cfm.challenges.log*` before
+  it, so a read across the deploy reads both), `cfm.abuse_shadow.log*`, `challenge.access.log*` and the edge's
   `access.cfm.log*`, with a python script fed on stdin. Nothing is written
   on the node. This covers the full week on every node, with no relay cap.
   - Pool trajectory percentiles from per-node 5 % quantiles.
@@ -371,6 +379,540 @@ recorded here, not fixed, so a later session does not trip on them.
   `hc` before calling a reject human.
 
 ## 6. Entries
+
+### 2026-12-12 evening — the farm-pass gap re-read: a label error, and the real gap (8 nodes, 12-09 12:00 → 12-12 ~15:30 EET, read-only)
+
+Read from `cfm.challenges.json.log*`. Each passing solve without a click was
+split by the old label (a convicted fingerprint: `c28caa00`, `9e4a75d5`,
+`95070673`), by GR/CY or not, and by input (pointer, touch or key).
+- **The label was wrong.** The daily reads' "farm-pass gap" counted every
+  pass of a convicted fingerprint as farm. Of the 5 198 such passes with no
+  would_ask member, 4 456 were GR/CY: 923 with real input (people) and
+  3 533 without. The top ASNs were OTEnet 2 335, Nova 910, Vodafone 842.
+  `c28caa00` is a population, as the G1 read and the other session's titan
+  read (12-12) found. The 2 423 / 2 036 / 1 773 / 1 982 of the 12-08..11
+  entries overstate the gap about 7×.
+- **The passes with no member at all:** 742 from outside GR/CY in 3 days (91
+  with input). Top ASNs: Huawei Cloud, Amazon, Tencent, HostRoyale, China
+  Mobile / Unicom. Of them, `would_ask_weak` fires on 513, the badge on 180,
+  both on 142. As an ask, `would_ask_weak` would also reach 13 of 1 138 GR/CY
+  passes with input and 354 of 3 382 GR/CY no-input passes: no proposal.
+- **The real gap: members fired, no ask.** 2 626 passes from outside GR/CY
+  (2 436 with no input).
+  - 2 055 had no `ask_ctx`, so the ordinary rule, which asks only on a
+    suspect vhost, could not ask.
+  - By grain: `unsolicited` 1 025, `all` 864, `vhost` 539, `mark` 198.
+  - By member: `tz_off` 1 320, `hw` 1 119, `hs_mid` 1 091, `hs_add` 686,
+    `dev_nets_desk` 644; 1 290 + 457 with two or three members.
+  - By vhost: kialasiatrika.gr (mars) 845, mail.mathematica.gr 276,
+    achro.gr 150, charakidas-store.gr 125.
+  - In the same days a member fired on 3 of 1 138 GR/CY passes with input and
+    on 55 of 3 382 GR/CY no-input passes.
+- **Decision (operator, same day):** a click for a few people over the farm
+  passing. Built: the noctx rule (`docs/challenge.md` §7.2), which asks a
+  no-input pass under `unsolicited` / `all` with no qualifying `ask_ctx` when
+  its members come from two families (`hs_add` / `hs_mid` once, `res_*`
+  once). SHADOW (`CHALLENGE_V2_ASK_NOCTX = 0`): `ask_noctx=would` on the pass
+  it would have asked. Next read: `ask_noctx=would` on people per family pair
+  before arming.
+- **Method from now on:** the reads label the farm by JA4N and behaviour
+  (no input, `hs`, tells), never by the `tls_fp` alone, and report GR/CY
+  with input apart. The other session moves the solver-farm detector to
+  JA4N (operator, 12-12).
+- The 12-12 deploy (`2026.12.12-1.130913`, 15:29 EET on all 8): no panic.
+
+### 2026-12-12 — the P6 replay: HBOS redone, `vol_z` / `ref_ext` over the week (8 nodes, read-only)
+
+The replay planned on 2026-12-08 (`docs/challenge-arming.md` §6.2). Scripts and
+per-node outputs: the session's scratchpad (`replay_hbos2/`, `replay_vol2/`).
+- **Method.**
+  - Ledger: `cfm.challenges.log*` up to 12-09, then `cfm.challenges.json.log*`; the
+    text log is empty from 12-10 on, so a replay that reads only the text log
+    loses every arm after 12-09.
+  - HBOS: on `vhost_features` 12-05 → 12-12 11:30 EET, one-sided (a feature counts
+    only above the vhost's own median, in the farm direction), one feature per
+    family: `oneshot`, `static`, `dc_all`, `net_top`, `direct`, `ref_int`, `head`,
+    `h1`, `exempt`, `asn_n`, `clients`. The baseline is the vhost's own `chal=none`
+    windows, leaving out 1 h before an arm to 1 h after its outcome; `q` is the
+    window's percentile among the vhost's prior scores.
+  - Labels as in the first pass, plus `arm_farm=1` as farm.
+  - `vol_z`: the cfm-edge logs, same hour of day over up to 7 days (the logs
+    reach back to 12-05 on mars / virgo / speedhost, 12-06 on earth, 12-08 on
+    orion / rigel / titan). qualityweb's pass did not finish within the tool's
+    60 s limit, so it is missing.
+- **Coverage.** 290 k feature lines; 2 477 arms, 1 174 scored (the rest had no
+  features line within 10 min, or under 30 prior quiet windows): 744 farm, 70
+  people (14 vhosts; polis-hammam 23, anastasiadi 21, ioannidis-bros 12), 203 k
+  unarmed windows over 2 545 vhost-days.
+- **HBOS, redone: some separation, still not an arming score.**
+  - AUC 0.66 farm vs people (0.50 on 12-08): first arms 0.63, re-arms 0.67;
+    0.73 without the three big people vhosts. Small vhosts (< 50 clients at the
+    arm) 0.55, big 0.74.
+  - At q ≥ 0.99 it flags 26 % of farm arms (191 / 744) and **0 of 70 people's
+    arms**, but 8 people's arms sit at 0.985–0.989: the zero is under the bar,
+    not far from it. At q ≥ 0.95: farm 45 %, people 17 %.
+  - Unarmed windows: q ≥ 0.99 on 1.0 % of them (0.81 per vhost-day); 2 windows
+    in a row 0.07 per vhost-day (about 25 a day fleet-wide, unlabelled). On the
+    318 never-armed vhosts: 69 two-in-a-row crossings in a week on 32 vhosts
+    (e-nautilia 10, blancdeblanc 9, program.bet-prognostika 9).
+  - Early warning: 156 of 698 farm arms crossed q ≥ 0.99 in the 30 min before
+    the arm (22 %; 0 of 70 people). First arms: 46 of 191 at the arm, 19 before.
+  - Known farm vhosts, unarmed: 0–7 two-in-a-row crossings each (vagoneto 7).
+    The baseline has learnt the farm, as on 12-08.
+  - Features: `asn_n` (0.62), `h1` (0.59), `clients` (0.58) and `exempt` (0.54)
+    carry it. `oneshot`, `static`, `dc_all`, `direct` and `ref_int` stay at or
+    under 0.5 (a farmed vhost's normal is farm-shaped). In other words: spread
+    and volume above the vhost's own normal.
+  - **`shift=` (max kind, against the vhost's own shift history): AUC 0.40,
+    inverted.** People's arms shift more (raw median 74) than farm arms (65). A
+    real crowd is new against the normal; a returning farm is the normal. 19
+    people's arms carry a value.
+- **`vol_z` over the week: AUC 0.87** (258 farm arms vs 28 people's arms with a
+  baseline; 0.62 on 12-08):
+  - Tiny vhosts (baseline median < 5 clients per 5 min): AUC 0.91; farm median
+    z 59, people 1.7.
+  - Small (5–20): AUC 0.94; farm 34, people −0.4; z ≥ 5 on 83 of 114 farm
+    arms and 0 of 8 people's.
+  - Big (≥ 20): AUC 0.79; farm 8.6, people 1.0.
+  - Unarmed bins still cross z ≥ 5 about 4–6 times per vhost-day (z ≥ 8:
+    1.2–2.6), on armed and never-armed vhosts alike: a crossing alone is not
+    an arm.
+- **`ref_ext`: AUC 0.96** (241 farm vs 19 people's arms with ≥ 5 new
+  clients; Referer from the origin logs, found on 210 arms). People median
+  36 %, farms 0 %; 4 farm arms at ≥ 20 %. "z ≥ 5 unless ref_ext ≥ 20 %"
+  keeps 191 of 258 farm arms and 3 of 28 people's.
+- **Limits.** People's labels are thin (70 HBOS, 28 `vol_z`) and come from a few
+  vhosts. The edge logs give `vol_z` 2–7 days of history. `ref_ext` needs the
+  origin logs (the edge log carries no Referer). An arm on a vhost that is
+  always armed has no baseline. The two passes use the same ledger but
+  different arm windows.
+- **Reading.** HBOS sees spread and volume above the vhost's normal, close to
+  what `vol_z` measures more directly and better (0.87 vs 0.66). `shift=` points
+  the wrong way. `vol_z` with `ref_ext` is the strongest pair measured so far,
+  and its unarmed crossings say it can annotate or gate, not arm alone.
+- **Decision (operator, same day):** no in-daemon `hbos=`. Next: `vol_z` +
+  `ref_ext` as shadow lines (step 2 of the 12-08 order), never an arm alone
+  (`docs/challenge-arming.md` §6.2, §7).
+
+### 2026-12-11 evening — the G1 read (5 nodes with groups, 12-09 ~17:00 → 12-11 ~21:30 EET, ~52 h, read-only)
+
+Read from `cfm.challenges.json.log*`: each `would_group_pre` joined to the
+same client's next outcome on the same host within 30 minutes, and every
+outcome line carrying `would_group=`. "People" = a solve with pointer or
+touch input, hs ≤ 40, no `linux_sw` / `sw_renderer`. qualityweb, virgo and
+speedhost had no live group.
+- **Before the challenge (G1b):** 54 494 client matches; 46 853 (86 %)
+  never reached the challenge; of the rest 3 260 rejected, 3 160 asked, 842
+  farm-shaped solves, **379 people (5 %, 97 % GR/CY)**. Every group but one
+  matched on `tls_fp=c28caa00`: e-vafeiadis.gr (rigel, three groups of
+  4 500-6 500 clients each), mathematica.gr (orion). The pre key is the
+  vhost's own audience. **No for a pre-challenge G2 on this key.**
+- **The full JA4 in the same groups:** `t13d1516h2_8daaf6152771_d8a2da3f94cd`
+  carried 0 people and most rejects (rigel 444 / 623 / 545 per group, titan
+  195, mars 109 plus 224 farm passes); `…_cb7bf5808d99` holds the people
+  (orion 95, rigel 82 / 77 / 56) and part of the farm (orion 367, earth 321
+  rejects). `h2fp` is Chrome's for everyone. → G1b with the JA4 in its key,
+  shadow.
+- **After the challenge (G1a):** ~59 400 outcomes under a group's key:
+  58 701 rejected, 396 asked, **307 passed, 0 people**. The 307: hs 80,
+  `linux_sw` + `sw_renderer`, US 249 / GB / DE / FR / SG (GTT, RCN, FDC,
+  Level 3, Comcast); 251 with one synthetic pointer event (`ptr:1 mv:0`,
+  `angle-swiftshader`: the ptr1 hole, ASK_PTR1 off), 56 key-only on the
+  `unsolicited` grain (no ask_ctx). rigel karagilanis.gr alone: 239.
+- **What "people" could not see:** the definition excludes `linux_sw` /
+  `sw_renderer`, the tells the asking groups carry, so a real Linux desktop
+  on a software renderer under a farm's key would not be counted. A click
+  passes; watch the group asks' clicks.
+- **Decision (operator, same evening):** G2 = the `group` would_ask member
+  (an ask, never a reject; any vhost; the C6 skip never spares it),
+  `CHALLENGE_V2_ASK_GROUP`, built the same day. Then G1b with the JA4.
+
+### 2026-12-11 — 24 h read and the 12-05 → 12-11 decisions (8 nodes, 12-10 19:45 → 12-11 ~19:45 EET, read-only)
+
+One daemon start on every node (the 2026.12.10-1.191502 deploy, ~21:26: #2011); speedhost also restarted cleanly at 05:26 (a `systemctl` stop / start, not a crash). Panics 0.
+
+- **Arms:** 279 (`uniqip_on` 175, `uniqip_max` 73, `score_on` 31), 276 `cooled`, 3 `engine_rebuilt`. `would_lift`: humans 7, cooled 178.
+- **The armed ask:**
+  - **People with input asked: 0, rejected: 0** (334 passes).
+  - **GR/CY without input:** 29 pairs asked, 12 clicked (12-10: 187 / 52; the HostRoyale `tz_off` pairs are gone). One GR/CY reject: a HeadlessChrome with `webdriver` on mydigit.gr from a Greek ISP (Medianet), not a person.
+  - **Farm:** 5 902 pairs asked, 43 clicks.
+- **Members (farm pairs):** `tz_off` 4 509 (192 only), `dev_nets_desk` 4 347 (229), `hw` 3 005 (107), `hs_add` 2 121 (14), `hs_mid` 1 182 (302). C2 key-only: farm 329, 0 clicks; people 0. C7 `re_solve`: farm 5 (2 clicked), GR/CY without input 7 (4 clicked).
+- **`would_ask_weak`:** farm 1 330 lines, 1 316 not already asked or rejected. GR/CY without input 103 lines (9 %). People 3.
+- **Baselines (people n = 334):** `fnt_os` mismatch 0, `voices_os` 1; `cv_nets` ≥ 21 desktop 0; traps `bound=1` 0 (farm 55, 32 never asked or rejected); `would_hold` 0; `hid:1` absent.
+- **JA4:** the farm's part c on `8daaf6152771`: `cb7b` 70 %, `d8a2` 20 %, `806a` 7 %. People on a farm JA4: 28 of 223 (13 %). Interceptors on people as before (`1711a4c0508c` 39, `2ec1d3ef0f25` 8, `5b57614c22b0` 7), plus single lines of `832bd7ce3ea2`, `e8f1e7e78f70`, `df98b6d6dfe4`, `f57a46bbacb6`; AdGuard part c 0.
+  - **`ua_stack=safari/not_apple`:** farm 256 passed, 271 asked, 3 rejected. People 0, GR/CY 0.
+  - Firefox-UA / Chromium part-c pair: farm 287 (273 asked), people 0.
+- **P3:** 32 `score_on` arms, 5 at `score_nc` ≥ 0.72 (elgrecocosmetics, mitrou, gacbp, begreen, dabizasfoods), none a people's vhost. People under below-bar arms: tophair 3 people and 24 GR/CY without input over three arms, raptopoulos-stores 2 / 4, alexandras 1 / 4, melanaki-shop 1.
+- **`vh_anom` badged share:** farm rejects 24 %, people 39 %, GR/CY without input 37 %.
+- **Own share (edge logs, 276 arms):**
+
+  | Own share | Arms | Re-armed | Cooled read seen |
+  |---|---|---|---|
+  | ≥ 30 % | 129 | 45 % | 50 % |
+  | 10–30 % | 97 | 24 % | 70 % |
+  | < 10 % | 50 | 18 % | 82 % |
+
+- **Farm-pass gap:** 1 982 farm passes with no member and no ask: 65 % of farm passes, 10.8 % of farm lines. 99 % `hs=0`, 24 % badged, 20 % with a weak member, 22 `safari/not_apple`; part c `cb7b` 1 116, `806a` 305, `e2d8` 245.
+- **Distributed:** 703 population lines, 201 hour summaries. **Health:** `ask_miss` 0, `tier=v1` / `v2_via=pin` 0. UNIQUA 4 692 `would_challenge` (12-10: 950; earth 1 448, virgo 773).
+- **`challenge_ask_missed` (cfm-web, 24 h):** 6 754 rows. Tencent 317 clients, M247 205, DigitalOcean 185, Datacamp 177, Alibaba 172, Comcast 162, Byteplus 157, HostRoyale 116. Measure only.
+- **Form abuse after #2011 (first full day with the three fixes):**
+  - **The form page is no read:** the AS219329 shops now lift: mak-xyl `lift_asn` 482 and freedivegear 572, both `would_arm=1`; huntingmold 1 250 and xsportswear 158 lift too, but post without `fast` or `seq`, so they stay `would_shadow` (no speed leg).
+  - **would_arm on every RCN target:** e-athlos `/contact-us` (241 POSTs / 24 h), epiplotexan (191), b2bnodo (140), seretistravel `tnp&na=s` (72), lipogen (79); milosadvisor (Limestone) 18 lines.
+  - **divramis `na=ocu`:** no line (not a form any more). Learned endpoints: no line.
+  - **Windows kept:** this deploy's stop was the old binary's (no windows), so the counts restarted once; the snapshots now carry the windows (titan 18 endpoints, readers on 60 vhosts at 21:36).
+  - **The first day close** wrote 146 `form_abuse_client` rows: RCN 117 (e-athlos, epiplotexan, lipogen, seretistravel), AS219329 19 (huntingmold, xsportswear, freedivegear, mak-xyl), cnm-topography 5, and **2 on tiefagasimero.com from OTEnet** (its password-reset form: GR clients who sent it twice). Weight 0, measure only.
+  - **Watch: Greek networks now lift on small forms** (the form page no longer dilutes the readers): tiefagasimero reset `lift_asn` OTEnet 13.1, mformama reset `lift_net` 65 on an OTEnet /24, geekbox contact Forthnet 1 049 (3 clients). All `would_shadow` (no speed leg, or under 3 clients), but the lift leg alone no longer keeps people out.
+  - **eydamth.gr** Joomla registration: 35 POSTs, 34 accounts from 31 clients, Cox (AS22773) 51 % at lift 8.1, `fast`, 64 `would_mark` lines. Just under the arm (lift < 10): worth a look by hand.
+  - Manual rules: greekdeli-hk asked 8 and rejected 17, kinesiotherapy 48 rejects, laura-flowers 32, crystalpepper 17, joinjewels 11, ndnodo 12; GR/CY: 8 passes, 0 rejects.
+
+#### Decisions, 12-05 → 12-11 (proposals for the operator)
+
+- **P2 / P3 (`score_on`):** `score_on` arms with `score_nc` ≥ 0.72 per read: 0 (12-05), 8 (12-06), 6 (12-08), 4 (12-09), 4 (12-10), 5 (12-11). Twice the bar was crossed on a people's vhost (anastasiadi 12-08, tospitakimou 12-10). Below the bar, people passed under a score arm in every read: karagilanis 117 (12-09), anastasiadi, tophair, olivenflower. Taking the exempt crawlers out (P3's `score_nc`) does not spare people's vhosts. **Proposal: P2 — a `score_on` arm stops arming; the score stays a reading** (the uniqIP triggers keep arming). `challenge-arming.md` puts the switch at the 12-12 replay; these reads are its input. `SUSPICIOUS_VHOST_MIN_RPS`: not measured in these reads, no change.
+- **`ua_stack=safari/not_apple` as a would_ask member:** people 0 in every read (12-07 → 12-11); GR/CY without input 0, 0, 2, 1, 0 passes (12-10's on part c `e5627efa2ab1`, which people also carry); farm passes on it 29 → 44 → 55 → 256 as the farm moved to it. An ask gives a person the Continue button, never a reject. **Proposal: yes, as an ask member (shadow `would_ask=…ua_stack` first), with the AdGuard part c (`bc9a4605e104` / `0ece2fe8a3fb`) as a guard before it acts.** Built 2026-12-11 (operator: yes): member `ua_stack`, its own rule like `group` (no `ask_ctx`, key-only / ptr1 included, never spared by C6, re-post needs the click), AdGuard part c guarded on the JA4 and the JA4N; shadow until `CHALLENGE_V2_ASK_UA_STACK = 1`. Next read: `would_ask=…ua_stack` on GR/CY no-input passes.
+- **Firefox-UA / Chromium part-c pair:** 20, 7, 188, 287 farm lines, people 0, but 95 % of them are already asked by the armed members. **Proposal: do not pin it** (nothing left for it to catch); keep it as a reading.
+- **The farm-pass gap:** 2 423, 2 036, 1 773, 1 982 farm passes with no member and no ask; 95–99 % read `hs=0`, a quarter badged, a fifth with a weak member. No single reading closes it, and the badge and the weak pair also fire on people. **Proposal: no new member for it;** the remaining gap is the farm passing as a clean browser, which is the fingerprint policy's and the challenge groups' job (G1 `would_group`), not the scorer's.
+- **Own share (the challenge flow in the vhost scorer):** six reads, the same shape: arms at ≥ 30 % own share re-arm 39–55 % of the time against 8–18 % at < 10 %, and read cooled 47–55 % against 81–89 %. **Proposal: the scorer leaves the edge's own requests (`up=cfm_own`: `/__cfm_challenge`, `/__cfm_verify`) out of a vhost's score inputs**, first as a shadow score beside the live one, then switched after one read. Built 2026-12-11 (operator: yes): `score_no_own=` and `uniq_no_own=` (the address count without them: uniqIP arms read the count) right after `own=` on `auto_on`, `would_arm_score_only`, `would_lift` / `auto_off reason=cooled`, the arm ledger lines and `vhost_profile`. Next read: arms and cooled lifts it would have changed.
+- **Form abuse:** the three fixes hold; next, watch Greek networks reaching lift on small forms before any F1/F2 step.
+- The daily reads end here; this task is disabled.
+
+### 2026-12-10 evening — form_abuse after the #2011 deploy: the restart, the noise, and the vhost arm (8 nodes, 12-10 03:00 → ~21:50 EET, read-only)
+
+A second read of the same day as the 24 h read below. It was taken after the #2011 deploy (21:26: the windows survive a restart, the form's own page is no read, newsletter = subscription only). It asks one question the 24 h read did not: does `form_abuse` overlap the automatic vhost arm?
+
+The reader, per (host, endpoint), joins:
+- the `form_abuse` lines;
+- the `auto_on_ctx` / `arm_outcome` of the same vhost;
+- the `mail_*_spike` rows, through `/etc/userdomains`;
+- the `form_abuse_client` rows.
+
+mymail wrote no `form_abuse` line, and its history DB did not open read-only.
+
+- **The restart (not verified yet):**
+  - On orion, cnm-topography read `posts24h=181` at 21:24. After the 21:26:44 start of the #2011 build it read 15 (21:39).
+  - This is expected. The new binary restored the snapshot the old one had written (`[form_abuse] restored 170 endpoints`), and that snapshot held no windows.
+  - The `form_abuse.json` saved at 21:51 carries a `win` (hours and clients) per endpoint, so the next restart is the test: read `posts24h` before and after.
+  - The earlier starts show the old loss: b2bnodo 114 → 10, epiplotexan 28 → 10, seretistravel 47 → 10.
+- **Volume:**
+  - Since the 16:34 deploy, learned endpoints write no line. Before it they were 85–95 % of the lines: Pegasus ERP, Livewire, socket.io, chat widgets.
+  - What is left is 5–6 lines an hour per node, on recipe form endpoints only.
+- **`would_arm`:** the same six endpoints as the 24 h read. Five are right: seretistravel, epiplotexan and b2bnodo (RCN); enateam and milosadvisor (AS48282).
+  - cnm-topography's Joomla registration (AS22773, 306 POSTs, all 4xx) reached `would_arm` at 20:04 and 21:49.
+  - divramis `na=ocu` last wrote at 16:32. Under #2011 it is no longer a form endpoint.
+  - `would_mark` / `form_abuse_client`: 0 everywhere.
+- **Overlap with the automatic vhost arm:** 3 of the 6 endpoints were on a vhost that also had an automatic arm in the window:
+
+  | Endpoint | Vhost arms | `arm_farm` |
+  |---|---|---|
+  | seretistravel | 2 | one 1, one 0 |
+  | epiplotexan | 1 | 1 |
+  | cnm-topography | 1 | 0 |
+
+  RCN is the farm that reaches both signals. The AS48282 contact spam and AS22773 never come near the vhost triggers. The two signals are mostly complementary: the form signal sees small sites below 150 uniqIP, and the vhost arm cannot.
+- **The mail side is not a label for forms:**
+  - None of the six endpoints had a `mail_script_spike`: the origin refused (4xx), or the successes stayed under the spike bar.
+  - The day's two script spikes, lpr.gr (13:40) and e-vafeiadis (11:56), were not on form endpoints.
+- **For the Friday read (12-12):**
+  - the first restart after #2011 (do the 24 h counts hold?);
+  - the first days with a baseline (`base_young` off): does the relative rule stay off people's forms?;
+  - `would_mark`;
+  - the vhost-arm overlap again, with the arm's own times.
+
+### 2026-12-10 — 24 h read (8 nodes, 12-09 19:45 → 12-10 ~19:45 EET, read-only)
+
+Deploys: four daemon starts on every node (22:27, 02:43, 03:13 and the 2026.12.10-1.140826 deploy at ~16:34; earth also 11:29), the last one carrying the origin cookie filter (#2006) and the form-abuse fixes (#2005). The read scripts' JSON-to-text converter missed the `[challenge][vhost]`, trap and UNIQUA lines (they rendered with a space, or with `ip=` before the key the parser looks for); fixed and re-run, so the arms, traps and UNIQUA flags below come from the second run.
+
+- **Arms:** 260 (`uniqip_on` 163, `uniqip_max` 59, `score_on` 38), 258 ended `cooled`, 2 `engine_rebuilt`. `would_lift`: humans 13, cooled 182.
+- **The armed ask:**
+  - **People with input asked: 0, rejected: 0.** People had 697 passes. Two people passes on below-bar arms (anastasiadi, tophair) followed a click on the ask, asked while they had no input yet.
+  - **GR/CY without input:** 187 pairs asked, 52 clicked (12-09: 85 / 38). Clicks come through `res_away` / `res_x` (31 / 25). The jump is `tz_off` as the only member, 107 pairs and 1 click: almost all of it is HostRoyale (a datacenter with Greek-geolocated addresses) on karagilanis.gr (rigel), not people.
+  - **Farm:** 2 931 pairs asked (12-09: 16 946), 40 clicks.
+- **Members (farm pairs):**
+
+  | Member | Pairs | Only member |
+  |---|---|---|
+  | `tz_off` | 2 287 | 169 |
+  | `dev_nets_desk` | 1 867 | 166 |
+  | `hw` | 1 342 | 98 |
+  | `hs_add` | 1 072 | 6 |
+  | `hs_mid` | 432 | 130 |
+
+  - C2 key-only: farm 27, other 16, 0 clicks; people 0. C7 `re_solve`: farm 9 (7 clicked), GR/CY without input 6 (5 clicked).
+- **`would_ask_weak`:** farm 894 lines, 886 of them not already asked or rejected. GR/CY without input 174 lines (10 % of their lines; 12-09: 9 %). People 8.
+- **Baselines (people n = 697):**
+  - `fnt_os` / `voices_os` mismatch: 2 and 1.
+  - `cv_nets` ≥ 21 desktop: people 0, farm rejects 1 372.
+  - Traps `bound=1`: people 0; farm 105 lines, 77 of them from clients never asked or rejected (12-09: 131 / 116).
+  - `would_hold` on people: 0. `hid:1`: absent.
+- **JA4:**
+  - The farm's part c on `8daaf6152771`: `cb7b` 48 %, `d8a2` 35 %, `806a` 11 % (12-09: 50 / 11 / 33).
+  - People on a farm JA4: 29 of 219 people lines (13 %; 12-09: 10 %).
+  - **`ua_stack=safari/not_apple`:** farm 447 rejected, 55 passed, 99 asked. People 0. GR/CY without input: 1 pass (12-09: 2), on part c `e5627efa2ab1`, a part c people also carry (8 lines).
+  - Interceptors on people (part b): `1711a4c0508c` 38, `5b57614c22b0` 14, `46e7e9700bed` 14, `2ec1d3ef0f25` 3, `55b375c5d22e` 5 (QUIC), and one line each of `7b0dd6935c8a`, `a82acfd0e804`, `df98b6d6dfe4`, `f98f5dc5c741`, `bd9791dd9fd6`, `f57a46bbacb6`. AdGuard part c: 0.
+  - Firefox-UA / Chromium part-c pair: farm 188 (166 asked), people 0.
+- **P3:** 43 `score_on` arms; 4 reached `score_nc` ≥ 0.72: womangr, thegreenspot, koumpiconcept and **tospitakimou (orion), a people's vhost: 3 people and 6 GR/CY without input passed under it**, the first people's vhost above the bar. People under below-bar arms: anastasiadi 6 people and 39 GR/CY without input, tophair 9 and 34 over three arms, olivenflower 3 / 19, alexandras 2 / 5. The bar mostly holds; one people's vhost crossed it once.
+- **`vh_anom` badged share:** farm rejects 69 % (12-09: 14 %), people 48 % (50 %), GR/CY without input 41 % (44 %). As noted on 12-09, a fleet-wide share follows whichever farm has the volume; no per-vhost re-read this time.
+- **Own share (edge logs, 251 arms):**
+
+  | Own share | Arms | Re-armed | Cooled read seen |
+  |---|---|---|---|
+  | ≥ 30 % | 134 | 39 % | 55 % |
+  | 10–30 % | 89 | 24 % | 75 % |
+  | < 10 % | 27 | 15 % | 85 % |
+
+  Same shape as 12-09, sharper: arms that mostly challenge the vhost's own readers re-arm more and cool less.
+- **Farm-pass gap:** 1 773 farm passes with no member firing and no ask (12-09: 2 036): 74 % of farm passes, 19.5 % of farm lines. Of these: 99.5 % `hs=0`, 31 % badged, 19 % with a weak member, 40 `safari/not_apple`; JA4 part c `cb7b` 965, `806a` 277, `e2d8` 217. No single reading covers them, as before.
+- **Distributed:** 729 population lines, 226 hour summaries; `skipped=late` 34 hours, all at the four daemon starts.
+- **Health:** panics 0, `ask_miss` 0, `tier=v1` / `v2_via=pin` 0. UNIQUA 950 `would_challenge` (12-09: 712); flags excluded 103, mobile_only 33, impossible_ua 65.
+- **`challenge_ask_missed` (cfm-web, 24 h):** 4 139 rows (12-09: 17 375). Datacenter ASNs lead again: HostRoyale 156 clients, Tencent 105, Alibaba 99, DigitalOcean 98, M247 94, Comcast 86. The Opoint crawler (GlobalConnect, eranistis) 50 clients / 138 rows. Measure only.
+- **The origin cookie filter (#2006)**, after the 16:34 deploy: on earth an edge request with a dummy `cfm_clearance` to www.eydamth.gr no longer gets `cfm_clearance=deleted` back (the site's other deletions still pass) and logs one `origin Set-Cookie … removed host=www.eydamth.gr` warning; mars, titan, orion, virgo and rigel run it with 0 `origin_setcookie_filter failed`. No other site has deleted the clearance yet. mymail is still on 2026.12.09 (no filter).
+- **Form abuse (P9 F0, first day; `docs/form-abuse.md`):**
+  - **Step 0 / form facts:** 15 237 stored-for-replay POSTs logged `up=cfm_challenge_resume`, mostly webmail logins under the always-on webmail challenge. A 303 to the origin on a form path appears only as sites' own post/redirect/get (anastasiadi 87, nuovasartoria 24, eydamth 21), not as stored POSTs. `form_abuse_client` rows in cfm-web: 0 (no `would_mark`).
+  - **Volume:** 10 690 `signal=form_abuse` lines on 321 endpoints. Until #2005 most were learned endpoints that are not forms (chat widgets, Livewire, shop admin and checkout pages, `/mcp`); none has written a line since the 16:34 deploy.
+  - **`would_arm`:** 146 lines on 6 endpoints:
+
+    | Endpoint (node) | Who posts | Verdict |
+    |---|---|---|
+    | seretistravel `tnp&na=s` (titan) | RCN AS6079, 47 / 24 h | right |
+    | epiplotexan `/contact-us` (virgo) | RCN, 25 / 24 h | right |
+    | b2bnodo `/my-account` (titan) | RCN, 2 lines of 88 | right, mostly missed |
+    | enateam `/contact_us` (rigel) | AS48282 78 %, 14 / 24 h | right |
+    | milosadvisor `/epikinonia` (virgo) | AS48282 57 %, 14 / 24 h | right |
+    | **divramis `tnp&na=ocu` (earth)** | **Google 66.102.8.0/24** | **wrong** |
+
+    `na=ocu` is the newsletter plugin's one-click unsubscribe: a mail provider POSTs it for the user (RFC 8058 `List-Unsubscribe-Post`), from Google's own addresses. Challenging it would break unsubscribes. It must not be a form endpoint (open item below).
+  - **Missed:** AS219329 creating accounts on WooCommerce sites with `lift_asn` 3.7–4.2: mak-xyl 21 accounts in 22 posts, huntingmold 14 / 14, xsportswear 12 / 12 (`lift_asn` 49, still `would_shadow`), freedivegear (0 accounts, manually armed). Also lipogen (RCN, origin 403) and cnm-topography's Joomla registration (168 posts, 0 accounts, AS22773 60 %). `base_young` is on every line (first day), so the baseline leg never fired.
+  - **People:** no `would_arm` endpoint had Greek residential posters; all six are one or two hosting / proxy ASNs, Google aside.
+  - **A daemon restart restarts the 24 h counts:** b2bnodo read `posts24h=114` at 16:31 and 10 at 17:44, after the 16:34 deploy; only the baseline is in `/var/lib/cfm/form_abuse.json`. An endpoint drops below the 10-a-day bar after every deploy, for up to a day.
+  - **Manual `challenge_v2` rules (12-09):** under them, rejects on greekdeli-hk 18, ndnodo 15, joinjewels 14, crystalpepper 10, kinesiotherapy 32, laura-flowers 49 (plus 12 `verify_reject`), all from outside GR/CY; GR/CY: 7 passes (5 with input), 0 rejects or asks.
+- **Keep / tune:**
+  - **Fix (form abuse):** the one-click unsubscribe (`tnp` `na=ocu`, and any RFC 8058 endpoint) out of the form endpoints; persist the 24 h counts across a restart; look at why AS219329's account creation reads `lift_asn` 3.7–4.2 (its readers are counted too?).
+  - **Watch:** tospitakimou crossing 0.72 with people under it; `tz_off` alone on Greek-geolocated datacenter addresses (HostRoyale), which also catches a GR person now and then; the farm-pass gap (1 773).
+  - **Retire:** nothing.
+
+### 2026-12-09 — 24 h read (8 nodes, 12-08 19:40 → 12-09 ~19:45 EET, read-only)
+
+Three deploys (17:03, 18:32, 19:41; the last two are G1 and #1995). The challenges log has been JSON Lines since the 17:03 deploy, so the read scripts went through a converter that renders each JSON line back to the text line (`ip=` first). The m26 / s26 / e26 / ja4c outputs were transcribed from the SSH tool's replies by a subagent and checked against their own totals.
+
+- **Lost arms:** 249 arms ended `cooled` and 3 `engine_rebuilt`. The three daemon starts at the deploys dropped open arms (the known limit).
+- **The armed ask:**
+  - **People with input asked: 1, rejected: 0.** It was a GR OTEnet visitor on karagilanis.gr behind a trusted proxy (`tls_fp=-`), whose only input was key events. That is C2 by design (key-only counts as no input). `re_solve` was the only member. It was asked twice, clicked once and passed. People had 585 passes.
+  - **GR/CY without input:** 85 pairs asked, 38 clicked (12-08: 37 / 21). Members: `res_away` / `res_x` 40 / 29 pairs (19 / 14 clicked), `hw` 23, `hs_mid` 9, `re_solve` 7, `tz_off` 5.
+  - **Farm:** 16 946 pairs asked (12-08: 24 246), 34 clicks (0.2 %).
+- **Members (farm pairs):**
+
+  | Member | Pairs | Only member |
+  |---|---|---|
+  | `dev_nets_desk` | 15 981 | 889 |
+  | `hw` | 15 467 | 124 |
+  | `tz_off` | 15 222 | 173 |
+  | `hs_add` | 13 471 | 13 |
+  | `hs_mid` | 413 | 24 |
+
+  - GR/CY: `dev_nets_desk` 0; `tz_off` 5, all as the only member.
+  - C2 key-only: farm 87 pairs (12-08: 6 290), 0 clicks; people 1 (the click above). The drop is real: the 12-08 key-only pairs were earth's farm (5 071), which nearly stopped (68 this window, read from the text log directly). C6 skips: 0. C7 `re_solve`: farm 4, GR/CY without input 7 (1 clicked), people 1.
+- **`would_ask_weak`:** farm 765 lines, 752 of them not already asked or rejected. GR/CY without input 146 lines (9 % of their lines; 12-08: 5.4 %). People 2.
+- **Baselines (people n = 585):**
+  - `fnt_os` / `voices_os` mismatch: 1 / 542 and 3 / 542.
+  - `cv_nets` ≥ 21 desktop: people 0, farm rejects 17 321.
+  - Traps `bound=1`: people 0; farm 131 lines, 116 of them from clients never asked or rejected (12-08: 89 / 50).
+  - `would_hold` on people: 0. `hid:1`: absent.
+- **JA4:**
+  - The farm's part c on `8daaf6152771`: `cb7b` 50 %, `806a` 33 %, `d8a2` 11 % (12-08: `cb7b` 91 %).
+  - People on a farm JA4: 21 of 218 people lines (10 %; 12-08: 15.3 %).
+  - **`ua_stack=safari/not_apple`:** farm 1 339 rejected, 44 passed, 3 asked. People 0. **GR/CY without input: 2 passes** (12-08: 0), the first on that group.
+  - Interceptors on people (part b): `1711a4c0508c` 52 lines, `5b57614c22b0` 16, `2ec1d3ef0f25` 8, `46e7e9700bed` 4, `86a278354501` 2, plus new ones on Chrome / Edge: `55b375c5d22e` 6, `832bd7ce3ea2` 2, `72303a6ce03a`, `1d37bd780c83`, `8b2139ff7677` 1 each. AdGuard part c: 0.
+  - Firefox-UA / Chromium part-c pair: farm 7, people 0.
+  - **`h2fp`:** unchanged: the farm's main value is Chrome's and people carry it too.
+- **P3:** 38 `score_on` arms. 4 reached `score_nc` ≥ 0.72 (gacbp, dabizasfoods, hellascanyon, armafabrics); none is a people's vhost (12-08: anastasiadi). **People under below-bar arms:**
+  - karagilanis.gr (rigel, 10:30–12:52, armed at 0.73, `score_nc` 0.63): 117 people passed and 100 GR/CY without input, with 19 people and 6 GR/CY clicks on the button.
+  - anastasiadi 27.
+  - tophair, gastronom, visit-pilio: 1 each.
+
+  The bar holds: the people's vhosts read below 0.72.
+- **`vh_anom` badged share:**
+
+  | Group | Badged (12-08) |
+  |---|---|
+  | Farm rejects | 14 % (51 %) |
+  | People | 50 % (39 %) |
+  | GR/CY without input | 44 % (45 %) |
+
+  The farm figure is a mix effect, not a broken badge (checked 12-09 by reading the text log directly, no converter): the farm moved. On earth, the 12-07→12-08 farm had 114 595 rejects, 71 % badged; this window it had 1 919, 52 % badged. This window's volume is titan's 16 360 farm rejects, 4 % badged. A per-line share follows whichever farm has the volume, so the badge read should be per vhost, not fleet-wide.
+- **The badge per vhost** (12-09 follow-up, 8 nodes, both logs read directly, 12-08 19:40 → ~21:00). `vh_anom` is a vhost's state, so a line carries it when its vhost was badged at that moment.
+
+  | vhost | Farm badged | People badged | GR/CY no-input badged |
+  |---|---|---|---|
+  | expertnews (titan, the main farm) | 963 / 17 419 | – | – |
+  | charakidas-store (qualityweb) | 0 / 9 959 | – | – |
+  | generalpharmacy (qualityweb) | 0 / 1 602 | – | – |
+  | karagilanis (rigel, people's) | – | 119 / 171 | 163 / 227 |
+  | anastasiadi (mars, people's) | – | 23 / 39 | 127 / 261 |
+
+  Per tag (farm / people / GR/CY without input lines):
+
+  | Tag | Farm | People | GR/CY without input |
+  |---|---|---|---|
+  | `bots` | 2 686 | 194 | 503 |
+  | `ua_top` | 1 731 | 15 | 82 |
+  | `oneshot` | 1 168 | 20 | 105 |
+  | `ref_none` | 1 097 | 4 | 9 |
+  | `cc_spread` | 829 | 14 | 60 |
+  | `net_top` | 539 | 14 | 68 |
+
+  The badge as a whole misses the biggest farm vhosts and badges people's vhosts, mostly through `bots`. Only `ref_none` separates. For the 12-11 decision: the whole badge feeds nothing, and only `ref_none` is worth a shadow look as a member.
+- **`would_ask_in=ptr1` on people** (12-09 follow-up, the JSON log since 17:03, ~3 h, 8 nodes): 21 lines.
+  - 8 are GR people: OTEnet / Nova / Lancom, `el-GR`, Athens time, real desktops. 5 are on karagilanis.gr downloading law PDFs, and 1 each on ioannidis-bros, charakidas-store and eranistis.
+  - 10 are the Opoint media-monitoring crawler on eranistis: GlobalConnect AB, PTR `*.opoint.com`, a 640x480 screen. This is also the `146.247.137.0/24` at the top of the day's `challenge_ask_missed` nets.
+  - 3 look like the farm: `c28caa00` or a time-zone mismatch.
+
+  **`CHALLENGE_V2_ASK_PTR1` must stay off:** armed, it would have asked 8 real visitors in 3 hours, and the farm is the minority of its lines. The 12-08 premise (46 of 54 farm passes under a refusing grain read `ptr:1 mv:0`) holds, but the marker does not separate people from the farm.
+- **Own share (edge logs, 268 arms):**
+
+  | Own share | Arms | Re-armed | Cooled read seen |
+  |---|---|---|---|
+  | ≥ 30 % | 149 | 27 % | 66 % |
+  | 10–30 % | 87 | 30 % | 72 % |
+  | < 10 % | 32 | 13 % | 81 % |
+
+- **Farm-pass gap:** 2 036 farm passes with no member firing and no ask (12-08: 2 423): 82 % of farm passes and 4.9 % of farm lines (12-08: 1.1 %, a larger denominator: earth's 114 595 rejects). Of these passes:
+  - 95 % read `hs=0`, 27 % carry the badge, 18 % have a weak member, 19 carry `safari/not_apple`;
+  - JA4 part c `cb7b` 1 111, `806a` 305, `e2d8` 232.
+
+  As on 12-08, no single reading covers them.
+- **Distributed:** 762 population lines and 211 hour summaries; `skipped=late` 11 hours, all at daemon starts.
+- **Health:**
+  - Panics 0. No retired-key notes, and `tier=v1` / `v2_via=pin` 0.
+  - `ask_miss`: 27 `not_written` lines on qualityweb around 16:59 (12-08: 36), just before the 17:03 deploy.
+  - UNIQUA: 712 `would_challenge` lines (12-08: 172). Flags: excluded 9, mobile_only 3, impossible_ua 61.
+- **G1 (first read, ~1 h after its deploy):** 5 live groups (mars, rigel ×2, titan, orion). `would_group=` appeared on rejects only (90 lines). Of about 65 clients with `would_group_pre` on mars / rigel / titan (some on both rigel groups):
+  - 21 were rejected and 3 asked;
+  - 5 hit `bad_token` (a Firefox UA on Chrome's TLS);
+  - 36 never ran the challenge;
+  - **1 GR OTEnet person on rigel solved clean (hs 0, real input)**: the pre-challenge key knows only tls_fp, device, host and path.
+
+  The operator's bar for G2 is "few", not "none" (challenge-arming.md §4.4).
+- **`challenge_ask_missed` (cfm-web, 24 h):** 17 375 rows (12-08: 22 880). The mix moved back to residential and mobile ASNs: Tencent 534, VNPT 413, Deutsche Telekom 278, Claro 274, Comcast 261. One Greek public-sector /24 (`84.205.214.0/24`, Information Society S.A.) left 19 clients unclicked, which may be people behind a shared NAT. Measure only.
+- **Keep / tune:**
+  - **Tune:** read the badge (`vh_anom`) per vhost from the next read on; the fleet-wide farm share follows the farm's volume.
+  - **Watch:**
+    - the farm-pass gap (about the same count, 2 036 against 2 423);
+    - `safari/not_apple` on two GR/CY passes without input, before it becomes a would_ask candidate;
+    - the `res_away` / `res_x` asks on GR/CY.
+  - **Retire:** nothing.
+
+### 2026-12-08 night — G0a: are the rejects a few groups, and who gets through (8 nodes, `cfm.challenges.log` 12-08 00:00 → ~12-09, read-only)
+
+Step G0a of the groups proposal (`docs/challenge-arming.md` §4), three reads.
+- **Concentration.** At tls_fp + tells (`no_input` left out), one group holds 70–99.6 % of the reject IPs on every busy node (earth 36 899 of 37 060, orion 7 724, titan 5 482, rigel 1 025), but that is the rejecting tells themselves. The key that names groups is **K = tls_fp | tells | mobile/desktop | scr**, with the fields a farm rotates kept as sets (tz city, `dm`, UA major): K keeps each farm in one group (titan's, which rotates tz × `dm`, was 10 cells with tz in the key).
+- **The groups:**
+  - A: `c28caa00`, `linux_sw,sw_renderer`, Chrome158 desktop 1920x1080, New_York, `dm` 32; ~45 200 IPs (earth 36 789 on datacenter, orion 7 597 and rigel 811 on US residential: Cox, RCN, Comcast);
+  - B: the same stack, Chrome155, rotating US timezones × `dm` 4/8; ~5 500 IPs on titan (expertnews.gr);
+  - C: a "phone" 375x812 in Asia/Shanghai on datacenter (M247, Datacamp, HostRoyale), ~1 720 IPs on six nodes; its desktop-UA twin ~465 on rigel;
+  - smaller: `outer_zero` A (327), Chrome158 945x1060 Shanghai (156), and the crawlers' renderers (Baidu `c81df626`, Google `cdf341f7`).
+- **The full stack fingerprint does not separate:** `ja4` + `h2fp` is the stock Chrome stack on both sides (`t13d1517h2_8daaf6152771_cb7bf5808d99`, part c `cb7b`; `d8a2` for C). **The image does** (operator's point: one farm image behind proxies in many countries): `fnt` and `cvh` are constant within a group (A `dejavu+roboto` / `bf8a2279`, B `dejavu` / `803839b8`, C `dejavu` / `bf8a2279`), `tz_cc` is 100 % mismatch on C and F, but `cvh` alone is a population (~9 software-render hashes fleet-wide, shared across groups).
+- **The solvers sharing a group's key were the farm, not people:** 117 IPs, 0 GR/CY, the same ASN pools, the same vhost and URL family (tzampalampa.gr `/3338-zeno?q` 40/40, malamidis.gr 31/31, expertnews.gr 40/40), the same image.
+- **54 of them passed a REFUSING grain** (titan 40 `vhost`, orion 7 `all` + 1 `vhost`, earth 5 `vhost`, rigel 1), every one at **hs 80** (`sw_renderer` + `linux_sw`), against ~148 000 group rejects at 110 (98.6 %): they dodged `no_input` with one input event. 46 were `ptr:1 mv:0` (one trusted pointermove event with no movement; `ptr` counts moves, not clicks); orion's 7 were key-only under a traffic-rule arm, whose host carried no qualifying `ask_ctx`. The ask never ran on the 46 (one pointer event counts as input), although `hs_add` / `hs_mid` fired and the vhosts were suspect. Elsewhere the group was asked 6 389 times and clicked 0.
+- **`ptr:1 mv:0` is not a tell:** 38 of 341 people's solves read it (11-29, 11 %).
+- **Decided (operator):** (a) a one-pointermove, no-movement solve is read as no-input by the ask, shadow first (`would_ask_in=ptr1`, `CHALLENGE_V2_ASK_PTR1`, default 0; `docs/challenge.md` §7.2); the G0b key is K + `fnt` + `cvh` + tz region, with host / path family and `tz_cc` as columns and a two-part people column (people-like solvers; farm that got through). Next reads: a day of `would_ask_in=ptr1` on people before arming; a traffic-rule arm as an ask context (b) and the click readings (c) wait on it.
+
+### 2026-12-08 evening — what an automatic arm challenges that is not a page (8 nodes, edge logs ~12-02 → 12-08, read-only)
+
+Step 1 of the "challenge browser navigations only" proposal (`docs/challenge-arming.md` §3): every edge request answered `up=cfm_challenge` on a host while it was under an automatic arm (2 273 arms; `auto_on` → `auto_off`, capped at 2 h), classed by path and UA, joined with each client's outcome on the challenge lines.
+- **Coverage:** the edge logs rotate by size, so 3–7 days per node (rigel 12-05 → 08, earth 12-03 → 08, mars / virgo / speedhost 12-02 → 08); orion's 12-08 is missing (the outcome join hit "argument list too long" at ~50k IPs); the outcome step completed in 17 of 26 runs.
+- **Challenged:** 1 017 323 requests, 447 758 client-host pairs.
+  - page / browser: 67.8 % of requests, 90.1 % of clients;
+  - page / declared crawler (Ahrefs, Amazonbot, Baidu, Amzn-SearchBot, Exa, Semrush, Yandex, the AI crawlers): 29.6 % / 6.8 %;
+  - **everything that is not a page: 2.3 % of requests, 2.9 % of clients** (12 891), half with a browser UA. 89 % never posted to verify, 2.4 % solved.
+- **What the non-page part is** (share of the top paths): 42 % crawler files (`robots.txt`, `sitemap*.xml`, `llms.txt`, `ads.txt`, `security.txt`, on every node); 18 % AJAX on a few hosts (www.anastasiadi.gr admin-ajax the largest, polis-hammam.gr, armafabrics.gr, eranistis.net, eges.gr, megashopgr.gr, e-vafeiadis.gr `web_search.php?ajax`); 15 % feeds (expertnews.gr `/feed`, kalikantzaros.gr, eranistis.net, mygreecetours.org); ~9 % product slugs with a dot (misclassed pages); the rest wp-json / xmlrpc probes, assets, oEmbed fetchers.
+- **Integrations caught, all small:** Jetpack / WordPress.com 38 IPs, FeedBurner 32, Automattic Feed Fetcher 30, UptimeRobot 25 and StatusCake 13 (false "down" reports during an arm), Storebot-Google 13, Google-Apps-Script 3, eDiscountBot (ediscount.gr) 1. **No BestPrice, Skroutz, Google Merchant, ERP, payment or courier traffic**: the operator's excludes hold.
+- **Suspicious:** 168 IPs with a bare "Googlebot-Video" UA on earth (FCrDNS not checked), 351 empty-UA clients, probes for `credentials.json` and `wp-json/wp/v2/users/me`, a malformed font path on mountain-house.gr hit by 72 IPs.
+- **Decided (operator):** "navigations only" is not built: it would reach only that 2.9 %, the crawlers load pages and stay challenged, and header classes are the client's word. Instead: a fixed exemption for the crawler files (its own PR) and per-host excludes for the AJAX / feed hosts. Recorded in `docs/challenge-arming.md` §3 and §7.
+
+### 2026-12-08 evening — the always-on challenge on `webmail.` / `cpanel.` / `whm.` (8 nodes, `cfm.challenges.log` 11-24 → 12-08, read-only)
+
+Asked by the operator: does the `vhost_config` challenge on the panel proxy subdomains (kept since a WHM root hole) hurt people?
+- **Per IP and subdomain (summed per node):** webmail 2 064 solved only / 1 rejected then solved / 461 rejected and never solved / 3 shown Continue only; cpanel 533 / 8 / 684 / 7; whm 37 / 0 / 9 / 0. `verify_reject` only: 157 webmail, 87 cpanel, mostly `bad_token`.
+- **People:** not one GR / CY address among the rejected-never-solved. About 8 GR mobile users (OTE, Vodafone, all on `c28caa00`) saw Continue and never passed: ~0.5 a day fleet-wide, an upper bound (a phone that changed address and passed on the new one counts here), against ~80 GR webmail passes a day.
+- **The rejected are farms:** `cdf341f7` (141 webmail IPs, mostly Google AS15169, mobile UA, `sw_renderer,touch_lie`, never seen solving); HostRoyale ~330, Google + Google Cloud ~200, M247, Datacamp, UAB code200, Amazon; earth's 327-IP `sw_renderer,mobile_hw_lie` mobile-UA farm on its `cpanel.` hosts. It does not stop them all: datacenter IPs also solve on `cpanel.`.
+- **Unresolved:** 74 webmail rejects without a country (the script took geo from the IP's first line, a `verify_reject`), and 367 webmail IPs with `bad_token` only (~86 with a mobile UA): a phone changing network between page and verify, or not people; not classified.
+- **Decided (operator): kept.** Recorded in `docs/challenge-arming.md` §1.
+
+### 2026-12-08 evening — the confirm fallback, 30 days (8 nodes, `cfm.challenges.log` 11-08 → 12-08, read-only)
+
+- **28 asks to 17 IPs, 0 clicks.** The first ask is 11-25 (the day "v2 everywhere" shipped); about one a day, 10 on 12-01. Logs reach 11-08 on seven nodes (11-21 → 11-24 may sit inside one large file), speedhost from 11-26.
+- **Asked:** GR 27, CY 1; Wind / Nova 12 (one desktop on qualityweb: `6baa7207`, `mac_sw`, mostly inharmony.gr), OTE 6, Vodafone 4; 10 mobile asks (`sw_renderer,mobile_hw_lie,no_input`, hs 140), mostly on tenants' own `cpanel.` / `webmail.` hosts; `c28caa00` 12 on five nodes. All under the `vhost` grain, all web.
+- **The click path works:** the code writes `v2_rescued=confirm` on the passing solve (pinned by `challenge_v2_fallback_test.go`), and the same Continue button on the ask is clicked by GR / CY people (21 of 37 on 12-08). So 0 is a real 0: in a month the fallback rescued no one and handed the farm nothing.
+- **Open (operator):** `CHALLENGE_V2_FALLBACK = off` would remove the only use of GR / CY as a criterion with no measured cost (`docs/challenge.md` §14); `all` would offer the button to every farm reject (the farm clicks 0.13 % of asks, ~250 passes a day at ~195 000 rejects). Not decided.
+
+### 2026-12-08 — 24 h read (8 nodes, 12-07 19:30 → 12-08 ~19:40 EET, read-only)
+
+Three deploys (02:07, 03:16, 16:01), and a power cut that rebooted 7 nodes at 09:22–09:53 (orion did not reboot).
+
+- **Lost arms:** 66 to `daemon_restart` and 36 to `engine_rebuilt`; 31 arms were closed as `engine_rebuilt`. The bursts at ~15:11 and 19:34 are the operator-approved `detectors.conf` edits (`CHALLENGE_UNIQUA_MIN` 8 → 12, then the retired `CHALLENGE_MALFORMED_*` keys removed). A save rebuilds the Engine, and that drops every open automatic arm (a known limit). Live config edits should batch.
+- **The armed ask:**
+  - **People with input asked or rejected: 0.** People had 463 passes and nothing else.
+  - **GR/CY without input:** 37 pairs asked, 21 clicked (12-06: 12 / 7). Mostly `hw`; 3 of them came from HostRoyale, a hosting ASN.
+  - **Farm:** 24 246 pairs asked (12-06: 8 239), with 31 clicks (0.13 %).
+- **Members (farm pairs):**
+
+  | Member | Pairs | Only member |
+  |---|---|---|
+  | `dev_nets_desk` | 22 875 | 1 216 (titan 1 109) |
+  | `hs_add` | 19 177 | 22 |
+  | `tz_off` | 16 299 | 242 |
+  | `hw` | 15 948 | 229 |
+  | `hs_mid` | 6 709 | 18 |
+
+  - GR/CY: `dev_nets_desk` 0; `tz_off` 1, only member.
+  - C2 key-only: farm 6 290 pairs (earth 5 071), 0 clicks. C6: 0. C7: farm 4 pairs, GR/CY without input 5 (3 clicked).
+- **`would_ask_weak`:** farm 578 lines, 567 of them not already asked or rejected. GR/CY without input 5.4 % (4.7 %). People 0.
+- **Baselines (people n = 463):**
+  - `fnt_os` / `voices_os`: 1 / 384 and 1 / 383.
+  - `cv_nets` ≥ 21 desktop: people 0, farm rejects 195 828.
+  - Traps `bound=1`: people 0; farm 89 lines, 50 of them from clients never asked or rejected.
+  - `would_hold` on people: 0.
+  - `hid:1`: absent after the 02:07 deploy, as intended.
+- **JA4:**
+  - The farm's part c on `8daaf6152771`: `cb7b` 91 %.
+  - People on a farm JA4: 15.3 %.
+  - **`ua_stack=safari/not_apple`:** farm 758 rejected, 29 passed. People and GR/CY without input: 0.
+  - Interceptors on people (part b): `1711a4c0508c` 47 lines, `5b57614c22b0` 14, `2ec1d3ef0f25` 5, and others. AdGuard part c: 0.
+  - Firefox-UA / Chromium part-c pair: farm 20, people 0.
+  - **`h2fp`:** the farm's main value is Chrome's, also carried by people, so it does not separate. Two tails, `…:220` and `…:147`, are farm-heavy.
+- **P3:** 6 `score_on` arms reached `score_nc` ≥ 0.72, among them **www.anastasiadi.gr (mars, 15:22), a people's vhost, with 5 people and 62 GR/CY without input under it**. Its 12-06 arms read 0.62 / 0.65. People under below-bar arms: anastasiadi 10, eranistis 5, mountain-house 4.
+- **`vh_anom` badged share:**
+
+  | Group | Badged (12-06) |
+  |---|---|
+  | Farm rejects | 51 % (72 %) |
+  | People | 39 % (27 %) |
+  | GR/CY without input | 45 % (12 %) |
+
+  mars drives the people's rise: anastasiadi carries `bots`.
+- **`arm_*`:**
+  - **Rejected-never-solved + asked, against solvers:** people's vhosts read 22 / 158, 6 / 57 and 2 / 47; farm vhosts read 22 827 / 21 (malamidis), 10 478 / 7 (expertnews) and 7 484 / 1 (tzampalampa).
+  - **Mixed:** c28caa00 from Greek addresses next to real solvers: e-vafeiadis 167 / 154, www.mathematica 453 / 103, olicatessen 137 / 115.
+- **Own share (edge logs, 353 arms):**
+
+  | Own share | Arms | Re-armed | Cooled read seen |
+  |---|---|---|---|
+  | ≥ 30 % | 188 | 37 % | 48 % |
+  | 10–30 % | 138 | 28 % | 73 % |
+  | < 10 % | 27 | 22 % | 81 % |
+
+  The daemon's `own=` on `auto_off` reproduces the gap: a cooled read in 56 % of arms at ≥ 30, against 88 % at < 10.
+- **Farm-pass gap:** 2 423 farm passes with no member firing and no ask, 81 % of farm passes but 1.1 % of farm lines. No single reading covers them. Of these passes, 85 % read `hs=0`, 25 % carry the badge and 16 % have a weak member.
+- **Distributed:** 601 population lines and 162 hour summaries. 15 % of the hours were `skipped=late`, all at daemon starts.
+- **Health:**
+  - Panics 0, `tier=v1` 0, `v2_via=pin` 0.
+  - `ask_miss`: 36 lines on qualityweb, 13:46–15:59, none after the deploy.
+  - The MALFORMED retired notes until 19:34, when the keys were removed.
+  - **UNIQUA after 16:01:** 172 `would_challenge` lines (earth 68, virgo 34, orion 22, rigel 22). Flags: excluded 3, mobile_only 1, impossible_ua 5. Non-`would_challenge` UNIQUA lines: 0.
+- **`challenge_ask_missed` (cfm-web, 24 h):** 22 880 rows (12-06: 8 322). The mix moved from German residential to datacenter and VPN ASNs: GTT 2 366, Datacamp 543, Tencent 534, M247 512. Measure only.
+- **Keep / tune:** the rest stay as they are. Two items to tune:
+  - P3: a people's vhost reached 0.72;
+  - the badge on mars.
+  For the 12-12 replay: the farm-pass gap (badge + `would_ask_weak` are the candidates). Nothing to retire.
 
 ### 2026-12-08 — N3 first fleet read: `h2fp=` on the challenge lines (8 edge nodes, 2026-12-08 02:07 → ~14:40 EET)
 
@@ -406,18 +948,35 @@ The stack is classified from the value. Chrome is `masp` + window
 - So the h2 value alone separates nothing: the same value is the most
   common one among people (25 of 137).
 
-**Where the farm is not consistent** (all of it on the lines that carry a
-`ua_family`: 1 415 farm lines, mostly solves):
+**Where the "farm" lines are not consistent** (all of it on the lines
+that carry a `ua_family`: 1 415 lines, mostly solves):
 - Chrome SETTINGS with Firefox's pseudo-header order (`…/15663105/0/mpas/1:0:256`
   or `…/1:0:220`), Chrome UA: 24 lines (18 of them on qualityweb, all
-  solved). No browser sends that pair; it reads as an impersonation
-  library configured with the wrong order. People: 0.
+  solved).
 - Desktop Chrome h2 under a Safari UA: 19. Under CriOS: 5. Under Firefox: 1.
   An iOS browser (Safari, CriOS) is WebKit's stack (below), never Chrome's.
-  People: 0.
 - One `msap` line with Chrome's window and `6:32768`, no priority
   (rigel): a library.
-- In all, 50 of the 1 415 (3.5 %). Too few to change the farm's numbers.
+- In all, 50 of the 1 415 (3.5 %).
+
+**Correction, 2026-12-12.** The "farm" group above is every line of a
+convicted coarse id, and `c28caa00` is a population: it holds Greek people
+too (entry 2026-12-12 evening, "the farm-pass gap re-read"). So "people: 0"
+for these mismatches only meant that people under `c28caa00` were counted
+as farm. Re-read on the nodes' logs (all rotations):
+- **The `mpas` pair is people.** On qualityweb, 44 lines (12-08 / 12-09):
+  43 `cc=GR` (OTE 34, Vodafone 4), 43 solved, most with real input
+  (`ptr` up to 46, `mv` up to 3 038), UA Chrome / Edge / Opera 157–158 on
+  Windows, JA4 `t13d1510h2_8daaf6152771_560390466015`. 27 on
+  webmail.petrocoll.gr. An unknown Chromium build or a local filter, not a
+  farm.
+- **The Safari / CriOS UA over Chrome h2 is the farm.** On orion, 26 lines,
+  all `c28caa00`, all solved, all without input (`ptr:0`). From AWS
+  (AS14618) 13, GTT 5, NTT 2, Tencent 2, and US 19 / CN 3 / JP 2. JA4
+  `8daaf6152771`, mostly on webmail (`mail.*`) hosts. That is the
+  `ua_stack=safari/not_apple` pair (a Safari UA over a non-Apple TLS
+  stack), which is a `would_ask` member since 2026-12-11. The h2 value
+  adds nothing to it.
 
 **People with input** (137 lines):
 - Firefox 63: `1:65536,2:0,4:131072,5:16384/12517377/0/mpas/0:0:42`, with
@@ -455,18 +1014,128 @@ The stack is classified from the value. Chrome is `masp` + window
   under a Chrome UA; its UA says so.
 - AdGuard (window 8290305): 0 lines on the 8 nodes.
 
-**Conclusion.**
-- The h2 value does not separate the convicted farms from people: the
-  farm runs real Chrome.
-- What it does show is a family mismatch (an iOS or Firefox UA with
-  desktop Chrome h2, Chrome SETTINGS with a non-Chrome order). The farm
-  carries it on 3.5 % of its UA-carrying lines; people with input carry
-  it on 0 of 137.
-- That is a candidate `would_ask` member at most, and only after a week's
-  read confirms 0 among people. Nothing to arm.
-- **Next:** the week's read (2026-12-15) with the same script: the
-  mismatch count among people and among the farm, and whether a new
-  convicted fingerprint brings a different stack.
+**Conclusion** (corrected 2026-12-12).
+- The h2 value does not separate the convicted farms from people: both
+  run real Chrome.
+- The one mismatch that held up (an iOS UA over Chrome h2) is what the JA4
+  and the `ua_stack` member already mark. The other one (Chrome SETTINGS
+  with `mpas`) is Greek people.
+- Nothing to arm. `h2fp=` stays a logged reading. Read it again only if a
+  newly convicted fingerprint brings a different stack.
+
+### 2026-12-08 — P6 Tuesday read: the badge's new rule, the arm's clients, mydigit, `would_narrow` (8 nodes, 2026-12-06 22:18 → 12-08 ~12:20 EET)
+
+Read only, a script over each node's `cfm.challenges.log*`,
+`cfm.abuse_shadow.log*` and the edge access log. Window: from the #1940
+deploy (the badge's new rule). The HBOS and `vol_z` / `ref_ext` replays are in
+the entry above and not repeated.
+
+- **Arms:** 569 closed (`cooled` 549, `engine_rebuilt` 20), plus 94
+  `auto_lost` (titan 32, qualityweb 20, orion 15, rigel 13: the deploys'
+  restarts). `uniqip_on` 321, `uniqip_max` 172, `score_on` 76. Solve share
+  ≤ 5 % 370, 6–29 % 92, ≥ 30 % 34, under 30 challenged 73.
+- **Humans:** 37 `would_lift reason=humans`, all with `aud_ok`; none without.
+  `backoff=skip_humans` fired 23 times (P4 works). `contra` at the arm on 147
+  of 649 `auto_on_ctx`; of its 129 closed arms 1 was people.
+- **The badge with the new rule** (behaviour + concentration / audience;
+  `noasset` only next to `oneshot` or concentration):
+
+  | Badge at the arm | Arms (30+ challenged) | ≤ 5 % | ≥ 30 % |
+  |---|---|---|---|
+  | anomaly | 154 | 120 | 1 |
+  | none (`-`) | 290 | 207 | 29 |
+  | bots | 52 | 43 | 4 |
+
+  - Precise: 1 of 154 badged arms was people, polis-hammam.gr at 35 %
+    (`oneshot+dc_asn`; another at 29 %, `oneshot+cc_spread`). Recall about a
+    third of the farm-like arms (120 of 370), as before the change.
+  - People's sites off-arm: polis-hammam 21 of 411 lines, e-vafeiadis 21 of
+    448 (a mixed crowd), vol2 11 of 377, anefani 16 of 111 (`noasset` next to
+    a concentration tell, still allowed), anastasiadi 2, ioannidis-bros 1.
+- **The arm's clients now separate.** f = `rejected_unsolved +
+  asked_clients`, against `solved` (closed arms with the counts, 30+
+  challenged):
+  - people's arms (≥ 30 %, 34): median f / solved 0.22; f > solved on 1
+    (ioannidis-bros.gr, 22 vs 17);
+  - farm-like arms (≤ 5 %, 370): median 4.97; f > solved on 300.
+  - "f ≥ 2 × solved and f ≥ 5": people 0 of 34, farm-like 229 of 370 (62 %);
+    "f ≥ 3 × solved and f ≥ 10": people 0, farm-like 183.
+  - Caveat: the 34 people's arms are 6 vhosts, 29 of them three
+    (polis-hammam 13, ioannidis-bros 9, anastasiadi 7).
+- **`would_narrow`, offline:** for 101 arms the edge access log still held
+  (296 older ones were before it), a challenge narrowed to the arm crowd's
+  top UA string would have covered a median 22 % of its challenged clients
+  (top /24: 6 %); 5 arms reached 80 %. Only 2 of 101 met "≥ 80 % covered,
+  ≤ 5 % of solvers inside". Where one UA did cover the crowd (malamidis.gr
+  95 %, 85 %), the solvers were inside it too (44 of 45, 21 of 21): the farm
+  solves. The farms rotate UAs across clients (`ua_top` at the arm is a
+  share of requests, 62–89 % on mydigit, not of clients), and residential
+  pools span /24s. A narrow challenge on one UA or one /24 would not have
+  caught these crowds: no `would_narrow=` field.
+- **mydigit.gr:** one arm since 12-07 evening, 23:17 `uniqip_on`, 14 390
+  challenged, 1 solved (8 rejected-never-solved, 2 asked), badge
+  `oneshot+ua_top`. No traffic rule for it on orion (20 rules, none for
+  mydigit). The conclusion agreed with the challenge session on 12-07
+  stands: (a) spares the bot-crowd score arms (07:56, 8 of 9 addresses bot
+  UA), not a browser-UA farm; the badge, `contra` and the arm's client
+  counts read the farm.
+- **The challenge session's week** (chrismfz/cfm#1948, their numbers):
+  score-only arms catch a farm 3× less often (11 % vs 37 %) and hit people
+  as often (≥ 30 % solved: 9 % vs 7 %); 43 % of humans arms re-armed within
+  an hour (P4 now skips 23 of those here); arms with ≥ 30 % own requests
+  re-armed 55 %.
+- **Proposed (for the operator):**
+  - a shadow reading while armed: `arm_farm=1` on `vhost_features` and the
+    ledger when f ≥ 2 × solved and f ≥ 5 (0 of 34 people's arms, 62 % of the
+    farm-like ones here), log only, read over the replay week before
+    anything reads it;
+  - no `would_narrow`: one UA or one /24 does not cover these crowds, and
+    where it does, the farm solves;
+  - P2 (score-only arms) to decide at the 12-12 replay with both sessions'
+    numbers.
+
+### 2026-12-08 — replay of the UA-churn and malformed-burst rules (8 nodes, edge logs 12-01 → 12-07, read-only)
+
+Neither rule ever ran: `webdetector_register.go` read none of their five keys.
+- **`CHALLENGE_UNIQUA`** (a client with N+ distinct UAs in the 120 s `WINDOW`, summed across hosts), about 2 030 clients a day at N = 8:
+  - farms ~990 (AS200373 on rokas.com: one random, often impossible UA per request);
+  - scanners ~630;
+  - exempt ~340 (mostly Meta, AS32934: the exclude file matches only the last request's UA, and Meta also sends plain Chrome UAs);
+  - people-like ~23 (Cosmote mobile carrier NAT during a campaign, OTE office NATs).
+  - At N = 12: people-like ~7, with ~540 farms and scanners kept.
+- **`CHALLENGE_MALFORMED`** (15+ responses 400 / 414 / 431 in `WINDOW`): ~68 real shoppers a day on rigel (mirego.gr's own admin-ajax POST answers 400), almost nothing added on scanners (88 % already handled).
+- **Decided (operator):** `CHALLENGE_UNIQUA` wired log-only at 12 (`CHALLENGE_UNIQUA_MODE = log`); `CHALLENGE_MALFORMED` retired (this replay is the fleet evidence CLAUDE.md §9 asks for). Guards (a crawler ASN exemption, a carrier-NAT guard) wait for the read of the `would_challenge` lines.
+
+### 2026-12-08 night — first replays: HBOS on `vhost_features`, `vol_z` / `ref_ext` from the edge logs (8 nodes, read-only)
+
+Both are early passes, run before the 12-12 replay, and they decide nothing. The scripts and summaries are in the session's scratchpad (`replay_hbos/`, `replay_vol/`).
+
+- **HBOS, first pass** (about 2.3 days of `vhost_features`, 12-05 ~21:30 → 12-08 ~03:40 EET):
+  - **Setup:** 37 crowd and scorer features, leaving out every leaky field (`chal`, `arm_*`, `anomaly`, `contra`, `would_*`). The baseline is per vhost, from prior `chal=none` windows only. `q` is the window's percentile among the vhost's own prior scores.
+  - **Scored:** 272 farm-shaped arms against 40 people's arms. 63 373 unarmed windows over 905 vhost-days give the false-alarm rate.
+  - **No separation: AUC 0.50.** Both kinds of arm score about 15 nats above an ordinary window: HBOS sees that the crowd changed, not which crowd it is.
+    - At q ≥ 0.99 it catches 11 % of the farm arms and flags 10 % of the people's.
+    - It gives no early warning (3.7 % before an arm, against a 3.0 % base rate).
+    - On the known farm vhosts it reads the base rate, because the baseline learns the farm.
+  - **The shape features point the wrong way:** `oneshot` / `noasset` are rarer on the people's arms. A vhost farmed for days has a farm-shaped normal, and only about 14 of the 272 farm arms were a vhost's first.
+  - **Volume and spread rise for both labels.** The `ua_top` / `net_top` / `asn_top` triple and the `b_` twins break HBOS's independence assumption.
+  - **Verdict:** in-daemon `hbos=` is not justified now.
+- **`vol_z` / `ref_ext` from the edge logs** (`docs/challenge-arming.md` §6):
+  - **Data:** cfm-edge logs from 12-01/05 → 12-08. The baseline is the same hour of the day over up to 7 earlier days, not of the week, because no node has 4 clean weeks. 528 of 1 303 arms had a baseline, 220 of them with only 2 days.
+  - **`vol_z` alone barely separates: AUC 0.62.** The median z is 16 for farm arms and 4.6 for people's arms.
+    - At z ≥ 5 it catches 68 % of farm arms and flags 49 % of people's arms.
+    - It crosses z ≥ 5 about 5 times per vhost-day on unarmed windows, on armed and never-armed vhosts alike. Some of those may be real unarmed bursts the replay cannot label.
+  - **By vhost size:** it works on small vhosts, where a farm dwarfs the normal (median baseline under 5 clients per 5 minutes: farm z 110, 31 of 35 at ≥ 5; people 2.5). On big vhosts the two overlap (farm 5.4, people 3.8).
+  - **The people's arms are mostly two vhosts, pulling opposite ways:** polis-hammam.gr (real crowds far above its hour) and www.anastasiadi.gr (z −1 to 4.6, armed at its normal volume: `vol_z` would have spared those arms).
+  - **`ref_ext` separates far better: AUC 0.93.** The median is 0 % for farms and 33 % for people.
+    - "z ≥ 5 unless ref_ext ≥ 20 %" flags 17 of 59 people's arms instead of 29, and still catches 180 of 265 farm arms. That gain comes almost entirely from polis-hammam.
+    - **Farms do send it:** 12 farm arms read ≥ 20 %, mostly through a Referer, not a click id. It may only annotate, as decided.
+    - **The edge log carries no Referer:** referers came from the cPanel origin logs, matched for 33 % of new clients (none on earth). The edge-side `ref_ext` needs the ingest's `ref` column.
+  - **Verdict:** neither is an arming signal. Each is worth at most a shadow line: `vol_z` for small vhosts, `ref_ext` as a campaign annotation.
+- **For the 12-12 replay:**
+  - **HBOS:** a one-sided, farm-ward score; one feature per family; a baseline that leaves out the windows around arms; first arms reported apart from re-arms; the week's people labels; `shift=` once it has values.
+  - **`vol_z`:** by vhost size class, with the week's history.
+  - **The labels:** thin, at 40–59 people's arms, 50 of them from 2 vhosts.
 
 ### 2026-12-07 night — N3: the HTTP/2 fingerprint, a browser table (ngm-debian test edge, patched nginx 1.31.10)
 
@@ -898,7 +1567,7 @@ the badge before / after #1934), which is not repeated here.
 - **Decided (operator, 2026-12-05):** the tells read browser clients only,
   the asset gate is also read on the visitors who browse, and
   `ABUSE_SHADOW` / `_RATE_OUTLIER` / `_DATACENTER` default to on
-  (`docs/vhost-auto-arm.md` §8.5). Next read: 2026-12-06 20:40, with
+  (`docs/challenge-arming.md` §2.5). Next read: 2026-12-06 20:40, with
   `b_*` and `b_gate=`.
 
 ### 2026-12-05 evening — arm ledger, 31 hours (7 nodes, 2026-12-04 12:29 to 12-05 19:35 EET)
@@ -1073,14 +1742,14 @@ the badge before / after #1934), which is not repeated here.
 - **`vhost_profile` (V1):**
   - The verified Meta crawler still drives the score. AS32934 is `asn_top` on 26 of orion's 69 profiled vhosts (21 of them at score ≥ 0.5), 16 of titan's 64 (12), 12 of rigel's 48 (10) and 7 of mars's 46 (5).
   - Readers' shape: dc_all 0, direct ≤ 20 %, `noasset` low, many clients (e-nautilia.gr: 287 clients, direct 10 %, origin_s 99.9). Bots' shape: direct ≥ 90 %, `noasset` 100, few clients, bot ≈ 1.
-  - The arm ledger (`docs/vhost-auto-arm.md`, deployed 12:02) now owns V1's decision. These readings are its input.
+  - The arm ledger (`docs/challenge-arming.md` §5, deployed 12:02) now owns V1's decision. These readings are its input.
 - **`h10` (CHALLENGE_HTTP10):** non-zero on one vhost in the fleet, cnm-topography.gr 4/4/1 (orion). Still a near-empty population.
 - **`unsolved_hold`:** 1 044 `would_hold` in the window (orion 126, titan 137, qualityweb 166, earth 190, rigel 55, mars 199, virgo 124, speedhost 47), up from 291 in the morning's ~6 h. For the 12-08 review.
 - **Signal L** (`cluster_suspect`): mail.mathematica and vitolighting (orion); expertnews and newpageclothing (titan); ekalogeropoulos (qualityweb); deli-sweet, 365home and who-is (earth); vagoneto (rigel). The farm's vhosts again.
 
 ### 2026-12-04 — the automatic vhost challenge, measured (8 nodes, 2026-11-26 to 12-03)
 
-The numbers behind `docs/vhost-auto-arm.md` §1. Raw outputs and the script
+The numbers behind `docs/challenge-arming.md` §1. Raw outputs and the script
 set were kept in the session's scratchpad (not in the repo).
 
 - **1 617 automatic arms in 8 days.** 87 % armed on uniqIP alone; 143 of the
@@ -1300,7 +1969,7 @@ set were kept in the session's scratchpad (not in the repo).
     qualityweb 5 / 6, virgo 2 / 4. They overlap.
   - ua_lag has too few samples to read.
 - **Built:** Signal L (`signal=cluster_suspect`), log-only:
-  `docs/webdetector-refactor.md`, "Signal L".
+  `docs/challenge.md` §11, "Signal L".
 
 ### 2026-11-30 — Monday reads (scorer simulation, network context, the c28caa00 farm)
 
@@ -1418,8 +2087,8 @@ scratchpad only.
     within 7 s (p90) with `dev_nets` median 28; rigel's "rest" is 2
     requests, 0 assets, 4xx.
   - The three clean-looking contrasts were already measured and rejected
-    in September (`docs/traffic-classifier.md`, "Rejected" and the
-    `deviceMemory` section); this read adds no evidence from outside the
+    in September (`docs/challenge.md` §13, "Rejected", and the
+    `deviceMemory` rows); this read adds no evidence from outside the
     device-claim group, so they stay rejected:
     - mobile `dpr` < 1.5: cheap Android tablets (Lenovo TB-X306) are dpr 1,
       which the 12 "rest" likely are;
@@ -1433,8 +2102,8 @@ scratchpad only.
     `hid`.
   - Next: the weekday read (2026-11-30 14:00); a PR for `ua_lag`'s sample
     (it has to survive a restart, or it never reports).
-- **Open items found again** (a search of this journal, the master plan
-  and `traffic-classifier.md`, 2026-11-30):
+- **Open items found again** (a search of this journal and the plan and
+  design docs since merged into `docs/challenge.md`, 2026-11-30):
   - `ua_lag` never reported (above);
   - the `px_miss` marker (above);
   - the 0-human consistency readings without a decision: `ua_ch=none`,
@@ -1546,7 +2215,7 @@ plan's "Decisions 2026-11-28/29".
 
 ### 2026-11-24 — read 8 (window: 2026-11-17 09:05 to 2026-11-24 09:05 Athens, 7 days)
 
-The read for the audience floor (`docs/targeted-challenge-design.md` §8).
+The read for the audience floor (retired 2026-12-04: `docs/challenge.md` §13).
 Same method as read 7: every web node's `cfm.challenges.log*` and
 `cfm.abuse_shadow.log*` parsed over SSH (read-only, python on stdin, `nice`),
 and the `solver_farm` findings from each node's history database (read-only
@@ -1963,7 +2632,7 @@ let GR/CY visitors through unchallenged.
   unchallenged requests (the audience estimate), and how stable it is week
   to week.
 - **Where it sits:** it reuses the E3 country floor's machinery (the geo
-  resolver) at vhost grain. It needs a master-plan entry before code: this
+  resolver) at vhost grain. It needs an entry in `docs/challenge.md` before code: this
   is a D5 amendment (who an automatic arm covers), not a tell.
 
 **(c) Plan order.** (b) as a design note and one more read (read 8) of the
@@ -1972,7 +2641,7 @@ audience estimate. Candidate 6 (a faster in-page PoW solver) and candidate 5
 line before the UA lines in `alerts.db`) is still open.
 
 - **Actions:** the operator approved (a), and the design behind (b), on
-  2026-11-17. The design note is `docs/targeted-challenge-design.md`. It adds
+  2026-11-17. The design is now in `docs/challenge.md` §7.1. It adds
   a confirm step (one native button) for no-input solves outside the
   audience while a vhost is UNDER_ATTACK, the operator's "under attack mode
   becomes interaction". No code before read 8. Master plan §5: read 7
@@ -2157,7 +2826,7 @@ UA line there.
   +10 in the proposal text above: `sw_renderer,no_input` on a desktop Linux
   UA scores 110 and rejects, `sw_renderer` alone 80 and passes. It ships
   with the `linux_sw` change, together with the log-only `rf` reading
-  (docs/traffic-classifier.md, "`linux_sw`").
+  (docs/challenge.md §4, "`linux_sw`").
 
 ### 2026-11-03 — read 5 (window: 2026-10-27 09:10 to 2026-11-03 09:05 Athens, 7 days)
 
@@ -3001,7 +3670,7 @@ on 2026-09-29/30, and the nodes have run 2026.10.04 since 2026-10-04.
 - **Watch items:**
   1. `hs=-` passes under an arm (227 on orion). This is D5b working as
      designed. If the share grows, it is the farm's way past the arm, and
-     that becomes a master-plan decision.
+     that becomes a decision in `docs/challenge.md`.
   2. Google-Read-Aloud was still served the challenge on rigel after the
      #1539 rule loaded. The rule loaded at 10-04 20:22Z (14 rules). The
      challenge was then served on karol.gr and megashopgr.gr from 10-04

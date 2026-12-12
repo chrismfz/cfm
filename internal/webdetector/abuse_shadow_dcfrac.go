@@ -7,7 +7,7 @@ import (
 )
 
 // abuse_shadow_dcfrac.go — Signal H: LOG-ONLY vhost-level datacenter-ASN fraction,
-// VERIFIED-GATED (docs/traffic-classifier.md, Phase 1). It measures what fraction
+// VERIFIED-GATED (docs/challenge.md §11, Signals F / G / H). It measures what fraction
 // of a vhost's requests come from datacenter/cloud ASNs that are NOT verified good
 // bots — a corroborating feature for cloud-hosted scraper / proxy floods.
 //

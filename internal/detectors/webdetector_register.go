@@ -55,14 +55,50 @@ type webdetectorWrapped struct {
 }
 
 var (
-	webdetRoutesOnce sync.Once
-	webdetRoutesMu   sync.RWMutex
-	webdetRoutesH    http.Handler = http.NotFoundHandler()
+	webdetRoutesOnce    sync.Once
+	webdetRoutesMounted bool // set inside the Once (tests: init mounted them)
+	webdetRoutesMu      sync.RWMutex
+	webdetRoutesH       http.Handler = webdetNotRunning
 )
+
+// webdetNotRunning answers the engine's prefixes until an engine has
+// started (a node with the web detector off, such as a mail-only node): a
+// JSON 503, never the dashboard HTML the catch-all would serve, and only to
+// an authenticated caller, as the engine's own routes.
+var webdetNotRunning = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	if !webdet.RequireScopedOrAdmin(w, r) {
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = w.Write([]byte(`{"error":"the web detector is not running on this node ([webdetector] disabled or not started)","available":false}` + "\n"))
+})
+
+// registerWebdetRoutes mounts the engine's prefixes on the shared apiserver
+// once, at package init: a node whose web detector never starts still
+// answers them (webdetNotRunning) instead of falling through to the
+// dashboard catch-all.
+func registerWebdetRoutes() {
+	webdetRoutesOnce.Do(func() {
+		webdetRoutesMounted = true
+		apiserver.Register(mountWebdetRoutes)
+	})
+}
+
+// mountWebdetRoutes puts the engine's prefixes on m. The canonical prefix
+// list lives NEXT TO the engine's route table (webdet.SharedAPIPrefixes) and
+// a test pairs the two — a route group missing a proxied prefix falls
+// through to the dashboard catch-all and callers get HTML instead of JSON
+// (bit us with /api/v1/http3/ and again with /api/v1/clam/).
+func mountWebdetRoutes(m *http.ServeMux) {
+	for _, prefix := range webdet.SharedAPIPrefixes() {
+		m.HandleFunc(prefix, webdetRoutesProxy)
+	}
+}
 
 func setWebdetRoutesHandler(h http.Handler) {
 	if h == nil {
-		h = http.NotFoundHandler()
+		h = webdetNotRunning
 	}
 	webdetRoutesMu.Lock()
 	webdetRoutesH = h
@@ -189,19 +225,7 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 		w.eng.RegisterHTTP(localMux)
 		setWebdetRoutesHandler(localMux)
 
-		webdetRoutesOnce.Do(func() {
-			apiserver.Register(func(m *http.ServeMux) {
-				// The canonical prefix list lives NEXT TO the engine's route
-				// table (webdet.SharedAPIPrefixes) and a test pairs the two —
-				// a route group missing a proxied prefix falls through to the
-				// dashboard catch-all and callers get HTML instead of JSON
-				// (bit us with /api/v1/http3/ and again with /api/v1/clam/).
-				for _, prefix := range webdet.SharedAPIPrefixes() {
-					m.HandleFunc(prefix, webdetRoutesProxy)
-				}
-			})
-			logging.Logf("[webdetector] routes registered on shared apiserver")
-		})
+		registerWebdetRoutes() // normally already done at init
 		logging.Logf("[webdetector] routes handler updated")
 
 		if strings.TrimSpace(w.cfg.APIListen) != "" {
@@ -307,7 +331,7 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 					reason = b.GetReason(s.IP)
 					wafRuleID = b.GetWAFRuleID(s.IP)
 				}
-				logging.LogfCHALLENGES("%s", challengeSolvedLine(s, reason, wafRuleID))
+				logChallengeSolved(s, reason, wafRuleID)
 
 				// Record solve in challenge API store (best-effort)
 				w.eng.RecordChallengeSolved(s)
@@ -327,12 +351,12 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 				rv := webdet.NoteChallengeV2PathsReject(s, time.Now())
 				if rv.Hold() {
 					if b := w.eng.NginxBridge(); b != nil && b.HoldChallengeIP(s.IP, webdet.ChallengeV2PathsRejectHold) && rv.NewVisit {
-						logging.LogfCHALLENGES("[challenge_v2_malpath_hold] ip=%s host=%s visits=%d hold=%s", s.IP, s.Host, rv.Visits, webdet.ChallengeV2PathsRejectHold)
+						logging.LogfCHALLENGES("[challenge_v2_malpath_hold] ip=%s host=%s visits=%d hold=%s", s.IP, webdet.LogToken(s.Host), rv.Visits, webdet.ChallengeV2PathsRejectHold)
 					}
 				}
 				if rv.Ban {
 					n := rv.Visits
-					sample := fmt.Sprintf("[challenge_v2_malpath_reject] ip=%s host=%s uri=%s visits=%d hs=%d tells=%s", s.IP, s.Host, s.URI, n, s.HumanityScore, s.HumanityTells)
+					sample := fmt.Sprintf("[challenge_v2_malpath_reject] ip=%s host=%s uri=%s visits=%d hs=%d tells=%s", s.IP, webdet.LogToken(s.Host), webdet.LogURI(s.URI), n, s.HumanityScore, s.HumanityTells)
 					logging.LogfCHALLENGES("%s", sample)
 					w.enqueueExternal(core.Alert{
 						Kind:    "WEB/CHALLENGE_V2_MALPATH_REJECT",
@@ -576,6 +600,7 @@ func scanFolderSourceForDebug(dir, glob string, recursive bool, st *core.State, 
 }
 
 func init() {
+	registerWebdetRoutes()
 	meta.Register(meta.DetectorMeta{
 		TypeKey:          "webdetector",
 		Title:            "Web detector",
@@ -716,6 +741,12 @@ func init() {
 			ChallengeIPErrRatioMin:  kvFlt(kv, "CHALLENGE_ERR_RATIO_MIN", 0),
 			ChallengeIPPostRatioMin: kvFlt(kv, "CHALLENGE_POST_RATIO_MIN", 0),
 			ChallengeIPNoUAMin:      kvInt(kv, "CHALLENGE_NO_UA_MIN", 0),
+			// UA churn (2026-12-08: read for the first time, log-only by
+			// default: one would_challenge line per client per TTL; 0 = off).
+			ChallengeIPUniqUAMin:  kvInt(kv, "CHALLENGE_UNIQUA_MIN", 0),
+			ChallengeIPUniqUATTL:  kvDur(kv, "CHALLENGE_UNIQUA_TTL", 20*time.Minute),
+			ChallengeIPUniqUACap:  kvInt(kv, "CHALLENGE_UNIQUA_CAP", 64),
+			ChallengeIPUniqUAMode: kvStrClean(kv, "CHALLENGE_UNIQUA_MODE", "log"),
 
 			// VHOST-wide challenge knobs
 			ChallengeSuspiciousVHost:     kvBool(kv, "CHALLENGE_SUSPICIOUS_VHOST", false),
@@ -727,8 +758,10 @@ func init() {
 			// Volume floor (request-rate). 0 disables; enforce=false = log-only burn-in.
 			ChallengeSuspiciousMinRPS:        kvFlt(kv, "CHALLENGE_SUSPICIOUS_VHOST_MIN_RPS", 0),
 			ChallengeSuspiciousMinRPSEnforce: kvBool(kv, "CHALLENGE_SUSPICIOUS_VHOST_MIN_RPS_ENFORCE", false),
+			// P2: the score alone arms nothing unless this is on (2026-12-11).
+			ChallengeSuspiciousScoreArm: kvBool(kv, "CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM", false),
 
-			// Abuse-shadow (log-only entity signals). Master + Signal C off by default; good-bot exempt on.
+			// Abuse-shadow (entity signals, log-only but for form_abuse and ref_join).
 			AbuseShadow:              kvBool(kv, "ABUSE_SHADOW", true),
 			AbuseShadowRateOutlier:   kvBool(kv, "ABUSE_SHADOW_RATE_OUTLIER", true),
 			AbuseShadowDatacenter:    kvBool(kv, "ABUSE_SHADOW_DATACENTER", true),
@@ -785,6 +818,7 @@ func init() {
 			ChallengeSubnetSameHost:      kvBool(kv, "CHALLENGE_SUBNET_SAME_HOST", true),
 			ChallengeSubnetGoodBotExempt: kvBool(kv, "CHALLENGE_SUBNET_GOODBOT_EXEMPT", true),
 			ChallengeGoodBotExempt:       kvBool(kv, "CHALLENGE_GOODBOT_EXEMPT", true),
+			ChallengeCrawlerFiles:        kvBool(kv, "CHALLENGE_CRAWLER_FILES", true),
 
 			// Under-Attack Mode (I1): detect-only. Code default OFF so an existing
 			// install is unchanged on upgrade; the shipped reference detectors.conf
@@ -988,7 +1022,7 @@ func init() {
 			logging.Logf("[webdetector] ignore-nets lua cache write failed: %v", err)
 		}
 
-		// Fingerprint-policy enforcement posture (master plan E3 node slice):
+		// Fingerprint-policy enforcement posture (docs/challenge.md, E3, node slice):
 		// FP_POLICY (default ON — with nothing armed centrally the store is
 		// empty and every lookup answers ""; arming is the operator's explicit,
 		// permission-gated act in cfm-web) and FP_POLICY_ALLOW_FPS (per-id
@@ -1020,8 +1054,8 @@ func init() {
 			csvKV(kv, "FP_POLICY_ALLOW_FPS"),
 		)
 
-		// ChallengeV2 Rung 1 posture (challenge_v2.go, guardrails D5 in the
-		// master plan): passive humanity scoring on every solve; teeth only for
+		// ChallengeV2 Rung 1 posture (challenge_v2.go, guardrails D5 in
+		// docs/challenge.md §1.2): passive humanity scoring on every solve; teeth only for
 		// operator-armed challenge_v2 fingerprints. The would_v2 shadow lines
 		// ride the ABUSE_SHADOW master like every other shadow signal.
 		webdet.ConfigureChallengeV2(
@@ -1036,7 +1070,7 @@ func init() {
 		// Kill switch for the real-input rescue of a failing armed solve;
 		// default on.
 		webdet.ConfigureChallengeV2InputRescue(kvBool(kv, "CHALLENGE_V2_INPUT_RESCUE", true))
-		// The under-attack confirm step (docs/targeted-challenge-design.md §4):
+		// The under-attack confirm step (docs/challenge.md §7.1):
 		// off | manual (default: an operator's `attack on` only) | auto, and the
 		// countries that never see it (default GR,CY; "none" = everyone).
 		webdet.ConfigureChallengeV2Confirm(
@@ -1055,12 +1089,37 @@ func init() {
 			kvBool(kv, "CHALLENGE_V2_ASK_RESOLVE", true),
 			kvBool(kv, "CHALLENGE_V2_ASK_CLK_SKIP", true),
 		)
+		// A one-pointermove, no-movement solve (would_ask_in=ptr1) asked too:
+		// shadow by default (2026-12-08), the line is written either way.
+		webdet.ConfigureChallengeV2AskPtr1(kvBool(kv, "CHALLENGE_V2_ASK_PTR1", false))
+		// The challenges log as JSON Lines (cfm.challenges.json.log, default
+		// on) and as text (cfm.challenges.log, default OFF since 2026-12-09:
+		// JSON everywhere, as cfm.waf.log; never off while the JSON log is off).
+		// G1 shadow (challenge_groups_shadow.go): would_group= / would_group_pre=
+		// lines, log only (default on).
+		webdet.ConfigureChallengeGroupShadow(kvBool(kv, "CHALLENGE_GROUP_SHADOW", true))
+		logging.ConfigureChallengeLogs(kvBool(kv, "CHALLENGE_TEXT_LOG", false), kvBool(kv, "CHALLENGE_JSON_LOG", true))
 		// Two would_ask members from the readings re-read on 2026-12-04
 		// (default on, each its own kill switch): tz_off, dev_nets_desk.
 		webdet.ConfigureChallengeV2AskMembers(
 			kvBool(kv, "CHALLENGE_V2_ASK_TZ", true),
 			kvBool(kv, "CHALLENGE_V2_ASK_DEVNETS", true),
 		)
+		// G2 (2026-12-11): a solve under a live challenge group's key (with
+		// a tell) is asked on any vhost. Default on; needs
+		// CHALLENGE_GROUP_SHADOW and CHALLENGE_V2_CONFIRM_ASK.
+		webdet.ConfigureChallengeV2AskGroup(kvBool(kv, "CHALLENGE_V2_ASK_GROUP", true))
+		// ua_stack (2026-12-11): a Safari / CriOS UA over a cipher list
+		// Apple never sends, not via a known interceptor, asked on any vhost.
+		// Default off (SHADOW: the member is a reading on the would_ask line).
+		webdet.ConfigureChallengeV2AskUAStack(kvBool(kv, "CHALLENGE_V2_ASK_UA_STACK", false))
+		// noctx (2026-12-12): members from two families, no ask_ctx, under
+		// the unsolicited or all grain. Default off (SHADOW: ask_noctx=would
+		// on the pass it would have asked).
+		webdet.ConfigureChallengeV2AskNoCtx(kvBool(kv, "CHALLENGE_V2_ASK_NOCTX", false))
+		// P5b (2026-12-11): an open automatic vhost arm survives a config
+		// save and a restart shorter than HOLDDOWN + 2 min. Default on.
+		webdet.ConfigureChallengeVhostRehydrate(kvBool(kv, "CHALLENGE_VHOST_REHYDRATE", true))
 		// The confirm fallback for a Rung-1 reject with no certain tell:
 		// off | audience (default: CHALLENGE_V2_CONFIRM_AUDIENCE, never a
 		// datacenter ASN) | all.
@@ -1068,14 +1127,22 @@ func init() {
 		// Shadow login signals (login_spray / login_spray_net /
 		// login_dirty_success history rows); default on, nothing enforced.
 		webdet.ConfigureLoginSignals(kvBool(kv, "LOGIN_SIGNALS", true))
+		// The shadow form_abuse signal (docs/form-abuse.md §4, P9 F0): a
+		// line and a daily row per form endpoint; default on, nothing
+		// enforced. Needs ABUSE_SHADOW too.
+		webdet.ConfigureFormAbuseShadow(kvBool(kv, "FORM_ABUSE_SHADOW", true))
+		// The automatic form arm (P9): a would_arm form endpoint gets a 24 h
+		// POST challenge_v2 rule; 0 also removes the live ones. Default on.
+		webdet.ConfigureChallengeV2AutoForm(kvBool(kv, "CHALLENGE_V2_AUTO_FORM", true))
 		// The malpath (CHALLENGE_PATHS) challenge at the v2 tier; default on.
 		webdet.ConfigureChallengeV2Paths(kvBool(kv, "CHALLENGE_V2_PATHS", true))
 		// A web solve no challenge covered (src=-) is scored at v2; default on.
 		webdet.ConfigureChallengeV2Unsolicited(kvBool(kv, "CHALLENGE_V2_UNSOLICITED", true))
 		webdet.ConfigureChallengeV2All(kvBool(kv, "CHALLENGE_V2_ALL", true))
 		// CHALLENGE_V2_MANUAL and CHALLENGE_TIER_PIN_STORE_PATH are retired
-		// (2026-12-07: every vhost challenge is v2): say so once per reload.
-		for _, note := range retiredChallengeTierKeys(kv) {
+		// (2026-12-07: every vhost challenge is v2), CHALLENGE_MALFORMED_MIN /
+		// _TTL too (2026-12-08): say so once per reload.
+		for _, note := range append(retiredChallengeTierKeys(kv), retiredMalformedKeys(kv)...) {
 			logging.Logf("[webdetector] %s", note)
 		}
 		// The malpath challenge also revokes the IP's clearance cookie; default on.
@@ -1265,12 +1332,12 @@ func (w *webdetectorWrapped) SetChalExcludeFunc(fn func(string, string, string, 
 // matcher for the edge decision hot path). A named engine method, not promoted
 // through this wrapper — forwarded explicitly; the guard below fails the build
 // if it is dropped. Called from manager.go via interface assertion.
-func (w *webdetectorWrapped) SetChalExcludeHotFunc(fn func(host, ua string, asn, ptr func() string, rule string) (action, matched string, ok bool)) {
+func (w *webdetectorWrapped) SetChalExcludeHotFunc(fn func(ip, host, ua string, asn, ptr func() string, rule string) (action, matched string, ok bool)) {
 	w.eng.SetChalExcludeHotFunc(fn)
 }
 
 var _ interface {
-	SetChalExcludeHotFunc(func(host, ua string, asn, ptr func() string, rule string) (action, matched string, ok bool))
+	SetChalExcludeHotFunc(func(ip, host, ua string, asn, ptr func() string, rule string) (action, matched string, ok bool))
 } = (*webdetectorWrapped)(nil)
 
 // SetChalGoodBotFunc forwards to the engine (the operator good-bot name resolver
@@ -1348,6 +1415,12 @@ func challengeV2AutoVhostArmed(kv KV) []string {
 	return armed
 }
 
+// logChallengeSolved writes the hook's solved line: the text line with its
+// legacy free-text geo tail, and the JSON twin of the line without it.
+func logChallengeSolved(s webdet.ChallengeSolve, reason string, wafRuleID int) {
+	logging.LogCHALLENGESTail(challengeSolvedLine(s, reason, wafRuleID), s.LegacyGeoTail())
+}
+
 // challengeSolvedLine renders the result=solved line the solved hook writes,
 // given the bridge's reason / WAF rule id for the IP (read before the release
 // clears them). A pure function so its field order is testable.
@@ -1379,7 +1452,7 @@ func challengeV2AutoVhostArmed(kv KV) []string {
 func challengeSolvedLine(s webdet.ChallengeSolve, reason string, wafRuleID int) string {
 	reasonPart := ""
 	if reason != "" {
-		reasonPart = " reason=" + reason
+		reasonPart = " reason=" + webdet.LogToken(reason)
 	}
 	ridPart := ""
 	if wafRuleID > 0 {
@@ -1396,9 +1469,10 @@ func challengeSolvedLine(s webdet.ChallengeSolve, reason string, wafRuleID int) 
 	}
 	// vh_anom= (the anomaly badge's reading, log only) goes before the
 	// legacy geo tail, which readers take positionally as the line's end.
-	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=solved ms=%d solve_ms=%s diff=%d tls_fp=%s ua_family=%s ua=%q%s%s%s%s%s%s%s%s%s%s%s",
-		s.IP, s.Host, webdet.LogURI(s.URI), s.VerifyMS, solveMS, s.Diff, s.TLSFingerprintOrDash(), s.UAFamilyOrDash(), s.UA,
-		s.HumanitySuffix(), uaBad, reasonPart, ridPart, s.GeoSuffix(), s.SrcSuffix(), s.ScopeSuffix(), s.RefSuffix(), s.JA4Suffix(), s.VhAnom, s.LegacyGeoTail())
+	// The caller appends s.LegacyGeoTail() to the text line only.
+	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=solved ms=%d solve_ms=%s diff=%d tls_fp=%s ua_family=%s ua=%q%s%s%s%s%s%s%s%s%s%s",
+		s.IP, webdet.LogToken(s.Host), webdet.LogURI(s.URI), s.VerifyMS, solveMS, s.Diff, s.TLSFingerprintOrDash(), s.UAFamilyOrDash(), s.UA,
+		s.HumanitySuffix(), uaBad, reasonPart, ridPart, s.GeoSuffix(), s.SrcSuffix(), s.ScopeSuffix(), s.RefSuffix(), s.JA4Suffix(), s.VhAnom)
 }
 
 // retiredChallengeTierKeys returns one log note per retired ChallengeV2 tier
@@ -1415,6 +1489,22 @@ func retiredChallengeTierKeys(kv KV) []string {
 	if v, ok := kv["CHALLENGE_TIER_PIN_STORE_PATH"]; ok {
 		notes = append(notes, "CHALLENGE_TIER_PIN_STORE_PATH = "+cleanScalar(v)+
 			" is retired and IGNORED: the challenge tier pins were removed; remove the key from detectors.conf (and the file it names)")
+	}
+	return notes
+}
+
+// retiredMalformedKeys returns one log note per CHALLENGE_MALFORMED_* key
+// present: the malformed-burst rule was retired on 2026-12-08 (it never ran,
+// its keys were never read, and a replay of the fleet's edge logs showed it
+// challenging real shoppers whose sites answer their own POSTs 400, while
+// adding almost nothing on scanners). Either key is ignored.
+func retiredMalformedKeys(kv KV) []string {
+	var notes []string
+	for _, k := range []string{"CHALLENGE_MALFORMED_MIN", "CHALLENGE_MALFORMED_TTL"} {
+		if v, ok := kv[k]; ok {
+			notes = append(notes, k+" = "+cleanScalar(v)+
+				" is retired and IGNORED: the malformed-burst challenge rule was removed (2026-12-08); remove the key from detectors.conf")
+		}
 	}
 	return notes
 }

@@ -85,7 +85,8 @@ fi
 
 # Runtime code the operator would want documented. Kept deliberately narrow so
 # docs/tests/CI-only PRs never trip it (CLAUDE.md §9).
-code="$(printf '%s\n' "$changed" | grep -E '^(internal/|cmd/|configs/|plugins/|packaging/|Makefile|go\.mod$|go\.sum$)' || true)"
+# A Go test file or test data under those paths is tests, not runtime code.
+code="$(printf '%s\n' "$changed" | grep -E '^(internal/|cmd/|configs/|plugins/|packaging/|Makefile|go\.mod$|go\.sum$)' | grep -Ev '(_test\.go$|/testdata/)' || true)"
 if [ -z "$code" ]; then
   echo "✅ entry: no runtime-code paths changed (docs/tests/CI only) — CHANGELOG optional."
   exit 0

@@ -1,24 +1,26 @@
 # Under-Attack Mode — per-vhost escalation state (design)
 
-> **▶ PLAN OF RECORD: `docs/abuse-defense-master-plan.md`** (2026-09-18). The
+> **▶ PLAN OF RECORD: `docs/challenge.md`** (the challenge) and
+> `docs/challenge-arming.md` (arming). The
 > increment ladder below is **FROZEN** at I1/I2 — **operator-ratified
-> 2026-09-22** (master plan §3 row 10). I1 stays as the alarm ("the challenge
+> 2026-09-22** (`docs/challenge.md` §14). I1 stays as the alarm ("the challenge
 > is being solved" is worth knowing). The I2 campaign fingerprinter stays in
 > the tree exactly as it is: a freeze, not a retire — the mechanism is sound,
 > it simply has no consumer. So: no new predicates, no weight tuning, no sub
-> signals, and I3–I5 are NOT to be built; the master plan's E1–E3 superseded
-> that enforcement path. Revisit only if the draft-rule idea (I3) is
-> deliberately picked up, and then with a §4-D3 exit contract.
+> signals, and I3–I5 are NOT to be built; the fleet fingerprint path (E1–E3,
+> `docs/challenge.md`) superseded that enforcement path. Revisit only if the
+> draft-rule idea (I3) is deliberately picked up, and then with a D3 exit
+> contract (`docs/challenge.md` §1.2).
 >
 > **2026-09-29 — one consequence, outside the ladder:** while a vhost is
 > UNDER_ATTACK (incl. an operator `attack on`) its challenge runs at the
 > ChallengeV2 tier — `under_attack` in `[webdetector] CHALLENGE_V2_AUTO_VHOST`,
-> default on (`docs/traffic-classifier.md` "Auto-v2"; the per-vhost v1 pin
+> default on (`docs/challenge.md` §5, the `vhost` grain; the per-vhost v1 pin
 > that opted a vhost out was removed on 2026-12-07). The I2 freeze is untouched; `UNDER_ATTACK_DRYRUN` still governs
 > only the unbuilt I3+ ladder.
 >
 > **2026-11-17 — a consumer for the state, still outside the ladder:**
-> `docs/targeted-challenge-design.md` §4 (built for an operator's `attack on`,
+> `docs/challenge.md` §7.1 (built for an operator's `attack on`,
 > `CHALLENGE_V2_CONFIRM`; the automatic entry is not) shows a confirm
 > step to no-input solves outside the vhost's audience (since
 > 2026-12-01, under `attack on`: every no-input solve) while it is
@@ -38,13 +40,13 @@
 
 **Status: I0 shipped; I1 (detector + state + notify, detect-only) and its
 surfacing (I1b) landed — the RT-baseline clause (§3 leg 3) is still open, and
-frozen with the rest (master plan §3 row 10). Since 2026-09-29 a vhost in
+frozen with the rest (`docs/challenge.md` §14). Since 2026-09-29 a vhost in
 UNDER_ATTACK runs its automatic challenge at the v2 tier
 (`CHALLENGE_V2_AUTO_VHOST`); UNDER_ATTACK has never been entered fleet-wide
 (leg 3 needs ≥50% origin errors), so in practice only an operator `attack on`
 reaches it.** Siblings:
-`docs/webdetector-refactor.md` (entity signals), `docs/roadmaps/challenge-engine.md`
-§4 (actuators: harden/throttle) + §8 (level-2 gate), `docs/waf-autoblock-design.md`
+`docs/challenge.md` §11 (entity signals) and §3 (actuators: harden/throttle),
+`docs/challenge-arming.md` (arming), `docs/waf-autoblock-design.md`
 (the two-knob detect/persist split this reuses), `internal/webdetector/traffic_rules.go`
 (the enforcement substrate).
 
@@ -206,8 +208,7 @@ DRYRUN=1 stops after 6.0. Everything below is TTL'd and vhost-scoped.
 
 - **6.0 Notify + record** (I1): history event + notification with the evidence
   one-liner ("challenge defeated: 31 solving IPs/min from 28 countries; RT 9.8s").
-- **6.1 Harden** (the §4 actuator challenge-engine.md calls "the one worth
-  building"): raise PoW difficulty for this vhost + throttle challenge
+- **6.1 Harden** (the `harden` rung, `docs/challenge.md` §3): raise PoW difficulty for this vhost + throttle challenge
   issuance. Zero FP risk, immediately raises the farm's cost.
 - **6.2 Campaign fingerprinting** (I2, shadow first): over the flagged window,
   compute the attacking population's common denominators — vector-agnostic:
@@ -310,7 +311,7 @@ DRYRUN=1 stops after 6.0. Everything below is TTL'd and vhost-scoped.
   coverage/collision logged, nothing enforced. Validate on e-athlos live.
   **Landed** (`under_attack_fingerprint.go`, shadow-only): rolling per-vhost
   baseline + base-path/UA-pool candidates scored `coverage × (1 − collision)`
-  with a would-arm verdict, logged to `cfm.challenges.log`. See the §6.2 as-built
+  with a would-arm verdict, logged to the challenges log (`cfm.challenges.json.log`). See the §6.2 as-built
   note for the three substrate-forced adjustments (baseline-histogram collision
   instead of the non-existent simulate-corpus; tls_fp dropped as a predicate;
   query-shape and conjunction predicates deferred).

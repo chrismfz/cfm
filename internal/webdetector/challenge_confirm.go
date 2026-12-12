@@ -16,7 +16,7 @@ import (
 )
 
 // challenge_confirm.go — the under-attack confirm step
-// (docs/targeted-challenge-design.md §4, increment B / step S4).
+// (docs/challenge.md §7.1; increment B / step S4).
 //
 // While a vhost is UNDER_ATTACK, a solve that passed Rung 1 but carries no
 // trusted input at all (ptr, tch and key all 0, or no payload) earns no
@@ -289,6 +289,23 @@ func confirmKeyOnly(sig *humanitySignals) bool {
 	return sig != nil && intVal(sig.KEY) > 0 && intVal(sig.PTR) == 0 && intVal(sig.TCH) == 0
 }
 
+// confirmPtr1 reports a solve whose only trusted input is ONE pointermove
+// event with no movement: ptr 1 (the page counts trusted pointermove
+// events), mv 0, no touch, no key. Not a click. The c28caa00 farm's
+// answer to the no_input tell (2026-12-08: 46 of 54 farm passes under a
+// refusing grain were exactly this, hs 80). Never a score tell: 38 of 341
+// people's solves read ptr:1 mv:0 (11 %, the 11-29 corpus). It only lets
+// the would_ask rule read the solve as no-input (would_ask_in=ptr1; asked
+// with CHALLENGE_V2_ASK_PTR1 on, shadow by default).
+func confirmPtr1(sig *humanitySignals) bool {
+	if sig == nil || intVal(sig.PTR) != 1 || intVal(sig.TCH) != 0 || intVal(sig.KEY) != 0 {
+		return false
+	}
+	// mv must be reported and 0: an absent mv (an older page) is not read
+	// as "no movement".
+	return sig.MV != nil && *sig.MV == 0
+}
+
 func intVal(p *int) int {
 	if p == nil {
 		return 0
@@ -378,9 +395,15 @@ func (s ChallengeSolve) ConfirmLine() string {
 	// ask_ctx= among them): a farm never clicks, so this line is the only
 	// place its readings are written.
 	if s.ConfirmByAsk {
-		why = " confirm=would_ask" + s.AskClk + s.CorpusSuffix()
+		why = " confirm=would_ask"
+		if s.AskBy != "" {
+			why += " ask_by=" + s.AskBy
+		}
+		why += s.AskClk + s.CorpusSuffix()
+	} else if s.WouldGroup != "" {
+		why += " would_group=" + s.WouldGroup // G1 shadow (CorpusSuffix carries it on an ask)
 	}
 	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=v2_confirm hs=%s tells=%s%s%s tls_fp=%s ua=%q%s%s%s%s%s%s%s%s",
-		s.IP, s.Host, LogURI(s.URI), hs, tells, s.SignalSuffix(), grain, s.TLSFingerprintOrDash(), s.UA,
+		s.IP, logToken(s.Host), LogURI(s.URI), hs, tells, s.SignalSuffix(), grain, s.TLSFingerprintOrDash(), s.UA,
 		s.GeoSuffix(), s.SrcSuffix(), via, s.ScopeSuffix(), why, s.RefSuffix(), s.JA4Suffix(), s.VhAnom)
 }

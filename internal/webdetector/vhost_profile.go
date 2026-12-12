@@ -84,6 +84,11 @@ type VhostProfile struct {
 	// Crowd: who is coming now, the anomaly badge's tells and the host's last
 	// automatic arms (vhost_profile_crowd.go, P6 V0).
 	Crowd VhostProfileCrowd `json:"crowd"`
+	// Forms: the shadow form_abuse signal's readings of this host's form
+	// endpoints (form_abuse.go, P9 F0), most POSTs first; empty when none
+	// was seen (or FORM_ABUSE_SHADOW / ABUSE_SHADOW is off). Admin-only
+	// like the whole profile.
+	Forms []FormAbuseReading `json:"forms"`
 }
 
 type VhostProfileSiteCache struct {
@@ -127,6 +132,10 @@ func (e *Engine) VhostProfile(host string, now time.Time) VhostProfile {
 	}
 	p.RelatedHosts, p.RelatedTruncated = e.vhostProfileRelated(host, p.Site)
 	p.Crowd = e.vhostProfileCrowd(host)
+	p.Forms = []FormAbuseReading{}
+	if e.cfg.AbuseShadow {
+		p.Forms = formAbuse.readings(host, now)
+	}
 
 	if got := e.wafExcludes.WAFEntriesForHost(host); got != nil {
 		p.WAFExcludes = got

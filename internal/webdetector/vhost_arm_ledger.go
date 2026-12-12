@@ -21,11 +21,12 @@ import (
 // bridge are rebuilt; the edge kept serving the challenge until its TTL), and
 // nothing said what an arm cost: how many clients it challenged, how many of
 // them solved (people) and how many were bots. This ledger writes that, and
-// the shadow readings the next decisions need (docs/abuse-defense-master-plan.md
-// §5 V1, docs/targeted-challenge-design.md):
+// the shadow readings the next decisions need (V1; docs/challenge-arming.md
+// §5):
 //
 //   - auto_on_ctx (one line after each auto_on, cfm.challenges.log): the
-//     trigger, would_skip=score_only for an arm the score alone set (P2), the
+//     trigger, would_skip=score_only for an arm the score alone set (seen
+//     only with CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM = 1 since P2), the
 //     re-arm gap and streak with the hold a doubling backoff would give
 //     (would_hold, P4), and the vhost's short-window readings (who the crowd
 //     is: ips_botua for P3, oneshot / noasset / ua_top / net_top / asn_top and
@@ -41,8 +42,13 @@ import (
 //     held (same process) or the history store shows open (a new process),
 //     which this Engine does not hold. Its arm_outcome reads
 //     off_reason=engine_rebuilt / daemon_restart.
+//   - would_target (P8 S0, 2026-12-07; abuse_shadow_vhost_target.go): one
+//     line after each auto_on_ctx, the segments a targeted arm would have
+//     challenged; the outcome row keeps it as shadow.would_target.
 //
-// It decides nothing: no arm, lift, hold or exemption reads it. The ledger is
+// It decides nothing, with one exception: P5b (vhost_arm_rehydrate.go)
+// re-arms its open arms after an Engine rebuild or a restart. No lift, hold
+// or exemption reads it otherwise. The ledger is
 // package state, like the traffic mix, so a detectors.conf save (a new
 // Engine) does not lose the arms it is recording. Bounded: armLedgerMaxOpen
 // open arms, armLedgerMaxClients clients per set per arm, armLedgerMaxLifts
@@ -112,7 +118,20 @@ type armRecord struct {
 	// never fired), audOK whether it passed the bar.
 	audAtHumans string
 	audOK       bool
+	// rehydrated: how many times a restart or a rebuild handed this arm on
+	// (P5b, vhost_arm_rehydrate.go); a restored arm's counts start after
+	// the last restart.
+	rehydrated int
+	// rehydFirst / rehydUntil: the first adoption of its current burst and
+	// the hold the last adoption gave it (rehydratePlan).
+	rehydFirst, rehydUntil time.Time
+	// rehydWarm: until then the adopting Engine's window is not full, so
+	// would_lift reason=cooled is not read (markCooled).
+	rehydWarm time.Time
 	onCtx       string // the auto_on_ctx readings
+	// target: the would_target reading at the arm (P8 S0, log only:
+	// abuse_shadow_vhost_target.go), "" when it was not taken.
+	target string
 }
 
 type armLift struct {
@@ -131,6 +150,9 @@ type armLedger struct {
 	// restoredHistory: the history store was read for open arms once in this
 	// process (auto_lost reason=daemon_restart is a once-per-process check).
 	restoredHistory bool
+	// lastEval: when an Engine last evaluated the arms with the automatic
+	// challenge on (armTick; P5b's downtime bound).
+	lastEval time.Time
 }
 
 var vhostArms = newArmLedger()
@@ -144,6 +166,7 @@ func (l *armLedger) reset() {
 	l.open = map[string]*armRecord{}
 	l.lifts = map[string]armLift{}
 	l.restoredHistory = false
+	l.lastEval = time.Time{}
 	l.mu.Unlock()
 }
 
@@ -215,6 +238,29 @@ func (l *armLedger) setCtx(host, ctx string) {
 	l.mu.Unlock()
 }
 
+// setTarget stores the would_target reading at the arm on the open arm (its
+// arm_outcome row carries it under shadow).
+func (l *armLedger) setTarget(host, target string) {
+	l.mu.Lock()
+	if a := l.open[host]; a != nil {
+		a.target = target
+	}
+	l.mu.Unlock()
+}
+
+// ownArm reads the host's OWN open arm (never its apex's: a www. row does
+// not inherit the apex's arm): its trigger and whole minutes since it
+// opened; ok false with none.
+func (l *armLedger) ownArm(host string, now time.Time) (trigger string, armMin int, ok bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	a := l.open[host]
+	if a == nil {
+		return "", 0, false
+	}
+	return a.trigger, int(armSince(a.on, now).Minutes()), true
+}
+
 // close ends the host's open arm and remembers the lift. ok is false when the
 // ledger held no arm for it (the arm predates the ledger, or the cap).
 func (l *armLedger) closeArm(host string, now time.Time) (a *armRecord, ok bool) {
@@ -270,7 +316,8 @@ func (l *armLedger) armForLocked(host string) *armRecord {
 }
 
 // noteChallenged books a request the edge answered with the challenge
-// (upstream cfm_challenge) to the host's open arm. The common case, no open
+// (an upstream cfm_challenge*: cfm_challenge_resume is a challenged POST
+// stored for replay) to the host's open arm. The common case, no open
 // arm, is one map read under the lock.
 func (l *armLedger) noteChallenged(host, ip, ua string) {
 	if host == "" || ip == "" {
@@ -394,6 +441,34 @@ func armRejectedUnsolved(a *armRecord) int {
 	return n
 }
 
+// The arm_farm reading (shadow, 2026-12-08): the arm's crowd fails the
+// challenge more than it solves it. f = rejected_unsolved + asked_clients
+// (clients, not events: a farm retries), against the browser solvers. On
+// the 2026-12-08 read (8 nodes, 404 closed arms with 30+ challenged) "f >=
+// 2 x solved and f >= 5" held on 0 of 34 people's arms (30 %+ solved) and
+// 229 of 370 farm-like ones (5 % or less); it was measured on arms with
+// armFarmMinChallenged+ challenged clients only, so a smaller arm never
+// reads 1. asked_clients counts a client who clicked Continue and passed
+// too (it is also a solver), as the read did; a would_ask member going live
+// raises it with no change in the crowd. Log only: nothing reads it.
+const (
+	armFarmMinClients    = 5
+	armFarmRatio         = 2
+	armFarmMinChallenged = 30
+)
+
+// armFarm reports the arm_farm reading for an arm so far, from its
+// rejected-and-never-solved count (armRejectedUnsolved, passed in so the
+// set is walked once).
+func armFarm(a *armRecord, rejUnsolved int) bool {
+	if len(a.chal) < armFarmMinChallenged {
+		return false
+	}
+	f := rejUnsolved + len(a.asked)
+	_, solved := armBrowserSolved(a)
+	return f >= armFarmMinClients && f >= armFarmRatio*solved
+}
+
 // addArmClient adds client k to set (made on first use), at most
 // armLedgerMaxClients; "" (no address) is not a client.
 func addArmClient(set map[string]struct{}, k string) map[string]struct{} {
@@ -415,7 +490,7 @@ func (l *armLedger) markCooled(host string, now time.Time) (since time.Duration,
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	a := l.open[host]
-	if a == nil || a.liftCooled > 0 {
+	if a == nil || a.liftCooled > 0 || now.Before(a.rehydWarm) {
 		return 0, false
 	}
 	a.liftCooled = armSince(a.on, now)
@@ -694,11 +769,24 @@ func (e *Engine) logArmContext(host, trigger string, info armOpenInfo, now time.
 	if !armHostOK(host) {
 		return
 	}
-	fields, rd := e.vhostProfileShortRender(e.vhostProfileShort(host), "-")
+	// With the would_target shadow on, the short window is taken once with
+	// its inputs (vhostProfileShortTarget) and read by both lines.
+	target := e.wouldTargetOn()
+	var v *vhostShort
+	if target {
+		v = e.vhostProfileShortTarget(host)
+	} else {
+		v = e.vhostProfileShort(host)
+	}
+	fields, rd := e.vhostProfileShortRender(v, "-")
 	// The anomaly badge's tells at the arm ride in the context the outcome
 	// row keeps (on_ctx, withheld from scoped callers): why the crowd looked
 	// wrong, readable after the arm is gone.
 	fields += " anomaly=" + anomalyField(anomalyTells(rd))
+	// vol_z / ref_ext at the arm (vhost_volume.go, shadow).
+	if e.cfg.AbuseShadow {
+		fields += vhostVol.fields(host, now)
+	}
 	skip := "-"
 	if trigger == "score_on" {
 		skip = "score_only"
@@ -716,6 +804,13 @@ func (e *Engine) logArmContext(host, trigger string, info armOpenInfo, now time.
 		}
 		logging.LogfCHALLENGES("[challenge][vhost] action=auto_on_ctx host=%s trigger=%s would_skip=%s rearm_gap=%s streak=%d would_hold=%s backoff=%s%s %s",
 			host, trigger, skip, gap, info.streak, armMinutes(info.wouldHold), backoff, info.nc, ctx)
+	}
+	// P8 S0 (log only): which segments of this crowd a targeted arm would
+	// have challenged; the outcome row keeps it (shadow.would_target).
+	if target {
+		if c := e.logWouldTarget(host, "arm", trigger, 0, v); c != "" {
+			vhostArms.setTarget(host, c)
+		}
 	}
 }
 
@@ -740,6 +835,10 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 	dur := armSince(a.on, now)
 	aud, _ := armAud(a.solverCC) // over the whole arm
 	rejUnsolved := armRejectedUnsolved(a)
+	farm := 0
+	if armFarm(a, rejUnsolved) {
+		farm = 1
+	}
 	if e.cfg.ChallengeLog {
 		capped := 0
 		if a.chalCapped {
@@ -749,10 +848,10 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 		if a.audAtHumans != "" {
 			humansAud = a.audAtHumans
 		}
-		logging.LogfCHALLENGES("[challenge][vhost] action=arm_outcome host=%s trigger=%s off_reason=%s dur=%s streak=%d challenged=%d challenged_bot=%d solved=%d solve_share=%s rejects=%d asks=%d clicks=%d would_lift_cooled=%s would_lift_humans=%s humans_aud=%s aud=%s capped=%d rejected_clients=%d rejected_unsolved=%d asked_clients=%d",
+		logging.LogfCHALLENGES("[challenge][vhost] action=arm_outcome host=%s trigger=%s off_reason=%s dur=%s streak=%d challenged=%d challenged_bot=%d solved=%d solve_share=%s rejects=%d asks=%d clicks=%d would_lift_cooled=%s would_lift_humans=%s humans_aud=%s aud=%s capped=%d rejected_clients=%d rejected_unsolved=%d asked_clients=%d arm_farm=%d rehydrated=%d",
 			a.host, a.trigger, offReason, armMinutes(dur), a.streak, len(a.chal), bots, solved, share,
 			a.rejects, a.asks, a.clicks, armMinutes(a.liftCooled), armMinutes(a.liftHumans), humansAud, aud, capped,
-			len(a.rejected), rejUnsolved, len(a.asked))
+			len(a.rejected), rejUnsolved, len(a.asked), farm, a.rehydrated)
 	}
 	p := map[string]interface{}{
 		"trigger":        a.trigger,
@@ -775,6 +874,11 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 	if a.chalCapped {
 		p["capped"] = true
 	}
+	// P5b: handed on by a restart / rebuild; after a restart the counts
+	// cover only what followed it.
+	if a.rehydrated > 0 {
+		p["rehydrated"] = a.rehydrated
+	}
 	// The shadow readings and the readings at the arm (contra= names the
 	// detection's tells) are operator policy: withheld from scoped callers.
 	shadow := map[string]interface{}{}
@@ -788,6 +892,10 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 	}
 	if aud != "-" {
 		shadow["aud"] = aud
+	}
+	shadow["arm_farm"] = farm == 1 // the detection's own reading: operator policy
+	if a.target != "" {
+		shadow["would_target"] = a.target
 	}
 	if len(shadow) > 0 {
 		p["shadow"] = shadow
@@ -816,10 +924,11 @@ func (e *Engine) armTick(now time.Time, autoOn bool) {
 	// Every tick, auto on or off: an arm the previous Engine booked after
 	// this Engine's first look, or every arm once the automatic challenge
 	// is switched off, would otherwise stay open and keep booking.
-	e.armReconcile(now)
+	e.armReconcile(now, autoOn)
 	if !autoOn {
 		return
 	}
+	vhostArms.noteEval(now) // after the reconcile, which reads the previous one
 	// The humans reading runs whatever the log switch: the outcome row and
 	// the next re-arm's backoff read it. Only the line needs CHALLENGE_LOG.
 	hits := vhostArms.checkHumans(now)
@@ -841,7 +950,7 @@ const armHistoryLookback = 24 * time.Hour
 // armReconcile closes, with an auto_lost line, the arms this Engine does not
 // hold: the previous Engine's (same process: engine_rebuilt) and, once per
 // process, the history store's still-open ones (daemon_restart).
-func (e *Engine) armReconcile(now time.Time) {
+func (e *Engine) armReconcile(now time.Time, autoOn bool) {
 	e.vhostMu.Lock()
 	held := make(map[string]bool, len(e.vhostUnderAttack))
 	for h, on := range e.vhostUnderAttack {
@@ -850,6 +959,14 @@ func (e *Engine) armReconcile(now time.Time) {
 		}
 	}
 	e.vhostMu.Unlock()
+	// P5b: the previous Engine's arms are adopted, not lost.
+	if e.canRehydrate(autoOn) {
+		for _, a := range vhostArms.adopt(e.armEngineID(), held, e.rehydrateAllowed, now,
+			e.cfg.ChallengeSuspiciousHolddown, e.rehydrateHorizon()) {
+			e.rehydrateArm(a.Host, a.Trigger, "engine_rebuilt", a.On, a.RehydUntil)
+			held[a.Host] = true
+		}
+	}
 	for _, a := range vhostArms.lostTo(e.armEngineID(), held, now) {
 		e.logArmLost(a.host, a.trigger, a.on, "engine_rebuilt")
 		e.writeArmOutcome(a, "engine_rebuilt", now)
@@ -863,7 +980,29 @@ func (e *Engine) armReconcile(now time.Time) {
 	first := !vhostArms.restoredHistory
 	vhostArms.restoredHistory = true
 	vhostArms.mu.Unlock()
-	if !first || e.history == nil {
+	if !first {
+		return
+	}
+	// P5b: the snapshot's arms, within the downtime bound.
+	saved, snap := takeRestoredArms()
+	if e.canRehydrate(autoOn) && e.snapFresh(saved, now) {
+		hosts := make([]string, 0, len(snap))
+		for h := range snap {
+			hosts = append(hosts, h)
+		}
+		sort.Strings(hosts)
+		for _, h := range hosts {
+			a := snap[h]
+			if held[h] || !armHostOK(h) || a.On.After(now) || !e.rehydrateAllowed(h, a.Trigger) {
+				continue
+			}
+			if until, ok := vhostArms.restore(a, e.armEngineID(), now, e.cfg.ChallengeSuspiciousHolddown, e.rehydrateHorizon()); ok {
+				e.rehydrateArm(h, a.Trigger, "daemon_restart", a.On, until)
+				held[h] = true
+			}
+		}
+	}
+	if e.history == nil {
 		return
 	}
 	for host, o := range e.openArmsFromHistory(now) {

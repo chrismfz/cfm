@@ -176,12 +176,18 @@ source detection) and `detectors.d` overlays (`detconf` layering).
 
 ## 8. Traffic classifier / abuse defense
 
-**Plan of record: `docs/abuse-defense-master-plan.md`** (the one roadmap +
-decision log for challenge / classifier / fingerprint reputation, both repos;
-its §5 is the only live to-do list). Progress journal:
-`docs/abuse-defense-progress.md`. Design: `docs/traffic-classifier.md`,
-`docs/challenge-score.md`, `docs/under-attack-mode.md`,
-`cfm-web:docs/fingerprint-reputation.md`. This section is only an index.
+**Plans of record: `docs/challenge.md`** (the challenge: doctrine, score,
+grains, decision log; its §14 is the live to-do list) **and
+`docs/challenge-arming.md`** (when a vhost or an IP gets challenged; its §8 is
+the live to-do list). Progress journal: `docs/abuse-defense-progress.md`.
+Design: `docs/under-attack-mode.md`, `cfm-web:docs/fingerprint-reputation.md`.
+This section is only an index.
+
+- **An in-daemon HBOS anomaly score (`hbos=`, P6)** — [decided] 2026-12-12,
+  not built: two replays (AUC 0.50, then 0.66 one-sided) showed it detects
+  spread and volume, which `vol_z` reads directly and better; its
+  categorical twin `shift=` points the wrong way. `docs/challenge-arming.md`
+  §6.2 and §7.
 
 ## 9. Webshell-drop safety net (cfm-lsm → ClamAV → edge attribution)
 
@@ -265,16 +271,6 @@ binds `::1`.
   someone else's whole /64 (as the kernel autoblock stays per address).
   Revisit only if the burn-in shows a client rotating its /64 there.
 
-- **A malpath hit inside another rule's challenge cooldown sets no v2 mark**
-  — [open]. Found by the /64 counters review (2026-11-20), pre-existing
-  and IPv4 too: the webdetector's per-IP challenge rules share one emit gate
-  per address (5 s), and the sink's `CHALLENGE_COOLDOWN` (45 m shipped)
-  returns before `ChallengeIPWithReason`, where the `CHALLENGE_PATHS` v2
-  mark and clearance revoke are written. So an address challenged by
-  another rule (unique paths, a threshold) first gets no malpath mark or
-  revoke for the cooldown. A gate of its own for `CHALLENGE_PATHS` in the
-  detector alone did not help (the sink swallows it): fix both, as one
-  change, by letting a v2-arming alert pass or upgrade the sink cooldown.
 - **The RFC1918 peer bypass at cfm.lua Step 0a** — [open]. Found while
   closing the `fe80::` self bypass (2026-11-19): a direct (non-Cloudflare)
   peer in 10/8, 172.16/12 or 192.168/16 skips WAF and challenge, so a host on

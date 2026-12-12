@@ -9,7 +9,7 @@ A vhost challenge lets some clients through by design:
 
 That is right on an ordinary day. It is wrong when those very clients are the problem. On 2026-10-27 Applebot crawled one shop from about 1 300 IPs in 10 minutes. A vhost challenge could not stop it, and nothing else at the edge reached a bypass-listed client either: Step 0 returns before the challenge, the WAF, the traffic rules and `cfm bots`.
 
-A **lockdown** is the emergency brake for that case. It is an attribute of a **manual** vhost challenge. While it holds, that vhost's challenge has **no client exemption at all**. Crawlers cannot solve a challenge, so they are shut out of the vhost; people solve it as on any challenged vhost.
+A **lockdown** is the emergency brake for that case. It is an attribute of a **manual** vhost challenge. While it holds, that vhost's challenge has **no client exemption at all**. (The crawler-file lift, [`challenge-arming.md`](challenge-arming.md) §1.5, never runs under a manual arm, so a lockdown has nothing more to withdraw there; the bridge checks the lockdown too.) Crawlers cannot solve a challenge, so they are shut out of the vhost; people solve it as on any challenged vhost.
 
 ## What still passes
 
@@ -45,7 +45,7 @@ Scoped (cPanel tenant) tokens may lock down their own vhosts, like any manual ch
 Audit:
 
 - `challenge_vhost_lockdown` history rows (`lockdown`, `until`, `actor`);
-- `action=manual_lockdown` / `action=lockdown_restore` lines in `cfm.challenges.log`;
+- `action=manual_lockdown` / `action=lockdown_restore` rows in the challenges log (`cfm.challenges.json.log`);
 - `lockdown_until` on a `challenge_vhost_manual_on` row whose re-arm kept one.
 
 ## How it works

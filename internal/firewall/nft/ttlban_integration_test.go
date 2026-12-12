@@ -20,3 +20,10 @@ func TestLiveNFTTTLBansSurviveRestart(t *testing.T) {
 func TestLiveNFTClientSlash64Bans(t *testing.T) {
 	bantest.RunClientSlash64Bans(t, func() firewall.Backend { return New() })
 }
+
+// SMTP_BLOCK on / redirect / off and the self-set sync, against a live nft:
+//
+//	unshare -rn env CFM_NFT_INTEGRATION=1 go test ./internal/firewall/nft/ -run LiveNFTSMTPBlock -v
+func TestLiveNFTSMTPBlockAndSelfSync(t *testing.T) {
+	bantest.RunSMTPBlockAndSelfSync(t, func() firewall.Backend { return New() })
+}

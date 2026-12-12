@@ -108,7 +108,7 @@ func okStateProbe(ip, host, scope, ua, origVh, origIP, finalVh, finalIP string, 
 		ago = now.Sub(time.Unix(0, solvedAt)).Round(time.Second).String()
 	}
 	okProbeLogf("[challenge] okstate mode=%s ip=%s host=%s scope=%s vh=%s ipa=%s solved_ago=%s ua=%q",
-		mode, ip, host, scope, origVh, origIP, ago, boundStr(ua, solveMaxUA))
+		mode, ip, logToken(host), scope, origVh, origIP, ago, boundStr(ua, solveMaxUA))
 }
 
 // resetOKProbeForTest empties both stores.

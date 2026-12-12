@@ -1,5 +1,5 @@
 -- cfm_fppolicy.lua — edge-local lookup of fleet-armed fingerprint policies
--- (master plan E3 node slice; central store: cfm-web fingerprint_policies).
+-- (docs/challenge.md, E3, node slice; central store: cfm-web fingerprint_policies).
 --
 -- WHAT THIS DOES
 --

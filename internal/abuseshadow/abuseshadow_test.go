@@ -499,3 +499,54 @@ func TestSummarizeRetiredOrigin403(t *testing.T) {
 		t.Fatalf("a retired line counted beyond the totals: %+v", s)
 	}
 }
+
+// form_abuse lines: verbatim from webdetector formLine (form_abuse.go, the
+// incident test's scenario); lineForm1 and lineForm4 change only values.
+const (
+	lineForm1 = `2026-12-09 10:20:00 [abuse-shadow] signal=form_abuse verdict=would_shadow host=shop.example.gr path=/my-account kind=register posts10m=4 posts24h=12 ok24h=3 base=1 base_days=0 clients=11 nets=2 asns=2 fast_p50=-1 fast_site_p50=-1 timed=0 seq=100 ajax=0 json=0 non_browser=0 st=2xx:0,3xx:12,4xx:0,5xx:0,other:0,chal:0,edge:0 readers=12 lift_net=185.77.77.0/24:?:95 lift_asn=AS1077:?:95 would_arm=0 would_mark=1 rule=- why=readers_unknown,seq,base_young`
+	lineForm2 = `2026-12-09 10:45:00 [abuse-shadow] signal=form_abuse verdict=would_arm host=shop.example.gr path=/my-account kind=register posts10m=4 posts24h=21 ok24h=21 base=1 base_days=0 clients=11 nets=2 asns=2 fast_p50=-1 fast_site_p50=-1 timed=0 seq=100 ajax=0 json=0 non_browser=0 st=2xx:0,3xx:21,4xx:0,5xx:0,other:0,chal:0,edge:0 readers=120 lift_net=185.77.77.0/24:228.6:95 lift_asn=AS1077:228.6:95 would_arm=1 would_mark=10 rule=relative why=lift_net,lift_asn,seq,base_young,x_base`
+	lineForm3 = `2026-12-09 11:00:00 [abuse-shadow] signal=form_abuse verdict=would_arm host=shop.example.gr path=/my-account kind=register posts10m=0 posts24h=21 ok24h=21 base=1 base_days=0 clients=11 nets=2 asns=2 fast_p50=-1 fast_site_p50=-1 timed=0 seq=100 ajax=0 json=0 non_browser=0 st=2xx:0,3xx:21,4xx:0,5xx:0,other:0,chal:0,edge:0 readers=130 lift_net=185.77.77.0/24:247.6:95 lift_asn=AS1077:247.6:95 would_arm=1 would_mark=10 rule=relative why=lift_net,lift_asn,seq,base_young,x_base`
+	lineForm4 = `2026-12-09 11:00:00 [abuse-shadow] signal=form_abuse verdict=would_shadow host=blog.example.gr path=/contact kind=contact posts10m=0 posts24h=10 ok24h=10 base=9 base_days=14 clients=10 nets=9 asns=8 fast_p50=10000 fast_site_p50=10000 timed=10 seq=10 ajax=0 json=0 non_browser=0 st=2xx:10,3xx:0,4xx:0,5xx:0,other:0,chal:0,edge:0 readers=900 lift_net=62.5.5.0/24:1.0:20 lift_asn=AS1005:1.0:20 would_arm=0 would_mark=0 rule=- why=-`
+)
+
+func TestSummarizeFormAbuse(t *testing.T) {
+	e, ok := Parse(lineForm2)
+	if !ok || e.Signal != "form_abuse" || e.Host != "shop.example.gr" || e.FormPath != "/my-account" ||
+		e.FormKind != "register" || e.Posts24h != 21 || e.OK24h != 21 || !e.WouldArm || e.FormRule != "relative" {
+		t.Fatalf("parse: ok=%v %+v", ok, e)
+	}
+	s := Summarize([]string{lineForm1, lineForm2, lineForm3, lineForm4, lineNoise})
+	fa := s.FormAbuse
+	if fa == nil || fa.Lines != 4 || fa.WouldArm != 2 || len(fa.Endpoints) != 2 {
+		t.Fatalf("summary: %+v", fa)
+	}
+	top := fa.Endpoints[0]
+	// the peak line's own reading (21 POSTs, 21 ok, relative), never stitched
+	if top.Host != "shop.example.gr" || top.Path != "/my-account" || top.Lines != 3 || top.WouldArm != 2 ||
+		top.Posts24h != 21 || top.OK24h != 21 || top.Rule != "relative" {
+		t.Fatalf("top: %+v", top)
+	}
+	if fa.Endpoints[1].Path != "/contact" || fa.Endpoints[1].WouldArm != 0 {
+		t.Fatalf("second: %+v", fa.Endpoints[1])
+	}
+	if len(s.BySignal) != 1 || s.BySignal[0].Key != "form_abuse" || s.BySignal[0].Count != 4 {
+		t.Fatalf("by_signal: %+v", s.BySignal)
+	}
+	if q := Summarize([]string{lineOutlier1}); q.FormAbuse != nil {
+		t.Fatalf("no form lines must omit the section: %+v", q.FormAbuse)
+	}
+}
+
+// The solver-farm JA4N shadow lines (signal=farm_ja4n, farm_tlsfp,
+// farm_ja4n_cov) carry no verdict and are raw-only: Summarize counts none.
+func TestSummarize_SkipsSolverFarmJA4NShadowLines(t *testing.T) {
+	lines := []string{
+		"2026-12-12 14:00:00 [abuse-shadow] signal=farm_ja4n host=shop.example ja4n=t13d1516h2_x tracks=fp_concentration solves=12 ips=12 subnets=12 countries=12 hosts=0 share=- spi=1.00 tlsfp_flag=1 asn_top=AS?:12 asn_n=12 cluster=fp_concentration n=12 hs=0:12 input=0 input_grcy=0 input_none=12 cc_top=DE:12 truncated=0",
+		"2026-12-12 14:00:00 [abuse-shadow] signal=farm_tlsfp host=shop.example tls_fp=c28caa00 tracks=fp_concentration solves=12 ips=12 subnets=12 countries=12 hosts=0 share=- spi=1.00 asn_top=- n=0",
+		"2026-12-12 14:00:00 [abuse-shadow] signal=farm_ja4n_cov since=2026-12-12T13:00:00Z solves=40 ja4n=39 missing=1",
+	}
+	s := Summarize(lines)
+	if s.Total != 0 || len(s.BySignal) != 0 || s.UniqueHosts != 0 {
+		t.Fatalf("summary counted shadow lines: total=%d by_signal=%v hosts=%d", s.Total, s.BySignal, s.UniqueHosts)
+	}
+}

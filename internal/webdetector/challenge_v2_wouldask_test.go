@@ -121,6 +121,42 @@ func TestWouldAskEdges(t *testing.T) {
 	if ko.WouldAsk != "res_x+hs_mid" || !ko.WouldAskKeyOnly || !strings.Contains(ko.ShadowScoreSuffix(), " would_ask=res_x+hs_mid would_ask_in=key") {
 		t.Fatalf("key-only: %q %v %q", ko.WouldAsk, ko.WouldAskKeyOnly, ko.ShadowScoreSuffix())
 	}
+	// One pointermove, no movement (would_ask_in=ptr1): read, marked, never asked
+	// unless CHALLENGE_V2_ASK_PTR1 is on. Movement, a second pointer event,
+	// touch or a key keep it a real-input solve (no would_ask).
+	var mv0, mv12 float64 = 0, 12
+	p1 := ChallengeSolve{Scope: "web", HumanityScored: true, HumanityScore: 40, Res: "x--"}
+	p1.observeWouldAsk(&humanitySignals{PTR: &one, TCH: &zero, KEY: &zero, MV: &mv0}, true)
+	if p1.WouldAsk != "res_x+hs_mid" || !p1.WouldAskPtr1 || p1.WouldAskKeyOnly ||
+		!strings.Contains(p1.ShadowScoreSuffix(), " would_ask=res_x+hs_mid would_ask_in=ptr1") {
+		t.Fatalf("ptr1: %q %v %q", p1.WouldAsk, p1.WouldAskPtr1, p1.ShadowScoreSuffix())
+	}
+	// An absent mv (an older page) is not "no movement".
+	nomv := ChallengeSolve{Scope: "web", HumanityScored: true, HumanityScore: 40, Res: "x--"}
+	nomv.observeWouldAsk(&humanitySignals{PTR: &one, TCH: &zero, KEY: &zero}, true)
+	if nomv.WouldAskPtr1 || nomv.WouldAsk != "" {
+		t.Fatalf("ptr:1 with no mv read as ptr1: %v %q", nomv.WouldAskPtr1, nomv.WouldAsk)
+	}
+	// No member fired, but ask_ctx is written: the marker rides along, so a
+	// read never counts the ptr1 pass as a no-input one.
+	quiet := ChallengeSolve{Scope: "web", HumanityScored: true, Host: "farmed.gr", Src: []string{"vhost:suspicious_vhost"}}
+	quiet.observeWouldAsk(&humanitySignals{PTR: &one, TCH: &zero, KEY: &zero, MV: &mv0}, true)
+	if quiet.WouldAsk != "" || quiet.AskCtx == "" || !strings.Contains(quiet.ShadowScoreSuffix(), " would_ask_in=ptr1 ask_ctx=") {
+		t.Fatalf("ptr1 with no member: ask=%q ctx=%q line=%q", quiet.WouldAsk, quiet.AskCtx, quiet.ShadowScoreSuffix())
+	}
+	two := 2
+	for name, sig := range map[string]*humanitySignals{
+		"moved":      {PTR: &one, TCH: &zero, KEY: &zero, MV: &mv12},
+		"two events": {PTR: &two, TCH: &zero, KEY: &zero, MV: &mv0},
+		"touch too":  {PTR: &one, TCH: &one, KEY: &zero, MV: &mv0},
+		"key too":    {PTR: &one, TCH: &zero, KEY: &one, MV: &mv0},
+	} {
+		x := ChallengeSolve{Scope: "web", HumanityScored: true, HumanityScore: 40, Res: "x--"}
+		x.observeWouldAsk(sig, true)
+		if x.WouldAsk != "" || x.WouldAskPtr1 {
+			t.Errorf("%s: real input must not be read as ptr1: %q %v", name, x.WouldAsk, x.WouldAskPtr1)
+		}
+	}
 	// Meta's .fbsv.net proxies (in-app browsers) stay in.
 	fb := ChallengeSolve{Scope: "web", HumanityScored: true, HumanityScore: 40, Res: "x--", PTR: "fwdproxy-ash-001.fbsv.net"}
 	fb.observeWouldAsk(nil, true)

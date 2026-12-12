@@ -590,3 +590,20 @@ func TestWAFEngineSummary_ScopeFiltered(t *testing.T) {
 		t.Fatalf("scoped waf summary rows: expected only mysite.com row, got %+v", out.Rows)
 	}
 }
+
+// The challenge groups (G0) are fleet-wide clients of every tenant: admin only.
+func TestChallenge_Groups_AdminOnly(t *testing.T) {
+	_, mux := newStep3Engine(t)
+	for _, path := range []string{"/api/v1/challenge/groups", "/api/v1/challenge/group?id=x"} {
+		rr := get(mux, scopedCtx("example.com"), path)
+		if rr.Code != http.StatusForbidden {
+			t.Fatalf("scoped %s: expected 403, got %d body=%s", path, rr.Code, rr.Body.String())
+		}
+	}
+	if rr := get(mux, adminCtx(), "/api/v1/challenge/groups"); rr.Code != http.StatusOK {
+		t.Fatalf("admin groups: expected 200, got %d", rr.Code)
+	}
+	if rr := get(mux, adminCtx(), "/api/v1/challenge/group?id=nope"); rr.Code != http.StatusNotFound {
+		t.Fatalf("admin group unknown id: expected 404, got %d", rr.Code)
+	}
+}

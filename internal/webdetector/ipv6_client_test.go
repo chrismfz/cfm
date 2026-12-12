@@ -108,17 +108,17 @@ func TestUniqueIPsCountsClients(t *testing.T) {
 // A /64 over a per-IP challenge threshold is challenged on each of its
 // addresses; only one of the alerts notifies.
 func TestChallengeFansOutToTheClientsAddresses(t *testing.T) {
-	e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute, ChallengeIPMalformedMin: 3, ChallengeNotify: true})
+	e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute, ChallengeIPNoUAMin: 3, ChallengeNotify: true})
 	now := float64(time.Now().Unix())
 	for i, ip := range []string{"2001:db8:1:2::a", "2001:db8:1:2::b", "2001:db8:1:2::b", "2001:db8:1:2::c"} {
-		e.ingest(LogRec{TS: now + float64(i), IP: ip, Host: "example.com", Method: "get", URI: "/x", Status: 400, UA: "ua"}, "raw")
+		e.ingest(LogRec{TS: now + float64(i), IP: ip, Host: "example.com", Method: "get", URI: "/x", Status: 404, UA: ""}, "raw")
 	}
 	out := make(chan core.Alert, 16)
 	e.emitIPChallenges(time.Now(), out)
 	close(out)
 	got := map[string]string{}
 	for a := range out {
-		if a.Extra["rule"] != "CHALLENGE_MALFORMED" {
+		if a.Extra["rule"] != "CHALLENGE_NO_UA" { // was CHALLENGE_MALFORMED, retired 2026-12-08
 			continue
 		}
 		if a.Extra["client"] != "2001:db8:1:2::/64" {
@@ -167,15 +167,17 @@ func TestEveryPerIPChallengeAggregatorGroupsClients(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(b)
-	if n := strings.Count(src, "groupIPAggs("); n != 5 {
-		t.Fatalf("groupIPAggs calls: %d, want 5", n)
+	// Four per-IP aggregators since CHALLENGE_MALFORMED's retirement
+	// (2026-12-08).
+	if n := strings.Count(src, "groupIPAggs("); n != 4 {
+		t.Fatalf("groupIPAggs calls: %d, want 4", n)
 	}
-	if n := strings.Count(src, "expandClients("); n != 4 { // CHALLENGE_PATHS expands its ranked candidates
-		t.Fatalf("expandClients calls: %d, want 4", n)
+	if n := strings.Count(src, "expandClients("); n != 3 { // CHALLENGE_PATHS expands its ranked candidates
+		t.Fatalf("expandClients calls: %d, want 3", n)
 	}
 	for _, call := range []string{"tk.can(", "tk.take(", "tk.notify("} {
-		if n := strings.Count(src, call); n != 5 {
-			t.Fatalf("%s calls: %d, want 5", call, n)
+		if n := strings.Count(src, call); n != 4 {
+			t.Fatalf("%s calls: %d, want 4", call, n)
 		}
 	}
 }
@@ -217,10 +219,12 @@ func TestEmitIPBlocksOncePerClient(t *testing.T) {
 // address (however busy) is not challenged and shields no neighbour, and
 // the members beyond each client's first are bounded per tick.
 func TestChallengeMembersOwnGatesAndBudget(t *testing.T) {
+	// No-UA requests (CHALLENGE_NO_UA; the rule this test used,
+	// CHALLENGE_MALFORMED, was retired 2026-12-08).
 	malformed := func(e *Engine, ips ...string) {
 		now := float64(time.Now().Unix())
 		for i, ip := range ips {
-			e.ingest(LogRec{TS: now + float64(i), IP: ip, Host: "example.com", Method: "get", URI: "/x", Status: 400, UA: "ua"}, "raw")
+			e.ingest(LogRec{TS: now + float64(i), IP: ip, Host: "example.com", Method: "get", URI: "/x", Status: 404, UA: ""}, "raw")
 		}
 	}
 	drain := func(e *Engine) map[string]core.Alert {
@@ -229,13 +233,13 @@ func TestChallengeMembersOwnGatesAndBudget(t *testing.T) {
 		close(out)
 		got := map[string]core.Alert{}
 		for a := range out {
-			if a.Extra["rule"] == "CHALLENGE_MALFORMED" {
+			if a.Extra["rule"] == "CHALLENGE_NO_UA" {
 				got[a.Key] = a
 			}
 		}
 		return got
 	}
-	cfg := Config{Every: time.Second, Window: 2 * time.Minute, ChallengeIPMalformedMin: 3, ChallengeNotify: true}
+	cfg := Config{Every: time.Second, Window: 2 * time.Minute, ChallengeIPNoUAMin: 3, ChallengeNotify: true}
 
 	e := NewEngine(cfg)
 	e.chalExcludeFunc = func(ip, host, ua, asn, ptr, rule string) (string, bool) {
@@ -368,7 +372,7 @@ func TestPerIPChallengeRulesJudgeTheClient(t *testing.T) {
 	}{
 		{"CHALLENGE_UNIQPATHS_IP", Config{ChallengeIPUniqPathsEnabled: true, ChallengeIPUniqPathsMin: 3}, func(i int) (string, string) { return fmt.Sprintf("/p%d", i), "ua" }},
 		{"CHALLENGE_NO_UA", Config{ChallengeIPNoUAMin: 3}, func(i int) (string, string) { return "/x", "" }},
-		{"CHALLENGE_UNIQUA", Config{ChallengeIPUniqUAMin: 3}, func(i int) (string, string) { return "/x", fmt.Sprintf("ua%d", i) }},
+		{"CHALLENGE_UNIQUA", Config{ChallengeIPUniqUAMin: 3, ChallengeIPUniqUAMode: "enforce"}, func(i int) (string, string) { return "/x", fmt.Sprintf("ua%d", i) }},
 	}
 	for _, c := range cases {
 		t.Run(c.rule, func(t *testing.T) {
@@ -476,4 +480,31 @@ func noUAChallenged(t *testing.T, uris []string, status int) bool {
 		}
 	}
 	return false
+}
+
+// A malpath hit is emitted even when another rule emitted for the same IP
+// after it (the shared last-emit map once hid it: the hit was not newer than
+// that emit, so no CHALLENGE_PATHS decision, mark or revoke was ever set).
+func TestChallengePathsNotHiddenByAnotherRulesEmit(t *testing.T) {
+	e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute, ChallengePathsEnabled: true, ChallengePathsList: []string{"2:/.env"}, ChallengePathsCount: 2})
+	t0 := float64(time.Now().Add(-30 * time.Second).Unix())
+	const ip = "203.0.113.50"
+	for i := 0; i < 2; i++ {
+		e.ingest(LogRec{TS: t0 + float64(i), IP: ip, Host: "example.com", Method: "get", URI: "/.env", Status: 404, UA: "ua"}, "raw")
+	}
+	// Another rule (an error-ratio threshold) emitted for the IP after the
+	// malpath hits.
+	e.emitMu.Lock()
+	e.ipLastChalEmit[ip] = time.Now().Add(-10 * time.Second)
+	e.emitMu.Unlock()
+	out := make(chan core.Alert, 8)
+	e.emitIPChallenges(time.Now(), out)
+	close(out)
+	found := false
+	for a := range out {
+		found = found || (a.Extra["rule"] == "CHALLENGE_PATHS" && a.Key == ip)
+	}
+	if !found {
+		t.Fatal("the malpath hit was hidden by another rule's later emit")
+	}
 }

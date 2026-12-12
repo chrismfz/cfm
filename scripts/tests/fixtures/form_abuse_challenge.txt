@@ -1,0 +1,223 @@
+# Shared vectors for the cfm-admin "form_abuse_challenge" recipe
+# (internal/webui/static/assets/webdet/rules-model.js FORM_PLATFORMS).
+# TAB-separated. Two kinds of line:
+#   pattern	<path_any pattern>
+#     every pattern the recipe builds with every platform and every option on
+#     (signup, reset, contact, submit, the account page), in build order;
+#     rules-model.test.js fails when the build and this list differ, so the Go
+#     side always tests what the page sends;
+#   case	<path>	<query string or <empty>>	<match|nomatch>
+#     a request (the DECODED path, as the edge sends it) and whether ANY of
+#     the patterns matches it.
+# Read by rules-model.test.js (pathPatternMatches, the page's mirror) and by
+# internal/webdetector/form_abuse_challenge_parity_test.go (normalizeMatch +
+# ruleMatchFilters, what the daemon enforces).
+pattern	/register
+pattern	/*/register
+pattern	/*/register/
+pattern	/registration
+pattern	/*/registration
+pattern	/*/registration/
+pattern	/signup
+pattern	/*/signup
+pattern	/*/signup/
+pattern	/sign-up
+pattern	/*/sign-up
+pattern	/*/sign-up/
+pattern	/create-account
+pattern	/*/create-account
+pattern	/*/create-account/
+pattern	/*wp-login.php?action=register
+pattern	/*wp-signup.php
+pattern	/*user/register
+pattern	/*index.php?option=com_users&view=registration
+pattern	/*index.php?option=com_users&task=registration.register
+pattern	/*component/users/registration
+pattern	/*component/users*?view=registration
+pattern	/*component/users*?task=registration.register
+pattern	/*?task=registration.register
+pattern	/*index.php?route=account/register
+pattern	/*index.php?route=account/register.register
+pattern	/*index.php?route=account/register|register
+pattern	/*index.php?controller=registration
+pattern	/*index.php?controller=authentication&create_account=1
+pattern	/*login?create_account=1
+pattern	/*index.php?dispatch=profiles.add
+pattern	/*profiles-add*
+pattern	/*customer/account/create*
+pattern	/register.php
+pattern	/*/register.php
+pattern	/*ucp.php?mode=register
+pattern	/*login/signup.php
+pattern	/my-account
+pattern	/*/my-account
+pattern	/*/my-account/*
+pattern	/*wp-login.php?action=lostpassword
+pattern	/*wp-login.php?action=rp
+pattern	/*wp-login.php?action=resetpass
+pattern	/*my-account/lost-password
+pattern	/*my-account/lost-password/*
+pattern	/*user/password
+pattern	/*index.php?option=com_users&view=reset
+pattern	/*index.php?option=com_users&task=reset.request
+pattern	/*component/users/reset
+pattern	/*component/users*?view=reset
+pattern	/*component/users*?task=reset.request
+pattern	/*?task=reset.request
+pattern	/*index.php?route=account/forgotten
+pattern	/*index.php?route=account/forgotten.confirm
+pattern	/*index.php?route=account/forgotten|confirm
+pattern	/*index.php?controller=password
+pattern	/*password-recovery
+pattern	/*index.php?dispatch=auth.recover_password
+pattern	/*customer/account/forgotpassword*
+pattern	/pwreset.php
+pattern	/*/pwreset.php
+pattern	/*index.php?rp=/password/reset
+pattern	/password/reset
+pattern	/clients/password/reset
+pattern	/*index.php/password/reset*
+pattern	/*ucp.php?mode=sendpassword
+pattern	/*login/forgot_password.php
+pattern	/contact
+pattern	/kontakt
+pattern	/epikoinonia
+pattern	/επικοινωνία
+pattern	/*/contact
+pattern	/*/contact/
+pattern	/*/contact-us
+pattern	/*/contact-us/
+pattern	/*/contacts
+pattern	/*/contacts/
+pattern	/*/kontakt
+pattern	/*/kontakt/
+pattern	/*/epikoinonia
+pattern	/*/epikoinonia/
+pattern	/*/επικοινωνία
+pattern	/*/επικοινωνία/
+pattern	/*index.php?option=com_contact&view=contact
+pattern	/*component/contact/*
+pattern	/*index.php?route=information/contact
+pattern	/*index.php?controller=contact
+pattern	/contact.php
+pattern	/*/contact.php
+pattern	/*memberlist.php?mode=contactadmin
+pattern	/*user/contactsitesupport.php
+pattern	/*wp-json/contact-form-7/v1/contact-forms/*/feedback
+pattern	/*index.php?route=information/contact.send
+pattern	/*index.php?route=information/contact|send
+#
+# The signup / reset endpoints of each platform.
+case	/register	<empty>	match
+case	/register/	<empty>	match
+case	/el/register/	<empty>	match
+case	/de/registration/	<empty>	match
+case	/signup	<empty>	match
+case	/en/sign-up/	<empty>	match
+case	/create-account/	<empty>	match
+case	/wp-login.php	action=register	match
+case	/wp-login.php	action=REGISTER	match
+case	/wp-login.php	action=%72egister	match
+case	/blog/wp-login.php	action=lostpassword	match
+case	/wp-login.php	action=rp&key=abc&login=x	match
+case	/wp-signup.php	<empty>	match
+case	/my-account/lost-password/	<empty>	match
+case	/el/my-account/lost-password/	<empty>	match
+case	/my-account/	<empty>	match
+case	/el/my-account/	<empty>	match
+case	/my-account/orders/	<empty>	match
+case	/user/register	<empty>	match
+case	/el/user/password	<empty>	match
+case	/index.php	option=com_users&view=registration	match
+case	/index.php	option=com_users&task=registration.register	match
+case	/component/users/registration	<empty>	match
+case	/index.php/component/users/reset	<empty>	match
+case	/component/users/	view=registration&Itemid=101	match
+case	/component/users/	task=registration.register	match
+case	/el/registration	task=registration.register	match
+case	/eggrafi	task=registration.register	match
+case	/el/anaktisi	task=reset.request	match
+case	/index.php	route=account/register	match
+case	/shop/index.php	route=account/register.register&language=en-gb	match
+case	/index.php	route=account/forgotten|confirm	match
+case	/index.php	controller=registration	match
+case	/index.php	controller=authentication&create_account=1	match
+case	/el/login	create_account=1	match
+case	/en/password-recovery	<empty>	match
+case	/index.php	dispatch=profiles.add	match
+case	/profiles-add/	<empty>	match
+case	/customer/account/create/	<empty>	match
+case	/customer/account/createpost/	<empty>	match
+case	/el/customer/account/forgotpassword/	<empty>	match
+case	/register.php	<empty>	match
+case	/clients/register.php	<empty>	match
+case	/clients/pwreset.php	<empty>	match
+case	/clients/index.php	rp=/password/reset	match
+case	/password/reset	<empty>	match
+case	/clients/password/reset	<empty>	match
+case	/clients/index.php/password/reset	<empty>	match
+case	/forum/ucp.php	mode=register	match
+case	/ucp.php	mode=sendpassword	match
+case	/login/signup.php	<empty>	match
+case	/moodle/login/forgot_password.php	<empty>	match
+#
+# Contact pages and submit endpoints (contact / submit options).
+case	/contact	<empty>	match
+case	/contact-us/	<empty>	match
+case	/contacts/	<empty>	match
+case	/el/contact/	<empty>	match
+case	/en/contact-us	<empty>	match
+case	/kontakt/	<empty>	match
+case	/epikoinonia	<empty>	match
+case	/epikoinonia/	<empty>	match
+case	/επικοινωνία/	<empty>	match
+case	/el/επικοινωνία/	<empty>	match
+case	/contact/index/post/	<empty>	match
+case	/index.php	option=com_contact&view=contact&id=1	match
+case	/component/contact/contact/1-main	<empty>	match
+case	/index.php	route=information/contact	match
+case	/index.php	route=information/contact.send	match
+case	/index.php	route=information/contact|send	match
+case	/index.php	controller=contact	match
+case	/contact.php	<empty>	match
+case	/clients/contact.php	<empty>	match
+case	/memberlist.php	mode=contactadmin	match
+case	/forum/memberlist.php	mode=contactadmin	match
+case	/user/contactsitesupport.php	<empty>	match
+case	/wp-json/contact-form-7/v1/contact-forms/1781/feedback	<empty>	match
+case	/blog/wp-json/contact-form-7/v1/contact-forms/12/feedback	<empty>	match
+case	/about-us/	<empty>	nomatch
+case	/products/contact-lenses/	<empty>	nomatch
+case	/wp-json/contact-form-7/v1/contact-forms/1781	<empty>	nomatch
+case	/wp-json/wp/v2/posts	<empty>	nomatch
+case	/index.php	route=information/information	nomatch
+case	/memberlist.php	mode=viewprofile	nomatch
+#
+# Pages the recipe must leave alone: the site itself, the login forms, other routes.
+case	/	<empty>	nomatch
+case	/product/caramelized-almonds/	<empty>	nomatch
+case	/wp-login.php	<empty>	nomatch
+case	/wp-login.php	action=logout	nomatch
+case	/wp-admin/admin-ajax.php	<empty>	nomatch
+case	/wp-content/plugins/x/ajax-register.php	<empty>	nomatch
+case	/wp-content/themes/y/send-contact.php	<empty>	nomatch
+case	/index.php	route=product/product	nomatch
+case	/index.php	option=com_content	nomatch
+case	/index.php	controller=authentication	nomatch
+case	/login	<empty>	nomatch
+case	/user/login	<empty>	nomatch
+case	/customer/account/login/	<empty>	nomatch
+case	/ucp.php	mode=login	nomatch
+case	/.well-known/acme-challenge/token	<empty>	nomatch
+case	/.well-known/pki-validation/fileauth.txt	<empty>	nomatch
+case	/api/password/reset	<empty>	nomatch
+case	/index.php	task=article.edit	nomatch
+#
+# Known limits, pinned so a change to them is a decision: a query value is
+# exact (no glob, so CF7's ?rest_route= form is not matched), path matching is
+# case-sensitive, and a root slug is a prefix (/contact takes /contact-lenses/).
+case	/clients/index.php	rp=/password/reset/redeem/abc	nomatch
+case	/Register/	<empty>	nomatch
+case	/contact-lenses/	<empty>	match
+case	/Contact/	<empty>	nomatch
+case	/	rest_route=/contact-form-7/v1/contact-forms/12/feedback	nomatch

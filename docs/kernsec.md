@@ -80,10 +80,13 @@ Flag notes:
 - `monitor enable` writes the path of the running `cfm` binary into the
   service's `ExecStart`.
 
-The TUI can queue per-rule overrides; committing them writes `kernsec.conf`
-and runs the same apply path (with the unload pass). The flash line carries
-the unload summary, e.g. "applied 7 change(s) — 5 unloaded, 2 busy (will
-clear at reboot)".
+The TUI (groups, rules, detail; `m` opens the loaded-modules signature
+audit) can queue per-rule overrides (`e` enable, `d` disable, `u` undo, `x`
+discard); `a` lists the batch and asks, and `y` writes `kernsec.conf` and runs
+the same apply path (with the unload pass) as root. The header's flash
+carries the unload summary, e.g. "applied 7 change(s) — 5 unloaded, 2 busy
+(will clear at reboot)". `enter` on a rule shows its detail whole, `?` the
+keys and the state legend, `t` leaves for the text report. It needs 70x16.
 
 Check-mode exit codes (`status --check`, `apply --check`):
 

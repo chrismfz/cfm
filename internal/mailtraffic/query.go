@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"cfm/internal/logging"
 	"cfm/internal/mailmeter"
 )
 
@@ -105,6 +106,9 @@ type Summary struct {
 	// Deliverability is populated for admins only (host-wide data); nil/omitted
 	// for scoped callers.
 	Deliverability *Deliverability `json:"deliverability,omitempty"`
+	// Reputation is the per-provider block / throttle / auth picture with the
+	// forwarders and senders behind it (reputation.go); admin only.
+	Reputation *Reputation `json:"reputation,omitempty"`
 
 	TopOutboundSenders  []mailmeter.AddrCount `json:"top_outbound_senders"`
 	TopLocalSubmitters  []mailmeter.AddrCount `json:"top_local_submitters"` // admin-only (unix users)
@@ -202,6 +206,13 @@ func (s *Store) trafficSummaryAt(now time.Time, hours int, scope map[string]stru
 			return sum, err
 		}
 		sum.Deliverability = dl
+		// the reputation block is one view among many: a read that fails
+		// leaves it out (logged), never the whole summary
+		if rep, err := s.ReputationView(now, hours, limit); err != nil {
+			logging.Logf("[mailtraffic] reputation view: %v", err)
+		} else {
+			sum.Reputation = rep
+		}
 	}
 	return sum, nil
 }

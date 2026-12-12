@@ -1,0 +1,156 @@
+# The form endpoint table of the form_abuse shadow signal (P9 F0,
+# docs/form-abuse.md §3). TAB-separated. Three kinds of line:
+#   known	<kind>	<pattern>	<source>
+#     an endpoint the signal reads, its kind (register / reset / contact /
+#     newsletter) and where it comes from: "recipe" lines are exactly what the
+#     cfm-admin form_abuse_challenge recipe's FORM_PLATFORMS + the account page
+#     hold, in its build order (signup → register, reset, contact and submit
+#     → contact, the account page → register); rules-model.test.js fails when
+#     the table and these lines differ. "cfm" lines are the signal's own
+#     additions (newsletter endpoints, more contact slugs).
+#   exclude	<kind>	<pattern>
+#     never read: comment, checkout (form-abuse.md §3). A reset flow's
+#     second step (the new password) is told apart by the form facts in
+#     formKindOf, never here: a query exclude matches any `action=` value
+#     and PHP acts on the last one.
+#   case	<decoded path>	<query or <empty>>	<kind | excluded | none>
+#     what the daemon's classifier answers for a POST.
+# Patterns are traffic-rule patterns (traffic_rules.go wildcardMatch; the
+# first matching line wins, so an exclude and a narrower kind come first).
+# internal/webdetector/form_abuse_endpoints_gen.go is generated from this
+# file: go test ./internal/webdetector -run TestFormEndpointTable -update-form-endpoints
+exclude	comment	/*wp-comments-post.php
+exclude	checkout	/?wc-ajax=checkout
+exclude	checkout	/*wp-json/wc/store/*checkout*
+known	register	/register	recipe
+known	register	/*/register	recipe
+known	register	/*/register/	recipe
+known	register	/registration	recipe
+known	register	/*/registration	recipe
+known	register	/*/registration/	recipe
+known	register	/signup	recipe
+known	register	/*/signup	recipe
+known	register	/*/signup/	recipe
+known	register	/sign-up	recipe
+known	register	/*/sign-up	recipe
+known	register	/*/sign-up/	recipe
+known	register	/create-account	recipe
+known	register	/*/create-account	recipe
+known	register	/*/create-account/	recipe
+known	register	/*wp-login.php?action=register	recipe
+known	register	/*wp-signup.php	recipe
+known	register	/*user/register	recipe
+known	register	/*index.php?option=com_users&view=registration	recipe
+known	register	/*index.php?option=com_users&task=registration.register	recipe
+known	register	/*component/users/registration	recipe
+known	register	/*component/users*?view=registration	recipe
+known	register	/*component/users*?task=registration.register	recipe
+known	register	/*?task=registration.register	recipe
+known	register	/*index.php?route=account/register	recipe
+known	register	/*index.php?route=account/register.register	recipe
+known	register	/*index.php?route=account/register|register	recipe
+known	register	/*index.php?controller=registration	recipe
+known	register	/*index.php?controller=authentication&create_account=1	recipe
+known	register	/*login?create_account=1	recipe
+known	register	/*index.php?dispatch=profiles.add	recipe
+known	register	/*profiles-add*	recipe
+known	register	/*customer/account/create*	recipe
+known	register	/register.php	recipe
+known	register	/*/register.php	recipe
+known	register	/*ucp.php?mode=register	recipe
+known	register	/*login/signup.php	recipe
+known	reset	/*wp-login.php?action=lostpassword	recipe
+known	reset	/*wp-login.php?action=rp	recipe
+known	reset	/*wp-login.php?action=resetpass	recipe
+known	reset	/*my-account/lost-password	recipe
+known	reset	/*my-account/lost-password/*	recipe
+known	reset	/*user/password	recipe
+known	reset	/*index.php?option=com_users&view=reset	recipe
+known	reset	/*index.php?option=com_users&task=reset.request	recipe
+known	reset	/*component/users/reset	recipe
+known	reset	/*component/users*?view=reset	recipe
+known	reset	/*component/users*?task=reset.request	recipe
+known	reset	/*?task=reset.request	recipe
+known	reset	/*index.php?route=account/forgotten	recipe
+known	reset	/*index.php?route=account/forgotten.confirm	recipe
+known	reset	/*index.php?route=account/forgotten|confirm	recipe
+known	reset	/*index.php?controller=password	recipe
+known	reset	/*password-recovery	recipe
+known	reset	/*index.php?dispatch=auth.recover_password	recipe
+known	reset	/*customer/account/forgotpassword*	recipe
+known	reset	/pwreset.php	recipe
+known	reset	/*/pwreset.php	recipe
+known	reset	/*index.php?rp=/password/reset	recipe
+known	reset	/password/reset	recipe
+known	reset	/clients/password/reset	recipe
+known	reset	/*index.php/password/reset*	recipe
+known	reset	/*ucp.php?mode=sendpassword	recipe
+known	reset	/*login/forgot_password.php	recipe
+known	contact	/contact	recipe
+known	contact	/kontakt	recipe
+known	contact	/epikoinonia	recipe
+known	contact	/επικοινωνία	recipe
+known	contact	/*/contact	recipe
+known	contact	/*/contact/	recipe
+known	contact	/*/contact-us	recipe
+known	contact	/*/contact-us/	recipe
+known	contact	/*/contacts	recipe
+known	contact	/*/contacts/	recipe
+known	contact	/*/kontakt	recipe
+known	contact	/*/kontakt/	recipe
+known	contact	/*/epikoinonia	recipe
+known	contact	/*/epikoinonia/	recipe
+known	contact	/*/επικοινωνία	recipe
+known	contact	/*/επικοινωνία/	recipe
+known	contact	/*index.php?option=com_contact&view=contact	recipe
+known	contact	/*component/contact/*	recipe
+known	contact	/*index.php?route=information/contact	recipe
+known	contact	/*index.php?controller=contact	recipe
+known	contact	/contact.php	recipe
+known	contact	/*/contact.php	recipe
+known	contact	/*memberlist.php?mode=contactadmin	recipe
+known	contact	/*user/contactsitesupport.php	recipe
+known	contact	/*wp-json/contact-form-7/v1/contact-forms/*/feedback	recipe
+known	contact	/*index.php?route=information/contact.send	recipe
+known	contact	/*index.php?route=information/contact|send	recipe
+known	register	/my-account	recipe
+known	register	/*/my-account	recipe
+known	register	/*/my-account/*	recipe
+known	newsletter	/*wp-admin/admin-ajax.php?action=tnp&na=s	cfm
+known	newsletter	/*wp-admin/admin-ajax.php?action=tnp&na=ajaxsub	cfm
+known	newsletter	/?na=s	cfm
+known	newsletter	/?na=ajaxsub	cfm
+known	contact	/epikinonia	cfm
+known	contact	/*/epikinonia	cfm
+known	contact	/*/epikinonia/	cfm
+case	/my-account/	action=register	register
+case	/my-account/	<empty>	register
+case	/my-account/lost-password/	<empty>	reset
+case	/el/my-account/	<empty>	register
+case	/register/	<empty>	register
+case	/wp-login.php	action=register	register
+case	/wp-login.php	action=lostpassword	reset
+case	/wp-login.php	action=rp&key=abc&login=x	reset
+case	/my-account/lost-password/	show-reset-form=true&action	reset
+# (the rp case and the one above, by URL: with facts, formKindOf drops the
+# new-password step, a b=1 body carrying no form-field name)
+case	/wp-login.php	<empty>	none
+case	/επικοινωνία/	<empty>	contact
+case	/epikinonia/	<empty>	contact
+case	/epikoinonia	<empty>	contact
+case	/wp-json/contact-form-7/v1/contact-forms/12/feedback	<empty>	contact
+case	/wp-admin/admin-ajax.php	action=tnp&na=s	newsletter
+case	/	na=s	newsletter
+case	/wp-admin/admin-ajax.php	action=tnp&na=ajaxsub	newsletter
+case	/wp-admin/admin-ajax.php	action=tnp&na=ocu	none
+case	/wp-admin/admin-ajax.php	action=tnp&na=uc	none
+case	/	na=ocu	none
+case	/	na=u	none
+case	/wp-admin/admin-ajax.php	action=heartbeat	none
+case	/wp-comments-post.php	<empty>	excluded
+case	/	wc-ajax=checkout	excluded
+case	/wp-json/wc/store/v1/checkout	<empty>	excluded
+case	/checkout/	<empty>	none
+case	/index.php	route=account/register	register
+case	/user/register	<empty>	register
+case	/contact.php	<empty>	contact

@@ -27,7 +27,7 @@
 -- fingerprint-policy lookup (cfm_fppolicy.lua, cfm.lua Step 0c) — an
 -- OPERATOR-armed enforcement path; the tuple stays edge-generated end to end,
 -- so a client still cannot choose its fingerprint there.
--- See docs/roadmaps/challenge-engine.md and docs/abuse-defense-master-plan.md.
+-- See docs/challenge.md.
 
 local M = {}
 
@@ -98,7 +98,7 @@ end
 -- proxy (Cloudflare, per trusted_proxies.conf) terminated the client's TLS and
 -- opened its own connection to the edge, so $ssl_* describe the PROXY's stack.
 --
--- Measured 2026-09-23 (docs/traffic-classifier.md, "UA ↔ TLS coherence tell"):
+-- Measured 2026-09-23 (docs/challenge.md §13, "UA ↔ TLS coherence tell"):
 -- every visitor of a Cloudflare-proxied vhost shared one fingerprint
 -- (`ba6b4aad`, and `fd4fd84d` on an edge whose OpenSSL names the curves
 -- differently) whatever their browser. The solver-farm detector groups by
@@ -209,8 +209,8 @@ function M.value(with_h2)
   -- Cutting the tuple was measured, not imagined: 200 unknown suites plus 200
   -- unknown groups produced a 2048-byte value carrying THREE separators instead
   -- of six. ALPN, the HTTP version and the resumption flag were gone entirely,
-  -- so a reader saw "a client that offered no ALPN" — the exact shape §6 of
-  -- docs/roadmaps/challenge-engine.md treats as the suspicious one — and the
+  -- so a reader saw "a client that offered no ALPN" — the exact shape the
+  -- old challenge-engine design treated as the suspicious one (docs/challenge.md §13) — and the
   -- TRUNC marker had itself been cut to "TR", so nothing in the value said it
   -- was incomplete. A client could manufacture that on purpose.
   --

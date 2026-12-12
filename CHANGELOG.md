@@ -20,6 +20,954 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.12
+
+### Added
+
+- **ChallengeV2: the confirm ask without a suspect vhost (`noctx`, shadow).**
+  The would_ask members ask only on a vhost that looks suspect, so a farm
+  passing on vhosts no arm marks (the `unsolicited` and `all` grains) was
+  never asked: in 3 days on the fleet about 2 600 such passes of the
+  convicted farm fingerprints from outside Greece and Cyprus, while members
+  fired on 55 of 3 382 Greek and Cypriot passes without input (the only
+  people the rule can reach: a solve with real input is never asked). A new
+  rule asks those passes when their members come from two independent
+  readings. It ships off
+  (`[webdetector] CHALLENGE_V2_ASK_NOCTX = 0`): each pass it would have asked
+  carries `ask_noctx=would` for the read before it is armed. Armed, its asks
+  read `ask_by=noctx`, and a vhost whose visitors click the asks is spared,
+  as with the other members.
+- **Solver-farm JA4N shadow** (`[challenge_solver_farm] JA4N_SHADOW = 1`,
+  log-only). The detector groups solves by the coarse `tls_fp`, which is a
+  population (one value spans several JA4s and many Greek home lines). It now
+  runs its per-host fingerprint and cross-host tracks a second time keyed on
+  the solve's JA4N, with the same thresholds, and writes each would-be finding
+  to `cfm.abuse_shadow.log` as `signal=farm_ja4n`: top ASNs, how many solves
+  reported real input (GR/CY apart) and whether the `tls_fp` detector flagged
+  the same host. Each `tls_fp` finding writes the same line as
+  `signal=farm_tlsfp`, so the two keys' clusters can be read side by side, and
+  an hourly `signal=farm_ja4n_cov` line counts the solves with and without a
+  JA4N. It alerts, marks, publishes and notifies nothing; the
+  read decides whether the farm key moves to JA4N (`docs/challenge.md` §11).
+
+### Added
+
+- **Mail deliverability findings** (`docs/mail-deliverability.md`). The Mail
+  Monitor now sorts every remote delivery by provider (Outlook.com/Hotmail,
+  Microsoft 365, Gmail, Yahoo/AOL, Apple, Telstra), by the reason in the
+  remote answer (block, throttle, SPF/DKIM/DMARC, unknown recipient), and
+  forwarded vs direct. It counts attempts and distinct messages, and names
+  the forwarders, senders and DKIM domains behind the refusals, with the
+  SpamAssassin score cPanel logged. New alerts to cfm-web:
+  - `mail_provider_blocked` (critical for a big provider);
+  - `mail_provider_throttled`;
+  - `mail_backscatter`: bounces not frozen and still retrying after 1 h in
+    the queue. The alert suggests a cleanup command and never runs it.
+
+  The MCP `mail_traffic` tool shows a `reputation` block, and
+  `mail_queue_summary` shows `bounces`. Thresholds: `MAIL_REP_*` in
+  `cfm.conf`. Monitoring only: nothing is deleted, held or blocked. Before
+  this, the 2026-12-08 Outlook.com block of rigel (S3150) and the
+  Gmail / Yahoo throttling went unnoticed for days.
+- **`vol_z` / `ref_ext`: a vhost's crowd against its own hour (shadow).**
+  Each `vhost_features` line and each automatic arm's `auto_on_ctx` line now
+  say how many browser clients the vhost had in the last 5 minutes against
+  the same hour on the 7 days before (`vol_z=`, `vol_n=`, `vol_med=`,
+  `vol_days=`), and what share of the clients arriving then came from a
+  search engine, a social site or an ad click (`ref_ext=`). On the week's
+  logs they told the farms' arms from the people's better than anything
+  measured before (AUC 0.87 and 0.96). They decide nothing yet: the history
+  is kept in `/var/lib/cfm/vhost_volume.json.gz` (8 days), so `vol_z` reads
+  `-` until a vhost has two days of it. Collected with `ABUSE_SHADOW`.
+### Changed
+
+- **`cfm kernsec live` rewritten on Bubble Tea**, in the look of `cfm
+  mysqltop`, `cfm webtop`, `cfm health live` and `cfm bots`
+  (`internal/tui`; dark or light palette from the terminal). The last
+  termui screen: **CFM no longer depends on gizak/termui** (nor termbox).
+  Everything the old screen showed is still there: boot mode, rule and
+  warning counts, the BOOT divergence warning, the Groups / Rules / Detail
+  panes with every field of each rule kind, the queued `PEND-*` badges and
+  the loaded-modules signature audit (`m`) with its buckets, taint bit and
+  modinfo warnings. New: a line with the rules per state and the pending
+  count, `enter` shows a rule's (or a module's) detail whole, `?` shows the
+  keys with the state legend, and a `LOADED` rule is drawn in the warning
+  colour its legend always had (the row was white). **`a` now asks first**
+  (the batch, each rule's state now and what the apply does; `y`
+  confirms; the arrows scroll a long batch) and the apply runs without
+  freezing the screen: it takes the same lock as `cfm kernsec apply`, `q`
+  and `t` are refused while it runs (ctrl+c twice within 3 s still leaves),
+  a change queued while it runs stays queued, and a
+  refused apply shows its output (the reason) instead of only its exit code.
+  `u` on a rule with nothing queued queues `PEND-DEF` when kernsec.conf
+  overrides it (the legend listed it, no key made it). The reads run off the
+  screen (every 5 s, and modinfo for the modules screen). Under 70x16 it
+  takes no key but `q`.
+- **`cfm bots` rewritten on Bubble Tea**, in the look of `cfm mysqltop` and
+  `cfm webtop` (`internal/tui`). Same two tables (the live UA top and the
+  active emergency rules) and the same keys, plus: a per-UA req/s trend,
+  totals (UAs, req/s, rules by action, whether IP tracking is on), a bar of
+  each rule's TTL left, sort (`s`), filter (`/`) and pause (`p`). Two keys
+  changed: **`t`, `b` and `u` now ask first** (`y` confirms; the question
+  names the UA, the action and the TTL or the rule), and a verified Google
+  crawler is said so in that question and sent with the API's confirm (`T`
+  is now the same as `b`). Both tables show their cursor (the old `j`/`k`
+  cursor in the rules was the one `u` acts on). Under 70x16 the screen
+  takes no key but `q`. **`d` (or `enter`) opens the drilldown inside the screen** instead of
+  leaving it: the source IPs with country, ASN and PTR, vhosts, raw UA
+  variants and paths; `t` / `b` there act on that UA. A failed rules read
+  keeps the last list (marked) instead of showing none, and "IP tracking"
+  says on for the 10 minutes a drilldown turns it on.
+- **`cfm health live` rewritten on Bubble Tea**, in the look of `cfm
+  mysqltop` and `cfm webtop` (`internal/tui`; dark or light palette from the
+  terminal). Everything the termui screen showed is still there: the CPU,
+  RAM, disk (fullest mount) and network charts over a 1m / 5m / 15m window
+  (`w`), the disk mounts, the runtime (cfm daemon, DNAT), the service states
+  and the SMART devices. New: the charts are braille (`g` for blocks), a
+  window wider than the chart shows the highest reading per dot instead of
+  only its first minutes, a strip with load, the CPU split, memory, swap,
+  conntrack and the mail queue, the edge path's states under Runtime, every
+  table scrolls (`tab` picks one; the SMART list was cut at 8 disks) and
+  `enter` shows a row whole (a service's last error, a disk's probe error).
+  A read that does not come back in 10 s (or three intervals) is an error,
+  and the header says NO ANSWER instead of live while one is late.
+  `--no-color` turns the colours off. It needs 70x20 (the old screen drew
+  at any size). Keys: `q` quit, `p` / space pause, `r` refresh, `?` help.
+
+### Fixed
+
+- **The abuse-shadow signals are no longer described as all log-only.**
+  Since 2026.12.11 a `form_abuse` line reading `would_arm=1` can also write
+  the automatic form arm (a 24 h POST challenge on that endpoint), and since
+  2026.12.03 `ref_join` feeds the automatic confirm ask. The MCP
+  `abuse_shadow` and `cfm_log_tail` descriptions, `MCP.md`, the reference
+  `detectors.conf` comment above `ABUSE_SHADOW` and the code comments said
+  nothing there is enforced. They now name both, the form arm's switches
+  (`CHALLENGE_V2_AUTO_FORM = 0` removes the live rules; `ABUSE_SHADOW = 0`
+  or `FORM_ABUSE_SHADOW = 0` only stops new ones) and where its arms are
+  recorded; every other signal is log-only.
+
+- **form_abuse: the `fast` bar never goes above 3 s.** It was half the
+  site's own median form-fill delay with no ceiling, so a slow site median
+  loosened it: on 2026-12-11 a 30 s median made 10 s "fast", and people
+  filling tiefagasimero.com's password-reset form read `would_arm=1` for
+  80 minutes. Since 2026.12.11 a `would_arm` line also writes the automatic form
+  arm (a 24 h POST challenge), so this bar now decides real challenges; on
+  that node the incident ended before the build with the arm was installed,
+  and nothing was challenged. The bar is now half the site's median, at
+  most 3 s. Across the fleet's logs, the only farm that read `fast` above
+  3 s also armed on `seq`, 1 h 45 m later.
+
+- **form_abuse: a password reset counts its request only.** A reset posts
+  twice to the same endpoint: the request (the mail goes out) and, from the
+  mailed link, the new password. Both counted, so every person read as two
+  POSTs (tiefagasimero.com, 2026-12-11: ~8 people, 16 POSTs), which matters
+  because a `would_arm` reading now writes the automatic form arm. On
+  WooCommerce's `/my-account/lost-password/` and WordPress's
+  `wp-login.php?action=rp` / `resetpass`, a POST whose body carries no
+  form-field name the edge reads is no longer counted. A POST with no facts
+  still counts.
+
+### Added
+- **MCP `challenge_asks`: the confirm step's asks at a glance (C4).** Who
+  the would_ask rule asked, which rule asked (the ordinary members, the
+  challenge group, the Safari-stack member; a new `ask_by=` on the ask's
+  line), with which members, inputs and vhost contexts, from which
+  countries / networks / hosts, how many clicked (over asks old enough to
+  have been clicked) and who; the asks the click-rate skip spared; and what
+  each member read on the passes nothing asked (the read before arming a
+  shadow member such as `ua_stack`). Admin-only endpoint
+  `/api/v1/system/challenge-asks`.
+
+### Fixed
+- **A scanner already challenged by another rule now gets the malpath
+  challenge's consequences too.** When an address was challenged by one
+  per-IP rule (unique paths, an error ratio) and then hit a malicious path
+  (`CHALLENGE_PATHS`) inside that rule's `CHALLENGE_COOLDOWN`, the malpath
+  challenge was dropped on both sides: the detector hid the hit behind the
+  other rule's emit, and the sink returned before recording the decision.
+  So the address kept its clearance cookie and escaped the malpath mark (no
+  good-bot waiver, failed visits held and then banned). Now the malpath rule
+  has its own emit gate, and the sink still records the malpath decision
+  (its v2 mark, clearance revoke and hold) once, without a second alert; a
+  live block on the address is left alone.
+- **cfm-lsm BPF-001 now fires on EL9 (it never had).** The program read
+  bpf()'s command through the raw `sys_enter` tracepoint's layout, which
+  RHEL 9's kernel shifts by 8 bytes (an extra `preempt_lazy_count` in
+  `trace_entry`), so on EL9 it read the `uattr` pointer, matched no call
+  and stayed silent (speedhost, rigel, titan: no events, a selftest
+  FAIL). It now reads it through the per-syscall tracepoint's own
+  struct; verified on speedhost's kernel with a probe.
+- **`cfm webtop`: what the old screen got wrong.** The response-time title
+  showed raw markup (`cur=[241ms](fg:magenta)`); the drilldown title was cut
+  at 120 columns, losing the unique IPs, bot share and reasons; the help
+  line wrapped and pushed the SUP/SIG legend off a 36-row screen; 3xx was
+  collected but never drawn; the Top IPs Score column was always `-` (no
+  feed carries a per-IP score, so the column is gone). A host, path or PTR
+  with escape sequences can no longer reach the terminal.
+
+### Changed
+- **`cfm webtop` and `cfm webtop <vhost>` rewritten on Bubble Tea**, in the
+  same look as `cfm mysqltop` (`internal/tui`; the palette follows the
+  terminal, xterm-256 colours only). The list keeps its layout: vhosts on
+  top, and `x` switches the lower panel between Top IPs (now with how many
+  vhosts each IP hits) and Suspicious + challenged, as tabs; a node totals
+  strip (rps, 4xx/5xx, challenged, lockdowns, suspects) under the header;
+  `s` sort, `/` filter, `?` help. The drilldown has a **Now** panel (threat
+  score with its reasons, error / bot / direct / POST share, the status mix
+  with 3xx and 401/403/404/499, requests, unique IPs / paths / UAs,
+  response time, signals), stacked braille charts (traffic by status, bots
+  against humans, response time; `g` switches to blocks), Top IPs, and
+  Paths / Agents / Referrers as tabs. `esc` goes back to the list
+  (`cfm webtop <vhost>` quits). Two keys changed: **`b` now asks first**
+  (`y` blocks, any other key cancels; it used to block at once), and **`l`
+  opens the IP's detail inside the screen** (short and 1h windows, its
+  vhosts; `b` there blocks it) instead of leaving the UI. The drilldown's
+  Top IPs show on a node without the geo databases too.
+
+## 2026.12.11
+
+### Added
+- **Automatic vhost challenges survive a restart and a config save (P5b).**
+  Until now every deploy, `detectors.conf` save or power cut dropped every
+  open automatic vhost challenge (`auto_lost`; 102 on 2026-12-08): the
+  challenge stopped at once, and the vhost armed again only once the
+  scorer had refilled its window and the vhost still tripped. Now a config
+  save hands the open arms to the new engine, and a restart picks them up
+  from `/var/lib/cfm/vhost_arms.json` (saved every 30 s and on stop) when
+  the daemon was down less than the holddown plus 2 minutes. The challenge
+  is back on the first evaluation; the arm keeps its start time and is held
+  until the new scorer has a full window to read before it can lift
+  (`action=auto_rehydrated`). A host excluded or ignored meanwhile, or an
+  arm whose trigger the new config switched off, is not picked up, and saves
+  or restarts minutes apart extend an arm by at most an hour (one full
+  scorer window when that is longer). Switch it off with `[webdetector]
+  CHALLENGE_VHOST_REHYDRATE = 0`.
+- **Vhost challenge: the scorer's score without CFM's own challenge traffic,
+  shadow (`score_no_own=`).** Under a vhost challenge every challenged client
+  loads the challenge page and posts the verify, and the scorer counts those
+  requests as the site's: they raise the rate, the address count and the
+  POST / 403 shares, which keeps an armed vhost looking busy. The vhost
+  lines that already show `own=` (the challenge flow's share) now also show
+  `score_no_own=` and `uniq_no_own=`, the score and the address count with
+  those requests left out. Nothing decides
+  on it yet. One read beside the live score decides whether the scorer
+  switches to it.
+### Fixed
+- **cfm-lsm FS-005 / FS-006: a file that reuses a watched file's freed
+  inode number is no longer reported as that file.** The 60 s re-sync left
+  a window after every rename of `/etc/shadow` & co. in which the next file
+  to get the old number matched (earth, 2026-12-10: a CageFS user's OPcache
+  `.ZendSem` lock, a notified "sensitive-file modification"). The daemon
+  now records each watched file's inode generation (`FS_IOC_GETVERSION`)
+  in a new map, `cfm_watched_inode_gens`, and the hooks skip a match whose
+  generation differs. Filesystems without generations (tmpfs, procfs)
+  match as before. The new map is created on the first enable after the
+  upgrade (the build change refreshes the pins).
+- **`cfm lsm selftest`: OBS-004 no longer FAILs on CloudLinux nodes.**
+  There `kernel.user_ptrace=0` refuses a non-root `PTRACE_ATTACH` before
+  the BPF hook runs, so the attach trigger never reached OBS-004 and the
+  run failed on earth, mars, orion, rigel and titan. When the attach is
+  refused, the helper now reads its child's `/proc/<pid>/environ` (a
+  `PTRACE_MODE_READ` access, which reaches the hook there and under Yama
+  `ptrace_scope=2`). Yama `ptrace_scope=2` hosts such as virgo therefore
+  get a real result instead of a SKIP.
+- **`cfm lsm selftest`: an event passes a trigger only under the helper's
+  renamed comm.** The helper is the cfm binary, and its own start-up can
+  trip a policy: on qualityweb each helper's start made a
+  `BPF_MAP_CREATE` that BPF-001 logged under the comm `cfm`. Matched on
+  the pid alone, that event could pass BPF-001 even with the trigger
+  blind. Only CRED-004, whose trigger is the helper's start, still
+  accepts the comm `cfm`.
+- **cfm-lsm: `lsm.log` no longer logs routine kernel-knob re-syncs.**
+  procfs gives a `/proc/sys` node a new inode number after its dentry is
+  reclaimed, so FS-008's 60 s re-sync swaps a key about every 13 minutes
+  (earth: 210 `kernel knob inodes refreshed: added=1 removed=1` lines in
+  two days). A one-for-one swap is no longer logged; a key added or
+  removed and an error still are.
+
+### Added
+- **ChallengeV2: a Safari / iPhone-Chrome UA on a non-Apple TLS stack is a
+  would_ask member, shadow first (`ua_stack`).** A passing solve with no
+  real input whose UA claims Safari or Chrome on iOS while its handshake
+  sends a cipher list Apple's stack never sends (`ua_stack=safari/not_apple`)
+  now shows `ua_stack` in its `would_ask=` reading. A known TLS-intercepting
+  filter (AdGuard, by its JA4 extension hash) is left out. Nothing is asked
+  until `[webdetector] CHALLENGE_V2_ASK_UA_STACK = 1`; armed, the member asks
+  on any vhost (the Continue button, never a reject), like the group member.
+  In the 2026-12-07..11 reads no person with input carried it, while the
+  farm's passes on it grew from 29 to 256 a day.
+- **ChallengeV2: a solve that matches a known farm group is asked (G2).**
+  A solve whose challenge-time readings match a live challenge group (the
+  Reject groups page; one with a tell such as `linux_sw`) and that carries
+  no real input (none, key events only, or one zero-movement pointer
+  event) now gets the confirm step's Continue button instead of clearance,
+  on any vhost. It is never a reject: a click passes. In the 2026-12-09..11
+  read, ~59 400 outcomes matched such a group: 0 were people, and 307 farm
+  solves passed. Those are what this closes. Kill switch: `[webdetector]
+  CHALLENGE_V2_ASK_GROUP = 0`.
+- **cfm-admin: a Challenge arms page (Web → Challenge arms).** Every
+  challenge arm the node made in the last 24 hours, 7 or 30 days, in one
+  table: the automatic vhost arms, the automatic form arms and the manual
+  ones. For each vhost or form endpoint it shows:
+  - how many times it armed, by what trigger and rule terms, and whether
+    it is armed now;
+  - the top network and ASN the readings named;
+  - what the lifts said (clients challenged, solved, rejected; farm-shaped
+    arms).
+
+  Clicking a row shows its events and the countries, ASNs and addresses
+  rejected or solved in the window: for a vhost, its vhost-wide challenges;
+  for a form arm, only its own rule's challenges, with the addresses that
+  posted to the form. The counts come from the detection history; "armed
+  now" comes from the live challenge list and the automatic form rules.
+  Admin-only; nothing is decided from the page.
+- **Abused form endpoints are challenged automatically (form abuse, P9).**
+  When a registration / reset / contact / newsletter endpoint's
+  `form_abuse` line reads `would_arm=1`, the node writes a traffic rule
+  (note `auto:form_abuse`) that challenges that endpoint's POSTs at the v2
+  tier for 24 hours, refreshed while the abuse goes on. GETs are never
+  touched and a challenged POST is replayed after the solve, so only those
+  who submit the form pay. Never on an AJAX form, a host in the Challenge
+  excludes, or a rule the operator disabled or removed; at most 20 per node
+  and 2 per vhost; an operator rule on the same request wins. Logged as
+  `[challenge][form] action=auto_on|auto_refresh|auto_off|would_arm_skipped`,
+  and each arm / take-down is a `challenge_form_arm` detection_history row
+  (endpoint, rule, the posting network and ASN, how often it armed).
+  Kill switch: `[webdetector] CHALLENGE_V2_AUTO_FORM = 0` (also removes the
+  live automatic rules). The `auto:form_abuse` rule note is reserved: the
+  rules API refuses it on a new rule and an import rewrites it.
+
+### Changed
+- **Challenge groups (G1b, log only): the pre-challenge match reads the
+  JA4 too.** The `would_group_pre` line in the challenges log now carries
+  the client's full JA4 and its JA4N, the JA4 without the TLS resumption
+  extensions (`ja4=`, `ja4n=`, `-` when the edge has none). It also names
+  the matched groups whose own rejects used that JA4N
+  (`would_group_pre_ja4n=`). JA4N rather than JA4 because one browser shows
+  a different JA4 on a fresh and on a resumed connection. Each group now
+  also lists its rejects' JA4Ns on the Reject groups page.
+
+  The 2026-12-11 read showed the old key (the coarse TLS fingerprint,
+  device, host, path) is a vhost's own audience: 5 % of the matched clients
+  who reached the challenge were people. The JA4 split the groups in part
+  (one farm JA4 carried no person). Nothing acts on it yet: the next read
+  decides.
+- **`cfm mysqltop` looks modern.** Same layout and keys, new look: an app
+  bar (host, server, governor mode badge, live / paused), the connection
+  gauge as a stacked bar (active, locked, sleeping, free) with the share as
+  a coloured badge, risk and lock waits as badges instead of whole red rows,
+  syntax-highlighted statements, zebra rows, smooth bars, a 1h trend per
+  user in History, and view tabs with key caps. The palette follows the
+  terminal (dark or light, asked over the terminal itself) in xterm-256
+  colours only, so it reads the same over SSH and in tmux. View 2 is now
+  **Trends**: charts with axes in braille (`b` switches to blocks for fonts
+  without braille) and the lock graph as a tree, blocker over its waiters.
+  `/api/v1/mysql/history` gains a per-user `trend` (30 slices of the window).
+- **`form_abuse`: the lift bar is 8 (was 10).** A network now counts as
+  lifted on a form at 8 times its share of the site's readers (still with
+  half the POSTs). On the 2026-12-11 fleet read it changes one endpoint
+  (www.eydamth.gr's Joomla registration, lift 8.1, 34 accounts in a day).
+_Nothing yet._
+
+### Fixed
+- **`cfm mysqltop`: the per-user CPU / pressure columns and the four-panel
+  layout are back.** The Bubble Tea rewrite merged the termui UI's four
+  tables into one Users table and dropped `WAIT%`, the `LOAD` bar, the 1h
+  averages and locked peak, the `SAT` bar and the per-window queries /
+  latency charts. The overview is again Connections and Running queries on
+  top, CPU / queries and History (1h) below, under a Connection pressure
+  gauge; view `2` charts queries, average ms and CPU seconds per window again
+  (one point per perf window). A narrow queries panel drops `STATE`, then
+  `DB`, to keep the statement visible; on a MariaDB that reports busy time
+  but no CPU time, `LOAD` counts queries and `WAIT%` is not shown.
+
+### Added
+- **MySQL governor: server-wide rates from `SHOW GLOBAL STATUS`.** On its
+  existing 5 s poll the governor now reads one `SHOW GLOBAL STATUS` and
+  publishes per-second rates (QPS, SELECT/INSERT/UPDATE/DELETE mix, slow
+  queries, bytes in/out, aborted connects, on-disk temp tables, InnoDB row
+  lock waits, buffer pool hit ratio) plus `Threads_running`. They are in
+  `/api/v1/mysql/state` (`Global`) and, with the last ~10 minutes, in the new
+  admin-only `/api/v1/mysql/status`. One query per tick whoever is watching;
+  a restart or `FLUSH STATUS` resets the baseline instead of showing negative
+  rates. Scoped (cPanel user) answers never carry them.
+- **`cfm mysqltop`: kill from the live UI.** `K` on a running query asks
+  first: `y` = `KILL QUERY`, `C` = `KILL CONNECTION`, any other key cancels.
+  It goes through the daemon's existing manual kill (audited in the kill ring
+  and history), and `/api/v1/mysql/user-kill` takes new `expect_user=` /
+  `expect_min_time=` / `expect_info=` checks: a connection that another user
+  or another statement (time or text) holds since the screen refreshed is
+  refused (409), not killed.
+- **MySQL governor: top statement digests.** With `performance_schema` on,
+  the governor reads the digest summary once a minute and keeps the last
+  window's heaviest normalised statements per schema (calls, total/avg time,
+  rows examined, no-index use). Admin `/api/v1/mysql/digests`; scoped
+  `/api/v1/mysql/user-digests` returns only the caller's own schemas. In
+  `cfm mysqltop`, view `4`. Literals are `?` in the server's digest text, so
+  no values are shown. MariaDB leaves server-side prepared statements out of
+  the digest table (PDO's default emulated prepares do appear).
+
+### Changed
+- **The vhost score alone no longer arms a challenge (P2).** A vhost whose
+  suspicious score crosses `SCORE_ON` while the unique-IP triggers stay quiet
+  is not challenged any more; the would-be arm is logged as
+  `action=would_arm_score_only` in the challenges log (once per holddown per
+  host). The unique-IP triggers (`uniqip_on`, `uniqip_max`) arm as before.
+  In the 12-05 → 12-11 daily reads people passed under a score-only arm in
+  every read, and people's vhosts read over the bar even with the exempt
+  crawlers left out. `[webdetector] CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM = 1`
+  restores the old behaviour. A node with `CHALLENGE_SUSPICIOUS_VHOST_UNIQIP
+  = 0` has no automatic vhost arm left after this change; set `SCORE_ARM = 1`
+  there (every fleet node ran `UNIQIP = 1` on 2026-12-11). While the switch
+  is off the RPS floor's `would_suppress_below_rps_floor` line is not
+  written either (the score arms nothing whatever the floor says).
+- **`cfm mysqltop` live UI rewritten on Bubble Tea** (the first TUI off
+  gizak/termui, through the new shared `internal/tui`). `enter` shows a
+  connection's full statement (and its lock role), a user's summary or a
+  governor action; `/` filters the focused table, `s`/`S` sort by any column,
+  `u` narrows the queries to one user, `?` lists the keys. Users now merge
+  connections, CPU/queries and the 1h peak in one table; views: `1` overview,
+  `2` charts + lock graph, `3` governor actions. Pause moved from `s` to `p`.
+  `--user`/`--db` now scope every panel (the old UI showed the whole server's
+  queries under a "scope" header).
+  Still a pure client of the governor's 5 s poll: no extra MySQL load per
+  window.
+
+### Fixed
+- **A latent hang in the vhost scorer:** its below-RPS-floor log line took a
+  mutex the scorer already held, so the first trip under
+  `CHALLENGE_SUSPICIOUS_VHOST_MIN_RPS` (off on every node today) would have
+  stopped the scorer for good.
+
+## 2026.12.10
+
+### Fixed
+- **`form_abuse` shadow signal (P9 F0): three fixes from its first day on the fleet.**
+  - A deploy no longer blinds it: each endpoint's 24-hour windows (hourly
+    counts, clients, networks, ASNs) and each vhost's readers are saved
+    in `/var/lib/cfm/form_abuse.json` with the baseline and restored at
+    start. Before, every restart put each endpoint at 0 POSTs and under
+    the 10-a-day floor for up to a day.
+  - A GET of the form's own page (a path-only endpoint such as
+    `/my-account`) no longer counts as a reader of the site. A pool
+    that fetches the form before posting made itself a quarter of a
+    small shop's readers and kept its lift at ~4 (21 accounts created on
+    one shop, never `would_arm`).
+  - The Newsletter plugin's endpoint is its subscription only (`na=s`,
+    `na=ajaxsub`): its one-click unsubscribe (`na=ocu`, POSTed by Gmail
+    for the user, RFC 8058) read `would_arm=1` from Google's addresses.
+    Shadow only: nothing was challenged.
+
+### Changed
+- **Shadow signal `form_abuse`: the learned endpoints an older build saved are dropped once on restart** (`docs/form-abuse.md` §3). The saved state now marks every learned endpoint a browser created, and one without the mark is not restored. The old file did not record who created an endpoint, so every learned endpoint it holds goes, and a real form is learned again at its next browser POST. Before, a learned endpoint that an app, a licence check or a crawler created stayed for good, because it was still being posted to and never went idle. Known endpoints and every decision are unchanged (learned endpoints never arm).
+- **Shadow signal `form_abuse`: an endpoint learned from a vhost's own POSTs
+  no longer writes a line to `cfm.abuse_shadow.log`.** A quarter to half of
+  the signal's lines were apps' and panels' own POSTs (an ERP, Livewire,
+  socket.io, admin panels, carts), which crowded the known forms out of the
+  log. A learned endpoint never arms; its readings stay in the vhost profile
+  and its daily `detection_history` row (`reason=learned`) is kept.
+
+### Added
+- **Shadow signal `form_abuse`: a per-IP `detection_history` row,
+  `form_abuse_client`.** At each day's close, one row per client of a known
+  form endpoint (registration, password reset, contact, newsletter) that
+  reached 10 POSTs that day (or read would_arm): a client in the network or ASN
+  the endpoint itself read lifted that day (half its POSTs, against the
+  vhost's readers), or that posted 5+ times, or registered successfully twice
+  or more.
+  The site's answer is a field, not a filter, so refused runs are collected
+  too. It is material for the fleet's per-IP reputation (cfm-web
+  `ip_reputation`), shadow only: nothing acts on it. At most 64 a day per
+  endpoint; scoped callers see the row without its network lift and rule
+  terms.
+
+### Fixed
+- **Challenge loop on sites with a cookie-consent plugin.** A plugin that
+  deletes, server-side, every cookie the visitor sent that it does not know
+  (Joomla Cookies CK until the visitor accepts) deleted `cfm_clearance` on the
+  first page after a solve, so every visitor of a challenged vhost was sent
+  back to the challenge again and again (earth, 2026-12-10). The edge now
+  removes an origin's Set-Cookie for the challenge's own cookies
+  (`cfm_clearance`, `cfm_clearance_p<port>`, `cfm_ok`, `cfm_chal`, in any letter case) on the HTTP
+  and HTTPS servers, and logs at most one warning per host per 10-minute
+  window (per worker, at most 50 per window). The
+  challenge's own answers and the edge's refreshed clearance are untouched;
+  the site's other cookies are delivered as sent. The call lives in the edge
+  conf, which the package deploys on upgrade; an older conf runs as before.
+
+### Changed
+- **Shadow signal `form_abuse`: endpoints that are not forms are no longer learned** (`docs/form-abuse.md` §3). The first fleet read after the deploy showed the learned endpoints filled with POSTs nobody types: LiteSpeed Cache's `guest.vary.php` (every visitor posts it), TranslatePress' `trp-ajax.php`, `/api/` calls, licence checks and device data. A POST under `/wp-content/` or `/wp-includes/` or to an `/api/` path is no longer learned, and only a browser's POST creates a learned endpoint (once created, a script's POSTs to it still count), so the 16 learned slots a vhost has and the shadow log go to real forms. The known endpoints and every decision are unchanged (learned endpoints never arm).
+
+### Added
+- **The edge reports form facts for the form-abuse signal (P9 F0, shadow; `docs/form-abuse.md` §4).** On a POST to a registration, password-reset, contact or newsletter endpoint (a cheap path/query gate, wider than the recipe's endpoint table), the edge's log line to the daemon carries one more column: which form fields the body carried (names only, never a value: `register` / `email` against `login` / `password`), whether the answer set a WordPress logged-in cookie (on a WooCommerce registration, an account was created), and whether a page's script or an app sent it (AJAX / JSON). Every other line is unchanged. Nothing reads it yet: the daemon's shadow signal follows. Ship the edge Lua and the daemon together: an older daemon ignores the column on a form-only POST, and on a `wp-login.php` form POST (register, lost password) it reads the login facts with the form facts folded into its cookie names.
+
+- **Shadow signal `form_abuse`: would this form need a challenge? (P9 F0, log only; `docs/form-abuse.md` §4).** The daemon now reads the POSTs each vhost's registration, password-reset, contact and newsletter endpoints receive (the cfm-admin recipe's endpoint list, plus endpoints it learns), against the endpoint's own 14-day baseline and the vhost's own readers: how many POSTs and created accounts, from how many clients and networks, how soon after the page was read, and how much of it comes from one network that hardly reads the site. Every 10 minutes, for an endpoint above 10 POSTs a day, it writes a `signal=form_abuse` line to `cfm.abuse_shadow.log` saying whether an arm WOULD be proposed; once a day a `form_abuse` row goes to the detection history; the vhost profile shows the readings. It challenges and blocks nothing. The baseline survives a restart (`/var/lib/cfm/form_abuse.json`). `[webdetector] FORM_ABUSE_SHADOW = 0` turns it off. A cPanel user sees the row's endpoint and counts for their own sites (and whether it would arm), never the networks and ASNs, the rule terms met or the thresholds.
+
+### Fixed
+- **A challenged POST the edge stores for replay no longer logs as if it reached the site.** When a challenge (a traffic rule, a vhost or IP challenge, a WAF challenge) meets a form POST, the edge keeps the POST and answers a 303 to the challenge; the POST is replayed after the solve. That 303 was logged `up=cfm_apache`, the site's origin, so in the access log a bot's blocked registration read as one the site answered (on 2026-12-09 a shop's "3 POSTs after the rule" were these). It is now `up=cfm_challenge_resume`: counted as a challenge in the traffic mix, booked to the vhost's open automatic arm as challenged, written to `access.cfm.log` with the other challenges, and read as a re-challenge by the post-solve signal. The label needs the new edge Lua and the traffic-mix count the new daemon; the `access.cfm.log` routing also needs the new confs (`cfm-edge.conf` / `openresty.conf` / `angie.conf`).
+
+## 2026.12.09
+
+### Added
+- cfm-admin Traffic rules → Recipes: **"Form abuse challenge"** (`form_abuse_challenge`). One recipe challenges (v2 by default) the forms bots abuse to make a site send mail, on WordPress, WooCommerce, Drupal, Joomla, OpenCart, PrestaShop, CS-Cart, Magento, WHMCS, phpBB, Moodle and the common `/register` · `/signup` · `/create-account` · `/contact` · `/epikoinonia` slugs: signup and password-reset forms by default; contact form pages, the contact forms' submit endpoints (Contact Form 7's REST route, OpenCart) and WooCommerce's `/my-account/` page as opt-ins; room for translated slugs. Stops signup bots that make a site mail "your account has been created" to strangers (on 2026-12-09 a datacenter farm created 53 accounts on one shop in a day) and contact spammers that load the page and post (the same day, 586 submissions to one contact page in 3 hours). Created disabled, for a simulator run first. The page's matcher and the daemon's are tested against the same URL list.
+
+### Added
+- **Shadow reading: would a reject group have caught this client (G1, log
+  only).** A solve, reject or confirm line whose key is a live reject group
+  now carries `would_group=<id>`. Before the challenge, a request that
+  matches a live group's pre-challenge signature (TLS fingerprint,
+  mobile/desktop, one of its hosts and paths) writes a
+  `would_group_pre=<id>` line (each group at most once per client per 10
+  minutes), so a read
+  can tell how many of the clients a group would catch turn out to be people.
+  The edge now passes the client's TLS fingerprint (already computed for the
+  fingerprint policy, so only with `FP_POLICY` on) to the daemon's decision
+  for this. Nothing decides from either line.
+  `[webdetector] CHALLENGE_GROUP_SHADOW = 0` turns both off.
+
+### Changed
+- **Reject groups read a path decoded.** A group's path families (cfm-admin
+  Reject groups, `challenge_groups`) are now the percent-decoded path with
+  `//` merged and the challenge's own `cfm_rt` / `cfm_nc` left out, so a
+  Greek slug reads as itself and one page is one family. Groups saved before
+  the upgrade keep their old families until they expire (24 h).
+- **The challenges JSON log leaves out an empty value.** The enforcement
+  lines wrote `fails=` and `escalated=` with nothing after them, which the
+  JSON log carried as `"fails":""`; such a field is now absent (not
+  reported), as everywhere else. A list field keeps `[]` (`tells=`: none
+  fired).
+- **`cfm lsm selftest`: prove that every cfm-lsm policy still fires,
+  on a production node.**
+  - What: makes each attached policy fire once with a trigger that changes
+    nothing (run as `nobody`, on the run's own temp files: an exec of a
+    copy of `true` from a memfd, a raw socket the kernel refuses, a suid
+    bit on a non-executable temp file, …) and checks that the daemon
+    logged the event. Prints PASS / FAIL / SKIP per policy and exits 1
+    when one failed. Needs root and a running cfm daemon.
+  - Why: a policy that never fires looks exactly like a broken one. This
+    is the proof needed before a policy goes to enforce or is retired.
+  - The test events are in `lsm.log` as `selftest nonce=…` and are never
+    mailed. The daemon recognises them by process tree, not by name, and
+    the command refuses to run against an older daemon that would mail
+    them.
+  - Also: the daemon now re-syncs the FS-008 kernel-knob map every
+    minute, like the other inode maps.
+
+- **Config sync to mailcow's rspamd.** cfm-web can now send rule files to a
+  mailcow node too: `myip-*.cf` files (only those, directly in the dir) under
+  `/opt/mailcow-dockerized/data/conf/rspamd/custom/`, with the
+  post-update command `mailcow restart rspamd`. Whenever rspamd files change,
+  and before any rspamd restart, the agent checks rspamd answers `rspamc
+  stat` and runs `rspamadm configtest` in its container: "syntax BAD" rolls
+  the files back and parks that version without a restart; rspamd not
+  serving, or a configtest that could not run, puts the files back unparked
+  and waits 5 minutes before trying again. After the restart rspamd must
+  answer `rspamc stat` again, or the files are rolled back and it is
+  restarted on the old ones. (configtest checks rspamd's config; a rule whose
+  regexp does not compile is skipped by rspamd, not fatal.) This lets mymail take cfm-web's bank/brand-spoof rules (Config #31,
+  #33) instead of a hand-copied file. The rest of that dir (mailcow's
+  whitelist maps, `.conf` includes) stays out of reach.
+### Fixed
+- **A node without the web detector answers its API with JSON.** On a
+  node whose web detector is off (a mail-only node such as mymail), every
+  `/api/v1/challenge/`, `/api/v1/webdet/`, `/api/v1/waf/` … call (and the
+  MCP tools on them, e.g. `challenge_groups`) returned the dashboard's HTML
+  page, because those routes were mounted only when the detector started.
+  They are now mounted at start and answer a JSON 503
+  (`"available": false`) until the detector starts.
+- **cfm-lsm CFML-OBS-004 (ptrace) mails only for an attach or a read of
+  another user's process.**
+  - What: every one of the ~180 000 OBS-004 events of the last month was
+    a user reading its own processes: `ps`, `top`, `w`, `ss`, `killall`,
+    LiteSpeed's `lsphp`, CloudLinux's `cloudlinux-top` and
+    `redis_reloader`, an IDE (Google Antigravity's keeper, ~11 000 a day
+    from one titan account). Each new tool meant a new allowlist entry.
+  - Now: a read of a process of the caller's own uid is logged to
+    `lsm.log` (`disposition=log_only`) and recorded as muted in the alert
+    log, never mailed, whatever the tool. An attach, a read of another
+    user's or root's process, or an event with no mode bit still mails.
+    Log-only events have their own rate budget per user, so one user's
+    flood cannot hide another user's event from the log.
+- **cfm-lsm: no more CRED-002 and "origin=web" FS-005 alerts from root
+  daemons doing privilege separation.**
+  - What: every CRED-002 alert of the last month (~1 640, all
+    `user=root`) was a root daemon that had switched its effective uid to
+    an account for a moment and switched back: cPanel's `whostmgr` and
+    `cagefs_enter_user`, Passenger, DirectAdmin, `unattended-upgrades`.
+    The same daemons were tagged "web origin" for good, so their ordinary
+    root maintenance in `/etc/pam.d`, `/etc/systemd/system` and
+    `/etc/userdomains` came out as FS-005 `origin=web` alerts.
+  - Now: CRED-002 skips a task whose real or saved uid was already root
+    (taking back a dropped euid is not an escalation), and a task is web
+    origin only when its REAL uid is an account. A tenant's process that
+    gains root after an exploit still alerts, and stays web origin. This
+    replaces per-daemon allowlists: no list was added.
+
+### Added
+- **Challenge reject groups (G0.1, display only).** The daemon now files
+  every ChallengeV2 reject under a group key (`tls_fp`, the tells without
+  `no_input`, mobile/desktop, screen, fonts, canvas hash, time-zone region),
+  which on 2026-12-08 kept each bot farm in one group across tens of
+  thousands of addresses. A key with 20+ rejects from 5+ networks is a group
+  for 24 h after its last reject. Each group shows its signature, clients,
+  networks, hours, top host and path family, what the farm rotates (time
+  zone, device memory, browser version, ASN, country…), and the solvers
+  that share its key, an estimate from what the client reports: people-like
+  (real pointer or touch input, or a path the group never used), the farm
+  that got through (no input, on the group's paths) and undetermined, with
+  the challenge grain each passed under, so a leak under a refusing
+  challenge stands out.
+  Country is shown, never used to decide. Nothing acts on a group. Read it in
+  cfm-admin (Web → Reject groups), MCP `challenge_groups` (`node="all"` for
+  the fleet: the same farm has the same id everywhere) or
+  `GET /api/v1/challenge/groups` (admin only). Groups survive a restart
+  (`/var/lib/cfm/challenge_groups.json`).
+- **The challenges log is now JSON Lines.** Every challenges-log line
+  (verify outcomes, arms and lifts, holds, traps, shadows, warnings) is
+  written to `/var/log/cfm/cfm.challenges.json.log`, one JSON object per
+  line, as `cfm.waf.log` already is, and by default the text
+  `cfm.challenges.log` is no longer written (`[webdetector]
+  CHALLENGE_TEXT_LOG = 1` keeps both). Older history stays in the rotated
+  text files. Each object is built from the line the text log would carry,
+  stamped with the same second, but typed for analysis: `tag` / `sub` from
+  the brackets, `event` (the outcome or the line's keyword), the input
+  readings an object, the tells a list, numbers as numbers, free text in
+  `msg`. A fleet read becomes a few lines of `jq` instead of a regex per
+  field. It is about 30 % larger than the text was, rotates with the other
+  `/var/log/cfm/*.log` files, never leaves the node, and `cfm_log_tail
+  which=challenges` now reads it (`challenges_text` reads the text log).
+  `CHALLENGE_JSON_LOG = 0` goes back to the text log alone (the text log is
+  never off while the JSON log is off); `cfm status` counts from whichever is
+  written. On the lines a request writes directly, a value the client
+  controls that was written bare (`host=`, `uri=`, a `CF-Connecting-IP` /
+  `X-Real-IP` `ip=`, `method=`) is now quoted or percent-encoded when it is
+  not a plain token, and neither the JSON converter nor `cfm status` reads a
+  field out of a quoted value (or one glued to it, `Host: "a"result=solved`),
+  so a forged header no longer adds a field. `cfm status` also counts again
+  the enforcement lines whose host is quoted (an IPv6 literal).
+- **Shadow reading for a farm that now fakes one pointer event.** A
+  ChallengeV2 solve whose only input is a single pointer-move event with no
+  actual movement (no touch, no key) is now marked `would_ask_in=ptr1` on
+  its `would_ask` line in `cfm.challenges.log`. On 2026-12-08, 46 of the 54
+  bot-farm members that got through a refusing challenge did exactly this,
+  to dodge the no-input tell.
+  Nothing is asked yet: `CHALLENGE_V2_ASK_PTR1 = 1` makes the automatic
+  confirm ask them (still only with a would_ask member on a suspect vhost),
+  and its re-post then needs the button's click. It is never a score tell,
+  because 11 % of people's solves (38 of 341) look the same. The
+  `would_ask_in=key` / `ptr1` marker now also appears on lines that carry
+  only `ask_ctx` / `would_ask_weak` (no member), so key-only counts from
+  before 2026-12-09 do not compare one to one.
+- **`cfm edge check` / `edge_health` warn when an edge reload did not take
+  (check I, `edge-reload-stale`).** It warns when the edge's oldest running
+  worker started before CFM's packaged Lua last changed (more than 15 min ago), so
+  the edge is still running the old Lua. It also warns when the edge unit's
+  last reload since it started failed (from the journal). The warning says to
+  test the config first (`cfm-edge -t`): if it fails, fix it and reload, since
+  a restart would fail too. If it passes, restart the edge, not reload it:
+  `cfm edge off`, `systemctl restart <unit>`, `cfm edge on`. `whats_wrong`
+  shows the warning too. On rigel (2026-12-08),
+  securetmp had replaced `/tmp` under cfm-edge's `PrivateTmp` after an unclean
+  power loss, every reload failed with `status=226/NAMESPACE`, and the
+  workers ran the old Lua for 8 hours after the upgrade.
+
+### Changed
+- **`cfm.challenges.log` is no longer written by default**: the challenges
+  log is `cfm.challenges.json.log` (see Added). `[webdetector]
+  CHALLENGE_TEXT_LOG = 1` keeps the text file too. Runbook greps change
+  form: `cfm_log_tail which=challenges grep='"ref":"<ref>"'`, and
+  `which=challenges_text` for days before the switch.
+- **A failed edge reload during a CFM upgrade is now loud.** The deb postinst
+  and the rpm `%post` print a warning block naming the unit, the config test
+  to run first, the restart steps, `journalctl -u <unit>` and the check above, where they used to ignore
+  the failure (`|| true`). The upgrade itself still succeeds, and nothing
+  HUPs the edge as a fallback: that would hide a unit that cannot reload.
+- **An automatic vhost challenge no longer answers crawlers' site files with
+  the challenge page.** While a vhost is under an automatic challenge (the
+  score or uniqIP arm, the unique-paths arm) or a country / ASN / Tor-exit
+  floor applies, a plain GET / HEAD for `robots.txt`, `llms.txt`,
+  `llms-full.txt`, `ads.txt`, `app-ads.txt`, `humans.txt` or a sitemap at
+  the site root (`sitemap.xml`, `sitemap_index.xml`, `sitemap<N>.xml`,
+  `sitemap-<part>.xml`, `sitemaps.xml`, `<type>-sitemap<N>.xml`,
+  `wp-sitemap*.xml`, also `.xml.gz`; at most 64 distinct sitemap names per
+  vhost per 10 minutes beyond the standard ones) now passes for a client the
+  challenge has not singled out. Under a country / ASN / Tor-exit floor alone
+  only the standard names pass. A crawler cannot solve the
+  challenge, and these files were 42 % of everything the automatic arms
+  challenged that was not a page (fleet read, 2026-12-08). Only exact
+  lowercase names at the root, with no query and no encoded or dotted path
+  (the edge now tells the daemon when the request target is exactly the
+  decoded path). A manual challenge (wildcards included), `attack on`, the
+  under-attack state, the `CHALLENGE_VHOST` hosts and a lockdown still
+  challenge them, as do a per-IP challenge or block; the WAF still inspects
+  them.
+  `CHALLENGE_CRAWLER_FILES = 0` turns it off.
+
+### Fixed
+- **The edge IPv6 listen script no longer reads a write failure as
+  "IPv4 only".** On a read-only conf dir (a root fs read-only for a few
+  seconds at boot, as on rigel on 2026-12-08), `cfm-edge-listen-v6.sh`
+  decides nothing and changes nothing, and logs a warning saying which files
+  stay. It used to log "IPv4 only" and try to remove the working IPv6 listen
+  files; rigel kept IPv6 only because that removal failed too. A removal that
+  fails is reported as one ("the edge still listens on IPv6"), on every path
+  that removes them (a failed config test, a failed reload, a reload that
+  did not bring the IPv6 listen up, the package deploy). Files that are
+  already right are no longer rewritten at every edge start.
+- **WAF body coverage measurement: why a body never reached the WAF.** The
+  `[cfm_body_facts]` summary (now `v=2`) splits the old `nowaf` count by
+  reason: `nowaf_bypass` (a crawler / CDN bypass), `nowaf_panel` (a panel
+  port, which reads no body by design), `nowaf_answered` (the edge answered
+  itself before the WAF: an edge ban, a deny, a UA rule; not a gap),
+  `nowaf_exempt` (cfm.lua let it through to the origin uninspected) and
+  `nowaf_nolua` (a location that runs neither cfm.lua nor cfm_panel.lua).
+  On the first day `nowaf` was 22 % of all bodies fleet-wide and 76 % on one
+  node, with no way to tell a gap from a deliberate exemption. Samples of
+  `nowaf_exempt` and `nowaf_nolua` now include bodies under 32 KB (their
+  own cap of 10 a window, one per path) and every sample line carries the
+  response status (`st=`). A node whose WAF is off, or did not load, now
+  counts its bodies as `wafoff`. Log only, as before.
+
+## 2026.12.08
+
+### Added
+- **`arm_farm` on the automatic vhost challenge's arms** (shadow, log only):
+  `vhost_features` (while armed) and `arm_outcome` (the log line, and the
+  history row under `shadow`) read whether the arm's crowd failed the
+  challenge more than it solved it: clients rejected and never solved plus
+  clients asked, 5 or more and at least twice the solvers. On the
+  2026-12-08 read it held on none of 34 arms on people's sites and on 229 of
+  370 farm-like arms. Nothing reads it; it is collected for the 2026-12-12
+  replay.
+
+### Security
+- **WAF rule 10011 (wp2shell, CVE-2026-63030 / CVE-2026-60137) no longer
+  misses a padded exploit.** antalaktica.gr (rigel) was taken on 2026-11-15
+  through `POST /?rest_route=/batch/v1` with 2.7–3.1 MB bodies: the payload
+  sat past the 32 KB the edge reads, and a POST over 1 MB is read only in the
+  body burn-in, where 10011 was not enforced. The new rule **10042**
+  (`BATCH_OVERSIZE`) answers 403 to a POST to WordPress core's batch route
+  (a path ending in `/batch/v1` or a `rest_route` of `/batch/v1`: not a
+  plugin's `…-batch/v1` or a path that goes on past `batch/v1`) whose body
+  was cut or not read, and to a GET / PUT turned into a POST by the method
+  override that carries a body. Its waf_security ban is held
+  (`RULE_10042 = 0`): it matches a size, not the exploit, so an editor behind
+  a renamed login cookie, an Application Password client or another app's
+  `/…/batch/v1` endpoint with a large body gets a 403, not a waf_security
+  ban (only the 403 flood counter can still ban a client that keeps
+  retrying). A site owner cannot exclude it from cPanel (it is `WAF_CVE`):
+  the remedy is an operator's per-vhost exclude of 10042. A
+  `wordpress_logged_in_*` cookie with a REST nonce only logs it; a forged
+  cookie without one does not. A 10011 marker at a mode that does not block
+  does not hide it. 10011 and 10042 are in
+  `BURNIN_ENFORCE_IDS` and 10011 runs first, with 10021 / 10024 / 10027, so
+  a padding built to trip another block rule cannot end the burn-in pass
+  before them. 10011 also reads a form-encoded batch (`DESYNC`, `SQLI`, in
+  `requests[<i>][path]` only), a `rest_route` in the POST body and a POST by
+  a query `_method` / `X-HTTP-Method-Override`, and logs two new shapes in
+  burn-in: a `//` path confusion (`BATCH_PATH_CONFUSION`) and a nested batch
+  (`BATCH_NESTED`).
+
+### Fixed
+- **A failing origin no longer gets its visitors challenged, and the
+  per-IP challenge triggers leave the fleet's own nodes alone.** On
+  2026-12-08, after a power cut, mars's Apache stayed down for ~10 minutes;
+  the edge answered 502 to everything, and `CHALLENGE_ERR_RATIO` challenged
+  orion and two more fleet nodes polling controller.myip.gr's API (an API
+  client cannot solve a challenge, so orion's DNS-server sync failed too).
+  The same rule challenged scanners on virgo's vhosts only because their
+  origin was down, and `CHALLENGE_RPS_5XX` regularly challenged visitors
+  loading images while a site sat at its LVE limit (508) or its PHP answered
+  503/500. Now:
+  - a client's 5xx on a vhost do not count toward `CHALLENGE_RPS_5XX` or the
+    5xx half of `CHALLENGE_ERR_RATIO` when the vhost's OTHER clients show its
+    origin failing at that time: two or more of them drew 5xx, at least a
+    fifth of their responses, within 30 s of it or over the window (so an
+    outage that began seconds ago on a busy vhost counts too, and 5xx drawn
+    during a short outage stay out after the origin recovers). The requests
+    stay in the client's total and its 4xx still count. A client is judged
+    without its own requests, so one that alone drives a vhost into 5xx (a
+    flood hitting the LVE limit, a probe crashing a script) is still
+    challenged, as is the lone consumer of an API vhost; the other heavy
+    clients (60+ requests and 20x the vhost's lower-quartile client) are
+    left out of the picture too, so cooperating flooders cannot exempt each
+    other, while a heavy visitor is still exempted when the light clients
+    show the origin failing. A `[challenge_origin_5xx]` line in
+    `cfm.challenges.log` marks when a vhost's 5xx start being left out, and
+    when it answers non-5xx again; a challenge whose last request was such a
+    5xx carries it as `status_uncounted`, not as its `status`;
+  - the per-IP challenge triggers never challenge an address on an nft
+    allow source: the fleet whitelist feed (cfm-web's `/whitelist.txt`; a
+    fleet node not on it is still challenged), `cfm.allow`, the allow nets
+    and dyndns allows, as they already did for `IGNORE_IPS` /
+    `IGNORE_NETS`; a lockdown on any vhost the client reached in the window
+    withdraws this, as it does every client exemption. Vhost challenges
+    (manual or automatic), WAF challenge tiers and traffic-rule challenges
+    are unchanged: an allow-listed client can still meet those (Challenge
+    Access-Control covers it there). The `CHALLENGE_UNIQUA` log-mode
+    `would_challenge` line reads this gate as `allowed=<0|1>`, next to
+    `ignored=` and `excluded=`;
+  - a client those triggers skip (IGNORE, allow list, challenge exclude) no
+    longer gets a `challenge_issued` row or log line, nor uses up the
+    section's per-tick budget: both happened before the skip, so an exempt
+    client showed as "Challenge served".
+- **The UA segments of `would_target` and `shift=` now measure.** They
+  read the UA-churn rule's per-address UA sets, which are kept only with
+  `CHALLENGE_UNIQUA_MIN` > 0, and that key (like `CHALLENGE_UNIQUA_TTL` /
+  `_CAP` and `CHALLENGE_MALFORMED_MIN` / `_TTL`) is never read from
+  `detectors.conf`: the UA kind never measured anything on the fleet
+  (every `shift=` read `ua:-`, and `would_target` named no UA). They now
+  read their own per-address UA map, kept with `ABUSE_SHADOW` (one UA
+  per address, capped per window bucket). Expect the `ua` values about
+  an hour after the upgrade, once the vhost's normal has learned them.
+  This UA map is the segments' own: the UA-churn rule's keys are now read
+  (log-only, Changed below) and the malformed-burst rule is retired
+  (Removed below).
+- **The nftlib engine now writes the edge's list of the server's own
+  addresses** (`/var/lib/cfm/lua/cfm_self_ips.lua`). Only the default nft
+  engine wrote it, so on an nftlib node it held whatever an older run had
+  left (orion's dated from 2026-09-17). An address added since never reached
+  the edge, and the server's own requests from it (WP cron, loopback calls)
+  went through the WAF and the challenge like a visitor's. Both engines now
+  write it together with `self_v4` / `self_v6`, at start and on every change
+  of the local addresses.
+- **SMTP_BLOCK no longer rejects a server's mail to itself after a reboot.**
+  The SMTP_ALLOWLOCAL accept matches the server's addresses through the
+  `self_v4` / `self_v6` sets, which were written only when the daemon
+  started. After the 2026-12-08 power cut, cfm started on titan and
+  speedhost before their NIC had its address. On titan (SMTP_BLOCK = 1) every
+  site's SMTP to the server itself (`mail.<domain>`) was rejected for half an
+  hour. The daemon now re-reads the local addresses every minute and
+  rewrites the sets (and the edge's self-IP file) when they changed. A
+  failed read of the interfaces keeps what the sets hold (it used to read
+  as "no addresses"), and a failed write of unchanged addresses is retried
+  every 10 minutes.
+- **SMTP_BLOCK = 0 now removes the block.** The daemon applied the block
+  only when it was on, so turning it off left the `smtpblock` chain
+  rejecting until a manual `nft delete`. Off now removes the chains, sets
+  and counters the block owns.
+- **SMTP_BLOCK = 1 on the nftlib engine no longer drops every outgoing
+  packet.** That engine installed a bare `drop` on the output hook. Both
+  engines now run one shared plan (allow root, the allowed users and groups
+  and, with SMTP_ALLOWLOCAL, this server; reject the rest on the SMTP ports
+  only) as one nft transaction. A refused transaction changes nothing,
+  where the exec engine used to ignore every failed statement, which could
+  leave the reject in place without its accepts. Redirect mode
+  (SMTP_REDIRECT = 1) works for the first time: its rules named the sets
+  `@cfm:smtp_ports`, which nft refused, so none of them was ever installed.
+
+### Changed
+- **`CHALLENGE_UNIQUA` (UA churn) is read for the first time, log-only.**
+  Its keys were never read, so the rule never ran. Now a client with
+  `CHALLENGE_UNIQUA_MIN` or more distinct User-Agents in the detector
+  window (summed across hosts; an IPv6 /64 is one client) writes one
+  `[challenge] would_challenge rule=CHALLENGE_UNIQUA` line per client per
+  `CHALLENGE_UNIQUA_TTL` in `cfm.challenges.log`, with the UA count, the
+  hosts, a `mobile_only` and an `impossible_ua` reading, the ASN and what
+  the IGNORE / exclude gates would have done. Nothing is challenged,
+  recorded or banned: the new `CHALLENGE_UNIQUA_MODE` defaults to `log`,
+  and `enforce` waits for the read of these lines. The reference bar is 12
+  (a week's replay: ~7 people-like clients a day at 12 against ~23 at 8,
+  ~540 farms and scanners kept); a live file that still says 8 only
+  writes more lines. The TTL is how long a challenge (or the line's
+  dedupe) lasts, not a window. In log mode the check runs at most every
+  30 s, so a line can come up to 30 s after a client crosses the bar.
+- **WAF promotion policy: a CVE under active exploitation may ship at
+  `block` (403) or `challenge` directly** when its detector is keyed on the
+  exploit's own marker; a leg that matches a shape or a size ships with its
+  nft ban held per rule (docs/waf.md playbook, "Exception").
+
+### Added
+- **BestPrice feeds are no longer challenged, and the challenge exclude
+  file takes client IPs (`nets=`).** BestPrice's feed fetcher
+  (`BestPriceBot`) got the challenge page instead of a shop's product XML
+  whenever the vhost was under a vhost-wide challenge (naturehealth.gr,
+  tzampalampa.gr, e-vafeiadis.gr on 2026-12-08), and BestPrice switched a
+  shop off for it. Its IPs were already in the fleet whitelist, but an nft
+  allow never lifts an edge challenge. BestPrice publishes four static IPs
+  (bestprice.gr/bot.html) and no ranges, ASN or PTR, so no ua / asn / ptr
+  rule could name it. `webdetector_challenge_exclude.txt` now has a
+  `nets=` key (addresses / CIDRs, at most a /16 or IPv6 /32 per entry; a
+  rule with a bad entry is dropped whole and logged), matched on the edge
+  decision, the challenge page, the vhost uniqIP count and the log-driven
+  arming, like the other keys. The shipped file exempts BestPrice's four
+  addresses, with no UA condition (the same IPs fetch the feed's images with
+  a browser UA). Like every exclude rule it lifts a vhost-wide challenge,
+  never a per-IP challenge or a block, never the WAF, and a vhost lockdown
+  withdraws it.
+### Removed
+- **The malformed-burst challenge rule (`CHALLENGE_MALFORMED_MIN` /
+  `_TTL`).** It never ran (its keys were never read), and a week's replay
+  of the fleet's edge logs showed it would challenge real shoppers (about
+  68 a day on one node, whose site answers its own admin-ajax POSTs with
+  400) while adding almost nothing on scanners. The keys are ignored, with
+  one "retired and IGNORED" log note per reload while a file carries them.
+
+### Added
+- **WAF body coverage measurement (`[cfm_body_facts]` in the edge error
+  log, log only).** The WAF rules see the first 32 KB of a body, and some
+  bodies are never read. Every 10 minutes each node now logs how many request
+  bodies it received, by size, and what the WAF did with each:
+  - read whole;
+  - cut at 32 KB;
+  - not read, and why;
+  - never reached the WAF.
+
+  It also logs the time of `waf.check()` alone, without the upload that
+  `luams=` includes, as a histogram. Rate-limited sample lines name the
+  hosts and paths of the bodies past 32 KB or left unread. Nothing reads or
+  enforces on it: it measures whether inspecting the whole body is worth
+  building (`docs/waf.md` "Body coverage measurement"). Lua only, in the cfm
+  package, with no edge conf change.
+- **`shift=` on the `signal=vhost_features` lines** (P6, shadow, log only,
+  scored by nothing): how far a vhost's crowd is from its own usual mix,
+  per kind, as `shift=asn:<d>,net:<d>,ua:<d>,cc:<d>` (appended after
+  `anomaly=`: parse the line by key). Each `<d>` is 0 (the vhost's usual
+  mix of ASNs, /24s, UAs or countries) to 100 (nothing in common),
+  against the per-vhost normal `would_target` learns from the vhost's
+  quiet runs, read before the run feeds it. A
+  kind reads `-` when it is not measured (no geo databases: asn and cc;
+  `CHALLENGE_UNIQUA_MIN` = 0: ua) or its normal is not ready yet. The
+  whole field reads `shift=-` under 5 clients or when no kind is ready:
+  for about an hour after a restart, and on any vhost with no normal yet.
+  A new /24 or UA holding 2 % and 3 clients of the window is read on its
+  own, so a farm on one new /24 shows; a farm spread thin over many keys
+  does not. People read high by themselves on the /24 and UA kinds
+  (about 26 at 400 clients, 44 at 20, on a long tail) and each vhost has
+  its own offset, so compare a vhost's shift with its own history and
+  its client count, never with a fleet-wide bar. It gives the offline
+  replay the crowd mix the lines could not carry. Needs only
+  `ABUSE_SHADOW`. `docs/vhost-auto-arm.md` §8.4.
+- **`action=would_target` in `cfm.challenges.log`: which part of the crowd
+  an automatic vhost challenge would have needed to challenge** (P8 S0,
+  shadow, log only: no arm, lift, verdict or ban reads it). At each
+  automatic vhost arm (`at=arm`, right after `auto_on_ctx`, and at a
+  `uniqpaths_short` arm) and every 5 minutes while a vhost is automatically
+  armed (`at=run`, at most 20 lines a run), it names the segments of the
+  vhost's browser clients (an ASN, a /24 or IPv6 /48, an exact UA, a
+  country) that hold the crowd's shift away from the vhost's own normal,
+  at most 3 and covering 80 % of that shift, or `fallback=vhost` with a
+  reason (`few_clients`, `no_normal`, `no_shift`, `no_set`) when no small
+  set does. The narrow segments (ASN, network, UA) are tried first; a
+  country is named only when they cannot cover the shift on their own.
+  `no_shift` and `no_set` both mean "no segment": at 100–400 clients
+  sampling noise alone reads 5–20 % shift, around the 10 % bar. The
+  vhost's normal is learned in memory from its quiet, unarmed 5-minute
+  runs (5+ browser clients; a thin run counts for less), per segment kind.
+  `why=no_normal` means it is not ready yet: for about an hour after a
+  restart, longer on a vhost whose quiet traffic is too thin to learn
+  yet or that is not among the 60 busiest vhosts in its quiet hours, and
+  for good on one that is never quiet. The
+  arm's `arm_outcome` history row keeps the at-arm reading as
+  `shadow.would_target` (withheld from cPanel users, like the rest of
+  `shadow`). It needs `ABUSE_SHADOW` and `CHALLENGE_LOG`; the UA segments
+  need `CHALLENGE_UNIQUA_MIN` > 0. Segments are populations: the selection
+  never reads a datacenter list or a country by name. Line and how to read
+  it: `docs/vhost-auto-arm.md` §10.3 and §6.
+
 ### Added
 - **`h2fp=` on the challenge's solved, `v2_reject` and `v2_confirm` lines**
   (shadow, log only, scored by nothing): the client's HTTP/2 fingerprint

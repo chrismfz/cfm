@@ -168,17 +168,15 @@ type Config struct {
 	ChallengeIPPostRatioMin float64 // CHALLENGE_POST_RATIO_MIN (POST/total)
 	ChallengeIPNoUAMin      int     // CHALLENGE_NO_UA_MIN (empty/"-" UA hits)
 
-	// Malformed request burst: 400 Bad Request + 414 URI Too Long + 431 Headers Too Large.
-	// High counts indicate header/URI fuzzing or WAF bypass tooling.
-	// Action: challenge (escalate to block via BLOCK config if repeat offender).
-	ChallengeIPMalformedMin int           // CHALLENGE_MALFORMED_MIN (abs count in window)
-	ChallengeIPMalformedTTL time.Duration // CHALLENGE_MALFORMED_TTL
-
-	// UA churn: an IP rotating too many distinct User-Agent strings in the window.
-	// Tooling tries to evade UA-based heuristics by rotating; real browsers don't.
-	ChallengeIPUniqUAMin int           // CHALLENGE_UNIQUA_MIN
-	ChallengeIPUniqUATTL time.Duration // CHALLENGE_UNIQUA_TTL
-	ChallengeIPUniqUACap int           // CHALLENGE_UNIQUA_CAP (memory safety)
+	// UA churn: a client (firewall.CountKey) with MIN+ distinct User-Agent
+	// strings over the WINDOW, summed across hosts. Tooling rotates UAs; real
+	// browsers do not (though a carrier NAT can look the same). Log-only
+	// unless CHALLENGE_UNIQUA_MODE = enforce (operator, 2026-12-08). The
+	// malformed-burst rule (CHALLENGE_MALFORMED_*) was retired that day.
+	ChallengeIPUniqUAMin  int           // CHALLENGE_UNIQUA_MIN (0 = off)
+	ChallengeIPUniqUATTL  time.Duration // CHALLENGE_UNIQUA_TTL: the challenge's / the would_challenge dedupe's life
+	ChallengeIPUniqUACap  int           // CHALLENGE_UNIQUA_CAP: distinct UAs kept per address per bucket
+	ChallengeIPUniqUAMode string        // CHALLENGE_UNIQUA_MODE: "log" (default) | "enforce"
 
 	// --- VHOST-wide challenge modes ---
 
@@ -218,10 +216,22 @@ type Config struct {
 	ChallengeSuspiciousMinRPS        float64 // CHALLENGE_SUSPICIOUS_VHOST_MIN_RPS (0=off)
 	ChallengeSuspiciousMinRPSEnforce bool    // CHALLENGE_SUSPICIOUS_VHOST_MIN_RPS_ENFORCE (false=logonly)
 
-	// Abuse-shadow: LOG-ONLY entity-level abuse signals (docs/webdetector-
-	// refactor.md). Nothing here challenges/blocks — it writes structured lines to
-	// /var/log/cfm/cfm.abuse_shadow.log for burn-in, so thresholds can be tuned
-	// from real data before promoting to a real per-IP challenge.
+	// P2 (docs/challenge-arming.md §5.4; decided 2026-12-11): the score alone
+	// no longer arms a vhost. Off (the default), a score_on trip arms nothing
+	// and is logged as action=would_arm_score_only; the uniqIP triggers arm
+	// as before. Why: in six daily reads (12-05 to 12-11) people passed under
+	// a score-only arm in every read (karagilanis 117 on 12-09), and twice a
+	// people's vhost read over the bar even without the exempt crawlers
+	// (anastasiadi 12-08, tospitakimou 12-10), so P3's score_nc does not spare
+	// them. On restores the score_on arm.
+	ChallengeSuspiciousScoreArm bool // CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM (default false)
+
+	// Abuse-shadow: entity-level abuse signals (docs/challenge.md §11). They
+	// write structured lines to /var/log/cfm/cfm.abuse_shadow.log for burn-in,
+	// so thresholds can be tuned from real data before promoting to a real
+	// challenge. Log-only but for two: form_abuse's would_arm can write the
+	// automatic form arm (form_autoarm.go), and ref_join feeds the confirm ask
+	// (challenge_confirm_ask.go).
 	AbuseShadow              bool // ABUSE_SHADOW (master; default on since 2026-12-06)
 	AbuseShadowRateOutlier   bool // ABUSE_SHADOW_RATE_OUTLIER (Signal C + the per-IP page/asset maps; default on)
 	AbuseShadowDatacenter    bool // ABUSE_SHADOW_DATACENTER (log the DC-ASN feature alongside; default on)
@@ -365,6 +375,7 @@ type Config struct {
 	ChallengeSubnetSameHost      bool          // CHALLENGE_SUBNET_SAME_HOST
 	ChallengeSubnetGoodBotExempt bool          // CHALLENGE_SUBNET_GOODBOT_EXEMPT (default 1)
 	ChallengeGoodBotExempt       bool          // CHALLENGE_GOODBOT_EXEMPT (default 1): never serve a challenge to an FCrDNS-verified good bot
+	ChallengeCrawlerFiles        bool          // CHALLENGE_CRAWLER_FILES (default 1): robots.txt / sitemaps / llms.txt / ads.txt pass an automatic vhost arm (isCrawlerFileRequest)
 
 	// Historical store (SQLite file; old JSONL file at same path is removed and recreated as SQLite)
 	HistoryEnabled       bool          // HISTORY_ENABLED
@@ -685,13 +696,6 @@ func (c *Config) FillDefaults() {
 		}
 		if c.ChallengeSubnetCap <= 0 {
 			c.ChallengeSubnetCap = 2048
-		}
-	}
-
-	// Malformed burst defaults (only if enabled)
-	if c.ChallengeIPMalformedMin > 0 {
-		if c.ChallengeIPMalformedTTL <= 0 {
-			c.ChallengeIPMalformedTTL = 30 * time.Minute
 		}
 	}
 
