@@ -116,7 +116,7 @@ type Summary struct {
 	// ByConfirm: every ask by the step that asked it.
 	ByConfirm []Keyed `json:"by_confirm"`
 	// The would_ask rule's asks, split.
-	ByRule   []Keyed `json:"by_rule"`   // ask_by: ordinary / group / ua_stack ("(unknown)" before ask_by)
+	ByRule   []Keyed `json:"by_rule"`   // ask_by: ordinary / noctx / group / ua_stack ("(unknown)" before ask_by)
 	ByMember []Keyed `json:"by_member"` // each would_ask member on the asks it was on
 	ByInput  []Keyed `json:"by_input"`  // would_ask_in: none / key / ptr1
 	ByCtx    []Keyed `json:"by_ctx"`    // ask_ctx

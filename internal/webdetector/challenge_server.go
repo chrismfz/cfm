@@ -780,6 +780,10 @@ type ChallengeSolve struct {
 	// (C6, CHALLENGE_V2_ASK_CLK_SKIP) let the solve clear instead:
 	// "clk" + AskClk, rendered last on the corpus readings as ask_skip=.
 	AskSkip string
+	// AskNoCtx: "would" on a pass the noctx rule (challenge_confirm_ask.go,
+	// CHALLENGE_V2_ASK_NOCTX off) would have asked; rendered after ask_skip=
+	// as ask_noctx=. Log only.
+	AskNoCtx string
 	// askEchoed: the click of a would_ask ask whose asked solve the
 	// withheld stream already carried (confirmAskEchoed); the per-solve
 	// folds (challenge score, Signal L) skip it. Never rendered.
@@ -1574,6 +1578,15 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			// C6 (CHALLENGE_V2_ASK_CLK_SKIP): no ask on a vhost whose
 			// recent asks are clicked; the solve clears, ask_skip=clk.
 			askRequired := confirmAskRequired(solve)
+			// The noctx rule's shadow (CHALLENGE_V2_ASK_NOCTX off): the pass
+			// the armed rule would have asked says so, ask_noctx=would (not
+			// where the C6 skip would spare it, nor a verified good bot).
+			if !askRequired && !askNoCtxOn.Load() && noCtxRuleFires(solve) {
+				_, atSkip := askClkSuffix(host, time.Now())
+				if !(atSkip && askClkSkipOn.Load()) && !confirmGoodBot(r.Context(), solve) {
+					solve.AskNoCtx = askNoCtxWould
+				}
+			}
 			askClk, askClkAtSkip := "", false
 			if askRequired {
 				askClk, askClkAtSkip = askClkSuffix(host, time.Now())

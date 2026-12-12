@@ -22,6 +22,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Added
 
+- **ChallengeV2: the confirm ask without a suspect vhost (`noctx`, shadow).**
+  The would_ask members ask only on a vhost that looks suspect, so a farm
+  passing on vhosts no arm marks (the `unsolicited` and `all` grains) was
+  never asked: in 3 days on the fleet about 2 600 such passes of the
+  convicted farm fingerprints from outside Greece and Cyprus, while members
+  fired on 55 of 3 382 Greek and Cypriot passes without input (the only
+  people the rule can reach: a solve with real input is never asked). A new
+  rule asks those passes when their members come from two independent
+  readings. It ships off
+  (`[webdetector] CHALLENGE_V2_ASK_NOCTX = 0`): each pass it would have asked
+  carries `ask_noctx=would` for the read before it is armed. Armed, its asks
+  read `ask_by=noctx`, and a vhost whose visitors click the asks is spared,
+  as with the other members.
 - **Solver-farm JA4N shadow** (`[challenge_solver_farm] JA4N_SHADOW = 1`,
   log-only). The detector groups solves by the coarse `tls_fp`, which is a
   population (one value spans several JA4s and many Greek home lines). It now
