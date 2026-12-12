@@ -279,7 +279,7 @@ Kept here so a later session finds them; strike one when it is done or decided.
 - ~~**Audience floor S1**~~ — **retired 2026-12-04, never built**: no GR/CY as a criterion (2026-11-28/29) and the fingerprint is a population, so the floor had no leg left. Who the automatic vhost challenge covers is now `docs/challenge-arming.md`. If `CONFIRM=auto` (below) is kept, its "foreign" needs its own definition then.
 - **P8, challenge the crowd's segments, not the vhost (`docs/challenge-arming.md`, P8 in §5.4 and §6.3, design 2026-12-07)**: the target the operator set (an ASN, a /24, a UA, a fingerprint instead of the whole vhost). **S0 built 2026-12-07**: the `would_target` shadow line (row in §4 above) and the per-vhost categorical normal it reads, which P6 can read for its categorical (cc / asn shift) features; its numeric features need their own bins. Next: the two-week read (`docs/challenge-arming.md` §6.3). Shared with the pre-challenge session (P1 / P6 say when, P8 says which part).
 - **P7, the farm's client by its JA4 (`docs/challenge-arming.md` §5.4)**: first measure whether JA4 splits `c28caa00` (deli-sweet's farm vs ioannidis-bros' Greek solvers) and which JA4s are farm-only; then an operator-armed, one-vhost, short-TTL JA4 challenge offered as a suggestion on the vhost card. The farm also solves on vhosts reading `vh_anom=-` (somabed, malamidis, 2026-12-05 night): a crowd reading misses a farm that is a minority.
-- **P6 HBOS: collect, then decide (operator, 2026-12-08)**: no `hbos=` in the daemon before the replay (`docs/challenge-arming.md` §6: the daemon keeps no histograms until the replay says which features earn them). **Replay on 2026-12-12** (a week of `signal=vhost_features` lines since 12-05/12-06, 8 nodes; a first pass on 3 days may run earlier): HBOS over the lines' numeric features (`oneshot`, `noasset`, `ref_int`, `cc_n`, `asn_n`, the `b_*` readings, …) against the arm ledger's labels (`arm_outcome` solve share, `humans` with `aud`, `arm_rejn`, the known farms). It answers: the arms HBOS would have spared (people), the farms it would have caught below today's counts, its false arms on quiet vhosts, and which features carry it. That decides whether an in-daemon `hbos=` is built and on which features. In parallel, the categorical part the replay cannot rebuild offline (the lines carry only the top key, not the mix): a log-only `shift=` (Jensen–Shannon distance per kind against the S0 normal) on the `vhost_features` lines, proposed 2026-12-08, **built 2026-12-08** (`shift=asn:<d>,net:<d>,ua:<d>,cc:<d>`, appended after `anomaly=` (parse by key); `docs/challenge-arming.md` §5.3). Read it against `clients` and against the vhost's OWN shift history, never a fleet-wide bar: people drawn from their own normal read 26 / 28 (median / p95) on a long-tail kind (2 000 /24s, Zipf 1.0) at 400 clients and 44 / 49 at 20, about 9 points of it a per-vhost store offset, and the table is a floor (a stationary generator); a 30 % farm on one new /24 reads 47, a farm spread thin does not show (`docs/challenge-arming.md` §5.3). The edge-log replay of `vol_z` / `ref_ext` (`docs/challenge-arming.md` §6) can run in the same pass. **First passes 2026-12-08** (entry "2026-12-08 night — first replays"): HBOS AUC 0.50, no separation; `vol_z` AUC 0.62, useful only on small vhosts; `ref_ext` AUC 0.93, but the people labels are thin and some farms send it.
+- **P6 HBOS: collect, then decide (operator, 2026-12-08)**: no `hbos=` in the daemon before the replay (`docs/challenge-arming.md` §6: the daemon keeps no histograms until the replay says which features earn them). **Replay on 2026-12-12** (a week of `signal=vhost_features` lines since 12-05/12-06, 8 nodes; a first pass on 3 days may run earlier): HBOS over the lines' numeric features (`oneshot`, `noasset`, `ref_int`, `cc_n`, `asn_n`, the `b_*` readings, …) against the arm ledger's labels (`arm_outcome` solve share, `humans` with `aud`, `arm_rejn`, the known farms). It answers: the arms HBOS would have spared (people), the farms it would have caught below today's counts, its false arms on quiet vhosts, and which features carry it. That decides whether an in-daemon `hbos=` is built and on which features. In parallel, the categorical part the replay cannot rebuild offline (the lines carry only the top key, not the mix): a log-only `shift=` (Jensen–Shannon distance per kind against the S0 normal) on the `vhost_features` lines, proposed 2026-12-08, **built 2026-12-08** (`shift=asn:<d>,net:<d>,ua:<d>,cc:<d>`, appended after `anomaly=` (parse by key); `docs/challenge-arming.md` §5.3). Read it against `clients` and against the vhost's OWN shift history, never a fleet-wide bar: people drawn from their own normal read 26 / 28 (median / p95) on a long-tail kind (2 000 /24s, Zipf 1.0) at 400 clients and 44 / 49 at 20, about 9 points of it a per-vhost store offset, and the table is a floor (a stationary generator); a 30 % farm on one new /24 reads 47, a farm spread thin does not show (`docs/challenge-arming.md` §5.3). The edge-log replay of `vol_z` / `ref_ext` (`docs/challenge-arming.md` §6) can run in the same pass. **First passes 2026-12-08** (entry "2026-12-08 night — first replays"): HBOS AUC 0.50, no separation; `vol_z` AUC 0.62, useful only on small vhosts; `ref_ext` AUC 0.93, but the people labels are thin and some farms send it. **The 12-12 replay** (entry "2026-12-12 — the P6 replay"): HBOS one-sided AUC 0.66 (0 of 70 people's arms at q ≥ 0.99, 26 % of farm arms, 0.07 two-in-a-row crossings per unarmed vhost-day), carried by `asn_n` / `h1` / `clients`; `shift=` inverted (0.40); `vol_z` AUC 0.87 (0.91–0.94 on vhosts under 20 clients per 5 min, 0.79 on big ones); `ref_ext` 0.96. The `hbos=` decision is the operator's.
 - **Order of the P6 / P8 proposals (operator, 2026-12-08)** (each a shadow reading first, none arms; the proposals: `docs/challenge-arming.md` §5.4 and §6):
   1. **2026-12-12: the HBOS replay** (item above), and in the same pass the replay from the rotated edge logs (`docs/challenge-arming.md` §6, no code): each armed vhost's hour-of-week client curve and its `ref_ext`, against the arm ledger's farm and people arms.
   2. **If that reads well: `vol_z` + `nodewide` + `ref_ext` together, as shadow.** `vol_z` (clients against the vhost's own hour of the week, a store on disk) says *when* a crowd is wrong: the operator's awstats view of a 50-visitor site suddenly at 500. `nodewide` tells a season (holidays, Black Friday) or one farm walking every site from one vhost's event. `ref_ext` (a social / search referer or a click id) only annotates a surge as a campaign: the client's own word, never an exemption.
@@ -378,6 +378,79 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
   `hc` before calling a reject human.
 
 ## 6. Entries
+
+### 2026-12-12 — the P6 replay: HBOS redone, `vol_z` / `ref_ext` over the week (8 nodes, read-only)
+
+The replay planned on 2026-12-08 (`docs/challenge-arming.md` §6.2). Scripts and
+per-node outputs: the session's scratchpad (`replay_hbos2/`, `replay_vol2/`).
+- **Method.**
+  - Ledger: `cfm.challenges.log*` up to 12-09, then `cfm.challenges.json.log*`; the
+    text log is empty from 12-10 on, so a replay that reads only the text log
+    loses every arm after 12-09.
+  - HBOS: on `vhost_features` 12-05 → 12-12 11:30 EET, one-sided (a feature counts
+    only above the vhost's own median, in the farm direction), one feature per
+    family: `oneshot`, `static`, `dc_all`, `net_top`, `direct`, `ref_int`, `head`,
+    `h1`, `exempt`, `asn_n`, `clients`. The baseline is the vhost's own `chal=none`
+    windows, leaving out 1 h before an arm to 1 h after its outcome; `q` is the
+    window's percentile among the vhost's prior scores.
+  - Labels as in the first pass, plus `arm_farm=1` as farm.
+  - `vol_z`: the cfm-edge logs, same hour of day over up to 7 days (the logs
+    reach back to 12-05 on mars / virgo / speedhost, 12-06 on earth, 12-08 on
+    orion / rigel / titan). qualityweb's pass did not finish within the tool's
+    60 s limit, so it is missing.
+- **Coverage.** 290 k feature lines; 2 477 arms, 1 174 scored (the rest had no
+  features line within 10 min, or under 30 prior quiet windows): 744 farm, 70
+  people (14 vhosts; polis-hammam 23, anastasiadi 21, ioannidis-bros 12), 203 k
+  unarmed windows over 2 545 vhost-days.
+- **HBOS, redone: some separation, still not an arming score.**
+  - AUC 0.66 farm vs people (0.50 on 12-08): first arms 0.63, re-arms 0.67;
+    0.73 without the three big people vhosts. Small vhosts (< 50 clients at the
+    arm) 0.55, big 0.74.
+  - At q ≥ 0.99 it flags 26 % of farm arms (191 / 744) and **0 of 70 people's
+    arms**, but 8 people's arms sit at 0.985–0.989: the zero is under the bar,
+    not far from it. At q ≥ 0.95: farm 45 %, people 17 %.
+  - Unarmed windows: q ≥ 0.99 on 1.0 % of them (0.81 per vhost-day); 2 windows
+    in a row 0.07 per vhost-day (about 25 a day fleet-wide, unlabelled). On the
+    318 never-armed vhosts: 69 two-in-a-row crossings in a week on 32 vhosts
+    (e-nautilia 10, blancdeblanc 9, program.bet-prognostika 9).
+  - Early warning: 156 of 698 farm arms crossed q ≥ 0.99 in the 30 min before
+    the arm (22 %; 0 of 70 people). First arms: 46 of 191 at the arm, 19 before.
+  - Known farm vhosts, unarmed: 0–7 two-in-a-row crossings each (vagoneto 7).
+    The baseline has learnt the farm, as on 12-08.
+  - Features: `asn_n` (0.62), `h1` (0.59), `clients` (0.58) and `exempt` (0.54)
+    carry it. `oneshot`, `static`, `dc_all`, `direct` and `ref_int` stay at or
+    under 0.5 (a farmed vhost's normal is farm-shaped). In other words: spread
+    and volume above the vhost's own normal.
+  - **`shift=` (max kind, against the vhost's own shift history): AUC 0.40,
+    inverted.** People's arms shift more (raw median 74) than farm arms (65). A
+    real crowd is new against the normal; a returning farm is the normal. 19
+    people's arms carry a value.
+- **`vol_z` over the week: AUC 0.87** (258 farm arms vs 28 people's arms with a
+  baseline; 0.62 on 12-08):
+  - Tiny vhosts (baseline median < 5 clients per 5 min): AUC 0.91; farm median
+    z 59, people 1.7.
+  - Small (5–20): AUC 0.94; farm 34, people −0.4; z ≥ 5 on 83 of 114 farm
+    arms and 0 of 8 people's.
+  - Big (≥ 20): AUC 0.79; farm 8.6, people 1.0.
+  - Unarmed bins still cross z ≥ 5 about 4–6 times per vhost-day (z ≥ 8:
+    1.2–2.6), on armed and never-armed vhosts alike: a crossing alone is not
+    an arm.
+- **`ref_ext`: AUC 0.96** (241 farm vs 19 people's arms with ≥ 5 new
+  clients; Referer from the origin logs, found on 210 arms). People median
+  36 %, farms 0 %; 4 farm arms at ≥ 20 %. "z ≥ 5 unless ref_ext ≥ 20 %"
+  keeps 191 of 258 farm arms and 3 of 28 people's.
+- **Limits.** People's labels are thin (70 HBOS, 28 `vol_z`) and come from a few
+  vhosts. The edge logs give `vol_z` 2–7 days of history. `ref_ext` needs the
+  origin logs (the edge log carries no Referer). An arm on a vhost that is
+  always armed has no baseline. The two passes use the same ledger but
+  different arm windows.
+- **Reading.** HBOS sees spread and volume above the vhost's normal, close to
+  what `vol_z` measures more directly and better (0.87 vs 0.66). `shift=` points
+  the wrong way. `vol_z` with `ref_ext` is the strongest pair measured so far,
+  and its unarmed crossings say it can annotate or gate, not arm alone.
+- **Decision:** the operator's (pending): whether an in-daemon `hbos=` is built
+  and on which features; the alternative is `vol_z` + `ref_ext` (step 2 of the
+  order below).
 
 ### 2026-12-11 evening — the G1 read (5 nodes with groups, 12-09 ~17:00 → 12-11 ~21:30 EET, ~52 h, read-only)
 
