@@ -985,6 +985,8 @@ func runDaemon(args []string) {
 	// The open automatic vhost arms (P5b): read for the first evaluation to
 	// adopt, saved every 30 s and on shutdown.
 	startVhostArmsPersist(ctx)
+	// The vol_z store (shadow): each vhost's client counts over 8 days.
+	startVhostVolumePersist(ctx)
 	go func() {
 		waitTTLBanRestore(ttlRestored)
 		runEdgeBanReconcile(edgeStore, be)

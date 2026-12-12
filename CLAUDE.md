@@ -454,7 +454,9 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
   - the `webdetector` `FormAbusePath` (`/var/lib/cfm/form_abuse.json`, the
     same way);
   - the `webdetector` `VhostArmsPath` (`/var/lib/cfm/vhost_arms.json`, the
-    same way).
+    same way);
+  - the `webdetector` `VhostVolumePath` (`/var/lib/cfm/vhost_volume.json.gz`,
+    the same way).
 
   A new default path goes through the same kind of var
   (`TestFillDefaultsPathsFollowTheRedirectableDirs` fails a webdetector store
