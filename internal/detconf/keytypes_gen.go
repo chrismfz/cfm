@@ -172,6 +172,7 @@ var KeyTypes = map[string]KeyType{
 	"IP40X_COMBO":                                KeyInt,
 	"IP40X_MIN_SHARE_PCT":                        KeyInt,
 	"IP40X_UNIQUE_PATHS":                         KeyInt,
+	"JA4N_SHADOW":                                KeyBool,
 	"KILL_PER_DB_PER_WINDOW":                     KeyInt,
 	"KILL_TOTAL_PER_WINDOW":                      KeyInt,
 	"KILL_WINDOW":                                KeyDuration,

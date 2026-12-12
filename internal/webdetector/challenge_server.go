@@ -614,6 +614,9 @@ type ChallengeSolve struct {
 	// distinguishable — a fleet-wide hs=- is a regression or an evading farm,
 	// and either must be visible (D5d), never disguised as hs=0.
 	HumanityNoPayload bool
+	// HumanityInput is core.Humanity.Input for this solve (inputReading):
+	// evidence for the solver-farm finding only, never scored.
+	HumanityInput int8
 	// sig holds the retained Rung-1 readings, already rounded — resolved ONCE
 	// at verify (humanitySignals.sigFields) so the solve line and the history
 	// row render the same numbers from one slice rather than each rebuilding
@@ -1250,6 +1253,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			HumanityScore:     hs,
 			HumanityTells:     hsTells,
 			HumanityNoPayload: hsNoPayload,
+			HumanityInput:     inputReading(hsSig),
 			sig:               hsSig.sigFields(),
 			V2Grain:           v2Grain,
 			V2Via:             v2Via,

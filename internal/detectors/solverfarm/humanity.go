@@ -94,6 +94,14 @@ func bucketOf(h *core.Humanity) hsBucket {
 // tests can pin the buckets to its solve line (HumanitySuffix).
 func BucketName(h *core.Humanity) string { return hsBucketNames[bucketOf(h)] }
 
+// inputOf is the reading's Input (unknown for a nil reading).
+func inputOf(h *core.Humanity) int8 {
+	if h == nil {
+		return core.HumanityInputUnknown
+	}
+	return h.Input
+}
+
 // tellsOf is the exact tells string a record keeps: none for an unscored or
 // no-report (hs=-) reading, which the solve line renders without tells.
 func tellsOf(h *core.Humanity) string {
@@ -166,6 +174,12 @@ type HumanitySummary struct {
 	// automatic-entry shadow weighs (S3, docs/challenge.md §11).
 	// Solves with no country are in N only. Not part of the history payload.
 	QualByCountry map[string]int
+	// Input counts the solves that reported trusted input (pointer, touch or
+	// key above 0, core.HumanityInputSome); InputByCountry splits them per
+	// ISO-2 country (no country: in Input only). Read by the JA4N shadow
+	// line (shadow.go). Not part of the history payload.
+	Input          int
+	InputByCountry map[string]int
 }
 
 // humanityAcc folds evidence records into a summary.
@@ -175,15 +189,23 @@ type humanityAcc struct {
 	tells     map[string]int
 	countries map[string]int
 	qual      map[string]int
+	input     int
+	inputCC   map[string]int
 }
 
 func newHumanityAcc() *humanityAcc {
-	return &humanityAcc{tells: map[string]int{}, countries: map[string]int{}, qual: map[string]int{}}
+	return &humanityAcc{tells: map[string]int{}, countries: map[string]int{}, qual: map[string]int{}, inputCC: map[string]int{}}
 }
 
-func (a *humanityAcc) add(b hsBucket, tells, cc string) {
+func (a *humanityAcc) add(b hsBucket, tells, cc string, input int8) {
 	a.n++
 	a.buckets[b]++
+	if input == core.HumanityInputSome {
+		a.input++
+		if cc != "" {
+			a.inputCC[cc]++
+		}
+	}
 	if tells != "" {
 		a.tells[tells]++
 	}
@@ -208,9 +230,11 @@ func (a *humanityAcc) summary(cluster, fp string, window time.Duration, truncate
 	return &HumanitySummary{
 		Cluster: cluster, Fingerprint: fp, Window: window,
 		N: a.n, Truncated: truncated, Buckets: b,
-		Tells:         topKeys(a.tells, humanityTopN),
-		Countries:     topKeys(a.countries, humanityTopN),
-		QualByCountry: a.qual, // the accumulator is not reused after summary
+		Tells:          topKeys(a.tells, humanityTopN),
+		Countries:      topKeys(a.countries, humanityTopN),
+		QualByCountry:  a.qual, // the accumulator is not reused after summary
+		Input:          a.input,
+		InputByCountry: a.inputCC,
 	}
 }
 

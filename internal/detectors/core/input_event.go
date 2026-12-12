@@ -42,7 +42,19 @@ type Humanity struct {
 	Tells string
 	// NoPayload says the verify carried no parseable humanity body.
 	NoPayload bool
+	// Input is whether the solve reported trusted input (pointer moves,
+	// touches or keys): HumanityInputUnknown when the payload did not report
+	// all three, HumanityInputNone when all three read 0, HumanityInputSome
+	// when one is above 0. Evidence only.
+	Input int8
 }
+
+// The Humanity.Input readings.
+const (
+	HumanityInputUnknown int8 = iota
+	HumanityInputNone
+	HumanityInputSome
+)
 
 // NoReport reports whether this reading renders as hs=- on the solve line:
 // no payload AND a zero score. A UA-borne opener can still score a

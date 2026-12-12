@@ -1,0 +1,210 @@
+package solverfarm
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	enrich "cfm/internal/enrich"
+	"cfm/internal/logging"
+)
+
+// The JA4N shadow (docs/challenge.md §11, "The JA4N shadow"; step 3 of the
+// JA4N plan in §14).
+//
+// The detector groups by the coarse TLS id (tls_fp, cfm_tlsfp.lua), and that
+// id is a population: on titan on 2026-12-12 c28caa00 held 5 JA4s, and its
+// 228 solves came mostly from Greek home lines; read as "the farm", it
+// inflated the week's farm passes about 7×. JA4N (cfm_ja4.lua, the JA4 without
+// the session-resumption extensions) splits a browser family into its builds.
+//
+// The shadow is a twin Detector: the same tracks and thresholds, fed the same
+// solves with Fingerprint = JA4N, and run at the end of the primary's pass. It
+// is SHADOW ONLY:
+//   - no alert, no mark (onFarm / onFarmFP are never set on it), no finding to
+//     the fleet store (publishFinding is not called), no notification;
+//   - only the fingerprint tracks report (a subnet-spread verdict needs no
+//     fingerprint, so it would repeat the primary's);
+//   - one [abuse-shadow] signal=farm_ja4n line per finding, with the cooldown
+//     the primary has, carrying the evidence to compare the two keys: the
+//     cluster's humanity split, the solves that had input (in GR/CY apart),
+//     the top ASNs of its address sample, and whether the primary flagged the
+//     same vhost this pass (tlsfp_flag).
+//
+// A JA4N is a population too (every client of one browser build): the
+// shadow measures whether it separates better, nothing more. Solves with no
+// JA4 (an edge without cfm-edge's OpenSSL patch, a panel port) never reach the
+// twin; signal=farm_ja4n_cov counts them hourly.
+
+// ShadowFinding is what the twin reports for one finding.
+type ShadowFinding struct {
+	Finding
+	// PrimaryFlagged: the tls_fp detector flagged the same vhost this pass
+	// (any track, before its cooldown).
+	PrimaryFlagged bool
+}
+
+// shadowCovEvery is how often the twin writes its coverage line.
+const shadowCovEvery = time.Hour
+
+// SetShadow makes d a twin: emit reports through fn instead of sending an
+// alert, and the subnet-spread verdict is never reported. Call before use.
+func (d *Detector) SetShadow(fn func(ShadowFinding)) { d.shadowFn = fn }
+
+// SetTwin attaches a shadow twin to the primary d: the primary runs it at the
+// end of every pass and forwards its enricher to it.
+func (d *Detector) SetTwin(t *Detector) {
+	d.twin = t
+	if t != nil && t.countryFn == nil {
+		t.countryFn = d.countryFn
+	}
+}
+
+// CountCoverage records, on the twin, whether one solve carried a JA4N (the
+// twin's input). Called by the register for every solve it publishes.
+func (d *Detector) CountCoverage(hasJA4N bool) {
+	d.covMu.Lock()
+	d.covTotal++
+	if hasJA4N {
+		d.covWith++
+	}
+	d.covMu.Unlock()
+}
+
+// runTwin runs the twin's pass with the primary's flagged vhosts. A twin
+// error other than cancellation is logged, never returned: the shadow must
+// not cost the primary its pass.
+func (d *Detector) runTwin(ctx context.Context, flagged map[string]bool) error {
+	t := d.twin
+	if t == nil {
+		return nil
+	}
+	t.primaryFlagged = flagged
+	if err := t.RunOnce(ctx, nil); err != nil {
+		return err
+	}
+	t.writeCoverage()
+	return nil
+}
+
+// writeCoverage writes signal=farm_ja4n_cov once per shadowCovEvery: the
+// solves seen and how many carried a JA4N, since the last line.
+func (d *Detector) writeCoverage() {
+	now := d.nowFn()
+	if d.covAt.IsZero() {
+		d.covAt = now
+		return
+	}
+	if now.Sub(d.covAt) < shadowCovEvery {
+		return
+	}
+	d.covMu.Lock()
+	total, with := d.covTotal, d.covWith
+	d.covTotal, d.covWith = 0, 0
+	d.covMu.Unlock()
+	logging.LogfABUSESHADOW("[abuse-shadow] signal=farm_ja4n_cov since=%s solves=%d ja4n=%d missing=%d",
+		d.covAt.Format(time.RFC3339), total, with, total-with)
+	d.covAt = now
+}
+
+// asnLabel names one address's AS ("AS0" when the database has none).
+func (d *Detector) asnLabel(ip string) string {
+	if d.asnFn == nil {
+		return ""
+	}
+	n := d.asnFn(ip)
+	return fmt.Sprintf("AS%d", n)
+}
+
+// setEnricherShadow wires the AS lookup the shadow line reports.
+func (d *Detector) setEnricherShadow(e *enrich.Enricher) {
+	d.asnFn = func(ip string) uint { return e.LookupGeoFast(ip).ASN }
+}
+
+// shadowLine renders one finding as its signal=farm_ja4n line. Every value
+// is a token: hosts and fingerprints are lowercased log tokens, lists are
+// comma-joined key:count pairs.
+func (d *Detector) ShadowLine(sf ShadowFinding) string {
+	f := sf.Finding
+	var b strings.Builder
+	fmt.Fprintf(&b, "[abuse-shadow] signal=farm_ja4n host=%s ja4n=%s tracks=%s solves=%d ips=%d subnets=%d countries=%d hosts=%d share=%.0f spi=%.2f tlsfp_flag=%d",
+		token(f.Host), token(f.Fingerprint), token(f.Tracks), f.Solves, f.DistinctIPs, f.Subnets, f.Countries, f.Hosts,
+		f.HostShare*100, f.SolvesPerIP, b2i(sf.PrimaryFlagged))
+	// The top ASNs of the finding's address sample (at most maxFindingIPs
+	// addresses, counted once each).
+	if d.asnFn != nil && len(f.IPs) > 0 {
+		asns := map[string]int{}
+		for _, ip := range f.IPs {
+			asns[d.asnLabel(ip)]++
+		}
+		fmt.Fprintf(&b, " asn_top=%s asn_n=%d", joinKC(topKeys(asns, humanityTopN)), len(f.IPs))
+	} else {
+		b.WriteString(" asn_top=-")
+	}
+	h := f.Humanity
+	if h == nil {
+		b.WriteString(" n=0")
+		return b.String()
+	}
+	hs := make([]KeyCount, 0, hsBucketCount)
+	for _, k := range hsBucketOrder {
+		if c := h.Buckets[hsBucketNames[k]]; c > 0 {
+			hs = append(hs, KeyCount{Key: hsBucketNames[k], N: c})
+		}
+	}
+	inGRCY := h.InputByCountry["GR"] + h.InputByCountry["CY"]
+	fmt.Fprintf(&b, " cluster=%s n=%d hs=%s input=%d input_grcy=%d cc_top=%s truncated=%d",
+		token(h.Cluster), h.N, joinKC(hs), h.Input, inGRCY, joinKC(h.Countries), b2i(h.Truncated))
+	return b.String()
+}
+
+// token makes a value safe for a space-separated key=value line.
+func token(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "-"
+	}
+	return strings.Map(func(r rune) rune {
+		if r <= ' ' || r == 0x7f || r == '=' {
+			return '_'
+		}
+		return r
+	}, s)
+}
+
+func joinKC(kc []KeyCount) string {
+	if len(kc) == 0 {
+		return "-"
+	}
+	parts := make([]string, len(kc))
+	for i, k := range kc {
+		parts[i] = token(k.Key) + ":" + fmt.Sprint(k.N)
+	}
+	return strings.Join(parts, ",")
+}
+
+func b2i(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
+}
+
+// shadowFields is the twin's state, embedded in Detector.
+type shadowFields struct {
+	// shadowFn is set on a twin only: findings go here, never to an alert.
+	shadowFn func(ShadowFinding)
+	// twin is set on the primary only.
+	twin *Detector
+	// primaryFlagged is the primary's flagged vhosts of this pass, set before
+	// each twin pass (owned by RunOnce, serial).
+	primaryFlagged map[string]bool
+	// asnFn maps an address to its AS (0 = none); nil without an enricher.
+	asnFn func(string) uint
+
+	covMu             sync.Mutex
+	covTotal, covWith int
+	covAt             time.Time // owned by the twin's RunOnce
+}

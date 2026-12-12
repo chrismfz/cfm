@@ -65,6 +65,8 @@ func init() {
 			"MIN_XH_HOSTS":          "4",
 			"MIN_XH_COUNTRIES":      "12",
 			"MIN_XH_SUBNETS":        "30",
+			// The JA4N shadow (solverfarm/shadow.go): log-only.
+			"JA4N_SHADOW": "1",
 		},
 		LeniencySupported:   false,
 		LeniencyRecommended: false,
@@ -94,8 +96,39 @@ func init() {
 		// spine the per-IP challenge score reads (docs/challenge.md §11).
 		d.SetFarmFPHook(webdetector.MarkSolverFarmFingerprint)
 
+		// The JA4N shadow (solverfarm/shadow.go, docs/challenge.md §11): a
+		// twin with the same tracks, keyed on the solve's JA4N instead of its
+		// coarse TLS id, run at the end of every pass. Log-only: no alert, no
+		// mark, no finding to the fleet store. JA4N_SHADOW = 0 turns it off.
+		var twin *solverfarm.Detector
+		if kvBool(kv, "JA4N_SHADOW", true) {
+			tcfg := cfg
+			tcfg.Action = solverfarm.ActionLogonly
+			tcfg.AllowFPs = nil // tls_fp ids: they name no JA4N
+			twin = solverfarm.New(tcfg)
+			twin.SetName(section + "/ja4n_shadow")
+			twin.SetShadow(func(sf solverfarm.ShadowFinding) {
+				logging.LogfABUSESHADOW("%s", twin.ShadowLine(sf))
+			})
+			d.SetTwin(twin)
+		}
+		feedTwin := func(ev core.InputEvent, ja4n string) {
+			if twin == nil {
+				return
+			}
+			ja4n = strings.ToLower(strings.TrimSpace(ja4n))
+			twin.CountCoverage(ja4n != "")
+			if ja4n == "" {
+				return
+			}
+			ev.Fingerprint = ja4n
+			twin.Enqueue(ev)
+		}
+
 		webdetector.SubscribeChallengeSolveEvents(func(s webdetector.ChallengeSolve) {
-			d.Enqueue(s.InputEvent())
+			ev := s.InputEvent()
+			d.Enqueue(ev)
+			feedTwin(ev, s.JA4N)
 		})
 		// The withheld solves too (v2=unsolicited, failed Rung 1, no cookie;
 		// since 2026-12-03 also a would_ask ask, CHALLENGE_V2_CONFIRM_ASK):
@@ -103,7 +136,9 @@ func init() {
 		// detector convicts. Until 2026-11-18 those solves reached it as plain
 		// unarmed solves; withholding their cookie must not hide them from it.
 		webdetector.SubscribeChallengeWithheldEvents(func(s webdetector.ChallengeSolve) {
-			d.Enqueue(s.WithheldInputEvent())
+			ev := s.WithheldInputEvent()
+			d.Enqueue(ev)
+			feedTwin(ev, s.JA4N)
 		})
 		return d, nil
 	})

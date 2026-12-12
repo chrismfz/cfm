@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"cfm/internal/detectors/core"
 )
 
 const (
@@ -230,5 +232,29 @@ func TestPxKnownMiss_ThroughThePixelReadings(t *testing.T) {
 	t.Cleanup(func() { pixelSince = old })
 	if s := run(key(5), "e", true, now.Add(time.Minute)); s.pxKnownMiss {
 		t.Fatal("a miss inside the restart gate read as known")
+	}
+}
+
+// TestInputReading pins core.Humanity.Input: any trusted pointer, touch or key
+// above 0 is input, all three reported 0 is none, and a payload that did not
+// report all three is unknown, never none (an unknown never reads as "no input").
+func TestInputReading(t *testing.T) {
+	cases := []struct {
+		name string
+		sig  *humanitySignals
+		want int8
+	}{
+		{"no payload", nil, core.HumanityInputUnknown},
+		{"empty payload", &humanitySignals{}, core.HumanityInputUnknown},
+		{"all zero", noInputSig(), core.HumanityInputNone},
+		{"pointer", &humanitySignals{PTR: iptr(3), TCH: iptr(0), KEY: iptr(0)}, core.HumanityInputSome},
+		{"touch only reported", &humanitySignals{TCH: iptr(2)}, core.HumanityInputSome},
+		{"key", &humanitySignals{PTR: iptr(0), TCH: iptr(0), KEY: iptr(1)}, core.HumanityInputSome},
+		{"two zero, one missing", &humanitySignals{PTR: iptr(0), TCH: iptr(0)}, core.HumanityInputUnknown},
+	}
+	for _, c := range cases {
+		if got := inputReading(c.sig); got != c.want {
+			t.Errorf("%s: inputReading = %d, want %d", c.name, got, c.want)
+		}
 	}
 }

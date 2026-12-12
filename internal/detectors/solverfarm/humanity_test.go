@@ -496,15 +496,15 @@ func TestHumanityChangesNoDecision(t *testing.T) {
 func TestHumanityQualByCountry(t *testing.T) {
 	a := newHumanityAcc()
 	for i := 0; i < 8; i++ { // more countries than humanityTopN
-		a.add(hs0, "", fmt.Sprintf("C%d", i))
+		a.add(hs0, "", fmt.Sprintf("C%d", i), 0)
 	}
-	a.add(hs60to99, "", "DE")
-	a.add(hs0, "", "DE")
-	a.add(hs1to59, "", "DE")
-	a.add(hs100up, "x", "DE")
-	a.add(hsNone, "", "DE")
-	a.add(hsUnscored, "", "DE")
-	a.add(hs0, "", "") // no country: in N only
+	a.add(hs60to99, "", "DE", 0)
+	a.add(hs0, "", "DE", 0)
+	a.add(hs1to59, "", "DE", 0)
+	a.add(hs100up, "x", "DE", 0)
+	a.add(hsNone, "", "DE", 0)
+	a.add(hsUnscored, "", "DE", 0)
+	a.add(hs0, "", "", 0) // no country: in N only
 	s := a.summary("subnet_spread", "", time.Minute, false)
 	if s.N != 15 {
 		t.Fatalf("N = %d, want 15", s.N)
