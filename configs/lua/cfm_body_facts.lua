@@ -516,7 +516,7 @@ local MARK_REQ_CAP = 20           -- marker_req lines per node per window
 local MARK_FN_MAX  = 256          -- multipart filename= occurrences looked at per body
 local MARK_VERIFY_MAX = 4096      -- unverified needle hits per verified marker per body (~40 ns each)
 local MARK_FN_NAME_MAX = 255      -- bytes of a filename value looked at (its end: basename, extension)
-local MARK_BUDGET_US  = 15000     -- the scan stops after the marker that crossed this
+local MARK_BUDGET_US  = 30000     -- the needle loop stops after the marker that crossed this
 
 -- { name, needle [, verify = pattern] }: needles are lowercase (the body is
 -- lowercased first) and found plain; a `verify` pattern, anchored at the
@@ -657,21 +657,32 @@ local function scan_filenames(r, lb, win)
     if not s then return end
     if seen >= MARK_FN_MAX then r.cap_fn = true; return end
     seen = seen + 1
-    local c = string.sub(lb, e + 1, e + 1)
-    local vs, q
+    -- PHP skips blanks after the `=` (filename= "x.php")
+    local p = e + 1
+    while true do
+      local b = string.byte(lb, p)
+      if b ~= 32 and b ~= 9 then break end
+      p = p + 1
+    end
+    local c = string.sub(lb, p, p)
+    local vs, q, last
     if c == '"' or c == "'" then
-      vs = e + 2
-      q = string.find(lb, c, vs, true)
-      if not q then return end
+      -- A quoted value ends at its quote or at the line end, never past it:
+      -- an unclosed quote in one part must not swallow the next part's
+      -- header (it hid a shell.php past the window from a decoy in the head).
+      vs = p + 1
+      q = string.find(lb, c == '"' and '["\r\n]' or "['\r\n]", vs)
+      if not q then q = #lb + 1 end
+      last = q
     else
-      vs = e + 1
-      local stop = string.find(lb, "[;%s]", vs)
-      q = stop or (#lb + 1)
+      vs = p
+      q = string.find(lb, "[;%s]", vs) or (#lb + 1)
+      last = q - 1
     end
     local base = fn_base(lb, vs, q)
     local ext = base:match("%.([%w]+)$")
-    if ext and PHP_EXT[ext] then mark_at(r, "fn_php", s, q, win) end
-    if base:sub(1, 5) == "sess_" then mark_at(r, "fn_sess", s, q, win) end
+    if ext and PHP_EXT[ext] then mark_at(r, "fn_php", s, last, win) end
+    if base:sub(1, 5) == "sess_" then mark_at(r, "fn_sess", s, last, win) end
     from = q + 1
   end
 end
@@ -694,6 +705,10 @@ function _M.marker_scan(body, path, win, mt)
   if #body > MARK_MAX then body = string.sub(body, 1, MARK_MAX); trunc = true end
   local lb = string.lower(body)
   local r = { head = {}, past = {}, bytes = #lb, trunc = trunc, vtries = {} }
+  -- File part names first, outside the budget (MARK_FN_MAX bounds them):
+  -- a big upload is where they matter, and where a loaded node would
+  -- otherwise run out of budget before them.
+  if mt == "multipart/form-data" then scan_filenames(r, lb, win) end
   for i = 1, #MARKERS do
     scan_needle(r, lb, MARKERS[i], win)
     -- A time budget: a body made of a needle's first byte (`eeee…`) makes
@@ -702,7 +717,6 @@ function _M.marker_scan(body, path, win, mt)
     local t = t0 and i < #MARKERS and now_us()
     if t and t - t0 > MARK_BUDGET_US then r.over = true; break end
   end
-  if mt == "multipart/form-data" and not r.over then scan_filenames(r, lb, win) end
   r.vtries = nil
   local t1 = t0 and now_us()
   r.us = (t0 and t1) and (t1 - t0) or nil

@@ -413,18 +413,23 @@ the rules see) and as `past` at the offset of its first occurrence that does
 not. One straddling the boundary counts as past. Nothing decides on it. The
 `past` counts are the padding question: how often, where, and which markers.
 The `head` counts are what a later speed gate (skip a detector whose markers
-are absent) would need. In the harness the scan costs 5–7 ms per MB of an
-ordinary body and up to about 19 ms for a body built against it (one byte
-repeated, the first byte of many needles: `uuuu…`, `ssss…`); `us_sum` /
-`us_max` and the histogram `t=` measure it on the node. Three bounds keep
-such a body from costing more:
+are absent) would need. In the harness (Xeon 2.3 GHz) the scan costs, per
+MB: 1–5 ms for binary data, about 12 ms for text or base64, and up to about
+25 ms for a body built against it (one byte repeated, the first byte of many
+needles: `pppp…`, `uuuu…`). It grows linearly with the body; `us_sum` /
+`us_max` and the histogram `t=` measure it on the node. Three bounds keep a
+body built against the scan from costing more:
 
 - a verified needle (`o:`, `c:`) gives up after 4096 hits that fail the
   check (`cap_v`);
-- the 257th `filename=` is not looked at (`cap_fn`), and only the last 255
-  bytes of a filename value are, with byte loops (no pattern on the
-  client's value);
-- the scan stops between markers once it has run 15 ms (`over`).
+- the 257th `filename=` is not looked at (`cap_fn`). A filename value ends
+  at its quote or the line end, and only its last 255 bytes are read, with
+  byte loops (no pattern on the client's value). File part names are
+  scanned first, outside the time budget, so a loaded node never skips
+  them on a big upload;
+- the needle loop stops between markers once the scan has run 30 ms
+  (`over`): a safety net for a slow or loaded node, since nothing found in
+  the harness reaches it.
 
 Either way the body still counts, with what was found until then. It also
 costs memory: a lowercase copy of up to 1 MB per cut body, plus the 1 MB

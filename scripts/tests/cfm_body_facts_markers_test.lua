@@ -101,7 +101,7 @@ check(not r.cap_v and r.head.php_obj, "under the verify cap a real object is sti
 bf._set_mark_budget_us(0)
 r = bf.marker_scan(pad(40000) .. "<?php ${jndi:x}", nil, WIN, "text/plain")
 check(r.over and r.past.php_tag and not r.past.jndi, "over budget: stopped after the first marker, marked over")
-bf._set_mark_budget_us(15000)
+bf._set_mark_budget_us(30000)
 r = bf.marker_scan(pad(40000) .. "<?php ${jndi:x}", nil, WIN, "text/plain")
 check(not r.over and r.past.jndi, "within budget: every marker scanned")
 
@@ -137,6 +137,25 @@ for _, v in ipairs({ string.rep("a", bf.MARK_MAX - 200) .. "/", "a" .. string.re
   local dt = os.clock() - t0
   check(dt < 0.25, string.format("a 1 MB filename value scans in linear time (%.3f s)", dt))
 end
+-- an unclosed quote in a head part ends at its line: it must not swallow
+-- the next part's header (that hid a shell.php past the window)
+local unclosed = '--b\r\nContent-Disposition: form-data; name="a"; filename="a.jpg\r\n\r\n' .. pad(40000)
+  .. '\r\n--b\r\nContent-Disposition: form-data; name=f; filename="shell.php"\r\n\r\nx\r\n--b--'
+r = bf.marker_scan(unclosed, nil, WIN, "multipart/form-data")
+check(r.past.fn_php, "an unclosed quoted filename in the head does not hide the one past the window")
+-- blanks after the = are skipped, as PHP does
+r = bf.marker_scan(part("a.jpg", pad(40000)) .. '--b\r\nContent-Disposition: form-data; name=g; filename=  "x.php"\r\n\r\nz', nil, WIN, "multipart/form-data")
+check(r.past.fn_php, 'filename=  "x.php" is x.php')
+-- a bare value ending on the window's last byte is head
+local pre = '--b\r\nContent-Disposition: form-data; name=g; filename='
+local bare = string.rep("a", WIN - #pre - 5) .. pre .. "x.php" .. "\r\n\r\n" .. pad(1000)
+r = bf.marker_scan(bare, nil, WIN, "multipart/form-data")
+check(r.head.fn_php and not r.past.fn_php, "a bare value whose last byte is the window's last byte is head")
+-- the budget never skips the file part names (they run first, bounded by MARK_FN_MAX)
+bf._set_mark_budget_us(0)
+r = bf.marker_scan(mp, nil, WIN, "multipart/form-data")
+check(r.over and r.past.fn_php and r.past.fn_sess, "over budget, the file part names were still scanned")
+bf._set_mark_budget_us(30000)
 -- decoy filename= in the head beyond MARK_FN_MAX: the rest is not looked at, cap says so
 local decoys = string.rep('filename="a.jpg" ', bf.MARK_FN_MAX)
 r = bf.marker_scan(decoys .. pad(40000) .. part("shell.php", "x"), nil, WIN, "multipart/form-data")
