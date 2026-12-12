@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.12
+
 ### Added
 
 - **Mail deliverability findings** (`docs/mail-deliverability.md`). The Mail
@@ -137,8 +141,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `wp-login.php?action=rp` / `resetpass`, a POST whose body carries no
   form-field name the edge reads is no longer counted. A POST with no facts
   still counts.
-
-## 2026.12.12
 
 ### Added
 - **MCP `challenge_asks`: the confirm step's asks at a glance (C4).** Who
