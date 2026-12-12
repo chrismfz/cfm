@@ -380,6 +380,37 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-12 night — N6 step 4: the client's SYN (JA4T), first readings (ngm-debian test edge)
+
+The SYN is the operating system's own: window, option order, MSS, window
+scale and initial TTL differ between Windows, Apple, Android and Linux.
+A relay that carries TCP sends its own SYN, so a Windows-UA browser over a
+Linux SYN is a relay or a person behind one: the second reading of the
+same relay as N7 (the entry below). cfm-edge `patches/nginx/0004` adds
+`$cfm_tcpfp` = `JA4T|TTL|FLAGS` (FoxIO's JA4T with EOL padding listed;
+TTL as received; `d` IPv4 DF, `e` ECN setup), read once per HTTP
+connection. Empty on HTTP/3, a UNIX socket, a PROXY protocol listener and
+a SYN cookie; a client behind a trusted proxy (Cloudflare) carries the
+proxy's SYN.
+
+| Client | `$cfm_tcpfp` |
+|---|---|
+| loopback (Linux) | `65495_2-4-8-1-3_65495_7\|64\|d` |
+| avgerinos (EL9, kernel 5.14), stykas, direct | `64240_2-4-8-1-3_1460_7\|56\|d` |
+| stykas → TCP relay on avgerinos | the relay's SYN (also Linux, so no contrast here) |
+| crafted macOS SYN (test shim) | `65535_2-1-3-1-1-8-4-0-0_1460_6\|64\|de`, FoxIO's Apple value |
+| crafted Windows SYN (test shim) | `64240_2-1-3-1-1-4_1460_8\|64\|d`, FoxIO's Windows value |
+
+- Real devices (Windows, Android, iPhone / Mac, on WiFi and 4G) are not
+  read yet: the next step, on the same test page.
+- Expected limits: a mobile carrier's NAT or a TCP optimiser may rewrite
+  the SYN (MSS, window), and TTL moves with the hops. So it is a
+  corroboration only, never a reject alone, like N7.
+- Actions: none on the fleet. In cfm-edge PR #37 with `$cfm_tls_rtt`.
+  Next: device readings, then a `tcpfp=` key on the challenge lines
+  (SHADOW) and a fleet read of UA-OS against SYN-OS, farm against people
+  with input.
+
 ### 2026-12-12 night — N7: the handshake's two round trips, a relay table (ngm-debian test edge, patched nginx 1.31.11)
 
 The question: can the edge tell a client that talks to it from its own
@@ -398,6 +429,9 @@ real certificate).
 | stykas (Hetzner FI), curl `-k`, direct | 61.6 ms | 59.5 ms | ~2 ms |
 | stykas → TCP relay on avgerinos → edge, TLS 1.2 and 1.3 | 74–75 ms | 37.2 ms | **~37 ms** (the client-to-relay leg) |
 | loopback: resumed / full without verify / openssl verify / curl loading its CA bundle | 1 / 4 / 10 / 38 ms | 0.05 ms | the client's own work |
+| Firefox desktop (HTTP/2), operator's line | 6.2 ms | 4.0 ms | 2.2 ms |
+| Chrome desktop, operator's line | 5.0 ms | 3.0 ms | 2.0 ms |
+| Firefox Android, Greek mobile network | 48.1 ms | 45.1 ms | 3.0 ms |
 
 - **The relay shows as the leg the TCP figure cannot see.** A real VPN
   (IP tunnel: WireGuard and the like) does not: TCP reaches the client.
@@ -409,8 +443,9 @@ real certificate).
   the client's own handshake work: a CLI tool loading a CA bundle adds
   ~38 ms, and a busy worker or a server flight larger than the initial
   congestion window adds to it too. So the TLS figure is never read alone,
-  only against the TCP one, with a margin. Browsers are not measured yet:
-  the table above is CLI clients only.
+  only against the TCP one, with a margin. Browsers (desktop Firefox and
+  Chrome, Firefox Android on 4G) read 2–3 ms, the same as direct CLI
+  clients: a browser's handshake work is small.
 - Every handshake shape measures: TLS 1.2 full and resumed (session ID
   and ticket), TLS 1.3 full and PSK, after a HelloRetryRequest, HTTP/1.1
   and HTTP/2. HTTP/3 reads empty, and so does a request served from 0-RTT
@@ -420,9 +455,9 @@ real certificate).
   counting it ended the measurement at once and a client behind a relay
   read ~0.1 ms (reviewer's relay matrix, 40 ms relay: 110 µs before the
   fix, 43 212 µs after). In TLS 1.3 only a handshake record ends it now.
-- Actions: none on the fleet yet. Next: real browsers (desktop, mobile
-  on 4G and WiFi, iCloud Private Relay) on the test edge, then the patch
-  in a cfm-edge release, a `tls_rtt=` key on the challenge lines (SHADOW),
+- Actions: none on the fleet yet. The patch is in cfm-edge PR #37
+  (with `$cfm_tcpfp`, the entry above). Next: iCloud Private Relay and a
+  browser "VPN" on the test edge, then a cfm-edge release, a `tls_rtt=` key on the challenge lines (SHADOW),
   and a fleet read of convicted farm fingerprints against people with
   input. Never a reject alone: a person behind a corporate proxy or
   Private Relay carries the same gap.
