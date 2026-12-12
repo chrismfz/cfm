@@ -9,7 +9,10 @@
 #     the table and these lines differ. "cfm" lines are the signal's own
 #     additions (newsletter endpoints, more contact slugs).
 #   exclude	<kind>	<pattern>
-#     never read: comment, checkout (form-abuse.md §3).
+#     never read: comment, checkout (form-abuse.md §3). A reset flow's
+#     second step (the new password) is told apart by the form facts in
+#     formKindOf, never here: a query exclude matches any `action=` value
+#     and PHP acts on the last one.
 #   case	<decoded path>	<query or <empty>>	<kind | excluded | none>
 #     what the daemon's classifier answers for a POST.
 # Patterns are traffic-rule patterns (traffic_rules.go wildcardMatch; the
@@ -127,6 +130,10 @@ case	/el/my-account/	<empty>	register
 case	/register/	<empty>	register
 case	/wp-login.php	action=register	register
 case	/wp-login.php	action=lostpassword	reset
+case	/wp-login.php	action=rp&key=abc&login=x	reset
+case	/my-account/lost-password/	show-reset-form=true&action	reset
+# (the rp case and the one above, by URL: with facts, formKindOf drops the
+# new-password step, a b=1 body carrying no form-field name)
 case	/wp-login.php	<empty>	none
 case	/επικοινωνία/	<empty>	contact
 case	/epikinonia/	<empty>	contact

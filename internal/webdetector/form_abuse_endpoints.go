@@ -125,6 +125,19 @@ func formAccountPage(pattern string) bool {
 
 var formAccountPagePatterns = [...]string{"/my-account", "/*/my-account", "/*/my-account/*"}
 
+// formResetTwoStep reports the reset lines whose endpoint also takes the
+// flow's second step, the new password from the mailed link: WooCommerce's
+// lost-password page (the request carries user_login and
+// woocommerce-lost-password-nonce) and WordPress's wp-login.php
+// ?action=rp / resetpass (its form has no named user_login field, while a
+// lostpassword or register POST must send one to mail anyone). The edge's
+// form facts tell the steps apart.
+func formResetTwoStep(pattern string) bool {
+	return strings.Contains(pattern, "my-account/lost-password") ||
+		strings.HasSuffix(pattern, "wp-login.php?action=rp") ||
+		strings.HasSuffix(pattern, "wp-login.php?action=resetpass")
+}
+
 type formMatcher struct {
 	line formTableLine
 	m    TrafficRuleMatch

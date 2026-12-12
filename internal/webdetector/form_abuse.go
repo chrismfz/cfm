@@ -888,6 +888,20 @@ func formKindOf(rec LogRec, path, rawQuery string, ff formField, hasFF bool) (ki
 			return "", false, false
 		}
 		pathOnly = !strings.Contains(line.Pattern, "?")
+		if line.Kind == "reset" && formResetTwoStep(line.Pattern) && hasFF && ff.BodyRead && len(ff.Fields) == 0 {
+			// A reset flow posts twice to the same endpoint: the request
+			// (user_login, and WooCommerce's nonce: the mail goes out) and,
+			// from the mailed link, the new password (reset_key, password_1,
+			// pass1, rp_key, …, none of them a FORM_FIELDS name; WooCommerce's
+			// action=newaccount too). Only the request can mail anyone;
+			// counting both read every person twice (tiefagasimero.com
+			// 2026-12-11: ~8 people, 16 POSTs). The step is a body carrying
+			// no form-field name at all: a registration, contact or
+			// newsletter body posted to the reset URL (their handlers run on
+			// any URL) still counts when it carries a FORM_FIELDS name, and so does a POST with no facts (b=0).
+			// Never keyed on the query: PHP acts on the last `action=`.
+			return "", false, false
+		}
 		if formAccountPage(line.Pattern) && hasFF && ff.BodyRead {
 			switch {
 			case ff.has("woocommerce-lost-password-nonce"):

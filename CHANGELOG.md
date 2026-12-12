@@ -33,6 +33,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   most 3 s. Across the fleet's logs, the only farm that read `fast` above
   3 s also armed on `seq`, 1 h 45 m later.
 
+- **form_abuse: a password reset counts its request only.** A reset posts
+  twice to the same endpoint: the request (the mail goes out) and, from the
+  mailed link, the new password. Both counted, so every person read as two
+  POSTs (tiefagasimero.com, 2026-12-11: ~8 people, 16 POSTs), which matters
+  because a `would_arm` reading now writes the automatic form arm. On
+  WooCommerce's `/my-account/lost-password/` and WordPress's
+  `wp-login.php?action=rp` / `resetpass`, a POST whose body carries no
+  form-field name the edge reads is no longer counted. A POST with no facts
+  still counts.
+
 ## 2026.12.12
 
 ### Added
