@@ -6,6 +6,7 @@ import (
 	"cfm/internal/edgeengine"
 	"cfm/internal/healthmodel"
 	"cfm/internal/originrealip"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -1502,8 +1503,14 @@ func printCFMSection(s parsedSnapshot, opts cliOptions) {
 }
 
 func fetchSnapshot(baseURL string) (parsedSnapshot, error) {
+	return fetchSnapshotCtx(context.Background(), baseURL)
+}
+
+// fetchSnapshotCtx is fetchSnapshot bounded by ctx (the live screen gives
+// each read a deadline: a hung daemon must read as an error, not as live).
+func fetchSnapshotCtx(ctx context.Context, baseURL string) (parsedSnapshot, error) {
 	var out parsedSnapshot
-	res, err := getJSON(baseURL + "/api/v1/health/snapshot")
+	res, err := getJSONCtx(ctx, baseURL+"/api/v1/health/snapshot")
 	if err != nil {
 		return out, err
 	}
@@ -1620,7 +1627,11 @@ func fetchSnapshot(baseURL string) (parsedSnapshot, error) {
 }
 
 func getJSON(u string) (*http.Response, error) {
-	req, err := http.NewRequest(http.MethodGet, u, nil)
+	return getJSONCtx(context.Background(), u)
+}
+
+func getJSONCtx(ctx context.Context, u string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1975,13 +1986,6 @@ func nonEmptyOr(v, fallback string) string {
 
 func nonZero(a, b float64) float64 {
 	if a != 0 {
-		return a
-	}
-	return b
-}
-
-func max(a, b float64) float64 {
-	if a > b {
 		return a
 	}
 	return b
