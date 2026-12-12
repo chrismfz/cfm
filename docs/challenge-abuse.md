@@ -99,7 +99,7 @@ nothing, challenges nothing and lowers no score. The decisions live elsewhere:
 - Checks:
   - 2026-12-12 15:30 EET: 8 endpoints fleet-wide read `would_arm=1`: 5 of
     this farm, 2 of the AS219329 farm (below) and burst.gr (AJAX, which the
-    arm skips). None armed yet. Every arm skipped `reason=no_form_facts`: the facts
+    arm skips). None armed yet. burst.gr skipped `reason=ajax`; the other 7 skipped `reason=no_form_facts`: the facts
     counter exists since the 2026.12.11 build (titan 23:43 EET), so the 24 h
     window held ~66 % facts against the 90 % the arm needs. Expected to arm
     from about 21:00–23:45 EET 2026-12-12.
