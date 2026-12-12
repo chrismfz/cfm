@@ -2595,6 +2595,10 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
         // signal=vhost_features (P6's collection step): every 5 minutes, the
         // numbers of each vhost with 20+ addresses for the offline replay.
         // Log-only.
+        // vol_z (vhost_volume.go): which vhosts are under a challenge,
+        // once a minute, so their bins stay out of the baseline. Before
+        // the features line, which reads it.
+        vhostVol.refresh(now, func(h string) bool { return e.vhostChalState(h, now) != "none" })
         e.emitAbuseShadowVhostFeatures(now)
         // signal=distributed: once an hour, the browser-UA populations the
         // traffic mix's distributed tell flags. Log-only.

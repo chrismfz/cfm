@@ -20,6 +20,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **`vol_z` / `ref_ext`: a vhost's crowd against its own hour (shadow).**
+  Each `vhost_features` line and each automatic arm's `auto_on_ctx` line now
+  say how many browser clients the vhost had in the last 5 minutes against
+  the same hour on the 7 days before (`vol_z=`, `vol_n=`, `vol_med=`,
+  `vol_days=`), and what share of the clients arriving then came from a
+  search engine, a social site or an ad click (`ref_ext=`). On the week's
+  logs they told the farms' arms from the people's better than anything
+  measured before (AUC 0.87 and 0.96). They decide nothing yet: the history
+  is kept in `/var/lib/cfm/vhost_volume.json.gz` (8 days), so `vol_z` reads
+  `-` until a vhost has two days of it. Collected with `ABUSE_SHADOW`.
 ### Changed
 
 - **`cfm kernsec live` rewritten on Bubble Tea**, in the look of `cfm

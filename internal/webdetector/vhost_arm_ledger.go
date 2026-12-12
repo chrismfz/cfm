@@ -783,6 +783,10 @@ func (e *Engine) logArmContext(host, trigger string, info armOpenInfo, now time.
 	// row keeps (on_ctx, withheld from scoped callers): why the crowd looked
 	// wrong, readable after the arm is gone.
 	fields += " anomaly=" + anomalyField(anomalyTells(rd))
+	// vol_z / ref_ext at the arm (vhost_volume.go, shadow).
+	if e.cfg.AbuseShadow {
+		fields += vhostVol.fields(host, now)
+	}
 	skip := "-"
 	if trigger == "score_on" {
 		skip = "score_only"
