@@ -259,6 +259,7 @@ type sample struct {
 }
 
 type tracker struct {
+	rep        *repTracker // reputation.go (nil in tests that build a bare tracker)
 	mu         sync.Mutex
 	line       int
 	pendingCwd string
@@ -785,7 +786,11 @@ func (t *tracker) evaluateWith(st *Store, now time.Time, open map[string]bool, r
 	// is confirmed by a bounce finding or a spike at warning or above
 	found := map[string]bool{}
 	var others []AbuseView
-	for _, more := range [][]AbuseView{t.bounceFindings(now, open, held), queueFindings(now, open, held), rblFindings(rbl, open, held)} {
+	if t.rep != nil {
+		t.rep.prune(now)
+	}
+	for _, more := range [][]AbuseView{t.bounceFindings(now, open, held), queueFindings(now, open, held), rblFindings(rbl, open, held),
+		repFindings(st, t.rep, now, open, held), backscatterFindings(now, open, held)} {
 		for _, v := range more {
 			found[v.Key] = true
 			others = append(others, v)

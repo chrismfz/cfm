@@ -20,6 +20,26 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+
+- **Mail deliverability findings** (`docs/mail-deliverability.md`). The Mail
+  Monitor now sorts every remote delivery by provider (Outlook.com/Hotmail,
+  Microsoft 365, Gmail, Yahoo/AOL, Apple, Telstra), by the reason in the
+  remote answer (block, throttle, SPF/DKIM/DMARC, unknown recipient), and
+  forwarded vs direct. It counts attempts and distinct messages, and names
+  the forwarders, senders and DKIM domains behind the refusals, with the
+  SpamAssassin score cPanel logged. New alerts to cfm-web:
+  - `mail_provider_blocked` (critical for a big provider);
+  - `mail_provider_throttled`;
+  - `mail_backscatter`: bounces not frozen and still retrying after 1 h in
+    the queue. The alert suggests a cleanup command and never runs it.
+
+  The MCP `mail_traffic` tool shows a `reputation` block, and
+  `mail_queue_summary` shows `bounces`. Thresholds: `MAIL_REP_*` in
+  `cfm.conf`. Monitoring only: nothing is deleted, held or blocked. Before
+  this, the 2026-12-08 Outlook.com block of rigel (S3150) and the
+  Gmail / Yahoo throttling went unnoticed for days.
+
 ### Fixed
 
 - **form_abuse: the `fast` bar never goes above 3 s.** It was half the

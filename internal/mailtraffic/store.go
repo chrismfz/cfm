@@ -70,7 +70,7 @@ func Open(path string) (*Store, error) {
 			return nil, err
 		}
 	}
-	if _, err := db.Exec(schemaSQL); err != nil {
+	if _, err := db.Exec(schemaSQL + repSchemaSQL); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -214,6 +214,12 @@ type DeliveryKey struct {
 // time. now is the poll time; the poll's lines are attributed to now's hour (a
 // meter, not exact per-line accounting).
 func (s *Store) Flush(now time.Time, r mailmeter.Report, deliv map[DeliveryKey]int64, path string, inode, offset int64) error {
+	return s.FlushWith(now, r, deliv, nil, path, inode, offset)
+}
+
+// FlushWith is Flush with the poll's reputation counters (reputation.go) in
+// the same transaction.
+func (s *Store) FlushWith(now time.Time, r mailmeter.Report, deliv map[DeliveryKey]int64, rep *RepDelta, path string, inode, offset int64) error {
 	rows := reportRows(r)
 	bucket := bucketOf(now)
 	s.wmu.Lock()
@@ -230,6 +236,12 @@ func (s *Store) Flush(now time.Time, r mailmeter.Report, deliv map[DeliveryKey]i
 	}
 	if len(deliv) > 0 {
 		if err := upsertDelivery(tx, bucket, deliv); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	if rep != nil {
+		if err := upsertRep(tx, bucket, rep); err != nil {
 			_ = tx.Rollback()
 			return err
 		}
@@ -316,6 +328,8 @@ func (s *Store) pruneLoop() {
 				s.wmu.Lock()
 				_, _ = s.db.Exec(`DELETE FROM mail_counters WHERE bucket < ?`, cutoff)
 				_, _ = s.db.Exec(`DELETE FROM mail_delivery WHERE bucket < ?`, cutoff)
+				_, _ = s.db.Exec(`DELETE FROM mail_rep WHERE bucket < ?`, cutoff)
+				_, _ = s.db.Exec(`DELETE FROM mail_rep_ident WHERE bucket < ?`, cutoff)
 				s.wmu.Unlock()
 			}
 		case <-s.stop:

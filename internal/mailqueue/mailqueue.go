@@ -41,6 +41,43 @@ type Report struct {
 	TopRecipientDomains []DomCount        `json:"top_recipient_domains"`
 	Oldest              []QueuedMsg       `json:"oldest"`
 	DeferReasons        []DeferReason     `json:"defer_reasons"` // top normalized deferral/freeze reasons (may be nil)
+	// Bounces are the queued null-sender messages (exim `<>`, postfix
+	// MAILER-DAEMON): bounces and backscatter, over the parsed subset.
+	Bounces BounceStat `json:"bounces"`
+}
+
+// BounceStat summarises the queued bounces. Stuck (non-frozen, >= 1h old,
+// still retrying) is the backscatter signal: a bounce to a forged sender's
+// domain that never answers sits there for days (2026-12-08..10: 460 across
+// the fleet). Frozen bounces are cPanel's normal state and age out on their own.
+type BounceStat struct {
+	Total      int        `json:"total"`
+	Frozen     int        `json:"frozen"`
+	Stuck      int        `json:"stuck"`
+	TopDomains []DomCount `json:"top_domains"` // recipient domains of the queued bounces
+}
+
+// bounceStat computes BounceStat over the parsed messages.
+func bounceStat(msgs []QueuedMsg, top int) BounceStat {
+	var b BounceStat
+	dom := map[string]int{}
+	for _, m := range msgs {
+		if m.Sender != "" {
+			continue
+		}
+		b.Total++
+		switch {
+		case m.Frozen:
+			b.Frozen++
+		case m.AgeSec >= 3600:
+			b.Stuck++
+		}
+		for _, d := range m.rcptDomains {
+			dom[d]++
+		}
+	}
+	b.TopDomains = topDomains(dom, top)
+	return b
 }
 
 // SenderQueueStat attributes queued messages to an individual sender — the
@@ -170,6 +207,7 @@ func BuildEximReport(bpOutput string, total, frozen, top int) Report {
 	r.TopSenders = topSenders(msgs, top)
 	r.TopRecipientDomains = topDomains(recipDom, top)
 	r.Oldest = oldestN(msgs, top)
+	r.Bounces = bounceStat(msgs, top)
 	return r
 }
 

@@ -105,6 +105,9 @@ type Summary struct {
 	// Deliverability is populated for admins only (host-wide data); nil/omitted
 	// for scoped callers.
 	Deliverability *Deliverability `json:"deliverability,omitempty"`
+	// Reputation is the per-provider block / throttle / auth picture with the
+	// forwarders and senders behind it (reputation.go); admin only.
+	Reputation *Reputation `json:"reputation,omitempty"`
 
 	TopOutboundSenders  []mailmeter.AddrCount `json:"top_outbound_senders"`
 	TopLocalSubmitters  []mailmeter.AddrCount `json:"top_local_submitters"` // admin-only (unix users)
@@ -202,6 +205,11 @@ func (s *Store) trafficSummaryAt(now time.Time, hours int, scope map[string]stru
 			return sum, err
 		}
 		sum.Deliverability = dl
+		rep, err := s.ReputationView(now, hours, limit)
+		if err != nil {
+			return sum, err
+		}
+		sum.Reputation = rep
 	}
 	return sum, nil
 }

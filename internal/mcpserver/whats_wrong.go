@@ -750,6 +750,10 @@ var mailAbuseTitles = map[string]string{
 	"mail_bounce_spike":   "sender's mail bouncing in bulk (harvested / made-up addresses)",
 	"mail_queue_hog":      "one sender holding most of the mail queue",
 	"mail_rbl_listed":     "server IP on a mail blocklist (RBL)",
+	// docs/mail-deliverability.md
+	"mail_provider_blocked":   "a mail provider refuses this server (block list)",
+	"mail_provider_throttled": "a mail provider is rate-limiting this server (reputation)",
+	"mail_backscatter":        "bounces to forged senders piling up in the queue (backscatter)",
 }
 
 func evalMailAbuse(views []mailAbuseView) []finding {
