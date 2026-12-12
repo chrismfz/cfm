@@ -349,17 +349,39 @@ up to 10 more lines a window, under a cap of their own, one per outcome and
 path rather than per host (every challenge solve is a small POST to
 `/__cfm_verify` on its own host).
 
+**Where a cut body's check spends its time** (`kind=prof`). While the
+check of a `cut` body runs (both passes), every function of
+`cfm_waf_detectors` and `cfm_waf_util` is swapped for a timed wrapper, and
+swapped back right after (the log phase swaps back a check that raised).
+No other request pays anything, and no rule code changed for it. Only the
+outermost call is timed: a detector that calls another through the module
+table counts once, under its own name, with the inner call's time included.
+`rest_us` is the time in no wrapped function: cfm_waf's inline rules and its
+body normalisation. A call that raised is not counted. The wrappers add a
+clock read per call, so a profiled `waf_us` reads slightly high.
+
+```text
+[cfm_body_facts] kind=prof v=1 window=600 start=<unix> n=<bodies> total_us=<sum of waf_us> rest_us=<sum> top=det.<fn>:<us>:<calls>,…
+[cfm_body_facts] kind=prof_req host=<host> uri=<path> ct=<media type> len=<bytes> waf_us=<us> rest_us=<us> top=det.<fn>:<us>:<calls>,…
+```
+
+The window line lists the 15 functions with the most time over every
+profiled body. Up to 10 `kind=prof_req` lines per node per window give one
+body each, with its top 6.
+
 ```text
 # MCP, per node: the summaries, then the samples
 edge_error_tail grep="[cfm_body_facts] kind=bodies" lines=200000
 edge_error_tail grep="kind=sample o=cut" lines=200000
 edge_error_tail grep="kind=sample o=nowaf_exempt" lines=200000
+edge_error_tail grep="[cfm_body_facts] kind=prof" lines=200000
 ```
 
 The flushed counters live in `cfm_decisions` under `bf|<window>|…` keys
-(TTL 30 minutes) and go through `cfm_shdict.incr`; the sample rate limit is
-the only shared-dict work done on a request. Tests:
-`scripts/tests/cfm_body_facts_test.lua` (the module) and
+(TTL 30 minutes) and go through `cfm_shdict.incr`; the sample and
+`kind=prof_req` rate limits are the only shared-dict work done on a request.
+Tests: `scripts/tests/cfm_body_facts_test.lua` (the module),
+`cfm_body_facts_prof_test.lua` (the per-function timing) and
 `cfm_body_facts_cfm_test.lua` (cfm.lua's hooks, through the harness).
 
 ---

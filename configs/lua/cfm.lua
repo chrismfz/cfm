@@ -1959,6 +1959,13 @@ if waf_runs then
     -- runs unwrapped, so a raise still reaches that handler (500), as before.
     local waf_ran, hit, reason, ttl, waf_action, waf_hits, waf_rule_id
     -- check() time for the body coverage measurement (both passes, below).
+    -- A cut body's check is also timed per detector function (bf.prof_begin
+    -- swaps in timed wrappers until bf.prof_end; log-only, cfm_body_facts).
+    local bf_prof
+    if bf_ok and bf.prof_begin then
+      local okp, p = pcall(bf.prof_begin, ngx.ctx.cfm_bf)
+      if okp then bf_prof = p end
+    end
     local waf_t0 = bf_ok and bf.now_us and bf.now_us()
     if CFG.fail_open then
       waf_ran, hit, reason, ttl, waf_action, waf_hits, waf_rule_id = xpcall(waf.check, debug.traceback, waf_ctx)
@@ -1968,6 +1975,8 @@ if waf_runs then
     end
     local waf_us = waf_t0 and bf.now_us()
     if waf_us then waf_us = waf_us - waf_t0 end
+    -- Paused between the passes: the burn-in pass below resumes it.
+    if bf_prof then pcall(bf.prof_pause, true) end
     if not waf_ran then
       -- `hit` is the error with the rule's stack (debug.traceback). Logged
       -- per request, as request_failure was.
@@ -1995,9 +2004,11 @@ if waf_runs then
         -- this pass only (it ends at the first block, and only
         -- BURNIN_ENFORCE_IDS blocks are enforced).
         waf_ctx.burnin_pass = true
+        if bf_prof then pcall(bf.prof_pause, false) end
         local b_t0 = waf_us and bf.now_us()
         local b_ok, b_hit, b_reason, b_ttl, b_action, b_hits, b_rule = pcall(waf.check, waf_ctx)
         local b_t1 = b_t0 and bf.now_us()
+        if bf_prof then pcall(bf.prof_pause, true) end
         if b_t1 then waf_us = waf_us + (b_t1 - b_t0) end
         if not b_ok then
           if not SH or SH:add("bodyburnin|" .. tostring(ip), 1, 60) then
@@ -2034,7 +2045,8 @@ if waf_runs then
         end
       end
     end
-    if bf_ok then pcall(bf.after_check, ngx.ctx.cfm_bf, waf_us, host, uri, method, ngx.var.server_port) end
+    if bf_prof then pcall(bf.prof_end) end
+    if bf_ok then pcall(bf.after_check, ngx.ctx.cfm_bf, waf_us, host, uri, method, ngx.var.server_port, bf_prof) end
     maybe_flush_waf_insp()
     if hit then
       waf_action = waf_action or "challenge"

@@ -20,7 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- WAF body coverage measurement: where the WAF's time goes on a body past
+  32 KB. The check of each such body is timed per detector function, and the
+  edge log gets a `kind=prof` line per 10-minute window (the functions that
+  took the most time) plus up to 10 `kind=prof_req` lines (one body each).
+  It is log only: nothing is decided on it, and no other request pays for it.
+  It tells which rules to make cheaper before the WAF reads more of a body
+  (`docs/waf.md` "Body coverage measurement").
 
 ## 2026.12.12
 

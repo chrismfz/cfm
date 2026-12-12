@@ -41,6 +41,28 @@ for _, l in ipairs(r.logs) do
   if l:find("kind=sample o=cut", 1, true) and l:find("len=" .. #big .. " seen=32768", 1, true) then sampled = true end
 end
 check(sampled, "a sample line names the cut body")
+-- the cut body's check was timed per function, against the real cfm_waf
+check(r.SH:get(key("pn")) == 1, "the cut body was profiled")
+local profiled = false
+for _, l in ipairs(r.logs) do
+  if l:find("kind=prof_req", 1, true) and l:find("uri=/wp-login.php", 1, true)
+     and l:find(" top=[du][et][ti][l.]") then profiled = true end
+end
+check(profiled, "a kind=prof_req line names det./util. functions of the real cfm_waf's check")
+local det = package.loaded["cfm_waf_detectors"]
+local det_fn = det and det.detect_sqli
+check(det_fn ~= nil, "cfm_waf_detectors is loaded")
+local ok_restored = true
+for name, fn in pairs(det or {}) do
+  if type(fn) == "function" and debug.getinfo(fn, "S").short_src:find("cfm_body_facts", 1, true) then
+    ok_restored = false; io.stderr:write("still wrapped: det." .. name .. "\n")
+  end
+end
+check(ok_restored, "after the check every det function is the module's own again")
+
+-- a small body is not profiled
+r = post("/wp-login.php", "log=a&pwd=b", "application/x-www-form-urlencoded")
+check(r.SH:get(key("o", "full", "le32k")) == 1 and r.SH:get(key("pn")) == nil, "a body the rules saw whole is not profiled")
 
 -- cfm.lua marks every request it runs on, so the log phase can tell an
 -- exemption (nowaf_exempt / _answered) from a location without it (nolua)
@@ -98,6 +120,7 @@ check(r.SH:get(key("o", "cut", "le256k")) == 1 and r.SH:get(key("burnin")) == 1,
 local bt = 0
 for k, v in pairs(r.SH.store) do if k:find("^bf|1|t|cut|") then bt = bt + v end end
 check(bt == 1, "both passes are one check() time")
+check(r.SH:get(key("pn")) == 1, "both passes are one profile")
 
 -- a large PUT: why = big
 r = H.run{ method = "PUT", uri = "/api/thing", vars = { http_content_type = "application/json",

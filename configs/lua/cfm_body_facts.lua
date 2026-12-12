@@ -152,6 +152,7 @@ end
 local function win_of(t) return math.floor(t / WINDOW) end
 
 local ensure_timer -- defined with the per-worker accumulation below
+local prof_names_for_summary -- defined with the per-function timing below
 
 local function key(w, ...) return "bf|" .. w .. "|" .. table.concat({ ... }, "|") end
 
@@ -260,6 +261,11 @@ local function emit(sh, now)
         ngx.log(ngx.WARN, bodies)
         ngx.log(ngx.WARN, timing)
       end
+      local get = function(k) return sh:get(k) end
+      if (get(key(w, "pn")) or 0) > 0 then
+        local prof = _M.prof_summary(get, w, prof_names_for_summary())
+        if prof then ngx.log(ngx.WARN, prof) end
+      end
     end
   end
 end
@@ -285,6 +291,200 @@ ensure_timer = function()
   if ok then timer_ok = true end
 end
 
+-- ── per-function time of a cut body's check ────────────────────────────────
+-- Where check() spends its time on a body past 32 KB (the "cut" class): while
+-- such a request's check runs, every function of cfm_waf_detectors and
+-- cfm_waf_util is swapped for a timed wrapper (prof_begin), and swapped back
+-- after it (prof_end; on_log too, for a check that raised). No rule code
+-- changes and no other request pays anything: the wrappers are in place only
+-- for the duration of one cut body's check. cfm_waf reads det.<fn> / util.<fn>
+-- at each call, so it reaches the wrappers.
+--
+-- Only the OUTERMOST wrapped call is timed: a detector calling another through
+-- the module table counts once, under the one cfm_waf called (inclusive time).
+-- The time in no wrapped function (cfm_waf's own inline rules and body
+-- normalisation) is "rest". A call that raised is not counted, and the calls
+-- after it in the same pass are not either (no pcall per call: the error
+-- keeps its traceback); cfm_waf calls no det / util function under pcall, so
+-- a raise there ends the check anyway. The wrappers
+-- add a clock read per outermost call (vDSO, well under a microsecond), so
+-- a profiled check reads a little slower than it is.
+--
+-- Written per window as one "kind=prof" line (the PROF_TOP functions with the
+-- most time over every profiled body, us:calls each) and up to PROF_REQ_CAP
+-- "kind=prof_req" lines (one body each, its PROF_REQ_TOP functions).
+local PROF_TOP     = 15
+local PROF_REQ_TOP = 6
+local PROF_REQ_CAP = 10
+local PROF_MODS    = { { "det", "cfm_waf_detectors" }, { "util", "cfm_waf_util" } }
+
+local prof_slots  -- { {tbl, key, orig, wrapper}, ... }, built once per worker
+local prof_names  -- the wrapped names, sorted (the summary reads them back)
+local prof_on     = false -- wrappers installed
+local prof_cur    -- { us = {}, calls = {} } of the request being profiled
+local prof_co     -- its coroutine: a yield elsewhere never counts into it
+local prof_depth  = 0
+
+local function prof_done(name, t0, ...)
+  local cur, t1 = prof_cur, now_us()
+  if cur and t0 and t1 then
+    cur.us[name] = (cur.us[name] or 0) + (t1 - t0)
+    cur.calls[name] = (cur.calls[name] or 0) + 1
+  end
+  prof_depth = 0
+  return ...
+end
+
+local function prof_wrapper(name, fn)
+  return function(...)
+    if prof_depth ~= 0 or prof_cur == nil or coroutine.running() ~= prof_co then
+      return fn(...)
+    end
+    prof_depth = 1
+    local t0 = now_us()
+    return prof_done(name, t0, fn(...))
+  end
+end
+
+-- The modules' functions, read from package.loaded (cfm_waf has required
+-- them by the time a check runs). load_missing lets the summary's timer
+-- require them in a worker that never ran the WAF.
+local function prof_list(load_missing)
+  local slots, names = {}, {}
+  for _, m in ipairs(PROF_MODS) do
+    local t = package.loaded[m[2]]
+    if t == nil and load_missing then
+      local ok, mod = pcall(require, m[2])
+      if ok then t = mod end
+    end
+    if type(t) == "table" then
+      for k, fn in pairs(t) do
+        if type(k) == "string" and type(fn) == "function" then
+          local name = m[1] .. "." .. k
+          slots[#slots + 1] = { t, k, fn, prof_wrapper(name, fn) }
+          names[#names + 1] = name
+        end
+      end
+    end
+  end
+  table.sort(names)
+  return slots, names
+end
+
+local function prof_uninstall()
+  if not prof_on then return end
+  for _, s in ipairs(prof_slots) do
+    if s[1][s[2]] == s[4] then s[1][s[2]] = s[3] end
+  end
+  prof_on = false
+end
+
+-- Before waf.check(): start timing when f is a cut body. Returns the profile
+-- to hand to prof_end, nil when this body is not profiled.
+function _M.prof_begin(f)
+  if not (f and f.o == "cut" and now_us) then return nil end
+  if not prof_slots then
+    local slots, names = prof_list(false)
+    if #slots == 0 then return nil end
+    prof_slots, prof_names = slots, names
+  end
+  if not prof_on then
+    for _, s in ipairs(prof_slots) do
+      if s[1][s[2]] == s[3] then s[1][s[2]] = s[4] end
+    end
+    prof_on = true
+  end
+  prof_cur = { us = {}, calls = {} }
+  prof_co = coroutine.running()
+  prof_depth = 0
+  return prof_cur
+end
+
+-- Between the two passes of a burn-in check (cfm.lua runs other code there):
+-- paused, the wrappers pass every call through uncounted.
+local prof_paused -- the profile set aside by prof_pause(true)
+function _M.prof_pause(on)
+  if on then
+    if prof_cur then prof_paused, prof_cur = prof_cur, nil end
+  elseif prof_paused then
+    prof_cur, prof_paused, prof_depth = prof_paused, nil, 0
+  end
+end
+
+-- After the check (both passes): stop timing and put the functions back.
+function _M.prof_end()
+  prof_cur, prof_paused, prof_co, prof_depth = nil, nil, nil, 0
+  prof_uninstall()
+end
+
+-- Per-request line, capped per node and window through the shared dict.
+local function prof_req_line(sh, w, p, waf_us, rest, host, uri, f)
+  local ck = key(w, "pcount")
+  if (sh:get(ck) or 0) >= PROF_REQ_CAP then return end
+  local n = shd.incr(sh, ck, 1, KEY_TTL)
+  if not n or n > PROF_REQ_CAP then return end
+  local order = {}
+  for name in pairs(p.us) do order[#order + 1] = name end
+  table.sort(order, function(a, b) return p.us[a] > p.us[b] end)
+  local top = {}
+  for i = 1, math.min(PROF_REQ_TOP, #order) do
+    local name = order[i]
+    top[#top + 1] = name .. ":" .. string.format("%d", p.us[name]) .. ":" .. string.format("%d", p.calls[name])
+  end
+  ngx.log(ngx.WARN, "[cfm_body_facts] kind=prof_req host=", sanitize(host, HOST_MAX),
+          " uri=", sanitize(uri, URI_MAX), " ct=", f.ct or "-",
+          " len=", f.len and string.format("%d", f.len) or "-",
+          " waf_us=", string.format("%d", waf_us), " rest_us=", string.format("%d", rest),
+          " top=", #top > 0 and table.concat(top, ",") or "-")
+end
+
+-- The profile into this worker's counts (and its line), from after_check.
+local function prof_count(sh, w, p, waf_us, host, uri, f)
+  local sum = 0
+  for name, us in pairs(p.us) do
+    local u = math.floor(us + 0.5)
+    sum = sum + u
+    count(key(w, "pu", name), u)
+    count(key(w, "pc", name), p.calls[name] or 0)
+  end
+  local tot = math.floor(waf_us + 0.5)
+  local rest = tot - sum
+  if rest < 0 then rest = 0 end
+  count(key(w, "pn"), 1)
+  count(key(w, "ptot"), tot)
+  count(key(w, "prest"), rest)
+  if sh then prof_req_line(sh, w, p, tot, rest, host, uri, f) end
+end
+
+-- The window's "kind=prof" line from get(key) and the wrapped names, nil when
+-- no body was profiled.
+function _M.prof_summary(get, w, names)
+  local n = get(key(w, "pn")) or 0
+  if n <= 0 then return nil end
+  local rows = {}
+  for _, name in ipairs(names or {}) do
+    local us = get(key(w, "pu", name))
+    if us and us > 0 then rows[#rows + 1] = { name, us, get(key(w, "pc", name)) or 0 } end
+  end
+  table.sort(rows, function(a, b) return a[2] > b[2] end)
+  local top = {}
+  for i = 1, math.min(PROF_TOP, #rows) do
+    top[#top + 1] = rows[i][1] .. ":" .. string.format("%d", rows[i][2]) .. ":" .. string.format("%d", rows[i][3])
+  end
+  return "[cfm_body_facts] kind=prof v=1 window=" .. WINDOW .. " start=" .. (w * WINDOW)
+      .. " n=" .. string.format("%d", n)
+      .. " total_us=" .. string.format("%d", get(key(w, "ptot")) or 0)
+      .. " rest_us=" .. string.format("%d", get(key(w, "prest")) or 0)
+      .. " top=" .. (#top > 0 and table.concat(top, ",") or "-")
+end
+
+prof_names_for_summary = function()
+  if prof_names then return prof_names end
+  local _, names = prof_list(true)
+  if #names > 0 then prof_names = names end
+  return names
+end
+
 -- ── access phase (cfm.lua) ──────────────────────────────────────────────────
 
 -- The WAF's body decision for this request, before check() runs. `o` is the
@@ -308,7 +508,7 @@ end
 -- After waf.check() (or in place of it, for wafoff): count the outcome and the
 -- time, and write a sample line when the body is one worth naming. `f` may be
 -- nil (a request without a body still has a check() time).
-function _M.after_check(f, waf_us, host, uri, method, port)
+function _M.after_check(f, waf_us, host, uri, method, port, prof)
   ensure_timer()
   local w = win_of(ngx.now())
   if f then
@@ -327,6 +527,7 @@ function _M.after_check(f, waf_us, host, uri, method, port)
   end
   if f then
     local sh = dict()
+    if prof and waf_us then prof_count(sh, w, prof, waf_us, host, uri, f) end
     if sh then maybe_sample(sh, w, f, host, uri, method, port, waf_us) end
   end
 end
@@ -424,6 +625,8 @@ end
 -- candidate, and under its nowaf_<why> outcome when cfm.lua never reached the
 -- WAF's body decision for it.
 function _M.on_log()
+  -- A check that raised under fail_closed never reached prof_end.
+  if prof_on then _M.prof_end() end
   ensure_timer()
   local var = ngx.var
   local method = var.request_method
