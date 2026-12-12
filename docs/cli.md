@@ -102,6 +102,14 @@ cfm bots block    <ua> [--ttl 30m] [--reason ...]
 cfm bots remove   <ua>
 ```
 
+In the live screen, `↑/↓` move in the UA top and `j/k` in the rules; `t`
+throttles and `b` blocks the selected UA after a `y` (the TTL is the preset
+in the header, `1`–`4` = 5m / 15m / 30m / 60m; a verified Google crawler is
+named as one in the question and sent with `--confirm`), `u` undoes the
+selected rule after a `y`, and `d`
+opens the UA's drilldown in the screen (`t` / `b` act on it there). `s`
+sorts, `/` filters, `p` pauses, `?` lists the keys.
+
 **Options for install commands**
 
 - `--ttl <duration>` — Go-style duration (e.g. `5m`, `30m`, `1h`); default
@@ -232,6 +240,13 @@ Expected output semantics:
 - `cfm health json` is stable machine-readable output for scripts/integration.
 - `cfm health watch` emits a banner with effective interval, then one line per sample.
 - `cfm health live` requires a TTY; otherwise it safely degrades to watch output.
+- `cfm health live [--interval 2s]` draws CPU, RAM, the fullest mount and
+  network (in/out) over a 1m / 5m / 15m window (`w`; a dot is the highest
+  reading it covers), then the disk mounts, the runtime, the service states
+  and the SMART devices. `tab` picks a table, `enter` shows its row whole (a
+  service's last error, a disk's probe error), `g` draws the charts in
+  blocks for a font without braille, `p` pauses, `?` lists the keys. It
+  needs 70x20; a narrow terminal hides some columns (`enter` shows them all).
 
 ## `cfm edge`
 

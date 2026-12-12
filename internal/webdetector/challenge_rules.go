@@ -2572,7 +2572,8 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
         e.emitSubnetChallenges(now, out)
     }
 
-    // ---- log-only entity-abuse shadow signals (never challenges/blocks) ----
+    // ---- entity-abuse shadow signals: log-only, but for form_abuse (the
+    // automatic form arm below) and ref_join (the confirm ask) ----
     var formArmsNow []FormAbuseReading
     if e.cfg.AbuseShadow {
         e.emitAbuseShadowRateOutliers(now)
@@ -2594,13 +2595,18 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
         // signal=vhost_features (P6's collection step): every 5 minutes, the
         // numbers of each vhost with 20+ addresses for the offline replay.
         // Log-only.
+        // vol_z (vhost_volume.go): which vhosts are under a challenge,
+        // once a minute, so their bins stay out of the baseline. Before
+        // the features line, which reads it.
+        vhostVol.refresh(now, func(h string) bool { return e.vhostChalState(h, now) != "none" })
         e.emitAbuseShadowVhostFeatures(now)
         // signal=distributed: once an hour, the browser-UA populations the
         // traffic mix's distributed tell flags. Log-only.
         e.emitAbuseShadowDistributed(now)
         // signal=form_abuse (P9 F0): form endpoints' POSTs against their
         // baseline and readers; a line per endpoint above the floor every
-        // 10 minutes, a daily row. Log-only (form_abuse.go).
+        // 10 minutes, a daily row (form_abuse.go). Its would_arm readings
+        // feed the automatic form arm below.
         formArmsNow = formAbuse.tick(now)
         // Track-2 per-IP challenge-abuse score (Stage 1a): logs where a solver's
         // decaying score would_harden/would_deny. Event-fed (solve stream); this is

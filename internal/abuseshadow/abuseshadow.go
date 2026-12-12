@@ -1,6 +1,8 @@
-// Package abuseshadow reads and aggregates the LOG-ONLY abuse-shadow log
+// Package abuseshadow reads and aggregates the abuse-shadow log
 // (/var/log/cfm/cfm.abuse_shadow.log) that the web detector's entity-abuse
-// signals write (Signal C rate outliers, …; see docs/challenge.md §11).
+// signals write (Signal C rate outliers, …; see docs/challenge.md §11). It is
+// log-only but for form_abuse's would_arm and ref_join, which feed live
+// decisions (the automatic form arm, the confirm ask).
 // It backs the read-only `abuse_shadow` MCP tool: a bounded on-demand tail +
 // pure aggregation that answers "what would the shadow signals have challenged,
 // and how much of it is verified good-bot / datacenter?" during burn-in, before
@@ -334,8 +336,9 @@ type Summary struct {
 	FormAbuse *FormAbuseSummary `json:"form_abuse,omitempty"`
 }
 
-// FormAbuseSummary aggregates the signal=form_abuse lines. Shadow: a
-// would_arm line challenged nobody.
+// FormAbuseSummary aggregates the signal=form_abuse lines. A would_arm line
+// may have armed the automatic form arm (detection_history
+// type=challenge_form_arm says which did); this summary counts readings only.
 type FormAbuseSummary struct {
 	Lines     int       `json:"lines"`
 	WouldArm  int       `json:"would_arm"` // lines reading would_arm=1

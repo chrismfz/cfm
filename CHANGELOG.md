@@ -39,8 +39,83 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `cfm.conf`. Monitoring only: nothing is deleted, held or blocked. Before
   this, the 2026-12-08 Outlook.com block of rigel (S3150) and the
   Gmail / Yahoo throttling went unnoticed for days.
+- **`vol_z` / `ref_ext`: a vhost's crowd against its own hour (shadow).**
+  Each `vhost_features` line and each automatic arm's `auto_on_ctx` line now
+  say how many browser clients the vhost had in the last 5 minutes against
+  the same hour on the 7 days before (`vol_z=`, `vol_n=`, `vol_med=`,
+  `vol_days=`), and what share of the clients arriving then came from a
+  search engine, a social site or an ad click (`ref_ext=`). On the week's
+  logs they told the farms' arms from the people's better than anything
+  measured before (AUC 0.87 and 0.96). They decide nothing yet: the history
+  is kept in `/var/lib/cfm/vhost_volume.json.gz` (8 days), so `vol_z` reads
+  `-` until a vhost has two days of it. Collected with `ABUSE_SHADOW`.
+### Changed
+
+- **`cfm kernsec live` rewritten on Bubble Tea**, in the look of `cfm
+  mysqltop`, `cfm webtop`, `cfm health live` and `cfm bots`
+  (`internal/tui`; dark or light palette from the terminal). The last
+  termui screen: **CFM no longer depends on gizak/termui** (nor termbox).
+  Everything the old screen showed is still there: boot mode, rule and
+  warning counts, the BOOT divergence warning, the Groups / Rules / Detail
+  panes with every field of each rule kind, the queued `PEND-*` badges and
+  the loaded-modules signature audit (`m`) with its buckets, taint bit and
+  modinfo warnings. New: a line with the rules per state and the pending
+  count, `enter` shows a rule's (or a module's) detail whole, `?` shows the
+  keys with the state legend, and a `LOADED` rule is drawn in the warning
+  colour its legend always had (the row was white). **`a` now asks first**
+  (the batch, each rule's state now and what the apply does; `y`
+  confirms; the arrows scroll a long batch) and the apply runs without
+  freezing the screen: it takes the same lock as `cfm kernsec apply`, `q`
+  and `t` are refused while it runs (ctrl+c twice within 3 s still leaves),
+  a change queued while it runs stays queued, and a
+  refused apply shows its output (the reason) instead of only its exit code.
+  `u` on a rule with nothing queued queues `PEND-DEF` when kernsec.conf
+  overrides it (the legend listed it, no key made it). The reads run off the
+  screen (every 5 s, and modinfo for the modules screen). Under 70x16 it
+  takes no key but `q`.
+- **`cfm bots` rewritten on Bubble Tea**, in the look of `cfm mysqltop` and
+  `cfm webtop` (`internal/tui`). Same two tables (the live UA top and the
+  active emergency rules) and the same keys, plus: a per-UA req/s trend,
+  totals (UAs, req/s, rules by action, whether IP tracking is on), a bar of
+  each rule's TTL left, sort (`s`), filter (`/`) and pause (`p`). Two keys
+  changed: **`t`, `b` and `u` now ask first** (`y` confirms; the question
+  names the UA, the action and the TTL or the rule), and a verified Google
+  crawler is said so in that question and sent with the API's confirm (`T`
+  is now the same as `b`). Both tables show their cursor (the old `j`/`k`
+  cursor in the rules was the one `u` acts on). Under 70x16 the screen
+  takes no key but `q`. **`d` (or `enter`) opens the drilldown inside the screen** instead of
+  leaving it: the source IPs with country, ASN and PTR, vhosts, raw UA
+  variants and paths; `t` / `b` there act on that UA. A failed rules read
+  keeps the last list (marked) instead of showing none, and "IP tracking"
+  says on for the 10 minutes a drilldown turns it on.
+- **`cfm health live` rewritten on Bubble Tea**, in the look of `cfm
+  mysqltop` and `cfm webtop` (`internal/tui`; dark or light palette from the
+  terminal). Everything the termui screen showed is still there: the CPU,
+  RAM, disk (fullest mount) and network charts over a 1m / 5m / 15m window
+  (`w`), the disk mounts, the runtime (cfm daemon, DNAT), the service states
+  and the SMART devices. New: the charts are braille (`g` for blocks), a
+  window wider than the chart shows the highest reading per dot instead of
+  only its first minutes, a strip with load, the CPU split, memory, swap,
+  conntrack and the mail queue, the edge path's states under Runtime, every
+  table scrolls (`tab` picks one; the SMART list was cut at 8 disks) and
+  `enter` shows a row whole (a service's last error, a disk's probe error).
+  A read that does not come back in 10 s (or three intervals) is an error,
+  and the header says NO ANSWER instead of live while one is late.
+  `--no-color` turns the colours off. It needs 70x20 (the old screen drew
+  at any size). Keys: `q` quit, `p` / space pause, `r` refresh, `?` help.
 
 ### Fixed
+
+- **The abuse-shadow signals are no longer described as all log-only.**
+  Since 2026.12.11 a `form_abuse` line reading `would_arm=1` can also write
+  the automatic form arm (a 24 h POST challenge on that endpoint), and since
+  2026.12.03 `ref_join` feeds the automatic confirm ask. The MCP
+  `abuse_shadow` and `cfm_log_tail` descriptions, `MCP.md`, the reference
+  `detectors.conf` comment above `ABUSE_SHADOW` and the code comments said
+  nothing there is enforced. They now name both, the form arm's switches
+  (`CHALLENGE_V2_AUTO_FORM = 0` removes the live rules; `ABUSE_SHADOW = 0`
+  or `FORM_ABUSE_SHADOW = 0` only stops new ones) and where its arms are
+  recorded; every other signal is log-only.
 
 - **form_abuse: the `fast` bar never goes above 3 s.** It was half the
   site's own median form-fill delay with no ceiling, so a slow site median

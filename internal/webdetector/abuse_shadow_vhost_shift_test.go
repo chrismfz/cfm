@@ -303,7 +303,7 @@ func TestShift_OnTheLineBeforeObserve(t *testing.T) {
 	}
 	e.longwin.Tick(now, map[string]MiniMetrics{host: {RPSTotal: 1, UniqueIPs: 30}})
 	e.emitAbuseShadowVhostFeatures(now)
-	if len(fl) != 1 || !strings.HasSuffix(fl[0], " anomaly=- shift=asn:-,net:100,ua:100,cc:-") {
+	if len(fl) != 1 || !strings.HasSuffix(fl[0], " anomaly=- shift=asn:-,net:100,ua:100,cc:- vol_z=- vol_n=- vol_med=- vol_days=0 ref_ext=-") {
 		t.Fatalf("line: %v", fl)
 	}
 	if strings.Count(fl[0], " shift=") != 1 {

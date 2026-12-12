@@ -1875,6 +1875,9 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 			at = tsToTime(rec.TS)
 		}
 		formAbuse.observe(rec, normalizeHost(host), at, e.isBypassed)
+		// vol_z / ref_ext (vhost_volume.go, shadow): the vhost's browser
+		// clients per 5 minutes. Own lock.
+		vhostVol.observe(rec, host, at)
 	}
 
 	// cPanel's own session API on a proxy subdomain (File Manager save/upload,

@@ -424,7 +424,7 @@ on `which=challenges_text` for days before 2026-12-09); count from
 | **Feed / price fetchers** caught in an arm (BestPrice 2026-12-08 on naturehealth, tzampalampa, e-vafeiadis, and a shop switched off; Google's xrawler, `facebookcatalog`, Meta ad previews, GeedoShop's product finder) | `up=cfm_challenge` on the feed URL from the partner's addresses while the vhost is armed | Exclude-file rule on the partner: `nets=` for published static IPs (BestPrice, shipped), `asn=` for a partner's own network (Skroutz `as202042`), `asn=` + `ua=` for a shared one (Meta). Or a Challenge Access-Control entry on that vhost for the feed's path. **Not** the fleet whitelist: it never lifts a vhost challenge |
 | **Server-to-server API / webhooks** beyond the machine-endpoint list (a custom `/api/`, OpenCart `?route=api/…`, an ERP or stock sync, e\|connect) | the integration receives a 302 (or a 303 for a POST) to the challenge page | Access-Control entry on the vhost: `path_any` for the endpoint, with `ip_any` / `asn_in` when the caller is known. A path every shop has and only machines call can go into `isChallengeExemptEndpoint` (a code change; keep it narrow) |
 | **People's crowds over the uniqIP bar** (a news peak, a sale, a TV mention): anastasiadi, polis-hammam, mirego, 365home | `arm_outcome solve_share` 30–60 %, `would_lift reason=humans aud_ok=1` | For the event: `cfm webtop challenge exclude add <vhost>`, removed afterwards. `CHALLENGE_VHOST_IGNORE` only as the last resort (blind for good) |
-| **A campaign** (an ad, a viral post, an SMS or push burst), often mobile | as above, with many carrier addresses; social referers | as above; schedule the exclude for the campaign and remove it after. `ref_ext` would annotate it (not built, §6) |
+| **A campaign** (an ad, a viral post, an SMS or push burst), often mobile | as above, with many carrier addresses; social referers | as above; schedule the exclude for the campaign and remove it after. `ref_ext=` annotates it (shadow, §5.3) |
 | **CGNAT, carrier and office NAT** | per-IP: UNIQUA `would_challenge` (log only), `CHALLENGE_UNIQHOSTS_IP` (an agency walking its clients' sites), an unsolved hold on a shared egress | Exclude `nets=` for a known office or partner egress; `IGNORE_NETS` for our own. Never exclude a carrier's range. A vhost arm counts a NAT as one client |
 | **Crawler-driven arms** (a crowd of self-declared bots: blackpedals 1 browser client in 206 addresses) | `ips_botua` high, `bots` badge, few browser clients challenged | A real search engine goes on the bypass list (release-managed); a known crawler gets an exclude rule (`ua=` + `asn=` or `ptr=`). P3 measures leaving self-declared bots out of the count (§5) |
 | **Score-only arms on people** (exempt crawlers lift the bot ratio to 0.72) | `action=would_arm_score_only` (the trip P2 holds back); before 2026-12-11 `reason=score_on`, `would_skip=score_only` | Gone since P2 (2026-12-11): the score alone arms nothing (`CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM = 0`). A uniqIP arm on people is the rows above |
@@ -868,6 +868,8 @@ States: **LIVE** (acts), **SHADOW** (logged, acts on nothing), **NOT BUILT**,
 | `signal=vhost_profile` (V1) | SHADOW (12-04) | readings of every vhost with 50+ addresses, armed or not | — | input |
 | `signal=vhost_features` (P6) | SHADOW (12-05) | 5-min line, the 60 busiest vhosts with 20+ addresses: the scorer row, the crowd readings, the `b_*` browser readings, `b_gate`, `ref_int`, `cc_n`, `asn_n`, `cc_top`, `anomaly`, `shift`, `arm_*` | ~40 000 lines a day, ~980 vhosts | the replay's input |
 | Anomaly badge V0 / `vh_anom=` | SHADOW, display only (12-05; rule 12-06) | behaviour + concentration or audience tell on browser clients; cfm-admin pill, `cfm webtop` | 12-08: 1 of 154 badged arms was people; recall ~1/3 of farm-like arms | V1 after the replay |
+| `vol_z=`, `vol_n=`, `vol_med=`, `vol_days=` | SHADOW (12-12) | the vhost's browser clients (`ipkey.Client`, pages only, no bot or library UA, the edge's own pages counted) in the last closed 5-minute bin, against the same time of day (the 12 bins from 30 min before to 25 after) on up to 7 earlier days: median and MAD; z = (n − median) / max(MAD, 2, √median); a day counts with 6+ readable bins, z needs 2 days (`-` before). Bins follow the log's time; a host is counted once 3 distinct clients got a page it served (2xx / 3xx) within one to two hours, each client opening at most 20 such names an hour (a sprayed Host header is bounded, not stopped: a refused one reads `-`); bypass clients (crawler ranges, QUIC.cloud) are not counted. Readable: the daemon was ingesting through the bin (a downtime, and the partial bin of a start or of a resumed log, are unknown, never quiet), the vhost was under no vhost challenge (read once a minute; the 3 bins before an arm and after it too) and fewer than 30 % of 5+ clients were sent the challenge. Store `/var/lib/cfm/vhost_volume.json.gz` (8 days, saved every 5 min and on stop) | replays: AUC 0.62 (12-08, thin history), **0.87** (12-12, week): 0.91–0.94 under 20 clients per 5 min, 0.79 above; unarmed bins cross z ≥ 5 4–6 times per vhost-day | first read after a week of history (~12-19): per arm label and size class, against the replay; never an arm alone |
+| `ref_ext=<pct>/<entries>` | SHADOW (12-12) | of the bin's entering clients (the first page a client sent in the bin had no Referer or another site's), the share from a search engine or social site or with a click id (`fbclid`, `gclid`, `utm_source`, …, also URL-encoded in `next=`). The replay counted clients NEW to the vhost; the daemon keeps no client history, so a bin's entries stand in | replay 12-12: AUC 0.96 (19 people's arms); people median 36 %, farms 0 %; 4 farm arms ≥ 20 % | read with `vol_z`: "z ≥ 5 unless ref_ext ≥ 20 %" kept 191 of 258 farm arms, 3 of 28 people's. An annotation, never an exemption (§7) |
 | `shift=` | SHADOW (12-08) | per kind (asn, net, ua, cc) the distance of the window's client mix from the vhost's own normal | people's noise floor 26–28 at 400 clients, 44–49 at 20; a 30 % one-key farm 47; a thin-spread farm does not show; the `ua` kind measures only since 12-08 | read per vhost against its own history, in the replay |
 | `would_target` (P8 S0) | SHADOW (12-07) | at each arm and each run while armed: ≤ 3 segments covering ≥ 80 % of the crowd's excess, else `fallback=vhost` | — | two-week read ~12-21 |
 | UNIQUA `would_challenge` | SHADOW (12-08) | per-IP UA churn at bar 12 | first 4 h: 172 lines, `excluded` 3, `mobile_only` 1, `impossible_ua` 5 | guards, then enforce or not |
@@ -877,7 +879,8 @@ States: **LIVE** (acts), **SHADOW** (logged, acts on nothing), **NOT BUILT**,
 | Signal L `cluster_suspect` | SHADOW | device-shape solve clusters | 145 of 603 had a solve with input | never enforces; may feed P8 S1 |
 | MIN_RPS floor | built, off | vetoes a `score_on` below a rate; moot since P2 unless `…_SCORE_ARM = 1` | — | none |
 | `would_narrow` (one UA / one /24) | REJECTED 12-08 | | §7 | — |
-| HBOS / `hbos=`, `vol_z`, `ref_ext`, `nodewide`, `returning`, `nocookie`, `pre_hbos=` | NOT BUILT | §6 | first replays 12-08 | 12-12 replay |
+| HBOS / `hbos=`, `pre_hbos=` | REJECTED 12-12 | | §6.2, §7 | — |
+| `nodewide`, `returning`, `nocookie` | NOT BUILT | §6 | — | — |
 
 ### 5.4 The plan behind the readings (P1–P9)
 
@@ -903,7 +906,7 @@ leave that list.
 [challenge][vhost] action=auto_on host=<h> reason=<uniqip_max|uniqip_on|score_on> score= on= off= uniqIP= [min_uniq=] uniq_on= uniq_off= uniq_max= rps= reasons= hold= own= score_no_own= uniq_no_own=
 [challenge][vhost] action=auto_on host=<h> reason=uniqpaths_short uniqPaths= on= off= ttl=
 [challenge][vhost] action=would_arm_score_only host=<h> score= on= uniqIP= rps= reasons= own= score_no_own= uniq_no_own=   (P2: once per holddown per host)
-[challenge][vhost] action=auto_on_ctx host=<h> trigger= would_skip=<score_only (only with SCORE_ARM = 1)|-> rearm_gap= streak= would_hold= backoff=<skip_humans|-> exempt= bot_nc= score_nc= ua_top= net_top= asn_top= dc_all= noasset= direct= head= h1= h10= origin_s= origin_nh= ips_botua= clients= oneshot= contra= anomaly=
+[challenge][vhost] action=auto_on_ctx host=<h> trigger= would_skip=<score_only (only with SCORE_ARM = 1)|-> rearm_gap= streak= would_hold= backoff=<skip_humans|-> exempt= bot_nc= score_nc= ua_top= net_top= asn_top= dc_all= noasset= direct= head= h1= h10= origin_s= origin_nh= ips_botua= clients= oneshot= contra= anomaly= vol_z= vol_n= vol_med= vol_days= ref_ext=   (vol_z…ref_ext with ABUSE_SHADOW)
 [challenge][vhost] action=would_lift host=<h> reason=cooled after=<m> score= uniqIP= own= score_no_own= uniq_no_own=
 [challenge][vhost] action=would_lift host=<h> reason=humans after=<m> trigger= challenged_browser= solved= solve_share= aud=<cc>:<pct>/<n> aud_ok=<0|1>
 [challenge][vhost] action=auto_off host=<h> … reason=<cooled|host_bypass|excluded|ignored> [own= score_no_own= uniq_no_own= on cooled]
@@ -913,7 +916,7 @@ leave that list.
 [challenge][vhost] action=would_target host=<h> at=<arm|run> trigger= arm_min= clients=<n>/<all>[+] normal= segs=<kind:key:share:lift,…|-> cover= excess= fallback=<-|vhost> why=<-|few_clients|no_normal|no_shift|no_set> top= ua=
 [challenge] would_challenge rule=CHALLENGE_UNIQUA ip= client= host= chal_host= uniq= bar= hosts= resolved= mobile_only= impossible_ua= asn= ignored= allowed= excluded= host_bypass= ttl=
 [abuse-shadow] signal=vhost_profile host=<h> uniq= rps= score= reasons= chal= trigger= dc= bot= exempt= bot_nc= score_nc= own= score_no_own= uniq_no_own= uad= pathd= post= err= farm= outl= facet= cost= clients= resolvers= ask_clk= <short-window fields>
-[abuse-shadow] signal=vhost_features host=<h> chal= uniq= rps= score= bot= exempt= bot_nc= score_nc= <short-window fields> ref_int= cc_n= asn_n= cc_top= b_oneshot= b_noasset= b_ua_top= b_net_top= b_asn_top= b_dc_all= b_cc_top= b_gate= arm_on= arm_min= arm_ch= arm_bot= arm_sol= arm_rej= arm_rejc= arm_rejn= arm_ask= arm_askc= arm_clk= arm_aud= arm_farm= anomaly= shift=asn:<d>,net:<d>,ua:<d>,cc:<d>
+[abuse-shadow] signal=vhost_features host=<h> chal= uniq= rps= score= bot= exempt= bot_nc= score_nc= <short-window fields> ref_int= cc_n= asn_n= cc_top= b_oneshot= b_noasset= b_ua_top= b_net_top= b_asn_top= b_dc_all= b_cc_top= b_gate= arm_on= arm_min= arm_ch= arm_bot= arm_sol= arm_rej= arm_rejc= arm_rejn= arm_ask= arm_askc= arm_clk= arm_aud= arm_farm= anomaly= shift=asn:<d>,net:<d>,ua:<d>,cc:<d> vol_z=<z>|- vol_n= vol_med=<m>|- vol_days= ref_ext=<pct>/<entries>|-
   <short-window fields> = ua_top= net_top= asn_top= dc_all= noasset= direct= head= h1= h10= origin_s= origin_nh= ips_botua= clients= oneshot= contra=
 ```
 
@@ -1031,6 +1034,17 @@ The other session's reads of the same day:
 - **Labels are the limit**: 40–59 people's arms, most from two or three
   vhosts.
 
+**What it said** (2026-12-12, `docs/abuse-defense-progress.md` entry "2026-12-12 —
+the P6 replay"; 744 farm and 70 people's arms for HBOS, 258 and 28 for
+`vol_z`):
+
+| Reading | Result | Verdict |
+|---|---|---|
+| HBOS, one-sided, 11 features | AUC 0.66 (big vhosts 0.74, small 0.55). At q ≥ 0.99: 26 % of farm arms, 0 of 70 people's (8 at 0.985–0.989), 0.07 two-in-a-row crossings per unarmed vhost-day; 22 % of farm arms crossed in the 30 min before their arm. Carried by `asn_n`, `h1`, `clients` | no `hbos=` (§7) |
+| `shift=` (max kind, against the vhost's own history) | AUC 0.40, inverted: people's arms shift more (median 74 vs 65) | a reading only; never a farm-ward score |
+| `vol_z` | AUC 0.87: 0.91 under 5 clients per 5 min, 0.94 at 5–20, 0.79 above. Unarmed bins cross z ≥ 5 4–6 times per vhost-day | shadow, never an arm alone (decided 12-12) |
+| `ref_ext` | AUC 0.96 (19 people's arms); people median 36 %, farm 0 %; "z ≥ 5 unless ref_ext ≥ 20 %" keeps 191 of 258 farm arms, 3 of 28 people's | shadow annotation, never an exemption |
+
 ### 6.3 The ~12-21 `would_target` read (decides P8 S1)
 
 Per arm, join the challenge lines (`ip`, `asn`, `cc`, `tls_fp`, `ja4` on
@@ -1110,10 +1124,12 @@ beyond `vhost_features`, `shift=` and the anomaly badge (P6 V0, §2.5).
   about 7 days), fed only from windows where the vhost is not armed;
   hour-of-day profiles only where the volume carries them; a vhost with too
   little history falls back to today's rule.
-- **`vol_z`:** per vhost, 168 hour-of-week buckets of browser clients, each a
-  median of the last 4 same-hour weeks with a MAD spread (`-` under 4 weeks
-  of that hour). It must survive a restart, so the store is on disk under
-  `/var/lib/cfm`, through a path var the tests redirect (CLAUDE.md §5).
+- **`vol_z`** (built 2026-12-12 as a shadow, §5.3): the same hour of the day
+  over 7 days, as the replays measured it, not the 168 hour-of-week buckets
+  first planned (no node had 4 clean weeks of logs). The store keeps 8 days
+  of 5-minute counts on disk (`VhostVolumePath`, redirected by the tests);
+  an hour-of-week reading needs a 4-week ring, a later change if the week's
+  curve turns out to matter.
 - **`nodewide`:** a `signal=node_features` line per run counting how many
   `vhost_features` rows read a high `vol_z` at once: one vhost far above its
   hour is its event, a third of the node at once is a season (or a node-wide
@@ -1145,9 +1161,13 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 2. **`would_narrow`: a challenge narrowed to one UA or one /24**
    (2026-12-08). Median cover 22 % / 6 %; 2 of 101 arms qualify; farms
    rotate UAs, and where one UA covered the crowd the farm solved too.
-3. **An in-daemon `hbos=` now** (2026-12-08). AUC 0.50 on the first pass;
-   the daemon keeps no histograms until a replay says which features earn
-   them.
+3. **An in-daemon `hbos=`** (2026-12-08; again, for good, 2026-12-12).
+   AUC 0.50 on the first pass. The week's replay, one-sided and one feature
+   per family, reached 0.66: it is carried by `asn_n`, `h1` and `clients`
+   (spread and volume above the vhost's own normal), which `vol_z` measures
+   directly and better (0.87). Its categorical twin `shift=` read inverted
+   (0.40): a real crowd is new against the normal, a returning farm is the
+   normal (§6.2).
 4. **An isolation forest for the vhost's normal** (P6 design, 2026-12-05).
    It needs batch training and rebuilds, has no graceful online decay, is
    heavier in the daemon and explains itself poorly; HBOS (and an ensemble
@@ -1184,7 +1204,7 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 
 | Date | Item | Who decides |
 |---|---|---|
-| **2026-12-12** | The replay (§6.2): HBOS redone, `vol_z` by size, `ref_ext`, `shift=`, `arm_farm`, the farm-pass gap; **P3 decision** (bots out of the uniqIP count; P2 was decided 2026-12-11) | operator |
+| **2026-12-12** | ~~The replay (§6.2)~~ done 12-12: no `hbos=`, `vol_z` + `ref_ext` as shadow. Still open from it: `arm_farm` over the week, the farm-pass gap; **P3 decision** (bots out of the uniqIP count; P2 was decided 2026-12-11) | operator |
 | 2026-12-12 | P4 (early lift, backoff with `skip_humans`): read the re-arms after a `would_lift` with the replay's week (no date was set before; proposed) | operator |
 | ~2026-12-14 | `signal=distributed`: first week read (logged since 12-07) | read |
 | **2026-12-22** | D3 review of the traffic mix's `automation` class and the distributed tell (§5.3): keep as a label / feed a would-challenge shadow / retune / retire | operator |
@@ -1192,7 +1212,7 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 | ~2026-12-18 | P1 `contra`: the two-week read since 12-04 | operator |
 | **~2026-12-21** | P8 `would_target` two-week read (§6.3) → S1 or not | operator |
 | after ~12-21 | S0b and `shape=` (each a shadow first) | operator |
-| after 12-12, if it reads well | `vol_z` + `nodewide` + `ref_ext` as shadow lines (`vol_z` needs a store on disk) | operator |
+| ~2026-12-19 | `vol_z=` / `ref_ext=` (shadow since 12-12): the first read once a week of history exists, per arm label and size class, against the replay (§5.3); `nodewide` after it | operator |
 | next | **§4 G0** (the groups view, display only, with each group's path pattern and cost); approved 2026-12-08, picked after §3 was measured and not built | operator |
 | ~2026-12-15 | The crawler-files exemption's first week: `up=cfm_challenge` on the crawler files under automatic arms should be ~0; `crawler_files_budget` lines and who sends them | operator |
 | after G0 | §4 G1 `would_group=` shadow: people caught, what is knowable before the challenge; G2 only if G1 catches no people | operator |

@@ -761,7 +761,7 @@ func init() {
 			// P2: the score alone arms nothing unless this is on (2026-12-11).
 			ChallengeSuspiciousScoreArm: kvBool(kv, "CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM", false),
 
-			// Abuse-shadow (log-only entity signals). Master + Signal C off by default; good-bot exempt on.
+			// Abuse-shadow (entity signals, log-only but for form_abuse and ref_join).
 			AbuseShadow:              kvBool(kv, "ABUSE_SHADOW", true),
 			AbuseShadowRateOutlier:   kvBool(kv, "ABUSE_SHADOW_RATE_OUTLIER", true),
 			AbuseShadowDatacenter:    kvBool(kv, "ABUSE_SHADOW_DATACENTER", true),

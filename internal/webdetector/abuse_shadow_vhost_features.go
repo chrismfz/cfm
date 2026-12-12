@@ -46,6 +46,10 @@ import (
 // ABUSE_SHADOW like the other vhost signals. The lines are operator data:
 // cfm.abuse_shadow.log is admin/MCP only.
 //
+// Last come vol_z= vol_n= vol_med= vol_days= ref_ext= (2026-12-12,
+// vhost_volume.go): the crowd against the vhost's own hour, and the share
+// of arrivals from search, social or an ad click.
+//
 // After anomaly= comes shift= (2026-12-08, abuse_shadow_vhost_shift.go;
 // fields are appended, so a reader parses the line by key): per
 // kind, the crowd mix's Jensen-Shannon distance from P8's per-vhost normal,
@@ -72,6 +76,7 @@ func resetVhostFeaturesForTest() {
 	vhostFeaturesMu.Lock()
 	vhostFeaturesLastRun = time.Time{}
 	vhostFeaturesMu.Unlock()
+	vhostVol = newVhostVolStore()
 }
 
 // vhostFeaturesLog writes a line (a variable so tests can read it).
@@ -130,7 +135,7 @@ func (e *Engine) emitAbuseShadowVhostFeatures(now time.Time) {
 		// never compared with a normal that already holds it.
 		t := segTableFrom(v, e.segLookupFor(v))
 		vhostFeaturesLog(e.vhostFeaturesHead(row, chal) + fields + vhostFeaturesTail(r) + browserFields(r) + vhostArms.soFarField(row.Host, now) + " anomaly=" + anomalyField(tells) +
-			shiftField(t, segNormals.snapshot(row.Host)))
+			shiftField(t, segNormals.snapshot(row.Host)) + vhostVol.fields(row.Host, now))
 		// P8 S0 (abuse_shadow_vhost_target.go): a quiet unarmed crowd feeds
 		// the vhost's normal; an automatically armed one writes would_target.
 		e.targetRun(row.Host, chal, tells, v, t, &targetLines, now)
