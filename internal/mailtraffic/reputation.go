@@ -46,11 +46,12 @@ const (
 
 // RepConfig holds the reputation thresholds (cfm.conf MAIL_REP_*).
 type RepConfig struct {
-	// BlockMin: block answers from one provider within the last hour that
+	// BlockMin: block answers from one provider within the recent window
+	// (this clock hour and the previous one: the hourly buckets) that
 	// open mail_provider_blocked (MAIL_REP_BLOCK_MIN, default 1).
 	BlockMin int
-	// ThrottlePerHour: throttle answers from one provider within the last
-	// hour (MAIL_REP_THROTTLE_PER_HOUR, default 30).
+	// ThrottlePerHour: throttle answers from one provider within the recent
+	// window (this clock hour and the previous one) (MAIL_REP_THROTTLE_PER_HOUR, default 30).
 	ThrottlePerHour int
 	// ThrottleMsgs24h: distinct messages throttled by one provider in 24 h
 	// (MAIL_REP_THROTTLE_MSGS_24H, default 50).
@@ -101,7 +102,7 @@ const (
 	repMaxSeen    = 300000
 	repSamples    = 3
 	repSampleLen  = 300
-	// identities kept per (provider, class) in the counters of one poll
+	// identities kept per (provider, class) in the counters of one poll,
 	// beyond which the rest fold into "(other)": a spam run through a
 	// forwarder must not grow the table without bound
 	repMaxIdentsPerPoll = 500
@@ -141,10 +142,11 @@ type identCell struct {
 type RepDelta struct {
 	Cells  map[repKey]*repCell
 	Idents map[identKey]*identCell
+	nIdent map[string]int // group|class → identities kept (repMaxIdentsPerPoll)
 }
 
 func newRepDelta() *RepDelta {
-	return &RepDelta{Cells: map[repKey]*repCell{}, Idents: map[identKey]*identCell{}}
+	return &RepDelta{Cells: map[repKey]*repCell{}, Idents: map[identKey]*identCell{}, nIdent: map[string]int{}}
 }
 
 type origin struct {
@@ -214,7 +216,8 @@ func (r *repTracker) observeOrigin(o mailmeter.Origin, now time.Time) {
 	if len(r.origins) >= repMaxOrigins {
 		r.pruneLocked(now)
 		if len(r.origins) >= repMaxOrigins {
-			r.origins = map[string]origin{} // a flood: lose attribution, never memory
+			// a flood: lose the oldest quarter's attribution, never memory
+			evictOldest(r.origins, len(r.origins)/4, func(o origin) time.Time { return o.at })
 		}
 	}
 	r.origins[o.MsgID] = cur
@@ -232,7 +235,9 @@ func (r *repTracker) observeAttempt(a mailmeter.Attempt, d *RepDelta, now time.T
 	}
 	c.Attempts++
 	newMsg := true
-	if a.MsgID != "" {
+	// A delivered attempt is its message's last: no retry to fold, so only
+	// failures are remembered (a busy node's deliveries would fill the map).
+	if a.MsgID != "" && a.Class != mailmeter.ClassDelivered {
 		sk := a.MsgID + "|" + a.Group + "|" + a.Class
 		if t, ok := r.seen[sk]; ok && now.Sub(t) < repMsgWindow {
 			newMsg = false
@@ -240,7 +245,7 @@ func (r *repTracker) observeAttempt(a mailmeter.Attempt, d *RepDelta, now time.T
 			if len(r.seen) >= repMaxSeen {
 				r.pruneLocked(now)
 				if len(r.seen) >= repMaxSeen {
-					r.seen = map[string]time.Time{}
+					evictOldest(r.seen, len(r.seen)/4, func(t time.Time) time.Time { return t })
 				}
 			}
 			r.seen[sk] = now
@@ -279,16 +284,15 @@ func (r *repTracker) observeAttempt(a mailmeter.Attempt, d *RepDelta, now time.T
 func (d *RepDelta) addIdent(k identKey, user string, score float64) {
 	c := d.Idents[k]
 	if c == nil {
-		if len(d.Idents) >= repMaxIdentsPerPoll {
+		gc := k.Group + "|" + k.Class
+		if d.nIdent[gc] >= repMaxIdentsPerPoll {
 			k.Ident = "(other)"
 			user, score = "", 0
-			if c = d.Idents[k]; c == nil {
-				c = &identCell{}
-				d.Idents[k] = c
-			}
-		} else {
+		}
+		if c = d.Idents[k]; c == nil {
 			c = &identCell{}
 			d.Idents[k] = c
+			d.nIdent[gc]++
 		}
 	}
 	c.Attempts++
@@ -297,6 +301,26 @@ func (d *RepDelta) addIdent(k identKey, user string, score float64) {
 	}
 	if score > c.Score {
 		c.Score = score
+	}
+}
+
+// evictOldest deletes the n oldest entries of m (by at). It sorts the whole
+// map: run only when a cap is hit, after the expiry prune freed nothing.
+func evictOldest[V any](m map[string]V, n int, at func(V) time.Time) {
+	if n <= 0 {
+		return
+	}
+	type kt struct {
+		k string
+		t time.Time
+	}
+	all := make([]kt, 0, len(m))
+	for k, v := range m {
+		all = append(all, kt{k, at(v)})
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].t.Before(all[j].t) })
+	for i := 0; i < n && i < len(all); i++ {
+		delete(m, all[i].k)
 	}
 }
 
@@ -419,7 +443,7 @@ type RepIdent struct {
 // RepProvider is one provider's reputation picture over a window.
 type RepProvider struct {
 	Provider string                     `json:"provider"`
-	Status   string                     `json:"status"` // ok | throttled | blocked (over the last hour)
+	Status   string                     `json:"status"` // ok | throttled | blocked (this hour and the previous one)
 	Classes  map[string]*RepClassCounts `json:"classes"`
 	Top      []RepIdent                 `json:"top,omitempty"`
 	Samples  map[string][]string        `json:"samples,omitempty"`
@@ -504,7 +528,8 @@ func classCount(m map[string]*RepClassCounts, class string) RepClassCounts {
 	return *m[class]
 }
 
-// providerStatus judges one provider over the last hour of counts.
+// providerStatus judges one provider over the recent window (this clock hour
+// and the previous one: counts are hourly buckets).
 func providerStatus(group string, last map[string]*RepClassCounts, day map[string]*RepClassCounts, cfg RepConfig) string {
 	if classCount(last, mailmeter.ClassBlock).Attempts >= int64(cfg.BlockMin) && group != mailmeter.ProvOther {
 		return "blocked"
@@ -614,7 +639,7 @@ func repFindings(st *Store, rt *repTracker, now time.Time, open, held map[string
 				sev = "critical"
 			}
 			b24 := classCount(day[g], mailmeter.ClassBlock)
-			msg := fmt.Sprintf("%s refuses this server as blocked: %d attempts in the last hour, %d (%d messages) in 24h%s",
+			msg := fmt.Sprintf("%s refuses this server as blocked: %d attempts in the last 2h, %d (%d messages) in 24h%s",
 				g, blk1h.Attempts, b24.Attempts, b24.Msgs, pathSplit(b24))
 			msg += topSuffix(st, since24, g, mailmeter.ClassBlock)
 			msg += sampleSuffix(rt, g, mailmeter.ClassBlock)
@@ -629,7 +654,7 @@ func repFindings(st *Store, rt *repTracker, now time.Time, open, held map[string
 			over = thr1h.Attempts >= int64(cfg.ThrottlePerHour+1)/2 || thr24.Msgs >= int64(cfg.ThrottleMsgs24h+1)/2
 		}
 		if over {
-			msg := fmt.Sprintf("%s is rate-limiting this server: %d attempts in the last hour, %d (%d messages) in 24h%s",
+			msg := fmt.Sprintf("%s is rate-limiting this server: %d attempts in the last 2h, %d (%d messages) in 24h%s",
 				g, thr1h.Attempts, thr24.Attempts, thr24.Msgs, pathSplit(thr24))
 			msg += topSuffix(st, since24, g, mailmeter.ClassThrottle)
 			msg += sampleSuffix(rt, g, mailmeter.ClassThrottle)

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"cfm/internal/logging"
 	"cfm/internal/mailmeter"
 )
 
@@ -205,11 +206,13 @@ func (s *Store) trafficSummaryAt(now time.Time, hours int, scope map[string]stru
 			return sum, err
 		}
 		sum.Deliverability = dl
-		rep, err := s.ReputationView(now, hours, limit)
-		if err != nil {
-			return sum, err
+		// the reputation block is one view among many: a read that fails
+		// leaves it out (logged), never the whole summary
+		if rep, err := s.ReputationView(now, hours, limit); err != nil {
+			logging.Logf("[mailtraffic] reputation view: %v", err)
+		} else {
+			sum.Reputation = rep
 		}
-		sum.Reputation = rep
 	}
 	return sum, nil
 }

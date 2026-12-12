@@ -24,8 +24,9 @@ Nothing said which provider, why, or whose forwarder.
 Every remote delivery attempt in the exim mainlog / Postfix maillog (the
 Mail Monitor's tail, every minute) is sorted by:
 
-- **provider**, from the MX that answered (Postfix: the recipient domain when
-  there is no relay):
+- **provider**, from the MX that answered (exim: the recipient's domain when
+  no host is logged; Postfix: the `relay=` host only, so a deferral before
+  any MX answered counts as `other`):
   - `microsoft_consumer` (Outlook.com / Hotmail: `*.olc.protection.outlook.com`,
     hotmail/outlook/live/msn domains);
   - `microsoft_365` (`*.mail.protection.outlook.com`: a company's tenant);
@@ -62,15 +63,15 @@ with local parts of addresses redacted. All of it lives in `mailtraffic.db`
 (`mail_rep`, `mail_rep_ident`), 30 days, like the rest of the Mail Monitor.
 
 The MCP `mail_traffic` tool (admin) shows it as `reputation`: per provider
-its status over the last hour (`ok` / `throttled` / `blocked`), the classes,
+its status over the last 2 h (`ok` / `throttled` / `blocked`), the classes,
 the top identities and the samples. `mail_queue_summary` shows `bounces`.
 
 ## Findings
 
 | Type | Severity | When |
 |---|---|---|
-| `mail_provider_blocked` | critical (big provider) / warning (Microsoft 365) | ≥ `MAIL_REP_BLOCK_MIN` (1) block answers from one provider in the last hour. Stays open while there was one in the last 6 h. Microsoft 365 is a warning: one company's tenant refusing is not the whole of Microsoft. |
-| `mail_provider_throttled` | warning | ≥ `MAIL_REP_THROTTLE_PER_HOUR` (30) throttle answers in the last hour, or ≥ `MAIL_REP_THROTTLE_MSGS_24H` (50) distinct throttled messages in 24 h. Stays open down to half. |
+| `mail_provider_blocked` | critical (big provider) / warning (Microsoft 365) | ≥ `MAIL_REP_BLOCK_MIN` (1) block answers from one provider in the last 2 h (this clock hour and the previous one: the counters are hourly). Stays open while there was one in the last 6 h. Microsoft 365 is a warning: one company's tenant refusing is not the whole of Microsoft. |
+| `mail_provider_throttled` | warning | ≥ `MAIL_REP_THROTTLE_PER_HOUR` (30) throttle answers in the last 2 h, or ≥ `MAIL_REP_THROTTLE_MSGS_24H` (50) distinct throttled messages in 24 h. Stays open down to half. |
 | `mail_backscatter` | warning | ≥ `MAIL_REP_BACKSCATTER_STUCK` (30) bounces (`<>` / `MAILER-DAEMON`) **not frozen** and older than 1 h in the queue, from the `exim_queues` / `postfix_queues` listing. Stays open down to half. Frozen bounces are cPanel's normal state and are not counted (2026-12-11, whole fleet: 2–69 bounces per node, almost all frozen, 0–11 stuck). A stale or failed listing leaves an open finding as it is. |
 | `mail_recovered` | info | the same key is over. |
 
@@ -81,7 +82,7 @@ verdict. `mail_rbl_listed` (public block lists) is its own finding
 A message reads like:
 
 ```
-microsoft_consumer refuses this server as blocked: 4 attempts in the last hour, 31 (12 messages) in 24h (27 forwarded, 4 direct) · top: info@shop.gr (forward) [shopuser] ×20, bounces ×6 · «550 5.7.1 Unfortunately, messages from [84.54.49.205] weren't sent. … (S3150)»
+microsoft_consumer refuses this server as blocked: 4 attempts in the last 2h, 31 (12 messages) in 24h (27 forwarded, 4 direct) · top: info@shop.gr (forward) [shopuser] ×20, bounces ×6 · «550 5.7.1 Unfortunately, messages from [84.54.49.205] weren't sent. … (S3150)»
 ```
 
 ## What to do

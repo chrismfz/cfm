@@ -167,3 +167,35 @@ func TestBackscatterFindings(t *testing.T) {
 		t.Fatalf("frozen bounces alone: %+v", vs)
 	}
 }
+
+// One provider's flood of identities never folds another provider's into
+// "(other)": the cap is per (provider, class).
+func TestRepIdentCapIsPerProviderClass(t *testing.T) {
+	d := newRepDelta()
+	for i := 0; i < repMaxIdentsPerPoll+10; i++ {
+		d.addIdent(identKey{"google", "throttle", IdentSender, fmt.Sprintf("s%d@x.gr", i)}, "", 0)
+	}
+	d.addIdent(identKey{"microsoft_consumer", "block", IdentForwarder, "info@shop.gr"}, "shop", 0)
+	if d.Idents[identKey{"microsoft_consumer", "block", IdentForwarder, "info@shop.gr"}] == nil {
+		t.Fatal("hotmail forwarder folded into (other) by google's flood")
+	}
+	if c := d.Idents[identKey{"google", "throttle", IdentSender, "(other)"}]; c == nil || c.Attempts != 10 {
+		t.Fatalf("google overflow: %+v", c)
+	}
+}
+
+// A full map loses its oldest entries, never all of them.
+func TestEvictOldest(t *testing.T) {
+	T := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	m := map[string]time.Time{}
+	for i := 0; i < 8; i++ {
+		m[fmt.Sprint(i)] = T.Add(time.Duration(i) * time.Minute)
+	}
+	evictOldest(m, 2, func(t time.Time) time.Time { return t })
+	if len(m) != 6 || m["0"] != (time.Time{}) || m["1"] != (time.Time{}) {
+		t.Fatalf("evicted wrong entries: %v", m)
+	}
+	if _, ok := m["7"]; !ok {
+		t.Fatal("newest entry evicted")
+	}
+}
