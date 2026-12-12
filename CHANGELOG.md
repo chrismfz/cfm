@@ -20,7 +20,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+
+- **Solver-farm JA4N shadow** (`[challenge_solver_farm] JA4N_SHADOW = 1`,
+  log-only). The detector groups solves by the coarse `tls_fp`, which is a
+  population (one value spans several JA4s and many Greek home lines). It now
+  runs its per-host fingerprint and cross-host tracks a second time keyed on
+  the solve's JA4N, with the same thresholds, and writes each would-be finding
+  to `cfm.abuse_shadow.log` as `signal=farm_ja4n`: top ASNs, how many solves
+  reported real input (GR/CY apart) and whether the `tls_fp` detector flagged
+  the same host. Each `tls_fp` finding writes the same line as
+  `signal=farm_tlsfp`, so the two keys' clusters can be read side by side, and
+  an hourly `signal=farm_ja4n_cov` line counts the solves with and without a
+  JA4N. It alerts, marks, publishes and notifies nothing; the
+  read decides whether the farm key moves to JA4N (`docs/challenge.md` §11).
 
 ## 2026.12.12
 

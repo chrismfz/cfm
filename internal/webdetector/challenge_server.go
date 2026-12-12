@@ -577,9 +577,10 @@ type ChallengeSolve struct {
 	TLSRaw string
 	// JA4 and JA4N are the connection's real JA4 and its session-free form
 	// (tlsfp.Print, from cfm_ja4.lua), empty when the edge sent none. SHADOW:
-	// written on the solved, v2_reject and v2_confirm lines (JA4Suffix) and
-	// nowhere else; nothing scores or keys on them
-	// (docs/challenge.md §10, the ja4 row; decided as N6).
+	// written on the solved, v2_reject and v2_confirm lines (JA4Suffix);
+	// nothing scores or decides on them (docs/challenge.md §10, the ja4 row;
+	// decided as N6). The solver-farm JA4N shadow groups by JA4N, log-only
+	// (§11).
 	JA4  string
 	JA4N string
 	// H2FP is the client's HTTP/2 fingerprint (tlsfp.Print.H2FP, cfm_tlsfp
@@ -614,6 +615,9 @@ type ChallengeSolve struct {
 	// distinguishable — a fleet-wide hs=- is a regression or an evading farm,
 	// and either must be visible (D5d), never disguised as hs=0.
 	HumanityNoPayload bool
+	// HumanityInput is core.Humanity.Input for this solve (inputReading):
+	// evidence for the solver-farm finding only, never scored.
+	HumanityInput int8
 	// sig holds the retained Rung-1 readings, already rounded — resolved ONCE
 	// at verify (humanitySignals.sigFields) so the solve line and the history
 	// row render the same numbers from one slice rather than each rebuilding
@@ -1250,6 +1254,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			HumanityScore:     hs,
 			HumanityTells:     hsTells,
 			HumanityNoPayload: hsNoPayload,
+			HumanityInput:     inputReading(hsSig),
 			sig:               hsSig.sigFields(),
 			V2Grain:           v2Grain,
 			V2Via:             v2Via,
