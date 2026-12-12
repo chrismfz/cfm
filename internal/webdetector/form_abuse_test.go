@@ -1257,3 +1257,58 @@ func TestFormAbuse_FastCapThroughTheLedger(t *testing.T) {
 		})
 	}
 }
+
+// TestFormAbuse_ResetCountsTheRequestOnly: a reset flow is one person, one
+// POST. The new-password step (WooCommerce's lost-password page or
+// WordPress's rp / resetpass, a body carrying no form-field name) is not
+// counted; a request carrying any form field is, and so is a POST with no
+// facts (b=0).
+func TestFormAbuse_ResetCountsTheRequestOnly(t *testing.T) {
+	l, _, _ := formTestLedger(t)
+	host := "shop.example.gr"
+	t0 := time.Date(2026, 12, 11, 18, 30, 0, 0, time.UTC)
+	const req = "b=1;ac=0;aj=0;j=0;f=user_login,woocommerce-lost-password-nonce"
+	const setPw = "b=1;ac=0;aj=0;j=0;f=" // reset_key, password_1, pass1, … are not facts
+	for i := 0; i < 8; i++ {
+		ip := fmt.Sprintf("62.1.%d.10", i)
+		at := t0.Add(time.Duration(i) * 5 * time.Minute)
+		formPost(l, ip, host, "/my-account/lost-password/", "", req, 302, at)
+		formPost(l, ip, host, "/my-account/lost-password/?show-reset-form=true&action", "", setPw, 302, at.Add(90*time.Second))
+	}
+	// after a new account: action=newaccount, the same step
+	formPost(l, "62.1.9.10", host, "/my-account/lost-password/?show-reset-form=true&action=newaccount", "", setPw, 302, t0.Add(time.Hour))
+	// WordPress core's second step
+	formPost(l, "62.1.8.10", host, "/wp-login.php?action=rp&key=abc&login=x", "", setPw, 200, t0)
+	formPost(l, "62.1.8.10", host, "/wp-login.php?action=resetpass", "", setPw, 302, t0)
+	at := t0.Add(2 * time.Hour)
+	total := func() (n int) {
+		for _, x := range l.readings(host, at) {
+			n += x.Posts24h
+		}
+		return n
+	}
+	if got := total(); got != 8 {
+		t.Fatalf("reset POSTs = %d, want 8 (one per person): %+v", got, l.readings(host, at))
+	}
+	for i, tc := range []struct{ uri, form string }{
+		// facts unknown: counted, as before
+		{"/my-account/lost-password/?show-reset-form=true&action", "b=0;ac=0;aj=0;j=0;f="},
+		{"/wp-login.php?action=rp", "b=0;ac=0;aj=0;j=0;f="},
+		// a request carrying either field counts
+		{"/my-account/lost-password/", "b=1;ac=0;aj=0;j=0;f=user_login"},
+		{"/my-account/lost-password/", "b=1;ac=0;aj=0;j=0;f=woocommerce-lost-password-nonce"},
+		// a lostpassword request on wp-login's rp URL (action in the body)
+		{"/wp-login.php?action=rp", "b=1;ac=0;aj=0;j=0;f=user_login"},
+		// other mail-sending forms whose handlers run on any URL
+		{"/my-account/lost-password/", "b=1;ac=0;aj=0;j=0;f=email,register,woocommerce-register-nonce"},
+		{"/wp-login.php?action=rp", "b=1;ac=0;aj=0;j=0;f=your-email,your-message"},
+		{"/wp-login.php?action=resetpass", "b=1;ac=0;aj=0;j=0;f=ne"},
+		// a reset line that has no second step: an empty body still counts
+		{"/wp-login.php?action=lostpassword", "b=1;ac=0;aj=0;j=0;f="},
+	} {
+		formPost(l, fmt.Sprintf("62.2.%d.10", i), host, tc.uri, "", tc.form, 302, at)
+		if got := total(); got != 9+i {
+			t.Fatalf("%s %s: total %d, want %d", tc.uri, tc.form, got, 9+i)
+		}
+	}
+}
