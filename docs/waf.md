@@ -349,17 +349,49 @@ up to 10 more lines a window, under a cap of their own, one per outcome and
 path rather than per host (every challenge solve is a small POST to
 `/__cfm_verify` on its own host).
 
+**Where a cut body's check spends its time** (`kind=prof`). While the
+check of a `cut` body runs (both passes), every function of
+`cfm_waf_detectors` and `cfm_waf_util` is swapped for a timed wrapper, and
+swapped back right after (the log phase swaps back a check that raised).
+No other request pays anything, and no rule code changed for it. Only the
+outermost call is timed: a detector that calls another through the module
+table counts once, under its own name, with the inner call's time included.
+`rest_us` is the time in no wrapped function: cfm_waf's inline rules and the
+util helpers it binds as locals at load (`normalize`, `cap`, `scan_str`,
+`lower`, `strip_data_uri`, `header_string` and two upload checks), which
+therefore never appear by name; a util helper a detector uses counts in that
+detector's time. It also holds time in other modules a rule calls
+(`cfm_shdict`, …) and the wrappers' clock reads. A call that raised is not
+counted, nor are the calls after it in that pass, so a check where a rule
+raised has an inflated `rest_us` (no line marks it). The wrappers add a
+clock read per call, so a profiled `waf_us` reads slightly high.
+
+```text
+[cfm_body_facts] kind=prof v=1 window=600 start=<unix> n=<bodies> total_us=<sum of waf_us> rest_us=<sum> top=det.<fn>:<us>:<calls>,…
+[cfm_body_facts] kind=prof_req host=<host> uri=<path> ct=<media type> len=<bytes> waf_us=<us> rest_us=<us> top=det.<fn>:<us>:<calls>,…
+```
+
+It is on by default. `body_prof = false` in `/etc/cfm/cfm_waf_config.lua`
+turns it off: then no function is wrapped and no `kind=prof` line is written.
+Reload the edge to apply it, as for any `cfm_waf_config.lua` change.
+
+The window line lists the 15 functions with the most time over every
+profiled body. Up to 10 `kind=prof_req` lines per node per window give one
+body each, with its top 6.
+
 ```text
 # MCP, per node: the summaries, then the samples
 edge_error_tail grep="[cfm_body_facts] kind=bodies" lines=200000
 edge_error_tail grep="kind=sample o=cut" lines=200000
 edge_error_tail grep="kind=sample o=nowaf_exempt" lines=200000
+edge_error_tail grep="[cfm_body_facts] kind=prof" lines=200000   # the window lines and the per-body ones
 ```
 
 The flushed counters live in `cfm_decisions` under `bf|<window>|…` keys
-(TTL 30 minutes) and go through `cfm_shdict.incr`; the sample rate limit is
-the only shared-dict work done on a request. Tests:
-`scripts/tests/cfm_body_facts_test.lua` (the module) and
+(TTL 30 minutes) and go through `cfm_shdict.incr`; the sample and
+`kind=prof_req` rate limits are the only shared-dict work done on a request.
+Tests: `scripts/tests/cfm_body_facts_test.lua` (the module),
+`cfm_body_facts_prof_test.lua` (the per-function timing) and
 `cfm_body_facts_cfm_test.lua` (cfm.lua's hooks, through the harness).
 
 ---
