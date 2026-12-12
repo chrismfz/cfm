@@ -405,8 +405,8 @@ high-signal markers, in the forms PHP and the apps decode:
 - `UNION SELECT` (three spellings) and `information_schema`;
 - well-known webshell names;
 - in multipart only, a file part whose stored name (the basename of
-  `filename=`, double-quoted, single-quoted or bare, as PHP reads it) has a
-  PHP-executable extension (`fn_php`) or starts with `sess_` (`fn_sess`).
+  `filename=`, double-quoted, single-quoted or bare, close to how PHP reads
+  it) has a PHP-executable extension (`fn_php`) or starts with `sess_` (`fn_sess`).
 
 Each marker is recorded as `head` when it lies inside the first 32 KB (what
 the rules see) and as `past` at the offset of its first occurrence that does
@@ -414,13 +414,16 @@ not. One straddling the boundary counts as past. Nothing decides on it. The
 `past` counts are the padding question: how often, where, and which markers.
 The `head` counts are what a later speed gate (skip a detector whose markers
 are absent) would need. In the harness the scan costs 5–7 ms per MB of an
-ordinary body and about 13 ms for the worst one found (a body made of a
-needle's first byte, `eeee…`); `us_sum` / `us_max` and the histogram `t=`
-measure it on the node. Two bounds keep a body built against the scan from
-costing more:
+ordinary body and up to about 19 ms for a body built against it (one byte
+repeated, the first byte of many needles: `uuuu…`, `ssss…`); `us_sum` /
+`us_max` and the histogram `t=` measure it on the node. Three bounds keep
+such a body from costing more:
 
-- a verified needle (`o:`, `c:`) gives up after 256 hits that fail the
-  check, and the 257th `filename=` is not looked at (`cap`);
+- a verified needle (`o:`, `c:`) gives up after 4096 hits that fail the
+  check (`cap_v`);
+- the 257th `filename=` is not looked at (`cap_fn`), and only the last 255
+  bytes of a filename value are, with byte loops (no pattern on the
+  client's value);
 - the scan stops between markers once it has run 15 ms (`over`).
 
 Either way the body still counts, with what was found until then. It also
@@ -429,8 +432,8 @@ read from the temp file for a spooled one (page cache in practice). Only
 cut bodies pay any of it.
 
 ```text
-[cfm_body_facts] kind=markers v=1 window=600 start=<unix> n=<bodies> bytes=<scanned> trunc=<over 1 MB> cap=<n> over=<n> us_sum=<us> us_max=<us> t=<us buckets> past_bodies=<n> past=<marker>:<bodies>,… head=<marker>:<bodies>,…
-[cfm_body_facts] kind=marker_req host=<host> uri=<path> ct=<media type> len=<bytes> scanned=<bytes> trunc=0|1 cap=0|1 over=0|1 past=<marker>@<offset>,… head=<marker>,…|-
+[cfm_body_facts] kind=markers v=1 window=600 start=<unix> n=<bodies> bytes=<scanned> trunc=<over 1 MB> cap_v=<n> cap_fn=<n> over=<n> us_sum=<us> us_max=<us> t=<us buckets> past_bodies=<n> past=<marker>:<bodies>,… head=<marker>:<bodies>,…
+[cfm_body_facts] kind=marker_req host=<host> uri=<path> ct=<media type> len=<bytes> scanned=<bytes> trunc=0|1 cap_v=0|1 cap_fn=0|1 over=0|1 past=<marker>@<offset>,… head=<marker>,…|-
 ```
 
 Up to 20 `kind=marker_req` lines per node per window name a body with a
