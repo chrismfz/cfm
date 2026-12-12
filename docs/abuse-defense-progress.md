@@ -380,6 +380,47 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-12 evening — the farm-pass gap re-read: a label error, and the real gap (8 nodes, 12-09 12:00 → 12-12 ~15:30 EET, read-only)
+
+Read from `cfm.challenges.json.log*`. Each passing solve without a click was
+split by the old label (a convicted fingerprint: `c28caa00`, `9e4a75d5`,
+`95070673`), by GR/CY or not, and by input (pointer, touch or key).
+- **The label was wrong.** The daily reads' "farm-pass gap" counted every
+  pass of a convicted fingerprint as farm. Of the 5 198 such passes with no
+  would_ask member, 4 456 were GR/CY: 923 with real input (people) and
+  3 533 without. The top ASNs were OTEnet 2 335, Nova 910, Vodafone 842.
+  `c28caa00` is a population, as the G1 read and the other session's titan
+  read (12-12) found. The 2 423 / 2 036 / 1 773 / 1 982 of the 12-08..11
+  entries overstate the gap about 7×.
+- **The passes with no member at all:** 742 from outside GR/CY in 3 days (91
+  with input). Top ASNs: Huawei Cloud, Amazon, Tencent, HostRoyale, China
+  Mobile / Unicom. Of them, `would_ask_weak` fires on 513, the badge on 180,
+  both on 142. As an ask, `would_ask_weak` would also reach 13 of 1 138 GR/CY
+  passes with input and 354 of 3 382 GR/CY no-input passes: no proposal.
+- **The real gap: members fired, no ask.** 2 626 passes from outside GR/CY
+  (2 436 with no input).
+  - 2 055 had no `ask_ctx`, so the ordinary rule, which asks only on a
+    suspect vhost, could not ask.
+  - By grain: `unsolicited` 1 025, `all` 864, `vhost` 539, `mark` 198.
+  - By member: `tz_off` 1 320, `hw` 1 119, `hs_mid` 1 091, `hs_add` 686,
+    `dev_nets_desk` 644; 1 290 + 457 with two or three members.
+  - By vhost: kialasiatrika.gr (mars) 845, mail.mathematica.gr 276,
+    achro.gr 150, charakidas-store.gr 125.
+  - In the same days a member fired on 3 of 1 138 GR/CY passes with input and
+    on 55 of 3 382 GR/CY no-input passes.
+- **Decision (operator, same day):** a click for a few people over the farm
+  passing. Built: the noctx rule (`docs/challenge.md` §7.2), which asks a
+  no-input pass under `unsolicited` / `all` with no qualifying `ask_ctx` when
+  its members come from two families (`hs_add` / `hs_mid` once, `res_*`
+  once). SHADOW (`CHALLENGE_V2_ASK_NOCTX = 0`): `ask_noctx=would` on the pass
+  it would have asked. Next read: `ask_noctx=would` on people per family pair
+  before arming.
+- **Method from now on:** the reads label the farm by JA4N and behaviour
+  (no input, `hs`, tells), never by the `tls_fp` alone, and report GR/CY
+  with input apart. The other session moves the solver-farm detector to
+  JA4N (operator, 12-12).
+- The 12-12 deploy (`2026.12.12-1.130913`, 15:29 EET on all 8): no panic.
+
 ### 2026-12-12 — the P6 replay: HBOS redone, `vol_z` / `ref_ext` over the week (8 nodes, read-only)
 
 The replay planned on 2026-12-08 (`docs/challenge-arming.md` §6.2). Scripts and

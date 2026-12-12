@@ -542,6 +542,7 @@ A click costs a person little, and whether a client clicks is itself the reading
 | Click-rate skip (C6, `ask_skip=clk`) | No ask on a vhost where ≥ 20 % of ≥ 20 settled asks in 30 min were clicked, from 5+ networks (IPv4 /16, IPv6 /32) | ENFORCING, 2026-12-04 | Farm vhosts read 0 %; the farm clicked 0.2 %. It has not fired yet | `CHALLENGE_V2_ASK_CLK_SKIP` |
 | `would_ask_weak=` (`px_fail`, `res_part`, `lang_hdr`, `ua_ch_lie`) | The weaker members | SHADOW, 2026-12-04 | A two-of rule would ask 3.6–5.4 % of GR/CY no-input solves (`px_fail` + `res_part` are one fact read twice). Not armed. People: 0 | — |
 | `ua_stack` (`ua_stack=safari/not_apple` as a member) | A Safari / CriOS UA over `8daaf6152771`, a TCP cipher list Apple's stack never sends, whose JA4 or JA4N part c is not a known interceptor's (AdGuard: `bc9a4605e104`, resumed `0ece2fe8a3fb`; the `ua_stack=` reading stays on the line behind one). Its own rule, like `group`: no `ask_ctx` (the farm's Safari-UA passes came on people's vhosts and the `unsolicited` grain), a key-only or ptr1 solve is asked whatever C2 / ptr1 say, the C6 skip never spares it, an ask only it makes is not booked in the `ask_clk` ledger, and its re-post needs the click (remembered per PoW, `uaStackAsked`: a new connection can carry another JA4) | SHADOW, 2026-12-11 (default off): `would_ask=…ua_stack` on the line | Reads 12-07 → 12-11 (8 nodes): people with input 0 in every read; GR/CY no-input passes 0, 0, 2, 1, 0 (12-10's on part c `e5627efa2ab1`, which people also carry); farm passes on it 29 → 44 → 55 → 256. Who could carry it: Safari behind another TLS-inspecting filter, a site owner's iPhone preset in a desktop browser, a Blink-based Chrome on iOS (EU DMA): one click, never a reject. Exit: a read of `would_ask=…ua_stack` lines on GR/CY no-input passes before arming | `CHALLENGE_V2_ASK_UA_STACK` |
+| `noctx` (a rule, not a member) | The ordinary members ask only with a qualifying `ask_ctx`; this rule asks a no-input pass under the `unsolicited` or `all` grain (no vhost arm covered it) with no qualifying `ask_ctx` when its qualifying members come from **two families** (`hs_add` / `hs_mid` count once, the `res_*` members count once). Like the ordinary rule: C2 / ptr1 switches, the C6 skip, booked in the `ask_clk` ledger. `ask_by=noctx` on its asks; off, `ask_noctx=would` on the pass it would have asked (not where the C6 skip would spare it, not a verified good bot). The families are a fixed table (`askMemberFamilies`): a new member counts for none until placed | SHADOW, 2026-12-12 (default off) | 12-09 12:00 → 12-12 15:30, 8 nodes: 2 626 passes of the convicted fingerprints from outside GR/CY had a member and no ask, 2 055 of them for want of `ask_ctx`, 1 889 under `unsolicited` / `all` (kialasiatrika.gr alone 845); a member fired on 3 of 1 138 GR/CY passes with real input and 55 of 3 382 GR/CY no-input passes (any count of families). Operator: a click for a few people over the farm passing. Exit: a read of `ask_noctx=would` on GR/CY no-input passes per family pair before arming (raw JSON-log scan: `challenge_asks` does not sum it), with the overlapping pairs apart (`hs_add` via `cv_nets_hi` and `dev_nets_desk` both read a shape's spread over networks; `hw` and `dev_nets_desk` both read `dm` on a desktop claim) | `CHALLENGE_V2_ASK_NOCTX` |
 
 ### 7.3 Honest limits
 
@@ -631,7 +632,8 @@ corpus, never from memory.
 | `ref` | The page reference printed in the footer. A label, never authentication | log | 2026-12-01 (#1877) |
 | `re_solve`, `re_solve_same` | Clearances this client already got on the vhost in 10 min (IPv6: those to the same address) | SHADOW; member `re_solve` | 2026-12-04 |
 | `ask_clk`, `would_skip_clk`, `ask_skip` | The vhost's clicked share of asks over 30 min; the C6 skip | ENFORCING (C6) | 2026-12-03 / 12-04 |
-| `ask_by` | On a `confirm=would_ask` line: the rules that asked (`ordinary`: the members on a suspect vhost; `group`; `ua_stack`), `+`-joined. Summed with the asks' clicks, members, inputs, contexts and the shadow members by the MCP tool `challenge_asks` (C4) | log | 2026-12-11 |
+| `ask_noctx` | `would` on a pass the noctx rule would have asked (`CHALLENGE_V2_ASK_NOCTX` off) | SHADOW | 2026-12-12 |
+| `ask_by` | On a `confirm=would_ask` line: the rules that asked (`ordinary`: the members on a suspect vhost; `noctx`: members from two families with no `ask_ctx`, since 2026-12-12; `group`; `ua_stack`), `+`-joined. Summed with the asks' clicks, members, inputs, contexts and the shadow members by the MCP tool `challenge_asks` (C4) | log | 2026-12-11 |
 | `v2_clk` | The click: `t`, `mv`, `hv`, `dn`, `pt`, `dx`/`dy` from the button's centre, `sx`/`sy` | SHADOW (C3: a tell candidate once farms click) | 2026-12-01 |
 | `v2_confirm_shadow` | `key_only` / `no_click` re-posts | SHADOW (superseded for the ask by C2) | 2026-11-28 (#1855) |
 | Traps (`trap=<kind> bound=0\|1`) | `script_ignore`, `comment`, `css_hidden`, `decoy_button`, `hidden_field`: links and controls no person reaches. Each hit is signed for the browser's challenge (IP, UA, `cfm_chal`). `bound=1` is strong evidence of a bot, **never proof**: same-origin script on the vhost (a tenant page, an XSS) can sign one, and so can software in a person's browser (link scanners, prefetchers, antivirus extensions, autofill on the hidden field, text browsers) with that person's IP and cookie. `bound=0` attributes nothing and must never feed a decision. The decoy stays AFTER the real button and is never a second `<button>`: a second or first one would break Playwright strict locators and `page.click('button')`, an outcome change; only an untrusted click can reach the hidden element | SHADOW | 2026-12-01. 12-08: people 0; farm 89 lines, 50 of them from clients never asked or rejected |
@@ -836,7 +838,8 @@ tells.
 |---|---|---|
 | next read | **`ua_stack` member: arm it?** (`CHALLENGE_V2_ASK_UA_STACK`, shadow since 2026-12-11, AdGuard part c guarded) | `would_ask=…ua_stack` on GR/CY no-input passes (the cost: each would be one click) against the farm passes it would ask. Operator decides |
 | 2026-12-11 | **Firefox-UA / Chromium part-c pair** (`d8a2da3f94cd` / `cb7bf5808d99`) | 30 lines, all farm (12-07); 12-08: farm 20, people 0. Pin it only if the read keeps it farm-only at a useful size |
-| 2026-12-12 | **The replay** (with the arming session: HBOS on `vhost_features`, `vol_z` / `ref_ext` from the edge logs) | Challenge side: **the farm-pass gap**. On 12-08, 2 423 farm passes with no member (81 % of farm passes, 85 % at hs 0, 25 % badged, 16 % with a weak member). Candidates: the vhost badge plus `would_ask_weak`. Shadow first |
+| 2026-12-12 | **The farm-pass gap, re-read** (done 12-12, progress journal): the 2 423 of 12-08 counted every pass of a convicted fingerprint as farm, Greek people included; split by country and input, the passes with no member at all are ~740 from outside GR/CY in 3 days, and the larger gap is ~2 600 with members but no `ask_ctx` → the noctx rule (SHADOW). Reads label the farm by JA4N + behaviour from now on, GR/CY with input apart | done |
+| next read | **noctx: arm it?** (`CHALLENGE_V2_ASK_NOCTX`, shadow since 2026-12-12) | `ask_noctx=would` on GR/CY passes with input and without, per family pair, against the farm passes it would ask. Operator decides |
 | ~2026-12-21 | **`would_target` two-week read** (P8 S0) | Whether segment-scoped arms keep ≥ 80 % of farm outcomes and spare ≥ 70 % of people. [`challenge-arming.md`](challenge-arming.md) |
 | next read | **h2fp** (N3) | The 12-08 read: the farm's main value is Chrome's, shared with people, so it does not separate. Two farm-heavy tails (`…:220`, `…:147`): check them for stability, and get Safari's value from a real device (never from memory). Then decide: a policy key or a member candidate, never a reject alone |
 | open | **JA4H** (N6 step 2) | Header order, cookie, Accept-Language. To verify first: whether header order is readable in Lua under HTTP/2 |
@@ -939,7 +942,7 @@ The humanity suffix, in order:
    - `ua_ch tz tz_cc lang lang_hdr scr cvh cv_nets fnt fnt_os`;
    - `px px_end voices voices_os`;
    - `hs_add hs_add_by would_confirm would_ask would_ask_in ask_ctx would_ask_weak`;
-   - `res res_pg re_solve re_solve_same ask_skip would_group`.
+   - `res res_pg re_solve re_solve_same ask_skip ask_noctx would_group`.
 
 ### 15.2 Keys
 
@@ -958,7 +961,8 @@ The humanity suffix, in order:
 | `confirm` | The ask's source: `fallback` / `would_ask` | confirm |
 | `would_ask`, `would_ask_in=key` / `=ptr1`, `ask_ctx`, `would_ask_weak` | Members, key-only / one-pointermove-no-movement marker, vhost context, weak members | solved, confirm |
 | `ask_clk`, `would_skip_clk`, `ask_skip` | Vhost click share; C6 skip | confirm, solved |
-| `ask_by` | The rules that asked (ordinary / group / ua_stack) | confirm |
+| `ask_noctx` | The noctx rule would have asked (shadow) | solved |
+| `ask_by` | The rules that asked (ordinary / noctx / group / ua_stack) | confirm |
 | `hs_add`, `hs_add_by`, `would_confirm` | Shadow score and its members; the hw marker | corpus |
 | `dev_nets`, `cv_nets` | Networks per device reading / canvas hash (`64+` = capped) | corpus |
 | `ua_ch`, `tz`, `tz_cc`, `lang`, `lang_hdr`, `scr`, `cvh`, `fnt`, `fnt_os` | Consistency readings (§10) | corpus (node log only for `cvh` / `fnt`) |
