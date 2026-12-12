@@ -41,14 +41,12 @@ if [ -z "$dir" ]; then
       rm -rf "$tmp"
       exit 1
     fi
-    # Another run may have finished the same fetch meanwhile, and may be
-    # reading it: keep that copy, never delete a complete corpus.
-    if [ -d "$dir/testcases" ]; then
-      rm -rf "$tmp"
-    else
-      rm -rf "$dir"
-      mv "$tmp" "$dir"
-    fi
+    # Publish with one rename. Another run may have published meanwhile, and
+    # may be reading it: then the rename fails (non-empty target) and that
+    # copy is kept; a second rename would land INSIDE it. A leftover without
+    # testcases/ is never another run's published copy.
+    if [ -e "$dir" ] && [ ! -d "$dir/testcases" ]; then rm -rf "$dir"; fi
+    mv -T "$tmp" "$dir" 2>/dev/null || rm -rf "$tmp"
     trap - EXIT
   fi
 fi
