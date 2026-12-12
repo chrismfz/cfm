@@ -64,7 +64,7 @@ function H.run(req)
         if req.read_body_error then error(req.read_body_error) end
       end,
       get_body_data = function() return req.body end,
-      get_body_file = function() return nil end,
+      get_body_file = function() return req.body_file end, -- a spooled body: req.body nil, req.body_file a path
       get_uri_args = function() return {} end,
       set_method = function() end, set_header = function() end,
       set_body_data = function() end, set_uri = function() end, set_uri_args = function() end,

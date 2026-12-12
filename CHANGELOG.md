@@ -20,7 +20,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- WAF body coverage measurement: attack markers past the 32 KB the rules
+  read. Each body over 32 KB is scanned once (its first 1 MB, log only) for
+  a short list of high-signal markers: PHP tags (raw, %-encoded, JSON
+  escaped), shell and dropper calls, serialized objects, `${jndi`, stream
+  wrappers, `UNION SELECT`, webshell names, and PHP or `sess_` file names in
+  multipart. The edge log gets a `kind=markers` line per 10-minute window
+  (how many bodies carried each marker past the window or inside it, and
+  what the scan cost) and up to 20 `kind=marker_req` lines naming the
+  bodies. It answers whether padding hides payloads from the WAF on the
+  fleet before anything acts on it (`docs/waf.md` "Body coverage
+  measurement"). On by default; `body_markers = false` in
+  `/etc/cfm/cfm_waf_config.lua` turns it off (reload the edge).
 
 ## 2026.12.12
 

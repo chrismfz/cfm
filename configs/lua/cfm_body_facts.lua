@@ -45,7 +45,9 @@
 -- edge error log, "[cfm_body_facts] kind=bodies …" and
 -- "[cfm_body_facts] kind=timing …". A few "kind=sample" lines (rate limited
 -- through the shared dict) name the host and path of bodies past 32 KB or
--- unread.
+-- unread. Two log-only passes over a cut body add their own lines:
+-- kind=prof (where its check() spends its time, per detector function) and
+-- kind=markers (attack markers past the window, a shadow scan of the body).
 
 local shd = require "cfm_shdict" -- counters: never dict:incr(key, n, init) (see cfm_shdict.lua)
 
@@ -266,6 +268,8 @@ local function emit(sh, now)
         local prof = _M.prof_summary(get, w, prof_names_for_summary())
         if prof then ngx.log(ngx.WARN, prof) end
       end
+      local mk = _M.marker_summary(get, w)
+      if mk then ngx.log(ngx.WARN, mk) end
     end
   end
 end
@@ -490,6 +494,245 @@ prof_names_for_summary = function()
   return names
 end
 
+-- ── markers past the window (shadow) ───────────────────────────────────────
+-- Does a body past 32 KB carry an attack marker where the rules never look?
+-- Padding puts a payload past waf_body_max_len (wp2shell 2026-11-15:
+-- 2.7-3.1 MB; SessionReaper's session decoder skips any padding before
+-- `_|O:`), and today only per-CVE size rules (OVERSIZE) answer it. Before
+-- anything acts on a marker past the window, this measures, LOG ONLY, on
+-- every cut body: one linear pass with plain string.find over the lowercased
+-- body (its first MARK_MAX bytes, from memory or nginx's temp file) for a
+-- short list of high-signal markers, each in the forms PHP and the apps read
+-- (raw, %-encoded, JSON \u-escaped), recording for each marker whether it
+-- sits in the first waf_body_max_len bytes ("head", what the rules see) and
+-- the offset of its first occurrence that does not ("past"; one straddling
+-- the boundary counts as past). Plus what the pass costs. Nothing decides on
+-- it: the facts go to kind=markers / kind=marker_req lines only. A head hit
+-- is what a later speed gate would need; a past hit is the padding question.
+-- Off with body_markers = false in cfm_waf_config.lua.
+
+local MARK_MAX     = 1024 * 1024  -- bytes scanned per body (waf_body_read_max_cl's default)
+local MARK_REQ_CAP = 20           -- marker_req lines per node per window
+local MARK_FN_MAX  = 64           -- multipart filename= occurrences looked at per body
+
+-- { name, needle [, verify = pattern] }: needles are lowercase (the body is
+-- lowercased first) and found plain; a `verify` pattern, anchored at the
+-- needle's start, must also match there (an unanchored pattern scan of 1 MB
+-- costs ~3 ms, a plain find ~10 us).
+local MARKERS = {
+  { "php_tag",       "<?php" },
+  { "php_echo",      "<?=" },
+  { "php_tag_pct",   "%3c%3fphp" },
+  { "php_echo_pct",  "%3c%3f%3d" },
+  { "php_tag_json",  "\\u003c?php" },
+  { "eval",          "eval(" },
+  { "assert",        "assert(" },
+  { "b64_decode",    "base64_decode" },
+  { "gzinflate",     "gzinflate" },
+  { "str_rot13",     "str_rot13" },
+  { "create_func",   "create_function" },
+  { "shell_exec",    "shell_exec" },
+  { "passthru",      "passthru(" },
+  { "system",        "system(" },
+  { "proc_open",     "proc_open" },
+  { "fput_contents", "file_put_contents" },
+  { "move_upload",   "move_uploaded_file" },
+  { "php_obj",       "o:", verify = '^o:%d+:"' },
+  { "sess_obj",      "_|o:" },
+  { "jndi",          "${jndi" },
+  { "jndi_pct",      "%24%7bjndi" },
+  { "gopher",        "gopher://" },
+  { "phar",          "phar://" },
+  { "php_wrapper",   "php://" },
+  { "expect",        "expect://" },
+  { "union_select",  "union select" },
+  { "union_sel_enc", "union+select" },
+  { "union_sel_pct", "union%20select" },
+  { "union_all",     "union all select" },
+  { "info_schema",   "information_schema" },
+  { "ws_b374k",      "b374k" },
+  { "ws_c99",        "c99shell" },
+  { "ws_r57",        "r57shell" },
+  { "ws_indoxploit", "indoxploit" },
+  { "ws_0byt3m1n1",  "0byt3m1n1" },
+  { "ws_weevely",    "weevely" },
+}
+-- The names in summary order: the needles, then the multipart filename facts.
+local MARK_NAMES = {}
+for i = 1, #MARKERS do MARK_NAMES[i] = MARKERS[i][1] end
+MARK_NAMES[#MARK_NAMES + 1] = "fn_php"
+MARK_NAMES[#MARK_NAMES + 1] = "fn_sess"
+_M.MARK_NAMES = MARK_NAMES
+_M.MARK_MAX = MARK_MAX
+
+-- A PHP-executable extension as Apache / php-fpm handlers map them.
+local PHP_EXT = { php = true, php3 = true, php4 = true, php5 = true, php7 = true,
+                  php8 = true, phtml = true, phar = true, pht = true, phps = true }
+
+-- Record a marker found at [s, e] (1-based) against the window of `win` bytes.
+local function mark_at(r, name, s, e, win)
+  if e <= win then
+    r.head[name] = true
+  elseif not r.past[name] then
+    r.past[name] = s - 1 -- 0-based offset, for the line
+  end
+end
+
+-- The next occurrence of marker m at or after `from`: start, end.
+local function next_hit(lb, m, from)
+  local needle, verify = m[2], m.verify
+  while true do
+    local s, e = string.find(lb, needle, from, true)
+    if not s or not verify then return s, e end
+    local vs, ve = string.find(lb, verify, s)
+    if vs then return vs, ve end
+    from = s + 1
+  end
+end
+
+-- One marker: its first occurrence, and when that one ends inside the
+-- window, the first one that does not (searched from the first start whose
+-- match could end past the window; a verified match is longer than its
+-- needle, so it is searched from the needle's start instead). Each a
+-- linear scan.
+local function scan_needle(r, lb, m, win)
+  local s, e = next_hit(lb, m, 1)
+  if not s then return end
+  mark_at(r, m[1], s, e, win)
+  if e <= win and #lb > win then
+    local from = m.verify and (s + 1) or (win - #m[2] + 2)
+    if from < s + 1 then from = s + 1 end
+    while true do
+      local s2, e2 = next_hit(lb, m, from)
+      if not s2 then return end
+      if e2 > win then mark_at(r, m[1], s2, e2, win); return end
+      from = s2 + 1
+    end
+  end
+end
+
+-- multipart: the stored names of the file parts (filename="…"), as PHP
+-- keeps them (the basename after the last / or \).
+local function scan_filenames(r, lb, win)
+  local from, seen = 1, 0
+  while seen < MARK_FN_MAX do
+    local s, e = string.find(lb, 'filename="', from, true)
+    if not s then return end
+    seen = seen + 1
+    local q = string.find(lb, '"', e + 1, true)
+    if not q then return end
+    local name = string.sub(lb, e + 1, q - 1)
+    local base = name:match("([^/\\]*)$") or name
+    local ext = base:match("%.([%w]+)$")
+    if ext and PHP_EXT[ext] then mark_at(r, "fn_php", s, q, win) end
+    if base:sub(1, 5) == "sess_" then mark_at(r, "fn_sess", s, q, win) end
+    from = q + 1
+  end
+end
+
+-- The scan of one body: `body` (the whole body, from memory) or `path` (the
+-- temp file nginx spooled it to), `win` = waf_body_max_len, `mt` the media
+-- type (f.ct). Returns { head = {name=true}, past = {name=offset}, bytes,
+-- trunc, us } or nil when nothing could be read.
+function _M.marker_scan(body, path, win, mt)
+  local t0 = now_us and now_us()
+  local trunc = false
+  if not body then
+    if not path then return nil end
+    local fh = io.open(path, "rb")
+    if not fh then return nil end
+    body = fh:read(MARK_MAX + 1)
+    fh:close()
+    if not body then return nil end
+  end
+  if #body > MARK_MAX then body = string.sub(body, 1, MARK_MAX); trunc = true end
+  local lb = string.lower(body)
+  local r = { head = {}, past = {}, bytes = #lb, trunc = trunc }
+  for i = 1, #MARKERS do scan_needle(r, lb, MARKERS[i], win) end
+  if mt == "multipart/form-data" then scan_filenames(r, lb, win) end
+  local t1 = t0 and now_us()
+  r.us = (t0 and t1) and (t1 - t0) or nil
+  return r
+end
+
+-- cfm.lua, right after reading a cut body: scan it into f.mk.
+function _M.markers(f, body, path, win)
+  if not (f and f.o == "cut") then return nil end
+  local r = _M.marker_scan(body, path, tonumber(win) or 32768, f.ct)
+  f.mk = r
+  return r
+end
+
+-- Per-request line for a body with a marker past the window, capped per node
+-- and window through the shared dict.
+local function marker_req_line(sh, w, r, host, uri, f)
+  local ck = key(w, "mrcount")
+  if (sh:get(ck) or 0) >= MARK_REQ_CAP then return end
+  local n = shd.incr(sh, ck, 1, KEY_TTL)
+  if not n or n > MARK_REQ_CAP then return end
+  local past, head = {}, {}
+  for _, name in ipairs(MARK_NAMES) do
+    if r.past[name] then past[#past + 1] = name .. "@" .. string.format("%d", r.past[name]) end
+    if r.head[name] then head[#head + 1] = name end
+  end
+  ngx.log(ngx.WARN, "[cfm_body_facts] kind=marker_req host=", sanitize(host, HOST_MAX),
+          " uri=", sanitize(uri, URI_MAX), " ct=", f.ct or "-",
+          " len=", f.len and string.format("%d", f.len) or "-",
+          " scanned=", string.format("%d", r.bytes), " trunc=", r.trunc and "1" or "0",
+          " past=", table.concat(past, ","),
+          " head=", #head > 0 and table.concat(head, ",") or "-")
+end
+
+-- The scan into this worker's counts (and its line), from after_check.
+local function marker_count(sh, w, r, host, uri, f)
+  count(key(w, "mn"), 1)
+  count(key(w, "mbytes"), r.bytes)
+  if r.trunc then count(key(w, "mtrunc"), 1) end
+  if r.us then
+    local us = math.floor(r.us + 0.5)
+    count(key(w, "mt", _M.us_bucket(r.us)), 1)
+    count(key(w, "mus"), us)
+    local mk = key(w, "mmax")
+    if not maxes[mk] or us > maxes[mk] then maxes[mk] = us end
+  end
+  local any_past = false
+  for name in pairs(r.head) do count(key(w, "mh", name), 1) end
+  for name in pairs(r.past) do count(key(w, "mp", name), 1); any_past = true end
+  if any_past then
+    count(key(w, "mpast"), 1)
+    if sh then marker_req_line(sh, w, r, host, uri, f) end
+  end
+end
+
+-- The window's "kind=markers" line from get(key), nil when no body was scanned.
+function _M.marker_summary(get, w)
+  local n = get(key(w, "mn")) or 0
+  if n <= 0 then return nil end
+  local function per(prefix)
+    local parts = {}
+    for _, name in ipairs(MARK_NAMES) do
+      local v = get(key(w, prefix, name))
+      if v and v > 0 then parts[#parts + 1] = name .. ":" .. string.format("%d", v) end
+    end
+    return #parts > 0 and table.concat(parts, ",") or "-"
+  end
+  local hist = {}
+  for _, bk in ipairs(US_NAMES) do
+    local v = get(key(w, "mt", bk))
+    if v and v > 0 then hist[#hist + 1] = bk .. ":" .. string.format("%d", v) end
+  end
+  return "[cfm_body_facts] kind=markers v=1 window=" .. WINDOW .. " start=" .. (w * WINDOW)
+      .. " n=" .. string.format("%d", n)
+      .. " bytes=" .. string.format("%d", get(key(w, "mbytes")) or 0)
+      .. " trunc=" .. string.format("%d", get(key(w, "mtrunc")) or 0)
+      .. " us_sum=" .. string.format("%d", get(key(w, "mus")) or 0)
+      .. " us_max=" .. string.format("%d", get(key(w, "mmax")) or 0)
+      .. " t=" .. (#hist > 0 and table.concat(hist, ",") or "-")
+      .. " past_bodies=" .. string.format("%d", get(key(w, "mpast")) or 0)
+      .. " past=" .. per("mp")
+      .. " head=" .. per("mh")
+end
+
 -- ── access phase (cfm.lua) ──────────────────────────────────────────────────
 
 -- The WAF's body decision for this request, before check() runs. `o` is the
@@ -533,6 +776,7 @@ function _M.after_check(f, waf_us, host, uri, method, port, prof)
   if f then
     local sh = dict()
     if prof and waf_us then prof_count(sh, w, prof, waf_us, host, uri, f) end
+    if f.mk then marker_count(sh, w, f.mk, host, uri, f) end
     if sh then maybe_sample(sh, w, f, host, uri, method, port, waf_us) end
   end
 end
