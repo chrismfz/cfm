@@ -16,7 +16,7 @@
 # gotestwaf_export.go is copied into that checkout and run with `go run`
 # (GoTestWAF's own encoders and placeholders, no network sends), which writes
 # one raw request per file; run.lua then reads those like BlazeHTTP's. The
-# export happens ONCE per (GoTestWAF commit, exporter) and is kept: GoTestWAF
+# export happens ONCE per (test cases, exporter, Go version) and is kept: GoTestWAF
 # picks random parameter names per request, so a re-export would make earlier
 # --out files incomparable. `go run` downloads GoTestWAF's Go dependencies
 # (checked against its go.sum). Never vendor its cases or code into CFM.
@@ -54,24 +54,29 @@ if [ -z "$src" ]; then
       rm -rf "$tmp"
       exit 1
     fi
-    # Another run may have finished the same fetch meanwhile: keep that copy.
-    if [ -d "$src/testcases" ]; then
-      rm -rf "$tmp"
-    else
-      rm -rf "$src"
-      mv "$tmp" "$src"
-    fi
+    # Publish with one rename. Another run may have published meanwhile:
+    # then the rename fails (non-empty target) and that copy is kept. A
+    # leftover without testcases/ is never another run's published copy.
+    if [ -e "$src" ] && [ ! -d "$src/testcases" ]; then rm -rf "$src"; fi
+    mv -T "$tmp" "$src" 2>/dev/null || rm -rf "$tmp"
     trap - EXIT
   fi
 fi
 [ -d "$src/testcases" ] || { echo "no testcases/ under $src" >&2; exit 1; }
 src="$(cd "$src" && pwd)"
 
-# The exported corpus is keyed by the checkout's commit and the exporter's
-# content: either changing makes a new corpus, never a silently different one.
+# The exported corpus is keyed by everything that shapes its bytes: the test
+# cases and config.yaml (content, so an uncommitted edit in a GOTESTWAF_DIR
+# checkout counts), the exporter, and the Go version (net/http serialises the
+# requests). Any change makes a new corpus, never a silently different one.
+# The commit prefix is only there to make the directory readable.
 rev="$(git -C "$src" rev-parse HEAD 2>/dev/null || echo local)"
-exp_sum="$(sha256sum "$exporter" | cut -c1-12)"
-corpus="$cache/gotestwaf-corpus-${rev:0:12}-$exp_sum"
+key="$( {
+  (cd "$src" && find testcases config.yaml -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
+  sha256sum < "$exporter"
+  go env GOVERSION
+} | sha256sum | cut -c1-12)"
+corpus="$cache/gotestwaf-corpus-${rev:0:12}-$key"
 if [ ! -f "$corpus/manifest.tsv" ]; then
   echo "exporting GoTestWAF's cases into $corpus" >&2
   out="$corpus.tmp.$$"
@@ -84,14 +89,15 @@ if [ ! -f "$corpus/manifest.tsv" ]; then
   cp "$exporter" "$src/$cmd/main.go"
   # The ignore tag keeps the file out of CFM's build; drop it here.
   sed -i '1{/^\/\/go:build ignore$/d}' "$src/$cmd/main.go"
-  (cd "$src" && go run "./$cmd" "$src/testcases" "$out")
+  # GoTestWAF's own module and go.sum, whatever the caller's Go environment.
+  (cd "$src" && GOWORK=off GOFLAGS=-mod=mod go run "./$cmd" "$src/testcases" "$out")
   rm -rf "${src:?}/$cmd"
-  if [ -f "$corpus/manifest.tsv" ]; then
-    rm -rf "$out"
-  else
-    rm -rf "$corpus"
-    mv "$out" "$corpus"
-  fi
+  # One rename, as for the fetch: a corpus another run published meanwhile
+  # is kept (a second rename into it would nest a copy and double every
+  # sample); a leftover without manifest.tsv is never a published one.
+  if [ -e "$corpus" ] && [ ! -f "$corpus/manifest.tsv" ]; then rm -rf "$corpus"; fi
+  mv -T "$out" "$corpus" 2>/dev/null || rm -rf "$out"
+  [ -f "$corpus/manifest.tsv" ] || { echo "no exported corpus at $corpus" >&2; exit 1; }
   trap - EXIT
 fi
 

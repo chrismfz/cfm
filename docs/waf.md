@@ -1967,8 +1967,9 @@ GoTestWAF's Go dependencies, which its `go.sum` verifies. gRPC cases are left
 out (not HTTP/1.x).
 
 **Exported once.** GoTestWAF picks a random parameter name for every request,
-so the export is kept in the cache, keyed by the GoTestWAF commit and the
-exporter's hash; `--baseline` compares like with like only within one export.
+so the export is kept in the cache, keyed by the content of the test cases
+and `config.yaml`, the exporter and the Go version (net/http writes the
+requests); `--baseline` compares like with like only within one export.
 
 **Read it as a detection corpus.** Its benign side is 141 short texts
 (`testcases/false-pos`); BlazeHTTP and the fleet logs decide false positives.
