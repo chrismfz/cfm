@@ -84,7 +84,7 @@ const (
 	// the F0 read, not decided. Carried in every row's thresholds.
 	formRelMult       = 5
 	formMinClients    = 3
-	formFastBarMs     = 3000 // provisional `fast` bar with no site reading
+	formFastBarMs     = 3000 // the `fast` bar with no site reading, and its ceiling
 	formLiftArm       = 8.0
 	formLiftSharePct  = 50
 	formSeqPct        = 80
@@ -1357,13 +1357,34 @@ func formLiftStr(key string, x float64, known bool, posts, total int) string {
 	return fmt.Sprintf("%s:%.1f:%d", key, x, formPct(posts, total))
 }
 
+// formFastBar is the `fast` bar (ms): half the site's own median delay,
+// never above formFastBarMs. The medians are histogram bin upper bounds
+// (formHistP50), compared against it as such. Uncapped, a slow site median
+// loosened it: on 2026-12-11 tiefagasimero.com's site median read 30 s, the bar
+// 15 s, and people filling its reset form in 5–10 s read `fast` and armed
+// the relative rule for 80 minutes, and a would_arm line now writes the
+// automatic form arm (form_autoarm.go). A form filled in more than 3 s is
+// taken as a person's pace whatever the site's median. A farm slower than
+// that reads the relative rule only through `seq` (one that reads the form
+// page first is left to the absolute rule); in the fleet's logs to
+// 2026-12-12 the one farm that read fast above 3 s also armed on seq, 1 h
+// 45 m later.
+func formFastBar(siteP50 int) int {
+	if siteP50 > 0 && siteP50/2 < formFastBarMs {
+		return siteP50 / 2
+	}
+	return formFastBarMs
+}
+
+// formIsFast reports the `fast` term: a known median delay at or under the
+// bar (formFastBar). An unknown median (-1) is never fast.
+func formIsFast(p50, siteP50 int) bool {
+	return p50 >= 0 && p50 <= formFastBar(siteP50)
+}
+
 // rulesLocked applies the candidate rules (§4) to a reading.
 func (l *formLedger) rulesLocked(ep *formEP, r *FormAbuseReading, lifted bool, lv formLiftView, why []string) {
-	fastBar := formFastBarMs
-	if r.FastSiteP50 > 0 {
-		fastBar = r.FastSiteP50 / 2
-	}
-	fast := r.FastP50 >= 0 && r.FastP50 <= fastBar
+	fast := formIsFast(r.FastP50, r.FastSiteP50)
 	if fast {
 		why = append(why, "fast")
 	}

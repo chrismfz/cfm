@@ -301,7 +301,7 @@ These are a starting point for the F0 read, not decided.
 
 | | Rule |
 |---|---|
-| **Relative** | 24 h POSTs ≥ 10 and ≥ 5 × the baseline (a baseline of 0 counts as 1), from ≥ 3 clients, `fast` well below the site's own non-suspect delays, and a network with lift ≥ 8 (10 until 2026-12-11) holding ≥ 50 % of the POSTs |
+| **Relative** | 24 h POSTs ≥ 10 and ≥ 5 × the baseline (a baseline of 0 counts as 1), from ≥ 3 clients, `fast` (at most half the site's own median delay, never above 3 s) or `seq`, and a network with lift ≥ 8 (10 until 2026-12-11) holding ≥ 50 % of the POSTs |
 | **Absolute** | ≥ N successes a day for D days on an endpoint whose page has a small reader audience, with a lifted network. This catches a drip the relative rule has learned |
 | **Per client** | ≥ 2 successful registrations from one `CountKey` in 24 h on one vhost is not a person: a `would_mark` reading (§5 F2) |
 | **Never arm** | a path that saw a JSON POST, or a non-browser UA, in the window (an app or CRM); `kind=comment` / `checkout` |
@@ -458,7 +458,8 @@ Where it differs from the plan above, or fills it in:
   saved. Should the windows push the file past 16 MiB, the baseline is
   saved without them.
 - **The relative rule's speed leg** is `fast` (the median delay at most
-  half the site's own median, or 3 s with no site reading) **or** `seq`
+  half the site's own median, never above 3 s, and 3 s with no site
+  reading) **or** `seq`
   (≥ 80 % of the known POSTs from clients that read nothing else, with ≥ 3
   clients and ≥ 3 known POSTs): a bot that never fetched the page has no
   delay to measure. The lift leg needs a network or an ASN with a known
@@ -468,6 +469,15 @@ Where it differs from the plan above, or fills it in:
   network, and
   known readers under 500 document GETs a day. Guards: a learned
   endpoint, or ≥ 10 % JSON or non-browser POSTs in 24 h.
+  The medians are histogram bin upper bounds, compared as such (at the
+  3 s ceiling a 3 s bin is fast and a 5 s bin is not). The 3 s ceiling
+  dates from 2026-12-12: uncapped, a site median of 30 s on 2026-12-11 made
+  10 s "fast", and tiefagasimero.com's password-reset form read
+  `would_arm=1` on people for 80 minutes (before the automatic form arm
+  reached that node, so nothing was challenged). In the fleet's logs up to
+  then, the one farm that read `fast` above 3 s (a registration form, 0
+  successes) also armed on `seq`, 1 h 45 m later. A farm that reads the
+  form page (no `seq`) and waits over 3 s is left to the absolute rule.
 - **The line** carries `verdict=would_arm|would_shadow` (what
   `abuseshadow.Summarize` counts), `readers=`, `timed=`, `json=`,
   `non_browser=`, `base_days=`, and `would_mark=` (clients with ≥ 2

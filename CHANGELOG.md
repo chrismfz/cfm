@@ -20,7 +20,18 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+
+- **form_abuse: the `fast` bar never goes above 3 s.** It was half the
+  site's own median form-fill delay with no ceiling, so a slow site median
+  loosened it: on 2026-12-11 a 30 s median made 10 s "fast", and people
+  filling tiefagasimero.com's password-reset form read `would_arm=1` for
+  80 minutes. Since 2026.12.11 a `would_arm` line also writes the automatic form
+  arm (a 24 h POST challenge), so this bar now decides real challenges; on
+  that node the incident ended before the build with the arm was installed,
+  and nothing was challenged. The bar is now half the site's median, at
+  most 3 s. Across the fleet's logs, the only farm that read `fast` above
+  3 s also armed on `seq`, 1 h 45 m later.
 
 ## 2026.12.12
 
