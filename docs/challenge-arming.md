@@ -603,6 +603,15 @@ not the vhost. "Even a swarm of 5 000 IPs is 2–3 groups."
   - no assets, the same paths, the same hours.
 - **So a group learns its signature from its own rejects, then recognises
   new members** that match it, on other vhosts or on later days.
+- **Two relay readings are coming from the edge** (cfm-edge PR #37, built,
+  read by nothing yet; [`challenge.md`](challenge.md) §11 / §14):
+  `$cfm_tls_rtt` (a TCP relay shows its client leg as TLS − TCP; direct
+  clients and browsers 2–3 ms) and `$cfm_tcpfp` (JA4T of the SYN: UA OS
+  against SYN OS). Proxy-pool farms ride TCP relays, so both are
+  candidate group tells, readable before the challenge. Each is a shadow
+  key on the challenge lines first, then a read of farm rejects against
+  people with input; never an arm or a reject alone (corporate proxies,
+  Private Relay and mobile NAT carry the same readings).
 
 ### 4.4 The steps
 
@@ -1311,3 +1320,4 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 | standing | Batch `detectors.conf` edits: since P5b a save keeps the open arms (`auto_rehydrated reason=engine_rebuilt`, seen on the 12-12 noctx overlay), but a run of saves over an hour still drops them | staff |
 | on complaint | Semrush / Ahrefs FCrDNS crawlers into `internal/goodbot` | operator |
 | low | P7 (JA4 operator challenge) | operator |
+| after cfm-edge #37 ships | Relay readings (`$cfm_tls_rtt`, `$cfm_tcpfp`, §4.3): device readings on the test edge, then `tls_rtt=` / `tcpfp=` as shadow keys on the challenge lines and a week's read (farm rejects against people with input) before any group or arm use | operator |
