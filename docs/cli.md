@@ -237,7 +237,8 @@ Expected output semantics:
   reading it covers), then the disk mounts, the runtime, the service states
   and the SMART devices. `tab` picks a table, `enter` shows its row whole (a
   service's last error, a disk's probe error), `g` draws the charts in
-  blocks for a font without braille, `p` pauses, `?` lists the keys.
+  blocks for a font without braille, `p` pauses, `?` lists the keys. It
+  needs 70x20; a narrow terminal hides some columns (`enter` shows them all).
 
 ## `cfm edge`
 

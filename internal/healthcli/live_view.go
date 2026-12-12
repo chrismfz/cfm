@@ -80,14 +80,19 @@ func badgeCell(l tui.Level) tui.CellFunc {
 
 // pctBarCell: the percentage, then a bar in the colour of its health level
 // (85% warn, 95% crit, as everywhere in `cfm health`).
-func pctBarCell(pct float64) tui.CellFunc {
+// Without colours the bar is █ and ░ (a Meter's track is █ too).
+func pctBarCell(pct float64, noColor bool) tui.CellFunc {
 	return func(c tui.Cell) string {
 		l := rankLevel(labelByPct(pct))
 		txt := c.Theme.LevelStyle(l).Inherit(c.Base).Render(tui.FitRight(pctStr(pct), 6))
 		if c.Width < 10 {
 			return c.Pad(txt)
 		}
-		return c.Pad(txt + c.Base.Render(" ") + c.Theme.Meter(pct/100, c.Width-7, c.Theme.LevelColor(l)))
+		bar := c.Theme.Meter(pct/100, c.Width-7, c.Theme.LevelColor(l))
+		if noColor {
+			bar = c.Base.Render(tui.Bar(pct, c.Width-7))
+		}
+		return c.Pad(txt + c.Base.Render(" ") + bar)
 	}
 }
 
@@ -111,7 +116,7 @@ func mountRank(r diskMountRow) healthLabelRank {
 	return st
 }
 
-func buildMountRows(rows []diskMountRow) []tui.Row {
+func buildMountRows(rows []diskMountRow, noColor bool) []tui.Row {
 	out := make([]tui.Row, 0, len(rows))
 	for _, r := range rows {
 		st := mountRank(r)
@@ -127,9 +132,9 @@ func buildMountRows(rows []diskMountRow) []tui.Row {
 		}
 		out = append(out, tui.Row{
 			ID:    r.mount,
-			Cells: []string{rankText(st), r.mount, capacity, pctStr(r.usedPct), inode},
+			Cells: []string{rankText(st), oneLine(r.mount), capacity, pctStr(r.usedPct), inode},
 			Num:   []float64{0, 0, 0, r.usedPct, inodeNum},
-			Draw:  []tui.CellFunc{badgeCell(rankLevel(st)), boldCell, nil, pctBarCell(r.usedPct), inodeDraw},
+			Draw:  []tui.CellFunc{badgeCell(rankLevel(st)), boldCell, nil, pctBarCell(r.usedPct, noColor), inodeDraw},
 		})
 	}
 	return out
@@ -199,7 +204,7 @@ func buildServiceRows(svcs []serviceStatus) []tui.Row {
 	out := make([]tui.Row, 0, len(svcs))
 	for _, s := range svcs {
 		st := serviceState(s)
-		errText := strings.TrimSpace(s.LastError)
+		errText := oneLine(s.LastError)
 		var errDraw tui.CellFunc = critCell
 		if errText == "" {
 			errText, errDraw = "-", faintCell
@@ -210,7 +215,7 @@ func buildServiceRows(svcs []serviceStatus) []tui.Row {
 		}
 		out = append(out, tui.Row{
 			ID:    s.Name,
-			Cells: []string{s.Name, st, boolYN(s.Enabled), errText},
+			Cells: []string{oneLine(s.Name), oneLine(st), boolYN(s.Enabled), errText},
 			Draw:  []tui.CellFunc{boldCell, levelCell(serviceLevel(st)), enDraw, errDraw},
 		})
 	}
@@ -267,15 +272,15 @@ func buildSmartRows(rows []diskSmartRow, fullIdent bool) []tui.Row {
 		if strings.EqualFold(health, "unknown") {
 			hl = tui.LevelDim
 		}
-		probe := nonEmptyOr(d.ProbeOrErr, "-")
+		probe := nonEmptyOr(oneLine(d.ProbeOrErr), "-")
 		var probeDraw tui.CellFunc = warnCell
 		if probe == "-" {
 			probeDraw = faintCell
 		}
 		out = append(out, tui.Row{
 			ID: d.Key,
-			Cells: []string{d.Key, smartModel(d, fullIdent), health, wear, nonEmptyOr(d.TemperatureC, "-"), probe,
-				maskOrTrimSerial(d.Serial, fullIdent), nonEmptyOr(d.DeviceType, "-"), nonEmptyOr(d.WearoutSource, "-")},
+			Cells: []string{oneLine(d.Key), oneLine(smartModel(d, fullIdent)), oneLine(health), wear, oneLine(nonEmptyOr(d.TemperatureC, "-")), probe,
+				oneLine(maskOrTrimSerial(d.Serial, fullIdent)), oneLine(nonEmptyOr(d.DeviceType, "-")), oneLine(nonEmptyOr(d.WearoutSource, "-"))},
 			Num:  []float64{0, 0, 0, wearNum},
 			Draw: []tui.CellFunc{boldCell, nil, levelCell(hl), wearDraw, nil, probeDraw, faintCell, faintCell, faintCell},
 		})
@@ -314,7 +319,7 @@ func (m *liveModel) runtimeLines(width int) []string {
 	rt := m.snap.Modern.Runtime
 	mu := muted(th)
 	kv := func(k, v string, l tui.Level) string {
-		return tui.Fit(mu.Render(tui.Fit(k, 13))+th.LevelStyle(l).Render(tui.Clean(v)), width)
+		return tui.Fit(mu.Render(tui.Fit(k, 13))+th.LevelStyle(l).Render(oneLine(v)), width)
 	}
 	var out []string
 	if rt.CFMDaemonLive {
@@ -347,7 +352,7 @@ func (m *liveModel) runtimeLines(width int) []string {
 	add("ingest", rt.IngestSocketStatus)
 	add("sslcollector", rt.SSLCollectorStatus)
 	if w := strings.TrimSpace(rt.DNATWarning); w != "" {
-		out = append(out, tui.Fit(th.LevelStyle(tui.LevelWarn).Render("⚠ "+tui.Clean(w)), width))
+		out = append(out, tui.Fit(th.LevelStyle(tui.LevelWarn).Render("⚠ "+oneLine(w)), width))
 	}
 	return out
 }
@@ -366,7 +371,8 @@ func stateLevel(v string) tui.Level {
 	case strings.HasPrefix(x, "unknown"), x == "n/a", x == "":
 		return tui.LevelDim
 	case strings.Contains(x, "fail"), strings.Contains(x, "down"), strings.Contains(x, "error"),
-		strings.Contains(x, "broken"), strings.HasPrefix(x, "not_"), strings.HasPrefix(x, "no"):
+		strings.Contains(x, "broken"), strings.Contains(x, "missing"), strings.Contains(x, "invalid"),
+		strings.HasPrefix(x, "not_"), strings.HasPrefix(x, "not "), x == "no":
 		return tui.LevelCrit
 	case strings.HasPrefix(x, "ok"), strings.HasPrefix(x, "on"), strings.HasPrefix(x, "yes"),
 		strings.HasPrefix(x, "enabled"), strings.HasPrefix(x, "active"), strings.HasPrefix(x, "running"),
@@ -390,8 +396,8 @@ func (m *liveModel) View() tea.View {
 
 func (m *liveModel) render() string {
 	w, h := m.w, m.h
-	if w < 80 || h < 24 {
-		return tui.Block(fmt.Sprintf("terminal too small (%dx%d, need 80x24) — q quits", w, h), w, h)
+	if w < 70 || h < 20 {
+		return tui.Block(fmt.Sprintf("terminal too small (%dx%d, need 70x20) — q quits", w, h), w, h)
 	}
 	if m.modal != nil {
 		return m.modal.View(m.th, w, h)
@@ -434,6 +440,12 @@ func (m *liveModel) render() string {
 	return tui.Block(strings.Join(parts, "\n"), w, h)
 }
 
+// stale: a read has been out for more than two intervals (a slow or hung
+// daemon); the header must not say live meanwhile.
+func (m *liveModel) stale() bool {
+	return m.inflight && !m.fetchAt.IsZero() && time.Since(m.fetchAt) > 2*m.cfg.interval+time.Second
+}
+
 func (m *liveModel) hostName() string {
 	if m.have {
 		return tui.Clean(chooseHost(m.snap))
@@ -454,15 +466,20 @@ func (m *liveModel) header(w int) string {
 		"  " + th.Badge("WINDOW "+shortDur(liveWindows[m.cfg.windowIndex]), tui.LevelNormal)
 
 	var right []string
+	// The flash and the error are capped, so the state and the time stay
+	// on the line.
 	if m.flash != "" && time.Since(m.flashAt) < liveFlashFor {
-		right = append(right, muted(th).Render(m.flash))
+		right = append(right, muted(th).Render(tui.Fit(m.flash, min(lipgloss.Width(m.flash), w/3))))
 	}
 	if m.lastErr != "" {
-		right = append(right, th.LevelStyle(tui.LevelCrit).Render("err: "+tui.Clean(m.lastErr)))
+		e := "err: " + oneLine(m.lastErr)
+		right = append(right, th.LevelStyle(tui.LevelCrit).Render(tui.Fit(e, min(lipgloss.Width(e), w/3))))
 	}
 	switch {
 	case m.paused:
 		right = append(right, th.Badge("PAUSED", tui.LevelWarn))
+	case m.stale():
+		right = append(right, th.Badge("NO ANSWER", tui.LevelWarn))
 	case m.lastErr == "" && m.have:
 		right = append(right, tui.Fg(th.OK).Render("●")+muted(th).Render(" live"))
 	}
@@ -581,7 +598,26 @@ func (m *liveModel) windowValues(r *liveRing, cols int) (vals []float64, span ti
 	if len(raw) > 1 {
 		span = time.Duration(len(raw)-1) * m.cfg.interval
 	}
-	return bucketMax(raw, cols), span
+	return fitColumns(raw, cols), span
+}
+
+// fitColumns makes vals exactly n values (when there are at least two):
+// more are shrunk with bucketMax, fewer stretched (each reading repeated
+// over its share of the columns), so the window always spans the chart and
+// the axis's left label sits where the data starts.
+func fitColumns(vals []float64, n int) []float64 {
+	if len(vals) < 2 || n <= 0 {
+		return vals
+	}
+	if len(vals) >= n {
+		return bucketMax(vals, n)
+	}
+	out := make([]float64, n)
+	for i := range out {
+		out[i] = vals[i*len(vals)/n]
+	}
+	out[n-1] = vals[len(vals)-1]
+	return out
 }
 
 // bucketMax shrinks vals to at most n values, each the largest of the
@@ -619,7 +655,7 @@ func (m *liveModel) pctChart(title, hint string, r *liveRing, now float64, w, h 
 	th := m.th
 	f := tui.Frame{Title: title, Hint: hint}
 	if m.have {
-		f.Badge = th.LevelStyle(tui.PctLevel(now)).Render(fmt.Sprintf("%.1f%%", now))
+		f.Badge = th.LevelStyle(rankLevel(labelByPct(now))).Render(fmt.Sprintf("%.1f%%", now))
 	}
 	inner := w - 2
 	vals, span := m.windowValues(r, m.dotCols(inner))
@@ -636,7 +672,8 @@ func (m *liveModel) pctChart(title, hint string, r *liveRing, now float64, w, h 
 		f.Hint += fmt.Sprintf(" · peak %.0f%%", peak)
 	}
 	chart := th.AreaChart(vals, inner, h-2, tui.ChartOpts{
-		Top: 100, Format: func(v float64) string { return fmt.Sprintf("%.0f%%", v) },
+		// Above 100 only on a node without CPU % (load × 25).
+		Top: niceTop(math.Max(100, peak)), Format: func(v float64) string { return fmt.Sprintf("%.0f%%", v) },
 		Lo: th.OK, Hi: th.Crit, Left: "-" + shortDur(span), Right: "now", Blocks: m.blocks,
 	})
 	return tui.FramedPanel(th, f, strings.Join(chart, "\n"), w, h, false)

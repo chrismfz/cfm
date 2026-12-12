@@ -7,7 +7,9 @@ package healthcli
 // whole record a key away (enter).
 
 import (
+	"context"
 	"math"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -118,6 +120,7 @@ type liveModel struct {
 	lastErr  string
 	lastRead time.Time // collected_at of the last snapshot
 	inflight bool
+	fetchAt  time.Time // when the read in flight started
 	paused   bool
 	blocks   bool // charts in ▁…█ instead of braille
 
@@ -139,15 +142,31 @@ func newHealthLive(baseURL string, cfg liveCfg, opts cliOptions) *liveModel {
 		remote:  tui.LocalHostname(baseURL) == "",
 		cfg:     cfg,
 		opts:    opts,
-		fetch:   func() (parsedSnapshot, error) { return fetchSnapshot(baseURL) },
-		th:      tui.DefaultTheme(),
-		w:       120,
-		h:       36,
+		fetch: func() (parsedSnapshot, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout(cfg.interval))
+			defer cancel()
+			return fetchSnapshotCtx(ctx, baseURL)
+		},
+		th: tui.DefaultTheme(),
+		w:  120,
+		h:  36,
 	}
 	m.tables[panelMounts] = tui.NewTable(mountColumns()...)
 	m.tables[panelServices] = tui.NewTable(serviceColumns()...)
 	m.tables[panelSmart] = tui.NewTable(smartColumns()...)
 	return m
+}
+
+// fetchTimeout bounds one snapshot read: three intervals, at least 10 s.
+func fetchTimeout(interval time.Duration) time.Duration {
+	return max(3*interval, 10*time.Second)
+}
+
+// oneLine is outside text for a single screen line: cleaned of control
+// characters and with its newlines folded (a 4 KB error body or a
+// multi-line probe error would otherwise push the screen down).
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(tui.Clean(s)), " ")
 }
 
 func runLive(baseURL string, args []string, opts cliOptions) error {
@@ -161,7 +180,7 @@ func runLive(baseURL string, args []string, opts cliOptions) error {
 }
 
 func (m *liveModel) Init() tea.Cmd {
-	m.inflight = true
+	m.inflight, m.fetchAt = true, time.Now()
 	return tea.Batch(m.fetchCmd(), m.tickCmd(), tea.RequestBackgroundColor)
 }
 
@@ -181,7 +200,7 @@ func (m *liveModel) refresh() tea.Cmd {
 	if m.inflight {
 		return nil
 	}
-	m.inflight = true
+	m.inflight, m.fetchAt = true, time.Now()
 	return m.fetchCmd()
 }
 
@@ -230,7 +249,7 @@ func (m *liveModel) apply(d healthSnapMsg) {
 	m.netOut.push(float64(outBps) / (1024 * 1024))
 
 	m.mounts = collectDiskMountRows(s)
-	m.tables[panelMounts].SetRows(buildMountRows(m.mounts))
+	m.tables[panelMounts].SetRows(buildMountRows(m.mounts, m.noColor()))
 
 	m.svcs = s.Modern.Services
 	if len(m.svcs) == 0 {
@@ -257,7 +276,11 @@ func liveVitals(s parsedSnapshot) (cpu, ram, disk float64) {
 	return cpu, ram, disk
 }
 
-func (m *liveModel) setFlash(s string) { m.flash, m.flashAt = tui.Clean(s), time.Now() }
+// noColor: --no-color or NO_COLOR, where a bar's empty part must not be
+// drawn with the same █ as its filled part.
+func (m *liveModel) noColor() bool { return m.opts.NoColor || os.Getenv("NO_COLOR") != "" }
+
+func (m *liveModel) setFlash(s string) { m.flash, m.flashAt = oneLine(s), time.Now() }
 
 func (m *liveModel) handleKey(k tea.KeyPressMsg) tea.Cmd {
 	key := k.String()
@@ -330,18 +353,21 @@ func (m *liveModel) openDetail() {
 		for _, mt := range m.mounts {
 			if mt.mount == r.ID {
 				m.modal = tui.NewModal("Mount "+mt.mount, mountDetailText(mt))
+				break
 			}
 		}
 	case panelServices:
 		for _, s := range m.svcs {
 			if s.Name == r.ID {
 				m.modal = tui.NewModal("Service "+s.Name, serviceDetailText(s))
+				break
 			}
 		}
 	case panelSmart:
 		for _, d := range m.smart {
 			if d.Key == r.ID {
 				m.modal = tui.NewModal("Disk "+d.Key, smartDetailText(d, m.opts.FullIdent))
+				break
 			}
 		}
 	}
@@ -372,7 +398,7 @@ func healthHelpSections() []tui.HelpSection {
 		}},
 		{Title: "Other", Bindings: []tui.Binding{
 			{Keys: "p / space", Desc: "pause / resume"},
-			{Keys: "r", Desc: "refresh now"},
+			{Keys: "r", Desc: "refresh now (and resume when paused)"},
 			{Keys: "? / h", Desc: "this help"},
 			{Keys: "q", Desc: "quit"},
 		}},

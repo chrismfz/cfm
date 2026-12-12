@@ -33,8 +33,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   conntrack and the mail queue, the edge path's states under Runtime, every
   table scrolls (`tab` picks one; the SMART list was cut at 8 disks) and
   `enter` shows a row whole (a service's last error, a disk's probe error).
-  `--no-color` turns the colours off. Keys: `q` quit, `p` / space pause,
-  `r` refresh, `?` help.
+  A read that does not come back in 10 s (or three intervals) is an error,
+  and the header says NO ANSWER instead of live while one is late.
+  `--no-color` turns the colours off. It needs 70x20 (the old screen drew
+  at any size). Keys: `q` quit, `p` / space pause, `r` refresh, `?` help.
 
 ### Fixed
 

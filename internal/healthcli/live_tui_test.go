@@ -109,7 +109,7 @@ func plain(s string) string { return ansi.Strip(s) }
 
 // Every size draws exactly w x h cells, never wider.
 func TestHealthLive_FillsTheScreen(t *testing.T) {
-	for _, sz := range [][2]int{{80, 24}, {120, 36}, {200, 60}, {60, 20}} {
+	for _, sz := range [][2]int{{70, 20}, {80, 24}, {120, 36}, {200, 60}, {60, 20}} {
 		m := newTestHealth(t, sz[0], sz[1])
 		out := m.render()
 		lines := strings.Split(out, "\n")
@@ -192,6 +192,8 @@ func TestHealthLive_Keys(t *testing.T) {
 	}
 	if cmd := press(m, "q"); cmd == nil {
 		t.Error("q does not quit")
+	} else if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Error("q does not quit")
 	}
 }
 
@@ -230,17 +232,73 @@ func TestBucketMax(t *testing.T) {
 	}
 }
 
-// The window cuts the ring: 1m at 2s is 30 readings.
+// The window cuts the ring: 1m at 2s is 30 readings, stretched over the
+// chart's columns so the axis's -58s sits at the left edge.
 func TestHealthLive_WindowValues(t *testing.T) {
 	m := newTestHealth(t, 120, 36)
 	vals, span := m.windowValues(&m.cpu, 1000)
-	if len(vals) != 30 || span != 58*time.Second {
+	if len(vals) != 1000 || span != 58*time.Second {
 		t.Errorf("1m window: %d values over %s", len(vals), span)
 	}
+	raw := m.cpu.values(30)
+	if vals[0] != raw[0] || vals[999] != raw[29] {
+		t.Error("the stretched window does not start with the oldest and end with the newest reading")
+	}
 	m.cfg.windowIndex = 1
-	vals, _ = m.windowValues(&m.cpu, 1000)
-	if len(vals) != 40 {
-		t.Errorf("5m window with 40 readings: %d values", len(vals))
+	if _, span = m.windowValues(&m.cpu, 1000); span != 78*time.Second {
+		t.Errorf("5m window with 40 readings spans %s", span)
+	}
+	if got := fitColumns([]float64{1, 2}, 4); len(got) != 4 || got[0] != 1 || got[3] != 2 {
+		t.Errorf("fitColumns stretch = %v", got)
+	}
+}
+
+// Outside text with newlines (a 4 KB error body, a multi-line probe or
+// service error) stays on its line: the screen does not move down.
+func TestHealthLive_NewlinesStayOnTheirLine(t *testing.T) {
+	m := newTestHealth(t, 120, 36)
+	s := healthFixture(20)
+	s.Modern.Services[2].LastError = "line one\nline two"
+	s.Modern.Runtime.DNATWarning = "warn one\nwarn two"
+	m.Update(healthSnapMsg{at: time.Now(), s: s})
+	m.Update(healthSnapMsg{at: time.Now(), err: errors.New("health snapshot failed: status=502 body=<html>\n<body>\nBad gateway</body>")})
+	lines := strings.Split(plain(m.render()), "\n")
+	if !strings.HasPrefix(lines[1], "load") {
+		t.Errorf("line 2 is %q, not the vitals strip", lines[1])
+	}
+	if !strings.Contains(lines[len(lines)-1], "help") {
+		t.Errorf("the help bar fell off: last line %q", lines[len(lines)-1])
+	}
+	var cell string
+	for _, r := range m.tables[panelServices].Rows() {
+		if r.ID == "exim" {
+			cell = r.Cells[3]
+		}
+	}
+	if cell != "line one line two" {
+		t.Errorf("a multi-line last error reads %q in its cell", cell)
+	}
+}
+
+// A read that does not come back reads as NO ANSWER, never as live.
+func TestHealthLive_HungReadIsNotLive(t *testing.T) {
+	m := newTestHealth(t, 120, 36)
+	m.inflight, m.fetchAt = true, time.Now().Add(-time.Minute)
+	out := plain(m.render())
+	if strings.Contains(out, "● live") || !strings.Contains(out, "NO ANSWER") {
+		t.Error("a read out for a minute still reads as live")
+	}
+	if fetchTimeout(2*time.Second) != 10*time.Second || fetchTimeout(time.Minute) != 3*time.Minute {
+		t.Error("fetchTimeout")
+	}
+}
+
+func TestHealthLive_NoColorBar(t *testing.T) {
+	m := newTestHealth(t, 120, 36)
+	m.opts.NoColor = true
+	m.Update(healthSnapMsg{at: time.Now(), s: healthFixture(20)})
+	if !strings.Contains(plain(m.render()), "░") {
+		t.Error("with --no-color the disk bar has no empty part")
 	}
 }
 
