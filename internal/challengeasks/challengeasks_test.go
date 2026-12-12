@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"cfm/internal/logging"
 )
 
 func find(ks []Keyed, key string) (Count, bool) {
@@ -44,7 +46,7 @@ func TestSummarize(t *testing.T) {
 		`{"ts":"` + old + `","tag":"challenge","sub":"vhost","action":"auto_on","host":"g.gr"}`,
 	}
 	s := Summarize(lines, now)
-	if s.Lines != 11 || s.Parsed != 10 {
+	if s.Lines != 11 || s.Parsed != 9 {
 		t.Fatalf("lines %d parsed %d", s.Lines, s.Parsed)
 	}
 	if c, _ := find(s.ByConfirm, "would_ask"); c.Asked != 3 || c.Settled != 2 || c.SettledClicked != 1 || c.ClickPct != 50 {
@@ -110,5 +112,50 @@ func TestScanTailMissingLog(t *testing.T) {
 	var got []string
 	if _, n, err := ScanTail(context.Background(), 2, func(s string) { got = append(got, s) }); err != nil || n != 2 || got[0] != "b" {
 		t.Fatalf("%d %v %v", n, got, err)
+	}
+}
+
+// Through the real converter (internal/logging ChallengeLineJSON): the
+// writers' text lines, a re-asked PoW counted once, the click paired by its
+// page reference, a replayed click apart.
+func TestSummarizeWriterLines(t *testing.T) {
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	at := now.Add(-20 * time.Minute)
+	j := func(msg string) string { return string(logging.ChallengeLineJSON(msg, at)) }
+	lines := []string{
+		j(`[challenge] ip=203.0.113.5 host=a.gr uri=/ result=v2_confirm hs=0 tells=- tls_fp=c28caa00 ua="Mozilla/5.0" cc=US asn=3356 asn_name="Level 3" scope=web confirm=would_ask ask_by=ordinary+ua_stack ask_clk=0/3 would_ask=hw+ua_stack would_ask_in=ptr1 ask_ctx=farm ref=AbCdEfGh`),
+		// the same PoW re-posted without the token: asked again
+		j(`[challenge] ip=203.0.113.5 host=a.gr uri=/ result=v2_confirm hs=0 tells=- tls_fp=c28caa00 ua="Mozilla/5.0" cc=US asn=3356 asn_name="Level 3" scope=web confirm=would_ask ask_by=ordinary+ua_stack would_ask=hw+ua_stack would_ask_in=ptr1 ask_ctx=farm ref=AbCdEfGh`),
+		// another tab of the same client, asked by the group
+		j(`[challenge] ip=203.0.113.5 host=a.gr uri=/ result=v2_confirm hs=80 tells=linux_sw,sw_renderer tls_fp=c28caa00 ua="Mozilla/5.0" cc=US asn=3356 asn_name="Level 3" scope=web confirm=would_ask ask_by=group would_ask=group ref=ZzZzZzZz`),
+		// the click of the first tab (by its ref), then a replay
+		j(`[challenge] ip=203.0.113.5 host=a.gr uri=/ result=solved v2_confirm=clicked v2_confirm_ms=900 tls_fp=c28caa00 ua="Mozilla/5.0" cc=US asn=3356 asn_name="Level 3" scope=web ref=AbCdEfGh`),
+		j(`[challenge] ip=203.0.113.5 host=a.gr uri=/ result=solved v2_confirm=clicked v2_confirm_ms=950 tls_fp=c28caa00 ua="Mozilla/5.0" cc=US asn=3356 asn_name="Level 3" scope=web ref=AbCdEfGh`),
+		// a C6 skip with a shadow member
+		j(`[challenge] ip=198.51.100.7 host=b.gr uri=/ result=solved hs=0 tls_fp=- ua="Mozilla/5.0" cc=GR asn=6799 asn_name="OTEnet S.A." scope=web ask_skip=clk ask_clk=40/30 would_skip_clk=1 would_ask=tz_off ref=QqQqQqQq`),
+	}
+	s := Summarize(lines, now)
+	if c, _ := find(s.ByConfirm, "would_ask"); c.Asked != 2 || c.SettledClicked != 1 {
+		t.Fatalf("would_ask: %+v", c)
+	}
+	if s.Reasked != 1 || s.ClickedRepeat != 1 || s.ClickedUnpaired != 0 {
+		t.Fatalf("reasked %d repeat %d unpaired %d", s.Reasked, s.ClickedRepeat, s.ClickedUnpaired)
+	}
+	// the click went to the first tab's ask (ordinary+ua_stack), not the
+	// group's later one
+	if c, _ := find(s.ByRule, "ua_stack"); c.SettledClicked != 1 {
+		t.Fatalf("ua_stack: %+v", c)
+	}
+	if c, _ := find(s.ByRule, "group"); c.SettledClicked != 0 {
+		t.Fatalf("group: %+v", c)
+	}
+	if c, _ := find(s.ByInput, "ptr1"); c.Asked != 1 {
+		t.Fatalf("ptr1: %+v", c)
+	}
+	if c, _ := find(s.ByASN, "Level 3"); c.Asked != 2 {
+		t.Fatalf("asn: %+v", c)
+	}
+	if s.SkippedClk != 1 || len(s.ShadowMembers) != 1 || s.ShadowMembers[0].Member != "tz_off" || s.ShadowMembers[0].ByCC[0].Key != "GR" {
+		t.Fatalf("skip %d shadow %+v", s.SkippedClk, s.ShadowMembers)
 	}
 }

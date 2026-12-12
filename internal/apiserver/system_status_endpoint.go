@@ -708,10 +708,9 @@ func handleSystemChallengeAsks(w http.ResponseWriter, r *http.Request) {
 			lines = n
 		}
 	}
-	var collected []string
-	logFile, scanned, err := challengeasks.ScanTail(r.Context(), lines, func(line string) {
-		collected = append(collected, line)
-	})
+	// Summed as read: no line is kept (a busy node writes 100k+ a day).
+	z := challengeasks.NewSummarizer()
+	logFile, scanned, err := challengeasks.ScanTail(r.Context(), lines, z.Add)
 	if err != nil {
 		w.WriteHeader(http.StatusBadGateway)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
@@ -722,7 +721,7 @@ func handleSystemChallengeAsks(w http.ResponseWriter, r *http.Request) {
 		"schema":        "system.challenge_asks.v1",
 		"log_file":      logFile,
 		"lines_scanned": scanned,
-		"summary":       challengeasks.Summarize(collected, time.Now()),
+		"summary":       z.Result(time.Now()),
 	})
 }
 

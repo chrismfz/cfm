@@ -1,6 +1,7 @@
 // Package challengeasks reads the confirm step's asks back from the
 // challenges log as JSON Lines (/var/log/cfm/cfm.challenges.json.log) and
-// sums them: C4 (docs/challenge.md §14), "confirm stats in the MCP". It backs
+// sums them: C4 (docs/challenge.md §7, the ask_by log key), "confirm stats
+// in the MCP". It backs
 // the read-only `challenge_asks` MCP tool, the reads the daily journal makes
 // of the would_ask rule (which member and which rule asked, how many asks
 // were clicked and by whom, what the C6 skip spared) and of the shadow
@@ -14,9 +15,13 @@
 //     names the rules that asked it since 2026-12-11, absent before),
 //     confirm=fallback (the Rung-1 reject fallback), no confirm key (the
 //     under-attack step);
-//   - a click: event=solved with v2_confirm=clicked, paired with the latest
-//     ask of the same (ip, host) in the window (a click whose ask fell
-//     before the window is counted apart: clicked_unpaired);
+//   - one ask per (ip, host, ref): a re-post without the confirm token is
+//     asked again and writes another confirm line (counted as reasked);
+//   - a click: event=solved with v2_confirm=clicked, paired with its ask by
+//     the page reference (ref=), else the latest ask of the same (ip, host)
+//     in the window (a click whose ask fell before the window:
+//     clicked_unpaired; a second click line on a clicked ask:
+//     clicked_repeat);
 //   - the C6 skip: a solved line carrying ask_skip;
 //   - the shadow members: a solved line (not clicked) carrying would_ask, the
 //     members the solve read with nothing asking.
@@ -44,7 +49,7 @@ var LogPath = "/var/log/cfm/cfm.challenges.json.log"
 
 const (
 	defaultLines = 50000
-	maxLines     = 500000
+	maxLines     = 200000
 	scanTimeout  = 25 * time.Second
 	readerBuf    = 1024 * 1024
 	// confirmSettle: the confirm token's life (webdetector confirmTokenTTL,
@@ -95,7 +100,7 @@ type KeyN struct {
 // Summary is the read.
 type Summary struct {
 	Lines     int    `json:"lines"`
-	Parsed    int    `json:"parsed"`
+	Parsed    int    `json:"parsed"` // the ask and solve lines read (the others are skipped unparsed)
 	FirstTS   string `json:"first_ts,omitempty"`
 	LastTS    string `json:"last_ts,omitempty"`
 	SettledTo string `json:"settled_to,omitempty"` // asks up to this time are settled
@@ -113,6 +118,12 @@ type Summary struct {
 	ClickersCC      []KeyN `json:"clickers_by_country"`
 	ClickersASN     []KeyN `json:"clickers_by_asn"`
 	ClickedUnpaired int    `json:"clicked_unpaired"`
+	// ClickedRepeat: a second click line on an ask already clicked (a
+	// replayed re-post).
+	ClickedRepeat int `json:"clicked_repeat"`
+	// Reasked: confirm lines of an ask already counted (the same ip, host
+	// and page reference: a re-post without the token is asked again).
+	Reasked int `json:"reasked"`
 	// SkippedClk: solves the C6 skip cleared (ask_skip=clk), by host.
 	SkippedClk      int    `json:"skipped_clk"`
 	SkippedClkHosts []KeyN `json:"skipped_clk_hosts"`
@@ -148,63 +159,83 @@ type ask struct {
 	clicked            bool
 }
 
-// line is the subset of a challenges-log JSON line read here.
+// line is the subset of a challenges-log JSON line read here, decoded into
+// typed fields (a solve line carries a large sig object, skipped unread).
 type line struct {
-	TS        string `json:"ts"`
-	Event     string `json:"event"`
-	IP        string `json:"ip"`
-	Host      string `json:"host"`
-	Confirm   string `json:"confirm"`
-	V2Confirm string `json:"v2_confirm"`
-	AskSkip   string `json:"ask_skip"`
-	AskCtx    string `json:"ask_ctx"`
-	WouldIn   string `json:"would_ask_in"`
-	CC        string `json:"cc"`
-	ASNName   string `json:"asn_name"`
-	TLSFP     string `json:"tls_fp"`
-	WouldAsk  []string
-	AskBy     []string
+	TS        flexStr  `json:"ts"`
+	Event     flexStr  `json:"event"`
+	IP        flexStr  `json:"ip"`
+	Host      flexStr  `json:"host"`
+	Ref       flexStr  `json:"ref"`
+	Confirm   flexStr  `json:"confirm"`
+	V2Confirm flexStr  `json:"v2_confirm"`
+	AskSkip   flexStr  `json:"ask_skip"`
+	AskCtx    flexStr  `json:"ask_ctx"`
+	WouldIn   flexStr  `json:"would_ask_in"`
+	CC        flexStr  `json:"cc"`
+	ASNName   flexStr  `json:"asn_name"`
+	TLSFP     flexStr  `json:"tls_fp"`
+	WouldAsk  flexList `json:"would_ask"`
+	AskBy     flexList `json:"ask_by"`
+}
+
+// flexStr reads a JSON string, or a number as its text (the writer types a
+// plain decimal value as a number).
+type flexStr string
+
+func (f *flexStr) UnmarshalJSON(b []byte) error {
+	if len(b) > 0 && b[0] == '"' {
+		var s string
+		if err := json.Unmarshal(b, &s); err != nil {
+			return err
+		}
+		*f = flexStr(s)
+		return nil
+	}
+	if string(b) == "null" {
+		return nil
+	}
+	*f = flexStr(b)
+	return nil
+}
+
+// flexList reads a JSON list of strings, or a "+"-joined string ("-" or ""
+// = empty).
+type flexList []string
+
+func (f *flexList) UnmarshalJSON(b []byte) error {
+	if len(b) > 0 && b[0] == '[' {
+		var xs []string
+		if err := json.Unmarshal(b, &xs); err != nil {
+			return err
+		}
+		out := xs[:0]
+		for _, x := range xs {
+			if x != "" {
+				out = append(out, x)
+			}
+		}
+		*f = out
+		return nil
+	}
+	var s flexStr
+	if err := s.UnmarshalJSON(b); err != nil {
+		return err
+	}
+	if s == "" || s == "-" {
+		*f = nil
+		return nil
+	}
+	*f = strings.Split(string(s), "+")
+	return nil
 }
 
 func parse(s string) (line, bool) {
-	var raw map[string]any
-	if err := json.Unmarshal([]byte(s), &raw); err != nil {
+	var l line
+	if err := json.Unmarshal([]byte(s), &l); err != nil {
 		return line{}, false
 	}
-	str := func(k string) string {
-		switch v := raw[k].(type) {
-		case string:
-			return v
-		case float64:
-			return fmt.Sprintf("%v", v)
-		}
-		return ""
-	}
-	list := func(k string) []string {
-		switch v := raw[k].(type) {
-		case []any:
-			out := make([]string, 0, len(v))
-			for _, x := range v {
-				if s, ok := x.(string); ok && s != "" {
-					out = append(out, s)
-				}
-			}
-			return out
-		case string:
-			if v == "" || v == "-" {
-				return nil
-			}
-			return strings.Split(v, "+")
-		}
-		return nil
-	}
-	return line{
-		TS: str("ts"), Event: str("event"), IP: str("ip"), Host: str("host"),
-		Confirm: str("confirm"), V2Confirm: str("v2_confirm"), AskSkip: str("ask_skip"),
-		AskCtx: str("ask_ctx"), WouldIn: str("would_ask_in"), CC: str("cc"),
-		ASNName: str("asn_name"), TLSFP: str("tls_fp"),
-		WouldAsk: list("would_ask"), AskBy: list("ask_by"),
-	}, true
+	return l, true
 }
 
 func orDash(s string) string {
@@ -214,79 +245,133 @@ func orDash(s string) string {
 	return s
 }
 
+// Summarizer sums lines one at a time (oldest first), keeping only the asks
+// and the counters, never the lines.
+type Summarizer struct {
+	sum                          Summary
+	asks                         []*ask
+	lastAsk                      map[string]*ask // ip|host → the latest ask
+	byRef                        map[string]*ask // ip|host|ref → its ask
+	clickCC, clickASN, skipHosts counter
+	shadows                      map[string]*Shadow
+	first, last                  time.Time
+}
+
+// NewSummarizer starts a read.
+func NewSummarizer() *Summarizer {
+	return &Summarizer{lastAsk: map[string]*ask{}, byRef: map[string]*ask{}, clickCC: counter{}, clickASN: counter{}, skipHosts: counter{},
+		shadows: map[string]*Shadow{}}
+}
+
 // Summarize reads the lines (oldest first) as of now.
 func Summarize(lines []string, now time.Time) Summary {
-	sum := Summary{Lines: len(lines)}
-	var asks []*ask
-	lastAsk := map[string]*ask{} // ip|host → the latest ask
-	clickCC, clickASN := counter{}, counter{}
-	skipHosts := counter{}
-	shadows := map[string]*Shadow{}
-	var first, last time.Time
-	for _, s := range lines {
-		l, ok := parse(s)
-		if !ok {
-			continue
+	z := NewSummarizer()
+	for _, l := range lines {
+		z.Add(l)
+	}
+	return z.Result(now)
+}
+
+// Add reads one line. Only an ask (v2_confirm) or a solve is parsed: the
+// other lines cost a substring test.
+func (z *Summarizer) Add(raw string) {
+	z.sum.Lines++
+	if !strings.Contains(raw, `"event":"v2_confirm"`) && !strings.Contains(raw, `"event":"solved"`) {
+		return
+	}
+	l, ok := parse(raw)
+	if !ok {
+		return
+	}
+	z.sum.Parsed++
+	t, err := time.Parse(time.RFC3339, string(l.TS))
+	if err == nil {
+		if z.first.IsZero() || t.Before(z.first) {
+			z.first = t
 		}
-		sum.Parsed++
-		t, err := time.Parse(time.RFC3339, l.TS)
-		if err == nil {
-			if first.IsZero() || t.Before(first) {
-				first = t
-			}
-			if t.After(last) {
-				last = t
-			}
-		}
-		key := l.IP + "|" + l.Host
-		switch l.Event {
-		case "v2_confirm":
-			confirm := l.Confirm
-			if confirm == "" {
-				confirm = "attack" // the under-attack step writes no confirm=
-			}
-			a := &ask{at: t, confirm: confirm, input: l.WouldIn, ctx: l.AskCtx, cc: orDash(l.CC),
-				as: orDash(l.ASNName), host: l.Host, client: l.IP, members: l.WouldAsk, rules: l.AskBy}
-			asks = append(asks, a)
-			lastAsk[key] = a
-		case "solved":
-			if l.V2Confirm == "clicked" {
-				if a := lastAsk[key]; a != nil && !a.clicked {
-					a.clicked = true
-					if a.confirm == "would_ask" {
-						clickCC[orDash(l.CC)]++
-						clickASN[orDash(l.ASNName)]++
-					}
-				} else {
-					sum.ClickedUnpaired++
-				}
-				continue
-			}
-			if l.AskSkip != "" {
-				sum.SkippedClk++
-				skipHosts[l.Host]++
-			}
-			for _, m := range l.WouldAsk {
-				sh := shadows[m]
-				if sh == nil {
-					sh = &Shadow{Member: m, byIn: counter{}, byCC: counter{}, byASN: counter{}, byFP: counter{}, byHost: counter{}}
-					shadows[m] = sh
-				}
-				sh.Lines++
-				in := l.WouldIn
-				if in == "" {
-					in = "none"
-				}
-				sh.byIn[in]++
-				sh.byCC[orDash(l.CC)]++
-				sh.byASN[orDash(l.ASNName)]++
-				sh.byFP[orDash(l.TLSFP)]++
-				sh.byHost[l.Host]++
-			}
+		if t.After(z.last) {
+			z.last = t
 		}
 	}
-	if !first.IsZero() {
-		sum.FirstTS, sum.LastTS = first.Format(time.RFC3339), last.Format(time.RFC3339)
+	ip, host, ref := string(l.IP), string(l.Host), string(l.Ref)
+	key := ip + "|" + host
+	refKey := ""
+	if ref != "" && ref != "-" {
+		refKey = key + "|" + ref
+	}
+	switch string(l.Event) {
+	case "v2_confirm":
+		// One ask per (ip, host, page reference): a re-post without the
+		// token writes another confirm line for the same ask.
+		if refKey != "" {
+			if a := z.byRef[refKey]; a != nil {
+				z.sum.Reasked++
+				z.lastAsk[key] = a
+				return
+			}
+		}
+		confirm := string(l.Confirm)
+		if confirm == "" {
+			confirm = "attack" // the under-attack step writes no confirm=
+		}
+		a := &ask{at: t, confirm: confirm, input: string(l.WouldIn), ctx: string(l.AskCtx), cc: orDash(string(l.CC)),
+			as: orDash(string(l.ASNName)), host: host, client: ip, members: l.WouldAsk, rules: l.AskBy}
+		z.asks = append(z.asks, a)
+		z.lastAsk[key] = a
+		if refKey != "" {
+			z.byRef[refKey] = a
+		}
+	case "solved":
+		if string(l.V2Confirm) == "clicked" {
+			// The click's own ask by its page reference, else the
+			// latest ask of the (ip, host).
+			a := z.byRef[refKey]
+			if a == nil {
+				a = z.lastAsk[key]
+			}
+			switch {
+			case a == nil:
+				z.sum.ClickedUnpaired++
+			case a.clicked:
+				z.sum.ClickedRepeat++
+			default:
+				a.clicked = true
+				if a.confirm == "would_ask" {
+					z.clickCC[orDash(string(l.CC))]++
+					z.clickASN[orDash(string(l.ASNName))]++
+				}
+			}
+			return
+		}
+		if l.AskSkip != "" {
+			z.sum.SkippedClk++
+			z.skipHosts[host]++
+		}
+		for _, m := range l.WouldAsk {
+			sh := z.shadows[m]
+			if sh == nil {
+				sh = &Shadow{Member: m, byIn: counter{}, byCC: counter{}, byASN: counter{}, byFP: counter{}, byHost: counter{}}
+				z.shadows[m] = sh
+			}
+			sh.Lines++
+			in := string(l.WouldIn)
+			if in == "" {
+				in = "none"
+			}
+			sh.byIn[in]++
+			sh.byCC[orDash(string(l.CC))]++
+			sh.byASN[orDash(string(l.ASNName))]++
+			sh.byFP[orDash(string(l.TLSFP))]++
+			sh.byHost[host]++
+		}
+	}
+}
+
+// Result is the summary as of now.
+func (z *Summarizer) Result(now time.Time) Summary {
+	sum := z.sum
+	if !z.first.IsZero() {
+		sum.FirstTS, sum.LastTS = z.first.Format(time.RFC3339), z.last.Format(time.RFC3339)
 	}
 	settledTo := now.Add(-confirmSettle)
 	sum.SettledTo = settledTo.Format(time.RFC3339)
@@ -312,7 +397,7 @@ func Summarize(lines []string, now time.Time) Summary {
 			}
 		}
 	}
-	for _, a := range asks {
+	for _, a := range z.asks {
 		add("confirm", a.confirm, a)
 		if a.confirm != "would_ask" {
 			continue
@@ -365,10 +450,10 @@ func Summarize(lines []string, now time.Time) Summary {
 	sum.ByCC = list("cc", topN)
 	sum.ByASN = list("asn", topN)
 	sum.TopHosts = list("host", topN)
-	sum.ClickersCC = clickCC.top(topN)
-	sum.ClickersASN = clickASN.top(topN)
-	sum.SkippedClkHosts = skipHosts.top(topN)
-	for _, sh := range shadows {
+	sum.ClickersCC = z.clickCC.top(topN)
+	sum.ClickersASN = z.clickASN.top(topN)
+	sum.SkippedClkHosts = z.skipHosts.top(topN)
+	for _, sh := range z.shadows {
 		sh.ByIn, sh.ByCC, sh.ByASN, sh.TopFP, sh.Hosts = sh.byIn.top(0), sh.byCC.top(topN), sh.byASN.top(topN), sh.byFP.top(topN), sh.byHost.top(topN)
 		sum.ShadowMembers = append(sum.ShadowMembers, *sh)
 	}
@@ -392,8 +477,15 @@ func ScanTail(ctx context.Context, lines int, fn func(string)) (logFile string, 
 		lines = maxLines
 	}
 	path := LogPath
-	if fi, e := os.Stat(path); e != nil || !fi.Mode().IsRegular() {
-		return "", 0, nil
+	fi, e := os.Stat(path)
+	if os.IsNotExist(e) {
+		return "", 0, nil // the JSON log is off (CHALLENGE_JSON_LOG = 0) or never written
+	}
+	if e != nil {
+		return "", 0, e // unknown: never read as "no log"
+	}
+	if !fi.Mode().IsRegular() {
+		return "", 0, fmt.Errorf("%s is not a regular file", path)
 	}
 	cctx, cancel := context.WithTimeout(ctx, scanTimeout)
 	defer cancel()

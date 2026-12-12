@@ -890,7 +890,7 @@ tells.
     word, the rest is `msg` (a trailing `(per-host, 1/min)` note); a line
     whose free text comes before any key is all `msg` (a warning);
   - types: `sig` an object; `tells` / `src` (`,`) and `would_ask` /
-    `hs_add_by` / `would_ask_weak` (`+`) lists, `-` an empty one; a plain
+    `ask_by` / `hs_add_by` / `would_ask_weak` (`+`) lists, `-` an empty one; a plain
     decimal is a number except under the id keys (`tls_fp`, `ja4`, `cvh`,
     `ref`, `host`, `ip`, the `res` / `res_pg` codes, `dev_nets` /
     `cv_nets`, … in `challengeJSONIDKeys`), so `hs=-` stays `"-"`; a
