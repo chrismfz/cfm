@@ -368,6 +368,15 @@ end
 -- caller pre-concatenates `msg`, so a single sanitize of the whole string is
 -- the cheapest complete neutralisation (no per-arg table churn).
 local function log_route(level, msg) ngx.log(level or ngx.WARN, "[cfm] ", log_sanitize(msg)) end
+
+-- exit_refused ends the request with a refusal of this one client (a ban, a
+-- WAF block, a fingerprint deny, ClamAV, a replay loop): never cacheable. A
+-- shared cache in front (a CDN; the edge ban answers only proxied clients)
+-- that kept the 403 would serve it to every other visitor of that URL.
+local function exit_refused(code)
+  ngx.header["Cache-Control"] = "private, no-store"
+  return ngx.exit(code)
+end
 -- log_ev: ngx.log that neutralises control chars in EVERY argument, for the few
 -- multi-arg direct-ngx.log sites (cold error paths) that log user-controlled
 -- fields (host/uri/scope) without pre-concatenating — so those call sites can't
@@ -1537,7 +1546,7 @@ do
     ngx.header["X-CFM-Action"] = "block"
     ngx.header["X-CFM-Edge-Ban"] = "1"
     ngx.var.cfm_upstream = "cfm_block"; ngx.var.cfm_pass = ""
-    return ngx.exit(CFG.block_code)
+    return exit_refused(CFG.block_code)
   end
 end
 
@@ -1732,7 +1741,7 @@ if CFG.fp_policy then
       ngx.var.cfm_upstream = "cfm_block"; ngx.var.cfm_pass = ""
       log_route(ngx.WARN, "fp_deny ip=" .. ip .. " host=" .. host ..
         " fpid=" .. tostring(fpid or "-"))
-      return ngx.exit(CFG.block_code)
+      return exit_refused(CFG.block_code)
     end
   end
 end
@@ -2119,7 +2128,7 @@ if waf_runs then
           ngx.header["X-CFM-Action"] = "clam_block"
           log_route(ngx.WARN, "clam_block ip=" .. ip .. " host=" .. host ..
             " sig=" .. tostring(cv.signature))
-          return ngx.exit(CFG.block_code)
+          return exit_refused(CFG.block_code)
         end
       end
 
@@ -2217,7 +2226,7 @@ if waf_runs then
         ngx.header["X-CFM-Action"] = "login_capped_pc"
         ngx.var.cfm_upstream = "cfm_block"; ngx.var.cfm_pass = ""
         observe_waf(ip, host, p_uri, p_meth, 403, reason, waf_rule_id)
-        return ngx.exit(CFG.block_code)
+        return exit_refused(CFG.block_code)
       end
 
       -- Rule 530's crawler redirect: a declared crawler (CRAWLER tag) that
@@ -2273,7 +2282,7 @@ if waf_runs then
           ngx.header["X-CFM-Action"] = "block_replayed"
           ngx.var.cfm_upstream = "cfm_block"; ngx.var.cfm_pass = ""
           observe_waf(ip, host, p_uri, p_meth, 403, "REPLAYED_POST_RECHALLENGED", waf_rule_id)
-          return ngx.exit(CFG.block_code)
+          return exit_refused(CFG.block_code)
         end
         local rtok, rerr = store_post_resume(ip, host, ngx.var.request_uri or uri, method)
         if rtok then
@@ -2302,7 +2311,7 @@ if waf_runs then
       end
 
       push_and_log_waf_hit()
-      if waf_action == "block" then return ngx.exit(CFG.block_code) end
+      if waf_action == "block" then return exit_refused(CFG.block_code) end
       if waf_action ~= "logonly" then return end
       -- A logonly hit goes on to Steps 2b-4. Its upload was scanned above.
     else
@@ -2314,7 +2323,7 @@ if waf_runs then
           ngx.header["X-CFM-Action"] = "clam_block"
           log_route(ngx.WARN, "clam_block ip=" .. ip .. " host=" .. host ..
             " sig=" .. tostring(cv.signature))
-          return ngx.exit(CFG.block_code)
+          return exit_refused(CFG.block_code)
         end
       end
     end
@@ -2326,7 +2335,7 @@ if not waf_ok and clamav_ok then
     ngx.header["X-CFM-Action"] = "clam_block"
     log_route(ngx.WARN, "clam_block ip=" .. ip .. " host=" .. host ..
       " sig=" .. tostring(cv.signature))
-    return ngx.exit(CFG.block_code)
+    return exit_refused(CFG.block_code)
   end
 end
 
@@ -2456,7 +2465,7 @@ if ip_action == "block" or vh_action == "block" or rule_action == "block" then
   ngx.var.cfm_pass = ""
   log_route(ngx.WARN, "block ip=" .. ip .. " host=" .. host .. cache_flag ..
     (rule_id ~= "" and (" rule_id=" .. rule_id) or ""))
-  return ngx.exit(CFG.block_code)
+  return exit_refused(CFG.block_code)
 end
 
 -- Challenge — fp_action is the Step-0c fingerprint-policy FLOOR: an uncleared
@@ -2472,7 +2481,7 @@ if ip_action == "challenge" or vh_action == "challenge" or rule_action == "chall
     -- challenged and holds no clearance is the loop block_replayed exists to stop.
     ngx.header["X-CFM-Action"] = "block_replayed"
     ngx.var.cfm_upstream = "cfm_block"; ngx.var.cfm_pass = ""
-    return ngx.exit(CFG.block_code)
+    return exit_refused(CFG.block_code)
   end
   local rtok, rerr = store_post_resume(ip, host, ngx.var.request_uri or uri, method)
   if rtok then

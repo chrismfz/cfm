@@ -187,6 +187,8 @@ function M.static_gate()
     ngx.var.cfm_upstream = "cfm_block"
     ngx.header["X-CFM-Action"] = "block"
     ngx.header["X-CFM-Edge-Ban"] = "1"
+    -- A refusal of this client only: a CDN must never keep it for others.
+    ngx.header["Cache-Control"] = "private, no-store"
   end)
   return ngx.exit(403)
 end

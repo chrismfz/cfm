@@ -20,7 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Security
+- Edge: every 403 that refuses one client now carries
+  `Cache-Control: private, no-store` (the edge ban, a fingerprint `deny`,
+  a WAF block, ClamAV, a traffic-rule or IP block, a replay loop, and the
+  panel ports' deny). None set it before, so a CDN in front configured to
+  cache error pages could keep one client's 403 and serve it to every
+  other visitor of that URL. The edge ban answers only proxied clients,
+  so a CDN is always in front there.
 
 ## 2026.12.13
 

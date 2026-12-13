@@ -756,6 +756,9 @@ local function deny(mode, reason)
         target = "-",
     })
 
+    -- A refusal of this client only: a proxy in front of the panel port
+    -- (Cloudflare proxies 2083/2087/2096) must never keep it for others.
+    ngx.header["Cache-Control"] = "private, no-store"
     return ngx.exit(ngx.HTTP_FORBIDDEN)
 end
 
