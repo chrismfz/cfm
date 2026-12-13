@@ -45,9 +45,10 @@ import (
 // shadow measures whether it separates better, nothing more. Solves with no
 // JA4 (an edge without cfm-edge's OpenSSL patch, a panel port) never reach the
 // twin; signal=farm_ja4n_cov counts them hourly, and no_tlsfp= the part of
-// them that had no tls_fp either (a trusted proxy such as Cloudflare
-// terminated the TLS, or plain HTTP: the daemon cannot tell the two apart),
-// which neither key can see. missing - no_tlsfp is the JA4N's own gap.
+// them that had no tls_fp either (mostly a trusted proxy such as Cloudflare
+// terminated the TLS, or plain HTTP; also an edge that stamped no valid
+// X-CFM-TLS header; this count does not tell which), which neither key can
+// see. missing - no_tlsfp is the JA4N's own gap.
 
 // ShadowFinding is what the twin reports for one finding.
 type ShadowFinding struct {
@@ -115,7 +116,8 @@ func (d *Detector) runTwin(ctx context.Context, flagged map[string]bool) error {
 }
 
 // writeCoverage writes signal=farm_ja4n_cov once per shadowCovEvery: the
-// solves seen and how many carried a JA4N, since the last line.
+// solves seen, how many carried a JA4N, and how many of the rest carried no
+// tls_fp either (no_tlsfp=), since the last line.
 func (d *Detector) writeCoverage() {
 	now := d.nowFn()
 	if d.covAt.IsZero() {

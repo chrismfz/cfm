@@ -24,7 +24,7 @@ func TestJA4NTwinFeedFollowsThePrimary(t *testing.T) {
 	}
 	feed(ev("shop.example", "c28caa00"), " T13D1516H2_X ") // counted, fed
 	feed(ev("shop.example", "c28caa00"), "")               // counted, no JA4N
-	feed(ev("shop.example", " "), "")                      // counted, no JA4N and no tls_fp (proxied / plain HTTP)
+	feed(ev("shop.example", ""), "")                       // counted, no JA4N and no tls_fp (proxied / plain HTTP)
 	feed(ev("shop.example", "0FF1CE00"), "t13d_tool")      // the operator's exempt tls_fp
 	feed(ev("own.example", "c28caa00"), "t13d_x")          // ALLOW_HOSTS
 	feed(ev("", "c28caa00"), "t13d_x")                     // no vhost
