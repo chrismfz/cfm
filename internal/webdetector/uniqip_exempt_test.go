@@ -8,9 +8,9 @@ import (
 	"time"
 )
 
-// appleExcludeBridge carries the shipped Apple exclude rule (asn=as714;
-// action=skip), shaped like the detectors matcher: AS714 for 17.x, a Greek
-// ISP otherwise.
+// appleExcludeBridge carries the shipped Applebot exclude rule (asn=as714;
+// ua=*applebot*; action=skip), shaped like the detectors matcher: AS714 for
+// 17.x, a Greek ISP otherwise.
 func appleExcludeBridge(t *testing.T) *NginxBridge {
 	t.Helper()
 	b := NewNginxBridge("/tmp/cfm-test.sock", "tok", time.Minute, time.Minute)
@@ -24,7 +24,7 @@ func appleExcludeBridge(t *testing.T) *NginxBridge {
 		if rule != "CHALLENGE_VHOST" {
 			return "", "", false
 		}
-		return "skip", "asn=as714; action=skip", asn() == "AS714"
+		return "skip", "asn=as714; ua=*applebot*; action=skip", asn() == "AS714" && strings.Contains(strings.ToLower(ua), "applebot")
 	}
 	return b
 }
@@ -86,8 +86,8 @@ func TestVhostChallengeExemptClient(t *testing.T) {
 		describe string
 	}{
 		{"84.54.49.1", "mozilla/5.0", true, true, "bypass list (edge flag)"},
-		{"17.166.20.62", "mozilla/5.0 (applebot/0.1)", false, true, "exclude file asn=as714"},
-		{"17.166.20.62", "mozilla/5.0 (macintosh)", false, true, "exclude file: the asn rule needs no UA"},
+		{"17.166.20.62", "mozilla/5.0 (applebot/0.1)", false, true, "exclude file asn=as714; ua=*applebot*"},
+		{"17.166.20.62", "mozilla/5.0 (macintosh)", false, false, "Apple's network without Applebot's UA: the rule needs both"},
 		{"66.249.66.1", "mozilla/5.0 (compatible; googlebot/2.1)", false, true, "verified good bot, crawler UA"},
 		{"66.249.66.1", "mozilla/5.0 (linux; android)", false, true, "verified good bot, browser UA (the edge exempts the IP)"},
 		{"79.129.88.110", "mozilla/5.0 (windows nt 10.0)", false, false, "a human"},
@@ -174,8 +174,8 @@ func TestUniqIPExemptCount(t *testing.T) {
 		for i := 0; i < 40; i++ { // humans
 			e.ingest(rec(fmt.Sprintf("79.129.88.%d", i+1), "mozilla/5.0 (windows nt 10.0)", false), "raw")
 		}
-		// An Apple IP that also browses outside the rule's reach would count;
-		// here the asn rule covers every UA, so it stays exempt.
+		// An Apple IP with a browser UA is outside the rule's reach (it needs
+		// Applebot's UA): it counts.
 		e.ingest(rec("17.166.0.1", "mozilla/5.0 (macintosh)", false), "raw")
 
 		e.mu.Lock()
@@ -183,7 +183,7 @@ func TestUniqIPExemptCount(t *testing.T) {
 		e.mu.Unlock()
 		want := 391
 		if on {
-			want = 40
+			want = 41
 		}
 		if m.UniqueIPs != want {
 			t.Errorf("exempt=%v: UniqueIPs = %d, want %d", on, m.UniqueIPs, want)
@@ -199,8 +199,8 @@ func TestUniqIPExemptCount(t *testing.T) {
 		if !on && m.BotRatioNC != m.BotRatio {
 			t.Errorf("exempt off: BotRatioNC = %.2f, want BotRatio %.2f", m.BotRatioNC, m.BotRatio)
 		}
-		// 352 of 392 requests are exempt clients' (googlebot, Applebot x300 + the Mac UA, bingbot x50).
-		if wantFrac := map[bool]float64{true: 352.0 / 392, false: 0}[on]; m.ExemptFrac != wantFrac {
+		// 351 of 392 requests are exempt clients' (googlebot, Applebot x300, bingbot x50).
+		if wantFrac := map[bool]float64{true: 351.0 / 392, false: 0}[on]; m.ExemptFrac != wantFrac {
 			t.Errorf("exempt=%v: ExemptFrac = %.3f, want %.3f", on, m.ExemptFrac, wantFrac)
 		}
 	}

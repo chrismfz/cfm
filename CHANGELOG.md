@@ -20,6 +20,23 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Changed
+- Challenge shadow: the per-request edge readings (`conn_new` / `tls_rs` /
+  `noreuse`, `relay` / `syn_mis` / `ja4n_top`, `ch_miss`, `ck_none`, `rtt_*`,
+  `ho_*`) leave out every client the challenge never reaches, by the same
+  matcher as the uniqIP count (bypass list, verified crawlers, exclude-file
+  rules), and bot UAs (and, from the connection readings, an empty UA, as the
+  others already did). Meta's fetchers (browser UAs with a
+  `meta-externalagent` tag, from a Linux stack) filled `syn_mis` on people's
+  vhosts.
+- Reference `webdetector_challenge_exclude.txt`: the Apple rule is
+  `asn=as714; ua=*applebot*` instead of the whole ASN. Measured on the fleet:
+  every request from Apple's network was Applebot (which the bypass list and
+  the good-bot check also cover). On upgrade a node whose live
+  `/etc/cfm/webdetector_challenge_exclude.txt` was never edited gets the new
+  rule; an edited one keeps its own and the new file lands beside it
+  (`.rpmnew` / `.dpkg-dist`). Anything else from Apple's network is now
+  challenged and counted like any client.
 _Nothing yet._
 
 ## 2026.12.13

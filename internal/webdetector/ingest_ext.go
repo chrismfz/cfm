@@ -52,8 +52,9 @@ import (
 // parallel connections can read as noreuse; an edge reload rotates the TLS
 // ticket keys, so tls_rs drops toward 0 for every client for a while after
 // it. A trusted peer that sends no client header (no realip rewrite)
-// reports its own pooled connections; a bypass-list client (crawlers,
-// QUIC.cloud) is left out of every reading. The object is flat:
+// reports its own pooled connections. Left out of every reading: a client
+// the challenge never reaches (vhostChallengeExemptClient: the bypass list,
+// a verified crawler, an exclude-file rule), a bot UA and an empty UA. The object is flat:
 // integers, and strings of [A-Za-z0-9_/-]; the reader tracks no nesting and
 // no escapes, so neither may ever be added to it.
 
@@ -177,8 +178,10 @@ func parseIngestExt(s string) ingestExt {
 // noteConn books one request's connection readings into its bucket.
 func (b *bucketSW) noteConn(rec LogRec) {
 	// A bypass-list client (a crawler, QUIC.cloud) is left out, as from the
-	// stack and header readings: its connections are a server's by design.
-	if rec.ConnReq <= 0 || rec.Bypass {
+	// stack and header readings: its connections are a server's by design;
+	// so is a bot UA or none, as from every other reading (the ingest call
+	// also leaves out any client the challenge never reaches).
+	if rec.ConnReq <= 0 || rec.Bypass || rec.UA == "" || isBotUA(rec.UA) {
 		return
 	}
 	b.connKnown++
