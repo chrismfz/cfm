@@ -267,6 +267,7 @@ week missed is a week lost on virgo and speedhost.
 | Pixel / voices (2026-11-29) | solve / reject lines: `px` (only on pages that carry the pixel) / `px_end`, `voices` / `voices_os`; humans = GR/CY with real input | #1859 | `px=0` / a `px_end=pending` or `error` share (read together: `error` is also an edge refusing the image) or `voices_os=mismatch` with ~0 human hits and a farm share, stable across reads → a confirm / per-IP trigger candidate (D5b: never alone). `pow_khs` **retired 2026-12-04**: medians overlap (people 25-40, farms 27-66 kH/s) |
 | Shadow score, shadow confirm, traps, resources (2026-11-30/12-01) | solve / reject lines: `hs_add=` / `hs_add_by=`, `would_confirm=hw`, `would_ask=` on a passing no-input solve (hw / hs_add / res_x / res_css_away / res_away / res_join / hs_mid / re_solve, tz_off and dev_nets_desk since 2026-12-04, and `would_ask_weak=` (shadow) since 2026-12-04 night: who the automatic confirm asks) with `ask_ctx=` (auto / farm / join / orph / dc: the vhost suspect; orph and dc are context only; ARMED 2026-12-03, `CHALLENGE_V2_CONFIRM_ASK`, default on: a suspect vhost (auto, farm or join) and at least one member); `v2_clk=` on a confirmed solve (the button's click: t, mv, hv, dn, pt, dx/dy from the centre, sx/sy); `res=` (css, bg, font: `1`/`x`/`0`/`-`; `x` = the same browser fetched it from another client: a farm's per-request proxy rotation, or a person's address-family or network change, so never alone); `cfm.challenges.log` `[challenge] trap=<kind> bound=<0|1>` lines; humans = GR/CY with real input | #1863, #1864, resources PR | `hs_add` with no human at or over 100 and `would_confirm=hw` with a small human share → the confirm-unification design; a trap kind with `bound=1` hits and none from humans → a named bot class; a `res=` pattern (e.g. `000` with `px` absent) with ~0 human hits → a tell candidate (D5b: never alone). Humans who block remote fonts read a font `0` (a blocked request: the uBlock option) or `-` (a browser that never loads document fonts: Lockdown Mode, Tor safer levels) |
 | `mac_sw` (+20) | `tells=` containing `mac_sw` by result; GR/CY with real input among its rejects | #1857 | Any GR/CY human rejected with it and no other opener → retune or the kill switch (`CHALLENGE_V2_HW_TELLS`) |
+| Per-request edge readings (2026-12-13): connections, stack, Sec headers, cookies, RTT vs country, header order | `signal=vhost_features` / `auto_on_ctx` keys `conn_new` … `ho_mix`, the `stack_sample` and `hdr_order_sample` lines (`challenge-arming.md` §5.3); clients the challenge never reaches are left out since #2070 | #2063–#2070 | A reading that separates farm arms from people's vhosts (per label, GR/CY with input apart) → a member of the groups' pre-challenge key (G1c) or a feature of the arm score; never one reading alone |
 | P8 S0 `would_target`: which segments a targeted arm would challenge | `cfm.challenges.log` `action=would_target` (`at=arm` per automatic arm, `at=run` every 5 minutes while `chal=auto`); `detection_history type=challenge_vhost_arm_outcome` `shadow.would_target`; `docs/challenge-arming.md` §5.3 | 2026-12-07 (in-memory normal: `why=no_normal` for about an hour after each restart, longer on a vhost whose quiet traffic is too thin to learn yet, for good on one never quiet) | `docs/challenge-arming.md` §6.3, over two weeks, 8 nodes: the segments keep ≥ 80 % of the farm-shaped outcomes (`v2_reject`, unclicked asks, farm fps) and spare ≥ 70 % of the people with input; the fallback falls on the residential pools, not the known farms. `why=no_shift` and `no_set` both mean "no segment" and are counted together (sampling noise alone reads 5–20 % excess at 100–400 clients, around the 10 % bar). A country is a segment only when the narrow kinds (ASN, /24, UA) cannot cover. Fail → P8 stays a reading on the vhost card |
 
 ### Open items (waiting on time or data)
@@ -379,6 +380,58 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
   `hc` before calling a reject human.
 
 ## 6. Entries
+
+### 2026-12-13 — the per-request edge readings, steps 0–6 shipped shadow (8 nodes)
+
+The operator asked why the stack tells were read only on challenge lines:
+they should be seen before anyone is challenged. log-cfm.lua now sends a
+flat JSON object as the ingest socket's 17th field on every request
+(`ingest_ext.go`; JSON over protobuf, a hand parser, `json.Unmarshal` was
+too slow per line), and the daemon reads it per client
+(`firewall.CountKey`) onto `vhost_features` and `auto_on_ctx`
+(`docs/challenge-arming.md` §5.3):
+
+| Step | PR | Reading |
+|---|---|---|
+| 0–1 | #2063 | the carrier; `conn_new` / `tls_rs` / `noreuse` |
+| 2 | #2064 | the stack: `relay` / `syn_mis` / `ja4n_top` |
+| per client + 3 | #2065 | per client, not per connection; `ch_miss` / `sf_miss` |
+| 4 | #2066 | `ck_none`; the `stack_sample` diagnostic; steps 0–3 review fixes |
+| 5 | #2067 | `rtt_cc` / `rtt_odd` (`$tcpinfo_rtt` against the country's own median) |
+| 6 | #2069 | `ho_div` / `ho_mix` + `hdr_order_sample` (CFM's own header order, not JA4H) |
+| — | #2070 | every reading leaves out clients the challenge never reaches, and bot UAs |
+
+- **Meta in `syn_mis`.** The per-client `syn_mis` still read 25–70 % on
+  people's vhosts; `stack_sample` named them: Meta's fetchers
+  (`meta-externalagent` / `meta-webindexer` / `meta-externalads`: a
+  Windows or Mac Chrome UA from a Linux stack), excluded from the challenge
+  by `asn=as32934; ua=*meta*` but not from the readings. After #2070
+  (20:13) Meta left `stack_sample` (titan 261 of 353 lines in the hour
+  before, 1 after) and the median `syn_mis` on vhosts with 10+ clients fell
+  (titan 82 → 52 %, orion 86 → 79, qualityweb 83 → 76, rigel 86 → 83). What
+  is left: Datacamp, Alibaba, Hetzner, M247, Byteplus, Tencent, Chinanet /
+  China Unicom, a few OTEnet, and Meta Chrome UAs without the tag.
+- **Apple.** On the fleet every request from AS714 was Applebot
+  (`17.166.*`, `*.applebot.apple.com`), 11k–151k a day per node (86 % of
+  qualityweb's on www.trimel.gr, 109k of them 302: a crawl trap, a separate
+  task). The reference rule became `asn=as714; ua=*applebot*`; the stale
+  2025-09 `.rpmnew` files on titan / orion / rigel were removed (operator).
+- **Header order.** Readable under HTTP/2 through lua-resty-core's ordered
+  header array (`raw_header()` refuses it). Host is left out (its place is
+  the nginx build's: first up to 1.29.0, last from 1.29.1). First
+  `hdr_order_sample` lines: `chrome|h2|4d25278f|12` the most common on
+  people's vhosts; `chrome|h1|a390c263|6` on four vhosts and
+  `chrome|h1|1aabaf4c|4` (12 of gastronom.hk's 30 clients) look like tools.
+- **Licence.** JA4+ (JA4N, JA4T, JA4H) is under the FoxIO License 1.1; its
+  FAQ counts a company serving paying customers as monetising. Step 6 was
+  built as CFM's own reading; replacing JA4N / JA4T is a ROADMAP item.
+- **Cost.** Measured 40 s per node: the daemon 0.5–5 % of one core on 32–72
+  cores, RSS 200–385 MB (`ps`'s `%CPU` is a lifetime average, inflated
+  for minutes after a restart).
+- Actions: none on enforcement; all readings SHADOW. Next: the 22:00 read
+  (which readings separate farm from people, the window after 20:13), then
+  the groups (§4.4 of `challenge-arming.md`: the new readings as the
+  pre-challenge key G1b lacked).
 
 ### 2026-12-12 night — N6 step 4: the client's SYN (JA4T), first readings (ngm-debian test edge)
 
