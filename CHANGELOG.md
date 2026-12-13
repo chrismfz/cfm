@@ -49,6 +49,21 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   narrower lines the new ones cover are gone. The file is a config file:
   a node that edited `/etc/cfm/webdetector_malpaths.txt` keeps its copy
   (the new one lands as `.rpmnew` / `.dpkg-dist`).
+- Solver-farm JA4N shadow: the hourly `signal=farm_ja4n_cov` line adds
+  `no_tlsfp=`, the solves with no JA4N and no `tls_fp` either (mostly a
+  vhost behind Cloudflare, or plain HTTP), which neither key can see. `missing`
+  minus `no_tlsfp` is the JA4N's own gap (the 2026-12-12 gaps on titan and
+  mars were traced to Cloudflare-proxied vhosts, but never counted). Log-only.
+
+### Fixed
+- **cfm-lsm loads again (it failed on every node with 2026.12.13).** The
+  BPF-001 command read added a `bpf_core_type_exists()` fallback, and clang
+  merged its two loads into pointer arithmetic on the tracepoint context,
+  which the verifier refuses ("dereference of modified ctx ptr"). The
+  whole object failed to load, so no cfm-lsm policy ran from the upgrade
+  until this fix (EL8, EL9 and EL10 alike). The read is now one load
+  through `syscall_trace_enter`, which every fleet kernel's BTF carries.
+
 ### Security
 - Edge: every refusal of one client now carries
   `Cache-Control: private, no-store`: the 403s (the edge ban, a
@@ -60,12 +75,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   URL (the edge ban answers only proxied clients, so a CDN is always in
   front there). A CDN rule that overrides the origin's Cache-Control (an
   edge TTL forced by status) still caches; that is the CDN's setting.
-### Changed
-- Solver-farm JA4N shadow: the hourly `signal=farm_ja4n_cov` line adds
-  `no_tlsfp=`, the solves with no JA4N and no `tls_fp` either (mostly a
-  vhost behind Cloudflare, or plain HTTP), which neither key can see. `missing`
-  minus `no_tlsfp` is the JA4N's own gap (the 2026-12-12 gaps on titan and
-  mars were traced to Cloudflare-proxied vhosts, but never counted). Log-only.
 
 ## 2026.12.13
 

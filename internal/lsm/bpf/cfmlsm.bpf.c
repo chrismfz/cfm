@@ -1861,14 +1861,20 @@ struct syscall_trace_enter {
     unsigned long args[6];
 } ___NCO;
 
-/* The first syscall argument of a syscalls/sys_enter_<name> context.
- * A kernel whose BTF lacks syscall_trace_enter keeps the old read (its
- * trace_entry is the upstream 8 bytes, where the two layouts agree). */
+/* The first syscall argument of a syscalls/sys_enter_<name> context:
+ * ONE CO-RE load at a constant offset, with no fallback. A fallback
+ * through bpf_core_type_exists() (2026-12-12) let clang merge the two
+ * loads into one load at "ctx + one of two offsets", pointer arithmetic
+ * on the ctx
+ * that every verifier refuses ("dereference of modified ctx ptr"): the
+ * whole object then failed to load and cfm-lsm was down fleet-wide from
+ * the 2026.12.13 upgrade until this fix. syscall_trace_enter is in the
+ * BTF of every kernel the fleet runs (CloudLinux 8 4.18, EL9 5.14, EL10
+ * 6.12, checked); a kernel without it fails the relocation, so load-test
+ * a new kernel family first (docs/cfm-lsm.md, BPF-001). */
 static __always_inline unsigned long cfm_sys_enter_arg0(void *ctx)
 {
-    if (bpf_core_type_exists(struct syscall_trace_enter))
-        return ((struct syscall_trace_enter *)ctx)->args[0];
-    return ((struct trace_event_raw_sys_enter *)ctx)->args[0];
+    return ((struct syscall_trace_enter *)ctx)->args[0];
 }
 
 static __always_inline bool cfm_comm_is_trusted_bpf_agent(const char *comm)
