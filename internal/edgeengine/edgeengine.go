@@ -47,7 +47,7 @@ var (
 )
 
 // Detect reports which edge proxy service is active (a Profiles name:
-// "openresty", "cfm-edge"; "" when none is) plus that edge's binary
+// "cfm-edge"; "" when none is) plus that edge's binary
 // version string. ok=false means
 // detection could not run at all (no systemctl); callers that persist state
 // should then keep their last known value instead of clearing it. An ok=true

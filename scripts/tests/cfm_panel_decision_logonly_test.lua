@@ -250,7 +250,7 @@ end
 --    is inert without it, so assert both engine confs declare it (regression
 --    guard for the exact "advertised-but-dead switch" bug this replaces).
 do
-  for _, conf in ipairs({ "configs/openresty.conf", "configs/cfm-edge.conf" }) do
+  for _, conf in ipairs({ "configs/cfm-edge.conf" }) do
     local fh = assert(io.open(conf, "r"), "cannot open " .. conf)
     local src = fh:read("*a"); fh:close()
     assert_true(src:find("env%s+CFM_PANEL_DECISION%s*;") ~= nil,

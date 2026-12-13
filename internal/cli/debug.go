@@ -39,8 +39,8 @@ const (
 	// "fork/exec ...: permission denied" and the heap/cpu top
 	// renderings are lost (raw .pb.gz blobs are still saved). The
 	// /var/lib/cfm tree is writable+exec by project convention
-	// (install-openresty.sh:374-375 already uses it for client_body_temp
-	// and proxy_temp). Operators can override with --output.
+	// (the edge config already uses it for client_body_temp and
+	// proxy_temp). Operators can override with --output.
 	defaultDebugBundleRoot = "/var/lib/cfm/debug"
 	defaultBundleDuration  = 60 * time.Second
 	quickBundleDuration    = 30 * time.Second

@@ -1,8 +1,7 @@
 -- /var/lib/cfm/lua/cfm_origin_ka.lua
 --
 -- balancer_by_lua helper for the OPT-IN origin keepalive pools
--- (upstream cfm_origin_http / cfm_origin_https in openresty.conf and
--- cfm-edge.conf). See docs/proxy-performance.md for the full rationale,
+-- (upstream cfm_origin_http / cfm_origin_https in cfm-edge.conf). See docs/proxy-performance.md for the full rationale,
 -- enablement recipe and safety discussion.
 --
 -- WHAT THIS BUYS
@@ -53,7 +52,7 @@
 --      pool. This is the most likely layer behind the incident — and the one a
 --      `keepalive`-directive audit misses, because it is a *default*, not a
 --      directive. Disabled explicitly with `keepalive 0` on both
---      cfm_origin_* upstreams (openresty.conf and its cfm-edge.conf render).
+--      cfm_origin_* upstreams (cfm-edge.conf).
 --   2. The Lua balancer keepalive (`balancer.enable_keepalive`) — simply never
 --      called for 443 here.
 --   3. TLS session reuse (`proxy_ssl_session_reuse`, default on). The upstream
@@ -231,8 +230,7 @@ local function set_peer(addr, port)
   return true
 end
 
--- Per-worker visibility. error_log runs at `warn` in both openresty.conf and
--- cfm-edge.conf, so an informational NOTICE would never be written — operators
+-- Per-worker visibility. error_log runs at `warn` in cfm-edge.conf, so an informational NOTICE would never be written — operators
 -- had no way to confirm from logs what this module was actually doing, the
 -- blind spot that hid the 421 root cause for a week. Each path reports its
 -- TRUE effective state exactly once per worker at WARN: port 80 from

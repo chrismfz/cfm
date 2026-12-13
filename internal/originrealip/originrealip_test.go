@@ -851,7 +851,7 @@ func TestNginxTruncatedWalkIsNoted(t *testing.T) {
 // does (one of its listen files present).
 func edgeV6(t *testing.T, r string) {
 	t.Helper()
-	put(t, r, "usr/local/openresty/nginx/conf/cfm-listen-v6-http.conf", "listen [::]:9080;\n")
+	put(t, r, "etc/cfm-edge/cfm-listen-v6-http.conf", "listen [::]:9080;\n")
 }
 
 // When the edge listens on IPv6, an IPv6 visitor's hop reaches the origin from
@@ -1072,13 +1072,11 @@ func TestEdgeIPv6HostCapability(t *testing.T) {
 	}
 }
 
-// Every one of the four listen files counts (both engines, both listeners).
+// Both of cfm-edge's listen files count.
 func TestEdgeIPv6AnyListenFile(t *testing.T) {
 	// The paths scripts/cfm-edge-listen-v6.sh writes (engines(), V6_*_FILE),
 	// spelled out: a list taken from system.edgeV6Files would follow a mistake.
 	for _, f := range []string{
-		"/usr/local/openresty/nginx/conf/cfm-listen-v6-http.conf",
-		"/usr/local/openresty/nginx/conf/cfm-listen-v6-https.conf",
 		"/etc/cfm-edge/cfm-listen-v6-http.conf",
 		"/etc/cfm-edge/cfm-listen-v6-https.conf",
 	} {

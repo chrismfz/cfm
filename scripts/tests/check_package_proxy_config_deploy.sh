@@ -18,14 +18,14 @@ trap 'rm -rf "$tmp"' EXIT
 export TMPDIR="$tmp/no-such-tmpdir"
 
 configs="$tmp/configs"
-openresty_conf="$tmp/openresty-conf"
+edge2_conf="$tmp/edge2-conf"
 cfmedge_conf="$tmp/cfmedge-sidecars"
-openresty_dst_dir="$tmp/openresty-dst"
+edge2_dst_dir="$tmp/edge2-dst"
 cfmedge_dst_dir="$tmp/cfmedge-dst"
 bin_dir="$tmp/bin"
-mkdir -p "$configs" "$openresty_conf" "$cfmedge_conf" "$openresty_dst_dir" "$cfmedge_dst_dir" "$bin_dir"
+mkdir -p "$configs" "$edge2_conf" "$cfmedge_conf" "$edge2_dst_dir" "$cfmedge_dst_dir" "$bin_dir"
 
-cat >"$configs/openresty.conf" <<'CONF'
+cat >"$configs/edge2.conf" <<'CONF'
 events {}
 http { include challenge_waf_bypass.conf; }
 CONF
@@ -44,7 +44,8 @@ cat >"$configs/cfm-panel-listeners.conf.in" <<'CONF'
 # Install path: @LISTENER_DEST@
 CONF
 
-# Fake engines: -T = test + print "# configuration file PATH:" for the main
+# Fake engines (process_engine is engine-agnostic, so most cases below run it
+# for a test-only engine "edge2" with fake-engine): -T = test + print "# configuration file PATH:" for the main
 # config and each file it includes (one simple `include PATH;` per line,
 # relative to the -c file's dir, globs expanded), failing on a missing file or
 # one marked BROKEN. The include FORMS a real engine resolves (globs in the
@@ -66,17 +67,17 @@ fake_dump() { # MAIN RECORD
 }
 EOF_FD
 
-cat >"$bin_dir/fake-openresty" <<'EOF_FAKE'
+cat >"$bin_dir/fake-engine" <<'EOF_FAKE'
 #!/bin/sh
 . "$(dirname "$0")/fake-dump.sh"
 [ "$1" = "-h" ] && { echo "  -T            : test configuration, dump it and exit"; exit 0; }
-printf '%s\n' "$*" >> "$FAKE_OPENRESTY_ARGS"
+printf '%s\n' "$*" >> "$FAKE_ENGINE_ARGS"
 [ "$1" = "-T" ] && [ "$2" = "-c" ] && [ -f "$3" ] || exit 1
-fake_dump "$3" "$FAKE_OPENRESTY_ARGS.includes" || exit 1
-[ "${FAKE_OPENRESTY_FAIL:-0}" = "1" ] && exit 1
+fake_dump "$3" "$FAKE_ENGINE_ARGS.includes" || exit 1
+[ "${FAKE_ENGINE_FAIL:-0}" = "1" ] && exit 1
 exit 0
 EOF_FAKE
-chmod 0755 "$bin_dir/fake-openresty"
+chmod 0755 "$bin_dir/fake-engine"
 
 cat >"$bin_dir/fake-cfmedge" <<'EOF_FAKE'
 #!/bin/sh
@@ -119,13 +120,13 @@ chmod 0755 "$bin_dir/real-nginx"
 cat >"$bin_dir/systemctl" <<'EOF_SYSTEMCTL'
 #!/bin/sh
 case "$1 $2 $3" in
-  "is-active --quiet openresty.service") [ "${FAKE_OPENRESTY_ACTIVE:-0}" = "1" ] && exit 0 || exit 3 ;;
+  "is-active --quiet edge2.service") [ "${FAKE_ENGINE_ACTIVE:-0}" = "1" ] && exit 0 || exit 3 ;;
   "is-active --quiet cfm-edge.service") [ "${FAKE_CFMEDGE_ACTIVE:-0}" = "1" ] && exit 0 || exit 3 ;;
   "is-active cfm-edge.service ")
     st=${FAKE_CFMEDGE_STATE:-}
     [ -n "$st" ] || { [ "${FAKE_CFMEDGE_ACTIVE:-0}" = "1" ] && st=active || st=inactive; }
     printf '%s\n' "$st"; [ "$st" = active ] && exit 0 || exit 3 ;;
-  "list-unit-files openresty.service --no-legend") printf '%s\n' "openresty.service enabled"; exit 0 ;;
+  "list-unit-files edge2.service --no-legend") printf '%s\n' "edge2.service enabled"; exit 0 ;;
   "list-unit-files cfm-edge.service --no-legend") printf '%s\n' "cfm-edge.service disabled"; exit 0 ;;
 esac
 exit 1
@@ -273,8 +274,8 @@ fi
 rg -q '^deploy_logrotate_config$' "$tmp/functions.sh" && { echo "FAIL: functions.sh still calls deploy_logrotate_config" >&2; exit 1; }
 
 # The fallback cert, via the function: running the whole script here would
-# find a real openresty/cfm-edge on a host that has one (find_first_executable
-# also looks in /usr/sbin, /usr/local/openresty) and deploy into its live dirs.
+# find a real cfm-edge on a host that has one (find_first_executable also
+# looks in /usr/sbin) and deploy into its live dirs.
 fallback_cert_dir="$tmp/fallback-certs"
 fallback_output=$(
   PATH="$bin_dir:/usr/bin:/bin" \
@@ -302,32 +303,19 @@ active_cfmedge_output=$(
   PATH="$bin_dir:$PATH" \
   CFM_CONFIG_DIR="$configs" \
   FAKE_CFMEDGE_ACTIVE=1 \
-  FAKE_OPENRESTY_ACTIVE=0 \
   FAKE_CFMEDGE_ARGS="$tmp/cfmedge-t.args" \
-  FAKE_OPENRESTY_ARGS="$tmp/openresty.args" \
   sh -c '. "$1";
     process_engine cfm-edge "$2" "$3" "$4" "$5" cfm-edge.service "systemctl reload cfm-edge";
-    process_engine OpenResty "$6" "$7" "$8" "$9" openresty.service "/usr/local/openresty/sbin/nginx -s reload";
     print_proxy_config_summary' sh \
     "$tmp/functions.sh" \
     "$bin_dir/fake-cfmedge" \
     "$configs/cfm-edge.conf" \
     "$cfmedge_dst_dir/nginx.conf" \
-    "$cfmedge_conf" \
-    "$bin_dir/fake-openresty" \
-    "$configs/openresty.conf" \
-    "$openresty_dst_dir/nginx.conf" \
-    "$openresty_conf"
+    "$cfmedge_conf"
 )
 
 if ! printf '%s\n' "$active_cfmedge_output" | rg -q 'CFM proxy config: testing cfm-edge config with: .*/fake-cfmedge -T -c .*/\.cfm-proxy-stage\.[^/]+/main\.conf \(packaged .*/configs/cfm-edge\.conf \+ new sidecars\)'; then
   echo "FAIL: expected cfm-edge main config test command in output" >&2
-  printf '%s\n' "$active_cfmedge_output" >&2
-  exit 1
-fi
-
-if ! printf '%s\n' "$active_cfmedge_output" | rg -q 'CFM proxy config: testing OpenResty config with: .*/fake-openresty -T -c .*/\.cfm-proxy-stage\.[^/]+/main\.conf \(packaged .*/configs/openresty\.conf \+ new sidecars\)'; then
-  echo "FAIL: expected OpenResty main config test command in output" >&2
   printf '%s\n' "$active_cfmedge_output" >&2
   exit 1
 fi
@@ -338,61 +326,37 @@ if ! printf '%s\n' "$active_cfmedge_output" | rg -q 'CFM proxy config: cfm-edge 
   exit 1
 fi
 
-if ! printf '%s\n' "$active_cfmedge_output" | rg -q 'CFM proxy config: OpenResty service is installed but not active: openresty.service'; then
-  echo "FAIL: expected installed-but-inactive OpenResty service status in output" >&2
-  printf '%s\n' "$active_cfmedge_output" >&2
-  exit 1
-fi
-
-if printf '%s\n' "$active_cfmedge_output" | rg -q 'deployed OpenResty config; reload with:'; then
-  echo "FAIL: inactive OpenResty must not receive direct reload guidance" >&2
-  printf '%s\n' "$active_cfmedge_output" >&2
-  exit 1
-fi
-
 if printf '%s\n' "$active_cfmedge_output" | rg -q 'deployed cfm-edge config; reload with:'; then
   echo "FAIL: cfm-edge must not receive per-engine reload guidance before summary" >&2
   printf '%s\n' "$active_cfmedge_output" >&2
   exit 1
 fi
 
-if ! printf '%s\n' "$active_cfmedge_output" | rg -q 'Active edge: cfm-edge'; then
-  echo "FAIL: expected final summary to identify cfm-edge as active edge" >&2
-  printf '%s\n' "$active_cfmedge_output" >&2
-  exit 1
-fi
-
-if ! printf '%s\n' "$active_cfmedge_output" | rg -q 'Reload active edge with: systemctl reload cfm-edge'; then
-  echo "FAIL: expected final summary to reload only cfm-edge" >&2
-  printf '%s\n' "$active_cfmedge_output" >&2
-  exit 1
-fi
-
-for eng in openresty cfmedge-t; do
-  actual_args="$(cat "$tmp/$eng.args")"
-  case "$actual_args" in
-    "-T -c "*/.cfm-proxy-stage.*/main.conf) ;;
-    *) echo "FAIL: expected fake $eng args '-T -c <stage>/main.conf', got '$actual_args'" >&2; exit 1 ;;
-  esac
-done
-for d in "$cfmedge_conf" "$openresty_conf"; do
-  if ls -A "$d" | rg -q 'cfm-proxy-stage'; then
-    echo "FAIL: staging dir left behind in $d:" >&2; ls -A "$d" >&2; exit 1
+for want in 'cfm-edge: detected, active, config deployed' \
+    'Active edge: cfm-edge' 'Reload active edge with: systemctl reload cfm-edge'; do
+  if ! printf '%s\n' "$active_cfmedge_output" | rg -qF "$want"; then
+    echo "FAIL: cfm-edge summary lacks: $want" >&2
+    printf '%s\n' "$active_cfmedge_output" >&2
+    exit 1
   fi
 done
 
-combined_output="$active_cfmedge_output"
-if printf '%s\n' "$combined_output" | rg -q -- '-c .*((trusted_proxies|challenge_waf_bypass)\.conf|cfm-panel-listeners\.conf)'; then
+actual_args="$(cat "$tmp/cfmedge-t.args")"
+case "$actual_args" in
+  "-T -c "*/.cfm-proxy-stage.*/main.conf) ;;
+  *) echo "FAIL: expected fake cfm-edge args '-T -c <stage>/main.conf', got '$actual_args'" >&2; exit 1 ;;
+esac
+if ls -A "$cfmedge_conf" | rg -q 'cfm-proxy-stage'; then
+  echo "FAIL: staging dir left behind in $cfmedge_conf:" >&2; ls -A "$cfmedge_conf" >&2; exit 1
+fi
+
+if printf '%s\n' "$active_cfmedge_output" | rg -q -- '-c .*((trusted_proxies|challenge_waf_bypass)\.conf|cfm-panel-listeners\.conf)'; then
   echo "FAIL: helper output must not test sidecar include files with -c" >&2
-  printf '%s\n' "$combined_output" >&2
+  printf '%s\n' "$active_cfmedge_output" >&2
   exit 1
 fi
 
 for f in \
-  "$openresty_conf/trusted_proxies.conf" \
-  "$openresty_conf/challenge_waf_bypass.conf" \
-  "$openresty_conf/cfm-panel-listeners.conf" \
-  "$openresty_dst_dir/nginx.conf" \
   "$cfmedge_conf/trusted_proxies.conf" \
   "$cfmedge_conf/challenge_waf_bypass.conf" \
   "$cfmedge_conf/cfm-panel-listeners.conf" \
@@ -404,23 +368,22 @@ inactive_output=$(
   PATH="$bin_dir:$PATH" \
   CFM_CONFIG_DIR="$configs" \
   FAKE_CFMEDGE_ACTIVE=0 \
-  FAKE_OPENRESTY_ACTIVE=0 \
   FAKE_CFMEDGE_ARGS="$tmp/cfmedge-inactive.args" \
-  FAKE_OPENRESTY_ARGS="$tmp/openresty-inactive.args" \
   sh -c '. "$1";
     process_engine cfm-edge "$2" "$3" "$4" "$5" cfm-edge.service "systemctl reload cfm-edge";
-    process_engine OpenResty "$6" "$7" "$8" "$9" openresty.service "/usr/local/openresty/sbin/nginx -s reload";
     print_proxy_config_summary' sh \
     "$tmp/functions.sh" \
     "$bin_dir/fake-cfmedge" \
     "$configs/cfm-edge.conf" \
     "$tmp/inactive-cfmedge-dst/nginx.conf" \
-    "$tmp/inactive-cfmedge-conf" \
-    "$bin_dir/fake-openresty" \
-    "$configs/openresty.conf" \
-    "$tmp/inactive-openresty-dst/nginx.conf" \
-    "$tmp/inactive-openresty-conf"
+    "$tmp/inactive-cfmedge-conf"
 )
+
+if ! printf '%s\n' "$active_cfmedge_output$inactive_output" | rg -q 'CFM proxy config: cfm-edge service is installed but not active: cfm-edge.service'; then
+  echo "FAIL: expected installed-but-inactive cfm-edge service status in output" >&2
+  printf '%s\n' "$inactive_output" >&2
+  exit 1
+fi
 
 if ! printf '%s\n' "$inactive_output" | rg -q 'Active edge: none detected'; then
   echo "FAIL: expected inactive-services summary to report no active edge" >&2
@@ -434,77 +397,21 @@ if ! printf '%s\n' "$inactive_output" | rg -q 'No active edge reload needed'; th
   exit 1
 fi
 
-both_active_output=$(
-  PATH="$bin_dir:$PATH" \
-  CFM_CONFIG_DIR="$configs" \
-  FAKE_CFMEDGE_ACTIVE=1 \
-  FAKE_OPENRESTY_ACTIVE=1 \
-  FAKE_CFMEDGE_ARGS="$tmp/cfmedge-both-active.args" \
-  FAKE_OPENRESTY_ARGS="$tmp/openresty-both-active.args" \
-  sh -c '. "$1";
-    process_engine cfm-edge "$2" "$3" "$4" "$5" cfm-edge.service "systemctl reload cfm-edge";
-    process_engine OpenResty "$6" "$7" "$8" "$9" openresty.service "/usr/local/openresty/sbin/nginx -s reload";
-    print_proxy_config_summary' sh \
-    "$tmp/functions.sh" \
-    "$bin_dir/fake-cfmedge" \
-    "$configs/cfm-edge.conf" \
-    "$tmp/both-active-cfmedge-dst/nginx.conf" \
-    "$tmp/both-active-cfmedge-conf" \
-    "$bin_dir/fake-openresty" \
-    "$configs/openresty.conf" \
-    "$tmp/both-active-openresty-dst/nginx.conf" \
-    "$tmp/both-active-openresty-conf"
-)
-
-if ! printf '%s\n' "$both_active_output" | rg -q 'Active edge: ambiguous'; then
-  echo "FAIL: expected both-active summary to report ambiguity" >&2
-  printf '%s\n' "$both_active_output" >&2
-  exit 1
-fi
-
-if ! printf '%s\n' "$both_active_output" | rg -q 'systemctl reload cfm-edge'; then
-  echo "FAIL: expected both-active summary to list cfm-edge reload command" >&2
-  printf '%s\n' "$both_active_output" >&2
-  exit 1
-fi
-
-if ! printf '%s\n' "$both_active_output" | rg -q 'systemctl reload openresty'; then
-  echo "FAIL: expected both-active summary to list OpenResty reload command" >&2
-  printf '%s\n' "$both_active_output" >&2
-  exit 1
-fi
-
-# cfm-edge: deployed like the others (its main config is a render of
-# openresty.conf; the fake engine is OpenResty's) and named alone when it is
-# the only active edge.
-cp "$configs/openresty.conf" "$configs/cfm-edge.conf"
-cfmedge_output=$(
-  PATH="$bin_dir:$PATH" \
-  CFM_CONFIG_DIR="$configs" \
-  FAKE_CFMEDGE_ACTIVE=1 \
-  FAKE_OPENRESTY_ARGS="$tmp/cfmedge.args" \
-  sh -c '. "$1";
-    process_engine cfm-edge "$2" "$3" "$4" "$5" cfm-edge.service "systemctl reload cfm-edge";
-    print_proxy_config_summary' sh \
-    "$tmp/functions.sh" \
-    "$bin_dir/fake-openresty" \
-    "$configs/cfm-edge.conf" \
-    "$tmp/cfmedge-conf/nginx.conf" \
-    "$tmp/cfmedge-conf"
-)
-for want in 'cfm-edge: detected, active, config deployed' \
-    'Active edge: cfm-edge' 'Reload active edge with: systemctl reload cfm-edge'; do
-  if ! printf '%s\n' "$cfmedge_output" | rg -qF "$want"; then
-    echo "FAIL: cfm-edge summary lacks: $want" >&2
-    printf '%s\n' "$cfmedge_output" >&2
-    exit 1
-  fi
+# OpenResty and Angie are no longer deployed to (2026-12-13): the top level
+# names each loudly when it is still installed or running, never silently.
+for old in 'warn_unsupported_edge Angie angie.service angie ' 'warn_unsupported_edge OpenResty openresty.service openresty '; do
+  rg -qF "$old" scripts/package-proxy-config-deploy.sh || { echo "FAIL: the deploy no longer warns about a leftover edge: $old" >&2; exit 1; }
 done
-for f in nginx.conf challenge_waf_bypass.conf trusted_proxies.conf cfm-panel-listeners.conf; do
-  [ -f "$tmp/cfmedge-conf/$f" ] || { echo "FAIL: cfm-edge deploy did not install $f into its conf dir" >&2; exit 1; }
-done
-
-rm -f "$configs/cfm-edge.conf"
+if [ "$(rg -c '^    process_engine \\$' scripts/package-proxy-config-deploy.sh)" != 1 ]; then
+  echo "FAIL: the deploy must call process_engine for cfm-edge only" >&2; exit 1
+fi
+warn_out=$(PATH="$bin_dir:$PATH" sh -c '. "$1"; '"$(awk '/^warn_unsupported_edge\(\)/,/^}/' scripts/package-proxy-config-deploy.sh)"'
+  warn_unsupported_edge OpenResty openresty.service no-such-openresty "$2"; echo ---' sh "$tmp/functions.sh" "$bin_dir/fake-cfmedge")
+printf '%s\n' "$warn_out" | rg -qF 'WARNING: CFM proxy config: OpenResty found' \
+  || { echo "FAIL: a leftover OpenResty binary must be warned about" >&2; printf '%s\n' "$warn_out" >&2; exit 1; }
+warn_out=$(PATH="$bin_dir:$PATH" sh -c '. "$1"; '"$(awk '/^warn_unsupported_edge\(\)/,/^}/' scripts/package-proxy-config-deploy.sh)"'
+  warn_unsupported_edge OpenResty openresty.service no-such-openresty /nonexistent/openresty; echo ---' sh "$tmp/functions.sh")
+[ "$warn_out" = "---" ] || { echo "FAIL: no OpenResty (no binary, unit inactive) must print nothing" >&2; printf '%s\n' "$warn_out" >&2; exit 1; }
 
 # Only an ADOPTED cfm-edge is deployed: its live nginx.conf must carry the
 # adoption token line. The package's placeholder (or a missing file) is left
@@ -513,12 +420,11 @@ rm -f "$configs/cfm-edge.conf"
 # "fix" this check by changing the expected line.
 marker=$(sed -n "s/^CFMEDGE_ADOPT_MARKER='\(.*\)'$/\1/p" scripts/package-proxy-config-deploy.sh)
 [ "$marker" = '# cfm-edge-adopted-by: cfm' ] || { echo "FAIL: CFMEDGE_ADOPT_MARKER changed (or is missing): got '$marker'; it must stay '# cfm-edge-adopted-by: cfm' forever" >&2; exit 1; }
-rg -qxF "    echo \"$marker\"" scripts/render-cfm-edge-conf.sh || { echo "FAIL: render-cfm-edge-conf.sh does not write the adoption token line" >&2; exit 1; }
 rg -qxF "$marker" configs/cfm-edge.conf || { echo "FAIL: configs/cfm-edge.conf lacks the adoption token line" >&2; exit 1; }
 printf '# cfm-edge placeholder\nevents {}\n' >"$tmp/placeholder.conf"
 adopt_out=$(sh -c '. "$1"; cfmedge_adopted "$2" && echo adopted; cfmedge_adopted "$3" && echo adopted; cfmedge_adopted "$4" && echo adopted; echo done' sh \
   "$tmp/functions.sh" "$tmp/placeholder.conf" "$tmp/no-such.conf" configs/cfm-edge.conf)
-[ "$adopt_out" = "$(printf 'adopted\ndone')" ] || { echo "FAIL: cfmedge_adopted: placeholder/missing must be no, the rendered conf yes; got: $adopt_out" >&2; exit 1; }
+[ "$adopt_out" = "$(printf 'adopted\ndone')" ] || { echo "FAIL: cfmedge_adopted: placeholder/missing must be no, the shipped conf yes; got: $adopt_out" >&2; exit 1; }
 # The top-level cfm-edge call (not run by these tests, which source only the
 # functions) must gate on adoption and deploy to cfm-edge's own paths.
 rg -qF 'if [ -n "$CFMEDGE_BIN" ] && ! cfmedge_adopted /etc/cfm-edge/nginx.conf; then' scripts/package-proxy-config-deploy.sh \
@@ -537,35 +443,35 @@ rg -qUF 'process_engine \
 failure_output=$(
   PATH="$bin_dir:$PATH" \
   CFM_CONFIG_DIR="$configs" \
-  FAKE_OPENRESTY_ARGS="$tmp/openresty-fail.args" \
-  FAKE_OPENRESTY_FAIL=1 \
-  sh -c '. "$1"; process_engine OpenResty "$2" "$3" "$4" "$5" openresty.service "/usr/local/openresty/sbin/nginx -s reload"; print_proxy_config_summary' sh \
+  FAKE_ENGINE_ARGS="$tmp/engine-fail.args" \
+  FAKE_ENGINE_FAIL=1 \
+  sh -c '. "$1"; process_engine cfm-edge "$2" "$3" "$4" "$5" cfm-edge.service "systemctl reload cfm-edge"; print_proxy_config_summary' sh \
     "$tmp/functions.sh" \
-    "$bin_dir/fake-openresty" \
-    "$configs/openresty.conf" \
+    "$bin_dir/fake-engine" \
+    "$configs/edge2.conf" \
     "$tmp/fail-dst/nginx.conf" \
     "$tmp/fail-conf"
 )
 
 if ! printf '%s\n' "$failure_output" | rg -q 'leaving existing sidecars and nginx\.conf unchanged'; then
-  echo "FAIL: expected OpenResty failure to leave nginx.conf unchanged" >&2
+  echo "FAIL: expected a failed config test to leave nginx.conf unchanged" >&2
   printf '%s\n' "$failure_output" >&2
   exit 1
 fi
 
 if printf '%s\n' "$failure_output" | rg -q 'leaving existing cfm-panel-listeners\.conf unchanged'; then
-  echo "FAIL: OpenResty main config failure must not mention leaving cfm-panel-listeners.conf unchanged" >&2
+  echo "FAIL: a main config failure must not mention leaving cfm-panel-listeners.conf unchanged" >&2
   printf '%s\n' "$failure_output" >&2
   exit 1
 fi
 
 if [ -f "$tmp/fail-dst/nginx.conf" ]; then
-  echo "FAIL: main OpenResty config should not be deployed after validation failure" >&2
+  echo "FAIL: the main config should not be deployed after validation failure" >&2
   exit 1
 fi
 
-if ! printf '%s\n' "$failure_output" | rg -q 'OpenResty: detected, inactive, config deploy failed'; then
-  echo "FAIL: expected failed OpenResty deployment state in final summary" >&2
+if ! printf '%s\n' "$failure_output" | rg -q 'cfm-edge: detected, inactive, config deploy failed'; then
+  echo "FAIL: expected failed cfm-edge deployment state in final summary" >&2
   printf '%s\n' "$failure_output" >&2
   exit 1
 fi
@@ -598,10 +504,10 @@ fi
 # after the test passes.
 
 # mk_pkg DIR LIVE: a packaged config set whose main config includes the three
-# sidecars by absolute LIVE path, as the real cfm-edge.conf / openresty.conf do.
+# sidecars by absolute LIVE path, as the real cfm-edge.conf / edge2.conf do.
 mk_pkg() {
   mkdir -p "$1"
-  cat >"$1/openresty.conf" <<CONF
+  cat >"$1/edge2.conf" <<CONF
 events {}
 http {
     include $2/trusted_proxies.conf;
@@ -628,10 +534,10 @@ snapshot() { (cd "$1" && for f in $(ls -A | sort); do printf '%s:' "$f"; cksum <
 
 run_or() { # PKG LIVE [FAIL]   (env: FAKE_MV_FAIL, FAKE_INSTALL_FAIL)
   PATH="$bin_dir:$PATH" CFM_CONFIG_DIR="$1" \
-  FAKE_OPENRESTY_ARGS="$tmp/or-$(basename "$2").args" \
-  FAKE_OPENRESTY_FAIL="${3:-0}" \
-  sh -c '. "$1"; process_engine OpenResty "$2" "$3" "$4" "$5" openresty.service x' sh \
-    "$tmp/functions.sh" "$bin_dir/fake-openresty" "$1/openresty.conf" "$2/nginx.conf" "$2" 2>&1
+  FAKE_ENGINE_ARGS="$tmp/or-$(basename "$2").args" \
+  FAKE_ENGINE_FAIL="${3:-0}" \
+  sh -c '. "$1"; process_engine edge2 "$2" "$3" "$4" "$5" edge2.service x' sh \
+    "$tmp/functions.sh" "$bin_dir/fake-engine" "$1/edge2.conf" "$2/nginx.conf" "$2" 2>&1
 }
 
 assert_untouched() { # LIVE BEFORE WHAT
@@ -671,15 +577,15 @@ printf '%s\n' "$out" | rg -q 'sidecar staging failed' || { echo "FAIL: missing s
 pkg="$tmp/pkg-maindir"; live="$tmp/live-maindir"
 mk_pkg "$pkg" "$live"; seed_live "$live"; before=$(snapshot "$live")
 : >"$tmp/not-a-dir"
-PATH="$bin_dir:$PATH" CFM_CONFIG_DIR="$pkg" FAKE_OPENRESTY_ARGS="$tmp/or-maindir.args" \
-  sh -c '. "$1"; process_engine OpenResty "$2" "$3" "$4" "$5" openresty.service x' sh \
-  "$tmp/functions.sh" "$bin_dir/fake-openresty" "$pkg/openresty.conf" "$tmp/not-a-dir/nginx.conf" "$live" >/dev/null 2>&1
+PATH="$bin_dir:$PATH" CFM_CONFIG_DIR="$pkg" FAKE_ENGINE_ARGS="$tmp/or-maindir.args" \
+  sh -c '. "$1"; process_engine edge2 "$2" "$3" "$4" "$5" edge2.service x' sh \
+  "$tmp/functions.sh" "$bin_dir/fake-engine" "$pkg/edge2.conf" "$tmp/not-a-dir/nginx.conf" "$live" >/dev/null 2>&1
 assert_untouched "$live" "$before" "unwritable main config"
 
 # 5. A main config that includes a sidecar in a form the helper can't redirect
 #    (here `LIVE/./name`) is refused rather than tested against the OLD file.
 pkg="$tmp/pkg-relative"; live="$tmp/live-relative"
-mk_pkg "$pkg" "$live"; sed -i "s|include $live/trusted_proxies.conf;|include $live/./trusted_proxies.conf;|" "$pkg/openresty.conf"
+mk_pkg "$pkg" "$live"; sed -i "s|include $live/trusted_proxies.conf;|include $live/./trusted_proxies.conf;|" "$pkg/edge2.conf"
 seed_live "$live"; before=$(snapshot "$live")
 out=$(run_or "$pkg" "$live")
 assert_untouched "$live" "$before" "unredirectable include"
@@ -693,7 +599,7 @@ mk_pkg "$pkg" "$live"; seed_live "$live"
 run_or "$pkg" "$live" >/dev/null
 cmp -s "$live/trusted_proxies.conf" "$pkg/trusted_proxies.conf" || { echo "FAIL: new trusted_proxies.conf not live" >&2; exit 1; }
 cmp -s "$live/challenge_waf_bypass.conf" "$pkg/challenge_waf_bypass.conf" || { echo "FAIL: new challenge_waf_bypass.conf not live" >&2; exit 1; }
-cmp -s "$live/nginx.conf" "$pkg/openresty.conf" || { echo "FAIL: new main config not live" >&2; exit 1; }
+cmp -s "$live/nginx.conf" "$pkg/edge2.conf" || { echo "FAIL: new main config not live" >&2; exit 1; }
 rg -q "Install path: $live/cfm-panel-listeners\.conf" "$live/cfm-panel-listeners.conf" \
   || { echo "FAIL: listener header must name the live path" >&2; cat "$live/cfm-panel-listeners.conf" >&2; exit 1; }
 got=$(ls -A "$live" | sed 's/\.cfm-prepkg\.[0-9]*$/.cfm-prepkg.TS/' | sort | tr '\n' ' ')
@@ -703,12 +609,12 @@ want="cfm-panel-listeners.conf challenge_waf_bypass.conf nginx.conf nginx.conf.c
 # 7. The staged main is the packaged one with ONLY the sidecar include paths
 #    moved (a tab-separated include is redirected too).
 pkg="$tmp/pkg-same"; live="$tmp/live-same"
-mk_pkg "$pkg" "$live"; sed -i "s|    include $live/trusted_proxies.conf;|    include\t$live/trusted_proxies.conf;|" "$pkg/openresty.conf"
+mk_pkg "$pkg" "$live"; sed -i "s|    include $live/trusted_proxies.conf;|    include\t$live/trusted_proxies.conf;|" "$pkg/edge2.conf"
 seed_live "$live"
-st=$(mktemp -d "$tmp/st.XXXXXX"); CFM_CONFIG_DIR="$pkg" sh -c '. "$1"; stage_main_config "$2" "$3" "$4"' sh "$tmp/functions.sh" "$pkg/openresty.conf" "$st" "$live" \
+st=$(mktemp -d "$tmp/st.XXXXXX"); CFM_CONFIG_DIR="$pkg" sh -c '. "$1"; stage_main_config "$2" "$3" "$4"' sh "$tmp/functions.sh" "$pkg/edge2.conf" "$st" "$live" \
   || { echo "FAIL: a tab-separated include must be redirected, not refused" >&2; exit 1; }
-diff <(sed "s|$live/|STAGE/|" "$pkg/openresty.conf") <(sed "s|$st/|STAGE/|" "$st/main.conf") >/dev/null \
-  || { echo "FAIL: staged main differs from the packaged one beyond the include paths" >&2; diff "$pkg/openresty.conf" "$st/main.conf" >&2; exit 1; }
+diff <(sed "s|$live/|STAGE/|" "$pkg/edge2.conf") <(sed "s|$st/|STAGE/|" "$st/main.conf") >/dev/null \
+  || { echo "FAIL: staged main differs from the packaged one beyond the include paths" >&2; diff "$pkg/edge2.conf" "$st/main.conf" >&2; exit 1; }
 rm -rf "$st"
 
 # 8. The main-config rename fails after the sidecars went in -> the sidecars
@@ -789,7 +695,7 @@ assert_untouched "$live" "$before" "rolled-back commit (incl. its backup)"
 
 # 14. The SHIPPED configs stage cleanly: exactly their three sidecar includes
 #     move, nothing else.
-for e in cfm-edge:/etc/cfm-edge openresty:/usr/local/openresty/nginx/conf; do
+for e in cfm-edge:/etc/cfm-edge; do
   n=${e%%:*}; d=${e#*:}
   st=$(mktemp -d "$tmp/real.XXXXXX")
   sh -c '. "$1"; stage_main_config "$2" "$3" "$4"' sh "$tmp/functions.sh" "configs/$n.conf" "$st" "$d" \
@@ -812,7 +718,7 @@ done
 nx_case() { # NAME EXPECT(deploy|refuse) <http{} body, @L@ = live dir>
   nx_pkg="$tmp/nx-pkg-$1"; nx_live="$tmp/nx-live-$1"; rm -rf "$nx_pkg" "$nx_live"
   mkdir -p "$nx_pkg" "$nx_live"
-  printf 'events {}\nhttp {\n%s\n}\n' "$(printf '%s\n' "$3" | sed "s|@L@|$nx_live|g")" >"$nx_pkg/openresty.conf"
+  printf 'events {}\nhttp {\n%s\n}\n' "$(printf '%s\n' "$3" | sed "s|@L@|$nx_live|g")" >"$nx_pkg/edge2.conf"
   printf '%s\n' '# new trusted' >"$nx_pkg/trusted_proxies.conf"
   printf '%s\n' '192.0.2.1/32 1;' >"$nx_pkg/challenge_waf_bypass.conf"
   cp "$configs/cfm-panel-listeners.conf.in" "$nx_pkg/"
@@ -822,10 +728,10 @@ nx_case() { # NAME EXPECT(deploy|refuse) <http{} body, @L@ = live dir>
   printf '%s\n' '# OLD listeners' >"$nx_live/cfm-panel-listeners.conf"
   nx_before=$(snapshot "$nx_live")
   nx_out=$(PATH="$bin_dir:$PATH" CFM_CONFIG_DIR="$nx_pkg" \
-    sh -c '. "$1"; process_engine OpenResty "$2" "$3" "$4" "$5" openresty.service x' sh \
-    "$tmp/functions.sh" "$bin_dir/real-nginx" "$nx_pkg/openresty.conf" "$nx_live/nginx.conf" "$nx_live" 2>&1)
+    sh -c '. "$1"; process_engine edge2 "$2" "$3" "$4" "$5" edge2.service x' sh \
+    "$tmp/functions.sh" "$bin_dir/real-nginx" "$nx_pkg/edge2.conf" "$nx_live/nginx.conf" "$nx_live" 2>&1)
   if [ "$2" = deploy ]; then
-    cmp -s "$nx_live/nginx.conf" "$nx_pkg/openresty.conf" && cmp -s "$nx_live/trusted_proxies.conf" "$nx_pkg/trusted_proxies.conf" \
+    cmp -s "$nx_live/nginx.conf" "$nx_pkg/edge2.conf" && cmp -s "$nx_live/trusted_proxies.conf" "$nx_pkg/trusted_proxies.conf" \
       || { echo "FAIL: real nginx, $1: expected a deploy" >&2; printf '%s\n' "$nx_out" >&2; exit 1; }
   else
     [ "$(snapshot "$nx_live")" = "$nx_before" ] || { echo "FAIL: real nginx, $1: the live dir changed" >&2; printf '%s\n' "$nx_out" >&2; exit 1; }
@@ -872,13 +778,13 @@ nx_case semicolon-include refuse "include @L@/trusted_proxies.conf;include @L@/.
 $G"
 # A broken NEW sidecar: the real engine rejects it; live dir unchanged.
 nx_pkg="$tmp/nx-pkg-broken"; nx_live="$tmp/nx-live-broken"; rm -rf "$nx_pkg" "$nx_live"; mkdir -p "$nx_pkg" "$nx_live"
-printf 'events {}\nhttp {\ninclude %s/trusted_proxies.conf;\n%s\n}\n' "$nx_live" "$(printf '%s\n' "$G" | sed "s|@L@|$nx_live|g")" >"$nx_pkg/openresty.conf"
+printf 'events {}\nhttp {\ninclude %s/trusted_proxies.conf;\n%s\n}\n' "$nx_live" "$(printf '%s\n' "$G" | sed "s|@L@|$nx_live|g")" >"$nx_pkg/edge2.conf"
 printf '%s\n' 'this_is_not_a_directive;' >"$nx_pkg/trusted_proxies.conf"
 printf '%s\n' '192.0.2.1/32 1;' >"$nx_pkg/challenge_waf_bypass.conf"; cp "$configs/cfm-panel-listeners.conf.in" "$nx_pkg/"
 printf '%s\n' '# OLD trusted' >"$nx_live/trusted_proxies.conf"; printf '%s\n' '198.51.100.1/32 1;' >"$nx_live/challenge_waf_bypass.conf"
 nx_before=$(snapshot "$nx_live")
-PATH="$bin_dir:$PATH" CFM_CONFIG_DIR="$nx_pkg" sh -c '. "$1"; process_engine OpenResty "$2" "$3" "$4" "$5" openresty.service x' sh \
-  "$tmp/functions.sh" "$bin_dir/real-nginx" "$nx_pkg/openresty.conf" "$nx_live/nginx.conf" "$nx_live" >/dev/null 2>&1
+PATH="$bin_dir:$PATH" CFM_CONFIG_DIR="$nx_pkg" sh -c '. "$1"; process_engine edge2 "$2" "$3" "$4" "$5" edge2.service x' sh \
+  "$tmp/functions.sh" "$bin_dir/real-nginx" "$nx_pkg/edge2.conf" "$nx_live/nginx.conf" "$nx_live" >/dev/null 2>&1
 [ "$(snapshot "$nx_live")" = "$nx_before" ] || { echo "FAIL: real nginx: a broken new sidecar must leave the live dir unchanged" >&2; exit 1; }
 
 # The script's own trap lines (not a copy), for the signal cases below.
@@ -894,22 +800,22 @@ printf '%s\n' "$TRAPS" | awk 'NR==1&&$0!="trap cleanup_on_exit EXIT"{bad=1} NR==
 #     TERMs again on the rollback's own rename to that name).
 pkg="$tmp/pkg-term"; live="$tmp/live-term"
 mk_pkg "$pkg" "$live"; seed_live "$live"; before=$(snapshot "$live")
-PATH="$bin_dir:$PATH" CFM_CONFIG_DIR="$pkg" FAKE_OPENRESTY_ARGS="$tmp/or-term.args" \
+PATH="$bin_dir:$PATH" CFM_CONFIG_DIR="$pkg" FAKE_ENGINE_ARGS="$tmp/or-term.args" \
   FAKE_MV_KILL_AFTER=/challenge_waf_bypass.conf \
   TRAPS="$TRAPS" sh -c '. "$1"; eval "$TRAPS"
-    process_engine OpenResty "$2" "$3" "$4" "$5" openresty.service x' sh \
-  "$tmp/functions.sh" "$bin_dir/fake-openresty" "$pkg/openresty.conf" "$live/nginx.conf" "$live" >/dev/null 2>&1 || true   # the helper exits 1 on TERM, as the script does
+    process_engine edge2 "$2" "$3" "$4" "$5" edge2.service x' sh \
+  "$tmp/functions.sh" "$bin_dir/fake-engine" "$pkg/edge2.conf" "$live/nginx.conf" "$live" >/dev/null 2>&1 || true   # the helper exits 1 on TERM, as the script does
 assert_untouched "$live" "$before" "TERM during the renames"
 
 # 17. A TERM after the backup, before any rename: nothing deployed, so no
 #     .cfm-prepkg backup (or anything else) is left.
 pkg="$tmp/pkg-termbak"; live="$tmp/live-termbak"
 mk_pkg "$pkg" "$live"; seed_live "$live"; before=$(snapshot "$live")
-PATH="$bin_dir:$PATH" CFM_CONFIG_DIR="$pkg" FAKE_OPENRESTY_ARGS="$tmp/or-termbak.args" \
+PATH="$bin_dir:$PATH" CFM_CONFIG_DIR="$pkg" FAKE_ENGINE_ARGS="$tmp/or-termbak.args" \
   FAKE_CP_KILL_AFTER=.cfm-prepkg. \
   TRAPS="$TRAPS" sh -c '. "$1"; eval "$TRAPS"
-    process_engine OpenResty "$2" "$3" "$4" "$5" openresty.service x' sh \
-  "$tmp/functions.sh" "$bin_dir/fake-openresty" "$pkg/openresty.conf" "$live/nginx.conf" "$live" >/dev/null 2>&1 || true   # the helper exits 1 on TERM, as the script does
+    process_engine edge2 "$2" "$3" "$4" "$5" edge2.service x' sh \
+  "$tmp/functions.sh" "$bin_dir/fake-engine" "$pkg/edge2.conf" "$live/nginx.conf" "$live" >/dev/null 2>&1 || true   # the helper exits 1 on TERM, as the script does
 assert_untouched "$live" "$before" "TERM between the backup and the renames"
 
 # 18. Leftovers of a run killed hard (no trap) are cleared by the next run:
@@ -930,14 +836,14 @@ run_or "$pkg" "$live" >/dev/null
 #     leak into the second (a stray .cfm-old left, or a false alarm).
 pkgA="$tmp/pkg-twoA"; liveA="$tmp/live-twoA"; pkgB="$tmp/pkg-twoB"; liveB="$tmp/live-twoB"
 mk_pkg "$pkgA" "$liveA"; seed_live "$liveA"; mk_pkg "$pkgB" "$liveB"; seed_live "$liveB"
-out=$(PATH="$bin_dir:$PATH" FAKE_OPENRESTY_ARGS="$tmp/or-two.args" \
+out=$(PATH="$bin_dir:$PATH" FAKE_ENGINE_ARGS="$tmp/or-two.args" \
   FAKE_MV_FAIL=/cfm-panel-listeners.conf FAKE_MV_ONCE="$tmp/mv-once-19" \
   FAKE_MV_FAIL_FROM="$liveA/.challenge_waf_bypass.conf.cfm-old" FAKE_MV_FAIL_KEEP=1 \
   sh -c '. "$1"
-    CFM_CONFIG_DIR=$4; process_engine OpenResty "$2" "$4/openresty.conf" "$3/nginx.conf" "$3" openresty.service x
-    CFM_CONFIG_DIR=$6; process_engine OpenResty "$2" "$6/openresty.conf" "$5/nginx.conf" "$5" openresty.service x' sh \
-  "$tmp/functions.sh" "$bin_dir/fake-openresty" "$liveA" "$pkgA" "$liveB" "$pkgB" 2>&1)
-cmp -s "$liveB/nginx.conf" "$pkgB/openresty.conf" || { echo "FAIL: the second engine must deploy" >&2; printf '%s\n' "$out" >&2; exit 1; }
+    CFM_CONFIG_DIR=$4; process_engine edge2 "$2" "$4/edge2.conf" "$3/nginx.conf" "$3" edge2.service x
+    CFM_CONFIG_DIR=$6; process_engine edge2 "$2" "$6/edge2.conf" "$5/nginx.conf" "$5" edge2.service x' sh \
+  "$tmp/functions.sh" "$bin_dir/fake-engine" "$liveA" "$pkgA" "$liveB" "$pkgB" 2>&1)
+cmp -s "$liveB/nginx.conf" "$pkgB/edge2.conf" || { echo "FAIL: the second engine must deploy" >&2; printf '%s\n' "$out" >&2; exit 1; }
 if ls -A "$liveB" | rg -q 'cfm-old|cfm-new|cfm-absent'; then echo "FAIL: the first engine's state leaked into the second's cleanup" >&2; ls -A "$liveB" >&2; exit 1; fi
 [ "$(printf '%s\n' "$out" | rg -c 'a sidecar could not be restored')" = 1 ] || { echo "FAIL: exactly one engine may report a failed restore" >&2; printf '%s\n' "$out" >&2; exit 1; }
 
@@ -957,15 +863,15 @@ done
 #     the first one's "could not be restored".
 pkgA="$tmp/pkg-r21A"; liveA="$tmp/live-r21A"; pkgB="$tmp/pkg-r21B"; liveB="$tmp/live-r21B"
 mk_pkg "$pkgA" "$liveA"; seed_live "$liveA"; mk_pkg "$pkgB" "$liveB"; seed_live "$liveB"
-out=$(PATH="$bin_dir:$PATH" FAKE_OPENRESTY_ARGS="$tmp/or-21.args" \
+out=$(PATH="$bin_dir:$PATH" FAKE_ENGINE_ARGS="$tmp/or-21.args" \
   FAKE_MV_FAIL=/cfm-panel-listeners.conf FAKE_MV_ONCE="$tmp/mv-once-21" \
   FAKE_MV_FAIL_FROM="$liveA/.challenge_waf_bypass.conf.cfm-old" \
   FAKE_INSTALL_FAIL="$liveB/.nginx.conf.cfm-new" \
   sh -c '. "$1"
-    CFM_CONFIG_DIR=$4; process_engine OpenResty "$2" "$4/openresty.conf" "$3/nginx.conf" "$3" openresty.service x
+    CFM_CONFIG_DIR=$4; process_engine edge2 "$2" "$4/edge2.conf" "$3/nginx.conf" "$3" edge2.service x
     echo ===B===
-    CFM_CONFIG_DIR=$6; process_engine OpenResty "$2" "$6/openresty.conf" "$5/nginx.conf" "$5" openresty.service x' sh \
-  "$tmp/functions.sh" "$bin_dir/fake-openresty" "$liveA" "$pkgA" "$liveB" "$pkgB" 2>&1)
+    CFM_CONFIG_DIR=$6; process_engine edge2 "$2" "$6/edge2.conf" "$5/nginx.conf" "$5" edge2.service x' sh \
+  "$tmp/functions.sh" "$bin_dir/fake-engine" "$liveA" "$pkgA" "$liveB" "$pkgB" 2>&1)
 outB=${out#*===B===}
 printf '%s\n' "$outB" | rg -q 'leaving existing sidecars' && ! printf '%s\n' "$outB" | rg -q 'could not be restored' \
   || { echo "FAIL: the second engine's message must not inherit the first one's failed restore" >&2; printf '%s\n' "$out" >&2; exit 1; }
@@ -974,10 +880,10 @@ printf '%s\n' "$outB" | rg -q 'leaving existing sidecars' && ! printf '%s\n' "$o
 #     never overwritten: the deploy is refused and the file kept.
 pkg="$tmp/pkg-pid"; live="$tmp/live-pid"
 mk_pkg "$pkg" "$live"; seed_live "$live"
-out=$(PATH="$bin_dir:$PATH" CFM_CONFIG_DIR="$pkg" FAKE_OPENRESTY_ARGS="$tmp/or-pid.args" \
+out=$(PATH="$bin_dir:$PATH" CFM_CONFIG_DIR="$pkg" FAKE_ENGINE_ARGS="$tmp/or-pid.args" \
   sh -c '. "$1"; printf "%s\n" precious >"$5/.trusted_proxies.conf.cfm-old.$$"
-    process_engine OpenResty "$2" "$3" "$4" "$5" openresty.service x' sh \
-  "$tmp/functions.sh" "$bin_dir/fake-openresty" "$pkg/openresty.conf" "$live/nginx.conf" "$live" 2>&1)
+    process_engine edge2 "$2" "$3" "$4" "$5" edge2.service x' sh \
+  "$tmp/functions.sh" "$bin_dir/fake-engine" "$pkg/edge2.conf" "$live/nginx.conf" "$live" 2>&1)
 kept=$(ls -A "$live" | rg '^\.trusted_proxies\.conf\.cfm-old\.' || true)
 [ -n "$kept" ] && [ "$(cat "$live/$kept")" = precious ] || { echo "FAIL: a same-PID .cfm-old copy must be kept" >&2; ls -A "$live" >&2; exit 1; }
 [ "$(cat "$live/trusted_proxies.conf")" = "OLD trusted" ] || { echo "FAIL: a same-PID .cfm-old copy must block the deploy" >&2; exit 1; }
@@ -987,16 +893,16 @@ printf '%s\n' "$out" | rg -q 'already exists \(from an interrupted earlier run' 
 #     silently), or lists only some: nothing deployed - the guard can't see.
 pkg="$tmp/pkg-nolist"; live="$tmp/live-nolist"
 mk_pkg "$pkg" "$live"; seed_live "$live"; before=$(snapshot "$live")
-out=$(PATH="$bin_dir:$PATH" CFM_CONFIG_DIR="$pkg" sh -c '. "$1"; process_engine OpenResty "$2" "$3" "$4" "$5" openresty.service x' sh \
-  "$tmp/functions.sh" "$bin_dir/fake-nolist" "$pkg/openresty.conf" "$live/nginx.conf" "$live" 2>&1)
+out=$(PATH="$bin_dir:$PATH" CFM_CONFIG_DIR="$pkg" sh -c '. "$1"; process_engine edge2 "$2" "$3" "$4" "$5" edge2.service x' sh \
+  "$tmp/functions.sh" "$bin_dir/fake-nolist" "$pkg/edge2.conf" "$live/nginx.conf" "$live" 2>&1)
 assert_untouched "$live" "$before" "engine that listed no files"
 printf '%s\n' "$out" | rg -q 'did not list .*; cannot confirm' || { echo "FAIL: a missing file list must be reported" >&2; printf '%s\n' "$out" >&2; exit 1; }
 
 # 24. An engine without -T (too old): nothing deployed, said plainly.
 pkg="$tmp/pkg-old"; live="$tmp/live-old"
 mk_pkg "$pkg" "$live"; seed_live "$live"; before=$(snapshot "$live")
-out=$(PATH="$bin_dir:$PATH" CFM_CONFIG_DIR="$pkg" sh -c '. "$1"; process_engine OpenResty "$2" "$3" "$4" "$5" openresty.service x' sh \
-  "$tmp/functions.sh" "$bin_dir/fake-old" "$pkg/openresty.conf" "$live/nginx.conf" "$live" 2>&1)
+out=$(PATH="$bin_dir:$PATH" CFM_CONFIG_DIR="$pkg" sh -c '. "$1"; process_engine edge2 "$2" "$3" "$4" "$5" edge2.service x' sh \
+  "$tmp/functions.sh" "$bin_dir/fake-old" "$pkg/edge2.conf" "$live/nginx.conf" "$live" 2>&1)
 assert_untouched "$live" "$before" "engine without -T"
 printf '%s\n' "$out" | rg -q 'has no -T option' || { echo "FAIL: an engine without -T must be reported" >&2; printf '%s\n' "$out" >&2; exit 1; }
 
@@ -1004,10 +910,10 @@ printf '%s\n' "$out" | rg -q 'has no -T option' || { echo "FAIL: an engine witho
 #     first one found).
 pkg="$tmp/pkg-pid2"; live="$tmp/live-pid2"
 mk_pkg "$pkg" "$live"; seed_live "$live"
-PATH="$bin_dir:$PATH" CFM_CONFIG_DIR="$pkg" FAKE_OPENRESTY_ARGS="$tmp/or-pid2.args" \
+PATH="$bin_dir:$PATH" CFM_CONFIG_DIR="$pkg" FAKE_ENGINE_ARGS="$tmp/or-pid2.args" \
   sh -c '. "$1"; for n in trusted_proxies.conf challenge_waf_bypass.conf; do printf "%s\n" "precious $n" >"$5/.$n.cfm-old.$$"; done
-    process_engine OpenResty "$2" "$3" "$4" "$5" openresty.service x' sh \
-  "$tmp/functions.sh" "$bin_dir/fake-openresty" "$pkg/openresty.conf" "$live/nginx.conf" "$live" >/dev/null 2>&1
+    process_engine edge2 "$2" "$3" "$4" "$5" edge2.service x' sh \
+  "$tmp/functions.sh" "$bin_dir/fake-engine" "$pkg/edge2.conf" "$live/nginx.conf" "$live" >/dev/null 2>&1
 [ "$(ls -A "$live" | rg -c '\.cfm-old\.')" = 2 ] || { echo "FAIL: every same-PID .cfm-old copy must be kept" >&2; ls -A "$live" >&2; exit 1; }
 
 # 26. The run lock: a second run waits, and gives up (no deploy) if the lock
@@ -1058,7 +964,7 @@ assert_untouched "$live" "$before" "rollback (inode case)"
 pkg="$tmp/pkg-amp"; live="$tmp/live&amp"
 mk_pkg "$pkg" "$live"; seed_live "$live"
 out=$(run_or "$pkg" "$live")
-cmp -s "$live/trusted_proxies.conf" "$pkg/trusted_proxies.conf" && cmp -s "$live/nginx.conf" "$pkg/openresty.conf" \
+cmp -s "$live/trusted_proxies.conf" "$pkg/trusted_proxies.conf" && cmp -s "$live/nginx.conf" "$pkg/edge2.conf" \
   || { echo "FAIL: a live dir with & in its path must deploy" >&2; printf '%s\n' "$out" >&2; exit 1; }
 
 # 31. The real script ignores SIGPIPE, and its children inherit that: a reader
@@ -1071,13 +977,13 @@ pp_pkg="$tmp/pp-pkg"; pp_live="$tmp/pp-live"; rm -rf "$pp_pkg" "$pp_live"; mkdir
   printf 'events {}\nhttp {\ninclude %s/trusted_proxies.conf;\ngeo $cfm_x {\n    default 0;\n    include %s/challenge_waf_bypass.conf;\n}\ninclude %s/cfm-panel-listeners.conf;\n' "$pp_live" "$pp_live" "$pp_live"
   i=0; while [ "$i" -lt 60000 ]; do printf '    # padding line %s\n' "$i"; i=$((i + 1)); done
   printf '}\n'
-} >"$pp_pkg/openresty.conf"
+} >"$pp_pkg/edge2.conf"
 printf '%s\n' '# new trusted' >"$pp_pkg/trusted_proxies.conf"; printf '%s\n' '192.0.2.1/32 1;' >"$pp_pkg/challenge_waf_bypass.conf"
 cp "$configs/cfm-panel-listeners.conf.in" "$pp_pkg/"
 pp_out=$(PATH="$bin_dir:$PATH" CFM_CONFIG_DIR="$pp_pkg" \
-  sh -c 'trap "" PIPE; . "$1"; process_engine OpenResty "$2" "$3" "$4" "$5" openresty.service x' sh \
-  "$tmp/functions.sh" "$bin_dir/real-nginx" "$pp_pkg/openresty.conf" "$pp_live/nginx.conf" "$pp_live" 2>&1)
-cmp -s "$pp_live/nginx.conf" "$pp_pkg/openresty.conf" || { echo "FAIL: the large-config deploy must succeed" >&2; printf '%s\n' "$pp_out" >&2; exit 1; }
+  sh -c 'trap "" PIPE; . "$1"; process_engine edge2 "$2" "$3" "$4" "$5" edge2.service x' sh \
+  "$tmp/functions.sh" "$bin_dir/real-nginx" "$pp_pkg/edge2.conf" "$pp_live/nginx.conf" "$pp_live" 2>&1)
+cmp -s "$pp_live/nginx.conf" "$pp_pkg/edge2.conf" || { echo "FAIL: the large-config deploy must succeed" >&2; printf '%s\n' "$pp_out" >&2; exit 1; }
 if printf '%s\n' "$pp_out" | rg -qi 'broken pipe|couldn.t write|write error'; then
   echo "FAIL: a deploy with SIGPIPE ignored printed broken-pipe noise:" >&2; printf '%s\n' "$pp_out" | rg -i 'broken pipe|couldn.t write|write error' >&2; exit 1
 fi
@@ -1124,7 +1030,7 @@ for kv in 08:8 010:10 18446744073709551615:14 99999999999999999999:14; do
   i=1; while [ "$i" -le 13 ]; do : >"$live/nginx.conf.cfm-prepkg.202601$(printf '%02d' "$i")120000"; i=$((i + 1)); done
   rc=0; out=$(CFM_PREPKG_KEEP=$k run_or "$pkg" "$live") || rc=$?
   [ "$rc" = 0 ] || { echo "FAIL: CFM_PREPKG_KEEP=$k: the helper died (rc=$rc)" >&2; printf '%s\n' "$out" >&2; exit 1; }
-  cmp -s "$live/nginx.conf" "$pkg/openresty.conf" || { echo "FAIL: CFM_PREPKG_KEEP=$k must not break the deploy" >&2; printf '%s\n' "$out" >&2; exit 1; }
+  cmp -s "$live/nginx.conf" "$pkg/edge2.conf" || { echo "FAIL: CFM_PREPKG_KEEP=$k must not break the deploy" >&2; printf '%s\n' "$out" >&2; exit 1; }
   got=$(ls -A "$live" | rg -c '^nginx\.conf\.cfm-prepkg\.[0-9]{14}$')
   [ "$got" = "$want" ] || { echo "FAIL: CFM_PREPKG_KEEP=$k must keep $want backups (decimal), got $got" >&2; exit 1; }
 done
@@ -1158,12 +1064,10 @@ before=$(snapshot "$live")
 run_or "$pkg" "$live" 1 >/dev/null
 assert_untouched "$live" "$before" "failed deploy with old backups"
 
-# 35. The logrotate.service drop-in (EL9 ProtectSystem=full made /usr, and so
-# the OpenResty logs, read-only to the daily run): installed once with a
-# systemd reload, left alone (no reload) when current, refreshed when it
-# differs, and never a reason to fail.
-cp configs/cfm-logrotate-systemd.conf "$configs/" # the shipped file itself
-dropin="$tmp/systemd/logrotate.service.d/cfm-openresty.conf"
+# 35. The logrotate.service drop-in older packages installed for the OpenResty
+# logs (OpenResty support was removed 2026-12-13): removed with one systemd
+# reload, nothing (no reload) when it is not there, and never a reason to fail.
+dropin="$tmp/systemd/logrotate.service.d/cfm-edge2.conf"
 reloads="$tmp/systemctl.calls"
 cat >"$bin_dir/fake-systemctl" <<EOF_SC
 #!/bin/sh
@@ -1172,24 +1076,25 @@ EOF_SC
 chmod 0755 "$bin_dir/fake-systemctl"
 run_dropin() {
   CFM_CONFIG_DIR="$configs" CFM_LOGROTATE_DROPIN_DST="$dropin" CFM_SYSTEMCTL="$bin_dir/fake-systemctl" \
-    sh -c '. "$1"; deploy_logrotate_dropin' sh "$tmp/functions.sh"
+    sh -c '. "$1"; remove_logrotate_dropin' sh "$tmp/functions.sh"
 }
 out=$(run_dropin)
-cmp -s "$configs/cfm-logrotate-systemd.conf" "$dropin" || { echo "FAIL: the drop-in was not installed" >&2; printf '%s\n' "$out" >&2; exit 1; }
-rg -q '^ReadWritePaths=-/usr/local/openresty/nginx/logs$' "$dropin" || { echo "FAIL: the drop-in does not open the OpenResty log dir (with a leading -)" >&2; exit 1; }
-[ "$(cat "$reloads" 2>/dev/null)" = "daemon-reload" ] || { echo "FAIL: installing the drop-in must reload systemd once" >&2; cat "$reloads" >&2; exit 1; }
+[ ! -e "$reloads" ] && [ -z "$out" ] || { echo "FAIL: no drop-in: nothing to say, no reload" >&2; printf '%s\n' "$out" >&2; exit 1; }
+mkdir -p "$(dirname "$dropin")"
+printf '[Service]\nReadWritePaths=-/usr/local/openresty/nginx/logs\n' >"$dropin"
+out=$(run_dropin)
+[ ! -e "$dropin" ] && [ ! -d "$(dirname "$dropin")" ] || { echo "FAIL: the stale drop-in (and its empty dir) was not removed" >&2; printf '%s\n' "$out" >&2; exit 1; }
+[ "$(cat "$reloads" 2>/dev/null)" = "daemon-reload" ] || { echo "FAIL: removing the drop-in must reload systemd once" >&2; cat "$reloads" >&2; exit 1; }
 run_dropin >/dev/null
-[ "$(wc -l <"$reloads")" -eq 1 ] || { echo "FAIL: a current drop-in must not reload systemd again" >&2; exit 1; }
-echo "# stale" >"$dropin"
-run_dropin >/dev/null
-cmp -s "$configs/cfm-logrotate-systemd.conf" "$dropin" && [ "$(wc -l <"$reloads")" -eq 2 ] \
-  || { echo "FAIL: a stale drop-in must be refreshed with a reload" >&2; exit 1; }
-rg -q 'deploy_logrotate_dropin' "$tmp/functions.sh" && awk '/^deploy_logrotate_cron\(\)/,/^}/' "$tmp/functions.sh" | rg -q '^ *deploy_logrotate_dropin$' \
-  || { echo "FAIL: the package deploy no longer installs the drop-in (deploy_logrotate_cron calls it)" >&2; exit 1; }
+[ "$(wc -l <"$reloads")" -eq 1 ] || { echo "FAIL: a second run must not reload systemd again" >&2; exit 1; }
+awk '/^deploy_logrotate_cron\(\)/,/^}/' "$tmp/functions.sh" | rg -q '^ *remove_logrotate_dropin$' \
+  || { echo "FAIL: the package deploy no longer removes the stale drop-in (deploy_logrotate_cron calls it)" >&2; exit 1; }
+rg -q 'deploy_logrotate_dropin|cfm-logrotate-systemd' scripts/package-proxy-config-deploy.sh \
+  && { echo "FAIL: the deploy still installs the OpenResty logrotate drop-in" >&2; exit 1; }
 
 # 16. The cfm-edge config tests create its log files (nginx -t opens every
-#     access_log/error_log it names). On a node whose live edge is still
-#     openresty, the EMPTY files they created must go again, or edgelog
+#     access_log/error_log it names). On a node whose live edge is not
+#     cfm-edge yet, the EMPTY files they created must go again, or edgelog
 #     (newest mtime wins) reads cfm-edge's empty logs instead of the live
 #     edge's. Files that were there before, files with content, and anything
 #     while cfm-edge.service is active are kept.
@@ -1200,7 +1105,7 @@ el_reset() {
 }
 el_run() { # FAKE_CFMEDGE_ACTIVE, then the shell body run between snapshot and drop
   PATH="$bin_dir:$PATH" CFM_CONFIG_DIR="$configs" CFM_CFMEDGE_LOG_DIR="$el" FAKE_CFMEDGE_ACTIVE="$1" \
-    FAKE_OPENRESTY_ARGS="$tmp/el.args" \
+    FAKE_ENGINE_ARGS="$tmp/el.args" \
     sh -c '. "$1"; snapshot_cfmedge_logs; eval "$2"; drop_test_created_cfmedge_logs' sh "$tmp/functions.sh" "$2" 2>&1
 }
 el_list() { (cd "$el" && find . -maxdepth 1 -type f | sort | tr '\n' ' '); }

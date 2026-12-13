@@ -115,11 +115,9 @@ apt install cfm cfm-edge          # Debian / Ubuntu
 bash /usr/share/cfm/scripts/install-edge.sh     # prepares cfm-edge only: no start, no DNAT
 ```
 
-**OpenResty is the fallback**, for a node where cfm-edge cannot run (or a bad
-cfm-edge build): `cfm-edge.conf` is rendered from `openresty.conf`, so it runs
-the same config and Lua, built by someone else
-(`bash /usr/share/cfm/scripts/install-openresty.sh`). Angie is no longer
-supported (removed 2026-12).
+cfm-edge is the only supported edge: Angie and OpenResty support were removed
+in 2026-12. A package upgrade on a node that still runs either warns loudly and
+deploys nothing to it; move it to cfm-edge with `install-edge.sh`.
 
 None of the installers starts, stops or swaps a running edge, nor touches the
 DNAT (`install-edge.sh` prints the switch). All run the same CFM Lua
@@ -166,7 +164,7 @@ tokens, stores) lives in `/var/lib/cfm/`.
 | `cfm.dnat_bypass` / `cfm.dnat_cpanel_bypass` | sources that skip the web / panel DNAT | [`docs/dnat-bypass.md`](docs/dnat-bypass.md) |
 | `kernsec.conf` / `lsm.conf` | kernel hardening and BPF LSM policy | kernsec / cfm-lsm docs |
 | `cfm_waf_config.lua` (optional) | per-rule WAF mode overrides; the daemon copies it for the edge, then reload the edge | [`docs/waf.md`](docs/waf.md) "Promoting a rule" |
-| `cfm-edge.conf` / `openresty.conf` | the edge configuration (`cfm-edge.conf` is rendered from `openresty.conf`) | |
+| `cfm-edge.conf` | the edge configuration, deployed to `/etc/cfm-edge/` | |
 
 **GeoIP / ASN data.** With `MAXMIND_ACCOUNT_ID` and `MAXMIND_LICENSE_KEY` set,
 CFM downloads MaxMind GeoLite2; otherwise IPLocate's open databases, saved under

@@ -28,9 +28,9 @@ const (
 	ScopeCPanel DNATScope = "cpanel"
 )
 
-// edgeHealthPath is the only localhost-only endpoint openresty/cfm-edge currently
-// expose that is suitable for a Lua-aware readiness check. See
-// configs/openresty.conf and configs/cfm-edge.conf (`location = /__ssl_debug`).
+// edgeHealthPath is the only localhost-only endpoint cfm-edge currently
+// exposes that is suitable for a Lua-aware readiness check. See
+// configs/cfm-edge.conf (`location = /__ssl_debug`).
 const edgeHealthPath = "/__ssl_debug"
 
 var webDNATIntentPath = "/var/lib/cfm/dnat_enabled"

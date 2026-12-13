@@ -1,21 +1,20 @@
 #!/bin/sh
-# cfm-edge-listen-v6.sh — decide whether the edge (the cfm-edge package or
-# OpenResty; "edge" in this script's name is the role) listens
-# on IPv6, and write or remove the two listen sidecars the main config
+# cfm-edge-listen-v6.sh — decide whether the edge (the cfm-edge package;
+# "edge" in this script's name is the role) listens on IPv6, and write or remove the two listen sidecars the main config
 # includes (docs/edge-ipv6.md):
 #
 #   <engine conf dir>/cfm-listen-v6-http.conf    listen [::]:9080;
 #   <engine conf dir>/cfm-listen-v6-https.conf   listen [::]:9043 ssl; + quic
 #
-# configs/openresty.conf (and cfm-edge.conf, rendered from it) include them through a glob
+# configs/cfm-edge.conf includes them through a glob
 # (cfm-listen-v6-http.con[f]), so an ABSENT file is fine and means IPv4 only.
 # That is the fail-safe state: anything unknown removes the files.
 #
 # Why it is not a static `listen [::]` in the reference conf: on a host
 # without an IPv6 stack (ipv6.disable=1) that listen fails the config test and
 # the edge does not start. So this runs before every edge start
-# (cfm-edge-listen-v6.service, pulled in by a drop-in on openresty.service /
-# cfm-edge.service) and from the package deploy, and decides
+# (cfm-edge-listen-v6.service, pulled in by a drop-in on cfm-edge.service)
+# and from the package deploy, and decides
 # from the host:
 #
 # Whether a node may listen on IPv6 at all is EDGE_LISTEN_V6 in cfm.conf: on
@@ -56,10 +55,9 @@
 # prestart and deploy never reload.
 #
 # Usage: cfm-edge-listen-v6.sh [render|prepare|prestart|deploy|status] [engine]
-#   engine    (optional: OpenResty or cfm-edge, case-insensitive) act on
-#             that engine alone, never the others (install-edge.sh runs
-#             `prepare cfm-edge`; the OpenResty installer renders
-#             every engine found)
+#   engine    (optional: cfm-edge, case-insensitive) act on that engine
+#             alone, never the others (install-edge.sh runs
+#             `prepare cfm-edge`)
 #   render    (default; by hand, the installers) decide and write/remove the
 #             files for every engine found; the ONLY action that turns IPv6 on
 #             for a running edge (it reloads it and confirms the listen)
@@ -82,14 +80,13 @@
 #             origin does not trust ::1" from cfm realip. An origin that stops
 #             listening on IPv6 for good keeps the edge's IPv6 until the next
 #             render (by hand).
-#             It walks EVERY engine, whichever edge unit is starting: the
-#             oneshot is pulled in by the drop-in on each edge unit, and
-#             systemd tells it nothing about which one (no argument, no
-#             environment; only a template unit per edge could), and the walk
+#             It walks EVERY engine (cfm-edge is the only one since
+#             OpenResty's removal, 2026-12-13), whichever edge unit is
+#             starting: the oneshot is pulled in by the drop-in on each edge
+#             unit, and systemd tells it nothing about which one, and the walk
 #             is also what removes a stopped or removed engine's stale files.
-#             So the start of openresty config-tests an idle cfm-edge
-#             that has IPv6 files, and that test creates cfm-edge's logs: the
-#             empty ones it created are removed again (engine_test).
+#             A config test of an idle cfm-edge creates its logs: the empty
+#             ones it created are removed again (engine_test).
 #   deploy    (the package deploy, package-proxy-config-deploy.sh) prestart's
 #             keep / remove rules, but it never writes files that are not
 #             there (it tells the operator to run render) and never reloads
@@ -120,7 +117,7 @@ CFM_PROC_ROOT=${CFM_PROC_ROOT:-/proc}
 CFM_SYSTEMCTL=${CFM_SYSTEMCTL:-systemctl}
 CFM_V6_CONFIRM_TRIES=${CFM_V6_CONFIRM_TRIES:-10}
 
-# The edge's listener ports (configs/openresty.conf / cfm-edge.conf `listen 9080;`
+# The edge's listener ports (configs/cfm-edge.conf `listen 9080;`
 # and `listen 9043 ssl;`). check_edge_listen_v6.sh pins them to the confs.
 V6_HTTP_PORT=9080
 V6_HTTPS_PORT=9043
@@ -457,10 +454,9 @@ engine_test() {
 }
 
 # The cfm-edge config test and its logs. On a node prepared with
-# install-edge.sh whose live edge is still OpenResty, every edge start
-# runs this script (prestart walks every engine, see the header), and with
-# cfm-edge's IPv6 files in place it config-tests the idle cfm-edge: without
-# this, each openresty start left fresh EMPTY files in /var/log/cfm-edge,
+# install-edge.sh whose live edge is not cfm-edge yet, every run of this
+# script with cfm-edge's IPv6 files in place config-tests the idle cfm-edge:
+# without this, each run left fresh EMPTY files in /var/log/cfm-edge,
 # and internal/edgelog (the newest mtime wins) then read cfm-edge's empty logs
 # instead of the live edge's (edge_error_tail, ip_forensics, whats_wrong).
 # The rule is install-edge.sh's (snapshot_edge_logs / cfm_edge_may_run /
@@ -600,7 +596,7 @@ reload_and_confirm() {
     return 0
 }
 
-# unit_of ENGINE: its systemd unit (OpenResty -> openresty.service).
+# unit_of ENGINE: its systemd unit (cfm-edge -> cfm-edge.service).
 unit_of() {
     printf '%s.service' "$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
 }
@@ -837,13 +833,9 @@ engines() {
     # An engine is listed when its binary OR its conf dir exists: a removed
     # engine's leftover files must still be cleaned up (they would keep
     # `cfm realip` demanding ::1); with no binary they are always removed.
-    # Angie (support removed 2026-12-13) is no longer walked: `cfm realip`
-    # no longer reads its /etc/angie/cfm-listen-v6-*.conf, and package
+    # Angie and OpenResty (support removed 2026-12-13) are no longer walked:
+    # `cfm realip` no longer reads their cfm-listen-v6-*.conf, and package
     # removal still deletes them.
-    e_bin=$(first_executable /usr/local/openresty/nginx/sbin/nginx /usr/bin/openresty /usr/local/openresty/bin/openresty || true)
-    if [ -n "$e_bin" ] || [ -d /usr/local/openresty/nginx/conf ]; then
-        printf 'OpenResty|%s|%s|%s\n' "$e_bin" /usr/local/openresty/nginx/conf /usr/local/openresty/nginx/conf/nginx.conf
-    fi
     # cfm-edge (chrismfz/cfm-edge): its unit is cfm-edge.service (unit_of).
     e_bin=$(first_executable /usr/sbin/cfm-edge || true)
     if [ -n "$e_bin" ] || [ -d /etc/cfm-edge ]; then
@@ -854,7 +846,7 @@ engines() {
 
 main() {
     action=${1:-render}
-    # An optional engine name (OpenResty | cfm-edge, case-insensitive):
+    # An optional engine name (cfm-edge, case-insensitive):
     # act on that engine alone, never the others (install-edge.sh's
     # `prepare cfm-edge`).
     only=$(printf '%s' "${2:-}" | tr 'A-Z' 'a-z')
@@ -871,7 +863,7 @@ main() {
             ;;
     esac
     if [ -n "$only" ] && ! engines | awk -F'|' -v want="$only" 'tolower($1) == want { f = 1 } END { exit f ? 0 : 1 }'; then
-        log "no edge engine named \"$only\" here (OpenResty or cfm-edge, as found); nothing done"
+        log "no edge engine named \"$only\" here (cfm-edge, as found); nothing done"
         return 0
     fi
     m=$(mode)

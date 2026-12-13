@@ -597,7 +597,7 @@ var edgeEngineUnits = func() map[string]bool {
 // evalServices flags failed/inactive/flapping units. edgeService is the resolved
 // active edge engine (from the health snapshot, lowercased, no ".service"); when
 // non-empty it suppresses state faults for the IDLE alternate edge engine — the
-// classic false "openresty.service failed" on a cfm-edge node. Explicitly-disabled
+// classic false "nginx.service failed" on a cfm-edge node. Explicitly-disabled
 // non-edge services are also not treated as current state faults: systemd can keep
 // a stale failed state for a unit that is intentionally disabled. Edge engines
 // retain the stricter fail-safe behavior when the active engine is unresolved.
@@ -621,7 +621,7 @@ func evalServices(body json.RawMessage, edgeService string) []finding {
 		if u.Load == "not-found" || u.Load == "masked" {
 			continue
 		}
-		// Skip the idle alternate edge engine (e.g. a failed/disabled openresty
+		// Skip the idle alternate edge engine (e.g. a failed/disabled nginx
 		// while cfm-edge owns the edge). Suppress ONLY when the active edge resolved
 		// to a KNOWN engine (edgeEngineUnits[edgeService]) and this is a DIFFERENT
 		// edge engine. Fail-safe: any value that is not a known engine — the

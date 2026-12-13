@@ -304,8 +304,8 @@ export const BOT_GROUPS = Object.freeze([
     hint: "GPTBot, ChatGPT-User, OAI-SearchBot, ClaudeBot, Claude-User, Claude-SearchBot, anthropic-ai, Bytespider, CCBot, Amazonbot, PerplexityBot, Google-Extended, ReflectionBot, ExaSearchBot",
     // Claude-User is also the User-Agent of the claude.ai MCP connector behind
     // /cfm-admin/mcp, and that is fine: traffic rules never see cfm-admin —
-    // `location ^~ /cfm-admin/` is `access_by_lua_block { return; }` in both
-    // openresty.conf and cfm-edge.conf, so cfm.lua Step 3 is skipped for it (only
+    // `location ^~ /cfm-admin/` is `access_by_lua_block { return; }` in
+    // cfm-edge.conf, so cfm.lua Step 3 is skipped for it (only
     // /cfm-admin/login runs through cfm.lua). A "*"-scoped bot rule carrying
     // Claude-User cannot lock the operator out.
     patterns: ["*GPTBot*", "*ChatGPT-User*", "*OAI-SearchBot*", "*ClaudeBot*", "*Claude-User*", "*Claude-SearchBot*", "*anthropic-ai*", "*Bytespider*", "*CCBot*", "*Amazonbot*", "*PerplexityBot*", "*Google-Extended*", "*ReflectionBot*", "*ExaSearchBot*"],

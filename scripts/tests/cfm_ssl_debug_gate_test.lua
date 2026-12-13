@@ -1,7 +1,7 @@
 -- Behaviour test for the /__ssl_debug loopback gate (audit F56).
 --
--- The four /__ssl_debug blocks (openresty.conf + cfm-edge.conf, ×2 server blocks
--- each) gained a Lua loopback gate that mirrors /cfm-admin/purge-ip: it calls
+-- The two /__ssl_debug blocks (cfm-edge.conf, one per server block)
+-- gained a Lua loopback gate that mirrors /cfm-admin/purge-ip: it calls
 -- cfm_purge.check_loopback() on the un-forgeable $realip_remote_addr and 403s a
 -- request whose real peer is not loopback (closing the CF-Connecting-IP forge of
 -- the coarse `allow 127.0.0.1`). Two properties matter and are locked here:
@@ -12,7 +12,7 @@
 --      must FAIL OPEN (still 200) rather than turn the probe into a false down.
 --
 -- `gate()` below is a faithful copy of the content_by_lua_block in the config;
--- keep it in sync with configs/{openresty,cfm-edge}.conf `location = /__ssl_debug`.
+-- keep it in sync with configs/cfm-edge.conf `location = /__ssl_debug`.
 -- The real matcher (check_loopback semantics) is separately locked by
 -- cfm_purge_test.lua — here we mock cfm_purge to drive the gate's control flow.
 

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"cfm/internal/dnat"
+	"cfm/internal/edgeengine"
 )
 
 type recorder struct {
@@ -107,7 +108,8 @@ func TestSummaryOutput(t *testing.T) {
 		LastProbe: dnat.ProbeResult{At: at, OK: true},
 		PanelOn:   true, PanelPriority: -101,
 	}
-	d, out, _ := testDeps(&recorder{}, s, []string{"cfm-edge: listening on IPv6 too (ready)", "OpenResty: IPv4 only"}, nil)
+	withSecondEdgeProfile(t)
+	d, out, _ := testDeps(&recorder{}, s, []string{"cfm-edge: listening on IPv6 too (ready)", "edge2: IPv4 only"}, nil)
 	if rc := run(nil, d); rc != 0 {
 		t.Fatalf("rc=%d", rc)
 	}
@@ -123,7 +125,7 @@ func TestSummaryOutput(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, out.String())
 		}
 	}
-	if strings.Contains(out.String(), "OpenResty: IPv4 only") {
+	if strings.Contains(out.String(), "edge2: IPv4 only") {
 		t.Errorf("the summary showed an inactive engine's IPv6 line:\n%s", out.String())
 	}
 	if strings.Contains(out.String(), "! ") {
@@ -178,12 +180,13 @@ func TestSummaryFlagsWhatNeedsALook(t *testing.T) {
 }
 
 func TestActiveEngineLines(t *testing.T) {
-	all := []string{"OpenResty: IPv4 only", "cfm-edge: listening", `WARNING: EDGE_LISTEN_V6 = "x" is not a value; treating it as off`}
+	withSecondEdgeProfile(t)
+	all := []string{"edge2: IPv4 only", "cfm-edge: listening", `WARNING: EDGE_LISTEN_V6 = "x" is not a value; treating it as off`}
 	for active, want := range map[string][]string{
-		"cfm-edge":  {"cfm-edge: listening", all[2]},
-		"openresty": {"OpenResty: IPv4 only", all[2]},
-		"":          all,
-		"unknown":   all,
+		"cfm-edge": {"cfm-edge: listening", all[2]},
+		"edge2":    {"edge2: IPv4 only", all[2]},
+		"":         all,
+		"unknown":  all,
 	} {
 		if got := activeEngineLines(all, active); !reflect.DeepEqual(got, want) {
 			t.Errorf("%q: got %q want %q", active, got, want)
@@ -197,8 +200,8 @@ func TestActiveEngineLines(t *testing.T) {
 }
 
 func TestIPv6Lines(t *testing.T) {
-	got := ipv6Lines("CFM edge IPv6 listen: cfm-edge: IPv4 only (off)\n\nCFM edge IPv6 listen: OpenResty: listening\nother line\n")
-	want := []string{"cfm-edge: IPv4 only (off)", "OpenResty: listening", "other line"}
+	got := ipv6Lines("CFM edge IPv6 listen: cfm-edge: IPv4 only (off)\n\nCFM edge IPv6 listen: edge2: listening\nother line\n")
+	want := []string{"cfm-edge: IPv4 only (off)", "edge2: listening", "other line"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %q", got)
 	}
@@ -291,4 +294,17 @@ func TestIPv6AvailablePhrases(t *testing.T) {
 			t.Errorf("cfm-edge-listen-v6.sh no longer prints %q: ipv6Available (internal/edgecli) reads it", p)
 		}
 	}
+}
+
+// withSecondEdgeProfile adds a fake second engine for the test: cfm-edge is
+// the only real one since OpenResty's removal (2026-12-13), and the per-engine
+// line filtering still needs a second engine to filter out.
+func withSecondEdgeProfile(t *testing.T) {
+	t.Helper()
+	orig := edgeengine.Profiles
+	t.Cleanup(func() { edgeengine.Profiles = orig })
+	edgeengine.Profiles = append(append([]edgeengine.Profile(nil), orig...), edgeengine.Profile{
+		Name: "edge2", Binaries: []string{"/nonexistent/edge2/sbin/edge2"}, ConfDir: "/nonexistent/edge2/conf",
+		PathMarker: "/nonexistent/edge2/", LogDir: "/nonexistent/edge2/logs",
+	})
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-LOG_FILE="${1:-/var/log/openresty/access-panel.log}"
+LOG_FILE="${1:-/var/log/cfm-edge/access-panel.log}"
 
 if [[ ! -f "$LOG_FILE" ]]; then
   echo "missing log file: $LOG_FILE" >&2

@@ -513,7 +513,6 @@ func TestScanHost_FullLogResolverContract(t *testing.T) {
 	// adding e.g. /var/log/nginx/access.log (distro combined format) or the
 	// focused access.cfm.log must fail here.
 	want := []string{
-		"/usr/local/openresty/nginx/logs/access.log",
 		"/var/log/cfm-edge/access.log",
 	}
 	if len(fullAccessLogCandidates) != len(want) {

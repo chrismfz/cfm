@@ -23,8 +23,7 @@
 #
 # Layout:
 #   Binary:        /usr/sbin/cfm-edge             (cfm-edge package)
-#   Config:        /etc/cfm-edge/nginx.conf       (= /usr/share/cfm/configs/cfm-edge.conf,
-#                                                   rendered from openresty.conf)
+#   Config:        /etc/cfm-edge/nginx.conf       (= /usr/share/cfm/configs/cfm-edge.conf)
 #   Sidecars:      /etc/cfm-edge/{trusted_proxies,challenge_waf_bypass,cfm-panel-listeners}.conf
 #   CFM Lua:       /var/lib/cfm/lua/              (cfm package)
 #   Logs:          /var/log/cfm-edge/             (rotated by the cfm-edge package)
@@ -336,8 +335,8 @@ release_deploy_lock() {
     { flock -u 9; exec 9>&-; } 2>/dev/null || true
 }
 
-# nginx -t creates every log file it names. On a node whose edge is still
-# openresty, fresh empty files in /var/log/cfm-edge would become the
+# nginx -t creates every log file it names. On a node whose live edge is not
+# cfm-edge yet, fresh empty files in /var/log/cfm-edge would become the
 # newest edge logs the daemon's log tools read (internal/edgelog: the newest
 # mtime wins). Remember what was there, and remove only the EMPTY regular
 # files the tests created, never while cfm-edge may run (cfm_edge_may_run).
@@ -520,6 +519,10 @@ ensure_edge_listen_v6() {
 # Report: the switch and the way back, for the engine running now
 # ─────────────────────────────────────────────────────────────────────────────
 
+# openresty is no longer supported (2026-12-13), but stays listed here as the
+# edge a node may still be switching FROM: the package deploy's warning sends
+# such a node to this script, and the steps below name it for the switch and
+# the rollback.
 active_edges() {
     local u
     for u in openresty cfm-edge; do

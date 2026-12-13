@@ -7,8 +7,6 @@ import (
 
 func TestEdgeV6ListenFilesUnchangedByTheEdgeRegistry(t *testing.T) {
 	want := []string{
-		"/usr/local/openresty/nginx/conf/cfm-listen-v6-http.conf",
-		"/usr/local/openresty/nginx/conf/cfm-listen-v6-https.conf",
 		"/etc/cfm-edge/cfm-listen-v6-http.conf",
 		"/etc/cfm-edge/cfm-listen-v6-https.conf",
 	}

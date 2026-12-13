@@ -24,11 +24,11 @@ The in-path edge proxy is **cfm-edge** (`chrismfz/cfm-edge`: nginx.org nginx
 + the OpenResty Lua set, `/usr/sbin/cfm-edge`, `/etc/cfm-edge`,
 `/var/log/cfm-edge`), on every CFM node that runs an edge since 2026-11 (an
 rpm for EL 8/9/10 and, since 2026-11-28, the same files as a .deb for Debian
-12+ / Ubuntu 22.04+; `install-edge.sh` installs either). **OpenResty**
-is the fallback: `configs/cfm-edge.conf` is rendered from
-`configs/openresty.conf`, so the two run the same config. **Angie** support
-was removed on 2026-12-13 (no fleet node ran it). The daemon, Lua decision
-files and sslcollector socket are identical for both.
+12+ / Ubuntu 22.04+; `install-edge.sh` installs either). It is the only
+edge: **Angie** and **OpenResty** support were removed on 2026-12-13 (no fleet
+node ran either). `configs/cfm-edge.conf` is the edge config's source (it was
+rendered from `openresty.conf` before). The package deploy warns loudly on a
+node that still has an Angie or OpenResty binary and deploys nothing to it.
 
 `README.md` is the short overview (install, config files, feature tour with
 links); the reference for each subsystem is its doc under `docs/` (§7).
@@ -239,7 +239,6 @@ make test-js                                     # node --test on internal/webui
 ./scripts/tests/check_edge_peer_header.sh        # every edge proxy_pass block sets X-CFM-Peer $realip_remote_addr (a client's is never passed through)
 ./scripts/tests/check_nginx_cfm_realip.sh        # nginx-cfm.conf's TSV log takes X-Real-IP only from the edge on loopback (real nginx)
 ./scripts/tests/check_shared_lua_layout.sh       # installer CFM_LUA_MANIFEST == configs/lua/*.lua (see §5)
-./scripts/tests/check_cfm_edge_conf.sh           # configs/cfm-edge.conf == a fresh render of openresty.conf (make cfm-edge-conf)
 ./scripts/tests/check_package_lua_delivery.sh    # Lua ships ONLY as /var/lib/cfm/lua/*, package-owned (see §5)
 ./scripts/tests/check_package_proxy_config_deploy.sh # upgrade tests new edge sidecars staged (-T, real nginx); a failed run leaves the live dir untouched
 ./scripts/tests/check_edge_listen_v6.sh          # edge IPv6 listen: script <-> conf ports/glob includes, default (script = Go) + EDGE_LISTEN_V6, the decision, deploy hook
@@ -286,7 +285,7 @@ internal/           # all daemon logic, one package per concern:
   ... (~45 packages total; `ls internal/` for the full list)
 configs/            # REFERENCE configs (packaged to /usr/share/cfm/configs/)
   lua/              #   in-path Lua: cfm_clearance, cfm_waf, cfm_rules, cfm_panel, ...
-  openresty.conf / cfm-edge.conf (rendered from openresty.conf)
+  cfm-edge.conf     #   the edge config (deployed to /etc/cfm-edge)
 plugins/cfm-plugin-cpanel/   # cPanel plugin (install/uninstall, templates, lib)
 packaging/          # debian/ + rpm/ build assets
 docs/               # design docs, runbooks, checklists (see §7)
@@ -333,7 +332,7 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
 - **Edge-engine facts live in ONE table: `edgeengine.Profiles`**
   (`internal/edgeengine/profiles.go`): unit, binaries, commands, conf/log
   dirs, the config-path marker (`PathMarker`, which attributes a listener
-  config path to an engine and is wider than `ConfDir` for OpenResty), the
+  config path to an engine and may be wider than `ConfDir`), the
   legacy Lua token dir, config hooks and process aliases. Before
   it, a dozen packages each carried their own literal engine list
   and paths. A caller derives what it needs: `Names()`, `Lookup`/`IsEdge`,
@@ -341,9 +340,10 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
   `LogFileCandidates`. Never write a new literal edge list. Adding an engine
   means one Profile plus its place in `fileOrder`. `Profiles` is the
   detection order; `fileOrder` is the precedence of
-  first-readable-file lists (OpenResty first). cfm-edge is LAST in both, so a
-  node without it keeps every old list plus a trailing entry; its
-  `LegacyLuaDir` is empty (it never had one). Code that counted engines must
+  first-readable-file lists. Since 2026-12-13 cfm-edge is the only Profile;
+  its `LegacyLuaDir` is empty (it never had one). A test that needs a second
+  engine appends a fake Profile and restores `Profiles` in `t.Cleanup`.
+  Code that counted engines must
   count with `> 1`, not `== 2` (with `== 2`, three active edges fell through
   the dnat resolver's ambiguity check). Both orders are pinned, by
   `profiles_test.go` and by a parity test next to each converted caller.
@@ -354,8 +354,8 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
   - the `debug_capture` master heuristics;
   - `status`'s per-engine output fields.
 
-  Two security allowlists are OpenResty-only today and are decided per
-  engine, never derived:
+  Two security allowlists are decided per engine, never derived (their
+  OpenResty paths went with OpenResty):
   - agent file sync's `syncAllowedPrefixes`;
   - the bridge's `nginxUploadAllowedDirs`.
 
@@ -370,9 +370,7 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
   httpd}/`, `/usr/local/apache/logs/`) or the cfm-edge package rotates
   (`/var/log/cfm-edge/`; CFM's hourly pass runs its config too): a second
   declaration is a `duplicate log entry` error that aborts the run. Prefer the existing directory glob over
-  a filename (enumerated lists drifted). The OpenResty logs under `/usr/local`
-  also need the `logrotate.service.d/cfm-openresty.conf` drop-in
-  (`ProtectSystem=full`). `--host` checks a live server; details in
+  a filename (enumerated lists drifted). `--host` checks a live server; details in
   `docs/log-rotation.md`. Every `logrotate-cfm` block sets `dateext` +
   `dateformat -%Y%m%d-%H%M%S` itself, never globally (the hourly pass runs it
   without `/etc/logrotate.conf`, alongside cfm-edge's file in one invocation);
@@ -567,7 +565,7 @@ a new deferred block, must honour `critical_only` too
 ### Challenge excludes & scoping
 - Exclude/bypass matching must be scope-aware for scoped users; excludes are
   increasingly **file-presence based** rather than config flags. Pre-auth
-  login challenge behaviour differs between DNAT and OpenResty modes — verify
+  login challenge behaviour differs between DNAT and in-path edge modes — verify
   both.
 - **A path-based challenge exemption needs both sides.** `/.well-known/` has
   the in-path serving carve-out (`cfm.lua` Step 0a1) AND the decision engine's

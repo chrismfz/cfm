@@ -37,7 +37,7 @@ end
 
 -- The access-log map that routes blocks to the focused log must match the
 -- new name in both confs.
-for _, conf in ipairs({ "configs/openresty.conf", "configs/cfm-edge.conf" }) do
+for _, conf in ipairs({ "configs/cfm-edge.conf" }) do
   local f = assert(io.open(conf, "r"))
   local s = f:read("*a"); f:close()
   check(s:find('"~^cfm_block(_rule)?\\|"', 1, true) ~= nil,

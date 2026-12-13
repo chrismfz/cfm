@@ -27,9 +27,9 @@ func TestNormalizeEdgeService(t *testing.T) {
 		want  string
 	}{
 		{input: "", want: ""},
-		{input: "openresty: worker process", want: "openresty"},
-		{input: "/usr/local/openresty/nginx/sbin/nginx", want: "openresty"},
-		{input: "angie: master process", want: ""}, // no longer an edge engine
+		{input: "openresty: worker process", want: ""},                  // no longer an edge engine
+		{input: "/usr/local/openresty/nginx/sbin/nginx", want: "nginx"}, // OpenResty is no longer an edge engine
+		{input: "angie: master process", want: ""},                      // no longer an edge engine
 		{input: "nginx: worker process", want: "nginx"},
 		{input: "cfm-edge", want: "cfm-edge"}, // comm
 		{input: "nginx: master process /usr/sbin/cfm-edge", want: "cfm-edge"},

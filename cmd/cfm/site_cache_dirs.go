@@ -10,9 +10,9 @@ const siteCacheRoot = "/var/cache/nginx"
 
 // siteCacheDirNames are the Site Cache zone dirs under siteCacheRoot: Tier A is
 // the single cfm_static zone, Tier B micro-cache one zone per TTL bucket
-// {5,10,30,60,90,120,300}s. Each proxy_cache_path dir MUST exist before `cfm-edge -t` /
-// `openresty -t` or the config test fails [emerg]. This list must match the
-// proxy_cache_path dirs in configs/openresty.conf (and its render, configs/cfm-edge.conf) and
+// {5,10,30,60,90,120,300}s. Each proxy_cache_path dir MUST exist before `cfm-edge -t`
+// or the config test fails [emerg]. This list must match the
+// proxy_cache_path dirs in configs/cfm-edge.conf and
 // the list in scripts/cfm-cache-dirs.sh (the packaging/installer copy of this
 // provisioning); scripts/tests/check_site_cache_config.sh enforces it.
 var siteCacheDirNames = []string{

@@ -267,7 +267,7 @@ func (l *SockLifecycle) spawnLocked(ctx context.Context) {
 
 	gid := CfmGroupID()
 	if gid == 0 {
-		logging.Logf("[sslcollector] WARNING: 'cfm' OS group not found — socket will be root:root 0660 and OpenResty workers will not be able to connect. Run install-openresty.sh to create the cfm user/group.")
+		logging.Logf("[sslcollector] WARNING: 'cfm' OS group not found — socket will be root:root 0660 and the edge workers will not be able to connect. Run install-edge.sh (or install the cfm package) to create the cfm user/group.")
 	}
 	// All inputs passed BY VALUE so the goroutine can never observe a later
 	// mutation. The goroutine touches only lifecycle state under l.mu.

@@ -16,10 +16,10 @@ const metaStaticMapLine = `"~*^(?!.*\.(?:phtml|pht|php[0-9]|php|phar)/).*\.(?:jp
 // Images, css/js and fonts take their own, looser budget (meta_img_host_*) so
 // a catalog crawl of a shop's product images, or meta-externalads rendering
 // an ad's landing page with all its assets, is not 429'd by the page limit. These
-// tests pin that both edges carry the same throttle block and that every
+// tests pin the throttle block and that every
 // server applying the page limits applies the image limits too.
 
-var crawlerThrottleConfs = []string{"../../configs/openresty.conf", "../../configs/cfm-edge.conf"}
+var crawlerThrottleConfs = []string{"../../configs/cfm-edge.conf"}
 
 // crawlerThrottleBlock returns the http-block throttle section: from the
 // crawler UA map to the end of the throttle-log switch.
@@ -41,8 +41,7 @@ func crawlerThrottleBlock(t *testing.T, path, conf string) string {
 	return rest[:logMap+end+len("\n    }\n")]
 }
 
-func TestCrawlerThrottleBlockSameOnBothEdges(t *testing.T) {
-	var blocks []string
+func TestCrawlerThrottleBlock(t *testing.T) {
 	for _, f := range crawlerThrottleConfs {
 		b, err := os.ReadFile(f)
 		if err != nil {
@@ -80,11 +79,6 @@ func TestCrawlerThrottleBlockSameOnBothEdges(t *testing.T) {
 		if !strings.Contains(string(b), "img=$is_meta_crawler_img_throttled") {
 			t.Errorf("%s: throttle.log format must log which budget applied (img=$is_meta_crawler_img_throttled)", f)
 		}
-		blocks = append(blocks, blk)
-	}
-	if blocks[0] != blocks[1] {
-		t.Errorf("crawler throttle block differs between %s and %s; change both together",
-			crawlerThrottleConfs[0], crawlerThrottleConfs[1])
 	}
 }
 
@@ -148,7 +142,7 @@ func TestCrawlerThrottleStaticBudgetCoversStaticLocation(t *testing.T) {
 // the in-app browsers never do. meta-webindexer is a Meta crawler (2) on the
 // per-vhost budgets too: it was in none.
 func TestMetaCrawlerNodeCaps(t *testing.T) {
-	for _, path := range append(crawlerThrottleConfs, "../../configs/cfm-edge.conf") {
+	for _, path := range crawlerThrottleConfs {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatalf("%s: %v", path, err)

@@ -7,9 +7,9 @@ import (
 )
 
 // journalUnits takes its edge engines from edgeengine.Profiles; this pins the
-// set it held as a literal before (less Angie, removed 2026-12-13).
+// set it held as a literal before (less Angie and OpenResty, both removed 2026-12-13).
 func TestJournalUnitsUnchangedByTheEdgeRegistry(t *testing.T) {
-	want := []string{"cfm", "openresty", "cfm-edge", "nginx", "httpd", "apache2", "mysql", "mysqld",
+	want := []string{"cfm", "cfm-edge", "nginx", "httpd", "apache2", "mysql", "mysqld",
 		"mariadb", "exim", "dovecot", "postfix", "sshd", "clamd", "named"}
 	var got []string
 	for k, v := range journalUnits {
