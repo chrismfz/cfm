@@ -39,7 +39,10 @@ import (
 // spread; a first RTT can be inflated by radio wake-up on a mobile network
 // or by queueing behind a large first response on a slow link (the lowest
 // over a client's connections helps only a client with more than one);
-// a country with few clients has no median worth reading (rttOddMin). A
+// a country with few clients has no median worth reading (rttOddMin); a
+// farm that is most of a country's clients on the vhost sets that
+// country's median itself (its far RTT reads as the expected one, and then
+// nothing, or only the real local visitors, read odd). A
 // single reading convicts nothing; read it against the arm labels first
 // (docs/challenge-arming.md §5.3).
 
