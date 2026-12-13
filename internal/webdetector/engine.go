@@ -353,6 +353,7 @@ type bucketSW struct {
 	// the resumed ones (tlsResumed); and the addresses that sent a request
 	// on a reused connection (ipsReuse, allocated on the first one).
 	connKnown, connNew  int
+	connUnknown         int // ingested lines that did not report it
 	tlsNew, tlsResumed  int
 	ipsReuse            map[string]struct{}
 	// The edge's own endpoints (isEdgeOwnEndpoint: the exact challenge page,

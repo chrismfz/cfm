@@ -1,8 +1,8 @@
 package webdetector
 
 import (
-	"encoding/json"
 	"strconv"
+	"strings"
 )
 
 // The ingest extension column (2026-12-13, SHADOW). log-cfm.lua sends one
@@ -35,8 +35,11 @@ import (
 //	                    sent one on a reused connection.
 //
 // "-" = not measured. Read against the arm labels before any decision
-// (docs/challenge-arming.md §5.3); HTTP/1.0 clients, some proxies and
-// HTTP/3 behave differently, and a single reading convicts nothing.
+// (docs/challenge-arming.md §5.3); a single reading convicts nothing.
+// Limits: a request a trusted proxy relayed (Cloudflare) carries no object
+// (its connection is the proxy's); HTTP/1.0 clients without keep-alive read
+// as new connections; an edge reload rotates the TLS ticket keys, so tls_rs
+// drops toward 0 for every client for a while after it.
 
 const maxIngestExt = 2048
 
@@ -46,24 +49,34 @@ type ingestExt struct {
 }
 
 // parseIngestExt reads the extension column; anything unreadable or out of
-// range is "not reported".
+// range is "not reported". A small reader of the object's integer keys, not
+// encoding/json: it runs on every socket line (json.Unmarshal more than
+// doubled parseSocketTSV's cost). Keys it does not know are skipped; a value
+// that is not a plain non-negative integer leaves its key unreported.
 func parseIngestExt(s string) ingestExt {
 	out := ingestExt{TLSResumed: -1}
-	if s == "" || s == "-" || len(s) > maxIngestExt || s[0] != '{' {
+	if len(s) < 2 || len(s) > maxIngestExt || s[0] != '{' || s[len(s)-1] != '}' {
 		return out
 	}
-	var raw struct {
-		CR *int64 `json:"cr"`
-		RS *int64 `json:"rs"`
-	}
-	if json.Unmarshal([]byte(s), &raw) != nil {
-		return out
-	}
-	if raw.CR != nil && *raw.CR >= 1 && *raw.CR <= 1<<30 {
-		out.ConnReq = int(*raw.CR)
-	}
-	if raw.RS != nil && (*raw.RS == 0 || *raw.RS == 1) {
-		out.TLSResumed = int8(*raw.RS)
+	for _, kv := range strings.Split(s[1:len(s)-1], ",") {
+		k, v, ok := strings.Cut(kv, ":")
+		if !ok || len(v) == 0 || len(v) > 10 {
+			continue
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || v[0] == '+' || v[0] == '-' {
+			continue
+		}
+		switch k {
+		case `"cr"`:
+			if n >= 1 && n <= 1<<30 {
+				out.ConnReq = n
+			}
+		case `"rs"`:
+			if n == 0 || n == 1 {
+				out.TLSResumed = int8(n)
+			}
+		}
 	}
 	return out
 }
@@ -71,6 +84,7 @@ func parseIngestExt(s string) ingestExt {
 // noteConn books one request's connection readings into its bucket.
 func (b *bucketSW) noteConn(rec LogRec) {
 	if rec.ConnReq <= 0 {
+		b.connUnknown++ // a line that did not report it (a proxied client, an older edge)
 		return
 	}
 	b.connKnown++
@@ -97,9 +111,11 @@ func (v *vhostShort) connFields() string {
 	}
 	out := " conn_new=" + pctN(v.connNew, v.connKnown) + " tls_rs=" + pctN(v.tlsResumed, v.tlsNew)
 	// noreuse: per client, over the clients with 3+ requests in the window;
-	// only while every request in the window reported cr (a mixed window, an
-	// older edge for part of it, reads "-" rather than a wrong share).
-	if v.connKnown == 0 || v.connKnown < v.req {
+	// only while every ingested line in the window reported cr (a proxied
+	// client, an older edge for part of it: "-" rather than a wrong share).
+	// The edge's WAF hits injected apart (InjectObserved) are not lines and
+	// do not count either way.
+	if v.connKnown == 0 || v.connUnknown > 0 {
 		return out + " noreuse=-"
 	}
 	per := map[string]int{}

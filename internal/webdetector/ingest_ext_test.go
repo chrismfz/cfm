@@ -26,6 +26,9 @@ func TestParseIngestExt(t *testing.T) {
 		{`b=1;f=x`, 0, -1},
 		{`{"cr":3,"future":"x"}`, 3, -1},
 		{"{" + strings.Repeat(" ", maxIngestExt) + "}", 0, -1},
+		{`{"cr":+3,"rs":-1}`, 0, -1},
+		{`{"cr":12345678901}`, 0, -1},
+		{`{"rs":1,"cr":7}`, 7, 1},
 	}
 	for _, c := range cases {
 		got := parseIngestExt(c.in)
@@ -98,6 +101,12 @@ func TestConnFields_EndToEnd(t *testing.T) {
 	}
 	if got := e.vhostProfileShort("farm.gr").connFields(); got != " conn_new=100/40 tls_rs=0/40 noreuse=100/10" {
 		t.Fatalf("farm.gr: %q", got)
+	}
+	// The edge's WAF hits injected apart (InjectObserved) are not lines:
+	// they leave noreuse measured.
+	e.InjectObserved("10.2.0.1", "farm.gr", "/x", "GET", 403, "WAF_SQLI", 0, "mozilla/5.0")
+	if got := e.vhostProfileShort("farm.gr").connFields(); !strings.Contains(got, " noreuse=100/10") {
+		t.Fatalf("an injected WAF hit hid noreuse: %q", got)
 	}
 	// A window where some lines did not report cr: noreuse is not measured.
 	e.ingest(LogRec{TS: now + 1, IP: "10.2.0.99", Host: "farm.gr", Method: "get", URI: "/x", Status: 200, TLSResumed: -1}, "raw")

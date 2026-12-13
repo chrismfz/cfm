@@ -251,7 +251,8 @@ column) did. An older daemon folds extra columns into the bypass flag
   `X-Requested-With`. It decides a POST arm against a page arm, and keeps
   a mobile app's JSON endpoint (which cannot solve a challenge) unarmed.
 
-As built (2026-12-09): column 15 of the ingest line,
+As built (2026-12-09): column 15 of the ingest line (`-` on a POST without
+facts when the extension column, column 16, follows: 2026-12-13),
 `b=<0|1>;ac=<0|1>;aj=<0|1>;j=<0|1>;f=<names>` (log-cfm.lua `form_field`,
 parsed by `parseFormField`). `b=0` means the body was not there to read
 (spooled, a streaming location, over 64 KB, or a truncated header read): the fields are unknown, never "none". The

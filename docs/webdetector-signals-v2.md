@@ -174,7 +174,10 @@ columns byte for byte. That is what keeps an older daemon right during an
 upgrade. Its parser folds anything past column 13 into the bypass flag, so a
 15th column on every line would have turned every bypass client into a
 non-bypass one. The new parser reads 12–15 columns, and an old edge simply
-feeds no login field. The tag is computed on the request's PATH, decoded
+feeds no login field. Since 2026-12-13 most lines carry 17 fields (the
+extension column, `ingest_ext.go`): a daemon from before 2026-11-04 would
+lose the bypass flag on them, which is why the edge and the daemon ship in
+one package and the package restarts the daemon before it reloads the edge. The tag is computed on the request's PATH, decoded
 once (as Apache will route it), never on the query: on the raw URI,
 `/wp-l%6Fgin.php` hid a login and `POST /contact/?redirect_to=/wp-login.php`
 made a form post a WordPress login. A POST whose path holds neither `login`

@@ -29,8 +29,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `tls_rs=` (new TLS connections that resumed a session) and `noreuse=`
   (clients that never reused a connection). A browser reuses connections
   and resumes TLS; a farm on a rotating proxy pool opens a new connection
-  for nearly every request. Nothing decides on them yet. The edge's Lua and
-  the daemon ship together; an older daemon ignores the column.
+  for nearly every request. Nothing decides on them yet; a request relayed
+  by a trusted proxy (Cloudflare) carries none (the connection is the
+  proxy's). The edge's Lua and the daemon ship together (the package
+  restarts the daemon before it reloads the edge).
 
 ## 2026.12.13
 

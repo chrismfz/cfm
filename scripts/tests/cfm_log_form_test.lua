@@ -213,6 +213,11 @@ do
   check(#cols(line_for(v, nil, FORM, {})) == 14, "an unreadable cr and no TLS: no column, 14 fields")
   v.connection_requests = "0"
   check(#cols(line_for(v, nil, FORM, {})) == 14, "cr 0 is out of range: no column")
+  -- relayed by a trusted proxy (realip rewrote the address): the connection
+  -- is the proxy's, so no object
+  v.connection_requests, v.https, v.ssl_session_reused = "9", "on", "r"
+  v.remote_addr, v.realip_remote_addr = "198.51.100.7", "172.70.1.1"
+  check(#cols(line_for(v, nil, FORM, {})) == 14, "a proxied request: no column (the proxy's connection)")
   local p = var("POST", "/my-account/?action=register")
   p.connection_requests = "2"
   c = cols(line_for(p, "email=a%40b.c&register=1", FORM, {}))

@@ -91,8 +91,9 @@
 --                                         names + Location path + query
 --                                         action; the daemon decides the
 --                                         outcome. Added 2026-11-04;
---                                         every other line keeps 14 columns
---                                         (why: auth_field's comment).
+--                                         every other line kept 14 columns
+--                                         (why: auth_field's comment) until
+--                                         column 16 (below).
 --   15   form    form_field() below       ONLY on a POST the form gate
 --                                         takes: which form fields the body
 --                                         carries (names, never values), the
@@ -100,8 +101,8 @@
 --                                         bits. Column 14 is "-" on such a
 --                                         line when it is not a login POST.
 --                                         Added 2026-12-09 (form-abuse.md
---                                         §4); every other line keeps 14 or
---                                         15 columns.
+--                                         §4); "-" when column 16 follows
+--                                         and the POST carries none.
 --   16   ext     ext_field() below        a JSON object of per-request
 --                                         readings (SHADOW; ingest_ext.go):
 --                                         "cr" $connection_requests, "rs"
@@ -113,8 +114,14 @@
 --                                         are numbers only, so the object
 --                                         holds no ";" or "=" (an older
 --                                         daemon reads it as its form field
---                                         and finds no fact in it). Added
---                                         2026-12-13.
+--                                         and finds no fact in it; on a form
+--                                         POST its last field name keeps a
+--                                         stray tail for the seconds an
+--                                         upgrade takes). Not sent for a
+--                                         request a trusted proxy relayed
+--                                         (its connection is the proxy's).
+--                                         Added 2026-12-13: most lines now
+--                                         carry 17 fields.
 --
 -- Connection reuse: setkeepalive(10000, 100) gives us up to 100 pooled
 -- cosockets per worker, idle timeout 10s. First timer per worker pays
@@ -667,6 +674,15 @@ end
 -- it is cheap, deterministic and can never carry a TAB, ";" or "=". nil when
 -- there is nothing to report.
 local function ext_field(var)
+  -- A request a trusted proxy relayed (Cloudflare) arrives on the PROXY's
+  -- pooled connection: its $connection_requests and $ssl_session_reused
+  -- describe the proxy, not the visitor, so nothing is sent (the test
+  -- cfm_tlsfp.lua's via_trusted_proxy uses: the realip module rewrites
+  -- $remote_addr only for a set_real_ip_from peer).
+  local peer, addr = var.realip_remote_addr, var.remote_addr
+  if peer and addr and peer ~= "" and addr ~= "" and peer ~= addr then
+    return nil
+  end
   local parts = {}
   local cr = tonumber(var.connection_requests)
   if cr and cr >= 1 and cr <= 1073741824 then
