@@ -79,6 +79,15 @@ local CFG = {
                                        -- root-escaping one is already a 400 from nginx.
                                        -- Family WAF_TRAVERSAL: autoblock held (403 only).
                                        -- Web edge only — the panel gate passes no raw_uri.
+  rule_secret_file_path = "logonly",   -- rule 104 (WAF_SECRET_FILE): a GET / HEAD whose last path segment names a secret file by
+                                       -- exact name or suffix (.env and .env.<x> but not its templates, .htpasswd, id_rsa / id_dsa /
+                                       -- id_ecdsa / id_ed25519, a shell history, *.tfstate / *.tfvars, *credentials.json,
+                                       -- *service-account.json, wp-config.php*, *.php.bak / .old / .save) or a path under /.git/,
+                                       -- /.ssh/, /.aws/, /proc/self/environ. Editor leftovers (~, .swp, .swo, .orig) never match
+                                       -- (WebDAV). The in-path twin of the malpath list, which is read from the access log after
+                                       -- the request was served. Logonly burn-in (2026-12-13); a block promotion is an edge 403
+                                       -- with the ban held per rule (HoldAutoblock), the malpath challenge and its escalation
+                                       -- staying what bans.
   rule_rce             = "block",      -- strong RCE / shell / jndi markers
   rule_exploit_methods = "challenge_v2",  -- TRACE/TRACK/CONNECT etc
   rule_xss             = "challenge_v2", -- cheap reflected-XSS style patterns.
@@ -577,7 +586,9 @@ local CFG = {
   --   empty UA + .git/HEAD URI              = 6  -> trigger
   --   python-requests on any article page   = 2  -> pass  (scrapers, uptime monitors)
   --   python-requests + HEAD + no Accept    = 4  -> trigger
-  --   any UA  + /backup/db.sql              = 3  -> pass  (score alone insufficient)
+  --   browser UA + anything                 = 0  -> pass  (the URI and header signals
+  --                                                count only once the UA scored;
+  --                                                a secret file is rule 104's)
   --   empty UA + /backup/db.sql             = 5  -> trigger
   bad_ua_min_score = 4,
 }
@@ -640,6 +651,7 @@ local RULE_IDS = {
   rule_traversal               = 101,
   rule_long_path_segment       = 102,
   rule_traversal_raw_path      = 103,
+  rule_secret_file_path        = 104,
 
   -- 2xx client identity
   rule_bad_ua                  = 201,
@@ -3443,6 +3455,21 @@ local function check_impl(ctx, st)
       end
     end
   end
+  -- ── Secret file by name (104, logonly) ──────────────────────────────────
+  -- Late, after every armed block family and the held rules: a block
+  -- promotion holds its ban (HoldAutoblock), and a held block must not shadow
+  -- an armed one (CLAUDE.md §6). Before 612 and 530, which are weaker tells.
+  do
+    local mode = rule_mode(CFG.rule_secret_file_path, "logonly")
+    if mode ~= "disabled" then
+      local tag = det.detect_secret_file_path(m_lower, uri)
+      if tag then
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_SECRET_FILE:" .. tag, ttl, mode, RULE_IDS.rule_secret_file_path) then goto done end
+      end
+    end
+  end
+
   -- ── Fetch-metadata missing (headless / automation tell) — logonly ───────
   -- (Last but 530, which is no security finding at all.)
   -- Track-2 Stage 1b, the edge-only "Sec-Fetch tell": a UA that CLAIMS a modern

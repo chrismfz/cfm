@@ -3463,6 +3463,9 @@ end
 --   Headers:      no Accept=+1, no Referer on non-root URI=+1
 --   URI target:   sensitive file (.env/.git/wp-config)=+4,
 --                 credential/backup artifact (*.sql, passwords.txt)=+3
+--   The URI and header signals count only once the UA scored (empty or a
+--   script library): a browser UA returns 0 before them. A secret file
+--   asked for with any UA is rule 104's (detect_secret_file_path).
 function _M.detect_bad_ua_scored(headers, uri, method, args)
   headers = headers or {}
   local ua  = header_string(headers["user-agent"] or headers["User-Agent"])
@@ -10798,5 +10801,113 @@ function _M.detect_wc_cart_get_crawl(method, args, headers, cookie, req_host, ge
   if ref then return "XSITE" end
   return "NO_REFERER"
 end
+
+
+-- ── Rule 104: a request for a secret file by name (WAF_SECRET_FILE) ─────────
+-- A GET / HEAD whose path names a file that holds secrets and that no visitor
+-- asks for: an app's .env, a Git checkout, an SSH key, cloud credentials,
+-- Terraform state, a shell history, a copy of wp-config.php or another PHP
+-- file kept as .bak / .old / .save, /proc/self/environ.
+--
+-- The malpath list (webdetector_malpaths.txt) names the same files, but it is
+-- read from the access log: the request that starts the malpath challenge has
+-- already been served. Rule 201 scores /.env, /.git/ and wp-config.php too,
+-- but only for a client whose User-Agent already scored (empty, a script
+-- library), and scanners send a browser's: on earth (2026-12-13) it had 0
+-- URI_ENV / URI_WPCONFIG hits against thousands of such requests in the
+-- access log. This rule is the in-path check, on the first request.
+--
+-- Narrow on purpose (CLAUDE.md §6, "promote logonly -> challenge -> block"):
+--   * GET / HEAD only. A secret leaks by a read; WebDAV writes (PUT, MOVE,
+--     PROPFIND) never match.
+--   * The last path segment is matched by exact name or suffix, never as a
+--     substring of the whole path (/blog/environment/ is not .env).
+--   * Editor leftovers (name~, .swp, .swo, .orig) never match: a WebDAV
+--     client (cPanel Web Disk, a sync tool) writes and reads them by itself.
+--     The malpath list keeps them out for the same reason.
+--   * .env templates (.env.example, .env.sample, .env.dist, .env.template)
+--     are published on purpose and never match.
+-- Tags: ENV, GIT, SSH_KEY, SSH_DIR, AWS, HTPASSWD, TERRAFORM, CREDENTIALS,
+-- HISTORY, WPCONFIG, PHP_BACKUP, PROC_ENVIRON.
+-- Built in a closure: the main chunk is at Lua's 200-local limit, so this
+-- section adds no local to it.
+_M.detect_secret_file_path = (function()
+  local SECRET_FILE_DIRS = {
+    { "/.git/",             "GIT" },
+    { "/.ssh/",             "SSH_DIR" },
+    { "/.aws/",             "AWS" },
+    { "/proc/self/environ", "PROC_ENVIRON" },
+  }
+  local SECRET_FILE_NAMES = {
+    [".env"]            = "ENV",
+    [".htpasswd"]       = "HTPASSWD",
+    ["id_rsa"]          = "SSH_KEY",
+    ["id_dsa"]          = "SSH_KEY",
+    ["id_ecdsa"]        = "SSH_KEY",
+    ["id_ed25519"]      = "SSH_KEY",
+    [".bash_history"]   = "HISTORY",
+    [".zsh_history"]    = "HISTORY",
+    [".sh_history"]     = "HISTORY",
+    [".mysql_history"]  = "HISTORY",
+    [".psql_history"]   = "HISTORY",
+    [".python_history"] = "HISTORY",
+  }
+  local SECRET_FILE_SUFFIXES = {
+    { ".tfstate",              "TERRAFORM" },
+    { ".tfstate.backup",       "TERRAFORM" },
+    { ".tfvars",               "TERRAFORM" },
+    { ".tfvars.json",          "TERRAFORM" },
+    { "credentials.json",      "CREDENTIALS" },
+    { "service-account.json",  "CREDENTIALS" },
+    { "service_account.json",  "CREDENTIALS" },
+  }
+  local SECRET_FILE_ENV_TEMPLATES = { example = true, sample = true, dist = true, template = true }
+  local SECRET_FILE_EDITOR_SUFFIXES = { "~", ".swp", ".swo", ".orig" }
+
+  local function ends_with(s, suffix)
+    return #s >= #suffix and s:sub(-#suffix) == suffix
+  end
+
+  return function(method, uri)
+    if method ~= "get" and method ~= "head" then return nil end
+    if type(uri) ~= "string" or uri == "" then return nil end
+    -- The panel gate passes $request_uri (with the query); the web edge passes
+    -- ngx.var.uri. Only the path counts.
+    local q = uri:find("?", 1, true)
+    local p = lower(q and uri:sub(1, q - 1) or uri)
+
+    for i = 1, #SECRET_FILE_DIRS do
+      local d = SECRET_FILE_DIRS[i]
+      if has(p, d[1]) then return d[2] end
+    end
+
+    local last = p:match("([^/]*)$") or ""
+    if last == "" then return nil end
+    for i = 1, #SECRET_FILE_EDITOR_SUFFIXES do
+      if ends_with(last, SECRET_FILE_EDITOR_SUFFIXES[i]) then return nil end
+    end
+
+    local tag = SECRET_FILE_NAMES[last]
+    if tag then return tag end
+
+    if last:sub(1, 5) == ".env." then
+      for word in last:sub(6):gmatch("[^.]+") do
+        if SECRET_FILE_ENV_TEMPLATES[word] then return nil end
+      end
+      return "ENV"
+    end
+
+    for i = 1, #SECRET_FILE_SUFFIXES do
+      local s = SECRET_FILE_SUFFIXES[i]
+      if ends_with(last, s[1]) then return s[2] end
+    end
+
+    if last:sub(1, 13) == "wp-config.php" then return "WPCONFIG" end
+    if has(last, ".php.bak") or has(last, ".php.old") or has(last, ".php.save") then
+      return "PHP_BACKUP"
+    end
+    return nil
+  end
+end)()
 
 return _M

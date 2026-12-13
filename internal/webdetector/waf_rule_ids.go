@@ -65,6 +65,14 @@ var wafRuleIDs = []WAFRule{
 	// from day one for that CVE; WAF_TRAVERSAL, so its autoblock is held (403
 	// only). Web edge only: the panel gate passes no raw_uri.
 	{ID: 103, Name: "rule_traversal_raw_path", ReasonFamily: "WAF_TRAVERSAL", DefaultMode: "block"},
+	// 104 (2026-12-13): a GET / HEAD for a secret file by name (.env, a Git
+	// checkout, an SSH key, cloud credentials, Terraform state, a shell
+	// history, wp-config.php or a PHP .bak / .old / .save copy). The in-path
+	// twin of the malpath list, which acts only after the access log line, so
+	// the first request is served. Logonly burn-in: no block rule, so the
+	// family is never armed for waf_security; a block promotion holds the ban
+	// per rule (HoldAutoblock) and moves nothing else.
+	{ID: 104, Name: "rule_secret_file_path", ReasonFamily: "WAF_SECRET_FILE", DefaultMode: "logonly"},
 
 	// 2xx client identity
 	// Mixed-mode: challenge is the parent default; score >= 99 is hard-blocked in Lua.

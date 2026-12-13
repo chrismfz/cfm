@@ -20,6 +20,18 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- WAF rule 104 (`rule_secret_file_path`, family `WAF_SECRET_FILE`), logonly:
+  a GET / HEAD for a secret file by name (`.env` and its variants but not
+  `.env.example` and the other templates, `/.git/`, `/.ssh/`, `/.aws/`,
+  `id_rsa` and the other private keys, a shell history, Terraform state,
+  `*credentials.json`, `wp-config.php` and its copies, `*.php.bak` / `.old` /
+  `.save`, `/proc/self/environ`). The malpath list names the same files but
+  is read from the access log, so the request that starts the challenge has
+  already been served; this is the in-path check on the first request. Editor
+  leftovers (`~`, `.swp`, `.orig`) never match (WebDAV). Logonly burn-in; a
+  block promotion will be an edge 403 with the ban held.
+
 ### Changed
 - Solver-farm JA4N shadow: the hourly `signal=farm_ja4n_cov` line adds
   `no_tlsfp=`, the solves with no JA4N and no `tls_fp` either (mostly a
