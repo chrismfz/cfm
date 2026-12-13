@@ -178,7 +178,7 @@ func TestChallengeModeDefaultReflected(t *testing.T) {
 	}
 }
 
-func TestPanelChallengeOn_ForcedUpdatesActiveConfigAndReloadsAngie(t *testing.T) {
+func TestPanelChallengeOn_ForcedUpdatesActiveConfigAndReloadsCfmEdge(t *testing.T) {
 	tmp := t.TempDir()
 	listenerPath := filepath.Join(tmp, "cfm-panel-listeners.conf")
 	content := `server { set $cfm_panel_challenge_mode "off"; access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua; }`
@@ -189,10 +189,10 @@ func TestPanelChallengeOn_ForcedUpdatesActiveConfigAndReloadsAngie(t *testing.T)
 	var calls []string
 	origExec := execCommand
 	origDetect := panelListenerServiceDetector
-	panelListenerServiceDetector = func() string { return "angie" }
+	panelListenerServiceDetector = func() string { return "cfm-edge" }
 	execCommand = func(name string, args ...string) *exec.Cmd {
 		calls = append(calls, strings.TrimSpace(name+" "+strings.Join(args, " ")))
-		if name == "systemctl" && len(args) == 2 && args[0] == "reload" && args[1] == "angie" {
+		if name == "systemctl" && len(args) == 2 && args[0] == "reload" && args[1] == "cfm-edge" {
 			return exec.Command("sh", "-c", "exit 0")
 		}
 		return exec.Command("sh", "-c", "exit 1")
@@ -219,8 +219,8 @@ func TestPanelChallengeOn_ForcedUpdatesActiveConfigAndReloadsAngie(t *testing.T)
 			reloadCalls = append(reloadCalls, call)
 		}
 	}
-	if len(reloadCalls) == 0 || reloadCalls[0] != "systemctl reload angie" {
-		t.Fatalf("expected first reload command to be Angie reload, got calls=%v reloadCalls=%v", calls, reloadCalls)
+	if len(reloadCalls) == 0 || reloadCalls[0] != "systemctl reload cfm-edge" {
+		t.Fatalf("expected first reload command to be cfm-edge reload, got calls=%v reloadCalls=%v", calls, reloadCalls)
 	}
 }
 
@@ -425,7 +425,7 @@ func TestPanelOn_DefaultChallengeAppliesForcedAndPersists(t *testing.T) {
 
 	origExec := execCommand
 	execCommand = func(name string, args ...string) *exec.Cmd {
-		if name == "systemctl" && len(args) == 2 && args[0] == "reload" && args[1] == "angie" {
+		if name == "systemctl" && len(args) == 2 && args[0] == "reload" && args[1] == "cfm-edge" {
 			return exec.Command("sh", "-c", "exit 0")
 		}
 		return exec.Command("sh", "-c", "exit 1")
@@ -557,8 +557,8 @@ func setupPanelStatusLuaTest(t *testing.T, fakeResty string) string {
 
 // stubNoEdgeDetected makes the panel status see a host with NO edge engine.
 // Without it the detection reads the REAL host (systemd, then /proc), so any
-// process whose command line holds "openresty" or "angie" (another package's
-// `systemctl show ... angie openresty` while the suite runs in parallel, a
+// process whose command line holds "openresty" or "cfm-edge" (another package's
+// `systemctl show ... cfm-edge openresty` while the suite runs in parallel, a
 // shell, a dev box's live edge) flips it to that engine's live listener path:
 // TestPanelStatus* failed with "Panel decision endpoint: MISSING" that way.
 func stubNoEdgeDetected(t *testing.T) {
@@ -575,7 +575,7 @@ func stubNoEdgeDetected(t *testing.T) {
 
 // stubNoExternalTools makes every command lookup fail, so the panel status's
 // Lua-guard probe runs nothing on the host (no Lua interpreter, no live
-// `angie -t` / `openresty -t` against a dev box's real edge config). For tests
+// `cfm-edge -t` / `openresty -t` against a dev box's real edge config). For tests
 // that assert on routing or priority, not on the guard.
 func stubNoExternalTools(t *testing.T) {
 	t.Helper()

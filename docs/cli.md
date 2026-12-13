@@ -250,7 +250,7 @@ Expected output semantics:
 
 ## `cfm edge`
 
-One command for the in-path edge proxy (OpenResty, Angie or cfm-edge). It
+One command for the in-path edge proxy (cfm-edge or OpenResty). It
 adds no logic: each subcommand is an existing one under a name that says what
 it is about, and `cfm dnat` / `cfm realip` keep working as before.
 

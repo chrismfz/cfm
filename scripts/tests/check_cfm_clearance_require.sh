@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# OpenResty/Angie embed LuaJIT, so this regression check runs the module
+# cfm-edge/OpenResty embed LuaJIT, so this regression check runs the module
 # under luajit to match production semantics. If you see this message and
 # you're on Debian/Ubuntu: `sudo apt-get install -y luajit`. On Alpine:
 # `apk add luajit`. On macOS: `brew install luajit`.

@@ -238,14 +238,14 @@ func TestHealthSummaryIncludesChallengeFlowReadiness(t *testing.T) {
 			"host":{"hostname":"host1"},
 			"disk":{},
 			"services":[
-				{"name":"angie","active":true,"enabled":true,"state":"active"},
+				{"name":"cfm-edge","active":true,"enabled":true,"state":"active"},
 				{"name":"openresty","active":false,"enabled":true,"state":"inactive"}
 			],
 			"cfm_metrics":{},
 			"network":{},
 			"runtime":{
-				"edge_service":"angie",
-				"dnat_frontend":"angie",
+				"edge_service":"cfm-edge",
+				"dnat_frontend":"cfm-edge",
 				"challenge_flow_state":"OK",
 				"challenge_flow_code":"ok",
 				"challenge_flow_reason":"challenge flow ready"
@@ -270,10 +270,10 @@ func TestHealthSummaryIncludesChallengeFlowReadiness(t *testing.T) {
 func TestRuntimeSectionIncludesEdgeUpstreamAndWarningWithoutTopLevelDNAT(t *testing.T) {
 	s := parsedSnapshot{}
 	s.Modern.Runtime.DNATEnabled = "on"
-	s.Modern.Runtime.DNATFrontend = "angie"
+	s.Modern.Runtime.DNATFrontend = "cfm-edge"
 	s.Modern.Runtime.DNATConfidence = "low"
 	s.Modern.Runtime.FrontendWorking = "working"
-	s.Modern.Runtime.EdgeService = "angie"
+	s.Modern.Runtime.EdgeService = "cfm-edge"
 	s.Modern.Runtime.EdgeStatus = "active"
 	s.Modern.Runtime.EdgeConfidence = "high"
 	s.Modern.Runtime.EdgeReasonCode = "dnat_targets_owner"
@@ -281,7 +281,7 @@ func TestRuntimeSectionIncludesEdgeUpstreamAndWarningWithoutTopLevelDNAT(t *test
 	s.Modern.Runtime.UpstreamStatus = "active"
 	s.Modern.Runtime.UpstreamConfidence = "high"
 	s.Modern.Runtime.UpstreamReasonCode = "ports_80_443"
-	s.Modern.Runtime.DNATWarning = "ambiguous ownership: angie(score=5), nginx(score=4)"
+	s.Modern.Runtime.DNATWarning = "ambiguous ownership: cfm-edge(score=5), nginx(score=4)"
 
 	out, err := runWithCapturedStdout(func() error {
 		printRuntimeSection(s, cliOptions{NoColor: true, DebugRuntime: true})
@@ -296,7 +296,7 @@ func TestRuntimeSectionIncludesEdgeUpstreamAndWarningWithoutTopLevelDNAT(t *test
 	if strings.Contains(out, "Frontend:") {
 		t.Fatalf("expected explicit frontend line to be omitted, got:\n%s", out)
 	}
-	if !strings.Contains(out, "Edge: angie (confidence=high, via dnat_targets_owner)") {
+	if !strings.Contains(out, "Edge: cfm-edge (confidence=high, via dnat_targets_owner)") {
 		t.Fatalf("expected edge role output, got:\n%s", out)
 	}
 	if !strings.Contains(out, "Upstream: nginx (port 80/443, confidence=high, via ports_80_443)") {
@@ -335,32 +335,32 @@ func TestCollectWebStackRowsExcludesNginx(t *testing.T) {
 	s := parsedSnapshot{
 		Modern: modernSample{
 			Services: []serviceStatus{
-				{Name: "angie", State: "active", Active: true, Enabled: true},
+				{Name: "cfm-edge", State: "active", Active: true, Enabled: true},
 				{Name: "openresty", State: "inactive", Active: false, Enabled: true},
 				{Name: "nginx", State: "active", Active: true, Enabled: true},
 			},
 		},
 	}
 	rows := collectWebStackRows(s)
-	if len(rows) != 3 {
-		t.Fatalf("expected 3 web stack rows, got %d", len(rows))
+	if len(rows) != 2 {
+		t.Fatalf("expected 2 web stack rows, got %d", len(rows))
 	}
-	if rows[0].Name != "angie" || rows[1].Name != "openresty" || rows[2].Name != "cfm-edge" || rows[2].State != "inactive" {
+	if rows[0].Name != "openresty" || rows[1].Name != "cfm-edge" || rows[1].State != "active" {
 		t.Fatalf("unexpected rows: %+v", rows)
 	}
 }
 
 func TestWebStackStatusUsesDetectedEdge(t *testing.T) {
 	s := parsedSnapshot{}
-	s.Modern.Runtime.EdgeService = "angie"
-	s.Modern.Runtime.DNATFrontend = "angie"
+	s.Modern.Runtime.EdgeService = "cfm-edge"
+	s.Modern.Runtime.DNATFrontend = "cfm-edge"
 	s.Modern.Runtime.DNATEnabled = "on"
 	s.Modern.Runtime.PanelDNATEnabled = "on"
 	s.Modern.Runtime.ChallengeFlowState = "OK"
 	s.Modern.Runtime.ChallengeFlowCode = "ok"
 	s.Modern.Runtime.ChallengeFlowReason = "challenge flow ready"
 	s.Modern.Services = []serviceStatus{
-		{Name: "angie", State: "active", Active: true, Enabled: true},
+		{Name: "cfm-edge", State: "active", Active: true, Enabled: true},
 		{Name: "openresty", State: "inactive", Active: false, Enabled: true},
 	}
 
@@ -381,8 +381,8 @@ func TestWebStackStatusUsesDetectedEdge(t *testing.T) {
 	}
 	webDnatIdx := strings.Index(out, "Web Traffic DNAT")
 	panelDnatIdx := strings.Index(out, "Panel Traffic DNAT")
-	angieIdx := strings.Index(out, "angie: enabled")
-	if webDnatIdx < 0 || panelDnatIdx < 0 || angieIdx < 0 || webDnatIdx > angieIdx || panelDnatIdx > angieIdx {
+	edgeIdx := strings.Index(out, "cfm-edge: enabled")
+	if webDnatIdx < 0 || panelDnatIdx < 0 || edgeIdx < 0 || webDnatIdx > edgeIdx || panelDnatIdx > edgeIdx {
 		t.Fatalf("expected DNAT subchecks before service rows, got:\n%s", out)
 	}
 }
@@ -398,21 +398,21 @@ func TestWebStackStatusIgnoresIdleAlternateEngine(t *testing.T) {
 		want         healthLabelRank
 	}{
 		{
-			// The live bug: Angie is the edge and healthy, openresty is a
+			// The live bug: cfm-edge is the edge and healthy, openresty is a
 			// disabled leftover reporting state=failed. Must stay OK, not CRIT.
 			name:        "idle alternate failed does not crit",
-			edgeService: "angie",
+			edgeService: "cfm-edge",
 			rows: []serviceStatus{
-				{Name: "angie", State: "active", Active: true, Enabled: true},
+				{Name: "cfm-edge", State: "active", Active: true, Enabled: true},
 				{Name: "openresty", State: "failed"},
 			},
 			want: okLabel,
 		},
 		{
 			name:        "idle alternate inactive does not warn",
-			edgeService: "angie",
+			edgeService: "cfm-edge",
 			rows: []serviceStatus{
-				{Name: "angie", State: "active", Active: true, Enabled: true},
+				{Name: "cfm-edge", State: "active", Active: true, Enabled: true},
 				{Name: "openresty", State: "inactive"},
 			},
 			want: okLabel,
@@ -420,18 +420,18 @@ func TestWebStackStatusIgnoresIdleAlternateEngine(t *testing.T) {
 		{
 			// The active edge itself failing must still surface as CRIT.
 			name:        "active edge failed crits",
-			edgeService: "angie",
+			edgeService: "cfm-edge",
 			rows: []serviceStatus{
-				{Name: "angie", State: "failed"},
+				{Name: "cfm-edge", State: "failed"},
 				{Name: "openresty", State: "inactive"},
 			},
 			want: critLabel,
 		},
 		{
 			name:        "active edge inactive warns",
-			edgeService: "angie",
+			edgeService: "cfm-edge",
 			rows: []serviceStatus{
-				{Name: "angie", State: "inactive"},
+				{Name: "cfm-edge", State: "inactive"},
 				{Name: "openresty", State: "inactive"},
 			},
 			want: warnLabel,
@@ -441,7 +441,7 @@ func TestWebStackStatusIgnoresIdleAlternateEngine(t *testing.T) {
 			name:         "dnat frontend fallback picks active edge",
 			dnatFrontend: "openresty",
 			rows: []serviceStatus{
-				{Name: "angie", State: "failed"},
+				{Name: "cfm-edge", State: "failed"},
 				{Name: "openresty", State: "active", Active: true, Enabled: true},
 			},
 			want: okLabel,
@@ -451,7 +451,7 @@ func TestWebStackStatusIgnoresIdleAlternateEngine(t *testing.T) {
 			// any bad state through (can't tell which row is the live one).
 			name: "unknown edge fails safe to crit",
 			rows: []serviceStatus{
-				{Name: "angie", State: "failed"},
+				{Name: "cfm-edge", State: "failed"},
 				{Name: "openresty", State: "inactive"},
 			},
 			want: critLabel,
@@ -495,7 +495,7 @@ func TestChallengeFlowReadinessLabels(t *testing.T) {
 func TestRuntimeCompactWebStackExcludesNginx(t *testing.T) {
 	s := parsedSnapshot{}
 	s.Modern.Services = []serviceStatus{
-		{Name: "angie", State: "active", Active: true, Enabled: true},
+		{Name: "cfm-edge", State: "active", Active: true, Enabled: true},
 		{Name: "openresty", State: "active", Active: true, Enabled: true},
 		{Name: "nginx", State: "active", Active: true, Enabled: true},
 	}

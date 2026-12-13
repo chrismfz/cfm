@@ -18,7 +18,7 @@
 -- Read this BEFORE adding new state to this file.
 -- ─────────────────────────────────────────────────────────────────────────────
 --
--- This file is loaded by openresty/angie via `access_by_lua_file`. With
+-- This file is loaded by the edge (cfm-edge/openresty) via `access_by_lua_file`. With
 -- the default `lua_code_cache on`, the openresty docs say "the code
 -- chunk is cached per worker" — which is true. What's NOT obvious until
 -- you trip on it: cached means COMPILED ONCE. The chunk's body is
@@ -330,7 +330,7 @@ local bf_ok, bf = pcall(require, "cfm_body_facts")
 local wdet_ok, wdet = pcall(require, "cfm_waf_detectors")
 
 -- HTTP/3 Alt-Svc emission is intentionally NOT hooked here. It lives in a
--- server-level header_filter_by_lua_block (see angie.conf / openresty.conf)
+-- server-level header_filter_by_lua_block (see openresty.conf / cfm-edge.conf)
 -- so every served response is covered regardless of which allow path fires
 -- (Step 4, clearance-cookie fast-path, panel/self-IP bypass, ...). Wiring
 -- it into the access phase would silently miss the clearance-cookie path

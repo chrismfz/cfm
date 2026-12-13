@@ -106,7 +106,7 @@ end
 -- blocks and would_deny rows from those visitors were charged to it. An armed
 -- policy on it would have hit every visitor of those vhosts.
 --
--- Same test the confs use for X-Forwarded-Proto (angie.conf/openresty.conf):
+-- Same test the confs use for X-Forwarded-Proto (openresty.conf/cfm-edge.conf):
 -- the realip module rewrites $remote_addr ONLY when the peer
 -- ($realip_remote_addr) is in set_real_ip_from, so two different non-empty
 -- addresses mean "trusted proxy" and a direct client can never make them differ.
@@ -181,7 +181,7 @@ end
 -- giving "1:65536,2:0,4:6291456,6:262144/15663105/0/masp/1:0:256". Anything
 -- not of that five-part shape is dropped: "", never a guess. The variable
 -- exists only on cfm-edge; elsewhere getvar reads nil, and the confs never
--- name it (an unknown $variable would stop OpenResty or Angie from starting).
+-- name it (an unknown $variable would stop the edge from starting).
 local function h2_field()
   local raw = getvar("cfm_h2fp")
   if raw == nil or raw == "" then return "" end

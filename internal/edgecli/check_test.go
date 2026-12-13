@@ -18,7 +18,7 @@ const okReport = `{"ok":true,"schema":"system.edge_health.v1","engine":"cfm-edge
  "findings":[{"check":"engine-version-trap","severity":"ok","summary":"no trap","next":"ignored for ok"},
              {"check":"origin-real-ip","severity":"ok","summary":"trusted"}]}`
 
-const warnReport = `{"ok":true,"engine":"angie","version":"1.11.4","overall":"warn",
+const warnReport = `{"ok":true,"engine":"cfm-edge","version":"1.31.11","overall":"warn",
  "findings":[{"check":"origin-premature-close","severity":"warn","summary":"12 drops","next":"look at the origin"},
              {"check":"origin-real-ip","severity":"ok","summary":"trusted"}]}`
 

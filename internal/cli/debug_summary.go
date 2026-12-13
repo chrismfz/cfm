@@ -326,7 +326,7 @@ func buildSummary(in summaryInput) string {
 		byPID[s.PID] = append(byPID[s.PID], s)
 	}
 	if len(byPID) == 0 {
-		b.WriteString("(no nginx/angie workers sampled)\n\n")
+		b.WriteString("(no edge workers sampled)\n\n")
 	} else {
 		pids := make([]int, 0, len(byPID))
 		for p := range byPID {

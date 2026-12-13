@@ -38,14 +38,14 @@ installer_manifest() {
 
 # No engine-specific Lua path may survive in a shipped conf: every engine reads
 # the SHARED /var/lib/cfm/lua.
-for conf in configs/angie.conf configs/openresty.conf configs/cfm-panel-listeners.conf.in; do
+for conf in configs/openresty.conf configs/cfm-edge.conf configs/cfm-panel-listeners.conf.in; do
   if rg -n '/etc/angie/lua/(cfm|log-cfm|sslcollector)|/usr/local/openresty/nginx/lua/(cfm|log-cfm|sslcollector)' "$conf" >/dev/null; then
     echo "legacy engine-specific Lua path found in $conf" >&2
     exit 1
   fi
 done
 
-for script in scripts/install-angie.sh scripts/install-openresty.sh scripts/install-edge.sh; do
+for script in scripts/install-openresty.sh scripts/install-edge.sh; do
   if ! diff_out="$(diff <(packaged_lua) <(installer_manifest "$script"))"; then
     echo "CFM_LUA_MANIFEST in $script does not match the packaged set (configs/lua/*.lua):" >&2
     echo "$diff_out" | sed -n 's/^< /  missing from the installer: /p;s/^> /  in the installer but not packaged: /p' >&2
@@ -62,7 +62,6 @@ if [ -e configs/angie-cfm-panel-listeners.conf ] || [ -e configs/openresty-cfm-p
   exit 1
 fi
 
-rg -q "cfm-panel-listeners.conf.in" scripts/install-angie.sh || { echo "install-angie.sh must render canonical panel listener template" >&2; exit 1; }
 rg -q "cfm-panel-listeners.conf.in" scripts/install-openresty.sh || { echo "install-openresty.sh must render canonical panel listener template" >&2; exit 1; }
 rg -q "cfm-panel-listeners.conf.in" scripts/install-edge.sh || { echo "install-edge.sh must render canonical panel listener template" >&2; exit 1; }
 

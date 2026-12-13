@@ -2,7 +2,7 @@ package apiserver
 
 // Tests for edge_health Check E (origin-premature-close): the "origin accepted
 // the connection then died on it" class. Log lines below are the real shape the
-// edge writes (log_format cfm), taken from the 2026-09 Angie→Apache incident.
+// edge writes (log_format cfm), taken from the 2026-09 cfm-edge→Apache incident.
 
 import (
 	"context"
@@ -35,22 +35,22 @@ func okLine(host string) string {
 		` uloc="-" sch=https up=cfm_apache pass=https://cfm_origin_https bytes=23637`
 }
 
-// stubDropScan wires the shared stubs for a Check E test: Angie (no keepalive
+// stubDropScan wires the shared stubs for a Check E test: cfm-edge (no keepalive
 // trap), knob off, quiet error log, and the given access lines + scanned count.
 func stubDropScan(t *testing.T, scanned int, lines []string) {
 	t.Helper()
 	edgeHealthNow = func() int64 { return dropTestNow }
 	edgeHealthDetect = func(context.Context) (string, string, bool) {
-		return "angie", "Angie/1.12.2", true
+		return "cfm-edge", "cfm-edge/1.12.2", true
 	}
 	edgeHealthScanAccess = func(_ context.Context, _ []string, _ string, _ int, fn func(string)) (string, int, error) {
 		for _, l := range lines {
 			fn(l)
 		}
-		return "/var/log/angie/access.log", scanned, nil
+		return "/var/log/cfm-edge/access.log", scanned, nil
 	}
 	edgeHealthScanError = func(_ context.Context, _ []string, _ string, _ int, _ func(string)) (string, int, error) {
-		return "/var/log/angie/error.log", 0, nil
+		return "/var/log/cfm-edge/error.log", 0, nil
 	}
 	dir := t.TempDir()
 	bridge := filepath.Join(dir, "cfm_bridge_config.lua")
@@ -352,7 +352,7 @@ func TestOriginDrop_ConnectFailureStillCounts(t *testing.T) {
 // the "still live if not reloaded" caveat spelled out.
 
 // errLineAt renders an edge error-log line stamped `age` before dropTestNow, in
-// the same LOCAL time nginx/Angie write.
+// the same LOCAL time nginx/cfm-edge write.
 func errLineAt(age int64, body string) string {
 	return time.Unix(dropTestNow-age, 0).Local().Format("2006/01/02 15:04:05") +
 		" [error] 123#123: " + body
@@ -362,16 +362,16 @@ func stubKATier(t *testing.T, errLines []string) {
 	t.Helper()
 	edgeHealthNow = func() int64 { return dropTestNow }
 	edgeHealthDetect = func(context.Context) (string, string, bool) {
-		return "angie", "Angie/1.12.2", true
+		return "cfm-edge", "cfm-edge/1.12.2", true
 	}
 	edgeHealthScanAccess = func(_ context.Context, _ []string, _ string, _ int, _ func(string)) (string, int, error) {
-		return "/var/log/angie/access.log", 50_000, nil
+		return "/var/log/cfm-edge/access.log", 50_000, nil
 	}
 	edgeHealthScanError = func(_ context.Context, _ []string, _ string, _ int, fn func(string)) (string, int, error) {
 		for _, l := range errLines {
 			fn(l)
 		}
-		return "/var/log/angie/error.log", len(errLines), nil
+		return "/var/log/cfm-edge/error.log", len(errLines), nil
 	}
 	dir := t.TempDir()
 	bridge := filepath.Join(dir, "cfm_bridge_config.lua")

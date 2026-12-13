@@ -1,5 +1,5 @@
 // Package edgelog does on-demand, bounded lookups of one source IP in the edge
-// (OpenResty/Angie) access log — the "what did this IP actually request?" raw
+// (OpenResty/cfm-edge) access log — the "what did this IP actually request?" raw
 // context an operator would otherwise get by hand with
 // `tail -n N access.log | grep <ip>`. It backs the read-only MCP tool
 // `ip_forensics` / GET /api/v1/system/ip-forensics.

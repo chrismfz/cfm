@@ -33,7 +33,7 @@ jobs:
           cache: true
       - run: go version
       - run: go mod tidy
-      # OpenResty/Angie embed LuaJIT, so Lua-side regression checks run
+      # cfm-edge/OpenResty embed LuaJIT, so Lua-side regression checks run
       # against luajit to match production semantics (see the "lua" rule in
       # Makefile). ubuntu-latest doesn't ship luajit; install it explicitly.
       #

@@ -32,7 +32,7 @@ are gated there (`docs/ROADMAP.md` §3).
    Claude (claude.ai connector / Claude Code)       cfm-web gateway
         │  HTTPS                                          │
         ▼                                                 │
-   OpenResty/Angie edge                                   │
+   cfm-edge/OpenResty edge                                │
      location ^~ /cfm-admin/  (rewrite /cfm-admin/x → /x, │
      X-Forwarded-Prefix + X-CFM-Base: /cfm-admin,         │
      X-Forwarded-Proto)  ──▶ 127.0.0.1:6060               │
@@ -53,7 +53,7 @@ Key properties:
 
 - **Served through the edge under `/cfm-admin/mcp`.** There is no new port and no
   MCP-specific edge location. The existing `location ^~ /cfm-admin/` in
-  `configs/openresty.conf` / `configs/angie.conf` proxies `/cfm-admin/mcp`,
+  `configs/cfm-edge.conf` / `configs/openresty.conf` proxies `/cfm-admin/mcp`,
   `/cfm-admin/mcp/oauth/*` and `/cfm-admin/.well-known/*` to the daemon. It sends
   `X-Forwarded-Prefix: /cfm-admin`, `X-CFM-Base: /cfm-admin` and
   `X-Forwarded-Proto`. Package upgrades do not necessarily replace live edge
@@ -396,7 +396,7 @@ Conventions in the tables:
 | `detectors_srcresolve` | Dry run of detector source resolution: which journald unit, file or container each section would tail now, and why. Includes `provisional` and `would_disable`. Nothing starts | `detectors/source-resolution` | — |
 | `config_drift` | Stock (`/usr/share/cfm/configs/`) vs live (`/etc/cfm/`). For `detectors.conf`: missing sections/keys, extras, value_diffs; overlays count as present and are not diffed. For `cfm.conf`: stock keys absent from the live text | `system/config-drift` | — |
 
-### 4.8 Edge (OpenResty / Angie)
+### 4.8 Edge (cfm-edge / OpenResty)
 
 | Tool | What it answers | Endpoint(s) | Args |
 |---|---|---|---|
@@ -414,7 +414,7 @@ Conventions in the tables:
 | `process_health` | One `/proc` scan: totals, scan completeness, state counts, COMM-family aggregates, RSS/count rankings, fanout. Includes a conservative evaluation of D-state pile-ups and zombies; a partial scan gives `evaluation.status=degraded`. No cmdline, NSS lookups or CPU sampling | `system/process-health` | — |
 | `listening_ports` | Listening TCP/UDP sockets grouped by (proto, port, process), with the owner COMM + pid and a bounded address sample (`ss -tlnp` style). No connections or peers | `system/listeners` | — |
 | `service_status` | systemd unit status: loaded, active, enabled, sub-state, main pid, memory, restarts, uptime | `system/services` | `units` csv (bare name = `.service`; default is the curated CFM + hosting-stack set with uninstalled units elided) |
-| `journal_tail` | `journalctl -n` for one allow-listed unit; any other unit is rejected; `available:false` without systemd | `system/journal` | `unit`* string (`cfm, angie, openresty, nginx, httpd, apache2, mysql, mysqld, mariadb, exim, dovecot, postfix, sshd, clamd, named`), `lines` int (default 500, max 20000), `grep` string, `limit` int (default 200, max 2000) |
+| `journal_tail` | `journalctl -n` for one allow-listed unit; any other unit is rejected; `available:false` without systemd | `system/journal` | `unit`* string (`cfm, openresty, cfm-edge, nginx, httpd, apache2, mysql, mysqld, mariadb, exim, dovecot, postfix, sshd, clamd, named`), `lines` int (default 500, max 20000), `grep` string, `limit` int (default 200, max 2000) |
 | `dmesg_tail` | Kernel ring buffer: OOM kills, I/O errors, segfaults, nft drops | `system/dmesg` | `lines` int (default 80, max 1000), `grep` string |
 | `cpu_throttle` | Root cause of high load. `cause` is one of `genuine_demand`, `thermal_throttling`, `frequency_capped`, `frequency_reduced`, `low_load` or `no_cpufreq_data` (typical on VMs), with the freq ratio, governor, temperature and throttle counters. Load-gated | `system/cpu-throttle` | — |
 | `lve_cpu` | Per-tenant CPU on CloudLinux from a ~15 s `/proc/lve/list` sampler: uid, username, cores, `pct_of_limit` (100 = throttled), lCPU/nCPU, EP/NPROC. `available:false` off CloudLinux; `ready:false` while warming up | `system/lve-cpu` | `top` int (default 25, max 500) |

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Build the edge's trusted_proxies.conf (nginx/Angie realip) from Cloudflare's
+Build the edge's trusted_proxies.conf (nginx realip) from Cloudflare's
 published ranges.
 
 Just run it:   python3 scripts/build_trusted_proxies.py   # writes configs/trusted_proxies.conf

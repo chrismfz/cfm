@@ -25,10 +25,10 @@ func withPanelListenerService(t *testing.T, service string, paths []string) {
 }
 
 func TestOrderedPanelListenerConfigPathsPrefersOnlyActiveService(t *testing.T) {
-	angie := "/etc/angie/cfm-panel-listeners.conf"
+	edgeConf := "/etc/cfm-edge/cfm-panel-listeners.conf"
 	oresty := "/usr/local/openresty/nginx/conf/cfm-panel-listeners.conf"
 	fallback := "configs/cfm-panel-listeners.conf.in"
-	paths := []string{angie, oresty, fallback}
+	paths := []string{edgeConf, oresty, fallback}
 
 	cases := []struct {
 		name string
@@ -36,7 +36,7 @@ func TestOrderedPanelListenerConfigPathsPrefersOnlyActiveService(t *testing.T) {
 		want []string
 	}{
 		{"openresty active", "openresty", []string{oresty}},
-		{"angie active", "angie", []string{angie}},
+		{"cfm-edge active", "cfm-edge", []string{edgeConf}},
 		{"ambiguous has no authoritative config", panelListenerServiceAmbiguous, nil},
 		{"no service keeps only neutral fallback", "", []string{fallback}},
 	}
@@ -53,12 +53,12 @@ func TestOrderedPanelListenerConfigPathsPrefersOnlyActiveService(t *testing.T) {
 
 func TestPanelLuaGuardPathPrefersActiveServiceConfig(t *testing.T) {
 	tmp := t.TempDir()
-	angieLua := filepath.ToSlash(filepath.Join(tmp, "angie", "cfm_panel.lua"))
+	edgeLua := filepath.ToSlash(filepath.Join(tmp, "cfm-edge", "cfm_panel.lua"))
 	orestyLua := filepath.ToSlash(filepath.Join(tmp, "openresty", "cfm_panel.lua"))
-	angieConf := tmp + "/etc/angie/cfm-panel-listeners.conf"
+	edgeConf := tmp + "/etc/cfm-edge/cfm-panel-listeners.conf"
 	orestyConf := tmp + "/usr/local/openresty/nginx/conf/cfm-panel-listeners.conf"
 	for _, c := range []struct{ path, lua string }{
-		{angieConf, angieLua},
+		{edgeConf, edgeLua},
 		{orestyConf, orestyLua},
 	} {
 		if err := os.MkdirAll(filepath.Dir(c.path), 0o755); err != nil {
@@ -68,30 +68,30 @@ func TestPanelLuaGuardPathPrefersActiveServiceConfig(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	paths := []string{angieConf, orestyConf}
+	paths := []string{edgeConf, orestyConf}
 
 	withPanelListenerService(t, "openresty", paths)
 	if got := panelLuaGuardPath(); got != orestyLua {
 		t.Fatalf("openresty active: got %q, want %q", got, orestyLua)
 	}
-	withPanelListenerService(t, "angie", paths)
-	if got := panelLuaGuardPath(); got != angieLua {
-		t.Fatalf("angie active: got %q, want %q", got, angieLua)
+	withPanelListenerService(t, "cfm-edge", paths)
+	if got := panelLuaGuardPath(); got != edgeLua {
+		t.Fatalf("cfm-edge active: got %q, want %q", got, edgeLua)
 	}
 }
 
 func TestActiveConfigMissingDoesNotFallBackToInactiveEngine(t *testing.T) {
 	tmp := t.TempDir()
-	angieConf := tmp + "/etc/angie/cfm-panel-listeners.conf"
+	edgeConf := tmp + "/etc/cfm-edge/cfm-panel-listeners.conf"
 	orestyConf := tmp + "/usr/local/openresty/nginx/conf/cfm-panel-listeners.conf"
-	if err := os.MkdirAll(filepath.Dir(angieConf), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(edgeConf), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(angieConf, []byte("location = /__cfm_panel_decide { return 204; }\naccess_by_lua_file /stale/cfm_panel.lua;\n"), 0o644); err != nil {
+	if err := os.WriteFile(edgeConf, []byte("location = /__cfm_panel_decide { return 204; }\naccess_by_lua_file /stale/cfm_panel.lua;\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	withPanelListenerService(t, "openresty", []string{angieConf, orestyConf})
+	withPanelListenerService(t, "openresty", []string{edgeConf, orestyConf})
 	if got := panelLuaGuardPath(); got != "" {
 		t.Fatalf("expected missing active OpenResty config to stay missing, got stale Lua path %q", got)
 	}
@@ -193,7 +193,7 @@ func TestInstallerPanelLuaSelftestsStayInSync(t *testing.T) {
 		t.Fatal("runtime.Caller failed")
 	}
 	root := filepath.Clean(filepath.Join(filepath.Dir(thisFile), "../.."))
-	for _, rel := range []string{"scripts/install-openresty.sh", "scripts/install-angie.sh"} {
+	for _, rel := range []string{"scripts/install-openresty.sh"} {
 		b, err := os.ReadFile(filepath.Join(root, rel))
 		if err != nil {
 			t.Fatal(err)

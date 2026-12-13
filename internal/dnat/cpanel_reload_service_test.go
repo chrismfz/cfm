@@ -36,8 +36,8 @@ func TestReloadPanelListenerService_OpenrestyActivePrefersOpenresty(t *testing.T
 		t.Fatalf("expected first command to be openresty reload, got %v", calls)
 	}
 	for _, call := range calls {
-		if strings.Contains(call, "angie") {
-			t.Fatalf("resolved OpenResty must never fall through to Angie, got %v", calls)
+		if strings.Contains(call, "cfm-edge") {
+			t.Fatalf("resolved OpenResty must never fall through to cfm-edge, got %v", calls)
 		}
 	}
 }
@@ -50,7 +50,7 @@ func TestReloadPanelListenerService_PrimaryFailureDoesNotStartInactivePeer(t *te
 		panelListenerServiceDetector = origDetect
 	})
 
-	panelListenerServiceDetector = func() string { return "angie" }
+	panelListenerServiceDetector = func() string { return "cfm-edge" }
 	var calls []string
 	execCommand = func(name string, args ...string) *exec.Cmd {
 		call := strings.TrimSpace(name + " " + strings.Join(args, " "))
@@ -64,15 +64,15 @@ func TestReloadPanelListenerService_PrimaryFailureDoesNotStartInactivePeer(t *te
 
 	err := reloadPanelListenerService()
 	if err == nil {
-		t.Fatal("expected the Angie reload failure to be returned")
+		t.Fatal("expected the cfm-edge reload failure to be returned")
 	}
 	for _, call := range calls {
 		if strings.Contains(call, "openresty") {
-			t.Fatalf("must not start/reload inactive peer after Angie failure, got %v", calls)
+			t.Fatalf("must not start/reload inactive peer after cfm-edge failure, got %v", calls)
 		}
 	}
 	if len(calls) != 2 {
-		t.Fatalf("expected only the two Angie reload candidates, got %v", calls)
+		t.Fatalf("expected only the two cfm-edge reload candidates, got %v", calls)
 	}
 }
 
@@ -126,7 +126,7 @@ func TestReloadPanelListenerService_NoAuthoritativeServiceFailsWithoutGuessing(t
 
 	err := reloadPanelListenerService()
 	if err == nil {
-		t.Fatal("expected unknown edge service to fail rather than start Angie/OpenResty arbitrarily")
+		t.Fatal("expected unknown edge service to fail rather than start cfm-edge/OpenResty arbitrarily")
 	}
 	if !strings.Contains(err.Error(), "no authoritative edge service ("+edgeengine.NameList()+")") {
 		t.Fatalf("unexpected error: %v", err)
@@ -183,15 +183,15 @@ func withPanelServiceDetectionTest(t *testing.T, states map[string]systemdunit.S
 	})
 }
 
-func TestDetectActivePanelListenerService_ActiveEnabledOpenrestyOverridesStaleAngieConfig(t *testing.T) {
+func TestDetectActivePanelListenerService_ActiveEnabledOpenrestyOverridesStaleCfmEdgeConfig(t *testing.T) {
 	tmp := t.TempDir()
-	angiePath := filepath.Join(tmp, "etc/angie/cfm-panel-listeners.conf")
+	edgePath := filepath.Join(tmp, "etc/cfm-edge/cfm-panel-listeners.conf")
 	openrestyPath := filepath.Join(tmp, "usr/local/openresty/nginx/conf/cfm-panel-listeners.conf")
-	writePanelListenerTestConfig(t, angiePath, `server { access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua; }`)
+	writePanelListenerTestConfig(t, edgePath, `server { access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua; }`)
 	writePanelListenerTestConfig(t, openrestyPath, `server { access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua; }`)
 	withPanelServiceDetectionTest(t, map[string]systemdunit.Status{
 		"openresty.service": {Active: true, Enabled: true, ActiveState: "active", EnabledState: "enabled"},
-	}, true, "", []string{angiePath, openrestyPath})
+	}, true, "", []string{edgePath, openrestyPath})
 
 	if got := detectActivePanelListenerService(); got != "openresty" {
 		t.Fatalf("service=%q, want openresty", got)
@@ -200,7 +200,7 @@ func TestDetectActivePanelListenerService_ActiveEnabledOpenrestyOverridesStaleAn
 
 func TestDetectActivePanelListenerService_BothActiveIsAmbiguous(t *testing.T) {
 	withPanelServiceDetectionTest(t, map[string]systemdunit.Status{
-		"angie.service":     {Active: true, Enabled: false, ActiveState: "active", EnabledState: "disabled"},
+		"cfm-edge.service":     {Active: true, Enabled: false, ActiveState: "active", EnabledState: "disabled"},
 		"openresty.service": {Active: true, Enabled: true, ActiveState: "active", EnabledState: "enabled"},
 	}, true, "", nil)
 
@@ -211,23 +211,8 @@ func TestDetectActivePanelListenerService_BothActiveIsAmbiguous(t *testing.T) {
 
 func TestDetectActivePanelListenerService_BothActiveEnabledIsAmbiguous(t *testing.T) {
 	withPanelServiceDetectionTest(t, map[string]systemdunit.Status{
-		"angie.service":     {Active: true, Enabled: true, ActiveState: "active", EnabledState: "enabled"},
+		"cfm-edge.service":     {Active: true, Enabled: true, ActiveState: "active", EnabledState: "enabled"},
 		"openresty.service": {Active: true, Enabled: true, ActiveState: "active", EnabledState: "enabled"},
-	}, true, "", nil)
-
-	if got := detectActivePanelListenerService(); got != panelListenerServiceAmbiguous {
-		t.Fatalf("service=%q, want ambiguous sentinel", got)
-	}
-}
-
-// Three engines all active must stay ambiguous: the resolver once matched
-// exactly two, so three fell through to the unique-enabled rule and named
-// cfm-edge as the one live edge.
-func TestDetectActivePanelListenerService_ThreeActiveIsAmbiguous(t *testing.T) {
-	withPanelServiceDetectionTest(t, map[string]systemdunit.Status{
-		"angie.service":     {Active: true, Enabled: false, ActiveState: "active", EnabledState: "disabled"},
-		"openresty.service": {Active: true, Enabled: false, ActiveState: "active", EnabledState: "disabled"},
-		"cfm-edge.service":  {Active: true, Enabled: true, ActiveState: "active", EnabledState: "enabled"},
 	}, true, "", nil)
 
 	if got := detectActivePanelListenerService(); got != panelListenerServiceAmbiguous {
@@ -238,7 +223,6 @@ func TestDetectActivePanelListenerService_ThreeActiveIsAmbiguous(t *testing.T) {
 // cfm-edge alone is an ordinary edge to the resolver.
 func TestDetectActivePanelListenerService_CfmEdgeActive(t *testing.T) {
 	withPanelServiceDetectionTest(t, map[string]systemdunit.Status{
-		"angie.service":     {Active: false, Enabled: false, ActiveState: "inactive", EnabledState: "disabled"},
 		"openresty.service": {Active: false, Enabled: true, ActiveState: "inactive", EnabledState: "enabled"},
 		"cfm-edge.service":  {Active: true, Enabled: true, ActiveState: "active", EnabledState: "enabled"},
 	}, true, "", nil)
@@ -250,20 +234,20 @@ func TestDetectActivePanelListenerService_CfmEdgeActive(t *testing.T) {
 
 func TestDetectActivePanelListenerService_NoActiveUsesUniqueEnabledIntent(t *testing.T) {
 	withPanelServiceDetectionTest(t, map[string]systemdunit.Status{
-		"angie.service":     {Active: false, Enabled: true, ActiveState: "inactive", EnabledState: "enabled"},
+		"cfm-edge.service":     {Active: false, Enabled: true, ActiveState: "inactive", EnabledState: "enabled"},
 		"openresty.service": {Active: false, Enabled: false, ActiveState: "inactive", EnabledState: "disabled"},
 	}, true, "", nil)
 
-	if got := detectActivePanelListenerService(); got != "angie" {
-		t.Fatalf("service=%q, want enabled Angie as intended edge", got)
+	if got := detectActivePanelListenerService(); got != "cfm-edge" {
+		t.Fatalf("service=%q, want enabled cfm-edge as intended edge", got)
 	}
 }
 
 func TestDetectActivePanelListenerService_NoActiveDoesNotGuessFromConfig(t *testing.T) {
 	tmp := t.TempDir()
-	angiePath := filepath.Join(tmp, "etc/angie/cfm-panel-listeners.conf")
-	writePanelListenerTestConfig(t, angiePath, `server { access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua; }`)
-	withPanelServiceDetectionTest(t, map[string]systemdunit.Status{}, true, "", []string{angiePath})
+	edgePath := filepath.Join(tmp, "etc/cfm-edge/cfm-panel-listeners.conf")
+	writePanelListenerTestConfig(t, edgePath, `server { access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua; }`)
+	withPanelServiceDetectionTest(t, map[string]systemdunit.Status{}, true, "", []string{edgePath})
 
 	if got := detectActivePanelListenerService(); got != "" {
 		t.Fatalf("service=%q, want none instead of stale-config guess", got)
@@ -271,9 +255,9 @@ func TestDetectActivePanelListenerService_NoActiveDoesNotGuessFromConfig(t *test
 }
 
 func TestDetectActivePanelListenerService_NoSystemdFallsBackToProcess(t *testing.T) {
-	withPanelServiceDetectionTest(t, nil, false, "angie", nil)
-	if got := detectActivePanelListenerService(); got != "angie" {
-		t.Fatalf("service=%q, want angie process fallback", got)
+	withPanelServiceDetectionTest(t, nil, false, "cfm-edge", nil)
+	if got := detectActivePanelListenerService(); got != "cfm-edge" {
+		t.Fatalf("service=%q, want cfm-edge process fallback", got)
 	}
 }
 

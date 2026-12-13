@@ -21,7 +21,7 @@ import (
 // senders (configs/lua/log-cfm.lua) to push TSV log lines into webdetector.
 // Hardcoded by design: the arbiter in Engine.RunOnce selects socket-over-file
 // automatically based on whether lines arrive here, so users never have to
-// flip a config knob when switching between OpenResty/Angie (socket) and
+// flip a config knob when switching between OpenResty/cfm-edge (socket) and
 // plain nginx/httpd (file tail) deployments.
 const DefaultIngestSockPath = "/run/cfm/ingest.sock"
 
@@ -150,7 +150,7 @@ func (s *IngestSocket) Serve(ctx context.Context, e *Engine) error {
 		return fmt.Errorf("ingest_socket listen %s: %w", s.sockPath, err)
 	}
 	// root:cfm 0660 — same pattern as the nginx_bridge decision socket, lets
-	// OpenResty/Angie workers (cfm group) connect without running as root.
+	// OpenResty/cfm-edge workers (cfm group) connect without running as root.
 	_ = os.Chmod(s.sockPath, 0o660)
 	if gid := sslcollector.CfmGroupID(); gid > 0 {
 		_ = os.Chown(s.sockPath, 0, gid)

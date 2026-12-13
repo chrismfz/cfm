@@ -28,9 +28,9 @@ const (
 	ScopeCPanel DNATScope = "cpanel"
 )
 
-// edgeHealthPath is the only localhost-only endpoint angie/openresty currently
+// edgeHealthPath is the only localhost-only endpoint openresty/cfm-edge currently
 // expose that is suitable for a Lua-aware readiness check. See
-// configs/angie.conf and configs/openresty.conf (`location = /__ssl_debug`).
+// configs/openresty.conf and configs/cfm-edge.conf (`location = /__ssl_debug`).
 const edgeHealthPath = "/__ssl_debug"
 
 var webDNATIntentPath = "/var/lib/cfm/dnat_enabled"
@@ -338,7 +338,7 @@ func CPanelEdgePorts() []EdgePort {
 // describing the first failing step (e.g. `tcp:127.0.0.1:9043 err=...`,
 // `https:9043 status=502`). The result is also stashed for status output.
 //
-// This works identically for angie and openresty since both expose
+// This works identically for every edge engine since each exposes
 // /__ssl_debug on 127.0.0.1:9080 and :9043.
 func probeEdgeHealthy(ctx context.Context, scope DNATScope, ports []EdgePort) (ok bool, reason string) {
 	if len(ports) == 0 {

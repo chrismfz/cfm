@@ -40,7 +40,7 @@ import (
 // "edge started after us, skip" and left workers permanently empty
 // until the next manual reload. The socket-ready anchor handles that
 // case (edge.start < socketReadyAt → reload) while still skipping the
-// "admin started angie minutes after cfm came up" case (edge.start >
+// "admin started the edge minutes after cfm came up" case (edge.start >
 // socketReadyAt → skip).
 //
 // The comparison uses /proc/<pid>/stat starttimes (timezone-free) so
@@ -141,7 +141,7 @@ func nudgeEdge(ctx context.Context, col *Collector) {
 	//      restart and would self-heal via /stats polling, but one
 	//      explicit reload is cheaper than waiting for that recovery.
 	// Skip only when the edge started AFTER we were ready (admin starts
-	// angie minutes after cfm came up — workers init against a healthy
+	// the edge minutes after cfm came up — workers init against a healthy
 	// state on their first try, no reload needed).
 	edgeStart, eerr := edgeStartTime(ctx, svc)
 	if eerr != nil {

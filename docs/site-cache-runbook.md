@@ -211,8 +211,8 @@ access log:
   through a map on `$cfm_upstream`, so a server that never declares it, the
   panel listeners, logs `-` without an "uninitialized variable" warning.)
   An edge conf older than this field just has no `mwhy=`;
-- OpenResty writes `/usr/local/openresty/nginx/logs/access.log`; Angie writes
-  `/var/log/angie/access.log`. (`access.cfm.log` holds only challenge and
+- cfm-edge writes `/var/log/cfm-edge/access.log`; OpenResty writes
+  `/usr/local/openresty/nginx/logs/access.log`. (`access.cfm.log` holds only challenge and
   block lines.)
 - the same lines are available through the MCP tool `edge_access_tail`.
 
@@ -331,8 +331,8 @@ Keep this order.
    node within about 15 s, and no policy is lost.
 2. Run `cfm webtop site-cache purge --all`.
 3. **Reload the edge proxy while the switch is still `0`**:
-   `openresty -t && systemctl reload openresty`, or
-   `angie -t && systemctl reload angie`.
+   `cfm-edge -t && systemctl reload cfm-edge`, or
+   `openresty -t && systemctl reload openresty`.
 4. Set `SITE_CACHE = 1` and save.
 
 Why the reload, and why before step 4:

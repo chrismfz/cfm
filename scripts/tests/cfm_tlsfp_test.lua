@@ -339,7 +339,7 @@ vars.ssl_protocol = "TLSv1.3"
 vars.cfm_h2fp = string.rep("1:2;", 400) .. "|3|0|masp|0"
 check(fp.value(true) == "1|TLSv1.3|||||", "an oversized h2fp is dropped, not cut")
 
--- 11d. an edge without the variable (OpenResty, Angie) raises on the read:
+-- 11d. an edge without the variable (OpenResty) raises on the read:
 --      the tuple is the one it was before field 10
 reset()
 vars.ssl_protocol = "TLSv1.3"

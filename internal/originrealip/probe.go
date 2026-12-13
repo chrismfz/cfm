@@ -2,7 +2,7 @@
 // trust of the CFM edge, so that the origin records the visitor's IP instead of
 // the edge's loopback address.
 //
-// The edge (Angie / OpenResty) proxies every web request to the origin (Apache,
+// The edge (OpenResty / cfm-edge) proxies every web request to the origin (Apache,
 // LiteSpeed or nginx) from 127.0.0.1, and hands it the client in three headers:
 // X-Real-IP, X-Forwarded-For (the client appended last) and CF-Connecting-IP,
 // all set to the edge's $remote_addr on every origin location. Unless the
@@ -83,7 +83,7 @@ type Probe struct {
 }
 
 // edgeHeaders are the headers every edge origin location sets to the client
-// (configs/openresty.conf, configs/angie.conf), lower-cased.
+// (configs/openresty.conf, configs/cfm-edge.conf), lower-cased.
 var edgeHeaders = map[string]bool{
 	"x-real-ip":        true,
 	"x-forwarded-for":  true,
@@ -890,7 +890,7 @@ func (l layout) lsNativeMatch(b []byte) bool {
 }
 
 // listenerNames maps the process names that can own :80 to their family. The
-// CFM edge (angie / openresty) listens on its own ports and is never the origin.
+// CFM edge (openresty / cfm-edge) listens on its own ports and is never the origin.
 var listenerNames = map[string]string{
 	"litespeed": StackLiteSpeed, "lshttpd": StackLiteSpeed,
 	"httpd": StackApache, "apache2": StackApache,

@@ -337,7 +337,7 @@ release_deploy_lock() {
 }
 
 # nginx -t creates every log file it names. On a node whose edge is still
-# openresty/angie, fresh empty files in /var/log/cfm-edge would become the
+# openresty, fresh empty files in /var/log/cfm-edge would become the
 # newest edge logs the daemon's log tools read (internal/edgelog: the newest
 # mtime wins). Remember what was there, and remove only the EMPTY regular
 # files the tests created, never while cfm-edge may run (cfm_edge_may_run).
@@ -522,7 +522,7 @@ ensure_edge_listen_v6() {
 
 active_edges() {
     local u
-    for u in angie openresty cfm-edge; do
+    for u in openresty cfm-edge; do
         if systemctl is-active --quiet "$u.service" 2>/dev/null; then
             printf '%s\n' "$u"
         fi

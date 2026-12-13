@@ -116,7 +116,7 @@ func CfmGroupID() int {
 // hostsecrets: the per-host store /var/lib/cfm/secrets/sslcollector_sock_token,
 // created once from the cfm.conf SSLCOLLECTOR_SOCK_TOKEN value (the migration)
 // or generated. cfm.conf is never written. The token is mirrored to
-// /var/lib/cfm/lua/cfm_token.lua so both OpenResty and Angie can read it.
+// /var/lib/cfm/lua/cfm_token.lua so both OpenResty and cfm-edge can read it.
 func (l *SockLifecycle) ApplyConfig(ctx context.Context, cfg *cfgpkg.SSLCollectorSockConfig) {
 	// Fast exit after Stop() — don't do token I/O or (re)spawn a shut-down server.
 	l.mu.Lock()

@@ -1079,8 +1079,8 @@ func TestEdgeIPv6AnyListenFile(t *testing.T) {
 	for _, f := range []string{
 		"/usr/local/openresty/nginx/conf/cfm-listen-v6-http.conf",
 		"/usr/local/openresty/nginx/conf/cfm-listen-v6-https.conf",
-		"/etc/angie/cfm-listen-v6-http.conf",
-		"/etc/angie/cfm-listen-v6-https.conf",
+		"/etc/cfm-edge/cfm-listen-v6-http.conf",
+		"/etc/cfm-edge/cfm-listen-v6-https.conf",
 	} {
 		l, r := cpanelHost(t)
 		put(t, r, "etc/apache2/conf.d/x.conf", "RemoteIPInternalProxy 127.0.0.1\nRemoteIPHeader X-Real-IP\n")

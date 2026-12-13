@@ -26,10 +26,9 @@ The in-path edge proxy is **cfm-edge** (`chrismfz/cfm-edge`: nginx.org nginx
 rpm for EL 8/9/10 and, since 2026-11-28, the same files as a .deb for Debian
 12+ / Ubuntu 22.04+; `install-edge.sh` installs either). **OpenResty**
 is the fallback: `configs/cfm-edge.conf` is rendered from
-`configs/openresty.conf`, so the two run the same config. **Angie** is
-deprecated (no new installs; its removal is its own change, after a fleet
-check). The daemon, Lua decision files and sslcollector socket are identical
-for all three.
+`configs/openresty.conf`, so the two run the same config. **Angie** support
+was removed on 2026-12-13 (no fleet node ran it). The daemon, Lua decision
+files and sslcollector socket are identical for both.
 
 `README.md` is the short overview (install, config files, feature tour with
 links); the reference for each subsystem is its doc under `docs/` (§7).
@@ -236,7 +235,7 @@ make test-js                                     # node --test on internal/webui
 ./scripts/tests/check_cfm_clearance_require.sh   # Lua clearance module load check
 ./scripts/tests/check_bypass_list.sh             # challenge_waf_bypass.conf + trusted_proxies.conf bounds + generator tests
 ./scripts/tests/check_logrotate_coverage.sh      # every CFM log path is rotated (see §5)
-./scripts/tests/check_origin_ka_config.sh        # origin-keepalive 443 SNI-safety: keepalive 0 (OpenResty) + proxy_ssl_session_reuse off
+./scripts/tests/check_origin_ka_config.sh        # origin-keepalive 443 SNI-safety: keepalive 0 + proxy_ssl_session_reuse off
 ./scripts/tests/check_edge_peer_header.sh        # every edge proxy_pass block sets X-CFM-Peer $realip_remote_addr (a client's is never passed through)
 ./scripts/tests/check_nginx_cfm_realip.sh        # nginx-cfm.conf's TSV log takes X-Real-IP only from the edge on loopback (real nginx)
 ./scripts/tests/check_shared_lua_layout.sh       # installer CFM_LUA_MANIFEST == configs/lua/*.lua (see §5)
@@ -287,7 +286,7 @@ internal/           # all daemon logic, one package per concern:
   ... (~45 packages total; `ls internal/` for the full list)
 configs/            # REFERENCE configs (packaged to /usr/share/cfm/configs/)
   lua/              #   in-path Lua: cfm_clearance, cfm_waf, cfm_rules, cfm_panel, ...
-  openresty.conf / angie.conf
+  openresty.conf / cfm-edge.conf (rendered from openresty.conf)
 plugins/cfm-plugin-cpanel/   # cPanel plugin (install/uninstall, templates, lib)
 packaging/          # debian/ + rpm/ build assets
 docs/               # design docs, runbooks, checklists (see §7)
@@ -336,12 +335,12 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
   dirs, the config-path marker (`PathMarker`, which attributes a listener
   config path to an engine and is wider than `ConfDir` for OpenResty), the
   legacy Lua token dir, config hooks and process aliases. Before
-  it, a dozen packages each carried their own `{"angie", "openresty"}` list
+  it, a dozen packages each carried their own literal engine list
   and paths. A caller derives what it needs: `Names()`, `Lookup`/`IsEdge`,
   `Units()`, `LuaTokenCandidates()`, `ConfFileCandidates`,
   `LogFileCandidates`. Never write a new literal edge list. Adding an engine
   means one Profile plus its place in `fileOrder`. `Profiles` is the
-  detection order (Angie first); `fileOrder` is the precedence of
+  detection order; `fileOrder` is the precedence of
   first-readable-file lists (OpenResty first). cfm-edge is LAST in both, so a
   node without it keeps every old list plus a trailing entry; its
   `LegacyLuaDir` is empty (it never had one). Code that counted engines must
@@ -353,8 +352,6 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
   engine-specific on purpose:
   - the process-title parsing in `healthmodel`;
   - the `debug_capture` master heuristics;
-  - Angie's native-keepalive exception in `edge_health` (cfm-edge reports
-    nginx's own version, so it takes the nginx path);
   - `status`'s per-engine output fields.
 
   Two security allowlists are OpenResty-only today and are decided per
@@ -993,7 +990,7 @@ cPanel — every rule here exists because of that. Design + as-built:
 | Form abuse (registration / contact / newsletter forms filled with a victim's address; the `form_abuse` signal and the path-scoped arm, P9) — **PLAN** | `docs/form-abuse.md` |
 | Abuse defense — **progress journal** (start here: current picture, fleet state, weekly reads) | `docs/abuse-defense-progress.md` |
 | Under-Attack Mode (design: escalation state + campaign fingerprinter) | `docs/under-attack-mode.md` |
-| Edge unification & shared Lua (angie/openresty) | `docs/edge-unification-plan.md` |
+| Edge unification & shared Lua | `docs/edge-unification-plan.md` |
 | Scope/host-bound clearance model | `docs/security/challenge-scope-mapping.md` |
 | sslcollector (cert discovery + socket API) | `docs/ssl-collector.md` |
 | WAF → autoblock (`waf_security`) | `docs/waf-autoblock-design.md` |

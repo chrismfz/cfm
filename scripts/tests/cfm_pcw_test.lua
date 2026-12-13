@@ -147,7 +147,7 @@ local function slurp(p)
   local fh = assert(io.open(p, "r"), "cannot open " .. p)
   local s = fh:read("*a"); fh:close(); return s
 end
-for _, conf in ipairs({ "configs/openresty.conf", "configs/angie.conf" }) do
+for _, conf in ipairs({ "configs/openresty.conf", "configs/cfm-edge.conf" }) do
   local src = slurp(conf)
   check(src:find("lua_shared_dict%s+cfm_pcw%s") ~= nil, conf .. " declares lua_shared_dict cfm_pcw")
   check(src:find("env%s+CFM_PCW%s*;") == nil, conf .. " no longer declares `env CFM_PCW;` (toggle moved to config)")

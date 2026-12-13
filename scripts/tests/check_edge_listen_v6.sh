@@ -3,7 +3,7 @@
 # (scripts/cfm-edge-listen-v6.sh, docs/edge-ipv6.md).
 #
 # 1. Parity with the reference confs: in configs/openresty.conf and
-#    configs/angie.conf the IPv4 listeners are the ports the script writes
+#    configs/cfm-edge.conf the IPv4 listeners are the ports the script writes
 #    ([::]:9080, [::]:9043 ssl + quic), each listener server{} includes its
 #    IPv6 file right after its listen lines, through a GLOB (an absent file
 #    must mean IPv4 only, not a failed config test), from the conf dir the
@@ -40,7 +40,7 @@ http_port=$(sed -n 's/^V6_HTTP_PORT=\([0-9][0-9]*\)$/\1/p' "$SCRIPT")
 https_port=$(sed -n 's/^V6_HTTPS_PORT=\([0-9][0-9]*\)$/\1/p' "$SCRIPT")
 [ -n "$http_port" ] && [ -n "$https_port" ] || fail "cannot read V6_HTTP_PORT / V6_HTTPS_PORT from $SCRIPT"
 
-for pair in "configs/openresty.conf|/usr/local/openresty/nginx/conf" "configs/angie.conf|/etc/angie" "configs/cfm-edge.conf|/etc/cfm-edge"; do
+for pair in "configs/openresty.conf|/usr/local/openresty/nginx/conf" "configs/cfm-edge.conf|/etc/cfm-edge"; do
   conf=${pair%%|*}
   dir=${pair#*|}
   [ -f "$conf" ] || { fail "$conf missing"; continue; }
@@ -718,12 +718,12 @@ CFM_CONF="$cfm_conf" CFM_V6_PROC_FILE="$proc" CFM_PROC_ROOT="$tmp/proc" CFM_SS="
 
 # The default engine table points at each engine's real main config.
 grep -qF "'OpenResty|%s|%s|%s\\n' \"\$e_bin\" /usr/local/openresty/nginx/conf /usr/local/openresty/nginx/conf/nginx.conf" "$SCRIPT" || fail "OpenResty engine row"
-grep -qF "'Angie|%s|%s|%s\\n' \"\$e_bin\" /etc/angie /etc/angie/angie.conf" "$SCRIPT" || fail "Angie engine row"
+grep -q "Angie|" "$SCRIPT" && fail "the engine table still lists Angie (no longer supported)"
 grep -qF "'cfm-edge|%s|%s|%s\\n' \"\$e_bin\" /etc/cfm-edge /etc/cfm-edge/nginx.conf" "$SCRIPT" || fail "cfm-edge engine row"
 
 # cfm-edge's config test creates its logs (nginx -t opens every access_log /
 # error_log it names). prestart walks every engine (systemd does not tell it
-# which edge unit is starting), so each openresty / angie start tests an idle
+# which edge unit is starting), so each openresty start tests an idle
 # cfm-edge that has IPv6 files: the EMPTY logs that test created must go
 # again, or internal/edgelog (newest mtime wins) reads cfm-edge's empty logs
 # instead of the live edge's. Kept: files that were there, files with
@@ -1023,10 +1023,14 @@ deploy() {
     CFM_SS="$tmp/bin/ss" CFM_BIN="$tmp/bin/cfm" CFM_EDGE_ENGINES="$ENGINES" \
     bash -c '. "$1"; deploy_edge_listen_v6' sh "$tmp/functions.sh" >"$tmp/out" 2>&1
 }
+# An older package's drop-in on angie.service (no longer supported) goes.
+mkdir -p "$units/angie.service.d"
+cp configs/cfm-edge-listen-v6-dropin.conf "$units/angie.service.d/cfm-listen-v6.conf"
 deploy
-for f in cfm-edge-listen-v6.service openresty.service.d/cfm-listen-v6.conf angie.service.d/cfm-listen-v6.conf cfm-edge.service.d/cfm-listen-v6.conf; do
+for f in cfm-edge-listen-v6.service openresty.service.d/cfm-listen-v6.conf cfm-edge.service.d/cfm-listen-v6.conf; do
   [ -f "$units/$f" ] || fail "deploy did not install $units/$f"
 done
+[ -e "$units/angie.service.d" ] && fail "deploy left the old angie.service drop-in in place"
 cmp -s configs/cfm-edge-listen-v6.service "$units/cfm-edge-listen-v6.service" || fail "unit content differs"
 cmp -s configs/cfm-edge-listen-v6-dropin.conf "$units/openresty.service.d/cfm-listen-v6.conf" || fail "drop-in content differs"
 [ "$(grep -c daemon-reload "$tmp/systemctl.calls")" -eq 1 ] || fail "daemon-reload count after first deploy: $(cat "$tmp/systemctl.calls")"

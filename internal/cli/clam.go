@@ -359,7 +359,7 @@ func runClamHookStatus(cfg *cfgpkg.Config) int {
 // runClamStatus prints a one-page operator overview without making
 // the CLI talk to the daemon. Sources:
 //   - cfm.conf for desired pipeline + hook state
-//   - the deployed cfm_clamav_config.lua for what Angie actually sees
+//   - the deployed cfm_clamav_config.lua for what the edge actually sees
 //   - clamd ping for reachability
 //   - the infected/ dir + cfm.clam.log for recent infections (so admins
 //     don't have to grep logs themselves)

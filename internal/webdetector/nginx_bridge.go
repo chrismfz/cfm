@@ -730,7 +730,7 @@ func (b *NginxBridge) SetClamManager(m clam.Enqueuer, pendingDir, infectedDir st
 	if b == nil {
 		return
 	}
-	// pending: root:cfm 0770 so the Angie worker (cfm user) can write
+	// pending: root:cfm 0770 so the edge worker (cfm user) can write
 	// upload spool files here directly from cfm_clamav.lua's write_temp
 	// when the body is not already on disk as nginx's client body temp.
 	// infected: root only (the edge never touches evidence). runDaemon() in

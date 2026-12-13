@@ -29,7 +29,6 @@ func TestNativeKeepaliveTrap(t *testing.T) {
 		{"openresty", "openresty/1.29.7.1", "1.29.7", true},  // exact boundary
 		{"openresty", "openresty/1.29.6.1", "1.29.6", false}, // just below
 		{"openresty", "openresty/1.27.5.1", "1.27.5", false}, // older
-		{"angie", "Angie/1.12.1", "", false},                 // Angie keeps it off
 		{"nginx", "nginx/1.31.0", "1.31.0", true},
 		{"cfm-edge", "nginx/1.31.9", "1.31.9", true}, // cfm-edge -v prints nginx's line
 	}
@@ -380,12 +379,12 @@ func TestEdgeHealthReport_WarmReuseNoTimestampFailsafe(t *testing.T) {
 func TestEdgeHealthReport_OriginRealIP(t *testing.T) {
 	restore := stubEdgeHealth(t)
 	defer restore()
-	edgeHealthDetect = func(context.Context) (string, string, bool) { return "angie", "Angie/1.12.4", true }
+	edgeHealthDetect = func(context.Context) (string, string, bool) { return "cfm-edge", "nginx/1.31.11", true }
 	edgeHealthScanAccess = func(context.Context, []string, string, int, func(string)) (string, int, error) {
-		return "/var/log/angie/access.log", 0, nil
+		return "/var/log/cfm-edge/access.log", 0, nil
 	}
 	edgeHealthScanError = func(context.Context, []string, string, int, func(string)) (string, int, error) {
-		return "/var/log/angie/error.log", 0, nil
+		return "/var/log/cfm-edge/error.log", 0, nil
 	}
 	edgeHealthBridgeConfigPaths = []string{filepath.Join(t.TempDir(), "absent.lua")}
 

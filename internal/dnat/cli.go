@@ -667,7 +667,7 @@ func normalizeEdgeService(s string) string {
 // isCfmEdgeProcess: the cfm-edge processes themselves, never a process that
 // merely mentions the name or the binary. A substring match (the rule the
 // older engines keep) would also take CFM's own cfm-edge-listen-v6.sh, which
-// runs before every OpenResty / Angie start, a `tail -f /var/log/cfm-edge/…`,
+// runs before every edge start, a `tail -f /var/log/cfm-edge/…`,
 // or `strace`/`vim`/`rpm -V` on /usr/sbin/cfm-edge. comm is exactly
 // "cfm-edge"; the master's retitled cmdline is "nginx: master process
 // <binary> [args]".

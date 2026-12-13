@@ -22,7 +22,6 @@ log path CFM configures is covered by something.
 |---|---|
 | `/var/log/cfm/` | `/etc/logrotate.d/logrotate-cfm` (CFM) |
 | `/usr/local/openresty/nginx/logs/` | `/etc/logrotate.d/logrotate-cfm` (CFM) |
-| `/var/log/angie/` | vendor `/etc/logrotate.d/angie` |
 | `/var/log/cfm-edge/` | the cfm-edge package's `/etc/logrotate.d/cfm-edge`, run hourly too by CFM's `/etc/cron.hourly/cfm-logrotate` |
 | `/var/log/nginx/` | distro `/etc/logrotate.d/nginx` |
 | `/var/log/apache2/`, `/var/log/httpd/` | distro `/etc/logrotate.d/{apache2,httpd}`; on cPanel, cpanellogd (see below) |
@@ -30,8 +29,8 @@ log path CFM configures is covered by something.
 
 CFM owns exactly the two directories nobody else does. The OpenResty
 tarball/package ships no logrotate config at all, which is why an OpenResty
-edge is the one that grows a 200 GB `access.log`; Angie and the distro nginx
-packages ship their own, and CFM must stay out of their way.
+edge is the one that grows a 200 GB `access.log`; the distro nginx packages
+ship their own, and CFM must stay out of their way.
 
 cfm-edge (CFM's own edge package, `chrismfz/cfm-edge`) also rotates its own
 directory, so `logrotate-cfm` must not list it either. A busy edge writes tens
@@ -62,7 +61,7 @@ there (or ship a host-specific drop-in), don't duplicate the entry.
   `ua_emergency.log`). `*.log` never re-matches an already-rotated
   `.log.1`/`.log.2.gz`.
 - **`copytruncate`.** No postrotate signal, so no pid-file path assumptions —
-  the same file works for OpenResty, Angie, Debian, RHEL, cPanel and
+  the same file works for OpenResty, Debian, RHEL, cPanel and
   DirectAdmin. The cost is that rotation copies the whole file, which is what
   makes the size caps load-bearing.
 - **`maxsize`, not just `daily`.** A busy edge writes tens of GB/day. With
@@ -176,7 +175,7 @@ extension — and fails on one that nothing rotates. Two cases it catches:
 
 Installed by **both**:
 
-- `scripts/install-{openresty,angie}.sh` → `install_logrotate_config()`
+- `scripts/install-openresty.sh` → `install_logrotate_config()`
 - the package postinst, via `scripts/package-proxy-config-deploy.sh` →
   `deploy_logrotate_config()`
 

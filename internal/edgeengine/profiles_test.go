@@ -19,32 +19,27 @@ func TestProfilesDerivedListsMatchTheOldLiterals(t *testing.T) {
 		got  any
 		want any
 	}{
-		{"ServiceCandidates (Detect order)", ServiceCandidates, []string{"angie", "openresty", "cfm-edge"}},
+		{"ServiceCandidates (Detect order)", ServiceCandidates, []string{"openresty", "cfm-edge"}},
 		{"BinaryPaths", BinaryPaths, map[string][]string{
-			"angie":     {"/usr/sbin/angie", "/usr/bin/angie"},
 			"openresty": {"/usr/local/openresty/nginx/sbin/nginx", "/opt/openresty/nginx/sbin/nginx"},
 			"cfm-edge":  {"/usr/sbin/cfm-edge"},
 		}},
-		{"Units", Units(), []string{"angie.service", "openresty.service", "cfm-edge.service"}},
+		{"Units", Units(), []string{"openresty.service", "cfm-edge.service"}},
 		{"LuaTokenCandidates", LuaTokenCandidates(), []string{
 			"/var/lib/cfm/lua/cfm_token.lua",
 			"/usr/local/openresty/nginx/lua/cfm_token.lua",
-			"/etc/angie/lua/cfm_token.lua",
 			// none for cfm-edge: it never had a legacy Lua dir
 		}},
 		{"ConfFileCandidates(trusted_proxies.conf)", ConfFileCandidates("trusted_proxies.conf"), []string{
 			"/usr/local/openresty/nginx/conf/trusted_proxies.conf",
-			"/etc/angie/trusted_proxies.conf",
 			"/etc/cfm-edge/trusted_proxies.conf",
 		}},
 		{"LogFileCandidates(access.log)", LogFileCandidates("access.log"), []string{
 			"/usr/local/openresty/nginx/logs/access.log",
-			"/var/log/angie/access.log",
 			"/var/log/cfm-edge/access.log",
 		}},
 		{"LogFileCandidates(error.log)", LogFileCandidates("error.log"), []string{
 			"/usr/local/openresty/nginx/logs/error.log",
-			"/var/log/angie/error.log",
 			"/var/log/cfm-edge/error.log",
 		}},
 	}
@@ -93,12 +88,12 @@ func TestProfilesAreComplete(t *testing.T) {
 // Exact, like the equality checks it replaced: a caller uses the string as
 // given afterwards (unit names, reload commands).
 func TestLookupIsExact(t *testing.T) {
-	for _, in := range []string{"angie", "openresty", "cfm-edge"} {
+	for _, in := range []string{"openresty", "cfm-edge"} {
 		if !IsEdge(in) {
 			t.Errorf("IsEdge(%q) = false", in)
 		}
 	}
-	for _, in := range []string{"", "nginx", "httpd", "angie2", "open", "Angie", "cfm", "CFM-EDGE", "cfm-edge.service", " openresty ", "openresty.service"} {
+	for _, in := range []string{"", "nginx", "httpd", "angie", "angie2", "open", "Angie", "cfm", "CFM-EDGE", "cfm-edge.service", " openresty ", "openresty.service"} {
 		if IsEdge(in) {
 			t.Errorf("IsEdge(%q) = true", in)
 		}

@@ -374,7 +374,7 @@ func TestTokenMiddlewareAllowsEmbeddedScopedBootstrapCookieForCfmAdminPath(t *te
 	}
 }
 
-// In production the OpenResty/angie proxy rewrites /cfm-admin/(.*) -> /$1 before
+// In production the edge proxy rewrites /cfm-admin/(.*) -> /$1 before
 // forwarding, so the daemon sees /api/... with the original prefix only in the
 // trusted X-CFM-Base / X-Forwarded-Prefix headers from the loopback peer. This
 // is the cPanel-plugin iframe topology that the literal-path guard regressed:

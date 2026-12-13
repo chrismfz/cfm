@@ -71,18 +71,6 @@ func (p Profile) LogPath(name string) string { return p.LogDir + "/" + name }
 // Profiles, in detection order (see the package comment above).
 var Profiles = []Profile{
 	{
-		Name:            "angie",
-		Binaries:        []string{"/usr/sbin/angie", "/usr/bin/angie"},
-		Commands:        []string{"angie"},
-		ConfDir:         "/etc/angie",
-		PathMarker:      "/etc/angie/",
-		MainConf:        "/etc/angie/angie.conf",
-		LogDir:          "/var/log/angie",
-		LegacyLuaDir:    "/etc/angie/lua",
-		ConfigHookPaths: []string{"/etc/angie/conf.d/cfm.conf", "/etc/angie/conf.d/nginx-cfm.conf", "/etc/angie/angie.conf"},
-		ProcessAliases:  []string{"angie", "nginx"},
-	},
-	{
 		Name:            "openresty",
 		Binaries:        []string{"/usr/local/openresty/nginx/sbin/nginx", "/opt/openresty/nginx/sbin/nginx"},
 		Commands:        []string{"openresty"},
@@ -115,7 +103,7 @@ var Profiles = []Profile{
 }
 
 // fileOrder is the file-precedence order (see the package comment above).
-var fileOrder = []string{"openresty", "angie", "cfm-edge"}
+var fileOrder = []string{"openresty", "cfm-edge"}
 
 // CanonicalLuaToken is the shared, current location of cfm_token.lua.
 const CanonicalLuaToken = "/var/lib/cfm/lua/cfm_token.lua"
@@ -130,7 +118,7 @@ func Names() []string {
 }
 
 // Lookup returns the profile of the engine named EXACTLY name (the canonical,
-// lowercase engine name, e.g. "angie"). Exact on purpose: the checks it
+// lowercase engine name, e.g. "cfm-edge"). Exact on purpose: the checks it
 // replaced were exact, and callers go on to use the string as given (unit
 // names, reload commands); a caller that wants leniency normalises first.
 func Lookup(name string) (Profile, bool) {
@@ -142,7 +130,7 @@ func Lookup(name string) (Profile, bool) {
 	return Profile{}, false
 }
 
-// NameList is the engine names joined for a message ("angie/openresty/…").
+// NameList is the engine names joined for a message ("openresty/cfm-edge").
 func NameList() string { return strings.Join(Names(), "/") }
 
 // IsEdge reports whether name is exactly a CFM edge engine's name.

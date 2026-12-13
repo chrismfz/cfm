@@ -221,19 +221,19 @@ func TestWhatsWrong_Services(t *testing.T) {
 }
 
 func TestWhatsWrong_EdgeEngineAlternate(t *testing.T) {
-	// A node runs Angie; openresty is installed-but-disabled and reports failed.
+	// A node runs cfm-edge; openresty is installed-but-disabled and reports failed.
 	body := json.RawMessage(`{"services":[
-		{"unit":"angie.service","load":"loaded","active":"active","sub":"running","enabled":"enabled","restarts":0},
+		{"unit":"cfm-edge.service","load":"loaded","active":"active","sub":"running","enabled":"enabled","restarts":0},
 		{"unit":"openresty.service","load":"loaded","active":"failed","sub":"failed","enabled":"disabled","restarts":0},
 		{"unit":"memcached.service","load":"loaded","active":"failed","sub":"failed","enabled":"enabled","restarts":0}
 	]}`)
 
-	// Active edge = angie: the idle openresty must NOT be flagged; the unrelated
+	// Active edge = cfm-edge: the idle openresty must NOT be flagged; the unrelated
 	// failed memcached still is (exactly 1 finding).
-	got := evalServices(body, "angie")
+	got := evalServices(body, "cfm-edge")
 	for _, f := range got {
 		if f.Args != nil && f.Args["units"] == "openresty.service" {
-			t.Fatalf("idle alternate openresty must be suppressed when angie is the edge, got %+v", got)
+			t.Fatalf("idle alternate openresty must be suppressed when cfm-edge is the edge, got %+v", got)
 		}
 	}
 	if n := countCat(got, "service"); n != 1 {
@@ -262,21 +262,21 @@ func TestWhatsWrong_EdgeEngineAlternate(t *testing.T) {
 
 	// The ACTIVE edge failing is never suppressed.
 	af := evalServices(json.RawMessage(`{"services":[
-		{"unit":"angie.service","load":"loaded","active":"failed","sub":"failed","enabled":"enabled","restarts":0}
-	]}`), "angie")
-	if f := findBy(af, "service", sevCritical); f == nil || f.Args["units"] != "angie.service" {
-		t.Fatalf("active edge angie failing must be flagged critical, got %+v", af)
+		{"unit":"cfm-edge.service","load":"loaded","active":"failed","sub":"failed","enabled":"enabled","restarts":0}
+	]}`), "cfm-edge")
+	if f := findBy(af, "service", sevCritical); f == nil || f.Args["units"] != "cfm-edge.service" {
+		t.Fatalf("active edge cfm-edge failing must be flagged critical, got %+v", af)
 	}
 }
 
 // Drives the FULL evaluateWhatsWrong path: the runtime.edge_service extraction
 // (JSON tag + ToLower/TrimSpace) must feed evalServices so the idle alternate
-// is suppressed end-to-end. Uses mixed-case " Angie " to pin the normalization.
+// is suppressed end-to-end. Uses mixed-case " cfm-edge " to pin the normalization.
 func TestWhatsWrong_EdgeServiceExtraction(t *testing.T) {
 	sections := map[string]json.RawMessage{
-		"health": json.RawMessage(`{"runtime":{"edge_service":" Angie ","frontend_working":"working","edge_status":"active"}}`),
+		"health": json.RawMessage(`{"runtime":{"edge_service":" cfm-edge ","frontend_working":"working","edge_status":"active"}}`),
 		"services": json.RawMessage(`{"services":[
-			{"unit":"angie.service","load":"loaded","active":"active","sub":"running","enabled":"enabled","restarts":0},
+			{"unit":"cfm-edge.service","load":"loaded","active":"active","sub":"running","enabled":"enabled","restarts":0},
 			{"unit":"openresty.service","load":"loaded","active":"failed","sub":"failed","enabled":"disabled","restarts":0}
 		]}`),
 	}
@@ -287,7 +287,7 @@ func TestWhatsWrong_EdgeServiceExtraction(t *testing.T) {
 		}
 	}
 	if res.Counts[sevCritical] != 0 {
-		t.Fatalf("end-to-end: expected no criticals (angie active, openresty suppressed), got %d: %+v", res.Counts[sevCritical], res.Findings)
+		t.Fatalf("end-to-end: expected no criticals (cfm-edge active, openresty suppressed), got %d: %+v", res.Counts[sevCritical], res.Findings)
 	}
 
 	// And the negative: unresolved edge_service ("unknown") must NOT suppress —

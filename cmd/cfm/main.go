@@ -728,7 +728,7 @@ func runDaemon(args []string) {
 		{"/var/lib/cfm/lua", 0o750, ownCfm, false},
 		{"/var/lib/cfm/sslcollector", 0o770, ownCfm, false},
 		// scanner: root:cfm 0750, traversable by the edge. pending:
-		// root:cfm 0770 — the Angie worker (cfm user) writes upload spool
+		// root:cfm 0770 — the edge worker (cfm user) writes upload spool
 		// files there via cfm_clamav.lua when the request body is not
 		// already on disk as nginx's client body temp (without
 		// group-write it logs "[cfm_clamav] cannot write temp: Permission
@@ -740,7 +740,7 @@ func runDaemon(args []string) {
 		{"/var/log/cfm", 0o700, ownNone, false},
 		// /var/run is tmpfs on systemd systems — recreate on every
 		// daemon start. Without this the bridge socket (OPENRESTY_SOCK)
-		// creation fails on boot. 0750 root:cfm: OpenResty/Angie workers
+		// creation fails on boot. 0750 root:cfm: OpenResty/cfm-edge workers
 		// (cfm group) need to traverse in to reach sockets; no other
 		// local user has a reason to list this dir.
 		{"/var/run/cfm", 0o750, ownCfm, false},
@@ -843,7 +843,7 @@ func runDaemon(args []string) {
 	// unix socket. Putting it before EnsureBase costs ~500ms of delay
 	// to backend setup — the kernel's pre-cfm rule state is the same
 	// as t=0 either way, so the host is no less protected during that
-	// window. The win: workers spawned by an angie/openresty reload
+	// window. The win: workers spawned by an openresty/cfm-edge reload
 	// during cfm restart find snapshot+socket+watcher all ready,
 	// instead of falling through to the self-signed fallback cert and
 	// tripping HSTS in browsers (the original bug PR #883 began
@@ -1519,7 +1519,7 @@ func runDaemon(args []string) {
 		// the master pipeline is disabled. The Lua hook should also be
 		// off when CLAMD_ENABLED=false — there is nothing for it to
 		// notify, so we squash both flags together for the Lua side.
-		// Angie picks up the new file via loadfile() in cfm.lua on the
+		// The edge picks up the new file via loadfile() in cfm.lua on the
 		// next worker init / cycle; no SIGHUP needed.
 		hookEnabled := cfg.Clam.Enabled && cfg.Clam.NginxHookEnabled
 		const clamavLuaConfigPath = "/var/lib/cfm/lua/cfm_clamav_config.lua"
@@ -1772,7 +1772,7 @@ func runDaemon(args []string) {
 	dnat.StartFailSafe(ctx, be)
 	dnat.StartPanelFailSafe(ctx, be)
 
-	// On cold boot the edge service (angie/openresty) starts long before
+	// On cold boot the edge service (openresty/cfm-edge) starts long before
 	// cfm and its workers seed an empty cert store. After our sslcollector
 	// is bound and has loaded at least one cert, reload the edge once so
 	// init_worker_by_lua_block re-runs against the now-ready snapshot.

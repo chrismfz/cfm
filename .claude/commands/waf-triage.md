@@ -20,4 +20,4 @@ Use `docs/waf.md` (its false-positive case studies and excludes) and
    checklist.
 5. Add a `CHANGELOG.md` `[Unreleased]` entry describing the rule change.
 
-Do not reload OpenResty/Angie yourself — output the operator steps instead.
+Do not reload the edge (cfm-edge/OpenResty) yourself — output the operator steps instead.

@@ -577,7 +577,7 @@ var DefaultGlobalAllowExe = []string{
 	// nginx is intentionally NOT listed here. Stock nginx drops
 	// privileges at startup (root master → nginx-user workers) and
 	// then stays put — there's no per-request setuid round-trip to
-	// trigger CFML-CRED-002. Same for openresty / angie. If a host
+	// trigger CFML-CRED-002. Same for openresty / cfm-edge. If a host
 	// runs a third-party nginx module that does per-vhost UID
 	// switching (rare), add `allow_exe = /usr/sbin/nginx` locally
 	// rather than baking it into the global list.

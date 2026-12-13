@@ -2,7 +2,7 @@
 //
 // GET /api/v1/webdet/host-access-history — on-demand, bounded ARCHIVAL traffic
 // profile of ONE vhost, built straight from the edge access log (live file +
-// rotated siblings, OpenResty and Angie alike). This is the historical
+// rotated siblings, OpenResty and cfm-edge alike). This is the historical
 // complement to host_drilldown / edge_access_tail (both limited to their live
 // retention windows): it answers "how much did this domain actually serve over
 // the last N hours, from which IPs, with which user-agents, and when were the

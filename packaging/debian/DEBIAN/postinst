@@ -219,7 +219,7 @@ for d in /var/lib/cfm/nginx/client_body_temp /var/lib/cfm/nginx/proxy_temp; do
 done
 
 # Site Cache — provision the cache dirs BEFORE the deploy helper
-# below runs `openresty -t` / `angie -t`: every proxy_cache_path dir must exist
+# below runs the edge config test (`cfm-edge -t` / `openresty -t`): every proxy_cache_path dir must exist
 # for the config test to pass (a missing /var/cache/nginx parent is an [emerg],
 # so on a first install the packaged conf was silently not deployed). The
 # helper also makes the parent traversable by the cfm workers and purges a
@@ -231,7 +231,7 @@ else
     echo "WARNING: CFM cache dir helper missing: /usr/share/cfm/scripts/cfm-cache-dirs.sh"
 fi
 
-# Validate and deploy packaged Angie/OpenResty configs for installed engines.
+# Validate and deploy packaged edge configs for installed engines.
 if [ -x /usr/share/cfm/scripts/package-proxy-config-deploy.sh ]; then
     /usr/share/cfm/scripts/package-proxy-config-deploy.sh || true
 else
@@ -239,7 +239,7 @@ else
 fi
 
 # Reload edge proxies if they are currently active. We do this AFTER
-# the cfm restart cycle below, not before — that way fresh angie/openresty
+# the cfm restart cycle below, not before — that way fresh edge
 # workers run init_worker_by_lua against a cfm that is already up and
 # has its socket + snapshot ready, instead of racing the restart and
 # falling back through soft-start retries. We never enable or start a
@@ -259,7 +259,7 @@ fi
 # init_worker_by_lua run.
 if command -v systemctl >/dev/null 2>&1; then
     sleep 2
-    for svc in angie.service openresty.service cfm-edge.service; do
+    for svc in openresty.service cfm-edge.service; do
         if systemctl is-active --quiet "$svc" 2>/dev/null; then
             echo "CFM: reloading $svc to apply updated config..."
             if ! systemctl reload "$svc"; then

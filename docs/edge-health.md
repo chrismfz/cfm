@@ -59,8 +59,8 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 ### A. Engine + version trap (`engine-version-trap`)
 
 nginx ≥ 1.29.7 (OpenResty's nginx base, the first three components of its
-version) turns native upstream keepalive ON by default and SNI-blind; Angie
-does not (and rejects `keepalive 0`), so Angie is never the trap.
+version; cfm-edge's nginx.org version as is) turns native upstream keepalive
+ON by default and SNI-blind.
 
 - Engine not detected ⇒ `unknown`. OpenResty/nginx with an unreadable version
   ⇒ `unknown` (the trap cannot be ruled out).
@@ -300,8 +300,8 @@ Severities:
 - the Lua is newer than the workers but by less than 15 min ⇒ `ok` (an
   upgrade's reload under way).
 
-`next` starts with the engine's config test (`cfm-edge -t`, `openresty -t`,
-`angie -t`): a config that fails it is the usual reason a reload fails, and a
+`next` starts with the engine's config test (`cfm-edge -t`, `openresty -t`):
+a config that fails it is the usual reason a reload fails, and a
 restart would then fail too and leave the edge down, so fix the config and
 reload. Only when the test passes was the failure in the unit's own setup
 (`status=226/NAMESPACE`), which no reload gets past: restart it, never
@@ -352,15 +352,14 @@ Each finding has `check`, `severity`, a one-line `summary`, `evidence`, and a
 warning, pointing back at `edge_health`; `ok` and `unknown` emit nothing
 (`unknown` would fire on every node that hides its version string). The section
 is evaluated only when the health snapshot resolves a known edge engine
-(`edgeEngineUnits`: every `edgeengine` engine, so angie, openresty and
+(`edgeEngineUnits`: every `edgeengine` engine, so openresty and
 cfm-edge, plus nginx); otherwise `sources` says it was not evaluated.
 
 ## Not checked
 
-- The live-config origin-hop invariant: parse the live `openresty.conf` /
-  `angie.conf` and assert what `check_origin_ka_config.sh` asserts on the
-  reference config (OpenResty `keepalive 0` on the 443 origin upstream,
-  `proxy_ssl_session_reuse off`, Angie without `keepalive 0`). A's "the class
+- The live-config origin-hop invariant: parse the live edge config and
+  assert what `check_origin_ka_config.sh` asserts on the reference config
+  (`keepalive 0` on the 443 origin upstream, `proxy_ssl_session_reuse off`). A's "the class
   applies" stays informative until then.
 - The Apache-side AH02032 421 fingerprint (origin error log), aborted Lua
   threads, `-t` + reload freshness of the CONF (a conf edited but not

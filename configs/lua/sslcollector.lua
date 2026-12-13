@@ -9,7 +9,7 @@
 --
 -- Security model (see also docs/ssl-collector.md and internal/sslcollector/socketapi.go):
 --   The bearer token is written to /var/lib/cfm/lua/cfm_token.lua at mode 0640 (root:cfm).
---   The only members of the cfm OS group are nginx/OpenResty/Angie worker processes.
+--   The only members of the cfm OS group are nginx/OpenResty/cfm-edge worker processes.
 --   Any cfm-group principal is therefore trusted at the same level as a running nginx worker.
 --
 --   Future hardening options (not yet implemented):
@@ -766,7 +766,7 @@ local function do_dumpall(shared_lock)
     -- Worker no longer writes the disk snapshot. The cfm daemon owns
     -- /var/lib/cfm/sslcollector/dump.json — it writes after every
     -- Refresh() with the full cert index. The previous worker-side
-    -- write created a chicken-and-egg on reboot: if angie called
+    -- write created a chicken-and-egg on reboot: if the edge called
     -- /dumpall while cfm's first Refresh was still mid-scan, the
     -- worker would persist a partial payload over a previously-good
     -- snapshot, and the next reboot would only see the partial certs.

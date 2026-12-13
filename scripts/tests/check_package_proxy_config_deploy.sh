@@ -19,17 +19,17 @@ export TMPDIR="$tmp/no-such-tmpdir"
 
 configs="$tmp/configs"
 openresty_conf="$tmp/openresty-conf"
-angie_conf="$tmp/angie-conf"
+cfmedge_conf="$tmp/cfmedge-sidecars"
 openresty_dst_dir="$tmp/openresty-dst"
-angie_dst_dir="$tmp/angie-dst"
+cfmedge_dst_dir="$tmp/cfmedge-dst"
 bin_dir="$tmp/bin"
-mkdir -p "$configs" "$openresty_conf" "$angie_conf" "$openresty_dst_dir" "$angie_dst_dir" "$bin_dir"
+mkdir -p "$configs" "$openresty_conf" "$cfmedge_conf" "$openresty_dst_dir" "$cfmedge_dst_dir" "$bin_dir"
 
 cat >"$configs/openresty.conf" <<'CONF'
 events {}
 http { include challenge_waf_bypass.conf; }
 CONF
-cat >"$configs/angie.conf" <<'CONF'
+cat >"$configs/cfm-edge.conf" <<'CONF'
 events {}
 http { include trusted_proxies.conf; }
 CONF
@@ -78,15 +78,15 @@ exit 0
 EOF_FAKE
 chmod 0755 "$bin_dir/fake-openresty"
 
-cat >"$bin_dir/fake-angie" <<'EOF_FAKE'
+cat >"$bin_dir/fake-cfmedge" <<'EOF_FAKE'
 #!/bin/sh
 . "$(dirname "$0")/fake-dump.sh"
 [ "$1" = "-h" ] && { echo "  -T            : test configuration, dump it and exit"; exit 0; }
-printf '%s\n' "$*" >> "$FAKE_ANGIE_ARGS"
+printf '%s\n' "$*" >> "$FAKE_CFMEDGE_ARGS"
 [ "$1" = "-T" ] && [ "$2" = "-c" ] && [ -f "$3" ] || exit 1
-fake_dump "$3" "$FAKE_ANGIE_ARGS.includes" || exit 1
+fake_dump "$3" "$FAKE_CFMEDGE_ARGS.includes" || exit 1
 EOF_FAKE
-chmod 0755 "$bin_dir/fake-angie"
+chmod 0755 "$bin_dir/fake-cfmedge"
 
 # An engine that passes the test but prints no file list (a dump write that
 # failed silently, e.g. on a full disk), and one too old to have -T.
@@ -119,14 +119,12 @@ chmod 0755 "$bin_dir/real-nginx"
 cat >"$bin_dir/systemctl" <<'EOF_SYSTEMCTL'
 #!/bin/sh
 case "$1 $2 $3" in
-  "is-active --quiet angie.service") [ "${FAKE_ANGIE_ACTIVE:-0}" = "1" ] && exit 0 || exit 3 ;;
   "is-active --quiet openresty.service") [ "${FAKE_OPENRESTY_ACTIVE:-0}" = "1" ] && exit 0 || exit 3 ;;
   "is-active --quiet cfm-edge.service") [ "${FAKE_CFMEDGE_ACTIVE:-0}" = "1" ] && exit 0 || exit 3 ;;
   "is-active cfm-edge.service ")
     st=${FAKE_CFMEDGE_STATE:-}
     [ -n "$st" ] || { [ "${FAKE_CFMEDGE_ACTIVE:-0}" = "1" ] && st=active || st=inactive; }
     printf '%s\n' "$st"; [ "$st" = active ] && exit 0 || exit 3 ;;
-  "list-unit-files angie.service --no-legend") printf '%s\n' "angie.service enabled"; exit 0 ;;
   "list-unit-files openresty.service --no-legend") printf '%s\n' "openresty.service enabled"; exit 0 ;;
   "list-unit-files cfm-edge.service --no-legend") printf '%s\n' "cfm-edge.service disabled"; exit 0 ;;
 esac
@@ -263,7 +261,7 @@ EOF_RM
 chmod 0755 "$bin_dir/rm"
 
 # Load only helper functions so this test can pass temp destinations without
-# touching system Angie/OpenResty paths. The helper's top-level
+# touching system edge paths. The helper's top-level
 # `deploy_logrotate_config` call is dropped too: run as root it would deploy
 # the packaged logrotate config onto the live system (CLAUDE.md §5).
 # Only the definitions: cut at the first top-level statement, so sourcing
@@ -275,7 +273,7 @@ fi
 rg -q '^deploy_logrotate_config$' "$tmp/functions.sh" && { echo "FAIL: functions.sh still calls deploy_logrotate_config" >&2; exit 1; }
 
 # The fallback cert, via the function: running the whole script here would
-# find a real angie/openresty on a host that has one (find_first_executable
+# find a real openresty/cfm-edge on a host that has one (find_first_executable
 # also looks in /usr/sbin, /usr/local/openresty) and deploy into its live dirs.
 fallback_cert_dir="$tmp/fallback-certs"
 fallback_output=$(
@@ -300,90 +298,90 @@ for f in "$fallback_cert_dir/fullchain.pem" "$fallback_cert_dir/privkey.pem"; do
   fi
 done
 
-active_angie_output=$(
+active_cfmedge_output=$(
   PATH="$bin_dir:$PATH" \
   CFM_CONFIG_DIR="$configs" \
-  FAKE_ANGIE_ACTIVE=1 \
+  FAKE_CFMEDGE_ACTIVE=1 \
   FAKE_OPENRESTY_ACTIVE=0 \
-  FAKE_ANGIE_ARGS="$tmp/angie.args" \
+  FAKE_CFMEDGE_ARGS="$tmp/cfmedge-t.args" \
   FAKE_OPENRESTY_ARGS="$tmp/openresty.args" \
   sh -c '. "$1";
-    process_engine Angie "$2" "$3" "$4" "$5" angie.service "angie -s reload";
+    process_engine cfm-edge "$2" "$3" "$4" "$5" cfm-edge.service "systemctl reload cfm-edge";
     process_engine OpenResty "$6" "$7" "$8" "$9" openresty.service "/usr/local/openresty/sbin/nginx -s reload";
     print_proxy_config_summary' sh \
     "$tmp/functions.sh" \
-    "$bin_dir/fake-angie" \
-    "$configs/angie.conf" \
-    "$angie_dst_dir/angie.conf" \
-    "$angie_conf" \
+    "$bin_dir/fake-cfmedge" \
+    "$configs/cfm-edge.conf" \
+    "$cfmedge_dst_dir/nginx.conf" \
+    "$cfmedge_conf" \
     "$bin_dir/fake-openresty" \
     "$configs/openresty.conf" \
     "$openresty_dst_dir/nginx.conf" \
     "$openresty_conf"
 )
 
-if ! printf '%s\n' "$active_angie_output" | rg -q 'CFM proxy config: testing Angie config with: .*/fake-angie -T -c .*/\.cfm-proxy-stage\.[^/]+/main\.conf \(packaged .*/configs/angie\.conf \+ new sidecars\)'; then
-  echo "FAIL: expected Angie main config test command in output" >&2
-  printf '%s\n' "$active_angie_output" >&2
+if ! printf '%s\n' "$active_cfmedge_output" | rg -q 'CFM proxy config: testing cfm-edge config with: .*/fake-cfmedge -T -c .*/\.cfm-proxy-stage\.[^/]+/main\.conf \(packaged .*/configs/cfm-edge\.conf \+ new sidecars\)'; then
+  echo "FAIL: expected cfm-edge main config test command in output" >&2
+  printf '%s\n' "$active_cfmedge_output" >&2
   exit 1
 fi
 
-if ! printf '%s\n' "$active_angie_output" | rg -q 'CFM proxy config: testing OpenResty config with: .*/fake-openresty -T -c .*/\.cfm-proxy-stage\.[^/]+/main\.conf \(packaged .*/configs/openresty\.conf \+ new sidecars\)'; then
+if ! printf '%s\n' "$active_cfmedge_output" | rg -q 'CFM proxy config: testing OpenResty config with: .*/fake-openresty -T -c .*/\.cfm-proxy-stage\.[^/]+/main\.conf \(packaged .*/configs/openresty\.conf \+ new sidecars\)'; then
   echo "FAIL: expected OpenResty main config test command in output" >&2
-  printf '%s\n' "$active_angie_output" >&2
+  printf '%s\n' "$active_cfmedge_output" >&2
   exit 1
 fi
 
-if ! printf '%s\n' "$active_angie_output" | rg -q 'CFM proxy config: Angie service is active: angie.service'; then
-  echo "FAIL: expected active Angie service status in output" >&2
-  printf '%s\n' "$active_angie_output" >&2
+if ! printf '%s\n' "$active_cfmedge_output" | rg -q 'CFM proxy config: cfm-edge service is active: cfm-edge.service'; then
+  echo "FAIL: expected active cfm-edge service status in output" >&2
+  printf '%s\n' "$active_cfmedge_output" >&2
   exit 1
 fi
 
-if ! printf '%s\n' "$active_angie_output" | rg -q 'CFM proxy config: OpenResty service is installed but not active: openresty.service'; then
+if ! printf '%s\n' "$active_cfmedge_output" | rg -q 'CFM proxy config: OpenResty service is installed but not active: openresty.service'; then
   echo "FAIL: expected installed-but-inactive OpenResty service status in output" >&2
-  printf '%s\n' "$active_angie_output" >&2
+  printf '%s\n' "$active_cfmedge_output" >&2
   exit 1
 fi
 
-if printf '%s\n' "$active_angie_output" | rg -q 'deployed OpenResty config; reload with:'; then
+if printf '%s\n' "$active_cfmedge_output" | rg -q 'deployed OpenResty config; reload with:'; then
   echo "FAIL: inactive OpenResty must not receive direct reload guidance" >&2
-  printf '%s\n' "$active_angie_output" >&2
+  printf '%s\n' "$active_cfmedge_output" >&2
   exit 1
 fi
 
-if printf '%s\n' "$active_angie_output" | rg -q 'deployed Angie config; reload with:'; then
-  echo "FAIL: Angie must not receive per-engine reload guidance before summary" >&2
-  printf '%s\n' "$active_angie_output" >&2
+if printf '%s\n' "$active_cfmedge_output" | rg -q 'deployed cfm-edge config; reload with:'; then
+  echo "FAIL: cfm-edge must not receive per-engine reload guidance before summary" >&2
+  printf '%s\n' "$active_cfmedge_output" >&2
   exit 1
 fi
 
-if ! printf '%s\n' "$active_angie_output" | rg -q 'Active edge: Angie'; then
-  echo "FAIL: expected final summary to identify Angie as active edge" >&2
-  printf '%s\n' "$active_angie_output" >&2
+if ! printf '%s\n' "$active_cfmedge_output" | rg -q 'Active edge: cfm-edge'; then
+  echo "FAIL: expected final summary to identify cfm-edge as active edge" >&2
+  printf '%s\n' "$active_cfmedge_output" >&2
   exit 1
 fi
 
-if ! printf '%s\n' "$active_angie_output" | rg -q 'Reload active edge with: systemctl reload angie'; then
-  echo "FAIL: expected final summary to reload only Angie" >&2
-  printf '%s\n' "$active_angie_output" >&2
+if ! printf '%s\n' "$active_cfmedge_output" | rg -q 'Reload active edge with: systemctl reload cfm-edge'; then
+  echo "FAIL: expected final summary to reload only cfm-edge" >&2
+  printf '%s\n' "$active_cfmedge_output" >&2
   exit 1
 fi
 
-for eng in openresty angie; do
+for eng in openresty cfmedge-t; do
   actual_args="$(cat "$tmp/$eng.args")"
   case "$actual_args" in
     "-T -c "*/.cfm-proxy-stage.*/main.conf) ;;
     *) echo "FAIL: expected fake $eng args '-T -c <stage>/main.conf', got '$actual_args'" >&2; exit 1 ;;
   esac
 done
-for d in "$angie_conf" "$openresty_conf"; do
+for d in "$cfmedge_conf" "$openresty_conf"; do
   if ls -A "$d" | rg -q 'cfm-proxy-stage'; then
     echo "FAIL: staging dir left behind in $d:" >&2; ls -A "$d" >&2; exit 1
   fi
 done
 
-combined_output="$active_angie_output"
+combined_output="$active_cfmedge_output"
 if printf '%s\n' "$combined_output" | rg -q -- '-c .*((trusted_proxies|challenge_waf_bypass)\.conf|cfm-panel-listeners\.conf)'; then
   echo "FAIL: helper output must not test sidecar include files with -c" >&2
   printf '%s\n' "$combined_output" >&2
@@ -395,29 +393,29 @@ for f in \
   "$openresty_conf/challenge_waf_bypass.conf" \
   "$openresty_conf/cfm-panel-listeners.conf" \
   "$openresty_dst_dir/nginx.conf" \
-  "$angie_conf/trusted_proxies.conf" \
-  "$angie_conf/challenge_waf_bypass.conf" \
-  "$angie_conf/cfm-panel-listeners.conf" \
-  "$angie_dst_dir/angie.conf"; do
+  "$cfmedge_conf/trusted_proxies.conf" \
+  "$cfmedge_conf/challenge_waf_bypass.conf" \
+  "$cfmedge_conf/cfm-panel-listeners.conf" \
+  "$cfmedge_dst_dir/nginx.conf"; do
   [ -f "$f" ] || { echo "FAIL: expected deployed file missing: $f" >&2; exit 1; }
 done
 
 inactive_output=$(
   PATH="$bin_dir:$PATH" \
   CFM_CONFIG_DIR="$configs" \
-  FAKE_ANGIE_ACTIVE=0 \
+  FAKE_CFMEDGE_ACTIVE=0 \
   FAKE_OPENRESTY_ACTIVE=0 \
-  FAKE_ANGIE_ARGS="$tmp/angie-inactive.args" \
+  FAKE_CFMEDGE_ARGS="$tmp/cfmedge-inactive.args" \
   FAKE_OPENRESTY_ARGS="$tmp/openresty-inactive.args" \
   sh -c '. "$1";
-    process_engine Angie "$2" "$3" "$4" "$5" angie.service "angie -s reload";
+    process_engine cfm-edge "$2" "$3" "$4" "$5" cfm-edge.service "systemctl reload cfm-edge";
     process_engine OpenResty "$6" "$7" "$8" "$9" openresty.service "/usr/local/openresty/sbin/nginx -s reload";
     print_proxy_config_summary' sh \
     "$tmp/functions.sh" \
-    "$bin_dir/fake-angie" \
-    "$configs/angie.conf" \
-    "$tmp/inactive-angie-dst/angie.conf" \
-    "$tmp/inactive-angie-conf" \
+    "$bin_dir/fake-cfmedge" \
+    "$configs/cfm-edge.conf" \
+    "$tmp/inactive-cfmedge-dst/nginx.conf" \
+    "$tmp/inactive-cfmedge-conf" \
     "$bin_dir/fake-openresty" \
     "$configs/openresty.conf" \
     "$tmp/inactive-openresty-dst/nginx.conf" \
@@ -439,19 +437,19 @@ fi
 both_active_output=$(
   PATH="$bin_dir:$PATH" \
   CFM_CONFIG_DIR="$configs" \
-  FAKE_ANGIE_ACTIVE=1 \
+  FAKE_CFMEDGE_ACTIVE=1 \
   FAKE_OPENRESTY_ACTIVE=1 \
-  FAKE_ANGIE_ARGS="$tmp/angie-both-active.args" \
+  FAKE_CFMEDGE_ARGS="$tmp/cfmedge-both-active.args" \
   FAKE_OPENRESTY_ARGS="$tmp/openresty-both-active.args" \
   sh -c '. "$1";
-    process_engine Angie "$2" "$3" "$4" "$5" angie.service "angie -s reload";
+    process_engine cfm-edge "$2" "$3" "$4" "$5" cfm-edge.service "systemctl reload cfm-edge";
     process_engine OpenResty "$6" "$7" "$8" "$9" openresty.service "/usr/local/openresty/sbin/nginx -s reload";
     print_proxy_config_summary' sh \
     "$tmp/functions.sh" \
-    "$bin_dir/fake-angie" \
-    "$configs/angie.conf" \
-    "$tmp/both-active-angie-dst/angie.conf" \
-    "$tmp/both-active-angie-conf" \
+    "$bin_dir/fake-cfmedge" \
+    "$configs/cfm-edge.conf" \
+    "$tmp/both-active-cfmedge-dst/nginx.conf" \
+    "$tmp/both-active-cfmedge-conf" \
     "$bin_dir/fake-openresty" \
     "$configs/openresty.conf" \
     "$tmp/both-active-openresty-dst/nginx.conf" \
@@ -464,8 +462,8 @@ if ! printf '%s\n' "$both_active_output" | rg -q 'Active edge: ambiguous'; then
   exit 1
 fi
 
-if ! printf '%s\n' "$both_active_output" | rg -q 'systemctl reload angie'; then
-  echo "FAIL: expected both-active summary to list Angie reload command" >&2
+if ! printf '%s\n' "$both_active_output" | rg -q 'systemctl reload cfm-edge'; then
+  echo "FAIL: expected both-active summary to list cfm-edge reload command" >&2
   printf '%s\n' "$both_active_output" >&2
   exit 1
 fi
@@ -477,9 +475,8 @@ if ! printf '%s\n' "$both_active_output" | rg -q 'systemctl reload openresty'; t
 fi
 
 # cfm-edge: deployed like the others (its main config is a render of
-# openresty.conf; the fake engine is OpenResty's), named alone when it is the
-# only active edge, and one of three in the ambiguity line when all are active
-# (the summary used to know exactly two engines).
+# openresty.conf; the fake engine is OpenResty's) and named alone when it is
+# the only active edge.
 cp "$configs/openresty.conf" "$configs/cfm-edge.conf"
 cfmedge_output=$(
   PATH="$bin_dir:$PATH" \
@@ -507,30 +504,6 @@ for f in nginx.conf challenge_waf_bypass.conf trusted_proxies.conf cfm-panel-lis
   [ -f "$tmp/cfmedge-conf/$f" ] || { echo "FAIL: cfm-edge deploy did not install $f into its conf dir" >&2; exit 1; }
 done
 
-three_active_output=$(
-  PATH="$bin_dir:$PATH" \
-  CFM_CONFIG_DIR="$configs" \
-  FAKE_ANGIE_ACTIVE=1 FAKE_OPENRESTY_ACTIVE=1 FAKE_CFMEDGE_ACTIVE=1 \
-  FAKE_ANGIE_ARGS="$tmp/angie-three.args" \
-  FAKE_OPENRESTY_ARGS="$tmp/openresty-three.args" \
-  sh -c '. "$1";
-    process_engine Angie "$2" "$3" "$4" "$5" angie.service "angie -s reload";
-    process_engine OpenResty "$6" "$7" "$8" "$9" openresty.service x;
-    process_engine cfm-edge "$6" "${10}" "${11}" "${12}" cfm-edge.service x;
-    print_proxy_config_summary' sh \
-    "$tmp/functions.sh" \
-    "$bin_dir/fake-angie" "$configs/angie.conf" "$tmp/three-angie/angie.conf" "$tmp/three-angie" \
-    "$bin_dir/fake-openresty" "$configs/openresty.conf" "$tmp/three-or/nginx.conf" "$tmp/three-or" \
-    "$configs/cfm-edge.conf" "$tmp/three-ce/nginx.conf" "$tmp/three-ce"
-)
-for want in 'Active edge: ambiguous' 'systemctl reload angie' \
-    'systemctl reload openresty' 'systemctl reload cfm-edge'; do
-  if ! printf '%s\n' "$three_active_output" | rg -qF "$want"; then
-    echo "FAIL: three-active summary lacks: $want" >&2
-    printf '%s\n' "$three_active_output" >&2
-    exit 1
-  fi
-done
 rm -f "$configs/cfm-edge.conf"
 
 # Only an ADOPTED cfm-edge is deployed: its live nginx.conf must carry the
@@ -625,7 +598,7 @@ fi
 # after the test passes.
 
 # mk_pkg DIR LIVE: a packaged config set whose main config includes the three
-# sidecars by absolute LIVE path, as the real angie.conf / openresty.conf do.
+# sidecars by absolute LIVE path, as the real cfm-edge.conf / openresty.conf do.
 mk_pkg() {
   mkdir -p "$1"
   cat >"$1/openresty.conf" <<CONF
@@ -816,7 +789,7 @@ assert_untouched "$live" "$before" "rolled-back commit (incl. its backup)"
 
 # 14. The SHIPPED configs stage cleanly: exactly their three sidecar includes
 #     move, nothing else.
-for e in angie:/etc/angie openresty:/usr/local/openresty/nginx/conf; do
+for e in cfm-edge:/etc/cfm-edge openresty:/usr/local/openresty/nginx/conf; do
   n=${e%%:*}; d=${e#*:}
   st=$(mktemp -d "$tmp/real.XXXXXX")
   sh -c '. "$1"; stage_main_config "$2" "$3" "$4"' sh "$tmp/functions.sh" "configs/$n.conf" "$st" "$d" \
@@ -1216,7 +1189,7 @@ rg -q 'deploy_logrotate_dropin' "$tmp/functions.sh" && awk '/^deploy_logrotate_c
 
 # 16. The cfm-edge config tests create its log files (nginx -t opens every
 #     access_log/error_log it names). On a node whose live edge is still
-#     openresty/angie, the EMPTY files they created must go again, or edgelog
+#     openresty, the EMPTY files they created must go again, or edgelog
 #     (newest mtime wins) reads cfm-edge's empty logs instead of the live
 #     edge's. Files that were there before, files with content, and anything
 #     while cfm-edge.service is active are kept.

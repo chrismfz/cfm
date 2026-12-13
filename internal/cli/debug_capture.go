@@ -107,34 +107,22 @@ func procCmdline(pid int) string {
 }
 
 // filterCFMManagedWorkers narrows a list of "worker process" PIDs to
-// those that belong to a CFM-managed nginx/angie/openresty install,
+// those that belong to a CFM-managed edge (cfm-edge / openresty),
 // dropping unrelated worker processes such as the cPanel-stack
 // `nginx` master, imunify360-webs, or any other vendor-shipped HTTP
 // server that happens to use the "worker process" naming convention.
 //
-// Two-stage detection, ordered by reliability:
-//
-//   1. Direct binary signal: if the worker's own cmdline starts with
-//      `angie:`, it's ours. cPanel does not ship the `angie` binary —
-//      it uses `nginx` (under /usr/sbin/nginx) and bundles its own
-//      stack. So the `angie:` prefix is exclusive to CFM-managed
-//      installs.
-//
-//   2. Master cmdline signal (for nginx/openresty deployments where
-//      the binary alone doesn't tell them apart from cPanel's nginx):
-//      check the parent process's cmdline for one of the path tokens
-//      that the install scripts (install-angie.sh / install-openresty.sh)
-//      embed in the angie/openresty invocation. The tokens cover both
-//      the angie config-suffix style (`.conf.cfm`) and the openresty
-//      paths (`/usr/share/cfm/` for the config source,
-//      `/usr/local/openresty/nginx/` for the prefix dir).
+// Every edge's workers are titled "nginx: worker process", so the binary
+// alone does not tell them apart from cPanel's nginx: check the parent
+// (master) process's cmdline for one of the path tokens a CFM edge's
+// master carries (the cfm-edge binary or its -c, the openresty prefix,
+// the /usr/share/cfm/ config source install-openresty.sh passes).
 //
 // Returns only PIDs we're confident are CFM-managed. Drops everything
 // else; manifest in the caller records the dropped count for the
 // operator's visibility.
 func filterCFMManagedWorkers(workerPIDs []int) []int {
 	cfmMasterTokens := []string{
-		".conf.cfm",                  // /etc/angie/angie.conf.cfm (install-angie.sh:691)
 		"/usr/share/cfm/",            // /usr/share/cfm/configs/openresty.conf (install-openresty.sh:464)
 		"/usr/local/openresty/nginx", // openresty prefix path (install-openresty.sh:466)
 		"/usr/sbin/cfm-edge",         // cfm-edge master: "nginx: master process /usr/sbin/cfm-edge"
@@ -143,17 +131,9 @@ func filterCFMManagedWorkers(workerPIDs []int) []int {
 		"/var/lib/cfm/",              // cfm-managed temp/cert/state paths
 		"/var/run/cfm/",              // bridge socket paths
 		"cfm_nginx.conf",             // future possibility
-		"cfm_angie.conf",             // future possibility
 	}
 	out := make([]int, 0, len(workerPIDs))
 	for _, pid := range workerPIDs {
-		// Stage 1: exclusive binary-name signal.
-		worker := procCmdline(pid)
-		if strings.HasPrefix(worker, "angie:") {
-			out = append(out, pid)
-			continue
-		}
-		// Stage 2: master-cmdline path signal for nginx/openresty.
 		ppid, err := procPPid(pid)
 		if err != nil || ppid <= 1 {
 			continue

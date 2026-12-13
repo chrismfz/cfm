@@ -17,7 +17,7 @@ func TestInstallersEnsureOriginRealIP(t *testing.T) {
 		t.Skip("bash not available")
 	}
 	fnRe := regexp.MustCompile(`(?ms)^ensure_origin_realip\(\) \{.*?^\}\n`)
-	for _, script := range []string{"install-angie.sh", "install-openresty.sh"} {
+	for _, script := range []string{"install-openresty.sh"} {
 		src, err := os.ReadFile(filepath.Join("..", "..", "scripts", script))
 		if err != nil {
 			t.Fatal(err)

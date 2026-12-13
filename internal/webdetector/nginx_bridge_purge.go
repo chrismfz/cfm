@@ -31,7 +31,7 @@ import (
 	"cfm/internal/unblock"
 )
 
-// nginxAdminHTTPPort returns the port the local nginx (angie/openresty) serves
+// nginxAdminHTTPPort returns the port the local nginx (openresty/cfm-edge) serves
 // the /cfm-admin/* endpoints on. This is the web (edge) DNAT target, resolved
 // through the same canonical helper the DNAT installers use (HTTP_PORT env
 // override, default 9080) so purge always POSTs to the port DNAT points at.

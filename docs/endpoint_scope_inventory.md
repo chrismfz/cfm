@@ -107,7 +107,7 @@ PprofWriteTimeout → SessionCookieTransport → goauth LoadAndSave →
   at `:185`) strips ONE prefix and re-dispatches on the same mux; a path that
   still starts with `/cfm-admin` after that is answered `404`. The edge does
   the same: `location ^~ /cfm-admin/cfm-admin/ { return 404; }`
-  (`configs/openresty.conf:1388`, `:2905`; `configs/angie.conf:1368`, `:2878`)
+  (`configs/openresty.conf:1388`, `:2905`)
   ahead of the `^~ /cfm-admin/` proxy block, which rewrites one prefix away.
 - **Credentials, in order** (`TokenMiddleware`): bearer / `X-CFM-Token` /
   `Token` header (admin token → admin role; a scoped token from the token store
@@ -163,8 +163,8 @@ PprofWriteTimeout → SessionCookieTransport → goauth LoadAndSave →
   since 2026-11-18), so the panel and webmail ports of the same host are other
   origins. The edge sends the browser's own `Host`, port included, as
   `X-Forwarded-Host` (`map $http_host $cfm_admin_xfh`, falling back to `$host`
-  when HTTP/3 leaves `$http_host` empty: `configs/openresty.conf:214`,
-  `configs/angie.conf:208`), while the proxied `Host` is `$host` (no port).
+  when HTTP/3 leaves `$http_host` empty: `configs/openresty.conf:214`),
+  while the proxied `Host` is `$host` (no port).
   A failure is `403 {"error":"forbidden"}`, logged as `csrf_reject`.
 - **Logout ignores a cross-site request.** `handleLogout`
   (`internal/apiserver/login.go:237`) answers a `Sec-Fetch-Site: cross-site`
@@ -418,20 +418,18 @@ package authenticates. Mounted only when an admin token exists (the generated
   `/.well-known/openid-configuration` (`oauth.go:156-158`, handlers `:177`,
   `:190`) — public discovery documents; no protected data.
 
-## Edge-served admin endpoints (OpenResty / Angie)
+## Edge-served admin endpoints (cfm-edge / OpenResty)
 
-Present in **both** `configs/openresty.conf` and `configs/angie.conf` (two
-server blocks each). Everything else under `/cfm-admin/` is proxied to the
-daemon (`location ^~ /cfm-admin/`, `configs/openresty.conf:1420`, `:2937`;
-`configs/angie.conf:1400`, `:2910`): one prefix rewritten away, `X-CFM-Base` /
+Present in `configs/openresty.conf` and its render `configs/cfm-edge.conf`
+(two server blocks each). Everything else under `/cfm-admin/` is proxied to the
+daemon (`location ^~ /cfm-admin/`, `configs/openresty.conf:1420`, `:2937`): one prefix rewritten away, `X-CFM-Base` /
 `X-Forwarded-Prefix: /cfm-admin`, `Host $host`, and `X-Forwarded-Host
 $cfm_admin_xfh` (the browser's Host, see CSRF above). `/cfm-admin` alone is a
 `301` to `/cfm-admin/`; `/cfm-admin/cfm-admin/…` is `404`.
 
 ### Admin-only
 
-- `/cfm-admin/lua-stats` (`configs/openresty.conf:1509`, `:3026`;
-  `configs/angie.conf:1489`, `:2992`) — fleet-wide decision-cache / sslcache /
+- `/cfm-admin/lua-stats` (`configs/openresty.conf:1509`, `:3026`) — fleet-wide decision-cache / sslcache /
   WAF-exclude / WAF-rule-mode stats, rendered inside the edge (Go cannot read
   nginx shdicts). Its admin gate is delegated to Go: `auth_request
   /__cfm_admin_auth_check` → `/api/v1/admin/authcheck` (`RequireAdmin`: `200`
@@ -441,8 +439,7 @@ $cfm_admin_xfh` (the browser's Host, see CSRF above). `/cfm-admin` alone is a
 
 ### Loopback + token only
 
-- `/cfm-admin/purge-ip` (`configs/openresty.conf:1541`, `:3058`;
-  `configs/angie.conf:1521`, `:3024`) — deletes one IP's keys from the edge's
+- `/cfm-admin/purge-ip` (`configs/openresty.conf:1541`, `:3058`) — deletes one IP's keys from the edge's
   shared dicts during a force unblock; called by the daemon
   (`NginxBridge.purgeShared`). `allow 127.0.0.1; allow ::1; deny all;` is a
   coarse first filter; the Lua module enforces the real peer is loopback

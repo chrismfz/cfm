@@ -12,7 +12,7 @@ map $http_upgrade $cfm_connection_upgrade {
 # has `keepalive 8`): the internal /__cfm_panel_decide, /__cfm_challenge and
 # /__cfm_verify hops below proxy to that STATIC named upstream, so they carry
 # `proxy_http_version 1.1` + `Connection ""` — the exact idiom the web edge uses
-# (openresty/angie.conf `location = /__cfm_challenge`) — to actually USE the
+# (openresty/cfm-edge.conf `location = /__cfm_challenge`) — to actually USE the
 # pool. Without it every panel challenge decision/verify opened a fresh TCP
 # connection to 9098. The main `location /` and acctxfer hops proxy to
 # `$cfm_pass` (a VARIABLE, chosen per-request by cfm_panel.lua between the panel
@@ -39,7 +39,7 @@ server {
     add_header Strict-Transport-Security "max-age=86400" always;
 
     # Friendly handler for old bookmarks or mistyped http://host:<secure-panel-port>/ URLs.
-    # nginx/OpenResty/Angie raise 497 when plaintext HTTP is sent to an SSL listener.
+    # nginx/OpenResty/cfm-edge raise 497 when plaintext HTTP is sent to an SSL listener.
     error_page 497 = @cfm_plain_http_panel_https;
 
     location @cfm_plain_http_panel_https {
@@ -112,7 +112,7 @@ server {
     add_header Strict-Transport-Security "max-age=86400" always;
 
     # Friendly handler for old bookmarks or mistyped http://host:<secure-panel-port>/ URLs.
-    # nginx/OpenResty/Angie raise 497 when plaintext HTTP is sent to an SSL listener.
+    # nginx/OpenResty/cfm-edge raise 497 when plaintext HTTP is sent to an SSL listener.
     error_page 497 = @cfm_plain_http_panel_https;
 
     location @cfm_plain_http_panel_https {
@@ -185,7 +185,7 @@ server {
     add_header Strict-Transport-Security "max-age=86400" always;
 
     # Friendly handler for old bookmarks or mistyped http://host:<secure-panel-port>/ URLs.
-    # nginx/OpenResty/Angie raise 497 when plaintext HTTP is sent to an SSL listener.
+    # nginx/OpenResty/cfm-edge raise 497 when plaintext HTTP is sent to an SSL listener.
     error_page 497 = @cfm_plain_http_panel_https;
 
     location @cfm_plain_http_panel_https {
@@ -313,7 +313,7 @@ server {
     add_header Strict-Transport-Security "max-age=86400" always;
 
     # Friendly handler for old bookmarks or mistyped http://host:<secure-panel-port>/ URLs.
-    # nginx/OpenResty/Angie raise 497 when plaintext HTTP is sent to an SSL listener.
+    # nginx/OpenResty/cfm-edge raise 497 when plaintext HTTP is sent to an SSL listener.
     error_page 497 = @cfm_plain_http_panel_https;
 
     location @cfm_plain_http_panel_https {

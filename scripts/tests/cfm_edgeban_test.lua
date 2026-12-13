@@ -326,7 +326,7 @@ if step then
   end
   check(src:find('eb.step(ip, decision, cjson.decode) == "block"', step, true) ~= nil, "Step 0e blocks on step()'s block verdict only")
 end
-for _, conf in ipairs({ "configs/openresty.conf", "configs/angie.conf" }) do
+for _, conf in ipairs({ "configs/openresty.conf", "configs/cfm-edge.conf" }) do
   local c = read(conf)
   check(c:find("lua_shared_dict cfm_edgeban", 1, true) ~= nil, conf .. ": declares the cfm_edgeban dict")
   local n, pos = 0, 1
