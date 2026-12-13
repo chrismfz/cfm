@@ -10837,7 +10837,8 @@ end)()
 -- visitor asks for: an app's .env, a Git checkout or its credentials, an SSH
 -- key, cloud credentials, Terraform state, a shell history, a copy of
 -- wp-config.php (wp-config.*, editor leftovers included) or of another PHP
--- file kept as .bak / .old / .save, /proc/self/environ.
+-- file (.bak / .old / .save, an editor's ~ / .swp / .swo / .orig),
+-- /proc/self/environ.
 --
 -- The malpath list (webdetector_malpaths.txt) names the same files, but it is
 -- read from the access log: the request that starts the malpath challenge has
@@ -10899,6 +10900,7 @@ _M.detect_secret_file_path = (function()
     { "service_account.json",  "CREDENTIALS" },
   }
   local SECRET_FILE_ENV_TEMPLATES = { example = true, sample = true, dist = true, template = true }
+  local SECRET_FILE_PHP_LEFTOVERS = { ".php~", ".php.swp", ".php.swo", ".php.orig" }
 
   local function ends_with(s, suffix)
     return #s >= #suffix and s:sub(-#suffix) == suffix
@@ -10921,7 +10923,8 @@ _M.detect_secret_file_path = (function()
     local last = p:match("([^/]*)$") or ""
     if last == "" then return nil end
 
-    local tag = SECRET_FILE_NAMES[last]
+    -- An editor's `name~` copy is the same file (.env~, .htpasswd~).
+    local tag = SECRET_FILE_NAMES[last] or SECRET_FILE_NAMES[last:gsub("~$", "")]
     if tag then return tag end
 
     if last:sub(1, 5) == ".env." then
@@ -10941,6 +10944,11 @@ _M.detect_secret_file_path = (function()
     if last:sub(1, 10) == "wp-config." then return "WPCONFIG" end
     if has(last, ".php.bak") or has(last, ".php.old") or has(last, ".php.save") then
       return "PHP_BACKUP"
+    end
+    -- An editor leftover of a PHP file is served as its source (config.php~,
+    -- db.php.swp, index.php.orig): the same disclosure as a .bak copy.
+    for i = 1, #SECRET_FILE_PHP_LEFTOVERS do
+      if ends_with(last, SECRET_FILE_PHP_LEFTOVERS[i]) then return "PHP_BACKUP" end
     end
     return nil
   end

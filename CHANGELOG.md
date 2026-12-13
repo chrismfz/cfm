@@ -26,10 +26,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   not `.env.example` and the other templates, `/.git/`, `.git-credentials`,
   `/.ssh/`, `/.aws/`, `id_rsa` and the other private keys, a shell history,
   Terraform state, `*credentials.json`, `wp-config.*` (editor leftovers
-  included), `*.php.bak` / `.old` / `.save`, `/proc/self/environ`). The
-  malpath list names the same files but is read from the access log, so the
-  request that starts the challenge has already been served; this is the
-  in-path check on the first request. A WebDAV client's reads (Nextcloud's
+  included), `*.php.bak` / `.old` / `.save` and a PHP file's editor
+  leftovers, `/proc/self/environ`). The malpath list names the same files but
+  is read from the access log, so the request that starts the challenge has
+  already been served; this is the in-path check on the first request. A WebDAV client's reads (Nextcloud's
   `/remote.php/`, a gated cPanel Web Disk host) and cPanel session paths
   (`/cpsess<N>/`, File Manager's viewer) never match. Logonly burn-in; a block
   promotion will be an edge 403 with the ban held.

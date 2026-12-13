@@ -8,7 +8,7 @@
 -- `.php.bak_pre_android` that a site served with 200), /proc/self/environ.
 -- The negatives are what a site serves on purpose or a site owner's own tool
 -- reads: .env templates, wp-config-sample.php, a slug that only contains a
--- name, a public key, a WebDAV verb, a WebDAV target (Nextcloud, a gated
+-- name, a non-PHP editor leftover, a public key, a WebDAV verb, a WebDAV target (Nextcloud, a gated
 -- cPanel Web Disk host), a cPanel session path (File Manager's viewer).
 
 _G.ngx = {
@@ -119,8 +119,16 @@ fires("/wp-config.old", "WPCONFIG")
 fires("/wp-config.txt", "WPCONFIG")
 fires("/.git", "GIT")
 fires("/.git-credentials", "GIT")
--- Only the decoded path reaches the rule: a %3F is part of it.
-fires("/x%3F/.env", "ENV")
+fires("/.env~", "ENV")
+fires("/.htpasswd~", "HTPASSWD")
+-- A PHP file's editor leftover is served as its source.
+fires("/public_html/config.php~", "PHP_BACKUP")
+fires("/site/.functions.php.swp", "PHP_BACKUP")
+fires("/site/db.php.swo", "PHP_BACKUP")
+fires("/index.php.orig", "PHP_BACKUP")
+-- Only the decoded path reaches the rule (no query cut): a %3F the edge
+-- decoded into "?" is part of the path.
+fires("/x?/.env", "ENV")
 
 -- ── Negatives ──────────────────────────────────────────────────────────────
 -- Published templates and samples.
@@ -131,10 +139,9 @@ clean("/.env.local.example")
 clean("/.env.template")
 clean("/wp-config-sample.php")
 clean("/wp-admin/setup-config.php")
--- Editor leftovers of a file that is no secret.
-clean("/public_html/config.php~")
-clean("/site/.functions.php.swp")
-clean("/site/db.php.orig")
+-- Editor leftovers of a file whose source is no secret.
+clean("/site/style.css~")
+clean("/site/notes.txt.swp")
 -- Names that only contain a secret name, or a neighbour of one.
 clean("/blog/environment/")
 clean("/.envrc")
@@ -184,7 +191,7 @@ do
   stub_reach = false
   fires("/public_html/.env", "ENV", "GET", "webdisk.example.gr")
   stub_reach = true
-  -- Not a registrable domain this server hosts.
+  -- is_proxy_panel_host refuses the name.
   fires("/.env", "ENV", "GET", "webdisk.other.gr")
   -- No cfm_panel_hosts: fail closed (the rule runs).
   package.loaded["cfm_panel_hosts"] = nil

@@ -1567,10 +1567,10 @@ static file to a POST too) whose path names a file that holds secrets:
 |---|---|
 | `GIT`, `SSH_DIR`, `AWS`, `PROC_ENVIRON` | the path contains `/.git/`, `/.ssh/`, `/.aws/`, `/proc/self/environ`; or the last segment is exactly `.git` / `.git-credentials` (`GIT`) |
 | `ENV` | last segment `.env`, or `.env.<x>` unless a dot-separated word of `<x>` is `example`, `sample`, `dist` or `template` |
-| `HTPASSWD`, `SSH_KEY`, `HISTORY` | last segment exactly `.htpasswd`; `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`; `.bash_history`, `.zsh_history`, `.sh_history`, `.mysql_history`, `.psql_history`, `.python_history` |
+| `HTPASSWD`, `SSH_KEY`, `HISTORY` | last segment exactly `.htpasswd` (or its editor copy `name~`, as for `.env~`); `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`; `.bash_history`, `.zsh_history`, `.sh_history`, `.mysql_history`, `.psql_history`, `.python_history` |
 | `TERRAFORM`, `CREDENTIALS` | last segment ends `.tfstate`, `.tfstate.backup`, `.tfvars`, `.tfvars.json`; `credentials.json`, `service-account.json`, `service_account.json` |
 | `WPCONFIG` | last segment starts `wp-config.` (`wp-config.php` and every copy: `.bak`, `.old`, `.txt`, `.php~`, `.php.swp`); `wp-config-sample.php` does not |
-| `PHP_BACKUP` | last segment contains `.php.bak`, `.php.old` or `.php.save` |
+| `PHP_BACKUP` | last segment contains `.php.bak`, `.php.old` or `.php.save`, or ends `.php~`, `.php.swp`, `.php.swo`, `.php.orig` (an editor leftover is served as source) |
 
 **Why.** The malpath list (`webdetector_malpaths.txt`, CHALLENGE_PATHS and
 MALPATH) names the same files, but the daemon reads it from the access log:
@@ -1597,10 +1597,17 @@ day with thousands of such requests in the access log.
 - `.env` templates; a name that only contains a secret name
   (`/blog/environment/`, `.envrc`, `id_rsa.pub`, `wp-config-sample.php`).
 
-**To measure in the burn-in.** `*credentials.json` also matches an API
-route such as `/api/user-credentials.json`, and `/.ssh/` a code forge's
-dotfiles view (`/u/dotfiles/src/branch/main/.ssh/config`). Count both before
-a promotion; narrow the match or write an exclude if they show up.
+**To measure in the burn-in.** Shapes that match without being a secret,
+to count before a promotion (narrow the match or write an exclude if they
+show up):
+- `*credentials.json` matches an API route such as
+  `/api/user-credentials.json`.
+- `/.ssh/` matches a code forge's dotfiles view
+  (`/u/dotfiles/src/branch/main/.ssh/config`).
+- `wp-config.` matches a non-copy outside WordPress (`/wp-config.json`, a
+  slug such as `/blog/wp-config.php-explained`; WordPress slugs carry no dot).
+- A POST matches git's smart HTTP served from a working tree
+  (`POST /project/.git/git-upload-pack`), itself an exposure of the tree.
 
 **Tiers.** Logonly for the burn-in (count it from the headline and from
 `also_rule_ids`: a stronger rule on the same request keeps the headline).
