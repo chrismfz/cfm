@@ -20,6 +20,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Changed
+- Challenge shadow: the per-request edge readings (`conn_new` / `tls_rs` /
+  `noreuse`, `relay` / `syn_mis` / `ja4n_top`, `ch_miss`, `ck_none`, `rtt_*`,
+  `ho_*`) leave out every client the challenge never reaches, by the same
+  matcher as the uniqIP count (bypass list, verified crawlers, exclude-file
+  rules), and bot UAs. Meta's fetchers (browser UAs with a
+  `meta-externalagent` tag, from a Linux stack) filled `syn_mis` on people's
+  vhosts.
+- Reference `webdetector_challenge_exclude.txt`: the Apple rule is
+  `asn=as714; ua=*applebot*` instead of the whole ASN. Measured on the fleet:
+  every request from Apple's network was Applebot (which the bypass list and
+  the good-bot check also cover). Live `/etc/cfm` files keep their own rule
+  until edited; the daemon reads the file at start.
+
 ### Removed
 - Angie support. No node runs it (all edges are cfm-edge, OpenResty the one
   fallback), so `install-angie.sh`, `configs/angie.conf` and its guard are

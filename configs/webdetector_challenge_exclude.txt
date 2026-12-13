@@ -197,9 +197,14 @@ asn=as202042; action=skip
 nets=139.91.201.40, 139.91.200.222, 62.103.124.3, 62.103.124.5; action=skip
 
 # -----------------------------------------------------------------------------
-# 6) Apple (e.g. WKWebView / Apple Bot ASN).
+# 6) Applebot (Apple's ASN, Applebot's UA). Measured on the fleet 2026-12-13:
+#    every request from Apple's network (17.166.*, PTR *.applebot.apple.com)
+#    was Applebot, 11k–151k a day per node; no iMessage preview, no Siri. An
+#    iPhone's in-app browser (WKWebView) comes from the user's own ISP, never
+#    from AS714. The UA keeps anything else from Apple's network challenged.
+#    Applebot is also in the bypass list and verified by FCrDNS (goodbot).
 # -----------------------------------------------------------------------------
-asn=as714; action=skip
+asn=as714; ua=*applebot*; action=skip
 
 # -----------------------------------------------------------------------------
 # 7) AhrefsBot — verified via FCrDNS (PTR ends in .ahrefs.com).

@@ -1962,6 +1962,16 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	exempt := rec.IP != "" && e.cfg.ChallengeSuspiciousUniqIPExempt &&
 		e.nginxBridge.vhostChallengeExemptClient(rec.IP, host, rec.UA, rec.Bypass, time.Now())
 	exemptBotUA := exempt && isBotUA(rec.UA) // P3 shadow, outside the lock
+	// The per-request edge readings (conn / stack / headers / cookies / RTT /
+	// header order, ABUSE_SHADOW) leave out a client the challenge never
+	// reaches, by the same matcher (the bypass list, a verified crawler, an
+	// exclude-file rule): its connections, stack and headers are a server's,
+	// and the readings are read to decide who gets challenged. Computed even
+	// when the uniqIP exemption is off.
+	shadowExempt := exempt
+	if e.cfg.AbuseShadow && !e.cfg.ChallengeSuspiciousUniqIPExempt && rec.IP != "" {
+		shadowExempt = e.nginxBridge.vhostChallengeExemptClient(rec.IP, host, rec.UA, rec.Bypass, time.Now())
+	}
 
 	t := tsToTime(rec.TS)
 	e.mu.Lock()
@@ -2291,7 +2301,7 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 
 	// The connection readings (ingest_ext.go): only with the abuse shadow on,
 	// so no map and no work on the hot path otherwise.
-	if e.cfg.AbuseShadow {
+	if e.cfg.AbuseShadow && !shadowExempt {
 		b.noteConn(rec)
 		b.noteHdr(rec)
 		b.noteCookies(rec)

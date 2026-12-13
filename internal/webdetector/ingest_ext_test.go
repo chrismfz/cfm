@@ -154,3 +154,37 @@ func TestIngestExt_CrossReviewFixes(t *testing.T) {
 		t.Fatalf("a bypass client counted: %q", got)
 	}
 }
+
+// A client the challenge never reaches (here an exclude-file rule) is left
+// out of every per-request reading, with the uniqIP exemption on or off; a
+// bot UA is left out of the connection readings too.
+func TestShadowReadings_LeaveOutExemptClients(t *testing.T) {
+	for _, uniqExempt := range []bool{true, false} {
+		e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute, AbuseShadow: true, AbuseShadowRateOutlier: true,
+			ChallengeSuspiciousUniqIPExempt: uniqExempt})
+		e.nginxBridge.ChalExcludeHot = func(ip, host, ua string, asn, ptr func() string, rule string) (string, string, bool) {
+			return "skip", "ua=*exemptbot*", strings.Contains(ua, "exemptbot")
+		}
+		now := float64(time.Now().Unix())
+		n := 0
+		add := func(ip, ua, obj string) {
+			n++
+			r, ok := parseSocketTSV(fmt.Sprintf("%.3f\t%s\tex.gr\tGET\t/p%d\tHTTP/2.0\t200\t10\t0.1\t0.1\t-\t%s\tcfm_apache\t0\t-\t-\t%s", now+float64(n)*0.001, ip, n, ua, obj))
+			if !ok {
+				t.Fatal("parse")
+			}
+			e.ingest(r, "raw")
+		}
+		br := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0"
+		add("10.1.0.1", br, `{"cr":1,"rs":0,"ck":2,"trt":15000,"ho":"0000000a","hn":12}`)                         // a visitor
+		add("10.2.0.1", "Mozilla/5.0 exemptbot/1.0", `{"cr":1,"rs":0,"ck":0,"trt":15000,"ho":"0000000b","hn":4}`) // exempt
+		add("10.3.0.1", "python-requests/2.31", `{"cr":1,"rs":0}`)                                                // a bot UA
+		v := e.vhostProfileShort("ex.gr")
+		if got := v.connFields(); !strings.HasPrefix(got, " conn_new=100/1 tls_rs=0/1 ") {
+			t.Errorf("uniqExempt=%v: conn readings %q, want the visitor only", uniqExempt, got)
+		}
+		if len(v.ipHO) != 1 || len(v.ipRTT) != 1 || len(v.ipCk) != 1 {
+			t.Errorf("uniqExempt=%v: maps ho=%d rtt=%d ck=%d, want the visitor only", uniqExempt, len(v.ipHO), len(v.ipRTT), len(v.ipCk))
+		}
+	}
+}
