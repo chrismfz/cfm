@@ -23,8 +23,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Added
 - Ingest: the header order (SHADOW): on a GET for a page the extension
   column carries a hash of the request header names in arrival order (never
-  a value; Cookie and Referer left out) and their count, read on HTTP/2 too.
-  Per vhost `ho_div=` (distinct browser/order pairs over clients) and
+  a value; Cookie, Referer and Host left out) and their count, read on HTTP/2 too.
+  Per vhost `ho_div=` (distinct browser / HTTP version / order triples over clients) and
   `ho_mix=` (clients whose order changed between pages), and a diagnostic
   `signal=hdr_order_sample` line with the most common orders per browser
   family, the corpus for a later "this UA, not its browser's order" reading.

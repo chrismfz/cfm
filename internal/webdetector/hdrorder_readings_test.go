@@ -78,20 +78,32 @@ func TestHdrOrderFields_EndToEnd(t *testing.T) {
 	add("10.5.0.1", chrome, "/", "1", `{"cr":1,"ho":"0000000f","hn":9}`)                 // a bypass client
 	add("10.6.0.1", chrome, "/s.css", "0", `{"cr":1,"ho":"00000010","hn":9}`)            // an asset
 	add("10.7.0.1", chrome, challengePath+"?next=/", "0", `{"cr":1,"ho":"00000011","hn":9}`)
+	addS := func(ip, uri string, status int, proto string) {
+		n++
+		r, ok := parseSocketTSV(fmt.Sprintf("%.3f\t%s\tho.gr\tGET\t%s\t%s\t%d\t10\t0.1\t0.1\t-\t%s\tcfm_apache\t0\t-\t-\t%s", now+float64(n)*0.001, ip, uri, proto, status, chrome, `{"cr":1,"ho":"0000000a","hn":14}`))
+		if !ok {
+			t.Fatal("parse")
+		}
+		e.ingest(r, "raw")
+	}
+	addS("10.8.0.1", "/missing", 404, "HTTP/2.0") // a 404: not booked
+	addS("10.1.0.1", "/", 304, "HTTP/2.0")        // a revalidation: booked, same order
+	addS("10.1.0.2", "/", 200, "HTTP/1.1")        // the same order over HTTP/1.1: a change of protocol
 	v := e.vhostProfileShort("ho.gr")
-	// clients: 4 Chrome (a), Firefox (b), the tool (c first) → 3 pairs over
-	// 6 clients; 5 with 2+ pages, 1 of them mixed.
-	if got, want := v.hoFields(), " ho_div=3/6 ho_mix=20/5"; got != want {
+	// clients: 4 Chrome (a), Firefox (b), the tool (c first) → 3 triples
+	// over 6 clients; 5 with 2+ pages, 2 of them mixed (the tool, and the
+	// Chrome whose order came over HTTP/1.1 once).
+	if got, want := v.hoFields(), " ho_div=3/6 ho_mix=40/5"; got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
-	want := "[abuse-shadow] signal=hdr_order_sample host=ho.gr clients=6 top=chrome|0000000a|14|4,chrome|0000000c|6|1,firefox|0000000b|12|1"
+	want := "[abuse-shadow] signal=hdr_order_sample host=ho.gr clients=6 top=chrome|h2|0000000a|14|4,chrome|h2|0000000c|6|1,firefox|h2|0000000b|12|1"
 	if got := v.hoSampleLine("ho.gr"); got != want {
 		t.Fatalf("got  %q\nwant %q", got, want)
 	}
 	if got := (*vhostShort)(nil).hoFields(); got != " ho_div=- ho_mix=-" {
 		t.Fatalf("nil: %q", got)
 	}
-	small := &vhostShort{ipHO: map[string]hoTally{"10.0.0.1": {ho: 1, fam: hoFamChrome, n: 3, docs: 1}}}
+	small := &vhostShort{ipHO: map[string]hoTally{"10.0.0.1": {ho: 1, fam: hoFamChrome, proto: 2, n: 3, docs: 1}}}
 	if l := small.hoSampleLine("x.gr"); l != "" {
 		t.Fatalf("under hoSampleMinClients: %q", l)
 	}

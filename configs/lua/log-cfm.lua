@@ -758,7 +758,10 @@ end
 -- Cookie and Referer are left out (a first visit has neither, a returning
 -- one both: the same browser would read as two orders), and so are the
 -- edge's own x-cfm-* headers (cfm_tlsfp re-sets X-CFM-TLS, which moves it
--- to the end). ngx.req.raw_header() refuses HTTP/2, so the names come
+-- to the end) and Host: under HTTP/2 nginx builds it from :authority,
+-- first up to 1.29.0 and after every other header from 1.29.1, and
+-- lua-nginx-module puts a synthetic one first under HTTP/3, so its place
+-- is the edge build's, not the client's. ngx.req.raw_header() refuses HTTP/2, so the names come
 -- from the same C call ngx.req.get_headers() makes (lua-resty-core), whose
 -- array keeps nginx's arrival order; get_headers() itself drops it into a
 -- hash table. Lower-case names (HTTP/2 sends them lower-case anyway).
@@ -783,11 +786,7 @@ local function ho_init()
   }
 end
 
--- _M.header_names returns the request's header names in arrival order
--- (lower-case), or nil; replaceable in tests.
-function _M.header_names()
-  if ho_ffi == nil then ho_ffi = ho_init() end
-  if not ho_ffi then return nil end
+local function ffi_header_names()
   local f = ho_ffi
   local r = f.base.get_request()
   if not r then return nil end
@@ -803,6 +802,24 @@ function _M.header_names()
   return names
 end
 
+-- _M.header_names returns the request's header names in arrival order
+-- (lower-case: raw = 0 hands nginx's lowcase_key), or nil; replaceable in
+-- tests. A setup or call that throws turns the reading off for the worker
+-- (never a Lua error on every page GET).
+function _M.header_names()
+  if ho_ffi == nil then
+    local ok, f = pcall(ho_init)
+    ho_ffi = ok and f or false
+  end
+  if not ho_ffi then return nil end
+  local ok, names = pcall(ffi_header_names)
+  if not ok then
+    ho_ffi = false
+    return nil
+  end
+  return names
+end
+
 local function hdr_order(var)
   if var.request_method ~= "GET" then return nil end
   local dest = var.http_sec_fetch_dest
@@ -812,13 +829,14 @@ local function hdr_order(var)
   local keep, k = {}, 0
   for i = 1, #names do
     local name = names[i]
-    if type(name) == "string" and name ~= "cookie" and name ~= "referer" and name:sub(1, 6) ~= "x-cfm-" then
+    if type(name) == "string" and name ~= "cookie" and name ~= "referer" and name ~= "host"
+        and name:sub(1, 6) ~= "x-cfm-" then
       k = k + 1
-      keep[k] = name:lower()
+      keep[k] = name
+      if k == 99 then break end -- the hash covers what hn counts
     end
   end
   if k == 0 then return nil end
-  if k > 99 then k = 99 end
   return string.format("%08x", ngx.crc32_long(table.concat(keep, ","))), k
 end
 

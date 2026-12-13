@@ -9,8 +9,9 @@ import (
 // Step 6 of the per-request edge readings (2026-12-13, SHADOW, log only):
 // the order of the request headers. log-cfm.lua sends, on a GET for a page
 // (Sec-Fetch-Dest document, or no Sec-Fetch-* at all), "ho" = a CRC-32 of
-// the header NAMES in arrival order (lower-case, Cookie / Referer / the
-// edge's x-cfm-* left out) and "hn" = their count. A browser sends one
+// the header NAMES in arrival order (lower-case; Cookie, Referer, Host and
+// the edge's x-cfm-* left out: Host's place under HTTP/2 and HTTP/3 is the
+// nginx build's, not the client's) and "hn" = their count. A browser sends one
 // fixed order for a page; an HTTP library sends its own, short one; a
 // farm's tool may rotate it. CFM's own reading, not JA4H: JA4+ (JA4H, and
 // the JA4N / JA4T CFM already reads) is under the FoxIO License 1.1, which
@@ -20,21 +21,23 @@ import (
 // (firewall.CountKey: an IPv6 client is its /64; its lowest address stands
 // for it):
 //
-//	ho_div=<orders>/<clients>  how many distinct (browser family, order)
-//	                   pairs the window's clients carry: a crowd of one
-//	                   browser shares a handful, a rotating tool many.
+//	ho_div=<orders>/<clients>  how many distinct (browser family, HTTP
+//	                   version, order) triples the window's clients carry:
+//	                   a crowd of one browser shares a handful, a rotating
+//	                   tool many.
 //	ho_mix=<pct>/<n>   of the n clients with 2+ page requests, the share
 //	                   whose order changed between them.
 //
 // And a diagnostic line after vhost_features, on a vhost with
 // hoSampleMinClients or more clients, the most common pairs:
 //
-//	[abuse-shadow] signal=hdr_order_sample host=<h> clients=<n> top=<family>|<ho>|<hn>|<clients>,…
+//	[abuse-shadow] signal=hdr_order_sample host=<h> clients=<n> top=<family>|<h1|h2|h3>|<ho>|<hn>|<clients>,…
 //
 // It is the corpus a later step reads for each browser's real order (a
 // "Chrome UA, not a Chrome order" reading is written from it, never from
 // memory). Left out: bot UAs, bypass clients, static-asset paths, the
-// edge's own endpoints, and requests a trusted proxy relayed. Limits: a
+// edge's own endpoints, answers other than 2xx / 304, and requests a
+// trusted proxy relayed. Limits: a
 // reload adds Cache-Control, a revalidation If-None-Match / If-Modified-
 // Since, so one browser can carry more than one order (ho_mix reads that
 // too); a browser update can change its order fleet-wide; an extension or
@@ -83,10 +86,28 @@ func hoFamily(ua string) uint8 {
 type hoTally struct {
 	ho    uint32
 	fam   uint8
+	proto uint8 // hoProto
 	n     uint8
 	docs  uint16
 	mixed bool
 }
+
+// hoProto is the request's HTTP major version (1, 2, 3; 0 unknown): one
+// browser sends different orders over HTTP/1.1 and HTTP/2 (no Connection
+// on HTTP/2, for one), so a pair is (family, protocol, order).
+func hoProto(p string) uint8 {
+	switch strings.ToLower(p) { // LogRec.Proto is lower-cased already
+	case "http/1.1", "http/1.0":
+		return 1
+	case "http/2.0":
+		return 2
+	case "http/3.0":
+		return 3
+	}
+	return 0
+}
+
+var hoProtoNames = [...]string{"h?", "h1", "h2", "h3"}
 
 func (t hoTally) plus(u hoTally) hoTally {
 	if t.docs == 0 {
@@ -95,7 +116,7 @@ func (t hoTally) plus(u hoTally) hoTally {
 	if u.docs == 0 {
 		return t
 	}
-	if u.ho != t.ho || u.mixed {
+	if u.ho != t.ho || u.proto != t.proto || u.mixed {
 		t.mixed = true
 	}
 	if s := int(t.docs) + int(u.docs); s > 0xffff {
@@ -111,6 +132,11 @@ func (b *bucketSW) noteHdrOrder(rec LogRec) {
 	if rec.HdrOrderN == 0 || rec.Bypass || rec.UA == "" || isBotUA(rec.UA) || isEdgeOwnEndpoint(rec.URI) {
 		return
 	}
+	// Pages the site answered (2xx, a 304 revalidation), as ck_none: a
+	// scanner's 404s with a browser UA are not a crowd's browsers.
+	if rec.Status/100 != 2 && rec.Status != 304 {
+		return
+	}
 	path, _, _ := strings.Cut(rec.URI, "?")
 	if isStaticAssetPath(path) {
 		return
@@ -123,7 +149,7 @@ func (b *bucketSW) noteHdrOrder(rec LogRec) {
 	if !seen {
 		key = strings.Clone(key) // a key must not pin the log line
 	}
-	b.ipHO[key] = t.plus(hoTally{ho: rec.HdrOrder, fam: hoFamily(rec.UA), n: rec.HdrOrderN, docs: 1})
+	b.ipHO[key] = t.plus(hoTally{ho: rec.HdrOrder, fam: hoFamily(rec.UA), proto: hoProto(rec.Proto), n: rec.HdrOrderN, docs: 1})
 }
 
 // hoClient is one client's order: its lowest address's, with its page
@@ -146,7 +172,7 @@ func (v *vhostShort) hoClients() map[string]*hoClient {
 			out[k] = &hoClient{ip: ip, t: t, mixed: t.mixed}
 			continue
 		}
-		if t.ho != c.t.ho || t.mixed {
+		if t.ho != c.t.ho || t.proto != c.t.proto || t.mixed {
 			c.mixed = true
 		}
 		docs := int(c.t.docs) + int(t.docs)
@@ -173,7 +199,7 @@ func (v *vhostShort) hoFields() string {
 	pairs := map[uint64]struct{}{}
 	mixed, multi := 0, 0
 	for _, c := range cl {
-		pairs[uint64(c.t.fam)<<32|uint64(c.t.ho)] = struct{}{}
+		pairs[uint64(c.t.fam)<<40|uint64(c.t.proto)<<32|uint64(c.t.ho)] = struct{}{}
 		if c.t.docs >= 2 {
 			multi++
 			if c.mixed {
@@ -195,17 +221,17 @@ func (v *vhostShort) hoSampleLine(host string) string {
 		return ""
 	}
 	type triple struct {
-		fam  uint8
-		ho   uint32
-		n    uint8
-		hits int
+		fam, proto uint8
+		ho         uint32
+		n          uint8
+		hits       int
 	}
 	byKey := map[uint64]*triple{}
 	for _, c := range cl {
-		k := uint64(c.t.fam)<<40 | uint64(c.t.n)<<32 | uint64(c.t.ho)
+		k := uint64(c.t.fam)<<48 | uint64(c.t.proto)<<40 | uint64(c.t.n)<<32 | uint64(c.t.ho)
 		x := byKey[k]
 		if x == nil {
-			x = &triple{fam: c.t.fam, ho: c.t.ho, n: c.t.n}
+			x = &triple{fam: c.t.fam, proto: c.t.proto, ho: c.t.ho, n: c.t.n}
 			byKey[k] = x
 		}
 		x.hits++
@@ -221,6 +247,9 @@ func (v *vhostShort) hoSampleLine(host string) string {
 		if ts[i].fam != ts[j].fam {
 			return ts[i].fam < ts[j].fam
 		}
+		if ts[i].proto != ts[j].proto {
+			return ts[i].proto < ts[j].proto
+		}
 		if ts[i].ho != ts[j].ho {
 			return ts[i].ho < ts[j].ho
 		}
@@ -235,7 +264,7 @@ func (v *vhostShort) hoSampleLine(host string) string {
 		if len(h) < 8 {
 			h = strings.Repeat("0", 8-len(h)) + h
 		}
-		parts = append(parts, hoFamNames[x.fam]+"|"+h+"|"+strconv.Itoa(int(x.n))+"|"+strconv.Itoa(x.hits))
+		parts = append(parts, hoFamNames[x.fam]+"|"+hoProtoNames[x.proto]+"|"+h+"|"+strconv.Itoa(int(x.n))+"|"+strconv.Itoa(x.hits))
 	}
 	return "[abuse-shadow] signal=hdr_order_sample host=" + host + " clients=" + strconv.Itoa(len(cl)) + " top=" + strings.Join(parts, ",")
 }

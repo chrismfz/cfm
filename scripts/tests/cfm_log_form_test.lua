@@ -309,18 +309,18 @@ do
   end
   v.tcpinfo_rtt = nil
   -- the header order (step 6): names in arrival order, Cookie / Referer /
-  -- x-cfm-* left out, hashed; a GET for a page only
+  -- Host / x-cfm-* left out, hashed; a GET for a page only
   local real_names = m.header_names
   m.header_names = function()
-    return { "host", "user-agent", "cookie", "accept", "Accept-Language", "referer", "x-cfm-tls", "accept-encoding" }
+    return { "host", "user-agent", "cookie", "accept", "accept-language", "referer", "x-cfm-tls", "accept-encoding" }
   end
   v.connection_requests = "3"
   c = cols(line_for(v, nil, FORM, {}))
-  check(c[17] == '{"sf":16,"cr":3,"ho":"4e5d4a15","hn":5,"ck":0}', "the header order (" .. tostring(c[17]) .. ")")
+  check(c[17] == '{"sf":16,"cr":3,"ho":"6cc0e47b","hn":4,"ck":0}', "the header order (" .. tostring(c[17]) .. ")")
   check(not c[17]:find("user-agent", 1, true), "never a header name in the clear")
   v.http_sec_fetch_dest = "document"
   c = cols(line_for(v, nil, FORM, {}))
-  check(c[17]:find('"ho":"4e5d4a15"', 1, true), "Sec-Fetch-Dest document: read (" .. tostring(c[17]) .. ")")
+  check(c[17]:find('"ho":"6cc0e47b"', 1, true), "Sec-Fetch-Dest document: read (" .. tostring(c[17]) .. ")")
   v.http_sec_fetch_dest = "image"
   c = cols(line_for(v, nil, FORM, {}))
   check(not c[17]:find('"ho"', 1, true), "a sub-resource: no order (" .. tostring(c[17]) .. ")")
@@ -337,7 +337,7 @@ do
   check(c[17] == '{"sf":16,"cr":3,"ck":0}', "a failing read: no order, the line intact (" .. tostring(c[17]) .. ")")
   m.header_names = function() local t = {} for i = 1, 120 do t[i] = "h" .. i end return t end
   c = cols(line_for(v, nil, FORM, {}))
-  check(c[17]:find('"hn":99,', 1, true), "hn capped at 99 (" .. tostring(c[17]) .. ")")
+  check(c[17]:find('"ho":"3a16fcf4","hn":99,', 1, true), "hn capped at 99, the hash over the same 99 (" .. tostring(c[17]) .. ")")
   m.header_names = real_names
   check(m.header_names() == nil, "no lua-resty-core here: no names, never a guess")
   v.connection_requests = "1"
