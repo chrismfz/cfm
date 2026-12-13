@@ -1,0 +1,64 @@
+package webdetector
+
+import (
+	"fmt"
+	"testing"
+	"time"
+)
+
+func TestUAMajor(t *testing.T) {
+	for _, c := range []struct {
+		ua, tok string
+		want    int
+	}{
+		{"mozilla/5.0 (windows nt 10.0) chrome/131.0.0.0 safari/537.36", "chrome/", 131},
+		{"mozilla/5.0 (x11; linux x86_64; rv:128.0) firefox/128.0", "firefox/", 128},
+		{"mozilla/5.0 (iphone) crios/120.0 mobile safari", "chrome/", 0},
+		{"chrome/", "chrome/", 0},
+		{"chrome/99999999", "chrome/", 9999},
+	} {
+		if got := uaMajor(c.ua, c.tok); got != c.want {
+			t.Errorf("%q %q: %d, want %d", c.ua, c.tok, got, c.want)
+		}
+	}
+}
+
+// End to end: a real Chrome sends Sec-CH-UA and Sec-Fetch-Mode over TLS; a
+// library that copied a Chrome UA sends neither; plain HTTP, bot UAs and
+// lines without the bits are not counted.
+func TestHdrFields_EndToEnd(t *testing.T) {
+	e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute, AbuseShadow: true, AbuseShadowRateOutlier: true})
+	now := float64(time.Now().Unix())
+	n := 0
+	add := func(ip, ua, obj string) {
+		n++
+		r, ok := parseSocketTSV(fmt.Sprintf("%.3f\t%s\tshop.gr\tGET\t/p%d\tHTTP/2.0\t200\t10\t0.1\t0.1\t-\t%s\tcfm_apache\t0\t-\t-\t%s", now+float64(n)*0.001, ip, n, ua, obj))
+		if !ok {
+			t.Fatal("parse")
+		}
+		e.ingest(r, "raw")
+	}
+	chrome := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+	firefox := "Mozilla/5.0 (Windows NT 10.0; rv:128.0) Gecko/20100101 Firefox/128.0"
+	for i := 0; i < 6; i++ { // real Chromes: all four headers over TLS
+		add(fmt.Sprintf("10.1.0.%d", i+1), chrome, `{"sf":31,"cr":1}`)
+	}
+	for i := 0; i < 2; i++ { // copied Chrome UA, no headers
+		add(fmt.Sprintf("10.2.0.%d", i+1), chrome, `{"sf":16,"cr":1}`)
+	}
+	add("10.3.0.1", firefox, `{"sf":23,"cr":1}`)         // Firefox: Sec-Fetch, no Sec-CH-UA
+	add("10.4.0.1", chrome, `{"sf":0,"cr":1}`)           // plain HTTP: not counted
+	add("10.5.0.1", "python-requests/2.31", `{"sf":16}`) // a bot UA: not counted
+	add("10.6.0.1", chrome, `{"cr":1}`)                  // no bits reported
+	if got := e.vhostProfileShort("shop.gr").hdrFields(); got != " ch_miss=25/8 sf_miss=22/9" {
+		t.Fatalf("%q", got)
+	}
+	// a client that sent the headers once in the window is not a miss
+	add("10.2.0.1", chrome, `{"sf":31,"cr":2}`)
+	if got := e.vhostProfileShort("shop.gr").hdrFields(); got != " ch_miss=13/8 sf_miss=11/9" {
+		t.Fatalf("%q", got)
+	}
+	if got := (*vhostShort)(nil).hdrFields(); got != " ch_miss=- sf_miss=-" {
+		t.Fatalf("nil: %q", got)
+	}
+}

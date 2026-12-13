@@ -8,31 +8,37 @@ import (
 // The stack per request (2026-12-13, SHADOW; step 2 of the edge readings):
 // the ingest extension column's "j" (the connection's JA4N), "rtt" (cfm-edge's
 // $cfm_tls_rtt) and "tcp" ($cfm_tcpfp), booked once per connection (on its
-// first request, cr = 1: the handshake and the SYN belong to the connection,
-// so a long keep-alive connection is not counted once per request).
+// first request, cr = 1: the handshake and the SYN belong to the connection)
+// into a tally per address, and read PER CLIENT (firewall.CountKey): a
+// client counts once however many connections it opens. Read per connection
+// (the first build, 2026-12-13 afternoon), a few bots opening a new
+// connection per request outweighed a site's people, who open one or two:
+// oikoshomeware.com read syn_mis 55 % with 5 % new connections.
 //
 // Readings (vhost_features and auto_on_ctx, after conn_new / tls_rs /
 // noreuse, stackFields):
 //
-//	relay=<pct>/<n>     of the n new connections with the TCP round trip
-//	                    known, the share whose TLS round trip is above
-//	                    2x the TCP one AND more than relayMinGapUS longer: a
+//	relay=<pct>/<n>     of the n clients with a TCP round trip known on a
+//	                    new connection, the share most of whose connections
+//	                    read a TLS round trip above 2x the TCP one AND more
+//	                    than relayMinGapUS longer: a
 //	                    relay that carries TCP but not TLS (a residential
 //	                    proxy pool, a CONNECT / SOCKS proxy). The bar is the
 //	                    2026-12-13 read's: 6 % of GR/CY passes with real
 //	                    input above it, 60-73 % of the farm's passes.
-//	syn_mis=<pct>/<n>   of the n new connections whose UA names an OS family
-//	                    and whose SYN's option layout is one of the three
-//	                    known (Linux, Apple, Windows), the share where they
-//	                    disagree: each UA family wants its own SYN (Windows
+//	syn_mis=<pct>/<n>   of the n clients with a new connection whose UA names
+//	                    an OS family and whose SYN's option layout is one of
+//	                    the three known (Linux, Apple, Windows), the share
+//	                    most of whose such connections disagree: each UA family wants its own SYN (Windows
 //	                    → Windows, Apple → Apple, Android / Linux → Linux),
 //	                    so a Windows or iPhone UA over a Linux SYN counts. The
 //	                    TTL is not used (a home router or VPN rewrites it;
 //	                    the 12-13 read found 8 people's Windows SYNs at TTL
 //	                    64). The read: 0 of 151 GR/CY passes with input,
 //	                    52-53 % of the farm's passes.
-//	ja4n_top=<pct>/<n>  of the n new connections with a JA4N, the most
-//	                    common one's share (a population, never one client).
+//	ja4n_top=<pct>/<n>  of the n clients with a JA4N (each client's last),
+//	                    the most common one's share (a population, never one
+//	                    client).
 //
 // "-" = not measured. Corporate proxies, VPNs and mobile middleboxes read as
 // relays too, and an HTTPS interceptor replaces the stack; iCloud Private
@@ -45,11 +51,33 @@ import (
 // for QUIC; $connection_requests counts the request streams, so cr = 1 is
 // still the connection's first request), rtt and tcp are not (no TCP).
 
-const (
-	relayMinGapUS    = 150000 // µs: the TLS round trip this much above the TCP one
-	stackJA4NMaxKeys = 64     // per bucket; the rest counts under stackOtherKey
-	stackOtherKey    = "~other"
-)
+// relayMinGapUS: the TLS round trip this much above the TCP one (µs).
+const relayMinGapUS = 150000
+
+// stackTally is one address's stack readings over its new connections.
+type stackTally struct {
+	rttN, relayN, synN, synMis int
+	ja4n                       string // the last JA4N seen
+}
+
+// plus returns a fresh tally with u added to t (t may be nil): the window's
+// merge never writes into a bucket's tally.
+func (t *stackTally) plus(u *stackTally) *stackTally {
+	out := &stackTally{}
+	if t != nil {
+		*out = *t
+	}
+	if u != nil {
+		out.rttN += u.rttN
+		out.relayN += u.relayN
+		out.synN += u.synN
+		out.synMis += u.synMis
+		if u.ja4n != "" {
+			out.ja4n = u.ja4n
+		}
+	}
+	return out
+}
 
 // relayOf reads a tls_rtt value: known reports whether the TCP figure was
 // there, relay whether the TLS one is above the bar.
@@ -122,55 +150,81 @@ func synMismatch(uaOS, syn string) (mis, known bool) {
 	return syn != want, true
 }
 
-// noteStack books a new connection's stack readings (called by noteConn
-// for cr = 1).
+// noteStack books a new connection's stack readings into its address's
+// tally (called by noteConn for cr = 1). A bypass-list client is left out.
 func (b *bucketSW) noteStack(rec LogRec) {
 	if rec.Bypass {
 		return // a bypass-list crawler / CDN: a server stack by design (Applebot's Mac UA)
 	}
+	if rec.TLSRTT == "" && rec.TCPFP == "" && rec.JA4N == "" {
+		return
+	}
+	if b.ipStack == nil {
+		b.ipStack = make(map[string]*stackTally)
+	}
+	t := b.ipStack[rec.IP]
+	if t == nil {
+		t = &stackTally{}
+		b.ipStack[rec.IP] = t
+	}
 	if rec.TLSRTT != "" {
 		if relay, known := relayOf(rec.TLSRTT); known {
-			b.rttN++
+			t.rttN++
 			if relay {
-				b.relayN++
+				t.relayN++
 			}
 		}
 	}
 	if rec.TCPFP != "" {
 		if mis, known := synMismatch(uaOSFamily(rec.UA), synFamily(rec.TCPFP)); known {
-			b.synN++
+			t.synN++
 			if mis {
-				b.synMis++
+				t.synMis++
 			}
 		}
 	}
-	if rec.JA4N != "" {
-		if b.ja4n == nil {
-			b.ja4n = make(map[string]int)
-		}
-		k := rec.JA4N
-		if _, ok := b.ja4n[k]; !ok {
-			if len(b.ja4n) >= stackJA4NMaxKeys {
-				k = stackOtherKey
-			} else {
-				k = strings.Clone(k) // a key must not pin the whole log line
-			}
-		}
-		b.ja4n[k]++
-		b.ja4nN++
+	if rec.JA4N != "" && rec.JA4N != t.ja4n {
+		t.ja4n = strings.Clone(rec.JA4N) // a value must not pin the whole log line
 	}
 }
 
-// stackFields renders relay= / syn_mis= / ja4n_top= for the window.
+// stackFields renders relay= / syn_mis= / ja4n_top= for the window, per
+// client: a client is a relay / a mismatch when more than half of its
+// readable connections are.
 func (v *vhostShort) stackFields() string {
-	if v == nil {
+	if v == nil || len(v.ipStack) == 0 {
 		return " relay=- syn_mis=- ja4n_top=-"
 	}
+	per := map[string]*stackTally{}
+	for ip, t := range v.ipStack {
+		k := v.countKey(ip)
+		per[k] = per[k].plus(t)
+	}
+	rttC, relayC, synC, misC, jC := 0, 0, 0, 0, 0
+	ja := map[string]int{}
+	for _, t := range per {
+		if t.rttN > 0 {
+			rttC++
+			if 2*t.relayN > t.rttN {
+				relayC++
+			}
+		}
+		if t.synN > 0 {
+			synC++
+			if 2*t.synMis > t.synN {
+				misC++
+			}
+		}
+		if t.ja4n != "" {
+			jC++
+			ja[t.ja4n]++
+		}
+	}
 	top := 0
-	for k, n := range v.ja4n {
-		if k != stackOtherKey && n > top {
+	for _, n := range ja {
+		if n > top {
 			top = n
 		}
 	}
-	return " relay=" + pctN(v.relayN, v.rttN) + " syn_mis=" + pctN(v.synMis, v.synN) + " ja4n_top=" + pctN(top, v.ja4nN)
+	return " relay=" + pctN(relayC, rttC) + " syn_mis=" + pctN(misC, synC) + " ja4n_top=" + pctN(top, jC)
 }

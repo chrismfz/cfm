@@ -20,7 +20,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- Ingest: browser-header coherence (SHADOW): the extension column carries
+  which of `Sec-Fetch-Site/-Mode/-Dest` and `Sec-CH-UA` a request sent
+  (presence only, never a value) and whether it came over TLS, read per
+  vhost as `ch_miss=` (Chromium 89+ UAs that never sent `Sec-CH-UA`) and
+  `sf_miss=` (Chromium 80+ / Firefox 90+ UAs that never sent
+  `Sec-Fetch-Mode`): a library that copied a Chrome UA sends neither.
+
+### Changed
+- `relay=` / `syn_mis=` / `ja4n_top=` are read per client, not per new
+  connection: read per connection, a few bots opening a connection per
+  request outweighed a site's people (oikoshomeware.com read `syn_mis` 55 %
+  with 5 % new connections on the first deploy).
 
 ## 2026.12.13
 

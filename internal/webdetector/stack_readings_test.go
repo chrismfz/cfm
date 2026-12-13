@@ -121,3 +121,31 @@ func TestParseIngestExt_Stack(t *testing.T) {
 		t.Fatalf("an unterminated string read: %+v", x)
 	}
 }
+
+// Per client, not per connection: one bot opening a new connection per
+// request must not outweigh a site's people, who open one each (the first
+// build read oikoshomeware.com at syn_mis 55 % with 5 % new connections).
+func TestStackFields_PerClient(t *testing.T) {
+	e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute, AbuseShadow: true, AbuseShadowRateOutlier: true})
+	now := float64(time.Now().Unix())
+	n := 0
+	add := func(ip, ua, tcp string) {
+		n++
+		r, ok := parseSocketTSV(fmt.Sprintf("%.3f\t%s\tshop.gr\tGET\t/p%d\tHTTP/2.0\t200\t10\t0.1\t0.1\t-\t%s\tcfm_apache\t0\t-\t-\t%s", now+float64(n)*0.001, ip, n, ua,
+			`{"cr":1,"rtt":"20000/15000/3000/0","tcp":"`+tcp+`"}`))
+		if !ok {
+			t.Fatal("parse")
+		}
+		e.ingest(r, "raw")
+	}
+	win := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0"
+	for i := 0; i < 10; i++ { // ten people, one connection each
+		add(fmt.Sprintf("10.1.0.%d", i+1), win, "64240_2-1-3-1-1-4_1452_8/122/d")
+	}
+	for i := 0; i < 40; i++ { // one bot, forty connections
+		add("10.9.9.9", win, "64240_2-4-8-1-3_1460_7/49/d")
+	}
+	if got := e.vhostProfileShort("shop.gr").stackFields(); got != " relay=0/11 syn_mis=9/11 ja4n_top=-" {
+		t.Fatalf("%q: one bot is one client of eleven", got)
+	}
+}

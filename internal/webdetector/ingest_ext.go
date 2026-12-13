@@ -55,6 +55,10 @@ type ingestExt struct {
 	// The stack (step 2): JA4N, $cfm_tls_rtt, $cfm_tcpfp in cfm_tlsfp's
 	// shapes; "" = not reported.
 	JA4N, TLSRTT, TCPFP string
+	// Hdr: the browser-header presence bits (step 3, header_readings.go);
+	// HdrKnown false = not reported.
+	Hdr      uint8
+	HdrKnown bool
 }
 
 // parseIngestExt reads the extension column; anything unreadable or out of
@@ -102,6 +106,10 @@ func parseIngestExt(s string) ingestExt {
 		case `"rs"`:
 			if n == 0 || n == 1 {
 				out.TLSResumed = int8(n)
+			}
+		case `"sf"`:
+			if n <= hdrAllBits {
+				out.Hdr, out.HdrKnown = uint8(n), true
 			}
 		}
 	}

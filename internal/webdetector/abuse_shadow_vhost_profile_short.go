@@ -112,8 +112,8 @@ type vhostShort struct {
 	connUnknown                            int
 	ipsReuse                               map[string]struct{}
 	ipsConn                                map[string]int
-	rttN, relayN, synN, synMis, ja4nN      int
-	ja4n                                   map[string]int
+	ipStack                                map[string]*stackTally
+	ipHdr                                  map[string]uint8
 }
 
 // geo is the enricher's LookupGeoFast, once per address per render (the
@@ -190,16 +190,17 @@ func (e *Engine) vhostProfileShortOf(host string, target bool) *vhostShort {
 		v.connUnknown += b.connUnknown
 		v.tlsNew += b.tlsNew
 		v.tlsResumed += b.tlsResumed
-		v.rttN += b.rttN
-		v.relayN += b.relayN
-		v.synN += b.synN
-		v.synMis += b.synMis
-		v.ja4nN += b.ja4nN
-		for k, n := range b.ja4n {
-			if v.ja4n == nil {
-				v.ja4n = map[string]int{}
+		for ip, t := range b.ipStack {
+			if v.ipStack == nil {
+				v.ipStack = map[string]*stackTally{}
 			}
-			v.ja4n[k] += n
+			v.ipStack[ip] = v.ipStack[ip].plus(t)
+		}
+		for ip, f := range b.ipHdr {
+			if v.ipHdr == nil {
+				v.ipHdr = map[string]uint8{}
+			}
+			v.ipHdr[ip] |= f
 		}
 		for ip, n := range b.ipsConn {
 			if v.ipsConn == nil {

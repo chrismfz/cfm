@@ -203,11 +203,11 @@ do
   v.connection_requests, v.https, v.ssl_session_reused = "3", "on", "r"
   l = line_for(v, nil, FORM, {})
   c = cols(l)
-  check(#c == 17 and c[15] == "-" and c[16] == "-" and c[17] == '{"cr":3,"rs":1}',
+  check(#c == 17 and c[15] == "-" and c[16] == "-" and c[17] == '{"sf":16,"cr":3,"rs":1}',
     "a GET with the readings: 17 fields, 14/15 '-' (" .. l .. ")")
   v.ssl_session_reused = "."
   c = cols(line_for(v, nil, FORM, {}))
-  check(c[17] == '{"cr":3,"rs":0}', "a full handshake: rs 0 (" .. tostring(c[17]) .. ")")
+  check(c[17] == '{"sf":16,"cr":3,"rs":0}', "a full handshake: rs 0 (" .. tostring(c[17]) .. ")")
   v.https, v.connection_requests = "", "1"
   c = cols(line_for(v, nil, FORM, {}))
   check(#c == 17 and c[17] == '{"cr":1}', "plain HTTP: no rs (" .. tostring(c[17]) .. ")")
@@ -226,18 +226,24 @@ do
   _G.__ja4, _G.__ja4n = "t13d1516h2_8daaf6152771_02713d6af862", "t13d1516h2_8daaf6152771_bc9a4605e104"
   v.cfm_tls_rtt, v.cfm_tcpfp = "4842/3953/1142/0", "64240_2-1-3-1-1-4_1452_8|123|d"
   c = cols(line_for(v, nil, FORM, {}))
-  check(c[17] == '{"cr":1,"rs":0,"j":"t13d1516h2_8daaf6152771_bc9a4605e104","rtt":"4842/3953/1142/0","tcp":"64240_2-1-3-1-1-4_1452_8/123/d"}',
+  check(c[17] == '{"sf":16,"cr":1,"rs":0,"j":"t13d1516h2_8daaf6152771_bc9a4605e104","rtt":"4842/3953/1142/0","tcp":"64240_2-1-3-1-1-4_1452_8/123/d"}',
     "the stack in the object (" .. tostring(c[17]) .. ")")
   check(not c[17]:gsub('"[a-z]+":', ""):find("[;=\t]"), "no ';', '=' or TAB")
   -- an upper-case ALPN character is JA4-shaped (Go accepts it too)
   _G.__ja4n = "t13d1516A2_8daaf6152771_bc9a4605e104"
   c = cols(line_for(v, nil, FORM, {}))
   check(c[17]:find('"j":"t13d1516A2_8daaf6152771_bc9a4605e104"', 1, true), "upper-case ALPN kept (" .. tostring(c[17]) .. ")")
+  -- the browser-header presence bits (step 3): presence only, never a value
+  v.http_sec_fetch_site, v.http_sec_fetch_mode, v.http_sec_fetch_dest, v.http_sec_ch_ua = "same-origin", "navigate", "document", '"Chromium";v="131"'
+  c = cols(line_for(v, nil, FORM, {}))
+  check(c[17]:find('^{"sf":31,'), "all four headers over TLS: sf 31 (" .. tostring(c[17]) .. ")")
+  check(not c[17]:find("Chromium", 1, true) and not c[17]:find("navigate", 1, true), "never a header's value")
+  v.http_sec_fetch_site, v.http_sec_fetch_mode, v.http_sec_fetch_dest, v.http_sec_ch_ua = nil, nil, nil, nil
   -- malformed values are left out, never guessed
   _G.__ja4n = "not-a-ja4"
   v.cfm_tls_rtt, v.cfm_tcpfp = "1/2/3", "64240_2_1452_8|123|q"
   c = cols(line_for(v, nil, FORM, {}))
-  check(c[17] == '{"cr":1,"rs":0}', "malformed stack values dropped (" .. tostring(c[17]) .. ")")
+  check(c[17] == '{"sf":16,"cr":1,"rs":0}', "malformed stack values dropped (" .. tostring(c[17]) .. ")")
   _G.__ja4, _G.__ja4n = nil, nil
   v.cfm_tls_rtt, v.cfm_tcpfp = nil, nil
   local p = var("POST", "/my-account/?action=register")
