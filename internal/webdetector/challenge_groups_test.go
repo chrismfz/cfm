@@ -488,3 +488,74 @@ func TestChallengeGroups_DiversePathsUndetermined(t *testing.T) {
 		t.Fatalf("rotating paths: people %+v undetermined %+v", g[0].PeopleLike, g[0].Undetermined)
 	}
 }
+
+// The rejects' stack: relay and SYN family mismatch over the rejects that
+// carried them, tls_rtt without its TCP figure counted apart, both at once,
+// and the SYN layouts as a set; no stack read at all leaves it out.
+func TestChallengeGroups_Stack(t *testing.T) {
+	st := newChallengeGroupStore()
+	now := time.Date(2026, 12, 13, 22, 0, 0, 0, time.UTC)
+	const linuxSYN = "64240_2-4-8-1-3_1460_7/49/d"
+	const winSYN = "64240_2-1-3-1-1-4_1460_8/119/d"
+	win := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+	add := func(i int, ua, rtt, tcp string) {
+		s := farmSolve(fmt.Sprintf("198.51.%d.7", i), "America/Chicago")
+		s.UA, s.TLSRTT, s.TCPFP = ua, rtt, tcp
+		st.noteReject(groupObsOf(s, nil, now))
+	}
+	for i := 0; i < 10; i++ { // a Windows UA from a Linux SYN through a relay
+		add(i, win, "900000/60000/9000/0", linuxSYN)
+	}
+	for i := 10; i < 15; i++ { // the same UA, its own SYN, direct
+		add(i, win, "20000/15000/3000/0", winSYN)
+	}
+	for i := 15; i < 18; i++ { // tls_rtt without the TCP figure, an unknown SYN family
+		add(i, win, "900000/-/-/-", "65535_2-4-8_1460_6/64/d")
+	}
+	for i := 18; i < 20; i++ { // nothing read (an older edge)
+		add(i, win, "", "")
+	}
+	g := st.List(now, 0)
+	if len(g) != 1 || g[0].Stack == nil {
+		t.Fatalf("groups %+v", g)
+	}
+	want := GroupStack{
+		Relay:    GroupShare{Pct: 66, N: 15}, // 10 of the 15 with a TCP figure
+		RelayUnk: 3,
+		SynMis:   GroupShare{Pct: 66, N: 15}, // the unknown family is not counted
+		Joint:    GroupShare{Pct: 66, N: 15},
+	}
+	if *g[0].Stack != want {
+		t.Fatalf("stack %+v, want %+v", *g[0].Stack, want)
+	}
+	tcp := g[0].Sets["tcpfp"]
+	if len(tcp) == 0 || tcp[0].V != "64240_2-4-8-1-3_1460_7" || tcp[0].N != 10 {
+		t.Fatalf("tcpfp set %+v", tcp)
+	}
+	// a group none of whose rejects carried a stack reading shows none
+	st2 := newChallengeGroupStore()
+	for i := 0; i < 20; i++ {
+		st2.noteReject(groupObsOf(farmSolve(fmt.Sprintf("198.51.%d.7", i), "America/Chicago"), nil, now))
+	}
+	if g2 := st2.List(now, 0); len(g2) != 1 || g2[0].Stack != nil {
+		t.Fatalf("no stack read: %+v", g2)
+	}
+	// the counts survive a save / load; a hand-edited snapshot is clamped
+	dir := t.TempDir()
+	p := filepath.Join(dir, "g.json")
+	if err := st.saveTo(p, now); err != nil {
+		t.Fatal(err)
+	}
+	st3 := newChallengeGroupStore()
+	if _, err := st3.loadFrom(p, now); err != nil {
+		t.Fatal(err)
+	}
+	if g3 := st3.List(now, 0); len(g3) != 1 || g3[0].Stack == nil || *g3[0].Stack != want {
+		t.Fatalf("after load: %+v", g3)
+	}
+	e := &groupEntry{Stack: groupStack{RelayKnown: 3, Relay: 9, SynKnown: -2, SynMis: 4, JointKnown: 1, Joint: 5}}
+	sanitizeGroupEntry(e)
+	if e.Stack != (groupStack{RelayKnown: 3, Relay: 3, JointKnown: 1, Joint: 1}) {
+		t.Fatalf("sanitized %+v", e.Stack)
+	}
+}

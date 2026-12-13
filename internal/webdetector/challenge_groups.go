@@ -24,6 +24,14 @@ package webdetector
 // set capped), each with its grain and v2_rescued. The country is shown as a
 // column only, never used to decide (doctrine: GR/CY is never a criterion).
 //
+// The rejects' stack (2026-12-13, display only): relay (tls_rtt) and SYN
+// family mismatch (tcpfp against the UA's OS), the same definitions as the
+// vhost readings (stack_readings.go), as shares of the rejects that carried
+// them, and the SYN layouts (JA4T part of tcpfp) as a set. Per client they
+// separate: on the 12-13 reads people with input showed 0-5 % SYN mismatch,
+// farm passes ~50 % (the vhost-level share does not: bots fill every
+// vhost). The groups' pre-challenge key (G1c) is the next step.
+//
 // It decides NOTHING: no challenge, ask, ban or score reads it. A group is a
 // population (cvh is a software renderer's hash, the tls_fp stock Chrome's);
 // G1 (would_group=, shadow) is the next step, gated on the people it would
@@ -104,6 +112,10 @@ type groupObs struct {
 	h2fp      string
 	ja4       string
 	ja4n      string // JA4 without the resumption extensions: the same stack fresh or resumed
+	tcpfp     string // the SYN's JA4T part of tcpfp ("-" none)
+	relay     int8   // tls_rtt: 1 a relay, 0 direct, -1 not read (no figure, or no TCP one)
+	relayUnk  bool   // tls_rtt carried, without the TCP figure
+	synMis    int8   // the UA's OS against the SYN family: 1 mismatch, 0 agree, -1 unknown
 	tzMis     bool
 	realInput bool
 	grain     string
@@ -120,6 +132,21 @@ type GroupKeyParts struct {
 	Fnt      string `json:"fnt"`
 	CVH      string `json:"cvh"`
 	TZRegion string `json:"tz_region"`
+}
+
+// groupStack counts the stack readings of a group's rejects (display only,
+// the same definitions as the vhost readings' relay / syn_mis,
+// stack_readings.go): relay and SYN family mismatch over the rejects that
+// carried them, the rejects whose tls_rtt had no TCP figure, and both at once
+// over the rejects that carried both.
+type groupStack struct {
+	RelayKnown int `json:"relay_known,omitempty"`
+	Relay      int `json:"relay,omitempty"`
+	RelayUnk   int `json:"relay_unk,omitempty"`
+	SynKnown   int `json:"syn_known,omitempty"`
+	SynMis     int `json:"syn_mis,omitempty"`
+	JointKnown int `json:"joint_known,omitempty"`
+	Joint      int `json:"joint,omitempty"`
 }
 
 type groupMember struct {
@@ -156,6 +183,7 @@ type groupEntry struct {
 	SetsDropped    map[string]int            `json:"sets_dropped,omitempty"`
 	Solvers        map[string]*groupSolver   `json:"solvers"`
 	SolversDropped int                       `json:"solvers_dropped"`
+	Stack          groupStack                `json:"stack"`
 }
 
 type challengeGroupStore struct {
@@ -345,11 +373,33 @@ func groupObsOf(s ChallengeSolve, sig *humanitySignals, at time.Time) groupObs {
 		cc: orDash(s.CountryISO), asn: int(s.ASN),
 		tzCity: orDash(s.TZ), uaMajor: solveUAMajor(s), lang: orDash(s.Lang),
 		voices: orDash(s.Voices), h2fp: orDash(s.H2FP), ja4: orDash(s.JA4), ja4n: orDash(s.JA4N),
+		tcpfp: "-", relay: -1, synMis: -1,
 		tzMis:   s.TZCC == "mismatch",
 		grain:   orDash(s.V2Grain),
 		rescued: s.V2Rescued,
 		dm:      "-",
 		at:      at,
+	}
+	if s.TLSRTT != "" {
+		if relay, known := relayOf(s.TLSRTT); known {
+			o.relay = 0
+			if relay {
+				o.relay = 1
+			}
+		} else {
+			o.relayUnk = true
+		}
+	}
+	if s.TCPFP != "" {
+		if j, _, _ := strings.Cut(s.TCPFP, "/"); j != "" {
+			o.tcpfp = cutUTF8(j, 64)
+		}
+		if mis, known := synMismatch(uaOSFamily(strings.ToLower(s.UA)), synFamily(s.TCPFP)); known {
+			o.synMis = 0
+			if mis {
+				o.synMis = 1
+			}
+		}
 	}
 	if sig != nil {
 		o.realInput = hasRealPointerInput(sig) || (sig.TCH != nil && *sig.TCH > 0)
@@ -434,10 +484,12 @@ func (st *challengeGroupStore) noteReject(o groupObs) {
 	if _, ok := e.Nets[o.net]; ok || len(e.Nets) < e.groupCap(groupMaxNets) {
 		e.Nets[o.net]++
 	}
+	e.Stack.note(o)
 	for k, v := range map[string]string{
 		"host": o.host, "path": o.pathFam, "cc": o.cc, "asn": strconv.Itoa(o.asn),
 		"tz": o.tzCity, "dm": o.dm, "ua": o.uaMajor, "lang": o.lang,
 		"voices": o.voices, "h2fp": o.h2fp, "ja4": o.ja4, "ja4n": o.ja4n,
+		"tcpfp": o.tcpfp,
 	} {
 		e.addSet(k, v)
 	}
@@ -470,6 +522,26 @@ func (st *challengeGroupStore) noteSolve(o groupObs) {
 	sv.Last, sv.N = o.at, sv.N+1
 	sv.RealInput = sv.RealInput || o.realInput
 	sv.PathFam, sv.Grain, sv.Rescued, sv.CC, sv.Host = o.pathFam, o.grain, o.rescued, o.cc, o.host
+}
+
+func (st *groupStack) note(o groupObs) {
+	if o.relay >= 0 {
+		st.RelayKnown++
+		st.Relay += int(o.relay)
+	}
+	if o.relayUnk {
+		st.RelayUnk++
+	}
+	if o.synMis >= 0 {
+		st.SynKnown++
+		st.SynMis += int(o.synMis)
+	}
+	if o.relay >= 0 && o.synMis >= 0 {
+		st.JointKnown++
+		if o.relay == 1 && o.synMis == 1 {
+			st.Joint++
+		}
+	}
 }
 
 func (e *groupEntry) addSet(name, v string) {
@@ -571,6 +643,22 @@ type GroupSolverSide struct {
 	CC      []GroupCount   `json:"cc"`
 }
 
+// GroupShare is a share of a group's rejects: pct of n (n = the rejects
+// that carried the reading).
+type GroupShare struct {
+	Pct int `json:"pct"`
+	N   int `json:"n"`
+}
+
+// GroupStack is the stack readings of a group's rejects, as the API shows
+// them (display only).
+type GroupStack struct {
+	Relay    GroupShare `json:"relay"`
+	RelayUnk int        `json:"relay_unk"`
+	SynMis   GroupShare `json:"syn_mis"`
+	Joint    GroupShare `json:"relay_and_syn_mis"`
+}
+
 // ChallengeGroup is one group as the API shows it.
 type ChallengeGroup struct {
 	ID            string                  `json:"id"`
@@ -595,6 +683,10 @@ type ChallengeGroup struct {
 	PathSetCapped bool                    `json:"path_set_capped,omitempty"`
 	SolversCapped bool                    `json:"solvers_capped,omitempty"` // the solver parts are floors
 	Members       []string                `json:"members,omitempty"`
+	// Stack: the rejects' relay / SYN mismatch shares; absent when no reject
+	// carried tls_rtt or tcpfp (an older cfm-edge, plain HTTP, a relayed
+	// request).
+	Stack *GroupStack `json:"stack,omitempty"`
 }
 
 // topN sorts a set by count, most first, then by value.
@@ -661,6 +753,14 @@ func (e *groupEntry) view(withMembers bool) ChallengeGroup {
 		}
 	}
 	g.PeopleLike, g.FarmThrough, g.Undetermined = people.side(), farm.side(), undet.side()
+	if st := e.Stack; st.RelayKnown+st.RelayUnk+st.SynKnown > 0 {
+		g.Stack = &GroupStack{
+			Relay:    GroupShare{Pct: groupPct(st.Relay, st.RelayKnown), N: st.RelayKnown},
+			RelayUnk: st.RelayUnk,
+			SynMis:   GroupShare{Pct: groupPct(st.SynMis, st.SynKnown), N: st.SynKnown},
+			Joint:    GroupShare{Pct: groupPct(st.Joint, st.JointKnown), N: st.JointKnown},
+		}
+	}
 	g.PathSetCapped = e.SetsDropped["path"] > 0
 	g.SolversCapped = e.SolversDropped > 0
 	if withMembers {
@@ -970,6 +1070,17 @@ func sanitizeGroupEntry(e *groupEntry) {
 		sets[name] = cs
 	}
 	e.Sets = sets
+	// a hand-edited snapshot: a count never negative, a part never above
+	// its whole
+	st := &e.Stack
+	for _, p := range []*int{&st.RelayKnown, &st.Relay, &st.RelayUnk, &st.SynKnown, &st.SynMis, &st.JointKnown, &st.Joint} {
+		if *p < 0 {
+			*p = 0
+		}
+	}
+	st.Relay = min(st.Relay, st.RelayKnown)
+	st.SynMis = min(st.SynMis, st.SynKnown)
+	st.Joint = min(st.Joint, st.JointKnown)
 }
 
 // rotatesPaths: the group's path set says nothing about a new path, because

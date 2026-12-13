@@ -651,7 +651,18 @@ was this challenged" with a name and a cost instead of a count.
 - **Shown:** the signature; rejects, clients (an IPv6 /64 is one), networks,
   `tz_mismatch_pct`, UTC hours; the top host and path family (first path
   segment + sorted query keys) with their share; the top-5 sets (host,
-  path, cc, asn, tz city, dm, UA major, lang, voices, h2fp, ja4).
+  path, cc, asn, tz city, dm, UA major, lang, voices, h2fp, ja4, ja4n, and
+  since 2026-12-13 `tcpfp`, the SYN's JA4T part). And the rejects' stack
+  (`stack`, 2026-12-13, display only; absent when no reject carried
+  `tls_rtt` / `tcpfp`): `relay` and `syn_mis` as shares of the rejects that
+  carried them, `relay_and_syn_mis` over those that carried both, and
+  `relay_unk` (a `tls_rtt` without its TCP figure). The definitions are the
+  vhost readings' (`stack_readings.go`: relay = TLS round trip at least
+  twice the TCP one and more than the gap above it; mismatch = the UA's OS
+  against the SYN family). Per client they separate (the 12-13 reads:
+  people with input 0–5 % SYN mismatch, farm passes ~50 %); as a vhost
+  share they do not, since bots fill every vhost. The groups' signature for
+  G1c.
 - **Solvers sharing the key, three parts, an ESTIMATE** (decided at read
   time, from client-reported readings, labelled so on the page and in the
   API): people-like = real input (the input rescue's bar, `ptr ≥ 5` and

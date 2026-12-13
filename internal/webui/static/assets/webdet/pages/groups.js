@@ -12,7 +12,7 @@
 import {
   DEFAULT_LIMIT, groupsPath, groupPath, sortGroups, farmStandsOut, refusingGrains, relTime, fmtWhen,
   fmtPct, fmtInt, signatureParts, topText, setSections, hourBars, solverSide, rulesLine, membersText,
-  errorText, str, num,
+  errorText, str, num, stackParts,
 } from "../groups-model.js";
 
 (() => {
@@ -193,6 +193,19 @@ import {
         h("p", { class: "muted" }, "-"))));
   }
 
+  // The rejects' stack (display only): relay, SYN mismatch, both.
+  function stackView(stack) {
+    const parts = stackParts(stack);
+    if (!parts.length) return null;
+    return h("div", {},
+      h("h3", {}, "Stack (rejects)"),
+      h("p", { class: "pt-sub" }, parts.map((p, i) => [
+        i ? h("span", { class: "muted" }, " · ") : null,
+        h("span", { title: p.title }, p.k + " ", h("strong", {}, p.v)),
+      ])),
+      h("p", { class: "muted pt-sub" }, "Per client this separates (people with input: a few % SYN mismatch); it decides nothing."));
+  }
+
   function membersView(members) {
     const list = Array.isArray(members) ? members : [];
     const status = h("span", { class: "muted pt-sub", role: "status", "aria-live": "polite" });
@@ -218,6 +231,7 @@ import {
         " · " + fmtInt(g.rejects) + " rejects from " + fmtInt(g.clients) + (g.clients_capped ? "+" : "") + " clients in " + fmtInt(g.nets) + (g.nets_capped ? "+" : "") + " nets"),
       h("h3", {}, "Rejects per hour (UTC)"),
       hoursView(g.hours_utc),
+      stackView(g.stack),
       h("div", { class: "gr-sides" },
         sideView("People-like solvers", g.solvers_people_like, "an estimate: real input, or a path none of the group's rejects used"),
         sideView("Farm through (estimate)", g.solvers_farm_through, "an estimate from client-reported readings: no real input, on one of the group's paths; a grain other than unsolicited is a refusal it got past", true),

@@ -14,13 +14,33 @@ export const DEFAULT_LIMIT = 200;
 
 // The order the drilldown lists a group's sets in; a set the daemon adds
 // later is shown after these, by name.
-export const SET_ORDER = ["host", "path", "cc", "asn", "tz", "dm", "ua", "lang", "voices", "h2fp", "ja4", "ja4n"];
+export const SET_ORDER = ["host", "path", "cc", "asn", "tz", "dm", "ua", "lang", "voices", "h2fp", "ja4", "ja4n", "tcpfp"];
 
 export const SET_LABELS = {
   host: "Host", path: "Path family", cc: "Country", asn: "ASN", tz: "Time zone",
   dm: "Device memory", ua: "User agent", lang: "Language", voices: "Voices",
   h2fp: "HTTP/2 fingerprint", ja4: "JA4", ja4n: "JA4 (no resumption)",
+  tcpfp: "SYN (tcpfp)",
 };
+
+// stackParts turns a group's stack (its rejects' relay / SYN mismatch
+// shares, display only) into labelled parts; [] when the daemon sent none
+// (no reject carried tls_rtt or tcpfp). A share over 0 rejects is "-", never
+// a 0 %.
+export function stackParts(stack) {
+  if (!stack || typeof stack !== "object") return [];
+  const share = (s) => {
+    const n = num(s && s.n);
+    return n > 0 ? fmtPct(s.pct) + " of " + fmtInt(n) : "-";
+  };
+  const out = [
+    { k: "Relay", v: share(stack.relay), title: "tls_rtt: the TLS round trip at least twice the TCP one and far above it (a relay holds the TCP leg)" },
+    { k: "SYN mismatch", v: share(stack.syn_mis), title: "the UA's OS against the SYN's family (tcpfp): a Windows UA from a Linux stack" },
+    { k: "Both", v: share(stack.relay_and_syn_mis), title: "relay and SYN mismatch on the same reject" },
+  ];
+  if (num(stack.relay_unk) > 0) out.push({ k: "No TCP figure", v: fmtInt(stack.relay_unk), title: "rejects whose tls_rtt carried no TCP round trip" });
+  return out;
+}
 
 export function num(v) {
   const n = Number(v);
