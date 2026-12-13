@@ -3463,6 +3463,9 @@ end
 --   Headers:      no Accept=+1, no Referer on non-root URI=+1
 --   URI target:   sensitive file (.env/.git/wp-config)=+4,
 --                 credential/backup artifact (*.sql, passwords.txt)=+3
+--   The URI and header signals count only once the UA scored (empty or a
+--   script library): a browser UA returns 0 before them. A secret file
+--   asked for with any UA is rule 104's (detect_secret_file_path).
 function _M.detect_bad_ua_scored(headers, uri, method, args)
   headers = headers or {}
   local ua  = header_string(headers["user-agent"] or headers["User-Agent"])
@@ -10798,5 +10801,157 @@ function _M.detect_wc_cart_get_crawl(method, args, headers, cookie, req_host, ge
   if ref then return "XSITE" end
   return "NO_REFERER"
 end
+
+
+-- ── WebDAV targets (shared by rules 403 and 104) ──────────────────────────
+-- A request a WebDAV client makes on behalf of the site's owner:
+--   * Nextcloud / ownCloud (/remote.php/dav, /remote.php/webdav, at any
+--     prefix: an install in a subdirectory). A path that only carries the
+--     segment after another script (/x.php/remote.php/...) is served by that
+--     script, never as a file, so the match cannot leak a file.
+--   * a cPanel Web Disk host (webdisk.<domain>, Apache to cpdavd). The Host
+--     is the client's, so it counts only under cfm.lua Step 0d's gates: a
+--     registrable-domain name (cfm_panel_hosts.is_proxy_panel_host, asked
+--     about the same name under `cpanel.`) and proxysubdomains=1 with
+--     proxysubdomainsoverride=0, which route every webdisk.* Host to cpdavd.
+--     Elsewhere a spoofed `Host: webdisk.x` would reach a docroot.
+-- uri is the decoded path (ngx.var.uri); host the request's Host.
+_M.is_webdav_target = (function()
+  return function(uri, host)
+    if lower(uri or ""):find("/remote%.php/") then return true end
+    local h = lower(host or "")
+    if not h:find("^webdisk%.") then return false end
+    local okp, ph = pcall(require, "cfm_panel_hosts")
+    if not (okp and type(ph) == "table" and ph.is_proxy_panel_host
+            and ph.proxy_hosts_reach_panel) then
+      return false
+    end
+    return (ph.is_proxy_panel_host("cpanel." .. h:sub(9))
+            and ph.proxy_hosts_reach_panel()) and true or false
+  end
+end)()
+
+
+-- ── Rule 104: a request for a secret file by name (WAF_SECRET_FILE) ─────────
+-- A GET / HEAD / POST whose path names a file that holds secrets and that no
+-- visitor asks for: an app's .env, a Git checkout or its credentials, an SSH
+-- key, cloud credentials, Terraform state, a shell history, a copy of
+-- wp-config.php (wp-config.*, editor leftovers included) or of another PHP
+-- file (.bak / .old / .save, an editor's ~ / .swp / .swo / .orig),
+-- /proc/self/environ.
+--
+-- The malpath list (webdetector_malpaths.txt) names the same files, but it is
+-- read from the access log: the request that starts the malpath challenge has
+-- already been served. Rule 201 scores /.env, /.git/ and wp-config.php too,
+-- but only for a client whose User-Agent already scored (empty, a script
+-- library), and scanners send a browser's: on earth (2026-12-13) it had 0
+-- URI_ENV / URI_WPCONFIG hits against thousands of such requests in the
+-- access log. This rule is the in-path check, on the first request.
+--
+-- Narrow on purpose (CLAUDE.md §6, "promote logonly -> challenge -> block"):
+--   * GET, HEAD and POST only: the reads (Apache's default handler serves a
+--     static file to a POST too). WebDAV verbs (PUT, MOVE, PROPFIND, ...)
+--     never match.
+--   * A WebDAV client reads every file it syncs with a plain GET, so a
+--     WebDAV target (is_webdav_target: Nextcloud's /remote.php/, a gated
+--     cPanel Web Disk host) never matches, and neither does a cPanel session
+--     path (/cpsess<N>/...: File Manager's viewer reads a customer's .env or
+--     wp-config.php there, on the panel ports and the proxy subdomains). A
+--     docroot holds no /cpsess<N>/ directory, so that skip leaks nothing.
+--   * The last path segment is matched by exact name, prefix or suffix,
+--     never as a substring of the whole path (/blog/environment/ is not .env).
+--   * .env templates (.env.example, .env.sample, .env.dist, .env.template)
+--     are published on purpose and never match.
+-- Tags: ENV, GIT, SSH_KEY, SSH_DIR, AWS, HTPASSWD, TERRAFORM, CREDENTIALS,
+-- HISTORY, WPCONFIG, PHP_BACKUP, PROC_ENVIRON.
+-- Built in a closure: the main chunk is at Lua's 200-local limit, so this
+-- section adds no local to it.
+_M.detect_secret_file_path = (function()
+  local SECRET_FILE_METHODS = { get = true, head = true, post = true }
+  local SECRET_FILE_DIRS = {
+    { "/.git/",             "GIT" },
+    { "/.ssh/",             "SSH_DIR" },
+    { "/.aws/",             "AWS" },
+    { "/proc/self/environ", "PROC_ENVIRON" },
+  }
+  local SECRET_FILE_NAMES = {
+    [".env"]             = "ENV",
+    [".git"]             = "GIT",
+    [".git-credentials"] = "GIT",
+    [".htpasswd"]        = "HTPASSWD",
+    ["id_rsa"]           = "SSH_KEY",
+    ["id_dsa"]           = "SSH_KEY",
+    ["id_ecdsa"]         = "SSH_KEY",
+    ["id_ed25519"]       = "SSH_KEY",
+    [".bash_history"]    = "HISTORY",
+    [".zsh_history"]     = "HISTORY",
+    [".sh_history"]      = "HISTORY",
+    [".mysql_history"]   = "HISTORY",
+    [".psql_history"]    = "HISTORY",
+    [".python_history"]  = "HISTORY",
+  }
+  local SECRET_FILE_SUFFIXES = {
+    { ".tfstate",              "TERRAFORM" },
+    { ".tfstate.backup",       "TERRAFORM" },
+    { ".tfvars",               "TERRAFORM" },
+    { ".tfvars.json",          "TERRAFORM" },
+    { "credentials.json",      "CREDENTIALS" },
+    { "service-account.json",  "CREDENTIALS" },
+    { "service_account.json",  "CREDENTIALS" },
+  }
+  local SECRET_FILE_ENV_TEMPLATES = { example = true, sample = true, dist = true, template = true }
+  local SECRET_FILE_PHP_LEFTOVERS = { ".php~", ".php.swp", ".php.swo", ".php.orig" }
+
+  local function ends_with(s, suffix)
+    return #s >= #suffix and s:sub(-#suffix) == suffix
+  end
+
+  -- method: lower-case; uri: the decoded path (ngx.var.uri, no query, on the
+  -- web edge and the panel gate alike); host: the request's Host.
+  return function(method, uri, host)
+    if not SECRET_FILE_METHODS[method or ""] then return nil end
+    if type(uri) ~= "string" or uri == "" then return nil end
+    local p = lower(uri)
+    if p:find("^/cpsess%d+/") then return nil end
+    if _M.is_webdav_target(p, host) then return nil end
+
+    for i = 1, #SECRET_FILE_DIRS do
+      local d = SECRET_FILE_DIRS[i]
+      if has(p, d[1]) then return d[2] end
+    end
+
+    local last = p:match("([^/]*)$") or ""
+    if last == "" then return nil end
+
+    -- An editor's `name~` copy is the same file (.env~, .htpasswd~).
+    local tag = SECRET_FILE_NAMES[last] or SECRET_FILE_NAMES[last:gsub("~$", "")]
+    if tag then return tag end
+
+    if last:sub(1, 5) == ".env." then
+      for word in last:sub(6):gmatch("[^.]+") do
+        if SECRET_FILE_ENV_TEMPLATES[word] then return nil end
+      end
+      return "ENV"
+    end
+
+    for i = 1, #SECRET_FILE_SUFFIXES do
+      local s = SECRET_FILE_SUFFIXES[i]
+      if ends_with(last, s[1]) then return s[2] end
+    end
+
+    -- wp-config.php and every copy of it (.bak, .old, .txt, .php~, .php.swp);
+    -- wp-config-sample.php (a hyphen) is the published template.
+    if last:sub(1, 10) == "wp-config." then return "WPCONFIG" end
+    if has(last, ".php.bak") or has(last, ".php.old") or has(last, ".php.save") then
+      return "PHP_BACKUP"
+    end
+    -- An editor leftover of a PHP file is served as its source (config.php~,
+    -- db.php.swp, index.php.orig): the same disclosure as a .bak copy.
+    for i = 1, #SECRET_FILE_PHP_LEFTOVERS do
+      if ends_with(last, SECRET_FILE_PHP_LEFTOVERS[i]) then return "PHP_BACKUP" end
+    end
+    return nil
+  end
+end)()
 
 return _M

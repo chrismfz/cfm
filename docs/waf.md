@@ -1557,6 +1557,71 @@ set `HoldAutoblock` on 503 (edge 403, no nft ban). A hit means the site stores
 a payload in something an admin just opened (an order, comment, review, form
 entry): find and clean it, as was done for PixelYourSite's `pys_enrich_data`.
 
+## Rule 104 — `rule_secret_file_path` (a secret file asked for by name)
+
+Family **`WAF_SECRET_FILE`**, reason `WAF_SECRET_FILE:<tag>`, `logonly` since
+2026-12-13. Fires on a GET, HEAD or POST (Apache's default handler serves a
+static file to a POST too) whose path names a file that holds secrets:
+
+| Tag | Match (lowercased decoded path) |
+|---|---|
+| `GIT`, `SSH_DIR`, `AWS`, `PROC_ENVIRON` | the path contains `/.git/`, `/.ssh/`, `/.aws/`, `/proc/self/environ`; or the last segment is exactly `.git` / `.git-credentials` (`GIT`) |
+| `ENV` | last segment `.env`, or `.env.<x>` unless a dot-separated word of `<x>` is `example`, `sample`, `dist` or `template` |
+| `HTPASSWD`, `SSH_KEY`, `HISTORY` | last segment exactly `.htpasswd`; `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`; `.bash_history`, `.zsh_history`, `.sh_history`, `.mysql_history`, `.psql_history`, `.python_history` |
+| `TERRAFORM`, `CREDENTIALS` | last segment ends `.tfstate`, `.tfstate.backup`, `.tfvars`, `.tfvars.json`; `credentials.json`, `service-account.json`, `service_account.json` |
+| `WPCONFIG` | last segment starts `wp-config.` (`wp-config.php` and every copy: `.bak`, `.old`, `.txt`, `.php~`, `.php.swp`); `wp-config-sample.php` does not |
+| `PHP_BACKUP` | last segment contains `.php.bak`, `.php.old` or `.php.save`, or ends `.php~`, `.php.swp`, `.php.swo`, `.php.orig` (an editor leftover is served as source) |
+
+Every exact name in the table (`.env`, `.git`, `.git-credentials`, `.htpasswd`,
+the SSH keys, the histories) also matches its editor copy `name~`.
+
+**Why.** The malpath list (`webdetector_malpaths.txt`, CHALLENGE_PATHS and
+MALPATH) names the same files, but the daemon reads it from the access log:
+the request that starts the malpath challenge has already been answered by
+the origin. While the file does not exist that costs nothing; when it does,
+the first request gets it (a site served its `.php.bak_pre_android` copies
+with 200, 2026-12-13). Rule 201 scores `/.env`, `/.git/` and `wp-config.php`
+too, but only once the User-Agent scored (empty, a script library): scanners
+send a browser's, and on earth it had 0 `URI_ENV` / `URI_WPCONFIG` hits on a
+day with thousands of such requests in the access log.
+
+**Never matches.**
+- A WebDAV verb (PUT, DELETE, MOVE, COPY, PROPFIND, ...).
+- A WebDAV target (`is_webdav_target`, shared with rule 403): a path with
+  `/remote.php/` (Nextcloud / ownCloud), or a `webdisk.<domain>` Host under
+  cfm.lua Step 0d's gates (a registrable domain, `proxysubdomains=1` +
+  `proxysubdomainsoverride=0`). A sync client reads every file it syncs, a
+  `.git/` or a `.env` included, with a plain GET. Outside those gates a
+  `Host: webdisk.x` is the client's own word and the rule runs.
+- A cPanel session path (`/cpsess<N>/…`): File Manager's viewer reads a
+  customer's `.env` or `wp-config.php` there, on the panel ports and the
+  proxy subdomains. A docroot holds no `/cpsess<N>/` directory, so the skip
+  leaks nothing.
+- `.env` templates; a name that only contains a secret name
+  (`/blog/environment/`, `.envrc`, `id_rsa.pub`, `wp-config-sample.php`).
+
+**To measure in the burn-in.** Shapes that match without being a secret,
+to count before a promotion (narrow the match or write an exclude if they
+show up):
+- `*credentials.json` matches an API route such as
+  `/api/user-credentials.json`.
+- `/.ssh/` matches a code forge's dotfiles view
+  (`/u/dotfiles/src/branch/main/.ssh/config`).
+- `wp-config.` matches a non-copy outside WordPress (`/wp-config.json`, a
+  slug such as `/blog/wp-config.php-explained`; WordPress slugs carry no dot).
+- A POST matches git's smart HTTP served from a working tree
+  (`POST /project/.git/git-upload-pack`), itself an exposure of the tree.
+
+**Tiers.** Logonly for the burn-in (count it from the headline and from
+`also_rule_ids`: a stronger rule on the same request keeps the headline).
+Then `block`, an edge 403 for that request only, with the ban held per rule:
+the promotion sets `HoldAutoblock: true` on the Go entry in the same change
+(`TestWAFSecurityRuleHolds` refuses the hold on a logonly rule today), and
+the malpath challenge and its escalation stay what bans. It runs late, after
+the held rules, so the promotion moves nothing. A block promotion arms the
+rule on the panel ports too (CLAUDE.md §6); both edges pass the decoded
+`ngx.var.uri`, query excluded.
+
 ## Rule 202 — `rule_ua_quoted` (a User-Agent wrapped in quotes)
 
 Family **`WAF_BAD_UA`**, reason `WAF_BAD_UA:QUOTED`, `logonly`. Fires when the

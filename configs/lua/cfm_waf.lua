@@ -79,6 +79,16 @@ local CFG = {
                                        -- root-escaping one is already a 400 from nginx.
                                        -- Family WAF_TRAVERSAL: autoblock held (403 only).
                                        -- Web edge only — the panel gate passes no raw_uri.
+  rule_secret_file_path = "logonly",   -- rule 104 (WAF_SECRET_FILE): a GET / HEAD / POST whose last path segment names a secret
+                                       -- file by exact name, prefix or suffix (.env and .env.<x> but not its templates, .git,
+                                       -- .git-credentials, .htpasswd, id_rsa / id_dsa / id_ecdsa / id_ed25519, a shell history,
+                                       -- *.tfstate / *.tfvars, *credentials.json, *service-account.json, wp-config.*, *.php.bak /
+                                       -- .old / .save or a PHP file's editor leftover; an exact name's name~ copy too) or a path
+                                       -- under /.git/, /.ssh/, /.aws/, /proc/self/environ. A WebDAV target (/remote.php/, a gated
+                                       -- webdisk.* host) and a /cpsess<N>/ path never match. The in-path twin of the malpath list,
+                                       -- which is read from the access log after the request was served. Logonly burn-in
+                                       -- (2026-12-13). A block promotion sets HoldAutoblock on the Go entry in the same change: an
+                                       -- edge 403 with the ban held, the malpath challenge and its escalation staying what bans.
   rule_rce             = "block",      -- strong RCE / shell / jndi markers
   rule_exploit_methods = "challenge_v2",  -- TRACE/TRACK/CONNECT etc
   rule_xss             = "challenge_v2", -- cheap reflected-XSS style patterns.
@@ -577,7 +587,9 @@ local CFG = {
   --   empty UA + .git/HEAD URI              = 6  -> trigger
   --   python-requests on any article page   = 2  -> pass  (scrapers, uptime monitors)
   --   python-requests + HEAD + no Accept    = 4  -> trigger
-  --   any UA  + /backup/db.sql              = 3  -> pass  (score alone insufficient)
+  --   browser UA + anything                 = 0  -> pass  (the URI and header signals
+  --                                                count only once the UA scored;
+  --                                                a secret file is rule 104's)
   --   empty UA + /backup/db.sql             = 5  -> trigger
   bad_ua_min_score = 4,
 }
@@ -640,6 +652,7 @@ local RULE_IDS = {
   rule_traversal               = 101,
   rule_long_path_segment       = 102,
   rule_traversal_raw_path      = 103,
+  rule_secret_file_path        = 104,
 
   -- 2xx client identity
   rule_bad_ua                  = 201,
@@ -2920,30 +2933,14 @@ local function check_impl(ctx, st)
   -- and 404 (textual types, 2 KB) miss: application/octet-stream, or any
   -- label a dropper puts on it. POST, PUT or PATCH: php://input reads the
   -- body of each (cfm.lua reads PUT / PATCH bodies under its size gate).
-  -- Not a PUT / PATCH to Nextcloud / ownCloud WebDAV (/remote.php/dav,
-  -- /remote.php/webdav): a sync client uploads a user's .php files there
-  -- as their raw body.
-  -- Nor a PUT / PATCH on a cPanel Web Disk host (webdisk.<domain>, Apache to
-  -- cpdavd): the customer's own WebDAV client uploads their .php files. The
-  -- Host is the client's, so it counts only under cfm.lua Step 0d's gates:
-  -- a registrable-domain name (cfm_panel_hosts.is_proxy_panel_host, asked
-  -- about the same name under `cpanel.`) and proxysubdomains=1 with
-  -- proxysubdomainsoverride=0, which route every webdisk.* Host to cpdavd.
-  -- Elsewhere a spoofed `Host: webdisk.x` could reach a docroot dropper.
+  -- Not a PUT / PATCH to a WebDAV target (det.is_webdav_target: Nextcloud /
+  -- ownCloud's /remote.php/, a gated cPanel Web Disk host): the site owner's
+  -- own sync client uploads their .php files there as the raw body.
   do
     local mode = rule_mode(CFG.rule_php_file_body, "logonly")
     local webdav = false
     if m_lower == "put" or m_lower == "patch" then
-      local h = lower(ctx.host or "")
-      if lower(uri or ""):find("/remote%.php/") then
-        webdav = true
-      elseif h:find("^webdisk%.") then
-        local okp, ph = pcall(require, "cfm_panel_hosts")
-        webdav = okp and type(ph) == "table" and ph.is_proxy_panel_host
-          and ph.proxy_hosts_reach_panel
-          and ph.is_proxy_panel_host("cpanel." .. h:sub(9))
-          and ph.proxy_hosts_reach_panel() or false
-      end
+      webdav = det.is_webdav_target(uri, ctx.host)
     end
     if mode ~= "disabled" and (body or "") ~= "" and not webdav
        and (m_lower == "post" or m_lower == "put" or m_lower == "patch") then
@@ -3443,6 +3440,21 @@ local function check_impl(ctx, st)
       end
     end
   end
+  -- ── Secret file by name (104, logonly) ──────────────────────────────────
+  -- Late, after every armed block family and the held rules: a block
+  -- promotion holds its ban (HoldAutoblock), and a held block must not shadow
+  -- an armed one (CLAUDE.md §6). Before 612 and 530, which are weaker tells.
+  do
+    local mode = rule_mode(CFG.rule_secret_file_path, "logonly")
+    if mode ~= "disabled" then
+      local tag = det.detect_secret_file_path(m_lower, uri, ctx.host)
+      if tag then
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_SECRET_FILE:" .. tag, ttl, mode, RULE_IDS.rule_secret_file_path) then goto done end
+      end
+    end
+  end
+
   -- ── Fetch-metadata missing (headless / automation tell) — logonly ───────
   -- (Last but 530, which is no security finding at all.)
   -- Track-2 Stage 1b, the edge-only "Sec-Fetch tell": a UA that CLAIMS a modern
