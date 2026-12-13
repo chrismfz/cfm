@@ -39,7 +39,8 @@ import (
 // Relay and Cloudflare WARP end TCP at a Linux egress, so a real iPhone or
 // Windows user behind them reads as a SYN mismatch (and as a relay); a
 // trusted peer that sends no client header and QUIC.cloud report their own
-// connection: nothing here ever decides alone (docs/challenge-arming.md
+// connection; Tor Browser and resistFingerprinting browsers claim Windows on
+// any OS (a mismatch, and Tor a relay too): nothing here ever decides alone (docs/challenge-arming.md
 // §5.3; ROADMAP §8). On HTTP/3 the JA4N is there (a "q" JA4N, the hook runs
 // for QUIC; $connection_requests counts the request streams, so cr = 1 is
 // still the connection's first request), rtt and tcp are not (no TCP).
@@ -90,6 +91,8 @@ func synFamily(tcp string) string {
 // uaOSFamily names the OS a (lower-cased) UA claims, "" when it names none.
 func uaOSFamily(ua string) string {
 	switch {
+	case strings.Contains(ua, "windows phone"):
+		return "" // Windows Phone claims Android or iPhone tokens too: unknown
 	case strings.Contains(ua, "windows nt"):
 		return "win"
 	case strings.Contains(ua, "iphone"), strings.Contains(ua, "ipad"), strings.Contains(ua, "mac os x"), strings.Contains(ua, "macintosh"):
@@ -122,6 +125,9 @@ func synMismatch(uaOS, syn string) (mis, known bool) {
 // noteStack books a new connection's stack readings (called by noteConn
 // for cr = 1).
 func (b *bucketSW) noteStack(rec LogRec) {
+	if rec.Bypass {
+		return // a bypass-list crawler / CDN: a server stack by design (Applebot's Mac UA)
+	}
 	if rec.TLSRTT != "" {
 		if relay, known := relayOf(rec.TLSRTT); known {
 			b.rttN++

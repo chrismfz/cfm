@@ -53,6 +53,7 @@ func TestSynFamilyAndMismatch(t *testing.T) {
 		{"mozilla/5.0 (linux; android 14)", "linux", false, true},
 		{"curl/8.0", "linux", false, false},
 		{"microsoft office protocol discovery", "win", false, false}, // "cros" inside "microsoft"
+		{"mozilla/5.0 (windows phone 10.0; android 6.0.1; microsoft; lumia 950)", "win", false, false},
 		{"microsoft-webdav-miniredir/10.0.19045", "win", false, false},
 		{"mozilla/5.0 (x11; cros x86_64 14541.0.0) chrome/120.0", "linux", false, true},
 		{"mozilla/5.0 (x11; freebsd amd64) firefox/120.0", "apple", false, false},

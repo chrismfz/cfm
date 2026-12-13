@@ -696,7 +696,7 @@ local function stack_ja4n()
   -- the shape internal/tlsfp's ja4Shape checks: lower-case version / ALPN
   -- characters (the ALPN's two may be upper-case), two 12-hex hashes
   if not n:match("^[tqd][%da-z][%da-z][di]%d%d%d%d[%w][%w]_%x%x%x%x%x%x%x%x%x%x%x%x_%x%x%x%x%x%x%x%x%x%x%x%x$") then return nil end
-  if n:find("[A-F]") then return nil end
+  if n:find("[A-F]", 11) then return nil end -- the hashes only (the prefix is 10)
   return n
 end
 
