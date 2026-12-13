@@ -34,7 +34,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   bridge token's file in `/var/lib/cfm/secrets/` keeps its name
   (`openresty_token`), so every node keeps its token. `cfm dnat` also reads
   the worker user from `EDGE_USER` (before `OPENRESTY_USER`).
-_Nothing yet._
+
+### Fixed
+- The web detector's default bridge socket is now `/var/run/cfm/cfm_nginx.sock`,
+  the path the edge Lua dials and the stock `EDGE_SOCK` value. It was
+  `/var/run/cfm_nginx.sock`, so a `detectors.conf` with neither `EDGE_SOCK`
+  nor `OPENRESTY_SOCK` would have left the edge without its bridge. No node
+  ran into it: all 8 edge nodes set the key (checked 2026-12-13). A test now
+  pins the Go default, the stock value and every Lua module's path equal.
 
 ## 2026.12.13
 
