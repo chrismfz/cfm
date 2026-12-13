@@ -221,19 +221,19 @@ func TestWhatsWrong_Services(t *testing.T) {
 }
 
 func TestWhatsWrong_EdgeEngineAlternate(t *testing.T) {
-	// A node runs cfm-edge; openresty is installed-but-disabled and reports failed.
+	// A node runs cfm-edge; plain nginx is installed-but-disabled and reports failed.
 	body := json.RawMessage(`{"services":[
 		{"unit":"cfm-edge.service","load":"loaded","active":"active","sub":"running","enabled":"enabled","restarts":0},
-		{"unit":"openresty.service","load":"loaded","active":"failed","sub":"failed","enabled":"disabled","restarts":0},
+		{"unit":"nginx.service","load":"loaded","active":"failed","sub":"failed","enabled":"disabled","restarts":0},
 		{"unit":"memcached.service","load":"loaded","active":"failed","sub":"failed","enabled":"enabled","restarts":0}
 	]}`)
 
-	// Active edge = cfm-edge: the idle openresty must NOT be flagged; the unrelated
+	// Active edge = cfm-edge: the idle nginx must NOT be flagged; the unrelated
 	// failed memcached still is (exactly 1 finding).
 	got := evalServices(body, "cfm-edge")
 	for _, f := range got {
-		if f.Args != nil && f.Args["units"] == "openresty.service" {
-			t.Fatalf("idle alternate openresty must be suppressed when cfm-edge is the edge, got %+v", got)
+		if f.Args != nil && f.Args["units"] == "nginx.service" {
+			t.Fatalf("idle alternate nginx must be suppressed when cfm-edge is the edge, got %+v", got)
 		}
 	}
 	if n := countCat(got, "service"); n != 1 {
@@ -246,17 +246,17 @@ func TestWhatsWrong_EdgeEngineAlternate(t *testing.T) {
 	// Fail-safe: when the active edge is NOT a known engine, nothing is
 	// suppressed. Cover the collector's unresolved sentinel ("unknown"), the
 	// absent-health case (""), and an unexpected value ("mixed") to prove any
-	// non-engine string fails safe. A failed openresty must be flagged in all —
+	// non-engine string fails safe. A failed nginx must be flagged in all —
 	// never mask a real edge-down.
 	for _, unresolved := range []string{"", "unknown", "mixed"} {
 		sawOR := false
 		for _, f := range evalServices(body, unresolved) {
-			if f.Args != nil && f.Args["units"] == "openresty.service" {
+			if f.Args != nil && f.Args["units"] == "nginx.service" {
 				sawOR = true
 			}
 		}
 		if !sawOR {
-			t.Fatalf("edge_service=%q (unresolved): a failed openresty must still be flagged (fail-safe)", unresolved)
+			t.Fatalf("edge_service=%q (unresolved): a failed nginx must still be flagged (fail-safe)", unresolved)
 		}
 	}
 
@@ -277,31 +277,31 @@ func TestWhatsWrong_EdgeServiceExtraction(t *testing.T) {
 		"health": json.RawMessage(`{"runtime":{"edge_service":" cfm-edge ","frontend_working":"working","edge_status":"active"}}`),
 		"services": json.RawMessage(`{"services":[
 			{"unit":"cfm-edge.service","load":"loaded","active":"active","sub":"running","enabled":"enabled","restarts":0},
-			{"unit":"openresty.service","load":"loaded","active":"failed","sub":"failed","enabled":"disabled","restarts":0}
+			{"unit":"nginx.service","load":"loaded","active":"failed","sub":"failed","enabled":"disabled","restarts":0}
 		]}`),
 	}
 	res := evaluateWhatsWrong(sections)
 	for _, f := range res.Findings {
-		if f.Args != nil && f.Args["units"] == "openresty.service" {
-			t.Fatalf("end-to-end: idle openresty must be suppressed via extracted edge_service, got %+v", res.Findings)
+		if f.Args != nil && f.Args["units"] == "nginx.service" {
+			t.Fatalf("end-to-end: idle nginx must be suppressed via extracted edge_service, got %+v", res.Findings)
 		}
 	}
 	if res.Counts[sevCritical] != 0 {
-		t.Fatalf("end-to-end: expected no criticals (cfm-edge active, openresty suppressed), got %d: %+v", res.Counts[sevCritical], res.Findings)
+		t.Fatalf("end-to-end: expected no criticals (cfm-edge active, nginx suppressed), got %d: %+v", res.Counts[sevCritical], res.Findings)
 	}
 
 	// And the negative: unresolved edge_service ("unknown") must NOT suppress —
-	// the failed openresty surfaces as critical end-to-end.
+	// the failed nginx surfaces as critical end-to-end.
 	sections["health"] = json.RawMessage(`{"runtime":{"edge_service":"unknown"}}`)
 	res2 := evaluateWhatsWrong(sections)
 	sawOR := false
 	for _, f := range res2.Findings {
-		if f.Args != nil && f.Args["units"] == "openresty.service" {
+		if f.Args != nil && f.Args["units"] == "nginx.service" {
 			sawOR = true
 		}
 	}
 	if !sawOR {
-		t.Fatalf("end-to-end: edge_service=unknown must not suppress a failed openresty, got %+v", res2.Findings)
+		t.Fatalf("end-to-end: edge_service=unknown must not suppress a failed nginx, got %+v", res2.Findings)
 	}
 }
 

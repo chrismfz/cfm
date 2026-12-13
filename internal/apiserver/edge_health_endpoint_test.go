@@ -162,7 +162,7 @@ func TestEdgeHealthReport_UnknownVersion(t *testing.T) {
 	restore := stubEdgeHealth(t)
 	defer restore()
 	edgeHealthDetect = func(context.Context) (string, string, bool) {
-		return "openresty", "", true // version unreadable
+		return "cfm-edge", "", true // version unreadable
 	}
 	edgeHealthScanAccess = func(_ context.Context, _ []string, _ string, _ int, _ func(string)) (string, int, error) {
 		return "/log/access.log", 100, nil

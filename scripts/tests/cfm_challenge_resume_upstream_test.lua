@@ -101,7 +101,7 @@ for _ in src:gmatch('cfm_upstream = "cfm_challenge_resume"') do labels = labels 
 check(labels == 1, "cfm_challenge_resume is set in one place (set_resume_upstream), found " .. labels)
 
 -- The access-log map that routes challenges to the focused log names it.
-for _, conf in ipairs({ "configs/openresty.conf", "configs/cfm-edge.conf" }) do
+for _, conf in ipairs({ "configs/cfm-edge.conf" }) do
   local cf = assert(io.open(conf, "r"))
   local s = cf:read("*a"); cf:close()
   check(s:find('"~^cfm_challenge(_resume)?\\|"', 1, true) ~= nil,

@@ -5,7 +5,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -26,16 +25,14 @@ func withPanelListenerService(t *testing.T, service string, paths []string) {
 
 func TestOrderedPanelListenerConfigPathsPrefersOnlyActiveService(t *testing.T) {
 	edgeConf := "/etc/cfm-edge/cfm-panel-listeners.conf"
-	oresty := "/usr/local/openresty/nginx/conf/cfm-panel-listeners.conf"
 	fallback := "configs/cfm-panel-listeners.conf.in"
-	paths := []string{edgeConf, oresty, fallback}
+	paths := []string{edgeConf, fallback}
 
 	cases := []struct {
 		name string
 		svc  string
 		want []string
 	}{
-		{"openresty active", "openresty", []string{oresty}},
 		{"cfm-edge active", "cfm-edge", []string{edgeConf}},
 		{"ambiguous has no authoritative config", panelListenerServiceAmbiguous, nil},
 		{"no service keeps only neutral fallback", "", []string{fallback}},
@@ -52,14 +49,15 @@ func TestOrderedPanelListenerConfigPathsPrefersOnlyActiveService(t *testing.T) {
 }
 
 func TestPanelLuaGuardPathPrefersActiveServiceConfig(t *testing.T) {
+	withSecondEdgeProfile(t)
 	tmp := t.TempDir()
 	edgeLua := filepath.ToSlash(filepath.Join(tmp, "cfm-edge", "cfm_panel.lua"))
-	orestyLua := filepath.ToSlash(filepath.Join(tmp, "openresty", "cfm_panel.lua"))
+	otherLua := filepath.ToSlash(filepath.Join(tmp, "edge2", "cfm_panel.lua"))
 	edgeConf := tmp + "/etc/cfm-edge/cfm-panel-listeners.conf"
-	orestyConf := tmp + "/usr/local/openresty/nginx/conf/cfm-panel-listeners.conf"
+	otherConf := tmp + "/nonexistent/edge2/conf/cfm-panel-listeners.conf"
 	for _, c := range []struct{ path, lua string }{
 		{edgeConf, edgeLua},
-		{orestyConf, orestyLua},
+		{otherConf, otherLua},
 	} {
 		if err := os.MkdirAll(filepath.Dir(c.path), 0o755); err != nil {
 			t.Fatal(err)
@@ -68,11 +66,11 @@ func TestPanelLuaGuardPathPrefersActiveServiceConfig(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	paths := []string{edgeConf, orestyConf}
+	paths := []string{edgeConf, otherConf}
 
-	withPanelListenerService(t, "openresty", paths)
-	if got := panelLuaGuardPath(); got != orestyLua {
-		t.Fatalf("openresty active: got %q, want %q", got, orestyLua)
+	withPanelListenerService(t, "edge2", paths)
+	if got := panelLuaGuardPath(); got != otherLua {
+		t.Fatalf("edge2 active: got %q, want %q", got, otherLua)
 	}
 	withPanelListenerService(t, "cfm-edge", paths)
 	if got := panelLuaGuardPath(); got != edgeLua {
@@ -81,9 +79,10 @@ func TestPanelLuaGuardPathPrefersActiveServiceConfig(t *testing.T) {
 }
 
 func TestActiveConfigMissingDoesNotFallBackToInactiveEngine(t *testing.T) {
+	withSecondEdgeProfile(t)
 	tmp := t.TempDir()
 	edgeConf := tmp + "/etc/cfm-edge/cfm-panel-listeners.conf"
-	orestyConf := tmp + "/usr/local/openresty/nginx/conf/cfm-panel-listeners.conf"
+	otherConf := tmp + "/nonexistent/edge2/conf/cfm-panel-listeners.conf"
 	if err := os.MkdirAll(filepath.Dir(edgeConf), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -91,9 +90,9 @@ func TestActiveConfigMissingDoesNotFallBackToInactiveEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	withPanelListenerService(t, "openresty", []string{edgeConf, orestyConf})
+	withPanelListenerService(t, "edge2", []string{edgeConf, otherConf})
 	if got := panelLuaGuardPath(); got != "" {
-		t.Fatalf("expected missing active OpenResty config to stay missing, got stale Lua path %q", got)
+		t.Fatalf("expected missing active edge2 config to stay missing, got stale Lua path %q", got)
 	}
 	p := probePanelDecisionEndpoint(orderedPanelListenerConfigPaths())
 	if p.Status != "MISSING" || p.Path != "" {
@@ -184,35 +183,5 @@ func TestCheckPanelLuaGuardRejectsNilResultWithoutSelftestHook(t *testing.T) {
 	}
 	if !strings.Contains(st.LoadError, "missing cfm_panel_selftest") {
 		t.Fatalf("expected missing selftest hook error, got %q", st.LoadError)
-	}
-}
-
-func TestInstallerPanelLuaSelftestsStayInSync(t *testing.T) {
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	root := filepath.Clean(filepath.Join(filepath.Dir(thisFile), "../.."))
-	for _, rel := range []string{"scripts/install-openresty.sh"} {
-		b, err := os.ReadFile(filepath.Join(root, rel))
-		if err != nil {
-			t.Fatal(err)
-		}
-		s := string(b)
-		for _, want := range []string{
-			"CFM_PANEL_SELFTEST_PATH",
-			"shared=setmetatable({},{__index=function(t,k)",
-			"CFM_PANEL_SELFTEST_ONLY=1 CFM_PANEL_SELFTEST_PATH=\"$lua_path\"",
-			"if a==true then return end",
-			"if type(cfm_panel_selftest)=='function' then",
-			"error('missing cfm_panel_selftest')",
-		} {
-			if !strings.Contains(s, want) {
-				t.Fatalf("%s selftest missing %q", rel, want)
-			}
-		}
-		if strings.Contains(s, `-e "$selftest" "$lua_path"`) {
-			t.Fatalf("%s still passes the Lua module as a positional argument", rel)
-		}
 	}
 }

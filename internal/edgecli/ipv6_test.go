@@ -16,10 +16,10 @@ import (
 
 func TestIPv6Routing(t *testing.T) {
 	for args, want := range map[string][]string{
-		"ipv6 on":           {"on", "render"},
-		"ipv6 off":          {"off", "render"},
-		"ipv6 on cfm-edge":  {"on", "render", "cfm-edge"},
-		"ipv6 on OPENRESTY": {"on", "render", "OpenResty"},
+		"ipv6 on":          {"on", "render"},
+		"ipv6 off":         {"off", "render"},
+		"ipv6 on cfm-edge": {"on", "render", "cfm-edge"},
+		"ipv6 on CFM-EDGE": {"on", "render", "cfm-edge"},
 	} {
 		r := &recorder{}
 		d, _, _ := testDeps(r, dnat.Summary{}, nil, nil)
@@ -294,7 +294,8 @@ func TestSetIPv6RefusesAnEngineNotHere(t *testing.T) {
 	ListenV6Script = conf
 	ran := false
 	renderRunner = func(...string) (string, error) { ran = true; return "", nil }
-	d, _, errOut := testDeps(&recorder{}, dnat.Summary{}, []string{"OpenResty: IPv4 only (off)"}, nil)
+	withSecondEdgeProfile(t)
+	d, _, errOut := testDeps(&recorder{}, dnat.Summary{}, []string{"edge2: IPv4 only (off)"}, nil)
 	if rc := setIPv6(d, "on", []string{"render", "cfm-edge"}); rc != 2 || ran || !strings.Contains(errOut.String(), "no cfm-edge engine") {
 		t.Fatalf("rc=%d ran=%v err=%s", rc, ran, errOut.String())
 	}
@@ -302,8 +303,8 @@ func TestSetIPv6RefusesAnEngineNotHere(t *testing.T) {
 		t.Fatalf("conf changed: %q", b)
 	}
 	// The engine that is here goes ahead.
-	d, _, _ = testDeps(&recorder{}, dnat.Summary{}, []string{"OpenResty: IPv4 only (off)"}, nil)
-	if rc := setIPv6(d, "on", []string{"render", "OpenResty"}); rc != 0 || !ran {
+	d, _, _ = testDeps(&recorder{}, dnat.Summary{}, []string{"edge2: IPv4 only (off)"}, nil)
+	if rc := setIPv6(d, "on", []string{"render", "edge2"}); rc != 0 || !ran {
 		t.Fatalf("rc=%d ran=%v", rc, ran)
 	}
 }

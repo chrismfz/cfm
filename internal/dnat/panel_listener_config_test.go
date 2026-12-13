@@ -165,7 +165,7 @@ func TestPanelListenerConfig_DecideRouteIsInternalOnlyWhileChallengeAndVerifySta
 	// The verify location stamps the client's TLS ClientHello (X-CFM-TLS) so
 	// panel solves carry a fingerprint like web solves do — see Phase 2b in
 	// docs/edge-unification-plan.md. The clear-then-pcall(stamp) shape mirrors
-	// the web `/__cfm_verify` block in openresty.conf/cfm-edge.conf.
+	// the web `/__cfm_verify` block in cfm-edge.conf.
 	exactVerify := `location = /__cfm_verify { access_by_lua_block { ngx.req.clear_header("X-CFM-TLS") pcall(function() require("cfm_tlsfp").stamp() end) } proxy_pass http://cfm_challenge;`
 
 	decideCount := strings.Count(s, exactDecide)

@@ -670,11 +670,11 @@ do
   check(cache._micro_mark_ttl("MISS", "200", "", "", "", nil, nil, nil, nil) == nil, "a storable MISS is not marked")
 end
 
--- The size map's regex (configs/openresty.conf $cfm_micro_too_big), read from the
+-- The size map's regex (configs/cfm-edge.conf $cfm_micro_too_big), read from the
 -- conf itself, against lengths around the 5 MB line (as nginx's PCRE reads it,
 -- the same pattern in Lua's ngx-free form: anchored digits only).
 do
-  local f = assert(io.open("configs/openresty.conf", "rb")); local conf = f:read("*a"); f:close()
+  local f = assert(io.open("configs/cfm-edge.conf", "rb")); local conf = f:read("*a"); f:close()
   local re = conf:match('map%s+%$upstream_http_content_length%s+%$cfm_micro_too_big%s*{.-"~%^%(%?:([^"]-)%)%$"')
   check(re ~= nil, "the $cfm_micro_too_big map regex is readable from the conf")
   if re then

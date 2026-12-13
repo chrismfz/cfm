@@ -39,9 +39,9 @@ func TestNormalizeFrontendProcessToken(t *testing.T) {
 		"angie: master process /usr/sbin/angie": "", // no longer an edge engine
 		"nginx: master process /usr/sbin/nginx": "nginx",
 		"nginx: worker process":                 "nginx",
-		"openresty":                             "openresty",
-		"openresty: worker process":             "openresty",
-		"/usr/local/openresty/nginx/sbin/nginx": "openresty",
+		"openresty":                             "", // removed 2026-12-13
+		"openresty: worker process":             "",
+		"/usr/local/openresty/nginx/sbin/nginx": "nginx", // an nginx binary, no longer an edge
 		"/usr/sbin/nginx":                       "nginx",
 		// cfm-edge: ss -p prints comm ("cfm-edge"); nginx retitles the
 		// processes but the master's cmdline ends in the binary.
@@ -302,11 +302,11 @@ func TestDeriveFrontendWorking_NoFrontendIsNotDown(t *testing.T) {
 	}
 }
 
-// The cfm-edge candidate carries the "nginx" alias. On an
-// OpenResty node ss names the port owner "nginx", so every edge candidate
-// "owns" the DNAT ports and the active unit decides; on a cfm-edge node the
-// owner is "cfm-edge" and only that candidate owns them. Either way the
-// right engine wins with high confidence, through the real ownership check.
+// The cfm-edge candidate carries the "nginx" alias. When ss names the port
+// owner "nginx", every candidate with that alias "owns" the DNAT ports and the
+// active unit decides; on a cfm-edge node the owner is "cfm-edge" and only
+// that candidate owns them. Either way the right engine wins with high
+// confidence, through the real ownership check.
 func TestFrontendOwnershipWithCfmEdgeCandidate(t *testing.T) {
 	resolve := func(owner string, active map[string]bool) (string, string) {
 		snap := frontendListenerSnapshot{listeners: []listenerEntry{
@@ -320,15 +320,15 @@ func TestFrontendOwnershipWithCfmEdgeCandidate(t *testing.T) {
 		}
 		return resolveFrontendDeterministically(cands, true)
 	}
-	if f, c := resolve("nginx", map[string]bool{"openresty": true}); f != "openresty" || c != "high" {
-		t.Errorf("OpenResty node: got (%s,%s), want (openresty,high)", f, c)
+	if f, c := resolve("nginx", map[string]bool{"cfm-edge": true}); f != "cfm-edge" || c != "high" {
+		t.Errorf("cfm-edge retitled nginx: got (%s,%s), want (cfm-edge,high)", f, c)
 	}
 	if f, c := resolve("cfm-edge", map[string]bool{"cfm-edge": true}); f != "cfm-edge" || c != "high" {
 		t.Errorf("cfm-edge node: got (%s,%s), want (cfm-edge,high)", f, c)
 	}
-	// Mid-switch: OpenResty still running and owning the ports, cfm-edge
-	// installed but stopped. The live one must win.
-	if f, c := resolve("nginx", map[string]bool{"openresty": true, "cfm-edge": false}); f != "openresty" || c != "high" {
-		t.Errorf("before the switch: got (%s,%s), want (openresty,high)", f, c)
+	// Plain nginx running and owning the ports, cfm-edge installed but
+	// stopped: the live one must win.
+	if f, c := resolve("nginx", map[string]bool{"nginx": true, "cfm-edge": false}); f != "nginx" || c != "high" {
+		t.Errorf("nginx owns the ports: got (%s,%s), want (nginx,high)", f, c)
 	}
 }

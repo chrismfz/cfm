@@ -25,7 +25,7 @@ func TestCLIHelpWordsCallNothing(t *testing.T) {
 		setIPv6: func(string, []string) int { fail("setIPv6"); return 0 },
 	}
 	for _, h := range []string{"-h", "--help", "help"} {
-		for _, pre := range [][]string{{}, {"status"}, {"web"}, {"ipv6"}, {"ipv6", "status"}, {"ipv6", "on"}, {"ipv6", "off"}, {"ipv6", "on", "OpenResty"}} {
+		for _, pre := range [][]string{{}, {"status"}, {"web"}, {"ipv6"}, {"ipv6", "status"}, {"ipv6", "on"}, {"ipv6", "off"}, {"ipv6", "on", "cfm-edge"}} {
 			out.Reset()
 			args := append(append([]string{}, pre...), h)
 			want := "cfm edge [status]"

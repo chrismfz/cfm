@@ -217,7 +217,7 @@ def check(path):
 
 
 def main(argv):
-    confs = argv[1:] or ["configs/openresty.conf", "configs/cfm-edge.conf"]
+    confs = argv[1:] or ["configs/cfm-edge.conf"]
     fail = False
     for c in confs:
         try:

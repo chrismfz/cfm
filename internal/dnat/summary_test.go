@@ -144,20 +144,20 @@ func TestCollectSummaryEnabledButStoppedEngine(t *testing.T) {
 	}
 }
 
-// systemd's answer wins: a `tail -f …/openresty/…/error.log` that the loose
-// process match takes for the edge must not make a stopped unit "running".
+// systemd's answer wins: a process the loose match takes for the edge must not
+// make a stopped unit "running".
 func TestEdgeRunningTrustsSystemdOverTheProcessMatch(t *testing.T) {
 	isolateSummaryFiles(t)
 	panelSystemdUnitProbe = func(unit string) (systemdunit.Status, bool) {
-		return systemdunit.Status{Enabled: strings.HasPrefix(unit, "openresty")}, true
+		return systemdunit.Status{Enabled: strings.HasPrefix(unit, "cfm-edge")}, true
 	}
-	panelListenerProcessDetector = func() string { return "openresty" } // e.g. tail -f its log
-	if s := CollectSummary(summaryBackend{webOn: true}); s.ActiveEdge != "openresty" || s.EdgeRunning {
+	panelListenerProcessDetector = func() string { return "cfm-edge" }
+	if s := CollectSummary(summaryBackend{webOn: true}); s.ActiveEdge != "cfm-edge" || s.EdgeRunning {
 		t.Fatalf("got edge=%q running=%v", s.ActiveEdge, s.EdgeRunning)
 	}
 	// Without systemd the process is all there is.
 	panelSystemdUnitProbe = func(string) (systemdunit.Status, bool) { return systemdunit.Status{}, false }
-	if s := CollectSummary(summaryBackend{}); s.ActiveEdge != "openresty" || !s.EdgeRunning {
+	if s := CollectSummary(summaryBackend{}); s.ActiveEdge != "cfm-edge" || !s.EdgeRunning {
 		t.Fatalf("no systemd: got edge=%q running=%v", s.ActiveEdge, s.EdgeRunning)
 	}
 }

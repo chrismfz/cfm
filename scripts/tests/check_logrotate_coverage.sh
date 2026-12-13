@@ -47,7 +47,7 @@ ylw()  { printf '\033[33m%s\033[0m\n' "$*"; }
 # ---------------------------------------------------------------------------
 collect_configured_paths() {
     {
-        # nginx/OpenResty/cfm-edge access_log + error_log
+        # nginx/cfm-edge access_log + error_log
         grep -rhoE '^[[:space:]]*#?[[:space:]]*(access_log|error_log)[[:space:]]+(/[^[:space:];]+)' \
             "$CONFIGS"/*.conf 2>/dev/null |
             grep -oE '/[^[:space:];]+'
@@ -282,21 +282,20 @@ dateext_live_check() {
     fi
     local d rc=0 i f conf
     d=$(mktemp -d)
-    mkdir -p "$d/cfm" "$d/edge" "$d/legacy"
+    mkdir -p "$d/cfm" "$d/legacy"
     conf="$d/logrotate-cfm"
     sed -e "s#/var/log/cfm/\*\.log#$d/cfm/*.log#" \
-        -e "s#/usr/local/openresty/nginx/logs/\*\.log#$d/edge/*.log#" \
         -e "s#^/var/log/#$d/legacy/#" "$OURS" > "$conf"
     # logrotate ignores a group/world-writable config (and still exits 0) and
     # refuses a group-writable log dir: under umask 002 nothing would rotate.
     chmod 0644 "$conf"
-    chmod 0755 "$d" "$d/cfm" "$d/edge" "$d/legacy"
+    chmod 0755 "$d" "$d/cfm" "$d/legacy"
     if grep -qE '^[^#]*(/var/log|/usr/local)' "$conf"; then
         red "FAIL: dated-rotation test could not redirect every block of $OURS to a temp tree"
         rm -rf "$d"; return 1
     fi
     for i in 1 2; do
-        for f in "$d/cfm/cfm.log" "$d/edge/access.log" "$d/legacy/cfm.log"; do
+        for f in "$d/cfm/cfm.log" "$d/legacy/cfm.log"; do
             echo "line $i" >> "$f"
         done
         if ! logrotate -f -s "$d/state" "$conf" > "$d/out.$i" 2>&1; then
@@ -307,7 +306,7 @@ dateext_live_check() {
         [ "$i" = 1 ] && sleep 1.1
     done
     local re='-[0-9]{8}-[0-9]{6}(\.gz)?$' n
-    for f in "$d/cfm/cfm.log" "$d/edge/access.log" "$d/legacy/cfm.log"; do
+    for f in "$d/cfm/cfm.log" "$d/legacy/cfm.log"; do
         n=$(find "$(dirname "$f")" -maxdepth 1 -name "$(basename "$f")-*" | grep -cE -- "$re")
         if [ "$n" -ne 2 ]; then
             red "FAIL: $(basename "$(dirname "$f")")/$(basename "$f"): expected 2 date-named generations, found $n"
@@ -463,36 +462,6 @@ host_mode() {
         red "'duplicate log entry' and aborts the run, so these do not rotate:"
         printf '  %s\n' "${dups[@]}"
         echo
-    fi
-
-    # A path logrotate.service may not write is "covered" yet never rotated:
-    # EL9 runs it with ProtectSystem=full, /usr read-only, and the OpenResty
-    # logs live under /usr/local (configs/cfm-logrotate-systemd.conf).
-    # Only where the logs really are under a tree ProtectSystem makes read-only
-    # (a logs dir symlinked into /var/log needs nothing), and any listed entry
-    # that is that dir or a parent of it opens it.
-    local orlogs=/usr/local/openresty/nginx/logs real ps rw e ok
-    real="$(readlink -f "$orlogs" 2>/dev/null)"
-    if [ -n "$real" ] && [ -d "$real" ] && command -v systemctl >/dev/null 2>&1; then
-        ps="$(systemctl show logrotate.service -p ProtectSystem --value 2>/dev/null)"
-        rw="$(systemctl show logrotate.service -p ReadWritePaths --value 2>/dev/null)"
-        case "$ps:$real" in
-            full:/usr/*|full:/boot/*|full:/efi/*|full:/etc/*|strict:/*|yes:/usr/*|yes:/boot/*|yes:/efi/*)
-                ok=0
-                for e in $rw; do
-                    e="${e#[-+]}"
-                    case "$real/" in "${e%/}/"*) ok=1 ;; esac
-                done
-                if [ "$ok" -eq 0 ]; then
-                    red "logrotate.service has ProtectSystem=$ps and nothing in ReadWritePaths opens $real:"
-                    red "the daily run cannot rotate the OpenResty logs (Read-only file system)."
-                    red "Install /etc/systemd/system/logrotate.service.d/cfm-openresty.conf"
-                    red "(configs/cfm-logrotate-systemd.conf) and run systemctl daemon-reload."
-                    echo
-                    fail=1
-                fi
-                ;;
-        esac
     fi
 
     echo "Dry-run the CFM config with:"

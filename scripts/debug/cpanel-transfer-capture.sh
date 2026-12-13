@@ -14,7 +14,7 @@
 # Layers captured:
 #
 #   wire      tcpdump on the external NIC (both peers) and on lo (source
-#             only) so we see openresty <-> cpsrvd loopback alongside
+#             only) so we see edge <-> cpsrvd loopback alongside
 #             rigel <-> earth wire traffic.
 #
 #   sockets   `ss -tnpieO` snapshots every $SNAP_INTERVAL seconds and
@@ -22,7 +22,7 @@
 #             can correlate Recv-Q / Send-Q growth and ESTAB->CLOSE_WAIT
 #             transitions with the pcap timeline.
 #
-#   process   source side tails the cfm-edge / openresty / nginx error log
+#   process   source side tails the cfm-edge / nginx error log
 #             so the cfm_panel_tunnel pump WARN lines land alongside
 #             everything else. Destination side runs `strace -tt` on
 #             whm_xfer_download-ssl when it appears so we can see exactly
@@ -81,8 +81,8 @@ environment overrides:
   SNAP_INTERVAL  seconds between ss/conntrack snapshots (default 2)
   PANEL_PORTS    space-separated panel ports for wire capture
                  (default: "2087 12087" on source, "2087" on dest)
-  ERROR_LOGS     space-separated nginx/openresty error logs to follow
-                 (default: auto-detect cfm-edge / openresty / nginx)
+  ERROR_LOGS     space-separated nginx error logs to follow
+                 (default: auto-detect cfm-edge / nginx)
 EOF
   exit 64
 }
@@ -183,7 +183,7 @@ start_capture() {
   echo $! > "$session_dir/pid.ext"
 
   if [[ $ROLE == source ]]; then
-    # Loopback pcap for openresty <-> cpsrvd. No peer filter — both legs
+    # Loopback pcap for edge <-> cpsrvd. No peer filter — both legs
     # are 127.0.0.1 conversations on panel ports.
     tcpdump -ni lo -s0 -U \
       -C "$PCAP_FILESIZE_MB" -W "$PCAP_FILES" \
@@ -217,7 +217,7 @@ start_capture() {
   # ---- Layer 3: process / log ----
   if [[ $ROLE == source ]]; then
     # The CFM panel listener (where cfm_panel_tunnel.lua runs) writes to
-    # the edge's error log (cfm-edge or openresty) — NOT cpanel's bundled
+    # the edge's error log (cfm-edge) — NOT cpanel's bundled
     # ea-nginx at /var/log/nginx/error.log. Check the edge locations
     # first; only fall back to /var/log/nginx if neither exists. This
     # ordering matters: if we pick the wrong file we get pages of WP
@@ -227,8 +227,6 @@ start_capture() {
       local detected=()
       for c in \
         /var/log/cfm-edge/error.log \
-        /usr/local/openresty/nginx/logs/error.log \
-        /var/log/openresty/error.log \
         /var/log/nginx/error.log; do
         [[ -f $c ]] && detected+=("$c")
       done

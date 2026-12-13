@@ -305,11 +305,11 @@ const refreshSkew = 30 * time.Second
 // Decided per edge engine, never derived (CLAUDE.md §5). cfm-edge adds none:
 // nothing it needs reaches this list (CFM's conf sets the same
 // client_body_temp_path on every engine, a directory this list does not
-// name, and the ClamAV spool is checked separately, above).
+// name, and the ClamAV spool is checked separately, above). OpenResty's
+// client_body_temp went with OpenResty support (2026-12-13).
 var nginxUploadAllowedDirs = []string{
 	"/tmp",
 	"/var/tmp",
-	"/usr/local/openresty/nginx/client_body_temp",
 }
 
 type bridgeCfg struct {

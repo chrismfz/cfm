@@ -7,11 +7,10 @@ import (
 )
 
 // The lists below are the literals the callers carried before Profiles
-// existed, plus cfm-edge appended LAST (profiles.go says why). Each derived
-// value must equal its expectation EXACTLY (order included): the old entries
-// keep their order, so a node without cfm-edge behaves as before. A change to
-// Profiles that alters one of these is a behaviour change: update the
-// expectation knowingly.
+// existed, less Angie (removed 2026-12-13) and OpenResty (removed
+// 2026-12-13): cfm-edge is the only engine left. Each derived value must
+// equal its expectation EXACTLY. A change to Profiles that alters one of
+// these is a behaviour change: update the expectation knowingly.
 
 func TestProfilesDerivedListsMatchTheOldLiterals(t *testing.T) {
 	cases := []struct {
@@ -19,27 +18,22 @@ func TestProfilesDerivedListsMatchTheOldLiterals(t *testing.T) {
 		got  any
 		want any
 	}{
-		{"ServiceCandidates (Detect order)", ServiceCandidates, []string{"openresty", "cfm-edge"}},
+		{"ServiceCandidates (Detect order)", ServiceCandidates, []string{"cfm-edge"}},
 		{"BinaryPaths", BinaryPaths, map[string][]string{
-			"openresty": {"/usr/local/openresty/nginx/sbin/nginx", "/opt/openresty/nginx/sbin/nginx"},
-			"cfm-edge":  {"/usr/sbin/cfm-edge"},
+			"cfm-edge": {"/usr/sbin/cfm-edge"},
 		}},
-		{"Units", Units(), []string{"openresty.service", "cfm-edge.service"}},
+		{"Units", Units(), []string{"cfm-edge.service"}},
 		{"LuaTokenCandidates", LuaTokenCandidates(), []string{
 			"/var/lib/cfm/lua/cfm_token.lua",
-			"/usr/local/openresty/nginx/lua/cfm_token.lua",
 			// none for cfm-edge: it never had a legacy Lua dir
 		}},
 		{"ConfFileCandidates(trusted_proxies.conf)", ConfFileCandidates("trusted_proxies.conf"), []string{
-			"/usr/local/openresty/nginx/conf/trusted_proxies.conf",
 			"/etc/cfm-edge/trusted_proxies.conf",
 		}},
 		{"LogFileCandidates(access.log)", LogFileCandidates("access.log"), []string{
-			"/usr/local/openresty/nginx/logs/access.log",
 			"/var/log/cfm-edge/access.log",
 		}},
 		{"LogFileCandidates(error.log)", LogFileCandidates("error.log"), []string{
-			"/usr/local/openresty/nginx/logs/error.log",
 			"/var/log/cfm-edge/error.log",
 		}},
 	}
@@ -88,12 +82,12 @@ func TestProfilesAreComplete(t *testing.T) {
 // Exact, like the equality checks it replaced: a caller uses the string as
 // given afterwards (unit names, reload commands).
 func TestLookupIsExact(t *testing.T) {
-	for _, in := range []string{"openresty", "cfm-edge"} {
+	for _, in := range []string{"cfm-edge"} {
 		if !IsEdge(in) {
 			t.Errorf("IsEdge(%q) = false", in)
 		}
 	}
-	for _, in := range []string{"", "nginx", "httpd", "angie", "angie2", "open", "Angie", "cfm", "CFM-EDGE", "cfm-edge.service", " openresty ", "openresty.service"} {
+	for _, in := range []string{"", "nginx", "httpd", "angie", "angie2", "open", "Angie", "cfm", "CFM-EDGE", "cfm-edge.service", "openresty", " openresty ", "openresty.service"} {
 		if IsEdge(in) {
 			t.Errorf("IsEdge(%q) = true", in)
 		}

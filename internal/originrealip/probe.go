@@ -83,7 +83,7 @@ type Probe struct {
 }
 
 // edgeHeaders are the headers every edge origin location sets to the client
-// (configs/openresty.conf, configs/cfm-edge.conf), lower-cased.
+// (configs/cfm-edge.conf), lower-cased.
 var edgeHeaders = map[string]bool{
 	"x-real-ip":        true,
 	"x-forwarded-for":  true,
@@ -890,7 +890,7 @@ func (l layout) lsNativeMatch(b []byte) bool {
 }
 
 // listenerNames maps the process names that can own :80 to their family. The
-// CFM edge (openresty / cfm-edge) listens on its own ports and is never the origin.
+// CFM edge (cfm-edge) listens on its own ports and is never the origin.
 var listenerNames = map[string]string{
 	"litespeed": StackLiteSpeed, "lshttpd": StackLiteSpeed,
 	"httpd": StackApache, "apache2": StackApache,

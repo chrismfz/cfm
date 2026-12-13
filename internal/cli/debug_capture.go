@@ -107,7 +107,7 @@ func procCmdline(pid int) string {
 }
 
 // filterCFMManagedWorkers narrows a list of "worker process" PIDs to
-// those that belong to a CFM-managed edge (cfm-edge / openresty),
+// those that belong to a CFM-managed edge (cfm-edge),
 // dropping unrelated worker processes such as the cPanel-stack
 // `nginx` master, imunify360-webs, or any other vendor-shipped HTTP
 // server that happens to use the "worker process" naming convention.
@@ -115,22 +115,20 @@ func procCmdline(pid int) string {
 // Every edge's workers are titled "nginx: worker process", so the binary
 // alone does not tell them apart from cPanel's nginx: check the parent
 // (master) process's cmdline for one of the path tokens a CFM edge's
-// master carries (the cfm-edge binary or its -c, the openresty prefix,
-// the /usr/share/cfm/ config source install-openresty.sh passes).
+// master carries (the cfm-edge binary or its -c, CFM's own paths).
 //
 // Returns only PIDs we're confident are CFM-managed. Drops everything
 // else; manifest in the caller records the dropped count for the
 // operator's visibility.
 func filterCFMManagedWorkers(workerPIDs []int) []int {
 	cfmMasterTokens := []string{
-		"/usr/share/cfm/",            // /usr/share/cfm/configs/openresty.conf (install-openresty.sh:464)
-		"/usr/local/openresty/nginx", // openresty prefix path (install-openresty.sh:466)
-		"/usr/sbin/cfm-edge",         // cfm-edge master: "nginx: master process /usr/sbin/cfm-edge"
-		"/etc/cfm-edge/",             // a cfm-edge started with an explicit -c
-		"/etc/cfm/",                  // any future direct -c reference
-		"/var/lib/cfm/",              // cfm-managed temp/cert/state paths
-		"/var/run/cfm/",              // bridge socket paths
-		"cfm_nginx.conf",             // future possibility
+		"/usr/share/cfm/",    // a master started straight from CFM's reference config
+		"/usr/sbin/cfm-edge", // cfm-edge master: "nginx: master process /usr/sbin/cfm-edge"
+		"/etc/cfm-edge/",     // a cfm-edge started with an explicit -c
+		"/etc/cfm/",          // any future direct -c reference
+		"/var/lib/cfm/",      // cfm-managed temp/cert/state paths
+		"/var/run/cfm/",      // bridge socket paths
+		"cfm_nginx.conf",     // future possibility
 	}
 	out := make([]int, 0, len(workerPIDs))
 	for _, pid := range workerPIDs {

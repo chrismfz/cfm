@@ -88,11 +88,10 @@ var actionSupersedes = map[string]string{actionRestartSpamd: actionReloadSpamd}
 // Decided per edge engine, never derived from edgeengine.Profiles (CLAUDE.md
 // §5): a remote write into an edge's config is the widest door here. cfm-edge
 // (/etc/cfm-edge/) is deliberately absent: nothing cfm-web
-// distributes lands there, and CFM's Lua ships only in /var/lib/cfm/lua.
+// distributes lands there, and CFM's Lua ships only in /var/lib/cfm/lua. The
+// OpenResty conf and Lua dirs went with OpenResty support (2026-12-13).
 var syncAllowedPrefixes = []string{
 	"/etc/cfm/",
-	"/usr/local/openresty/nginx/conf/",
-	"/usr/local/openresty/nginx/lua/",
 	"/etc/mail/spamassassin/",
 	rspamdCustomDir, // myip-*.cf only (rspamdContentRefusal)
 }

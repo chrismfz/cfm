@@ -15,17 +15,12 @@ import "strings"
 //     `-t` probes; display order).
 //   - fileOrder is the FILE-PRECEDENCE order of the lists where the first
 //     readable file wins (trusted_proxies.conf, the worker `user` line, the
-//     legacy Lua token, the edge logs' equal-mtime tiebreak). It has always
-//     been OpenResty first there, and keeping it is what makes this refactor
-//     behaviour-neutral.
+//     legacy Lua token, the edge logs' equal-mtime tiebreak).
 //
-// cfm-edge is LAST in both orders: on every node without it the lists are the
-// old ones plus a trailing entry that matches nothing. On a node switched to
-// cfm-edge with the old engine still installed, a first-readable list takes
-// the old engine's copy: that is right only while CFM's sidecar deploy
-// refreshes every installed engine's copy, cfm-edge's included (the
-// packaging change that adopts cfm-edge must do it). The logs are picked
-// from the one active engine's dir first, else by mtime (edgelog.availableFrom).
+// cfm-edge is the only engine since Angie and OpenResty support were removed
+// (2026-12-13). The table and the two orders stay: code that counted engines
+// counts with > 1, and a future engine is one Profile plus its place in
+// fileOrder.
 
 // Profile is one in-path edge engine as CFM installs and manages it.
 type Profile struct {
@@ -40,9 +35,8 @@ type Profile struct {
 	// (cfm-panel-listeners.conf, trusted_proxies.conf, ...).
 	ConfDir string
 	// PathMarker attributes a config path to this engine (dnat's panel
-	// listener files): a path containing it is the engine's. Deliberately the
-	// marker the attribution always used, which is wider than ConfDir for
-	// OpenResty (any "/openresty/" path, e.g. under /opt/openresty).
+	// listener files): a path containing it is the engine's. It may be wider
+	// than ConfDir (OpenResty's was any "/openresty/" path).
 	PathMarker string
 	// MainConf is the engine's main config file.
 	MainConf string
@@ -71,18 +65,6 @@ func (p Profile) LogPath(name string) string { return p.LogDir + "/" + name }
 // Profiles, in detection order (see the package comment above).
 var Profiles = []Profile{
 	{
-		Name:            "openresty",
-		Binaries:        []string{"/usr/local/openresty/nginx/sbin/nginx", "/opt/openresty/nginx/sbin/nginx"},
-		Commands:        []string{"openresty"},
-		ConfDir:         "/usr/local/openresty/nginx/conf",
-		PathMarker:      "/openresty/",
-		MainConf:        "/usr/local/openresty/nginx/conf/nginx.conf",
-		LogDir:          "/usr/local/openresty/nginx/logs",
-		LegacyLuaDir:    "/usr/local/openresty/nginx/lua",
-		ConfigHookPaths: []string{"/usr/local/openresty/nginx/conf/nginx-cfm.conf", "/usr/local/openresty/nginx/conf/openresty-cfm-tsv.conf", "/usr/local/openresty/nginx/conf/nginx.conf"},
-		ProcessAliases:  []string{"openresty", "nginx"},
-	},
-	{
 		// cfm-edge: CFM's own edge package (nginx.org nginx + the OpenResty Lua
 		// set, chrismfz/cfm-edge), laid out like a distro package. CFM's Lua
 		// lives in the shared /var/lib/cfm/lua from day one, so it has no
@@ -103,7 +85,7 @@ var Profiles = []Profile{
 }
 
 // fileOrder is the file-precedence order (see the package comment above).
-var fileOrder = []string{"openresty", "cfm-edge"}
+var fileOrder = []string{"cfm-edge"}
 
 // CanonicalLuaToken is the shared, current location of cfm_token.lua.
 const CanonicalLuaToken = "/var/lib/cfm/lua/cfm_token.lua"
@@ -130,7 +112,7 @@ func Lookup(name string) (Profile, bool) {
 	return Profile{}, false
 }
 
-// NameList is the engine names joined for a message ("openresty/cfm-edge").
+// NameList is the engine names joined for a message ("cfm-edge", or "a/b").
 func NameList() string { return strings.Join(Names(), "/") }
 
 // IsEdge reports whether name is exactly a CFM edge engine's name.

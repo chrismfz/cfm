@@ -20,7 +20,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Removed
+- OpenResty support. cfm-edge is the only edge now: `install-openresty.sh`,
+  `configs/openresty.conf`, its TSV-log include, the render script and its
+  guard are gone, and `configs/cfm-edge.conf` is the edge config's source.
+  CFM no longer detects, reloads, deploys to or reports an OpenResty edge
+  (`cfm status` / `cfm health`, `cfm edge`, the listen-v6 script, the
+  package's edge reload and config deploy, the MCP tools), and agent file sync
+  and the upload bridge no longer accept OpenResty's directories. An upgrade
+  removes the old `openresty.service.d/cfm-listen-v6.conf` and
+  `logrotate.service.d/cfm-openresty.conf` drop-ins and warns loudly when an
+  OpenResty binary is still installed (its config is no longer deployed or
+  reloaded; move the node to cfm-edge with `install-edge.sh`, whose report
+  still names a running OpenResty as the edge to switch from). Package removal still cleans every
+  old OpenResty path.
 
 ## 2026.12.13
 

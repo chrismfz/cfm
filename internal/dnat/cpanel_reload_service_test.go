@@ -11,37 +11,6 @@ import (
 	"cfm/internal/systemdunit"
 )
 
-func TestReloadPanelListenerService_OpenrestyActivePrefersOpenresty(t *testing.T) {
-	origExec := execCommand
-	origDetect := panelListenerServiceDetector
-	t.Cleanup(func() {
-		execCommand = origExec
-		panelListenerServiceDetector = origDetect
-	})
-
-	panelListenerServiceDetector = func() string { return "openresty" }
-	var calls []string
-	execCommand = func(name string, args ...string) *exec.Cmd {
-		calls = append(calls, strings.TrimSpace(name+" "+strings.Join(args, " ")))
-		if name == "systemctl" && len(args) == 2 && args[0] == "reload" && args[1] == "openresty" {
-			return exec.Command("sh", "-c", "exit 0")
-		}
-		return exec.Command("sh", "-c", "exit 1")
-	}
-
-	if err := reloadPanelListenerService(); err != nil {
-		t.Fatalf("reload listener service: %v", err)
-	}
-	if len(calls) == 0 || calls[0] != "systemctl reload openresty" {
-		t.Fatalf("expected first command to be openresty reload, got %v", calls)
-	}
-	for _, call := range calls {
-		if strings.Contains(call, "cfm-edge") {
-			t.Fatalf("resolved OpenResty must never fall through to cfm-edge, got %v", calls)
-		}
-	}
-}
-
 func TestReloadPanelListenerService_PrimaryFailureDoesNotStartInactivePeer(t *testing.T) {
 	origExec := execCommand
 	origDetect := panelListenerServiceDetector
@@ -50,12 +19,13 @@ func TestReloadPanelListenerService_PrimaryFailureDoesNotStartInactivePeer(t *te
 		panelListenerServiceDetector = origDetect
 	})
 
+	withSecondEdgeProfile(t)
 	panelListenerServiceDetector = func() string { return "cfm-edge" }
 	var calls []string
 	execCommand = func(name string, args ...string) *exec.Cmd {
 		call := strings.TrimSpace(name + " " + strings.Join(args, " "))
 		calls = append(calls, call)
-		if strings.Contains(call, "openresty") {
+		if strings.Contains(call, "edge2") {
 			// This would succeed if the implementation incorrectly crossed over.
 			return exec.Command("sh", "-c", "exit 0")
 		}
@@ -67,7 +37,7 @@ func TestReloadPanelListenerService_PrimaryFailureDoesNotStartInactivePeer(t *te
 		t.Fatal("expected the cfm-edge reload failure to be returned")
 	}
 	for _, call := range calls {
-		if strings.Contains(call, "openresty") {
+		if strings.Contains(call, "edge2") {
 			t.Fatalf("must not start/reload inactive peer after cfm-edge failure, got %v", calls)
 		}
 	}
@@ -126,7 +96,7 @@ func TestReloadPanelListenerService_NoAuthoritativeServiceFailsWithoutGuessing(t
 
 	err := reloadPanelListenerService()
 	if err == nil {
-		t.Fatal("expected unknown edge service to fail rather than start cfm-edge/OpenResty arbitrarily")
+		t.Fatal("expected unknown edge service to fail rather than start an edge arbitrarily")
 	}
 	if !strings.Contains(err.Error(), "no authoritative edge service ("+edgeengine.NameList()+")") {
 		t.Fatalf("unexpected error: %v", err)
@@ -183,25 +153,11 @@ func withPanelServiceDetectionTest(t *testing.T, states map[string]systemdunit.S
 	})
 }
 
-func TestDetectActivePanelListenerService_ActiveEnabledOpenrestyOverridesStaleCfmEdgeConfig(t *testing.T) {
-	tmp := t.TempDir()
-	edgePath := filepath.Join(tmp, "etc/cfm-edge/cfm-panel-listeners.conf")
-	openrestyPath := filepath.Join(tmp, "usr/local/openresty/nginx/conf/cfm-panel-listeners.conf")
-	writePanelListenerTestConfig(t, edgePath, `server { access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua; }`)
-	writePanelListenerTestConfig(t, openrestyPath, `server { access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua; }`)
-	withPanelServiceDetectionTest(t, map[string]systemdunit.Status{
-		"openresty.service": {Active: true, Enabled: true, ActiveState: "active", EnabledState: "enabled"},
-	}, true, "", []string{edgePath, openrestyPath})
-
-	if got := detectActivePanelListenerService(); got != "openresty" {
-		t.Fatalf("service=%q, want openresty", got)
-	}
-}
-
 func TestDetectActivePanelListenerService_BothActiveIsAmbiguous(t *testing.T) {
+	withSecondEdgeProfile(t)
 	withPanelServiceDetectionTest(t, map[string]systemdunit.Status{
-		"cfm-edge.service":     {Active: true, Enabled: false, ActiveState: "active", EnabledState: "disabled"},
-		"openresty.service": {Active: true, Enabled: true, ActiveState: "active", EnabledState: "enabled"},
+		"cfm-edge.service": {Active: true, Enabled: false, ActiveState: "active", EnabledState: "disabled"},
+		"edge2.service":    {Active: true, Enabled: true, ActiveState: "active", EnabledState: "enabled"},
 	}, true, "", nil)
 
 	if got := detectActivePanelListenerService(); got != panelListenerServiceAmbiguous {
@@ -210,9 +166,10 @@ func TestDetectActivePanelListenerService_BothActiveIsAmbiguous(t *testing.T) {
 }
 
 func TestDetectActivePanelListenerService_BothActiveEnabledIsAmbiguous(t *testing.T) {
+	withSecondEdgeProfile(t)
 	withPanelServiceDetectionTest(t, map[string]systemdunit.Status{
-		"cfm-edge.service":     {Active: true, Enabled: true, ActiveState: "active", EnabledState: "enabled"},
-		"openresty.service": {Active: true, Enabled: true, ActiveState: "active", EnabledState: "enabled"},
+		"cfm-edge.service": {Active: true, Enabled: true, ActiveState: "active", EnabledState: "enabled"},
+		"edge2.service":    {Active: true, Enabled: true, ActiveState: "active", EnabledState: "enabled"},
 	}, true, "", nil)
 
 	if got := detectActivePanelListenerService(); got != panelListenerServiceAmbiguous {
@@ -223,8 +180,7 @@ func TestDetectActivePanelListenerService_BothActiveEnabledIsAmbiguous(t *testin
 // cfm-edge alone is an ordinary edge to the resolver.
 func TestDetectActivePanelListenerService_CfmEdgeActive(t *testing.T) {
 	withPanelServiceDetectionTest(t, map[string]systemdunit.Status{
-		"openresty.service": {Active: false, Enabled: true, ActiveState: "inactive", EnabledState: "enabled"},
-		"cfm-edge.service":  {Active: true, Enabled: true, ActiveState: "active", EnabledState: "enabled"},
+		"cfm-edge.service": {Active: true, Enabled: true, ActiveState: "active", EnabledState: "enabled"},
 	}, true, "", nil)
 
 	if got := detectActivePanelListenerService(); got != "cfm-edge" {
@@ -234,8 +190,7 @@ func TestDetectActivePanelListenerService_CfmEdgeActive(t *testing.T) {
 
 func TestDetectActivePanelListenerService_NoActiveUsesUniqueEnabledIntent(t *testing.T) {
 	withPanelServiceDetectionTest(t, map[string]systemdunit.Status{
-		"cfm-edge.service":     {Active: false, Enabled: true, ActiveState: "inactive", EnabledState: "enabled"},
-		"openresty.service": {Active: false, Enabled: false, ActiveState: "inactive", EnabledState: "disabled"},
+		"cfm-edge.service": {Active: false, Enabled: true, ActiveState: "inactive", EnabledState: "enabled"},
 	}, true, "", nil)
 
 	if got := detectActivePanelListenerService(); got != "cfm-edge" {
@@ -304,4 +259,24 @@ func TestReloadPanelListenerService_StoppedEdgeSaysNotRunning(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "cfm-edge is not running") {
 		t.Fatalf("want a not-running error, got %v", err)
 	}
+}
+
+// withSecondEdgeProfile adds a fake second edge engine for the test, so the
+// "more than one edge" rules (CLAUDE.md §5: count with > 1) stay covered now
+// that cfm-edge is the only real engine.
+func withSecondEdgeProfile(t *testing.T) {
+	t.Helper()
+	orig := edgeengine.Profiles
+	edgeengine.Profiles = append(append([]edgeengine.Profile(nil), orig...), edgeengine.Profile{
+		Name:            "edge2",
+		Binaries:        []string{"/nonexistent/edge2"},
+		Commands:        []string{"edge2"},
+		ConfDir:         "/nonexistent/edge2/conf",
+		PathMarker:      "/nonexistent/edge2/",
+		MainConf:        "/nonexistent/edge2/conf/nginx.conf",
+		LogDir:          "/nonexistent/edge2/logs",
+		ConfigHookPaths: []string{"/nonexistent/edge2/conf/trusted_proxies.conf"},
+		ProcessAliases:  []string{"edge2"},
+	})
+	t.Cleanup(func() { edgeengine.Profiles = orig })
 }

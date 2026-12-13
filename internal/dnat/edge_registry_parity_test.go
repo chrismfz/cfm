@@ -6,27 +6,27 @@ import (
 )
 
 // The dnat edge lists take their values from edgeengine.Profiles; these pin
-// what they held as literals before (less Angie, removed 2026-12-13).
+// what they held as literals before (less Angie and OpenResty, both removed
+// 2026-12-13).
 func TestDNATEdgeListsUnchangedByTheEdgeRegistry(t *testing.T) {
 	if want := []string{
-		"/usr/local/openresty/nginx/conf/cfm-panel-listeners.conf",
 		"/etc/cfm-edge/cfm-panel-listeners.conf",
 		"configs/cfm-panel-listeners.conf.in",
 	}; !reflect.DeepEqual(panelListenerChallengeConfigPaths, want) {
 		t.Errorf("panelListenerChallengeConfigPaths = %v, want %v", panelListenerChallengeConfigPaths, want)
 	}
-	if want := []string{"openresty", "cfm-edge"}; !reflect.DeepEqual(edgeCommands(), want) {
+	if want := []string{"cfm-edge"}; !reflect.DeepEqual(edgeCommands(), want) {
 		t.Errorf("edgeCommands() = %v, want %v", edgeCommands(), want)
 	}
 	for path, want := range map[string]string{
 		"/etc/angie/cfm-panel-listeners.conf":                            "",
-		"/usr/local/openresty/nginx/conf/cfm-panel-listeners.conf":       "openresty",
+		"/usr/local/openresty/nginx/conf/cfm-panel-listeners.conf":       "",
 		"/tmp/x/etc/angie/cfm-panel-listeners.conf":                      "",
-		"/tmp/x/usr/local/openresty/nginx/conf/cfm-panel-listeners.conf": "openresty",
+		"/tmp/x/usr/local/openresty/nginx/conf/cfm-panel-listeners.conf": "",
 		"configs/cfm-panel-listeners.conf.in":                            "",
-		// The marker the attribution always used: any "/openresty/" path.
-		"/opt/openresty/nginx/conf/cfm-panel-listeners.conf": "openresty",
-		"/srv/openresty/conf/x.conf":                         "openresty",
+		// OpenResty paths are no longer an edge's.
+		"/opt/openresty/nginx/conf/cfm-panel-listeners.conf": "",
+		"/srv/openresty/conf/x.conf":                         "",
 		"/etc/angiex/cfm-panel-listeners.conf":               "",
 		"/etc/cfm-edge/cfm-panel-listeners.conf":             "cfm-edge",
 		"/tmp/x/etc/cfm-edge/cfm-panel-listeners.conf":       "cfm-edge",
@@ -39,7 +39,7 @@ func TestDNATEdgeListsUnchangedByTheEdgeRegistry(t *testing.T) {
 }
 
 func TestWorkerUserConfsUnchangedByTheEdgeRegistry(t *testing.T) {
-	want := []string{"/etc/nginx/nginx.conf", "/usr/local/openresty/nginx/conf/nginx.conf", "/etc/cfm-edge/nginx.conf"}
+	want := []string{"/etc/nginx/nginx.conf", "/etc/cfm-edge/nginx.conf"}
 	if !reflect.DeepEqual(workerUserConfs(), want) {
 		t.Fatalf("workerUserConfs() = %v, want %v", workerUserConfs(), want)
 	}

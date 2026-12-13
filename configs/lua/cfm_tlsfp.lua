@@ -106,7 +106,7 @@ end
 -- blocks and would_deny rows from those visitors were charged to it. An armed
 -- policy on it would have hit every visitor of those vhosts.
 --
--- Same test the confs use for X-Forwarded-Proto (openresty.conf/cfm-edge.conf):
+-- Same test the confs use for X-Forwarded-Proto (cfm-edge.conf):
 -- the realip module rewrites $remote_addr ONLY when the peer
 -- ($realip_remote_addr) is in set_real_ip_from, so two different non-empty
 -- addresses mean "trusted proxy" and a direct client can never make them differ.

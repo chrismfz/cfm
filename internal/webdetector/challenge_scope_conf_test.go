@@ -53,7 +53,7 @@ func exactLocations(t *testing.T, conf, path string) []string {
 func TestVerifyLocations_WebListenersClearTheScopeHeaders(t *testing.T) {
 	clearPanel := regexp.MustCompile(`proxy_set_header\s+X-CFM-Panel-Port\s+"";`)
 	clearPort := regexp.MustCompile(`proxy_set_header\s+X-Forwarded-Port\s+"";`)
-	for _, f := range []string{"../../configs/openresty.conf", "../../configs/cfm-edge.conf"} {
+	for _, f := range []string{"../../configs/cfm-edge.conf"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatalf("read %s: %v", f, err)
@@ -96,7 +96,7 @@ func TestChallengeLocations_WebListenersStampHostAndClearScope(t *testing.T) {
 	stampHost := regexp.MustCompile(`proxy_set_header\s+X-Forwarded-Host\s+\$host;`)
 	clearPanel := regexp.MustCompile(`proxy_set_header\s+X-CFM-Panel-Port\s+"";`)
 	clearPort := regexp.MustCompile(`proxy_set_header\s+X-Forwarded-Port\s+"";`)
-	for _, f := range []string{"../../configs/openresty.conf", "../../configs/cfm-edge.conf"} {
+	for _, f := range []string{"../../configs/cfm-edge.conf"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatalf("read %s: %v", f, err)
@@ -119,7 +119,7 @@ func TestChallengeLocations_WebListenersStampHostAndClearScope(t *testing.T) {
 // that passed the client's header would let a direct client claim either way.
 func TestChallengeLocations_SetRelayedFromTheTrustedPeerMap(t *testing.T) {
 	set := regexp.MustCompile(`proxy_set_header\s+X-CFM-Relayed\s+\$xfp_trusted_peer;`)
-	for _, f := range []string{"../../configs/openresty.conf", "../../configs/cfm-edge.conf"} {
+	for _, f := range []string{"../../configs/cfm-edge.conf"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatalf("read %s: %v", f, err)
@@ -146,7 +146,7 @@ func TestChallengeLocations_SetRelayedFromTheTrustedPeerMap(t *testing.T) {
 // cfm.lua SENT to the challenge, which the arm ledger and Signal P count.
 func TestCFMOwnLocations_LabelTheirUpstream(t *testing.T) {
 	label := regexp.MustCompile(`(?m)^\s*set\s+\$cfm_upstream\s+"cfm_own";`)
-	for _, f := range []string{"../../configs/openresty.conf", "../../configs/cfm-edge.conf"} {
+	for _, f := range []string{"../../configs/cfm-edge.conf"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatalf("read %s: %v", f, err)

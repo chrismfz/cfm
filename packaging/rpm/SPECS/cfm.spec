@@ -246,7 +246,7 @@ for d in /var/lib/cfm/nginx/client_body_temp /var/lib/cfm/nginx/proxy_temp; do
 done
 
 # Site Cache — provision the cache dirs BEFORE the deploy helper
-# below runs the edge config test (`cfm-edge -t` / `openresty -t`): every proxy_cache_path dir must exist
+# below runs the edge config test (`cfm-edge -t`): every proxy_cache_path dir must exist
 # for the config test to pass (a missing /var/cache/nginx parent is an [emerg],
 # so on a first install the packaged conf was silently not deployed). The
 # helper also makes the parent traversable by the cfm workers and purges a
@@ -311,7 +311,7 @@ fi
 # perms — both prerequisites for a clean init_worker_by_lua run.
 if command -v systemctl >/dev/null 2>&1; then
     sleep 2
-    for svc in openresty.service cfm-edge.service; do
+    for svc in cfm-edge.service; do
         if systemctl is-active --quiet "$svc" 2>/dev/null; then
             echo "CFM: reloading $svc to apply updated config..."
             if ! systemctl reload "$svc"; then

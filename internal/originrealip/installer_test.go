@@ -9,15 +9,16 @@ import (
 	"testing"
 )
 
-// The two edge installers run `cfm realip fix` through ensure_origin_realip and
-// must never fail the install over it: the edge works either way. This runs the
-// function from each script against a fake cfm.
+// The edge installer (install-edge.sh; install-openresty.sh was removed with
+// OpenResty on 2026-12-13) runs `cfm realip fix` through ensure_origin_realip
+// and must never fail the install over it: the edge works either way. This
+// runs the function from the script against a fake cfm.
 func TestInstallersEnsureOriginRealIP(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
 	fnRe := regexp.MustCompile(`(?ms)^ensure_origin_realip\(\) \{.*?^\}\n`)
-	for _, script := range []string{"install-openresty.sh"} {
+	for _, script := range []string{"install-edge.sh"} {
 		src, err := os.ReadFile(filepath.Join("..", "..", "scripts", script))
 		if err != nil {
 			t.Fatal(err)
@@ -37,10 +38,10 @@ func TestInstallersEnsureOriginRealIP(t *testing.T) {
 			want    string
 			wantRun bool
 		}{
-			{"trusted", "0", "", "making the origin trust", true},
+			{"trusted", "0", "", "", true},
 			{"manual step / failure", "1", "", "not set automatically", true},
-			{"old cfm without the command", "2", "", "has no 'realip' command", true},
-			{"cfm not installed", "", "", "cfm is not installed yet", false},
+			{"old cfm without the command", "2", "", "not set automatically", true},
+			{"cfm not installed", "", "", "cfm is not on PATH", false},
 			{"skipped", "0", "CFM_SKIP_REALIP=1", "skipped", false},
 		}
 		for _, c := range cases {
@@ -52,7 +53,7 @@ func TestInstallersEnsureOriginRealIP(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			prog := "set -euo pipefail\nlog() { echo \"[+] $*\"; }\nwarn() { echo \"[!] $*\"; }\n" + string(fn) + "ensure_origin_realip\necho END\n"
+			prog := "set -euo pipefail\nlog() { echo \"[+] $*\"; }\nwarn() { echo \"[!] $*\"; }\ncommand_exists() { command -v \"$1\" >/dev/null 2>&1; }\n" + string(fn) + "ensure_origin_realip\necho END\n"
 			bash, _ := exec.LookPath("bash")
 			cmd := exec.Command(bash, "-c", prog)
 			// PATH holds the fake cfm (if any) and nothing else: the function

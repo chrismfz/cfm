@@ -7,9 +7,9 @@ import (
 
 // DefaultUnits takes its edge engines from edgeengine.Profiles; this pins the
 // list it produced as a literal before, so the move changed nothing (less
-// Angie, removed 2026-12-13).
+// Angie and OpenResty, both removed 2026-12-13).
 func TestDefaultUnitsUnchangedByTheEdgeRegistry(t *testing.T) {
-	want := []string{"cfm", "openresty", "cfm-edge", "nginx", "httpd", "apache2", "lsws", "lshttpd",
+	want := []string{"cfm", "cfm-edge", "nginx", "httpd", "apache2", "lsws", "lshttpd",
 		"mariadb", "mysql", "mysqld", "postgresql", "exim", "dovecot", "postfix",
 		"named", "bind9", "pdns", "redis", "memcached", "pure-ftpd", "proftpd", "vsftpd",
 		"sshd", "ssh", "crond", "cron", "fail2ban", "cpanel", "cpsrvd", "imunify360"}

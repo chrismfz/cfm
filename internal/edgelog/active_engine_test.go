@@ -78,6 +78,13 @@ func TestProbeActiveLogDir_ExactlyOneActive(t *testing.T) {
 	origRun, origLook := edgeengine.SystemctlRunner, edgeengine.LookPath
 	t.Cleanup(func() { edgeengine.SystemctlRunner, edgeengine.LookPath = origRun, origLook })
 	edgeengine.LookPath = func(string) (string, error) { return "/bin/systemctl", nil }
+	// cfm-edge is the only engine: a fake second one keeps the "two active =
+	// unknown" rule covered (code counts engines with > 1).
+	origProfiles := edgeengine.Profiles
+	t.Cleanup(func() { edgeengine.Profiles = origProfiles })
+	edgeengine.Profiles = append(append([]edgeengine.Profile(nil), origProfiles...), edgeengine.Profile{
+		Name: "edge2", LogDir: "/nonexistent/edge2/logs",
+	})
 	names := edgeengine.Names()
 	if len(names) < 2 {
 		t.Fatalf("need at least two engines, have %v", names)

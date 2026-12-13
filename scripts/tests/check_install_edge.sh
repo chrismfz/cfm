@@ -18,7 +18,7 @@
 # 4. It parses (bash -n).
 # 5. The empty cfm-edge logs its config tests create are dropped again, never
 #    while cfm-edge may run, a symlinked log dir included.
-# 6. The installers (edge, openresty) re-run themselves under
+# 6. The installer (install-edge.sh) re-runs itself under
 #    bash when started with `sh`, before any step: under sh they used to run
 #    their first steps and fail half-way (EL8: bash 4.4 in POSIX mode refuses
 #    `<(...)`; Debian: dash). The guard is run here for real, with arguments
@@ -320,12 +320,12 @@ for fn in adopt_cfm_edge ensure_edge_listen_v6 print_next_steps; do
     || fail "$SCRIPT $fn: the cfm-edge config test must sit between snapshot_edge_logs and drop_test_created_logs"
 done
 
-# 6. sh -> bash re-exec guard in each installer, before any step.
+# 6. sh -> bash re-exec guard in the installer, before any step.
 guard_tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp:-}" "$guard_tmp"' EXIT   # keeps the earlier trap's cleanup
 mkdir "$guard_tmp/a dir"   # a path with a space: the re-run must quote it
 printf 'set -o posix\n' >"$guard_tmp/posix.env"
-for inst in scripts/install-edge.sh scripts/install-openresty.sh; do
+for inst in scripts/install-edge.sh; do
   [ -f "$inst" ] || fail "$inst missing"
   bash -n "$inst" || fail "$inst does not parse"
   g_start="$(grep -n -m1 '^case "${BASH_VERSION:-}:${SHELLOPTS:-}" in$' "$inst" | cut -d: -f1 || true)"

@@ -7,27 +7,23 @@ import (
 
 // The candidate lists take their edge log paths from edgeengine.Profiles; this
 // pins the lists (order included: it is the equal-mtime tiebreak) they held as
-// literals before (less Angie, removed 2026-12-13), plus cfm-edge's paths
-// after each engine group.
+// literals before (less Angie and OpenResty, both removed 2026-12-13), now cfm-edge's paths only
+// (and plain nginx's, which the lists always appended last).
 func TestLogCandidatesUnchangedByTheEdgeRegistry(t *testing.T) {
 	cases := []struct {
 		name      string
 		got, want []string
 	}{
 		{"accessLogCandidates", accessLogCandidates, []string{
-			"/usr/local/openresty/nginx/logs/access.log",
 			"/var/log/cfm-edge/access.log",
-			"/usr/local/openresty/nginx/logs/access.cfm.log",
 			"/var/log/cfm-edge/access.cfm.log",
 			"/var/log/nginx/access.log",
 		}},
 		{"errorLogCandidates", errorLogCandidates, []string{
-			"/usr/local/openresty/nginx/logs/error.log",
 			"/var/log/cfm-edge/error.log",
 			"/var/log/nginx/error.log",
 		}},
 		{"fullAccessLogCandidates", fullAccessLogCandidates, []string{
-			"/usr/local/openresty/nginx/logs/access.log",
 			"/var/log/cfm-edge/access.log",
 		}},
 	}

@@ -11,10 +11,10 @@
 # keepalive is ON by default since nginx 1.29.7 and is SNI-blind). This gate
 # asserts, purely by static inspection of the reference confs:
 #
-#   openresty.conf and cfm-edge.conf (its render)
+#   configs/cfm-edge.conf
 #     * both cfm_origin_http and cfm_origin_https upstreams carry `keepalive 0;`
 #       (disables the default-on, SNI-blind native pool; Lua owns the 80 pool).
-#   both confs
+#   and
 #     * every HTTPS-origin location — a location INSIDE an `ssl` server block
 #       that proxies over HTTPS to the origin, i.e. `proxy_pass $cfm_pass` or
 #       ANY `proxy_pass https://…` — carries the full trio
@@ -29,7 +29,7 @@
 #       would trip this too — that is by design: it forces a conscious SNI/
 #       session-reuse decision + a gate update rather than silently passing.)
 #
-#   both confs (IPv6)
+#   and (IPv6)
 #     * no `proxy_pass http(s)://$server_addr…` (must be $cfm_origin_addr), the
 #       $cfm_origin_addr map exists, and no balancer fallback hands a bare
 #       ngx.var.server_addr to set_current_peer.
@@ -40,7 +40,6 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-ORT=configs/openresty.conf
 EDG=configs/cfm-edge.conf
 fail=0
 err() { echo "❌ [origin-ka-config] $*" >&2; fail=1; }
@@ -60,8 +59,8 @@ upstream_keepalive_state() {
   ' "$1"
 }
 
-# ── Both confs: both origin upstreams MUST disable the native pool ───────────
-for conf in "$ORT" "$EDG"; do
+# ── Both origin upstreams MUST disable the native pool ───────────
+for conf in "$EDG"; do
 for up in cfm_origin_http cfm_origin_https; do
   st=$(upstream_keepalive_state "$conf" "$up")
   case "$st" in
@@ -88,7 +87,7 @@ if grep -Eq '^[[:space:]]*keepalive[[:space:]]+[1-9][0-9]*[[:space:]]*;' "$conf"
 fi
 done
 
-# ── Both confs: every HTTPS-origin location carries the full SNI-safe trio ────
+# ── Every HTTPS-origin location carries the full SNI-safe trio ────
 # A pure count/adjacency check has a blind spot: deleting BOTH the
 # proxy_ssl_name and proxy_ssl_session_reuse lines from one HTTPS-origin
 # location still "passes" (fewer proxy_ssl_name, remaining ones still paired).
@@ -101,7 +100,7 @@ done
 #
 # Assumes CFM config style: `location ... {` opens on one line and location
 # match patterns contain no literal '{'. True for the whole current config.
-for f in "$ORT" "$EDG"; do
+for f in "$EDG"; do
   # (a) location-aware completeness (the real regression guard).
   missing=$(awk '
     /^[[:space:]]*server[[:space:]]*\{/          { in_ssl=0 }                 # new server: reset
@@ -158,7 +157,7 @@ done
 # balancer peer — bare, nginx reads "2001:db8::1:443" as host "2001" plus an
 # invalid port ("invalid port in upstream") — and (b) an IPv6 source address:
 # the server-level `proxy_bind 127.0.0.1` cannot be bound on an IPv6 socket
-# (bind() EINVAL). So in both confs:
+# (bind() EINVAL). So in the conf:
 #   * no proxy_pass to a bare $server_addr / ${server_addr} (any scheme form,
 #     e.g. $scheme://$server_addr);
 #   * the $cfm_origin_addr, $cfm_origin_bind and $cfm_pass_bind maps exist
@@ -182,7 +181,7 @@ done
 # The Lua sides are tested by cfm_origin_ka_test.lua and
 # cfm_origin_pass_v6_test.lua. These checks are awk programs (no grep exit
 # codes to get wrong); awk failing to run fails the check under set -e.
-for f in "$ORT" "$EDG"; do
+for f in "$EDG"; do
   v6err=$(awk '
     function bad(m) { print FILENAME ":" NR ": " m; }
     /^[[:space:]]*proxy_pass[[:space:]]+[^[:space:];]*\$\{?server_addr\}?/ { bad("proxy_pass to a bare $server_addr (use $cfm_origin_addr)") }
@@ -269,4 +268,4 @@ if [ "$fail" -ne 0 ]; then
   echo "[origin-ka-config] FAILED — see errors above (invariant: 443 origin reuse blocked at every layer)." >&2
   exit 1
 fi
-echo "[origin-ka-config] OK: origin upstreams set keepalive 0 (openresty.conf, cfm-edge.conf); every 443 origin location disables TLS session reuse; origin hops bracket IPv6 and bind its loopback."
+echo "[origin-ka-config] OK: origin upstreams set keepalive 0 (cfm-edge.conf); every 443 origin location disables TLS session reuse; origin hops bracket IPv6 and bind its loopback."

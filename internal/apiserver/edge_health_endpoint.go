@@ -318,7 +318,7 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 		}
 		findings = append(findings, sev.add("origin-421-fingerprint", "critical",
 			itoa(warm421)+" warm-reuse 421s (uct≈0 via cfm_origin_https) in the last "+itoa(accScanned)+" access lines — the cross-SNI 443-reuse signature; "+itoa(recentWarm421)+" in the last "+itoa(int(edgeHealth421FreshWindowSec/60))+"m"+note,
-			warmEv(), "check that the live edge conf has `keepalive 0` in every cfm_origin_* upstream (OpenResty) and `proxy_ssl_session_reuse off` on the 443 origin locations, then reload the edge (edge_error_tail for the 421 lines; check_origin_ka_config.sh checks the reference conf)"))
+			warmEv(), "check that the live edge conf has `keepalive 0` in every cfm_origin_* upstream and `proxy_ssl_session_reuse off` on the 443 origin locations, then reload the edge (edge_error_tail for the 421 lines; check_origin_ka_config.sh checks the reference conf)"))
 	case warm421 > 0:
 		// Warm-reuse 421s exist but ALL are older than the freshness window: the
 		// incident is in the file tail but has stopped (fix/restart took hold).
@@ -423,7 +423,7 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 	case engine == "":
 		findings = append(findings, sev.add("engine-version-trap", "unknown",
 			"could not detect the active edge engine/version", aEv, "check that the edge ("+edgeengine.NameList()+") is running"))
-	case (strings.EqualFold(engine, "openresty") || strings.EqualFold(engine, "cfm-edge") || strings.EqualFold(engine, "nginx")) && nginxBase == "":
+	case (strings.EqualFold(engine, "cfm-edge") || strings.EqualFold(engine, "nginx")) && nginxBase == "":
 		// Engine known but version unreadable: we CANNOT rule out the
 		// nginx>=1.29.7 native-keepalive trap, so this is "unknown", never "ok"
 		// (an all-clear here would mask the exact 421 root cause).
@@ -433,7 +433,7 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 	case trap && knob == "true" && warm421Live:
 		findings = append(findings, sev.add("engine-version-trap", "critical",
 			engineLabel(engine, version)+": native upstream keepalive is ON by default and SNI-blind, ORIGIN_KEEPALIVE is on, and LIVE warm-reuse 421s are present — classic 443 cross-SNI reuse",
-			aEv, "ensure `keepalive 0` on cfm_origin_* (OpenResty) + proxy_ssl_session_reuse off; deploy + edge reload"))
+			aEv, "ensure `keepalive 0` on cfm_origin_* + proxy_ssl_session_reuse off; deploy + edge reload"))
 	case trap && knob == "true":
 		// Knob on, no LIVE warm-reuse 421s (either none at all, or only a resolved
 		// storm still in the file tail — Check B reports that separately). The

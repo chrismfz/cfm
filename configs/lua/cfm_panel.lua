@@ -1155,7 +1155,7 @@ local PANEL_FAIL_OPEN = (os.getenv("CFM_PANEL_FAIL_OPEN") or os.getenv("CFM_FAIL
 -- ─────────────────────────────────────────────────────────────────────────────
 
 
--- Selftest hook used by install-openresty.sh preflight (`resty -e ...`),
+-- Selftest hook used by the panel DNAT diagnostics (internal/dnat/cpanel.go),
 -- which loads this file via dofile() and expects cfm_panel_selftest in _G.
 -- access_by_lua_file re-runs the chunk on every request, so guard the
 -- assignment to once per worker and use rawset() to bypass OpenResty's
@@ -1176,8 +1176,8 @@ if rawget(_G, "cfm_panel_selftest") == nil then
 end
 
 -- CLI/package diagnostics can set this flag to validate the module without
--- falling through into request handling. This keeps installs without OpenResty from
--- depending on OpenResty's `resty` runner; plain lua/luajit can load the file
+-- falling through into request handling. This keeps the check independent of
+-- OpenResty's `resty` runner; plain lua/luajit can load the file
 -- with a small ngx stub and receive the selftest result as dofile() returns.
 if os.getenv("CFM_PANEL_SELFTEST_ONLY") == "1" then
     return cfm_panel_selftest()

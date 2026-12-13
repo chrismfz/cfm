@@ -695,10 +695,10 @@ func runDaemon(args []string) {
 	// AFTER the daemon's first writes elsewhere in startup, races
 	// possible with edge reloads.
 	//
-	// /var/lib/cfm/sslcollector is owned root:cfm 0770 so the OpenResty
+	// /var/lib/cfm/sslcollector is owned root:cfm 0770 so the edge
 	// worker (running as the cfm user) can read the cert snapshot there.
 	// cfmGID is 0 when the cfm group does not exist yet
-	// (install-openresty.sh not yet run): nothing is chowned —
+	// (the package has not created it yet): nothing is chowned —
 	// permissions stay root:root and the daemon logs a warning when the
 	// socket server starts.
 	//

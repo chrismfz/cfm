@@ -330,7 +330,7 @@ local bf_ok, bf = pcall(require, "cfm_body_facts")
 local wdet_ok, wdet = pcall(require, "cfm_waf_detectors")
 
 -- HTTP/3 Alt-Svc emission is intentionally NOT hooked here. It lives in a
--- server-level header_filter_by_lua_block (see openresty.conf / cfm-edge.conf)
+-- server-level header_filter_by_lua_block (see cfm-edge.conf)
 -- so every served response is covered regardless of which allow path fires
 -- (Step 4, clearance-cookie fast-path, panel/self-IP bypass, ...). Wiring
 -- it into the access phase would silently miss the clearance-cookie path

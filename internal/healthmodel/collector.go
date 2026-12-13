@@ -742,14 +742,8 @@ func normalizeFrontendProcessToken(raw string) string {
 	if s == "" {
 		return ""
 	}
-	if strings.Contains(s, "/openresty/") {
-		return "openresty"
-	}
 	if strings.Contains(s, "/") {
 		s = strings.ToLower(strings.TrimSpace(filepath.Base(s)))
-	}
-	if strings.Contains(s, "openresty") {
-		return "openresty"
 	}
 	// cfm-edge: nginx renames its processes ("nginx: master process
 	// /usr/sbin/cfm-edge", "nginx: worker process") but keeps comm, which is

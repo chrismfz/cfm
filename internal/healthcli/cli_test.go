@@ -336,16 +336,16 @@ func TestCollectWebStackRowsExcludesNginx(t *testing.T) {
 		Modern: modernSample{
 			Services: []serviceStatus{
 				{Name: "cfm-edge", State: "active", Active: true, Enabled: true},
-				{Name: "openresty", State: "inactive", Active: false, Enabled: true},
+				{Name: "openresty", State: "inactive", Active: false, Enabled: true}, // no longer an edge
 				{Name: "nginx", State: "active", Active: true, Enabled: true},
 			},
 		},
 	}
 	rows := collectWebStackRows(s)
-	if len(rows) != 2 {
-		t.Fatalf("expected 2 web stack rows, got %d", len(rows))
+	if len(rows) != 1 {
+		t.Fatalf("expected 1 web stack row, got %d", len(rows))
 	}
-	if rows[0].Name != "openresty" || rows[1].Name != "cfm-edge" || rows[1].State != "active" {
+	if rows[0].Name != "cfm-edge" || rows[0].State != "active" {
 		t.Fatalf("unexpected rows: %+v", rows)
 	}
 }

@@ -210,7 +210,7 @@ local function strip_comments(block)
   end
   return table.concat(out, "\n")
 end
-for _, f in ipairs({ "configs/openresty.conf", "configs/cfm-edge.conf" }) do
+for _, f in ipairs({ "configs/cfm-edge.conf" }) do
   local fh = io.open(f, "r")
   check(fh ~= nil, f .. " readable")
   if fh then

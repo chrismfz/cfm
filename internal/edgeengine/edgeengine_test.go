@@ -36,35 +36,24 @@ func TestDetect(t *testing.T) {
 
 	LookPath = func(string) (string, error) { return "/usr/bin/systemctl", nil }
 	Stat = func(name string) (fs.FileInfo, error) {
-		if name == "/usr/local/openresty/nginx/sbin/nginx" || name == "/usr/sbin/cfm-edge" {
+		if name == "/usr/sbin/cfm-edge" {
 			return nil, nil
 		}
 		return nil, os.ErrNotExist
 	}
 
-	t.Run("openresty active", func(t *testing.T) {
+	t.Run("cfm-edge active", func(t *testing.T) {
 		SystemctlRunner = func(_ context.Context, args ...string) error {
-			if args[len(args)-1] == "openresty" {
+			if args[len(args)-1] == "cfm-edge" {
 				return nil
 			}
 			return errors.New("inactive")
 		}
 		VersionRunner = func(_ context.Context, _ string) (string, error) {
-			return "nginx version: openresty/1.31.1.1\n", nil
+			return "nginx version: nginx/1.31.11 (cfm-edge-1.31.11-20261213.001938)\n", nil
 		}
 		name, ver, ok := Detect(context.Background())
-		if !ok || name != "openresty" || ver != "openresty/1.31.1.1" {
-			t.Fatalf("got name=%q ver=%q ok=%t", name, ver, ok)
-		}
-	})
-
-	t.Run("first active in detection order wins", func(t *testing.T) {
-		SystemctlRunner = func(_ context.Context, _ ...string) error { return nil }
-		VersionRunner = func(_ context.Context, _ string) (string, error) {
-			return "nginx version: openresty/1.31.1.1\n", nil
-		}
-		name, ver, ok := Detect(context.Background())
-		if !ok || name != "openresty" || ver != "openresty/1.31.1.1" {
+		if !ok || name != "cfm-edge" || ver != "nginx/1.31.11 (cfm-edge-1.31.11-20261213.001938)" {
 			t.Fatalf("got name=%q ver=%q ok=%t", name, ver, ok)
 		}
 	})
