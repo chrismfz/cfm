@@ -604,6 +604,25 @@ func TestIsCpanelSessionPath(t *testing.T) {
 	}
 }
 
+func TestIsMalpathSkippedPath(t *testing.T) {
+	for p, want := range map[string]bool{
+		"/remote.php/dav/files/alice/site/config.php.orig": true,
+		"/nextcloud/remote.php/webdav/proj/.env":           true,
+		"/Remote.PHP/DAV/files/a/.git/config":              true,
+		"/public.php/webdav/x.php~":                        true,
+		"/cpsess1/viewer/home%2fu%2fpublic_html/x.sql":     true,
+		"/remote.php":           false,
+		"/remote.php/davx/.env": false,
+		"/remote-php/dav/.env":  false,
+		"/config.php.orig":      false,
+		"/.env":                 false,
+	} {
+		if got := isMalpathSkippedPath(p); got != want {
+			t.Errorf("%q: %v, want %v", p, got, want)
+		}
+	}
+}
+
 // A CHALLENGE feed is a source only when it challenged (enforce): in log
 // mode a solve it did not cause keeps reading as whatever did, or as
 // unsolicited (an empty snapshot arms that grain).

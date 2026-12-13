@@ -524,7 +524,7 @@ func (e *Engine) trackChallengePaths(rec LogRec, pm *pathMatchOnce, b *bucketSW)
 	}
 
 	path := pm.p
-	if isCpanelSessionPath(path) {
+	if isMalpathSkippedPath(path) {
 		return
 	}
 

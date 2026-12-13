@@ -29,11 +29,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `app_dev.php`, `server-info.php`, cloud credential files
   (`*-credentials.json`, terraform state), SSH keys and shell history,
   `/wp-config.php`, `/vendor/phpunit/` and a few webshell drop names
-  (11-770 distinct IPs per node; no real 200 except the config file and
-  exposed phpunit trees). 17 older lines that the new ones cover are
-  gone. `/etc/cfm/webdetector_malpaths.txt` is a config file: a node
+  (5-770 distinct IPs per node; no real 200 except the config file and
+  exposed phpunit trees), plus phpunit's RCE script under any vendor
+  directory. 17 older lines that the new ones cover are gone. `/etc/cfm/webdetector_malpaths.txt` is a config file: a node
   that edited it keeps its copy (the new one lands as `.rpmnew` /
   `.dpkg-dist`).
+
+### Fixed
+- Malpath challenge and ban: Nextcloud / ownCloud WebDAV paths
+  (`/remote.php/dav/`, `/remote.php/webdav/`, `/public.php/webdav/` and
+  `/public.php/dav/`, also under a subdirectory) are no longer matched, as
+  cPanel's `/cpsess<N>/` paths already were. A desktop client syncing a
+  folder that held `.env`, `.git/` or an editor backup was challenged on
+  the first such file and banned after twenty.
 
 ## 2026.12.13
 

@@ -410,9 +410,16 @@ phpinfo.php
 # (the same host answered a dozen unrelated names: autoconfig.*, cpcontacts.*,
 # cpcalendars.*), except /wp-config.php and /vendor/phpunit/, where the real
 # file or directory answered: WordPress's config runs and prints nothing, and
-# an exposed phpunit tree is the eval-stdin.php RCE. No legitimate client asks
-# for either. The generic lines below replace the specific ones they cover
+# an exposed phpunit tree is at least a leak (eval-stdin.php is an RCE in
+# phpunit before 4.8.28 / 5.6.3). No legitimate client asks for either; a
+# self-check from the server's own address never reaches the matchers (the
+# edge's self-origin bypass). The generic lines below replace the specific ones they cover
 # (/wp-config.php.old, /index.php~, /firebase-credentials.json, ...).
+# A WebDAV sync client's paths (Nextcloud / ownCloud /remote.php/dav/) carry
+# the user's own file names and are never matched (isDAVSyncPath), so a
+# synced dev tree with config.php.orig in it is not a probe. That is also why
+# these editor backups are in while .php.example / .php.dist above stay out
+# (a plain WebDAV client outside /remote.php/ still sends those).
 # Editor and manual backups of any PHP file: the source as text (60-85 IPs)
 .php.bak
 .php.old
@@ -420,14 +427,19 @@ phpinfo.php
 .php.save
 .php.swp
 .php.orig
-# Symfony dev front controller and profiler (140-770 IPs); /_profiler/ alone
-# is left out: a developer's own toolbar on a staging site fetches it.
+# Symfony dev front controller and profiler (140-770 IPs). No node answered
+# either with a real page: no site here runs Symfony in dev mode (its
+# app_dev.php refuses non-local clients by default). /_profiler/ alone is
+# left out: the debug toolbar fetches /_profiler/wdt/<token> by itself on
+# every page; /_profiler/phpinfo is a click. A staging site that does run it
+# gets a host-scoped exclude.
 /_profiler/phpinfo
 /app_dev.php
 # Apache mod_info as a PHP name (80-630 IPs). Not /server-info: a blog slug.
 /server-info.php
 # Cloud credentials and keys (*-credentials.json 40-124 IPs, *-service-account
-# 11-26, terraform 22-104, the rest 11-23)
+# 11-26, terraform 22-104, the rest 11-23). The first four have no leading
+# slash on purpose: any prefix (gcp-, vertex-ai-, dev_env).
 -credentials.json
 -service-account.json
 .tfstate
@@ -437,7 +449,8 @@ phpinfo.php
 /local.settings.json
 /localsettings.php
 # A home directory published as a docroot: SSH keys and shell history
-# (/id_dsa also covers /srv/id_dsa2023; 24-73 IPs)
+# (/id_dsa also covers /srv/id_dsa2023; 24-73 IPs). Like /id_rsa above, the
+# key lines also match a published .pub key; no request for one in the read.
 /id_dsa
 /id_ed25519
 /id_ecdsa
@@ -456,6 +469,9 @@ phpinfo.php
 /alfacgiapi
 # A doubled cgi-bin is always a probe (14-37 IPs). /cgi-bin/ alone stays out.
 /cgi-bin/cgi-bin
+# phpunit's RCE script under any vendor directory name (/lib/, /app/vendor/
+# ...); /vendor/phpunit/ above covers the common one.
+/phpunit/src/util/php/
 # Not listed: /known_hosts (0-1 IPs), /lock360.php and /zwso.php (2-13),
 # /debug/vars (a Go app's own expvar), /telescope/ and /_debugbar/ (dev
 # tools a site owner opens), /wp-includes/ixr/ and /atomlib.php (WordPress

@@ -274,3 +274,40 @@ func TestMalpathListCensusAdditions(t *testing.T) {
 		}
 	}
 }
+
+// TestMalpathListNwallRead pins the 2026-12-13 read (nwall's secret-file
+// names): the probes it added, and the neighbours it deliberately left out.
+func TestMalpathListNwallRead(t *testing.T) {
+	mal, _ := realMalpathSubs(t)
+	m := newPathMatcher(mal)
+	for _, p := range []string{
+		"/config.inc.php.bak", "/config.php.old", "/config.php~", "/.config.php.swp",
+		"/wp-config.php.orig", "/config.php.save", "/wp-config.php", "/wp-config.php.txt",
+		"/_profiler/phpinfo", "/app_dev.php", "/server-info.php",
+		"/service-account-credentials.json", "/gcloud-service-account.json",
+		"/terraform.tfstate", "/terraform.tfvars", "/secrets.toml", "/.mcp.json",
+		"/local.settings.json", "/LocalSettings.php", "/srv/id_dsa2023", "/id_ed25519",
+		"/authorized_keys", "/.zsh_history", "/proc/self/environ",
+		"/wp-includes10/js/wp-conflg.php", "/wp-content/admin.php",
+		"/wp-content/themes/admin.php", "/wp-admin/css/admin.php", "/adminfuns.php",
+		"/webshell.php", "/ALFA_DATA/alfacgiapi/perl.alfa",
+		"/cgi-bin/cgi-bin/cgi-bin/cgi-bin/cache.php",
+		"/vendor/phpunit/phpunit/src/Util/PHP/eval-stdin.php",
+		"/lib/phpunit/phpunit/src/Util/PHP/eval-stdin.php",
+	} {
+		if m.first(strings.ToLower(p)) < 0 {
+			t.Errorf("%s: want a malpath match", p)
+		}
+	}
+	for _, p := range []string{
+		"/wp-config-sample.php", "/wp-admin/setup-config.php", "/_profiler/wdt/abc123",
+		"/_profiler/abc123", "/server-info", "/server-info-guide/", "/cgi-bin/formmail.pl",
+		"/known_hosts", "/wp-content/plugins/x/admin.php", "/wp-admin/admin.php",
+		"/config.php.dist", "/telescope/requests", "/_debugbar/open",
+		"/wp-includes/IXR/class-IXR-client.php", "/wp-includes/atomlib.php",
+	} {
+		if i := m.first(strings.ToLower(p)); i >= 0 {
+			t.Errorf("%s: must not match (matched %q)", p, mal[i])
+		}
+	}
+}
