@@ -67,6 +67,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   minus `no_tlsfp` is the JA4N's own gap (the 2026-12-12 gaps on titan and
   mars were traced to Cloudflare-proxied vhosts, but never counted). Log-only.
 
+### Fixed
+- **cfm-lsm loads again (it failed on every node with 2026.12.13).** The
+  BPF-001 command read added a `bpf_core_type_exists()` fallback, and clang
+  merged its two loads into pointer arithmetic on the tracepoint context,
+  which the verifier refuses ("dereference of modified ctx ptr"). The
+  whole object failed to load, so no cfm-lsm policy ran from the upgrade
+  until this fix (EL8, EL9 and EL10 alike). The read is now one load
+  through `syscall_trace_enter`, which every fleet kernel's BTF carries.
+
 ## 2026.12.13
 
 ### Added

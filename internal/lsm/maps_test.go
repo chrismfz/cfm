@@ -224,17 +224,19 @@ func TestSysEnterArgsReadThroughSyscallTraceEnter(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := string(src)
-	if n := strings.Count(out, "->args["); n != 2 {
-		t.Fatalf("%d ->args[ reads in cfmlsm.bpf.c, want 2 (both inside cfm_sys_enter_arg0)", n)
+	if n := strings.Count(out, "->args["); n != 1 {
+		t.Fatalf("%d ->args[ reads in cfmlsm.bpf.c, want 1 (cfm_sys_enter_arg0's)", n)
 	}
 	body := out[strings.Index(out, "static __always_inline unsigned long cfm_sys_enter_arg0"):]
 	body = body[:strings.Index(body, "\n}\n")]
-	if !strings.Contains(body, "bpf_core_type_exists(struct syscall_trace_enter)") ||
-		!strings.Contains(body, "((struct syscall_trace_enter *)ctx)->args[0]") {
-		t.Fatal("cfm_sys_enter_arg0 must read args[0] through struct syscall_trace_enter when the kernel has it")
+	if !strings.Contains(body, "return ((struct syscall_trace_enter *)ctx)->args[0];") {
+		t.Fatal("cfm_sys_enter_arg0 must read args[0] through struct syscall_trace_enter")
 	}
-	if strings.Count(body, "->args[") != 2 {
-		t.Fatal("the ->args[ reads must be the two in cfm_sys_enter_arg0")
+	// A bpf_core_type_exists() fallback let clang merge both loads into
+	// ctx + (exists ? 8 : 16): pointer arithmetic on the ctx, refused by
+	// every verifier, and the whole object failed to load (2026-12-13).
+	if strings.Contains(body, "bpf_core_") || strings.Contains(body, "?") || strings.Contains(body, "if ") {
+		t.Fatal("cfm_sys_enter_arg0 must be one unconditional load: a choice of offsets becomes ctx arithmetic the verifier refuses")
 	}
 	if !strings.Contains(out, "__u32 cmd = (__u32)cfm_sys_enter_arg0(ctx);") {
 		t.Fatal("BPF-001 must take its command from cfm_sys_enter_arg0")
