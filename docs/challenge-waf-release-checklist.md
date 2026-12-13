@@ -1,6 +1,6 @@
 # Challenge/WAF release checklist
 
-Use this checklist for challenge or WAF Lua/config updates before reloading Angie/OpenResty.
+Use this checklist for challenge or WAF Lua/config updates before reloading the edge (cfm-edge, or OpenResty).
 
 ## Lua validation gate (required)
 
@@ -23,7 +23,7 @@ Use this checklist for challenge or WAF Lua/config updates before reloading Angi
    - `cfm_panel` is not in the list: it is the panel ports' access script, not
      a module, so requiring it runs the request handler. Steps 1–2 cover its
      syntax; step 7 covers the rest.
-   - Angie ships no `resty` CLI. On an Angie node, rely on steps 1–2 and 7.
+   - cfm-edge ships no `resty` CLI. On a cfm-edge node, rely on steps 1–2 and 7.
 
 ## Site Cache (when the change touches it)
 
@@ -41,12 +41,12 @@ Use this checklist for challenge or WAF Lua/config updates before reloading Angi
 ## Deploy/reload guardrails (required)
 
 4. Fail release/deploy on any Lua parse or module load failure.
-5. Do **not** run `systemctl reload angie` (or restart) when Lua validation fails.
+5. Do **not** run `systemctl reload cfm-edge` (or `openresty`, or a restart) when Lua validation fails.
 6. Keep previous active config/runtime in place until validation passes.
 7. Right after the reload, check the edge `error.log` for Lua errors
    (`failed to load`, `attempt to`, `module '…' not found`). It is
-   `/usr/local/openresty/nginx/logs/error.log` on OpenResty and
-   `/var/log/angie/error.log` on Angie.
+   `/var/log/cfm-edge/error.log` on cfm-edge and
+   `/usr/local/openresty/nginx/logs/error.log` on OpenResty.
    - Check it after real traffic has reached the edge.
    - Where the cPanel DNAT is on (`cfm dnat cpanel`), also check it after one
      request to an edge panel listener, e.g.

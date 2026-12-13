@@ -1,7 +1,7 @@
 # `cfm debug` — diagnostic bundle CLI
 
 One-shot capture of everything an engineer needs to triage a regression
-in the cfm daemon or angie/openresty workers (CPU spike, memory leak,
+in the cfm daemon or the edge (cfm-edge/OpenResty) workers (CPU spike, memory leak,
 hung handler, latency, weird traffic). Drops a directory of plain-text
 + pprof artifacts into `/var/lib/cfm/debug/<UTC-timestamp>/`.
 
