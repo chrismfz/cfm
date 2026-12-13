@@ -87,3 +87,47 @@ func TestHdrFields_ExclusionsAndSlash64(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// Step 4: site cookies per client over its page requests: a returning
+// visitor sends the site's cookies, a farm address none; one request is not
+// enough to tell; assets, bot UAs and lines without "ck" are not counted.
+func TestCookieFields_EndToEnd(t *testing.T) {
+	e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute, AbuseShadow: true, AbuseShadowRateOutlier: true})
+	now := float64(time.Now().Unix())
+	n := 0
+	add := func(ip, ua, uri, obj string) {
+		n++
+		r, ok := parseSocketTSV(fmt.Sprintf("%.3f\t%s\tshop.gr\tGET\t%s\tHTTP/2.0\t200\t10\t0.1\t0.1\t-\t%s\tcfm_apache\t0\t-\t-\t%s", now+float64(n)*0.001, ip, uri, ua, obj))
+		if !ok {
+			t.Fatal("parse")
+		}
+		e.ingest(r, "raw")
+	}
+	br := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0"
+	for i := 0; i < 3; i++ { // returning visitors: cookies from the second page on
+		ip := fmt.Sprintf("10.1.0.%d", i+1)
+		add(ip, br, "/", `{"cr":1,"ck":0}`)
+		add(ip, br, "/shop", `{"cr":2,"ck":4}`)
+	}
+	for i := 0; i < 2; i++ { // farm addresses: two pages, never a cookie
+		ip := fmt.Sprintf("10.2.0.%d", i+1)
+		add(ip, br, "/a", `{"cr":1,"ck":0}`)
+		add(ip, br, "/b", `{"cr":1,"ck":0}`)
+	}
+	add("10.3.0.1", br, "/one", `{"cr":1,"ck":0}`)   // one request: not counted
+	add("10.4.0.1", br, "/s.css", `{"cr":1,"ck":0}`) // assets: not counted
+	add("10.4.0.1", br, "/l.png", `{"cr":2,"ck":0}`)
+	add("10.5.0.1", "python-requests/2.31", "/x", `{"cr":1,"ck":0}`) // a bot UA
+	add("10.5.0.1", "python-requests/2.31", "/y", `{"cr":1,"ck":0}`)
+	add("10.6.0.1", br, "/p", `{"cr":1}`) // no "ck"
+	add("10.6.0.1", br, "/q", `{"cr":1}`)
+	if got := e.vhostProfileShort("shop.gr").cookieFields(); got != " ck_none=40/5" {
+		t.Fatalf("%q", got)
+	}
+	if got := (*vhostShort)(nil).cookieFields(); got != " ck_none=-" {
+		t.Fatalf("nil: %q", got)
+	}
+	if x := parseIngestExt(`{"ck":120}`); x.Cookies != -1 {
+		t.Fatalf("out of range ck read: %+v", x)
+	}
+}

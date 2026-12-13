@@ -112,7 +112,10 @@
 --                                         $cfm_tcpfp (cfm_tlsfp's shapes,
 --                                         strings of [A-Za-z0-9_/-] only);
 --                                         "sf" the browser-header presence
---                                         bits (hdr_bits, never a value).
+--                                         bits (hdr_bits, never a value);
+--                                         "ck" the count of site cookie
+--                                         names (not cfm_*; never a name
+--                                         or a value).
 --                                         Always the 17th field when
 --                                         sent: columns 14 and 15 are then
 --                                         "-" where they carry nothing. An
@@ -718,6 +721,24 @@ local function hdr_bits(var)
   return f
 end
 
+-- site_cookies counts the cookie NAMES the request carried that are not
+-- CFM's own (cfm_*: the clearance, the cache-buster loop guard), capped at
+-- 99; never a name or a value leaves this function. Step 4
+-- (header_readings.go cookieFields).
+local function site_cookies(var)
+  local c = var.http_cookie
+  if c == nil or c == "" then return 0 end
+  if #c > 8192 then c = c:sub(1, 8192) end
+  local n = 0
+  for name in c:gmatch("%s*([^;=%s][^;=]*)=") do
+    if name:sub(1, 4) ~= "cfm_" then
+      n = n + 1
+      if n >= 99 then break end
+    end
+  end
+  return n
+end
+
 local function ext_field(var)
   -- A request a trusted proxy relayed (Cloudflare) arrives on the PROXY's
   -- pooled connection: its $connection_requests, $ssl_session_reused and
@@ -734,6 +755,7 @@ local function ext_field(var)
   -- 0 (plain HTTP, none of the headers) says nothing: left out.
   local okh, hb = pcall(hdr_bits, var)
   if okh and hb and hb > 0 then parts[#parts + 1] = '"sf":' .. string.format("%d", hb) end
+
   local cr = tonumber(var.connection_requests)
   if cr and cr >= 1 and cr <= 1073741824 then
     parts[#parts + 1] = '"cr":' .. string.format("%d", cr)
@@ -768,6 +790,10 @@ local function ext_field(var)
       parts[#parts + 1] = '"tcp":"' .. tcp .. '"'
     end
   end
+  -- Last: the site-cookie count. 0 rides along with the other readings (a
+  -- cfm-edge line always has "cr"); alone it is sent only when not 0.
+  local okc, ck = pcall(site_cookies, var)
+  if okc and ck and (ck > 0 or #parts > 0) then parts[#parts + 1] = '"ck":' .. string.format("%d", ck) end
   if #parts == 0 then return nil end
   return "{" .. table.concat(parts, ",") .. "}"
 end

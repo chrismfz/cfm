@@ -59,6 +59,8 @@ type ingestExt struct {
 	// HdrKnown false = not reported.
 	Hdr      uint8
 	HdrKnown bool
+	// Cookies: the count of site cookie names (step 4); -1 = not reported.
+	Cookies int8
 }
 
 // parseIngestExt reads the extension column; anything unreadable or out of
@@ -67,7 +69,7 @@ type ingestExt struct {
 // doubled parseSocketTSV's cost). Keys it does not know are skipped; a value
 // that is not a plain non-negative integer leaves its key unreported.
 func parseIngestExt(s string) ingestExt {
-	out := ingestExt{TLSResumed: -1}
+	out := ingestExt{TLSResumed: -1, Cookies: -1}
 	if len(s) < 2 || len(s) > maxIngestExt || s[0] != '{' || s[len(s)-1] != '}' {
 		return out
 	}
@@ -106,6 +108,10 @@ func parseIngestExt(s string) ingestExt {
 		case `"rs"`:
 			if n == 0 || n == 1 {
 				out.TLSResumed = int8(n)
+			}
+		case `"ck"`:
+			if n <= 99 {
+				out.Cookies = int8(n)
 			}
 		case `"sf"`:
 			if n <= hdrAllBits {
