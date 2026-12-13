@@ -415,14 +415,18 @@ phpinfo.php
 # an exposed phpunit tree is at least a leak (eval-stdin.php is an RCE in
 # phpunit before 4.8.28 / 5.6.3). No legitimate client asks for either. A
 # self-check from the server's own address is logged and counted, but never
-# enforced (the edge's self-origin bypass) nor banned (the sink's self guard). The generic lines below replace the specific ones they cover
+# enforced (the edge's self-origin bypass) nor banned (the sink's self
+# guard). The generic lines below replace the specific ones they cover
 # (/wp-config.php.old, /config.php.bak, /firebase-credentials.json, ...).
-# Manual backups of any PHP file: the source as text (60-85 IPs). NOT the
-# editor leftovers .php~ / .php.swp / .php.orig (35-85 IPs as well): a WebDAV
-# client syncing a dev tree (cPanel Web Disk, Nextcloud) sends the user's own
-# file names, and those are what a working tree holds, the same reason
-# .php.example / .php.dist stay out above. A site that runs a sync service
-# gets a host-scoped path exclude (malpathExcluded), never a code skip.
+# Manual backups of any PHP file: the source as text (60-85 IPs). The editor
+# leftovers .php~ / .php.swp / .php.orig (35-85 IPs as well) are held back as
+# a precaution, like .php.example / .php.dist above: a WebDAV client syncing a
+# working tree sends the user's own file names. Measured 2026-12-12/13: the
+# edge saw no WebDAV method on any webdisk.* host (cPanel Web Disk clients use
+# cpdavd's own ports), and the one Nextcloud (cloud.nexon.gr on earth) sent no
+# path these lines or the older ones (/.htaccess, /wp-config.php...) match.
+# A site that does sync through the edge gets a host-scoped path exclude
+# (malpathExcluded), never a code skip: a host-free skip is an evasion.
 .php.bak
 .php.old
 .php.save
