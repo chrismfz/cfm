@@ -111,6 +111,7 @@ type vhostShort struct {
 	connKnown, connNew, tlsNew, tlsResumed int
 	connUnknown                            int
 	ipsReuse                               map[string]struct{}
+	ipsConn                                map[string]int
 }
 
 // geo is the enricher's LookupGeoFast, once per address per render (the
@@ -187,6 +188,12 @@ func (e *Engine) vhostProfileShortOf(host string, target bool) *vhostShort {
 		v.connUnknown += b.connUnknown
 		v.tlsNew += b.tlsNew
 		v.tlsResumed += b.tlsResumed
+		for ip, n := range b.ipsConn {
+			if v.ipsConn == nil {
+				v.ipsConn = map[string]int{}
+			}
+			v.ipsConn[ip] += n
+		}
 		for ip := range b.ipsReuse {
 			if v.ipsReuse == nil {
 				v.ipsReuse = map[string]struct{}{}

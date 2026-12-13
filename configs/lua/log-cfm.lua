@@ -110,8 +110,9 @@
 --                                         only). Always the 17th field when
 --                                         sent: columns 14 and 15 are then
 --                                         "-" where they carry nothing. An
---                                         absent key = not reported. Values
---                                         are numbers only, so the object
+--                                         absent key = not reported. Flat,
+--                                         integer values only (the daemon's
+--                                         reader tracks no nesting), so the object
 --                                         holds no ";" or "=" (an older
 --                                         daemon reads it as its form field
 --                                         and finds no fact in it; on a form

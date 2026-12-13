@@ -108,9 +108,12 @@ func TestConnFields_EndToEnd(t *testing.T) {
 	if got := e.vhostProfileShort("farm.gr").connFields(); !strings.Contains(got, " noreuse=100/10") {
 		t.Fatalf("an injected WAF hit hid noreuse: %q", got)
 	}
-	// A window where some lines did not report cr: noreuse is not measured.
-	e.ingest(LogRec{TS: now + 1, IP: "10.2.0.99", Host: "farm.gr", Method: "get", URI: "/x", Status: 200, TLSResumed: -1}, "raw")
-	if got := e.vhostProfileShort("farm.gr").connFields(); !strings.HasSuffix(got, " noreuse=-") {
+	// Lines that did not report cr (a proxied client, an older edge) are not
+	// counted: the direct clients still read.
+	for i := 0; i < 5; i++ {
+		e.ingest(LogRec{TS: now + 1 + float64(i)*0.001, IP: "10.2.0.99", Host: "farm.gr", Method: "get", URI: "/x", Status: 200, TLSResumed: -1}, "raw")
+	}
+	if got := e.vhostProfileShort("farm.gr").connFields(); !strings.HasSuffix(got, " noreuse=100/10") {
 		t.Fatalf("mixed window: %q", got)
 	}
 	// Without the readings at all: every field "-".

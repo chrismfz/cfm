@@ -356,6 +356,7 @@ type bucketSW struct {
 	connUnknown         int // ingested lines that did not report it
 	tlsNew, tlsResumed  int
 	ipsReuse            map[string]struct{}
+	ipsConn             map[string]int // lines per address that reported it
 	// The edge's own endpoints (isEdgeOwnEndpoint: the exact challenge page,
 	// verify and admin auth check), counted so the vhost's crowd readings can
 	// leave them out of what they read as the site's traffic: cOwn / cHeadOwn

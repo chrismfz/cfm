@@ -30,8 +30,8 @@ import (
 //	                    their connection (cr = 1).
 //	tls_rs=<pct>/<n>    of the n requests that opened a TLS connection with
 //	                    rs reported, the share that resumed a session.
-//	noreuse=<pct>/<n>   of the n clients (firewall.CountKey) with 3+ requests
-//	                    in the window, all reporting cr, the share that never
+//	noreuse=<pct>/<n>   of the n clients (firewall.CountKey) with 3+ lines
+//	                    in the window that reported cr, the share that never
 //	                    sent one on a reused connection.
 //
 // "-" = not measured. Read against the arm labels before any decision
@@ -39,7 +39,11 @@ import (
 // Limits: a request a trusted proxy relayed (Cloudflare) carries no object
 // (its connection is the proxy's); HTTP/1.0 clients without keep-alive read
 // as new connections; an edge reload rotates the TLS ticket keys, so tls_rs
-// drops toward 0 for every client for a while after it.
+// drops toward 0 for every client for a while after it. A trusted peer that
+// sends no client header (no realip rewrite), and a CDN on the bypass list
+// that is not in set_real_ip_from (QUIC.cloud), report their own pooled
+// connections. The object is flat with integer values only: the reader does
+// not track nesting, so a nested object must never be added to it.
 
 const maxIngestExt = 2048
 
@@ -88,6 +92,10 @@ func (b *bucketSW) noteConn(rec LogRec) {
 		return
 	}
 	b.connKnown++
+	if b.ipsConn == nil {
+		b.ipsConn = make(map[string]int)
+	}
+	b.ipsConn[rec.IP]++
 	if rec.ConnReq == 1 {
 		b.connNew++
 		if rec.TLSResumed >= 0 {
@@ -110,17 +118,16 @@ func (v *vhostShort) connFields() string {
 		return " conn_new=- tls_rs=- noreuse=-"
 	}
 	out := " conn_new=" + pctN(v.connNew, v.connKnown) + " tls_rs=" + pctN(v.tlsResumed, v.tlsNew)
-	// noreuse: per client, over the clients with 3+ requests in the window;
-	// only while every ingested line in the window reported cr (a proxied
-	// client, an older edge for part of it: "-" rather than a wrong share).
-	// The edge's WAF hits injected apart (InjectObserved) are not lines and
-	// do not count either way.
-	if v.connKnown == 0 || v.connUnknown > 0 {
+	// noreuse: per client, over the clients with 3+ lines in the window that
+	// reported cr (ipsConn: a proxied client's lines, an older edge's, and
+	// the edge's WAF hits injected apart are simply not counted, so a mixed
+	// vhost still reads its direct clients and no share can be wrong).
+	if v.connKnown == 0 {
 		return out + " noreuse=-"
 	}
 	per := map[string]int{}
 	reuse := map[string]bool{}
-	for ip, n := range v.ips {
+	for ip, n := range v.ipsConn {
 		k := v.countKey(ip)
 		per[k] += n
 		if _, ok := v.ipsReuse[ip]; ok {
