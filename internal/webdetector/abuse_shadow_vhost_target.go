@@ -210,7 +210,8 @@ func segTableFrom(v *vhostShort, lookup segLookup) *segTable {
 // segLookupFor is the Engine's lookup over v's memoised geo reads, nil
 // without an enricher. The render memoises at most vhostProfileASNLookups
 // (200) busiest addresses per crowd; the table may look up to
-// targetMaxClients (400) more, its sample being by hash, not by volume.
+// targetMaxClients (400) more, its sample being by hash, not by volume, and
+// rttFields up to rttClientsMax (400), by the same hash.
 func (e *Engine) segLookupFor(v *vhostShort) segLookup {
 	if e.enr == nil || v == nil {
 		return nil

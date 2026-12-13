@@ -385,8 +385,8 @@ type bucketSW struct {
 	// Allocated on the first one, with ABUSE_SHADOW only.
 	ipStack map[string]stackTally
 	ipHdr   map[string]uint8
-	ipRTT   map[string]rttTally // per address: its lowest TCP RTT and connections (rtt_readings.go)
-	ipCk    map[string]uint16   // page requests with "ck" (15 bits) | a site cookie seen (0x8000)
+	ipRTT   map[string]uint32 // per address: its lowest TCP RTT, µs (rtt_readings.go)
+	ipCk    map[string]uint16 // page requests with "ck" (15 bits) | a site cookie seen (0x8000)
 	// The edge's own endpoints (isEdgeOwnEndpoint: the exact challenge page,
 	// verify and admin auth check), counted so the vhost's crowd readings can
 	// leave them out of what they read as the site's traffic: cOwn / cHeadOwn

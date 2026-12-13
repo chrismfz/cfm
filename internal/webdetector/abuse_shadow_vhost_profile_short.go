@@ -114,7 +114,7 @@ type vhostShort struct {
 	ipStack                                map[string]stackTally
 	ipHdr                                  map[string]uint8
 	ipCk                                   map[string]uint16
-	ipRTT                                  map[string]rttTally
+	ipRTT                                  map[string]uint32
 }
 
 // geo is the enricher's LookupGeoFast, once per address per render (the
@@ -198,9 +198,9 @@ func (e *Engine) vhostProfileShortOf(host string, target bool) *vhostShort {
 		}
 		for ip, t := range b.ipRTT {
 			if v.ipRTT == nil {
-				v.ipRTT = map[string]rttTally{}
+				v.ipRTT = map[string]uint32{}
 			}
-			v.ipRTT[ip] = v.ipRTT[ip].plus(t)
+			v.ipRTT[ip] = rttMin(v.ipRTT[ip], t)
 		}
 		for ip, t := range b.ipCk {
 			if v.ipCk == nil {

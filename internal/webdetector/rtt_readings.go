@@ -33,9 +33,12 @@ import (
 // first request; the lowest is the closest to the path's base latency).
 // Left out: bypass-list clients, bot UAs, HTTP/3 (no TCP) and requests a
 // trusted proxy relayed (no extension object). At most rttClientsMax
-// clients per render are looked up (the ones with the most connections).
+// clients per render are looked up, a sample by a seeded hash of the
+// client key (every client weighs the same).
 // Limits: a vhost whose audience is one country reads only that country's
-// spread; a mobile network's first RTT can be inflated by radio wake-up;
+// spread; a first RTT can be inflated by radio wake-up on a mobile network
+// or by queueing behind a large first response on a slow link (the lowest
+// over a client's connections helps only a client with more than one);
 // a country with few clients has no median worth reading (rttOddMin). A
 // single reading convicts nothing; read it against the arm labels first
 // (docs/challenge-arming.md §5.3).
@@ -49,23 +52,12 @@ const (
 	rttClientsMax  = 400
 )
 
-// rttTally is one address's lowest TCP RTT (µs) and its connections that
-// reported one.
-type rttTally struct {
-	minUS uint32
-	n     uint16
-}
-
-func (t rttTally) plus(u rttTally) rttTally {
-	if t.minUS == 0 || (u.minUS != 0 && u.minUS < t.minUS) {
-		t.minUS = u.minUS
+// rttMin keeps the lower of two RTTs, 0 being "none".
+func rttMin(a, b uint32) uint32 {
+	if a == 0 || (b != 0 && b < a) {
+		return b
 	}
-	if s := int(t.n) + int(u.n); s > 0xffff {
-		t.n = 0xffff
-	} else {
-		t.n = uint16(s)
-	}
-	return t
+	return a
 }
 
 // noteRTT books a connection's first-request TCP RTT into its address's
@@ -75,14 +67,14 @@ func (b *bucketSW) noteRTT(rec LogRec) {
 		return
 	}
 	if b.ipRTT == nil {
-		b.ipRTT = make(map[string]rttTally)
+		b.ipRTT = make(map[string]uint32)
 	}
 	key := rec.IP
 	t, seen := b.ipRTT[key]
 	if !seen {
 		key = strings.Clone(key) // a key must not pin the log line
 	}
-	b.ipRTT[key] = t.plus(rttTally{minUS: rec.TCPRTT, n: 1})
+	b.ipRTT[key] = rttMin(t, rec.TCPRTT)
 }
 
 const rttNone = " rtt_cc=- rtt_odd=-"
@@ -101,38 +93,43 @@ func (v *vhostShort) rttRead(ccOf func(ip string) string) string {
 	type client struct {
 		key, ip string // ip: the client's lowest address, for its country
 		minUS   uint32
-		n       int
+		h       uint64 // the sample order (segSampleHash)
 	}
 	byKey := map[string]*client{}
-	for ip, t := range v.ipRTT {
-		if t.minUS == 0 {
+	for ip, us := range v.ipRTT {
+		if us == 0 {
 			continue
 		}
 		k := v.countKey(ip)
 		c := byKey[k]
 		if c == nil {
-			byKey[k] = &client{key: k, ip: ip, minUS: t.minUS, n: int(t.n)}
+			byKey[k] = &client{key: k, ip: ip, minUS: us}
 			continue
 		}
-		if t.minUS < c.minUS {
-			c.minUS = t.minUS
-		}
+		c.minUS = rttMin(c.minUS, us)
 		if ip < c.ip {
 			c.ip = ip
 		}
-		c.n += int(t.n)
 	}
 	cl := make([]*client, 0, len(byKey))
 	for _, c := range byKey {
 		cl = append(cl, c)
 	}
-	sort.Slice(cl, func(i, j int) bool {
-		if cl[i].n != cl[j].n {
-			return cl[i].n > cl[j].n
-		}
-		return cl[i].key < cl[j].key
-	})
+	// The sample, when the window holds more than rttClientsMax clients, is
+	// by a seeded hash of the client key (segSampleHash, the would_target
+	// table's), every client weighing the same: by connection count a farm
+	// opening a connection per request would fill it and move its own
+	// country's median; by address order one prefix's countries would.
 	if len(cl) > rttClientsMax {
+		for _, c := range cl {
+			c.h = segSampleHash(c.key)
+		}
+		sort.Slice(cl, func(i, j int) bool {
+			if cl[i].h != cl[j].h {
+				return cl[i].h < cl[j].h
+			}
+			return cl[i].key < cl[j].key
+		})
 		cl = cl[:rttClientsMax]
 	}
 	per := map[string][]uint32{}

@@ -34,10 +34,10 @@ func TestParseIngestExt_TCPRTT(t *testing.T) {
 // its country's median reads odd; countries under rttOddMin are not read
 // for odd, under rttCCMin not listed.
 func TestRTTRead(t *testing.T) {
-	v := &vhostShort{ipRTT: map[string]rttTally{}}
+	v := &vhostShort{ipRTT: map[string]uint32{}}
 	cc := map[string]string{}
 	add := func(ip, c string, ms uint32) {
-		v.ipRTT[ip] = rttTally{minUS: ms * 1000, n: 1}
+		v.ipRTT[ip] = ms * 1000
 		cc[ip] = c
 	}
 	for i, ms := range []uint32{10, 12, 14, 16, 18, 20} {
@@ -53,7 +53,7 @@ func TestRTTRead(t *testing.T) {
 	// One /64 client over two addresses: its lowest address gives the
 	// country, its lowest RTT (9 ms) stands for it.
 	add("2001:db8:1:2::1", "GR", 11)
-	v.ipRTT["2001:db8:1:2::2"] = rttTally{minUS: 9_000, n: 1}
+	v.ipRTT["2001:db8:1:2::2"] = 9_000
 	got := v.rttRead(func(ip string) string { return cc[ip] })
 	// GR: 10 12 14 16 18 20 45 200 and the /64 at 9 → median 16; odd 200 only.
 	if want := " rtt_cc=GR:16/9,DE:40/3 rtt_odd=11/9"; got != want {
@@ -106,5 +106,25 @@ func TestRTTFields_EndToEnd(t *testing.T) {
 	}
 	if !strings.HasPrefix(rttNone, " rtt_cc=") {
 		t.Fatal("rttNone")
+	}
+}
+
+// Over rttClientsMax clients the sample is by hash, every client weighing
+// the same: never by address order (here the far clients sort first: by
+// address 250 of them and 150 near ones would fill the 400 and the median
+// would read 200 ms).
+func TestRTTRead_SampleByHash(t *testing.T) {
+	prev := setSegSampleSeedForTest(7)
+	t.Cleanup(func() { setSegSampleSeedForTest(prev) })
+	v := &vhostShort{ipRTT: map[string]uint32{}}
+	for i := 0; i < 250; i++ {
+		v.ipRTT[fmt.Sprintf("1.0.%d.%d", i/200, i%200)] = 200_000
+	}
+	for i := 0; i < 350; i++ {
+		v.ipRTT[fmt.Sprintf("9.0.%d.%d", i/200, i%200)] = 15_000
+	}
+	got := v.rttRead(func(string) string { return "GR" })
+	if !strings.HasPrefix(got, " rtt_cc=GR:15/400 ") {
+		t.Fatalf("%q: want a 400-client sample with the near median", got)
 	}
 }
