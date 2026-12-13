@@ -30,6 +30,9 @@ import (
 //	sf  the browser-header presence bits (header_readings.go).
 //	ck  the count of site cookie names (header_readings.go).
 //	trt $tcpinfo_rtt in microseconds (cr = 1 only; rtt_readings.go).
+//	ho / hn  the header order: a CRC-32 of the request header names in
+//	    arrival order (8 hex digits) and their count, on a GET for a page
+//	    only (hdrorder_readings.go).
 //
 // Readings (vhost_features and auto_on_ctx, after vol_z, connFields):
 //
@@ -71,6 +74,10 @@ type ingestExt struct {
 	// TCPRTT: $tcpinfo_rtt in microseconds on a connection's first request
 	// (step 5, rtt_readings.go); 0 = not reported.
 	TCPRTT uint32
+	// HdrOrder / HdrOrderN: the header order's hash and count (step 6,
+	// hdrorder_readings.go); HdrOrderN 0 = not reported.
+	HdrOrder  uint32
+	HdrOrderN uint8
 }
 
 // parseIngestExt reads the extension column; anything unreadable or out of
@@ -87,7 +94,8 @@ func parseIngestExt(s string) ingestExt {
 	// is a connection's first request, the one noteStack reads: on every
 	// line they doubled parseSocketTSV's cost (the 2026-12-13 cross-PR
 	// review measured 1.8 µs against 0.8).
-	var rawJ, rawRTT, rawTCP string
+	var rawJ, rawRTT, rawTCP, rawHO string
+	hn := 0
 	for _, kv := range strings.Split(s[1:len(s)-1], ",") {
 		k, v, ok := strings.Cut(kv, ":")
 		if !ok || len(v) == 0 {
@@ -105,6 +113,8 @@ func parseIngestExt(s string) ingestExt {
 				rawRTT = sv
 			case `"tcp"`:
 				rawTCP = sv
+			case `"ho"`:
+				rawHO = sv
 			}
 			continue
 		}
@@ -124,6 +134,10 @@ func parseIngestExt(s string) ingestExt {
 			if n == 0 || n == 1 {
 				out.TLSResumed = int8(n)
 			}
+		case `"hn"`:
+			if n >= 1 && n <= 99 {
+				hn = n
+			}
 		case `"trt"`:
 			if n >= 1 && n <= 60_000_000 {
 				out.TCPRTT = uint32(n)
@@ -136,6 +150,11 @@ func parseIngestExt(s string) ingestExt {
 			if n <= hdrAllBits {
 				out.Hdr, out.HdrKnown = uint8(n), true
 			}
+		}
+	}
+	if hn > 0 && len(rawHO) == 8 {
+		if h, err := strconv.ParseUint(rawHO, 16, 32); err == nil && rawHO == strings.ToLower(rawHO) {
+			out.HdrOrder, out.HdrOrderN = uint32(h), uint8(hn)
 		}
 	}
 	if out.ConnReq != 1 {

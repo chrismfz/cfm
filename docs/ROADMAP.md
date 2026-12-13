@@ -210,7 +210,8 @@ This section is only an index.
   and the challenge lines' `tls_rtt=` / `tcpfp=`). In order: `conn_new` /
   `tls_rs` / `noreuse` (shipped shadow), the stack per request (JA4N,
   `tcpfp`, `tls_rtt`), `Sec-Fetch-*` / `Sec-CH-UA` presence, cookie presence,
-  `$tcpinfo_rtt` against the GeoIP country, JA4H. Each is read against the
+  `$tcpinfo_rtt` against the GeoIP country, the header order (`ho_div` /
+  `ho_mix`, CFM's own, not JA4H; all six shipped shadow). Each is read against the
   arm labels (farm / people, GR/CY with input apart) before it is used.
   Then, per reading that separates:
   - **decisions**: a feature of the suspicious-vhost score or an arming
@@ -221,6 +222,19 @@ This section is only an index.
     (the TUI) and on the cfm-admin vhost / challenge cards, beside
     `oneshot` / `noasset`, so an operator sees "90 % new connections, no
     TLS resume, Linux SYN under Windows UAs" while it happens.
+- **Fingerprints that the FoxIO License does not cover** (raised
+  2026-12-13). JA4+ (JA4N, JA4T, JA4H, …) is under the FoxIO License 1.1,
+  non-commercial only; its FAQ says a company that uses JA4+ to serve paying
+  customers needs an OEM licence even when no fingerprint is shown. Only
+  the plain JA4 (TLS) is BSD. CFM reads JA4N (`ja4n`, `ja4n_top`) and JA4T
+  (inside cfm-edge's `$cfm_tcpfp`, `syn_mis`). To replace, together with
+  the move to a CFM nginx module in cfm-edge: a p0f-style SYN signature
+  (as `studio-vitalyn/ngx-tcp-fingerprint`, BSD-2) instead of JA4T, with
+  `synFamily`'s three rows rewritten in that layout; a CFM hash of the
+  ClientHello instead of JA4N. The RTT readings (`tls_rtt`,
+  `$tcpinfo_rtt`) are plain timings. Step 6 was built as CFM's own header
+  order (`ho_div` / `ho_mix`) for this reason, not as JA4H. Not legal
+  advice: confirm before any commercial use.
 - **Self-declared bots out of the uniqIP count (P3)** — [decided]
   2026-12-12, not built: on a week of 2 237 arms it would have spared 28 %
   of people's arms and 26 % of farm arms (~16 farm arms lost per people's

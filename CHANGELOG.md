@@ -21,6 +21,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- Ingest: the header order (SHADOW): on a GET for a page the extension
+  column carries a hash of the request header names in arrival order (never
+  a value; Cookie and Referer left out) and their count, read on HTTP/2 too.
+  Per vhost `ho_div=` (distinct browser/order pairs over clients) and
+  `ho_mix=` (clients whose order changed between pages), and a diagnostic
+  `signal=hdr_order_sample` line with the most common orders per browser
+  family, the corpus for a later "this UA, not its browser's order" reading.
+  CFM's own reading, not JA4H, whose FoxIO licence does not cover a paid
+  service. Nothing decides on it.
 - Ingest: TCP RTT against the GeoIP country (SHADOW): the extension
   column carries `$tcpinfo_rtt` on a connection's first request (`trt`, a
   stock nginx variable, so on OpenResty and plain HTTP too), read per vhost

@@ -750,6 +750,78 @@ local function site_cookies(var)
   return n
 end
 
+-- The header order (2026-12-13, SHADOW, step 6; header_readings.go
+-- noteHdrOrder): the request header NAMES in the order they arrived, never
+-- a value, hashed. CFM's own: no JA4H (FoxIO License 1.1, docs/ROADMAP.md).
+-- Read on a GET for a page only (Sec-Fetch-Dest document, or none: a
+-- library sends no Sec-Fetch-*), where a browser sends one fixed order.
+-- Cookie and Referer are left out (a first visit has neither, a returning
+-- one both: the same browser would read as two orders), and so are the
+-- edge's own x-cfm-* headers (cfm_tlsfp re-sets X-CFM-TLS, which moves it
+-- to the end). ngx.req.raw_header() refuses HTTP/2, so the names come
+-- from the same C call ngx.req.get_headers() makes (lua-resty-core), whose
+-- array keeps nginx's arrival order; get_headers() itself drops it into a
+-- hash table. Lower-case names (HTTP/2 sends them lower-case anyway).
+local ho_ffi -- nil = not tried yet, false = unavailable
+local function ho_init()
+  local ok_ffi, ffi = pcall(require, "ffi")
+  local ok_base, base = pcall(require, "resty.core.base")
+  local ok_req = pcall(require, "resty.core.request") -- the cdefs
+  if not (ok_ffi and ok_base and ok_req and type(base) == "table" and base.get_request and base.get_string_buf) then
+    return false
+  end
+  local C = ffi.C
+  local ok = pcall(function()
+    return C.ngx_http_lua_ffi_req_get_headers_count ~= nil and C.ngx_http_lua_ffi_req_get_headers ~= nil
+  end)
+  if not ok then return false end
+  return {
+    ffi = ffi, C = C, base = base,
+    et = ffi.typeof("ngx_http_lua_ffi_table_elt_t*"),
+    es = ffi.sizeof("ngx_http_lua_ffi_table_elt_t"),
+    tr = ffi.new("int[1]"),
+  }
+end
+
+-- _M.header_names returns the request's header names in arrival order
+-- (lower-case), or nil; replaceable in tests.
+function _M.header_names()
+  if ho_ffi == nil then ho_ffi = ho_init() end
+  if not ho_ffi then return nil end
+  local f = ho_ffi
+  local r = f.base.get_request()
+  if not r then return nil end
+  local n = tonumber(f.C.ngx_http_lua_ffi_req_get_headers_count(r, 100, f.tr))
+  if not n or n <= 0 then return nil end
+  local buf = f.ffi.cast(f.et, f.base.get_string_buf(n * f.es))
+  if f.C.ngx_http_lua_ffi_req_get_headers(r, buf, n, 0) ~= 0 then return nil end
+  local names = {}
+  for i = 0, n - 1 do
+    local key = buf[i].key
+    names[i + 1] = f.ffi.string(key.data, key.len)
+  end
+  return names
+end
+
+local function hdr_order(var)
+  if var.request_method ~= "GET" then return nil end
+  local dest = var.http_sec_fetch_dest
+  if dest ~= nil and dest ~= "document" then return nil end
+  local names = _M.header_names()
+  if type(names) ~= "table" then return nil end
+  local keep, k = {}, 0
+  for i = 1, #names do
+    local name = names[i]
+    if type(name) == "string" and name ~= "cookie" and name ~= "referer" and name:sub(1, 6) ~= "x-cfm-" then
+      k = k + 1
+      keep[k] = name:lower()
+    end
+  end
+  if k == 0 then return nil end
+  if k > 99 then k = 99 end
+  return string.format("%08x", ngx.crc32_long(table.concat(keep, ","))), k
+end
+
 local function ext_field(var)
   -- A request a trusted proxy relayed (Cloudflare) arrives on the PROXY's
   -- pooled connection: its $connection_requests, $ssl_session_reused and
@@ -815,6 +887,11 @@ local function ext_field(var)
     if trt and trt >= 1 and trt <= 60000000 then
       parts[#parts + 1] = '"trt":' .. string.format("%d", trt)
     end
+  end
+  local okh, ho, hn = pcall(hdr_order, var)
+  if okh and ho then
+    parts[#parts + 1] = '"ho":"' .. ho .. '"'
+    parts[#parts + 1] = '"hn":' .. string.format("%d", hn)
   end
   -- Last: the site-cookie count. 0 rides along with the other readings (a
   -- cfm-edge line always has "cr"); alone it is sent only when not 0.
