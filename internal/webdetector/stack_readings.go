@@ -35,8 +35,14 @@ import (
 //	                    common one's share (a population, never one client).
 //
 // "-" = not measured. Corporate proxies, VPNs and mobile middleboxes read as
-// relays too, and an HTTPS interceptor replaces the stack: nothing here ever
-// decides alone (docs/challenge-arming.md §5.3; ROADMAP §8).
+// relays too, and an HTTPS interceptor replaces the stack; iCloud Private
+// Relay and Cloudflare WARP end TCP at a Linux egress, so a real iPhone or
+// Windows user behind them reads as a SYN mismatch (and as a relay); a
+// trusted peer that sends no client header and QUIC.cloud report their own
+// connection: nothing here ever decides alone (docs/challenge-arming.md
+// §5.3; ROADMAP §8). On HTTP/3 the JA4N is there (a "q" JA4N, the hook runs
+// for QUIC; $connection_requests counts the request streams, so cr = 1 is
+// still the connection's first request), rtt and tcp are not (no TCP).
 
 const (
 	relayMinGapUS    = 150000 // µs: the TLS round trip this much above the TCP one
@@ -90,7 +96,11 @@ func uaOSFamily(ua string) string {
 		return "apple"
 	case strings.Contains(ua, "android"):
 		return "android"
-	case strings.Contains(ua, "cros"), strings.Contains(ua, "linux"), strings.Contains(ua, "x11"):
+	case strings.Contains(ua, "bsd"), strings.Contains(ua, "sunos"):
+		return "" // a BSD stack is none of the three families
+	case strings.Contains(ua, "; cros "), strings.Contains(ua, "linux"), strings.Contains(ua, "x11"):
+		// "; cros " is ChromeOS's token ("x11; cros x86_64"): a bare "cros"
+		// is inside "microsoft" (Office's protocol discovery, WebDAV).
 		return "linux"
 	}
 	return ""
@@ -133,8 +143,12 @@ func (b *bucketSW) noteStack(rec LogRec) {
 			b.ja4n = make(map[string]int)
 		}
 		k := rec.JA4N
-		if _, ok := b.ja4n[k]; !ok && len(b.ja4n) >= stackJA4NMaxKeys {
-			k = stackOtherKey
+		if _, ok := b.ja4n[k]; !ok {
+			if len(b.ja4n) >= stackJA4NMaxKeys {
+				k = stackOtherKey
+			} else {
+				k = strings.Clone(k) // a key must not pin the whole log line
+			}
 		}
 		b.ja4n[k]++
 		b.ja4nN++

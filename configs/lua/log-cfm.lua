@@ -693,7 +693,10 @@ local function stack_ja4n()
   if not ja4_mod then return nil end
   local ok, _, n = pcall(ja4_mod.lookup)
   if not ok or type(n) ~= "string" or #n > 40 then return nil end
-  if not n:match("^[tqd][%w][%w][di]%d%d%d%d[%w][%w]_%x+_%x+$") then return nil end
+  -- the shape internal/tlsfp's ja4Shape checks: lower-case version / ALPN
+  -- characters (the ALPN's two may be upper-case), two 12-hex hashes
+  if not n:match("^[tqd][%da-z][%da-z][di]%d%d%d%d[%w][%w]_%x%x%x%x%x%x%x%x%x%x%x%x_%x%x%x%x%x%x%x%x%x%x%x%x$") then return nil end
+  if n:find("[A-F]") then return nil end
   return n
 end
 
@@ -724,8 +727,9 @@ local function ext_field(var)
   -- (cfm_ja4, the ssl_client_hello hook) and cfm-edge's $cfm_tls_rtt /
   -- $cfm_tcpfp in cfm_tlsfp's shapes and encoding. Strings of [%w_/-] only
   -- (checked here again), so the object still holds no ";", "=", ",", ":"
-  -- or quote inside a value. Each is absent where unknown (no hook, no
-  -- patch, HTTP/3, plain HTTP).
+  -- or quote inside a value. Each is absent where unknown: the JA4N without
+  -- the ssl_client_hello hook or on plain HTTP (on HTTP/3 it is there, a
+  -- "q" JA4N), rtt and tcp without the patches, on HTTP/3 and plain HTTP.
   local ja4n = stack_ja4n()
   if ja4n then parts[#parts + 1] = '"j":"' .. ja4n .. '"' end
   if stack_mod == nil then

@@ -40,7 +40,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   SYN's option layout: a Windows or iPhone UA over a Linux SYN) and
   `ja4n_top=`. The bars come from the 12-13 read of the challenge lines:
   people with input 6 % relay and no SYN mismatch, the farm's passes 60-73 %
-  and 52-53 %. Nothing decides on them.
+  and 52-53 %. Nothing decides on them; iCloud Private Relay, WARP and
+  corporate proxies read as relays and mismatches too.
 
 ## 2026.12.13
 

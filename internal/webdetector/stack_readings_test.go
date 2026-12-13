@@ -52,6 +52,10 @@ func TestSynFamilyAndMismatch(t *testing.T) {
 		{"mozilla/5.0 (iphone; cpu iphone os 17_0 like mac os x)", "win", true, true},
 		{"mozilla/5.0 (linux; android 14)", "linux", false, true},
 		{"curl/8.0", "linux", false, false},
+		{"microsoft office protocol discovery", "win", false, false}, // "cros" inside "microsoft"
+		{"microsoft-webdav-miniredir/10.0.19045", "win", false, false},
+		{"mozilla/5.0 (x11; cros x86_64 14541.0.0) chrome/120.0", "linux", false, true},
+		{"mozilla/5.0 (x11; freebsd amd64) firefox/120.0", "apple", false, false},
 		{"mozilla/5.0 (windows nt 10.0)", "", false, false},
 	} {
 		m, k := synMismatch(uaOSFamily(c.ua), c.syn)
