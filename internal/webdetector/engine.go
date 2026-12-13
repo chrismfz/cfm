@@ -2478,7 +2478,7 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	// Now that we have normalized path `p`, count malicious probes per IP.
 	if rec.IP != "" && e.cfg.MalPathCount > 0 && len(e.cfg.MalPathList) > 0 {
 
-		if rec.IP != "" && len(e.malRules) > 0 && !isMalpathSkippedPath(p) {
+		if rec.IP != "" && len(e.malRules) > 0 && !isCpanelSessionPath(p) {
 			if ridx := pm.first(e.malMatch); ridx >= 0 && ridx < len(e.malRules) && !e.malpathExcluded(rec, &pm, "MALPATH") {
 				if b.ipsMalPath == nil {
 					b.ipsMalPath = make(map[string]int)

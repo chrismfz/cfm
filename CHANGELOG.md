@@ -22,26 +22,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Changed
 - Malpath list (`webdetector_malpaths.txt`, read by CHALLENGE_PATHS and
-  MALPATH): 34 new probe names, from coalaura/nwall's rule list checked
-  one by one against ~2 days of all 8 edges (counting only requests the
-  list missed). They cover editor backups of any PHP file (`.php.bak`,
-  `.php~`, `.php.swp`, ...), the Symfony profiler's phpinfo and
+  MALPATH): 32 new lines, from coalaura/nwall's rule list checked one by
+  one against ~2 days of all 8 edges (counting only requests the list
+  missed). They cover manual backups of any PHP file (`.php.bak`,
+  `.php.old`, `.php.save`), the Symfony profiler's phpinfo and
   `app_dev.php`, `server-info.php`, cloud credential files
   (`*-credentials.json`, terraform state), SSH keys and shell history,
-  `/wp-config.php`, `/vendor/phpunit/` and a few webshell drop names
-  (5-770 distinct IPs per node; no real 200 except the config file and
-  exposed phpunit trees), plus phpunit's RCE script under any vendor
-  directory. 17 older lines that the new ones cover are gone. `/etc/cfm/webdetector_malpaths.txt` is a config file: a node
-  that edited it keeps its copy (the new one lands as `.rpmnew` /
-  `.dpkg-dist`).
-
-### Fixed
-- Malpath challenge and ban: Nextcloud / ownCloud WebDAV paths
-  (`/remote.php/dav/`, `/remote.php/webdav/`, `/public.php/webdav/` and
-  `/public.php/dav/`, also under a subdirectory) are no longer matched, as
-  cPanel's `/cpsess<N>/` paths already were. A desktop client syncing a
-  folder that held `.env`, `.git/` or an editor backup was challenged on
-  the first such file and banned after twenty.
+  `/wp-config.php`, phpunit trees and a few webshell drop names (5-770
+  distinct IPs per node; no real 200 except the config file and exposed
+  phpunit trees). Editor leftovers (`.php~`, `.php.swp`, `.php.orig`)
+  stay out: a WebDAV sync (cPanel Web Disk, Nextcloud) sends them. 18
+  narrower lines the new ones cover are gone. The file is a config file:
+  a node that edited `/etc/cfm/webdetector_malpaths.txt` keeps its copy
+  (the new one lands as `.rpmnew` / `.dpkg-dist`).
 
 ## 2026.12.13
 

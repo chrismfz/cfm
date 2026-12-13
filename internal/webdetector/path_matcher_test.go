@@ -281,8 +281,8 @@ func TestMalpathListNwallRead(t *testing.T) {
 	mal, _ := realMalpathSubs(t)
 	m := newPathMatcher(mal)
 	for _, p := range []string{
-		"/config.inc.php.bak", "/config.php.old", "/config.php~", "/.config.php.swp",
-		"/wp-config.php.orig", "/config.php.save", "/wp-config.php", "/wp-config.php.txt",
+		"/config.inc.php.bak", "/config.php.old", "/config.php.save", "/index.php~",
+		"/wp-config.php.orig", "/wp-config.php~", "/wp-config.php", "/wp-config.php.txt",
 		"/_profiler/phpinfo", "/app_dev.php", "/server-info.php",
 		"/service-account-credentials.json", "/gcloud-service-account.json",
 		"/terraform.tfstate", "/terraform.tfvars", "/secrets.toml", "/.mcp.json",
@@ -305,6 +305,8 @@ func TestMalpathListNwallRead(t *testing.T) {
 		"/known_hosts", "/wp-content/plugins/x/admin.php", "/wp-admin/admin.php",
 		"/config.php.dist", "/telescope/requests", "/_debugbar/open",
 		"/wp-includes/IXR/class-IXR-client.php", "/wp-includes/atomlib.php",
+		// editor leftovers a WebDAV sync (Web Disk, Nextcloud) carries
+		"/public_html/config.php~", "/site/.functions.php.swp", "/site/db.php.orig",
 	} {
 		if i := m.first(strings.ToLower(p)); i >= 0 {
 			t.Errorf("%s: must not match (matched %q)", p, mal[i])

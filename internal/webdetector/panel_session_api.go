@@ -54,33 +54,6 @@ func isCpanelSessionPath(p string) bool {
 	return j > i && j < len(p) && p[j] == '/'
 }
 
-// isDAVSyncPath reports whether p is a Nextcloud / ownCloud WebDAV URL
-// (/remote.php/dav/…, /remote.php/webdav/…, /public.php/webdav/… or
-// /public.php/dav/…, also under a subdirectory install). The malpath matchers
-// skip them for the same reason as /cpsess: the path carries the user's own
-// file names, so a desktop client syncing a dev tree (config.php.orig, .env,
-// .git/) would be challenged and then banned (a live Nextcloud on earth,
-// 2026-12-13). Skipping them gives a scanner nothing: on a site that is not
-// Nextcloud the path maps to no file, and Nextcloud serves only the user's
-// files, behind its own login.
-func isDAVSyncPath(p string) bool {
-	lp := strings.ToLower(p)
-	for _, m := range davSyncMarkers {
-		if strings.Contains(lp, m) {
-			return true
-		}
-	}
-	return false
-}
-
-var davSyncMarkers = []string{"/remote.php/dav/", "/remote.php/webdav/", "/public.php/webdav/", "/public.php/dav/"}
-
-// isMalpathSkippedPath is the one gate both malpath matchers (CHALLENGE_PATHS
-// and MALPATH) apply before matching.
-func isMalpathSkippedPath(p string) bool {
-	return isCpanelSessionPath(p) || isDAVSyncPath(p)
-}
-
 // isPanelProxyHost mirrors cfm_panel_hosts.is_proxy_panel_host: a cpanel./
 // whm./webmail. prefix on a registrable domain. At least three labels, and
 // exactly three only if the middle one is not a second-level name under a
