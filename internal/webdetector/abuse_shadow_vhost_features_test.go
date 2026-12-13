@@ -99,7 +99,7 @@ func TestVhostFeaturesEmit(t *testing.T) {
 	if !strings.HasPrefix(lines[0], "[abuse-shadow] signal=vhost_features host=big.gr chal=none uniq=300 ") {
 		t.Fatalf("busiest first: %s", lines[0])
 	}
-	if !strings.HasSuffix(lines[0], " contra=- ref_int=- cc_n=- asn_n=- cc_top=- b_oneshot=- b_noasset=- b_ua_top=- b_net_top=- b_asn_top=- b_dc_all=- b_cc_top=- b_gate=- arm_on=- arm_min=- arm_ch=- arm_bot=- arm_sol=- arm_rej=- arm_rejc=- arm_rejn=- arm_ask=- arm_askc=- arm_clk=- arm_aud=- arm_farm=- anomaly=- shift=- vol_z=- vol_n=- vol_med=- vol_days=0 ref_ext=- conn_new=- tls_rs=- noreuse=- relay=- syn_mis=- ja4n_top=- ch_miss=- sf_miss=-") { // shift= (2026-12-08), then vol_z / ref_ext (2026-12-12), then the connection readings (2026-12-13)
+	if !strings.HasSuffix(lines[0], " contra=- ref_int=- cc_n=- asn_n=- cc_top=- b_oneshot=- b_noasset=- b_ua_top=- b_net_top=- b_asn_top=- b_dc_all=- b_cc_top=- b_gate=- arm_on=- arm_min=- arm_ch=- arm_bot=- arm_sol=- arm_rej=- arm_rejc=- arm_rejn=- arm_ask=- arm_askc=- arm_clk=- arm_aud=- arm_farm=- anomaly=- shift=- vol_z=- vol_n=- vol_med=- vol_days=0 ref_ext=- conn_new=- tls_rs=- noreuse=- relay=- syn_mis=- ja4n_top=- ch_miss=- sf_miss=- ck_none=-") { // shift= (2026-12-08), then vol_z / ref_ext (2026-12-12), then the connection readings (2026-12-13)
 		t.Fatalf("fields: %s", lines[0])
 	}
 	for _, l := range lines {

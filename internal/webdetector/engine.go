@@ -99,6 +99,11 @@ type LogRec struct {
 	// built elsewhere never reads as "no headers").
 	Hdr      uint8
 	HdrKnown bool
+	// CookiesKnown / Cookies: the count of site cookie names the request
+	// carried (header_readings.go, step 4); CookiesKnown false = not
+	// reported (the zero value never reads as "no cookies").
+	Cookies      int8
+	CookiesKnown bool
 }
 
 // parseTSV reads the 12-column TSV of the file tailers (access_cfm_tsv.log,
@@ -122,7 +127,7 @@ func parseSocketTSV(line string) (LogRec, bool) { return parseTSVCols(line, true
 func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 	n := 12
 	if upstreamCol {
-		n = 17
+		n = 18 // one more than read: a future 18th column stays out of the 17th
 	}
 	f := strings.SplitN(line, "\t", n)
 	if len(f) < 12 {
@@ -147,8 +152,8 @@ func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 			form = form[:maxFormField]
 		}
 	}
-	ext := ingestExt{TLSResumed: -1}
-	if len(f) == 17 {
+	ext := ingestExt{TLSResumed: -1, Cookies: -1}
+	if len(f) >= 17 {
 		ext = parseIngestExt(f[16])
 	}
 	ts, _ := strconv.ParseFloat(f[0], 64)
@@ -189,6 +194,8 @@ func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 		TCPFP:        ext.TCPFP,
 		Hdr:          ext.Hdr,
 		HdrKnown:     ext.HdrKnown,
+		Cookies:      max(ext.Cookies, 0),
+		CookiesKnown: ext.Cookies >= 0,
 	}, true
 }
 
@@ -366,7 +373,6 @@ type bucketSW struct {
 	// the resumed ones (tlsResumed); and the addresses that sent a request
 	// on a reused connection (ipsReuse, allocated on the first one).
 	connKnown, connNew  int
-	connUnknown         int // ingested lines that did not report it
 	tlsNew, tlsResumed  int
 	ipsReuse            map[string]struct{}
 	ipsConn             map[string]int // lines per address that reported it
@@ -375,6 +381,7 @@ type bucketSW struct {
 	// Allocated on the first one, with ABUSE_SHADOW only.
 	ipStack map[string]stackTally
 	ipHdr   map[string]uint8
+	ipCk    map[string]uint16 // page requests with "ck" (15 bits) | a site cookie seen (0x8000)
 	// The edge's own endpoints (isEdgeOwnEndpoint: the exact challenge page,
 	// verify and admin auth check), counted so the vhost's crowd readings can
 	// leave them out of what they read as the site's traffic: cOwn / cHeadOwn
@@ -2275,6 +2282,7 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	if e.cfg.AbuseShadow {
 		b.noteConn(rec)
 		b.noteHdr(rec)
+		b.noteCookies(rec)
 	}
 
 	// The edge writes "-" for a request line with no protocol: unknown, like "".

@@ -33,6 +33,27 @@ _Nothing yet._
   `Sec-Fetch-Mode`): a library that copied a Chrome UA sends neither.
   Android WebView (in-app browsers) and Samsung Internet stay out of
   `ch_miss` until the corpus shows whether they send `Sec-CH-UA`.
+- Ingest: site cookies (SHADOW): the extension column carries how many
+  cookie names a request sent (CFM's own `cfm_*` left out; never a name or
+  a value), read per vhost as `ck_none=`: of the browser clients with two
+  or more page requests (2xx or 304, not the challenge page), the share that never sent a site cookie. A
+  returning visitor carries the site's cookies, a farm address on a rotating
+  pool none. Read against the vhost's own normal (a site without cookies
+  reads 100 % for everyone).
+- Challenge shadow: a diagnostic `signal=stack_sample` line after each
+  `vhost_features` line names up to 6 addresses that read as a SYN mismatch
+  (ASN, UA → SYN family and TTL, Sec-CH-UA sent, relay), because the first
+  per-client `syn_mis` read 25-70 % on people's vhosts: it tells a mobile
+  middlebox from real-Chrome bots on Linux servers.
+
+### Fixed
+- Ingest extension readings (cross-PR review): the stack (`j`, `rtt`, `tcp`)
+  and `rs` are sent on a connection's first request only, and the stack is
+  shape-checked only there (on every line they doubled the daemon's per-line parse cost and added
+  ~140 bytes); bypass-list clients (crawlers, QUIC.cloud) are left out of
+  `conn_new` / `tls_rs` / `noreuse` as they already were of the stack and
+  header readings; a future 18th column no longer hides the 17th; new map
+  keys no longer pin whole log lines in memory.
 
 ### Changed
 - `relay=` / `syn_mis=` / `ja4n_top=` are read per client, not per new

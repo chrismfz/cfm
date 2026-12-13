@@ -200,17 +200,24 @@ check(#cols(l) == 14, "every other line keeps 14 columns (" .. l .. ")")
 -- Always the 17th field when sent; 14 and 15 are "-" where they carry nothing.
 do
   local v = var("GET", "/")
-  v.connection_requests, v.https, v.ssl_session_reused = "3", "on", "r"
+  v.connection_requests, v.https, v.ssl_session_reused = "1", "on", "r"
   l = line_for(v, nil, FORM, {})
   c = cols(l)
-  check(#c == 17 and c[15] == "-" and c[16] == "-" and c[17] == '{"sf":16,"cr":3,"rs":1}',
+  check(#c == 17 and c[15] == "-" and c[16] == "-" and c[17] == '{"sf":16,"cr":1,"rs":1,"ck":0}',
     "a GET with the readings: 17 fields, 14/15 '-' (" .. l .. ")")
   v.ssl_session_reused = "."
   c = cols(line_for(v, nil, FORM, {}))
-  check(c[17] == '{"sf":16,"cr":3,"rs":0}', "a full handshake: rs 0 (" .. tostring(c[17]) .. ")")
+  check(c[17] == '{"sf":16,"cr":1,"rs":0,"ck":0}', "a full handshake: rs 0 (" .. tostring(c[17]) .. ")")
+  -- a keep-alive request (cr > 1): no rs and no stack (read on cr = 1 only)
+  v.connection_requests = "3"
+  _G.__ja4n = "t13d1516h2_8daaf6152771_bc9a4605e104"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(c[17] == '{"sf":16,"cr":3,"ck":0}', "cr 3: no rs, no stack (" .. tostring(c[17]) .. ")")
+  _G.__ja4n = nil
+  v.connection_requests = "1"
   v.https, v.connection_requests = "", "1"
   c = cols(line_for(v, nil, FORM, {}))
-  check(#c == 17 and c[17] == '{"cr":1}', "plain HTTP: no rs (" .. tostring(c[17]) .. ")")
+  check(#c == 17 and c[17] == '{"cr":1,"ck":0}', "plain HTTP: no rs (" .. tostring(c[17]) .. ")")
   v.connection_requests = "abc"
   check(#cols(line_for(v, nil, FORM, {})) == 14, "an unreadable cr and no TLS: no column, 14 fields")
   v.connection_requests = "0"
@@ -226,7 +233,7 @@ do
   _G.__ja4, _G.__ja4n = "t13d1516h2_8daaf6152771_02713d6af862", "t13d1516h2_8daaf6152771_bc9a4605e104"
   v.cfm_tls_rtt, v.cfm_tcpfp = "4842/3953/1142/0", "64240_2-1-3-1-1-4_1452_8|123|d"
   c = cols(line_for(v, nil, FORM, {}))
-  check(c[17] == '{"sf":16,"cr":1,"rs":0,"j":"t13d1516h2_8daaf6152771_bc9a4605e104","rtt":"4842/3953/1142/0","tcp":"64240_2-1-3-1-1-4_1452_8/123/d"}',
+  check(c[17] == '{"sf":16,"cr":1,"rs":0,"j":"t13d1516h2_8daaf6152771_bc9a4605e104","rtt":"4842/3953/1142/0","tcp":"64240_2-1-3-1-1-4_1452_8/123/d","ck":0}',
     "the stack in the object (" .. tostring(c[17]) .. ")")
   check(not c[17]:gsub('"[a-z]+":', ""):find("[;=\t]"), "no ';', '=' or TAB")
   -- an upper-case ALPN character is JA4-shaped (Go accepts it too)
@@ -239,17 +246,37 @@ do
   check(c[17]:find('^{"sf":31,'), "all four headers over TLS: sf 31 (" .. tostring(c[17]) .. ")")
   check(not c[17]:find("Chromium", 1, true) and not c[17]:find("navigate", 1, true), "never a header's value")
   v.http_sec_fetch_site, v.http_sec_fetch_mode, v.http_sec_fetch_dest, v.http_sec_ch_ua = nil, nil, nil, nil
+  -- site cookies (step 4): a count of names, CFM's own left out, never a name or value
+  v.http_cookie = "_ga=GA1.2.3; cfm_clearance=abc; PHPSESSID=xyz; cfm_vd_loop=1; woocommerce_cart_hash=q"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(c[17]:find('"ck":3}$'), "three site cookies, cfm_* left out (" .. tostring(c[17]) .. ")")
+  check(not c[17]:find("PHPSESSID", 1, true) and not c[17]:find("xyz", 1, true), "never a cookie name or value")
+  -- only the text before a pair's FIRST "=" is a name: base64 padding and
+  -- "a=b=c" are one cookie each, a pair without "=" is none
+  v.http_cookie = "tok=YWJj==; a=b=c; cfm_x=YWJj==; flag; =orphan"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(c[17]:find('"ck":2}$'), "two site cookies, no phantom names (" .. tostring(c[17]) .. ")")
+  -- a hostile header is read in linear time (one pattern over the whole
+  -- header backtracked: 8 KB without ";" or "=" took 0.3 s per request)
+  for _, hostile in ipairs({ string.rep("a", 8192), string.rep(" a", 4096), string.rep("a=", 4096), string.rep(";", 8192), string.rep("a;", 4096), string.rep("a=1;", 2048) }) do
+    v.http_cookie = hostile
+    local t0 = os.clock()
+    for _ = 1, 20 do line_for(v, nil, FORM, {}) end
+    local dt = os.clock() - t0
+    check(dt < 0.2, string.format("20 hostile cookie headers (%d bytes) took %.3f s", #hostile, dt))
+  end
+  v.http_cookie = nil
   -- malformed values are left out, never guessed
   _G.__ja4n = "not-a-ja4"
   v.cfm_tls_rtt, v.cfm_tcpfp = "1/2/3", "64240_2_1452_8|123|q"
   c = cols(line_for(v, nil, FORM, {}))
-  check(c[17] == '{"sf":16,"cr":1,"rs":0}', "malformed stack values dropped (" .. tostring(c[17]) .. ")")
+  check(c[17] == '{"sf":16,"cr":1,"rs":0,"ck":0}', "malformed stack values dropped (" .. tostring(c[17]) .. ")")
   _G.__ja4, _G.__ja4n = nil, nil
   v.cfm_tls_rtt, v.cfm_tcpfp = nil, nil
   local p = var("POST", "/my-account/?action=register")
   p.connection_requests = "2"
   c = cols(line_for(p, "email=a%40b.c&register=1", FORM, {}))
-  check(#c == 17 and c[15] == "-" and c[16] == "b=1;ac=0;aj=0;j=0;f=email,register" and c[17] == '{"cr":2}',
+  check(#c == 17 and c[15] == "-" and c[16] == "b=1;ac=0;aj=0;j=0;f=email,register" and c[17] == '{"cr":2,"ck":0}',
     "a form POST with the readings: the form facts keep column 15 (" .. table.concat(c, "|") .. ")")
   check(not c[17]:find("[;=\t]"), "no ';', '=' or TAB in the object (an older daemon's form parser finds no fact)")
 end

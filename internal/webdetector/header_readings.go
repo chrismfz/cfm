@@ -96,7 +96,11 @@ func (b *bucketSW) noteHdr(rec LogRec) {
 	if b.ipHdr == nil {
 		b.ipHdr = make(map[string]uint8)
 	}
-	b.ipHdr[rec.IP] |= f
+	if old, ok := b.ipHdr[rec.IP]; ok {
+		b.ipHdr[rec.IP] = old | f
+	} else {
+		b.ipHdr[strings.Clone(rec.IP)] = f // a key must not pin the log line
+	}
 }
 
 // firefoxFork reports a UA whose "Firefox/" token is a compatibility claim
@@ -130,4 +134,81 @@ func (v *vhostShort) hdrFields() string {
 		}
 	}
 	return " ch_miss=" + pctN(chMiss, chN) + " sf_miss=" + pctN(sfMiss, sfN)
+}
+
+// Cookies (step 4, SHADOW): the extension column's "ck", the number of site
+// cookie names a request carried (log-cfm.lua site_cookies: CFM's own cfm_*
+// left out; never a name or a value). A returning visitor sends the site's
+// cookies (a session, a cart, consent, analytics); a farm on a rotating pool
+// arrives with none on every address. Read per client (firewall.CountKey)
+// over its page requests (not a static asset) with a browser UA (no bot UA,
+// no bypass-list client):
+//
+//	ck_none=<pct>/<n>   of the n clients with 2+ such requests in the
+//	                    window, the share that never sent a site cookie.
+//
+// Two requests at least: a first visit carries none until the site set
+// one. Limits: a site that sets no cookie at all reads 100 % for everyone
+// (read it against the vhost's own normal, never a fleet bar); a privacy
+// browser or a cookie blocker sends none. Nothing decides on it.
+
+// noteCookies books a request's site-cookie count into its address's flags.
+func (b *bucketSW) noteCookies(rec LogRec) {
+	if !rec.CookiesKnown || rec.Bypass || rec.UA == "" || isBotUA(rec.UA) {
+		return
+	}
+	// Pages the site answered only (2xx, and a 304: a returning visitor's
+	// revalidation, which carries its cookies): a redirect or an error page
+	// carries what the client had before the site could set anything, and
+	// the edge's own challenge / verify pages are CFM's, not the site's
+	// (they read every challenged client as "no cookie" on an armed vhost).
+	if (rec.Status/100 != 2 && rec.Status != 304) || isEdgeOwnEndpoint(rec.URI) {
+		return
+	}
+	path, _, _ := strings.Cut(rec.URI, "?")
+	if isStaticAssetPath(path) {
+		return
+	}
+	if b.ipCk == nil {
+		b.ipCk = make(map[string]uint16)
+	}
+	key := rec.IP
+	t, seen := b.ipCk[key]
+	if !seen {
+		key = strings.Clone(key)
+	}
+	if t&0x7fff < 0x7fff {
+		t++ // requests seen (15 bits)
+	}
+	if rec.Cookies > 0 {
+		t |= 0x8000 // a site cookie at least once
+	}
+	b.ipCk[key] = t
+}
+
+// cookieFields renders ck_none= for the window, per client.
+func (v *vhostShort) cookieFields() string {
+	if v == nil || len(v.ipCk) == 0 {
+		return " ck_none=-"
+	}
+	reqs := map[string]int{}
+	any := map[string]bool{}
+	for ip, t := range v.ipCk {
+		k := v.countKey(ip)
+		reqs[k] += int(t & 0x7fff)
+		if t&0x8000 != 0 {
+			any[k] = true
+		}
+	}
+	n, none := 0, 0
+	for k, r := range reqs {
+		if r < 2 {
+			continue
+		}
+		n++
+		if !any[k] {
+			none++
+		}
+	}
+	return " ck_none=" + pctN(none, n)
 }

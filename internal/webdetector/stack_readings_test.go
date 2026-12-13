@@ -176,3 +176,36 @@ func TestStackFields_BucketsAndTie(t *testing.T) {
 		t.Fatalf("3 of 5: %q", got)
 	}
 }
+
+// The diagnostic sample names the mismatching addresses with their UA → SYN
+// and TTL, whether they sent Sec-CH-UA and whether they read as a relay;
+// nothing when no address mismatches.
+func TestStackSampleLine(t *testing.T) {
+	e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute, AbuseShadow: true, AbuseShadowRateOutlier: true})
+	now := float64(time.Now().Unix())
+	n := 0
+	add := func(ip, ua, obj string) {
+		n++
+		r, ok := parseSocketTSV(fmt.Sprintf("%.3f\t%s\tsample.gr\tGET\t/p%d\tHTTP/2.0\t200\t10\t0.1\t0.1\t-\t%s\tcfm_apache\t0\t-\t-\t%s", now+float64(n)*0.001, ip, n, ua, obj))
+		if !ok {
+			t.Fatal("parse")
+		}
+		e.ingest(r, "raw")
+	}
+	win := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0"
+	add("10.1.0.1", win, `{"sf":31,"cr":1,"rtt":"20000/15000/3000/0","tcp":"64240_2-1-3-1-1-4_1452_8/122/d"}`) // matches
+	add("10.2.0.1", win, `{"sf":31,"cr":1,"rtt":"900000/60000/9000/0","tcp":"64240_2-4-8-1-3_1460_7/49/d"}`)   // real Chrome on a Linux SYN, relay
+	add("10.2.0.2", win, `{"sf":16,"cr":1,"tcp":"64240_2-4-8-1-3_1460_7/52/d"}`)                               // no CH, no rtt
+	add("10.2.0.2", win, `{"sf":16,"cr":1,"tcp":"64240_2-4-8-1-3_1460_7/52/d"}`)                               // two mismatched connections: listed first
+	got := e.stackSampleLine("sample.gr", e.vhostProfileShort("sample.gr"))
+	want := "[abuse-shadow] signal=stack_sample host=sample.gr mis=2/3 sample=10.2.0.2|AS0|-|win>linux/52|ch0|relay-,10.2.0.1|AS0|-|win>linux/49|ch1|relay1"
+	if got != want {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+	if l := e.stackSampleLine("none.gr", nil); l != "" {
+		t.Fatalf("nil window: %q", l)
+	}
+	if s := sampleToken("Hetzner Online GmbH, DE=x", 24); s != "Hetzner_Online_GmbH__DE_" {
+		t.Fatalf("sampleToken: %q", s)
+	}
+}

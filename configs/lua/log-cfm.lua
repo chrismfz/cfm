@@ -32,12 +32,14 @@
 -- are disabled in a premature timer), same best-effort class as before.
 --
 -- Emits one TSV record per request to /run/cfm/ingest.sock, in the column
--- order of the cfm_tsv access_log format plus a 13th, 14th and (login POSTs
--- only) 15th column (below). The
+-- order of the cfm_tsv access_log format plus a 13th, 14th, (login POSTs)
+-- 15th, (form POSTs) 16th and (the extension object, on most lines of a
+-- direct client since 2026-12-13) 17th column (below). The
 -- receiver reads it with parseSocketTSV, so the contract MUST stay in sync
 -- with internal/webdetector/engine.go::parseTSVCols.
 --
--- Field order (TAB-separated, newline-terminated, 14 columns, 15 on a login POST):
+-- Field order (TAB-separated, newline-terminated; 14 columns, 15 on a login
+-- POST, 16 on a form POST, 17 with the extension object):
 --
 --   idx  field   ngx source               type / notes
 --   ---  ------  -----------------------  ----------------------------------
@@ -112,7 +114,10 @@
 --                                         $cfm_tcpfp (cfm_tlsfp's shapes,
 --                                         strings of [A-Za-z0-9_/-] only);
 --                                         "sf" the browser-header presence
---                                         bits (hdr_bits, never a value).
+--                                         bits (hdr_bits, never a value);
+--                                         "ck" the count of site cookie
+--                                         names (not cfm_*; never a name
+--                                         or a value).
 --                                         Always the 17th field when
 --                                         sent: columns 14 and 15 are then
 --                                         "-" where they carry nothing. An
@@ -718,6 +723,33 @@ local function hdr_bits(var)
   return f
 end
 
+-- site_cookies counts the cookie NAMES the request carried that are not
+-- CFM's own (cfm_*: the clearance, the cache-buster loop guard), capped at
+-- 99; never a name or a value leaves this function. Step 4
+-- (header_readings.go cookieFields).
+local function site_cookies(var)
+  local c = var.http_cookie
+  if c == nil or c == "" then return 0 end
+  if #c > 8192 then c = c:sub(1, 8192) end
+  -- Split on ";" first, then a plain find for the "=": a single pattern
+  -- over the whole header backtracks on attacker-controlled input (8 KB
+  -- with no ";" or "=" took 0.3 s per request). Only the text before the
+  -- FIRST "=" of a pair is a name ("a=b=c" and base64 "==" padding are one
+  -- cookie); a pair without "=" is no cookie.
+  local n = 0
+  for pair in c:gmatch("[^;]+") do
+    local eq = pair:find("=", 1, true)
+    if eq then
+      local s = pair:find("%S")
+      if s and s < eq and pair:sub(s, s + 3) ~= "cfm_" then
+        n = n + 1
+        if n >= 99 then break end
+      end
+    end
+  end
+  return n
+end
+
 local function ext_field(var)
   -- A request a trusted proxy relayed (Cloudflare) arrives on the PROXY's
   -- pooled connection: its $connection_requests, $ssl_session_reused and
@@ -734,11 +766,16 @@ local function ext_field(var)
   -- 0 (plain HTTP, none of the headers) says nothing: left out.
   local okh, hb = pcall(hdr_bits, var)
   if okh and hb and hb > 0 then parts[#parts + 1] = '"sf":' .. string.format("%d", hb) end
+
   local cr = tonumber(var.connection_requests)
   if cr and cr >= 1 and cr <= 1073741824 then
     parts[#parts + 1] = '"cr":' .. string.format("%d", cr)
   end
-  if var.https == "on" then
+  -- rs and the stack describe the connection's handshake and SYN: read and
+  -- sent on its first request only (cr = 1), the one the daemon books them
+  -- on; a keep-alive request pays neither the lookups nor the bytes.
+  local first = cr == 1
+  if first and var.https == "on" then
     local rs = var.ssl_session_reused
     if rs == "r" then
       parts[#parts + 1] = '"rs":1'
@@ -753,13 +790,13 @@ local function ext_field(var)
   -- or quote inside a value. Each is absent where unknown: the JA4N without
   -- the ssl_client_hello hook or on plain HTTP (on HTTP/3 it is there, a
   -- "q" JA4N), rtt and tcp without the patches, on HTTP/3 and plain HTTP.
-  local ja4n = stack_ja4n()
+  local ja4n = first and stack_ja4n() or nil
   if ja4n then parts[#parts + 1] = '"j":"' .. ja4n .. '"' end
-  if stack_mod == nil then
+  if first and stack_mod == nil then
     local ok, mod = pcall(require, "cfm_tlsfp")
     stack_mod = (ok and type(mod) == "table" and mod.rtt_field) and mod or false
   end
-  if stack_mod then
+  if first and stack_mod then
     local rtt, tcp = stack_mod.rtt_field(), stack_mod.tcp_field()
     if type(rtt) == "string" and rtt ~= "" and #rtt <= 64 and not rtt:find("[^%w_/%-]") then
       parts[#parts + 1] = '"rtt":"' .. rtt .. '"'
@@ -768,6 +805,10 @@ local function ext_field(var)
       parts[#parts + 1] = '"tcp":"' .. tcp .. '"'
     end
   end
+  -- Last: the site-cookie count. 0 rides along with the other readings (a
+  -- cfm-edge line always has "cr"); alone it is sent only when not 0.
+  local okc, ck = pcall(site_cookies, var)
+  if okc and ck and (ck > 0 or #parts > 0) then parts[#parts + 1] = '"ck":' .. string.format("%d", ck) end
   if #parts == 0 then return nil end
   return "{" .. table.concat(parts, ",") .. "}"
 end
