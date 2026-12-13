@@ -232,13 +232,59 @@ func detectorsDriftReport(stockSec, liveSec detconf.Sections, livePath string) (
 }
 
 func diffDetectorsConfig(stock, live detconf.Sections) configdrift.DetectorsReport {
-	return configdrift.DiffDetectorsSectionsIgnoring(stock, live, func(section string) bool {
+	rep := configdrift.DiffDetectorsSectionsIgnoring(stock, live, func(section string) bool {
 		base := strings.TrimSuffix(strings.TrimSpace(section), ".leniency")
 		typ, _ := detconf.SplitTypeInstance(base)
 		// Built in when absent (the daemon runs the stock values), so a
 		// config without them is not missing anything.
 		return typ == "cfm_endpoints" || typ == "api_abuse" || typ == "login_bruteforce"
 	})
+	// The EDGE_* keys were OPENRESTY_* until 2026-12 and the daemon reads
+	// either spelling: a key the other side has under its other name is
+	// neither missing nor extra. Filtered here rather than by copying values
+	// across, so no value (a token line among them) is reported twice.
+	has := func(s detconf.Sections, k configdrift.KeyRef) bool {
+		p, ok := detconf.EdgeKeyPartner(k.Key)
+		if !ok {
+			return false
+		}
+		_, set := s.ByName[k.Section][p]
+		return set
+	}
+	rep.MissingKeys = dropKeyRefs(rep.MissingKeys, func(k configdrift.KeyRef) bool { return has(live, k) })
+	rep.ExtraKeys = dropKeyRefs(rep.ExtraKeys, func(k configdrift.KeyRef) bool {
+		if !has(stock, k) {
+			return false
+		}
+		// A live old-name line whose new name is the stock key (stock
+		// OPENRESTY_OK_IP_TTL is now EDGE_OK_IP_TTL) is still compared, or
+		// a non-default value would show nowhere. Only the edge knobs get
+		// here; both token and socket lines ship under both names, so they
+		// are never an extra and never reach this comparison.
+		p, _ := detconf.EdgeKeyPartner(k.Key)
+		sv := strings.Trim(strings.TrimSpace(stock.ByName[k.Section][p]), `"`)
+		lv := strings.Trim(strings.TrimSpace(live.ByName[k.Section][k.Key]), `"`)
+		if _, liveHasPartner := live.ByName[k.Section][p]; !liveHasPartner && sv != lv {
+			rep.ValueDiffs++
+			if len(rep.ValueSamples) < 10 {
+				rep.ValueSamples = append(rep.ValueSamples, configdrift.ValueRef{
+					Section: k.Section, Key: k.Key + " (" + p + ")", Stock: sv, Live: lv,
+				})
+			}
+		}
+		return true
+	})
+	return rep
+}
+
+func dropKeyRefs(in []configdrift.KeyRef, drop func(configdrift.KeyRef) bool) []configdrift.KeyRef {
+	out := in[:0:0]
+	for _, k := range in {
+		if !drop(k) {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 func fileReadable(p string) bool {

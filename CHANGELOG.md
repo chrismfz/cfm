@@ -20,6 +20,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Changed
+- The in-path edge's `[webdetector]` keys are renamed `OPENRESTY_*` →
+  `EDGE_*`: `EDGE_SOCK`, `EDGE_TOKEN`, `EDGE_OK_IP_TTL`, `EDGE_BRIDGE_TRACE`.
+  The old names are still read, so no node's `detectors.conf` needs an edit:
+  the new name wins when one file sets both, and a `detectors.d` overlay that
+  still writes the old name overrides an earlier layer's new one. Config drift
+  counts either spelling as the key. The stock file keeps `OPENRESTY_SOCK`
+  and `OPENRESTY_TOKEN` (a rollback to an older binary needs them), and the
+  bridge token's file in `/var/lib/cfm/secrets/` keeps its name
+  (`openresty_token`), so every node keeps its token. `cfm dnat` also reads
+  the worker user from `EDGE_USER` (before `OPENRESTY_USER`).
 _Nothing yet._
 
 ## 2026.12.13

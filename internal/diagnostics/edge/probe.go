@@ -90,7 +90,7 @@ func TokenHealth(t LuaTokenProbe) string {
 // detector config — the base detectors.conf merged with its /etc/cfm/detectors.d
 // overlays — parsed by the SAME reader the daemon's manager uses (detconf), so
 // these edge/health probes never disagree with what the daemon actually runs
-// for overlay-tunable knobs (OPENRESTY_SOCK, LOG_PATH). It previously hand-
+// for overlay-tunable knobs (EDGE_SOCK, LOG_PATH). It previously hand-
 // parsed the base file only — a second config parser that both false-alarmed
 // once a key moved into an overlay and could drift from the daemon's semantics
 // (CLAUDE.md §5, "never keep a second copy that drifts"). Keys are uppercased
@@ -174,11 +174,11 @@ func ResolveBridgeRuntimeConfigWithStat(path string, statFn func(string) (os.Fil
 		legacySockPath  = "/var/run/cfm_nginx.sock"
 	)
 	// Edge mode is the only mode: the bridge is always on, so the probe always
-	// runs. OPENRESTY_MODE is deprecated and ignored (only OPENRESTY_SOCK is
-	// still honored for a custom socket path).
+	// runs. OPENRESTY_MODE is deprecated and ignored (only EDGE_SOCK, or its
+	// old name OPENRESTY_SOCK, is honored for a custom socket path).
 	cfg := BridgeRuntimeConfig{Enabled: true, SocketPath: defaultSockPath, SocketSource: "fallback"}
 	kv := ReadDetectorSectionKV(path, "webdetector")
-	if v, ok := kv["OPENRESTY_SOCK"]; ok {
+	if v, ok := kv[detconf.EdgeKey(kv, "EDGE_SOCK")]; ok {
 		if clean := detconf.CleanValue(v); clean != "" {
 			cfg.SocketPath = clean
 			cfg.SocketSource = "config"

@@ -106,3 +106,26 @@ func TestResolveHostTokensUnreadableConfNeverPinsAGeneratedToken(t *testing.T) {
 		t.Fatalf("next reload: CHALLENGE_TOKEN = %q, want the node's detectors.conf token", chal)
 	}
 }
+
+// With an empty store, the bridge token migrates from EDGE_TOKEN, or from
+// OPENRESTY_TOKEN when only that line holds a usable token: a file carrying
+// the new stock's EDGE_TOKEN = placeholder beside a node's real old-name
+// token must keep that token, never generate a new one.
+func TestResolveHostTokensBridgeFromEitherName(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		conf KV
+	}{
+		{"new name", KV{"EDGE_TOKEN": hostTokB}},
+		{"old name", KV{"OPENRESTY_TOKEN": hostTokB}},
+		{"placeholder beside the old name", KV{"EDGE_TOKEN": "placeholder", "OPENRESTY_TOKEN": hostTokB}},
+		{"both usable: the new name wins", KV{"EDGE_TOKEN": hostTokB, "OPENRESTY_TOKEN": hostTokA}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			useHostSecretsDir(t)
+			if _, bridge := resolveHostTokens(tc.conf, true); bridge != hostTokB {
+				t.Fatalf("bridge = %q, want %q", bridge, hostTokB)
+			}
+		})
+	}
+}

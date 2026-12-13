@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"cfm/internal/detconf"
 	"cfm/internal/edgeban"
 	"cfm/internal/proxyipfilter"
 	"cfm/internal/apiserver"
@@ -672,14 +673,15 @@ func init() {
 
 			ChallengeToken: kvStrClean(kv, "CHALLENGE_TOKEN", ""),
 
-			// OpenResty/cfm-edge in-path edge — always on. OPENRESTY_MODE is
+			// The in-path edge (cfm-edge) — always on. OPENRESTY_MODE is
 			// deprecated and ignored (a warning is logged below when it is
-			// explicitly set to 0).
-			OpenRestySock:        kvStrClean(kv, "OPENRESTY_SOCK", "/var/run/cfm_nginx.sock"),
-			OpenRestyToken:       kvStrClean(kv, "OPENRESTY_TOKEN", ""),
-			OpenRestyBridgeTrace: kvBool(kv, "OPENRESTY_BRIDGE_TRACE", false),
+			// explicitly set to 0). Each EDGE_* knob still reads its
+			// OPENRESTY_* name when only that is set (detconf.EdgeKey).
+			OpenRestySock:        kvStrClean(kv, detconf.EdgeKey(kv, "EDGE_SOCK"), "/var/run/cfm_nginx.sock"),
+			OpenRestyToken:       kvStrClean(kv, detconf.EdgeKey(kv, "EDGE_TOKEN"), ""),
+			OpenRestyBridgeTrace: edgeBridgeTrace(kv),
 
-			OpenRestyOkIPTTL: kvDur(kv, "OPENRESTY_OK_IP_TTL", 0),
+			OpenRestyOkIPTTL: edgeOkIPTTL(kv),
 
 			// How long the solved cookie should live. If unset/0 => inherit CHALLENGE_COOLDOWN.
 			ChallengeCookieLife: 0,
@@ -1577,4 +1579,21 @@ func notifyTenantPolicy(ev webdet.TenantPolicyEvent) {
 		Severity: severity,
 		Extra:    extra,
 	})
+}
+
+// edgeBridgeTrace and edgeOkIPTTL read an EDGE_* knob, or its OPENRESTY_*
+// name when only that is set (detconf.EdgeKey). Each name has its own
+// literal reader call so the key-type table (detconf.KeyTypes) types both.
+func edgeBridgeTrace(kv KV) bool {
+	if detconf.EdgeKey(kv, "EDGE_BRIDGE_TRACE") == "OPENRESTY_BRIDGE_TRACE" {
+		return kvBool(kv, "OPENRESTY_BRIDGE_TRACE", false)
+	}
+	return kvBool(kv, "EDGE_BRIDGE_TRACE", false)
+}
+
+func edgeOkIPTTL(kv KV) time.Duration {
+	if detconf.EdgeKey(kv, "EDGE_OK_IP_TTL") == "OPENRESTY_OK_IP_TTL" {
+		return kvDur(kv, "OPENRESTY_OK_IP_TTL", 0)
+	}
+	return kvDur(kv, "EDGE_OK_IP_TTL", 0)
 }

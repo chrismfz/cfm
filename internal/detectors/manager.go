@@ -412,8 +412,8 @@ func (m *manager) maybeReload(parent context.Context) {
 	m.stopAll()
 
 	// ── Per-host tokens for [webdetector] ──────────────────────────────────────
-	// CHALLENGE_TOKEN signs browser challenge HMACs. OPENRESTY_TOKEN
-	// authenticates Lua→Go socket calls. Both live in /var/lib/cfm/secrets
+	// CHALLENGE_TOKEN signs browser challenge HMACs. EDGE_TOKEN (formerly
+	// OPENRESTY_TOKEN) authenticates Lua→Go socket calls. Both live in /var/lib/cfm/secrets
 	// (resolveHostTokens → hostsecrets): created once, from detectors.conf
 	// when it still carries a usable token, else generated; never written
 	// into detectors.conf, which is what kept the conffile "modified" on
@@ -433,8 +433,11 @@ func (m *manager) maybeReload(parent context.Context) {
 		// F2: CHALLENGE_TOKEN
 		wdKV["CHALLENGE_TOKEN"] = chalTok
 
-		// F4: OPENRESTY_TOKEN — also writes cfm_bridge_token.lua for cfm.lua
-		wdKV["OPENRESTY_TOKEN"] = newTok
+		// F4: EDGE_TOKEN — also writes cfm_bridge_token.lua for cfm.lua. The
+		// legacy OPENRESTY_TOKEN line goes too: the runtime reads EDGE_TOKEN
+		// first, and a config value must never stand beside the resolved one.
+		wdKV["EDGE_TOKEN"] = newTok
+		delete(wdKV, "OPENRESTY_TOKEN")
 		if newTok != "" {
 			cfmGID := sslcollector.CfmGroupID()
 			const bridgeTokenPath = "/var/lib/cfm/lua/cfm_bridge_token.lua"
@@ -867,14 +870,18 @@ func (m *manager) stopAll() {
 	}
 }
 
-// resolveHostTokens returns the CHALLENGE_TOKEN and OPENRESTY_TOKEN the
+// resolveHostTokens returns the CHALLENGE_TOKEN and EDGE_TOKEN the
 // daemon runs with ("" only if one cannot even be generated), resolved by
 // hostsecrets (the store; when it has none, the detectors.conf value in
 // confWD, see hostsecrets.ConfSection, else a new token), and logs where each came
 // from. confKnown is false when the base detectors.conf could not be read.
 func resolveHostTokens(confWD KV, confKnown bool) (challenge, bridge string) {
-	resolve := func(key string) string {
-		legacy := kvStrClean(confWD, key, "")
+	// confKey is the detectors.conf line a migrating node's token is copied
+	// from. The store keeps its legacy name for the bridge token
+	// (hostsecrets.BridgeToken, the file openresty_token): renaming it would
+	// give every node a new token.
+	resolve := func(key, confKey string) string {
+		legacy := kvStrClean(confWD, confKey, "")
 		var tok, src string
 		var err error
 		if confKnown {
@@ -894,7 +901,23 @@ func resolveHostTokens(confWD KV, confKnown bool) (challenge, bridge string) {
 		}
 		return tok
 	}
-	return resolve(hostsecrets.ChallengeToken), resolve(hostsecrets.BridgeToken)
+	return resolve(hostsecrets.ChallengeToken, hostsecrets.ChallengeToken),
+		resolve(hostsecrets.BridgeToken, bridgeTokenConfKey(confWD))
+}
+
+// bridgeTokenConfKey is the detectors.conf line a node's bridge token is
+// migrated from when the store has none: EDGE_TOKEN, or OPENRESTY_TOKEN when
+// only that one holds a usable token (a binary from before the store wrote
+// the live token into OPENRESTY_TOKEN, and the new stock beside it carries
+// EDGE_TOKEN = placeholder: taking the placeholder would change the token).
+func bridgeTokenConfKey(confWD KV) string {
+	key := detconf.EdgeKey(confWD, "EDGE_TOKEN")
+	if key == "EDGE_TOKEN" &&
+		!hostsecrets.UsableFor(hostsecrets.BridgeToken, kvStrClean(confWD, "EDGE_TOKEN", "")) &&
+		hostsecrets.UsableFor(hostsecrets.BridgeToken, kvStrClean(confWD, "OPENRESTY_TOKEN", "")) {
+		return "OPENRESTY_TOKEN"
+	}
+	return key
 }
 
 // helpers for autoblock

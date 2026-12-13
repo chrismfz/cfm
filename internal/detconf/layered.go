@@ -162,6 +162,17 @@ func mergeLayer(dst *Sections, layer Sections) {
 			}
 			dkv[k] = v
 		}
+		// An overlay that sets an EDGE_* knob by its old OPENRESTY_* name
+		// must still beat an earlier layer's EDGE_* line (the new name wins
+		// within one layer, detconf.EdgeKey): drop the earlier EDGE_* value
+		// so the reader takes the overlay's.
+		for newKey, oldKey := range LegacyEdgeKeys {
+			_, setsOld := kv[oldKey]
+			_, setsNew := kv[newKey]
+			if setsOld && !setsNew {
+				delete(dkv, newKey)
+			}
+		}
 	}
 	// dst.Global aliases dst.ByName["global"], so global merges above are
 	// already visible; only the alias itself may need (re)pointing when the

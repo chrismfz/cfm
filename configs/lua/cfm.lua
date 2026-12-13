@@ -1096,7 +1096,7 @@ end
 -- instead of 50. Massive reduction in cosocket scheduling pressure on the
 -- nginx worker — this is what was causing intermittent
 -- "lua tcp socket read timed out" under modest load even though the bridge
--- itself was responding in 0ms (verified via OPENRESTY_BRIDGE_TRACE=1).
+-- itself was responding in 0ms (verified via EDGE_BRIDGE_TRACE=1).
 local STATIC_ASSET_EXT = {
   css=true, js=true, mjs=true, map=true,
   png=true, jpg=true, jpeg=true, gif=true, webp=true, avif=true,

@@ -18,7 +18,7 @@
 #                                         # it is NOT hot-reloaded, so restart to
 #                                         # apply (a plain config reload won't do)
 #
-# Tokens (CHALLENGE_TOKEN / OPENRESTY_TOKEN / SSLCOLLECTOR_SOCK_TOKEN) are NOT
+# Tokens (CHALLENGE_TOKEN / EDGE_TOKEN / SSLCOLLECTOR_SOCK_TOKEN) are NOT
 # set here — cfm keeps strong per-server values in /var/lib/cfm/secrets/
 # (leave their `placeholder` lines in detectors.conf / cfm.conf alone).
 #

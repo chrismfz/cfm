@@ -739,7 +739,7 @@ func runDaemon(args []string) {
 		{"/var/lib/cfm/scanner/infected", 0o700, ownRoot, true},
 		{"/var/log/cfm", 0o700, ownNone, false},
 		// /var/run is tmpfs on systemd systems — recreate on every
-		// daemon start. Without this the bridge socket (OPENRESTY_SOCK)
+		// daemon start. Without this the bridge socket (EDGE_SOCK)
 		// creation fails on boot. 0750 root:cfm: OpenResty/cfm-edge workers
 		// (cfm group) need to traverse in to reach sockets; no other
 		// local user has a reason to list this dir.
