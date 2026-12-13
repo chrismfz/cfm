@@ -1864,7 +1864,8 @@ struct syscall_trace_enter {
 /* The first syscall argument of a syscalls/sys_enter_<name> context:
  * ONE CO-RE load at a constant offset, with no fallback. A fallback
  * through bpf_core_type_exists() (2026-12-12) let clang merge the two
- * loads into "ctx + (exists ? 8 : 16)", pointer arithmetic on the ctx
+ * loads into one load at "ctx + one of two offsets", pointer arithmetic
+ * on the ctx
  * that every verifier refuses ("dereference of modified ctx ptr"): the
  * whole object then failed to load and cfm-lsm was down fleet-wide from
  * the 2026.12.13 upgrade until this fix. syscall_trace_enter is in the
