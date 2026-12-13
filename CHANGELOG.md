@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.13
+
 ### Changed
 - Challenge shadow: the per-request edge readings (`conn_new` / `tls_rs` /
   `noreuse`, `relay` / `syn_mis` / `ja4n_top`, `ch_miss`, `ck_none`, `rtt_*`,
@@ -38,8 +42,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (`.rpmnew` / `.dpkg-dist`). Anything else from Apple's network is now
   challenged and counted like any client.
 _Nothing yet._
-
-## 2026.12.13
 
 ### Removed
 - Angie support. No node runs it (all edges are cfm-edge, OpenResty the one
