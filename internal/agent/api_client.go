@@ -213,8 +213,8 @@ type HeartbeatRequest struct {
 	DNATEnabled *bool `json:"dnat_enabled,omitempty"`
 	// Edge is the active in-path edge proxy service, an edgeengine.Profiles
 	// name ("cfm-edge"), or "" when none is active.
-	// EdgeVersion is that binary's version token (e.g. "openresty/1.25.3.2";
-	// cfm-edge reports the nginx it packages, "nginx/1.31.9"), best-effort.
+	// EdgeVersion is that binary's version token (cfm-edge reports the
+	// nginx it packages, e.g. "nginx/1.31.9"), best-effort.
 	Edge        *string `json:"edge,omitempty"`
 	EdgeVersion *string `json:"edge_version,omitempty"`
 	// Vitals is the quick-glance host metrics block (vitals.go); nil —
