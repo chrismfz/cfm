@@ -1692,7 +1692,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// The okstate probe (okstate_probe.go) remembers this solve under its
 		// host and scope, every scope: the release below goes through
 		// ClearIP, which carries no host, so the probe never saw a solve and
-		// its mode=would lines (what OPENRESTY_OK_IP_TTL = 0 costs) could not
+		// its mode=would lines (what EDGE_OK_IP_TTL = 0 costs) could not
 		// fire (0 lines fleet-wide in the 2026-11-26 read).
 		noteOKProbeSolved(ipStr, host, scope, time.Now())
 

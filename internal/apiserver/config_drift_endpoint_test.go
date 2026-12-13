@@ -1,6 +1,7 @@
 package apiserver
 
 import (
+	"cfm/internal/configdrift"
 	"context"
 	"os"
 	"path/filepath"
@@ -172,5 +173,26 @@ func TestSectionsForAbsentServices(t *testing.T) {
 	}
 	if got := sectionsForAbsentServices(context.Background(), []string{"postfix_queues", "mysql"}); len(got) != 0 {
 		t.Fatalf("unknown load state marked absent: %+v", got)
+	}
+}
+
+// A node still on the OPENRESTY_* names (or already on EDGE_*) has the edge
+// knobs: either spelling is neither missing nor extra, and other keys still
+// are.
+func TestDiffDetectorsConfig_EdgeKeySpellings(t *testing.T) {
+	stock := detconf.Sections{ByName: map[string]detconf.KV{
+		"webdetector": {"EDGE_SOCK": "/s", "OPENRESTY_SOCK": "/s", "EDGE_OK_IP_TTL": "0", "WANTED": "1"},
+	}}
+	live := detconf.Sections{ByName: map[string]detconf.KV{
+		"webdetector": {"OPENRESTY_SOCK": "/s", "OPENRESTY_OK_IP_TTL": "0", "MINE": "1"},
+	}}
+	rep := diffDetectorsConfig(stock, live)
+	want := []configdrift.KeyRef{{Section: "webdetector", Key: "WANTED"}}
+	if !reflect.DeepEqual(rep.MissingKeys, want) {
+		t.Fatalf("MissingKeys=%v, want %v", rep.MissingKeys, want)
+	}
+	wantExtra := []configdrift.KeyRef{{Section: "webdetector", Key: "MINE"}}
+	if !reflect.DeepEqual(rep.ExtraKeys, wantExtra) {
+		t.Fatalf("ExtraKeys=%v, want %v", rep.ExtraKeys, wantExtra)
 	}
 }

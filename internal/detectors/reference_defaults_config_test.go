@@ -60,7 +60,9 @@ func TestReferenceConfigMatchesRuntimeDefaults(t *testing.T) {
 	// file, into whatever section is last (the 2026-09-30 speedhost reload
 	// loop); an EMPTY one is worse: its `KEY\s*=\s*` regex runs across the
 	// newline and overwrites the next line, leaving the key empty.
-	for _, key := range []string{"CHALLENGE_TOKEN", "OPENRESTY_TOKEN"} {
+	// EDGE_TOKEN is the current name; OPENRESTY_TOKEN stays for a binary from
+	// before the rename (a rollback), which looks only for it.
+	for _, key := range []string{"CHALLENGE_TOKEN", "EDGE_TOKEN", "OPENRESTY_TOKEN"} {
 		v, ok := wd[key]
 		switch {
 		case !ok:
@@ -70,6 +72,13 @@ func TestReferenceConfigMatchesRuntimeDefaults(t *testing.T) {
 		case hostsecrets.IsStrongToken(v):
 			t.Errorf("[webdetector] %s = %q is a real token in stock; per-host tokens are generated, never shipped", key, v)
 		}
+	}
+
+	// The rollback block's OPENRESTY_SOCK is what an older binary listens on:
+	// it must be the socket the EDGE_SOCK line names (the one the edge Lua
+	// dials), or a rollback leaves the edge without its bridge.
+	if es, ls := strings.TrimSpace(wd["EDGE_SOCK"]), strings.TrimSpace(wd["OPENRESTY_SOCK"]); es == "" || es != ls {
+		t.Errorf("[webdetector] EDGE_SOCK = %q and OPENRESTY_SOCK = %q in stock; both lines, one value (rollback safety)", es, ls)
 	}
 
 	gov, ok := secs.ByName["mysql_governor"]

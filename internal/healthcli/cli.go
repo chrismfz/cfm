@@ -586,7 +586,7 @@ func printEdgeInterceptorDiagnostics(s parsedSnapshot, opts cliOptions) {
 	fmt.Printf("  SSL Collector Socket: %s\n", mapEdgeStatus(sock.Category))
 	fmt.Printf("    path=%s uid=%s gid=%s mode=%s probe=%s%s\n", sock.Path, sock.UID, sock.GID, sock.Mode, sock.Category, sock.ErrorText)
 	fmt.Printf("  challenge token (CHALLENGE_TOKEN): %s\n", edgediag.TokenHealth(challengeToken))
-	fmt.Printf("  edge bridge token (OPENRESTY_TOKEN): %s\n", edgediag.TokenHealth(bridgeToken))
+	fmt.Printf("  edge bridge token (EDGE_TOKEN): %s\n", edgediag.TokenHealth(bridgeToken))
 	fmt.Printf("  bridge socket auth: %s\n", bridge.Summary())
 	status := effectiveIngestSocketStatus(s.Modern.Runtime.IngestSocketStatus, s.Modern.Runtime.IngestSourceActive, s.Modern.Runtime.IngestSourceSockListening, s.Modern.Runtime.IngestSourceLastReceivedUnix)
 	if status == "" && len(missingRuntimeFields(s, "ingest_socket_status", "challenge_flow_state", "panel_dnat_enabled")) > 0 {

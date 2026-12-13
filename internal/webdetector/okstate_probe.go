@@ -7,7 +7,7 @@ import (
 )
 
 // okstate_probe.go — measures the solved-ok grace (okState,
-// OPENRESTY_OK_IP_TTL): what its default of 0 costs (mode=would) and what a
+// EDGE_OK_IP_TTL): what its default of 0 costs (mode=would) and what a
 // node that raises it lets through (mode=allow).
 //
 // okState lets a client through the vhost-wide AND the per-IP challenge for a
@@ -28,11 +28,11 @@ import (
 //
 //	[challenge] okstate mode=allow …  okState let a would-be challenge — or a
 //	                                  per-IP block, ipa=block — through
-//	                                  (OPENRESTY_OK_IP_TTL > 0);
+//	                                  (EDGE_OK_IP_TTL > 0);
 //	[challenge] okstate mode=would …  a challenge answered to a pair that
 //	                                  solved within okProbeWindow, i.e. one
 //	                                  okState would have let through: the cost
-//	                                  of OPENRESTY_OK_IP_TTL = 0 (or of a
+//	                                  of EDGE_OK_IP_TTL = 0 (or of a
 //	                                  shorter TTL that has run out).
 //
 // solved_ago= is the time since the pair's last solve or clear; vh= and ipa=
@@ -41,7 +41,7 @@ import (
 
 const (
 	// okProbeWindow is how long a solve is remembered for mode=would: the
-	// fleet's longest OPENRESTY_OK_IP_TTL before it went to 0 (45m on six
+	// fleet's longest EDGE_OK_IP_TTL before it went to 0 (45m on six
 	// nodes, until 2026-11-25), so a would line reads against what it was.
 	okProbeWindow   = 45 * time.Minute
 	okProbeLogEvery = 10 * time.Minute

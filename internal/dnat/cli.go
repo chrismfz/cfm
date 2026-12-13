@@ -78,7 +78,7 @@ type socketProbeDetailed struct {
 func isRoot() bool { return os.Geteuid() == 0 }
 
 func detectWorkerUser() string {
-	for _, env := range []string{"OPENRESTY_USER", "NGINX_WORKER_USER", "WORKER_USER"} {
+	for _, env := range []string{"EDGE_USER", "OPENRESTY_USER", "NGINX_WORKER_USER", "WORKER_USER"} {
 		if v := strings.TrimSpace(os.Getenv(env)); v != "" {
 			return v
 		}

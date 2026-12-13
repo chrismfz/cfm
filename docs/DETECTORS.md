@@ -173,8 +173,8 @@ place: a source planner (`planSection`), modsec's own resolution,
 log). The source-resolution report reads the same lists, and
 `TestSourcelessTypes_CoverTheRegistry` fails until a new type decides.
 
-**Per-host tokens are not config.** `CHALLENGE_TOKEN` and `OPENRESTY_TOKEN`
-live in `/var/lib/cfm/secrets/` (`challenge_token`, `openresty_token`; root,
+**Per-host tokens are not config.** `CHALLENGE_TOKEN` and `EDGE_TOKEN` (formerly `OPENRESTY_TOKEN`)
+live in `/var/lib/cfm/secrets/` (`challenge_token`, `openresty_token` (the old name, kept so no node gets a new token); root,
 `0600`), and that file is the one in use, so the conffile can stay identical
 to the packaged one.
 

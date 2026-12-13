@@ -2,7 +2,7 @@
 // packaged conffiles.
 //
 // [webdetector] CHALLENGE_TOKEN (the browser-challenge HMAC key) and
-// OPENRESTY_TOKEN (the edge↔daemon socket bearer) used to be generated INTO
+// EDGE_TOKEN, formerly OPENRESTY_TOKEN (the edge↔daemon socket bearer) used to be generated INTO
 // /etc/cfm/detectors.conf, and SSLCOLLECTOR_SOCK_TOKEN (the edge↔sslcollector
 // socket bearer) into /etc/cfm/cfm.conf. That made those conffiles "modified"
 // on every node, so no upgrade could update them: every release left a
@@ -61,7 +61,11 @@ func forget() {
 // The secrets this package manages, named after their legacy config keys
 // (the file is the lower-cased key).
 const (
-	ChallengeToken    = "CHALLENGE_TOKEN"         // detectors.conf [webdetector]
+	ChallengeToken = "CHALLENGE_TOKEN" // detectors.conf [webdetector]
+	// BridgeToken keeps its pre-2026-12-13 name: it is the store FILE
+	// (openresty_token), and renaming it would give every node a new token.
+	// The detectors.conf line is EDGE_TOKEN, or OPENRESTY_TOKEN on an older
+	// config (detconf.EdgeKey).
 	BridgeToken       = "OPENRESTY_TOKEN"         // detectors.conf [webdetector]
 	SSLCollectorToken = "SSLCOLLECTOR_SOCK_TOKEN" // cfm.conf
 	// LocalToken is the node's local admin API key (the CLI, the in-process

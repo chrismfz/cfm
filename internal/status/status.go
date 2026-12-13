@@ -436,7 +436,7 @@ func printBridgeInterceptorStatus_unused(backend firewall.Backend) {
 		sockProbe.ErrorText,
 	)
 	fmt.Printf("  %-24s %s\n", "challenge token (CHALLENGE_TOKEN):", tokenHealth(cfmToken))
-	fmt.Printf("  %-24s %s\n", "edge bridge token (OPENRESTY_TOKEN):", tokenHealth(bridgeToken))
+	fmt.Printf("  %-24s %s\n", "edge bridge token (EDGE_TOKEN):", tokenHealth(bridgeToken))
 	fmt.Printf("  %-24s %s\n", "bridge socket auth:", bridgeRuntime.summary())
 	fmt.Printf("  %-24s socket=%s source=%s token_src=%s mode=%s\n",
 		"",
@@ -755,7 +755,8 @@ func resolveBridgeRuntimeConfig() bridgeRuntimeConfig {
 	)
 	// Edge mode is the only mode: the bridge is always on, so the status panel
 	// always probes it. OPENRESTY_MODE is deprecated and ignored (only
-	// OPENRESTY_SOCK is still honored for a custom socket path).
+	// EDGE_SOCK, or its old name OPENRESTY_SOCK, is honored for a custom
+	// socket path).
 	cfg := bridgeRuntimeConfig{
 		Enabled:      true,
 		SocketPath:   defaultSockPath,
@@ -763,7 +764,7 @@ func resolveBridgeRuntimeConfig() bridgeRuntimeConfig {
 	}
 
 	kv := readDetectorSectionKV(resolveDetectorsConfigPath(), "webdetector")
-	if v, ok := kv["OPENRESTY_SOCK"]; ok {
+	if v, ok := kv[detconf.EdgeKey(kv, "EDGE_SOCK")]; ok {
 		if clean := detconf.CleanValue(v); clean != "" {
 			cfg.SocketPath = clean
 			cfg.SocketSource = "config"
@@ -784,9 +785,9 @@ func resolveDetectorsConfigPath() string {
 
 // readDetectorSectionKV returns a section from the EFFECTIVE (merged) detector
 // config — base detectors.conf + detectors.d overlays — for overlay-tunable
-// knobs like OPENRESTY_SOCK, so the probe matches what the daemon runs (a
+// knobs like EDGE_SOCK, so the probe matches what the daemon runs (a
 // base-only read false-alarms when such a key moved into an overlay). NOTE:
-// this is NOT the right source for CHALLENGE_TOKEN / OPENRESTY_TOKEN — the
+// this is NOT the right source for CHALLENGE_TOKEN / EDGE_TOKEN — the
 // daemon runs the per-host store (hostsecrets), filled once from
 // detectors.conf (hostsecrets.ConfSection; see
 // edgediag.ReadChallengeTokenProbe).

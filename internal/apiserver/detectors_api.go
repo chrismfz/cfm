@@ -232,7 +232,7 @@ func validateDetectorDraft(c detectorscfg.AdminConfig) []detectorValidationError
 	// drop for its built-in default (detconf.CheckTyped, from the table
 	// generated from those readers). A key's type is never guessed from its
 	// name: that refused KILL_PER_DB_PER_WINDOW = 8 and SLOW_FAIL_BLOCK = 6
-	// (ints) as durations, and OPENRESTY_OK_IP_TTL = 0 as "not positive".
+	// (ints) as durations, and EDGE_OK_IP_TTL = 0 as "not positive".
 	// A key with no typed reader is not checked.
 	checkTyped := func(path, key, v string) {
 		if _, isEnum := enumByKey[strings.ToUpper(strings.TrimSpace(key))]; isEnum {

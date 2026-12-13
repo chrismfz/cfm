@@ -1510,7 +1510,7 @@ func (b *NginxBridge) ClearIPScoped(ip, host, scope string) {
 	// go too, or a config reload would re-impose a challenge the live state
 	// no longer has (challenge_unsolved_hold.go).
 	endUnsolvedHold(ip)
-	// The okstate probe remembers the solve whatever OPENRESTY_OK_IP_TTL is
+	// The okstate probe remembers the solve whatever EDGE_OK_IP_TTL is
 	// (okstate_probe.go): its mode=would lines are the cost of a 0.
 	noteOKProbeSolved(ip, host, scope, time.Now())
 	b.mu.Lock()
