@@ -1,14 +1,15 @@
 -- Tests for rule 104 (rule_secret_file_path, WAF_SECRET_FILE, logonly): a GET /
--- HEAD for a secret file by name.
+-- HEAD / POST for a secret file by name.
 --
 -- The positives are paths from the fleet's edge logs (2026-12-12/13, the
 -- census behind the malpath list's fifth read): .env and its variants, Git
 -- checkouts, SSH keys, Terraform state, credential JSON, shell histories,
 -- wp-config.php copies, PHP .bak / .old / .save copies (the blackpedals.gr
 -- `.php.bak_pre_android` that a site served with 200), /proc/self/environ.
--- The negatives are what a site serves on purpose or a WebDAV client handles
--- by itself: .env templates, wp-config-sample.php, editor leftovers, a slug
--- that only contains a name, a public key, a write method.
+-- The negatives are what a site serves on purpose or a site owner's own tool
+-- reads: .env templates, wp-config-sample.php, a slug that only contains a
+-- name, a public key, a WebDAV verb, a WebDAV target (Nextcloud, a gated
+-- cPanel Web Disk host), a cPanel session path (File Manager's viewer).
 
 _G.ngx = {
   now           = function() return 1000 end,
@@ -37,8 +38,8 @@ end
 
 local CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36"
 
-local function req(uri, method)
-  local host = "example.gr"
+local function req(uri, method, host)
+  host = host or "example.gr"
   return { uri = uri, args = "", method = method or "GET", raw_uri = uri,
            host = host, ip = "203.0.113.7",
            headers = { host = host, ["user-agent"] = CHROME,
@@ -47,8 +48,8 @@ local function req(uri, method)
            body = "", cookie = "" }
 end
 
-local function fires(uri, tag, method)
-  local hit, reason, _, action, _, rid = waf.check(req(uri, method))
+local function fires(uri, tag, method, host)
+  local hit, reason, _, action, _, rid = waf.check(req(uri, method, host))
   local label = (method or "GET") .. " " .. uri
   check(hit == true, label .. " — hit=true (got " .. tostring(hit) .. ")")
   check(reason == "WAF_SECRET_FILE:" .. tag,
@@ -56,8 +57,8 @@ local function fires(uri, tag, method)
   check(rid == 104, label .. " — rule 104 (got " .. tostring(rid) .. ")")
   check(action == "logonly", label .. " — logonly (got " .. tostring(action) .. ")")
 end
-local function clean(uri, method)
-  local hit, reason, _, _, _, rid = waf.check(req(uri, method))
+local function clean(uri, method, host)
+  local hit, reason, _, _, _, rid = waf.check(req(uri, method, host))
   check(not (hit == true and rid == 104),
         (method or "GET") .. " " .. uri .. " — must NOT fire 104 (got " .. tostring(reason) .. ")")
 end
@@ -106,6 +107,20 @@ fires("/wp-content/themes/blackpedals/inc/install-v001.php.bak_pre_android", "PH
 fires("/proc/self/environ", "PROC_ENVIRON")
 fires("/vite/@fs/proc/self/environ", "PROC_ENVIRON")
 fires("/.env", "ENV", "HEAD")
+-- Apache's default handler serves a static file to a POST too.
+fires("/.env", "ENV", "POST")
+-- Editor leftovers of a secret are secrets (the malpath list has them too).
+fires("/wp-config.php~", "WPCONFIG")
+fires("/wp-config.php.swp", "WPCONFIG")
+fires("/wp-config.php.orig", "WPCONFIG")
+fires("/.env.swp", "ENV")
+fires("/wp-config.bak", "WPCONFIG")
+fires("/wp-config.old", "WPCONFIG")
+fires("/wp-config.txt", "WPCONFIG")
+fires("/.git", "GIT")
+fires("/.git-credentials", "GIT")
+-- Only the decoded path reaches the rule: a %3F is part of it.
+fires("/x%3F/.env", "ENV")
 
 -- ── Negatives ──────────────────────────────────────────────────────────────
 -- Published templates and samples.
@@ -116,12 +131,10 @@ clean("/.env.local.example")
 clean("/.env.template")
 clean("/wp-config-sample.php")
 clean("/wp-admin/setup-config.php")
--- Editor leftovers: WebDAV clients write and read them by themselves.
-clean("/wp-config.php~")
+-- Editor leftovers of a file that is no secret.
 clean("/public_html/config.php~")
 clean("/site/.functions.php.swp")
 clean("/site/db.php.orig")
-clean("/.env.swp")
 -- Names that only contain a secret name, or a neighbour of one.
 clean("/blog/environment/")
 clean("/.envrc")
@@ -140,18 +153,52 @@ clean("/docs/terraform-tfstate-explained/")
 clean("/credentials.json/edit")
 clean("/proc/self/")
 clean("/")
--- Not a read: WebDAV writes and moves never match.
+-- WebDAV verbs never match.
 clean("/.env", "PUT")
 clean("/wp-config.php.bak", "MOVE")
 clean("/.git/config", "PROPFIND")
-clean("/.env", "POST")
+clean("/.env", "DELETE")
 
--- ── The panel gate passes $request_uri, query included ─────────────────────
+-- A WebDAV client reads every file it syncs with a plain GET.
+clean("/remote.php/dav/files/u/proj/.git/config")
+clean("/nextcloud/remote.php/webdav/site/.env")
+-- cPanel File Manager's viewer (decoded %2f), on the panel ports and the
+-- proxy subdomains; a docroot holds no /cpsess<N>/ directory.
+clean("/cpsess1234567890/viewer/home/u/public_html/.env")
+clean("/cpsess1/viewer/home/u/public_html/wp-config.php")
+-- Not a session path: the prefix must be /cpsess<digits>/.
+fires("/cpsessx/.env", "ENV")
+fires("/blog/cpsess1/.env", "ENV")
+
+-- A cPanel Web Disk host counts only under Step 0d's gates.
+do
+  local stub_reach, stub_reg = true, true
+  package.loaded["cfm_panel_hosts"] = {
+    is_proxy_panel_host     = function(h) return stub_reg and h == "cpanel.example.gr" end,
+    proxy_hosts_reach_panel = function() return stub_reach end,
+  }
+  clean("/public_html/.env", "GET", "webdisk.example.gr")
+  clean("/public_html/wp-config.php~", "GET", "WebDisk.Example.gr")
+  -- The gate off (proxysubdomains=0 or override=1): a spoofed Host reaches
+  -- a docroot.
+  stub_reach = false
+  fires("/public_html/.env", "ENV", "GET", "webdisk.example.gr")
+  stub_reach = true
+  -- Not a registrable domain this server hosts.
+  fires("/.env", "ENV", "GET", "webdisk.other.gr")
+  -- No cfm_panel_hosts: fail closed (the rule runs).
+  package.loaded["cfm_panel_hosts"] = nil
+  package.preload["cfm_panel_hosts"] = function() error("absent") end
+  fires("/.env", "ENV", "GET", "webdisk.example.gr")
+  package.preload["cfm_panel_hosts"] = nil
+end
+
+-- ── Direct detector calls ──────────────────────────────────────────────────
 local det = require("cfm_waf_detectors")
-check(det.detect_secret_file_path("get", "/.env?x=1") == "ENV", "query cut: /.env?x=1")
-check(det.detect_secret_file_path("get", "/index.php?f=.env") == nil, "query cut: .env in the query only")
 check(det.detect_secret_file_path("get", "") == nil, "empty uri")
 check(det.detect_secret_file_path("get", nil) == nil, "nil uri")
+check(det.detect_secret_file_path(nil, "/.env") == nil, "nil method")
+check(det.detect_secret_file_path("get", "/.env", nil) == "ENV", "nil host")
 
 -- ── Off switch ─────────────────────────────────────────────────────────────
 set_only({ rule_secret_file_path = "disabled" })

@@ -10803,10 +10803,40 @@ function _M.detect_wc_cart_get_crawl(method, args, headers, cookie, req_host, ge
 end
 
 
+-- ── WebDAV targets (shared by rules 403 and 104) ──────────────────────────
+-- A request a WebDAV client makes on behalf of the site's owner:
+--   * Nextcloud / ownCloud (/remote.php/dav, /remote.php/webdav, at any
+--     prefix: an install in a subdirectory). A path that only carries the
+--     segment after another script (/x.php/remote.php/...) is served by that
+--     script, never as a file, so the match cannot leak a file.
+--   * a cPanel Web Disk host (webdisk.<domain>, Apache to cpdavd). The Host
+--     is the client's, so it counts only under cfm.lua Step 0d's gates: a
+--     registrable-domain name (cfm_panel_hosts.is_proxy_panel_host, asked
+--     about the same name under `cpanel.`) and proxysubdomains=1 with
+--     proxysubdomainsoverride=0, which route every webdisk.* Host to cpdavd.
+--     Elsewhere a spoofed `Host: webdisk.x` would reach a docroot.
+-- uri is the decoded path (ngx.var.uri); host the request's Host.
+_M.is_webdav_target = (function()
+  return function(uri, host)
+    if lower(uri or ""):find("/remote%.php/") then return true end
+    local h = lower(host or "")
+    if not h:find("^webdisk%.") then return false end
+    local okp, ph = pcall(require, "cfm_panel_hosts")
+    if not (okp and type(ph) == "table" and ph.is_proxy_panel_host
+            and ph.proxy_hosts_reach_panel) then
+      return false
+    end
+    return (ph.is_proxy_panel_host("cpanel." .. h:sub(9))
+            and ph.proxy_hosts_reach_panel()) and true or false
+  end
+end)()
+
+
 -- ── Rule 104: a request for a secret file by name (WAF_SECRET_FILE) ─────────
--- A GET / HEAD whose path names a file that holds secrets and that no visitor
--- asks for: an app's .env, a Git checkout, an SSH key, cloud credentials,
--- Terraform state, a shell history, a copy of wp-config.php or another PHP
+-- A GET / HEAD / POST whose path names a file that holds secrets and that no
+-- visitor asks for: an app's .env, a Git checkout or its credentials, an SSH
+-- key, cloud credentials, Terraform state, a shell history, a copy of
+-- wp-config.php (wp-config.*, editor leftovers included) or of another PHP
 -- file kept as .bak / .old / .save, /proc/self/environ.
 --
 -- The malpath list (webdetector_malpaths.txt) names the same files, but it is
@@ -10818,13 +10848,17 @@ end
 -- access log. This rule is the in-path check, on the first request.
 --
 -- Narrow on purpose (CLAUDE.md §6, "promote logonly -> challenge -> block"):
---   * GET / HEAD only. A secret leaks by a read; WebDAV writes (PUT, MOVE,
---     PROPFIND) never match.
---   * The last path segment is matched by exact name or suffix, never as a
---     substring of the whole path (/blog/environment/ is not .env).
---   * Editor leftovers (name~, .swp, .swo, .orig) never match: a WebDAV
---     client (cPanel Web Disk, a sync tool) writes and reads them by itself.
---     The malpath list keeps them out for the same reason.
+--   * GET, HEAD and POST only: the reads (Apache's default handler serves a
+--     static file to a POST too). WebDAV verbs (PUT, MOVE, PROPFIND, ...)
+--     never match.
+--   * A WebDAV client reads every file it syncs with a plain GET, so a
+--     WebDAV target (is_webdav_target: Nextcloud's /remote.php/, a gated
+--     cPanel Web Disk host) never matches, and neither does a cPanel session
+--     path (/cpsess<N>/...: File Manager's viewer reads a customer's .env or
+--     wp-config.php there, on the panel ports and the proxy subdomains). A
+--     docroot holds no /cpsess<N>/ directory, so that skip leaks nothing.
+--   * The last path segment is matched by exact name, prefix or suffix,
+--     never as a substring of the whole path (/blog/environment/ is not .env).
 --   * .env templates (.env.example, .env.sample, .env.dist, .env.template)
 --     are published on purpose and never match.
 -- Tags: ENV, GIT, SSH_KEY, SSH_DIR, AWS, HTPASSWD, TERRAFORM, CREDENTIALS,
@@ -10832,6 +10866,7 @@ end
 -- Built in a closure: the main chunk is at Lua's 200-local limit, so this
 -- section adds no local to it.
 _M.detect_secret_file_path = (function()
+  local SECRET_FILE_METHODS = { get = true, head = true, post = true }
   local SECRET_FILE_DIRS = {
     { "/.git/",             "GIT" },
     { "/.ssh/",             "SSH_DIR" },
@@ -10839,18 +10874,20 @@ _M.detect_secret_file_path = (function()
     { "/proc/self/environ", "PROC_ENVIRON" },
   }
   local SECRET_FILE_NAMES = {
-    [".env"]            = "ENV",
-    [".htpasswd"]       = "HTPASSWD",
-    ["id_rsa"]          = "SSH_KEY",
-    ["id_dsa"]          = "SSH_KEY",
-    ["id_ecdsa"]        = "SSH_KEY",
-    ["id_ed25519"]      = "SSH_KEY",
-    [".bash_history"]   = "HISTORY",
-    [".zsh_history"]    = "HISTORY",
-    [".sh_history"]     = "HISTORY",
-    [".mysql_history"]  = "HISTORY",
-    [".psql_history"]   = "HISTORY",
-    [".python_history"] = "HISTORY",
+    [".env"]             = "ENV",
+    [".git"]             = "GIT",
+    [".git-credentials"] = "GIT",
+    [".htpasswd"]        = "HTPASSWD",
+    ["id_rsa"]           = "SSH_KEY",
+    ["id_dsa"]           = "SSH_KEY",
+    ["id_ecdsa"]         = "SSH_KEY",
+    ["id_ed25519"]       = "SSH_KEY",
+    [".bash_history"]    = "HISTORY",
+    [".zsh_history"]     = "HISTORY",
+    [".sh_history"]      = "HISTORY",
+    [".mysql_history"]   = "HISTORY",
+    [".psql_history"]    = "HISTORY",
+    [".python_history"]  = "HISTORY",
   }
   local SECRET_FILE_SUFFIXES = {
     { ".tfstate",              "TERRAFORM" },
@@ -10862,19 +10899,19 @@ _M.detect_secret_file_path = (function()
     { "service_account.json",  "CREDENTIALS" },
   }
   local SECRET_FILE_ENV_TEMPLATES = { example = true, sample = true, dist = true, template = true }
-  local SECRET_FILE_EDITOR_SUFFIXES = { "~", ".swp", ".swo", ".orig" }
 
   local function ends_with(s, suffix)
     return #s >= #suffix and s:sub(-#suffix) == suffix
   end
 
-  return function(method, uri)
-    if method ~= "get" and method ~= "head" then return nil end
+  -- method: lower-case; uri: the decoded path (ngx.var.uri, no query, on the
+  -- web edge and the panel gate alike); host: the request's Host.
+  return function(method, uri, host)
+    if not SECRET_FILE_METHODS[method or ""] then return nil end
     if type(uri) ~= "string" or uri == "" then return nil end
-    -- The panel gate passes $request_uri (with the query); the web edge passes
-    -- ngx.var.uri. Only the path counts.
-    local q = uri:find("?", 1, true)
-    local p = lower(q and uri:sub(1, q - 1) or uri)
+    local p = lower(uri)
+    if p:find("^/cpsess%d+/") then return nil end
+    if _M.is_webdav_target(p, host) then return nil end
 
     for i = 1, #SECRET_FILE_DIRS do
       local d = SECRET_FILE_DIRS[i]
@@ -10883,9 +10920,6 @@ _M.detect_secret_file_path = (function()
 
     local last = p:match("([^/]*)$") or ""
     if last == "" then return nil end
-    for i = 1, #SECRET_FILE_EDITOR_SUFFIXES do
-      if ends_with(last, SECRET_FILE_EDITOR_SUFFIXES[i]) then return nil end
-    end
 
     local tag = SECRET_FILE_NAMES[last]
     if tag then return tag end
@@ -10902,7 +10936,9 @@ _M.detect_secret_file_path = (function()
       if ends_with(last, s[1]) then return s[2] end
     end
 
-    if last:sub(1, 13) == "wp-config.php" then return "WPCONFIG" end
+    -- wp-config.php and every copy of it (.bak, .old, .txt, .php~, .php.swp);
+    -- wp-config-sample.php (a hyphen) is the published template.
+    if last:sub(1, 10) == "wp-config." then return "WPCONFIG" end
     if has(last, ".php.bak") or has(last, ".php.old") or has(last, ".php.save") then
       return "PHP_BACKUP"
     end
