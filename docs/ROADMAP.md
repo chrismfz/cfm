@@ -216,7 +216,7 @@ This section is only an index.
   Then, per reading that separates:
   - **decisions**: a feature of the suspicious-vhost score or an arming
     gate (the goal: fewer people under arms, so `UNIQIP_ON` can rise past
-    ~250), a `would_ask` member, a separator for the groups' G2. Never one
+    ~250), a `would_ask` member, the groups' pre-challenge key (G1c, then the segment challenge G3; `challenge-arming.md` §4.4). Never one
     reading alone, never a fingerprint or an ASN as a key;
   - **live view**: the readings per vhost and per client in `cfm webtop`
     (the TUI) and on the cfm-admin vhost / challenge cards, beside

@@ -763,6 +763,24 @@ and a D3 exit contract; the whole-vhost arm stays the fallback.
   segment challenge planned above (P8 with the group as segment): that needs
   a pre-challenge key that is not the audience.
 
+- **G1c (planned 2026-12-13, after the readings' read):** the
+  pre-challenge key G1b lacks, from the per-request edge readings (§5.3),
+  which exist before any challenge and per client. A `would_group_pre` match
+  then needs the group's key AND the group's own stack tell: a SYN family
+  mismatch, a relay, or the group's header order (the 12-13 morning read on
+  challenge lines: people with input 0 % SYN mismatch and 6 % relay, farm
+  passes 52–53 % and 60–73 %). First, each group's signature shows those
+  shares over its rejects (display only; the challenge lines carry
+  `tcpfp` / `tls_rtt` already, and need the client's `ho` / `ck` /
+  `noreuse` from the ingest). Read: the people among G1c clients, joined to
+  their outcome as in G1. The header order needs 1–2 days of
+  `hdr_order_sample` corpus first (each browser's real order, never from
+  memory). Never one reading alone.
+- **G3 (only if G1c reads "few" people):** the segment challenge, P8 with
+  the group as segment: on an armed vhost, challenge the clients G1c
+  matches instead of every visitor; the aim of §4, fewer people under arms
+  and `UNIQIP_ON` past ~250.
+
 *Decision (2026-12-09, operator):* the bar is "few", not "none". A group
 challenge that also catches a small share of people is accepted, because
 the alternative it replaces, a whole-vhost arm, challenges every visitor.
