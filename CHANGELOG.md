@@ -36,6 +36,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   returning visitor carries the site's cookies, a farm address on a rotating
   pool none. Read against the vhost's own normal (a site without cookies
   reads 100 % for everyone).
+- Challenge shadow: a diagnostic `signal=stack_sample` line after each
+  `vhost_features` line names up to 6 addresses that read as a SYN mismatch
+  (ASN, UA → SYN family and TTL, Sec-CH-UA sent, relay), because the first
+  per-client `syn_mis` read 25-70 % on people's vhosts: it tells a mobile
+  middlebox from real-Chrome bots on Linux servers.
 
 ### Fixed
 - Ingest extension readings (cross-PR review): the stack (`j`, `rtt`, `tcp`)

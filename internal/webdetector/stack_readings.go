@@ -1,6 +1,7 @@
 package webdetector
 
 import (
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -58,6 +59,9 @@ const relayMinGapUS = 150000
 type stackTally struct {
 	rttN, relayN, synN, synMis int
 	ja4n                       string // the last JA4N seen
+	// mis: the last mismatch seen, "<ua os>><syn family>/<ttl>" (the
+	// stack_sample line's diagnosis), "" when none.
+	mis string
 }
 
 // plus returns t with u added (values: the window's merge never writes into
@@ -69,6 +73,9 @@ func (t stackTally) plus(u stackTally) stackTally {
 	t.synMis += u.synMis
 	if u.ja4n != "" {
 		t.ja4n = u.ja4n
+	}
+	if u.mis != "" {
+		t.mis = u.mis
 	}
 	return t
 }
@@ -171,10 +178,16 @@ func (b *bucketSW) noteStack(rec LogRec) {
 		}
 	}
 	if rec.TCPFP != "" {
-		if mis, known := synMismatch(uaOSFamily(rec.UA), synFamily(rec.TCPFP)); known {
+		os, fam := uaOSFamily(rec.UA), synFamily(rec.TCPFP)
+		if mis, known := synMismatch(os, fam); known {
 			t.synN++
 			if mis {
 				t.synMis++
+				ttl := ""
+				if p := strings.Split(rec.TCPFP, "/"); len(p) == 3 {
+					ttl = p[1]
+				}
+				t.mis = os + ">" + fam + "/" + ttl
 			}
 		}
 	}
@@ -222,4 +235,89 @@ func (v *vhostShort) stackFields() string {
 		}
 	}
 	return " relay=" + pctN(relayC, rttC) + " syn_mis=" + pctN(misC, synC) + " ja4n_top=" + pctN(top, jC)
+}
+
+// stackSampleMax: the stack_sample line's clients per vhost.
+const stackSampleMax = 6
+
+// stackSampleLine is the diagnostic line after a vhost_features line
+// (SHADOW, log only; 2026-12-13): up to stackSampleMax of the window's
+// addresses that read as a SYN mismatch, so a read can see WHO they are
+// before syn_mis means anything (a mobile carrier's middlebox re-sending
+// SYNs from a Linux stack, or real-Chrome bots on Linux servers):
+//
+//	[abuse-shadow] signal=stack_sample host=<h> mis=<n>/<m> sample=<ip>:AS<asn>:<asn name>:<ua os>><syn>/<ttl>:ch<0|1|->:relay<0|1|->,…
+//
+// n of m addresses with a readable SYN mismatch; ch: sent Sec-CH-UA (a
+// Chromium UA on TLS; "-" not one); relay: most of its connections read as
+// a relay ("-" no TCP figure). The ASN name is cut to 24 characters, its
+// spaces and separators replaced. "" when no address mismatches.
+func (e *Engine) stackSampleLine(host string, v *vhostShort) string {
+	if v == nil || len(v.ipStack) == 0 {
+		return ""
+	}
+	var ips []string
+	known := 0
+	for ip, t := range v.ipStack {
+		if t.synN == 0 {
+			continue
+		}
+		known++
+		if 2*t.synMis > t.synN && t.mis != "" {
+			ips = append(ips, ip)
+		}
+	}
+	if len(ips) == 0 {
+		return ""
+	}
+	sort.Strings(ips)
+	n := len(ips)
+	if len(ips) > stackSampleMax {
+		ips = ips[:stackSampleMax]
+	}
+	parts := make([]string, 0, len(ips))
+	for _, ip := range ips {
+		t := v.ipStack[ip]
+		asn, name := "AS0", "-"
+		if e.enr != nil {
+			g := e.enr.LookupCachedOrGeo(ip)
+			if g.ASN != 0 {
+				asn = "AS" + strconv.FormatUint(uint64(g.ASN), 10)
+			}
+			if g.ASNName != "" {
+				name = sampleToken(g.ASNName, 24)
+			}
+		}
+		ch := "-"
+		if f := v.ipHdr[ip]; f&hdrFChromium != 0 {
+			ch = "0"
+			if f&hdrFChromiumCH != 0 {
+				ch = "1"
+			}
+		}
+		relay := "-"
+		if t.rttN > 0 {
+			relay = "0"
+			if 2*t.relayN > t.rttN {
+				relay = "1"
+			}
+		}
+		parts = append(parts, ip+":"+asn+":"+name+":"+t.mis+":ch"+ch+":relay"+relay)
+	}
+	return "[abuse-shadow] signal=stack_sample host=" + host + " mis=" + strconv.Itoa(n) + "/" + strconv.Itoa(known) + " sample=" + strings.Join(parts, ",")
+}
+
+// sampleToken keeps [A-Za-z0-9.-], turns anything else into "_", cut to max.
+func sampleToken(s string, max int) string {
+	b := make([]byte, 0, len(s))
+	for i := 0; i < len(s) && len(b) < max; i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '.', c == '-':
+			b = append(b, c)
+		default:
+			b = append(b, '_')
+		}
+	}
+	return string(b)
 }
