@@ -33,7 +33,7 @@ func (th *twinHarness) solveBoth(host, ip, fp, ja4n string, input int8) {
 	ev := core.InputEvent{When: th.clock, Scope: host, SrcIP: ip, UserAgent: chromeUA, Fingerprint: fp, Source: "challenge",
 		Humanity: &core.Humanity{Score: 0, Input: input}}
 	th.d.Enqueue(ev)
-	th.twin.CountCoverage(ja4n != "")
+	th.twin.CountCoverage(ja4n != "", fp != "")
 	if ja4n != "" {
 		ev.Fingerprint = ja4n
 		th.twin.Enqueue(ev)
@@ -238,6 +238,7 @@ func TestJA4NShadowCoverageLine(t *testing.T) {
 	th.run(t)
 	th.solveBoth("a.example", "203.0.1.2", "x", "j1", core.HumanityInputSome)
 	th.solveBoth("a.example", "203.0.1.3", "x", "", core.HumanityInputSome)
+	th.solveBoth("a.example", "203.0.1.4", "", "", core.HumanityInputSome) // proxied or plain HTTP: no tls_fp either
 	th.clock = th.clock.Add(30 * time.Minute)
 	th.run(t)
 	if n := len(cov()); n != 0 {
@@ -246,8 +247,8 @@ func TestJA4NShadowCoverageLine(t *testing.T) {
 	th.clock = th.clock.Add(31 * time.Minute)
 	th.run(t)
 	lines := cov()
-	if len(lines) != 1 || !strings.Contains(lines[0], "solves=2 ja4n=1 missing=1") {
-		t.Fatalf("coverage lines = %q, want one with solves=2 ja4n=1 missing=1", lines)
+	if len(lines) != 1 || !strings.Contains(lines[0], "solves=3 ja4n=1 missing=2 no_tlsfp=1 ") {
+		t.Fatalf("coverage lines = %q, want one with solves=3 ja4n=1 missing=2 no_tlsfp=1", lines)
 	}
 }
 

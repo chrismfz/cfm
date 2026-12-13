@@ -44,7 +44,11 @@ import (
 // A JA4N is a population too (every client of one browser build): the
 // shadow measures whether it separates better, nothing more. Solves with no
 // JA4 (an edge without cfm-edge's OpenSSL patch, a panel port) never reach the
-// twin; signal=farm_ja4n_cov counts them hourly.
+// twin; signal=farm_ja4n_cov counts them hourly, and no_tlsfp= the part of
+// them that had no tls_fp either (mostly a trusted proxy such as Cloudflare
+// terminated the TLS, or plain HTTP; also an edge that stamped no valid
+// X-CFM-TLS header; this count does not tell which), which neither key can
+// see. missing - no_tlsfp is the JA4N's own gap.
 
 // ShadowFinding is what the twin reports for one finding.
 type ShadowFinding struct {
@@ -75,19 +79,22 @@ func (d *Detector) SetTwin(t *Detector) {
 }
 
 // Coverage is the twin's coverage counts since its last line (tests).
-func (d *Detector) Coverage() (total, withJA4N int) {
+func (d *Detector) Coverage() (total, withJA4N, noTLSFP int) {
 	d.covMu.Lock()
 	defer d.covMu.Unlock()
-	return d.covTotal, d.covWith
+	return d.covTotal, d.covWith, d.covNoTLS
 }
 
 // CountCoverage records, on the twin, whether one solve carried a JA4N (the
-// twin's input). Called by the register for every solve it publishes.
-func (d *Detector) CountCoverage(hasJA4N bool) {
+// twin's input) and, when it did not, whether it carried no tls_fp either.
+// Called by the register for every solve it publishes.
+func (d *Detector) CountCoverage(hasJA4N, hasTLSFP bool) {
 	d.covMu.Lock()
 	d.covTotal++
 	if hasJA4N {
 		d.covWith++
+	} else if !hasTLSFP {
+		d.covNoTLS++
 	}
 	d.covMu.Unlock()
 }
@@ -109,14 +116,15 @@ func (d *Detector) runTwin(ctx context.Context, flagged map[string]bool) error {
 }
 
 // writeCoverage writes signal=farm_ja4n_cov once per shadowCovEvery: the
-// solves seen and how many carried a JA4N, since the last line.
+// solves seen, how many carried a JA4N, and how many of the rest carried no
+// tls_fp either (no_tlsfp=), since the last line.
 func (d *Detector) writeCoverage() {
 	now := d.nowFn()
 	if d.covAt.IsZero() {
 		// The first pass starts the clock; what came before it is dropped so
 		// a line never counts solves older than its since=.
 		d.covMu.Lock()
-		d.covTotal, d.covWith = 0, 0
+		d.covTotal, d.covWith, d.covNoTLS = 0, 0, 0
 		d.covMu.Unlock()
 		d.covAt = now
 		return
@@ -125,13 +133,13 @@ func (d *Detector) writeCoverage() {
 		return
 	}
 	d.covMu.Lock()
-	total, with := d.covTotal, d.covWith
-	d.covTotal, d.covWith = 0, 0
+	total, with, noTLS := d.covTotal, d.covWith, d.covNoTLS
+	d.covTotal, d.covWith, d.covNoTLS = 0, 0, 0
 	d.covMu.Unlock()
 	// geo=0: no GeoIP, so neither detector's fingerprint tracks can run and
 	// no farm_ja4n line can come, whatever the coverage.
-	shadowLogf("[abuse-shadow] signal=farm_ja4n_cov since=%s solves=%d ja4n=%d missing=%d geo=%d",
-		d.covAt.Format(time.RFC3339), total, with, total-with, b2i(d.countryFn != nil))
+	shadowLogf("[abuse-shadow] signal=farm_ja4n_cov since=%s solves=%d ja4n=%d missing=%d no_tlsfp=%d geo=%d",
+		d.covAt.Format(time.RFC3339), total, with, total-with, noTLS, b2i(d.countryFn != nil))
 	d.covAt = now
 }
 
@@ -252,5 +260,6 @@ type shadowFields struct {
 
 	covMu             sync.Mutex
 	covTotal, covWith int
+	covNoTLS          int       // of the solves without a JA4N, those without a tls_fp too
 	covAt             time.Time // owned by the twin's RunOnce
 }
