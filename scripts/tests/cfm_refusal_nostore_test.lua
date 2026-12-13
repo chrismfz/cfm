@@ -42,6 +42,11 @@ do
   local helper_at, helper_hdr, exits = nil, false, 0
   for i, l in ipairs(L) do
     if l:find("local function exit_refused(code)", 1, true) then helper_at = i end
+    -- a call split over lines, or an alias, would hide its status from the
+    -- check below: refuse both spellings outright.
+    check(not l:find("ngx%.exit%s*%(%s*$"), "cfm.lua:" .. i .. " ngx.exit( with its status on another line")
+    check(not l:find("=%s*ngx%.exit%s*$") and not l:find("=%s*ngx%.exit%s*[,;]"),
+      "cfm.lua:" .. i .. " ngx.exit aliased")
     for arg in l:gmatch("ngx%.exit%s*%(([^)]*)%)") do
       arg = arg:gsub("^%s+", ""):gsub("%s+$", "")
       exits = exits + 1
