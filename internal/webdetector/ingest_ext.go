@@ -3,6 +3,8 @@ package webdetector
 import (
 	"strconv"
 	"strings"
+
+	"cfm/internal/tlsfp"
 )
 
 // The ingest extension column (2026-12-13, SHADOW). log-cfm.lua sends one
@@ -50,6 +52,9 @@ const maxIngestExt = 2048
 type ingestExt struct {
 	ConnReq    int
 	TLSResumed int8
+	// The stack (step 2): JA4N, $cfm_tls_rtt, $cfm_tcpfp in cfm_tlsfp's
+	// shapes; "" = not reported.
+	JA4N, TLSRTT, TCPFP string
 }
 
 // parseIngestExt reads the extension column; anything unreadable or out of
@@ -64,7 +69,25 @@ func parseIngestExt(s string) ingestExt {
 	}
 	for _, kv := range strings.Split(s[1:len(s)-1], ",") {
 		k, v, ok := strings.Cut(kv, ":")
-		if !ok || len(v) == 0 || len(v) > 10 {
+		if !ok || len(v) == 0 {
+			continue
+		}
+		if v[0] == '"' {
+			if len(v) < 2 || v[len(v)-1] != '"' {
+				continue
+			}
+			sv := v[1 : len(v)-1]
+			switch k {
+			case `"j"`:
+				out.JA4N = tlsfp.JA4Field(sv)
+			case `"rtt"`:
+				out.TLSRTT = tlsfp.TLSRTTField(sv)
+			case `"tcp"`:
+				out.TCPFP = tlsfp.TCPFPField(sv)
+			}
+			continue
+		}
+		if len(v) > 10 {
 			continue
 		}
 		n, err := strconv.Atoi(v)
@@ -98,6 +121,7 @@ func (b *bucketSW) noteConn(rec LogRec) {
 	b.ipsConn[rec.IP]++
 	if rec.ConnReq == 1 {
 		b.connNew++
+		b.noteStack(rec)
 		if rec.TLSResumed >= 0 {
 			b.tlsNew++
 			if rec.TLSResumed == 1 {

@@ -137,6 +137,14 @@ var rttShape = regexp.MustCompile(`^[0-9]{1,10}/(?:[0-9]{1,10}/[0-9]{1,10}/[0-9]
 // joined by "-" or "00", MSS, window scale) / TTL / flags.
 var tcpShape = regexp.MustCompile(`^[0-9]{1,5}_[0-9]{1,3}(?:-[0-9]{1,3})*_[0-9]{1,5}_[0-9]{1,3}/[0-9]{1,3}/(?:d|e|de|-)$`)
 
+// TLSRTTField / TCPFPField / JA4Field return s when it has field 11's /
+// field 12's / a JA4's shape, else "": the same checks Parse applies, for a
+// reader that gets the values some other way (the ingest extension column,
+// webdetector/ingest_ext.go).
+func TLSRTTField(s string) string { return shaped(rttShape, s) }
+func TCPFPField(s string) string  { return shaped(tcpShape, s) }
+func JA4Field(s string) string    { return ja4Field(s) }
+
 // shaped returns s when re matches it, else "".
 func shaped(re *regexp.Regexp, s string) string {
 	if re.MatchString(s) {

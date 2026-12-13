@@ -36,6 +36,8 @@ ngx.req = {
   get_body_data = function() return ngx._body end,
 }
 
+-- the stack's JA4N comes from cfm_ja4 (the ssl_client_hello hook): a stub
+package.loaded.cfm_ja4 = { lookup = function() return _G.__ja4, _G.__ja4n end }
 local m = require("log-cfm")
 local gate, ff = m._form_gate, m._form_field
 
@@ -218,6 +220,26 @@ do
   v.connection_requests, v.https, v.ssl_session_reused = "9", "on", "r"
   v.remote_addr, v.realip_remote_addr = "198.51.100.7", "172.70.1.1"
   check(#cols(line_for(v, nil, FORM, {})) == 14, "a proxied request: no column (the proxy's connection)")
+  -- the stack (step 2): JA4N, $cfm_tls_rtt, $cfm_tcpfp in cfm_tlsfp's shapes
+  v.remote_addr, v.realip_remote_addr = "203.0.113.9", "203.0.113.9"
+  v.connection_requests, v.https, v.ssl_session_reused = "1", "on", "."
+  _G.__ja4, _G.__ja4n = "t13d1516h2_8daaf6152771_02713d6af862", "t13d1516h2_8daaf6152771_bc9a4605e104"
+  v.cfm_tls_rtt, v.cfm_tcpfp = "4842/3953/1142/0", "64240_2-1-3-1-1-4_1452_8|123|d"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(c[17] == '{"cr":1,"rs":0,"j":"t13d1516h2_8daaf6152771_bc9a4605e104","rtt":"4842/3953/1142/0","tcp":"64240_2-1-3-1-1-4_1452_8/123/d"}',
+    "the stack in the object (" .. tostring(c[17]) .. ")")
+  check(not c[17]:gsub('"[a-z]+":', ""):find("[;=\t]"), "no ';', '=' or TAB")
+  -- an upper-case ALPN character is JA4-shaped (Go accepts it too)
+  _G.__ja4n = "t13d1516A2_8daaf6152771_bc9a4605e104"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(c[17]:find('"j":"t13d1516A2_8daaf6152771_bc9a4605e104"', 1, true), "upper-case ALPN kept (" .. tostring(c[17]) .. ")")
+  -- malformed values are left out, never guessed
+  _G.__ja4n = "not-a-ja4"
+  v.cfm_tls_rtt, v.cfm_tcpfp = "1/2/3", "64240_2_1452_8|123|q"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(c[17] == '{"cr":1,"rs":0}', "malformed stack values dropped (" .. tostring(c[17]) .. ")")
+  _G.__ja4, _G.__ja4n = nil, nil
+  v.cfm_tls_rtt, v.cfm_tcpfp = nil, nil
   local p = var("POST", "/my-account/?action=register")
   p.connection_requests = "2"
   c = cols(line_for(p, "email=a%40b.c&register=1", FORM, {}))

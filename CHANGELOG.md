@@ -37,6 +37,15 @@ _Nothing yet._
   by a trusted proxy (Cloudflare) carries none (the connection is the
   proxy's). The edge's Lua and the daemon ship together (the package
   restarts the daemon before it reloads the edge).
+- Ingest: the stack per new connection in the extension column (SHADOW;
+  `relay=` / `syn_mis=` cfm-edge only): the JA4N, `$cfm_tls_rtt` and `$cfm_tcpfp`, read per vhost
+  as `relay=` (TLS round trip ≥ 2× and > 150 ms above the TCP one: a relay
+  carrying TCP but not TLS), `syn_mis=` (the UA's OS family against the
+  SYN's option layout: a Windows or iPhone UA over a Linux SYN) and
+  `ja4n_top=`. The bars come from the 12-13 read of the challenge lines:
+  people with input 6 % relay and no SYN mismatch, the farm's passes 60-73 %
+  and 52-53 %. Nothing decides on them; iCloud Private Relay, WARP and
+  corporate proxies read as relays and mismatches too.
 
 ### Added
 - WAF rule 104 (`rule_secret_file_path`, family `WAF_SECRET_FILE`), logonly: a

@@ -107,12 +107,17 @@
 --                                         readings (SHADOW; ingest_ext.go):
 --                                         "cr" $connection_requests, "rs"
 --                                         $ssl_session_reused as 1/0 (TLS
---                                         only). Always the 17th field when
+--                                         only); the stack: "j" the JA4N,
+--                                         "rtt" $cfm_tls_rtt, "tcp"
+--                                         $cfm_tcpfp (cfm_tlsfp's shapes,
+--                                         strings of [A-Za-z0-9_/-] only).
+--                                         Always the 17th field when
 --                                         sent: columns 14 and 15 are then
 --                                         "-" where they carry nothing. An
---                                         absent key = not reported. Flat,
---                                         integer values only (the daemon's
---                                         reader tracks no nesting), so the object
+--                                         absent key = not reported. Flat:
+--                                         integers, or strings of
+--                                         [A-Za-z0-9_/-] (the daemon's reader
+--                                         tracks no nesting and no escapes), so the object
 --                                         holds no ";" or "=" (an older
 --                                         daemon reads it as its form field
 --                                         and finds no fact in it; on a form
@@ -671,9 +676,30 @@ local function body_facts()
 end
 
 -- ── Column 16: the extension object (ingest_ext.go) ─────────────────────────
--- Built by hand: fixed keys, integer values only (never a client string), so
--- it is cheap, deterministic and can never carry a TAB, ";" or "=". nil when
+-- Built by hand: fixed keys, integers and edge-measured strings of
+-- [A-Za-z0-9_/-] only (never a client string), so it is cheap, deterministic
+-- and can never carry a TAB, ";", "=", "," or ":" inside a value. nil when
 -- there is nothing to report.
+local stack_mod -- cfm_tlsfp (nil = not resolved yet, false = unavailable)
+local ja4_mod   -- cfm_ja4 (the same)
+
+-- stack_ja4n is the connection's JA4N when the ssl_client_hello hook knows
+-- it and it is JA4-shaped, else nil.
+local function stack_ja4n()
+  if ja4_mod == nil then
+    local ok, mod = pcall(require, "cfm_ja4")
+    ja4_mod = (ok and type(mod) == "table" and type(mod.lookup) == "function") and mod or false
+  end
+  if not ja4_mod then return nil end
+  local ok, _, n = pcall(ja4_mod.lookup)
+  if not ok or type(n) ~= "string" or #n > 40 then return nil end
+  -- the shape internal/tlsfp's ja4Shape checks: lower-case version / ALPN
+  -- characters (the ALPN's two may be upper-case), two 12-hex hashes
+  if not n:match("^[tqd][%da-z][%da-z][di]%d%d%d%d[%w][%w]_%x%x%x%x%x%x%x%x%x%x%x%x_%x%x%x%x%x%x%x%x%x%x%x%x$") then return nil end
+  if n:find("[A-F]", 11) then return nil end -- the hashes only (the prefix is 10)
+  return n
+end
+
 local function ext_field(var)
   -- A request a trusted proxy relayed (Cloudflare) arrives on the PROXY's
   -- pooled connection: its $connection_requests and $ssl_session_reused
@@ -695,6 +721,28 @@ local function ext_field(var)
       parts[#parts + 1] = '"rs":1'
     elseif rs == "." then
       parts[#parts + 1] = '"rs":0'
+    end
+  end
+  -- The stack per request (2026-12-13, SHADOW): the connection's JA4N
+  -- (cfm_ja4, the ssl_client_hello hook) and cfm-edge's $cfm_tls_rtt /
+  -- $cfm_tcpfp in cfm_tlsfp's shapes and encoding. Strings of [%w_/-] only
+  -- (checked here again), so the object still holds no ";", "=", ",", ":"
+  -- or quote inside a value. Each is absent where unknown: the JA4N without
+  -- the ssl_client_hello hook or on plain HTTP (on HTTP/3 it is there, a
+  -- "q" JA4N), rtt and tcp without the patches, on HTTP/3 and plain HTTP.
+  local ja4n = stack_ja4n()
+  if ja4n then parts[#parts + 1] = '"j":"' .. ja4n .. '"' end
+  if stack_mod == nil then
+    local ok, mod = pcall(require, "cfm_tlsfp")
+    stack_mod = (ok and type(mod) == "table" and mod.rtt_field) and mod or false
+  end
+  if stack_mod then
+    local rtt, tcp = stack_mod.rtt_field(), stack_mod.tcp_field()
+    if type(rtt) == "string" and rtt ~= "" and #rtt <= 64 and not rtt:find("[^%w_/%-]") then
+      parts[#parts + 1] = '"rtt":"' .. rtt .. '"'
+    end
+    if type(tcp) == "string" and tcp ~= "" and #tcp <= 256 and not tcp:find("[^%w_/%-]") then
+      parts[#parts + 1] = '"tcp":"' .. tcp .. '"'
     end
   end
   if #parts == 0 then return nil end
