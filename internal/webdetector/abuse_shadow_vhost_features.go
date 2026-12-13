@@ -135,9 +135,13 @@ func (e *Engine) emitAbuseShadowVhostFeatures(now time.Time) {
 		// never compared with a normal that already holds it.
 		t := segTableFrom(v, e.segLookupFor(v))
 		vhostFeaturesLog(e.vhostFeaturesHead(row, chal) + fields + vhostFeaturesTail(r) + browserFields(r) + vhostArms.soFarField(row.Host, now) + " anomaly=" + anomalyField(tells) +
-			shiftField(t, segNormals.snapshot(row.Host)) + vhostVol.fields(row.Host, now) + v.connFields() + v.stackFields() + v.hdrFields() + v.cookieFields() + e.rttFields(v))
+			shiftField(t, segNormals.snapshot(row.Host)) + vhostVol.fields(row.Host, now) + v.connFields() + v.stackFields() + v.hdrFields() + v.cookieFields() + e.rttFields(v) + v.hoFields())
 		// The SYN-mismatch sample (diagnostic, stack_readings.go).
 		if l := e.stackSampleLine(row.Host, v); l != "" {
+			vhostFeaturesLog(l)
+		}
+		// The header-order sample (diagnostic, hdrorder_readings.go).
+		if l := v.hoSampleLine(row.Host); l != "" {
 			vhostFeaturesLog(l)
 		}
 		// P8 S0 (abuse_shadow_vhost_target.go): a quiet unarmed crowd feeds

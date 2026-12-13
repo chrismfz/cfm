@@ -30,6 +30,27 @@ _G.ngx = {
   decode_base64 = function() return nil end,
   re = { find = function() return nil end, match = function() return nil end, gsub = function(s) return s end },
 }
+-- ngx.crc32_long: a real CRC-32 (IEEE), as ngx_lua's
+do
+  local bit = require("bit")
+  local tbl = {}
+  for i = 0, 255 do
+    local c = i
+    for _ = 1, 8 do
+      if bit.band(c, 1) == 1 then c = bit.bxor(bit.rshift(c, 1), 0xEDB88320) else c = bit.rshift(c, 1) end
+    end
+    tbl[i] = c
+  end
+  ngx.crc32_long = function(str)
+    local c = 0xFFFFFFFF
+    for i = 1, #str do
+      c = bit.bxor(bit.rshift(c, 8), tbl[bit.band(bit.bxor(c, str:byte(i)), 0xFF)])
+    end
+    c = bit.bxor(c, 0xFFFFFFFF)
+    if c < 0 then c = c + 4294967296 end
+    return c
+  end
+end
 ngx.req = {
   get_uri_args = function() return {} end,
   get_headers = function() return ngx._headers or {} end,
@@ -287,6 +308,41 @@ do
     check(not c[17]:find('"trt"', 1, true), "trt " .. bad .. " left out (" .. tostring(c[17]) .. ")")
   end
   v.tcpinfo_rtt = nil
+  -- the header order (step 6): names in arrival order, Cookie / Referer /
+  -- Host / x-cfm-* and the per-page headers (revalidation, reload, click,
+  -- prefetch) left out, hashed; a GET for a page only
+  local real_names = m.header_names
+  m.header_names = function()
+    return { "host", "user-agent", "cache-control", "cookie", "accept", "sec-fetch-user", "accept-language", "referer",
+      "if-none-match", "x-cfm-tls", "accept-encoding", "pragma", "if-modified-since", "sec-purpose", "purpose" }
+  end
+  v.connection_requests = "3"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(c[17] == '{"sf":16,"cr":3,"ho":"6cc0e47b","hn":4,"ck":0}', "the header order (" .. tostring(c[17]) .. ")")
+  check(not c[17]:find("user-agent", 1, true), "never a header name in the clear")
+  v.http_sec_fetch_dest = "document"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(c[17]:find('"ho":"6cc0e47b"', 1, true), "Sec-Fetch-Dest document: read (" .. tostring(c[17]) .. ")")
+  v.http_sec_fetch_dest = "image"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(not c[17]:find('"ho"', 1, true), "a sub-resource: no order (" .. tostring(c[17]) .. ")")
+  v.http_sec_fetch_dest = nil
+  local pv = var("POST", "/x")
+  pv.connection_requests = "2"
+  c = cols(line_for(pv, nil, FORM, {}))
+  check(not c[17]:find('"ho"', 1, true), "a POST: no order (" .. tostring(c[17]) .. ")")
+  m.header_names = function() return { "cookie", "referer" } end
+  c = cols(line_for(v, nil, FORM, {}))
+  check(not c[17]:find('"ho"', 1, true), "nothing left after the exclusions: no order")
+  m.header_names = function() error("ffi") end
+  c = cols(line_for(v, nil, FORM, {}))
+  check(c[17] == '{"sf":16,"cr":3,"ck":0}', "a failing read: no order, the line intact (" .. tostring(c[17]) .. ")")
+  m.header_names = function() local t = {} for i = 1, 120 do t[i] = "h" .. i end return t end
+  c = cols(line_for(v, nil, FORM, {}))
+  check(c[17]:find('"ho":"3a16fcf4","hn":99,', 1, true), "hn capped at 99, the hash over the same 99 (" .. tostring(c[17]) .. ")")
+  m.header_names = real_names
+  check(m.header_names() == nil, "no lua-resty-core here: no names, never a guess")
+  v.connection_requests = "1"
   local p = var("POST", "/my-account/?action=register")
   p.connection_requests = "2"
   c = cols(line_for(p, "email=a%40b.c&register=1", FORM, {}))

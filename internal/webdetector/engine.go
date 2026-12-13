@@ -107,6 +107,10 @@ type LogRec struct {
 	// TCPRTT: $tcpinfo_rtt in microseconds on a connection's first request
 	// (rtt_readings.go, step 5); 0 = not reported.
 	TCPRTT uint32
+	// HdrOrder / HdrOrderN: the header order's hash and count on a GET for
+	// a page (hdrorder_readings.go, step 6); HdrOrderN 0 = not reported.
+	HdrOrder  uint32
+	HdrOrderN uint8
 }
 
 // parseTSV reads the 12-column TSV of the file tailers (access_cfm_tsv.log,
@@ -200,6 +204,8 @@ func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 		Cookies:      max(ext.Cookies, 0),
 		CookiesKnown: ext.Cookies >= 0,
 		TCPRTT:       ext.TCPRTT,
+		HdrOrder:     ext.HdrOrder,
+		HdrOrderN:    ext.HdrOrderN,
 	}, true
 }
 
@@ -385,8 +391,9 @@ type bucketSW struct {
 	// Allocated on the first one, with ABUSE_SHADOW only.
 	ipStack map[string]stackTally
 	ipHdr   map[string]uint8
-	ipRTT   map[string]uint32 // per address: its lowest TCP RTT, µs (rtt_readings.go)
-	ipCk    map[string]uint16 // page requests with "ck" (15 bits) | a site cookie seen (0x8000)
+	ipRTT   map[string]uint32  // per address: its lowest TCP RTT, µs (rtt_readings.go)
+	ipHO    map[string]hoTally // per address: its page header order (hdrorder_readings.go)
+	ipCk    map[string]uint16  // page requests with "ck" (15 bits) | a site cookie seen (0x8000)
 	// The edge's own endpoints (isEdgeOwnEndpoint: the exact challenge page,
 	// verify and admin auth check), counted so the vhost's crowd readings can
 	// leave them out of what they read as the site's traffic: cOwn / cHeadOwn
@@ -2288,6 +2295,7 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		b.noteConn(rec)
 		b.noteHdr(rec)
 		b.noteCookies(rec)
+		b.noteHdrOrder(rec)
 	}
 
 	// The edge writes "-" for a request line with no protocol: unknown, like "".
