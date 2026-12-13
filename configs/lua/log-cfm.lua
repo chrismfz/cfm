@@ -750,7 +750,7 @@ local function site_cookies(var)
   return n
 end
 
--- The header order (2026-12-13, SHADOW, step 6; header_readings.go
+-- The header order (2026-12-13, SHADOW, step 6; hdrorder_readings.go
 -- noteHdrOrder): the request header NAMES in the order they arrived, never
 -- a value, hashed. CFM's own: no JA4H (FoxIO License 1.1, docs/ROADMAP.md).
 -- Read on a GET for a page only (Sec-Fetch-Dest document, or none: a
@@ -761,7 +761,11 @@ end
 -- to the end) and Host: under HTTP/2 nginx builds it from :authority,
 -- first up to 1.29.0 and after every other header from 1.29.1, and
 -- lua-nginx-module puts a synthetic one first under HTTP/3, so its place
--- is the edge build's, not the client's. ngx.req.raw_header() refuses HTTP/2, so the names come
+-- is the edge build's, not the client's. Left out too, the headers one
+-- browser adds or drops from one page to the next: If-None-Match /
+-- If-Modified-Since (a revalidation), Cache-Control / Pragma (a reload),
+-- Sec-Fetch-User (a click, not a script navigation), Sec-Purpose /
+-- Purpose (a prefetch): kept, a returning visitor would read as two orders. ngx.req.raw_header() refuses HTTP/2, so the names come
 -- from the same C call ngx.req.get_headers() makes (lua-resty-core), whose
 -- array keeps nginx's arrival order; get_headers() itself drops it into a
 -- hash table. Lower-case names (HTTP/2 sends them lower-case anyway).
@@ -820,6 +824,13 @@ function _M.header_names()
   return names
 end
 
+local HO_SKIP = {
+  cookie = true, referer = true, host = true,
+  ["if-none-match"] = true, ["if-modified-since"] = true,
+  ["cache-control"] = true, pragma = true,
+  ["sec-fetch-user"] = true, ["sec-purpose"] = true, purpose = true,
+}
+
 local function hdr_order(var)
   if var.request_method ~= "GET" then return nil end
   local dest = var.http_sec_fetch_dest
@@ -829,8 +840,7 @@ local function hdr_order(var)
   local keep, k = {}, 0
   for i = 1, #names do
     local name = names[i]
-    if type(name) == "string" and name ~= "cookie" and name ~= "referer" and name ~= "host"
-        and name:sub(1, 6) ~= "x-cfm-" then
+    if type(name) == "string" and not HO_SKIP[name] and name:sub(1, 6) ~= "x-cfm-" then
       k = k + 1
       keep[k] = name
       if k == 99 then break end -- the hash covers what hn counts

@@ -309,10 +309,12 @@ do
   end
   v.tcpinfo_rtt = nil
   -- the header order (step 6): names in arrival order, Cookie / Referer /
-  -- Host / x-cfm-* left out, hashed; a GET for a page only
+  -- Host / x-cfm-* and the per-page headers (revalidation, reload, click,
+  -- prefetch) left out, hashed; a GET for a page only
   local real_names = m.header_names
   m.header_names = function()
-    return { "host", "user-agent", "cookie", "accept", "accept-language", "referer", "x-cfm-tls", "accept-encoding" }
+    return { "host", "user-agent", "cache-control", "cookie", "accept", "sec-fetch-user", "accept-language", "referer",
+      "if-none-match", "x-cfm-tls", "accept-encoding", "pragma", "if-modified-since", "sec-purpose", "purpose" }
   end
   v.connection_requests = "3"
   c = cols(line_for(v, nil, FORM, {}))

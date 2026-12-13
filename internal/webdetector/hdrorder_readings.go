@@ -9,9 +9,11 @@ import (
 // Step 6 of the per-request edge readings (2026-12-13, SHADOW, log only):
 // the order of the request headers. log-cfm.lua sends, on a GET for a page
 // (Sec-Fetch-Dest document, or no Sec-Fetch-* at all), "ho" = a CRC-32 of
-// the header NAMES in arrival order (lower-case; Cookie, Referer, Host and
-// the edge's x-cfm-* left out: Host's place under HTTP/2 and HTTP/3 is the
-// nginx build's, not the client's) and "hn" = their count. A browser sends one
+// the header NAMES in arrival order (lower-case; Cookie, Referer, Host, the
+// edge's x-cfm-* and the headers one browser adds or drops per page —
+// If-None-Match, If-Modified-Since, Cache-Control, Pragma, Sec-Fetch-User,
+// Sec-Purpose, Purpose — left out; Host's place under HTTP/2 and HTTP/3 is
+// the nginx build's, not the client's) and "hn" = their count. A browser sends one
 // fixed order for a page; an HTTP library sends its own, short one; a
 // farm's tool may rotate it. CFM's own reading, not JA4H: JA4+ (JA4H, and
 // the JA4N / JA4T CFM already reads) is under the FoxIO License 1.1, which
@@ -37,11 +39,11 @@ import (
 // "Chrome UA, not a Chrome order" reading is written from it, never from
 // memory). Left out: bot UAs, bypass clients, static-asset paths, the
 // edge's own endpoints, answers other than 2xx / 304, and requests a
-// trusted proxy relayed. Limits: a
-// reload adds Cache-Control, a revalidation If-None-Match / If-Modified-
-// Since, so one browser can carry more than one order (ho_mix reads that
-// too); a browser update can change its order fleet-wide; an extension or
-// a corporate proxy can add headers. A single reading convicts nothing.
+// trusted proxy relayed. Limits: a browser's other per-page variation (an
+// optional header sent only sometimes) can still give it two orders, which
+// ho_mix reads as a change; a browser update can change its order
+// fleet-wide; an extension or a corporate proxy can add headers. A single
+// reading convicts nothing.
 
 const (
 	hoSampleMax        = 8
