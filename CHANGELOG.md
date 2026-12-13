@@ -24,7 +24,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - Reject groups, G1c (shadow, log only): the edge now sends the connection's
   TLS round trips and SYN with the decision request (`rtt=`, `tcp=`, cfm-edge
   only, never for a trusted-proxy relay), and each `would_group_pre` line
-  carries the client's `relay=` / `syn_mis=` and
+  carries the client's `c_relay=` / `c_syn_mis=` and
   `would_group_pre_stack=<ids>`, the matched groups whose rejects mostly read
   the same tell (10+ known, 50 %+). The per-client stack separates people from
   farm passes where a vhost share does not; this measures how many people a

@@ -430,7 +430,7 @@ func TestPreGroupJA4s(t *testing.T) {
 	}
 }
 
-// G1c: the line carries the client's relay= / syn_mis= from the edge's
+// G1c: the line carries the client's c_relay= / c_syn_mis= from the edge's
 // rtt= / tcp=, and would_group_pre_stack= lists the matched groups whose
 // rejects carry a stack tell the client shows too. An unknown reading never
 // matches; a group without a tell never lists.
@@ -458,13 +458,14 @@ func TestWouldGroupPre_Stack(t *testing.T) {
 	var lines []string
 	preLogLine = func(l string) { lines = append(lines, l) }
 	for name, c := range map[string]struct{ ip, rtt, tcp, want, stack string }{
-		"relay and mismatch": {"203.0.113.1", relayRTT, winSYN, " relay=1 syn_mis=1", id},
-		"mismatch only":      {"203.0.113.2", directRTT, winSYN, " relay=0 syn_mis=1", id},
-		"relay only":         {"203.0.113.3", relayRTT, linuxSYN, " relay=1 syn_mis=0", id},
-		"neither":            {"203.0.113.4", directRTT, linuxSYN, " relay=0 syn_mis=0", ""},
-		"not reported":       {"203.0.113.5", "", "", " relay=- syn_mis=-", ""},
-		"no TCP figure":      {"203.0.113.6", "900000/-/-/-", "", " relay=- syn_mis=-", ""},
-		"unknown SYN":        {"203.0.113.7", "", "65535_2-4-8_1460_6/64/d", " relay=- syn_mis=-", ""},
+		"relay and mismatch": {"203.0.113.1", relayRTT, winSYN, " c_relay=1 c_syn_mis=1", id},
+		"mismatch only":      {"203.0.113.2", directRTT, winSYN, " c_relay=0 c_syn_mis=1", id},
+		"relay only":         {"203.0.113.3", relayRTT, linuxSYN, " c_relay=1 c_syn_mis=0", id},
+		"neither":            {"203.0.113.4", directRTT, linuxSYN, " c_relay=0 c_syn_mis=0", ""},
+		"not reported":       {"203.0.113.5", "", "", " c_relay=- c_syn_mis=-", ""},
+		"no TCP figure":      {"203.0.113.6", "900000/-/-/-", "", " c_relay=- c_syn_mis=-", ""},
+		"unknown SYN":        {"203.0.113.7", "", "65535_2-4-8_1460_6/64/d", " c_relay=- c_syn_mis=-", ""},
+		"malformed values":   {"203.0.113.8", "900000/60000/9000/0&x=1", "64240_2-1-3-1-1-4_1460_8/128/d x", " c_relay=- c_syn_mis=-", ""},
 	} {
 		lines = nil
 		noteGroupPreStack(c.ip, "shop.example.gr", "/3338-zeno", "q=x", s.UA, shadowFPRaw, c.rtt, c.tcp, now)
@@ -476,6 +477,34 @@ func TestWouldGroupPre_Stack(t *testing.T) {
 		if has != (c.stack != "") {
 			t.Errorf("%s: stack match %v: %q", name, has, lines[0])
 		}
+	}
+
+	// a UA naming no OS: the SYN is known, the mismatch is not
+	lines = nil
+	noteGroupPreStack("203.0.113.10", "shop.example.gr", "/3338-zeno", "q=x", s.UA, shadowFPRaw, "", winSYN, now)
+	noteGroupPreStack("203.0.113.11", "shop.example.gr", "/3338-zeno", "q=x", "curl/8.5.0", shadowFPRaw, "", winSYN, now)
+	if len(lines) != 2 || !strings.Contains(lines[0], " c_syn_mis=1") || !strings.Contains(lines[1], " c_syn_mis=-") ||
+		strings.Contains(lines[1], "would_group_pre_stack=") {
+		t.Fatalf("a UA naming no OS: %q", lines)
+	}
+
+	// a group with the relay tell only: a client with a SYN mismatch alone
+	// does not list it, a relay does (the tells never cross)
+	stR := withGroupStore(t)
+	for i := 0; i < 25; i++ {
+		r := farmSolve(fmt.Sprintf("198.51.%d.8", i), "America/Chicago")
+		r.TLSFP, r.TLSRTT, r.TCPFP = p.ID, relayRTT, linuxSYN
+		stR.noteReject(groupObsOf(r, nil, now))
+	}
+	gr := stR.List(now, 0)
+	if len(gr) != 1 || gr[0].Stack == nil || gr[0].Stack.SynMis.N == 0 || gr[0].Stack.SynMis.Pct != 0 {
+		t.Fatalf("relay-only group: %+v", gr)
+	}
+	lines = nil
+	noteGroupPreStack("203.0.113.12", "shop.example.gr", "/3338-zeno", "q=x", s.UA, shadowFPRaw, directRTT, winSYN, now)
+	noteGroupPreStack("203.0.113.13", "shop.example.gr", "/3338-zeno", "q=x", s.UA, shadowFPRaw, relayRTT, linuxSYN, now)
+	if len(lines) != 2 || strings.Contains(lines[0], "would_group_pre_stack=") || !strings.Contains(lines[1], " would_group_pre_stack="+gr[0].ID) {
+		t.Fatalf("relay-only group: %q", lines)
 	}
 
 	// a group with no stack tell (its rejects carried no reading) never lists

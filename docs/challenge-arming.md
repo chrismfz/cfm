@@ -779,9 +779,10 @@ and a D3 exit contract; the whole-vhost arm stays the fallback.
   sends the connection's `$cfm_tls_rtt` and `$cfm_tcpfp` as `rtt=` / `tcp=`
   next to `fp=` (through `cfm_tlsfp`'s shape checks; never without `fp=`,
   since a trusted-proxy relay's stack is the proxy's). The
-  `would_group_pre` line adds `relay=` and `syn_mis=` (`1`, `0`, or `-` not
-  reported: an older cfm-edge, HTTP/3, a UA naming no OS, a SYN of none of
-  the three families) and `would_group_pre_stack=<ids>`: the matched groups
+  `would_group_pre` line adds `c_relay=` and `c_syn_mis=` (`1`, `0`, or `-`
+  not reported: an older cfm-edge, HTTP/3, a `tls_rtt` without the TCP
+  figure, a UA naming no OS, a SYN of none of the three families; `c_`
+  because `auto_on_ctx`'s `relay=` / `syn_mis=` are a vhost's shares) and `would_group_pre_stack=<ids>`: the matched groups
   whose rejects carry a stack tell the client shows too. A group has a tell
   when at least 10 of its rejects had the reading known and 50 % or more of
   them read relay (or SYN mismatch); the group's shares are the drill-down's

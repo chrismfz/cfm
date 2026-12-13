@@ -36,10 +36,13 @@ package webdetector
 //     would_group_pre_ja4n clients. An unknown JA4N never matches.
 //   - G1c, the stack (2026-12-13, shadow; docs/challenge-arming.md §4.4):
 //     the edge also sends the connection's tls_rtt and tcpfp (rtt=, tcp=,
-//     cfm-edge's patches 0003 / 0004, only with fp=), so the client's own
-//     stack is known at its first request. The line adds relay= and
-//     syn_mis= (1, 0, or "-" not reported: an older cfm-edge, HTTP/3, a
-//     UA naming no OS, a SYN of none of the three families) and
+//     cfm-edge's patches 0003 / 0004, only with fp=; checked against
+//     internal/tlsfp's field shapes here again), so the client's own stack
+//     is known at its first request. The line adds c_relay= and
+//     c_syn_mis= (1, 0, or "-" not reported: an older cfm-edge, HTTP/3, a
+//     tls_rtt without the TCP figure, a UA naming no OS, a SYN of none of
+//     the three families; "c_" because auto_on_ctx's relay= / syn_mis= on
+//     the same log are a vhost's shares, pct/n) and
 //     would_group_pre_stack=, the matched groups whose rejects carry a
 //     stack tell the client shows too: groupPreStackMinPct % or more of at
 //     least groupPreStackMinN rejects with that reading known read relay
@@ -278,7 +281,10 @@ func noteGroupPreMatch(ip, host, uri, qs, ua, fpRaw string, now time.Time) {
 // 0 not, -1 not reported.
 func preStack(ua, rtt, tcp string) (relay, synMis int8) {
 	relay, synMis = -1, -1
-	if rtt != "" && len(rtt) <= 64 {
+	// the edge checks the shapes; read them here again (internal/tlsfp, the
+	// ingest's own checks): anything else is "not reported"
+	rtt, tcp = tlsfp.TLSRTTField(rtt), tlsfp.TCPFPField(tcp)
+	if rtt != "" {
 		if r, known := relayOf(rtt); known {
 			relay = 0
 			if r {
@@ -286,7 +292,7 @@ func preStack(ua, rtt, tcp string) (relay, synMis int8) {
 			}
 		}
 	}
-	if tcp != "" && len(tcp) <= 256 {
+	if tcp != "" {
 		if m, known := synMismatch(uaOSFamily(strings.ToLower(ua)), synFamily(tcp)); known {
 			synMis = 0
 			if m {
@@ -381,7 +387,7 @@ func noteGroupPreStack(ip, host, uri, qs, ua, fpRaw, rtt, tcp string, now time.T
 	line := "[challenge] would_group_pre=" + strings.Join(ids, "+") + " ip=" + logToken(ip) + " host=" + logToken(host) +
 		" path=" + LogURI(fam) + " tls_fp=" + logToken(p.ID) + " dev=" + dev +
 		" ja4=" + logToken(orDash(p.JA4)) + " ja4n=" + logToken(orDash(p.JA4N)) +
-		" relay=" + stackToken(relay) + " syn_mis=" + stackToken(synMis)
+		" c_relay=" + stackToken(relay) + " c_syn_mis=" + stackToken(synMis)
 	if len(jids) > 0 {
 		line += " would_group_pre_ja4n=" + strings.Join(jids, "+")
 	}
