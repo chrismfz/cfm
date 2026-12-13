@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.13
+
 ### Removed
 - Angie support. No node runs it (all edges are cfm-edge, OpenResty the one
   fallback), so `install-angie.sh`, `configs/angie.conf` and its guard are
@@ -34,8 +38,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Fixed
 - `scripts/debug/cpanel-transfer-capture.sh` now tails cfm-edge's error log
   first (it never looked at `/var/log/cfm-edge`).
-
-## 2026.12.13
 
 ### Added
 - Ingest: the header order (SHADOW): on a GET for a page the extension
