@@ -15,18 +15,13 @@
 /storage.yml
 /credentials.json
 /service-account.json
-/gcp-credentials.json
 /firebase-adminsdk.json
 
 # phpunit RCE
-/vendor/phpunit/phpunit/src/util/php/files.php
+/vendor/phpunit/
 
 # ─── WORDPRESS-SPECIFIC PROBES ───────────────────────────────────────────────
-/wp-config.php.bak
-/wp-config.php.old
-/wp-config.php~
-/wp-config.php_bak
-/wp-config.php.save
+/wp-config.php
 /wp-config.bak
 /wp-config.old
 /wp-content/uploads/upload.php
@@ -201,10 +196,6 @@
 /parameters.yml
 /actuator/
 /laravel.log
-/wp-config.php.swp
-/config.php.bak
-/configuration.php.bak
-/configuration.php.old
 /server.key
 /master.key
 /privatekey.key
@@ -227,7 +218,6 @@ phpinfo.php
 /sa.json
 /keyfile.json
 /google-key.json
-/google-credentials.json
 /application_default_credentials.json
 /firebase-key.json
 /serviceaccountkey.json
@@ -321,9 +311,6 @@ phpinfo.php
 # /ngsw.json, /values.yaml, /application.yml.
 /firebase-admin.json
 /firebase-config.json
-/firebase-credentials.json
-/firebase-service-account.json
-/google-service-account.json
 /gcp-service.json
 /gc-service.json
 /service_account.json
@@ -375,7 +362,6 @@ phpinfo.php
 /debug.log
 /private.key
 /s3.json
-/settings.php.bak
 # Webshell stash directories (orion 80-85 IPs; virgo 33-62, e.g. /.trash7309/)
 /.bod/
 /.trash
@@ -394,13 +380,9 @@ phpinfo.php
 /.yarnrc.yml
 /mongoid.yml
 /development.log
-# Editor / manual backups of the front controller: the PHP source as text
-/index.php.bak
-/index.php~
 # PHP config source as text (an editor or host renamed it): the DB password
 # in the clear. 2026-12 census: ~220 probes on 4 nodes (Imunify blocked them).
 /config.php.txt
-/wp-config.php.txt
 # WordPress's update work dir: the updater unpacks there on disk and never
 # serves it, so ANY web request to it (not only .php) is a dropped shell or a
 # probe for one (min.php, class-meta-cache.php, a half-unpacked
@@ -419,3 +401,62 @@ phpinfo.php
 /wp-content/plugins/seoo/
 /wp-content/plugins/ph-file-manager/
 /wp-content/plugins/root-file-manager/
+
+# ─── FIFTH READ: NWALL'S SECRET-FILE NAMES, 8 NODES (added 2026-12-13) ──────
+# Candidates from coalaura/nwall's rule list, each checked against ~1.5-2
+# days of all 8 edges (2026-12-12/13), counting only requests the lines
+# above did not already match. Counts are distinct IPs per node (the busiest
+# nodes, earth and virgo, first). Every 200 was a site's catch-all page
+# (the same host answered a dozen unrelated names: autoconfig.*, cpcontacts.*,
+# cpcalendars.*), except /wp-config.php and /vendor/phpunit/, where the real
+# file or directory answered: WordPress's config runs and prints nothing, and
+# an exposed phpunit tree is the eval-stdin.php RCE. No legitimate client asks
+# for either. The generic lines below replace the specific ones they cover
+# (/wp-config.php.old, /index.php~, /firebase-credentials.json, ...).
+# Editor and manual backups of any PHP file: the source as text (60-85 IPs)
+.php.bak
+.php.old
+.php~
+.php.save
+.php.swp
+.php.orig
+# Symfony dev front controller and profiler (140-770 IPs); /_profiler/ alone
+# is left out: a developer's own toolbar on a staging site fetches it.
+/_profiler/phpinfo
+/app_dev.php
+# Apache mod_info as a PHP name (80-630 IPs). Not /server-info: a blog slug.
+/server-info.php
+# Cloud credentials and keys (*-credentials.json 40-124 IPs, *-service-account
+# 11-26, terraform 22-104, the rest 11-23)
+-credentials.json
+-service-account.json
+.tfstate
+.tfvars
+/secrets.toml
+/.mcp.json
+/local.settings.json
+/localsettings.php
+# A home directory published as a docroot: SSH keys and shell history
+# (/id_dsa also covers /srv/id_dsa2023; 24-73 IPs)
+/id_dsa
+/id_ed25519
+/id_ecdsa
+/authorized_keys
+/.zsh_history
+/.python_history
+/proc/self/environ
+# Webshell drops (wp-conflg = a typo-named shell, 14-25 IPs; the rest
+# 19-120). /wp-config.php itself (5-88 IPs) replaced the WordPress lines.
+/wp-conflg.php
+/wp-content/admin.php
+/wp-content/themes/admin.php
+/wp-admin/css/admin.php
+/adminfuns.php
+/webshell.php
+/alfacgiapi
+# A doubled cgi-bin is always a probe (14-37 IPs). /cgi-bin/ alone stays out.
+/cgi-bin/cgi-bin
+# Not listed: /known_hosts (0-1 IPs), /lock360.php and /zwso.php (2-13),
+# /debug/vars (a Go app's own expvar), /telescope/ and /_debugbar/ (dev
+# tools a site owner opens), /wp-includes/ixr/ and /atomlib.php (WordPress
+# core paths), /server-status and /application.yml (see the reads above).

@@ -20,7 +20,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- Malpath list (`webdetector_malpaths.txt`, read by CHALLENGE_PATHS and
+  MALPATH): 34 new probe names, from coalaura/nwall's rule list checked
+  one by one against ~2 days of all 8 edges (counting only requests the
+  list missed). They cover editor backups of any PHP file (`.php.bak`,
+  `.php~`, `.php.swp`, ...), the Symfony profiler's phpinfo and
+  `app_dev.php`, `server-info.php`, cloud credential files
+  (`*-credentials.json`, terraform state), SSH keys and shell history,
+  `/wp-config.php`, `/vendor/phpunit/` and a few webshell drop names
+  (11-770 distinct IPs per node; no real 200 except the config file and
+  exposed phpunit trees). 17 older lines that the new ones cover are
+  gone. `/etc/cfm/webdetector_malpaths.txt` is a config file: a node
+  that edited it keeps its copy (the new one lands as `.rpmnew` /
+  `.dpkg-dist`).
 
 ## 2026.12.13
 
