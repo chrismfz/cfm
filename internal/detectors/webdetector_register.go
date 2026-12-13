@@ -600,6 +600,14 @@ func scanFolderSourceForDebug(dir, glob string, recursive bool, st *core.State, 
 	return stats
 }
 
+// defaultEdgeSock is the bridge socket the daemon listens on when
+// detectors.conf names neither EDGE_SOCK nor its old name OPENRESTY_SOCK. It
+// is the path the edge Lua dials (cfm_cfg.lua sock_path) and the stock
+// EDGE_SOCK value; it used to be /var/run/cfm_nginx.sock, which no edge
+// dials, so a conffile without the line left the edge with no bridge.
+// TestReferenceConfigMatchesRuntimeDefaults pins all three equal.
+const defaultEdgeSock = "/var/run/cfm/cfm_nginx.sock"
+
 func init() {
 	registerWebdetRoutes()
 	meta.Register(meta.DetectorMeta{
@@ -677,7 +685,7 @@ func init() {
 			// deprecated and ignored (a warning is logged below when it is
 			// explicitly set to 0). Each EDGE_* knob still reads its
 			// OPENRESTY_* name when only that is set (detconf.EdgeKey).
-			OpenRestySock:        kvStrClean(kv, detconf.EdgeKey(kv, "EDGE_SOCK"), "/var/run/cfm_nginx.sock"),
+			OpenRestySock:        kvStrClean(kv, detconf.EdgeKey(kv, "EDGE_SOCK"), defaultEdgeSock),
 			OpenRestyToken:       kvStrClean(kv, detconf.EdgeKey(kv, "EDGE_TOKEN"), ""),
 			OpenRestyBridgeTrace: edgeBridgeTrace(kv),
 
