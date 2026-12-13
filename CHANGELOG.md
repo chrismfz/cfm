@@ -35,6 +35,23 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   narrower lines the new ones cover are gone. The file is a config file:
   a node that edited `/etc/cfm/webdetector_malpaths.txt` keeps its copy
   (the new one lands as `.rpmnew` / `.dpkg-dist`).
+### Security
+- Edge: every refusal of one client now carries
+  `Cache-Control: private, no-store`: the 403s (the edge ban, a
+  fingerprint `deny`, a WAF block, ClamAV, a traffic-rule or IP block, a
+  replay loop, the panel ports' deny), the 429 throttles and the 431; the
+  panel ports' redirect to the challenge gets `no-store`. None set it
+  before, so a CDN in front configured to cache error pages by status could
+  keep one client's refusal and serve it to every other visitor of that
+  URL (the edge ban answers only proxied clients, so a CDN is always in
+  front there). A CDN rule that overrides the origin's Cache-Control (an
+  edge TTL forced by status) still caches; that is the CDN's setting.
+### Changed
+- Solver-farm JA4N shadow: the hourly `signal=farm_ja4n_cov` line adds
+  `no_tlsfp=`, the solves with no JA4N and no `tls_fp` either (mostly a
+  vhost behind Cloudflare, or plain HTTP), which neither key can see. `missing`
+  minus `no_tlsfp` is the JA4N's own gap (the 2026-12-12 gaps on titan and
+  mars were traced to Cloudflare-proxied vhosts, but never counted). Log-only.
 
 ## 2026.12.13
 

@@ -740,6 +740,8 @@ local function issue_challenge(mode, reason, decision, cooldown_ttl, include_loo
         target = loc,
     })
 
+    -- This client's way to the challenge: never cacheable, like cfm.lua's.
+    ngx.header["Cache-Control"] = "no-store"
     return ngx.redirect(loc, ngx.HTTP_TEMPORARY_REDIRECT)
 end
 
@@ -756,6 +758,9 @@ local function deny(mode, reason)
         target = "-",
     })
 
+    -- A refusal of this client only: a proxy in front of the panel port
+    -- (Cloudflare proxies 2083/2087/2096) must never keep it for others.
+    ngx.header["Cache-Control"] = "private, no-store"
     return ngx.exit(ngx.HTTP_FORBIDDEN)
 end
 

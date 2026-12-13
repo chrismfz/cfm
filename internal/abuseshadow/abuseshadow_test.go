@@ -543,7 +543,7 @@ func TestSummarize_SkipsSolverFarmJA4NShadowLines(t *testing.T) {
 	lines := []string{
 		"2026-12-12 14:00:00 [abuse-shadow] signal=farm_ja4n host=shop.example ja4n=t13d1516h2_x tracks=fp_concentration solves=12 ips=12 subnets=12 countries=12 hosts=0 share=- spi=1.00 tlsfp_flag=1 asn_top=AS?:12 asn_n=12 cluster=fp_concentration n=12 hs=0:12 input=0 input_grcy=0 input_none=12 cc_top=DE:12 truncated=0",
 		"2026-12-12 14:00:00 [abuse-shadow] signal=farm_tlsfp host=shop.example tls_fp=c28caa00 tracks=fp_concentration solves=12 ips=12 subnets=12 countries=12 hosts=0 share=- spi=1.00 asn_top=- n=0",
-		"2026-12-12 14:00:00 [abuse-shadow] signal=farm_ja4n_cov since=2026-12-12T13:00:00Z solves=40 ja4n=39 missing=1",
+		"2026-12-12 14:00:00 [abuse-shadow] signal=farm_ja4n_cov since=2026-12-12T13:00:00Z solves=40 ja4n=39 missing=1 no_tlsfp=0 geo=1",
 	}
 	s := Summarize(lines)
 	if s.Total != 0 || len(s.BySignal) != 0 || s.UniqueHosts != 0 {
