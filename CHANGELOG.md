@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.13
+
 ### Added
 - Ingest: an extension column on the edge's log line to the daemon (a JSON
   object, always the 17th field), the carrier for new per-request readings.
@@ -33,8 +37,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   by a trusted proxy (Cloudflare) carries none (the connection is the
   proxy's). The edge's Lua and the daemon ship together (the package
   restarts the daemon before it reloads the edge).
-
-## 2026.12.13
 
 ### Added
 - WAF rule 104 (`rule_secret_file_path`, family `WAF_SECRET_FILE`), logonly: a
