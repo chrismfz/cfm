@@ -15,7 +15,10 @@ import (
 //     60 %+ one country) is lifted at once, inside the holddown, unless the
 //     arm reads as a farm at that moment (armFarm: the crowd fails the
 //     challenge more than it solves it) or the crowd is over the uniqIP hard
-//     cap (the cap would arm it again on the next tick).
+//     cap (the cap would arm it again on the next tick). A crowd sitting at
+//     the cap can still get one lift on a tick just under it and a re-arm
+//     on the next tick over it: one off / on pair, at most once an hour
+//     (the hour guard), accepted.
 //     The read: 82 of 95 people's arms, no farm-only arm, 7 arms with farm
 //     evidence as well (the cost), a median ~17 min sooner. The crowd that
 //     armed it is still there, so the host then RESTS for one holddown: no
