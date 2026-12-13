@@ -92,7 +92,7 @@ func panelOffWithOptionsAndBackend(autoRemoveAllowlist bool, backend firewall.Ba
 
 // panelOffPreserveIntent tears down the cPanel DNAT nft table (and optionally
 // the allowlist) without touching the persisted intent, the listener
-// challenge-mode config, or reloading openresty/cfm-edge. It is used by the
+// challenge-mode config, or reloading cfm-edge. It is used by the
 // failsafe so a transient edge breakage doesn't require manual re-enable
 // once the edge recovers — the failsafe's Recover path can flip DNAT back
 // ON immediately because the listener is still in forced mode.

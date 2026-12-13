@@ -2,7 +2,7 @@
 // trust of the CFM edge, so that the origin records the visitor's IP instead of
 // the edge's loopback address.
 //
-// The edge (OpenResty / cfm-edge) proxies every web request to the origin (Apache,
+// The edge (cfm-edge) proxies every web request to the origin (Apache,
 // LiteSpeed or nginx) from 127.0.0.1, and hands it the client in three headers:
 // X-Real-IP, X-Forwarded-For (the client appended last) and CF-Connecting-IP,
 // all set to the edge's $remote_addr on every origin location. Unless the

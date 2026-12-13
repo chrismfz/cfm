@@ -48,7 +48,7 @@ func IntentPath(scope DNATScope) string { return intentPath(scope) }
 
 // cfmStateDirMode matches the daemon's intentional mode for
 // /var/lib/cfm in cmd/cfm/main.go (0o701: root-only listing, world-x so
-// specific subdirs the OpenResty worker needs can be traversed). MkdirAll
+// specific subdirs the edge worker needs can be traversed). MkdirAll
 // here is a no-op when the daemon has already created the directory, but
 // CLI invocations that run before the daemon's first start would
 // otherwise leave the dir 0o755 — world-readable — which gosec flagged

@@ -174,7 +174,7 @@ function cfm_iframe_base_url(string $socketUiBaseUrl = ''): string
     if ($socketBase !== '') {
         $parsedSocket = parse_url($socketBase);
         $socketPort = (int)($parsedSocket['port'] ?? 0);
-        // In OpenResty path-proxy mode we should stay on standard HTTPS origin.
+        // In edge path-proxy mode we should stay on standard HTTPS origin.
         // Ignore socket-advertised non-standard ports (e.g. legacy :6061).
         if ($socketPort > 0 && $socketPort !== 443 && $socketPort !== 80) {
             cfm_debug_log('iframe_base_url_socket_ignored_nonstandard_port', [
@@ -206,7 +206,7 @@ function cfm_iframe_base_url(string $socketUiBaseUrl = ''): string
         ]);
     }
 
-    // /cfm-admin/ is handled by OpenResty location proxy on standard HTTPS.
+    // /cfm-admin/ is handled by the edge's location proxy on standard HTTPS.
     $selected = 'https://' . $effectiveHost;
     cfm_debug_log('whm_base_url_selected', [
         'ui_base_source' => $requestHost !== '' ? 'whm_request_host' : 'canonical_https',

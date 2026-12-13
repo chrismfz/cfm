@@ -123,7 +123,7 @@ func (c *Collector) computeStats() statsCache {
 	}
 
 	// Build a deterministic "version" hash over unique entries
-	// (fingerprint + mtimes) so OpenResty can detect renewals/changes.
+	// (fingerprint + mtimes) so the edge can detect renewals/changes.
 	//
 	// ChainMTime is folded in (zero when ChainPath is empty) so a
 	// chain-only rotation — eg DA rewrites <domain>.cacert during a

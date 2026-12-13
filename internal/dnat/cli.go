@@ -645,8 +645,8 @@ func normalizeEdgeService(s string) string {
 	if s == "" {
 		return ""
 	}
-	// File-precedence order: OpenResty first, because an OpenResty process
-	// line also contains "nginx".
+	// File-precedence order: an engine's process line also contains "nginx",
+	// so an engine is matched before plain nginx.
 	for _, ep := range edgeengine.InFileOrder() {
 		if ep.Name == "cfm-edge" {
 			if isCfmEdgeProcess(s, ep) {

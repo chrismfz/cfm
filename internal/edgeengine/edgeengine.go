@@ -1,5 +1,5 @@
 // Package edgeengine is the single source of truth for the in-path edge
-// engines (OpenResty, cfm-edge): their facts (Profiles, profiles.go),
+// engines (cfm-edge, the only one since 2026-12-13): their facts (Profiles, profiles.go),
 // detecting which one is active on this host, and reading its version. The heartbeat
 // agent, edge_health, health, status, dnat, edgelog, sslcollector and the rest
 // read the engines from here; keeping ONE copy avoids the drift CLAUDE.md §5
@@ -90,9 +90,8 @@ func Version(ctx context.Context, name string) string {
 	return ""
 }
 
-// ParseVersionToken extracts the version token from `-v` output. OpenResty
-// prints "nginx version: openresty/1.31.1.1"; cfm-edge prints "nginx version:
-// nginx/1.31.11 (cfm-edge-…)". Both print on stderr, first line.
+// ParseVersionToken extracts the version token from `-v` output: cfm-edge
+// prints "nginx version: nginx/1.31.11 (cfm-edge-…)" on stderr, first line.
 func ParseVersionToken(out string) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
 	_, after, found := strings.Cut(line, "version:")

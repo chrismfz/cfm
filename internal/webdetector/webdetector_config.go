@@ -125,7 +125,7 @@ type Config struct {
 	IP404Count int
 	IP403Count int
 
-	// WAF-origin 403s reported via POST /nginx/observe (OpenResty cfm_waf.lua).
+	// WAF-origin 403s reported via POST /nginx/observe (the edge's cfm_waf.lua).
 	// Counted separately so a distinct threshold and alert kind (WEB/403WAF) can be used.
 	IP403WAFCount int // IP403WAF_COUNT; 0 = off (the default)
 
@@ -530,7 +530,7 @@ func (c *Config) FillDefaults() {
 		c.ChallengeAbuseCooldown = 30 * time.Minute
 	}
 
-	// OpenResty solved-ok IP/host/scope cache TTL.
+	// Edge solved-ok IP/host/scope cache TTL.
 	// 0 means cookie-only and must not be defaulted here.
 	// Detector registration is responsible for missing-key defaults.
 	if c.OpenRestyOkIPTTL < 0 {

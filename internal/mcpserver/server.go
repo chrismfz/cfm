@@ -1,5 +1,5 @@
 // Package mcpserver embeds a read-only Model Context Protocol (MCP) server inside
-// the CFM daemon, exposed through the OpenResty edge under /cfm-admin/mcp. It lets
+// the CFM daemon, exposed through the cfm-edge under /cfm-admin/mcp. It lets
 // an MCP client (notably the claude.ai remote "custom connector") read CFM's
 // security telemetry — WAF hits, challenge state, suspicious traffic, firewall
 // blocks, detector status, health — using the SAME /api/v1 read handlers the CLI
@@ -122,7 +122,7 @@ type Handler struct {
 // rejects (403) any request whose accepted-connection LocalAddr is loopback but
 // whose Host header is not — a protection meant for localhost-only dev servers
 // reached directly by a browser. CFM's MCP server is deliberately the opposite:
-// it sits behind the OpenResty/cfm-edge edge, which terminates TLS and upstreams to
+// it sits behind the cfm-edge, which terminates TLS and upstreams to
 // the daemon over loopback (127.0.0.1:6060) while forwarding the public Host
 // (e.g. titan.example.com). That legitimate topology trips the guard, so an
 // OAuth-authenticated client got 403 on every /mcp call AFTER a fully successful

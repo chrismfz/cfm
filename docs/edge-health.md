@@ -58,11 +58,10 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 
 ### A. Engine + version trap (`engine-version-trap`)
 
-nginx ≥ 1.29.7 (OpenResty's nginx base, the first three components of its
-version; cfm-edge's nginx.org version as is) turns native upstream keepalive
-ON by default and SNI-blind.
+nginx ≥ 1.29.7 (cfm-edge's nginx.org version, the first three components)
+turns native upstream keepalive ON by default and SNI-blind.
 
-- Engine not detected ⇒ `unknown`. OpenResty/nginx with an unreadable version
+- Engine not detected ⇒ `unknown`. An edge with an unreadable version
   ⇒ `unknown` (the trap cannot be ruled out).
 - Trap + knob on + live warm-reuse 421s (check B) ⇒ `critical`.
 - Trap + knob on, no live warm 421s ⇒ `ok` (informative). This check does NOT
@@ -300,7 +299,7 @@ Severities:
 - the Lua is newer than the workers but by less than 15 min ⇒ `ok` (an
   upgrade's reload under way).
 
-`next` starts with the engine's config test (`cfm-edge -t`, `openresty -t`):
+`next` starts with the engine's config test (`cfm-edge -t`):
 a config that fails it is the usual reason a reload fails, and a
 restart would then fail too and leave the edge down, so fix the config and
 reload. Only when the test passes was the failure in the unit's own setup
@@ -324,7 +323,7 @@ repo's canary recipe.
 {
   "ok": true,
   "schema": "system.edge_health.v1",
-  "engine": "openresty", "version": "1.31.1.1", "nginx_base": "1.31.1",
+  "engine": "cfm-edge", "version": "nginx/1.31.11", "nginx_base": "1.31.11",
   "native_keepalive_trap": true,
   "origin_keepalive_knob": "true",
   "origin_keepalive_source": "/var/lib/cfm/lua/cfm_bridge_config.lua",
@@ -352,8 +351,8 @@ Each finding has `check`, `severity`, a one-line `summary`, `evidence`, and a
 warning, pointing back at `edge_health`; `ok` and `unknown` emit nothing
 (`unknown` would fire on every node that hides its version string). The section
 is evaluated only when the health snapshot resolves a known edge engine
-(`edgeEngineUnits`: every `edgeengine` engine, so openresty and
-cfm-edge, plus nginx); otherwise `sources` says it was not evaluated.
+(`edgeEngineUnits`: every `edgeengine` engine, so cfm-edge, plus
+nginx); otherwise `sources` says it was not evaluated.
 
 ## Not checked
 

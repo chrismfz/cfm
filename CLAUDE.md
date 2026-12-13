@@ -30,13 +30,16 @@ node ran either). `configs/cfm-edge.conf` is the edge config's source (it was
 rendered from `openresty.conf` before). The package deploy warns loudly on a
 node that still has an Angie or OpenResty binary and deploys nothing to it.
 
-**Direction (2026-12-13): cfm-edge only.** OpenResty is to be removed too.
-From then on, "stock OpenResty / lua-nginx-module cannot do it" is no longer
-a reason to reject or defer an idea: cfm-edge can carry C patches, nginx
-modules (C or Rust) and edge-side state. The ideas set aside for that reason
-and the rules for edge patches are in `docs/ROADMAP.md` §9f. Until OpenResty
-is gone, a feature that needs a cfm-edge patch must degrade to "not
-reported" on OpenResty (and on an older cfm-edge), never break it.
+**cfm-edge only (2026-12-13).** "Stock OpenResty / lua-nginx-module cannot
+do it" is no longer a reason to reject or defer an idea: cfm-edge can carry C
+patches, nginx modules (C or Rust) and edge-side state. The ideas set aside
+for that reason and the rules for edge patches are in `docs/ROADMAP.md` §9f.
+A feature that needs a cfm-edge patch must degrade to "not reported" on an
+older cfm-edge, never break it. The edge's `[webdetector]` keys are
+`EDGE_SOCK` / `EDGE_TOKEN` / `EDGE_OK_IP_TTL` / `EDGE_BRIDGE_TRACE`; their
+old `OPENRESTY_*` names are still read (`detconf.EdgeKey`, the new name wins
+in one file), and stock keeps the `OPENRESTY_SOCK` / `OPENRESTY_TOKEN` lines
+for a rollback to an older binary.
 
 `README.md` is the short overview (install, config files, feature tour with
 links); the reference for each subsystem is its doc under `docs/` (§7).

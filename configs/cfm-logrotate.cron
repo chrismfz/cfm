@@ -51,7 +51,7 @@ command -v logrotate >/dev/null 2>&1 || exit 0
 # cfm-edge's logs (/var/log/cfm-edge/) are rotated by the cfm-edge package's
 # own /etc/logrotate.d/cfm-edge, never by logrotate-cfm (two entries for one
 # path is a "duplicate log entry" error that aborts the run). Its `maxsize`
-# needs the same hourly pass as the OpenResty logs, so this run reads that
+# needs the same hourly pass as the cfm-edge logs, so this run reads that
 # file too, when the package is installed.
 set -- "$CONF"
 EDGE_CONF=${CFM_EDGE_LOGROTATE_CONF:-/etc/logrotate.d/cfm-edge}

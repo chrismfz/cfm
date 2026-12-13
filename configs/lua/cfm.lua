@@ -1,6 +1,6 @@
 -- /var/lib/cfm/lua/cfm.lua (CFM-managed canonical location)
 --
--- CFM OpenResty in-path enforcement
+-- CFM in-path enforcement (cfm-edge)
 -- Based on the proven Mars version with minimal additions:
 --   [R1] Traffic rules: ua/country passed to bridge, rule_action/throttle handled
 --   [R2] pcall fail-open: any uncaught Lua error defaults to serving via Apache
@@ -18,7 +18,7 @@
 -- Read this BEFORE adding new state to this file.
 -- ─────────────────────────────────────────────────────────────────────────────
 --
--- This file is loaded by the edge (cfm-edge/openresty) via `access_by_lua_file`. With
+-- This file is loaded by the edge (cfm-edge) via `access_by_lua_file`. With
 -- the default `lua_code_cache on`, the openresty docs say "the code
 -- chunk is cached per worker" — which is true. What's NOT obvious until
 -- you trip on it: cached means COMPILED ONCE. The chunk's body is

@@ -92,7 +92,7 @@ func IgnoredValueNote(key, val string) string {
 	return ""
 }
 
-// SSLCollectorSockConfig — exposes sslcollector over unix socket for OpenResty
+// SSLCollectorSockConfig — exposes sslcollector over unix socket for the edge (cfm-edge)
 type SSLCollectorSockConfig struct {
 	Enabled      bool          // SSLCOLLECTOR_SOCK_ENABLE
 	SockPath     string        // always SSLCollectorSockPath from cfm.conf (SSLCOLLECTOR_SOCK_PATH is not honoured)
@@ -1076,7 +1076,7 @@ func ParseCFMConf(r io.Reader) (*Config, error) {
 				cfg.MaxMind.Permalinks = m
 			}
 
-		// SSLCollector unix socket (OpenResty ssl_certificate_by_lua)
+		// SSLCollector unix socket (the edge's ssl_certificate_by_lua)
 		case "SSLCOLLECTOR_SOCK_ENABLE":
 			cfg.SSLCollectorSock.Enabled = parseBool(val)
 		case "SSLCOLLECTOR_SOCK_PATH":

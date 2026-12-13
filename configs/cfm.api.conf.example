@@ -2,7 +2,7 @@
 # /etc/cfm/cfm.api.conf  —  per-server SECRETS overlay
 # =============================================================================
 # This is the ONLY file you edit per server. Everything else (firewall, DNAT,
-# challenge, WAF, cfm-edge/OpenResty, custom ports) ships ready in the base
+# challenge, WAF, cfm-edge, custom ports) ships ready in the base
 # cfm.conf / detectors.conf and is identical on every host.
 #
 # cfm loads cfm.conf first, then overlays the keys below from this file

@@ -604,7 +604,7 @@ func printEdgeInterceptorDiagnostics(s parsedSnapshot, opts cliOptions) {
 	printOriginRealIP(originrealip.ProbeSystem(s.Modern.Runtime.UpstreamService), edgeEngineActive(s), opts)
 }
 
-// edgeEngineActive reports whether a CFM edge engine (openresty / cfm-edge) runs,
+// edgeEngineActive reports whether a CFM edge engine (cfm-edge) runs,
 // i.e. whether the edge fronts the origin at all.
 func edgeEngineActive(s parsedSnapshot) bool {
 	for _, row := range collectWebStackRows(s) {
@@ -795,7 +795,7 @@ func collectWebStackRows(s parsedSnapshot) []serviceStatus {
 	return out
 }
 
-// webStackStatus rolls the edge-engine rows (openresty + cfm-edge) up into a
+// webStackStatus rolls the edge-engine rows (cfm-edge) up into a
 // single badge for the "Web stack - Edge Interceptor" line. A node fronts its
 // traffic with exactly ONE engine; the other engine's unit typically lingers as
 // a disabled leftover (`enabled=no active=no state=failed`), so a bad state on

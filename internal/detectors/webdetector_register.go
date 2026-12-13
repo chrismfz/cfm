@@ -233,7 +233,7 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 			logging.Logf("[webdetector] API_LISTEN is deprecated and ignored; using shared apiserver")
 		}
 
-		// Log ingest Unix socket (preferred source for OpenResty/cfm-edge via
+		// Log ingest Unix socket (preferred source for cfm-edge via
 		// log_by_lua_block). Runs unconditionally — if nothing connects, the
 		// arbiter transparently falls back to the file tailer. Zero config.
 		if sock := w.eng.IngestSocketRef(); sock != nil {
@@ -428,7 +428,7 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 					w.eng.RecordWAFTrigger(ip, host, uri, method, action, reason, ttl, asn, asnName, country, countryISO, wafRuleID, ua, referer, contentType, fingerprint, alsoRuleIDs)
 				})
 
-				// NEW: Hook per-request observations (e.g. OpenResty WAF returned 403)
+				// NEW: Hook per-request observations (e.g. the edge WAF returned 403)
 				// into the webdetector engine so the existing "403 after X tries"
 				// logic can escalate to firewall blocks normally (no double log parsing).
 				b.SetObserveHook(func(ip, host, uri, method string, status int, reason string, wafRuleID int, ua string) {
@@ -1250,7 +1250,7 @@ func init() {
 		engine.SetIngestSocket(webdet.NewIngestSocket())
 
 		// Wire IGNORE_IPS / IGNORE_NETS to engine immediately (before RunOnce).
-		// The bridge gets it inside startOnce.Do once OpenResty mode starts.
+		// The bridge gets it inside startOnce.Do once edge mode starts.
 		if ipIgnore != nil {
 			engine.SetBypassFunc(ipIgnore.ShouldIgnore)
 		}
@@ -1323,7 +1323,7 @@ func init() {
 // Called from manager.go via interface assertion.
 func (w *webdetectorWrapped) SetBypassFunc(fn func(string) bool) {
 	w.eng.SetBypassFunc(fn)
-	// Bridge may not exist yet (OpenResty disabled), but if it does, wire it too.
+	// Bridge may not exist yet (the edge bridge not started), but if it does, wire it too.
 	if b := w.eng.NginxBridge(); b != nil {
 		b.SetBypassFunc(fn)
 	}

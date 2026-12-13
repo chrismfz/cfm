@@ -15,7 +15,7 @@ were deleted: the code has moved on since, and they read as current.
 
 | Door | Listener | Who uses it | What guards it at L3/L4 |
 |---|---|---|---|
-| **Edge** | browser → `:443` → OpenResty/Angie → loopback `:6060` | operators, cPanel users (iframe), cfm-web SSO redirect | nothing (it arrives from loopback). The daemon trusts `X-Real-IP` / `X-Forwarded-Proto` only from a loopback peer, one hop (`request_identity.go`) |
+| **Edge** | browser → `:443` → the edge (cfm-edge) → loopback `:6060` | operators, cPanel users (iframe), cfm-web SSO redirect | nothing (it arrives from loopback). The daemon trusts `X-Real-IP` / `X-Forwarded-Proto` only from a loopback peer, one hop (`request_identity.go`) |
 | **Direct TLS** | `:6061` (`TLS_PORT`, `TLS_LISTEN_ADDRESS="0.0.0.0"`) | cfm-web, server to server | nft: see below |
 | **Direct HTTP** | `:6060` (`PORT`) | the local CLI, the WHM plugin, the edge hop | **loopback-bound**: an unset `LISTEN_ADDRESS` binds `127.0.0.1` in code (`HTTPBindAddr`), not only in the reference conf |
 

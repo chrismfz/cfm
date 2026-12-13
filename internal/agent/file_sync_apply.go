@@ -18,7 +18,7 @@ package agent
 //     `include`s, so a file written there is code once spamd restarts. Only
 //     `.cf` files are accepted there, with plugins by module name only and
 //     includes only inside that dir (saContentRefusal).
-//     The other allowed dirs (/etc/cfm, the OpenResty conf and Lua dirs) are
+//     The other allowed dirs (/etc/cfm) is
 //     not sandboxed by this file: what lands there is trusted as it always was.
 //     mailcow's rspamd custom dir takes myip-*.cf files only, behind a
 //     configtest (file_sync_rspamd.go).

@@ -4,7 +4,7 @@ set -euo pipefail
 echo "[+] Installing CFM plugin"
 echo "    Requires: local auth broker socket /var/run/cfm-auth.sock"
 echo "    cPanel plugin asks broker for short-lived actor assertion; admin AUTH_TOKEN remains admin-only"
-echo "    Optional: CPANEL_PLUGIN_BASE_URL = https://hostname:port (if not via OpenResty)"
+echo "    Optional: CPANEL_PLUGIN_BASE_URL = https://hostname:port (if not via the edge)"
 echo "    Mixed hostnames (server FQDN vs account domain): set CPANEL_PLUGIN_CANONICAL_HOST or API_URL host to server FQDN"
 echo "      - Plugin auto-falls back to https://<canonical-host>:TLS_PORT when HTTP_HOST does not match canonical host"
 echo "    Plugin/daemon auth diagnostics default to ON for rollout"

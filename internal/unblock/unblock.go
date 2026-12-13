@@ -36,7 +36,7 @@ const (
 	SrcImunify  Source = "imunify360"
 	SrcFeeds    Source = "feeds"
 	SrcFail2Ban Source = "fail2ban"
-	// SrcWAF covers the OpenResty/Lua WAF enforcement planes that live
+	// SrcWAF covers the edge Lua WAF enforcement planes that live
 	// outside the firewall/blocklist: webdetector challenge/block state and
 	// the per-IP shared-dict caches (throttle buckets, decision cache, geo,
 	// ok-touch, waf-push cooldown). These never appear in a blocklist search.
@@ -58,7 +58,7 @@ type Result struct {
 	FromFeeds   []string
 	WasBlocked  bool
 	Whitelisted bool
-	// WAF holds the result of clearing the OpenResty/Lua WAF planes for this
+	// WAF holds the result of clearing the edge Lua WAF planes for this
 	// IP (challenge/block + shared-dict per-IP caches). nil when no WAFCleaner
 	// was wired (e.g. DNAT mode, or a process with no in-daemon bridge).
 	WAF *WAFResult
@@ -83,7 +83,7 @@ type Options struct {
 	// without it, a user bounced by imunify GRAY can loop: unblock →
 	// re-greylist → unblock.
 	ImunifyWhiteTTL *time.Duration
-	// WAF, when set, also clears the OpenResty/Lua WAF planes for the IP
+	// WAF, when set, also clears the edge Lua WAF planes for the IP
 	// (webdetector challenge/block + per-IP shared-dict caches) as part of a
 	// "force unblock". Best-effort: failures are recorded as a step, never
 	// fatal. Do clears the WAF plane iff this is non-nil — there is no
