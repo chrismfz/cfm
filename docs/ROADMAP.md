@@ -417,9 +417,10 @@ Measuring: **`docs/proxy-performance.md`**; sslcollector: `docs/ssl-collector.md
   column contract (`log-cfm.lua` → `parseTSVCols`): every custom value is a
   new positional column. Cheaper first steps: a named-field (key=value or
   JSON) line on the same socket, or nginx's own `access_log
-  syslog:server=unix:…` (untested; watch for ~2 KB truncation). A module
-  now fits (cfm-edge only since 2026-12-13, §9f), but it still needs a
-  measured reason.
+  syslog:server=unix:…` (untested; watch for ~2 KB truncation; the
+  named-field line shipped 2026-12-13 as the ingest's JSON 17th field). A
+  module now fits (cfm-edge only since 2026-12-13); its reason, one store
+  per master instead of one per worker, is §9f's.
 
 ## 9e. Account incident response (`account_forensics` and after)
 
@@ -482,10 +483,23 @@ is the decision log it cites, not a chat):
   readable earlier (access phase), which a pre-challenge decision (the
   groups' G1c / G3, `challenge-arming.md` §4.4) wants.
 - **sslcollector / ingest as a module** (§9d): its stated blocker was
-  "breaks OpenResty-fallback parity", gone with OpenResty; it still needs a
-  measured reason.
-- **Site Cache per-request TTL** (`site-cache-design.md` §5.4: "would need
-  OpenResty `srcache`"): a module or patch can set the store TTL directly.
+  "breaks OpenResty-fallback parity", gone with OpenResty. The reason is in
+  §9d's own items: each worker holds its own cert store (six workers, six
+  stores; titan ~350 MB PSS per worker, glibc keeping ~3 stores each), and
+  each one re-ingests and re-parses on its own, on every reload and every
+  age-forced refresh. One store per master in shared memory, filled once
+  and read by every worker, removes both (operator, 2026-12-13). Measure the
+  per-worker memory and the refresh churn on titan before and after.
+- **Site Cache in the edge, not in buckets and zones**
+  (`site-cache-design.md` §5.4: "would need `srcache`"): Tier B's TTL snaps
+  to `MICRO_BUCKETS` because each TTL is its own `proxy_cache_valid`
+  location and zone, and the Tier A / B rails are Lua gates in front of
+  stock `proxy_cache`. A module or patch can set the store TTL per request
+  and keep one micro zone, and can carry the rails (credentialed request,
+  Set-Cookie, the `$cfm_cache_skip` gate) in C, where a reload does not
+  rebuild a per-worker policy table (operator, 2026-12-13). The rails
+  (`check_site_cache_config.sh`, the parity fixtures) stay the test: a C
+  cache must keep every rule they pin.
 - **lua-nginx-module workarounds** that exist because the upstream module
   could not be changed (the `shdict:incr` crc32-collision loss behind
   `cfm_shdict.incr`; `raw_header()` refusing HTTP/2): fix them in cfm-edge's

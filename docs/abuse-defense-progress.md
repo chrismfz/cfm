@@ -381,6 +381,62 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-13 late — the 23:00 read: noctx's first day, and the stack per client against per vhost (8 nodes, read-only)
+
+The first read after steps 0–6 and #2070 (20:13). Window: noctx and the
+asks since 12-12 23:10 (~24 h), the readings since 20:13 (~3 h). All 8
+nodes on `2026.12.13-1.183820`, 0 panics.
+
+- **noctx (`CHALLENGE_V2_ASK_NOCTX`, armed 12-12 23:10).** 723 asks by
+  `noctx`, every one foreign without input, and 2 by `noctx+group`
+  (foreign with input). 0 GR/CY asked; 0 clicks from the foreign
+  no-input asks. Top hosts: tophair 218, achro 112, motopegasus 74,
+  sousouro 73. Foreign no-input passes under `unsolicited` / `all`: 375
+  in ~24 h, against 447 in 5.5 h on 12-12 (about 80 % fewer per hour).
+- **Group asks:** 232, all foreign, 0 clicks.
+- **`ua_stack`:** 595 `safari/not_apple` lines, all foreign (10 with
+  input), 0 GR/CY. Corpus-only.
+- **G1b with JA4N** (`would_group_pre`) still matches 63 GR/CY with input
+  and 77 without: the group key alone is not enough before a challenge.
+- **Own share:** 260 arms; own ≥ 30 in 21; `uniq_arm_would_not` 9;
+  `rearm60` 83; the score crosses only with own in 15.
+- **`vol_z`:** no numeric value yet (the history is still filling);
+  `vol_n` 97 %, `ref_ext` 87 %, the `.gz` saved at ~23:0x on every node.
+- **Form:** 6 `auto_on`, 1266 refreshes, 41 skipped as ajax.
+- **The stack on the challenge lines** (relay: TLS RTT ≥ 2× TCP and +30
+  ms; mismatch: the SYN's OS family against the UA's):
+
+  | Label | relay | SYN mismatch |
+  |---|---|---|
+  | GR/CY with input | 13 % | 5 % |
+  | GR/CY without input | 28 % | 1 % |
+  | foreign, solved without input | 60 % | 53 % |
+  | foreign, confirm | 73 % | 51 % |
+
+- **The same readings per vhost do not separate.** `syn_mis` reads 68–97 %
+  on unarmed vhosts and 86–97 % on armed ones: the bots fill every vhost,
+  so a vhost share cannot say "attack". `stack_sample` names them:
+  OneCable, Baidu, Alibaba, Tencent, Byteplus, China Unicom, Starlight,
+  Datacamp. `tls_rs` reads ~0 after the day's edge reloads (the ticket
+  keys rotate on a reload); `rtt_odd` ~0; `ck_none` and `ho_mix` rarely
+  fill.
+- **Header order corpus.** `chrome|h2|4d25278f|12`, 7091 clients, looks
+  like real Chrome. Tools: `chrome|h1|a390c263|6` (1593),
+  `chrome|h1|1aabaf4c|4` (1271), `chrome|h2|80f4f0f4|4` (1073).
+  `safari|h2|97d277f1|9` and `firefox|h2|97d277f1|9` share one order
+  (two browsers claiming one order: worth a look, nothing more yet).
+- Conclusion: the stack separates per client (people 0–5 % SYN mismatch,
+  foreign passes ~50 %), not as a vhost share. It belongs in the groups:
+  #2076 shows each reject group's stack (display only), and G1c
+  (`challenge-arming.md` §4.4) keys `would_group_pre` on the group key
+  AND the group's stack tell.
+- Gap: the arm labels were empty in this read's script (it read the text
+  `challenges.log`; the arm events are in the JSON log); armed / unarmed
+  was used instead. The next read joins the JSON log.
+- Actions: none on enforcement. Next: G1c (the client's `ho` / `ck` /
+  `noreuse` onto the challenge lines, then the stack tell in
+  `would_group_pre`, shadow), read the people it would match.
+
 ### 2026-12-13 — the per-request edge readings, steps 0–6 shipped shadow (8 nodes)
 
 The operator asked why the stack tells were read only on challenge lines:
