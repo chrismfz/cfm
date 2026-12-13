@@ -421,10 +421,11 @@ phpinfo.php
 # Manual backups of any PHP file: the source as text (60-85 IPs). The editor
 # leftovers .php~ / .php.swp / .php.orig (35-85 IPs as well) are held back as
 # a precaution, like .php.example / .php.dist above: a WebDAV client syncing a
-# working tree sends the user's own file names. Measured 2026-12-12/13: the
-# edge saw no WebDAV method on any webdisk.* host (cPanel Web Disk clients use
-# cpdavd's own ports), and the one Nextcloud (cloud.nexon.gr on earth) sent no
-# path these lines or the older ones (/.htaccess, /wp-config.php...) match.
+# working tree sends the user's own file names. Measured 2026-12-12/13 on all
+# 8 edges: 3 WebDAV requests on a webdisk.* host (orion), none on the other
+# seven (cPanel Web Disk clients use cpdavd's own ports), and the one Nextcloud
+# (cloud.nexon.gr on earth) sent no path these lines or the older ones
+# (/.htaccess, /wp-config.php...) match.
 # A site that does sync through the edge gets a host-scoped path exclude
 # (malpathExcluded), never a code skip: a host-free skip is an evasion.
 .php.bak
