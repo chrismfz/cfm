@@ -1120,6 +1120,11 @@ func init() {
 		// P5b (2026-12-11): an open automatic vhost arm survives a config
 		// save and a restart shorter than HOLDDOWN + 2 min. Default on.
 		webdet.ConfigureChallengeVhostRehydrate(kvBool(kv, "CHALLENGE_VHOST_REHYDRATE", true))
+		// P4 (2026-12-13): the humans lift (an arm people solve from one
+		// audience is lifted at once, then the host rests one holddown) and
+		// the re-arm backoff (would_hold applied). Both default off.
+		webdet.ConfigureChallengeVhostHumansLift(kvBool(kv, "CHALLENGE_VHOST_HUMANS_LIFT", false))
+		webdet.ConfigureChallengeVhostBackoff(kvBool(kv, "CHALLENGE_VHOST_BACKOFF", false))
 		// The confirm fallback for a Rung-1 reject with no certain tell:
 		// off | audience (default: CHALLENGE_V2_CONFIRM_AUDIENCE, never a
 		// datacenter ASN) | all.

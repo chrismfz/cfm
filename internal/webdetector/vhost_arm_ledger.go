@@ -141,6 +141,9 @@ type armLift struct {
 	// humans: the arm read would_lift reason=humans with its solvers in one
 	// country (audOK). P4's backoff skips the next re-arm of such a host.
 	humans bool
+	// humansLifted: the humans lift (CHALLENGE_VHOST_HUMANS_LIFT) ended it;
+	// the host then rests one holddown (vhost_arm_p4.go).
+	humansLifted bool
 }
 
 type armLedger struct {
@@ -179,6 +182,9 @@ type armOpenInfo struct {
 	// backoffSkipped: the last arm's crowd was people (armLift.humans), so
 	// the hold is not doubled for this re-arm.
 	backoffSkipped bool
+	// holdApplied: the hold the arm got (the holddown, or would_hold when
+	// CHALLENGE_VHOST_BACKOFF is on: vhost_arm_p4.go); 0 = not set.
+	holdApplied time.Duration
 	// P3 shadow: the arming row's exempt= / bot_nc= / score_nc=
 	// (vhostProfileNC), written on auto_on_ctx.
 	nc string
@@ -725,6 +731,9 @@ func (e *Engine) armOnPayload(trigger string, info armOpenInfo, hold time.Durati
 	if info.backoffSkipped {
 		shadow["backoff"] = "skip_humans"
 	}
+	if info.holdApplied > 0 {
+		shadow["hold_applied"] = int(info.holdApplied.Seconds())
+	}
 	if trigger == "score_on" {
 		shadow["would_skip"] = "score_only"
 	}
@@ -756,10 +765,13 @@ func armHostOK(host string) bool {
 func (e *Engine) armOpened(host, trigger string, row SuspiciousRow, hold time.Duration, now time.Time) (armOpenInfo, map[string]interface{}) {
 	if !armHostOK(host) {
 		info := armOpenInfo{wouldHold: hold, nc: vhostProfileNC(row)}
+		info.holdApplied = e.armApplyBackoff(host, info, hold) // clears a stale one
 		return info, e.armOnPayload(trigger, info, hold)
 	}
 	info := vhostArms.openArm(host, trigger, row, hold, e.armEngineID(), now)
 	info.nc = vhostProfileNC(row)
+	// P4 backoff (CHALLENGE_VHOST_BACKOFF): the caller holds vhostMu.
+	info.holdApplied = e.armApplyBackoff(host, info, hold)
 	return info, e.armOnPayload(trigger, info, hold)
 }
 
@@ -802,8 +814,12 @@ func (e *Engine) logArmContext(host, trigger string, info armOpenInfo, now time.
 		if info.backoffSkipped {
 			backoff = "skip_humans"
 		}
-		logging.LogfCHALLENGES("[challenge][vhost] action=auto_on_ctx host=%s trigger=%s would_skip=%s rearm_gap=%s streak=%d would_hold=%s backoff=%s%s %s",
-			host, trigger, skip, gap, info.streak, armMinutes(info.wouldHold), backoff, info.nc, ctx)
+		applied := "-"
+		if info.holdApplied > 0 {
+			applied = armMinutes(info.holdApplied)
+		}
+		logging.LogfCHALLENGES("[challenge][vhost] action=auto_on_ctx host=%s trigger=%s would_skip=%s rearm_gap=%s streak=%d would_hold=%s backoff=%s hold_applied=%s%s %s",
+			host, trigger, skip, gap, info.streak, armMinutes(info.wouldHold), backoff, applied, info.nc, ctx)
 	}
 	// P8 S0 (log only): which segments of this crowd a targeted arm would
 	// have challenged; the outcome row keeps it (shadow.would_target).
@@ -821,6 +837,9 @@ func (e *Engine) armClosed(host, offReason string, now time.Time) {
 	a, ok := vhostArms.closeArm(host, now)
 	if !ok {
 		return
+	}
+	if offReason == "humans" {
+		vhostArms.markHumansLifted(host)
 	}
 	e.writeArmOutcome(a, offReason, now)
 }

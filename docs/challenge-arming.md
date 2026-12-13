@@ -889,7 +889,7 @@ States: **LIVE** (acts), **SHADOW** (logged, acts on nothing), **NOT BUILT**,
 | **P1** | arm on a contradicting crowd, also below uniqIP 150 (the farms the count misses: deli-sweet, charakidas, vagoneto, ventus, §1.2) | `contra=` | two weeks of `contra` on unarmed vhosts (farms caught early) and on armed people's vhosts (arms spared) |
 | **P2** | a `score_on` arm stops arming; the score stays a reading | `action=would_arm_score_only` | **done 2026-12-11** (operator, on the 12-05 → 12-11 reads): `CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM = 0` |
 | **P3** | self-declared bot UAs out of the uniqIP count (and of the score's bot ratio) | `ips_botua`, `exempt` / `bot_nc` / `score_nc` | **rejected 2026-12-12** (§7): it spares people's arms and farm arms at the same rate. The readings stay |
-| **P4** | early lift when cooled or when people solve (`aud_ok`); a longer hold on a quick re-arm, except after people solved | `would_lift`, `would_hold`, `backoff=skip_humans` | read done 2026-12-12 (progress journal): the humans lift and the backoff proposed, the cooled lift not; operator |
+| **P4** | early lift when cooled or when people solve (`aud_ok`); a longer hold on a quick re-arm, except after people solved | `would_lift`, `would_hold`, `backoff=skip_humans` | **built 2026-12-13, both default off** (operator, on the 12-12 read): `CHALLENGE_VHOST_HUMANS_LIFT` (a people's arm with `aud_ok` and no farm reading is lifted at once, inside the holddown and over the cap; the host then rests one holddown, `arm_held_humans`) and `CHALLENGE_VHOST_BACKOFF` (a re-arm within the hour is held `would_hold`, `hold_applied=` on `auto_on_ctx`). No early lift on `cooled` (§7 item 13) |
 | **P5** | (a) www and apex counted together (only lockdown folds them today); (b) a restart re-hydrates open arms; (c) the arm scoped to the cohort → P8 | `auto_lost` counts (b) | (b) built 2026-12-11 (`auto_rehydrated`, `CHALLENGE_VHOST_REHYDRATE`) |
 | **P6** | arm and lift on the distance from the vhost's OWN normal | `vhost_features`, the badge, `shift=`, `vol_z=` / `ref_ext=` (12-12) | replay done 12-12: no `hbos=`; `vol_z` + `ref_ext` read ~12-19 (§6.2) |
 | **P7** | an operator-armed, one-vhost, short-TTL JA4 challenge from a suggestion on the vhost card | JA4 on the solve lines | low priority: the farms run real Chrome, so a JA4 catches only farms on their own client |
@@ -907,10 +907,11 @@ leave that list.
 [challenge][vhost] action=auto_on host=<h> reason=<uniqip_max|uniqip_on|score_on> score= on= off= uniqIP= [min_uniq=] uniq_on= uniq_off= uniq_max= rps= reasons= hold= own= score_no_own= uniq_no_own=
 [challenge][vhost] action=auto_on host=<h> reason=uniqpaths_short uniqPaths= on= off= ttl=
 [challenge][vhost] action=would_arm_score_only host=<h> score= on= uniqIP= rps= reasons= own= score_no_own= uniq_no_own=   (P2: once per holddown per host)
-[challenge][vhost] action=auto_on_ctx host=<h> trigger= would_skip=<score_only (only with SCORE_ARM = 1)|-> rearm_gap= streak= would_hold= backoff=<skip_humans|-> exempt= bot_nc= score_nc= ua_top= net_top= asn_top= dc_all= noasset= direct= head= h1= h10= origin_s= origin_nh= ips_botua= clients= oneshot= contra= anomaly= vol_z= vol_n= vol_med= vol_days= ref_ext=   (vol_z…ref_ext with ABUSE_SHADOW)
+[challenge][vhost] action=auto_on_ctx host=<h> trigger= would_skip=<score_only (only with SCORE_ARM = 1)|-> rearm_gap= streak= would_hold= backoff=<skip_humans|-> hold_applied=<m>|- exempt= bot_nc= score_nc= ua_top= net_top= asn_top= dc_all= noasset= direct= head= h1= h10= origin_s= origin_nh= ips_botua= clients= oneshot= contra= anomaly= vol_z= vol_n= vol_med= vol_days= ref_ext=   (vol_z…ref_ext with ABUSE_SHADOW)
 [challenge][vhost] action=would_lift host=<h> reason=cooled after=<m> score= uniqIP= own= score_no_own= uniq_no_own=
 [challenge][vhost] action=would_lift host=<h> reason=humans after=<m> trigger= challenged_browser= solved= solve_share= aud=<cc>:<pct>/<n> aud_ok=<0|1>
-[challenge][vhost] action=auto_off host=<h> … reason=<cooled|host_bypass|excluded|ignored> [own= score_no_own= uniq_no_own= on cooled]
+[challenge][vhost] action=auto_off host=<h> … reason=<cooled|humans|host_bypass|excluded|ignored> [own= score_no_own= uniq_no_own= on cooled / humans]   (humans: P4, CHALLENGE_VHOST_HUMANS_LIFT)
+[challenge][vhost] action=arm_held_humans host=<h> trigger= uniqIP= score= rest_left=<m>   (P4: a host resting one holddown after a humans lift; throttled)
 [challenge][vhost] action=arm_outcome host=<h> trigger= off_reason= dur= streak= challenged= challenged_bot= solved= solve_share= rejects= asks= clicks= would_lift_cooled= would_lift_humans= humans_aud= aud= capped= rejected_clients= rejected_unsolved= asked_clients= arm_farm=<0|1> rehydrated=<n>
 [challenge][vhost] action=auto_lost host=<h> reason=<engine_rebuilt|daemon_restart> trigger= on_since= note=no_auto_off_was_written
 [challenge][vhost] action=auto_rehydrated host=<h> reason=<engine_rebuilt|daemon_restart> trigger= on_since= held_until=   (P5b)
@@ -1282,6 +1283,12 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
     (~90 % bots: ksilokosmos, tospitakimou, toolpoint, margaritari) are a
     handful, and have their own remedies: the bypass list or an exclude for
     a known crawler, and P4's early lift when people solve.
+13. **P4's early lift on `cooled`** (2026-12-12). The scorer reading the
+    vhost cooled inside the holddown fired on 898 farm arms and 70 people's
+    alike, would have lifted a median 5 min early (724 people-minutes
+    against 7 264 farm-minutes a week), and both re-armed within the hour
+    at the same rate (farm 30 %, people 33 %). The humans lift and the
+    backoff were built instead (§5.4).
 
 ---
 
@@ -1290,7 +1297,7 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 | Date | Item | Who decides |
 |---|---|---|
 | **2026-12-12** | ~~The replay (§6.2)~~ done 12-12: no `hbos=`, `vol_z` + `ref_ext` as shadow. Still open from it: `arm_farm` over the week. Done the same day: the farm-pass gap (the noctx rule, shadow) and the P3 decision (rejected, §7 item 12) | operator |
-| 2026-12-12 | P4: read done 12-12 (journal "2026-12-12 late"). Proposed: build the humans lift (`aud_ok`) and the backoff with `skip_humans`, each behind a switch; no early lift on `cooled` (it saves ~5 min and frees farms and people alike). Decision | operator |
+| after the deploy | P4 built 2026-12-13, both switches off (`CHALLENGE_VHOST_HUMANS_LIFT`, `CHALLENGE_VHOST_BACKOFF`). Arming them is the operator's; the goal is fewer people under arms so `UNIQIP_ON` can rise (~250+) once the farm readings carry it. After arming: `auto_off reason=humans` per label, `arm_held_humans` and the farms that came in during a rest, `hold_applied` on re-arms | operator |
 | ~2026-12-14 | `signal=distributed`: first week read (logged since 12-07) | read |
 | **2026-12-22** | D3 review of the traffic mix's `automation` class and the distributed tell (§5.3): keep as a label / feed a would-challenge shadow / retune / retire | operator |
 | ~2026-12-15 (proposed) | UNIQUA `would_challenge` lines, a week at bar 12: people-like shapes (`mobile_only=1`, one carrier ASN), then the guards (crawler ASN, carrier NAT) and the enforce cost (~200 ms per tick at 20 000 addresses) before any `enforce` | operator |

@@ -1,0 +1,235 @@
+package webdetector
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	core "cfm/internal/detectors/core"
+	"cfm/internal/logging"
+)
+
+// p4TickEngine is the real tick (emitIPChallenges) with the uniqIP arm on
+// at 5 addresses, the hard cap at 1000, a 25 min holddown, and a score that
+// never arms or holds by itself.
+func p4TickEngine(t *testing.T) (*Engine, string) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "cfm.challenges.json.log")
+	logging.SetChallengeJSONPathForTest(p)
+	logging.ConfigureChallengeLogs(true, true)
+	t.Cleanup(func() { logging.ConfigureChallengeLogs(true, false); logging.SetChallengeJSONPathForTest("") })
+	vhostArms.reset()
+	t.Cleanup(vhostArms.reset)
+	e := newTickTestEngine(t)
+	e.cfg.ChallengeLog = true
+	e.cfg.ChallengeSuspiciousScoreOn = 0.9
+	e.cfg.ChallengeSuspiciousScoreOff = 0.6
+	e.cfg.ChallengeSuspiciousMinUniqIP = 1
+	e.cfg.ChallengeSuspiciousUniqIP = true
+	e.cfg.ChallengeSuspiciousUniqIPOn = 5
+	e.cfg.ChallengeSuspiciousUniqIPOff = 2
+	e.cfg.ChallengeSuspiciousUniqIPMax = 1000
+	e.cfg.ChallengeSuspiciousHolddown = 25 * time.Minute
+	e.longwin = NewLongWindow(10*time.Minute, time.Minute, fixedScorer{0.1})
+	return e, p
+}
+
+// p4Tick feeds the long window ips addresses on host (0 = nothing) and runs
+// one real tick at at; it reports whether host is armed after it.
+func p4Tick(t *testing.T, e *Engine, host string, ips int, at time.Time) bool {
+	t.Helper()
+	m := map[string]MiniMetrics{"other.gr": {RPSTotal: 1, RPS2xx: 1, UniqueIPs: 1}}
+	if ips > 0 {
+		m[host] = MiniMetrics{RPSTotal: 10, RPS2xx: 10, UniqueIPs: ips}
+	}
+	e.longwin.Tick(at, m)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.emitIPChallenges(at, make(chan core.Alert, 256))
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the tick hung (a lock taken twice)")
+	}
+	e.vhostMu.Lock()
+	defer e.vhostMu.Unlock()
+	return e.vhostUnderAttack[host]
+}
+
+// markPeople gives host's open arm the humans reading with aud_ok, as
+// checkHumans does once 30+ challenged browser clients solved at 30 %+
+// from one country.
+func markPeople(t *testing.T, host string, audOK bool) {
+	t.Helper()
+	vhostArms.mu.Lock()
+	defer vhostArms.mu.Unlock()
+	a := vhostArms.open[host]
+	if a == nil {
+		t.Fatalf("no open arm for %s", host)
+	}
+	a.liftHumans = time.Minute
+	a.audOK = audOK
+}
+
+// The humans lift, end to end on the real tick: off, a people's arm stays
+// for the holddown; on, it is lifted at once (auto_off reason=humans, the
+// outcome off_reason=humans), the crowd still there does not arm it again
+// for one holddown (arm_held_humans), and it arms again after the rest.
+// Without aud_ok, nothing changes.
+func TestP4_HumansLiftEndToEnd(t *testing.T) {
+	t.Cleanup(func() { ConfigureChallengeVhostHumansLift(false) })
+	host := "people.gr"
+	now := time.Now()
+
+	e, p := p4TickEngine(t)
+	if !p4Tick(t, e, host, 10, now) {
+		t.Fatal("precondition: the uniqIP crowd arms")
+	}
+	markPeople(t, host, true)
+	ConfigureChallengeVhostHumansLift(false)
+	if !p4Tick(t, e, host, 10, now.Add(time.Minute)) {
+		t.Fatal("switch off: the holddown keeps a people's arm")
+	}
+
+	ConfigureChallengeVhostHumansLift(true)
+	if p4Tick(t, e, host, 10, now.Add(2*time.Minute)) {
+		t.Fatal("switch on: a people's arm with aud_ok is lifted inside the holddown")
+	}
+	if p4Tick(t, e, host, 10, now.Add(3*time.Minute)) {
+		t.Fatal("the crowd still there must not arm it again during the rest")
+	}
+	if !p4Tick(t, e, host, 10, now.Add(28*time.Minute)) {
+		t.Fatal("after one holddown of rest the crowd arms it again")
+	}
+	b, _ := os.ReadFile(p)
+	lines := string(b)
+	if !strings.Contains(lines, `"reason":"humans"`) || !strings.Contains(lines, `"arm_held_humans"`) {
+		t.Fatalf("want auto_off reason=humans and arm_held_humans lines:\n%s", lines)
+	}
+	if n := strings.Count(lines, `"arm_held_humans"`); n != 1 {
+		t.Fatalf("arm_held_humans is throttled: %d lines", n)
+	}
+
+	// Without aud_ok (a crowd from many countries): today's hold.
+	host2 := "mixed.gr"
+	if !p4Tick(t, e, host2, 10, now) {
+		t.Fatal("precondition: arms")
+	}
+	markPeople(t, host2, false)
+	if !p4Tick(t, e, host2, 10, now.Add(2*time.Minute)) {
+		t.Fatal("no aud_ok: the holddown keeps the arm")
+	}
+}
+
+// The humans lift also ends an arm held by the uniqIP hard cap (a news peak
+// over uniq_max is the case it was built for).
+func TestP4_HumansLiftOverTheCap(t *testing.T) {
+	t.Cleanup(func() { ConfigureChallengeVhostHumansLift(false) })
+	ConfigureChallengeVhostHumansLift(true)
+	host := "peak.gr"
+	now := time.Now()
+	e, _ := p4TickEngine(t)
+	e.cfg.ChallengeSuspiciousUniqIPMax = 8
+	if !p4Tick(t, e, host, 50, now) {
+		t.Fatal("precondition: uniqip_max arms")
+	}
+	if !p4Tick(t, e, host, 50, now.Add(30*time.Minute)) {
+		t.Fatal("precondition: the cap holds it past the holddown")
+	}
+	markPeople(t, host, true)
+	if p4Tick(t, e, host, 50, now.Add(31*time.Minute)) {
+		t.Fatal("the humans lift ends an arm the cap holds")
+	}
+}
+
+// A farm reading at the moment withholds the lift: the crowd fails the
+// challenge more than it solves it (armFarm), whatever the humans reading.
+func TestP4_HumansLiftableWithheldByAFarmReading(t *testing.T) {
+	vhostArms.reset()
+	t.Cleanup(vhostArms.reset)
+	now := time.Now()
+	vhostArms.openArm("f.gr", "uniqip_on", SuspiciousRow{UniqueIPs: 200}, 25*time.Minute, 1, now)
+	markPeople(t, "f.gr", true)
+	if !vhostArms.humansLiftable("f.gr") {
+		t.Fatal("people with aud_ok and no farm reading: liftable")
+	}
+	vhostArms.mu.Lock()
+	a := vhostArms.open["f.gr"]
+	for i := 0; i < 40; i++ {
+		k := "198.51.100." + string(rune('a'+i%26)) + string(rune('a'+i/26))
+		a.chal[k] = false
+		a.rejected = addArmClient(a.rejected, k)
+	}
+	a.browser, a.browserSolved = 40, 12
+	vhostArms.mu.Unlock()
+	if vhostArms.humansLiftable("f.gr") {
+		t.Fatal("a farm reading (rejected unsolved ≥ 2 × solved) must withhold the lift")
+	}
+	if vhostArms.humansLiftable("absent.gr") {
+		t.Fatal("no open arm: not liftable")
+	}
+}
+
+// The backoff, end to end: a re-arm within the hour of the last lift is held
+// for would_hold (25 → 50 min) with the switch on, for the plain holddown
+// with it off; after an arm people solved (skip_humans) the plain holddown.
+func TestP4_BackoffEndToEnd(t *testing.T) {
+	t.Cleanup(func() { ConfigureChallengeVhostBackoff(false) })
+	for _, tc := range []struct {
+		name      string
+		on        bool
+		humans    bool
+		heldAt30m bool
+	}{
+		{"off", false, false, false},
+		{"on", true, false, true},
+		{"on_skip_humans", true, true, false},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			ConfigureChallengeVhostBackoff(tc.on)
+			host := "rearm.gr"
+			now := time.Now()
+			e, p := p4TickEngine(t)
+			vhostArms.rememberLift(host, armLift{at: now.Add(-10 * time.Minute), streak: 1, humans: tc.humans}, now)
+			if !p4Tick(t, e, host, 10, now) {
+				t.Fatal("precondition: the re-arm")
+			}
+			// The crowd is gone at +30 min: past the holddown, inside 50 min.
+			held := p4Tick(t, e, host, 0, now.Add(30*time.Minute))
+			if held != tc.heldAt30m {
+				t.Fatalf("at +30 min armed=%v, want %v", held, tc.heldAt30m)
+			}
+			if p4Tick(t, e, host, 0, now.Add(51*time.Minute)) {
+				t.Fatal("past would_hold the cool-down lifts it")
+			}
+			b, _ := os.ReadFile(p)
+			want := `"hold_applied":"25.0m"`
+			if tc.heldAt30m {
+				want = `"hold_applied":"50.0m"`
+			}
+			if !strings.Contains(string(b), want) {
+				t.Fatalf("auto_on_ctx: want %s in\n%s", want, b)
+			}
+		})
+	}
+}
+
+// A rebuilt Engine re-imposes the arm with the plain holddown: no backoff
+// hold survives the rebuild.
+func TestP4_RehydrateDropsTheBackoffHold(t *testing.T) {
+	e := rehydrateEngine(t, nil)
+	e.vhostHold = map[string]time.Duration{"x.gr": time.Hour}
+	now := time.Now()
+	e.rehydrateArm("x.gr", "uniqip_on", "engine_rebuilt", now, now.Add(25*time.Minute))
+	if _, ok := e.vhostHold["x.gr"]; ok {
+		t.Fatal("the backoff hold survived the rebuild")
+	}
+	if got := e.armHoldFor("x.gr", 25*time.Minute); got != 25*time.Minute {
+		t.Fatalf("hold %v", got)
+	}
+}
