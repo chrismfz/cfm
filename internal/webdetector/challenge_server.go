@@ -590,6 +590,15 @@ type ChallengeSolve struct {
 	// stack with its own, so it is never a reject tell on its own
 	// (docs/challenge.md §10, h2fp / N3).
 	H2FP string
+	// TLSRTT / TCPFP are cfm-edge's $cfm_tls_rtt and $cfm_tcpfp
+	// (tlsfp.Print, cfm_tlsfp fields 11 and 12): the handshake's round trip
+	// through TLS and through TCP, and the client's TCP SYN. SHADOW, like the
+	// JA4: written as tls_rtt= / tcpfp= by JA4Suffix and nowhere else. A relay
+	// that carries TCP but not TLS reads a TLS figure above the TCP one and
+	// sends its own SYN; so do corporate proxies and some VPNs, so neither is
+	// ever a reject tell on its own (docs/challenge.md §10).
+	TLSRTT string
+	TCPFP  string
 	// HumanityScored says the ChallengeV2 Rung-1 scorer actually ran for this
 	// solve. It is the ONE gate on every humanity field below, on both the
 	// log line and the durable history row, and it exists because the zero
@@ -889,8 +898,10 @@ func (s ChallengeSolve) ScopeSuffix() string {
 // resumed connection): equal, it would only repeat the value. ua_stack= follows
 // only when the UA's stack and the JA4 cipher hash form a pinned pair
 // (challenge_ua_stack.go, SHADOW). h2fp= (the HTTP/2 fingerprint, SHADOW)
-// comes last and is written whenever the edge sent one, with or without a
-// JA4: the two come from different patches and a node may carry either.
+// is written whenever the edge sent one, with or without a JA4: the two come
+// from different patches and a node may carry either. tls_rtt= and tcpfp=
+// (cfm-edge's handshake round trips and TCP SYN, SHADOW) come last, the same
+// way.
 func (s ChallengeSolve) JA4Suffix() string {
 	out := ""
 	if s.JA4 != "" {
@@ -905,7 +916,29 @@ func (s ChallengeSolve) JA4Suffix() string {
 	if s.H2FP != "" {
 		out += " h2fp=" + h2fpToken(s.H2FP)
 	}
+	if s.TLSRTT != "" {
+		out += " tls_rtt=" + slashToken(s.TLSRTT)
+	}
+	if s.TCPFP != "" {
+		out += " tcpfp=" + slashToken(s.TCPFP)
+	}
 	return out
+}
+
+// slashToken writes a tls_rtt / tcpfp value bare when it holds only their
+// characters (tlsfp.Parse already checked the shape), quoted otherwise, so
+// a value set some other way can never add a key=value pair to the line.
+func slashToken(v string) string {
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9':
+		case c == '/', c == '_', c == '-':
+		default:
+			return strconv.Quote(v)
+		}
+	}
+	return v
 }
 
 // h2fpToken writes an h2fp value bare when it holds only field 10's
@@ -1254,6 +1287,8 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			JA4:               fp.JA4,
 			JA4N:              fp.JA4N,
 			H2FP:              fp.H2FP,
+			TLSRTT:            fp.TLSRTT,
+			TCPFP:             fp.TCPFP,
 			HumanityScored:    v2On,
 			HumanityScore:     hs,
 			HumanityTells:     hsTells,

@@ -21,6 +21,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- Challenge: two new stack readings from cfm-edge, logged only (SHADOW)
+  on the solved / v2_reject / v2_confirm lines. `tls_rtt=` is the
+  handshake's round trip through TLS and through TCP (`$cfm_tls_rtt`): a
+  relay that carries TCP but not TLS (a residential proxy pool) reads a TLS
+  figure above the TCP one. `tcpfp=` is the client's TCP SYN (`$cfm_tcpfp`:
+  JA4T, TTL, DF/ECN): a Windows or Apple UA over a Linux SYN. Both travel as
+  `X-CFM-TLS` fields 11 and 12, only on cfm-edge with those patches, and
+  nothing decides on them; a read of people against farms comes first.
 - Vhost challenge: two switches over the arm ledger, both off by default
   (P4, `docs/challenge-arming.md` §5.4). `CHALLENGE_VHOST_HUMANS_LIFT = 1`
   lifts an automatic arm at once when its challenged visitors solve like

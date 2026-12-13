@@ -217,3 +217,61 @@ func TestVerify_H2FPReachesTheSolve(t *testing.T) {
 		t.Fatalf("first_seen tuple carries the h2fp: %q", s.TLSRaw)
 	}
 }
+
+// tls_rtt= and tcpfp= (cfm_tlsfp fields 11 and 12, SHADOW) come last, each
+// only when the edge sent it; a value outside their characters is quoted.
+func TestTLSRTTAndTCPFPSuffix(t *testing.T) {
+	const rtt = "4842/3953/1142/0"
+	const tcp = "64240_2-1-3-1-1-4_1452_8/123/d"
+	const h2 = "1:65536,2:0,4:6291456,6:262144/15663105/0/masp/1:0:256"
+	cases := []struct {
+		s    ChallengeSolve
+		want string
+	}{
+		{ChallengeSolve{TLSRTT: rtt}, " tls_rtt=" + rtt},
+		{ChallengeSolve{TCPFP: tcp}, " tcpfp=" + tcp},
+		{ChallengeSolve{H2FP: h2, TLSRTT: "4842/-/-/-", TCPFP: tcp}, " h2fp=" + h2 + " tls_rtt=4842/-/-/- tcpfp=" + tcp},
+		{ChallengeSolve{TCPFP: "x y=1"}, " tcpfp=" + strconv.Quote("x y=1")},
+	}
+	for _, c := range cases {
+		if got := c.s.JA4Suffix(); got != c.want {
+			t.Errorf("JA4Suffix() = %q, want %q", got, c.want)
+		}
+	}
+}
+
+// End to end: fields 11 and 12 reach the solve and the solved line, and stay
+// out of the first_seen tuple.
+func TestVerify_TLSRTTAndTCPFPReachTheSolve(t *testing.T) {
+	resetCorpusTrackersForTest()
+	t.Cleanup(resetCorpusTrackersForTest)
+	base, capt := startVerifyServer(t)
+	const (
+		tuple   = "1|TLSv1.3|TLS_AES_128_GCM_SHA256|X25519|h2|HTTP/2.0|"
+		rtt     = "180000/15000/2000/3"
+		tcp     = "65535_2-1-3-1-1-8-4-0-0_1460_6/54/d"
+		ip      = "203.0.113.74"
+		host    = "tcpfp.example.gr"
+		cookie  = "tcpfpcookie74"
+		payload = `{"v":1,"ptr":0,"tch":0,"key":0}`
+	)
+	if r := postVerifyCookie(t, base, verifyPath, ip, host, pixelTestUA, payload, cookie,
+		map[string]string{"X-CFM-TLS": tuple + "|||" + "|" + rtt + "|" + tcp}); r.StatusCode >= 400 {
+		t.Fatalf("verify: %d", r.StatusCode)
+	}
+	capt.mu.Lock()
+	defer capt.mu.Unlock()
+	if len(capt.solved) != 1 {
+		t.Fatalf("solves: %d", len(capt.solved))
+	}
+	s := capt.solved[0]
+	if s.TLSRTT != rtt || s.TCPFP != tcp || s.H2FP != "" || s.JA4 != "" {
+		t.Fatalf("solve: rtt %q tcp %q h2 %q ja4 %q", s.TLSRTT, s.TCPFP, s.H2FP, s.JA4)
+	}
+	if !strings.HasSuffix(s.SolvedLine(), " tls_rtt="+rtt+" tcpfp="+tcp) {
+		t.Fatalf("line: %q", s.SolvedLine())
+	}
+	if strings.Contains(s.TLSRaw, rtt) || strings.Contains(s.TLSRaw, tcp) {
+		t.Fatalf("first_seen tuple carries field 11 / 12: %q", s.TLSRaw)
+	}
+}

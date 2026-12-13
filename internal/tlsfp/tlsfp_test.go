@@ -466,3 +466,62 @@ func TestH2FPFixture(t *testing.T) {
 		t.Fatalf("only %d fixture values", n)
 	}
 }
+
+// The shared fixture (scripts/tests/fixtures/tls_rtt_tcpfp_field.txt, also
+// run by cfm_tlsfp_test.lua): every field 11 / 12 value the edge writes is
+// one Parse accepts, and every raw value the edge drops reads empty here too
+// (its "|" written "/", as the edge would).
+func TestTLSRTTAndTCPFPFixture(t *testing.T) {
+	data, err := os.ReadFile("../../scripts/tests/fixtures/tls_rtt_tcpfp_field.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, line := range strings.Split(string(data), "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		f := strings.Split(line, "\t")
+		if len(f) != 3 {
+			t.Fatalf("bad fixture line %q", line)
+		}
+		kind, raw, want := f[0], f[1], f[2]
+		val := want
+		if want == "" {
+			val = strings.ReplaceAll(raw, "|", "/")
+		}
+		var hdr string
+		if kind == "rtt" {
+			hdr = chromeTuple + "|||" + "|" + val
+		} else {
+			hdr = chromeTuple + "|||" + "||" + val
+		}
+		p, ok := Parse(hdr)
+		got := p.TLSRTT
+		if kind != "rtt" {
+			got = p.TCPFP
+		}
+		if want != "" && (!ok || got != want) {
+			t.Errorf("%s %q: Parse gave %q (ok=%v), want %q", kind, raw, got, ok, want)
+		}
+		if want == "" && got != "" {
+			t.Errorf("%s %q: the edge drops it, Parse kept %q", kind, raw, got)
+		}
+		n++
+	}
+	if n < 20 {
+		t.Fatalf("only %d fixture lines", n)
+	}
+}
+
+// Fields 11 and 12 change neither the id nor the earlier fields.
+func TestTLSRTTAndTCPFPNotInTheID(t *testing.T) {
+	base, _ := Parse(chromeTuple)
+	full, ok := Parse(chromeTuple + "|||" + "|4842/3953/1142/0|64240_2-1-3-1-1-4_1452_8/123/d")
+	if !ok || full.ID != base.ID || full.TLSRTT != "4842/3953/1142/0" || full.TCPFP != "64240_2-1-3-1-1-4_1452_8/123/d" {
+		t.Fatalf("full %+v base id %s", full, base.ID)
+	}
+	if full.JA4 != "" || full.H2FP != "" {
+		t.Fatalf("empty optional fields read as values: %+v", full)
+	}
+}
