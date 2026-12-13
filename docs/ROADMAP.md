@@ -442,6 +442,50 @@ WordPress, so WordPress depth comes before other stacks.
   the fleet; today they get the name, symlink, `.htaccess` and crontab
   checks only.
 
+## 9f. cfm-edge as CFM's own edge (after OpenResty)
+
+Direction (operator, 2026-12-13): OpenResty is on its way out like Angie;
+cfm-edge (`chrismfz/cfm-edge`: nginx.org nginx, the OpenResty Lua set, our
+patches) becomes the only edge. Until OpenResty is removed it stays the
+fallback (§12), so a feature must still degrade to "absent" there. After
+it, "stock OpenResty / Angie / lua-nginx-module cannot do it" stops being a
+reason to reject or defer an idea: cfm-edge can carry C patches, nginx
+modules (C, or Rust through `ngx-rust`), and state in the edge itself.
+Already done on cfm-edge this way: OpenSSL's raw ClientHello extensions for
+the real JA4 (2026-12-05), `patches/nginx/0002` the HTTP/2 fingerprint
+(`h2fp`, 12-07), `0003` / `0004` the handshake round trips (`tls_rtt`) and
+the SYN (`tcpfp`, 12-12); each a reading OpenResty could not give.
+Ideas set aside for that reason, to re-read (the record of each refusal
+is the decision log it cites, not a chat):
+
+- **Fingerprints in the edge, CFM's own** — the move off JA4+ (§8, the FoxIO
+  licence item): a p0f-style SYN signature (as
+  `studio-vitalyn/ngx-tcp-fingerprint`, BSD-2) instead of the JA4T in
+  `$cfm_tcpfp`, a CFM hash of the ClientHello instead of JA4N, and the
+  header order (step 6, today lua-resty-core FFI in `log-cfm.lua`) as nginx
+  variables. `challenge.md`'s 2026-09-29 row ("no module for OpenResty /
+  Angie") is the original refusal.
+- **The per-request readings as nginx variables** — `cr`, `rs`, `trt`, `sf`,
+  `ck`, `ho` are computed in Lua at log time; in C they cost less and are
+  readable earlier (access phase), which a pre-challenge decision (the
+  groups' G1c / G3, `challenge-arming.md` §4.4) wants.
+- **sslcollector / ingest as a module** (§9d): its stated blocker was
+  "breaks OpenResty-fallback parity"; it still needs a measured reason.
+- **Site Cache per-request TTL** (`site-cache-design.md` §5.4: "would need
+  OpenResty `srcache`"): a module or patch can set the store TTL directly.
+- **lua-nginx-module workarounds** that exist because the upstream module
+  could not be changed (the `shdict:incr` crc32-collision loss behind
+  `cfm_shdict.incr`; `raw_header()` refusing HTTP/2): fix them in cfm-edge's
+  copy and keep the CFM-side helper until every node runs that build.
+
+Rules for this work (the same as for any edge change): each patch or module
+lives in cfm-edge (`patches/nginx/000N`), lands on the test edge
+(ngm-debian) first with readings from real devices, ships SHADOW, and CFM
+reads a missing variable as "not reported", never as a value (an older
+cfm-edge, or OpenResty while it lasts). A failed load must never take the
+edge down: a patch fails closed to "absent", a module is optional until it
+has a fleet read behind it.
+
 ## 10. PHP runtime defense (CFM-managed Snuffleupagus)
 
 Design: `docs/roadmaps/php-runtime-defense.md`. CFM renders Snuffleupagus
@@ -482,7 +526,9 @@ Proposal: `docs/roadmaps/security_headers.md`.
   `openresty.conf`, and its packages come from someone else, so it covers a
   bad cfm-edge build. Angie support (`angie.conf`, `install-angie.sh`, its
   `edgeengine` Profile and the guards that checked it) is gone; its removal
-  is not to be reopened.
+  is not to be reopened. Direction 2026-12-13 (operator): OpenResty goes
+  too, once cfm-edge has carried the fleet long enough; what that opens is
+  §9f.
 - **No per-tenant futex-PI seccomp filter (GhostLock, CVE-2026-43499)** —
   [decided 2026-11-18]. It could only apply to bare-metal / custom installs;
   on cPanel / DirectAdmin / CloudLinux tenant confinement is CageFS / LVE's
