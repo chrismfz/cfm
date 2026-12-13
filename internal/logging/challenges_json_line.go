@@ -165,7 +165,7 @@ var challengeJSONReserved = map[string]bool{
 // challengeJSONIDKeys are values that stay strings even when all digits:
 // fingerprints, ids, addresses and names.
 var challengeJSONIDKeys = map[string]bool{
-	"tls_fp": true, "ja4": true, "ja4n": true, "h2fp": true, "cvh": true, "fnt": true,
+	"tls_fp": true, "ja4": true, "ja4n": true, "h2fp": true, "tls_rtt": true, "tcpfp": true, "cvh": true, "fnt": true,
 	"ref": true, "req_id": true, "host": true, "ip": true, "first": true, "subnet": true,
 	"uri": true, "next": true, "path": true, "ua": true, "ptr": true, "asn_name": true,
 	"rule": true, "reason": true, "token": true, "scope": true, "cc": true, "tz": true,

@@ -414,6 +414,84 @@ do
   check(n >= 10, "fixture lines read: " .. n)
 end
 
+-- 12. fields 11 (tls_rtt) and 12 (tcpfp), cfm-edge's $cfm_tls_rtt and
+--     $cfm_tcpfp (SHADOW): only in stamp()'s value, only of the patches'
+--     shapes, the optional fields before them written empty to keep places.
+local RTT = "4842/3953/1142/0"
+local TCP_RAW, TCP = "64240_2-1-3-1-1-4_1452_8|123|d", "64240_2-1-3-1-1-4_1452_8/123/d"
+reset()
+vars.ssl_protocol = "TLSv1.3"
+vars.cfm_tls_rtt = RTT
+vars.cfm_tcpfp = TCP_RAW
+check(fp.value(true) == "1|TLSv1.3|||||" .. "|||" .. "|" .. RTT .. "|" .. TCP,
+  "no JA4, no h2fp: fields 8-10 empty, then 11 and 12")
+check(fp.value() == "1|TLSv1.3|||||", "value(): no field 11 or 12")
+vars.cfm_tcpfp = nil
+check(fp.value(true) == "1|TLSv1.3|||||" .. "|||" .. "|" .. RTT, "rtt alone: field 11, no 12")
+vars.cfm_tls_rtt = nil
+vars.cfm_tcpfp = TCP_RAW
+check(fp.value(true) == "1|TLSv1.3|||||" .. "|||" .. "||" .. TCP, "tcpfp alone: field 11 empty, 12")
+vars.cfm_tls_rtt = RTT
+vars.cfm_h2fp = CHROME_H2
+package.loaded.cfm_ja4 = ja4_stub
+check(fp.value(true) == "1|TLSv1.3|||||" .. "|" .. J4R .. "|" .. J4 .. "|" .. CHROME_F10 .. "|" .. RTT .. "|" .. TCP,
+  "with a JA4 and an h2fp: 11 and 12 follow field 10")
+package.loaded.cfm_ja4 = nil
+vars.cfm_h2fp = nil
+reset()
+vars.ssl_protocol = "TLSv1.3"
+raise_on.cfm_tls_rtt = true
+raise_on.cfm_tcpfp = true
+check(fp.value(true) == "1|TLSv1.3|||||", "unknown variables (no patch): the seven-field tuple")
+reset()
+vars.ssl_protocol = "TLSv1.3"
+vars.cfm_tls_rtt = RTT
+vars.cfm_tcpfp = TCP_RAW
+vars.remote_addr = "203.0.113.7"
+vars.realip_remote_addr = "172.70.1.1"
+check(fp.value(true) == nil, "proxied: no fingerprint, no rtt, no tcpfp")
+-- at the bound: when 11 and 12 do not fit together, 11 alone is kept;
+-- neither cuts fields 1-7
+do
+  reset()
+  vars.ssl_protocol = "TLSv1.3"
+  vars.ssl_ciphers = string.rep("x", 1000)
+  local base0 = #fp.value()
+  local rtt_tail = 4 + #RTT                  -- "|||" .. "|" .. RTT
+  vars.ssl_curves = string.rep("y", 2048 - base0 - rtt_tail)
+  vars.cfm_tls_rtt = RTT
+  vars.cfm_tcpfp = TCP_RAW
+  local got = fp.value(true)
+  check(got ~= nil and #got == 2048 and got == fp.value() .. "|||" .. "|" .. RTT,
+    "no room for 12: field 11 alone, fields 1-7 kept (" .. tostring(got and #got) .. ")")
+end
+-- the shared fixture (internal/tlsfp reads the same file)
+do
+  local here = (arg and arg[0] or ""):match("^(.*)/[^/]*$") or "."
+  local f = assert(io.open(here .. "/fixtures/tls_rtt_tcpfp_field.txt"))
+  local n = 0
+  for line in f:lines() do
+    if line ~= "" and line:sub(1, 1) ~= "#" then
+      local kind, raw, want = line:match("^([^\t]*)\t([^\t]*)\t(.*)$")
+      reset()
+      vars.ssl_protocol = "TLSv1.3"
+      local exp
+      if kind == "rtt" then
+        vars.cfm_tls_rtt = raw
+        exp = "1|TLSv1.3|||||" .. (want ~= "" and ("|||" .. "|" .. want) or "")
+      else
+        vars.cfm_tcpfp = raw
+        exp = "1|TLSv1.3|||||" .. (want ~= "" and ("|||" .. "||" .. want) or "")
+      end
+      local got = fp.value(true)
+      check(got == exp, "fixture " .. kind .. ": " .. raw .. " -> " .. tostring(got))
+      n = n + 1
+    end
+  end
+  f:close()
+  check(n >= 20, "fixture lines read: " .. n)
+end
+
 if failures > 0 then
   print(failures .. " check(s) failed")
   os.exit(1)

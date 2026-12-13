@@ -109,6 +109,40 @@ type Print struct {
 	// never be a reject tell on its own. Empty on HTTP/1.1 and HTTP/3, on an
 	// edge without the variable, and when the value is not of that shape.
 	H2FP string
+
+	// TLSRTT is cfm-edge's $cfm_tls_rtt (patch 0003, field 11): the
+	// handshake's round trip measured twice, "tls_us/tcp_srtt_us/
+	// tcp_rttvar_us/retrans" ("tls_us/-/-/-" without TCP_INFO). A relay that
+	// carries the TCP connection but not the TLS session (a CONNECT / SOCKS
+	// proxy, a residential proxy pool) makes the TLS figure longer than the
+	// TCP one by the relay-to-client leg. The TLS figure includes the
+	// client's own handshake work (a few ms for a browser, tens of ms for a
+	// CLI tool), so a reader compares the two, never the TLS figure alone.
+	// SHADOW: logged, nothing decides on it; corporate proxies and some VPNs
+	// read as relays too. Empty when absent or not of that shape.
+	TLSRTT string
+	// TCPFP is cfm-edge's $cfm_tcpfp (patch 0004, field 12): the client's
+	// TCP SYN as JA4T (window_optionkinds_mss_wscale) / TTL as received /
+	// flags ("d" IPv4 DF, "e" ECN, "de", "-"), nginx's "|" written "/". It
+	// is the operating system's stack, so a Windows UA over a Linux SYN is a
+	// relay or a person behind one. SHADOW, like the rest; a NAT or CGNAT
+	// lowers the TTL, a relay sends its own SYN. Empty when absent.
+	TCPFP string
+}
+
+// rttShape is field 11: four uint32s, or the TLS one and three dashes.
+var rttShape = regexp.MustCompile(`^[0-9]{1,10}/(?:[0-9]{1,10}/[0-9]{1,10}/[0-9]{1,10}|-/-/-)$`)
+
+// tcpShape is field 12: JA4T (window, option kinds of at most three digits
+// joined by "-" or "00", MSS, window scale) / TTL / flags.
+var tcpShape = regexp.MustCompile(`^[0-9]{1,5}_[0-9]{1,3}(?:-[0-9]{1,3})*_[0-9]{1,5}_[0-9]{1,3}/[0-9]{1,3}/(?:d|e|de|-)$`)
+
+// shaped returns s when re matches it, else "".
+func shaped(re *regexp.Regexp, s string) string {
+	if re.MatchString(s) {
+		return s
+	}
+	return ""
 }
 
 // h2Shape is field 10: SETTINGS / WINDOW / PRIORITY frames / pseudo-header
@@ -210,6 +244,9 @@ func Parse(header string) (Print, bool) {
 		JA4:  ja4Field(at(7)),
 		JA4N: ja4Field(at(8)),
 		H2FP: h2Field(at(9)),
+
+		TLSRTT: shaped(rttShape, at(10)),
+		TCPFP:  shaped(tcpShape, at(11)),
 	}
 	if p.Proto == "" {
 		return Print{}, false

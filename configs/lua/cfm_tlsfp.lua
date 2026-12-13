@@ -152,8 +152,22 @@ end
 --                            and only in stamp()'s header (value(true)).
 --                            When it is there and the JA4 is not, fields 8
 --                            and 9 are written empty so it keeps its place.
+--  11 tls_rtt                the handshake's round trip twice ($cfm_tls_rtt,
+--                            cfm-edge's patches/nginx/0003, SHADOW):
+--                            tls_us/tcp_srtt_us/tcp_rttvar_us/retrans, or
+--                            tls_us/-/-/- without TCP_INFO. A relay that
+--                            carries TCP but not TLS (a CONNECT / SOCKS
+--                            proxy) makes the first longer than the second.
+--  12 tcpfp                  the client's TCP SYN ($cfm_tcpfp, patch 0004,
+--                            SHADOW): JA4T / TTL / FLAGS, nginx's "|"
+--                            written "/" (64240_2-1-3-1-1-4_1452_8/123/d).
+--                            Both only on cfm-edge carrying those patches
+--                            and only in stamp()'s header (value(true)).
+--                            When they are there and an earlier optional
+--                            field is not, the missing ones are written
+--                            empty so each keeps its place.
 --
--- Fields 8-10 are NOT part of the fingerprint id (internal/tlsfp hashes
+-- Fields 8-12 are NOT part of the fingerprint id (internal/tlsfp hashes
 -- fields 1-5, cfm_fppolicy.key_input reads 1-5), so adding them changed no id,
 -- no armed policy and no verdict.
 
@@ -179,6 +193,45 @@ local function h2_field()
   v = v:gsub("~", "_"):gsub("%?", "x")
   if v:find("[^%w:,_/]") then return "" end
   return v
+end
+
+-- rtt_field is $cfm_tls_rtt as field 11 when it has the patch's shape
+-- ("N/N/N/N" or "N/-/-/-"), else "". Unknown elsewhere: getvar reads nil.
+local function rtt_field()
+  local raw = getvar("cfm_tls_rtt")
+  if raw == nil or raw == "" then return "" end
+  raw = tostring(raw)
+  if #raw > 64 then return "" end
+  if not (raw:match("^%d+/%d+/%d+/%d+$") or raw:match("^%d+/%-/%-/%-$")) then
+    return ""
+  end
+  for n in raw:gmatch("%d+") do
+    if #n > 10 then return "" end -- nginx prints a uint32: at most 10 digits
+  end
+  return raw
+end
+
+-- tcp_field is $cfm_tcpfp as field 12: WIN_KINDS_MSS_WS|TTL|FLAGS from the
+-- patch, with its two "|" written "/" (the tuple's separator). Anything not
+-- of that shape is dropped: "", never a guess.
+local function tcp_field()
+  local raw = getvar("cfm_tcpfp")
+  if raw == nil or raw == "" then return "" end
+  raw = tostring(raw)
+  if #raw > 256 then return "" end
+  local j, ttl, fl = raw:match("^(%d+_[%d%-]+_%d+_%d+)|(%d+)|([de%-]+)$")
+  if j == nil then return "" end
+  -- the patch's own shape: window (16 bits), option kinds of at most three
+  -- digits joined by "-" (or "00"), MSS (16 bits), window scale, TTL, and
+  -- the flags "d", "e", "de" or "-" (internal/tlsfp checks the same)
+  local win, kinds, mss, ws = j:match("^(%d+)_([%d%-]+)_(%d+)_(%d+)$")
+  if #win > 5 or #mss > 5 or #ws > 3 or #ttl > 3 then return "" end
+  if kinds:find("^%-") or kinds:find("%-$") or kinds:find("%-%-") then return "" end
+  for k in kinds:gmatch("[^%-]+") do
+    if #k > 3 then return "" end
+  end
+  if fl ~= "d" and fl ~= "e" and fl ~= "de" and fl ~= "-" then return "" end
+  return j .. "/" .. ttl .. "/" .. fl
 end
 
 function M.value(with_h2)
@@ -246,10 +299,29 @@ function M.value(with_h2)
   -- per-request readers (cfm.lua Step 0c, the WAF push, the panel gate) key
   -- on fields 1-5 and need no h2fp, so they do not pay for reading it.
   local h2 = with_h2 and h2_field() or ""
+  local nf = with_ja4 and 9 or 7 -- the fields v holds
   if h2 ~= "" then
     local pre = with_ja4 and "" or "||"
     if #v + #pre + 1 + #h2 <= MAX_TOTAL then
       v = v .. pre .. "|" .. h2
+      nf = 10
+    end
+  end
+  -- 11 and 12 the same way (stamp() only), each only when known and when
+  -- it fits, the fields before them written empty to keep their places.
+  if with_h2 then
+    local rtt, tcp = rtt_field(), tcp_field()
+    local tail = ""
+    if tcp ~= "" then
+      tail = string.rep("|", 10 - nf) .. "|" .. rtt .. "|" .. tcp
+    elseif rtt ~= "" then
+      tail = string.rep("|", 10 - nf) .. "|" .. rtt
+    end
+    if tail ~= "" and #v + #tail > MAX_TOTAL and rtt ~= "" then
+      tail = string.rep("|", 10 - nf) .. "|" .. rtt -- field 11 alone
+    end
+    if tail ~= "" and #v + #tail <= MAX_TOTAL then
+      v = v .. tail
     end
   end
   -- Unreachable given the budget above, and kept as a hard backstop for the day
