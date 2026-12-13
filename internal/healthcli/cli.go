@@ -586,7 +586,7 @@ func printEdgeInterceptorDiagnostics(s parsedSnapshot, opts cliOptions) {
 	fmt.Printf("  SSL Collector Socket: %s\n", mapEdgeStatus(sock.Category))
 	fmt.Printf("    path=%s uid=%s gid=%s mode=%s probe=%s%s\n", sock.Path, sock.UID, sock.GID, sock.Mode, sock.Category, sock.ErrorText)
 	fmt.Printf("  challenge token (CHALLENGE_TOKEN): %s\n", edgediag.TokenHealth(challengeToken))
-	fmt.Printf("  edge bridge token (OPENRESTY_TOKEN): %s\n", edgediag.TokenHealth(bridgeToken))
+	fmt.Printf("  edge bridge token (EDGE_TOKEN): %s\n", edgediag.TokenHealth(bridgeToken))
 	fmt.Printf("  bridge socket auth: %s\n", bridge.Summary())
 	status := effectiveIngestSocketStatus(s.Modern.Runtime.IngestSocketStatus, s.Modern.Runtime.IngestSourceActive, s.Modern.Runtime.IngestSourceSockListening, s.Modern.Runtime.IngestSourceLastReceivedUnix)
 	if status == "" && len(missingRuntimeFields(s, "ingest_socket_status", "challenge_flow_state", "panel_dnat_enabled")) > 0 {
@@ -604,7 +604,7 @@ func printEdgeInterceptorDiagnostics(s parsedSnapshot, opts cliOptions) {
 	printOriginRealIP(originrealip.ProbeSystem(s.Modern.Runtime.UpstreamService), edgeEngineActive(s), opts)
 }
 
-// edgeEngineActive reports whether a CFM edge engine (openresty / cfm-edge) runs,
+// edgeEngineActive reports whether a CFM edge engine (cfm-edge) runs,
 // i.e. whether the edge fronts the origin at all.
 func edgeEngineActive(s parsedSnapshot) bool {
 	for _, row := range collectWebStackRows(s) {
@@ -795,7 +795,7 @@ func collectWebStackRows(s parsedSnapshot) []serviceStatus {
 	return out
 }
 
-// webStackStatus rolls the edge-engine rows (openresty + cfm-edge) up into a
+// webStackStatus rolls the edge-engine rows (cfm-edge) up into a
 // single badge for the "Web stack - Edge Interceptor" line. A node fronts its
 // traffic with exactly ONE engine; the other engine's unit typically lingers as
 // a disabled leftover (`enabled=no active=no state=failed`), so a bad state on

@@ -1,9 +1,9 @@
 // internal/webdetector/nginx_bridge_purge.go
 //
-// Force-unblock support for the OpenResty/Lua WAF planes.
+// Force-unblock support for the edge Lua WAF planes.
 //
 // A blocklist/firewall unblock does NOT touch the WAF enforcement state that
-// lives in the OpenResty layer: the Go-side per-IP challenge/block map, the
+// lives in the edge layer: the Go-side per-IP challenge/block map, the
 // per-IP entries in the `cfm_decisions` shared dict (throttle token buckets,
 // decision cache, solved-ok touch, waf-push cooldown), and the per-IP country
 // code in the `cfm_geocache` dict. A user can therefore stay stuck behind a
@@ -31,7 +31,7 @@ import (
 	"cfm/internal/unblock"
 )
 
-// nginxAdminHTTPPort returns the port the local nginx (openresty/cfm-edge) serves
+// nginxAdminHTTPPort returns the port the local nginx (cfm-edge) serves
 // the /cfm-admin/* endpoints on. This is the web (edge) DNAT target, resolved
 // through the same canonical helper the DNAT installers use (HTTP_PORT env
 // override, default 9080) so purge always POSTs to the port DNAT points at.

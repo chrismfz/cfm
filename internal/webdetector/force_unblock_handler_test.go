@@ -49,7 +49,7 @@ func TestForceUnblockIP_BadIP(t *testing.T) {
 }
 
 func TestForceUnblockIP_NoBridge(t *testing.T) {
-	// OpenResty mode is off in the test config, so e.nginxBridge is nil: the
+	// edge mode is off in the test config, so e.nginxBridge is nil: the
 	// handler must succeed with an empty (nothing-to-clear) result rather than
 	// panic or error.
 	_, mux := newTestEngineForce(t)

@@ -13,7 +13,7 @@ type KeyType string
 const (
 	KeyInt KeyType = "int"
 	// KeyDuration must be positive. KeyDurationOrOff also takes 0: a reader
-	// whose own built-in default is 0 uses it for "off" (OPENRESTY_OK_IP_TTL).
+	// whose own built-in default is 0 uses it for "off" (EDGE_OK_IP_TTL).
 	// For the others a 0 was always refused on save, and stays refused: a
 	// zero WINDOW or TIMEOUT quietly stops a detector.
 	KeyDuration      KeyType = "duration"
@@ -32,7 +32,7 @@ const (
 // page's: "a key containing WINDOW / TTL / BLOCK is a duration", "one
 // containing MAX / LIMIT / THRESHOLD is an integer"), which refused values the
 // daemon reads fine: KILL_PER_DB_PER_WINDOW = 8 (an int), SLOW_FAIL_BLOCK = 6
-// (an int), OPENRESTY_OK_IP_TTL = 0, a float threshold.
+// (an int), EDGE_OK_IP_TTL = 0, a float threshold.
 func TypeOf(key string) (KeyType, bool) {
 	t, ok := KeyTypes[strings.ToUpper(strings.TrimSpace(key))]
 	return t, ok

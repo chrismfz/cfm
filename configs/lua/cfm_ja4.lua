@@ -23,7 +23,7 @@
 -- name can collide with it), the extensions block as sent. This
 -- module parses that block and the raw cipher list itself (both over the FFI:
 -- cfm-edge links OpenSSL statically and exports its symbols, -Wl,-E). On an
--- edge without the patch (OpenResty, an older cfm-edge) it writes NO JA4 at
+-- edge without the patch (an older cfm-edge) it writes NO JA4 at
 -- all, never a partial one under the same name.
 --
 -- THE BRIDGE

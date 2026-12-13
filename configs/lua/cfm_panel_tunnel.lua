@@ -15,7 +15,7 @@
 --
 -- ...and then keeps writing rsync protocol bytes on the same socket as if
 -- the GET had a request body. By HTTP/1.1 spec, GET has no body, so nginx
--- / cfm-edge / OpenResty — being correct HTTP servers — read the GET headers,
+-- / cfm-edge — being correct HTTP servers — read the GET headers,
 -- consider the request complete, and never read further bytes from the
 -- client until they start emitting the response. cpsrvd, when reached
 -- directly (no proxy in front), happily accepts this non-standard usage

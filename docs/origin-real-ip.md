@@ -1,6 +1,6 @@
 # Origin real IP — the origin sees the visitor, not the edge
 
-The CFM edge (Angie / OpenResty) proxies every web request to the origin web
+The CFM edge (cfm-edge) proxies every web request to the origin web
 server (Apache, LiteSpeed or nginx) from **127.0.0.1**. It names the client in
 three headers, set to its own `$remote_addr` on every origin location:
 `X-Real-IP`, `X-Forwarded-For` (the client appended last) and
@@ -141,8 +141,8 @@ nginx's default `X-Real-IP`). On cPanel the drop-in loads after
 visitors are already resolved by the edge. On DirectAdmin the managed block
 loads before `httpd-cloudflare.conf`, whose `X-Forwarded-For` stays in effect.
 
-The edge installers (`scripts/install-openresty.sh`, `scripts/install-edge.sh`)
-run `cfm realip fix` (= `cfm edge realip fix`; the installers keep the old name, which every cfm has) after deploying the edge conf. It is never fatal: the edge
+The edge installer (`scripts/install-edge.sh`)
+runs `cfm realip fix` (= `cfm edge realip fix`; the installer keeps the old name, which every cfm has) after deploying the edge conf. It is never fatal: the edge
 works either way. `CFM_SKIP_REALIP=1` skips it, and a `cfm` without the command
 prints the upgrade hint.
 

@@ -11,8 +11,7 @@ tenant cannot see or undo. git history keeps the old design.
 The edge only adds a header that **cannot change how a working site
 behaves**, and only when the origin did not send one (`add_if_missing`, never
 replace). Opt-in per vhost, default off. Applied in the HTTPS server's header
-filter, next to the existing ones (`configs/openresty.conf` /
-`configs/cfm-edge.conf`, its render).
+filter, next to the existing ones (`configs/cfm-edge.conf`).
 
 ## In
 

@@ -43,8 +43,8 @@
 --
 -- There are THREE independent connection/TLS reuse layers, and ALL THREE must
 -- be off on 443 or the invariant is unproven:
---   1. nginx-core NATIVE upstream keepalive. As of nginx 1.29.7 (this
---      OpenResty ships nginx 1.31.1) it is ON BY DEFAULT (`keepalive 32
+--   1. nginx-core NATIVE upstream keepalive. As of nginx 1.29.7 (cfm-edge
+--      ships nginx 1.31.x) it is ON BY DEFAULT (`keepalive 32
 --      local`) and SNI-BLIND — it reuses by peer IP:port and ignores SNI
 --      (lua-resty-core: native reuse "only considers the IP and port ... fails
 --      to consider the SNI extension"). `local` separates only by *location*,

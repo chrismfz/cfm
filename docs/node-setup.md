@@ -68,7 +68,7 @@ Setting them in `cfm.conf` instead works too (older nodes do); then make
 | `SMTP_ALLOWUSER` | only if the node has local accounts that send directly |
 
 Leave the generated tokens alone: the daemon keeps per-node values of
-`CHALLENGE_TOKEN`, `OPENRESTY_TOKEN` and `SSLCOLLECTOR_SOCK_TOKEN` in
+`CHALLENGE_TOKEN`, `EDGE_TOKEN` (formerly `OPENRESTY_TOKEN`) and `SSLCOLLECTOR_SOCK_TOKEN` in
 `/var/lib/cfm/secrets/`, and with `MCP_TOKEN` empty it generates one into
 `/var/lib/cfm/mcp_token`. `TCP_IN` needs no edge ports (9080/9043/12xxx): the
 DNAT accepts are scoped `ct status dnat` rules.

@@ -4,6 +4,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -60,7 +61,9 @@ func TestReferenceConfigMatchesRuntimeDefaults(t *testing.T) {
 	// file, into whatever section is last (the 2026-09-30 speedhost reload
 	// loop); an EMPTY one is worse: its `KEY\s*=\s*` regex runs across the
 	// newline and overwrites the next line, leaving the key empty.
-	for _, key := range []string{"CHALLENGE_TOKEN", "OPENRESTY_TOKEN"} {
+	// EDGE_TOKEN is the current name; OPENRESTY_TOKEN stays for a binary from
+	// before the rename (a rollback), which looks only for it.
+	for _, key := range []string{"CHALLENGE_TOKEN", "EDGE_TOKEN", "OPENRESTY_TOKEN"} {
 		v, ok := wd[key]
 		switch {
 		case !ok:
@@ -70,6 +73,39 @@ func TestReferenceConfigMatchesRuntimeDefaults(t *testing.T) {
 		case hostsecrets.IsStrongToken(v):
 			t.Errorf("[webdetector] %s = %q is a real token in stock; per-host tokens are generated, never shipped", key, v)
 		}
+	}
+
+	// The rollback block's OPENRESTY_SOCK is what an older binary listens on:
+	// it must be the socket the EDGE_SOCK line names (the one the edge Lua
+	// dials), or a rollback leaves the edge without its bridge.
+	if es, ls := strings.TrimSpace(wd["EDGE_SOCK"]), strings.TrimSpace(wd["OPENRESTY_SOCK"]); es == "" || es != ls {
+		t.Errorf("[webdetector] EDGE_SOCK = %q and OPENRESTY_SOCK = %q in stock; both lines, one value (rollback safety)", es, ls)
+	}
+	// A conffile without either line runs the Go default, so it must be the
+	// same socket: the stock value, and the one every edge Lua module dials.
+	if es := strings.TrimSpace(wd["EDGE_SOCK"]); es != defaultEdgeSock {
+		t.Errorf("[webdetector] stock EDGE_SOCK = %q, Go default %q; they must match", es, defaultEdgeSock)
+	}
+	luaFiles, err := filepath.Glob(filepath.Join("..", "..", "configs", "lua", "*.lua"))
+	if err != nil || len(luaFiles) == 0 {
+		t.Fatalf("no edge Lua found under configs/lua (err %v)", err)
+	}
+	sockLit := regexp.MustCompile(`"(/[^"]*cfm_nginx\.sock)"`)
+	dialed := 0
+	for _, f := range luaFiles {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("read %s: %v", f, err)
+		}
+		for _, m := range sockLit.FindAllStringSubmatch(string(b), -1) {
+			dialed++
+			if m[1] != defaultEdgeSock {
+				t.Errorf("%s dials %q, Go default %q; they must match", filepath.Base(f), m[1], defaultEdgeSock)
+			}
+		}
+	}
+	if dialed == 0 {
+		t.Error("no cfm_nginx.sock path found in configs/lua; the parity check checked nothing")
 	}
 
 	gov, ok := secs.ByName["mysql_governor"]

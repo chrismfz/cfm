@@ -86,7 +86,7 @@ func RunUnblock(args []string, be firewall.Backend, cfgDir string, tableExists f
 		ReportWhy:       "cli",
 		SendAPI:         sendAPI,
 		ImunifyWhiteTTL: &whiteTTL,
-		WAF:             unblock.WAFCleanerHook(), // clear OpenResty/Lua WAF planes via the local daemon
+		WAF:             unblock.WAFCleanerHook(), // clear edge Lua WAF planes via the local daemon
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "unblock error:", err)

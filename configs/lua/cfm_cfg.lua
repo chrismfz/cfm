@@ -8,8 +8,8 @@
 -- tables and a closure per request. Those inputs are all process-lifetime
 -- constants — a worker's environment cannot change after it starts. In practice
 -- none of these CFM_* knobs is ever set anyway: the systemd units export none,
--- and nginx/openresty/cfm-edge strip every env var NOT declared with `env NAME;`
--- (only 6 are declared, none set), so os.getenv() here returns nil and the
+-- and cfm-edge (nginx) strips every env var NOT declared with `env NAME;`
+-- (only a few are declared in cfm-edge.conf, none set), so os.getenv() here returns nil and the
 -- defaults always win. Reading them once per worker — this module is loaded via
 -- require(), whose package.loaded cache persists for the worker's lifetime — is
 -- byte-identical to the per-request read, minus the per-request garbage.

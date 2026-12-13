@@ -71,7 +71,7 @@ import (
 )
 
 // Injectable seams (tests stub these). Engine detection is delegated to the
-// shared edgeengine leaf — the SINGLE source of truth for the OpenResty/cfm-edge
+// shared edgeengine leaf — the SINGLE source of truth for the cfm-edge
 // candidate lists + version parse, so it can't drift from the heartbeat agent's
 // copy (CLAUDE.md §5).
 var (
@@ -736,7 +736,6 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 
 // nativeKeepaliveTrap reports the underlying nginx base version (best-effort) and
 // whether native upstream keepalive is ON by default on this engine/version.
-//   - OpenResty A.B.C.D → nginx base A.B.C; trap = base ≥ 1.29.7.
 //   - bare nginx, and cfm-edge (which prints nginx's own "nginx/1.31.9") →
 //     trap = version ≥ 1.29.7.
 func nativeKeepaliveTrap(engine, version string) (nginxBase string, trap bool) {
@@ -749,8 +748,8 @@ func nativeKeepaliveTrap(engine, version string) (nginxBase string, trap bool) {
 	return nginxBase, geVersion(base, nativeKeepaliveDefaultVer)
 }
 
-// versionNumeric strips a leading "name/" prefix, e.g. "openresty/1.31.1.1" →
-// "1.31.1.1", "1.27.5" → "1.27.5".
+// versionNumeric strips a leading "name/" prefix, e.g. "nginx/1.31.9" →
+// "1.31.9", "1.27.5" → "1.27.5".
 func versionNumeric(v string) string {
 	if i := strings.LastIndex(v, "/"); i >= 0 {
 		return v[i+1:]

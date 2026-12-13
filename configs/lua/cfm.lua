@@ -1,6 +1,6 @@
 -- /var/lib/cfm/lua/cfm.lua (CFM-managed canonical location)
 --
--- CFM OpenResty in-path enforcement
+-- CFM in-path enforcement (cfm-edge)
 -- Based on the proven Mars version with minimal additions:
 --   [R1] Traffic rules: ua/country passed to bridge, rule_action/throttle handled
 --   [R2] pcall fail-open: any uncaught Lua error defaults to serving via Apache
@@ -18,7 +18,7 @@
 -- Read this BEFORE adding new state to this file.
 -- ─────────────────────────────────────────────────────────────────────────────
 --
--- This file is loaded by the edge (cfm-edge/openresty) via `access_by_lua_file`. With
+-- This file is loaded by the edge (cfm-edge) via `access_by_lua_file`. With
 -- the default `lua_code_cache on`, the openresty docs say "the code
 -- chunk is cached per worker" — which is true. What's NOT obvious until
 -- you trip on it: cached means COMPILED ONCE. The chunk's body is
@@ -1096,7 +1096,7 @@ end
 -- instead of 50. Massive reduction in cosocket scheduling pressure on the
 -- nginx worker — this is what was causing intermittent
 -- "lua tcp socket read timed out" under modest load even though the bridge
--- itself was responding in 0ms (verified via OPENRESTY_BRIDGE_TRACE=1).
+-- itself was responding in 0ms (verified via EDGE_BRIDGE_TRACE=1).
 local STATIC_ASSET_EXT = {
   css=true, js=true, mjs=true, map=true,
   png=true, jpg=true, jpeg=true, gif=true, webp=true, avif=true,

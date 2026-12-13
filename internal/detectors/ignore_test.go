@@ -196,7 +196,7 @@ func TestIPIgnore_WriteLuaCache_AtomicAndDeterministic(t *testing.T) {
 // TestIPIgnore_WriteLuaCache_OverridesRestrictiveUmask is the regression test
 // for the operator-reported bug: under a hardened daemon umask of 0077
 // (systemd's default for locked-down services) os.WriteFile(..., 0o640)
-// produced 0600 on disk, so the cfm-group openresty worker could not read
+// produced 0600 on disk, so the cfm-group edge worker could not read
 // /var/lib/cfm/lua/cfm_ignore_nets.lua. cfm.lua's loadfile() then returned nil
 // (no panic, nothing logged), the ignore-nets ranges loaded empty, and the
 // whole IGNORE_IPS/NETS edge bypass went silently dead — a customer browsing

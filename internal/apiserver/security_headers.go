@@ -4,7 +4,7 @@ import "net/http"
 
 // SecurityHeadersMiddleware sets the control-plane's baseline browser-safety
 // response headers on every response, so the direct listeners (:6060 HTTP and
-// :6061 TLS) enforce the same policy as the OpenResty/cfm-edge edge instead of
+// :6061 TLS) enforce the same policy as the cfm-edge instead of
 // depending on edge-only headers (audit R10). The direct control plane must carry
 // its own security model — a request that reaches :6061 straight from the Internet
 // never passes through the edge, so headers that only the edge added were absent

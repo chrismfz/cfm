@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"cfm/internal/detconf"
 	"cfm/internal/edgeban"
 	"cfm/internal/proxyipfilter"
 	"cfm/internal/apiserver"
@@ -232,7 +233,7 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 			logging.Logf("[webdetector] API_LISTEN is deprecated and ignored; using shared apiserver")
 		}
 
-		// Log ingest Unix socket (preferred source for OpenResty/cfm-edge via
+		// Log ingest Unix socket (preferred source for cfm-edge via
 		// log_by_lua_block). Runs unconditionally — if nothing connects, the
 		// arbiter transparently falls back to the file tailer. Zero config.
 		if sock := w.eng.IngestSocketRef(); sock != nil {
@@ -427,7 +428,7 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 					w.eng.RecordWAFTrigger(ip, host, uri, method, action, reason, ttl, asn, asnName, country, countryISO, wafRuleID, ua, referer, contentType, fingerprint, alsoRuleIDs)
 				})
 
-				// NEW: Hook per-request observations (e.g. OpenResty WAF returned 403)
+				// NEW: Hook per-request observations (e.g. the edge WAF returned 403)
 				// into the webdetector engine so the existing "403 after X tries"
 				// logic can escalate to firewall blocks normally (no double log parsing).
 				b.SetObserveHook(func(ip, host, uri, method string, status int, reason string, wafRuleID int, ua string) {
@@ -599,6 +600,14 @@ func scanFolderSourceForDebug(dir, glob string, recursive bool, st *core.State, 
 	return stats
 }
 
+// defaultEdgeSock is the bridge socket the daemon listens on when
+// detectors.conf names neither EDGE_SOCK nor its old name OPENRESTY_SOCK. It
+// is the path the edge Lua dials (cfm_cfg.lua sock_path) and the stock
+// EDGE_SOCK value; it used to be /var/run/cfm_nginx.sock, which no edge
+// dials, so a conffile without the line left the edge with no bridge.
+// TestReferenceConfigMatchesRuntimeDefaults pins all three equal.
+const defaultEdgeSock = "/var/run/cfm/cfm_nginx.sock"
+
 func init() {
 	registerWebdetRoutes()
 	meta.Register(meta.DetectorMeta{
@@ -672,14 +681,15 @@ func init() {
 
 			ChallengeToken: kvStrClean(kv, "CHALLENGE_TOKEN", ""),
 
-			// OpenResty/cfm-edge in-path edge — always on. OPENRESTY_MODE is
+			// The in-path edge (cfm-edge) — always on. OPENRESTY_MODE is
 			// deprecated and ignored (a warning is logged below when it is
-			// explicitly set to 0).
-			OpenRestySock:        kvStrClean(kv, "OPENRESTY_SOCK", "/var/run/cfm_nginx.sock"),
-			OpenRestyToken:       kvStrClean(kv, "OPENRESTY_TOKEN", ""),
-			OpenRestyBridgeTrace: kvBool(kv, "OPENRESTY_BRIDGE_TRACE", false),
+			// explicitly set to 0). Each EDGE_* knob still reads its
+			// OPENRESTY_* name when only that is set (detconf.EdgeKey).
+			OpenRestySock:        kvStrClean(kv, detconf.EdgeKey(kv, "EDGE_SOCK"), defaultEdgeSock),
+			OpenRestyToken:       kvStrClean(kv, detconf.EdgeKey(kv, "EDGE_TOKEN"), ""),
+			OpenRestyBridgeTrace: edgeBridgeTrace(kv),
 
-			OpenRestyOkIPTTL: kvDur(kv, "OPENRESTY_OK_IP_TTL", 0),
+			OpenRestyOkIPTTL: edgeOkIPTTL(kv),
 
 			// How long the solved cookie should live. If unset/0 => inherit CHALLENGE_COOLDOWN.
 			ChallengeCookieLife: 0,
@@ -1248,7 +1258,7 @@ func init() {
 		engine.SetIngestSocket(webdet.NewIngestSocket())
 
 		// Wire IGNORE_IPS / IGNORE_NETS to engine immediately (before RunOnce).
-		// The bridge gets it inside startOnce.Do once OpenResty mode starts.
+		// The bridge gets it inside startOnce.Do once edge mode starts.
 		if ipIgnore != nil {
 			engine.SetBypassFunc(ipIgnore.ShouldIgnore)
 		}
@@ -1321,7 +1331,7 @@ func init() {
 // Called from manager.go via interface assertion.
 func (w *webdetectorWrapped) SetBypassFunc(fn func(string) bool) {
 	w.eng.SetBypassFunc(fn)
-	// Bridge may not exist yet (OpenResty disabled), but if it does, wire it too.
+	// Bridge may not exist yet (the edge bridge not started), but if it does, wire it too.
 	if b := w.eng.NginxBridge(); b != nil {
 		b.SetBypassFunc(fn)
 	}
@@ -1577,4 +1587,21 @@ func notifyTenantPolicy(ev webdet.TenantPolicyEvent) {
 		Severity: severity,
 		Extra:    extra,
 	})
+}
+
+// edgeBridgeTrace and edgeOkIPTTL read an EDGE_* knob, or its OPENRESTY_*
+// name when only that is set (detconf.EdgeKey). Each name has its own
+// literal reader call so the key-type table (detconf.KeyTypes) types both.
+func edgeBridgeTrace(kv KV) bool {
+	if detconf.EdgeKey(kv, "EDGE_BRIDGE_TRACE") == "OPENRESTY_BRIDGE_TRACE" {
+		return kvBool(kv, "OPENRESTY_BRIDGE_TRACE", false)
+	}
+	return kvBool(kv, "EDGE_BRIDGE_TRACE", false)
+}
+
+func edgeOkIPTTL(kv KV) time.Duration {
+	if detconf.EdgeKey(kv, "EDGE_OK_IP_TTL") == "OPENRESTY_OK_IP_TTL" {
+		return kvDur(kv, "OPENRESTY_OK_IP_TTL", 0)
+	}
+	return kvDur(kv, "EDGE_OK_IP_TTL", 0)
 }

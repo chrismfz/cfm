@@ -155,6 +155,8 @@ var KeyTypes = map[string]KeyType{
 	"DRY_RUN":                                    KeyBool,
 	"ECC_ALERT":                                  KeyBool,
 	"EDGE_BAN":                                   KeyBool,
+	"EDGE_BRIDGE_TRACE":                          KeyBool,
+	"EDGE_OK_IP_TTL":                             KeyDurationOrOff,
 	"ENABLED":                                    KeyBool,
 	"ENRICH":                                     KeyBool,
 	"ESTABLISHED_ABS":                            KeyInt,

@@ -24,7 +24,7 @@ import (
 //
 // Use case: cluster peers / partner servers / migration peers whose
 // traffic must reach cpsrvd or Apache directly without going through CFM's
-// nginx/openresty challenge+filter layer. Typical example is a WHM Transfer
+// edge (cfm-edge) challenge+filter layer. Typical example is a WHM Transfer
 // Tool peer: `whm_xfer_download-ssl` runs on the transfer destination and
 // connects to the source's 2087, so the source lists the destination's IP.
 // These are vars rather than consts so tests can point them at a tempdir.

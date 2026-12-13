@@ -27,7 +27,7 @@ func SetFW(be firewall.Backend) { // unexported is fine, same package
 	fwBackend = be
 }
 
-// nginxBridge is used in OpenResty mode to enforce web challenges without nft DNAT sets.
+// nginxBridge is used in edge mode to enforce web challenges without nft DNAT sets.
 var nginxBridge *webdet.NginxBridge
 
 func SetNginxBridge(b *webdet.NginxBridge) {

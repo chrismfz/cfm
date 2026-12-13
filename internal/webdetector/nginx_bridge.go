@@ -1,8 +1,8 @@
 // internal/webdetector/nginx_bridge.go
 //
-// NginxBridge is the Go side of the cfm ↔ OpenResty integration.
+// NginxBridge is the Go side of the cfm ↔ edge (cfm-edge) integration.
 //
-// cfm pushes decisions to a small unix-socket HTTP server that OpenResty
+// cfm pushes decisions to a small unix-socket HTTP server that the edge
 // Lua polls per-request. The bridge is always on — edge mode is the only
 // mode (the old OPENRESTY_MODE toggle is deprecated and ignored).
 //
@@ -61,14 +61,14 @@ import (
 
 // ── Config fields (add these to webdetector.Config) ──────────────────────────
 //
-//   OpenRestySock  string        // OPENRESTY_SOCK  = /var/run/cfm_nginx.sock
-//   OpenRestyToken string        // OPENRESTY_TOKEN = sometoken
+//   OpenRestySock  string        // EDGE_SOCK (formerly OPENRESTY_SOCK)
+//   OpenRestyToken string        // EDGE_TOKEN (formerly OPENRESTY_TOKEN)
 //
 // Already done in webdetector_config.go; referenced here for clarity.
 
 // ── NginxBridge ───────────────────────────────────────────────────────────────
 
-// NginxBridge is the push client that cfm uses to notify OpenResty.
+// NginxBridge is the push client that cfm uses to notify the edge.
 // It is safe for concurrent use.
 type NginxBridge struct {
 	cfg    bridgeCfg
@@ -153,7 +153,7 @@ type NginxBridge struct {
 	// rows are delivered by ONE async hook event, in order.
 	OnCacheStats func(host string, counts map[string]int)
 
-	// OnObserve is called when OpenResty (or others) reports an observed request outcome.
+	// OnObserve is called when the edge (or others) reports an observed request outcome.
 	// Typical use: WAF returns 403, but we want webdetector to "see" that 403 and escalate.
 	// Called without b.mu held.
 	OnObserve func(ip, host, uri, method string, status int, reason string, wafRuleID int, ua string)
@@ -204,7 +204,7 @@ type NginxBridge struct {
 	RuleNeedsVerifiedBot func(host string) bool
 
 	// ListTrafficRules returns normalized, ordered traffic rules used for
-	// local snapshot enforcement in OpenResty Lua.
+	// local snapshot enforcement in edge Lua.
 	ListTrafficRules func() []TrafficRule
 
 	// ChallengeAccessExempt reports whether the request matches an operator
@@ -651,7 +651,7 @@ type okStateKey struct {
 	Scope string
 }
 
-// Observation from OpenResty/WAF: "I returned status X for this request"
+// Observation from the edge/WAF: "I returned status X for this request"
 // POST /nginx/observe
 // { "ip":"1.2.3.4", "host":"example.com", "uri":"/x?y=1", "method":"get", "status":403, "reason":"PAY_SHELL", "waf_rule_id":320, "ua":"Mozilla/5.0" }
 type nginxObserveMsg struct {
@@ -1129,8 +1129,8 @@ func NewNginxBridge(sockPath, token string, defaultTTL, okIPTTL time.Duration) *
 
 // ── Public API (called from challenge_rules.go / engine.go) ──────────────────
 
-// ChallengeIP tells OpenResty to intercept and challenge this IP.
-// Safe to call even if OpenResty is not running (fails silently, logs warn).
+// ChallengeIP tells the edge to intercept and challenge this IP.
+// Safe to call even if the edge is not running (fails silently, logs warn).
 func (b *NginxBridge) ChallengeIP(ip string, ttl time.Duration) {
 	b.ChallengeIPWithReason(ip, ttl, "")
 }
@@ -1337,7 +1337,7 @@ func (b *NginxBridge) RestoreMalpathHolds() int {
 	return n
 }
 
-// BlockIP tells OpenResty to hard-block this IP (return 403, no challenge).
+// BlockIP tells the edge to hard-block this IP (return 403, no challenge).
 func (b *NginxBridge) BlockIP(ip string, ttl time.Duration) {
 	if !b.cfg.Enabled {
 		return
@@ -1510,7 +1510,7 @@ func (b *NginxBridge) ClearIPScoped(ip, host, scope string) {
 	// go too, or a config reload would re-impose a challenge the live state
 	// no longer has (challenge_unsolved_hold.go).
 	endUnsolvedHold(ip)
-	// The okstate probe remembers the solve whatever OPENRESTY_OK_IP_TTL is
+	// The okstate probe remembers the solve whatever EDGE_OK_IP_TTL is
 	// (okstate_probe.go): its mode=would lines are the cost of a 0.
 	noteOKProbeSolved(ip, host, scope, time.Now())
 	b.mu.Lock()
@@ -1535,7 +1535,7 @@ func (b *NginxBridge) ClearIPScoped(ip, host, scope string) {
 }
 
 // vhostVariantsForBridge returns the exact host variants we want to mirror
-// into the OpenResty bridge.
+// into the edge bridge.
 //
 // Rules:
 //   - bare apex host:       example.com     -> [example.com, www.example.com]
@@ -1863,7 +1863,7 @@ func (b *NginxBridge) post(path string, payload interface{}) {
 
 	resp, err := b.client.Do(req)
 	if err != nil {
-		// Socket not yet up, or OpenResty restarting — warn but don't crash.
+		// Socket not yet up, or the edge restarting — warn but don't crash.
 		b.recordErr(fmt.Sprintf("post %s: %v", path, err))
 		return
 	}
@@ -1890,7 +1890,7 @@ func (b *NginxBridge) recordErr(msg string) {
 
 // ── ServeHTTP: the unix-socket server that Lua reads from ─────────────────────
 //
-// This is the *server* side — OpenResty Lua connects here to get the current
+// This is the *server* side — edge Lua connects here to get the current
 // decision state. Run as: go bridge.ServeDecisions(ctx)
 
 // slowHandlerThreshold is the "anything above this is worth investigating"
@@ -2013,7 +2013,7 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("nginx_bridge listen %s: %w", sockPath, err)
 	}
-	// root:cfm 0660 — allows OpenResty workers (cfm group) to connect.
+	// root:cfm 0660 — allows edge workers (cfm group) to connect.
 	_ = os.Chmod(sockPath, 0o660)
 	if gid := sslcollector.CfmGroupID(); gid > 0 {
 		_ = os.Chown(sockPath, 0, gid)
@@ -3079,7 +3079,7 @@ func (b *NginxBridge) handleOKTouch(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "ttl_sec": int(ttl.Seconds())})
 }
 
-// handleObserve: OpenResty reports an observed request outcome (e.g. WAF returned 403).
+// handleObserve: the edge reports an observed request outcome (e.g. WAF returned 403).
 // POST /nginx/observe { "ip":"1.2.3.4", "host":"a.com", "uri":"/x", "method":"get", "status":403, "reason":"PAY_XSS" }
 func (b *NginxBridge) handleObserve(w http.ResponseWriter, r *http.Request) {
 	if !b.checkToken(r) {

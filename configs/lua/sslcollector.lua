@@ -1,4 +1,4 @@
--- /opt/openresty/nginx/lua/sslcollector.lua
+-- /var/lib/cfm/lua/sslcollector.lua
 -- QUIC-safe SSL Collector (preload + refresh + disk snapshot):
 -- - Background poll /stats (version change) and fetches /dumpall over unix socket
 -- - Parses each PEM to DER cdata ONCE at ingest, stores the cdata in a worker-local
@@ -9,7 +9,7 @@
 --
 -- Security model (see also docs/ssl-collector.md and internal/sslcollector/socketapi.go):
 --   The bearer token is written to /var/lib/cfm/lua/cfm_token.lua at mode 0640 (root:cfm).
---   The only members of the cfm OS group are nginx/OpenResty/cfm-edge worker processes.
+--   The only members of the cfm OS group are nginx (cfm-edge) worker processes.
 --   Any cfm-group principal is therefore trusted at the same level as a running nginx worker.
 --
 --   Future hardening options (not yet implemented):
@@ -45,7 +45,7 @@ local dict = ngx.shared.sslcache
 --   store_pair; the hot path reuses this cdata, never re-parsing PEM — audit F19)
 --
 -- Intentionally NOT stored in ngx.shared dict: shared dicts are accessible to
--- any Lua code in the same OpenResty process via dict:get_keys() + dict:get().
+-- any Lua code in the same nginx process via dict:get_keys() + dict:get().
 -- A worker-local table is only reachable by code that holds a reference to this
 -- module — significantly smaller attack surface for key material enumeration.
 local _store = {}

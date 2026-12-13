@@ -331,7 +331,7 @@ func main() {
 	case "unblock":
 		be := mustBackend()
 		// Wire a WAF cleaner that reaches the running daemon's admin API so a
-		// CLI unblock also clears the OpenResty/Lua WAF planes (challenge/block
+		// CLI unblock also clears the edge Lua WAF planes (challenge/block
 		// + per-IP shared-dict caches), not just the firewall/blocklist.
 		unblock.SetWAFCleaner(unblock.NewHTTPWAFCleaner(apiBaseURL(), apiAuthToken()))
 		os.Exit(cli.RunUnblock(os.Args[2:], be, cfgDir(), tableExistsProbe(be)))
@@ -541,12 +541,12 @@ Usage:
   cfm allow <IP> [--ttl 1h]
   cfm unallow <IP>
   cfm allow-list [--json]
-  cfm auth ... -- authentication/user-session management for cfm-admin UI (OpenResty proxy and direct UI ports like 6060/6061 /cfm-admin)
+  cfm auth ... -- authentication/user-session management for cfm-admin UI (edge proxy and direct UI ports like 6060/6061 /cfm-admin)
   cfm daemon [--interval 20s]
   cfm flush
   cfm which <IP|CIDR> [--json]   -- search <IP|CIDR> across nft, cfm.deny, fail2ban, imunify360
   cfm asn <AS12345> [--json] -- list announced prefixes for ASN
-  cfm htpasswd <username> [password] -- legacy quick helper: generate OpenResty/htpasswd-compatible bcrypt ($2y$) entry
+  cfm htpasswd <username> [password] -- legacy quick helper: generate nginx/htpasswd-compatible bcrypt ($2y$) entry
   cfm status [--json] [--timings] [--ttl-summary] [--cache-ttl 5s]
   cfm disable -- disable and drop everything in nft
   cfm reset   -- empty all tables / sets
@@ -739,8 +739,8 @@ func runDaemon(args []string) {
 		{"/var/lib/cfm/scanner/infected", 0o700, ownRoot, true},
 		{"/var/log/cfm", 0o700, ownNone, false},
 		// /var/run is tmpfs on systemd systems — recreate on every
-		// daemon start. Without this the bridge socket (OPENRESTY_SOCK)
-		// creation fails on boot. 0750 root:cfm: OpenResty/cfm-edge workers
+		// daemon start. Without this the bridge socket (EDGE_SOCK)
+		// creation fails on boot. 0750 root:cfm: cfm-edge workers
 		// (cfm group) need to traverse in to reach sockets; no other
 		// local user has a reason to list this dir.
 		{"/var/run/cfm", 0o750, ownCfm, false},
@@ -767,7 +767,7 @@ func runDaemon(args []string) {
 	if cfmGID > 0 {
 		// Chown the snapshot file if it already exists (eg written as
 		// root:root before the cfm group was in place). Without this,
-		// OpenResty (cfm user) cannot read the snapshot on startup
+		// the edge (cfm user) cannot read the snapshot on startup
 		// until it successfully writes a new one. Not through a symlink.
 		if err := safefs.ChownRegularFile("/var/lib/cfm/sslcollector/dump.json", cfmGID); err != nil {
 			logging.Logf("[startup] WARNING snapshot: %v", err)
@@ -843,7 +843,7 @@ func runDaemon(args []string) {
 	// unix socket. Putting it before EnsureBase costs ~500ms of delay
 	// to backend setup — the kernel's pre-cfm rule state is the same
 	// as t=0 either way, so the host is no less protected during that
-	// window. The win: workers spawned by an openresty/cfm-edge reload
+	// window. The win: workers spawned by an cfm-edge reload
 	// during cfm restart find snapshot+socket+watcher all ready,
 	// instead of falling through to the self-signed fallback cert and
 	// tripping HSTS in browsers (the original bug PR #883 began
@@ -1772,7 +1772,7 @@ func runDaemon(args []string) {
 	dnat.StartFailSafe(ctx, be)
 	dnat.StartPanelFailSafe(ctx, be)
 
-	// On cold boot the edge service (openresty/cfm-edge) starts long before
+	// On cold boot the edge service (cfm-edge) starts long before
 	// cfm and its workers seed an empty cert store. After our sslcollector
 	// is bound and has loaded at least one cert, reload the edge once so
 	// init_worker_by_lua_block re-runs against the now-ready snapshot.

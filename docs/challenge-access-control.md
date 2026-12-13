@@ -202,7 +202,7 @@ in the same PR.
 - **DNAT mode**: in DNAT, a flagged IP is redirected *before* the in-path
   decision runs, so only the arming-time (B) dimensions (host/ASN/IP/verified_bot)
   take effect there; path/UA/country/method exemptions are honored in
-  in-path OpenResty/Angie mode only. Same class of caveat as the `/.well-known/`
+  in-path edge (cfm-edge) mode only. Same class of caveat as the `/.well-known/`
   two-sided carve-out (`docs/challenge-waf-release-checklist`, CLAUDE.md §6).
 - **Clearance cookie** already short-circuits before the decision (`cfm.lua`
   Step 2b), so a solved browser is unaffected regardless.

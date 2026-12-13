@@ -26,7 +26,7 @@
 //   unknown path             → static/index.html  (fallback)
 //
 // Prefix handling:
-//   OpenResty proxy:  /cfm-admin/foo → OpenResty rewrites → /foo → Go serves.
+//   the edge proxy:  /cfm-admin/foo → the edge rewrites → /foo → Go serves.
 //   Direct port 6061: /cfm-admin/foo → Go's /cfm-admin/ handler strips → /foo.
 
 package webui

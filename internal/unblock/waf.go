@@ -1,6 +1,6 @@
 // internal/unblock/waf.go
 //
-// WAFCleaner abstracts the OpenResty/Lua WAF enforcement planes so the unblock
+// WAFCleaner abstracts the edge Lua WAF enforcement planes so the unblock
 // package can clear them during a "force unblock" without importing the
 // webdetector package (which would create an import cycle: webdetector already
 // imports unblock).
@@ -104,7 +104,7 @@ func SetWAFCleaner(c WAFCleaner) {
 }
 
 // WAFCleanerHook returns the registered WAF cleaner, or nil when none is wired
-// (e.g. DNAT mode with no OpenResty layer). A nil return means "skip the WAF
+// (e.g. DNAT mode with no edge layer). A nil return means "skip the WAF
 // plane", which Do handles gracefully.
 func WAFCleanerHook() WAFCleaner {
 	if v := _wafCleaner.Load(); v != nil {

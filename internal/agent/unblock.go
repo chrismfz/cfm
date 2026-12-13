@@ -61,7 +61,7 @@ func (c *APIClient) processUnblockPart(ctx context.Context, be firewall.Backend,
 			ReportWhy:       "agent",
 			SendAPI:         false,
 			ImunifyWhiteTTL: &whiteTTL,
-			WAF:             unblock.WAFCleanerHook(), // clear OpenResty/Lua WAF planes too (nil in DNAT mode)
+			WAF:             unblock.WAFCleanerHook(), // clear edge Lua WAF planes too (nil in DNAT mode)
 		})
 		logging.LogfAPI("[unblock] unblocked %d IPs in %s (%s)", len(ips), time.Since(start).Round(time.Millisecond), part)
 	}
@@ -96,7 +96,7 @@ func (c *APIClient) confirmUnblock(id int, ipStr string, found *locate.Result, r
 		}
 
 		// Fold any WAF-plane findings into the locate result so they ride back
-		// on the unblock-confirm call. This is how the OpenResty/Lua enforcement
+		// on the unblock-confirm call. This is how the edge Lua enforcement
 		// planes (challenge/block/throttle) surface in cfm-web's fleet-wide
 		// "Found On (where & why)" summary — they never appear in a blocklist
 		// search. Each Location carries an Action (ALLOW/BLOCK/CHALLENGE/MATCH)

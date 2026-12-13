@@ -20,7 +20,7 @@ package mcpserver
 // /api/v1/detectors/config is admin-only and backs the cfm-admin config editor,
 // so it returns detectors.conf VERBATIM — including the two live secrets a
 // node's file may still carry: CHALLENGE_TOKEN (the browser-challenge HMAC
-// signing secret) and OPENRESTY_TOKEN (the edge↔daemon socket-API bearer).
+// signing secret) and EDGE_TOKEN (the edge↔daemon socket-API bearer).
 // They now live in /var/lib/cfm/secrets (hostsecrets), but a node's file keeps
 // the token it was migrated from (the same live secret) until the line is set
 // back to placeholder, and an older binary writes one there. Returning those over
@@ -101,14 +101,14 @@ const dcRedactSentinel = "[redacted]"
 const dcNoteBase = "Values are the BASE /etc/cfm/detectors.conf (what the editor edits); " +
 	"overlay files under /etc/cfm/detectors.d/ are listed by name in overlay_files " +
 	"but their overriding values are NOT merged here — call again with merged=true " +
-	"for the effective view. Secret-valued keys (e.g. CHALLENGE_TOKEN, OPENRESTY_TOKEN) " +
+	"for the effective view. Secret-valued keys (e.g. CHALLENGE_TOKEN, EDGE_TOKEN) " +
 	"are shown as \"[redacted]\"; their presence still confirms they are set."
 
 const dcNoteMerged = "Values are the EFFECTIVE config the daemon runs: the base " +
 	"/etc/cfm/detectors.conf with every /etc/cfm/detectors.d/*.conf overlay merged over it. " +
 	"overrides lists the per-key delta the overlays introduced (base vs effective, and the " +
 	"source overlay file that won each). Secret-valued keys (e.g. CHALLENGE_TOKEN, " +
-	"OPENRESTY_TOKEN) are shown as \"[redacted]\"."
+	"EDGE_TOKEN) are shown as \"[redacted]\"."
 
 // dcShowAnyway keeps a secret-name-shaped key visible because it is a known
 // non-secret an operator wants to audit here. Compared upper-cased.
@@ -142,7 +142,7 @@ func registerDetectorsConfig(srv *mcp.Server, d Deps) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Annotations: readOnly,
 		Name:        "detectors_config",
-		Description: "The parsed detectors.conf for this node WITH VALUES — the 'what is every knob actually set to?' read. Returns config.global plus config.core / config.leniency / config.advanced (each section: name, kind, enabled, and a keys map of the literal configured VALUES — MODE, DRY_RUN, BLOCK durations, thresholds like a challenge_cookie_discard MIN_SOLVES or a solver-farm MIN_SUBNETS/WINDOW), the resolved file path, exists, and overlay_files. Use it to confirm an exact value ('did MIN_SOLVES land at 8?') and to catch a knob left in monitor/observe/dryrun instead of block/enforce across a config that has grown large — neither config_drift (presence + stock-vs-live diffs, no live values) nor detectors_status (runtime activity) nor detectors_srcresolve (source keys only) can show this. Pass merged=true for the EFFECTIVE view the daemon runs: the base file with every /etc/cfm/detectors.d/*.conf overlay merged over it, PLUS overrides — the per-key delta the overlays introduced (base value, effective value, and which overlay file set each). That answers 'which value actually wins, and where does it come from?' in one call; the default (merged=false) returns the base file with overlays listed by name only. Secret-valued keys (CHALLENGE_TOKEN, OPENRESTY_TOKEN, anything secret-name-shaped) are returned as \"[redacted]\" in both the config and overrides — their presence still confirms they are set; redacted_keys lists them. Pairs with config_drift (missing shipped features), detector_coverage (daemon-vs-detector gaps) and detectors_srcresolve (log-source resolution).",
+		Description: "The parsed detectors.conf for this node WITH VALUES — the 'what is every knob actually set to?' read. Returns config.global plus config.core / config.leniency / config.advanced (each section: name, kind, enabled, and a keys map of the literal configured VALUES — MODE, DRY_RUN, BLOCK durations, thresholds like a challenge_cookie_discard MIN_SOLVES or a solver-farm MIN_SUBNETS/WINDOW), the resolved file path, exists, and overlay_files. Use it to confirm an exact value ('did MIN_SOLVES land at 8?') and to catch a knob left in monitor/observe/dryrun instead of block/enforce across a config that has grown large — neither config_drift (presence + stock-vs-live diffs, no live values) nor detectors_status (runtime activity) nor detectors_srcresolve (source keys only) can show this. Pass merged=true for the EFFECTIVE view the daemon runs: the base file with every /etc/cfm/detectors.d/*.conf overlay merged over it, PLUS overrides — the per-key delta the overlays introduced (base value, effective value, and which overlay file set each). That answers 'which value actually wins, and where does it come from?' in one call; the default (merged=false) returns the base file with overlays listed by name only. Secret-valued keys (CHALLENGE_TOKEN, EDGE_TOKEN, anything secret-name-shaped) are returned as \"[redacted]\" in both the config and overrides — their presence still confirms they are set; redacted_keys lists them. Pairs with config_drift (missing shipped features), detector_coverage (daemon-vs-detector gaps) and detectors_srcresolve (log-source resolution).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in detectorsConfigInput) (*mcp.CallToolResult, any, error) {
 		const path = "/api/v1/detectors/config"
 		var q url.Values

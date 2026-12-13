@@ -1,5 +1,5 @@
 // Package safefs is how root touches a path in a directory the edge's user
-// (the cfm group the OpenResty/cfm-edge workers run as) can write — the
+// (the cfm group the cfm-edge workers run as) can write — the
 // scanner's pending dir, the sslcollector dir: never through a symlink
 // planted at the name, never blocking on a FIFO, never writing through a
 // name that already exists. One copy of these rules for every caller.

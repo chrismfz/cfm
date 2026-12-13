@@ -107,7 +107,7 @@ PprofWriteTimeout → SessionCookieTransport → goauth LoadAndSave →
   at `:185`) strips ONE prefix and re-dispatches on the same mux; a path that
   still starts with `/cfm-admin` after that is answered `404`. The edge does
   the same: `location ^~ /cfm-admin/cfm-admin/ { return 404; }`
-  (`configs/openresty.conf:1388`, `:2905`)
+  (`configs/cfm-edge.conf:1600`, `:3112`)
   ahead of the `^~ /cfm-admin/` proxy block, which rewrites one prefix away.
 - **Credentials, in order** (`TokenMiddleware`): bearer / `X-CFM-Token` /
   `Token` header (admin token → admin role; a scoped token from the token store
@@ -163,7 +163,7 @@ PprofWriteTimeout → SessionCookieTransport → goauth LoadAndSave →
   since 2026-11-18), so the panel and webmail ports of the same host are other
   origins. The edge sends the browser's own `Host`, port included, as
   `X-Forwarded-Host` (`map $http_host $cfm_admin_xfh`, falling back to `$host`
-  when HTTP/3 leaves `$http_host` empty: `configs/openresty.conf:214`),
+  when HTTP/3 leaves `$http_host` empty: `configs/cfm-edge.conf:225`),
   while the proxied `Host` is `$host` (no port).
   A failure is `403 {"error":"forbidden"}`, logged as `csrf_reject`.
 - **Logout ignores a cross-site request.** `handleLogout`
@@ -284,7 +284,7 @@ calls; handler files are under `internal/apiserver/` unless noted.
 - `/api/v1/firewall/selftest` via `adminOnlyHandler` (`firewall_selftest_endpoint.go:28`, handler `:31`) — read-only nftlib backend self-diagnostics (EnsureBase timing split, per-set feed writes, `netlink` call counts/timeouts/slow calls), plus `host_probe` on both engines (block/allow batches planned from per-address kernel gets vs whole-set reads, last failed probe) and `frag6_guard` (the CVE-2026-139281 IPv6 fragment guard's wanted state, last check, drop count, last error); node-wide firewall internals.
 - `/api/v1/firewall/feeds` via `adminOnlyHandler` (`firewall_feeds_endpoint.go:26`, handler `:29`) — read-only `cfm.blocklists` feed state (last fetch/OK/apply, HTTP status, error, counts, `api_origin`/`token_sent`; URL query redacted, token never returned); node-wide firewall internals.
 - `/api/v1/firewall/path` via `adminOnlyHandler` (`netfilter_path_endpoint.go:32`, handler `:35`) — read-only host-wide nftables base-chain order and NAT/redirect rules across CFM, Imunify/WebShield, iptables-nft, and other tables. Uses terse ruleset JSON so blocklist set elements are never returned; still exposes node-wide topology and is therefore admin-only.
-- `/unblock` (POST) via `adminOnlyHandler` (`unblock_endpoint.go:48`, handler `:53`) — removes the IP from every blocking plane (nft, cfm.deny, fail2ban, imunify360's drop/captcha/splashscreen lists, OpenResty/Lua WAF), allows it in nft for 24h when a feed lists it (never shortening an allow already there) and gives it a 1h imunify360 white grace entry (not when an operator's white entry for the IP, or for its IPv6 /64, is already there, nor for an IPv6 IP whose /64 imunify wasn't blocking — imunify takes IPv6 only as a /64); host-wide state change with no per-vhost meaning. Consumers are admin-token callers (cfm-web fleet controller, `cfm` CLI).
+- `/unblock` (POST) via `adminOnlyHandler` (`unblock_endpoint.go:48`, handler `:53`) — removes the IP from every blocking plane (nft, cfm.deny, fail2ban, imunify360's drop/captcha/splashscreen lists, the edge's Lua WAF), allows it in nft for 24h when a feed lists it (never shortening an allow already there) and gives it a 1h imunify360 white grace entry (not when an operator's white entry for the IP, or for its IPv6 /64, is already there, nor for an IPv6 IP whose /64 imunify wasn't blocking — imunify takes IPv6 only as a /64); host-wide state change with no per-vhost meaning. Consumers are admin-token callers (cfm-web fleet controller, `cfm` CLI).
 - `/search` (GET) via `adminOnlyHandler` (`search_endpoint.go:36`, handler `:39`) — read-only multi-source locate (nft/cfm.deny/fail2ban/imunify) that enumerates where an arbitrary IP is blocked host-wide; cross-tenant data with no per-vhost scoping.
 - `/debug/pprof/` and the named profilers `/debug/pprof/{cmdline,profile,symbol,trace}` via `adminOnlyHandler` (`apiserver_debug.go:41-45`, `registerPprofHandlers`) — Go runtime profiling (heap/goroutine/allocs/block/mutex dumps, CPU profile, execution trace, daemon command line). Host-global process introspection with no per-vhost meaning, so admin-only. `/debug/pprof/` (`pprof.Index`) fans out to all sub-profiles, so the single gate covers heap/goroutine/allocs/… too, and the `/cfm-admin/debug/pprof/` prefix re-dispatches onto the same mux and inherits it. `PprofWriteTimeoutMiddleware` (write-deadline relaxation for CPU/trace) runs outside the gate. `/debug/pprof` is also excluded from the iframe shell exemption. Audit finding R02.
 - `/api/v1/admin/authcheck` (`token_api.go:130`; admin-only auth probe for the edge `auth_request`; GET, `RequireAdmin` → 200 for admin, 403 for scoped/anonymous; returns no data, `no-store`).
@@ -296,7 +296,7 @@ calls; handler files are under `internal/apiserver/` unless noted.
 - `/api/v1/debug/live`, `/api/v1/debug/capture` (start), `/api/v1/debug/capture/<id>` (status), `/api/v1/debug/export` via `adminOnlyHandler` (`debug_api.go:26-29`; handlers `:38`, `:52`, `:79`, `:98`) — live telemetry snapshot and the debug-capture runbook's capture/export (`docs/debug-capture-runbook.md`).
 - `/api/v1/notifier/config|reload|test|metrics|status|history|history/truncate|validate|preview|backups|backups/diff|backups/restore` via `adminOnlyHandler` (`notifier_api.go:21-54`, `RegisterNotifierEndpoints` `:16`) — notifier configuration, delivery metrics and history; node-wide. `PUT config` takes a whole `config`, or a mutation: `{"enabled": bool}` sets `[notifier] enabled` alone (the page's on/off switch); a body with neither is a 400.
 - `/api/v1/detectors/config|validate|preview|reload|backups|backups/diff|backups/restore|test|live|status|catalog` via `adminOnlyHandler` (`detectors_api.go:77-108`, `RegisterDetectorsEndpoints` `:51`) — `detectors.conf` editing, validation, backups, live state and catalog; node-wide.
-- `/api/v1/system/edge-error-log` (`system_status_endpoint.go:519`, `handleSystemEdgeErrorLog` → `edgelog.TailError`) — `RequireAdmin`; bounded on-demand tail of the edge (OpenResty/Angie) ERROR log with optional grep. Host-wide (all vhosts share one error log), so admin-only by construction. Backs the MCP `edge_error_tail` tool. Same admin-only, allow-listed-path, bounded-tail family as the sibling on-demand log reads `/api/v1/system/ip-forensics`, `/api/v1/system/mysql-log`, and `/api/v1/system/mail-log`.
+- `/api/v1/system/edge-error-log` (`system_status_endpoint.go:519`, `handleSystemEdgeErrorLog` → `edgelog.TailError`) — `RequireAdmin`; bounded on-demand tail of the edge (cfm-edge) ERROR log with optional grep. Host-wide (all vhosts share one error log), so admin-only by construction. Backs the MCP `edge_error_tail` tool. Same admin-only, allow-listed-path, bounded-tail family as the sibling on-demand log reads `/api/v1/system/ip-forensics`, `/api/v1/system/mysql-log`, and `/api/v1/system/mail-log`.
 - `/api/v1/system/lve-cpu` (`system_status_endpoint.go:792`, `handleSystemLVECPU` → `lvecpu.Latest`) — `RequireAdmin`; per-tenant CPU pressure ranking on CloudLinux (every LVE's cores + %-of-limit from the in-memory `/proc/lve/list` sampler). Host-wide (all tenants across all resellers), so admin-only by construction. Backs the MCP `lve_cpu` tool. `available:false` off CloudLinux.
 - `/api/v1/system/account-forensics` (`account_forensics_endpoint.go`, `handleSystemAccountForensics` → `acctforensics.Scanner.Scan`; route in `system_status_endpoint.go` `RegisterSystemStatus`) — `RequireAdmin`, GET; compromise triage of one cPanel account named by `user=` (any account on the node: administrators' logins and emails from its WordPress databases, file paths, crontab lines). Cross-tenant by construction (the caller picks the account), so admin-only; a scoped token gets 403 (`TestAccountForensicsEndpoint`). Backs the MCP `account_forensics` tool. Reads only, on a read-only MySQL session, and only the databases cPanel's map lists for the account; two concurrent scans per node, a third gets 429.
 - `/api/v1/system/wp-checksums` (`wp_checksums_endpoint.go`, `handleSystemWPChecksums` → `acctforensics.Scanner.Checksums`; route in `system_status_endpoint.go` `RegisterSystemStatus`) — `RequireAdmin`, GET; one cPanel account's WordPress core and plugin files (`user=`, optional `install=`, `plugins=`) against wordpress.org's checksums: file paths of any account on the node, so admin-only; a scoped token gets 403 (`TestWPChecksumsEndpoint`). Backs the MCP `wp_checksums` tool. Reads the account's files only; writes only its checksum cache (`/var/lib/cfm/wp-checksums`). Shares `account-forensics`' two slots (429 beyond).
@@ -351,7 +351,7 @@ acts on its own account only.
   registered by `RegisterLoginRoutes` (`:173`); public paths. Login attempts
   are rate-limited per IP and account (`login_rate_limit.go`); at the edge
   `/cfm-admin/login*` additionally runs through `cfm.lua` with a forced
-  challenge (`location ^~ /cfm-admin/login`, `configs/openresty.conf:1396`).
+  challenge (`location ^~ /cfm-admin/login`, `configs/cfm-edge.conf:1608`).
 - `/logout` (`handleLogout`, `login.go:237`) — public path; ignores a
   `Sec-Fetch-Site: cross-site` request (see the pipeline), else destroys the
   goauth session and expires the admin SSO and scoped embed cookies.
@@ -360,7 +360,7 @@ acts on its own account only.
   `/api/v1/embed/code`, sets the scoped embed cookie for that token and
   redirects to `next` (carrying a sanitized `cfmExpectedOrigin`).
   Rate-limited per IP and token. At the edge it has its own exact location
-  (`location = /cfm-admin/api/v1/embed/bootstrap`, `configs/openresty.conf:1446`).
+  (`location = /cfm-admin/api/v1/embed/bootstrap`, `configs/cfm-edge.conf:1660`).
 - `/api/v1/embed/code` (GET, `embed_bootstrap.go:168`) — NOT public: the
   middleware requires a credential, and the handler then looks the presented
   header token up in the scoped-token store, so only a **scoped bearer token**
@@ -418,18 +418,18 @@ package authenticates. Mounted only when an admin token exists (the generated
   `/.well-known/openid-configuration` (`oauth.go:156-158`, handlers `:177`,
   `:190`) — public discovery documents; no protected data.
 
-## Edge-served admin endpoints (cfm-edge / OpenResty)
+## Edge-served admin endpoints (cfm-edge)
 
-Present in `configs/openresty.conf` and its render `configs/cfm-edge.conf`
-(two server blocks each). Everything else under `/cfm-admin/` is proxied to the
-daemon (`location ^~ /cfm-admin/`, `configs/openresty.conf:1420`, `:2937`): one prefix rewritten away, `X-CFM-Base` /
+Present in `configs/cfm-edge.conf`
+(two server blocks). Everything else under `/cfm-admin/` is proxied to the
+daemon (`location ^~ /cfm-admin/`, `configs/cfm-edge.conf:1633`, `:3145`): one prefix rewritten away, `X-CFM-Base` /
 `X-Forwarded-Prefix: /cfm-admin`, `Host $host`, and `X-Forwarded-Host
 $cfm_admin_xfh` (the browser's Host, see CSRF above). `/cfm-admin` alone is a
 `301` to `/cfm-admin/`; `/cfm-admin/cfm-admin/…` is `404`.
 
 ### Admin-only
 
-- `/cfm-admin/lua-stats` (`configs/openresty.conf:1509`, `:3026`) — fleet-wide decision-cache / sslcache /
+- `/cfm-admin/lua-stats` (`configs/cfm-edge.conf:1725`, `:3237`) — fleet-wide decision-cache / sslcache /
   WAF-exclude / WAF-rule-mode stats, rendered inside the edge (Go cannot read
   nginx shdicts). Its admin gate is delegated to Go: `auth_request
   /__cfm_admin_auth_check` → `/api/v1/admin/authcheck` (`RequireAdmin`: `200`
@@ -439,7 +439,7 @@ $cfm_admin_xfh` (the browser's Host, see CSRF above). `/cfm-admin` alone is a
 
 ### Loopback + token only
 
-- `/cfm-admin/purge-ip` (`configs/openresty.conf:1541`, `:3058`) — deletes one IP's keys from the edge's
+- `/cfm-admin/purge-ip` (`configs/cfm-edge.conf:1757`, `:3269`) — deletes one IP's keys from the edge's
   shared dicts during a force unblock; called by the daemon
   (`NginxBridge.purgeShared`). `allow 127.0.0.1; allow ::1; deny all;` is a
   coarse first filter; the Lua module enforces the real peer is loopback

@@ -9,7 +9,7 @@ import (
 
 // RestoreOnStartup re-applies the persisted DNAT intent for the given scope
 // when the cfm daemon starts. It refuses to re-enable DNAT until the edge
-// proxy (openresty/cfm-edge) is actually healthy (TCP listening AND
+// proxy (cfm-edge) is actually healthy (TCP listening AND
 // /__ssl_debug returns 200 over both http and https). This avoids the
 // classic "DNAT was on, system rebooted, edge isn't up yet, all traffic
 // drops" failure mode.

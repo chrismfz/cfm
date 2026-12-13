@@ -10,7 +10,7 @@ import (
 )
 
 // WriteLuaToken atomically writes a Lua module that returns the token string to
-// luaPath. The file is created with mode 0640 (root:cfm) so that OpenResty
+// luaPath. The file is created with mode 0640 (root:cfm) so that the edge
 // workers running as the cfm group can read it, but world cannot.
 // If cfmGID > 0 the file is chowned to root:cfmGID after the write.
 //
@@ -39,7 +39,7 @@ type LuaTokenWriteResult struct {
 
 // WriteLuaTokenToExistingParents writes a Lua token module to each candidate
 // path whose parent directory already exists. Missing parent directories are
-// skipped so mixed OpenResty/cfm-edge migrations can refresh whichever layout is
+// skipped so mixed cfm-edge migrations can refresh whichever layout is
 // present on disk without creating extra trees.
 func WriteLuaTokenToExistingParents(token string, cfmGID int, candidates ...string) []LuaTokenWriteResult {
 	seen := make(map[string]struct{}, len(candidates))
@@ -125,7 +125,7 @@ func writeLuaToken(luaPath, token string, cfmGID int, mkdirParent bool) error {
 // (e.g. a zero-length cfm_token.lua that 403s every /cert and /dumpall). Mirrors
 // writeSnapshotAtomic in snapshot.go.
 //
-// 0640: root owns, cfm group reads (required for OpenResty/cfm-edge workers).
+// 0640: root owns, cfm group reads (required for cfm-edge workers).
 // World has no access. gosec G306 flags anything above 0600 but group-read
 // is intentional here — 0600 would prevent the workers from reading it.
 func writeLuaFileAtomic(luaPath, content string, cfmGID int, errPrefix, logTag, what string) error {
@@ -175,7 +175,7 @@ func writeLuaFileAtomic(luaPath, content string, cfmGID int, errPrefix, logTag, 
 
 // WriteLuaConfig atomically writes a Lua module with sslcollector runtime flags
 // to luaPath (typically /var/lib/cfm/lua/cfm_sslcollector_config.lua).
-// The file is created 0640 (root:cfm) so OpenResty workers can read it.
+// The file is created 0640 (root:cfm) so edge workers can read it.
 // sslcollector.lua loads this file at init_worker time to apply per-daemon config.
 func WriteLuaConfig(luaPath string, offlineCache bool, cfmGID int) error {
 	if !filepath.IsAbs(luaPath) {
@@ -194,7 +194,7 @@ func WriteLuaConfig(luaPath string, offlineCache bool, cfmGID int) error {
 
 // WriteClamavLuaConfig atomically writes a Lua module exposing the clamav
 // Lua-hook on/off switch (typically /var/lib/cfm/lua/cfm_clamav_config.lua).
-// The file is created 0640 (root:cfm) so OpenResty workers can read it.
+// The file is created 0640 (root:cfm) so edge workers can read it.
 // cfm.lua loadfile()s it at init_worker time and forwards `enabled` into
 // cfm_clamav.init({...}); cfm_clamav.notify() short-circuits when
 // CFG.enabled is false, sparing the multipart parse + bridge socket trip
@@ -326,9 +326,9 @@ type WebdetectorBridgeConfig struct {
 }
 
 // WriteWebdetectorBridgeConfig atomically writes a Lua module exposing
-// webdetector → OpenResty/cfm-edge runtime knobs (typically
+// webdetector → cfm-edge runtime knobs (typically
 // /var/lib/cfm/lua/cfm_bridge_config.lua). The file is created 0640 (root:cfm)
-// so OpenResty workers can read it. Both edge entrypoints (cfm.lua and
+// so edge workers can read it. Both edge entrypoints (cfm.lua and
 // cfm_panel.lua) consume it through configs/lua/cfm_bridge_cfg.lua, whose
 // 10s TTL cache means knob changes apply without a proxy reload — only a
 // cfm daemon reload to rewrite this file.

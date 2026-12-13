@@ -211,8 +211,7 @@ access log:
   through a map on `$cfm_upstream`, so a server that never declares it, the
   panel listeners, logs `-` without an "uninitialized variable" warning.)
   An edge conf older than this field just has no `mwhy=`;
-- cfm-edge writes `/var/log/cfm-edge/access.log`; OpenResty writes
-  `/usr/local/openresty/nginx/logs/access.log`. (`access.cfm.log` holds only challenge and
+- cfm-edge writes `/var/log/cfm-edge/access.log`. (`access.cfm.log` holds only challenge and
   block lines.)
 - the same lines are available through the MCP tool `edge_access_tail`.
 
@@ -331,8 +330,7 @@ Keep this order.
    node within about 15 s, and no policy is lost.
 2. Run `cfm webtop site-cache purge --all`.
 3. **Reload the edge proxy while the switch is still `0`**:
-   `cfm-edge -t && systemctl reload cfm-edge`, or
-   `openresty -t && systemctl reload openresty`.
+   `cfm-edge -t && systemctl reload cfm-edge`.
 4. Set `SITE_CACHE = 1` and save.
 
 Why the reload, and why before step 4:
@@ -399,7 +397,7 @@ wildcard too (§6).
 
   Check first that no live conf still names one:
   ```bash
-  grep -rnE 'cache/nginx/cfm_micro([^_]|$)|cache/angie/cfm_' /etc/angie /usr/local/openresty/nginx/conf 2>/dev/null  # expect nothing
+  grep -rnE 'cache/nginx/cfm_micro([^_]|$)|cache/angie/cfm_' /etc/cfm-edge 2>/dev/null  # expect nothing
   rm -rf /var/cache/nginx/cfm_micro /var/cache/angie/cfm_static /var/cache/angie/cfm_micro
   ```
 - **The stats dict** is `lua_shared_dict cfm_cache_stats 8m`, about 65 000

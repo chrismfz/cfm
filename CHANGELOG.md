@@ -28,6 +28,28 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `stack` and `sets.tcpfp`; on the cfm-admin Reject groups page in the
   drill-down. Per client these separate farms from people (people with input
   showed 0–5 % SYN mismatch, farm passes ~50 %); nothing decides on them.
+### Changed
+- Docs, code comments, the reference configs' comments and `cfm help` no
+  longer describe Angie or OpenResty as a supported edge: cfm-edge is the only
+  one. Dated incident notes and measurements that name them are kept.
+- The in-path edge's `[webdetector]` keys are renamed `OPENRESTY_*` →
+  `EDGE_*`: `EDGE_SOCK`, `EDGE_TOKEN`, `EDGE_OK_IP_TTL`, `EDGE_BRIDGE_TRACE`.
+  The old names are still read, so no node's `detectors.conf` needs an edit:
+  the new name wins when one file sets both, and a `detectors.d` overlay that
+  still writes the old name overrides an earlier layer's new one. Config drift
+  counts either spelling as the key. The stock file keeps `OPENRESTY_SOCK`
+  and `OPENRESTY_TOKEN` (a rollback to an older binary needs them), and the
+  bridge token's file in `/var/lib/cfm/secrets/` keeps its name
+  (`openresty_token`), so every node keeps its token. `cfm dnat` also reads
+  the worker user from `EDGE_USER` (before `OPENRESTY_USER`).
+
+### Fixed
+- The web detector's default bridge socket is now `/var/run/cfm/cfm_nginx.sock`,
+  the path the edge Lua dials and the stock `EDGE_SOCK` value. It was
+  `/var/run/cfm_nginx.sock`, so a `detectors.conf` with neither `EDGE_SOCK`
+  nor `OPENRESTY_SOCK` would have left the edge without its bridge. No node
+  ran into it: all 8 edge nodes set the key (checked 2026-12-13). A test now
+  pins the Go default, the stock value and every Lua module's path equal.
 
 ## 2026.12.13
 

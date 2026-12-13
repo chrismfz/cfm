@@ -97,13 +97,13 @@ type Config struct {
 	// Default: false.
 	ChallengeLogSuppressed bool
 
-	// OpenResty integration (optional)
+	// In-path edge (cfm-edge) bridge
 	// OPENRESTY_MODE is deprecated and ignored: the edge decision bridge is
 	// always on (docs/edge-unification-plan.md Phase 1).
-	OpenRestySock        string        // OPENRESTY_SOCK  = /var/run/cfm_nginx.sock
-	OpenRestyToken       string        // OPENRESTY_TOKEN = sometoken
-	OpenRestyOkIPTTL     time.Duration // OPENRESTY_OK_IP_TTL, default 0 = cookie-only (no IP ok-state)
-	OpenRestyBridgeTrace bool          // OPENRESTY_BRIDGE_TRACE = 0|1
+	OpenRestySock        string        // EDGE_SOCK (formerly OPENRESTY_SOCK); stock /var/run/cfm/cfm_nginx.sock, the edge Lua's path
+	OpenRestyToken       string        // EDGE_TOKEN (formerly OPENRESTY_TOKEN); the token itself lives in /var/lib/cfm/secrets
+	OpenRestyOkIPTTL     time.Duration // EDGE_OK_IP_TTL (formerly OPENRESTY_OK_IP_TTL), default 0 = cookie-only (no IP ok-state)
+	OpenRestyBridgeTrace bool          // EDGE_BRIDGE_TRACE (formerly OPENRESTY_BRIDGE_TRACE) = 0|1
 
 	// How long the solved cookie (cfm_ok) should live (challenge server).
 	// If 0, detector register will default it to CHALLENGE_COOLDOWN.
@@ -125,7 +125,7 @@ type Config struct {
 	IP404Count int
 	IP403Count int
 
-	// WAF-origin 403s reported via POST /nginx/observe (OpenResty cfm_waf.lua).
+	// WAF-origin 403s reported via POST /nginx/observe (the edge's cfm_waf.lua).
 	// Counted separately so a distinct threshold and alert kind (WEB/403WAF) can be used.
 	IP403WAFCount int // IP403WAF_COUNT; 0 = off (the default)
 
@@ -530,7 +530,7 @@ func (c *Config) FillDefaults() {
 		c.ChallengeAbuseCooldown = 30 * time.Minute
 	}
 
-	// OpenResty solved-ok IP/host/scope cache TTL.
+	// Edge solved-ok IP/host/scope cache TTL.
 	// 0 means cookie-only and must not be defaulted here.
 	// Detector registration is responsible for missing-key defaults.
 	if c.OpenRestyOkIPTTL < 0 {

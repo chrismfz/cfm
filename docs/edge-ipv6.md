@@ -107,9 +107,8 @@ the same reason when it leaves a node on IPv4.
    on IPv6 from its first start.
 5. **`systemctl reload` of the edge does not re-decide.** A restart re-checks
    the kept files (`prestart`), but only `render` turns IPv6 on.
-6. **One engine only.** `render cfm-edge` or `render OpenResty` acts on
-   that engine and leaves the other alone. A plain `render` walks every
-   engine found, which is what the OpenResty installer runs.
+6. **One engine.** cfm-edge is the only engine the script walks since
+   2026-12-13; `render cfm-edge` and a plain `render` do the same thing.
 7. **It stays on IPv4 by itself** when the host has no IPv6 stack or no global
    IPv6 address, when the origin does not listen on IPv6 on 80 and 443, when
    a tenant holds `[::]:9080` / `[::]:9043`, or when the main conf predates
@@ -137,11 +136,11 @@ the same reason when it leaves a node on IPv4.
 
 | Piece | What it does |
 |---|---|
-| `configs/openresty.conf`, `configs/cfm-edge.conf` (rendered from openresty.conf) | each listener `server{}` includes `cfm-listen-v6-http.con[f]` / `cfm-listen-v6-https.con[f]` from the engine's conf dir (`/etc/cfm-edge`, `/usr/local/openresty/nginx/conf`). The glob makes an **absent file mean IPv4 only**, not a failed config test. |
+| `configs/cfm-edge.conf` | each listener `server{}` includes `cfm-listen-v6-http.con[f]` / `cfm-listen-v6-https.con[f]` from `/etc/cfm-edge` (lines 1104 and 1823). The glob makes an **absent file mean IPv4 only**, not a failed config test. |
 | `scripts/cfm-edge-listen-v6.sh` | decides, writes or removes the two files (`listen [::]:9080;` and `listen [::]:9043 ssl;` + `quic reuseport`), runs the engine's own config test after a change and removes them again if it fails. Always exits 0. A `render` that writes the files reloads a running edge at once and checks (`/proc/net/tcp6`) that it listens on `[::]:9080` and `[::]:9043`; if not, it removes them and reloads back. A `render` that removes files a running edge listens with reloads it too. `prepare`, `prestart` and `deploy` never reload. |
 | `cfm-edge-listen-v6.service` (`configs/`, installed to `/etc/systemd/system/`) | oneshot running the script (`prestart`) before every edge start; `TimeoutStartSec=60`. |
-| drop-in `openresty.service.d/cfm-listen-v6.conf`, `cfm-edge.service.d/cfm-listen-v6.conf` | `Wants=` + `After=` that unit, so it runs **before** the edge unit's own `ExecStartPre` config test (a drop-in `ExecStartPre` would run after it, too late). `Wants=`, not `Requires=`: the edge starts if the unit fails. The deploy removes the `angie.service.d` one older packages installed (Angie support was removed 2026-12-13). |
-| `package-proxy-config-deploy.sh` (`deploy_edge_listen_v6`) | on every package install/upgrade: installs the unit and drop-ins, then runs the script (`deploy`) after the new edge configs are deployed: it keeps or removes files (prestart's rules) but never writes new ones and never reloads, so an upgrade never turns IPv6 on. It never rewrites a kept file either (a changed body is `render`'s to apply), and when it removes files a running edge listens with it says to reload. The installer `install-openresty.sh` runs `render`, after `cfm realip fix`; `install-edge.sh` runs `prepare cfm-edge` (scoped with `CFM_EDGE_ENGINES` too): render's decision, the default included, so it writes and tests cfm-edge's files, but it never reloads (that installer must not touch the live edge; the files apply when the operator starts cfm-edge). |
+| drop-in `cfm-edge.service.d/cfm-listen-v6.conf` | `Wants=` + `After=` that unit, so it runs **before** the edge unit's own `ExecStartPre` config test (a drop-in `ExecStartPre` would run after it, too late). `Wants=`, not `Requires=`: the edge starts if the unit fails. The deploy removes the `angie.service.d` and `openresty.service.d` ones older packages installed (Angie and OpenResty support were removed 2026-12-13). |
+| `package-proxy-config-deploy.sh` (`deploy_edge_listen_v6`) | on every package install/upgrade: installs the unit and drop-ins, then runs the script (`deploy`) after the new edge configs are deployed: it keeps or removes files (prestart's rules) but never writes new ones and never reloads, so an upgrade never turns IPv6 on. It never rewrites a kept file either (a changed body is `render`'s to apply), and when it removes files a running edge listens with it says to reload. `install-edge.sh` runs `prepare cfm-edge` (scoped with `CFM_EDGE_ENGINES` too): render's decision, the default included, so it writes and tests cfm-edge's files, but it never reloads (that installer must not touch the live edge; the files apply when the operator starts cfm-edge). |
 
 ## The decision
 
@@ -210,14 +209,14 @@ some shells on a read-only fs); when it cannot, it decides and changes nothing
 (gotcha 10). A file already right is compared in memory, never rewritten, so
 an edge start writes nothing.
 
-`prestart` walks **every** engine, whichever edge unit is starting:
-`cfm-edge-listen-v6.service` is pulled in by the drop-in on each edge unit,
-and systemd tells it nothing about which one (only a template unit per edge
-could); the walk is also what removes a stopped or removed engine's stale
-files. So on a node prepared with `install-edge.sh` whose live edge is still
-OpenResty, each of its starts config-tests the idle cfm-edge once
-it has IPv6 files, and `nginx -t` creates every log its config names. The
-script removes the **empty** files that test created in `/var/log/cfm-edge`
+`prestart` walks **every** engine found, whichever edge unit is starting
+(cfm-edge is the only one since 2026-12-13): `cfm-edge-listen-v6.service` is
+pulled in by the drop-in on the edge unit, and systemd tells it nothing about
+which one; the walk is also what removes a stopped or removed engine's stale
+files. Before 2026-12-13, on a node prepared with `install-edge.sh` whose live
+edge was still OpenResty, each start config-tested the idle cfm-edge once it
+had IPv6 files, and `nginx -t` creates every log its config names. The
+script removes the **empty** files such a test created in `/var/log/cfm-edge`
 again (never a file that was there before or has content, and nothing while
 cfm-edge may run: a unit not `inactive` / `failed` / `unknown`, or a
 `cfm-edge` process), the rule `install-edge.sh` applies to its own tests;
@@ -241,9 +240,8 @@ ready (run `cfm edge realip fix` first, so the origin trusts `::1`);
 run the script with `render` (`cfm edge ipv6 on [engine]` / `cfm edge ipv6
 off` edit the line and render in one step; `off` is node-wide and renders
 every engine). An engine name after the action
-(`render cfm-edge`, `render OpenResty`) acts on that engine
-alone, never the other (`install-edge.sh` runs `prepare cfm-edge`; the
-OpenResty installer renders every engine found). An older script ignores the name and
+(`render cfm-edge`) acts on that engine
+alone (`install-edge.sh` runs `prepare cfm-edge`). An older script ignores the name and
 renders every engine, so an installer that may meet one checks for the
 argument first (`grep -q '\[engine\]' <script>`). When it writes the files it reloads a running edge and
 checks (`/proc/net/tcp6`) that it listens on IPv6, else removes them and

@@ -282,7 +282,7 @@ func TestPopulateConntrackUsage(t *testing.T) {
 	}
 }
 
-// A host with no openresty/cfm-edge/nginx at all (mailcow in docker, a
+// A host with no cfm-edge/nginx at all (mailcow in docker, a
 // nameserver) is not "down" — unless DNAT redirects traffic to an edge that
 // is not there.
 func TestDeriveFrontendWorking_NoFrontendIsNotDown(t *testing.T) {

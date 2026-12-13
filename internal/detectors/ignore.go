@@ -287,7 +287,7 @@ func (ig *IPIgnore) WriteLuaCache(path string) error {
 	}
 	// Force the on-disk mode to 0640 independently of the daemon's umask.
 	// os.WriteFile's perm arg is umask-filtered, so under a hardened service
-	// umask of 0077 the file lands 0600 — the `cfm`-group openresty worker
+	// umask of 0077 the file lands 0600 — the `cfm`-group edge worker
 	// then can't read it, loadfile() returns nil (no panic, nothing logged),
 	// the ignore-nets ranges load empty, and the entire IGNORE_IPS/NETS edge
 	// bypass (cfm.lua is_self_origin → Step 0a hard-bypass) goes SILENTLY dead

@@ -120,7 +120,7 @@ func RegisterTokenManagementEndpoints(m *http.ServeMux, store *TokenStore) {
 
 	// ── GET /api/v1/admin/authcheck ───────────────────────────────────────────
 	// Admin-only auth probe for the edge proxy's `auth_request`. Admin endpoints
-	// that are rendered entirely inside OpenResty/cfm-edge (lua-stats: Go cannot read
+	// that are rendered entirely inside cfm-edge (lua-stats: Go cannot read
 	// nginx shdicts) delegate their admin gate to this endpoint — auth_request
 	// only cares about the status line: 200 for an authenticated admin, 403 for a
 	// scoped token or anonymous. Returns no data by design.

@@ -20,7 +20,7 @@ paths (edge Lua vs nft DNAT redirect) and two panel policies (`cfm.lua` vs
 
 | | What it is | Status |
 |---|---|---|
-| **Edge DNAT** (`cfm dnat on/off`) | Unconditional `:80/:443 → :9080/:9043`, how all web traffic enters the Angie/OpenResty edge (`internal/dnat/status.go:11-12`). | Kept: it is edge mode's traffic feed. |
+| **Edge DNAT** (`cfm dnat on/off`) | Unconditional `:80/:443 → :9080/:9043`, how all web traffic enters the edge (cfm-edge) (`internal/dnat/status.go:11-12`). | Kept: it is edge mode's traffic feed. |
 | **Panel DNAT** (`cfm dnat cpanel on/off`) | `2082→12082 … 2222→12222` (`internal/firewall/panel_dnat.go:12`), putting cPanel/WHM/webmail/DA ports behind CFM's panel listeners (`configs/cfm-panel-listeners.conf.in`). | Kept. |
 | **Challenge DNAT** (`challenge_v4/v6` sets, `challenge_guard` chain, the daemon's TLS listener on 9099) | Legacy per-IP enforcement: flagged IPs redirected to the daemon's own challenge listener. | **Retired.** |
 
@@ -31,7 +31,7 @@ cleanup that sheds leftover state on every `EnsureBase`
 longer publishes a `dnat_challenge` feature (`internal/cli/firewall_status.go:244-247`,
 pinned by `firewall_status_test.go:74`). Challenges are served only in-path
 by the edge Lua, which proxies plain HTTP to the challenge server on
-`127.0.0.1:9098` (`configs/openresty.conf:882`). The edge clearance cookie is
+`127.0.0.1:9098` (`configs/cfm-edge.conf:987`). The edge clearance cookie is
 the only clearance model.
 
 ---
@@ -130,7 +130,7 @@ Drift fixes:
 - the authoritative clearance-cookie TTL (`CHALLENGE_COOKIE_LIFE` chain)
   published to the edge as `cookie_life_sec` (`configs/lua/cfm_bridge_cfg.lua:77`,
   used by `cfm.lua:185` and `cfm_panel.lua:964-971`);
-- `lua_shared_dict cfm_panel_state` declared (`configs/openresty.conf:143`);
+- `lua_shared_dict cfm_panel_state` declared (`configs/cfm-edge.conf:151`);
 - the dead `$cfm_panel_fail_mode` removed.
 
 ### Phase 1

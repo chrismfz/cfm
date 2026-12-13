@@ -78,7 +78,7 @@ type socketProbeDetailed struct {
 func isRoot() bool { return os.Geteuid() == 0 }
 
 func detectWorkerUser() string {
-	for _, env := range []string{"OPENRESTY_USER", "NGINX_WORKER_USER", "WORKER_USER"} {
+	for _, env := range []string{"EDGE_USER", "OPENRESTY_USER", "NGINX_WORKER_USER", "WORKER_USER"} {
 		if v := strings.TrimSpace(os.Getenv(env)); v != "" {
 			return v
 		}
@@ -645,8 +645,8 @@ func normalizeEdgeService(s string) string {
 	if s == "" {
 		return ""
 	}
-	// File-precedence order: OpenResty first, because an OpenResty process
-	// line also contains "nginx".
+	// File-precedence order: an engine's process line also contains "nginx",
+	// so an engine is matched before plain nginx.
 	for _, ep := range edgeengine.InFileOrder() {
 		if ep.Name == "cfm-edge" {
 			if isCfmEdgeProcess(s, ep) {

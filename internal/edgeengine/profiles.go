@@ -65,7 +65,7 @@ func (p Profile) LogPath(name string) string { return p.LogDir + "/" + name }
 // Profiles, in detection order (see the package comment above).
 var Profiles = []Profile{
 	{
-		// cfm-edge: CFM's own edge package (nginx.org nginx + the OpenResty Lua
+		// cfm-edge: CFM's own edge package (nginx.org nginx + the edge Lua
 		// set, chrismfz/cfm-edge), laid out like a distro package. CFM's Lua
 		// lives in the shared /var/lib/cfm/lua from day one, so it has no
 		// legacy Lua dir. Its config hook is a CFM sidecar, not nginx.conf:

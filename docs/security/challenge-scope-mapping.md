@@ -107,7 +107,7 @@ this doc:
   vhost-less scoped token is denied. See
   `docs/endpoint_scope_inventory.md` and `docs/challenge-access-control.md`.
 - **DNAT vs in-path:** the downgrade runs in the in-path decision, so
-  path/UA/country/method dimensions apply in OpenResty/Angie mode only; in DNAT
+  path/UA/country/method dimensions apply in in-path edge mode only; in DNAT
   mode a flagged IP is redirected before the in-path decision, so only
   host/ASN/IP-level intent takes effect there (same class of caveat as the
   `/.well-known/` two-sided treatment).
