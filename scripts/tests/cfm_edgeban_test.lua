@@ -295,6 +295,8 @@ check(eb.step("203.0.113.5", nil, decode) == "block", "step without a client sti
 eb.static_gate()
 check(exited == 403 and ngx.var.cfm_upstream == "cfm_block" and ngx.header["X-CFM-Edge-Ban"] == "1",
   "static gate blocks a banned proxied client in enforce mode")
+check(ngx.header["Cache-Control"] == "private, no-store",
+  "static gate's 403 is never cacheable by a CDN in front")
 exited = nil
 ngx.var.remote_addr = "192.0.2.1"
 eb.static_gate()

@@ -183,6 +183,9 @@ end
 function M.static_gate()
   local ok, addr = pcall(function() return ngx.var.remote_addr end)
   if not ok or M.verdict(addr) ~= "block" then return end
+  -- A refusal of this client only: a CDN must never keep it for others. Set
+  -- on its own, so a failed variable write below cannot skip it.
+  pcall(function() ngx.header["Cache-Control"] = "private, no-store" end)
   pcall(function()
     ngx.var.cfm_upstream = "cfm_block"
     ngx.header["X-CFM-Action"] = "block"
