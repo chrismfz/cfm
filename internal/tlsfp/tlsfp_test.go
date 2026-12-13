@@ -507,6 +507,11 @@ func TestTLSRTTAndTCPFPFixture(t *testing.T) {
 		if want == "" && got != "" {
 			t.Errorf("%s %q: the edge drops it, Parse kept %q", kind, raw, got)
 		}
+		// a rejected value of safe characters must reach the shape check:
+		// the tuple parses, only the field reads empty
+		if want == "" && !strings.ContainsAny(val, " ;") && !ok {
+			t.Errorf("%s %q: the whole tuple was refused, not just the field", kind, raw)
+		}
 		n++
 	}
 	if n < 20 {

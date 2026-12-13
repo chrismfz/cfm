@@ -317,6 +317,9 @@ function M.value(with_h2)
     elseif rtt ~= "" then
       tail = string.rep("|", 10 - nf) .. "|" .. rtt
     end
+    if tail ~= "" and #v + #tail > MAX_TOTAL and rtt ~= "" then
+      tail = string.rep("|", 10 - nf) .. "|" .. rtt -- field 11 alone
+    end
     if tail ~= "" and #v + #tail <= MAX_TOTAL then
       v = v .. tail
     end

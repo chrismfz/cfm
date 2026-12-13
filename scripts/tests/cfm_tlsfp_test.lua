@@ -450,6 +450,21 @@ vars.cfm_tcpfp = TCP_RAW
 vars.remote_addr = "203.0.113.7"
 vars.realip_remote_addr = "172.70.1.1"
 check(fp.value(true) == nil, "proxied: no fingerprint, no rtt, no tcpfp")
+-- at the bound: when 11 and 12 do not fit together, 11 alone is kept;
+-- neither cuts fields 1-7
+do
+  reset()
+  vars.ssl_protocol = "TLSv1.3"
+  vars.ssl_ciphers = string.rep("x", 1000)
+  local base0 = #fp.value()
+  local rtt_tail = 4 + #RTT                  -- "|||" .. "|" .. RTT
+  vars.ssl_curves = string.rep("y", 2048 - base0 - rtt_tail)
+  vars.cfm_tls_rtt = RTT
+  vars.cfm_tcpfp = TCP_RAW
+  local got = fp.value(true)
+  check(got ~= nil and #got == 2048 and got == fp.value() .. "|||" .. "|" .. RTT,
+    "no room for 12: field 11 alone, fields 1-7 kept (" .. tostring(got and #got) .. ")")
+end
 -- the shared fixture (internal/tlsfp reads the same file)
 do
   local here = (arg and arg[0] or ""):match("^(.*)/[^/]*$") or "."
