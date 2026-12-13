@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   groupsPath, groupPath, isRefusingGrain, countRows, refusingGrains, farmStandsOut, sortGroups,
   relTime, fmtWhen, fmtPct, fmtInt, deviceLabel, signatureText, topText, setSections, hourBars,
-  solverSide, rulesLine, membersText, errorText,
+  solverSide, rulesLine, membersText, errorText, stackParts, SET_ORDER,
 } from "./groups-model.js";
 
 const NOW = Date.UTC(2026, 11, 9, 12, 0, 0);
@@ -118,4 +118,13 @@ test("rules line, members, errors", () => {
   assert.equal(errorText({ message: "x", data: { error: "no live group with that id" } }), "no live group with that id");
   assert.equal(errorText({ message: "boom" }), "boom");
   assert.equal(errorText(null), "request failed");
+});
+
+test("stack: shares over the rejects that carried them, - over none, the no-TCP count only when there are some", () => {
+  assert.deepEqual(stackParts(null), []);
+  assert.deepEqual(stackParts(undefined), []);
+  const p = stackParts({ relay: { pct: 66, n: 15 }, relay_unk: 3, syn_mis: { pct: 0, n: 0 }, relay_and_syn_mis: { pct: 40, n: 1200 } });
+  assert.deepEqual(p.map((x) => [x.k, x.v]), [["Relay", "66% of 15"], ["SYN mismatch", "-"], ["Both", "40% of 1 200"], ["No TCP figure", "3"]]);
+  assert.equal(stackParts({ relay: { pct: 10, n: 2 }, relay_unk: 0 }).length, 3);
+  assert.ok(SET_ORDER.includes("tcpfp"));
 });

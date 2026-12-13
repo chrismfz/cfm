@@ -20,6 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- Reject groups: each group now shows its rejects' stack (display only):
+  the share that came through a relay (`tls_rtt`), the share whose SYN does
+  not match the UA's OS (`tcpfp`), both at once, and the SYN layouts as a
+  set. In the API (`/api/v1/challenge/groups`, MCP `challenge_groups`) as
+  `stack` and `sets.tcpfp`; on the cfm-admin Reject groups page in the
+  drill-down. Per client these separate farms from people (people with input
+  showed 0–5 % SYN mismatch, farm passes ~50 %); nothing decides on them.
 ### Changed
 - Docs, code comments, the reference configs' comments and `cfm help` no
   longer describe Angie or OpenResty as a supported edge: cfm-edge is the only
