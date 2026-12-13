@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.13
+
 ### Removed
 - OpenResty support. cfm-edge is the only edge now: `install-openresty.sh`,
   `configs/openresty.conf`, its TSV-log include, the render script and its
@@ -34,8 +38,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   reloaded; move the node to cfm-edge with `install-edge.sh`, whose report
   still names a running OpenResty as the edge to switch from). Package removal still cleans every
   old OpenResty path.
-
-## 2026.12.13
 
 ### Changed
 - Challenge shadow: the per-request edge readings (`conn_new` / `tls_rs` /
