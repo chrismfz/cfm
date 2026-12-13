@@ -273,6 +273,20 @@ do
   check(c[17] == '{"sf":16,"cr":1,"rs":0,"ck":0}', "malformed stack values dropped (" .. tostring(c[17]) .. ")")
   _G.__ja4, _G.__ja4n = nil, nil
   v.cfm_tls_rtt, v.cfm_tcpfp = nil, nil
+  -- $tcpinfo_rtt (step 5): microseconds, on a connection's first request only
+  v.tcpinfo_rtt = "15234"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(c[17] == '{"sf":16,"cr":1,"rs":0,"trt":15234,"ck":0}', "trt on cr 1 (" .. tostring(c[17]) .. ")")
+  v.connection_requests = "2"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(c[17] == '{"sf":16,"cr":2,"ck":0}', "no trt on a reused connection (" .. tostring(c[17]) .. ")")
+  v.connection_requests = "1"
+  for _, bad in ipairs({ "0", "-1", "abc", "60000001", "1.5e9", "15.5", "0x10" }) do
+    v.tcpinfo_rtt = bad
+    c = cols(line_for(v, nil, FORM, {}))
+    check(not c[17]:find('"trt"', 1, true), "trt " .. bad .. " left out (" .. tostring(c[17]) .. ")")
+  end
+  v.tcpinfo_rtt = nil
   local p = var("POST", "/my-account/?action=register")
   p.connection_requests = "2"
   c = cols(line_for(p, "email=a%40b.c&register=1", FORM, {}))
