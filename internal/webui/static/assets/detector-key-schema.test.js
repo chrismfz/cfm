@@ -58,11 +58,12 @@ test('no hand-written entry carries an int / duration / bool / float type', () =
 });
 
 test('0 passes only for a duration whose reader defaults to 0', () => {
-  setDetectorKeyTypes({ KILL_WINDOW: 'duration', OPENRESTY_OK_IP_TTL: 'duration0' });
+  setDetectorKeyTypes({ KILL_WINDOW: 'duration', EDGE_OK_IP_TTL: 'duration0', OPENRESTY_OK_IP_TTL: 'duration0' });
   assert.notEqual(schemaValueError(lookupDetectorKeySchema('KILL_WINDOW'), '0'), '');
   assert.equal(schemaValueError(lookupDetectorKeySchema('KILL_WINDOW'), '10m'), '');
   assert.equal(schemaValueError(lookupDetectorKeySchema('OPENRESTY_OK_IP_TTL'), '0'), '');
   assert.equal(schemaValueError(lookupDetectorKeySchema('OPENRESTY_OK_IP_TTL'), '45m'), '');
+  assert.equal(schemaValueError(lookupDetectorKeySchema('EDGE_OK_IP_TTL'), '0'), '');
   assert.equal(schemaValueError(null, 'anything'), '');
   setDetectorKeyTypes({});
 });

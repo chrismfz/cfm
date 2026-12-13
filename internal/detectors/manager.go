@@ -902,7 +902,22 @@ func resolveHostTokens(confWD KV, confKnown bool) (challenge, bridge string) {
 		return tok
 	}
 	return resolve(hostsecrets.ChallengeToken, hostsecrets.ChallengeToken),
-		resolve(hostsecrets.BridgeToken, detconf.EdgeKey(confWD, "EDGE_TOKEN"))
+		resolve(hostsecrets.BridgeToken, bridgeTokenConfKey(confWD))
+}
+
+// bridgeTokenConfKey is the detectors.conf line a node's bridge token is
+// migrated from when the store has none: EDGE_TOKEN, or OPENRESTY_TOKEN when
+// only that one holds a usable token (a binary from before the store wrote
+// the live token into OPENRESTY_TOKEN, and the new stock beside it carries
+// EDGE_TOKEN = placeholder: taking the placeholder would change the token).
+func bridgeTokenConfKey(confWD KV) string {
+	key := detconf.EdgeKey(confWD, "EDGE_TOKEN")
+	if key == "EDGE_TOKEN" &&
+		!hostsecrets.UsableFor(hostsecrets.BridgeToken, kvStrClean(confWD, "EDGE_TOKEN", "")) &&
+		hostsecrets.UsableFor(hostsecrets.BridgeToken, kvStrClean(confWD, "OPENRESTY_TOKEN", "")) {
+		return "OPENRESTY_TOKEN"
+	}
+	return key
 }
 
 // helpers for autoblock

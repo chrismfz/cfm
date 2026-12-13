@@ -61,8 +61,8 @@ import (
 
 // ── Config fields (add these to webdetector.Config) ──────────────────────────
 //
-//   OpenRestySock  string        // OPENRESTY_SOCK  = /var/run/cfm_nginx.sock
-//   OpenRestyToken string        // OPENRESTY_TOKEN = sometoken
+//   OpenRestySock  string        // EDGE_SOCK (formerly OPENRESTY_SOCK)
+//   OpenRestyToken string        // EDGE_TOKEN (formerly OPENRESTY_TOKEN)
 //
 // Already done in webdetector_config.go; referenced here for clarity.
 

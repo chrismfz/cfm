@@ -3,6 +3,7 @@ package detconf
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -24,7 +25,7 @@ func TestEdgeKey(t *testing.T) {
 		}
 	}
 	for k, old := range LegacyEdgeKeys {
-		if k[:5] != "EDGE_" || old[:10] != "OPENRESTY_" || k[5:] != old[10:] {
+		if !strings.HasPrefix(k, "EDGE_") || !strings.HasPrefix(old, "OPENRESTY_") || strings.TrimPrefix(k, "EDGE_") != strings.TrimPrefix(old, "OPENRESTY_") {
 			t.Errorf("LegacyEdgeKeys %q -> %q: an EDGE_<x> key maps to OPENRESTY_<x>", k, old)
 		}
 	}

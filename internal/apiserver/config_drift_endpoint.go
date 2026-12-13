@@ -252,7 +252,28 @@ func diffDetectorsConfig(stock, live detconf.Sections) configdrift.DetectorsRepo
 		return set
 	}
 	rep.MissingKeys = dropKeyRefs(rep.MissingKeys, func(k configdrift.KeyRef) bool { return has(live, k) })
-	rep.ExtraKeys = dropKeyRefs(rep.ExtraKeys, func(k configdrift.KeyRef) bool { return has(stock, k) })
+	rep.ExtraKeys = dropKeyRefs(rep.ExtraKeys, func(k configdrift.KeyRef) bool {
+		if !has(stock, k) {
+			return false
+		}
+		// A live old-name line whose new name is the stock key (stock
+		// OPENRESTY_OK_IP_TTL is now EDGE_OK_IP_TTL) is still compared, or
+		// a non-default value would show nowhere. Only the edge knobs get
+		// here; both token and socket lines ship under both names, so they
+		// are never an extra and never reach this comparison.
+		p, _ := detconf.EdgeKeyPartner(k.Key)
+		sv := strings.Trim(strings.TrimSpace(stock.ByName[k.Section][p]), `"`)
+		lv := strings.Trim(strings.TrimSpace(live.ByName[k.Section][k.Key]), `"`)
+		if _, liveHasPartner := live.ByName[k.Section][p]; !liveHasPartner && sv != lv {
+			rep.ValueDiffs++
+			if len(rep.ValueSamples) < 10 {
+				rep.ValueSamples = append(rep.ValueSamples, configdrift.ValueRef{
+					Section: k.Section, Key: k.Key + " (" + p + ")", Stock: sv, Live: lv,
+				})
+			}
+		}
+		return true
+	})
 	return rep
 }
 

@@ -196,3 +196,17 @@ func TestDiffDetectorsConfig_EdgeKeySpellings(t *testing.T) {
 		t.Fatalf("ExtraKeys=%v, want %v", rep.ExtraKeys, wantExtra)
 	}
 }
+
+// An old-name line whose new name is the stock key is still compared: a
+// non-default OPENRESTY_OK_IP_TTL must show as a value diff.
+func TestDiffDetectorsConfig_OldNameValueStillCompared(t *testing.T) {
+	stock := detconf.Sections{ByName: map[string]detconf.KV{"webdetector": {"EDGE_OK_IP_TTL": "0"}}}
+	live := detconf.Sections{ByName: map[string]detconf.KV{"webdetector": {"OPENRESTY_OK_IP_TTL": "45m"}}}
+	rep := diffDetectorsConfig(stock, live)
+	if rep.ValueDiffs != 1 || len(rep.ValueSamples) != 1 || rep.ValueSamples[0].Live != "45m" {
+		t.Fatalf("ValueDiffs=%d samples=%v, want the 45m against stock 0", rep.ValueDiffs, rep.ValueSamples)
+	}
+	if len(rep.ExtraKeys) != 0 || len(rep.MissingKeys) != 0 {
+		t.Fatalf("extra=%v missing=%v, want none", rep.ExtraKeys, rep.MissingKeys)
+	}
+}
