@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.13
+
 ### Added
 - Ingest: TCP RTT against the GeoIP country (SHADOW): the extension
   column carries `$tcpinfo_rtt` on a connection's first request (`trt`, a
@@ -29,8 +33,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   median: a database "GR" address 200 ms away is not where the database
   puts it). The expected RTT is the vhost's own median per country, never
   a distance table. Nothing decides on it.
-
-## 2026.12.13
 
 ### Added
 - Ingest: browser-header coherence (SHADOW): the extension column carries
