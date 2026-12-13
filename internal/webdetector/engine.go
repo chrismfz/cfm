@@ -91,6 +91,9 @@ type LogRec struct {
 	// -1 not reported: plain HTTP, an older module, a file tailer).
 	ConnReq    int
 	TLSResumed int8
+	// JA4N / TLSRTT / TCPFP: the stack per request from the same column
+	// (ingest_ext.go, step 2); "" = not reported.
+	JA4N, TLSRTT, TCPFP string
 }
 
 // parseTSV reads the 12-column TSV of the file tailers (access_cfm_tsv.log,
@@ -176,6 +179,9 @@ func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 		Pixel:        upstreamCol && isVerifyBeaconLine(f[3], f[4], st, by),
 		ConnReq:      ext.ConnReq,
 		TLSResumed:   ext.TLSResumed,
+		JA4N:         ext.JA4N,
+		TLSRTT:       ext.TLSRTT,
+		TCPFP:        ext.TCPFP,
 	}, true
 }
 
@@ -357,6 +363,12 @@ type bucketSW struct {
 	tlsNew, tlsResumed  int
 	ipsReuse            map[string]struct{}
 	ipsConn             map[string]int // lines per address that reported it
+	// The stack per new connection (stack_readings.go): tls_rtt with the
+	// TCP figure known (rttN) and above the relay bar (relayN); a SYN and a
+	// UA of known families (synN) that disagree (synMis); JA4Ns (ja4nN,
+	// per JA4N in ja4n, capped).
+	rttN, relayN, synN, synMis, ja4nN int
+	ja4n                               map[string]int
 	// The edge's own endpoints (isEdgeOwnEndpoint: the exact challenge page,
 	// verify and admin auth check), counted so the vhost's crowd readings can
 	// leave them out of what they read as the site's traffic: cOwn / cHeadOwn
