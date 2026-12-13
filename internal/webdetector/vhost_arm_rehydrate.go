@@ -382,6 +382,7 @@ func (e *Engine) rehydrateArm(host, trigger, why string, on, until time.Time) {
 	e.vhostMu.Lock()
 	e.vhostUnderAttack[host] = true
 	e.vhostLastChange[host] = until.Add(-hold)
+	delete(e.vhostHold, host) // P4: no per-arm hold survives a rebuild
 	e.vhostMu.Unlock()
 	if e.chalAPI != nil {
 		e.chalAPI.recordVhostRehydrated(host, on, e.cfg.ChallengeSuspiciousScoreOn, e.cfg.ChallengeSuspiciousScoreOff)
