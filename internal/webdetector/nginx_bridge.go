@@ -2345,8 +2345,9 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 
 	// G1 shadow (challenge_groups_shadow.go): would a live challenge group
 	// have caught this client before its challenge? Log only, rate-limited,
-	// from a read-only snapshot; fp is the edge's cfm_tlsfp tuple.
-	noteGroupPreMatch(ip, host, uri, qs, ua, q.Get("fp"), now)
+	// from a read-only snapshot; fp is the edge's cfm_tlsfp tuple, rtt / tcp
+	// the connection's tls_rtt / tcpfp (G1c; sent only with fp).
+	noteGroupPreStack(ip, host, uri, qs, ua, q.Get("fp"), q.Get("rtt"), q.Get("tcp"), now)
 
 	ipAction := "allow"
 	vhAction := "allow"

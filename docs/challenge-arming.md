@@ -774,19 +774,26 @@ and a D3 exit contract; the whole-vhost arm stays the fallback.
   segment challenge planned above (P8 with the group as segment): that needs
   a pre-challenge key that is not the audience.
 
-- **G1c (planned 2026-12-13, after the readings' read):** the
-  pre-challenge key G1b lacks, from the per-request edge readings (§5.3),
-  which exist before any challenge and per client. A `would_group_pre` match
-  then needs the group's key AND the group's own stack tell: a SYN family
-  mismatch, a relay, or the group's header order (the 12-13 morning read on
-  challenge lines: people with input 0 % SYN mismatch and 6 % relay, farm
-  passes 52–53 % and 60–73 %). First, each group's signature shows those
-  shares over its rejects (display only; the challenge lines carry
-  `tcpfp` / `tls_rtt` already, and need the client's `ho` / `ck` /
-  `noreuse` from the ingest). Read: the people among G1c clients, joined to
-  their outcome as in G1. The header order needs 1–2 days of
-  `hdr_order_sample` corpus first (each browser's real order, never from
-  memory). Never one reading alone.
+- **G1c (built 2026-12-13, shadow):** the pre-challenge key G1b lacked,
+  the client's own stack, known at its first request: `cfm_decision.lua`
+  sends the connection's `$cfm_tls_rtt` and `$cfm_tcpfp` as `rtt=` / `tcp=`
+  next to `fp=` (through `cfm_tlsfp`'s shape checks; never without `fp=`,
+  since a trusted-proxy relay's stack is the proxy's). The
+  `would_group_pre` line adds `relay=` and `syn_mis=` (`1`, `0`, or `-` not
+  reported: an older cfm-edge, HTTP/3, a UA naming no OS, a SYN of none of
+  the three families) and `would_group_pre_stack=<ids>`: the matched groups
+  whose rejects carry a stack tell the client shows too. A group has a tell
+  when at least 10 of its rejects had the reading known and 50 % or more of
+  them read relay (or SYN mismatch); the group's shares are the drill-down's
+  "Stack (rejects)" (#2076). Reason: on the 12-13 challenge lines people
+  with input read 0–5 % SYN mismatch and 13 % relay, farm passes ~50 % and
+  60–73 %; the same readings as a vhost share do not separate (bots fill
+  every vhost), so they key the group, never the vhost. An unknown reading
+  never matches, and never one reading alone: the group key must match
+  first. The read: the people among `would_group_pre_stack` clients, joined
+  to their outcome as in G1. Not yet in the key: the header order (needs
+  1–2 days of `hdr_order_sample` corpus first: each browser's real order,
+  never from memory) and the client's `ck` / `noreuse`.
 - **G3 (only if G1c reads "few" people):** the segment challenge, P8 with
   the group as segment: on an armed vhost, challenge the clients G1c
   matches instead of every visitor; the aim of §4, fewer people under arms

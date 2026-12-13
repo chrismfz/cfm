@@ -415,11 +415,29 @@ end
 -- nothing is computed here, and plain HTTP, a trusted-proxy relay or a
 -- skipped Step 0c send none (the panel never stashes the tuple). Guarded:
 -- a missing ngx.ctx (unit tests) sends none.
+--
+-- With fp=, the connection's stack (G1c, 2026-12-13, log only): rtt= is
+-- cfm-edge's $cfm_tls_rtt and tcp= its $cfm_tcpfp, through cfm_tlsfp's own
+-- shape checks (rtt_field / tcp_field, "" when absent or malformed: an
+-- older cfm-edge, HTTP/3), so the daemon reads the client's relay and SYN
+-- at its first request. Never without fp=: a trusted-proxy relay's stack
+-- is the proxy's.
+local stack_mod -- cfm_tlsfp, false when it does not load
 local function tlsfp_arg()
   local ctx = ngx and ngx.ctx
   local raw = ctx and ctx.cfm_tlsfp_raw
   if type(raw) ~= "string" or raw == "" then return "" end
-  return "&fp=" .. esc(raw)
+  local out = "&fp=" .. esc(raw)
+  if stack_mod == nil then
+    local ok, mod = pcall(require, "cfm_tlsfp")
+    stack_mod = (ok and type(mod) == "table" and mod.rtt_field and mod.tcp_field) and mod or false
+  end
+  if stack_mod then
+    local rtt, tcp = stack_mod.rtt_field(), stack_mod.tcp_field()
+    if type(rtt) == "string" and rtt ~= "" then out = out .. "&rtt=" .. esc(rtt) end
+    if type(tcp) == "string" and tcp ~= "" then out = out .. "&tcp=" .. esc(tcp) end
+  end
+  return out
 end
 
 function Client:get(ip, host, uri, qs, method, scheme, ua, country, scope, plain)

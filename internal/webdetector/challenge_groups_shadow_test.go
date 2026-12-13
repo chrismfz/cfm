@@ -429,3 +429,72 @@ func TestPreGroupJA4s(t *testing.T) {
 		t.Fatalf("10 %% is in: %v", got)
 	}
 }
+
+// G1c: the line carries the client's relay= / syn_mis= from the edge's
+// rtt= / tcp=, and would_group_pre_stack= lists the matched groups whose
+// rejects carry a stack tell the client shows too. An unknown reading never
+// matches; a group without a tell never lists.
+func TestWouldGroupPre_Stack(t *testing.T) {
+	const (
+		relayRTT  = "900000/60000/9000/0"
+		directRTT = "20000/15000/3000/0"
+		winSYN    = "64240_2-1-3-1-1-4_1460_8/128/d" // the Linux UA's mismatch
+		linuxSYN  = "64240_2-4-8-1-3_1460_7/64/d"
+	)
+	st := withGroupStore(t)
+	now := time.Now().UTC()
+	p, _ := tlsfp.Parse(shadowFPRaw)
+	var s ChallengeSolve
+	for i := 0; i < 25; i++ {
+		s = farmSolve(fmt.Sprintf("198.51.%d.7", i), "America/Chicago")
+		s.TLSFP, s.TLSRTT, s.TCPFP = p.ID, relayRTT, winSYN
+		st.noteReject(groupObsOf(s, nil, now))
+	}
+	g := st.List(now, 0)
+	if len(g) != 1 {
+		t.Fatal("no group seeded")
+	}
+	id := g[0].ID
+	var lines []string
+	preLogLine = func(l string) { lines = append(lines, l) }
+	for name, c := range map[string]struct{ ip, rtt, tcp, want, stack string }{
+		"relay and mismatch": {"203.0.113.1", relayRTT, winSYN, " relay=1 syn_mis=1", id},
+		"mismatch only":      {"203.0.113.2", directRTT, winSYN, " relay=0 syn_mis=1", id},
+		"relay only":         {"203.0.113.3", relayRTT, linuxSYN, " relay=1 syn_mis=0", id},
+		"neither":            {"203.0.113.4", directRTT, linuxSYN, " relay=0 syn_mis=0", ""},
+		"not reported":       {"203.0.113.5", "", "", " relay=- syn_mis=-", ""},
+		"no TCP figure":      {"203.0.113.6", "900000/-/-/-", "", " relay=- syn_mis=-", ""},
+		"unknown SYN":        {"203.0.113.7", "", "65535_2-4-8_1460_6/64/d", " relay=- syn_mis=-", ""},
+	} {
+		lines = nil
+		noteGroupPreStack(c.ip, "shop.example.gr", "/3338-zeno", "q=x", s.UA, shadowFPRaw, c.rtt, c.tcp, now)
+		if len(lines) != 1 || !strings.Contains(lines[0], "would_group_pre="+id) || !strings.Contains(lines[0], c.want) {
+			t.Errorf("%s: %q", name, lines)
+			continue
+		}
+		has := strings.Contains(lines[0], " would_group_pre_stack="+id)
+		if has != (c.stack != "") {
+			t.Errorf("%s: stack match %v: %q", name, has, lines[0])
+		}
+	}
+
+	// a group with no stack tell (its rejects carried no reading) never lists
+	st2 := withGroupStore(t)
+	id2, s2 := seedShadowGroup(t, st2, now)
+	lines = nil
+	noteGroupPreStack("203.0.113.9", "shop.example.gr", "/3338-zeno", "q=x", s2.UA, shadowFPRaw, relayRTT, winSYN, now)
+	if len(lines) != 1 || !strings.Contains(lines[0], "would_group_pre="+id2) || strings.Contains(lines[0], "would_group_pre_stack=") {
+		t.Fatalf("a tell-less group: %q", lines)
+	}
+}
+
+func TestStackTell(t *testing.T) {
+	for _, c := range []struct {
+		hit, known int
+		want       bool
+	}{{5, 10, true}, {4, 10, false}, {9, 9, false}, {0, 0, false}, {30, 40, true}} {
+		if got := stackTell(c.hit, c.known); got != c.want {
+			t.Errorf("stackTell(%d, %d) = %v", c.hit, c.known, got)
+		}
+	}
+}
