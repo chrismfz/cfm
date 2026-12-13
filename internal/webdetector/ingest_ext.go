@@ -29,6 +29,7 @@ import (
 //	    only; stack_readings.go).
 //	sf  the browser-header presence bits (header_readings.go).
 //	ck  the count of site cookie names (header_readings.go).
+//	trt $tcpinfo_rtt in microseconds (cr = 1 only; rtt_readings.go).
 //
 // Readings (vhost_features and auto_on_ctx, after vol_z, connFields):
 //
@@ -67,6 +68,9 @@ type ingestExt struct {
 	HdrKnown bool
 	// Cookies: the count of site cookie names (step 4); -1 = not reported.
 	Cookies int8
+	// TCPRTT: $tcpinfo_rtt in microseconds on a connection's first request
+	// (step 5, rtt_readings.go); 0 = not reported.
+	TCPRTT uint32
 }
 
 // parseIngestExt reads the extension column; anything unreadable or out of
@@ -120,6 +124,10 @@ func parseIngestExt(s string) ingestExt {
 			if n == 0 || n == 1 {
 				out.TLSResumed = int8(n)
 			}
+		case `"trt"`:
+			if n >= 1 && n <= 60_000_000 {
+				out.TCPRTT = uint32(n)
+			}
 		case `"ck"`:
 			if n <= 99 {
 				out.Cookies = int8(n)
@@ -129,6 +137,9 @@ func parseIngestExt(s string) ingestExt {
 				out.Hdr, out.HdrKnown = uint8(n), true
 			}
 		}
+	}
+	if out.ConnReq != 1 {
+		out.TCPRTT = 0 // booked on a connection's first request only
 	}
 	if out.ConnReq == 1 {
 		if rawJ != "" {
@@ -163,6 +174,7 @@ func (b *bucketSW) noteConn(rec LogRec) {
 	if rec.ConnReq == 1 {
 		b.connNew++
 		b.noteStack(rec)
+		b.noteRTT(rec)
 		if rec.TLSResumed >= 0 {
 			b.tlsNew++
 			if rec.TLSResumed == 1 {

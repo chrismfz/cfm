@@ -805,6 +805,17 @@ local function ext_field(var)
       parts[#parts + 1] = '"tcp":"' .. tcp .. '"'
     end
   end
+  -- The connection's smoothed TCP RTT in microseconds (2026-12-13, SHADOW,
+  -- step 5): a stock nginx variable, so it is there on OpenResty and on
+  -- plain HTTP too (absent on HTTP/3, where there is no TCP). Read on the
+  -- first request only; the daemon keeps each address's lowest.
+  if first then
+    local raw = var.tcpinfo_rtt
+    local trt = (type(raw) == "string" and #raw <= 8 and not raw:find("%D")) and tonumber(raw) or nil
+    if trt and trt >= 1 and trt <= 60000000 then
+      parts[#parts + 1] = '"trt":' .. string.format("%d", trt)
+    end
+  end
   -- Last: the site-cookie count. 0 rides along with the other readings (a
   -- cfm-edge line always has "cr"); alone it is sent only when not 0.
   local okc, ck = pcall(site_cookies, var)

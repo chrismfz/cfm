@@ -104,6 +104,9 @@ type LogRec struct {
 	// reported (the zero value never reads as "no cookies").
 	Cookies      int8
 	CookiesKnown bool
+	// TCPRTT: $tcpinfo_rtt in microseconds on a connection's first request
+	// (rtt_readings.go, step 5); 0 = not reported.
+	TCPRTT uint32
 }
 
 // parseTSV reads the 12-column TSV of the file tailers (access_cfm_tsv.log,
@@ -196,6 +199,7 @@ func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 		HdrKnown:     ext.HdrKnown,
 		Cookies:      max(ext.Cookies, 0),
 		CookiesKnown: ext.Cookies >= 0,
+		TCPRTT:       ext.TCPRTT,
 	}, true
 }
 
@@ -381,7 +385,8 @@ type bucketSW struct {
 	// Allocated on the first one, with ABUSE_SHADOW only.
 	ipStack map[string]stackTally
 	ipHdr   map[string]uint8
-	ipCk    map[string]uint16 // page requests with "ck" (15 bits) | a site cookie seen (0x8000)
+	ipRTT   map[string]rttTally // per address: its lowest TCP RTT and connections (rtt_readings.go)
+	ipCk    map[string]uint16   // page requests with "ck" (15 bits) | a site cookie seen (0x8000)
 	// The edge's own endpoints (isEdgeOwnEndpoint: the exact challenge page,
 	// verify and admin auth check), counted so the vhost's crowd readings can
 	// leave them out of what they read as the site's traffic: cOwn / cHeadOwn
