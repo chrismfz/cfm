@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.13
+
 ### Added
 - Ingest: browser-header coherence (SHADOW): the extension column carries
   which of `Sec-Fetch-Site/-Mode/-Dest` and `Sec-CH-UA` a request sent
@@ -35,8 +39,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   connection: read per connection, a few bots opening a connection per
   request outweighed a site's people (oikoshomeware.com read `syn_mis` 55 %
   with 5 % new connections on the first deploy).
-
-## 2026.12.13
 
 ### Added
 - Ingest: an extension column on the edge's log line to the daemon (a JSON
