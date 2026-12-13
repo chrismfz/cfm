@@ -20,7 +20,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- Solver-farm JA4N shadow: the hourly `signal=farm_ja4n_cov` line adds
+  `no_tlsfp=`, the solves with no JA4N and no `tls_fp` either (a vhost
+  behind Cloudflare, or plain HTTP), which neither key can see. `missing`
+  minus `no_tlsfp` is the JA4N's own gap (the 2026-12-12 gaps on titan and
+  mars were traced to Cloudflare-proxied vhosts, but never counted). Log-only.
 
 ## 2026.12.13
 
