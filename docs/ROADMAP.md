@@ -86,6 +86,22 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
 - **WAF: unusual method outside its place** — [idea, low]. CONNECT to a
   non-proxy, PROPFIND / SEARCH to a non-DAV path, folded into
   `rule_exploit_methods` (607), which already covers the common cases.
+- **Ideas from naxsi** — [idea] (reviewed 2026-12-13; its score model,
+  learning mode and parser are not worth taking, libinjection stays decided
+  above). Four small ones, each `logonly` first and measured on the fleet:
+  1. Log WHICH field matched (arg / body field / header name) on every hit,
+     then allow an exclude scoped to that field (`rule X on field Y on
+     path Z`) instead of a whole rule on a path. The field must be read
+     through `php_request_fields`, as for any field-keyed rule. Never for
+     `WAF_CVE` / `WAF_WEBSHELL` on a scoped (tenant) token.
+  2. Count, and sample in the log, the hits an exclude swallowed:
+     `record()` in `cfm_waf.lua` drops them silently today, so an exclude
+     that hides an attack is invisible.
+  3. A `logonly` rule for a body the edge could not parse (malformed
+     multipart or JSON, a `Content-Length` that does not match): a parser
+     mismatch between edge and PHP is the classic WAF bypass.
+  4. A `logonly` rule for invalid `%xx`, a NUL or `%u` encoding in the
+     body (the query is checked already).
 - **Edge Lua residuals** — [idea, low]. `cfm_purge.lua` `purge_ip` scans the
   whole `cfm_decisions` dict under lock on a force-unblock (perf); `[...]`
   bracket-class globs in excludes match literally in Lua but as a class in Go
@@ -193,6 +209,25 @@ This section is only an index.
   2026-12-12, not built: on a week of 2 237 arms it would have spared 28 %
   of people's arms and 26 % of farm arms (~16 farm arms lost per people's
   arm spared). `docs/challenge-arming.md` §7 item 12.
+- **Re-mint the clearance cookie only past half its TTL** — [idea]. Today
+  every cleared request re-mints it (`refresh_clearance_cookie` at Step 2b,
+  `CHALLENGE_COOKIE_REFRESH = 1`): an HMAC and a `Set-Cookie` per request,
+  and a `Set-Cookie` the micro cache must keep out of the stored copy.
+  testcookie-nginx re-issues only when the cookie nears expiry. Measure the
+  Step 2b cost with perf on a busy node first; build only if it shows.
+- **A "shield" verdict: serve a suspect client from cache only** — [idea,
+  medium] (from nginx-error-abuse / sentinel, 2026-12-13). Between allow
+  and challenge: a client the detector doubts gets cached pages and never
+  reaches PHP. Needs Site Cache armed on the vhost to mean anything; decide
+  after P8 (segments).
+- **A tarpit for direct clients** — [idea, open to measurement]. The E3
+  decision (2026-09-19, `docs/challenge.md` decision log) rejected a tarpit
+  as the fingerprint policy's deny shape on reasoning only; it was never
+  tried. nft has no TARPIT target (`xt_TARPIT` is out-of-tree iptables), so
+  the realistic shape is an edge `ngx.sleep` before a 403: direct clients
+  only (behind a CDN it holds the CDN's connection), capped per worker,
+  logged first, then measured on a scanner population (malpath, 404 floods)
+  for whether it slows them or only costs us connections.
 
 ## 9. Webshell-drop safety net (cfm-lsm → ClamAV → edge attribution)
 
@@ -345,6 +380,15 @@ Measuring: **`docs/proxy-performance.md`**; sslcollector: `docs/ssl-collector.md
   the re-parse when the worker already holds that version, keeping a sparser
   staleness check. The release cost itself is handled by the post-ingest
   collect (cfm#1767).
+- **sslcollector / ingest as an nginx C module** — [idea, measure first].
+  The handshake path is already FFI `set_cert` on cached cdata, so a module
+  would win, if at all, on memory (one cert store per master instead of one
+  per worker, see the item above). The ingest socket's cost is the TSV
+  column contract (`log-cfm.lua` → `parseTSVCols`): every custom value is a
+  new positional column. Cheaper first steps: a named-field (key=value or
+  JSON) line on the same socket, or nginx's own `access_log
+  syslog:server=unix:…` (untested; watch for ~2 KB truncation). A module
+  also breaks OpenResty-fallback parity, so it needs a measured reason.
 
 ## 9e. Account incident response (`account_forensics` and after)
 
