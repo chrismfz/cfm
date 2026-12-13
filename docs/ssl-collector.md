@@ -1,7 +1,7 @@
 # SSL Collector
 
 The SSL Collector (`internal/sslcollector`) finds the TLS certificates and
-keys on the host and hands them to the OpenResty/Angie workers over a unix
+keys on the host and hands them to the cfm-edge workers over a unix
 socket, so the edge selects a certificate per SNI at handshake time with no
 per-domain nginx config and no reload.
 
@@ -15,7 +15,7 @@ cfm daemon (root)
   │  unix socket 0660 root:cfm, /var/run/sslcollector.sock
   │
   ▼
-OpenResty/Angie worker (cfm user)
+cfm-edge worker (cfm user)
   │
   │  init_worker_by_lua_block  ← can yield / do I/O
   │    start_background()
@@ -120,7 +120,7 @@ gap). The 1h fallbacks bound the worst case.
 
 On a cold boot the edge usually starts before the daemon's socket is ready.
 Once the socket is bound and the index holds at least one entry, the daemon
-issues one `systemctl reload` of `angie`/`openresty` if that service started
+issues one `systemctl reload` of `cfm-edge` if that service started
 before that moment (`reload_edge.go`, `NudgeEdgeOnFirstReady`), so the
 workers re-run their init against a ready socket and snapshot. The
 `CFM_SSLCOLLECTOR_RELOAD_EDGE_ON_READY=0` environment variable (daemon
@@ -280,9 +280,9 @@ disk.
 ### Trust boundary
 
 The `cfm` OS group is the trust boundary. The cfm daemon runs as root and
-writes the token and the socket; the OpenResty/Angie workers run as the `cfm`
-user (`user cfm;` in the shipped confs; the packages and
-`install-openresty.sh` create it as a system user with `/sbin/nologin`) and
+writes the token and the socket; the cfm-edge workers run as the `cfm`
+user (`user cfm;` in the shipped conf; the CFM packages create it as a
+system user with `/sbin/nologin`) and
 read the token and connect to the socket. Nothing enforces that no other
 account joins the group; keep it that way.
 
@@ -358,7 +358,7 @@ it never writes `dump.json`, which is the daemon's. On the edge, the `meta:*` ke
 | `internal/sslcollector/dumpall.go`, `snapshot.go` | Payload writer, `/dumpall` build, snapshot write and guard |
 | `internal/sslcollector/reload_edge.go` | One edge reload on first ready |
 | `configs/lua/sslcollector.lua` | Edge module (background poll + handshake hook) |
-| `configs/openresty.conf`, `configs/cfm-edge.conf` | `init_worker_by_lua_block` bootstrap + `ssl_certificate_by_lua_block` wiring |
+| `configs/cfm-edge.conf` | `init_worker_by_lua_block` bootstrap + `ssl_certificate_by_lua_block` wiring |
 | `/var/lib/cfm/lua/cfm_token.lua` | Token mirror (`0640 root:cfm`) |
 | `/var/lib/cfm/lua/cfm_sslcollector_config.lua` | Runtime flags for the workers (`offline_cache`; `0640 root:cfm`) |
 | `/var/lib/cfm/sslcollector/dump.json` | Snapshot (`0640 root:cfm`, contains key material) |
@@ -368,8 +368,9 @@ it never writes `dump.json`, which is the daemon's. On the edge, the `meta:*` ke
 ## Panel listeners
 
 The HTTPS panel listeners in `configs/cfm-panel-listeners.conf.in` (12083,
-12087, 12096 and the DirectAdmin 12222; rendered for Angie or OpenResty by
-the installers and the package's proxy-config deploy) each carry:
+12087, 12096 and the DirectAdmin 12222; rendered into
+`/etc/cfm-edge/cfm-panel-listeners.conf` by the package's proxy-config
+deploy) each carry:
 
 - the static fallback cert `ssl_certificate /var/lib/cfm/certs/selfsigned/fullchain.pem;`
   + `ssl_certificate_key /var/lib/cfm/certs/selfsigned/privkey.pem;`
