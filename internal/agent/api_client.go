@@ -212,7 +212,7 @@ func (c *APIClient) ConfirmUnblock(id int, ip string, success bool, found *locat
 type HeartbeatRequest struct {
 	DNATEnabled *bool `json:"dnat_enabled,omitempty"`
 	// Edge is the active in-path edge proxy service, an edgeengine.Profiles
-	// name ("openresty", "angie", "cfm-edge"), or "" when none is active.
+	// name ("openresty", "cfm-edge"), or "" when none is active.
 	// EdgeVersion is that binary's version token (e.g. "openresty/1.25.3.2";
 	// cfm-edge reports the nginx it packages, "nginx/1.31.9"), best-effort.
 	Edge        *string `json:"edge,omitempty"`

@@ -18,7 +18,7 @@ func edgeHealthBody(findings ...[4]string) string {
 		fs = append(fs, m)
 	}
 	b, _ := json.Marshal(map[string]any{
-		"ok": true, "schema": "system.edge_health.v1", "engine": "angie",
+		"ok": true, "schema": "system.edge_health.v1", "engine": "cfm-edge",
 		"overall": "warn", "findings": fs,
 	})
 	return string(b)
@@ -42,13 +42,13 @@ func healthBodyEdge(engine string) string {
 // ranked edge finding and flip the overall status to "issues".
 func TestWhatsWrong_OriginDropSurfaces(t *testing.T) {
 	got := evaluateWhatsWrong(sec(
-		"health", healthBodyEdge("angie"),
+		"health", healthBodyEdge("cfm-edge"),
 		"edge_health", edgeHealthBody(
 			[4]string{"origin-premature-close", "warn",
 				"35 of 50000 requests (0.070%) got a gateway 5xx with NO response header from the origin, across 7 vhosts — an origin-wide fault",
 				"edge_error_tail grep=\"upstream prematurely closed\""},
 			[4]string{"origin-421-fingerprint", "ok", "no status=421", ""},
-			[4]string{"engine-version-trap", "ok", "angie: not default-on", ""},
+			[4]string{"engine-version-trap", "ok", "cfm-edge: not default-on", ""},
 		),
 	))
 
@@ -130,7 +130,7 @@ func TestWhatsWrong_EdgeHealthGatedOnKnownEngine(t *testing.T) {
 	}
 
 	// ...but a known engine lets the same body through.
-	got := evaluateWhatsWrong(sec("health", healthBodyEdge("angie"), "edge_health", crit))
+	got := evaluateWhatsWrong(sec("health", healthBodyEdge("cfm-edge"), "edge_health", crit))
 	if findBy(got.Findings, "edge", sevCritical) == nil {
 		t.Errorf("known engine should surface the critical: %+v", got.Findings)
 	}
@@ -170,7 +170,7 @@ func TestEvalEdgeHealth_MalformedBodyIsSafe(t *testing.T) {
 // healthy — the same contract every other whats_wrong section honours.
 func TestWhatsWrong_EdgeHealthSectionErrorIsVisible(t *testing.T) {
 	got := evaluateWhatsWrong(sec(
-		"health", healthBodyEdge("angie"),
+		"health", healthBodyEdge("cfm-edge"),
 		"edge_health", `{"error":"no edge access log found"}`,
 	))
 	if s := got.Sources["edge_health"]; !strings.HasPrefix(s, "error:") {

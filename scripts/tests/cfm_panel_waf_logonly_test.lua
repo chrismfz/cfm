@@ -191,7 +191,7 @@ end
 -- 7) Production kill-switch wiring: workers only see an env var if it is
 --    re-exported with an `env` directive. Assert both engine confs declare it.
 do
-  for _, conf in ipairs({ "configs/openresty.conf", "configs/angie.conf" }) do
+  for _, conf in ipairs({ "configs/openresty.conf", "configs/cfm-edge.conf" }) do
     local fh = assert(io.open(conf, "r"), "cannot open " .. conf)
     local src = fh:read("*a"); fh:close()
     assert_true(src:find("env%s+CFM_PANEL_WAF%s*;") ~= nil,

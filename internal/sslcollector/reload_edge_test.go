@@ -87,8 +87,8 @@ var testReadyAt = testBase.Add(100 * time.Second)
 func TestNudgeEdge_ReloadsWhenEdgeStartedBeforeSocketReady(t *testing.T) {
 	resetNudgeState()
 	stub := &stubSystemctl{
-		isAct:   map[string]bool{"angie": true},
-		mainPID: map[string]string{"angie": "111"},
+		isAct:   map[string]bool{"cfm-edge": true},
+		mainPID: map[string]string{"cfm-edge": "111"},
 	}
 	// edge pid 111 started 90s before socketReady — classic case where
 	// the edge predates cfm or raced cfm at cold boot.
@@ -115,7 +115,7 @@ func TestNudgeEdge_ReloadsWhenEdgeStartedBeforeSocketReady(t *testing.T) {
 	defer stub.mu.Unlock()
 	var sawReload bool
 	for _, c := range stub.calls {
-		if strings.HasPrefix(c, "reload angie") {
+		if strings.HasPrefix(c, "reload cfm-edge") {
 			sawReload = true
 		}
 	}
@@ -131,8 +131,8 @@ func TestNudgeEdge_ReloadsWhenEdgeStartedBeforeSocketReady(t *testing.T) {
 func TestNudgeEdge_ReloadsWhenEdgeStartedAfterCFMButBeforeSocketReady(t *testing.T) {
 	resetNudgeState()
 	stub := &stubSystemctl{
-		isAct:   map[string]bool{"angie": true},
-		mainPID: map[string]string{"angie": "111"},
+		isAct:   map[string]bool{"cfm-edge": true},
+		mainPID: map[string]string{"cfm-edge": "111"},
 	}
 	// Timeline: cfm pid at t+30s, edge pid at t+50s, socket ready at
 	// t+100s. Edge.start > cfm.start would have skipped under the old
@@ -156,7 +156,7 @@ func TestNudgeEdge_ReloadsWhenEdgeStartedAfterCFMButBeforeSocketReady(t *testing
 	defer stub.mu.Unlock()
 	var sawReload bool
 	for _, c := range stub.calls {
-		if strings.HasPrefix(c, "reload angie") {
+		if strings.HasPrefix(c, "reload cfm-edge") {
 			sawReload = true
 		}
 	}
@@ -168,10 +168,10 @@ func TestNudgeEdge_ReloadsWhenEdgeStartedAfterCFMButBeforeSocketReady(t *testing
 func TestNudgeEdge_SkipsWhenEdgeStartedAfterSocketReady(t *testing.T) {
 	resetNudgeState()
 	stub := &stubSystemctl{
-		isAct:   map[string]bool{"angie": true},
-		mainPID: map[string]string{"angie": "111"},
+		isAct:   map[string]bool{"cfm-edge": true},
+		mainPID: map[string]string{"cfm-edge": "111"},
 	}
-	// Edge starts 50s AFTER socketReadyAt — admin started angie long
+	// Edge starts 50s AFTER socketReadyAt — admin started cfm-edge long
 	// after cfm was already up. No reload needed; workers init against
 	// a healthy state on their first try.
 	startFn := func(pid int) (time.Time, error) {
@@ -192,7 +192,7 @@ func TestNudgeEdge_SkipsWhenEdgeStartedAfterSocketReady(t *testing.T) {
 	stub.mu.Lock()
 	defer stub.mu.Unlock()
 	for _, c := range stub.calls {
-		if strings.HasPrefix(c, "reload angie") {
+		if strings.HasPrefix(c, "reload cfm-edge") {
 			t.Fatalf("did not expect reload when edge started after socketReady; calls=%v", stub.calls)
 		}
 	}
@@ -201,8 +201,8 @@ func TestNudgeEdge_SkipsWhenEdgeStartedAfterSocketReady(t *testing.T) {
 func TestNudgeEdge_ProceedsToReloadWhenStarttimeUnreadable(t *testing.T) {
 	resetNudgeState()
 	stub := &stubSystemctl{
-		isAct:   map[string]bool{"angie": true},
-		mainPID: map[string]string{"angie": "111"},
+		isAct:   map[string]bool{"cfm-edge": true},
+		mainPID: map[string]string{"cfm-edge": "111"},
 	}
 	startFn := func(pid int) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("simulated /proc parse failure")
@@ -220,7 +220,7 @@ func TestNudgeEdge_ProceedsToReloadWhenStarttimeUnreadable(t *testing.T) {
 	defer stub.mu.Unlock()
 	var sawReload bool
 	for _, c := range stub.calls {
-		if strings.HasPrefix(c, "reload angie") {
+		if strings.HasPrefix(c, "reload cfm-edge") {
 			sawReload = true
 		}
 	}
@@ -287,8 +287,8 @@ func TestNudgeEdge_TimesOutWaitingForCerts(t *testing.T) {
 func TestNudgeEdge_SocketNotReadyHoldsOffReload(t *testing.T) {
 	resetNudgeState()
 	stub := &stubSystemctl{
-		isAct:   map[string]bool{"angie": true},
-		mainPID: map[string]string{"angie": "111"},
+		isAct:   map[string]bool{"cfm-edge": true},
+		mainPID: map[string]string{"cfm-edge": "111"},
 	}
 	startFn := func(int) (time.Time, error) { return testBase, nil }
 	// socketReady stays false → nudge times out → no reload.

@@ -58,7 +58,7 @@ tells you what to tune next — don't guess.
 ## Knob 1 (default ON): client TLS session resumption
 
 `ssl_session_cache shared:cfm_ssl:20m; ssl_session_timeout 4h;` at the
-`http {}` level of both `openresty.conf` and `angie.conf` (panel listeners
+`http {}` level of both `openresty.conf` and `cfm-edge.conf` (panel listeners
 inherit it). Repeat visitors and mobile clients that drop/re-open
 connections skip the full handshake. No knobs, no caveats; session
 resumption bypasses `ssl_certificate_by_lua`, so it coexists with
@@ -107,7 +107,7 @@ and reload the cfm daemon. The daemon publishes the knob to the edge via
 turning it back to `0` rolls back the same way. This is the only switch.
 
 Safety interlock: cfm.lua routes to the pools only when the live proxy
-conf also declares them — current `openresty.conf`/`angie.conf` set the
+conf also declares them — current `openresty.conf`/`cfm-edge.conf` set the
 `$cfm_origin_ka_conf` sentinel next to the other `set $cfm_*` vars. On a
 box whose live conf predates the upstream blocks, arming the knob is a
 no-op (direct proxying continues) instead of a fleet-wide 502 from

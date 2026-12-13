@@ -22,7 +22,7 @@
 #             can correlate Recv-Q / Send-Q growth and ESTAB->CLOSE_WAIT
 #             transitions with the pcap timeline.
 #
-#   process   source side tails the openresty / angie / nginx error log
+#   process   source side tails the cfm-edge / openresty / nginx error log
 #             so the cfm_panel_tunnel pump WARN lines land alongside
 #             everything else. Destination side runs `strace -tt` on
 #             whm_xfer_download-ssl when it appears so we can see exactly
@@ -82,7 +82,7 @@ environment overrides:
   PANEL_PORTS    space-separated panel ports for wire capture
                  (default: "2087 12087" on source, "2087" on dest)
   ERROR_LOGS     space-separated nginx/openresty error logs to follow
-                 (default: auto-detect openresty / angie / nginx)
+                 (default: auto-detect cfm-edge / openresty / nginx)
 EOF
   exit 64
 }
@@ -217,8 +217,8 @@ start_capture() {
   # ---- Layer 3: process / log ----
   if [[ $ROLE == source ]]; then
     # The CFM panel listener (where cfm_panel_tunnel.lua runs) writes to
-    # openresty's or angie's error log — NOT cpanel's bundled ea-nginx
-    # at /var/log/nginx/error.log. Check the openresty/angie locations
+    # the edge's error log (cfm-edge or openresty) — NOT cpanel's bundled
+    # ea-nginx at /var/log/nginx/error.log. Check the edge locations
     # first; only fall back to /var/log/nginx if neither exists. This
     # ordering matters: if we pick the wrong file we get pages of WP
     # cron noise and zero [cfm_panel_tunnel] pump lines.
@@ -226,10 +226,9 @@ start_capture() {
     if [[ -z "$ERROR_LOGS" ]]; then
       local detected=()
       for c in \
+        /var/log/cfm-edge/error.log \
         /usr/local/openresty/nginx/logs/error.log \
         /var/log/openresty/error.log \
-        /var/log/angie/error.log \
-        /usr/local/angie/logs/error.log \
         /var/log/nginx/error.log; do
         [[ -f $c ]] && detected+=("$c")
       done

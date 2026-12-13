@@ -11,14 +11,9 @@
 # keepalive is ON by default since nginx 1.29.7 and is SNI-blind). This gate
 # asserts, purely by static inspection of the reference confs:
 #
-#   openresty.conf
+#   openresty.conf and cfm-edge.conf (its render)
 #     * both cfm_origin_http and cfm_origin_https upstreams carry `keepalive 0;`
 #       (disables the default-on, SNI-blind native pool; Lua owns the 80 pool).
-#   angie.conf
-#     * neither cfm_origin_* upstream carries a `keepalive` directive — Angie
-#       keeps native upstream keepalive OFF by default AND rejects `keepalive 0`
-#       (confirmed Angie 1.12.1: `angie -t` -> invalid value "0"), so `keepalive
-#       0` there is both unneeded and a hard config-load failure.
 #   both confs
 #     * every HTTPS-origin location — a location INSIDE an `ssl` server block
 #       that proxies over HTTPS to the origin, i.e. `proxy_pass $cfm_pass` or
@@ -46,7 +41,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 ORT=configs/openresty.conf
-ANG=configs/angie.conf
+EDG=configs/cfm-edge.conf
 fail=0
 err() { echo "❌ [origin-ka-config] $*" >&2; fail=1; }
 
@@ -65,40 +60,32 @@ upstream_keepalive_state() {
   ' "$1"
 }
 
-# ── OpenResty: both origin upstreams MUST disable the native pool ────────────
+# ── Both confs: both origin upstreams MUST disable the native pool ───────────
+for conf in "$ORT" "$EDG"; do
 for up in cfm_origin_http cfm_origin_https; do
-  st=$(upstream_keepalive_state "$ORT" "$up")
+  st=$(upstream_keepalive_state "$conf" "$up")
   case "$st" in
     yes)     ;;  # has a keepalive directive — expected (keepalive 0)
-    no)      err "$ORT: upstream '$up' has NO 'keepalive 0;' — nginx>=1.29.7 native pool (SNI-blind) stays ON; 443 reuse can return." ;;
-    absent)  err "$ORT: upstream '$up' block not found — did the origin upstreams get renamed/removed?" ;;
+    no)      err "$conf: upstream '$up' has NO 'keepalive 0;' — nginx>=1.29.7 native pool (SNI-blind) stays ON; 443 reuse can return." ;;
+    absent)  err "$conf: upstream '$up' block not found — did the origin upstreams get renamed/removed?" ;;
   esac
 done
 # Confirm the value is specifically 0, not some N (which would re-enable pooling).
-if ! grep -Eq '^[[:space:]]*keepalive[[:space:]]+0[[:space:]]*;' "$ORT"; then
-  err "$ORT: no 'keepalive 0;' directive found at all (expected one per origin upstream)."
+if ! grep -Eq '^[[:space:]]*keepalive[[:space:]]+0[[:space:]]*;' "$conf"; then
+  err "$conf: no 'keepalive 0;' directive found at all (expected one per origin upstream)."
 fi
-if grep -Eq '^[[:space:]]*keepalive[[:space:]]+[1-9][0-9]*[[:space:]]*;' "$ORT"; then
+if grep -Eq '^[[:space:]]*keepalive[[:space:]]+[1-9][0-9]*[[:space:]]*;' "$conf"; then
   # A non-zero keepalive anywhere in the origin upstreams would re-enable native pooling.
   for up in cfm_origin_http cfm_origin_https; do
     blk=$(awk -v name="$up" '
       !inb && $0 ~ ("^[[:space:]]*upstream[[:space:]]+" name "[[:space:]]*\\{"){inb=1}
       inb{print; a=$0;o=gsub(/\{/,"",a);b=$0;c=gsub(/\}/,"",b);depth+=o-c; if(depth<=0)exit}
-    ' "$ORT")
+    ' "$conf")
     if printf '%s\n' "$blk" | grep -Eq '^[[:space:]]*keepalive[[:space:]]+[1-9]'; then
-      err "$ORT: upstream '$up' sets a NON-zero keepalive — that re-enables the SNI-blind native pool."
+      err "$conf: upstream '$up' sets a NON-zero keepalive — that re-enables the SNI-blind native pool."
     fi
   done
 fi
-
-# ── Angie: origin upstreams MUST NOT carry a keepalive directive ─────────────
-for up in cfm_origin_http cfm_origin_https; do
-  st=$(upstream_keepalive_state "$ANG" "$up")
-  case "$st" in
-    no)      ;;  # no keepalive directive — expected on Angie
-    yes)     err "$ANG: upstream '$up' has a 'keepalive' directive — remove it: Angie defaults native keepalive off AND its parser rejects 'keepalive 0' (confirmed Angie 1.12.1: 'angie -t' -> invalid value \"0\"), so any keepalive directive here risks breaking the reload." ;;
-    absent)  err "$ANG: upstream '$up' block not found — did the origin upstreams get renamed/removed?" ;;
-  esac
 done
 
 # ── Both confs: every HTTPS-origin location carries the full SNI-safe trio ────
@@ -114,7 +101,7 @@ done
 #
 # Assumes CFM config style: `location ... {` opens on one line and location
 # match patterns contain no literal '{'. True for the whole current config.
-for f in "$ORT" "$ANG"; do
+for f in "$ORT" "$EDG"; do
   # (a) location-aware completeness (the real regression guard).
   missing=$(awk '
     /^[[:space:]]*server[[:space:]]*\{/          { in_ssl=0 }                 # new server: reset
@@ -195,7 +182,7 @@ done
 # The Lua sides are tested by cfm_origin_ka_test.lua and
 # cfm_origin_pass_v6_test.lua. These checks are awk programs (no grep exit
 # codes to get wrong); awk failing to run fails the check under set -e.
-for f in "$ORT" "$ANG"; do
+for f in "$ORT" "$EDG"; do
   v6err=$(awk '
     function bad(m) { print FILENAME ":" NR ": " m; }
     /^[[:space:]]*proxy_pass[[:space:]]+[^[:space:];]*\$\{?server_addr\}?/ { bad("proxy_pass to a bare $server_addr (use $cfm_origin_addr)") }
@@ -282,4 +269,4 @@ if [ "$fail" -ne 0 ]; then
   echo "[origin-ka-config] FAILED — see errors above (invariant: 443 origin reuse blocked at every layer)." >&2
   exit 1
 fi
-echo "[origin-ka-config] OK: OpenResty origin upstreams set keepalive 0; Angie carries none; every 443 origin location disables TLS session reuse; origin hops bracket IPv6 and bind its loopback."
+echo "[origin-ka-config] OK: origin upstreams set keepalive 0 (openresty.conf, cfm-edge.conf); every 443 origin location disables TLS session reuse; origin hops bracket IPv6 and bind its loopback."

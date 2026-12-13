@@ -656,7 +656,7 @@ func evaluateFeatureChecks(r fwReport) map[string]fwFeatureCheck {
 		check := fwFeatureCheck{Status: "pass", Reason: "required runtime signals present", Samples: map[string]string{"last_update": "n/a"}}
 		switch feature {
 		case "dnat_edge":
-			check.Samples["mode"] = "openresty/angie"
+			check.Samples["mode"] = "edge"
 		case "smtp":
 			check.RequiredSets = []string{"smtp_ports", "smtp_allow_uids", "smtp_allow_gids"}
 		case "portflood":

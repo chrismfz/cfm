@@ -39,7 +39,7 @@ type LuaTokenWriteResult struct {
 
 // WriteLuaTokenToExistingParents writes a Lua token module to each candidate
 // path whose parent directory already exists. Missing parent directories are
-// skipped so mixed OpenResty/Angie migrations can refresh whichever layout is
+// skipped so mixed OpenResty/cfm-edge migrations can refresh whichever layout is
 // present on disk without creating extra trees.
 func WriteLuaTokenToExistingParents(token string, cfmGID int, candidates ...string) []LuaTokenWriteResult {
 	seen := make(map[string]struct{}, len(candidates))
@@ -125,7 +125,7 @@ func writeLuaToken(luaPath, token string, cfmGID int, mkdirParent bool) error {
 // (e.g. a zero-length cfm_token.lua that 403s every /cert and /dumpall). Mirrors
 // writeSnapshotAtomic in snapshot.go.
 //
-// 0640: root owns, cfm group reads (required for OpenResty/Angie workers).
+// 0640: root owns, cfm group reads (required for OpenResty/cfm-edge workers).
 // World has no access. gosec G306 flags anything above 0600 but group-read
 // is intentional here — 0600 would prevent the workers from reading it.
 func writeLuaFileAtomic(luaPath, content string, cfmGID int, errPrefix, logTag, what string) error {
@@ -326,7 +326,7 @@ type WebdetectorBridgeConfig struct {
 }
 
 // WriteWebdetectorBridgeConfig atomically writes a Lua module exposing
-// webdetector → OpenResty/Angie runtime knobs (typically
+// webdetector → OpenResty/cfm-edge runtime knobs (typically
 // /var/lib/cfm/lua/cfm_bridge_config.lua). The file is created 0640 (root:cfm)
 // so OpenResty workers can read it. Both edge entrypoints (cfm.lua and
 // cfm_panel.lua) consume it through configs/lua/cfm_bridge_cfg.lua, whose

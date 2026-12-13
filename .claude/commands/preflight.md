@@ -24,7 +24,7 @@ relevant output and stop (don't keep going past a hard failure).
 11. `./scripts/tests/check_bypass_list.sh`
 12. `./scripts/tests/check_logrotate_coverage.sh`
 13. `./scripts/tests/check_origin_ka_config.sh` (origin-keepalive 443 SNI-safety
-   config invariant: `keepalive 0` on OpenResty origin upstreams, none on Angie,
+   config invariant: `keepalive 0` on the origin upstreams of openresty.conf and cfm-edge.conf,
    `proxy_ssl_session_reuse off` on every 443 origin location)
 14. `./scripts/tests/check_edge_peer_header.sh` (every edge `proxy_pass`
    block sets `X-CFM-Peer $realip_remote_addr`, so a client's own is never

@@ -198,7 +198,7 @@ local function location_blocks(src)
   end
   return out
 end
-for _, path in ipairs({ "configs/openresty.conf", "configs/angie.conf" }) do
+for _, path in ipairs({ "configs/openresty.conf", "configs/cfm-edge.conf" }) do
   local f = assert(io.open(path, "r"))
   local src = f:read("*a"); f:close()
   local roots = 0

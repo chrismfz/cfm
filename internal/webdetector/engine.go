@@ -911,7 +911,7 @@ func NewEngine(cfg Config) *Engine {
 
 	e.loginLedger = newLoginLedger(e.appendHistory)
 
-	// Edge (OpenResty/Angie) decision bridge — always on. Edge mode is the
+	// Edge (OpenResty/cfm-edge) decision bridge — always on. Edge mode is the
 	// only mode (docs/edge-unification-plan.md Phase 1); the old OPENRESTY_MODE
 	// toggle is deprecated and ignored.
 	e.nginxBridge = NewNginxBridge(cfg.OpenRestySock, cfg.OpenRestyToken, cfg.ChallengePathsTTL, cfg.OpenRestyOkIPTTL)

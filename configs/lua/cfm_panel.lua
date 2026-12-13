@@ -1176,7 +1176,7 @@ if rawget(_G, "cfm_panel_selftest") == nil then
 end
 
 -- CLI/package diagnostics can set this flag to validate the module without
--- falling through into request handling. This keeps Angie-only installs from
+-- falling through into request handling. This keeps installs without OpenResty from
 -- depending on OpenResty's `resty` runner; plain lua/luajit can load the file
 -- with a small ngx stub and receive the selftest result as dofile() returns.
 if os.getenv("CFM_PANEL_SELFTEST_ONLY") == "1" then

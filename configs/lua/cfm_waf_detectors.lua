@@ -1175,7 +1175,7 @@ function _M.detect_exploit_method(method)
 
   if method == "trace"   then return "block",     "TRACE"   end
   if method == "track"   then return "block",     "TRACK"   end
-  -- CFM angie/openresty isn't a forward proxy, so any CONNECT we see is
+  -- the CFM edge isn't a forward proxy, so any CONNECT we see is
   -- by definition out-of-place. Sub-tag captures that intent for log
   -- triage even though the action is unchanged.
   if method == "connect" then return "block",     "CONNECT_NOT_PROXY" end

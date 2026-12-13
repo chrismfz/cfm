@@ -19,7 +19,7 @@ const metaStaticMapLine = `"~*^(?!.*\.(?:phtml|pht|php[0-9]|php|phar)/).*\.(?:jp
 // tests pin that both edges carry the same throttle block and that every
 // server applying the page limits applies the image limits too.
 
-var crawlerThrottleConfs = []string{"../../configs/openresty.conf", "../../configs/angie.conf"}
+var crawlerThrottleConfs = []string{"../../configs/openresty.conf", "../../configs/cfm-edge.conf"}
 
 // crawlerThrottleBlock returns the http-block throttle section: from the
 // crawler UA map to the end of the throttle-log switch.

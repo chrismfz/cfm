@@ -358,7 +358,7 @@ it never writes `dump.json`, which is the daemon's. On the edge, the `meta:*` ke
 | `internal/sslcollector/dumpall.go`, `snapshot.go` | Payload writer, `/dumpall` build, snapshot write and guard |
 | `internal/sslcollector/reload_edge.go` | One edge reload on first ready |
 | `configs/lua/sslcollector.lua` | Edge module (background poll + handshake hook) |
-| `configs/openresty.conf`, `configs/angie.conf` | `init_worker_by_lua_block` bootstrap + `ssl_certificate_by_lua_block` wiring |
+| `configs/openresty.conf`, `configs/cfm-edge.conf` | `init_worker_by_lua_block` bootstrap + `ssl_certificate_by_lua_block` wiring |
 | `/var/lib/cfm/lua/cfm_token.lua` | Token mirror (`0640 root:cfm`) |
 | `/var/lib/cfm/lua/cfm_sslcollector_config.lua` | Runtime flags for the workers (`offline_cache`; `0640 root:cfm`) |
 | `/var/lib/cfm/sslcollector/dump.json` | Snapshot (`0640 root:cfm`, contains key material) |

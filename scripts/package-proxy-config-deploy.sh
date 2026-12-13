@@ -1,15 +1,12 @@
 #!/bin/sh
 # Validate and deploy packaged CFM proxy configs for already-installed engines.
-# This hook intentionally does not install Angie/OpenResty or bootstrap their
+# This hook intentionally does not install an edge engine or bootstrap their
 # repositories/certificates; it only refreshes packaged config files when the
 # engine's own config test succeeds.
 
 CFM_CONFIG_DIR=${CFM_CONFIG_DIR:-/usr/share/cfm/configs}
 CFM_FALLBACK_CERT_DIR=${CFM_FALLBACK_CERT_DIR:-/var/lib/cfm/certs/selfsigned}
 
-ANGIE_DETECTED=0
-ANGIE_DEPLOYED=0
-ANGIE_ACTIVE=0
 OPENRESTY_DETECTED=0
 OPENRESTY_DEPLOYED=0
 OPENRESTY_ACTIVE=0
@@ -96,11 +93,6 @@ set_engine_state() {
     ses_deployed=$4
 
     case "$ses_engine" in
-        Angie)
-            ANGIE_DETECTED=$ses_detected
-            ANGIE_ACTIVE=$ses_active
-            ANGIE_DEPLOYED=$ses_deployed
-            ;;
         OpenResty)
             OPENRESTY_DETECTED=$ses_detected
             OPENRESTY_ACTIVE=$ses_active
@@ -144,7 +136,6 @@ print_proxy_config_summary() {
     echo
     echo
     echo "CFM proxy config summary:"
-    print_engine_summary_line Angie "$ANGIE_DETECTED" "$ANGIE_ACTIVE" "$ANGIE_DEPLOYED"
     print_engine_summary_line OpenResty "$OPENRESTY_DETECTED" "$OPENRESTY_ACTIVE" "$OPENRESTY_DEPLOYED"
     if [ "$CFMEDGE_NOT_ADOPTED" -eq 1 ]; then
         echo "  cfm-edge: installed, not adopted (left unchanged)"
@@ -153,10 +144,9 @@ print_proxy_config_summary() {
     fi
 
     # Every active edge, as "Label unit" pairs. More than one is ambiguous
-    # (count with > 1: three engines can be active, not just two).
+    # (count with > 1, never == 2).
     ppcs_active=""
     ppcs_n=0
-    [ "$ANGIE_ACTIVE" -eq 1 ] && { ppcs_active="$ppcs_active Angie:angie"; ppcs_n=$((ppcs_n + 1)); }
     [ "$OPENRESTY_ACTIVE" -eq 1 ] && { ppcs_active="$ppcs_active OpenResty:openresty"; ppcs_n=$((ppcs_n + 1)); }
     [ "$CFMEDGE_ACTIVE" -eq 1 ] && { ppcs_active="$ppcs_active cfm-edge:cfm-edge"; ppcs_n=$((ppcs_n + 1)); }
 
@@ -540,8 +530,8 @@ cleanup_on_exit() {
 }
 
 # `nginx -t` creates every access_log/error_log file its config names. On a
-# node prepared with install-edge.sh whose live edge is still OpenResty or
-# Angie, the cfm-edge config tests below (process_engine's -T, the IPv6
+# node prepared with install-edge.sh whose live edge is still OpenResty, the
+# cfm-edge config tests below (process_engine's -T, the IPv6
 # listen script's -t) would leave fresh EMPTY files in /var/log/cfm-edge on
 # every upgrade, and edgelog (newest mtime wins) would then read those
 # instead of the live edge's logs (edge_error_tail, whats_wrong). Remember
@@ -678,7 +668,7 @@ process_engine() {
         return 0
     fi
 
-    # -T (nginx >= 1.9.2, every Angie) is what proves which files were read.
+    # -T (nginx >= 1.9.2) is what proves which files were read.
     if ! "$pe_bin" -h 2>&1 | grep -- '-T' >/dev/null; then
         echo "WARNING: CFM proxy config: $pe_bin has no -T option (engine too old); cannot test the new sidecars safely; $pe_unchanged"
         cleanup_proxy_deploy
@@ -735,7 +725,7 @@ process_engine() {
 # `maxsize` caps fire between the distro's once-a-day logrotate pass.
 #
 # This runs from the package postinst rather than only from
-# install-{openresty,angie}.sh on purpose: the installers are run once by hand,
+# install-openresty.sh on purpose: the installers are run once by hand,
 # so a host that has only ever been package-upgraded had no rotation at all for
 # the OpenResty edge logs (/usr/local/openresty/nginx/logs/access.log reaching
 # hundreds of GB) and none for /var/log/cfm/.
@@ -894,7 +884,7 @@ deploy_logrotate_dropin() {
 
 # The IPv6 listen decision (docs/edge-ipv6.md): install the oneshot unit that
 # runs scripts/cfm-edge-listen-v6.sh before every edge start and the drop-in
-# that pulls it into openresty.service / angie.service / cfm-edge.service (refreshed when they
+# that pulls it into openresty.service / cfm-edge.service (refreshed when they
 # differ, systemd reloaded only then; skipped on a host without systemd), then
 # run the script once (`deploy`): it keeps or removes the two listen sidecars
 # for every engine and re-tests kept ones with the engine's own config test,
@@ -913,7 +903,6 @@ deploy_edge_listen_v6() {
         for delv_pair in \
             "cfm-edge-listen-v6.service cfm-edge-listen-v6.service" \
             "cfm-edge-listen-v6-dropin.conf openresty.service.d/cfm-listen-v6.conf" \
-            "cfm-edge-listen-v6-dropin.conf angie.service.d/cfm-listen-v6.conf" \
             "cfm-edge-listen-v6-dropin.conf cfm-edge.service.d/cfm-listen-v6.conf"; do
             delv_src="$CFM_CONFIG_DIR/${delv_pair%% *}"
             delv_dst="$delv_unit_dir/${delv_pair#* }"
@@ -934,6 +923,18 @@ deploy_edge_listen_v6() {
                 echo "WARNING: CFM edge IPv6 listen: failed to deploy $delv_dst"
             fi
         done
+        # Angie support is gone: the drop-in older packages put on angie.service
+        # pulls the listen script into a unit CFM no longer knows.
+        delv_stale="$delv_unit_dir/angie.service.d/cfm-listen-v6.conf"
+        if [ -f "$delv_stale" ]; then
+            if rm -f "$delv_stale" 2>/dev/null; then
+                rmdir "$delv_unit_dir/angie.service.d" 2>/dev/null || true
+                echo "CFM edge IPv6 listen: removed $delv_stale (Angie is no longer supported)"
+                delv_reload=1
+            else
+                echo "WARNING: CFM edge IPv6 listen: failed to remove $delv_stale"
+            fi
+        fi
         if [ "$delv_reload" -eq 1 ]; then
             "$delv_systemctl" daemon-reload >/dev/null 2>&1 ||
                 echo "WARNING: CFM edge IPv6 listen: systemctl daemon-reload failed; the units apply after the next reload"
@@ -990,20 +991,6 @@ trap "trap '' HUP INT TERM PIPE; exit 1" HUP INT TERM
 # harmless.
 trap '' PIPE
 
-ANGIE_BIN=$(find_first_executable angie /usr/sbin/angie /sbin/angie || true)
-if [ -n "$ANGIE_BIN" ]; then
-    process_engine \
-        Angie \
-        "$ANGIE_BIN" \
-        "$CFM_CONFIG_DIR/angie.conf" \
-        /etc/angie/angie.conf \
-        /etc/angie \
-        angie.service \
-        angie\ -s\ reload
-else
-    echo "CFM proxy config: Angie not detected; skipping"
-fi
-
 OPENRESTY_BIN=$(find_first_executable openresty /usr/bin/openresty /usr/local/openresty/nginx/sbin/openresty || true)
 if [ -n "$OPENRESTY_BIN" ]; then
     process_engine \
@@ -1048,6 +1035,19 @@ elif [ -n "$CFMEDGE_BIN" ]; then
         systemctl\ reload\ cfm-edge
 else
     echo "CFM proxy config: cfm-edge not detected; skipping"
+fi
+
+# Angie support was removed (2026-12-13): CFM no longer deploys its config or
+# reloads it, so a node that still runs it keeps the OLD CFM Lua. Say so
+# loudly rather than leave it silently stale (CLAUDE.md: a failed edge reload
+# is never silent).
+ANGIE_LEFT=$(find_first_executable angie /usr/sbin/angie /sbin/angie || true)
+if [ -n "$ANGIE_LEFT" ] || service_is_active angie.service; then
+    echo "################################################################"
+    echo "WARNING: CFM proxy config: Angie found (${ANGIE_LEFT:-angie.service active}), but CFM no longer supports it:"
+    echo "WARNING: its config is NOT deployed and it is NOT reloaded, so it runs the OLD CFM Lua."
+    echo "WARNING: move this node to cfm-edge: bash /usr/share/cfm/scripts/install-edge.sh"
+    echo "################################################################"
 fi
 
 deploy_edge_listen_v6

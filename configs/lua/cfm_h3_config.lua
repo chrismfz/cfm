@@ -7,7 +7,7 @@
 -- For each response, decide whether to emit `Alt-Svc: h3=":443"; ma=300`.
 -- Per-vhost, driven by an opt-in list maintained by the cfm daemon. The
 -- module is consumed from a server-level `header_filter_by_lua_block` (see
--- angie.conf / openresty.conf) so EVERY served response is covered,
+-- openresty.conf / cfm-edge.conf) so EVERY served response is covered,
 -- regardless of which cfm.lua Step decided to allow the request — that
 -- includes the clearance-cookie fast-path which is the bulk of real
 -- production traffic.
@@ -254,7 +254,7 @@ end
 -- maybe_set_alt_svc: convenience helper. Sets ngx.header["Alt-Svc"] if the
 -- current request's host is opted in. Safe to call from any phase where
 -- ngx.header is writable (header_filter is the recommended phase — see the
--- nginx config blocks in angie.conf / openresty.conf).
+-- nginx config blocks in openresty.conf / cfm-edge.conf).
 function _M.maybe_set_alt_svc()
     if not _cache.has_any then
         schedule_refresh_if_needed()

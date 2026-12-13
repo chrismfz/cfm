@@ -48,7 +48,7 @@ var detectorUnits = map[string][]string{
 	"mysql":            {"mysqld", "mysql", "mariadb"},
 	"mysql_governor":   {"mysqld", "mysql", "mariadb"},
 	"cpanel":           {"cpanel", "cpsrvd"},
-	"modsec":           {"httpd", "apache2", "lsws", "nginx", "angie"},
+	"modsec":           {"httpd", "apache2", "lsws", "nginx"},
 	"proxmox_auth":     {"pvedaemon", "pveproxy"},
 	"webdetector":      append(edgeengine.Names(), "nginx", "httpd", "apache2", "lsws"),
 }

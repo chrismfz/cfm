@@ -555,7 +555,7 @@ access log (`ucache=` and `up=cfm_apache_micro` vs `up=cfm_apache`).
 
 1. **The live conf carries the Tier B rails** (the reference conf ships them;
    a live conf edited by hand may not). In the live conf
-   (`/usr/local/openresty/nginx/conf/nginx.conf`, `/etc/angie/angie.conf`):
+   (`/etc/cfm-edge/nginx.conf`, `/usr/local/openresty/nginx/conf/nginx.conf`):
    `set $cfm_micro_conf "1";` once (in the HTTPS `location /`) and
    `set $cfm_micro_conf "";` once (its server level),
    `proxy_cache_background_update off;` once per bucket (seven), `lua_shared_dict

@@ -751,9 +751,6 @@ func normalizeFrontendProcessToken(raw string) string {
 	if strings.Contains(s, "openresty") {
 		return "openresty"
 	}
-	if strings.HasPrefix(s, "angie:") || strings.HasPrefix(s, "angie ") || s == "angie" {
-		return "angie"
-	}
 	// cfm-edge: nginx renames its processes ("nginx: master process
 	// /usr/sbin/cfm-edge", "nginx: worker process") but keeps comm, which is
 	// what ss -p prints: "cfm-edge". The cmdline's base above is the same.
@@ -1262,7 +1259,7 @@ func enrichHostMemoryAndLoad(host *HostSystem) {
 }
 
 // serviceStatusUnits: CFM, plain nginx, then the edge engines in
-// file-precedence order (OpenResty, then Angie: the order this list always had).
+// file-precedence order (OpenResty, then cfm-edge).
 func serviceStatusUnits() []string {
 	units := []string{"cfm.service", "nginx.service"}
 	for _, p := range edgeengine.InFileOrder() {

@@ -6,25 +6,17 @@ import (
 )
 
 // These lists take their edge engines from edgeengine.Profiles; the tests pin
-// what they held as literals before (order included: the service-status
+// what they held as literals before, less Angie (removed 2026-12-13) (order included: the service-status
 // order is output, and the frontend candidates' order is the scoring tiebreak).
-// cfm-edge comes after the old edge entries (before plain nginx, which the
+// cfm-edge comes after the OpenResty entries (before plain nginx, which the
 // list always appended last). The fallback scorer keeps the FIRST maximum, so
-// it never wins a tie against OpenResty or Angie, and with no unit, binary or
-// config it scores only the shared "nginx" alias, as Angie does.
+// it never wins a tie against OpenResty, and with no unit, binary or config
+// it scores only the shared "nginx" alias. Angie is no longer an edge (nil).
 func TestHealthEdgeListsUnchangedByTheEdgeRegistry(t *testing.T) {
-	if want := []string{"cfm.service", "nginx.service", "openresty.service", "angie.service", "cfm-edge.service"}; !reflect.DeepEqual(serviceStatusUnits(), want) {
+	if want := []string{"cfm.service", "nginx.service", "openresty.service", "cfm-edge.service"}; !reflect.DeepEqual(serviceStatusUnits(), want) {
 		t.Errorf("serviceStatusUnits() = %v, want %v", serviceStatusUnits(), want)
 	}
 	want := []frontendSignal{
-		{
-			name:            "angie",
-			serviceUnit:     "angie.service",
-			processAliases:  []string{"angie", "nginx"},
-			configHookPaths: []string{"/etc/angie/conf.d/cfm.conf", "/etc/angie/conf.d/nginx-cfm.conf", "/etc/angie/angie.conf"},
-			binaryPaths:     []string{"/usr/sbin/angie", "/usr/bin/angie"},
-			binaryCommands:  []string{"angie"},
-		},
 		{
 			name:            "openresty",
 			serviceUnit:     "openresty.service",
@@ -54,7 +46,7 @@ func TestHealthEdgeListsUnchangedByTheEdgeRegistry(t *testing.T) {
 		t.Errorf("dnatFrontendCandidates() changed:\n got  %+v\n want %+v", got, want)
 	}
 	for svc, want := range map[string][]string{
-		"angie": {"angie", "nginx"}, "Angie ": {"angie", "nginx"}, "openresty": {"openresty", "nginx"},
+		"angie": nil, "openresty": {"openresty", "nginx"},
 		"cfm-edge": {"cfm-edge", "nginx"}, "nginx": {"nginx"}, "httpd": nil,
 	} {
 		if got := frontendAliases(svc); !reflect.DeepEqual(got, want) {

@@ -2,7 +2,7 @@
 --
 -- balancer_by_lua helper for the OPT-IN origin keepalive pools
 -- (upstream cfm_origin_http / cfm_origin_https in openresty.conf and
--- angie.conf). See docs/proxy-performance.md for the full rationale,
+-- cfm-edge.conf). See docs/proxy-performance.md for the full rationale,
 -- enablement recipe and safety discussion.
 --
 -- WHAT THIS BUYS
@@ -52,10 +52,8 @@
 --      not by $host, so every vhost through one origin location shares the
 --      pool. This is the most likely layer behind the incident — and the one a
 --      `keepalive`-directive audit misses, because it is a *default*, not a
---      directive. Engine-specific: OpenResty disables it explicitly with
---      `keepalive 0` on both cfm_origin_* upstreams; Angie keeps native
---      upstream keepalive OFF by engine default and REJECTS `keepalive 0`
---      (`angie -t` -> invalid value "0"), so it carries no such directive.
+--      directive. Disabled explicitly with `keepalive 0` on both
+--      cfm_origin_* upstreams (openresty.conf and its cfm-edge.conf render).
 --   2. The Lua balancer keepalive (`balancer.enable_keepalive`) — simply never
 --      called for 443 here.
 --   3. TLS session reuse (`proxy_ssl_session_reuse`, default on). The upstream
@@ -80,8 +78,8 @@
 -- FAIL-SAFETY
 --
 -- Capability gaps degrade, they don't error: enable_keepalive missing or
--- its FFI shim absent from the engine's lua module build (possible on some
--- Angie angie-module-lua versions) → port 80 also falls back to per-request
+-- its FFI shim absent from the engine's lua module build (possible on a
+-- non-OpenResty lua module build) → port 80 also falls back to per-request
 -- connections with one WARN per worker. A hard failure to even set the peer
 -- surfaces as a 502 on the affected request — same blast radius as any
 -- upstream connect failure — and is logged. The knob defaults to OFF;
@@ -167,7 +165,7 @@ local function enable_pool()
   if keepalive_broken then return end
   if type(balancer.enable_keepalive) ~= "function" then
     -- No balancer keepalive at all in this engine's lua module build
-    -- (possible on some Angie angie-module-lua versions). Latch + one WARN so
+    -- (possible on a non-OpenResty lua module build). Latch + one WARN so
     -- the degraded state is VISIBLE: a silent return would run port 80
     -- per-request while the logs claim nothing — the log blind spot this
     -- change exists to close.
@@ -234,7 +232,7 @@ local function set_peer(addr, port)
 end
 
 -- Per-worker visibility. error_log runs at `warn` in both openresty.conf and
--- angie.conf, so an informational NOTICE would never be written — operators
+-- cfm-edge.conf, so an informational NOTICE would never be written — operators
 -- had no way to confirm from logs what this module was actually doing, the
 -- blind spot that hid the 421 root cause for a week. Each path reports its
 -- TRUE effective state exactly once per worker at WARN: port 80 from

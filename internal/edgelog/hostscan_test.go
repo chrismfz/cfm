@@ -514,7 +514,6 @@ func TestScanHost_FullLogResolverContract(t *testing.T) {
 	// focused access.cfm.log must fail here.
 	want := []string{
 		"/usr/local/openresty/nginx/logs/access.log",
-		"/var/log/angie/access.log",
 		"/var/log/cfm-edge/access.log",
 	}
 	if len(fullAccessLogCandidates) != len(want) {
@@ -955,7 +954,7 @@ func TestScanHost_EmptyBadLiveStillScansArchives(t *testing.T) {
 
 func TestBadRequestLogFor(t *testing.T) {
 	cases := [][2]string{
-		{"/var/log/angie/access.log", "/var/log/angie/access.bad_request.log"},
+		{"/var/log/cfm-edge/access.log", "/var/log/cfm-edge/access.bad_request.log"},
 		{"/usr/local/openresty/nginx/logs/access.log", "/usr/local/openresty/nginx/logs/access.bad_request.log"},
 	}
 	for _, c := range cases {

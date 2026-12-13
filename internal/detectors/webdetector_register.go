@@ -232,7 +232,7 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 			logging.Logf("[webdetector] API_LISTEN is deprecated and ignored; using shared apiserver")
 		}
 
-		// Log ingest Unix socket (preferred source for OpenResty/Angie via
+		// Log ingest Unix socket (preferred source for OpenResty/cfm-edge via
 		// log_by_lua_block). Runs unconditionally — if nothing connects, the
 		// arbiter transparently falls back to the file tailer. Zero config.
 		if sock := w.eng.IngestSocketRef(); sock != nil {
@@ -672,7 +672,7 @@ func init() {
 
 			ChallengeToken: kvStrClean(kv, "CHALLENGE_TOKEN", ""),
 
-			// OpenResty/Angie in-path edge — always on. OPENRESTY_MODE is
+			// OpenResty/cfm-edge in-path edge — always on. OPENRESTY_MODE is
 			// deprecated and ignored (a warning is logged below when it is
 			// explicitly set to 0).
 			OpenRestySock:        kvStrClean(kv, "OPENRESTY_SOCK", "/var/run/cfm_nginx.sock"),
@@ -865,7 +865,7 @@ func init() {
 		// operator has it explicitly OFF so they learn the toggle no longer
 		// does anything; any other value (unset or truthy) is silently fine.
 		if _, ok := kv["OPENRESTY_MODE"]; ok && !kvBool(kv, "OPENRESTY_MODE", true) {
-			logging.Logf("[webdetector] OPENRESTY_MODE=%s is deprecated and IGNORED — edge (OpenResty/Angie in-path) mode is always on; remove the key from detectors.conf",
+			logging.Logf("[webdetector] OPENRESTY_MODE=%s is deprecated and IGNORED — edge (in-path) mode is always on; remove the key from detectors.conf",
 				kvStrClean(kv, "OPENRESTY_MODE", ""))
 		}
 

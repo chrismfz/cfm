@@ -12,7 +12,7 @@
 // Facts this page must keep telling the operator (see
 // docs/traffic-rules-ux-proposal.md §1): `allow` only ends rule evaluation —
 // it does not bypass WAF/challenge/IP blocks; clearance-cookie holders skip
-// the rules entirely; rules run only on the in-path edge (OpenResty/Angie),
+// the rules entirely; rules run only on the in-path edge (cfm-edge/OpenResty),
 // never in DNAT mode.
 
 import {

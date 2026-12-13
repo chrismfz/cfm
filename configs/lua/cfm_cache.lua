@@ -80,8 +80,8 @@ local function micro_enforce_enabled()
 end
 
 -- nginx >= 1.23 joins repeated response headers in $upstream_http_<name>; older
--- cores expose only the first line (see micro_gate). Angie is 1.23+-based and
--- defines nginx_version like any build lua-nginx-module compiles against.
+-- cores expose only the first line (see micro_gate). Every edge build defines
+-- nginx_version like any build lua-nginx-module compiles against.
 -- (Guarded on ngx itself too, so the module still loads where no ngx global
 -- exists, e.g. a plain-LuaJIT require, instead of failing at load time;
 -- scripts/tests/cfm_cache_load_test.lua pins it.)
@@ -871,7 +871,7 @@ end
 --     tracking ones); any other or unreadable line stays, untouched, and keeps
 --     the fail-closed "1".
 -- nginx tests proxy_no_cache after the header filters ran (verified on nginx
--- 1.24 + lua-nginx-module 0.10.26; Angie shares the code), so this decides the
+-- 1.24 + lua-nginx-module 0.10.26), so this decides the
 -- store. An error here leaves "1" and the headers as sent: nothing stored. The
 -- micro cache key carries "sc1|" so an older conf without this filter (a
 -- downgrade) can never HIT an entry stored with a tracking line in it.

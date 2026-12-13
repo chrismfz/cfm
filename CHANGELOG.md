@@ -20,7 +20,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Removed
+- Angie support. No node runs it (all edges are cfm-edge, OpenResty the one
+  fallback), so `install-angie.sh`, `configs/angie.conf` and its guard are
+  gone, and CFM no longer detects, reloads, deploys to or reports an Angie
+  edge (`cfm status` / `cfm health`, `cfm edge`, the listen-v6 script, the
+  package's edge reload and config deploy, the MCP tools). An upgrade removes
+  the old `angie.service.d/cfm-listen-v6.conf` drop-in; package removal still
+  cleans every old Angie path. A node that still runs Angie must move to
+  cfm-edge (`install-edge.sh`) before this upgrade; the upgrade warns loudly
+  when it finds one (its config is no longer deployed or reloaded).
+
+### Fixed
+- `scripts/debug/cpanel-transfer-capture.sh` now tails cfm-edge's error log
+  first (it never looked at `/var/log/cfm-edge`).
 
 ## 2026.12.13
 

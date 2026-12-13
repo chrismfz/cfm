@@ -24,7 +24,7 @@ export const CHALLENGE_ACCESS_PARTIAL = `      <section class="card wide">
           </div>
           <div class="callout warn">
             <strong>DNAT note.</strong> Path / UA / country conditions apply in in-path
-            (OpenResty / Angie) mode; in DNAT mode only IP / ASN / host-level intent
+            (cfm-edge / OpenResty) mode; in DNAT mode only IP / ASN / host-level intent
             takes effect (a flagged IP is redirected before the in-path decision).
           </div>
         </div>

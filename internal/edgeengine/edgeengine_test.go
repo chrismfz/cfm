@@ -15,8 +15,8 @@ func TestParseVersionToken(t *testing.T) {
 		want string
 	}{
 		{"openresty", "nginx version: openresty/1.31.1.1\n", "openresty/1.31.1.1"},
-		{"angie", "Angie version: Angie/1.12.1\n", "Angie/1.12.1"},
-		{"angie multiline", "Angie version: Angie/1.12.1\nbuilt with OpenSSL 3.0.7\n", "Angie/1.12.1"},
+		{"cfm-edge", "nginx version: nginx/1.31.11 (cfm-edge-1.31.11-20261213.001938)\n", "nginx/1.31.11 (cfm-edge-1.31.11-20261213.001938)"},
+		{"multiline", "nginx version: nginx/1.31.11\nbuilt with OpenSSL 3.5.4\n", "nginx/1.31.11"},
 		{"plain nginx", "nginx version: nginx/1.24.0", "nginx/1.24.0"},
 		{"no marker", "some unexpected output", ""},
 		{"empty", "", ""},
@@ -36,7 +36,7 @@ func TestDetect(t *testing.T) {
 
 	LookPath = func(string) (string, error) { return "/usr/bin/systemctl", nil }
 	Stat = func(name string) (fs.FileInfo, error) {
-		if name == "/usr/local/openresty/nginx/sbin/nginx" || name == "/usr/sbin/angie" {
+		if name == "/usr/local/openresty/nginx/sbin/nginx" || name == "/usr/sbin/cfm-edge" {
 			return nil, nil
 		}
 		return nil, os.ErrNotExist
@@ -58,13 +58,13 @@ func TestDetect(t *testing.T) {
 		}
 	})
 
-	t.Run("angie active wins first", func(t *testing.T) {
+	t.Run("first active in detection order wins", func(t *testing.T) {
 		SystemctlRunner = func(_ context.Context, _ ...string) error { return nil }
 		VersionRunner = func(_ context.Context, _ string) (string, error) {
-			return "Angie version: Angie/1.12.1\n", nil
+			return "nginx version: openresty/1.31.1.1\n", nil
 		}
 		name, ver, ok := Detect(context.Background())
-		if !ok || name != "angie" || ver != "Angie/1.12.1" {
+		if !ok || name != "openresty" || ver != "openresty/1.31.1.1" {
 			t.Fatalf("got name=%q ver=%q ok=%t", name, ver, ok)
 		}
 	})

@@ -160,7 +160,7 @@ const ipv6Usage = `Usage: cfm edge ipv6 [status]
             (docs/edge-ipv6.md "The decision")
   off       EDGE_LISTEN_V6 = off in cfm.conf (the kill switch, node-wide), then
             render every engine: back to IPv4
-  engine    with on: OpenResty, Angie or cfm-edge, render only that one
+  engine    with on: OpenResty or cfm-edge, render only that one
 Exit 0 means the render ran, not that IPv6 is on: a render that keeps the
 edge on IPv4 (no ::1 trust, a taken port, ...) says why, and "Now:" prints the
 status afterwards (exit 1 if it cannot be read). The status does not re-check
@@ -214,7 +214,7 @@ func runIPv6(args []string, d deps) int {
 		}
 		name := scriptEngineName(args[1])
 		if name == "" {
-			fmt.Fprintf(d.errOut, "edge ipv6: unknown engine %q (OpenResty, Angie, cfm-edge); nothing changed\n", args[1])
+			fmt.Fprintf(d.errOut, "edge ipv6: unknown engine %q (OpenResty, cfm-edge); nothing changed\n", args[1])
 			return 2
 		}
 		renderArgs = append(renderArgs, name)
@@ -226,7 +226,7 @@ func runIPv6(args []string, d deps) int {
 }
 
 // scriptEngineName maps an engine name, any case, to the one the script
-// takes ("OpenResty", "Angie", "cfm-edge"); "" for none.
+// takes ("OpenResty", "cfm-edge"); "" for none.
 func scriptEngineName(s string) string {
 	p, ok := edgeengine.Lookup(strings.ToLower(strings.TrimSpace(s)))
 	if !ok {
@@ -235,8 +235,6 @@ func scriptEngineName(s string) string {
 	switch p.Name {
 	case "openresty":
 		return "OpenResty"
-	case "angie":
-		return "Angie"
 	default:
 		return p.Name
 	}

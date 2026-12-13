@@ -1,12 +1,12 @@
 // Package sslcollector serves TLS certificate and private-key material to
-// OpenResty/Angie workers via an authenticated unix socket so they can perform
+// OpenResty/cfm-edge workers via an authenticated unix socket so they can perform
 // dynamic SNI-based certificate selection without the keys being world-readable.
 //
 // # Security model
 //
 // The socket is protected by a bearer token stored in
 // /var/lib/cfm/lua/cfm_token.lua (mode 0640, root:cfm).  The only members of
-// the cfm OS group are the nginx/OpenResty/Angie worker processes — no login
+// the cfm OS group are the nginx/OpenResty/cfm-edge worker processes — no login
 // shell, no other services.  Consequently any cfm-group principal is considered
 // as trusted as a running nginx worker.
 //

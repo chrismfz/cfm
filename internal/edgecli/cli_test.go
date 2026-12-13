@@ -85,7 +85,7 @@ func TestRouting(t *testing.T) {
 // Nothing reachable from the summary or from a bad argument changes state.
 func TestSummaryAndRefusalsNeverCallTheWriters(t *testing.T) {
 	for _, args := range [][]string{nil, {"status"}, {"help"}, {"ipv6"}, {"ipv6", "status"},
-		{"ipv6", "status", "x"}, {"ipv6", "bogus"}, {"ipv6", "on", "nginx"}, {"ipv6", "on", "angie", "x"},
+		{"ipv6", "status", "x"}, {"ipv6", "bogus"}, {"ipv6", "on", "nginx"}, {"ipv6", "on", "cfm-edge", "x"},
 		{"bogus"}, {"status", "on"}, {"web", "on"}} {
 		r := &recorder{}
 		d, _, _ := testDeps(r, dnat.Summary{}, []string{"cfm-edge: IPv4 only"}, nil)
@@ -107,7 +107,7 @@ func TestSummaryOutput(t *testing.T) {
 		LastProbe: dnat.ProbeResult{At: at, OK: true},
 		PanelOn:   true, PanelPriority: -101,
 	}
-	d, out, _ := testDeps(&recorder{}, s, []string{"cfm-edge: listening on IPv6 too (ready)", "Angie: IPv4 only"}, nil)
+	d, out, _ := testDeps(&recorder{}, s, []string{"cfm-edge: listening on IPv6 too (ready)", "OpenResty: IPv4 only"}, nil)
 	if rc := run(nil, d); rc != 0 {
 		t.Fatalf("rc=%d", rc)
 	}
@@ -123,7 +123,7 @@ func TestSummaryOutput(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, out.String())
 		}
 	}
-	if strings.Contains(out.String(), "Angie: IPv4 only") {
+	if strings.Contains(out.String(), "OpenResty: IPv4 only") {
 		t.Errorf("the summary showed an inactive engine's IPv6 line:\n%s", out.String())
 	}
 	if strings.Contains(out.String(), "! ") {
@@ -141,21 +141,21 @@ func TestSummaryFlagsWhatNeedsALook(t *testing.T) {
 	}{
 		{"redirect to nothing", dnat.Summary{WebOn: true, WebPriority: -99, HTTPPort: 9080, HTTPSPort: 9043},
 			nil, []string{"Engine:      none active", "web DNAT is ON but no edge engine runs"}, 0},
-		{"enabled but crashed", dnat.Summary{ActiveEdge: "angie", WebOn: true, PanelOn: true},
-			nil, []string{"Engine:      angie (enabled, NOT running)", "web DNAT is ON but no edge engine runs", "panel DNAT is ON but no edge engine runs"}, 0},
+		{"enabled but crashed", dnat.Summary{ActiveEdge: "cfm-edge", WebOn: true, PanelOn: true},
+			nil, []string{"Engine:      cfm-edge (enabled, NOT running)", "web DNAT is ON but no edge engine runs", "panel DNAT is ON but no edge engine runs"}, 0},
 		{"ambiguous", dnat.Summary{Ambiguous: true}, nil, []string{"WARNING: more than one of"}, 0},
-		{"ipv6 unknown alone", dnat.Summary{ActiveEdge: "angie", EdgeRunning: true}, errors.New("script missing"),
+		{"ipv6 unknown alone", dnat.Summary{ActiveEdge: "cfm-edge", EdgeRunning: true}, errors.New("script missing"),
 			[]string{"IPv6 listen: UNKNOWN (script missing)"}, 1},
-		{"intent on, dnat off", dnat.Summary{ActiveEdge: "angie", EdgeRunning: true, WebIntent: "on", PanelIntent: "on"},
+		{"intent on, dnat off", dnat.Summary{ActiveEdge: "cfm-edge", EdgeRunning: true, WebIntent: "on", PanelIntent: "on"},
 			nil, []string{"Web DNAT:    OFF", "saved intent is ON: the daemon's failsafe", "panel DNAT is OFF but its saved intent is ON"}, 0},
 		{"unknown state", dnat.Summary{WebErr: errors.New("nft: boom"), PanelErr: errors.New("nft: bang")},
 			errors.New("script missing"), []string{"Web DNAT:    UNKNOWN (nft: boom)", "Panel DNAT:  UNKNOWN (nft: bang)", "IPv6 listen: UNKNOWN (script missing)"}, 1},
-		{"failed probe", dnat.Summary{ActiveEdge: "angie", EdgeRunning: true, WebOn: true, LastProbe: dnat.ProbeResult{At: time.Unix(1, 0), Reason: "timeout"}},
+		{"failed probe", dnat.Summary{ActiveEdge: "cfm-edge", EdgeRunning: true, WebOn: true, LastProbe: dnat.ProbeResult{At: time.Unix(1, 0), Reason: "timeout"}},
 			nil, []string{"last health probe FAILED", "timeout"}, 0},
-		{"unreadable bypass", dnat.Summary{ActiveEdge: "angie", EdgeRunning: true, WebBypass: -1}, nil, []string{"bypass list unreadable"}, 1},
-		{"panel mode shown", dnat.Summary{ActiveEdge: "angie", EdgeRunning: true, PanelOn: true, PanelPriority: -99, PanelMode: "fallback"},
+		{"unreadable bypass", dnat.Summary{ActiveEdge: "cfm-edge", EdgeRunning: true, WebBypass: -1}, nil, []string{"bypass list unreadable"}, 1},
+		{"panel mode shown", dnat.Summary{ActiveEdge: "cfm-edge", EdgeRunning: true, PanelOn: true, PanelPriority: -99, PanelMode: "fallback"},
 			nil, []string{"Panel DNAT:  ON   priority -99, mode fallback\n"}, 0},
-		{"panel priority from the saved file", dnat.Summary{ActiveEdge: "angie", EdgeRunning: true, PanelOn: true, PanelPriority: -101, PanelFromSaved: true},
+		{"panel priority from the saved file", dnat.Summary{ActiveEdge: "cfm-edge", EdgeRunning: true, PanelOn: true, PanelPriority: -101, PanelFromSaved: true},
 			nil, []string{"priority -101 (saved value: the live chain could not be parsed)"}, 0},
 	}
 	for _, c := range cases {
@@ -178,10 +178,10 @@ func TestSummaryFlagsWhatNeedsALook(t *testing.T) {
 }
 
 func TestActiveEngineLines(t *testing.T) {
-	all := []string{"OpenResty: IPv4 only", "Angie: ready", "cfm-edge: listening", `WARNING: EDGE_LISTEN_V6 = "x" is not a value; treating it as off`}
+	all := []string{"OpenResty: IPv4 only", "cfm-edge: listening", `WARNING: EDGE_LISTEN_V6 = "x" is not a value; treating it as off`}
 	for active, want := range map[string][]string{
-		"cfm-edge":  {"cfm-edge: listening", all[3]},
-		"openresty": {"OpenResty: IPv4 only", all[3]},
+		"cfm-edge":  {"cfm-edge: listening", all[2]},
+		"openresty": {"OpenResty: IPv4 only", all[2]},
 		"":          all,
 		"unknown":   all,
 	} {
@@ -191,14 +191,14 @@ func TestActiveEngineLines(t *testing.T) {
 	}
 	// `cfm edge ipv6` prints every engine, whichever runs.
 	d, out, _ := testDeps(&recorder{}, dnat.Summary{ActiveEdge: "cfm-edge"}, all, nil)
-	if rc := run([]string{"ipv6"}, d); rc != 0 || strings.Count(out.String(), "\n") != 4 {
+	if rc := run([]string{"ipv6"}, d); rc != 0 || strings.Count(out.String(), "\n") != 3 {
 		t.Fatalf("rc=%d out=%q", rc, out.String())
 	}
 }
 
 func TestIPv6Lines(t *testing.T) {
-	got := ipv6Lines("CFM edge IPv6 listen: cfm-edge: IPv4 only (off)\n\nCFM edge IPv6 listen: Angie: listening\nother line\n")
-	want := []string{"cfm-edge: IPv4 only (off)", "Angie: listening", "other line"}
+	got := ipv6Lines("CFM edge IPv6 listen: cfm-edge: IPv4 only (off)\n\nCFM edge IPv6 listen: OpenResty: listening\nother line\n")
+	want := []string{"cfm-edge: IPv4 only (off)", "OpenResty: listening", "other line"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %q", got)
 	}
@@ -211,10 +211,10 @@ func TestOriginVerdictSeesTheRedirectNotJustTheProcess(t *testing.T) {
 		s    dnat.Summary
 		want bool
 	}{
-		{dnat.Summary{ActiveEdge: "angie", WebOn: true}, true},
+		{dnat.Summary{ActiveEdge: "cfm-edge", WebOn: true}, true},
 		{dnat.Summary{PanelOn: true}, true},
-		{dnat.Summary{ActiveEdge: "angie", EdgeRunning: true}, true},
-		{dnat.Summary{ActiveEdge: "angie"}, false},
+		{dnat.Summary{ActiveEdge: "cfm-edge", EdgeRunning: true}, true},
+		{dnat.Summary{ActiveEdge: "cfm-edge"}, false},
 		{dnat.Summary{WebErr: errors.New("x")}, true},
 		{dnat.Summary{PanelErr: errors.New("x")}, true},
 		{dnat.Summary{Ambiguous: true}, true},
@@ -229,7 +229,7 @@ func TestOriginVerdictSeesTheRedirectNotJustTheProcess(t *testing.T) {
 }
 
 func TestSummaryMarksConfiguredValues(t *testing.T) {
-	s := dnat.Summary{ActiveEdge: "angie", EdgeRunning: true, WebOn: true, WebPriority: -99, HTTPPort: 9080, HTTPSPort: 9043, WebFromConfig: true}
+	s := dnat.Summary{ActiveEdge: "cfm-edge", EdgeRunning: true, WebOn: true, WebPriority: -99, HTTPPort: 9080, HTTPSPort: 9043, WebFromConfig: true}
 	d, out, _ := testDeps(&recorder{}, s, nil, nil)
 	run(nil, d)
 	if !strings.Contains(out.String(), "configured values: the live chain could not be read") {

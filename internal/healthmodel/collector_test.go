@@ -12,19 +12,19 @@ import (
 
 func TestResolveFrontendDeterministically_DNATOwnerActiveWins(t *testing.T) {
 	candidates := []frontendSignal{
-		{name: "angie", ownsDNATPorts: true, active: true, binaryPresent: true, configHits: 1},
+		{name: "cfm-edge", ownsDNATPorts: true, active: true, binaryPresent: true, configHits: 1},
 		{name: "openresty", ownsDNATPorts: true, active: false, binaryPresent: true, configHits: 1},
 		{name: "nginx", ownsDNATPorts: false, active: false, binaryPresent: true, configHits: 1},
 	}
 	frontend, confidence := resolveFrontendDeterministically(candidates, true)
-	if frontend != "angie" || confidence != "high" {
-		t.Fatalf("got (%s,%s), want (angie,high)", frontend, confidence)
+	if frontend != "cfm-edge" || confidence != "high" {
+		t.Fatalf("got (%s,%s), want (cfm-edge,high)", frontend, confidence)
 	}
 }
 
 func TestResolveFrontendDeterministically_StrongConfiguredFallback(t *testing.T) {
 	candidates := []frontendSignal{
-		{name: "angie", binaryPresent: false, configHits: 1},
+		{name: "cfm-edge", binaryPresent: false, configHits: 1},
 		{name: "openresty", binaryPresent: true, configHits: 2},
 		{name: "nginx", binaryPresent: false, configHits: 0},
 	}
@@ -36,8 +36,7 @@ func TestResolveFrontendDeterministically_StrongConfiguredFallback(t *testing.T)
 
 func TestNormalizeFrontendProcessToken(t *testing.T) {
 	cases := map[string]string{
-		"angie: master process /usr/sbin/angie": "angie",
-		"angie: worker process":                 "angie",
+		"angie: master process /usr/sbin/angie": "", // no longer an edge engine
 		"nginx: master process /usr/sbin/nginx": "nginx",
 		"nginx: worker process":                 "nginx",
 		"openresty":                             "openresty",
@@ -60,7 +59,7 @@ func TestNormalizeFrontendProcessToken(t *testing.T) {
 
 func TestResolveFrontendDeterministically_DNATOnIgnoresPublicPortOnlyOwners(t *testing.T) {
 	candidates := []frontendSignal{
-		{name: "angie", ownsPublicPorts: true, active: true, binaryPresent: true, configHits: 1},
+		{name: "cfm-edge", ownsPublicPorts: true, active: true, binaryPresent: true, configHits: 1},
 		{name: "openresty", ownsPublicPorts: false, active: true, binaryPresent: true, configHits: 1},
 	}
 	frontend, confidence := resolveFrontendDeterministically(candidates, true)
@@ -283,7 +282,7 @@ func TestPopulateConntrackUsage(t *testing.T) {
 	}
 }
 
-// A host with no angie/openresty/nginx at all (mailcow in docker, a
+// A host with no openresty/cfm-edge/nginx at all (mailcow in docker, a
 // nameserver) is not "down" — unless DNAT redirects traffic to an edge that
 // is not there.
 func TestDeriveFrontendWorking_NoFrontendIsNotDown(t *testing.T) {
@@ -303,7 +302,7 @@ func TestDeriveFrontendWorking_NoFrontendIsNotDown(t *testing.T) {
 	}
 }
 
-// The cfm-edge candidate carries the "nginx" alias, like Angie. On an
+// The cfm-edge candidate carries the "nginx" alias. On an
 // OpenResty node ss names the port owner "nginx", so every edge candidate
 // "owns" the DNAT ports and the active unit decides; on a cfm-edge node the
 // owner is "cfm-edge" and only that candidate owns them. Either way the

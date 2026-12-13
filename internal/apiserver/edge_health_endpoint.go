@@ -71,7 +71,7 @@ import (
 )
 
 // Injectable seams (tests stub these). Engine detection is delegated to the
-// shared edgeengine leaf — the SINGLE source of truth for the OpenResty/Angie
+// shared edgeengine leaf — the SINGLE source of truth for the OpenResty/cfm-edge
 // candidate lists + version parse, so it can't drift from the heartbeat agent's
 // copy (CLAUDE.md §5).
 var (
@@ -739,12 +739,7 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 //   - OpenResty A.B.C.D → nginx base A.B.C; trap = base ≥ 1.29.7.
 //   - bare nginx, and cfm-edge (which prints nginx's own "nginx/1.31.9") →
 //     trap = version ≥ 1.29.7.
-//   - Angie → trap = false: Angie deliberately did NOT adopt nginx 1.29.7's
-//     default-on change (keepalive `Default: —`) and even rejects `keepalive 0`.
 func nativeKeepaliveTrap(engine, version string) (nginxBase string, trap bool) {
-	if strings.EqualFold(engine, "angie") {
-		return "", false
-	}
 	nums := parseDottedInts(versionNumeric(version))
 	if len(nums) < 3 {
 		return "", false
@@ -928,7 +923,7 @@ func countHost(counts map[string]int, line string) {
 }
 
 // parseErrorLogUnix extracts Unix seconds from an edge ERROR log line's leading
-// "YYYY/MM/DD HH:MM:SS" stamp, which nginx/Angie write in LOCAL time. Returns 0
+// "YYYY/MM/DD HH:MM:SS" stamp, which nginx write in LOCAL time. Returns 0
 // when absent/unparseable so the caller can fail safe (treat it as fresh).
 func parseErrorLogUnix(line string) int64 {
 	m := ehErrTSRe.FindStringSubmatch(line)

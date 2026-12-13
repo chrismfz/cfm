@@ -3,7 +3,7 @@
 # Source-IP bypass list for the WEB DNAT chain installed by `cfm dnat on`
 # (TCP 80 -> HTTP_PORT, TCP+UDP 443 -> HTTPS_PORT). Packets arriving from
 # any IP / CIDR listed here SKIP the DNAT redirect and reach Apache /
-# LiteSpeed directly, bypassing CFM's openresty/angie challenge + WAF
+# LiteSpeed directly, bypassing CFM's edge challenge + WAF
 # layer.
 #
 # Use sparingly. Typical entries:

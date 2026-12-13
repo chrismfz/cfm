@@ -203,7 +203,7 @@ func evaluateWhatsWrong(sections map[string]json.RawMessage) whatsWrongResult {
 		return true
 	}
 
-	// Resolve the active edge engine (angie|openresty|cfm-edge|nginx) from the health
+	// Resolve the active edge engine (openresty|cfm-edge|nginx) from the health
 	// snapshot. A node runs ONE edge; the idle alternate is installed-but-
 	// disabled and legitimately reports failed/inactive, so evalServices uses
 	// this to suppress that false "service failed" critical. When the edge can't
@@ -597,7 +597,7 @@ var edgeEngineUnits = func() map[string]bool {
 // evalServices flags failed/inactive/flapping units. edgeService is the resolved
 // active edge engine (from the health snapshot, lowercased, no ".service"); when
 // non-empty it suppresses state faults for the IDLE alternate edge engine — the
-// classic false "openresty.service failed" on an Angie node. Explicitly-disabled
+// classic false "openresty.service failed" on a cfm-edge node. Explicitly-disabled
 // non-edge services are also not treated as current state faults: systemd can keep
 // a stale failed state for a unit that is intentionally disabled. Edge engines
 // retain the stricter fail-safe behavior when the active engine is unresolved.
@@ -622,7 +622,7 @@ func evalServices(body json.RawMessage, edgeService string) []finding {
 			continue
 		}
 		// Skip the idle alternate edge engine (e.g. a failed/disabled openresty
-		// while Angie owns the edge). Suppress ONLY when the active edge resolved
+		// while cfm-edge owns the edge). Suppress ONLY when the active edge resolved
 		// to a KNOWN engine (edgeEngineUnits[edgeService]) and this is a DIFFERENT
 		// edge engine. Fail-safe: any value that is not a known engine — the
 		// collector's unresolved sentinel "unknown", "" from a missing health

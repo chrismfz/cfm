@@ -357,10 +357,9 @@ cfm-edge, plus nginx); otherwise `sources` says it was not evaluated.
 
 ## Not checked
 
-- The live-config origin-hop invariant: parse the live `openresty.conf` /
-  `angie.conf` and assert what `check_origin_ka_config.sh` asserts on the
-  reference config (OpenResty `keepalive 0` on the 443 origin upstream,
-  `proxy_ssl_session_reuse off`, Angie without `keepalive 0`). A's "the class
+- The live-config origin-hop invariant: parse the live edge config and
+  assert what `check_origin_ka_config.sh` asserts on the reference config
+  (`keepalive 0` on the 443 origin upstream, `proxy_ssl_session_reuse off`). A's "the class
   applies" stays informative until then.
 - The Apache-side AH02032 421 fingerprint (origin error log), aborted Lua
   threads, `-t` + reload freshness of the CONF (a conf edited but not

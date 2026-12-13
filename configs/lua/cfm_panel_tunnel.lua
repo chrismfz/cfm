@@ -15,7 +15,7 @@
 --
 -- ...and then keeps writing rsync protocol bytes on the same socket as if
 -- the GET had a request body. By HTTP/1.1 spec, GET has no body, so nginx
--- / Angie / OpenResty — being correct HTTP servers — read the GET headers,
+-- / cfm-edge / OpenResty — being correct HTTP servers — read the GET headers,
 -- consider the request complete, and never read further bytes from the
 -- client until they start emitting the response. cpsrvd, when reached
 -- directly (no proxy in front), happily accepts this non-standard usage
@@ -335,7 +335,7 @@ end
 -- Per-direction byte counter is logged at exit so operators can
 -- correlate "transfer stuck after X MB" in the rsync output with
 -- "pump <direction> exited after N bytes <reason>" in error.log. Log
--- level WARN so the message lands in the default openresty/angie
+-- level WARN so the message lands in the default edge
 -- error_log (which ships at "warn"); NOTICE would be silently dropped.
 local function pump(src, dst, label)
     local bytes = 0

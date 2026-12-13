@@ -513,7 +513,7 @@ func handleSystemIPForensics(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleSystemEdgeErrorLog tails the edge (OpenResty/Angie) ERROR log
+// handleSystemEdgeErrorLog tails the edge (OpenResty/cfm-edge) ERROR log
 // (GET /api/v1/system/edge-error-log?grep=SUBSTR&lines=N&limit=M&source=). Read-only,
 // admin-only. Backs the MCP edge_error_tail tool: this is where the edge Lua
 // writes ngx.log() — panel decision logonly verdicts

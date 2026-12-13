@@ -23,7 +23,7 @@ import (
 // ("missing sni" / "no cert for host"), the TLS handshake aborts, and — because a
 // healthy :6060 now redirects browser admin to :6061 and refuses plaintext login
 // (audit R01/Step 5) — the operator is locked out until a real cert appears. This is
-// CFM's own fallback for the direct control plane, independent of the OpenResty/Angie
+// CFM's own fallback for the direct control plane, independent of the OpenResty/cfm-edge
 // edge (a deployment may run neither). It is deliberately self-signed (the browser
 // warns and the operator clicks through) and the apiserver pairs it with NO HSTS, so
 // a by-IP client (`https://<ip>:6061`, the primary lockout scenario — IP literals are

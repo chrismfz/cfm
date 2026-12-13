@@ -28,7 +28,6 @@ OURS="$CONFIGS/logrotate-cfm"
 # the run instead of adding rotation. Keep in sync with the header comment in
 # configs/logrotate-cfm.
 VENDOR_DIRS=(
-    /var/log/angie
     /var/log/cfm-edge
     /var/log/nginx
     /var/log/apache2
@@ -48,7 +47,7 @@ ylw()  { printf '\033[33m%s\033[0m\n' "$*"; }
 # ---------------------------------------------------------------------------
 collect_configured_paths() {
     {
-        # nginx/OpenResty/Angie access_log + error_log
+        # nginx/OpenResty/cfm-edge access_log + error_log
         grep -rhoE '^[[:space:]]*#?[[:space:]]*(access_log|error_log)[[:space:]]+(/[^[:space:];]+)' \
             "$CONFIGS"/*.conf 2>/dev/null |
             grep -oE '/[^[:space:];]+'
@@ -433,7 +432,7 @@ host_mode() {
         # Collect EVERY config that claims this path, not just the first: two
         # configs declaring the same file is a hard logrotate error
         # ("duplicate log entry"), and comparing raw patterns would miss it —
-        # /var/log/angie/*.log and /var/log/angie/access.log are different
+        # /var/log/nginx/*.log and /var/log/nginx/access.log are different
         # strings that collide once logrotate expands the glob.
         local -a owners=()
         for i in "${!host_pats[@]}"; do

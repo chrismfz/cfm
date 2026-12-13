@@ -2,7 +2,7 @@
 # (docs/edge-ipv6.md). Installed as
 # /etc/systemd/system/cfm-edge-listen-v6.service by the package
 # (package-proxy-config-deploy.sh). It has no [Install]: the drop-in
-# configs/cfm-edge-listen-v6-dropin.conf on openresty.service / angie.service
+# configs/cfm-edge-listen-v6-dropin.conf on openresty.service / cfm-edge.service
 # pulls it in (Wants= + After=), so it runs on every start of the edge, BEFORE
 # the edge unit's own ExecStartPre config test. A drop-in ExecStartPre would
 # run AFTER that test, too late to drop a listen the host cannot open.

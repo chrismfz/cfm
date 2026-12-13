@@ -323,7 +323,7 @@ func embedScopedContextFromCookie(w http.ResponseWriter, r *http.Request, store 
 		return nil, false
 	}
 	// The embed bootstrap cookie is scoped (Path=/cfm-admin/) and must only be
-	// honored for requests under the CFM admin base. Behind the OpenResty/angie
+	// honored for requests under the CFM admin base. Behind the OpenResty/cfm-edge
 	// proxy the /cfm-admin/ prefix is rewritten away before the request reaches
 	// us (r.URL.Path becomes /api/...), with the original prefix carried in the
 	// trusted X-CFM-Base / X-Forwarded-Prefix headers. cfmBase() collapses both
@@ -540,7 +540,7 @@ func decodeSignedEmbedCookie(r *http.Request, v string) (bool, string, bool, tim
 // requestWithinEmbedPrefix reports whether r targets a path under the embed
 // cookie's bound prefix (pfx claim, e.g. "/cfm-admin/"). For direct :6061
 // access the literal request path still carries the prefix. Behind the
-// OpenResty/angie proxy the prefix is rewritten away before the request reaches
+// OpenResty/cfm-edge proxy the prefix is rewritten away before the request reaches
 // us (the path becomes /api/...), with the original prefix carried in the
 // trusted X-CFM-Base / X-Forwarded-Prefix headers — so fall back to the
 // effective base. A non-loopback caller cannot spoof the base header, so a bare

@@ -130,8 +130,7 @@ Drift fixes:
 - the authoritative clearance-cookie TTL (`CHALLENGE_COOKIE_LIFE` chain)
   published to the edge as `cookie_life_sec` (`configs/lua/cfm_bridge_cfg.lua:77`,
   used by `cfm.lua:185` and `cfm_panel.lua:964-971`);
-- `lua_shared_dict cfm_panel_state` declared (`configs/openresty.conf:143`,
-  `configs/angie.conf:137`);
+- `lua_shared_dict cfm_panel_state` declared (`configs/openresty.conf:143`);
 - the dead `$cfm_panel_fail_mode` removed.
 
 ### Phase 1

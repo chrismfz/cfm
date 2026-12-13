@@ -276,7 +276,7 @@ func ipv6Available(line string) bool {
 }
 
 // activeEngineLines keeps the IPv6 line of the engine that runs (the script
-// reports every installed one: "OpenResty: …", "Angie: …", "cfm-edge: …");
+// reports every installed one: "OpenResty: …", "cfm-edge: …");
 // with none active, or no line for it, all of them. `cfm edge ipv6` prints
 // them all.
 func activeEngineLines(lines []string, active string) []string {
@@ -301,7 +301,7 @@ func activeEngineLines(lines []string, active string) []string {
 	return mine
 }
 
-// engineOfLine is the engine a status line is about ("openresty", "angie",
+// engineOfLine is the engine a status line is about ("openresty",
 // "cfm-edge"), or "" when it names none.
 func engineOfLine(l string) string {
 	name, _, ok := strings.Cut(l, ":")

@@ -29,7 +29,7 @@
 // then rotated siblings newest-first, but aggregation is order-independent.
 //
 // Parsing expects the CFM `log_format cfm` family (`key=value` pairs incl.
-// `host=$host`, identical on OpenResty and Angie). Lines without a parsable
+// `host=$host`, identical on OpenResty and cfm-edge). Lines without a parsable
 // host field (foreign formats, e.g. a distro-combined format) are counted as
 // skipped, never fatal.
 package edgelog

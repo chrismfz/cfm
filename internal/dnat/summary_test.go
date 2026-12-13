@@ -130,10 +130,10 @@ func TestFlagsBeforeTheSubcommandAreRefused(t *testing.T) {
 func TestCollectSummaryEnabledButStoppedEngine(t *testing.T) {
 	isolateSummaryFiles(t)
 	panelSystemdUnitProbe = func(unit string) (systemdunit.Status, bool) {
-		return systemdunit.Status{Enabled: strings.HasPrefix(unit, "angie")}, true
+		return systemdunit.Status{Enabled: strings.HasPrefix(unit, "cfm-edge")}, true
 	}
 	s := CollectSummary(summaryBackend{webOn: true})
-	if s.ActiveEdge != "angie" || s.EdgeRunning || s.Ambiguous {
+	if s.ActiveEdge != "cfm-edge" || s.EdgeRunning || s.Ambiguous {
 		t.Fatalf("got edge=%q running=%v ambiguous=%v", s.ActiveEdge, s.EdgeRunning, s.Ambiguous)
 	}
 	panelSystemdUnitProbe = func(unit string) (systemdunit.Status, bool) {

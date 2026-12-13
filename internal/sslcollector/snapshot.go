@@ -29,7 +29,7 @@ func forceSnapshot() bool {
 	return v == "1" || v == "true" || v == "on" || v == "yes"
 }
 
-// snapshotPathForTests is the on-disk JSON used by the OpenResty/Angie
+// snapshotPathForTests is the on-disk JSON used by the OpenResty/cfm-edge
 // workers' load_from_snapshot() to seed their in-memory cert store at
 // init_worker time. The daemon is the sole writer; workers are readers
 // only. This eliminates the race where a worker calling /dumpall mid-
@@ -369,7 +369,7 @@ func discardSnapshotTmp(f *os.File) {
 // commitSnapshotTmp sets the temp file's mode and group, fsyncs, closes and
 // renames it over path. The explicit Chmod makes the snapshot 0640 whatever
 // the daemon's umask (often 0077 from systemd) or CreateTemp's 0600, so the
-// OpenResty/Angie workers (cfm group) can read it: without it they silently
+// OpenResty/cfm-edge workers (cfm group) can read it: without it they silently
 // fell through to the fallback cert path on every reload.
 func commitSnapshotTmp(f *os.File, path string) error {
 	tmp := f.Name()

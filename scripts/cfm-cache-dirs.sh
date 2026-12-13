@@ -2,8 +2,8 @@
 # cfm-cache-dirs.sh — create the Site Cache directories (and purge an unusable
 # cache tree). Idempotent;
 # run as root. The ONE copy of this logic: the deb postinst, the rpm %post and
-# both edge installers (install-openresty.sh / install-angie.sh) call it, and it
-# must run BEFORE any `openresty -t` / `angie -t`: every proxy_cache_path dir
+# the edge installers (install-edge.sh, install-openresty.sh) call it, and it
+# must run BEFORE any `cfm-edge -t` / `openresty -t`: every proxy_cache_path dir
 # has to exist for the config test to pass, and only the leaf is created by the
 # test itself (a missing parent is an [emerg]).
 #
@@ -35,7 +35,7 @@
 #     tree is not probed or purged.
 #
 # The list below must match the proxy_cache_path dirs in configs/openresty.conf
-# and configs/angie.conf and siteCacheDirNames in cmd/cfm/site_cache_dirs.go —
+# (and its render configs/cfm-edge.conf) and siteCacheDirNames in cmd/cfm/site_cache_dirs.go —
 # scripts/tests/check_site_cache_config.sh enforces that.
 #
 # Usage: cfm-cache-dirs.sh [ROOT]   (ROOT defaults to /var/cache/nginx; the
