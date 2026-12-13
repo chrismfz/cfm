@@ -102,6 +102,19 @@
 --                                         Added 2026-12-09 (form-abuse.md
 --                                         §4); every other line keeps 14 or
 --                                         15 columns.
+--   16   ext     ext_field() below        a JSON object of per-request
+--                                         readings (SHADOW; ingest_ext.go):
+--                                         "cr" $connection_requests, "rs"
+--                                         $ssl_session_reused as 1/0 (TLS
+--                                         only). Always the 17th field when
+--                                         sent: columns 14 and 15 are then
+--                                         "-" where they carry nothing. An
+--                                         absent key = not reported. Values
+--                                         are numbers only, so the object
+--                                         holds no ";" or "=" (an older
+--                                         daemon reads it as its form field
+--                                         and finds no fact in it). Added
+--                                         2026-12-13.
 --
 -- Connection reuse: setkeepalive(10000, 100) gives us up to 100 pooled
 -- cosockets per worker, idle timeout 10s. First timer per worker pays
@@ -649,15 +662,39 @@ local function body_facts()
   end
 end
 
+-- ── Column 16: the extension object (ingest_ext.go) ─────────────────────────
+-- Built by hand: fixed keys, integer values only (never a client string), so
+-- it is cheap, deterministic and can never carry a TAB, ";" or "=". nil when
+-- there is nothing to report.
+local function ext_field(var)
+  local parts = {}
+  local cr = tonumber(var.connection_requests)
+  if cr and cr >= 1 and cr <= 1073741824 then
+    parts[#parts + 1] = '"cr":' .. string.format("%d", cr)
+  end
+  if var.https == "on" then
+    local rs = var.ssl_session_reused
+    if rs == "r" then
+      parts[#parts + 1] = '"rs":1'
+    elseif rs == "." then
+      parts[#parts + 1] = '"rs":0'
+    end
+  end
+  if #parts == 0 then return nil end
+  return "{" .. table.concat(parts, ",") .. "}"
+end
+
 function _M.log()
   body_facts()
   local var = ngx.var
-  local af, ff
+  local af, ff, xf
   do
     local ok, v = pcall(auth_field, var)
     if ok then af = v end
     ok, v = pcall(form_field, var)
     if ok then ff = v end
+    ok, v = pcall(ext_field, var)
+    if ok then xf = v end
   end
   local line = table.concat({
     nz(var.msec),
@@ -675,8 +712,9 @@ function _M.log()
     nz(var.cfm_upstream),
     nz(var.cfm_bypass_ip),
   }, "\t")
-  if af or ff then line = line .. "\t" .. clean(af or "-") end
-  if ff then line = line .. "\t" .. clean(ff) end
+  if af or ff or xf then line = line .. "\t" .. clean(af or "-") end
+  if ff or xf then line = line .. "\t" .. clean(ff or "-") end
+  if xf then line = line .. "\t" .. xf end
   line = line .. "\n"
 
   buf_n     = buf_n + 1

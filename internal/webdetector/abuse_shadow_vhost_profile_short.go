@@ -107,6 +107,9 @@ type vhostShort struct {
 	ipUA     map[string]uint64
 	uaOn     bool
 	uaCounts map[string]int
+	// The connection readings (ingest_ext.go).
+	connKnown, connNew, tlsNew, tlsResumed int
+	ipsReuse                               map[string]struct{}
 }
 
 // geo is the enricher's LookupGeoFast, once per address per render (the
@@ -178,6 +181,16 @@ func (e *Engine) vhostProfileShortOf(host string, target bool) *vhostShort {
 		v.dyn += b.cDyn
 		v.dynDirect += b.cDynDirect
 		v.dynRefInt += b.cDynRefInt
+		v.connKnown += b.connKnown
+		v.connNew += b.connNew
+		v.tlsNew += b.tlsNew
+		v.tlsResumed += b.tlsResumed
+		for ip := range b.ipsReuse {
+			if v.ipsReuse == nil {
+				v.ipsReuse = map[string]struct{}{}
+			}
+			v.ipsReuse[ip] = struct{}{}
+		}
 		v.dynProto += b.cDynProto
 		v.dynH1 += b.cDynH1
 		v.proto += b.cProto

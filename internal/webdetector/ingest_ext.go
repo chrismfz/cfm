@@ -1,0 +1,133 @@
+package webdetector
+
+import (
+	"encoding/json"
+	"strconv"
+)
+
+// The ingest extension column (2026-12-13, SHADOW). log-cfm.lua sends one
+// more TSV column, always the 17th field, holding a JSON object for the
+// per-request readings the fixed columns do not carry; the 15th (login
+// facts) and 16th (form facts) are "-" on such a line where they carry
+// nothing. A key that is absent was not reported, never a zero. An older
+// daemon reads at most 16 fields: the object lands in the form facts
+// field, whose parser finds no "k=v" pair in it and ignores it (and on a
+// form POST the last fact keeps a stray tail for the seconds an upgrade
+// takes), so the edge and the daemon still ship together.
+//
+// Keys today (log-cfm.lua ext_field):
+//
+//	cr  $connection_requests: this request's number on its connection (a
+//	    browser reuses one connection for many requests; a farm on a
+//	    rotating proxy pool opens a new one, and so a fresh TLS handshake,
+//	    for nearly every request).
+//	rs  $ssl_session_reused as 1 / 0 (TLS only): a returning browser
+//	    resumes its session; a fresh exit does not.
+//
+// Readings (vhost_features and auto_on_ctx, after vol_z, connFields):
+//
+//	conn_new=<pct>/<n>  of the n requests reporting cr, the share that opened
+//	                    their connection (cr = 1).
+//	tls_rs=<pct>/<n>    of the n requests that opened a TLS connection with
+//	                    rs reported, the share that resumed a session.
+//	noreuse=<pct>/<n>   of the n clients (firewall.CountKey) with 3+ requests
+//	                    in the window, all reporting cr, the share that never
+//	                    sent one on a reused connection.
+//
+// "-" = not measured. Read against the arm labels before any decision
+// (docs/challenge-arming.md §5.3); HTTP/1.0 clients, some proxies and
+// HTTP/3 behave differently, and a single reading convicts nothing.
+
+const maxIngestExt = 2048
+
+type ingestExt struct {
+	ConnReq    int
+	TLSResumed int8
+}
+
+// parseIngestExt reads the extension column; anything unreadable or out of
+// range is "not reported".
+func parseIngestExt(s string) ingestExt {
+	out := ingestExt{TLSResumed: -1}
+	if s == "" || s == "-" || len(s) > maxIngestExt || s[0] != '{' {
+		return out
+	}
+	var raw struct {
+		CR *int64 `json:"cr"`
+		RS *int64 `json:"rs"`
+	}
+	if json.Unmarshal([]byte(s), &raw) != nil {
+		return out
+	}
+	if raw.CR != nil && *raw.CR >= 1 && *raw.CR <= 1<<30 {
+		out.ConnReq = int(*raw.CR)
+	}
+	if raw.RS != nil && (*raw.RS == 0 || *raw.RS == 1) {
+		out.TLSResumed = int8(*raw.RS)
+	}
+	return out
+}
+
+// noteConn books one request's connection readings into its bucket.
+func (b *bucketSW) noteConn(rec LogRec) {
+	if rec.ConnReq <= 0 {
+		return
+	}
+	b.connKnown++
+	if rec.ConnReq == 1 {
+		b.connNew++
+		if rec.TLSResumed >= 0 {
+			b.tlsNew++
+			if rec.TLSResumed == 1 {
+				b.tlsResumed++
+			}
+		}
+		return
+	}
+	if b.ipsReuse == nil {
+		b.ipsReuse = make(map[string]struct{})
+	}
+	b.ipsReuse[rec.IP] = struct{}{}
+}
+
+// connFields renders conn_new= / tls_rs= / noreuse= for the window.
+func (v *vhostShort) connFields() string {
+	if v == nil {
+		return " conn_new=- tls_rs=- noreuse=-"
+	}
+	out := " conn_new=" + pctN(v.connNew, v.connKnown) + " tls_rs=" + pctN(v.tlsResumed, v.tlsNew)
+	// noreuse: per client, over the clients with 3+ requests in the window;
+	// only while every request in the window reported cr (a mixed window, an
+	// older edge for part of it, reads "-" rather than a wrong share).
+	if v.connKnown == 0 || v.connKnown < v.req {
+		return out + " noreuse=-"
+	}
+	per := map[string]int{}
+	reuse := map[string]bool{}
+	for ip, n := range v.ips {
+		k := v.countKey(ip)
+		per[k] += n
+		if _, ok := v.ipsReuse[ip]; ok {
+			reuse[k] = true
+		}
+	}
+	n, none := 0, 0
+	for k, c := range per {
+		if c < 3 {
+			continue
+		}
+		n++
+		if !reuse[k] {
+			none++
+		}
+	}
+	return out + " noreuse=" + pctN(none, n)
+}
+
+// pctN renders "<pct>/<n>", "-" when n is 0.
+func pctN(x, n int) string {
+	if n <= 0 {
+		return "-"
+	}
+	return vpPct(x, n) + "/" + strconv.Itoa(n)
+}

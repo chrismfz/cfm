@@ -194,6 +194,33 @@ check(#c == 16 and c[15]:find("^WP_LOGIN;") and c[16] == "b=1;ac=0;aj=0;j=0;f=us
 l = line_for(var("GET", "/my-account/"), nil, FORM, {})
 check(#cols(l) == 14, "every other line keeps 14 columns (" .. l .. ")")
 
+-- ── Column 16: the extension object (ingest_ext.go, SHADOW) ─────────────────
+-- Always the 17th field when sent; 14 and 15 are "-" where they carry nothing.
+do
+  local v = var("GET", "/")
+  v.connection_requests, v.https, v.ssl_session_reused = "3", "on", "r"
+  l = line_for(v, nil, FORM, {})
+  c = cols(l)
+  check(#c == 17 and c[15] == "-" and c[16] == "-" and c[17] == '{"cr":3,"rs":1}',
+    "a GET with the readings: 17 fields, 14/15 '-' (" .. l .. ")")
+  v.ssl_session_reused = "."
+  c = cols(line_for(v, nil, FORM, {}))
+  check(c[17] == '{"cr":3,"rs":0}', "a full handshake: rs 0 (" .. tostring(c[17]) .. ")")
+  v.https, v.connection_requests = "", "1"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(#c == 17 and c[17] == '{"cr":1}', "plain HTTP: no rs (" .. tostring(c[17]) .. ")")
+  v.connection_requests = "abc"
+  check(#cols(line_for(v, nil, FORM, {})) == 14, "an unreadable cr and no TLS: no column, 14 fields")
+  v.connection_requests = "0"
+  check(#cols(line_for(v, nil, FORM, {})) == 14, "cr 0 is out of range: no column")
+  local p = var("POST", "/my-account/?action=register")
+  p.connection_requests = "2"
+  c = cols(line_for(p, "email=a%40b.c&register=1", FORM, {}))
+  check(#c == 17 and c[15] == "-" and c[16] == "b=1;ac=0;aj=0;j=0;f=email,register" and c[17] == '{"cr":2}',
+    "a form POST with the readings: the form facts keep column 15 (" .. table.concat(c, "|") .. ")")
+  check(not c[17]:find("[;=\t]"), "no ';', '=' or TAB in the object (an older daemon's form parser finds no fact)")
+end
+
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")
   os.exit(1)
