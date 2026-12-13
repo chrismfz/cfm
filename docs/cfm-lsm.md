@@ -592,9 +592,15 @@ struct, never `trace_event_raw_sys_enter`, and as one unconditional load:
 a `bpf_core_type_exists()` fallback let clang turn the two candidate
 loads into `ctx + offset`, which the verifier refuses, and with it the
 whole object failed to load (cfm-lsm down on every node with
-2026.12.13). Load-test a BPF change on a real kernel before it ships
-(`bpftool prog loadall <obj> <dir>` without `autoattach`, then remove the
-dir): no CI test runs the verifier.
+2026.12.13). No CI test runs the verifier, so load-test a BPF change on
+a real kernel of each family (EL8/CloudLinux 8, EL9, EL10) before it
+ships, preparing the object the way `NewLoader` does: leave out the
+wrong-arity setattr/setxattr variant (`lsmDriftVariants`) and, on a
+kernel without task storage, the task-storage maps' users. A plain
+`bpftool prog loadall` loads every variant and fails on the wrong-arity
+one on every kernel, before it reaches the rest, so it proves nothing.
+Compare against the previous release's object: it must load where the
+new one is tried.
 
 ### `CFML-OBS-004` — ptrace from web-class user
 
