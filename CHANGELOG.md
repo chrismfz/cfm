@@ -21,13 +21,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Security
-- Edge: every 403 that refuses one client now carries
-  `Cache-Control: private, no-store` (the edge ban, a fingerprint `deny`,
-  a WAF block, ClamAV, a traffic-rule or IP block, a replay loop, and the
-  panel ports' deny). None set it before, so a CDN in front configured to
-  cache error pages could keep one client's 403 and serve it to every
-  other visitor of that URL. The edge ban answers only proxied clients,
-  so a CDN is always in front there.
+- Edge: every refusal of one client now carries
+  `Cache-Control: private, no-store`: the 403s (the edge ban, a
+  fingerprint `deny`, a WAF block, ClamAV, a traffic-rule or IP block, a
+  replay loop, the panel ports' deny), the 429 throttles and the 431; the
+  panel ports' redirect to the challenge gets `no-store`. None set it
+  before, so a CDN in front configured to cache error pages by status could
+  keep one client's refusal and serve it to every other visitor of that
+  URL (the edge ban answers only proxied clients, so a CDN is always in
+  front there). A CDN rule that overrides the origin's Cache-Control (an
+  edge TTL forced by status) still caches; that is the CDN's setting.
 
 ## 2026.12.13
 

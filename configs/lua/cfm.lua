@@ -369,10 +369,12 @@ end
 -- the cheapest complete neutralisation (no per-arg table churn).
 local function log_route(level, msg) ngx.log(level or ngx.WARN, "[cfm] ", log_sanitize(msg)) end
 
--- exit_refused ends the request with a refusal of this one client (a ban, a
--- WAF block, a fingerprint deny, ClamAV, a replay loop): never cacheable. A
--- shared cache in front (a CDN; the edge ban answers only proxied clients)
--- that kept the 403 would serve it to every other visitor of that URL.
+-- exit_refused ends the request with a refusal of this one client (a 403
+-- ban, WAF block, fingerprint deny, ClamAV or replay loop; a 429 throttle; a
+-- 431): never cacheable. A shared cache in front (a CDN; the edge ban answers
+-- only proxied clients) that kept it would serve it to every other visitor of
+-- that URL. Only a CDN that honours the origin's Cache-Control is helped: a
+-- rule that overrides it (an edge TTL forced by status) still caches.
 local function exit_refused(code)
   ngx.header["Cache-Control"] = "private, no-store"
   return ngx.exit(code)
@@ -1691,7 +1693,7 @@ if ua_emerg_ok and ua_emerg then
         ngx.header["Retry-After"] = tostring(math.max(1, math.floor(retry + 0.5)))
         log_route(ngx.WARN, "ua_emerg=throttle ua=" .. tostring(emerg.ua) ..
           " retry=" .. tostring(retry) .. " ip=" .. tostring(ip))
-        return ngx.exit(429)
+        return exit_refused(429)
       end
     end
   end
@@ -1936,7 +1938,7 @@ if waf_runs then
         log_ev(ngx.WARN, "[cfm] header_lines=over_max action=", refuse_headers and "block" or "logonly",
                " ip=", ip, " host=", host, " uri=", uri)
       end
-      if refuse_headers then return ngx.exit(431) end
+      if refuse_headers then return exit_refused(431) end
     end
     local req_body    = get_req_body_for_waf(uri, method, CFG.waf_body_max_len)
     local self_origin = is_self_origin(ip)
@@ -2510,11 +2512,11 @@ if rule_action == "throttle" then
       end
       log_route(ngx.WARN, "throttle ip=" .. ip .. " host=" .. host ..
         (rule_id ~= "" and (" rule_id=" .. rule_id) or ""))
-      return ngx.exit(429)
+      return exit_refused(429)
     end
   else
     ngx.header["X-CFM-Action"] = "throttle"; ngx.header["Retry-After"] = "5"
-    return ngx.exit(429)
+    return exit_refused(429)
   end
 end
 

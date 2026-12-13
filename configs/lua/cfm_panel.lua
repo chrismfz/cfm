@@ -740,6 +740,8 @@ local function issue_challenge(mode, reason, decision, cooldown_ttl, include_loo
         target = loc,
     })
 
+    -- This client's way to the challenge: never cacheable, like cfm.lua's.
+    ngx.header["Cache-Control"] = "no-store"
     return ngx.redirect(loc, ngx.HTTP_TEMPORARY_REDIRECT)
 end
 
