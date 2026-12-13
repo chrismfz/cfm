@@ -190,7 +190,8 @@ func newJA4NTwin(d *solverfarm.Detector, cfg solverfarm.Config, section string, 
 // (a no-op without one). Only what the primary would count: its filters,
 // and not a tls_fp the operator exempted (ALLOW_FPS; the twin has no list of
 // its own), so both keys read the same solves. A solve with no JA4N is
-// counted for coverage and goes no further.
+// counted for coverage (apart when it has no tls_fp either: a trusted
+// proxy's or plain HTTP) and goes no further.
 func ja4nTwinFeed(d, twin *solverfarm.Detector) func(core.InputEvent, string) {
 	return func(ev core.InputEvent, ja4n string) {
 		if twin == nil {
@@ -200,7 +201,7 @@ func ja4nTwinFeed(d, twin *solverfarm.Detector) func(core.InputEvent, string) {
 			return
 		}
 		ja4n = strings.ToLower(strings.TrimSpace(ja4n))
-		twin.CountCoverage(ja4n != "")
+		twin.CountCoverage(ja4n != "", strings.TrimSpace(ev.Fingerprint) != "")
 		if ja4n == "" {
 			return
 		}
