@@ -157,11 +157,12 @@ func (b *bucketSW) noteCookies(rec LogRec) {
 	if !rec.CookiesKnown || rec.Bypass || rec.UA == "" || isBotUA(rec.UA) {
 		return
 	}
-	// Pages the site answered only: a redirect or an error page carries
-	// what the client had before the site could set anything, and the
-	// edge's own challenge / verify pages are CFM's, not the site's (they
-	// read every challenged client as "no cookie" on an armed vhost).
-	if rec.Status/100 != 2 || isEdgeOwnEndpoint(rec.URI) {
+	// Pages the site answered only (2xx, and a 304: a returning visitor's
+	// revalidation, which carries its cookies): a redirect or an error page
+	// carries what the client had before the site could set anything, and
+	// the edge's own challenge / verify pages are CFM's, not the site's
+	// (they read every challenged client as "no cookie" on an armed vhost).
+	if (rec.Status/100 != 2 && rec.Status != 304) || isEdgeOwnEndpoint(rec.URI) {
 		return
 	}
 	path, _, _ := strings.Cut(rec.URI, "?")

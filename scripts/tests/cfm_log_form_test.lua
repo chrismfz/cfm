@@ -258,7 +258,7 @@ do
   check(c[17]:find('"ck":2}$'), "two site cookies, no phantom names (" .. tostring(c[17]) .. ")")
   -- a hostile header is read in linear time (one pattern over the whole
   -- header backtracked: 8 KB without ";" or "=" took 0.3 s per request)
-  for _, hostile in ipairs({ string.rep("a", 8192), string.rep(" a", 4096), string.rep("a=", 4096), string.rep(";", 8192) }) do
+  for _, hostile in ipairs({ string.rep("a", 8192), string.rep(" a", 4096), string.rep("a=", 4096), string.rep(";", 8192), string.rep("a;", 4096), string.rep("a=1;", 2048) }) do
     v.http_cookie = hostile
     local t0 = os.clock()
     for _ = 1, 20 do line_for(v, nil, FORM, {}) end

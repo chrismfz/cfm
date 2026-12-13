@@ -132,7 +132,9 @@ func TestCookieFields_EndToEnd(t *testing.T) {
 	addS("10.7.0.1", br, "/old", 301, `{"cr":1,"ck":0}`) // a redirect and the edge's own challenge page: not the site's pages
 	addS("10.7.0.1", br, challengePath+"?next=/", 200, `{"cr":2,"ck":0}`)
 	addS("10.7.0.1", br, "/x", 404, `{"cr":3,"ck":0}`)
-	if got := e.vhostProfileShort("shop.gr").cookieFields(); got != " ck_none=40/5" {
+	addS("10.8.0.1", br, "/", 200, `{"cr":1,"ck":3}`) // a 304 revalidation is the site's answer: counted
+	addS("10.8.0.1", br, "/", 304, `{"cr":2,"ck":3}`)
+	if got := e.vhostProfileShort("shop.gr").cookieFields(); got != " ck_none=33/6" {
 		t.Fatalf("%q", got)
 	}
 	if got := (*vhostShort)(nil).cookieFields(); got != " ck_none=-" {
