@@ -1,0 +1,128 @@
+package webdetector
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestParseIngestExt(t *testing.T) {
+	cases := []struct {
+		in string
+		cr int
+		rs int8
+	}{
+		{"", 0, -1},
+		{"-", 0, -1},
+		{`{"cr":3,"rs":1}`, 3, 1},
+		{`{"cr":1,"rs":0}`, 1, 0},
+		{`{"cr":1}`, 1, -1},
+		{`{"rs":1}`, 0, 1},
+		{`{"cr":0,"rs":2}`, 0, -1},
+		{`{"cr":-4}`, 0, -1},
+		{`{"cr":"3"}`, 0, -1},
+		{`{"cr":3`, 0, -1},
+		{`b=1;f=x`, 0, -1},
+		{`{"cr":3,"future":"x"}`, 3, -1},
+		{"{" + strings.Repeat(" ", maxIngestExt) + "}", 0, -1},
+		{`{"cr":+3,"rs":-1}`, 0, -1},
+		{`{"cr":12345678901}`, 0, -1},
+		{`{"rs":1,"cr":7}`, 7, 1},
+	}
+	for _, c := range cases {
+		got := parseIngestExt(c.in)
+		if got.ConnReq != c.cr || got.TLSResumed != c.rs {
+			t.Errorf("%q -> %+v, want cr %d rs %d", c.in, got, c.cr, c.rs)
+		}
+	}
+}
+
+// The socket line: the 17th field is the extension object; "-" in 15 and 16
+// reads as no login facts and no form facts; a 14- or 16-field line is read
+// as before (no readings).
+func TestParseSocketTSV_ExtColumn(t *testing.T) {
+	base := "1000.1\t203.0.113.9\tx.gr\tGET\t/\tHTTP/2.0\t200\t10\t0.1\t0.1\t-\tMozilla/5.0\tcfm_apache\t0"
+	r, ok := parseSocketTSV(base + "\t-\t-\t" + `{"cr":4,"rs":1}`)
+	if !ok || r.ConnReq != 4 || r.TLSResumed != 1 || r.Auth != "" || r.Form != "" {
+		t.Fatalf("17 fields: %+v", r)
+	}
+	r, ok = parseSocketTSV(base + "\t-\tb=1;ac=0;aj=0;j=0;f=email\t" + `{"cr":2}`)
+	if !ok || r.Form != "b=1;ac=0;aj=0;j=0;f=email" || r.ConnReq != 2 || r.TLSResumed != -1 {
+		t.Fatalf("form + ext: %+v", r)
+	}
+	r, ok = parseSocketTSV(base)
+	if !ok || r.ConnReq != 0 || r.TLSResumed != -1 {
+		t.Fatalf("14 fields: %+v", r)
+	}
+	r, ok = parseSocketTSV(base + "\t-\tb=1;ac=0;aj=0;j=0;f=email")
+	if !ok || r.Form != "b=1;ac=0;aj=0;j=0;f=email" || r.ConnReq != 0 {
+		t.Fatalf("16 fields: %+v", r)
+	}
+	// An older daemon reads at most 16 fields: the object lands in its form
+	// field, where the form parser finds no fact (the compatibility claim).
+	if _, ok := parseFormField("-\t" + `{"cr":4,"rs":1}`); ok {
+		t.Fatal("an older daemon would read form facts out of the object")
+	}
+	if _, ok := parseAuthField(`{"cr":4,"rs":1}`); ok {
+		t.Fatal("an older daemon would read login facts out of the object")
+	}
+}
+
+// End to end through ingest: browsers reuse connections and resume TLS, a
+// farm opens a new connection with a full handshake for every request.
+func TestConnFields_EndToEnd(t *testing.T) {
+	e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute, AbuseShadow: true, AbuseShadowRateOutlier: true})
+	now := float64(time.Now().Unix())
+	n := 0
+	add := func(host, ip string, cr int, rs int8) {
+		n++
+		e.ingest(LogRec{TS: now + float64(n)*0.001, IP: ip, Host: host, Method: "get", URI: fmt.Sprintf("/p%d", n),
+			Proto: "http/2.0", UA: "mozilla/5.0 (windows nt 10.0) chrome/131.0", Status: 200, ConnReq: cr, TLSResumed: rs}, "raw")
+	}
+	// people.gr: 10 browsers, 5 requests each on one connection; half resumed.
+	for i := 0; i < 10; i++ {
+		rs := int8(0)
+		if i%2 == 0 {
+			rs = 1
+		}
+		for j := 1; j <= 5; j++ {
+			add("people.gr", fmt.Sprintf("10.1.0.%d", i+1), j, rs)
+		}
+	}
+	// farm.gr: 10 addresses, 4 requests each, every one on a new connection.
+	for i := 0; i < 10; i++ {
+		for j := 0; j < 4; j++ {
+			add("farm.gr", fmt.Sprintf("10.2.0.%d", i+1), 1, 0)
+		}
+	}
+	if got := e.vhostProfileShort("people.gr").connFields(); got != " conn_new=20/50 tls_rs=50/10 noreuse=0/10" {
+		t.Fatalf("people.gr: %q", got)
+	}
+	if got := e.vhostProfileShort("farm.gr").connFields(); got != " conn_new=100/40 tls_rs=0/40 noreuse=100/10" {
+		t.Fatalf("farm.gr: %q", got)
+	}
+	// The edge's WAF hits injected apart (InjectObserved) are not lines:
+	// they leave noreuse measured.
+	e.InjectObserved("10.2.0.1", "farm.gr", "/x", "GET", 403, "WAF_SQLI", 0, "mozilla/5.0")
+	if got := e.vhostProfileShort("farm.gr").connFields(); !strings.Contains(got, " noreuse=100/10") {
+		t.Fatalf("an injected WAF hit hid noreuse: %q", got)
+	}
+	// Lines that did not report cr (a proxied client, an older edge) are not
+	// counted: the direct clients still read.
+	for i := 0; i < 5; i++ {
+		e.ingest(LogRec{TS: now + 1 + float64(i)*0.001, IP: "10.2.0.99", Host: "farm.gr", Method: "get", URI: "/x", Status: 200, TLSResumed: -1}, "raw")
+	}
+	if got := e.vhostProfileShort("farm.gr").connFields(); !strings.HasSuffix(got, " noreuse=100/10") {
+		t.Fatalf("mixed window: %q", got)
+	}
+	// Without the readings at all: every field "-".
+	e.ingest(LogRec{TS: now + 2, IP: "10.3.0.1", Host: "old.gr", Method: "get", URI: "/", Status: 200, TLSResumed: -1}, "raw")
+	if got := e.vhostProfileShort("old.gr").connFields(); got != " conn_new=- tls_rs=- noreuse=-" {
+		t.Fatalf("no readings: %q", got)
+	}
+	var nilV *vhostShort
+	if got := nilV.connFields(); got != " conn_new=- tls_rs=- noreuse=-" {
+		t.Fatalf("nil window: %q", got)
+	}
+}

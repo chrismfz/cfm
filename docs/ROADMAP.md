@@ -205,6 +205,22 @@ This section is only an index.
   spread and volume, which `vol_z` reads directly and better; its
   categorical twin `shift=` points the wrong way. `docs/challenge-arming.md`
   §6.2 and §7.
+- **The edge's per-request readings, after their shadow reads** (planned
+  2026-12-13; the ingest extension column, `internal/webdetector/ingest_ext.go`,
+  and the challenge lines' `tls_rtt=` / `tcpfp=`). In order: `conn_new` /
+  `tls_rs` / `noreuse` (shipped shadow), the stack per request (JA4N,
+  `tcpfp`, `tls_rtt`), `Sec-Fetch-*` / `Sec-CH-UA` presence, cookie presence,
+  `$tcpinfo_rtt` against the GeoIP country, JA4H. Each is read against the
+  arm labels (farm / people, GR/CY with input apart) before it is used.
+  Then, per reading that separates:
+  - **decisions**: a feature of the suspicious-vhost score or an arming
+    gate (the goal: fewer people under arms, so `UNIQIP_ON` can rise past
+    ~250), a `would_ask` member, a separator for the groups' G2. Never one
+    reading alone, never a fingerprint or an ASN as a key;
+  - **live view**: the readings per vhost and per client in `cfm webtop`
+    (the TUI) and on the cfm-admin vhost / challenge cards, beside
+    `oneshot` / `noasset`, so an operator sees "90 % new connections, no
+    TLS resume, Linux SYN under Windows UAs" while it happens.
 - **Self-declared bots out of the uniqIP count (P3)** — [decided]
   2026-12-12, not built: on a week of 2 237 arms it would have spared 28 %
   of people's arms and 26 % of farm arms (~16 farm arms lost per people's

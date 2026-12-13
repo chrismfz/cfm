@@ -84,6 +84,13 @@ type LogRec struct {
 	// are lower-cased: a log-only reading the engine does not count (the
 	// traffic mix counts it as another edge answer, tmOutcome). Only the edge's socket line sets it (parseSocketTSV).
 	Pixel bool
+	// ConnReq / TLSResumed are from the edge's ingest extension column
+	// (log-cfm.lua column 16, the 17th field: a JSON object, ingest_ext.go):
+	// $connection_requests (this request's number on its connection; 0 =
+	// not reported) and $ssl_session_reused (1 resumed, 0 a full handshake,
+	// -1 not reported: plain HTTP, an older module, a file tailer).
+	ConnReq    int
+	TLSResumed int8
 }
 
 // parseTSV reads the 12-column TSV of the file tailers (access_cfm_tsv.log,
@@ -98,14 +105,16 @@ func parseTSV(line string) (LogRec, bool) { return parseTSVCols(line, false) }
 // taken as written, a 14th, the bypass flag, on a login POST a 15th, the
 // login outcome (LogRec.Auth), and on a POST the edge's form gate takes a
 // 16th, the form facts (LogRec.Form; the 15th is then "-" when the POST is
-// not a login); an edge still on an older module sends 12, 13 or 15. The socket hands over newline-terminated records only
+// not a login); an edge still on an older module sends 12, 13 or 15. A 17th,
+// the extension column (a JSON object, ingest_ext.go), always at that place:
+// the 15th and 16th are then "-" where they carry nothing. The socket hands over newline-terminated records only
 // (serveConn), so a record cut off mid-send never reads as a shorter one.
 func parseSocketTSV(line string) (LogRec, bool) { return parseTSVCols(line, true) }
 
 func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 	n := 12
 	if upstreamCol {
-		n = 16
+		n = 17
 	}
 	f := strings.SplitN(line, "\t", n)
 	if len(f) < 12 {
@@ -124,11 +133,15 @@ func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 		}
 	}
 	form := ""
-	if len(f) == 16 {
+	if len(f) >= 16 && f[15] != "-" {
 		form = f[15]
 		if len(form) > maxFormField {
 			form = form[:maxFormField]
 		}
+	}
+	ext := ingestExt{TLSResumed: -1}
+	if len(f) == 17 {
+		ext = parseIngestExt(f[16])
 	}
 	ts, _ := strconv.ParseFloat(f[0], 64)
 	st, _ := strconv.Atoi(f[6])
@@ -161,6 +174,8 @@ func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 		Auth:         auth,
 		Form:         form,
 		Pixel:        upstreamCol && isVerifyBeaconLine(f[3], f[4], st, by),
+		ConnReq:      ext.ConnReq,
+		TLSResumed:   ext.TLSResumed,
 	}, true
 }
 
@@ -331,6 +346,17 @@ type bucketSW struct {
 	// cDynRefInt: dynamic requests whose Referer is the vhost itself (its
 	// apex or www.): navigation inside the site (vhost_features ref_int).
 	cDynRefInt int
+	// The connection readings (ingest_ext.go, ABUSE_SHADOW): requests whose
+	// line reported $connection_requests (connKnown) and those that opened
+	// their connection (connNew, the first request on it); of those that
+	// opened a TLS connection with $ssl_session_reused reported (tlsNew),
+	// the resumed ones (tlsResumed); and the addresses that sent a request
+	// on a reused connection (ipsReuse, allocated on the first one).
+	connKnown, connNew  int
+	connUnknown         int // ingested lines that did not report it
+	tlsNew, tlsResumed  int
+	ipsReuse            map[string]struct{}
+	ipsConn             map[string]int // lines per address that reported it
 	// The edge's own endpoints (isEdgeOwnEndpoint: the exact challenge page,
 	// verify and admin auth check), counted so the vhost's crowd readings can
 	// leave them out of what they read as the site's traffic: cOwn / cHeadOwn
@@ -2225,6 +2251,12 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		ref = refsOtherKey
 	}
 	b.refs[ref]++
+
+	// The connection readings (ingest_ext.go): only with the abuse shadow on,
+	// so no map and no work on the hot path otherwise.
+	if e.cfg.AbuseShadow {
+		b.noteConn(rec)
+	}
 
 	// The edge writes "-" for a request line with no protocol: unknown, like "".
 	proto := rec.Proto
