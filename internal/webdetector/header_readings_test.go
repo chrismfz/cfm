@@ -95,6 +95,14 @@ func TestCookieFields_EndToEnd(t *testing.T) {
 	e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute, AbuseShadow: true, AbuseShadowRateOutlier: true})
 	now := float64(time.Now().Unix())
 	n := 0
+	addS := func(ip, ua, uri string, status int, obj string) {
+		n++
+		r, ok := parseSocketTSV(fmt.Sprintf("%.3f\t%s\tshop.gr\tGET\t%s\tHTTP/2.0\t%d\t10\t0.1\t0.1\t-\t%s\tcfm_apache\t0\t-\t-\t%s", now+float64(n)*0.001, ip, uri, status, ua, obj))
+		if !ok {
+			t.Fatal("parse")
+		}
+		e.ingest(r, "raw")
+	}
 	add := func(ip, ua, uri, obj string) {
 		n++
 		r, ok := parseSocketTSV(fmt.Sprintf("%.3f\t%s\tshop.gr\tGET\t%s\tHTTP/2.0\t200\t10\t0.1\t0.1\t-\t%s\tcfm_apache\t0\t-\t-\t%s", now+float64(n)*0.001, ip, uri, ua, obj))
@@ -121,6 +129,9 @@ func TestCookieFields_EndToEnd(t *testing.T) {
 	add("10.5.0.1", "python-requests/2.31", "/y", `{"cr":1,"ck":0}`)
 	add("10.6.0.1", br, "/p", `{"cr":1}`) // no "ck"
 	add("10.6.0.1", br, "/q", `{"cr":1}`)
+	addS("10.7.0.1", br, "/old", 301, `{"cr":1,"ck":0}`) // a redirect and the edge's own challenge page: not the site's pages
+	addS("10.7.0.1", br, challengePath+"?next=/", 200, `{"cr":2,"ck":0}`)
+	addS("10.7.0.1", br, "/x", 404, `{"cr":3,"ck":0}`)
 	if got := e.vhostProfileShort("shop.gr").cookieFields(); got != " ck_none=40/5" {
 		t.Fatalf("%q", got)
 	}

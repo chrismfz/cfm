@@ -246,9 +246,11 @@ const stackSampleMax = 6
 // before syn_mis means anything (a mobile carrier's middlebox re-sending
 // SYNs from a Linux stack, or real-Chrome bots on Linux servers):
 //
-//	[abuse-shadow] signal=stack_sample host=<h> mis=<n>/<m> sample=<ip>:AS<asn>:<asn name>:<ua os>><syn>/<ttl>:ch<0|1|->:relay<0|1|->,…
+//	[abuse-shadow] signal=stack_sample host=<h> mis=<n>/<m> sample=<ip>|AS<asn>|<asn name>|<ua os>><syn>/<ttl>|ch<0,1,->|relay<0,1,->,…
 //
-// n of m addresses with a readable SYN mismatch; ch: sent Sec-CH-UA (a
+// Fields are "|"-separated ("|" never appears in an IPv6 address, ":" does),
+// the clients with the most mismatched connections first. n of m addresses
+// with a readable SYN mismatch; ch: sent Sec-CH-UA (a
 // Chromium UA on TLS; "-" not one); relay: most of its connections read as
 // a relay ("-" no TCP figure). The ASN name is cut to 24 characters, its
 // spaces and separators replaced. "" when no address mismatches.
@@ -270,7 +272,15 @@ func (e *Engine) stackSampleLine(host string, v *vhostShort) string {
 	if len(ips) == 0 {
 		return ""
 	}
-	sort.Strings(ips)
+	// The clients with the most mismatched connections first (then by
+	// address, for a stable line): the lowest addresses are no sample.
+	sort.Slice(ips, func(i, j int) bool {
+		a, b := v.ipStack[ips[i]].synMis, v.ipStack[ips[j]].synMis
+		if a != b {
+			return a > b
+		}
+		return ips[i] < ips[j]
+	})
 	n := len(ips)
 	if len(ips) > stackSampleMax {
 		ips = ips[:stackSampleMax]
@@ -302,7 +312,7 @@ func (e *Engine) stackSampleLine(host string, v *vhostShort) string {
 				relay = "1"
 			}
 		}
-		parts = append(parts, ip+":"+asn+":"+name+":"+t.mis+":ch"+ch+":relay"+relay)
+		parts = append(parts, ip+"|"+asn+"|"+name+"|"+t.mis+"|ch"+ch+"|relay"+relay)
 	}
 	return "[abuse-shadow] signal=stack_sample host=" + host + " mis=" + strconv.Itoa(n) + "/" + strconv.Itoa(known) + " sample=" + strings.Join(parts, ",")
 }

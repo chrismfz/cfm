@@ -251,6 +251,20 @@ do
   c = cols(line_for(v, nil, FORM, {}))
   check(c[17]:find('"ck":3}$'), "three site cookies, cfm_* left out (" .. tostring(c[17]) .. ")")
   check(not c[17]:find("PHPSESSID", 1, true) and not c[17]:find("xyz", 1, true), "never a cookie name or value")
+  -- only the text before a pair's FIRST "=" is a name: base64 padding and
+  -- "a=b=c" are one cookie each, a pair without "=" is none
+  v.http_cookie = "tok=YWJj==; a=b=c; cfm_x=YWJj==; flag; =orphan"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(c[17]:find('"ck":2}$'), "two site cookies, no phantom names (" .. tostring(c[17]) .. ")")
+  -- a hostile header is read in linear time (one pattern over the whole
+  -- header backtracked: 8 KB without ";" or "=" took 0.3 s per request)
+  for _, hostile in ipairs({ string.rep("a", 8192), string.rep(" a", 4096), string.rep("a=", 4096), string.rep(";", 8192) }) do
+    v.http_cookie = hostile
+    local t0 = os.clock()
+    for _ = 1, 20 do line_for(v, nil, FORM, {}) end
+    local dt = os.clock() - t0
+    check(dt < 0.2, string.format("20 hostile cookie headers (%d bytes) took %.3f s", #hostile, dt))
+  end
   v.http_cookie = nil
   -- malformed values are left out, never guessed
   _G.__ja4n = "not-a-ja4"

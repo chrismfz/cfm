@@ -32,7 +32,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - Ingest: site cookies (SHADOW): the extension column carries how many
   cookie names a request sent (CFM's own `cfm_*` left out; never a name or
   a value), read per vhost as `ck_none=`: of the browser clients with two
-  or more page requests, the share that never sent a site cookie. A
+  or more page requests (2xx, not the challenge page), the share that never sent a site cookie. A
   returning visitor carries the site's cookies, a farm address on a rotating
   pool none. Read against the vhost's own normal (a site without cookies
   reads 100 % for everyone).
@@ -44,8 +44,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Fixed
 - Ingest extension readings (cross-PR review): the stack (`j`, `rtt`, `tcp`)
-  and `rs` are sent and shape-checked on a connection's first request only
-  (on every line they doubled the daemon's per-line parse cost and added
+  and `rs` are sent on a connection's first request only, and the stack is
+  shape-checked only there (on every line they doubled the daemon's per-line parse cost and added
   ~140 bytes); bypass-list clients (crawlers, QUIC.cloud) are left out of
   `conn_new` / `tls_rs` / `noreuse` as they already were of the stack and
   header readings; a future 18th column no longer hides the 17th; new map

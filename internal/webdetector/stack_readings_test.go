@@ -194,10 +194,11 @@ func TestStackSampleLine(t *testing.T) {
 	}
 	win := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0"
 	add("10.1.0.1", win, `{"sf":31,"cr":1,"rtt":"20000/15000/3000/0","tcp":"64240_2-1-3-1-1-4_1452_8/122/d"}`) // matches
-	add("10.2.0.1", win, `{"sf":31,"cr":1,"rtt":"900000/60000/9000/0","tcp":"64240_2-4-8-1-3_1460_7/49/d"}`)  // real Chrome on a Linux SYN, relay
-	add("10.2.0.2", win, `{"sf":16,"cr":1,"tcp":"64240_2-4-8-1-3_1460_7/52/d"}`)                              // no CH, no rtt
+	add("10.2.0.1", win, `{"sf":31,"cr":1,"rtt":"900000/60000/9000/0","tcp":"64240_2-4-8-1-3_1460_7/49/d"}`)   // real Chrome on a Linux SYN, relay
+	add("10.2.0.2", win, `{"sf":16,"cr":1,"tcp":"64240_2-4-8-1-3_1460_7/52/d"}`)                               // no CH, no rtt
+	add("10.2.0.2", win, `{"sf":16,"cr":1,"tcp":"64240_2-4-8-1-3_1460_7/52/d"}`)                               // two mismatched connections: listed first
 	got := e.stackSampleLine("sample.gr", e.vhostProfileShort("sample.gr"))
-	want := "[abuse-shadow] signal=stack_sample host=sample.gr mis=2/3 sample=10.2.0.1:AS0:-:win>linux/49:ch1:relay1,10.2.0.2:AS0:-:win>linux/52:ch0:relay-"
+	want := "[abuse-shadow] signal=stack_sample host=sample.gr mis=2/3 sample=10.2.0.2|AS0|-|win>linux/52|ch0|relay-,10.2.0.1|AS0|-|win>linux/49|ch1|relay1"
 	if got != want {
 		t.Fatalf("got  %q\nwant %q", got, want)
 	}

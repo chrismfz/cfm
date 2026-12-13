@@ -731,11 +731,20 @@ local function site_cookies(var)
   local c = var.http_cookie
   if c == nil or c == "" then return 0 end
   if #c > 8192 then c = c:sub(1, 8192) end
+  -- Split on ";" first, then a plain find for the "=": a single pattern
+  -- over the whole header backtracks on attacker-controlled input (8 KB
+  -- with no ";" or "=" took 0.3 s per request). Only the text before the
+  -- FIRST "=" of a pair is a name ("a=b=c" and base64 "==" padding are one
+  -- cookie); a pair without "=" is no cookie.
   local n = 0
-  for name in c:gmatch("%s*([^;=%s][^;=]*)=") do
-    if name:sub(1, 4) ~= "cfm_" then
-      n = n + 1
-      if n >= 99 then break end
+  for pair in c:gmatch("[^;]+") do
+    local eq = pair:find("=", 1, true)
+    if eq then
+      local s = pair:find("%S")
+      if s and s < eq and pair:sub(s, s + 3) ~= "cfm_" then
+        n = n + 1
+        if n >= 99 then break end
+      end
     end
   end
   return n
