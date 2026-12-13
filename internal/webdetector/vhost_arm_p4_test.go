@@ -125,24 +125,61 @@ func TestP4_HumansLiftEndToEnd(t *testing.T) {
 	}
 }
 
-// The humans lift also ends an arm held by the uniqIP hard cap (a news peak
-// over uniq_max is the case it was built for).
-func TestP4_HumansLiftOverTheCap(t *testing.T) {
+// Over the uniqIP hard cap the humans lift is withheld: the cap breaks the
+// rest, so a lift there would be undone on the next tick (an off / on pair
+// with alerts every hour).
+func TestP4_HumansLiftWithheldOverTheCap(t *testing.T) {
 	t.Cleanup(func() { ConfigureChallengeVhostHumansLift(false) })
 	ConfigureChallengeVhostHumansLift(true)
 	host := "peak.gr"
 	now := time.Now()
-	e, _ := p4TickEngine(t)
+	e, p := p4TickEngine(t)
 	e.cfg.ChallengeSuspiciousUniqIPMax = 8
 	if !p4Tick(t, e, host, 50, now) {
 		t.Fatal("precondition: uniqip_max arms")
 	}
-	if !p4Tick(t, e, host, 50, now.Add(30*time.Minute)) {
-		t.Fatal("precondition: the cap holds it past the holddown")
+	markPeople(t, host, true)
+	if !p4Tick(t, e, host, 50, now.Add(2*time.Minute)) || !p4Tick(t, e, host, 50, now.Add(3*time.Minute)) {
+		t.Fatal("over the cap: no humans lift")
+	}
+	b, _ := os.ReadFile(p)
+	if n := strings.Count(string(b), `"action":"auto_on"`); n != 1 {
+		t.Fatalf("auto_on lines %d, want 1", n)
+	}
+	// Under the cap again, the lift applies.
+	if p4Tick(t, e, host, 6, now.Add(14*time.Minute)) {
+		t.Fatal("under the cap: the humans lift")
+	}
+}
+
+// The OFF alert of a humans lift says why; a zero holddown still rests.
+func TestP4_HumansLiftAlertReasonAndZeroHolddown(t *testing.T) {
+	t.Cleanup(func() { ConfigureChallengeVhostHumansLift(false) })
+	ConfigureChallengeVhostHumansLift(true)
+	host := "alert.gr"
+	now := time.Now()
+	e, _ := p4TickEngine(t)
+	e.cfg.ChallengeNotify = true
+	e.cfg.ChallengeSuspiciousHolddown = 0
+	if !p4Tick(t, e, host, 10, now) {
+		t.Fatal("precondition: arms")
 	}
 	markPeople(t, host, true)
-	if p4Tick(t, e, host, 50, now.Add(31*time.Minute)) {
-		t.Fatal("the humans lift ends an arm the cap holds")
+	out := make(chan core.Alert, 64)
+	e.longwin.Tick(now.Add(time.Minute), map[string]MiniMetrics{host: {RPSTotal: 10, RPS2xx: 10, UniqueIPs: 10}})
+	e.emitIPChallenges(now.Add(time.Minute), out)
+	got := ""
+	for len(out) > 0 {
+		a := <-out
+		if string(a.Kind) == "WEB/VHOST_CHALLENGE_OFF" && a.Key == host {
+			got = a.Extra["reason"]
+		}
+	}
+	if got != "humans" {
+		t.Fatalf("OFF alert reason %q, want humans", got)
+	}
+	if p4Tick(t, e, host, 10, now.Add(2*time.Minute)) {
+		t.Fatal("a zero holddown must still rest (armHumansRestMin)")
 	}
 }
 
@@ -305,5 +342,23 @@ func TestP4_MarkHumansLiftedWithoutALiftRecord(t *testing.T) {
 	vhostArms.markHumansLifted("x.gr", now)
 	if vhostArms.humansResting("x.gr", now.Add(time.Minute), 25*time.Minute) <= 0 {
 		t.Fatal("no lift record: the rest must still apply")
+	}
+}
+
+// The once-an-hour guard survives a later plain lift: a farm that pulses
+// (lift, rest, re-arm, cool, come back) gets no second lift within the hour.
+func TestP4_HourGuardSurvivesALaterLift(t *testing.T) {
+	vhostArms.reset()
+	t.Cleanup(vhostArms.reset)
+	now := time.Now()
+	vhostArms.markHumansLifted("pulse.gr", now)
+	vhostArms.rememberLift("pulse.gr", armLift{at: now.Add(50 * time.Minute), streak: 1}, now.Add(50*time.Minute))
+	vhostArms.openArm("pulse.gr", "uniqip_on", SuspiciousRow{UniqueIPs: 200}, 25*time.Minute, 1, now.Add(52*time.Minute))
+	markPeople(t, "pulse.gr", true)
+	if vhostArms.humansLiftable("pulse.gr", now.Add(53*time.Minute)) {
+		t.Fatal("a second humans lift within the hour")
+	}
+	if !vhostArms.humansLiftable("pulse.gr", now.Add(61*time.Minute)) {
+		t.Fatal("after the hour the lift applies again")
 	}
 }

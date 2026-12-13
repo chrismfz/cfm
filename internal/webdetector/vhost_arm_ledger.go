@@ -144,6 +144,9 @@ type armLift struct {
 	// humansLifted: the humans lift (CHALLENGE_VHOST_HUMANS_LIFT) ended it;
 	// the host then rests one holddown (vhost_arm_p4.go).
 	humansLifted bool
+	// humansAt: the host's last humans lift, carried over later lifts
+	// within armRearmWindow (the once-an-hour guard reads it).
+	humansAt time.Time
 }
 
 type armLedger struct {
@@ -305,6 +308,9 @@ func (l *armLedger) rememberLiftLocked(host string, lift armLift, now time.Time)
 		if len(l.lifts) >= armLedgerMaxLifts {
 			return
 		}
+	}
+	if old, ok := l.lifts[host]; ok && !old.humansAt.IsZero() && now.Sub(old.humansAt) < armRearmWindow && lift.humansAt.IsZero() {
+		lift.humansAt = old.humansAt
 	}
 	l.lifts[host] = lift
 }

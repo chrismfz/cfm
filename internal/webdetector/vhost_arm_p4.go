@@ -12,9 +12,10 @@ import (
 //   - CHALLENGE_VHOST_HUMANS_LIFT: an automatic arm whose challenged browser
 //     clients solve like people (would_lift reason=humans: 30+ challenged,
 //     30 %+ solved) from one audience (aud_ok: 8+ solvers with a country,
-//     60 %+ one country) is lifted at once, inside the holddown and over the
-//     uniqIP cap alike, unless the arm reads as a farm at that moment
-//     (armFarm: the crowd fails the challenge more than it solves it).
+//     60 %+ one country) is lifted at once, inside the holddown, unless the
+//     arm reads as a farm at that moment (armFarm: the crowd fails the
+//     challenge more than it solves it) or the crowd is over the uniqIP hard
+//     cap (the cap would arm it again on the next tick).
 //     The read: 82 of 95 people's arms, no farm-only arm, 7 arms with farm
 //     evidence as well (the cost), a median ~17 min sooner. The crowd that
 //     armed it is still there, so the host then RESTS for one holddown: no
@@ -25,7 +26,9 @@ import (
 //     host withholds the lift (it frees no one there). A manual arm, the
 //     per-IP challenges and the WAF are untouched by the rest. The rest is
 //     not part of tripReason: the suppressed_by_exclude audit line may name
-//     a would_reason for a resting host (the exclude blocks it anyway). Logged as auto_off reason=humans; the
+//     a would_reason for a resting host (the exclude blocks it anyway). The
+//     rest and the once-an-hour guard live in memory: a restart forgets
+//     them, like the backoff hold below. Logged as auto_off reason=humans; the
 //     outcome row's off_reason=humans.
 //   - CHALLENGE_VHOST_BACKOFF: a re-arm within armRearmWindow of the host's
 //     last lift is held for would_hold (the holddown doubled per step, 25 →
@@ -66,7 +69,7 @@ func (l *armLedger) humansLiftable(host string, now time.Time) bool {
 	if a == nil || a.liftHumans <= 0 || !a.audOK {
 		return false
 	}
-	if x, ok := l.lifts[host]; ok && x.humansLifted && !now.Before(x.at) && now.Sub(x.at) < armRearmWindow {
+	if x, ok := l.lifts[host]; ok && !x.humansAt.IsZero() && !now.Before(x.humansAt) && now.Sub(x.humansAt) < armRearmWindow {
 		return false
 	}
 	return !armFarm(a, armRejectedUnsolved(a))
@@ -97,6 +100,7 @@ func (l *armLedger) markHumansLifted(host string, now time.Time) {
 		x = armLift{at: now, humans: true}
 	}
 	x.humansLifted = true
+	x.humansAt = now
 	l.lifts[host] = x
 }
 

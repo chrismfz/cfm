@@ -2074,11 +2074,13 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
 
                     // P4 humans lift (CHALLENGE_VHOST_HUMANS_LIFT, default
                     // off; vhost_arm_p4.go): people solving from one
-                    // audience end the arm now, inside the holddown and over
-                    // the uniqIP cap alike.
-                    // Not under a manual challenge: the lift would free no
-                    // one there, and the crowd would arm it again next tick.
-                    humansLift := cur && armHumansLiftOn.Load() && vhostArms.humansLiftable(host, now)
+                    // audience end the arm now, inside the holddown.
+                    // Not under a manual challenge (the lift would free no
+                    // one there) and not over the uniqIP hard cap (the cap
+                    // breaks the rest and would arm it again next tick).
+                    humansLift := cur && armHumansLiftOn.Load() &&
+                        !(uniqEn && uniqMax > 0 && row.UniqueIPs >= uniqMax) &&
+                        vhostArms.humansLiftable(host, now)
                     if humansLift {
                         if covered, _ := e.manualChallengeCoversClear(host); covered {
                             humansLift = false
@@ -2310,7 +2312,7 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
 
 
                     // currently ON: keep ON while uniqIP hard cap exceeded
-                    if !humansLift && uniqEn && uniqMax > 0 && row.UniqueIPs >= uniqMax {
+                    if uniqEn && uniqMax > 0 && row.UniqueIPs >= uniqMax {
                         return true
                     }
 
