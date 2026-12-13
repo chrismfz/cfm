@@ -465,6 +465,19 @@ is the decision log it cites, not a chat):
   header order (step 6, today lua-resty-core FFI in `log-cfm.lua`) as nginx
   variables. `challenge.md`'s 2026-09-29 row ("no module for OpenResty /
   Angie") is the original refusal.
+- **The WAF's body parsing and the 32 KB window** — the rules see the first
+  `waf_body_max_len` (32 KB) of a body, read by Lua walkers that must match
+  how PHP reads it (`php_request_fields`, its PHP oracle), so padding puts a
+  payload past the cut (wp2shell, 2.7–3.1 MB of it; `docs/waf.md` "Attack
+  markers past the window", the `OVERSIZE` legs of 10042 / 10028 / 10039,
+  XML-RPC 510's "not covered", the WMW lesson's "windowed body vs
+  full-body dispatch"). A whole-body streaming parser in the edge
+  (multipart / urlencoded / JSON / XML-RPC, in C or Rust, with the PHP
+  oracle as its test) was set aside because it could not run on Angie /
+  OpenResty (operator, 2026-12-13, recalling an earlier discussion);
+  `waf.md`'s body-coverage measurement (`[cfm_body_facts]`) was built to
+  say whether "a whole-body pass in Lua, or C in cfm-edge" is worth it. Its
+  `kind=markers` `past` counts are the reading to start from.
 - **The per-request readings as nginx variables** — `cr`, `rs`, `trt`, `sf`,
   `ck`, `ho` are computed in Lua at log time; in C they cost less and are
   readable earlier (access phase), which a pre-challenge decision (the
