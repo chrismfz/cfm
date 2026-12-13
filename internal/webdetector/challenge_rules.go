@@ -2076,7 +2076,14 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
                     // off; vhost_arm_p4.go): people solving from one
                     // audience end the arm now, inside the holddown and over
                     // the uniqIP cap alike.
-                    humansLift := cur && armHumansLiftOn.Load() && vhostArms.humansLiftable(host)
+                    // Not under a manual challenge: the lift would free no
+                    // one there, and the crowd would arm it again next tick.
+                    humansLift := cur && armHumansLiftOn.Load() && vhostArms.humansLiftable(host, now)
+                    if humansLift {
+                        if covered, _ := e.manualChallengeCoversClear(host); covered {
+                            humansLift = false
+                        }
+                    }
 
                     // holddown keeps it ON for a minimum duration (the P4
                     // backoff's longer hold when one was applied at the arm)
@@ -2133,9 +2140,11 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
 
 			// P4: a host whose last arm the humans lift ended rests one
 			// holddown, or the crowd still there would arm it on the next
-			// tick (vhost_arm_p4.go). Throttled line; nothing arms.
-			if autoWhy != "" && armHumansLiftOn.Load() {
-				if left := vhostArms.humansResting(host, now, hold); left > 0 {
+			// tick (vhost_arm_p4.go). The uniqIP hard cap breaks the rest:
+			// a crowd that big is armed whoever solved before. Throttled
+			// line; nothing arms.
+			if autoWhy != "" && autoWhy != "uniqip_max" && armHumansLiftOn.Load() {
+				if left := vhostArms.humansResting(host, now, armHumansRest(hold)); left > 0 {
 					if e.cfg.ChallengeLog && e.shouldLogVhostSuppressLocked("humansrest:"+host, now, 0) {
 						logging.LogfCHALLENGES(
 							"[challenge][vhost] action=arm_held_humans host=%s trigger=%s uniqIP=%d score=%.2f rest_left=%s",
@@ -2374,6 +2383,7 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
                                 Extra: map[string]string{
                                     "host":      host,
                                     "action":    "auto_off",
+                                    "reason":    offReason,
                                     "score":     fmt.Sprintf("%.2f", row.Score),
                                     "score_off": fmt.Sprintf("%.2f", off),
                                     "uniqIP":    fmt.Sprintf("%d", row.UniqueIPs),
@@ -2475,8 +2485,12 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
                         vttl = rem
                     }
                 } else if !manual && e.cfg.ChallengeSuspiciousHolddown > 0 {
-                    // keep it at least holddown (+small cushion), refreshed each cycle
-                    vttl = e.cfg.ChallengeSuspiciousHolddown + (2 * time.Minute)
+                    // keep it at least holddown (+small cushion), refreshed each
+                    // cycle; the P4 backoff's longer hold when one applies
+                    e.vhostMu.Lock()
+                    h := e.armHoldFor(host, e.cfg.ChallengeSuspiciousHolddown)
+                    e.vhostMu.Unlock()
+                    vttl = h + (2 * time.Minute)
                 }
 
                 // No per-IP walk: IGNORE_IPS and the challenge-exclude file are

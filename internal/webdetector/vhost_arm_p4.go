@@ -19,8 +19,13 @@ import (
 //     evidence as well (the cost), a median ~17 min sooner. The crowd that
 //     armed it is still there, so the host then RESTS for one holddown: no
 //     automatic arm (action=arm_held_humans, throttled), or the next tick
-//     would arm it again. A manual arm, the per-IP challenges and the WAF
-//     are untouched by the rest. Logged as auto_off reason=humans; the
+//     would arm it again. The uniqIP hard cap breaks the rest; a host lifted
+//     this way within the last hour is not lifted again (a farm that passes
+//     the reading buys one lift an hour); a manual challenge covering the
+//     host withholds the lift (it frees no one there). A manual arm, the
+//     per-IP challenges and the WAF are untouched by the rest. The rest is
+//     not part of tripReason: the suppressed_by_exclude audit line may name
+//     a would_reason for a resting host (the exclude blocks it anyway). Logged as auto_off reason=humans; the
 //     outcome row's off_reason=humans.
 //   - CHALLENGE_VHOST_BACKOFF: a re-arm within armRearmWindow of the host's
 //     last lift is held for would_hold (the holddown doubled per step, 25 →
@@ -48,26 +53,51 @@ func ConfigureChallengeVhostHumansLift(on bool) { armHumansLiftOn.Store(on) }
 func ConfigureChallengeVhostBackoff(on bool) { armBackoffOn.Store(on) }
 
 // humansLiftable reports an open arm the humans lift would end: would_lift
-// reason=humans read with aud_ok, and no farm reading now.
-func (l *armLedger) humansLiftable(host string) bool {
+// reason=humans read with aud_ok, no farm reading now, and no humans lift of
+// this host within armRearmWindow. The last guard bounds what a farm that
+// passes the reading (real browsers on one country's residential proxies:
+// the aud bar's accepted residual) can buy: one lift and one rest an hour,
+// and the uniqIP hard cap breaks the rest; a second arm within the hour
+// keeps its hold.
+func (l *armLedger) humansLiftable(host string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	a := l.open[host]
 	if a == nil || a.liftHumans <= 0 || !a.audOK {
 		return false
 	}
+	if x, ok := l.lifts[host]; ok && x.humansLifted && !now.Before(x.at) && now.Sub(x.at) < armRearmWindow {
+		return false
+	}
 	return !armFarm(a, armRejectedUnsolved(a))
 }
 
+// armHumansRest is the rest after a humans lift: one holddown, or
+// armHumansRestMin without one (a zero holddown would rest nothing, and the
+// crowd would arm the host again on the next tick).
+func armHumansRest(hold time.Duration) time.Duration {
+	if hold <= 0 {
+		return armHumansRestMin
+	}
+	return hold
+}
+
+const armHumansRestMin = 15 * time.Minute
+
 // markHumansLifted records that host's last lift was the humans lift (the
-// rest reads it). Called right after the arm is closed.
-func (l *armLedger) markHumansLifted(host string) {
+// rest and the once-an-hour guard read it). Called right after the arm is
+// closed; when a full lift table dropped the lift, it is written anyway
+// (the rest must not be skipped: one entry past armLedgerMaxLifts per
+// humans lift, each forgotten after armRearmWindow).
+func (l *armLedger) markHumansLifted(host string, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if x, ok := l.lifts[host]; ok {
-		x.humansLifted = true
-		l.lifts[host] = x
+	x, ok := l.lifts[host]
+	if !ok {
+		x = armLift{at: now, humans: true}
 	}
+	x.humansLifted = true
+	l.lifts[host] = x
 }
 
 // humansResting reports how long host still rests after a humans lift: its
@@ -98,12 +128,17 @@ func (e *Engine) armHoldFor(host string, hold time.Duration) time.Duration {
 }
 
 // armApplyBackoff sets (or clears) host's backoff hold at an arm. The
-// caller holds e.vhostMu. It returns the hold applied.
+// caller holds e.vhostMu. It returns the hold applied, 0 with the switch
+// off (hold_applied=- on the line, absent from the payload).
 func (e *Engine) armApplyBackoff(host string, info armOpenInfo, hold time.Duration) time.Duration {
 	if e.vhostHold == nil {
 		e.vhostHold = map[string]time.Duration{}
 	}
-	if armBackoffOn.Load() && info.wouldHold > hold {
+	if !armBackoffOn.Load() {
+		delete(e.vhostHold, host)
+		return 0 // not reported: the switch is off
+	}
+	if info.wouldHold > hold {
 		e.vhostHold[host] = info.wouldHold
 		return info.wouldHold
 	}

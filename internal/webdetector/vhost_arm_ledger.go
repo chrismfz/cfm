@@ -839,7 +839,7 @@ func (e *Engine) armClosed(host, offReason string, now time.Time) {
 		return
 	}
 	if offReason == "humans" {
-		vhostArms.markHumansLifted(host)
+		vhostArms.markHumansLifted(host, now)
 	}
 	e.writeArmOutcome(a, offReason, now)
 }

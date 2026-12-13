@@ -26,7 +26,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   lifts an automatic arm at once when its challenged visitors solve like
   people from one audience (would_lift reason=humans with aud_ok, and no
   farm reading), then lets the host rest one holddown before it can arm
-  again (`arm_held_humans`). `CHALLENGE_VHOST_BACKOFF = 1` holds a re-arm
+  again (`arm_held_humans`; the uniqIP hard cap breaks the rest; at most one
+  such lift per host an hour; none under a manual challenge). `CHALLENGE_VHOST_BACKOFF = 1` holds a re-arm
   within the hour for the doubled hold (25 → 50 → 100 min, at most 4 h),
   except after an arm people solved; `auto_on_ctx` shows `hold_applied=`.
   On the 12-05 → 12-12 week the lift would have reached 82 of 95 people's

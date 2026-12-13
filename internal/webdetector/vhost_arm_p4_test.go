@@ -154,7 +154,7 @@ func TestP4_HumansLiftableWithheldByAFarmReading(t *testing.T) {
 	now := time.Now()
 	vhostArms.openArm("f.gr", "uniqip_on", SuspiciousRow{UniqueIPs: 200}, 25*time.Minute, 1, now)
 	markPeople(t, "f.gr", true)
-	if !vhostArms.humansLiftable("f.gr") {
+	if !vhostArms.humansLiftable("f.gr", now) {
 		t.Fatal("people with aud_ok and no farm reading: liftable")
 	}
 	vhostArms.mu.Lock()
@@ -166,10 +166,10 @@ func TestP4_HumansLiftableWithheldByAFarmReading(t *testing.T) {
 	}
 	a.browser, a.browserSolved = 40, 12
 	vhostArms.mu.Unlock()
-	if vhostArms.humansLiftable("f.gr") {
+	if vhostArms.humansLiftable("f.gr", now) {
 		t.Fatal("a farm reading (rejected unsolved ≥ 2 × solved) must withhold the lift")
 	}
-	if vhostArms.humansLiftable("absent.gr") {
+	if vhostArms.humansLiftable("absent.gr", now) {
 		t.Fatal("no open arm: not liftable")
 	}
 }
@@ -208,7 +208,10 @@ func TestP4_BackoffEndToEnd(t *testing.T) {
 				t.Fatal("past would_hold the cool-down lifts it")
 			}
 			b, _ := os.ReadFile(p)
-			want := `"hold_applied":"25.0m"`
+			want := `"hold_applied":"-"` // switch off: not reported
+			if tc.on {
+				want = `"hold_applied":"25.0m"`
+			}
 			if tc.heldAt30m {
 				want = `"hold_applied":"50.0m"`
 			}
@@ -231,5 +234,76 @@ func TestP4_RehydrateDropsTheBackoffHold(t *testing.T) {
 	}
 	if got := e.armHoldFor("x.gr", 25*time.Minute); got != 25*time.Minute {
 		t.Fatalf("hold %v", got)
+	}
+}
+
+// Under a manual challenge the humans lift is withheld: it would free no
+// one, and the crowd would arm the host again on the next tick (a lift /
+// re-arm loop with an auto_on and an alert each time).
+func TestP4_HumansLiftWithheldUnderAManualChallenge(t *testing.T) {
+	t.Cleanup(func() { ConfigureChallengeVhostHumansLift(false) })
+	ConfigureChallengeVhostHumansLift(true)
+	host := "manual.gr"
+	now := time.Now()
+	e, p := p4TickEngine(t)
+	if !p4Tick(t, e, host, 10, now) {
+		t.Fatal("precondition: arms")
+	}
+	e.ManualChallengeVhost(host, time.Hour, "manual")
+	markPeople(t, host, true)
+	if !p4Tick(t, e, host, 10, now.Add(2*time.Minute)) {
+		t.Fatal("a manual challenge covers the host: the auto arm keeps its hold")
+	}
+	p4Tick(t, e, host, 10, now.Add(3*time.Minute))
+	b, _ := os.ReadFile(p)
+	if n := strings.Count(string(b), `"action":"auto_on"`); n != 1 {
+		t.Fatalf("auto_on lines %d, want 1 (no lift / re-arm loop)", n)
+	}
+}
+
+// The uniqIP hard cap breaks the rest; a second humans reading within the
+// hour of a humans lift keeps its hold (a farm that passes the reading buys
+// one lift an hour).
+func TestP4_HumansRestBrokenByTheCapAndOnceAnHour(t *testing.T) {
+	t.Cleanup(func() { ConfigureChallengeVhostHumansLift(false) })
+	ConfigureChallengeVhostHumansLift(true)
+	host := "farm.gr"
+	now := time.Now()
+	e, _ := p4TickEngine(t)
+	e.cfg.ChallengeSuspiciousUniqIPMax = 50
+	if !p4Tick(t, e, host, 10, now) {
+		t.Fatal("precondition: arms")
+	}
+	markPeople(t, host, true)
+	if p4Tick(t, e, host, 10, now.Add(2*time.Minute)) {
+		t.Fatal("precondition: the humans lift")
+	}
+	if p4Tick(t, e, host, 10, now.Add(3*time.Minute)) {
+		t.Fatal("resting below the cap")
+	}
+	if !p4Tick(t, e, host, 5000, now.Add(4*time.Minute)) {
+		t.Fatal("the uniqIP hard cap must break the rest")
+	}
+	markPeople(t, host, true)
+	if !p4Tick(t, e, host, 10, now.Add(6*time.Minute)) {
+		t.Fatal("a second humans lift within the hour must not happen")
+	}
+}
+
+func TestArmHumansRest(t *testing.T) {
+	if armHumansRest(0) != armHumansRestMin || armHumansRest(25*time.Minute) != 25*time.Minute {
+		t.Fatal("rest")
+	}
+}
+
+// A full lift table must not skip the rest: markHumansLifted writes the
+// entry anyway.
+func TestP4_MarkHumansLiftedWithoutALiftRecord(t *testing.T) {
+	vhostArms.reset()
+	t.Cleanup(vhostArms.reset)
+	now := time.Now()
+	vhostArms.markHumansLifted("x.gr", now)
+	if vhostArms.humansResting("x.gr", now.Add(time.Minute), 25*time.Minute) <= 0 {
+		t.Fatal("no lift record: the rest must still apply")
 	}
 }
