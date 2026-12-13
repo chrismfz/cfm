@@ -14,6 +14,13 @@ _G.ngx = { WARN = 1, ERR = 2, INFO = 3, ctx = {}, header = {}, var = {},
            md5 = function(s) return tostring(s) end,
            escape_uri = function(s) return (tostring(s or ""):gsub("[^%w%-%._~]", function(c) return ("%%%02X"):format(c:byte()) end)) end }
 
+-- cfm_tlsfp stubbed: the stack fields (G1c) as the test sets them
+local stack = { rtt = "", tcp = "" }
+package.loaded["cfm_tlsfp"] = {
+  rtt_field = function() return stack.rtt end,
+  tcp_field = function() return stack.tcp end,
+}
+
 local cfm_decision = require("cfm_decision")
 
 local fails = 0
@@ -36,8 +43,21 @@ check(not path_for({ cfm_tlsfp_raw = "" }):find("fp=", 1, true), "an empty tuple
 check(not path_for({}):find("fp=", 1, true), "Step 0c skipped: no fp")
 check(not path_for(nil):find("fp=", 1, true), "no ngx.ctx: no fp")
 
+-- G1c: the connection's stack rides with fp= only, through cfm_tlsfp's
+-- shape checks.
+stack.rtt, stack.tcp = "900000/60000/9000/0", "64240_2-4-8-1-3_1460_7/64/d"
+local p = path_for({ cfm_tlsfp_raw = "771|4865|29|h2" })
+check(p:find("&rtt=900000%2F60000%2F9000%2F0", 1, true), "rtt= sent with fp=")
+check(p:find("&tcp=64240_2-4-8-1-3_1460_7%2F64%2Fd", 1, true), "tcp= sent with fp=")
+check(not path_for({ cfm_tlsfp_raw = false }):find("rtt=", 1, true), "no fp (a relay): no rtt")
+check(not path_for({ cfm_tlsfp_raw = false }):find("tcp=", 1, true), "no fp (a relay): no tcp")
+stack.rtt, stack.tcp = "", ""
+p = path_for({ cfm_tlsfp_raw = "771|4865|29|h2" })
+check(p:find("&fp=", 1, true) and not p:find("rtt=", 1, true) and not p:find("tcp=", 1, true),
+      "an older cfm-edge (no stack variables): fp only")
+
 if fails > 0 then
   io.stderr:write(("decision fp tests: %d FAILED\n"):format(fails))
   os.exit(1)
 end
-print("ok: the decision RPC carries the Step 0c tls tuple as fp=")
+print("ok: the decision RPC carries the Step 0c tls tuple as fp=, and the stack (rtt=, tcp=) with it")

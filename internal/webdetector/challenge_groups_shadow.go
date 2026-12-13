@@ -34,6 +34,25 @@ package webdetector
 //     pool always handshakes fresh, so a JA4 key would split people by
 //     resumption instead of by stack. The read: the people among
 //     would_group_pre_ja4n clients. An unknown JA4N never matches.
+//   - G1c, the stack (2026-12-13, shadow; docs/challenge-arming.md §4.4):
+//     the edge also sends the connection's tls_rtt and tcpfp (rtt=, tcp=,
+//     cfm-edge's patches 0003 / 0004, only with fp=; checked against
+//     internal/tlsfp's field shapes here again), so the client's own stack
+//     is known at its first request. The line adds c_relay= and
+//     c_syn_mis= (1, 0, or "-" not reported: an older cfm-edge, HTTP/3, a
+//     tls_rtt without the TCP figure, a UA naming no OS, a SYN of none of
+//     the three families; "c_" because auto_on_ctx's relay= / syn_mis= on
+//     the same log are a vhost's shares, pct/n) and
+//     would_group_pre_stack=, the matched groups whose rejects carry a
+//     stack tell the client shows too: groupPreStackMinPct % or more of at
+//     least groupPreStackMinN rejects with that reading known read relay
+//     (or SYN mismatch), and the client reads the same. The 12-13 read on
+//     challenge lines: people with input 0-5 % SYN mismatch and 13 % relay,
+//     the farm's passes ~50 % and 60-73 %; a vhost share does not separate
+//     (bots fill every vhost), a group's does. An unknown reading never
+//     matches, and a tell is never one reading alone: the group key must
+//     match first. The read: the people among would_group_pre_stack
+//     clients (joined to their outcome as in G1).
 //
 // The pre-challenge match reads a read-only snapshot of the groups' pre
 // signatures, rebuilt at most every groupPreRefresh, never the store's lock
@@ -63,6 +82,11 @@ const (
 	// groupPreJA4MinPct: a JA4 is one of a group's when it carried at least
 	// this share of the group's rejects (G1b with the JA4, shadow).
 	groupPreJA4MinPct = 10
+	// groupPreStackMinN / groupPreStackMinPct: a group has a stack tell
+	// (relay, SYN mismatch) when at least this many of its rejects had the
+	// reading known and this share of them read it (G1c, shadow).
+	groupPreStackMinN   = 10
+	groupPreStackMinPct = 50
 )
 
 var challengeGroupShadowOn atomic.Bool
@@ -100,6 +124,16 @@ type preGroup struct {
 	// group's rejects (G1b with the JA4, 2026-12-11, shadow). Empty: no JA4N
 	// known (an edge without the ssl_client_hello hook), never a match.
 	ja4n map[string]bool
+	// relay / synMis: the group's stack tells (G1c): its rejects read relay
+	// (SYN mismatch) at groupPreStackMinPct % of groupPreStackMinN or more
+	// known.
+	relay, synMis bool
+}
+
+// stackTell reports whether known readings, of which hit read the tell,
+// make a group tell.
+func stackTell(hit, known int) bool {
+	return known >= groupPreStackMinN && hit*100 >= known*groupPreStackMinPct
 }
 
 // preGroupJA4s is a group's JA4N set: the reject JA4Ns at or above
@@ -168,7 +202,8 @@ func (st *challengeGroupStore) buildPreSnapshot(now time.Time) *preSnapshot {
 		groups = groups[:groupPreMaxGroups]
 	}
 	for _, e := range groups {
-		pg := preGroup{id: e.ID, ja4n: preGroupJA4s(e.Sets["ja4n"])}
+		pg := preGroup{id: e.ID, ja4n: preGroupJA4s(e.Sets["ja4n"]),
+			relay: stackTell(e.Stack.Relay, e.Stack.RelayKnown), synMis: stackTell(e.Stack.SynMis, e.Stack.SynKnown)}
 		if !e.rotatesPaths() {
 			pg.paths = make(map[string]bool, len(e.Sets["path"]))
 			for p := range e.Sets["path"] {
@@ -237,9 +272,52 @@ func (l *preLogLimiter) record(client string, ids []string, now time.Time) {
 // preLogLine is the shadow line (a var so tests read it).
 var preLogLine = func(line string) { logging.LogfCHALLENGES("%s", line) }
 
-// noteGroupPreMatch is the bridge decision's G1b hook: fpRaw is the edge's
-// cfm_tlsfp tuple (fp=), uri the decoded path, qs the raw query.
+// noteGroupPreMatch is noteGroupPreStack with no stack reported.
 func noteGroupPreMatch(ip, host, uri, qs, ua, fpRaw string, now time.Time) {
+	noteGroupPreStack(ip, host, uri, qs, ua, fpRaw, "", "", now)
+}
+
+// preStack is a client's stack at its decision (G1c): 1 the reading's tell,
+// 0 not, -1 not reported.
+func preStack(ua, rtt, tcp string) (relay, synMis int8) {
+	relay, synMis = -1, -1
+	// the edge checks the shapes; read them here again (internal/tlsfp, the
+	// ingest's own checks): anything else is "not reported"
+	rtt, tcp = tlsfp.TLSRTTField(rtt), tlsfp.TCPFPField(tcp)
+	if rtt != "" {
+		if r, known := relayOf(rtt); known {
+			relay = 0
+			if r {
+				relay = 1
+			}
+		}
+	}
+	if tcp != "" {
+		if m, known := synMismatch(uaOSFamily(strings.ToLower(ua)), synFamily(tcp)); known {
+			synMis = 0
+			if m {
+				synMis = 1
+			}
+		}
+	}
+	return relay, synMis
+}
+
+// stackToken renders a preStack value for the line.
+func stackToken(v int8) string {
+	switch v {
+	case 1:
+		return "1"
+	case 0:
+		return "0"
+	}
+	return "-"
+}
+
+// noteGroupPreStack is the bridge decision's G1b / G1c hook: fpRaw is the
+// edge's cfm_tlsfp tuple (fp=), uri the decoded path, qs the raw query, rtt
+// and tcp the connection's tls_rtt and tcpfp (rtt=, tcp=; "" not reported).
+func noteGroupPreStack(ip, host, uri, qs, ua, fpRaw, rtt, tcp string, now time.Time) {
 	if !challengeGroupShadowOn.Load() || fpRaw == "" || ip == "" {
 		return
 	}
@@ -265,12 +343,17 @@ func noteGroupPreMatch(ip, host, uri, qs, ua, fpRaw string, now time.Time) {
 	// verify side builds from its raw request_uri (pathFamily)
 	fam := familyOf(uri, qs)
 	var ids []string
-	ja4nOf := map[string]bool{} // the matched groups whose JA4N set holds the client's
+	ja4nOf := map[string]bool{}  // the matched groups whose JA4N set holds the client's
+	stackOf := map[string]bool{} // the matched groups with a stack tell the client shows (G1c)
+	relay, synMis := preStack(ua, rtt, tcp)
 	for _, g := range cands {
 		if g.paths == nil || g.paths[fam] {
 			ids = append(ids, g.id)
 			if p.JA4N != "" && g.ja4n[p.JA4N] {
 				ja4nOf[g.id] = true
+			}
+			if (g.relay && relay == 1) || (g.synMis && synMis == 1) {
+				stackOf[g.id] = true
 			}
 		}
 	}
@@ -292,17 +375,24 @@ func noteGroupPreMatch(ip, host, uri, qs, ua, fpRaw string, now time.Time) {
 	// of the tuple, "-" unknown) and the groups among ids whose JA4N set
 	// holds its JA4N. The read is how many people this narrower key still
 	// catches.
-	var jids []string
+	var jids, sids []string
 	for _, id := range ids {
 		if ja4nOf[id] {
 			jids = append(jids, id)
 		}
+		if stackOf[id] {
+			sids = append(sids, id)
+		}
 	}
 	line := "[challenge] would_group_pre=" + strings.Join(ids, "+") + " ip=" + logToken(ip) + " host=" + logToken(host) +
 		" path=" + LogURI(fam) + " tls_fp=" + logToken(p.ID) + " dev=" + dev +
-		" ja4=" + logToken(orDash(p.JA4)) + " ja4n=" + logToken(orDash(p.JA4N))
+		" ja4=" + logToken(orDash(p.JA4)) + " ja4n=" + logToken(orDash(p.JA4N)) +
+		" c_relay=" + stackToken(relay) + " c_syn_mis=" + stackToken(synMis)
 	if len(jids) > 0 {
 		line += " would_group_pre_ja4n=" + strings.Join(jids, "+")
+	}
+	if len(sids) > 0 {
+		line += " would_group_pre_stack=" + strings.Join(sids, "+")
 	}
 	preLogLine(line)
 }
