@@ -6,7 +6,7 @@ if not ok then
   cjson = require "cjson"
 end
 
--- ngx is provided by OpenResty at runtime.
+-- ngx is provided by the edge (lua-nginx-module) at runtime.
 local ngx = ngx
 
 local function lower(s) return string.lower(s or "") end

@@ -333,7 +333,7 @@ type bucketSW struct {
 	ipsMalPath map[string]int
 	ipsMalRule map[string]map[int]int // ip -> ruleIndex -> count
 
-	ips403WAF map[string]int // WAF-origin 403s (from OpenResty cfm_waf.lua via observe)
+	ips403WAF map[string]int // WAF-origin 403s (from the edge's cfm_waf.lua via observe)
 
 	// Challenge paths counters (for "challenge-only" actions)
 	ipsChalPath map[string]int
@@ -923,7 +923,7 @@ func NewEngine(cfg Config) *Engine {
 
 	e.loginLedger = newLoginLedger(e.appendHistory)
 
-	// Edge (OpenResty/cfm-edge) decision bridge — always on. Edge mode is the
+	// Edge (cfm-edge) decision bridge — always on. Edge mode is the
 	// only mode (docs/edge-unification-plan.md Phase 1); the old OPENRESTY_MODE
 	// toggle is deprecated and ignored.
 	e.nginxBridge = NewNginxBridge(cfg.OpenRestySock, cfg.OpenRestyToken, cfg.ChallengePathsTTL, cfg.OpenRestyOkIPTTL)
@@ -954,7 +954,7 @@ func NewEngine(cfg Config) *Engine {
 
 	// Register the bridge as the process-wide WAF cleaner so in-daemon
 	// unblock paths (the /unblock endpoint and the agent's pending-unblock
-	// queue) clear the OpenResty WAF planes as part of a force unblock.
+	// queue) clear the edge WAF planes as part of a force unblock.
 	unblock.SetWAFCleaner(e.nginxBridge)
 	// Compile MALPATH rules. Supports "N:substring" override syntax.
 	e.malRules = compileMalRules(cfg.MalPathList, cfg.MalPathCount)
@@ -1451,7 +1451,7 @@ func (e *Engine) appendHistory(ev HistoryEvent) {
 	e.history.Append(ev)
 }
 
-// RecordWAFTrigger persists a WAF trigger event emitted by OpenResty/Lua bridge
+// RecordWAFTrigger persists a WAF trigger event emitted by edge Lua bridge
 // so UI/CLI analytics can include logonly/challenge/block triggers from cfm.waf.log.
 //
 // wafRuleID is the cfm_waf RULE_IDS numeric handle (e.g. 101 = rule_traversal).
@@ -4167,7 +4167,7 @@ func uaMatchAny(ua string, subs []string) bool {
 }
 
 // InjectObserved injects a synthetically-observed request outcome into the
-// short-window state. Called via OnObserve hook when OpenResty/cfm_waf.lua
+// short-window state. Called via OnObserve hook when the edge's cfm_waf.lua
 // reports a WAF-terminated request (e.g. 403) that never reached upstream and
 // therefore never appeared in the access log.
 //
@@ -5072,7 +5072,7 @@ func (e *Engine) WAFExcludeHasAny() bool {
 // (which unconditionally disable), a `host` entry here FLIPS the vhost relative
 // to the global CLAM_SCAN_DEFAULT: opt-out when the default is ON (the shipped
 // default), opt-in when it is OFF. The XOR is applied at the edge; this store
-// only holds the raw override set. ClamAV interception happens in OpenResty
+// only holds the raw override set. ClamAV interception happens at the edge
 // (cfm_clamav.lua), so — like WAF, and unlike the daemon-enforced Challenge —
 // the edge reads this list via the nginx bridge (/nginx/clam/overrides).
 // Host-only: there is no per-path or per-rule clam override (upload scanning is

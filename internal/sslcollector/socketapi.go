@@ -1,12 +1,12 @@
 // Package sslcollector serves TLS certificate and private-key material to
-// OpenResty/cfm-edge workers via an authenticated unix socket so they can perform
+// cfm-edge workers via an authenticated unix socket so they can perform
 // dynamic SNI-based certificate selection without the keys being world-readable.
 //
 // # Security model
 //
 // The socket is protected by a bearer token stored in
 // /var/lib/cfm/lua/cfm_token.lua (mode 0640, root:cfm).  The only members of
-// the cfm OS group are the nginx/OpenResty/cfm-edge worker processes — no login
+// the cfm OS group are the nginx (cfm-edge) worker processes — no login
 // shell, no other services.  Consequently any cfm-group principal is considered
 // as trusted as a running nginx worker.
 //
@@ -137,7 +137,7 @@ func (s *sockServer) handleCert(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 
-	// Read PEM from disk (keys stay out of OpenResty FS perms)
+	// Read PEM from disk (keys stay out of the edge's FS perms)
 	certPEM, err := os.ReadFile(e.CertPath)
 	if err != nil {
 		http.Error(w, "cert read error", http.StatusServiceUnavailable)
@@ -294,7 +294,7 @@ func (s *sockServer) handleDump(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(e)
 }
 
-// ServeSock starts an HTTP API on a unix socket for OpenResty.
+// ServeSock starts an HTTP API on a unix socket for the edge.
 // It stops when ctx is canceled.
 //
 // ServeSock refuses to start if cfg.Token is empty; every endpoint requires

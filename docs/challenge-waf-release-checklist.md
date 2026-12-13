@@ -1,6 +1,6 @@
 # Challenge/WAF release checklist
 
-Use this checklist for challenge or WAF Lua/config updates before reloading the edge (cfm-edge, or OpenResty).
+Use this checklist for challenge or WAF Lua/config updates before reloading the edge (cfm-edge).
 
 ## Lua validation gate (required)
 
@@ -11,24 +11,16 @@ Use this checklist for challenge or WAF Lua/config updates before reloading the 
    - or per file: `luajit -bl configs/lua/<file>.lua /dev/null`
 2. Ensure rendered runtime artifacts parse (if generated in environment):
    - `for f in /var/lib/cfm/lua/*.lua; do luajit -bl "$f" /dev/null >/dev/null || echo "FAIL $f"; done`
-3. Run the runtime load smoke test on an OpenResty node, with OpenResty's
-   `resty` CLI. Plain `luajit` cannot run it: it has no `ngx` and no `cjson`,
-   so several modules fail to load under it whatever their state.
-   - `resty` is `/usr/local/openresty/bin/resty` when it is not on `PATH`
-     (package `openresty-resty`).
-   - Run it as root, on a node where the daemon has started at least once.
-     `sslcollector` reads `/var/lib/cfm/lua/cfm_token.lua` (`root:cfm`, 0640)
-     when it loads.
-   - `resty -I /var/lib/cfm/lua -e 'for _, m in ipairs({"cfm_clearance","cfm_rules","cfm_waf","cfm_stats","cfm_clamav","cfm_cache_log","cfm_cache","cfm_hostmatch","cfm_panel_hosts","cfm_selfip","cfm_filecache","cfm_bridge_cfg","cfm_origin_ka","cfm_tlsfp","cfm_decision","cfm_edgeban","cfm_shdict","cfm_pcw","cfm_fppolicy","cfm_ua_emergency","cfm_waf_excl","cfm_body_facts","log-cfm","sslcollector"}) do local ok, err = pcall(require, m); if not ok then error(m .. ": " .. tostring(err)) end end'`
-   - `cfm_panel` is not in the list: it is the panel ports' access script, not
-     a module, so requiring it runs the request handler. Steps 1–2 cover its
-     syntax; step 7 covers the rest.
-   - cfm-edge ships no `resty` CLI. On a cfm-edge node, rely on steps 1–2 and 7.
+3. There is no runtime `require` smoke test on the node. cfm-edge ships no
+   `resty` CLI, and plain `luajit` cannot load the modules (no `ngx`, no
+   `cjson`), so several fail under it whatever their state. Steps 1–2 cover
+   syntax; step 7 covers loading. (The `resty -I /var/lib/cfm/lua` smoke test
+   ran on OpenResty nodes before 2026-12-13.)
 
 ## Site Cache (when the change touches it)
 
 - `./scripts/tests/check_site_cache_config.sh` passes (CI runs it too): the
-  bypass-by-default gate and every cache rail are still pinned in both confs.
+  bypass-by-default gate and every cache rail are still pinned in the edge conf.
 - After the reload, on the box: an armed vhost still answers the debug stamp
   (`docs/site-cache-runbook.md` §4), its assets show `ucache="HIT"` from the
   third request (Tier A stores a URL on its second, `proxy_cache_min_uses 2`),
@@ -41,12 +33,11 @@ Use this checklist for challenge or WAF Lua/config updates before reloading the 
 ## Deploy/reload guardrails (required)
 
 4. Fail release/deploy on any Lua parse or module load failure.
-5. Do **not** run `systemctl reload cfm-edge` (or `openresty`, or a restart) when Lua validation fails.
+5. Do **not** run `systemctl reload cfm-edge` (or a restart) when Lua validation fails.
 6. Keep previous active config/runtime in place until validation passes.
 7. Right after the reload, check the edge `error.log` for Lua errors
-   (`failed to load`, `attempt to`, `module '…' not found`). It is
-   `/var/log/cfm-edge/error.log` on cfm-edge and
-   `/usr/local/openresty/nginx/logs/error.log` on OpenResty.
+   (`failed to load`, `attempt to`, `module '…' not found`):
+   `/var/log/cfm-edge/error.log`.
    - Check it after real traffic has reached the edge.
    - Where the cPanel DNAT is on (`cfm dnat cpanel`), also check it after one
      request to an edge panel listener, e.g.

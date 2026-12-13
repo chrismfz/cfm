@@ -14,7 +14,7 @@ package mcpserver
 //
 // Two deliberate CFM adaptations vs. a root-hosted OAuth server:
 //   - The public base URL is derived PER REQUEST (scheme://host + /cfm-admin) via
-//     baseFn, because CFM's MCP surface lives behind the OpenResty edge under the
+//     baseFn, because CFM's MCP surface lives behind the cfm-edge under the
 //     /cfm-admin prefix. Every advertised URL (metadata, endpoints, resource,
 //     token audience) therefore carries that prefix, and the claude.ai connector
 //     discovers it via the WWW-Authenticate resource_metadata pointer (RFC 9728

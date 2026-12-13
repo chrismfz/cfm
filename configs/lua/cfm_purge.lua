@@ -1,6 +1,6 @@
 -- /var/lib/cfm/lua/cfm_purge.lua  (CFM-managed canonical location)
 --
--- Force-unblock support for the OpenResty/Lua WAF planes.
+-- Force-unblock support for the edge Lua WAF planes.
 --
 -- Deletes every per-IP key for a given IP from the nginx shared dicts — the
 -- `cfm_decisions` dict (scanned), plus the `cfm_geocache` country cache (a

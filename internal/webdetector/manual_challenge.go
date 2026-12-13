@@ -384,7 +384,7 @@ func (e *Engine) manualChallengeVhostRecord(host string, ttl time.Duration, reas
 		host, ttl, reason, actorOrDash(actor),
 	)
 
-	// NginxBridge: push immediately so OpenResty reacts without waiting for a tick.
+	// NginxBridge: push immediately so the edge reacts without waiting for a tick.
 	// The bridge entry's reason is the fixed "manual" (what the reconcile
 	// re-push writes too), never the caller's free text: it is what a solve's
 	// provenance reads (src=vhost:manual), and a tenant-typed reason such as

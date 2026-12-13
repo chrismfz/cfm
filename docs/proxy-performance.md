@@ -12,7 +12,7 @@ measure the split on any box, and which knobs shave them.
 
 | Segment | What happens today (defaults) | Typical cost |
 |---|---|---|
-| Client TLS handshake | Full handshake against OpenResty/Angie on a cold connection. A shared `ssl_session_cache` (now on by default) lets *reconnecting* clients resume abbreviated handshakes. | 1 RTT + crypto |
+| Client TLS handshake | Full handshake against the edge (cfm-edge) on a cold connection. A shared `ssl_session_cache` (now on by default) lets *reconnecting* clients resume abbreviated handshakes. | 1 RTT + crypto |
 | Access-phase Lua (`cfm.lua`) | Clearance validation, WAF regex battery, shdict lookups. Bridge RPC + GeoIP are cached (90 s / 5 min); the former per-request `loadfile()` churn (self-ips, ignore-nets, bridge token/config, clamav config) is now cached in `cfm_filecache.lua`. | ≲ 1–2 ms warm |
 | Backend hop to Apache | `proxy_pass http(s)://$server_addr` (IPv6 bracketed: `$cfm_origin_addr` in the confs, `origin_pass_for` in cfm.lua; bound to `::1` instead of `127.0.0.1` via `$cfm_pass_bind` / `$cfm_origin_bind`) opens a **fresh TCP connection per request**, and on 443 pays a **full upstream TLS handshake per request**. This is usually the largest avoidable slice. | several ms on 443 |
 | Response relay | Buffered proxying, loopback. | negligible |
@@ -58,7 +58,7 @@ tells you what to tune next — don't guess.
 ## Knob 1 (default ON): client TLS session resumption
 
 `ssl_session_cache shared:cfm_ssl:20m; ssl_session_timeout 4h;` at the
-`http {}` level of both `openresty.conf` and `cfm-edge.conf` (panel listeners
+`http {}` level of `cfm-edge.conf` (panel listeners
 inherit it). Repeat visitors and mobile clients that drop/re-open
 connections skip the full handshake. No knobs, no caveats; session
 resumption bypasses `ssl_certificate_by_lua`, so it coexists with
@@ -67,7 +67,7 @@ sslcollector's dynamic certs.
 ## Knob 1b (default ON, matters only for HTTP/3): the HTTP/3 stream window
 
 `http3_stream_buffer_size 256k; http3_max_concurrent_streams 128;` in the
-HTTPS server of both confs (next to `listen 9043 quic`). nginx's default is
+HTTPS server of `cfm-edge.conf` (next to `listen 9043 quic`). nginx's default is
 64k per stream, and with it parallel HTTP/3 fetches stalled on lossy mobile
 paths: of ~50 images on one page, all but one stopped at exactly 65536 bytes
 (`bytes=65536 rt=60.000` in the access log) and the browser fell back to
@@ -107,7 +107,7 @@ and reload the cfm daemon. The daemon publishes the knob to the edge via
 turning it back to `0` rolls back the same way. This is the only switch.
 
 Safety interlock: cfm.lua routes to the pools only when the live proxy
-conf also declares them — current `openresty.conf`/`cfm-edge.conf` set the
+conf also declares them — the current `cfm-edge.conf` sets the
 `$cfm_origin_ka_conf` sentinel next to the other `set $cfm_*` vars. On a
 box whose live conf predates the upstream blocks, arming the knob is a
 no-op (direct proxying continues) instead of a fleet-wide 502 from
@@ -155,18 +155,17 @@ not, until safe host-keyed 443 pooling lands (see the box).
 > `keepalive` *directive* misses, because it is a runtime *default*:
 >
 > 1. **nginx-core native upstream keepalive.** As of **nginx 1.29.7** (this
->    OpenResty ships nginx 1.31.1) it is **ON by default** — `keepalive 32
->    local` — and is **SNI-blind**: it reuses by peer `IP:port` and ignores the
+>    incident's OpenResty shipped nginx 1.31.1; cfm-edge's nginx is ≥ 1.29.7
+>    too) it is **ON by default** — `keepalive 32 local` — and is **SNI-blind**: it reuses by peer `IP:port` and ignores the
 >    SNI extension (lua-resty-core's own docs: native reuse "only considers the
 >    IP and port … fails to consider the SNI extension"). The `local` parameter
 >    separates pools only by *location*, **not** by `$host`, so every vhost
 >    routed through one origin `location` shares the pool. This is the most
->    likely layer behind the incident. **OpenResty** disables it explicitly
->    with **`keepalive 0`** on both `cfm_origin_*` upstreams. **Angie** keeps
->    native upstream keepalive off by engine default AND rejects `keepalive 0`
->    (`angie -t` → `invalid value "0"`, confirmed on Angie 1.12.1), so on Angie
->    the directive is deliberately absent — `keepalive 0` must NOT be added
->    there. The native pool is off on both engines, by different means.
+>    likely layer behind the incident. `configs/cfm-edge.conf` disables it
+>    explicitly with **`keepalive 0`** on both `cfm_origin_*` upstreams
+>    (`check_origin_ka_config.sh` pins it). (Angie, an edge before 2026-12-13,
+>    kept it off by engine default and rejected `keepalive 0`: `angie -t` →
+>    `invalid value "0"` on Angie 1.12.1.)
 > 2. **The Lua balancer keepalive** (`ngx.balancer.enable_keepalive`) — simply
 >    never called for 443.
 > 3. **TLS session reuse** (`proxy_ssl_session_reuse`, default **on**). The
@@ -202,7 +201,7 @@ not, until safe host-keyed 443 pooling lands (see the box).
 > balancer module is `require`d and `lua_code_cache` is on (the default), so
 > running workers hold the compiled module for their lifetime — a new
 > `cfm_origin_ka.lua` on disk does **not** take effect until fresh workers
-> spawn (`openresty -s reload` / `angie -s reload`). This is unlike the
+> spawn (`systemctl reload cfm-edge`). This is unlike the
 > `ORIGIN_KEEPALIVE` *knob*, which travels the bridge-config file and is
 > re-read within ~10 s with no reload. So the two levers have different
 > latencies: to stop a cross-SNI 421 storm **immediately**, set
@@ -229,15 +228,15 @@ upstream retries, so `cfm_origin_ka.lua` arms exactly one retry
 port-80 connection that Apache closed in the idle window is transparently
 retried on a fresh connection instead of surfacing a 502.
 
-Engine support (OpenResty vs Angie): the code path is identical — both
-load the same lua-nginx-module + lua-resty-core stack, and
-`cfm_origin_ka.lua` detects capabilities at runtime rather than assuming
-them. Two per-worker tiers:
+Engine support: cfm-edge carries the OpenResty Lua set (lua-nginx-module +
+lua-resty-core), and `cfm_origin_ka.lua` detects capabilities at runtime
+rather than assuming them. Two per-worker tiers:
 
 1. `enable_keepalive` works → port 80 pooled, port 443 per-request
-   (SNI-safe). This is the normal case on OpenResty and current Angie.
+   (SNI-safe). This is the normal case on cfm-edge.
 2. `enable_keepalive` missing or its FFI shim absent from the engine's
-   lua module build (possible on some Angie `angie-module-lua` versions) →
+   lua module build (seen on some Angie `angie-module-lua` builds, before
+   2026-12-13) →
    one WARN, the worker permanently degrades to per-request connections on
    port 80 too (no per-request errors). Never worse than the knob being off.
 
@@ -267,15 +266,12 @@ which tier the box landed on.
 
 Prerequisites & rollout:
 
-1. **OpenResty shipping nginx ≥ 1.29.7** (the supported floor for this
-   reference config). CFM installs track the official OpenResty and Angie repos
-   (always latest), so this is satisfied in practice — the fleet is on OpenResty
-   1.31.1.1. The 443 SNI-safety guard uses `keepalive 0` to disable nginx-core's
-   native pool, which is 1.29.7+ disable semantics; older OpenResty/nginx
-   rejects `keepalive 0` at `openresty -t` (and doesn't need it, since native
-   keepalive was off by default there). Angie needs no such directive. Only a
-   deliberately pinned pre-1.29.7 OpenResty would need version-aware config
-   generation — not done here.
+1. **cfm-edge on nginx ≥ 1.29.7** (the supported floor for this reference
+   config). cfm-edge pins its own nginx (`versions.env` in `chrismfz/cfm-edge`),
+   always ≥ 1.29.7. The 443 SNI-safety guard uses `keepalive 0` to disable
+   nginx-core's native pool, which is 1.29.7+ disable semantics; an older
+   nginx rejects `keepalive 0` at `cfm-edge -t` (and doesn't need it, since
+   native keepalive was off by default there).
 2. Apache `KeepAlive On` (cPanel default). If an operator lowered
    `KeepAliveTimeout` below 3 s, lower `ORIGIN_KEEPALIVE_IDLE_SEC` to match.
 3. Enable on one box, watch `uct=` in the access log collapse toward 0 on

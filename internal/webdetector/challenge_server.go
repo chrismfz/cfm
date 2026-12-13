@@ -407,7 +407,7 @@ func (s *ChallengeServer) cookieTTL() time.Duration {
 	return 60 * time.Minute
 }
 
-// SetNginxBridge wires the OpenResty bridge into the challenge server so that
+// SetNginxBridge wires the edge bridge into the challenge server so that
 // a successful PoW solve calls bridge.ClearIP(), letting Lua pass the IP through
 // on the next request without querying the bridge again.
 func (s *ChallengeServer) SetNginxBridge(b *NginxBridge) { s.bridge = b }
@@ -1684,7 +1684,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			logging.LogfCHALLENGES("%s", solve.SolvedLine())
 		}
 
-		// Release the solved IP. In edge/OpenResty mode this only clears the bridge
+		// Release the solved IP. In edge mode this only clears the bridge
 		// and never blocks on the firewall backend (see releaseSolvedIP) — that
 		// blocking call was leaving the clearance cookie below unset and looping
 		// the browser. The clearance cookie is set right after, unconditionally.
@@ -1706,8 +1706,8 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			s.releaseSolvedIP(ipStr)
 		}
 
-		// 4) Set solved cookie so OpenResty can fast-path without re-query/cache loops.
-		// Secure should follow the *original* scheme (OpenResty terminates TLS),
+		// 4) Set solved cookie so the edge can fast-path without re-query/cache loops.
+		// Secure should follow the *original* scheme (the edge terminates TLS),
 		// so trust X-Forwarded-Proto when present.
 		secure := trustedForwardedProto(r) == "https"
 
@@ -2552,7 +2552,7 @@ func clientIP(r *http.Request) net.IP {
 	}
 
 	// Trust proxy headers ONLY when the immediate peer is local/trusted
-	// (OpenResty connects from 127.0.0.1 or private addr). A non-local peer
+	// (the edge connects from 127.0.0.1 or private addr). A non-local peer
 	// (a mis-bound CHALLENGE_HTTP_LISTEN; under the retired challenge-DNAT
 	// this was the real public client) gets no header trust — spoofable.
 	if isTrustedProxyPeer(peer) {
@@ -2593,7 +2593,7 @@ func (s *ChallengeServer) shouldIgnoreIP(ip net.IP) bool {
 
 // autoSolveAndRelease:
 //   - removes challenge state (nft set) + adds OK cooldown (if supported)
-//   - clears bridge IP (OpenResty mode)
+//   - clears bridge IP (edge mode)
 //   - sets cfm_ok cookie
 //   - keeps cfm_chal (another open tab may still verify with it; it expires on
 //     its own)
@@ -2612,7 +2612,7 @@ func (s *ChallengeServer) autoSolveAndRelease(w http.ResponseWriter, r *http.Req
 	// clears the bridge and never blocks on the firewall backend.
 	s.releaseSolvedIP(ipStr)
 
-	// Match secure flag to original scheme (OpenResty terminates TLS)
+	// Match secure flag to original scheme (the edge terminates TLS)
 	secure := trustedForwardedProto(r) == "https"
 
 	// Set signed clearance cookie (authoritative)

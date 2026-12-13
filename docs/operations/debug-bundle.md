@@ -1,7 +1,7 @@
 # `cfm debug` — diagnostic bundle CLI
 
 One-shot capture of everything an engineer needs to triage a regression
-in the cfm daemon or the edge (cfm-edge/OpenResty) workers (CPU spike, memory leak,
+in the cfm daemon or the edge (cfm-edge) workers (CPU spike, memory leak,
 hung handler, latency, weird traffic). Drops a directory of plain-text
 + pprof artifacts into `/var/lib/cfm/debug/<UTC-timestamp>/`.
 
@@ -12,7 +12,7 @@ hung handler, latency, weird traffic). Drops a directory of plain-text
 > "permission denied" and the top renderings are lost. The
 > `/var/lib/cfm` tree is writable + exec by project convention
 > (already used by `client_body_temp` and `proxy_temp` in
-> install-openresty.sh).
+> `configs/cfm-edge.conf`).
 
 ## Quick start
 

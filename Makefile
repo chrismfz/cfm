@@ -106,7 +106,7 @@ LUA_CONFIG_SOURCES := $(wildcard configs/lua/*.lua)
 lua: ## Syntax-check production Lua configs under configs/lua/
 	@command -v luajit >/dev/null 2>&1 || { echo "❌ luajit is required for 'make lua' but was not found in PATH."; exit 1; }
 	@[ -n "$(LUA_CONFIG_SOURCES)" ] || { echo "❌ No Lua config files found at configs/lua/*.lua"; exit 1; }
-	@echo "→ Validating Lua syntax for production configs (via luajit; cfm-edge/OpenResty embed LuaJIT, not standalone Lua 5.1):"
+	@echo "→ Validating Lua syntax for production configs (via luajit; cfm-edge embeds LuaJIT, not standalone Lua 5.1):"
 	@printf '%s\n' $(LUA_CONFIG_SOURCES)
 	@for f in $(LUA_CONFIG_SOURCES); do \
 		echo "Checking $$f"; \

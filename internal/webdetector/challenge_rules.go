@@ -1616,7 +1616,7 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
     //   - WEB/VHOST_CHALLENGE_ON/OFF once per state change (auto only)
     if haveVhostManual || haveVhostAuto {
 
-        // OpenResty mode: push manual panic vhosts unconditionally
+        // edge mode: push manual panic vhosts unconditionally
         // so they work even before the host appears in short/long windows.
         if e.nginxBridge != nil && haveVhostManual {
             vttl := 60 * time.Minute
@@ -2468,7 +2468,7 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
                 continue
             }
 
-            // OpenResty mode: push vhost-wide challenge to the bridge.
+            // edge mode: push vhost-wide challenge to the bridge.
             // No per-IP enumeration needed — the bridge challenges the whole vhost.
             // Exception: protect IPs that are in IGNORE_IPS/IGNORE_NETS or match a
             // chalExclude rule — extend their okState so handleDecision returns "allow"

@@ -69,7 +69,7 @@ can purge (§10) — never user A's session served to user B.
 - **Not** a CDN, no cache sharing between nodes. Each node caches its own
   origin locally.
 - **Not** DNAT-mode caching. The teeth are in the in-path edge only
-  (OpenResty/Angie), like the WAF and traffic rules; DNAT clients reach the
+  (cfm-edge), like the WAF and traffic rules; DNAT clients reach the
   origin directly.
 - **Not** an integration with the `ngm1` MCP `site_cache_*` tools — a separate
   product. CFM's own read-only MCP tools happen to share the prefix
@@ -101,7 +101,7 @@ still guides a decision:
 Two tiers, one management model.
 
 ```
-                     ┌─────────────────────────────── EDGE (OpenResty/Angie) ───────────────────────────────┐
+                     ┌─────────────────────────────────── EDGE (cfm-edge) ──────────────────────────────────┐
   client ──HTTP(S)─► │ server{}:  set $cfm_cache_skip "1";  set $cfm_cache_gen "0";                         │
                      │           (HTTPS server also: set $cfm_micro_conf "";)                               │
                      │                                                                                      │
@@ -160,7 +160,7 @@ request-time (Lua, `access` phase) and response-time (nginx-native + a thin
 |---|---|---|
 | `GET`/`HEAD` only | `proxy_cache_methods` (default) | POST / logins cached |
 | Status: **only `200` is stored** | `map $upstream_status $cfm_cache_non200` → `proxy_no_cache` (hard block, beats any origin `Cache-Control`), not just `proxy_cache_valid` | **3xx redirect / SSO loop cached** (the incident that removed CFM's global cache) |
-| Response has `Set-Cookie` → never store | Tier A: nginx default (`Set-Cookie` is never in its `proxy_ignore_headers`). Tier B: the micro locations ignore `Set-Cookie` for nginx's own decision and put `$cfm_sc_unsafe` on `proxy_no_cache` instead. It defaults to `"1"` at server level and only `cfm_cache.micro_setcookie_filter` (the HTTPS server's `header_filter_by_lua_block`) clears it, for a response with no `Set-Cookie` or whose `Set-Cookie` headers are ALL tracking cookies (`_fbp`, `_fbc`, `_ga`, `_ga_<ID>`, `_gid`, `_gat` (exact — `_gat_<id>` is not on the list), `_gcl_au/aw/dc/gb/gf/ha/gs`), which it then strips — on the fetch and on every HIT, since nginx stores the origin's headers. Any other or unreadable cookie keeps `"1"`: not stored, delivered untouched. The filter removes every tracking line from every micro response, whatever else it carries (a stored copy keeps the first fetch's line, and a cookie set before the micro exec must not turn a HIT into "not tracking-only"). Names are read as the browser stores them (`[A-Za-z0-9_-]`, case-sensitive — `_FBP` is not Meta's; only a `__Secure-` / `__Host-` prefix is matched in any case; `_ga_<ID>` only with Google's upper-case id; `_gcl_` only `au/aw/dc/gb/gf/ha/gs`); a line with a `,` in its name-value pair (several cookies joined) is unreadable → unsafe. The micro key is `g$cfm_cache_gen|sc1|…`, so a downgraded conf without the filter never HITs an entry that holds a tracking line. nginx tests `proxy_no_cache` after the header filters ran (`ngx_http_upstream_send_response` sends the header before testing `no_cache`; Angie shares it; verified on nginx 1.24 + lua-nginx-module 0.10.26: `_fbp`-only and Google-only pages MISS → HIT with no cookie served; a session, a session + `_fbp`, a cookie without `=`, `_fbp` + `no-store` never stored, cookies delivered; HEAD-first, stale-on-502, lock waiters and a 300 KB body checked in review). Cost, by design: a visitor never gets the server-set `_fbp` / `_ga` from a micro response, so Safari (which caps script-set cookies at 7 days) keeps them shorter, and a Facebook pixel `eventID` rendered into a stored page is shared by the visitors of one TTL. Residual: storing is fail-closed (a filter error leaves `"1"`), but the strip on a HIT is not — a filter error on a HIT, or old Lua against this conf, would deliver the stored entry's tracking line (an analytics id, never a session) for up to the bucket TTL (plus stale-on-error) | user A's session served to user B; one visitor's analytics id handed to everyone (hence the strip) |
+| Response has `Set-Cookie` → never store | Tier A: nginx default (`Set-Cookie` is never in its `proxy_ignore_headers`). Tier B: the micro locations ignore `Set-Cookie` for nginx's own decision and put `$cfm_sc_unsafe` on `proxy_no_cache` instead. It defaults to `"1"` at server level and only `cfm_cache.micro_setcookie_filter` (the HTTPS server's `header_filter_by_lua_block`) clears it, for a response with no `Set-Cookie` or whose `Set-Cookie` headers are ALL tracking cookies (`_fbp`, `_fbc`, `_ga`, `_ga_<ID>`, `_gid`, `_gat` (exact — `_gat_<id>` is not on the list), `_gcl_au/aw/dc/gb/gf/ha/gs`), which it then strips — on the fetch and on every HIT, since nginx stores the origin's headers. Any other or unreadable cookie keeps `"1"`: not stored, delivered untouched. The filter removes every tracking line from every micro response, whatever else it carries (a stored copy keeps the first fetch's line, and a cookie set before the micro exec must not turn a HIT into "not tracking-only"). Names are read as the browser stores them (`[A-Za-z0-9_-]`, case-sensitive — `_FBP` is not Meta's; only a `__Secure-` / `__Host-` prefix is matched in any case; `_ga_<ID>` only with Google's upper-case id; `_gcl_` only `au/aw/dc/gb/gf/ha/gs`); a line with a `,` in its name-value pair (several cookies joined) is unreadable → unsafe. The micro key is `g$cfm_cache_gen|sc1|…`, so a downgraded conf without the filter never HITs an entry that holds a tracking line. nginx tests `proxy_no_cache` after the header filters ran (`ngx_http_upstream_send_response` sends the header before testing `no_cache`; verified on nginx 1.24 + lua-nginx-module 0.10.26: `_fbp`-only and Google-only pages MISS → HIT with no cookie served; a session, a session + `_fbp`, a cookie without `=`, `_fbp` + `no-store` never stored, cookies delivered; HEAD-first, stale-on-502, lock waiters and a 300 KB body checked in review). Cost, by design: a visitor never gets the server-set `_fbp` / `_ga` from a micro response, so Safari (which caps script-set cookies at 7 days) keeps them shorter, and a Facebook pixel `eventID` rendered into a stored page is shared by the visitors of one TTL. Residual: storing is fail-closed (a filter error leaves `"1"`), but the strip on a HIT is not — a filter error on a HIT, or old Lua against this conf, would deliver the stored entry's tracking line (an analytics id, never a session) for up to the bucket TTL (plus stale-on-error) | user A's session served to user B; one visitor's analytics id handed to everyone (hence the strip) |
 | Request carries a **named app-session cookie** → `$cfm_cache_skip=1` (see §4.1 — **allowlist by name**, NOT "any cookie") | Lua cookie-name allowlist | **logged-in users get stale/foreign content** |
 | Origin `Cache-Control: private\|no-store\|no-cache` → never store | Tier A: nginx default (not ignored). Tier B: the micro locations set `proxy_ignore_headers Cache-Control Expires X-Accel-Expires` so the TTL is always the bucket's, and put the shared-cache "do not store" signals back on `proxy_no_cache` through two `volatile` maps: `$cfm_cc_nostore` (`private` / `no-store` / `no-cache` / `s-maxage=0`, anywhere in the header, any case — `no-cache="Set-Cookie"` counts) and `$cfm_xae_nocache` (`X-Accel-Expires` `0` or any absolute `@<time>`). **Deliberately not `max-age=0`**: it is aimed at browsers too, and the common `.htaccess` recipes (H5BP, WP Rocket: `ExpiresByType text/html "access plus 0 seconds"`) send it on every HTML page, so honouring it would switch micro off for exactly the sites it is for; `s-maxage=0` is the shared-cache opt-out and is honoured | origin keeps the final say on *whether* a page is stored; on Tier B not on *how long* (a `max-age=3600` or far-future `Expires` page would otherwise sit in a micro zone for an hour, or for as long as the date says). Residual: a page whose only "do not cache" signal is `max-age=0`, a past or invalid `Expires`, a malformed `Cache-Control` value nginx would refuse (`max-age="60"`, `max-age=-1`) or `Pragma: no-cache` (nginx never read `Pragma`) is micro-cached for the bucket TTL. Stricter the other way: `X-Accel-Expires: 60` + `Cache-Control: no-cache` (natively stored — `X-Accel-Expires` wins) is not stored |
 | A response of **5 MB** or more → never micro-stored | `$cfm_micro_too_big` (a `volatile` map on `$upstream_http_content_length`: 7 digits from 5, or 8+) on every micro location's `proxy_no_cache`; `micro_note` marks the key, so the next requests skip micro. Residual: a chunked response (no `Content-Length`) is not caught; the zone's `max_size` bounds it. Tier A has its own 10 MB `$cfm_cache_too_big` | a dynamic download (a PHP-served zip / PDF / export through `location /`) filling a micro zone and evicting its pages |
@@ -238,7 +238,7 @@ pages build absolute URLs from `$host`, while uncached requests through
 `location /` still see the proxy's value.
 
 `check_site_cache_config.sh` pins the conf-side rails above in every
-`proxy_cache` location of both confs, and refuses every other writer of a rail
+`proxy_cache` location of the edge conf, and refuses every other writer of a rail
 variable (any `set*` / `map` / `geo` / named capture / inline Lua on a
 `$http_*` / `$upstream_http_*` / `$cookie_*` / `$arg_*` variable SHADOWS the
 real value, so `map … $http_authorization` would turn the credentialed-request
@@ -311,7 +311,7 @@ Tier A does not consult this allowlist at all (`static_gate` does not read
 
 `proxy_cache_path` must live in `http{}`. Declaring a zone caches nothing; a
 zone only bites when a location activates `proxy_cache` **and** the bypass
-gate allows it. Declared identically in both confs, under
+gate allows it. Declared in the edge conf, under
 `/var/cache/nginx/cfm_*` (the dirs the daemon and `scripts/cfm-cache-dirs.sh`
 create):
 
@@ -453,7 +453,7 @@ any zone, so more buckets cost only a little startup memory.
   MCP descriptions say so). Static TTL buckets and a forced
   `Cache-Control: public, immutable` were not built.
 
-Truly arbitrary per-request TTL would need OpenResty `srcache` with a
+Truly arbitrary per-request TTL would need `srcache-nginx-module` in cfm-edge with a
 Lua-computed store TTL and a storage backend — heavier, deliberately deferred;
 the bucket model is the answer.
 
@@ -555,13 +555,13 @@ access log (`ucache=` and `up=cfm_apache_micro` vs `up=cfm_apache`).
 
 1. **The live conf carries the Tier B rails** (the reference conf ships them;
    a live conf edited by hand may not). In the live conf
-   (`/etc/cfm-edge/nginx.conf`, `/usr/local/openresty/nginx/conf/nginx.conf`):
+   (`/etc/cfm-edge/nginx.conf`):
    `set $cfm_micro_conf "1";` once (in the HTTPS `location /`) and
    `set $cfm_micro_conf "";` once (its server level),
    `proxy_cache_background_update off;` once per bucket (seven), `lua_shared_dict
    cfm_cache_uncacheable`, the `$cfm_cc_nostore`, `$cfm_xae_nocache` and
    `$cfm_micro_too_big` maps;
-   the nginx core is ≥ 1.23 (`openresty -V` / `angie -V`); then `-t` and a
+   the nginx core is ≥ 1.23 (`cfm-edge -V`); then `-t` and a
    reload. Without the sentinel micro never routes (fail-safe), whatever the
    knob says.
 2. **Arm micro on the test vhost, strict:**
@@ -920,7 +920,7 @@ admin-only.
 - **Static needs purge.** Mechanism: the **generation bump** (§6). The key
   includes the generation; a purge stores a new, never-used one → new key
   space → old entries age out under `inactive`. No filesystem walk, no
-  `proxy_cache_purge` (commercial) dependency, works on OpenResty and Angie.
+  `proxy_cache_purge` (commercial) dependency.
 - **Surfaces:** `POST /api/v1/site-cache/purge?host=` (admin or the owning
   scoped user) and `?all=1` (admin); CLI `purge <host>` / `purge --all`;
   cfm-admin per-row **Purge** and, for an admin, **Purge all**.
@@ -955,7 +955,7 @@ persisted.
 
 ### 11.1 Edge counters (live, in-memory)
 
-- `lua_shared_dict cfm_cache_stats 8m` (both confs), written by
+- `lua_shared_dict cfm_cache_stats 8m` (the edge conf), written by
   `cfm_cache_log.lua`.
 - **Counted:** a response with status 200 or 304 that went through a cache
   location — the static-asset locations, and `@cfm_micro_<n>s` (reached only
@@ -1102,9 +1102,10 @@ keep it strict and mutation-test any change. In short:
    geo / hint header pins, the session-token response predicates;
    `lua_shared_dict cfm_cache_uncacheable` exists and every micro `inactive`
    sits at least 30 s below `MICRO_UNCACHEABLE_STALE_TTL`.
-4. **OpenResty↔Angie parity:** both confs cache the same locations, the micro
-   blocks match, and zones and locations are exactly `MICRO_BUCKETS`, checked
-   against the daemon's and installer's dir lists too.
+4. **Bucket parity:** the conf's zones and locations are exactly
+   `MICRO_BUCKETS`, and its cache dirs are checked against the daemon's and
+   `cfm-cache-dirs.sh`'s lists too. (The conf-to-conf parity went with
+   OpenResty on 2026-12-13: one conf.)
 5. **Beyond the conf:** `cfm_micro_entry_structure_test.lua` (micro only at
    Step 4); the Go↔Lua feed / stats-key parity through a generated fixture
    (`site_cache_edge_parity_test.go` → `fixtures/site_cache_edge_parity.lua`

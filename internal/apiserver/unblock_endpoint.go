@@ -34,7 +34,7 @@ var unblockDo = unblock.Do
 // RegisterUnblock adds the /unblock route to the provided mux.
 //
 // Manual IP unblock is admin-only: it removes the IP from every blocking plane
-// (nft, cfm.deny, fail2ban, imunify360, OpenResty/Lua WAF), allows it in
+// (nft, cfm.deny, fail2ban, imunify360, edge Lua WAF), allows it in
 // nft for 24h when a feed lists it and gives it a 1h imunify360 white grace
 // entry (unblock.DoMany says when not). That is a host-wide state change with
 // no per-vhost meaning, so a scoped (cPanel/DA) token must
@@ -178,7 +178,7 @@ func makeUnblockHandler(be firewall.Backend, cfgDir string) http.HandlerFunc {
 			nftDone <- wb
 		}()
 
-		// WAF planes (OpenResty/Lua): clear the per-IP enforcement state
+		// WAF planes (edge Lua): clear the per-IP enforcement state
 		// (challenge/block + shared-dict throttle/decision caches). These live
 		// outside the firewall/blocklist, so without this a user can stay stuck
 		// behind a challenge/throttle while every blocklist search comes back

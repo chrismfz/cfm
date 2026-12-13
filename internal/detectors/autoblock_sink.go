@@ -141,7 +141,7 @@ func (s *sectionSink) Publish(a core.Alert) {
 	}
 
 	// No policy or no backend → just print with "No"
-	// BUT: in OpenResty mode we may still enforce WEB/CHALLENGE via nginxBridge even if fw is nil.
+	// BUT: in edge mode we may still enforce WEB/CHALLENGE via nginxBridge even if fw is nil.
 	if s.pol.Mode == "no" || (s.fw == nil && nginxBridge == nil) {
 		smp := out.Samples
 		if len(smp) > 10 {

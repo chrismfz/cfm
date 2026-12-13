@@ -196,7 +196,7 @@ CLI: `cfm webtop rules list|get|add|update|remove|simulate|export|import`
 
 > **Semantics (verified against `cfm.lua` Step 3):** rules are evaluated in
 > priority order (lowest first) and the **first match wins**; **only enabled
-> rules are enforced**. In the in-path request path (OpenResty or Angie) the
+> rules are enforced**. In the in-path request path (cfm-edge) the
 > edge enforces `block`, `challenge` and `throttle` (with `throttle_profile`).
 > `challenge_v2` stores/simulates as itself but rides the wire as plain
 > `challenge` (identical page; the daemon records the v2 intent per (ip, host)

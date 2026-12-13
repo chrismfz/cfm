@@ -29,8 +29,8 @@ cfm: local nftables manager (block/allow with optional TTL), plus simple list/un
 # ---------------------------------------------------------------------------
 # cfm system user and group
 #
-# The cfm group is used by OpenResty (SSLCollector unix socket, cfm_token.lua).
-# The cfm user is the identity OpenResty workers run under.
+# The cfm group is used by the edge, cfm-edge (SSLCollector unix socket, cfm_token.lua).
+# The cfm user is the identity the edge workers run under.
 # getent guards make the calls idempotent across installs and upgrades.
 # ---------------------------------------------------------------------------
 if ! getent group cfm >/dev/null 2>&1; then
@@ -238,7 +238,7 @@ if [ -x /usr/share/cfm/scripts/cpanel-plugin-refresh.sh ]; then
 fi
 
 # nginx temp dirs — must be owned by the cfm worker user
-# (default OpenResty paths are root-owned; workers running as cfm can't write them)
+# (default nginx paths are root-owned; workers running as cfm can't write them)
 for d in /var/lib/cfm/nginx/client_body_temp /var/lib/cfm/nginx/proxy_temp; do
     mkdir -p "$d"
     chown cfm:cfm "$d"

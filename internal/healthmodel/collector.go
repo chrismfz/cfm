@@ -1253,7 +1253,7 @@ func enrichHostMemoryAndLoad(host *HostSystem) {
 }
 
 // serviceStatusUnits: CFM, plain nginx, then the edge engines in
-// file-precedence order (OpenResty, then cfm-edge).
+// file-precedence order (cfm-edge only since 2026-12-13).
 func serviceStatusUnits() []string {
 	units := []string{"cfm.service", "nginx.service"}
 	for _, p := range edgeengine.InFileOrder() {

@@ -906,7 +906,7 @@ local function ext_field(var)
     end
   end
   -- The connection's smoothed TCP RTT in microseconds (2026-12-13, SHADOW,
-  -- step 5): a stock nginx variable, so it is there on OpenResty and on
+  -- step 5): a stock nginx variable, so it is there on cfm-edge and on
   -- plain HTTP too (absent on HTTP/3, where there is no TCP). Read on the
   -- first request only; the daemon keeps each address's lowest.
   if first then

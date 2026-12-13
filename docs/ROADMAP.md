@@ -418,7 +418,8 @@ Measuring: **`docs/proxy-performance.md`**; sslcollector: `docs/ssl-collector.md
   new positional column. Cheaper first steps: a named-field (key=value or
   JSON) line on the same socket, or nginx's own `access_log
   syslog:server=unix:…` (untested; watch for ~2 KB truncation). A module
-  also breaks OpenResty-fallback parity, so it needs a measured reason.
+  now fits (cfm-edge only since 2026-12-13, §9f), but it still needs a
+  measured reason.
 
 ## 9e. Account incident response (`account_forensics` and after)
 
@@ -444,12 +445,10 @@ WordPress, so WordPress depth comes before other stacks.
 
 ## 9f. cfm-edge as CFM's own edge (after OpenResty)
 
-Direction (operator, 2026-12-13): OpenResty is on its way out like Angie;
-cfm-edge (`chrismfz/cfm-edge`: nginx.org nginx, the OpenResty Lua set, our
-patches) becomes the only edge. Until OpenResty is removed it stays the
-fallback (§12), so a feature must still degrade to "absent" there. After
-it, "stock OpenResty / Angie / lua-nginx-module cannot do it" stops being a
-reason to reject or defer an idea: cfm-edge can carry C patches, nginx
+Since 2026-12-13 cfm-edge (`chrismfz/cfm-edge`: nginx.org nginx, the
+OpenResty Lua set, our patches) is the only edge: Angie and OpenResty
+support are removed (§12). "Stock OpenResty / Angie / lua-nginx-module
+cannot do it" is no longer a reason to reject or defer an idea: cfm-edge can carry C patches, nginx
 modules (C, or Rust through `ngx-rust`), and state in the edge itself.
 Already done on cfm-edge this way: OpenSSL's raw ClientHello extensions for
 the real JA4 (2026-12-05), `patches/nginx/0002` the HTTP/2 fingerprint
@@ -483,7 +482,8 @@ is the decision log it cites, not a chat):
   readable earlier (access phase), which a pre-challenge decision (the
   groups' G1c / G3, `challenge-arming.md` §4.4) wants.
 - **sslcollector / ingest as a module** (§9d): its stated blocker was
-  "breaks OpenResty-fallback parity"; it still needs a measured reason.
+  "breaks OpenResty-fallback parity", gone with OpenResty; it still needs a
+  measured reason.
 - **Site Cache per-request TTL** (`site-cache-design.md` §5.4: "would need
   OpenResty `srcache`"): a module or patch can set the store TTL directly.
 - **lua-nginx-module workarounds** that exist because the upstream module
@@ -495,7 +495,7 @@ Rules for this work (the same as for any edge change): each patch or module
 lives in cfm-edge (`patches/nginx/000N`), lands on the test edge
 (ngm-debian) first with readings from real devices, ships SHADOW, and CFM
 reads a missing variable as "not reported", never as a value (an older
-cfm-edge, or OpenResty while it lasts). A failed load must never take the
+cfm-edge). A failed load must never take the
 edge down: a patch fails closed to "absent", a module is optional until it
 has a fleet read behind it.
 
@@ -531,17 +531,17 @@ Proposal: `docs/roadmaps/security_headers.md`.
   /var/imunify360/imunify360.db`); `WAF_CVE` rules keep coming from PoCs,
   vendor patches and operator logs.
 
-- **cfm-edge is the edge, OpenResty the one fallback, Angie removed** —
-  [decided 2026-11-26, Angie removed 2026-12-13]. Every node with an edge runs
+- **cfm-edge is the only edge; Angie and OpenResty removed** —
+  [decided 2026-11-26, both removed 2026-12-13]. Every node with an edge runs
   cfm-edge (8 of 8 on 2026-12-13; Angie installed on none, OpenResty
-  installed but inactive on 7 and removed from them that day). OpenResty
-  costs almost nothing to keep, because `cfm-edge.conf` is rendered from
-  `openresty.conf`, and its packages come from someone else, so it covers a
-  bad cfm-edge build. Angie support (`angie.conf`, `install-angie.sh`, its
-  `edgeengine` Profile and the guards that checked it) is gone; its removal
-  is not to be reopened. Direction 2026-12-13 (operator): OpenResty goes
-  too, once cfm-edge has carried the fleet long enough; what that opens is
-  §9f.
+  installed but inactive on 7 and removed from them that day). OpenResty had
+  been kept as the fallback for a bad cfm-edge build; there is no second edge
+  now. A bad build is covered by cfm-edge's own upgrade path (the new binary
+  must pass `-t`, and a failed restart leaves the DNAT off, the origin
+  serving) and by downgrading the package. Angie and OpenResty support
+  (`angie.conf`, `openresty.conf`, their installers, `edgeengine` Profiles and
+  the guards that checked them) are gone; their removal is not to be
+  reopened. What it opens is §9f.
 - **No per-tenant futex-PI seccomp filter (GhostLock, CVE-2026-43499)** —
   [decided 2026-11-18]. It could only apply to bare-metal / custom installs;
   on cPanel / DirectAdmin / CloudLinux tenant confinement is CageFS / LVE's

@@ -21,6 +21,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Changed
+- Docs, code comments, the reference configs' comments and `cfm help` no
+  longer describe Angie or OpenResty as a supported edge: cfm-edge is the only
+  one. Dated incident notes and measurements that name them are kept.
 - The in-path edge's `[webdetector]` keys are renamed `OPENRESTY_*` →
   `EDGE_*`: `EDGE_SOCK`, `EDGE_TOKEN`, `EDGE_OK_IP_TTL`, `EDGE_BRIDGE_TRACE`.
   The old names are still read, so no node's `detectors.conf` needs an edit:
