@@ -27,6 +27,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   vhost as `ch_miss=` (Chromium 89+ UAs that never sent `Sec-CH-UA`) and
   `sf_miss=` (Chromium 80+ / Firefox 90+ UAs that never sent
   `Sec-Fetch-Mode`): a library that copied a Chrome UA sends neither.
+  Android WebView (in-app browsers) and Samsung Internet stay out of
+  `ch_miss` until the corpus shows whether they send `Sec-CH-UA`.
 
 ### Changed
 - `relay=` / `syn_mis=` / `ja4n_top=` are read per client, not per new

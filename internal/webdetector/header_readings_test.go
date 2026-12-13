@@ -62,3 +62,28 @@ func TestHdrFields_EndToEnd(t *testing.T) {
 		t.Fatalf("nil: %q", got)
 	}
 }
+
+// Android WebView and Samsung Internet are left out of ch_miss (unverified
+// whether they send Sec-CH-UA) but count for sf_miss; a Pale Moon UA's
+// Firefox token is not counted; two addresses of one /64 are one client.
+func TestHdrFields_ExclusionsAndSlash64(t *testing.T) {
+	e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute, AbuseShadow: true, AbuseShadowRateOutlier: true})
+	now := float64(time.Now().Unix())
+	n := 0
+	add := func(ip, ua, obj string) {
+		n++
+		r, ok := parseSocketTSV(fmt.Sprintf("%.3f\t%s\tshop.gr\tGET\t/p%d\tHTTP/2.0\t200\t10\t0.1\t0.1\t-\t%s\tcfm_apache\t0\t-\t-\t%s", now+float64(n)*0.001, ip, n, ua, obj))
+		if !ok {
+			t.Fatal("parse")
+		}
+		e.ingest(r, "raw")
+	}
+	add("10.1.0.1", "Mozilla/5.0 (Linux; Android 14; SM-S918B; wv) AppleWebKit/537.36 Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36 [FB_IAB/FB4A]", `{"sf":23}`)
+	add("10.1.0.2", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 SamsungBrowser/25.0 Chrome/121.0.0.0 Mobile Safari/537.36", `{"sf":23}`)
+	add("10.1.0.3", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:102.0) Gecko/20100101 Goanna/6.5 Firefox/102.0 PaleMoon/33.0", `{"sf":16}`)
+	add("2001:db8:1:2::10", "Mozilla/5.0 (Windows NT 10.0) Chrome/131.0.0.0", `{"sf":16}`)
+	add("2001:db8:1:2::20", "Mozilla/5.0 (Windows NT 10.0) Chrome/131.0.0.0", `{"sf":31}`)
+	if got := e.vhostProfileShort("shop.gr").hdrFields(); got != " ch_miss=0/1 sf_miss=0/3" {
+		t.Fatalf("%q", got)
+	}
+}

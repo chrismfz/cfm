@@ -24,8 +24,13 @@ import (
 //
 // "-" = not measured. Limits: an HTTPS interceptor or a privacy proxy may
 // strip them; Chrome on iOS is WebKit ("crios/", no "chrome/") and is not
-// counted; a UA spoofed as Chrome by a real Firefox reads as a miss. Nothing
-// decides on it (docs/challenge-arming.md §5.3; ROADMAP §8).
+// counted; Android WebView and Samsung Internet are not counted for
+// Sec-CH-UA (unverified); a UA spoofed as Chrome by a real Firefox reads as
+// a miss; a request a trusted proxy relayed carries no bits. Both readings
+// are lower bounds: one real browser on a shared address (CGNAT, a /64)
+// masks a library there, and a farm that sends the headers once in the
+// window passes. Nothing decides on it (docs/challenge-arming.md §5.3;
+// ROADMAP §8).
 
 const (
 	hdrSite    = 1
@@ -68,13 +73,18 @@ func (b *bucketSW) noteHdr(rec LogRec) {
 	}
 	var f uint8
 	chrome := uaMajor(rec.UA, "chrome/")
-	if chrome >= 89 {
+	// Android WebView ("; wv)": the Facebook / Instagram in-app browsers)
+	// and Samsung Internet are left out of the Sec-CH-UA reading until the
+	// corpus shows whether they send it (CLAUDE.md: a tell is written from
+	// the corpus, never from memory); they still count for Sec-Fetch.
+	chUnsure := strings.Contains(rec.UA, "; wv)") || strings.Contains(rec.UA, "samsungbrowser/")
+	if chrome >= 89 && !chUnsure {
 		f |= hdrFChromium
 		if rec.Hdr&hdrCHUA != 0 {
 			f |= hdrFChromiumCH
 		}
 	}
-	if chrome >= 80 || (uaMajor(rec.UA, "firefox/") >= 90 && !strings.Contains(rec.UA, "seamonkey")) {
+	if chrome >= 80 || (uaMajor(rec.UA, "firefox/") >= 90 && !firefoxFork(rec.UA)) {
 		f |= hdrFModern
 		if rec.Hdr&hdrMode != 0 {
 			f |= hdrFModernSF
@@ -87,6 +97,12 @@ func (b *bucketSW) noteHdr(rec LogRec) {
 		b.ipHdr = make(map[string]uint8)
 	}
 	b.ipHdr[rec.IP] |= f
+}
+
+// firefoxFork reports a UA whose "Firefox/" token is a compatibility claim
+// of a fork that may not send Sec-Fetch-* (SeaMonkey, Pale Moon / Goanna).
+func firefoxFork(ua string) bool {
+	return strings.Contains(ua, "seamonkey") || strings.Contains(ua, "palemoon") || strings.Contains(ua, "goanna")
 }
 
 // hdrFields renders ch_miss= / sf_miss= for the window, per client.

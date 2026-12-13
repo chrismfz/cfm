@@ -112,7 +112,7 @@ type vhostShort struct {
 	connUnknown                            int
 	ipsReuse                               map[string]struct{}
 	ipsConn                                map[string]int
-	ipStack                                map[string]*stackTally
+	ipStack                                map[string]stackTally
 	ipHdr                                  map[string]uint8
 }
 
@@ -192,7 +192,7 @@ func (e *Engine) vhostProfileShortOf(host string, target bool) *vhostShort {
 		v.tlsResumed += b.tlsResumed
 		for ip, t := range b.ipStack {
 			if v.ipStack == nil {
-				v.ipStack = map[string]*stackTally{}
+				v.ipStack = map[string]stackTally{}
 			}
 			v.ipStack[ip] = v.ipStack[ip].plus(t)
 		}

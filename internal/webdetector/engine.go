@@ -373,7 +373,7 @@ type bucketSW struct {
 	// The stack per new connection, tallied per address (stack_readings.go),
 	// and the browser-header presence per address (header_readings.go).
 	// Allocated on the first one, with ABUSE_SHADOW only.
-	ipStack map[string]*stackTally
+	ipStack map[string]stackTally
 	ipHdr   map[string]uint8
 	// The edge's own endpoints (isEdgeOwnEndpoint: the exact challenge page,
 	// verify and admin auth check), counted so the vhost's crowd readings can

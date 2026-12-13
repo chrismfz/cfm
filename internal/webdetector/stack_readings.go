@@ -36,9 +36,9 @@ import (
 //	                    the 12-13 read found 8 people's Windows SYNs at TTL
 //	                    64). The read: 0 of 151 GR/CY passes with input,
 //	                    52-53 % of the farm's passes.
-//	ja4n_top=<pct>/<n>  of the n clients with a JA4N (each client's last),
-//	                    the most common one's share (a population, never one
-//	                    client).
+//	ja4n_top=<pct>/<n>  of the n clients with a JA4N (each client's last; for
+//	                    a /64 whichever address merges last), the most common
+//	                    one's share (a population, never one client).
 //
 // "-" = not measured. Corporate proxies, VPNs and mobile middleboxes read as
 // relays too, and an HTTPS interceptor replaces the stack; iCloud Private
@@ -60,23 +60,17 @@ type stackTally struct {
 	ja4n                       string // the last JA4N seen
 }
 
-// plus returns a fresh tally with u added to t (t may be nil): the window's
-// merge never writes into a bucket's tally.
-func (t *stackTally) plus(u *stackTally) *stackTally {
-	out := &stackTally{}
-	if t != nil {
-		*out = *t
+// plus returns t with u added (values: the window's merge never writes into
+// a bucket's tally).
+func (t stackTally) plus(u stackTally) stackTally {
+	t.rttN += u.rttN
+	t.relayN += u.relayN
+	t.synN += u.synN
+	t.synMis += u.synMis
+	if u.ja4n != "" {
+		t.ja4n = u.ja4n
 	}
-	if u != nil {
-		out.rttN += u.rttN
-		out.relayN += u.relayN
-		out.synN += u.synN
-		out.synMis += u.synMis
-		if u.ja4n != "" {
-			out.ja4n = u.ja4n
-		}
-	}
-	return out
+	return t
 }
 
 // relayOf reads a tls_rtt value: known reports whether the TCP figure was
@@ -160,13 +154,10 @@ func (b *bucketSW) noteStack(rec LogRec) {
 		return
 	}
 	if b.ipStack == nil {
-		b.ipStack = make(map[string]*stackTally)
+		b.ipStack = make(map[string]stackTally)
 	}
 	t := b.ipStack[rec.IP]
-	if t == nil {
-		t = &stackTally{}
-		b.ipStack[rec.IP] = t
-	}
+	defer func() { b.ipStack[rec.IP] = t }()
 	if rec.TLSRTT != "" {
 		if relay, known := relayOf(rec.TLSRTT); known {
 			t.rttN++
@@ -195,7 +186,7 @@ func (v *vhostShort) stackFields() string {
 	if v == nil || len(v.ipStack) == 0 {
 		return " relay=- syn_mis=- ja4n_top=-"
 	}
-	per := map[string]*stackTally{}
+	per := map[string]stackTally{}
 	for ip, t := range v.ipStack {
 		k := v.countKey(ip)
 		per[k] = per[k].plus(t)

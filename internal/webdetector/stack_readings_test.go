@@ -149,3 +149,30 @@ func TestStackFields_PerClient(t *testing.T) {
 		t.Fatalf("%q: one bot is one client of eleven", got)
 	}
 }
+
+// A client's connections over several buckets merge once (no double count
+// on a second read), and a tie is not "more than half".
+func TestStackFields_BucketsAndTie(t *testing.T) {
+	e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute, AbuseShadow: true, AbuseShadowRateOutlier: true})
+	base := float64(time.Now().Unix()) - 60
+	add := func(at float64, rtt string) {
+		r, ok := parseSocketTSV(fmt.Sprintf("%.3f\t10.7.0.1\ttie.gr\tGET\t/\tHTTP/2.0\t200\t10\t0.1\t0.1\t-\tMozilla/5.0 (Windows NT 10.0) Chrome/131.0\tcfm_apache\t0\t-\t-\t%s", at, `{"cr":1,"rtt":"`+rtt+`"}`))
+		if !ok {
+			t.Fatal("parse")
+		}
+		e.ingest(r, "raw")
+	}
+	add(base, "900000/60000/9000/0")    // relay
+	add(base+20, "900000/60000/9000/0") // relay
+	add(base+40, "20000/15000/3000/0")  // direct
+	add(base+50, "20000/15000/3000/0")  // direct
+	for i := 0; i < 2; i++ {
+		if got := e.vhostProfileShort("tie.gr").stackFields(); got != " relay=0/1 syn_mis=- ja4n_top=-" {
+			t.Fatalf("read %d: %q (2 of 4 is not more than half)", i, got)
+		}
+	}
+	add(base+55, "900000/60000/9000/0")
+	if got := e.vhostProfileShort("tie.gr").stackFields(); got != " relay=100/1 syn_mis=- ja4n_top=-" {
+		t.Fatalf("3 of 5: %q", got)
+	}
+}

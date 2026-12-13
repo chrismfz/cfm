@@ -706,9 +706,10 @@ end
 -- (never a value): 1 Sec-Fetch-Site, 2 Sec-Fetch-Mode, 4 Sec-Fetch-Dest,
 -- 8 Sec-CH-UA, and 16 when the request came over TLS (a browser sends the
 -- Sec-* headers to a secure origin only). Step 3 (header_readings.go).
+local function has(v) return v ~= nil and v ~= "" end
+
 local function hdr_bits(var)
   local f = 0
-  local function has(v) return v ~= nil and v ~= "" end
   if has(var.http_sec_fetch_site) then f = f + 1 end
   if has(var.http_sec_fetch_mode) then f = f + 2 end
   if has(var.http_sec_fetch_dest) then f = f + 4 end
@@ -718,9 +719,6 @@ local function hdr_bits(var)
 end
 
 local function ext_field(var)
-  local okh, hb = pcall(hdr_bits, var)
-  -- 0 (plain HTTP, none of the headers) says nothing: left out.
-  local sf = (okh and hb and hb > 0) and ('"sf":' .. string.format("%d", hb)) or nil
   -- A request a trusted proxy relayed (Cloudflare) arrives on the PROXY's
   -- pooled connection: its $connection_requests, $ssl_session_reused and
   -- stack describe the proxy, not the visitor (the test cfm_tlsfp.lua's
@@ -733,7 +731,9 @@ local function ext_field(var)
     return nil
   end
   local parts = {}
-  if sf then parts[#parts + 1] = sf end
+  -- 0 (plain HTTP, none of the headers) says nothing: left out.
+  local okh, hb = pcall(hdr_bits, var)
+  if okh and hb and hb > 0 then parts[#parts + 1] = '"sf":' .. string.format("%d", hb) end
   local cr = tonumber(var.connection_requests)
   if cr and cr >= 1 and cr <= 1073741824 then
     parts[#parts + 1] = '"cr":' .. string.format("%d", cr)
