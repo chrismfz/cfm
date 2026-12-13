@@ -1567,10 +1567,13 @@ static file to a POST too) whose path names a file that holds secrets:
 |---|---|
 | `GIT`, `SSH_DIR`, `AWS`, `PROC_ENVIRON` | the path contains `/.git/`, `/.ssh/`, `/.aws/`, `/proc/self/environ`; or the last segment is exactly `.git` / `.git-credentials` (`GIT`) |
 | `ENV` | last segment `.env`, or `.env.<x>` unless a dot-separated word of `<x>` is `example`, `sample`, `dist` or `template` |
-| `HTPASSWD`, `SSH_KEY`, `HISTORY` | last segment exactly `.htpasswd` (or its editor copy `name~`, as for `.env~`); `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`; `.bash_history`, `.zsh_history`, `.sh_history`, `.mysql_history`, `.psql_history`, `.python_history` |
+| `HTPASSWD`, `SSH_KEY`, `HISTORY` | last segment exactly `.htpasswd`; `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`; `.bash_history`, `.zsh_history`, `.sh_history`, `.mysql_history`, `.psql_history`, `.python_history` |
 | `TERRAFORM`, `CREDENTIALS` | last segment ends `.tfstate`, `.tfstate.backup`, `.tfvars`, `.tfvars.json`; `credentials.json`, `service-account.json`, `service_account.json` |
 | `WPCONFIG` | last segment starts `wp-config.` (`wp-config.php` and every copy: `.bak`, `.old`, `.txt`, `.php~`, `.php.swp`); `wp-config-sample.php` does not |
 | `PHP_BACKUP` | last segment contains `.php.bak`, `.php.old` or `.php.save`, or ends `.php~`, `.php.swp`, `.php.swo`, `.php.orig` (an editor leftover is served as source) |
+
+Every exact name in the table (`.env`, `.git`, `.git-credentials`, `.htpasswd`,
+the SSH keys, the histories) also matches its editor copy `name~`.
 
 **Why.** The malpath list (`webdetector_malpaths.txt`, CHALLENGE_PATHS and
 MALPATH) names the same files, but the daemon reads it from the access log:

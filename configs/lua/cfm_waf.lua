@@ -83,12 +83,12 @@ local CFG = {
                                        -- file by exact name, prefix or suffix (.env and .env.<x> but not its templates, .git,
                                        -- .git-credentials, .htpasswd, id_rsa / id_dsa / id_ecdsa / id_ed25519, a shell history,
                                        -- *.tfstate / *.tfvars, *credentials.json, *service-account.json, wp-config.*, *.php.bak /
-                                       -- .old / .save) or a path under /.git/, /.ssh/, /.aws/, /proc/self/environ. A WebDAV target
-                                       -- (/remote.php/, a gated webdisk.* host) and a /cpsess<N>/ path never match. The in-path
-                                       -- twin of the malpath list, which is read from the access log after the request was
-                                       -- served. Logonly burn-in (2026-12-13). A block promotion sets HoldAutoblock on the Go
-                                       -- entry in the same change: an edge 403 with the ban held, the malpath challenge and its
-                                       -- escalation staying what bans.
+                                       -- .old / .save or a PHP file's editor leftover; an exact name's name~ copy too) or a path
+                                       -- under /.git/, /.ssh/, /.aws/, /proc/self/environ. A WebDAV target (/remote.php/, a gated
+                                       -- webdisk.* host) and a /cpsess<N>/ path never match. The in-path twin of the malpath list,
+                                       -- which is read from the access log after the request was served. Logonly burn-in
+                                       -- (2026-12-13). A block promotion sets HoldAutoblock on the Go entry in the same change: an
+                                       -- edge 403 with the ban held, the malpath challenge and its escalation staying what bans.
   rule_rce             = "block",      -- strong RCE / shell / jndi markers
   rule_exploit_methods = "challenge_v2",  -- TRACE/TRACK/CONNECT etc
   rule_xss             = "challenge_v2", -- cheap reflected-XSS style patterns.

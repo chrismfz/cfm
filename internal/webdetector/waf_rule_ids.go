@@ -67,7 +67,8 @@ var wafRuleIDs = []WAFRule{
 	{ID: 103, Name: "rule_traversal_raw_path", ReasonFamily: "WAF_TRAVERSAL", DefaultMode: "block"},
 	// 104 (2026-12-13): a GET / HEAD / POST for a secret file by name (.env,
 	// a Git checkout, an SSH key, cloud credentials, Terraform state, a shell
-	// history, a wp-config.* copy or a PHP .bak / .old / .save copy). The
+	// history, a wp-config.* copy, a PHP .bak / .old / .save copy or a PHP
+	// file's editor leftover (~, .swp, .swo, .orig)). The
 	// in-path twin of the malpath list, which acts only after the access log
 	// line, so the first request is served. Logonly burn-in: no block rule,
 	// so the family is never armed for waf_security. WHEN PROMOTING TO BLOCK,

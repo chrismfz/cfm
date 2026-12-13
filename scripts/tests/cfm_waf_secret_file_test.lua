@@ -8,8 +8,9 @@
 -- `.php.bak_pre_android` that a site served with 200), /proc/self/environ.
 -- The negatives are what a site serves on purpose or a site owner's own tool
 -- reads: .env templates, wp-config-sample.php, a slug that only contains a
--- name, a non-PHP editor leftover, a public key, a WebDAV verb, a WebDAV target (Nextcloud, a gated
--- cPanel Web Disk host), a cPanel session path (File Manager's viewer).
+-- name, a non-PHP editor leftover, a public key, a WebDAV verb, a WebDAV
+-- target (Nextcloud, a gated cPanel Web Disk host), a cPanel session path
+-- (File Manager's viewer).
 
 _G.ngx = {
   now           = function() return 1000 end,
