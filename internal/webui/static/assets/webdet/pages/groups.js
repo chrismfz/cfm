@@ -203,7 +203,7 @@ import {
         i ? h("span", { class: "muted" }, " · ") : null,
         h("span", { title: p.title }, p.k + " ", h("strong", {}, p.v)),
       ])),
-      h("p", { class: "muted pt-sub" }, "Per client this separates (people with input: a few % SYN mismatch); it decides nothing."));
+      h("p", { class: "muted pt-sub" }, "The group's rejects only, never its solvers, and never proof about one client: a group is a population. It decides nothing."));
   }
 
   function membersView(members) {

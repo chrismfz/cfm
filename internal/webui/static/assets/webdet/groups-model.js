@@ -36,7 +36,7 @@ export function stackParts(stack) {
   const out = [
     { k: "Relay", v: share(stack.relay), title: "tls_rtt: the TLS round trip at least twice the TCP one and far above it (a relay holds the TCP leg)" },
     { k: "SYN mismatch", v: share(stack.syn_mis), title: "the UA's OS against the SYN's family (tcpfp): a Windows UA from a Linux stack" },
-    { k: "Both", v: share(stack.relay_and_syn_mis), title: "relay and SYN mismatch on the same reject" },
+    { k: "Both", v: share(stack.relay_and_syn_mis), title: "relay and SYN mismatch on the same reject (through a relay the SYN is the relay's own, so this follows Relay closely)" },
   ];
   if (num(stack.relay_unk) > 0) out.push({ k: "No TCP figure", v: fmtInt(stack.relay_unk), title: "rejects whose tls_rtt carried no TCP round trip" });
   return out;

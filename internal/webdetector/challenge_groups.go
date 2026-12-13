@@ -84,7 +84,8 @@ const (
 // var so a test can lower it): with every key a full group the per-key caps
 // alone would allow ~0.75 GB. Networks and sets stay per-key caps, so the
 // measured ceiling with 2 000 full groups and the budget full is ~230 MB
-// (2026-12-09 probe); the fleet's farms are a handful of groups.
+// (2026-12-09 probe, before the tcpfp set added up to ~8 MB more); the
+// fleet's farms are a handful of groups.
 var groupStoreBudget = 100000
 
 // ChallengeGroupsPath is the snapshot the daemon saves and restores (a var so
@@ -683,9 +684,11 @@ type ChallengeGroup struct {
 	PathSetCapped bool                    `json:"path_set_capped,omitempty"`
 	SolversCapped bool                    `json:"solvers_capped,omitempty"` // the solver parts are floors
 	Members       []string                `json:"members,omitempty"`
-	// Stack: the rejects' relay / SYN mismatch shares; absent when no reject
-	// carried tls_rtt or tcpfp (an older cfm-edge, plain HTTP, a relayed
-	// request).
+	// Stack: the rejects' relay / SYN mismatch shares (rejects only, never
+	// the group's solvers); absent when no reject gave a relay or SYN reading
+	// (no tls_rtt and no tcpfp: an older cfm-edge, plain HTTP, a relayed
+	// request; or a tcpfp whose family or UA OS is unknown, which still fills
+	// sets.tcpfp).
 	Stack *GroupStack `json:"stack,omitempty"`
 }
 
