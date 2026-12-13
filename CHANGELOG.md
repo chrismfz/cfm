@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.13
+
 ### Added
 - Reject groups, G1c (shadow, log only): the edge now sends the connection's
   TLS round trips and SYN with the decision request (`rtt=`, `tcp=`, cfm-edge
@@ -59,8 +63,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   nor `OPENRESTY_SOCK` would have left the edge without its bridge. No node
   ran into it: all 8 edge nodes set the key (checked 2026-12-13). A test now
   pins the Go default, the stock value and every Lua module's path equal.
-
-## 2026.12.13
 
 ### Removed
 - OpenResty support. cfm-edge is the only edge now: `install-openresty.sh`,
