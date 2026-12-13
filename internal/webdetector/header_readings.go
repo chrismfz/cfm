@@ -96,7 +96,11 @@ func (b *bucketSW) noteHdr(rec LogRec) {
 	if b.ipHdr == nil {
 		b.ipHdr = make(map[string]uint8)
 	}
-	b.ipHdr[rec.IP] |= f
+	if old, ok := b.ipHdr[rec.IP]; ok {
+		b.ipHdr[rec.IP] = old | f
+	} else {
+		b.ipHdr[strings.Clone(rec.IP)] = f // a key must not pin the log line
+	}
 }
 
 // firefoxFork reports a UA whose "Firefox/" token is a compatibility claim
@@ -160,14 +164,18 @@ func (b *bucketSW) noteCookies(rec LogRec) {
 	if b.ipCk == nil {
 		b.ipCk = make(map[string]uint16)
 	}
-	t := b.ipCk[rec.IP]
+	key := rec.IP
+	t, seen := b.ipCk[key]
+	if !seen {
+		key = strings.Clone(key)
+	}
 	if t&0x7fff < 0x7fff {
 		t++ // requests seen (15 bits)
 	}
 	if rec.Cookies > 0 {
 		t |= 0x8000 // a site cookie at least once
 	}
-	b.ipCk[rec.IP] = t
+	b.ipCk[key] = t
 }
 
 // cookieFields renders ck_none= for the window, per client.

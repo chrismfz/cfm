@@ -127,7 +127,7 @@ func parseSocketTSV(line string) (LogRec, bool) { return parseTSVCols(line, true
 func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 	n := 12
 	if upstreamCol {
-		n = 17
+		n = 18 // one more than read: a future 18th column stays out of the 17th
 	}
 	f := strings.SplitN(line, "\t", n)
 	if len(f) < 12 {
@@ -153,7 +153,7 @@ func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 		}
 	}
 	ext := ingestExt{TLSResumed: -1, Cookies: -1}
-	if len(f) == 17 {
+	if len(f) >= 17 {
 		ext = parseIngestExt(f[16])
 	}
 	ts, _ := strconv.ParseFloat(f[0], 64)
@@ -373,7 +373,6 @@ type bucketSW struct {
 	// the resumed ones (tlsResumed); and the addresses that sent a request
 	// on a reused connection (ipsReuse, allocated on the first one).
 	connKnown, connNew  int
-	connUnknown         int // ingested lines that did not report it
 	tlsNew, tlsResumed  int
 	ipsReuse            map[string]struct{}
 	ipsConn             map[string]int // lines per address that reported it

@@ -126,3 +126,31 @@ func TestConnFields_EndToEnd(t *testing.T) {
 		t.Fatalf("nil window: %q", got)
 	}
 }
+
+// The cross-PR review's fixes: the stack strings are read (and shape-
+// checked) on a connection's first request only; a bypass-list client is
+// left out of the connection readings; a future 18th column does not hide
+// the 17th.
+func TestIngestExt_CrossReviewFixes(t *testing.T) {
+	stack := `"j":"t13d1516h2_8daaf6152771_bc9a4605e104","rtt":"4842/3953/1142/0","tcp":"64240_2-1-3-1-1-4_1452_8/123/d"`
+	if x := parseIngestExt(`{"cr":2,` + stack + `}`); x.JA4N != "" || x.TLSRTT != "" || x.TCPFP != "" {
+		t.Fatalf("cr 2 kept the stack: %+v", x)
+	}
+	if x := parseIngestExt(`{` + stack + `,"cr":1}`); x.JA4N == "" || x.TLSRTT == "" || x.TCPFP == "" {
+		t.Fatalf("cr 1 (after the strings) lost the stack: %+v", x)
+	}
+	base := "1000.1\t203.0.113.9\tx.gr\tGET\t/\tHTTP/2.0\t200\t10\t0.1\t0.1\t-\tMozilla/5.0\tcfm_apache\t0"
+	r, ok := parseSocketTSV(base + "\t-\t-\t" + `{"cr":4}` + "\tfuture")
+	if !ok || r.ConnReq != 4 {
+		t.Fatalf("an 18th column hid the object: %+v", r)
+	}
+	e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute, AbuseShadow: true, AbuseShadowRateOutlier: true})
+	now := float64(time.Now().Unix())
+	for i := 0; i < 4; i++ {
+		e.ingest(LogRec{TS: now + float64(i)*0.001, IP: "66.249.66.1", Host: "byp.gr", Method: "get", URI: fmt.Sprintf("/p%d", i),
+			Status: 200, UA: "mozilla/5.0 (compatible; googlebot/2.1)", ConnReq: 1, TLSResumed: 0, Bypass: true}, "raw")
+	}
+	if got := e.vhostProfileShort("byp.gr").connFields(); got != " conn_new=- tls_rs=- noreuse=-" {
+		t.Fatalf("a bypass client counted: %q", got)
+	}
+}

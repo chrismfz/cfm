@@ -32,12 +32,14 @@
 -- are disabled in a premature timer), same best-effort class as before.
 --
 -- Emits one TSV record per request to /run/cfm/ingest.sock, in the column
--- order of the cfm_tsv access_log format plus a 13th, 14th and (login POSTs
--- only) 15th column (below). The
+-- order of the cfm_tsv access_log format plus a 13th, 14th, (login POSTs)
+-- 15th, (form POSTs) 16th and (the extension object, on most lines of a
+-- direct client since 2026-12-13) 17th column (below). The
 -- receiver reads it with parseSocketTSV, so the contract MUST stay in sync
 -- with internal/webdetector/engine.go::parseTSVCols.
 --
--- Field order (TAB-separated, newline-terminated, 14 columns, 15 on a login POST):
+-- Field order (TAB-separated, newline-terminated; 14 columns, 15 on a login
+-- POST, 16 on a form POST, 17 with the extension object):
 --
 --   idx  field   ngx source               type / notes
 --   ---  ------  -----------------------  ----------------------------------
@@ -760,7 +762,11 @@ local function ext_field(var)
   if cr and cr >= 1 and cr <= 1073741824 then
     parts[#parts + 1] = '"cr":' .. string.format("%d", cr)
   end
-  if var.https == "on" then
+  -- rs and the stack describe the connection's handshake and SYN: read and
+  -- sent on its first request only (cr = 1), the one the daemon books them
+  -- on; a keep-alive request pays neither the lookups nor the bytes.
+  local first = cr == 1
+  if first and var.https == "on" then
     local rs = var.ssl_session_reused
     if rs == "r" then
       parts[#parts + 1] = '"rs":1'
@@ -775,13 +781,13 @@ local function ext_field(var)
   -- or quote inside a value. Each is absent where unknown: the JA4N without
   -- the ssl_client_hello hook or on plain HTTP (on HTTP/3 it is there, a
   -- "q" JA4N), rtt and tcp without the patches, on HTTP/3 and plain HTTP.
-  local ja4n = stack_ja4n()
+  local ja4n = first and stack_ja4n() or nil
   if ja4n then parts[#parts + 1] = '"j":"' .. ja4n .. '"' end
-  if stack_mod == nil then
+  if first and stack_mod == nil then
     local ok, mod = pcall(require, "cfm_tlsfp")
     stack_mod = (ok and type(mod) == "table" and mod.rtt_field) and mod or false
   end
-  if stack_mod then
+  if first and stack_mod then
     local rtt, tcp = stack_mod.rtt_field(), stack_mod.tcp_field()
     if type(rtt) == "string" and rtt ~= "" and #rtt <= 64 and not rtt:find("[^%w_/%-]") then
       parts[#parts + 1] = '"rtt":"' .. rtt .. '"'

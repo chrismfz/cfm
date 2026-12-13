@@ -109,7 +109,6 @@ type vhostShort struct {
 	uaCounts map[string]int
 	// The connection readings (ingest_ext.go).
 	connKnown, connNew, tlsNew, tlsResumed int
-	connUnknown                            int
 	ipsReuse                               map[string]struct{}
 	ipsConn                                map[string]int
 	ipStack                                map[string]stackTally
@@ -188,7 +187,6 @@ func (e *Engine) vhostProfileShortOf(host string, target bool) *vhostShort {
 		v.dynRefInt += b.cDynRefInt
 		v.connKnown += b.connKnown
 		v.connNew += b.connNew
-		v.connUnknown += b.connUnknown
 		v.tlsNew += b.tlsNew
 		v.tlsResumed += b.tlsResumed
 		for ip, t := range b.ipStack {

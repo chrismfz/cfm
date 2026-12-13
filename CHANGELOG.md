@@ -37,6 +37,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   pool none. Read against the vhost's own normal (a site without cookies
   reads 100 % for everyone).
 
+### Fixed
+- Ingest extension readings (cross-PR review): the stack (`j`, `rtt`, `tcp`)
+  and `rs` are sent and shape-checked on a connection's first request only
+  (on every line they doubled the daemon's per-line parse cost and added
+  ~140 bytes); bypass-list clients (crawlers, QUIC.cloud) are left out of
+  `conn_new` / `tls_rs` / `noreuse` as they already were of the stack and
+  header readings; a future 18th column no longer hides the 17th; new map
+  keys no longer pin whole log lines in memory.
+
 ### Changed
 - `relay=` / `syn_mis=` / `ja4n_top=` are read per client, not per new
   connection: read per connection, a few bots opening a connection per

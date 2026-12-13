@@ -23,8 +23,12 @@ import (
 //	    browser reuses one connection for many requests; a farm on a
 //	    rotating proxy pool opens a new one, and so a fresh TLS handshake,
 //	    for nearly every request).
-//	rs  $ssl_session_reused as 1 / 0 (TLS only): a returning browser
-//	    resumes its session; a fresh exit does not.
+//	rs  $ssl_session_reused as 1 / 0 (TLS, cr = 1 only): a returning
+//	    browser resumes its session; a fresh exit does not.
+//	j / rtt / tcp  the connection's JA4N, $cfm_tls_rtt, $cfm_tcpfp (cr = 1
+//	    only; stack_readings.go).
+//	sf  the browser-header presence bits (header_readings.go).
+//	ck  the count of site cookie names (header_readings.go).
 //
 // Readings (vhost_features and auto_on_ctx, after vol_z, connFields):
 //
@@ -40,12 +44,14 @@ import (
 // (docs/challenge-arming.md §5.3); a single reading convicts nothing.
 // Limits: a request a trusted proxy relayed (Cloudflare) carries no object
 // (its connection is the proxy's); HTTP/1.0 clients without keep-alive read
-// as new connections; an edge reload rotates the TLS ticket keys, so tls_rs
-// drops toward 0 for every client for a while after it. A trusted peer that
-// sends no client header (no realip rewrite), and a CDN on the bypass list
-// that is not in set_real_ip_from (QUIC.cloud), report their own pooled
-// connections. The object is flat with integer values only: the reader does
-// not track nesting, so a nested object must never be added to it.
+// as new connections, and an HTTP/1.1 browser's short visit over up to 6
+// parallel connections can read as noreuse; an edge reload rotates the TLS
+// ticket keys, so tls_rs drops toward 0 for every client for a while after
+// it. A trusted peer that sends no client header (no realip rewrite)
+// reports its own pooled connections; a bypass-list client (crawlers,
+// QUIC.cloud) is left out of every reading. The object is flat:
+// integers, and strings of [A-Za-z0-9_/-]; the reader tracks no nesting and
+// no escapes, so neither may ever be added to it.
 
 const maxIngestExt = 2048
 
@@ -64,8 +70,8 @@ type ingestExt struct {
 }
 
 // parseIngestExt reads the extension column; anything unreadable or out of
-// range is "not reported". A small reader of the object's integer keys, not
-// encoding/json: it runs on every socket line (json.Unmarshal more than
+// range is "not reported". A small reader of the object's flat keys
+// (integers and plain strings), not encoding/json: it runs on every socket line (json.Unmarshal more than
 // doubled parseSocketTSV's cost). Keys it does not know are skipped; a value
 // that is not a plain non-negative integer leaves its key unreported.
 func parseIngestExt(s string) ingestExt {
@@ -73,6 +79,11 @@ func parseIngestExt(s string) ingestExt {
 	if len(s) < 2 || len(s) > maxIngestExt || s[0] != '{' || s[len(s)-1] != '}' {
 		return out
 	}
+	// The stack strings are shape-checked (three regexes) only when the line
+	// is a connection's first request, the one noteStack reads: on every
+	// line they doubled parseSocketTSV's cost (the 2026-12-13 cross-PR
+	// review measured 1.8 µs against 0.8).
+	var rawJ, rawRTT, rawTCP string
 	for _, kv := range strings.Split(s[1:len(s)-1], ",") {
 		k, v, ok := strings.Cut(kv, ":")
 		if !ok || len(v) == 0 {
@@ -85,11 +96,11 @@ func parseIngestExt(s string) ingestExt {
 			sv := v[1 : len(v)-1]
 			switch k {
 			case `"j"`:
-				out.JA4N = tlsfp.JA4Field(sv)
+				rawJ = sv
 			case `"rtt"`:
-				out.TLSRTT = tlsfp.TLSRTTField(sv)
+				rawRTT = sv
 			case `"tcp"`:
-				out.TCPFP = tlsfp.TCPFPField(sv)
+				rawTCP = sv
 			}
 			continue
 		}
@@ -119,20 +130,36 @@ func parseIngestExt(s string) ingestExt {
 			}
 		}
 	}
+	if out.ConnReq == 1 {
+		if rawJ != "" {
+			out.JA4N = tlsfp.JA4Field(rawJ)
+		}
+		if rawRTT != "" {
+			out.TLSRTT = tlsfp.TLSRTTField(rawRTT)
+		}
+		if rawTCP != "" {
+			out.TCPFP = tlsfp.TCPFPField(rawTCP)
+		}
+	}
 	return out
 }
 
 // noteConn books one request's connection readings into its bucket.
 func (b *bucketSW) noteConn(rec LogRec) {
-	if rec.ConnReq <= 0 {
-		b.connUnknown++ // a line that did not report it (a proxied client, an older edge)
+	// A bypass-list client (a crawler, QUIC.cloud) is left out, as from the
+	// stack and header readings: its connections are a server's by design.
+	if rec.ConnReq <= 0 || rec.Bypass {
 		return
 	}
 	b.connKnown++
 	if b.ipsConn == nil {
 		b.ipsConn = make(map[string]int)
 	}
-	b.ipsConn[rec.IP]++
+	if _, ok := b.ipsConn[rec.IP]; ok {
+		b.ipsConn[rec.IP]++
+	} else {
+		b.ipsConn[strings.Clone(rec.IP)] = 1 // a key must not pin the log line
+	}
 	if rec.ConnReq == 1 {
 		b.connNew++
 		b.noteStack(rec)
@@ -147,7 +174,9 @@ func (b *bucketSW) noteConn(rec LogRec) {
 	if b.ipsReuse == nil {
 		b.ipsReuse = make(map[string]struct{})
 	}
-	b.ipsReuse[rec.IP] = struct{}{}
+	if _, ok := b.ipsReuse[rec.IP]; !ok {
+		b.ipsReuse[strings.Clone(rec.IP)] = struct{}{}
+	}
 }
 
 // connFields renders conn_new= / tls_rs= / noreuse= for the window.

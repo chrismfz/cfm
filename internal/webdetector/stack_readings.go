@@ -44,8 +44,8 @@ import (
 // relays too, and an HTTPS interceptor replaces the stack; iCloud Private
 // Relay and Cloudflare WARP end TCP at a Linux egress, so a real iPhone or
 // Windows user behind them reads as a SYN mismatch (and as a relay); a
-// trusted peer that sends no client header and QUIC.cloud report their own
-// connection; Tor Browser and resistFingerprinting browsers claim Windows on
+// trusted peer that sends no client header reports its own connection (a
+// bypass-list client, QUIC.cloud included, is left out); Tor Browser and resistFingerprinting browsers claim Windows on
 // any OS (a mismatch, and Tor a relay too): nothing here ever decides alone (docs/challenge-arming.md
 // §5.3; ROADMAP §8). On HTTP/3 the JA4N is there (a "q" JA4N, the hook runs
 // for QUIC; $connection_requests counts the request streams, so cr = 1 is
@@ -156,8 +156,12 @@ func (b *bucketSW) noteStack(rec LogRec) {
 	if b.ipStack == nil {
 		b.ipStack = make(map[string]stackTally)
 	}
-	t := b.ipStack[rec.IP]
-	defer func() { b.ipStack[rec.IP] = t }()
+	key := rec.IP
+	t, seen := b.ipStack[key]
+	if !seen {
+		key = strings.Clone(key) // a key must not pin the log line
+	}
+	defer func() { b.ipStack[key] = t }()
 	if rec.TLSRTT != "" {
 		if relay, known := relayOf(rec.TLSRTT); known {
 			t.rttN++

@@ -200,14 +200,21 @@ check(#cols(l) == 14, "every other line keeps 14 columns (" .. l .. ")")
 -- Always the 17th field when sent; 14 and 15 are "-" where they carry nothing.
 do
   local v = var("GET", "/")
-  v.connection_requests, v.https, v.ssl_session_reused = "3", "on", "r"
+  v.connection_requests, v.https, v.ssl_session_reused = "1", "on", "r"
   l = line_for(v, nil, FORM, {})
   c = cols(l)
-  check(#c == 17 and c[15] == "-" and c[16] == "-" and c[17] == '{"sf":16,"cr":3,"rs":1,"ck":0}',
+  check(#c == 17 and c[15] == "-" and c[16] == "-" and c[17] == '{"sf":16,"cr":1,"rs":1,"ck":0}',
     "a GET with the readings: 17 fields, 14/15 '-' (" .. l .. ")")
   v.ssl_session_reused = "."
   c = cols(line_for(v, nil, FORM, {}))
-  check(c[17] == '{"sf":16,"cr":3,"rs":0,"ck":0}', "a full handshake: rs 0 (" .. tostring(c[17]) .. ")")
+  check(c[17] == '{"sf":16,"cr":1,"rs":0,"ck":0}', "a full handshake: rs 0 (" .. tostring(c[17]) .. ")")
+  -- a keep-alive request (cr > 1): no rs and no stack (read on cr = 1 only)
+  v.connection_requests = "3"
+  _G.__ja4n = "t13d1516h2_8daaf6152771_bc9a4605e104"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(c[17] == '{"sf":16,"cr":3,"ck":0}', "cr 3: no rs, no stack (" .. tostring(c[17]) .. ")")
+  _G.__ja4n = nil
+  v.connection_requests = "1"
   v.https, v.connection_requests = "", "1"
   c = cols(line_for(v, nil, FORM, {}))
   check(#c == 17 and c[17] == '{"cr":1,"ck":0}', "plain HTTP: no rs (" .. tostring(c[17]) .. ")")
