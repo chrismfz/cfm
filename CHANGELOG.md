@@ -20,6 +20,21 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Changed
+- Malpath list (`webdetector_malpaths.txt`, read by CHALLENGE_PATHS and
+  MALPATH): 32 new lines, from coalaura/nwall's rule list checked one by
+  one against ~2 days of all 8 edges (counting only requests the list
+  missed). They cover manual backups of any PHP file (`.php.bak`,
+  `.php.old`, `.php.save`), the Symfony profiler's phpinfo and
+  `app_dev.php`, `server-info.php`, cloud credential files
+  (`*-credentials.json`, terraform state), SSH keys and shell history,
+  `/wp-config.php`, phpunit trees and a few webshell drop names (5-770
+  distinct IPs per node; no real 200 except the config file and exposed
+  phpunit trees). Editor leftovers (`.php~`, `.php.swp`, `.php.orig`)
+  stay out: a WebDAV sync (cPanel Web Disk, Nextcloud) sends them. 18
+  narrower lines the new ones cover are gone. The file is a config file:
+  a node that edited `/etc/cfm/webdetector_malpaths.txt` keeps its copy
+  (the new one lands as `.rpmnew` / `.dpkg-dist`).
 ### Security
 - Edge: every refusal of one client now carries
   `Cache-Control: private, no-store`: the 403s (the edge ban, a
