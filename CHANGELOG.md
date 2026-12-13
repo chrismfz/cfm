@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.13
+
 ### Added
 - WAF rule 104 (`rule_secret_file_path`, family `WAF_SECRET_FILE`), logonly: a
   GET / HEAD / POST for a secret file by name (`.env` and its variants but not
@@ -75,8 +79,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   URL (the edge ban answers only proxied clients, so a CDN is always in
   front there). A CDN rule that overrides the origin's Cache-Control (an
   edge TTL forced by status) still caches; that is the CDN's setting.
-
-## 2026.12.13
 
 ### Added
 - Challenge: two new stack readings from cfm-edge, logged only (SHADOW)
