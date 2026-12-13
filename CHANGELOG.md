@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.13
+
 ### Added
 - Vhost challenge: two switches over the arm ledger, both off by default
   (P4, `docs/challenge-arming.md` §5.4). `CHALLENGE_VHOST_HUMANS_LIFT = 1`
