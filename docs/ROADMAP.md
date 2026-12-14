@@ -649,9 +649,9 @@ before the first module.
   `modules/ngx_cfm/README.md`. libFuzzer + ASan on the body parser is done
   (2026-12-14, cfm-edge `make fuzz-body`; it found the part's Content-Type
   reaching the facts line unfiltered, fixed); Test::Nginx for the patches
-  and the module is done too (2026-12-14, cfm-edge #46, #47); still open
-  before a module reaches the fleet: a no-pool + ASan nginx build for the
-  canary (the item below).
+  and the module is done too (2026-12-14, cfm-edge #46, #47), and so is a
+  no-pool + ASan build for tests (2026-12-14, cfm-edge #48, the item
+  below).
 - **Rust in the cfm-edge build** — [canary, 2026-12-14] (cfm-edge #42 the
   crate, #43 the module). `ngx_cfm` reads every request body, whole and as
   it arrives (Content-Length, chunked, HTTP/2, HTTP/3, and across internal
@@ -695,13 +695,17 @@ before the first module.
   a GET, a 403 and a 413 `-`. They found that `log_by_lua` read a cut
   body's line empty (lua's log handler ran first; fixed in #47 by making
   `ngx_cfm` an `HTTP_AUX_FILTER` module, as lua is).
-- **A no-pool + ASan build for tests and the canary** — [idea, before the
-  first module]. nginx's pool allocator hides use-after-free and overreads
-  from valgrind / ASan; `openresty/no-pool-nginx` removes it, but its
-  patches follow OpenResty's nginx versions, so nginx.org 1.31 probably
-  needs a port. A debug build with `-fsanitize=address`, run by cfm-edge's
-  `test-all` and on the canary before a new patch or module reaches the
-  fleet. Never the shipped package.
+- **A no-pool + ASan build for tests** — [done 2026-12-14, cfm-edge #48]
+  (`CFM_EDGE_ASAN=1`). nginx's pool allocator hides use-after-free and
+  overreads from ASan; `openresty/no-pool-nginx` has a patch for our very
+  version (1.31.11, no port needed) that gives each allocation its own
+  malloc. Built on EL8 with gcc-toolset-13 and `-static-libasan`, with or
+  without `ngx_cfm` (the `ngx` crate gets one patch in this build only:
+  its `Pool::resize` read the pool block no-pool removes); the Test::Nginx
+  suite runs on it and fails on any ASan report (162 cases, none). **Test
+  containers only, never the canary** (operator 2026-12-14): the ASan
+  runtime is not hardened, costs 2-3x the memory and kills a worker at its
+  first finding. Next: CFM's real config and Lua (`cfm-conf`) under it.
 - **Where the edge's Lua spends CPU, measured on a node** — [deferred]
   (operator 2026-12-14). Before any Lua path above moves to C or Rust, a
   flame graph of the workers under real traffic: which WAF rule, which
