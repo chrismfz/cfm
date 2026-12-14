@@ -505,6 +505,64 @@ is the decision log it cites, not a chat):
   `cfm_shdict.incr`; `raw_header()` refusing HTTP/2): fix them in cfm-edge's
   copy and keep the CFM-side helper until every node runs that build.
 
+New ideas this opens (operator discussion, 2026-12-13), none started; each
+is a shadow reading first, by the rules below:
+
+- **Pre-handshake reject of an armed fingerprint `deny`** — [idea]. An
+  operator-armed `deny` (`fppolicy.go`, `cfm.lua` Step 0c) is enforced only
+  after the full key exchange. `cfm_ja4.hello()` already runs in
+  `ssl_client_hello_by_lua_block`, so the same list can fail the handshake
+  there, before the key exchange: the largest CPU saving under a flood, and
+  possible in Lua today. Operator-armed entries only, never an automatic
+  one (a fingerprint is a population); shadow as `would_reject_hello` first.
+- **Outbound response inspection** — [idea]. A streaming filter on the
+  origin's responses for signs of a compromise that worked: `id` / `uname
+  -a` output, a webshell's directory listing, PHP source served as text.
+  It catches what the WAF missed and feeds the webshell / forensics work
+  (`docs/account-forensics.md`, `WAF_WEBSHELL`). Text content types only, a
+  byte cap per response, shadow.
+- **Per-connection behaviour** — [idea]. h2 stream cadence and order,
+  RST_STREAM / cancel patterns, whether the connection ever fetches CSS /
+  JS, idle time between requests. Server-measured, so a farm cannot simply
+  rewrite them; they are the "candidate group tells" of
+  `challenge-arming.md` §4.3, the next layer after G1c's relay and SYN
+  mismatch.
+- **Sketches in shared memory** — [idea]. A HyperLogLog of distinct IPs
+  per fingerprint over a window, a count-min sketch per fingerprint /
+  subnet: fixed memory, which `ngx.shared` (key/value with LRU) cannot do.
+  A local, real-time solver-farm reading that feeds cfm-web's
+  `fingerprints` instead of waiting for it.
+- **Per-tenant accounting at the edge** — [idea]. Requests, origin time and
+  bytes per cPanel user in shared memory: the `cost` of
+  `challenge-arming.md` §4.4 (G0.2), and "who loads this server" for
+  `whats_wrong` without parsing logs.
+- **Slow attacks by minimum rate, not a fixed timeout** — [idea].
+  `client_body_timeout` / `send_timeout` are 300 s so that account
+  transfers pass; a bytes-per-second floor per connection, with the
+  transfer paths exempt, catches slowloris / slow POST / slow read without
+  breaking them.
+- **Honeypot links** — [idea]. A link no person sees, `Disallow`ed in
+  robots.txt, injected by an HTML filter: whoever follows it is a
+  certain label for its group (the learning `challenge-arming.md` §4.3
+  lacks). Never a ban on that alone, never for a verified crawler (the
+  lockdown lesson, `docs/vhost-lockdown.md`).
+- **HTTP/2 abuse limits with CFM's policy and logs** — [idea]. Rapid reset,
+  CONTINUATION, SETTINGS / PING floods, counted per connection; `0002`
+  already hooks the h2 state machine.
+- **QUIC fingerprint** — [idea, later]. From the Initial's transport
+  parameters; needs a patch in nginx's QUIC code.
+- **How a module is built** — [idea, before the first module]. Glue in C
+  (variables, filters, ex_data, hooks on patched structs); parsers of
+  untrusted input in Rust as a staticlib with a C ABI (`panic = "abort"`),
+  shared by the module and Lua's FFI; the module static (`--add-module`),
+  in the same rpm as the patches and Lua so a downgrade moves all of them
+  together; libFuzzer on every parser and an ASan build for the canary.
+  Becomes a rule in cfm-edge's `CLAUDE.md` with the first module.
+- **Not a signal: the GREASE flag** — [decided 2026-07-28]. A
+  `grease=false` client was Greek residential users behind an antivirus
+  TLS middlebox (`challenge.md` decision log); a native GREASE variable
+  does not reopen it.
+
 Rules for this work (the same as for any edge change): each patch or module
 lives in cfm-edge (`patches/nginx/000N`), lands on the test edge
 (ngm-debian) first with readings from real devices, ships SHADOW, and CFM
