@@ -517,6 +517,8 @@ is the decision log it cites, not a chat):
   option (~0.4 s a MB); one pass that produces facts is. The parts' own
   content types and magic bytes are logged since
   `kind=parts` (`docs/waf.md` "What a cut body is made of").
+  The parser exists as a crate, not built (the item "Rust in the cfm-edge
+  build" below).
 - **The per-request readings as nginx variables** — `cr`, `rs`, `trt`, `sf`,
   `ck`, `ho` are computed in Lua at log time; in C they cost less and are
   readable earlier (access phase), which a pre-challenge decision (the
@@ -646,6 +648,65 @@ before the first module.
   Rust crates are build inputs: vendored, lockfile and checksums, pins in
   `versions.env` (cfm-edge `CLAUDE.md` "Verify before trust"). Becomes a
   rule in cfm-edge's `CLAUDE.md` with the first module.
+- **Rust in the cfm-edge build** — [proposal, operator's decision]
+  (2026-12-14). The parser exists as a crate, not built:
+  - Where: cfm-edge `modules/cfm_body` on branch `testing/nice-mayer-6uyo7l`.
+  - What it reads: multipart, urlencoded and raw bodies, chunk by chunk, with
+    the markers across chunks.
+  - Tests:
+    - a differential against PHP 8.3's `rfc1867.c` through `php -S`:
+      180 k mutations, no difference;
+    - the same facts for every chunk split;
+    - random input never panics.
+  - Speed: ~1–3 ms per MB, against the Lua WAF's 14 ms per cut body today.
+  - Checked on EL8 (2026-12-14):
+    - toolchain: rust.org 1.100.1, its sha256 and Rust release key
+      signature checked;
+    - crates vendored, built in an AlmaLinux 8 container with
+      `--network none` and `--offline --frozen`;
+    - all tests pass;
+    - a C program links the staticlib with `-Wl,-E`; it needs at most
+      GLIBC_2.28 and exports the four `cfm_body_*` symbols.
+
+  What has to be decided before it enters the build:
+  - **Rust or C.** Rust means a second toolchain in the EL8 build. C means a
+    hand-written parser of untrusted input inside every worker. The
+    proposal is Rust; the parser exists only in Rust.
+  - **Toolchain.** The proposal is rust.org's standalone tarball for
+    x86_64-linux-gnu at one pinned version. It is checked like nginx:
+    sha256 in `versions.env` AND its `.asc` by the Rust release key in
+    `keys/rust/`, so a new key is a reviewed commit. Rust's tools need
+    glibc 2.17, so EL8's 2.28 is enough. Fetched by `fetch-sources.sh`,
+    never rustup. EL8's `rust-toolset` was not chosen: its version moves
+    with the AppStream.
+  - **Crates.** `Cargo.lock` committed, crates vendored with `cargo vendor`,
+    and the build runs `--offline --frozen`, so cargo checks each crate
+    against the lockfile's checksums. The vendored tree is either
+    committed, or a tarball pinned in `versions.env`; committed is easier to
+    review. Today's crates are `aho-corasick` and `memchr`, pinned exactly.
+  - **Shape.** A staticlib with a small C ABI (new / feed / finish / free,
+    `panic = "abort"`), linked into a static C module: a request-body
+    filter that hands the facts to Lua. No `ngx-rust`: it needs bindgen and
+    libclang at build time, and its API follows nginx's versions. LTO stays
+    off across the languages. Because nginx links with `-Wl,-E`, the C ABI
+    is also reachable from LuaJIT's FFI.
+  - **What stays the same.**
+    - System dependencies stay at glibc, pcre2 and zlib: the Rust standard
+      library is linked in statically.
+    - The rpm and .deb stay one package built on EL8.
+    - The binary grows by about 1.5 MB stripped (the C test program).
+    - nginx must link with `-static-libgcc`. Without it, Rust's unwinder
+      adds `libgcc_s.so.1` as a dependency.
+    - `smoke.sh` gets a body with a marker past 32 KB and checks its log
+      line.
+    - `make release` gets `cargo test` and the PHP differential.
+    - A no-pool + ASan build and libFuzzer on the crate come before the
+      canary (the items below).
+
+  The rollout is shadow first:
+  1. A `kind=` line beside Lua's `kind=markers` / `kind=parts` on the test
+     edge, then the canary, compared hit for hit.
+  2. Only then does a rule read its facts.
 - **Test::Nginx for patches and modules** — [idea, before the first module]
   (`openresty/test-nginx`, operator 2026-12-14). The framework OpenResty
   tests lua-nginx-module with: a config, a request, the expected response /
