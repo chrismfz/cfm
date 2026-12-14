@@ -130,7 +130,7 @@ fires(req("POST", field("a", "1") .. GARBLED .. BIG .. "\r\n" .. field("b", "2")
       "garbled part mid-body, a large unread rest", "WAF_CVE:CVE_2026_129289:PHP:GARBLED_STOP")
 fires(req("POST", GARBLED .. BIG .. "\r\n" .. CLOSE), "garbled first part, a large rest", "WAF_CVE:CVE_2026_129289:PHP:GARBLED_STOP")
 fires(req("POST", field("a", "1") .. CLOSE, { ["Content-Type"] = "multipart/form-data" }),
-      "no boundary parameter", "WAF_CVE:CVE_2026_129289:PHP:NO_BOUNDARY", "logonly")
+      "no boundary parameter", "WAF_CVE:CVE_2026_129289:PHP:NO_BOUNDARY")
 fires(req("POST", field("a", "1") .. CLOSE, { ["Content-Type"] = "multipart/form-data; boundary=" .. string.rep("b", 5117) }),
       "boundary PHP refuses as too large", "WAF_CVE:CVE_2026_129289:PHP:BOUNDARY_TOO_LARGE")
 -- a small rest is already in PHP's buffer; a garbled LAST part leaves nothing
@@ -197,9 +197,26 @@ do
   check(hit == true and act == "block" and type(reason) == "string"
         and reason:sub(1, #"WAF_CVE:CVE_2026_129289:PHP:FCGI_") == "WAF_CVE:CVE_2026_129289:PHP:FCGI_",
         "smuggled request without a wrapper: 10031 blocks (got " .. tostring(reason) .. " / " .. tostring(act) .. ")")
-  -- The logonly tags stay logonly with the shipped modes.
-  hit, reason, act = rule_of(req("POST", field("a", "1") .. CLOSE, { ["Content-Type"] = "multipart/form-data", ["User-Agent"] = "Mozilla/5.0" }))
-  check(act == "logonly", "shipped: NO_BOUNDARY is logonly (got " .. tostring(reason) .. " / " .. tostring(act) .. ")")
+  -- NO_BOUNDARY blocks with the shipped modes (since 2026-12-14); the
+  -- logonly tags stay logonly.
+  hit, reason, act, rid = rule_of(req("POST", field("a", "1") .. CLOSE, { ["Content-Type"] = "multipart/form-data", ["User-Agent"] = "Mozilla/5.0" }))
+  check(act == "block" and rid == "10033" and reason == "WAF_CVE:CVE_2026_129289:PHP:NO_BOUNDARY",
+        "shipped: NO_BOUNDARY blocks (got " .. tostring(reason) .. " / " .. tostring(act) .. ")")
+  -- an empty or blank body is no hit (PHP has nothing to leave unread)
+  hit = rule_of(req("POST", "", { ["Content-Type"] = "multipart/form-data", ["User-Agent"] = "Mozilla/5.0" }))
+  check(hit ~= true, "shipped: NO_BOUNDARY needs a body")
+  -- a rule-scoped exclude of 10033 on the path lets it through (the
+  -- activator's exclude on earth)
+  do
+    local c = req("POST", field("a", "1") .. CLOSE, { ["Content-Type"] = "multipart/form-data", ["User-Agent"] = "Mozilla/5.0" })
+    c.skip_rule_ids = { [10033] = true }
+    hit, reason, act = rule_of(c)
+    check(not (hit == true and act == "block"), "shipped: NO_BOUNDARY with 10033 excluded is not blocked (got " .. tostring(reason) .. " / " .. tostring(act) .. ")")
+  end
+  -- GARBLED_STOP_SMALL stays logonly
+  hit, reason, act = rule_of(req("POST", field("a", "1") .. GARBLED .. "zz\r\n" .. field("b", "2") .. CLOSE, { ["User-Agent"] = "Mozilla/5.0" }))
+  check(act == "logonly" and type(reason) == "string" and reason:find("GARBLED_STOP_SMALL", 1, true) ~= nil,
+        "shipped: GARBLED_STOP_SMALL is logonly (got " .. tostring(reason) .. " / " .. tostring(act) .. ")")
   hit, reason, act = rule_of(req("GET", "", { authorization = "Bearer " .. string.rep("A", 9000), ["User-Agent"] = "Mozilla/5.0" }))
   check(act == "logonly", "shipped: OVERSIZE (Bearer) is logonly (got " .. tostring(reason) .. " / " .. tostring(act) .. ")")
   hit, reason, act = rule_of(req("GET", "", { Authorization = "Basic " .. string.rep("A", 9000), ["User-Agent"] = "Mozilla/5.0" }))
@@ -227,9 +244,11 @@ do
     for _, h in ipairs(nhits or {}) do if tostring(h.waf_rule_id) == "10033" then n = n + 1 end end
     check(n == 1, "normal pass: 10033 recorded once (got " .. n .. ")")
   end
-  -- and a logonly tag there stays logonly
-  hit, reason, act = rule_of(burnin(req("POST", field("a", "1") .. CLOSE, { ["Content-Type"] = "multipart/form-data", ["User-Agent"] = "Mozilla/5.0" })))
-  check(act == "logonly", "burn-in pass: NO_BOUNDARY stays logonly (got " .. tostring(reason) .. " / " .. tostring(act) .. ")")
+  -- NO_BOUNDARY blocks there too; a logonly tag stays logonly
+  hit, reason, act, rid = rule_of(burnin(req("POST", field("a", "1") .. CLOSE, { ["Content-Type"] = "multipart/form-data", ["User-Agent"] = "Mozilla/5.0" })))
+  check(act == "block" and rid == "10033", "burn-in pass: NO_BOUNDARY blocks (got " .. tostring(reason) .. " / " .. tostring(act) .. ")")
+  hit, reason, act = rule_of(burnin(req("POST", field("a", "1") .. GARBLED .. "zz\r\n" .. field("b", "2") .. CLOSE, { ["User-Agent"] = "Mozilla/5.0" })))
+  check(act == "logonly", "burn-in pass: GARBLED_STOP_SMALL stays logonly (got " .. tostring(reason) .. " / " .. tostring(act) .. ")")
 end
 -- cfm.lua enforces them in the burn-in pass
 do

@@ -3,6 +3,7 @@ package webdetector
 import (
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestParseRuleIDSpec_Bare(t *testing.T) {
@@ -93,8 +94,8 @@ func TestParseRuleIDs_EmptyMeansNoScoping(t *testing.T) {
 }
 
 func TestNormalizeRuleIDs_DropsOutOfRange(t *testing.T) {
-	got := normalizeRuleIDs([]int{320, 50, 1500, 320, 101})
-	want := []int{101, 320}
+	got := normalizeRuleIDs([]int{320, 50, 1500, 320, 101, 10033, 20000})
+	want := []int{101, 320, 10033}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v want %v", got, want)
 	}
@@ -114,3 +115,37 @@ func TestRuleIDsKey_StableAcrossOrder(t *testing.T) {
 	}
 }
 
+// A CVE detector (10000+) is named by its own registered id: the operator's
+// way to let one client through one CVE rule on one path (Plexus's activator
+// and 10033's NO_BOUNDARY, 2026-12-14). Not by a range or a group, and not an
+// id the registry does not know.
+func TestParseRuleIDSpec_CVEBand(t *testing.T) {
+	got, err := parseRuleIDSpec("10033")
+	if err != nil || !reflect.DeepEqual(got, []int{10033}) {
+		t.Fatalf("10033: got %v err=%v, want [10033]", got, err)
+	}
+	ids, err := parseRuleIDs("201, 10033")
+	if err != nil || !reflect.DeepEqual(ids, []int{201, 10033}) {
+		t.Fatalf("201,10033: got %v err=%v", ids, err)
+	}
+	for _, bad := range []string{"10999", "19999", "20000", "10031-10033", "100xx", "9999"} {
+		if got, err := parseRuleIDSpec(bad); err == nil && len(got) > 0 && got[len(got)-1] > 999 {
+			t.Errorf("%q: got %v, want an error or 100..999 only", bad, got)
+		}
+	}
+	if _, err := parseRuleIDSpec("10999"); err == nil {
+		t.Errorf("an unregistered CVE id must be refused")
+	}
+}
+
+// A site owner still cannot exclude a CVE rule, now that the parser takes
+// its id.
+func TestScopedWAFRuleExclude_RefusesCVE(t *testing.T) {
+	ids, err := parseRuleIDs("10033")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := scopedWAFRuleExclude(ids, 24*time.Hour); code != 403 {
+		t.Fatalf("scoped exclude of 10033: got %d, want 403", code)
+	}
+}

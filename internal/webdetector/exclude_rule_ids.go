@@ -14,10 +14,18 @@ import (
 //	"3xx"     -> 300..399 (group prefix; first digit + "xx")
 //	"310-317" -> 310..317 (inclusive range)
 //
+//	"10033"   -> [10033] (a CVE detector: one registered id at a time)
+//
 // Whitespace is trimmed. Specifiers are case-insensitive ("3XX" works).
-// IDs are constrained to 100..999 (the WAF rule-ID space). Specifiers that
-// expand outside that range are clipped to it; specifiers that yield no IDs
-// inside the range are an error.
+// IDs are constrained to 100..999 (the WAF rule-ID space) plus the rules of
+// the CVE band (cveRuleIDMin..cveRuleIDMax) that the registry knows.
+// Group prefixes and ranges cover 100..999 only: specifiers that expand
+// outside it are clipped to it, and ones that yield no IDs inside it are an
+// error. A CVE rule is named by its own id, so a typo is refused rather than
+// stored as an exclude that matches nothing.
+//
+// Only an operator can exclude a CVE rule: a scoped (site owner's) exclude
+// is refused for WAF_CVE by scopedWAFRuleExclude.
 func parseRuleIDSpec(spec string) ([]int, error) {
 	s := strings.ToLower(strings.TrimSpace(spec))
 	if s == "" {
@@ -66,11 +74,29 @@ func parseRuleIDSpec(spec string) ([]int, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid rule id %q", spec)
 	}
+	if cveRuleID(n) {
+		if _, ok := WAFRuleByID(n); !ok {
+			return nil, fmt.Errorf("unknown CVE rule id %d", n)
+		}
+		return []int{n}, nil
+	}
 	if n < 100 || n > 999 {
-		return nil, fmt.Errorf("rule id %d outside 100..999", n)
+		return nil, fmt.Errorf("rule id %d outside 100..999 and the CVE rules (%d+)", n, cveRuleIDMin)
 	}
 	return []int{n}, nil
 }
+
+// The CVE detector band (WAF_CVE.md): rule ids a rule exclude may name one
+// at a time, next to 100..999.
+const (
+	cveRuleIDMin = 10000
+	cveRuleIDMax = 19999
+)
+
+func cveRuleID(n int) bool { return n >= cveRuleIDMin && n <= cveRuleIDMax }
+
+// validRuleID is the id space an exclude entry may hold.
+func validRuleID(n int) bool { return (n >= 100 && n <= 999) || cveRuleID(n) }
 
 // parseRuleIDs accepts a comma-separated string of specifiers and returns the
 // sorted, de-duplicated union of rule IDs they expand to. Empty/whitespace
@@ -107,15 +133,15 @@ func parseRuleIDs(spec string) ([]int, error) {
 }
 
 // normalizeRuleIDs returns a sorted, de-duplicated copy of ids. nil/empty
-// input returns nil. IDs outside 100..999 are dropped silently to keep
-// store/load idempotent against malformed JSON on disk.
+// input returns nil. IDs outside 100..999 and the CVE band are dropped
+// silently to keep store/load idempotent against malformed JSON on disk.
 func normalizeRuleIDs(ids []int) []int {
 	if len(ids) == 0 {
 		return nil
 	}
 	seen := make(map[int]struct{}, len(ids))
 	for _, id := range ids {
-		if id < 100 || id > 999 {
+		if !validRuleID(id) {
 			continue
 		}
 		seen[id] = struct{}{}
