@@ -474,13 +474,42 @@ content decides what to do with it: binary or an archive (magic bytes) is
 ClamAV's (`docs/clamav.md`), text is scanned; `<?=` alone means nothing in
 binary data.
 
+**What a cut body is made of** (`kind=parts`, shadow, step 1b of the body
+scanner in `docs/ROADMAP.md` §9f). The same pass, on the same scanned bytes,
+reads what the body carries, so the scanner's design rests on what arrives
+rather than on guesses. A multipart body: each part's kind (`F` a file part,
+`f` a field), field name, file extension, declared Content-Type, the class of
+its first 512 bytes (`zip`, `gzip`, `pdf`, `jpeg`, `png`, `webp`,
+`heif_mp4`, `exe`, `elf`, `php`, `svg`, `html`, `text`, `bin`, `empty`, …:
+`cfm_body_facts.MAGIC_NAMES`), its size (`+` when the scan ended inside it),
+`~mm` when its extension (first) or declared type names a binary class
+(image, archive, pdf, media) its bytes are not, and the past-window markers
+that fall inside it (`!`; each marker's first occurrence past the window, as
+`kind=markers` records it). An urlencoded body: the field count, the three
+largest fields and the field each past-window marker sits in. The boundary
+comes from the header (`bsrc=hdr`), else the body's first line (`body`);
+`_nodelim` when the body never uses it. Bounded: 64 parts, 16 header lines /
+4 KB a part, 4096 fields; one pass (1 MB in well under a millisecond).
+
+```
+[cfm_body_facts] kind=parts v=1 window=600 start=<unix> mp=<bodies> ue=<bodies> parts=<n> fields=<n> cap=<n> badhdr=<n> open=<n> mm=<n> us_sum=<us> us_max=<us> bsrc=<src>:<n>,… file=<class>:<parts>,… field=<class>:<parts>,… past_in=<class>:<markers>,… past_ue=<markers>
+[cfm_body_facts] kind=parts_req host=<host> uri=<path> ct=<media type> len=<bytes> scanned=<bytes> trunc=0|1 us=<us> enc=mp bsrc=<src> n=<parts> closed=0|1 cap=0|1 parts=<F|f>:<name>:<.ext|->:<declared ct|->:<class>:<size>[+][~mm][!<marker>+…];… [more=<n>]
+[cfm_body_facts] kind=parts_req host=… enc=ue n=<fields> cap=0|1 big=<field>:<bytes>,… mk=<marker>@<field>,…|-
+```
+
+Up to 20 `kind=parts_req` lines per node per window; no filename, no field
+value is written, only names, extensions and sizes. Nothing reads them: they
+answer what to send to ClamAV, what to scan as text, and which field names
+carry the large text (`edge_error_tail grep="[cfm_body_facts] kind=parts"`).
+
 The flushed counters live in `cfm_decisions` under `bf|<window>|…` keys
 (TTL 30 minutes) and go through `cfm_shdict.incr`; the sample,
-`kind=prof_req` and `kind=marker_req` rate limits are the only shared-dict
+`kind=prof_req`, `kind=marker_req` and `kind=parts_req` rate limits are the only shared-dict
 work done on a request.
 Tests: `scripts/tests/cfm_body_facts_test.lua` (the module),
 `cfm_body_facts_prof_test.lua` (the per-function timing),
-`cfm_body_facts_markers_test.lua` (the marker scan) and
+`cfm_body_facts_markers_test.lua` (the marker scan),
+`cfm_body_facts_parts_test.lua` (the parts scan) and
 `cfm_body_facts_cfm_test.lua` (cfm.lua's hooks, through the harness).
 
 ---
