@@ -58,7 +58,7 @@ ngx.req = {
 }
 
 -- the stack's JA4N comes from cfm_ja4 (the ssl_client_hello hook): a stub
-package.loaded.cfm_ja4 = { lookup = function() return _G.__ja4, _G.__ja4n end }
+package.loaded.cfm_ja4 = { lookup = function() return _G.__ja4, _G.__ja4n, _G.__qtp end }
 local m = require("log-cfm")
 local gate, ff = m._form_gate, m._form_field
 
@@ -279,6 +279,25 @@ do
   c = cols(line_for(v, nil, FORM, {}))
   check(not c[17]:find('"h2"', 1, true), "a reused connection: no h2 (" .. tostring(c[17]) .. ")")
   v.connection_requests, v.cfm_h2fp = "1", nil
+  -- qt: the QUIC transport parameters' fingerprint (cfm_ja4 qtp), right
+  -- after the JA4N, on a connection's first request only, shape-checked
+  _G.__qtp = "12_2334d4173f3b_0d9afe9b2f6b"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(c[17]:find('"j":"t13d1516h2_8daaf6152771_bc9a4605e104","qt":"12_2334d4173f3b_0d9afe9b2f6b","rtt":', 1, true), "qt after j (" .. tostring(c[17]) .. ")")
+  v.connection_requests = "2"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(not c[17]:find('"qt"', 1, true), "a reused connection: no qt (" .. tostring(c[17]) .. ")")
+  v.connection_requests = "1"
+  for _, bad in ipairs({ "12_2334D4173F3B_0d9afe9b2f6b", "12_2334d4173f3b", "1_2334d4173f3b_0d9afe9b2f6b", '12_2334d4173f3b_0d9afe9b2f6"', 42 }) do
+    _G.__qtp = bad
+    c = cols(line_for(v, nil, FORM, {}))
+    check(not c[17]:find('"qt"', 1, true) and c[17]:find('"j":', 1, true), "a malformed qt is dropped, the JA4N kept (" .. tostring(bad) .. ")")
+  end
+  _G.__qtp = "12_2334d4173f3b_0d9afe9b2f6b"
+  _G.__ja4n = "not-a-ja4"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(not c[17]:find('"qt"', 1, true), "no JA4N, no qt (" .. tostring(c[17]) .. ")")
+  _G.__qtp, _G.__ja4n = nil, "t13d1516h2_8daaf6152771_bc9a4605e104"
   -- an upper-case ALPN character is JA4-shaped (Go accepts it too)
   _G.__ja4n = "t13d1516A2_8daaf6152771_bc9a4605e104"
   c = cols(line_for(v, nil, FORM, {}))

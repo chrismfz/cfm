@@ -20,11 +20,21 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.14
+
 ### Added
 - Client ledger: a challenged visit's line now carries `pre`, the counts up
   to and including its first challenged request (shadow), so a candidate
   rule is measured on what the edge knew when it challenged, not on the
   cookies and assets a person gets after solving.
+- QUIC transport parameters fingerprint (`qtp`, shadow): the edge reads the
+  HTTP/3 handshake's transport parameters (TLS extension 57) into a
+  fingerprint that holds still for one browser stack (sorted ids, the
+  numeric values; GREASE and connection IDs left out) and sends it with the
+  JA4N; the client ledger line carries it as `qtp`. Measured first on 13
+  real handshakes: Chromium and Firefox read apart. Nothing decides on it.
 - Form abuse: a third arming rule, `young`, for a form endpoint with fewer
   than 7 clean baseline days (new, or on a quiet node whose days read
   partial): ≥ 50 successful POSTs in 24 h from a
@@ -41,8 +51,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - Form abuse: the absolute rule counts a partial yesterday (a restart day)
   as what it saw; before, a day with a restart more than an hour into it
   (every deploy day) or a quiet node hour kept it from arming.
-
-## 2026.12.14
 
 ### Added
 - Client ledger: four more readings per visit from the edge (shadow, log

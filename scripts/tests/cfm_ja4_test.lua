@@ -8,7 +8,8 @@
 -- here: resty.sha256 needs nginx's OpenSSL.
 --
 -- It also pins THE BRIDGE: an entry is written on every hello, and a request
--- never reads a value from another client address or another listener.
+-- never reads a value from another client address or another listener; and
+-- qtp, the QUIC transport parameters' fingerprint (section 11).
 
 package.path = package.path .. ";configs/lua/?.lua;./?.lua"
 
@@ -266,6 +267,148 @@ ja4._reader = function() return CIPHERS, v1_exts(), 0x0303 end
 ja4.hello()
 _G.ngx.var = setmetatable({}, { __index = function() error("no var") end })
 check(ja4.lookup() == nil, "unreadable request variables: nothing")
+
+-- 11. qtp: the QUIC transport parameters (57). The parameter sets and values
+--     are those of the browser handshakes captured on orion, 2026-12-15
+--     (Chromium and Firefox); the expected strings were computed apart from
+--     this module (a Python reading of the same rules over the same bytes).
+local function qvar(n)
+  -- the shortest QUIC varint; n up to 2^53 (a test value)
+  if n < 64 then return string.char(n) end
+  if n < 16384 then return string.char(64 + math.floor(n / 256), n % 256) end
+  if n < 1073741824 then
+    local b = {}
+    for k = 3, 0, -1 do b[#b + 1] = string.char(math.floor(n / 256 ^ k) % 256) end
+    b[1] = string.char(128 + b[1]:byte())
+    return table.concat(b)
+  end
+  local b = {}
+  for k = 7, 0, -1 do b[#b + 1] = string.char(math.floor(n / 256 ^ k) % 256) end
+  b[1] = string.char(192 + b[1]:byte())
+  return table.concat(b)
+end
+local function qp(id, v) return qvar(id) .. qvar(#v) .. v end
+local function qi(id, n) return qp(id, qvar(n)) end
+local function swap(s, old, new) -- a plain replace (the bytes hold \0)
+  local i, j = s:find(old, 1, true)
+  return s:sub(1, i - 1) .. new .. s:sub(j + 1)
+end
+local function qbody(list)
+  local out = {}
+  for _, e in ipairs(list) do out[#out + 1] = e end
+  return table.concat(out)
+end
+
+-- Chromium: the same twelve parameters on every connection, in a new order
+-- each time, a GREASE parameter of a new id and length, sometimes 0x3127.
+local function chromium(order, opts)
+  opts = opts or {}
+  local list = {
+    qi(0x01, 30000), qi(0x03, 1472), qi(0x04, 15728640), qi(0x05, 6291456),
+    qi(0x06, 6291456), qi(0x07, 6291456), qi(0x08, 100), qi(0x09, 103),
+    qp(0x0f, opts.scid or ""),
+    qp(0x11, "\0\0\0\1" .. (opts.gv or "\138\154\26\170") .. "\0\0\0\1"),
+    qi(0x20, 65536),
+    qp(0x3128, opts.ua or "ORIG"),
+    qp(opts.grease or (31 * 5 + 27), opts.gval or "\1\2"),
+  }
+  if opts.conn_opts then list[#list + 1] = qp(0x3127, opts.conn_opts) end
+  local r = {}
+  for _, k in ipairs(order) do r[#r + 1] = list[k] end
+  return qbody(r)
+end
+local IN_ORDER = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 }
+local SHUFFLED = { 13, 9, 3, 12, 1, 11, 6, 10, 2, 8, 5, 7, 4 }
+
+local QTP_CHROMIUM = "12_2334d4173f3b_0d9afe9b2f6b"
+local QTP_FIREFOX = "13_d8f8b118fe32_45d9b12ef9fb"
+
+local q1 = ja4.qtp(chromium(IN_ORDER))
+check(q1 == QTP_CHROMIUM, "qtp: the Chromium value, got " .. tostring(q1))
+check(ja4.qtp(chromium(SHUFFLED)) == q1, "qtp: Chromium's shuffled order reads the same")
+check(ja4.qtp(chromium(SHUFFLED, { grease = 31 * 9 + 27, gval = string.rep("\7", 10) })) == q1,
+  "qtp: another GREASE id and length read the same")
+check(ja4.qtp(chromium(IN_ORDER, { grease = 31 * 2 ^ 40 + 27 })) == q1,
+  "qtp: an 8-byte GREASE id (beyond a Lua number's exact range) is GREASE too")
+check(ja4.qtp(chromium(IN_ORDER, { conn_opts = "\0\0\0\168" })) == q1,
+  "qtp: google connection options on some connections only: left out")
+check(ja4.qtp(chromium(IN_ORDER, { scid = "\1\2\3" })) == q1,
+  "qtp: the connection ID counts by its id, never its value")
+check(ja4.qtp(chromium(IN_ORDER, { ua = "5AFFORIG" })) == q1,
+  "qtp: user_agent_id counts by its id, never its text")
+check(ja4.qtp(chromium(IN_ORDER, { gv = "\42\58\74\90" })) == q1,
+  "qtp: another GREASE version in version_information reads the same")
+
+-- Firefox: another stack, other values, its own fixed order
+local FIREFOX = qbody({
+  qi(0x01, 30000), qi(0x04, 25165824), qi(0x05, 12582912), qi(0x06, 1048576),
+  qi(0x07, 1048576), qi(0x08, 100), qi(0x09, 100), qi(0x0b, 20), qi(0x0e, 8),
+  qp(0x0f, "\9\8\7"), qp(0x11, "\0\0\0\1\90\186\234\234\107\51\67\207\0\0\0\1"),
+  qp(0x1d, ""), qp(31 + 27, "\0\0"), qi(0x20, 65535),
+})
+local qf = ja4.qtp(FIREFOX)
+check(qf == QTP_FIREFOX, "qtp: the Firefox value, got " .. tostring(qf))
+check(qf ~= q1, "qtp: Firefox and Chromium differ")
+
+-- a changed value changes the values part only; a new id both parts
+local q2 = ja4.qtp(swap(chromium(IN_ORDER), qi(0x04, 15728640), qi(0x04, 15728641)))
+check(q2 and q2:sub(1, 16) == q1:sub(1, 16) and q2 ~= q1,
+  "qtp: another initial_max_data changes the values hash only, got " .. tostring(q2))
+local q3 = ja4.qtp(chromium(IN_ORDER) .. qi(0x0e, 4))
+check(q3 and q3:sub(1, 3) == "13_" and q3:sub(4, 15) ~= q1:sub(4, 15),
+  "qtp: one more parameter changes the count and the ids hash, got " .. tostring(q3))
+-- the value is its encoding as sent: 30000 in 8 bytes is another stack
+local q4 = ja4.qtp(swap(chromium(IN_ORDER), qi(0x01, 30000), qp(0x01, "\192\0\0\0\0\0\117\48")))
+check(q4 and q4 ~= q1 and q4:sub(1, 16) == q1:sub(1, 16),
+  "qtp: a value's encoding is part of it")
+
+-- malformed: nil, never a raise, never a partial value
+for _, bad in ipairs({
+  { "", "empty" },
+  { "\1\2", "a value shorter than its length" },
+  { "\1", "an id without a length" },
+  { "\192\0\0", "a truncated 8-byte id" },
+  { qi(0x01, 30000) .. qi(0x01, 30000), "a repeated parameter" },
+  { qp(0x11, "\0\0\0\1\0"), "version_information not in 4-byte versions" },
+  { qp(31 * 3 + 27, ""), "GREASE alone: no parameters" },
+  { qvar(1) .. "\192\0\0\1\0\0\0\0" .. "ab", "a length past 2^32" },
+}) do
+  local ok, v = pcall(ja4.qtp, bad[1])
+  check(ok and v == nil, "qtp: " .. bad[2] .. " gives nil")
+end
+check(ja4.qtp(nil) == nil, "qtp: no body gives nil")
+
+-- compute(): qtp third when the hello carries 57; a malformed 57 still gives
+-- the JA4; none without 57
+local ca, cn, cq = ja4.compute(CIPHERS, v1_exts({ { 0x0039, chromium(SHUFFLED) } }), 0x0303)
+check(ca and cn and cq == QTP_CHROMIUM, "compute: qtp third, got " .. tostring(cq))
+ca, cn, cq = ja4.compute(CIPHERS, v1_exts({ { 0x0039, "\1\2" } }), 0x0303)
+check(ca and cn and cq == nil, "compute: a malformed 57 keeps the JA4, no qtp")
+ca, cn, cq = ja4.compute(CIPHERS, v1_exts(), 0x0303)
+check(ca == FRESH and cq == nil, "compute: no 57, no qtp")
+
+-- lookup(): qtp on an HTTP/3 request only (any TCP client can send 57)
+ja4._reader = function() return CIPHERS, v1_exts({ { 0x0039, chromium(IN_ORDER) } }), 0x0303 end
+_G.ngx.var = setmetatable({}, {
+  __index = function(_, k)
+    if k == "binary_remote_addr" then return client_addr end
+    if k == "server_port" then return "9043" end
+    if k == "server_protocol" then return req_proto end
+  end,
+})
+hello_port = 9043
+ja4.hello()
+req_proto = "HTTP/2.0"
+local _, _, lq = ja4.lookup()
+check(lq == nil, "lookup: no qtp over TCP, even with 57 in the hello")
+req_proto = "HTTP/3.0"
+local la3, _, lq3 = ja4.lookup()
+check(la3 and la3:sub(1, 1) == "q" and lq3 == QTP_CHROMIUM, "lookup: qtp over HTTP/3, got " .. tostring(lq3))
+ja4._reader = function() return CIPHERS, v1_exts(), 0x0303 end
+ja4.hello()
+_, _, lq3 = ja4.lookup()
+check(lq3 == nil, "lookup: the next hello without 57 leaves no stale qtp")
+req_proto = "HTTP/2.0"
 
 if failures > 0 then
   print(failures .. " check(s) failed")

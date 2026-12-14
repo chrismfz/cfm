@@ -94,6 +94,9 @@ type LogRec struct {
 	// JA4N / TLSRTT / TCPFP: the stack per request from the same column
 	// (ingest_ext.go, step 2); "" = not reported.
 	JA4N, TLSRTT, TCPFP string
+	// QTP: the QUIC transport parameters' fingerprint from the same column
+	// (ingest_ext.go; HTTP/3 only); "" = not reported.
+	QTP string
 	// Hdr / HdrKnown: the browser-header presence bits (header_readings.go,
 	// step 3); HdrKnown false = not reported (the zero value of a LogRec
 	// built elsewhere never reads as "no headers").
@@ -209,6 +212,7 @@ func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 		ConnReq:      ext.ConnReq,
 		TLSResumed:   ext.TLSResumed,
 		JA4N:         ext.JA4N,
+		QTP:          ext.QTP,
 		TLSRTT:       ext.TLSRTT,
 		TCPFP:        ext.TCPFP,
 		Hdr:          ext.Hdr,
