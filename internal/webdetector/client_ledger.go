@@ -59,11 +59,13 @@ package webdetector
 //	                mismatches (stack_readings.go's definitions)
 //	trt             the lowest TCP RTT, µs
 //	ho hn           the first page's header-order hash and count
-//	pf pf_n pf_mis  the first page's Sec-CH-UA-Platform class (w m l a
-//	                i c o), the pages that sent one, of them the ones whose
-//	                platform contradicts the UA's OS (a Windows UA saying
-//	                "Linux"; o, or a UA naming no OS, is never a mismatch)
-//	al ac_n ac_html the first page's Accept-Language class (a two-letter
+//	pf pf_n pf_mis  the Sec-CH-UA-Platform class (w m l a i c o) of the
+//	                first page that sent one, the pages that sent one, of
+//	                them the ones whose platform contradicts the UA's OS (a
+//	                Windows UA saying "Linux"; o, a UA naming no OS, or
+//	                Android under a desktop Linux UA — a tablet, "request
+//	                desktop site" — is never a mismatch)
+//	al ac_n ac_html the Accept-Language class of the first page that sent the hints (a two-letter
 //	                tag, x, n none sent), the pages with the Accept class,
 //	                of them asking for text/html (a browser's navigation)
 //	h2              the last HTTP/2 fingerprint's hash (a connection's)
@@ -278,13 +280,18 @@ func (l *clientLedgerT) observe(rec LogRec, host string, at time.Time) {
 			v.pageSeen = true
 			v.path = strings.Clone(cutUTF8(path, clientLedgerPathMax))
 			v.ref, v.click = refClass(rec.Ref, host), hasClickID(rec.URI)
-			v.pf = rec.Platform
-			if rec.AcceptLang != "" {
-				v.al = strings.Clone(rec.AcceptLang)
-			}
+
 			if rec.HdrOrderN > 0 {
 				v.ho, v.hn = rec.HdrOrder, rec.HdrOrderN
 			}
+		}
+		// pf / al: the first page that carried them (a fetch / XHR GET or a
+		// HEAD carries no hints, and may be the visit's first page)
+		if v.pf == 0 && rec.Platform != 0 {
+			v.pf = rec.Platform
+		}
+		if v.al == "" && rec.AcceptLang != "" {
+			v.al = strings.Clone(rec.AcceptLang)
 		}
 		if rec.Platform != 0 {
 			v.pfN++
@@ -357,6 +364,11 @@ func pfMismatch(uaOS string, pf byte) bool {
 	case 'm', 'i':
 		want = "apple"
 	case 'a':
+		// Chrome on an Android tablet, or "request desktop site" on a
+		// phone, sends a desktop Linux UA and still says Android
+		if uaOS == "linux" {
+			return false
+		}
 		want = "android"
 	case 'l', 'c':
 		want = "linux"

@@ -228,7 +228,7 @@ func TestPfMismatch(t *testing.T) {
 		pf   byte
 		want bool
 	}{{"win", 'w', false}, {"win", 'l', true}, {"apple", 'i', false}, {"apple", 'm', false}, {"android", 'a', false},
-		{"android", 'l', true}, {"linux", 'c', false}, {"", 'w', false}, {"win", 'o', false}, {"win", 0, false}} {
+		{"android", 'l', true}, {"linux", 'c', false}, {"linux", 'a', false}, {"", 'w', false}, {"win", 'o', false}, {"win", 0, false}} {
 		if got := pfMismatch(c.os, c.pf); got != c.want {
 			t.Errorf("%q %q: %v", c.os, c.pf, got)
 		}

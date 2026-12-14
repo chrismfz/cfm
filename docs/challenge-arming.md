@@ -1092,10 +1092,11 @@ and 3 000 per vhost (the requests a cap refused are counted as
 Host values can blind the others; bounded per client, not per pool). A
 bypass-list client is not held to the per-client cap; a shared address
 (a mobile CGNAT, an uptime monitor) loses its 17th and later vhost. `ua_n` counts the
-distinct UAs a visit sent (to 8); Since 2026-12-14 (log-cfm.lua `page_hints`, the extension column's `pf`
+distinct UAs a visit sent (to 8); since 2026-12-14 (log-cfm.lua `page_hints`, the extension column's `pf`
 / `al` / `ac` / `h2`) a line also carries, from the page GETs, the
 `Sec-CH-UA-Platform` class (`pf`, with `pf_mis` the pages whose platform
-contradicts the UA's OS: a "Windows Chrome" saying Linux), the
+contradicts the UA's OS: a "Windows Chrome" saying Linux; Android under
+a desktop Linux UA, a tablet or "request desktop site", is not one), the
 `Accept-Language` class (`al`: the first tag, `x`, or `n` none sent: a
 library sends none) and how many pages asked for `text/html` (`ac_html` of
 `ac_n`), plus the HTTP/2 fingerprint's hash (`h2`, the connection's; never

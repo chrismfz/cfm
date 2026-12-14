@@ -1001,8 +1001,9 @@ local function ext_field(var)
     parts[#parts + 1] = '"ho":"' .. ho .. '"'
     parts[#parts + 1] = '"hn":' .. string.format("%d", hn)
   end
-  -- Last: the site-cookie count. 0 rides along with the other readings (a
-  -- cfm-edge line always has "cr"); alone it is sent only when not 0.
+  -- The site-cookie count, then the page hints. 0 rides along with the
+  -- other readings (a cfm-edge line always has "cr"); alone it is sent
+  -- only when not 0.
   local okc, ck = pcall(site_cookies, var)
   if okc and ck and (ck > 0 or #parts > 0) then parts[#parts + 1] = '"ck":' .. string.format("%d", ck) end
   if #parts > 0 then pcall(page_hints, var, parts) end
