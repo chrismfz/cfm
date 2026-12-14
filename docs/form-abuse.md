@@ -316,6 +316,7 @@ These are a starting point for the F0 read, not decided.
 |---|---|
 | **Relative** | 24 h POSTs ≥ 10 and ≥ 5 × the baseline (a baseline of 0 counts as 1), from ≥ 3 clients, `fast` (at most half the site's own median delay, never above 3 s) or `seq`, and a network with lift ≥ 8 (10 until 2026-12-11) holding ≥ 50 % of the POSTs |
 | **Absolute** | ≥ N successes a day for D days on an endpoint whose page has a small reader audience, with a lifted network. This catches a drip the relative rule has learned |
+| **Young** (2026-12-14) | ≥ 50 successes in 24 h, from ≥ 3 clients and a lifted network, on a site with a small reader audience, for an endpoint with fewer than 7 clean baseline days: the farm that reads the page and waits (neither `fast` nor `seq`) before a baseline or a full yesterday exists |
 | **Per client** | ≥ 2 successful registrations from one `CountKey` in 24 h on one vhost is not a person: a `would_mark` reading (§5 F2) |
 | **Never arm** | a path that saw a JSON POST, or a non-browser UA, in the window (an app or CRM); `kind=comment` / `checkout` |
 
@@ -324,7 +325,7 @@ These are a starting point for the F0 read, not decided.
 `cfm.abuse_shadow.log`:
 
 ```
-[abuse-shadow] signal=form_abuse host=<h> path=<endpoint key> kind=register|reset|contact|newsletter posts10m= posts24h= ok24h= base=<per day> clients= nets= asns= fast_p50=<ms> fast_site_p50=<ms> seq=<pct> ajax=<pct> st=<200:n,302:n,4xx:n> lift_net=<cidr>:<x>:<pct> lift_asn=<asn>:<x>:<pct> would_arm=0|1 rule=relative|absolute why=<terms>
+[abuse-shadow] signal=form_abuse host=<h> path=<endpoint key> kind=register|reset|contact|newsletter posts10m= posts24h= ok24h= base=<per day> clients= nets= asns= fast_p50=<ms> fast_site_p50=<ms> seq=<pct> ajax=<pct> st=<200:n,302:n,4xx:n> lift_net=<cidr>:<x>:<pct> lift_asn=<asn>:<x>:<pct> would_arm=0|1 rule=relative|absolute|young why=<terms>
 ```
 
 - **When it is written:** only above a floor (`posts24h ≥ 10`), so quiet
@@ -479,10 +480,28 @@ Where it differs from the plan above, or fills it in:
   clients and ≥ 3 known POSTs): a bot that never fetched the page has no
   delay to measure. The lift leg needs a network or an ASN with a known
   lift ≥ 8 holding ≥ 50 % of the POSTs. The absolute rule: ≥ 5 successes
-  in the last 24 h and ≥ 5 yesterday (wholly counted: a missing or
-  partial yesterday never meets it), a lifted
-  network, and
-  known readers under 500 document GETs a day. Guards: a learned
+  in the last 24 h and ≥ 5 yesterday (a missing yesterday never meets
+  it; a partial one counts as what it saw, a lower bound, since
+  2026-12-14: on 12-14 the fleet restarted four times and no endpoint read
+  a full yesterday), a lifted network, and known readers under 500
+  document GETs a day. The young rule (2026-12-14): an endpoint with
+  fewer than 7 clean baseline days (the days `base_days` counts: not
+  partial, not armed; so a new endpoint, but also one on a quiet node
+  whose days read partial, or one armed most of the fortnight; the
+  replay below read the logged `base_days`, so it measured those too),
+  ≥ 50 successes in the
+  last 24 h, ≥ 3 clients, a lifted network and the same reader bar (the
+  readers of today and yesterday, halved: early in the UTC day, or on a
+  host tracked only since today, that is under one day's reads, so a site
+  of up to ~1000 GETs a day can pass; the replay measured it the same way). It is
+  the farm that reads the page, waits and posts from a fresh endpoint:
+  dreamworld.gr's registration farm (2026-12-13/14, 392 "account created"
+  mails, the node's mail flagged by Hotmail) read neither `fast` nor
+  `seq` and had no full yesterday. The fleet replay of 12-14 (8 nodes,
+  15–29 days, 356 endpoints) put the bar: at 50 only that farm (at 02:26,
+  22 h before it was armed by hand), at 20 two more registration forms, at
+  100 none. Armed from the start (the operator's call: a challenged
+  registration costs a person one click). `why` carries `ok_young`. Guards: a learned
   endpoint, or ≥ 10 % JSON or non-browser POSTs in 24 h.
   The medians are histogram bin upper bounds, compared as such (at the
   3 s ceiling a 3 s bin is fast and a 5 s bin is not). The 3 s ceiling
@@ -492,7 +511,9 @@ Where it differs from the plan above, or fills it in:
   reached that node, so nothing was challenged). In the fleet's logs up to
   then, the one farm that read `fast` above 3 s (a registration form, 0
   successes) also armed on `seq`, 1 h 45 m later. A farm that reads the
-  form page (no `seq`) and waits over 3 s is left to the absolute rule.
+  form page (no `seq`) and waits over 3 s is left to the absolute rule
+  and, on an endpoint with fewer than 7 clean baseline days, to the young
+  rule.
 - **The line** carries `verdict=would_arm|would_shadow` (what
   `abuseshadow.Summarize` counts), `readers=`, `timed=`, `json=`,
   `non_browser=`, `base_days=`, and `would_mark=` (clients with ≥ 2
@@ -526,7 +547,8 @@ Where it differs from the plan above, or fills it in:
   last-seen or a client's last document GET back. Coverage (`started`) restarts after an hour with no request on the
   whole node, so a quiet hour on a quiet node makes that day `partial`
   too, not only a daemon stop. The day counts, the day's armed rule and
-  the finished days are saved; the windows, sets and readers are not.
+  the finished days are saved, and since 2026-12-10 the windows and the
+  readers too.
 
 ### Scoped callers
 
@@ -569,8 +591,8 @@ but F2 needs the per-client mark (below) to matter.
 
 The line, the history row, the surfaces in §6. Read after a week, on a
 stated sample:
-- **Every incident in §1** must read `would_arm=1` (the relative or the
-  absolute rule), except the "unknown cost" ones, which are not counted.
+- **Every incident in §1** must read `would_arm=1` (the relative, the
+  absolute or the young rule), except the "unknown cost" ones, which are not counted.
 - **People's forms must read 0.** The sample is:
   - all `/my-account/` and `wp-login.php?action=register` POSTs on every
     WooCommerce site with real orders;
@@ -602,8 +624,8 @@ whole vhost.
 ahead of P8 S2 and of F1, as the first of the two options below: an
 auto-written traffic rule.
 - **When:** an endpoint's `signal=form_abuse` line reads `would_arm=1`
-  (the relative or the absolute rule; the lift bar is 8 since 2026-12-11,
-  10 before). A learned endpoint never arms.
+  (the relative, the absolute or, since 2026-12-14, the young rule; the
+  lift bar is 8 since 2026-12-11, 10 before). A learned endpoint never arms.
 - **The rule:** one vhost, `path_any` = the endpoint key (its decoded,
   lowercased path plus its routing query keys, matched per parameter),
   `methods` POST, action `challenge_v2`, `match.until` = now + 24 h,
