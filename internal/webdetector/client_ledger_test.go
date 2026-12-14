@@ -234,3 +234,23 @@ func TestPfMismatch(t *testing.T) {
 		}
 	}
 }
+
+// pf / al come from the first page that carried the hints (a HEAD or a
+// fetch GET carries none), path and ref still from the visit's first page.
+func TestClientLedger_HintsFromTheFirstPageCarryingThem(t *testing.T) {
+	l, lines := withClientLedger(t)
+	t0 := time.Date(2026, 12, 14, 20, 0, 0, 0, time.UTC)
+	ua := "mozilla/5.0 (windows nt 10.0; win64; x64) applewebkit/537.36 chrome/131.0.0.0 safari/537.36"
+	l.observe(LogRec{IP: "203.0.113.50", Method: "head", URI: "/first", Status: 200, UA: ua, Ref: "https://www.google.com/"}, "a.gr", t0)
+	l.observe(LogRec{IP: "203.0.113.50", Method: "get", URI: "/second", Status: 200, UA: ua, Platform: 'w', AcceptLang: "el", Accept: 'h'}, "a.gr", t0)
+	l.flush(t0.Add(clientLedgerIdle), nil)
+	if len(*lines) != 1 {
+		t.Fatalf("%q", *lines)
+	}
+	s := (*lines)[0]
+	for _, want := range []string{`"pf":"w"`, `"pf_n":1`, `"pf_mis":0`, `"al":"el"`, `"path":"/first"`, `"ref":"search"`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("no %s in %s", want, s)
+		}
+	}
+}

@@ -64,7 +64,9 @@ package webdetector
 //	                them the ones whose platform contradicts the UA's OS (a
 //	                Windows UA saying "Linux"; o, a UA naming no OS, or
 //	                Android under a desktop Linux UA — a tablet, "request
-//	                desktop site" — is never a mismatch)
+//	                desktop site" — is never a mismatch; the pair cannot be
+//	                read either way, so a Linux desktop claiming Android
+//	                is not counted either: pf_mis 0 is not "clean" there)
 //	al ac_n ac_html the Accept-Language class of the first page that sent the hints (a two-letter
 //	                tag, x, n none sent), the pages with the Accept class,
 //	                of them asking for text/html (a browser's navigation)
@@ -280,7 +282,6 @@ func (l *clientLedgerT) observe(rec LogRec, host string, at time.Time) {
 			v.pageSeen = true
 			v.path = strings.Clone(cutUTF8(path, clientLedgerPathMax))
 			v.ref, v.click = refClass(rec.Ref, host), hasClickID(rec.URI)
-
 			if rec.HdrOrderN > 0 {
 				v.ho, v.hn = rec.HdrOrder, rec.HdrOrderN
 			}

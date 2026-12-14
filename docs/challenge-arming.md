@@ -1096,7 +1096,9 @@ distinct UAs a visit sent (to 8); since 2026-12-14 (log-cfm.lua `page_hints`, th
 / `al` / `ac` / `h2`) a line also carries, from the page GETs, the
 `Sec-CH-UA-Platform` class (`pf`, with `pf_mis` the pages whose platform
 contradicts the UA's OS: a "Windows Chrome" saying Linux; Android under
-a desktop Linux UA, a tablet or "request desktop site", is not one), the
+a desktop Linux UA, a tablet or "request desktop site", is not one, and
+so neither is a Linux desktop claiming Android: that pair reads no way),
+the
 `Accept-Language` class (`al`: the first tag, `x`, or `n` none sent: a
 library sends none) and how many pages asked for `text/html` (`ac_html` of
 `ac_n`), plus the HTTP/2 fingerprint's hash (`h2`, the connection's; never
