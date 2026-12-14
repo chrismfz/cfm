@@ -34,6 +34,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   mails); on the fleet's last 15–29 days it would have armed only there.
 
 ### Fixed
+- Challenged vhosts: an automatic arm carried over a restart or a
+  `detectors.conf` save keeps the score, unique IPs, rps and reasons it
+  armed on in the challenged-vhost list; before, the list read 0 for the
+  whole hold.
 - Form abuse: the absolute rule counts a partial yesterday (a restart day)
   as what it saw; before, a day with a restart more than an hour into it
   (every deploy day) or a quiet node hour kept it from arming.
