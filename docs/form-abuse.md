@@ -324,7 +324,7 @@ These are a starting point for the F0 read, not decided.
 `cfm.abuse_shadow.log`:
 
 ```
-[abuse-shadow] signal=form_abuse host=<h> path=<endpoint key> kind=register|reset|contact|newsletter posts10m= posts24h= ok24h= base=<per day> clients= nets= asns= fast_p50=<ms> fast_site_p50=<ms> seq=<pct> ajax=<pct> st=<200:n,302:n,4xx:n> lift_net=<cidr>:<x>:<pct> lift_asn=<asn>:<x>:<pct> would_arm=0|1 rule=relative|absolute why=<terms>
+[abuse-shadow] signal=form_abuse host=<h> path=<endpoint key> kind=register|reset|contact|newsletter posts10m= posts24h= ok24h= base=<per day> clients= nets= asns= fast_p50=<ms> fast_site_p50=<ms> seq=<pct> ajax=<pct> st=<200:n,302:n,4xx:n> lift_net=<cidr>:<x>:<pct> lift_asn=<asn>:<x>:<pct> would_arm=0|1 rule=relative|absolute|young why=<terms>
 ```
 
 - **When it is written:** only above a floor (`posts24h ≥ 10`), so quiet
@@ -479,10 +479,21 @@ Where it differs from the plan above, or fills it in:
   clients and ≥ 3 known POSTs): a bot that never fetched the page has no
   delay to measure. The lift leg needs a network or an ASN with a known
   lift ≥ 8 holding ≥ 50 % of the POSTs. The absolute rule: ≥ 5 successes
-  in the last 24 h and ≥ 5 yesterday (wholly counted: a missing or
-  partial yesterday never meets it), a lifted
-  network, and
-  known readers under 500 document GETs a day. Guards: a learned
+  in the last 24 h and ≥ 5 yesterday (a missing yesterday never meets
+  it; a partial one counts as what it saw, a lower bound, since
+  2026-12-14: on 12-14 the fleet restarted four times and no endpoint read
+  a full yesterday), a lifted network, and known readers under 500
+  document GETs a day. The young rule (2026-12-14): an endpoint with
+  fewer baseline days than the relative rule needs, ≥ 50 successes in the
+  last 24 h, ≥ 3 clients, a lifted network and the same reader bar. It is
+  the farm that reads the page, waits and posts from a fresh endpoint:
+  dreamworld.gr's registration farm (2026-12-13/14, 392 "account created"
+  mails, the node's mail flagged by Hotmail) read neither `fast` nor
+  `seq` and had no full yesterday. The fleet replay of 12-14 (8 nodes,
+  15–29 days, 356 endpoints) put the bar: at 50 only that farm (at 02:26,
+  22 h before it was armed by hand), at 20 two more registration forms, at
+  100 none. Armed from the start (the operator's call: a challenged
+  registration costs a person one click). `why` carries `ok_young`. Guards: a learned
   endpoint, or ≥ 10 % JSON or non-browser POSTs in 24 h.
   The medians are histogram bin upper bounds, compared as such (at the
   3 s ceiling a 3 s bin is fast and a 5 s bin is not). The 3 s ceiling
@@ -602,8 +613,8 @@ whole vhost.
 ahead of P8 S2 and of F1, as the first of the two options below: an
 auto-written traffic rule.
 - **When:** an endpoint's `signal=form_abuse` line reads `would_arm=1`
-  (the relative or the absolute rule; the lift bar is 8 since 2026-12-11,
-  10 before). A learned endpoint never arms.
+  (the relative, the absolute or, since 2026-12-14, the young rule; the
+  lift bar is 8 since 2026-12-11, 10 before). A learned endpoint never arms.
 - **The rule:** one vhost, `path_any` = the endpoint key (its decoded,
   lowercased path plus its routing query keys, matched per parameter),
   `methods` POST, action `challenge_v2`, `match.until` = now + 24 h,

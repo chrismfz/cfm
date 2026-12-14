@@ -1312,3 +1312,74 @@ func TestFormAbuse_ResetCountsTheRequestOnly(t *testing.T) {
 		}
 	}
 }
+
+// The young rule (2026-12-14): a new endpoint's registration farm that
+// reads the form page and waits (neither fast nor seq) arms on >=
+// formYoungOK successes in 24 h from a lifted network; below it, nothing.
+// dreamworld.gr's 12-14 farm: 6 addresses of one /24, a page read ~10 s
+// before each POST, ~350 accounts in a day.
+func TestFormAbuse_YoungRule(t *testing.T) {
+	for _, tc := range []struct {
+		n    int
+		want bool
+	}{{formYoungOK - 1, true}, {formYoungOK - 2, false}} { // + the opening POST: ok24h = formYoungOK, formYoungOK-1
+		l, _, lines := formTestLedger(t)
+		host := "shop.example.gr"
+		t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+		formPost(l, "62.0.0.10", host, "/my-account/", "https://shop.example.gr/my-account/", formRegOK, 302, t0)
+		for k := 0; k < 6; k++ { // an audience that outweighs the farm's own reads
+			formSeedReaders(l, host, t0.Add(time.Duration(1+k*100)*time.Minute))
+		}
+		for i := 0; i < tc.n; i++ {
+			ip := fmt.Sprintf("31.59.168.%d", 10+i%6)
+			at := t0.Add(time.Duration(20+i*12) * time.Minute)
+			formGet(l, ip, host, "/", at.Add(-time.Minute)) // a page first: neither fast nor seq
+			formGet(l, ip, host, "/my-account/?action=register", at)
+			formPost(l, ip, host, "/my-account/?action=register", "https://shop.example.gr/my-account/?action=register", formRegOK, 302, at.Add(10*time.Second))
+		}
+		arms := l.tick(t0.Add(time.Duration(30+tc.n*12) * time.Minute))
+		if len(*lines) == 0 {
+			t.Fatalf("n=%d: no line", tc.n)
+		}
+		ln := (*lines)[len(*lines)-1]
+		got := len(arms) == 1 && arms[0].WouldArm
+		if got != tc.want || strings.Contains(ln, "rule=young") != tc.want {
+			t.Errorf("n=%d: armed %v, want %v: %s", tc.n, got, tc.want, ln)
+		}
+		if formWhyHas(ln, "fast") || formWhyHas(ln, "seq") {
+			t.Errorf("n=%d: the farm read fast / seq, the test does not test the young rule: %s", tc.n, ln)
+		}
+	}
+}
+
+// A partial yesterday counts for the absolute rule as what it saw (a lower
+// bound): a restart day with >= formAbsOK successes meets it.
+func TestFormAbuse_AbsoluteTakesAPartialYesterday(t *testing.T) {
+	l, _, lines := formTestLedger(t)
+	host := "shop.example.gr"
+	day1 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC) // starts mid-day: partial
+	formPost(l, "62.0.0.10", host, "/my-account/", "https://shop.example.gr/my-account/", formRegOK, 302, day1)
+	formSeedReaders(l, host, day1.Add(time.Minute))
+	post := func(at time.Time, i int) {
+		ip := fmt.Sprintf("31.59.168.%d", 10+i%6)
+		formGet(l, ip, host, "/", at.Add(-time.Minute))
+		formGet(l, ip, host, "/my-account/?action=register", at)
+		formPost(l, ip, host, "/my-account/?action=register", "https://shop.example.gr/my-account/?action=register", formRegOK, 302, at.Add(10*time.Second))
+	}
+	for i := 0; i < 8; i++ {
+		post(day1.Add(time.Duration(30+i*60)*time.Minute), i)
+	}
+	day2 := time.Date(2026, 12, 10, 0, 30, 0, 0, time.UTC)
+	formSeedReaders(l, host, day2)
+	for i := 0; i < 8; i++ {
+		post(day2.Add(time.Duration(20+i*30)*time.Minute), i)
+	}
+	l.tick(day2.Add(5 * time.Hour))
+	if len(*lines) == 0 {
+		t.Fatal("no line")
+	}
+	ln := (*lines)[len(*lines)-1]
+	if !strings.Contains(ln, "rule=absolute") {
+		t.Errorf("a partial yesterday with %d successes: %s", 8, ln)
+	}
+}

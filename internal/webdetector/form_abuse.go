@@ -92,8 +92,16 @@ const (
 	formSeqPct        = 80
 	formAbsOK         = 5
 	formAbsReadersDay = 500 // a "small reader audience": fewer document GETs a day
-	formGuardPct      = 10  // JSON / non-browser share that keeps an endpoint unarmed
-	formMarkOK        = 2   // successes from one client in 24 h: would_mark
+	// formYoungOK: the young rule (2026-12-14), an endpoint with fewer than
+	// formBaseDaysYoung days of baseline (a new form, or its first day under
+	// a farm) and this many successes in 24 h, with the absolute rule's other
+	// terms. The fleet replay of 12-14 (8 nodes, 15-29 days of form_abuse
+	// lines, 356 endpoints): at 50 only dreamworld.gr's registration farm
+	// (52 at 02:26 on 12-14, 22 h before it was armed by hand), at 20 two
+	// more registration forms, at 100 none.
+	formYoungOK  = 50
+	formGuardPct = 10 // JSON / non-browser share that keeps an endpoint unarmed
+	formMarkOK   = 2  // successes from one client in 24 h: would_mark
 	// posts to one known endpoint from one client in a day that write a
 	// form_abuse_client row on their own (a person sends a form once or
 	// twice, or a few more times past a validation error)
@@ -1413,12 +1421,23 @@ func (l *formLedger) rulesLocked(ep *formEP, r *FormAbuseReading, lifted bool, l
 	}
 	rel := r.Posts24h >= formFloor24h && r.Posts24h >= formRelMult*r.Base &&
 		r.Clients >= formMinClients && (fast || seq) && lifted
+	// yesterday's successes; a partial yesterday (a restart, a late close)
+	// counts as what it saw: a lower bound, so >= formAbsOK there is >=
+	// formAbsOK for the whole day (a partial day is still never a baseline
+	// day). Excluded, every deploy day failed the rule: on 12-14 the fleet
+	// restarted four times, and dreamworld.gr's farm read no full day.
 	prevOK := -1
-	if n := len(ep.days); n > 0 && ep.days[n-1].Day == ep.day-1 && !ep.days[n-1].Partial {
+	if n := len(ep.days); n > 0 && ep.days[n-1].Day == ep.day-1 {
 		prevOK = ep.days[n-1].OK
 	}
 	abs := r.OK24h >= formAbsOK && prevOK >= formAbsOK && lifted &&
 		lv.known() && r.Readers/2 < formAbsReadersDay
+	// young: the first days of an endpoint, before a baseline or a full
+	// yesterday exist, under a farm that reads the form page and waits
+	// (neither fast nor seq): many successes from a lifted network to a
+	// small audience's site
+	young := r.BaseDays < formBaseDaysYoung && r.OK24h >= formYoungOK && r.Clients >= formMinClients &&
+		lifted && lv.known() && r.Readers/2 < formAbsReadersDay
 	switch {
 	case rel:
 		r.Rule = "relative"
@@ -1426,6 +1445,9 @@ func (l *formLedger) rulesLocked(ep *formEP, r *FormAbuseReading, lifted bool, l
 	case abs:
 		r.Rule = "absolute"
 		why = append(why, "ok_days")
+	case young:
+		r.Rule = "young"
+		why = append(why, "ok_young")
 	}
 	guard := false
 	if ep.learned {
@@ -1440,7 +1462,7 @@ func (l *formLedger) rulesLocked(ep *formEP, r *FormAbuseReading, lifted bool, l
 		why = append(why, "!non_browser")
 		guard = true
 	}
-	r.WouldArm = (rel || abs) && !guard
+	r.WouldArm = (rel || abs || young) && !guard
 	if len(why) == 0 {
 		why = append(why, "-")
 	}
@@ -1541,8 +1563,8 @@ func (l *formLedger) clientRowsLocked(ep *formEP, day int64, dayPosts int, parti
 // formThresholds is the rules' thresholds, carried in every row (operator
 // policy: withheld from scoped callers).
 func formThresholds() string {
-	return fmt.Sprintf("floor=%d,rel=%dx,clients=%d,fast_ms=%d,lift=%.0f,lift_share=%d,seq=%d,abs_ok=%d,abs_readers=%d,guard=%d,mark=%d",
-		formFloor24h, formRelMult, formMinClients, formFastBarMs, formLiftArm, formLiftSharePct, formSeqPct, formAbsOK, formAbsReadersDay, formGuardPct, formMarkOK)
+	return fmt.Sprintf("floor=%d,rel=%dx,clients=%d,fast_ms=%d,lift=%.0f,lift_share=%d,seq=%d,abs_ok=%d,abs_readers=%d,young_ok=%d,guard=%d,mark=%d",
+		formFloor24h, formRelMult, formMinClients, formFastBarMs, formLiftArm, formLiftSharePct, formSeqPct, formAbsOK, formAbsReadersDay, formYoungOK, formGuardPct, formMarkOK)
 }
 
 // netASNLocked is a reader network's ASN from a two-generation cache (a
