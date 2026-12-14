@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.14
+
 ### Added
 - **The edge config includes `/etc/cfm-edge/cfm-body.con[f]`, for a
   cfm-edge canary running the experimental Rust module** (`ngx_cfm`,
@@ -29,8 +33,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `.rust` cfm-edge build, and removes it before going back to a normal
   build, which refuses `cfm_body` (cfm-edge `modules/ngx_cfm/README.md`,
   "Canary").
-
-## 2026.12.14
 
 ### Added
 - **What a WAF-cut body is made of, logged (shadow, edge).** For a
