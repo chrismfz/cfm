@@ -544,7 +544,10 @@ is the decision log it cites, not a chat):
 - **lua-nginx-module workarounds** that exist because the upstream module
   could not be changed (the `shdict:incr` crc32-collision loss behind
   `cfm_shdict.incr`; `raw_header()` refusing HTTP/2): fix them in cfm-edge's
-  copy and keep the CFM-side helper until every node runs that build.
+  copy and keep the CFM-side helper until every node runs that build. The
+  incr one is fixed (cfm-edge #50, `patches/lua-nginx-module/0001`): a new
+  key went into the tree before its bytes, so a crc32 tie filed it where no
+  lookup finds it; measured unpatched, both colliding keys stop counting.
 
 New ideas this opens (operator discussions, 2026-12-13 / 14), none started.
 A reading ships shadow first, by the rules below; the tooling items come
@@ -765,7 +768,8 @@ it at all):
    2026-12-14); what a cut body is made of (`kind=parts`, shipped to read
    for a day); gixy-ng in CI, report-only.
 1. Small, no module: the `shdict:incr` fix in cfm-edge's lua-nginx-module
-   copy (the CFM helper stays until every node runs it); the QUIC
+   copy (done 2026-12-14, cfm-edge #50; the CFM helper stays until every
+   node runs it); the QUIC
    fingerprint from ext 57, if the hook covers every QUIC handshake;
    per-vhost / per-tenant accounting in Lua and shdict for `cfm webtop`.
 2. Daemon and edge together: the pre-handshake reject (a hello-time key and
