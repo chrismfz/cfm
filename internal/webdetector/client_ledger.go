@@ -71,11 +71,20 @@ package webdetector
 //	                tag, x, n none sent), the pages with the Accept class,
 //	                of them asking for text/html (a browser's navigation)
 //	h2              the last HTTP/2 fingerprint's hash (a connection's)
-//	pre             on a challenged visit: the counts above (n … ac_html)
-//	                up to and including its first challenged request,
-//	                with its time ("at"): what the edge knew when it
-//	                challenged, never what the solve or the site set after.
-//	                Absent on a visit the edge never challenged.
+//	pre             on a line whose visit the edge challenged
+//	                (cfm_challenge*): the counts above (n … ac_html), and
+//	                pf / al / ja4n, up to and including its first
+//	                challenged request (its own cookies counted whatever
+//	                the challenge answered), with its time ("at"): what
+//	                the edge knew when it challenged, never what the solve
+//	                or the site set after. Only pre.* is pre-challenge:
+//	                ja4n, h2, trt, pf, al and the first page's fields on
+//	                the line may come from after it. Absent when this
+//	                line's visit was not challenged in it (a later line of
+//	                a client challenged earlier, split at 30 min or after
+//	                an idle gap, has none), and on a panel listener's
+//	                challenge or an unsolicited one (no cfm_challenge*
+//	                request).
 //	ref click path  the first page's Referer class (none / int / ext /
 //	                mail / search / social, by the Referer's host), a click id in
 //	                its query, its path (cut; lower-cased, as the daemon
@@ -313,7 +322,10 @@ func (l *clientLedgerT) observe(rec LogRec, host string, at time.Time) {
 				v.acHTML++
 			}
 		}
-		if rec.CookiesKnown && (rec.Status/100 == 2 || rec.Status == 304) {
+		// a page the site answered, or the challenged request itself (the
+		// challenge server answers it 302: its cookies are what the edge
+		// saw when it challenged)
+		if rec.CookiesKnown && (rec.Status/100 == 2 || rec.Status == 304 || challenged) {
 			v.ckN++
 			if c := int32(rec.Cookies); c > 0 {
 				v.ckAny = true
@@ -368,7 +380,8 @@ func (l *clientLedgerT) observe(rec LogRec, host string, at time.Time) {
 		v.pre = &clientPre{at: at, n: v.n, pages: v.pages, assets: v.assets, posts: v.posts,
 			sfN: v.sfN, sfMode: v.sfMode, sfCHUA: v.sfCHUA, ckN: v.ckN, ckAny: v.ckAny, ckMax: v.ckMax,
 			relayN: v.relayN, relay: v.relay, synN: v.synN, synMis: v.synMis,
-			pfN: v.pfN, pfMis: v.pfMis, acN: v.acN, acHTML: v.acHTML}
+			pfN: v.pfN, pfMis: v.pfMis, acN: v.acN, acHTML: v.acHTML,
+			pf: v.pf, al: v.al, ja4n: v.ja4n}
 	}
 }
 
@@ -384,31 +397,37 @@ type clientPre struct {
 	synN, synMis        int32
 	pfN, pfMis          int32
 	acN, acHTML         int32
+	pf                  byte
+	al, ja4n            string
 }
 
 // preLine is the "pre" object of a ledger line: the counts the edge had
-// when it first challenged the visit (always written, zeros included:
-// at the challenge they were the counts).
+// when it first challenged the visit. at / n / pages / assets / posts are
+// always written; a reading is absent when it was not reported, as on the
+// line itself (never a zero for an unknown).
 type preLine struct {
 	At     string `json:"at"`
 	N      int32  `json:"n"`
 	Pages  int32  `json:"pages"`
 	Assets int32  `json:"assets"`
 	Posts  int32  `json:"posts"`
-	SfN    int32  `json:"sf_n"`
-	SfMode int32  `json:"sf_mode"`
-	SfCHUA int32  `json:"sf_chua"`
-	CkN    int32  `json:"ck_n"`
-	CkAny  bool   `json:"ck_any"`
-	CkMax  int32  `json:"ck_max"`
-	RelayN int32  `json:"relay_n"`
-	Relay  int32  `json:"relay"`
-	SynN   int32  `json:"syn_n"`
-	SynMis int32  `json:"syn_mis"`
-	PfN    int32  `json:"pf_n"`
-	PfMis  int32  `json:"pf_mis"`
-	AcN    int32  `json:"ac_n"`
-	AcHTML int32  `json:"ac_html"`
+	SfN    *int32 `json:"sf_n,omitempty"`
+	SfMode *int32 `json:"sf_mode,omitempty"`
+	SfCHUA *int32 `json:"sf_chua,omitempty"`
+	CkN    *int32 `json:"ck_n,omitempty"`
+	CkAny  *bool  `json:"ck_any,omitempty"`
+	CkMax  *int32 `json:"ck_max,omitempty"`
+	RelayN *int32 `json:"relay_n,omitempty"`
+	Relay  *int32 `json:"relay,omitempty"`
+	SynN   *int32 `json:"syn_n,omitempty"`
+	SynMis *int32 `json:"syn_mis,omitempty"`
+	PfN    *int32 `json:"pf_n,omitempty"`
+	PfMis  *int32 `json:"pf_mis,omitempty"`
+	AcN    *int32 `json:"ac_n,omitempty"`
+	AcHTML *int32 `json:"ac_html,omitempty"`
+	PF     string `json:"pf,omitempty"`
+	AL     string `json:"al,omitempty"`
+	JA4N   string `json:"ja4n,omitempty"`
 }
 
 // pfMismatch reports a Sec-CH-UA-Platform class that contradicts the UA's
@@ -682,10 +701,31 @@ func (v *clientVisit) line(now time.Time, geo func(string) clientGeo) string {
 		c.H2 = fmt.Sprintf("%08x", v.h2)
 	}
 	if p := v.pre; p != nil {
-		c.Pre = &preLine{At: p.at.UTC().Format(time.RFC3339), N: p.n, Pages: p.pages, Assets: p.assets, Posts: p.posts,
-			SfN: p.sfN, SfMode: p.sfMode, SfCHUA: p.sfCHUA, CkN: p.ckN, CkAny: p.ckAny, CkMax: p.ckMax,
-			RelayN: p.relayN, Relay: p.relay, SynN: p.synN, SynMis: p.synMis,
-			PfN: p.pfN, PfMis: p.pfMis, AcN: p.acN, AcHTML: p.acHTML}
+		pl := &preLine{At: p.at.UTC().Format(time.RFC3339), N: p.n, Pages: p.pages, Assets: p.assets, Posts: p.posts,
+			AL: p.al, JA4N: p.ja4n}
+		if p.sfN > 0 {
+			pl.SfN, pl.SfMode, pl.SfCHUA = i32p(p.sfN), i32p(p.sfMode), i32p(p.sfCHUA)
+		}
+		if p.ckN > 0 {
+			any := p.ckAny
+			pl.CkN, pl.CkAny, pl.CkMax = i32p(p.ckN), &any, i32p(p.ckMax)
+		}
+		if p.relayN > 0 {
+			pl.RelayN, pl.Relay = i32p(p.relayN), i32p(p.relay)
+		}
+		if p.synN > 0 {
+			pl.SynN, pl.SynMis = i32p(p.synN), i32p(p.synMis)
+		}
+		if p.pfN > 0 {
+			pl.PfN, pl.PfMis = i32p(p.pfN), i32p(p.pfMis)
+		}
+		if p.acN > 0 {
+			pl.AcN, pl.AcHTML = i32p(p.acN), i32p(p.acHTML)
+		}
+		if p.pf != 0 {
+			pl.PF = string(p.pf)
+		}
+		c.Pre = pl
 	}
 	if v.hn > 0 {
 		c.HO, c.HN = fmt.Sprintf("%08x", v.ho), v.hn

@@ -263,7 +263,9 @@ func TestClientLedger_PreChallenge(t *testing.T) {
 	ua := "mozilla/5.0 (windows nt 10.0; win64; x64) applewebkit/537.36 chrome/131.0.0.0 safari/537.36"
 	ip := "203.0.113.60"
 	l.observe(LogRec{IP: ip, Method: "get", URI: "/a", Status: 200, UA: ua, HdrKnown: true, Hdr: hdrTLS | hdrMode, CookiesKnown: true}, "a.gr", t0)
-	l.observe(LogRec{IP: ip, Method: "get", URI: "/b", Status: 403, UA: ua, UpstreamName: "cfm_challenge", HdrKnown: true, Hdr: hdrTLS | hdrMode}, "a.gr", t0.Add(time.Second))
+	// the challenge server answers the challenged request 302; its own
+	// cookies count
+	l.observe(LogRec{IP: ip, Method: "get", URI: "/b", Status: 302, UA: ua, UpstreamName: "cfm_challenge", HdrKnown: true, Hdr: hdrTLS | hdrMode, CookiesKnown: true, Cookies: 1}, "a.gr", t0.Add(time.Second))
 	l.observe(LogRec{IP: ip, Method: "post", URI: "/__cfm_verify", Status: 303, UA: ua}, "a.gr", t0.Add(2*time.Second))
 	for i := 0; i < 3; i++ { // after the solve: the site's cookies, assets
 		l.observe(LogRec{IP: ip, Method: "get", URI: "/c", Status: 200, UA: ua, CookiesKnown: true, Cookies: 4, HdrKnown: true, Hdr: hdrTLS | hdrMode}, "a.gr", t0.Add(3*time.Second))
@@ -288,12 +290,34 @@ func TestClientLedger_PreChallenge(t *testing.T) {
 	if !ok {
 		t.Fatalf("no pre: %v", got)
 	}
-	for k, want := range map[string]any{"n": 2.0, "pages": 2.0, "assets": 0.0, "sf_n": 2.0, "sf_mode": 2.0, "ck_n": 1.0, "ck_any": false, "at": "2026-12-14T20:00:01Z"} {
+	for k, want := range map[string]any{"n": 2.0, "pages": 2.0, "assets": 0.0, "sf_n": 2.0, "sf_mode": 2.0, "ck_n": 2.0, "ck_any": true, "ck_max": 1.0, "at": "2026-12-14T20:00:01Z"} {
 		if pre[k] != want {
 			t.Errorf("pre.%s = %v, want %v", k, pre[k], want)
 		}
 	}
-	if got["ck_any"] != true || got["assets"] != 3.0 || got["n"] != 9.0 {
+	if got["ck_any"] != true || got["ck_max"] != 4.0 || got["assets"] != 3.0 || got["n"] != 9.0 {
 		t.Errorf("the whole visit: %v", got)
+	}
+	for _, k := range []string{"relay_n", "syn_n", "pf_n", "ac_n", "pf", "al", "ja4n"} {
+		if _, ok := pre[k]; ok {
+			t.Errorf("pre.%s written though not reported: %v", k, pre)
+		}
+	}
+
+	// challenged at its first request, with no cookie and no header bits:
+	// pre holds the counts, and no reading it never had
+	*lines = nil
+	l.observe(LogRec{IP: "203.0.113.62", Method: "get", URI: "/", Status: 302, UA: ua, UpstreamName: "cfm_challenge", CookiesKnown: true}, "a.gr", t0)
+	l.flush(t0.Add(clientLedgerIdle), nil)
+	var m map[string]any
+	if len(*lines) != 1 || json.Unmarshal([]byte((*lines)[0]), &m) != nil {
+		t.Fatalf("%q", *lines)
+	}
+	p2 := m["pre"].(map[string]any)
+	if p2["n"] != 1.0 || p2["ck_n"] != 1.0 || p2["ck_any"] != false {
+		t.Errorf("first-request challenge: %v", p2)
+	}
+	if _, ok := p2["sf_n"]; ok {
+		t.Errorf("sf_n written though not reported: %v", p2)
 	}
 }
