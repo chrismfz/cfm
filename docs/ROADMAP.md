@@ -649,9 +649,9 @@ before the first module.
   `modules/ngx_cfm/README.md`. libFuzzer + ASan on the body parser is done
   (2026-12-14, cfm-edge `make fuzz-body`; it found the part's Content-Type
   reaching the facts line unfiltered, fixed); Test::Nginx for the patches
-  is done too (2026-12-14, cfm-edge #46); still open before a module
-  reaches the fleet: its Test::Nginx cases and a no-pool + ASan nginx
-  build for the canary (the items below).
+  and the module is done too (2026-12-14, cfm-edge #46, #47); still open
+  before a module reaches the fleet: a no-pool + ASan nginx build for the
+  canary (the item below).
 - **Rust in the cfm-edge build** — [canary, 2026-12-14] (cfm-edge #42 the
   crate, #43 the module). `ngx_cfm` reads every request body, whole and as
   it arrives (Content-Length, chunked, HTTP/2, HTTP/3, and across internal
@@ -678,8 +678,8 @@ before the first module.
   - **Later jobs, each its own decision**: the sslcollector cert store in
     the module, one per master instead of one per worker (§9d); the
     per-request readings as variables (above).
-- **Test::Nginx for patches and modules** — [patches done 2026-12-14,
-  cfm-edge #46; the module's cases next] (`openresty/test-nginx`, operator
+- **Test::Nginx for patches and modules** — [done 2026-12-14: patches
+  cfm-edge #46, `ngx_cfm` #47] (`openresty/test-nginx`, operator
   2026-12-14). cfm-edge `tests/t` (`make test-nginx`, in `test-all` and
   CI) sends each patch the inputs curl cannot:
   - `$cfm_h2fp`: hand-written HTTP/2 prefaces;
@@ -688,9 +688,13 @@ before the first module.
   - `$cfm_tls_rtt`: proxy_ssl, full and resumed.
 
   A worker crash fails every case. It runs on Debian 13 (EL has no
-  `perl-Test-Base` without EPEL). Still open: `ngx_cfm`'s cases (a body
-  past 32 KB, chunked, cut short, `cfm_body off`, an internal redirect,
-  HTTP/2 DATA), run only in the build that has the module.
+  `perl-Test-Base` without EPEL). `ngx_cfm`'s cases run only in the build
+  that has the module: the same body as Content-Length, chunked, delayed
+  pieces, HTTP/2 DATA, unbuffered, after an `error_page` redirect and an
+  `ngx.exec` gives one facts line; a cut body `partial=1`; `past=1`; off,
+  a GET, a 403 and a 413 `-`. They found that `log_by_lua` read a cut
+  body's line empty (lua's log handler ran first; fixed in #47 by making
+  `ngx_cfm` an `HTTP_AUX_FILTER` module, as lua is).
 - **A no-pool + ASan build for tests and the canary** — [idea, before the
   first module]. nginx's pool allocator hides use-after-free and overreads
   from valgrind / ASan; `openresty/no-pool-nginx` removes it, but its
