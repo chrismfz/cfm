@@ -78,7 +78,7 @@ package webdetector
 //	h2              the last HTTP/2 fingerprint's hash (a connection's)
 //	pre             on a line whose visit the edge challenged
 //	                (cfm_challenge*): the counts above (n … ac_html), and
-//	                pf / al / ja4n, up to and including its first
+//	                pf / al / ja4n / qtp, up to and including its first
 //	                challenged request (its own cookies counted when it is
 //	                a page GET / HEAD, whatever the challenge answered),
 //	                with its time ("at"): what the edge knew when it
@@ -391,7 +391,7 @@ func (l *clientLedgerT) observe(rec LogRec, host string, at time.Time) {
 			sfN: v.sfN, sfMode: v.sfMode, sfCHUA: v.sfCHUA, ckN: v.ckN, ckAny: v.ckAny, ckMax: v.ckMax,
 			relayN: v.relayN, relay: v.relay, synN: v.synN, synMis: v.synMis,
 			pfN: v.pfN, pfMis: v.pfMis, acN: v.acN, acHTML: v.acHTML,
-			pf: v.pf, al: v.al, ja4n: v.ja4n}
+			pf: v.pf, al: v.al, ja4n: v.ja4n, qtp: v.qtp}
 	}
 }
 
@@ -409,6 +409,7 @@ type clientPre struct {
 	acN, acHTML         int32
 	pf                  byte
 	al, ja4n            string
+	qtp                 string
 }
 
 // preLine is the "pre" object of a ledger line: the counts the edge had
@@ -438,6 +439,7 @@ type preLine struct {
 	PF     string `json:"pf,omitempty"`
 	AL     string `json:"al,omitempty"`
 	JA4N   string `json:"ja4n,omitempty"`
+	QTP    string `json:"qtp,omitempty"`
 }
 
 // pfMismatch reports a Sec-CH-UA-Platform class that contradicts the UA's
@@ -713,7 +715,7 @@ func (v *clientVisit) line(now time.Time, geo func(string) clientGeo) string {
 	}
 	if p := v.pre; p != nil {
 		pl := &preLine{At: p.at.UTC().Format(time.RFC3339), N: p.n, Pages: p.pages, Assets: p.assets, Posts: p.posts,
-			AL: p.al, JA4N: p.ja4n}
+			AL: p.al, JA4N: p.ja4n, QTP: p.qtp}
 		if p.sfN > 0 {
 			pl.SfN, pl.SfMode, pl.SfCHUA = i32p(p.sfN), i32p(p.sfMode), i32p(p.sfCHUA)
 		}
