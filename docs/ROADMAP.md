@@ -533,9 +533,45 @@ is a shadow reading first, by the rules below:
   A local, real-time solver-farm reading that feeds cfm-web's
   `fingerprints` instead of waiting for it.
 - **Per-tenant accounting at the edge** — [idea]. Requests, origin time and
-  bytes per cPanel user in shared memory: the `cost` of
-  `challenge-arming.md` §4.4 (G0.2), and "who loads this server" for
-  `whats_wrong` without parsing logs.
+  bytes per vhost and per cPanel user in shared memory: the `cost` of
+  `challenge-arming.md` §4.4 (G0.2), "who loads this server" for
+  `whats_wrong` without parsing logs, and a live view for `cfm webtop`
+  plus its history. Borrow the design of `vozlt/nginx-module-vts`
+  (per-vhost traffic status in shm; reviewed 2026-12-14), not its code.
+- **Load-aware protection: shed the bots, not the people** — [idea]
+  (operator 2026-12-14; the idea of Alibaba's `nginx-http-sysguard`). When a
+  vhost's origin is under pressure (its upstream time rising, the account's
+  LVE / PHP-FPM saturated, CPU steal on a VM) the edge answers by client
+  class instead of the same for all: a verified crawler gets `429` with
+  `Retry-After` (crawlers slow down on it; never a 403, which costs the
+  site its ranking), an unverified bot or uncleared automation is
+  throttled or challenged, a cleared client and the tenant's own logged-in
+  admin pass. The pieces exist apart (the meta-crawler `limit_req`,
+  `internal/goodbot`, clearance, `under-attack-mode.md`); the missing part
+  is the pressure reading per vhost and the class ladder. Shadow as
+  `would_shed` first.
+- **A bot score at the edge, feeding decisions** — [idea] (operator
+  2026-12-14; reading `myguard-labs/nginx-http-sentinel-module` for
+  signals). One per-client score from what is already measured (the stack
+  mismatches of G1c, per-connection behaviour, `ip_reputation`, goodbot
+  verification), read by the load-aware ladder above and by the
+  webdetector: an alert on suspicious behaviour first, then throttle,
+  challenge, 403. The doctrine holds: the score is shadow until a fleet read
+  says otherwise, and no fingerprint or datacenter ASN alone ever drives an
+  adverse step.
+- **A clearance cookie seen from many fingerprints** — [idea] (the idea of
+  Session-Binding-Proxy, reviewed 2026-12-14). A farm that solves once and
+  shares the `cfm_clearance` across its pool shows one cookie from many
+  (ja4, tcpfp) pairs and addresses. A reading only (a HyperLogLog per
+  cookie): a browser update changes the JA4, so it never binds or revokes
+  on its own. Binding the token to a /24 or /64 was rejected (`challenge.md`
+  2026-12-07, N4); binding to a fingerprint is not that.
+- **gixy-ng on the edge config** — [idea] (`dvershinin/gixy`, operator
+  2026-12-14). Static analysis of `configs/cfm-edge.conf` and the panel
+  listeners' template: alias traversal, an `add_header` lost by
+  inheritance, `$host` in a redirect, a variable `proxy_pass`, an
+  unanchored regex. In CI, report-only first (the Lua-set variables will
+  give it false positives), a failing check once the list is clean.
 - **Slow attacks by minimum rate, not a fixed timeout** — [idea].
   `client_body_timeout` / `send_timeout` are 300 s so that account
   transfers pass; a bytes-per-second floor per connection, with the
