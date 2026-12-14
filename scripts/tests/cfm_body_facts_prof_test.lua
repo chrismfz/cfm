@@ -45,16 +45,29 @@ _G.ngx = {
   log = function(_, ...) logs[#logs + 1] = table.concat({ ... }) end,
 }
 
--- Busy work the clock can see (a few hundred microseconds).
-local function spin(n)
-  local x = 0
-  for i = 1, n do x = x + (i % 7) end
-  return x
-end
+-- A virtual monotonic clock: the module reads clock_gettime through the FFI,
+-- so the test hands it an FFI whose clock moves only when spin() says so.
+-- On the real clock the order checks below failed about 1 run in 40 in CI
+-- (a cold, interpreted spin outlasting a warm one; the runner's own noise).
+local clock_us = 1000000
+package.loaded["ffi"] = {
+  abi = function(what) return what == "64bit" end,
+  os = "Linux",
+  cdef = function() end,
+  new = function() return {} end,
+  C = { cfm_bf_clock_gettime = function(_, ts)
+    ts[0] = math.floor(clock_us / 1e6)
+    ts[1] = (clock_us % 1e6) * 1000
+    return 0
+  end },
+}
+
+-- Work the clock can see: n microseconds of it.
+local function spin(n) clock_us = clock_us + n / 1000 end
 
 local det = {}
 function det.detect_slow(a, b) spin(300000); return a, b, "three" end
-function det.detect_fast() return true end
+function det.detect_fast() spin(1000); return true end
 function det.detect_outer() spin(100000); return det.detect_slow(1, 2) end -- calls through the table
 function det.detect_raise() error("boom") end
 det.CONSTANT = 7
@@ -63,6 +76,7 @@ package.loaded["cfm_waf_detectors"] = det
 package.loaded["cfm_waf_util"] = util
 
 local bf = require("cfm_body_facts")
+package.loaded["ffi"] = nil -- the rest of the run gets the real one
 local W = bf.WINDOW
 local w = math.floor(now / W)
 local function k(...) return bf._key(w, ...) end
