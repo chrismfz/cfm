@@ -20,7 +20,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- Challenge vhost list (`/api/v1/challenge/vhosts`, and the single-vhost
+  read for an admin): each automatically challenged vhost now carries `arm`,
+  the arm ledger's record of what armed it (`trigger`: score_on, uniqip_on
+  or uniqip_max), with what (the score and unique IPs at the arm, its
+  re-arm streak) and its counts so far (challenged, solved, rejects, asks,
+  clicks). It survives a restart: after the 2026-12-15 deploy every live
+  automatic arm in the fleet read score 0 / uniq_ip 0 / rps 0
+  (`auto_rehydrated`), and the list never said which trigger armed it.
+  Admin only; absent for a manual arm. cfm-web's "Currently challenged"
+  reads it.
 
 ## 2026.12.14
 

@@ -191,6 +191,10 @@ is what the handler adds on top. Handler files are under `internal/webdetector/`
   detection's own readings, operator policy like the arm ledger's `shadow`.
   `/api/v1/challenge/vhosts` (admin-only) carries it too, and
   `/api/v1/challenge/vhost` (scoped or admin) only for an admin caller.
+  The same two endpoints carry `arm` (2026-12-15, `vhost_arm_view.go`: the
+  host's own open automatic arm from the arm ledger, its trigger, score and
+  uniq_ip at the arm and its counts so far) on the same terms: the list is
+  admin-only, the single-vhost read decorates it for an admin caller only.
   The rows' plain readings stay visible to a scoped caller on its own
   vhosts, no scope change: `exempt_frac` / `bot_ratio_nc` / `score_nc`
   (2026-12-04), `own_frac` / `own_known` (2026-12-06, the share of the

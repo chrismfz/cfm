@@ -44,6 +44,11 @@ type ChallengeVhostState struct {
 	// render time (decorateLockdown), never stored.
 	Lockdown      bool       `json:"lockdown,omitempty"`
 	LockdownUntil *time.Time `json:"lockdown_until,omitempty"`
+	// Arm: the host's own open automatic arm from the arm ledger (what armed
+	// it and with what, its counts so far; vhost_arm_view.go). Decorated at
+	// render time for an admin caller only, never stored; absent = the
+	// ledger holds no arm for the host.
+	Arm *ChallengeVhostArm `json:"arm,omitempty"`
 
 	Score     float64  `json:"score"`
 	OnThresh  float64  `json:"on_threshold"`

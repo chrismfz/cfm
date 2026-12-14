@@ -873,6 +873,13 @@ The doctrine is in [`challenge.md`](challenge.md); for arming it means:
   thresholds, shadow), `challenge_vhost_auto_off` (`off_reason`),
   `challenge_vhost_arm_outcome`. `thresholds`, `shadow` and `on_ctx` are
   operator policy, withheld from scoped (cPanel) callers.
+- The open arm, live: `/api/v1/challenge/vhosts` rows carry `arm`
+  (2026-12-15, `vhost_arm_view.go`; MCP `challenge_vhosts`): the ledger's
+  trigger, on time, score and uniq_ip at the arm, streak, `rehydrated` and
+  the counts so far (the arm_outcome row's, the `arm_*` fields of
+  `vhost_features`). Admin only; absent when the ledger holds no arm for
+  the host. The row's own score / uniq_ip / rps are the reading at its
+  last transition, and 0 after an adoption.
 - Lines grow by appending fields: **parse by key** (`key=value`, values
   space-free), never by position.
 - **The telemetry contract for a new shadow reading:** it writes key=value
