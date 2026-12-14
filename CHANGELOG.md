@@ -33,6 +33,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   is the reading the planned body scanner is designed from (`docs/waf.md`
   "What a cut body is made of"). Off with the marker scan
   (`body_markers = false`).
+### Changed
+- WAF rule 10033 (CVE-2026-129289, PHP multipart desync): `NO_BOUNDARY` (a
+  multipart POST with no `boundary=`, from which PHP reads no field) now
+  blocks with a 403 like the rule's other block tags, instead of being forced
+  to logonly. The nft ban stays held (`RULE_10033 = 0`). In the 16 days
+  before, 8 nodes saw it only from one site's desktop activator and from
+  scanners posting to `/`. A node with a legitimate client that sends it
+  keeps that client working with a path exclude, e.g. `cfm webtop waf exclude
+  add <path> --type path --rule 10033 --scope <host>`, added right after this
+  release is installed there (an older daemon cannot store it).
+  `GARBLED_STOP_SMALL` stays logonly.
+- An operator's WAF rule exclude can now name a CVE rule (10000+), one
+  registered id at a time (`--rule 10033`, `rule_ids=10033`); it was refused
+  as "outside 100..999". A site owner's exclude still cannot name one (403).
 
 ## 2026.12.13
 
