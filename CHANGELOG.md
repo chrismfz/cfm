@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.14
+
 ### Added
 - **What a WAF-cut body is made of, logged (shadow, edge).** For a
   multipart or urlencoded body past the WAF's 32 KB window, the edge now
