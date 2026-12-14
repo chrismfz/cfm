@@ -489,7 +489,11 @@ that fall inside it (`!`; each marker's first occurrence past the window, as
 largest fields and the field each past-window marker sits in. The boundary
 comes from the header (`bsrc=hdr`), else the body's first line (`body`);
 `_nodelim` when the body never uses it. Bounded: 64 parts, 16 header lines /
-4 KB a part, 4096 fields; one pass (1 MB in well under a millisecond).
+4 KB a part, 4096 fields; one pass (a real 1 MB body well under a
+millisecond, a hostile one up to ~16 ms, so it is skipped for a body
+whose marker pass ran `over` its budget). A line names at most ~1.2 KB
+of parts and 6 markers a part (`more=` / `+more`): nginx cuts a log line
+at 2 KB.
 
 ```
 [cfm_body_facts] kind=parts v=1 window=600 start=<unix> mp=<bodies> ue=<bodies> parts=<n> fields=<n> cap=<n> badhdr=<n> open=<n> mm=<n> us_sum=<us> us_max=<us> bsrc=<src>:<n>,… file=<class>:<parts>,… field=<class>:<parts>,… past_in=<class>:<markers>,… past_ue=<markers>

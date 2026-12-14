@@ -710,6 +710,9 @@ local PART_MAX      = 64     -- multipart parts looked at per body
 local PART_HDR_MAX  = 4096   -- bytes of one part's header block
 local PART_HDR_LINES = 16    -- header lines of one part
 local PART_LOG_MAX  = 16     -- parts written on one parts_req line
+local LINE_BUDGET   = 1200   -- bytes of parts= / big= + mk= on one line (nginx cuts a
+                             -- log line at 2048 with its own context)
+local PART_MK_MAX   = 6      -- markers named per part on the line
 local UE_FIELD_MAX  = 4096   -- urlencoded fields looked at per body
 local UE_TOP        = 3      -- largest fields named on the line
 local PARTS_REQ_CAP = 20     -- parts_req lines per node per window
@@ -726,7 +729,7 @@ local MAGIC = {
   { "\255\216\255", "jpeg" }, { "\137png\r\n\26\n", "png" },
   { "gif87a", "gif" }, { "gif89a", "gif" },
   { "ii*\0", "tiff" }, { "mm\0*", "tiff" }, { "\0\0\1\0", "ico" },
-  { "\26\69\223\163", "mkv" }, { "id3", "mp3" }, { "oggs", "ogg" }, { "flac", "flac" },
+  { "\26e\223\163", "mkv" }, { "id3", "mp3" }, { "oggs", "ogg" }, { "flac", "flac" },
   { "\127elf", "elf" },
   { "<?php", "php" }, { "<?=", "php" },
   { "<?xml", "xml" }, { "<svg", "svg" }, { "<!doctype", "html" }, { "<html", "html" },
@@ -771,7 +774,8 @@ local EXT_GROUP = {
 }
 local function ct_group(ct)
   if not ct then return nil end
-  if ct == "image/svg+xml" then return nil end
+  if ct == "image/svg+xml" or ct == "image/bmp" or ct == "image/x-ms-bmp" then return nil end
+  if ct == "image/heic" or ct == "image/heif" or ct == "image/avif" then return "media" end
   if string.sub(ct, 1, 6) == "image/" then return "image" end
   if string.sub(ct, 1, 6) == "video/" or string.sub(ct, 1, 6) == "audio/" then return "media" end
   if ct == "application/pdf" then return "pdf" end
@@ -835,7 +839,7 @@ local function part_header(lb, hs)
     if string.sub(line, 1, 20) == "content-disposition:" then
       p.name = line:match('[;%s]name%s*=%s*"([^"]*)"') or line:match("[;%s]name%s*=%s*'([^']*)'")
                or line:match("[;%s]name%s*=%s*([^;%s]+)")
-      if string.find(line, "filename", 1, true) then
+      if string.find(line, "[;%s]filename%*?%s*=") then
         p.file = true
         local v = line:match('filename%s*=%s*"([^"]*)') or line:match("filename%s*=%s*'([^']*)")
                   or line:match("filename%s*=%s*([^;%s]*)")
@@ -985,10 +989,15 @@ function _M.marker_scan(body, path, win, mt, bnd)
   local t1 = t0 and now_us()
   r.us = (t0 and t1) and (t1 - t0) or nil
   -- What the body is made of, after the markers (it places the past ones);
-  -- outside their budget: bounded by PART_MAX / UE_FIELD_MAX, one pass.
-  -- under its own pcall: a fault here must not cost the marker facts
-  local okp = pcall(_M.parts_scan, r, lb, mt, bnd)
-  if not okp then r.mp, r.ue, r.perr = nil, nil, true end
+  -- bounded by PART_MAX / UE_FIELD_MAX / PART_HDR_MAX, one pass.
+  -- under its own pcall: a fault here must not cost the marker facts. Not
+  -- after the marker loop ran over its budget: a hostile body costs the
+  -- parts scan up to ~16 ms more (64 parts of 4 KB headers), so such a body
+  -- gets one or the other.
+  if not r.over then
+    local okp = pcall(_M.parts_scan, r, lb, mt, bnd)
+    if not okp then r.mp, r.ue, r.perr = nil, nil, true end
+  end
   return r
 end
 
@@ -1034,24 +1043,35 @@ local function parts_req_line(sh, w, r, host, uri, f)
       .. " scanned=" .. string.format("%d", r.bytes) .. " trunc=" .. (r.trunc and "1" or "0")
       .. " us=" .. (r.pus and string.format("%d", math.floor(r.pus + 0.5)) or "-")
   if r.mp then
-    local mp, list = r.mp, {}
+    local mp, list, used = r.mp, {}, 0
     for i = 1, math.min(#mp.parts, PART_LOG_MAX) do
       local p = mp.parts[i]
       -- F|f : name : .ext : declared ct : class : size[+] [~mm] [!markers]
       local t = (p.file and "F:" or "f:") .. tok(p.name, 40) .. ":" .. (p.ext and ("." .. tok(p.ext, 10)) or "-")
           .. ":" .. tok(p.ct, 60) .. ":" .. (p.mg or "-") .. ":" .. string.format("%d", p.size or 0)
           .. (p.open and "+" or "") .. (p.mm and "~mm" or "") .. (p.badhdr and "~badhdr" or "")
-      if p.mk then t = t .. "!" .. table.concat(p.mk, "+") end
+      if p.mk then
+        local m = { unpack(p.mk, 1, math.min(#p.mk, PART_MK_MAX)) }
+        t = t .. "!" .. table.concat(m, "+") .. (#p.mk > PART_MK_MAX and "+more" or "")
+      end
+      if used + #t + 1 > LINE_BUDGET then break end
+      used = used + #t + 1
       list[#list + 1] = t
     end
     ngx.log(ngx.WARN, head, " enc=mp bsrc=", mp.bsrc, " n=", string.format("%d", #mp.parts),
             " closed=", mp.closed and "1" or "0", " cap=", mp.cap and "1" or "0",
             " parts=", #list > 0 and table.concat(list, ";") or "-",
-            #mp.parts > PART_LOG_MAX and (" more=" .. string.format("%d", #mp.parts - PART_LOG_MAX)) or "")
+            #mp.parts > #list and (" more=" .. string.format("%d", #mp.parts - #list)) or "")
   elseif r.ue then
     local ue, top, mk = r.ue, {}, {}
     for _, t in ipairs(ue.top) do top[#top + 1] = tok(t[1], 40) .. ":" .. string.format("%d", t[2]) end
-    for _, m in ipairs(ue.mk) do mk[#mk + 1] = m[1] .. "@" .. tok(m[2], 40) end
+    local used = 0
+    for _, m in ipairs(ue.mk) do
+      local t = m[1] .. "@" .. tok(m[2], 40)
+      if used + #t + 1 > LINE_BUDGET then mk[#mk + 1] = "more"; break end
+      used = used + #t + 1
+      mk[#mk + 1] = t
+    end
     ngx.log(ngx.WARN, head, " enc=ue n=", string.format("%d", ue.n), " cap=", ue.cap and "1" or "0",
             " big=", #top > 0 and table.concat(top, ",") or "-",
             " mk=", #mk > 0 and table.concat(mk, ",") or "-")

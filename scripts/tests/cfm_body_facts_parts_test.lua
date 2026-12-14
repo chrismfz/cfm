@@ -160,6 +160,28 @@ r = bf.marker_scan(pad(40000) .. "<?php", nil, WIN, MP, "xyz")
 check(r and r.past.php_tag and r.perr and r.mp == nil, "parts fault: markers kept, perr set")
 bf.parts_scan = real
 
+-- review fixes: the EBML header lowercased; "filename" inside a field's
+-- name; heic / avif typed images; the line's byte budget; over budget
+check(mc(("\26\69\223\163\159"):lower()) == "mkv", "webm / mkv after lowercasing")
+r = bf.marker_scan(part('name="v"; filename="clip.webm"', "video/webm", "\26\69\223\163" .. pad(40000)) .. "--xyz--", nil, WIN, MP, "xyz")
+check(r.mp.parts[1].mg == "mkv" and not r.mp.parts[1].mm, "a webm is no mismatch")
+r = bf.marker_scan(part('name="upload_filename"', nil, "a.jpg") .. part('name="filename"', nil, pad(40000)) .. "--xyz--", nil, WIN, MP, "xyz")
+check(not r.mp.parts[1].file and not r.mp.parts[2].file, "a field named *filename is a field")
+r = bf.marker_scan(part('name="f"; filename*=UTF-8\'\'a.zip', nil, "PK\3\4" .. pad(40000)) .. "--xyz--", nil, WIN, MP, "xyz")
+check(r.mp.parts[1].file, "filename*= is a file part")
+for _, ct in ipairs({ "image/heic", "image/avif" }) do
+  r = bf.marker_scan(part('name="f"; filename="blob"', ct, "\0\0\0\24ftypheic" .. pad(40000)) .. "--xyz--", nil, WIN, MP, "xyz")
+  check(r.mp.parts[1].mg == "heif_mp4" and not r.mp.parts[1].mm, ct .. " with ftyp bytes is no mismatch")
+end
+r = bf.marker_scan(part('name="f"; filename="blob"', "image/bmp", "BM" .. pad(40000)) .. "--xyz--", nil, WIN, MP, "xyz")
+check(not r.mp.parts[1].mm, "a bmp promises nothing we check")
+r = bf.marker_scan(pad(40000) .. "<?php ${jndi:x}", nil, WIN, MP, "xyz")
+check(r.mp, "within budget the parts are scanned")
+bf._set_mark_budget_us(0)
+r = bf.marker_scan(pad(40000) .. "<?php ${jndi:x}", nil, WIN, MP, "xyz")
+check(r.over and r.mp == nil and r.ue == nil, "over budget: no parts scan")
+bf._set_mark_budget_us(30000)
+
 -- other types carry no parts facts
 r = bf.marker_scan('{"a":"' .. pad(40000) .. '"}', nil, WIN, "application/json", nil)
 check(r.mp == nil and r.ue == nil, "json: nothing")
@@ -192,15 +214,29 @@ for _, l in ipairs(logs) do
 end
 check(n == 20, "parts_req lines capped at 20 per node and window: " .. n)
 
+-- a hostile line stays under nginx's 2 KB: long names, types, markers
+local nm, ctl = string.rep("n", 60), "x/" .. string.rep("t", 80)
+local hostile = ""
+for i = 1, 17 do hostile = hostile .. part('name="' .. nm .. i .. '"; filename="a.' .. string.rep("e", 20) .. '"', ctl, "z") end
+hostile = hostile .. part('name="last"', nil, pad(40000) .. "<?php eval( assert( base64_decode gzinflate str_rot13 shell_exec passthru( system( proc_open")
+local fh = bf.body_decision("cut", "POST", "multipart/form-data; boundary=xyz", #hostile, #hostile, WIN, false, false)
+bf.markers(fh, hostile, nil, WIN)
+local before = #logs
+dict:set(bf._key(W, "qrcount"), 0)
+bf.after_check(fh, 1000, "x.example", "/u", "POST", "443")
+local hl
+for i = before + 1, #logs do if logs[i]:find("kind=parts_req", 1, true) then hl = logs[i] end end
+check(hl and #hl < 1700 and hl:find(" more=", 1, true), "a hostile parts_req line stays short and says more=: " .. tostring(hl and #hl))
+
 now = (W + 1) * bf.WINDOW + bf.GRACE + 1
 bf.tick(false)
 local line
 for _, l in ipairs(logs) do if l:find("[cfm_body_facts] kind=parts ", 1, true) then line = l end end
 check(line ~= nil, "a kind=parts window line")
 if line then
-  check(line:find(" mp=22 ue=1 parts=66 fields=6 ", 1, true), "window counts: " .. line)
-  check(line:find(" mm=22 ", 1, true) and line:find(" bsrc=hdr:22 ", 1, true), "mm / bsrc: " .. line)
-  check(line:find(" file=zip:22,php:22 ", 1, true) and line:find(" field=text:22 ", 1, true), "file / field classes: " .. line)
+  check(line:find(" mp=23 ue=1 parts=84 fields=6 ", 1, true), "window counts: " .. line)
+  check(line:find(" mm=22 ", 1, true) and line:find(" bsrc=hdr:23 ", 1, true), "mm / bsrc: " .. line)
+  check(line:find(" file=zip:22,php:22,text:17 ", 1, true) and line:find(" field=text:23 ", 1, true), "file / field classes: " .. line)
   check(line:find(" past_in=php:", 1, true) and line:find(" past_ue=2 err=0", 1, true), "past markers by class: " .. line)
 end
 
