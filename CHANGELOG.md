@@ -25,6 +25,13 @@ _Nothing yet._
 ## 2026.12.14
 
 ### Added
+- Client ledger (shadow): `/var/log/cfm/cfm.clients.log`, one JSON line per
+  (vhost, client) visit for every client the edge logs, challenged or not:
+  pages / assets, status classes, browser headers, cookies, the stack, the
+  Referer class and geo. It is the corpus for an offline replay, so a
+  candidate challenge rule can be measured per client against people and
+  farm labels before it ships. `[webdetector] CLIENT_LEDGER = 0` turns it
+  off; at most 3000 lines a minute.
 - **The edge config includes `/etc/cfm-edge/cfm-body.con[f]`, for a
   cfm-edge canary running the experimental Rust module** (`ngx_cfm`,
   `cfm_body on;`, which logs the facts of every whole request body). No

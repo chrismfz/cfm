@@ -1108,6 +1108,9 @@ func init() {
 		// G1 shadow (challenge_groups_shadow.go): would_group= / would_group_pre=
 		// lines, log only (default on).
 		webdet.ConfigureChallengeGroupShadow(kvBool(kv, "CHALLENGE_GROUP_SHADOW", true))
+		// The client ledger (client_ledger.go, shadow): one JSON line per
+		// (vhost, client) visit in cfm.clients.log, the replay's corpus.
+		webdet.ConfigureClientLedger(kvBool(kv, "CLIENT_LEDGER", true))
 		logging.ConfigureChallengeLogs(kvBool(kv, "CHALLENGE_TEXT_LOG", false), kvBool(kv, "CHALLENGE_JSON_LOG", true))
 		// Two would_ask members from the readings re-read on 2026-12-04
 		// (default on, each its own kill switch): tz_off, dev_nets_desk.

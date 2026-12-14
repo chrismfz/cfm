@@ -2644,6 +2644,8 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
         // the features line, which reads it.
         vhostVol.refresh(now, func(h string) bool { return e.vhostChalState(h, now) != "none" })
         e.emitAbuseShadowVhostFeatures(now)
+        // The client ledger (client_ledger.go): the visits idle 5 min.
+        e.flushClientLedger(now)
         // signal=distributed: once an hour, the browser-UA populations the
         // traffic mix's distributed tell flags. Log-only.
         e.emitAbuseShadowDistributed(now)

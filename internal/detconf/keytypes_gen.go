@@ -135,6 +135,7 @@ var KeyTypes = map[string]KeyType{
 	"CHALLENGE_VHOST_UNIQPATHS_MIN":              KeyInt,
 	"CHALLENGE_VHOST_UNIQPATHS_OFF":              KeyInt,
 	"CHALLENGE_VHOST_UNIQPATHS_TTL":              KeyDurationOrOff,
+	"CLIENT_LEDGER":                              KeyBool,
 	"CONN_ACT_PCT":                               KeyInt,
 	"CONN_EST_SPIKE":                             KeyFloat,
 	"CONN_SYN_SPIKE":                             KeyFloat,
