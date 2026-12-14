@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.14
+
 ### Added
 - Client ledger: a challenged visit's line now carries `pre`, the counts up
   to and including its first challenged request (shadow), so a candidate
@@ -31,8 +35,18 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   numeric values; GREASE and connection IDs left out) and sends it with the
   JA4N; the client ledger line carries it as `qtp`. Measured first on 13
   real handshakes: Chromium and Firefox read apart. Nothing decides on it.
+- Form abuse: a third arming rule, `young`, for a form endpoint with fewer
+  than 7 clean baseline days (new, or on a quiet node whose days read
+  partial): ≥ 50 successful POSTs in 24 h from a
+  lifted network on a site with a small audience arms the automatic form
+  challenge (24 h, v2). It catches the farm that reads the form page and
+  waits before posting (dreamworld.gr's registration farm, 392 account
+  mails); on the fleet's last 15–29 days it would have armed only there.
 
-## 2026.12.14
+### Fixed
+- Form abuse: the absolute rule counts a partial yesterday (a restart day)
+  as what it saw; before, a day with a restart more than an hour into it
+  (every deploy day) or a quiet node hour kept it from arming.
 
 ### Added
 - Client ledger: four more readings per visit from the edge (shadow, log
