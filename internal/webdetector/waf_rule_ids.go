@@ -368,7 +368,8 @@ var wafRuleIDs = []WAFRule{
 	// default 8 KB per-header limit (another scheme's, OVERSIZE, stays
 	// logonly in the Lua). 10033 = CVE-2026-129289's first leg: a multipart
 	// body that leaves bytes PHP never reads (GARBLED_STOP,
-	// BOUNDARY_TOO_LARGE; GARBLED_STOP_SMALL and NO_BOUNDARY stay logonly).
+	// BOUNDARY_TOO_LARGE, and NO_BOUNDARY since 2026-12-14;
+	// GARBLED_STOP_SMALL stays logonly).
 	{ID: 10031, Name: "rule_cve_php_fpm_smuggle", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
 	{ID: 10032, Name: "rule_cve_php_oversized_auth", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
 	{ID: 10033, Name: "rule_cve_php_multipart_desync", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},

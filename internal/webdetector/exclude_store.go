@@ -170,7 +170,7 @@ func (s *excludeStore) Add(t, v string, scope map[string]struct{}) bool {
 }
 
 // AddWithRuleIDs is the rule-scoped variant of Add. ruleIDs is normalized
-// (sorted, deduplicated, clipped to 100..999); empty/nil means whole-WAF
+// (sorted, deduplicated, clipped to 100..999 and the CVE band); empty/nil means whole-WAF
 // skip (legacy semantics, identical to Add). Two entries on the same
 // (type, value, scope) tuple but with different RuleIDs are independent.
 func (s *excludeStore) AddWithRuleIDs(t, v string, scope map[string]struct{}, ruleIDs []int) bool {

@@ -339,7 +339,8 @@ func TestAdminWAFExcludeTTL(t *testing.T) {
 		"type=path&value=/x/*&rule_ids=402,403&scope_hosts=c.gr&ttl=30d": 200,
 		"type=host&value=d.gr&ttl=nope":                                  400,
 		"type=host&value=e.gr&ttl=3000d":                                 400,
-		"type=host&value=a.gr&rule_ids=10021":                            400,
+		"type=host&value=f.gr&rule_ids=10021":                            200, // an operator may name a CVE rule
+		"type=host&value=a.gr&rule_ids=10999":                            400, // not one the registry knows
 	} {
 		if rr := call(q); rr.Code != code {
 			t.Fatalf("%s: %d %s", q, rr.Code, rr.Body.String())

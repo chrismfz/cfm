@@ -1893,6 +1893,9 @@ Rule-ID spec accepts:
 - Range: `--rule 310-317`
 - List: `--rule 320,3xx,605` (deduped)
 - Repeat: `--rule 201 --rule 605` (merged)
+- A CVE rule (10000+): its own id only, one the registry knows (`--rule 10033`);
+  no range or group reaches that band. Operator only: a site owner's exclude
+  of a `WAF_CVE` rule is refused.
 
 ### Worked example — desktop-client false positive
 
@@ -1911,6 +1914,14 @@ cfm webtop waf exclude add /plexusnet/updates_v4/plexus4activator.php --type pat
 Now `rule_bad_ua` keeps firing on every other URL on every other vhost, the
 activator URL stops being challenged, and the rest of the WAF still inspects
 the request (SQLi, RCE, upload rules, etc. all still apply). Confirm with:
+
+The same activator posts `multipart/form-data` with no boundary, which rule
+10033 blocks (`NO_BOUNDARY`) since 2026-12-14, so its node carries a second
+entry for that rule, pinned to the vendor's vhost:
+
+```
+cfm webtop waf exclude add /plexusnet/updates_v4/plexus4activator.php --type path --rule 10033 --scope iqdevelopment.gr
+```
 
 ```
 cfm webtop waf exclude list

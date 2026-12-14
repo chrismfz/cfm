@@ -183,8 +183,8 @@ export function uriPath(uri) {
 //
 // A site owner (scoped) gets the same offer with two limits the daemon
 // enforces: it expires (ttl, one of EXCLUDE_TTLS), and it is never offered
-// for a rule of TENANT_KEPT_FAMILIES (nor for the CVE band, which a rule
-// exclude cannot name).
+// for a rule of TENANT_KEPT_FAMILIES (the CVE band among them: only an
+// operator's exclude can name a CVE rule).
 export function excludeOffer(row, { scoped, ttl } = {}) {
   if (!row) return null;
   const id = num(row.waf_rule_id);

@@ -158,7 +158,7 @@ Every rule below ships at edge default **`block`** (Lua `CFG` and Go
 | 10030 | `rule_cve_drupal_render_callback` | CVE-2026-108097 (`#region_callback`), CVE-2018-7600 (the other keys) | Drupal core | a render-array callback key as a field NAME / JSON KEY | armed |
 | 10031 | `rule_cve_php_fpm_smuggle` | CVE-2026-129289 | PHP core (FPM / LSAPI) | a FastCGI BEGIN_REQUEST + PARAMS record (`FCGI_BEGIN_REQUEST`) or a length-prefixed SCRIPT_FILENAME / PATH_TRANSLATED / PHP_ADMIN_VALUE / REMOTE_ADDR (`FCGI_PARAMS`) in a POST body | held (block since 2026-11-28) |
 | 10032 | `rule_cve_php_oversized_auth` | CVE-2026-129496 | PHP core (ext/date) | an Authorization header line over nginx's default 8 KB buffer (`BASIC_OVERSIZE` blocks; `OVERSIZE`, any other scheme, stays logonly; `:len=N`) | held (block since 2026-11-28) |
-| 10033 | `rule_cve_php_multipart_desync` | CVE-2026-129289 (first leg) | PHP core | a multipart POST that leaves bytes PHP never reads (`GARBLED_STOP` / `BOUNDARY_TOO_LARGE` block; `GARBLED_STOP_SMALL` / `NO_BOUNDARY` stay logonly) | held (block since 2026-11-28) |
+| 10033 | `rule_cve_php_multipart_desync` | CVE-2026-129289 (first leg) | PHP core | a multipart POST that leaves bytes PHP never reads (`GARBLED_STOP` / `BOUNDARY_TOO_LARGE` block, `NO_BOUNDARY` since 2026-12-14; `GARBLED_STOP_SMALL` stays logonly) | held (block since 2026-11-28) |
 | 10034 | `rule_cve_wp_rocket_beacon` | CVE-2026-125812 | WP Rocket < 3.24.2 | `POST` `action=rocket_beacon` (admin-ajax.php, any path) whose `results` JSON has a `preconnect_external_domain` entry that is not a bare origin (`NON_ORIGIN`), a `preload_fonts` entry naming fonts.googleapis.com as PHP stores it (`PRELOAD_FONTS`), or a cut body that is not a real beacon's shape (`OVERSIZE`) | **held** (for good) |
 | 10035 | `rule_cve_wp_rocket_beacon_unseen` | CVE-2026-125812 | WP Rocket | beacon JSON the edge could not decode (`UNPARSED`), or a body cut inside `results` (`OVERSIZE_RESULTS`) | **logonly** |
 | 10036 | `rule_cve_sneeit_callback` | CVE-2025-6389 (`PAGINATION`), CVE-2026-106125 (`MEGA_MENU`) | Sneeit Framework (WP) | `action=sneeit_articles_pagination` (`PAGINATION`) or `sneeit_compact_menu_mega_content` (`MEGA_MENU`) with a `callback` naming a dangerous PHP/WordPress function (query or body); `_HOOK` (a generic hook callback) logonly in code | **held** (`RULE_10036 = 0`; block since 2026-12-06) |
@@ -205,7 +205,7 @@ tested in the `php_upload_progress` files, 10029 in
   `RULE_10033 = 0`): an edge 403, no nft ban, for a further watch at block.
   Forced logonly in code, as 10024's SAME_SITE: 10032's OVERSIZE (a rare
   legitimate large Bearer token), 10033's GARBLED_STOP_SMALL (PHP may still
-  read a small rest) and NO_BOUNDARY (broken clients). 10031 / 10033 are in
+  read a small rest) and, until 2026-12-14, NO_BOUNDARY (below). 10031 / 10033 are in
   `BURNIN_ENFORCE_IDS` and run early in the body burn-in second pass (a
   chunked or > 1 MB `POST /` carrying them reached the origin otherwise; in
   that pass they also come before 305, so a chunked advisory request is
@@ -247,6 +247,20 @@ tested in the `php_upload_progress` files, 10029 in
   `enablereuse` / `fastcgi_keep_conn`, `session.upload_progress.enabled =
   0`, so the burn-in measures attempts, not exposure.
 
+  NO_BOUNDARY to block (2026-12-14), the ban still held per rule: from
+  2026-11-28 to 12-14 the 8 cfm-edge nodes logged 151 of them, 142 from one
+  site's desktop activator (`/plexusnet/updates_v4/plexus4activator.php` on
+  earth, no User-Agent, a POST over http answered 301; its vendor was told on
+  2026-11-25 and 12-03 and did not answer) and 9 one-off datacenter POSTs to
+  `/` on five hosts. PHP registers no field from such a body, so a PHP app
+  receives none of it anyway. The activator keeps working through a path
+  exclude of 10033 on its node, scoped to its host (`cfm webtop waf exclude
+  add /plexusnet/updates_v4/plexus4activator.php --type path --rule 10033
+  --scope iqdevelopment.gr`, next to its 201 exclude; a rule exclude takes a
+  CVE id since the same change, operator only); a node with such a
+  client does the same, rather than the whole fleet keeping the tag at
+  logonly.
+
   Reading the burn-in (three reads, all 8 nodes; count distinct IPs and
   hosts, not lines — the push is de-duplicated per (ip, WAF_CVE, logonly)
   for `push_cooldown`, so counts are IP-minutes and one client's tag hides
@@ -272,7 +286,8 @@ tested in the `php_upload_progress` files, 10029 in
     integration on one host / uri; attack = BASIC_OVERSIZE on many hosts;
   - 10033: split by tag. NO_BOUNDARY mostly measures broken clients (a
     hand-set multipart header on a JSON / string body): group by (host, uri,
-    ua) and treat it as a noise baseline, never a promotion case on its own.
+    ua); a stable (host, uri) is a client to exclude per path, not a reason to
+    hold the tag back fleet-wide (below).
     BOUNDARY_TOO_LARGE has no legitimate source. GARBLED_STOP together with
     10031 on one request is an attack; a single (host, uri) from a .NET or
     UA-less client (a nameless `Content-Disposition: form-data`) is a
