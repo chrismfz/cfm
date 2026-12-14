@@ -867,6 +867,8 @@ The doctrine is in [`challenge.md`](challenge.md); for arming it means:
   since 2026-12-06): `signal=vhost_profile`, `signal=vhost_features`,
   `signal=distributed`, `signal=would_enter_under_attack`,
   `signal=cluster_suspect`.
+- `cfm.clients.log` (gated on `ABUSE_SHADOW` and `CLIENT_LEDGER`): the
+  client ledger, one JSON line per (vhost, client) visit (§6.0).
 - `detection_history`: `challenge_vhost_auto_on` (payload: trigger,
   thresholds, shadow), `challenge_vhost_auto_off` (`off_reason`),
   `challenge_vhost_arm_outcome`. `thresholds`, `shadow` and `on_ctx` are
@@ -1062,6 +1064,43 @@ a thin vhost; never on a vhost that is always armed or always badged).
 ---
 
 ## 6. P6 / P8 / P10 status and the replay plan
+
+### 6.0 The client ledger: the replay's corpus (2026-12-14, shadow)
+
+The 12-14 crowd replay (every arm since 12-13 evening, 8 nodes) refuted a
+vhost-share gate for the P4 humans lift: people's arms read `sf_miss`
+95–100 % (the bots fill the window; the people solve), farms running a
+real Chrome 0–2 %, header-less farms 93–99 %. The same lesson as
+`syn_mis`: a share over a vhost separates nothing, the decision is per
+client. So the daemon now writes **`/var/log/cfm/cfm.clients.log`**
+(`client_ledger.go`, `[webdetector] CLIENT_LEDGER`, default on, needs
+`ABUSE_SHADOW`): one JSON line per (vhost, client address) visit, for
+every client the edge logs, challenged or not, once it has been idle 5
+minutes (or its visit passed 30): requests, pages / assets / POSTs, status
+classes, the requests the edge challenged, the UA, the browser-header
+counts (`sf_n` / `sf_mode` / `sf_chua`, the visitor's own behind a trusted
+proxy, `px`), the cookies (`ck_n` / `ck_any` / `ck_max`), the stack
+(`relay_n` / `relay`, `syn_n` / `syn_mis`, `ja4n`, `tcpfp`, `trt`), the
+first page's header order, Referer class, click id and path, and the
+address's geo. A reading that was not reported is absent, never a zero.
+At most 3000 lines a minute (the rest counted on a `suppressed` line),
+30 000 open visits node-wide, 16 per client (`ipkey.Client`: the Host
+header is the client's, so one client rotating it cannot fill the node)
+and 3 000 per vhost (the requests a cap refused are counted as
+`capped_requests` / `client_capped_requests`, or per vhost as
+`overflow_requests`, so neither one flooded vhost nor one client rotating
+Host values can blind the others; bounded per client, not per pool). A
+bypass-list client is not held to the per-client cap; a shared address
+(a mobile CGNAT, an uptime monitor) loses its 17th and later vhost. `ua_n` counts the
+distinct UAs a visit sent (to 8); `path` is lower-cased, as the daemon
+reads every URI; `ref` is classed by the Referer's host (`mail` for a
+webmail or mail app: a newsletter's click).
+
+The offline replay joins it to the challenges log's outcomes (by ip and
+host) for labels (people: solved with real input, a returning visitor's
+cookies; farm: rejects, a group's members) and measures a candidate rule
+per client — how many people it spares, how many farm clients it lets
+through — before any of it ships, even as shadow.
 
 ### 6.1 What the first replays said (2026-12-08 night)
 

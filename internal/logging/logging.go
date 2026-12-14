@@ -23,6 +23,7 @@ var (
 	cfg                *config.LoggingConfig
 	clamLogFile        *os.File
 	lsmLogFile         *os.File // cfm-lsm DETECT + lifecycle lines
+	clientsLogFile     *os.File // the client ledger (webdetector client_ledger.go), JSON Lines
 	abuseShadowLogFile *os.File // entity-abuse shadow signals (Signal C, …; form_abuse and ref_join also feed live decisions)
 )
 
@@ -123,6 +124,15 @@ func Init(c *config.LoggingConfig) {
 			abuseShadowLogFile = f
 		} else {
 			fmt.Printf("failed to open abuse-shadow log file %s: %v\n", abuseShadowPath, err)
+		}
+
+		// The client ledger (webdetector client_ledger.go): one JSON line per
+		// (vhost, client) visit, rotated by the /var/log/cfm/*.log block.
+		clientsPath := "/var/log/cfm/cfm.clients.log"
+		if f, err := os.OpenFile(clientsPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600); err == nil {
+			clientsLogFile = f
+		} else {
+			fmt.Printf("failed to open client ledger log file %s: %v\n", clientsPath, err)
 		}
 
 		// MYSQL GOVERNOR log
@@ -240,6 +250,17 @@ func LogfABUSESHADOW(format string, args ...interface{}) {
 	} else if logFile != nil {
 		_, _ = logFile.WriteString(line)
 	}
+}
+
+// LogfCLIENTS writes one client-ledger line (already JSON, no timestamp
+// prefix: the line carries its own "ts") to /var/log/cfm/cfm.clients.log.
+// Never stdout, never the main log: without its file the line is dropped
+// (it is a corpus, a few thousand lines a minute).
+func LogfCLIENTS(format string, args ...interface{}) {
+	if clientsLogFile == nil {
+		return
+	}
+	_, _ = clientsLogFile.WriteString(fmt.Sprintf(format, args...) + "\n")
 }
 
 // NEW: ξεχωριστό κανάλι για WAF Logs

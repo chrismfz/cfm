@@ -1951,7 +1951,11 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		if rec.TS > 0 {
 			at = tsToTime(rec.TS)
 		}
-		formAbuse.observe(rec, normalizeHost(host), at, e.isBypassed)
+		nh := normalizeHost(host)
+		formAbuse.observe(rec, nh, at, e.isBypassed)
+		// The client ledger (client_ledger.go, shadow): every client's
+		// visit, challenged or not. Own sharded lock.
+		clientLedger.observe(rec, nh, at)
 		// vol_z / ref_ext (vhost_volume.go, shadow): the vhost's browser
 		// clients per 5 minutes. Own lock.
 		vhostVol.observe(rec, host, at)
