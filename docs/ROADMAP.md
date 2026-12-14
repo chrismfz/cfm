@@ -606,6 +606,27 @@ is a shadow reading first, by the rules below:
   in the same rpm as the patches and Lua so a downgrade moves all of them
   together; libFuzzer on every parser and an ASan build for the canary.
   Becomes a rule in cfm-edge's `CLAUDE.md` with the first module.
+- **Test::Nginx for patches and modules** — [idea, before the first module]
+  (`openresty/test-nginx`, operator 2026-12-14). The framework OpenResty
+  tests lua-nginx-module with: a config, a request, the expected response /
+  log / variable, per case. cfm-edge's `smoke.sh` checks the package; this
+  would check each patch's variable (`$cfm_h2fp`, `$cfm_tls_rtt`,
+  `$cfm_tcpfp`, the raw ClientHello) and each module case by case, in the
+  same EL containers.
+- **A `no-pool-nginx` + ASan build for tests and the canary** — [idea,
+  before the first module] (`openresty/no-pool-nginx`). nginx's pool
+  allocator hides use-after-free and overreads from valgrind / ASan; the
+  no-pool patch makes every allocation visible. A debug build of the same
+  sources with `-fsanitize=address`, run by cfm-edge's `test-all` and on the
+  canary before a new patch or module reaches the fleet. Never the shipped
+  package.
+- **Where the edge's Lua spends CPU, measured on a node** — [idea, first]
+  (operator 2026-12-14). Before any Lua path above moves to C or Rust, a
+  flame graph of the workers under real traffic: which WAF rule, which
+  `cfm.lua` step, `cfm_ja4.hello`, sslcollector. `openresty/stapxx` /
+  `nginx-systemtap-toolkit` (`lj-lua-stacks`; systemtap and kernel
+  debuginfo on EL8), or `perf` with LuaJIT's profiler (`jit.p`). The
+  reading decides what is worth moving, not reasoning.
 - **Not a signal: the GREASE flag** — [decided 2026-07-28]. A
   `grease=false` client was Greek residential users behind an antivirus
   TLS middlebox (`challenge.md` decision log); a native GREASE variable
