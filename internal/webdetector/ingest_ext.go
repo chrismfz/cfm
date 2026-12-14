@@ -46,8 +46,9 @@ import (
 //
 // "-" = not measured. Read against the arm labels before any decision
 // (docs/challenge-arming.md §5.3); a single reading convicts nothing.
-// Limits: a request a trusted proxy relayed (Cloudflare) carries no object
-// (its connection is the proxy's); HTTP/1.0 clients without keep-alive read
+// Limits: a request a trusted proxy relayed (Cloudflare) carries only "px"
+// and the visitor's own headers ("sf", "ck"; parseIngestExt drops anything
+// else, its connection is the proxy's); HTTP/1.0 clients without keep-alive read
 // as new connections, and an HTTP/1.1 browser's short visit over up to 6
 // parallel connections can read as noreuse; an edge reload rotates the TLS
 // ticket keys, so tls_rs drops toward 0 for every client for a while after

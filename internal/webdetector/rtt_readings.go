@@ -32,7 +32,8 @@ import (
 // over its addresses and connections (the smoothed RTT of a connection's
 // first request; the lowest is the closest to the path's base latency).
 // Left out: bypass-list clients, bot UAs, HTTP/3 (no TCP) and requests a
-// trusted proxy relayed (no extension object). At most rttClientsMax
+// trusted proxy relayed (its "trt" is the proxy's hop; parseIngestExt
+// drops it). At most rttClientsMax
 // clients per render are looked up, a sample by a seeded hash of the
 // client key (every client weighs the same).
 // Limits: a vhost whose audience is one country reads only that country's
