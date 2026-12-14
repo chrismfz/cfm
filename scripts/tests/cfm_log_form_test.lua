@@ -224,21 +224,21 @@ do
   v.connection_requests, v.https, v.ssl_session_reused = "1", "on", "r"
   l = line_for(v, nil, FORM, {})
   c = cols(l)
-  check(#c == 17 and c[15] == "-" and c[16] == "-" and c[17] == '{"sf":16,"cr":1,"rs":1,"ck":0}',
+  check(#c == 17 and c[15] == "-" and c[16] == "-" and c[17] == '{"sf":16,"cr":1,"rs":1,"ck":0,"al":"n","ac":"n"}',
     "a GET with the readings: 17 fields, 14/15 '-' (" .. l .. ")")
   v.ssl_session_reused = "."
   c = cols(line_for(v, nil, FORM, {}))
-  check(c[17] == '{"sf":16,"cr":1,"rs":0,"ck":0}', "a full handshake: rs 0 (" .. tostring(c[17]) .. ")")
+  check(c[17] == '{"sf":16,"cr":1,"rs":0,"ck":0,"al":"n","ac":"n"}', "a full handshake: rs 0 (" .. tostring(c[17]) .. ")")
   -- a keep-alive request (cr > 1): no rs and no stack (read on cr = 1 only)
   v.connection_requests = "3"
   _G.__ja4n = "t13d1516h2_8daaf6152771_bc9a4605e104"
   c = cols(line_for(v, nil, FORM, {}))
-  check(c[17] == '{"sf":16,"cr":3,"ck":0}', "cr 3: no rs, no stack (" .. tostring(c[17]) .. ")")
+  check(c[17] == '{"sf":16,"cr":3,"ck":0,"al":"n","ac":"n"}', "cr 3: no rs, no stack (" .. tostring(c[17]) .. ")")
   _G.__ja4n = nil
   v.connection_requests = "1"
   v.https, v.connection_requests = "", "1"
   c = cols(line_for(v, nil, FORM, {}))
-  check(#c == 17 and c[17] == '{"cr":1,"ck":0}', "plain HTTP: no rs (" .. tostring(c[17]) .. ")")
+  check(#c == 17 and c[17] == '{"cr":1,"ck":0,"al":"n","ac":"n"}', "plain HTTP: no rs (" .. tostring(c[17]) .. ")")
   v.connection_requests = "abc"
   check(#cols(line_for(v, nil, FORM, {})) == 14, "an unreadable cr and no TLS: no column, 14 fields")
   v.connection_requests = "0"
@@ -250,15 +250,15 @@ do
   -- only the visitor's headers, marked px; $https (the proxy's hop) is not
   -- the TLS bit, CF-Visitor's scheme is
   c = cols(line_for(v, nil, FORM, {}))
-  check(#c == 17 and c[17] == '{"px":1,"ck":0}', "a proxied request: px and cookies only, no connection readings (" .. tostring(c[17]) .. ")")
+  check(#c == 17 and c[17] == '{"px":1,"ck":0,"al":"n","ac":"n"}', "a proxied request: px and cookies only, no connection readings (" .. tostring(c[17]) .. ")")
   v.http_cf_visitor = '{"scheme":"https"}'
   v.http_sec_fetch_mode, v.http_sec_ch_ua = "navigate", '"Chromium";v="131"'
   v.http_cookie = "wp_lang=el; cfm_clearance=x; _ga=1"
   c = cols(line_for(v, nil, FORM, {}))
-  check(c[17] == '{"px":1,"sf":26,"ck":2}', "proxied over https: the visitor's bits and cookies (" .. tostring(c[17]) .. ")")
+  check(c[17] == '{"px":1,"sf":26,"ck":2,"al":"n","ac":"n"}', "proxied over https: the visitor's bits and cookies (" .. tostring(c[17]) .. ")")
   v.http_cf_visitor = '{"scheme":"http"}'
   c = cols(line_for(v, nil, FORM, {}))
-  check(c[17] == '{"px":1,"sf":10,"ck":2}', "proxied, visitor on http: no TLS bit (" .. tostring(c[17]) .. ")")
+  check(c[17] == '{"px":1,"sf":10,"ck":2,"al":"n","ac":"n"}', "proxied, visitor on http: no TLS bit (" .. tostring(c[17]) .. ")")
   v.http_cf_visitor, v.http_sec_fetch_mode, v.http_sec_ch_ua, v.http_cookie = nil, nil, nil, nil
   -- the stack (step 2): JA4N, $cfm_tls_rtt, $cfm_tcpfp in cfm_tlsfp's shapes
   v.remote_addr, v.realip_remote_addr = "203.0.113.9", "203.0.113.9"
@@ -266,9 +266,19 @@ do
   _G.__ja4, _G.__ja4n = "t13d1516h2_8daaf6152771_02713d6af862", "t13d1516h2_8daaf6152771_bc9a4605e104"
   v.cfm_tls_rtt, v.cfm_tcpfp = "4842/3953/1142/0", "64240_2-1-3-1-1-4_1452_8|123|d"
   c = cols(line_for(v, nil, FORM, {}))
-  check(c[17] == '{"sf":16,"cr":1,"rs":0,"j":"t13d1516h2_8daaf6152771_bc9a4605e104","rtt":"4842/3953/1142/0","tcp":"64240_2-1-3-1-1-4_1452_8/123/d","ck":0}',
+  check(c[17] == '{"sf":16,"cr":1,"rs":0,"j":"t13d1516h2_8daaf6152771_bc9a4605e104","rtt":"4842/3953/1142/0","tcp":"64240_2-1-3-1-1-4_1452_8/123/d","ck":0,"al":"n","ac":"n"}',
     "the stack in the object (" .. tostring(c[17]) .. ")")
   check(not c[17]:gsub('"[a-z]+":', ""):find("[;=\t]"), "no ';', '=' or TAB")
+  -- the HTTP/2 fingerprint, hashed (2026-12-14): on the connection's
+  -- first request only, never the fingerprint itself
+  v.cfm_h2fp = "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p|1:0:256"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(c[17]:find('"tcp":"64240_2%-1%-3%-1%-1%-4_1452_8/123/d","h2":"%x%x%x%x%x%x%x%x",'), "h2 hashed after the stack (" .. tostring(c[17]) .. ")")
+  check(not c[17]:find("65536", 1, true), "never the fingerprint in the clear")
+  v.connection_requests = "2"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(not c[17]:find('"h2"', 1, true), "a reused connection: no h2 (" .. tostring(c[17]) .. ")")
+  v.connection_requests, v.cfm_h2fp = "1", nil
   -- an upper-case ALPN character is JA4-shaped (Go accepts it too)
   _G.__ja4n = "t13d1516A2_8daaf6152771_bc9a4605e104"
   c = cols(line_for(v, nil, FORM, {}))
@@ -282,13 +292,13 @@ do
   -- site cookies (step 4): a count of names, CFM's own left out, never a name or value
   v.http_cookie = "_ga=GA1.2.3; cfm_clearance=abc; PHPSESSID=xyz; cfm_vd_loop=1; woocommerce_cart_hash=q"
   c = cols(line_for(v, nil, FORM, {}))
-  check(c[17]:find('"ck":3}$'), "three site cookies, cfm_* left out (" .. tostring(c[17]) .. ")")
+  check(c[17]:find('"ck":3,"al":"n","ac":"n"}$'), "three site cookies, cfm_* left out (" .. tostring(c[17]) .. ")")
   check(not c[17]:find("PHPSESSID", 1, true) and not c[17]:find("xyz", 1, true), "never a cookie name or value")
   -- only the text before a pair's FIRST "=" is a name: base64 padding and
   -- "a=b=c" are one cookie each, a pair without "=" is none
   v.http_cookie = "tok=YWJj==; a=b=c; cfm_x=YWJj==; flag; =orphan"
   c = cols(line_for(v, nil, FORM, {}))
-  check(c[17]:find('"ck":2}$'), "two site cookies, no phantom names (" .. tostring(c[17]) .. ")")
+  check(c[17]:find('"ck":2,"al":"n","ac":"n"}$'), "two site cookies, no phantom names (" .. tostring(c[17]) .. ")")
   -- a hostile header is read in linear time (one pattern over the whole
   -- header backtracked: 8 KB without ";" or "=" took 0.3 s per request)
   for _, hostile in ipairs({ string.rep("a", 8192), string.rep(" a", 4096), string.rep("a=", 4096), string.rep(";", 8192), string.rep("a;", 4096), string.rep("a=1;", 2048) }) do
@@ -303,16 +313,16 @@ do
   _G.__ja4n = "not-a-ja4"
   v.cfm_tls_rtt, v.cfm_tcpfp = "1/2/3", "64240_2_1452_8|123|q"
   c = cols(line_for(v, nil, FORM, {}))
-  check(c[17] == '{"sf":16,"cr":1,"rs":0,"ck":0}', "malformed stack values dropped (" .. tostring(c[17]) .. ")")
+  check(c[17] == '{"sf":16,"cr":1,"rs":0,"ck":0,"al":"n","ac":"n"}', "malformed stack values dropped (" .. tostring(c[17]) .. ")")
   _G.__ja4, _G.__ja4n = nil, nil
   v.cfm_tls_rtt, v.cfm_tcpfp = nil, nil
   -- $tcpinfo_rtt (step 5): microseconds, on a connection's first request only
   v.tcpinfo_rtt = "15234"
   c = cols(line_for(v, nil, FORM, {}))
-  check(c[17] == '{"sf":16,"cr":1,"rs":0,"trt":15234,"ck":0}', "trt on cr 1 (" .. tostring(c[17]) .. ")")
+  check(c[17] == '{"sf":16,"cr":1,"rs":0,"trt":15234,"ck":0,"al":"n","ac":"n"}', "trt on cr 1 (" .. tostring(c[17]) .. ")")
   v.connection_requests = "2"
   c = cols(line_for(v, nil, FORM, {}))
-  check(c[17] == '{"sf":16,"cr":2,"ck":0}', "no trt on a reused connection (" .. tostring(c[17]) .. ")")
+  check(c[17] == '{"sf":16,"cr":2,"ck":0,"al":"n","ac":"n"}', "no trt on a reused connection (" .. tostring(c[17]) .. ")")
   v.connection_requests = "1"
   for _, bad in ipairs({ "0", "-1", "abc", "60000001", "1.5e9", "15.5", "0x10" }) do
     v.tcpinfo_rtt = bad
@@ -330,7 +340,7 @@ do
   end
   v.connection_requests = "3"
   c = cols(line_for(v, nil, FORM, {}))
-  check(c[17] == '{"sf":16,"cr":3,"ho":"6cc0e47b","hn":4,"ck":0}', "the header order (" .. tostring(c[17]) .. ")")
+  check(c[17] == '{"sf":16,"cr":3,"ho":"6cc0e47b","hn":4,"ck":0,"al":"n","ac":"n"}', "the header order (" .. tostring(c[17]) .. ")")
   check(not c[17]:find("user-agent", 1, true), "never a header name in the clear")
   v.http_sec_fetch_dest = "document"
   c = cols(line_for(v, nil, FORM, {}))
@@ -348,10 +358,28 @@ do
   check(not c[17]:find('"ho"', 1, true), "nothing left after the exclusions: no order")
   m.header_names = function() error("ffi") end
   c = cols(line_for(v, nil, FORM, {}))
-  check(c[17] == '{"sf":16,"cr":3,"ck":0}', "a failing read: no order, the line intact (" .. tostring(c[17]) .. ")")
+  check(c[17] == '{"sf":16,"cr":3,"ck":0,"al":"n","ac":"n"}', "a failing read: no order, the line intact (" .. tostring(c[17]) .. ")")
   m.header_names = function() local t = {} for i = 1, 120 do t[i] = "h" .. i end return t end
   c = cols(line_for(v, nil, FORM, {}))
   check(c[17]:find('"ho":"3a16fcf4","hn":99,', 1, true), "hn capped at 99, the hash over the same 99 (" .. tostring(c[17]) .. ")")
+  -- page hints (2026-12-14): Sec-CH-UA-Platform / Accept-Language /
+  -- Accept as classes on a page GET, never a value; not on a sub-resource
+  -- or a POST
+  v.http_sec_ch_ua_platform, v.http_accept_language, v.http_accept =
+    '"Windows"', "el-GR,el;q=0.9,en;q=0.8", "text/html,application/xhtml+xml,*/*;q=0.8"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(c[17]:find('"pf":"w","al":"el","ac":"h"}$'), "a browser's page: w / el / h (" .. tostring(c[17]) .. ")")
+  check(not c[17]:find("Windows", 1, true) and not c[17]:find("el-GR", 1, true), "never a hint's value")
+  v.http_sec_ch_ua_platform, v.http_accept_language, v.http_accept = '"Plan9"', "fil-PH", "*/*"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(c[17]:find('"pf":"o","al":"x","ac":"s"}$'), "another platform, a 3-letter tag, a library's Accept (" .. tostring(c[17]) .. ")")
+  v.http_sec_ch_ua_platform, v.http_accept_language, v.http_accept = '"macOS"', "en", "application/json"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(c[17]:find('"pf":"m","al":"en","ac":"o"}$'), "macOS / en / another Accept (" .. tostring(c[17]) .. ")")
+  v.http_sec_fetch_dest = "image"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(not c[17]:find('"pf"', 1, true) and not c[17]:find('"al"', 1, true), "a sub-resource: no hints (" .. tostring(c[17]) .. ")")
+  v.http_sec_fetch_dest, v.http_sec_ch_ua_platform, v.http_accept_language, v.http_accept = nil, nil, nil, nil
   m.header_names = real_names
   check(m.header_names() == nil, "no lua-resty-core here: no names, never a guess")
   v.connection_requests = "1"

@@ -238,6 +238,9 @@ end
 -- the same shape checks, the same encoding.
 M.rtt_field = function() local ok, v = pcall(rtt_field) return ok and v or "" end
 M.tcp_field = function() local ok, v = pcall(tcp_field) return ok and v or "" end
+-- and the HTTP/2 fingerprint (field 10's encoding) for the extension
+-- column's "h2" hash (log-cfm.lua, 2026-12-14)
+M.h2_field = function() local ok, v = pcall(h2_field) return ok and v or "" end
 
 function M.value(with_h2)
   local proto = clean(getvar("ssl_protocol"))

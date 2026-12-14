@@ -59,6 +59,14 @@ package webdetector
 //	                mismatches (stack_readings.go's definitions)
 //	trt             the lowest TCP RTT, µs
 //	ho hn           the first page's header-order hash and count
+//	pf pf_n pf_mis  the first page's Sec-CH-UA-Platform class (w m l a
+//	                i c o), the pages that sent one, of them the ones whose
+//	                platform contradicts the UA's OS (a Windows UA saying
+//	                "Linux"; o, or a UA naming no OS, is never a mismatch)
+//	al ac_n ac_html the first page's Accept-Language class (a two-letter
+//	                tag, x, n none sent), the pages with the Accept class,
+//	                of them asking for text/html (a browser's navigation)
+//	h2              the last HTTP/2 fingerprint's hash (a connection's)
 //	ref click path  the first page's Referer class (none / int / ext /
 //	                mail / search / social, by the Referer's host), a click id in
 //	                its query, its path (cut; lower-cased, as the daemon
@@ -123,6 +131,12 @@ type clientVisit struct {
 	ref, path           string
 	click               bool
 	pageSeen            bool
+	pf                  byte
+	pfN, pfMis          int32
+	al                  string
+	acN, acHTML         int32
+	h2                  uint32
+	h2Known             bool
 }
 
 type clientKey struct{ host, ip string }
@@ -264,8 +278,24 @@ func (l *clientLedgerT) observe(rec LogRec, host string, at time.Time) {
 			v.pageSeen = true
 			v.path = strings.Clone(cutUTF8(path, clientLedgerPathMax))
 			v.ref, v.click = refClass(rec.Ref, host), hasClickID(rec.URI)
+			v.pf = rec.Platform
+			if rec.AcceptLang != "" {
+				v.al = strings.Clone(rec.AcceptLang)
+			}
 			if rec.HdrOrderN > 0 {
 				v.ho, v.hn = rec.HdrOrder, rec.HdrOrderN
+			}
+		}
+		if rec.Platform != 0 {
+			v.pfN++
+			if pfMismatch(uaOSFamily(rec.UA), rec.Platform) {
+				v.pfMis++
+			}
+		}
+		if rec.Accept != 0 {
+			v.acN++
+			if rec.Accept == 'h' {
+				v.acHTML++
 			}
 		}
 		if rec.CookiesKnown && (rec.Status/100 == 2 || rec.Status == 304) {
@@ -309,9 +339,31 @@ func (l *clientLedgerT) observe(rec LogRec, host string, at time.Time) {
 			}
 		}
 	}
+	if rec.H2Known {
+		v.h2, v.h2Known = rec.H2, true
+	}
 	if rec.TCPRTT > 0 && (v.trt == 0 || rec.TCPRTT < v.trt) {
 		v.trt = rec.TCPRTT
 	}
+}
+
+// pfMismatch reports a Sec-CH-UA-Platform class that contradicts the UA's
+// OS family (uaOSFamily); an unknown on either side is no mismatch.
+func pfMismatch(uaOS string, pf byte) bool {
+	var want string
+	switch pf {
+	case 'w':
+		want = "win"
+	case 'm', 'i':
+		want = "apple"
+	case 'a':
+		want = "android"
+	case 'l', 'c':
+		want = "linux"
+	default:
+		return false
+	}
+	return uaOS != "" && uaOS != want
 }
 
 // refClass names a Referer by its host: none, int (the same site), mail
@@ -512,6 +564,13 @@ type clientLine struct {
 	Ref     string `json:"ref,omitempty"`
 	Click   bool   `json:"click,omitempty"`
 	Path    string `json:"path,omitempty"`
+	PF      string `json:"pf,omitempty"`
+	PFN     *int32 `json:"pf_n,omitempty"`
+	PFMis   *int32 `json:"pf_mis,omitempty"`
+	AL      string `json:"al,omitempty"`
+	ACN     *int32 `json:"ac_n,omitempty"`
+	ACHTML  *int32 `json:"ac_html,omitempty"`
+	H2      string `json:"h2,omitempty"`
 }
 
 func (v *clientVisit) line(now time.Time, geo func(string) clientGeo) string {
@@ -538,6 +597,19 @@ func (v *clientVisit) line(now time.Time, geo func(string) clientGeo) string {
 	}
 	if v.synN > 0 {
 		c.SynN, c.SynMis = i32p(v.synN), i32p(v.synMis)
+	}
+	if v.pf != 0 {
+		c.PF = string(v.pf)
+	}
+	if v.pfN > 0 {
+		c.PFN, c.PFMis = i32p(v.pfN), i32p(v.pfMis)
+	}
+	c.AL = v.al
+	if v.acN > 0 {
+		c.ACN, c.ACHTML = i32p(v.acN), i32p(v.acHTML)
+	}
+	if v.h2Known {
+		c.H2 = fmt.Sprintf("%08x", v.h2)
 	}
 	if v.hn > 0 {
 		c.HO, c.HN = fmt.Sprintf("%08x", v.ho), v.hn
