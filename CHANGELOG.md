@@ -25,8 +25,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   to and including its first challenged request (shadow), so a candidate
   rule is measured on what the edge knew when it challenged, not on the
   cookies and assets a person gets after solving.
-- Form abuse: a third arming rule, `young`, for a form endpoint too new for
-  the relative rule's baseline: ≥ 50 successful POSTs in 24 h from a
+- Form abuse: a third arming rule, `young`, for a form endpoint with fewer
+  than 7 clean baseline days (new, or on a quiet node whose days read
+  partial): ≥ 50 successful POSTs in 24 h from a
   lifted network on a site with a small audience arms the automatic form
   challenge (24 h, v2). It catches the farm that reads the form page and
   waits before posting (dreamworld.gr's registration farm, 392 account

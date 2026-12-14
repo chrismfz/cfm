@@ -316,6 +316,7 @@ These are a starting point for the F0 read, not decided.
 |---|---|
 | **Relative** | 24 h POSTs ≥ 10 and ≥ 5 × the baseline (a baseline of 0 counts as 1), from ≥ 3 clients, `fast` (at most half the site's own median delay, never above 3 s) or `seq`, and a network with lift ≥ 8 (10 until 2026-12-11) holding ≥ 50 % of the POSTs |
 | **Absolute** | ≥ N successes a day for D days on an endpoint whose page has a small reader audience, with a lifted network. This catches a drip the relative rule has learned |
+| **Young** (2026-12-14) | ≥ 50 successes in 24 h, from ≥ 3 clients and a lifted network, on a site with a small reader audience, for an endpoint with fewer than 7 clean baseline days: the farm that reads the page and waits (neither `fast` nor `seq`) before a baseline or a full yesterday exists |
 | **Per client** | ≥ 2 successful registrations from one `CountKey` in 24 h on one vhost is not a person: a `would_mark` reading (§5 F2) |
 | **Never arm** | a path that saw a JSON POST, or a non-browser UA, in the window (an app or CRM); `kind=comment` / `checkout` |
 
@@ -484,7 +485,11 @@ Where it differs from the plan above, or fills it in:
   2026-12-14: on 12-14 the fleet restarted four times and no endpoint read
   a full yesterday), a lifted network, and known readers under 500
   document GETs a day. The young rule (2026-12-14): an endpoint with
-  fewer baseline days than the relative rule needs, ≥ 50 successes in the
+  fewer than 7 clean baseline days (the days `base_days` counts: not
+  partial, not armed; so a new endpoint, but also one on a quiet node
+  whose days read partial, or one armed most of the fortnight; the
+  replay below read the logged `base_days`, so it measured those too),
+  ≥ 50 successes in the
   last 24 h, ≥ 3 clients, a lifted network and the same reader bar. It is
   the farm that reads the page, waits and posts from a fresh endpoint:
   dreamworld.gr's registration farm (2026-12-13/14, 392 "account created"
@@ -503,7 +508,9 @@ Where it differs from the plan above, or fills it in:
   reached that node, so nothing was challenged). In the fleet's logs up to
   then, the one farm that read `fast` above 3 s (a registration form, 0
   successes) also armed on `seq`, 1 h 45 m later. A farm that reads the
-  form page (no `seq`) and waits over 3 s is left to the absolute rule.
+  form page (no `seq`) and waits over 3 s is left to the absolute rule
+  and, on an endpoint with fewer than 7 clean baseline days, to the young
+  rule.
 - **The line** carries `verdict=would_arm|would_shadow` (what
   `abuseshadow.Summarize` counts), `readers=`, `timed=`, `json=`,
   `non_browser=`, `base_days=`, and `would_mark=` (clients with ≥ 2
@@ -580,8 +587,8 @@ but F2 needs the per-client mark (below) to matter.
 
 The line, the history row, the surfaces in §6. Read after a week, on a
 stated sample:
-- **Every incident in §1** must read `would_arm=1` (the relative or the
-  absolute rule), except the "unknown cost" ones, which are not counted.
+- **Every incident in §1** must read `would_arm=1` (the relative, the
+  absolute or the young rule), except the "unknown cost" ones, which are not counted.
 - **People's forms must read 0.** The sample is:
   - all `/my-account/` and `wp-login.php?action=register` POSTs on every
     WooCommerce site with real orders;

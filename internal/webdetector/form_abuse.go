@@ -1432,10 +1432,12 @@ func (l *formLedger) rulesLocked(ep *formEP, r *FormAbuseReading, lifted bool, l
 	}
 	abs := r.OK24h >= formAbsOK && prevOK >= formAbsOK && lifted &&
 		lv.known() && r.Readers/2 < formAbsReadersDay
-	// young: the first days of an endpoint, before a baseline or a full
-	// yesterday exist, under a farm that reads the form page and waits
-	// (neither fast nor seq): many successes from a lifted network to a
-	// small audience's site
+	// young: fewer than formBaseDaysYoung clean baseline days (a new
+	// endpoint, but also one on a quiet node whose days read partial, or
+	// one armed most of the fortnight: the replay read the logged
+	// base_days, so it measured those too), under a farm that reads the
+	// form page and waits (neither fast nor seq): many successes from a
+	// lifted network to a small audience's site
 	young := r.BaseDays < formBaseDaysYoung && r.OK24h >= formYoungOK && r.Clients >= formMinClients &&
 		lifted && lv.known() && r.Readers/2 < formAbsReadersDay
 	switch {
