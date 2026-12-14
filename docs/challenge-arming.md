@@ -867,6 +867,8 @@ The doctrine is in [`challenge.md`](challenge.md); for arming it means:
   since 2026-12-06): `signal=vhost_profile`, `signal=vhost_features`,
   `signal=distributed`, `signal=would_enter_under_attack`,
   `signal=cluster_suspect`.
+- `cfm.clients.log` (gated on `ABUSE_SHADOW` and `CLIENT_LEDGER`): the
+  client ledger, one JSON line per (vhost, client) visit (§6.0).
 - `detection_history`: `challenge_vhost_auto_on` (payload: trigger,
   thresholds, shadow), `challenge_vhost_auto_off` (`off_reason`),
   `challenge_vhost_arm_outcome`. `thresholds`, `shadow` and `on_ctx` are
@@ -1081,9 +1083,12 @@ proxy, `px`), the cookies (`ck_n` / `ck_any` / `ck_max`), the stack
 (`relay_n` / `relay`, `syn_n` / `syn_mis`, `ja4n`, `tcpfp`, `trt`), the
 first page's header order, Referer class, click id and path, and the
 address's geo. A reading that was not reported is absent, never a zero.
-At most 3000 lines a minute (the rest counted on a `suppressed` line) and
-100 000 open visits (a new one past the cap is counted on a `capped`
-line).
+At most 3000 lines a minute (the rest counted on a `suppressed` line),
+30 000 open visits node-wide (a new one past the cap is counted on a
+`capped` line) and 3 000 per vhost (counted per vhost on an `overflow`
+line, so one flooded vhost cannot blind the others). `ua_n` counts the
+distinct UAs a visit sent (to 8); `path` is lower-cased, as the daemon
+reads every URI; `ref` is classed by the Referer's host.
 
 The offline replay joins it to the challenges log's outcomes (by ip and
 host) for labels (people: solved with real input, a returning visitor's

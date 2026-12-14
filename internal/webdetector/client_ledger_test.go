@@ -123,25 +123,63 @@ func TestClientLedger_Bounds(t *testing.T) {
 	*lines = nil
 	l2, _ := withClientLedger(t)
 	clientLedgerLine = func(s string) { *lines = append(*lines, s) }
-	for i := 0; i < clientLedgerPerMin+5; i++ {
-		l2.observe(LogRec{IP: "10.0." + strconv.Itoa(i/250) + "." + strconv.Itoa(i%250), Method: "get", URI: "/"}, "b.gr", t0)
+	for i := 0; i < clientLedgerPerMin+5; i++ { // spread over vhosts: under each vhost's cap
+		l2.observe(LogRec{IP: "10.0." + strconv.Itoa(i/250) + "." + strconv.Itoa(i%250), Method: "get", URI: "/"}, "b"+strconv.Itoa(i%4)+".gr", t0)
 	}
 	now := t0.Add(clientLedgerIdle)
 	l2.flush(now, nil)
 	if len(*lines) != clientLedgerPerMin || l2.open.Load() != 0 {
 		t.Fatalf("budget: %d lines, %d open", len(*lines), l2.open.Load())
 	}
-	l2.observe(LogRec{IP: "10.9.9.9", Method: "get", URI: "/"}, "b.gr", now)
-	l2.flush(now.Add(clientLedgerIdle), nil)
-	last := (*lines)[len(*lines)-2:]
-	if !strings.Contains(last[0], `"suppressed":5`) || !strings.Contains(last[1], `"ip":"10.9.9.9"`) {
+	// the refused minute is written at the next flush, with or without a
+	// visit due
+	l2.flush(now.Add(time.Minute), nil)
+	if last := (*lines)[len(*lines)-1]; !strings.Contains(last, `"suppressed":5`) {
 		t.Fatalf("suppressed: %q", last)
+	}
+
+	// one vhost over its cap: the others keep their visits, its overflow is
+	// counted per vhost
+	*lines = nil
+	l3, _ := withClientLedger(t)
+	clientLedgerLine = func(s string) { *lines = append(*lines, s) }
+	for i := 0; i < clientLedgerPerHost+7; i++ {
+		l3.observe(LogRec{IP: "10.1." + strconv.Itoa(i/250) + "." + strconv.Itoa(i%250), Method: "get", URI: "/"}, "flood.gr", t0)
+	}
+	l3.observe(LogRec{IP: "203.0.113.20", Method: "get", URI: "/"}, "quiet.gr", t0)
+	if l3.open.Load() != clientLedgerPerHost+1 {
+		t.Fatalf("open %d", l3.open.Load())
+	}
+	l3.flush(t0.Add(clientLedgerIdle), nil)
+	var over, quiet bool
+	for _, s := range *lines {
+		over = over || (strings.Contains(s, `"host":"flood.gr"`) && strings.Contains(s, `"overflow_requests":7`))
+		quiet = quiet || strings.Contains(s, `"ip":"203.0.113.20"`)
+	}
+	if !over || !quiet || len(l3.hostOpen) != 0 {
+		t.Fatalf("per-vhost cap: over %v quiet %v open %v", over, quiet, l3.hostOpen)
+	}
+}
+
+// ua_n counts the distinct UAs of a visit, to clientLedgerUAs.
+func TestClientLedger_UAs(t *testing.T) {
+	l, lines := withClientLedger(t)
+	t0 := time.Date(2026, 12, 14, 20, 0, 0, 0, time.UTC)
+	for i := 0; i < 12; i++ {
+		l.observe(LogRec{IP: "203.0.113.30", Method: "get", URI: "/", UA: "ua" + strconv.Itoa(i%10)}, "a.gr", t0)
+	}
+	l.flush(t0.Add(clientLedgerIdle), nil)
+	if len(*lines) != 1 || !strings.Contains((*lines)[0], `"ua_n":8`) || !strings.Contains((*lines)[0], `"ua":"ua0"`) {
+		t.Fatalf("%q", *lines)
 	}
 }
 
 func TestRefClassAndClickID(t *testing.T) {
 	for ref, want := range map[string]string{"": "none", "-": "none", "https://shop.gr/x": "int",
-		"https://www.google.gr/": "search", "https://l.facebook.com/l.php": "social", "https://other.gr/": "ext"} {
+		"https://www.google.gr/": "search", "https://l.facebook.com/l.php": "social", "https://other.gr/": "ext",
+		"https://t.co/abc": "social", "https://x.com/u": "social", "https://www.dropbox.com/s": "ext",
+		"https://market.co/x": "ext", "https://site.gr/google.html?q=google.": "ext", "https://google.com:443/": "search",
+		"android-app://com.google.android.gm/": "search", "not a url": "ext"} {
 		if got := refClass(ref, "shop.gr"); got != want {
 			t.Errorf("%q: %s, want %s", ref, got, want)
 		}

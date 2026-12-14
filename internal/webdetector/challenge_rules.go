@@ -2619,6 +2619,10 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
     // ---- entity-abuse shadow signals: log-only, but for form_abuse (the
     // automatic form arm below) and ref_join (the confirm ask) ----
     var formArmsNow []FormAbuseReading
+    // The client ledger (client_ledger.go): the visits idle 5 min. Every
+    // tick, ABUSE_SHADOW or not: switched off, the open visits still go out
+    // (cheap when there are none).
+    e.flushClientLedger(now)
     if e.cfg.AbuseShadow {
         e.emitAbuseShadowRateOutliers(now)
         e.emitAbuseShadowFacetOutliers(now)
@@ -2644,8 +2648,6 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
         // the features line, which reads it.
         vhostVol.refresh(now, func(h string) bool { return e.vhostChalState(h, now) != "none" })
         e.emitAbuseShadowVhostFeatures(now)
-        // The client ledger (client_ledger.go): the visits idle 5 min.
-        e.flushClientLedger(now)
         // signal=distributed: once an hour, the browser-UA populations the
         // traffic mix's distributed tell flags. Log-only.
         e.emitAbuseShadowDistributed(now)

@@ -1,6 +1,6 @@
 package webdetector
 
-// The client ledger (2026-12-14, SHADOW; docs/challenge-arming.md §5.5):
+// The client ledger (2026-12-14, SHADOW; docs/challenge-arming.md §6.0):
 // one JSON line per (vhost, client address) visit, for EVERY client the
 // edge logs, challenged or not, written when the client has been idle for
 // clientLedgerIdle (or its visit passed clientLedgerMaxAge). It is the
@@ -15,8 +15,11 @@ package webdetector
 // Log only: nothing reads it in the daemon. Written to
 // /var/log/cfm/cfm.clients.log (rotated by the /var/log/cfm/*.log block),
 // at most clientLedgerPerMin lines a minute node-wide (the rest counted on
-// a "suppressed" line), at most clientLedgerMax open visits (a new client
-// past the cap is counted, not kept). [webdetector] CLIENT_LEDGER (default
+// a "suppressed" line), at most clientLedgerMax open visits node-wide and
+// clientLedgerPerHost per vhost (a new client past either cap is not kept:
+// the node-wide one is counted on a "capped" line, a vhost's on an
+// "overflow" line for that vhost, so one flooded vhost cannot blind the
+// others). A visit costs ~0.8 KB at most: the caps bound it to ~25 MB. [webdetector] CLIENT_LEDGER (default
 // 1) switches it off; ABUSE_SHADOW off switches it off too.
 //
 // What a line holds (absent = not reported, never a zero for an unknown):
@@ -31,8 +34,10 @@ package webdetector
 //	chal own        requests the edge answered with the challenge
 //	                (cfm_challenge*), the edge's own challenge / verify
 //	                endpoints
-//	ua bot bypass px  the first UA (lower-cased, cut), a bot UA, a
-//	                bypass-list client, reached through a trusted proxy
+//	ua ua_n bot bypass px  the first UA (lower-cased, cut), the distinct
+//	                UAs seen (counted to clientLedgerUAs, "8" = 8 or more),
+//	                a bot UA, a bypass-list client, reached through a
+//	                trusted proxy
 //	sf_n sf_mode sf_chua  requests with the header bits over TLS (the
 //	                visitor's TLS for a proxied one), of them with
 //	                Sec-Fetch-Mode, with Sec-CH-UA
@@ -45,7 +50,9 @@ package webdetector
 //	trt             the lowest TCP RTT, µs
 //	ho hn           the first page's header-order hash and count
 //	ref click path  the first page's Referer class (none / int / ext /
-//	                search / social), a click id on it, its path (cut)
+//	                search / social, by the Referer's host), a click id in
+//	                its query, its path (cut; lower-cased, as the daemon
+//	                reads every URI)
 
 import (
 	"encoding/json"
@@ -63,8 +70,10 @@ import (
 const (
 	clientLedgerIdle    = 5 * time.Minute
 	clientLedgerMaxAge  = 30 * time.Minute
-	clientLedgerMax     = 100000 // open visits node-wide
-	clientLedgerPerMin  = 3000   // lines a minute node-wide
+	clientLedgerMax     = 30000 // open visits node-wide
+	clientLedgerPerHost = 3000  // open visits per vhost
+	clientLedgerUAs     = 8     // distinct UAs counted per visit
+	clientLedgerPerMin  = 3000  // lines a minute node-wide
 	clientLedgerShards  = 16
 	clientLedgerUAMax   = 160
 	clientLedgerPathMax = 80
@@ -85,6 +94,7 @@ type clientVisit struct {
 	posts, chal, own    int32
 	st                  [4]int32 // 2xx 3xx 4xx 5xx
 	ua                  string
+	uas                 []uint64 // distinct UA hashes, at most clientLedgerUAs
 	bot, bypass, px     bool
 	sfN, sfMode, sfCHUA int32
 	ckN, ckMax          int32
@@ -100,9 +110,11 @@ type clientVisit struct {
 	pageSeen            bool
 }
 
+type clientKey struct{ host, ip string }
+
 type clientLedgerShard struct {
 	mu     sync.Mutex
-	visits map[string]*clientVisit
+	visits map[clientKey]*clientVisit
 }
 
 type clientLedgerT struct {
@@ -111,6 +123,12 @@ type clientLedgerT struct {
 	open   atomic.Int64
 	// capped: new visits not kept because clientLedgerMax were open
 	capped atomic.Int64
+	// per vhost: open visits, and the requests of new clients not kept
+	// because clientLedgerPerHost were open (hostMu; taken only when a
+	// visit opens or closes, or a vhost is over its cap)
+	hostMu   sync.Mutex
+	hostOpen map[string]int
+	hostOver map[string]int
 	// the node-wide line budget
 	mu                sync.Mutex
 	minute            time.Time
@@ -120,9 +138,9 @@ type clientLedgerT struct {
 var clientLedger = newClientLedger()
 
 func newClientLedger() *clientLedgerT {
-	l := &clientLedgerT{seed: maphash.MakeSeed()}
+	l := &clientLedgerT{seed: maphash.MakeSeed(), hostOpen: map[string]int{}, hostOver: map[string]int{}}
 	for i := range l.shards {
-		l.shards[i].visits = map[string]*clientVisit{}
+		l.shards[i].visits = map[clientKey]*clientVisit{}
 	}
 	return l
 }
@@ -130,8 +148,25 @@ func newClientLedger() *clientLedgerT {
 // clientLedgerLine writes one ledger line (a var so tests read it).
 var clientLedgerLine = func(line string) { logging.LogfCLIENTS("%s", line) }
 
-func (l *clientLedgerT) shard(key string) *clientLedgerShard {
-	return &l.shards[maphash.String(l.seed, key)%clientLedgerShards]
+func (l *clientLedgerT) shard(k clientKey) *clientLedgerShard {
+	return &l.shards[(maphash.String(l.seed, k.host)^maphash.String(l.seed, k.ip))%clientLedgerShards]
+}
+
+// admit opens a visit on host if neither cap is reached.
+func (l *clientLedgerT) admit(host string) bool {
+	if l.open.Load() >= clientLedgerMax {
+		l.capped.Add(1)
+		return false
+	}
+	l.hostMu.Lock()
+	defer l.hostMu.Unlock()
+	if l.hostOpen[host] >= clientLedgerPerHost {
+		l.hostOver[host]++
+		return false
+	}
+	l.hostOpen[host]++
+	l.open.Add(1)
+	return true
 }
 
 // observe books one request. host is the normalised vhost; at the line's
@@ -140,21 +175,32 @@ func (l *clientLedgerT) observe(rec LogRec, host string, at time.Time) {
 	if !clientLedgerOn.Load() || rec.IP == "" || host == "" || rec.Pixel {
 		return
 	}
-	key := host + "|" + rec.IP
+	key := clientKey{host, rec.IP}
 	sh := l.shard(key)
 	sh.mu.Lock()
 	defer sh.mu.Unlock()
 	v := sh.visits[key]
 	if v == nil {
-		if l.open.Load() >= clientLedgerMax {
-			l.capped.Add(1)
+		if !l.admit(host) {
 			return
 		}
 		v = &clientVisit{host: strings.Clone(host), ip: strings.Clone(rec.IP), first: at,
 			ua: strings.Clone(cutUTF8(rec.UA, clientLedgerUAMax))}
 		v.bot = rec.UA != "" && isBotUA(rec.UA)
-		sh.visits[key] = v
-		l.open.Add(1)
+		sh.visits[clientKey{v.host, v.ip}] = v
+	}
+	if len(v.uas) < clientLedgerUAs {
+		h := maphash.String(l.seed, rec.UA)
+		seen := false
+		for _, x := range v.uas {
+			if x == h {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			v.uas = append(v.uas, h)
+		}
 	}
 	if at.After(v.last) {
 		v.last = at
@@ -237,8 +283,9 @@ func (l *clientLedgerT) observe(rec LogRec, host string, at time.Time) {
 	}
 }
 
-// refClass names a Referer: none, int (the same site), search, social or
-// ext (another site).
+// refClass names a Referer by its host: none, int (the same site),
+// search, social or ext (another site). A name matches a host label by
+// label ("google" matches www.google.gr, never google.html in a path).
 func refClass(ref, host string) string {
 	if ref == "" || ref == "-" {
 		return "none"
@@ -246,16 +293,27 @@ func refClass(ref, host string) string {
 	if refSameSite(ref, host) {
 		return "int"
 	}
-	r := strings.ToLower(ref)
-	for _, s := range []string{"google.", "bing.", "duckduckgo.", "yahoo.", "yandex.", "ecosia.", "baidu."} {
-		if strings.Contains(r, s) {
-			return "search"
-		}
+	rh := strings.ToLower(refHost(ref)) // abuse_shadow_post_solve.go: url.Parse, "?" unparsed
+	if rh == "" || rh == "?" {
+		return "ext"
 	}
-	for _, s := range []string{"facebook.", "fb.", "instagram.", "t.co/", "twitter.", "x.com", "linkedin.", "pinterest.", "tiktok.", "youtube.", "reddit.", "viber.", "whatsapp."} {
-		if strings.Contains(r, s) {
-			return "social"
+	labels := strings.Split(rh, ".")
+	has := func(names ...string) bool {
+		for _, lb := range labels[:max(len(labels)-1, 0)] { // never the TLD
+			for _, n := range names {
+				if lb == n {
+					return true
+				}
+			}
 		}
+		return false
+	}
+	switch {
+	case has("google", "bing", "duckduckgo", "yahoo", "yandex", "ecosia", "baidu"):
+		return "search"
+	case has("facebook", "fb", "instagram", "twitter", "linkedin", "pinterest", "tiktok", "youtube", "reddit", "viber", "whatsapp"),
+		rh == "t.co", rh == "x.com", strings.HasSuffix(rh, ".x.com"), rh == "lnkd.in":
+		return "social"
 	}
 	return "ext"
 }
@@ -283,9 +341,9 @@ type clientGeo struct {
 }
 
 // flush writes the visits idle for clientLedgerIdle or older than
-// clientLedgerMaxAge, oldest shard first, within the minute's line budget
-// (a visit the budget refused is dropped and counted: kept, it would grow
-// the open set under a flood).
+// clientLedgerMaxAge, within the minute's line budget (which visits a full
+// budget refuses is the maps' order, not the oldest: a refused visit is
+// dropped and counted, kept it would grow the open set under a flood).
 func (l *clientLedgerT) flush(now time.Time, geo func(ip string) clientGeo) {
 	var due []*clientVisit
 	for i := range l.shards {
@@ -300,6 +358,15 @@ func (l *clientLedgerT) flush(now time.Time, geo func(ip string) clientGeo) {
 		sh.mu.Unlock()
 	}
 	l.open.Add(-int64(len(due)))
+	if len(due) > 0 {
+		l.hostMu.Lock()
+		for _, v := range due {
+			if l.hostOpen[v.host]--; l.hostOpen[v.host] <= 0 {
+				delete(l.hostOpen, v.host)
+			}
+		}
+		l.hostMu.Unlock()
+	}
 	for _, v := range due {
 		if !l.budget(now) {
 			continue
@@ -312,6 +379,32 @@ func (l *clientLedgerT) flush(now time.Time, geo func(ip string) clientGeo) {
 		clientLedgerLine(`{"ts":"` + now.UTC().Format(time.RFC3339) + `","capped":` + strconv.FormatInt(c, 10) +
 			`,"max":` + strconv.Itoa(clientLedgerMax) + `}`)
 	}
+	// each vhost over its cap: the requests of the clients not kept
+	l.hostMu.Lock()
+	over := l.hostOver
+	l.hostOver = map[string]int{}
+	l.hostMu.Unlock()
+	for h, n := range over {
+		b, _ := json.Marshal(map[string]any{"ts": now.UTC().Format(time.RFC3339), "host": h, "overflow_requests": n, "per_host": clientLedgerPerHost})
+		clientLedgerLine(string(b))
+	}
+	// a minute the budget ran out in, written now if no later line has
+	l.drainSuppressed(now)
+}
+
+// drainSuppressed writes the suppressed count of a past minute that no
+// later budget() call has written yet.
+func (l *clientLedgerT) drainSuppressed(now time.Time) {
+	l.mu.Lock()
+	if l.suppressed == 0 || now.Truncate(time.Minute).Equal(l.minute) {
+		l.mu.Unlock()
+		return
+	}
+	n, over := l.suppressed, l.minute
+	l.suppressed = 0
+	l.mu.Unlock()
+	clientLedgerLine(`{"ts":"` + now.UTC().Format(time.RFC3339) + `","suppressed":` + strconv.Itoa(n) +
+		`,"per_min":` + strconv.Itoa(clientLedgerPerMin) + `,"min":"` + over.UTC().Format(time.RFC3339) + `"}`)
 }
 
 // budget spends one of the minute's lines; a minute that ran out writes one
@@ -358,6 +451,7 @@ type clientLine struct {
 	Chal    int32  `json:"chal"`
 	Own     int32  `json:"own"`
 	UA      string `json:"ua,omitempty"`
+	UAN     int    `json:"ua_n"`
 	Bot     bool   `json:"bot,omitempty"`
 	Bypass  bool   `json:"bypass,omitempty"`
 	PX      bool   `json:"px,omitempty"`
@@ -386,7 +480,7 @@ func (v *clientVisit) line(now time.Time, geo func(string) clientGeo) string {
 		TS: now.UTC().Format(time.RFC3339), First: v.first.UTC().Format(time.RFC3339), Last: v.last.UTC().Format(time.RFC3339),
 		Host: v.host, IP: v.ip, N: v.n, Pages: v.pages, Assets: v.assets, Posts: v.posts,
 		St:   strconv.Itoa(int(v.st[0])) + "/" + strconv.Itoa(int(v.st[1])) + "/" + strconv.Itoa(int(v.st[2])) + "/" + strconv.Itoa(int(v.st[3])),
-		Chal: v.chal, Own: v.own, UA: v.ua, Bot: v.bot, Bypass: v.bypass, PX: v.px,
+		Chal: v.chal, Own: v.own, UA: v.ua, UAN: len(v.uas), Bot: v.bot, Bypass: v.bypass, PX: v.px,
 		JA4N: v.ja4n, TCPFP: v.tcpfp, TRT: v.trt, Ref: v.ref, Click: v.click, Path: v.path,
 	}
 	if geo != nil {
