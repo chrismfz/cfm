@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.14
+
 ### Added
 - Client ledger: a challenged visit's line now carries `pre`, the counts up
   to and including its first challenged request (shadow), so a candidate
@@ -37,8 +41,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - Form abuse: the absolute rule counts a partial yesterday (a restart day)
   as what it saw; before, a day with a restart more than an hour into it
   (every deploy day) or a quiet node hour kept it from arming.
-
-## 2026.12.14
 
 ### Added
 - Client ledger: four more readings per visit from the edge (shadow, log
