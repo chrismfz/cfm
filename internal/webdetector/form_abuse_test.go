@@ -1446,6 +1446,11 @@ func TestFormAbuse_AbsoluteTakesAPartialYesterday(t *testing.T) {
 			t.Fatal("no line")
 		}
 		ln := (*lines)[len(*lines)-1]
+		for _, ep := range l.eps {
+			if n := len(ep.days); n == 0 || !ep.days[n-1].Partial {
+				t.Fatalf("the fixture's yesterday is not partial: %+v", ep.days)
+			}
+		}
 		if strings.Contains(ln, "rule=absolute") != tc.want {
 			t.Errorf("a partial yesterday with %d successes: want absolute %v: %s", tc.yesterday, tc.want, ln)
 		}

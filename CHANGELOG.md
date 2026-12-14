@@ -35,7 +35,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Fixed
 - Form abuse: the absolute rule counts a partial yesterday (a restart day)
-  as what it saw; before, every deploy day kept it from arming.
+  as what it saw; before, a day with a restart more than an hour into it
+  (every deploy day) or a quiet node hour kept it from arming.
 
 ## 2026.12.14
 

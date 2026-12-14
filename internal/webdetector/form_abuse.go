@@ -93,9 +93,10 @@ const (
 	formAbsOK         = 5
 	formAbsReadersDay = 500 // a "small reader audience": fewer document GETs a day
 	// formYoungOK: the young rule (2026-12-14), an endpoint with fewer than
-	// formBaseDaysYoung days of baseline (a new form, or its first day under
-	// a farm) and this many successes in 24 h, with the absolute rule's other
-	// terms. The fleet replay of 12-14 (8 nodes, 15-29 days of form_abuse
+	// formBaseDaysYoung clean baseline days (new, partial-heavy or often
+	// armed: formBaseline) and this many successes in 24 h, from
+	// formMinClients clients, a lifted network and the absolute rule's
+	// reader bar (no yesterday term). The fleet replay of 12-14 (8 nodes, 15-29 days of form_abuse
 	// lines, 356 endpoints): at 50 only dreamworld.gr's registration farm
 	// (52 at 02:26 on 12-14, 22 h before it was armed by hand), at 20 two
 	// more registration forms, at 100 none.

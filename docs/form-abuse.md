@@ -490,7 +490,10 @@ Where it differs from the plan above, or fills it in:
   whose days read partial, or one armed most of the fortnight; the
   replay below read the logged `base_days`, so it measured those too),
   ≥ 50 successes in the
-  last 24 h, ≥ 3 clients, a lifted network and the same reader bar. It is
+  last 24 h, ≥ 3 clients, a lifted network and the same reader bar (the
+  readers of today and yesterday, halved: early in the UTC day, or on a
+  host tracked only since today, that is under one day's reads, so a site
+  of up to ~1000 GETs a day can pass; the replay measured it the same way). It is
   the farm that reads the page, waits and posts from a fresh endpoint:
   dreamworld.gr's registration farm (2026-12-13/14, 392 "account created"
   mails, the node's mail flagged by Hotmail) read neither `fast` nor
@@ -544,7 +547,8 @@ Where it differs from the plan above, or fills it in:
   last-seen or a client's last document GET back. Coverage (`started`) restarts after an hour with no request on the
   whole node, so a quiet hour on a quiet node makes that day `partial`
   too, not only a daemon stop. The day counts, the day's armed rule and
-  the finished days are saved; the windows, sets and readers are not.
+  the finished days are saved, and since 2026-12-10 the windows and the
+  readers too.
 
 ### Scoped callers
 
