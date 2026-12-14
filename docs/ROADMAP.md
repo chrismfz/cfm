@@ -517,8 +517,8 @@ is the decision log it cites, not a chat):
   option (~0.4 s a MB); one pass that produces facts is. The parts' own
   content types and magic bytes are logged since
   `kind=parts` (`docs/waf.md` "What a cut body is made of").
-  The parser exists as a crate, not built (the item "Rust in the cfm-edge
-  build" below).
+  The parser is built into a canary-only cfm-edge since 2026-12-14 (the
+  item "Rust in the cfm-edge build" below).
 - **The per-request readings as nginx variables** — `cr`, `rs`, `trt`, `sf`,
   `ck`, `ho` are computed in Lua at log time; in C they cost less and are
   readable earlier (access phase), which a pre-challenge decision (the
@@ -639,74 +639,42 @@ before the first module.
   extension 57 inside the ClientHello, which the OpenSSL raw-extensions
   patch already exposes (`cfm_ja4.lua` reads it). Check that the hook runs
   for every QUIC handshake before patching nginx's QUIC code.
-- **How a module is built** — [idea, before the first module]. Glue in C
-  (variables, filters, ex_data, hooks on patched structs); parsers of
-  untrusted input in Rust as a staticlib with a C ABI (`panic = "abort"`),
-  shared by the module and Lua's FFI; the module static (`--add-module`),
-  in the same rpm as the patches and Lua so a downgrade moves all of them
-  together; libFuzzer on every parser and an ASan build for the canary.
-  Rust crates are build inputs: vendored, lockfile and checksums, pins in
-  `versions.env` (cfm-edge `CLAUDE.md` "Verify before trust"). Becomes a
-  rule in cfm-edge's `CLAUDE.md` with the first module.
-- **Rust in the cfm-edge build** — [proposal, operator's decision]
-  (2026-12-14). The parser exists as a crate, not built:
-  - Where: cfm-edge `modules/cfm_body` on branch `testing/nice-mayer-6uyo7l`.
-  - What it reads: multipart, urlencoded and raw bodies, chunk by chunk, with
-    the markers across chunks.
-  - Tests:
-    - a differential against PHP 8.3's `rfc1867.c` through `php -S`:
-      180 k mutations, no difference;
-    - the same facts for every chunk split;
-    - random input never panics.
-  - Speed: ~1–3 ms per MB, against the Lua WAF's 14 ms per cut body today.
-  - Checked on EL8 (2026-12-14):
-    - toolchain: rust.org 1.100.1, its sha256 and Rust release key
-      signature checked;
-    - crates vendored, built in an AlmaLinux 8 container with
-      `--network none` and `--offline --frozen`;
-    - all tests pass;
-    - a C program links the staticlib with `-Wl,-E`; it needs at most
-      GLIBC_2.28 and exports the four `cfm_body_*` symbols.
-
-  What has to be decided before it enters the build:
-  - **Rust or C.** Rust means a second toolchain in the EL8 build. C means a
-    hand-written parser of untrusted input inside every worker. The
-    proposal is Rust; the parser exists only in Rust.
-  - **Toolchain.** The proposal is rust.org's standalone tarball for
-    x86_64-linux-gnu at one pinned version. It is checked like nginx:
-    sha256 in `versions.env` AND its `.asc` by the Rust release key in
-    `keys/rust/`, so a new key is a reviewed commit. Rust's tools need
-    glibc 2.17, so EL8's 2.28 is enough. Fetched by `fetch-sources.sh`,
-    never rustup. EL8's `rust-toolset` was not chosen: its version moves
-    with the AppStream.
-  - **Crates.** `Cargo.lock` committed, crates vendored with `cargo vendor`,
-    and the build runs `--offline --frozen`, so cargo checks each crate
-    against the lockfile's checksums. The vendored tree is either
-    committed, or a tarball pinned in `versions.env`; committed is easier to
-    review. Today's crates are `aho-corasick` and `memchr`, pinned exactly.
-  - **Shape.** A staticlib with a small C ABI (new / feed / finish / free,
-    `panic = "abort"`), linked into a static C module: a request-body
-    filter that hands the facts to Lua. No `ngx-rust`: it needs bindgen and
-    libclang at build time, and its API follows nginx's versions. LTO stays
-    off across the languages. Because nginx links with `-Wl,-E`, the C ABI
-    is also reachable from LuaJIT's FFI.
-  - **What stays the same.**
-    - System dependencies stay at glibc, pcre2 and zlib: the Rust standard
-      library is linked in statically.
-    - The rpm and .deb stay one package built on EL8.
-    - The binary grows by about 1.5 MB stripped (the C test program).
-    - nginx must link with `-static-libgcc`. Without it, Rust's unwinder
-      adds `libgcc_s.so.1` as a dependency.
-    - `smoke.sh` gets a body with a marker past 32 KB and checks its log
-      line.
-    - `make release` gets `cargo test` and the PHP differential.
-    - A no-pool + ASan build and libFuzzer on the crate come before the
-      canary (the items below).
-
-  The rollout is shadow first:
-  1. A `kind=` line beside Lua's `kind=markers` / `kind=parts` on the test
-     edge, then the canary, compared hit for hit.
-  2. Only then does a rule read its facts.
+- **How a module is built** — [decided, 2026-12-14]. In Rust on nginx's
+  official bindings (ngx-rust), one module (`ngx_cfm`) that grows a job at
+  a time, static (`--add-module`) in the same rpm as the patches and Lua so
+  a downgrade moves all of them together. Crates are build inputs: vendored
+  from `Cargo.lock`, offline and `--locked`; the toolchain is pinned in
+  `versions.env` (sha256 + `keys/rust/`). The rules are cfm-edge
+  `CLAUDE.md` "Rust is experimental and canary-only" and
+  `modules/ngx_cfm/README.md`. Still open before a module reaches the
+  fleet: libFuzzer on every parser and an ASan build for the canary (the
+  items below).
+- **Rust in the cfm-edge build** — [canary, 2026-12-14] (cfm-edge #42 the
+  crate, #43 the module). `ngx_cfm` reads every request body, whole and as
+  it arrives (Content-Length, chunked, HTTP/2, HTTP/3, and across internal
+  redirects), through `modules/cfm_body` (PHP 8.3's `rfc1867.c` semantics:
+  180 k-mutation differential against `php -S`, the same facts for every
+  chunk split, no panic on random input), and puts the facts in
+  `$cfm_body_facts` (~2 ms per MB). It decides nothing.
+  - **Built only with `CFM_EDGE_RUST=1`**: the rpm's Release ends in
+    `.rust`, `make sync` refuses it, and the normal build's `%check` fails
+    if the module is in it. `make test-all` passes with it on all seven
+    images, CFM's real config included.
+  - **On a canary**: the rpm installed by hand and pinned (a newer normal
+    build sorts above `<stamp>.rust`), then the operator's drop-in
+    `/etc/cfm-edge/cfm-body.conf` (`cfm_body on;` and a `body_facts.log`),
+    which `configs/cfm-edge.conf` includes as `cfm-body.con[f]`: absent,
+    nothing is included. Rollback: remove the drop-in first, then unpin and
+    install the normal package (a binary without the module fails `-t` on
+    it).
+  - **Before it is built always** (a runtime directive, off by default,
+    instead of the build flag): a week on the canary without a worker
+    crash or RSS growth, its facts compared hit for hit with Lua's
+    `kind=markers` / `kind=parts`, and the CPU per MB on real traffic. Only
+    then does a WAF rule read the facts (and the 32 KB cut goes).
+  - **Later jobs, each its own decision**: the sslcollector cert store in
+    the module, one per master instead of one per worker (§9d); the
+    per-request readings as variables (above).
 - **Test::Nginx for patches and modules** — [idea, before the first module]
   (`openresty/test-nginx`, operator 2026-12-14). The framework OpenResty
   tests lua-nginx-module with: a config, a request, the expected response /
