@@ -38,7 +38,8 @@ PEER_VALUE = "$realip_remote_addr"
 
 # The includes the edge confs may carry, by file name. Each holds no proxy_pass
 # the check must see: mime types, address lists, the generated IPv6 listen
-# lines, and the panel-port listeners (left out by decision, see above). Any
+# lines, the operator's ngx_cfm drop-in (cfm_body and its access log only),
+# and the panel-port listeners (left out by decision, see above). Any
 # other include fails: it could bring in whole server or location blocks
 # whose proxy_pass this check would never read.
 ALLOWED_INCLUDES = {
@@ -47,6 +48,7 @@ ALLOWED_INCLUDES = {
     "challenge_waf_bypass.conf",
     "cfm-listen-v6-http.con[f]",
     "cfm-listen-v6-https.con[f]",
+    "cfm-body.con[f]",
     "cfm-panel-listeners.conf",
 }
 

@@ -20,7 +20,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **The edge config includes `/etc/cfm-edge/cfm-body.con[f]`, for a
+  cfm-edge canary running the experimental Rust module** (`ngx_cfm`,
+  `cfm_body on;`, which logs the facts of every whole request body). No
+  node has the file, and CFM never writes it, so nothing changes: the glob
+  matches nothing. The operator creates it by hand on a canary that runs a
+  `.rust` cfm-edge build, and removes it before going back to a normal
+  build, which refuses `cfm_body` (cfm-edge `modules/ngx_cfm/README.md`,
+  "Canary").
 
 ## 2026.12.14
 
