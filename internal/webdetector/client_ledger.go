@@ -51,8 +51,11 @@ package webdetector
 //	sf_n sf_mode sf_chua  requests with the header bits over TLS (the
 //	                visitor's TLS for a proxied one), of them with
 //	                Sec-Fetch-Mode, with Sec-CH-UA
-//	ck_n ck_any ck_max  page requests that reported the cookie count, any
-//	                with a site cookie, the most cookies on one
+//	ck_n ck_any ck_max  page requests that reported the cookie count
+//	                (answered 2xx / 304, and the challenged page requests
+//	                themselves, which the challenge answers 302: chal tells
+//	                them apart), any with a site cookie, the most cookies
+//	                on one
 //	ja4n tcpfp      the last JA4N and SYN (the JA4T part) seen
 //	relay_n relay syn_n syn_mis  connections with a relay reading, of
 //	                them relays; with a SYN-vs-UA reading, of them
@@ -71,6 +74,21 @@ package webdetector
 //	                tag, x, n none sent), the pages with the Accept class,
 //	                of them asking for text/html (a browser's navigation)
 //	h2              the last HTTP/2 fingerprint's hash (a connection's)
+//	pre             on a line whose visit the edge challenged
+//	                (cfm_challenge*): the counts above (n … ac_html), and
+//	                pf / al / ja4n, up to and including its first
+//	                challenged request (its own cookies counted when it is
+//	                a page GET / HEAD, whatever the challenge answered),
+//	                with its time ("at"): what the edge knew when it
+//	                challenged, never what the solve or the site set
+//	                after. Only pre.* is pre-challenge: the line's counts
+//	                and ja4n, tcpfp, h2, trt, pf, al and the first page's
+//	                fields may come from after it. Absent when this
+//	                line's visit was not challenged in it (a later line of
+//	                a client challenged earlier, split at 30 min or after
+//	                an idle gap, has none), and on a panel listener's
+//	                challenge or an unsolicited one (no cfm_challenge*
+//	                request).
 //	ref click path  the first page's Referer class (none / int / ext /
 //	                mail / search / social, by the Referer's host), a click id in
 //	                its query, its path (cut; lower-cased, as the daemon
@@ -141,6 +159,7 @@ type clientVisit struct {
 	acN, acHTML         int32
 	h2                  uint32
 	h2Known             bool
+	pre                 *clientPre // at the first challenged request
 }
 
 type clientKey struct{ host, ip string }
@@ -264,7 +283,8 @@ func (l *clientLedgerT) observe(rec LogRec, host string, at time.Time) {
 	if s := rec.Status / 100; s >= 2 && s <= 5 {
 		v.st[s-2]++
 	}
-	if strings.HasPrefix(rec.UpstreamName, "cfm_challenge") {
+	challenged := strings.HasPrefix(rec.UpstreamName, "cfm_challenge")
+	if challenged {
 		v.chal++
 	}
 	path, _, _ := strings.Cut(rec.URI, "?")
@@ -306,7 +326,10 @@ func (l *clientLedgerT) observe(rec LogRec, host string, at time.Time) {
 				v.acHTML++
 			}
 		}
-		if rec.CookiesKnown && (rec.Status/100 == 2 || rec.Status == 304) {
+		// a page the site answered, or the challenged request itself (the
+		// challenge server answers it 302: its cookies are what the edge
+		// saw when it challenged)
+		if rec.CookiesKnown && (rec.Status/100 == 2 || rec.Status == 304 || challenged) {
 			v.ckN++
 			if c := int32(rec.Cookies); c > 0 {
 				v.ckAny = true
@@ -353,6 +376,62 @@ func (l *clientLedgerT) observe(rec LogRec, host string, at time.Time) {
 	if rec.TCPRTT > 0 && (v.trt == 0 || rec.TCPRTT < v.trt) {
 		v.trt = rec.TCPRTT
 	}
+	// the counts up to and including the visit's first challenged request:
+	// what the edge knew when it challenged (the replay's pre-challenge
+	// view; everything after it, the solve and what the site then set, is
+	// not in it)
+	if challenged && v.pre == nil {
+		v.pre = &clientPre{at: at, n: v.n, pages: v.pages, assets: v.assets, posts: v.posts,
+			sfN: v.sfN, sfMode: v.sfMode, sfCHUA: v.sfCHUA, ckN: v.ckN, ckAny: v.ckAny, ckMax: v.ckMax,
+			relayN: v.relayN, relay: v.relay, synN: v.synN, synMis: v.synMis,
+			pfN: v.pfN, pfMis: v.pfMis, acN: v.acN, acHTML: v.acHTML,
+			pf: v.pf, al: v.al, ja4n: v.ja4n}
+	}
+}
+
+// clientPre is a visit's counts at its first challenged request.
+type clientPre struct {
+	at                  time.Time
+	n, pages, assets    int32
+	posts               int32
+	sfN, sfMode, sfCHUA int32
+	ckN, ckMax          int32
+	ckAny               bool
+	relayN, relay       int32
+	synN, synMis        int32
+	pfN, pfMis          int32
+	acN, acHTML         int32
+	pf                  byte
+	al, ja4n            string
+}
+
+// preLine is the "pre" object of a ledger line: the counts the edge had
+// when it first challenged the visit. at / n / pages / assets / posts are
+// always written; a reading is absent when it was not reported, as on the
+// line itself (never a zero for an unknown).
+type preLine struct {
+	At     string `json:"at"`
+	N      int32  `json:"n"`
+	Pages  int32  `json:"pages"`
+	Assets int32  `json:"assets"`
+	Posts  int32  `json:"posts"`
+	SfN    *int32 `json:"sf_n,omitempty"`
+	SfMode *int32 `json:"sf_mode,omitempty"`
+	SfCHUA *int32 `json:"sf_chua,omitempty"`
+	CkN    *int32 `json:"ck_n,omitempty"`
+	CkAny  *bool  `json:"ck_any,omitempty"`
+	CkMax  *int32 `json:"ck_max,omitempty"`
+	RelayN *int32 `json:"relay_n,omitempty"`
+	Relay  *int32 `json:"relay,omitempty"`
+	SynN   *int32 `json:"syn_n,omitempty"`
+	SynMis *int32 `json:"syn_mis,omitempty"`
+	PfN    *int32 `json:"pf_n,omitempty"`
+	PfMis  *int32 `json:"pf_mis,omitempty"`
+	AcN    *int32 `json:"ac_n,omitempty"`
+	AcHTML *int32 `json:"ac_html,omitempty"`
+	PF     string `json:"pf,omitempty"`
+	AL     string `json:"al,omitempty"`
+	JA4N   string `json:"ja4n,omitempty"`
 }
 
 // pfMismatch reports a Sec-CH-UA-Platform class that contradicts the UA's
@@ -539,51 +618,52 @@ func (l *clientLedgerT) budget(now time.Time) bool {
 // clientLine is a ledger line's JSON (omitempty: absent = not reported or
 // none, never a fabricated reading; the counts are always written).
 type clientLine struct {
-	TS      string `json:"ts"`
-	First   string `json:"first"`
-	Last    string `json:"last"`
-	Host    string `json:"host"`
-	IP      string `json:"ip"`
-	CC      string `json:"cc,omitempty"`
-	ASN     uint   `json:"asn,omitempty"`
-	ASNName string `json:"asn_name,omitempty"`
-	N       int32  `json:"n"`
-	Pages   int32  `json:"pages"`
-	Assets  int32  `json:"assets"`
-	Posts   int32  `json:"posts"`
-	St      string `json:"st"`
-	Chal    int32  `json:"chal"`
-	Own     int32  `json:"own"`
-	UA      string `json:"ua,omitempty"`
-	UAN     int    `json:"ua_n"`
-	Bot     bool   `json:"bot,omitempty"`
-	Bypass  bool   `json:"bypass,omitempty"`
-	PX      bool   `json:"px,omitempty"`
-	SfN     *int32 `json:"sf_n,omitempty"`
-	SfMode  *int32 `json:"sf_mode,omitempty"`
-	SfCHUA  *int32 `json:"sf_chua,omitempty"`
-	CkN     *int32 `json:"ck_n,omitempty"`
-	CkAny   *bool  `json:"ck_any,omitempty"`
-	CkMax   *int32 `json:"ck_max,omitempty"`
-	JA4N    string `json:"ja4n,omitempty"`
-	TCPFP   string `json:"tcpfp,omitempty"`
-	RelayN  *int32 `json:"relay_n,omitempty"`
-	Relay   *int32 `json:"relay,omitempty"`
-	SynN    *int32 `json:"syn_n,omitempty"`
-	SynMis  *int32 `json:"syn_mis,omitempty"`
-	TRT     uint32 `json:"trt,omitempty"`
-	HO      string `json:"ho,omitempty"`
-	HN      uint8  `json:"hn,omitempty"`
-	Ref     string `json:"ref,omitempty"`
-	Click   bool   `json:"click,omitempty"`
-	Path    string `json:"path,omitempty"`
-	PF      string `json:"pf,omitempty"`
-	PFN     *int32 `json:"pf_n,omitempty"`
-	PFMis   *int32 `json:"pf_mis,omitempty"`
-	AL      string `json:"al,omitempty"`
-	ACN     *int32 `json:"ac_n,omitempty"`
-	ACHTML  *int32 `json:"ac_html,omitempty"`
-	H2      string `json:"h2,omitempty"`
+	TS      string   `json:"ts"`
+	First   string   `json:"first"`
+	Last    string   `json:"last"`
+	Host    string   `json:"host"`
+	IP      string   `json:"ip"`
+	CC      string   `json:"cc,omitempty"`
+	ASN     uint     `json:"asn,omitempty"`
+	ASNName string   `json:"asn_name,omitempty"`
+	N       int32    `json:"n"`
+	Pages   int32    `json:"pages"`
+	Assets  int32    `json:"assets"`
+	Posts   int32    `json:"posts"`
+	St      string   `json:"st"`
+	Chal    int32    `json:"chal"`
+	Own     int32    `json:"own"`
+	UA      string   `json:"ua,omitempty"`
+	UAN     int      `json:"ua_n"`
+	Bot     bool     `json:"bot,omitempty"`
+	Bypass  bool     `json:"bypass,omitempty"`
+	PX      bool     `json:"px,omitempty"`
+	SfN     *int32   `json:"sf_n,omitempty"`
+	SfMode  *int32   `json:"sf_mode,omitempty"`
+	SfCHUA  *int32   `json:"sf_chua,omitempty"`
+	CkN     *int32   `json:"ck_n,omitempty"`
+	CkAny   *bool    `json:"ck_any,omitempty"`
+	CkMax   *int32   `json:"ck_max,omitempty"`
+	JA4N    string   `json:"ja4n,omitempty"`
+	TCPFP   string   `json:"tcpfp,omitempty"`
+	RelayN  *int32   `json:"relay_n,omitempty"`
+	Relay   *int32   `json:"relay,omitempty"`
+	SynN    *int32   `json:"syn_n,omitempty"`
+	SynMis  *int32   `json:"syn_mis,omitempty"`
+	TRT     uint32   `json:"trt,omitempty"`
+	HO      string   `json:"ho,omitempty"`
+	HN      uint8    `json:"hn,omitempty"`
+	Ref     string   `json:"ref,omitempty"`
+	Click   bool     `json:"click,omitempty"`
+	Path    string   `json:"path,omitempty"`
+	PF      string   `json:"pf,omitempty"`
+	PFN     *int32   `json:"pf_n,omitempty"`
+	PFMis   *int32   `json:"pf_mis,omitempty"`
+	AL      string   `json:"al,omitempty"`
+	ACN     *int32   `json:"ac_n,omitempty"`
+	ACHTML  *int32   `json:"ac_html,omitempty"`
+	H2      string   `json:"h2,omitempty"`
+	Pre     *preLine `json:"pre,omitempty"`
 }
 
 func (v *clientVisit) line(now time.Time, geo func(string) clientGeo) string {
@@ -623,6 +703,33 @@ func (v *clientVisit) line(now time.Time, geo func(string) clientGeo) string {
 	}
 	if v.h2Known {
 		c.H2 = fmt.Sprintf("%08x", v.h2)
+	}
+	if p := v.pre; p != nil {
+		pl := &preLine{At: p.at.UTC().Format(time.RFC3339), N: p.n, Pages: p.pages, Assets: p.assets, Posts: p.posts,
+			AL: p.al, JA4N: p.ja4n}
+		if p.sfN > 0 {
+			pl.SfN, pl.SfMode, pl.SfCHUA = i32p(p.sfN), i32p(p.sfMode), i32p(p.sfCHUA)
+		}
+		if p.ckN > 0 {
+			ckAny := p.ckAny
+			pl.CkN, pl.CkAny, pl.CkMax = i32p(p.ckN), &ckAny, i32p(p.ckMax)
+		}
+		if p.relayN > 0 {
+			pl.RelayN, pl.Relay = i32p(p.relayN), i32p(p.relay)
+		}
+		if p.synN > 0 {
+			pl.SynN, pl.SynMis = i32p(p.synN), i32p(p.synMis)
+		}
+		if p.pfN > 0 {
+			pl.PfN, pl.PfMis = i32p(p.pfN), i32p(p.pfMis)
+		}
+		if p.acN > 0 {
+			pl.AcN, pl.AcHTML = i32p(p.acN), i32p(p.acHTML)
+		}
+		if p.pf != 0 {
+			pl.PF = string(p.pf)
+		}
+		c.Pre = pl
 	}
 	if v.hn > 0 {
 		c.HO, c.HN = fmt.Sprintf("%08x", v.ho), v.hn
