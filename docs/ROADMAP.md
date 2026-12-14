@@ -705,7 +705,12 @@ before the first module.
   suite runs on it and fails on any ASan report (162 cases, none). **Test
   containers only, never the canary** (operator 2026-12-14): the ASan
   runtime is not hardened, costs 2-3x the memory and kills a worker at its
-  first finding. Next: CFM's real config and Lua (`cfm-conf`) under it.
+  first finding. CFM's real config and Lua run under it too (2026-12-14,
+  cfm-edge #49, `cfm-conf`): `-t`, start, every Lua module, `ngx_cfm` on both
+  listeners, and a traffic mix `cfm-conf` now sends on every build (WAF
+  payloads, huge URI / cookie / header count, the challenge and cache
+  locations, chunked and multipart uploads, odd methods, no Host, a bad
+  Host, an upload cut halfway): every request answered, no ASan report.
 - **Where the edge's Lua spends CPU, measured on a node** — [deferred]
   (operator 2026-12-14). Before any Lua path above moves to C or Rust, a
   flame graph of the workers under real traffic: which WAF rule, which
