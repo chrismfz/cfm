@@ -188,3 +188,16 @@ func TestShadowReadings_LeaveOutExemptClients(t *testing.T) {
 		}
 	}
 }
+
+// "px":1 keeps only the visitor's headers and cookies: whatever else the
+// line carried is the proxy's connection.
+func TestParseIngestExt_Proxied(t *testing.T) {
+	got := parseIngestExt(`{"px":1,"sf":26,"ck":2,"cr":1,"rs":1,"trt":1500,"ho":"6cc0e47b","hn":4,"j":"t13d1516h2_8daaf6152771_bc9a4605e104"}`)
+	want := ingestExt{TLSResumed: -1, Hdr: 26, HdrKnown: true, Cookies: 2, Proxied: true}
+	if got != want {
+		t.Fatalf("%+v, want %+v", got, want)
+	}
+	if p := parseIngestExt(`{"px":0,"cr":1}`); p.Proxied || p.ConnReq != 1 {
+		t.Fatalf("px 0: %+v", p)
+	}
+}

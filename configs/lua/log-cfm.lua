@@ -130,9 +130,11 @@
 --                                         and finds no fact in it; on a form
 --                                         POST its last field name keeps a
 --                                         stray tail for the seconds an
---                                         upgrade takes). Not sent for a
---                                         request a trusted proxy relayed
---                                         (its connection is the proxy's).
+--                                         upgrade takes). For a request a
+--                                         trusted proxy relayed, only
+--                                         "px":1 and the visitor's own
+--                                         headers ("sf", "ck"; proxied_ext):
+--                                         its connection is the proxy's.
 --                                         Added 2026-12-13: most lines now
 --                                         carry 17 fields.
 --
@@ -850,17 +852,42 @@ local function hdr_order(var)
   return string.format("%08x", ngx.crc32_long(table.concat(keep, ","))), k
 end
 
+-- proxied_ext is ext_field's object for a request a trusted proxy relayed
+-- (2026-12-14, SHADOW): the visitor's own headers only, marked "px":1 so
+-- the daemon books them apart from direct clients (px_ch_miss / px_sf_miss
+-- / px_ck_none, header_readings.go) until a read shows the proxy passes
+-- them intact. The TLS bit is the VISITOR's scheme from CF-Visitor
+-- (Cloudflare's own header; trusted_proxies.conf is Cloudflare only), never
+-- $https, which is the proxy's hop: absent or not "https", the bit is 0
+-- and the daemon reads no Sec-Fetch / Sec-CH-UA expectation. No cr, rs,
+-- stack, RTT or header order: those are the proxy's connection, and the
+-- proxy may reorder headers.
+local function proxied_ext(var)
+  local parts = { '"px":1' }
+  local okh, hb = pcall(hdr_bits, var)
+  if okh and hb then
+    if hb >= 16 then hb = hb - 16 end -- $https: the proxy's hop
+    local cv = var.http_cf_visitor
+    if type(cv) == "string" and #cv <= 64 and cv:find('"scheme":"https"', 1, true) then
+      hb = hb + 16
+    end
+    if hb > 0 then parts[#parts + 1] = '"sf":' .. string.format("%d", hb) end
+  end
+  local okc, ck = pcall(site_cookies, var)
+  if okc and ck then parts[#parts + 1] = '"ck":' .. string.format("%d", ck) end
+  return "{" .. table.concat(parts, ",") .. "}"
+end
+
 local function ext_field(var)
   -- A request a trusted proxy relayed (Cloudflare) arrives on the PROXY's
   -- pooled connection: its $connection_requests, $ssl_session_reused and
   -- stack describe the proxy, not the visitor (the test cfm_tlsfp.lua's
   -- via_trusted_proxy uses: the realip module rewrites $remote_addr only for
-  -- a set_real_ip_from peer). Only the header bits are the visitor's (the
-  -- proxy passes the headers through), but the TLS bit is the proxy's
-  -- connection too, so not even they are sent.
+  -- a set_real_ip_from peer). Only the visitor's own headers are sent for
+  -- it (proxied_ext).
   local peer, addr = var.realip_remote_addr, var.remote_addr
   if peer and addr and peer ~= "" and addr ~= "" and peer ~= addr then
-    return nil
+    return proxied_ext(var)
   end
   local parts = {}
   -- 0 (plain HTTP, none of the headers) says nothing: left out.

@@ -114,6 +114,8 @@ type vhostShort struct {
 	ipStack                                map[string]stackTally
 	ipHdr                                  map[string]uint8
 	ipCk                                   map[string]uint16
+	ipHdrPx                                map[string]uint8
+	ipCkPx                                 map[string]uint16
 	ipRTT                                  map[string]uint32
 	ipHO                                   map[string]hoTally
 }
@@ -209,23 +211,10 @@ func (e *Engine) vhostProfileShortOf(host string, target bool) *vhostShort {
 			}
 			v.ipRTT[ip] = rttMin(v.ipRTT[ip], t)
 		}
-		for ip, t := range b.ipCk {
-			if v.ipCk == nil {
-				v.ipCk = map[string]uint16{}
-			}
-			c := v.ipCk[ip]
-			n := int(c&0x7fff) + int(t&0x7fff)
-			if n > 0x7fff {
-				n = 0x7fff
-			}
-			v.ipCk[ip] = uint16(n) | (c|t)&0x8000
-		}
-		for ip, f := range b.ipHdr {
-			if v.ipHdr == nil {
-				v.ipHdr = map[string]uint8{}
-			}
-			v.ipHdr[ip] |= f
-		}
+		v.ipCk = mergeCk(v.ipCk, b.ipCk)
+		v.ipHdr = mergeHdr(v.ipHdr, b.ipHdr)
+		v.ipCkPx = mergeCk(v.ipCkPx, b.ipCkPx)
+		v.ipHdrPx = mergeHdr(v.ipHdrPx, b.ipHdrPx)
 		for ip, n := range b.ipsConn {
 			if v.ipsConn == nil {
 				v.ipsConn = map[string]int{}

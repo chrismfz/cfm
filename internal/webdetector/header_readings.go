@@ -26,7 +26,8 @@ import (
 // strip them; Chrome on iOS is WebKit ("crios/", no "chrome/") and is not
 // counted; Android WebView and Samsung Internet are not counted for
 // Sec-CH-UA (unverified); a UA spoofed as Chrome by a real Firefox reads as
-// a miss; a request a trusted proxy relayed carries no bits. Both readings
+// a miss. A request a trusted proxy relayed (Cloudflare) is read apart:
+// px_ch_miss / px_sf_miss / px_ck_none below. Both readings
 // are lower bounds: one real browser on a shared address (CGNAT, a /64)
 // masks a library there, and a farm that sends the headers once in the
 // window passes. Nothing decides on it (docs/challenge-arming.md §5.3;
@@ -66,6 +67,21 @@ func uaMajor(ua, tok string) int {
 	return n
 }
 
+// Requests a trusted proxy relayed (2026-12-14, SHADOW): log-cfm.lua sends
+// only the visitor's own headers for them ("px":1, "sf", "ck"; the TLS bit
+// is the visitor's scheme from CF-Visitor, never the proxy's hop), and they
+// are booked in their own maps and rendered as
+//
+//	px_ch_miss=<pct>/<n> px_sf_miss=<pct>/<n> px_ck_none=<pct>/<n>
+//
+// with the same definitions, so the direct clients' readings stay what they
+// were. Apart until a read shows the proxy passes Sec-Fetch-* / Sec-CH-UA
+// and the cookies intact (the first read: these against the same vhosts'
+// direct clients, and a proxied vhost's people against its farm). Behind
+// Cloudflare the vhost's stack readings are "-" (no handshake of the
+// visitor's reaches the edge), so these are the only per-client readings
+// there.
+
 // noteHdr books a request's header bits into its address's flags.
 func (b *bucketSW) noteHdr(rec LogRec) {
 	if !rec.HdrKnown || rec.Hdr&hdrTLS == 0 || rec.Bypass || rec.UA == "" || isBotUA(rec.UA) {
@@ -93,14 +109,46 @@ func (b *bucketSW) noteHdr(rec LogRec) {
 	if f == 0 {
 		return
 	}
-	if b.ipHdr == nil {
-		b.ipHdr = make(map[string]uint8)
+	m := &b.ipHdr
+	if rec.Proxied {
+		m = &b.ipHdrPx
 	}
-	if old, ok := b.ipHdr[rec.IP]; ok {
-		b.ipHdr[rec.IP] = old | f
+	if *m == nil {
+		*m = make(map[string]uint8)
+	}
+	if old, ok := (*m)[rec.IP]; ok {
+		(*m)[rec.IP] = old | f
 	} else {
-		b.ipHdr[strings.Clone(rec.IP)] = f // a key must not pin the log line
+		(*m)[strings.Clone(rec.IP)] = f // a key must not pin the log line
 	}
+}
+
+// mergeHdr ORs src's per-address flags into dst (the window's merge).
+func mergeHdr(dst, src map[string]uint8) map[string]uint8 {
+	for ip, f := range src {
+		if dst == nil {
+			dst = map[string]uint8{}
+		}
+		dst[ip] |= f
+	}
+	return dst
+}
+
+// mergeCk adds src's per-address page counts into dst (capped at 15 bits)
+// and ORs the cookie-seen bit.
+func mergeCk(dst, src map[string]uint16) map[string]uint16 {
+	for ip, t := range src {
+		if dst == nil {
+			dst = map[string]uint16{}
+		}
+		c := dst[ip]
+		n := int(c&0x7fff) + int(t&0x7fff)
+		if n > 0x7fff {
+			n = 0x7fff
+		}
+		dst[ip] = uint16(n) | (c|t)&0x8000
+	}
+	return dst
 }
 
 // firefoxFork reports a UA whose "Firefox/" token is a compatibility claim
@@ -111,11 +159,19 @@ func firefoxFork(ua string) bool {
 
 // hdrFields renders ch_miss= / sf_miss= for the window, per client.
 func (v *vhostShort) hdrFields() string {
-	if v == nil || len(v.ipHdr) == 0 {
+	if v == nil {
 		return " ch_miss=- sf_miss=-"
 	}
+	return v.hdrShares(v.ipHdr, "")
+}
+
+// hdrShares renders <prefix>ch_miss= / <prefix>sf_miss= over m, per client.
+func (v *vhostShort) hdrShares(m map[string]uint8, prefix string) string {
+	if len(m) == 0 {
+		return " " + prefix + "ch_miss=- " + prefix + "sf_miss=-"
+	}
 	per := map[string]uint8{}
-	for ip, f := range v.ipHdr {
+	for ip, f := range m {
 		per[v.countKey(ip)] |= f
 	}
 	chN, chMiss, sfN, sfMiss := 0, 0, 0, 0
@@ -133,7 +189,16 @@ func (v *vhostShort) hdrFields() string {
 			}
 		}
 	}
-	return " ch_miss=" + pctN(chMiss, chN) + " sf_miss=" + pctN(sfMiss, sfN)
+	return " " + prefix + "ch_miss=" + pctN(chMiss, chN) + " " + prefix + "sf_miss=" + pctN(sfMiss, sfN)
+}
+
+// pxFields renders px_ch_miss= / px_sf_miss= / px_ck_none= for the window:
+// the proxied requests' readings, apart from the direct clients'.
+func (v *vhostShort) pxFields() string {
+	if v == nil {
+		return " px_ch_miss=- px_sf_miss=- px_ck_none=-"
+	}
+	return v.hdrShares(v.ipHdrPx, "px_") + v.ckShare(v.ipCkPx, "px_")
 }
 
 // Cookies (step 4, SHADOW): the extension column's "ck", the number of site
@@ -169,11 +234,15 @@ func (b *bucketSW) noteCookies(rec LogRec) {
 	if isStaticAssetPath(path) {
 		return
 	}
-	if b.ipCk == nil {
-		b.ipCk = make(map[string]uint16)
+	m := &b.ipCk
+	if rec.Proxied {
+		m = &b.ipCkPx
+	}
+	if *m == nil {
+		*m = make(map[string]uint16)
 	}
 	key := rec.IP
-	t, seen := b.ipCk[key]
+	t, seen := (*m)[key]
 	if !seen {
 		key = strings.Clone(key)
 	}
@@ -183,17 +252,25 @@ func (b *bucketSW) noteCookies(rec LogRec) {
 	if rec.Cookies > 0 {
 		t |= 0x8000 // a site cookie at least once
 	}
-	b.ipCk[key] = t
+	(*m)[key] = t
 }
 
 // cookieFields renders ck_none= for the window, per client.
 func (v *vhostShort) cookieFields() string {
-	if v == nil || len(v.ipCk) == 0 {
+	if v == nil {
 		return " ck_none=-"
+	}
+	return v.ckShare(v.ipCk, "")
+}
+
+// ckShare renders <prefix>ck_none= over m, per client.
+func (v *vhostShort) ckShare(m map[string]uint16, prefix string) string {
+	if len(m) == 0 {
+		return " " + prefix + "ck_none=-"
 	}
 	reqs := map[string]int{}
 	any := map[string]bool{}
-	for ip, t := range v.ipCk {
+	for ip, t := range m {
 		k := v.countKey(ip)
 		reqs[k] += int(t & 0x7fff)
 		if t&0x8000 != 0 {
@@ -210,5 +287,5 @@ func (v *vhostShort) cookieFields() string {
 			none++
 		}
 	}
-	return " ck_none=" + pctN(none, n)
+	return " " + prefix + "ck_none=" + pctN(none, n)
 }

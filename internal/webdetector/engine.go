@@ -104,6 +104,10 @@ type LogRec struct {
 	// reported (the zero value never reads as "no cookies").
 	Cookies      int8
 	CookiesKnown bool
+	// Proxied: the request reached the edge through a trusted proxy (the
+	// ingest's "px"); its header bits and cookies are booked apart
+	// (header_readings.go px_*).
+	Proxied bool
 	// TCPRTT: $tcpinfo_rtt in microseconds on a connection's first request
 	// (rtt_readings.go, step 5); 0 = not reported.
 	TCPRTT uint32
@@ -203,6 +207,7 @@ func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 		HdrKnown:     ext.HdrKnown,
 		Cookies:      max(ext.Cookies, 0),
 		CookiesKnown: ext.Cookies >= 0,
+		Proxied:      ext.Proxied,
 		TCPRTT:       ext.TCPRTT,
 		HdrOrder:     ext.HdrOrder,
 		HdrOrderN:    ext.HdrOrderN,
@@ -394,6 +399,11 @@ type bucketSW struct {
 	ipRTT   map[string]uint32  // per address: its lowest TCP RTT, µs (rtt_readings.go)
 	ipHO    map[string]hoTally // per address: its page header order (hdrorder_readings.go)
 	ipCk    map[string]uint16  // page requests with "ck" (15 bits) | a site cookie seen (0x8000)
+	// ipHdrPx / ipCkPx: the same for requests a trusted proxy relayed
+	// (header_readings.go px_*), apart until a read shows the proxy passes
+	// the headers intact.
+	ipHdrPx map[string]uint8
+	ipCkPx  map[string]uint16
 	// The edge's own endpoints (isEdgeOwnEndpoint: the exact challenge page,
 	// verify and admin auth check), counted so the vhost's crowd readings can
 	// leave them out of what they read as the site's traffic: cOwn / cHeadOwn

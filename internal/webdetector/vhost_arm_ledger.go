@@ -803,7 +803,7 @@ func (e *Engine) logArmContext(host, trigger string, info armOpenInfo, now time.
 	fields += " anomaly=" + anomalyField(anomalyTells(rd))
 	// vol_z / ref_ext at the arm (vhost_volume.go, shadow).
 	if e.cfg.AbuseShadow {
-		fields += vhostVol.fields(host, now) + v.connFields() + v.stackFields() + v.hdrFields() + v.cookieFields() + e.rttFields(v) + v.hoFields()
+		fields += vhostVol.fields(host, now) + v.connFields() + v.stackFields() + v.hdrFields() + v.cookieFields() + v.pxFields() + e.rttFields(v) + v.hoFields()
 	}
 	skip := "-"
 	if trigger == "score_on" {

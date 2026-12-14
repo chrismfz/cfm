@@ -65,6 +65,13 @@ _Nothing yet._
 ## 2026.12.13
 
 ### Added
+- Edge readings for visitors behind Cloudflare (shadow): the edge now sends
+  the visitor's own browser headers and site-cookie count for a request a
+  trusted proxy relayed (marked `px`, nothing of the proxy's connection), and
+  `vhost_features` / `auto_on_ctx` show them apart as `px_ch_miss` /
+  `px_sf_miss` / `px_ck_none`. Until now a Cloudflare-fronted site had no
+  per-client reading at all, so a crowd of one-request foreign addresses
+  looked the same as its real visitors. Nothing decides from it.
 - Reject groups, G1c (shadow, log only): the edge now sends the connection's
   TLS round trips and SYN with the decision request (`rtt=`, `tcp=`, cfm-edge
   only, never for a trusted-proxy relay), and each `would_group_pre` line
