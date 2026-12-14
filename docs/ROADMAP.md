@@ -642,13 +642,25 @@ before the first module.
   needs a port. A debug build with `-fsanitize=address`, run by cfm-edge's
   `test-all` and on the canary before a new patch or module reaches the
   fleet. Never the shipped package.
-- **Where the edge's Lua spends CPU, measured on a node** — [idea, first]
+- **Where the edge's Lua spends CPU, measured on a node** — [deferred]
   (operator 2026-12-14). Before any Lua path above moves to C or Rust, a
   flame graph of the workers under real traffic: which WAF rule, which
   `cfm.lua` step, `cfm_ja4.hello`, sslcollector. `openresty/stapxx` /
   `nginx-systemtap-toolkit` (`lj-lua-stacks`; systemtap and kernel
   debuginfo on EL8), or `perf` with LuaJIT's profiler (`jit.p`). The
   reading decides what is worth moving, not reasoning.
+  First reading (2026-12-14, workers' utime+stime over 30 s, `/proc`):
+  at 12:00 Athens (peak) earth 0.35 core (0.63 % of 56), orion 0.15 (0.48 %
+  of 32, box 48 % busy), qualityweb 0.18, mars 0.15, titan 0.13, virgo 0.10,
+  rigel 0.07, speedhost 0.01: about 1.1 core for the whole fleet, about
+  three times the 03:00 reading (orion 0.09, titan 0.07, earth 0.12). The
+  boxes' load is PHP and MySQL, not the edge. So efficiency is not a reason
+  for native code in this section: a C or Rust module earns its place by
+  what Lua cannot do (a streaming body scan, a pre-handshake reject,
+  per-connection state), never by speed. No flame graph (perf or kernel
+  debuginfo on the nodes) until one path shows its own cost, e.g. the body
+  scanner's per-body ms in `[cfm_body_facts]`; re-measure at peak when the
+  edge carries more work.
 - **gixy-ng on the edge config** — [idea] (`dvershinin/gixy`, operator
   2026-12-14). Static analysis of `configs/cfm-edge.conf` (and the panel
   listeners once rendered from `cfm-panel-listeners.conf.in`): alias
@@ -678,8 +690,8 @@ open item there.
 step's reading, since two readings decide whether the native work is worth
 it at all):
 
-0. Readings and tools, no risk: where the edge's Lua spends CPU (the flame
-   graph); the `[cfm_body_facts]` `kind=markers` `past` counts on the
+0. Readings and tools, no risk: where the edge's Lua spends CPU (read
+   2026-12-14: ~0.35 core at peak at most, no flame graph needed); the `[cfm_body_facts]` `kind=markers` `past` counts on the
    fleet; gixy-ng in CI, report-only.
 1. Small, no module: the `shdict:incr` fix in cfm-edge's lua-nginx-module
    copy (the CFM helper stays until every node runs it); the QUIC
