@@ -491,8 +491,32 @@ is the decision log it cites, not a chat):
   legs whose payload sits in fields (wp2shell's `///` primer and
   `author_exclude` SQLi, Magento's JSON / XML, `WAF_CVE.md`) need the
   urlencoded / JSON / XML field parsers too, read the way PHP reads them
-  (the PHP oracle). ClamAV stays the backstop. Shadow beside today's
+  (the PHP oracle). ClamAV stays the backstop. First reading of the markers
+  (2026-12-14, `docs/waf.md` "First reading"): 25 bodies with a marker past
+  32 KB in a day, one of them an attack (a theme-editor webshell save from
+  a hijacked admin session, answered 200), 24 legitimate zip / media
+  uploads. So the scanner classifies each part by its content first
+  (operator): binary or an archive goes to ClamAV (already scanning
+  uploads), text is scanned for markers, read per field. Shadow beside today's
   `marker_scan` first, compared hit for hit.
+  Reading of what is cut (2026-12-14, the scanner's first reading; every node's
+  `[cfm_body_facts]` `kind=bodies` / `kind=timing` / `kind=sample` lines,
+  ~6 days): of ~7.2 M bodies the WAF read, ~35 k (0.5 %) were past 32 KB,
+  ~6 k a day fleet-wide: 90 % up to 256 KB, 5.6 % up to 1 MB, 4 % (~240 a
+  day) over 1 MB, the largest over 64 MB. By content type (samples, capped
+  per window): urlencoded 56 % (`admin-ajax.php` page-builder saves,
+  TranslatePress `trp-ajax.php`, `post.php`, Roundcube; the theme-editor
+  shell was one of these), multipart 29 % (`async-upload.php`,
+  `update.php` plugin zips, Roundcube attachments, cPanel Fileman, custom
+  admin forms), JSON 9 % (`wp-json` posts, autosaves, media), raw media
+  bodies 5 %. So the urlencoded field parser comes before the multipart
+  one, and a text field may be 200 KB of page-builder HTML (the FP ground).
+  The WAF's Lua already spends 14 ms on average on a cut body's first
+  32 KB (max 108 ms, virgo), against ~1 ms for a body under 32 KB: its
+  rules each walk the bytes, so reading a whole body with them is not an
+  option (~0.4 s a MB); one pass that produces facts is. The parts' own
+  content types and magic bytes are logged since
+  `kind=parts` (`docs/waf.md` "What a cut body is made of").
 - **The per-request readings as nginx variables** — `cr`, `rs`, `trt`, `sf`,
   `ck`, `ho` are computed in Lua at log time; in C they cost less and are
   readable earlier (access phase), which a pre-challenge decision (the
@@ -636,13 +660,25 @@ before the first module.
   needs a port. A debug build with `-fsanitize=address`, run by cfm-edge's
   `test-all` and on the canary before a new patch or module reaches the
   fleet. Never the shipped package.
-- **Where the edge's Lua spends CPU, measured on a node** — [idea, first]
+- **Where the edge's Lua spends CPU, measured on a node** — [deferred]
   (operator 2026-12-14). Before any Lua path above moves to C or Rust, a
   flame graph of the workers under real traffic: which WAF rule, which
   `cfm.lua` step, `cfm_ja4.hello`, sslcollector. `openresty/stapxx` /
   `nginx-systemtap-toolkit` (`lj-lua-stacks`; systemtap and kernel
   debuginfo on EL8), or `perf` with LuaJIT's profiler (`jit.p`). The
   reading decides what is worth moving, not reasoning.
+  First reading (2026-12-14, workers' utime+stime over 30 s, `/proc`):
+  at 12:00 Athens (peak) earth 0.35 core (0.63 % of 56), orion 0.15 (0.48 %
+  of 32, box 48 % busy), qualityweb 0.18, mars 0.15, titan 0.13, virgo 0.10,
+  rigel 0.07, speedhost 0.01: about 1.1 core for the whole fleet, about
+  two to three times the 03:00 reading (orion 0.09, titan 0.07, earth 0.12). The
+  boxes' load is PHP and MySQL, not the edge. So efficiency is not a reason
+  for native code in this section: a C or Rust module earns its place by
+  what Lua cannot do (a streaming body scan, a pre-handshake reject,
+  per-connection state), never by speed. No flame graph (perf or kernel
+  debuginfo on the nodes) until one path shows its own cost, e.g. the body
+  scanner's per-body ms in `[cfm_body_facts]`; re-measure at peak when the
+  edge carries more work.
 - **gixy-ng on the edge config** — [idea] (`dvershinin/gixy`, operator
   2026-12-14). Static analysis of `configs/cfm-edge.conf` (and the panel
   listeners once rendered from `cfm-panel-listeners.conf.in`): alias
@@ -650,6 +686,16 @@ before the first module.
   variable `proxy_pass`, an unanchored regex. In CI report-only first (the
   Lua-set variables will give it false positives); a new gate also goes into
   CLAUDE.md §3 and `check_preflight_parity.sh`.
+  Run once (2026-12-14, gixy-ng 0.2.71 on `configs/cfm-edge.conf`): 6
+  findings, no real issue (HSTS is decided no, §11; the variable
+  `proxy_pass` is an IP from a `map`; the 9043 "default_server" is one
+  server with `ssl` and `quic`; nginx's default ciphers). Two small ones
+  worth a look: `add_header Content-Type` in `/cfm-admin/lua-stats` and
+  `/purge-ip` (a second Content-Type header; loopback only), and
+  `/cpanelwebcall`'s `proxy_pass` with a path (nginx sends the normalized
+  URI). Its parser misreads `*_by_lua_block` (it nested the whole HTTPS
+  server inside `ssl_client_hello_by_lua_block`), so it does not cover
+  half of the config: not a CI gate as it stands.
 
 Kept a decided no: **the GREASE flag is not a signal** (`challenge.md`
 2026-07-28: a `grease=false` client was Greek residential users behind an
@@ -662,9 +708,11 @@ open item there.
 step's reading, since two readings decide whether the native work is worth
 it at all):
 
-0. Readings and tools, no risk: where the edge's Lua spends CPU (the flame
-   graph); the `[cfm_body_facts]` `kind=markers` `past` counts on the
-   fleet; gixy-ng in CI, report-only.
+0. Readings and tools, no risk: where the edge's Lua spends CPU (read
+   2026-12-14: ~0.35 core per node at peak at most, no flame graph
+   needed); the `[cfm_body_facts]` `kind=markers` `past` counts (read
+   2026-12-14); what a cut body is made of (`kind=parts`, shipped to read
+   for a day); gixy-ng in CI, report-only.
 1. Small, no module: the `shdict:incr` fix in cfm-edge's lua-nginx-module
    copy (the CFM helper stays until every node runs it); the QUIC
    fingerprint from ext 57, if the hook covers every QUIC handshake;

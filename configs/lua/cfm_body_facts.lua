@@ -46,8 +46,10 @@
 -- "[cfm_body_facts] kind=timing …". A few "kind=sample" lines (rate limited
 -- through the shared dict) name the host and path of bodies past 32 KB or
 -- unread. Two log-only passes over a cut body add their own lines:
--- kind=prof (where its check() spends its time, per detector function) and
--- kind=markers (attack markers past the window, a shadow scan of the body).
+-- kind=prof (where its check() spends its time, per detector function),
+-- kind=markers (attack markers past the window, a shadow scan of the body)
+-- and kind=parts (what the body is made of: multipart parts, urlencoded
+-- fields).
 
 local shd = require "cfm_shdict" -- counters: never dict:incr(key, n, init) (see cfm_shdict.lua)
 
@@ -270,6 +272,8 @@ local function emit(sh, now)
       end
       local mk = _M.marker_summary(get, w)
       if mk then ngx.log(ngx.WARN, mk) end
+      local pt = _M.parts_summary(get, w)
+      if pt then ngx.log(ngx.WARN, pt) end
     end
   end
 end
@@ -507,7 +511,8 @@ end
 -- sits in the first waf_body_max_len bytes ("head", what the rules see) and
 -- the offset of its first occurrence that does not ("past"; one straddling
 -- the boundary counts as past). Plus what the pass costs. Nothing decides on
--- it: the facts go to kind=markers / kind=marker_req lines only. A head hit
+-- it: the facts go to kind=markers / kind=marker_req lines only (kind=parts
+-- also places the past ones in their part or field). A head hit
 -- is what a later speed gate would need; a past hit is the padding question.
 -- Off with body_markers = false in cfm_waf_config.lua.
 
@@ -687,11 +692,276 @@ local function scan_filenames(r, lb, win)
   end
 end
 
+-- ── what a cut body carries: multipart parts, urlencoded fields ────────────
+-- Step 1b of the body scanner (docs/ROADMAP.md §9f): before a parser decides
+-- what to scan and what to hand to ClamAV, this measures, LOG ONLY, what the
+-- cut bodies are made of. Inside the marker scan's bytes (the same first
+-- MARK_MAX, lowercased), for a multipart body: each part's kind (a file part
+-- has filename=), field name, file extension, declared Content-Type, the
+-- class of its first bytes (MAGIC_NAMES: zip, jpeg, php, text, bin, …), its
+-- size, whether the declared type or extension names a binary class its bytes
+-- are not ("mm"), and which past-window markers fall inside it. For an
+-- urlencoded body: the field count, the largest fields (name, size) and the
+-- field holding each past-window marker. Written as one capped
+-- "kind=parts_req" line per body and a "kind=parts" window line. Read the way
+-- a measurement may (the boundary from the header, else the body's first
+-- line; CRLF or LF line ends), not the way PHP decides: nothing acts on it.
+
+local PART_MAX      = 64     -- multipart parts looked at per body
+local PART_HDR_MAX  = 4096   -- bytes of one part's header block
+local PART_HDR_LINES = 16    -- header lines of one part
+local PART_LOG_MAX  = 16     -- parts written on one parts_req line
+local LINE_MAX      = 1800   -- bytes of a parts_req message: nginx cuts an error-log
+                             -- line at 2048, its own prefix included (~100 bytes)
+local PART_MK_MAX   = 6      -- markers named per part on the line
+local UE_FIELD_MAX  = 4096   -- urlencoded fields looked at per body
+local UE_TOP        = 3      -- largest fields named on the line
+local PARTS_REQ_CAP = 20     -- parts_req lines per node per window
+local MAGIC_LEN     = 512    -- bytes of a part looked at for its class
+_M.PART_MAX = PART_MAX
+_M.UE_FIELD_MAX = UE_FIELD_MAX
+
+-- { prefix (lowercased: the body is), class }; first match wins.
+local MAGIC = {
+  { "pk\3\4", "zip" }, { "pk\5\6", "zip" }, { "pk\7\8", "zip" },
+  { "\31\139", "gzip" }, { "bzh", "bzip2" }, { "\253" .. "7zxz\0", "xz" },
+  { "rar!\26\7", "rar" }, { "7z\188\175\39\28", "7z" },
+  { "%pdf-", "pdf" }, { "\208\207\17\224\161\177\26\225", "ole" }, { "{\\rtf", "rtf" },
+  { "\255\216\255", "jpeg" }, { "\137png\r\n\26\n", "png" },
+  { "gif87a", "gif" }, { "gif89a", "gif" },
+  { "ii*\0", "tiff" }, { "mm\0*", "tiff" }, { "\0\0\1\0", "ico" },
+  { "\26e\223\163", "mkv" }, { "id3", "mp3" }, { "oggs", "ogg" }, { "flac", "flac" },
+  { "\127elf", "elf" },
+  { "<?php", "php" }, { "<?=", "php" },
+  { "<?xml", "xml" }, { "<svg", "svg" }, { "<!doctype", "html" }, { "<html", "html" },
+}
+-- Every class a part can be given, in summary order.
+local MAGIC_NAMES = { "zip", "gzip", "bzip2", "xz", "rar", "7z", "pdf", "ole", "rtf",
+  "jpeg", "png", "gif", "webp", "tiff", "ico", "heif_mp4", "riff", "mkv", "mp3", "ogg",
+  "flac", "elf", "exe", "php", "xml", "svg", "html", "text", "bin", "empty" }
+_M.MAGIC_NAMES = MAGIC_NAMES
+
+-- The class of a part from its first bytes `s` (lowercased).
+function _M.magic_class(s)
+  if s == nil or s == "" then return "empty" end
+  -- an ISO-BMFF box (mp4, heic, avif) first: its size field may be 00 00 01 00
+  if string.sub(s, 5, 8) == "ftyp" then return "heif_mp4" end
+  for i = 1, #MAGIC do
+    local p = MAGIC[i][1]
+    if string.sub(s, 1, #p) == p then return MAGIC[i][2] end
+  end
+  if string.sub(s, 1, 4) == "riff" then
+    return string.sub(s, 9, 12) == "webp" and "webp" or "riff"
+  end
+  local ctrl = string.find(s, "[%z\1-\8\14-\26\28-\31]")
+  if string.sub(s, 1, 2) == "mz" and ctrl then return "exe" end
+  return ctrl and "bin" or "text"
+end
+
+-- A binary class a declared type or an extension promises; nil when it
+-- promises none we check (text, json, an unknown name).
+local CLASS_GROUP = {
+  zip = "archive", gzip = "archive", bzip2 = "archive", xz = "archive", rar = "archive",
+  ["7z"] = "archive", pdf = "pdf", jpeg = "image", png = "image", gif = "image",
+  webp = "image", tiff = "image", ico = "image", heif_mp4 = "media", riff = "media",
+  mkv = "media", mp3 = "media", ogg = "media", flac = "media",
+}
+local EXT_GROUP = {
+  zip = "archive", gz = "archive", tgz = "archive", bz2 = "archive", xz = "archive",
+  rar = "archive", ["7z"] = "archive", pdf = "pdf",
+  jpg = "image", jpeg = "image", jpe = "image", png = "image", gif = "image", webp = "image",
+  tif = "image", tiff = "image", ico = "image", heic = "media", heif = "media", avif = "media",
+  mp4 = "media", m4a = "media", mov = "media", ["3gp"] = "media", webm = "media",
+  mkv = "media", mp3 = "media", ogg = "media", wav = "media", flac = "media", avi = "media",
+}
+local function ct_group(ct)
+  if not ct then return nil end
+  if ct == "image/svg+xml" or ct == "image/bmp" or ct == "image/x-ms-bmp" then return nil end
+  if ct == "image/heic" or ct == "image/heif" or ct == "image/avif" then return "media" end
+  if string.sub(ct, 1, 6) == "image/" then return "image" end
+  if string.sub(ct, 1, 6) == "video/" or string.sub(ct, 1, 6) == "audio/" then return "media" end
+  if ct == "application/pdf" then return "pdf" end
+  if ct == "application/zip" or ct == "application/x-zip-compressed" or ct == "application/gzip"
+     or ct == "application/x-gzip" or ct == "application/x-rar-compressed"
+     or ct == "application/x-7z-compressed" then return "archive" end
+  return nil
+end
+_M._ct_group = ct_group
+
+-- A value safe for one token of the line: no separator of the line's own.
+local function tok(s, max)
+  s = tostring(s or "")
+  if s == "" then return "-" end
+  if #s > max then s = string.sub(s, 1, max) end
+  return (string.gsub(s, "[^%w%._%-%[%]/+]", "_"))
+end
+
+-- The boundary of a multipart Content-Type header, lowercased (the body is),
+-- nil when it has none.
+function _M.boundary_of(ct)
+  ct = ";" .. tostring(ct or ""):lower()
+  local b = ct:match('[;%s]boundary%s*=%s*"([^"]+)"') or ct:match("[;%s]boundary%s*=%s*([^;%s,\"]+)")
+  if b and #b > 200 then b = string.sub(b, 1, 200) end
+  return b
+end
+
+-- The 1-based position of each past-window marker, for the part / field scans.
+local function past_positions(r)
+  local list = {}
+  for name, off in pairs(r.past) do
+    if string.sub(name, 1, 3) ~= "fn_" then list[#list + 1] = { name, off + 1 } end
+  end
+  table.sort(list, function(a, b) return a[2] < b[2] end)
+  return list
+end
+
+-- The basename of a filename value: after its last / or \ (a byte loop).
+local function base_name(v)
+  local i = #v
+  while i > 0 do
+    local b = string.byte(v, i)
+    if b == 47 or b == 92 then break end
+    i = i - 1
+  end
+  return string.sub(v, i + 1)
+end
+
+-- One part's header block, lines [hs, …): name, file, ext, ct and where its
+-- content starts; nil content start when the block is not closed within
+-- PART_HDR_LINES lines / PART_HDR_MAX bytes.
+local function part_header(lb, hs)
+  local p = { file = false }
+  local pos = hs
+  for _ = 1, PART_HDR_LINES + 1 do
+    local eol = string.find(lb, "\n", pos, true)
+    if not eol or eol - hs > PART_HDR_MAX then return p, nil end
+    local line = string.sub(lb, pos, eol - 1)
+    if string.sub(line, -1) == "\r" then line = string.sub(line, 1, -2) end
+    if line == "" then return p, eol + 1 end
+    if string.sub(line, 1, 20) == "content-disposition:" then
+      p.name = line:match('[;%s]name%s*=%s*"([^"]*)"') or line:match("[;%s]name%s*=%s*'([^']*)'")
+               or line:match("[;%s]name%s*=%s*([^;%s]+)")
+      if string.find(line, "[;%s]filename%*?%s*=") then
+        p.file = true
+        local v = line:match('filename%s*=%s*"([^"]*)') or line:match("filename%s*=%s*'([^']*)")
+                  or line:match("filename%s*=%s*([^;%s]*)")
+        if v then p.ext = base_name(v):match("%.([%w]+)%s*$") end
+      end
+    elseif string.sub(line, 1, 13) == "content-type:" then
+      p.ct = line:match("^content%-type:%s*([^;%s]+)")
+    end
+    pos = eol + 1
+  end
+  return p, nil
+end
+
+-- multipart: r.mp = { bsrc, closed, cap, parts = { {file, name, ext, ct,
+-- mg, size, open, mm, mk} } }.
+local function scan_parts(r, lb, bnd)
+  local mp = { bsrc = "hdr", parts = {} }
+  r.mp = mp
+  if not bnd or bnd == "" then
+    bnd = string.sub(lb, 1, 2) == "--" and lb:match("^%-%-([^\r\n]+)") or nil
+    if bnd and #bnd > 200 then bnd = string.sub(bnd, 1, 200) end
+    mp.bsrc = bnd and "body" or "none"
+    if not bnd then return end
+  end
+  local delim = "--" .. bnd
+  local pos = string.find(lb, delim, 1, true)
+  if not pos then mp.bsrc = mp.bsrc .. "_nodelim"; return end
+  while true do
+    local after = pos + #delim
+    if string.sub(lb, after, after + 1) == "--" then mp.closed = true; return end
+    if #mp.parts >= PART_MAX then mp.cap = true; return end
+    local eol = string.find(lb, "\n", after, true)
+    if not eol then return end
+    local p, cs = part_header(lb, eol + 1)
+    mp.parts[#mp.parts + 1] = p
+    if not cs then p.badhdr = true; p.mg = "-"; p.size = 0; return end
+    local nd = string.find(lb, "\n" .. delim, cs, true)
+    local ce
+    if nd then
+      ce = nd - 1
+      if ce >= cs and string.byte(lb, ce) == 13 then ce = ce - 1 end
+    else
+      ce = #lb
+      p.open = true
+    end
+    p.s, p.e = cs, ce
+    p.size = ce - cs + 1
+    local head = string.sub(lb, cs, math.min(ce, cs + MAGIC_LEN - 1))
+    p.mg = _M.magic_class(head)
+    local want = (p.ext and EXT_GROUP[p.ext]) or ct_group(p.ct)
+    if want and p.size > 0 and CLASS_GROUP[p.mg] ~= want then p.mm = true end
+    if not nd then return end
+    pos = nd + 1
+  end
+end
+
+-- urlencoded: r.ue = { n, cap, top = { {name, size} }, mk = { {marker, name} } }.
+local function scan_fields(r, lb)
+  local ue = { n = 0, top = {}, mk = {} }
+  r.ue = ue
+  local marks = past_positions(r)
+  local mi = 1
+  local from, len = 1, #lb
+  while from <= len do
+    if ue.n >= UE_FIELD_MAX then ue.cap = true; return end
+    local amp = string.find(lb, "&", from, true) or (len + 1)
+    ue.n = ue.n + 1
+    -- the field's own "=" only: a find for "=" alone would run to the end of
+    -- the body on every field of a body without one (quadratic)
+    local eq = string.find(lb, "[=&]", from)
+    if eq and string.byte(lb, eq) ~= 61 then eq = nil end
+    local name = eq and string.sub(lb, from, math.min(eq - 1, from + 63))
+                 or string.sub(lb, from, math.min(amp - 1, from + 63))
+    local size = amp - from
+    -- the UE_TOP largest, kept sorted (a short list: insertion)
+    local t = ue.top
+    if #t < UE_TOP or size > t[#t][2] then
+      t[#t + 1] = { name, size }
+      table.sort(t, function(a, b) return a[2] > b[2] end)
+      if #t > UE_TOP then t[#t] = nil end
+    end
+    while marks[mi] and marks[mi][2] < amp do
+      if marks[mi][2] >= from then ue.mk[#ue.mk + 1] = { marks[mi][1], name } end
+      mi = mi + 1
+    end
+    from = amp + 1
+  end
+end
+
+-- The parts / fields of a scanned body into r (after its marker pass).
+function _M.parts_scan(r, lb, mt, bnd)
+  local t0 = now_us and now_us()
+  if mt == "multipart/form-data" then
+    scan_parts(r, lb, bnd)
+    -- past-window markers into the part that holds them
+    local parts = r.mp.parts
+    local j = 1
+    for _, m in ipairs(past_positions(r)) do
+      while parts[j] and (parts[j].e or 0) < m[2] do j = j + 1 end
+      local p = parts[j]
+      if p and p.s and m[2] >= p.s then
+        p.mk = p.mk or {}
+        p.mk[#p.mk + 1] = m[1]
+      end
+    end
+  elseif mt == "application/x-www-form-urlencoded" then
+    scan_fields(r, lb)
+  else
+    return
+  end
+  local t1 = t0 and now_us()
+  r.pus = (t0 and t1) and (t1 - t0) or nil
+end
+
 -- The scan of one body: `body` (the whole body, from memory) or `path` (the
 -- temp file nginx spooled it to), `win` = waf_body_max_len, `mt` the media
--- type (f.ct). Returns { head = {name=true}, past = {name=offset}, bytes,
--- trunc, us } or nil when nothing could be read.
-function _M.marker_scan(body, path, win, mt)
+-- type (f.ct), `bnd` a multipart boundary from the header (f.bnd). Returns
+-- { head = {name=true}, past = {name=offset}, bytes, trunc, us, and mp / ue
+-- (parts_scan) } or nil when nothing could be read.
+function _M.marker_scan(body, path, win, mt, bnd)
   local t0 = now_us and now_us()
   local trunc = false
   if not body then
@@ -720,13 +990,23 @@ function _M.marker_scan(body, path, win, mt)
   r.vtries = nil
   local t1 = t0 and now_us()
   r.us = (t0 and t1) and (t1 - t0) or nil
+  -- What the body is made of, after the markers (it places the past ones);
+  -- bounded by PART_MAX / UE_FIELD_MAX / PART_HDR_MAX, one pass.
+  -- under its own pcall: a fault here must not cost the marker facts. Not
+  -- after the marker loop ran over its budget: a hostile body costs the
+  -- parts scan up to ~16 ms more (64 parts of 4 KB headers), so such a body
+  -- gets one or the other.
+  if not r.over then
+    local okp = pcall(_M.parts_scan, r, lb, mt, bnd)
+    if not okp then r.mp, r.ue, r.perr = nil, nil, true end
+  end
   return r
 end
 
 -- cfm.lua, right after reading a cut body: scan it into f.mk.
 function _M.markers(f, body, path, win)
   if not (f and f.o == "cut") then return nil end
-  local r = _M.marker_scan(body, path, tonumber(win) or 32768, f.ct)
+  local r = _M.marker_scan(body, path, tonumber(win) or 32768, f.ct, f.bnd)
   f.mk = r
   return r
 end
@@ -753,6 +1033,118 @@ local function marker_req_line(sh, w, r, host, uri, f)
           " head=", #head > 0 and table.concat(head, ",") or "-")
 end
 
+-- The per-body kind=parts_req line, capped per node and window.
+local function parts_req_line(sh, w, r, host, uri, f)
+  local ck = key(w, "qrcount")
+  if (sh:get(ck) or 0) >= PARTS_REQ_CAP then return end
+  local n = shd.incr(sh, ck, 1, KEY_TTL)
+  if not n or n > PARTS_REQ_CAP then return end
+  local head = "[cfm_body_facts] kind=parts_req host=" .. sanitize(host, HOST_MAX)
+      .. " uri=" .. sanitize(uri, URI_MAX) .. " ct=" .. (f.ct or "-")
+      .. " len=" .. (f.len and string.format("%d", f.len) or "-")
+      .. " scanned=" .. string.format("%d", r.bytes) .. " trunc=" .. (r.trunc and "1" or "0")
+      .. " us=" .. (r.pus and string.format("%d", math.floor(r.pus + 0.5)) or "-")
+  if r.mp then
+    local budget = LINE_MAX - #head - 120 -- the fixed fields after head
+    local mp, list, used = r.mp, {}, 0
+    for i = 1, math.min(#mp.parts, PART_LOG_MAX) do
+      local p = mp.parts[i]
+      -- F|f : name : .ext : declared ct : class : size[+] [~mm] [!markers]
+      local t = (p.file and "F:" or "f:") .. tok(p.name, 40) .. ":" .. (p.ext and ("." .. tok(p.ext, 10)) or "-")
+          .. ":" .. tok(p.ct, 60) .. ":" .. (p.mg or "-") .. ":" .. string.format("%d", p.size or 0)
+          .. (p.open and "+" or "") .. (p.mm and "~mm" or "") .. (p.badhdr and "~badhdr" or "")
+      if p.mk then
+        local m = { unpack(p.mk, 1, math.min(#p.mk, PART_MK_MAX)) }
+        t = t .. "!" .. table.concat(m, "+") .. (#p.mk > PART_MK_MAX and "+more" or "")
+      end
+      if used + #t + 1 > budget then break end
+      used = used + #t + 1
+      list[#list + 1] = t
+    end
+    ngx.log(ngx.WARN, head, " enc=mp bsrc=", mp.bsrc, " n=", string.format("%d", #mp.parts),
+            " closed=", mp.closed and "1" or "0", " cap=", mp.cap and "1" or "0",
+            " parts=", #list > 0 and table.concat(list, ";") or "-",
+            #mp.parts > #list and (" more=" .. string.format("%d", #mp.parts - #list)) or "")
+  elseif r.ue then
+    local budget = LINE_MAX - #head - 60 - 3 * 52 -- the fixed fields and big=
+    local ue, top, mk = r.ue, {}, {}
+    for _, t in ipairs(ue.top) do top[#top + 1] = tok(t[1], 40) .. ":" .. string.format("%d", t[2]) end
+    local used = 0
+    for _, m in ipairs(ue.mk) do
+      local t = m[1] .. "@" .. tok(m[2], 40)
+      if used + #t + 1 > budget then mk[#mk + 1] = "more"; break end
+      used = used + #t + 1
+      mk[#mk + 1] = t
+    end
+    ngx.log(ngx.WARN, head, " enc=ue n=", string.format("%d", ue.n), " cap=", ue.cap and "1" or "0",
+            " big=", #top > 0 and table.concat(top, ",") or "-",
+            " mk=", #mk > 0 and table.concat(mk, ",") or "-")
+  end
+end
+
+-- The parts / fields of a scanned body into this worker's counts (and its line).
+local function parts_count(sh, w, r, host, uri, f)
+  if not (r.mp or r.ue) then return end
+  if r.pus then
+    local us = math.floor(r.pus + 0.5)
+    count(key(w, "qus"), us)
+    local mk = key(w, "qmax")
+    if not maxes[mk] or us > maxes[mk] then maxes[mk] = us end
+  end
+  if r.mp then
+    local mp = r.mp
+    count(key(w, "qn", "mp"), 1)
+    count(key(w, "qb", mp.bsrc), 1)
+    if mp.cap then count(key(w, "qcap"), 1) end
+    for _, p in ipairs(mp.parts) do
+      count(key(w, "qparts"), 1)
+      if p.badhdr then
+        count(key(w, "qbad"), 1)
+      else
+        count(key(w, p.file and "qf" or "qd", p.mg), 1)
+        if p.mm then count(key(w, "qmm"), 1) end
+        if p.open then count(key(w, "qopen"), 1) end
+        if p.mk then count(key(w, "qk", p.mg), #p.mk) end
+      end
+    end
+  else
+    local ue = r.ue
+    count(key(w, "qn", "ue"), 1)
+    count(key(w, "qfields"), ue.n)
+    if ue.cap then count(key(w, "qcap"), 1) end
+    if #ue.mk > 0 then count(key(w, "quek"), #ue.mk) end
+  end
+  if sh then parts_req_line(sh, w, r, host, uri, f) end
+end
+
+local BSRC_NAMES = { "hdr", "body", "none", "hdr_nodelim", "body_nodelim" }
+
+-- The window's "kind=parts" line from get(key), nil when no body was parsed.
+function _M.parts_summary(get, w)
+  local nmp, nue = get(key(w, "qn", "mp")) or 0, get(key(w, "qn", "ue")) or 0
+  local nerr = get(key(w, "qerr")) or 0
+  if nmp + nue + nerr <= 0 then return nil end
+  local function per(prefix, names)
+    local parts = {}
+    for _, name in ipairs(names) do
+      local v = get(key(w, prefix, name))
+      if v and v > 0 then parts[#parts + 1] = name .. ":" .. string.format("%d", v) end
+    end
+    return #parts > 0 and table.concat(parts, ",") or "-"
+  end
+  local function n(k) return string.format("%d", get(key(w, k)) or 0) end
+  return "[cfm_body_facts] kind=parts v=1 window=" .. WINDOW .. " start=" .. (w * WINDOW)
+      .. " mp=" .. string.format("%d", nmp) .. " ue=" .. string.format("%d", nue)
+      .. " parts=" .. n("qparts") .. " fields=" .. n("qfields")
+      .. " cap=" .. n("qcap") .. " badhdr=" .. n("qbad") .. " open=" .. n("qopen") .. " mm=" .. n("qmm")
+      .. " us_sum=" .. n("qus") .. " us_max=" .. n("qmax")
+      .. " bsrc=" .. per("qb", BSRC_NAMES)
+      .. " file=" .. per("qf", MAGIC_NAMES)
+      .. " field=" .. per("qd", MAGIC_NAMES)
+      .. " past_in=" .. per("qk", MAGIC_NAMES)
+      .. " past_ue=" .. n("quek") .. " err=" .. n("qerr")
+end
+
 -- The scan into this worker's counts (and its line), from after_check.
 local function marker_count(sh, w, r, host, uri, f)
   count(key(w, "mn"), 1)
@@ -768,6 +1160,7 @@ local function marker_count(sh, w, r, host, uri, f)
     local mk = key(w, "mmax")
     if not maxes[mk] or us > maxes[mk] then maxes[mk] = us end
   end
+  if not pcall(parts_count, sh, w, r, host, uri, f) or r.perr then count(key(w, "qerr"), 1) end
   local any_past = false
   for name in pairs(r.head) do count(key(w, "mh", name), 1) end
   for name in pairs(r.past) do count(key(w, "mp", name), 1); any_past = true end
@@ -824,6 +1217,8 @@ function _M.body_decision(o, method, ct, cl, len, seen, spool, burnin)
   local f = {
     o = o, sz = _M.size_bucket(size), ct = media_type(ct),
     cl = tonumber(cl), len = len, seen = seen,
+    -- only for the parts scan, never written
+    bnd = o == "cut" and _M.boundary_of(ct) or nil,
     spool = spool and true or false, burnin = burnin and true or false,
   }
   return f

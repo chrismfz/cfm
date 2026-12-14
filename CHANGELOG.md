@@ -20,6 +20,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **What a WAF-cut body is made of, logged (shadow, edge).** For a
+  multipart or urlencoded body past the WAF's 32 KB window, the edge now
+  logs its multipart parts (file or
+  field, extension, declared type, the class of the first bytes: zip, jpeg,
+  php, text, …, a declared image / archive whose bytes are not one, and which
+  attack markers sit in which part) or its urlencoded fields (count, the
+  largest ones, the field holding each marker), as `[cfm_body_facts]
+  kind=parts` (every such body, per window) / `kind=parts_req` (up to 20 a
+  window) lines. Log only: nothing decides on it. It
+  is the reading the planned body scanner is designed from (`docs/waf.md`
+  "What a cut body is made of"). Off with the marker scan
+  (`body_markers = false`).
 ### Changed
 - WAF rule 10033 (CVE-2026-129289, PHP multipart desync): `NO_BOUNDARY` (a
   multipart POST with no `boundary=`, from which PHP reads no field) now
