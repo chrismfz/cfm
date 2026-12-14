@@ -487,8 +487,11 @@ is the decision log it cites, not a chat):
   crate streams; CFM already runs one in Go, `path_matcher.go`); whole-body
   facts per part (size, ext, magic, php tag, hits with offsets) handed to
   Lua, which keeps its rules on the first 32 KB and reads the facts for the
-  rest. It turns the size-only legs (`OVERSIZE`, wp2shell's held ban) into
-  content rules; ClamAV stays the backstop. Shadow beside today's
+  rest. For file uploads it turns a size-only leg into a content rule; the
+  legs whose payload sits in fields (wp2shell's `///` primer and
+  `author_exclude` SQLi, Magento's JSON / XML, `WAF_CVE.md`) need the
+  urlencoded / JSON / XML field parsers too, read the way PHP reads them
+  (the PHP oracle). ClamAV stays the backstop. Shadow beside today's
   `marker_scan` first, compared hit for hit.
 - **The per-request readings as nginx variables** — `cr`, `rs`, `trt`, `sf`,
   `ck`, `ho` are computed in Lua at log time; in C they cost less and are
@@ -517,95 +520,108 @@ is the decision log it cites, not a chat):
   `cfm_shdict.incr`; `raw_header()` refusing HTTP/2): fix them in cfm-edge's
   copy and keep the CFM-side helper until every node runs that build.
 
-New ideas this opens (operator discussion, 2026-12-13), none started; each
-is a shadow reading first, by the rules below:
+New ideas this opens (operator discussions, 2026-12-13 / 14), none started.
+A reading ships shadow first, by the rules below; the tooling items come
+before the first module.
 
 - **Pre-handshake reject of an armed fingerprint `deny`** — [idea]. An
   operator-armed `deny` (`fppolicy.go`, `cfm.lua` Step 0c) is enforced only
-  after the full key exchange. `cfm_ja4.hello()` already runs in
-  `ssl_client_hello_by_lua_block`, so the same list can fail the handshake
-  there, before the key exchange: the largest CPU saving under a flood, and
-  possible in Lua today. Operator-armed entries only, never an automatic
-  one (a fingerprint is a population); shadow as `would_reject_hello` first.
+  after the full key exchange, and most connections pay a full handshake
+  (cfm-edge `ROADMAP.md` §7: 1.5 % resumed on orion). Rejecting in
+  `ssl_client_hello_by_lua_block` would save that, but it is not the same
+  list moved earlier: the policy key is the `tls_fp` id, which includes the
+  NEGOTIATED protocol and ALPN and is hashed only in Go
+  (`internal/tlsfp/tlsfp.go`, the one place the hash lives), and the edge
+  holds no list (it asks `/nginx/fppolicy` per fingerprint, `cfm.lua`).
+  It needs a key known at hello time (the JA4, or a hello-only id) and a
+  list pushed to the edge, and it must skip trusted-proxy peers (Cloudflare:
+  no fingerprint), honour `FP_POLICY` / `FP_POLICY_ALLOW_FPS` and expiry,
+  and change `cfm_ja4.hello()`'s promise that it never fails a handshake.
+  Operator-armed entries only. Measure the saving before claiming it.
 - **Outbound response inspection** — [idea]. A streaming filter on the
   origin's responses for signs of a compromise that worked: `id` / `uname
   -a` output, a webshell's directory listing, PHP source served as text.
-  It catches what the WAF missed and feeds the webshell / forensics work
-  (`docs/account-forensics.md`, `WAF_WEBSHELL`). Text content types only, a
-  byte cap per response, shadow.
+  It would catch what the WAF missed (`docs/account-forensics.md`,
+  `WAF_WEBSHELL`). The obstacle comes first: origin responses are mostly
+  br or gzip (cfm-edge `ROADMAP.md` §7: earth 99 % br, virgo 96 % gzip) and
+  the edge does not compress or decompress ([decided] there), so a filter
+  must decode them, or sample only identity-encoded responses. A byte cap
+  per response, shadow.
 - **Per-connection behaviour** — [idea]. h2 stream cadence and order,
-  RST_STREAM / cancel patterns, whether the connection ever fetches CSS /
-  JS, idle time between requests. Server-measured, so a farm cannot simply
-  rewrite them; they are the "candidate group tells" of
-  `challenge-arming.md` §4.3, the next layer after G1c's relay and SYN
-  mismatch.
-- **Sketches in shared memory** — [idea]. A HyperLogLog of distinct IPs
-  per fingerprint over a window, a count-min sketch per fingerprint /
-  subnet: fixed memory, which `ngx.shared` (key/value with LRU) cannot do.
-  A local, real-time solver-farm reading that feeds cfm-web's
-  `fingerprints` instead of waiting for it.
-- **Per-tenant accounting at the edge** — [idea]. Requests, origin time and
-  bytes per vhost and per cPanel user in shared memory: the `cost` of
-  `challenge-arming.md` §4.4 (G0.2), "who loads this server" for
-  `whats_wrong` without parsing logs, and a live view for `cfm webtop`
-  plus its history. Borrow the design of `vozlt/nginx-module-vts`
-  (per-vhost traffic status in shm; reviewed 2026-12-14), not its code.
+  RST_STREAM / cancel patterns, idle time between requests: new candidate
+  group tells beside `$cfm_tls_rtt` / `$cfm_tcpfp` (`challenge-arming.md`
+  §4.3). Harder to fake than headers, not impossible (the farms run real
+  browsers). Never the asset leg alone: "never fetches CSS / JS" is
+  `noasset`, a standing reject (`challenge-arming.md` §7 item 7).
+- **Edge-side sketches per fingerprint** — [idea]. The node already runs a
+  solver-farm detector over SOLVES (`internal/detectors/solverfarm`); a
+  HyperLogLog of distinct addresses per fingerprint over EVERY request, in
+  fixed memory (in one shdict value, or a module's shared zone), would see
+  a farm before it solves. Atomicity and cost per request decide where it
+  lives.
+- **Per-vhost / per-tenant accounting at the edge** — [idea]. Requests,
+  origin time and bytes per vhost and per cPanel user in shared memory: a
+  live view and history for `cfm webtop`, and "who loads this server" for
+  `whats_wrong` without parsing logs. Borrow the design of
+  `vozlt/nginx-module-vts` (per-vhost traffic status in shm), not its code.
+  G0.2's cost is per group, from `abuse_shadow_distributed`
+  (`challenge-arming.md` §4.4); this is another view, not that.
 - **Load-aware protection: shed the bots, not the people** — [idea]
-  (operator 2026-12-14; the idea of Alibaba's `nginx-http-sysguard`). When a
-  vhost's origin is under pressure (its upstream time rising, the account's
-  LVE / PHP-FPM saturated, CPU steal on a VM) the edge answers by client
-  class instead of the same for all: a verified crawler gets `429` with
-  `Retry-After` (crawlers slow down on it; never a 403, which costs the
-  site its ranking), an unverified bot or uncleared automation is
-  throttled or challenged, a cleared client and the tenant's own logged-in
-  admin pass. The pieces exist apart (the meta-crawler `limit_req`,
-  `internal/goodbot`, clearance, `under-attack-mode.md`); the missing part
-  is the pressure reading per vhost and the class ladder. Shadow as
-  `would_shed` first.
+  (operator 2026-12-14; after the idea of Alibaba's `nginx-http-sysguard`).
+  When a vhost's origin is under pressure (its upstream time rising, the
+  account's LVE / PHP-FPM saturated, CPU steal on a VM) the edge answers by
+  client class instead of the same for all: a crawler is slowed (Google
+  documents slowing on 429 / 503; check the others), an unverified bot or
+  uncleared automation is throttled or challenged, a cleared client and the
+  tenant's logged-in admin pass. Bypass-list crawlers leave `cfm.lua` at
+  Step 0, so their leg sits at or before it (the meta-crawler `limit_req`
+  already answers 429); `internal/goodbot` is daemon-side. Pressure
+  readings to start from: the open `few_hits_high_pressure` /
+  `db_web_pressure` item (`challenge-arming.md` §8) and `internal/lvecpu`.
+  Shadow as `would_shed` first.
 - **A bot score at the edge, feeding decisions** — [idea] (operator
-  2026-12-14; reading `myguard-labs/nginx-http-sentinel-module` for
-  signals). One per-client score from what is already measured (the stack
-  mismatches of G1c, per-connection behaviour, `ip_reputation`, goodbot
-  verification), read by the load-aware ladder above and by the
-  webdetector: an alert on suspicious behaviour first, then throttle,
-  challenge, 403. The doctrine holds: the score is shadow until a fleet read
-  says otherwise, and no fingerprint or datacenter ASN alone ever drives an
-  adverse step.
-- **A clearance cookie seen from many fingerprints** — [idea] (the idea of
-  Session-Binding-Proxy, reviewed 2026-12-14). A farm that solves once and
-  shares the `cfm_clearance` across its pool shows one cookie from many
-  (ja4, tcpfp) pairs and addresses. A reading only (a HyperLogLog per
-  cookie): a browser update changes the JA4, so it never binds or revokes
-  on its own. Binding the token to a /24 or /64 was rejected (`challenge.md`
-  2026-12-07, N4); binding to a fingerprint is not that.
-- **gixy-ng on the edge config** — [idea] (`dvershinin/gixy`, operator
-  2026-12-14). Static analysis of `configs/cfm-edge.conf` and the panel
-  listeners' template: alias traversal, an `add_header` lost by
-  inheritance, `$host` in a redirect, a variable `proxy_pass`, an
-  unanchored regex. In CI, report-only first (the Lua-set variables will
-  give it false positives), a failing check once the list is clean.
-- **Slow attacks by minimum rate, not a fixed timeout** — [idea].
-  `client_body_timeout` / `send_timeout` are 300 s so that account
-  transfers pass; a bytes-per-second floor per connection, with the
-  transfer paths exempt, catches slowloris / slow POST / slow read without
-  breaking them.
-- **Honeypot links** — [idea]. A link no person sees, `Disallow`ed in
-  robots.txt, injected by an HTML filter: whoever follows it is a
-  certain label for its group (the learning `challenge-arming.md` §4.3
-  lacks). Never a ban on that alone, never for a verified crawler (the
-  lockdown lesson, `docs/vhost-lockdown.md`).
-- **HTTP/2 abuse limits with CFM's policy and logs** — [idea]. Rapid reset,
-  CONTINUATION, SETTINGS / PING floods, counted per connection; `0002`
-  already hooks the h2 state machine.
-- **QUIC fingerprint** — [idea, later]. From the Initial's transport
-  parameters; needs a patch in nginx's QUIC code.
+  2026-12-14). One per-client score from what is already measured (G1c's
+  stack readings, per-connection behaviour, goodbot verification, and
+  `ip_reputation`), read by the ladder above and by the webdetector: an
+  alert on suspicious behaviour first. The doctrine binds it: no signal
+  keys enforcement on a fingerprint automatically (CLAUDE.md §6), the
+  reputation score is never a criterion on its own (`challenge-arming.md`
+  §7 item 6), G1c's readings are never an arm or a reject alone, and a step
+  toward 403 is an operator decision.
+- **Slow clients** — [idea]. `client_body_timeout` / `send_timeout` (300 s)
+  are idle timeouts between two reads or writes, not limits on a whole
+  transfer, and `client_header_timeout` is nginx's default 60 s; a client
+  that trickles a byte under each timeout holds a connection for as long as
+  it likes. A bytes-per-second floor per connection (a module) closes that.
+  Account transfers already have their own locations with 24 h timeouts
+  (`cfm-panel-listeners.conf.in`), which keep them out of it.
+- **Traps in tenant pages** — [idea]. The challenge page already carries
+  traps (`script_ignore`, `comment`, `css_hidden`, `decoy_button`,
+  `hidden_field`, SHADOW; `challenge.md`): a hit is strong evidence of a
+  bot, never proof (link scanners, prefetchers, antivirus extensions follow
+  them with the person's address). New would be a link no person sees,
+  `Disallow`ed in robots.txt, in tenants' pages. The HTML is mostly br /
+  gzip (as above) and may be a Site Cache copy, so the injection point is
+  the open question. Never a ban on that alone, never for a verified
+  crawler (`docs/vhost-lockdown.md`, the bait lesson).
+- **HTTP/2 abuse with CFM's policy and logs** — [idea]. Stock nginx has its
+  own limits (rapid reset since 1.25.3; cfm-edge runs 1.31); what it lacks
+  is CFM's policy (ban, challenge) and log line per connection.
+  `patches/nginx/0002` records only the frames before the first HEADERS,
+  so per-connection RST / PING / SETTINGS counting needs new hooks.
+- **QUIC fingerprint** — [idea, later]. The transport parameters are TLS
+  extension 57 inside the ClientHello, which the OpenSSL raw-extensions
+  patch already exposes (`cfm_ja4.lua` reads it). Check that the hook runs
+  for every QUIC handshake before patching nginx's QUIC code.
 - **How a module is built** — [idea, before the first module]. Glue in C
   (variables, filters, ex_data, hooks on patched structs); parsers of
   untrusted input in Rust as a staticlib with a C ABI (`panic = "abort"`),
   shared by the module and Lua's FFI; the module static (`--add-module`),
   in the same rpm as the patches and Lua so a downgrade moves all of them
   together; libFuzzer on every parser and an ASan build for the canary.
-  Becomes a rule in cfm-edge's `CLAUDE.md` with the first module.
+  Rust crates are build inputs: vendored, lockfile and checksums, pins in
+  `versions.env` (cfm-edge `CLAUDE.md` "Verify before trust"). Becomes a
+  rule in cfm-edge's `CLAUDE.md` with the first module.
 - **Test::Nginx for patches and modules** — [idea, before the first module]
   (`openresty/test-nginx`, operator 2026-12-14). The framework OpenResty
   tests lua-nginx-module with: a config, a request, the expected response /
@@ -613,13 +629,13 @@ is a shadow reading first, by the rules below:
   would check each patch's variable (`$cfm_h2fp`, `$cfm_tls_rtt`,
   `$cfm_tcpfp`, the raw ClientHello) and each module case by case, in the
   same EL containers.
-- **A `no-pool-nginx` + ASan build for tests and the canary** — [idea,
-  before the first module] (`openresty/no-pool-nginx`). nginx's pool
-  allocator hides use-after-free and overreads from valgrind / ASan; the
-  no-pool patch makes every allocation visible. A debug build of the same
-  sources with `-fsanitize=address`, run by cfm-edge's `test-all` and on the
-  canary before a new patch or module reaches the fleet. Never the shipped
-  package.
+- **A no-pool + ASan build for tests and the canary** — [idea, before the
+  first module]. nginx's pool allocator hides use-after-free and overreads
+  from valgrind / ASan; `openresty/no-pool-nginx` removes it, but its
+  patches follow OpenResty's nginx versions, so nginx.org 1.31 probably
+  needs a port. A debug build with `-fsanitize=address`, run by cfm-edge's
+  `test-all` and on the canary before a new patch or module reaches the
+  fleet. Never the shipped package.
 - **Where the edge's Lua spends CPU, measured on a node** — [idea, first]
   (operator 2026-12-14). Before any Lua path above moves to C or Rust, a
   flame graph of the workers under real traffic: which WAF rule, which
@@ -627,10 +643,20 @@ is a shadow reading first, by the rules below:
   `nginx-systemtap-toolkit` (`lj-lua-stacks`; systemtap and kernel
   debuginfo on EL8), or `perf` with LuaJIT's profiler (`jit.p`). The
   reading decides what is worth moving, not reasoning.
-- **Not a signal: the GREASE flag** — [decided 2026-07-28]. A
-  `grease=false` client was Greek residential users behind an antivirus
-  TLS middlebox (`challenge.md` decision log); a native GREASE variable
-  does not reopen it.
+- **gixy-ng on the edge config** — [idea] (`dvershinin/gixy`, operator
+  2026-12-14). Static analysis of `configs/cfm-edge.conf` (and the panel
+  listeners once rendered from `cfm-panel-listeners.conf.in`): alias
+  traversal, an `add_header` lost by inheritance, `$host` in a redirect, a
+  variable `proxy_pass`, an unanchored regex. In CI report-only first (the
+  Lua-set variables will give it false positives); a new gate also goes into
+  CLAUDE.md §3 and `check_preflight_parity.sh`.
+
+Kept a decided no: **the GREASE flag is not a signal** (`challenge.md`
+2026-07-28: a `grease=false` client was Greek residential users behind an
+antivirus TLS middlebox); a native GREASE variable does not reopen it. Not
+added: "a clearance cookie shared across a farm" — the clearance is already
+bound to the exact IP (`challenge.md`, `ip_mismatch`), whose counter is an
+open item there.
 
 Rules for this work (the same as for any edge change): each patch or module
 lives in cfm-edge (`patches/nginx/000N`), lands on the test edge
