@@ -477,7 +477,19 @@ is the decision log it cites, not a chat):
   OpenResty (operator, 2026-12-13, recalling an earlier discussion);
   `waf.md`'s body-coverage measurement (`[cfm_body_facts]`) was built to
   say whether "a whole-body pass in Lua, or C in cfm-edge" is worth it. Its
-  `kind=markers` `past` counts are the reading to start from.
+  `kind=markers` `past` counts are the reading to start from. The shape
+  discussed (operator, 2026-12-13): a request-body filter that sees the
+  body in chunks as it arrives, before nginx writes it to a temp file; a
+  streaming multipart state machine (field name, filename, content type,
+  each part's first magic bytes); the markers (`<?php`, `<?=`, `eval(`,
+  `base64_decode`, the webshell patterns) found by one Aho-Corasick pass
+  that carries its state across chunk boundaries (the Rust `aho-corasick`
+  crate streams; CFM already runs one in Go, `path_matcher.go`); whole-body
+  facts per part (size, ext, magic, php tag, hits with offsets) handed to
+  Lua, which keeps its rules on the first 32 KB and reads the facts for the
+  rest. It turns the size-only legs (`OVERSIZE`, wp2shell's held ban) into
+  content rules; ClamAV stays the backstop. Shadow beside today's
+  `marker_scan` first, compared hit for hit.
 - **The per-request readings as nginx variables** — `cr`, `rs`, `trt`, `sf`,
   `ck`, `ho` are computed in Lua at log time; in C they cost less and are
   readable earlier (access phase), which a pre-challenge decision (the
