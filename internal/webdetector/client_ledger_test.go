@@ -182,6 +182,13 @@ func TestClientLedger_HostRotation(t *testing.T) {
 	if !quiet || !capped || len(l.clientOpen) != 0 || l.open.Load() != 0 {
 		t.Fatalf("quiet %v capped %v open %v %d: %q", quiet, capped, l.clientOpen, l.open.Load(), *lines)
 	}
+	// a bypass-list crawler walking the node's vhosts is not held to it
+	for i := 0; i < 20; i++ {
+		l.observe(LogRec{IP: "66.249.66.1", Method: "get", URI: "/", Bypass: true}, "c"+strconv.Itoa(i)+".gr", t0)
+	}
+	if l.open.Load() != 20 {
+		t.Fatalf("bypass client capped: %d open", l.open.Load())
+	}
 }
 
 // ua_n counts the distinct UAs of a visit, to clientLedgerUAs.

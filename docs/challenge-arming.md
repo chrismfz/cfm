@@ -1086,9 +1086,12 @@ address's geo. A reading that was not reported is absent, never a zero.
 At most 3000 lines a minute (the rest counted on a `suppressed` line),
 30 000 open visits node-wide, 16 per client (`ipkey.Client`: the Host
 header is the client's, so one client rotating it cannot fill the node)
-and 3 000 per vhost (the requests a cap refused are counted on a `capped`
-line, or per vhost on an `overflow` line, so neither one flooded vhost nor
-one client rotating Host values can blind the others). `ua_n` counts the
+and 3 000 per vhost (the requests a cap refused are counted as
+`capped_requests` / `client_capped_requests`, or per vhost as
+`overflow_requests`, so neither one flooded vhost nor one client rotating
+Host values can blind the others; bounded per client, not per pool). A
+bypass-list client is not held to the per-client cap; a shared address
+(a mobile CGNAT, an uptime monitor) loses its 17th and later vhost. `ua_n` counts the
 distinct UAs a visit sent (to 8); `path` is lower-cased, as the daemon
 reads every URI; `ref` is classed by the Referer's host (`mail` for a
 webmail or mail app: a newsletter's click).

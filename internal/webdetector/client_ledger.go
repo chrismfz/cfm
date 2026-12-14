@@ -18,11 +18,18 @@ package webdetector
 // a "suppressed" line), at most clientLedgerMax open visits node-wide and
 // clientLedgerPerHost per vhost and clientLedgerPerClient per client
 // (ipkey.Client; the Host header is the client's, so a client rotating it
-// is bounded here). A new visit past a cap is not kept: the node-wide and
-// per-client caps' refused requests are counted on a "capped" line, a
-// vhost's on an "overflow" line for that vhost, so neither one flooded
-// vhost nor one client rotating Host values can blind the others. A visit costs ~0.8 KB at most: the caps bound it to ~25 MB. [webdetector] CLIENT_LEDGER (default
-// 1) switches it off; ABUSE_SHADOW off switches it off too.
+// is bounded here; a bypass-list client, a crawler walking every vhost of
+// the node, is not counted against it). A new visit past a cap is not
+// kept: the requests the node-wide and per-client caps refused are counted
+// on a line with "capped_requests" / "client_capped_requests", a vhost's
+// on a line with "overflow_requests" for that vhost, so neither one
+// flooded vhost nor one client rotating Host values can blind the others.
+// Bounded per client, not per pool: ~1 900 addresses rotating Host still
+// fill the node. The per-client cap also drops the 17th+ vhost of a
+// shared address (a mobile CGNAT, an uptime monitor). A visit costs
+// ~0.8 KB at most: the caps bound the ledger to ~25 MB.
+// [webdetector] CLIENT_LEDGER (default 1) switches it off; ABUSE_SHADOW
+// off switches it off too.
 //
 // What a line holds (absent = not reported, never a zero for an unknown):
 //
@@ -129,11 +136,12 @@ type clientLedgerT struct {
 	seed   maphash.Seed
 	shards [clientLedgerShards]clientLedgerShard
 	open   atomic.Int64
-	// capped: new visits not kept because clientLedgerMax were open
+	// capped: requests of new visits not kept because clientLedgerMax were
+	// open
 	capped atomic.Int64
 	// per vhost: open visits, and the requests of new clients not kept
-	// because clientLedgerPerHost were open (hostMu; taken only when a
-	// visit opens or closes, or a vhost is over its cap)
+	// because clientLedgerPerHost were open (hostMu: taken by every admit
+	// attempt the node-wide pre-check lets through, and by flush)
 	hostMu     sync.Mutex
 	hostOpen   map[string]int
 	hostOver   map[string]int
@@ -167,14 +175,18 @@ func (l *clientLedgerT) shard(k clientKey) *clientLedgerShard {
 // admit opens a visit on host for client (ipkey.Client) if no cap is
 // reached. Every count is checked and taken under hostMu, so concurrent
 // observes on other shards cannot overshoot a cap.
-func (l *clientLedgerT) admit(host, client string) bool {
+func (l *clientLedgerT) admit(host, client string, bypass bool) bool {
+	if l.open.Load() >= clientLedgerMax { // lock-free under a flood; re-checked below
+		l.capped.Add(1)
+		return false
+	}
 	l.hostMu.Lock()
 	defer l.hostMu.Unlock()
 	if l.open.Load() >= clientLedgerMax {
 		l.capped.Add(1)
 		return false
 	}
-	if l.clientOpen[client] >= clientLedgerPerClient {
+	if !bypass && l.clientOpen[client] >= clientLedgerPerClient {
 		l.clientCapped.Add(1)
 		return false
 	}
@@ -200,7 +212,7 @@ func (l *clientLedgerT) observe(rec LogRec, host string, at time.Time) {
 	defer sh.mu.Unlock()
 	v := sh.visits[key]
 	if v == nil {
-		if !l.admit(host, ipkey.Client(rec.IP)) {
+		if !l.admit(host, ipkey.Client(rec.IP), rec.Bypass) {
 			return
 		}
 		v = &clientVisit{host: strings.Clone(host), ip: strings.Clone(rec.IP), first: at,
