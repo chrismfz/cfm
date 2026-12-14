@@ -16,10 +16,12 @@ package webdetector
 // /var/log/cfm/cfm.clients.log (rotated by the /var/log/cfm/*.log block),
 // at most clientLedgerPerMin lines a minute node-wide (the rest counted on
 // a "suppressed" line), at most clientLedgerMax open visits node-wide and
-// clientLedgerPerHost per vhost (a new client past either cap is not kept:
-// the node-wide one is counted on a "capped" line, a vhost's on an
-// "overflow" line for that vhost, so one flooded vhost cannot blind the
-// others). A visit costs ~0.8 KB at most: the caps bound it to ~25 MB. [webdetector] CLIENT_LEDGER (default
+// clientLedgerPerHost per vhost and clientLedgerPerClient per client
+// (ipkey.Client; the Host header is the client's, so a client rotating it
+// is bounded here). A new visit past a cap is not kept: the node-wide and
+// per-client caps' refused requests are counted on a "capped" line, a
+// vhost's on an "overflow" line for that vhost, so neither one flooded
+// vhost nor one client rotating Host values can blind the others. A visit costs ~0.8 KB at most: the caps bound it to ~25 MB. [webdetector] CLIENT_LEDGER (default
 // 1) switches it off; ABUSE_SHADOW off switches it off too.
 //
 // What a line holds (absent = not reported, never a zero for an unknown):
@@ -35,7 +37,8 @@ package webdetector
 //	                (cfm_challenge*), the edge's own challenge / verify
 //	                endpoints
 //	ua ua_n bot bypass px  the first UA (lower-cased, cut), the distinct
-//	                UAs seen (counted to clientLedgerUAs, "8" = 8 or more),
+//	                non-empty UAs seen (counted to clientLedgerUAs, 8 = 8
+//	                or more),
 //	                a bot UA, a bypass-list client, reached through a
 //	                trusted proxy
 //	sf_n sf_mode sf_chua  requests with the header bits over TLS (the
@@ -50,7 +53,7 @@ package webdetector
 //	trt             the lowest TCP RTT, µs
 //	ho hn           the first page's header-order hash and count
 //	ref click path  the first page's Referer class (none / int / ext /
-//	                search / social, by the Referer's host), a click id in
+//	                mail / search / social, by the Referer's host), a click id in
 //	                its query, its path (cut; lower-cased, as the daemon
 //	                reads every URI)
 
@@ -64,6 +67,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"cfm/internal/ipkey"
 	"cfm/internal/logging"
 )
 
@@ -73,10 +77,14 @@ const (
 	clientLedgerMax     = 30000 // open visits node-wide
 	clientLedgerPerHost = 3000  // open visits per vhost
 	clientLedgerUAs     = 8     // distinct UAs counted per visit
-	clientLedgerPerMin  = 3000  // lines a minute node-wide
-	clientLedgerShards  = 16
-	clientLedgerUAMax   = 160
-	clientLedgerPathMax = 80
+	// clientLedgerPerClient: open visits per client (ipkey.Client: an IPv6
+	// /64 counts once), so one client rotating its Host header cannot fill
+	// the node-wide cap.
+	clientLedgerPerClient = 16
+	clientLedgerPerMin    = 3000 // lines a minute node-wide
+	clientLedgerShards    = 16
+	clientLedgerUAMax     = 160
+	clientLedgerPathMax   = 80
 )
 
 var clientLedgerOn atomic.Bool
@@ -126,9 +134,12 @@ type clientLedgerT struct {
 	// per vhost: open visits, and the requests of new clients not kept
 	// because clientLedgerPerHost were open (hostMu; taken only when a
 	// visit opens or closes, or a vhost is over its cap)
-	hostMu   sync.Mutex
-	hostOpen map[string]int
-	hostOver map[string]int
+	hostMu     sync.Mutex
+	hostOpen   map[string]int
+	hostOver   map[string]int
+	clientOpen map[string]int // per ipkey.Client
+	// clientCapped: requests refused by the per-client cap
+	clientCapped atomic.Int64
 	// the node-wide line budget
 	mu                sync.Mutex
 	minute            time.Time
@@ -138,7 +149,8 @@ type clientLedgerT struct {
 var clientLedger = newClientLedger()
 
 func newClientLedger() *clientLedgerT {
-	l := &clientLedgerT{seed: maphash.MakeSeed(), hostOpen: map[string]int{}, hostOver: map[string]int{}}
+	l := &clientLedgerT{seed: maphash.MakeSeed(), hostOpen: map[string]int{}, hostOver: map[string]int{},
+		clientOpen: map[string]int{}}
 	for i := range l.shards {
 		l.shards[i].visits = map[clientKey]*clientVisit{}
 	}
@@ -152,19 +164,26 @@ func (l *clientLedgerT) shard(k clientKey) *clientLedgerShard {
 	return &l.shards[(maphash.String(l.seed, k.host)^maphash.String(l.seed, k.ip))%clientLedgerShards]
 }
 
-// admit opens a visit on host if neither cap is reached.
-func (l *clientLedgerT) admit(host string) bool {
+// admit opens a visit on host for client (ipkey.Client) if no cap is
+// reached. Every count is checked and taken under hostMu, so concurrent
+// observes on other shards cannot overshoot a cap.
+func (l *clientLedgerT) admit(host, client string) bool {
+	l.hostMu.Lock()
+	defer l.hostMu.Unlock()
 	if l.open.Load() >= clientLedgerMax {
 		l.capped.Add(1)
 		return false
 	}
-	l.hostMu.Lock()
-	defer l.hostMu.Unlock()
+	if l.clientOpen[client] >= clientLedgerPerClient {
+		l.clientCapped.Add(1)
+		return false
+	}
 	if l.hostOpen[host] >= clientLedgerPerHost {
 		l.hostOver[host]++
 		return false
 	}
 	l.hostOpen[host]++
+	l.clientOpen[client]++
 	l.open.Add(1)
 	return true
 }
@@ -181,7 +200,7 @@ func (l *clientLedgerT) observe(rec LogRec, host string, at time.Time) {
 	defer sh.mu.Unlock()
 	v := sh.visits[key]
 	if v == nil {
-		if !l.admit(host) {
+		if !l.admit(host, ipkey.Client(rec.IP)) {
 			return
 		}
 		v = &clientVisit{host: strings.Clone(host), ip: strings.Clone(rec.IP), first: at,
@@ -189,7 +208,7 @@ func (l *clientLedgerT) observe(rec LogRec, host string, at time.Time) {
 		v.bot = rec.UA != "" && isBotUA(rec.UA)
 		sh.visits[clientKey{v.host, v.ip}] = v
 	}
-	if len(v.uas) < clientLedgerUAs {
+	if len(v.uas) < clientLedgerUAs && rec.UA != "" {
 		h := maphash.String(l.seed, rec.UA)
 		seen := false
 		for _, x := range v.uas {
@@ -283,8 +302,9 @@ func (l *clientLedgerT) observe(rec LogRec, host string, at time.Time) {
 	}
 }
 
-// refClass names a Referer by its host: none, int (the same site),
-// search, social or ext (another site). A name matches a host label by
+// refClass names a Referer by its host: none, int (the same site), mail
+// (a webmail or mail app: a newsletter's click), search, social or ext
+// (another site). A name matches a host label by
 // label ("google" matches www.google.gr, never google.html in a path).
 func refClass(ref, host string) string {
 	if ref == "" || ref == "-" {
@@ -309,6 +329,8 @@ func refClass(ref, host string) string {
 		return false
 	}
 	switch {
+	case has("mail", "webmail", "outlook") || rh == "com.google.android.gm" || strings.HasPrefix(rh, "com.google.android.gm."):
+		return "mail"
 	case has("google", "bing", "duckduckgo", "yahoo", "yandex", "ecosia", "baidu"):
 		return "search"
 	case has("facebook", "fb", "instagram", "twitter", "linkedin", "pinterest", "tiktok", "youtube", "reddit", "viber", "whatsapp"),
@@ -364,6 +386,10 @@ func (l *clientLedgerT) flush(now time.Time, geo func(ip string) clientGeo) {
 			if l.hostOpen[v.host]--; l.hostOpen[v.host] <= 0 {
 				delete(l.hostOpen, v.host)
 			}
+			c := ipkey.Client(v.ip)
+			if l.clientOpen[c]--; l.clientOpen[c] <= 0 {
+				delete(l.clientOpen, c)
+			}
 		}
 		l.hostMu.Unlock()
 	}
@@ -375,9 +401,10 @@ func (l *clientLedgerT) flush(now time.Time, geo func(ip string) clientGeo) {
 	}
 	// the cap's count, with or without a visit due (a full ledger keeps no
 	// new one, so the count must not wait for one)
-	if c := l.capped.Swap(0); c > 0 {
-		clientLedgerLine(`{"ts":"` + now.UTC().Format(time.RFC3339) + `","capped":` + strconv.FormatInt(c, 10) +
-			`,"max":` + strconv.Itoa(clientLedgerMax) + `}`)
+	if c, pc := l.capped.Swap(0), l.clientCapped.Swap(0); c > 0 || pc > 0 {
+		clientLedgerLine(`{"ts":"` + now.UTC().Format(time.RFC3339) + `","capped_requests":` + strconv.FormatInt(c, 10) +
+			`,"max":` + strconv.Itoa(clientLedgerMax) + `,"client_capped_requests":` + strconv.FormatInt(pc, 10) +
+			`,"per_client":` + strconv.Itoa(clientLedgerPerClient) + `}`)
 	}
 	// each vhost over its cap: the requests of the clients not kept
 	l.hostMu.Lock()

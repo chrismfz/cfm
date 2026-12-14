@@ -673,6 +673,10 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
         // so it runs with the vhost challenge switched off too; then (auto
         // on only) would_lift reason=humans.
         e.armTick(now, haveVhostAuto)
+        // The client ledger (client_ledger.go): the visits idle 5 min. Every
+        // tick, before any early return, ABUSE_SHADOW or not: switched off,
+        // the open visits still go out (cheap when there are none).
+        e.flushClientLedger(now)
         if !havePaths && !haveThr && !haveUniqUA && !haveUniqPathsIP && !haveUniqHostsIP && !haveUniqPathsVhost && !haveSubnet && !haveVhostManual && !haveVhostAuto && !e.cfg.AbuseShadow { return }
 
 	const (
@@ -2619,10 +2623,6 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
     // ---- entity-abuse shadow signals: log-only, but for form_abuse (the
     // automatic form arm below) and ref_join (the confirm ask) ----
     var formArmsNow []FormAbuseReading
-    // The client ledger (client_ledger.go): the visits idle 5 min. Every
-    // tick, ABUSE_SHADOW or not: switched off, the open visits still go out
-    // (cheap when there are none).
-    e.flushClientLedger(now)
     if e.cfg.AbuseShadow {
         e.emitAbuseShadowRateOutliers(now)
         e.emitAbuseShadowFacetOutliers(now)

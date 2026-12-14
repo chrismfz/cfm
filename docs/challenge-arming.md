@@ -1084,11 +1084,14 @@ proxy, `px`), the cookies (`ck_n` / `ck_any` / `ck_max`), the stack
 first page's header order, Referer class, click id and path, and the
 address's geo. A reading that was not reported is absent, never a zero.
 At most 3000 lines a minute (the rest counted on a `suppressed` line),
-30 000 open visits node-wide (a new one past the cap is counted on a
-`capped` line) and 3 000 per vhost (counted per vhost on an `overflow`
-line, so one flooded vhost cannot blind the others). `ua_n` counts the
+30 000 open visits node-wide, 16 per client (`ipkey.Client`: the Host
+header is the client's, so one client rotating it cannot fill the node)
+and 3 000 per vhost (the requests a cap refused are counted on a `capped`
+line, or per vhost on an `overflow` line, so neither one flooded vhost nor
+one client rotating Host values can blind the others). `ua_n` counts the
 distinct UAs a visit sent (to 8); `path` is lower-cased, as the daemon
-reads every URI; `ref` is classed by the Referer's host.
+reads every URI; `ref` is classed by the Referer's host (`mail` for a
+webmail or mail app: a newsletter's click).
 
 The offline replay joins it to the challenges log's outcomes (by ip and
 host) for labels (people: solved with real input, a returning visitor's

@@ -100,7 +100,7 @@ func TestClientLedger_Bounds(t *testing.T) {
 	l.observe(LogRec{IP: "203.0.113.7", Method: "get", URI: "/"}, "a.gr", t0)
 	l.open.Store(0)
 	l.flush(t0.Add(time.Second), nil)
-	if len(*lines) != 1 || !strings.Contains((*lines)[0], `"capped":1`) {
+	if len(*lines) != 1 || !strings.Contains((*lines)[0], `"capped_requests":1`) {
 		t.Fatalf("cap: %q", *lines)
 	}
 
@@ -161,6 +161,29 @@ func TestClientLedger_Bounds(t *testing.T) {
 	}
 }
 
+// One client rotating its Host header keeps clientLedgerPerClient visits
+// and cannot fill the node: another client's visit is still kept.
+func TestClientLedger_HostRotation(t *testing.T) {
+	l, lines := withClientLedger(t)
+	t0 := time.Date(2026, 12, 14, 20, 0, 0, 0, time.UTC)
+	for i := 0; i < 500; i++ {
+		l.observe(LogRec{IP: "2001:db8::" + strconv.Itoa(i%9+1), Method: "get", URI: "/"}, "h"+strconv.Itoa(i)+".gr", t0)
+	}
+	if l.open.Load() != clientLedgerPerClient {
+		t.Fatalf("one /64 opened %d visits", l.open.Load())
+	}
+	l.observe(LogRec{IP: "203.0.113.40", Method: "get", URI: "/"}, "quiet.gr", t0)
+	l.flush(t0.Add(clientLedgerIdle), nil)
+	var quiet, capped bool
+	for _, s := range *lines {
+		quiet = quiet || strings.Contains(s, `"ip":"203.0.113.40"`)
+		capped = capped || strings.Contains(s, `"client_capped_requests":484`)
+	}
+	if !quiet || !capped || len(l.clientOpen) != 0 || l.open.Load() != 0 {
+		t.Fatalf("quiet %v capped %v open %v %d: %q", quiet, capped, l.clientOpen, l.open.Load(), *lines)
+	}
+}
+
 // ua_n counts the distinct UAs of a visit, to clientLedgerUAs.
 func TestClientLedger_UAs(t *testing.T) {
 	l, lines := withClientLedger(t)
@@ -179,7 +202,7 @@ func TestRefClassAndClickID(t *testing.T) {
 		"https://www.google.gr/": "search", "https://l.facebook.com/l.php": "social", "https://other.gr/": "ext",
 		"https://t.co/abc": "social", "https://x.com/u": "social", "https://www.dropbox.com/s": "ext",
 		"https://market.co/x": "ext", "https://site.gr/google.html?q=google.": "ext", "https://google.com:443/": "search",
-		"android-app://com.google.android.gm/": "search", "not a url": "ext"} {
+		"android-app://com.google.android.gm/": "mail", "https://mail.google.com/": "mail", "not a url": "ext"} {
 		if got := refClass(ref, "shop.gr"); got != want {
 			t.Errorf("%q: %s, want %s", ref, got, want)
 		}
