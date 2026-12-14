@@ -55,6 +55,34 @@
 -- Both are a POPULATION, never one client: a browser version, or a TLS
 -- interceptor (AdGuard's HTTPS filtering, antivirus scanning, corporate TLS
 -- inspection) speaking for every person behind it.
+--
+-- THE QUIC TRANSPORT PARAMETERS (qtp, 2026-12-15, SHADOW)
+--
+-- Over QUIC the hello also carries quic_transport_parameters (57): the
+-- stack's flow-control windows, stream limits and timers, which JA4 counts
+-- as one extension and never reads. Measured on orion (2026-12-15, 13
+-- browser handshakes): every Chromium sends the same values
+-- (init_max_data 15728640, three 6291456 stream windows, 100 / 103
+-- streams, max_udp 1472) and Firefox other ones (25165824, 12582912 /
+-- 1048576 / 1048576, 100 / 100, cid_limit 8, max_ack_delay 20, QUIC v2 in
+-- version_information); the local OpenSSL client others again. qtp is
+--   NN_<ids>_<values>
+-- NN the parameters counted (at most 99), <ids> the first 12 hex of the
+-- sha256 of their ids, <values> the same of the values listed below. Built
+-- to hold still for one stack:
+--   * the ids are SORTED: Chromium shuffles their order on every connection;
+--   * GREASE parameters (31 * N + 27) are left out, and so is google
+--     connection options (0x3127): one Chrome sends it on some connections
+--     and not on others;
+--   * values are read for the numeric parameters and version_information
+--     only (GREASE versions dropped). A connection ID, a reset token or a
+--     preferred address is a per-connection value; user_agent_id (0x3128)
+--     is text the client writes. Those, and any parameter not listed,
+--     count by their id alone;
+--   * a value is its encoding as sent (hex), never decoded: a varint can
+--     exceed a Lua number, and a stack's encoding is part of the stack.
+-- Like JA4 a POPULATION. Any TCP client can send 57 too: lookup() returns qtp
+-- for an HTTP/3 request only.
 
 local M = {}
 
@@ -204,8 +232,9 @@ end
 
 -- compute returns ja4, ja4n from the raw parts of a hello: the cipher list
 -- (u16s), the extensions block (type u16, length u16, data)* exactly as sent,
--- and the record's legacy_version. nil, err on a malformed block. Pure: the
--- tests feed it bytes.
+-- and the record's legacy_version, and third the qtp of its 57 (nil without
+-- one, or when it is malformed: the JA4 stands without it). nil, err on a
+-- malformed block. Pure: the tests feed it bytes.
 function M.compute(cipher_bytes, ext_block, legacy)
   if type(cipher_bytes) ~= "string" or type(ext_block) ~= "string" then
     return nil, "no hello"
@@ -231,8 +260,108 @@ function M.compute(cipher_bytes, ext_block, legacy)
   local sni = data[0x0000] and "d" or "i"
   local al = alpn(data[0x0010])
   local sa = sigalgs(data[0x000d])
+  local qtp
+  if data[0x0039] then
+    local ok_q, q = pcall(M.qtp, data[0x0039])
+    if ok_q then qtp = q end
+  end
   return build(proto, ver, sni, ciphers, exts, al, sa, nil),
-         build(proto, ver, sni, ciphers, exts, al, sa, SESSION_EXT)
+         build(proto, ver, sni, ciphers, exts, al, sa, SESSION_EXT),
+         qtp
+end
+
+-- QUIC parameters whose value is part of qtp (RFC 9000 §18.2 and the
+-- extensions browsers send), by hex id: max_idle_timeout, max_udp_payload,
+-- initial_max_data, the three stream data windows, the two stream limits,
+-- ack_delay_exponent, max_ack_delay, disable_active_migration,
+-- active_connection_id_limit, version_information (RFC 9368),
+-- max_datagram_frame_size (RFC 9221), min_ack_delay.
+local QTP_VALUE = {
+  ["1"] = true, ["3"] = true, ["4"] = true, ["5"] = true, ["6"] = true,
+  ["7"] = true, ["8"] = true, ["9"] = true, ["a"] = true, ["b"] = true,
+  ["c"] = true, ["e"] = true, ["11"] = true, ["20"] = true,
+  ["ff04de1b"] = true,
+}
+local QTP_SKIP = { ["3127"] = true } -- google connection options
+
+-- varint reads the QUIC variable-length integer at i of s. Returns its value
+-- as lower-case hex without leading zeros ("0" for zero), its value modulo
+-- 31 (exact: a 62-bit value is no Lua number), and the index after it; nil
+-- when s ends first.
+local function varint(s, i)
+  local b = s:byte(i)
+  if not b then return nil end
+  local n = 2 ^ math.floor(b / 64)
+  if i + n - 1 > #s then return nil end
+  local hex, mod = {}, 0
+  for j = 0, n - 1 do
+    local c = s:byte(i + j)
+    if j == 0 then c = c % 64 end
+    hex[#hex + 1] = string.format("%02x", c)
+    mod = (mod * 256 + c) % 31
+  end
+  local h = table.concat(hex):gsub("^0+", "")
+  if h == "" then h = "0" end
+  return h, mod, i + n
+end
+
+-- quic GREASE version: 0x?a?a?a?a (RFC 9000 §15)
+local function grease_version(h8)
+  return #h8 == 8 and h8:sub(2, 2) == "a" and h8:sub(4, 4) == "a"
+     and h8:sub(6, 6) == "a" and h8:sub(8, 8) == "a"
+end
+
+local function hex_of(s)
+  return (s:gsub(".", function(c) return string.format("%02x", c:byte()) end))
+end
+
+local function id_less(a, b)
+  if #a ~= #b then return #a < #b end
+  return a < b
+end
+
+-- qtp returns the fingerprint of a quic_transport_parameters (57) body, or
+-- nil, err when it is empty or malformed. Pure: the tests feed it bytes.
+function M.qtp(body)
+  if type(body) ~= "string" or #body == 0 then return nil, "no parameters" end
+  local ids, vals, seen, i = {}, {}, {}, 1
+  while i <= #body do
+    local id, mod, j = varint(body, i)
+    if not id then return nil, "parameter id" end
+    local lh, _, k = varint(body, j)
+    if not lh then return nil, "parameter length" end
+    local len = #lh <= 4 and tonumber(lh, 16) or nil -- a 57 is never 64 KiB
+    if not len or k + len - 1 > #body then return nil, "parameter length" end
+    local v = body:sub(k, k + len - 1)
+    i = k + len
+    local grease = mod == 27 and (#id > 2 or tonumber(id, 16) >= 27)
+    if not grease and not QTP_SKIP[id] then
+      if seen[id] then return nil, "repeated parameter" end
+      seen[id] = true
+      ids[#ids + 1] = id
+      if QTP_VALUE[id] then
+        if id == "11" then
+          if #v % 4 ~= 0 then return nil, "version_information" end
+          local vs = {}
+          for p = 1, #v - 3, 4 do
+            local h8 = hex_of(v:sub(p, p + 3))
+            if not grease_version(h8) then vs[#vs + 1] = h8 end
+          end
+          vals[id] = table.concat(vs, ".")
+        else
+          vals[id] = hex_of(v)
+        end
+      end
+    end
+  end
+  if #ids == 0 then return nil, "no parameters" end
+  table.sort(ids, id_less)
+  local vl = {}
+  for _, id in ipairs(ids) do
+    if vals[id] then vl[#vl + 1] = id .. "=" .. vals[id] end
+  end
+  return string.format("%02d", math.min(#ids, 99)) .. "_" .. h12(table.concat(ids, ","))
+      .. "_" .. (#vl > 0 and h12(table.concat(vl, ",")) or "000000000000")
 end
 
 local function conn_key()
@@ -264,14 +393,14 @@ function M.hello()
     local ok_p, p = pcall(ssl.server_port)
     if ok_p then port = tonumber(p) end
   end
-  local ok2, ja4, ja4n = false, nil, nil
+  local ok2, ja4, ja4n, qtp = false, nil, nil, nil
   -- Without the port the entry could be read from another listener (THE
   -- BRIDGE): an empty entry then.
   if port then
-    ok2, ja4, ja4n = pcall(function() return M.compute(reader()) end)
+    ok2, ja4, ja4n, qtp = pcall(function() return M.compute(reader()) end)
   end
-  if not ok2 or not ja4 then ja4, ja4n = false, false end
-  store:set(key, { ja4 = ja4, ja4n = ja4n, addr = addr, port = port }, STORE_TTL)
+  if not ok2 or not ja4 then ja4, ja4n, qtp = false, false, nil end
+  store:set(key, { ja4 = ja4, ja4n = ja4n, qtp = qtp or false, addr = addr, port = port }, STORE_TTL)
 end
 
 -- transport sets the first character (JA4 part a's protocol) from the
@@ -282,7 +411,9 @@ local function transport(v, quic)
   return (quic and "q" or "t") .. v:sub(2)
 end
 
--- lookup returns ja4, ja4n for the request's connection, or nil. Never raises.
+-- lookup returns ja4, ja4n for the request's connection, or nil, and on an
+-- HTTP/3 request the connection's qtp third (nil when the hello had none).
+-- Never raises.
 function M.lookup()
   if not (store and ok_ssl) then return nil end
   local ok, key = pcall(conn_key)
@@ -297,7 +428,7 @@ function M.lookup()
   end
   local ok_h, h = pcall(function() return ngx.var.server_protocol end)
   local quic = ok_h and h == "HTTP/3.0"
-  return transport(e.ja4, quic), transport(e.ja4n, quic)
+  return transport(e.ja4, quic), transport(e.ja4n, quic), (quic and e.qtp) or nil
 end
 
 return M

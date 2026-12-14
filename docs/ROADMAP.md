@@ -638,10 +638,18 @@ before the first module.
   is CFM's policy (ban, challenge) and log line per connection.
   `patches/nginx/0002` records only the frames before the first HEADERS,
   so per-connection RST / PING / SETTINGS counting needs new hooks.
-- **QUIC fingerprint** — [idea, later]. The transport parameters are TLS
-  extension 57 inside the ClientHello, which the OpenSSL raw-extensions
-  patch already exposes (`cfm_ja4.lua` reads it). Check that the hook runs
-  for every QUIC handshake before patching nginx's QUIC code.
+- **QUIC fingerprint** — [shadow, 2026-12-15]. The transport parameters are
+  TLS extension 57 inside the ClientHello, which the OpenSSL raw-extensions
+  patch exposes; the `ssl_client_hello_by_lua` hook runs on every QUIC
+  handshake (checked 2026-12-14 on cfm-edge 1.31.11: curl HTTP/3 and
+  `openssl s_client -quic`, `quic_retry` off and on), so no nginx QUIC patch
+  is needed. `cfm_ja4.lua` builds `qtp` (CFM's own hash, not a JA4+ one):
+  the sorted parameter ids and the numeric values, GREASE, google
+  connection options and every connection ID left out, because 13 browser
+  handshakes captured on orion showed Chromium shuffling the order on every
+  connection. Sent as `"qt"` on HTTP/3 only, kept on the client ledger line
+  as `qtp`; nothing reads it yet. Next: which stacks it splits across the
+  fleet (Safari's and iOS's are not measured).
 - **How a module is built** — [decided, 2026-12-14]. In Rust on nginx's
   official bindings (ngx-rust), one module (`ngx_cfm`) that grows a job at
   a time, static (`--add-module`) in the same rpm as the patches and Lua so
@@ -770,7 +778,8 @@ it at all):
 1. Small, no module: the `shdict:incr` fix in cfm-edge's lua-nginx-module
    copy (done 2026-12-14, cfm-edge #50; the CFM helper stays until every
    node runs it); the QUIC
-   fingerprint from ext 57, if the hook covers every QUIC handshake;
+   fingerprint from ext 57 (shadow, 2026-12-15: `qtp` on the client
+   ledger);
    per-vhost / per-tenant accounting in Lua and shdict for `cfm webtop`.
 2. Daemon and edge together: the pre-handshake reject (a hello-time key and
    a list pushed to the edge); load-aware shedding (`would_shed`, on the

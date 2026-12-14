@@ -116,6 +116,27 @@ func TestParseIngestExt_Stack(t *testing.T) {
 	if x.ConnReq != 1 || x.TLSResumed != 1 || x.JA4N != "" || x.TLSRTT != "" || x.TCPFP != "" {
 		t.Fatalf("bad shapes kept: %+v", x)
 	}
+	// qt: the QUIC transport parameters' fingerprint, shape-checked, on a
+	// connection's first request only
+	x = parseIngestExt(`{"cr":1,"j":"q13d0312h3_55b375c5d22e_32d9b2a5ac0e","qt":"12_2334d4173f3b_0d9afe9b2f6b"}`)
+	if x.QTP != "12_2334d4173f3b_0d9afe9b2f6b" {
+		t.Fatalf("qt not read: %+v", x)
+	}
+	// and through a whole socket line into the LogRec
+	r, ok := parseSocketTSV("1765800000.000\t203.0.113.5\th3.gr\tGET\t/\tHTTP/3.0\t200\t10\t0.1\t0.1\t-\tMozilla/5.0 (Windows NT 10.0) Chrome/131.0\tcfm_apache\t0\t-\t-\t" +
+		`{"cr":1,"j":"q13d0312h3_55b375c5d22e_32d9b2a5ac0e","qt":"12_2334d4173f3b_0d9afe9b2f6b"}`)
+	if !ok || r.QTP != "12_2334d4173f3b_0d9afe9b2f6b" {
+		t.Fatalf("socket line: ok=%v QTP=%q", ok, r.QTP)
+	}
+	x = parseIngestExt(`{"cr":2,"qt":"12_2334d4173f3b_0d9afe9b2f6b"}`)
+	if x.QTP != "" {
+		t.Fatalf("qt read on a reused connection: %+v", x)
+	}
+	for _, bad := range []string{"12_2334D4173F3B_0d9afe9b2f6b", "1_2334d4173f3b_0d9afe9b2f6b", "12_2334d4173f3b", "12_2334d4173f3b_0d9afe9b2f6b_"} {
+		if x = parseIngestExt(`{"cr":1,"qt":"` + bad + `"}`); x.QTP != "" {
+			t.Fatalf("%q accepted as qt", bad)
+		}
+	}
 	x = parseIngestExt(`{"j":"t13d1516h2_8daaf6152771_bc9a4605e104}`)
 	if x.JA4N != "" {
 		t.Fatalf("an unterminated string read: %+v", x)

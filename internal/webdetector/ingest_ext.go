@@ -27,6 +27,8 @@ import (
 //	    browser resumes its session; a fresh exit does not.
 //	j / rtt / tcp  the connection's JA4N, $cfm_tls_rtt, $cfm_tcpfp (cr = 1
 //	    only; stack_readings.go).
+//	qt  the QUIC transport parameters' fingerprint (cfm_ja4.lua qtp, cr = 1
+//	    on HTTP/3 only; 2026-12-15): kept on the client ledger line.
 //	sf  the browser-header presence bits (header_readings.go).
 //	ck  the count of site cookie names (header_readings.go).
 //	trt $tcpinfo_rtt in microseconds (cr = 1 only; rtt_readings.go).
@@ -67,6 +69,9 @@ type ingestExt struct {
 	// The stack (step 2): JA4N, $cfm_tls_rtt, $cfm_tcpfp in cfm_tlsfp's
 	// shapes; "" = not reported.
 	JA4N, TLSRTT, TCPFP string
+	// QTP: the QUIC transport parameters' fingerprint (cfm_ja4.lua qtp);
+	// "" = not reported.
+	QTP string
 	// Hdr: the browser-header presence bits (step 3, header_readings.go);
 	// HdrKnown false = not reported.
 	Hdr      uint8
@@ -111,7 +116,7 @@ func parseIngestExt(s string) ingestExt {
 	// is a connection's first request, the one noteStack reads: on every
 	// line they doubled parseSocketTSV's cost (the 2026-12-13 cross-PR
 	// review measured 1.8 µs against 0.8).
-	var rawJ, rawRTT, rawTCP, rawHO, rawH2 string
+	var rawJ, rawQT, rawRTT, rawTCP, rawHO, rawH2 string
 	hn := 0
 	for _, kv := range strings.Split(s[1:len(s)-1], ",") {
 		k, v, ok := strings.Cut(kv, ":")
@@ -126,6 +131,8 @@ func parseIngestExt(s string) ingestExt {
 			switch k {
 			case `"j"`:
 				rawJ = sv
+			case `"qt"`:
+				rawQT = sv
 			case `"rtt"`:
 				rawRTT = sv
 			case `"tcp"`:
@@ -208,6 +215,9 @@ func parseIngestExt(s string) ingestExt {
 	if out.ConnReq == 1 {
 		if rawJ != "" {
 			out.JA4N = tlsfp.JA4Field(rawJ)
+		}
+		if rawQT != "" {
+			out.QTP = tlsfp.QTPField(rawQT)
 		}
 		if rawRTT != "" {
 			out.TLSRTT = tlsfp.TLSRTTField(rawRTT)
