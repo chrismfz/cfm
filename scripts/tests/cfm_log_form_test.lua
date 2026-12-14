@@ -244,10 +244,22 @@ do
   v.connection_requests = "0"
   check(#cols(line_for(v, nil, FORM, {})) == 14, "cr 0 is out of range: no column")
   -- relayed by a trusted proxy (realip rewrote the address): the connection
-  -- is the proxy's, so no object
+  -- is the proxy's, so none of its readings
   v.connection_requests, v.https, v.ssl_session_reused = "9", "on", "r"
   v.remote_addr, v.realip_remote_addr = "198.51.100.7", "172.70.1.1"
-  check(#cols(line_for(v, nil, FORM, {})) == 14, "a proxied request: no column (the proxy's connection)")
+  -- only the visitor's headers, marked px; $https (the proxy's hop) is not
+  -- the TLS bit, CF-Visitor's scheme is
+  c = cols(line_for(v, nil, FORM, {}))
+  check(#c == 17 and c[17] == '{"px":1,"ck":0}', "a proxied request: px and cookies only, no connection readings (" .. tostring(c[17]) .. ")")
+  v.http_cf_visitor = '{"scheme":"https"}'
+  v.http_sec_fetch_mode, v.http_sec_ch_ua = "navigate", '"Chromium";v="131"'
+  v.http_cookie = "wp_lang=el; cfm_clearance=x; _ga=1"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(c[17] == '{"px":1,"sf":26,"ck":2}', "proxied over https: the visitor's bits and cookies (" .. tostring(c[17]) .. ")")
+  v.http_cf_visitor = '{"scheme":"http"}'
+  c = cols(line_for(v, nil, FORM, {}))
+  check(c[17] == '{"px":1,"sf":10,"ck":2}', "proxied, visitor on http: no TLS bit (" .. tostring(c[17]) .. ")")
+  v.http_cf_visitor, v.http_sec_fetch_mode, v.http_sec_ch_ua, v.http_cookie = nil, nil, nil, nil
   -- the stack (step 2): JA4N, $cfm_tls_rtt, $cfm_tcpfp in cfm_tlsfp's shapes
   v.remote_addr, v.realip_remote_addr = "203.0.113.9", "203.0.113.9"
   v.connection_requests, v.https, v.ssl_session_reused = "1", "on", "."

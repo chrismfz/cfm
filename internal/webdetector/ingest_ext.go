@@ -79,6 +79,10 @@ type ingestExt struct {
 	// hdrorder_readings.go); HdrOrderN 0 = not reported.
 	HdrOrder  uint32
 	HdrOrderN uint8
+	// Proxied: "px":1, a request a trusted proxy relayed (log-cfm.lua
+	// proxied_ext, 2026-12-14): only the visitor's own headers (sf, ck) are
+	// read from it, booked apart (header_readings.go px_*).
+	Proxied bool
 }
 
 // parseIngestExt reads the extension column; anything unreadable or out of
@@ -151,7 +155,14 @@ func parseIngestExt(s string) ingestExt {
 			if n <= hdrAllBits {
 				out.Hdr, out.HdrKnown = uint8(n), true
 			}
+		case `"px"`:
+			out.Proxied = n == 1
 		}
+	}
+	if out.Proxied {
+		// the connection is the proxy's: nothing of it is the visitor's,
+		// whatever the line carried
+		return ingestExt{TLSResumed: -1, Hdr: out.Hdr, HdrKnown: out.HdrKnown, Cookies: out.Cookies, Proxied: true}
 	}
 	if hn > 0 && len(rawHO) == 8 {
 		if h, err := strconv.ParseUint(rawHO, 16, 32); err == nil && rawHO == strings.ToLower(rawHO) {

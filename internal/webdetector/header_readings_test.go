@@ -144,3 +144,48 @@ func TestCookieFields_EndToEnd(t *testing.T) {
 		t.Fatalf("out of range ck read: %+v", x)
 	}
 }
+
+// Proxied requests ("px":1, 2026-12-14): the visitor's headers and cookies
+// are booked apart (px_ch_miss / px_sf_miss / px_ck_none) and never move
+// the direct clients' readings; anything of the proxy's connection the line
+// carries is dropped.
+func TestPxFields_ApartFromDirect(t *testing.T) {
+	e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute, AbuseShadow: true, AbuseShadowRateOutlier: true})
+	now := float64(time.Now().Unix())
+	n := 0
+	add := func(ip, ua, obj string) {
+		n++
+		r, ok := parseSocketTSV(fmt.Sprintf("%.3f\t%s\tshop.gr\tGET\t/p%d\tHTTP/2.0\t200\t10\t0.1\t0.1\t-\t%s\tcfm_apache\t0\t-\t-\t%s", now+float64(n)*0.001, ip, n, ua, obj))
+		if !ok {
+			t.Fatal("parse")
+		}
+		e.ingest(r, "raw")
+	}
+	chrome := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+	for i := 0; i < 4; i++ { // direct real Chromes, with cookies
+		ip := fmt.Sprintf("10.1.0.%d", i+1)
+		add(ip, chrome, `{"sf":31,"cr":1,"ck":2}`)
+		add(ip, chrome, `{"sf":31,"cr":2,"ck":2}`)
+	}
+	for i := 0; i < 3; i++ { // proxied real Chromes over https, with cookies
+		ip := fmt.Sprintf("10.2.0.%d", i+1)
+		add(ip, chrome, `{"px":1,"sf":31,"ck":3}`)
+		add(ip, chrome, `{"px":1,"sf":31,"ck":3}`)
+	}
+	// a proxied copied Chrome UA: no headers, no cookies; the stray cr / rs
+	// are the proxy's and must not count
+	add("10.3.0.1", chrome, `{"px":1,"sf":16,"ck":0,"cr":1,"rs":1}`)
+	add("10.3.0.1", chrome, `{"px":1,"sf":16,"ck":0}`)
+	add("10.4.0.1", chrome, `{"px":1,"ck":0}`) // visitor on http: no TLS bit, not in the header reading
+	v := e.vhostProfileShort("shop.gr")
+	if got := v.hdrFields() + v.cookieFields(); got != " ch_miss=0/4 sf_miss=0/4 ck_none=0/4" {
+		t.Fatalf("direct: %q", got)
+	}
+	if got := v.pxFields(); got != " px_ch_miss=25/4 px_sf_miss=25/4 px_ck_none=25/4" {
+		t.Fatalf("proxied: %q", got)
+	}
+	// the 8 direct lines only: the proxied line's cr = 1 is not the visitor's
+	if got := v.connFields(); got != " conn_new=50/8 tls_rs=- noreuse=-" {
+		t.Fatalf("the proxy's connection counted: %q", got)
+	}
+}
