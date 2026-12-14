@@ -659,6 +659,14 @@ before the first module.
     - the same facts for every chunk split;
     - random input never panics.
   - Speed: ~1–3 ms per MB, against the Lua WAF's 14 ms per cut body today.
+  - Checked on EL8 (2026-12-14):
+    - toolchain: rust.org 1.100.1, its sha256 and Rust release key
+      signature checked;
+    - crates vendored, built in an AlmaLinux 8 container with
+      `--network none` and `--offline --frozen`;
+    - all tests pass;
+    - a C program links the staticlib with `-Wl,-E`; it needs at most
+      GLIBC_2.28 and exports the four `cfm_body_*` symbols.
 
   What has to be decided before it enters the build:
   - **Rust or C.** Rust means a second toolchain in the EL8 build. C means a
@@ -686,7 +694,9 @@ before the first module.
     - System dependencies stay at glibc, pcre2 and zlib: the Rust standard
       library is linked in statically.
     - The rpm and .deb stay one package built on EL8.
-    - The binary grows by an amount still to measure.
+    - The binary grows by about 1.5 MB stripped (the C test program).
+    - nginx must link with `-static-libgcc`. Without it, Rust's unwinder
+      adds `libgcc_s.so.1` as a dependency.
     - `smoke.sh` gets a body with a marker past 32 KB and checks its log
       line.
     - `make release` gets `cargo test` and the PHP differential.
