@@ -32,7 +32,7 @@ func TestClientLedger_Visit(t *testing.T) {
 	page := LogRec{IP: "203.0.113.5", Method: "get", URI: "/shop?gclid=abc", Status: 200, UA: chrome,
 		Ref: "https://www.google.com/", HdrKnown: true, Hdr: hdrTLS | hdrMode | hdrCHUA | hdrSite | hdrDest,
 		CookiesKnown: true, Cookies: 0, TLSRTT: "900000/60000/9000/0", TCPFP: "64240_2-4-8-1-3_1460_7/64/d",
-		JA4N: "t13d1516h2_8daaf6152771_cb7bf5808d99", TCPRTT: 61000, HdrOrder: 0x6cc0e47b, HdrOrderN: 9,
+		JA4N: "t13d1516h2_8daaf6152771_cb7bf5808d99", QTP: "12_2334d4173f3b_0d9afe9b2f6b", TCPRTT: 61000, HdrOrder: 0x6cc0e47b, HdrOrderN: 9,
 		Platform: 'l', AcceptLang: "el", Accept: 'h', H2: 0xabcdef01, H2Known: true}
 	l.observe(page, "shop.gr", t0)
 	asset := LogRec{IP: "203.0.113.5", Method: "get", URI: "/img/a.webp", Status: 200, UA: chrome}
@@ -67,6 +67,7 @@ func TestClientLedger_Visit(t *testing.T) {
 		"ck_n": 2.0, "ck_any": true, "ck_max": 3.0, "relay_n": 1.0, "relay": 1.0, "syn_n": 1.0, "syn_mis": 1.0,
 		"trt": 40000.0, "ho": "6cc0e47b", "hn": 9.0, "ref": "search", "click": true, "path": "/shop",
 		"tcpfp": "64240_2-4-8-1-3_1460_7", "ja4n": "t13d1516h2_8daaf6152771_cb7bf5808d99",
+		"qtp": "12_2334d4173f3b_0d9afe9b2f6b",
 		// a Windows UA saying "Linux" on both pages; Accept text/html on both
 		"pf": "l", "pf_n": 2.0, "pf_mis": 2.0, "al": "el", "ac_n": 2.0, "ac_html": 2.0, "h2": "abcdef01"}
 	for k, v := range want {
@@ -78,7 +79,7 @@ func TestClientLedger_Visit(t *testing.T) {
 	if b["chal"] != 1.0 || b["own"] != 1.0 || b["pages"] != 1.0 || b["st"] != "1/0/1/0" {
 		t.Errorf("challenged client: %v", b)
 	}
-	for _, k := range []string{"sf_n", "ck_n", "relay_n", "syn_n", "ho", "trt", "ja4n", "pf", "pf_n", "al", "ac_n", "h2"} {
+	for _, k := range []string{"sf_n", "ck_n", "relay_n", "syn_n", "ho", "trt", "ja4n", "qtp", "pf", "pf_n", "al", "ac_n", "h2"} {
 		if _, ok := b[k]; ok {
 			t.Errorf("not reported, yet %s=%v", k, b[k])
 		}

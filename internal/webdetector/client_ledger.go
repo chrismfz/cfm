@@ -57,6 +57,8 @@ package webdetector
 //	                them apart), any with a site cookie, the most cookies
 //	                on one
 //	ja4n tcpfp      the last JA4N and SYN (the JA4T part) seen
+//	qtp             the last QUIC transport parameters' fingerprint seen
+//	                (cfm_ja4.lua qtp; HTTP/3 connections only)
 //	relay_n relay syn_n syn_mis  connections with a relay reading, of
 //	                them relays; with a SYN-vs-UA reading, of them
 //	                mismatches (stack_readings.go's definitions)
@@ -145,6 +147,7 @@ type clientVisit struct {
 	ckN, ckMax          int32
 	ckAny               bool
 	ja4n, tcpfp         string
+	qtp                 string
 	relayN, relay       int32
 	synN, synMis        int32
 	trt                 uint32
@@ -350,6 +353,9 @@ func (l *clientLedgerT) observe(rec LogRec, host string, at time.Time) {
 	}
 	if rec.JA4N != "" && rec.JA4N != v.ja4n {
 		v.ja4n = strings.Clone(rec.JA4N)
+	}
+	if rec.QTP != "" && rec.QTP != v.qtp {
+		v.qtp = strings.Clone(rec.QTP)
 	}
 	if rec.TCPFP != "" {
 		if j, _, _ := strings.Cut(rec.TCPFP, "/"); j != v.tcpfp {
@@ -645,6 +651,7 @@ type clientLine struct {
 	CkAny   *bool    `json:"ck_any,omitempty"`
 	CkMax   *int32   `json:"ck_max,omitempty"`
 	JA4N    string   `json:"ja4n,omitempty"`
+	QTP     string   `json:"qtp,omitempty"`
 	TCPFP   string   `json:"tcpfp,omitempty"`
 	RelayN  *int32   `json:"relay_n,omitempty"`
 	Relay   *int32   `json:"relay,omitempty"`
@@ -672,7 +679,7 @@ func (v *clientVisit) line(now time.Time, geo func(string) clientGeo) string {
 		Host: v.host, IP: v.ip, N: v.n, Pages: v.pages, Assets: v.assets, Posts: v.posts,
 		St:   strconv.Itoa(int(v.st[0])) + "/" + strconv.Itoa(int(v.st[1])) + "/" + strconv.Itoa(int(v.st[2])) + "/" + strconv.Itoa(int(v.st[3])),
 		Chal: v.chal, Own: v.own, UA: v.ua, UAN: len(v.uas), Bot: v.bot, Bypass: v.bypass, PX: v.px,
-		JA4N: v.ja4n, TCPFP: v.tcpfp, TRT: v.trt, Ref: v.ref, Click: v.click, Path: v.path,
+		JA4N: v.ja4n, QTP: v.qtp, TCPFP: v.tcpfp, TRT: v.trt, Ref: v.ref, Click: v.click, Path: v.path,
 	}
 	if geo != nil {
 		g := geo(v.ip)

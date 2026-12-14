@@ -25,6 +25,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   to and including its first challenged request (shadow), so a candidate
   rule is measured on what the edge knew when it challenged, not on the
   cookies and assets a person gets after solving.
+- QUIC transport parameters fingerprint (`qtp`, shadow): the edge reads the
+  HTTP/3 handshake's transport parameters (TLS extension 57) into a
+  fingerprint that holds still for one browser stack (sorted ids, the
+  numeric values; GREASE and connection IDs left out) and sends it with the
+  JA4N; the client ledger line carries it as `qtp`. Measured first on 13
+  real handshakes: Chromium and Firefox read apart. Nothing decides on it.
 
 ## 2026.12.14
 

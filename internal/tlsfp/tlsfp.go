@@ -145,6 +145,10 @@ func TLSRTTField(s string) string { return shaped(rttShape, s) }
 func TCPFPField(s string) string  { return shaped(tcpShape, s) }
 func JA4Field(s string) string    { return ja4Field(s) }
 
+// QTPField returns s when it is cfm_ja4.lua's qtp (the QUIC transport
+// parameters' fingerprint: NN_<12 hex>_<12 hex>), else "".
+func QTPField(s string) string { return shaped(qtpShape, s) }
+
 // shaped returns s when re matches it, else "".
 func shaped(re *regexp.Regexp, s string) string {
 	if re.MatchString(s) {
@@ -173,6 +177,10 @@ func h2Field(s string) string {
 // ja4Shape is JA4's a_b_c: proto (t/q/d) + version + SNI + two counts + ALPN,
 // then two 12-hex hashes.
 var ja4Shape = regexp.MustCompile(`^[tqd][0-9a-z]{2}[di][0-9]{4}[0-9a-zA-Z]{2}_[0-9a-f]{12}_[0-9a-f]{12}$`)
+
+// qtpShape is cfm_ja4.lua's qtp: the parameters counted (two digits), the
+// hash of their ids, the hash of the values it reads (lower-case hex).
+var qtpShape = regexp.MustCompile(`^[0-9]{2}_[0-9a-f]{12}_[0-9a-f]{12}$`)
 
 // ja4Field returns s when it is a JA4, else "".
 func ja4Field(s string) string {
