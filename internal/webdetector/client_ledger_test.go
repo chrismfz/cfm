@@ -254,3 +254,46 @@ func TestClientLedger_HintsFromTheFirstPageCarryingThem(t *testing.T) {
 		}
 	}
 }
+
+// pre: the counts up to and including the first challenged request, never
+// what came after the solve; absent on a visit never challenged.
+func TestClientLedger_PreChallenge(t *testing.T) {
+	l, lines := withClientLedger(t)
+	t0 := time.Date(2026, 12, 14, 20, 0, 0, 0, time.UTC)
+	ua := "mozilla/5.0 (windows nt 10.0; win64; x64) applewebkit/537.36 chrome/131.0.0.0 safari/537.36"
+	ip := "203.0.113.60"
+	l.observe(LogRec{IP: ip, Method: "get", URI: "/a", Status: 200, UA: ua, HdrKnown: true, Hdr: hdrTLS | hdrMode, CookiesKnown: true}, "a.gr", t0)
+	l.observe(LogRec{IP: ip, Method: "get", URI: "/b", Status: 403, UA: ua, UpstreamName: "cfm_challenge", HdrKnown: true, Hdr: hdrTLS | hdrMode}, "a.gr", t0.Add(time.Second))
+	l.observe(LogRec{IP: ip, Method: "post", URI: "/__cfm_verify", Status: 303, UA: ua}, "a.gr", t0.Add(2*time.Second))
+	for i := 0; i < 3; i++ { // after the solve: the site's cookies, assets
+		l.observe(LogRec{IP: ip, Method: "get", URI: "/c", Status: 200, UA: ua, CookiesKnown: true, Cookies: 4, HdrKnown: true, Hdr: hdrTLS | hdrMode}, "a.gr", t0.Add(3*time.Second))
+		l.observe(LogRec{IP: ip, Method: "get", URI: "/x.css", Status: 200, UA: ua}, "a.gr", t0.Add(3*time.Second))
+	}
+	l.observe(LogRec{IP: "203.0.113.61", Method: "get", URI: "/", Status: 200, UA: ua}, "a.gr", t0)
+	l.flush(t0.Add(time.Minute+clientLedgerIdle), nil)
+	if len(*lines) != 2 {
+		t.Fatalf("%q", *lines)
+	}
+	var got map[string]any
+	for _, s := range *lines {
+		var m map[string]any
+		_ = json.Unmarshal([]byte(s), &m)
+		if m["ip"] == ip {
+			got = m
+		} else if _, ok := m["pre"]; ok {
+			t.Errorf("an unchallenged visit has pre: %s", s)
+		}
+	}
+	pre, ok := got["pre"].(map[string]any)
+	if !ok {
+		t.Fatalf("no pre: %v", got)
+	}
+	for k, want := range map[string]any{"n": 2.0, "pages": 2.0, "assets": 0.0, "sf_n": 2.0, "sf_mode": 2.0, "ck_n": 1.0, "ck_any": false, "at": "2026-12-14T20:00:01Z"} {
+		if pre[k] != want {
+			t.Errorf("pre.%s = %v, want %v", k, pre[k], want)
+		}
+	}
+	if got["ck_any"] != true || got["assets"] != 3.0 || got["n"] != 9.0 {
+		t.Errorf("the whole visit: %v", got)
+	}
+}

@@ -1107,6 +1107,12 @@ the full JA4 is not added (JA4N plus `rs` already say it). `path` is lower-cased
 reads every URI; `ref` is classed by the Referer's host (`mail` for a
 webmail or mail app: a newsletter's click).
 
+A challenged visit also carries `pre`: the same counts up to and
+including its first challenged request (with its time), so the replay
+measures a pre-challenge rule on what the edge knew then, never on what
+the solve and the site set after it (a person's cookies and assets after
+passing made every cookie rule read better than it would run).
+
 The offline replay joins it to the challenges log's outcomes (by ip and
 host) for labels (people: solved with real input, a returning visitor's
 cookies; farm: rejects, a group's members) and measures a candidate rule

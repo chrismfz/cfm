@@ -20,7 +20,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- Client ledger: a challenged visit's line now carries `pre`, the counts up
+  to and including its first challenged request (shadow), so a candidate
+  rule is measured on what the edge knew when it challenged, not on the
+  cookies and assets a person gets after solving.
 
 ## 2026.12.14
 
