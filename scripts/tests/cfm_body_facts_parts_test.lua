@@ -182,6 +182,16 @@ r = bf.marker_scan(pad(40000) .. "<?php ${jndi:x}", nil, WIN, MP, "xyz")
 check(r.over and r.mp == nil and r.ue == nil, "over budget: no parts scan")
 bf._set_mark_budget_us(30000)
 
+-- second review: an empty file promises nothing; an ftyp box of 256 bytes;
+-- boundary= as a parameter only
+r = bf.marker_scan(part('name="f"; filename="e.png"', "image/png", "") .. part('name="g"', nil, pad(40000)) .. "--xyz--", nil, WIN, MP, "xyz")
+check(r.mp.parts[1].mg == "empty" and not r.mp.parts[1].mm, "an empty .png is no mismatch")
+check(mc("\0\0\1\0ftypisom") == "heif_mp4" and mc("\0\0\1\0\1\0") == "ico", "ftyp before ico")
+check(bf.boundary_of("multipart/form-data; xboundary=foo; boundary=bar") == "bar", "xboundary= is not boundary=")
+check(bf.boundary_of('multipart/form-data; boundary="abc') == "abc" or bf.boundary_of('multipart/form-data; boundary="abc') == nil,
+      "an unclosed quoted boundary keeps no quote")
+check(bf.boundary_of("multipart/form-data;boundary=b1") == "b1", "boundary= right after ;")
+
 -- other types carry no parts facts
 r = bf.marker_scan('{"a":"' .. pad(40000) .. '"}', nil, WIN, "application/json", nil)
 check(r.mp == nil and r.ue == nil, "json: nothing")
@@ -227,6 +237,15 @@ bf.after_check(fh, 1000, "x.example", "/u", "POST", "443")
 local hl
 for i = before + 1, #logs do if logs[i]:find("kind=parts_req", 1, true) then hl = logs[i] end end
 check(hl and #hl < 1700 and hl:find(" more=", 1, true), "a hostile parts_req line stays short and says more=: " .. tostring(hl and #hl))
+-- with a host and path that escape to 4x their caps, still under 1.8 KB
+local fh3 = bf.body_decision("cut", "POST", "multipart/form-data; boundary=xyz", #hostile, #hostile, WIN, false, false)
+bf.markers(fh3, hostile, nil, WIN)
+before = #logs
+dict:set(bf._key(W, "qrcount"), 0)
+bf.after_check(fh3, 1000, string.rep("\1", 200), string.rep("\1", 300), "POST", "443")
+hl = nil
+for i = before + 1, #logs do if logs[i]:find("kind=parts_req", 1, true) then hl = logs[i] end end
+check(hl and #hl <= 1800 and hl:find(" more=", 1, true), "an escaped host / path: the line still fits: " .. tostring(hl and #hl))
 
 now = (W + 1) * bf.WINDOW + bf.GRACE + 1
 bf.tick(false)
@@ -234,9 +253,9 @@ local line
 for _, l in ipairs(logs) do if l:find("[cfm_body_facts] kind=parts ", 1, true) then line = l end end
 check(line ~= nil, "a kind=parts window line")
 if line then
-  check(line:find(" mp=23 ue=1 parts=84 fields=6 ", 1, true), "window counts: " .. line)
-  check(line:find(" mm=22 ", 1, true) and line:find(" bsrc=hdr:23 ", 1, true), "mm / bsrc: " .. line)
-  check(line:find(" file=zip:22,php:22,text:17 ", 1, true) and line:find(" field=text:23 ", 1, true), "file / field classes: " .. line)
+  check(line:find(" mp=24 ue=1 parts=102 fields=6 ", 1, true), "window counts: " .. line)
+  check(line:find(" mm=22 ", 1, true) and line:find(" bsrc=hdr:24 ", 1, true), "mm / bsrc: " .. line)
+  check(line:find(" file=zip:22,php:22,text:34 ", 1, true) and line:find(" field=text:24 ", 1, true), "file / field classes: " .. line)
   check(line:find(" past_in=php:", 1, true) and line:find(" past_ue=2 err=0", 1, true), "past markers by class: " .. line)
 end
 

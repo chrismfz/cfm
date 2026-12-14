@@ -494,9 +494,9 @@ else `none`; `_nodelim` when the body never uses it. The multipart
 filename markers (`fn_php`, `fn_sess`) are not placed in a part. Bounded: 64 parts, 16 header lines /
 4 KB a part, 4096 fields; one pass (a real 1 MB body well under a
 millisecond, a hostile one up to ~16 ms, so it is skipped for a body
-whose marker pass ran `over` its budget). A line names at most ~1.2 KB
-of parts and 6 markers a part (`more=` / `+more`): nginx cuts a log line
-at 2 KB.
+whose marker pass ran `over` its budget). A line keeps under 1.8 KB
+whatever its host and path (the parts it names shrink to fit; 6 markers a
+part; `more=` / `+more`): nginx cuts a log line at 2 KB.
 
 ```
 [cfm_body_facts] kind=parts v=1 window=600 start=<unix> mp=<bodies> ue=<bodies> parts=<n> fields=<n> cap=<n> badhdr=<n> open=<n> mm=<n> us_sum=<us> us_max=<us> bsrc=<src>:<n>,… file=<class>:<parts>,… field=<class>:<parts>,… past_in=<class>:<markers>,… past_ue=<markers> err=<n>

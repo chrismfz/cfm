@@ -511,7 +511,8 @@ end
 -- sits in the first waf_body_max_len bytes ("head", what the rules see) and
 -- the offset of its first occurrence that does not ("past"; one straddling
 -- the boundary counts as past). Plus what the pass costs. Nothing decides on
--- it: the facts go to kind=markers / kind=marker_req lines only. A head hit
+-- it: the facts go to kind=markers / kind=marker_req lines only (kind=parts
+-- also places the past ones in their part or field). A head hit
 -- is what a later speed gate would need; a past hit is the padding question.
 -- Off with body_markers = false in cfm_waf_config.lua.
 
@@ -710,8 +711,8 @@ local PART_MAX      = 64     -- multipart parts looked at per body
 local PART_HDR_MAX  = 4096   -- bytes of one part's header block
 local PART_HDR_LINES = 16    -- header lines of one part
 local PART_LOG_MAX  = 16     -- parts written on one parts_req line
-local LINE_BUDGET   = 1200   -- bytes of parts= / big= + mk= on one line (nginx cuts a
-                             -- log line at 2048 with its own context)
+local LINE_MAX      = 1800   -- bytes of a parts_req message: nginx cuts an error-log
+                             -- line at 2048, its own prefix included (~100 bytes)
 local PART_MK_MAX   = 6      -- markers named per part on the line
 local UE_FIELD_MAX  = 4096   -- urlencoded fields looked at per body
 local UE_TOP        = 3      -- largest fields named on the line
@@ -743,6 +744,8 @@ _M.MAGIC_NAMES = MAGIC_NAMES
 -- The class of a part from its first bytes `s` (lowercased).
 function _M.magic_class(s)
   if s == nil or s == "" then return "empty" end
+  -- an ISO-BMFF box (mp4, heic, avif) first: its size field may be 00 00 01 00
+  if string.sub(s, 5, 8) == "ftyp" then return "heif_mp4" end
   for i = 1, #MAGIC do
     local p = MAGIC[i][1]
     if string.sub(s, 1, #p) == p then return MAGIC[i][2] end
@@ -750,7 +753,6 @@ function _M.magic_class(s)
   if string.sub(s, 1, 4) == "riff" then
     return string.sub(s, 9, 12) == "webp" and "webp" or "riff"
   end
-  if string.sub(s, 5, 8) == "ftyp" then return "heif_mp4" end
   local ctrl = string.find(s, "[%z\1-\8\14-\26\28-\31]")
   if string.sub(s, 1, 2) == "mz" and ctrl then return "exe" end
   return ctrl and "bin" or "text"
@@ -797,8 +799,8 @@ end
 -- The boundary of a multipart Content-Type header, lowercased (the body is),
 -- nil when it has none.
 function _M.boundary_of(ct)
-  ct = tostring(ct or ""):lower()
-  local b = ct:match('boundary%s*=%s*"([^"]+)"') or ct:match("boundary%s*=%s*([^;%s,]+)")
+  ct = ";" .. tostring(ct or ""):lower()
+  local b = ct:match('[;%s]boundary%s*=%s*"([^"]+)"') or ct:match("[;%s]boundary%s*=%s*([^;%s,\"]+)")
   if b and #b > 200 then b = string.sub(b, 1, 200) end
   return b
 end
@@ -890,7 +892,7 @@ local function scan_parts(r, lb, bnd)
     local head = string.sub(lb, cs, math.min(ce, cs + MAGIC_LEN - 1))
     p.mg = _M.magic_class(head)
     local want = (p.ext and EXT_GROUP[p.ext]) or ct_group(p.ct)
-    if want and CLASS_GROUP[p.mg] ~= want and not (p.open and p.size == 0) then p.mm = true end
+    if want and p.size > 0 and CLASS_GROUP[p.mg] ~= want then p.mm = true end
     if not nd then return end
     pos = nd + 1
   end
@@ -1043,6 +1045,7 @@ local function parts_req_line(sh, w, r, host, uri, f)
       .. " scanned=" .. string.format("%d", r.bytes) .. " trunc=" .. (r.trunc and "1" or "0")
       .. " us=" .. (r.pus and string.format("%d", math.floor(r.pus + 0.5)) or "-")
   if r.mp then
+    local budget = LINE_MAX - #head - 120 -- the fixed fields after head
     local mp, list, used = r.mp, {}, 0
     for i = 1, math.min(#mp.parts, PART_LOG_MAX) do
       local p = mp.parts[i]
@@ -1054,7 +1057,7 @@ local function parts_req_line(sh, w, r, host, uri, f)
         local m = { unpack(p.mk, 1, math.min(#p.mk, PART_MK_MAX)) }
         t = t .. "!" .. table.concat(m, "+") .. (#p.mk > PART_MK_MAX and "+more" or "")
       end
-      if used + #t + 1 > LINE_BUDGET then break end
+      if used + #t + 1 > budget then break end
       used = used + #t + 1
       list[#list + 1] = t
     end
@@ -1063,12 +1066,13 @@ local function parts_req_line(sh, w, r, host, uri, f)
             " parts=", #list > 0 and table.concat(list, ";") or "-",
             #mp.parts > #list and (" more=" .. string.format("%d", #mp.parts - #list)) or "")
   elseif r.ue then
+    local budget = LINE_MAX - #head - 60 - 3 * 52 -- the fixed fields and big=
     local ue, top, mk = r.ue, {}, {}
     for _, t in ipairs(ue.top) do top[#top + 1] = tok(t[1], 40) .. ":" .. string.format("%d", t[2]) end
     local used = 0
     for _, m in ipairs(ue.mk) do
       local t = m[1] .. "@" .. tok(m[2], 40)
-      if used + #t + 1 > LINE_BUDGET then mk[#mk + 1] = "more"; break end
+      if used + #t + 1 > budget then mk[#mk + 1] = "more"; break end
       used = used + #t + 1
       mk[#mk + 1] = t
     end
