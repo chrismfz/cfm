@@ -454,7 +454,9 @@ edge_error_tail grep="[cfm_body_facts] kind=marker" lines=200000   # the window 
 **First reading (2026-12-14, 8 edge nodes, the scan's first ~24 h, read
 from the rotated error logs over SSH: `zcat -f /var/log/cfm-edge/error.log*
 | grep -a`; the binary bytes in the log need `-a`).** ~4 100 cut bodies
-scanned, 25 with a marker past 32 KB (titan 22, rigel 2, orion 1):
+scanned (the scan's first day; the six-day `kind=bodies` count in
+`docs/ROADMAP.md` §9f, ~6 000 a day, is a different window and is not
+reconciled with it), 25 with a marker past 32 KB (titan 22, rigel 2, orion 1):
 
 - **1 attack.** rigel, a WordPress theme-editor save (`admin-ajax.php`,
   urlencoded, 220 KB, referer `theme-editor.php?file=404.php`) from a
@@ -474,8 +476,8 @@ content decides what to do with it: binary or an archive (magic bytes) is
 ClamAV's (`docs/clamav.md`), text is scanned; `<?=` alone means nothing in
 binary data.
 
-**What a cut body is made of** (`kind=parts`, shadow, step 1b of the body
-scanner in `docs/ROADMAP.md` §9f). The same pass, on the same scanned bytes,
+**What a cut body is made of** (`kind=parts`, shadow, a reading for the body
+scanner in `docs/ROADMAP.md` §9f, Order step 0). The same pass, on the same scanned bytes,
 reads what the body carries, so the scanner's design rests on what arrives
 rather than on guesses. A multipart body: each part's kind (`F` a file part,
 `f` a field), field name, file extension, declared Content-Type, the class of
@@ -487,8 +489,9 @@ its first 512 bytes (`zip`, `gzip`, `pdf`, `jpeg`, `png`, `webp`,
 that fall inside it (`!`; each marker's first occurrence past the window, as
 `kind=markers` records it). An urlencoded body: the field count, the three
 largest fields and the field each past-window marker sits in. The boundary
-comes from the header (`bsrc=hdr`), else the body's first line (`body`);
-`_nodelim` when the body never uses it. Bounded: 64 parts, 16 header lines /
+comes from the header (`bsrc=hdr`), else the body's first line (`body`),
+else `none`; `_nodelim` when the body never uses it. The multipart
+filename markers (`fn_php`, `fn_sess`) are not placed in a part. Bounded: 64 parts, 16 header lines /
 4 KB a part, 4096 fields; one pass (a real 1 MB body well under a
 millisecond, a hostile one up to ~16 ms, so it is skipped for a body
 whose marker pass ran `over` its budget). A line names at most ~1.2 KB
@@ -496,13 +499,15 @@ of parts and 6 markers a part (`more=` / `+more`): nginx cuts a log line
 at 2 KB.
 
 ```
-[cfm_body_facts] kind=parts v=1 window=600 start=<unix> mp=<bodies> ue=<bodies> parts=<n> fields=<n> cap=<n> badhdr=<n> open=<n> mm=<n> us_sum=<us> us_max=<us> bsrc=<src>:<n>,… file=<class>:<parts>,… field=<class>:<parts>,… past_in=<class>:<markers>,… past_ue=<markers>
-[cfm_body_facts] kind=parts_req host=<host> uri=<path> ct=<media type> len=<bytes> scanned=<bytes> trunc=0|1 us=<us> enc=mp bsrc=<src> n=<parts> closed=0|1 cap=0|1 parts=<F|f>:<name>:<.ext|->:<declared ct|->:<class>:<size>[+][~mm][!<marker>+…];… [more=<n>]
-[cfm_body_facts] kind=parts_req host=… enc=ue n=<fields> cap=0|1 big=<field>:<bytes>,… mk=<marker>@<field>,…|-
+[cfm_body_facts] kind=parts v=1 window=600 start=<unix> mp=<bodies> ue=<bodies> parts=<n> fields=<n> cap=<n> badhdr=<n> open=<n> mm=<n> us_sum=<us> us_max=<us> bsrc=<src>:<n>,… file=<class>:<parts>,… field=<class>:<parts>,… past_in=<class>:<markers>,… past_ue=<markers> err=<n>
+[cfm_body_facts] kind=parts_req host=<host> uri=<path> ct=<media type> len=<bytes> scanned=<bytes> trunc=0|1 us=<us> enc=mp bsrc=<src> n=<parts> closed=0|1 cap=0|1 parts=<F|f>:<name>:<.ext|->:<declared ct|->:<class|->:<size>[+][~mm][~badhdr][!<marker>+…[+more]];… [more=<n>]
+[cfm_body_facts] kind=parts_req host=… enc=ue n=<fields> cap=0|1 big=<field>:<bytes>,… mk=<marker>@<field>,…[,more]|-
 ```
 
-Up to 20 `kind=parts_req` lines per node per window; no filename, no field
-value is written, only names, extensions and sizes. Nothing reads them: they
+Up to 20 `kind=parts_req` lines per node per window, each naming up to 16
+parts; no filename, no field value is written, only names, extensions,
+declared types and sizes. `err` counts a parts scan that raised (its
+marker facts are kept); it should read 0. Nothing reads them: they
 answer what to send to ClamAV, what to scan as text, and which field names
 carry the large text (`edge_error_tail grep="[cfm_body_facts] kind=parts"`).
 

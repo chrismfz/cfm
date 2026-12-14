@@ -21,13 +21,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
-- **What a WAF-cut body is made of, logged (shadow, edge).** For every body
-  past the WAF's 32 KB window, the edge now logs its multipart parts (file or
+- **What a WAF-cut body is made of, logged (shadow, edge).** For a
+  multipart or urlencoded body past the WAF's 32 KB window, the edge now
+  logs its multipart parts (file or
   field, extension, declared type, the class of the first bytes: zip, jpeg,
   php, text, …, a declared image / archive whose bytes are not one, and which
   attack markers sit in which part) or its urlencoded fields (count, the
   largest ones, the field holding each marker), as `[cfm_body_facts]
-  kind=parts` / `kind=parts_req` lines. Log only: nothing decides on it. It
+  kind=parts` (every such body, per window) / `kind=parts_req` (up to 20 a
+  window) lines. Log only: nothing decides on it. It
   is the reading the planned body scanner is designed from (`docs/waf.md`
   "What a cut body is made of"). Off with the marker scan
   (`body_markers = false`).
