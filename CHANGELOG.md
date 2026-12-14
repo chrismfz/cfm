@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.14
+
 ### Added
 - Client ledger (shadow): `/var/log/cfm/cfm.clients.log`, one JSON line per
   (vhost, client) visit for every client the edge logs, challenged or not:
@@ -28,8 +32,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   candidate challenge rule can be measured per client against people and
   farm labels before it ships. `[webdetector] CLIENT_LEDGER = 0` turns it
   off; at most 3000 lines a minute and 30 000 open visits (3 000 per vhost).
-
-## 2026.12.14
 
 ### Added
 - **The edge config includes `/etc/cfm-edge/cfm-body.con[f]`, for a
