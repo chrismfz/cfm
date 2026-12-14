@@ -451,6 +451,29 @@ are C's case (a body filter in cfm-edge), not this pass's.
 edge_error_tail grep="[cfm_body_facts] kind=marker" lines=200000   # the window lines and the per-body ones
 ```
 
+**First reading (2026-12-14, 8 edge nodes, the scan's first ~24 h, read
+from the rotated error logs over SSH: `zcat -f /var/log/cfm-edge/error.log*
+| grep -a`; the binary bytes in the log need `-a`).** ~4 100 cut bodies
+scanned, 25 with a marker past 32 KB (titan 22, rigel 2, orion 1):
+
+- **1 attack.** rigel, a WordPress theme-editor save (`admin-ajax.php`,
+  urlencoded, 220 KB, referer `theme-editor.php?file=404.php`) from a
+  hijacked admin session: `php_tag_pct` in the head, `move_uploaded_file`,
+  `shell_exec` and `base64_decode` past the window. The edge answered 200;
+  nothing on disk changed (being investigated apart).
+- **24 legitimate uploads.** Plugin / theme `.zip` uploads
+  (`update.php?action=upload-plugin`: `php_tag` inside the archive) and
+  media uploads (`async-upload.php`: `php_echo`, i.e. `<?=`, three bytes
+  that turn up by chance in binary data).
+- **Cost:** under 1 ms per body as a rule, 31 ms at most (virgo, six
+  `over`); ~60 bodies over 1 MB were scanned only up to 1 MB (`trunc`).
+
+What it says: the padding question is real (an attack past the window, on
+day one), and a marker without context is noise in uploads. The part's
+content decides what to do with it: binary or an archive (magic bytes) is
+ClamAV's (`docs/clamav.md`), text is scanned; `<?=` alone means nothing in
+binary data.
+
 The flushed counters live in `cfm_decisions` under `bf|<window>|…` keys
 (TTL 30 minutes) and go through `cfm_shdict.incr`; the sample,
 `kind=prof_req` and `kind=marker_req` rate limits are the only shared-dict

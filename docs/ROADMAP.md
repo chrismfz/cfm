@@ -491,7 +491,13 @@ is the decision log it cites, not a chat):
   legs whose payload sits in fields (wp2shell's `///` primer and
   `author_exclude` SQLi, Magento's JSON / XML, `WAF_CVE.md`) need the
   urlencoded / JSON / XML field parsers too, read the way PHP reads them
-  (the PHP oracle). ClamAV stays the backstop. Shadow beside today's
+  (the PHP oracle). ClamAV stays the backstop. First reading of the markers
+  (2026-12-14, `docs/waf.md` "First reading"): 25 bodies with a marker past
+  32 KB in a day, one of them an attack (a theme-editor webshell save from
+  a hijacked admin session, answered 200), 24 legitimate zip / media
+  uploads. So the scanner classifies each part by its content first
+  (operator): binary or an archive goes to ClamAV (already scanning
+  uploads), text is scanned for markers, read per field. Shadow beside today's
   `marker_scan` first, compared hit for hit.
 - **The per-request readings as nginx variables** — `cr`, `rs`, `trt`, `sf`,
   `ck`, `ho` are computed in Lua at log time; in C they cost less and are
@@ -650,6 +656,16 @@ before the first module.
   variable `proxy_pass`, an unanchored regex. In CI report-only first (the
   Lua-set variables will give it false positives); a new gate also goes into
   CLAUDE.md §3 and `check_preflight_parity.sh`.
+  Run once (2026-12-14, gixy-ng 0.2.71 on `configs/cfm-edge.conf`): 6
+  findings, no real issue (HSTS is decided no, §11; the variable
+  `proxy_pass` is an IP from a `map`; the 9043 "default_server" is one
+  server with `ssl` and `quic`; nginx's default ciphers). Two small ones
+  worth a look: `add_header Content-Type` in `/cfm-admin/lua-stats` and
+  `/purge-ip` (a second Content-Type header; loopback only), and
+  `/cpanelwebcall`'s `proxy_pass` with a path (nginx sends the normalized
+  URI). Its parser misreads `*_by_lua_block` (it nested the whole HTTPS
+  server inside `ssl_client_hello_by_lua_block`), so it does not cover
+  half of the config: not a CI gate as it stands.
 
 Kept a decided no: **the GREASE flag is not a signal** (`challenge.md`
 2026-07-28: a `grease=false` client was Greek residential users behind an
