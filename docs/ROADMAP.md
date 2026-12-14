@@ -658,6 +658,31 @@ added: "a clearance cookie shared across a farm" — the clearance is already
 bound to the exact IP (`challenge.md`, `ip_mismatch`), whose counter is an
 open item there.
 
+**Order** (operator 2026-12-14, easy and safe first; re-read after each
+step's reading, since two readings decide whether the native work is worth
+it at all):
+
+0. Readings and tools, no risk: where the edge's Lua spends CPU (the flame
+   graph); the `[cfm_body_facts]` `kind=markers` `past` counts on the
+   fleet; gixy-ng in CI, report-only.
+1. Small, no module: the `shdict:incr` fix in cfm-edge's lua-nginx-module
+   copy (the CFM helper stays until every node runs it); the QUIC
+   fingerprint from ext 57, if the hook covers every QUIC handshake;
+   per-vhost / per-tenant accounting in Lua and shdict for `cfm webtop`.
+2. Daemon and edge together: the pre-handshake reject (a hello-time key and
+   a list pushed to the edge); load-aware shedding (`would_shed`, on the
+   accounting's pressure reading); the bot score as alerts; traps in tenant
+   pages (once the br / gzip and Site Cache question has an answer).
+3. The first module, only after its tooling exists (the build rule with
+   vendored crates, Test::Nginx, the no-pool + ASan build): the streaming
+   body scanner with its field parsers; `ngx_http_cfm_module` (JA4 native,
+   `0003` / `0004` as a module, per-connection behaviour, sketches); slow
+   clients and HTTP/2 abuse with CFM's policy.
+4. Hard or risky: outbound inspection (decoding responses); sslcollector in
+   shared memory (a bug fails handshakes fleet-wide); Site Cache in C (every
+   rail the tests pin); the groups' match at the edge (after G1's read);
+   CFM's own fingerprints instead of JA4+.
+
 Rules for this work (the same as for any edge change): each patch or module
 lives in cfm-edge (`patches/nginx/000N`), lands on the test edge
 (ngm-debian) first with readings from real devices, ships SHADOW, and CFM
