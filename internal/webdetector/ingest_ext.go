@@ -80,6 +80,17 @@ type ingestExt struct {
 	// hdrorder_readings.go); HdrOrderN 0 = not reported.
 	HdrOrder  uint32
 	HdrOrderN uint8
+	// Page hints (2026-12-14, client_ledger.go): on a page GET, the classes
+	// of Sec-CH-UA-Platform (Platform: w m l a i c o; 0 = not sent or not
+	// reported), Accept-Language (AcceptLang: a two-letter tag, "x", "n"
+	// none; "" not reported) and Accept (Accept: h s o n; 0 not reported).
+	Platform   byte
+	AcceptLang string
+	Accept     byte
+	// H2: the HTTP/2 fingerprint's hash on a connection's first request
+	// (H2Known false = not reported).
+	H2      uint32
+	H2Known bool
 	// Proxied: "px":1, a request a trusted proxy relayed (log-cfm.lua
 	// proxied_ext, 2026-12-14): only the visitor's own headers (sf, ck) are
 	// read from it, booked apart (header_readings.go px_*).
@@ -100,7 +111,7 @@ func parseIngestExt(s string) ingestExt {
 	// is a connection's first request, the one noteStack reads: on every
 	// line they doubled parseSocketTSV's cost (the 2026-12-13 cross-PR
 	// review measured 1.8 µs against 0.8).
-	var rawJ, rawRTT, rawTCP, rawHO string
+	var rawJ, rawRTT, rawTCP, rawHO, rawH2 string
 	hn := 0
 	for _, kv := range strings.Split(s[1:len(s)-1], ",") {
 		k, v, ok := strings.Cut(kv, ":")
@@ -121,6 +132,20 @@ func parseIngestExt(s string) ingestExt {
 				rawTCP = sv
 			case `"ho"`:
 				rawHO = sv
+			case `"h2"`:
+				rawH2 = sv
+			case `"pf"`:
+				if len(sv) == 1 && strings.IndexByte("wmlaico", sv[0]) >= 0 {
+					out.Platform = sv[0]
+				}
+			case `"al"`:
+				if sv == "x" || sv == "n" || (len(sv) == 2 && sv[0] >= 'a' && sv[0] <= 'z' && sv[1] >= 'a' && sv[1] <= 'z') {
+					out.AcceptLang = sv
+				}
+			case `"ac"`:
+				if len(sv) == 1 && strings.IndexByte("hson", sv[0]) >= 0 {
+					out.Accept = sv[0]
+				}
 			}
 			continue
 		}
@@ -162,8 +187,15 @@ func parseIngestExt(s string) ingestExt {
 	}
 	if out.Proxied {
 		// the connection is the proxy's: nothing of it is the visitor's,
-		// whatever the line carried
-		return ingestExt{TLSResumed: -1, Hdr: out.Hdr, HdrKnown: out.HdrKnown, Cookies: out.Cookies, Proxied: true}
+		// whatever the line carried (the page hints are the visitor's
+		// headers)
+		return ingestExt{TLSResumed: -1, Hdr: out.Hdr, HdrKnown: out.HdrKnown, Cookies: out.Cookies, Proxied: true,
+			Platform: out.Platform, AcceptLang: out.AcceptLang, Accept: out.Accept}
+	}
+	if out.ConnReq == 1 && len(rawH2) == 8 && rawH2 == strings.ToLower(rawH2) {
+		if h, err := strconv.ParseUint(rawH2, 16, 32); err == nil {
+			out.H2, out.H2Known = uint32(h), true
+		}
 	}
 	if hn > 0 && len(rawHO) == 8 {
 		if h, err := strconv.ParseUint(rawHO, 16, 32); err == nil && rawHO == strings.ToLower(rawHO) {

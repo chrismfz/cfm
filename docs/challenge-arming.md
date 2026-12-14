@@ -1092,7 +1092,18 @@ and 3 000 per vhost (the requests a cap refused are counted as
 Host values can blind the others; bounded per client, not per pool). A
 bypass-list client is not held to the per-client cap; a shared address
 (a mobile CGNAT, an uptime monitor) loses its 17th and later vhost. `ua_n` counts the
-distinct UAs a visit sent (to 8); `path` is lower-cased, as the daemon
+distinct UAs a visit sent (to 8); since 2026-12-14 (log-cfm.lua `page_hints`, the extension column's `pf`
+/ `al` / `ac` / `h2`) a line also carries, from the page GETs, the
+`Sec-CH-UA-Platform` class (`pf`, with `pf_mis` the pages whose platform
+contradicts the UA's OS: a "Windows Chrome" saying Linux; Android under
+a desktop Linux UA, a tablet or "request desktop site", is not one, and
+so neither is a Linux desktop claiming Android: that pair reads no way),
+the
+`Accept-Language` class (`al`: the first tag, `x`, or `n` none sent: a
+library sends none) and how many pages asked for `text/html` (`ac_html` of
+`ac_n`), plus the HTTP/2 fingerprint's hash (`h2`, the connection's; never
+for a proxied request). Classes and hashes only, never a header's value;
+the full JA4 is not added (JA4N plus `rs` already say it). `path` is lower-cased, as the daemon
 reads every URI; `ref` is classed by the Referer's host (`mail` for a
 webmail or mail app: a newsletter's click).
 

@@ -25,6 +25,13 @@ _Nothing yet._
 ## 2026.12.14
 
 ### Added
+- Client ledger: four more readings per visit from the edge (shadow, log
+  only): the `Sec-CH-UA-Platform` class and how often it contradicts the
+  UA's OS, the `Accept-Language` class (none sent is typical of a library),
+  whether pages asked for `text/html`, and the HTTP/2 fingerprint's hash.
+  Classes and hashes only, never a header's value; behind Cloudflare the
+  visitor's own headers are read, the HTTP/2 hash is not. Needs an edge
+  reload (`log-cfm.lua`).
 - Client ledger (shadow): `/var/log/cfm/cfm.clients.log`, one JSON line per
   (vhost, client) visit for every client the edge logs, challenged or not:
   pages / assets, status classes, browser headers, cookies, the stack, the

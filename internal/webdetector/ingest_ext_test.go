@@ -201,3 +201,26 @@ func TestParseIngestExt_Proxied(t *testing.T) {
 		t.Fatalf("px 0: %+v", p)
 	}
 }
+
+// The page hints and the h2 hash: valid classes only; h2 on a connection's
+// first request only; a proxied line keeps the hints (the visitor's
+// headers) and drops h2 (the proxy's connection).
+func TestParseIngestExt_PageHints(t *testing.T) {
+	got := parseIngestExt(`{"cr":1,"pf":"w","al":"el","ac":"h","h2":"0a1b2c3d"}`)
+	if got.Platform != 'w' || got.AcceptLang != "el" || got.Accept != 'h' || !got.H2Known || got.H2 != 0x0a1b2c3d {
+		t.Fatalf("%+v", got)
+	}
+	for _, in := range []string{`{"cr":1,"pf":"q","al":"ELL","ac":"z","h2":"0A1B2C3D"}`, `{"cr":1,"pf":"ww","al":"e1","h2":"123"}`} {
+		g := parseIngestExt(in)
+		if g.Platform != 0 || g.AcceptLang != "" || g.Accept != 0 || g.H2Known {
+			t.Errorf("%s -> %+v", in, g)
+		}
+	}
+	if g := parseIngestExt(`{"cr":2,"h2":"0a1b2c3d"}`); g.H2Known {
+		t.Errorf("h2 on a reused connection: %+v", g)
+	}
+	g := parseIngestExt(`{"px":1,"pf":"a","al":"x","ac":"s","h2":"0a1b2c3d","cr":1}`)
+	if !g.Proxied || g.Platform != 'a' || g.AcceptLang != "x" || g.Accept != 's' || g.H2Known {
+		t.Errorf("proxied: %+v", g)
+	}
+}

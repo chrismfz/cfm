@@ -32,7 +32,8 @@ func TestClientLedger_Visit(t *testing.T) {
 	page := LogRec{IP: "203.0.113.5", Method: "get", URI: "/shop?gclid=abc", Status: 200, UA: chrome,
 		Ref: "https://www.google.com/", HdrKnown: true, Hdr: hdrTLS | hdrMode | hdrCHUA | hdrSite | hdrDest,
 		CookiesKnown: true, Cookies: 0, TLSRTT: "900000/60000/9000/0", TCPFP: "64240_2-4-8-1-3_1460_7/64/d",
-		JA4N: "t13d1516h2_8daaf6152771_cb7bf5808d99", TCPRTT: 61000, HdrOrder: 0x6cc0e47b, HdrOrderN: 9}
+		JA4N: "t13d1516h2_8daaf6152771_cb7bf5808d99", TCPRTT: 61000, HdrOrder: 0x6cc0e47b, HdrOrderN: 9,
+		Platform: 'l', AcceptLang: "el", Accept: 'h', H2: 0xabcdef01, H2Known: true}
 	l.observe(page, "shop.gr", t0)
 	asset := LogRec{IP: "203.0.113.5", Method: "get", URI: "/img/a.webp", Status: 200, UA: chrome}
 	l.observe(asset, "shop.gr", t0.Add(time.Second))
@@ -65,7 +66,9 @@ func TestClientLedger_Visit(t *testing.T) {
 		"chal": 0.0, "own": 0.0, "cc": "GR", "asn": 6799.0, "sf_n": 2.0, "sf_mode": 2.0, "sf_chua": 2.0,
 		"ck_n": 2.0, "ck_any": true, "ck_max": 3.0, "relay_n": 1.0, "relay": 1.0, "syn_n": 1.0, "syn_mis": 1.0,
 		"trt": 40000.0, "ho": "6cc0e47b", "hn": 9.0, "ref": "search", "click": true, "path": "/shop",
-		"tcpfp": "64240_2-4-8-1-3_1460_7", "ja4n": "t13d1516h2_8daaf6152771_cb7bf5808d99"}
+		"tcpfp": "64240_2-4-8-1-3_1460_7", "ja4n": "t13d1516h2_8daaf6152771_cb7bf5808d99",
+		// a Windows UA saying "Linux" on both pages; Accept text/html on both
+		"pf": "l", "pf_n": 2.0, "pf_mis": 2.0, "al": "el", "ac_n": 2.0, "ac_html": 2.0, "h2": "abcdef01"}
 	for k, v := range want {
 		if a[k] != v {
 			t.Errorf("%s = %v, want %v", k, a[k], v)
@@ -75,7 +78,7 @@ func TestClientLedger_Visit(t *testing.T) {
 	if b["chal"] != 1.0 || b["own"] != 1.0 || b["pages"] != 1.0 || b["st"] != "1/0/1/0" {
 		t.Errorf("challenged client: %v", b)
 	}
-	for _, k := range []string{"sf_n", "ck_n", "relay_n", "syn_n", "ho", "trt", "ja4n"} {
+	for _, k := range []string{"sf_n", "ck_n", "relay_n", "syn_n", "ho", "trt", "ja4n", "pf", "pf_n", "al", "ac_n", "h2"} {
 		if _, ok := b[k]; ok {
 			t.Errorf("not reported, yet %s=%v", k, b[k])
 		}
@@ -216,5 +219,38 @@ func TestRefClassAndClickID(t *testing.T) {
 	}
 	if !hasClickID("/p?fbclid=x") || hasClickID("/p?q=gclid") || hasClickID("/p") {
 		t.Error("click id")
+	}
+}
+
+func TestPfMismatch(t *testing.T) {
+	for _, c := range []struct {
+		os   string
+		pf   byte
+		want bool
+	}{{"win", 'w', false}, {"win", 'l', true}, {"apple", 'i', false}, {"apple", 'm', false}, {"android", 'a', false},
+		{"android", 'l', true}, {"linux", 'c', false}, {"linux", 'a', false}, {"", 'w', false}, {"win", 'o', false}, {"win", 0, false}} {
+		if got := pfMismatch(c.os, c.pf); got != c.want {
+			t.Errorf("%q %q: %v", c.os, c.pf, got)
+		}
+	}
+}
+
+// pf / al come from the first page that carried the hints (a HEAD or a
+// fetch GET carries none), path and ref still from the visit's first page.
+func TestClientLedger_HintsFromTheFirstPageCarryingThem(t *testing.T) {
+	l, lines := withClientLedger(t)
+	t0 := time.Date(2026, 12, 14, 20, 0, 0, 0, time.UTC)
+	ua := "mozilla/5.0 (windows nt 10.0; win64; x64) applewebkit/537.36 chrome/131.0.0.0 safari/537.36"
+	l.observe(LogRec{IP: "203.0.113.50", Method: "head", URI: "/first", Status: 200, UA: ua, Ref: "https://www.google.com/"}, "a.gr", t0)
+	l.observe(LogRec{IP: "203.0.113.50", Method: "get", URI: "/second", Status: 200, UA: ua, Platform: 'w', AcceptLang: "el", Accept: 'h'}, "a.gr", t0)
+	l.flush(t0.Add(clientLedgerIdle), nil)
+	if len(*lines) != 1 {
+		t.Fatalf("%q", *lines)
+	}
+	s := (*lines)[0]
+	for _, want := range []string{`"pf":"w"`, `"pf_n":1`, `"pf_mis":0`, `"al":"el"`, `"path":"/first"`, `"ref":"search"`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("no %s in %s", want, s)
+		}
 	}
 }

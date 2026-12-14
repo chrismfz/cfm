@@ -104,6 +104,14 @@ type LogRec struct {
 	// reported (the zero value never reads as "no cookies").
 	Cookies      int8
 	CookiesKnown bool
+	// Platform / AcceptLang / Accept / H2 / H2Known: the page hints and the
+	// HTTP/2 fingerprint's hash (ingest_ext.go, 2026-12-14; the client
+	// ledger reads them).
+	Platform   byte
+	AcceptLang string
+	Accept     byte
+	H2         uint32
+	H2Known    bool
 	// Proxied: the request reached the edge through a trusted proxy (the
 	// ingest's "px"); its header bits and cookies are booked apart
 	// (header_readings.go px_*).
@@ -208,6 +216,11 @@ func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 		Cookies:      max(ext.Cookies, 0),
 		CookiesKnown: ext.Cookies >= 0,
 		Proxied:      ext.Proxied,
+		Platform:     ext.Platform,
+		AcceptLang:   ext.AcceptLang,
+		Accept:       ext.Accept,
+		H2:           ext.H2,
+		H2Known:      ext.H2Known,
 		TCPRTT:       ext.TCPRTT,
 		HdrOrder:     ext.HdrOrder,
 		HdrOrderN:    ext.HdrOrderN,

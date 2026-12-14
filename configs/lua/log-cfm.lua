@@ -852,6 +852,50 @@ local function hdr_order(var)
   return string.format("%08x", ngx.crc32_long(table.concat(keep, ","))), k
 end
 
+-- page_hints (2026-12-14, SHADOW; client_ledger.go): three classes of a
+-- page GET's headers, never a value, on the same gate as the header order
+-- (a GET, Sec-Fetch-Dest document or none):
+--   "pf"  Sec-CH-UA-Platform: w Windows, m macOS, l Linux, a Android,
+--         i iOS, c Chrome OS, o another (absent: none sent; only Chromium
+--         sends it, and only over TLS)
+--   "al"  Accept-Language's first tag: its two letters ("el"), "x" not a
+--         two-letter tag, "n" none sent (a library sends none)
+--   "ac"  Accept: h names text/html (a browser's navigation), s exactly
+--         */* (a library's default), o another, n none sent
+-- The visitor's own headers, so a proxied request carries them too.
+local PF_CLASS = {
+  windows = "w", macos = "m", ["mac os x"] = "m", linux = "l", android = "a",
+  ios = "i", ["chrome os"] = "c", chromeos = "c",
+}
+local function page_hints(var, parts)
+  if var.request_method ~= "GET" then return end
+  local dest = var.http_sec_fetch_dest
+  if dest ~= nil and dest ~= "document" then return end
+  local pf = var.http_sec_ch_ua_platform
+  if type(pf) == "string" and pf ~= "" then
+    local k = #pf <= 32 and pf:lower():gsub('"', ""):gsub("^%s+", ""):gsub("%s+$", "") or ""
+    parts[#parts + 1] = '"pf":"' .. (PF_CLASS[k] or "o") .. '"'
+  end
+  local al = var.http_accept_language
+  if type(al) ~= "string" or al == "" then
+    parts[#parts + 1] = '"al":"n"'
+  else
+    local t, rest = al:sub(1, 64):lower():match("^%s*([a-z]+)(.*)$")
+    if t and #t == 2 and (rest == "" or rest:find("^[%-_,;%s]")) then
+      parts[#parts + 1] = '"al":"' .. t .. '"'
+    else
+      parts[#parts + 1] = '"al":"x"'
+    end
+  end
+  local ac = var.http_accept
+  local c = "n"
+  if type(ac) == "string" and ac ~= "" then
+    local a = ac:sub(1, 256):lower()
+    if a:find("text/html", 1, true) then c = "h" elseif a == "*/*" then c = "s" else c = "o" end
+  end
+  parts[#parts + 1] = '"ac":"' .. c .. '"'
+end
+
 -- proxied_ext is ext_field's object for a request a trusted proxy relayed
 -- (2026-12-14, SHADOW): the visitor's own headers only, marked "px":1 so
 -- the daemon books them apart from direct clients (px_ch_miss / px_sf_miss
@@ -875,6 +919,7 @@ local function proxied_ext(var)
   end
   local okc, ck = pcall(site_cookies, var)
   if okc and ck then parts[#parts + 1] = '"ck":' .. string.format("%d", ck) end
+  pcall(page_hints, var, parts)
   return "{" .. table.concat(parts, ",") .. "}"
 end
 
@@ -931,6 +976,14 @@ local function ext_field(var)
     if type(tcp) == "string" and tcp ~= "" and #tcp <= 256 and not tcp:find("[^%w_/%-]") then
       parts[#parts + 1] = '"tcp":"' .. tcp .. '"'
     end
+    -- the HTTP/2 fingerprint ($cfm_h2fp, patch 0002), hashed: the
+    -- connection's, on its first request (2026-12-14, client_ledger.go)
+    if stack_mod.h2_field then
+      local h2 = stack_mod.h2_field()
+      if type(h2) == "string" and h2 ~= "" then
+        parts[#parts + 1] = '"h2":"' .. string.format("%08x", ngx.crc32_long(h2)) .. '"'
+      end
+    end
   end
   -- The connection's smoothed TCP RTT in microseconds (2026-12-13, SHADOW,
   -- step 5): a stock nginx variable, so it is there on cfm-edge and on
@@ -948,10 +1001,12 @@ local function ext_field(var)
     parts[#parts + 1] = '"ho":"' .. ho .. '"'
     parts[#parts + 1] = '"hn":' .. string.format("%d", hn)
   end
-  -- Last: the site-cookie count. 0 rides along with the other readings (a
-  -- cfm-edge line always has "cr"); alone it is sent only when not 0.
+  -- The site-cookie count, then the page hints. 0 rides along with the
+  -- other readings (a cfm-edge line always has "cr"); alone it is sent
+  -- only when not 0.
   local okc, ck = pcall(site_cookies, var)
   if okc and ck and (ck > 0 or #parts > 0) then parts[#parts + 1] = '"ck":' .. string.format("%d", ck) end
+  if #parts > 0 then pcall(page_hints, var, parts) end
   if #parts == 0 then return nil end
   return "{" .. table.concat(parts, ",") .. "}"
 end
