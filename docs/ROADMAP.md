@@ -646,9 +646,11 @@ before the first module.
   from `Cargo.lock`, offline and `--locked`; the toolchain is pinned in
   `versions.env` (sha256 + `keys/rust/`). The rules are cfm-edge
   `CLAUDE.md` "Rust is experimental and canary-only" and
-  `modules/ngx_cfm/README.md`. Still open before a module reaches the
-  fleet: libFuzzer on every parser and an ASan build for the canary (the
-  items below).
+  `modules/ngx_cfm/README.md`. libFuzzer + ASan on the body parser is done
+  (2026-12-14, cfm-edge `make fuzz-body`; it found the part's Content-Type
+  reaching the facts line unfiltered, fixed); still open before a module
+  reaches the fleet: Test::Nginx and a no-pool + ASan nginx build for the
+  canary (the items below).
 - **Rust in the cfm-edge build** — [canary, 2026-12-14] (cfm-edge #42 the
   crate, #43 the module). `ngx_cfm` reads every request body, whole and as
   it arrives (Content-Length, chunked, HTTP/2, HTTP/3, and across internal
@@ -662,7 +664,7 @@ before the first module.
     images, CFM's real config included.
   - **On a canary**: the rpm installed by hand and pinned (a newer normal
     build sorts above `<stamp>.rust`), then the operator's drop-in
-    `/etc/cfm-edge/cfm-body.conf` (`cfm_body on;` and a `body_facts.log`),
+    `/etc/cfm-edge/cfm-body.conf` (on virgo since 2026-12-14 16:42 Athens; `cfm_body on;` and a `body_facts.log`),
     which `configs/cfm-edge.conf` includes as `cfm-body.con[f]`: absent,
     nothing is included. Rollback: remove the drop-in first, then unpin and
     install the normal package (a binary without the module fails `-t` on
