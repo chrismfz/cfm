@@ -51,8 +51,11 @@ package webdetector
 //	sf_n sf_mode sf_chua  requests with the header bits over TLS (the
 //	                visitor's TLS for a proxied one), of them with
 //	                Sec-Fetch-Mode, with Sec-CH-UA
-//	ck_n ck_any ck_max  page requests that reported the cookie count, any
-//	                with a site cookie, the most cookies on one
+//	ck_n ck_any ck_max  page requests that reported the cookie count
+//	                (answered 2xx / 304, and the challenged page requests
+//	                themselves, which the challenge answers 302: chal tells
+//	                them apart), any with a site cookie, the most cookies
+//	                on one
 //	ja4n tcpfp      the last JA4N and SYN (the JA4T part) seen
 //	relay_n relay syn_n syn_mis  connections with a relay reading, of
 //	                them relays; with a SYN-vs-UA reading, of them
@@ -74,12 +77,13 @@ package webdetector
 //	pre             on a line whose visit the edge challenged
 //	                (cfm_challenge*): the counts above (n … ac_html), and
 //	                pf / al / ja4n, up to and including its first
-//	                challenged request (its own cookies counted whatever
-//	                the challenge answered), with its time ("at"): what
-//	                the edge knew when it challenged, never what the solve
-//	                or the site set after. Only pre.* is pre-challenge:
-//	                ja4n, h2, trt, pf, al and the first page's fields on
-//	                the line may come from after it. Absent when this
+//	                challenged request (its own cookies counted when it is
+//	                a page GET / HEAD, whatever the challenge answered),
+//	                with its time ("at"): what the edge knew when it
+//	                challenged, never what the solve or the site set
+//	                after. Only pre.* is pre-challenge: the line's counts
+//	                and ja4n, tcpfp, h2, trt, pf, al and the first page's
+//	                fields may come from after it. Absent when this
 //	                line's visit was not challenged in it (a later line of
 //	                a client challenged earlier, split at 30 min or after
 //	                an idle gap, has none), and on a panel listener's
@@ -707,8 +711,8 @@ func (v *clientVisit) line(now time.Time, geo func(string) clientGeo) string {
 			pl.SfN, pl.SfMode, pl.SfCHUA = i32p(p.sfN), i32p(p.sfMode), i32p(p.sfCHUA)
 		}
 		if p.ckN > 0 {
-			any := p.ckAny
-			pl.CkN, pl.CkAny, pl.CkMax = i32p(p.ckN), &any, i32p(p.ckMax)
+			ckAny := p.ckAny
+			pl.CkN, pl.CkAny, pl.CkMax = i32p(p.ckN), &ckAny, i32p(p.ckMax)
 		}
 		if p.relayN > 0 {
 			pl.RelayN, pl.Relay = i32p(p.relayN), i32p(p.relay)

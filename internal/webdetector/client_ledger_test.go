@@ -308,14 +308,33 @@ func TestClientLedger_PreChallenge(t *testing.T) {
 	// pre holds the counts, and no reading it never had
 	*lines = nil
 	l.observe(LogRec{IP: "203.0.113.62", Method: "get", URI: "/", Status: 302, UA: ua, UpstreamName: "cfm_challenge", CookiesKnown: true}, "a.gr", t0)
-	l.flush(t0.Add(clientLedgerIdle), nil)
-	var m map[string]any
-	if len(*lines) != 1 || json.Unmarshal([]byte((*lines)[0]), &m) != nil {
-		t.Fatalf("%q", *lines)
+	// and one challenged at its first request WITH cookies and hints; what
+	// it sends after the solve never reaches pre
+	l.observe(LogRec{IP: "203.0.113.63", Method: "get", URI: "/", Status: 302, UA: ua, UpstreamName: "cfm_challenge",
+		CookiesKnown: true, Cookies: 2, Platform: 'w', AcceptLang: "el", JA4N: "t13d1516h2_8daaf6152771_cb7bf5808d99"}, "a.gr", t0)
+	l.observe(LogRec{IP: "203.0.113.63", Method: "get", URI: "/p", Status: 200, UA: ua,
+		CookiesKnown: true, Cookies: 6, Platform: 'l', AcceptLang: "en", JA4N: "t13d1516h2_8daaf6152771_bc9a4605e104"}, "a.gr", t0.Add(time.Second))
+	l.flush(t0.Add(time.Second+clientLedgerIdle), nil)
+	byIP := map[string]map[string]any{}
+	for _, s := range *lines {
+		var m map[string]any
+		if json.Unmarshal([]byte(s), &m) == nil {
+			byIP[m["ip"].(string)] = m
+		}
 	}
-	p2 := m["pre"].(map[string]any)
+	p2 := byIP["203.0.113.62"]["pre"].(map[string]any)
 	if p2["n"] != 1.0 || p2["ck_n"] != 1.0 || p2["ck_any"] != false {
 		t.Errorf("first-request challenge: %v", p2)
+	}
+	p3 := byIP["203.0.113.63"]["pre"].(map[string]any)
+	for k, want := range map[string]any{"n": 1.0, "ck_any": true, "ck_max": 2.0, "pf": "w", "pf_n": 1.0, "al": "el",
+		"ja4n": "t13d1516h2_8daaf6152771_cb7bf5808d99"} {
+		if p3[k] != want {
+			t.Errorf("pre.%s = %v, want %v", k, p3[k], want)
+		}
+	}
+	if byIP["203.0.113.63"]["ck_max"] != 6.0 || byIP["203.0.113.63"]["ja4n"] != "t13d1516h2_8daaf6152771_bc9a4605e104" {
+		t.Errorf("the whole visit: %v", byIP["203.0.113.63"])
 	}
 	if _, ok := p2["sf_n"]; ok {
 		t.Errorf("sf_n written though not reported: %v", p2)
