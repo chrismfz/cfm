@@ -171,9 +171,9 @@ func TestExpiredIPChallenge_SolveOnAnotherHostIsNotANewExpiry(t *testing.T) {
 	t0 := time.Now()
 	setIPExpiry(e, ip, t0.Add(-time.Minute))
 	e.expireOldChallengesAt(t0)
-	e.chalAPI.RecordSolved(ip, "b.gr", "/", 16, 0)
+	e.chalAPI.RecordSolved(ip, "b.gr", "/", "web", 16, 0)
 	e.expireOldChallengesAt(t0.Add(time.Minute))
-	e.chalAPI.RecordSolved(ip, "a.gr", "/", 16, 0)
+	e.chalAPI.RecordSolved(ip, "a.gr", "/", "web", 16, 0)
 	e.expireOldChallengesAt(t0.Add(2 * time.Minute))
 	if rows := expiredRows(t, e); len(rows) != 1 {
 		t.Fatalf("got %d rows, want 1", len(rows))
@@ -200,5 +200,131 @@ func TestExpiredIPChallenge_SweepIsUncapped(t *testing.T) {
 	}
 	if n := len(e.chalAPI.ListIPs("", "all", 5000)); n != 0 {
 		t.Fatalf("%d expired rows left in the store", n)
+	}
+}
+
+// A per-IP challenge the IP solved did not "expire unsolved": RecordSolved
+// never moves the row out of State=="challenge", so before the solve was
+// compared with the issue time every solved challenge was reported expired
+// once its TTL lapsed. The row still ages out.
+func TestExpiredIPChallenge_SolvedThenExpiredIsNotReported(t *testing.T) {
+	e := newExpirySweepTestEngine(t)
+	ip := "203.0.113.20"
+	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, 10*time.Minute)
+	e.chalAPI.RecordSolved(ip, "a.gr", "/", "web", 16, 0)
+	exp := time.Now().Add(time.Millisecond) // lapses after the solve
+	setIPExpiry(e, ip, exp)
+
+	e.expireOldChallengesAt(exp.Add(time.Minute))
+	e.expireOldChallengesAt(exp.Add(chalExpiredRetention + time.Minute))
+	if rows := expiredRows(t, e); len(rows) != 0 {
+		t.Fatalf("got %d rows for a solved challenge, want 0", len(rows))
+	}
+	if _, ok := e.chalAPI.GetIP(ip); ok {
+		t.Fatalf("solved, expired row kept after the retention")
+	}
+}
+
+// Solved, then challenged again once the solved challenge lapsed: the new
+// challenge going unsolved is reported.
+func TestExpiredIPChallenge_ReChallengeAfterSolveIsReported(t *testing.T) {
+	e := newExpirySweepTestEngine(t)
+	ip := "203.0.113.21"
+	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, 10*time.Minute)
+	e.chalAPI.RecordSolved(ip, "a.gr", "/", "web", 16, 0)
+	t0 := time.Now().Add(time.Millisecond)
+	setIPExpiry(e, ip, t0) // the solved challenge lapses after the solve
+	time.Sleep(2 * time.Millisecond)
+	e.expireOldChallengesAt(time.Now())
+	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, 10*time.Minute)
+	exp := time.Now().Add(time.Second)
+	setIPExpiry(e, ip, exp)
+	e.expireOldChallengesAt(exp.Add(time.Minute))
+	e.expireOldChallengesAt(exp.Add(2 * time.Minute))
+	if rows := expiredRows(t, e); len(rows) != 1 {
+		t.Fatalf("got %d rows, want 1 (the second, unsolved challenge)", len(rows))
+	}
+}
+
+// A web solve ends the live challenge (the edge released the IP on every
+// host), so a rule that fires again starts a new one: unanswered, it is
+// reported once.
+func TestExpiredIPChallenge_RefreshAfterSolveIsANewChallenge(t *testing.T) {
+	e := newExpirySweepTestEngine(t)
+	ip := "203.0.113.23"
+	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, 10*time.Minute)
+	first, _ := e.chalAPI.GetIP(ip)
+	e.chalAPI.RecordSolved(ip, "a.gr", "/", "web", 16, 0)
+	time.Sleep(2 * time.Millisecond)
+	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, 10*time.Minute)
+	again, _ := e.chalAPI.GetIP(ip)
+	if !again.IssuedAt.After(first.IssuedAt) {
+		t.Fatalf("a challenge after a web solve kept IssuedAt %v", again.IssuedAt)
+	}
+	exp := time.Now().Add(-time.Minute)
+	setIPExpiry(e, ip, exp)
+	e.expireOldChallengesAt(exp.Add(time.Minute))
+	if rows := expiredRows(t, e); len(rows) != 1 {
+		t.Fatalf("got %d rows, want 1", len(rows))
+	}
+}
+
+// A panel-port solve (scope panel:<port>) does not release the web per-IP
+// decision, so it does not answer the web challenge: its expiry is reported.
+func TestExpiredIPChallenge_PanelSolveDoesNotAnswerWebChallenge(t *testing.T) {
+	e := newExpirySweepTestEngine(t)
+	ip := "203.0.113.24"
+	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, 10*time.Minute)
+	e.chalAPI.RecordSolved(ip, "a.gr", "/", "panel:2083", 16, 0)
+	exp := time.Now().Add(-time.Minute)
+	setIPExpiry(e, ip, exp)
+	e.expireOldChallengesAt(exp.Add(time.Minute))
+	if rows := expiredRows(t, e); len(rows) != 1 {
+		t.Fatalf("got %d rows, want 1", len(rows))
+	}
+}
+
+// A solve after the challenge lapsed does not answer it.
+func TestExpiredIPChallenge_SolveAfterLapseIsReported(t *testing.T) {
+	e := newExpirySweepTestEngine(t)
+	ip := "203.0.113.25"
+	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, 10*time.Minute)
+	exp := time.Now().Add(-time.Second)
+	setIPExpiry(e, ip, exp)
+	e.chalAPI.RecordSolved(ip, "a.gr", "/", "web", 16, 0)
+	e.expireOldChallengesAt(time.Now())
+	if rows := expiredRows(t, e); len(rows) != 1 {
+		t.Fatalf("got %d rows, want 1", len(rows))
+	}
+}
+
+// A per-IP challenge covers every host: a solve on another host answers it.
+func TestExpiredIPChallenge_SolveOnOtherHostIsNotReported(t *testing.T) {
+	e := newExpirySweepTestEngine(t)
+	ip := "203.0.113.22"
+	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_NO_UA", "/", "GET", 200, 10*time.Minute)
+	e.chalAPI.RecordSolved(ip, "b.gr", "/", "web", 16, 0)
+	exp := time.Now().Add(time.Millisecond) // lapses after the solve
+	setIPExpiry(e, ip, exp)
+	e.expireOldChallengesAt(exp.Add(time.Minute))
+	if rows := expiredRows(t, e); len(rows) != 0 {
+		t.Fatalf("got %d rows, want 0", len(rows))
+	}
+}
+
+// A refresh of a live, unsolved challenge keeps its issue time, so a solve
+// between two refreshes still answers it.
+func TestRecordIPChallenge_RefreshKeepsIssuedAt(t *testing.T) {
+	s := NewChallengeAPIStore(10)
+	ip := "198.51.100.30"
+	s.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, 10*time.Minute)
+	first, _ := s.GetIP(ip)
+	time.Sleep(2 * time.Millisecond)
+	if s.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, 10*time.Minute) {
+		t.Fatalf("a refresh of a live challenge reported as new")
+	}
+	again, _ := s.GetIP(ip)
+	if !again.IssuedAt.Equal(first.IssuedAt) {
+		t.Fatalf("refresh moved IssuedAt: %v -> %v", first.IssuedAt, again.IssuedAt)
 	}
 }

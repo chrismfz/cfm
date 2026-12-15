@@ -113,18 +113,27 @@ type ChallengeVhostState struct {
 }
 
 type ChallengeIPState struct {
-	IP         string    `json:"ip"`
-	State      string    `json:"state"` // challenge|block|ok
-	Host       string    `json:"host,omitempty"`
-	Rule       string    `json:"rule,omitempty"`
-	FirstSeen  time.Time `json:"first_seen"`
-	LastSeen   time.Time `json:"last_seen"`
-	ExpiresAt  time.Time `json:"expires_at,omitempty"`
-	Fails      int       `json:"fails"`
-	Solves     int       `json:"solves"`
-	LastURI    string    `json:"last_uri,omitempty"`
-	LastMethod string    `json:"last_method,omitempty"`
-	LastStatus int       `json:"last_status,omitempty"`
+	IP        string    `json:"ip"`
+	State     string    `json:"state"` // challenge|block|ok
+	Host      string    `json:"host,omitempty"`
+	Rule      string    `json:"rule,omitempty"`
+	FirstSeen time.Time `json:"first_seen"`
+	LastSeen  time.Time `json:"last_seen"`
+	ExpiresAt time.Time `json:"expires_at,omitempty"`
+	// IssuedAt is when the current per-IP challenge started (RecordIPChallenge
+	// on a row with no live challenge; a refresh of a live one keeps it).
+	// LastSolvedAt is the IP's latest WEB-scope solve (RecordSolved, any
+	// host): the one that releases the per-IP decision at the edge. A solve
+	// from IssuedAt to ExpiresAt answered the current challenge
+	// (challengeSolved): its expiry is not "unsolved", and it ended that
+	// challenge, so the next RecordIPChallenge starts a new one.
+	IssuedAt     time.Time `json:"issued_at,omitzero"`
+	LastSolvedAt time.Time `json:"last_solved_at,omitzero"`
+	Fails        int       `json:"fails"`
+	Solves       int       `json:"solves"`
+	LastURI      string    `json:"last_uri,omitempty"`
+	LastMethod   string    `json:"last_method,omitempty"`
+	LastStatus   int       `json:"last_status,omitempty"`
 }
 
 type ChallengeEvent struct {
@@ -341,9 +350,20 @@ func (s *ChallengeAPIStore) RecordIPChallenge(ip, host, rule, uri, method string
 	// State=="challenge" means "no expiry set" → still active.
 	wasActive := ok && st.State == "challenge" && st.Rule == rule &&
 		(st.ExpiresAt.IsZero() || st.ExpiresAt.After(now))
+	// A new challenge starts (IssuedAt) when the row holds no live one,
+	// whatever the rule. A web solve ends the live one: it released the IP's
+	// decision at the edge (releaseSolvedIP → ClearIP, every host), so a rule
+	// that fires again pushes a new challenge, whose expiry is reported if it
+	// goes unanswered. wasActive (the issuance-log dedup) is unchanged.
+	live := ok && st.State == "challenge" &&
+		(st.ExpiresAt.IsZero() || st.ExpiresAt.After(now)) &&
+		!st.challengeSolved()
 	if !ok {
 		st = &ChallengeIPState{IP: ip, FirstSeen: now}
 		s.ips[ip] = st
+	}
+	if !live || st.IssuedAt.IsZero() {
+		st.IssuedAt = now
 	}
 	st.State = "challenge"
 	st.Host = host
@@ -372,7 +392,22 @@ func (s *ChallengeAPIStore) RecordIPChallenge(ip, host, rule, uri, method string
 	return !wasActive
 }
 
-func (s *ChallengeAPIStore) RecordSolved(ip, host, uri string, diff int, ms int64) {
+// challengeSolved reports whether the IP solved (web scope) while its current
+// per-IP challenge was live: at or after IssuedAt, and no later than ExpiresAt
+// (a solve after the lapse does not answer it). A row with no IssuedAt (a
+// solve-only row) has no challenge.
+func (st *ChallengeIPState) challengeSolved() bool {
+	if st.IssuedAt.IsZero() || st.LastSolvedAt.IsZero() || st.LastSolvedAt.Before(st.IssuedAt) {
+		return false
+	}
+	return st.ExpiresAt.IsZero() || !st.LastSolvedAt.After(st.ExpiresAt)
+}
+
+// RecordSolved records a solve. scope is the verify surface (ChallengeSolve.
+// Scope): only a "web" solve releases the per-IP decision at the edge, so only
+// it sets LastSolvedAt; a panel-port solve must not read as an answer to a web
+// per-IP challenge.
+func (s *ChallengeAPIStore) RecordSolved(ip, host, uri, scope string, diff int, ms int64) {
 	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -384,11 +419,16 @@ func (s *ChallengeAPIStore) RecordSolved(ip, host, uri string, diff int, ms int6
 	}
 	st.Solves++
 	st.LastSeen = now
+	if scope == "web" {
+		st.LastSolvedAt = now
+	}
 	st.Host = host
 	if uri != "" {
 		st.LastURI = uri
 	}
-	// keep State as-is; solved doesn't necessarily mean "not challenged" (bridge/fw clears it)
+	// State stays as-is (nothing else in this store moves it): the row keeps
+	// its challenge until the expiry sweep drops it, and LastSolvedAt is what
+	// tells the sweep that this challenge was answered (challengeSolved).
 
 	s.addEvent(ChallengeEvent{
 		Ts:   now,

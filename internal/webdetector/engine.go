@@ -1287,7 +1287,7 @@ func (e *Engine) RecordChallengeSolved(s ChallengeSolve) {
 	if e == nil || e.chalAPI == nil {
 		return
 	}
-	e.chalAPI.RecordSolved(s.IP, s.Host, s.URI, s.Diff, s.VerifyMS)
+	e.chalAPI.RecordSolved(s.IP, s.Host, s.URI, s.Scope, s.Diff, s.VerifyMS)
 	e.appendHistory(HistoryEvent{TsUnix: time.Now().Unix(), Type: "challenge_solved", Host: s.Host, IP: s.IP, Payload: s.historyPayload()})
 }
 
@@ -1639,7 +1639,11 @@ func (e *Engine) expireOldChallengesAt(now time.Time) {
 	forgetBefore := now.Add(-chalExpiredRetention)
 	for _, st := range e.chalAPI.ExpiredIPChallenges(now) {
 		key := st.IP
-		if ts, ok := e.chalExpiredSeen[key]; !ok || !ts.Equal(st.ExpiresAt) {
+		// A challenge the IP solved (any host: a per-IP challenge covers them
+		// all) did not expire unsolved; its row still ages out below.
+		if st.challengeSolved() {
+			e.chalExpiredSeen[key] = st.ExpiresAt
+		} else if ts, ok := e.chalExpiredSeen[key]; !ok || !ts.Equal(st.ExpiresAt) {
 			e.chalExpiredSeen[key] = st.ExpiresAt
 			if e.history != nil {
 				e.history.Append(HistoryEvent{
