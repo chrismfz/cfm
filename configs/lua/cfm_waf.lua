@@ -132,7 +132,7 @@ local CFG = {
                                          -- rollout: start this rule in "logonly" to baseline HEAD noise,
                                          -- then promote to "challenge" after validating logs.
   rule_wp_admin_cross_screen = "logonly", -- rule 503: a logged-in WordPress privileged action (the user screens incl. users.php's GET role change, update.php upload-plugin/upload-theme, plugin activation, the admin-ajax file editor and plugin install/activate, REST writes to /wp/v2/users and /wp/v2/plugins) that did not come from its own form: a same-host Referer from another screen or the front end, Fetch Metadata of a script (fetch/XHR, iframe), cross-site, or a navigation no click started; and a GET of a nonce-bearing screen by fetch/XHR or into an iframe. The stored-XSS kill chain of tophair.gr (2026-10-06): the order screen's script created an administrator and uploaded a backdoor plugin from staff's own browser. Logonly through burn-in; the IP is the victim's, so a block promotion must hold the autoblock (HoldAutoblock).
-  rule_wc_cart_get_crawl  = "logonly", -- rule 530: a GET/HEAD with add-to-cart=<id> (WooCommerce adds to the cart and writes a session for it) from a crawler UA, or from a browser UA with no same-site Referer / Fetch Metadata and no WooCommerce session or login cookie (tags CRAWLER / NO_REFERER / XSITE). ~265k a day on six nodes (2026-11-17), mostly meta-externalagent; every tag is client-authored, so no ban and no block: since 2026-11-24 the CRAWLER tag gets cfm.lua's 301 without add-to-cart (wc_cart_crawl_redirect below), the other tags stay measurement only.
+  rule_wc_cart_get_crawl  = "challenge_v2", -- rule 530 (challenge_v2 since 2026-12-15, the NO_REFERER tag only, never a named in-app browser's; CRAWLER, XSITE and in-app stay logonly): a GET/HEAD with add-to-cart=<id> (WooCommerce adds to the cart and writes a session for it) from a crawler UA, or from a browser UA with no same-site Referer / Fetch Metadata and no WooCommerce session or login cookie (tags CRAWLER / NO_REFERER / XSITE). ~265k a day on six nodes (2026-11-17), mostly meta-externalagent; every tag is client-authored, so no ban and no block: since 2026-11-24 the CRAWLER tag gets cfm.lua's 301 without add-to-cart (wc_cart_crawl_redirect below); since 2026-12-15 NO_REFERER is challenged (one-page residential farms, ~100k a day on seven nodes, none of their addresses a person who solved with input), XSITE and in-app stay measurement only.
   -- Rule 530's CRAWLER tag (a declared crawler UA) answered with a 301 to the
   -- same URL without add-to-cart, so the shop writes no session and cart for
   -- it (cfm.lua, after the WAF; the hit is still logged and pushed as
@@ -3494,20 +3494,25 @@ local function check_impl(ctx, st)
     end
   end
 
-  -- ── WooCommerce add-to-cart by GET from a crawler (530, logonly) ─────────
+  -- ── WooCommerce add-to-cart by GET from a crawler (530) ──────────────────
+  -- Since 2026-12-15 the rule's mode (challenge_v2) applies to the NO_REFERER
+  -- tag only, and not to a named in-app browser's: CRAWLER keeps its
+  -- logonly verdict (cfm.lua's 301 follows a logonly verdict) and XSITE (a
+  -- link from another site: possibly a person) and the in-app tag stay
+  -- measurement only.
   -- A cost signal, not an attack, so it runs after every rule, 612 included:
-  -- cfm.lua pushes only the headline, and ahead of 612 it took the headline
-  -- (and the push) of the residential "Chrome" clients that are exactly 612's
-  -- population. When both match, 612 owns the headline and 530 is in
-  -- also_rule_ids, so the burn-in counts 530 from the headline AND
-  -- also_rule_ids.
+  -- cfm.lua pushes only the headline. At logonly, when both match, 612 owns
+  -- the headline and 530 is in also_rule_ids. A challenged NO_REFERER
+  -- (2026-12-15) outranks 612's logonly hit and takes the headline, 612 then
+  -- in also_rule_ids (its tagged push is not made for that request).
   do
-    local mode = rule_mode(CFG.rule_wc_cart_get_crawl, "logonly")
+    local mode = rule_mode(CFG.rule_wc_cart_get_crawl, "challenge_v2")
     if mode ~= "disabled" then
-      local tag = det.detect_wc_cart_get_crawl(m_lower, args, headers, cookie, ctx.host, get_norm_ab)
+      local tag, in_app = det.detect_wc_cart_get_crawl(m_lower, args, headers, cookie, ctx.host, get_norm_ab)
       if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CART_CRAWL:" .. tag, ttl, mode, RULE_IDS.rule_wc_cart_get_crawl) then goto done end
+        local eff_mode = (tag == "NO_REFERER" and not in_app) and mode or "logonly"
+        local ttl = (eff_mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_CART_CRAWL:" .. tag, ttl, eff_mode, RULE_IDS.rule_wc_cart_get_crawl) then goto done end
       end
     end
   end
@@ -3616,7 +3621,8 @@ local PUSH_KEY_KEEPS_TAG = {
   -- still collapses to one push per window.
   WAF_ADMIN_XSCREEN = true,
   -- Rule 530's tag is the client class (CRAWLER / NO_REFERER / XSITE), the
-  -- split its burn-in is read by. Logonly, three tags.
+  -- split its burn-in is read by. Three tags; only NO_REFERER outside an
+  -- in-app browser is challenged (2026-12-15), the rest logonly.
   WAF_CART_CRAWL = true,
 }
 
@@ -3697,8 +3703,9 @@ function _M.should_push(shdict, ip, reason, action, rule_id)
     -- NO_FETCH_META_IN_APP (and NO_FETCH_META_GFE) are populations read apart
     -- (the in-app pool is a real person's), and they share CGNAT mobile IPs — a
     -- family-keyed window would drop whichever tag fires second per IP in the
-    -- window and bias exactly that comparison. Safe here because the family is
-    -- logonly-only (no block rule, no autoblock feed) and has three tags, so a
+    -- window and bias exactly that comparison. Safe here because the family has
+    -- no block rule and feeds no autoblock (its challenge tier, 530's
+    -- NO_REFERER since 2026-12-15, never does) and has three tags, so a
     -- per-IP flood still collapses to at most three pushes per window.
     key_reason = (reason and reason:match("^[^:]+:[^:]+")) or fam
   end
@@ -3844,7 +3851,7 @@ end
 -- CRAWLER tag, the rule is not disabled and the redirect is on.
 function _M.cart_crawl_redirect(hits)
   if CFG.wc_cart_crawl_redirect == false then return false end
-  if rule_mode(CFG.rule_wc_cart_get_crawl, "logonly") == "disabled" then return false end
+  if rule_mode(CFG.rule_wc_cart_get_crawl, "challenge_v2") == "disabled" then return false end
   for _, h in ipairs(hits or {}) do
     if h.waf_rule_id == RULE_IDS.rule_wc_cart_get_crawl and h.reason == "WAF_CART_CRAWL:CRAWLER" then
       return true

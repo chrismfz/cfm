@@ -1718,7 +1718,8 @@ hides a 201 one for that IP. Give 202 its own family at the promotion if
 
 ## Rule 530 — `rule_wc_cart_get_crawl` (WooCommerce add-to-cart crawling)
 
-Family **`WAF_CART_CRAWL`**, `logonly`, a cost signal. WooCommerce adds to the
+Family **`WAF_CART_CRAWL`**, `challenge_v2` since 2026-12-15 for the
+`NO_REFERER` tag only (below; the other tags `logonly`), a cost signal. WooCommerce adds to the
 cart for any `add-to-cart=<id>` request, and listings print that link on every
 product. Each crawled request starts a session and writes a cart, uncached,
 at 1-3 s of PHP. One day on six nodes (2026-11-17): ~265 000 such GETs, mostly
@@ -1731,8 +1732,9 @@ per-IP counting never sees. ~37 h of backend time a day on mars.
 **Matches** a `GET` / `HEAD` with `add-to-cart` in the query (name read as PHP
 reads it, case-sensitive) and a value holding a digit. Tags: `CRAWLER` (a
 self-declared bot UA); `NO_REFERER` (not a self-declared bot, no Referer, no
-same-site Fetch Metadata); `XSITE` (a browser UA with another site's Referer,
-possibly a person).
+Fetch Metadata naming a site); `XSITE` (a browser UA with another site's
+Referer, or with no Referer but `Sec-Fetch-Site: cross-site`, a link under a
+no-referrer policy such as a webmail's; possibly a person).
 
 **Stands down** for a shopper's click (a same-site Referer, or `Sec-Fetch-Site`
 same-origin / same-site) and for a WooCommerce session or WordPress login
@@ -1779,8 +1781,38 @@ in the access log). The redirect:
   fields as sent, and sends a path with leading slashes collapsed (`//x/`
   would be another site's URL).
 
-`NO_REFERER` and `XSITE` stay logonly: real shoppers from ad campaigns may be
-among them. `wc_cart_crawl_redirect = false` in `cfm_waf_config.lua` turns
+**`NO_REFERER` is challenged (`challenge_v2`, since 2026-12-15).** The
+three-day read to 12-15 (7 of 8 nodes, every WooCommerce node): ~320 000
+`add-to-cart` GETs from ~216 000 addresses on dozens of shops a node (titan
+96 k, orion 71 k, rigel 64 k, mars 39 k, earth 30 k), rotating residential and
+proxy networks (Byteplus, Zenlayer, NTT, GTT, RCN, Cox, hundreds more), two
+fingerprints carrying most of it. On orion, of 17 020 of their visits in the
+client ledger: 96 % one page, 99 % no asset, 99 % no cookie, no Referer,
+though 94 % sent Sec-Fetch-Mode (real browsers); none of the 47 714
+addresses had ever solved a challenge with input. The tag clamp in
+`cfm_waf.lua` keeps everything else at `logonly` whatever the rule's mode:
+`CRAWLER` (its 301 follows a logonly verdict), `XSITE` (a link from another
+site: an ad, a comparison site, a webmail under a no-referrer policy,
+possibly a person) and a named in-app browser's `NO_REFERER` (a link in an
+app's post or ad opens with no Referer: TikTok, Google Mobile Ads, Pinterest,
+and for 530 also Facebook / Instagram (`FBAN`, `FBAV`, `FB_IAB`,
+`Instagram`), LinkedIn, Snapchat, LINE). A shopper browsing the shop is never
+tagged (the stand-downs above). **Who pays:** a person opening a direct
+`add-to-cart` link with no Referer and no `Sec-Fetch-Site` naming a site,
+outside those apps: a "buy now" in a desktop mail client, a typed or
+bookmarked link, a link-preview fetcher not on the crawler list, an old
+Safari (no Fetch Metadata) on a shop with a no-referrer policy. **Scope of
+a hit:** like every WAF challenge tier, the push puts the address (the full
+address, not its /64) under challenge on every web host of the node for
+`default_ttl_sec` (600 s) and marks it v2 for 15 minutes, so someone else
+behind the same address (a CGNAT, a residential exit the farm rents) without
+a clearance cookie is challenged there too; a client that already holds
+clearance is not. The challenge tier never feeds `waf_security` (no ban).
+A farm evades it by forging a stand-down (a same-site Referer or Fetch
+Metadata, a cart cookie, an in-app token): it is then logged, never
+challenged; the burn-in watches the NO_REFERER share for that.
+`rule_wc_cart_get_crawl = "logonly"` (the cfm-admin WAF page or
+`cfm_waf_config.lua`) turns it back to measurement. `wc_cart_crawl_redirect = false` in `cfm_waf_config.lua` turns
 the redirect off (next edge reload). No family block rule is planned, so
 `waf_security` never arms the family.
 

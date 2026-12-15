@@ -1,4 +1,5 @@
--- Tests for rule 530 (rule_wc_cart_get_crawl, WAF_CART_CRAWL, logonly): a
+-- Tests for rule 530 (rule_wc_cart_get_crawl, WAF_CART_CRAWL; challenge_v2
+-- for the NO_REFERER tag outside an in-app browser since 2026-12-15): a
 -- WooCommerce add-to-cart GET from a crawler, or from a browser UA with no
 -- same-site Referer / Fetch Metadata and no cart or login cookie.
 --
@@ -66,9 +67,63 @@ local function clean(c, label)
 end
 
 -- ── Shipped configuration ──────────────────────────────────────────────────
-check(waf.get_config().rule_wc_cart_get_crawl == "logonly", "530 ships logonly")
+check(waf.get_config().rule_wc_cart_get_crawl == "challenge_v2", "530 ships challenge_v2 (2026-12-15)")
 fires(req({ uri = "/product-category/seasonally/", args = "max_price=20&per_page=12&add-to-cart=28781", ua = META }),
-      "defaults: meta-externalagent on a listing", "CRAWLER")
+      "defaults: meta-externalagent on a listing (CRAWLER stays logonly)", "CRAWLER")
+
+-- ── The tag clamp (2026-12-15): only NO_REFERER, never an in-app
+-- browser's, takes the rule's mode ─────────────────────────────────────────
+do
+  set_only({ rule_wc_cart_get_crawl = "challenge_v2" })
+  local function act(c, label, want_reason, want_action)
+    local hit, reason, _, action, _, rid = waf.check(c)
+    check(hit == true and rid == 530 and reason == "WAF_CART_CRAWL:" .. want_reason,
+      label .. " — 530 " .. want_reason .. " (got " .. tostring(rid) .. " " .. tostring(reason) .. ")")
+    check(action == want_action, label .. " — " .. want_action .. " (got " .. tostring(action) .. ")")
+  end
+  act(req({ uri = "/shop/", args = "add-to-cart=3801", ua = CHROME }), "a browser UA, no Referer", "NO_REFERER", "challenge_v2")
+  act(req({ uri = "/shop/", args = "add-to-cart=3801", ua = false }), "no UA at all", "NO_REFERER", "challenge_v2")
+  act(req({ uri = "/shop/", args = "add-to-cart=3801", ua = META }), "a crawler", "CRAWLER", "logonly")
+  act(req({ uri = "/shop/", args = "add-to-cart=3801", ua = CHROME, referer = "https://www.google.com/" }),
+    "another site's Referer", "XSITE", "logonly")
+  act(req({ uri = "/shop/", args = "add-to-cart=3801",
+            ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [Pinterest/iOS]" }),
+    "Pinterest in-app, no Referer", "NO_REFERER", "logonly")
+  act(req({ uri = "/shop/", args = "add-to-cart=3801",
+            ua = "Mozilla/5.0 (Linux; Android 14; SM-S918B Build/UP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/154.0.0.0 Mobile Safari/537.36 musical_ly_2023909030" }),
+    "TikTok in-app, no Referer", "NO_REFERER", "logonly")
+  -- a link from another site under a no-referrer policy (webmail): XSITE
+  act(req({ uri = "/shop/", args = "add-to-cart=3801", ua = CHROME, site = "cross-site" }),
+    "no Referer, Sec-Fetch-Site cross-site", "XSITE", "logonly")
+  -- Facebook / Instagram in-app browsers: logged only
+  act(req({ uri = "/shop/", args = "add-to-cart=3801",
+            ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/22F76 [FBAN/FBIOS;FBAV/512.0.0.41.108;FBBV/7;FBDV/iPhone15,3]" }),
+    "Facebook iOS in-app, no Referer", "NO_REFERER", "logonly")
+  act(req({ uri = "/shop/", args = "add-to-cart=3801",
+            ua = "Mozilla/5.0 (Linux; Android 14; SM-S918B Build/UP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/154.0.0.0 Mobile Safari/537.36 Instagram 400.0.0.40.80 Android" }),
+    "Instagram Android in-app, no Referer", "NO_REFERER", "logonly")
+  -- a crawler naming an app keeps CRAWLER and its 301
+  act(req({ uri = "/shop/", args = "add-to-cart=3801",
+            ua = "Mozilla/5.0 (compatible; Snap URL Preview Service; bot; snapchat; https://developers.snap.com/robots)" }),
+    "Snap URL preview", "CRAWLER", "logonly")
+  do
+    local _, _, _, _, h = waf.check(req({ uri = "/shop/", args = "add-to-cart=3801",
+      ua = "Mozilla/5.0 (compatible; Snap URL Preview Service; bot; snapchat; https://developers.snap.com/robots)" }))
+    check(waf.cart_crawl_redirect(h) == true, "Snap URL preview: the CRAWLER redirect")
+  end
+  -- Sec-Fetch-Site none (typed, a bookmark, a desktop mail client): challenged
+  act(req({ uri = "/shop/", args = "add-to-cart=3801", ua = CHROME, site = "none" }),
+    "Sec-Fetch-Site none", "NO_REFERER", "challenge_v2")
+  -- a shopper's click still stands the rule down
+  clean(req({ uri = "/shop/", args = "add-to-cart=3801", ua = CHROME, referer = "https://dreamworld.gr/shop/" }),
+    "promoted: a same-site click")
+  -- the CRAWLER redirect still follows (its verdict is logonly)
+  local _, _, _, _, hits = waf.check(req({ uri = "/shop/", args = "add-to-cart=3801", ua = META }))
+  check(waf.cart_crawl_redirect(hits) == true, "promoted: the CRAWLER redirect")
+  -- the operator's logonly turns the challenge off
+  set_only({ rule_wc_cart_get_crawl = "logonly" })
+  act(req({ uri = "/shop/", args = "add-to-cart=3801", ua = CHROME }), "rule at logonly", "NO_REFERER", "logonly")
+end
 
 set_only({ rule_wc_cart_get_crawl = "logonly" })
 
