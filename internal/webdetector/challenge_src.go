@@ -164,13 +164,15 @@ func (b *NginxBridge) challengeSources(fpID, ip, host, country string, asn uint)
 	if a := FingerprintPolicyForID(fpID); a == "challenge" || a == "challenge_v2" {
 		out = append(out, srcFP)
 	}
+	// The geo token covers the ip kind too (an address or CIDR policy); a
+	// deny is no challenge source.
 	geo := ""
 	if country != "" || asn != 0 {
-		geo = GeoPolicyAction(country, func() uint64 { return uint64(asn) })
+		geo = ClientPolicy(ip, country, func() uint64 { return uint64(asn) }).Action
 	} else {
 		geo = GeoPolicyActionForIP(ip)
 	}
-	if geo != "" {
+	if geo == "challenge" || geo == "challenge_v2" {
 		out = append(out, srcGeo)
 	}
 	// Only in enforce: in log mode the list challenged nobody, and a solve

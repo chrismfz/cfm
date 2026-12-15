@@ -2042,6 +2042,7 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 	mux.HandleFunc("/nginx/upload/scan", b.instrument("/nginx/upload/scan", b.handleUploadScanSync))
 	mux.HandleFunc("/nginx/events/batch", b.instrument("/nginx/events/batch", b.handleEventsBatch))
 	mux.HandleFunc("/nginx/fppolicy", b.instrument("/nginx/fppolicy", b.handleFpPolicy))
+	mux.HandleFunc("/nginx/ippolicy", b.instrument("/nginx/ippolicy", b.handleIPPolicy))
 	mux.HandleFunc("/nginx/edgeban", b.instrument("/nginx/edgeban", b.handleEdgeBan))
 	mux.HandleFunc("/nginx/lockdown", b.instrument("/nginx/lockdown", b.handleLockdownFeed))
 	mux.HandleFunc("/nginx/clearance/revoked", b.instrument("/nginx/clearance/revoked", b.handleClearanceRevoked))
@@ -2353,7 +2354,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	vhAction := "allow"
 
 	// Geo-policy challenge FLOOR (policy-kinds slice): a fleet-armed country/
-	// ASN policy (challenge tiers ONLY — the store drops a geo deny) raises
+	// ASN / ip policy (a deny: see policyDeny below) raises
 	// this request's baseline to challenge. Ordering is deliberate:
 	//   - after the static/host bypasses above (they always win);
 	//   - BEFORE the state read below, so an existing ipState entry (a real
@@ -2369,8 +2370,20 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	// suspicion): the M2M endpoint carve-out below must still clear it, or an
 	// armed country breaks every payment/webhook/API callback originating
 	// there (machine clients cannot solve a JS challenge — review finding).
-	geoFloored := false
-	if ga := GeoPolicyAction(country, func() uint64 { return uint64(lookupGeo().ASN) }); ga != "" {
+	//
+	// Since 2026-12-15 the same store carries the ip kind (an address or a
+	// CIDR) and a deny on every client kind (an operator's emergency lever
+	// from cfm-web, always with an expiry): policyDeny makes this decision a
+	// block that no per-IP entry, solved-ok state or exemption below softens
+	// (it is re-applied after them). The static/host bypasses above still
+	// win, as for every block here.
+	geoFloored, policyDeny := false, false
+	switch ph := ClientPolicy(ip, country, func() uint64 { return uint64(lookupGeo().ASN) }); ph.Action {
+	case "":
+	case "deny":
+		ipAction = "block"
+		policyDeny = true
+	default:
 		ipAction = "challenge"
 		geoFloored = true
 	}
@@ -2431,6 +2444,11 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	b.mu.RUnlock()
+	if policyDeny {
+		// An armed deny outranks a per-IP challenge entry and a solved-ok
+		// state (both read above); the exemptions below never soften a block.
+		ipAction = "block"
+	}
 
 	// Machine-to-machine API endpoints (WooCommerce REST, payment webhooks,
 	// known plugin integrations) are hit by non-browser clients that cannot

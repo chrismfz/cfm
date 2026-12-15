@@ -389,6 +389,15 @@ func (s ChallengeSolve) ConfirmLine() string {
 	if s.ConfirmFallback {
 		why = " confirm=fallback"
 	}
+	// confirm=arm: asked because a cfm-web policy armed with the click
+	// ("Challenge + click") covers the solve; v2_confirm_arm= names its kind.
+	if s.ConfirmArm != "" {
+		if s.ConfirmFallback {
+			why += " v2_confirm_arm=" + s.ConfirmArm // the fallback asked; the arm requires the click
+		} else {
+			why = " confirm=arm v2_confirm_arm=" + s.ConfirmArm
+		}
+	}
 	// confirm=would_ask: asked by the would_ask rule
 	// (challenge_confirm_ask.go), then ask_clk= (challenge_confirm_ask_clk.go)
 	// and the corpus readings (would_ask= and

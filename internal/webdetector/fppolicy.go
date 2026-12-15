@@ -29,6 +29,15 @@ package webdetector
 //                    behaves as challenge until the Rung-1 engine ships — the
 //                    stored intent is preserved, only the rung is capped.
 //
+// The client kinds (country, asn, and since 2026-12-15 ip: an address or a
+// CIDR) are matched daemon-side on the per-IP decision path (handleDecision,
+// ClientPolicy: the strongest covering policy wins): a challenge tier is a
+// floor for uncleared clients, a deny (allowed on these kinds since
+// 2026-12-15, the operator's emergency lever) a block, which also reaches a
+// cleared client at cfm.lua Step 2b (GET /nginx/ippolicy, handleIPPolicy).
+// Confirm ("Challenge + click") on a challenge_v2 policy of any kind asks the
+// covered solve for the confirm button's click (policyConfirmArm).
+//
 // Guardrails: FP_POLICY=0 ([webdetector]) disarms lookups node-wide (the
 // store keeps pulling, answers go empty); FP_POLICY_ALLOW_FPS exempts ids
 // (operator escape hatch, like the solver-farm ALLOW_FPS); expires_at is
@@ -40,6 +49,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/netip"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,11 +67,37 @@ import (
 // matched daemon-side on the per-IP decision path) or "asn" (AS number
 // digits, likewise). An empty Kind reads as "tls" (older feed).
 type FingerprintPolicy struct {
-	ID        string
-	Kind      string // "tls" (default) | "country" | "asn"
-	Action    string // "deny" | "challenge" | "challenge_v2"
+	ID     string
+	Kind   string // "tls" (default) | "country" | "asn" | "ip"
+	Action string // "deny" | "challenge" | "challenge_v2"
+	// Confirm (cfm-web's "Challenge + click"): a solve covered by this
+	// policy must also click the confirm step's button (challenge_confirm.go,
+	// policyConfirmArm), whatever input it reports. Meaningful on
+	// challenge_v2 only; SetFingerprintPolicies clears it on any other
+	// action. An older node ignores the feed field and serves the plain
+	// challenge_v2: a missed upgrade loses the click, never the challenge.
+	Confirm   bool
 	ExpiresAt time.Time
 }
+
+// ipPolicy is one armed "ip" kind policy: an address or a CIDR. Every live
+// prefix holding an address is considered (ClientPolicy), the strongest wins.
+type ipPolicy struct {
+	prefix netip.Prefix
+	p      FingerprintPolicy
+}
+
+// ipPolicyMax bounds the ip kind: an emergency lever, scanned linearly per
+// lookup. A larger set is truncated (the strongest kept) with a log line.
+const ipPolicyMax = 5000
+
+// ipPolicyMinBits4 / ipPolicyMinBits6: the widest prefix an ip policy may
+// cover (a /0 deny would refuse every visitor; a country or an ASN is the
+// lever for that much). A wider one is dropped.
+const (
+	ipPolicyMinBits4 = 8
+	ipPolicyMinBits6 = 16
+)
 
 // fpPolicyEdgeCacheTTL is what the lookup response tells the edge to cache
 // the answer for (seconds). Policy changes (arm/disarm centrally) propagate in
@@ -78,7 +115,8 @@ type fpPolicyState struct {
 	mu        sync.RWMutex
 	byID      map[string]FingerprintPolicy
 	byCountry map[string]FingerprintPolicy // ISO-2 → challenge-tier policy
-	byASN     map[uint64]FingerprintPolicy // AS number → challenge-tier policy
+	byASN     map[uint64]FingerprintPolicy // AS number → policy
+	byIP      []ipPolicy                   // address / CIDR → policy, most specific first
 	enabled   bool
 	allow     map[string]bool // ids never enforced (operator escape hatch)
 	lastSet   time.Time
@@ -106,14 +144,14 @@ var fpPolicyLogf = logging.Logf
 
 var fpPolicies = fpPolicyState{enabled: true}
 
-// geoPolicyActions: the actions a country/asn policy may carry — CHALLENGE
-// TIERS ONLY. cfm-web refuses a geo deny at arm time AND withholds it at
-// serve time; this is the node's own third gate (doctrine: a whole country in
-// 403 is the authoritarian failure mode — never enforceable here).
-var geoPolicyActions = map[string]bool{
-	"challenge":    true,
-	"challenge_v2": true,
-}
+// geoPolicyActions: the actions a country / asn / ip policy may carry. Until
+// 2026-12-15 a country or ASN deny was refused here (and at arm and serve in
+// cfm-web): a whole country in 403 leaves its people no way through. The
+// operator decided on 2026-12-15 to allow it as an EMERGENCY lever, armed
+// from cfm-web with an expiry, for what the web detector does not see; the
+// challenge tiers (with or without the click) stay the lever that leaves
+// people a way through.
+var geoPolicyActions = fpPolicyActions
 
 // SetFingerprintPolicies replaces the whole policy set (the pull is a full
 // snapshot, mirroring the blocklist feeds — a disarmed policy disappears from
@@ -124,35 +162,45 @@ func SetFingerprintPolicies(ps []FingerprintPolicy) {
 	byID := make(map[string]FingerprintPolicy, len(ps))
 	byCountry := map[string]FingerprintPolicy{}
 	byASN := map[uint64]FingerprintPolicy{}
+	var byIP []ipPolicy
 	dropped := 0
 	for _, p := range ps {
 		id := strings.ToLower(strings.TrimSpace(p.ID))
 		if id == "" {
 			continue
 		}
+		p.Confirm = p.Confirm && p.Action == "challenge_v2"
 		switch strings.ToLower(strings.TrimSpace(p.Kind)) {
 		case "", "tls":
 			if !fpPolicyActions[p.Action] {
 				dropped++
 				continue
 			}
-			byID[id] = FingerprintPolicy{ID: id, Kind: "tls", Action: p.Action, ExpiresAt: p.ExpiresAt}
+			byID[id] = FingerprintPolicy{ID: id, Kind: "tls", Action: p.Action, Confirm: p.Confirm, ExpiresAt: p.ExpiresAt}
 		case "country":
-			// Challenge tiers only (geoPolicyActions) — a deny here is a
-			// doctrine violation upstream and is dropped, never enforced.
 			cc := strings.ToUpper(id)
 			if len(cc) != 2 || !geoPolicyActions[p.Action] {
 				dropped++
 				continue
 			}
-			byCountry[cc] = FingerprintPolicy{ID: cc, Kind: "country", Action: p.Action, ExpiresAt: p.ExpiresAt}
+			byCountry[cc] = FingerprintPolicy{ID: cc, Kind: "country", Action: p.Action, Confirm: p.Confirm, ExpiresAt: p.ExpiresAt}
 		case "asn":
 			n, err := strconv.ParseUint(id, 10, 32)
 			if err != nil || n == 0 || !geoPolicyActions[p.Action] {
 				dropped++
 				continue
 			}
-			byASN[n] = FingerprintPolicy{ID: id, Kind: "asn", Action: p.Action, ExpiresAt: p.ExpiresAt}
+			byASN[n] = FingerprintPolicy{ID: id, Kind: "asn", Action: p.Action, Confirm: p.Confirm, ExpiresAt: p.ExpiresAt}
+		case "ip":
+			// An address or a CIDR, matched exactly as written (an IPv6
+			// client's /64 is armed as that /64 by cfm-web, never widened
+			// here).
+			pfx, ok := parseIPPolicyTarget(id)
+			if !ok || !geoPolicyActions[p.Action] {
+				dropped++
+				continue
+			}
+			byIP = append(byIP, ipPolicy{prefix: pfx, p: FingerprintPolicy{ID: pfx.String(), Kind: "ip", Action: p.Action, Confirm: p.Confirm, ExpiresAt: p.ExpiresAt}})
 		default:
 			// Unknown kind from a newer cfm-web: never enforce what this node
 			// does not understand.
@@ -160,23 +208,41 @@ func SetFingerprintPolicies(ps []FingerprintPolicy) {
 		}
 	}
 
-	total := len(byID) + len(byCountry) + len(byASN)
+	// Over the cap, the strongest are kept (an emergency deny before a
+	// challenge), the most specific first among equals.
+	sort.SliceStable(byIP, func(i, j int) bool {
+		if ri, rj := policyRank(byIP[i].p), policyRank(byIP[j].p); ri != rj {
+			return ri > rj
+		}
+		return byIP[i].prefix.Bits() > byIP[j].prefix.Bits()
+	})
+	truncated := 0
+	if len(byIP) > ipPolicyMax {
+		truncated = len(byIP) - ipPolicyMax
+		byIP = byIP[:ipPolicyMax]
+	}
+
+	total := len(byID) + len(byCountry) + len(byASN) + len(byIP)
 	fpPolicies.mu.Lock()
 	changed := total != fpPolicies.lastSize
 	fpPolicies.byID = byID
 	fpPolicies.byCountry = byCountry
 	fpPolicies.byASN = byASN
+	fpPolicies.byIP = byIP
 	fpPolicies.lastSet = time.Now()
 	fpPolicies.lastSize = total
 	geoLine := noteGeoDegradationLocked()
 	fpPolicies.mu.Unlock()
 
 	if dropped > 0 {
-		logging.Logf("[fppolicy] dropped %d policies with unknown/ineligible kind or action (newer cfm-web, or a geo deny)", dropped)
+		logging.Logf("[fppolicy] dropped %d policies with unknown/ineligible kind, target or action (newer cfm-web?)", dropped)
+	}
+	if truncated > 0 {
+		logging.Logf("[fppolicy] WARNING: %d ip policies over the %d cap were not loaded (the weakest)", truncated, ipPolicyMax)
 	}
 	if changed {
-		logging.Logf("[fppolicy] policy set updated: %d armed (%d tls, %d country, %d asn)",
-			total, len(byID), len(byCountry), len(byASN))
+		logging.Logf("[fppolicy] policy set updated: %d armed (%d tls, %d country, %d asn, %d ip)",
+			total, len(byID), len(byCountry), len(byASN), len(byIP))
 	}
 	if geoLine != "" {
 		fpPolicyLogf("%s", geoLine)
@@ -208,24 +274,31 @@ func ConfigureFingerprintPolicyEnforcement(enabled bool, allowIDs []string) {
 // when nothing is armed, the policy expired, the id is operator-exempt, or
 // enforcement is disabled. Cheap (one RLock + map read) — hot-path safe.
 func FingerprintPolicyForID(id string) string {
+	p, _ := fingerprintPolicy(id)
+	return p.Action
+}
+
+// fingerprintPolicy is FingerprintPolicyForID's whole live policy (ok false,
+// zero policy when none applies).
+func fingerprintPolicy(id string) (FingerprintPolicy, bool) {
 	if id == "" {
-		return ""
+		return FingerprintPolicy{}, false
 	}
 	id = strings.ToLower(id)
 
 	fpPolicies.mu.RLock()
 	defer fpPolicies.mu.RUnlock()
 	if !fpPolicies.enabled || fpPolicies.allow[id] {
-		return ""
+		return FingerprintPolicy{}, false
 	}
 	p, ok := fpPolicies.byID[id]
 	if !ok {
-		return ""
+		return FingerprintPolicy{}, false
 	}
 	if !p.ExpiresAt.IsZero() && !p.ExpiresAt.After(time.Now()) {
-		return ""
+		return FingerprintPolicy{}, false
 	}
-	return p.Action
+	return p, true
 }
 
 // SetFingerprintPolicyGeoResolver wires the IP→(countryISO, asn) resolver the
@@ -389,52 +462,159 @@ func geoPolicyLive(p FingerprintPolicy, ok bool) string {
 	return p.Action
 }
 
-// GeoPolicyAction returns the armed challenge-tier action for a request's
-// country/ASN, or "". The country check is map-read cheap; asnFn is consulted
-// ONLY when ASN policies exist and the country missed, so a fleet with no ASN
-// policies pays nothing for the (potentially mmdb-backed) ASN resolution.
-// Honours the FP_POLICY master knob like the fingerprint grain.
-// PRECEDENCE: a country hit wins over an ASN hit — so with country=challenge
-// AND asn=challenge_v2 both matching one client, the country's plain
-// challenge is the answer and the Rung-1 verify gate does not bite. Arm the
-// country itself at challenge_v2 if the teeth are wanted there.
-func GeoPolicyAction(country string, asnFn func() uint64) string {
+// PolicyHit is the armed policy that covers a client: its action, whether it
+// asks for the click (Confirm), and which kind and target armed it. The zero
+// value means nothing is armed.
+type PolicyHit struct {
+	Action  string
+	Confirm bool
+	Kind    string // "tls" | "country" | "asn" | "ip"
+	ID      string
+}
+
+// policyRank orders policies by strength: deny > challenge_v2 with the click
+// > challenge_v2 > challenge. When several policies cover one client (an ip,
+// its country and its ASN), the strongest decides.
+func policyRank(p FingerprintPolicy) int {
+	switch p.Action {
+	case "deny":
+		return 4
+	case "challenge_v2":
+		if p.Confirm {
+			return 3
+		}
+		return 2
+	case "challenge":
+		return 1
+	}
+	return 0
+}
+
+// livePolicy is geoPolicyLive for a whole policy: ok and not expired.
+func livePolicy(p FingerprintPolicy, ok bool) bool {
+	return geoPolicyLive(p, ok) != ""
+}
+
+// parseIPPolicyTarget reads an ip policy target: an address (a /32 or /128)
+// or a CIDR, masked to its network.
+func parseIPPolicyTarget(s string) (netip.Prefix, bool) {
+	if strings.Contains(s, "/") {
+		pfx, err := netip.ParsePrefix(s)
+		if err != nil {
+			return netip.Prefix{}, false
+		}
+		pfx = pfx.Masked()
+		if pfx.Addr().Is4In6() {
+			return netip.Prefix{}, false
+		}
+		if (pfx.Addr().Is4() && pfx.Bits() < ipPolicyMinBits4) || (pfx.Addr().Is6() && pfx.Bits() < ipPolicyMinBits6) {
+			return netip.Prefix{}, false
+		}
+		return pfx, true
+	}
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Prefix{}, false
+	}
+	a = a.Unmap()
+	return netip.PrefixFrom(a, a.BitLen()), true
+}
+
+// ClientPolicy returns the strongest armed policy covering a client: its
+// address (the ip kind), its country, or its ASN. asnFn is consulted ONLY
+// when ASN policies exist, so a fleet with none pays nothing for the
+// (potentially mmdb-backed) ASN resolution. Honours the FP_POLICY master
+// knob like the fingerprint grain. Before 2026-12-15 a country hit won over
+// an ASN hit whatever their tiers; the strongest now wins (policyRank), so an
+// emergency ASN deny is not softened by a country challenge.
+func ClientPolicy(ip, country string, asnFn func() uint64) PolicyHit {
 	fpPolicies.mu.RLock()
 	defer fpPolicies.mu.RUnlock()
-	if !fpPolicies.enabled || (len(fpPolicies.byCountry) == 0 && len(fpPolicies.byASN) == 0) {
-		return ""
+	if !fpPolicies.enabled || (len(fpPolicies.byCountry) == 0 && len(fpPolicies.byASN) == 0 && len(fpPolicies.byIP) == 0) {
+		return PolicyHit{}
 	}
-	if country != "" {
-		p, ok := fpPolicies.byCountry[strings.ToUpper(country)]
-		if a := geoPolicyLive(p, ok); a != "" {
-			return a
+	var best FingerprintPolicy
+	consider := func(p FingerprintPolicy, ok bool) {
+		if livePolicy(p, ok) && policyRank(p) > policyRank(best) {
+			best = p
 		}
 	}
-	if len(fpPolicies.byASN) > 0 && asnFn != nil {
-		if n := asnFn(); n != 0 {
-			p, ok := fpPolicies.byASN[n]
-			if a := geoPolicyLive(p, ok); a != "" {
-				return a
+	if len(fpPolicies.byIP) > 0 && ip != "" {
+		if a, err := netip.ParseAddr(ip); err == nil {
+			a = a.Unmap()
+			// Every live prefix holding the address counts: a narrower
+			// challenge must not hide a broader emergency deny.
+			for _, e := range fpPolicies.byIP {
+				if e.prefix.Contains(a) {
+					consider(e.p, true)
+				}
 			}
 		}
 	}
-	return ""
+	if country != "" {
+		p, ok := fpPolicies.byCountry[strings.ToUpper(country)]
+		consider(p, ok)
+	}
+	if len(fpPolicies.byASN) > 0 && asnFn != nil && policyRank(best) < 4 {
+		if n := asnFn(); n != 0 {
+			p, ok := fpPolicies.byASN[n]
+			consider(p, ok)
+		}
+	}
+	if best.Action == "" {
+		return PolicyHit{}
+	}
+	return PolicyHit{Action: best.Action, Confirm: best.Confirm, Kind: best.Kind, ID: best.ID}
 }
 
-// GeoPolicyActionForIP resolves an IP's country/ASN via the wired resolver
-// and returns the armed action (""). Verify-side use (the Rung-1 v2 gate on
-// solves). NewEngine wires a live mmdb read (microseconds, no DNS), the same
-// source as the solve line's cc=/asn=.
-func GeoPolicyActionForIP(ip string) string {
+// GeoPolicyAction returns the armed action for a request's country/ASN, or
+// "" (ClientPolicy without an address).
+func GeoPolicyAction(country string, asnFn func() uint64) string {
+	return ClientPolicy("", country, asnFn).Action
+}
+
+// ClientPolicyForIP resolves an IP's country/ASN via the wired resolver and
+// returns the strongest armed policy covering it (the ip kind needs no
+// resolver). Verify-side use (the Rung-1 v2 gate and the click on solves).
+// NewEngine wires a live mmdb read (microseconds, no DNS), the same source as
+// the solve line's cc=/asn=.
+func ClientPolicyForIP(ip string) PolicyHit {
 	fpPolicies.mu.RLock()
 	resolver := fpPolicies.geoResolver
-	empty := len(fpPolicies.byCountry) == 0 && len(fpPolicies.byASN) == 0
+	noGeo := len(fpPolicies.byCountry) == 0 && len(fpPolicies.byASN) == 0
+	noIP := len(fpPolicies.byIP) == 0
 	fpPolicies.mu.RUnlock()
-	if resolver == nil || empty || ip == "" {
-		return ""
+	if ip == "" || (noGeo && noIP) {
+		return PolicyHit{}
 	}
-	country, asn := resolver(ip)
-	return GeoPolicyAction(country, func() uint64 { return asn })
+	var country string
+	var asn uint64
+	if resolver != nil && !noGeo {
+		country, asn = resolver(ip)
+	}
+	return ClientPolicy(ip, country, func() uint64 { return asn })
+}
+
+// GeoPolicyActionForIP is ClientPolicyForIP's action ("" when none).
+func GeoPolicyActionForIP(ip string) string {
+	return ClientPolicyForIP(ip).Action
+}
+
+// policyConfirmArm names the armed policy that asks this solve for the click
+// (cfm-web's "Challenge + click"): "tls" for the solve's fingerprint, else
+// the kind ("ip", "country", "asn") of the strongest policy covering its
+// address when that policy carries the click. "" when none does. Read by the
+// verify's confirm step (challenge_server.go).
+func policyConfirmArm(fpID, ip string) string {
+	if fpID != "" {
+		if p, ok := fingerprintPolicy(fpID); ok && p.Confirm {
+			return "tls"
+		}
+	}
+	if h := ClientPolicyForIP(ip); h.Confirm {
+		return h.Kind
+	}
+	return ""
 }
 
 // handleFpPolicy answers the edge's per-fingerprint lookup:
@@ -467,4 +647,109 @@ func (b *NginxBridge) handleFpPolicy(w http.ResponseWriter, r *http.Request) {
 		"id":     id,
 		"ttl":    fpPolicyEdgeCacheTTL,
 	})
+}
+
+// clientDenyArmedLocked reports whether any live ip / country / asn policy is
+// a deny. Caller holds at least RLock.
+func clientDenyArmedLocked() bool {
+	if !fpPolicies.enabled {
+		return false
+	}
+	for _, e := range fpPolicies.byIP {
+		if e.p.Action == "deny" && livePolicy(e.p, true) {
+			return true
+		}
+	}
+	for _, p := range fpPolicies.byCountry {
+		if p.Action == "deny" && livePolicy(p, true) {
+			return true
+		}
+	}
+	for _, p := range fpPolicies.byASN {
+		if p.Action == "deny" && livePolicy(p, true) {
+			return true
+		}
+	}
+	return false
+}
+
+// handleIPPolicy answers the edge's clearance-path lookup (cfm.lua Step 2b,
+// cfm_fppolicy.lua lookup_ip):
+//
+//	GET /nginx/ippolicy?ip=<client address>&host=<host>&country=<edge ISO-2>
+//	→ {"action":"deny"|"", "armed":true|false, "ttl":30}
+//
+// A client holding a clearance cookie never reaches the decision path, where
+// an ip / country / asn deny is enforced (handleDecision, policyDeny), so the
+// edge asks here before it honours the cookie. armed says whether ANY client
+// deny is live: when none is, the edge caches that for ttl and asks nothing
+// per client, so a node with no deny armed pays one lookup per ttl. Only a
+// deny is answered; the challenge tiers stay a floor for uncleared clients.
+// Fail-open like the fingerprint lookup: a missing ip answers "".
+func (b *NginxBridge) handleIPPolicy(w http.ResponseWriter, r *http.Request) {
+	if !b.checkToken(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	fpPolicies.mu.RLock()
+	armed := clientDenyArmedLocked()
+	fpPolicies.mu.RUnlock()
+	action := ""
+	if armed {
+		q := r.URL.Query()
+		ip := strings.TrimSpace(q.Get("ip"))
+		host := normalizeHost(q.Get("host"))
+		// The decision path's bypasses win here too, so a client is never
+		// refused with a cookie where it is allowed without one: IGNORE_IPS
+		// / IGNORE_NETS and the host bypass (CHALLENGE_HOST_BYPASS).
+		if ip != "" && !b.bypassed(ip) && (host == "" || b.hostBypassFunc == nil || !b.hostBypassFunc(host)) {
+			if clientPolicyDeny(ip, strings.TrimSpace(q.Get("country"))) {
+				action = "deny"
+			}
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"action": action,
+		"armed":  armed,
+		"ttl":    fpPolicyEdgeCacheTTL,
+	})
+}
+
+// clientPolicyDeny reports whether a live deny covers ip: the country the
+// edge resolved (the decision path's source) when it sent one, else the
+// daemon's own resolver's, and the ASN from the daemon's resolver.
+func clientPolicyDeny(ip, edgeCountry string) bool {
+	fpPolicies.mu.RLock()
+	resolver := fpPolicies.geoResolver
+	fpPolicies.mu.RUnlock()
+	country, asn := "", uint64(0)
+	if resolver != nil {
+		country, asn = resolver(ip)
+	}
+	if edgeCountry != "" {
+		country = edgeCountry
+	}
+	return ClientPolicy(ip, country, func() uint64 { return asn }).Action == "deny"
+}
+
+// isClientPolicyDeny403 reports whether rec is the edge's 403 for a client a
+// live ip / country / asn deny covers (cfm.lua Step 2b, or a decision-path
+// block from policyDeny): both are logged as plain "cfm_block". The 403
+// counters skip it (skip403), as they skip the proxied IP filter's: counting
+// an operator's expiring emergency deny would turn every visitor of a denied
+// ASN into this node's own nft ban, outliving the policy. Asked only for a
+// 403 cfm_block while a client deny is armed; an in-memory and mmdb lookup.
+func isClientPolicyDeny403(rec LogRec) bool {
+	if rec.Status != 403 || rec.UpstreamName != "cfm_block" {
+		return false
+	}
+	fpPolicies.mu.RLock()
+	armed := clientDenyArmedLocked()
+	fpPolicies.mu.RUnlock()
+	return armed && clientPolicyDeny(rec.IP, "")
 }

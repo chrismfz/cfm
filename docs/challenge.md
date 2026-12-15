@@ -377,7 +377,7 @@ waiver and the fallback). Removing them ("PR C") was rejected on 2026-12-07.
 | Grain | Covers | Waiver | Fallback | Rescue | State, since | Knob |
 |---|---|---|---|---|---|---|
 | `fp` | An operator-armed `challenge_v2` fingerprint policy. It only scores; a farm that passes under the fail score (`d9d37bc0`: 1 995 solves at hs 90) passes it too, and only `deny` would stop it (D2) | no | no | yes | ENFORCING, 2026-09-19 | `FP_POLICY`, `FP_POLICY_ALLOW_FPS` |
-| `geo` | An operator-armed country / ASN policy at `challenge_v2`. Challenge tiers only: a geo `deny` is refused at arm, serve and ingest. Verify reads the live mmdb (since 2026-09-23) | yes | yes | yes | ENFORCING, 2026-09-20 | `FP_POLICY` |
+| `geo` | An operator-armed country / ASN / ip (address or CIDR, since 2026-12-15) policy at `challenge_v2`. A `deny` on these kinds blocks on the decision path since 2026-12-15 (emergency lever, operator decision); before, it was refused at arm, serve and ingest. Verify reads the live mmdb (since 2026-09-23) | yes | yes | yes | ENFORCING, 2026-09-20 | `FP_POLICY` |
 | `vhost` | A manual vhost arm (always v2 since 2026-12-07), or an automatic one whose source `CHALLENGE_V2_AUTO_VHOST` arms | yes | yes | yes | ENFORCING, 2026-09-22 / 09-29 | `challenge remove` / exclude per vhost; `CHALLENGE_V2_AUTO_VHOST = off` |
 | `mark` | A rung mark: a traffic rule at `challenge_v2` (per ip+host, TTL 15 m, cap 8 192); a WAF rule at `challenge_v2` (per IP); a malpath challenge (per IP, own store). Web-scope verifies only | no (strict) | no | yes | ENFORCING, 2026-09-22 / 09-29 / 10-22 | per rule; `CHALLENGE_V2_PATHS` |
 | `unsolicited` | A web solve no live challenge covers (`src=-`): a farm pre-solving on a fresh IP to bank a cookie. A failing one is withheld (303 to `next`, no cookie), never refused. Read before shipping: 6 333 such would-fails, 97 % farm | yes | no | yes | ENFORCING, 2026-11-18 | `CHALLENGE_V2_UNSOLICITED` |
@@ -484,7 +484,7 @@ store full` shows up live.
 | Confirm fallback | §6 (a would-be reject) | ENFORCING, 2026-11-25 | `CHALLENGE_V2_FALLBACK` |
 | would_ask ask (`confirm=would_ask`) | §7.2 | ENFORCING, 2026-12-03 (#1886) | `CHALLENGE_V2_CONFIRM_ASK` |
 | `CHALLENGE_V2_CONFIRM = auto` armed from S3 (S5) | — | REJECTED 2026-12-07: the ask covered it (52 924 of 54 679 confirms in 8 days) | — |
-| `confirm` action in the fingerprint policy (C1) | Every no-input solve of one armed fingerprint, on any vhost | OPEN (§14) | — |
+| "Challenge + click": `confirm` on a cfm-web policy at `challenge_v2` (C1, `policyConfirmArm`) | Every web solve the policy covers (fingerprint, ip / CIDR, country, ASN), **input or not**: the re-post passes only with the button's click (`X-CFM-Click`). A verified good bot is spared except under a fingerprint arm. Logs `confirm=arm v2_confirm_arm=<tls\|ip\|country\|asn>` on the ask, `v2_confirm_arm=` after `v2_confirm=clicked` | BUILT 2026-12-15, armed from cfm-web only, always with an expiry | `FP_POLICY` (kills every policy) |
 
 **Evidence.**
 
@@ -854,7 +854,7 @@ tells.
 | open | **Cookie ↔ stack and in-request contradictions** (N6 step 4) | After 1–2 weeks of JA4 corpus: may a contradiction raise to a challenge (§1.2)? Name the known interceptors (`1711a4c0508c`, `2ec1d3ef0f25`, Cisco Umbrella …) so they never count |
 | open | **R1** challenge prior from IP reputation (operator-armed, default off) | R0's measured FP rate (R0 exit: 4 weeks from 2026-12-01) |
 | open | **R2** edge 403 for a corroborated datacenter key (≥ 2 nodes) | A clean month of R1 |
-| open | **C1** `confirm` action in the fingerprint policy | For one farm fingerprint (c28caa00, and the `5b6cecc9` bot fingerprint that no member covers). Scope care: `c28caa00` is also Greek Android Chrome (3 206 e-nautilia.gr readers asked in 4 h); it needs desktop-only or named vhosts |
+| built 2026-12-15 | **C1** "Challenge + click" (`confirm` on a `challenge_v2` policy: fingerprint, ip, country, ASN; §7.1) | An emergency lever the operator arms in cfm-web with an expiry. Scope care stays: `c28caa00` is also Greek Android Chrome (3 206 e-nautilia.gr readers asked in 4 h), so a fleet-wide click on it costs people a click; per-vhost scoping is not built. A client already cleared passes a challenge or click policy until its cookie expires (60 m); a deny reaches it at once (`cfm.lua` Step 2b asks `/nginx/ippolicy` while a client deny is armed) |
 | open | **C3** the click's shape (`v2_clk`) as a tell | Once farms click: farm clicks against people's; never alone |
 | open | **C5** `challenge_ask_missed` into R0 | The node side is built; the cfm-web signal type, then a read of who leaves asks unclicked on many vhosts |
 | open | **Candidate 5** `CHALLENGE_V2_ENFORCE` | A switch that turns rejects into `would_v2` and keeps the telemetry |
@@ -944,7 +944,7 @@ Parse every line by key: fields are appended over time.
 The humanity suffix, in order:
 
 1. `hs tells sig`;
-2. `v2 v2_via v2_waived v2_rescued v2_confirm v2_confirm_ms v2_confirm_shadow v2_clk`;
+2. `v2 v2_via v2_waived v2_rescued v2_confirm v2_confirm_ms v2_confirm_arm v2_confirm_shadow v2_clk`;
 3. the corpus:
    - `dev_nets`;
    - `ua_ch tz tz_cc lang lang_hdr scr cvh cv_nets fnt fnt_os`;
@@ -965,9 +965,10 @@ The humanity suffix, in order:
 | `v2_waived` / `v2_waiver_miss` | Waived crawler / why a crawler-looking PTR was not | solved / reject |
 | `v2_rescued` | `input` or `confirm` | solved, `would_v2` |
 | `v2_confirm`, `v2_confirm_ms` | `clicked`, and ms from the ask | solved |
+| `v2_confirm_arm` | The cfm-web policy that asked for the click: `tls` / `ip` / `country` / `asn` (§7.1, C1) | confirm, solved, rows |
 | `v2_confirm_shadow` | `key_only` / `no_click` | solved, `post_solve` |
 | `v2_clk` | The click's shape | solved |
-| `confirm` | The ask's source: `fallback` / `would_ask` | confirm |
+| `confirm` | The ask's source: `fallback` / `would_ask` / `arm` | confirm |
 | `would_ask`, `would_ask_in=key` / `=ptr1`, `ask_ctx`, `would_ask_weak` | Members, key-only / one-pointermove-no-movement marker, vhost context, weak members | solved, confirm |
 | `ask_clk`, `would_skip_clk`, `ask_skip` | Vhost click share; C6 skip | confirm, solved |
 | `ask_noctx` | The noctx rule would have asked (shadow) | solved |

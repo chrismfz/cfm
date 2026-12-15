@@ -149,19 +149,16 @@ func TestGeoPolicyStoreAndLookup(t *testing.T) {
 	SetFingerprintPolicies([]FingerprintPolicy{
 		{ID: "gr", Kind: "country", Action: "challenge_v2"},
 		{ID: "6799", Kind: "asn", Action: "challenge"},
-		{ID: "US", Kind: "country", Action: "deny"},         // geo deny → dropped (doctrine)
+		{ID: "US", Kind: "country", Action: "deny"},         // geo deny: allowed since 2026-12-15 (emergency lever)
 		{ID: "DE", Kind: "country", Action: "challenge", ExpiresAt: time.Now().Add(-time.Minute)}, // expired
 		{ID: "notanasn", Kind: "asn", Action: "challenge"},  // unparseable → dropped
 		{ID: "FR", Kind: "wat", Action: "challenge"},        // unknown kind → dropped
 	})
 
-	// Country match (case-insensitive), before any ASN work.
-	asnCalls = 0
+	// Country match (case-insensitive); the strongest policy wins, and the
+	// country's challenge_v2 outranks AS6799's challenge.
 	if got := GeoPolicyAction("gr", asnFn); got != "challenge_v2" {
 		t.Fatalf("country lookup got %q", got)
-	}
-	if asnCalls != 0 {
-		t.Fatalf("asnFn consulted despite country hit")
 	}
 
 	// Country miss → ASN match.
@@ -169,9 +166,14 @@ func TestGeoPolicyStoreAndLookup(t *testing.T) {
 		t.Fatalf("asn lookup got %q", got)
 	}
 
-	// Geo deny was dropped, expired country answers nothing.
-	if got := GeoPolicyAction("US", func() uint64 { return 0 }); got != "" {
-		t.Fatalf("geo deny must never be enforceable, got %q", got)
+	// A country deny is enforced (operator decision 2026-12-15); an expired
+	// country answers nothing.
+	asnCalls = 0
+	if got := GeoPolicyAction("US", asnFn); got != "deny" {
+		t.Fatalf("country deny got %q", got)
+	}
+	if asnCalls != 0 {
+		t.Fatalf("asnFn consulted although a deny already decided")
 	}
 	if got := GeoPolicyAction("DE", func() uint64 { return 0 }); got != "" {
 		t.Fatalf("expired country policy answered %q", got)

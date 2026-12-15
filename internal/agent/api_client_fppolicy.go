@@ -25,8 +25,9 @@ import (
 // wiring in cmd/cfm converts.
 type FingerprintPolicyRow struct {
 	Fingerprint string
-	Kind        string // "" reads as "tls"; "country"/"asn" are the geo kinds
+	Kind        string // "" reads as "tls"; "country"/"asn"/"ip" are the client kinds
 	Action      string
+	Confirm     bool      // "Challenge + click": the solve must also click the confirm button
 	ExpiresAt   time.Time // zero = until disarmed
 }
 
@@ -54,10 +55,11 @@ func (c *APIClient) FetchFingerprintPolicies(ctx context.Context) ([]Fingerprint
 
 	var out struct {
 		Policies []struct {
-			Fingerprint string `json:"fingerprint"`
-			PolicyKind  string `json:"policy_kind"` // absent on older cfm-web → tls
-			Action      string `json:"action"`
-			ExpiresAt   string `json:"expires_at"`
+			Fingerprint string   `json:"fingerprint"`
+			PolicyKind  string   `json:"policy_kind"` // absent on older cfm-web → tls
+			Action      string   `json:"action"`
+			Confirm     flexBool `json:"confirm"` // absent on older cfm-web → false
+			ExpiresAt   string   `json:"expires_at"`
 		} `json:"policies"`
 	}
 	if err := json.Unmarshal(b, &out); err != nil {
@@ -66,7 +68,7 @@ func (c *APIClient) FetchFingerprintPolicies(ctx context.Context) ([]Fingerprint
 
 	rows := make([]FingerprintPolicyRow, 0, len(out.Policies))
 	for _, p := range out.Policies {
-		row := FingerprintPolicyRow{Fingerprint: p.Fingerprint, Kind: p.PolicyKind, Action: p.Action}
+		row := FingerprintPolicyRow{Fingerprint: p.Fingerprint, Kind: p.PolicyKind, Action: p.Action, Confirm: bool(p.Confirm)}
 		if p.ExpiresAt != "" {
 			// cfm-web emits ISO-8601; a malformed value degrades to
 			// permanent-until-next-pull (the feed re-validates server-side and
@@ -78,4 +80,20 @@ func (c *APIClient) FetchFingerprintPolicies(ctx context.Context) ([]Fingerprint
 		rows = append(rows, row)
 	}
 	return rows, nil
+}
+
+// flexBool reads a JSON boolean the way PHP may send one: true / false, 1 /
+// 0, or those as strings. Anything else reads false. A strict bool would fail
+// the WHOLE feed decode on a 1 (Laravel casts a tinyint column to an int when
+// it is not declared boolean) and leave the node with no policy at all.
+type flexBool bool
+
+func (f *flexBool) UnmarshalJSON(b []byte) error {
+	switch strings.Trim(strings.TrimSpace(string(b)), `"`) {
+	case "true", "1":
+		*f = true
+	default:
+		*f = false
+	}
+	return nil
 }

@@ -210,4 +210,73 @@ function M.lookup(deps)
   return action, id ~= "" and id or nil
 end
 
+-- ── Client deny at the clearance fast path (cfm.lua Step 2b) ──────────────
+--
+-- A deny armed on an address / CIDR, a country or an ASN (cfm-web's
+-- emergency lever) is enforced by the daemon on the decision path, which a
+-- client holding a clearance cookie never reaches: without this, a farm that
+-- had already solved kept passing until its cookie expired. The daemon
+-- answers GET /nginx/ippolicy?ip= with the client's action ("deny" or "")
+-- and with whether ANY client deny is armed at all. While none is, that is
+-- cached node-wide (ippn|) for the answer's ttl and no client is asked, so a
+-- node with nothing armed pays one RPC per ttl. While one is, each cleared
+-- client is asked once per ttl (ipp|<ip>), under its own per-second budget
+-- (over it, fail open: the cookie is honoured, as before this step). A deny
+-- answer is kept IP_DENY_TTL, longer than a no-action one, so a farm of
+-- many cleared addresses is denied progressively and stays denied instead
+-- of being re-asked against the budget every ttl; a disarm reaches an
+-- already denied cleared client up to IP_DENY_TTL late (the decision path,
+-- uncleared clients, follows at once).
+-- Fail-open on every error, like the fingerprint lookup.
+local IP_RPC_BUDGET = 200
+local IP_DENY_TTL = 120
+
+-- lookup_ip answers "deny" or "" for a cleared client.
+--   deps.ip       the client address
+--   deps.host     the request host (the daemon applies its host bypass)
+--   deps.country  the edge's ISO-2 for the client, if any
+--   deps.sh       the shared dict (nil degrades to per-request RPC)
+--   deps.rpc  function(path) -> body|nil, err
+function M.lookup_ip(deps)
+  local ip = deps and deps.ip
+  if type(ip) ~= "string" or ip == "" then return "" end
+  local sh = deps.sh
+  if sh then
+    if sh:get("ippn|") then return "" end -- nothing armed node-wide
+    local cached = sh:get("ipp|" .. ip .. "|" .. (deps.host or ""))
+    if cached then return cached == "deny" and "deny" or "" end
+    local n = shd.incr(sh, "ipp|rpc_budget", 1, 1)
+    if n and n > IP_RPC_BUDGET then return "" end
+  end
+  local path = "/nginx/ippolicy?ip=" .. ngx.escape_uri(ip)
+  if type(deps.host) == "string" and deps.host ~= "" then
+    path = path .. "&host=" .. ngx.escape_uri(deps.host)
+  end
+  if type(deps.country) == "string" and deps.country ~= "" then
+    path = path .. "&country=" .. ngx.escape_uri(deps.country)
+  end
+  local ck = "ipp|" .. ip .. "|" .. (deps.host or "")
+  local body = deps.rpc(path)
+  local obj = body and cjson.decode(body)
+  if type(obj) ~= "table" then
+    if sh then sh:set(ck, "-", ERR_TTL) end
+    return ""
+  end
+  local ttl = tonumber(obj.ttl) or DEFAULT_TTL
+  if ttl <= 0 then ttl = DEFAULT_TTL end -- exptime 0 = never expire
+  local action = obj.action == "deny" and "deny" or ""
+  if sh then
+    if obj.armed == false then
+      sh:set("ippn|", 1, math.min(ttl, MISS_TTL))
+    else
+      if action == "deny" then
+        sh:set(ck, "deny", math.max(ttl, IP_DENY_TTL))
+      else
+        sh:set(ck, "-", ttl)
+      end
+    end
+  end
+  return action
+end
+
 return M

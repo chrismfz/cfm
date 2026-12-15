@@ -818,8 +818,18 @@ agent pull → `fppolicy.go` → `/nginx/fppolicy` → `cfm.lua` Step 0c (`deny`
 panel ports enforce an armed `deny` too (`cfm_panel.lua` step 2f,
 `PANEL_FP_POLICY_MODE`, default enforce) while challenge-tier fingerprints
 stay observe-only there (the panel serves no per-request challenge). The
-same feed carries **country / ASN policy kinds, challenge tiers ONLY** (a geo
-`deny` is excluded by doctrine).
+same feed carries **country / ASN / ip (address or CIDR) policy kinds**,
+matched on the per-IP decision path (the strongest covering policy wins).
+Since 2026-12-15 they take `deny` too (operator decision: an EMERGENCY lever
+from cfm-web, always with an expiry; a deny is a decision-path block that no
+per-IP entry, solved-ok state or exemption softens, and a cleared client meets
+it at `cfm.lua` Step 2b through `/nginx/ippolicy`, asked per client only while
+a client deny is armed; it also refuses the panel ports' logins, and its
+403s are skipped by the 403 counters, `isClientPolicyDeny403`), and any `challenge_v2`
+policy may carry `confirm` ("Challenge + click": the covered solve must click
+the confirm button whatever input it reports, `policyConfirmArm`,
+`v2_confirm_arm=`). An older node ignores `confirm` (plain challenge_v2) and
+drops an ip kind or a geo deny it does not know.
 Knobs `[webdetector] FP_POLICY` (`0` kills all kinds) / `FP_POLICY_ALLOW_FPS`.
 
 **ChallengeV2 — couplings a code change can break:**
