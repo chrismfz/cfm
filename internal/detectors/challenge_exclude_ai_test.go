@@ -21,7 +21,7 @@ func TestShippedAIExcludeFile_LoadsEveryRule(t *testing.T) {
 	want := 0
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
-		if strings.HasPrefix(strings.TrimSpace(sc.Text()), "nets=") {
+		if strings.HasPrefix(strings.TrimSpace(sc.Text()), "ua=") {
 			want++
 		}
 	}
@@ -73,9 +73,14 @@ func TestShippedAIExcludeFile_RealAndSpoofedClients(t *testing.T) {
 		}
 		seen[r.ua] = true
 		ip := r.nets[0].Addr().String()
-		act, _, ok := ce.MatchNoDNS(ip, "shop.gr", ua, none, none, "CHALLENGE_VHOST")
+		act, rule, ok := ce.MatchNoDNS(ip, "shop.gr", ua, none, none, "CHALLENGE_VHOST")
 		if !ok || act != "skip_vhost_only" {
 			t.Errorf("%s %q: not exempt (ok=%v act=%q)", ip, ua, ok, act)
+		}
+		// The lift's log line carries the rule cut to 160 characters: it must
+		// still name the bot.
+		if ok && !strings.HasPrefix(rule, "ua="+r.ua+";") {
+			t.Errorf("logged rule %q does not start with the bot's ua=%s", rule, r.ua)
 		}
 	}
 	for tok := range uaFor {
@@ -92,6 +97,9 @@ func TestShippedAIExcludeFile_RealAndSpoofedClients(t *testing.T) {
 		// a vhost-wide challenge (review of the first draft, 2026-12-15).
 		{"160.79.106.145", "curl/8 Claude-User"},
 		{"153.61.216.10", "Claude-User"},
+		// bots.json listed 153.61.208.192/27, inside the shared 153.61.208.0/20:
+		// the generator drops it.
+		{"153.61.208.200", "Claude-User"},
 		{"160.79.106.183", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"},
 		{"9.205.30.158", "Mozilla/5.0 (compatible; PerplexityBot/1.0; +https://perplexity.ai/perplexitybot)"},
 	}

@@ -72,6 +72,21 @@ def test_parse_json_feed() -> None:
             pass
 
 
+def test_shared_egress_dropped() -> None:
+    src = ai.SOURCES[-1]
+    real = ai.blp.fetch_json
+    ai.blp.fetch_json = lambda url: feed("216.73.216.0/22", "153.61.208.192/27", "160.79.106.0/24", "34.162.1.2/32")
+    try:
+        with redirect_stderr(io.StringIO()):
+            got = ai.fetch_source(src)
+    finally:
+        ai.blp.fetch_json = real
+    check(got == ["34.162.1.2/32", "216.73.216.0/22"], f"overlaps with shared egress are dropped: {got}")
+    text = ai.render({t: ["34.162.1.2/32"] for t in ai.UA_TOKENS}, {})
+    bad = text.replace("34.162.1.2/32", "153.61.208.192/27", 1)
+    check(any("shared egress" in e for e in ai.validate_text(bad)), "validate_text refuses a shared-egress range")
+
+
 def test_no_shared_egress() -> None:
     """Only the bots' own lists: Anthropic's shared outbound ranges (every
     customer, Claude Code sandboxes included) must never be a source."""
@@ -85,14 +100,19 @@ def test_render_and_validate() -> None:
     rules = {t: (nets if t == "chatgpt-user" else ["18.97.9.100/32"]) for t in ai.UA_TOKENS}
     text = ai.render(rules, {})
     check(ai.validate_text(text) == [], f"render output validates: {ai.validate_text(text)[:3]}")
-    lines = [ln for ln in text.splitlines() if ln.startswith("nets=") and "chatgpt-user" in ln]
+    lines = [ln for ln in text.splitlines() if ln.startswith("ua=*chatgpt-user*")]
     check(len(lines) == 3, f"130 ranges split into 3 rules of <= {ai.NETS_PER_RULE}: {len(lines)}")
     check(ai.existing_rules_from_text(text) == {t: v for t, v in rules.items()}, "parse back what render wrote")
+    old_order = "nets=18.97.9.100/32; ua=*gptbot*; action=skip_vhost_only\n"
+    check(ai.existing_rules_from_text(old_order) == {"gptbot": ["18.97.9.100/32"]},
+          "an older file (nets first) still parses for the guards")
     for name, edit in {
         "other action": lambda t: t.replace("action=skip_vhost_only", "action=skip", 1),
         "other ua": lambda t: t.replace("ua=*gptbot*", "ua=*", 1),
         "wide range": lambda t: t.replace("18.97.9.100/32", "18.0.0.0/8", 1),
         "free-form line": lambda t: t + "asn=as8075; action=skip\n",
+        "nets first": lambda t: t + "nets=18.97.9.100/32; ua=*gptbot*; action=skip_vhost_only\n",
+        "extra key": lambda t: t.replace("action=skip_vhost_only;", "action=skip_vhost_only; mode=any;", 1),
         "missing token": lambda t: "\n".join(ln for ln in t.splitlines() if "*gptbot*" not in ln),
     }.items():
         check(ai.validate_text(edit(text)) != [], f"validate_text should refuse: {name}")
@@ -173,7 +193,7 @@ def validate_committed() -> None:
 
 
 def main() -> int:
-    for t in (test_normalize_prefix, test_parse_json_feed, test_no_shared_egress,
+    for t in (test_normalize_prefix, test_parse_json_feed, test_shared_egress_dropped, test_no_shared_egress,
               test_render_and_validate, test_guards, test_main, validate_committed):
         t()
     if _failures:

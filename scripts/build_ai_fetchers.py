@@ -97,13 +97,38 @@ NETS_PER_RULE = 64           # keeps a line short (bufio.Scanner reads 64 KiB li
 ACTION = "skip_vhost_only"
 MAX_SPACE_GROWTH_FACTOR = 2.0
 MIN_SHRINK_FACTOR = 0.5
+
+# Shared egress no rule may touch, whatever a bot list says: Anthropic's
+# outbound ranges carry every Anthropic customer's traffic (connectors, MCP
+# calls, file downloads, Claude Code cloud sandboxes), and Anthropic says not
+# to use them as the only access control. bots.json itself listed
+# 153.61.208.192/27, inside the second one (2026-12-08). A prefix that
+# overlaps one is dropped from its source with a warning, and the committed
+# file's check refuses it.
+SHARED_EGRESS: tuple[str, ...] = ("160.79.104.0/21", "153.61.208.0/20")
+_SHARED_NETS = tuple(ipaddress.ip_network(p) for p in SHARED_EGRESS)
+
+
+def shared_egress_overlap(prefix: str) -> str | None:
+    """The SHARED_EGRESS range prefix overlaps, or None."""
+    net = ipaddress.ip_network(prefix)
+    for s in _SHARED_NETS:
+        if net.version == s.version and net.overlaps(s):
+            return str(s)
+    return None
 MIN_COUNT_FOR_SHRINK = 10    # small /32 lists legitimately swing by a few
 
 
 def normalize_prefix(value: Any) -> str | None:
     """A public CIDR (or bare address) no wider than the exclude loader takes,
     in canonical form, or None. The one validator for the generator and the
-    CI check of the committed file."""
+    CI check of the committed file.
+
+    Not build_bypass_list.normalize_prefix on purpose: that one cleans feed
+    text (comments, host bits) for a geo include with its own bounds; this one
+    takes a vendor's JSON value exactly (strict, host bits refused) and
+    mirrors the exclude LOADER's bounds (minNetsBitsV4 / V6 in
+    internal/detectors/challenge_exclude.go), so what it keeps always loads."""
     if not isinstance(value, str):
         return None
     raw = value
@@ -152,7 +177,14 @@ def fetch_source(src: Source) -> list[str]:
         got = parse_json_feed(src.name, blp.fetch_json(src.url))
     else:  # pragma: no cover - a programming error
         raise ValueError(f"{src.name}: unknown kind {src.kind}")
-    got = sorted(set(got), key=blp.sort_key)
+    kept = []
+    for p in sorted(set(got), key=blp.sort_key):
+        shared = shared_egress_overlap(p)
+        if shared is not None:
+            blp.eprint(f"WARNING: {src.name}: dropping {p}: overlaps shared egress {shared}")
+            continue
+        kept.append(p)
+    got = kept
     if not src.min_count <= len(got) <= src.max_count:
         raise ValueError(f"{src.name}: {len(got)} ranges (want {src.min_count}..{src.max_count})")
     return got
@@ -167,15 +199,29 @@ def rules_by_ua(results: dict[str, list[str]]) -> dict[str, list[str]]:
     return {t: sorted(v, key=blp.sort_key) for t, v in out.items()}
 
 
-_RULE_RE = re.compile(r"^nets=(?P<nets>[^;]*);\s*ua=\*(?P<ua>[a-z0-9-]+)\*;\s*action=(?P<action>[a-z_]+)$")
+_UA_RE = re.compile(r"^\*([a-z0-9-]+)\*$")
 
 
 def parse_rule(line: str) -> tuple[str, list[str], str] | None:
-    m = _RULE_RE.match(line.strip())
+    """(ua token, nets, action) of a generated rule line: exactly the keys
+    ua, action and nets, once each, in any order (older files put nets
+    first), or None."""
+    kv: dict[str, str] = {}
+    for part in line.strip().split(";"):
+        part = part.strip()
+        if not part or "=" not in part:
+            return None
+        k, v = (x.strip() for x in part.split("=", 1))
+        if k in kv or k not in ("ua", "action", "nets"):
+            return None
+        kv[k] = v
+    if set(kv) != {"ua", "action", "nets"}:
+        return None
+    m = _UA_RE.match(kv["ua"])
     if not m:
         return None
-    nets = [n.strip() for n in m.group("nets").split(",") if n.strip()]
-    return m.group("ua"), nets, m.group("action")
+    nets = [n.strip() for n in kv["nets"].split(",") if n.strip()]
+    return m.group(1), nets, kv["action"]
 
 
 def existing_rules(path: str) -> dict[str, list[str]]:
@@ -241,7 +287,8 @@ def render(rules: dict[str, list[str]], counts: dict[str, int]) -> str:
         lines.append(f"# {t}: {len(nets)} ranges")
         for i in range(0, len(nets), NETS_PER_RULE):
             chunk = nets[i:i + NETS_PER_RULE]
-            lines.append(f"nets={', '.join(chunk)}; ua=*{t}*; action={ACTION}")
+            # ua first: the daemon logs a matched rule cut to 160 characters.
+            lines.append(f"ua=*{t}*; action={ACTION}; nets={', '.join(chunk)}")
     return "\n".join(lines) + "\n"
 
 
@@ -255,6 +302,8 @@ def validate_text(text: str) -> list[str]:
         s = ln.strip()
         if not s or s.startswith("#"):
             continue
+        if not s.startswith("ua="):
+            errs.append(f"line {n}: a rule must start with ua= (the log names the bot from it)")
         r = parse_rule(s)
         if r is None:
             errs.append(f"line {n}: not a generated rule: {blp.oneline(s, 80)}")
@@ -269,6 +318,8 @@ def validate_text(text: str) -> list[str]:
         for p in nets:
             if normalize_prefix(p) != p:
                 errs.append(f"line {n}: unusable or non-canonical range {p!r}")
+            elif shared_egress_overlap(p) is not None:
+                errs.append(f"line {n}: {p} overlaps shared egress {shared_egress_overlap(p)}")
         seen.add(ua)
     for t in UA_TOKENS:
         if t not in seen:

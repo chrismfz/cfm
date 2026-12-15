@@ -90,7 +90,10 @@
 #   /usr/share/cfm/configs/challenge_exclude_ai.txt (each rule: the bot's
 #   ranges AND its UA, skip_vhost_only), loaded after this file. Every release
 #   refreshes it; [global] CHALLENGE_EXCLUDE_AI = 0 in detectors.conf turns it
-#   off. A rule here matches first, so a local rule for one of those bots wins.
+#   off. A rule here matches first, so a local rule for one of those bots wins
+#   when it is wider (e.g. skip). There is no "challenge anyway" action: to
+#   challenge one of those bots again, set CHALLENGE_EXCLUDE_AI = 0 and copy
+#   the rules you keep from that file into this one.
 
 # Glob semantics
 #   '*' matches any run of characters (including the empty string). It is NOT

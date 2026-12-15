@@ -373,7 +373,8 @@ func (m *manager) maybeReload(parent context.Context) {
 
 	// --- Challenge exclude rules (whitelist for verified crawlers etc.) ---
 	// File-presence based: if CHALLENGE_EXCLUDE_FILE exists, its rules are
-	// loaded. No on/off knob — drop the file (or delete it) to toggle.
+	// loaded; drop the file (or delete it) to turn the operator's rules off.
+	// The package's AI rules below are separate: CHALLENGE_EXCLUDE_AI = 0.
 	// [global]
 	//   CHALLENGE_EXCLUDE_FILE=/etc/cfm/webdetector_challenge_exclude.txt   (optional override)
 	var chalExclude *ChallengeExclude
