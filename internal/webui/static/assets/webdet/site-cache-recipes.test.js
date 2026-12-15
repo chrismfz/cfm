@@ -7,6 +7,7 @@ import {
   scRecipeVarsDefaults,
   scRecipeErrors,
   scRecipeBuild,
+  trackingNames,
 } from "./site-cache-recipes.js";
 import { STATIC_RECIPES, MICRO_RECIPES_OFFERED, isBucketTTL, hostError } from "./site-cache-model.js";
 
@@ -69,6 +70,30 @@ test("a host listed twice is one write", () => {
 
 test("scRecipeVarsDefaults seeds vhosts from context without overriding a default", () => {
   const v = scRecipeVarsDefaults(scRecipe("near_static"), { vhosts: "shop.gr" });
-  assert.deepEqual(v, { vhosts: "shop.gr", ttl: "10s" });
+  assert.deepEqual(v, { vhosts: "shop.gr", ttl: "10s", tracking: [] });
   assert.deepEqual(scRecipeVarsDefaults(null), {});
+});
+
+test("the micro recipes' tracking menu adds the picked presets, never replaces a stored list", () => {
+  for (const key of ["burst_shield", "near_static", "static_and_burst"]) {
+    const rcp = scRecipe(key);
+    const v = rcp.vars.find((x) => x.key === "tracking");
+    assert.ok(v && v.type === "presets", `${key} has the tracking menu`);
+    const vars = { ...scRecipeVarsDefaults(rcp, { vhosts: "a.com" }) };
+    assert.equal(scRecipeBuild(rcp, vars)[0].tracking_cookies, undefined, `${key}: nothing picked → not sent`);
+    vars.tracking = ["clarity"];
+    assert.deepEqual(scRecipeBuild(rcp, vars)[0].tracking_cookies, ["_clck", "_clsk"], key);
+  }
+  for (const key of ["static_assets", "opt_out"]) {
+    assert.ok(!scRecipe(key).vars.some((x) => x.key === "tracking"), `${key} has no tracking menu (not micro)`);
+  }
+  const rcp = scRecipe("burst_shield");
+  const current = new Map([["a.com", { host: "a.com", tracking_cookies: ["_clck", "_x_id"] }]]);
+  const [p] = scRecipeBuild(rcp, { vhosts: "a.com", tracking: ["clarity", "hotjar"] }, { current });
+  assert.deepEqual(p.tracking_cookies, ["_clck", "_clsk", "_hjSessionUser_*", "_hjSession_*", "_x_id"].sort());
+  const [same] = scRecipeBuild(rcp, { vhosts: "a.com", tracking: ["clarity"] },
+    { current: new Map([["a.com", { tracking_cookies: ["_clck", "_clsk"] }]]) });
+  assert.equal(same.tracking_cookies, undefined, "a pick that adds nothing sends nothing (no needless purge)");
+  assert.match(scRecipeErrors(rcp, { vhosts: "a.com", tracking: ["nope"] }).join(" "), /unknown choice nope/);
+  assert.deepEqual(trackingNames(["hotjar", "clarity"]), ["_clck", "_clsk", "_hjSessionUser_*", "_hjSession_*"]);
 });

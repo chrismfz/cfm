@@ -1,7 +1,7 @@
 # Shared vectors for the Site Cache page model (internal/webui/static/assets/webdet/site-cache-model.js).
 # One case per line, TAB-separated: <kind>	<input>	<expected>. <empty> is the empty string.
 # Read by three tests, so the page cannot drift from what it mirrors:
-#   ttl, host, cookie, cookieq - internal/webdetector/site_cache_ui_parity_test.go (the daemon);
+#   ttl, host, cookie, cookieq, tracking - internal/webdetector/site_cache_ui_parity_test.go (the daemon);
 #   bucket            - scripts/tests/cfm_cache_ui_parity_test.lua (the edge);
 #   all of them       - site-cache-model.test.js (the page).
 #
@@ -112,3 +112,45 @@ cookieq	a\u205fb	bad
 cookieq	a\ufeffb	ok
 cookieq	a\u200bb	ok
 cookieq	\u212a	ok
+#
+# tracking: one per-vhost tracking-cookie entry (siteCacheTrackingNameError) -> ok | bad.
+tracking	_clck	ok
+tracking	_clsk	ok
+tracking	_hjSessionUser_*	ok
+tracking	_hjSession_*	ok
+tracking	_pk_id*	ok
+tracking	a-b_C9	ok
+tracking	abc*	ok
+tracking	ab*	bad
+tracking	*	bad
+tracking	_hj**	bad
+tracking	a.b	bad
+tracking	a b	bad
+tracking	a=b	bad
+tracking	cart[id]	bad
+tracking	__Host-x	bad
+tracking	__secure-_ga	bad
+tracking	PHPSESSID	bad
+tracking	phpsessid	bad
+tracking	sess_x	bad
+tracking	SESS123	bad
+tracking	wp_x	bad
+tracking	wp-settings-1	bad
+tracking	my_session	bad
+tracking	app_sid	bad
+tracking	wordpress_logged_in_*	bad
+tracking	woocommerce_items_in_cart	bad
+tracking	XSRF-TOKEN	bad
+tracking	_csrf	bad
+tracking	auth	bad
+tracking	cfm_clearance	bad
+tracking	remember_me	bad
+tracking	ünicode	bad
+tracking	cmplz_statistics	bad
+tracking	age_gate	bad
+tracking	Sid	bad
+tracking	sidebar_x	ok
+tracking	frontend	bad
+tracking	mage-cache-sessid	bad
+tracking	prestashop-*	bad
+tracking	viewed_cookie_policy	bad

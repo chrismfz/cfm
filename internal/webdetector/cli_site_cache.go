@@ -11,6 +11,7 @@
 //               [--static-ttl D] [--micro-ttl D]      changes ONLY the flags
 //               [--strict-cookies|--no-strict-cookies] given (merge)
 //               [--auth-cookies a,b,c|--no-auth-cookies]
+//               [--tracking-cookies a,b*|--no-tracking-cookies]
 //   off     <vhost>                          — caching OFF: both tiers off, kept as an
 //                                              opt-out that also overrides a broader
 //                                              armed *.suffix wildcard (alias: disable)
@@ -63,9 +64,9 @@ func runSiteCacheWebTop(baseURL string, args []string) error {
 		return runSiteCacheGet(baseURL, host)
 	case "set":
 		if len(args) < 2 {
-			return fmt.Errorf("usage: cfm webtop site-cache set <vhost> [--static RECIPE|off] [--micro RECIPE|off] [--static-ttl D] [--micro-ttl D] [--strict-cookies|--no-strict-cookies] [--auth-cookies a,b,c|--no-auth-cookies]")
+			return fmt.Errorf("usage: cfm webtop site-cache set <vhost> [--static RECIPE|off] [--micro RECIPE|off] [--static-ttl D] [--micro-ttl D] [--strict-cookies|--no-strict-cookies] [--auth-cookies a,b,c|--no-auth-cookies] [--tracking-cookies a,b*|--no-tracking-cookies]")
 		}
-		host, ok, err := cliHostArg(args[1], "usage: cfm webtop site-cache set <vhost> [--static RECIPE|off] [--micro RECIPE|off] [--static-ttl D] [--micro-ttl D] [--strict-cookies|--no-strict-cookies] [--auth-cookies a,b,c|--no-auth-cookies]")
+		host, ok, err := cliHostArg(args[1], "usage: cfm webtop site-cache set <vhost> [--static RECIPE|off] [--micro RECIPE|off] [--static-ttl D] [--micro-ttl D] [--strict-cookies|--no-strict-cookies] [--auth-cookies a,b,c|--no-auth-cookies] [--tracking-cookies a,b*|--no-tracking-cookies]")
 		if !ok {
 			return err
 		}
@@ -137,6 +138,13 @@ turning static on, or re-enabling micro, starts the vhost from an empty cache):
   --auth-cookies a,b,c   extra app-session cookie names that force a bypass
                          (replaces the stored list)
   --no-auth-cookies      clear the extra auth-cookie list
+  --tracking-cookies a,b*  micro: extra tracking cookies (beyond the built-in
+                         Meta / Google / TikTok / Pinterest / Microsoft list)
+                         whose Set-Cookie does not stop a page from being
+                         stored; the edge strips them from every micro
+                         response. Exact names, or name* for a prefix;
+                         session-looking names are refused (replaces the list)
+  --no-tracking-cookies  clear the extra tracking-cookie list
 
 Scope: admin tokens manage any host; scoped (cPanel) tokens manage only their
 own vhosts. purge --all is admin only.`)
@@ -414,11 +422,27 @@ func parseSiteCacheSetFlags(host string, flags []string) (SiteCachePatch, error)
 			}
 			empty := []string{}
 			p.AuthCookies = &empty
+		case "--tracking-cookies":
+			v, err := takeVal()
+			if err != nil {
+				return SiteCachePatch{}, err
+			}
+			list := splitCSVCLI(v)
+			if len(list) == 0 {
+				return SiteCachePatch{}, fmt.Errorf("empty --tracking-cookies (use --no-tracking-cookies to clear the list)")
+			}
+			p.TrackingCookies = &list
+		case "--no-tracking-cookies":
+			if err := noValue(); err != nil {
+				return SiteCachePatch{}, err
+			}
+			empty := []string{}
+			p.TrackingCookies = &empty
 		default:
 			return SiteCachePatch{}, fmt.Errorf("unknown flag %q (see: cfm webtop site-cache help)", a)
 		}
 	}
-	if p.Static == nil && p.Micro == nil && p.StrictCookies == nil && p.AuthCookies == nil {
+	if p.Static == nil && p.Micro == nil && p.StrictCookies == nil && p.AuthCookies == nil && p.TrackingCookies == nil {
 		return SiteCachePatch{}, fmt.Errorf("nothing to change: pass --static RECIPE and/or --micro RECIPE, or another set flag ('off' turns caching off)")
 	}
 	return p, nil

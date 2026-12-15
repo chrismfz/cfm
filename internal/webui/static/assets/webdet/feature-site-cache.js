@@ -28,6 +28,10 @@ import {
   patchChanges,
   isOptOut,
   hostError,
+  BUILTIN_TRACKING,
+  TRACKING_PRESETS,
+  presetState,
+  togglePreset,
 } from "./site-cache-model.js";
 import {
   SC_RECIPES,
@@ -60,6 +64,8 @@ export const siteCacheMixin = {
       scRecipes: SC_RECIPES,
       scRecipeKey: "",
       scRecipeVars: {},
+      scBuiltinTracking: BUILTIN_TRACKING,
+      scTrackingPresets: TRACKING_PRESETS,
       scSwitches: null,
       scCheckHost: "",
       scCheckPath: "/",
@@ -209,8 +215,8 @@ export const siteCacheMixin = {
     // The patches a recipe would send, with what each does to an existing
     // policy: "new", "updates", and whether it starts the cache over.
     scRecipePreview() {
-      const patches = scRecipeBuild(this.scSelectedRecipe, this.scRecipeVars, { inScope: (h) => this.scInScope(h) });
       const byHost = new Map(this.scEntries.map((e) => [e.host, e]));
+      const patches = scRecipeBuild(this.scSelectedRecipe, this.scRecipeVars, { inScope: (h) => this.scInScope(h), current: byHost });
       return patches.map((p) => {
         const cur = byHost.get(p.host) || null;
         let note = cur ? "updates the existing policy" : "new policy";
@@ -219,8 +225,9 @@ export const siteCacheMixin = {
           const microOn = Boolean(cur.micro && cur.micro.enabled);
           const bumps = (p.static && p.static.enabled && !staticOn) ||
             (p.micro && p.micro.enabled && !microOn && cur.micro && cur.micro.recipe);
-          if (bumps) note += "; starts its cache over (a new generation)";
+          if (bumps || p.tracking_cookies) note += "; starts its cache over (a new generation)";
         }
+        if (p.tracking_cookies) note += `; tracking cookies: ${p.tracking_cookies.join(", ")}`;
         return { patch: p, note };
       });
     },
@@ -230,6 +237,14 @@ export const siteCacheMixin = {
   },
 
   methods: {
+    // The editor's tracking-cookie menu: a preset is "all" when every one of
+    // its names is on the form's list; ticking adds them, unticking removes.
+    scPresetOn(key) {
+      return presetState(this.scForm.trackingCookies)[key] === "all";
+    },
+    scTogglePreset(key, on) {
+      this.scForm.trackingCookies = togglePreset(this.scForm.trackingCookies, key, on);
+    },
     // Wired into core.js refreshAll via the generic refreshLists hook.
     async refreshLists() {
       await this.refreshSiteCache();
@@ -295,6 +310,7 @@ export const siteCacheMixin = {
       const cookies = [
         row.strictCookies ? "strict cookies" : "",
         row.authCookies.length ? `auth cookies: ${row.authCookies.join(", ")}` : "",
+        row.trackingCookies.length ? `tracking cookies: ${row.trackingCookies.join(", ")}` : "",
       ].filter(Boolean).join("; ");
       return `Stored TTL ${ttl}${snap}.${cookies ? " " + cookies + "." : ""}`;
     },

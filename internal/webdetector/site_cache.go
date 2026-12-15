@@ -58,6 +58,9 @@ const maxSiteCacheEntries = 5000
 // maxSiteCacheAuthCookies caps the per-vhost extra auth-cookie-name list.
 const maxSiteCacheAuthCookies = 32
 
+// maxSiteCacheTrackingCookies caps the per-vhost extra tracking-cookie list.
+const maxSiteCacheTrackingCookies = 32
+
 // maxSiteCacheHostLen is the DNS name limit a policy host (and a stats key)
 // must fit.
 const maxSiteCacheHostLen = 253
@@ -176,9 +179,19 @@ type SiteCacheEntry struct {
 	StrictCookies bool `json:"strict_cookies,omitempty"`
 	// AuthCookies are extra app-session cookie NAMES (beyond the built-in
 	// allowlist) that force a bypass for this vhost (docs §4.1).
-	AuthCookies []string  `json:"auth_cookies,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	AuthCookies []string `json:"auth_cookies,omitempty"`
+	// TrackingCookies are extra response-side tracking cookie NAMES (beyond
+	// the edge's built-in list: Meta, Google, TikTok, Pinterest, Microsoft
+	// UET) whose Set-Cookie does not stop the micro tier from storing a page:
+	// the edge strips them from every micro response (cfm_cache.lua
+	// micro_setcookie_filter). Exact, case-sensitive names of [A-Za-z0-9_-],
+	// or "prefix*" (a prefix of at least 3). A change (or an AuthCookies
+	// change while it is set) issues a new generation when micro is on: a
+	// stored copy keeps the origin's tracking line, which a shorter list
+	// would no longer strip on a HIT.
+	TrackingCookies []string  `json:"tracking_cookies,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
 	// A NEW field must be `omitempty`, with its zero value meaning the old
 	// behaviour: load freezes any row with a field it does not know (see
 	// siteCacheStore.frozen), so a field an older build would see on every
@@ -239,6 +252,8 @@ type SiteCachePatch struct {
 	Micro         *SiteCacheTierPatch `json:"micro,omitempty"`
 	StrictCookies *bool               `json:"strict_cookies,omitempty"`
 	AuthCookies   *[]string           `json:"auth_cookies,omitempty"`
+	// TrackingCookies: nil keeps the stored list, an empty list clears it.
+	TrackingCookies *[]string `json:"tracking_cookies,omitempty"`
 }
 
 func applySiteCacheTierPatch(t *SiteCacheTier, p *SiteCacheTierPatch) {
@@ -474,6 +489,143 @@ func siteCacheCookieNameError(c string) error {
 	return nil
 }
 
+// normalizeTrackingCookieNames trims, de-duplicates and validates a vhost's
+// tracking-cookie list: at most maxSiteCacheTrackingCookies entries, each an
+// exact cookie name of [A-Za-z0-9_-] (at most 128 bytes, as the edge reads a
+// Set-Cookie name) or "prefix*" with a prefix of at least 3. Names are
+// case-sensitive (the browser stores them so), so the dedup is too.
+//
+// A name that looks like a session, login, cart or CSRF cookie is refused
+// (siteCacheTrackingNameError): stripping it would log every visitor out, and
+// storing the page would hand one visitor's session to the next. The edge
+// enforces the real rule on its own (cfm_cache.lua setcookie_vhost_tracking
+// ignores any name its request-side auth rails or the vhost's auth_cookies
+// would call a session, and every cfm_* cookie); this check only tells the
+// operator up front, with a conservative word list of its own.
+func normalizeTrackingCookieNames(in []string, auth []string) ([]string, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	authSet := make(map[string]struct{}, len(auth))
+	for _, a := range auth {
+		authSet[siteCacheASCIILower(a)] = struct{}{}
+	}
+	seen := make(map[string]struct{}, len(in))
+	out := make([]string, 0, len(in))
+	for _, c := range in {
+		c = strings.TrimSpace(c)
+		if c == "" {
+			continue
+		}
+		if err := siteCacheTrackingNameError(c); err != nil {
+			return nil, fmt.Errorf("tracking cookie %q: %v", siteCacheAuditClip(c, 64), err)
+		}
+		if _, isAuth := authSet[siteCacheASCIILower(strings.TrimSuffix(c, "*"))]; isAuth {
+			return nil, fmt.Errorf("tracking cookie %q is also on this vhost's auth cookies", c)
+		}
+		if _, dup := seen[c]; dup {
+			continue
+		}
+		seen[c] = struct{}{}
+		out = append(out, c)
+	}
+	if len(out) > maxSiteCacheTrackingCookies {
+		return nil, fmt.Errorf("too many tracking cookies (%d, max %d)", len(out), maxSiteCacheTrackingCookies)
+	}
+	sort.Strings(out)
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
+// siteCacheTrackingSessionWords: a tracking-cookie entry containing one of
+// these (case-insensitively) is refused, and so is one starting with a
+// siteCacheTrackingSessionPrefixes entry, one in siteCacheTrackingSessionExact,
+// or one ending in "_session" / "_sid" (the edge's own session shapes). Over-inclusive on purpose — a refused analytics name costs the
+// operator a support question, an accepted session name every visitor their
+// login (the edge ignores such names anyway, by its own rules). Not plain
+// "session": Hotjar's _hjSession_<id> / _hjSessionUser_<id> are analytics.
+var siteCacheTrackingSessionWords = []string{
+	"sessid", "auth", "login", "logged", "token", "csrf", "xsrf", "cart",
+	"wordpress", "woocommerce", "cfm_", "nonce", "remember",
+}
+
+// siteCacheTrackingSessionPrefixes and siteCacheTrackingSessionExact cover the
+// rest of the edge's request-side session names (cfm_cache.lua MICRO_AUTH_*,
+// consent and currency cookies included):
+// TestSiteCacheTrackingRefusesEdgeSessionNames reads those Lua tables and
+// fails until every name there is refused here too.
+var siteCacheTrackingSessionPrefixes = []string{
+	"sess", "ssess", "wp_", "wp-", "age_gate", "cmplz_", "horde", "mage-", "prestashop-",
+}
+
+var siteCacheTrackingSessionExact = map[string]struct{}{
+	"sid": {}, "frontend": {}, "private_content_version": {}, "cpsession": {}, "whmsession": {},
+	"moodlesession": {}, "jsessionid": {}, "cookie_notice_accepted": {}, "hu-consent": {},
+	"viewed_cookie_policy": {}, "moove_gdpr_popup": {}, "_icl_current_language": {},
+	"wmc_current_currency": {}, "woocs_current_currency": {}, "aelia_cs_selected_currency": {},
+}
+
+// siteCacheTrackingNameError rejects a tracking-cookie entry the edge can
+// never match or that looks like a session cookie.
+func siteCacheTrackingNameError(c string) error {
+	name := c
+	if strings.HasSuffix(c, "*") {
+		name = strings.TrimSuffix(c, "*")
+		if len(name) < 3 {
+			return errors.New("a prefix entry needs at least 3 characters before the *")
+		}
+	}
+	if len(name) > 128 {
+		return errors.New("longer than 128 bytes")
+	}
+	for _, r := range name {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-') {
+			return fmt.Errorf("invalid character %q (letters, digits, _ and - only; a trailing * for a prefix)", r)
+		}
+	}
+	l := strings.ToLower(name)
+	if strings.HasPrefix(l, "__host-") || strings.HasPrefix(l, "__secure-") {
+		return errors.New("leave out the __Host- / __Secure- prefix (the edge strips it before matching)")
+	}
+	for _, w := range siteCacheTrackingSessionWords {
+		if strings.Contains(l, w) {
+			return fmt.Errorf("looks like a session / login / cart cookie (contains %q); only analytics identifiers belong here", w)
+		}
+	}
+	for _, p := range siteCacheTrackingSessionPrefixes {
+		if strings.HasPrefix(l, p) {
+			return fmt.Errorf("looks like a session, login or consent cookie (starts with %q); only analytics identifiers belong here", p)
+		}
+	}
+	if _, ok := siteCacheTrackingSessionExact[l]; ok && !strings.HasSuffix(c, "*") {
+		return errors.New("a session, consent or currency cookie the edge reads per visitor; only analytics identifiers belong here")
+	}
+	if !strings.HasSuffix(c, "*") {
+		for _, sfx := range []string{"_session", "_sid"} {
+			if strings.HasSuffix(l, sfx) {
+				return fmt.Errorf("looks like a session cookie (ends with %q); only analytics identifiers belong here", sfx)
+			}
+		}
+	}
+	return nil
+}
+
+// sameStringSlice reports whether a and b hold the same strings in order (nil
+// and empty are equal).
+func sameStringSlice(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *siteCacheStore) normalizeEntry(in SiteCacheEntry) (SiteCacheEntry, error) {
 	h := siteCacheCanonHost(in.Host)
 	if err := siteCacheHostError(h); err != nil {
@@ -506,6 +658,11 @@ func (s *siteCacheStore) normalizeEntry(in SiteCacheEntry) (SiteCacheEntry, erro
 		return SiteCacheEntry{}, err
 	}
 	r.AuthCookies = ac
+	tc, err := normalizeTrackingCookieNames(r.TrackingCookies, r.AuthCookies)
+	if err != nil {
+		return SiteCacheEntry{}, err
+	}
+	r.TrackingCookies = tc
 	if r.Generation < 0 {
 		r.Generation = 0
 	}
@@ -576,6 +733,9 @@ func (s *siteCacheStore) Apply(p SiteCachePatch, scoped bool) (SiteCacheEntry, e
 	if p.AuthCookies != nil {
 		merged.AuthCookies = append([]string(nil), (*p.AuthCookies)...)
 	}
+	if p.TrackingCookies != nil {
+		merged.TrackingCookies = append([]string(nil), (*p.TrackingCookies)...)
+	}
 	if !existed && !merged.Static.Enabled && !merged.Micro.Enabled &&
 		!(siteCacheTierPatchOff(p.Static) && siteCacheTierPatchOff(p.Micro)) {
 		return SiteCacheEntry{}, errors.New("new policy enables no tier: enable static and/or micro with a recipe, or set BOTH tiers off explicitly for an opt-out")
@@ -605,6 +765,18 @@ func (s *siteCacheStore) setLocked(in SiteCacheEntry) (SiteCacheEntry, error) {
 		if (!prev.Static.Enabled && norm.Static.Enabled) ||
 			(!prev.Micro.Enabled && norm.Micro.Enabled && prev.Micro.Recipe != "") {
 			// A tier re-armed: start from a fresh key space (see Generation).
+			norm.Generation = s.nextGenerationLocked()
+		} else if (prev.Micro.Enabled || norm.Micro.Enabled) &&
+			(!sameStringSlice(prev.TrackingCookies, norm.TrackingCookies) ||
+				(len(norm.TrackingCookies) > 0 && !sameStringSlice(prev.AuthCookies, norm.AuthCookies))) {
+			// What the edge treats as a tracking cookie changed: the list
+			// itself, or the auth cookies, which the edge never strips even
+			// when a tracking prefix covers them. A micro copy stored under
+			// the old rules keeps the origin's line, which the edge strips
+			// only while it still counts as tracking — drop those copies (see
+			// TrackingCookies). Not while micro is off and stays off: the list
+			// does nothing then, and re-enabling micro starts a new
+			// generation anyway.
 			norm.Generation = s.nextGenerationLocked()
 		}
 		// Preserve the original opt-in attribution: an admin edit (nil scope →
@@ -808,6 +980,9 @@ type CachePolicyRow struct {
 	Micro         *CacheTierRow `json:"micro,omitempty"`
 	StrictCookies bool          `json:"strict_cookies,omitempty"`
 	AuthCookies   []string      `json:"auth_cookies,omitempty"`
+	// TrackingCookies: the vhost's own tracking cookie names (cfm_cache.lua
+	// policy_tracking); only with the micro tier on.
+	TrackingCookies []string `json:"tracking_cookies,omitempty"`
 }
 
 // PolicyFeed returns the compact per-vhost feed for the edge: every vhost with
@@ -848,6 +1023,7 @@ func (s *siteCacheStore) PolicyFeed() []CachePolicyRow {
 		}
 		if e.Micro.Enabled {
 			row.Micro = &CacheTierRow{On: true, Recipe: e.Micro.Recipe, TTL: e.Micro.TTL}
+			row.TrackingCookies = e.TrackingCookies
 		}
 		out = append(out, row)
 	}

@@ -481,14 +481,14 @@ _micro_enforce = true
 reset_gate_vars(); ngx.var.host = "myip.gr"
 check(cache.micro_gate() == "@cfm_micro_5s", "enforce: myip.gr (micro ttl 5s) → @cfm_micro_5s")
 check(ngx.var.cfm_cache_skip == "0", "enforce: micro_gate opens the bypass gate ($cfm_cache_skip=0)")
-check(ngx.var.cfm_cache_gen == "3", "enforce: micro_gate stamps the purge generation")
+check(ngx.var.cfm_cache_gen == "t23", "enforce: micro_gate stamps the purge generation, behind the tracking-list key mark")
 -- a crawler of the bypass list (cfm.lua Step 0) gets its own keyspace: the key
 -- starts "g$cfm_cache_gen|", so "gc3|" never meets a visitor's "g3|"
 reset_gate_vars(); ngx.var.host = "myip.gr"
 check(cache.micro_gate("crawler") == "@cfm_micro_5s", "a crawler routes to the same bucket")
-check(ngx.var.cfm_cache_gen == "c3", "a crawler's purge generation is prefixed c: " .. tostring(ngx.var.cfm_cache_gen))
+check(ngx.var.cfm_cache_gen == "ct23", "a crawler's purge generation is prefixed c: " .. tostring(ngx.var.cfm_cache_gen))
 reset_gate_vars(); ngx.var.host = "myip.gr"
-check(cache.micro_gate("visitor") == "@cfm_micro_5s" and ngx.var.cfm_cache_gen == "3", "any other class is the visitor keyspace")
+check(cache.micro_gate("visitor") == "@cfm_micro_5s" and ngx.var.cfm_cache_gen == "t23", "any other class is the visitor keyspace")
 reset_gate_vars(); ngx.var.host = "myip.gr"; ngx.var.http_cookie = "PHPSESSID=x"; ngx.var.cfm_micro_why = "-"
 check(cache.micro_gate("crawler") == nil and ngx.var.cfm_micro_why == "auth:PHPSESSID", "a crawler with a session cookie bypasses like anyone")
 ngx.var.http_cookie = nil
@@ -865,8 +865,60 @@ micro_req("m.com", "/z"); log_micro("MISS", "200", "a=b")
 micro_req("m.com", "/z"); ngx.var.http_x_cfm_cache_debug = "1"
 for k in pairs(_header) do _header[k] = nil end
 cache.observe()
-check(_header["X-CFM-Cache"] and _header["X-CFM-Cache"]:find("microcache=bypass:uncacheable", 1, true),
-      "observe names a remembered-uncacheable key: " .. tostring(_header["X-CFM-Cache"]))
+check(_header["X-CFM-Cache"] and _header["X-CFM-Cache"]:find("microcache=bypass:uncacheable:setcookie", 1, true),
+      "observe names a remembered-uncacheable key and why: " .. tostring(_header["X-CFM-Cache"]))
+ngx.var.http_x_cfm_cache_debug = nil
+
+-- the mark keeps the reason; mwhy= / the stamp name it
+do
+  local function mark(...)
+    _uncacheable.data = {}
+    micro_req("m.com", "/why"); log_micro(...)
+    for _, v in pairs(_uncacheable.data) do return v end
+  end
+  check(mark("MISS", "404") == "status:404", "a 404 marks status:404")
+  check(mark("MISS", "200", "x", "") == "setcookie", "a Set-Cookie with no recorded name marks setcookie")
+  check(mark("MISS", "200", nil, "1") == "cache-control", "Cache-Control no-store marks cache-control")
+  check(mark("MISS", "200", nil, "", "1") == "x-accel-expires", "X-Accel-Expires 0 marks x-accel-expires")
+  check(mark("MISS", "200", nil, "", "", "*") == "vary", "Vary * marks vary")
+  check(mark("MISS", "200", nil, "", "", nil, "no") == "x-accel-buffering", "X-Accel-Buffering no")
+  check(mark("MISS", "200", nil, "", "", nil, nil, "jwt") == "session-header", "a Cart-Token header marks session-header")
+  ngx.ctx = { cfm_micro_sc_why = "setcookie:PHPSESSID" }
+  check(mark("MISS", "200", "x") == "setcookie:PHPSESSID", "the header filter's cookie name is kept in the mark")
+  ngx.ctx = { cfm_micro_sc_why = 'setcookie:a"b c' }
+  check(mark("MISS", "200", "x") == "setcookie:a_b_c", "the stored reason is sanitized")
+  ngx.ctx = { cfm_micro_sc_why = "setcookie:PHPSESSID" }
+  mark("MISS", "200", "x")
+  ngx.ctx = nil
+  micro_req("m.com", "/why"); ngx.var.cfm_micro_why = "-"
+  check(cache.micro_gate() == nil and ngx.var.cfm_micro_why == "uncacheable:setcookie:PHPSESSID",
+        "mwhy= names the cookie behind a remembered mark: " .. tostring(ngx.var.cfm_micro_why))
+  -- a mark an older Lua stored (true) still skips, with the bare reason
+  _uncacheable.data = { ["md5:192.0.2.1|https|https://m.com/old"] = true }
+  micro_req("m.com", "/old"); ngx.var.scheme = "https"; ngx.var.cfm_micro_why = "-"
+  local r = cache.micro_gate()
+  check(r == nil and ngx.var.cfm_micro_why == "uncacheable", "an old boolean mark reads as bare uncacheable: " .. tostring(ngx.var.cfm_micro_why))
+  ngx.var.cfm_micro_why = nil
+  -- the debug stamp on the FETCH itself says store=no:<why> / store=yes
+  local function fetch_stamp(sc_why, ...)
+    for k in pairs(_header) do _header[k] = nil end
+    micro_req("m.com", "/fetch"); ngx.var.http_x_cfm_cache_debug = "1"
+    ngx.ctx = { cfm_micro_sc_why = sc_why }
+    log_micro(...)
+    cache.observe()
+    ngx.ctx = nil; ngx.var.http_x_cfm_cache_debug = nil
+    return _header["X-CFM-Cache"] or ""
+  end
+  check(fetch_stamp("setcookie:_hjid", "MISS", "200", "x"):find("status=MISS store=no:setcookie:_hjid", 1, true),
+        "the fetch's stamp names the cookie: " .. fetch_stamp("setcookie:_hjid", "MISS", "200", "x"))
+  check(fetch_stamp(nil, "MISS", "200", nil):find("status=MISS store=yes", 1, true), "a storable fetch reads store=yes")
+  check(not fetch_stamp(nil, "HIT", "200", nil):find("store=", 1, true), "a HIT carries no store= verdict")
+  _uncacheable.data = {}
+  local R = cache._micro_unstorable_reason
+  check(R("200", "", "", "", nil, nil, nil, nil) == nil, "unstorable_reason: a storable answer → nil")
+  check(R("502, 200", "", "", "", nil) == "status:502, 200", "a retried fetch names every status (sanitized when stored)")
+  check(R("200", "", "", "", nil, nil, nil, "1") == "too-big", "unstorable_reason: too-big")
+end
 
 -- no dict (an older conf) → nothing is remembered, micro still routes
 ngx.shared.cfm_cache_uncacheable = nil
@@ -1022,6 +1074,36 @@ do
   check(TO("_fbpx=1") == false and TO("_gax=1") == false, "exact names do not match as prefixes")
   check(TO({}) == false and TO(nil) == false, "nothing to classify → not 'tracking only'")
   check(TO({ "_fbp=x", 42 }) == false, "a non-string value is never tracking")
+  -- 2026-12-15: TikTok / Pinterest / Microsoft UET, from each vendor's table
+  check(TO({ "_ttp=abc", "ttclid=x", "ttcsid=1", "ttcsid_C4ABC123DEF=1" }) == true, "TikTok pixel cookies are tracking")
+  check(TO("ttcsid_abc=1") == false and TO("ttcsid_=1") == false, "ttcsid_<code> needs TikTok's upper-case pixel code")
+  check(TO({ "_pin_unauth=u", "_epik=e", "_derived_epik=d" }) == true, "Pinterest tag cookies are tracking")
+  check(TO("_pinterest_sess=x") == false and TO("_routing_id=x") == false,
+        "a Pinterest login and the generic _routing_id are not on the list")
+  check(TO({ "_uetsid=s", "_uetvid=v", "_uetmsclkid=c" }) == true, "Microsoft UET cookies are tracking")
+  check(TO("_TTP=x") == false and TO("_uetsidx=1") == false, "still exact and case-sensitive")
+
+  -- a vhost's own tracking_cookies (policy.tracking_cookies)
+  local pol = { tracking_cookies = { "_hjSessionUser_*", "_clck", "_clsk", "PHPSESSID", "wordpress_logged_in_*",
+                                     "my_cart", "cfm_x", "bad name", "ab*", "*" },
+                auth_cookies = { "my_cart" } }
+  check(TO("_clck=1", pol) == true and TO("_clsk=1", pol) == true, "a vhost's exact tracking names count")
+  check(TO("_hjSessionUser_123=1", pol) == true, "a vhost's prefix entry (name*) counts")
+  check(TO("_clck=1") == false, "without the policy the vhost's names do not count")
+  check(TO("_CLCK=1", pol) == false, "a vhost's names are case-sensitive too")
+  check(TO("PHPSESSID=1", pol) == false, "a session name on the vhost list is ignored (built-in auth rails)")
+  check(TO("wordpress_logged_in_abc=1", pol) == false, "a login prefix on the vhost list is ignored")
+  check(TO("my_cart=1", pol) == false, "a name on the vhost's own auth_cookies is never tracking")
+  check(TO("cfm_x=1", pol) == false, "a cfm_* name is never tracking")
+  check(TO("abc=1", pol) == false, "a prefix shorter than 3 is ignored")
+  check(TO("anything=1", pol) == false, "a bare * is ignored")
+  check(TO({ "_clck=1", "_fbp=2" }, pol) == true, "built-in and vhost names mix")
+  check(TO({ "_clck=1", "sessid=2" }, pol) == false, "one other cookie still makes it unsafe")
+  local long = string.rep("a", 128)
+  check(TO(long .. "=1", { tracking_cookies = { long .. "*" } }) == true, "a 128-byte prefix entry (plus its *) is kept, as the daemon accepts it")
+  check(TO(long .. "a=1", { tracking_cookies = { long .. "a*" } }) == false, "a 129-byte prefix is dropped")
+  check(TO("_hjx_session=1", { tracking_cookies = { "_hj*" } }) == false,
+        "a name a vhost prefix covers but the auth rails call a session (sess…/…_session) is never tracking")
 
   -- micro_setcookie_filter (the HTTPS server's header filter)
   local function run(up, sc, start)
@@ -1040,6 +1122,29 @@ do
   check(h == nil and u == "", "micro, only Google ids → stripped and cleared")
   h, u = run("cfm_apache_micro", { "_fbp=1", "PHPSESSID=2" }, "1")
   check(h == "PHPSESSID=2" and u == "1", "micro, a session among them → the session stays, _fbp is removed, stays unsafe")
+  -- the reason: the first unsafe cookie's NAME, through ngx.ctx
+  ngx.ctx = {}
+  run("cfm_apache_micro", { "_fbp=1", "PHPSESSID=2; Path=/", "other=3" }, "1")
+  check(ngx.ctx.cfm_micro_sc_why == "setcookie:PHPSESSID", "the first unsafe cookie is named: " .. tostring(ngx.ctx.cfm_micro_sc_why))
+  ngx.ctx = {}
+  run("cfm_apache_micro", "noequals", "1")
+  check(ngx.ctx.cfm_micro_sc_why == "setcookie:?", "an unreadable line reads as setcookie:?")
+  ngx.ctx = {}
+  run("cfm_apache_micro", "_fbp=1", "1")
+  check(ngx.ctx.cfm_micro_sc_why == nil, "a tracking-only response records no reason")
+  ngx.ctx = nil
+  h, u = run("cfm_apache_micro", "PHPSESSID=2", "1")
+  check(u == "1", "no ngx.ctx (a mock) → the filter still works")
+  -- the vhost's own tracking_cookies, through policy_for(host)
+  cache._rebuild_cache({ { host = "trk.com", gen = 1, micro = { on = true, recipe = "micro_safe", ttl = "5s" },
+                           tracking_cookies = { "_clck", "_hjSessionUser_*" } } })
+  ngx.var.host = "trk.com"
+  h, u = run("cfm_apache_micro", { "_clck=1", "_hjSessionUser_9=2", "_fbp=3" }, "1")
+  check(h == nil and u == "", "a vhost's tracking cookies are stripped and the response is storable")
+  ngx.var.host = "other.com"
+  h, u = run("cfm_apache_micro", "_clck=1", "1")
+  check(h == "_clck=1" and u == "1", "another vhost's tracking list does not apply")
+  ngx.var.host = ""
   h, u = run("cfm_apache_micro", { "cfm_clearance=B", "_fbp=storedA" }, "1")
   check(h == "cfm_clearance=B" and u == "1",
         "a HIT whose stored _fbp sits next to a cookie set before the micro exec never lets the stored _fbp out")
@@ -1099,6 +1204,11 @@ do
   check(u == "" and h == nil, "150 tracking-only lines via get_headers(0) → stripped and cleared")
   h, u = run("cfm_apache_micro", { "_fbp=1", "PHPSESSID=2" }, "1")
   check(h == "PHPSESSID=2" and u == "1", "get_headers path: same verdicts as ngx.header")
+  ngx.resp = { get_headers = function() return nil end }
+  ngx.ctx = {}
+  h, u = run("cfm_apache_micro", "_fbp=1", "1")
+  check(u == "1" and ngx.ctx.cfm_micro_sc_why == "setcookie:unreadable", "headers that cannot be read → unsafe, setcookie:unreadable")
+  ngx.ctx = nil
   ngx.resp = nil
   h, u = run("cfm_apache", "_fbp=1", "1")
   check(h == "_fbp=1" and u == "1", "not a micro response → never touched")

@@ -33,6 +33,10 @@ func TestParseSiteCacheSetFlags(t *testing.T) {
 			`{"host":"a.com","auth_cookies":["a","b"]}`},
 		{"auth cookies clear", []string{"--no-auth-cookies"},
 			`{"host":"a.com","auth_cookies":[]}`},
+		{"tracking cookies replace", []string{"--tracking-cookies", "_clck, _hj*"},
+			`{"host":"a.com","tracking_cookies":["_clck","_hj*"]}`},
+		{"tracking cookies clear", []string{"--no-tracking-cookies"},
+			`{"host":"a.com","tracking_cookies":[]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, err := parseSiteCacheSetFlags("a.com", tc.flags)
@@ -55,6 +59,7 @@ func TestParseSiteCacheSetFlags(t *testing.T) {
 		{"value is a flag", []string{"--micro", "--strict-cookies"}, "missing value"},
 		{"empty value", []string{"--static-ttl="}, "empty value"},
 		{"empty auth list", []string{"--auth-cookies=,"}, "--no-auth-cookies"},
+		{"empty tracking list", []string{"--tracking-cookies=,"}, "--no-tracking-cookies"},
 		{"switch with value", []string{"--strict-cookies=1"}, "takes no value"},
 		{"unknown", []string{"--bogus"}, "unknown flag"},
 	} {

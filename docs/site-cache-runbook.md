@@ -26,7 +26,11 @@ Caching is bypass-by-default. What is never cached, whatever a policy says
   - a request with an `Authorization` header;
   - a response with `Set-Cookie`, or with `Cache-Control: private` / `no-store`
     (Tier B exception: a response whose cookies are ALL tracking cookies —
-    `_fbp`, `_fbc`, `_ga`, `_ga_<ID>`, `_gid`, `_gat`, `_gcl_au/aw/dc/gb/gf/ha/gs`
+    Meta `_fbp`, `_fbc`; Google `_ga`, `_ga_<ID>`, `_gid`, `_gat`,
+    `_gcl_au/aw/dc/gb/gf/ha/gs`; TikTok `_ttp`, `ttclid`, `ttcsid`,
+    `ttcsid_<code>`; Pinterest `_pin_unauth`, `_epik`, `_derived_epik`;
+    Microsoft UET `_uetsid`, `_uetvid`, `_uetmsclkid`; plus the vhost's own
+    `tracking_cookies`
     — is stored, and those cookies are removed from every micro response. The
     pixel / tag sets them again in the browser; the cost is shorter-lived
     cookies on Safari and a pixel `eventID` shared within one TTL, which a
@@ -119,6 +123,15 @@ cfm webtop site-cache get <host>
   ignore list (analytics, TCF consent, `cfm_*`).
 - `--auth-cookies a,b` adds app-specific session cookie names to the built-in
   list.
+- `--tracking-cookies a,b*` (micro only) adds analytics cookies the origin sets
+  on every page (Microsoft Clarity `_clck,_clsk`, Hotjar `_hjSessionUser_*`,
+  …) to the built-in tracking list: such a page is stored and the cookies are
+  stripped from every micro response. Exact names, or `name*` for a prefix
+  (at least 3 characters). A name that looks like a session, login, cart or
+  CSRF cookie is refused, and the edge ignores any entry its session rules
+  (or the vhost's `--auth-cookies`) match. Changing the list starts the vhost
+  from an empty cache (a new generation). `--no-tracking-cookies` clears it.
+  The cfm-admin editor and the micro recipes have the same list as a menu.
 - A change reaches each edge worker within about 60 s, on its next feed poll.
   While `SITE_CACHE = 0` the workers do not poll, so the change waits until the
   switch is back on (see §8).
@@ -147,9 +160,31 @@ The edge answers only for trusted sources: the box, its own IPs,
 `IGNORE_IPS` / `IGNORE_NETS`. It stamps:
 
 ```
-X-CFM-Cache: observe [static=<recipe>[/<ttl>]] [micro=<recipe>[/<ttl>]] gen=<n> [status=<HIT|MISS|BYPASS|…>] [microcache=would/<n>s | microcache=bypass:<reason>]
+X-CFM-Cache: observe [static=<recipe>[/<ttl>]] [micro=<recipe>[/<ttl>]] gen=<n> [status=<HIT|MISS|BYPASS|…>] [store=yes|store=no:<why>] [microcache=would/<n>s | microcache=bypass:<reason>]
 X-CFM-Cache: observe opt-out gen=<n>
 ```
+
+**"I turned micro on and it stays MISS."** One debug request answers it: on a
+micro fetch (`status=MISS` / `EXPIRED`) the stamp says whether nginx stores the
+answer, `store=yes`, or why not, `store=no:<why>`. The next requests for that
+URL show the same reason as `microcache=bypass:uncacheable:<why>` (and the
+access log as `mwhy="uncacheable:<why>"`, for any visitor) while the
+remembered mark lasts. `<why>` is one of:
+
+| `<why>` | The origin's answer |
+|---|---|
+| `setcookie:<name>` | sets a cookie that is not a tracking one: the first such cookie's NAME (never its value). An analytics cookie here (e.g. `setcookie:_clck`) can go on the vhost's tracking cookies (§3); a session cookie means the page really is per visitor |
+| `setcookie:?` | a `Set-Cookie` line the edge cannot read (no `=`, several cookies joined by `,`) |
+| `setcookie:too-many` | 100 or more `Set-Cookie` lines the edge could not all read |
+| `setcookie:unreadable` | the edge could not read the response headers at all |
+| `setcookie` | a `Set-Cookie`, on an edge conf too old to name it |
+| `cache-control` | `Cache-Control: private` / `no-store` / `no-cache` / `s-maxage=0` (often a PHP `session_start()`) |
+| `x-accel-expires` | `X-Accel-Expires: 0` or `@<time>` |
+| `status:<code>` | not a 200 (a redirect, a 404, …) |
+| `vary` | `Vary: *` or a `Vary` over 128 bytes |
+| `session-header` | a `Cart-Token` / `woocommerce-session` header |
+| `x-accel-buffering` | `X-Accel-Buffering: no` (nginx streams it) |
+| `too-big` | over 5 MB |
 
 - `static=` and `micro=` appear only for a tier that is on.
 - An opt-out row (`off <host>`) under a broader armed wildcard shows
@@ -182,7 +217,7 @@ X-CFM-Cache: observe opt-out gen=<n>
   | `auth:<cookie>` | a session cookie |
   | `strict:<cookie>` | strict mode, and the cookie is not on the ignore list |
   | `cookie-size` | a `Cookie` header over 8 KB |
-  | `uncacheable` | the page recently could not be stored |
+  | `uncacheable[:<why>]` | the page recently could not be stored; `<why>` names the reason (below) |
   | `location` | not the HTTPS `location /` (stamp only) |
   | `nginx-version` | the core is older than 1.23 (stamp only) |
 

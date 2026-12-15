@@ -27,6 +27,24 @@ export const MICRO_RECIPES_OFFERED = Object.freeze(["micro_safe", "micro_aggress
 // The micro TTL buckets, in seconds (cfm_cache.lua MICRO_BUCKETS).
 export const MICRO_BUCKETS = Object.freeze([5, 10, 30, 60, 90, 120, 300]);
 export const MAX_AUTH_COOKIES = 32;
+export const MAX_TRACKING_COOKIES = 32;
+// The response-side tracking cookies the edge always lets a micro page be
+// stored with (and strips): cfm_cache.lua MICRO_SETCOOKIE_TRACKING_EXACT plus
+// its _ga_<ID> / ttcsid_<code> patterns. Shown on the page, never sent;
+// site-cache-model.test.js pins the exact names to the Lua table.
+export const BUILTIN_TRACKING = Object.freeze([
+  { vendor: "Meta", names: ["_fbp", "_fbc"] },
+  { vendor: "Google", names: ["_ga", "_ga_<ID>", "_gid", "_gat", "_gcl_au", "_gcl_aw", "_gcl_dc", "_gcl_gb", "_gcl_gf", "_gcl_ha", "_gcl_gs"] },
+  { vendor: "TikTok", names: ["_ttp", "ttclid", "ttcsid", "ttcsid_<code>"] },
+  { vendor: "Pinterest", names: ["_pin_unauth", "_epik", "_derived_epik"] },
+  { vendor: "Microsoft Advertising (UET)", names: ["_uetsid", "_uetvid", "_uetmsclkid"] },
+]);
+// Extra tracking cookies the page offers as one-click choices for a vhost's
+// own list (tracking_cookies), each from its vendor's cookie documentation.
+export const TRACKING_PRESETS = Object.freeze([
+  { key: "clarity", label: "Microsoft Clarity", names: ["_clck", "_clsk"] },
+  { key: "hotjar", label: "Hotjar", names: ["_hjSessionUser_*", "_hjSession_*"] },
+]);
 export const MAX_HOST_LEN = 253;
 
 const RECIPE_LABELS = Object.freeze({
@@ -165,6 +183,108 @@ export function cookieNameError(c) {
   return "";
 }
 
+// TRACKING_SESSION_WORDS mirrors site_cache.go siteCacheTrackingSessionWords
+// (pinned by site-cache-model.test.js).
+export const TRACKING_SESSION_WORDS = Object.freeze([
+  "sessid", "auth", "login", "logged", "token", "csrf", "xsrf", "cart",
+  "wordpress", "woocommerce", "cfm_", "nonce", "remember",
+]);
+
+// TRACKING_SESSION_PREFIXES / TRACKING_SESSION_EXACT mirror
+// siteCacheTrackingSessionPrefixes / siteCacheTrackingSessionExact (pinned by
+// site-cache-model.test.js; the Go side is pinned to cfm_cache.lua's session
+// lists).
+export const TRACKING_SESSION_PREFIXES = Object.freeze([
+  "sess", "ssess", "wp_", "wp-", "age_gate", "cmplz_", "horde", "mage-", "prestashop-",
+]);
+export const TRACKING_SESSION_EXACT = Object.freeze([
+  "sid", "frontend", "private_content_version", "cpsession", "whmsession",
+  "moodlesession", "jsessionid", "cookie_notice_accepted", "hu-consent",
+  "viewed_cookie_policy", "moove_gdpr_popup", "_icl_current_language",
+  "wmc_current_currency", "woocs_current_currency", "aelia_cs_selected_currency",
+]);
+
+// trackingCookieError mirrors siteCacheTrackingNameError.
+export function trackingCookieError(c) {
+  let name = String(c);
+  const prefix = name.endsWith("*");
+  if (prefix) {
+    name = name.slice(0, -1);
+    if (name.length < 3) return "a prefix entry needs at least 3 characters before the *";
+  }
+  if (name.length > 128) return "longer than 128 bytes";
+  if (!/^[A-Za-z0-9_-]*$/.test(name)) return "letters, digits, _ and - only; a trailing * for a prefix";
+  const l = asciiLower(name);
+  if (l.startsWith("__host-") || l.startsWith("__secure-")) return "leave out the __Host- / __Secure- prefix (the edge strips it before matching)";
+  for (const w of TRACKING_SESSION_WORDS) {
+    if (l.includes(w)) return `looks like a session / login / cart cookie (contains "${w}"); only analytics identifiers belong here`;
+  }
+  for (const p of TRACKING_SESSION_PREFIXES) {
+    if (l.startsWith(p)) return `looks like a session, login or consent cookie (starts with "${p}"); only analytics identifiers belong here`;
+  }
+  if (!prefix && TRACKING_SESSION_EXACT.includes(l)) {
+    return "a session, consent or currency cookie the edge reads per visitor; only analytics identifiers belong here";
+  }
+  if (!prefix) {
+    for (const sfx of ["_session", "_sid"]) {
+      if (l.endsWith(sfx)) return `looks like a session cookie (ends with "${sfx}"); only analytics identifiers belong here`;
+    }
+  }
+  return "";
+}
+
+// parseTrackingCookies: the comma list, de-duplicated (case-sensitive, as the
+// daemon), with every entry the daemon would refuse. `auth` is the form's
+// auth-cookie names: an entry on both lists is refused, as the daemon does.
+export function parseTrackingCookies(csv, auth = []) {
+  const names = [];
+  const errors = [];
+  const seen = new Set();
+  const authSet = new Set((auth || []).map((a) => asciiLower(a)));
+  for (const c of csvSplit(csv)) {
+    const why = trackingCookieError(c);
+    if (why) {
+      errors.push(`tracking cookie "${c}": ${why}`);
+      continue;
+    }
+    if (authSet.has(asciiLower(c.replace(/\*$/, "")))) {
+      errors.push(`tracking cookie "${c}" is also on this vhost's auth cookies`);
+      continue;
+    }
+    if (seen.has(c)) continue;
+    seen.add(c);
+    names.push(c);
+  }
+  if (names.length > MAX_TRACKING_COOKIES) errors.push(`too many tracking cookies (${names.length}, max ${MAX_TRACKING_COOKIES})`);
+  names.sort();
+  return { names, errors };
+}
+
+// presetState: for each TRACKING_PRESETS entry, whether the form's tracking
+// list holds all its names ("all"), some ("some") or none ("none").
+export function presetState(csv) {
+  const have = new Set(csvSplit(csv));
+  const out = {};
+  for (const p of TRACKING_PRESETS) {
+    const n = p.names.filter((x) => have.has(x)).length;
+    out[p.key] = n === 0 ? "none" : n === p.names.length ? "all" : "some";
+  }
+  return out;
+}
+
+// togglePreset: the tracking list with a preset's names added (on) or
+// removed (off), the rest kept in order.
+export function togglePreset(csv, key, on) {
+  const p = TRACKING_PRESETS.find((x) => x.key === key);
+  const list = csvSplit(csv);
+  if (!p) return list.join(", ");
+  if (on) {
+    for (const n of p.names) if (!list.includes(n)) list.push(n);
+    return list.join(", ");
+  }
+  return list.filter((x) => !p.names.includes(x)).join(", ");
+}
+
 // parseAuthCookies splits the comma list, de-duplicates case-insensitively
 // (ASCII fold, as the daemon), and reports every name the daemon would refuse.
 export function parseAuthCookies(csv) {
@@ -211,6 +331,7 @@ export function emptyForm() {
     microTTL: "5s",
     strictCookies: false,
     authCookies: "",
+    trackingCookies: "",
   };
 }
 
@@ -228,6 +349,7 @@ export function formFromEntry(entry) {
     microTTL: mi.ttl || "5s",
     strictCookies: Boolean(entry && entry.strict_cookies),
     authCookies: ((entry && entry.auth_cookies) || []).join(", "),
+    trackingCookies: ((entry && entry.tracking_cookies) || []).join(", "),
   };
 }
 
@@ -254,6 +376,7 @@ export function buildPatch(form, original = null) {
   const f = form || emptyForm();
   const patch = { host: canonHost(f.host) };
   const cookies = parseAuthCookies(f.authCookies).names;
+  const tracking = parseTrackingCookies(f.trackingCookies, cookies).names;
   if (!original) {
     if (!f.staticOn && !f.microOn) {
       patch.static = { enabled: false };
@@ -263,6 +386,7 @@ export function buildPatch(form, original = null) {
     if (f.microOn) patch.micro = { enabled: true, recipe: f.microRecipe, ttl: normTTL(f.microTTL) };
     if (f.strictCookies) patch.strict_cookies = true;
     if (cookies.length) patch.auth_cookies = cookies;
+    if (tracking.length) patch.tracking_cookies = tracking;
     return patch;
   }
   const o = formFromEntry(original);
@@ -283,6 +407,11 @@ export function buildPatch(form, original = null) {
   const stored = (original && original.auth_cookies) || [];
   if (String(f.authCookies).trim() !== o.authCookies.trim() && JSON.stringify(cookies) !== JSON.stringify(stored)) {
     patch.auth_cookies = cookies;
+  }
+  const storedTracking = (original && original.tracking_cookies) || [];
+  if (String(f.trackingCookies || "").trim() !== o.trackingCookies.trim() &&
+      JSON.stringify(tracking) !== JSON.stringify(storedTracking)) {
+    patch.tracking_cookies = tracking;
   }
   return patch;
 }
@@ -324,6 +453,22 @@ export function validateForm(form, { original = null, inScope = () => true, exis
   const cookiesTouched = !was || String(f.authCookies).trim() !== was.authCookies.trim();
   const strictTouched = !was || Boolean(f.strictCookies) !== was.strictCookies;
   if (cookiesTouched) errors.push(...cookies.errors.map((e) => `${e[0].toUpperCase()}${e.slice(1)}.`));
+  const tracking = parseTrackingCookies(f.trackingCookies, cookies.names);
+  const trackingTouched = !was || String(f.trackingCookies || "").trim() !== was.trackingCookies.trim();
+  if (trackingTouched || cookiesTouched) errors.push(...tracking.errors.map((e) => `${e[0].toUpperCase()}${e.slice(1)}.`));
+  // site_cache.go setLocked: a new generation when the tracking list changes,
+  // or the auth cookies change under one, while micro is (or was) on
+  const microEitherOn = f.microOn || (was && was.microOn);
+  const storedTracking = (original && original.tracking_cookies) || [];
+  const storedAuth = (original && original.auth_cookies) || [];
+  if (was && microEitherOn && tracking.errors.length === 0 && cookies.errors.length === 0 &&
+      ((trackingTouched && JSON.stringify(tracking.names) !== JSON.stringify(storedTracking)) ||
+       (cookiesTouched && tracking.names.length && JSON.stringify(cookies.names) !== JSON.stringify(storedAuth)))) {
+    warnings.push("Changing the tracking cookies (or the auth cookies while tracking cookies are set) starts this vhost from an empty cache (a new generation).");
+  }
+  if (!f.microOn && tracking.names.length && trackingTouched) {
+    warnings.push("Tracking cookies apply to the micro tier only; they do nothing while it is off.");
+  }
   if (!f.microOn && ((f.strictCookies && strictTouched) || (cookies.names.length && cookiesTouched))) {
     warnings.push("Strict cookies and auth cookies apply to the micro tier only; they do nothing while it is off.");
   }
@@ -386,6 +531,7 @@ export function rowView(entry, stats) {
     optOut: !st.enabled && !mi.enabled,
     strictCookies: Boolean(entry && entry.strict_cookies),
     authCookies: (entry && entry.auth_cookies) || [],
+    trackingCookies: (entry && entry.tracking_cookies) || [],
     generation: Number((entry && entry.generation) || 0),
     updatedMs: Number.isNaN(updated) ? 0 : updated,
     stats: s,
@@ -432,7 +578,7 @@ export function filterRows(rows, { quick = "", vhost = "", search = "" } = {}) {
     if (quick === "optout" && !r.optOut) return false;
     if (vf && !(r.host === vf || hostPatternMatch(r.host, vf))) return false;
     if (!q) return true;
-    const hay = [r.host, r.staticRecipe, r.microRecipe, r.microTTL, r.authCookies.join(",")].join(" ").toLowerCase();
+    const hay = [r.host, r.staticRecipe, r.microRecipe, r.microTTL, r.authCookies.join(","), r.trackingCookies.join(",")].join(" ").toLowerCase();
     return hay.includes(q);
   });
 }
