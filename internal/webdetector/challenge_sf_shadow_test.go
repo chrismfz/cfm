@@ -45,6 +45,10 @@ func TestSFVerifyReading(t *testing.T) {
 		{without, sfFirefoxUA, "https", "miss"},
 		{without, sfChromeUA, "http", ""}, // not a secure origin: no expectation
 		{without, "curl/8.0", "https", ""},
+		// through a trusted proxy: https is the proxy's hop, not read
+		{http.Header{"X-Cfm-Peer": {"172.68.1.1"}, "X-Real-Ip": {"192.0.2.1"}}, sfChromeUA, "https", ""},
+		// direct: the peer is the client
+		{http.Header{"X-Cfm-Peer": {"192.0.2.1"}, "X-Real-Ip": {"192.0.2.1"}}, sfChromeUA, "https", "miss"},
 	} {
 		if got := sfVerifyReading(tc.h, tc.ua, tc.proto); got != tc.want {
 			t.Errorf("%v %q %s: %q, want %q", tc.h, tc.ua, tc.proto, got, tc.want)
@@ -66,6 +70,8 @@ func TestSFPageReading(t *testing.T) {
 	clientLedger.observe(LogRec{IP: "192.0.2.1", Method: "get", URI: "/p", Status: 200, UA: sfChromeUA, HdrKnown: true, Hdr: hdrTLS | hdrMode}, "a.gr", t0.Add(3*time.Second))
 	// a browser
 	clientLedger.observe(LogRec{IP: "192.0.2.2", Method: "get", URI: "/", Status: 302, UA: sfChromeUA, UpstreamName: "cfm_challenge", HdrKnown: true, Hdr: hdrTLS | hdrMode | hdrSite}, "a.gr", t0)
+	// never challenged (an unsolicited solve): no pre, not read
+	clientLedger.observe(LogRec{IP: "192.0.2.4", Method: "get", URI: "/", Status: 200, UA: sfChromeUA, HdrKnown: true, Hdr: hdrTLS}, "a.gr", t0)
 	// plain http: nothing read over TLS
 	clientLedger.observe(LogRec{IP: "192.0.2.3", Method: "get", URI: "/", Status: 302, UA: sfChromeUA, UpstreamName: "cfm_challenge", HdrKnown: true}, "a.gr", t0)
 
@@ -74,18 +80,23 @@ func TestSFPageReading(t *testing.T) {
 		{"A.GR:443", "192.0.2.1", sfChromeUA, "miss"}, // the verify's host, normalised as the ledger's
 		{"a.gr", "192.0.2.2", sfChromeUA, "ok"},
 		{"a.gr", "192.0.2.3", sfChromeUA, ""},
+		{"a.gr", "192.0.2.4", sfChromeUA, ""},
 		{"a.gr", "192.0.2.9", sfChromeUA, ""},             // no visit
 		{"a.gr", "192.0.2.1", "python-requests/2.31", ""}, // no expectation
 	} {
-		if got := sfPageReading(tc.host, tc.ip, tc.ua); got != tc.want {
+		if got := sfPageReading("web", tc.host, tc.ip, tc.ua); got != tc.want {
 			t.Errorf("%s %s %q: %q, want %q", tc.host, tc.ip, tc.ua, got, tc.want)
 		}
 	}
 
+	// a panel-scope verify: the ledger holds the web visit, not read
+	if got := sfPageReading("panel:2083", "a.gr", "192.0.2.1", sfChromeUA); got != "" {
+		t.Errorf("panel scope: %q", got)
+	}
 	// the ledger off: not read
 	ConfigureClientLedger(false)
 	t.Cleanup(func() { ConfigureClientLedger(true) })
-	if got := sfPageReading("a.gr", "192.0.2.1", sfChromeUA); got != "" {
+	if got := sfPageReading("web", "a.gr", "192.0.2.1", sfChromeUA); got != "" {
 		t.Errorf("ledger off: %q", got)
 	}
 }
@@ -101,12 +112,25 @@ func TestSFSuffixOnTheSolveLine(t *testing.T) {
 	r.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36")
 	r.Header.Set("X-Forwarded-Proto", "https")
 	r.Header.Set("Sec-Fetch-Mode", "cors")
-	s := ChallengeSolve{IP: "192.0.2.1", Host: "a.gr", HumanityScored: true}
+	s := ChallengeSolve{IP: "192.0.2.1", Host: "a.gr", Scope: "web", HumanityScored: true}
 	s.setSFReadings(r)
 	if out := s.CorpusSuffix(); !strings.HasSuffix(out, " sf_pg=miss sf_v=ok") {
 		t.Errorf("suffix %q", out)
 	}
 	if out := (ChallengeSolve{HumanityScored: true}).SFSuffix(); out != "" {
 		t.Errorf("unread: %q", out)
+	}
+}
+
+// A confirm line not asked by would_ask (fallback, under attack) carries the
+// readings too; an asked one carries them once (through CorpusSuffix).
+func TestSFOnTheConfirmLine(t *testing.T) {
+	s := ChallengeSolve{IP: "192.0.2.1", Host: "a.gr", HumanityScored: true, SFPg: "miss", SFV: "ok"}
+	if ln := s.ConfirmLine(); strings.Count(ln, "sf_pg=miss sf_v=ok") != 1 {
+		t.Errorf("fallback confirm: %s", ln)
+	}
+	s.ConfirmByAsk = true
+	if ln := s.ConfirmLine(); strings.Count(ln, "sf_pg=miss sf_v=ok") != 1 {
+		t.Errorf("asked confirm: %s", ln)
 	}
 }
