@@ -356,7 +356,7 @@ func (e *Engine) ManualChallengeVhost(host string, ttl time.Duration, reason str
 		reason = "manual"
 	}
 
-	e.manualChallengeVhostRecord(host, ttl, reason, "")
+	e.manualChallengeVhostRecord(host, ttl, reason, "", "")
 }
 
 // ManualChallengeVhostAs is ManualChallengeVhost with the acting principal
@@ -366,10 +366,18 @@ func (e *Engine) ManualChallengeVhost(host string, ttl time.Duration, reason str
 // pass the actor from the request scope; internal callers may use the
 // plain wrapper.
 func (e *Engine) ManualChallengeVhostAs(host string, ttl time.Duration, reason, actor string) {
-	e.manualChallengeVhostRecord(host, ttl, reason, actor)
+	e.ManualChallengeVhostBy(host, ttl, reason, actor, "")
 }
 
-func (e *Engine) manualChallengeVhostRecord(host string, ttl time.Duration, reason, actor string) {
+// ManualChallengeVhostBy is ManualChallengeVhostAs with the arming principal's
+// name (actorName: a cfm-admin user, the local CLI, a scoped token's label,
+// or the operator an admin caller names), recorded as the manual_on row's
+// "by" ("" = not known).
+func (e *Engine) ManualChallengeVhostBy(host string, ttl time.Duration, reason, actor, by string) {
+	e.manualChallengeVhostRecord(host, ttl, reason, actor, by)
+}
+
+func (e *Engine) manualChallengeVhostRecord(host string, ttl time.Duration, reason, actor, by string) {
 	// A www. arm under a locked-down apex stays locked without copying
 	// anything: the effective lockdown is the union (vhostLockdownUntil).
 	e.manualChal.set(host, ttl, reason)
@@ -410,6 +418,9 @@ func (e *Engine) manualChallengeVhostRecord(host string, ttl time.Duration, reas
 	if actor != "" {
 		payload["actor"] = actor
 	}
+	if by != "" {
+		payload["by"] = by
+	}
 	ev := HistoryEvent{TsUnix: time.Now().Unix(), Type: "challenge_vhost_manual_on", Host: host, Mode: "manual", Reason: reason, TTLSec: int(ttl / time.Second)}
 	if len(payload) > 0 {
 		ev.Payload = payload
@@ -434,6 +445,12 @@ func (e *Engine) ClearManualChallengeVhost(host string) {
 // ClearManualChallengeVhostAs is ClearManualChallengeVhost with the acting
 // principal recorded (see ManualChallengeVhostAs).
 func (e *Engine) ClearManualChallengeVhostAs(host, actor string) {
+	e.ClearManualChallengeVhostBy(host, actor, "")
+}
+
+// ClearManualChallengeVhostBy is ClearManualChallengeVhostAs with the
+// principal's name (see ManualChallengeVhostBy).
+func (e *Engine) ClearManualChallengeVhostBy(host, actor, by string) {
 	wasActive := e.manualChal.clear(host)
 	e.syncVhostLockdowns() // the arm's lockdown goes with it
 
@@ -450,8 +467,14 @@ func (e *Engine) ClearManualChallengeVhostAs(host, actor string) {
 		e.chalAPI.RecordVhostManual(host, false, 0, "manual_off")
 	}
 	ev := HistoryEvent{TsUnix: time.Now().Unix(), Type: "challenge_vhost_manual_off", Host: host, Mode: "manual", Reason: "manual_off"}
-	if actor != "" {
-		ev.Payload = map[string]interface{}{"actor": actor}
+	if actor != "" || by != "" {
+		ev.Payload = map[string]interface{}{}
+		if actor != "" {
+			ev.Payload["actor"] = actor
+		}
+		if by != "" {
+			ev.Payload["by"] = by
+		}
 	}
 	e.appendHistory(ev)
 }

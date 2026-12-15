@@ -1169,6 +1169,6 @@ func (e *Engine) openArmsFromHistory(now time.Time) map[string]armOpenRow {
 // ignored): until 2026-12-04 those wrote a log line and no history row (L2).
 func (e *Engine) armSuppressedOff(host, reason string, now time.Time) {
 	e.appendHistory(HistoryEvent{TsUnix: now.Unix(), Type: "challenge_vhost_auto_off", Host: host, Mode: "auto",
-		Reason: reason, Payload: map[string]interface{}{"off_reason": reason}})
+		Reason: reason, Payload: withArmTrigger(host, map[string]interface{}{"off_reason": reason})})
 	e.armClosed(host, reason, now)
 }

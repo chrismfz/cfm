@@ -875,9 +875,21 @@ The doctrine is in [`challenge.md`](challenge.md); for arming it means:
 - `cfm.clients.log` (gated on `ABUSE_SHADOW` and `CLIENT_LEDGER`): the
   client ledger, one JSON line per (vhost, client) visit (§6.0).
 - `detection_history`: `challenge_vhost_auto_on` (payload: trigger,
-  thresholds, shadow), `challenge_vhost_auto_off` (`off_reason`),
-  `challenge_vhost_arm_outcome`. `thresholds`, `shadow` and `on_ctx` are
+  thresholds, shadow), `challenge_vhost_auto_off` (`off_reason`; since
+  2026-12-15 `trigger`, the arm's own, when the ledger booked it),
+  `challenge_vhost_arm_outcome`; the manual rows (`challenge_vhost_manual_on`
+  / `_off`, `challenge_vhost_lockdown`) carry `actor` and, since 2026-12-15,
+  `by` (who: a user name, `local-cli`, a token label; withheld from scoped
+  callers). `thresholds`, `shadow` and `on_ctx` are
   operator policy, withheld from scoped (cPanel) callers.
+- The open arm, live: `/api/v1/challenge/vhosts` rows carry `arm`
+  (2026-12-15, `vhost_arm_view.go`; MCP `challenge_vhosts`): the ledger's
+  trigger, on time, score and uniq_ip at the arm, streak, `rehydrated` and
+  the counts so far (the arm_outcome row's, the `arm_*` fields of
+  `vhost_features`). Admin only; absent when the ledger holds no arm for
+  the host. The row's own score / uniq_ip / rps are the reading at its
+  last transition (an adopted arm keeps the evidence it armed on, §1.4
+  above).
 - Lines grow by appending fields: **parse by key** (`key=value`, values
   space-free), never by position.
 - **The telemetry contract for a new shadow reading:** it writes key=value

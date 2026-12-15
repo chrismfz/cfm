@@ -126,6 +126,7 @@ func (e *Engine) handleChallengeVhosts(w http.ResponseWriter, r *http.Request) {
 		// ChallengeVhostState.Rung.
 		rows[i].decorateTier(e.challengeV2VhostTier(rows[i].Host))
 		rows[i].decorateLockdown(e.vhostLockdownUntil(rows[i].Host))
+		rows[i].Arm = vhostArms.ownArmView(rows[i].Host) // admin-only list (RequireAdmin)
 	}
 	writeJSON(w, http.StatusOK, rows)
 }
@@ -188,6 +189,7 @@ func (e *Engine) handleChallengeVhost(w http.ResponseWriter, r *http.Request) {
 	v.DCFraction = DCFracShadowPercent(v.Host)
 	if IsAdminRequest(r) { // scoped callers read this endpoint too
 		v.AnomalyTells = AnomalyTells(v.Host)
+		v.Arm = vhostArms.ownArmView(v.Host)
 	}
 	v.State = e.deriveVhostState(&v, now)
 	v.decorateTier(e.challengeV2VhostTier(v.Host))

@@ -509,3 +509,53 @@ func TestFormAutoArm_EditIsNotARemoval(t *testing.T) {
 		t.Fatalf("re-armed next to the operator's rule: %d", n)
 	}
 }
+
+// A rule that lapses on its own writes one "expired" row (2026-12-15); a
+// rule never seen live by this process (lapsed before it started) writes
+// none, and a refresh is not a lapse.
+func TestFormAutoArm_ExpiryWritesOneRow(t *testing.T) {
+	e, _ := formArmTestEngine(t)
+	hs, err := NewHistoryStore(filepath.Join(t.TempDir(), "history.sqlite"), 30, time.Hour, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hs.Close)
+	e.history = hs
+	now := time.Now()
+	a := formArmReading("shop.gr", "/register")
+	e.applyFormArms(now, []FormAbuseReading{a})
+	e.applyFormArms(now.Add(time.Hour), []FormAbuseReading{a}) // refresh
+	until := formAutoRules(e)[0].Match.untilAt
+	e.applyFormArms(until.Add(time.Minute), nil) // lapsed
+	e.applyFormArms(until.Add(2*time.Minute), nil)
+	rows, err := hs.QueryEvents("shop.gr", "", "challenge_form_arm", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, r := range rows {
+		if r.Reason == "expired" {
+			n++
+			if r.Payload["until"] != until.UTC().Format(time.RFC3339) || r.Payload["rule_id"] == nil {
+				t.Fatalf("expired row: %+v", r)
+			}
+		}
+	}
+	if n != 1 {
+		t.Fatalf("expired rows = %d, want 1: %+v", n, rows)
+	}
+
+	// a new process (fresh state) that finds the rule already lapsed: no row
+	formArms = newFormArmState()
+	e.applyFormArms(until.Add(3*time.Minute), nil)
+	rows, _ = hs.QueryEvents("shop.gr", "", "challenge_form_arm", 10)
+	m := 0
+	for _, r := range rows {
+		if r.Reason == "expired" {
+			m++
+		}
+	}
+	if m != 1 {
+		t.Fatalf("a lapse never seen live wrote a row: %d", m)
+	}
+}
