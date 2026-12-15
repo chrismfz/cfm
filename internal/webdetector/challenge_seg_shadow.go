@@ -34,7 +34,7 @@ func (s *ChallengeSolve) segReading(now time.Time) string {
 	if !known || !sus {
 		return "out_asn"
 	}
-	if strings.HasPrefix(s.acceptLang, "el") {
+	if s.acceptLang == "el" || strings.HasPrefix(s.acceptLang, "el-") {
 		return "out_el"
 	}
 	return "in"

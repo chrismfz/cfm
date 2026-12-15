@@ -337,8 +337,9 @@ func registerChallengeEvents(srv *mcp.Server, d Deps) {
 }
 
 type asnReputationInput struct {
-	MinFarm int `json:"min_farm,omitempty" jsonschema:"only ASNs with at least this many farm clients in the window; default 1"`
-	Limit   int `json:"limit,omitempty" jsonschema:"max ASNs (most farm first); default 100, cap 5000"`
+	MinFarm    int  `json:"min_farm,omitempty" jsonschema:"only ASNs with at least this many farm clients in the window; default 1"`
+	IncludeAll bool `json:"include_all,omitempty" jsonschema:"also the ASNs with people and no farm (min_farm 0): what an ASN list would cost"`
+	Limit      int  `json:"limit,omitempty" jsonschema:"max ASNs (most farm first); default 100, cap 5000"`
 }
 
 func registerAsnReputation(srv *mcp.Server, d Deps) {
@@ -349,6 +350,9 @@ func registerAsnReputation(srv *mcp.Server, d Deps) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in asnReputationInput) (*mcp.CallToolResult, any, error) {
 		q := url.Values{}
 		setInt(q, "min_farm", in.MinFarm)
+		if in.IncludeAll {
+			q.Set("min_farm", "0")
+		}
 		limit := in.Limit
 		if limit <= 0 {
 			limit = 100

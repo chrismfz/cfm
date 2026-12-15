@@ -25,7 +25,12 @@ func (s ChallengeSolve) HasRealInput() bool { return s.HumanityInput == core.Hum
 // Per ASN and per UTC day, the last asnRepDays days: the clients that solved
 // a challenge with real input (people: an upper bound, a farm can fake
 // input) and the clients rejected at the ChallengeV2 humanity gate (farm),
-// each client (ipkey.Client) counted once a day. The fleet replay of 12-15
+// each client (ipkey.Client) counted once a day per process: the day's
+// dedupe is not saved, so a restart mid-day can count a client again (the
+// share holds; the >= 20 floor can be crossed sooner). Only challenged
+// clients produce outcomes, so the counts describe the ASN's challenged
+// clients, not its whole audience; an unsolicited-grain reject counts as
+// farm too. The fleet replay of 12-15
 // (8 nodes, 3 days: 1,954 people, 12,212 farm clients with an ASN) found a
 // list of ASNs at >= 90 % farm on >= 2 nodes covering 90 % of the farm and
 // 112 people (9 GR/CY): docs/challenge-arming.md P10.
@@ -42,7 +47,7 @@ func (s ChallengeSolve) HasRealInput() bool { return s.HumanityInput == core.Hum
 const (
 	asnRepDays     = 7
 	asnRepMaxASNs  = 20000  // distinct ASNs kept (the least seen dropped first)
-	asnRepMaxSeen  = 400000 // per-day dedupe entries; past it a client may count twice
+	asnRepMaxSeen  = 400000 // per-day dedupe entries; past it a new key counts on every note (inflates its own ASN only)
 	asnRepNameMax  = 40
 	asnRepSaveVers = 1
 )
@@ -71,9 +76,14 @@ type asnRepStore struct {
 	seenDay int64
 	seen    map[string]struct{} // "p|f" + asn + client, for seenDay
 	loaded  atomic.Bool
+	clock   func() time.Time // the wall clock the window is pruned by (tests set it)
 }
 
-var asnRep = &asnRepStore{asns: map[uint]*asnRec{}, seen: map[string]struct{}{}}
+var asnRep = newAsnRepStore()
+
+func newAsnRepStore() *asnRepStore {
+	return &asnRepStore{asns: map[uint]*asnRec{}, seen: map[string]struct{}{}, clock: time.Now}
+}
 
 // note books one outcome: people (a solve with real input) or farm (a
 // humanity reject), once per client and day.
@@ -82,6 +92,10 @@ func (s *asnRepStore) note(asn uint, name, ip string, people bool, at time.Time)
 		return
 	}
 	day := at.UTC().Unix() / 86400
+	today := s.clock().UTC().Unix() / 86400
+	if day > today+1 || day <= today-asnRepDays {
+		return // a clock far ahead of the wall clock, or a day already out of the window
+	}
 	kind := "f"
 	if people {
 		kind = "p"
@@ -90,10 +104,11 @@ func (s *asnRepStore) note(asn uint, name, ip string, people bool, at time.Time)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if day != s.seenDay {
-		if day < s.seenDay {
-			return // a line from before the day the store has moved past
-		}
+		// a new day, either way (a clock set back must not stop the count
+		// until it catches up): the day's dedupe starts over, and the
+		// records with no day left in the window are dropped
 		s.seenDay, s.seen = day, map[string]struct{}{}
+		s.pruneLocked(today)
 	}
 	if _, dup := s.seen[key]; dup {
 		return
@@ -104,7 +119,7 @@ func (s *asnRepStore) note(asn uint, name, ip string, people bool, at time.Time)
 	r := s.asns[asn]
 	if r == nil {
 		if len(s.asns) >= asnRepMaxASNs {
-			s.evictLocked()
+			s.evictLocked(day)
 		}
 		r = &asnRec{}
 		s.asns[asn] = r
@@ -112,31 +127,54 @@ func (s *asnRepStore) note(asn uint, name, ip string, people bool, at time.Time)
 	if name != "" {
 		r.Name = cutUTF8(name, asnRepNameMax)
 	}
-	n := len(r.Days)
-	if n == 0 || r.Days[n-1].Day != day {
-		r.Days = append(r.Days, asnDay{Day: day})
+	i := sort.Search(len(r.Days), func(i int) bool { return r.Days[i].Day >= day })
+	if i == len(r.Days) || r.Days[i].Day != day {
+		r.Days = append(r.Days, asnDay{})
+		copy(r.Days[i+1:], r.Days[i:])
+		r.Days[i] = asnDay{Day: day}
 		if len(r.Days) > asnRepDays {
-			r.Days = append([]asnDay(nil), r.Days[len(r.Days)-asnRepDays:]...)
+			drop := len(r.Days) - asnRepDays
+			r.Days = append([]asnDay(nil), r.Days[drop:]...)
+			i -= drop
+			if i < 0 {
+				return // older than every kept day
+			}
 		}
-		n = len(r.Days)
 	}
 	if people {
-		r.Days[n-1].People++
+		r.Days[i].People++
 	} else {
-		r.Days[n-1].Farm++
+		r.Days[i].Farm++
 	}
 }
 
-// evictLocked drops the ASN with the fewest outcomes in the window.
-func (s *asnRepStore) evictLocked() {
+// pruneLocked drops the days outside the window ending today, and the
+// records left with none.
+func (s *asnRepStore) pruneLocked(today int64) {
+	for a, r := range s.asns {
+		k := 0
+		for _, d := range r.Days {
+			if d.Day > today-asnRepDays && d.Day <= today+1 {
+				r.Days[k] = d
+				k++
+			}
+		}
+		r.Days = r.Days[:k]
+		if k == 0 {
+			delete(s.asns, a)
+		}
+	}
+}
+
+// evictLocked drops the ASN with the fewest outcomes in the window ending
+// today (an old record is never kept over a current one). O(ASNs), once per
+// new ASN past the cap; the cap is far above a node's distinct ASNs a week.
+func (s *asnRepStore) evictLocked(today int64) {
 	var low uint
 	lowN := int64(-1)
 	for a, r := range s.asns {
-		var t int64
-		for _, d := range r.Days {
-			t += int64(d.People) + int64(d.Farm)
-		}
-		if lowN < 0 || t < lowN {
+		p, f := s.totalsLocked(r, today)
+		if t := p + f; lowN < 0 || t < lowN {
 			low, lowN = a, t
 		}
 	}
@@ -199,8 +237,12 @@ func (s *asnRepStore) list(now time.Time, minFarm int64, limit int) []AsnRepRow 
 		if f < minFarm || p+f == 0 {
 			continue
 		}
-		row := AsnRepRow{ASN: a, Name: r.Name, People: p, Farm: f,
-			Share: float64(f) / float64(p+f), Days: append([]asnDay(nil), r.Days...)}
+		row := AsnRepRow{ASN: a, Name: r.Name, People: p, Farm: f, Share: float64(f) / float64(p+f)}
+		for _, d := range r.Days {
+			if d.Day > today-asnRepDays && d.Day <= today {
+				row.Days = append(row.Days, d)
+			}
+		}
 		row.Suspect = f >= asnSuspectMinFarm && row.Share >= asnSuspectShare
 		out = append(out, row)
 	}
@@ -230,8 +272,10 @@ func SaveAsnRep() error {
 	if !asnRep.loaded.Load() {
 		return nil
 	}
-	f := asnRepFile{Version: asnRepSaveVers, Saved: time.Now().UTC(), ASNs: map[string]*asnRec{}}
+	now := time.Now().UTC()
+	f := asnRepFile{Version: asnRepSaveVers, Saved: now, ASNs: map[string]*asnRec{}}
 	asnRep.mu.Lock()
+	asnRep.pruneLocked(now.Unix() / 86400)
 	for a, r := range asnRep.asns {
 		f.ASNs[strconv.FormatUint(uint64(a), 10)] = &asnRec{Name: r.Name, Days: append([]asnDay(nil), r.Days...)}
 	}
@@ -244,16 +288,21 @@ func SaveAsnRep() error {
 }
 
 // LoadAsnRep reads AsnRepPath (start); a missing file is an empty store.
+//
+// A file that cannot be read (EIO, EACCES) leaves the store unloaded, so no
+// save replaces it until the next start; a corrupt file or another version
+// is logged and replaced by the first save.
 func LoadAsnRep() (int, error) {
-	defer asnRep.loaded.Store(true)
 	removeStaleTemps(AsnRepPath, ".asn_rep-*.json")
 	b, err := os.ReadFile(AsnRepPath)
 	if os.IsNotExist(err) {
+		asnRep.loaded.Store(true)
 		return 0, nil
 	}
 	if err != nil {
 		return 0, err
 	}
+	defer asnRep.loaded.Store(true)
 	var f asnRepFile
 	if err := json.Unmarshal(b, &f); err != nil {
 		return 0, fmt.Errorf("asn_rep: %w", err)
@@ -289,8 +338,10 @@ func LoadAsnRep() (int, error) {
 		}
 	}
 	asnRep.asns = m
+	asnRep.pruneLocked(time.Now().UTC().Unix() / 86400)
+	n := len(asnRep.asns)
 	asnRep.mu.Unlock()
-	return len(m), nil
+	return n, nil
 }
 
 func mergeASNDays(a, b []asnDay) []asnDay {

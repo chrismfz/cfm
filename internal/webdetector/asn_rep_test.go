@@ -14,13 +14,14 @@ import (
 func resetAsnRep(t *testing.T) {
 	t.Helper()
 	old := asnRep
-	asnRep = &asnRepStore{asns: map[uint]*asnRec{}, seen: map[string]struct{}{}}
+	asnRep = newAsnRepStore()
 	t.Cleanup(func() { asnRep = old })
 }
 
 func TestAsnRep_CountsClientsOnceADay(t *testing.T) {
 	resetAsnRep(t)
 	d0 := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	asnRep.clock = func() time.Time { return d0.Add(24 * time.Hour) }
 	for i := 0; i < 5; i++ { // one client retrying: once
 		asnRep.note(6079, "RCN", "198.51.100.7", false, d0.Add(time.Duration(i)*time.Minute))
 	}
@@ -42,16 +43,50 @@ func TestAsnRep_CountsClientsOnceADay(t *testing.T) {
 	if len(rows[0].Days) != 2 || rows[0].Days[0].Farm != 2 || rows[0].Days[1].Farm != 1 {
 		t.Fatalf("days %+v", rows[0].Days)
 	}
-	// a line from before the day the store moved past is dropped
+	// a late line from the day before counts into its own day, in order
 	asnRep.note(6079, "RCN", "198.51.100.50", false, d0)
-	if r := asnRep.list(d0.Add(24*time.Hour), 1, 10); r[0].Farm != 3 {
-		t.Fatalf("late line counted: %+v", r[0])
+	if r := asnRep.list(d0.Add(24*time.Hour), 1, 10); r[0].Farm != 4 || r[0].Days[0].Farm != 3 || r[0].Days[1].Farm != 1 {
+		t.Fatalf("late line: %+v", r[0])
+	}
+}
+
+// A clock far ahead is ignored and never stops the count; a record with no
+// day left in the window is dropped; past the cap the stale record goes,
+// never the current one.
+func TestAsnRep_ClockPruneEvict(t *testing.T) {
+	resetAsnRep(t)
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	asnRep.clock = func() time.Time { return now }
+	asnRep.note(1, "", "198.51.100.1", false, now.Add(30*24*time.Hour)) // far ahead: ignored
+	asnRep.note(1, "", "198.51.100.2", false, now)
+	if r := asnRep.list(now, 1, 10); len(r) != 1 || r[0].Farm != 1 {
+		t.Fatalf("far-future line: %+v", r)
+	}
+	asnRep.note(2, "", "198.51.100.3", false, now.Add(-asnRepDays*24*time.Hour)) // out of the window: ignored
+	if _, ok := asnRep.asns[2]; ok {
+		t.Fatal("an out-of-window line opened a record")
+	}
+	// a week on, the day roll drops AS1
+	now = now.Add(asnRepDays * 24 * time.Hour)
+	asnRep.note(3, "", "198.51.100.4", false, now)
+	if _, ok := asnRep.asns[1]; ok {
+		t.Fatal("a record with no day in the window survived the day roll")
+	}
+	// eviction by the window: a stale record goes before a current one
+	asnRep.asns[9] = &asnRec{Days: []asnDay{{Day: now.Unix()/86400 - asnRepDays, Farm: 1000}}}
+	asnRep.evictLocked(now.Unix() / 86400)
+	if _, ok := asnRep.asns[9]; ok {
+		t.Fatal("a stale 1000-farm record kept over a current one")
+	}
+	if _, ok := asnRep.asns[3]; !ok {
+		t.Fatal("the current record was evicted")
 	}
 }
 
 func TestAsnRep_WindowAndSuspect(t *testing.T) {
 	resetAsnRep(t)
 	d0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	asnRep.clock = func() time.Time { return d0 }
 	farm := func(asn uint, n int, at time.Time) {
 		for i := 0; i < n; i++ {
 			asnRep.note(asn, "", "198.51.100."+strconv.Itoa(i), false, at)
@@ -121,7 +156,7 @@ func TestAsnRep_SaveLoad(t *testing.T) {
 		t.Fatalf("file %s %v", b, err)
 	}
 	// a restart: the file plus what was counted before the load, merged per day
-	asnRep = &asnRepStore{asns: map[uint]*asnRec{}, seen: map[string]struct{}{}}
+	asnRep = newAsnRepStore()
 	asnRep.note(6079, "RCN", "198.51.100.9", false, d0)
 	if n, err := LoadAsnRep(); err != nil || n != 2 {
 		t.Fatalf("reload %d %v", n, err)

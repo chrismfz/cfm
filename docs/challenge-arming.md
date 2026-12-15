@@ -1375,6 +1375,12 @@ Built, shadow:
   The node's own suspect rule: ≥ 20 farm and ≥ 90 % farm in the window.
   It counts outcomes per client, never how often the ASN was challenged (no
   feedback loop); a client rejected and later solved counts on both sides.
+  Limits: only challenged clients produce outcomes (the counts describe an
+  ASN's challenged clients, a selection, not its audience); a reject under
+  the `unsolicited` grain counts as farm; the day's dedupe is not saved, so
+  a restart mid-day can count a client again (the share holds, the floor of
+  20 is crossed sooner). Days outside the window are dropped, and past the
+  20 000-ASN cap the ASN with the fewest outcomes in the window goes.
   cfm-web's ASN Reputation page merges the nodes' counts (a separate task).
 - **`seg=`** on the solved and reject lines under an automatic vhost arm
   (`challenge_seg_shadow.go`): what a segment arm would have done with the
