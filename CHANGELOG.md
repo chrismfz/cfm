@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.15
+
 ### Added
 - Challenge vhost list (`/api/v1/challenge/vhosts`, and the single-vhost
   read for an admin): each automatically challenged vhost now carries `arm`,
