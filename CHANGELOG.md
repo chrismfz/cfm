@@ -36,6 +36,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (`scripts/build_ai_fetchers.py`, fail-safe like the bypass list: a failed
   or suspicious source keeps the last-good file). `[global]
   CHALLENGE_EXCLUDE_AI = 0` in `detectors.conf` turns it off on a node.
+- Challenge log: `sf_pg=` and `sf_v=` on the solved, reject and confirm
+  lines (shadow, nothing decides on them): whether the client's pages before
+  its challenge, and its verify request, carried the browser's own
+  `Sec-Fetch-Mode` header. A day's replay over the fleet: 77 % of farm
+  clients never sent it before their challenge, against 0.8 % of people.
 
 ## 2026.12.15
 
