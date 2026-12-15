@@ -97,3 +97,15 @@ test("the micro recipes' tracking menu adds the picked presets, never replaces a
   assert.match(scRecipeErrors(rcp, { vhosts: "a.com", tracking: ["nope"] }).join(" "), /unknown choice nope/);
   assert.deepEqual(trackingNames(["hotjar", "clarity"]), ["_clck", "_clsk", "_hjSessionUser_*", "_hjSession_*"]);
 });
+
+test("scRecipeTrackingErrors refuses a merged list the daemon would refuse, before any write", async () => {
+  const { scRecipeTrackingErrors } = await import("./site-cache-recipes.js");
+  const rcp = scRecipe("burst_shield");
+  const current = new Map([["a.com", { host: "a.com", auth_cookies: ["_clck"] }]]);
+  const patches = scRecipeBuild(rcp, { vhosts: "a.com, b.com", tracking: ["clarity"] }, { current });
+  assert.match(scRecipeTrackingErrors(patches, current).join(" "), /a\.com: tracking cookie "_clck" is also on this vhost's auth cookies/);
+  const many = new Map([["a.com", { host: "a.com", tracking_cookies: Array.from({ length: 31 }, (_, i) => `_t${i}`) }]]);
+  const big = scRecipeBuild(rcp, { vhosts: "a.com", tracking: ["clarity"] }, { current: many });
+  assert.match(scRecipeTrackingErrors(big, many).join(" "), /too many tracking cookies \(33, max 32\)/);
+  assert.deepEqual(scRecipeTrackingErrors(scRecipeBuild(rcp, { vhosts: "b.com", tracking: ["clarity"] }), new Map()), []);
+});

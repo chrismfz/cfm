@@ -334,6 +334,15 @@ local function rebuild_cache(entries)
             stats_keys[#stats_keys + 1] = w.pattern; seen[w.pattern] = true
         end
     end
+    -- by_gen: each policy by its generation, this feed's and the previous
+    -- one's, so the header filter strips with the tracking list of the policy
+    -- whose generation picked the cache key, even when a refresh landed in
+    -- between (a list change issues a new generation, so gen → list is fixed).
+    local by_gen = {}
+    for _, p in pairs(policies) do by_gen[tostring(p.gen)] = p end
+    for _, w in ipairs(wild) do by_gen[tostring(w.policy.gen)] = w.policy end
+    _cache.prev_by_gen = _cache.by_gen
+    _cache.by_gen      = by_gen
     _cache.policies   = policies
     _cache.wild       = wild
     _cache.has_any    = n > 0
@@ -765,7 +774,11 @@ local function cookie_name(pair)
     while e > s and raw:find("^%s", e) do e = e - 1 end
     return raw:sub(s, e)
 end
-local function micro_cookie_verdict(cookie_header, strict, extra_auth)
+-- tracking_name: set below (setcookie_is_tracking); micro_cookie_verdict reads
+-- it under strict so a returning visitor carrying a tracking cookie the
+-- response side would strip (_ttp, the vhost's own) is not refused for it.
+local tracking_name
+local function micro_cookie_verdict(cookie_header, strict, extra_auth, pol)
     if not cookie_header or cookie_header == "" then return true, nil end
     if #cookie_header > MICRO_COOKIE_MAX then return false, "cookie-size" end
     for pair in cookie_header:gmatch("[^;]+") do
@@ -777,7 +790,8 @@ local function micro_cookie_verdict(cookie_header, strict, extra_auth)
                or (extra_auth and extra_auth[lname]) then
                 return false, "auth:" .. name:sub(1, 64)
             end
-            if strict and not name_matches(lname, MICRO_IGNORE_EXACT, MICRO_IGNORE_PREFIX) then
+            if strict and not name_matches(lname, MICRO_IGNORE_EXACT, MICRO_IGNORE_PREFIX)
+               and not (tracking_name and tracking_name(name, pol)) then
                 return false, "strict:" .. name:sub(1, 64)
             end
         end
@@ -891,6 +905,27 @@ local function policy_tracking(pol)
     return t
 end
 
+-- The daemon's own session shapes (site_cache.go siteCacheTrackingSession*,
+-- pinned equal by TestSiteCacheTrackingEdgeMirrorsDaemonWords): a vhost entry
+-- is checked by the daemon only as written, so a prefix such as "_app*" is
+-- accepted there, and the NAME it matches here ("_app_login", "_app_token")
+-- must be refused here. Checked on cookie_key(name).
+local VHOST_TRACKING_SESSION_WORDS = {
+    "sessid", "auth", "login", "logged", "token", "csrf", "xsrf", "cart",
+    "wordpress", "woocommerce", "cfm_", "nonce", "remember",
+}
+local VHOST_TRACKING_SESSION_PREFIXES = {
+    "sess", "ssess", "wp_", "wp-", "age_gate", "cmplz_", "horde", "mage-", "prestashop-",
+}
+local VHOST_TRACKING_SESSION_EXACT = {
+    ["sid"] = true, ["frontend"] = true, ["private_content_version"] = true, ["cpsession"] = true,
+    ["whmsession"] = true, ["moodlesession"] = true, ["jsessionid"] = true,
+    ["cookie_notice_accepted"] = true, ["hu-consent"] = true, ["viewed_cookie_policy"] = true,
+    ["moove_gdpr_popup"] = true, ["_icl_current_language"] = true, ["wmc_current_currency"] = true,
+    ["woocs_current_currency"] = true, ["aelia_cs_selected_currency"] = true,
+}
+local VHOST_TRACKING_SESSION_SUFFIXES = { "_session", "_sid" }
+
 -- setcookie_vhost_tracking: is name (prefix already stripped) on the vhost's
 -- own tracking_cookies? Never for a name the request-side auth rails would
 -- call a session (the built-in lists, the vhost's auth_cookies) or a cfm_*
@@ -909,6 +944,11 @@ local function setcookie_vhost_tracking(name, pol)
     if not hit then return false end
     local k = cookie_key(name)
     if k:sub(1, 4) == "cfm_" then return false end
+    if VHOST_TRACKING_SESSION_EXACT[k]
+       or name_matches(k, {}, VHOST_TRACKING_SESSION_PREFIXES, VHOST_TRACKING_SESSION_SUFFIXES,
+                       VHOST_TRACKING_SESSION_WORDS) then
+        return false
+    end
     if not MICRO_AUTH_EXEMPT[k]
        and name_matches(k, MICRO_AUTH_EXACT, MICRO_AUTH_PREFIX, MICRO_AUTH_SUFFIX, MICRO_AUTH_CONTAINS) then
         return false
@@ -933,6 +973,14 @@ local function setcookie_is_tracking(name, pol)
     if name:sub(1, 7) == "ttcsid_" and name:sub(8):find("^[A-Z0-9]+$") then return true end
     if pol and setcookie_vhost_tracking(name, pol) then return true end
     return false
+end
+
+-- strict's request-side ignore: a name the response side strips counts as
+-- analytics too (the auth rails ran first, and setcookie_vhost_tracking
+-- refuses session shapes). Only names a browser would store ([A-Za-z0-9_-]).
+tracking_name = function(name, pol)
+    if type(name) ~= "string" or #name > 128 or name:find("[^%w_%-]") then return false end
+    return setcookie_is_tracking(name, pol)
 end
 
 -- setcookie_tracking_only: PURE. true when every Set-Cookie value (a string, or
@@ -1007,6 +1055,24 @@ local function edge_setcookie_lines(v)
     return set
 end
 
+-- micro_policy_for_response: the policy whose generation micro_gate put in
+-- the cache key ($cfm_cache_gen = ["c"] .. MICRO_KEY_MARK .. gen), from this
+-- feed or the previous one; else the host's current policy. A feed refresh
+-- between the access phase and this filter must not strip a stored copy with
+-- a newer, shorter list (or none) and let its tracking line out.
+local function micro_policy_for_response(v)
+    local g = v.cfm_cache_gen
+    if type(g) == "string" then
+        if g:sub(1, 1) == "c" then g = g:sub(2) end
+        if g:sub(1, #MICRO_KEY_MARK) == MICRO_KEY_MARK then
+            g = g:sub(#MICRO_KEY_MARK + 1)
+            local p = (_cache.by_gen and _cache.by_gen[g]) or (_cache.prev_by_gen and _cache.prev_by_gen[g])
+            if p then return p end
+        end
+    end
+    return _M.policy_for(v.host)
+end
+
 -- set_sc_why: hand the Set-Cookie reason to micro_note (log phase) and the
 -- debug stamp (observe, later in the same header filter) through ngx.ctx,
 -- which survives from the header filter to the log phase of the request.
@@ -1034,7 +1100,7 @@ function _M.micro_setcookie_filter()
     local lines = type(sc) == "table" and sc or { sc }
     local edge = edge_setcookie_lines(v)
     -- the vhost's own tracking_cookies count too (nil: the built-in list only)
-    local pol = _M.policy_for(v.host)
+    local pol = micro_policy_for_response(v)
     -- keep: every line but the tracking ones (stripped from every micro
     -- response); unsafe: the kept lines the edge did not set itself. The edge's
     -- own lines stay on the response but never make it unstorable. The first
@@ -1173,7 +1239,7 @@ local function micro_decision(pol, r)
     -- per-policy work is memoised on the policy table (rebuilt on every feed
     -- refresh), not redone per request
     local extra = policy_auth_set(pol)
-    local anon, why = micro_cookie_verdict(r.cookie, pol.strict_cookies, extra)
+    local anon, why = micro_cookie_verdict(r.cookie, pol.strict_cookies, extra, pol)
     if not anon then
         return false, nil, why
     end
@@ -1368,10 +1434,11 @@ function _M.micro_note()
                                v.cfm_cc_nostore, v.cfm_xae_nocache, v.upstream_http_vary,
                                v.upstream_http_x_accel_buffering, session_token_header(v),
                                v.cfm_micro_too_big, get_sc_why())
-        -- a NAME, sanitized like mwhy= and capped at 40 bytes: a mark used to
-        -- be a boolean, and the dict's size is unchanged (a size change
-        -- resets it on reload), so a long value would cost marks
-        why = tostring(why or "unknown"):gsub("[^%w_%.:%-]", "_"):sub(1, 40)
+        -- a NAME, sanitized like mwhy= and capped at 24 bytes: a mark used to
+        -- be a boolean and the dict's size is unchanged (a size change resets
+        -- it on reload). Estimated, not measured: a short value keeps a node
+        -- in the smaller slab, so the dict holds about as many marks as before
+        why = tostring(why or "unknown"):gsub("[^%w_%.:%-]", "_"):sub(1, 24)
         dict:set(micro_mark_key(), why, ttl)
     end
 end

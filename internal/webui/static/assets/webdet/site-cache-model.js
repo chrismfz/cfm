@@ -457,11 +457,10 @@ export function validateForm(form, { original = null, inScope = () => true, exis
   const trackingTouched = !was || String(f.trackingCookies || "").trim() !== was.trackingCookies.trim();
   if (trackingTouched || cookiesTouched) errors.push(...tracking.errors.map((e) => `${e[0].toUpperCase()}${e.slice(1)}.`));
   // site_cache.go setLocked: a new generation when the tracking list changes,
-  // or the auth cookies change under one, while micro is (or was) on
-  const microEitherOn = f.microOn || (was && was.microOn);
+  // or the auth cookies change under one, while micro stays on
   const storedTracking = (original && original.tracking_cookies) || [];
   const storedAuth = (original && original.auth_cookies) || [];
-  if (was && microEitherOn && tracking.errors.length === 0 && cookies.errors.length === 0 &&
+  if (was && f.microOn && tracking.errors.length === 0 && cookies.errors.length === 0 &&
       ((trackingTouched && JSON.stringify(tracking.names) !== JSON.stringify(storedTracking)) ||
        (cookiesTouched && tracking.names.length && JSON.stringify(cookies.names) !== JSON.stringify(storedAuth)))) {
     warnings.push("Changing the tracking cookies (or the auth cookies while tracking cookies are set) starts this vhost from an empty cache (a new generation).");

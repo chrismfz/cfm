@@ -304,6 +304,16 @@ check(anon("cfm_clearance=x", true) == true, "strict: cfm_ cookies are ignore-li
 check(anon("randomapp=1", true) == false, "strict: any non-ignored cookie → bypass")
 check(why("randomapp=1", true) == "strict:randomapp", "strict bypass names the offending cookie")
 check(anon("randomapp=1", false) == true, "non-strict: an unknown cookie stays anonymous")
+-- strict: a tracking cookie the response side strips is not refused on the request side
+do
+  local pol = { tracking_cookies = { "_clck", "_app*" } }
+  local A = function(c, p) return (cache._micro_cookie(c, true, nil, p)) end
+  check(A("_ttp=1; _uetvid=2; _pin_unauth=3", nil) == true, "strict: the new built-in tracking cookies count as analytics")
+  check(A("_clck=1", pol) == true and A("_clck=1", nil) == false, "strict: the vhost's own tracking cookies count, only on that vhost")
+  check(A("_app_login=1", pol) == false, "strict: a session-looking name under a vhost prefix is still refused")
+  check(A("_ttp=1; PHPSESSID=2", nil) == false, "strict: the auth rails still win")
+  check(A("_clck.x=1", pol) == false, "strict: a name no browser would store is not matched as tracking")
+end
 -- per-vhost extra auth cookie names
 check(anon("myapp_sess=1", false, { ["myapp_sess"] = true }) == false, "per-vhost auth_cookies → bypass")
 -- more app sessions (PR-3) and the __Host- / __Secure- prefixes
@@ -1138,13 +1148,39 @@ do
   -- the vhost's own tracking_cookies, through policy_for(host)
   cache._rebuild_cache({ { host = "trk.com", gen = 1, micro = { on = true, recipe = "micro_safe", ttl = "5s" },
                            tracking_cookies = { "_clck", "_hjSessionUser_*" } } })
-  ngx.var.host = "trk.com"
+  ngx.var.host = "trk.com"; ngx.var.cfm_cache_gen = "t21"
   h, u = run("cfm_apache_micro", { "_clck=1", "_hjSessionUser_9=2", "_fbp=3" }, "1")
   check(h == nil and u == "", "a vhost's tracking cookies are stripped and the response is storable")
-  ngx.var.host = "other.com"
+  ngx.var.host = "other.com"; ngx.var.cfm_cache_gen = nil
   h, u = run("cfm_apache_micro", "_clck=1", "1")
   check(h == "_clck=1" and u == "1", "another vhost's tracking list does not apply")
-  ngx.var.host = ""
+  -- a feed refresh between micro_gate and the filter: the copy keyed on gen 1
+  -- is still stripped with gen 1's list, not the new (shorter) one
+  cache._rebuild_cache({ { host = "trk.com", gen = 2, micro = { on = true, recipe = "micro_safe", ttl = "5s" } } })
+  ngx.var.host = "trk.com"; ngx.var.cfm_cache_gen = "t21"
+  h, u = run("cfm_apache_micro", { "_clck=storedA" }, "1")
+  check(h == nil, "a copy keyed on the previous generation is stripped with that generation's list")
+  ngx.var.cfm_cache_gen = "ct21"
+  h, u = run("cfm_apache_micro", { "_clck=storedA" }, "1")
+  check(h == nil, "the crawler keyspace reads its generation too")
+  ngx.var.cfm_cache_gen = "t22"
+  h, u = run("cfm_apache_micro", { "_clck=new" }, "1")
+  check(type(h) == "table" and h[1] == "_clck=new" and u == "1", "the new generation uses the new list")
+  ngx.var.cfm_cache_gen = "t29"
+  h, u = run("cfm_apache_micro", { "_clck=new" }, "1")
+  check(type(h) == "table" and h[1] == "_clck=new", "an unknown generation falls back to the host's current policy")
+  -- a prefix entry never covers a name the daemon's session words match
+  cache._rebuild_cache({ { host = "trk.com", gen = 3, micro = { on = true, recipe = "micro_safe", ttl = "5s" },
+                           tracking_cookies = { "_app*", "rem*" } } })
+  ngx.var.cfm_cache_gen = "t23"
+  for _, bad in ipairs({ "_app_login=1", "_app_token=1", "_app_cart=1", "_app_nonce=1", "remember_web_x=1",
+                         "_app_wordpress=1", "_app_sessid=1", "_appx_sid=1" }) do
+    h, u = run("cfm_apache_micro", bad, "1")
+    check(h == bad and u == "1", "a vhost prefix never makes a session-looking name tracking: " .. bad)
+  end
+  h, u = run("cfm_apache_micro", "_app_id=1", "1")
+  check(h == nil and u == "", "a plain analytics name under the prefix still counts")
+  ngx.var.host = ""; ngx.var.cfm_cache_gen = nil
   h, u = run("cfm_apache_micro", { "cfm_clearance=B", "_fbp=storedA" }, "1")
   check(h == "cfm_clearance=B" and u == "1",
         "a HIT whose stored _fbp sits next to a cookie set before the micro exec never lets the stored _fbp out")

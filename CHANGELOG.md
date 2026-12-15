@@ -34,7 +34,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   one-click Microsoft Clarity and Hotjar choices) for analytics cookies beyond
   the built-in list. Session, login, cart and CSRF names are refused, and the
   edge ignores any name its session rules match. Changing the list starts the
-  vhost's cache over.
+  vhost's cache over. On a `--strict-cookies` vhost a returning visitor who
+  carries one of these tracking cookies (built in or the vhost's) is no longer
+  refused for it, so strict vhosts get repeat visits from cache too.
 - Site Cache: "why is this page not cached?" now has an answer. A micro fetch's
   debug stamp says `store=yes` or `store=no:<why>` (e.g.
   `store=no:setcookie:PHPSESSID`, `cache-control`, `status:302`), and the

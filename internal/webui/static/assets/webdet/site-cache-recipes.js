@@ -9,7 +9,7 @@
 // bucket — which is why every micro recipe here sends its TTL explicitly.
 
 import { csvSplit } from "./rules-model.js";
-import { canonHost, hostError, MICRO_BUCKETS, TRACKING_PRESETS } from "./site-cache-model.js";
+import { canonHost, hostError, MICRO_BUCKETS, TRACKING_PRESETS, parseTrackingCookies } from "./site-cache-model.js";
 
 const BUCKET_OPTIONS = Object.freeze(MICRO_BUCKETS.map((b) => `${b}s`));
 
@@ -163,7 +163,9 @@ export function scRecipeErrors(rcp, vars, { inScope = () => true } = {}) {
 // scRecipeBuild: the patches, one per distinct host. opts.current (host →
 // stored entry) makes a picked tracking list ADD to the vhost's stored one,
 // never replace it (the set API replaces a list it is sent); a list that adds
-// nothing is not sent at all.
+// nothing is not sent at all. The page calls it with the list it loaded for
+// the preview, and AGAIN with entries re-read just before it posts
+// (scRecipeFreshPatches), so a change someone made meanwhile is kept.
 export function scRecipeBuild(rcp, vars, opts) {
   if (!rcp || scRecipeErrors(rcp, vars, opts).length) return [];
   // One patch per distinct host (a vhost listed twice is one write).
@@ -180,6 +182,20 @@ export function scRecipeBuild(rcp, vars, opts) {
     else out.tracking_cookies = merged.sort();
     return out;
   });
+}
+
+// scRecipeTrackingErrors: the merged tracking lists the daemon would refuse
+// (too many, or a name also on the vhost's auth cookies), per patch, so a
+// multi-host recipe is refused before its first write, not half-way.
+export function scRecipeTrackingErrors(patches, current) {
+  const errors = [];
+  for (const p of patches || []) {
+    if (!p.tracking_cookies) continue;
+    const cur = current && typeof current.get === "function" ? current.get(p.host) : null;
+    const r = parseTrackingCookies(p.tracking_cookies.join(","), (cur && cur.auth_cookies) || []);
+    for (const e of r.errors) errors.push(`${p.host}: ${e}.`);
+  }
+  return errors;
 }
 
 export { BUCKET_OPTIONS };

@@ -186,7 +186,7 @@ type SiteCacheEntry struct {
 	// the edge strips them from every micro response (cfm_cache.lua
 	// micro_setcookie_filter). Exact, case-sensitive names of [A-Za-z0-9_-],
 	// or "prefix*" (a prefix of at least 3). A change (or an AuthCookies
-	// change while it is set) issues a new generation when micro is on: a
+	// change while it is set) issues a new generation when micro stays on: a
 	// stored copy keeps the origin's tracking line, which a shorter list
 	// would no longer strip on a HIT.
 	TrackingCookies []string  `json:"tracking_cookies,omitempty"`
@@ -539,6 +539,11 @@ func normalizeTrackingCookieNames(in []string, auth []string) ([]string, error) 
 	return out, nil
 }
 
+// The edge checks every NAME a vhost entry matches against these same lists
+// (cfm_cache.lua VHOST_TRACKING_SESSION_*, pinned equal by
+// TestSiteCacheTrackingEdgeMirrorsDaemonWords): here only the entry as
+// written is checked, so "_app*" is accepted and "_app_login" is refused there.
+//
 // siteCacheTrackingSessionWords: a tracking-cookie entry containing one of
 // these (case-insensitively) is refused, and so is one starting with a
 // siteCacheTrackingSessionPrefixes entry, one in siteCacheTrackingSessionExact,
@@ -766,7 +771,7 @@ func (s *siteCacheStore) setLocked(in SiteCacheEntry) (SiteCacheEntry, error) {
 			(!prev.Micro.Enabled && norm.Micro.Enabled && prev.Micro.Recipe != "") {
 			// A tier re-armed: start from a fresh key space (see Generation).
 			norm.Generation = s.nextGenerationLocked()
-		} else if (prev.Micro.Enabled || norm.Micro.Enabled) &&
+		} else if norm.Micro.Enabled &&
 			(!sameStringSlice(prev.TrackingCookies, norm.TrackingCookies) ||
 				(len(norm.TrackingCookies) > 0 && !sameStringSlice(prev.AuthCookies, norm.AuthCookies))) {
 			// What the edge treats as a tracking cookie changed: the list
@@ -774,9 +779,9 @@ func (s *siteCacheStore) setLocked(in SiteCacheEntry) (SiteCacheEntry, error) {
 			// when a tracking prefix covers them. A micro copy stored under
 			// the old rules keeps the origin's line, which the edge strips
 			// only while it still counts as tracking — drop those copies (see
-			// TrackingCookies). Not while micro is off and stays off: the list
-			// does nothing then, and re-enabling micro starts a new
-			// generation anyway.
+			// TrackingCookies). Not when micro ends up off: its copies are no
+			// longer served, and re-enabling it starts a new generation
+			// anyway, so a bump would only empty the static tier's cache.
 			norm.Generation = s.nextGenerationLocked()
 		}
 		// Preserve the original opt-in attribution: an admin edit (nil scope →

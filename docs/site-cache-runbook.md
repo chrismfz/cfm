@@ -120,7 +120,8 @@ cfm webtop site-cache get <host>
   empty cache (a new generation).
 - The micro TTL comes only from `--micro-ttl`. A recipe name does not set it.
 - `--strict-cookies` (micro only) bypasses on any cookie that is not on the
-  ignore list (analytics, TCF consent, `cfm_*`).
+  ignore list (analytics, TCF consent, `cfm_*`, and every tracking cookie the
+  response side strips: the built-in list and the vhost's own).
 - `--auth-cookies a,b` adds app-specific session cookie names to the built-in
   list.
 - `--tracking-cookies a,b*` (micro only) adds analytics cookies the origin sets
@@ -128,8 +129,9 @@ cfm webtop site-cache get <host>
   …) to the built-in tracking list: such a page is stored and the cookies are
   stripped from every micro response. Exact names, or `name*` for a prefix
   (at least 3 characters). A name that looks like a session, login, cart or
-  CSRF cookie is refused, and the edge ignores any entry its session rules
-  (or the vhost's `--auth-cookies`) match. Changing the list starts the vhost
+  CSRF cookie is refused, and the edge ignores any NAME an entry matches that
+  its session rules, the same session words or the vhost's `--auth-cookies`
+  match (`_app*` covers `_app_id`, never `_app_login` or `_app_token`). Changing the list starts the vhost
   from an empty cache (a new generation). `--no-tracking-cookies` clears it.
   The cfm-admin editor and the micro recipes have the same list as a menu.
 - A change reaches each edge worker within about 60 s, on its next feed poll.

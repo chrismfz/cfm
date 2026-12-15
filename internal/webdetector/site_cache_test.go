@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -1383,6 +1384,15 @@ func TestSiteCacheTrackingCookies(t *testing.T) {
 	if e, err = s.Apply(SiteCachePatch{Host: "b.com", TrackingCookies: &fewer}, false); err != nil || e.Generation != gen {
 		t.Fatalf("micro off: a tracking-list change must keep the generation (static cache): %v gen %d→%d", err, gen, e.Generation)
 	}
+	// turning micro off and changing the list in one save keeps it too
+	both := &SiteCacheTierPatch{Enabled: boolPtr(true), Recipe: strPtr("micro_safe")}
+	if _, err = s.Apply(SiteCachePatch{Host: "c.com", Static: stOnly, Micro: both, TrackingCookies: &fewer}, false); err != nil {
+		t.Fatal(err)
+	}
+	cg, _ := s.Get("c.com")
+	if e, err = s.Apply(SiteCachePatch{Host: "c.com", Micro: microOff, TrackingCookies: &clear}, false); err != nil || e.Generation != cg.Generation {
+		t.Fatalf("micro off + list cleared in one save must keep the generation: %v gen %d→%d", err, cg.Generation, e.Generation)
+	}
 	// the feed carries the list only with the micro tier on
 	list := []string{"_clck"}
 	if _, err := s.Apply(SiteCachePatch{Host: "a.com", TrackingCookies: &list}, false); err != nil {
@@ -1566,6 +1576,50 @@ func TestSiteCacheTrackingRefusesEdgeSessionNames(t *testing.T) {
 			if siteCacheTrackingNameError(v) == nil {
 				t.Errorf("tracking cookie %q accepted, but the edge's session rules match it (and would ignore it)", v)
 			}
+		}
+	}
+}
+
+// TestSiteCacheTrackingEdgeMirrorsDaemonWords: the edge refuses, for every
+// name a vhost tracking entry matches, the same session shapes the daemon
+// refuses for the entry as written (cfm_cache.lua VHOST_TRACKING_SESSION_*).
+func TestSiteCacheTrackingEdgeMirrorsDaemonWords(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("..", "..", "configs", "lua", "cfm_cache.lua"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := func(name string) []string {
+		m := regexp.MustCompile(`(?ms)^local ` + name + ` = \{(.*?)\}\n`).FindSubmatch(src)
+		if m == nil {
+			t.Fatalf("no %s in cfm_cache.lua", name)
+		}
+		var out []string
+		for _, x := range regexp.MustCompile(`"([^"]+)"`).FindAllSubmatch(m[1], -1) {
+			out = append(out, string(x[1]))
+		}
+		sort.Strings(out)
+		return out
+	}
+	sorted := func(in []string) []string {
+		out := append([]string(nil), in...)
+		sort.Strings(out)
+		return out
+	}
+	var exact []string
+	for k := range siteCacheTrackingSessionExact {
+		exact = append(exact, k)
+	}
+	for _, c := range []struct {
+		lua  string
+		want []string
+	}{
+		{"VHOST_TRACKING_SESSION_WORDS", siteCacheTrackingSessionWords},
+		{"VHOST_TRACKING_SESSION_PREFIXES", siteCacheTrackingSessionPrefixes},
+		{"VHOST_TRACKING_SESSION_EXACT", exact},
+		{"VHOST_TRACKING_SESSION_SUFFIXES", []string{"_session", "_sid"}},
+	} {
+		if got, want := table(c.lua), sorted(c.want); strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("cfm_cache.lua %s = %v, site_cache.go has %v", c.lua, got, want)
 		}
 	}
 }
