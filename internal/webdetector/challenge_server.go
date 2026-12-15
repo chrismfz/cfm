@@ -841,6 +841,9 @@ type ChallengeSolve struct {
 	// SFPg / SFV are the Sec-Fetch readings (challenge_sf_shadow.go),
 	// rendered by CorpusSuffix after would_group; they decide nothing.
 	SFPg, SFV string
+	// Seg is the P10 segment reading (challenge_seg_shadow.go), rendered by
+	// CorpusSuffix after sf_v; it decides nothing.
+	Seg string
 }
 
 // TLSFingerprintOrDash renders TLSFP for a log line. Empty means "not
@@ -1493,8 +1496,10 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					// Corpus readings at the outcome (challenge_v2_corpus.go).
 					solve.observeCorpus(hsSig, false, verifyAt)
 					solve.WouldGroup = wouldGroupOf(solve)
+					solve.Seg = solve.segReading(verifyAt) // P10 shadow, before the count below
 					logging.LogfCHALLENGES("%s", solve.RejectLine())
-					noteChallengeGroupReject(solve, hsSig, verifyAt) // G0 groups, display only
+					asnRep.note(solve.ASN, solve.ASNName, ipStr, false, verifyAt) // ASN reputation (asn_rep.go)
+					noteChallengeGroupReject(solve, hsSig, verifyAt)              // G0 groups, display only
 					if solve.Scope == "web" {
 						vhostArms.noteVerify(host, ipStr, armVerifyReject) // arm ledger, log only
 					}
@@ -1677,6 +1682,10 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			if solve.V2Confirm == confirmClicked {
 				vhostArms.noteVerify(host, ipStr, armVerifyClick)
 			}
+		}
+		solve.Seg = solve.segReading(verifyAt) // P10 shadow (challenge_seg_shadow.go)
+		if solve.HasRealInput() {
+			asnRep.note(solve.ASN, solve.ASNName, ipStr, true, verifyAt) // ASN reputation (asn_rep.go)
 		}
 		solve.WouldGroup = wouldGroupOf(solve) // G1 shadow, before the line is written
 		publishChallengeSolveEvent(solve)

@@ -977,7 +977,7 @@ read to decide who gets challenged.
 | **P7** | an operator-armed, one-vhost, short-TTL JA4 challenge from a suggestion on the vhost card | JA4 on the solve lines | low priority: the farms run real Chrome, so a JA4 catches only farms on their own client |
 | **P8** | challenge the crowd's segments, not the whole vhost; the whole vhost when no small set covers it | `would_target` (S0) | ~12-21 read → S1 (a suggestion, operator click) → S2 (automatic, via a traffic rule; needs `asn_in` and `ja4_in` matches and the ledger booking segment arms; kill switch `CHALLENGE_VHOST_TARGET`, reserved, off until decided). §4's G2 is P8 with a learned group as the segment |
 | **P9** | form abuse: a path-scoped challenge on a registration / contact / newsletter endpoint whose POSTs depart from its own near-zero baseline (plan: [`form-abuse.md`](form-abuse.md)) | `signal=form_abuse` (F0, 2026-12-10); `[challenge][form] action=auto_on` | **the automatic arm ENFORCING 2026-12-11** (operator): a `would_arm=1` endpoint gets a 24 h POST `challenge_v2` traffic rule (`auto:form_abuse`, caps 20/node and 2/vhost, `CHALLENGE_V2_AUTO_FORM`). Built before P8 S2 and F1; its ledger rows, outcome and per-client mark are still to build ([`form-abuse.md`](form-abuse.md) §5 F2 "As built") |
-| **P10** | a tiered per-ASN reputation, learnt from challenge outcomes across the fleet, as one more tell on a crowd (it never arms alone) and as a key that narrows a challenge group (fingerprint × ASN) (proposal 2026-12-12, §6.6) | none yet: the measurement comes first | the ~12-19 measurement (§6.6), then a shadow `asn_rep=` |
+| **P10** | a tiered per-ASN reputation, learnt from challenge outcomes across the fleet, as one more tell on a crowd (it never arms alone) and as a key that narrows a challenge group (fingerprint × ASN) (proposal 2026-12-12, §6.6) | `seg=` on vhost-arm solves / rejects (shadow 12-15), from the node's `asn_rep.go` counts (`asn_reputation`) | a week of `seg=` against the outcomes; cfm-web's fleet list (§6.6) |
 | **If P6 works** | (a) self-declared bots out of the scorer, both halves; (b) `UNIQIP_ON` to 200+ with the anomaly reading as the arm below it | — | each needs the replay's numbers and its own shadow read |
 
 Then, with P1 and P4 live and read, the `CHALLENGE_VHOST_IGNORE` vhosts can
@@ -1353,6 +1353,43 @@ section's numbers to argue for it.
 If 2 separates on both vhost sizes and 1 is stable, the next step is the
 shadow `asn_rep=`; if not, the operator list (the last bullet above) is
 still worth having on its own.
+
+**The 12-15 replay and the first build (2026-12-15).** The fleet replay
+(8 nodes, 12-12 to 12-15, the challenges log): 1 954 people (solved with
+input, 1 570 GR/CY) and 40 921 farm clients; 28 709 of the farm are
+`verify_reject` (a failed PoW or token, no geo, never passing). Of the
+12 212 farm clients with an ASN, a list of ASNs at ≥ 99 % farm on ≥ 2 nodes
+covers 59 % for 14 people (0 GR/CY); at ≥ 90 % on ≥ 2 nodes, 52 ASNs cover
+90 % for 112 people (9 GR/CY; the "people" an upper bound: the 7 GR in
+Datacamp are its Greek datacenter). The visitors of `.gr` sites (the client
+ledger): the US sent 421 000 browser-UA visits against Greece's 113 000,
+2 % of them reading (≥ 2 pages with assets) against Greece's 39 %, 0.1 %
+with Greek `Accept-Language` against 54 %; the US "readers" were mostly
+datacenters (DigitalOcean, Google, Amazon, Facebook). The operator's call:
+a narrower arm costing ~10 % of people is better than a whole-vhost arm.
+Built, shadow:
+- **`asn_rep.go`**: per ASN and day, 7 days, the clients (`ipkey.Client`,
+  once a day) solving with real input and those rejected at the humanity
+  gate, at every verify; `/var/lib/cfm/asn_rep.json`, saved every 5 min and
+  on stop; `GET /api/v1/webdet/asn_rep`, MCP `asn_reputation`, admin only.
+  The node's own suspect rule: ≥ 20 farm and ≥ 90 % farm in the window.
+  It counts outcomes per client, never how often the ASN was challenged (no
+  feedback loop); a client rejected and later solved counts on both sides.
+  Limits: only challenged clients produce outcomes (the counts describe an
+  ASN's challenged clients, a selection, not its audience); a reject under
+  the `unsolicited` grain counts as farm; the day's dedupe is not saved, so
+  a restart mid-day can count a client again (the share holds, the floor of
+  20 is crossed sooner). Days outside the window are dropped, and past the
+  20 000-ASN cap the ASN with the fewest outcomes in the window goes.
+  cfm-web's ASN Reputation page merges the nodes' counts (a separate task).
+- **`seg=`** on the solved and reject lines under an automatic vhost arm
+  (`challenge_seg_shadow.go`): what a segment arm would have done with the
+  client. `in` = its ASN reads suspect and its browser does not put Greek
+  first; `out_el` = suspect, but Greek first (a reading of the browser,
+  not of the country); `out_asn` = not suspect. The read joins it to the
+  outcome: the people an ASN arm would spare, the farm it would let
+  through. Narrowing only: a segment is challenged only where the whole
+  vhost would be. Then the fleet list from cfm-web as the suspect source.
 
 ## 7. Rejected and why — do not reopen without new data
 

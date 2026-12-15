@@ -200,6 +200,7 @@ func watchTTLBanShutdown(s *ttlban.Store, be firewall.Backend) {
 		saveTrafficMixOnShutdown(sig.String())
 		saveChallengeGroupsOnShutdown(sig.String())
 		saveFormAbuseOnShutdown(sig.String())
+		saveAsnRepOnShutdown(sig.String())
 		saveVhostArmsOnShutdown(sig.String())
 		saveVhostVolumeOnShutdown(sig.String())
 		if ss, ok := sig.(syscall.Signal); ok {

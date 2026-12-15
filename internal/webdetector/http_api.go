@@ -97,6 +97,7 @@ func (e *Engine) apiRoutes() []apiRoute {
 		{"/api/v1/challenge/ip/remove", requirePOST(e.handleChallengeIPRemove)}, // lift it, admin-only
 		{"/api/v1/challenge/events", e.handleChallengeEvents},
 		{"/api/v1/challenge/groups", e.handleChallengeGroups}, // G0 groups, display only, admin-only
+		{"/api/v1/webdet/asn_rep", e.handleAsnRep},            // per-ASN outcome counts (asn_rep.go), admin-only
 		{"/api/v1/challenge/group", e.handleChallengeGroup},   // ?id=, admin-only
 		{"/api/v1/challenge/vhost/add", requirePOST(e.handleChallengeVhostAdd)},
 		{"/api/v1/challenge/vhost/remove", requirePOST(e.handleChallengeVhostRemove)},

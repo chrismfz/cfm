@@ -238,6 +238,7 @@ func (s ChallengeSolve) CorpusSuffix() string {
 	if s.WouldGroup != "" { // G1 shadow (challenge_groups_shadow.go)
 		out += " would_group=" + s.WouldGroup
 	}
-	out += s.SFSuffix() // challenge_sf_shadow.go
+	out += s.SFSuffix()  // challenge_sf_shadow.go
+	out += s.SegSuffix() // challenge_seg_shadow.go
 	return out
 }
