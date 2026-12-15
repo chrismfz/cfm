@@ -20,7 +20,29 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- Site Cache micro tier: a page whose only cookies are tracking ones is now
+  micro-cached for TikTok (`_ttp`, `ttclid`, `ttcsid`, `ttcsid_<code>`),
+  Pinterest (`_pin_unauth`, `_epik`, `_derived_epik`) and Microsoft Advertising
+  UET (`_uetsid`, `_uetvid`, `_uetmsclkid`) too, as it already was for Meta and
+  Google; the edge strips them from every cached page. On by default, nothing
+  to configure. Micro-cached pages start over once after the upgrade (a new
+  key mark, so a rolled-back edge never serves a copy holding a cookie it
+  would not strip).
+- Site Cache: a vhost's own tracking cookies (`tracking_cookies`; CLI
+  `--tracking-cookies a,b*`, the cfm-admin editor and the micro recipes, with
+  one-click Microsoft Clarity and Hotjar choices) for analytics cookies beyond
+  the built-in list. Session, login, cart and CSRF names are refused, and the
+  edge ignores any name its session rules match. Changing the list starts the
+  vhost's cache over. On a `--strict-cookies` vhost a returning visitor who
+  carries one of these tracking cookies (built in or the vhost's) is no longer
+  refused for it, so strict vhosts get repeat visits from cache too.
+- Site Cache: "why is this page not cached?" now has an answer. A micro fetch's
+  debug stamp says `store=yes` or `store=no:<why>` (e.g.
+  `store=no:setcookie:PHPSESSID`, `cache-control`, `status:302`), and the
+  remembered-uncacheable skip that follows names the same reason in
+  `microcache=bypass:uncacheable:<why>` and in the access log's `mwhy=`
+  (runbook §4).
 
 ## 2026.12.15
 

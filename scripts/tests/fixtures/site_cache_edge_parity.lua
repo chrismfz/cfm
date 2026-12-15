@@ -5,7 +5,7 @@
 return {
   feed = { ["entries"] = {
     { ["gen"] = 0, ["host"] = "frozen.example.com" },
-    { ["auth_cookies"] = { "__Host-app", "my_sess" }, ["gen"] = 1758585600001, ["host"] = "myip.gr", ["micro"] = { ["on"] = true, ["recipe"] = "micro_safe", ["ttl"] = "5s" }, ["static"] = { ["on"] = true, ["recipe"] = "static_aggressive", ["ttl"] = "7d" }, ["strict_cookies"] = true },
+    { ["auth_cookies"] = { "__Host-app", "my_sess" }, ["gen"] = 1758585600001, ["host"] = "myip.gr", ["micro"] = { ["on"] = true, ["recipe"] = "micro_safe", ["ttl"] = "5s" }, ["static"] = { ["on"] = true, ["recipe"] = "static_aggressive", ["ttl"] = "7d" }, ["strict_cookies"] = true, ["tracking_cookies"] = { "_clck", "_hjSessionUser_*" } },
     { ["gen"] = 1758585600005, ["host"] = "tenant.example.com" },
     { ["gen"] = 1758585600011, ["host"] = "upper.example.net", ["static"] = { ["on"] = true, ["recipe"] = "static_lean" } },
     { ["gen"] = 1758585600002, ["host"] = "www.myip.gr", ["micro"] = { ["on"] = true, ["recipe"] = "micro_aggressive", ["ttl"] = "30s" } },

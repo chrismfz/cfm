@@ -296,6 +296,7 @@ local function rebuild_cache(entries)
                     micro          = (type(e.micro) == "table") and e.micro or nil,
                     strict_cookies = e.strict_cookies and true or false,
                     auth_cookies   = (type(e.auth_cookies) == "table") and e.auth_cookies or nil,
+                    tracking_cookies = (type(e.tracking_cookies) == "table") and e.tracking_cookies or nil,
                 }
                 n = n + 1
                 if type(pol.micro) == "table" and pol.micro.on then micro_n = micro_n + 1 end
@@ -333,6 +334,15 @@ local function rebuild_cache(entries)
             stats_keys[#stats_keys + 1] = w.pattern; seen[w.pattern] = true
         end
     end
+    -- by_gen: each policy by its generation, this feed's and the previous
+    -- one's, so the header filter strips with the tracking list of the policy
+    -- whose generation picked the cache key, even when a refresh landed in
+    -- between (a list change issues a new generation, so gen → list is fixed).
+    local by_gen = {}
+    for _, p in pairs(policies) do by_gen[tostring(p.gen)] = p end
+    for _, w in ipairs(wild) do by_gen[tostring(w.policy.gen)] = w.policy end
+    _cache.prev_by_gen = _cache.by_gen
+    _cache.by_gen      = by_gen
     _cache.policies   = policies
     _cache.wild       = wild
     _cache.has_any    = n > 0
@@ -764,7 +774,11 @@ local function cookie_name(pair)
     while e > s and raw:find("^%s", e) do e = e - 1 end
     return raw:sub(s, e)
 end
-local function micro_cookie_verdict(cookie_header, strict, extra_auth)
+-- tracking_name: set below (setcookie_is_tracking); micro_cookie_verdict reads
+-- it under strict so a returning visitor carrying a tracking cookie the
+-- response side would strip (_ttp, the vhost's own) is not refused for it.
+local tracking_name
+local function micro_cookie_verdict(cookie_header, strict, extra_auth, pol)
     if not cookie_header or cookie_header == "" then return true, nil end
     if #cookie_header > MICRO_COOKIE_MAX then return false, "cookie-size" end
     for pair in cookie_header:gmatch("[^;]+") do
@@ -776,7 +790,8 @@ local function micro_cookie_verdict(cookie_header, strict, extra_auth)
                or (extra_auth and extra_auth[lname]) then
                 return false, "auth:" .. name:sub(1, 64)
             end
-            if strict and not name_matches(lname, MICRO_IGNORE_EXACT, MICRO_IGNORE_PREFIX) then
+            if strict and not name_matches(lname, MICRO_IGNORE_EXACT, MICRO_IGNORE_PREFIX)
+               and not (tracking_name and tracking_name(name, pol)) then
                 return false, "strict:" .. name:sub(1, 64)
             end
         end
@@ -798,7 +813,15 @@ end
 -- _fbp server-side on EVERY page, so before this no page of such a site could
 -- be micro-cached (titan/earth 2026-10-13). Deliberately narrow — identifiers
 -- that only an analytics script reads, never the app: Meta's _fbp/_fbc and
--- Google's _ga/_ga_<ID>/_gid/_gat/_gcl_{au,aw,dc,gb,gf,ha,gs}. It is NOT the request
+-- Google's _ga/_ga_<ID>/_gid/_gat/_gcl_{au,aw,dc,gb,gf,ha,gs}, TikTok's
+-- first-party _ttp/ttclid/ttcsid/ttcsid_<pixel code>, Pinterest's
+-- _pin_unauth/_epik/_derived_epik and Microsoft UET's _uetsid/_uetvid/
+-- _uetmsclkid — each from its vendor's own cookie table (TikTok "About using
+-- cookies with TikTok Pixel", Pinterest "Pinterest tag parameters and
+-- cookies", Microsoft Advertising's UET help), never from memory. Pinterest's
+-- _pinterest_sess / _pinterest_ct* (a Pinterest login) and _routing_id (a name
+-- an app could use) are left out on purpose. A vhost adds its own names
+-- through the policy's tracking_cookies (setcookie_vhost_tracking). It is NOT the request
 -- ignore-list above (cfm_* and consent cookies are not here: an origin that
 -- sets one of those is telling the visitor something per visitor). The
 -- challenge's own cookies (cfm_clearance[_p<port>], cfm_ok, cfm_chal) never get this far
@@ -814,6 +837,12 @@ local MICRO_SETCOOKIE_TRACKING_EXACT = {
     -- Google Ads / Floodlight conversion linker
     ["_gcl_au"] = true, ["_gcl_aw"] = true, ["_gcl_dc"] = true, ["_gcl_gb"] = true,
     ["_gcl_gf"] = true, ["_gcl_ha"] = true, ["_gcl_gs"] = true,
+    -- TikTok Pixel (first-party; ttcsid_<pixel code> below)
+    ["_ttp"] = true, ["ttclid"] = true, ["ttcsid"] = true,
+    -- Pinterest tag
+    ["_pin_unauth"] = true, ["_epik"] = true, ["_derived_epik"] = true,
+    -- Microsoft Advertising UET
+    ["_uetsid"] = true, ["_uetvid"] = true, ["_uetmsclkid"] = true,
 }
 
 -- setcookie_name: the cookie name of ONE Set-Cookie header value (RFC 6265
@@ -832,8 +861,107 @@ local function setcookie_name(line)
     return name
 end
 
--- setcookie_is_tracking: PURE. A name from setcookie_name.
-local function setcookie_is_tracking(name)
+-- policy_auth_set: the policy's per-vhost auth_cookies as a {cookie_key=true}
+-- set (nil when it has none), memoised on the policy table (rebuilt on every
+-- feed refresh).
+local function policy_auth_set(pol)
+    if type(pol) ~= "table" then return nil end
+    local extra = pol._auth_set
+    if extra == nil and type(pol.auth_cookies) == "table" then
+        extra = {}
+        for _, nm in ipairs(pol.auth_cookies) do
+            if type(nm) == "string" then extra[cookie_key(nm)] = true end
+        end
+        pol._auth_set = extra
+    end
+    return extra
+end
+
+-- policy_tracking: the policy's per-vhost tracking_cookies, compiled once per
+-- feed refresh into { exact = {name=true}, prefix = {"p", …} } (a name ending
+-- in "*" is a prefix). Only names of [A-Za-z0-9_-] (a prefix of at least 3)
+-- are kept: anything else could never match a name setcookie_name returns,
+-- and the daemon refuses it anyway. false when the policy has none.
+local function policy_tracking(pol)
+    if type(pol) ~= "table" then return false end
+    local t = pol._track
+    if t ~= nil then return t end
+    t = false
+    if type(pol.tracking_cookies) == "table" then
+        local exact, prefix = {}, {}
+        for _, nm in ipairs(pol.tracking_cookies) do
+            if type(nm) == "string" then
+                if nm:sub(-1) == "*" then
+                    local p = nm:sub(1, -2)
+                    if #p >= 3 and #p <= 128 and not p:find("[^%w_%-]") then prefix[#prefix + 1] = p end
+                elseif nm ~= "" and #nm <= 128 and not nm:find("[^%w_%-]") then
+                    exact[nm] = true
+                end
+            end
+        end
+        if next(exact) or #prefix > 0 then t = { exact = exact, prefix = prefix } end
+    end
+    pol._track = t
+    return t
+end
+
+-- The daemon's own session shapes (site_cache.go siteCacheTrackingSession*,
+-- pinned equal by TestSiteCacheTrackingEdgeMirrorsDaemonWords): a vhost entry
+-- is checked by the daemon only as written, so a prefix such as "_app*" is
+-- accepted there, and the NAME it matches here ("_app_login", "_app_token")
+-- must be refused here. Checked on cookie_key(name).
+local VHOST_TRACKING_SESSION_WORDS = {
+    "sessid", "auth", "login", "logged", "token", "csrf", "xsrf", "cart",
+    "wordpress", "woocommerce", "cfm_", "nonce", "remember",
+}
+local VHOST_TRACKING_SESSION_PREFIXES = {
+    "sess", "ssess", "wp_", "wp-", "age_gate", "cmplz_", "horde", "mage-", "prestashop-",
+}
+local VHOST_TRACKING_SESSION_EXACT = {
+    ["sid"] = true, ["frontend"] = true, ["private_content_version"] = true, ["cpsession"] = true,
+    ["whmsession"] = true, ["moodlesession"] = true, ["jsessionid"] = true,
+    ["cookie_notice_accepted"] = true, ["hu-consent"] = true, ["viewed_cookie_policy"] = true,
+    ["moove_gdpr_popup"] = true, ["_icl_current_language"] = true, ["wmc_current_currency"] = true,
+    ["woocs_current_currency"] = true, ["aelia_cs_selected_currency"] = true,
+}
+local VHOST_TRACKING_SESSION_SUFFIXES = { "_session", "_sid" }
+
+-- setcookie_vhost_tracking: is name (prefix already stripped) on the vhost's
+-- own tracking_cookies? Never for a name the request-side auth rails would
+-- call a session (the built-in lists, the vhost's auth_cookies) or a cfm_*
+-- cookie: a list entry such as "wordpress_logged_in_*" or "PHPSESSID" is
+-- ignored here, whatever the daemon let through. Case-sensitive, as the
+-- browser stores the name.
+local function setcookie_vhost_tracking(name, pol)
+    local t = policy_tracking(pol)
+    if not t then return false end
+    local hit = t.exact[name]
+    if not hit then
+        for _, p in ipairs(t.prefix) do
+            if name:sub(1, #p) == p then hit = true; break end
+        end
+    end
+    if not hit then return false end
+    local k = cookie_key(name)
+    if k:sub(1, 4) == "cfm_" then return false end
+    if VHOST_TRACKING_SESSION_EXACT[k]
+       or name_matches(k, {}, VHOST_TRACKING_SESSION_PREFIXES, VHOST_TRACKING_SESSION_SUFFIXES,
+                       VHOST_TRACKING_SESSION_WORDS) then
+        return false
+    end
+    if not MICRO_AUTH_EXEMPT[k]
+       and name_matches(k, MICRO_AUTH_EXACT, MICRO_AUTH_PREFIX, MICRO_AUTH_SUFFIX, MICRO_AUTH_CONTAINS) then
+        return false
+    end
+    local auth = policy_auth_set(pol)
+    if auth and auth[k] then return false end
+    return true
+end
+
+-- setcookie_is_tracking: PURE (but for the memo on pol). A name from
+-- setcookie_name; pol (optional) is the vhost's policy, whose own
+-- tracking_cookies count too.
+local function setcookie_is_tracking(name, pol)
     local l = name:lower()
     if l:sub(1, 9) == "__secure-" then name = name:sub(10)
     elseif l:sub(1, 7) == "__host-" then name = name:sub(8) end
@@ -841,19 +969,30 @@ local function setcookie_is_tracking(name)
     -- GA4: _ga_<measurement id>, the id upper-case letters and digits as Google
     -- writes it (so not "_ga_session")
     if name:sub(1, 4) == "_ga_" and name:sub(5):find("^[A-Z0-9]+$") then return true end
+    -- TikTok: ttcsid_<pixel code>, the code upper-case letters and digits
+    if name:sub(1, 7) == "ttcsid_" and name:sub(8):find("^[A-Z0-9]+$") then return true end
+    if pol and setcookie_vhost_tracking(name, pol) then return true end
     return false
+end
+
+-- strict's request-side ignore: a name the response side strips counts as
+-- analytics too (the auth rails ran first, and setcookie_vhost_tracking
+-- refuses session shapes). Only names a browser would store ([A-Za-z0-9_-]).
+tracking_name = function(name, pol)
+    if type(name) ~= "string" or #name > 128 or name:find("[^%w_%-]") then return false end
+    return setcookie_is_tracking(name, pol)
 end
 
 -- setcookie_tracking_only: PURE. true when every Set-Cookie value (a string, or
 -- the table ngx.header returns for several) names a tracking cookie; false for
 -- any other or unreadable one, and for nil / an empty table (there is nothing
 -- to strip, the caller handles "no Set-Cookie" itself).
-local function setcookie_tracking_only(sc)
+local function setcookie_tracking_only(sc, pol)
     local lines = type(sc) == "table" and sc or { sc }
     if #lines == 0 then return false end
     for _, l in ipairs(lines) do
         local name = setcookie_name(l)
-        if not name or not setcookie_is_tracking(name) then return false end
+        if not name or not setcookie_is_tracking(name, pol) then return false end
     end
     return true
 end
@@ -881,15 +1020,25 @@ end
 -- line, assigned back from the truncated list, dropped. Where only ngx.header
 -- exists (a mock, an old module) a list of 100 or more is left alone, unsafe.
 local SETCOOKIE_READ_CAP = 100
+
+-- MICRO_KEY_MARK goes in front of the purge generation in a micro cache key
+-- ($cfm_cache_gen: "t2<gen>", a crawler "ct2<gen>"). A copy stored while a
+-- tracking name was on the built-in list still holds the origin's line for
+-- it, and only a Lua that knows the name strips it on a HIT; a Lua rolled back
+-- to before 2026-12-15 (TikTok / Pinterest / UET) uses the bare generation and
+-- so never HITs such a copy. Bump it whenever the built-in list grows. The
+-- conf's "sc1|" marker covers a conf rollback the same way.
+local MICRO_KEY_MARK = "t2"
 local function response_setcookie()
     local resp = ngx.resp
     if resp and resp.get_headers then
         local h = resp.get_headers(0)
-        if type(h) ~= "table" then return nil, false end
+        if type(h) ~= "table" then return nil, false, "setcookie:unreadable" end
         return h["set-cookie"], true
     end
     local sc = ngx.header["Set-Cookie"]
-    return sc, not (type(sc) == "table" and #sc >= SETCOOKIE_READ_CAP)
+    if type(sc) == "table" and #sc >= SETCOOKIE_READ_CAP then return sc, false, "setcookie:too-many" end
+    return sc, true
 end
 
 -- edge_setcookie_lines: the Set-Cookie lines CFM's edge added itself to this
@@ -906,28 +1055,69 @@ local function edge_setcookie_lines(v)
     return set
 end
 
+-- micro_policy_for_response: the policy whose generation micro_gate put in
+-- the cache key ($cfm_cache_gen = ["c"] .. MICRO_KEY_MARK .. gen), from this
+-- feed or the previous one; else the host's current policy. A feed refresh
+-- between the access phase and this filter must not strip a stored copy with
+-- a newer, shorter list (or none) and let its tracking line out.
+local function micro_policy_for_response(v)
+    local g = v.cfm_cache_gen
+    if type(g) == "string" then
+        if g:sub(1, 1) == "c" then g = g:sub(2) end
+        if g:sub(1, #MICRO_KEY_MARK) == MICRO_KEY_MARK then
+            g = g:sub(#MICRO_KEY_MARK + 1)
+            local p = (_cache.by_gen and _cache.by_gen[g]) or (_cache.prev_by_gen and _cache.prev_by_gen[g])
+            if p then return p end
+        end
+    end
+    return _M.policy_for(v.host)
+end
+
+-- set_sc_why: hand the Set-Cookie reason to micro_note (log phase) and the
+-- debug stamp (observe, later in the same header filter) through ngx.ctx,
+-- which survives from the header filter to the log phase of the request.
+local function set_sc_why(why)
+    local ctx = ngx.ctx
+    if type(ctx) == "table" then ctx.cfm_micro_sc_why = why end
+end
+local function get_sc_why()
+    local ctx = ngx.ctx
+    return type(ctx) == "table" and ctx.cfm_micro_sc_why or nil
+end
+
 function _M.micro_setcookie_filter()
     local v = ngx.var
     if v.cfm_upstream ~= "cfm_apache_micro" then return end
-    local sc, complete = response_setcookie()
-    if not complete then return end
+    local sc, complete, incomplete_why = response_setcookie()
+    if not complete then
+        set_sc_why(incomplete_why)
+        return
+    end
     if sc == nil or (type(sc) == "table" and #sc == 0) then
         v.cfm_sc_unsafe = ""
         return
     end
     local lines = type(sc) == "table" and sc or { sc }
     local edge = edge_setcookie_lines(v)
+    -- the vhost's own tracking_cookies count too (nil: the built-in list only)
+    local pol = micro_policy_for_response(v)
     -- keep: every line but the tracking ones (stripped from every micro
     -- response); unsafe: the kept lines the edge did not set itself. The edge's
-    -- own lines stay on the response but never make it unstorable.
-    local keep, unsafe = {}, 0
+    -- own lines stay on the response but never make it unstorable. The first
+    -- unsafe line's cookie NAME is why the response is not stored
+    -- (micro_note's mark, mwhy=, the debug stamp); "?" for an unreadable one.
+    local keep, unsafe, why = {}, 0, nil
     for _, l in ipairs(lines) do
         local name = setcookie_name(l)
-        if not (name and setcookie_is_tracking(name)) then
+        if not (name and setcookie_is_tracking(name, pol)) then
             keep[#keep + 1] = l
-            if not (edge and edge[l]) then unsafe = unsafe + 1 end
+            if not (edge and edge[l]) then
+                unsafe = unsafe + 1
+                if not why then why = "setcookie:" .. (name or "?") end
+            end
         end
     end
+    if why then set_sc_why(why) end
     if #keep < #lines then
         if #keep == 0 then ngx.header["Set-Cookie"] = nil
         elseif #keep == 1 then ngx.header["Set-Cookie"] = keep[1]
@@ -1048,15 +1238,8 @@ local function micro_decision(pol, r)
     end
     -- per-policy work is memoised on the policy table (rebuilt on every feed
     -- refresh), not redone per request
-    local extra = pol._auth_set
-    if extra == nil and type(pol.auth_cookies) == "table" then
-        extra = {}
-        for _, nm in ipairs(pol.auth_cookies) do
-            if type(nm) == "string" then extra[cookie_key(nm)] = true end
-        end
-        pol._auth_set = extra
-    end
-    local anon, why = micro_cookie_verdict(r.cookie, pol.strict_cookies, extra)
+    local extra = policy_auth_set(pol)
+    local anon, why = micro_cookie_verdict(r.cookie, pol.strict_cookies, extra, pol)
     if not anon then
         return false, nil, why
     end
@@ -1148,22 +1331,39 @@ end
 -- nor gzip is never stored). It is about the request, not the page: marking
 -- the key would let any client without Accept-Encoding switch micro off for
 -- that URL for everyone, so such a fetch reads storable and is not marked.
-local function micro_storable(status, sc_unsafe, cc_nostore, xae_nocache, vary, x_accel_buffering, session_hdr, too_big)
-    if status ~= "200" then return false end
+--
+-- micro_unstorable_reason is the same test, answering WHY not (nil when
+-- storable): "status:<code>", "too-big", the Set-Cookie reason sc_why the
+-- header filter recorded ("setcookie:<name>", "setcookie:too-many"; plain
+-- "setcookie" when there is none, e.g. an older conf), "session-header",
+-- "x-accel-buffering", "cache-control", "x-accel-expires", "vary". It is what
+-- the remembered-uncacheable mark stores, so mwhy= and the debug stamp can say
+-- "uncacheable:setcookie:PHPSESSID" instead of a bare "uncacheable". A cookie
+-- NAME only, never its value.
+local function micro_unstorable_reason(status, sc_unsafe, cc_nostore, xae_nocache, vary, x_accel_buffering, session_hdr, too_big, sc_why)
+    if status ~= "200" then
+        return "status:" .. (type(status) == "string" and status ~= "" and status or "?")
+    end
     -- $cfm_micro_too_big on the micro locations' proxy_no_cache (5 MB+)
-    if too_big == "1" then return false end
+    if too_big == "1" then return "too-big" end
     -- "" only: nil (the filter never ran) or anything else counts as unsafe,
     -- as nginx reads the variable's fail-closed default
-    if sc_unsafe ~= "" then return false end
+    if sc_unsafe ~= "" then
+        return (type(sc_why) == "string" and sc_why ~= "") and sc_why or "setcookie"
+    end
     -- $upstream_http_cart_token / $upstream_http_woocommerce_session on the
     -- micro locations' proxy_no_cache: a session token handed out in a header
-    if type(session_hdr) == "string" and session_hdr ~= "" then return false end
-    if type(x_accel_buffering) == "string" and x_accel_buffering:lower() == "no" then return false end
-    if cc_nostore == "1" or xae_nocache == "1" then return false end
+    if type(session_hdr) == "string" and session_hdr ~= "" then return "session-header" end
+    if type(x_accel_buffering) == "string" and x_accel_buffering:lower() == "no" then return "x-accel-buffering" end
+    if cc_nostore == "1" then return "cache-control" end
+    if xae_nocache == "1" then return "x-accel-expires" end
     if type(vary) == "string" and (vary:find("*", 1, true) or #vary > NGX_CACHE_VARY_LEN) then
-        return false
+        return "vary"
     end
-    return true
+    return nil
+end
+local function micro_storable(status, sc_unsafe, cc_nostore, xae_nocache, vary, x_accel_buffering, session_hdr, too_big)
+    return micro_unstorable_reason(status, sc_unsafe, cc_nostore, xae_nocache, vary, x_accel_buffering, session_hdr, too_big) == nil
 end
 
 -- micro_mark_ttl: PURE. How long to remember this fetch's key as uncacheable,
@@ -1183,10 +1383,15 @@ local function micro_mark_ttl(cache_status, status, sc_unsafe, cc_nostore, xae_n
     return MICRO_UNCACHEABLE_TTL
 end
 
+-- uncacheable_marked: nil when the key is not marked; else the reason the
+-- mark stores (micro_unstorable_reason), or "" for a mark without one (an
+-- older Lua stored `true`; a mark that lives across a reload keeps it).
 local function uncacheable_marked()
     local dict = ngx.shared and ngx.shared[UNCACHEABLE_DICT]
-    if not dict then return false end
-    return dict:get(micro_mark_key()) ~= nil
+    if not dict then return nil end
+    local m = dict:get(micro_mark_key())
+    if m == nil then return nil end
+    return type(m) == "string" and m or ""
 end
 
 -- micro_note: log-phase hook (the conf's http-level log_by_lua_block, for a
@@ -1224,7 +1429,18 @@ function _M.micro_note()
                                v.cfm_cc_nostore, v.cfm_xae_nocache, v.upstream_http_vary,
                                v.upstream_http_x_accel_buffering, session_token_header(v),
                                v.cfm_micro_too_big)   -- nil on an older conf: not too big
-    if ttl then dict:set(micro_mark_key(), true, ttl) end
+    if ttl then
+        local why = micro_unstorable_reason(v.upstream_status, sc,
+                               v.cfm_cc_nostore, v.cfm_xae_nocache, v.upstream_http_vary,
+                               v.upstream_http_x_accel_buffering, session_token_header(v),
+                               v.cfm_micro_too_big, get_sc_why())
+        -- a NAME, sanitized like mwhy= and capped at 24 bytes: a mark used to
+        -- be a boolean and the dict's size is unchanged (a size change resets
+        -- it on reload). Estimated, not measured: a short value keeps a node
+        -- in the smaller slab, so the dict holds about as many marks as before
+        why = tostring(why or "unknown"):gsub("[^%w_%.:%-]", "_"):sub(1, 24)
+        dict:set(micro_mark_key(), why, ttl)
+    end
 end
 
 -- micro_verdict: the request-side decision for THIS request (impure: reads
@@ -1245,7 +1461,10 @@ local function micro_verdict(p)
             or v.http_x_wp_nonce ~= nil or v.http_x_api_key ~= nil
             or v.http_x_auth_token ~= nil or v.http_x_access_token ~= nil,
     })
-    if ok and uncacheable_marked() then return false, nil, "uncacheable" end
+    if ok then
+        local m = uncacheable_marked()
+        if m then return false, nil, (m ~= "" and ("uncacheable:" .. m) or "uncacheable") end
+    end
     return ok, bucket, why
 end
 
@@ -1300,6 +1519,27 @@ function _M.observe()
         -- BYPASS / EXPIRED / …) — debug-gated, so ordinary clients never see it.
         local st = ngx.var.upstream_cache_status
         if st and st ~= "" then lbl = lbl .. " status=" .. st end
+        -- A micro FETCH (MISS / EXPIRED): will nginx store this answer, and if
+        -- not, why — the same reason the remembered-uncacheable mark keeps, so
+        -- one debug request names the cookie (or header) that stops the cache.
+        -- Runs after micro_setcookie_filter in the same header filter.
+        local v = ngx.var
+        if (st == "MISS" or st == "EXPIRED") and v.cfm_upstream == "cfm_apache_micro" then
+            local sc = v.cfm_sc_unsafe
+            if sc == nil then
+                local set_cookie = v.upstream_http_set_cookie
+                sc = (type(set_cookie) == "string" and set_cookie ~= "") and "1" or ""
+            end
+            local why = micro_unstorable_reason(v.upstream_status, sc,
+                v.cfm_cc_nostore, v.cfm_xae_nocache, v.upstream_http_vary,
+                v.upstream_http_x_accel_buffering, session_token_header(v),
+                v.cfm_micro_too_big, get_sc_why())
+            if why then
+                lbl = lbl .. " store=no:" .. tostring(why):gsub("[^%w_%.:%-]", "_"):sub(1, 64)
+            else
+                lbl = lbl .. " store=yes"
+            end
+        end
         -- Tier B: for a micro-armed vhost, surface the would-cache verdict of
         -- the request-side rails (micro_verdict: armed / method / credentials /
         -- range / path / panel / cookie allowlist / remembered-uncacheable) —
@@ -1464,7 +1704,7 @@ function _M.micro_gate(class)
     local max = micro_conf_max_bucket()
     if bucket > max then bucket = max end
     ngx.var.cfm_cache_skip = "0"
-    ngx.var.cfm_cache_gen  = ((class == "crawler") and "c" or "") .. tostring(p.gen or 0)
+    ngx.var.cfm_cache_gen  = ((class == "crawler") and "c" or "") .. MICRO_KEY_MARK .. tostring(p.gen or 0)
     return "@cfm_micro_" .. bucket .. "s"
 end
 
@@ -1480,6 +1720,7 @@ _M._micro_cookie       = micro_cookie_verdict
 _M._cookie_key         = cookie_key
 _M._micro_decision     = micro_decision
 _M._micro_storable     = micro_storable
+_M._micro_unstorable_reason = micro_unstorable_reason
 _M._setcookie_tracking_only = setcookie_tracking_only
 _M._micro_mark_ttl     = micro_mark_ttl
 _M._panel_host         = panel_host

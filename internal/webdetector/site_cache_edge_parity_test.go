@@ -40,7 +40,7 @@ const edgeParityStore = `[
  {"host":"myip.gr","generation":1758585600001,
   "static":{"enabled":true,"recipe":"static_aggressive","ttl":"7d"},
   "micro":{"enabled":true,"recipe":"micro_safe","ttl":"5s"},
-  "strict_cookies":true,"auth_cookies":["my_sess","__Host-app"]},
+  "strict_cookies":true,"auth_cookies":["my_sess","__Host-app"],"tracking_cookies":["_clck","_hjSessionUser_*"]},
  {"host":"www.myip.gr","generation":1758585600002,
   "static":{"enabled":false,"recipe":"static_lean"},
   "micro":{"enabled":true,"recipe":"micro_aggressive","ttl":"30s"}},
@@ -124,6 +124,7 @@ func TestSiteCacheEdgeParityFixture(t *testing.T) {
 			return row != nil && row.On && row.Recipe == st.Recipe && row.TTL == st.TTL
 		}
 		if r.Generation != e.Generation || r.StrictCookies != e.StrictCookies || !sameStrings(r.AuthCookies, e.AuthCookies) ||
+			!sameStrings(r.TrackingCookies, feedTracking(e)) ||
 			!tier(r.Static, e.Static) || !tier(r.Micro, e.Micro) {
 			rj, _ := json.Marshal(r)
 			t.Errorf("feed row %s does not carry stored entry %+v", rj, e)
@@ -264,9 +265,18 @@ func luaQuote(s string) string {
 	return b.String()
 }
 
+// feedTracking: the tracking list a feed row carries for e (only with its
+// micro tier on — the list is a micro setting).
+func feedTracking(e SiteCacheEntry) []string {
+	if !e.Micro.Enabled {
+		return nil
+	}
+	return e.TrackingCookies
+}
+
 // The feed's wire fields are exactly the ones cfm_cache.lua rebuild_cache
 // reads (host, gen, static/micro {on, recipe, ttl}, strict_cookies,
-// auth_cookies). A field added here reaches the edge as nothing — the Lua
+// auth_cookies, tracking_cookies). A field added here reaches the edge as nothing — the Lua
 // ignores it — so adding one means teaching cfm_cache.lua (and its KNOWN list
 // in cfm_cache_edge_parity_test.lua) in the same change.
 func TestCachePolicyRowWireFields(t *testing.T) {
@@ -274,7 +284,7 @@ func TestCachePolicyRowWireFields(t *testing.T) {
 		Host: "a.com", Generation: 1,
 		Static:        &CacheTierRow{On: true, Recipe: "static_lean", TTL: "1h"},
 		Micro:         &CacheTierRow{On: true, Recipe: "micro_safe", TTL: "5s"},
-		StrictCookies: true, AuthCookies: []string{"x"},
+		StrictCookies: true, AuthCookies: []string{"x"}, TrackingCookies: []string{"_clck"},
 	}
 	buf, err := json.Marshal(row)
 	if err != nil {
@@ -292,7 +302,7 @@ func TestCachePolicyRowWireFields(t *testing.T) {
 		sort.Strings(ks)
 		return strings.Join(ks, ",")
 	}
-	if got, want := keys(m), "auth_cookies,gen,host,micro,static,strict_cookies"; got != want {
+	if got, want := keys(m), "auth_cookies,gen,host,micro,static,strict_cookies,tracking_cookies"; got != want {
 		t.Fatalf("CachePolicyRow wire fields = %s, want %s", got, want)
 	}
 	for _, tier := range []string{"static", "micro"} {

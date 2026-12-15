@@ -89,13 +89,21 @@ func TestSiteCacheUIParityFixture(t *testing.T) {
 			if got := okOrBad(err); got != c.want {
 				t.Errorf("line %d: set auth cookie %q: %s (err %v), want %s", c.line, in, got, err, c.want)
 			}
+		case "tracking":
+			s := newTestSiteCacheStore(t)
+			names := []string{c.in}
+			microRecipe := "micro_safe"
+			_, err := s.Apply(SiteCachePatch{Host: "shop.example.com", Micro: &SiteCacheTierPatch{Enabled: &on, Recipe: &microRecipe}, TrackingCookies: &names}, false)
+			if got := okOrBad(err); got != c.want {
+				t.Errorf("line %d: set tracking cookie %q: %s (err %v), want %s", c.line, c.in, got, err, c.want)
+			}
 		case "bucket":
 			// Edge-side: scripts/tests/cfm_cache_ui_parity_test.lua.
 		default:
 			t.Errorf("line %d: unknown kind %q", c.line, c.kind)
 		}
 	}
-	for _, k := range []string{"ttl", "host", "cookie", "cookieq", "bucket"} {
+	for _, k := range []string{"ttl", "host", "cookie", "cookieq", "tracking", "bucket"} {
 		if counts[k] == 0 {
 			t.Errorf("fixture has no %q cases", k)
 		}
