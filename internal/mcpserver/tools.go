@@ -44,6 +44,7 @@ func registerTools(srv *mcp.Server, d Deps) {
 	registerChallengeVhosts(srv, d)
 	registerChallengeEvents(srv, d)
 	registerChallengeGroups(srv, d)
+	registerAsnReputation(srv, d)
 	registerSuspiciousHosts(srv, d)
 	registerTopTalkers(srv, d)
 	registerHotIPs(srv, d)
@@ -332,6 +333,28 @@ func registerChallengeEvents(srv *mcp.Server, d Deps) {
 		setInt(q, "limit", in.Limit)
 		setStr(q, "host", in.Host)
 		return dispatchJSON(ctx, d, "/api/v1/challenge/events", q)
+	})
+}
+
+type asnReputationInput struct {
+	MinFarm int `json:"min_farm,omitempty" jsonschema:"only ASNs with at least this many farm clients in the window; default 1"`
+	Limit   int `json:"limit,omitempty" jsonschema:"max ASNs (most farm first); default 100, cap 5000"`
+}
+
+func registerAsnReputation(srv *mcp.Server, d Deps) {
+	mcp.AddTool(srv, &mcp.Tool{
+		Annotations: readOnly,
+		Name:        "asn_reputation",
+		Description: "This node's per-ASN challenge outcomes (asn_rep.go, shadow since 2026-12-15, scored by nothing): per ASN and UTC day over the last 7 days, the clients (ipkey.Client, once a day) that solved a challenge with real input (people: an upper bound, a farm can fake input) and the clients rejected at the ChallengeV2 humanity gate (farm; a verify_reject carries no geo and is not counted; a client rejected and later solved counts on both sides). Each row: asn, name, people, farm, farm_share, suspect (>= 20 farm and >= 90 % farm: the node's own list, read by the seg= shadow on vhost-arm solves) and the days. An ASN is a population: nothing arms on it. node=\"all\" gives the fleet's counts for cfm-web's ASN Reputation page to merge (an ASN suspect on several nodes is stronger evidence than on one). Answers \"which networks does this node's challenge meet as farm, and would an ASN list cost people?\"",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in asnReputationInput) (*mcp.CallToolResult, any, error) {
+		q := url.Values{}
+		setInt(q, "min_farm", in.MinFarm)
+		limit := in.Limit
+		if limit <= 0 {
+			limit = 100
+		}
+		setInt(q, "limit", limit)
+		return dispatchJSON(ctx, d, "/api/v1/webdet/asn_rep", q)
 	})
 }
 

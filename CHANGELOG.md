@@ -20,6 +20,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- ASN reputation per node (shadow, nothing decides on it): per network and
+  day, for 7 days, how many clients solved a challenge with real input and
+  how many were rejected as bots; `GET /api/v1/webdet/asn_rep` and the MCP
+  tool `asn_reputation`, for cfm-web to merge. The challenge log's solve and
+  reject lines under an automatic vhost arm carry `seg=`: whether an arm
+  narrowed to suspect networks (without a Greek-first browser) would have
+  challenged that client.
+
 ### Changed
 - WAF rule 530 (WooCommerce add-to-cart crawling): a GET `add-to-cart` with
   no Referer, no same-site Fetch Metadata and no cart or login cookie is now

@@ -982,6 +982,8 @@ func runDaemon(args []string) {
 	startChallengeGroupsPersist(ctx)
 	// The form_abuse baseline (a shadow signal's 14 days) the same way.
 	startFormAbusePersist(ctx)
+	// The per-ASN outcome counts (asn_rep.go, 7 days) the same way.
+	startAsnRepPersist(ctx)
 	// The open automatic vhost arms (P5b): read for the first evaluation to
 	// adopt, saved every 30 s and on shutdown.
 	startVhostArmsPersist(ctx)

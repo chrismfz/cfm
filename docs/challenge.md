@@ -950,7 +950,7 @@ The humanity suffix, in order:
    - `px px_end voices voices_os`;
    - `hs_add hs_add_by would_confirm would_ask would_ask_in ask_ctx would_ask_weak`;
    - `res res_pg re_solve re_solve_same ask_skip ask_noctx would_group`;
-   - `sf_pg sf_v`.
+   - `sf_pg sf_v seg`.
 
 ### 15.2 Keys
 
@@ -978,6 +978,7 @@ The humanity suffix, in order:
 | `res`, `res_pg` | Resource fetches by browser key / by page signature | corpus |
 | `re_solve`, `re_solve_same` | Recent clearances of this client on the vhost | solved, confirm |
 | `would_group` | The live reject group (§4.4 of challenge-arming.md, G1a) this solve's key belongs to; shadow, nothing decides from it | solved, reject, confirm |
+| `seg` | `in` / `out_el` / `out_asn`: what a P10 segment arm would have done with this client under an automatic vhost arm (its ASN suspect by the node's `asn_rep` counts and its browser not asking for Greek first); web scope; shadow, nothing decides from it (challenge-arming.md §6.6) | solved, reject |
 | `sf_pg` / `sf_v` | `ok` / `miss`: Sec-Fetch-Mode on the visit's requests up to its first challenge (the client ledger) / on the verify POST itself; web scope, a Chromium 80+ / Firefox 90+ UA, absent when not read (challenge-arming.md §5.3); shadow, nothing decides from them | solved, reject, confirm |
 | `tls_fp`, `ua_family`, `ua` | Fingerprint id (`-` behind a trusted proxy), UA family, raw UA | all |
 | `ua_impossible` | A self-contradicting UA (`uaplausible`) | solved |
