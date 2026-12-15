@@ -838,6 +838,9 @@ type ChallengeSolve struct {
 	// rendered as would_group= on the solved, reject and confirm lines. Log
 	// only: nothing decides from it.
 	WouldGroup string
+	// SFPg / SFV are the Sec-Fetch readings (challenge_sf_shadow.go),
+	// rendered by CorpusSuffix after would_group; they decide nothing.
+	SFPg, SFV string
 }
 
 // TLSFingerprintOrDash renders TLSFP for a log line. Empty means "not
@@ -1303,6 +1306,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// (challenge_v2_consistency.go), read once from this request, and
 		// the key the pixel reading looks up (challenge_v2_pixel.go).
 		solve.setRequestHints(r.Header)
+		solve.setSFReadings(r)
 		solve.pxKey, solve.pxClient, solve.pxKeyOK = pixelRequestKey(r)
 		solve.pxBrowser, solve.pxBrowserOK = pixelBrowserKey(r)
 		// The page signature its resources carry (res_pg=,
