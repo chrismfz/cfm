@@ -17,7 +17,7 @@ kept where they size a gap or justify a decision.
 | Gap | Status | Where / what is open |
 |---|---|---|
 | G1 global IP reputation | **mail part built**; public feeds loaded 2026-11-27 (DROP block, CINS challenge; blocklist.de removed 2026-11-28) | dovecot `user_disabled` counting (`internal/detectors/dovecot/auth.go:151`, ban cap `:407`, defaults `internal/detectors/dovecot_register.go:70-73`). Spamhaus DROP as BLOCK, blocklist.de / CINS as CHALLENGE on the web nodes since 2026-11-27 (`configs/cfm.blocklists`) |
-| G2 WooCommerce `add-to-cart` crawling | **built, logonly** | rule 530 `WAF_CART_CRAWL` (`configs/lua/cfm_waf.lua:125`, `internal/webdetector/waf_rule_ids.go:215`). Open: promotion, and whether the `CRAWLER` tag gets a 301 to the product page |
+| G2 WooCommerce `add-to-cart` crawling | **built; `NO_REFERER` challenged since 2026-12-15** | rule 530 `WAF_CART_CRAWL` (`configs/lua/cfm_waf.lua`, `internal/webdetector/waf_rule_ids.go`): the `CRAWLER` tag gets a 301 without `add-to-cart` (2026-11-24), `NO_REFERER` outside an in-app browser `challenge_v2`, the rest logonly (`docs/waf.md` "Rule 530") |
 | G3 attacks Imunify's ModSec saw past CFM | **re-scoped**, see G3b | webshell-path GET probes not built, by decision; headless-UA rule rejected; `?author=N` skipped |
 | G3b PHP uploaded past rule 404's 2 KB window | **built; 417 and 415 block since 2026-11-24 (bans held)** | rules 417 and 415 (`rule_php_webshell_body_deep`, `rule_upload_content_deep` in `cfm_waf.lua` and `waf_rule_ids.go`); rule 10029 at block, `WAF_CVE` armed (`rule_cve_fabrik_listfilter_eval`); rule 415's tag carries the file extension (`configs/lua/cfm_waf_detectors.lua:5870`); multipart media type read as PHP does (`cfm_waf_detectors.lua:734`) |
 | G4 vulnerable code on disk | **decided: no collector** (2026-11-27) | `docs/ROADMAP.md` §12 |
@@ -86,9 +86,10 @@ reached the shop. Crawlers follow listings' `?add-to-cart=<id>` links from
 rotating addresses, one or two requests each (7 082 addresses in 2 days), so
 per-IP counting never sees it; each request writes a session and a cart.
 
-**Built, logonly:** rule 530 (`WAF_CART_CRAWL`, `docs/waf.md` "Rule 530 …").
-Promotion is the burn-in's decision; so is whether the `CRAWLER` tag gets a
-301 to the product page instead of a cart write. Never `block` straight away.
+**Built:** rule 530 (`WAF_CART_CRAWL`, `docs/waf.md` "Rule 530 …"). The
+`CRAWLER` tag gets a 301 without `add-to-cart` (2026-11-24); `NO_REFERER`
+outside an in-app browser is challenged (`challenge_v2`, 2026-12-15); the
+rest stays logonly. Never `block`: every tag is client-authored.
 
 ### G3. Web attacks Imunify's ModSec saw after CFM's WAF
 

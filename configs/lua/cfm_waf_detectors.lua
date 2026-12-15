@@ -10705,8 +10705,8 @@ function _M.detect_php_file_body(body, headers)
   return kind .. "_" .. cls
 end
 
--- Rule 530 — WooCommerce add-to-cart by GET from a crawler (WAF_CART_CRAWL,
--- logonly). WooCommerce adds a product to the cart for any request carrying
+-- Rule 530 — WooCommerce add-to-cart by GET from a crawler (WAF_CART_CRAWL;
+-- challenge_v2 since 2026-12-15 for the NO_REFERER tag only, cfm_waf.lua). WooCommerce adds a product to the cart for any request carrying
 -- `add-to-cart=<id>` in $_REQUEST, and its listings print that link on every
 -- product. Crawlers follow it: each request starts a session and writes a
 -- cart to the shop's database, uncached, at 1-3 s of PHP each. Measured
@@ -10727,14 +10727,18 @@ end
 --   CRAWLER     — a self-declared bot UA (named crawler tokens, or a generic
 --                 `...bot/`, crawl, spider, indexer or agent word);
 --   NO_REFERER  — not a self-declared bot (a browser UA, an in-app browser,
---                 or no UA at all), no Referer, no same-site Fetch Metadata;
---   XSITE       — a browser UA whose Referer is another site (a link in an
---                 ad, a comparison site or an email: possibly a person).
--- Logonly for measurement: every input is client-authored, so a tag may never
--- key enforcement by itself, and the stand-downs can be forged (a crawler that
--- sends a same-site Referer or a cart cookie is not counted). That is
--- acceptable for what the rule is for (the cost of crawling), not a security
--- boundary. Only GET / HEAD and the query string: a product page's own form
+--                 or no UA at all), no Referer, no Fetch Metadata naming a
+--                 site (same-site or cross-site); its second return value
+--                 says whether the UA is a named in-app browser;
+--   XSITE       — a browser UA whose Referer is another site, or that sent
+--                 no Referer but Sec-Fetch-Site cross-site (a link in an ad,
+--                 a comparison site or a webmail under a no-referrer
+--                 policy: possibly a person).
+-- Only NO_REFERER outside an in-app browser is challenged (cfm_waf.lua's
+-- clamp); the rest is measurement. Every input is client-authored and the
+-- stand-downs can be forged (a crawler that sends a same-site Referer or a
+-- cart cookie is not counted), so the rule never blocks or bans: acceptable
+-- for what it is for (the cost of crawling), not a security boundary. Only GET / HEAD and the query string: a product page's own form
 -- POSTs add-to-cart in the body.
 --
 -- The gate is the memoized normalize(args & body) surface the other field
@@ -10790,6 +10794,14 @@ function _M.detect_wc_cart_get_crawl(method, args, headers, cookie, req_host, ge
   -- opens with no Referer. ua_is_in_app_browser covers the named in-app
   -- tokens 612 already measures apart.
   local in_app = ua_is_in_app_browser(ua) or ua:find("[pinterest/", 1, true) ~= nil
+  -- The apps whose posts and ads open a shop's link in their own browser,
+  -- often with no Referer (530 only: 612's list is the apps that also omit
+  -- Fetch Metadata). A farm can claim one: it is then only logged.
+  if not in_app then
+    for _, t in ipairs({ "fban/", "fbav/", "fb_iab", "instagram", "linkedinapp", "snapchat", " line/" }) do
+      if ua:find(t, 1, true) then in_app = true; break end
+    end
+  end
   -- The generic word needs a version slash or the end after "bot"
   -- (SERankingBacklinksBot/1.0, ClaudeBot/1.0): a device name such as
   -- "CUBOT X50" is followed by a space.
@@ -10798,7 +10810,7 @@ function _M.detect_wc_cart_get_crawl(method, args, headers, cookie, req_host, ge
                    or has(ua, "externalagent") or has(ua, "fetcher")) then
     return "CRAWLER"
   end
-  if ref then return "XSITE" end
+  if ref or site == "cross-site" then return "XSITE" end
   -- in_app: the caller keeps a named in-app browser's NO_REFERER at
   -- logonly (a link in an app's post or ad opens with no Referer)
   return "NO_REFERER", in_app

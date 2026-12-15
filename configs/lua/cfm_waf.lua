@@ -3501,11 +3501,10 @@ local function check_impl(ctx, st)
   -- link from another site: possibly a person) and the in-app tag stay
   -- measurement only.
   -- A cost signal, not an attack, so it runs after every rule, 612 included:
-  -- cfm.lua pushes only the headline, and ahead of 612 it took the headline
-  -- (and the push) of the residential "Chrome" clients that are exactly 612's
-  -- population. When both match, 612 owns the headline and 530 is in
-  -- also_rule_ids, so the burn-in counts 530 from the headline AND
-  -- also_rule_ids.
+  -- cfm.lua pushes only the headline. At logonly, when both match, 612 owns
+  -- the headline and 530 is in also_rule_ids. A challenged NO_REFERER
+  -- (2026-12-15) outranks 612's logonly hit and takes the headline, 612 then
+  -- in also_rule_ids (its tagged push is not made for that request).
   do
     local mode = rule_mode(CFG.rule_wc_cart_get_crawl, "challenge_v2")
     if mode ~= "disabled" then

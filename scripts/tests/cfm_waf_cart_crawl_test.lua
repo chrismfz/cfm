@@ -1,4 +1,5 @@
--- Tests for rule 530 (rule_wc_cart_get_crawl, WAF_CART_CRAWL, logonly): a
+-- Tests for rule 530 (rule_wc_cart_get_crawl, WAF_CART_CRAWL; challenge_v2
+-- for the NO_REFERER tag outside an in-app browser since 2026-12-15): a
 -- WooCommerce add-to-cart GET from a crawler, or from a browser UA with no
 -- same-site Referer / Fetch Metadata and no cart or login cookie.
 --
@@ -91,6 +92,19 @@ do
   act(req({ uri = "/shop/", args = "add-to-cart=3801",
             ua = "Mozilla/5.0 (Linux; Android 14; SM-S918B Build/UP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/154.0.0.0 Mobile Safari/537.36 musical_ly_2023909030" }),
     "TikTok in-app, no Referer", "NO_REFERER", "logonly")
+  -- a link from another site under a no-referrer policy (webmail): XSITE
+  act(req({ uri = "/shop/", args = "add-to-cart=3801", ua = CHROME, site = "cross-site" }),
+    "no Referer, Sec-Fetch-Site cross-site", "XSITE", "logonly")
+  -- Facebook / Instagram in-app browsers: logged only
+  act(req({ uri = "/shop/", args = "add-to-cart=3801",
+            ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/22F76 [FBAN/FBIOS;FBAV/512.0.0.41.108;FBBV/7;FBDV/iPhone15,3]" }),
+    "Facebook iOS in-app, no Referer", "NO_REFERER", "logonly")
+  act(req({ uri = "/shop/", args = "add-to-cart=3801",
+            ua = "Mozilla/5.0 (Linux; Android 14; SM-S918B Build/UP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/154.0.0.0 Mobile Safari/537.36 Instagram 400.0.0.40.80 Android" }),
+    "Instagram Android in-app, no Referer", "NO_REFERER", "logonly")
+  -- Sec-Fetch-Site none (typed, a bookmark, a desktop mail client): challenged
+  act(req({ uri = "/shop/", args = "add-to-cart=3801", ua = CHROME, site = "none" }),
+    "Sec-Fetch-Site none", "NO_REFERER", "challenge_v2")
   -- a shopper's click still stands the rule down
   clean(req({ uri = "/shop/", args = "add-to-cart=3801", ua = CHROME, referer = "https://dreamworld.gr/shop/" }),
     "promoted: a same-site click")
