@@ -32,8 +32,9 @@ type chalVhostAddRequest struct {
 	Lockdown    *bool  `json:"lockdown"`
 	LockdownTTL string `json:"lockdown_ttl"`
 	// By names the operator for an admin caller whose credential has none
-	// (an admin token: cfm-web passes its signed-in user). Ignored for a
-	// scoped caller and when the login itself names one (actorName).
+	// (an admin token: a script or a central console names its operator).
+	// Ignored for a scoped caller and when the login itself names one
+	// (actorName).
 	By string `json:"by"`
 }
 
@@ -135,7 +136,7 @@ const maxActorNameLen = 64
 // actorName is who armed, for the manual history rows' "by" (2026-12-15):
 // the name the login carries (CtxActorNameKey), else, for an ADMIN caller
 // only, the name the request gives (claimed: an admin token has no name of
-// its own, so cfm-web passes its signed-in operator). A scoped caller can
+// its own, so its caller names the operator). A scoped caller can
 // never claim a name. "" = not known. Control characters are stripped and
 // the length capped, as for the reason.
 func actorName(r *http.Request, claimed string) string {

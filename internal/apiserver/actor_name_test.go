@@ -11,7 +11,7 @@ import (
 
 // The middleware names the principal for the manual challenge rows' "by":
 // the local token is "local-cli", a scoped token its label (its id when
-// unlabelled); the admin token carries no name (cfm-web names its operator).
+// unlabelled); the admin token carries no name (its caller may pass by=).
 func TestTokenMiddleware_SetsTheActorName(t *testing.T) {
 	const admin, local = "admin-secret-0123456789abcdef", "local-secret-0123456789abcdef"
 	store := NewTokenStore()

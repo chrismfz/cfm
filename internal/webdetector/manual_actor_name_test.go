@@ -12,7 +12,7 @@ import (
 )
 
 // actorName: the login's own name wins; an admin caller may name its
-// operator (cfm-web passes its signed-in user); a scoped caller never can.
+// operator (an admin token has no name of its own); a scoped caller never can.
 func TestActorName(t *testing.T) {
 	req := func(ctx context.Context) *http.Request {
 		return httptest.NewRequest(http.MethodPost, "/x", nil).WithContext(ctx)

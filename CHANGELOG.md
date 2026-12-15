@@ -35,7 +35,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `_manual_off`, `challenge_vhost_lockdown`) now carry `by`, who armed or
   lifted it: a cfm-admin user name, `local-cli`, a scoped token's label, or
   the operator an admin caller names (`by=` on `vhost/add`, `vhost/lockdown`
-  and `vhost/remove`; cfm-web passes its signed-in user). Only `actor`
+  and `vhost/remove`, for an admin-token caller such as a script). Only `actor`
   (admin / scoped) was recorded before. A scoped history read never carries
   `by`.
 - Automatic vhost challenge: the `challenge_vhost_auto_off` row now names

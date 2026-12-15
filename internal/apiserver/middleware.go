@@ -88,8 +88,8 @@ func withAuthnSubject(ctx context.Context, subject string) context.Context {
 // withActorName records the principal's display name for audit rows
 // (webdet.CtxActorNameKey: the manual challenge rows' "by"). Never a
 // credential: a session's username, "local-cli", a scoped token's label (its
-// id when unlabelled). The admin token carries none, so cfm-web may name its
-// own signed-in operator (webdet.actorName).
+// id when unlabelled). The admin token carries none, so its caller may name
+// the operator (by=, webdet.actorName).
 func withActorName(ctx context.Context, name string) context.Context {
 	if name == "" {
 		return ctx
