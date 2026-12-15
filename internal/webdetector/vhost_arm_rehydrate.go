@@ -95,9 +95,14 @@ type vhostArmSnap struct {
 	On      time.Time `json:"on"`
 	Score   float64   `json:"score"`
 	Uniq    int       `json:"uniq"`
-	Streak  int       `json:"streak"`
-	Steps   int       `json:"steps"`
-	Rehyd   int       `json:"rehydrated,omitempty"`
+	// The arm's rps and reasons (2026-12-14; absent from older snapshots):
+	// with Score and Uniq, the evidence the challenged-vhost list shows
+	// for an adopted arm, which no new evaluation rewrites until the lift.
+	RPS     float64  `json:"rps,omitempty"`
+	Reasons []string `json:"reasons,omitempty"`
+	Streak  int      `json:"streak"`
+	Steps   int      `json:"steps"`
+	Rehyd   int      `json:"rehydrated,omitempty"`
 	// RehydFirst: the first adoption of the arm's current burst of
 	// adoptions (the extension cap's start); RehydUntil: the hold the last
 	// adoption gave it.
@@ -224,7 +229,7 @@ func (l *armLedger) saveTo(path string, now time.Time) error {
 	snap := vhostArmsSnap{Version: vhostArmsSnapVersion, Saved: l.lastEval, Arms: make([]vhostArmSnap, 0, len(l.open))}
 	for _, a := range l.open {
 		snap.Arms = append(snap.Arms, vhostArmSnap{Host: a.host, Trigger: a.trigger, On: a.on, Score: a.score,
-			Uniq: a.uniq, Streak: a.streak, Steps: a.steps, Rehyd: a.rehydrated, RehydFirst: a.rehydFirst, RehydUntil: a.rehydUntil})
+			Uniq: a.uniq, RPS: a.rps, Reasons: a.reasons, Streak: a.streak, Steps: a.steps, Rehyd: a.rehydrated, RehydFirst: a.rehydFirst, RehydUntil: a.rehydUntil})
 	}
 	l.mu.Unlock()
 	sort.Slice(snap.Arms, func(i, j int) bool { return snap.Arms[i].Host < snap.Arms[j].Host })
@@ -309,7 +314,8 @@ func (l *armLedger) adopt(engine uint64, held map[string]bool, ok func(host, tri
 		a.rehydrated++
 		a.rehydFirst, a.rehydUntil = first, until
 		a.rehydWarm = now.Add(horizon)
-		out = append(out, vhostArmSnap{Host: host, Trigger: a.trigger, On: a.on, RehydFirst: first, RehydUntil: until})
+		out = append(out, vhostArmSnap{Host: host, Trigger: a.trigger, On: a.on, Score: a.score, Uniq: a.uniq,
+			RPS: a.rps, Reasons: a.reasons, RehydFirst: first, RehydUntil: until})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Host < out[j].Host })
 	return out
@@ -331,6 +337,7 @@ func (l *armLedger) restore(a vhostArmSnap, engine uint64, now time.Time, hold, 
 	}
 	l.open[a.Host] = &armRecord{
 		host: a.Host, trigger: a.Trigger, on: a.On, score: a.Score, uniq: a.Uniq,
+		rps: a.RPS, reasons: append([]string(nil), a.Reasons...),
 		streak: a.Streak, steps: a.Steps, engine: engine, rehydrated: a.Rehyd + 1,
 		rehydFirst: first, rehydUntil: until, rehydWarm: now.Add(horizon),
 		chal: map[string]bool{}, solved: map[string]struct{}{},
@@ -377,7 +384,8 @@ func (e *Engine) rehydrateAllowed(host, trigger string) bool {
 // until (rehydratePlan; vhostLastChange is set so the holddown ends then),
 // and listed active since on. The host loop of the same tick pushes the
 // edge entry and the v2 source note.
-func (e *Engine) rehydrateArm(host, trigger, why string, on, until time.Time) {
+func (e *Engine) rehydrateArm(a vhostArmSnap, why string, until time.Time) {
+	host, trigger, on := a.Host, a.Trigger, a.On
 	hold := e.cfg.ChallengeSuspiciousHolddown
 	e.vhostMu.Lock()
 	e.vhostUnderAttack[host] = true
@@ -385,7 +393,7 @@ func (e *Engine) rehydrateArm(host, trigger, why string, on, until time.Time) {
 	delete(e.vhostHold, host) // P4: no per-arm hold survives a rebuild
 	e.vhostMu.Unlock()
 	if e.chalAPI != nil {
-		e.chalAPI.recordVhostRehydrated(host, on, e.cfg.ChallengeSuspiciousScoreOn, e.cfg.ChallengeSuspiciousScoreOff)
+		e.chalAPI.recordVhostRehydrated(a, e.cfg.ChallengeSuspiciousScoreOn, e.cfg.ChallengeSuspiciousScoreOff)
 	}
 	if e.cfg.ChallengeLog {
 		if trigger == "" {
@@ -410,11 +418,15 @@ func (e *Engine) snapFresh(saved, now time.Time) bool {
 	return !saved.IsZero() && d >= 0 && d < rehydrateFreshFor(e.cfg.ChallengeSuspiciousHolddown)
 }
 
-// recordVhostRehydrated lists an adopted automatic arm as active since on
-// (LastAction auto_rehydrated). No score is recorded: the new Engine has not
-// read one yet (the next RecordVhostAuto does). A manual challenge on the
-// host keeps the row's manual top-line, as in RecordVhostAuto.
-func (s *ChallengeAPIStore) recordVhostRehydrated(host string, since time.Time, on, off float64) {
+// recordVhostRehydrated lists an adopted automatic arm as active since its
+// on time (LastAction auto_rehydrated), with the evidence of the row that
+// armed it (score, unique IPs, rps, reasons), as RecordVhostAuto listed it:
+// nothing rewrites a held arm's evidence until the lift, so without it the
+// list read score=0 for the whole hold after every restart (earth,
+// deli-sweet.com, 2026-12-14). A manual challenge on the host keeps the
+// row's manual top-line, as in RecordVhostAuto.
+func (s *ChallengeAPIStore) recordVhostRehydrated(a vhostArmSnap, on, off float64) {
+	host, since := a.Host, a.On
 	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -423,10 +435,12 @@ func (s *ChallengeAPIStore) recordVhostRehydrated(host string, since time.Time, 
 		st = &ChallengeVhostState{Host: host}
 		s.vhosts[host] = st
 	}
+	st.Score, st.UniqIP, st.RPS = a.Score, a.Uniq, a.RPS
 	if !st.manualUntil.IsZero() && st.manualUntil.After(now) {
 		st.LastAction = "auto_rehydrated_under_manual"
 		return
 	}
+	st.Reasons = append([]string(nil), a.Reasons...)
 	st.Mode = "auto"
 	st.Status = "active"
 	st.TTLSec = 0
@@ -434,5 +448,5 @@ func (s *ChallengeAPIStore) recordVhostRehydrated(host string, since time.Time, 
 	st.LastAction = "auto_rehydrated"
 	st.LastChanged = now
 	st.OnThresh, st.OffThresh = on, off
-	s.addEvent(ChallengeEvent{Ts: now, Type: st.LastAction, Host: host})
+	s.addEvent(ChallengeEvent{Ts: now, Type: st.LastAction, Host: host, Score: a.Score, UniqIP: a.Uniq, RPS: a.RPS})
 }

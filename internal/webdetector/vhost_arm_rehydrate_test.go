@@ -41,7 +41,7 @@ func TestRehydrate_EngineRebuilt(t *testing.T) {
 
 	e1 := rehydrateEngine(t, hs)
 	e1.vhostUnderAttack["b.gr"] = true
-	e1.armOpened("b.gr", "uniqip_on", SuspiciousRow{UniqueIPs: 160}, 25*time.Minute, now)
+	e1.armOpened("b.gr", "uniqip_on", SuspiciousRow{UniqueIPs: 160, Score: 0.81, RPS: 12.5, Reasons: []string{"UNIQHOSTS_IP"}}, 25*time.Minute, now)
 	vhostArms.noteChallenged("b.gr", "192.0.2.1", "mozilla/5.0")
 
 	// Rebuilt 40 minutes into the arm: its own holddown is over, so the
@@ -68,6 +68,8 @@ func TestRehydrate_EngineRebuilt(t *testing.T) {
 	}
 	if st, ok := e2.chalAPI.GetVhost("b.gr"); !ok || st.Status != "active" || !st.Since.Equal(now) || st.LastAction != "auto_rehydrated" {
 		t.Fatalf("challenge list: %+v", st)
+	} else if st.Score != 0.81 || st.UniqIP != 160 || st.RPS != 12.5 || len(st.Reasons) != 1 || st.Reasons[0] != "UNIQHOSTS_IP" {
+		t.Fatalf("an adopted arm lost its evidence: %+v", st)
 	}
 	// The outcome, when it comes, says it was handed on.
 	e2.armClosed("b.gr", "cooled", at.Add(11*time.Minute))
@@ -129,7 +131,8 @@ func TestRehydrate_DaemonRestart(t *testing.T) {
 		t.Helper()
 		vhostArms.reset()
 		// The previous process: two open arms, one only in the history store.
-		vhostArms.restore(vhostArmSnap{Host: "a.gr", Trigger: "uniqip_max", On: now.Add(-time.Hour), Streak: 1}, 1, saved, 25*time.Minute, 10*time.Minute)
+		vhostArms.restore(vhostArmSnap{Host: "a.gr", Trigger: "uniqip_max", On: now.Add(-time.Hour), Streak: 1,
+			Score: 0.77, Uniq: 420, RPS: 9.5, Reasons: []string{"UNIQHOSTS_IP", "NO_UA"}}, 1, saved, 25*time.Minute, 10*time.Minute)
 		vhostArms.noteEval(saved) // the snapshot is stamped with the last evaluation
 		if err := vhostArms.saveTo(VhostArmsPath, now); err != nil {
 			t.Fatal(err)
@@ -161,6 +164,11 @@ func TestRehydrate_DaemonRestart(t *testing.T) {
 	vhostArms.mu.Unlock()
 	if a == nil || !a.on.Equal(now.Add(-time.Hour)) || a.trigger != "uniqip_max" || a.streak != 1 || a.rehydrated != 2 { // the setup's restore counted one
 		t.Fatalf("restored arm: %+v", a)
+	}
+	// The challenged-vhost list shows the arm's evidence, not a zero score
+	// (it is rewritten only at the lift).
+	if st, ok := e.chalAPI.GetVhost("a.gr"); !ok || st.LastAction != "auto_rehydrated" || st.Score != 0.77 || st.UniqIP != 420 || st.RPS != 9.5 || len(st.Reasons) != 2 {
+		t.Fatalf("restored arm's list row: %+v", st)
 	}
 	// Read once: a second Engine in this process does not adopt again.
 	if _, m := takeRestoredArms(); m != nil {
