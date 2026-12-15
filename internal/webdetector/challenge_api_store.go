@@ -528,6 +528,58 @@ func (s *ChallengeAPIStore) ListIPs(host, state string, limit int) []ChallengeIP
 	return out
 }
 
+// ExpiredIPChallenges returns every per-IP challenge row whose expiry has
+// passed (State=="challenge", non-zero ExpiresAt <= now), uncapped: the expiry
+// sweep must see each one, and ListIPs' cap (newest LastSeen first) would hide
+// the oldest. The rows stay in the store until ForgetExpiredIP drops them.
+func (s *ChallengeAPIStore) ExpiredIPChallenges(now time.Time) []ChallengeIPState {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []ChallengeIPState
+	for _, v := range s.ips {
+		if v == nil || v.State != "challenge" || v.ExpiresAt.IsZero() || v.ExpiresAt.After(now) {
+			continue
+		}
+		out = append(out, *v)
+	}
+	return out
+}
+
+// ForgetExpiredIP deletes ip's row if it is still the expired challenge the
+// caller read: State=="challenge" with this exact ExpiresAt. A row re-armed in
+// between (RecordIPChallenge moved ExpiresAt) is kept. It reports whether the
+// row is gone.
+func (s *ChallengeAPIStore) ForgetExpiredIP(ip string, expiresAt time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.ips[ip]
+	if !ok || v == nil {
+		return true
+	}
+	if v.State != "challenge" || !v.ExpiresAt.Equal(expiresAt) {
+		return false
+	}
+	delete(s.ips, ip)
+	return true
+}
+
+// PruneIdleIPs deletes the rows that are not a challenge (a solve recorded for
+// an IP the store never challenged: State "") last seen before cutoff. Nothing
+// else removes them, so without this every solver since the daemon started
+// stays in memory. It returns how many it dropped.
+func (s *ChallengeAPIStore) PruneIdleIPs(cutoff time.Time) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for ip, v := range s.ips {
+		if v == nil || (v.State != "challenge" && v.LastSeen.Before(cutoff)) {
+			delete(s.ips, ip)
+			n++
+		}
+	}
+	return n
+}
+
 func (s *ChallengeAPIStore) GetIP(ip string) (ChallengeIPState, bool) {
 	ip = strings.TrimSpace(ip)
 	s.mu.RLock()
