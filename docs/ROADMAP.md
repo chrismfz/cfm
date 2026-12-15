@@ -12,7 +12,7 @@ it is not reopened without new evidence. Discipline for everything here:
 build → adversarial review until clean → PR → merge → next (small
 single-concern PRs).
 
-Last full review: 2026-11-18.
+Last full review: 2026-11-18. Swept against the code 2026-12-15.
 
 ---
 
@@ -38,7 +38,9 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
 - **Decoding / normalization transforms** — [next]. `cmdLine`-style
   normalization for the RCE rules, unicode / fullwidth folding and
   `normalizePath` in `cfm_waf_util.lua` (today: `url_decode_once` × 2 + lower,
-  no unicode normalization). Scope each to the variables it belongs to: the
+  no unicode normalization; a JSON body's printable `\u00XX` / `\/` escapes
+  are decoded for the body surfaces by `json_unescape_ascii`, never control
+  or non-ASCII escapes, and rule 310 reads `+` as a space). Scope each to the variables it belongs to: the
   strict UTF-8 walker applied to the whole args+body buffer flagged legacy
   ISO-8859-7 Greek forms (`docs/waf.md`). Never as one more pass in the
   shared `normalize()`: that changes the input of every rule, block ones
@@ -46,13 +48,15 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
   entities there turns every JSON body and CMS post into an XSS/SQLi false
   positive (decided 2026-06-27). Each transform goes behind the one rule that
   needs it.
-- **Login brute-force signals in the web detector** — [next]. The edge counts
-  login *submissions* (rule 501: 8 per IP in 20 s), so a slow or distributed
-  attack never trips it (vol2.gr, 2026-11-04: 2 787 failed `wp-login.php`
-  posts from 1 121 IPs, none over 5 in 20 s). Phase 0 is built (the `auth`
-  column, `auth_corpus` MCP tool); next the detector counts FAILED logins per
-  IP across vhosts, per vhost, per /24, and flags a success from an IP that
-  failed elsewhere. Design + fleet numbers: `docs/webdetector-signals-v2.md`.
+- **Login brute-force: the remaining signals** — [next]. Failed logins per
+  IP on one site and across sites are armed (`login_bruteforce`, since
+  2026-11-10); per /24 (`login_spray_net`) and a success from an IP that
+  failed elsewhere (`login_dirty_success`) run as shadow signals
+  (`login_ledger.go`). Still to build: L3 "vhost under attack" (failures an
+  hour against the vhost's own 7-day median), L5 a new admin origin and L6
+  a risky follow-up, then a decision on L2's action.
+  `docs/webdetector-signals-v2.md` §8 (its header's "Nothing counts logins
+  yet" is stale).
 - **Traffic rules: `match.asn_in` / `asn_not_in`** — [next]. Block /
   throttle / challenge a hosting ASN per vhost (the Singapore-datacenter shop
   case); cache-only ASN lookup on the hot path, fail-open on a miss.
@@ -61,8 +65,9 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
 - **Traffic rules: simulate a draft with a `trace`** — [idea]. Why a rule
   did or did not match, before saving it.
 - **cfm-admin WAF / ban UX** — [idea].
-  - Hit-rates view: `/api/v1/waf/hit-rates` and its promotion hint
-    (`ok_to_promote` / `silent` / `review` / `noisy`) are CLI/API only today.
+  - Promotion hint: the Protection page shows `/api/v1/waf/hit-rates` per
+    rule, but not its `promotion_hint` (`ok_to_promote` / `silent` /
+    `review` / `noisy`).
   - Per-vhost protection presets (low / medium / high) that only WRITE the
     existing knobs (WAF modes, challenge tier, rate rules), never a second
     copy of the settings.
@@ -83,9 +88,10 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
 - **Payment-webhook IP allowlists (PayPal IPN, Stripe) only on demand** —
   [decided 2026-06-27]. Shipped only after a real gateway-callback false
   positive is seen.
-- **WAF: unusual method outside its place** — [idea, low]. CONNECT to a
-  non-proxy, PROPFIND / SEARCH to a non-DAV path, folded into
-  `rule_exploit_methods` (607), which already covers the common cases.
+- **WAF: DAV method outside a DAV path** — [idea, low]. PROPFIND / SEARCH
+  to a path that is not DAV, folded into 607, which already blocks TRACE /
+  TRACK / CONNECT. A blanket DAV flag breaks ownCloud / Nextcloud /
+  Outlook.
 - **Ideas from naxsi** — [idea] (reviewed 2026-12-13; its score model,
   learning mode and parser are not worth taking, libinjection stays decided
   above). Four small ones, each `logonly` first and measured on the fleet:
@@ -134,9 +140,9 @@ per-ability tokens.
 
 ## 4. Mail Monitor
 
-- **MTA-agnostic mail tools** — [next]. Serve mail summaries from a
-  detector-published snapshot instead of a per-request exec, so the tools work
-  across exim/postfix without shelling out each call.
+_Nothing open: the mail tools read what the exim / postfix detectors
+publish (`internal/mailqueue`, `internal/mailtraffic`), with no exec per
+request; only `mail_log_tail` tails the raw log, by design._
 
 ## 5. Health / observability correctness
 
@@ -149,13 +155,11 @@ per-ability tokens.
 - **CPU steal% in the `cpu_throttle` verdict** — [idea]. So the VM case gets a
   concrete answer, not just a pointer.
 - **DirectAdmin host→owner in `panelmap`** — [idea]. `/etc/virtual/domainowners`,
-  so `db_web_pressure` attribution works off cPanel too.
+  so `db_web_pressure` attribution works off cPanel too. It takes over the
+  reader `internal/lsm/maps.go` keeps of its own (no second copy).
 
 ## 6. Control plane & operator housekeeping
 
-- **`ADMIN_TOKEN_IP_BINDING = enforce`** — [done 2026-12-06]. All 13 fleet
-  nodes run `enforce`, and it is the default (an unset key = `enforce`);
-  caveats: `docs/security/control-plane.md` §4.
 - **Scoped embed cookie key off `AUTH_TOKEN`** — [next]. The scoped
   `cfm-embed-scope` cookie is still HMAC'd with an HKDF of `AUTH_TOKEN`
   (`embed_bootstrap.go`), so a cfm-web database leak can forge a scoped viewer
@@ -276,8 +280,6 @@ edge request so the IP can be banned.
 Design + as-built: `docs/site-cache-design.md` (§14 lists every open item);
 operating it: `docs/site-cache-runbook.md`.
 
-- **Micro-cache on the clearance fast path** — [idea]. Exclude the edge-set
-  `cfm_clearance` cookie from the store check first (design §5.5.1).
 - **Per-URL purge** and a per-host purge under an admin wildcard — [idea].
 - **`whats_wrong`: "armed but ~0 hits"** — [idea].
 - **Durable stats** (history, per-tier split, bytes saved) — [idea].
@@ -295,7 +297,9 @@ Reference: `docs/cfm-lsm.md`.
   comm gate, which a process can spoof with `prctl(PR_SET_NAME)`.
 - **FS-006 enforce allowlist** — [idea], built from its monitor telemetry.
 - **Ringbuf drop counter (or a larger ringbuf)** — [idea]. A full ringbuf
-  drops events with no count today.
+  drops events with no count today. Fix with it the comment in
+  `internal/lsm/loader.go` that claims a `Read.Lost` drop count (a
+  perf-buffer field; the ringbuf has none).
 - **Hot policy reload without detaching** — [idea]. Mode changes go
   through `cfm lsm restart` now.
 - **`kernel.modules_disabled` via a late unit in kernsec** — [idea].
@@ -314,7 +318,8 @@ binds `::1`.
   The origin hop is verified with a scratch edge on speedhost (OpenResty
   1.31.8.1) and qualityweb (Angie 1.12.4), 2026-11-19: all four origin paths
   reached Apache from `::1` (200), and the old server-level
-  `proxy_bind 127.0.0.1` failed as predicted (EINVAL). Not yet seen: an
+  `proxy_bind 127.0.0.1` failed as predicted (EINVAL). Both engines are
+  gone, so the hop is not yet proved on cfm-edge itself. Not yet seen: an
   external IPv6 client through the DNAT into the live edge with the files
   rendered. A failed hop would be a 502 the browser does not retry on IPv4:
   check `edge_error_tail` for `bind(` / `set_current_peer` on the first nodes
@@ -326,15 +331,6 @@ binds `::1`.
   does today; no fleet site has one, so it is unproven. First real case: the
   operator node that reported the bug (AAAA records to the server). Check
   that the site (not the default vhost) answers over `curl -6`.
-- **Per-IP counters and bans by /64, then IPv6 on by default** — [done
-  2026-11-20]. A direct IPv6 client with a /64 (any VPS) got a new identity
-  per request wherever a control keyed on the full address: the automatic
-  L7 bans (`block_v6_clients`), the detectors', admin API's, web detector's,
-  challenge server's and edge's counters now group it (`docs/edge-ipv6.md`
-  "IPv6 /64 grouping"), and the edge listens on IPv6 by default
-  (`V6_DEFAULT=auto` = `edgeIPv6Default = true`, the reference cfm.conf's
-  `# EDGE_LISTEN_V6 = off` kill switch; check_edge_listen_v6.sh pins all
-  three). Watch the first nodes that turn on (the item above).
 - **nft per-IP meters stay per address for IPv6** — [decided]. `pps_v6`,
   `syn_v6`, `new_v6`, `icmp6`, port flood and connlimit count packets whose
   source can be spoofed; a /64 meter would let a forged prefix throttle
@@ -369,13 +365,6 @@ binds `::1`.
   (skipping the bind test); at a cold start it can only be another root
   daemon, and the edge's start would then fail. Tighten by matching the
   socket inode to the edge unit's MainPID fds.
-- **ICMP flood jumps land on top of an existing chain** — [open, low].
-  Found by the /64 bans review (2026-11-19, both engines): turning ICMP
-  rate limiting on for a node whose input chain already exists inserts the
-  two `… echo-request jump flood` rules at position 0, above `iif lo` and
-  the self / allow accepts (a fresh chain gets them in order). Pre-existing;
-  list them in `firewall.BaseRuleAnchors` (after the last early drop) to
-  fix.
 - **IPv6 on the panel ports** — [open decision]. cpsrvd listens on IPv4
   only on the fleet; the panel listeners stay IPv4.
 
@@ -393,7 +382,8 @@ Measuring: **`docs/proxy-performance.md`**; sslcollector: `docs/ssl-collector.md
   HTTPS origin connections are not pooled" spells out (backend-seen SNI ==
   `Host`, no connection or TLS session crosses hosts, zero `421`, on the
   deployed engine). ECDSA P-256 certs cut only the signature share of it.
-- **sslcollector: two old stores stay in use after an ingest** — [idea].
+- **sslcollector: two old stores stay in use after an ingest** — [decided,
+  accepted as is].
   glibc's heap holds ~3 stores, not 1 (container repro with this module, a
   fake daemon and real TLS traffic, 2026-11-24: `mallinfo` in use ~160 MB for
   a ~53 MB store, 2 stores right after boot, before any traffic; a second
@@ -410,17 +400,13 @@ Measuring: **`docs/proxy-performance.md`**; sslcollector: `docs/ssl-collector.md
   the re-parse when the worker already holds that version, keeping a sparser
   staleness check. The release cost itself is handled by the post-ingest
   collect (cfm#1767).
-- **sslcollector / ingest as an nginx C module** — [idea, measure first].
+- **sslcollector / ingest as an nginx module** — [idea, measure first].
   The handshake path is already FFI `set_cert` on cached cdata, so a module
-  would win, if at all, on memory (one cert store per master instead of one
-  per worker, see the item above). The ingest socket's cost is the TSV
-  column contract (`log-cfm.lua` → `parseTSVCols`): every custom value is a
-  new positional column. Cheaper first steps: a named-field (key=value or
-  JSON) line on the same socket, or nginx's own `access_log
-  syslog:server=unix:…` (untested; watch for ~2 KB truncation; the
-  named-field line shipped 2026-12-13 as the ingest's JSON 17th field). A
-  module now fits (cfm-edge only since 2026-12-13); its reason, one store
-  per master instead of one per worker, is §9f's.
+  would win, if at all, on memory: one cert store per master instead of one
+  per worker (the items above; the case for it is §9f's "sslcollector in
+  shared memory"). The ingest's named-field line shipped (2026-12-13, the
+  JSON 17th field); nginx's `access_log syslog:server=unix:…` stays untested
+  (watch for ~2 KB truncation).
 
 ## 9e. Account incident response (`account_forensics` and after)
 
@@ -428,9 +414,6 @@ Phase 1, the read-only triage, is built (`docs/account-forensics.md`, which
 also holds the phase plan). Order follows the fleet: 85–90 % of sites are
 WordPress, so WordPress depth comes before other stacks.
 
-- **Core and plugin checksums against wp.org** — [done] (MCP
-  `wp_checksums`). Themes are not covered: wordpress.org publishes no theme
-  checksums (a theme check would compare against the release zip).
 - **Multisite** — [idea]. Read every site's `wp_N_` tables, not only the
   main site's.
 - **Phase 2: incidents in cfm-web** — [track]. Indicators, nodes and
@@ -454,7 +437,9 @@ modules (C, or Rust through `ngx-rust`), and state in the edge itself.
 Already done on cfm-edge this way: OpenSSL's raw ClientHello extensions for
 the real JA4 (2026-12-05), `patches/nginx/0002` the HTTP/2 fingerprint
 (`h2fp`, 12-07), `0003` / `0004` the handshake round trips (`tls_rtt`) and
-the SYN (`tcpfp`, 12-12); each a reading OpenResty could not give.
+the SYN (`tcpfp`, 12-12); each a reading OpenResty could not give. Since
+2026-12-15 every cfm-edge build carries `ngx_cfm` (Rust, ngx-rust), off by
+default; `cfm_body on` reads whole bodies into `$cfm_body_facts` (shadow).
 Ideas set aside for that reason, to re-read (the record of each refusal
 is the decision log it cites, not a chat):
 
@@ -465,70 +450,39 @@ is the decision log it cites, not a chat):
   header order (step 6, today lua-resty-core FFI in `log-cfm.lua`) as nginx
   variables. `challenge.md`'s 2026-09-29 row ("no module for OpenResty /
   Angie") is the original refusal.
-- **The WAF's body parsing and the 32 KB window** — the rules see the first
-  `waf_body_max_len` (32 KB) of a body, read by Lua walkers that must match
-  how PHP reads it (`php_request_fields`, its PHP oracle), so padding puts a
-  payload past the cut (wp2shell, 2.7–3.1 MB of it; `docs/waf.md` "Attack
-  markers past the window", the `OVERSIZE` legs of 10042 / 10028 / 10039,
-  XML-RPC 510's "not covered", the WMW lesson's "windowed body vs
-  full-body dispatch"). A whole-body streaming parser in the edge
-  (multipart / urlencoded / JSON / XML-RPC, in C or Rust, with the PHP
-  oracle as its test) was set aside because it could not run on Angie /
-  OpenResty (operator, 2026-12-13, recalling an earlier discussion);
-  `waf.md`'s body-coverage measurement (`[cfm_body_facts]`) was built to
-  say whether "a whole-body pass in Lua, or C in cfm-edge" is worth it. Its
-  `kind=markers` `past` counts are the reading to start from. The shape
-  discussed (operator, 2026-12-13): a request-body filter that sees the
-  body in chunks as it arrives, before nginx writes it to a temp file; a
-  streaming multipart state machine (field name, filename, content type,
-  each part's first magic bytes); the markers (`<?php`, `<?=`, `eval(`,
-  `base64_decode`, the webshell patterns) found by one Aho-Corasick pass
-  that carries its state across chunk boundaries (the Rust `aho-corasick`
-  crate streams; CFM already runs one in Go, `path_matcher.go`); whole-body
-  facts per part (size, ext, magic, php tag, hits with offsets) handed to
-  Lua, which keeps its rules on the first 32 KB and reads the facts for the
-  rest. For file uploads it turns a size-only leg into a content rule; the
-  legs whose payload sits in fields (wp2shell's `///` primer and
-  `author_exclude` SQLi, Magento's JSON / XML, `WAF_CVE.md`) need the
-  urlencoded / JSON / XML field parsers too, read the way PHP reads them
-  (the PHP oracle). ClamAV stays the backstop. First reading of the markers
-  (2026-12-14, `docs/waf.md` "First reading"): 25 bodies with a marker past
-  32 KB in a day, one of them an attack (a theme-editor webshell save from
-  a hijacked admin session, answered 200), 24 legitimate zip / media
-  uploads. So the scanner classifies each part by its content first
-  (operator): binary or an archive goes to ClamAV (already scanning
-  uploads), text is scanned for markers, read per field. Shadow beside today's
-  `marker_scan` first, compared hit for hit.
-  Reading of what is cut (2026-12-14, the scanner's first reading; every node's
-  `[cfm_body_facts]` `kind=bodies` / `kind=timing` / `kind=sample` lines,
-  ~6 days): of ~7.2 M bodies the WAF read, ~35 k (0.5 %) were past 32 KB,
-  ~6 k a day fleet-wide: 90 % up to 256 KB, 5.6 % up to 1 MB, 4 % (~240 a
-  day) over 1 MB, the largest over 64 MB. By content type (samples, capped
-  per window): urlencoded 56 % (`admin-ajax.php` page-builder saves,
-  TranslatePress `trp-ajax.php`, `post.php`, Roundcube; the theme-editor
-  shell was one of these), multipart 29 % (`async-upload.php`,
-  `update.php` plugin zips, Roundcube attachments, cPanel Fileman, custom
-  admin forms), JSON 9 % (`wp-json` posts, autosaves, media), raw media
-  bodies 5 %. So the urlencoded field parser comes before the multipart
-  one, and a text field may be 200 KB of page-builder HTML (the FP ground).
-  The WAF's Lua already spends 14 ms on average on a cut body's first
-  32 KB (max 108 ms, virgo), against ~1 ms for a body under 32 KB: its
-  rules each walk the bytes, so reading a whole body with them is not an
-  option (~0.4 s a MB); one pass that produces facts is. The parts' own
-  content types and magic bytes are logged since
-  `kind=parts` (`docs/waf.md` "What a cut body is made of").
-  The parser is built into a canary-only cfm-edge since 2026-12-14 (the
-  item "Rust in the cfm-edge build" below).
+- **The WAF's body parsing and the 32 KB window** — [shadow]. The rules see
+  the first 32 KB of a body, so padding puts a payload past the cut
+  (wp2shell, 2.7–3.1 MB of it; `docs/waf.md` "Attack markers past the
+  window", the `OVERSIZE` legs of 10042 / 10028 / 10039, XML-RPC 510).
+  cfm-edge's `ngx_cfm` / `cfm_body` (every build since 2026-12-15, off by
+  default) reads the whole body as it arrives, multipart and urlencoded as
+  PHP reads them, markers by one Aho-Corasick pass across chunks, and
+  writes `$cfm_body_facts`; it decides nothing. Readings that shaped it:
+  `docs/waf.md` "First reading" (25 bodies a day with a marker past 32 KB,
+  one an attack) and "What a cut body is made of"; of ~7.2 M bodies in ~6
+  days, 0.5 % were past 32 KB (urlencoded 56 %, multipart 29 %, JSON 9 %),
+  and the Lua WAF spends ~14 ms on a cut body's first 32 KB, so its rules
+  cannot read whole bodies. Still open:
+  1. `cfm_body on` beyond the canaries (virgo, titan): CFM writes the
+     drop-in behind a key and reads an edge without it as "not reported"
+     (cfm-edge `ROADMAP.md` §4);
+  2. its facts compared hit for hit with Lua's `kind=markers` /
+     `kind=parts`, and a longer RSS look (reloads every few hours hid any
+     slow leak);
+  3. JSON and XML-RPC field parsers (urlencoded first);
+  4. only then a WAF rule reads the facts and the 32 KB cut goes.
+
+  Binary and archive parts go to ClamAV, which stays the backstop.
 - **The per-request readings as nginx variables** — `cr`, `rs`, `trt`, `sf`,
   `ck`, `ho` are computed in Lua at log time; in C they cost less and are
   readable earlier (access phase), which a pre-challenge decision (the
   groups' G1c / G3, `challenge-arming.md` §4.4) wants.
-- **sslcollector / ingest as a module** (§9d): its stated blocker was
-  "breaks OpenResty-fallback parity", gone with OpenResty. The reason is in
-  §9d's own items: each worker holds its own cert store (six workers, six
-  stores; titan ~350 MB PSS per worker, glibc keeping ~3 stores each), and
-  each one re-ingests and re-parses on its own, on every reload and every
-  age-forced refresh. One store per master in shared memory, filled once
+- **sslcollector in shared memory** (§9d; §9g's certificate directory feeds
+  the same store). Its stated blocker, "breaks OpenResty-fallback parity",
+  went with OpenResty. The reason is in §9d's own items: each worker holds
+  its own cert store (six workers, six stores; titan ~350 MB PSS per
+  worker, glibc keeping ~3 stores each), and each one re-ingests and
+  re-parses on its own, on every reload and every age-forced refresh. One store per master in shared memory, filled once
   and read by every worker, removes both (operator, 2026-12-13). Measure the
   per-worker memory and the refresh churn on titan before and after.
 - **Site Cache in the edge, not in buckets and zones**
@@ -541,17 +495,14 @@ is the decision log it cites, not a chat):
   rebuild a per-worker policy table (operator, 2026-12-13). The rails
   (`check_site_cache_config.sh`, the parity fixtures) stay the test: a C
   cache must keep every rule they pin.
-- **lua-nginx-module workarounds** that exist because the upstream module
-  could not be changed (the `shdict:incr` crc32-collision loss behind
-  `cfm_shdict.incr`; `raw_header()` refusing HTTP/2): fix them in cfm-edge's
-  copy and keep the CFM-side helper until every node runs that build. The
-  incr one is fixed (cfm-edge #50, `patches/lua-nginx-module/0001`): a new
-  key went into the tree before its bytes, so a crc32 tie filed it where no
-  lookup finds it; measured unpatched, both colliding keys stop counting.
+- **lua-nginx-module workarounds** — `raw_header()` refusing HTTP/2
+  (`log-cfm.lua`'s header order works around it): fix it in cfm-edge's
+  copy. The `shdict:incr` fix is in (cfm-edge #50); `cfm_shdict.incr` stays
+  until every node runs that build, then goes.
 
 New ideas this opens (operator discussions, 2026-12-13 / 14), none started.
-A reading ships shadow first, by the rules below; the tooling items come
-before the first module.
+A reading ships shadow first, by the rules below; the module tooling
+(Test::Nginx, the no-pool + ASan build, fuzz) is in place.
 
 - **Pre-handshake reject of an armed fingerprint `deny`** — [idea]. An
   operator-armed `deny` (`fppolicy.go`, `cfm.lua` Step 0c) is enforced only
@@ -638,126 +589,33 @@ before the first module.
   is CFM's policy (ban, challenge) and log line per connection.
   `patches/nginx/0002` records only the frames before the first HEADERS,
   so per-connection RST / PING / SETTINGS counting needs new hooks.
-- **QUIC fingerprint** — [shadow, 2026-12-15]. The transport parameters are
-  TLS extension 57 inside the ClientHello, which the OpenSSL raw-extensions
-  patch exposes; the `ssl_client_hello_by_lua` hook runs on every QUIC
-  handshake (checked 2026-12-14 on cfm-edge 1.31.11: curl HTTP/3 and
-  `openssl s_client -quic`, `quic_retry` off and on), so no nginx QUIC patch
-  is needed. `cfm_ja4.lua` builds `qtp` (CFM's own hash, not a JA4+ one):
-  the sorted parameter ids and the numeric values, GREASE, google
-  connection options and every connection ID left out, because 13 browser
-  handshakes captured on orion showed Chromium shuffling the order on every
-  connection. Sent as `"qt"` on HTTP/3 only, kept on the client ledger line
-  as `qtp`; nothing reads it yet. Next: which stacks it splits across the
-  fleet (Safari's and iOS's are not measured).
-- **How a module is built** — [decided, 2026-12-14]. In Rust on nginx's
-  official bindings (ngx-rust), one module (`ngx_cfm`) that grows a job at
-  a time, static (`--add-module`) in the same rpm as the patches and Lua so
-  a downgrade moves all of them together. Crates are build inputs: vendored
-  from `Cargo.lock`, offline and `--locked`; the toolchain is pinned in
-  `versions.env` (sha256 + `keys/rust/`). The rules are cfm-edge
-  `CLAUDE.md` "Rust is experimental and canary-only" and
-  `modules/ngx_cfm/README.md`. libFuzzer + ASan on the body parser is done
-  (2026-12-14, cfm-edge `make fuzz-body`; it found the part's Content-Type
-  reaching the facts line unfiltered, fixed); Test::Nginx for the patches
-  and the module is done too (2026-12-14, cfm-edge #46, #47), and so is a
-  no-pool + ASan build for tests (2026-12-14, cfm-edge #48, the item
-  below).
-- **Rust in the cfm-edge build** — [canary, 2026-12-14] (cfm-edge #42 the
-  crate, #43 the module). `ngx_cfm` reads every request body, whole and as
-  it arrives (Content-Length, chunked, HTTP/2, HTTP/3, and across internal
-  redirects), through `modules/cfm_body` (PHP 8.3's `rfc1867.c` semantics:
-  180 k-mutation differential against `php -S`, the same facts for every
-  chunk split, no panic on random input), and puts the facts in
-  `$cfm_body_facts` (~2 ms per MB). It decides nothing.
-  - **Built only with `CFM_EDGE_RUST=1`**: the rpm's Release ends in
-    `.rust`, `make sync` refuses it, and the normal build's `%check` fails
-    if the module is in it. `make test-all` passes with it on all seven
-    images, CFM's real config included.
-  - **On a canary**: the rpm installed by hand and pinned (a newer normal
-    build sorts above `<stamp>.rust`), then the operator's drop-in
-    `/etc/cfm-edge/cfm-body.conf` (on virgo since 2026-12-14 16:42 Athens; `cfm_body on;` and a `body_facts.log`),
-    which `configs/cfm-edge.conf` includes as `cfm-body.con[f]`: absent,
-    nothing is included. Rollback: remove the drop-in first, then unpin and
-    install the normal package (a binary without the module fails `-t` on
-    it).
-  - **Before it is built always** (a runtime directive, off by default,
-    instead of the build flag): a week on the canary without a worker
-    crash or RSS growth, its facts compared hit for hit with Lua's
-    `kind=markers` / `kind=parts`, and the CPU per MB on real traffic. Only
-    then does a WAF rule read the facts (and the 32 KB cut goes).
-  - **Later jobs, each its own decision**: the sslcollector cert store in
-    the module, one per master instead of one per worker (§9d); the
-    per-request readings as variables (above).
-- **Test::Nginx for patches and modules** — [done 2026-12-14: patches
-  cfm-edge #46, `ngx_cfm` #47] (`openresty/test-nginx`, operator
-  2026-12-14). cfm-edge `tests/t` (`make test-nginx`, in `test-all` and
-  CI) sends each patch the inputs curl cannot:
-  - `$cfm_h2fp`: hand-written HTTP/2 prefaces;
-  - `$cfm_tcpfp`: a PROXY protocol listener and a UNIX socket, which read
-    empty;
-  - `$cfm_tls_rtt`: proxy_ssl, full and resumed.
-
-  A worker crash fails every case. It runs on Debian 13 (EL has no
-  `perl-Test-Base` without EPEL). `ngx_cfm`'s cases run only in the build
-  that has the module: the same body as Content-Length, chunked, delayed
-  pieces, HTTP/2 DATA, unbuffered, after an `error_page` redirect and an
-  `ngx.exec` gives one facts line; a cut body `partial=1`; `past=1`; off,
-  a GET, a 403 and a 413 `-`. They found that `log_by_lua` read a cut
-  body's line empty (lua's log handler ran first; fixed in #47 by making
-  `ngx_cfm` an `HTTP_AUX_FILTER` module, as lua is).
-- **A no-pool + ASan build for tests** — [done 2026-12-14, cfm-edge #48]
-  (`CFM_EDGE_ASAN=1`). nginx's pool allocator hides use-after-free and
-  overreads from ASan; `openresty/no-pool-nginx` has a patch for our very
-  version (1.31.11, no port needed) that gives each allocation its own
-  malloc. Built on EL8 with gcc-toolset-13 and `-static-libasan`, with or
-  without `ngx_cfm` (the `ngx` crate gets one patch in this build only:
-  its `Pool::resize` read the pool block no-pool removes); the Test::Nginx
-  suite runs on it and fails on any ASan report (162 cases, none). **Test
-  containers only, never the canary** (operator 2026-12-14): the ASan
-  runtime is not hardened, costs 2-3x the memory and kills a worker at its
-  first finding. CFM's real config and Lua run under it too (2026-12-14,
-  cfm-edge #49, `cfm-conf`): `-t`, start, every Lua module, `ngx_cfm` on both
-  listeners, and a traffic mix `cfm-conf` now sends on every build (WAF
-  payloads, huge URI / cookie / header count, the challenge and cache
-  locations, chunked and multipart uploads, odd methods, no Host, a bad
-  Host, an upload cut halfway): every request answered, no ASan report.
-- **Where the edge's Lua spends CPU, measured on a node** — [deferred]
-  (operator 2026-12-14). Before any Lua path above moves to C or Rust, a
-  flame graph of the workers under real traffic: which WAF rule, which
-  `cfm.lua` step, `cfm_ja4.hello`, sslcollector. `openresty/stapxx` /
-  `nginx-systemtap-toolkit` (`lj-lua-stacks`; systemtap and kernel
-  debuginfo on EL8), or `perf` with LuaJIT's profiler (`jit.p`). The
-  reading decides what is worth moving, not reasoning.
-  First reading (2026-12-14, workers' utime+stime over 30 s, `/proc`):
-  at 12:00 Athens (peak) earth 0.35 core (0.63 % of 56), orion 0.15 (0.48 %
-  of 32, box 48 % busy), qualityweb 0.18, mars 0.15, titan 0.13, virgo 0.10,
-  rigel 0.07, speedhost 0.01: about 1.1 core for the whole fleet, about
-  two to three times the 03:00 reading (orion 0.09, titan 0.07, earth 0.12). The
-  boxes' load is PHP and MySQL, not the edge. So efficiency is not a reason
-  for native code in this section: a C or Rust module earns its place by
+- **QUIC fingerprint** — [shadow since 2026-12-15]. `qtp` (CFM's own hash
+  of the QUIC transport parameters, ext 57, order-free because Chromium
+  shuffles it; `cfm_ja4.lua`) is on the client ledger line for HTTP/3;
+  nothing reads it. Next: which stacks it splits across the fleet (Safari /
+  iOS not measured).
+- **How a module is built** — [decided 2026-12-14]. Rust on ngx-rust,
+  static (`--add-module`) in the same package as the patches and Lua, so a
+  downgrade moves them together. CFM's own jobs go into `ngx_cfm`; a
+  third-party module (e.g. `nginx-acme`, §9g) is its own decision under the
+  same build rules. The rules live in cfm-edge `CLAUDE.md` ("`ngx_cfm` …
+  in every build, off by default", "The ASan build is for test containers
+  only") and `modules/ngx_cfm/README.md`. Later `ngx_cfm` jobs, each its
+  own decision: the sslcollector store in shared memory, the per-request
+  readings as variables (above).
+- **Where the edge's Lua spends CPU** — [deferred]. Read 2026-12-14
+  (workers' CPU from `/proc` at peak): ~1.1 core fleet-wide, earth 0.35 the
+  most; the boxes' load is PHP and MySQL. So native code earns its place by
   what Lua cannot do (a streaming body scan, a pre-handshake reject,
-  per-connection state), never by speed. No flame graph (perf or kernel
-  debuginfo on the nodes) until one path shows its own cost, e.g. the body
-  scanner's per-body ms in `[cfm_body_facts]`; re-measure at peak when the
-  edge carries more work.
-- **gixy-ng on the edge config** — [idea] (`dvershinin/gixy`, operator
-  2026-12-14). Static analysis of `configs/cfm-edge.conf` (and the panel
-  listeners once rendered from `cfm-panel-listeners.conf.in`): alias
-  traversal, an `add_header` lost by inheritance, `$host` in a redirect, a
-  variable `proxy_pass`, an unanchored regex. In CI report-only first (the
-  Lua-set variables will give it false positives); a new gate also goes into
-  CLAUDE.md §3 and `check_preflight_parity.sh`.
-  Run once (2026-12-14, gixy-ng 0.2.71 on `configs/cfm-edge.conf`): 6
-  findings, no real issue (HSTS is decided no, §11; the variable
-  `proxy_pass` is an IP from a `map`; the 9043 "default_server" is one
-  server with `ssl` and `quic`; nginx's default ciphers). Two small ones
-  worth a look: `add_header Content-Type` in `/cfm-admin/lua-stats` and
-  `/purge-ip` (a second Content-Type header; loopback only), and
-  `/cpanelwebcall`'s `proxy_pass` with a path (nginx sends the normalized
-  URI). Its parser misreads `*_by_lua_block` (it nested the whole HTTPS
-  server inside `ssl_client_hello_by_lua_block`), so it does not cover
-  half of the config: not a CI gate as it stands.
+  per-connection state), never by speed. A flame graph (perf / `jit.p` /
+  stapxx) only once one path shows its own cost (e.g. the body scanner's
+  per-body ms).
+- **gixy-ng on the edge config** — [no gate]. Run once 2026-12-14
+  (gixy-ng 0.2.71): no real issue, and its parser misreads
+  `*_by_lua_block` (half the config unseen), so not a CI gate. Two nits to
+  fix: the second `Content-Type` from `add_header` in `/cfm-admin/lua-stats`
+  and `/purge-ip` (loopback), and `/cpanelwebcall`'s `proxy_pass` with a
+  path (nginx sends the normalized URI).
 
 Kept a decided no: **the GREASE flag is not a signal** (`challenge.md`
 2026-07-28: a `grease=false` client was Greek residential users behind an
@@ -770,38 +628,29 @@ open item there.
 step's reading, since two readings decide whether the native work is worth
 it at all):
 
-0. Readings and tools, no risk: where the edge's Lua spends CPU (read
-   2026-12-14: ~0.35 core per node at peak at most, no flame graph
-   needed); the `[cfm_body_facts]` `kind=markers` `past` counts (read
-   2026-12-14); what a cut body is made of (`kind=parts`, shipped to read
-   for a day); gixy-ng in CI, report-only.
-1. Small, no module: the `shdict:incr` fix in cfm-edge's lua-nginx-module
-   copy (done 2026-12-14, cfm-edge #50; the CFM helper stays until every
-   node runs it); the QUIC
-   fingerprint from ext 57 (shadow, 2026-12-15: `qtp` on the client
-   ledger);
-   per-vhost / per-tenant accounting in Lua and shdict for `cfm webtop`.
+1. Small, no module: per-vhost / per-tenant accounting in Lua and shdict
+   for `cfm webtop`.
 2. Daemon and edge together: the pre-handshake reject (a hello-time key and
    a list pushed to the edge); load-aware shedding (`would_shed`, on the
    accounting's pressure reading); the bot score as alerts; traps in tenant
    pages (once the br / gzip and Site Cache question has an answer).
-3. The first module, only after its tooling exists (the build rule with
-   vendored crates, Test::Nginx, the no-pool + ASan build): the streaming
-   body scanner with its field parsers; `ngx_http_cfm_module` (JA4 native,
-   `0003` / `0004` as a module, per-connection behaviour, sketches); slow
-   clients and HTTP/2 abuse with CFM's policy.
+3. Modules (the tooling is in place: vendored crates, Test::Nginx, the
+   no-pool + ASan build, fuzz): the body facts fleet-wide, then JSON / XML
+   field parsers and the WAF reading them; `ngx_http_cfm_module` jobs (JA4
+   native, `0003` / `0004` as a module, per-connection behaviour,
+   sketches); slow clients and HTTP/2 abuse with CFM's policy.
 4. Hard or risky: outbound inspection (decoding responses); sslcollector in
    shared memory (a bug fails handshakes fleet-wide); Site Cache in C (every
    rail the tests pin); the groups' match at the edge (after G1's read);
    CFM's own fingerprints instead of JA4+.
 
 Rules for this work (the same as for any edge change): each patch or module
-lives in cfm-edge (`patches/nginx/000N`), lands on the test edge
-(ngm-debian) first with readings from real devices, ships SHADOW, and CFM
+lives in cfm-edge (`patches/nginx/000N`), lands on a test edge or a
+canary first with readings from real devices, ships SHADOW, and CFM
 reads a missing variable as "not reported", never as a value (an older
 cfm-edge). A failed load must never take the
-edge down: a patch fails closed to "absent", a module is optional until it
-has a fleet read behind it.
+edge down: a patch fails closed to "absent", a module's directive stays off
+until it has a fleet read behind it.
 
 ## 9g. Proxied VHosts and a standalone edge
 
