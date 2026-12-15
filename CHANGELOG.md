@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.15
+
 ### Added
 - Emergency arms from cfm-web: a policy can now target an address or a CIDR
   (the `ip` kind) as well as a fingerprint, a country or an ASN, and any
@@ -70,8 +74,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   expiring deny never turns into an nft ban that outlives it; a WAF block or
   an IP ban from the same client still counts. An ip policy wider than a /8
   (IPv4) or a /16 (IPv6) is refused, and a bare IPv6 address covers its /64.
-
-## 2026.12.15
 
 ### Added
 - The challenge log's `verify_reject` lines (a failed or missing token or
