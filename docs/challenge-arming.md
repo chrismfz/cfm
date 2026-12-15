@@ -229,9 +229,14 @@ and "do not raise `UNIQIP_ON`" rest:
   with the last evaluation) when an Engine evaluated them less than
   HOLDDOWN + 2 min ago: a downtime bound (the arm would still have been
   held); a rebuild needs the same of the previous Engine. The challenge is
-  back on the first evaluation. The arm keeps its start time and is held
-  until the later of its holddown and one long-window horizon (the new
-  scorer starts empty and must not read an empty window as cooled); then it
+  back on the first evaluation. The arm keeps its start time and, in the
+  challenged-vhost list (`challenge_vhosts`, the cfm-admin page), the
+  evidence it armed on (score, unique IPs, rps, reasons; since 2026-12-14:
+  before, the list read 0 for the whole hold, as nothing rewrites a held
+  arm's evidence until the lift; an arm saved by an older daemon has no rps
+  or reasons, and reads rps 0 until its lift), and is held until the later
+  of its holddown and one long-window horizon (the new scorer starts empty
+  and must not read an empty window as cooled); then it
   lifts as usual. A burst of saves (each before the last adoption's hold
   ended) extends an arm by at most one hour from the burst's start; past it
   a save drops the arm (`auto_lost`) rather than adopt it with a hold too

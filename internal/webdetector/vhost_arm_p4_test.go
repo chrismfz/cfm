@@ -265,7 +265,7 @@ func TestP4_RehydrateDropsTheBackoffHold(t *testing.T) {
 	e := rehydrateEngine(t, nil)
 	e.vhostHold = map[string]time.Duration{"x.gr": time.Hour}
 	now := time.Now()
-	e.rehydrateArm("x.gr", "uniqip_on", "engine_rebuilt", now, now.Add(25*time.Minute))
+	e.rehydrateArm(vhostArmSnap{Host: "x.gr", Trigger: "uniqip_on", On: now}, "engine_rebuilt", now.Add(25*time.Minute))
 	if _, ok := e.vhostHold["x.gr"]; ok {
 		t.Fatal("the backoff hold survived the rebuild")
 	}
