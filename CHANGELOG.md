@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.15
+
 ### Added
 - The challenge log's `verify_reject` lines (a failed or missing token or
   proof-of-work) now carry the client's country and ASN. In the ASN
@@ -27,8 +31,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   or no proof-of-work) counts as a bot, so the list fills much faster; a bad
   token or proof-of-work, which a person can get too, is shown apart as
   `early` and does not count towards a network's bot share.
-
-## 2026.12.15
 
 ### Added
 - ASN reputation per node (shadow, nothing decides on it): per network and
